@@ -1,7 +1,7 @@
 /**
  * Live checks of what the review fixed but only tested with fakes (not part of `mise run check`;
  * run with `mise run test:live`). helmd runs as its own process, started by `bin/helm daemon start`
- * like a user's would be; two or three short anthropic/claude-haiku-4-5 calls, lean children.
+ * like a user's would be; two or three short the live model (test/live/model.ts) calls, lean children.
  *
  * 1. Git variables: helmd is started with GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE pointing at a
  *    decoy repository (as when `helm` runs from a git hook or an editor's terminal). The thread
@@ -11,6 +11,7 @@
  *    interactive Pi, which exits, and the thread goes back to helmd (no hold left, no Pi left).
  */
 
+import { LIVE_MODEL, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -24,8 +25,15 @@ import { helmPaths } from "../../src/store/paths.ts";
 import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
 
 const BIN = fileURLToPath(new URL("../../bin/helm", import.meta.url));
-const HAIKU = "anthropic/claude-haiku-4-5";
-const LEAN = ["--no-extensions", "--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"];
+const HAIKU = LIVE_MODEL;
+const LEAN = [
+	"--no-extensions",
+	...LIVE_PROVIDER_ARGS,
+	"--no-skills",
+	"--no-context-files",
+	"--no-mcp",
+	"--no-prompt-templates",
+];
 
 const git = (cwd: string, ...args: string[]): string =>
 	execFileSync("git", args, { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME } }).trim();

@@ -163,7 +163,7 @@ integration session can reconcile parallel branches.
   JSONL client.
 - Close every `HelmClient` and shut down every daemon a test starts; a reconnecting client
   keeps the test process alive.
-- Live tests: `anthropic/claude-haiku-4-5`, thinking `off`, `--no-extensions --no-skills
+- Live tests: `HELM_LIVE_MODEL` (default `pi-sub-anthropic/claude-haiku-4-5`, `test/live/model.ts`), thinking `off`, `--no-extensions --no-skills
   --no-context-files --no-mcp`, a handful of calls at most.
 
 ## Style

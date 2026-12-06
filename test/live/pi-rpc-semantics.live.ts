@@ -1,7 +1,7 @@
 /**
  * Live test against the real `pi` (not part of `mise run check`). Run with `mise run test:live`.
  *
- * Documents Pi RPC-mode semantics Helm relies on, using anthropic/claude-haiku-4-5 and a few short calls:
+ * Documents Pi RPC-mode semantics Helm relies on, using the live model (test/live/model.ts) and a few short calls:
  * 1. `abort` during a run: order of `agent_settled` vs the abort response; fate of a queued follow-up.
  * 2. Raw `steer` / `follow_up` sent to an idle child: queued, not started; delivered with the next prompt.
  * 3. `prompt` with streamingBehavior "followUp": starts a run when idle; queued and answered in the same run when busy.
@@ -9,6 +9,7 @@
  * Each step is logged with a monotonic counter so the order on stdout is visible in the output.
  */
 
+import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -32,7 +33,7 @@ function findPi(): string {
 	throw new Error("pi not found on PATH; set HELM_PI_BIN");
 }
 
-const MODEL = { provider: "anthropic", id: "claude-haiku-4-5" };
+const MODEL = LIVE_MODEL_REF;
 const LONG = "Count from 1 to 200, one number per line. Do not use any tools.";
 
 /** Records the child's stream and command resolutions in order. */
@@ -124,7 +125,14 @@ describe("Pi RPC semantics against the real pi", () => {
 			cwd: home,
 			model: MODEL,
 			thinking: "off",
-			extraArgs: ["--no-extensions", "--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"],
+			extraArgs: [
+				"--no-extensions",
+				...LIVE_PROVIDER_ARGS,
+				"--no-skills",
+				"--no-context-files",
+				"--no-mcp",
+				"--no-prompt-templates",
+			],
 			env: { HELM_ROLE: "" },
 		});
 		children.push(child);

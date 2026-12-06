@@ -1,13 +1,14 @@
 /**
  * Live test against the real `pi` (not part of `mise run check`). Run with `mise run test:live`.
  *
- * Makes two cheap calls with anthropic/claude-haiku-4-5: one prompt in a first child, then a
+ * Makes two cheap calls with the live model (test/live/model.ts): one prompt in a first child, then a
  * second child continues the same session file and must remember the first answer.
  *
  * The pi binary: HELM_PI_BIN, else the first `pi` on PATH that is not under node_modules (the
  * devDependency's `node_modules/.bin/pi` would also work, but the point is the user's install).
  */
 
+import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -31,7 +32,7 @@ function findPi(): string {
 	throw new Error("pi not found on PATH; set HELM_PI_BIN");
 }
 
-const MODEL = { provider: "anthropic", id: "claude-haiku-4-5" };
+const MODEL = LIVE_MODEL_REF;
 
 describe("RpcPiChild against the real pi", () => {
 	let home: string;
@@ -50,7 +51,14 @@ describe("RpcPiChild against the real pi", () => {
 			model: MODEL,
 			thinking: "off",
 			// Keep the child hermetic and cheap: no user extensions, skills, context files, or MCP.
-			extraArgs: ["--no-extensions", "--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"],
+			extraArgs: [
+				"--no-extensions",
+				...LIVE_PROVIDER_ARGS,
+				"--no-skills",
+				"--no-context-files",
+				"--no-mcp",
+				"--no-prompt-templates",
+			],
 			env: { HELM_ROLE: "" },
 		});
 

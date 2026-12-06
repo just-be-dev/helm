@@ -1,12 +1,13 @@
 /**
  * Live check of the Dispatch host (WP10) with the real `pi` (not part of `mise run check`; run with
- * `mise run test:live`). One anthropic/claude-haiku-4-5 call.
+ * `mise run test:live`). One the live model (test/live/model.ts) call.
  *
  * helmd starts the hosted Dispatch (the Helm extension in the Dispatch role), a slash command runs
  * without a model turn, a message escalates to the Dispatch model (no agents, no classifier), its
  * answer streams, and `dispatch.read` returns it from the session file.
  */
 
+import { LIVE_MODEL, LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,9 +34,16 @@ describe("Dispatch host with the real pi", () => {
 		writeFileSync(
 			join(home, "config.json"),
 			JSON.stringify({
-				models: { dispatch: "anthropic/claude-haiku-4-5", dispatchThinking: "off" },
+				models: { dispatch: LIVE_MODEL, dispatchThinking: "off" },
 				pi: {
-					extraArgs: ["--no-extensions", "--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"],
+					extraArgs: [
+						"--no-extensions",
+						...LIVE_PROVIDER_ARGS,
+						"--no-skills",
+						"--no-context-files",
+						"--no-mcp",
+						"--no-prompt-templates",
+					],
 				},
 			}),
 		);
@@ -63,7 +71,7 @@ describe("Dispatch host with the real pi", () => {
 		await client.request("dispatch.subscribe", {});
 		const opened = await client.request("dispatch.open", {});
 		assert.equal(opened.state.status, "ready");
-		assert.equal(opened.state.model?.id, "claude-haiku-4-5");
+		assert.equal(opened.state.model?.id, LIVE_MODEL_REF.id);
 
 		const command = await client.request("dispatch.send", { text: "/captain list" });
 		assert.equal(command.disposition, "handled", "a Dispatch command runs without a model turn");

@@ -1,6 +1,6 @@
 /**
  * Live end-to-end test of the supervisor against the real `pi` (not part of `mise run check`;
- * run with `mise run test:live`). Three short calls to anthropic/claude-haiku-4-5:
+ * run with `mise run test:live`). Three short calls to the live model (test/live/model.ts):
  *
  * 1. `agent.create` starts the agent's Pi child (with the Helm extension loaded) and sends
  *    its first message; the turn ends with `agent.reply`.
@@ -8,6 +8,7 @@
  * 3. The thread's settled turn reaches the agent as a report and wakes it.
  */
 
+import { LIVE_MODEL, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { accessSync, constants, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -33,7 +34,7 @@ function findPi(): string {
 	throw new Error("pi not found on PATH; set HELM_PI_BIN");
 }
 
-const HAIKU = "anthropic/claude-haiku-4-5";
+const HAIKU = LIVE_MODEL;
 
 describe("supervisor against the real pi", () => {
 	let home: string;
@@ -59,7 +60,14 @@ describe("supervisor against the real pi", () => {
 			// Explicit -e (the Helm extension) still loads.
 			pi: {
 				command: findPi(),
-				extraArgs: ["--no-extensions", "--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"],
+				extraArgs: [
+					"--no-extensions",
+					...LIVE_PROVIDER_ARGS,
+					"--no-skills",
+					"--no-context-files",
+					"--no-mcp",
+					"--no-prompt-templates",
+				],
 			},
 			limits: { idleStopSeconds: 600 },
 		};

@@ -1,6 +1,6 @@
 /**
  * Live checks of WP5 against the real `pi` (not part of `mise run check`; run with
- * `mise run test:live`). About five short anthropic/claude-haiku-4-5 calls:
+ * `mise run test:live`). About five short the live model (test/live/model.ts) calls:
  *
  * 1. An agent child (HELM_ROLE=agent, the environment helmd gives children) against a helmd
  *    with test handlers: the agent prompt is in the session's system prompt and a tool call
@@ -9,6 +9,7 @@
  * 3. The launcher: `bin/helm -- -p …` twice starts helmd and continues one Dispatch session.
  */
 
+import { LIVE_MODEL, LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,7 +25,7 @@ import { startTestHelm, type TestHelm } from "../agent/harness.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
 const PI = findPi(process.env).path;
-const MODEL = { provider: "anthropic", id: "claude-haiku-4-5" };
+const MODEL = LIVE_MODEL_REF;
 const HERMETIC = ["--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"];
 const BIN = fileURLToPath(new URL("../../bin/helm", import.meta.url));
 
@@ -39,7 +40,7 @@ function child(helm: TestHelm, role: "agent" | "thread"): RpcPiChild {
 		thinking: "off",
 		// What helmd passes a child: the Helm extension with -e, and the child environment.
 		extensions: [extensionEntryPath()],
-		extraArgs: ["--no-extensions", ...HERMETIC],
+		extraArgs: ["--no-extensions", ...LIVE_PROVIDER_ARGS, ...HERMETIC],
 		env: {
 			HELM_ROLE: role,
 			HELM_HOME: helm.home,
@@ -99,6 +100,7 @@ describe("WP5 roles against the real pi", () => {
 		// Make the session look like one from before the rename: the old tool name in its history.
 		const file = first.options.sessionFile;
 		writeFileSync(file, readFileSync(file, "utf8").replaceAll("thread_list", "crew_list"));
+		const oldLines = readFileSync(file, "utf8").split("\n").length - 1;
 		const before = helm.calls.length;
 		// What an older helmd gave its children: HELM_ROLE=captain and HELM_CAPTAIN_ID only.
 		const { HELM_AGENT_ID: _, ...env } = first.options.env ?? {};
@@ -114,8 +116,16 @@ describe("WP5 roles against the real pi", () => {
 			const calls = helm.calls.slice(before).map((x) => x.method);
 			assert.ok(calls.includes("thread.list"), `the thread list reached helmd: ${calls.join(", ")}`);
 			assert.ok(calls.includes("agent.list"), `agent_list reached helmd: ${calls.join(", ")}`);
-			const resumed = readFileSync(c.options.sessionFile, "utf8").split("\n").slice(-20).join("\n");
-			assert.doesNotMatch(resumed, /"name":"(crew_list|captain_list)"/u, "the model used the new names");
+			const resumed = readFileSync(c.options.sessionFile, "utf8").split("\n").slice(oldLines).join("\n");
+			console.log(
+				"resumed tool calls:",
+				[...resumed.matchAll(/"type":"toolCall"[^}]*?"name":"([a-z_]+)"/gu)].map((m) => m[1]),
+			);
+			assert.doesNotMatch(
+				resumed,
+				/"type":"toolCall"[^}]*?"name":"(crew_list|captain_list|ask_captain)"/u,
+				"the model used the new names",
+			);
 		} finally {
 			await c.stop();
 			await helm.stop();
@@ -156,8 +166,17 @@ describe("WP5 roles against the real pi", () => {
 		writeFileSync(
 			paths.config,
 			JSON.stringify({
-				models: { dispatch: "anthropic/claude-haiku-4-5" },
-				pi: { extraArgs: [...HERMETIC, "--no-extensions", "--thinking", "off"] },
+				models: { dispatch: LIVE_MODEL },
+				pi: {
+					extraArgs: [
+						...HERMETIC,
+						"--no-extensions",
+						...LIVE_PROVIDER_ARGS,
+						...LIVE_PROVIDER_ARGS,
+						"--thinking",
+						"off",
+					],
+				},
 			}),
 		);
 		const helm = (args: string[]) =>

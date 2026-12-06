@@ -1,6 +1,6 @@
 /**
  * Live check of Dispatch's tool allowlist inside the real `pi` (not part of `mise run check`;
- * run with `mise run test:live`). One or two anthropic/claude-haiku-4-5 calls.
+ * run with `mise run test:live`). One or two the live model (test/live/model.ts) calls.
  *
  * A probe extension, loaded next to Helm, stands in for the user's Pi setup: it registers a tool at
  * load (like any extension), another one after start-up (like an MCP server that connects late; Pi
@@ -10,6 +10,7 @@
  * mid-run, and a call to a forced-in tool is blocked by Helm and never runs.
  */
 
+import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -79,10 +80,17 @@ describe("dispatch tool allowlist in the real pi", () => {
 			command: findPi(process.env).path,
 			sessionFile: join(home, "dispatch", "sessions", "dispatch.jsonl"),
 			cwd: home,
-			model: { provider: "anthropic", id: "claude-haiku-4-5" },
+			model: LIVE_MODEL_REF,
 			thinking: "off",
 			extensions: [extensionEntryPath(), join(home, "probe.mjs")],
-			extraArgs: ["--no-extensions", "--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"],
+			extraArgs: [
+				"--no-extensions",
+				...LIVE_PROVIDER_ARGS,
+				"--no-skills",
+				"--no-context-files",
+				"--no-mcp",
+				"--no-prompt-templates",
+			],
 			env: { HELM_ROLE: "dispatch", HELM_HOME: home, HELM_SOCKET: "", PROBE_DIR: home },
 		});
 		child.on((e) => events.push(e));

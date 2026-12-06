@@ -1,7 +1,7 @@
 /**
  * Live check of Helm's background compaction against the real `pi` (not part of `mise run check`;
  * run with `mise run test:live`). A thread child (HELM_ROLE=thread, the Helm extension with -e) against
- * a helmd with test handlers and anthropic/claude-haiku-4-5 as both the session's and the summary's
+ * a helmd with test handlers and the live model (test/live/model.ts) as both the session's and the summary's
  * model. Thresholds of 1 token so every boundary qualifies; runs of about 6k tokens of filler; 18k
  * kept verbatim. Up to nine short runs and a few summary calls (well under a dollar); about three minutes.
  *
@@ -15,6 +15,7 @@
  * - The code word from the first run survives the compactions.
  */
 
+import { LIVE_MODEL, LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,7 +29,7 @@ import { startTestHelm } from "../agent/harness.ts";
 import { sleep, waitFor } from "../helpers.ts";
 
 const PI = findPi(process.env).path;
-const HAIKU = "anthropic/claude-haiku-4-5";
+const HAIKU = LIVE_MODEL;
 
 interface Entry {
 	type: string;
@@ -74,10 +75,17 @@ describe("background compaction against the real pi", () => {
 			command: PI,
 			sessionFile,
 			cwd: join(helm.home, "agents", "board", "drive"),
-			model: { provider: "anthropic", id: "claude-haiku-4-5" },
+			model: LIVE_MODEL_REF,
 			thinking: "off",
 			extensions: [extensionEntryPath()],
-			extraArgs: ["--no-extensions", "--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"],
+			extraArgs: [
+				"--no-extensions",
+				...LIVE_PROVIDER_ARGS,
+				"--no-skills",
+				"--no-context-files",
+				"--no-mcp",
+				"--no-prompt-templates",
+			],
 			env: {
 				HELM_ROLE: "thread",
 				HELM_HOME: helm.home,

@@ -6,11 +6,12 @@
  *
  * Checks: an @address is handled with no model run and shows in the thread; an address typed while
  * the model streams is still handled and not queued into the run; an escalation reaches the
- * Dispatch model (anthropic/claude-haiku-4-5) with the hidden hint and the helm_* tools, and it
+ * Dispatch model (the live model (test/live/model.ts)) with the hidden hint and the helm_* tools, and it
  * routes with helm_route; an agent reply event appears in the thread without a model run.
  * Two or three cheap model calls in total.
  */
 
+import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -70,10 +71,17 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 			command: findPi(),
 			sessionFile: join(home, "dispatch", "sessions", "dispatch.jsonl"),
 			cwd: home,
-			model: { provider: "anthropic", id: "claude-haiku-4-5" },
+			model: LIVE_MODEL_REF,
 			thinking: "off",
 			extensions: [extensionEntryPath()],
-			extraArgs: ["--no-extensions", "--no-skills", "--no-context-files", "--no-mcp", "--no-prompt-templates"],
+			extraArgs: [
+				"--no-extensions",
+				...LIVE_PROVIDER_ARGS,
+				"--no-skills",
+				"--no-context-files",
+				"--no-mcp",
+				"--no-prompt-templates",
+			],
 			env: {
 				HELM_ROLE: "dispatch",
 				HELM_HOME: home,
