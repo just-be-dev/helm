@@ -54,6 +54,10 @@ export const ROOTS: readonly string[] = [
 	"UsageLimitsResult",
 	// recent work
 	"WorkRecentResult",
+	// guided review
+	"ReviewSkeleton",
+	"ReviewGuide",
+	"ReviewState",
 ];
 
 /** Names for inline object schemas (`Def.prop`, `Def.prop[]` for array items). */
@@ -109,6 +113,24 @@ export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize">>
 	start: "usize",
 	end: "usize",
 	exitCode: "i64",
+	// guided review
+	"ReviewHunk.oldStart": "u32",
+	"ReviewHunk.oldLines": "u32",
+	"ReviewHunk.newStart": "u32",
+	"ReviewHunk.newLines": "u32",
+	"ReviewHunk.added": "u32",
+	"ReviewHunk.removed": "u32",
+	"ReviewFile.added": "u32",
+	"ReviewFile.removed": "u32",
+	"ReviewFile.similarity": "u32",
+	"ReviewSkeleton.commits": "u32",
+	"ReviewTotals.files": "u32",
+	"ReviewTotals.hunks": "u32",
+	"ReviewTotals.added": "u32",
+	"ReviewTotals.removed": "u32",
+	"ReviewTotals.mechanical": "u32",
+	"ReviewAnchor.startLine": "u32",
+	"ReviewAnchor.endLine": "u32",
 };
 
 /**

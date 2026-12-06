@@ -20,6 +20,7 @@ export * from "./model.ts";
 export * from "./models.ts";
 export * from "./needs-you.ts";
 export * from "./network.ts";
+export * from "./review.ts";
 export * from "./settings.ts";
 export * from "./tasks.ts";
 export * from "./usage.ts";
