@@ -419,7 +419,10 @@ describe("chain: Dispatch → helmd → captain → crew (only Pi faked)", () =>
 		assert.equal(waiting.needs, question);
 		const client = await helm.client();
 		const atAsk = (await client.request("thread.get", { threadId: crewId })).thread;
-		assert.ok(["needs_input", "running"].includes(atAsk.state), atAsk.state);
+		// Not idle at the question; on a loaded machine the captain may already have answered and the
+		// rerun finished by the time thread.get is served, which the events below still check in order.
+		const answered = receivedBy(crewId).length >= 2;
+		assert.ok(["needs_input", "running"].includes(atAsk.state) || answered, atAsk.state);
 
 		// The captain's report names the question; its crew_send starts the thread again.
 		const rerun = await eventAfter(
