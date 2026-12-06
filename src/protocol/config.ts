@@ -488,7 +488,11 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	compaction: {
 		enabled: true,
 		model: "anthropic/claude-haiku-5-5",
-		keepRecentTokens: 25_000,
+		// 15k verbatim since summaries went thin (pointers into the history; agents were at 25k): replay
+		// of 5 agent sessions, 25k → 15k: post-swap context median 58k → 50k, 10% more turns between
+		// compactions, ~4% less prompt-cache cost per 100 turns (docs/DESIGN.md "Compaction").
+		// Dispatch has no history tools, so it keeps 25k.
+		keepRecentTokens: 15_000,
 		minGrowthTokens: 40_000,
 		maxFailures: 2,
 		waitSeconds: 60,
@@ -500,7 +504,13 @@ export const DEFAULT_CONFIG: HelmConfig = {
 			idleCompactMinutes: 0,
 			idleCompactMinTokens: 60_000,
 		},
-		dispatch: { startTokens: 120_000, swapTokens: 160_000, idleCompactMinutes: 0, idleCompactMinTokens: 60_000 },
+		dispatch: {
+			startTokens: 120_000,
+			swapTokens: 160_000,
+			keepRecentTokens: 25_000,
+			idleCompactMinutes: 0,
+			idleCompactMinTokens: 60_000,
+		},
 	},
 	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
 	projects: { root: "" },

@@ -55,7 +55,7 @@ const TEMPLATE = `## Goal
 
 function rules(pointers: boolean): string {
 	const pointerRules = pointers
-		? `- Every message in the conversation starts with its history ref in brackets, like [ref helm-102:3f9a1c0e]. Under Pointers, list up to ${MAX_POINTERS} refs to moments the agent may need again (a user's answer or instruction, a key tool result, a failure output, a report, a design discussion), copying the ref exactly from the conversation or the previous checkpoint. One line each: \`ref\`: what is there.
+		? `- Every message in the conversation starts with its history ref in brackets, like [ref helm-102:3f9a1c0e]. Under Pointers, list up to ${MAX_POINTERS} refs to moments the agent may need again (a user's answer or instruction, a key tool result, a failure output, a report, a design discussion), copying the ref exactly from the conversation or the previous checkpoint. One line each, written \`helm-102:3f9a1c0e\`: what is there. Point to moments worth rereading, not routine steps (file reads, listings and searches can simply be redone).
 - Do not copy details a pointer can recover: tool output, file contents, logs, long lists. Point to them instead.`
 		: `- Under Pointers write "- none".
 - Do not copy tool output, file contents or logs.`;
@@ -165,8 +165,11 @@ export interface Pointer {
 	what: string;
 }
 
-/** One pointer line: `- \`ref\`: what` (backticks and the colon optional). */
-const POINTER_LINE = /^\s*(?:[-*]|\d+\.)\s+`?([A-Za-z0-9][A-Za-z0-9._-]*:[A-Za-z0-9]+)`?\s*(?:[:–—-]\s*)?(.*)$/;
+/** One pointer line: `- \`ref\`: what` (backticks, brackets, a "ref " prefix and the colon optional). */
+const POINTER_LINE =
+	/^\s*(?:[-*]|\d+\.)\s+(?:\*\*)?\[?(?:ref\s+)?`?([A-Za-z0-9][A-Za-z0-9._-]*:[A-Za-z0-9]+)`?\]?(?:\*\*)?\s*(?:[:–—-]\s*)?(.*)$/i;
+
+const BARE_POINTER_LINE = /^\s*(?:[-*]|\d+\.)\s+\[?(?:ref\s+)?`?([A-Za-z0-9]{6,})`?\]?\s*(?:[:–—-]\s*)?(.*)$/i;
 
 export function parsePointer(line: string): Pointer | undefined {
 	const m = POINTER_LINE.exec(line);
@@ -215,10 +218,15 @@ export function cleanPointers(summary: string, known?: ReadonlySet<string>): str
 	const { head, sections } = splitSections(summary);
 	const section = sections.find((s) => /^##\s+Pointers\s*$/i.test(s.heading));
 	if (!section) return summary;
+	// A bare entry id (the model dropped the thread part) is completed from the known refs.
+	const byEntry = new Map<string, string>();
+	for (const ref of known ?? []) byEntry.set(ref.slice(ref.lastIndexOf(":") + 1), ref);
 	const seen = new Set<string>();
 	const kept: string[] = [];
 	for (const line of section.lines) {
-		const p = parsePointer(line);
+		const bare = BARE_POINTER_LINE.exec(line);
+		const full = bare?.[1] ? byEntry.get(bare[1]) : undefined;
+		const p = full ? { ref: full, what: (bare?.[2] ?? "").trim() } : parsePointer(line);
 		if (!p || seen.has(p.ref) || (known && !known.has(p.ref))) continue;
 		seen.add(p.ref);
 		if (kept.length < MAX_POINTERS) kept.push(formatPointer(p));

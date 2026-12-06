@@ -142,7 +142,7 @@ describe("background compaction against the real pi", () => {
 				);
 			assert.ok(paths().includes("boundary"), "a held summary was swapped in at a turn boundary");
 			assert.ok(paths().includes("hook"), "a held summary was applied through session_before_compact");
-			assert.ok(all.every((e) => e.fromHook === true && /## Objective/.test(e.summary ?? "")));
+			assert.ok(all.every((e) => e.fromHook === true && /## Goal/.test(e.summary ?? "")));
 			for (const e of all) assert.ok(entries(sessionFile).some((x) => x.id === e.firstKeptEntryId));
 
 			const last = await ask(c, "What was the code word from the start? Reply with just the code word.");

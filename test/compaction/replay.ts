@@ -23,6 +23,7 @@ import {
 	type ProjectedLike,
 	tokenScale,
 } from "../../src/extension/compaction/plan.ts";
+import { capToolOutputs } from "../../src/extension/compaction/tool-cap.ts";
 
 const { values, positionals } = parseArgs({
 	allowPositionals: true,
@@ -32,6 +33,10 @@ const { values, positionals } = parseArgs({
 		keep: { type: "string", default: "15000" },
 		"min-growth": { type: "string", default: "40000" },
 		latency: { type: "string", default: "1" },
+		/** Tokens of each fake summary (2800: the median of the old full summaries). */
+		"summary-tokens": { type: "string", default: "2800" },
+		/** Cap tool results in the projection as the context hook does (tool-cap.ts). */
+		"tool-cap": { type: "boolean", default: false },
 		verbose: { type: "boolean", default: false },
 	},
 });
@@ -49,7 +54,7 @@ interface Message {
 	timestamp?: number;
 }
 
-const SUMMARY_TOKENS = 2800;
+const SUMMARY_TOKENS = Number(values["summary-tokens"]);
 const PRICE = 5 / 1e6;
 
 function seconds(entry: Entry | undefined, message?: Message): number {
@@ -141,6 +146,7 @@ async function replay(file: string) {
 		];
 		custom.length = 0;
 		swaps.push({ before, after: tokens() });
+		swapTurns.push(turns);
 	}
 	const c = new CompactionController({
 		role: "thread",
@@ -184,6 +190,10 @@ async function replay(file: string) {
 	}
 
 	let cost = 0;
+	let writeCost = 0;
+	let readCost = 0;
+	let turns = 0;
+	const swapTurns: number[] = [];
 	let lastPrompt = 0;
 	let prev: Message | undefined;
 	let prevTime = now;
@@ -208,17 +218,24 @@ async function replay(file: string) {
 			const prompt = tokens();
 			const written = swaps.length && lastPrompt > prompt ? prompt : Math.max(0, prompt - lastPrompt);
 			cost += PRICE * (1.25 * written + 0.1 * (prompt - written));
+			writeCost += PRICE * 1.25 * written;
+			readCost += PRICE * 0.1 * (prompt - written);
+			turns++;
 			lastPrompt = prompt;
 		}
+		const visible = values["tool-cap"]
+			? capToolOutputs([{ ...m, usage: undefined }], () => "t:e").messages[0]
+			: { ...m, usage: undefined };
 		projection.push({
 			sourceEntry: { type: "message", id: `m${++seq}`, message: { role: m.role } },
-			messages: [{ ...m, usage: undefined }],
+			messages: [visible],
 		});
 		prev = m;
 		prevTime = t;
 	}
 	c.dispose();
-	return { overhead, scale, swaps, cost, summaryCalls, summaryInput };
+	const gaps = swapTurns.slice(1).map((t, i) => t - swapTurns[i]!);
+	return { overhead, scale, swaps, cost, writeCost, readCost, turns, gaps, summaryCalls, summaryInput };
 }
 
 const all: number[] = [];
@@ -226,6 +243,10 @@ const ratios: number[] = [];
 let totalCost = 0;
 let totalSwaps = 0;
 let totalSummary = 0;
+let totalTurns = 0;
+let totalWrite = 0;
+let totalRead = 0;
+const allGaps: number[] = [];
 for (const file of positionals) {
 	const r = await replay(file);
 	const after = r.swaps.map((s) => Math.round(s.after / 1000));
@@ -235,6 +256,10 @@ for (const file of positionals) {
 	totalCost += r.cost;
 	totalSwaps += r.swaps.length;
 	totalSummary += r.summaryInput;
+	totalTurns += r.turns;
+	totalWrite += r.writeCost;
+	totalRead += r.readCost;
+	allGaps.push(...r.gaps);
 	console.log(
 		`${file.split("/").pop()}: overhead ${Math.round(r.overhead / 1000)}k, scale ${r.scale.toFixed(2)}, ${r.swaps.length} swaps, before ${before.join(",")}k, after ${after.join(",")}k, summaries ${r.summaryCalls}`,
 	);
@@ -243,4 +268,9 @@ all.sort((a, b) => a - b);
 const q = (p: number) => Math.round((all[Math.floor(p * (all.length - 1))] ?? 0) / 1000);
 console.log(
 	`TOTAL swaps ${totalSwaps}, post-swap k: min ${q(0)} p25 ${q(0.25)} median ${q(0.5)} p75 ${q(0.75)} max ${q(1)}, cache $${totalCost.toFixed(1)}, summary input ${Math.round(totalSummary / 1000)}k, after/before median ${(ratios.sort((a, b) => a - b)[Math.floor(ratios.length / 2)] ?? 0).toFixed(2)}`,
+);
+allGaps.sort((a, b) => a - b);
+const per100 = (x: number) => ((100 * x) / Math.max(1, totalTurns)).toFixed(2);
+console.log(
+	`TURNS ${totalTurns}, turns between swaps median ${allGaps[Math.floor(allGaps.length / 2)] ?? "-"} (n ${allGaps.length}), per 100 turns: cache write $${per100(totalWrite)}, cache read $${per100(totalRead)}, total $${per100(totalWrite + totalRead)}`,
 );

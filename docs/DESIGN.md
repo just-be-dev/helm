@@ -1120,8 +1120,9 @@ modules with their role). Pi compacts by itself only at `contextWindow - reserve
 earlier, opencode-style: a summary written in the background and swapped in later at a boundary.
 
 - **Thresholds** are absolute prompt tokens (`getContextUsage().tokens`, the whole request), per
-  role: agent 120k start / 160k swap, thread 110k / 140k, Dispatch 120k / 160k; 25k kept verbatim
-  (thread 15k). The planner's token counts are its characters / 4 estimate times `tokenScale`
+  role: agent 120k start / 160k swap, thread 110k / 140k, Dispatch 120k / 160k; 15k kept verbatim
+  for agents and threads, 25k for Dispatch (agents went from 25k to 15k with thin summaries: see
+  "Thin summaries" below). The planner's token counts are its characters / 4 estimate times `tokenScale`
   (`plan.ts`): real prompt growth between consecutive assistant calls (their `usage`) over the
   estimate of what came between, pairs straddling the base compaction skipped, clamped to
   0.75-2.5, 1 with nothing to measure. Measured on thread sessions: about 1.65.
@@ -1138,10 +1139,30 @@ earlier, opencode-style: a summary written in the background and swapped in late
   last compaction; system messages left out) go to `summarizeWithModel` (`summarize.ts`):
   `serializeConversation(convertToLlm(...))`, the newest part if too long for the model,
   `ctx.modelRegistry.complete` on `compaction.model` (else the session's model), one nudge if the
-  reply misses a template heading. `prompt.ts` holds the template (Objective, Requirements,
-  Decisions, Work State, Next Move, Relevant Files, Important Context) and the update variant
-  (previous summary plus newer history). Never awaited by Pi; aborted on `session_shutdown` and
+  reply misses a template heading. `prompt.ts` holds the thin template and the update variant
+  (previous summary plus newer history); see "Thin summaries". Never awaited by Pi; aborted on `session_shutdown` and
   when any compaction lands. Status `helm-compaction` while it runs.
+- **Thin summaries** (`prompt.ts`, `summarize.ts`): sections Goal, Current State, Decisions,
+  Next Step, User Preferences, Files & Branches, Errors, Pointers. `planSummary` returns the
+  session entry id of every summarised message (`entryIds`); with `historyThreadId` (the
+  session's `HELM_THREAD_ID`; not for Dispatch, which has no history tools) the transcript puts
+  `[ref <thread>:<entryId>]` before each entry and the model lists up to 15 of them under
+  Pointers. `cleanPointers` keeps only refs it showed (or the previous summary's), completes bare
+  entry ids, drops duplicates. Over `SUMMARY_MAX_TOKENS` (2000, chars / 4) one follow-up asks for
+  a shorter one, then `capSummary` drops lines from the longest section until it fits (headings
+  stay). `finishSummary` appends a `<helm-recall>` note (use `history_read` / `history_search`;
+  agents: NOTES.md and RECENT.md hold the plan) before the state block; both blocks are stripped
+  before an update and from the history index. Replay (`test/compaction/replay.ts
+  --summary-tokens`, `test/compaction/thin-sample.ts` for real summaries): Haiku 4.5 wrote thin
+  summaries of median 1.08k tokens where the same compactions had 1.79k (thread sessions' Helm
+  summaries overall: median 3.2k); with agents at 15k kept, post-swap context median 59k → 50k
+  and ~4% less cache cost per 100 turns on 5 agent sessions; threads (15k kept, unchanged)
+  57k → 51k, ~2%.
+- **Tool-output cap** (`tool-cap.ts`, Pi's `context` event): each tool result's text over 40,000
+  characters (~10k tokens) is cut to head and tail with a marker naming its history ref (the
+  entry holding the result, from `getBranch()` by `toolCallId`) or saying to rerun / read with an
+  offset. Deterministic, so the cached prefix stays stable; the planner's estimate counts results
+  as capped.
 - **Held**: `{ summary, cutEntryId, baseId (the compaction it builds on), model, usage,
   stateBlock }`, saved as a `helm-compaction` custom entry (a boundary draft, or `appendEntry`
   when idle) and restored on `session_start` if `baseId` still matches.
@@ -2335,12 +2356,12 @@ network errors; streaming partial replies; answering needs-you items from the pa
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
   "pi": { "command": "pi", "extraArgs": [], "agentArgs": [], "threadArgs": [],
           "cacheRetention": { "agent": "long", "thread": "default", "dispatch": "long" } },
-  "compaction": { "enabled": true, "model": "anthropic/claude-haiku-5-5", "keepRecentTokens": 25000,
+  "compaction": { "enabled": true, "model": "anthropic/claude-haiku-5-5", "keepRecentTokens": 15000,
                   "minGrowthTokens": 40000, "maxFailures": 2, "waitSeconds": 60,
                   "agent": { "startTokens": 120000, "swapTokens": 160000,
                                "idleCompactMinutes": 50, "idleCompactMinTokens": 60000 },
                   "thread": { "startTokens": 110000, "swapTokens": 140000, "keepRecentTokens": 15000 },
-                  "dispatch": { "startTokens": 120000, "swapTokens": 160000 } },
+                  "dispatch": { "startTokens": 120000, "swapTokens": 160000, "keepRecentTokens": 25000 } },
   "recentWork": { "enabled": true, "model": "", "minIntervalMinutes": 30, "maxEntries": 12 }
 }
 ```

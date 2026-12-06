@@ -56,14 +56,14 @@ import { FakeSession, FakeSummarizer, grow, SETTINGS, templateSummary, tick } fr
 // ---------------------------------------------------------------- config
 
 describe("compaction config", () => {
-	it("has absolute per-role defaults: agent 120k/160k (25k kept), thread 110k/140k (15k kept), 40k growth, haiku", () => {
+	it("has absolute per-role defaults: agent 120k/160k (15k kept), thread 110k/140k (15k kept), 40k growth, haiku", () => {
 		const agent = compactionSettings(DEFAULT_CONFIG, "agent");
 		assert.deepEqual(agent, {
 			enabled: true,
 			model: "anthropic/claude-haiku-5-5",
 			startTokens: 120_000,
 			swapTokens: 160_000,
-			keepRecentTokens: 25_000,
+			keepRecentTokens: 15_000,
 			minGrowthTokens: 40_000,
 			maxFailures: 2,
 			waitMs: 60_000,
@@ -80,6 +80,7 @@ describe("compaction config", () => {
 		assert.ok(workThread.swapTokens - (23_000 + 4_000 + workThread.keepRecentTokens) >= 2 * workThread.minGrowthTokens);
 		assert.equal(workThread.idleCompactMinutes, 0, "only agents compact when idle");
 		assert.equal(compactionSettings(DEFAULT_CONFIG, "dispatch").swapTokens, 160_000);
+		assert.equal(compactionSettings(DEFAULT_CONFIG, "dispatch").keepRecentTokens, 25_000);
 	});
 
 	it("applies shared values and per-role overrides", () => {
@@ -820,6 +821,11 @@ describe("compaction prompt", () => {
 			ref: "helm-agent:ab12",
 			what: "user's answer on X",
 		});
+		assert.deepEqual(parsePointer("- ref helm-34:abb0b8e0: task statement"), {
+			ref: "helm-34:abb0b8e0",
+			what: "task statement",
+		});
+		assert.deepEqual(parsePointer("- [ref helm-34:abb0b8e0] task"), { ref: "helm-34:abb0b8e0", what: "task" });
 		assert.equal(parsePointer("- none"), undefined);
 		assert.equal(parsePointer("- see the logs"), undefined);
 		const lines = Array.from({ length: 20 }, (_, i) => `- \`t-1:e${i}\`: moment ${i}`);
@@ -833,6 +839,13 @@ describe("compaction prompt", () => {
 		assert.match(cleaned, /^- `t-1:e3`: moment 3$/m, "one canonical line per pointer");
 		assert.equal(hasTemplate(cleaned), true);
 		assert.match(cleanPointers(templateSummary("x"), known), /## Pointers\n- none$/);
+		const bare = templateSummary("x").replace(
+			/## Pointers\n- x/,
+			"## Pointers\n- `3f9a1c0e`: bare entry id\n- `ffffff`: unknown",
+		);
+		assert.deepEqual(pointersOf(cleanPointers(bare, new Set(["t-1:3f9a1c0e"]))), [
+			{ ref: "t-1:3f9a1c0e", what: "bare entry id" },
+		]);
 	});
 
 	it("enforces the hard size cap and keeps every heading", () => {

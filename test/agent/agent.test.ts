@@ -45,6 +45,7 @@ describe("agent module", () => {
 			"agent_before_settle",
 			"agent_settled",
 			"before_agent_start",
+			"context",
 			"context_with_system",
 			"session_before_compact",
 			"session_compact",
@@ -175,6 +176,7 @@ describe("agent module", () => {
 		assert.equal(first, undefined, "the summary runs in the background");
 		await waitFor(() => s.summaryCalls === 1 && summaryDone(s));
 		s.turn(10_000);
+		s.turn(10_000);
 		s.tokens = 165_000;
 		type Settle = Array<{ entries: Array<{ type: string; summary?: string; firstKeptEntryId?: string }> } | undefined>;
 		// More than keepRecentTokens arrived since the summary's cut: a catch-up runs first.
@@ -184,7 +186,7 @@ describe("agent module", () => {
 		const [result] = (await api.fire("agent_before_settle", { entries: [], outcome: "completed" }, s)) as Settle;
 		const compaction = result?.entries.find((e) => e.type === "compaction");
 		assert.ok(compaction, "the held summary is swapped in at the boundary");
-		assert.match(compaction.summary ?? "", /## Objective\n- agent history/);
+		assert.match(compaction.summary ?? "", /## Goal\n- agent history/);
 		assert.match(compaction.summary ?? "", /<helm-state>[\s\S]*- board-1 "Fix flaky e2e": idle[\s\S]*<\/helm-state>/);
 		assert.match(compaction.summary ?? "", /\[n1\] Merge helm\/board\/board-1\? \(thread board-1\)/);
 		assert.ok(s.entries.some((e) => e.sourceEntry.id === compaction.firstKeptEntryId));

@@ -41,6 +41,7 @@ describe("thread module", () => {
 			"agent_before_settle",
 			"agent_settled",
 			"before_agent_start",
+			"context",
 			"context_with_system",
 			"session_before_compact",
 			"session_compact",
