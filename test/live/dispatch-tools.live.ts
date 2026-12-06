@@ -139,9 +139,7 @@ describe("dispatch tool allowlist in the real pi", () => {
 			[],
 			"the first request declares only allowed tools (not probe_early, not the late probe_late)",
 		);
-		assert.ok(
-			(requests[0]?.includes("Read") || requests[0]?.includes("read")) && requests[0]?.includes("helm_route"),
-		);
+		assert.ok((requests[0]?.includes("Read") || requests[0]?.includes("read")) && requests[0]?.includes("helm_route"));
 		assert.equal(existsSync(join(home, "ran-probe_late")), false, "probe_late never ran");
 		assert.equal(existsSync(join(home, "ran-probe_early")), false, "probe_early never ran");
 		const messages = (await child.command<{ messages: MessageLike[] }>({ type: "get_messages" })).messages;
