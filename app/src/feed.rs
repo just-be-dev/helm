@@ -755,7 +755,7 @@ pub fn pane(s: &App, k: &Kit) -> El {
         list = list.child(item_view(s, k, item, card, offset));
     }
     if let Some(stream) = &s.stream {
-        list = list.child(view::stream_view(k, &stream.text, &stream.thinking, s.tool.as_deref()));
+        list = list.child(view::stream_view(k, &stream.text, &stream.thinking, s.tool.as_deref(), None));
     } else if s.dispatch.busy {
         list = list.child(view::working(k, s.tool.as_deref()));
     }

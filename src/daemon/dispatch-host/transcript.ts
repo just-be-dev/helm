@@ -42,6 +42,9 @@ interface Entry {
 
 const HELM_TYPES: ReadonlySet<string> = new Set(DISPATCH_ITEM_TYPES);
 
+/** Longest thinking text sent per assistant message; Dispatch's is usually under 1000 characters. */
+const MAX_THINKING = 8000;
+
 function blocks(content: unknown): Array<Record<string, unknown>> {
 	if (!Array.isArray(content)) return [];
 	return content.filter((b): b is Record<string, unknown> => typeof b === "object" && b !== null);
@@ -134,6 +137,13 @@ export function toDispatchItem(entry: Entry, attachmentsDir?: string): DispatchI
 			if (!text && toolCalls.length === 0 && !failed) return undefined;
 			const item: DispatchItem = { ...base, role: "assistant", text };
 			if (toolCalls.length > 0) item.toolCalls = toolCalls;
+			const thinking = blocks(m.content)
+				.filter((b) => b.type === "thinking" && typeof b.thinking === "string")
+				.map((b) => (b.thinking as string).trim())
+				.filter(Boolean)
+				.join("\n\n");
+			if (thinking)
+				item.thinking = thinking.length > MAX_THINKING ? `${thinking.slice(0, MAX_THINKING - 1)}…` : thinking;
 			if (failed && m.stopReason) item.stopReason = m.stopReason;
 			if (failed && m.errorMessage) item.errorMessage = m.errorMessage;
 			if (m.stopReason === "error" && isNetworkError(m.errorMessage)) item.network = true;

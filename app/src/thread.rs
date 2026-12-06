@@ -746,14 +746,18 @@ fn card(k: &Kit, open: &OpenThread, key: &str, title: &str, sub: &str, body: &st
 }
 
 fn thinking(k: &Kit, open: &OpenThread, key: &str, body: &str) -> El {
-    let expanded = is_open(open, key, false);
+    thinking_block(k, key, body, is_open(open, key, false), toggle(key))
+}
+
+/// A collapsible "Thinking" block: also used by the Dispatch transcript, with its own open state.
+pub(crate) fn thinking_block(k: &Kit, key: &str, body: &str, expanded: bool, on_toggle: impl Fn(&mut App) + 'static) -> El {
     let head = row()
         .key(format!("{key}-head"))
         .gap(6.0)
         .center_y()
         .child(chevron(k, expanded))
         .child(text("Thinking").font(k.ty.small.italic()).color(k.c.text_faint))
-        .on_press(toggle(key));
+        .on_press(on_toggle);
     let mut c = col().key(key.to_string()).w_full().shrink().gap(4.0).child(head);
     if expanded {
         c = c.child(

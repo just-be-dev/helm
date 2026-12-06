@@ -138,6 +138,8 @@ pub struct App {
     /// The window's width in points (reported by the root's layout); 0 until the first layout.
     pub win_w: f32,
     pub show_tools: bool,
+    /// Dispatch transcript blocks (thinking) the user opened or closed against their default.
+    pub dispatch_toggled: std::collections::HashSet<String>,
     pub agents_collapsed: bool,
     /// The `icon` scene: draw only the app icon (`mise run app:icon` renders Helm.icns from it).
     pub icon_only: bool,
@@ -238,6 +240,7 @@ impl Default for App {
             inspector: PaneState::new(420.0).range(300.0, 720.0).collapsed(),
             win_w: 0.0,
             show_tools: false,
+            dispatch_toggled: Default::default(),
             agents_collapsed: false,
             icon_only: false,
             feed: Default::default(),
@@ -519,6 +522,10 @@ impl App {
             }
             DispatchEvent::Changed {} => self.read_dispatch(),
             DispatchEvent::Stream { text, thinking, done } => {
+                if self.stream.is_none() {
+                    // A new reply: its live thinking starts at its default (open until the answer).
+                    self.dispatch_toggled.remove("stream-think");
+                }
                 let stream = self.stream.get_or_insert_with(Stream::default);
                 stream.text = text;
                 if let Some(t) = thinking {
@@ -803,6 +810,13 @@ impl App {
             && !open.toggled.remove(key)
         {
             open.toggled.insert(key.to_string());
+        }
+    }
+
+    /// Open or close one block of the Dispatch transcript (a reply's thinking).
+    pub fn toggle_dispatch_block(&mut self, key: &str) {
+        if !self.dispatch_toggled.remove(key) {
+            self.dispatch_toggled.insert(key.to_string());
         }
     }
 

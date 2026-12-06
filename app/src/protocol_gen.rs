@@ -552,6 +552,7 @@ pub struct DispatchItem {
     pub role: String,
     pub text: String,
     pub tool_calls: Option<Vec<String>>,
+    pub thinking: Option<String>,
     pub tool_name: Option<String>,
     pub is_error: bool,
     pub stop_reason: Option<String>,

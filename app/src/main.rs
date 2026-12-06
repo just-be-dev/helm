@@ -197,6 +197,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("dispatch", sample::dispatch),
     scene("mention", sample::mention),
     scene("stream", sample::stream),
+    scene("dispatch-thinking", sample::dispatch_thinking),
     scene("activity", sample::activity),
     scene("needs", sample::needs),
     scene("needs-plan", sample::needs_plan),

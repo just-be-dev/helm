@@ -441,7 +441,7 @@ fn dispatch_pane(s: &App, k: &Kit) -> El {
         }
     }
     if let Some(stream) = &s.stream {
-        list = list.child(stream_view(k, &stream.text, &stream.thinking, s.tool.as_deref()));
+        list = list.child(stream_view(k, &stream.text, &stream.thinking, s.tool.as_deref(), Some(s)));
     } else if s.dispatch.busy {
         list = list.child(working(k, s.tool.as_deref()));
     }
@@ -945,10 +945,14 @@ fn item_view(s: &App, k: &Kit, item: &DispatchItem) -> Option<El> {
 fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
     let tools = item.tool_calls.clone().unwrap_or_default();
     let failed = item.stop_reason.is_some();
-    if item.text.is_empty() && !failed && (!s.show_tools || tools.is_empty()) {
+    let think = item.thinking.as_deref().filter(|t| !t.trim().is_empty());
+    if item.text.is_empty() && !failed && think.is_none() && (!s.show_tools || tools.is_empty()) {
         return None;
     }
     let mut c = col().key(key.clone()).w_full().gap(6.0).child(speaker(k, "Helm", None));
+    if let Some(t) = think {
+        c = c.child(dispatch_thinking(s, k, &format!("{key}-think"), t, false));
+    }
     if !item.text.is_empty() {
         c = c.child(links::markdown(item.text.clone()).selectable(true).code_frame(command_frame(k, None, "Helm")).build(k));
         if let Some(cards) = crate::artifacts::cards(s, k, &key, &item.text) {
@@ -1328,8 +1332,24 @@ pub(crate) fn working(k: &Kit, tool: Option<&str>) -> El {
         .child(text(label).font(k.ty.small).color(k.c.text_faint))
 }
 
-pub(crate) fn stream_view(k: &Kit, body: &str, thinking: &str, tool: Option<&str>) -> El {
+/// A Dispatch reply's thinking as a collapsible block; `default` is its open state until toggled.
+fn dispatch_thinking(s: &App, k: &Kit, key: &str, body: &str, default: bool) -> El {
+    let expanded = default != s.dispatch_toggled.contains(key);
+    let owned = key.to_string();
+    crate::thread::thinking_block(k, key, body.trim(), expanded, move |s: &mut App| s.toggle_dispatch_block(&owned))
+}
+
+/// The reply Dispatch is streaming. With `transcript` (the Transcript view) its thinking shows as a
+/// block, open until the answer starts; without (the feed) only the last line, until the answer starts.
+pub(crate) fn stream_view(k: &Kit, body: &str, thinking: &str, tool: Option<&str>, transcript: Option<&App>) -> El {
     let mut c = col().key("stream").w_full().gap(6.0).child(speaker(k, "Helm", None));
+    if let Some(s) = transcript {
+        if !thinking.trim().is_empty() {
+            c = c.child(dispatch_thinking(s, k, "stream-think", thinking, body.is_empty()));
+        }
+        c = c.child(if body.is_empty() { working(k, tool) } else { links::markdown(body.to_string()).streaming(true).build(k) });
+        return c;
+    }
     if body.is_empty() {
         let hint = if thinking.is_empty() { None } else { Some(one_line(thinking.lines().last().unwrap_or(""), 120)) };
         c = c.child(working(k, tool));

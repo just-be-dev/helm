@@ -104,6 +104,8 @@ export const DispatchItem = MutableStruct({
 	text: Schema.String,
 	/** Assistant messages: names of the tools it called, in order. */
 	toolCalls: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/** Assistant messages: the model's thinking text, when it wrote any (truncated past 8000 characters). */
+	thinking: Schema.optionalKey(Schema.String),
 	/** Tool results. */
 	toolName: Schema.optionalKey(Schema.String),
 	isError: Schema.optionalKey(Schema.Boolean),

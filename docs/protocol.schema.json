@@ -4545,6 +4545,9 @@
 						"type": "string"
 					}
 				},
+				"thinking": {
+					"type": "string"
+				},
 				"toolName": {
 					"type": "string"
 				},

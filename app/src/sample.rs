@@ -507,6 +507,28 @@ pub fn feed_transcript(s: &mut App) {
     s.feed.transcript = true;
 }
 
+/// The Dispatch transcript with thinking: one reply's block closed, one opened, and a streaming
+/// reply whose thinking collapsed once the answer started.
+pub fn dispatch_thinking(s: &mut App) {
+    dispatch(s);
+    s.feed.transcript = true;
+    for item in s.items.iter_mut() {
+        match item.entry_id.as_str() {
+            "e5" => item.thinking = Some("The user wants a status overview. helm_status lists every agent and its running threads; call it first.".into()),
+            "e7" => item.thinking = Some("Board and Docs are running. Board's needs-you item (merge board-3) is still open, so mention it.\n\nOps has no threads: call it idle. A table reads best for two rows.".into()),
+            _ => {}
+        }
+    }
+    s.dispatch_toggled.insert("item-e7-think".into());
+    s.items.push(serde_json::from_value(json!({ "entryId": "e9", "timestamp": "2026-11-24T17:42:00Z", "role": "user", "text": "set up a agent for the billing service in ~/code/billing" })).unwrap());
+    s.dispatch.busy = true;
+    s.stream = Some(Stream {
+        text: "I'll create a **Billing** agent for `~/code/billing`. It will".into(),
+        thinking: "A new agent for a repo: agent_create with the path as its Drive root.".into(),
+        done: false,
+    });
+}
+
 /// Three profiles: main (Pi's own login), Personal with a Claude subscription, Work with a key.
 fn sample_profiles() -> crate::protocol::ProfileListResult {
     sample_profiles_with(json!([{ "provider": "anthropic", "kind": "oauth" }]))
