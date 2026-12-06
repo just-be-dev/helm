@@ -1805,6 +1805,40 @@ pub fn needs_plan(s: &mut App) {
     .unwrap();
 }
 
+/// The decisions plan with `filler` bytes of prose before its `## Emails` section, so the
+/// `notify` and `retention` blocks sit past the 40k characters the panel used to show.
+pub fn long_decisions_doc(filler: usize) -> String {
+    let para = "The booking flow keeps every guest's slot, time zone and call link in one record; the host sees them in the show's calendar and can move or cancel a slot until the day before.\n\n";
+    let mut body = String::new();
+    let mut n = 0;
+    while body.len() < filler {
+        n += 1;
+        body.push_str(&format!("### Detail {n}\n\n{para}"));
+    }
+    let at = DECISIONS_DOC.find("## Emails").unwrap();
+    format!("{}{body}{}", &DECISIONS_DOC[..at], &DECISIONS_DOC[at..])
+}
+
+/// `artifact_decisions` with a document longer than 40k characters: every decision still draws.
+pub fn artifact_long_decisions(s: &mut App) {
+    artifact_long_decisions_sized(s, 45_000);
+}
+
+pub fn artifact_long_decisions_sized(s: &mut App, filler: usize) {
+    artifact_decisions(s);
+    let doc = long_decisions_doc(filler);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    let g = p.got.as_mut().unwrap();
+    for b in &mut g.version.decisions {
+        let start = doc.find(&format!("::decision{{#{}}}", b.id)).unwrap();
+        b.end = start + (b.end - b.start);
+        b.start = start;
+    }
+    p.notes.comments.clear();
+    p.text = Some(doc.clone());
+    g.text = Some(doc);
+}
+
 pub const DECISIONS_DOC: &str = "# Guest booking\n\nGuests book a slot on a show; today the host shares one link by hand.\n\n## Links\n\n\
 ::decision{#booking-link}\nWhich **booking link** model for v1?\n\n```yaml [props]\ntype: choose\noptions:\n  - key: a\n    label: One reusable link per show\n    recommended: true\n  - key: b\n    label: One link per invited guest\n```\n::\n\n\
 ## Emails\n\nEvery booking sends at most one email per person.\n\n\

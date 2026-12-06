@@ -128,12 +128,12 @@ pub fn segments(src: &str, len: usize, blocks: &[DecisionBlock]) -> Vec<Segment>
 
 /// The panel's segments, or none when its document has no blocks to cut at (it then draws as
 /// one markdown, as before).
-pub fn panel_segments(p: &Panel, shown_len: usize) -> Vec<Segment> {
+pub fn panel_segments(p: &Panel) -> Vec<Segment> {
     let (Some(g), Some(t)) = (&p.got, &p.text) else { return Vec::new() };
     if p.kind != "markdown" || p.show_source || g.version.decisions.is_empty() {
         return Vec::new();
     }
-    let segs = segments(t, shown_len.min(t.len()), &g.version.decisions);
+    let segs = segments(t, t.len(), &g.version.decisions);
     if segs.iter().any(|s| s.block.is_some()) { segs } else { Vec::new() }
 }
 

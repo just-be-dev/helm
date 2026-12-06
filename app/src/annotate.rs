@@ -431,8 +431,7 @@ fn commentable(p: &Panel) -> Option<(&str, &str, u32, &str)> {
 
 /// The parts the panel's document is drawn in (none when it is drawn whole).
 fn doc_segments(p: &Panel) -> Vec<crate::decide::Segment> {
-    let shown = p.text.as_deref().map_or(0, |t| crate::artifacts::clipped(t).0.len());
-    crate::decide::panel_segments(p, shown)
+    crate::decide::panel_segments(p)
 }
 
 /// Whether the panel's document takes comments (and so draws the margin when wide).

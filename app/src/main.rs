@@ -269,6 +269,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),
     scene("artifact-decisions", sample::artifact_decisions),
+    scene("artifact-long-decisions", sample::artifact_long_decisions),
     scene("artifact-plan-cancel", sample::artifact_plan_cancel),
     scene("artifact-plan-cancelled", sample::artifact_plan_cancelled),
     scene("artifact-question", sample::artifact_question).size(1600, 1100),

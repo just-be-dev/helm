@@ -27,7 +27,9 @@ use crate::ui;
 pub const LINK_PREFIX: &str = "helm://artifact/";
 /// Text read from disk for the panel (an output file), as the design caps it.
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
-/// Characters of source shown in the panel (HTML, long text); the file has the rest.
+/// Characters of source shown in the panel for HTML, SVG and diagram sources; the file has the
+/// rest. Documents (markdown) are never shortened: their `::decision` blocks must all be drawn,
+/// and `MAX_FILE_BYTES` already bounds them.
 const MAX_SHOWN_CHARS: usize = 40_000;
 /// Output files an agent pane lists before "Show all".
 pub const AGENT_FILES: usize = 8;
@@ -636,7 +638,8 @@ pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
         return note(k, "Loading…");
     }
     let source = |lang: &str, t: &str| {
-        let (shown, cut) = clipped(t);
+        // A document's source is shown whole; other sources are shortened.
+        let (shown, cut) = if lang == "markdown" { (t.to_string(), false) } else { clipped(t) };
         let doc = fenced(lang, &shown);
         let found = crate::find::highlights(s, k, &doc, Vec::new());
         let mut c = col().w_full().gap(6.0).child(Markdown::new(doc).selectable(true).highlights(found).build(k));
@@ -648,23 +651,20 @@ pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
     match (p.kind.as_str(), &p.text) {
         ("markdown", Some(t)) if p.show_source => source("markdown", t),
         ("markdown", Some(t)) => {
-            let (shown, cut) = clipped(t);
+            // Whole: a shortened document would hide decisions the header counts as open.
+            let shown = t.as_str();
             let comments = if p.got.is_some() { crate::annotate::highlights(k, p) } else { Vec::new() };
-            let segs = crate::decide::panel_segments(p, shown.len());
+            let segs = crate::decide::panel_segments(p);
             let doc = col().key(crate::annotate::DOC_KEY).w_full().on_selection_change(|s: &mut App, change, _| s.on_doc_selection(change));
             let doc = if segs.is_empty() {
-                let md = crate::links::markdown(shown.clone()).selectable(true).highlights(crate::find::highlights(s, k, &shown, comments));
+                let md = crate::links::markdown(shown.to_string()).selectable(true).highlights(crate::find::highlights(s, k, shown, comments));
                 doc.child(md.build(k))
             } else {
                 // Cut at the `::decision` blocks: find sees only the text drawn as text.
-                let all = crate::find::highlights(s, k, &crate::decide::masked(&shown, &segs), comments);
-                doc.gap(14.0).children(crate::decide::document(s, k, p, &shown, &segs, &all))
+                let all = crate::find::highlights(s, k, &crate::decide::masked(shown, &segs), comments);
+                doc.gap(14.0).children(crate::decide::document(s, k, p, shown, &segs, &all))
             };
-            let mut c = col().w_full().gap(6.0).child(doc);
-            if cut {
-                c = c.child(note(k, "Shortened here; the file has the rest."));
-            }
-            c
+            col().w_full().gap(6.0).child(doc)
         }
         ("mermaid", Some(t)) if p.show_source => source("", t),
         ("mermaid", Some(t)) => Markdown::new(fenced("mermaid", t)).build(k),

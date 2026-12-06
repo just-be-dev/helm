@@ -280,3 +280,43 @@ fn the_needs_you_item_cancels_the_plan_too() {
     assert_eq!(method, "artifact.cancelDecisions");
     assert!(params.get("version").is_none() && params.get("reason").is_none(), "{params}");
 }
+
+/// A document past the 40k characters the panel once showed draws every decision, the last
+/// included, and its rendered and source views keep the end of the file.
+#[test]
+fn a_long_document_draws_its_last_decision() {
+    let mut s = App::default();
+    crate::sample::artifact_long_decisions(&mut s);
+    let text = s.artifacts.panel.as_ref().unwrap().text.clone().unwrap();
+    assert!(text.chars().count() > 40_000);
+    let last = s.artifacts.panel.as_ref().unwrap().got.as_ref().unwrap().version.decisions.iter().map(|b| b.start).max().unwrap();
+    assert!(last > 40_000, "the last decision sits past the old cut");
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    for i in 0..4 {
+        rt.frame(if i == 0 { 0.0 } else { 0.5 });
+    }
+    for key in ["decision-booking-link", "decision-notify", "decision-retention"] {
+        assert!(rt.find(key).is_some(), "no {key}");
+    }
+    assert_eq!(text_of(&rt, "decision-count").as_deref(), Some("2 of 3 decisions open"));
+    assert!(rt.elements().iter().all(|e| e.text.as_deref().is_none_or(|t| !t.contains("Shortened here"))));
+}
+
+/// Frame time of the panel with long documents (`cargo test -- --ignored --nocapture frame_time`).
+#[test]
+#[ignore]
+fn frame_time_of_long_documents() {
+    for filler in [0, 45_000, 300_000, 1_000_000] {
+        let mut s = App::default();
+        crate::sample::artifact_long_decisions_sized(&mut s, filler);
+        let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+        let t0 = std::time::Instant::now();
+        rt.frame(0.0);
+        let first = t0.elapsed();
+        let t1 = std::time::Instant::now();
+        for _ in 0..10 {
+            rt.frame(0.016);
+        }
+        eprintln!("filler {filler}: first frame {first:?}, next frames {:?} each", t1.elapsed() / 10);
+    }
+}
