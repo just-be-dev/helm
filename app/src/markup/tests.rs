@@ -501,3 +501,74 @@ fn an_existing_helm_agent_only_gets_the_message() {
     assert!(params["text"].as_str().unwrap().starts_with("/to tools "), "{params}");
     assert_eq!(rt.state.markup.sent_note.as_ref().map(|n| n.text.as_str()), Some("Sent 2 annotations to Helm"));
 }
+
+#[test]
+fn pick_takes_the_topmost_layer_over_deeper_content_under_it() {
+    let rt = app(crate::sample::dialog);
+    let (c, t) = ids();
+    let elements = rt.elements();
+    let (x, y) = rt.find("dialog-option-1").expect("the dialog's option");
+    // The content under the dialog is nested deeper than the option; the dialog still wins.
+    let deeper = elements.iter().filter(|e| e.path.starts_with("kit-root/shell/") && contains(e.visible, x, y)).map(depth).max().unwrap_or(0);
+    assert!(deeper > depth(&elements[under(&elements, x, y).unwrap()]), "the content under it is deeper");
+    let p = pick(&elements, x, y, &c, &t).expect("the option");
+    assert_eq!(p.key.as_deref(), Some("dialog-option-1"), "{p:?}");
+    assert_eq!(p.chain[..2], ["modal".to_string(), "dialog".to_string()], "{p:?}");
+    assert_eq!(p.area, "dialog");
+    // Beside the dialog, the scrim (still the modal) is under the pointer, not the shell.
+    let p = pick(&elements, 5.0, 5.0, &c, &t).expect("the scrim");
+    assert_eq!(p.chain.first().map(String::as_str), Some("modal"), "{p:?}");
+    // Without a modal, the window's content is not called one.
+    let rt = app(crate::sample::agent);
+    let elements = rt.elements();
+    let (x, y) = rt.find("composer-send").unwrap();
+    assert!(!pick(&elements, x, y, &c, &t).unwrap().chain.contains(&"modal".to_string()));
+}
+
+#[test]
+fn annotating_a_dialog_keeps_it_open() {
+    let mut rt = app(crate::sample::dialog);
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(rt.state.markup.picking, "the chord works with the dialog open");
+    let (x, y) = rt.find("dialog-option-1").unwrap();
+    hover(&mut rt, x, y);
+    assert_eq!(rt.state.markup.hover.as_ref().and_then(|h| h.key.as_deref()), Some("dialog-option-1"));
+    // Our outline is drawn after (over) the dialog.
+    let elements = rt.elements();
+    let pos = |k: &str| elements.iter().position(|e| e.path.ends_with(k) && !e.exiting);
+    assert!(pos("markup-hover").unwrap() > pos("dialog-d1-dialog").unwrap(), "outline above the modal");
+    click(&mut rt, x, y);
+    assert!(rt.state.markup.editing.is_some(), "the pick opens the note box");
+    assert_eq!(rt.state.dispatch.dialogs.len(), 1, "the click did not answer the dialog");
+    for _ in 0..2 {
+        rt.key(plain(Key::Escape));
+        settle(&mut rt);
+    }
+    assert!(!rt.state.markup.picking && rt.state.markup.editing.is_none(), "Esc twice: note box, then picking");
+    assert_eq!(rt.state.dispatch.dialogs.len(), 1, "Esc stepped back out of picking, not out of the dialog");
+    assert!(rt.find("dialog-d1-dialog").is_some());
+}
+
+#[test]
+fn annotating_the_lightbox_picks_its_image() {
+    let mut rt = app(crate::sample::artifact_image);
+    let (x, y) = rt.find("artifact-picture").unwrap();
+    click(&mut rt, x, y);
+    assert!(rt.state.viewing.is_some());
+    rt.key(toggle());
+    settle(&mut rt);
+    let (x, y) = rt.find("lightbox-image").unwrap();
+    hover(&mut rt, x + 3.0, y + 3.0);
+    hover(&mut rt, x, y);
+    let h = rt.state.markup.hover.clone().expect("hover over the lightbox");
+    assert_eq!(h.chain[..2], ["modal".to_string(), "image viewer".to_string()], "{h:?}");
+    click(&mut rt, x, y);
+    assert!(rt.state.markup.editing.is_some());
+    for _ in 0..2 {
+        rt.key(plain(Key::Escape));
+        settle(&mut rt);
+    }
+    assert!(!rt.state.markup.picking);
+    assert!(rt.state.viewing.is_some(), "the lightbox stays open");
+}
