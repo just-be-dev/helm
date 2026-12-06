@@ -13,6 +13,7 @@ import type { EventLog } from "../store/event-log.ts";
 import type { HelmPaths } from "../store/paths.ts";
 import type { RoutingLog } from "../store/routing-log.ts";
 import type { HelmStore } from "../store/store.ts";
+import type { Clock } from "./clock.ts";
 import type { Lifecycle } from "./lifecycle.ts";
 import type { Logger } from "./log.ts";
 import type { NetworkMonitor } from "./network.ts";
@@ -79,6 +80,8 @@ export interface DaemonContext {
 	 * checked when a call fails on a network error and with backoff while offline.
 	 */
 	readonly network: NetworkMonitor;
+	/** The time source of helmd's timers (`clock.ts`): the system clock, or a test's manual clock. */
+	readonly clock: Clock;
 }
 
 export interface RuntimeStats {

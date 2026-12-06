@@ -39,6 +39,7 @@ import { loadImages } from "../../store/attachments.ts";
 import { needsYouChanged } from "../../store/digest.ts";
 import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
 import { truncateText } from "../../store/store.ts";
+import type { Clock, ClockTimer } from "../clock.ts";
 import type { DaemonContext } from "../context.ts";
 import type { Logger } from "../log.ts";
 import { BillingResolver } from "../usage/billing.ts";
@@ -206,9 +207,9 @@ class ThreadRunner {
 	pending: PendingState;
 	/** Question from crew.ask during the current run; becomes `needs_input` when it settles. */
 	ask: string | undefined;
-	idleTimer: NodeJS.Timeout | undefined;
+	idleTimer: ClockTimer | undefined;
 	/** Captains: fires `compaction.captain.idleCompactMinutes` after the last run, even once the child stopped. */
-	idleCompactTimer: NodeJS.Timeout | undefined;
+	idleCompactTimer: ClockTimer | undefined;
 	/** The idle compaction was decided for this idle period (done or skipped): do not arm it again until a run. */
 	idleCompactHandled = false;
 	/** Last `queue_update` from Pi (real children only). */
@@ -231,16 +232,16 @@ class ThreadRunner {
 	talkStreak = 0;
 	// report wake rate limit (captain threads)
 	reportWakes: number[] = [];
-	wakeRetryTimer: NodeJS.Timeout | undefined;
+	wakeRetryTimer: ClockTimer | undefined;
 	/**
 	 * Report files (crew.report) written while no run was tracked, or by an interrupted run whose
 	 * replacement could not start: listed in the thread's next report.
 	 */
 	reportFiles: string[] = [];
 	/** Waits out the backoff before resuming after a network error (the network is back). */
-	networkTimer: NodeJS.Timeout | undefined;
+	networkTimer: ClockTimer | undefined;
 	/** Waits out the jittered delay before retrying a run that hit a held credential-store lock. */
-	lockTimer: NodeJS.Timeout | undefined;
+	lockTimer: ClockTimer | undefined;
 	/** Lock retries in a row (in memory: a helmd restart starts over). */
 	lockRetries = 0;
 
@@ -332,9 +333,11 @@ export class Supervisor {
 	 */
 	private draining: "off" | "drain" | "pause" = "off";
 	private runSeq = 0;
-	private watchdog: NodeJS.Timeout | undefined;
+	private watchdog: ClockTimer | undefined;
+	/** The time source of every timer and timestamp here (`ctx.clock`). */
+	private readonly clock: Clock;
 	/** Pending checks of held threads whose holder is gone (`holderGone`). */
-	private readonly holdChecks = new Map<string, NodeJS.Timeout>();
+	private readonly holdChecks = new Map<string, ClockTimer>();
 	/** Bumped when Helm's extension code changed (`recycle`); children of older generations stop at idle. */
 	private codeGeneration = 0;
 	/** Watchers of every current child's events (the activity tracker, `activity.ts`). */
@@ -358,6 +361,7 @@ export class Supervisor {
 
 	constructor(ctx: DaemonContext, options: SupervisorOptions = {}) {
 		this.ctx = ctx;
+		this.clock = ctx.clock;
 		this.log = ctx.log.child("supervisor");
 		const limits = ctx.config().limits;
 		this.options = {
@@ -371,7 +375,7 @@ export class Supervisor {
 			maxTalkOnlyReports: options.maxTalkOnlyReports ?? 3,
 			maxReportWakesPerHour: options.maxReportWakesPerHour ?? 60,
 			extensionPath: options.extensionPath === undefined ? extensionEntryPath() : options.extensionPath,
-			now: options.now ?? (() => new Date()),
+			now: options.now ?? (() => new Date(this.clock.now())),
 			sessionInUse: options.sessionInUse ?? ((file) => sessionFileInUse(file)),
 			billing: options.billing ?? defaultBilling(ctx),
 			networkResumeDelaysMs: options.networkResumeDelaysMs ?? NETWORK_RESUME_DELAYS_MS,
@@ -381,8 +385,7 @@ export class Supervisor {
 		this.questions = new QuestionBook(ctx.store);
 		this.slots = new SlotPool(() => this.ctx.config().limits.maxRunningThreads);
 		const tick = Math.max(20, Math.min(30_000, Math.min(this.options.turnTimeoutMs, this.options.stallCheckMs) / 4));
-		this.watchdog = setInterval(() => this.checkRuns(), tick);
-		this.watchdog.unref();
+		this.watchdog = this.clock.setInterval(() => this.checkRuns(), tick);
 		this.offNetwork = ctx.network.onChange((status) => {
 			if (status.state === "online") this.onNetworkBack();
 		});
@@ -529,7 +532,7 @@ export class Supervisor {
 			text: input.text,
 			mode: input.mode ?? "queue",
 			source: input.source,
-			time: new Date().toISOString(),
+			time: new Date(this.clock.now()).toISOString(),
 		};
 		if (input.messageId) delivery.messageId = input.messageId;
 		if (input.shownText !== undefined && input.shownText !== input.text) delivery.shownText = input.shownText;
@@ -585,6 +588,7 @@ export class Supervisor {
 					this.options.commandTimeoutMs,
 					"Pi did not accept the message in time",
 					() => child.compacting === true,
+					this.clock,
 				);
 			} catch (error) {
 				// The child is dying or wedged; keep the message for the next run.
@@ -636,7 +640,7 @@ export class Supervisor {
 	private waitForSlot(r: ThreadRunner): void {
 		if (this.slots.holds(r.id) || this.slots.isWaiting(r.id)) return;
 		const thread = this.thread(r.id);
-		const since = Date.now();
+		const since = this.clock.now();
 		if (!thread.queuedSince) this.updateThread(r.id, { queuedSince: new Date(since).toISOString() });
 		this.slots.enqueue({
 			threadId: r.id,
@@ -700,7 +704,7 @@ export class Supervisor {
 		}
 		if (thread.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
 		const deliveries = r.pending.inbox.splice(0);
-		if (deliveries.length === 0) r.reportWakes.push(Date.now());
+		if (deliveries.length === 0) r.reportWakes.push(this.clock.now());
 		try {
 			await this.startRunLocked(r, deliveries);
 			return true;
@@ -713,22 +717,21 @@ export class Supervisor {
 	/** Whether batched reports may wake this captain now (loop guard and hourly rate limit). */
 	private reportsCanWake(r: ThreadRunner): boolean {
 		if (!r.pending.reports.some((item) => !item.quiet)) return false;
-		const hourAgo = Date.now() - 60 * 60 * 1000;
+		const hourAgo = this.clock.now() - 60 * 60 * 1000;
 		r.reportWakes = r.reportWakes.filter((t) => t > hourAgo);
 		if (r.reportWakes.length < this.options.maxReportWakesPerHour) return true;
 		if (!r.wakeRetryTimer) {
-			const oldest = r.reportWakes[0] ?? Date.now();
+			const oldest = r.reportWakes[0] ?? this.clock.now();
 			this.log.warn(
 				`${r.id}: ${r.reportWakes.length} report wake-ups in the last hour; holding reports until ${new Date(oldest + 60 * 60 * 1000).toISOString()} or the next message`,
 			);
-			r.wakeRetryTimer = setTimeout(
+			r.wakeRetryTimer = this.clock.setTimeout(
 				() => {
 					r.wakeRetryTimer = undefined;
 					this.background(r, "deliver held reports", async () => void (await this.drainLocked(r)));
 				},
-				Math.max(1000, oldest + 60 * 60 * 1000 - Date.now()),
+				Math.max(1000, oldest + 60 * 60 * 1000 - this.clock.now()),
 			);
-			r.wakeRetryTimer.unref();
 		}
 		return false;
 	}
@@ -751,7 +754,7 @@ export class Supervisor {
 	/** Publish `captain.message` for a delivery to a captain thread (used by the handlers). */
 	announceCaptainMessage(threadId: string, d: Omit<Delivery, "time">, outcome: DeliveryOutcome): void {
 		const thread = this.ctx.store.getThread(threadId);
-		if (thread) this.publishCaptainMessage(thread, { ...d, time: new Date().toISOString() }, outcome);
+		if (thread) this.publishCaptainMessage(thread, { ...d, time: new Date(this.clock.now()).toISOString() }, outcome);
 	}
 
 	/** Start a run with `deliveries` (plus anything deferred). The caller holds the lock and a slot. */
@@ -766,7 +769,7 @@ export class Supervisor {
 				text: reportMessage(items),
 				mode: "queue",
 				source: "report",
-				time: new Date().toISOString(),
+				time: new Date(this.clock.now()).toISOString(),
 				reportThreadIds: [...new Set(items.map((item) => item.threadId))],
 			};
 			all.push(report);
@@ -795,7 +798,7 @@ export class Supervisor {
 			error: undefined,
 			queuedSince: undefined,
 			pausedForRestart: undefined,
-			resumedAfterRestart: resumed ? new Date().toISOString() : undefined,
+			resumedAfterRestart: resumed ? new Date(this.clock.now()).toISOString() : undefined,
 			waitingForNetwork: undefined,
 			networkError: undefined,
 		});
@@ -810,6 +813,7 @@ export class Supervisor {
 				this.options.commandTimeoutMs,
 				"Pi did not accept the prompt in time",
 				() => child.compacting === true,
+				this.clock,
 			);
 		} catch (error) {
 			if (r.run === run) r.run = undefined;
@@ -870,7 +874,7 @@ export class Supervisor {
 				text: "",
 				error: message,
 				note: "Its messages are kept and will be delivered with the next one.",
-				time: new Date().toISOString(),
+				time: new Date(this.clock.now()).toISOString(),
 			};
 			if (r.reportFiles.length > 0) item.files = r.reportFiles.splice(0);
 			this.guardedReport(r, after, item, kept, true);
@@ -882,7 +886,7 @@ export class Supervisor {
 		const ended = new Promise<void>((resolve) => {
 			resolveEnded = resolve;
 		});
-		const now = Date.now();
+		const now = this.clock.now();
 		return {
 			id: ++this.runSeq,
 			startedAt: now,
@@ -968,6 +972,7 @@ export class Supervisor {
 					this.options.commandTimeoutMs,
 					"Pi did not accept a carried message in time",
 					() => child.compacting === true,
+					this.clock,
 				);
 				next.deliveries.push(q);
 				if (disposition === "queued") next.queued.push(q);
@@ -992,6 +997,7 @@ export class Supervisor {
 				child.command<{ steering?: string[]; followUp?: string[] } | undefined>({ type: "clear_queue" }),
 				this.options.commandTimeoutMs,
 				"clear_queue timed out",
+				this.clock,
 			);
 			const texts = [...(cleared?.steering ?? []), ...(cleared?.followUp ?? [])];
 			carried = run.queued.filter((d) => {
@@ -1006,7 +1012,7 @@ export class Supervisor {
 			this.log.warn(`${r.id}: clear_queue failed: ${errorMessage(error)}`);
 		}
 		try {
-			await withTimeout(child.abort(), this.options.commandTimeoutMs, "abort timed out");
+			await withTimeout(child.abort(), this.options.commandTimeoutMs, "abort timed out", this.clock);
 		} catch (error) {
 			this.log.warn(`${r.id}: abort failed (${errorMessage(error)}); stopping the process`);
 			await this.killChild(r, `helm could not abort the run (${errorMessage(error)})`);
@@ -1087,7 +1093,7 @@ export class Supervisor {
 			if (onlyIfHeldBy !== undefined && this.thread(threadId).heldBy !== onlyIfHeldBy)
 				return { thread: this.thread(threadId), delivered: 0 };
 			const timer = this.holdChecks.get(threadId);
-			if (timer) clearTimeout(timer);
+			timer?.clear();
 			this.holdChecks.delete(threadId);
 			this.updateThread(threadId, { heldBy: undefined });
 			const delivered = r.pending.inbox.length;
@@ -1105,15 +1111,14 @@ export class Supervisor {
 	holderGone(threadId: string, heldBy: string, attempt = 0): void {
 		if (this.closing || this.ctx.store.getThread(threadId)?.heldBy !== heldBy) return;
 		const existing = this.holdChecks.get(threadId);
-		if (existing) clearTimeout(existing);
+		existing?.clear();
 		const delay = HOLD_CHECK_DELAYS_MS[Math.min(attempt, HOLD_CHECK_DELAYS_MS.length - 1)] ?? 60_000;
-		const timer = setTimeout(() => {
+		const timer = this.clock.setTimeout(() => {
 			this.holdChecks.delete(threadId);
 			void this.checkHold(threadId, heldBy, attempt).catch((error: unknown) =>
 				this.log.error(`${threadId}: could not take the thread back from ${heldBy}`, error),
 			);
 		}, delay);
-		timer.unref();
 		this.holdChecks.set(threadId, timer);
 	}
 
@@ -1258,7 +1263,7 @@ export class Supervisor {
 			}
 		});
 		try {
-			await withTimeout(child.start(), this.options.startTimeoutMs + 5000, "Pi did not start in time");
+			await withTimeout(child.start(), this.options.startTimeoutMs + 5000, "Pi did not start in time", this.clock);
 		} catch (error) {
 			if (r.child === child) {
 				r.child = undefined;
@@ -1268,6 +1273,7 @@ export class Supervisor {
 			await settleWithin(
 				child.stop({ timeoutMs: this.options.stopTimeoutMs }).catch(() => undefined),
 				this.options.stopTimeoutMs + this.options.killWaitMs,
+				this.clock,
 			);
 			throw error;
 		}
@@ -1323,6 +1329,7 @@ export class Supervisor {
 		const ok = await settleWithin(
 			child.stop({ timeoutMs: this.options.stopTimeoutMs }).catch(() => undefined),
 			this.options.stopTimeoutMs + this.options.killWaitMs,
+			this.clock,
 		);
 		if (!ok) this.log.warn(`${r.id}: Pi process (pid ${child.pid ?? "?"}) did not exit in time; abandoned`);
 	}
@@ -1343,7 +1350,7 @@ export class Supervisor {
 		const run = r.run;
 		switch (event.type) {
 			case "pi_event":
-				if (run) run.lastActivity = Date.now();
+				if (run) run.lastActivity = this.clock.now();
 				if (event.event.type === "compaction_start") r.compacting = true;
 				else if (event.event.type === "compaction_end") {
 					r.compacting = false;
@@ -1361,7 +1368,7 @@ export class Supervisor {
 				return;
 			case "run_start":
 				if (run) {
-					run.lastActivity = Date.now();
+					run.lastActivity = this.clock.now();
 					return;
 				}
 				// A run Pi started on its own (a prompt that raced a settle, or an extension).
@@ -1467,7 +1474,7 @@ export class Supervisor {
 				state: "error",
 				text: "",
 				error: message,
-				time: new Date().toISOString(),
+				time: new Date(this.clock.now()).toISOString(),
 			};
 			if (lost.length > 0) item.note = `${lost.length} message(s) queued for it are kept and go with the next one.`;
 			this.guardedReport(r, after, item, run.deliveries, true);
@@ -1507,7 +1514,7 @@ export class Supervisor {
 		const text = settled?.text ?? "";
 		const patch: Partial<Thread> = {
 			usage: addUsage(before.usage, usage),
-			lastTurnAt: new Date().toISOString(),
+			lastTurnAt: new Date(this.clock.now()).toISOString(),
 		};
 		if (text) patch.lastReply = truncateText(text);
 		let thread = this.ctx.store.updateThread(r.id, patch);
@@ -1655,18 +1662,26 @@ export class Supervisor {
 		const child = r.child;
 		if (run.queued.length === 0 || !child || child.status !== "ready" || r.run || child.busy) return [];
 		try {
-			const state = await withTimeout(child.getSessionInfo(), this.options.commandTimeoutMs, "get_state timed out");
+			const state = await withTimeout(
+				child.getSessionInfo(),
+				this.options.commandTimeoutMs,
+				"get_state timed out",
+				this.clock,
+			);
 			if (state.isStreaming || state.pendingMessageCount === 0) return [];
 			const cleared = await withTimeout(
 				child.command<{ steering?: string[]; followUp?: string[] } | undefined>({ type: "clear_queue" }),
 				this.options.commandTimeoutMs,
 				"clear_queue timed out",
+				this.clock,
 			);
 			const texts = [...(cleared?.steering ?? []), ...(cleared?.followUp ?? [])];
 			const recovered: Delivery[] = [];
 			for (const text of texts) {
 				const known = run.queued.find((d) => d.text === text && !recovered.includes(d));
-				recovered.push(known ?? { text, mode: "queue", source: "system", time: new Date().toISOString() });
+				recovered.push(
+					known ?? { text, mode: "queue", source: "system", time: new Date(this.clock.now()).toISOString() },
+				);
 			}
 			run.deliveries = run.deliveries.filter((d) => !recovered.includes(d));
 			if (recovered.length > 0) this.log.info(`${r.id}: re-sending ${recovered.length} message(s) Pi left queued`);
@@ -1823,7 +1838,13 @@ export class Supervisor {
 		// A failed run got nothing done, even when it made tool calls before failing.
 		const talkOnly = state === "error" || (settled?.assistantMessages ?? 0) <= 1 || normalized === r.lastReportText;
 		r.lastReportText = normalized;
-		const item: ReportItem = { threadId: thread.id, name: thread.name, state, text, time: new Date().toISOString() };
+		const item: ReportItem = {
+			threadId: thread.id,
+			name: thread.name,
+			state,
+			text,
+			time: new Date(this.clock.now()).toISOString(),
+		};
 		item.run = formatRunLine(this.ctx.store.getThread(thread.id) ?? thread);
 		if (state === "needs_input" && thread.needs) item.needs = thread.needs;
 		if (error) item.error = error;
@@ -1874,7 +1895,7 @@ export class Supervisor {
 			state: "stopped",
 			text: "",
 			note: "The user stopped this thread.",
-			time: new Date().toISOString(),
+			time: new Date(this.clock.now()).toISOString(),
 		});
 	}
 
@@ -1938,7 +1959,7 @@ export class Supervisor {
 				state: "needs_input",
 				text: "",
 				needs: question,
-				time: new Date().toISOString(),
+				time: new Date(this.clock.now()).toISOString(),
 			});
 			return thread;
 		});
@@ -1952,7 +1973,7 @@ export class Supervisor {
 		this.armIdleCompact(r);
 		// A child on old extension code (`recycle`) stops as soon as it is idle.
 		const seconds = r.childGeneration < this.codeGeneration ? 0 : this.ctx.config().limits.idleStopSeconds;
-		r.idleTimer = setTimeout(
+		r.idleTimer = this.clock.setTimeout(
 			() => {
 				r.idleTimer = undefined;
 				this.background(r, "idle stop", async () => {
@@ -1963,11 +1984,10 @@ export class Supervisor {
 			},
 			Math.max(0, seconds * 1000),
 		);
-		r.idleTimer.unref();
 	}
 
 	private clearIdleTimer(r: ThreadRunner): void {
-		if (r.idleTimer) clearTimeout(r.idleTimer);
+		r.idleTimer?.clear();
 		r.idleTimer = undefined;
 	}
 
@@ -1983,15 +2003,14 @@ export class Supervisor {
 		if (thread?.role !== "captain") return;
 		const s = compactionSettings(this.ctx.config(), "captain");
 		if (!s.enabled || !(s.idleCompactMinutes > 0)) return;
-		r.idleCompactTimer = setTimeout(() => {
+		r.idleCompactTimer = this.clock.setTimeout(() => {
 			r.idleCompactTimer = undefined;
 			this.background(r, "idle compaction", () => this.idleCompact(r));
 		}, s.idleCompactMinutes * 60_000);
-		r.idleCompactTimer.unref();
 	}
 
 	private clearIdleCompact(r: ThreadRunner): void {
-		if (r.idleCompactTimer) clearTimeout(r.idleCompactTimer);
+		r.idleCompactTimer?.clear();
 		r.idleCompactTimer = undefined;
 		r.idleCompactHandled = false;
 	}
@@ -2043,9 +2062,9 @@ export class Supervisor {
 
 	private clearTimers(r: ThreadRunner): void {
 		this.clearIdleTimer(r);
-		if (r.idleCompactTimer) clearTimeout(r.idleCompactTimer);
+		r.idleCompactTimer?.clear();
 		r.idleCompactTimer = undefined;
-		if (r.wakeRetryTimer) clearTimeout(r.wakeRetryTimer);
+		r.wakeRetryTimer?.clear();
 		r.wakeRetryTimer = undefined;
 		this.clearNetworkTimer(r);
 	}
@@ -2053,7 +2072,7 @@ export class Supervisor {
 	/** Turn timeouts and stalled children. */
 	private checkRuns(): void {
 		if (this.closing) return;
-		const now = Date.now();
+		const now = this.clock.now();
 		if (now - this.lastQuestionExpiry >= 60_000) {
 			this.lastQuestionExpiry = now;
 			this.expireQuestions();
@@ -2076,9 +2095,9 @@ export class Supervisor {
 			}
 			if (!run.probing && now - run.lastActivity > this.options.stallCheckMs) {
 				run.probing = true;
-				void withTimeout(child.getSessionInfo(), this.options.commandTimeoutMs, "no answer")
+				void withTimeout(child.getSessionInfo(), this.options.commandTimeoutMs, "no answer", this.clock)
 					.then((info) => {
-						run.lastActivity = Date.now();
+						run.lastActivity = this.clock.now();
 						if (info.isStreaming || r.run !== run) {
 							run.idleProbes = 0;
 							return;
@@ -2088,7 +2107,8 @@ export class Supervisor {
 						// before giving up on the run.
 						run.idleProbes++;
 						if (run.idleProbes < 2) {
-							run.lastActivity = Date.now() - this.options.stallCheckMs + Math.min(5000, this.options.stallCheckMs);
+							run.lastActivity =
+								this.clock.now() - this.options.stallCheckMs + Math.min(5000, this.options.stallCheckMs);
 							return;
 						}
 						this.log.warn(`${r.id}: Pi is idle but its run never settled; ending the run`);
@@ -2152,7 +2172,7 @@ export class Supervisor {
 					state: "interrupted",
 					text: "",
 					note: INTERRUPTED_CREW_NOTE,
-					time: new Date().toISOString(),
+					time: new Date(this.clock.now()).toISOString(),
 				});
 			} else {
 				const r = this.runner(threadId);
@@ -2171,7 +2191,7 @@ export class Supervisor {
 					text: INTERRUPTED_CAPTAIN_NOTE,
 					mode: "queue",
 					source: "system",
-					time: new Date().toISOString(),
+					time: new Date(this.clock.now()).toISOString(),
 				});
 				this.persist(r);
 			}
@@ -2251,7 +2271,7 @@ export class Supervisor {
 
 	/** Mark a thread whose run a draining restart stopped: `interrupted`, resumed by itself later. */
 	private markPaused(r: ThreadRunner): void {
-		this.updateThread(r.id, { state: "interrupted", pausedForRestart: new Date().toISOString() });
+		this.updateThread(r.id, { state: "interrupted", pausedForRestart: new Date(this.clock.now()).toISOString() });
 		this.persist(r);
 	}
 
@@ -2272,7 +2292,7 @@ export class Supervisor {
 				text: note,
 				mode: "queue",
 				source: "system",
-				time: new Date().toISOString(),
+				time: new Date(this.clock.now()).toISOString(),
 				resume: true,
 			};
 			r.pending.inbox.unshift(resume, ...r.pending.deferred.splice(0));
@@ -2297,7 +2317,7 @@ export class Supervisor {
 		);
 		this.updateThread(r.id, {
 			state: "interrupted",
-			waitingForNetwork: new Date().toISOString(),
+			waitingForNetwork: new Date(this.clock.now()).toISOString(),
 			networkError: line,
 		});
 		void this.ctx.network.report(error).then((status) => {
@@ -2312,7 +2332,7 @@ export class Supervisor {
 				text: RESUME_AFTER_NETWORK_NOTE,
 				mode: "queue",
 				source: "system",
-				time: new Date().toISOString(),
+				time: new Date(this.clock.now()).toISOString(),
 				network: true,
 			};
 			r.pending.inbox.unshift(resume, ...r.pending.deferred.splice(0));
@@ -2327,15 +2347,14 @@ export class Supervisor {
 		const delays = this.options.networkResumeDelaysMs;
 		const attempt = Math.max(1, r.pending.networkResumes ?? 1);
 		const delay = delays[Math.min(attempt - 1, delays.length - 1)] ?? 0;
-		r.networkTimer = setTimeout(() => {
+		r.networkTimer = this.clock.setTimeout(() => {
 			r.networkTimer = undefined;
 			this.background(r, "resume after a network error", async () => void (await this.drainLocked(r)));
 		}, delay);
-		r.networkTimer.unref?.();
 	}
 
 	private clearNetworkTimer(r: ThreadRunner): void {
-		if (r.networkTimer) clearTimeout(r.networkTimer);
+		r.networkTimer?.clear();
 		r.networkTimer = undefined;
 	}
 
@@ -2353,7 +2372,7 @@ export class Supervisor {
 				text: RESUME_AFTER_LOCK_NOTE,
 				mode: "queue",
 				source: "system",
-				time: new Date().toISOString(),
+				time: new Date(this.clock.now()).toISOString(),
 				lock: true,
 			};
 			r.pending.inbox.unshift(note, ...r.pending.deferred.splice(0));
@@ -2365,20 +2384,19 @@ export class Supervisor {
 			`${r.id}: run failed on a held credential-store lock (${networkErrorLine(error)}); retrying in ${delay} ms (attempt ${r.lockRetries} of ${MAX_LOCK_RETRIES})`,
 		);
 		this.updateThread(r.id, { state: "interrupted" });
-		if (r.lockTimer) clearTimeout(r.lockTimer);
-		r.lockTimer = setTimeout(() => {
+		r.lockTimer?.clear();
+		r.lockTimer = this.clock.setTimeout(() => {
 			r.lockTimer = undefined;
 			if (this.closing) return;
 			this.background(r, "retry after a held credential-store lock", async () => void (await this.drainLocked(r)));
 		}, delay);
-		r.lockTimer.unref?.();
 	}
 
 	/** A stop, release or hold ends a wait for the network: nothing resumes by itself. */
 	private cancelNetworkWait(r: ThreadRunner): void {
 		this.clearNetworkTimer(r);
 		// Nor does a pending credential-lock retry.
-		if (r.lockTimer) clearTimeout(r.lockTimer);
+		r.lockTimer?.clear();
 		r.lockTimer = undefined;
 		r.lockRetries = 0;
 		const before = r.pending.inbox.length;
@@ -2447,9 +2465,9 @@ export class Supervisor {
 		const killWaitMs = options.force ? Math.min(this.options.killWaitMs, FORCE_STOP_MS) : this.options.killWaitMs;
 		this.closing = true;
 		this.offNetwork?.();
-		if (this.watchdog) clearInterval(this.watchdog);
+		this.watchdog?.clear();
 		this.watchdog = undefined;
-		for (const timer of this.holdChecks.values()) clearTimeout(timer);
+		for (const timer of this.holdChecks.values()) timer.clear();
 		this.holdChecks.clear();
 		const runners = [...this.runners.values()];
 		for (const r of runners) {
@@ -2470,6 +2488,7 @@ export class Supervisor {
 				const ok = await settleWithin(
 					child.stop({ timeoutMs: stopTimeoutMs }).catch(() => undefined),
 					stopTimeoutMs + killWaitMs,
+					this.clock,
 				);
 				if (!ok) this.log.warn(`${r.id}: Pi process did not exit during shutdown`);
 				r.childOff?.();

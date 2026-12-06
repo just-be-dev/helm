@@ -11,6 +11,7 @@
 import { randomBytes } from "node:crypto";
 import { invalidParams, notFound } from "../../protocol/errors.ts";
 import type { Schedule, ScheduleSpec } from "../../protocol/model.ts";
+import type { ClockTimer } from "../clock.ts";
 import type { DaemonContext } from "../context.ts";
 import { initialNextRun, nextDue, validateSpec } from "./schedule-time.ts";
 import type { Supervisor } from "./supervisor.ts";
@@ -32,7 +33,7 @@ export class Scheduler {
 	private readonly supervisor: Supervisor;
 	private readonly now: () => Date;
 	private readonly tickMs: number;
-	private timer: NodeJS.Timeout | undefined;
+	private timer: ClockTimer | undefined;
 	private running = false;
 	private stopped = false;
 
@@ -51,7 +52,7 @@ export class Scheduler {
 
 	stop(): void {
 		this.stopped = true;
-		if (this.timer) clearTimeout(this.timer);
+		this.timer?.clear();
 		this.timer = undefined;
 	}
 
@@ -133,12 +134,11 @@ export class Scheduler {
 
 	private arm(delayMs: number): void {
 		if (this.stopped) return;
-		if (this.timer) clearTimeout(this.timer);
-		this.timer = setTimeout(() => {
+		this.timer?.clear();
+		this.timer = this.ctx.clock.setTimeout(() => {
 			this.timer = undefined;
 			void this.tick();
 		}, delayMs);
-		this.timer.unref();
 	}
 
 	/** Fire every due schedule, then sleep until the next one. Exposed for tests. */

@@ -21,22 +21,7 @@ import { findPi } from "../../src/cli/pi.ts";
 import { HelmClient } from "../../src/client/index.ts";
 import type { HelmConfigFile, Thread } from "../../src/protocol/index.ts";
 import { helmPaths } from "../../src/store/paths.ts";
-import { sleep, tempHome, testEnv } from "../helpers.ts";
-
-/** Poll an async check until it returns a truthy value. */
-async function waitFor<T>(
-	check: () => Promise<T | undefined | false> | T | undefined | false,
-	timeoutMs: number,
-	stepMs = 200,
-): Promise<T> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		const value = await check();
-		if (value) return value;
-		await sleep(stepMs);
-	}
-	throw new Error("waitFor timed out");
-}
+import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
 
 const BIN = fileURLToPath(new URL("../../bin/helm", import.meta.url));
 const HAIKU = "anthropic/claude-haiku-4-5";

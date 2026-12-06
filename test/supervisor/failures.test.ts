@@ -8,10 +8,11 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { HelmClient } from "../../src/client/index.ts";
+import { ManualClock } from "../../src/daemon/clock.ts";
 import { type FakePiChild, FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { PiChildOptions } from "../../src/pi-child/types.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
-import { deferred, sleep, tempHome, waitFor } from "../helpers.ts";
+import { advanceUntil, deferred, sleep, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "./harness.ts";
 
 const FAST = {
@@ -44,8 +45,8 @@ describe("supervisor: failures and races", () => {
 		cleanup();
 	});
 
-	async function captainWithCrew(world: FakePiWorld, config = {}, plugin = {}): Promise<Harness> {
-		h = await boot(home, { world, config, plugin: { ...FAST, ...plugin } });
+	async function captainWithCrew(world: FakePiWorld, config = {}, plugin = {}, clock?: ManualClock): Promise<Harness> {
+		h = await boot(home, { world, config, plugin: { ...FAST, ...plugin }, ...(clock ? { clock } : {}) });
 		await h.client.request("captain.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-captain").state === "idle");
 		return h;
@@ -90,11 +91,15 @@ describe("supervisor: failures and races", () => {
 				return { text: "never", delayMs: 60_000 };
 			},
 		});
-		// The limit also applies to the captain's first (instant) run, so it leaves room for a
-		// loaded machine.
-		const h = await captainWithCrew(world, {}, { turnTimeoutMs: 1000 });
+		// helmd's clock is manual: the turn timeout fires when the test says so, however busy the machine.
+		const clock = new ManualClock();
+		const h = await captainWithCrew(world, {}, { turnTimeoutMs: 1000 }, clock);
 		await h.client.request("thread.start", { captainId: "board", name: "A", task: "slow" });
-		const err = await h.event("thread.state", (e) => e.threadId === "board-1" && e.state === "error", 5000);
+		await waitFor(() => h.supervisor.thread("board-1").state === "running");
+		const erroring = h.event("thread.state", (e) => e.threadId === "board-1" && e.state === "error", 5000);
+		// The turn timeout, then the abort and its settling (also on helmd's clock).
+		await advanceUntil(clock, () => h.supervisor.thread("board-1").state === "error", 100);
+		const err = await erroring;
 		assert.match(err.error ?? "", /longer than/);
 		assertNoOrphanRunning(h);
 		const reply = h.eventsOf("thread.reply").find((e) => e.threadId === "board-1");
@@ -102,7 +107,8 @@ describe("supervisor: failures and races", () => {
 
 		await h.client.request("thread.send", { threadId: "board-1", text: "hang hard" });
 		await waitFor(() => h.supervisor.thread("board-1").state === "running");
-		await waitFor(() => h.supervisor.thread("board-1").state === "error", 5000);
+		// The turn timeout, then the abort's command timeout, then the kill wait.
+		await advanceUntil(clock, () => h.supervisor.thread("board-1").state === "error", 100);
 		assert.equal(h.supervisor.hasProcess("board-1"), false);
 		assertNoOrphanRunning(h);
 		assert.ok(h.logs.some((l) => l.includes("abort failed")));

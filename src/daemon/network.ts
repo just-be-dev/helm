@@ -14,6 +14,7 @@
 import { connect } from "node:net";
 import type { NetworkState, NetworkStatus } from "../protocol/network.ts";
 import { networkErrorLine } from "../protocol/network.ts";
+import { type Clock, type ClockTimer, systemClock } from "./clock.ts";
 
 /**
  * Resolves when the network answered; rejects with the reason it did not. `hosts`: hosts the
@@ -26,8 +27,8 @@ export interface NetworkMonitorOptions {
 	probe?: NetworkProbe;
 	/** Delays between checks while offline; the last one repeats. Default 2 s, 5 s, 10 s, 20 s, 30 s, 60 s. */
 	backoffMs?: readonly number[];
-	/** Clock (tests). */
-	now?: () => number;
+	/** The time source of the backoff (`ctx.clock`). Default the system clock. */
+	clock?: Clock;
 	/** Told about every transition (helmd publishes `network.changed`). */
 	onChange?: (status: NetworkStatus, offlineSince: string | undefined) => void;
 	log?: { info(message: string): void; warn(message: string): void };
@@ -78,7 +79,7 @@ export class NetworkMonitor {
 	private lastError: string | undefined;
 	private nextCheckAt: number | undefined;
 	private attempt = 0;
-	private timer: NodeJS.Timeout | undefined;
+	private timer: ClockTimer | undefined;
 	private checking: Promise<NetworkStatus> | undefined;
 	private disposed = false;
 	private readonly listeners = new Set<(status: NetworkStatus) => void>();
@@ -86,15 +87,15 @@ export class NetworkMonitor {
 	private readonly failingHosts = new Set<string>();
 	private readonly probe: NetworkProbe;
 	private readonly backoffMs: readonly number[];
-	private readonly now: () => number;
+	private readonly clock: Clock;
 	private readonly options: NetworkMonitorOptions;
 
 	constructor(options: NetworkMonitorOptions = {}) {
 		this.options = options;
 		this.probe = options.probe ?? tcpProbe();
 		this.backoffMs = options.backoffMs && options.backoffMs.length > 0 ? options.backoffMs : DEFAULT_NETWORK_BACKOFF_MS;
-		this.now = options.now ?? Date.now;
-		this.since = new Date(this.now()).toISOString();
+		this.clock = options.clock ?? systemClock;
+		this.since = new Date(this.clock.now()).toISOString();
 	}
 
 	get online(): boolean {
@@ -160,7 +161,7 @@ export class NetworkMonitor {
 
 	dispose(): void {
 		this.disposed = true;
-		if (this.timer) clearTimeout(this.timer);
+		this.timer?.clear();
 		this.timer = undefined;
 		this.listeners.clear();
 	}
@@ -176,7 +177,7 @@ export class NetworkMonitor {
 	}
 
 	private setOnline(): void {
-		if (this.timer) clearTimeout(this.timer);
+		this.timer?.clear();
 		this.timer = undefined;
 		this.nextCheckAt = undefined;
 		this.attempt = 0;
@@ -184,7 +185,7 @@ export class NetworkMonitor {
 		if (this.state === "online") return;
 		const offlineSince = this.since;
 		this.state = "online";
-		this.since = new Date(this.now()).toISOString();
+		this.since = new Date(this.clock.now()).toISOString();
 		this.lastError = undefined;
 		this.options.log?.info(`network: back online (offline since ${offlineSince})`);
 		this.emit(offlineSince);
@@ -195,7 +196,7 @@ export class NetworkMonitor {
 		this.lastError = error;
 		if (was === "online") {
 			this.state = "offline";
-			this.since = new Date(this.now()).toISOString();
+			this.since = new Date(this.clock.now()).toISOString();
 			this.attempt = 0;
 		}
 		this.scheduleCheck();
@@ -207,15 +208,14 @@ export class NetworkMonitor {
 
 	private scheduleCheck(): void {
 		if (this.disposed) return;
-		if (this.timer) clearTimeout(this.timer);
+		this.timer?.clear();
 		const delay = this.backoffMs[Math.min(this.attempt, this.backoffMs.length - 1)] ?? 60_000;
 		this.attempt++;
-		this.nextCheckAt = this.now() + delay;
-		this.timer = setTimeout(() => {
+		this.nextCheckAt = this.clock.now() + delay;
+		this.timer = this.clock.setTimeout(() => {
 			this.timer = undefined;
 			void this.check();
 		}, delay);
-		this.timer.unref?.();
 	}
 
 	private emit(offlineSince: string | undefined): void {

@@ -7,15 +7,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ClassifierApi, ClassifierModel, ClassifierResult } from "@earendil-works/pi-ai";
 import {
-	buildProfileContext,
-	PROFILE_QUESTION_ID,
-	chooseProfile,
-} from "../../src/extension/dispatch/profile-choice.ts";
-import {
 	type ChoiceResult,
 	PiRegistryClassifier,
 	type RouteClassifier,
 } from "../../src/extension/dispatch/classifier.ts";
+import {
+	buildProfileContext,
+	chooseProfile,
+	PROFILE_QUESTION_ID,
+} from "../../src/extension/dispatch/profile-choice.ts";
 import type { ProfileInfo, ProfileListResult } from "../../src/protocol/profiles.ts";
 
 function profile(id: string, description?: string): ProfileInfo {

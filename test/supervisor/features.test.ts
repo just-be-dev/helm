@@ -3,28 +3,17 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { nextDue, validateSpec } from "../../src/daemon/supervisor/schedule-time.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
-import { tempHome, waitFor } from "../helpers.ts";
+import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
 
-const git = (cwd: string, ...args: string[]): string =>
-	execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).trim();
-
-function makeRepo(dir: string): void {
-	mkdirSync(join(dir, "app"), { recursive: true });
-	git(dir, "init", "-q", "-b", "main");
-	git(dir, "config", "user.email", "t@example.com");
-	git(dir, "config", "user.name", "t");
-	writeFileSync(join(dir, "app", "README.md"), "hi\n");
-	git(dir, "add", ".");
-	git(dir, "commit", "-q", "-m", "init");
-}
+/** The project repository: `app/README.md` in one commit on main. */
+const APP_REPO = { "app/README.md": "hi\n" };
 
 describe("schedule times", () => {
 	it("computes interval, daily, and once times without catching up", () => {
@@ -150,7 +139,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 
 	it("runs crew of a git project in its own worktree and branch, and keeps it on archive", async () => {
 		const repo = join(home, "proj");
-		makeRepo(repo);
+		makeRepo(repo, APP_REPO);
 		h = await boot(home);
 		await h.client.request("captain.create", {
 			name: "Board",
@@ -205,7 +194,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 
 	it("worktree.list and worktree.remove: only finished worktrees go, never forced, branches only when merged", async () => {
 		const repo = join(home, "proj");
-		makeRepo(repo);
+		makeRepo(repo, APP_REPO);
 		h = await boot(home);
 		await h.client.request("captain.create", { name: "Board", purpose: "p", projectDir: repo, firstMessage: "hi" });
 		const start = async (name: string) =>
@@ -269,7 +258,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 
 	it("crew_start with a cwd in the project still gets a worktree, working in that place of it", async () => {
 		const repo = join(home, "proj");
-		makeRepo(repo);
+		makeRepo(repo, APP_REPO);
 		mkdirSync(join(repo, "app", "src"));
 		writeFileSync(join(repo, "app", "src", "x.ts"), "x\n");
 		git(repo, "add", ".");
