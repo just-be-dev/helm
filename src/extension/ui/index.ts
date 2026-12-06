@@ -230,7 +230,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	const [digestCmd, helmCmd, threadCmd, activityCmd, needsCmd] = UI_COMMANDS;
 
 	pi.registerCommand(needsCmd, {
-		description: `Answer what captains need from you (/needs [item] [answer]; also ${NEEDS_SHORTCUT})`,
+		description: `Answer what agents need from you (/needs [item] [answer]; also ${NEEDS_SHORTCUT})`,
 		getArgumentCompletions: (prefix) => {
 			const items = needEntries(ui?.agents() ?? [])
 				.filter((e) => e.item.id.startsWith(prefix.trim()))
@@ -247,7 +247,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	});
 
 	pi.registerShortcut(NEEDS_SHORTCUT, {
-		description: "Open what captains need from you (/needs)",
+		description: "Open what agents need from you (/needs)",
 		handler: async (ctx) => {
 			try {
 				if (ctx.mode !== "tui") return;
@@ -259,7 +259,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	});
 
 	pi.registerCommand(digestCmd, {
-		description: "Show the Helm digest: all captains, or one (/digest <captain>)",
+		description: "Show the Helm digest: all agents, or one (/digest <agent>)",
 		getArgumentCompletions: (prefix) => {
 			const items = agentCompletions(ui?.agents() ?? [], prefix);
 			return items.length ? items : null;
@@ -274,7 +274,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	});
 
 	pi.registerCommand(helmCmd, {
-		description: "Open the Helm dashboard: captains, crew, transcripts; message, stop, archive",
+		description: "Open the Helm dashboard: agents, threads, transcripts; message, stop, archive",
 		handler: async (_args, ctx) => {
 			try {
 				await helmCommand(pi, helm, startUi(ctx), ctx, show);
@@ -285,7 +285,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	});
 
 	pi.registerCommand(activityCmd, {
-		description: "Show what running captains and crew are doing now (/activity [thread] for one thread's steps)",
+		description: "Show what running agents and threads are doing now (/activity [thread] for one thread's steps)",
 		getArgumentCompletions: (prefix) => {
 			const items = threadCompletions(ui?.sync.snapshot.threads ?? [], prefix);
 			return items.length ? items : null;
@@ -417,8 +417,8 @@ async function digestCommand(ui: DispatchUi, ctx: ExtensionCommandContext, arg: 
 	let agentId: string | undefined;
 	if (arg) {
 		const matches = matchAgents(ui.agents(), arg);
-		if (matches.length === 0) throw new Error(`No captain matches "${arg}".`);
-		const chosen = await pick(ctx, `Which captain?`, matches, (c) => `${c.name} (${c.agentId})`);
+		if (matches.length === 0) throw new Error(`No agent matches "${arg}".`);
+		const chosen = await pick(ctx, `Which agent?`, matches, (c) => `${c.name} (${c.agentId})`);
 		if (!chosen) return;
 		agentId = chosen.agentId;
 	}
@@ -570,7 +570,7 @@ async function helmCommand(
 		...widgetLines(snap, RPC_WIDTH).slice(0, 1),
 		...dashboardText(buildDashboardRows(snap.agents, snap.threads ?? [], Date.now())),
 		"",
-		"/thread <id> shows a transcript; /to <captain> <message> sends one.",
+		"/thread <id> shows a transcript; /to <agent> <message> sends one.",
 	];
 	const data: DashboardViewData = { lines, fetchedAt: new Date().toISOString() };
 	show(ctx, UI_ENTRY.dashboard, data, lines.join("\n"));

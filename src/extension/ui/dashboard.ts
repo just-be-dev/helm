@@ -54,9 +54,9 @@ interface Detail {
 	error?: string;
 }
 
-/** Title of the detail pane: the agent, or the crew thread's id and name. */
+/** Title of the detail pane: the agent, or the thread's id and name. */
 function selectionTitle(row: DashboardRow): string {
-	if (row.kind === "agent") return `${row.label} · captain`;
+	if (row.kind === "agent") return `${row.label} · agent`;
 	return row.name ? `${row.label} · ${row.name}` : row.label;
 }
 
@@ -253,7 +253,7 @@ export class HelmDashboard implements Component, Focusable {
 		} else if (data === "s") {
 			this.mode = { kind: "confirm", action: "stop", threadId: row.threadId };
 		} else if (data === "a") {
-			if (row.kind === "agent") this.setFlash("archive a captain with /captain archive", "error");
+			if (row.kind === "agent") this.setFlash("archive an agent with /agent archive", "error");
 			else this.mode = { kind: "confirm", action: "archive", threadId: row.threadId };
 		}
 	}
@@ -355,7 +355,7 @@ export class HelmDashboard implements Component, Focusable {
 		if (this.rows.length === 0) {
 			const snap = this.actions.snapshot();
 			const text =
-				snap.syncedAt === undefined ? "Not connected to helmd yet." : "No captains yet. Create one with /captain new.";
+				snap.syncedAt === undefined ? "Not connected to helmd yet." : "No agents yet. Create one with /agent new.";
 			return [s.fg("dim", text), ...Array(Math.max(0, height - 1)).fill("")];
 		}
 		const index = Math.max(

@@ -159,7 +159,7 @@ function plainRow(c: AgentDigest, kind: "trouble" | "running" | "idle"): WidgetR
 		infoShort = ["no network", counts.infoShort].filter(Boolean).join(" · ");
 		infoTone = "muted";
 	} else if (kind === "trouble") {
-		const what = c.agentThreadState === "error" ? "captain error" : "captain interrupted";
+		const what = c.agentThreadState === "error" ? "agent error" : "agent interrupted";
 		info = [what, counts.info].filter(Boolean).join(" · ");
 		infoShort = [c.agentThreadState === "error" ? "error" : "interrupted", counts.infoShort]
 			.filter(Boolean)
@@ -207,7 +207,7 @@ function header(snap: UiSnapshot, t: Totals, nowMs: number): WidgetHeader {
 	}
 	if (t.agents === 0) {
 		state = "empty";
-		segments.push({ text: "no captains yet", tone: "muted" });
+		segments.push({ text: "no agents yet", tone: "muted" });
 	} else {
 		if (t.needsYou > 0)
 			segments.push({ text: `${t.needsYou} need${t.needsYou === 1 ? "s" : ""} you`, tone: "warning", bold: true });
@@ -248,7 +248,7 @@ export function buildWidgetModel(snap: UiSnapshot, options: WidgetOptions): Widg
 			marker: " ",
 			markerTone: "dim",
 			name: "",
-			text: "Say what you are working on, or /captain new",
+			text: "Say what you are working on, or /agent new",
 			textTone: "dim",
 			info: "",
 			infoShort: "",
@@ -458,7 +458,7 @@ export function footerStatus(snap: UiSnapshot, style: Style = PLAIN): string {
 		const label = snap.stoppedOnPurpose ? "stopped" : snap.connection === "offline" ? "offline" : "reconnecting";
 		parts.push(style.fg("warning", label));
 	}
-	if (t.agents === 0) parts.push(style.fg("muted", "no captains"));
+	if (t.agents === 0) parts.push(style.fg("muted", "no agents"));
 	else {
 		if (t.needsYou > 0) parts.push(style.fg("warning", `⚑ ${t.needsYou} need${t.needsYou === 1 ? "s" : ""} you`));
 		if (t.running > 0) parts.push(style.fg("accent", `● ${t.running} running`));

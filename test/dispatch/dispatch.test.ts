@@ -181,7 +181,7 @@ describe("Dispatch module", () => {
 		const unknown = await provider.getSuggestions(["@garden"], 0, 7, { signal });
 		assert.deepEqual(
 			unknown?.items.map((i) => i.label),
-			["Create captain “garden”"],
+			["Create agent “garden”"],
 		);
 		const applied = provider.applyCompletion(["@garden"], 0, 7, unknown!.items[0]!, unknown!.prefix);
 		assert.deepEqual(applied.lines, ["@garden "]);
@@ -677,7 +677,7 @@ describe("Dispatch module", () => {
 		assert.equal(world.agents.has("nobody"), false);
 	});
 
-	it("/to sends with a delivery mode; /captain new and list work from an empty state", async () => {
+	it("/to sends with a delivery mode; /agent new and list work from an empty state", async () => {
 		await pi.commands.get("to")!.handler("docs !steer stop and summarize", pi.ctx());
 		assert.equal(world.sends[0]?.mode, "steer");
 		assert.equal(world.sends[0]?.text, "stop and summarize");
@@ -685,10 +685,10 @@ describe("Dispatch module", () => {
 
 		world.agents.clear();
 		await pi.commands.get("agent")!.handler("list", pi.ctx());
-		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /No captains yet/u);
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /No agents yet/u);
 		await pi.commands.get("agent")!.handler("new Notes: A CLI for my notes --alias n --dir /tmp/notes", pi.ctx());
 		assert.equal(world.agents.get("notes")?.agent.alias, "n");
-		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /Created captain Notes/u);
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /Created agent Notes/u);
 	});
 
 	it("/captain set changes a captain's settings after checking the models with Pi; helm_captain_update can too", async () => {
@@ -729,7 +729,7 @@ describe("Dispatch module", () => {
 			content: Array<{ text: string }>;
 		};
 		assert.deepEqual(world.updates.at(-1)?.patch, { limits: { maxThreads: 4 } });
-		assert.match(tool.content[0]?.text ?? "", /max crew: 4/u);
+		assert.match(tool.content[0]?.text ?? "", /max threads: 4/u);
 	});
 
 	it("escalation tools: helm_route sends the escalated message once; helm_agent_create creates", async () => {
@@ -1051,7 +1051,7 @@ describe("Dispatch module", () => {
 		assert.equal(recentCalls[1]?.method, "work.summarize");
 		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /A new summary is being written/u);
 		await pi.commands.get("recent")!.handler("", pi.ctx());
-		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /Usage: \/recent <captain>/u);
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /Usage: \/recent <agent>/u);
 		await pi.commands.get("recent")!.handler("nobody", pi.ctx());
 		assert.equal(pi.rec.notifications.at(-1)?.type, "warning");
 	});

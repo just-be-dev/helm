@@ -195,9 +195,9 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 			const wanted: Array<[string, string]> = [
 				["dispatch", config.models.dispatch],
 				["agent", config.models.agent],
-				["crew coding", config.models.thread.coding],
-				["crew simple", config.models.thread.simple],
-				["crew trivial", config.models.thread.trivial],
+				["thread coding", config.models.thread.coding],
+				["thread simple", config.models.thread.simple],
+				["thread trivial", config.models.thread.trivial],
 			];
 			for (const [use, model] of wanted) {
 				add(

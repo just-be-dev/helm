@@ -63,7 +63,7 @@ export function formatProfile(c: ProfileInfo): string {
 		`${c.name} (${c.id})${flags ? ` [${flags}]` : ""}`,
 		`  description: ${c.description ?? "(none)"}`,
 		`  credentials: ${describeProfileCredentials(c)}`,
-		`  captains:    ${c.agents.length ? c.agents.join(", ") : "(none)"}`,
+		`  agents:    ${c.agents.length ? c.agents.join(", ") : "(none)"}`,
 		`  agent dir:   ${c.agentDir}`,
 	].join("\n");
 }
@@ -159,7 +159,7 @@ export async function profileCommand(
 			const { profile } = await withClient(io, async (c) =>
 				c.request("profile.setDefault", { profileId: (await resolve(c, ref!)).id }),
 			);
-			return out(profile, "New captains get this profile when no other is chosen; existing captains keep theirs.");
+			return out(profile, "New agents get this profile when no other is chosen; existing agents keep theirs.");
 		}
 		case "login":
 			need(1);
@@ -192,6 +192,6 @@ async function profileLogin(io: CliIO, ref: string, provider: string | undefined
 	});
 	if (code !== 0) return code;
 	const after = await withClient(io, (c) => resolve(c, login.profile.id));
-	io.stdout(`${formatProfile(after)}\nRunning threads of its captains pick the login up on their next run.\n`);
+	io.stdout(`${formatProfile(after)}\nRunning threads of its agents pick the login up on their next run.\n`);
 	return 0;
 }

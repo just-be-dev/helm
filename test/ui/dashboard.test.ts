@@ -150,7 +150,7 @@ describe("dashboard component", () => {
 		const first = setup();
 		await first.settle();
 		first.dash.handleInput("a");
-		assert.ok(first.screen().some((l) => /archive a captain with \/captain archive/.test(l)));
+		assert.ok(first.screen().some((l) => /archive an agent with \/agent archive/.test(l)));
 		first.dash.handleInput("t");
 		assert.ok(first.calls.includes("print:board-agent"));
 		assert.equal(first.closed(), "board-agent");

@@ -279,11 +279,11 @@ export class Composer {
 				text = `→ ${address.name}`;
 				break;
 			case "create":
-				text = `creates captain “${address.name}”`;
+				text = `creates agent “${address.name}”`;
 				tone = "warn";
 				break;
 			case "archived":
-				text = `@${address.ref} is archived: /captain unarchive it first`;
+				text = `@${address.ref} is archived: /agent unarchive it first`;
 				tone = "err";
 				break;
 			case "ambiguous":

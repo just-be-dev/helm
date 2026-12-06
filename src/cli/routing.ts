@@ -185,7 +185,7 @@ export function formatRoutingReport(r: RoutingReport): string {
 		`  agrees                 ${r.agree} (${pct(r.agree, r.compared)})`,
 		`  model alone right      ${r.modelAgree} (${pct(r.modelAgree, r.compared)})`,
 		`  unclear                ${r.unclear}: sticky fallback right ${r.guessedRight}, would ask ${r.asked}`,
-		`  wrong captain          ${r.wrong}`,
+		`  wrong agent          ${r.wrong}`,
 		`  errors                 ${r.errors}`,
 		`  latency                p50 ${(r.latencyMs.p50 / 1000).toFixed(1)} s, p90 ${(r.latencyMs.p90 / 1000).toFixed(1)} s, max ${(r.latencyMs.max / 1000).toFixed(1)} s`,
 		`  cost                   $${r.costUsd.toFixed(3)}${r.compared ? ` ($${(r.costUsd / Math.max(1, r.suggestions)).toFixed(4)} per call)` : ""}`,

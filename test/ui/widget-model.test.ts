@@ -43,7 +43,7 @@ describe("digest widget", () => {
 
 	it("stays one header and one hint line with zero captains", () => {
 		const out = lines(snap([]));
-		assert.deepEqual(out, ["helm  no captains yet", "  Say what you are working on, or /captain new"]);
+		assert.deepEqual(out, ["helm  no agents yet", "  Say what you are working on, or /agent new"]);
 	});
 
 	it("shows a single captain on one line", () => {
@@ -61,7 +61,7 @@ describe("digest widget", () => {
 		assert.match(out[2]!, /^⚑ Data pipeline .*grant S3 write access/);
 		assert.match(out[3]!, /^⚑ Search relevance .*pick ranking model A or B/);
 		// A failing agent outranks the running ones.
-		assert.match(out[4]!, /^✗ Perf budget .*captain error/);
+		assert.match(out[4]!, /^✗ Perf budget .*agent error/);
 		assert.match(out[5]!, /^… \+5 busy · \+6 idle {2}\/helm for all$/);
 	});
 
@@ -142,7 +142,7 @@ describe("digest widget", () => {
 	it("shows interrupted captains as trouble and empty headlines as such", () => {
 		const caps = [agent("i", "Intake", digest(""), 0, 0, "interrupted"), agent("q", "Quiet", digest(""))];
 		const out = lines(snap(caps));
-		assert.match(out[1]!, /^✗ Intake {2}no headline yet +captain interrupted$/);
+		assert.match(out[1]!, /^✗ Intake {2}no headline yet +agent interrupted$/);
 		assert.match(out[2]!, /^○ Quiet {3}no headline yet +idle$/);
 	});
 
@@ -151,7 +151,7 @@ describe("digest widget", () => {
 		c.agentWaitingForNetwork = true;
 		const out = lines(snap([c]));
 		assert.match(out[1]!, /^‖ Intake {2}no headline yet +waiting for network$/);
-		assert.doesNotMatch(out.join("\n"), /captain interrupted/);
+		assert.doesNotMatch(out.join("\n"), /agent interrupted/);
 	});
 
 	it("respects widgetLines from config, including 1 (header only)", () => {
@@ -164,7 +164,7 @@ describe("digest widget", () => {
 describe("footer status", () => {
 	it("is short and says what needs the user first", () => {
 		assert.equal(footerStatus(snap()), "helm ⚑ 1 needs you · ● 5 running");
-		assert.equal(footerStatus(snap([])), "helm no captains");
+		assert.equal(footerStatus(snap([])), "helm no agents");
 		assert.equal(footerStatus(snap([agent("q", "Quiet", digest("x"))])), "helm all idle");
 		assert.equal(footerStatus(initialSnapshot()), "helm connecting…");
 		assert.equal(footerStatus(withConnection(initialSnapshot(), "offline")), "helm offline");

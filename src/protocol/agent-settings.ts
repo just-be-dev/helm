@@ -37,7 +37,7 @@ export const AgentSettingsInput = MutableStruct({
 export interface AgentSettingsInput extends Schema.Schema.Type<typeof AgentSettingsInput> {}
 
 export const AGENT_SETTINGS_USAGE =
-	"[--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-crew n|default] [--profile id] [--allow provider/id[:maxThinking],…] [--disallow provider/id,…] [--allowed provider/id[:maxThinking],…|default]";
+	"[--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-threads n|default] [--profile id] [--allow provider/id[:maxThinking],…] [--disallow provider/id,…] [--allowed provider/id[:maxThinking],…|default]";
 
 /** The patch for `agent.update`, and every model it names (to check before sending). Throws on bad input. */
 export function agentSettingsPatch(input: AgentSettingsInput): {
@@ -70,7 +70,7 @@ export function agentSettingsPatch(input: AgentSettingsInput): {
 		else {
 			const n = Number(value);
 			if (!Number.isInteger(n) || n < 1)
-				throw new Error('--max-crew must be a whole number of at least 1, or "default"');
+				throw new Error('--max-threads must be a whole number of at least 1, or "default"');
 			patch.limits = { maxThreads: n };
 		}
 	}
@@ -123,9 +123,9 @@ export function describeAgentSettings(agent: Agent, defaultMaxThreads?: number):
 	if (max !== undefined) maxText = String(max);
 	return [
 		`model:    ${formatModelRef(agent.model)} · thinking ${agent.thinking ?? DEFAULT_AGENT_THINKING}`,
-		`crew:     coding ${formatModelRef(agent.threadModels.coding)} · simple ${formatModelRef(agent.threadModels.simple)} · trivial ${formatModelRef(agent.threadModels.trivial)}`,
-		`allowed:  ${agent.threadAllowed ? agent.threadAllowed.map((e) => `${formatModelRef(e.model)}${e.maxThinking ? `:${e.maxThinking}` : ""}`).join(", ") || "(only the crew models)" : "config's models.threadAllowed (default)"}, plus the crew models`,
-		`max crew: ${maxText}`,
+		`threads:  coding ${formatModelRef(agent.threadModels.coding)} · simple ${formatModelRef(agent.threadModels.simple)} · trivial ${formatModelRef(agent.threadModels.trivial)}`,
+		`allowed:  ${agent.threadAllowed ? agent.threadAllowed.map((e) => `${formatModelRef(e.model)}${e.maxThinking ? `:${e.maxThinking}` : ""}`).join(", ") || "(only the thread models)" : "config's models.threadAllowed (default)"}, plus the crew models`,
+		`max threads: ${maxText}`,
 		...(agent.profile !== undefined
 			? [`profile:  ${agent.profile}${agent.profileChoice ? ` (${agent.profileChoice.reason})` : ""}`]
 			: []),

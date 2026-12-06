@@ -279,7 +279,7 @@ describe("ui module in a Dispatch", () => {
 		assert.equal((t.data.items as unknown[]).length, 2);
 
 		await pi.commands.get("digest")!.handler("nobody", c.ctx);
-		assert.match(c.notes.at(-1)!.text, /No captain matches "nobody"/);
+		assert.match(c.notes.at(-1)!.text, /No agent matches "nobody"/);
 
 		await pi.commands.get("helm")!.handler("", c.ctx);
 		assert.equal(c.customCalls(), 1, "TUI opens the overlay");

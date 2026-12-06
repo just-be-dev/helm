@@ -53,7 +53,7 @@ describe("readMentions", () => {
 		const twice = readMentions("ask @ops, or @o", agents);
 		assert.equal(twice.kind === "one" && twice.agent.id, "ops");
 	});
-	it("several captains, or one name that fits several", () => {
+	it("several agents, or one name that fits several", () => {
 		const several = readMentions("tell @ops that @brd is done", agents);
 		assert.equal(several.kind, "several");
 		assert.deepEqual(several.kind === "several" && several.candidates.map((c) => c.id), ["ops", "board"]);
@@ -91,7 +91,7 @@ describe("decideRoute: mentions anywhere", () => {
 		assert.equal(d.action === "route" && d.agentId, "board");
 		assert.equal(d.action === "route" && d.text, "ask @ops about the keys");
 	});
-	it("several captains mid-text escalate to the Dispatch model with them as candidates", () => {
+	it("several agents mid-text escalate to the Dispatch model with them as candidates", () => {
 		const d = route("tell @ops that @brd is done");
 		assert.equal(d.action, "escalate");
 		assert.equal(d.action === "escalate" && d.reason, "mentions");
@@ -100,7 +100,7 @@ describe("decideRoute: mentions anywhere", () => {
 		assert.equal(d.action === "escalate" && d.note, "mentions @ops, @brd");
 		assert.equal(needsClassifier("tell @ops that @brd is done", agents), false);
 	});
-	it("a mid-text name that fits several captains asks which", () => {
+	it("a mid-text name that fits several agents asks which", () => {
 		const d = route("ask @warp about it");
 		assert.equal(d.action === "escalate" && d.reason, "ambiguous-address");
 		assert.deepEqual(d.action === "escalate" && d.candidates, ["warp-agent", "warp-ui"]);

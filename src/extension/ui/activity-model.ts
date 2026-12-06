@@ -38,7 +38,7 @@ export function cost(usd: number): string {
 	return usd >= 10 ? `$${usd.toFixed(0)}` : `$${usd.toFixed(2)}`;
 }
 
-/** The label of a thread: the agent's name, or the crew thread's id and name. */
+/** The label of a thread: the agent's name, or the thread's id and name. */
 export function activityLabel(a: ThreadActivity): string {
 	if (a.role === "agent") return oneLine(a.name) || a.agentId;
 	const name = oneLine(a.name);

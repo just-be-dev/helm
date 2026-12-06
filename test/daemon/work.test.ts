@@ -749,7 +749,7 @@ describe("work.recent / work.summarize in helmd", () => {
 		assert.deepEqual(again, { started: false, reason: "nothing new since the last summary" });
 	});
 
-	it("helm captain recent prints the summary with its context, and --update starts one", async () => {
+	it("helm agent recent prints the summary with its context, and --update starts one", async () => {
 		const h = await bootBoard();
 		await waitFor(() => calls.length === 1);
 		await work!.idle("board");
@@ -769,7 +769,7 @@ describe("work.recent / work.summarize in helmd", () => {
 		out.length = 0;
 		assert.equal(await runCli(["agent", "recent", "board", "--update", "--json"], io), 0);
 		assert.equal(JSON.parse(out.join("")).summary.entries[0].title, "Work 1");
-		await assert.rejects(runCli(["agent", "recent"], io), /usage: helm captain recent/);
+		await assert.rejects(runCli(["agent", "recent"], io), /usage: helm agent recent/);
 		void h;
 	});
 

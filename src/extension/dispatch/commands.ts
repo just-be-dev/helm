@@ -110,6 +110,8 @@ const SETTING_FLAGS: Record<string, keyof AgentSettingsInput> = {
 	"--coding": "coding",
 	"--simple": "simple",
 	"--trivial": "trivial",
+	"--max-threads": "maxThreads",
+	/** Old spelling of --max-threads (from before the agents rename). */
 	"--max-crew": "maxThreads",
 	"--profile": "profile",
 	/** Deprecated spelling of --profile (profiles were called charters). */
@@ -145,9 +147,9 @@ function agentCompletions(dispatch: Dispatch, prefix: string): AutocompleteItem[
 }
 
 export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): void {
-	pi.registerCommand(AGENT, {
+	const agentCommand: Parameters<ExtensionAPI["registerCommand"]>[1] = {
 		description:
-			"Captains: new | list | show <captain> | set <captain> --model … | rename <captain> <new name> [--alias a] | archive | unarchive | delete <captain>",
+			"Agents: new | list | show <agent> | set <agent> --model … | rename <agent> <new name> [--alias a] | archive | unarchive | delete <agent>",
 		getArgumentCompletions(prefix) {
 			const { first, rest } = splitFirst(prefix);
 			if (!prefix.includes(" ")) {
@@ -169,16 +171,26 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 				if (sub === "rename") return await agentRename(dispatch, ctx, rest);
 				if (sub === "archive" || sub === "unarchive" || sub === "delete")
 					return await agentLifecycle(dispatch, ctx, sub, rest);
-				say(ctx, `Unknown subcommand "${sub}". Use: /captain ${AGENT_SUBCOMMANDS.join(" | ")}`, "warning");
+				say(ctx, `Unknown subcommand "${sub}". Use: /agent ${AGENT_SUBCOMMANDS.join(" | ")}`, "warning");
 			} catch (error) {
-				say(ctx, `/captain ${sub} failed: ${errorText(error)}`, "error");
+				say(ctx, `/agent ${sub} failed: ${errorText(error)}`, "error");
 			}
+		},
+	};
+	pi.registerCommand(AGENT, agentCommand);
+	// Old name from before the agents rename: works for one release, with a note.
+	pi.registerCommand("captain", {
+		...agentCommand,
+		description: "Old name of /agent",
+		async handler(args, ctx) {
+			say(ctx, "/captain is now /agent (the old name goes away in a later release).", "warning");
+			return agentCommand.handler(args, ctx);
 		},
 	});
 
 	pi.registerCommand(TO, {
 		description:
-			"Send a message to a captain (created when none has that name): /to <captain> [!steer|!interrupt] <message>",
+			"Send a message to an agent (created when none has that name): /to <agent> [!steer|!interrupt] <message>",
 		getArgumentCompletions: (prefix) => (prefix.includes(" ") ? null : agentCompletions(dispatch, prefix)),
 		async handler(args, ctx) {
 			dispatch.bind(ctx);
@@ -190,7 +202,7 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 			const attached = extractImagePaths(typed, { cwd: ctx.cwd, limits: dispatch.helmConfig().attachments });
 			const text = attached.text;
 			if (!first || (!text.trim() && attached.images.length === 0))
-				return say(ctx, "Usage: /to <captain> [!steer|!interrupt] <message>", "warning");
+				return say(ctx, "Usage: /to <agent> [!steer|!interrupt] <message>", "warning");
 			try {
 				const target = await dispatch.resolveAgent(first);
 				const message = {
@@ -217,12 +229,12 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 
 	pi.registerCommand(REROUTE, {
 		description:
-			"Move your last message to another captain (created when none has that name) and record the correction: /reroute <captain>, or /reroute <part> <captain> for one part of a split message",
+			"Move your last message to another agent (created when none has that name) and record the correction: /reroute <agent>, or /reroute <part> <agent> for one part of a split message",
 		getArgumentCompletions: (prefix) => agentCompletions(dispatch, prefix),
 		async handler(args, ctx) {
 			dispatch.bind(ctx);
 			const parsed = parseRerouteArgs(args);
-			if (!parsed) return say(ctx, "Usage: /reroute <captain>, or /reroute <part> <captain>", "warning");
+			if (!parsed) return say(ctx, "Usage: /reroute <agent>, or /reroute <part> <agent>", "warning");
 			try {
 				if (parsed.part !== undefined) await reroutePart(dispatch, ctx, parsed.part, parsed.ref);
 				else await reroute(dispatch, ctx, parsed.ref);
@@ -241,7 +253,7 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 	});
 
 	pi.registerCommand(COSTS, {
-		description: "What the spend went to: by role, model, captain and thread (today | 7d | 30d | all; default 7d)",
+		description: "What the spend went to: by role, model, agent and thread (today | 7d | 30d | all; default 7d)",
 		getArgumentCompletions(prefix) {
 			const items = USAGE_RANGES.filter((r) => r.startsWith(prefix.trim())).map((r) => ({ value: r, label: r }));
 			return items.length > 0 ? items : null;
@@ -267,14 +279,14 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 
 	pi.registerCommand(RECENT, {
 		description:
-			"A captain's rolling summary of recent work, with the request behind each piece (--update: fold in new work now)",
+			"An agent's rolling summary of recent work, with the request behind each piece (--update: fold in new work now)",
 		getArgumentCompletions: (prefix) => (prefix.includes(" ") ? null : agentCompletions(dispatch, prefix)),
 		async handler(args, ctx) {
 			dispatch.bind(ctx);
 			const words = args.trim().split(/\s+/u).filter(Boolean);
 			const update = words.includes("--update");
 			const ref = words.filter((w) => w !== "--update").join(" ");
-			if (!ref) return say(ctx, "Usage: /recent <captain> [--update]", "warning");
+			if (!ref) return say(ctx, "Usage: /recent <agent> [--update]", "warning");
 			try {
 				const target = await dispatch.resolveAgent(ref, { includeArchived: true });
 				if (!target.ok) return say(ctx, target.error, "warning");
@@ -303,18 +315,18 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 async function agentNew(dispatch: Dispatch, ctx: ExtensionCommandContext, args: string): Promise<void> {
 	const parsed = parseAgentNew(args);
 	if (ctx.hasUI) {
-		parsed.name ??= (await ctx.ui.input("Captain name", "e.g. Board"))?.trim() || undefined;
+		parsed.name ??= (await ctx.ui.input("Agent name", "e.g. Board"))?.trim() || undefined;
 		if (!parsed.name) return say(ctx, "Cancelled.");
 		parsed.purpose ??=
 			(await ctx.ui.input(`What does ${parsed.name} own?`, "One or two sentences"))?.trim() || undefined;
-		if (!parsed.purpose) return say(ctx, "Cancelled: a captain needs a purpose.");
+		if (!parsed.purpose) return say(ctx, "Cancelled: an agent needs a purpose.");
 		if (parsed.projectDir === undefined && !args.trim()) {
 			const dir = (await ctx.ui.input("Project directory (optional)", "absolute path, or leave empty"))?.trim();
 			if (dir) parsed.projectDir = dir;
 		}
 	}
 	if (!parsed.name || !parsed.purpose)
-		return say(ctx, "Usage: /captain new <name>: <purpose> [--alias a] [--dir /path] [--profile id]", "warning");
+		return say(ctx, "Usage: /agent new <name>: <purpose> [--alias a] [--dir /path] [--profile id]", "warning");
 	const client = await dispatch.client();
 	const params: AgentCreateParams = { name: parsed.name, purpose: parsed.purpose };
 	if (parsed.alias) params.alias = parsed.alias;
@@ -332,16 +344,16 @@ async function agentNew(dispatch: Dispatch, ctx: ExtensionCommandContext, args: 
 		...(agent.alias ? { alias: agent.alias } : {}),
 	});
 	const profile = agent.profile
-		? ` It uses the ${agent.profile} profile (${agent.profileChoice?.reason ?? "chosen"}); change it with /captain set ${agent.id} --profile <id>.`
+		? ` It uses the ${agent.profile} profile (${agent.profileChoice?.reason ?? "chosen"}); change it with /agent set ${agent.id} --profile <id>.`
 		: "";
 	say(
 		ctx,
-		`Created captain ${agent.name} (id ${agent.id}${agent.alias ? `, @${agent.alias}` : ""}). ${projectDirCreated ? ` Created ${agent.projectDir}.` : ""} Address it with @${agent.alias ?? agent.id}.${profile}`,
+		`Created agent ${agent.name} (id ${agent.id}${agent.alias ? `, @${agent.alias}` : ""}). ${projectDirCreated ? ` Created ${agent.projectDir}.` : ""} Address it with @${agent.alias ?? agent.id}.${profile}`,
 	);
 }
 
 async function agentRename(dispatch: Dispatch, ctx: ExtensionCommandContext, args: string): Promise<void> {
-	const usage = 'Usage: /captain rename <captain> <new name> [--alias a] (--alias "" removes it)';
+	const usage = 'Usage: /agent rename <agent> <new name> [--alias a] (--alias "" removes it)';
 	const parsed = parseAgentRename(args);
 	if (!parsed.ref) return say(ctx, usage, "warning");
 	const target = await dispatch.resolveAgent(parsed.ref, { includeArchived: true });
@@ -374,20 +386,20 @@ async function agentRename(dispatch: Dispatch, ctx: ExtensionCommandContext, arg
 
 async function agentList(dispatch: Dispatch, ctx: ExtensionCommandContext, all: boolean): Promise<void> {
 	const infos = await dispatch.listAgents(all);
-	if (infos.length === 0) return say(ctx, "No captains yet. Create one with /captain new, or just say what you need.");
+	if (infos.length === 0) return say(ctx, "No agents yet. Create one with /agent new, or just say what you need.");
 	const lines = infos.map((i) => {
 		const c = i.agent;
 		const alias = c.alias ? ` @${c.alias}` : "";
 		const archived = c.state === "archived" ? " [archived]" : "";
 		const needs = i.digest.needsYou.length ? ` · needs you: ${i.digest.needsYou.length}` : "";
 		const head = i.digest.headline ? ` · ${i.digest.headline}` : "";
-		return `${c.name} (${c.id}${alias})${archived} · ${i.thread.state} · crew ${i.threadCounts.running}/${i.threadCounts.total}${needs}${head}`;
+		return `${c.name} (${c.id}${alias})${archived} · ${i.thread.state} · threads ${i.threadCounts.running}/${i.threadCounts.total}${needs}${head}`;
 	});
 	say(ctx, lines.join("\n"));
 }
 
 async function agentShow(dispatch: Dispatch, ctx: ExtensionCommandContext, ref: string): Promise<void> {
-	if (!ref) return say(ctx, "Usage: /captain show <captain>", "warning");
+	if (!ref) return say(ctx, "Usage: /agent show <agent>", "warning");
 	const target = await dispatch.resolveAgent(ref, { includeArchived: true });
 	if (!target.ok) return say(ctx, target.error, "warning");
 	const client = await dispatch.client();
@@ -402,7 +414,7 @@ async function agentShow(dispatch: Dispatch, ctx: ExtensionCommandContext, ref: 
 		`Headline: ${info.digest.headline || "(none)"}`,
 		...info.digest.needsYou.map((i) => `Needs you: ${i.text}`),
 		...info.digest.inProgress.map((i) => `In progress: ${i.text}`),
-		...info.workThreads.map((t) => `Crew ${t.id} (${t.name}): ${t.state}`),
+		...info.workThreads.map((t) => `Thread ${t.id} (${t.name}): ${t.state}`),
 		`Drive: ${info.drivePath}`,
 	];
 	say(ctx, lines.join("\n"));
@@ -431,7 +443,7 @@ export async function resolveProfileId(client: Pick<HelmClient, "request">, ref:
 }
 
 async function agentSet(dispatch: Dispatch, ctx: ExtensionCommandContext, args: string): Promise<void> {
-	const usage = `Usage: /captain set <captain> ${AGENT_SETTINGS_USAGE}`;
+	const usage = `Usage: /agent set <agent> ${AGENT_SETTINGS_USAGE}`;
 	let parsed: ReturnType<typeof parseAgentSet>;
 	let change: ReturnType<typeof agentSettingsPatch>;
 	try {
@@ -457,7 +469,7 @@ async function agentSet(dispatch: Dispatch, ctx: ExtensionCommandContext, args: 
 		[
 			`Updated ${agent.name}:${projectDirCreated ? ` (created ${agent.projectDir})` : ""}`,
 			...describeAgentSettings(agent, dispatch.helmConfig().limits.maxThreadsPerAgent).map((l) => `  ${l}`),
-			"Its own model and thinking apply from its next run; crew models apply to crew threads started from now on.",
+			"Its own model and thinking apply from its next run; thread models apply to threads started from now on.",
 		].join("\n"),
 	);
 }
@@ -469,7 +481,7 @@ async function agentLifecycle(
 	args: string,
 ): Promise<void> {
 	const { first: ref, rest } = splitFirst(args);
-	if (!ref) return say(ctx, `Usage: /captain ${sub} <captain>`, "warning");
+	if (!ref) return say(ctx, `Usage: /agent ${sub} <agent>`, "warning");
 	const target = await dispatch.resolveAgent(ref, { includeArchived: true });
 	if (!target.ok) return say(ctx, target.error, "warning");
 	const id = target.agent.agent.id;
@@ -488,7 +500,7 @@ async function agentLifecycle(
 		: ctx.hasUI
 			? await ctx.ui.confirm(
 					`Delete ${name}?`,
-					`Its threads stop, and its Drive, thread records and sessions move to ~/.helm/deleted/ (restore by hand only). ${rest.includes("--worktrees") ? "Crew worktrees without uncommitted work are removed; " : "Crew worktrees stay; "}branches are never deleted.`,
+					`Its threads stop, and its Drive, thread records and sessions move to ~/.helm/deleted/ (restore by hand only). ${rest.includes("--worktrees") ? "Thread worktrees without uncommitted work are removed; " : "Crew worktrees stay; "}branches are never deleted.`,
 				)
 			: false;
 	if (!confirmed) return say(ctx, ctx.hasUI ? "Not deleted." : `Add --yes to delete ${name}.`);
@@ -537,7 +549,7 @@ async function reroutePart(
 	const last = dispatch.state.lastUserMessage;
 	if (!last) return say(ctx, "There is no message of yours to move.", "warning");
 	const parts = last.parts ?? [];
-	if (parts.length === 0) return say(ctx, "Your last message was not split; use /reroute <captain>.", "warning");
+	if (parts.length === 0) return say(ctx, "Your last message was not split; use /reroute <agent>.", "warning");
 	const part = parts.find((p) => p.index === index);
 	if (!part)
 		return say(ctx, `Your last message has parts ${partList(parts, dispatch)}; there is no part ${index}.`, "warning");
@@ -653,7 +665,7 @@ export async function doctorReport(dispatch: Dispatch, ctx: ExtensionCommandCont
 		const status = await client.request("status", {});
 		lines.push(
 			`helmd ${status.daemon.version} pid ${status.daemon.pid} · up ${status.daemon.uptimeSeconds}s · events head ${status.headSeq}`,
-			`captains ${status.counts.agents} · threads ${status.counts.threads} · running ${status.counts.running} · processes ${status.counts.processes}`,
+			`agents ${status.counts.agents} · threads ${status.counts.threads} · running ${status.counts.running} · processes ${status.counts.processes}`,
 		);
 		const { config, warnings } = await client.request("config.get", {});
 		lines.push(

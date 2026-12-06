@@ -509,7 +509,7 @@ export class Dispatch {
 			const ids = existing.map((m) => m.id).join(", ");
 			throw new Error(
 				archived
-					? `"${name}" is archived (${ids}); unarchive it with /captain unarchive ${existing[0]!.id}`
+					? `"${name}" is archived (${ids}); unarchive it with /agent unarchive ${existing[0]!.id}`
 					: `"${name}" matches ${ids}`,
 			);
 		}
@@ -557,7 +557,7 @@ export class Dispatch {
 		}
 		this.emitter.notice({
 			level: "info",
-			text: `There was no agent "${name}", so Helm created ${agent.name} (id ${agent.id}). Say what it owns and Dispatch sets its purpose; until then the router knows it by name and your first message.${agent.profile ? ` It uses the ${agent.profile} profile (${agent.profileChoice?.reason ?? "chosen"}); /captain set ${agent.id} --profile <id> changes it.` : ""}`,
+			text: `There was no agent "${name}", so Helm created ${agent.name} (id ${agent.id}). Say what it owns and Dispatch sets its purpose; until then the router knows it by name and your first message.${agent.profile ? ` It uses the ${agent.profile} profile (${agent.profileChoice?.reason ?? "chosen"}); /agent set ${agent.id} --profile <id> changes it.` : ""}`,
 			agentId: agent.id,
 		});
 		return agent;
@@ -1497,7 +1497,7 @@ export function withBrowserContext(
 export function browserSummary(body: string, browser: BrowserContextParts): string {
 	const lines = [body, "", "[browser] Sent from the Helm browser extension."];
 	if (browser.url) lines.push(`Page: ${browser.url}`);
-	for (const h of browser.hints) lines.push(`Helm matched this page to agent ${h.agentId} (${h.name}), by ${h.why}.`);
+	for (const h of browser.hints) lines.push(`Helm matched this page to captain ${h.agentId} (${h.name}), by ${h.why}.`);
 	return lines.join("\n").trim();
 }
 
