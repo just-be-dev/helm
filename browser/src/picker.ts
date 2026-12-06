@@ -118,17 +118,28 @@ export function sourceHints(el: Element): { source?: string; component?: string 
 	return out;
 }
 
+/**
+ * A selector for `el`, counted within its own tree. Inside (open or closed) shadow roots it is the
+ * host's selector, ` >>> `, then the selector inside the root (Playwright's piercing notation).
+ */
+function deepSelector(el: Element): string {
+	const root = el.getRootNode();
+	const scope: Document | ShadowRoot = root instanceof ShadowRoot ? root : document;
+	const inner = selectorFor(el, (s) => {
+		try {
+			return scope.querySelectorAll(s).length;
+		} catch {
+			return 0;
+		}
+	});
+	return root instanceof ShadowRoot ? `${deepSelector(root.host)} >>> ${inner}` : inner;
+}
+
 export function describeElement(el: Element): PickedElement {
 	const rect = el.getBoundingClientRect();
 	const text = (el as HTMLElement).innerText ?? el.textContent ?? "";
 	const picked: PickedElement = {
-		selector: selectorFor(el, (s) => {
-			try {
-				return document.querySelectorAll(s).length;
-			} catch {
-				return 0;
-			}
-		}),
+		selector: deepSelector(el),
 		tag: el.tagName.toLowerCase(),
 		classes: [...el.classList],
 		html: truncate(el.outerHTML, HTML_MAX),
@@ -217,14 +228,74 @@ function install(): NonNullable<Window["__helmPicker"]> {
 			const cancelButton = el("button", "cancel", "Cancel");
 			bar.append(hint, doneButton, cancelButton);
 			root.append(style, hover, label, bar);
-			document.documentElement.append(host);
+			// The page's modal `<dialog>`s and popovers sit in the browser's top layer, above any
+			// z-index, and a modal dialog makes everything outside it inert. So the picker's UI is
+			// itself a manual popover (top layer), mounted inside the topmost open modal dialog (not
+			// inert) and re-shown whenever the page opens another dialog or popover, so it is always
+			// the last, topmost entry of the top layer.
+			host.setAttribute("popover", "manual");
+			Object.assign(host.style, {
+				position: "fixed",
+				inset: "0",
+				width: "100vw",
+				height: "100vh",
+				maxWidth: "none",
+				maxHeight: "none",
+				margin: "0",
+				padding: "0",
+				border: "0",
+				background: "transparent",
+				overflow: "visible",
+				pointerEvents: "none",
+			});
+			bar.style.pointerEvents = "auto";
+			let lastModal: Element | undefined;
+			const mount = () => {
+				const modals = [...document.querySelectorAll("dialog")].filter((d) => d.matches(":modal"));
+				const parent =
+					(lastModal && modals.includes(lastModal as HTMLDialogElement) ? lastModal : modals.at(-1)) ??
+					document.documentElement;
+				if (host.isConnected && host.matches(":popover-open")) host.hidePopover();
+				if (host.parentNode !== parent) parent.append(host);
+				try {
+					host.showPopover();
+				} catch {
+					// No Popover API (old browser): the z-index still covers ordinary pages.
+				}
+			};
+			let remounting = false;
+			const onToggle = (e: Event) => opened(e.target);
+			const opened = (t: EventTarget | null) => {
+				if (remounting || t === host) return;
+				if (t instanceof HTMLDialogElement && t.matches(":modal")) lastModal = t;
+				remounting = true;
+				queueMicrotask(() => {
+					remounting = false;
+					if (session) mount();
+				});
+			};
+			// Dialogs opened with showModal() fire no toggle event in older Chrome: watch `open`.
+			const observer = new MutationObserver((records) => {
+				if (records.some((r) => r.target !== host)) opened(records.at(-1)?.target ?? null);
+			});
+			observer.observe(document, { subtree: true, attributes: true, attributeFilter: ["open"] });
+			mount();
 			const picked: Array<{ el: Element; box: HTMLDivElement }> = [];
 			let current: Element | undefined;
 
 			const ours = (target: EventTarget | null) => target === host;
+			// Hit-test without an overlay (the picker UI has pointer-events: none) and walk into
+			// shadow roots, so elements inside web components are pickable too.
 			const targetAt = (e: MouseEvent): Element | undefined => {
-				const el = document.elementFromPoint(e.clientX, e.clientY);
-				return el && el !== host ? el : undefined;
+				let el: Element | undefined = document
+					.elementsFromPoint(e.clientX, e.clientY)
+					.find((x) => x !== host && !host.contains(x));
+				while (el?.shadowRoot) {
+					const inner = el.shadowRoot.elementsFromPoint(e.clientX, e.clientY).find((x) => x !== el);
+					if (!inner || !el.shadowRoot.contains(inner)) break;
+					el = inner;
+				}
+				return el;
 			};
 			const onMove = (e: MouseEvent) => {
 				const el = targetAt(e);
@@ -280,6 +351,9 @@ function install(): NonNullable<Window["__helmPicker"]> {
 				document.removeEventListener("mousemove", onMove, true);
 				document.removeEventListener("click", onClick, true);
 				document.removeEventListener("keydown", onKey, true);
+				document.removeEventListener("toggle", onToggle, true);
+				document.removeEventListener("cancel", block, true);
+				observer.disconnect();
 				window.removeEventListener("scroll", onScroll, true);
 				for (const type of blocked) document.removeEventListener(type, block, true);
 				host.remove();
@@ -291,6 +365,10 @@ function install(): NonNullable<Window["__helmPicker"]> {
 			document.addEventListener("mousemove", onMove, true);
 			document.addEventListener("click", onClick, true);
 			document.addEventListener("keydown", onKey, true);
+			document.addEventListener("toggle", onToggle, true);
+			// Escape in pick mode cancels picking, not the page's dialog: onKey already prevents the
+			// keydown (which skips the close request); also cancel a `cancel` event that gets through.
+			document.addEventListener("cancel", block, true);
 			window.addEventListener("scroll", onScroll, true);
 			for (const type of blocked) document.addEventListener(type, block, true);
 			session = { finish };
