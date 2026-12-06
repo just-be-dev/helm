@@ -28,7 +28,6 @@ import { cancelDialog } from "../../pi-child/rpc-child.ts";
 import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-child/types.ts";
 import { describeImage, type ImageRef } from "../../protocol/attachments.ts";
 import { cacheRetentionEnv, compactionSettings, threadExcludeToolArgs } from "../../protocol/config.ts";
-import { formatRunLine } from "../../protocol/thread-models.ts";
 import { ENV, LEGACY_ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type {
@@ -43,6 +42,7 @@ import type {
 } from "../../protocol/model.ts";
 import { isCredentialLockError, isNetworkError, networkErrorLine } from "../../protocol/network.ts";
 import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
+import { formatRunLine } from "../../protocol/thread-models.ts";
 import type { UsageBilling } from "../../protocol/usage.ts";
 import { loadImages } from "../../store/attachments.ts";
 import { needsYouChanged } from "../../store/digest.ts";
@@ -2102,7 +2102,11 @@ export class Supervisor {
 			);
 			await child.command({ type: "compact" });
 		} catch (error) {
-			this.log.warn(`${r.id}: idle compaction failed: ${errorMessage(error)}`);
+			const message = errorMessage(error);
+			// Pi prepares its cut (its compaction.keepRecentTokens) before any extension hook and refuses
+			// when that keeps the whole session: nothing to save, so not a failure.
+			if (isPiCompactionRefusal(message)) this.log.debug(`${r.id}: idle compaction skipped: ${message}`);
+			else this.log.warn(`${r.id}: idle compaction failed: ${message}`);
 		} finally {
 			if (!r.run && !this.closing) {
 				if (startedHere) await this.stopChild(r);
@@ -2662,4 +2666,9 @@ function tail(stderr: string): string {
 	const text = stderr.trim();
 	if (!text) return "";
 	return ` Last output: ${text.slice(-300)}`;
+}
+
+/** Pi's `compact()` refusals that mean "nothing to do": the session is under Pi's keep, or just compacted. */
+export function isPiCompactionRefusal(message: string): boolean {
+	return /Nothing to compact|Already compacted/.test(message);
 }

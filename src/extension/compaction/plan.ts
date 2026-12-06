@@ -88,6 +88,43 @@ export function estimateEntriesTokens(entries: readonly ProjectedLike[]): number
 	return total;
 }
 
+/** Pi's built-in `compaction.keepRecentTokens`. */
+export const PI_DEFAULT_KEEP_RECENT_TOKENS = 20_000;
+
+/**
+ * Pi's effective `keepRecentTokens` for a model, resolved the way Pi's settings manager does:
+ * `compaction.modelOverrides["provider/id"]`, then `compaction.keepRecentTokens`, then 20000.
+ * `settings` is `pi.getSettings()` (global and trusted project settings merged).
+ */
+export function piKeepRecentTokens(settings: unknown, model?: { provider: string; id: string }): number {
+	const valid = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+	const compaction = (settings as { compaction?: Record<string, unknown> } | undefined)?.compaction;
+	const overrides = compaction?.modelOverrides as
+		| Record<string, { keepRecentTokens?: unknown } | undefined>
+		| undefined;
+	const override = model ? overrides?.[`${model.provider}/${model.id}`]?.keepRecentTokens : undefined;
+	if (valid(override)) return override;
+	return valid(compaction?.keepRecentTokens) ? compaction.keepRecentTokens : PI_DEFAULT_KEEP_RECENT_TOKENS;
+}
+
+/**
+ * Whether Pi's `compact()` would refuse before `session_before_compact` runs ("Nothing to compact"
+ * / "Already compacted"). Pi's `prepareCompaction` (not exported) walks back from the end over the
+ * entries after the last compaction with the characters / 4 estimate (unscaled, as here); while
+ * they stay under its `keepRecentTokens` its cut is the first one, so nothing is left to summarise.
+ */
+export function piWouldRefuseCompaction(
+	branch: readonly EntryLike[],
+	projected: readonly ProjectedLike[],
+	piKeep: number,
+): boolean {
+	if (branch.at(-1)?.type === "compaction") return true;
+	const start = projected[0]?.sourceEntry.type === "compaction" ? 1 : 0;
+	const after = projected.slice(start);
+	if (!after.some(isCutPoint)) return true;
+	return estimateEntriesTokens(after) < piKeep;
+}
+
 /** Bounds of the token scale (real tokens per estimated token). */
 export const MIN_TOKEN_SCALE = 0.75;
 export const MAX_TOKEN_SCALE = 2.5;

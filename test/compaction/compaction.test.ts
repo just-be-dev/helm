@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { isPiCompactionRefusal } from "../../src/daemon/supervisor/supervisor.ts";
 import { CompactionController, HELD_ENTRY_TYPE } from "../../src/extension/compaction/controller.ts";
 import { registerCompaction } from "../../src/extension/compaction/index.ts";
 import {
@@ -13,6 +14,8 @@ import {
 	estimateEntriesTokens,
 	estimateMessageTokens,
 	isCutPoint,
+	piKeepRecentTokens,
+	piWouldRefuseCompaction,
 	planCatchUp,
 	planSummary,
 	promptAfterBase,
@@ -29,10 +32,10 @@ import {
 	pointersOf,
 	RECALL_BLOCK_START,
 	recallNote,
-	SUMMARY_MAX_TOKENS,
-	SUMMARY_SECTIONS,
 	STATE_BLOCK_END,
 	STATE_BLOCK_START,
+	SUMMARY_MAX_TOKENS,
+	SUMMARY_SECTIONS,
 	stripHelmBlocks,
 	stripStateBlock,
 	summaryTokens,
@@ -284,7 +287,11 @@ interface Rig {
 	settings: CompactionSettings;
 }
 
-function rig(patch: Partial<CompactionSettings> = {}, stateBlock?: () => Promise<string | undefined>): Rig {
+function rig(
+	patch: Partial<CompactionSettings> = {},
+	stateBlock?: () => Promise<string | undefined>,
+	piKeep?: number | (() => number),
+): Rig {
 	const s = new FakeSession();
 	const sum = new FakeSummarizer();
 	const compacted: Array<{ byHelm: boolean }> = [];
@@ -301,6 +308,7 @@ function rig(patch: Partial<CompactionSettings> = {}, stateBlock?: () => Promise
 		onCompacted: (info) => compacted.push(info),
 		historyThreadId: "board-agent",
 		...(stateBlock ? { stateBlock } : {}),
+		...(piKeep !== undefined ? { piKeepRecentTokens: typeof piKeep === "function" ? piKeep : () => piKeep } : {}),
 	});
 	c.onSessionStart(s);
 	return { s, sum, c, compacted, appended, settings };
@@ -575,6 +583,56 @@ describe("compaction controller: the swap", () => {
 		assert.equal(result.compaction.firstKeptEntryId, c.state().held?.cutEntryId);
 		assert.equal(result.compaction.tokensBefore, 165_123);
 		assert.equal(result.compaction.details.helm.path, "hook");
+	});
+});
+
+describe("compaction controller: Pi's own keepRecentTokens", () => {
+	it("keeps at least Pi's keep, so an idle swap passes Pi's check when Helm keeps less", async () => {
+		const { s, sum, c } = rig({ keepRecentTokens: 15_000 }, undefined, 20_000);
+		grow(s, 165_000);
+		await c.onTurnEnd(s);
+		s.idle = true;
+		await c.onSettled(s);
+		sum.last().resolve();
+		await c.idle();
+		await tick();
+		const projected = s.sessionManager.buildSessionProjection().entries;
+		const cut = projected.findIndex((e) => e.sourceEntry.id === c.state().held?.cutEntryId);
+		assert.ok(cut > 0);
+		assert.ok(estimateEntriesTokens(projected.slice(cut)) >= 20_000, "the held cut keeps Pi's 20k");
+		assert.equal(piWouldRefuseCompaction(s.sessionManager.getBranch(), projected, 20_000), false);
+		assert.equal(s.compactCalls, 1, "the idle swap went to Pi");
+	});
+
+	it("leaves the swap to the next boundary when Pi would refuse", async () => {
+		// Pi's keep went up after the summary was planned (settings changed): its cut would keep everything.
+		let piKeep = 20_000;
+		const { s, sum, c } = rig({}, undefined, () => piKeep);
+		grow(s, 165_000);
+		await c.onTurnEnd(s);
+		piKeep = 10_000_000;
+		s.idle = true;
+		await c.onSettled(s);
+		sum.last().resolve();
+		await c.idle();
+		await tick();
+		assert.equal(s.compactCalls, 0, "no ctx.compact() Pi would refuse");
+		assert.ok(c.state().held, "still held for the next boundary");
+	});
+
+	it("reads Pi's keep: model override, then the setting, then 20000", () => {
+		const model = { provider: "p", id: "m/1" };
+		assert.equal(piKeepRecentTokens({}, model), 20_000);
+		assert.equal(piKeepRecentTokens({ compaction: { keepRecentTokens: 5000 } }, model), 5000);
+		const overrides = { modelOverrides: { "p/m/1": { keepRecentTokens: 7000 } } };
+		assert.equal(piKeepRecentTokens({ compaction: { keepRecentTokens: 5000, ...overrides } }, model), 7000);
+		assert.equal(piKeepRecentTokens({ compaction: { keepRecentTokens: -1 } }), 20_000);
+	});
+
+	it("helmd treats Pi's refusals as nothing to do", () => {
+		assert.equal(isPiCompactionRefusal("pi compact: Nothing to compact (session too small)"), true);
+		assert.equal(isPiCompactionRefusal("pi compact: Already compacted"), true);
+		assert.equal(isPiCompactionRefusal("pi compact: overloaded"), false);
 	});
 });
 
