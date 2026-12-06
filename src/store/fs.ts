@@ -21,6 +21,12 @@ export function ensureDir(path: string, mode?: Mode): void {
 	mkdirSync(path, mode === undefined ? { recursive: true } : { recursive: true, mode });
 }
 
+/**
+ * Tests only: `HELM_TEST_NO_FSYNC=1` skips the fsync. Durability against power loss means nothing
+ * for a temp HELM_HOME, and fsync serialises every test process on the disk (about a third of the
+ * suite's wall time on macOS). test/helpers.ts sets it; nothing else should.
+ */
+
 export function writeFileAtomic(path: string, data: string | Uint8Array, options: { mode?: Mode } = {}): void {
 	const dir = dirname(path);
 	ensureDir(dir);
@@ -29,7 +35,7 @@ export function writeFileAtomic(path: string, data: string | Uint8Array, options
 	try {
 		fd = openSync(tmp, "w", options.mode ?? 0o644);
 		writeSync(fd, typeof data === "string" ? Buffer.from(data, "utf8") : data);
-		fsyncSync(fd);
+		if (process.env.HELM_TEST_NO_FSYNC !== "1") fsyncSync(fd);
 		closeSync(fd);
 		fd = undefined;
 		renameSync(tmp, path);

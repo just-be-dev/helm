@@ -15,12 +15,13 @@ import { type LoadedConfig, loadConfig } from "../store/config.ts";
 import { EventLog } from "../store/event-log.ts";
 import { ensureDir, writeFileAtomic } from "../store/fs.ts";
 import { type HelmPaths, helmPaths, MAX_SOCKET_PATH_BYTES, resolveHelmHome } from "../store/paths.ts";
+import { migrateLegacyProfiles } from "../store/profiles.ts";
 import { RoutingLog } from "../store/routing-log.ts";
 import { HelmStore } from "../store/store.ts";
+import { type Clock, systemClock } from "./clock.ts";
 import type { DaemonContext, DaemonPlugin, Disposer, RuntimeStats, ShutdownOptions, TokenRegistry } from "./context.ts";
 import { registerCoreHandlers } from "./core-handlers.ts";
 import { Lifecycle } from "./lifecycle.ts";
-import { migrateLegacyProfiles } from "../store/profiles.ts";
 import { acquirePidLock, DaemonAlreadyRunningError, probeSocket } from "./lock.ts";
 import { createFileLogger, type Logger } from "./log.ts";
 import { NetworkMonitor, type NetworkMonitorOptions } from "./network.ts";
@@ -43,6 +44,8 @@ export interface StartDaemonOptions {
 	disposeTimeoutMs?: number;
 	/** The connectivity monitor's probe and backoff (tests inject a fake probe). */
 	network?: Pick<NetworkMonitorOptions, "probe" | "backoffMs">;
+	/** The time source of helmd's timers (`ctx.clock`). Default the system clock; tests pass a `ManualClock`. */
+	clock?: Clock;
 }
 
 export interface RunningDaemon {
@@ -171,8 +174,10 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			schedulePath: paths.restartSchedule,
 		});
 
+		const clock = options.clock ?? systemClock;
 		const network = new NetworkMonitor({
 			...options.network,
+			clock,
 			log,
 			onChange: (status, offlineSince) => {
 				try {
@@ -222,6 +227,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			},
 			lifecycle,
 			network,
+			clock,
 			shutdown: (reason, shutdownOptions = {}) => {
 				shutdownPromise ??= (async () => {
 					log.info(`shutting down${shutdownOptions.force ? " (forced)" : ""}: ${reason}`);

@@ -25,9 +25,9 @@ import {
 	Schedule,
 	Thread,
 } from "../../src/protocol/model.ts";
+import { ModelsListResult } from "../../src/protocol/models.ts";
 import { decodeJson, decodeJsonOrThrow } from "../../src/protocol/schema.ts";
 import { Task } from "../../src/protocol/tasks.ts";
-import { ModelsListResult } from "../../src/protocol/models.ts";
 import { WorkLogEntry, WorkSummary } from "../../src/protocol/work.ts";
 
 const root = new URL("../../", import.meta.url);

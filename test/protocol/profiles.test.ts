@@ -8,16 +8,16 @@ import { existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, statSync, symli
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { captainSettingsPatch, describeCaptainSettings } from "../../src/protocol/captain-settings.ts";
-import { decideProfile, findProfile, pickProfile } from "../../src/protocol/profiles.ts";
 import type { Captain } from "../../src/protocol/model.ts";
+import { decideProfile, findProfile, pickProfile } from "../../src/protocol/profiles.ts";
+import { helmPaths } from "../../src/store/paths.ts";
 import {
-	profileChildEnv,
 	describeCredentials,
 	prepareProfileAgentDir,
+	profileChildEnv,
 	readProfiles,
 	writeProfiles,
 } from "../../src/store/profiles.ts";
-import { helmPaths } from "../../src/store/paths.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
 const main = { id: "main", name: "Main" };

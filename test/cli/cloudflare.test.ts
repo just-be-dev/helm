@@ -7,14 +7,15 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { cloudflareAuthSummary, cloudflareCommand } from "../../src/cli/cloudflare.ts";
 import type { CliIO } from "../../src/cli/io.ts";
 import { runCli } from "../../src/cli/main.ts";
 import { CLOUDFLARE_OAUTH_ENTRY, type FetchLike, TOKEN_URL } from "../../src/daemon/settings/cloudflare-oauth.ts";
-import { tempHome } from "../helpers.ts";
+import { freePort, tempHome } from "../helpers.ts";
 
-const REDIRECT = "http://127.0.0.1:18972/oauth/callback";
+/** The redirect URL, on a port free for this run (set in `before`). */
+let REDIRECT = "";
 
 function captureIO(env: NodeJS.ProcessEnv): CliIO & { out: string[]; err: string[] } {
 	const out: string[] = [];
@@ -48,6 +49,9 @@ async function approve(url: string): Promise<boolean> {
 }
 
 describe("helm cloudflare", () => {
+	before(async () => {
+		REDIRECT = `http://127.0.0.1:${await freePort()}/oauth/callback`;
+	});
 	let dir: { home: string; cleanup: () => void };
 	let env: NodeJS.ProcessEnv;
 	let authFile: string;

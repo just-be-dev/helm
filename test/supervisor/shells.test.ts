@@ -12,7 +12,7 @@ import {
 	RECORD_SCRIPT,
 	ShellReaper,
 } from "../../src/daemon/supervisor/shells.ts";
-import { tempHome } from "../helpers.ts";
+import { tempHome, waitFor } from "../helpers.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -177,8 +177,11 @@ test("ShellReaper on real processes: a nohup'd job outlives its shell and is rea
 		c.on("error", reject);
 	});
 	assert.equal(reaper.records("helm-9").length, 1, "the shell recorded itself");
-	for (let i = 0; i < 100 && (await reaper.processesSince("helm-9", 0)).length === 0; i++)
-		await new Promise((resolve) => setTimeout(resolve, 20));
+	// `ps` can take seconds on a loaded machine: poll with the shared (load-scaled) bound.
+	await waitFor(async () => (await reaper.processesSince("helm-9", 0)).length > 0, 5000, {
+		stepMs: 50,
+		what: "the nohup'd job shows up in ps",
+	});
 	const { killed } = await reaper.reap("helm-9", { keepServers: true });
 	assert.ok(killed.length >= 1);
 	assert.deepEqual(await reaper.processesSince("helm-9", 0), []);

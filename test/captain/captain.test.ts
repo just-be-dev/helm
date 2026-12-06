@@ -11,7 +11,7 @@ import { CAPTAIN_TOOL_NAMES, keepItemIds, scheduleSpecFrom } from "../../src/ext
 import { notImplemented } from "../../src/protocol/errors.ts";
 import { NEEDS_YOU_CONTEXT_MAX } from "../../src/protocol/model.ts";
 import { DRIVE_TEMPLATE_FILES, readDriveTemplate } from "../../src/store/templates.ts";
-import { grow, sessionWithModel, templateSummary, tick } from "../compaction/helpers.ts";
+import { grow, sessionWithModel, templateSummary } from "../compaction/helpers.ts";
 import { waitFor } from "../helpers.ts";
 import { beforeAgentStart, fakeHelm, fakePi, runTool, startTestHelm, type TestHelm } from "./harness.ts";
 
@@ -158,6 +158,10 @@ describe("captain module", () => {
 		assert.equal(again, undefined);
 	});
 
+	/** The background summary has finished (its status is cleared), however long helmd took to answer. */
+	const summaryDone = (s: { statuses: Array<[string, string | undefined]> }): boolean =>
+		s.statuses.length > 0 && s.statuses.at(-1)?.[1] === undefined;
+
 	it("compacts in the background: summary at 120k, swap at 160k with the Helm state block, then NOTES.md", async () => {
 		writeFileSync(join(drive, "NOTES.md"), "# Plan\n\n- keep going\n");
 		await client.request("digest.needsYou", {
@@ -169,16 +173,14 @@ describe("captain module", () => {
 		grow(s, 125_000);
 		const [first] = await api.fire("turn_end", { entries: [] }, s);
 		assert.equal(first, undefined, "the summary runs in the background");
-		await waitFor(() => s.summaryCalls === 1);
-		await tick(20);
+		await waitFor(() => s.summaryCalls === 1 && summaryDone(s));
 		s.turn(10_000);
 		s.tokens = 165_000;
 		type Settle = Array<{ entries: Array<{ type: string; summary?: string; firstKeptEntryId?: string }> } | undefined>;
 		// More than keepRecentTokens arrived since the summary's cut: a catch-up runs first.
 		const [waiting] = (await api.fire("agent_before_settle", { entries: [], outcome: "completed" }, s)) as Settle;
 		assert.ok(!waiting?.entries.some((e) => e.type === "compaction"), "the swap waits for the catch-up");
-		await waitFor(() => s.summaryCalls === 2);
-		await tick(20);
+		await waitFor(() => s.summaryCalls === 2 && summaryDone(s));
 		const [result] = (await api.fire("agent_before_settle", { entries: [], outcome: "completed" }, s)) as Settle;
 		const compaction = result?.entries.find((e) => e.type === "compaction");
 		assert.ok(compaction, "the held summary is swapped in at the boundary");

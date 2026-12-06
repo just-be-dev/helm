@@ -9,8 +9,8 @@ import {
 	type PickedElement,
 	truncate,
 } from "../../browser/src/context.ts";
-import { BROWSER_HEADER, splitBrowserContext } from "../../src/browser/context-block.ts";
 import { cssEscape, looksGenerated, type SelectorNode, selectorFor } from "../../browser/src/selector.ts";
+import { BROWSER_HEADER, splitBrowserContext } from "../../src/browser/context-block.ts";
 
 class FakeEl implements SelectorNode {
 	readonly tagName: string;

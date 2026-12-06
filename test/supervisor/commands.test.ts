@@ -301,8 +301,10 @@ describe("proposed commands: helmd", () => {
 		assert.equal(item.source?.threadId, thread.id, "the card links to the proposing conversation");
 		const { command } = await app.request("command.run", { itemId: item.id, command: "gh auth login" });
 		writeFileSync(join(command.run!.resultDir, "exit"), "0");
-		await waitFor(() => receivedBy(world, /gh auth login/), 3000);
-		const crewChild = world.live().find((c) => c.received.some((r) => r.text.includes("gh auth login")));
+		// The result note itself (the crew's echoing reply can reach the captain in a crew report).
+		const note = /^\[helm\] The user ran your proposed command `gh auth login`/u;
+		await waitFor(() => receivedBy(world, note), 3000);
+		const crewChild = world.live().find((c) => c.received.some((r) => note.test(r.text)));
 		assert.equal(crewChild?.options.env?.HELM_THREAD_ID, thread.id, "told the crew thread, not the captain");
 	});
 

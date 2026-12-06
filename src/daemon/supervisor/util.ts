@@ -1,5 +1,7 @@
 /** Small helpers shared by the supervisor modules. */
 
+import { type Clock, type ClockTimer, systemClock } from "../clock.ts";
+
 export class TimeoutError extends Error {
 	constructor(message: string) {
 		super(message);
@@ -7,14 +9,18 @@ export class TimeoutError extends Error {
 	}
 }
 
-/** Reject with TimeoutError when `promise` does not settle within `ms`. The timer never keeps Node alive. */
-export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-	let timer: NodeJS.Timeout | undefined;
+/** Reject with TimeoutError when `promise` does not settle within `ms` on `clock`. The timer never keeps Node alive. */
+export function withTimeout<T>(
+	promise: Promise<T>,
+	ms: number,
+	message: string,
+	clock: Clock = systemClock,
+): Promise<T> {
+	let timer: ClockTimer | undefined;
 	const timeout = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => reject(new TimeoutError(message)), ms);
-		timer.unref();
+		timer = clock.setTimeout(() => reject(new TimeoutError(message)), ms);
 	});
-	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+	return Promise.race([promise, timeout]).finally(() => timer?.clear());
 }
 
 /**
@@ -26,12 +32,13 @@ export function withTimeoutUnlessPaused<T>(
 	ms: number,
 	message: string,
 	paused: () => boolean,
+	clock: Clock = systemClock,
 ): Promise<T> {
-	let timer: NodeJS.Timeout | undefined;
+	let timer: ClockTimer | undefined;
 	let waited = 0;
 	const step = Math.max(1, Math.min(ms, 100));
 	const timeout = new Promise<never>((_, reject) => {
-		timer = setInterval(() => {
+		timer = clock.setInterval(() => {
 			if (paused()) {
 				waited = 0;
 				return;
@@ -39,15 +46,18 @@ export function withTimeoutUnlessPaused<T>(
 			waited += step;
 			if (waited >= ms) reject(new TimeoutError(message));
 		}, step);
-		timer.unref();
 	});
-	return Promise.race([promise, timeout]).finally(() => clearInterval(timer));
+	return Promise.race([promise, timeout]).finally(() => timer?.clear());
 }
 
 /** Resolve after `ms` or when `promise` settles, whichever is first; never rejects. */
-export async function settleWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
+export async function settleWithin(
+	promise: Promise<unknown>,
+	ms: number,
+	clock: Clock = systemClock,
+): Promise<boolean> {
 	try {
-		await withTimeout(promise, ms, "timeout");
+		await withTimeout(promise, ms, "timeout", clock);
 		return true;
 	} catch {
 		return false;
