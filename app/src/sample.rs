@@ -1676,6 +1676,17 @@ pub fn artifact(s: &mut App) {
     s.inspector.set_open(true);
 }
 
+/// The artifact panel after a relative link in the document did not open (`doc_links.rs`): the
+/// note above the document, with Dismiss.
+pub fn artifact_link_missing(s: &mut App) {
+    artifact(s);
+    if let Some(p) = s.artifacts.panel.as_mut() {
+        p.link_note = Some(
+            "Cannot open landing-page-mockup.html: File not found: landing-page-mockup.html (/Users/me/.helm/worktrees/podcast-studio/design-the-landing-page is gone; worktree removed?)".into(),
+        );
+    }
+}
+
 /// The artifact panel with comments: two drafts (a passage, a note on the whole document), one
 /// sent on an older version, and the composer open on a selected passage.
 pub fn artifact_comments(s: &mut App) {

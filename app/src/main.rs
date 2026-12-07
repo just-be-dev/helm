@@ -21,6 +21,7 @@ mod command;
 mod costs;
 mod decide;
 mod deployments;
+mod doc_links;
 mod feed;
 mod find;
 mod fullscreen;
@@ -270,6 +271,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("review-done", sample::review_done).size(1600, 1000),
     scene("needs-review", sample::needs_review),
     scene("artifact-comments", sample::artifact_comments),
+    scene("artifact-link-missing", sample::artifact_link_missing),
     scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),
     scene("artifact-decisions", sample::artifact_decisions),

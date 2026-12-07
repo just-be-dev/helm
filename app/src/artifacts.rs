@@ -152,6 +152,11 @@ pub struct Panel {
     pub notes: crate::annotate::Notes,
     /// A markdown artifact's `::decision` answers (`decide.rs`).
     pub decisions: crate::decide::Decisions,
+    /// A markdown artifact's relative links helmd resolved: destination → absolute path (or why
+    /// not), for their tooltips (`doc_links.rs`).
+    pub links: crate::doc_links::Resolved,
+    /// Why the last relative link clicked did not open, shown above the document.
+    pub link_note: Option<String>,
 }
 
 impl Panel {
@@ -333,7 +338,13 @@ impl App {
         panel.error = None;
         panel.notes = Default::default();
         panel.decisions = Default::default();
+        panel.links = Default::default();
+        panel.link_note = None;
+        let prefetch = (got.version.kind == "markdown").then(|| panel.target.clone().zip(got.text.clone())).flatten();
         panel.got = Some(got);
+        if let Some((target, text)) = prefetch {
+            s.prefetch_doc_links(&target, &text);
+        }
         s.load_comments();
         s.load_decisions();
     }
@@ -657,14 +668,14 @@ pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
             let segs = crate::decide::panel_segments(p);
             let doc = col().key(crate::annotate::DOC_KEY).w_full().on_selection_change(|s: &mut App, change, _| s.on_doc_selection(change));
             let doc = if segs.is_empty() {
-                let md = crate::links::markdown(shown.to_string()).selectable(true).highlights(crate::find::highlights(s, k, shown, comments));
+                let md = crate::doc_links::markdown(shown.to_string(), p).selectable(true).highlights(crate::find::highlights(s, k, shown, comments));
                 doc.child(md.build(k))
             } else {
                 // Cut at the `::decision` blocks: find sees only the text drawn as text.
                 let all = crate::find::highlights(s, k, &crate::decide::masked(shown, &segs), comments);
                 doc.gap(14.0).children(crate::decide::document(s, k, p, shown, &segs, &all))
             };
-            col().w_full().gap(6.0).child(doc)
+            col().w_full().gap(6.0).children(crate::doc_links::note(k, p)).child(doc)
         }
         ("mermaid", Some(t)) if p.show_source => source("", t),
         ("mermaid", Some(t)) => Markdown::new(fenced("mermaid", t)).build(k),

@@ -30,7 +30,7 @@ pub fn markdown(src: impl Into<String>) -> Markdown {
     Markdown::new(src).on_link(|s: &mut App, url| s.open_link(url)).link_help(help)
 }
 
-fn help(url: &str) -> Option<String> {
+pub(crate) fn help(url: &str) -> Option<String> {
     if crate::artifacts::parse_link(url).is_some() {
         return Some("Open the artifact".to_string());
     }

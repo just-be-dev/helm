@@ -948,6 +948,18 @@ Only helmd writes there, like the rest of Helm state.
   those the thread published a version of). All roles, scoped to the caller's own agent.
 - `artifact.get { agentId?, id, version? }` → `{ artifact, version, path, text? }`: the absolute
   path of the version's file, and the text for text kinds. All roles, scoped likewise.
+- `artifact.resolveLink { agentId, id, version?, href }` → `{ path, kind: "file" | "dir" }`: a
+  relative link in a markdown artifact (`[mockup](mockup.html)`), resolved against the version's
+  `linkBase`, which publish records: the published file's directory (`from: "file"`, exact), or
+  for a body the publisher's cwd (`from: "cwd"`, then a unique match at most 4 directories below
+  it, skipping `node_modules`, `.git` and dot directories). Versions from before have no
+  `linkBase` and use the publishing thread's cwd the same way. `root` is the thread's worktree (or
+  cwd) when the base is inside it: only plain relative paths resolve (no scheme, no absolute or
+  `~` path), never outside `root` (`..` or a symlink), and the target must exist (NotFound
+  otherwise). The user's views only. The app opens the result (`app/src/doc_links.rs`): HTML in
+  the browser as a `file://` URL, a folder in Finder, Markdown, text and images with their
+  default app, anything else revealed; a failure is a note above the document. Chat and feed
+  Markdown have no base, so their relative links stay inert.
 - `output.add { threadId?, path, title? }` → `{ file }`: a thread declares a file it produced.
   Agent and threads, their own thread only. Publishes `output.added { agentId, threadId, file }`.
 - `output.list { agentId?, threadId? }` → `{ files }`: newest first, each with `bytes` and
