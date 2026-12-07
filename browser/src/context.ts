@@ -11,6 +11,7 @@ import {
 	formatAgentHints,
 	joinBrowserContext,
 } from "../../src/browser/context-block.ts";
+import type { SelectedText } from "./selection.ts";
 
 export interface PickedElement {
 	selector: string;
@@ -43,6 +44,8 @@ export interface PageContext {
 	title: string;
 	viewport?: { width: number; height: number };
 	elements: PickedElement[];
+	/** The text they highlighted (a comment from the bubble on the page). */
+	selection?: SelectedText;
 	consoleErrors?: ConsoleError[];
 	/** Name of the screenshot attached as an image, when one is. */
 	screenshot?: string;
@@ -84,6 +87,26 @@ function formatElement(el: PickedElement, index: number): string[] {
 	return lines;
 }
 
+function formatSelection(sel: SelectedText): string[] {
+	const a = sel.anchor;
+	let what = `<${a.tag}`;
+	if (a.id) what += ` id="${a.id}"`;
+	if (a.classes.length > 0) what += ` class="${truncate(a.classes.join(" "), 120)}"`;
+	what += ">";
+	const lines = [
+		"Text they highlighted (their comment is about it):",
+		`   "${sel.text}"`,
+		`   in \`${a.selector}\` ${what}`,
+	];
+	if (sel.before) lines.push(`   before: "${sel.before}"`);
+	if (sel.after) lines.push(`   after: "${sel.after}"`);
+	if (a.source || a.component) {
+		const parts = [a.component ? `component ${a.component}` : "", a.source ?? ""].filter(Boolean);
+		lines.push(`   source: ${parts.join(" at ")}`);
+	}
+	return lines;
+}
+
 function originOf(url: string): string | undefined {
 	try {
 		const u = new URL(url);
@@ -102,6 +125,7 @@ export function formatContextBlock(ctx: PageContext): string {
 	lines.push(...formatAgentHints(ctx.hints ?? []));
 	if (ctx.viewport) lines.push(`- Viewport: ${ctx.viewport.width}×${ctx.viewport.height}`);
 	if (ctx.screenshot) lines.push(`- Screenshot of the visible tab attached (${ctx.screenshot})`);
+	if (ctx.selection) lines.push(...formatSelection(ctx.selection));
 	if (ctx.elements.length > 0) {
 		lines.push(`Elements they picked (${ctx.elements.length}):`);
 		ctx.elements.forEach((el, i) => {

@@ -27,6 +27,27 @@ export function isSlashCommand(text: string): boolean {
 	return /^\/[\p{L}\p{N}_-]/u.test(text.trimStart());
 }
 
+/** The leading address of a text (`@handle`, `agent=Name`, `agent="Two words"`), as Dispatch's `parseAddress` reads it. */
+const ADDRESS = /^\s*(@[\p{L}\p{N}][\p{L}\p{N}_.-]*(?=[\s,:;!?]|$)|(?:agent|captain)=(?:"[^"]+"|'[^']+'|\S+))/iu;
+
+/** The address the text starts with (`@docs`), or undefined. Trailing punctuation is dropped. */
+export function leadingAddress(text: string): string | undefined {
+	const m = ADDRESS.exec(text);
+	return m ? m[1]!.replace(/[.,:;!?]+$/u, "") : undefined;
+}
+
+/**
+ * A comment from the page's bubble, addressed like the panel's draft: when the draft starts with an
+ * address (`@docs …`, the agent the user picked in the composer) and the comment has none of its own,
+ * the comment gets it, so it goes where the panel's Send would send it.
+ */
+export function addressComment(comment: string, draft: string): string {
+	const body = comment.trim();
+	if (leadingAddress(body)) return body;
+	const address = leadingAddress(draft);
+	return address ? `${address} ${body}` : body;
+}
+
 /** Sent messages, newest last; ↑ on the first line walks back, ↓ on the last line forward. */
 export class InputHistory {
 	private entries: string[];

@@ -2296,6 +2296,8 @@ Chrome for Testing) work the same; Firefox is out of scope.
 | `browser/src/composer.ts`, `compose-text.ts` | side panel | the input box: `@` completion, address line, history, pasted images (see "Composer") |
 | `browser/src/background.ts`, `update.ts` | service worker | self-reload when `browser/dist` holds a newer build (see "Updates") |
 | `browser/src/picker.ts` | page, main world, on demand | element picker (`chrome.scripting`), selectors (`selector.ts`), styles, framework source hints |
+| `browser/src/selection-page.ts`, `selection.ts`, `top-layer.ts` | page, isolated world, while the panel is open | the comment bubble on highlighted text (see "Comment bubble"); `top-layer.ts` keeps it and the picker above modal dialogs |
+| `browser/src/describe.ts` | page | `describeElement`: selector, tag, classes, styles, source hints (picker and bubble) |
 | `browser/src/console-hook.ts` | page, main world, document_start | keeps the last 20 console errors, exceptions, rejections |
 | `browser/src/context.ts` | side panel | the `[browser]` context block put after the user's text |
 | `src/browser/` | Node (native host) | framing, the host (`host.ts`), tab matching (`match.ts`), dev server lookup (`ports.ts`), the panel↔host messages (`messages.ts`), the panel's conversation from the Dispatch transcript (`conversation.ts`) |
@@ -2418,6 +2420,36 @@ added as a thumbnail and sent with the message, like a screenshot. A message sta
 runs the command. Skipped: the Helm app's drop of image files (the side panel gets drops from the
 page, not files) and Dispatch's `!queue`/`!steer` prefixes, which only make sense from the
 terminal.
+
+**Comment bubble.** While the panel is open, highlighting text on its tab opens a small bubble just
+below the selection (above it when there is no room; always inside the viewport, in the top
+layer like the picker). The page's selection and copy are untouched until the user comments:
+typing a letter with the bubble open, or clicking into it, focuses it (the highlight is then drawn
+over the text). Enter sends, ⇧↵ is a newline, Esc or a click outside closes it without sending.
+After sending it shows "Sent ✓" and closes; on failure it shows the error and keeps the text. No
+bubble for selections in inputs, textareas, contenteditable regions or the bubble itself.
+
+How: when the panel loads a tab it injects `selection.js` (isolated world, so the page cannot
+reach the extension through it) and opens a port to it (`chrome.tabs.connect`, `helm-selection`).
+The page script installs its listeners only while a port is connected (`PanelGate`) and removes
+them when the last one disconnects, which Chrome does when the panel closes, switches to another
+tab, or the page navigates (the panel then injects and connects again). A submitted comment goes
+over the port to the panel, which sends it exactly like Send (`send` to Dispatch, the same hints,
+and "Console errors" when checked) and shows it in its feed. When the panel's draft starts with an
+address (`@docs …`, picked with the composer's `@` completion) and the comment has none, the
+comment gets that address. The block carries the highlight instead of picked elements:
+
+```
+Text they highlighted (their comment is about it):
+   "Save changes"
+   in `main > div.actions` <div class="actions">
+   before: "…Email ada@example.com "
+   after: " Cancel"
+```
+
+The highlighted text is cut at 1000 characters, `before`/`after` at 160 each, taken from the
+element around the selection or an ancestor with enough text. The isolated world cannot read
+framework expandos, so `source` comes only from `data-source*`/inspector attributes there.
 
 **Updates.** The extension is loaded unpacked from `browser/dist` of the checkout, so an update is
 "rebuild dist, then make Chrome reload it". Both happen without the user:

@@ -24,6 +24,7 @@ const ENTRIES = {
 	background: "src/background.ts",
 	sidepanel: "src/sidepanel.ts",
 	picker: "src/picker.ts",
+	selection: "src/selection-page.ts",
 	"console-hook": "src/console-hook.ts",
 } as const;
 

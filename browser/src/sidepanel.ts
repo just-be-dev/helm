@@ -7,10 +7,11 @@
 
 import { splitBrowserContext } from "../../src/browser/context-block.ts";
 import type { BrowserMethods, BrowserPush, ConversationItem } from "../../src/browser/messages.ts";
-import { isSlashCommand } from "./compose-text.ts";
+import { addressComment, isSlashCommand, leadingAddress } from "./compose-text.ts";
 import { Composer } from "./composer.ts";
 import { type ConsoleError, composeMessage, type PageContext, type PickedElement } from "./context.ts";
 import { HostError, NativeLink } from "./native.ts";
+import { canComment, type FromPage, SELECTION_PORT, type ToPage } from "./selection.ts";
 import { PANEL_PORT, type ToPanel, UPDATED_KEY, type UpdatedNote, updatedNoteText } from "./update.ts";
 
 declare const HELM_BUILD_ID: string;
@@ -115,7 +116,10 @@ const composer = new Composer(
 	{
 		mentions: (text, cursor) => link.request("mentions", { text, cursor }),
 		submit: () => void send(),
-		changed: () => saveDraft(),
+		changed: () => {
+			saveDraft();
+			sendTarget();
+		},
 		historyChanged: (entries) => void chrome.storage.local.set({ [HISTORY_KEY]: entries }).catch(() => undefined),
 		error: showError,
 	},
@@ -202,6 +206,7 @@ async function loadTab(): Promise<void> {
 		restoredPicked = undefined;
 	}
 	renderPicked();
+	void attachSelection();
 	try {
 		const hello = await link.request("hello");
 		setStatus(hello.connected ? "ok" : "err", hello.connected ? "connected" : "helmd offline");
@@ -213,6 +218,7 @@ async function loadTab(): Promise<void> {
 		if (seq !== loadSeq) return;
 		state.match = match;
 		renderMatch();
+		sendTarget();
 		await refreshConversation();
 	} catch (error) {
 		setStatus("err", hostHelp((error as Error).message));
@@ -330,7 +336,11 @@ function messageNode(role: "user" | "agent" | "dispatch", text: string, meta: st
 	const details = document.createElement("details");
 	const summary = document.createElement("summary");
 	const picked = /Elements they picked \((\d+)\)/.exec(parts.block)?.[1];
-	summary.textContent = picked ? `Page context · ${picked} element${picked === "1" ? "" : "s"}` : "Page context";
+	const what = [
+		parts.block.includes("\nText they highlighted") ? "highlighted text" : "",
+		picked ? `${picked} element${picked === "1" ? "" : "s"}` : "",
+	].filter(Boolean);
+	summary.textContent = ["Page context", ...what].join(" · ");
 	const pre = document.createElement("pre");
 	pre.textContent = parts.block;
 	details.append(summary, pre);
@@ -475,7 +485,10 @@ async function send(): Promise<void> {
 	if (!typed && state.picked.length === 0 && pasted.length === 0) return;
 	showError("");
 	// A slash command goes to Dispatch as typed (with pasted images), like one typed in the Helm app.
-	if (isSlashCommand(typed)) return deliver(typed, typed, pasted, false);
+	if (isSlashCommand(typed)) {
+		await deliver(typed, typed, pasted, false);
+		return;
+	}
 	const tab = state.tab;
 	let context: PageContext | undefined;
 	const images: Array<{ mimeType: string; data: string; name: string }> = [];
@@ -508,11 +521,12 @@ async function deliver(
 	typed: string,
 	images: Array<{ mimeType: string; data: string; name: string }>,
 	clearPicked: boolean,
-): Promise<void> {
+	fromComposer = true,
+): Promise<string | undefined> {
 	const pending: LiveItem = { role: "user", text, timestamp: new Date().toISOString(), status: "sending" };
 	state.live.push(pending);
 	state.waitUntil = Date.now() + REPLY_WAIT_MS;
-	composer.sent(typed);
+	if (fromComposer) composer.sent(typed);
 	if (clearPicked) state.picked = [];
 	saveDraft();
 	renderPicked();
@@ -522,9 +536,99 @@ async function deliver(
 		pending.status = "sent";
 		renderConversation();
 		scheduleRefresh(500);
+		return undefined;
 	} catch (error) {
 		pending.failed = error instanceof HostError ? error.message : String(error);
 		renderConversation();
+		return pending.failed;
+	}
+}
+
+// --- comments on highlighted text (the bubble on the page, selection-page.ts) ---
+
+/**
+ * The port to the page script in the panel's tab. While it is connected the page offers the comment
+ * bubble; Chrome disconnects it when this panel closes (or the page navigates), and the page script
+ * goes idle.
+ */
+let selection: { tabId: number; port: chrome.runtime.Port } | undefined;
+let attachSeq = 0;
+
+async function attachSelection(): Promise<void> {
+	const tab = state.tab;
+	if (selection && selection.tabId === tab?.id) return;
+	const seq = ++attachSeq;
+	selection?.port.disconnect();
+	selection = undefined;
+	if (!tab || !canComment(tab.url)) return;
+	try {
+		await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["selection.js"] });
+	} catch {
+		return; // A page Chrome does not let extensions script: no bubble there.
+	}
+	if (seq !== attachSeq || state.tab?.id !== tab.id) return;
+	const port = chrome.tabs.connect(tab.id, { name: SELECTION_PORT });
+	const current = { tabId: tab.id, port };
+	selection = current;
+	port.onMessage.addListener((message: FromPage) => {
+		if (message.type === "comment") void onComment(port, message);
+	});
+	const since = Date.now();
+	port.onDisconnect.addListener(() => {
+		if (selection !== current) return;
+		selection = undefined;
+		// The page reloaded or navigated (its "complete" may have come first): attach to the new one.
+		if (Date.now() - since > 1000) setTimeout(() => void attachSelection(), 500);
+	});
+	sendTarget();
+}
+
+/** Where a comment from the bubble goes, shown in the bubble. */
+function sendTarget(): void {
+	if (!selection) return;
+	const address = leadingAddress(composer.text);
+	const hint = state.match?.hints?.[0]?.name;
+	const label = address ? `→ ${address}` : hint ? `→ Dispatch (looks like ${hint})` : "→ Dispatch";
+	const message: ToPage = { type: "target", label };
+	try {
+		selection.port.postMessage(message);
+	} catch {
+		// The page went away; the disconnect handler clears the port.
+	}
+}
+
+/**
+ * A comment from the bubble: sent at once, like Send, with the highlighted text in the `[browser]`
+ * block and the address the composer's draft starts with (the agent picked there), if any.
+ */
+async function onComment(port: chrome.runtime.Port, comment: FromPage): Promise<void> {
+	const tab = state.tab;
+	let error: string | undefined;
+	if (!tab) {
+		error = "no page";
+	} else {
+		const context: PageContext = {
+			url: tab.url,
+			title: tab.title,
+			elements: [],
+			hints: state.match?.hints ?? [],
+			selection: comment.selection,
+			viewport: comment.viewport,
+		};
+		if (els.optConsole.checked) {
+			const extras = await pageExtras(tab.id);
+			if (extras.errors.length > 0) context.consoleErrors = extras.errors;
+		}
+		const typed = addressComment(comment.text, composer.text);
+		error = await deliver(composeMessage(context, typed), typed, [], false, false);
+	}
+	const reply: ToPage = error
+		? { type: "result", id: comment.id, ok: false, error }
+		: { type: "result", id: comment.id, ok: true };
+	try {
+		port.postMessage(reply);
+	} catch {
+		// The page went away meanwhile.
 	}
 }
 
@@ -536,6 +640,8 @@ chrome.tabs.onUpdated.addListener((_id, change, tab) => {
 	if (!tab.active || tab.windowId !== state.tab?.windowId) return;
 	if (change.url) void loadTab();
 	else if (change.title && state.tab) state.tab.title = change.title;
+	// A reload or navigation drops the page script: attach again once the page is there.
+	if (change.status === "complete" && _id === state.tab?.id) void attachSelection();
 });
 chrome.windows.onFocusChanged.addListener(() => void loadTab());
 

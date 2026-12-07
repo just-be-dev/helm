@@ -371,6 +371,7 @@ async function main(): Promise<void> {
 		await panel.screenshot(join(out, "panel-after-reply.png"));
 
 		await modalStep(page, panel, out);
+		await commentStep(page, panel, dispatch, site.id, out);
 		await mentionStep(panel, dispatch, h, out);
 		await reloadStep(cdp, panel, extDir, out);
 		console.log(`ok: browser extension E2E passed (screenshots in ${out})`);
@@ -468,6 +469,66 @@ async function modalStep(page: Tab, panel: Tab, out: string) {
 }
 
 type Harness = Awaited<ReturnType<typeof boot>>;
+
+/**
+ * Highlight text on the page: the comment bubble opens; a letter starts the comment, Enter sends it
+ * through the panel, with the highlighted text in the block, and the bubble says "Sent" and closes.
+ * A selection inside a text field gets no bubble.
+ */
+async function commentStep(
+	page: Tab,
+	panel: Tab,
+	dispatch: ReturnType<typeof fakeDispatch>,
+	siteId: string,
+	out: string,
+) {
+	await page.send("Page.bringToFront");
+	const shiftUp = () =>
+		page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 });
+	// The panel injects the page script when it loads the tab; wait until a selection gets a bubble.
+	const start = Date.now();
+	for (;;) {
+		await page.eval("(getSelection().selectAllChildren(document.querySelector('h1')), true)");
+		await shiftUp();
+		if (
+			await page.eval<boolean>("new Promise((r) => setTimeout(() => r(!!document.querySelector('helm-comment')), 200))")
+		)
+			break;
+		if (Date.now() - start > 10_000) throw new Error("timed out waiting for the comment bubble");
+	}
+	assert.equal(
+		await page.eval<boolean>("document.querySelector('helm-comment').matches(':popover-open')"),
+		true,
+		"bubble in the top layer",
+	);
+	await page.screenshot(join(out, "comment-bubble.png"));
+	await key(page, "R", "KeyR", 82);
+	await page.send("Input.insertText", { text: "Rename this to Your account" });
+	const before = dispatch.routed.length;
+	await key(page, "Enter", "Enter", 13);
+	await waitFor(() => dispatch.routed.length > before, 10_000);
+	const sent = dispatch.routed[before];
+	assert.ok(sent?.text.startsWith("Rename this to Your account\n\n[browser]"), sent?.text);
+	assert.ok(
+		sent?.text.includes('Text they highlighted (their comment is about it):\n   "Account settings"'),
+		sent?.text,
+	);
+	assert.equal(sent?.agentId, siteId, "routed by the page's hint, like Send");
+	await page.until("!document.querySelector('helm-comment')", "the bubble to close after Sent");
+	await panel.until(
+		"[...document.querySelectorAll('.msg.user')].at(-1)?.textContent.includes('Rename this to Your account')",
+		"the comment in the panel's feed",
+	);
+	// Text fields keep their own selection: no bubble.
+	await page.eval("(document.getElementById('name').focus(), document.getElementById('name').select(), true)");
+	await shiftUp();
+	assert.equal(
+		await page.eval<boolean>("new Promise((r) => setTimeout(() => r(!!document.querySelector('helm-comment')), 300))"),
+		false,
+		"no bubble in an input",
+	);
+	console.log("ok: a comment on highlighted text reached Dispatch");
+}
 
 async function key(tab: Tab, key: string, code = key, keyCode = 0): Promise<void> {
 	await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode });
