@@ -250,6 +250,15 @@ pub struct ArtifactGetResult {
     pub text: Option<String>,
 }
 
+/// `ArtifactLinkBase`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactLinkBase {
+    pub dir: String,
+    pub root: String,
+    pub from: String,
+}
+
 /// `ArtifactListResult`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -265,6 +274,14 @@ pub struct ArtifactReplyProposal {
     pub state: Option<String>,
     pub comment_id: Option<String>,
     pub resolved_at: Option<String>,
+}
+
+/// `ArtifactResolveLinkResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactResolveLinkResult {
+    pub path: String,
+    pub kind: String,
 }
 
 /// `ArtifactResolveProposalResult`.
@@ -311,6 +328,7 @@ pub struct ArtifactVersion {
     pub preview_failed: bool,
     pub decisions: Vec<DecisionBlock>,
     pub decisions_need_you: bool,
+    pub link_base: Option<ArtifactLinkBase>,
 }
 
 /// `AvailableModel`.

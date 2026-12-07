@@ -50,6 +50,7 @@ export const ROOTS: readonly string[] = [
 	"ArtifactSendCommentsResult",
 	"ArtifactFollowUpResult",
 	"ArtifactResolveProposalResult",
+	"ArtifactResolveLinkResult",
 	"OutputListResult",
 	// usage
 	"UsageSummaryResult",

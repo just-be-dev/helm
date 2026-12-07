@@ -62,6 +62,7 @@ import {
 import type { DaemonContext } from "../context.ts";
 import { sendReviewComments } from "../review/service.ts";
 import type { HandlerContext } from "../registry.ts";
+import { linkBaseFor, resolveArtifactLink } from "./artifact-links.ts";
 import { syncDecisionItem } from "./decision-digest.ts";
 import type { Digests } from "./digests.ts";
 import type { SupervisorHandlers } from "./handlers.ts";
@@ -199,9 +200,11 @@ export function registerArtifactHandlers(
 		const cp = store.agentPaths(agent.id);
 		if (params.body !== undefined && params.path !== undefined) throw invalidParams("give body or path, not both");
 		let bytes: Uint8Array | undefined;
+		let source: string | undefined;
 		if (params.path !== undefined) {
 			const max = params.kind === "image" ? ARTIFACT_LIMITS.maxImageBytes : ARTIFACT_LIMITS.maxTextBytes;
-			bytes = readFileSync(regularFile(params.path, max).path);
+			source = regularFile(params.path, max).path;
+			bytes = readFileSync(source);
 		} else if (params.body !== undefined && typeof params.body !== "string") {
 			throw invalidParams("body must be a string");
 		}
@@ -217,6 +220,7 @@ export function registerArtifactHandlers(
 			...(bytes ? { bytes } : {}),
 			...(params.note !== undefined ? { note: params.note } : {}),
 			...(params.decisionsNeedYou === false ? { decisionsNeedYou: false } : {}),
+			linkBase: linkBaseFor(thread, source),
 		});
 		const link = artifactLink(agent.id, published.artifact.id);
 		addOutput(cp, outputOfArtifact(agent, published.artifact, thread.id));
@@ -263,6 +267,27 @@ export function registerArtifactHandlers(
 			path: artifactVersionPath(cp, artifact, version),
 			...(text !== undefined ? { text } : {}),
 		};
+	});
+
+	reg.register("artifact.resolveLink", (params, h) => {
+		const agent = readable(h, params.agentId);
+		if (!isArtifactId(params.id)) throw invalidParams("id is not an artifact id");
+		if (typeof params.href !== "string") throw invalidParams("href must be a string");
+		const artifact = readArtifact(store.agentPaths(agent.id), params.id);
+		if (!artifact) throw notFound(`artifact ${params.id}`);
+		const version =
+			params.version === undefined
+				? artifact.versions[artifact.versions.length - 1]
+				: artifact.versions.find((v) => v.version === params.version);
+		if (!version) throw notFound(`version ${params.version} of artifact ${params.id}`);
+		let base = version.linkBase;
+		if (!base) {
+			// Published before helmd recorded a base: the publishing thread's cwd and worktree.
+			const thread = store.getThread(version.threadId);
+			if (!thread) throw notFound(`thread ${version.threadId}, which published version ${version.version},`);
+			base = linkBaseFor(thread);
+		}
+		return resolveArtifactLink(base, params.href);
 	});
 
 	// ------------------------------------------------------------ comments (the user's)

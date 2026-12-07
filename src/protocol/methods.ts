@@ -52,6 +52,8 @@ import {
 	ArtifactReopenDecisionsResult,
 	ArtifactReplyParams,
 	ArtifactReplyResult,
+	ArtifactResolveLinkParams,
+	ArtifactResolveLinkResult,
 	ArtifactResolveProposalParams,
 	ArtifactResolveProposalResult,
 	ArtifactSaveCommentParams,
@@ -1773,6 +1775,10 @@ export const HelmMethods = Schema.Struct({
 		params: ArtifactResolveProposalParams,
 		result: ArtifactResolveProposalResult,
 	}),
+	"artifact.resolveLink": Schema.Struct({
+		params: ArtifactResolveLinkParams,
+		result: ArtifactResolveLinkResult,
+	}),
 	"review.get": Schema.Struct({
 		params: ReviewGetParams,
 		result: ReviewGetResult,
@@ -1980,6 +1986,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"artifact.reply": ["cli", "agent", "thread"],
 	// The user accepts (a draft comment) or dismisses the change an answer proposes.
 	"artifact.resolveProposal": USER,
+	// A relative link in a markdown artifact, resolved to a file or folder for the user to open.
+	"artifact.resolveLink": USER,
 	"output.add": ["cli", "agent", "thread"],
 	"output.list": ALL,
 

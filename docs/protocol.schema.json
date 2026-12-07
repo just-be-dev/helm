@@ -7743,6 +7743,30 @@
 			],
 			"additionalProperties": true
 		},
+		"ArtifactLinkBase": {
+			"type": "object",
+			"properties": {
+				"dir": {
+					"type": "string"
+				},
+				"root": {
+					"type": "string"
+				},
+				"from": {
+					"type": "string",
+					"enum": [
+						"file",
+						"cwd"
+					]
+				}
+			},
+			"required": [
+				"dir",
+				"root",
+				"from"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactVersion": {
 			"type": "object",
 			"properties": {
@@ -7787,6 +7811,9 @@
 				},
 				"decisionsNeedYou": {
 					"type": "boolean"
+				},
+				"linkBase": {
+					"$ref": "#/$defs/ArtifactLinkBase"
 				}
 			},
 			"required": [
@@ -8848,6 +8875,49 @@
 			},
 			"required": [
 				"comment"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactResolveLinkParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"version": {
+					"type": "number"
+				},
+				"href": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agentId",
+				"id",
+				"href"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactResolveLinkResult": {
+			"type": "object",
+			"properties": {
+				"path": {
+					"type": "string"
+				},
+				"kind": {
+					"type": "string",
+					"enum": [
+						"file",
+						"dir"
+					]
+				}
+			},
+			"required": [
+				"path",
+				"kind"
 			],
 			"additionalProperties": true
 		},
@@ -11492,6 +11562,22 @@
 					],
 					"additionalProperties": true
 				},
+				"artifact.resolveLink": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ArtifactResolveLinkParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ArtifactResolveLinkResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"review.get": {
 					"type": "object",
 					"properties": {
@@ -11727,6 +11813,7 @@
 				"artifact.followUp",
 				"artifact.reply",
 				"artifact.resolveProposal",
+				"artifact.resolveLink",
 				"review.get",
 				"review.skeleton",
 				"review.submitGuide",

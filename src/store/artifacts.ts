@@ -17,6 +17,7 @@ import {
 	ARTIFACT_TEXT_EXTENSIONS,
 	type Artifact,
 	type ArtifactKind,
+	type ArtifactLinkBase,
 	type ArtifactVersion,
 	type DecisionBlock,
 	isArtifactId,
@@ -43,6 +44,8 @@ export interface PublishInput {
 	note?: string;
 	/** false: open `::decision` blocks add no needs-you item (kept on the version). */
 	decisionsNeedYou?: boolean;
+	/** Markdown: where the document's relative links point (kept on the version). */
+	linkBase?: ArtifactLinkBase;
 }
 
 export interface Published {
@@ -238,6 +241,7 @@ export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new D
 		...(note ? { note } : {}),
 		...(decisions.length > 0 ? { decisions } : {}),
 		...(decisions.length > 0 && input.decisionsNeedYou === false ? { decisionsNeedYou: false } : {}),
+		...(input.kind === "markdown" && input.linkBase ? { linkBase: input.linkBase } : {}),
 	};
 	const artifact: Artifact = {
 		id,

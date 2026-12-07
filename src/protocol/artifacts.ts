@@ -98,6 +98,25 @@ export const DecisionBlock = MutableStruct({
 }).annotate({ identifier: "DecisionBlock" });
 export interface DecisionBlock extends Schema.Schema.Type<typeof DecisionBlock> {}
 
+/**
+ * Where a document's relative links (`[mockup](mockup.html)`) point: recorded at publish so the app
+ * can open them (`artifact.resolveLink`). Links resolve against `dir` and never leave `root`.
+ */
+export const ARTIFACT_LINK_BASE_FROM = ["file", "cwd"] as const;
+export const ArtifactLinkBase = MutableStruct({
+	/** Absolute directory relative links start from. */
+	dir: Schema.String,
+	/** Absolute directory a resolved link must stay inside (the publisher's worktree or cwd, else `dir`). */
+	root: Schema.String,
+	/**
+	 * `file`: published with `path`, `dir` is that file's directory (exact). `cwd`: published with
+	 * `body`, `dir` is the publisher's working directory, so a link not found there is also looked
+	 * for a few levels down (the document was likely written to a file in a subdirectory).
+	 */
+	from: Schema.Literals(ARTIFACT_LINK_BASE_FROM),
+}).annotate({ identifier: "ArtifactLinkBase" });
+export interface ArtifactLinkBase extends Schema.Schema.Type<typeof ArtifactLinkBase> {}
+
 export const ArtifactVersion = MutableStruct({
 	/** 1, 2, … */
 	version: Schema.Finite,
@@ -124,6 +143,8 @@ export const ArtifactVersion = MutableStruct({
 	decisions: Schema.optionalKey(Schema.mutable(Schema.Array(DecisionBlock))),
 	/** Published with `decisionsNeedYou: false`: the open decisions add no needs-you item. */
 	decisionsNeedYou: Schema.optionalKey(Schema.Boolean),
+	/** Markdown versions: the base of the document's relative links. Absent before helmd recorded one. */
+	linkBase: Schema.optionalKey(ArtifactLinkBase),
 }).annotate({ identifier: "ArtifactVersion" });
 export interface ArtifactVersion extends Schema.Schema.Type<typeof ArtifactVersion> {}
 
@@ -279,6 +300,29 @@ export const ArtifactGetResult = MutableStruct({
 	text: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ArtifactGetResult" });
 export interface ArtifactGetResult extends Schema.Schema.Type<typeof ArtifactGetResult> {}
+
+/**
+ * A relative link in a markdown artifact (`mockup.html`, `./shots/`, `docs/a.md#part`), resolved
+ * to a file or folder next to the document the publisher wrote. Never a scheme (`file:`, `http:`)
+ * or an absolute path; never outside the base's root (`..`, symlinks); the target must exist.
+ * Versions without a recorded base use the publishing thread's cwd and worktree.
+ */
+export const ArtifactResolveLinkParams = MutableStruct({
+	agentId: Schema.String,
+	id: Schema.String,
+	/** Default the latest. */
+	version: Schema.optionalKey(Schema.Finite),
+	/** The link's destination as written in the document. */
+	href: Schema.String,
+}).annotate({ identifier: "ArtifactResolveLinkParams" });
+export interface ArtifactResolveLinkParams extends Schema.Schema.Type<typeof ArtifactResolveLinkParams> {}
+
+export const ArtifactResolveLinkResult = MutableStruct({
+	/** Absolute path, symlinks resolved. */
+	path: Schema.String,
+	kind: Schema.Literals(["file", "dir"]),
+}).annotate({ identifier: "ArtifactResolveLinkResult" });
+export interface ArtifactResolveLinkResult extends Schema.Schema.Type<typeof ArtifactResolveLinkResult> {}
 
 export const OutputAddParams = MutableStruct({
 	/** Agents and threads: their own thread (omit). */
