@@ -21,8 +21,6 @@ export const CREDENTIAL_FIELDS = {
 	cloudflareAccountId: { label: "Cloudflare account ID", env: "CLOUDFLARE_ACCOUNT_ID", secret: false },
 	cloudflareGatewayId: { label: "AI Gateway ID", env: "CLOUDFLARE_GATEWAY_ID", secret: false },
 	cloudflareGatewayToken: { label: "AI Gateway token", env: "CLOUDFLARE_GATEWAY_TOKEN", secret: true },
-	openrouterApiKey: { label: "OpenRouter API key", env: "OPENROUTER_API_KEY", secret: true },
-	typesafeApiKey: { label: "TypeSafe API key", env: "TYPESAFE_API_KEY", secret: true },
 } as const;
 
 export const CredentialField = Schema.Literals(
@@ -48,7 +46,7 @@ export const CredentialStatus = MutableStruct({
 	value: Schema.optionalKey(Schema.String),
 	/** helmd's own environment sets `env` (Dispatch the app hosts inherits it). */
 	environment: Schema.Boolean,
-	/** Set when the stored credential is not an API key Settings may edit, e.g. "oauth" (`/login openrouter`). */
+	/** Set when the stored credential is not an API key Settings may edit, e.g. "oauth". No current field uses it. */
 	storedKind: Schema.optionalKey(Schema.Literal("oauth")),
 }).annotate({ identifier: "CredentialStatus" });
 export interface CredentialStatus extends Schema.Schema.Type<typeof CredentialStatus> {}

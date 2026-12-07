@@ -685,15 +685,11 @@ pub fn settings(s: &mut App) {
             { "field": "cloudflareApiKey", "label": "Cloudflare API key", "env": "CLOUDFLARE_API_KEY", "secret": true, "stored": true, "environment": false },
             { "field": "cloudflareAccountId", "label": "Cloudflare account ID", "env": "CLOUDFLARE_ACCOUNT_ID", "secret": false, "stored": true, "value": "0123456789abcdef0123456789abcdef", "environment": false },
             { "field": "cloudflareGatewayId", "label": "AI Gateway ID", "env": "CLOUDFLARE_GATEWAY_ID", "secret": false, "stored": false, "environment": true },
-            { "field": "cloudflareGatewayToken", "label": "AI Gateway token", "env": "CLOUDFLARE_GATEWAY_TOKEN", "secret": true, "stored": false, "environment": false },
-            { "field": "openrouterApiKey", "label": "OpenRouter API key", "env": "OPENROUTER_API_KEY", "secret": true, "stored": false, "environment": false },
-            { "field": "typesafeApiKey", "label": "TypeSafe API key", "env": "TYPESAFE_API_KEY", "secret": true, "stored": false, "environment": false }
+            { "field": "cloudflareGatewayToken", "label": "AI Gateway token", "env": "CLOUDFLARE_GATEWAY_TOKEN", "secret": true, "stored": false, "environment": false }
         ],
         "classifiers": [
             { "model": "cloudflare-workers-ai/@cf/cloudflare/clef-flash", "provider": "cloudflare-workers-ai", "status": "ready", "source": "settings" },
-            { "model": "cloudflare-workers-ai/@cf/cloudflare/clef", "provider": "cloudflare-workers-ai", "status": "ready", "source": "settings" },
-            { "model": "openrouter/cloudflare/clef", "provider": "openrouter", "status": "no-credentials", "missing": ["OpenRouter API key"] },
-            { "model": "typesafe/jev-latest", "provider": "typesafe", "status": "no-credentials", "missing": ["TypeSafe API key"] }
+            { "model": "cloudflare-workers-ai/@cf/cloudflare/clef", "provider": "cloudflare-workers-ai", "status": "ready", "source": "settings" }
         ],
         "authFile": "/Users/you/.pi/agent/auth.json",
         "projectsRoot": "",

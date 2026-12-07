@@ -477,12 +477,11 @@ interface RouteClassifier {
 The default implementation (`PiRegistryClassifier`) calls `ctx.modelRegistry.classify()`
 with the first model of `router.classifiers` in `config.json` that is in Pi's catalog and has
 credentials (`getAvailableOfType("classifier", provider)`), with `maxRetries: 0` and the
-`router.timeoutMs` budget. The default list is Cloudflare Clef, then TypeSafe Jev where
-credentials exist:
+`router.timeoutMs` budget. The default list is Cloudflare Clef Flash, then Clef (Workers AI
+is the only classifier provider Helm sets up):
 
 ```json
-["cloudflare-workers-ai/@cf/cloudflare/clef-flash", "cloudflare-workers-ai/@cf/cloudflare/clef",
- "openrouter/cloudflare/clef", "typesafe/jev-latest"]
+["cloudflare-workers-ai/@cf/cloudflare/clef-flash", "cloudflare-workers-ai/@cf/cloudflare/clef"]
 ```
 
 Requests to Clef go through **Cloudflare AI Gateway** when `CLOUDFLARE_GATEWAY_ID` is set
@@ -2022,7 +2021,7 @@ helmd's `src/daemon/settings/`). They are stored in Pi's own `auth.json`
 (`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`) as `api_key` credentials with an `env` object
 (`cloudflare-workers-ai` + `CLOUDFLARE_ACCOUNT_ID`; `cloudflare-ai-gateway` +
 `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_GATEWAY_ID` with the gateway token, else the API key, as
-key; `openrouter`; `typesafe`), because that is what every Pi process reads without
+key), because that is what every Pi process reads without
 environment variables, the terminal Dispatch included, and Pi re-reads it when the file changes.
 helmd takes Pi's proper-lockfile lock (`<realpath>.lock` directory), writes atomically with
 mode 0600, keeps every other entry, and refuses values starting with `!` (a Pi command). Results

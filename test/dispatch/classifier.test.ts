@@ -187,7 +187,7 @@ function fakeRegistry(
 	};
 }
 
-const CANDIDATES = ["cloudflare-workers-ai/@cf/cloudflare/clef-flash", "typesafe/jev-latest"];
+const CANDIDATES = ["cloudflare-workers-ai/@cf/cloudflare/clef-flash", "cloudflare-workers-ai/@cf/cloudflare/clef"];
 const ok = async () =>
 	result({ route: { type: "choice", choice: "board", probabilities: { board: 0.92, docs: 0.08 }, confidence: 0.9 } });
 
@@ -270,12 +270,11 @@ describe("classifier: PiRegistryClassifier", () => {
 			unavailableReason([
 				{ model: "cloudflare-workers-ai/@cf/cloudflare/clef-flash", status: "no-credentials" },
 				{ model: "cloudflare-workers-ai/@cf/cloudflare/clef", status: "no-credentials" },
-				{ model: "typesafe/jev-latest", status: "no-credentials" },
 				{ model: "nope/x", status: "unknown-model" },
 			]),
 			"no classifier available: cloudflare-workers-ai/@cf/cloudflare/clef-flash (no credentials), " +
-				"cloudflare-workers-ai/@cf/cloudflare/clef (no credentials), typesafe/jev-latest (no credentials), " +
-				"nope/x (not in Pi's catalog); set CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID (or run helm cloudflare login), or TYPESAFE_API_KEY " +
+				"cloudflare-workers-ai/@cf/cloudflare/clef (no credentials), " +
+				"nope/x (not in Pi's catalog); set CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID (or run helm cloudflare login) " +
 				"in Dispatch's environment or in the Helm app's Settings",
 		);
 		assert.equal(unavailableReason([]), "no classifier available (router.classifiers is empty)");
@@ -428,7 +427,7 @@ describe("classifier: Pi's Workers AI transport through AI Gateway (recorded sha
 			input: { model: "clef", state: {} },
 		});
 		assert.equal(addClefSelector({ model: "@cf/cloudflare/clef-omni", input: {} }), undefined);
-		assert.equal(addClefSelector({ model: "typesafe/jev", input: {} }), undefined);
+		assert.equal(addClefSelector({ model: "@cf/meta/llama", input: {} }), undefined);
 		assert.equal(addClefSelector({ model: "@cf/cloudflare/clef", input: { model: "clef" } }), undefined);
 	});
 });

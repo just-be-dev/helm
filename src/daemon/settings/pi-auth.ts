@@ -11,9 +11,6 @@
  *   the gateway id and that header from it (see `src/extension/dispatch/classifier.ts`). Without a
  *   separate token the Cloudflare API key authenticates to the gateway, as with Pi's own gateway
  *   provider. A gateway key equal to the API key therefore reads back as "no separate token".
- * - `openrouter`, `typesafe`: `{ type: "api_key", key }`. An OAuth `openrouter` credential
- *   (`/login openrouter`) is left alone: Settings refuses to overwrite or clear it.
- *
  * - `helm-cloudflare-oauth`: Helm's Cloudflare OAuth login (`cloudflare-oauth.ts`), a Pi-valid
  *   `oauth` entry. Settings never write it; a usable one makes Workers AI "ready" (source "oauth").
  *
@@ -43,8 +40,6 @@ import { writeFileAtomic } from "../../store/fs.ts";
 
 export const WORKERS_AI = "cloudflare-workers-ai";
 export const AI_GATEWAY = "cloudflare-ai-gateway";
-export const OPENROUTER = "openrouter";
-export const TYPESAFE = "typesafe";
 /** Helm's Cloudflare OAuth login (`cloudflare-oauth.ts`); no Pi provider has this id. */
 export const CLOUDFLARE_OAUTH_ENTRY = "helm-cloudflare-oauth";
 
@@ -92,8 +87,6 @@ export function readValues(data: PiAuthData): CredentialValues {
 	put("cloudflareAccountId", workers?.env?.[ACCOUNT_ENV] ?? gateway?.env?.[ACCOUNT_ENV]);
 	put("cloudflareGatewayId", gateway?.env?.[GATEWAY_ENV]);
 	if (gateway?.env?.[GATEWAY_ENV] && gateway.key !== workers?.key) put("cloudflareGatewayToken", gateway.key);
-	put("openrouterApiKey", apiKeyEntry(data, OPENROUTER)?.key);
-	put("typesafeApiKey", apiKeyEntry(data, TYPESAFE)?.key);
 	return out;
 }
 
@@ -164,8 +157,7 @@ function store(out: PiAuthData, provider: string, entry: PiCredential): void {
 
 /**
  * Apply a change to auth.json data and return the new data plus the fields whose stored value
- * changed. Pure. Throws `InvalidState` for an OAuth `openrouter` credential and `InvalidParams` for
- * a gateway token without a gateway id.
+ * changed. Pure. Throws `InvalidParams` for a gateway token without a gateway id.
  */
 export function applyChange(
 	data: PiAuthData,
@@ -180,12 +172,6 @@ export function applyChange(
 		throw invalidParams("set the AI Gateway ID before a gateway token");
 
 	const touches = (field: CredentialField): boolean => field in change.set || change.clear.includes(field);
-	const openrouter = data[OPENROUTER];
-	if (touches("openrouterApiKey") && openrouter && openrouter.type !== "api_key")
-		throw new HelmError(
-			ErrorCode.InvalidState,
-			"OpenRouter is signed in through /login; run `pi auth logout openrouter` first to use an API key instead",
-		);
 
 	const out: PiAuthData = { ...data };
 	if (CLOUDFLARE_FIELDS.some(touches)) {
@@ -203,16 +189,6 @@ export function applyChange(
 			delete out[AI_GATEWAY];
 		}
 	}
-	if (touches("openrouterApiKey")) {
-		const entry = editable(data, OPENROUTER);
-		withKey(entry, next.openrouterApiKey);
-		store(out, OPENROUTER, entry);
-	}
-	if (touches("typesafeApiKey")) {
-		const entry = editable(data, TYPESAFE);
-		withKey(entry, next.typesafeApiKey);
-		store(out, TYPESAFE, entry);
-	}
 
 	const after = readValues(out);
 	const changed = CREDENTIAL_FIELD_NAMES.filter((f) => before[f] !== after[f]);
@@ -222,7 +198,6 @@ export function applyChange(
 /** What the app may see: set/unset flags, non-secret values, and environment flags. Pure. */
 export function credentialStatuses(data: PiAuthData, env: NodeJS.ProcessEnv): CredentialStatus[] {
 	const values = readValues(data);
-	const openrouterOauth = data[OPENROUTER] !== undefined && data[OPENROUTER]?.type !== "api_key";
 	return CREDENTIAL_FIELD_NAMES.map((field) => {
 		const spec = CREDENTIAL_FIELDS[field];
 		const value = values[field];
@@ -235,10 +210,6 @@ export function credentialStatuses(data: PiAuthData, env: NodeJS.ProcessEnv): Cr
 			environment: Boolean(env[spec.env]),
 		};
 		if (value !== undefined && !spec.secret) status.value = value;
-		if (field === "openrouterApiKey" && openrouterOauth) {
-			status.stored = true;
-			status.storedKind = "oauth";
-		}
 		return status;
 	});
 }
@@ -267,12 +238,7 @@ export function classifierStatuses(
 		if (ref.provider === WORKERS_AI) {
 			if (oauthLoginUsable(data)) return { ...base, status: "ready", source: "oauth" };
 			fields = ["cloudflareApiKey", "cloudflareAccountId"];
-		} else if (ref.provider === OPENROUTER) {
-			if (data[OPENROUTER] !== undefined && data[OPENROUTER]?.type !== "api_key")
-				return { ...base, status: "ready", source: "login" };
-			fields = ["openrouterApiKey"];
-		} else if (ref.provider === TYPESAFE) fields = ["typesafeApiKey"];
-		else return { ...base, status: "unchecked" };
+		} else return { ...base, status: "unchecked" };
 		const sources = fields.map(has);
 		const missing = fields.filter((_, i) => sources[i] === undefined).map((f) => CREDENTIAL_FIELDS[f].label);
 		if (missing.length > 0) return { ...base, status: "no-credentials", missing };

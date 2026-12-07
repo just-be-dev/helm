@@ -35,10 +35,8 @@ pub const GATEWAY: Group = Group {
     blurb: "Optional: send the Workers AI calls through a gateway. Without a token the Cloudflare API key authenticates to it.",
     fields: &["cloudflareGatewayId", "cloudflareGatewayToken"],
 };
-pub const OPENROUTER: Group = Group { key: "openrouter", title: "OpenRouter", blurb: "Clef through OpenRouter.", fields: &["openrouterApiKey"] };
-pub const TYPESAFE: Group = Group { key: "typesafe", title: "TypeSafe", blurb: "Jev, TypeSafe's classifier.", fields: &["typesafeApiKey"] };
 
-const SECRET_FIELDS: &[&str] = &["cloudflareApiKey", "cloudflareGatewayToken", "openrouterApiKey", "typesafeApiKey"];
+const SECRET_FIELDS: &[&str] = &["cloudflareApiKey", "cloudflareGatewayToken"];
 const GATEWAY_FIELDS: &[&str] = &["cloudflareGatewayId", "cloudflareGatewayToken"];
 const TEST_COMMAND: &str = "/helm-doctor --live";
 
@@ -133,7 +131,7 @@ impl App {
 
     pub fn load_settings(&mut self) {
         if self.settings.edits.is_empty() {
-            for group in [&CLOUDFLARE, &GATEWAY, &OPENROUTER, &TYPESAFE] {
+            for group in [&CLOUDFLARE, &GATEWAY] {
                 self.settings.edits.extend(edits_for(group.fields));
             }
         }
@@ -287,7 +285,7 @@ fn label(k: &Kit, t: &str) -> El {
 /// What to say about a field's stored state.
 pub fn field_state(c: &CredentialStatus) -> String {
     if c.stored_kind.as_deref() == Some("oauth") {
-        return "signed in with /login (pi auth logout openrouter to use a key)".into();
+        return "signed in with /login".into();
     }
     let env_wins = GATEWAY_FIELDS.contains(&c.field.as_str());
     match (c.stored, c.environment) {
@@ -588,7 +586,6 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
     if s.settings.show_gateway {
         body = body.child(group_view(s, k, &GATEWAY));
     }
-    body = body.child(group_view(s, k, &OPENROUTER)).child(group_view(s, k, &TYPESAFE));
     let scroll = col()
         .key("settings-scroll")
         .w_full()
@@ -620,21 +617,21 @@ mod tests {
 
     #[test]
     fn secret_fields_start_secure() {
-        assert!(blank("openrouterApiKey").is_secure());
+        assert!(blank("cloudflareApiKey").is_secure());
         assert!(blank("cloudflareGatewayToken").is_secure());
         assert!(!blank("cloudflareAccountId").is_secure());
     }
 
     #[test]
     fn field_states_say_where_a_value_comes_from() {
-        assert_eq!(field_state(&status("typesafeApiKey", false, false)), "not set (ENV)");
-        assert_eq!(field_state(&status("typesafeApiKey", false, true)), "from helmd's environment (ENV)");
-        assert_eq!(field_state(&status("typesafeApiKey", true, true)), "set (overrides ENV in helmd's environment)");
+        assert_eq!(field_state(&status("cloudflareApiKey", false, false)), "not set (ENV)");
+        assert_eq!(field_state(&status("cloudflareApiKey", false, true)), "from helmd's environment (ENV)");
+        assert_eq!(field_state(&status("cloudflareApiKey", true, true)), "set (overrides ENV in helmd's environment)");
         assert_eq!(field_state(&status("cloudflareGatewayId", true, true)), "set; helmd's environment (ENV) wins for this one");
         let mut id = status("cloudflareAccountId", true, false);
         id.value = Some("acc".into());
         assert_eq!(field_state(&id), "set: acc");
-        let mut oauth = status("openrouterApiKey", true, false);
+        let mut oauth = status("cloudflareApiKey", true, false);
         oauth.stored_kind = Some("oauth".into());
         assert!(field_state(&oauth).contains("/login"));
     }
@@ -643,13 +640,13 @@ mod tests {
     fn settings_parse_without_secret_values() {
         let v = json!({
             "credentials": [{ "field": "cloudflareApiKey", "label": "Cloudflare API key", "env": "CLOUDFLARE_API_KEY", "secret": true, "stored": true, "environment": false }],
-            "classifiers": [{ "model": "typesafe/jev-latest", "provider": "typesafe", "status": "no-credentials", "missing": ["TypeSafe API key"] }],
+            "classifiers": [{ "model": "cloudflare-workers-ai/@cf/cloudflare/clef", "provider": "cloudflare-workers-ai", "status": "no-credentials", "missing": ["Cloudflare API key"] }],
             "authFile": "/tmp/auth.json",
             "changed": ["cloudflareApiKey"]
         });
         let r: SettingsGetResult = serde_json::from_value(v).unwrap();
         assert!(r.credentials[0].stored && r.credentials[0].value.is_none());
-        assert_eq!(candidate_text(&r.classifiers[0]), ("no credentials: TypeSafe API key missing".to_string(), false));
+        assert_eq!(candidate_text(&r.classifiers[0]), ("no credentials: Cloudflare API key missing".to_string(), false));
     }
 
     #[test]

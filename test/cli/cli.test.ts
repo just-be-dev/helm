@@ -110,8 +110,8 @@ describe("CLI helpers", () => {
 		assert.ok(models.has("cloudflare-workers-ai/@cf/cloudflare/clef"));
 		assert.equal(models.size, 2);
 		assert.deepEqual(
-			classifierProviders(["cloudflare-workers-ai/@cf/a", "cloudflare-workers-ai/@cf/b", "openrouter/x", "bad"]),
-			["cloudflare-workers-ai", "openrouter"],
+			classifierProviders(["cloudflare-workers-ai/@cf/a", "cloudflare-workers-ai/@cf/b", "other/x", "bad"]),
+			["cloudflare-workers-ai", "other"],
 		);
 	});
 

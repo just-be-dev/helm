@@ -5182,9 +5182,7 @@
 				"cloudflareApiKey",
 				"cloudflareAccountId",
 				"cloudflareGatewayId",
-				"cloudflareGatewayToken",
-				"openrouterApiKey",
-				"typesafeApiKey"
+				"cloudflareGatewayToken"
 			]
 		},
 		"CredentialStatus": {
@@ -5328,12 +5326,6 @@
 							"type": "string"
 						},
 						"cloudflareGatewayToken": {
-							"type": "string"
-						},
-						"openrouterApiKey": {
-							"type": "string"
-						},
-						"typesafeApiKey": {
 							"type": "string"
 						}
 					},

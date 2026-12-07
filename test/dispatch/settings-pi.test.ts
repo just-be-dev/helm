@@ -25,8 +25,6 @@ const PROVIDER_ENV = [
 	"CLOUDFLARE_ACCOUNT_ID",
 	"CLOUDFLARE_GATEWAY_ID",
 	"CLOUDFLARE_GATEWAY_TOKEN",
-	"OPENROUTER_API_KEY",
-	"TYPESAFE_API_KEY",
 ];
 
 describe("settings: Pi reads what helmd stores", () => {
@@ -64,7 +62,7 @@ describe("settings: Pi reads what helmd stores", () => {
 		const registry = new ModelRegistry(runtime);
 		const classifier = new PiRegistryClassifier({
 			registry,
-			candidates: ["cloudflare-workers-ai/@cf/cloudflare/clef-flash", "typesafe/jev-latest"],
+			candidates: ["cloudflare-workers-ai/@cf/cloudflare/clef-flash", "cloudflare-workers-ai/@cf/cloudflare/clef"],
 			timeoutMs: 1000,
 			env: {},
 		});
@@ -79,7 +77,6 @@ describe("settings: Pi reads what helmd stores", () => {
 			cloudflareApiKey: "cf-key-FAKE",
 			cloudflareAccountId: "acc123",
 			cloudflareGatewayId: "my-gw",
-			typesafeApiKey: "ts-FAKE",
 		});
 
 		// The same runtime (no restart): Pi re-reads auth.json when it changes.

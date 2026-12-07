@@ -438,12 +438,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		],
 	},
 	router: {
-		classifiers: [
-			"cloudflare-workers-ai/@cf/cloudflare/clef-flash",
-			"cloudflare-workers-ai/@cf/cloudflare/clef",
-			"openrouter/cloudflare/clef",
-			"typesafe/jev-latest",
-		],
+		classifiers: ["cloudflare-workers-ai/@cf/cloudflare/clef-flash", "cloudflare-workers-ai/@cf/cloudflare/clef"],
 		minConfidence: 0.7,
 		minMargin: 0.2,
 		timeoutMs: 3000,

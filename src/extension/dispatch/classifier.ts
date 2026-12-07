@@ -301,8 +301,6 @@ export function addClefSelector(payload: unknown): WorkersAiRunPayload | undefin
 /** How a provider's classifier models get credentials in Pi (Pi's docs/models.md, "Use classifier models"). */
 const CREDENTIAL_HINTS: Record<string, string> = {
 	"cloudflare-workers-ai": "CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID (or run helm cloudflare login)",
-	openrouter: "OPENROUTER_API_KEY or /login openrouter",
-	typesafe: "TYPESAFE_API_KEY",
 	"vercel-ai-gateway": "AI_GATEWAY_API_KEY",
 	opencode: "OPENCODE_API_KEY",
 	openai: "OPENAI_API_KEY",
@@ -338,7 +336,6 @@ export function unavailableReason(tried: ClassifierDescription["tried"]): string
 export function classifierLabelFor(modelId: string): string {
 	const id = modelId.toLowerCase();
 	if (id.includes("clef")) return "clef";
-	if (id.includes("jev")) return "jev";
 	if (id.includes("luna")) return "luna";
 	return modelId.split("/").at(-1) ?? modelId;
 }

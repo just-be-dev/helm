@@ -1444,9 +1444,7 @@ that `pi --list-models` doesn't list with `✗`.
   "router": {
     "classifiers": [
       "cloudflare-workers-ai/@cf/cloudflare/clef-flash",
-      "cloudflare-workers-ai/@cf/cloudflare/clef",
-      "openrouter/cloudflare/clef",
-      "typesafe/jev-latest"
+      "cloudflare-workers-ai/@cf/cloudflare/clef"
     ],
     "minConfidence": 0.7,
     "minMargin": 0.2,
@@ -1937,8 +1935,7 @@ expected shape is unconfirmed. The step "run `/helm-doctor --live`" below is how
 Everything fails safe: if the classifier doesn't work, messages go to the Dispatch model.
 
 How it works: Helm uses Pi's model registry (`classify`) with the first model of
-`router.classifiers` that Pi knows and has credentials for. The default list is Clef Flash, Clef,
-Clef through OpenRouter, then TypeSafe Jev. The Cloudflare models use Pi's `cloudflare-workers-ai`
+`router.classifiers` that Pi knows and has credentials for. The default list is Clef Flash, then Clef. The Cloudflare models use Pi's `cloudflare-workers-ai`
 provider, which posts to `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run`. When
 `CLOUDFLARE_GATEWAY_ID` is set, Helm adds the header `cf-aig-gateway-id: <id>`, which makes
 Cloudflare route that request through your AI Gateway (logging, caching, rate limits). Helm also
@@ -2069,8 +2066,7 @@ credential if it is among them, else pass `--account <id|name>` or run `helm clo
 
 The Helm app's **Settings** (the Settings button at the bottom of the sidebar, or ⌘,) takes the
 credentials of the default classifier candidates instead of environment variables: Cloudflare API
-key and account ID, optionally an AI Gateway ID and token, an OpenRouter API key, and a TypeSafe
-API key. Above the fields it lists each candidate of `router.classifiers` as "credentials set"
+key and account ID, and optionally an AI Gateway ID and token. Above the fields it lists each candidate of `router.classifiers` as "credentials set"
 or with what is missing, and **Test** sends `/helm-doctor --live` to the app's Dispatch and shows
 its answer (one real classifier call).
 
@@ -2079,9 +2075,8 @@ its answer (one real classifier call).
   `cloudflare-workers-ai` with `CLOUDFLARE_ACCOUNT_ID` in its `env`; with a gateway, also
   `cloudflare-ai-gateway` with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` in its `env` and
   the gateway token as its key (the Cloudflare API key when you give no separate token, as Pi's
-  own gateway provider does); `openrouter` and `typesafe` with their keys. Every Pi process reads
-  that file, so Dispatch in a terminal uses them too, and so do your other Pi sessions (an
-  OpenRouter key also makes OpenRouter's chat models available in Pi). Other entries of the file
+  own gateway provider does). Every Pi process reads
+  that file, so Dispatch in a terminal uses them too, and so do your other Pi sessions. Other entries of the file
   (your Anthropic login, say) are left alone. helmd takes Pi's lock on the file, replaces it
   atomically and keeps it mode 0600.
 - **No restart.** Pi re-reads `auth.json` when it changes, and helmd tells Dispatch
@@ -2096,8 +2091,6 @@ its answer (one real classifier call).
   `CLOUDFLARE_GATEWAY_TOKEN` in Dispatch's environment win over the stored gateway, as before.
   Settings marks a variable "from helmd's environment" when helmd's own environment sets it (the
   app's Dispatch inherits helmd's environment; a terminal Dispatch has the shell's).
-- **OpenRouter through `/login`.** If OpenRouter is signed in with `/login openrouter`, Settings
-  says so and does not touch it; `pi auth logout openrouter` first to use a key instead.
 - Settings can only judge the providers it manages; for other candidates (and for whether a call
   really works) use Test or `/helm-doctor --live`.
 
@@ -2639,7 +2632,7 @@ $ helm doctor
 ! config                  /tmp/hd.3Yh8/config.json: config.json: ignoring limits.maxRunningThreads (wrong type or out of range)
 …
 ✗ model thread trivial      anthropic/claude-haiku-9 is not in `pi --list-models` (unknown model or no credentials)
-! classifier credentials  none (cloudflare-workers-ai (not_ready), openrouter (not_ready), typesafe (not_ready)): every message escalates to the Dispatch model
+! classifier credentials  none (cloudflare-workers-ai (not_ready)): every message escalates to the Dispatch model
 ```
 
 (`helm doctor --json` prints `{ "ok": …, "checks": […] }`.) It exits 1 on any `✗`.
@@ -2657,8 +2650,6 @@ dispatch: events cursor 1
 classifier: none available; messages without an @address go to the Dispatch model
   cloudflare-workers-ai/@cf/cloudflare/clef-flash: no-credentials
   cloudflare-workers-ai/@cf/cloudflare/clef: no-credentials
-  openrouter/cloudflare/clef: no-credentials
-  typesafe/jev-latest: no-credentials
 (/helm-doctor --live makes one classifier call)
 ```
 

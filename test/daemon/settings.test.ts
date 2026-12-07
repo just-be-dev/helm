@@ -36,8 +36,7 @@ import { tempHome, testEnv, waitFor } from "../helpers.ts";
 // Fake values only; none of these is a real credential.
 const CF_KEY = "cf-key-FAKE-1111";
 const GW_TOKEN = "gw-token-FAKE-2222";
-const OR_KEY = "sk-or-FAKE-3333";
-const TS_KEY = "ts-FAKE-4444";
+const OTHER_KEY = "other-FAKE-4444";
 const ANTHROPIC = { type: "oauth", access: "a-FAKE", refresh: "r-FAKE", expires: 1 };
 
 function change(set: Record<string, string> = {}, clear: string[] = []) {
@@ -92,46 +91,37 @@ describe("settings: auth.json mapping", () => {
 	it("keeps unrelated env values, removes emptied entries, and refuses a token without a gateway", () => {
 		const data: PiAuthData = {
 			"cloudflare-workers-ai": { type: "api_key", key: CF_KEY, env: { CLOUDFLARE_ACCOUNT_ID: "a", OTHER: "x" } },
-			typesafe: { type: "api_key", key: TS_KEY },
+			example: { type: "api_key", key: OTHER_KEY },
 		};
-		const cleared = applyChange(data, change({}, ["cloudflareApiKey", "cloudflareAccountId", "typesafeApiKey"]));
-		assert.deepEqual(cleared.data, { "cloudflare-workers-ai": { type: "api_key", env: { OTHER: "x" } } });
+		const cleared = applyChange(data, change({}, ["cloudflareApiKey", "cloudflareAccountId"]));
+		assert.deepEqual(cleared.data, {
+			"cloudflare-workers-ai": { type: "api_key", env: { OTHER: "x" } },
+			example: { type: "api_key", key: OTHER_KEY },
+		});
 		assert.throws(
 			() => applyChange({}, change({ cloudflareGatewayToken: GW_TOKEN })),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,
 		);
-		assert.deepEqual(applyChange(data, change({ typesafeApiKey: TS_KEY })).changed, []);
+		assert.deepEqual(applyChange(data, change({ cloudflareAccountId: "a" })).changed, []);
 	});
 
-	it("leaves an OpenRouter /login credential alone", () => {
+	it("leaves other providers' credentials alone and does not check their candidates", () => {
 		const data: PiAuthData = { openrouter: { type: "oauth", access: "x", refresh: "y", expires: 1 } };
-		assert.throws(
-			() => applyChange(data, change({ openrouterApiKey: OR_KEY })),
-			(e: HelmError) => e.code === ErrorCode.InvalidState && /logout openrouter/u.test(e.message),
-		);
-		assert.throws(() => applyChange(data, change({}, ["openrouterApiKey"])));
-		const status = credentialStatuses(data, {}).find((c) => c.field === "openrouterApiKey");
-		assert.equal(status?.stored, true);
-		assert.equal(status?.storedKind, "oauth");
+		assert.deepEqual(applyChange(data, change({ cloudflareApiKey: CF_KEY })).data.openrouter, data.openrouter);
 		const [candidate] = classifierStatuses(["openrouter/cloudflare/clef"], data, {});
-		assert.deepEqual(candidate, {
-			model: "openrouter/cloudflare/clef",
-			provider: "openrouter",
-			status: "ready",
-			source: "login",
-		});
+		assert.deepEqual(candidate, { model: "openrouter/cloudflare/clef", provider: "openrouter", status: "unchecked" });
 	});
 
 	it("validates values without ever echoing them", () => {
 		const bad: Array<[Record<string, unknown>, RegExp]> = [
-			[{ set: { openrouterApiKey: "!security find-generic-password -ws x" } }, /may not start with "!"/u],
-			[{ set: { openrouterApiKey: "sk-or-FAKE\nsecond" } }, /line breaks/u],
-			[{ set: { openrouterApiKey: "   " } }, /empty/u],
-			[{ set: { openrouterApiKey: 42 } }, /must be a string/u],
+			[{ set: { cloudflareApiKey: "!security find-generic-password -ws x" } }, /may not start with "!"/u],
+			[{ set: { cloudflareApiKey: "sk-or-FAKE\nsecond" } }, /line breaks/u],
+			[{ set: { cloudflareApiKey: "   " } }, /empty/u],
+			[{ set: { cloudflareApiKey: 42 } }, /must be a string/u],
 			[{ set: { cloudflareAccountId: "acc/../x" } }, /letters, digits/u],
 			[{ set: { nope: "x" } }, /unknown credential field/u],
-			[{ set: { typesafeApiKey: TS_KEY }, clear: ["typesafeApiKey"] }, /both set and cleared/u],
-			[{ clear: "typesafeApiKey" }, /array/u],
+			[{ set: { cloudflareApiKey: CF_KEY }, clear: ["cloudflareApiKey"] }, /both set and cleared/u],
+			[{ clear: "cloudflareApiKey" }, /array/u],
 			[{ other: 1 }, /unknown parameter/u],
 		];
 		for (const [params, message] of bad) {
@@ -145,8 +135,8 @@ describe("settings: auth.json mapping", () => {
 				JSON.stringify(params),
 			);
 		}
-		assert.deepEqual(validateChange({ set: { typesafeApiKey: `  ${TS_KEY} ` } }), {
-			set: { typesafeApiKey: TS_KEY },
+		assert.deepEqual(validateChange({ set: { cloudflareApiKey: `  ${CF_KEY} ` } }), {
+			set: { cloudflareApiKey: CF_KEY },
 			clear: [],
 		});
 	});
@@ -158,40 +148,36 @@ describe("settings: auth.json mapping", () => {
 				cloudflareApiKey: CF_KEY,
 				cloudflareAccountId: "acc",
 				cloudflareGatewayId: "gw",
-				openrouterApiKey: OR_KEY,
 			}),
 		).data;
-		const statuses = credentialStatuses(data, { TYPESAFE_API_KEY: "env-FAKE" });
+		const statuses = credentialStatuses(data, { CLOUDFLARE_GATEWAY_TOKEN: "env-FAKE" });
 		const by = Object.fromEntries(statuses.map((s) => [s.field, s]));
 		assert.equal(by.cloudflareApiKey?.stored, true);
 		assert.equal(by.cloudflareApiKey?.value, undefined);
 		assert.equal(by.cloudflareAccountId?.value, "acc");
 		assert.equal(by.cloudflareGatewayId?.value, "gw");
 		assert.equal(by.cloudflareGatewayToken?.stored, false);
-		assert.equal(by.typesafeApiKey?.stored, false);
-		assert.equal(by.typesafeApiKey?.environment, true);
+		assert.equal(by.cloudflareGatewayToken?.environment, true);
 		assert.ok(!JSON.stringify(statuses).includes("FAKE"));
 	});
 
 	it("tells which classifier candidates have credentials, stored or from the environment", () => {
 		const candidates = [
 			"cloudflare-workers-ai/@cf/cloudflare/clef-flash",
-			"openrouter/cloudflare/clef",
-			"typesafe/jev-latest",
+			"cloudflare-workers-ai/@cf/cloudflare/clef",
 			"openai/gpt-6-luna",
 			"bad",
 		];
 		const data = applyChange({}, change({ cloudflareApiKey: CF_KEY })).data;
-		assert.deepEqual(classifierStatuses(candidates, data, { CLOUDFLARE_ACCOUNT_ID: "acc", TYPESAFE_API_KEY: "x" }), [
+		assert.deepEqual(classifierStatuses(candidates, data, { CLOUDFLARE_ACCOUNT_ID: "acc" }), [
 			{
 				model: candidates[0],
 				provider: "cloudflare-workers-ai",
 				status: "ready",
 				source: "settings",
 			},
-			{ model: candidates[1], provider: "openrouter", status: "no-credentials", missing: ["OpenRouter API key"] },
-			{ model: candidates[2], provider: "typesafe", status: "ready", source: "environment" },
-			{ model: candidates[3], provider: "openai", status: "unchecked" },
+			{ model: candidates[1], provider: "cloudflare-workers-ai", status: "ready", source: "settings" },
+			{ model: candidates[2], provider: "openai", status: "unchecked" },
 			{ model: "bad", status: "invalid" },
 		]);
 		assert.deepEqual(classifierStatuses([candidates[0] as string], data, {})[0]?.missing, ["Cloudflare account ID"]);
@@ -215,10 +201,13 @@ describe("settings: the auth.json file", () => {
 
 	it("creates the directory and file private, and writes 0600", async () => {
 		const path = join(home, "agent", "auth.json");
-		await updatePiAuth(path, (data) => ({ data: { ...data, typesafe: { type: "api_key", key: TS_KEY } }, result: 0 }));
+		await updatePiAuth(path, (data) => ({
+			data: { ...data, example: { type: "api_key", key: OTHER_KEY } },
+			result: 0,
+		}));
 		assert.equal(statSync(join(home, "agent")).mode & 0o777, 0o700);
 		assert.equal(statSync(path).mode & 0o777, 0o600);
-		assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { typesafe: { type: "api_key", key: TS_KEY } });
+		assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { example: { type: "api_key", key: OTHER_KEY } });
 	});
 
 	it("waits for Pi's lock, takes over a stale one, and gives up on a held one", async () => {
@@ -232,7 +221,10 @@ describe("settings: the auth.json file", () => {
 		);
 		const old = new Date(Date.now() - 60_000);
 		utimesSync(lock, old, old);
-		await updatePiAuth(path, (data) => ({ data: { ...data, typesafe: { type: "api_key", key: TS_KEY } }, result: 0 }));
+		await updatePiAuth(path, (data) => ({
+			data: { ...data, example: { type: "api_key", key: OTHER_KEY } },
+			result: 0,
+		}));
 		assert.throws(() => statSync(lock), "the lock is released");
 		const stored = JSON.parse(readFileSync(path, "utf8"));
 		assert.deepEqual(stored.anthropic, ANTHROPIC, "other credentials are kept");
@@ -244,15 +236,15 @@ describe("settings: the auth.json file", () => {
 		mkdirSync(join(home, "agent"));
 		const link = join(home, "agent", "auth.json");
 		symlinkSync(real, link);
-		await updatePiAuth(link, () => ({ data: { typesafe: { type: "api_key", key: TS_KEY } }, result: 0 }));
+		await updatePiAuth(link, () => ({ data: { example: { type: "api_key", key: OTHER_KEY } }, result: 0 }));
 		assert.ok(lstatSync(link).isSymbolicLink());
 		assert.equal(readlinkSync(link), real);
-		assert.equal(JSON.parse(readFileSync(real, "utf8")).typesafe.key, TS_KEY);
+		assert.equal(JSON.parse(readFileSync(real, "utf8")).example.key, OTHER_KEY);
 	});
 
 	it("refuses malformed JSON without quoting it", async () => {
 		const path = join(home, "auth.json");
-		writeFileSync(path, `{"openrouter": {"key": "${OR_KEY}"`);
+		writeFileSync(path, `{"example": {"key": "${OTHER_KEY}"`);
 		await assert.rejects(
 			updatePiAuth(path, () => ({ result: 0 })),
 			(e: HelmError) => e.code === ErrorCode.InvalidState && !e.message.includes("FAKE"),
@@ -313,43 +305,44 @@ describe("settings: helmd methods", () => {
 		assert.deepEqual(before.classifiers[0]?.missing, ["Cloudflare API key"]);
 
 		const result = await client.request("settings.setCredentials", {
-			set: { cloudflareApiKey: CF_KEY, openrouterApiKey: OR_KEY },
+			set: { cloudflareApiKey: CF_KEY, cloudflareGatewayId: "gw" },
 		});
-		assert.deepEqual(result.changed, ["cloudflareApiKey", "openrouterApiKey"]);
+		assert.deepEqual(result.changed, ["cloudflareApiKey", "cloudflareGatewayId"]);
 		assert.ok(!JSON.stringify(result).includes("FAKE"), "no secret comes back");
 		assert.equal(result.classifiers[0]?.status, "ready");
-		assert.equal(result.classifiers[2]?.status, "ready");
+		assert.equal(result.classifiers[1]?.status, "ready");
 
 		const stored = JSON.parse(readFileSync(authPath, "utf8"));
 		assert.deepEqual(stored.anthropic, ANTHROPIC);
 		assert.deepEqual(stored["cloudflare-workers-ai"], { type: "api_key", key: CF_KEY });
+		assert.equal(stored["cloudflare-ai-gateway"]?.env?.CLOUDFLARE_GATEWAY_ID, "gw");
 		assert.equal(statSync(authPath).mode & 0o777, 0o600);
 
 		const changed = await waitFor(() => events.find((e) => e.type === "settings.changed"));
-		assert.deepEqual((changed as { fields: string[] }).fields, ["cloudflareApiKey", "openrouterApiKey"]);
+		assert.deepEqual((changed as { fields: string[] }).fields, ["cloudflareApiKey", "cloudflareGatewayId"]);
 		assert.ok(!JSON.stringify(events).includes("FAKE"));
-
-		const cleared = await client.request("settings.setCredentials", { clear: ["openrouterApiKey"] });
-		assert.deepEqual(cleared.changed, ["openrouterApiKey"]);
-		assert.equal(JSON.parse(readFileSync(authPath, "utf8")).openrouter, undefined);
 
 		const same = await client.request("settings.setCredentials", { set: { cloudflareApiKey: CF_KEY } });
 		assert.deepEqual(same.changed, []);
+
+		const cleared = await client.request("settings.setCredentials", { clear: ["cloudflareGatewayId"] });
+		assert.deepEqual(cleared.changed, ["cloudflareGatewayId"]);
+		assert.equal(JSON.parse(readFileSync(authPath, "utf8"))["cloudflare-ai-gateway"], undefined);
 		assert.equal(events.filter((e) => e.type === "settings.changed").length, 2);
 	});
 
 	it("only the user's own clients may change credentials; bad values are refused", async () => {
 		const dispatch = await connect("dispatch");
-		assert.equal((await dispatch.request("settings.get", {})).credentials.length, 6);
+		assert.equal((await dispatch.request("settings.get", {})).credentials.length, 4);
 		await assert.rejects(
-			dispatch.request("settings.setCredentials", { set: { typesafeApiKey: TS_KEY } }),
+			dispatch.request("settings.setCredentials", { set: { cloudflareApiKey: CF_KEY } }),
 			(e: HelmError) => e.code === ErrorCode.Forbidden,
 		);
 		const cli = await connect();
 		await assert.rejects(
-			cli.request("settings.setCredentials", { set: { typesafeApiKey: "!cat ~/.ssh/id_rsa" } }),
+			cli.request("settings.setCredentials", { set: { cloudflareApiKey: "!cat ~/.ssh/id_rsa" } }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,
 		);
-		assert.equal(JSON.parse(readFileSync(authPath, "utf8")).typesafe, undefined);
+		assert.equal(JSON.parse(readFileSync(authPath, "utf8"))["cloudflare-workers-ai"], undefined);
 	});
 });
