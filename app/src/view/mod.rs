@@ -161,6 +161,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
         });
     }
+    // The guided review, expanded the same way (`review.rs`, `fullscreen.rs`).
+    if let Some(r) = s.review.as_ref().filter(|r| r.full) {
+        return rune_kit::root(crate::review::full_view(s, k, cx, r), layer).on_layout(|s: &mut App, r| {
+            crate::lightbox::measured(s, r);
+            if (s.win_w - r[2]).abs() > 0.5 {
+                s.win_w = r[2];
+            }
+        });
+    }
     // A narrow window gives an open thread the whole width instead of squeezing three panes.
     if s.win_w > 0.0 && s.win_w < NARROW && s.inspector.is_open() {
         return rune_kit::root(inspector(s, k, cx).key("inspector-full"), layer).on_layout(|s: &mut App, r| {

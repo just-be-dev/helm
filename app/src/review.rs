@@ -21,7 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea, glyphs};
 use serde_json::{Value, json};
 
@@ -102,6 +102,8 @@ pub struct Review {
     /// A verdict or send in flight.
     pub busy: bool,
     pub outcome: Option<Outcome>,
+    /// Expanded to the whole window (⇧⌘F, the header's expand button; `fullscreen.rs`).
+    pub full: bool,
 }
 
 impl Review {
@@ -632,6 +634,8 @@ impl App {
                     }
                     r.gate = None;
                     r.outcome = Some(Outcome { ok: true, text: verdict_text(kind, &res) });
+                    // Done: the outcome reads in the panel, beside the feed.
+                    r.full = false;
                 }
                 Err(e) => r.outcome = Some(Outcome { ok: false, text: e.message }),
             }
@@ -724,12 +728,26 @@ fn faint(k: &Kit, t: impl Into<String>) -> El {
 }
 
 /// How wide the panel is drawn: the window when narrow, else the inspector.
-fn panel_width(s: &App) -> f32 {
+fn panel_width(s: &App, r: &Review) -> f32 {
+    if r.full && s.win_w > 0.0 {
+        return s.win_w;
+    }
     if s.win_w > 0.0 && s.win_w < crate::view::NARROW { s.win_w } else { s.inspector.width() }
 }
 
 /// The review, in the inspector's place.
 pub fn panel(s: &App, k: &Kit, r: &Review) -> El {
+    pane(s, k, r, 0.0)
+}
+
+/// The review expanded to the whole window: the panel laid out again, its header clear of the
+/// traffic lights and moving the window. The rail stays left, the diff takes the rest.
+pub fn full_view(s: &App, k: &Kit, cx: &Cx<App>, r: &Review) -> El {
+    col().key("review-full").w_full().h_full().min_h(0.0).fill(k.c.surface_base).child(pane(s, k, r, cx.titlebar_inset()))
+}
+
+/// The panel; `inset`: room for the traffic lights when it fills the window.
+fn pane(s: &App, k: &Kit, r: &Review, inset: f32) -> El {
     let title = r.guide().map(|g| g.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| format!("Review {}", r.thread_id));
     let mut head = row()
         .w_full()
@@ -738,7 +756,11 @@ pub fn panel(s: &App, k: &Kit, r: &Review) -> El {
         .px(12.0)
         .py(8.0)
         .child(ui::line(text(title).font(k.ty.ui_medium).color(k.c.text_base)).grow(1.0))
-        .child(Badge::new("Review").variant(BadgeVariant::Subtle).build(k));
+        .child(Badge::new("Review").variant(BadgeVariant::Subtle).build(k))
+        .child(crate::fullscreen::expand_icon(k, r.full).key("review-expand"));
+    if r.full {
+        head = head.pl(inset + 16.0).h(52.0).border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak).window_drag();
+    }
     head = head.child(
         IconButton::new(&glyphs::CLOSE)
             .variant(IconButtonVariant::GhostMuted)
@@ -756,7 +778,7 @@ pub fn panel(s: &App, k: &Kit, r: &Review) -> El {
         return pane.child(col().w_full().px(12.0).child(body));
     };
     pane = pane.child(meta(s, k, r, g));
-    let wide = panel_width(s) >= RAIL_MIN_PANEL;
+    let wide = panel_width(s, r) >= RAIL_MIN_PANEL;
     let content = col()
         .key(format!("review-scroll-{}", step_key(&r.step)))
         .grow(1.0)
@@ -1521,6 +1543,46 @@ mod tests {
         assert_eq!(s.review.as_ref().map(|r| r.thread_id.as_str()), Some("b-3"));
         assert!(s.artifacts.panel.is_none());
         assert_eq!(s.calls.borrow()[0].0, "review.get");
+    }
+
+    #[test]
+    fn expands_toggles_and_esc_exits() {
+        let mut s = open();
+        let ev = |key: Key, shift: bool, cmd: bool| KeyEvent { key, mods: rune::Mods { shift, cmd, ..Default::default() } };
+        let esc = ev(Key::Escape, false, false);
+        let toggle = ev(Key::Command('f'), true, true);
+        assert!(!s.is_review_expanded() && !s.expand_key(&esc), "Esc does nothing in the panel");
+        assert!(s.expand_key(&toggle) && s.is_review_expanded(), "⇧⌘F expands");
+        // J still steps in fullscreen.
+        assert!(s.review_key(&ev(Key::Text("j".into()), false, false)));
+        assert!(s.is_review_expanded());
+        // The composer takes Esc first.
+        s.review_compose(ReviewAnchor { group_id: Some("g1".into()), ..Default::default() });
+        assert!(!s.expand_key(&esc) && s.is_review_expanded());
+        s.review_compose_cancel();
+        assert!(s.expand_key(&esc) && !s.is_review_expanded(), "then Esc exits");
+        assert!(s.toggle_expanded() && s.is_review_expanded());
+        assert!(s.toggle_expanded() && !s.is_review_expanded(), "⇧⌘F toggles back");
+        // Closing the review leaves fullscreen.
+        s.toggle_expanded();
+        s.close_review();
+        assert!(!s.is_review_expanded() && !s.is_expanded());
+    }
+
+    #[test]
+    fn a_needs_you_review_link_opens_expanded_and_approve_collapses() {
+        let mut s = App::default();
+        s.open_link_expanded("helm://review/b-3");
+        assert!(s.is_review_expanded());
+        let (_, _, done) = s.calls.borrow_mut().remove(0);
+        let mut tx = Tx::default();
+        done(&mut s, &mut tx, Ok(fixture()));
+        s.calls.borrow_mut().clear();
+        s.review_verdict("approved", true);
+        let (m, _, done) = s.calls.borrow_mut().remove(0);
+        assert_eq!(m, "review.setState");
+        done(&mut s, &mut tx, Ok(json!({ "state": fixture()["state"].clone() })));
+        assert!(s.review.is_some() && !s.is_review_expanded(), "the outcome reads in the panel");
     }
 
     #[test]

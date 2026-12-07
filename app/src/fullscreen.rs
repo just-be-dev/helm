@@ -1,5 +1,6 @@
 //! The artifact panel's document, expanded to the whole window (⇧⌘F, View › Expand Document,
-//! or the panel's expand button).
+//! or the panel's expand button). A guided review (`review.rs`) expands the same way: the same
+//! keys and buttons toggle `Review::full`, and the window shows `review::full_view` instead.
 //!
 //! It is the panel, laid out again: the same [`crate::artifacts::body`] in the same
 //! [`crate::annotate::document`], under the same find bar and comment bar, in a scroll view
@@ -92,9 +93,19 @@ impl App {
         self.artifacts.full.on && self.artifacts.panel.as_ref().is_some_and(expandable)
     }
 
+    /// The open review fills the window now.
+    pub fn is_review_expanded(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.full)
+    }
+
     /// ⇧⌘F, the expand button, the exit button: switch layouts, keeping the scroll's place.
     /// `false` when the panel shows nothing that expands.
     pub fn toggle_expanded(&mut self) -> bool {
+        // The review is drawn over an artifact panel's place, so it wins.
+        if let Some(r) = self.review.as_mut() {
+            r.full = !r.full;
+            return true;
+        }
         if !self.is_expanded() && !self.artifacts.panel.as_ref().is_some_and(expandable) {
             return false;
         }
@@ -111,6 +122,15 @@ impl App {
         }
         // The lightbox (an SVG's drawing, enlarged) and a dialog over it take their own Esc.
         if ev.key == Key::Escape && self.is_expanded() && self.viewing.is_none() && self.dispatch.dialogs.is_empty() {
+            return self.toggle_expanded();
+        }
+        // A review's composer takes its own Esc (cancel) first.
+        if ev.key == Key::Escape
+            && self.is_review_expanded()
+            && self.review.as_ref().is_some_and(|r| r.composer.is_none())
+            && self.viewing.is_none()
+            && self.dispatch.dialogs.is_empty()
+        {
             return self.toggle_expanded();
         }
         false
@@ -152,15 +172,19 @@ pub fn scroller(s: &App, body: El) -> El {
 
 /// The panel header's expand button.
 pub fn expand_button(k: &Kit) -> El {
-    IconButton::new(&EXPAND)
+    expand_icon(k, false).key("artifact-expand")
+}
+
+/// The expand (or, `on`, collapse) icon button, toggling whatever the panel shows.
+pub fn expand_icon(k: &Kit, on: bool) -> El {
+    IconButton::new(if on { &COLLAPSE } else { &EXPAND })
         .variant(IconButtonVariant::GhostMuted)
-        .label("Expand to the whole window")
-        .shortcut("cmd+shift+f")
+        .label(if on { "Back to the panel" } else { "Expand to the whole window" })
+        .shortcut(if on { "escape" } else { "cmd+shift+f" })
         .on_press(|s: &mut App| {
             s.toggle_expanded();
         })
         .build(k)
-        .key("artifact-expand")
 }
 
 /// The reading column for `child`: [`READ_W`] of text, with room for the margin when the

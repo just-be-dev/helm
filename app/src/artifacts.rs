@@ -252,12 +252,16 @@ impl App {
         }
     }
 
-    /// A needs-you item's link: an artifact opens expanded to the whole window (an HTML page
+    /// A needs-you item's link: an artifact or a review opens expanded to the whole window (an HTML page
     /// still goes to the browser, an image stays in the panel); anything else as `open_link`.
     /// Esc or the exit button drop back to the panel, as after ⇧⌘F.
     pub fn open_link_expanded(&mut self, url: &str) {
         if let Some(thread) = crate::review::parse_link(url) {
-            return self.open_review(&thread, None);
+            self.open_review(&thread, None);
+            if let Some(r) = self.review.as_mut() {
+                r.full = true;
+            }
+            return;
         }
         let Some(t) = parse_link(url) else { return crate::links::open(url) };
         self.open_artifact(t);

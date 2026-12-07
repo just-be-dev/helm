@@ -2531,6 +2531,14 @@ pub fn review(s: &mut App) {
     review_open(s, crate::review::Step::Overview);
 }
 
+/// A high-risk group expanded to the whole window (`fullscreen.rs`): rail left, diff wide.
+pub fn review_full(s: &mut App) {
+    review_group(s);
+    if let Some(r) = s.review.as_mut() {
+        r.full = true;
+    }
+}
+
 /// A high-risk group: why, the diff, a draft line comment under its lines, a range picked.
 pub fn review_group(s: &mut App) {
     review_open(s, crate::review::Step::Group("retry".into()));
