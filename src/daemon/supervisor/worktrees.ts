@@ -5,8 +5,8 @@
  */
 
 import { execFile } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
-import { relative } from "node:path";
+import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join, relative } from "node:path";
 import { withoutGitRepoEnv } from "../../protocol/env.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -115,14 +115,64 @@ export async function branchExists(repo: string, branch: string): Promise<boolea
 	}
 }
 
+/** An executable named `name` on PATH, or undefined. */
+export function findOnPath(name: string, path = process.env.PATH ?? ""): string | undefined {
+	for (const dir of path.split(delimiter)) {
+		if (!dir) continue;
+		const candidate = join(dir, name);
+		try {
+			accessSync(candidate, constants.X_OK);
+			if (statSync(candidate).isFile()) return candidate;
+		} catch {
+			// not here
+		}
+	}
+	return undefined;
+}
+
+function run(cmd: string, cwd: string, args: string[]): Promise<void> {
+	return new Promise((resolve, reject) => {
+		execFile(
+			cmd,
+			args,
+			{ cwd, timeout: GIT_TIMEOUT_MS, env: { ...withoutGitRepoEnv(process.env), GIT_TERMINAL_PROMPT: "0" } },
+			(error, _stdout, stderr) => {
+				if (error)
+					reject(new GitError(`${cmd} ${args.join(" ")}: ${String(stderr || error.message).trim()}`, String(stderr)));
+				else resolve();
+			},
+		);
+	});
+}
+
+/**
+ * `git worktree add -b <branch> -- <path> <base>`. With `twig` (a `git-twig` executable, the
+ * repository's opt-in in `.helm/worktree.json`), `git-twig new` instead, which clones unchanged
+ * tracked files from the checkout copy-on-write and verifies them; when it fails before creating
+ * anything, stock git runs as usual. Twig gets no `--` (it hands any such call to stock git): the
+ * path is absolute and the base was checked not to start with "-".
+ */
 export async function createWorktree(options: {
 	repo: string;
 	path: string;
 	branch: string;
 	base: string;
-}): Promise<void> {
+	twig?: string | undefined;
+}): Promise<{ via: "git" | "git-twig"; twigError?: string }> {
+	let twigError: string | undefined;
+	if (options.twig && isAbsolute(options.path) && !options.base.startsWith("-")) {
+		try {
+			await run(options.twig, options.repo, ["new", "-b", options.branch, options.path, options.base]);
+			return { via: "git-twig" };
+		} catch (error) {
+			// Something was made (a registered worktree, a branch): leave it to the caller, as twig does.
+			if (existsSync(options.path) || (await branchExists(options.repo, options.branch))) throw error;
+			twigError = error instanceof Error ? error.message : String(error);
+		}
+	}
 	// `--`: the path and the base are never read as options.
 	await git(options.repo, ["worktree", "add", "-b", options.branch, "--", options.path, options.base]);
+	return twigError === undefined ? { via: "git" } : { via: "git", twigError };
 }
 
 /** Remove a worktree. Without `force`, git refuses when it has uncommitted changes. */

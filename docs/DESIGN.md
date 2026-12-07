@@ -770,6 +770,27 @@ it fail (InvalidState, thread left `stopped`); the branch is never deleted. Note
 deletes *ignored* files (`.env`, local databases, `node_modules`, build output) of a worktree it
 removes without asking; only modified and untracked files make it refuse.
 
+**Worktree seeding** (`src/daemon/supervisor/worktree-seed.ts`). Right after `git worktree add`,
+helmd gives the new worktree the ignored dependency and build directories of the checkout it was
+made from, as copy-on-write clones: APFS `clonefileat(2)` on the whole directory (one call, run
+through `/usr/bin/perl`'s `syscall`, as Node has no binding) or GNU `cp -a --reflink=always` on
+Linux. Both fail instead of copying, so another filesystem or volume gets nothing (`cp -c` is not
+used: it falls back to a full copy). Which directories: `seed` in `.helm/worktree.json` of the
+worktree (`false`, or a list of paths or `{ path, match }`), else detected from tracked files:
+`node_modules` next to each `package.json` with a lockfile in its directory or above, `target`
+next to each `Cargo.toml`. A directory is cloned only when git ignores it in the source, it is a
+real directory there, it is absent in the worktree, and every `match` file (a `node_modules`'s
+lockfile) is byte-identical in the source and the worktree's base commit; otherwise the thread
+installs as before. The clone goes to a hidden sibling and is renamed into place, so a failure
+leaves nothing. Seeding never fails thread creation: outcomes go to helmd's log. Measured on
+Helm (750 MB `node_modules`): 0.4 s and ~20 MB of real disk instead of `npm ci`'s 6–7 s and
+775 MB. Clones share blocks until either side writes; deleting a cloned file (`npm`, `cargo
+gc`) frees only blocks no one else holds and never touches the source. Tracked files stay with
+`git worktree add`: they are a few MB in every project (Helm 12 MB), where `git-twig` measured
+1.2 s against git's 0.16 s; a repository can opt in with `"twig": true` in `.helm/worktree.json`
+of its checkout, and helmd then runs `git-twig new` when it is on PATH, falling back to git when
+twig fails before creating anything.
+
 *WP9, cleaning up:* `worktree.list { agentId?, includeRemoved? }` describes each thread's
 git worktree (`ThreadWorktree`: exists, branch exists, dirty, merged into `baseBranch`, removable,
 and a note naming the first changed paths), and `worktree.remove { threadId, deleteMergedBranch?

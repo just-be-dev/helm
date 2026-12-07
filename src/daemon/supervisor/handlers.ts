@@ -96,6 +96,7 @@ import {
 	repoInfo,
 	worktreeChanges,
 } from "./worktrees.ts";
+import { describeSeed, seedWorktree, twigFor } from "./worktree-seed.ts";
 
 export interface SupervisorParts {
 	supervisor: Supervisor;
@@ -1031,11 +1032,15 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				const path = worktreePath(ctx.paths, agent.id, threadSlug);
 				mkdirSync(agentWorktrees, { recursive: true });
 				try {
-					await createWorktree({ repo: target.root, path, branch, base });
+					const made = await createWorktree({ repo: target.root, path, branch, base, twig: twigFor(target.root) });
+					if (made.twigError) ctx.log.warn(`worktree ${path}: git-twig failed, used git: ${made.twigError}`);
 				} catch (error) {
 					const detail = error instanceof GitError ? error.message : errorMessage(error);
 					throw invalidState(`could not create a worktree: ${detail}`);
 				}
+				// Dependencies and build output as copy-on-write clones of the checkout's; never fails.
+				const seeded = await seedWorktree({ source: target.root, dest: path });
+				if (seeded.length > 0) ctx.log.info(`worktree ${path}: ${describeSeed(seeded)}`);
 				worktree = { path, branch, baseBranch: base, repo: target.root };
 				const sub = target.subdir ? join(path, target.subdir) : path;
 				cwd = existsSync(sub) ? sub : path;
