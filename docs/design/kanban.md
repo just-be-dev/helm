@@ -1,6 +1,6 @@
 # Kanban board for an agent's tasks (design)
 
-Status: proposal for the user. No code yet. Mockup: see the companion artifact "Kanban board mockup".
+Status: decisions settled by the user (per-agent fullscreen board with the list kept; accept by drag with confirm; six columns; no reordering in v1). No code yet. Mockup: see the companion artifact "Kanban board mockup".
 
 ## Recommendation in five lines
 
@@ -98,13 +98,14 @@ Rule: **a drag is allowed only when it equals an action the app can already perf
 
 **v2**: all-agents board (swimlane per agent); epic swimlanes; dependency lines; `Task.order` and in-column reorder; sheet edit mode (title, brief, model, blockers via `task.update`); reopen from Done/Cancelled with the daemon allowing it for started tasks (needs a decision in tasks.md: today it is only for never-started tasks).
 
-## Decisions
+## Decisions (settled)
 
 ::decision{#placement}
 Where does the board live?
 
 ```yaml [props]
 type: choose
+settled: agent-fullscreen-add
 options:
   - key: agent-fullscreen-add
     label: Per-agent fullscreen board, list stays
@@ -124,6 +125,7 @@ What does dragging a card to Done do?
 
 ```yaml [props]
 type: choose
+settled: accept-confirm
 options:
   - key: accept-confirm
     label: Reported → Done accepts, with a confirm and an editable outcome
@@ -143,6 +145,7 @@ How many columns?
 
 ```yaml [props]
 type: choose
+settled: six
 options:
   - key: six
     label: "Six: Blocked, Ready, Running, Needs you, Reported, Done"
@@ -162,6 +165,7 @@ Should the user be able to reorder cards within a column in v1?
 
 ```yaml [props]
 type: choose
+settled: no
 options:
   - key: no
     label: No; order by task number, the agent decides what to start
