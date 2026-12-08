@@ -16,6 +16,7 @@ mod annotate;
 mod archive;
 mod artifacts;
 mod attach;
+mod board;
 mod client;
 mod command;
 mod costs;
@@ -78,6 +79,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // ⇧⌘F expands the artifact panel's document, or brings it back; Esc too (`fullscreen.rs`).
     if s.expand_key(ev) {
+        return true;
+    }
+    // J/K/H/L, S/A/X/O/R, 1–6 on the task board (`board.rs`).
+    if s.board_key(ev, tx) {
         return true;
     }
     if rune_kit::shell::is_sidebar_toggle(ev) {
@@ -228,6 +233,10 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("tasks", sample::tasks),
     scene("task-sheet", sample::task_sheet),
     scene("long-tasks", sample::long_tasks),
+    scene("board", sample::board).size(1400, 900),
+    scene("board-empty", sample::board_empty).size(1400, 900),
+    scene("board-crowded", sample::board_crowded).size(1400, 900),
+    scene("board-selected", sample::board_selected).size(1400, 900),
     scene("dialog", sample::dialog),
     scene("offline", sample::offline),
     scene("no-network", sample::no_network),

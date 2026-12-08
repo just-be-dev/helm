@@ -204,6 +204,8 @@ pub struct App {
     pub notice_action_errors: std::collections::HashMap<crate::terminal_view::RunKey, String>,
     /// Agents' tasks and the task sheet (`tasks.rs`).
     pub tasks: crate::tasks::Tasks,
+    /// An agent's task board, while open fullscreen (`board.rs`).
+    pub board: crate::board::Board,
     /// The "Cancel plan" confirmation, while open (`decide.rs`).
     pub cancel_plan: Option<crate::decide::CancelPlan>,
     /// Annotating Helm's own UI (⇧⌘A, `markup.rs`).
@@ -281,6 +283,7 @@ impl Default for App {
             terminals: Default::default(),
             notice_action_errors: Default::default(),
             tasks: Default::default(),
+            board: Default::default(),
             cancel_plan: None,
             markup: Default::default(),
             archive: None,
