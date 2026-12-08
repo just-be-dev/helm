@@ -186,6 +186,70 @@ describe("usage billing: ledger rows and summaries", () => {
 		assert.equal(s.total.apiUsd, 1);
 	});
 
+	it("tags rows with the profile whose login made them; a later move keeps them there", () => {
+		const paths = helmPaths(home);
+		const env = { PI_CODING_AGENT_DIR: agentDir(home) };
+		// Warp's own login: a subscription for anthropic, nothing for pi-sub-anthropic.
+		write(join(home, "profiles", "warp", "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "x" } }));
+		const session = join(home, "agents", "warp", "sessions", "warp-agent.jsonl");
+		const now = new Date().toISOString();
+		let current = "main";
+		const lookup = {
+			getThread: () => undefined,
+			getAgent: (id: string) =>
+				id === "warp" ? ({ name: "Warp", state: "idle", profile: current } as never) : undefined,
+		};
+		const resolver = new BillingResolver(paths, env, () => current);
+		const ledger = new UsageLedger(paths, {
+			billing: (a, m, p) => resolver.billing(a, m, p),
+			profile: (o) => resolver.profile(o.agentId),
+		});
+		// On Main, the agent ran on Main's pi-sub-anthropic login.
+		write(session, jsonl([assistant(now, SUB, 2)]));
+		ledger.scan();
+		// Moved to Warp, its next run used Warp's anthropic login.
+		current = "warp";
+		write(session, jsonl([assistant(now, SUB, 2), assistant(now, KEY, 3)]));
+		ledger.scan();
+
+		const rows = [...ledger.rows()].map((r) => `${r.model}:${r.profile}:${r.billing}`).sort();
+		assert.deepEqual(rows, [`${KEY}:warp:subscription`, `${SUB}:main:subscription`]);
+		const s = summarize(ledger.rows(), lookup, { range: "today" });
+		assert.deepEqual(
+			s.byProfile?.map((p) => [p.profileId, p.costUsd]),
+			[
+				["warp", 3],
+				["main", 2],
+			],
+		);
+		const warp = summarize(ledger.rows(), lookup, { range: "today", profileId: "warp" });
+		assert.equal(warp.total.costUsd, 3);
+		assert.deepEqual(
+			warp.byProfile?.map((p) => p.profileId),
+			["warp"],
+		);
+		assert.equal(summarize(ledger.rows(), lookup, { range: "today", profileId: "main" }).total.costUsd, 2);
+
+		// The tags survive a reload; an untagged row of before counts under the agent's profile now.
+		const hour = now.slice(0, 13);
+		const old = {
+			src: "agents/warp/sessions/old.jsonl",
+			to: 1,
+			c: "warp",
+			r: "agent",
+			rows: [[hour, KEY, "turn", 1, 0, 0, 0, 0, 7]],
+		};
+		write(paths.usage, `${readFileSync(paths.usage, "utf8")}${JSON.stringify(old)}\n`);
+		const reloaded = summarize(new UsageLedger(paths).rows(), lookup, { range: "today" });
+		assert.deepEqual(
+			reloaded.byProfile?.map((p) => [p.profileId, p.costUsd]),
+			[
+				["warp", 10],
+				["main", 2],
+			],
+		);
+	});
+
 	it("status lines say what a subscription covers", () => {
 		assert.equal(formatCostSplit(4.1, undefined), "$4.10");
 		assert.equal(formatCostSplit(4.1, 0), "$4.10");

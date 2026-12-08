@@ -14,7 +14,6 @@ import type {
 	ThreadStartParams,
 } from "../../protocol/methods.ts";
 import {
-	THREAD_KINDS,
 	DELIVERY_MODES,
 	DEPLOYMENT_LABEL_MAX,
 	type DeploymentInput,
@@ -29,6 +28,7 @@ import {
 	NEEDS_YOU_OPTIONS_MAX,
 	type ScheduleSpec,
 	THINKING_LEVELS,
+	THREAD_KINDS,
 	type Weekday,
 } from "../../protocol/model.ts";
 import { formatTaskList, type TaskPlanItem, type TaskUpdateParams, taskEffortText } from "../../protocol/tasks.ts";

@@ -60,8 +60,8 @@ import {
 	withPreviews,
 } from "../../store/artifacts.ts";
 import type { DaemonContext } from "../context.ts";
-import { sendReviewComments } from "../review/service.ts";
 import type { HandlerContext } from "../registry.ts";
+import { sendReviewComments } from "../review/service.ts";
 import { linkBaseFor, resolveArtifactLink } from "./artifact-links.ts";
 import { syncDecisionItem } from "./decision-digest.ts";
 import type { Digests } from "./digests.ts";

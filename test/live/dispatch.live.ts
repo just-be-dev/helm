@@ -11,7 +11,6 @@
  * Two or three cheap model calls in total.
  */
 
-import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { accessSync, constants, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -23,6 +22,7 @@ import { RpcPiChild } from "../../src/pi-child/index.ts";
 import type { PiChildEvent } from "../../src/pi-child/types.ts";
 import { FakeAgents } from "../dispatch/helpers.ts";
 import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
+import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 
 function findPi(): string {
 	if (process.env.HELM_PI_BIN) return process.env.HELM_PI_BIN;

@@ -7,8 +7,8 @@
 import assert from "node:assert/strict";
 import { createConnection } from "node:net";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { downgradeToV1, upgradeV1, V1_PROTOCOL_VERSION } from "../../src/protocol/legacy.ts";
 import { PROTOCOL_VERSION } from "../../src/protocol/index.ts";
+import { downgradeToV1, upgradeV1, V1_PROTOCOL_VERSION } from "../../src/protocol/legacy.ts";
 import { agentThreadId } from "../../src/store/store.ts";
 import { tempHome } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";

@@ -24,8 +24,8 @@ import { invalidParams } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { RoutingSuggestParams, RoutingSuggestResult } from "../../protocol/methods.ts";
 import { ROUTE_HELM, ROUTE_UNCLEAR, type RoutingSuggestionRecord } from "../../protocol/model.ts";
-import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { recentOutcomes } from "../../store/digest.ts";
+import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { errorMessage } from "../supervisor/util.ts";
 import type { ModelRunner } from "../work/summarize.ts";
 import {

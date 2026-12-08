@@ -3,7 +3,6 @@
  */
 
 import { formatModelRef } from "../../protocol/config.ts";
-import { formatRunLine } from "../../protocol/thread-models.ts";
 import type { AgentInfo, ThreadReadResult } from "../../protocol/methods.ts";
 import type {
 	DeliveryOutcome,
@@ -14,6 +13,7 @@ import type {
 	ScheduleSpec,
 	Thread,
 } from "../../protocol/model.ts";
+import { formatRunLine } from "../../protocol/thread-models.ts";
 import { formatCostSplit } from "../../protocol/usage.ts";
 import { formatDeployment } from "../../store/digest.ts";
 import { clip, firstLine, indent } from "./tool-kit.ts";

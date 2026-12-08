@@ -7,10 +7,9 @@
  */
 
 import { mustParseModelRef } from "../../protocol/config.ts";
-import { type AllowedThreadModel, checkThreadChoice, threadChoicesFor } from "../../protocol/thread-models.ts";
 import { forbidden, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
-import type { Agent, ThreadKind, ModelRef, ThinkingLevel, Thread, ThreadState } from "../../protocol/model.ts";
-import { THREAD_KINDS, THINKING_LEVELS } from "../../protocol/model.ts";
+import type { Agent, ModelRef, ThinkingLevel, Thread, ThreadKind, ThreadState } from "../../protocol/model.ts";
+import { THINKING_LEVELS, THREAD_KINDS } from "../../protocol/model.ts";
 import {
 	TASK_OUTCOME_MAX,
 	TASK_PLAN_MAX,
@@ -28,6 +27,7 @@ import {
 	taskRunOf,
 	waitingOn,
 } from "../../protocol/tasks.ts";
+import { type AllowedThreadModel, checkThreadChoice, threadChoicesFor } from "../../protocol/thread-models.ts";
 import type { DaemonContext } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import type { Supervisor } from "./supervisor.ts";

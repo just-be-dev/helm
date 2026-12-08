@@ -11,7 +11,6 @@
  *    interactive Pi, which exits, and the thread goes back to helmd (no hold left, no Pi left).
  */
 
-import { LIVE_MODEL, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -23,6 +22,7 @@ import { HelmClient } from "../../src/client/index.ts";
 import type { HelmConfigFile, Thread } from "../../src/protocol/index.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
+import { LIVE_MODEL, LIVE_PROVIDER_ARGS } from "./model.ts";
 
 const BIN = fileURLToPath(new URL("../../bin/helm", import.meta.url));
 const HAIKU = LIVE_MODEL;

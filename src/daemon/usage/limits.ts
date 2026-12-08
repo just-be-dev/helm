@@ -20,8 +20,8 @@
 import { readFileSync } from "node:fs";
 import { isNetworkError } from "../../protocol/network.ts";
 import type { SubscriptionLimits, SubscriptionWindow, UsageLimitsResult } from "../../protocol/usage.ts";
-import { profileAuthPath, readProfiles } from "../../store/profiles.ts";
 import type { HelmPaths } from "../../store/paths.ts";
+import { profileAuthPath, readProfiles } from "../../store/profiles.ts";
 
 export const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 export const CLAUDE_USAGE_BETA = "oauth-2025-04-20";

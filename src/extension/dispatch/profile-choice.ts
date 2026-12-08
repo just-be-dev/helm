@@ -11,7 +11,7 @@
 
 import type { ClassifierContext, JsonObject } from "@earendil-works/pi-ai";
 import type { HelmClient } from "../../client/index.ts";
-import { type ProfileChoiceBy, type ProfileListResult, decideProfile, pickProfile } from "../../protocol/profiles.ts";
+import { decideProfile, type ProfileChoiceBy, type ProfileListResult, pickProfile } from "../../protocol/profiles.ts";
 import type { RouteClassifier } from "./classifier.ts";
 
 export const PROFILE_QUESTION_ID = "profile";

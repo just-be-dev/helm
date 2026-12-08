@@ -17,9 +17,11 @@
  * and only entries newer than the last counted one (`lt`) count. Rows survive their source: an
  * archived or deleted thread, a rotated log.
  *
- * The last tuple field is the row's billing mode (`billing.ts`), from the credential the provider
+ * The tenth tuple field is the row's billing mode (`billing.ts`), from the credential the provider
  * had in the profile's auth.json when the row was recorded; rows written before it existed get
- * the current one when read.
+ * the current one when read. The eleventh is the profile whose login the calls ran on, from
+ * `LedgerOptions.profile` when the row was recorded (null billing before it when untagged); rows
+ * without it count under their agent's profile now.
  *
  * Every row stays in memory, merged by source, hour, model, kind and billing. When the file passes
  * `compactBytes` it is rewritten with one line per source.
@@ -33,9 +35,10 @@ import { LEGACY_AGENTS_DIR, LegacyIds } from "../../store/migrate-agents.ts";
 
 /** Legacy roles in ledger lines from before the agents rename (and the bridge → dispatch rename). */
 const LEGACY_ROLES: Readonly<Record<string, SessionRole>> = { captain: "agent", crew: "thread", bridge: "dispatch" };
+
 import type { HelmPaths } from "../../store/paths.ts";
-import { isAgentThreadId } from "../../store/store.ts";
 import { archivePath } from "../../store/rotate.ts";
+import { isAgentThreadId } from "../../store/store.ts";
 import {
 	parseLines,
 	type RowKind,
@@ -72,7 +75,8 @@ export interface OwnedRow extends UsageRow, SourceOwner {}
 
 type RowTuple =
 	| [string, string, RowKind, number, number, number, number, number, number]
-	| [string, string, RowKind, number, number, number, number, number, number, UsageBilling];
+	| [string, string, RowKind, number, number, number, number, number, number, UsageBilling]
+	| [string, string, RowKind, number, number, number, number, number, number, UsageBilling | null, string];
 
 interface LedgerLine {
 	src: string;
@@ -87,7 +91,7 @@ interface LedgerLine {
 }
 
 function toTuple(r: UsageRow): RowTuple {
-	const t: RowTuple = [
+	const base: [string, string, RowKind, number, number, number, number, number, number] = [
 		r.hour,
 		r.model,
 		r.kind,
@@ -98,8 +102,9 @@ function toTuple(r: UsageRow): RowTuple {
 		r.cacheWriteTokens,
 		Math.round(r.costUsd * 1e8) / 1e8,
 	];
-	if (r.billing !== undefined) t.push(r.billing);
-	return t;
+	if (r.profile !== undefined) return [...base, r.billing ?? null, r.profile];
+	if (r.billing !== undefined) return [...base, r.billing];
+	return base;
 }
 
 function fromTuple(t: unknown): UsageRow | undefined {
@@ -119,6 +124,7 @@ function fromTuple(t: unknown): UsageRow | undefined {
 		costUsd: n(8),
 	};
 	if ((USAGE_BILLING as readonly unknown[]).includes(t[9])) row.billing = t[9] as UsageBilling;
+	if (typeof t[10] === "string" && t[10] !== "") row.profile = t[10];
 	return row;
 }
 
@@ -166,7 +172,12 @@ export interface LedgerOptions {
 	 * Billing mode of a call of `model` by a source of `agentId` (none: Dispatch, the router):
 	 * tags new rows, and rows recorded before the tag when they are read. Default: untagged.
 	 */
-	billing?: (agentId: string | undefined, model: string) => UsageBilling;
+	billing?: (agentId: string | undefined, model: string, profileId?: string) => UsageBilling;
+	/**
+	 * The profile whose login a source's new calls ran on (the Pi that wrote them): tags new rows,
+	 * and billing is then read from that profile's auth.json. Default: untagged.
+	 */
+	profile?: (owner: SourceOwner) => string;
 	compactBytes?: number;
 	log?: (message: string) => void;
 }
@@ -199,7 +210,7 @@ export class UsageLedger {
 			if (s.agentId !== undefined) owner.agentId = s.agentId;
 			if (s.threadId !== undefined) owner.threadId = s.threadId;
 			for (const row of s.rows.rows()) {
-				const billing = row.billing ?? this.options.billing?.(s.agentId, row.model);
+				const billing = row.billing ?? this.options.billing?.(s.agentId, row.model, row.profile);
 				yield billing === undefined ? { ...row, ...owner } : { ...row, ...owner, billing };
 			}
 		}
@@ -316,6 +327,21 @@ export class UsageLedger {
 		return changed;
 	}
 
+	/** New rows of a source tagged with the profile that wrote them and their billing mode. */
+	private tag(rows: RowSet, s: SourceRecord): RowSet {
+		const profile = this.options.profile?.(s);
+		const billing = this.options.billing;
+		if (!billing && profile === undefined) return rows;
+		const tagged = new RowSet();
+		for (const row of rows.rows()) {
+			const out: UsageRow = { ...row };
+			if (profile !== undefined) out.profile = profile;
+			if (billing) out.billing = billing(s.agentId, row.model, profile);
+			tagged.add(out);
+		}
+		return tagged;
+	}
+
 	private scanSource(path: string, owner: SourceOwner, routing: boolean): boolean {
 		const size = fileSizeOrUndefined(path);
 		if (size === undefined) return false;
@@ -345,14 +371,10 @@ export class UsageLedger {
 			}
 		}
 		const state: ScanState = { ...s.state, seen: [...s.state.seen] };
-		let rows = routing ? routingRows(parseLines(text), state, after) : sessionRows(parseLines(text), state, after);
+		const read = routing ? routingRows(parseLines(text), state, after) : sessionRows(parseLines(text), state, after);
 		s.state = state;
 		s.offset = from + end;
-		if (this.options.billing) {
-			const tagged = new RowSet();
-			for (const row of rows.rows()) tagged.add({ ...row, billing: this.options.billing(s.agentId, row.model) });
-			rows = tagged;
-		}
+		const rows = this.tag(read, s);
 		for (const row of rows.rows()) s.rows.add(row);
 		this.sources.set(src, s);
 		this.append(this.lineOf(s, rows.rows()));

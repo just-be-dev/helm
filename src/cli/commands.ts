@@ -8,10 +8,9 @@ import { existsSync } from "node:fs";
 import { formatRead, formatSearch } from "../client/history-format.ts";
 import type { HelmClient } from "../client/index.ts";
 import { socketAlive } from "../daemon/lock.ts";
-import { autoAgentParams } from "../protocol/auto-agent.ts";
 import { hasFormerAlias } from "../protocol/agent-names.ts";
 import { type AgentSettingsInput, agentSettingsPatch, describeAgentSettings } from "../protocol/agent-settings.ts";
-import { findProfile } from "../protocol/profiles.ts";
+import { autoAgentParams } from "../protocol/auto-agent.ts";
 import type { AgentReplyEvent } from "../protocol/events.ts";
 import { HISTORY_KINDS, type HistoryReadParams, type HistorySearchParams, isHistoryKind } from "../protocol/history.ts";
 import type {
@@ -19,10 +18,9 @@ import type {
 	AgentInfo,
 	AgentMcpParams,
 	AgentMcpResult,
-	SettingsMcpParams,
 	AgentSendResult,
+	SettingsMcpParams,
 } from "../protocol/methods.ts";
-import { formatEffectiveMcp } from "../protocol/pi-mcp.ts";
 import {
 	DELIVERY_MODES,
 	type DeliveryMode,
@@ -31,6 +29,8 @@ import {
 	type Thread,
 	type ThreadState,
 } from "../protocol/model.ts";
+import { formatEffectiveMcp } from "../protocol/pi-mcp.ts";
+import { findProfile } from "../protocol/profiles.ts";
 import { formatTaskDetail, formatTaskList, type TaskInfo } from "../protocol/tasks.ts";
 import {
 	formatCostSplit,
@@ -45,6 +45,7 @@ import { loadConfig } from "../store/config.ts";
 import { formatDeployment } from "../store/digest.ts";
 import { listPiModels } from "./doctor.ts";
 import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
+import { resolveProfile } from "./profiles.ts";
 
 /** What `send --wait` prints when the agent ended its turn without any text. */
 export const NO_REPLY_TEXT = "(the agent ended its turn without a reply; `helm digest` shows its state)";
@@ -183,18 +184,23 @@ export async function statusCommand(io: CliIO, opts: { json: boolean; all: boole
 export async function costsCommand(
 	io: CliIO,
 	ref: string | undefined,
-	opts: { json: boolean; range: string | undefined },
+	opts: { json: boolean; range: string | undefined; profile?: string | undefined },
 ): Promise<number> {
 	const range = opts.range ?? "7d";
+	if (opts.profile !== undefined && !opts.profile) throw new CliError("--profile needs a profile id or name");
 	if (!isUsageRange(range)) throw new CliError(`--range must be one of ${USAGE_RANGES.join(", ")}`);
 	const [result, limits] = await withClient(
 		io,
 		async (client) => {
 			const params: UsageSummaryParams = { range, topThreads: 10 };
 			if (ref) params.agentId = (await findAgent(client, ref)).agent.id;
+			if (opts.profile) params.profileId = (await resolveProfile(client, opts.profile)).id;
 			const summary = await client.request("usage.summary", params);
 			// An older helmd has no usage.limits; the costs still print.
 			const limits = await client.request("usage.limits", {}).catch(() => undefined);
+			// One profile's costs: that profile's logins only.
+			const id = params.profileId;
+			if (limits && id !== undefined) limits.logins = limits.logins.filter((l) => l.profileId === id);
 			return [summary, limits] as const;
 		},
 		{ ensure: false },

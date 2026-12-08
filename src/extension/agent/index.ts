@@ -24,11 +24,11 @@ import type { HelmExtension } from "../context.ts";
 import { registerPauseGate } from "../pause-gate/index.ts";
 import { registerToolPairing } from "../tool-pairing/index.ts";
 import {
+	AGENT_RULES_SECTION,
+	AGENT_SECTION,
 	buildAgentPrompt,
 	buildAgentRulesSection,
 	buildNotesReminder,
-	AGENT_RULES_SECTION,
-	AGENT_SECTION,
 	threadChoicesWithPrices,
 } from "./prompt.ts";
 import { loadSelf } from "./self.ts";

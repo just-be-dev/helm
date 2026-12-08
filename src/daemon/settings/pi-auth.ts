@@ -35,8 +35,8 @@ import {
 	credentialValueProblem,
 	isCredentialField,
 } from "../../protocol/settings.ts";
-import { piAgentDir } from "../../store/profiles.ts";
 import { writeFileAtomic } from "../../store/fs.ts";
+import { piAgentDir } from "../../store/profiles.ts";
 
 export const WORKERS_AI = "cloudflare-workers-ai";
 export const AI_GATEWAY = "cloudflare-ai-gateway";

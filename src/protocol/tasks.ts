@@ -10,13 +10,13 @@
 import * as Schema from "effect/Schema";
 import { formatModelRef } from "./config.ts";
 import {
-	ThreadKind,
 	ModelRef,
 	TASK_PHASES,
 	TaskCounts,
 	TaskPhase,
 	ThinkingLevel,
 	type Thread,
+	ThreadKind,
 	ThreadState,
 } from "./model.ts";
 import { MutableStruct } from "./schema.ts";

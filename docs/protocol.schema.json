@@ -5926,6 +5926,9 @@
 				},
 				"agentId": {
 					"type": "string"
+				},
+				"profileId": {
+					"type": "string"
 				}
 			},
 			"additionalProperties": true
@@ -6308,6 +6311,9 @@
 			"properties": {
 				"range": {
 					"$ref": "#/$defs/UsageRange"
+				},
+				"profileId": {
+					"type": "string"
 				},
 				"since": {
 					"type": "string"

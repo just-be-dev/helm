@@ -22,10 +22,10 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-	type ProfileCredentialStatus,
-	type ProfileRecord,
 	MAIN_PROFILE_ID,
 	MAIN_PROFILE_NAME,
+	type ProfileCredentialStatus,
+	type ProfileRecord,
 } from "../protocol/profiles.ts";
 import { readJson, writeJsonAtomic } from "./fs.ts";
 import type { HelmPaths } from "./paths.ts";

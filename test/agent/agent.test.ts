@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/index.ts";
 import { formatDigestCounts } from "../../src/extension/agent/format.ts";
 import { piHasContextFile, register } from "../../src/extension/agent/index.ts";
-import { buildAgentPrompt, AGENT_RULES_SECTION, AGENT_SECTION } from "../../src/extension/agent/prompt.ts";
+import { AGENT_RULES_SECTION, AGENT_SECTION, buildAgentPrompt } from "../../src/extension/agent/prompt.ts";
 import { loadSelfFromFiles } from "../../src/extension/agent/self.ts";
 import { AGENT_TOOL_NAMES, keepItemIds, scheduleSpecFrom } from "../../src/extension/agent/tools.ts";
 import { notImplemented } from "../../src/protocol/errors.ts";

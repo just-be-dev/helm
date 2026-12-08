@@ -5,11 +5,11 @@
 
 import * as Schema from "effect/Schema";
 import { AttachmentLimits, DEFAULT_ATTACHMENT_LIMITS } from "./attachments.ts";
-import { parseThreadModelChoice } from "./thread-models.ts";
 import { ENV } from "./env.ts";
-import { ThreadModelChoice, type ThreadModelPolicy, type ModelRef, THINKING_LEVELS, ThinkingLevel } from "./model.ts";
+import { type ModelRef, THINKING_LEVELS, ThinkingLevel, ThreadModelChoice, type ThreadModelPolicy } from "./model.ts";
 import { PiMcpConfig, readPiMcpConfig } from "./pi-mcp.ts";
 import { MutableStruct } from "./schema.ts";
+import { parseThreadModelChoice } from "./thread-models.ts";
 
 export const CACHE_RETENTIONS = ["long", "short", "default"] as const;
 export const CacheRetention = Schema.Literals(CACHE_RETENTIONS).annotate({ identifier: "CacheRetention" });

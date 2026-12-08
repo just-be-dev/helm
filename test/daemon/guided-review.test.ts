@@ -7,8 +7,6 @@ import assert from "node:assert/strict";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { ReviewGuide, ReviewSkeleton, type ReviewSkeleton as Skeleton } from "../../src/protocol/review.ts";
-import { decodeJson } from "../../src/protocol/schema.ts";
 import {
 	type BranchReview,
 	buildBranchReview,
@@ -17,6 +15,8 @@ import {
 	skeletonHunks,
 	validateGuide,
 } from "../../src/daemon/review/index.ts";
+import { ReviewGuide, ReviewSkeleton, type ReviewSkeleton as Skeleton } from "../../src/protocol/review.ts";
+import { decodeJson } from "../../src/protocol/schema.ts";
 import { git, makeRepo, tempHome } from "../helpers.ts";
 
 const lines = (n: number, f: (i: number) => string): string =>

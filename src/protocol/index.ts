@@ -4,15 +4,14 @@
  */
 
 export * from "./activity.ts";
+export * from "./agent-names.ts";
 export * from "./artifacts.ts";
 export * from "./attachments.ts";
 export * from "./auto-agent.ts";
-export * from "./agent-names.ts";
 export * from "./config.ts";
 export * from "./dispatch.ts";
 export * from "./env.ts";
 export * from "./errors.ts";
-export * from "./pi-mcp.ts";
 export * from "./events.ts";
 export * from "./history.ts";
 export * from "./jsonrpc.ts";
@@ -21,6 +20,7 @@ export * from "./model.ts";
 export * from "./models.ts";
 export * from "./needs-you.ts";
 export * from "./network.ts";
+export * from "./pi-mcp.ts";
 export * from "./review.ts";
 export * from "./settings.ts";
 export * from "./tasks.ts";

@@ -29,9 +29,9 @@ import {
 	type WorkSummarizeResult,
 	type WorkSummary,
 } from "../../protocol/work.ts";
-import { profileChildEnv } from "../../store/profiles.ts";
 import { ensureDir, readJson, writeFileAtomic, writeJsonAtomic } from "../../store/fs.ts";
 import { agentPaths } from "../../store/paths.ts";
+import { profileChildEnv } from "../../store/profiles.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import { errorMessage } from "../supervisor/util.ts";

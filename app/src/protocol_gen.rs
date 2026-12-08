@@ -1473,6 +1473,7 @@ pub struct UsageLimitsResult {
 #[serde(rename_all = "camelCase", default)]
 pub struct UsageSummaryResult {
     pub range: String,
+    pub profile_id: Option<String>,
     pub since: Option<String>,
     pub until: String,
     pub total: UsageTotals,

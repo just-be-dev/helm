@@ -41,7 +41,10 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 		const resolver = new BillingResolver(ctx.paths, env, (agentId) => ctx.store.getAgent(agentId)?.profile);
 		const ledger = new UsageLedger(ctx.paths, {
 			threadRole: (_agentId, threadId) => ctx.store.getThread(threadId)?.role,
-			billing: (agentId, model) => resolver.billing(agentId, model),
+			billing: (agentId, model, profileId) => resolver.billing(agentId, model, profileId),
+			// A source's Pi runs under its agent's profile when the rows are read (moments after the
+			// calls), so new rows keep that login even if the agent moves to another profile later.
+			profile: (owner) => resolver.profile(owner.agentId),
 			log: (message) => ctx.log.warn(message),
 			...(options.compactBytes === undefined ? {} : { compactBytes: options.compactBytes }),
 		});
@@ -85,6 +88,8 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 				throw invalidParams("topThreads must be a positive integer");
 			}
 			if (p.agentId !== undefined && typeof p.agentId !== "string") throw invalidParams("agentId must be a string");
+			if (p.profileId !== undefined && typeof p.profileId !== "string")
+				throw invalidParams("profileId must be a string");
 			scan();
 			const result = summarize(ledger.rows(), ctx.store, p);
 			const names = new Map(readProfiles(ctx.paths).profiles.map((c) => [c.id, c.name]));

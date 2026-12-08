@@ -13,14 +13,14 @@
 import * as Schema from "effect/Schema";
 import { formatModelRef, parseModelRef } from "./config.ts";
 import {
+	type ModelRef,
+	THINKING_LEVELS,
 	THREAD_KINDS,
+	type ThinkingLevel,
+	type Thread,
 	ThreadKind,
 	ThreadModelChoice,
 	ThreadModelPrice,
-	type ModelRef,
-	THINKING_LEVELS,
-	type ThinkingLevel,
-	type Thread,
 } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 import { formatCostSplit } from "./usage.ts";

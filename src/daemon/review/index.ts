@@ -14,7 +14,6 @@ export {
 	mechanicalGroupsByKind,
 	validateGuide,
 } from "./guide.ts";
-export { type BranchReview, buildBranchReview, skeletonHunks, toSkeleton } from "./skeleton.ts";
 export {
 	applyChanges,
 	defaultReviewPlugin,
@@ -31,4 +30,5 @@ export {
 	reviewCommentsMessage,
 	sendReviewComments,
 } from "./service.ts";
+export { type BranchReview, buildBranchReview, skeletonHunks, toSkeleton } from "./skeleton.ts";
 export { guidePath, latestGuide, readGuide, readState, reviewsDir, statePath } from "./store.ts";

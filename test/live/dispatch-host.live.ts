@@ -7,7 +7,6 @@
  * answer streams, and `dispatch.read` returns it from the session file.
  */
 
-import { LIVE_MODEL, LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,6 +21,7 @@ import {
 	type DispatchEventNotificationParams,
 } from "../../src/protocol/index.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { LIVE_MODEL, LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 
 describe("Dispatch host with the real pi", () => {
 	let home: string;

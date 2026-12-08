@@ -7,6 +7,7 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type DaemonPlugin, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import { profilesPlugin } from "../../src/daemon/profiles/index.ts";
 import type { HandlerContext } from "../../src/daemon/registry.ts";
 import { validateDeploymentInput } from "../../src/daemon/supervisor/digests.ts";
 import { UsageLedger } from "../../src/daemon/usage/ledger.ts";
@@ -427,7 +428,8 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 	const daemon = await startDaemon({
 		home,
 		env: testEnv(home),
-		plugins: [plugin],
+		// The real profiles (main alone) so `profile.list` answers, e.g. `helm costs --profile`.
+		plugins: [plugin, profilesPlugin({ env: testEnv(home) })],
 		logger: createMemoryLogger(),
 		piChildFactory: new FakePiWorld().factory,
 	});

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-	threadModelPolicy,
 	DEFAULT_CONFIG,
 	formatModelRef,
 	HELM_METHODS,
@@ -11,6 +10,7 @@ import {
 	parseModelRef,
 	readHelmEnv,
 	resolveConfig,
+	threadModelPolicy,
 } from "../../src/protocol/index.ts";
 
 describe("config", () => {

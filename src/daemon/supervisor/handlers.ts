@@ -9,25 +9,16 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { lastAssistantText, readTranscript } from "../../pi-child/transcript.ts";
-import type { ImageRef } from "../../protocol/attachments.ts";
 import {
+	AGENT_NAME_MAX,
 	ALIAS_PATTERN,
 	ALIAS_RULE,
-	AGENT_NAME_MAX,
 	currentHandles,
 	formerAliasesAfterRename,
 } from "../../protocol/agent-names.ts";
 import { DEFAULT_AGENT_THINKING } from "../../protocol/agent-settings.ts";
-import { threadModelPolicy, formatModelRef, mustParseModelRef } from "../../protocol/config.ts";
-import {
-	type ThreadModelChoice,
-	checkThreadChoice,
-	threadChoicesFor,
-	findThreadModel,
-	minThinking,
-	parseThreadModelChoice,
-	sameModel,
-} from "../../protocol/thread-models.ts";
+import type { ImageRef } from "../../protocol/attachments.ts";
+import { formatModelRef, mustParseModelRef, threadModelPolicy } from "../../protocol/config.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
 import type {
 	AgentCreateParams,
@@ -36,18 +27,15 @@ import type {
 	AgentInfo,
 	AgentSendResult,
 	AgentUpdateParams,
-	ThreadWorktree,
 	NeedsYouAnswerResult,
 	RoutingCorrectResult,
 	ThreadPauseParams,
 	ThreadReadResult,
+	ThreadWorktree,
 } from "../../protocol/methods.ts";
 import {
 	type Agent,
 	type AgentLimits,
-	THREAD_KINDS,
-	type ThreadKind,
-	type ThreadModelPolicy,
 	type DeliveryOutcome,
 	type DigestItem,
 	type ModelRef,
@@ -57,18 +45,30 @@ import {
 	type RoutingCorrectionRecord,
 	type RoutingDecisionRecord,
 	THINKING_LEVELS,
+	THREAD_KINDS,
 	type ThinkingLevel,
 	type Thread,
+	type ThreadKind,
+	type ThreadModelPolicy,
 	type ThreadState,
 } from "../../protocol/model.ts";
+import { agentSetting, editMcpConfig, isEmptyMcpConfig, type McpEdit } from "../../protocol/pi-mcp.ts";
 import { MAIN_PROFILE_ID, type ProfileChoice, type ProfileChoiceBy } from "../../protocol/profiles.ts";
 import { frameSplitPart } from "../../protocol/split.ts";
+import {
+	checkThreadChoice,
+	findThreadModel,
+	minThinking,
+	parseThreadModelChoice,
+	sameModel,
+	type ThreadModelChoice,
+	threadChoicesFor,
+} from "../../protocol/thread-models.ts";
 import { loadRef, storeImages } from "../../store/attachments.ts";
 import { answerSummary } from "../../store/digest.ts";
+import { readJson, writeJsonAtomic } from "../../store/fs.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { dispatchPiInput, gcPiDirs, leasePiDir, piChildEnv, planChildPiDir } from "../../store/pi-dirs.ts";
-import { agentSetting, editMcpConfig, isEmptyMcpConfig, type McpEdit } from "../../protocol/pi-mcp.ts";
-import { readJson, writeJsonAtomic } from "../../store/fs.ts";
 import { readProfiles } from "../../store/profiles.ts";
 import { agentThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
@@ -84,6 +84,7 @@ import { SeenMessages } from "./seen-messages.ts";
 import type { Actor, Supervisor } from "./supervisor.ts";
 import { registerTaskHandlers, Tasks } from "./tasks.ts";
 import { errorMessage } from "./util.ts";
+import { describeSeed, seedWorktree, twigFor } from "./worktree-seed.ts";
 import {
 	branchExists,
 	branchMerged,
@@ -96,7 +97,6 @@ import {
 	repoInfo,
 	worktreeChanges,
 } from "./worktrees.ts";
-import { describeSeed, seedWorktree, twigFor } from "./worktree-seed.ts";
 
 export interface SupervisorParts {
 	supervisor: Supervisor;

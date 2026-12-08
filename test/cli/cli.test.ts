@@ -273,6 +273,17 @@ describe("CLI against helmd", () => {
 		await runCli(["costs", "bd", "--range", "all", "--json"], io);
 		assert.equal(JSON.parse(io.out.join("")).total.costUsd, 2.25);
 		assert.deepEqual(helm.calls.at(-1)?.params, { range: "all", topThreads: 10, agentId: "board" });
+
+		// --profile narrows to the calls made on one profile's login, by id or name.
+		io = captureIO(env);
+		assert.equal(await runCli(["costs", "--profile", "Main"], io), 0);
+		assert.match(io.out.join(""), /^Costs, last 7 days, profile [Mm]ain \(since [0-9-]+\): \$2\.25/);
+		assert.deepEqual(helm.calls.filter((c) => c.method === "usage.summary").at(-1)?.params, {
+			range: "7d",
+			topThreads: 10,
+			profileId: "main",
+		});
+		await assert.rejects(runCli(["costs", "--profile", "nope"], captureIO(env)), /no profile "nope"/);
 		await assert.rejects(
 			runCli(["costs", "--range", "1y"], captureIO(env)),
 			/--range must be one of today, 7d, 30d, all/,

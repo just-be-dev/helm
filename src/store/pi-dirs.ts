@@ -29,7 +29,6 @@ import {
 	utimesSync,
 } from "node:fs";
 import { join } from "node:path";
-import { MAIN_PROFILE_ID } from "../protocol/profiles.ts";
 import {
 	type EffectiveMcpServer,
 	isEmptyMcpConfig,
@@ -37,6 +36,7 @@ import {
 	mergeMcp,
 	type PiMcpConfig,
 } from "../protocol/pi-mcp.ts";
+import { MAIN_PROFILE_ID } from "../protocol/profiles.ts";
 import { writeFileAtomic } from "./fs.ts";
 import type { HelmPaths } from "./paths.ts";
 import { linkSharedEntries, PI_AGENT_DIR_ENV, piAgentDir, profileChildEnv } from "./profiles.ts";
