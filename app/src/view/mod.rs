@@ -83,7 +83,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         View::Agent(id) => agent_pane(s, k, id),
         View::AgentSettings(id) => crate::agent_settings::pane(s, k, id, &mut layer),
         View::Settings => crate::settings::settings_pane(s, k),
-        View::Costs => crate::costs::costs_pane(s, k),
+        View::Costs => crate::costs::costs_pane(s, k, &mut layer),
     };
     let title = match &s.view {
         View::Dispatch => "Dispatch".to_string(),

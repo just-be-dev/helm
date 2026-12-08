@@ -84,6 +84,51 @@ fn login_line(l: &SubscriptionLimits, now_ms: i64) -> String {
     format!("{who}: {what}")
 }
 
+/// The logins grouped by profile, `main` first, then in helmd's order.
+fn by_profile(logins: &[SubscriptionLimits]) -> Vec<(&str, Vec<&SubscriptionLimits>)> {
+    let mut groups: Vec<(&str, Vec<&SubscriptionLimits>)> = Vec::new();
+    for l in logins {
+        match groups.iter_mut().find(|(id, _)| *id == l.profile_id) {
+            Some((_, g)) => g.push(l),
+            None => groups.push((l.profile_id.as_str(), vec![l])),
+        }
+    }
+    groups.sort_by_key(|(id, _)| *id != crate::profiles::MAIN_PROFILE);
+    groups
+}
+
+/// The tightest window of a profile's logins, with the login it belongs to.
+fn tightest_of<'a>(logins: &[&'a SubscriptionLimits]) -> Option<(&'a SubscriptionLimits, &'a SubscriptionWindow)> {
+    logins.iter().filter_map(|l| tightest(l).map(|w| (*l, w))).min_by(|a, b| left(a.1).total_cmp(&left(b.1)))
+}
+
+/// "Claude 92% · Warp 40% left": with logins on several profiles, the tightest window of each,
+/// tagged with its profile's name unless it is Main; `None` when no profile's limits are known.
+fn per_profile_text(groups: &[(&str, Vec<&SubscriptionLimits>)]) -> Option<String> {
+    let parts: Vec<String> = groups
+        .iter()
+        .filter_map(|(id, g)| {
+            let (l, w) = tightest_of(g)?;
+            let tag = if *id == crate::profiles::MAIN_PROFILE { "Claude" } else { l.profile_name.as_deref().unwrap_or(id) };
+            Some(format!("{tag} {:.0}%", left(w)))
+        })
+        .collect();
+    (!parts.is_empty()).then(|| format!("{} left", parts.join(" · ")))
+}
+
+/// "Profile Warp: 40% of the weekly allowance left, resets in 4d 6h".
+fn profile_line(id: &str, logins: &[&SubscriptionLimits], now_ms: i64) -> String {
+    let name = logins.first().and_then(|l| l.profile_name.as_deref()).unwrap_or(id);
+    match tightest_of(logins) {
+        Some((_, w)) => {
+            let reset = crate::costs::reset_in(w.resets_at.as_deref(), now_ms);
+            let reset = if reset.is_empty() { String::new() } else { format!(", resets in {reset}") };
+            format!("Profile {name}: {:.0}% of the {} allowance left{reset}", left(w), w.label)
+        }
+        None => format!("Profile {name}: limits unknown"),
+    }
+}
+
 /// The sidebar counter for `usage` (`status.usage`) and what is known of the limits.
 pub fn counter(usage: &ThreadUsage, limits: Known, now_ms: i64) -> Counter {
     let cost = usage.cost_usd.max(0.0);
@@ -104,8 +149,14 @@ pub fn counter(usage: &ThreadUsage, limits: Known, now_ms: i64) -> Counter {
         return Counter { text: money(cost), help: "Cost analysis: what the spend went to".into() };
     }
     let mut help: Vec<String> = Vec::new();
+    let groups = by_profile(logins);
     let pick = logins.iter().filter_map(|l| tightest(l).map(|w| (l, w))).min_by(|a, b| left(a.1).total_cmp(&left(b.1)));
     let text = match pick {
+        // Logins on several profiles: one figure each, so Warp's allowance is not hidden behind Main's.
+        Some(_) if groups.len() > 1 => {
+            help.extend(groups.iter().map(|(id, g)| profile_line(id, g, now_ms)));
+            with_api(per_profile_text(&groups).unwrap_or_default())
+        }
         Some((l, w)) => {
             let reset = crate::costs::reset_in(w.resets_at.as_deref(), now_ms);
             let mut head = format!("Claude subscription: {:.0}% of the {} allowance left", left(w), w.label);
@@ -238,17 +289,34 @@ mod tests {
     }
 
     #[test]
-    fn several_logins_show_the_tightest_and_list_each() {
+    fn several_profiles_show_each_one_main_untagged() {
+        let mut warp = login("warp", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 60 }]));
+        warp["profileName"] = json!("Warp");
         let l = limits(json!({ "logins": [
-            login("personal", "ok", json!([{ "id": "five_hour", "label": "5-hour", "utilization": 10 }])),
-            login("work", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 60 }])),
+            warp,
+            login("main", "ok", json!([{ "id": "five_hour", "label": "5-hour", "utilization": 10 }])),
             login("old", "expired", json!([])),
         ] }));
         let c = counter(&usage(1.0, 1.0), Known::Read(&l), NOW);
-        assert_eq!(c.text, "Claude 40% left");
-        assert!(c.help.contains("tightest of 3 logins: work"), "{}", c.help);
-        assert!(c.help.contains("personal · personal@example.com: 5-hour 90% left"), "{}", c.help);
+        // Main first and untagged, then the others by name; a profile with no known limits is left out.
+        assert_eq!(c.text, "Claude 90% · Warp 40% left");
+        assert!(c.help.contains("Profile main: 90% of the 5-hour allowance left"), "{}", c.help);
+        assert!(c.help.contains("Profile Warp: 40% of the weekly allowance left"), "{}", c.help);
+        assert!(c.help.contains("Profile old: limits unknown"), "{}", c.help);
+        assert!(c.help.contains("Warp · warp@example.com: weekly 40% left"), "{}", c.help);
         assert!(c.help.contains("old · old@example.com: login token expired"), "{}", c.help);
+        assert_eq!(counter(&usage(4.1, 3.9), Known::Read(&l), NOW).text, "Claude 90% · Warp 40% left · $0.20 API");
+    }
+
+    #[test]
+    fn several_logins_of_one_profile_show_the_tightest() {
+        let l = limits(json!({ "logins": [
+            login("work", "ok", json!([{ "id": "five_hour", "label": "5-hour", "utilization": 10 }])),
+            login("work", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 60 }])),
+        ] }));
+        let c = counter(&usage(1.0, 1.0), Known::Read(&l), NOW);
+        assert_eq!(c.text, "Claude 40% left");
+        assert!(c.help.contains("tightest of 2 logins: work"), "{}", c.help);
     }
 
     #[test]
