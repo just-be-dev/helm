@@ -5,6 +5,7 @@
  * helmd's review methods are test handlers here; the real ones are covered in test/daemon.
  */
 
+import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -14,7 +15,6 @@ import { RpcPiChild } from "../../src/pi-child/index.ts";
 import type { SettledRun } from "../../src/pi-child/types.ts";
 import type { ReviewSkeleton } from "../../src/protocol/review.ts";
 import { startTestHelm } from "../agent/harness.ts";
-import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 
 const HEAD = "a".repeat(40);
 const HUNK = "src/login.ts#1a2b3c4d";

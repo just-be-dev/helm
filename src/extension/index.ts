@@ -13,8 +13,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readHelmEnv } from "../protocol/env.ts";
 import { register as registerAgent } from "./agent/index.ts";
 import { createHelmExtension } from "./context.ts";
-import { register as registerDispatch } from "./dispatch/index.ts";
 import { register as registerThread } from "./thread/index.ts";
+import { register as registerDispatch } from "./dispatch/index.ts";
 import { register as registerUi } from "./ui/index.ts";
 
 export type { HelmExtension } from "./context.ts";

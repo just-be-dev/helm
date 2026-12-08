@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { connectHelm, type HelmClient } from "../../src/client/index.ts";
 import { register as registerAgent } from "../../src/extension/agent/index.ts";
+import { register as registerThread } from "../../src/extension/thread/index.ts";
 import type { RouteClassifier, RouteInput } from "../../src/extension/dispatch/classifier.ts";
 import type { Dispatch } from "../../src/extension/dispatch/dispatch.ts";
 import { registerDispatch } from "../../src/extension/dispatch/index.ts";
@@ -26,7 +27,6 @@ import {
 	type HelmReplyDetails,
 	type HelmRoutedDetails,
 } from "../../src/extension/shared/messages.ts";
-import { register as registerThread } from "../../src/extension/thread/index.ts";
 import { type FakePiChild, FakePiWorld, type FakeReply } from "../../src/pi-child/fake.ts";
 import { readHelmEnv } from "../../src/protocol/env.ts";
 import type { HelmEvent } from "../../src/protocol/events.ts";

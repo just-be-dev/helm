@@ -8,6 +8,7 @@
  * devDependency's `node_modules/.bin/pi` would also work, but the point is the user's install).
  */
 
+import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -15,7 +16,6 @@ import { after, before, describe, it } from "node:test";
 import { RpcPiChild } from "../../src/pi-child/index.ts";
 import type { PiChildEvent, SettledRun } from "../../src/pi-child/types.ts";
 import { tempHome } from "../helpers.ts";
-import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 
 function findPi(): string {
 	if (process.env.HELM_PI_BIN) return process.env.HELM_PI_BIN;

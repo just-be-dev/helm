@@ -7,7 +7,6 @@
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { MECHANICAL_KINDS, REVIEW_LIMITS, type ReviewSkeleton } from "../../protocol/review.ts";
 import {
 	ARTIFACT_REPLY_TOOL_NAME,
 	ARTIFACT_TOOL_NAME,
@@ -16,6 +15,7 @@ import {
 	SHARE_FILE_TOOL_NAME,
 	shareFile,
 } from "../agent/artifact-tool.ts";
+import { MECHANICAL_KINDS, REVIEW_LIMITS, type ReviewSkeleton } from "../../protocol/review.ts";
 import { COMMAND_TOOL_NAME, proposeCommand } from "../agent/command-tool.ts";
 import { type ClientSource, callHelm, defineHelmTool, textResult } from "../agent/tool-kit.ts";
 import {

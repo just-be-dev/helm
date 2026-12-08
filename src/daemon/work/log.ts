@@ -18,8 +18,8 @@ import {
 	type WorkLogKind,
 } from "../../protocol/work.ts";
 import { ensureDir, isNotFound, writeFileAtomic } from "../../store/fs.ts";
-import { LegacyIds } from "../../store/migrate-agents.ts";
 import { agentPaths, type HelmPaths } from "../../store/paths.ts";
+import { LegacyIds } from "../../store/migrate-agents.ts";
 import { isAgentThreadId } from "../../store/store.ts";
 
 /** Cut text to `max` characters on a word boundary when one is near, marking the cut. */

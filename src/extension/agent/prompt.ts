@@ -10,8 +10,8 @@
 
 import { REPORT_REPLY_MAX_CHARS } from "../../daemon/supervisor/messages.ts";
 import { formatModelRef } from "../../protocol/config.ts";
-import type { Agent } from "../../protocol/model.ts";
 import { type AllowedThreadModel, formatThreadModelLine } from "../../protocol/thread-models.ts";
+import type { Agent } from "../../protocol/model.ts";
 
 /** Section names (tags in the system prompt). */
 export const AGENT_SECTION = "helm_agent";

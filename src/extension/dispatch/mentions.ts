@@ -15,8 +15,8 @@
  */
 
 import type { AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions } from "@earendil-works/pi-tui";
-import { hasFormerAlias } from "../../protocol/agent-names.ts";
 import { autoAgentName } from "../../protocol/auto-agent.ts";
+import { hasFormerAlias } from "../../protocol/agent-names.ts";
 import type { AgentInfo } from "../../protocol/methods.ts";
 import { matchAgents, type RouteAgent } from "./router.ts";
 

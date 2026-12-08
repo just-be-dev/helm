@@ -10,14 +10,14 @@ import type { HelmClient } from "../../src/client/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { agentSettingsPatch } from "../../src/protocol/agent-settings.ts";
 import { resolveConfig } from "../../src/protocol/config.ts";
-import type { HelmError, Thread, ThreadModelPolicy } from "../../src/protocol/index.ts";
-import { ErrorCode } from "../../src/protocol/index.ts";
 import {
 	checkThreadChoice,
 	effectiveThreadModels,
 	formatRunLine,
 	parseAllowSpec,
 } from "../../src/protocol/thread-models.ts";
+import type { ThreadModelPolicy, HelmError, Thread } from "../../src/protocol/index.ts";
+import { ErrorCode } from "../../src/protocol/index.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness, roleOf } from "./harness.ts";
 

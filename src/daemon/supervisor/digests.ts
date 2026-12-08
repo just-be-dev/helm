@@ -4,7 +4,6 @@
  * a thread state changes, because its counts come from thread states.
  */
 
-import { lastMessageEntryId } from "../../pi-child/transcript.ts";
 import { invalidParams, notFound } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { DigestGetResult } from "../../protocol/methods.ts";
@@ -27,6 +26,7 @@ import {
 	type NeedsYouRecord,
 	type NeedsYouSource,
 } from "../../protocol/model.ts";
+import { lastMessageEntryId } from "../../pi-child/transcript.ts";
 import {
 	leftNeedsYou,
 	needsYouChanged,

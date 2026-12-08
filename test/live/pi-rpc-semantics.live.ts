@@ -9,6 +9,7 @@
  * Each step is logged with a monotonic counter so the order on stdout is visible in the output.
  */
 
+import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -16,7 +17,6 @@ import { after, before, describe, it } from "node:test";
 import { RpcPiChild } from "../../src/pi-child/index.ts";
 import type { PiSessionInfo, SettledRun } from "../../src/pi-child/types.ts";
 import { tempHome } from "../helpers.ts";
-import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 
 function findPi(): string {
 	if (process.env.HELM_PI_BIN) return process.env.HELM_PI_BIN;

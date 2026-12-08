@@ -21,14 +21,6 @@ import {
 	LineReader,
 } from "../protocol/jsonrpc.ts";
 import {
-	type AgentIds,
-	downgradeToV1,
-	upgradeMethod,
-	upgradeRole,
-	upgradeV1,
-	V1_PROTOCOL_VERSION,
-} from "../protocol/legacy.ts";
-import {
 	type HelloParams,
 	HelloParams as HelloParamsSchema,
 	type HelloResult,
@@ -38,6 +30,14 @@ import {
 	paramsSchema,
 	resolveMethodAlias,
 } from "../protocol/methods.ts";
+import {
+	type AgentIds,
+	downgradeToV1,
+	upgradeMethod,
+	upgradeRole,
+	upgradeV1,
+	V1_PROTOCOL_VERSION,
+} from "../protocol/legacy.ts";
 import { resolveRole } from "../protocol/model.ts";
 import { type DecodableSchema, decodeJson } from "../protocol/schema.ts";
 import type { ConnectionInfo, DaemonContext } from "./context.ts";

@@ -42,7 +42,7 @@ from it on purpose).
 import { differs, type Observation, oracleProperty, pass } from "@tanstack/oracles";
 import fc from "fast-check";
 import { composeMessage, formatContextBlock } from "../../browser/src/context.ts";
-import { type AgentHint, BROWSER_HEADER, NO_HINT_LINE, splitBrowserContext } from "../../src/browser/context-block.ts";
+import { BROWSER_HEADER, type AgentHint, NO_HINT_LINE, splitBrowserContext } from "../../src/browser/context-block.ts";
 
 interface History {
 	/** The block before the text (as panels put it before Dispatch routing) instead of after. */

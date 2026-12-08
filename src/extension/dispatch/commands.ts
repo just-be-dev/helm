@@ -14,11 +14,11 @@ import {
 	agentSettingsPatch,
 	describeAgentSettings,
 } from "../../protocol/agent-settings.ts";
+import { findProfile } from "../../protocol/profiles.ts";
 import { parseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { AgentCreateParams, RoutingCorrectResult } from "../../protocol/methods.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
-import { findProfile } from "../../protocol/profiles.ts";
 import { formatSubscriptionLimits, formatUsageSummary, isUsageRange, USAGE_RANGES } from "../../protocol/usage.ts";
 import { formatWorkSummary } from "../../protocol/work.ts";
 import { DISPATCH_COMMANDS, type HelmRoutedDetails } from "../shared/messages.ts";

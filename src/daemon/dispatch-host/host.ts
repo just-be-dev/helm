@@ -23,9 +23,9 @@ import type {
 	DispatchReadResult,
 } from "../../protocol/dispatch.ts";
 import { ENV } from "../../protocol/env.ts";
+import { noticeActions } from "./notice-actions.ts";
 import { ErrorCode, HelmError, invalidParams } from "../../protocol/errors.ts";
 import type { ModelRef, ThinkingLevel } from "../../protocol/model.ts";
-import { joinReplyMarker } from "../../protocol/reply-to.ts";
 import { imagePath, loadImages, storeImages } from "../../store/attachments.ts";
 import {
 	newDispatchSessionPath,
@@ -34,12 +34,12 @@ import {
 	writeDispatchLaunchState,
 } from "../../store/dispatch-session.ts";
 import { ensureDir } from "../../store/fs.ts";
-import { dispatchPiInput, leasePiDir, piChildEnv } from "../../store/pi-dirs.ts";
 import type { DaemonContext } from "../context.ts";
 import { errorMessage, withTimeout } from "../supervisor/util.ts";
-import { noticeActions } from "./notice-actions.ts";
-import { checkReplyTo, resolveReplyTo } from "./reply-to.ts";
+import { dispatchPiInput, leasePiDir, piChildEnv } from "../../store/pi-dirs.ts";
 import { readDispatchTranscript } from "./transcript.ts";
+import { checkReplyTo, resolveReplyTo } from "./reply-to.ts";
+import { joinReplyMarker } from "../../protocol/reply-to.ts";
 
 export interface DispatchHostOptions {
 	/** Stop Dispatch this long after it settled with no subscriber. Default `limits.idleStopSeconds`. */

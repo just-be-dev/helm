@@ -8,9 +8,9 @@
  * role.
  */
 
+import { type AllowedThreadModel, threadChoicesFor } from "../../protocol/thread-models.ts";
 import type { HelmEnv } from "../../protocol/env.ts";
 import type { Agent, Thread } from "../../protocol/model.ts";
-import { type AllowedThreadModel, threadChoicesFor } from "../../protocol/thread-models.ts";
 import { loadConfig } from "../../store/config.ts";
 import { readJson } from "../../store/fs.ts";
 import { agentPaths, type HelmPaths, threadJsonPath } from "../../store/paths.ts";

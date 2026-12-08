@@ -21,7 +21,7 @@
  */
 
 import * as Schema from "effect/Schema";
-import { type ModelRef, ProfileChoice, ProfileChoiceBy } from "./model.ts";
+import { ProfileChoice, ProfileChoiceBy, type ModelRef } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
 export { ProfileChoice, ProfileChoiceBy };

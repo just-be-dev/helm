@@ -6,24 +6,24 @@
  */
 
 import { rmSync, statSync } from "node:fs";
-import { ErrorCode, HelmError, invalidParams } from "../../protocol/errors.ts";
 import {
 	apiKeyProblem,
+	PROFILE_ID_PATTERN,
+	type ProfileInfo,
+	type ProfileRecord,
 	MAIN_PROFILE_ID,
 	MAX_PROFILE_DESCRIPTION,
 	MAX_PROFILE_NAME,
-	PROFILE_ID_PATTERN,
 	PROVIDER_PATTERN,
-	type ProfileInfo,
-	type ProfileRecord,
 } from "../../protocol/profiles.ts";
+import { ErrorCode, HelmError, invalidParams } from "../../protocol/errors.ts";
 import {
-	describeCredentials,
 	type ProfileRegistry,
 	profileAgentDir,
 	profileAuthPath,
 	profileChildEnv,
 	profilesDir,
+	describeCredentials,
 	readProfiles,
 	writeProfiles,
 } from "../../store/profiles.ts";

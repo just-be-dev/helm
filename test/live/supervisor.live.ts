@@ -8,6 +8,7 @@
  * 3. The thread's settled turn reaches the agent as a report and wakes it.
  */
 
+import { LIVE_MODEL, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { accessSync, constants, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -17,7 +18,6 @@ import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/d
 import { type Supervisor, supervisorPlugin } from "../../src/daemon/supervisor/index.ts";
 import type { HelmConfigFile, HelmEvent } from "../../src/protocol/index.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
-import { LIVE_MODEL, LIVE_PROVIDER_ARGS } from "./model.ts";
 
 function findPi(): string {
 	if (process.env.HELM_PI_BIN) return process.env.HELM_PI_BIN;

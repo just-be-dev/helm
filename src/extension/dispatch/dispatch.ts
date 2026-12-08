@@ -13,6 +13,7 @@ import type {
 	InputEventResult,
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
+import { type ReplyMarker, splitReplyMarker } from "../../protocol/reply-to.ts";
 import { type BrowserContextParts, joinBrowserContext, splitBrowserContext } from "../../browser/context-block.ts";
 import type { HelmClient, Subscription } from "../../client/index.ts";
 import { cachedCloudflareToken } from "../../daemon/settings/cloudflare-oauth.ts";
@@ -34,7 +35,6 @@ import {
 	type RoutingStep,
 	type RoutingSuggestionRecord,
 } from "../../protocol/model.ts";
-import { type ReplyMarker, splitReplyMarker } from "../../protocol/reply-to.ts";
 import { frameSplitPart } from "../../protocol/split.ts";
 import { agentThreadId } from "../../store/store.ts";
 import type { HelmExtension } from "../context.ts";

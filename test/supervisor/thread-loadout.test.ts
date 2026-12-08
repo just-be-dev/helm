@@ -8,11 +8,11 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import {
+	threadExcludeToolArgs,
 	DEFAULT_CONFIG,
 	DEFAULT_THREAD_EXCLUDE_TOOLS,
 	matchesNamePattern,
 	resolveConfig,
-	threadExcludeToolArgs,
 } from "../../src/protocol/config.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";

@@ -15,8 +15,8 @@
  * session file "remembers" (like `pi --session <file>`).
  */
 
-import { ENV } from "../protocol/env.ts";
 import type { ModelRef } from "../protocol/model.ts";
+import { ENV } from "../protocol/env.ts";
 import { helmPaths } from "../store/paths.ts";
 import { threadPaused } from "../store/thread-pause.ts";
 import { emptyRunUsage } from "./rpc-child.ts";

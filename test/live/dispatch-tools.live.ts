@@ -10,6 +10,7 @@
  * mid-run, and a call to a forced-in tool is blocked by Helm and never runs.
  */
 
+import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +24,6 @@ import { RpcPiChild } from "../../src/pi-child/index.ts";
 import type { PiChildEvent } from "../../src/pi-child/types.ts";
 import { FakeAgents } from "../dispatch/helpers.ts";
 import { sleep, tempHome, testEnv } from "../helpers.ts";
-import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 
 const PROBE = `
 import { appendFileSync, writeFileSync } from "node:fs";

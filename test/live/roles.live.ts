@@ -9,6 +9,7 @@
  * 3. The launcher: `bin/helm -- -p …` twice starts helmd and continues one Dispatch session.
  */
 
+import { LIVE_MODEL, LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -22,7 +23,6 @@ import type { SettledRun } from "../../src/pi-child/types.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { startTestHelm, type TestHelm } from "../agent/harness.ts";
 import { tempHome, testEnv } from "../helpers.ts";
-import { LIVE_MODEL, LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
 
 const PI = findPi(process.env).path;
 const MODEL = LIVE_MODEL_REF;

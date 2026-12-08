@@ -1,9 +1,9 @@
 /** The review skeleton: the branch diff, classified, without hunk text (what `review_skeleton` returns). */
 
 import {
-	type MechanicalKind,
 	REVIEW_EXCERPT,
 	REVIEW_VERSION,
+	type MechanicalKind,
 	type ReviewFile,
 	type ReviewHunk,
 	type ReviewSkeleton,

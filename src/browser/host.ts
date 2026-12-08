@@ -7,10 +7,10 @@
 
 import type { Readable, Writable } from "node:stream";
 import type { HelmClient, Subscription } from "../client/index.ts";
-import { cachedMentionSource, type MentionSource, toMentionAgent } from "../extension/dispatch/mentions.ts";
 import { ErrorCode, HelmError } from "../protocol/errors.ts";
 import type { HelmEvent } from "../protocol/events.ts";
 import { decodeJson } from "../protocol/schema.ts";
+import { cachedMentionSource, type MentionSource, toMentionAgent } from "../extension/dispatch/mentions.ts";
 import { compose } from "./compose.ts";
 import { type AgentHint, MAX_HINTS } from "./context-block.ts";
 import { browserConversation, DEFAULT_CONVERSATION } from "./conversation.ts";
