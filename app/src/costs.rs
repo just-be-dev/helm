@@ -42,6 +42,10 @@ pub struct Costs {
     pub limits_loading: bool,
     /// When `usage.limits` last answered (`App::refresh_limits`).
     pub limits_at: Option<std::time::Instant>,
+    /// Main's spend at API rates over `allowance::SPEND_RANGE`, for the sidebar footer; `None`
+    /// until read, or from an older helmd.
+    pub personal_usd: Option<f64>,
+    pub personal_loading: bool,
     pub loading: bool,
     /// Another load was asked for while one ran.
     again: bool,
@@ -68,6 +72,8 @@ impl Default for Costs {
             limits_failed: false,
             limits_loading: false,
             limits_at: None,
+            personal_usd: None,
+            personal_loading: false,
             loading: false,
             again: false,
             error: None,

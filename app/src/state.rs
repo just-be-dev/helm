@@ -393,7 +393,8 @@ impl App {
         self.costs.error = None;
         self.costs.loading = false;
         self.costs.limits_loading = false;
-        // The sidebar's allowance counter is always on screen.
+        self.costs.personal_loading = false;
+        // The sidebar's usage glance is always on screen.
         self.load_limits();
         self.profiles.error = None;
         self.profiles.loading = false;

@@ -109,21 +109,46 @@ fn footer(s: &App, k: &Kit) -> El {
         Link::Stopped => (k.c.text_faint, "helmd is stopped (helm daemon start)".to_string()),
         Link::Failed { error, .. } => (k.c.danger.icon, format!("Could not start helmd: {error}")),
     };
-    let mut c = col().key("footer").w_full().gap(4.0).px(10.0).py(8.0).child(
-        row()
-            .w_full()
-            .gap(6.0)
-            .center_y()
-            .child(dot(color))
-            .child(text(line).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).shrink())
-            .child(
-                Button::new("Settings")
-                    .variant(if s.view == View::Settings { ButtonVariant::Outline } else { ButtonVariant::GhostMuted })
-                    .control_size(ControlSize::Small)
-                    .on_press(|s: &mut App| s.open_settings())
-                    .build(k)
-                    .key("nav-settings"),
-            ),
+    let connected = matches!(s.link, Link::Connected { .. });
+    // helmd's state folds into a dot while all is well (its version and the thread counts in the
+    // hover; Dispatch shows what runs); any other state says so in words.
+    let mut daemon_help = line.clone();
+    if let Some(st) = &s.status {
+        let counts = &st.counts;
+        daemon_help.push_str(&format!(" · {} running", counts.running));
+        if counts.waiting > 0 {
+            daemon_help.push_str(&format!(" · {} waiting", counts.waiting));
+        }
+        if counts.needs_input > 0 {
+            daemon_help.push_str(&format!(" · {} need input", counts.needs_input));
+        }
+    }
+    let mut status =
+        row().w_full().gap(6.0).center_y().child(row().key("helmd-status").size(13.0, 18.0).center().help(daemon_help).child(dot(color)));
+    if !connected {
+        status = status.child(text(line).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).shrink());
+    } else {
+        // Another profile nearly spent: the one exception to "Main only".
+        let others = crate::allowance::glance(s.known_limits(), None, crate::activity::now_ms(), 0).others;
+        let warn = others.map(|o| {
+            text(format!("⚠ {o}"))
+                .key("usage-others")
+                .font(k.ty.small)
+                .color(k.c.warning.icon)
+                .truncate()
+                .help("Another profile's Claude allowance is nearly spent; the hover on the usage below has every profile")
+        });
+        status = status.child(row().grow(1.0).shrink().min_w(0.0).children(warn));
+    }
+    let mut c = col().key("footer").w_full().gap(6.0).px(10.0).pt(6.0).pb(8.0).child(
+        status.child(
+            Button::new("Settings")
+                .variant(if s.view == View::Settings { ButtonVariant::Outline } else { ButtonVariant::GhostMuted })
+                .control_size(ControlSize::Small)
+                .on_press(|s: &mut App| s.open_settings())
+                .build(k)
+                .key("nav-settings"),
+        ),
     );
     if let Link::Failed { command, .. } = &s.link {
         c = c.child(text(format!("Ran: {command}. Log: ~/.helm/run/helmd.log")).font(k.ty.small).color(k.c.text_faint).wrap_anywhere()).child(
@@ -138,19 +163,6 @@ fn footer(s: &App, k: &Kit) -> El {
                 .build(k)
                 .key("retry-helmd"),
         );
-    }
-    if let Some(st) = &s.status {
-        let counts = &st.counts;
-        let mut parts = vec![format!("{} running", counts.running)];
-        if counts.waiting > 0 {
-            parts.push(format!("{} waiting", counts.waiting));
-        }
-        if counts.needs_input > 0 {
-            parts.push(format!("{} need input", counts.needs_input));
-        }
-        c = c
-            .child(text(parts.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate())
-            .child(row().w_full().child(cost_counter(s, k, &st.usage)));
     }
     // No network: one calm line and a retry button; Dispatch and the threads wait and go on by themselves.
     if let Some(offline) = crate::network::footer(s, k) {
@@ -189,31 +201,127 @@ fn footer(s: &App, k: &Kit) -> El {
                 .truncate(),
         );
     }
+    if s.status.is_some() {
+        c = c.child(usage_glance(s, k));
+    }
     c
 }
 
-/// The subscription allowance left and the API spend, or the cost without a subscription
-/// (`allowance::counter`); a click opens the Costs view.
-fn cost_counter(s: &App, k: &Kit, usage: &crate::protocol::ThreadUsage) -> El {
-    let counter = crate::allowance::counter(usage, s.known_limits(), crate::activity::now_ms());
+/// The sidebar is narrower than this: the glance leaves out the reset ("38% used").
+const NARROW: f32 = 240.0;
+/// Horizontal space around the glance's bar inside the sidebar: the sidebar's own inset, the
+/// footer's padding and the button's (checked against `--tree` in the scenes).
+const BAR_INSET: f32 = 30.0;
+
+/// Main's allowance and money (`allowance::glance`): "38% used · resets Sat" and "$31.92 7d" over
+/// a dithered pace bar; a click opens the Costs view, the hover has every profile.
+fn usage_glance(s: &App, k: &Kit) -> El {
+    use crate::allowance::Level;
+    let now = crate::activity::now_ms();
+    let g = crate::allowance::glance(s.known_limits(), s.costs.personal_usd, now, crate::feed::local_offset());
     let open = s.view == View::Costs;
-    row()
+    let (tone, ink) = match g.level {
+        Level::Normal => (if open { k.c.text_base } else { k.c.text_muted }, k.c.icon_accent),
+        Level::Unused => (k.c.text_accent, k.c.icon_accent),
+        Level::Low => (k.c.warning.icon, k.c.warning.icon),
+        Level::Critical => (k.c.danger.icon, k.c.danger.icon),
+    };
+    let width = s.sidebar.width();
+    let line = if width < NARROW { g.short.clone() } else { g.line.clone() };
+    let label = match &g.spend {
+        Some(spend) => format!("Cost analysis ({line}; {spend} API, last 7 days)"),
+        None => format!("Cost analysis ({line})"),
+    };
+    let mono = rune::TextStyle { size: 11.0, line_height: 16.0, ..k.ty.mono };
+    let mut head =
+        row().w_full().gap(6.0).center_y().child(text(line).key("usage-line").font(k.ty.small_medium).color(tone).truncate().grow(1.0).shrink());
+    if let Some(spend) = g.spend {
+        head = head.child(
+            row()
+                .key("usage-spend")
+                .gap(3.0)
+                .center_y()
+                .child(text(spend).font(mono).color(if open { k.c.text_base } else { k.c.text_muted }))
+                .child(text(crate::allowance::SPEND_LABEL).font(mono).color(k.c.text_faint)),
+        );
+    }
+    let mut c = col()
         .key("nav-costs")
         .role("button")
-        .label(format!("Cost analysis ({})", counter.text))
-        .help(counter.help)
+        .label(label)
+        .help(g.help)
+        .w_full()
         .min_w(0.0)
-        .shrink()
+        .gap(3.0)
         .focusable(true)
         .cursor(rune::Cursor::Pointer)
-        .gap(4.0)
-        .center_y()
         .px(5.0)
-        .py(1.0)
+        .py(4.0)
         .radius(5.0)
         .fill(if open { k.c.surface_raised_hover } else { Color::TRANSPARENT })
         .hover_fill(k.c.surface_raised_hover)
         .on_press(|s: &mut App| s.open_costs())
-        .child(text(counter.text).font(k.ty.small_medium).color(if open { k.c.text_base } else { k.c.text_muted }).truncate().shrink())
-        .child(text("›").font(k.ty.small).color(k.c.text_faint))
+        .child(head);
+    if let Some(p) = &g.pace {
+        let w = (width - BAR_INSET).max(40.0);
+        let shape = dither_bar(w, p.used / 100.0, p.elapsed, ink, k.c.text_faint, tone);
+        c = c.child(rune::canvas(shape).key("usage-bar").w_full().h(BAR_H));
+    }
+    c
+}
+
+/// The pace bar's height: four rows of dots and the tick above and below them.
+const BAR_H: f32 = 12.0;
+const ROWS: usize = 4;
+/// Dot pitch and size, in points.
+const PITCH: f32 = 2.0;
+const DOT: f32 = 1.5;
+/// The 4×4 ordered-dither (Bayer) thresholds, 0–15.
+const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
+/// Whether the dot at column `x`, row `y` is on at `density` (0–1).
+fn dithered(x: usize, y: usize, density: f32) -> bool {
+    density > (BAYER[y % 4][x % 4] as f32 + 0.5) / 16.0
+}
+
+/// The pace bar, `w` points wide: the used share (0–1) in ordered-dither dots of `ink`, denser
+/// toward its edge, the rest a sparse dotted track, and a tick in `tick` at the share of the
+/// window gone. Drawn as shapes (no image), stretched to the element's width.
+fn dither_bar(w: f32, used: f64, elapsed: Option<f64>, ink: Color, track: Color, tick: Color) -> rune::Shape {
+    let cols = ((w / PITCH).floor() as usize).max(1);
+    let lit = ((used.clamp(0.0, 1.0) * cols as f64).round() as usize).min(cols);
+    let mut on = rune::Path::new();
+    let mut off = rune::Path::new();
+    for y in 0..ROWS {
+        let top = 2.0 + y as f32 * PITCH;
+        for x in 0..cols {
+            let (path, density) = if x < lit {
+                // From half dense at the start to solid at the edge.
+                (&mut on, 0.5 + 0.5 * (x + 1) as f32 / lit as f32)
+            } else {
+                (&mut off, 0.25)
+            };
+            if dithered(x, y, density) {
+                let l = x as f32 * PITCH;
+                *path = std::mem::take(path).move_to([l, top]).line_to([l + DOT, top]).line_to([l + DOT, top + DOT]).line_to([l, top + DOT]).close();
+            }
+        }
+    }
+    let mut shape = rune::Shape::new().fill_path(&off, track.alpha(0.6)).fill_path(&on, ink);
+    if let Some(e) = elapsed {
+        let x = (e.clamp(0.0, 1.0) as f32 * cols as f32 * PITCH).clamp(0.5, cols as f32 * PITCH - 0.5);
+        shape = shape.line([x, 0.0], [x, BAR_H], 1.0, rune::LineCap::Butt, tick);
+    }
+    shape.view_box(cols as f32 * PITCH, BAR_H)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dither_fills_at_its_density() {
+        let count = |d: f32| (0..4).flat_map(|y| (0..4).map(move |x| (x, y))).filter(|&(x, y)| dithered(x, y, d)).count();
+        assert_eq!((count(0.0), count(0.25), count(0.5), count(1.0)), (0, 4, 8, 16));
+    }
 }

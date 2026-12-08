@@ -63,7 +63,8 @@ fn connected(s: &mut App) {
     s.needs_history = Some(Default::default());
     s.dispatch = DispatchHostState { status: "ready".into(), ..Default::default() };
     s.dispatch.status_lines.insert("helm-router".into(), "→ Docs (addressed)".into());
-    // The sidebar counter: "Claude 55% left · $0.20 API".
+    // The sidebar's usage glance: "45% used · resets <day>" and "$31.92 7d" over the pace bar.
+    s.costs.personal_usd = Some(31.92);
     s.costs.limits = serde_json::from_value(json!({ "logins": [{
         "profileId": "main", "profileName": "Main", "provider": "anthropic", "service": "claude", "status": "ok",
         "account": "me@example.com", "fetchedAt": "2026-11-24T17:40:00.000Z",
@@ -75,6 +76,72 @@ fn connected(s: &mut App) {
         ]
     }]}))
     .ok();
+}
+
+/// Main's weekly window at `used`% with the reset `reset_in` ms away (its 5-hour one at 8%).
+fn main_week(s: &mut App, used: f64, reset_in: i64) {
+    let now = crate::activity::now_ms();
+    s.costs.limits = serde_json::from_value(json!({ "logins": [{
+        "profileId": "main", "profileName": "Main", "provider": "anthropic", "service": "claude", "status": "ok",
+        "account": "me@example.com", "fetchedAt": crate::activity::format_iso_ms(now),
+        "windows": [
+            { "id": "five_hour", "label": "5-hour", "utilization": 8, "resetsAt": crate::activity::format_iso_ms(now + 2 * 3_600_000) },
+            { "id": "seven_day", "label": "weekly", "utilization": used, "resetsAt": crate::activity::format_iso_ms(now + reset_in) }
+        ]
+    }]}))
+    .ok();
+}
+
+/// The sidebar's usage glance, on pace: "38% used · resets <day>", $31.92 of Main's API spend
+/// over 7 days; the bar's tick a little past half the week.
+pub fn usage_pace(s: &mut App) {
+    dispatch(s);
+    main_week(s, 38.0, 3 * 86_400_000 + 4 * 3_600_000);
+}
+
+/// Running low: Main's week 93% used (red, "Low: 7% left"), and another profile (Warp) nearly
+/// spent, the one other profile the footer mentions.
+pub fn usage_low(s: &mut App) {
+    usage_pace(s);
+    main_week(s, 92.6, 2 * 86_400_000 + 9 * 3_600_000);
+    if let Some(l) = s.costs.limits.as_mut() {
+        let mut warp = l.logins[0].clone();
+        warp.profile_id = "warp".into();
+        warp.profile_name = Some("Warp".into());
+        warp.account = Some("me@warp.dev".into());
+        warp.windows[1].utilization = 96.0;
+        l.logins.push(warp);
+    }
+}
+
+/// Lots unused near the reset: 38% used with 28 hours left ("62% unused · 28h left", accent).
+pub fn usage_unused(s: &mut App) {
+    usage_pace(s);
+    main_week(s, 38.0, 28 * 3_600_000);
+    s.costs.personal_usd = Some(0.0);
+}
+
+/// Main's Claude login expired: no bar, "Claude limits unavailable", the spend still shows.
+pub fn usage_unavailable(s: &mut App) {
+    usage_pace(s);
+    s.costs.limits = serde_json::from_value(json!({ "logins": [{
+        "profileId": "main", "profileName": "Main", "provider": "anthropic", "service": "claude", "status": "expired",
+        "account": "me@example.com", "fetchedAt": "", "windows": []
+    }]}))
+    .ok();
+}
+
+/// No Claude login on any profile: "No Claude login" and Main's API spend.
+pub fn usage_no_login(s: &mut App) {
+    usage_pace(s);
+    s.costs.limits = Some(Default::default());
+    s.costs.personal_usd = Some(1204.5);
+}
+
+/// The sidebar at its narrowest (200): the glance leaves out the reset ("38% used").
+pub fn usage_narrow(s: &mut App) {
+    usage_pace(s);
+    s.sidebar.set_width(200.0);
 }
 
 pub fn dispatch(s: &mut App) {
@@ -1174,8 +1241,8 @@ pub fn costs(s: &mut App) {
     });
     s.view = View::Costs;
     s.costs.apply(serde_json::from_value(summary).unwrap());
-    // Two profiles with a Claude login each: the profile dropdown shows, and the sidebar counter
-    // reads "Claude 92% · Work 19% left · $22.41 API".
+    // Two profiles with a Claude login each: the profile dropdown shows; the sidebar's glance
+    // shows Main's alone (Work's 81% is not nearly spent).
     s.profiles.list = serde_json::from_value(json!({ "profiles": [
         { "id": "main", "name": "Main", "default": true, "builtin": true, "credentials": [], "agents": ["docs", "ops"] },
         { "id": "work", "name": "Work", "credentials": [], "agents": ["board"] }
@@ -1235,9 +1302,10 @@ pub fn costs_profile(s: &mut App) {
 /// whose excerpt is long, a long answer marker and a long unbroken notice. Check at narrow and wide sizes.
 pub fn long(s: &mut App) {
     connected(s);
-    // The longest sidebar counter: "Claude limits unavailable · $1,204 API".
+    // The longest sidebar glance: "Claude limits unavailable" and "$1,204 7d".
     s.costs.limits = None;
     s.costs.limits_failed = true;
+    s.costs.personal_usd = Some(1204.5);
     if let Some(st) = s.status.as_mut() {
         st.usage.cost_usd = 1238.17;
         st.usage.subscription_usd = Some(33.67);
