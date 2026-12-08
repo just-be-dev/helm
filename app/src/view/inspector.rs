@@ -4,8 +4,23 @@ use crate::state::App;
 use crate::thread;
 use crate::ui;
 use crate::view::text::usage_money;
-use rune::{Cx, El, ScrollPos, ScrollSpec, col, row, text};
+use rune::{Cx, El, Icon, ScrollPos, ScrollSpec, col, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, glyphs};
+
+/// Two bars: pause the thread at its next step.
+static PAUSE: Icon = Icon {
+    name: "helm-pause",
+    view: 16.0,
+    body: r#"<rect x="4.5" y="3.75" width="2.5" height="8.5" rx="1" fill="currentColor"/><rect x="9" y="3.75" width="2.5" height="8.5" rx="1" fill="currentColor"/>"#,
+};
+/// A right-pointing triangle: resume the thread.
+static PLAY: Icon = Icon {
+    name: "helm-play",
+    view: 16.0,
+    body: r#"<path d="M5 3.9v8.2c0 .6.65.95 1.15.63l6.3-4.1a.75.75 0 0 0 0-1.26l-6.3-4.1C5.65 2.95 5 3.3 5 3.9Z" fill="currentColor"/>"#,
+};
+/// A rounded square: stop the thread.
+static STOP: Icon = Icon { name: "helm-stop", view: 16.0, body: r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor"/>"# };
 
 pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
     if let Some(r) = &s.review {
@@ -26,9 +41,10 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
         let id = t.id.clone();
         let why = if t.pause.as_ref().is_some_and(|p| p.reason == "restart") { "Paused for a helmd restart" } else { "You paused it" };
         head = head.child(Badge::new("paused").variant(BadgeVariant::Subtle).build(k).key("thread-paused").help(why)).child(
-            Button::new("Resume")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
+            IconButton::new(&PLAY)
+                .variant(IconButtonVariant::GhostMuted)
+                .label("Resume thread")
+                .help("Resume")
                 .on_press(move |s: &mut App| s.resume_thread(&id))
                 .build(k)
                 .key("thread-resume"),
@@ -40,9 +56,10 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
         let id = t.id.clone();
         let pausing = t.pause.is_some();
         head = head.child(
-            Button::new(if pausing { "Pausing…" } else { "Pause" })
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
+            IconButton::new(&PAUSE)
+                .variant(IconButtonVariant::GhostMuted)
+                .label(if pausing { "Pausing thread…" } else { "Pause thread" })
+                .help(if pausing { "Pausing…" } else { "Pause" })
                 .disabled(pausing)
                 .on_press(move |s: &mut App| s.pause_thread(&id))
                 .build(k)
@@ -54,9 +71,10 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
     {
         let id = t.id.clone();
         head = head.child(
-            Button::new("Stop")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
+            IconButton::new(&STOP)
+                .variant(IconButtonVariant::GhostMuted)
+                .label("Stop thread")
+                .help("Stop")
                 .on_press(move |s: &mut App| s.stop_thread(&id))
                 .build(k)
                 .key("thread-stop"),
@@ -69,9 +87,10 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
         let id = t.id.clone();
         let checking = s.network_retry.checking;
         head = head.child(
-            Button::new(if checking { "Checking…" } else { "Retry now" })
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
+            IconButton::new(&crate::network::REFRESH)
+                .variant(IconButtonVariant::GhostMuted)
+                .label(if checking { "Checking the network…" } else { "Retry now" })
+                .help(if checking { "Checking…" } else { "Retry now" })
                 .disabled(checking)
                 .on_press(move |s: &mut App| s.retry_network(Some(id.clone())))
                 .build(k)
