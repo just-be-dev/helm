@@ -13,7 +13,7 @@ import { isUsageRange } from "../../protocol/usage.ts";
 import { readProfiles } from "../../store/profiles.ts";
 import type { DaemonPlugin } from "../context.ts";
 import { BillingResolver } from "./billing.ts";
-import { UsageLedger } from "./ledger.ts";
+import { type SourceOwner, UsageLedger } from "./ledger.ts";
 import { type FetchLike, SubscriptionLimitsReader } from "./limits.ts";
 import { summarize } from "./summary.ts";
 
@@ -35,6 +35,20 @@ export interface UsagePluginOptions {
 	onReady?: (ledger: UsageLedger) => void;
 }
 
+/**
+ * The login a source's new rows ran on: the profile its thread's Pi was started on (recorded on the
+ * thread; a run on the old login may end after the agent moved), else its agent's profile when the
+ * rows are read (moments after the calls). Rows keep it if the agent moves later.
+ */
+export function sourceProfile(
+	owner: SourceOwner,
+	store: { getThread(id: string): { profile?: string } | undefined },
+	resolver: { profile(agentId: string | undefined): string },
+): string {
+	const recorded = owner.threadId !== undefined ? store.getThread(owner.threadId)?.profile : undefined;
+	return recorded ?? resolver.profile(owner.agentId);
+}
+
 export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 	return (ctx) => {
 		const env = options.env ?? process.env;
@@ -42,9 +56,7 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 		const ledger = new UsageLedger(ctx.paths, {
 			threadRole: (_agentId, threadId) => ctx.store.getThread(threadId)?.role,
 			billing: (agentId, model, profileId) => resolver.billing(agentId, model, profileId),
-			// A source's Pi runs under its agent's profile when the rows are read (moments after the
-			// calls), so new rows keep that login even if the agent moves to another profile later.
-			profile: (owner) => resolver.profile(owner.agentId),
+			profile: (owner) => sourceProfile(owner, ctx.store, resolver),
 			log: (message) => ctx.log.warn(message),
 			...(options.compactBytes === undefined ? {} : { compactBytes: options.compactBytes }),
 		});

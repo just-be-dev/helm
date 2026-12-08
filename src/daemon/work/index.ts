@@ -29,7 +29,7 @@ import {
 	type WorkSummarizeResult,
 	type WorkSummary,
 } from "../../protocol/work.ts";
-import { profileChildEnv } from "../../store/profiles.ts";
+import { missingLogin, profileChildEnv } from "../../store/profiles.ts";
 import { ensureDir, readJson, writeFileAtomic, writeJsonAtomic } from "../../store/fs.ts";
 import { agentPaths } from "../../store/paths.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
@@ -213,6 +213,9 @@ export class RecentWork {
 		let env: Record<string, string> = {};
 		try {
 			env = profileChildEnv(this.ctx.paths, agent?.profile);
+			// No borrowing: a profile without its own credential for the model's provider makes no call.
+			const missing = missingLogin(this.ctx.paths, agent?.profile, model.split("/")[0] ?? model);
+			if (missing) throw new Error(missing);
 		} catch (error) {
 			s.lastError = `profile: ${errorMessage(error)}`;
 			return;

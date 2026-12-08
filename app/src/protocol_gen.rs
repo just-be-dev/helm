@@ -1263,6 +1263,7 @@ pub struct Thread {
     pub error: Option<String>,
     pub queued_since: Option<String>,
     pub held_by: Option<String>,
+    pub profile: Option<String>,
     pub pause: Option<ThreadPause>,
     pub paused_for_restart: Option<String>,
     pub resumed_after_restart: Option<String>,

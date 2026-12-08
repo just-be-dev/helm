@@ -398,6 +398,9 @@
 				"heldBy": {
 					"type": "string"
 				},
+				"profile": {
+					"type": "string"
+				},
 				"pause": {
 					"$ref": "#/$defs/ThreadPause"
 				},

@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import { BillingResolver, billingOf, providerOf } from "../../src/daemon/usage/billing.ts";
-import { usagePlugin } from "../../src/daemon/usage/index.ts";
+import { sourceProfile, usagePlugin } from "../../src/daemon/usage/index.ts";
 import { UsageLedger } from "../../src/daemon/usage/ledger.ts";
 import {
 	CLAUDE_USAGE_BETA,
@@ -248,6 +248,21 @@ describe("usage billing: ledger rows and summaries", () => {
 				["main", 2],
 			],
 		);
+	});
+
+	it("rows of a run that ended after the agent moved count under the login its Pi was started on", () => {
+		// The warp agent was created on Main and moved to Warp while its first run was going.
+		const resolver = { profile: () => "warp" };
+		const threads = new Map<string, { profile?: string }>([["warp-agent", { profile: "main" }]]);
+		const store = { getThread: (id: string) => threads.get(id) };
+		const owner = { role: "agent" as const, agentId: "warp", threadId: "warp-agent" };
+		assert.equal(sourceProfile(owner, store, resolver), "main");
+		// Its next Pi starts on Warp.
+		threads.set("warp-agent", { profile: "warp" });
+		assert.equal(sourceProfile(owner, store, resolver), "warp");
+		// Sources without a thread record (the work summarizer, older threads): the agent's profile.
+		assert.equal(sourceProfile({ role: "agent", agentId: "warp" }, store, resolver), "warp");
+		assert.equal(sourceProfile({ ...owner, threadId: "old" }, store, resolver), "warp");
 	});
 
 	it("status lines say what a subscription covers", () => {
