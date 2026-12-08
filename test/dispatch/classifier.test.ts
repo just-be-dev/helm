@@ -1,6 +1,6 @@
 /**
  * The classifier: what it is asked, how answers are read, and every failure path. The Workers AI
- * tests run Pi's real System One transport (pi-ai 1.5.2) against a fake `fetch` with response
+ * tests run Pi's real System One transport (pi-ai 1.8.0) against a fake `fetch` with response
  * shapes from Pi's source and Cloudflare's docs (Clef output schema), since no Cloudflare
  * credentials exist here.
  */
@@ -334,7 +334,7 @@ describe("classifier: PiRegistryClassifier", () => {
 	});
 });
 
-/** Pi's real Workers AI classifier (pi-ai 1.5.2) behind the registry interface, with a fake fetch. */
+/** Pi's real Workers AI classifier (pi-ai 1.8.0) behind the registry interface, with a fake fetch. */
 function piAiRegistry(fetchImpl: typeof fetch): ClassifierRegistry {
 	const models = createModels();
 	models.setProvider(cloudflareWorkersAIProvider());

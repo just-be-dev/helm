@@ -49,7 +49,7 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 - `src/extension/**` runs inside Pi and may import `@earendil-works/pi-coding-agent`,
   `@earendil-works/pi-ai`, `@earendil-works/pi-tui`, and `typebox` at runtime. These are
   `peerDependencies` (Pi provides them; never add them to `dependencies`) and devDependencies
-  pinned to Pi 1.5.2 for types.
+  pinned to Pi 1.8.0 for types.
 - Adding any other dependency needs a reason in the commit message. Keep them few.
 
 ## Protocol schemas

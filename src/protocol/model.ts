@@ -12,7 +12,7 @@ import { ImageRef } from "./attachments.ts";
 import { AgentPiConfig } from "./pi-mcp.ts";
 import { MutableStruct } from "./schema.ts";
 
-/** Pi thinking levels (mirrors `ThinkingLevel` in @earendil-works/pi-agent-core 1.5.2). */
+/** Pi thinking levels (mirrors `ThinkingLevel` in @earendil-works/pi-agent-core 1.8.0). */
 export const ThinkingLevel = Schema.Literals(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).annotate({
 	identifier: "ThinkingLevel",
 });

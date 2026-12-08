@@ -15,7 +15,7 @@
  * | catch-up summary | message (`helm-notice`) | One bounded summary of what happened while Dispatch was closed. |
  *
  * Messages are sent with `triggerTurn: false`: they never start a Dispatch model turn. While the
- * Dispatch model is streaming, Pi 1.5.2 holds such messages until the current turn ends (and drops
+ * Dispatch model is streaming, Pi (1.5.2–1.8.0) holds such messages until the current turn ends (and drops
  * them if Dispatch quits first). So while it streams, a message item is shown at once as an
  * entry, and its copy for the model's context is sent hidden (`display: false`): Pi appends it
  * when the turn ends. Shown once, persisted at once, and still in the model's context. Readers of

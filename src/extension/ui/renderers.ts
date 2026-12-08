@@ -317,7 +317,7 @@ class LiveNeedsCard implements Component {
 		}
 	}
 
-	render(width: number): string[] {
+	render(width: number): readonly string[] {
 		const lines = this.lines();
 		// An emptied list shows nothing: the widget and digest already reflect it.
 		if (lines.length === 0) return [];

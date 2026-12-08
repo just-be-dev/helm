@@ -279,7 +279,7 @@ export const GATEWAY_AUTH_HEADER = "cf-aig-authorization";
 
 /**
  * Cloudflare's Clef schema lists `input.model` ("clef" or "clef-flash") as required, and its REST
- * examples send it; Pi 1.5.2 sends the model only in the `/ai/run` envelope. Add the selector when
+ * examples send it; Pi 1.5.2–1.8.0 sends the model only in the `/ai/run` envelope. Add the selector when
  * it is missing so the request matches the published schema either way. Unverified live.
  */
 export interface WorkersAiRunPayload {

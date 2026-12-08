@@ -15,7 +15,7 @@ you ─► Dispatch (Pi) ─► router ─► agent ─► thread ─► thread 
         └──────────── helmd: owns every thread, keeps running when Dispatch closes
 ```
 
-Status: 0.1.0, tested on macOS with Pi 1.5.2–1.6.0 and Anthropic models only.
+Status: 0.1.0, tested on macOS with Pi 1.5.2–1.8.0 and Anthropic models only.
 
 ## Install
 

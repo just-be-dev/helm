@@ -6,7 +6,7 @@
  * `register` runs in Pi's extension factory: it only registers tools, commands, and handlers.
  * The helmd connection and the event stream start in `session_start`.
  *
- * How Pi 1.5.2 delivers input (checked in its source and against the real `pi`):
+ * How Pi 1.5.2–1.8.0 delivers input (checked in its source and against the real `pi`):
  * - Extension commands (`/agent`, `/to`, …) run before `input` fires.
  * - `input` fires for typed (`interactive`), RPC (`rpc`), and `pi.sendUserMessage` (`extension`)
  *   input, idle or while the model streams (`streamingBehavior` "steer"/"followUp"). Returning

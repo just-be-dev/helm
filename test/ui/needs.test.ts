@@ -259,7 +259,7 @@ describe("needs-you in the Dispatch thread", () => {
 });
 
 describe("needs-you cards follow their items", () => {
-	const plain = (lines: string[]) => lines.map((l) => stripTerminalSequences(l).trimEnd()).join("\n");
+	const plain = (lines: readonly string[]) => lines.map((l) => stripTerminalSequences(l).trimEnd()).join("\n");
 	const answer = (option?: string, text?: string): NeedsYouAnswer => ({
 		...(option ? { option } : {}),
 		...(text ? { text } : {}),

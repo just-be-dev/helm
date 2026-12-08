@@ -1,5 +1,5 @@
 /**
- * Settings against Pi's real code (the devDependency, Pi 1.5.2): what helmd writes to auth.json is
+ * Settings against Pi's real code (the devDependency, Pi 1.8.0): what helmd writes to auth.json is
  * what Pi reads, a running Pi picks it up without a restart, and helmd respects Pi's file lock.
  * No network: catalogs are not refreshed and no model is called.
  */

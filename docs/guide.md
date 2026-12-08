@@ -2728,7 +2728,7 @@ you may meet them:
   Routing without it, by `@address` and the Dispatch model, is the verified path.
 - **Only Anthropic models, and only macOS, have been run end to end.** Verified live: Dispatch
   (Sonnet 5.5, Haiku 4.5), Opus 5.5 agents and threads, Haiku 4.5 agents for one small task,
-  on Pi 1.5.2 and 1.6.0. Other providers, Linux and Windows are untested; the daemon uses a Unix
+  on Pi 1.5.2, 1.6.0 and 1.8.0. Other providers, Linux and Windows are untested; the daemon uses a Unix
   socket and `git`.
 - **Threads are not sandboxed** and load your whole Pi setup; see [What threads can do on your
   machine](#what-threads-can-do-on-your-machine).
