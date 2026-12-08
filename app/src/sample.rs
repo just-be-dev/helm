@@ -2209,7 +2209,7 @@ pub fn thread_files(s: &mut App) {
 }
 
 /// Board's tasks (`task.list`): a plan in every phase, two waiting on others, children under a parent.
-fn board_tasks() -> Vec<crate::protocol::TaskInfo> {
+pub fn board_tasks() -> Vec<crate::protocol::TaskInfo> {
     let t = |id: &str,
              title: &str,
              status: &str,
@@ -2373,6 +2373,61 @@ pub fn long_tasks(s: &mut App) {
     s.tasks.error = Some(("board-8".into(), format!("{LONG_Q} {LONG_TOKEN}")));
     s.open_task("board", "board-8");
     s.tasks.error = Some(("board-8".into(), format!("{LONG_Q} {LONG_TOKEN}")));
+}
+
+/// A task that waits on the user, for the board: `phase` needs_input or failed.
+fn waiting_task(id: &str, title: &str, phase: &str, thread: serde_json::Value) -> crate::protocol::TaskInfo {
+    let info = json!({ "phase": phase, "waitingOn": [], "dependents": [], "thread": thread,
+        "task": { "id": id, "agentId": "board", "title": title, "status": "active", "kind": "coding", "brief": title,
+            "blockedBy": [], "createdBy": "agent", "createdAt": "2026-11-24T15:00:00Z", "updatedAt": "2026-11-24T17:00:00Z",
+            "startedAt": "2026-11-24T15:30:00Z" } });
+    serde_json::from_value(info).expect("sample task")
+}
+
+/// The task board (`board.rs`): the Tasks sample over the window, with a question and a failure.
+pub fn board(s: &mut App) {
+    tasks(s);
+    if let Some(list) = s.tasks.by_agent.get_mut("board") {
+        list.push(waiting_task(
+            "board-11",
+            "Pick a currency formatter",
+            "needs_input",
+            json!({ "state": "waiting", "needs": "Intl.NumberFormat or the in-house formatter?" }),
+        ));
+        list.push(waiting_task("board-12", "Port the cart to the new API", "failed", json!({ "state": "failed", "error": "npm test exited 1" })));
+    }
+    s.open_board("board");
+}
+
+/// A board with no tasks.
+pub fn board_empty(s: &mut App) {
+    agent(s);
+    s.thread = None;
+    s.inspector.set_open(false);
+    s.tasks.by_agent.insert("board".into(), Vec::new());
+    s.open_board("board");
+}
+
+/// 70 tasks: compact columns, "Show N more" and the Cancelled fold.
+pub fn board_crowded(s: &mut App) {
+    board(s);
+    if let Some(list) = s.tasks.by_agent.get_mut("board") {
+        let base = list.clone();
+        for i in 0..60 {
+            let mut t = base[i % base.len()].clone();
+            t.task.id = format!("board-{}", 100 + i);
+            t.task.title = format!("{} ({})", t.task.title, i + 1);
+            t.task.parent = None;
+            list.push(t);
+        }
+    }
+    s.board.show_cancelled = true;
+}
+
+/// The board with a blocked card selected: its blocker and dependent outlined, its actions at its foot.
+pub fn board_selected(s: &mut App) {
+    board(s);
+    s.board.sel = Some("board-6".into());
 }
 
 /// Annotate UI (`markup.rs`) with a draft of three annotations on two views: picking on the
