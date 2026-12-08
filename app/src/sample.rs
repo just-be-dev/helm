@@ -2030,6 +2030,34 @@ pub fn artifact_full_find(s: &mut App) {
     s.find.current = 1;
 }
 
+const SAMPLE_FLOW: &str = "flowchart TD\n  cart[Cart] --> pay{Payment iframe ready?}\n  pay -- yes --> submit[Submit order]\n  pay -- no --> wait[Wait for iframe load event]\n  wait --> pay\n  submit --> done[Order confirmed]\n";
+
+/// A mermaid artifact in the panel, zoomed in place to 300% with the bar over its corner.
+pub fn artifact_diagram_zoom(s: &mut App) {
+    artifact(s);
+    let a = s.artifacts.known.get(&("board".into(), "checkout-sequence".into())).cloned().unwrap();
+    let version = a.versions.last().cloned().unwrap();
+    s.artifacts.panel = Some(crate::artifacts::Panel {
+        target: Some(crate::artifacts::Target { agent_id: "board".into(), id: a.id.clone(), version: None }),
+        kind: "mermaid".into(),
+        text: Some(SAMPLE_FLOW.into()),
+        got: Some(crate::protocol::ArtifactGetResult {
+            artifact: a,
+            version,
+            path: "~/.helm/agents/board/drive/artifacts/checkout-sequence/v1.mmd".into(),
+            text: Some(SAMPLE_FLOW.into()),
+        }),
+        ..Default::default()
+    });
+    s.diagram_zoom.preset(&crate::diagram_zoom::key_in("", 0), 3.0);
+}
+
+/// The same diagram expanded to the window (⇧⌘F), zoomed to 300%.
+pub fn artifact_diagram_zoom_full(s: &mut App) {
+    artifact_diagram_zoom(s);
+    s.artifacts.full.on = true;
+}
+
 /// Dispatch with a reply that links two artifacts: a card for each under the reply.
 pub fn artifact_cards(s: &mut App) {
     dispatch(s);

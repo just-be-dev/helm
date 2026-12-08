@@ -190,6 +190,8 @@ pub struct App {
     pub viewing: Option<crate::attach::Viewing>,
     /// The large view's zoom and window (`lightbox.rs`).
     pub lightbox: crate::lightbox::Lightbox,
+    /// The artifact panel's diagrams zoomed in place (`diagram_zoom.rs`).
+    pub diagram_zoom: crate::diagram_zoom::DiagramZoom,
     /// The artifact panel, output files and known artifacts (`artifacts.rs`).
     pub artifacts: crate::artifacts::Artifacts,
     /// A thread's guided review, in the panel's place (`review.rs`).
@@ -274,6 +276,7 @@ impl Default for App {
             drop_over: false,
             viewing: None,
             lightbox: Default::default(),
+            diagram_zoom: Default::default(),
             artifacts: Default::default(),
             review: None,
             find: Default::default(),

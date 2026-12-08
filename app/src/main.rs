@@ -21,6 +21,7 @@ mod command;
 mod costs;
 mod decide;
 mod deployments;
+mod diagram_zoom;
 mod doc_links;
 mod feed;
 mod find;
@@ -74,6 +75,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // ⌘F, ⌘G, ⇧⌘G and Esc in the artifact panel's document (`find.rs`); unclaimed elsewhere.
     if s.find_key(ev, tx) {
+        return true;
+    }
+    // ⌘+ / ⌘− / ⌘0 zoom the panel's diagram, and Esc fits a zoomed one (`diagram_zoom.rs`).
+    if s.diagram_key(ev) {
         return true;
     }
     // ⇧⌘F expands the artifact panel's document, or brings it back; Esc too (`fullscreen.rs`).
@@ -285,6 +290,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-cards", sample::artifact_cards),
     scene("artifact-image", sample::artifact_image),
     scene("artifact-zoom", sample::artifact_zoom),
+    scene("artifact-diagram-zoom", sample::artifact_diagram_zoom),
+    scene("artifact-diagram-zoom-full", sample::artifact_diagram_zoom_full),
     scene("artifact-html", sample::artifact_html),
     scene("artifact-page-cards", sample::artifact_page_cards).size(1180, 1000),
     scene("artifact-full", sample::artifact_full),

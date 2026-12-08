@@ -788,7 +788,7 @@ pub fn document(s: &App, k: &Kit, p: &Panel, src: &str, segs: &[Segment], all: &
         .filter_map(|(i, seg)| match seg.block {
             Some(b) => blocks.get(b).map(|b| card(s, k, p, b)),
             None => Some(
-                crate::doc_links::markdown(src[seg.range.clone()].to_string(), p)
+                crate::diagram_zoom::zoomable(crate::doc_links::markdown(src[seg.range.clone()].to_string(), p), s, k, &format!("s{i}-"))
                     .selectable(true)
                     .highlights(shifted(all, &seg.range))
                     .build(k)

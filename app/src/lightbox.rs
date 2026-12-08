@@ -24,7 +24,7 @@ pub struct Lightbox {
     pub decoding: Option<rune::image::Image>,
 }
 
-static PLUS: Icon = Icon {
+pub(crate) static PLUS: Icon = Icon {
     name: "helm-zoom-in",
     view: 16.0,
     body: r#"<path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,

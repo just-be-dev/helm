@@ -13,6 +13,8 @@ ALLOW = [
     ("*", "radio-group", "Range"),  # Costs range tabs: a segmented control wider than a narrow pane
     ("*", "radio-group", "Provider"),  # Profiles provider tabs, same
     ("viewer", "image", "*"),       # the image viewer's zoomed image is clipped by design
+    ("artifact-diagram-zoom", "figure", "*"),  # a diagram zoomed in place is clipped by its card
+    ("artifact-diagram-zoom-full", "figure", "*"),
     ("icon", "*", "*"),             # the icon scene is a drawing, not UI
 ]
 # Subtrees skipped: the inspector is collapsed (laid out off to the side) in a narrow window,

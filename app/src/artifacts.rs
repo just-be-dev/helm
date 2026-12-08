@@ -298,6 +298,7 @@ impl App {
     /// asked for it), so an HTML page stays in the panel as its preview instead of opening the
     /// browser by itself.
     fn load_panel(&mut self, target: Target, follow: bool) {
+        self.diagram_zoom.reset();
         self.artifacts.panel = Some(Panel { target: Some(target.clone()), ..Default::default() });
         self.review = None;
         self.inspector.set_open(true);
@@ -386,12 +387,14 @@ impl App {
                 }
             }
         }
+        self.diagram_zoom.reset();
         self.artifacts.panel = Some(panel);
         self.inspector.set_open(true);
     }
 
     /// Close the panel: back to the thread that was open, or no inspector.
     pub fn close_panel(&mut self) {
+        self.diagram_zoom.reset();
         self.artifacts.panel = None;
         self.artifacts.full.on = false;
         if self.thread.is_none() {
@@ -672,7 +675,9 @@ pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
             let segs = crate::decide::panel_segments(p);
             let doc = col().key(crate::annotate::DOC_KEY).w_full().on_selection_change(|s: &mut App, change, _| s.on_doc_selection(change));
             let doc = if segs.is_empty() {
-                let md = crate::doc_links::markdown(shown.to_string(), p).selectable(true).highlights(crate::find::highlights(s, k, shown, comments));
+                let md = crate::diagram_zoom::zoomable(crate::doc_links::markdown(shown.to_string(), p), s, k, "")
+                    .selectable(true)
+                    .highlights(crate::find::highlights(s, k, shown, comments));
                 doc.child(md.build(k))
             } else {
                 // Cut at the `::decision` blocks: find sees only the text drawn as text.
@@ -682,7 +687,7 @@ pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
             col().w_full().gap(6.0).children(crate::doc_links::note(k, p)).child(doc)
         }
         ("mermaid", Some(t)) if p.show_source => source("", t),
-        ("mermaid", Some(t)) => Markdown::new(fenced("mermaid", t)).build(k),
+        ("mermaid", Some(t)) => crate::diagram_zoom::zoomable(Markdown::new(fenced("mermaid", t)), s, k, "").build(k),
         ("svg", Some(t)) if p.show_source => source("xml", t),
         ("html", _) => match (&p.got, p.target.clone()) {
             (Some(g), Some(t)) => match page_preview(s, k, "artifact-page-preview", &g.version, &g.version.title, t) {
@@ -693,18 +698,45 @@ pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
         },
         ("text", Some(t)) => source("", t),
         _ => match &p.picture {
-            Some(pic) => picture(k, p, pic),
+            Some(pic) => picture(s, k, p, pic),
             None => note(k, "Nothing to show."),
         },
     }
 }
 
-fn picture(k: &Kit, p: &Panel, pic: &Picture) -> El {
+/// The key of a panel SVG's zoomable frame.
+pub const SVG_ZOOM_KEY: &str = "diagram-zoom-svg";
+
+/// An SVG raster for the zoom the panel shows it at: the same drawing at more pixels a point.
+fn sharp_svg(s: &App, p: &Panel) -> Option<Picture> {
+    let scale = s.diagram_zoom.sharp_scale(SVG_ZOOM_KEY);
+    if scale <= 2.0 {
+        return None;
+    }
+    let c = s.media.cache.as_ref()?;
+    let i = match (&p.text, &p.file) {
+        (Some(t), _) => c.svg(t.as_bytes().to_vec(), 640.0, scale),
+        (None, Some(f)) => c.file(&f.path, 640.0, scale),
+        _ => return None,
+    };
+    Some(Picture::Image(i))
+}
+
+fn picture(s: &App, k: &Kit, p: &Panel, pic: &Picture) -> El {
     if pic.failed() {
         return note(k, "This image cannot be decoded.");
     }
     let Some((px, (w, h))) = pic.shown() else { return note(k, "Loading…") };
     let ratio = w.max(1) as f32 / h.max(1) as f32;
+    if p.kind == "svg" {
+        // Zoomed in place, from a raster at the zoom once it decodes (the 2× one until then).
+        let shown = sharp_svg(s, p).and_then(|sharp| sharp.shown()).map(|(px, _)| px).unwrap_or(px);
+        let drawing = el().key("artifact-picture").role("image").label(p.title()).w_full().h_full().pixels_fit(&shown, rune::SurfaceFit::Fit);
+        return crate::diagram_zoom::frame(&s.diagram_zoom, k, SVG_ZOOM_KEY, drawing)
+            .max_w((w as f32 / 2.0).max(64.0))
+            .aspect_ratio(ratio)
+            .radius(6.0);
+    }
     let what = crate::attach::describe(Some(&p.title()), Some((w, h)));
     // SVGs open in their rasterized form; the file itself is markup, not a picture for Preview.
     let path = (p.kind == "image").then(|| p.path().map(str::to_string)).flatten();
