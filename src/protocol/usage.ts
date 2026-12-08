@@ -139,11 +139,18 @@ export const UsageSummaryParams = MutableStruct({
 	topThreads: Schema.optionalKey(Schema.Finite),
 	/** Restrict to one agent (its threads, its compactions; no Dispatch or classifier). */
 	agentId: Schema.optionalKey(Schema.String),
+	/**
+	 * Restrict to the calls made on one profile's login (`main` includes Dispatch and the
+	 * router). `byProfile` then holds that profile alone. Ignored by an older helmd.
+	 */
+	profileId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "UsageSummaryParams" });
 export interface UsageSummaryParams extends Schema.Schema.Type<typeof UsageSummaryParams> {}
 
 export const UsageSummaryResult = MutableStruct({
 	range: UsageRange,
+	/** The `profileId` filter of the request, when there was one. */
+	profileId: Schema.optionalKey(Schema.String),
 	/** ISO start of the range (absent for `all`). */
 	since: Schema.optionalKey(Schema.String),
 	/** ISO time the summary was made. */
@@ -163,8 +170,9 @@ export const UsageSummaryResult = MutableStruct({
 	/** By cost, highest first. */
 	byAgent: Schema.mutable(Schema.Array(UsageByAgent)),
 	/**
-	 * By cost, highest first: each agent's usage under the profile it uses now (an agent
-	 * moved to another profile counts there for its whole history). Absent from an older helmd.
+	 * By cost, highest first: usage under the profile whose login made the calls, recorded with
+	 * each row; rows recorded before that count under the profile their agent uses now.
+	 * Dispatch and the router count under `main`. Absent from an older helmd.
 	 */
 	byProfile: Schema.optionalKey(Schema.mutable(Schema.Array(UsageByProfile))),
 	/** The top threads by cost, highest first (`topThreads`). */
@@ -288,8 +296,10 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 	const t = s.total;
 	const lines: string[] = [];
 	const since = s.since ? ` (since ${s.since.slice(0, 10)})` : s.firstAt ? ` (since ${s.firstAt.slice(0, 10)})` : "";
+	const id = s.profileId;
+	const profile = id === undefined ? "" : `, profile ${s.byProfile?.find((p) => p.profileId === id)?.name ?? id}`;
 	lines.push(
-		`Costs, ${usageRangeLabel(s.range)}${since}: ${formatUsd(t.costUsd)} · ${t.calls.toLocaleString("en-US")} model calls · cache reads ${Math.round(s.cacheReadShare * 100)}% of prompt tokens`,
+		`Costs, ${usageRangeLabel(s.range)}${profile}${since}: ${formatUsd(t.costUsd)} · ${t.calls.toLocaleString("en-US")} model calls · cache reads ${Math.round(s.cacheReadShare * 100)}% of prompt tokens`,
 	);
 	lines.push(
 		`tokens: ${formatTokenCount(t.inputTokens)} in · ${formatTokenCount(t.outputTokens)} out · ${formatTokenCount(t.cacheReadTokens)} cache read · ${formatTokenCount(t.cacheWriteTokens)} cache write`,

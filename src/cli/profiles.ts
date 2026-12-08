@@ -9,7 +9,7 @@
  */
 
 import type { HelmClient } from "../client/index.ts";
-import { type ProfileInfo, findProfile } from "../protocol/profiles.ts";
+import { findProfile, type ProfileInfo } from "../protocol/profiles.ts";
 import { loadConfig } from "../store/config.ts";
 import { runInteractive } from "./dispatch.ts";
 import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
@@ -68,7 +68,8 @@ export function formatProfile(c: ProfileInfo): string {
 	].join("\n");
 }
 
-async function resolve(client: HelmClient, ref: string): Promise<ProfileInfo> {
+/** A profile by id or name, or a CliError naming the ones there are. */
+export async function resolveProfile(client: HelmClient, ref: string): Promise<ProfileInfo> {
 	const { profiles } = await client.request("profile.list", {});
 	const found = findProfile(profiles, ref);
 	if (!found) throw new CliError(`no profile "${ref}" (profiles: ${profiles.map((c) => c.id).join(", ")})`);
@@ -125,7 +126,7 @@ export async function profileCommand(
 		case "edit": {
 			need(1);
 			const result = await withClient(io, async (c) => {
-				const profile = await resolve(c, ref!);
+				const profile = await resolveProfile(c, ref!);
 				let latest = profile;
 				const patch: { name?: string; description?: string | null } = {};
 				if (opts.name !== undefined) patch.name = opts.name;
@@ -146,7 +147,7 @@ export async function profileCommand(
 		case "rm": {
 			need(1);
 			const id = await withClient(io, async (c) => {
-				const profile = await resolve(c, ref!);
+				const profile = await resolveProfile(c, ref!);
 				await c.request("profile.delete", { profileId: profile.id });
 				return profile.id;
 			});
@@ -157,7 +158,7 @@ export async function profileCommand(
 		case "default": {
 			need(1);
 			const { profile } = await withClient(io, async (c) =>
-				c.request("profile.setDefault", { profileId: (await resolve(c, ref!)).id }),
+				c.request("profile.setDefault", { profileId: (await resolveProfile(c, ref!)).id }),
 			);
 			return out(profile, "New agents get this profile when no other is chosen; existing agents keep theirs.");
 		}
@@ -179,7 +180,7 @@ async function profileLogin(io: CliIO, ref: string, provider: string | undefined
 		throw error;
 	}
 	const login = await withClient(io, async (c) =>
-		c.request("profile.login", { profileId: (await resolve(c, ref)).id, ...(provider ? { provider } : {}) }),
+		c.request("profile.login", { profileId: (await resolveProfile(c, ref)).id, ...(provider ? { provider } : {}) }),
 	);
 	io.stderr(
 		`helm: logging the ${login.profile.name} profile into ${login.provider} (Pi stores the login in ${login.profile.agentDir}/auth.json)\n`,
@@ -191,7 +192,7 @@ async function profileLogin(io: CliIO, ref: string, provider: string | undefined
 		env: piEnv(io.env, login.env),
 	});
 	if (code !== 0) return code;
-	const after = await withClient(io, (c) => resolve(c, login.profile.id));
+	const after = await withClient(io, (c) => resolveProfile(c, login.profile.id));
 	io.stdout(`${formatProfile(after)}\nRunning threads of its agents pick the login up on their next run.\n`);
 	return 0;
 }

@@ -26,6 +26,11 @@ export interface UsageRow {
 	costUsd: number;
 	/** How the calls were paid for, tagged when recorded; absent from rows written before the tag. */
 	billing?: UsageBilling;
+	/**
+	 * The profile whose login the calls ran on (`main` for Dispatch and the router), tagged when
+	 * recorded; absent from rows written before the tag (they count under the agent's profile now).
+	 */
+	profile?: string;
 }
 
 /** Per-source state carried from one read to the next. */
@@ -69,12 +74,12 @@ interface PiUsage {
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
-/** Rows keyed by hour, model, kind and billing, merged as they are added. */
+/** Rows keyed by hour, model, kind, billing and profile, merged as they are added. */
 export class RowSet {
 	private readonly map = new Map<string, UsageRow>();
 
 	add(row: UsageRow): void {
-		const key = `${row.hour}|${row.model}|${row.kind}|${row.billing ?? ""}`;
+		const key = `${row.hour}|${row.model}|${row.kind}|${row.billing ?? ""}|${row.profile ?? ""}`;
 		const have = this.map.get(key);
 		if (!have) {
 			this.map.set(key, { ...row });

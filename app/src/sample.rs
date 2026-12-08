@@ -1174,6 +1174,13 @@ pub fn costs(s: &mut App) {
     });
     s.view = View::Costs;
     s.costs.apply(serde_json::from_value(summary).unwrap());
+    // Two profiles with a Claude login each: the profile dropdown shows, and the sidebar counter
+    // reads "Claude 92% · Work 19% left · $22.41 API".
+    s.profiles.list = serde_json::from_value(json!({ "profiles": [
+        { "id": "main", "name": "Main", "default": true, "builtin": true, "credentials": [], "agents": ["docs", "ops"] },
+        { "id": "work", "name": "Work", "credentials": [], "agents": ["board"] }
+    ]}))
+    .ok();
     s.costs.limits = serde_json::from_value(json!({ "logins": [{
         "profileId": "work", "profileName": "Work", "provider": "pi-sub-anthropic", "service": "claude", "status": "ok",
         "account": "me@example.com", "fetchedAt": "2026-11-25T17:20:00.000Z",
@@ -1183,11 +1190,45 @@ pub fn costs(s: &mut App) {
             { "id": "seven_day", "label": "weekly", "utilization": 81,
               "resetsAt": crate::activity::format_iso_ms(crate::activity::now_ms() + 4 * 86_400_000 + 6 * 3_600_000) }
         ]
+    }, {
+        "profileId": "main", "profileName": "Main", "provider": "anthropic", "service": "claude", "status": "ok",
+        "account": "home@example.com", "fetchedAt": "2026-11-25T17:20:00.000Z",
+        "windows": [
+            { "id": "five_hour", "label": "5-hour", "utilization": 8,
+              "resetsAt": crate::activity::format_iso_ms(crate::activity::now_ms() + 2 * 3_600_000) }
+        ]
     }]}))
     .ok();
     if let Some(st) = s.status.as_mut() {
         st.usage.cost_usd = 92.89;
+        st.usage.subscription_usd = Some(70.48);
     }
+}
+
+/// Costs narrowed to the Work profile (`usage.summary` with `profileId`), the dropdown open: the
+/// numbers are Work's alone and the allowance card shows only Work's login.
+pub fn costs_profile(s: &mut App) {
+    costs(s);
+    s.costs.profile = Some("work".into());
+    s.costs.profile_open = true;
+    if let Some(r) = s.costs.result.as_mut() {
+        r.profile_id = Some("work".into());
+        r.by_profile.retain(|p| p.profile_id == "work");
+        r.by_agent.retain(|a| a.agent_id == "board");
+        r.by_thread.retain(|t| t.agent_id == "board");
+        r.by_billing.retain(|b| b.billing == "subscription");
+        r.total = r.by_profile[0].totals.clone();
+        // Work's agent (Board) ran opus threads and its own turns only.
+        r.by_model.truncate(1);
+        r.by_model[0].totals = r.total.clone();
+        r.by_role.retain(|x| x.role == "thread" || x.role == "agent");
+        r.by_role[0].totals.cost_usd = 16.83;
+        r.by_role[1].totals.cost_usd = 53.65;
+        r.total.subscription_usd = Some(r.total.cost_usd);
+        r.thread_count = r.by_thread.len() as u64;
+    }
+    let result = s.costs.result.clone().expect("costs() sets a result");
+    s.costs.apply(result);
 }
 
 /// Long messages: a ~600-character user message, one with an unbroken URL, an escalated message

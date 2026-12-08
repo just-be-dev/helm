@@ -8,8 +8,8 @@
 import { readFileSync, statSync } from "node:fs";
 import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 import type { UsageBilling } from "../../protocol/usage.ts";
-import { profileAuthPath } from "../../store/profiles.ts";
 import type { HelmPaths } from "../../store/paths.ts";
+import { profileAuthPath } from "../../store/profiles.ts";
 
 /**
  * Providers whose `pi auth login` is not a subscription: the login mints a key that is billed
@@ -89,8 +89,11 @@ export class BillingResolver {
 		return (agentId !== undefined ? this.profileOf(agentId) : undefined) ?? MAIN_PROFILE_ID;
 	}
 
-	/** Billing mode of a call of `model` by a source of `agentId` (none: Dispatch, the router). */
-	billing(agentId: string | undefined, model: string): UsageBilling {
-		return billingOf(this.auth(this.profile(agentId)), providerOf(model));
+	/**
+	 * Billing mode of a call of `model` by a source of `agentId` (none: Dispatch, the router), on
+	 * `profileId`'s login when the call was recorded with one, else the agent's profile now.
+	 */
+	billing(agentId: string | undefined, model: string, profileId?: string): UsageBilling {
+		return billingOf(this.auth(profileId ?? this.profile(agentId)), providerOf(model));
 	}
 }

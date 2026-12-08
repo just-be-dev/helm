@@ -174,6 +174,8 @@ describe("profiles: helmd", () => {
 		const cli = await connect();
 		await cli.request("profile.create", { name: "Personal", description: "side projects" });
 		await cli.request("profile.create", { name: "Work", description: "the day job" });
+		for (const profileId of ["personal", "work"])
+			await cli.request("profile.setCredentials", { profileId, set: { anthropic: KEY } });
 		const { agent } = await cli.request("agent.create", {
 			name: "Cantrip",
 			purpose: "p",
@@ -188,6 +190,7 @@ describe("profiles: helmd", () => {
 		);
 		await waitFor(() => world.children.length === 1 && daemon?.ctx.store.getThread(agent.threadId)?.state === "idle");
 		assert.equal(world.children[0]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "personal"));
+		assert.equal(daemon?.ctx.store.getThread(agent.threadId)?.profile, "personal", "the child's login is recorded");
 
 		const { thread } = await cli.request("thread.start", { agentId: "cantrip", name: "Fix", task: "t" });
 		await waitFor(() => world.children.length === 2 && daemon?.ctx.store.getThread(thread.id)?.state === "idle");
@@ -200,6 +203,7 @@ describe("profiles: helmd", () => {
 		await cli.request("agent.send", { agentId: "cantrip", text: "again" });
 		await waitFor(() => world.children.length === 3);
 		assert.equal(world.children[2]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "work"));
+		await waitFor(() => daemon?.ctx.store.getThread(agent.threadId)?.profile === "work");
 
 		// Main again: no override, the children inherit Pi's own agent dir.
 		await cli.request("agent.update", { agentId: "cantrip", patch: { profile: "main" } });
@@ -211,6 +215,67 @@ describe("profiles: helmd", () => {
 			cli.request("agent.create", { name: "X", purpose: "p", profile: "nope" }),
 			(e: HelmError) => e.code === ErrorCode.NotFound,
 		);
+	});
+
+	it("a profile without a login for the model's provider fails clearly instead of borrowing Main's", async () => {
+		const cli = await connect();
+		await cli.request("profile.create", { name: "Warp" });
+		// Warp holds a credential for another provider only; Main has an anthropic login.
+		await cli.request("profile.setCredentials", { profileId: "warp", set: { openai: KEY } });
+		const { agent } = await cli.request("agent.create", {
+			name: "W",
+			purpose: "p",
+			profile: "warp",
+			firstMessage: "hi",
+		});
+		await waitFor(() => daemon?.ctx.store.getThread(agent.threadId)?.state === "error");
+		assert.match(
+			daemon?.ctx.store.getThread(agent.threadId)?.error ?? "",
+			/Warp has no login for anthropic: helm profile login warp anthropic/u,
+		);
+		assert.equal(world.children.length, 0, "no Pi started on any login");
+
+		// With its own login it runs, on Warp's agent dir.
+		await cli.request("profile.setCredentials", { profileId: "warp", set: { anthropic: KEY } });
+		await cli.request("agent.send", { agentId: agent.id, text: "again" });
+		await waitFor(() => world.children.length === 1);
+		assert.equal(world.children[0]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "warp"));
+	});
+
+	it("moving an agent to another profile stops a run in progress: no further call on the old login", async () => {
+		const cli = await connect();
+		await cli.request("profile.create", { name: "Warp" });
+		await cli.request("profile.setCredentials", { profileId: "warp", set: { anthropic: KEY } });
+		let release: () => void = () => undefined;
+		const prompts: string[] = [];
+		world.respond = ({ text }) => {
+			prompts.push(text);
+			return new Promise<string>((resolve) => {
+				release = () => resolve("done");
+			});
+		};
+		// Created on Main (the default), then moved to Warp while its first run is still going.
+		const { agent } = await cli.request("agent.create", { name: "W", purpose: "p", firstMessage: "hi" });
+		await waitFor(() => prompts.length === 1 && daemon?.ctx.store.getThread(agent.threadId)?.state === "running");
+		const old = world.children[0];
+		assert.equal(old?.options.env?.PI_CODING_AGENT_DIR, undefined, "Main's login");
+		assert.equal(daemon?.ctx.store.getThread(agent.threadId)?.profile, "main");
+
+		const update = cli.request("agent.update", { agentId: agent.id, patch: { profile: "warp" } });
+		// The fake settles an abort when its pending answer returns (real Pi cancels the request).
+		await new Promise((r) => setTimeout(r, 50));
+		release();
+		await update;
+		// Stopped before agent.update answered: Main's Pi is gone, the run is over, nothing more asked.
+		assert.notEqual(old?.status, "ready");
+		assert.equal(daemon?.ctx.store.getThread(agent.threadId)?.state, "stopped");
+		assert.equal(prompts.length, 1);
+
+		world.respond = ({ text }) => `ok: ${text}`;
+		await cli.request("agent.send", { agentId: agent.id, text: "again" });
+		await waitFor(() => world.children.length === 2 && daemon?.ctx.store.getThread(agent.threadId)?.state === "idle");
+		assert.equal(world.children[1]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "warp"));
+		assert.equal(daemon?.ctx.store.getThread(agent.threadId)?.profile, "warp");
 	});
 
 	it("new agents without a choice get the default profile, recorded as such", async () => {

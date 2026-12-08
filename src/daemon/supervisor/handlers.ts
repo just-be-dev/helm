@@ -622,9 +622,10 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		}
 		store.saveAgent(next);
 		if (profileChanged) {
-			// Every thread of the agent picks up the new credentials from its next run.
+			// No further call on the old login: runs in progress stop now (waiting messages are kept),
+			// and every thread of the agent starts its next run on the new profile.
 			ctx.log.info(`agent ${agent.id}: profile ${agent.profile ?? MAIN_PROFILE_ID} -> ${next.profile}`);
-			for (const t of store.listThreads({ agentId: agent.id })) sup.restartBeforeNextRun(t.id);
+			await Promise.all(store.listThreads({ agentId: agent.id }).map((t) => sup.switchProfile(t.id)));
 		}
 
 		const own = store.getThread(agent.threadId);

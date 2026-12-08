@@ -256,6 +256,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("profiles-empty", sample::profiles_empty),
     scene("profiles-waiting", sample::profiles_waiting),
     scene("costs", sample::costs).size(1180, 1500),
+    scene("costs-profile", sample::costs_profile).size(1180, 1500),
     scene("images", sample::images),
     scene("split", sample::split),
     scene("viewer", sample::viewer),

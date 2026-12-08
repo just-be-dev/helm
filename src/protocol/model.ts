@@ -286,6 +286,11 @@ export const Thread = MutableStruct({
 	 * helmd starts no child for the thread until `thread.reclaim`; deliveries wait (`waiting`).
 	 */
 	heldBy: Schema.optionalKey(Schema.String),
+	/**
+	 * The profile whose login the thread's current (or last) Pi process was started on. It can lag
+	 * the agent's `profile` until the next start; the usage ledger tags new calls with it.
+	 */
+	profile: Schema.optionalKey(Schema.String),
 	/** Paused, or pausing (state still `running` until the run reaches its step boundary). Deliveries wait. */
 	pause: Schema.optionalKey(ThreadPause),
 	/**

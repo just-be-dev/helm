@@ -14,7 +14,7 @@
 use std::borrow::Cow;
 
 use rune::{Align, Color, El, ScrollSpec, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Cell, Kit, SegmentedControl, SortDir, Table, TableColumn, TableState};
+use rune_kit::{Cell, Kit, SegmentedControl, Select, SortDir, Table, TableColumn, TableState};
 use serde_json::json;
 
 use crate::client::{RpcError, codes};
@@ -30,6 +30,10 @@ const NOT_IMPLEMENTED: i64 = -32000;
 pub struct Costs {
     /// Index into `RANGES`.
     pub range: usize,
+    /// The profile the view is narrowed to (`usage.summary`'s `profileId`); `None` for all.
+    pub profile: Option<String>,
+    /// The profile dropdown is open.
+    pub profile_open: bool,
     pub result: Option<UsageSummaryResult>,
     /// Subscription allowance left; `None` until read, or from an older helmd.
     pub limits: Option<UsageLimitsResult>,
@@ -57,6 +61,8 @@ impl Default for Costs {
         agents.set_sort("cost", SortDir::Descending);
         Costs {
             range: 1,
+            profile: None,
+            profile_open: false,
             result: None,
             limits: None,
             limits_failed: false,
@@ -165,7 +171,19 @@ impl App {
     /// The cost counter was clicked.
     pub fn open_costs(&mut self) {
         self.select(View::Costs);
+        // The profile dropdown lists them.
+        self.load_profiles();
         self.load_costs();
+    }
+
+    /// Narrow the view to one profile (`None`: all of them).
+    pub fn pick_cost_profile(&mut self, profile: Option<String>) {
+        self.costs.profile_open = false;
+        if profile != self.costs.profile {
+            self.costs.profile = profile;
+            self.costs.result = None;
+            self.load_costs();
+        }
     }
 
     pub fn pick_cost_range(&mut self, i: usize) {
@@ -188,9 +206,14 @@ impl App {
         let Some(client) = &self.client else { return };
         self.costs.loading = true;
         let range = RANGES[self.costs.range].0;
-        client.call("usage.summary", json!({ "range": range, "topThreads": TOP_THREADS }), move |s: &mut App, _: &mut Tx, reply| {
+        let profile = self.costs.profile.clone();
+        let mut params = json!({ "range": range, "topThreads": TOP_THREADS });
+        if let Some(p) = &profile {
+            params["profileId"] = json!(p);
+        }
+        client.call("usage.summary", params, move |s: &mut App, _: &mut Tx, reply| {
             s.costs.loading = false;
-            let current = RANGES[s.costs.range].0 == range;
+            let current = RANGES[s.costs.range].0 == range && s.costs.profile == profile;
             match reply {
                 Ok(v) if current => s.costs.apply(serde_json::from_value(v).unwrap_or_default()),
                 Ok(_) => {}
@@ -497,6 +520,15 @@ fn billing_card(k: &Kit, r: &UsageSummaryResult) -> El {
     c
 }
 
+/// The logins of one profile (all of them for `None`).
+pub fn limits_for(limits: &UsageLimitsResult, profile: Option<&str>) -> UsageLimitsResult {
+    let mut out = limits.clone();
+    if let Some(p) = profile {
+        out.logins.retain(|l| l.profile_id == p);
+    }
+    out
+}
+
 /// Allowance left per Claude subscription login: a bar per window, filled by what is used.
 fn limits_card(k: &Kit, limits: &UsageLimitsResult, now_ms: i64) -> El {
     let mut c = card(k, "costs-limits").child(label(k, "Subscription allowance left"));
@@ -767,7 +799,47 @@ fn threads_table(s: &App, k: &Kit) -> El {
         .child(col().key("costs-threads-table").w_full().h(table_height(n)).child(table.h(table_height(n))))
 }
 
-pub fn costs_pane(s: &App, k: &Kit) -> El {
+const ALL_PROFILES: &str = "All profiles";
+
+/// The profiles to narrow to, as `(id, name)`: the known ones, plus the picked one if it is gone.
+pub fn profile_options(s: &App) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = s.profiles.all().iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+    if let Some(p) = &s.costs.profile
+        && !out.iter().any(|(id, _)| id == p)
+    {
+        out.push((p.clone(), p.clone()));
+    }
+    out
+}
+
+/// "All profiles", "Main", "Warp": shown once there is more than one profile (or one is picked).
+fn profile_select(s: &App, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    let options = profile_options(s);
+    if options.len() < 2 && s.costs.profile.is_none() {
+        return None;
+    }
+    let mut names: Vec<&str> = vec![ALL_PROFILES];
+    names.extend(options.iter().map(|(_, n)| n.as_str()));
+    let current = match &s.costs.profile {
+        Some(p) => options.iter().find(|(id, _)| id == p).map_or(ALL_PROFILES, |(_, n)| n.as_str()),
+        None => ALL_PROFILES,
+    };
+    let select = Select::new("costs-profile", &names)
+        .label("Profile")
+        .current(Some(current))
+        .width(180.0)
+        .open(s.costs.profile_open)
+        .on_toggle(|s: &mut App| s.costs.profile_open = !s.costs.profile_open)
+        .on_close(|s: &mut App| s.costs.profile_open = false)
+        .on_choose(move |s: &mut App, v: &str, _| {
+            let id = profile_options(s).into_iter().find(|(_, n)| n == v).map(|(id, _)| id);
+            s.pick_cost_profile(id);
+        })
+        .build(k, layer);
+    Some(select)
+}
+
+pub fn costs_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let names: Vec<&str> = RANGES.iter().map(|r| r.1).collect();
     let picker = SegmentedControl::new(&names, Some(s.costs.range))
         .label("Range")
@@ -775,7 +847,11 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
         .on_pick(|s: &mut App, i, _| s.pick_cost_range(i))
         .build(k)
         .key("costs-range");
-    let mut top = row().w_full().gap(12.0).center_y().child(picker).child(el().grow(1.0));
+    let mut top = row().w_full().gap(12.0).center_y().flex_wrap().child(picker);
+    if let Some(select) = profile_select(s, k, layer) {
+        top = top.child(select);
+    }
+    top = top.child(el().grow(1.0));
     if s.costs.loading {
         top = top.child(text("updating…").font(k.ty.small).color(k.c.text_faint));
     }
@@ -789,8 +865,8 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
     match &s.costs.result {
         Some(r) => {
             body = body.child(headline(s, k, r));
-            if let Some(limits) = s.costs.limits.as_ref().filter(|l| !l.logins.is_empty()) {
-                body = body.child(limits_card(k, limits, crate::activity::now_ms()));
+            if let Some(limits) = s.costs.limits.as_ref().map(|l| limits_for(l, s.costs.profile.as_deref())).filter(|l| !l.logins.is_empty()) {
+                body = body.child(limits_card(k, &limits, crate::activity::now_ms()));
             }
             if r.total.calls == 0 {
                 body = body.child(text("Nothing was spent in this range.").font(k.ty.ui).color(k.c.text_muted));
@@ -800,7 +876,7 @@ pub fn costs_pane(s: &App, k: &Kit) -> El {
                     body = body.child(billing_card(k, r));
                 }
                 body = body.child(roles_card(k, r)).child(models_card(k, r));
-                if show_profiles(r) {
+                if show_profiles(r) && s.costs.profile.is_none() {
                     body = body.child(profiles_card(k, r));
                 }
                 body = body.child(agents_table(s, k)).child(threads_table(s, k));
@@ -977,7 +1053,48 @@ mod tests {
         app.view = View::Costs;
         app.costs.apply(s);
         app.costs.limits = Some(limits);
-        let _ = costs_pane(&app, k);
+        let _ = costs_pane(&app, k, &mut Vec::new());
+    }
+
+    #[test]
+    fn the_profile_dropdown_narrows_the_view_and_its_limits() {
+        let k = rune_theme_opencode::kit(false);
+        let mut s = App::default();
+        s.view = View::Costs;
+        s.costs.apply(summary());
+        let mut layer = Vec::new();
+        assert!(profile_select(&s, k, &mut layer).is_none(), "one profile (or none known): no dropdown");
+        s.profiles.list = Some(
+            serde_json::from_value(json!({ "profiles": [
+                { "id": "main", "name": "Main", "credentials": [], "agents": [] },
+                { "id": "warp", "name": "Warp", "credentials": [], "agents": ["w"] },
+            ] }))
+            .expect("profile list"),
+        );
+        assert_eq!(profile_options(&s), vec![("main".into(), "Main".into()), ("warp".into(), "Warp".into())]);
+        assert!(profile_select(&s, k, &mut layer).is_some());
+        s.costs.profile_open = true;
+        let mut layer = Vec::new();
+        let _ = costs_pane(&s, k, &mut layer);
+        assert!(!layer.is_empty(), "the open dropdown puts its listbox in the layer");
+
+        // Picking one closes the dropdown and drops the old numbers (offline here, so no reload).
+        s.pick_cost_profile(Some("warp".into()));
+        assert_eq!(s.costs.profile.as_deref(), Some("warp"));
+        assert!(!s.costs.profile_open && s.costs.result.is_none());
+
+        let limits: UsageLimitsResult = serde_json::from_value(json!({ "logins": [
+            { "profileId": "main", "status": "ok", "windows": [] },
+            { "profileId": "warp", "status": "ok", "windows": [] },
+        ] }))
+        .expect("limits");
+        let warp = limits_for(&limits, Some("warp"));
+        assert_eq!(warp.logins.iter().map(|l| l.profile_id.as_str()).collect::<Vec<_>>(), ["warp"]);
+        assert_eq!(limits_for(&limits, None).logins.len(), 2);
+
+        // A profile that has since been deleted stays pickable while it is the filter.
+        s.costs.profile = Some("gone".into());
+        assert_eq!(profile_options(&s).last(), Some(&("gone".to_string(), "gone".to_string())));
     }
 
     #[test]
@@ -985,8 +1102,8 @@ mod tests {
         let k = rune_theme_opencode::kit(false);
         let mut s = App::default();
         s.view = View::Costs;
-        let _ = costs_pane(&s, k);
+        let _ = costs_pane(&s, k, &mut Vec::new());
         s.costs.apply(summary());
-        let _ = costs_pane(&s, k);
+        let _ = costs_pane(&s, k, &mut Vec::new());
     }
 }

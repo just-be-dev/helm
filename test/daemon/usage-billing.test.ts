@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import { BillingResolver, billingOf, providerOf } from "../../src/daemon/usage/billing.ts";
-import { usagePlugin } from "../../src/daemon/usage/index.ts";
+import { sourceProfile, usagePlugin } from "../../src/daemon/usage/index.ts";
 import { UsageLedger } from "../../src/daemon/usage/ledger.ts";
 import {
 	CLAUDE_USAGE_BETA,
@@ -184,6 +184,85 @@ describe("usage billing: ledger rows and summaries", () => {
 		const s = summarize(ledger.rows(), noLookup, { range: "today" });
 		assert.equal(s.total.subscriptionUsd, 3);
 		assert.equal(s.total.apiUsd, 1);
+	});
+
+	it("tags rows with the profile whose login made them; a later move keeps them there", () => {
+		const paths = helmPaths(home);
+		const env = { PI_CODING_AGENT_DIR: agentDir(home) };
+		// Warp's own login: a subscription for anthropic, nothing for pi-sub-anthropic.
+		write(join(home, "profiles", "warp", "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "x" } }));
+		const session = join(home, "agents", "warp", "sessions", "warp-agent.jsonl");
+		const now = new Date().toISOString();
+		let current = "main";
+		const lookup = {
+			getThread: () => undefined,
+			getAgent: (id: string) =>
+				id === "warp" ? ({ name: "Warp", state: "idle", profile: current } as never) : undefined,
+		};
+		const resolver = new BillingResolver(paths, env, () => current);
+		const ledger = new UsageLedger(paths, {
+			billing: (a, m, p) => resolver.billing(a, m, p),
+			profile: (o) => resolver.profile(o.agentId),
+		});
+		// On Main, the agent ran on Main's pi-sub-anthropic login.
+		write(session, jsonl([assistant(now, SUB, 2)]));
+		ledger.scan();
+		// Moved to Warp, its next run used Warp's anthropic login.
+		current = "warp";
+		write(session, jsonl([assistant(now, SUB, 2), assistant(now, KEY, 3)]));
+		ledger.scan();
+
+		const rows = [...ledger.rows()].map((r) => `${r.model}:${r.profile}:${r.billing}`).sort();
+		assert.deepEqual(rows, [`${KEY}:warp:subscription`, `${SUB}:main:subscription`]);
+		const s = summarize(ledger.rows(), lookup, { range: "today" });
+		assert.deepEqual(
+			s.byProfile?.map((p) => [p.profileId, p.costUsd]),
+			[
+				["warp", 3],
+				["main", 2],
+			],
+		);
+		const warp = summarize(ledger.rows(), lookup, { range: "today", profileId: "warp" });
+		assert.equal(warp.total.costUsd, 3);
+		assert.deepEqual(
+			warp.byProfile?.map((p) => p.profileId),
+			["warp"],
+		);
+		assert.equal(summarize(ledger.rows(), lookup, { range: "today", profileId: "main" }).total.costUsd, 2);
+
+		// The tags survive a reload; an untagged row of before counts under the agent's profile now.
+		const hour = now.slice(0, 13);
+		const old = {
+			src: "agents/warp/sessions/old.jsonl",
+			to: 1,
+			c: "warp",
+			r: "agent",
+			rows: [[hour, KEY, "turn", 1, 0, 0, 0, 0, 7]],
+		};
+		write(paths.usage, `${readFileSync(paths.usage, "utf8")}${JSON.stringify(old)}\n`);
+		const reloaded = summarize(new UsageLedger(paths).rows(), lookup, { range: "today" });
+		assert.deepEqual(
+			reloaded.byProfile?.map((p) => [p.profileId, p.costUsd]),
+			[
+				["warp", 10],
+				["main", 2],
+			],
+		);
+	});
+
+	it("rows of a run that ended after the agent moved count under the login its Pi was started on", () => {
+		// The warp agent was created on Main and moved to Warp while its first run was going.
+		const resolver = { profile: () => "warp" };
+		const threads = new Map<string, { profile?: string }>([["warp-agent", { profile: "main" }]]);
+		const store = { getThread: (id: string) => threads.get(id) };
+		const owner = { role: "agent" as const, agentId: "warp", threadId: "warp-agent" };
+		assert.equal(sourceProfile(owner, store, resolver), "main");
+		// Its next Pi starts on Warp.
+		threads.set("warp-agent", { profile: "warp" });
+		assert.equal(sourceProfile(owner, store, resolver), "warp");
+		// Sources without a thread record (the work summarizer, older threads): the agent's profile.
+		assert.equal(sourceProfile({ role: "agent", agentId: "warp" }, store, resolver), "warp");
+		assert.equal(sourceProfile({ ...owner, threadId: "old" }, store, resolver), "warp");
 	});
 
 	it("status lines say what a subscription covers", () => {

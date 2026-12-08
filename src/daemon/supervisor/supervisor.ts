@@ -47,7 +47,7 @@ import type { UsageBilling } from "../../protocol/usage.ts";
 import { loadImages } from "../../store/attachments.ts";
 import { needsYouChanged } from "../../store/digest.ts";
 import { leasePiDir, piChildEnv } from "../../store/pi-dirs.ts";
-import { readProfiles } from "../../store/profiles.ts";
+import { missingLogin, readProfiles } from "../../store/profiles.ts";
 import { truncateText } from "../../store/store.ts";
 import type { Clock, ClockTimer } from "../clock.ts";
 import type { DaemonContext } from "../context.ts";
@@ -1233,6 +1233,25 @@ export class Supervisor {
 		this.background(r, "resume", async () => void (await this.drainLocked(r)));
 	}
 
+	/**
+	 * The agent moved to another profile: stop the thread's run now, if it has one, and its Pi, so no
+	 * further call is made on the old profile's login. Messages waiting for the run are kept for the
+	 * next one, which starts on the new profile.
+	 */
+	async switchProfile(threadId: string): Promise<void> {
+		const r = this.runners.get(threadId);
+		if (!r) return;
+		await r.lock.run(async () => {
+			if (r.run) {
+				await this.stopLocked(r, "helm");
+				const thread = this.ctx.store.getThread(threadId);
+				if (thread && thread.state === "running") this.updateThread(threadId, { state: "stopped" });
+				this.log.info(`${threadId}: run stopped, its agent moved to another profile`);
+			}
+			await this.stopChild(r);
+		});
+	}
+
 	/** Model or thinking changed: restart the process before the next run. */
 	restartBeforeNextRun(threadId: string): void {
 		const r = this.runners.get(threadId);
@@ -1257,6 +1276,9 @@ export class Supervisor {
 		const config = this.ctx.config();
 		const paths = this.ctx.paths;
 		const piDir = this.piDirEnv(thread);
+		// The login this Pi runs on, for the usage ledger (the agent may move to another profile later).
+		const childProfile = this.ctx.store.getAgent(thread.agentId)?.profile ?? MAIN_PROFILE_ID;
+		if (thread.profile !== childProfile) this.updateThread(thread.id, { profile: childProfile });
 		const env: Record<string, string> = {
 			...this.extraChildEnv(thread),
 			...piDir.env,
@@ -1364,6 +1386,9 @@ export class Supervisor {
 			throw new Error(
 				`profile ${profile} of agent ${thread.agentId} does not exist; pick another: helm agent set ${thread.agentId} --profile <id>`,
 			);
+		// No borrowing: a profile without its own credential for the model's provider does not start.
+		const missing = missingLogin(this.ctx.paths, profile, thread.model.provider);
+		if (missing) throw new Error(missing);
 		const result = piChildEnv(this.ctx.paths, {
 			profileId: profile,
 			helm: this.ctx.config().pi.mcp,

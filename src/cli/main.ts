@@ -41,21 +41,20 @@ import type { DeploymentInput } from "../protocol/model.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
 import { BROWSER_USAGE, browserCommand } from "./browser.ts";
-import { profileCommand } from "./profiles.ts";
 import { cloudflareCommand } from "./cloudflare.ts";
 import {
-	answerCommand,
 	agentLinksCommand,
+	agentMcpCommand,
 	agentRecentCommand,
 	agentRenameCommand,
-	agentMcpCommand,
-	helmMcpCommand,
 	agentSetCommand,
 	agentShowCommand,
 	agentsCommand,
+	answerCommand,
 	costsCommand,
 	digestCommand,
 	dispatchCommand,
+	helmMcpCommand,
 	historyCommand,
 	needsCommand,
 	networkCommand,
@@ -72,6 +71,7 @@ import { openDispatch } from "./dispatch.ts";
 import { doctorCommand } from "./doctor.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
 import { openCommand } from "./open.ts";
+import { profileCommand } from "./profiles.ts";
 import { reviewCommand } from "./review.ts";
 import { routingCommand } from "./routing.ts";
 
@@ -84,6 +84,7 @@ Usage:
   helm digest [agent]           the global digest, or one agent's
   helm costs [agent]            what the spend went to: by role, model, agent, thread, day
        [--range today|7d|30d|all] (default 7d)
+       [--profile id]           only the calls made on that profile's login, and its limits
   helm history search <query…>  search every agent's and thread's past conversations
        [--agent a|all] [--thread id] [--kind user,assistant,…] [--since 7d] [--until t] [--limit n]
   helm history read <ref>       the conversation around a search hit [--before n] [--after n]
@@ -233,7 +234,7 @@ const COMMON: OptionName[] = ["json", "help", "version"];
 const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	status: ["all"],
 	digest: [],
-	costs: ["range"],
+	costs: ["range", "profile"],
 	history: ["agent", "captain", "thread", "kind", "since", "until", "limit", "before", "after"],
 	needs: [],
 	answer: ["option"],
@@ -499,8 +500,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			expectArgs(rest, 1, "helm digest [agent] [--json]");
 			return digestCommand(io, rest[0], { json });
 		case "costs":
-			expectArgs(rest, 1, "helm costs [agent] [--range today|7d|30d|all] [--json]");
-			return costsCommand(io, rest[0], { json, range: values.range });
+			expectArgs(rest, 1, "helm costs [agent] [--range today|7d|30d|all] [--profile id] [--json]");
+			return costsCommand(io, rest[0], { json, range: values.range, profile: values.profile });
 		case "history":
 			return historyCommand(io, rest, {
 				json,

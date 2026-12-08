@@ -18,6 +18,9 @@ use crate::client::{RpcError, codes};
 use crate::protocol::{Agent, ProfileInfo, ProfileListResult};
 use crate::state::App;
 
+/// Pi's own login (`MAIN_PROFILE_ID` in src/protocol/profiles.ts): agents without a profile, Dispatch and the router.
+pub const MAIN_PROFILE: &str = "main";
+
 const NOT_IMPLEMENTED: i64 = -32000;
 
 /// How a credential is obtained.

@@ -14,6 +14,7 @@ import {
 	lstatSync,
 	mkdirSync,
 	readdirSync,
+	readFileSync,
 	readlinkSync,
 	renameSync,
 	symlinkSync,
@@ -203,6 +204,39 @@ export function profileChildEnv(
 	const dir = profileAgentDir(paths, profileId, env);
 	prepareProfileAgentDir(dir, piAgentDir(env));
 	return { [PI_AGENT_DIR_ENV]: dir };
+}
+
+/**
+ * Why a profile's Pi cannot call `provider`, or `undefined` when it can. A profile other than
+ * `main` must hold its own credential: an entry in its auth.json, an `apiKey` for the provider in
+ * its models.json, or `<PROVIDER>_API_KEY` in the environment. Pi does not borrow another
+ * profile's login, but its own error ("No API key found") does not say which profile lacks it.
+ * `main` is Pi's own directory and is not checked. helmd only.
+ */
+export function missingLogin(
+	paths: HelmPaths,
+	profileId: string | undefined,
+	provider: string,
+	env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+	if (profileId === undefined || profileId === MAIN_PROFILE_ID) return undefined;
+	const dir = profileAgentDir(paths, profileId, env);
+	const read = (name: string): Record<string, unknown> | undefined => {
+		try {
+			const data: unknown = JSON.parse(readFileSync(join(dir, name), "utf8"));
+			return data && typeof data === "object" ? (data as Record<string, unknown>) : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	if (read("auth.json")?.[provider] !== undefined) return undefined;
+	const providers = read("models.json")?.providers;
+	const custom =
+		providers && typeof providers === "object" ? (providers as Record<string, unknown>)[provider] : undefined;
+	if (custom && typeof custom === "object" && "apiKey" in custom) return undefined;
+	if (env[`${provider.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`]) return undefined;
+	const name = readProfiles(paths).profiles.find((p) => p.id === profileId)?.name ?? profileId;
+	return `${name} has no login for ${provider}: helm profile login ${profileId} ${provider}, or pick a model ${name} has a login for`;
 }
 
 /** Describe the credentials in auth.json data, without values. Pure. */
