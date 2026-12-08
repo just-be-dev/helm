@@ -135,6 +135,8 @@ impl Picture {
 /// What the panel shows.
 #[derive(Clone, Default)]
 pub struct Panel {
+    /// Until when (frame clock) the header's path reads "Copied", after a click copied it.
+    pub path_copied: Option<f64>,
     /// An artifact (with the version asked for; None is the latest), or None for a plain file.
     pub target: Option<Target>,
     /// The artifact version, once `artifact.get` answered.
@@ -567,7 +569,7 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
             meta = meta.child(ui::para(text(note.to_string()).font(k.ty.small).color(k.c.text_muted)));
         }
     } else if let Some(f) = &p.file {
-        meta = meta.child(ui::para(text(f.path.clone()).font(k.ty.small.mono()).color(k.c.text_faint)));
+        meta = meta.child(copy_path(k, p, &f.path, k.ty.small.mono(), "artifact-path"));
     }
     if let Some(a) = actions(k, p) {
         meta = meta.child(a);
@@ -595,6 +597,46 @@ static FOLDER: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M2.5 4.5C2.5 3.95 2.95 3.5 3.5 3.5H6.3L7.8 5H12.5C13.05 5 13.5 5.45 13.5 6V11.5C13.5 12.05 13.05 12.5 12.5 12.5H3.5C2.95 12.5 2.5 12.05 2.5 11.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// A file path in a header (the panel's meta, the full-screen bar): a button that copies the
+/// whole path and reads "Copied" for a moment. It wins over the full-screen bar's window drag.
+pub fn copy_path(k: &Kit, p: &Panel, path: &str, font: rune::TextStyle, key: &str) -> El {
+    let full = path.to_string();
+    let shown = if p.path_copied.is_some() { "Copied".to_string() } else { path.to_string() };
+    text(shown)
+        .key(key.to_string())
+        .font(font)
+        .color(k.c.text_faint)
+        .truncate()
+        .role("button")
+        .label("Copy path")
+        .help(format!("Click to copy path\n{path}"))
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .radius(3.0)
+        .hover_fill(k.c.surface_raised_hover)
+        .on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
+            tx.copy(full.clone());
+            let due = tx.clock() + COPIED_SECS;
+            if let Some(p) = s.artifacts.panel.as_mut() {
+                p.path_copied = Some(due);
+            }
+            tx.wake_at(due);
+        })
+}
+
+/// How long the path reads "Copied".
+const COPIED_SECS: f64 = 1.5;
+
+/// Every frame (`main.rs` `poll`): put the path back once "Copied" has shown. True when it did.
+pub fn poll_copied(s: &mut App, now: f64) -> bool {
+    let Some(p) = s.artifacts.panel.as_mut() else { return false };
+    if p.path_copied.is_some_and(|due| now + 1e-3 >= due) {
+        p.path_copied = None;
+        return true;
+    }
+    false
+}
 
 /// The header's icon actions, in the panel and full screen: comment on the document, reveal
 /// its file in Finder.

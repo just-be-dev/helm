@@ -201,3 +201,38 @@ fn survives_reload() {
     assert!(rt.state.artifacts.full.on, "still expanded");
     assert!(rt.find("artifact-full").is_some(), "while the artifact loads again");
 }
+
+/// The full-screen bar's file path copies the whole path on a click (not a window drag) and
+/// says so; the panel's path line does the same.
+#[test]
+fn clicking_the_path_copies_it() {
+    let mut s = App::default();
+    crate::sample::artifact_report_file(&mut s);
+    let path = s.artifacts.panel.as_ref().unwrap().file.as_ref().unwrap().path.clone();
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    let clip = rune::clipboard::memory();
+    rt.use_clipboard(&clip);
+    rt.on_key = Some(crate::on_key);
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+    press(&mut rt, "artifact-path");
+    assert_eq!(clip.text().as_deref().map(String::as_str), Some(path.as_str()));
+    rt.update(|s, _| {
+        s.toggle_expanded();
+    });
+    settle(&mut rt);
+    clip.set_text("other");
+    let (x, y) = rt.find("artifact-full-path").expect("the path");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(clip.text().as_deref().map(String::as_str), Some(path.as_str()));
+    assert!(rt.state.is_expanded(), "the click copies; it does not leave full screen");
+    assert!(rt.state.artifacts.panel.as_ref().unwrap().path_copied.is_some(), "it reads Copied");
+    for _ in 0..4 {
+        rt.frame(0.5);
+    }
+    assert!(rt.state.artifacts.panel.as_ref().unwrap().path_copied.is_none(), "then the path again");
+}

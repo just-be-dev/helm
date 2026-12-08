@@ -235,7 +235,7 @@ fn title_bar(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
             sub.push(day);
         }
     } else if let Some(f) = &p.file {
-        sub.push(f.path.clone());
+        info = info.child(crate::artifacts::copy_path(k, p, &f.path, k.ty.small, "artifact-full-path"));
     }
     if !sub.is_empty() {
         info = info.child(text(sub.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate());

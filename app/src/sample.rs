@@ -2212,6 +2212,23 @@ pub fn artifact_image(s: &mut App) {
     });
 }
 
+/// A report file a thread wrote, open in the panel (a markdown file, not an artifact).
+pub fn artifact_report_file(s: &mut App) {
+    artifact(s);
+    let mut file = sample_outputs().into_iter().find(|f| f.kind == "file").unwrap();
+    file.path = "/Users/sam/.helm/agents/board/drive/reports/2026-12-08T21-14-checkout-flake.md".into();
+    file.title = Some("Checkout flake: root cause".into());
+    let body = "# Checkout flake\n\nThe submit click raced the payment iframe.\n".to_string();
+    s.artifacts.panel = Some(crate::artifacts::Panel { kind: "markdown".into(), text: Some(body), file: Some(file), ..Default::default() });
+}
+
+/// A file in full screen after its path was clicked: it reads "Copied" for a moment.
+pub fn artifact_full_path_copied(s: &mut App) {
+    artifact_report_file(s);
+    s.toggle_expanded();
+    s.artifacts.panel.as_mut().unwrap().path_copied = Some(f64::MAX);
+}
+
 /// The panel's image clicked: the large view over the window, the picture fitted to it.
 pub fn artifact_zoom(s: &mut App) {
     artifact(s);

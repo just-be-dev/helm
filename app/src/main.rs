@@ -164,7 +164,7 @@ fn find_menu_items() -> Vec<MenuItem<App>> {
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.on_frame();
     fullscreen::poll(s, tx);
-    let expired = notice::poll(s, now, tx) | s.markup_poll(now, tx);
+    let expired = notice::poll(s, now, tx) | s.markup_poll(now, tx) | artifacts::poll_copied(s, now);
     let peeked = peek::poll(s, now);
     lightbox::poll(s, now, tx) || expired || peeked
 }
@@ -298,6 +298,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-find-margin", sample::artifact_find_margin).size(1600, 1100),
     scene("artifact-cards", sample::artifact_cards),
     scene("artifact-image", sample::artifact_image),
+    scene("artifact-full-path-copied", sample::artifact_full_path_copied),
     scene("artifact-zoom", sample::artifact_zoom),
     scene("artifact-diagram-zoom", sample::artifact_diagram_zoom),
     scene("artifact-diagram-zoom-full", sample::artifact_diagram_zoom_full),
