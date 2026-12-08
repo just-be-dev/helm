@@ -453,6 +453,28 @@ export async function answerCommand(
 	return 0;
 }
 
+/** `helm handoff`: ask the source agent to hand off to another (`agent.handoffRequest`). */
+export async function handoffCommand(
+	io: CliIO,
+	opts: { from: string; to: string; about: string; title?: string | undefined; json: boolean },
+): Promise<number> {
+	const result = await withClient(io, (client) => {
+		const params: { from: string; to: string; about: string; title?: string } = {
+			from: opts.from,
+			to: opts.to,
+			about: opts.about,
+		};
+		if (opts.title?.trim()) params.title = opts.title.trim();
+		return client.request("agent.handoffRequest", params);
+	});
+	if (opts.json) printJson(io, result);
+	else
+		io.stdout(
+			`Asked ${result.agentId} to hand off to ${result.toAgentId} (${result.delivery}). The handoff lands in ${result.toAgentId}'s Drive (handoffs/) and shows in Dispatch.\n`,
+		);
+	return 0;
+}
+
 // ------------------------------------------------------------------ agents
 
 export async function agentsCommand(io: CliIO, opts: { json: boolean; all: boolean }): Promise<number> {

@@ -11,6 +11,7 @@
  * | `helm-needs-you` with new or changed items | message | The user's next short reply usually answers it. |
  * | `helm-needs-you` with only removals | entry | Bookkeeping; the digest shows the current list. |
  * | `helm-notice` (errors, restarts) | entry (+ `ui.notify` for warnings outside the TUI) | Not worth context. |
+ * | `helm-handoff` | message | One line ("Research → Helm: title"); the model needs it to answer "what did Research send?". |
  * | catch-up summary | message (`helm-notice`) | One bounded summary of what happened while Dispatch was closed. |
  *
  * Messages are sent with `triggerTurn: false`: they never start a Dispatch model turn. While the
@@ -27,6 +28,7 @@ import { describeImages } from "../../protocol/attachments.ts";
 import {
 	HELM_MESSAGE,
 	type HelmAnswerDetails,
+	type HelmHandoffDetails,
 	type HelmMessageDetails,
 	type HelmNeedsYouDetails,
 	type HelmNoticeDetails,
@@ -121,6 +123,10 @@ export function noticeContent(d: HelmNoticeDetails): string {
 	return `${d.level === "error" ? "Helm error: " : "Helm: "}${d.text}`;
 }
 
+export function handoffContent(d: HelmHandoffDetails): string {
+	return `${d.fromName} → ${d.toName} (handoff): ${d.title} (${d.path})`;
+}
+
 export class ThreadEmitter {
 	private readonly sink: ThreadSink;
 	private ctx: EmitterContext | undefined;
@@ -205,6 +211,11 @@ export class ThreadEmitter {
 	notice(details: HelmNoticeDetails): void {
 		this.sink.appendEntry(HELM_MESSAGE.notice, details);
 		if (details.level !== "info" && !this.tui()) this.notify(noticeContent(details), details.level);
+	}
+
+	/** One agent handed information to another: a short message (the file holds the write-up). */
+	handoff(details: HelmHandoffDetails): void {
+		this.message(HELM_MESSAGE.handoff, handoffContent(details), details);
 	}
 
 	/** A notice the Dispatch model should see later (catch-up summaries). */

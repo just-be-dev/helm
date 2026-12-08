@@ -113,6 +113,7 @@ const RUST_ONLY: Record<string, string> = {
 	NeedsYouDetails: "DispatchItem.details by kind",
 	AnswerDetails: "DispatchItem.details by kind",
 	NoticeDetails: "DispatchItem.details by kind",
+	HandoffDetails: "DispatchItem.details by kind",
 };
 
 interface RustStruct {

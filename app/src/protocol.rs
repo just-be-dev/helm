@@ -315,6 +315,19 @@ pub struct NoticeDetails {
     pub lifecycle: Option<String>,
 }
 
+/// `helm-handoff`: one agent handed information to another (DESIGN.md "Handoffs").
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HandoffDetails {
+    pub from_agent_id: String,
+    pub from_name: String,
+    pub to_agent_id: String,
+    pub to_name: String,
+    pub title: String,
+    /// The handoff file in the receiving agent's Drive.
+    pub path: String,
+}
+
 // ---------------------------------------------------------------- reading Dispatch item details
 
 /// Parse an item's details into its type, if it has them.

@@ -353,6 +353,7 @@ pub fn summary(c: &Call) -> String {
             format!("needs_you {action} {what}").trim_end().to_string()
         }
         "report" => format!("report {}", quoted("title", 90)),
+        "agent_handoff" => format!("agent_handoff → {} {}", arg(a, "to").unwrap_or(""), quoted("title", 80)),
         "ask_agent" | "ask_captain" => format!("{} {}", c.name, quoted("question", 90)),
         n if n.contains("search") || n.contains("fetch") => {
             let q =
@@ -387,7 +388,8 @@ pub fn icon_of(name: &str) -> &'static Icon {
         "write" => &glyphs::FILE_CODE,
         "grep" | "find" | "ls" => &glyphs::SEARCH,
         "thread_start" | "thread_list" | "agent_list" | "crew_start" | "crew_list" | "captain_list" => &THREAD,
-        "thread_send" | "thread_read" | "thread_stop" | "thread_archive" | "crew_send" | "crew_read" | "crew_stop" | "crew_archive" => &SEND,
+        "agent_handoff" | "thread_send" | "thread_read" | "thread_stop" | "thread_archive" | "crew_send" | "crew_read" | "crew_stop"
+        | "crew_archive" => &SEND,
         "digest_set" | "agent_digest" | "captain_digest" | "schedule" => &glyphs::FILE_TEXT,
         "needs_you" | "ask_agent" | "ask_captain" => &FLAG,
         "report" => &glyphs::FILE_TEXT,

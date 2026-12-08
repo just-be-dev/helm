@@ -8,6 +8,7 @@
  *   helm digest [agent] [--json]
  *   helm needs [--json]
  *   helm answer <item> [--option label] [text…|-] [--json]
+ *   helm handoff --from <agent> --to <agent> [--title t] <about…|-> [--json]
  *   helm send <agent> <message…|-> [--mode queue|steer|interrupt] [--wait [--timeout s]] [--json]
  *   helm agents [--all] [--json]
  *   helm agent set <agent> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-threads n|default]
@@ -51,6 +52,7 @@ import {
 	agentShowCommand,
 	agentsCommand,
 	answerCommand,
+	handoffCommand,
 	costsCommand,
 	digestCommand,
 	dispatchCommand,
@@ -95,6 +97,10 @@ Usage:
   helm send <agent> <text…>     send a message to an agent as the user ("-" reads stdin);
                                 creates the agent when none matches
        [--mode queue|steer|interrupt] [--wait] [--timeout <seconds>]
+  helm handoff --from <agent> --to <agent> <about…>
+                                ask one agent to hand what it knows about <about> to another
+                                (written to the receiver's Drive handoffs/ and delivered; "-" reads stdin)
+       [--title "…"]            a title to suggest
   helm agents [--all]           list agents with their models and limits
   helm agent set <agent>      change an agent's settings:
        [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-threads n|default]
@@ -226,6 +232,9 @@ const OPTIONS = {
 	only: { type: "string" },
 	reset: { type: "boolean" },
 	effective: { type: "boolean" },
+	from: { type: "string" },
+	to: { type: "string" },
+	title: { type: "string" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -238,6 +247,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	history: ["agent", "captain", "thread", "kind", "since", "until", "limit", "before", "after"],
 	needs: [],
 	answer: ["option"],
+	handoff: ["from", "to", "title"],
 	agents: ["all"],
 	agent: [
 		"alias",
@@ -523,6 +533,13 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			if (!itemId || (words.length === 0 && !values.option)) throw new CliError(`usage: ${usage}`);
 			const text = words.length === 1 && words[0] === "-" ? await io.readStdin() : words.join(" ");
 			return answerCommand(io, itemId, text, { json, option: values.option });
+		}
+		case "handoff": {
+			const usage = 'helm handoff --from <agent> --to <agent> [--title "…"] <about…|->';
+			if (!values.from || !values.to || rest.length === 0) throw new CliError(`usage: ${usage}`);
+			const about = rest.length === 1 && rest[0] === "-" ? await io.readStdin() : rest.join(" ");
+			if (!about.trim()) throw new CliError(`usage: ${usage}`);
+			return handoffCommand(io, { from: values.from, to: values.to, about, title: values.title, json });
 		}
 		case "agents":
 			expectArgs(rest, 0, "helm agents [--all] [--json]");

@@ -14,6 +14,7 @@ import {
 } from "./artifacts.ts";
 import { ImageRef } from "./attachments.ts";
 import { PendingRestart } from "./config.ts";
+import { Handoff } from "./handoffs.ts";
 import {
 	Agent,
 	CommandProposal,
@@ -243,6 +244,19 @@ export const ThreadReportEvent = MutableStruct({
 	path: Schema.String,
 }).annotate({ identifier: "ThreadReportEvent" });
 export interface ThreadReportEvent extends Schema.Schema.Type<typeof ThreadReportEvent> {}
+
+/**
+ * An agent handed something off to another (DESIGN.md "Handoffs"): helmd wrote `handoff.path` in
+ * the receiving agent's Drive and delivered it. `agentId` is the receiving agent.
+ */
+export const AgentHandoffEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("agent.handoff"),
+	agentId: Schema.String,
+	fromAgentId: Schema.String,
+	handoff: Handoff,
+}).annotate({ identifier: "AgentHandoffEvent" });
+export interface AgentHandoffEvent extends Schema.Schema.Type<typeof AgentHandoffEvent> {}
 
 /** A thread published an artifact version (`artifact.publish`). */
 export const ArtifactPublishedEvent = MutableStruct({
@@ -489,6 +503,7 @@ export const HelmEvent = Schema.Union([
 	AgentChangedEvent,
 	AgentMessageEvent,
 	AgentReplyEvent,
+	AgentHandoffEvent,
 	QuestionClosedEvent,
 	ThreadCreatedEvent,
 	ThreadStateEvent,
@@ -526,6 +541,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"agent.changed",
 	"agent.message",
 	"agent.reply",
+	"agent.handoff",
 	"question.closed",
 	"thread.created",
 	"thread.state",

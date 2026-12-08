@@ -25,6 +25,8 @@ export const HELM_MESSAGE = {
 	answer: "helm-answer",
 	/** Anything else Helm tells the user: errors, catch-up summaries, confirmations. */
 	notice: "helm-notice",
+	/** One agent handed information to another (`agent_handoff`); a line that opens the handoff file. */
+	handoff: "helm-handoff",
 } as const;
 
 export type HelmMessageType = (typeof HELM_MESSAGE)[keyof typeof HELM_MESSAGE];
@@ -160,6 +162,20 @@ export interface HelmNoticeDetails {
 	lifecycle?: ThreadLifecycle;
 }
 
+/** A handoff between two agents (event `agent.handoff`, DESIGN.md "Handoffs"). */
+export interface HelmHandoffDetails {
+	fromAgentId: string;
+	fromName: string;
+	toAgentId: string;
+	toName: string;
+	title: string;
+	/** The handoff file in the receiver's Drive (`handoffs/<id>.md`). */
+	path: string;
+	/** How the receiver gets it: "delivered" (it reads it now), "queued" or "waiting". */
+	delivery?: string;
+	seq: number;
+}
+
 /** What happened to a thread, for its lifecycle notice in Dispatch. */
 export type ThreadLifecycle = "started" | "finished" | "failed" | "asking";
 
@@ -169,6 +185,7 @@ export interface HelmMessageDetails {
 	"helm-needs-you": HelmNeedsYouDetails;
 	"helm-answer": HelmAnswerDetails;
 	"helm-notice": HelmNoticeDetails;
+	"helm-handoff": HelmHandoffDetails;
 }
 
 /**

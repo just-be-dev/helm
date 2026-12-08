@@ -68,6 +68,7 @@ export class FakeAgents {
 	readonly corrections: RoutingCorrectParams[] = [];
 	readonly creates: Array<AgentCreateParams & { messageId?: string }> = [];
 	readonly updates: AgentUpdateParams[] = [];
+	readonly handoffRequests: Array<{ from: string; to: string; about: string; title?: string; messageId?: string }> = [];
 	/** Make agent.send fail with this error. */
 	sendError: HelmError | undefined;
 	/** Make agent.send to these agents fail with the error. */
@@ -147,6 +148,28 @@ export class FakeAgents {
 			if (!entry) throw new HelmError(ErrorCode.NotFound, "no such agent");
 			entry.agent.state = "archived";
 			return { agent: entry.agent };
+		});
+		h.register("agent.handoffRequest", (params) => {
+			this.handoffRequests.push(params);
+			const from = this.info(params.from).agent;
+			const messageId = params.messageId ?? `gen-h${this.handoffRequests.length}`;
+			ctx.publish({
+				type: "agent.message",
+				agentId: from.id,
+				threadId: from.threadId,
+				messageId,
+				text: `[helm] The user asks you to hand off to ${params.to}`,
+				source: "user",
+				mode: "queue",
+				delivery: "started",
+			});
+			return {
+				agentId: from.id,
+				threadId: from.threadId,
+				messageId,
+				delivery: "started" as const,
+				toAgentId: params.to,
+			};
 		});
 		h.register("agent.send", async (params) => {
 			if (this.sendDelayMs) await new Promise((r) => setTimeout(r, this.sendDelayMs));
