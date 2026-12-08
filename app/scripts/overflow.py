@@ -10,7 +10,6 @@ ALLOW = [
     ("*", "grid-cell", "*"),       # rune-kit tables scroll horizontally past their viewport
     ("*", "column-header", "*"),
     ("*", "splitter", "*"),
-    ("*", "group", "Board column"),  # the task board's columns scroll horizontally past a narrow window
     ("*", "radio-group", "Range"),  # Costs range tabs: a segmented control wider than a narrow pane
     ("*", "radio-group", "Provider"),  # Profiles provider tabs, same
     ("viewer", "image", "*"),       # the image viewer's zoomed image is clipped by design

@@ -117,14 +117,6 @@ impl App {
 
     /// The window's keys: ⇧⌘F toggles, Esc exits. Runs after the find bar had its Esc.
     pub fn expand_key(&mut self, ev: &KeyEvent) -> bool {
-        // The task board (`board.rs`) is over everything else; its own sheets take Esc first.
-        if ev.key == Key::Escape && self.is_board_open() {
-            if self.board_esc_free() && self.viewing.is_none() && self.dispatch.dialogs.is_empty() {
-                self.close_board();
-                return true;
-            }
-            return false;
-        }
         if ev.is_command('f') && ev.mods.shift && !ev.mods.alt {
             return self.toggle_expanded();
         }
@@ -176,43 +168,6 @@ pub fn scroller(s: &App, body: El) -> El {
         .scroll_edge_fade(12.0)
         .on_scroll_offset(move |at: ScrollPos| seen.set(Seen { full, offset: at.offset[1], max: at.max[1] }))
         .child(body)
-}
-
-/// The root of a view that fills the window (the expanded document, the review, the task board):
-/// the page under the view's layers, reporting the window's width as the split view does.
-pub fn root(page: El, layer: Vec<El>) -> El {
-    rune_kit::root(page, layer).on_layout(|s: &mut App, r| {
-        crate::lightbox::measured(s, r);
-        if (s.win_w - r[2]).abs() > 0.5 {
-            s.win_w = r[2];
-        }
-    })
-}
-
-/// A fullscreen view's title bar, clear of the traffic lights; it moves the window. Children go
-/// left to right.
-pub fn bar(cx: &Cx<App>, k: &Kit, key: &str) -> El {
-    row()
-        .key(key.to_string())
-        .w_full()
-        .h(52.0)
-        .gap(8.0)
-        .center_y()
-        .pl(cx.titlebar_inset() + 16.0)
-        .pr(12.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
-        .window_drag()
-}
-
-/// The bar's exit button (Esc), running `f`.
-pub fn exit_button(k: &Kit, key: &str, label: &str, f: impl Fn(&mut App) + 'static) -> El {
-    IconButton::new(&COLLAPSE)
-        .variant(IconButtonVariant::GhostMuted)
-        .label(label.to_string())
-        .shortcut("escape")
-        .on_press(f)
-        .build(k)
-        .key(key.to_string())
 }
 
 /// The panel header's expand button.
@@ -285,7 +240,17 @@ fn title_bar(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     if !sub.is_empty() {
         info = info.child(text(sub.join(" · ")).font(k.ty.small).color(k.c.text_faint).truncate());
     }
-    let mut bar = bar(cx, k, "artifact-full-bar").child(info);
+    let mut bar = row()
+        .key("artifact-full-bar")
+        .w_full()
+        .h(52.0)
+        .gap(8.0)
+        .center_y()
+        .pl(cx.titlebar_inset() + 16.0)
+        .pr(12.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
+        .window_drag()
+        .child(info);
     if let Some(g) = &p.got {
         let (v, latest) = (g.version.version, g.artifact.version);
         let step = |label: &str, key: &str, help: &str, to: u32, enabled: bool| {
@@ -322,9 +287,17 @@ fn title_bar(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
                 .key("artifact-full-source"),
         );
     }
-    bar.children(crate::artifacts::header_icons(k, p)).child(exit_button(k, "artifact-full-exit", "Back to the panel", |s: &mut App| {
-        s.toggle_expanded();
-    }))
+    bar.children(crate::artifacts::header_icons(k, p)).child(
+        IconButton::new(&COLLAPSE)
+            .variant(IconButtonVariant::GhostMuted)
+            .label("Back to the panel")
+            .shortcut("escape")
+            .on_press(|s: &mut App| {
+                s.toggle_expanded();
+            })
+            .build(k)
+            .key("artifact-full-exit"),
+    )
 }
 
 #[cfg(test)]

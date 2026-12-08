@@ -124,10 +124,7 @@ impl App {
             match reply {
                 Ok(_) => {
                     s.tasks.sheet = None;
-                    // On the board the card moves to Running instead (`O` opens the thread).
-                    if !s.is_board_open() {
-                        s.open_thread(&tid);
-                    }
+                    s.open_thread(&tid);
                 }
                 Err(e) => s.tasks.error = Some((tid.clone(), e.message)),
             }
@@ -376,14 +373,7 @@ fn task_row(s: &App, k: &Kit, agent_id: &str, t: &TaskInfo, depth: usize) -> El 
 pub fn section(s: &App, k: &Kit, agent_id: &str) -> Option<El> {
     let tasks = s.tasks.by_agent.get(agent_id)?;
     let open = tasks.iter().filter(|t| !matches!(t.phase.as_str(), "done" | "cancelled")).count();
-    // List | Board: the board fills the window (`board.rs`); this list stays the pane's view.
-    let head = row().w_full().gap(8.0).center_y().child(label(k, &format!("Tasks ({open} open)")).grow(1.0)).child(crate::board::view_toggle(
-        k,
-        agent_id,
-        false,
-        "tasks-view",
-    ));
-    let mut c = col().key("tasks").w_full().gap(10.0).child(head);
+    let mut c = col().key("tasks").w_full().gap(10.0).child(label(k, &format!("Tasks ({open} open)")));
     if tasks.is_empty() {
         return Some(c.child(ui::para(
             text("No tasks yet. Ask the agent to plan larger work as tasks; they show here before they start.").font(k.ty.ui).color(k.c.text_faint),
@@ -532,23 +522,6 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         );
     }
     actions = actions.child(el().grow(1.0));
-    // Accept (a reported task): the board's confirmation, then `task.update done` (`board.rs`).
-    if t.phase == "reported" && s.is_board_open() {
-        let t2 = task.id.clone();
-        actions = actions.child(
-            Button::new("Accept…")
-                .variant(ButtonVariant::Submit)
-                .control_size(ControlSize::Small)
-                .help("Mark it done; asks first. It does not merge.")
-                .disabled(busy || !s.connected())
-                .on_press(move |s: &mut App| {
-                    s.tasks.sheet = None;
-                    s.board_confirm(crate::board::ConfirmKind::Accept, &t2);
-                })
-                .build(k)
-                .key("task-accept"),
-        );
-    }
     if task.status == "pending" {
         let (c2, t2) = (cid.clone(), task.id.clone());
         let force = t.phase == "blocked";

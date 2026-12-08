@@ -152,22 +152,32 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     // Annotating the UI: over everything else (`markup.rs`).
     crate::markup::layer(s, k, cx, &mut layer);
-    // An agent's task board, over the whole window (`board.rs`, `fullscreen.rs`).
-    if let Some(agent_id) = s.board.agent.as_deref() {
-        crate::board::layer(s, k, &mut layer);
-        return crate::fullscreen::root(crate::board::view(s, k, cx, agent_id), layer);
-    }
     // The artifact panel's document, expanded to the whole window (`fullscreen.rs`).
     if let Some(p) = s.artifacts.panel.as_ref().filter(|_| s.is_expanded()) {
-        return crate::fullscreen::root(crate::fullscreen::view(s, k, cx, p), layer);
+        return rune_kit::root(crate::fullscreen::view(s, k, cx, p), layer).on_layout(|s: &mut App, r| {
+            crate::lightbox::measured(s, r);
+            if (s.win_w - r[2]).abs() > 0.5 {
+                s.win_w = r[2];
+            }
+        });
     }
     // The guided review, expanded the same way (`review.rs`, `fullscreen.rs`).
     if let Some(r) = s.review.as_ref().filter(|r| r.full) {
-        return crate::fullscreen::root(crate::review::full_view(s, k, cx, r), layer);
+        return rune_kit::root(crate::review::full_view(s, k, cx, r), layer).on_layout(|s: &mut App, r| {
+            crate::lightbox::measured(s, r);
+            if (s.win_w - r[2]).abs() > 0.5 {
+                s.win_w = r[2];
+            }
+        });
     }
     // A narrow window gives an open thread the whole width instead of squeezing three panes.
     if s.win_w > 0.0 && s.win_w < NARROW && s.inspector.is_open() {
-        return crate::fullscreen::root(inspector(s, k, cx).key("inspector-full"), layer);
+        return rune_kit::root(inspector(s, k, cx).key("inspector-full"), layer).on_layout(|s: &mut App, r| {
+            crate::lightbox::measured(s, r);
+            if (s.win_w - r[2]).abs() > 0.5 {
+                s.win_w = r[2];
+            }
+        });
     }
     let shell = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
@@ -191,7 +201,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 /// Below this window width an open thread replaces the other panes.
 pub(crate) const NARROW: f32 = 760.0;
 
-pub(crate) fn agent_name(s: &App, id: &str) -> String {
+fn agent_name(s: &App, id: &str) -> String {
     s.status
         .as_ref()
         .and_then(|st| st.agents.iter().find(|c| c.agent_id == id))
