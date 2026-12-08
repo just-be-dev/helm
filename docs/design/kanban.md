@@ -127,7 +127,7 @@ type: choose
 options:
   - key: accept-confirm
     label: Reported → Done accepts, with a confirm and an editable outcome
-    why: Uses task.update {status: done}, which exists. It does not merge; the confirm says so. Unblocks dependents.
+    why: "Uses task.update {status: done}, which exists. It does not merge; the confirm says so. Unblocks dependents."
     recommended: true
   - key: button-only
     label: Accept only by button/key, never by drag
@@ -145,11 +145,11 @@ How many columns?
 type: choose
 options:
   - key: six
-    label: Six: Blocked, Ready, Running, Needs you, Reported, Done
+    label: "Six: Blocked, Ready, Running, Needs you, Reported, Done"
     why: Reported is its own column, because Accept is the move only it offers. Cancelled is a fold under Done.
     recommended: true
   - key: five
-    label: Five: the existing list groups (Reported merged into Needs attention)
+    label: "Five: the existing list groups (Reported merged into Needs attention)"
     why: Matches the list and the digest exactly; but Accept then happens in a mixed column.
   - key: nine
     label: One column per phase (nine)
