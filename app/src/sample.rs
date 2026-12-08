@@ -1572,6 +1572,20 @@ pub fn agent_model_picker(s: &mut App) {
     s.agent_settings.open = Some("trivial");
 }
 
+/// The agent settings page with the Profile dropdown open (each profile with its login state).
+pub fn agent_profile_picker(s: &mut App) {
+    agent_settings(s);
+    s.agent_settings.saved = None;
+    s.agent_settings.open = Some("profile");
+}
+
+/// The agent settings page with the Thinking dropdown open.
+pub fn agent_thinking_picker(s: &mut App) {
+    agent_settings(s);
+    s.agent_settings.saved = None;
+    s.agent_settings.open = Some("thinking");
+}
+
 /// "Archive Board?": the confirmation from its context menu or Settings, over its pane.
 pub fn agent_archive(s: &mut App) {
     agent(s);

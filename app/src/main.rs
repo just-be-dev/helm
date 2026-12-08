@@ -246,6 +246,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("agent-settings", sample::agent_settings).size(1100, 1300),
     scene("agent-mcp", sample::agent_settings).size(1180, 2200),
     scene("agent-model-picker", sample::agent_model_picker),
+    scene("agent-profile-picker", sample::agent_profile_picker),
+    scene("agent-thinking-picker", sample::agent_thinking_picker),
     scene("agent-rename", sample::agent_rename),
     scene("agent-archive", sample::agent_archive),
     scene("settings-archived", sample::settings_archived),

@@ -6,7 +6,7 @@
 //! off for this agent and its threads.
 
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectAppearance, TextInput};
 use serde_json::{Value, json};
 
 use crate::model_picker::{ModelPicker, thinking_levels};
@@ -22,7 +22,7 @@ pub struct AgentSettings {
     pub saved: Option<String>,
     /// "model", "coding", "simple", "trivial": the "provider/id" each is set to (helmd's copy).
     pub fields: std::collections::HashMap<&'static str, String>,
-    /// The model dropdown that is open, if any.
+    /// The dropdown that is open, if any: a model key, "profile" or "thinking".
     pub open: Option<&'static str>,
     /// `models.list` for the agent shown (`None` while loading), and whose it is.
     pub models: Option<ModelsListResult>,
@@ -246,7 +246,14 @@ impl App {
         });
     }
 
+    /// Open or close a dropdown that is not a model picker ("profile", "thinking").
+    pub fn toggle_agent_select(&mut self, key: &'static str) {
+        let cs = &mut self.agent_settings;
+        cs.open = if cs.open == Some(key) { None } else { Some(key) };
+    }
+
     pub fn set_agent_thinking(&mut self, id: &str, level: &str) {
+        self.agent_settings.open = None;
         self.agent_patch(id, json!({ "thinking": level }), "Saved. It applies from the next run.");
     }
 
@@ -306,22 +313,72 @@ fn model_field(s: &App, k: &Kit, layer: &mut Vec<El>, id: &str, key: &'static st
     )
 }
 
-/// The thinking levels as small buttons (they wrap in a narrow window); the current one is outlined.
-/// Levels above the agent model's cap (when helmd's list says it) are left out.
-fn thinking_row(k: &Kit, id: &str, current: &str, cap: Option<&str>) -> El {
-    let mut r = row().key("agent-thinking").w_full().gap(4.0).flex_wrap();
-    for level in thinking_levels(&THINKING, cap, current) {
-        let cid = id.to_string();
-        r = r.child(
-            Button::new(level)
-                .variant(if level == current { ButtonVariant::Outline } else { ButtonVariant::Ghost })
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut App| s.set_agent_thinking(&cid, level))
-                .build(k)
-                .key(format!("agent-thinking-{level}")),
-        );
+/// A dropdown of plain values (the profile, the thinking level): the same `Select` the model
+/// pickers use. `options` are (label, detail); `on_choose` gets the picked option's index.
+#[allow(clippy::too_many_arguments)]
+fn value_select(
+    s: &App,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &'static str,
+    label: &str,
+    options: &[(String, Option<String>)],
+    current: Option<usize>,
+    on_choose: impl Fn(&mut App, usize) + Clone + 'static,
+) -> El {
+    let labels: Vec<&str> = options.iter().map(|o| o.0.as_str()).collect();
+    let details: Vec<Option<String>> = options.iter().map(|o| o.1.clone()).collect();
+    let owned: Vec<String> = options.iter().map(|o| o.0.clone()).collect();
+    let open = s.agent_settings.open == Some(key);
+    Select::new(format!("agent-{key}-pick"), &labels)
+        .details(&details)
+        .appearance(SelectAppearance::Field)
+        .width(360.0)
+        .label(label.to_string())
+        .current(current.and_then(|i| labels.get(i).copied()))
+        .open(open)
+        .disabled(!s.connected())
+        .on_toggle(move |s: &mut App| s.toggle_agent_select(key))
+        .on_close(move |s: &mut App| {
+            if s.agent_settings.open == Some(key) {
+                s.agent_settings.open = None;
+            }
+        })
+        .on_choose(move |s: &mut App, v: &str, _: &mut Tx| {
+            s.agent_settings.open = None;
+            if let Some(i) = owned.iter().position(|l| l == v) {
+                on_choose(s, i);
+            }
+        })
+        .build(k, layer)
+        .w_full()
+        .shrink()
+}
+
+/// The thinking level as a dropdown. Levels above the agent model's cap (when helmd's list says
+/// it) are left out; the saved level stays listed.
+fn thinking_select(s: &App, k: &Kit, layer: &mut Vec<El>, id: &str, current: &str, cap: Option<&str>) -> El {
+    let levels = thinking_levels(&THINKING, cap, current);
+    let options: Vec<(String, Option<String>)> = levels.iter().map(|l| (l.to_string(), None)).collect();
+    let at = levels.iter().position(|l| *l == current);
+    let cid = id.to_string();
+    value_select(s, k, layer, "thinking", "Thinking", &options, at, move |s: &mut App, i| {
+        if let Some(level) = levels.get(i)
+            && Some(i) != at
+        {
+            s.set_agent_thinking(&cid, level);
+        }
+    })
+}
+
+/// A profile's login state for its dropdown option: "no login", "login expired" (a subscription
+/// token past its expiry; Pi refreshes it on the next run) or "logged in".
+pub fn login_state(p: &crate::protocol::ProfileInfo, now_ms: i64) -> &'static str {
+    if p.credentials.is_empty() {
+        return "no login";
     }
-    r
+    let expired = p.credentials.iter().any(|c| c.expires_at.as_deref().and_then(crate::activity::parse_iso_ms).is_some_and(|t| t < now_ms));
+    if expired { "login expired" } else { "logged in" }
 }
 
 /// The name and alias, saved together ("Rename"); the id stays.
@@ -368,7 +425,7 @@ fn name_block(s: &App, k: &Kit, id: &str) -> El {
         ))
 }
 
-fn profile_block(s: &App, k: &Kit, c: &Agent) -> El {
+fn profile_block(s: &App, k: &Kit, layer: &mut Vec<El>, c: &Agent) -> El {
     let current = c.profile.clone().unwrap_or_else(|| "main".into());
     let mut b = col().key("agent-profile").w_full().gap(6.0).child(label(k, "Profile"));
     b = b.child(crate::ui::para(text(format!("{} profile", crate::profiles::agent_profile_name(&s.profiles, c))).font(k.ty.ui).color(k.c.text_base)));
@@ -387,24 +444,18 @@ fn profile_block(s: &App, k: &Kit, c: &Agent) -> El {
     }
     let all = s.profiles.all();
     if all.len() > 1 {
-        let names: Vec<&str> = all.iter().map(|c| c.name.as_str()).collect();
+        let now = crate::activity::now_ms();
+        let options: Vec<(String, Option<String>)> = all.iter().map(|p| (p.name.clone(), Some(login_state(p, now).to_string()))).collect();
         let ids: Vec<String> = all.iter().map(|c| c.id.clone()).collect();
         let selected = ids.iter().position(|id| *id == current);
         let agent_id = c.id.clone();
-        b = b.child(
-            SegmentedControl::new(&names, selected)
-                .label("Profile")
-                .fit()
-                .on_pick(move |s: &mut App, i, _| {
-                    if let Some(id) = ids.get(i)
-                        && Some(i) != selected
-                    {
-                        s.set_agent_profile(&agent_id, id);
-                    }
-                })
-                .build(k)
-                .key("agent-profile-pick"),
-        );
+        b = b.child(value_select(s, k, layer, "profile", "Profile", &options, selected, move |s: &mut App, i| {
+            if let Some(id) = ids.get(i)
+                && Some(i) != selected
+            {
+                s.set_agent_profile(&agent_id, id);
+            }
+        }));
     }
     b
 }
@@ -463,7 +514,7 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
         body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
     }
     body = body.child(name_block(s, k, id));
-    body = body.child(profile_block(s, k, c));
+    body = body.child(profile_block(s, k, layer, c));
 
     let current = c.thinking.clone().unwrap_or_else(|| "medium".into());
     body = body.child(
@@ -474,7 +525,14 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
             .child(label(k, "Agent model"))
             .child(model_field(s, k, layer, id, "model", "Agent model"))
             .child(label(k, "Thinking"))
-            .child(thinking_row(k, id, &current, s.agent_settings.model(s.agent_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()))),
+            .child(thinking_select(
+                s,
+                k,
+                layer,
+                id,
+                &current,
+                s.agent_settings.model(s.agent_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()),
+            )),
     );
     let mut work_thread = col().key("agent-thread").w_full().gap(6.0).child(label(k, "Thread models"));
     let kinds = [
@@ -656,14 +714,39 @@ mod tests {
     #[test]
     fn thinking_stops_at_the_agent_models_cap() {
         let mut rt = loaded();
-        assert!(rt.find("agent-thinking-max").is_some());
+        press(&mut rt, "agent-thinking-pick-trigger");
+        assert!(rt.find("agent-thinking-pick-scroll-area/scroll/rows/option6").is_some(), "all seven levels");
         rt.update(|s, _| {
             s.agent_settings.fields.insert("model", "cf/clef".into());
         });
         settle(&mut rt);
-        assert!(rt.find("agent-thinking-off").is_some());
-        assert!(rt.find("agent-thinking-max").is_none());
-        assert!(rt.find("agent-thinking-high").is_some(), "the saved level stays visible");
+        // off, plus the saved level.
+        assert!(rt.find("agent-thinking-pick-scroll-area/scroll/rows/option1").is_some());
+        assert!(rt.find("agent-thinking-pick-scroll-area/scroll/rows/option2").is_none());
+    }
+
+    #[test]
+    fn picking_a_thinking_level_saves_it() {
+        let mut rt = loaded();
+        press(&mut rt, "agent-thinking-pick-trigger");
+        assert_eq!(rt.state.agent_settings.open, Some("thinking"));
+        press(&mut rt, "agent-thinking-pick-scroll-area/scroll/rows/option0");
+        assert_eq!(rt.state.agent_settings.open, None);
+        let params = answer(&mut rt, "agent.update", json!({}));
+        assert_eq!(params, json!({ "agentId": "board", "patch": { "thinking": "off" } }));
+    }
+
+    #[test]
+    fn the_profile_select_lists_profiles_with_their_login() {
+        let p = |c: serde_json::Value| {
+            serde_json::from_value::<crate::protocol::ProfileInfo>(json!({ "id": "x", "name": "X", "credentials": c })).unwrap()
+        };
+        assert_eq!(login_state(&p(json!([])), 0), "no login");
+        assert_eq!(login_state(&p(json!([{ "provider": "anthropic", "kind": "oauth", "expiresAt": "2030-01-01T00:00:00.000Z" }])), 0), "logged in");
+        assert_eq!(
+            login_state(&p(json!([{ "provider": "anthropic", "kind": "oauth", "expiresAt": "2000-01-01T00:00:00.000Z" }])), i64::MAX),
+            "login expired"
+        );
     }
 
     #[test]
