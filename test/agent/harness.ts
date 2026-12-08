@@ -282,6 +282,16 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			}),
 		);
 		h.register(
+			"agent.handoffRequest",
+			record("agent.handoffRequest", (p) => ({
+				agentId: p.from,
+				threadId: `${p.from}-agent`,
+				messageId: p.messageId ?? "handoff-1",
+				delivery: "started" as const,
+				toAgentId: p.to,
+			})),
+		);
+		h.register(
 			"thread.stop",
 			record("thread.stop", (p) => ({ thread: ctx.store.updateThread(p.threadId, { state: "stopped" }) })),
 		);

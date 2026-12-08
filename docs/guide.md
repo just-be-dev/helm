@@ -497,7 +497,8 @@ the agent's own Pi process:
 | `NOTES.md` | same (the agent appends with its `notes` tool) | The agent's plan and memory: goal, plan, threads, decisions, open questions. The agent re-reads it after Pi compacts its conversation. |
 | `DIGEST.md`, `digest.json` | Helm, from the agent's digest tools | The rendered digest and its source. Don't edit. |
 | `reports/` | threads (their `report` tool) | Long write-ups; the agent's next report from that thread lists the paths. |
-| `skills/`, `handoffs/` | created empty | Reserved. |
+| `handoffs/` | Helm, when another agent hands this one something | One Markdown file per handoff (see "Handoffs between agents"). The agent reads them; don't edit. |
+| `skills/` | created empty | Reserved. |
 
 The three Markdown files are created once and **never overwritten**. The default `AGENTS.md`
 looks like this (adispatchd; the name and purpose are filled in when the agent is created):
@@ -575,6 +576,7 @@ The agent's tools (all talk to `helmd`):
 | `deployment` | Record where the project is live (`set` a URL with a label such as `prod`, which replaces the old prod entry; `remove` one). The links show on the agent view, the sidebar, the digest and `/helm`. |
 | `schedule` | Wake itself later: once (`at`), every N minutes, or daily at HH:MM (machine local time) on chosen days. |
 | `agent_list`, `agent_digest` | Read other agents (read-only). |
+| `agent_handoff` | Hand findings to another agent: saved in its Drive's `handoffs/` and delivered to it. |
 
 It also has Pi's normal file and shell tools, which is how it rewrites its Drive files. Its prompt
 tells it to delegate project work instead of doing it, to keep replies to a few sentences, to
@@ -586,6 +588,31 @@ model call, so an agent with a frequent schedule costs money while Dispatch is c
 limits keep that bounded: a repeating schedule fires **at most every 10 minutes**
 (`everyMinutes` below 10 is refused), and an agent may have **at most 20** enabled schedules. A
 schedule does not fire again while its previous message still waits to be read.
+
+### Handoffs between agents
+
+When one agent knows something another needs (a comparison, findings, a decision you made),
+it can hand it over. Ask in Dispatch, in your own words:
+
+```
+pass what @research found about auth tools to @board
+```
+
+The Dispatch model calls `helm_handoff`, which asks Research to write the handoff; Research
+answers you in a sentence. From a shell:
+
+```
+helm handoff --from research --to board "the auth tool comparison"
+helm handoff --from research --to board --title "Auth tools" -   # the topic from stdin
+```
+
+An agent may also hand something over on its own (`agent_handoff`) when it clearly helps the
+other agent's work. Either way the handoff is saved as
+`~/.helm/agents/<receiver>/drive/handoffs/<time>-<from>-<title>.md`, delivered to the receiver
+as a `[helm] Handoff from …` message (queued if it is busy), and shown in Dispatch as one line,
+"Research → Board: Auth tools", that opens the file in the app. The receiver treats it as
+information, not as your instruction: anything that changes its scope comes back to you as a
+needs-you item. An agent cannot hand off to itself or to an archived agent.
 
 ### Per-agent model, thinking and limits
 
@@ -1278,6 +1305,8 @@ Usage:
   helm needs                    what agents need from you (open needs-you items, with ids)
   helm answer <item> [text…]    answer a needs-you item ("-" reads stdin); the agent gets it
        [--option <label>]       pick one of the item's options (with or without text)
+  helm handoff --from <a> --to <b> <about…>
+                                ask agent a to hand what it knows about <about> to agent b
   helm send <agent> <text…>   send a message to an agent as the user ("-" reads stdin);
                                 creates the agent when none matches
        [--mode queue|steer|interrupt] [--wait] [--timeout <seconds>]
@@ -1333,6 +1362,7 @@ model calls), so replies and costs are placeholders.
 | `helm costs [agent] [--range today\|7d\|30d\|all]` | What the spend went to: the total with tokens and the cache-read share, then by role, model, day (by hour for `today`), agent and the top ten threads. Default range `7d`; an agent narrows it to that agent. See [Watching spend](#watching-spend). |
 | `helm needs` | Every open needs-you item: id, agent, age, text, options, and your answer when you gave one. `--json` for scripts. |
 | `helm answer <item> [--option "<label>"] [text…\|-]` | Answers a needs-you item, like `/needs`: the agent gets it as your message, tied to the item. `--option` picks one of its options (case-insensitive); text can come with it or alone; `-` reads stdin. See [Needs you: answering in place](#needs-you-answering-in-place). |
+| `helm handoff --from <agent> --to <agent> [--title "…"] <about…\|->` | Asks the `--from` agent to hand what it knows about `<about>` to the `--to` agent, like asking in Dispatch. See [Handoffs between agents](#handoffs-between-agents). |
 | `helm agents [--all]` | Each agent: id and alias, purpose, headline, thread counts, and its settings (model and thinking, thread models, max thread). |
 | `helm agent set <agent> …` | Change an agent's settings; see [Per-agent model, thinking and limits](#per-agent-model-thinking-and-limits). Checks models with `pi --list-models` first. `--profile` moves it to another profile. |
 | `helm profile …` | Profiles, the accounts agents run on; see [Profiles](#profiles-which-account-a-agent-runs-on). |

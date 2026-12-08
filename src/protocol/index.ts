@@ -14,6 +14,7 @@ export * from "./env.ts";
 export * from "./errors.ts";
 export * from "./pi-mcp.ts";
 export * from "./events.ts";
+export * from "./handoffs.ts";
 export * from "./history.ts";
 export * from "./jsonrpc.ts";
 export * from "./methods.ts";

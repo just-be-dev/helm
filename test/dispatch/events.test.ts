@@ -67,6 +67,45 @@ describe("dispatch events", () => {
 		assert.equal(s.cursor, seq);
 	});
 
+	it("a handoff between agents is one line naming both and the file; catch-up summaries keep it", () => {
+		const s = stateWithBoard();
+		const event: HelmEvent = {
+			type: "agent.handoff",
+			seq: ++seq,
+			time,
+			agentId: "board",
+			fromAgentId: "research",
+			handoff: {
+				id: "20260301-120000-research-auth",
+				fromAgentId: "research",
+				fromName: "Research",
+				toAgentId: "board",
+				toName: "board",
+				title: "Auth tools",
+				path: "/d/handoffs/20260301-120000-research-auth.md",
+				time,
+				sourceThreadId: "research-agent",
+				messageId: "h1",
+			},
+		};
+		const shown = interpretEvent(event, s);
+		assert.equal(shown.length, 1);
+		const d = shown[0]?.type === "handoff" ? shown[0].details : undefined;
+		assert.deepEqual(d, {
+			fromAgentId: "research",
+			fromName: "Research",
+			toAgentId: "board",
+			toName: "Board",
+			title: "Auth tools",
+			path: "/d/handoffs/20260301-120000-research-auth.md",
+			seq,
+		});
+		const many: Display[] = [...shown, ...Array.from({ length: 5 }, () => shown[0]!)];
+		const summary = summarizeCatchUp(many, s);
+		const text = summary[0]?.type === "summary" ? summary[0].details.text : "";
+		assert.match(text, /Research handed "Auth tools" to Board/u);
+	});
+
 	it("needs-you: reports added items, and a pure removal as a change without additions", () => {
 		const s = stateWithBoard();
 		const added = interpretEvent(digest("board", [["n1", "Merge PR #41?"]]), s);

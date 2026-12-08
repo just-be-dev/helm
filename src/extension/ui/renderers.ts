@@ -16,6 +16,7 @@ import {
 	HELM_MESSAGE,
 	type HelmAnswerDetails,
 	type HelmNeedsYouDetails,
+	type HelmHandoffDetails,
 	type HelmNoticeDetails,
 	type HelmReplyDetails,
 	type HelmRoutedDetails,
@@ -387,6 +388,16 @@ export const renderNotice: Renderer<HelmNoticeDetails> = (d, opts, theme, fallba
 	return new Text(`${s.fg(look.tone, look.icon)} ${body}${refs ? s.fg("dim", `  ${refs}`) : ""}`, opts.pad, 0);
 };
 
+export const renderHandoff: Renderer<HelmHandoffDetails> = (d, opts, theme, fallback) => {
+	const s = themeStyle(theme);
+	const from = oneLine(str(d?.fromName)) || str(d?.fromAgentId);
+	const to = oneLine(str(d?.toName)) || str(d?.toAgentId);
+	if (!from || !to) return fallbackText(fallback, opts.pad, s, "handoff");
+	const head = `${s.fg("accent", "⇢")} ${s.fg("muted", `${from} → ${to}:`)} ${oneLine(str(d?.title))}`;
+	const path = str(d?.path);
+	return new Text(opts.expanded && path ? `${head}\n  ${s.fg("dim", path)}` : head, opts.pad, 0);
+};
+
 // ------------------------------------------------------------------ ui views
 
 export const renderDigestView: Renderer<DigestViewData> = (d, opts, theme, fallback) => {
@@ -449,6 +460,7 @@ const RENDERERS: Record<string, Renderer<never>> = {
 	[HELM_MESSAGE.needsYou]: renderNeedsYou,
 	[HELM_MESSAGE.answer]: renderAnswer,
 	[HELM_MESSAGE.notice]: renderNotice,
+	[HELM_MESSAGE.handoff]: renderHandoff,
 	[UI_ENTRY.digest]: renderDigestView,
 	[UI_ENTRY.thread]: renderThreadView,
 	[UI_ENTRY.dashboard]: renderDashboardView,

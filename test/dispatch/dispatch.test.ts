@@ -769,6 +769,32 @@ describe("Dispatch module", () => {
 		assert.match(tool.content[0]?.text ?? "", /max threads: 4/u);
 	});
 
+	it("helm_handoff asks the source agent for the escalated message, once; refuses unknown and same agents", async () => {
+		classifier.answer = () => scores({ board: 0.5, docs: 0.5 });
+		await pi.input("pass what docs found about the release to board");
+		const hint = pi.messagesOf(ROUTE_HINT)[0]?.details as { messageId: string };
+		const tool = pi.tools.get("helm_handoff")!;
+		const bad = (await tool.execute("t0", { from: "docs", to: "nobody", about: "x" })) as { isError?: boolean };
+		assert.equal(bad.isError, true);
+		const same = (await tool.execute("t0", { from: "docs", to: "Docs", about: "x" })) as { isError?: boolean };
+		assert.equal(same.isError, true);
+		assert.equal(world.handoffRequests.length, 0);
+
+		const done = (await tool.execute("t1", { from: "docs", to: "board", about: "the release findings" })) as {
+			isError?: boolean;
+			terminate?: boolean;
+		};
+		assert.equal(done.isError, undefined);
+		assert.equal(done.terminate, true);
+		assert.deepEqual(world.handoffRequests, [
+			{ from: "docs", to: "board", about: "the release findings", messageId: hint.messageId },
+		]);
+		// The escalated message is handled: a route to the source agent, so its reply answers it.
+		const logged = await waitFor(() => decisions().find((d) => d.messageId === hint.messageId && d.target === "docs"));
+		assert.equal(logged.step, "escalation");
+		assert.equal(world.sends.length, 0);
+	});
+
 	it("escalation tools: helm_route sends the escalated message once; helm_agent_create creates", async () => {
 		classifier.answer = () => scores({ board: 0.5, docs: 0.5 });
 		await pi.input("polish the release notes");

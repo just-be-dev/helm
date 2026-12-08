@@ -24,7 +24,8 @@ use crate::command::{self, Phase};
 use crate::links;
 use crate::needs::{self, ItemState};
 use crate::protocol::{
-    AgentDigest, DispatchItem, DispatchNotice, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, ReplyQuestion, RoutedDetails, details,
+    AgentDigest, DispatchItem, DispatchNotice, HandoffDetails, ImageRef, NeedsYouDetails, NoticeDetails, OutputFile, ReplyDetails, ReplyQuestion,
+    RoutedDetails, details,
 };
 use crate::state::{App, Entry};
 use crate::ui::{self, plain};
@@ -195,6 +196,8 @@ pub enum Item<'a> {
     /// A needs-you card (its answers fold into it); open items also show in the pinned strip.
     Needs(&'a DispatchItem, NeedsYouDetails, needs::Card),
     Lines(Lines),
+    /// One agent handed information to another: a line that opens the handoff file.
+    Handoff(&'a DispatchItem, HandoffDetails),
 }
 
 impl Item<'_> {
@@ -203,6 +206,7 @@ impl Item<'_> {
             Item::Talk(t) => &t.key,
             Item::Needs(i, ..) => &i.entry_id,
             Item::Lines(l) => l.lines.first().map(|l| l.key.as_str()).unwrap_or(""),
+            Item::Handoff(i, _) => &i.entry_id,
         }
     }
 
@@ -212,6 +216,7 @@ impl Item<'_> {
             Item::Talk(t) => &t.last,
             Item::Needs(i, ..) => &i.timestamp,
             Item::Lines(l) => l.lines.last().map(|l| l.time.as_str()).unwrap_or(""),
+            Item::Handoff(i, _) => &i.timestamp,
         }
     }
 }
@@ -359,6 +364,12 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
         }
         // An answer shows on its conversation and its card leaves the pinned strip: no row.
         "helm-answer" => {}
+        "helm-handoff" => {
+            let d: HandoffDetails = details(item).unwrap_or_default();
+            if !d.path.is_empty() {
+                out.push(Item::Handoff(item, d));
+            }
+        }
         "helm-notice" => {
             let d: NoticeDetails = details(item).unwrap_or_default();
             let text = if d.text.is_empty() { item.text.clone() } else { d.text.clone() };
@@ -868,7 +879,26 @@ fn item_view(s: &App, k: &Kit, item: &Item<'_>, card: bool, offset: i64) -> El {
         Item::Talk(t) => talk_line(k, t, offset),
         Item::Needs(i, d, c) => needs_item(s, k, i, d, c, card, offset),
         Item::Lines(l) => lines_view(s, k, l, s.feed.is_open(item.key()), offset),
+        Item::Handoff(i, d) => handoff_row(k, i, d, offset),
     }
+}
+
+/// "Research → Helm: title": a click opens the handoff file in the panel.
+fn handoff_row(k: &Kit, item: &DispatchItem, d: &HandoffDetails, offset: i64) -> El {
+    let what = format!("→ {}: {}", d.to_name, plain(&d.title));
+    let file = OutputFile {
+        path: d.path.clone(),
+        thread_id: String::new(),
+        kind: "file".into(),
+        title: Some(d.title.clone()),
+        time: item.timestamp.clone(),
+        ..Default::default()
+    };
+    let agent = d.to_agent_id.clone();
+    compact_row(k, format!("feed-{}", item.entry_id), ("⇢", k.c.text_accent), &d.from_name, &what, &[], &clock(&item.timestamp, offset))
+        .role("button")
+        .label(format!("Open the handoff from {} to {}", d.from_name, d.to_name))
+        .on_press(move |s: &mut App| s.open_output(&agent, &file))
 }
 
 /// Who a talk is with: the agents that replied or were addressed, else Helm (Dispatch).
@@ -1847,6 +1877,7 @@ mod tests {
                 Item::Talk(t) => format!("talk:{}+{}r+{}h", t.key, t.replies.len(), t.helm.len()),
                 Item::Needs(i, ..) => format!("needs:{}", i.entry_id),
                 Item::Lines(l) => format!("{:?}:{}", l.kind, l.lines.len()),
+                Item::Handoff(i, d) => format!("handoff:{}:{}>{}", i.entry_id, d.from_agent_id, d.to_agent_id),
             })
             .collect()
     }
@@ -1992,6 +2023,16 @@ mod tests {
         );
         let items = [open, answered, empty, answer];
         assert_eq!(kinds(&feed(&items)), ["needs:c"]);
+    }
+
+    #[test]
+    fn a_handoff_is_its_own_row_and_needs_a_file() {
+        let d = json!({ "fromAgentId": "research", "fromName": "Research", "toAgentId": "board", "toName": "Board",
+                        "title": "Auth tools", "path": "/d/handoffs/x.md", "seq": 3 });
+        let mut no_path = d.clone();
+        no_path["path"] = json!("");
+        let items = [helm("h1", "2026-11-24T17:30:00Z", "helm-handoff", d), helm("h2", "2026-11-24T17:31:00Z", "helm-handoff", no_path)];
+        assert_eq!(kinds(&feed(&items)), ["handoff:h1:research>board"]);
     }
 
     #[test]

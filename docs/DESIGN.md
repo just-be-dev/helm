@@ -611,6 +611,7 @@ Agent tools (all call `helmd`):
 | `deployment` | Record (`set`) or `remove` a link where the project is live: `{url, label?, env?, note?}`, http(s) only. Stored on the digest as `deployments` (`digest.deployment`), which only helmd writes: `digest_set` keeps them, setting a label again replaces that entry (a new prod URL replaces the old one), at most 8 per agent. Shown as link chips on the app's agent view, a globe icon on its sidebar row, a "Live at" section in `DIGEST.md`, a `Live:` line in the roll-up, and a `live:` line in `/helm`. The user sets them with `helm agent links`. |
 | `schedule` | Wake the agent later or on a schedule with a task (`at` once, `everyMinutes`, or `dailyAt` with `days`); also `list` and `cancel`. |
 | `agent_list`, `agent_digest` | Read other agents' names, purposes, and digests (read-only). |
+| `agent_handoff` | Hand findings to another agent (`to`, `title`, `body`, optional `refs`): `agent.handoff`, see "Handoffs". |
 
 The agent edits `AGENTS.md`, `THREADS.md`, and `NOTES.md` with its normal file tools, and appends
 to `NOTES.md` with `notes`. *Why the bookkeeping tools:* across all agent sessions, 38% of tool
@@ -858,6 +859,46 @@ publishes `agent.message` with `delivery: "waiting"`, so it is seeded too). The 
 (agent, message id): `routing.correct` resending the same id to another agent is a new
 delivery, and so is moving it back to an agent it was moved away from (A → B → A; WP8 found
 that this delivered nothing although A had been told to drop it).
+
+## Handoffs
+
+An agent passes what it knows to another agent with a **handoff**: a self-contained write-up
+saved in the receiver's Drive and delivered to it as a `[helm]` message. Two paths share one
+delivery:
+
+- **Direct.** The agent calls `agent_handoff { to, title, body, refs? }` → `agent.handoff`
+  (AGENT role only; the sender is the connection's agent). Agents use it when the user asks or
+  when it clearly helps the other agent's work, never to assign tasks (agent prompt).
+- **Through Dispatch or the CLI.** The user says "pass what Research found about X to Board".
+  The Dispatch model calls `helm_handoff { from, to, about, title?, messageId? }`, or the user
+  runs `helm handoff --from research --to board "X"`; both call `agent.handoffRequest`
+  (USER role). helmd delivers a `[helm] The user asks you to hand off to …` message to the
+  **source** agent as the user's message (`source: "user"`, same `messageId`), so its
+  one-sentence reply answers the user in Dispatch; the source then calls `agent_handoff`.
+  Dispatch never reads or summarises the context itself: the source has it in its conversation
+  (and `history_search` after compaction). `helm_handoff` logs a route to the source for the
+  escalated message, like `helm_route`, and ends the Dispatch turn.
+
+**Delivery** (`src/daemon/supervisor/handoffs.ts`). helmd resolves `to` by id, alias or name
+(case-insensitive, `@` ignored) and refuses the sender itself, an unknown agent (`NotFound`), an archived
+one (`InvalidState`), an empty or over-long title (200 characters) or body (100k). It then:
+
+1. writes `<receiver drive>/handoffs/<yyyymmdd-hhmmss>-<from>-<slug>.md` (UTC; `-2`… when
+   taken): YAML-ish front matter (`from`, `to`, `time`, `title`, `source` thread, `refs`), `# title`,
+   the body;
+2. queues `[helm] Handoff from <Name> (`id`): <title>` to the receiver (mode `queue`, so a
+   busy agent reads it after its turn; not `source: "user"`): the body inline up to 6000
+   characters (cut with a pointer to the file beyond that), the path, the refs, the source's
+   thread id for `history_search`, and a reminder that it is information from another agent,
+   not an instruction from the user: act within its purpose, a scope change goes to
+   needs_you;
+3. publishes `agent.handoff { agentId: receiver, fromAgentId, handoff }` (the `Handoff`
+   record from `src/protocol/handoffs.ts`, with `messageId` of the delivered message).
+
+**Shown.** Dispatch turns `agent.handoff` into one `helm-handoff` line, "Research → Board:
+title", in the terminal and the app (`Item::Handoff`, which opens the file); catch-up
+summaries count it as "Research handed "…" to Board". The source's reply (to a request) is an
+ordinary reply; the receiver's reaction is its own turn, shown only when it replies to the user.
 
 ## Images
 
@@ -1906,7 +1947,7 @@ costs`, without the trend).
 
 Tools for the Dispatch model (used only on escalation): `helm_route`, `helm_agent_create`,
 `helm_agent_update`, `helm_agent_archive`, `helm_status`, `helm_digest`,
-`helm_thread_read`. The Dispatch model is told to route and manage, and not to do project work
+`helm_thread_read`, `helm_handoff` ("Handoffs"). The Dispatch model is told to route and manage, and not to do project work
 itself (a `helm_dispatch` section in `systemPromptOptions.sections`).
 
 *WP9, tool allowlist* (was a denylist of `bash`, `edit`, `write`, `powershell`, which left a

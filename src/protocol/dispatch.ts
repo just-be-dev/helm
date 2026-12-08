@@ -20,6 +20,7 @@ export const DISPATCH_ITEM_TYPES = [
 	"helm-needs-you",
 	"helm-answer",
 	"helm-notice",
+	"helm-handoff",
 ] as const;
 
 /**

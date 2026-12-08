@@ -29,6 +29,12 @@ import {
 	sameModel,
 } from "../../protocol/thread-models.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
+import {
+	HANDOFF_ABOUT_MAX_CHARS,
+	HANDOFF_BODY_MAX_CHARS,
+	HANDOFF_TITLE_MAX_CHARS,
+	type Handoff,
+} from "../../protocol/handoffs.ts";
 import type {
 	AgentCreateParams,
 	AgentCreateResult,
@@ -68,7 +74,7 @@ import { answerSummary } from "../../store/digest.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { dispatchPiInput, gcPiDirs, leasePiDir, piChildEnv, planChildPiDir } from "../../store/pi-dirs.ts";
 import { agentSetting, editMcpConfig, isEmptyMcpConfig, type McpEdit } from "../../protocol/pi-mcp.ts";
-import { readJson, writeJsonAtomic } from "../../store/fs.ts";
+import { readJson, writeFileAtomic, writeJsonAtomic } from "../../store/fs.ts";
 import { readProfiles } from "../../store/profiles.ts";
 import { agentThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
@@ -78,6 +84,7 @@ import { indexReport } from "./artifact-handlers.ts";
 import type { Digests } from "./digests.ts";
 import { askedFrom, validateDigestInput } from "./digests.ts";
 import { firstAgentMessage, movedMessageNote, movedPartNote, needsYouAnswerMessage } from "./messages.ts";
+import { handoffFileId, handoffMarkdown, handoffMessage, handoffRequestMessage } from "./handoffs.ts";
 import { Mutex } from "./mutex.ts";
 import type { Scheduler } from "./scheduler.ts";
 import { SeenMessages } from "./seen-messages.ts";
@@ -934,6 +941,94 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (params.messageId) options.messageId = params.messageId;
 		if (images.length > 0) options.images = images;
 		return sendToAgent(agent, text, options);
+	});
+
+	// ---------------------------------------------------------- handoffs (DESIGN.md "Handoffs")
+
+	/** An agent by id, alias or name (case-insensitive, a leading @ ignored), archived ones included. */
+	const agentByRef = (ref: unknown, name: string): Agent => {
+		const wanted = requireString(ref, name).replace(/^@/, "").toLowerCase();
+		const all = store.listAgents({ includeArchived: true });
+		const found =
+			all.find((a) => a.id === wanted) ??
+			all.find((a) => a.alias?.toLowerCase() === wanted) ??
+			all.find((a) => a.name.toLowerCase() === wanted);
+		if (!found) throw notFound(`agent "${wanted}"`);
+		return found;
+	};
+
+	/** The two ends of a handoff, refused when they are the same or one is archived. */
+	const handoffEnds = (from: Agent, toRef: unknown): Agent => {
+		const to = agentByRef(toRef, "to");
+		if (to.id === from.id) throw invalidParams(`${from.name} cannot hand off to itself`);
+		if (to.state === "archived") throw invalidState(`agent ${to.id} is archived`);
+		if (from.state === "archived") throw invalidState(`agent ${from.id} is archived`);
+		return to;
+	};
+
+	reg.register("agent.handoff", async (params, h) => {
+		const from = writableAgent(h, undefined);
+		const to = handoffEnds(from, params.to);
+		const title = requireString(params.title, "title").replace(/\s+/g, " ");
+		if (title.length > HANDOFF_TITLE_MAX_CHARS)
+			throw invalidParams(`title is longer than ${HANDOFF_TITLE_MAX_CHARS} characters`);
+		const body = requireString(params.body, "body");
+		if (body.length > HANDOFF_BODY_MAX_CHARS)
+			throw invalidParams(
+				`body is longer than ${HANDOFF_BODY_MAX_CHARS} characters; save the details in a file and name it in refs`,
+			);
+		if (params.refs !== undefined && !Array.isArray(params.refs)) throw invalidParams("refs must be a list");
+		const refs = (params.refs ?? []).map((r) => String(r).trim()).filter((r) => r.length > 0);
+		const dir = store.agentPaths(to.id).handoffs;
+		mkdirSync(dir, { recursive: true });
+		const time = new Date().toISOString();
+		const id = handoffFileId(dir, time, from.id, title);
+		const handoff: Handoff = {
+			id,
+			fromAgentId: from.id,
+			fromName: from.name,
+			toAgentId: to.id,
+			toName: to.name,
+			title,
+			path: join(dir, `${id}.md`),
+			time,
+			sourceThreadId: from.threadId,
+			messageId: randomUUID(),
+		};
+		if (refs.length > 0) handoff.refs = refs;
+		writeFileAtomic(handoff.path, handoffMarkdown(handoff, body));
+		let delivery: DeliveryOutcome;
+		try {
+			const sent = await sendToAgent(to, handoffMessage(handoff, body), {
+				fromUser: false,
+				messageId: handoff.messageId,
+			});
+			delivery = sent.delivery;
+		} catch (error) {
+			// PiError: helmd kept the message for the receiver's next run (see sendToAgent).
+			if (!(error instanceof HelmError && error.code === ErrorCode.PiError)) throw error;
+			delivery = "waiting";
+		}
+		ctx.publish({ type: "agent.handoff", agentId: to.id, threadId: to.threadId, fromAgentId: from.id, handoff });
+		ctx.log.info(`handoff ${from.id} → ${to.id}: ${title} (${delivery})`);
+		return { handoff, delivery };
+	});
+
+	reg.register("agent.handoffRequest", async (params) => {
+		const from = agentByRef(params.from, "from");
+		const to = handoffEnds(from, params.to);
+		const about = requireString(params.about, "about");
+		if (about.length > HANDOFF_ABOUT_MAX_CHARS)
+			throw invalidParams(`about is longer than ${HANDOFF_ABOUT_MAX_CHARS} characters`);
+		const title = typeof params.title === "string" && params.title.trim() ? params.title.trim() : undefined;
+		const options: Parameters<typeof sendToAgent>[2] = { fromUser: true };
+		if (params.messageId) options.messageId = params.messageId;
+		const sent = await sendToAgent(
+			from,
+			handoffRequestMessage({ from, to, about, ...(title ? { title } : {}) }),
+			options,
+		);
+		return { ...sent, toAgentId: to.id };
 	});
 
 	// ---------------------------------------------------------- threads

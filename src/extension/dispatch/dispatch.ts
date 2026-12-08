@@ -41,6 +41,7 @@ import type { HelmExtension } from "../context.ts";
 import {
 	HELM_MESSAGE,
 	type HelmNeedsYouDetails,
+	type HelmHandoffDetails,
 	type HelmNoticeDetails,
 	type HelmReplyDetails,
 	type HelmRoutedDetails,
@@ -267,6 +268,8 @@ export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSe
 			restored.replies.push({ ...reply, at });
 		} else if (entry.customType === HELM_MESSAGE.needsYou) {
 			seen((raw as HelmNeedsYouDetails).seq);
+		} else if (entry.customType === HELM_MESSAGE.handoff) {
+			seen((raw as HelmHandoffDetails).seq);
 		} else if (entry.customType === HELM_MESSAGE.notice) {
 			const notice = raw as HelmNoticeDetails;
 			seen(notice.seq);
@@ -1486,6 +1489,7 @@ export class Dispatch {
 				else if (d.type === "needsYou") this.emitter.needsYou(d.details);
 				else if (d.type === "answer") this.emitter.answer(d.details);
 				else if (d.type === "notice") this.emitter.notice(d.details);
+				else if (d.type === "handoff") this.emitter.handoff(d.details);
 				else this.emitter.noticeMessage(d.details);
 			} catch {
 				// a stale session after replacement; the next session catches up from the cursor

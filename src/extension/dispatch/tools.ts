@@ -21,6 +21,7 @@ export const DISPATCH_TOOLS = [
 	"helm_status",
 	"helm_digest",
 	"helm_thread_read",
+	"helm_handoff",
 ] as const;
 
 type Details = Record<string, unknown>;
@@ -465,6 +466,74 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 				return ok(markdown || "(empty digest)");
 			} catch (error) {
 				return fail(`could not read the digest: ${errorText(error)}`);
+			}
+		},
+	});
+
+	pi.registerTool({
+		name: "helm_handoff",
+		label: "Hand off between agents",
+		description:
+			"Pass what one agent knows to another: Helm asks the source agent (`from`) to write a self-contained handoff about `about` and send it to `to` with its agent_handoff tool. The source has the context in its own conversation, so you do not read or summarise it yourself. The handoff lands in the receiver's Drive and shows as a line in this thread; the source's one-sentence reply answers the user. Pass `messageId` (from the router hint) for the user's message this handles.",
+		promptSnippet: "Ask one agent to hand its findings or context to another agent",
+		promptGuidelines: [
+			"Use helm_handoff when the user asks to pass, share, forward or hand off what one agent found or knows to another agent; not helm_route.",
+		],
+		parameters: Type.Object({
+			from: Type.String({ description: "The agent that has the information: id, alias, or name" }),
+			to: Type.String({ description: "The agent that should receive it: id, alias, or name" }),
+			about: Type.String({
+				description: "What to hand off, in the user's words (the subject, and anything they said to include)",
+			}),
+			title: Type.Optional(Type.String({ description: "A title to suggest (the source may pick a better one)" })),
+			messageId: Type.Optional(
+				Type.String({ description: "Id of the escalated message (from the router hint) this handles." }),
+			),
+		}),
+		async execute(_id, params) {
+			try {
+				const from = await dispatch.resolveAgent(params.from);
+				if (!from.ok) return fail(from.error);
+				const to = await dispatch.resolveAgent(params.to);
+				if (!to.ok) return fail(to.error);
+				if (from.agent.agent.id === to.agent.agent.id) return fail("from and to are the same agent");
+				const picked = pickEscalation(dispatch, params.messageId);
+				if (!picked.ok) return fail(picked.error);
+				const escalation = picked.escalation?.routedTo === undefined ? picked.escalation : undefined;
+				const messageId = escalation?.messageId ?? `m-${crypto.randomUUID()}`;
+				const request: { from: string; to: string; about: string; messageId: string; title?: string } = {
+					from: from.agent.agent.id,
+					to: to.agent.agent.id,
+					about: params.about,
+					messageId,
+				};
+				if (params.title?.trim()) request.title = params.title.trim();
+				const client = await dispatch.client();
+				// helmd publishes agent.message before it answers: the echo must already count as ours.
+				dispatch.state.markOwn(messageId);
+				const sent = await client.request("agent.handoffRequest", request);
+				// The user's message went to the source agent (framed as a handoff request): its reply answers it.
+				if (escalation) {
+					dispatch.recordRouted(
+						{
+							agentId: sent.agentId,
+							text: escalation.text,
+							mode: "queue",
+							messageId,
+							step: "escalation",
+							note: `handoff request to ${to.agent.agent.id}`,
+						},
+						sent,
+					);
+				}
+				const fromName = from.agent.agent.name;
+				return ok(
+					`Asked ${fromName} to hand off to ${to.agent.agent.name} (${sent.delivery}). The handoff shows in this thread when it is sent, and ${fromName}'s reply answers the user; you do not need to add anything.`,
+					{ agentId: sent.agentId, toAgentId: sent.toAgentId, messageId: sent.messageId, delivery: sent.delivery },
+					true,
+				);
+			} catch (error) {
+				return fail(`could not ask for the handoff: ${errorText(error)}`);
 			}
 		},
 	});

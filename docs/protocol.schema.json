@@ -2643,6 +2643,165 @@
 			],
 			"additionalProperties": true
 		},
+		"AgentHandoffParams": {
+			"type": "object",
+			"properties": {
+				"to": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"body": {
+					"type": "string"
+				},
+				"refs": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"to",
+				"title",
+				"body"
+			],
+			"additionalProperties": true
+		},
+		"Handoff": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"fromAgentId": {
+					"type": "string"
+				},
+				"fromName": {
+					"type": "string"
+				},
+				"toAgentId": {
+					"type": "string"
+				},
+				"toName": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"path": {
+					"type": "string"
+				},
+				"time": {
+					"type": "string"
+				},
+				"sourceThreadId": {
+					"type": "string"
+				},
+				"refs": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"messageId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"fromAgentId",
+				"fromName",
+				"toAgentId",
+				"toName",
+				"title",
+				"path",
+				"time",
+				"sourceThreadId",
+				"messageId"
+			],
+			"additionalProperties": true
+		},
+		"AgentHandoffResult": {
+			"type": "object",
+			"properties": {
+				"handoff": {
+					"$ref": "#/$defs/Handoff"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				}
+			},
+			"required": [
+				"handoff",
+				"delivery"
+			],
+			"additionalProperties": true
+		},
+		"AgentHandoffRequestParams": {
+			"type": "object",
+			"properties": {
+				"from": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				},
+				"about": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"from",
+				"to",
+				"about"
+			],
+			"additionalProperties": true
+		},
+		"AgentHandoffRequestResult": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				},
+				"duplicate": {
+					"type": "boolean"
+				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageRef"
+					}
+				},
+				"toAgentId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agentId",
+				"threadId",
+				"messageId",
+				"delivery",
+				"toAgentId"
+			],
+			"additionalProperties": true
+		},
 		"ThreadStartParams": {
 			"type": "object",
 			"properties": {
@@ -4121,6 +4280,7 @@
 				"agent.changed",
 				"agent.message",
 				"agent.reply",
+				"agent.handoff",
 				"question.closed",
 				"thread.created",
 				"thread.state",
@@ -10147,6 +10307,38 @@
 					],
 					"additionalProperties": true
 				},
+				"agent.handoff": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/AgentHandoffParams"
+						},
+						"result": {
+							"$ref": "#/$defs/AgentHandoffResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"agent.handoffRequest": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/AgentHandoffRequestParams"
+						},
+						"result": {
+							"$ref": "#/$defs/AgentHandoffRequestResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"thread.start": {
 					"type": "object",
 					"properties": {
@@ -11733,6 +11925,8 @@
 				"agent.unarchive",
 				"agent.delete",
 				"agent.send",
+				"agent.handoff",
+				"agent.handoffRequest",
 				"thread.start",
 				"thread.list",
 				"thread.get",
@@ -12181,6 +12375,44 @@
 				"text",
 				"inReplyToUser",
 				"needsYouChanged"
+			],
+			"additionalProperties": true
+		},
+		"AgentHandoffEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"agent.handoff"
+					]
+				},
+				"fromAgentId": {
+					"type": "string"
+				},
+				"handoff": {
+					"$ref": "#/$defs/Handoff"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"agentId",
+				"type",
+				"fromAgentId",
+				"handoff"
 			],
 			"additionalProperties": true
 		},
@@ -13134,6 +13366,9 @@
 				},
 				{
 					"$ref": "#/$defs/AgentReplyEvent"
+				},
+				{
+					"$ref": "#/$defs/AgentHandoffEvent"
 				},
 				{
 					"$ref": "#/$defs/QuestionClosedEvent"

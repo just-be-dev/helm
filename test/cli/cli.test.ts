@@ -176,6 +176,21 @@ describe("CLI against helmd", () => {
 		await assert.rejects(runCli(["network", "check"], captureIO(env)), /usage: helm network retry/);
 	});
 
+	it("handoff asks the source agent through agent.handoffRequest", async () => {
+		const io = captureIO(env);
+		const args = ["handoff", "--from", "research", "--to", "board", "--title", "Auth", "the", "auth", "comparison"];
+		assert.equal(await runCli(args, io), 0);
+		assert.match(io.out.join(""), /Asked research to hand off to board \(started\)/);
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			from: "research",
+			to: "board",
+			about: "the auth comparison",
+			title: "Auth",
+		});
+		await assert.rejects(runCli(["handoff", "--to", "board", "x"], captureIO(env)), /usage: helm handoff/);
+		await assert.rejects(runCli(["handoff", "--from", "a", "--to", "b"], captureIO(env)), /usage: helm handoff/);
+	});
+
 	it("status, agents, threads, and digest print text and JSON", async () => {
 		let io = captureIO(env);
 		assert.equal(await runCli(["status"], io), 0);

@@ -847,7 +847,7 @@ function agentList(ctx: AgentToolContext) {
 		name: "agent_list",
 		label: "List agents",
 		description:
-			"List all agents in Helm (you included): name, id, alias, purpose, headline, and thread counts. Read-only. Use it to check whether another agent already owns some work, or to tell the user who does. You cannot direct other agents' threads.",
+			"List all agents in Helm (you included): name, id, alias, purpose, headline, and thread counts. Read-only. Use it to check whether another agent already owns some work, or to tell the user who does. You cannot direct other agents' threads; to pass another agent information, use agent_handoff.",
 		promptSnippet: "List all agents with their purposes and headlines (read-only)",
 		parameters: Type.Object({}),
 		async execute() {
@@ -885,6 +885,46 @@ function agentDigest(ctx: AgentToolContext) {
 	});
 }
 
+function agentHandoff(ctx: AgentToolContext) {
+	return defineHelmTool({
+		name: "agent_handoff",
+		label: "Hand off to agent",
+		description:
+			"Hand information to another agent: findings, a comparison, a decision the user made, context its work needs. Helm saves it in the other agent's Drive (handoffs/) and delivers it to that agent as a [helm] message (queued while it is busy); the user sees a line for it in Dispatch. The receiver has seen none of your conversation, so write `body` as a self-contained write-up: what you found, why it matters to that agent, the evidence and sources (files, links, artifacts; list them in `refs` too), so it needs nothing else. It is information, not orders: the receiver acts on it within its own purpose. Not for yourself, and not for archived agents.",
+		promptSnippet: "Hand findings or context to another agent (saved in its Drive and delivered)",
+		parameters: Type.Object({
+			to: Type.String({ description: "The receiving agent: id, alias, or name (see agent_list)." }),
+			title: Type.String({ description: "One line naming what it is about (at most 200 characters)." }),
+			body: Type.String({
+				description:
+					"The write-up, in Markdown, self-contained: the receiver knows nothing of your conversation. Findings first, then the reasons and sources.",
+			}),
+			refs: Type.Optional(
+				Type.Array(Type.String(), {
+					description: "Sources the receiver can open: file paths, artifact links (helm://artifact/…), URLs.",
+				}),
+			),
+		}),
+		async execute(_id, params) {
+			const request: { to: string; title: string; body: string; refs?: string[] } = {
+				to: params.to,
+				title: params.title,
+				body: params.body,
+			};
+			if (params.refs?.length) request.refs = params.refs;
+			const result = await callHelm(ctx.client, "agent.handoff", request);
+			const h = result.handoff;
+			const how =
+				result.delivery === "waiting"
+					? "Helm keeps it for its next run"
+					: result.delivery === "queued"
+						? "it reads it after its current turn"
+						: "delivered";
+			return textResult(`Handed off to ${h.toName} (${how}). Saved as ${h.path}.`, result);
+		},
+	});
+}
+
 /** All agent tools, in the order the model sees them. */
 export function agentTools(ctx: AgentToolContext): ToolDefinition[] {
 	const tools = [
@@ -907,6 +947,7 @@ export function agentTools(ctx: AgentToolContext): ToolDefinition[] {
 		schedule(ctx),
 		agentList(ctx),
 		agentDigest(ctx),
+		agentHandoff(ctx),
 		artifactPublish(ctx),
 		artifactReply(ctx),
 		shareFile(ctx),
@@ -937,6 +978,7 @@ export const AGENT_TOOL_NAMES = [
 	"schedule",
 	"agent_list",
 	"agent_digest",
+	"agent_handoff",
 	ARTIFACT_TOOL_NAME,
 	ARTIFACT_REPLY_TOOL_NAME,
 	SHARE_FILE_TOOL_NAME,

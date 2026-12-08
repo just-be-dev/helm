@@ -91,6 +91,7 @@ import {
 	DispatchUnsubscribeResult,
 } from "./dispatch.ts";
 import { HelmEvent, HelmEventType } from "./events.ts";
+import { Handoff } from "./handoffs.ts";
 import {
 	HistoryReadParams,
 	HistoryReadResult,
@@ -676,6 +677,56 @@ export const AgentSendResult = MutableStruct({
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
 }).annotate({ identifier: "AgentSendResult" });
 export interface AgentSendResult extends Schema.Schema.Type<typeof AgentSendResult> {}
+
+/**
+ * An agent hands something off to another agent (DESIGN.md "Handoffs"). The sender is always the
+ * calling agent. helmd writes the file into the receiver's Drive (`handoffs/`), delivers a
+ * `[helm] Handoff from …` message (queued while the receiver is busy) and publishes
+ * `agent.handoff`. Refused: a handoff to oneself, an unknown or archived receiver.
+ */
+export const AgentHandoffParams = MutableStruct({
+	/** The receiving agent: id, alias, or name (case-insensitive). */
+	to: Schema.String,
+	/** One line, at most `HANDOFF_TITLE_MAX_CHARS`. */
+	title: Schema.String,
+	/** A self-contained write-up (Markdown), at most `HANDOFF_BODY_MAX_CHARS`. */
+	body: Schema.String,
+	/** Sources the receiver can open: file paths, artifact links, history refs. */
+	refs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+}).annotate({ identifier: "AgentHandoffParams" });
+export interface AgentHandoffParams extends Schema.Schema.Type<typeof AgentHandoffParams> {}
+export const AgentHandoffResult = MutableStruct({
+	handoff: Handoff,
+	/** How the message reached the receiver (`waiting`: helmd keeps it for its next run). */
+	delivery: DeliveryOutcome,
+}).annotate({ identifier: "AgentHandoffResult" });
+export interface AgentHandoffResult extends Schema.Schema.Type<typeof AgentHandoffResult> {}
+
+/**
+ * The user asks one agent to hand something off to another (Dispatch's `helm_handoff`, `helm
+ * handoff`): helmd delivers the request to the source agent as the user's message (a `[helm]`
+ * note quoting `about`), and the source writes the handoff with `agent_handoff`. The source has
+ * the context in its own conversation, so nobody has to summarise a transcript from outside.
+ */
+export const AgentHandoffRequestParams = MutableStruct({
+	/** The agent that knows: id, alias, or name. */
+	from: Schema.String,
+	/** The agent that should receive it: id, alias, or name. */
+	to: Schema.String,
+	/** What to hand off, in the user's words. */
+	about: Schema.String,
+	/** A title to suggest to the source agent. */
+	title: Schema.optionalKey(Schema.String),
+	/** Correlation id (the user's message id, so the source's reply answers it); idempotent like `agent.send`. */
+	messageId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "AgentHandoffRequestParams" });
+export interface AgentHandoffRequestParams extends Schema.Schema.Type<typeof AgentHandoffRequestParams> {}
+export const AgentHandoffRequestResult = MutableStruct({
+	...AgentSendResult.fields,
+	/** The resolved receiving agent. */
+	toAgentId: Schema.String,
+}).annotate({ identifier: "AgentHandoffRequestResult" });
+export interface AgentHandoffRequestResult extends Schema.Schema.Type<typeof AgentHandoffRequestResult> {}
 
 // ---------------------------------------------------------------- threads
 
@@ -1419,6 +1470,14 @@ export const HelmMethods = Schema.Struct({
 		params: AgentSendParams,
 		result: AgentSendResult,
 	}),
+	"agent.handoff": Schema.Struct({
+		params: AgentHandoffParams,
+		result: AgentHandoffResult,
+	}),
+	"agent.handoffRequest": Schema.Struct({
+		params: AgentHandoffRequestParams,
+		result: AgentHandoffRequestResult,
+	}),
 	"thread.start": Schema.Struct({
 		params: ThreadStartParams,
 		result: ThreadStartResult,
@@ -1851,6 +1910,9 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"agent.unarchive": USER,
 	"agent.delete": USER,
 	"agent.send": USER,
+	// Agents hand off as themselves only; the user asks the source agent to (handoffRequest).
+	"agent.handoff": ["agent"],
+	"agent.handoffRequest": USER,
 
 	"thread.start": USER_AGENT,
 	"thread.list": USER_AGENT,

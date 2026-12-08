@@ -13,6 +13,7 @@ import type { HelmEvent } from "../../protocol/events.ts";
 import { isAgentThreadId } from "../../store/store.ts";
 import type {
 	HelmAnswerDetails,
+	HelmHandoffDetails,
 	HelmNeedsYouDetails,
 	HelmNoticeDetails,
 	HelmReplyDetails,
@@ -29,6 +30,8 @@ export type Display =
 	/** The user answered a needs-you item (from any client). */
 	| { type: "answer"; details: HelmAnswerDetails }
 	| { type: "notice"; details: HelmNoticeDetails }
+	/** One agent handed information to another (a line that opens the handoff). */
+	| { type: "handoff"; details: HelmHandoffDetails }
 	/** A notice the model should see (catch-up summary). */
 	| { type: "summary"; details: HelmNoticeDetails };
 
@@ -100,6 +103,19 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 				state.addTurn({ from: "user", to: event.agentId, text: event.text, at: eventTime(event) });
 			}
 			return [];
+		}
+		case "agent.handoff": {
+			const h = event.handoff;
+			const details: HelmHandoffDetails = {
+				fromAgentId: h.fromAgentId,
+				fromName: state.agents.get(h.fromAgentId)?.name ?? h.fromName,
+				toAgentId: h.toAgentId,
+				toName: state.agents.get(h.toAgentId)?.name ?? h.toName,
+				title: h.title,
+				path: h.path,
+				seq: event.seq,
+			};
+			return [{ type: "handoff", details }];
 		}
 		case "agent.reply": {
 			const question = asksQuestion(event.text);
@@ -328,6 +344,7 @@ export function summarizeCatchUp(items: Display[], state: DispatchState): Displa
 	const replies = new Map<string, HelmReplyDetails[]>();
 	const needs = new Map<string, HelmNeedsYouDetails>();
 	const warnings: string[] = [];
+	const handoffLines: string[] = [];
 	for (const item of items) {
 		if (item.type === "reply") {
 			const list = replies.get(item.details.agentId) ?? [];
@@ -337,6 +354,9 @@ export function summarizeCatchUp(items: Display[], state: DispatchState): Displa
 			needs.set(item.details.agentId, item.details); // the latest list wins
 		} else if (item.type === "answer") {
 			// The needs-you lines below say what is still open; answers need no line of their own.
+		} else if (item.type === "handoff") {
+			const d = item.details;
+			handoffLines.push(`- ${d.fromName} handed "${excerpt(d.title, 120)}" to ${d.toName} (${d.path})`);
 		} else if (item.details.level !== "info") {
 			warnings.push(item.details.text);
 		}
@@ -354,6 +374,7 @@ export function summarizeCatchUp(items: Display[], state: DispatchState): Displa
 		const open = needs.get(id)?.items ?? [];
 		if (open.length > 0) lines.push(`- ${name} needs you: ${open.map((i) => i.text).join("; ")}`);
 	}
+	lines.push(...handoffLines);
 	for (const warning of warnings) lines.push(`- ${warning}`);
 	const text = `While Dispatch was closed (${items.length} updates):\n${lines.join("\n")}`;
 	return [{ type: "summary", details: { level: "info", text } }];
