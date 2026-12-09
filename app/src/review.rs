@@ -28,7 +28,12 @@
 //!   when a new one lands, says "New version available" instead of moving; loading it keeps the
 //!   reader's place (the section sharing the most hunks) and the marks helmd carries over. "v1
 //!   of 2" with "‹ Older" / "Newer ›" as on an artifact. Comments written on another version
-//!   are listed on the overview, marked with their version.
+//!   are listed on the overview, marked with their version. An older version is read-only
+//!   ([`Review::older`]): no new comments or edits, no Send, no verdict; the footer says so and
+//!   offers "Go to latest". A draft written on an older version stays a draft and is sent from
+//!   the latest (helmd quotes the code as that version had it).
+//! - **No open question** (the item was answered by an earlier verdict, or never existed): the
+//!   verdict names no item and helmd sends it, with the drafts, to the crew thread.
 //! - **Diff lines** are painted as diffs.com paints them (`review/paint.rs`): syntax colours by
 //!   the file's language on added, removed and unchanged lines, and the changed words of a
 //!   replaced line on a stronger wash; painted once per hunk and kept (`Review::painted`).
@@ -365,6 +370,23 @@ impl Review {
         self.versions().iter().find(|v| v.head == head).map(|v| format!("v{}", v.revision))
     }
 
+    /// The version on screen when it is not the latest: `(on screen, latest)` revisions. An older
+    /// version is read-only: no new comments or edits, no verdict (they apply to the latest).
+    pub fn older(&self) -> Option<(u32, u32)> {
+        let g = self.got.as_ref()?;
+        if g.guide.source != "author" {
+            return None;
+        }
+        let all = &g.versions;
+        let i = all.iter().position(|v| v.head == g.guide.head)?;
+        let on = all[i].revision;
+        if let Some(n) = &self.newer {
+            let latest = n.guide.revision.or_else(|| n.versions.last().map(|v| v.revision)).unwrap_or(on + 1);
+            return Some((on, latest.max(on + 1)));
+        }
+        (i + 1 < all.len()).then(|| (on, all[all.len() - 1].revision))
+    }
+
     /// Changes were requested on the version on screen and no newer one is here yet.
     pub fn awaiting_changes(&self) -> bool {
         let Some(g) = &self.got else { return false };
@@ -511,8 +533,9 @@ pub fn verdict_item<'a>(s: &'a App, thread_id: &str, item_id: Option<&str>) -> O
             .flat_map(|a| a.digest.needs_you.iter().map(move |i| (a.name.as_str(), i)))
             .filter(|(_, i)| i.answer.is_none() && i.command.is_none())
     };
-    if let Some(id) = item_id {
-        return open().find(|(_, i)| i.id == id);
+    // A named item that is no longer open (an earlier verdict answered it) names nothing.
+    if let Some(found) = item_id.and_then(|id| open().find(|(_, i)| i.id == id)) {
+        return Some(found);
     }
     open().find(|(_, i)| i.link.as_deref().map(str::trim) == Some(link.as_str())).or_else(|| {
         open().find(|(_, i)| {
@@ -941,7 +964,7 @@ impl App {
 
     /// Start a comment on `anchor` (a group, a hunk, or the picked lines).
     pub fn review_compose(&mut self, anchor: ReviewAnchor) {
-        let Some(r) = self.review.as_mut() else { return };
+        let Some(r) = self.review.as_mut().filter(|r| r.older().is_none()) else { return };
         let mut field = TextEdit::new("");
         field.focused = true;
         r.composer = Some(Composer { anchor, field, editing: None });
@@ -957,7 +980,7 @@ impl App {
     }
 
     pub fn review_edit_comment(&mut self, id: &str) {
-        let Some(r) = self.review.as_mut() else { return };
+        let Some(r) = self.review.as_mut().filter(|r| r.older().is_none()) else { return };
         let Some(c) = r.got.as_ref().and_then(|g| g.state.comments.iter().find(|c| c.id == id)).cloned() else { return };
         let mut field = TextEdit::new(&c.text);
         field.focused = true;
@@ -1156,7 +1179,10 @@ impl App {
     }
 
     fn review_verdict(&mut self, kind: &'static str, overrides: bool) {
-        let Some(r) = self.review.as_mut() else { return };
+        // Only the open item the footer shows is answered; a closed one (an earlier verdict
+        // answered it) is left out, and helmd sends the verdict to the thread instead.
+        let open_item = self.review.as_ref().and_then(|r| verdict_item(self, &r.thread_id, r.item_id.as_deref())).map(|(_, i)| i.id.clone());
+        let Some(r) = self.review.as_mut().filter(|r| r.older().is_none()) else { return };
         r.busy = true;
         r.outcome = None;
         let id = r.thread_id.clone();
@@ -1164,7 +1190,7 @@ impl App {
         if overrides {
             params["override"] = json!(true);
         }
-        if let Some(item) = &r.item_id {
+        if let Some(item) = open_item.filter(|i| r.item_id.as_ref() == Some(i)) {
             params["itemId"] = json!(item);
         }
         if let Some(h) = &r.head {
@@ -1196,6 +1222,15 @@ impl App {
         });
     }
 
+    /// "Go to latest" from an older version: the newer one offered, else the newest.
+    pub fn review_go_latest(&mut self) {
+        if self.review.as_ref().is_some_and(|r| r.newer.is_some()) {
+            self.review_load_newer();
+        } else {
+            self.review_open_version(None);
+        }
+    }
+
     /// The flat guide's "Ask the crew thread to write one", and a stale guide's "Ask for an update".
     pub fn review_ask_guide(&mut self) {
         let Some(r) = self.review.as_mut() else { return };
@@ -1218,10 +1253,12 @@ fn verdict_text(kind: &str, res: &ReviewSetStateResult) -> String {
     if let Some(sent) = &res.sent {
         t.push_str(&format!(" {} comment{} sent to the crew thread.", sent.count, if sent.count == 1 { "" } else { "s" }));
     }
-    t.push_str(match (&res.answered, kind) {
-        (Some(_), "approved") => " The captain has your answer and merges next.",
-        (Some(_), _) => " The captain has your answer.",
-        (None, _) => " No open question to answer; the verdict is recorded.",
+    t.push_str(match (&res.answered, &res.notified, &res.sent, kind) {
+        (Some(_), _, _, "approved") => " The captain has your answer and merges next.",
+        (Some(_), _, _, _) => " The captain has your answer.",
+        (None, Some(_), _, _) => " No open question from the captain, so the crew thread has it.",
+        (None, None, Some(_), _) => "",
+        (None, None, None, _) => " The verdict is recorded.",
     });
     t
 }
@@ -1775,9 +1812,11 @@ fn group_head(k: &Kit, r: &Review, x: &ReviewGroup) -> El {
     let gid = x.id.clone();
     let mut actions = row().w_full().gap(6.0).center_y().flex_wrap();
     actions = actions.child(mark_button(k, r, &x.id));
-    actions = actions.child(small(k, "Comment on group", ButtonVariant::GhostMuted, "review-comment-group", move |s| {
-        s.review_compose(ReviewAnchor { group_id: Some(gid.clone()), ..Default::default() })
-    }));
+    if r.older().is_none() {
+        actions = actions.child(small(k, "Comment on group", ButtonVariant::GhostMuted, "review-comment-group", move |s| {
+            s.review_compose(ReviewAnchor { group_id: Some(gid.clone()), ..Default::default() })
+        }));
+    }
     c.child(actions)
 }
 
@@ -1953,9 +1992,11 @@ fn file_head(k: &Kit, r: &Review, id: &str, comment_key: &str) -> El {
         head = head.child(text(format!("−{}", h.removed)).font(k.ty.small.mono()).color(k.c.danger.icon));
     }
     let hid = id.to_string();
-    head = head.child(small(k, "Comment", ButtonVariant::GhostMuted, format!("{comment_key}-{id}"), move |s| {
-        s.review_compose(ReviewAnchor { hunk_id: Some(hid.clone()), ..Default::default() })
-    }));
+    if r.older().is_none() {
+        head = head.child(small(k, "Comment", ButtonVariant::GhostMuted, format!("{comment_key}-{id}"), move |s| {
+            s.review_compose(ReviewAnchor { hunk_id: Some(hid.clone()), ..Default::default() })
+        }));
+    }
     let done = r.file_reviewed(&path);
     if done {
         let open = r.expanded.contains(&path);
@@ -2031,7 +2072,8 @@ fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine, spans: Vec<
 
 /// Under a picked line or range: comment on it, or drop the pick.
 fn selection_bar(k: &Kit, r: &Review) -> El {
-    let Some(sel) = &r.selection else { return el() };
+    // An older version takes no comments, so a line pick offers nothing.
+    let Some(sel) = r.selection.as_ref().filter(|_| r.older().is_none()) else { return el() };
     let label =
         r.hunks.get(&sel.hunk).map(|h| line_anchor(&sel.hunk, &diff_lines(h), sel.from, sel.to)).and_then(|a| lines_label(&a)).unwrap_or_default();
     let hint = if sel.from == sel.to { "Click another line to pick a range." } else { "" };
@@ -2087,9 +2129,10 @@ fn comment_card(k: &Kit, r: &Review, c: &ReviewComment) -> El {
     head = head.child(el().grow(1.0));
     if !sent {
         let (e, d) = (c.id.clone(), c.id.clone());
-        head = head
-            .child(small(k, "Edit", ButtonVariant::GhostMuted, format!("review-edit-{}", c.id), move |s| s.review_edit_comment(&e)))
-            .child(small(k, "Delete", ButtonVariant::GhostMuted, format!("review-delete-{}", c.id), move |s| s.review_delete_comment(&d)));
+        if r.older().is_none() {
+            head = head.child(small(k, "Edit", ButtonVariant::GhostMuted, format!("review-edit-{}", c.id), move |s| s.review_edit_comment(&e)));
+        }
+        head = head.child(small(k, "Delete", ButtonVariant::GhostMuted, format!("review-delete-{}", c.id), move |s| s.review_delete_comment(&d)));
     }
     col()
         .key(format!("review-comment-{}", c.id))
@@ -2247,6 +2290,35 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
     // Approved is final; after Request changes the review goes on (more comments, more requests).
     let verdict = r.got.as_ref().and_then(|g| g.state.verdict.as_ref()).filter(|v| v.kind == "approved");
     let drafts = r.drafts().len();
+    if let Some((on, latest)) = r.older() {
+        // An older version is read-only: no sending, no verdict; they act on the latest.
+        if let Some(o) = &r.outcome {
+            c = c.child(
+                ui::para(text(o.text.clone()).font(k.ty.small).color(if o.ok { k.c.success.icon } else { k.c.danger.icon })).key("review-outcome"),
+            );
+        }
+        let mut msg = format!("Viewing v{on} — comments and verdicts apply to the latest version.");
+        if drafts > 0 {
+            msg.push_str(&format!(" {drafts} draft comment{} to send there.", if drafts == 1 { "" } else { "s" }));
+        }
+        return c.child(
+            row()
+                .key("review-older-notice")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .flex_wrap()
+                .child(ui::para(text(msg).font(k.ty.small).color(k.c.text_muted)).grow(1.0).min_w(120.0))
+                .child(
+                    Button::new(format!("Go to latest (v{latest})"))
+                        .variant(ButtonVariant::Submit)
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut App| s.review_go_latest())
+                        .build(k)
+                        .key("review-go-latest"),
+                ),
+        );
+    }
     if drafts > 0 && verdict.is_none() {
         c = c.child(
             row()
@@ -2305,7 +2377,7 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
         (None, _, Some(v)) => {
             format!("Changes requested {}; more comments go to the crew thread.", crate::recent::short_day(&v.at)).replace("  ", " ")
         }
-        (None, _, None) => "No open question from the captain; the verdict is recorded.".into(),
+        (None, _, None) => "No open question from the captain; the verdict goes to the crew thread.".into(),
     };
     if verdict.is_some() {
         // Decided: the verdict state replaces the buttons.
@@ -2337,10 +2409,17 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Small)
         .disabled(r.busy)
-        .help("Send the drafts to the crew thread and answer the captain: changes requested")
+        .help(if item.is_some() {
+            "Send the drafts to the crew thread and answer the captain: changes requested"
+        } else {
+            "Send the drafts and the verdict to the crew thread (no open question from the captain)"
+        })
         .on_press(|s: &mut App| s.review_request_changes())
         .build(k)
         .key("review-request-changes");
+    // Changes already requested with no question open and nothing new to send: asking again
+    // would say nothing new; more comments go through "Send".
+    let offer_changes = item.is_some() || requested.is_none() || drafts > 0;
     c.child(
         row()
             .key("review-verdict")
@@ -2349,7 +2428,7 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
             .center_y()
             .flex_wrap()
             .child(ui::line(text(about).font(k.ty.small).color(k.c.text_faint)).grow(1.0).min_w(120.0))
-            .child(changes)
+            .children(offer_changes.then_some(changes))
             .child(approve),
     )
 }
@@ -2819,3 +2898,7 @@ mod tests {
 #[cfg(test)]
 #[path = "review/sticky_tests.rs"]
 mod sticky_tests;
+
+#[cfg(test)]
+#[path = "review/version_tests.rs"]
+mod version_tests;

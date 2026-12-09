@@ -14,7 +14,10 @@
  * - `review.state` / `review.setState`: reviewed marks, draft comments and the verdict in
  *   `drive/reviews/<threadId>/review.json`. The verdict answers the agent's needs-you item through
  *   `needsYou.answer` ("changes_requested" first sends the drafts through `artifact.sendComments`
- *   with a review target); nothing merges here, the agent does after the answer arrives.
+ *   with a review target); nothing merges here, the agent does after the answer arrives. With no
+ *   open item (a named one that is closed falls through to the lookup), the verdict goes to the
+ *   author thread instead. Comments and verdicts act on the latest version: a comment pinned to an
+ *   older one is refused, a verdict pinned to one applies to the branch now.
  */
 
 import { invalidParams } from "../../protocol/errors.ts";
