@@ -15,7 +15,9 @@ _.path = "node_modules/.bin"
 # Each checkout (the main one and each thread worktree) builds the app into its own target,
 # app/target, so parallel worktrees never block on one shared target's lock. Run cargo through
 # scripts/cargo.sh (every app:* task does): it seeds a new target with an APFS clone of a warm one
-# and lets at most $HELM_CARGO_JOBS (default 2) cargo jobs run at once machine-wide.
+# and lets at most $HELM_CARGO_JOBS (default 2) cargo jobs run at once machine-wide. Heavy check
+# tasks (check, check:all, app:check, app:build/overflow/snap) go through scripts/gate.sh instead:
+# at most $HELM_CHECK_JOBS (default 3) at once, at nice 5; cargo.sh skips its gate inside one.
 # Override the target with HELM_CARGO_TARGET_DIR. HELM_APP_CHECKOUT tells app/build.rs which
 # checkout is building (it mattered when targets were shared; harmless now).
 CARGO_TARGET_DIR = "{{ env.HELM_CARGO_TARGET_DIR | default(value=config_root ~ '/app/target') }}"
@@ -86,12 +88,17 @@ description = "Live end-to-end test against the real pi (makes a few cheap Anthr
 run = "node --test --test-reporter=spec --test-timeout=240000 'test/live/**/*.live.ts'"
 
 [tasks.check]
-description = "Typecheck, lint, test, and format check"
+description = "Typecheck, lint, test, and format check (behind the machine-wide check gate, scripts/gate.sh)"
+run = "bash scripts/gate.sh mise run check:steps"
+
+[tasks."check:steps"]
+description = "check's steps in parallel, ungated"
+hide = true
 depends = ["typecheck", "lint", "test", "format:check", "browser:check"]
 
 [tasks."check:all"]
 description = "check and app:check in parallel; app:check only when app/, src/protocol or the schema changed against main (--app forces, --no-app skips)"
-run = "bash scripts/check-all.sh"
+run = "bash scripts/gate.sh bash scripts/check-all.sh"
 
 [tasks."browser:build"]
 description = "Build the browser extension into browser/dist (load it unpacked; `helm browser install`)"
@@ -148,13 +155,7 @@ echo "libghostty-vt 1.0.2 in $dir"
 description = "Build the Helm app (release) and copy it to app/target/release/helm-app"
 depends = ["app:vt"]
 dir = "app"
-run = """
-bash ../scripts/cargo.sh cargo build --release
-# With HELM_CARGO_TARGET_DIR elsewhere, keep this checkout's binary in app/target.
-bin="${CARGO_TARGET_DIR:-target}/release/helm-app"
-mkdir -p target/release
-[ "$bin" -ef target/release/helm-app ] || cp -f "$bin" target/release/helm-app
-"""
+run = "bash ../scripts/gate.sh bash ../scripts/app-build.sh"
 
 [tasks."app:run"]
 description = "Open the Helm app (starts helmd if needed)"
@@ -165,7 +166,7 @@ run = "bash ../scripts/cargo.sh cargo run --release"
 [tasks."app:check"]
 description = "Format check, then clippy and unit tests in parallel, of the Helm app (and its helm-vt crate)"
 depends = ["app:vt"]
-run = "bash scripts/cargo.sh bash scripts/app-check.sh"
+run = "bash scripts/gate.sh bash scripts/cargo.sh bash scripts/app-check.sh"
 
 [tasks."app:prune"]
 description = "Delete stale Cargo build output (old crate versions and features, other checkouts' Helm crates, old incremental dirs) from this checkout's target and the old shared ~/.cache/helm/cargo-target; `-- --dry-run` to only count"
@@ -176,36 +177,13 @@ run = "bash scripts/cargo.sh node scripts/cargo-prune.ts"
 description = "Render every app scene at 520x800 and 1400x900 and fail when an element overflows its parent (scripts/overflow.py, with an allowlist)"
 depends = ["app:build"]
 dir = "app"
-run = """
-mkdir -p target/ov
-fail=0
-scenes=$(./target/release/helm-app --list-scenes | cut -d' ' -f1)
-[ -n "$scenes" ] || { echo 'no scenes listed' >&2; exit 1; }
-for scene in $scenes; do
-  for size in 520x800 1400x900; do
-    ./target/release/helm-app --scene "$scene" --size "$size" --tree "target/ov/$scene-$size.json" >/dev/null 2>&1
-    python3 scripts/overflow.py "$scene" "$size" "target/ov/$scene-$size.json" || fail=1
-  done
-done
-exit $fail
-"""
+run = "bash ../scripts/gate.sh bash ../scripts/app-overflow.sh"
 
 [tasks."app:snap"]
 description = "Render the app's sample scenes headless to app/target/snaps (no helmd needed)"
 depends = ["app:overflow"]
 dir = "app"
-run = """
-mkdir -p target/snaps
-# Scenes, snapshot sizes and which to snap come from the app (`helm-app --list-scenes`, SCENE_DEFS in src/main.rs).
-./target/release/helm-app --list-scenes | while read -r scene size snap; do
-  [ "$snap" = snap ] || continue
-  sizearg=""; [ "$size" = - ] || sizearg="--size $size"
-  for theme in dark light; do
-    ./target/release/helm-app --scene "$scene" --theme "$theme" $sizearg --settle --snap "target/snaps/$scene-$theme.png" >/dev/null </dev/null
-  done
-done
-ls target/snaps
-"""
+run = "bash ../scripts/gate.sh bash ../scripts/app-snap.sh"
 
 [tasks."app:icon"]
 description = "Render the app icon (the app's icon scene) to app/assets/Helm.icns"
