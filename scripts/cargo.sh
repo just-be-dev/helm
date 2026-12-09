@@ -42,6 +42,45 @@ if [ ! -e "$target/.helm-seeded" ] && [ "${HELM_CARGO_NO_SEED:-}" != 1 ]; then
 	mkdir -p "$target" && touch "$target/.helm-seeded"
 fi
 
+# Clippy's dependency units into debug/. app-check.sh runs clippy in $target/clippy, so debug/
+# holds only full builds (rlibs). But a bare `cargo clippy` in app/ (pi-lens runs one after every
+# .rs edit, with no CARGO_TARGET_DIR) uses debug/ and needs check-mode units (rmeta) of every
+# dependency: in a fresh worktree it compiled all ~240 of them (6 min) and held debug/'s lock, so
+# app:check's `cargo test` waited behind it. Unit file names carry their hash, so clippy's units
+# are cloned in beside the build units; units both dirs have (build scripts, proc macros) keep
+# debug/'s copy. The cloned files get one mtime, now: cargo treats a unit as stale when a
+# dependency's files are newer than its own, and debug/'s shared units are usually newer than
+# clippy's. Helm's own crates are left out (a fresh mtime would hide source edits; they rebuild
+# anyway). Runs again when clippy/ gains units; this checkout's clones (helmd's worktree seeding)
+# inherit the result.
+merge_clippy_units() {
+	local src="$target/clippy/debug" dst="$target/debug" stamp="$target/.helm-clippy-merged"
+	[ -d "$src/.fingerprint" ] && [ -d "$dst/.fingerprint" ] || return 0
+	[ "$stamp" -nt "$src/.fingerprint" ] && [ "$stamp" -nt "$src/deps" ] && return 0
+	local st d n start=$SECONDS count=0
+	st="$(mktemp -d "$target/.helm-merge.XXXXXX")" || return 0
+	for d in .fingerprint build deps; do
+		[ -d "$src/$d" ] || continue
+		mkdir -p "$st/$d" "$dst/$d"
+		for n in $(ls -A "$src/$d"); do
+			case "$n" in helm-app-* | helm_app-* | helm-vt-* | helm_vt-* | libhelm_app-* | libhelm_vt-*) continue ;; esac
+			[ -e "$dst/$d/$n" ] || printf '%s\0' "$n"
+		done | (cd "$src/$d" && xargs -0 sh -c '[ $# -eq 0 ] || cp -c -R -p "$@" "$0" 2>/dev/null || cp -R -p "$@" "$0"' "$st/$d")
+		count=$((count + $(ls -A "$st/$d" | wc -l)))
+	done
+	touch "$st/.now"
+	find "$st" -exec touch -h -r "$st/.now" {} +
+	for d in .fingerprint build deps; do
+		[ -d "$st/$d" ] || continue
+		(cd "$st/$d" && ls -A | tr '\n' '\0' | xargs -0 sh -c '[ $# -eq 0 ] || mv -n "$@" "$0"' "$dst/$d")
+	done
+	rm -rf "$st"
+	touch "$stamp"
+	[ "$count" -gt 0 ] && echo "cargo.sh: cloned $count clippy units into $dst in $((SECONDS - start))s" >&2
+	return 0
+}
+if [ "${HELM_CARGO_NO_SEED:-}" != 1 ]; then merge_clippy_units || true; fi
+
 if [ -n "${HELM_CARGO_SLOT:-}" ] || [ "${HELM_CARGO_JOBS:-2}" = 0 ]; then exec "$@"; fi
 slots="$HOME/.cache/helm/cargo-slots"
 mkdir -p "$slots"
