@@ -4,8 +4,9 @@
  * - `review.skeleton`: the branch diff, classified (no model).
  * - `review.submitGuide`: a thread's guide for its own branch, validated against the real diff
  *   and stored as `drive/reviews/<threadId>/<head>/guide.json`.
- * - `review.get`: the guide for the branch's current head (author, stale author, or flat), the
- *   skeleton, the user's state, and hunk text on request.
+ * - `review.get`: the guide for the branch's current head (author, stale author, or flat), or
+ *   for an older version (`head`), the skeleton, the user's state, the list of versions, and
+ *   hunk text on request. Every author guide is a version (`revision`); old ones stay.
  * - `review.reply`: the thread answers a sent review comment (a question); stored on the comment
  *   as the next reply (`r1`, `r2`, …).
  * - `review.followUp` (registered with the artifact handlers, which deliver as the user): the user
@@ -35,14 +36,16 @@ import type { HandlerContext } from "../registry.ts";
 import { validateGuide } from "./guide.ts";
 import {
 	appendReply,
+	carryMarks,
 	currentReview,
 	diffHunks,
 	hunkText,
 	type ReviewTarget,
 	resolveTarget,
+	reviewAt,
 	servedGuide,
 } from "./service.ts";
-import { readState, withReviewLock, writeGuide, writeState } from "./store.ts";
+import { listGuides, readState, versionsOf, withReviewLock, writeGuide, writeState } from "./store.ts";
 
 export interface ReviewPluginOptions {
 	now?: () => Date;
@@ -109,8 +112,9 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 
 		reg.register("review.get", async (params, h) => {
 			const t = target(h, params.agentId, params.threadId);
-			const review = await currentReview(t.worktree);
-			const { guide, stale } = servedGuide(t, review, now);
+			const { review, branchHead } = await reviewAt(t.worktree, params.head);
+			const guides = listGuides(t.drive, t.thread.id);
+			const { guide, stale } = servedGuide(t, review, now, { branchHead, pinned: params.head !== undefined, guides });
 			const { diff } = review;
 			const result: ReviewGetResult = {
 				agentId: t.agent.id,
@@ -121,7 +125,8 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				head: diff.head,
 				guide,
 				skeleton: review.skeleton,
-				state: readState(t.drive, t.thread.id, diff.head, now()),
+				state: carryMarks(readState(t.drive, t.thread.id, diff.head, now()), guide, guides),
+				versions: versionsOf(guides),
 				link: reviewLink(t.thread.id),
 			};
 			if (stale) result.stale = stale;
@@ -155,29 +160,35 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				};
 			const v = validateGuide(review.skeleton, params.guide, { threadId: t.thread.id, now });
 			if (!v.ok) return { ...base, accepted: false, errors: v.errors, warnings: v.warnings };
-			await withReviewLock(t.thread.id, () => writeGuide(t.drive, v.guide));
+			const stored = await withReviewLock(t.thread.id, () => writeGuide(t.drive, v.guide));
 			changed(t, head, "guide");
-			return { ...base, accepted: true, guide: v.guide, errors: [], warnings: v.warnings };
+			return { ...base, accepted: true, guide: stored, errors: [], warnings: v.warnings };
 		});
 
 		reg.register("review.state", async (params, h) => {
 			const t = target(h, params.agentId, params.threadId);
 			// The head only seeds an empty state; avoid git when a state exists.
-			const state = readState(t.drive, t.thread.id, "", now());
+			let state = readState(t.drive, t.thread.id, "", now());
 			if (state.head === "") state.head = (await currentReview(t.worktree)).diff.head;
+			if (params.head !== undefined) {
+				const guides = listGuides(t.drive, t.thread.id);
+				const to = guides.find((g) => g.head === params.head);
+				if (to) state = carryMarks(state, to, guides);
+			}
 			return { state };
 		});
 
 		reg.register("review.setState", async (params, h) => {
 			const t = target(h, params.agentId, params.threadId);
-			const review = await currentReview(t.worktree);
+			const { review, branchHead } = await reviewAt(t.worktree, params.head);
 			const head = review.diff.head;
-			const { guide } = servedGuide(t, review, now);
+			const guides = listGuides(t.drive, t.thread.id);
+			const { guide } = servedGuide(t, review, now, { branchHead, pinned: params.head !== undefined, guides });
 			let item: DigestItem | undefined;
 			if (params.verdict) item = verdictItem(ctx.store.getDigest(t.agent.id).needsYou, t.thread.id, params.itemId);
 
 			const applied = await withReviewLock(t.thread.id, () => {
-				const state = readState(t.drive, t.thread.id, head, now());
+				const state = carryMarks(readState(t.drive, t.thread.id, head, now()), guide, guides);
 				const next = applyChanges(state, params, guide, new Set(diffHunks(review).keys()), now());
 				next.head = head;
 				let gate: string[] = [];
@@ -189,7 +200,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 					}
 				}
 				if (params.verdict) {
-					next.verdict = { kind: params.verdict, at: next.updatedAt };
+					next.verdict = { kind: params.verdict, at: next.updatedAt, guideHead: guide.head };
 					if (params.verdict === "approved" && gate.length > 0) next.verdict.overrode = true;
 				}
 				writeState(t.drive, next);
@@ -215,7 +226,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 					const { messageId, reviewSent } = sent as { messageId: string; reviewSent?: ReviewComment[] };
 					result.sent = { count: reviewSent?.length ?? drafts, messageId };
 					note = `${result.sent.count} review comment${result.sent.count === 1 ? "" : "s"} sent to thread ${t.thread.id}.`;
-					result.state = readState(t.drive, t.thread.id, head, now());
+					result.state = carryMarks(readState(t.drive, t.thread.id, head, now()), guide, guides);
 				}
 			} else if (applied.state.verdict?.overrode) {
 				const n = guide.groups.filter((g) => g.risk === "high" && !applied.state.reviewedGroups.includes(g.id)).length;
@@ -245,7 +256,12 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				if (!comment.sentAt) throw invalidParams(`review comment ${params.commentId} has not been sent to the thread`);
 				const at = now().toISOString();
 				const author = h.conn.role === "thread" ? (h.conn.threadId ?? t.thread.id) : t.thread.id;
-				appendReply(comment, t.thread.id, { author, text, createdAt: at });
+				appendReply(comment, t.thread.id, {
+					author,
+					text,
+					createdAt: at,
+					...(state.guideHead !== undefined ? { guideHead: state.guideHead } : {}),
+				});
 				state.updatedAt = at;
 				writeState(t.drive, state);
 				return { comment, head: state.head };
@@ -313,6 +329,7 @@ export function applyChanges(
 			anchor: { ...c.anchor },
 			text,
 			createdAt: existing?.createdAt ?? next.updatedAt,
+			guideHead: existing?.guideHead ?? guide.head,
 		};
 		if (i >= 0) next.comments[i] = comment;
 		else next.comments.push(comment);

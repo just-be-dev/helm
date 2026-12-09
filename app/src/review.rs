@@ -18,6 +18,14 @@
 //! - **Verdict** (pinned): Approve and Request changes answer the agent's needs-you item
 //!   (`review.setState` `verdict`); the agent merges after an Approve. Soft gate: while a
 //!   high-risk group is unreviewed, Approve warns first and a second click approves anyway.
+//!   Request changes leaves the review where it is: the header reads "Changes requested ·
+//!   <thread> working…" and the reader goes on (more comments, more requests).
+//! - **Versions**: every guide the thread publishes is a version (helmd keeps them all). The
+//!   panel stays on the version it shows (`Review::head`, sent as `head` with every call) and,
+//!   when a new one lands, says "New version available" instead of moving; loading it keeps the
+//!   reader's place (the section sharing the most hunks) and the marks helmd carries over. "v1
+//!   of 2" with "‹ Older" / "Newer ›" as on an artifact. Comments written on another version
+//!   are listed on the overview, marked with their version.
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,7 +35,7 @@ use serde_json::{Value, json};
 
 use crate::protocol::{
     DigestItem, ReviewAnchor, ReviewComment, ReviewCommentReply, ReviewFollowUpResult, ReviewGetResult, ReviewGroup, ReviewGuide, ReviewHunk,
-    ReviewHunkText, ReviewSetStateResult, ReviewStateResult,
+    ReviewHunkText, ReviewSetStateResult, ReviewStateResult, ReviewVersion,
 };
 use crate::state::App;
 use crate::ui;
@@ -67,6 +75,15 @@ pub struct Selection {
     pub hunk: String,
     pub from: usize,
     pub to: usize,
+}
+
+/// A press on a diff line, followed while the button is held: where it started and whether the
+/// pointer has reached another line (then it is a range pick, else a click).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineDrag {
+    pub hunk: String,
+    pub start: usize,
+    pub moved: bool,
 }
 
 /// The comment being written: where it points, and (editing a draft) which one.
@@ -116,6 +133,8 @@ pub struct Review {
     /// Mechanical sections opened with "Show all".
     pub show_all: HashSet<String>,
     pub selection: Option<Selection>,
+    /// A line drag in progress.
+    pub drag: Option<LineDrag>,
     pub composer: Option<Composer>,
     pub follow_up: Option<FollowUp>,
     /// The thread is archived or gone (from the agent's thread list, or helmd refused a
@@ -128,6 +147,11 @@ pub struct Review {
     pub outcome: Option<Outcome>,
     /// Expanded to the whole window (⇧⌘F, the header's expand button; `fullscreen.rs`).
     pub full: bool,
+    /// The version on screen (its guide's head), sent as `head` with every call; None until an
+    /// author guide is shown (helmd's flat guide, or a stale one, follows the branch).
+    pub head: Option<String>,
+    /// A newer version than the one on screen, offered and never shown by itself.
+    pub newer: Option<ReviewGetResult>,
 }
 
 impl Review {
@@ -211,8 +235,59 @@ impl Review {
         self.got.as_ref()?.skeleton.files.iter().flat_map(|f| f.hunks.iter()).find(|h| h.id == id)
     }
 
+    /// Comments on the version on screen (and those from before versions), where `f` says.
     fn comments_on<'a>(&'a self, f: impl Fn(&ReviewAnchor) -> bool + 'a) -> impl Iterator<Item = &'a ReviewComment> + 'a {
-        self.got.iter().flat_map(|g| g.state.comments.iter()).filter(move |c| f(&c.anchor))
+        self.got.iter().flat_map(|g| g.state.comments.iter()).filter(move |c| !self.earlier(c) && f(&c.anchor))
+    }
+
+    /// Written on another version than the one on screen.
+    pub fn earlier(&self, c: &ReviewComment) -> bool {
+        c.guide_head.as_deref().is_some_and(|h| self.guide().is_some_and(|g| g.head != h))
+    }
+
+    /// The versions helmd knows, oldest first.
+    pub fn versions(&self) -> &[ReviewVersion] {
+        self.got.as_ref().map_or(&[], |g| g.versions.as_slice())
+    }
+
+    /// "v2" for a guide head, when it is a version.
+    pub fn version_label(&self, head: &str) -> Option<String> {
+        self.versions().iter().find(|v| v.head == head).map(|v| format!("v{}", v.revision))
+    }
+
+    /// Changes were requested on the version on screen and no newer one is here yet.
+    pub fn awaiting_changes(&self) -> bool {
+        let Some(g) = &self.got else { return false };
+        self.newer.is_none()
+            && g.state.verdict.as_ref().is_some_and(|v| v.kind == "changes_requested" && v.guide_head.as_deref().is_none_or(|h| h == g.guide.head))
+    }
+
+    /// Where the reader lands in a newly loaded version: the section sharing the most of the
+    /// hunks they were on, else one touching the same files, else the same id, else the overview.
+    fn place_for(&self, old: &Step, hunks: &[String]) -> Step {
+        let Some(g) = self.guide() else { return Step::Overview };
+        if *old == Step::Overview {
+            return Step::Overview;
+        }
+        let sections = g
+            .groups
+            .iter()
+            .map(|x| (Step::Group(x.id.clone()), x.hunks.iter().map(|h| h.id.as_str()).collect::<Vec<_>>()))
+            .chain(g.mechanical.iter().map(|m| (Step::Mechanical(m.id.clone()), m.hunks.iter().map(String::as_str).collect())));
+        let file = |h: &str| h.split('#').next().unwrap_or(h).to_string();
+        let files: HashSet<String> = hunks.iter().map(|h| file(h)).collect();
+        let mut by_hunks: Option<(usize, Step)> = None;
+        let mut by_file: Option<Step> = None;
+        for (step, ids) in sections {
+            let n = ids.iter().filter(|h| hunks.iter().any(|x| x == *h)).count();
+            if n > 0 && by_hunks.as_ref().is_none_or(|(m, _)| n > *m) {
+                by_hunks = Some((n, step.clone()));
+            }
+            if by_file.is_none() && ids.iter().any(|h| files.contains(&file(h))) {
+                by_file = Some(step);
+            }
+        }
+        by_hunks.map(|(_, s)| s).or(by_file).unwrap_or_else(|| old.clone())
     }
 }
 
@@ -262,6 +337,37 @@ pub fn line_anchor(hunk: &str, lines: &[DiffLine], from: usize, to: usize) -> Re
         side: (side == "old").then(|| "old".to_string()),
         group_id: None,
     }
+}
+
+/// The line of `hunk` under window height `y`, clamped to the hunk's first and last drawn line.
+pub fn line_at(elements: &[rune::ElementInfo], hunk: &str, y: f32) -> Option<usize> {
+    let prefix = format!("review-line-{hunk}-");
+    let rows = elements.iter().filter_map(|e| {
+        let i = e.key.as_deref()?.strip_prefix(&prefix)?.parse::<usize>().ok()?;
+        (e.visible[3] > 0.0).then_some((i, e.visible[1], e.visible[1] + e.visible[3]))
+    });
+    let mut best: Option<(usize, f32)> = None;
+    for (i, top, bottom) in rows {
+        let dist = if y < top {
+            top - y
+        } else if y >= bottom {
+            y - bottom
+        } else {
+            0.0
+        };
+        if best.is_none_or(|(_, b)| dist < b) {
+            best = Some((i, dist));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+/// Whether line `i` of `lines` is in the lines `a` comments on.
+fn anchor_covers(a: &ReviewAnchor, lines: &[DiffLine], i: usize) -> bool {
+    let (Some(start), Some(l)) = (a.start_line, lines.get(i)) else { return false };
+    let end = a.end_line.unwrap_or(start);
+    let n = if a.side.as_deref() == Some("old") { l.old } else { l.new.or(l.old) };
+    n.is_some_and(|n| start <= n && n <= end)
 }
 
 /// The index of the line a line comment ends on, to draw it under.
@@ -341,27 +447,85 @@ impl App {
         }
     }
 
-    /// `review.get`: guide, skeleton and state. A new head drops the loaded hunks.
+    /// `review.get`: guide, skeleton and state of the version on screen (the newest at first).
     fn review_fetch(&mut self) {
+        let head = self.review.as_ref().and_then(|r| r.head.clone());
+        self.review_open_version(head);
+    }
+
+    /// Load a version (`head`; None: the newest) in place of the one on screen.
+    pub fn review_open_version(&mut self, head: Option<String>) {
+        let Some(r) = &self.review else { return };
+        let id = r.thread_id.clone();
+        let mut params = json!({ "threadId": id });
+        if let Some(h) = &head {
+            params["head"] = json!(h);
+        }
+        self.call("review.get", params, move |s, _, reply| {
+            if !s.review.as_ref().is_some_and(|r| r.thread_id == id) {
+                return;
+            }
+            match reply {
+                Ok(v) => s.review_show(serde_json::from_value(v).unwrap_or_default(), head),
+                Err(e) => {
+                    if let Some(r) = s.review.as_mut() {
+                        r.error = Some(e.message);
+                    }
+                }
+            }
+        });
+    }
+
+    /// "Load v2": the newer version offered in the header.
+    pub fn review_load_newer(&mut self) {
+        let Some(n) = self.review.as_ref().and_then(|r| r.newer.as_ref()) else { return };
+        let head = (n.guide.source == "author").then(|| n.guide.head.clone());
+        self.review_open_version(head);
+    }
+
+    /// Show a `review.get` result. Another version keeps the reader's place (`place_for`), the
+    /// composer and the toggles; the loaded hunk text and a line pick go.
+    pub(crate) fn review_show(&mut self, got: ReviewGetResult, asked: Option<String>) {
+        let Some(r) = self.review.as_mut() else { return };
+        let same = r.got.as_ref().is_some_and(|g| g.head == got.head && g.guide.head == got.guide.head && g.guide.created_at == got.guide.created_at);
+        let (old_step, old_hunks) = (r.step.clone(), r.shown_hunks(&r.step));
+        if !same {
+            r.hunks.clear();
+            r.loading.clear();
+            r.selection = None;
+            r.gate = None;
+        }
+        r.head = asked.or_else(|| (got.guide.source == "author" && got.stale.is_none()).then(|| got.guide.head.clone()));
+        if r.newer.as_ref().is_some_and(|n| n.guide.head == got.guide.head && n.guide.created_at == got.guide.created_at) {
+            r.newer = None;
+        }
+        r.got = Some(got);
+        r.error = None;
+        if !same {
+            r.step = r.place_for(&old_step, &old_hunks);
+        }
+        if r.steps().iter().all(|x| *x != r.step) {
+            r.step = Step::Overview;
+        }
+        self.review_load_hunks();
+    }
+
+    /// A guide was published: fetch the newest version and offer it (never shown by itself).
+    fn review_check_newer(&mut self) {
         let Some(r) = &self.review else { return };
         let id = r.thread_id.clone();
         self.call("review.get", json!({ "threadId": id }), move |s, _, reply| {
+            let Ok(v) = reply else { return };
+            let got: ReviewGetResult = serde_json::from_value(v).unwrap_or_default();
+            if s.review.as_ref().is_some_and(|r| r.thread_id == id && r.got.is_none()) {
+                return s.review_show(got, None);
+            }
             let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
-            match reply {
-                Ok(v) => {
-                    let got: ReviewGetResult = serde_json::from_value(v).unwrap_or_default();
-                    if r.got.as_ref().is_some_and(|g| g.head != got.head) {
-                        r.hunks.clear();
-                        r.selection = None;
-                    }
-                    r.got = Some(got);
-                    r.error = None;
-                    if r.steps().iter().all(|x| *x != r.step) {
-                        r.step = Step::Overview;
-                    }
-                    s.review_load_hunks();
-                }
-                Err(e) => r.error = Some(e.message),
+            let Some(shown) = r.got.as_mut() else { return };
+            shown.versions = got.versions.clone();
+            let other = got.guide.head != shown.guide.head || got.guide.created_at != shown.guide.created_at;
+            if got.guide.source == "author" && other {
+                r.newer = Some(got);
             }
         });
     }
@@ -375,7 +539,11 @@ impl App {
         }
         r.loading.extend(want.iter().cloned());
         let id = r.thread_id.clone();
-        self.call("review.get", json!({ "threadId": id, "hunks": want }), move |s, _, reply| {
+        let mut params = json!({ "threadId": id, "hunks": want });
+        if let Some(h) = &r.head {
+            params["head"] = json!(h);
+        }
+        self.call("review.get", params, move |s, _, reply| {
             let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
             for h in &want {
                 r.loading.remove(h);
@@ -467,9 +635,12 @@ impl App {
         true
     }
 
-    fn review_set_state(&mut self, params: Value) {
+    fn review_set_state(&mut self, mut params: Value) {
         let Some(r) = &self.review else { return };
         let id = r.thread_id.clone();
+        if let Some(h) = &r.head {
+            params["head"] = json!(h);
+        }
         self.call("review.setState", params, move |s, _, reply| {
             let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
             match reply {
@@ -484,23 +655,29 @@ impl App {
         });
     }
 
-    /// `review.changed`: the guide moved (read it all again) or the state did (marks, drafts).
+    /// `review.changed`: a guide was published (a new version is offered) or the state changed
+    /// (marks, drafts, replies; read for the version on screen).
     pub fn on_review_changed(&mut self, thread_id: Option<&str>, change: Option<&str>) {
         let Some(r) = &self.review else { return };
-        if thread_id != Some(r.thread_id.as_str()) || r.busy {
+        if thread_id != Some(r.thread_id.as_str()) {
             return;
         }
-        if change == Some("state") {
+        if change != Some("state") {
+            return self.review_check_newer();
+        }
+        if !r.busy {
             let id = r.thread_id.clone();
-            self.call("review.state", json!({ "threadId": id }), move |s, _, reply| {
+            let mut params = json!({ "threadId": id });
+            if let Some(h) = &r.head {
+                params["head"] = json!(h);
+            }
+            self.call("review.state", params, move |s, _, reply| {
                 if let (Some(r), Ok(v)) = (s.review.as_mut().filter(|r| r.thread_id == id), reply)
                     && let Some(g) = r.got.as_mut()
                 {
                     g.state = serde_json::from_value::<ReviewStateResult>(v).unwrap_or_default().state;
                 }
             });
-        } else {
-            self.review_fetch();
         }
     }
 
@@ -515,6 +692,59 @@ impl App {
             }
             _ => Some(Selection { hunk: hunk.to_string(), from: i, to: i }),
         };
+    }
+
+    /// The pointer went down on a diff line.
+    pub fn review_line_down(&mut self, hunk: &str, i: usize) {
+        if let Some(r) = self.review.as_mut() {
+            r.drag = Some(LineDrag { hunk: hunk.to_string(), start: i, moved: false });
+        }
+    }
+
+    /// The held pointer is over line `i` of the drag's hunk: select the start..i range.
+    pub fn review_line_drag_to(&mut self, i: usize) {
+        let Some(r) = self.review.as_mut() else { return };
+        let Some(d) = r.drag.as_mut() else { return };
+        if i == d.start && !d.moved {
+            return;
+        }
+        d.moved = true;
+        r.selection = Some(Selection { hunk: d.hunk.clone(), from: d.start.min(i), to: d.start.max(i) });
+    }
+
+    /// The pointer was released: a drag opens the composer on its range, a click picks.
+    pub fn review_line_up(&mut self) {
+        let Some(d) = self.review.as_mut().and_then(|r| r.drag.take()) else { return };
+        if d.moved {
+            self.review_compose_lines();
+        } else {
+            self.review_pick_line(&d.hunk, d.start);
+        }
+    }
+
+    fn review_line_drag(&mut self, hunk: &str, i: usize, d: &rune::Drag, tx: &mut Tx) {
+        match d.phase {
+            rune::Phase::Down => self.review_line_down(hunk, i),
+            rune::Phase::Move | rune::Phase::Up => {
+                let up = d.phase == rune::Phase::Up;
+                if up && d.cancelled() {
+                    if let Some(r) = self.review.as_mut() {
+                        r.drag = None;
+                    }
+                    return;
+                }
+                let y = d.window_point()[1];
+                let h = hunk.to_string();
+                tx.read_elements(move |s: &mut App, elements, _| {
+                    if let Some(at) = line_at(elements, &h, y) {
+                        s.review_line_drag_to(at);
+                    }
+                    if up {
+                        s.review_line_up();
+                    }
+                });
+            }
+        }
     }
 
     /// Start a comment on `anchor` (a group, a hunk, or the picked lines).
@@ -561,8 +791,16 @@ impl App {
         let id = c.editing.clone().unwrap_or_else(crate::annotate::new_id);
         let now = crate::activity::format_iso_ms(crate::activity::now_ms());
         if let Some(g) = r.got.as_mut() {
-            let comment =
-                ReviewComment { id: id.clone(), anchor: c.anchor.clone(), text: body.clone(), created_at: now, sent_at: None, replies: Vec::new() };
+            let guide_head = (g.guide.source == "author").then(|| g.guide.head.clone());
+            let comment = ReviewComment {
+                id: id.clone(),
+                anchor: c.anchor.clone(),
+                text: body.clone(),
+                created_at: now,
+                sent_at: None,
+                replies: Vec::new(),
+                guide_head,
+            };
             match g.state.comments.iter_mut().find(|x| x.id == id) {
                 Some(x) => x.text = body.clone(),
                 None => g.state.comments.push(comment),
@@ -608,11 +846,23 @@ impl App {
         f.error = None;
         let comment_id = f.id.clone();
         let thread_id = r.thread_id.clone();
-        let Some(c) = r.got.as_mut().and_then(|g| g.state.comments.iter_mut().find(|c| c.id == comment_id)) else { return };
+        let Some(g) = r.got.as_mut() else { return };
+        // The version on screen (an author guide's head): the follow-up records it, like comments.
+        let guide_head = (g.guide.source == "author").then(|| g.guide.head.clone());
+        let Some(c) = g.state.comments.iter_mut().find(|c| c.id == comment_id) else { return };
         let before = c.clone();
         let at = crate::activity::format_iso_ms(crate::activity::now_ms());
-        c.replies.push(ReviewCommentReply { id: Some("pending".into()), author: Some(REPLY_USER.into()), text: text.clone(), created_at: at });
-        let params = json!({ "threadId": thread_id, "commentId": comment_id, "text": text });
+        c.replies.push(ReviewCommentReply {
+            id: Some("pending".into()),
+            author: Some(REPLY_USER.into()),
+            text: text.clone(),
+            created_at: at,
+            guide_head: guide_head.clone(),
+        });
+        let mut params = json!({ "threadId": thread_id, "commentId": comment_id, "text": text });
+        if let Some(h) = guide_head {
+            params["guideHead"] = json!(h);
+        }
         self.call("review.followUp", params, move |s, _, reply| {
             let Some(r) = s.review.as_mut().filter(|r| r.thread_id == thread_id) else { return };
             let slot = r.got.as_mut().and_then(|g| g.state.comments.iter_mut().find(|c| c.id == before.id));
@@ -725,6 +975,9 @@ impl App {
         if let Some(item) = &r.item_id {
             params["itemId"] = json!(item);
         }
+        if let Some(h) = &r.head {
+            params["head"] = json!(h);
+        }
         self.call("review.setState", params, move |s, _, reply| {
             let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
             r.busy = false;
@@ -740,8 +993,11 @@ impl App {
                     }
                     r.gate = None;
                     r.outcome = Some(Outcome { ok: true, text: verdict_text(kind, &res) });
-                    // Done: the outcome reads in the panel, beside the feed.
-                    r.full = false;
+                    // Approved: done, the outcome reads in the panel beside the feed. Changes
+                    // requested: the work starts in the background and the reader stays put.
+                    if kind == "approved" {
+                        r.full = false;
+                    }
                 }
                 Err(e) => r.outcome = Some(Outcome { ok: false, text: e.message }),
             }
@@ -925,12 +1181,47 @@ fn meta(s: &App, k: &Kit, r: &Review, g: &ReviewGetResult) -> El {
         s.thread_name(&g.agent_id, &g.thread_id)
     );
     let mut c = col().key("review-meta").w_full().gap(6.0).px(12.0).pb(8.0).child(ui::para(text(line).font(k.ty.small.mono()).color(k.c.text_faint)));
-    if let Some(st) = &g.stale {
-        let msg = format!("This guide is for {}; the branch is now {}. Groups may miss newer hunks.", short(&st.guide_head), short(&st.head));
-        c = c.child(banner(k, "review-stale", &msg, k.c.warning.icon, Some(("Ask for an update", ButtonVariant::Outline))));
+    if let Some(v) = versions(k, r, g) {
+        c = c.child(v);
+    }
+    let ask = |label: &str| small(k, label, ButtonVariant::Outline, "review-ask", |s| s.review_ask_guide());
+    if let Some(n) = &r.newer {
+        let v = n.guide.revision.map_or_else(|| "the newest".to_string(), |v| format!("v{v}"));
+        let msg = format!("New version available: {v} · {}", n.guide.title);
+        let load = Button::new(format!("Load {v}"))
+            .variant(ButtonVariant::Submit)
+            .control_size(ControlSize::Small)
+            .help("Show the new version here; your place and the marks on unchanged groups stay")
+            .on_press(|s: &mut App| s.review_load_newer())
+            .build(k)
+            .key("review-newer-load");
+        c = c.child(banner(k, "review-newer", &msg, k.c.text_accent, Some(load)));
+    } else if r.awaiting_changes() {
+        let who = &g.thread_id;
+        let what = match thread_state(s, &g.agent_id, who).as_deref() {
+            Some("running") => format!("{who} working…"),
+            Some("needs_input") => format!("{who} is waiting for an answer"),
+            _ => format!("waiting for {who}'s new version"),
+        };
+        c = c.child(
+            row()
+                .key("review-working")
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(text("↩").font(k.ty.small).color(k.c.text_faint))
+                .child(ui::line(text(format!("Changes requested · {what}")).font(k.ty.small).color(k.c.text_muted)).grow(1.0)),
+        );
+    } else if let Some(st) = &g.stale {
+        let msg = if r.head.is_some() {
+            format!("The branch moved on to {} since this version; the next guide brings a new version.", short(&st.head))
+        } else {
+            format!("This guide is for {}; the branch is now {}. Groups may miss newer hunks.", short(&st.guide_head), short(&st.head))
+        };
+        c = c.child(banner(k, "review-stale", &msg, k.c.warning.icon, Some(ask("Ask for an update"))));
     } else if g.guide.source == "flat" {
         let msg = "No author guide: helmd grouped the diff by directory.";
-        c = c.child(banner(k, "review-flat", msg, k.c.text_muted, Some(("Ask the thread to write one", ButtonVariant::Outline))));
+        c = c.child(banner(k, "review-flat", msg, k.c.text_muted, Some(ask("Ask the thread to write one"))));
     }
     let groups = &g.guide.groups;
     let done = groups.iter().filter(|x| r.reviewed(&x.id)).count();
@@ -967,7 +1258,49 @@ fn meta(s: &App, k: &Kit, r: &Review, g: &ReviewGetResult) -> El {
     c.child(bar)
 }
 
-fn banner(k: &Kit, key: &str, msg: &str, color: rune::Color, action: Option<(&str, ButtonVariant)>) -> El {
+/// "v1 of 2 · Nov 24" with "‹ Older" / "Newer ›", as on an artifact; None before any version.
+fn versions(k: &Kit, r: &Review, g: &ReviewGetResult) -> Option<El> {
+    let all = &g.versions;
+    let i = all.iter().position(|v| v.head == g.guide.head && g.guide.source == "author")?;
+    let v = &all[i];
+    let mut line = vec![format!("v{} of {}", v.revision, all.len())];
+    let day = crate::recent::short_day(&v.created_at);
+    if !day.is_empty() {
+        line.push(day);
+    }
+    let mut row = row()
+        .key("review-version")
+        .w_full()
+        .gap(4.0)
+        .center_y()
+        .child(ui::line(text(line.join(" · ")).font(k.ty.small).color(k.c.text_faint)).grow(1.0));
+    let step = |label: &str, key: &str, to: &ReviewVersion| {
+        let head = to.head.clone();
+        Button::new(label)
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut App| s.review_open_version(Some(head.clone())))
+            .build(k)
+            .key(key.to_string())
+    };
+    if let Some(o) = i.checked_sub(1).and_then(|j| all.get(j)) {
+        row = row.child(step("‹ Older", "review-older", o));
+    }
+    if r.newer.is_none()
+        && let Some(n) = all.get(i + 1)
+    {
+        row = row.child(step("Newer ›", "review-newer-step", n));
+    }
+    Some(row)
+}
+
+/// The thread's state, from the agent's loaded thread list.
+fn thread_state(s: &App, agent_id: &str, thread_id: &str) -> Option<String> {
+    let d = s.agents.get(agent_id)?;
+    std::iter::once(&d.thread).chain(d.work_threads.iter()).find(|t| t.id == thread_id).map(|t| t.state.clone())
+}
+
+fn banner(k: &Kit, key: &str, msg: &str, color: rune::Color, action: Option<El>) -> El {
     let mut b = row()
         .key(key.to_string())
         .w_full()
@@ -980,8 +1313,8 @@ fn banner(k: &Kit, key: &str, msg: &str, color: rune::Color, action: Option<(&st
         .border(1.0, k.c.border_weak)
         .fill(k.c.surface_raised_base)
         .child(ui::para(text(msg.to_string()).font(k.ty.small).color(color)).grow(1.0));
-    if let Some((label, v)) = action {
-        b = b.child(small(k, label, v, format!("{key}-ask"), |s| s.review_ask_guide()));
+    if let Some(a) = action {
+        b = b.child(a);
     }
     b
 }
@@ -1124,6 +1457,18 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
                 );
             }
             c = c.child(plan);
+            let earlier: Vec<El> =
+                r.got.iter().flat_map(|g| g.state.comments.iter()).filter(|x| r.earlier(x)).map(|x| comment_card(k, r, x)).collect();
+            if !earlier.is_empty() {
+                c = c.child(
+                    col()
+                        .key("review-earlier")
+                        .w_full()
+                        .gap(6.0)
+                        .child(text("Comments on earlier versions").font(k.ty.small_medium).color(k.c.text_muted))
+                        .children(earlier),
+                );
+            }
             c = c.child(row().w_full().child(small(k, "Start the review ›", ButtonVariant::Outline, "review-start", |s| s.review_step(true))));
         }
         Step::Group(id) => {
@@ -1294,7 +1639,9 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
             let mut composer_placed = false;
             let mut body = col().w_full().py(2.0);
             for (i, l) in lines.iter().enumerate().take(HUNK_LINES) {
-                body = body.child(diff_row(k, r, id, i, l));
+                let commented = line_comments.iter().any(|cm| anchor_covers(&cm.anchor, &lines, i))
+                    || composing.is_some_and(|cp| anchor_covers(&cp.anchor, &lines, i));
+                body = body.child(diff_row(k, r, id, i, l, commented));
                 for (j, cm) in line_comments.iter().enumerate() {
                     if !placed[j] && anchor_end_index(&cm.anchor, &lines) == Some(i) {
                         placed[j] = true;
@@ -1343,7 +1690,7 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
     c
 }
 
-fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine) -> El {
+fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine, commented: bool) -> El {
     let picked = r.selection.as_ref().is_some_and(|s| s.hunk == hunk && s.from <= i && i <= s.to);
     let (fill, mark_color) = match l.mark {
         '+' => (Some(k.c.success.bg), k.c.success.icon),
@@ -1361,13 +1708,16 @@ fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine) -> El {
         .gap(4.0)
         .px(6.0)
         .hover_fill(k.c.surface_raised_hover)
-        .on_press(move |s: &mut App| s.review_pick_line(&h, i))
+        .cursor(rune::Cursor::Pointer)
+        .on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut Tx| s.review_line_drag(&h, i, d, tx))
         .child(num(l.old))
         .child(num(l.new))
         .child(text(l.mark.to_string()).font(k.ty.mono).color(mark_color).w(10.0))
         .child(ui::para(text(if l.text.is_empty() { " ".to_string() } else { l.text.clone() }).font(k.ty.mono).color(k.c.text_base)).grow(1.0));
     if picked {
         line = line.fill(k.c.info.bg).border_sides([0.0, 0.0, 0.0, 2.0], k.c.info.icon);
+    } else if commented {
+        line = line.fill(fill.unwrap_or(k.c.surface_weak)).border_sides([0.0, 0.0, 0.0, 2.0], k.c.warning.icon);
     } else if let Some(f) = fill {
         line = line.fill(f);
     }
@@ -1417,6 +1767,15 @@ fn comment_card(k: &Kit, r: &Review, c: &ReviewComment) -> El {
         .gap(6.0)
         .center_y()
         .child(Badge::new(if sent { "Sent" } else { "Draft" }).variant(if sent { BadgeVariant::Subtle } else { BadgeVariant::Accent }).build(k));
+    if r.earlier(c) {
+        let v = c.guide_head.as_deref().and_then(|h| r.version_label(h)).unwrap_or_else(|| "earlier version".into());
+        let place = c.anchor.hunk_id.as_deref().map(|h| h.split('#').next().unwrap_or(h).to_string());
+        let label = match place {
+            Some(p) => format!("on {v} · {p}"),
+            None => format!("on {v}"),
+        };
+        head = head.child(text(label).font(k.ty.small).color(k.c.text_faint));
+    }
     if let Some(l) = lines_label(&c.anchor) {
         head = head.child(text(l).font(k.ty.small).color(k.c.text_faint));
     }
@@ -1438,14 +1797,21 @@ fn comment_card(k: &Kit, r: &Review, c: &ReviewComment) -> El {
         .fill(k.c.surface_raised_base)
         .child(head)
         .child(ui::para(text(c.text.clone()).font(k.ty.ui).color(if sent { k.c.text_muted } else { k.c.text_base })).selectable(true))
-        .children(c.replies.iter().map(|rp| reply(k, rp)))
+        .children(c.replies.iter().map(|rp| reply(k, r, rp)))
         .children(conversation_foot(k, r, c))
 }
 
 /// One turn after a sent comment, indented under it: the thread's answer (`review.reply`) or
 /// the user's follow-up (`review.followUp`).
-fn reply(k: &Kit, rp: &ReviewCommentReply) -> El {
+fn reply(k: &Kit, r: &Review, rp: &ReviewCommentReply) -> El {
     let by_user = rp.author.as_deref() == Some(REPLY_USER);
+    let mut who = (if by_user { "You followed up" } else { "Thread replied" }).to_string();
+    // A turn from another version than the one on screen says which.
+    if let (Some(h), Some(g)) = (rp.guide_head.as_deref(), r.guide())
+        && g.head != h
+    {
+        who = format!("{who} · on {}", r.version_label(h).unwrap_or_else(|| "an earlier version".into()));
+    }
     let body = if by_user {
         ui::para(text(rp.text.clone()).font(k.ty.ui).color(k.c.text_muted)).selectable(true)
     } else {
@@ -1456,7 +1822,7 @@ fn reply(k: &Kit, rp: &ReviewCommentReply) -> El {
         .gap(2.0)
         .pl(8.0)
         .border_sides([0.0, 0.0, 0.0, 2.0], if by_user { k.c.text_accent } else { k.c.border_weak })
-        .child(text(if by_user { "You followed up" } else { "Thread replied" }).font(k.ty.small).color(k.c.text_faint))
+        .child(text(who).font(k.ty.small).color(k.c.text_faint))
         .child(body)
 }
 
@@ -1573,7 +1939,8 @@ fn composer(k: &Kit, c: &Composer) -> El {
 /// and Approve / Request changes tied to the agent's question.
 fn footer(s: &App, k: &Kit, r: &Review) -> El {
     let mut c = col().key("review-footer").w_full().gap(6.0).px(12.0).py(10.0).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak);
-    let verdict = r.got.as_ref().and_then(|g| g.state.verdict.as_ref());
+    // Approved is final; after Request changes the review goes on (more comments, more requests).
+    let verdict = r.got.as_ref().and_then(|g| g.state.verdict.as_ref()).filter(|v| v.kind == "approved");
     let drafts = r.drafts().len();
     if drafts > 0 && verdict.is_none() {
         c = c.child(
@@ -1623,13 +1990,15 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
         );
     }
     let item = verdict_item(s, &r.thread_id, r.item_id.as_deref());
-    let about = match (item, verdict) {
-        (_, Some(v)) => {
-            let what = if v.kind == "approved" { if v.overrode { "Approved anyway" } else { "Approved" } } else { "Changes requested" };
+    let requested = r.got.as_ref().and_then(|g| g.state.verdict.as_ref()).filter(|v| v.kind == "changes_requested");
+    let about = match (item, verdict, requested) {
+        (_, Some(v), _) => {
+            let what = if v.overrode { "Approved anyway" } else { "Approved" };
             format!("{what} {}", crate::recent::short_day(&v.at)).trim().to_string()
         }
-        (Some((agent, i)), _) => format!("Answers {agent}: {}", ui::plain(&i.text)),
-        (None, _) => "No open question from the agent; the verdict is recorded.".into(),
+        (Some((agent, i)), _, _) => format!("Answers {agent}: {}", ui::plain(&i.text)),
+        (None, _, Some(v)) => format!("Changes requested {}; more comments go to the thread.", crate::recent::short_day(&v.at)).replace("  ", " "),
+        (None, _, None) => "No open question from the agent; the verdict is recorded.".into(),
     };
     if verdict.is_some() {
         // Decided: the verdict state replaces the buttons.
@@ -1639,7 +2008,7 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
                 .w_full()
                 .gap(8.0)
                 .center_y()
-                .child(text(if verdict.is_some_and(|v| v.kind == "approved") { "✓" } else { "↩" }).font(k.ty.small).color(k.c.success.icon))
+                .child(text("✓").font(k.ty.small).color(k.c.success.icon))
                 .child(ui::line(text(about).font(k.ty.small).color(k.c.text_muted)).grow(1.0).min_w(120.0)),
         );
     }
@@ -1721,6 +2090,7 @@ mod tests {
         s.review_follow_up_send();
         let (method, params, done) = s.calls.borrow_mut().remove(0);
         assert_eq!(method, "review.followUp");
+        assert_eq!(params["guideHead"], "b", "the version on screen goes along");
         assert_eq!(
             (params["threadId"].as_str(), params["commentId"].as_str(), params["text"].as_str()),
             (Some("b-3"), Some("q1"), Some("Which spec?"))
@@ -1816,6 +2186,90 @@ mod tests {
     }
 
     #[test]
+    fn request_changes_keeps_the_review_open_and_a_new_version_is_offered_not_shown() {
+        let mut s = App::default();
+        s.open_link_expanded("helm://review/b-3");
+        let (_, _, done) = s.calls.borrow_mut().remove(0);
+        let mut tx = Tx::default();
+        let mut v1 = fixture();
+        v1["guide"]["revision"] = json!(1);
+        v1["versions"] = json!([{ "revision": 1, "head": "b", "title": "T", "createdAt": "" }]);
+        done(&mut s, &mut tx, Ok(v1.clone()));
+        s.review_step(true); // on g2 → its hunk b.ts#2
+        s.review_step(true);
+        assert_eq!(s.review.as_ref().unwrap().step, Step::Group("g2".into()));
+        s.calls.borrow_mut().clear();
+        s.review_verdict("changes_requested", false);
+        let (m, p, done) = s.calls.borrow_mut().remove(0);
+        assert_eq!((m.as_str(), p["head"].as_str()), ("review.setState", Some("b")), "the version on screen");
+        let mut state = v1["state"].clone();
+        state["verdict"] = json!({ "kind": "changes_requested", "at": "", "overrode": false, "guideHead": "b" });
+        done(&mut s, &mut tx, Ok(json!({ "state": state })));
+        let r = s.review.as_ref().unwrap();
+        assert!(s.is_review_expanded(), "the reader stays where they were");
+        assert_eq!(r.step, Step::Group("g2".into()));
+        assert!(r.awaiting_changes());
+
+        // The thread publishes v2: offered, never shown by itself.
+        s.calls.borrow_mut().clear();
+        s.on_review_changed(Some("b-3"), Some("guide"));
+        let (m, p, done) = s.calls.borrow_mut().remove(0);
+        assert_eq!(m, "review.get");
+        assert!(p.get("head").is_none(), "asks for the newest");
+        let mut v2 = fixture();
+        v2["guide"]["head"] = json!("c");
+        v2["guide"]["revision"] = json!(2);
+        v2["guide"]["groups"] = json!([
+            { "id": "x", "title": "Edge v2", "summary": "s", "attention": "skim", "risk": "low", "why": "w", "hunks": [{ "id": "b.ts#2" }] },
+            { "id": "y", "title": "Core v2", "summary": "s", "attention": "judgment", "risk": "high", "why": "w", "hunks": [{ "id": "a.ts#9" }] }
+        ]);
+        v2["versions"] =
+            json!([{ "revision": 1, "head": "b", "title": "T", "createdAt": "" }, { "revision": 2, "head": "c", "title": "T", "createdAt": "" }]);
+        done(&mut s, &mut tx, Ok(v2.clone()));
+        let r = s.review.as_ref().unwrap();
+        assert_eq!(r.guide().unwrap().head, "b", "still on v1");
+        assert!(r.newer.is_some() && !r.awaiting_changes());
+        assert_eq!(r.versions().len(), 2);
+
+        // Loading it keeps the place: the section holding the same hunk.
+        s.calls.borrow_mut().clear();
+        s.review_load_newer();
+        let (m, p, done) = s.calls.borrow_mut().remove(0);
+        assert_eq!((m.as_str(), p["head"].as_str()), ("review.get", Some("c")));
+        done(&mut s, &mut tx, Ok(v2));
+        let r = s.review.as_ref().unwrap();
+        assert_eq!(r.guide().unwrap().head, "c");
+        assert!(r.newer.is_none());
+        assert_eq!(r.step, Step::Group("x".into()));
+        assert_eq!(r.head.as_deref(), Some("c"));
+
+        // ‹ Older goes back to v1 and stays there.
+        s.calls.borrow_mut().clear();
+        s.review_open_version(Some("b".into()));
+        let (_, p, done) = s.calls.borrow_mut().remove(0);
+        assert_eq!(p["head"], "b");
+        done(&mut s, &mut tx, Ok(v1));
+        let r = s.review.as_ref().unwrap();
+        assert_eq!((r.guide().unwrap().head.as_str(), r.step.clone()), ("b", Step::Group("g2".into())));
+    }
+
+    #[test]
+    fn comments_from_another_version_list_on_the_overview_only() {
+        let mut s = open();
+        let r = s.review.as_mut().unwrap();
+        let g = r.got.as_mut().unwrap();
+        g.state.comments = vec![
+            ReviewComment { id: "old".into(), text: "t".into(), guide_head: Some("a0".into()), ..Default::default() },
+            ReviewComment { id: "now".into(), text: "t".into(), guide_head: Some("b".into()), ..Default::default() },
+            ReviewComment { id: "pre".into(), text: "t".into(), ..Default::default() },
+        ];
+        let r = s.review.as_ref().unwrap();
+        let ids: Vec<&str> = r.comments_on(|_| true).map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["now", "pre"]);
+        assert!(r.earlier(&r.got.as_ref().unwrap().state.comments[0]));
+    }
+
+    #[test]
     fn j_steps_through_sections_and_r_marks_and_advances() {
         let mut s = open();
         let key = |t: &str, shift: bool| KeyEvent { key: Key::Text(t.into()), mods: rune::Mods { shift, ..Default::default() } };
@@ -1890,6 +2344,42 @@ mod tests {
         s.review_pick_line("a#1", 3);
         s.review_pick_line("a#1", 1);
         assert_eq!(s.review.as_ref().unwrap().selection, Some(Selection { hunk: "a#1".into(), from: 1, to: 3 }));
+    }
+
+    #[test]
+    fn dragging_from_one_line_to_another_selects_the_range_and_opens_the_composer() {
+        let h = ReviewHunkText {
+            path: "a.ts".into(),
+            old_start: 10,
+            new_start: 10,
+            lines: vec![" a".into(), " b".into(), "+c".into(), "+d".into(), " e".into()],
+            ..Default::default()
+        };
+        let mut s = App::default();
+        let mut r = Review::new("t", None);
+        r.hunks.insert("a#1".into(), h);
+        s.review = Some(r);
+        // Upward: down on line 3, over 2, then 1, release.
+        s.review_line_down("a#1", 3);
+        s.review_line_drag_to(2);
+        assert_eq!(s.review.as_ref().unwrap().selection, Some(Selection { hunk: "a#1".into(), from: 2, to: 3 }));
+        s.review_line_drag_to(1);
+        s.review_line_up();
+        let r = s.review.as_ref().unwrap();
+        assert_eq!(r.selection, Some(Selection { hunk: "a#1".into(), from: 1, to: 3 }));
+        let a = &r.composer.as_ref().expect("composer open").anchor;
+        assert_eq!((a.hunk_id.as_deref(), a.start_line, a.end_line), (Some("a#1"), Some(11), Some(13)));
+        assert_eq!(lines_label(a).as_deref(), Some("lines 11–13"));
+        assert!(r.drag.is_none());
+        // A press and release on one line is a click: it picks without a composer.
+        s.review_compose_cancel();
+        s.review.as_mut().unwrap().selection = None;
+        s.review_line_down("a#1", 4);
+        s.review_line_drag_to(4);
+        s.review_line_up();
+        let r = s.review.as_ref().unwrap();
+        assert_eq!(r.selection, Some(Selection { hunk: "a#1".into(), from: 4, to: 4 }));
+        assert!(r.composer.is_none());
     }
 
     #[test]

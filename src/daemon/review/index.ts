@@ -35,4 +35,4 @@ export {
 	sendReviewFollowUp,
 	withReplyIds,
 } from "./service.ts";
-export { guidePath, latestGuide, readGuide, readState, reviewsDir, statePath } from "./store.ts";
+export { guidePath, latestGuide, listGuides, readGuide, readState, reviewsDir, statePath } from "./store.ts";

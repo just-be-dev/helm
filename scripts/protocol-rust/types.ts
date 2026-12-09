@@ -139,6 +139,7 @@ export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize">>
 	"ReviewTotals.mechanical": "u32",
 	"ReviewHunkText.oldStart": "u32",
 	"ReviewHunkText.newStart": "u32",
+	revision: "u32",
 	"ReviewSent.count": "u32",
 	"ReviewAnchor.startLine": "u32",
 	"ReviewAnchor.endLine": "u32",

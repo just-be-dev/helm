@@ -26,7 +26,7 @@ import type { DiffHunk } from "./diff.ts";
 import { runGit } from "./git.ts";
 import { buildFlatGuide } from "./guide.ts";
 import { type BranchReview, buildBranchReview } from "./skeleton.ts";
-import { latestGuide, readGuide, readState, withReviewLock, writeState } from "./store.ts";
+import { listGuides, readState, withReviewLock, writeState } from "./store.ts";
 
 /** A thread whose branch can be reviewed, with its agent and the agent's Drive. */
 export interface ReviewTarget {
@@ -80,18 +80,47 @@ async function revParse(repo: string, ref: string): Promise<string> {
  * so it is cached by repo, base tip and head).
  */
 export async function currentReview(worktree: WorktreeInfo): Promise<BranchReview> {
+	return (await reviewAt(worktree)).review;
+}
+
+const SHA = /^[0-9a-f]{7,64}$/;
+
+/**
+ * The branch review at `at` (a commit of the branch, for an older version of the review), or at
+ * the branch's current head; with the branch's current head either way.
+ */
+export async function reviewAt(
+	worktree: WorktreeInfo,
+	at?: string,
+): Promise<{ review: BranchReview; branchHead: string }> {
 	const { repo, baseBranch, branch } = worktree;
-	let head: string;
+	if (at !== undefined && !SHA.test(at)) throw invalidParams(`head must be a commit sha, not ${JSON.stringify(at)}`);
+	let branchHead: string;
 	let baseTip: string;
 	try {
-		[head, baseTip] = await Promise.all([revParse(repo, branch), revParse(repo, baseBranch)]);
+		[branchHead, baseTip] = await Promise.all([revParse(repo, branch), revParse(repo, baseBranch)]);
 	} catch (error) {
 		throw notFound(`branch ${branch} or its base ${baseBranch} in ${repo} (${(error as Error).message.trim()})`);
+	}
+	let head = branchHead;
+	if (at !== undefined && !branchHead.startsWith(at)) {
+		try {
+			head = await revParse(repo, at);
+		} catch {
+			throw notFound(`commit ${at} of branch ${branch} (gone after a rebase?)`);
+		}
 	}
 	const key = `${repo}\0${baseTip}\0${head}`;
 	let review = cache.get(key);
 	if (!review) {
-		review = buildBranchReview(repo, baseBranch, branch);
+		review =
+			head === branchHead
+				? buildBranchReview(repo, baseBranch, branch)
+				: buildBranchReview(repo, baseBranch, head).then((r) => ({
+						...r,
+						diff: { ...r.diff, branch },
+						skeleton: { ...r.skeleton, branch },
+					}));
 		cache.set(key, review);
 		review.catch(() => cache.delete(key));
 		while (cache.size > CACHE_MAX) {
@@ -100,21 +129,62 @@ export async function currentReview(worktree: WorktreeInfo): Promise<BranchRevie
 			cache.delete(oldest);
 		}
 	}
-	return review;
+	return { review: await review, branchHead };
 }
 
-/** The guide served for `review`: the author's for this head, else the newest stale one, else flat. */
+/**
+ * The guide served for `review`: the author's for its head, else (the branch now, `pinned`
+ * false) the newest stale one, else flat. A pinned older version is stale against `branchHead`.
+ */
 export function servedGuide(
 	target: ReviewTarget,
 	review: BranchReview,
 	now: () => Date,
+	options: { branchHead?: string; pinned?: boolean; guides?: readonly ReviewGuide[] } = {},
 ): { guide: ReviewGuide; stale?: ReviewStale } {
 	const head = review.diff.head;
-	const fresh = readGuide(target.drive, target.thread.id, head);
-	if (fresh) return { guide: fresh };
-	const old = latestGuide(target.drive, target.thread.id);
-	if (old) return { guide: old, stale: { guideHead: old.head, head } };
-	return { guide: buildFlatGuide(review.skeleton, { threadId: target.thread.id, now }) };
+	const branchHead = options.branchHead ?? head;
+	const guides = options.guides ?? listGuides(target.drive, target.thread.id);
+	const fresh = guides.find((g) => g.head === head);
+	const moved = branchHead !== head ? { stale: { guideHead: head, head: branchHead } } : {};
+	if (fresh) return { guide: fresh, ...moved };
+	const old = guides.at(-1);
+	if (old && !options.pinned) return { guide: old, stale: { guideHead: old.head, head } };
+	return { guide: buildFlatGuide(review.skeleton, { threadId: target.thread.id, now }), ...moved };
+}
+
+/** A group's (or mechanical section's) hunks, as a comparable key. */
+function hunkKey(ids: readonly string[]): string {
+	return [...ids].sort().join("\n");
+}
+
+function sections(guide: ReviewGuide): { id: string; key: string }[] {
+	return [
+		...guide.groups.map((g) => ({ id: g.id, key: hunkKey(g.hunks.map((h) => h.id)) })),
+		...guide.mechanical.map((m) => ({ id: m.id, key: hunkKey(m.hunks) })),
+	];
+}
+
+/**
+ * The state with its group marks carried to `to` (a version's guide): a section of `to` is
+ * reviewed when a reviewed section of the guide the marks were made on had exactly its hunks.
+ * Hunk marks and comments are content-addressed and stay. A state without `guideHead` (written
+ * before versioning), or whose guide is not stored (helmd's flat one), keeps its ids as they are.
+ */
+export function carryMarks(state: ReviewState, to: ReviewGuide, guides: readonly ReviewGuide[]): ReviewState {
+	const from = state.guideHead === undefined ? undefined : guides.find((g) => g.head === state.guideHead);
+	const next: ReviewState = { ...state, guideHead: to.head };
+	if (!from || from.head === to.head) return next;
+	const marked = new Set(state.reviewedGroups);
+	const done = new Set(
+		sections(from)
+			.filter((x) => marked.has(x.id))
+			.map((x) => x.key),
+	);
+	next.reviewedGroups = sections(to)
+		.filter((x) => done.has(x.key))
+		.map((x) => x.id);
+	return next;
 }
 
 export function diffHunks(review: BranchReview): Map<string, DiffHunk> {
@@ -192,6 +262,8 @@ export function reviewCommentsMessage(input: {
 	head: string;
 	comments: readonly ReviewComment[];
 	guide?: ReviewGuide;
+	/** The review's versions: a comment's group is looked up in the guide it was written on. */
+	guides?: readonly ReviewGuide[];
 	hunks: Map<string, DiffHunk>;
 	fallback?: boolean;
 }): string {
@@ -207,10 +279,14 @@ export function reviewCommentsMessage(input: {
 	else
 		lines.push(
 			"",
-			"Address them on the branch, then update the review guide if the grouping changed. Answer a question with review_reply (the comment id is in brackets).",
+			"Address them on the branch, then call review_skeleton and review_guide again: the user gets that as the next version of the review. Answer a question with review_reply (the comment id is in brackets).",
 		);
 	input.comments.forEach((c, i) => {
-		const [first, ...rest] = commentPlace(c, input.guide, input.hunks);
+		const [first, ...rest] = commentPlace(
+			c,
+			input.guides?.find((g) => g.head === c.guideHead) ?? input.guide,
+			input.hunks,
+		);
 		lines.push("", `${i + 1}. [${c.id}] ${first}`, ...rest, ...c.text.split("\n").map((l) => `   ${l}`));
 	});
 	return lines.join("\n");
@@ -261,13 +337,15 @@ export function sendReviewComments(
 			to.threadId = main.id;
 			to.fallbackFrom = thread.id;
 		}
-		const { guide } = servedGuide(target, review, () => new Date());
+		const guides = listGuides(target.drive, target.thread.id);
+		const { guide } = servedGuide(target, review, () => new Date(), { guides });
 		const text = reviewCommentsMessage({
 			thread,
 			branch: target.worktree.branch,
 			head,
 			comments: drafts,
 			guide,
+			guides,
 			hunks: diffHunks(review),
 			fallback: !live,
 		});
@@ -309,7 +387,7 @@ export function withReplyIds(
 export function appendReply(
 	comment: ReviewComment,
 	threadId: string,
-	reply: { author: string; text: string; createdAt: string },
+	reply: { author: string; text: string; createdAt: string; guideHead?: string },
 ): ReviewCommentReply {
 	const replies = withReplyIds(comment.replies, threadId);
 	const added: ReviewCommentReply = { id: `r${replies.length + 1}`, ...reply };
@@ -330,9 +408,11 @@ export function reviewFollowUpMessage(input: {
 	/** The comment, with the follow-up already last in its replies. */
 	comment: ReviewComment;
 	guide?: ReviewGuide;
+	guides?: readonly ReviewGuide[];
 	hunks: Map<string, DiffHunk>;
 }): string {
 	const c = input.comment;
+	const ofComment = input.guides?.find((g) => g.head === c.guideHead);
 	const replies = c.replies ?? [];
 	const latest = replies[replies.length - 1];
 	const earlier = replies.slice(0, -1);
@@ -340,7 +420,10 @@ export function reviewFollowUpMessage(input: {
 	const lines = [
 		`[helm] The user followed up on their review comment [${c.id}] on the branch \`${input.branch}\` (${reviewLink(input.thread.id)}, head ${input.head.slice(0, 7)}).`,
 		"",
-		...commentPlace(c, input.guide, input.hunks),
+		...commentPlace(c, ofComment ?? input.guide, input.hunks),
+		...(ofComment?.revision !== undefined && c.guideHead !== input.guide?.head
+			? ["", `(The comment was made on version ${ofComment.revision} of the review.)`]
+			: []),
 		"",
 		"The comment:",
 		"",
@@ -379,6 +462,7 @@ export function sendReviewFollowUp(
 		threadId: string;
 		commentId: string;
 		text: string;
+		guideHead?: string;
 		conn: ConnectionInfo;
 		sendAsUser: (thread: Thread, text: string, messageId: string) => Promise<DeliveryOutcome>;
 	},
@@ -400,9 +484,17 @@ export function sendReviewFollowUp(
 		if (!comment.sentAt) throw invalidParams(`review comment ${input.commentId} has not been sent to the thread`);
 		const at = new Date().toISOString();
 		const draft = { ...comment };
-		const reply = appendReply(draft, thread.id, { author: REVIEW_REPLY_USER, text, createdAt: at });
-		const { guide } = servedGuide(target, review, () => new Date());
+		const guideHead = input.guideHead ?? state.guideHead;
+		const reply = appendReply(draft, thread.id, {
+			author: REVIEW_REPLY_USER,
+			text,
+			createdAt: at,
+			...(guideHead !== undefined ? { guideHead } : {}),
+		});
+		const guides = listGuides(target.drive, thread.id);
+		const { guide } = servedGuide(target, review, () => new Date(), { guides });
 		const message = reviewFollowUpMessage({
+			guides,
 			thread,
 			branch: target.worktree.branch,
 			head,

@@ -97,6 +97,7 @@ describe("thread review tools", () => {
 		const fu = await h.client.request("review.followUp", { threadId: thread.id, commentId: "q1", text: "Which spec?" });
 		assert.equal(fu.reply.id, "r2");
 		assert.equal(fu.reply.author, "user");
+		assert.equal(fu.reply.guideHead, head, "the follow-up records the version the user is on");
 		const received = () =>
 			h.world.children.filter((c) => c.options.env?.HELM_THREAD_ID === thread.id).flatMap((c) => c.received);
 		await waitFor(() => received().some((m) => m.text.includes("followed up on their review comment [q1]")));

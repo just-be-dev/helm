@@ -402,6 +402,7 @@ export function registerArtifactHandlers(
 			threadId: params.threadId,
 			commentId: params.commentId,
 			text: params.text,
+			...(params.guideHead !== undefined ? { guideHead: params.guideHead } : {}),
 			conn: h.conn,
 			sendAsUser: send.sendAsUser,
 		}),
