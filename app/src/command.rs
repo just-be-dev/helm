@@ -148,7 +148,7 @@ fn proposer(s: &App, agent_id: &str, agent_name: &str, c: &CommandProposal) -> S
         return agent_name.to_string();
     }
     let name = s.thread_name(agent_id, &c.proposed_by);
-    if name == c.proposed_by { format!("{agent_name} ({name})") } else { format!("{agent_name}'s thread {name}") }
+    if name == c.proposed_by { format!("{agent_name} ({name})") } else { format!("{agent_name}'s crew thread {name}") }
 }
 
 impl App {

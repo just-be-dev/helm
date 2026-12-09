@@ -3,7 +3,7 @@
 //! The user selects text in the rendered document (Rune's selectable text), presses "Comment"
 //! (or ⌘⌥M), types and adds the comment; the passage gets a highlight. "Comment on document" makes
 //! a comment on the whole document. Drafts can be edited and deleted until "Send N comments"
-//! delivers them, as one user message, to the thread that published the artifact (helmd falls
+//! delivers them, as one user message, to the crew thread that published the artifact (helmd falls
 //! back to its agent when that thread is archived or gone); then they show greyed, with the
 //! time they were sent. helmd keeps them in `artifacts/<id>/comments.json`
 //! (`artifact.comments`, `saveComment`, `deleteComment`, `sendComments`).
@@ -1162,7 +1162,7 @@ pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
         r = r.child(
             small(&label, ButtonVariant::Submit)
                 .disabled(n.sending || !s.connected())
-                .help("Send the comments and decisions to the thread that published this, as one message")
+                .help("Send the comments and decisions to the crew thread that published this, as one message")
                 .on_press(|s: &mut App| s.comments_send())
                 .build(k)
                 .key("comments-send"),
@@ -1435,7 +1435,7 @@ fn side_thread(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, key: &str) -> 
         c = c.child(m);
     }
     if waiting(cm) {
-        let to = cm.sent_to.as_ref().map(|t| s.thread_name(&t.agent_id, &t.thread_id)).unwrap_or_else(|| "the thread".into());
+        let to = cm.sent_to.as_ref().map(|t| s.thread_name(&t.agent_id, &t.thread_id)).unwrap_or_else(|| "the crew thread".into());
         c = c.child(ui::line(text(format!("Waiting for {to}…")).key(format!("{key}-waiting")).font(k.ty.small).color(k.c.text_faint)));
     }
     match n.follow_up.as_ref().filter(|f| f.id == cm.id) {

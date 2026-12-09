@@ -13,7 +13,7 @@
 //! - **Mechanical** sections show their reason and the spot-check sample; "Show all N hunks"
 //!   behind a click.
 //! - **Comments** on a group, a hunk, or a line range (click a line, then another to extend):
-//!   drafts kept by helmd, "Send n comments" sends them to the thread as one message
+//!   drafts kept by helmd, "Send n comments" sends them to the crew thread as one message
 //!   (`artifact.sendComments` with `review: true`).
 //! - **Verdict** (pinned): Approve and Request changes answer the agent's needs-you item
 //!   (`review.setState` `verdict`); the agent merges after an Approve. Soft gate: while a
@@ -953,7 +953,7 @@ impl App {
         let agent = r.got.as_ref()?.agent_id.as_str();
         let d = self.agents.get(agent)?;
         let t = std::iter::once(&d.thread).chain(d.work_threads.iter()).find(|t| t.id == r.thread_id)?;
-        (t.state == "archived").then(|| format!("Thread {} is archived, so nobody would answer a follow-up.", r.thread_id))
+        (t.state == "archived").then(|| format!("Crew thread {} is archived, so nobody would answer a follow-up.", r.thread_id))
     }
 
     pub fn review_delete_comment(&mut self, id: &str) {
@@ -965,7 +965,7 @@ impl App {
         self.review_set_state(params);
     }
 
-    /// "Send n comments": the drafts to the thread, as one message.
+    /// "Send n comments": the drafts to the crew thread, as one message.
     pub fn review_send_comments(&mut self) {
         let Some(r) = self.review.as_mut() else { return };
         let Some(g) = &r.got else { return };
@@ -988,7 +988,7 @@ impl App {
                         }
                     }
                     let n = sent.len();
-                    r.outcome = Some(Outcome { ok: true, text: format!("Sent {n} comment{} to the thread.", if n == 1 { "" } else { "s" }) });
+                    r.outcome = Some(Outcome { ok: true, text: format!("Sent {n} comment{} to the crew thread.", if n == 1 { "" } else { "s" }) });
                 }
                 Err(e) => r.outcome = Some(Outcome { ok: false, text: e.message }),
             }
@@ -1055,7 +1055,7 @@ impl App {
         });
     }
 
-    /// The flat guide's "Ask the thread to write one", and a stale guide's "Ask for an update".
+    /// The flat guide's "Ask the crew thread to write one", and a stale guide's "Ask for an update".
     pub fn review_ask_guide(&mut self) {
         let Some(r) = self.review.as_mut() else { return };
         let id = r.thread_id.clone();
@@ -1064,7 +1064,7 @@ impl App {
         self.call("thread.send", json!({ "threadId": id, "text": text }), move |s, _, reply| {
             if let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) {
                 r.outcome = Some(match reply {
-                    Ok(_) => Outcome { ok: true, text: "Asked the thread for a review guide.".into() },
+                    Ok(_) => Outcome { ok: true, text: "Asked the crew thread for a review guide.".into() },
                     Err(e) => Outcome { ok: false, text: e.message },
                 });
             }
@@ -1075,7 +1075,7 @@ impl App {
 fn verdict_text(kind: &str, res: &ReviewSetStateResult) -> String {
     let mut t = if kind == "approved" { "Approved.".to_string() } else { "Changes requested.".to_string() };
     if let Some(sent) = &res.sent {
-        t.push_str(&format!(" {} comment{} sent to the thread.", sent.count, if sent.count == 1 { "" } else { "s" }));
+        t.push_str(&format!(" {} comment{} sent to the crew thread.", sent.count, if sent.count == 1 { "" } else { "s" }));
     }
     t.push_str(match (&res.answered, kind) {
         (Some(_), "approved") => " The captain has your answer and merges next.",
@@ -1177,7 +1177,7 @@ fn pane(s: &App, k: &Kit, r: &Review, inset: f32) -> El {
     head = head.child(
         IconButton::new(&glyphs::CLOSE)
             .variant(IconButtonVariant::GhostMuted)
-            .label(if s.thread.is_some() { "Back to the thread" } else { "Close the review" })
+            .label(if s.thread.is_some() { "Back to the crew thread" } else { "Close the review" })
             .on_press(|s: &mut App| s.close_review())
             .build(k)
             .key("review-close"),
@@ -1280,7 +1280,7 @@ fn meta(s: &App, k: &Kit, r: &Review, g: &ReviewGetResult) -> El {
         c = c.child(banner(k, "review-stale", &msg, k.c.warning.icon, Some(ask("Ask for an update"))));
     } else if g.guide.source == "flat" {
         let msg = "No author guide: helmd grouped the diff by directory.";
-        c = c.child(banner(k, "review-flat", msg, k.c.text_muted, Some(ask("Ask the thread to write one"))));
+        c = c.child(banner(k, "review-flat", msg, k.c.text_muted, Some(ask("Ask the crew thread to write one"))));
     }
     let groups = &g.guide.groups;
     let done = groups.iter().filter(|x| r.reviewed(&x.id)).count();
@@ -1484,8 +1484,11 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
                 c = c.child(faint(k, "The guide has no overview."));
             }
             if !g.checks.is_empty() {
-                let mut checks =
-                    col().key("review-checks").w_full().gap(4.0).child(text("Checks the thread ran").font(k.ty.small_medium).color(k.c.text_muted));
+                let mut checks = col()
+                    .key("review-checks")
+                    .w_full()
+                    .gap(4.0)
+                    .child(text("Checks the crew thread ran").font(k.ty.small_medium).color(k.c.text_muted));
                 for (i, x) in g.checks.iter().enumerate() {
                     checks = checks.child(
                         row()
@@ -1909,7 +1912,7 @@ fn comment_card(k: &Kit, r: &Review, c: &ReviewComment) -> El {
 /// the user's follow-up (`review.followUp`).
 fn reply(k: &Kit, r: &Review, rp: &ReviewCommentReply) -> El {
     let by_user = rp.author.as_deref() == Some(REPLY_USER);
-    let mut who = (if by_user { "You followed up" } else { "Thread replied" }).to_string();
+    let mut who = (if by_user { "You followed up" } else { "Crew replied" }).to_string();
     // A turn from another version than the one on screen says which.
     if let (Some(h), Some(g)) = (rp.guide_head.as_deref(), r.guide())
         && g.head != h
@@ -1930,7 +1933,7 @@ fn reply(k: &Kit, r: &Review, rp: &ReviewCommentReply) -> El {
         .child(body)
 }
 
-/// Under a sent comment's conversation: "Thread is replying…" while the user spoke last, the
+/// Under a sent comment's conversation: "Crew is replying…" while the user spoke last, the
 /// follow-up field when open, else "Follow up" (or why the thread cannot answer).
 fn conversation_foot(k: &Kit, r: &Review, c: &ReviewComment) -> Option<El> {
     if c.sent_at.is_none() || c.replies.is_empty() {
@@ -1942,7 +1945,7 @@ fn conversation_foot(k: &Kit, r: &Review, c: &ReviewComment) -> Option<El> {
     if awaiting_reply(c) && open.is_none_or(|f| f.sending) {
         let line = match &r.thread_closed {
             Some(why) => note(why.clone(), k.c.text_faint),
-            None => note("Thread is replying…".into(), k.c.text_faint),
+            None => note("Crew is replying…".into(), k.c.text_faint),
         };
         return Some(line.key(format!("{key}-waiting")));
     }
@@ -1965,7 +1968,7 @@ fn follow_up_field(k: &Kit, f: &FollowUp) -> El {
     let has_text = !f.field.text.trim().is_empty();
     let field = TextArea::new(&f.field)
         .label("Follow-up")
-        .placeholder("Ask the thread more about this (⌘↩ to send, Esc to cancel)")
+        .placeholder("Ask the crew thread more about this (⌘↩ to send, Esc to cancel)")
         .width(None)
         .auto_grow(2, 8)
         .on_edit(|s: &mut App| &mut s.review.as_mut().expect("review open").follow_up.as_mut().expect("follow-up open").field)
@@ -2006,7 +2009,7 @@ fn composer(k: &Kit, c: &Composer) -> El {
     let has_text = !c.field.text.trim().is_empty();
     let field = TextArea::new(&c.field)
         .label("Review comment")
-        .placeholder("Your comment for the thread (⌘↩ to save as a draft, Esc to cancel)")
+        .placeholder("Your comment for the crew thread (⌘↩ to save as a draft, Esc to cancel)")
         .width(None)
         .auto_grow(2, 8)
         .on_edit(|s: &mut App| &mut s.review.as_mut().expect("review open").composer.as_mut().expect("composer open").field)
@@ -2062,7 +2065,7 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
                         .variant(ButtonVariant::Outline)
                         .control_size(ControlSize::Small)
                         .disabled(r.busy)
-                        .help("Send the drafts to the thread as one message, with the code they point at")
+                        .help("Send the drafts to the crew thread as one message, with the code they point at")
                         .on_press(|s: &mut App| s.review_send_comments())
                         .build(k)
                         .key("review-send"),
@@ -2101,7 +2104,9 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
             format!("{what} {}", crate::recent::short_day(&v.at)).trim().to_string()
         }
         (Some((agent, i)), _, _) => format!("Answers {agent}: {}", ui::plain(&i.text)),
-        (None, _, Some(v)) => format!("Changes requested {}; more comments go to the thread.", crate::recent::short_day(&v.at)).replace("  ", " "),
+        (None, _, Some(v)) => {
+            format!("Changes requested {}; more comments go to the crew thread.", crate::recent::short_day(&v.at)).replace("  ", " ")
+        }
         (None, _, None) => "No open question from the captain; the verdict is recorded.".into(),
     };
     if verdict.is_some() {
@@ -2134,7 +2139,7 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Small)
         .disabled(r.busy)
-        .help("Send the drafts to the thread and answer the captain: changes requested")
+        .help("Send the drafts to the crew thread and answer the captain: changes requested")
         .on_press(|s: &mut App| s.review_request_changes())
         .build(k)
         .key("review-request-changes");

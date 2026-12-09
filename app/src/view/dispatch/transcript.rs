@@ -295,7 +295,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
                     row()
                         .key(key)
                         .role("button")
-                        .label(format!("Open thread {thread}"))
+                        .label(format!("Open crew thread {thread}"))
                         .w_full()
                         .gap(8.0)
                         .on_press(move |s: &mut App| s.open_thread(&thread))

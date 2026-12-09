@@ -990,8 +990,8 @@ pub(crate) fn thread_chip(k: &Kit, key: String, id: &str) -> El {
     row()
         .key(key)
         .role("button")
-        .label(format!("Open thread {id}"))
-        .help(format!("Open thread {id}"))
+        .label(format!("Open crew thread {id}"))
+        .help(format!("Open crew thread {id}"))
         .focusable(true)
         .cursor(rune::Cursor::Pointer)
         .px(6.0)
@@ -1077,8 +1077,8 @@ fn talk_line(k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             row()
                 .key(format!("{fkey}-open"))
                 .role("button")
-                .label("Open thread")
-                .help(format!("Open thread {id}"))
+                .label("Open crew")
+                .help(format!("Open crew thread {id}"))
                 .cursor(rune::Cursor::Pointer)
                 .px(4.0)
                 .radius(4.0)
@@ -1131,7 +1131,7 @@ fn card_meta(s: &App, k: &Kit, who: &str, kind: &str, kind_ink: Color, acts: El,
 
 // ---------------------------------------------------------------- card icon actions
 //
-// A card's common, low-risk actions (Reply, Open thread, Show full reply, Fold, Copy) are muted
+// A card's common, low-risk actions (Reply, Open crew, Show full reply, Fold, Copy) are muted
 // icon buttons on the right of its header, each with a tooltip and an accessible name. They
 // rest at reduced opacity and light up while the pointer is on the card or keyboard focus is in
 // it (`hover_group`), so a feed of many cards stays quiet but the actions are always visible.
@@ -1144,7 +1144,7 @@ pub(crate) static REPLY: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M6.5 4L3 7.5L6.5 11M3.5 7.5H9.5C11.43 7.5 13 9.07 13 11V12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
-/// Open thread: an arrow out of a box.
+/// Open crew: an arrow out of a box.
 pub(crate) static OPEN: Icon = Icon {
     name: "helm-open",
     view: 16.0,
@@ -1242,7 +1242,7 @@ fn small_button(label: &str, variant: ButtonVariant) -> Button {
 }
 
 /// A talk as a card: what you said, then each reply's headline and two lines (or the whole
-/// reply, with Run on its shell blocks and its artifact cards), then Reply / Show / Open thread.
+/// reply, with Run on its shell blocks and its artifact cards), then Reply / Show / Open crew.
 fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     let key = format!("feed-{}", t.key);
     let full = s.feed.full(&t.key);
@@ -1255,7 +1255,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     } else if failed {
         ("needs a look", k.c.warning.icon)
     } else if pending.is_some() {
-        ("waiting on threads", k.c.text_faint)
+        ("waiting on crew", k.c.text_faint)
     } else if t.replies.iter().any(|(_, d)| Talk::is_answer(d)) {
         ("answered", k.c.text_accent)
     } else if !t.replies.is_empty() {
@@ -1425,7 +1425,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         body = body.child(extras);
     }
     // The header's icon actions: Reply (to the agents without one on their name line), Show
-    // full reply / less, Open thread, Fold.
+    // full reply / less, Open crew, Fold.
     let mut acts = header_actions(format!("{key}-actions"));
     for (id, name) in people.iter().filter(|(id, _)| !replied_inline.contains(&id.as_str())).take(3) {
         acts = acts.child(reply(id, name));
@@ -1462,7 +1462,7 @@ fn pending_line(s: &App, k: &Kit, key: &str, d: &ReplyDetails, q: &ReplyQuestion
 }
 
 /// A talk card's header icons after Reply: Show full reply / less (when a reply is longer than
-/// its headline), Open thread (the agent's thread), Fold (when the user opened a done talk).
+/// its headline), Open crew thread (the agent's thread), Fold (when the user opened a done talk).
 fn talk_icons(s: &App, k: &Kit, t: &Talk<'_>, key: &str, longer: bool, thread: Option<String>) -> Vec<El> {
     let mut out = Vec::new();
     if longer {
@@ -1472,8 +1472,8 @@ fn talk_icons(s: &App, k: &Kit, t: &Talk<'_>, key: &str, longer: bool, thread: O
         out.push(icon_action(icon, label, label).on_press(move |s: &mut App| s.feed.toggle_full(&tk)).build(k).key(format!("{key}-full")));
     }
     if let Some(id) = thread {
-        let help = format!("Open thread {id}");
-        out.push(icon_action(&OPEN, "Open thread", help).on_press(move |s: &mut App| s.open_thread(&id)).build(k).key(format!("{key}-thread")));
+        let help = format!("Open crew thread {id}");
+        out.push(icon_action(&OPEN, "Open crew", help).on_press(move |s: &mut App| s.open_thread(&id)).build(k).key(format!("{key}-thread")));
     }
     {
         let tk = t.key.clone();
@@ -1574,18 +1574,18 @@ fn lines_view(s: &App, k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
             }
             return c;
         }
-        let who = if l.kind == LinesKind::Thread { "Thread" } else { "Helm" };
+        let who = if l.kind == LinesKind::Thread { "Crew" } else { "Helm" };
         let threads: Vec<String> = x.thread_id.iter().filter(|t| is_work_thread(t)).cloned().collect();
         let mut r = compact_row(k, key, (mark, ink), who, &plain(&x.text), &threads, &time);
         if let Some(id) = x.thread_id.clone() {
-            r = r.role("button").label(format!("Open thread {id}")).on_press(move |s: &mut App| s.open_thread(&id));
+            r = r.role("button").label(format!("Open crew thread {id}")).on_press(move |s: &mut App| s.open_thread(&id));
         }
         return r;
     }
     let failed = l.lines.iter().any(|x| x.lifecycle.as_deref() == Some("failed") || x.level == "error");
     let (mark, ink) = if failed { ("!", k.c.warning.icon) } else { ("≡", k.c.text_faint) };
     let (who, noun) = match l.kind {
-        LinesKind::Thread => ("Thread", "thread updates"),
+        LinesKind::Thread => ("Crew", "crew updates"),
         LinesKind::Notes => ("Helm", "notes"),
     };
     let summary = l.lines.iter().rev().take(3).map(|x| view::one_line(&plain(&x.text), 60)).collect::<Vec<_>>().join(" · ");
@@ -1613,7 +1613,7 @@ fn lines_view(s: &App, k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
             }
             r = r.child(text(clock(&x.time, offset)).font(k.ty.small).color(k.c.text_faint));
             if let Some(id) = x.thread_id.clone() {
-                r = r.role("button").label(format!("Open thread {id}")).on_press(move |s: &mut App| s.open_thread(&id));
+                r = r.role("button").label(format!("Open crew thread {id}")).on_press(move |s: &mut App| s.open_thread(&id));
             }
             c = c.child(r);
         }
@@ -1776,10 +1776,10 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
             .child(head("✓", k.c.success.icon, link.into_iter().chain(talk).collect()))
             .child(ui::line(text(format!("you answered: {said} · waiting for {}", n.agent_name)).font(k.ty.small).color(k.c.success.icon)).pl(20.0));
     }
-    // Open thread as an icon, unless the thread's chip (a thread) already opens it, or
+    // Open crew thread as an icon, unless the thread's chip (a thread) already opens it, or
     // "Open conversation" goes there anyway.
     let open = n.item.thread_id.clone().filter(|t| !is_work_thread(t) && n.item.source.is_none()).map(|thread| {
-        icon_action(&OPEN, "Open thread", format!("Open thread {thread}"))
+        icon_action(&OPEN, "Open crew", format!("Open crew thread {thread}"))
             .on_press(move |s: &mut App| s.open_thread(&thread))
             .build(k)
             .key(format!("{key}-thread"))
@@ -2390,7 +2390,7 @@ mod tests {
     /// same talk, which moves below newer ones and is done.
     #[test]
     fn a_deferred_answer_joins_its_question() {
-        let mut ack = reply("b", "2026-11-24T17:31:00Z", "board", Some("m1"), "Checking with its threads.");
+        let mut ack = reply("b", "2026-11-24T17:31:00Z", "board", Some("m1"), "Checking with its crew.");
         ack.details.as_mut().unwrap()["question"] = question("open");
         let mut answer = reply("e", "2026-11-24T17:50:00Z", "board", None, "Stripe in test mode.");
         answer.details.as_mut().unwrap()["question"] = question("answered");
@@ -2403,7 +2403,7 @@ mod tests {
         let items = feed(&pending);
         assert_eq!(kinds(&items), ["talk:a+1r+0h", "talk:c+1r+0h"]);
         let Item::Talk(t) = &items[0] else { panic!() };
-        assert!(t.pending().is_some() && !t.finished(), "waiting on threads: not done");
+        assert!(t.pending().is_some() && !t.finished(), "waiting on crew: not done");
         let work = Work::default();
         assert!(!compact_talks(&items, &work, None, 0).contains("a"), "a pending question keeps its card");
 

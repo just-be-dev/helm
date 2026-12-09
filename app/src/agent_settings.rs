@@ -215,7 +215,7 @@ impl App {
         self.agent_settings.saved = None;
         self.call_public("agent.rename", params, move |s, _, reply| match reply {
             Ok(_) => {
-                s.agent_settings.saved = Some("Renamed. Its id, Drive and threads stay; the old name still reaches it.".into());
+                s.agent_settings.saved = Some("Renamed. Its id, Drive and crew stay; the old name still reaches it.".into());
                 // The page shows helmd's copy again (also when helmd tidied the name).
                 s.agent_settings.name.text.clear();
                 s.agent_settings.orig_name.clear();
@@ -239,7 +239,7 @@ impl App {
     pub fn set_agent_mcp(&mut self, id: &str, server: &str, setting: &str) {
         self.agent_settings.error = None;
         self.agent_settings.saved = None;
-        self.call_agent_mcp(mcp_params(id, server, setting), Some("Saved. Its threads get the servers from their next run."));
+        self.call_agent_mcp(mcp_params(id, server, setting), Some("Saved. Its crew get the servers from their next run."));
     }
 
     /// Clear the agent's own MCP settings: every server inherits.
@@ -481,7 +481,7 @@ fn name_block(s: &App, k: &Kit, id: &str) -> El {
         .child(label(k, "Alias (for @mentions)"))
         .child(alias_row)
         .child(crate::ui::para(
-            text(format!("Renaming keeps the id ({id}), its Drive, threads and branches. Its old name and alias still reach it."))
+            text(format!("Renaming keeps the id ({id}), its Drive, crew and branches. Its old name and alias still reach it."))
                 .font(k.ty.small)
                 .color(k.c.text_faint),
         ))
@@ -597,7 +597,7 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
                 s.agent_settings.model(s.agent_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()),
             )),
     );
-    let mut work_thread = col().key("agent-thread").w_full().gap(6.0).child(label(k, "Thread models"));
+    let mut work_thread = col().key("agent-thread").w_full().gap(6.0).child(label(k, "Crew models"));
     let kinds = [
         ("coding", "Coding", "code changes and design"),
         ("simple", "Simple", "small, well-defined edits and lookups"),

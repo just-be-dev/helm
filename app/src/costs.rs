@@ -468,7 +468,7 @@ fn headline(s: &App, k: &Kit, r: &UsageSummaryResult) -> El {
         .child(stat(
             "of the prompt from cache",
             format!("{:.0}%", r.cache_read_share * 100.0),
-            "Cache reads / (input + cache reads + cache writes): caching is what keeps long threads cheap",
+            "Cache reads / (input + cache reads + cache writes): caching is what keeps long crew threads cheap",
         ));
     let split = (!r.by_billing.is_empty() && t.cost_usd > 0.0).then(|| billing_line(k, r));
     let mut head = col()
@@ -766,8 +766,8 @@ fn threads_table(s: &App, k: &Kit) -> El {
         |s: &App| s.costs.thread_order.len(),
         |s: &App, i| Cow::Borrowed(s.costs.thread(i).map_or("", |t| t.thread_id.as_str())),
     )
-    .name("Top threads by cost")
-    .column(TableColumn::new("thread", "Thread").flex(3.0).min(160.0).sortable())
+    .name("Top crew by cost")
+    .column(TableColumn::new("thread", "Crew thread").flex(3.0).min(160.0).sortable())
     .column(TableColumn::new("kind", "Kind").width(78.0).sortable())
     .column(TableColumn::new("state", "State").width(92.0).sortable())
     .column(TableColumn::new("agent", "Captain").flex(1.0).min(80.0).sortable())
@@ -797,14 +797,14 @@ fn threads_table(s: &App, k: &Kit) -> El {
     .on_select(|s: &mut App, id, _| s.open_thread(id))
     .build(s, k);
     let count = s.costs.result.as_ref().map_or(0, |r| r.thread_count as usize);
-    let title = if count > n { format!("Top threads ({n} of {count})") } else { format!("Threads ({n})") };
+    let title = if count > n { format!("Top crew ({n} of {count})") } else { format!("Crew ({n})") };
     card(k, "costs-threads")
         .child(
             row()
                 .w_full()
                 .child(label(k, &title))
                 .child(el().grow(1.0))
-                .child(crate::ui::line(text("click a thread to read it").font(k.ty.small).color(k.c.text_faint))),
+                .child(crate::ui::line(text("click a crew thread to read it").font(k.ty.small).color(k.c.text_faint))),
         )
         .child(col().key("costs-threads-table").w_full().h(table_height(n)).child(table.h(table_height(n))))
 }

@@ -187,9 +187,7 @@ pub fn settings_button(s: &App, k: &Kit, id: &str) -> El {
         .gap(6.0)
         .child(ui::line(text("Archive").font(k.ty.small_medium).color(k.c.text_faint)))
         .child(ui::para(
-            text("Stops its threads and hides it from the sidebar; everything is kept and it can be restored.")
-                .font(k.ty.small)
-                .color(k.c.text_faint),
+            text("Stops its crew and hides it from the sidebar; everything is kept and it can be restored.").font(k.ty.small).color(k.c.text_faint),
         ))
         .child(
             row().child(

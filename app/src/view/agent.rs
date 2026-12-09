@@ -95,7 +95,7 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
     let threads: Vec<&Thread> =
         detail.map(|d| d.work_threads.iter().filter(|t| tasks.is_none_or(|ts| !ts.iter().any(|x| x.task.id == t.id))).collect()).unwrap_or_default();
     if !threads.is_empty() {
-        let title = format!("Threads ({})", threads.len());
+        let title = format!("Crew ({})", threads.len());
         let mut list = col().key("threads").gap(6.0).child(label(k, &title));
         for t in threads {
             list = list.child(thread_row(s, k, t));
@@ -151,8 +151,8 @@ fn needs_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::Digest
                 row()
                     .key(format!("agent-need-thread-{}", item.id))
                     .role("button")
-                    .label(format!("Open thread {name}"))
-                    .help(format!("Open thread {tid}"))
+                    .label(format!("Open crew thread {name}"))
+                    .help(format!("Open crew thread {tid}"))
                     .focusable(true)
                     .cursor(rune::Cursor::Pointer)
                     .px(4.0)
@@ -209,7 +209,7 @@ fn digest_list(s: &App, k: &Kit, agent_id: &str, title: &str, items: &[crate::pr
         let (what, hint) = match &target {
             DigestTarget::Thread(tid) => {
                 let name = s.thread_name(agent_id, tid);
-                (format!("Open thread {name}"), name)
+                (format!("Open crew thread {name}"), name)
             }
             DigestTarget::Link(url) => (format!("Open {url}"), format!("{} ↗", link_host(url))),
             DigestTarget::Artifact(t) => {
@@ -262,7 +262,7 @@ fn thread_row(s: &App, k: &Kit, t: &Thread) -> El {
     let mut c = col()
         .key(format!("thread-{}", t.id))
         .role("button")
-        .label(format!("Open thread {}", t.name))
+        .label(format!("Open crew thread {}", t.name))
         .focusable(true)
         .w_full()
         .gap(3.0)

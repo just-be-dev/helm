@@ -156,7 +156,7 @@ pub(in crate::view) fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     }
     let mut refs = Vec::new();
     if let Some(t) = &item.thread_id {
-        refs.push(format!("thread {t}"));
+        refs.push(format!("crew thread {t}"));
     }
     if let Some(l) = &item.link {
         refs.push(l.clone());
@@ -261,7 +261,7 @@ pub(in crate::view) fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     }
     if tid.is_some() && tid.as_deref() != item.source.as_ref().map(|x| x.thread_id.as_str()) {
         actions = actions.child(
-            Button::new("Open thread")
+            Button::new("Open crew")
                 .variant(ButtonVariant::GhostMuted)
                 .control_size(ControlSize::Small)
                 .on_press(move |s: &mut App| s.go_to_need(&cid2, tid2.as_deref()))

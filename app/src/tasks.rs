@@ -299,7 +299,7 @@ fn task_row(s: &App, k: &Kit, agent_id: &str, t: &TaskInfo, depth: usize) -> El 
             Button::new(if busy { "Starting…" } else { "Start" })
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
-                .help(format!("Start {} as a thread", task.id))
+                .help(format!("Start {} as a crew thread", task.id))
                 .disabled(busy || !s.connected())
                 .on_press(move |s: &mut App| s.start_task(&cid2, &tid2, false))
                 .build(k)
@@ -332,7 +332,7 @@ fn task_row(s: &App, k: &Kit, agent_id: &str, t: &TaskInfo, depth: usize) -> El 
     let outcome = task.outcome.clone().filter(|o| !o.trim().is_empty());
     let live = t.thread.as_ref().and_then(|th| th.needs.clone().or_else(|| th.error.clone())).filter(|s| !s.trim().is_empty());
     let sub = if ended { outcome.or(live) } else { live.or(outcome) };
-    let what = if open_thread { format!("Open thread {}", task.title) } else { format!("Open task {}", task.title) };
+    let what = if open_thread { format!("Open crew thread {}", task.title) } else { format!("Open task {}", task.title) };
     let mut c = col()
         .key(row_key(&task.id))
         .role("button")
@@ -415,7 +415,7 @@ pub fn section(s: &App, k: &Kit, agent_id: &str) -> Option<El> {
     Some(c)
 }
 
-/// The task sheet: brief, dependencies both ways, and Start / Cancel / Open thread.
+/// The task sheet: brief, dependencies both ways, and Start / Cancel / Open crew.
 pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(sheet) = &s.tasks.sheet else { return };
     let Some(t) = s.task(&sheet.agent_id, &sheet.task_id) else {
@@ -490,7 +490,7 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     if started(t) {
         let tid = task.id.clone();
         actions = actions.child(
-            Button::new("Open thread")
+            Button::new("Open crew")
                 .variant(ButtonVariant::GhostMuted)
                 .control_size(ControlSize::Small)
                 .on_press(move |s: &mut App| {
@@ -504,7 +504,7 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     if matches!(task.status.as_str(), "pending" | "active") {
         let (c2, t2) = (cid.clone(), task.id.clone());
         let confirm = sheet.confirm_cancel;
-        let what = if task.status == "active" { format!("Cancel {} and stop its thread", task.id) } else { format!("Cancel {}", task.id) };
+        let what = if task.status == "active" { format!("Cancel {} and stop its crew thread", task.id) } else { format!("Cancel {}", task.id) };
         actions = actions.child(
             Button::new(if confirm { format!("{what}?") } else { "Cancel task".to_string() })
                 .variant(if confirm { ButtonVariant::Danger } else { ButtonVariant::GhostMuted })
@@ -535,7 +535,11 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             Button::new(label)
                 .variant(if force { ButtonVariant::Outline } else { ButtonVariant::Submit })
                 .control_size(ControlSize::Small)
-                .help(if force { "Start before its blockers are done; the captain is told." } else { "Start it as a thread; the captain is told." })
+                .help(if force {
+                    "Start before its blockers are done; the captain is told."
+                } else {
+                    "Start it as a crew thread; the captain is told."
+                })
                 .disabled(busy || !s.connected())
                 .on_press(move |s: &mut App| s.start_task(&c2, &t2, force))
                 .build(k)
@@ -554,7 +558,7 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         desc.push(format!("ran on {}, {} turns, ${:.2}", run.model.short(), run.turns, run.cost_usd));
     }
     if task.created_by == "user" || task.created_by == "migration" {
-        desc.push(if task.created_by == "user" { "added by you".into() } else { "from a thread before tasks".into() });
+        desc.push(if task.created_by == "user" { "added by you".into() } else { "from a crew thread before tasks".into() });
     }
     Dialog::new("task-sheet", heading)
         .open(true)

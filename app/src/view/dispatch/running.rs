@@ -31,7 +31,7 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
         let r = row()
             .key(format!("activity-{}", a.thread_id))
             .role("button")
-            .label(format!("Open thread {}", a.label()))
+            .label(format!("Open {}", a.label()))
             .focusable(true)
             .w_full()
             .gap(10.0)

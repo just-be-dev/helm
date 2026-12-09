@@ -652,7 +652,7 @@ pub fn feed_cards(s: &mut App) {
     s.feed.toggle_open("f6");
 }
 
-/// An open question (DESIGN.md "Open questions"): Board answered "Checking with a thread"
+/// An open question (DESIGN.md "Open questions"): Board answered "Checking with a crew thread"
 /// and the question waits on `board-7`; a later talk with Docs sits below it.
 pub fn feed_question(s: &mut App) {
     question_scene(s, false);
@@ -677,7 +677,7 @@ fn question_scene(s: &mut App, answered: bool) {
     let asked = ago(900);
     let question = |status: &str| {
         json!({ "messageId": "mq1", "status": status, "text": "which payment provider does checkout call in staging?",
-                "askedAt": asked, "threadIds": ["board-7"], "ack": "Checking with a thread: board-7 is reading the staging config." })
+                "askedAt": asked, "threadIds": ["board-7"], "ack": "Checking with a crew thread: board-7 is reading the staging config." })
     };
     let mut items = json!([
         { "entryId": "q1", "timestamp": ago(900), "role": "helm", "customType": "helm-routed", "text": "→ Board",
@@ -685,7 +685,7 @@ fn question_scene(s: &mut App, answered: bool) {
                        "agentName": "Board", "step": "classifier", "classifier": "clef", "confidence": 0.91, "delivery": "queue" } },
         { "entryId": "q2", "timestamp": ago(880), "role": "helm", "customType": "helm-reply", "text": "Board: …",
           "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent", "inReplyTo": "mq1",
-                       "text": "Checking with a thread: board-7 is reading the staging config.", "question": question("open") } },
+                       "text": "Checking with a crew thread: board-7 is reading the staging config.", "question": question("open") } },
         { "entryId": "q3", "timestamp": ago(600), "role": "helm", "customType": "helm-routed", "text": "→ Docs",
           "details": { "messageId": "mq3", "text": "@docs is the 0.2 changelog live?", "agentId": "docs", "agentName": "Docs",
                        "step": "address", "delivery": "queue" } },
@@ -3229,7 +3229,7 @@ pub fn review_done(s: &mut App) {
     if let Some(r) = s.review.as_mut() {
         r.outcome = Some(crate::review::Outcome {
             ok: true,
-            text: "Approved. 1 comment sent to the thread. The agent has your answer and merges next.".into(),
+            text: "Approved. 1 comment sent to the crew thread. The agent has your answer and merges next.".into(),
         });
         if let Some(g) = r.got.as_mut() {
             g.state.verdict = Some(crate::protocol::ReviewVerdict {
@@ -3260,7 +3260,7 @@ pub fn review_working(s: &mut App) {
         r.head = Some("9d04e77c21".into());
         r.outcome = Some(crate::review::Outcome {
             ok: true,
-            text: "Changes requested. 1 comment sent to the thread. board-3 is on it; the new version shows up here.".into(),
+            text: "Changes requested. 1 comment sent to the crew thread. board-3 is on it; the new version shows up here.".into(),
         });
         if let Some(g) = r.got.as_mut() {
             g.guide.revision = Some(1);

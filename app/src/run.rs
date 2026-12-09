@@ -550,7 +550,7 @@ mod tests {
             Path::new("/t/s/command.sh"),
             Path::new("/t/s"),
             "bash",
-            "Ops's thread",
+            "Ops's crew thread",
             &to,
         );
         assert!(w.starts_with("#!/bin/sh\n"));

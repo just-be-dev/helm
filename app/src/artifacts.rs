@@ -405,7 +405,7 @@ impl App {
         self.inspector.set_open(true);
     }
 
-    /// Close the panel: back to the thread that was open, or no inspector.
+    /// Close the panel: back to the crew thread that was open, or no inspector.
     pub fn close_panel(&mut self) {
         self.diagram_zoom.reset();
         self.artifacts.panel = None;
@@ -559,7 +559,7 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     head = head.child(
         IconButton::new(&glyphs::CLOSE)
             .variant(IconButtonVariant::GhostMuted)
-            .label(if s.thread.is_some() { "Back to the thread" } else { "Close" })
+            .label(if s.thread.is_some() { "Back to the crew thread" } else { "Close" })
             .on_press(|s: &mut App| s.close_panel())
             .build(k)
             .key("artifact-close"),

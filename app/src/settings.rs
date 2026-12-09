@@ -213,7 +213,7 @@ impl App {
             "off" => "disable",
             _ => "inherit",
         };
-        self.call_settings_mcp(json!({ key: [server] }), Some("Saved. Captains, threads and Admiral get it from their next run."));
+        self.call_settings_mcp(json!({ key: [server] }), Some("Saved. Captains, crew and Admiral get it from their next run."));
     }
 
     /// Drop the whole Helm-wide `pi.mcp`.
@@ -560,7 +560,7 @@ fn mcp_view(s: &App, k: &Kit) -> El {
             crate::mcp_list::McpList {
                 key: "settings-mcp",
                 title: "Servers",
-                blurb: "Applies to every captain, thread and Admiral from their next run. A captain's own Tools settings can override this.",
+                blurb: "Applies to every captain, crew thread and Admiral from their next run. A captain's own Tools settings can override this.",
                 scope: crate::mcp_list::Scope::AllAgents,
                 servers: &r.servers,
                 warnings: &r.warnings,

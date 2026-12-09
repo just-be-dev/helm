@@ -804,7 +804,7 @@ pub fn profiles_section(s: &App, k: &Kit) -> El {
         .gap(12.0)
         .child(text("Profiles").font(k.ty.body_medium).color(k.c.text_strong))
         .child(
-            text("A profile is the account a captain uses: its API keys and subscription logins. A captain, its threads, their summaries and side calls all use their profile's credentials; Admiral uses main. New captains get the profile whose description fits them best (when two or more have one), else the default. Keys are stored in the profile's own auth.json (mode 0600) and never shown again.")
+            text("A profile is the account a captain uses: its API keys and subscription logins. A captain, its crew, their summaries and side calls all use their profile's credentials; Admiral uses main. New captains get the profile whose description fits them best (when two or more have one), else the default. Keys are stored in the profile's own auth.json (mode 0600) and never shown again.")
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
                 .wrap_anywhere()

@@ -57,7 +57,7 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
         return crate::artifacts::panel(s, k, cx, p);
     }
     let Some(open) = &s.thread else {
-        return col().key("inspector-empty").w_full().padding(16.0).child(text("Pick a thread to read it.").font(k.ty.ui).color(k.c.text_faint));
+        return col().key("inspector-empty").w_full().padding(16.0).child(text("Pick a crew thread to read it.").font(k.ty.ui).color(k.c.text_faint));
     };
     let thread = open.read.as_ref().map(|r| &r.thread);
     let title = thread.map_or(open.id.clone(), |t| t.name.clone());
@@ -70,7 +70,7 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
         head = head.child(Badge::new("paused").variant(BadgeVariant::Subtle).build(k).key("thread-paused").help(why)).child(
             IconButton::new(&PLAY)
                 .variant(IconButtonVariant::GhostMuted)
-                .label("Resume thread")
+                .label("Resume crew thread")
                 .help("Resume")
                 .on_press(move |s: &mut App| s.resume_thread(&id))
                 .build(k)
@@ -85,7 +85,7 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
         head = head.child(
             IconButton::new(&PAUSE)
                 .variant(IconButtonVariant::GhostMuted)
-                .label(if pausing { "Pausing thread…" } else { "Pause thread" })
+                .label(if pausing { "Pausing crew thread…" } else { "Pause crew thread" })
                 .help(if pausing { "Pausing…" } else { "Pause" })
                 .disabled(pausing)
                 .on_press(move |s: &mut App| s.pause_thread(&id))
@@ -100,7 +100,7 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
         head = head.child(
             IconButton::new(&STOP)
                 .variant(IconButtonVariant::GhostMuted)
-                .label("Stop thread")
+                .label("Stop crew thread")
                 .help("Stop")
                 .on_press(move |s: &mut App| s.stop_thread(&id))
                 .build(k)
@@ -134,7 +134,7 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
     head = head.child(
         IconButton::new(&glyphs::CLOSE)
             .variant(IconButtonVariant::GhostMuted)
-            .label("Close thread")
+            .label("Close crew thread")
             .on_press(|s: &mut App| s.close_thread())
             .build(k)
             .key("thread-close"),
