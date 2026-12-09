@@ -302,7 +302,7 @@ impl App {
         }
     }
 
-    /// The card's Show all / Collapse under an ended inline run.
+    /// The card's Show output / Hide output on an ended inline run.
     pub fn toggle_run_lines(&mut self, key: &crate::terminal_view::RunKey) {
         if let Some(t) = self.terminals.get_mut(key) {
             t.expanded = !t.expanded;
@@ -397,12 +397,10 @@ pub enum RunView {
     /// No run in the app's terminal: Run not clicked yet, or it ran elsewhere.
     Idle,
     Running,
-    /// Ended: `expanded` once the user asked for every line; `collapsible` when there are more
-    /// lines than the collapsed view shows.
+    /// Ended: collapsed to the card's header until the user expands it (`expanded`).
     Exited {
         code: i32,
         expanded: bool,
-        collapsible: bool,
     },
 }
 
@@ -410,7 +408,7 @@ pub fn run_view(t: Option<&crate::terminal_view::Terminal>) -> RunView {
     match t {
         None => RunView::Idle,
         Some(t) if t.running() => RunView::Running,
-        Some(t) => RunView::Exited { code: t.exit.unwrap_or(-1), expanded: t.expanded, collapsible: t.collapsible() },
+        Some(t) => RunView::Exited { code: t.exit.unwrap_or(-1), expanded: t.expanded },
     }
 }
 
@@ -430,9 +428,9 @@ pub fn run_state(k: &Kit, key: &str, v: RunView) -> Option<El> {
 }
 
 /// An inline run in a card (the command card and the needs-you strip's row): the hidden-typing
-/// note while a prompt reads with echo off, the terminal, and Show all / Collapse once it ended.
+/// note while a prompt reads with echo off, and the terminal (once it ended, only when expanded).
 pub fn run_block(k: &Kit, key: &str, run_key: &crate::terminal_view::RunKey, t: Option<&crate::terminal_view::Terminal>) -> Option<El> {
-    let t = t?;
+    let t = t.filter(|t| t.output_shown())?;
     let mut c = col().w_full().gap(8.0);
     if t.hidden {
         c = c.child(
@@ -444,34 +442,30 @@ pub fn run_block(k: &Kit, key: &str, run_key: &crate::terminal_view::RunKey, t: 
                 .child(ui::line(text("What you type here is not shown and never goes to the proposer.").font(k.ty.small).color(k.c.text_faint))),
         );
     }
-    c = c.child(crate::terminal_view::view(t, run_key, key));
-    Some(c.children(lines_toggle(k, key, run_key, t)))
+    Some(c.child(crate::terminal_view::view(t, run_key, key)))
 }
 
-/// Show all / Collapse under an ended run with more lines than its collapsed view.
-fn lines_toggle(k: &Kit, key: &str, run_key: &crate::terminal_view::RunKey, t: &crate::terminal_view::Terminal) -> Option<El> {
-    if !t.collapsible() {
-        return None;
-    }
-    let hidden = t.used_rows() - crate::terminal_view::COLLAPSED;
-    let (label, help) = if t.expanded {
-        ("Collapse".to_string(), "Show only the last lines")
-    } else {
-        (format!("Show all ({hidden} more)"), "Show every line the command left on its screen")
-    };
+/// Show output / Hide output on an ended run (collapsed to its header after exit): a chevron
+/// for the card's header, or a labelled button (`words`) where the header has no room.
+pub fn output_toggle(k: &Kit, key: &str, run_key: &crate::terminal_view::RunKey, v: RunView, words: bool) -> Option<El> {
+    let RunView::Exited { expanded, .. } = v else { return None };
+    let (label, help) =
+        if expanded { ("Hide output", "Collapse the run to its header") } else { ("Show output", "Show every line the command left on its screen") };
+    let glyph = if expanded { &glyphs::CHEVRON_UP } else { &glyphs::CHEVRON_DOWN };
     let rk = run_key.clone();
-    Some(
-        row().w_full().child(
-            Button::new(label)
-                .icon(if t.expanded { &glyphs::CHEVRON_UP } else { &glyphs::CHEVRON_DOWN })
-                .variant(ButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .help(help)
-                .on_press(move |s: &mut App| s.toggle_run_lines(&rk))
-                .build(k)
-                .key(format!("{key}-lines")),
-        ),
-    )
+    let press = move |s: &mut App| s.toggle_run_lines(&rk);
+    Some(if words {
+        Button::new(label)
+            .icon(glyph)
+            .variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .help(help)
+            .on_press(press)
+            .build(k)
+            .key(format!("{key}-lines"))
+    } else {
+        crate::feed::icon_action(glyph, label, help).on_press(press).build(k).key(format!("{key}-lines"))
+    })
 }
 
 /// The command card: `title` (the item's text), why, the command verbatim, where it runs, who
@@ -507,8 +501,12 @@ pub fn card(s: &App, k: &Kit, key: &str, agent_id: &str, agent_name: &str, item_
         .flex_wrap()
         .child(text("$").font(k.ty.ui_medium.mono()).color(if open { k.c.warning.icon } else { k.c.text_faint }))
         .child(ui::line(text(title.to_string()).font(k.ty.ui_medium).color(if open { k.c.text_base } else { k.c.text_muted })).grow(1.0).shrink());
-    if let Some(state) = run_state(k, key, run_view(term)) {
+    let view = run_view(term);
+    if let Some(state) = run_state(k, key, view) {
         head = head.child(state);
+    }
+    if let Some(toggle) = output_toggle(k, key, &run_key, view, false) {
+        head = head.child(toggle);
     }
     let head = head
         .child(Badge::new(interpreter(&c.shell)).variant(BadgeVariant::Neutral).build(k))
@@ -557,7 +555,8 @@ pub fn card(s: &App, k: &Kit, key: &str, agent_id: &str, agent_name: &str, item_
                 .child(text(mark).font(k.ty.small_medium).color(ink))
                 .child(ui::para(text(words).font(k.ty.small).color(ink)).grow(1.0).shrink()),
         );
-        if let Some(tail) = c.run.as_ref().and_then(|r| r.output_tail.as_deref()).filter(|t| !t.trim().is_empty()) {
+        // An inline run's output lives in its terminal (collapsed after exit), not here.
+        if let Some(tail) = c.run.as_ref().filter(|_| term.is_none()).and_then(|r| r.output_tail.as_deref()).filter(|t| !t.trim().is_empty()) {
             body = body.child(
                 col()
                     .key(format!("{key}-tail"))
@@ -744,7 +743,7 @@ mod tests {
 
     #[test]
     fn the_card_follows_its_inline_run_idle_running_exited_and_expanded() {
-        use crate::terminal_view::{COLLAPSED, ROWS, Terminal};
+        use crate::terminal_view::{ROWS, Terminal};
         let mut s = app_with(json!({}), true);
         let key = ("ops".to_string(), "n1".to_string());
         assert_eq!(run_view(s.terminals.get(&key)), RunView::Idle, "before Run: no terminal");
@@ -752,13 +751,13 @@ mod tests {
         assert_eq!(run_view(s.terminals.get(&key)), RunView::Running);
         assert_eq!(s.terminals.get(&key).unwrap().shown_rows().len(), usize::from(ROWS), "running: the whole terminal");
         s.terminals.get_mut(&key).unwrap().ended(1);
-        assert_eq!(run_view(s.terminals.get(&key)), RunView::Exited { code: 1, expanded: false, collapsible: true });
-        assert_eq!(s.terminals.get(&key).unwrap().shown_rows().len(), COLLAPSED, "exited: collapsed to the last lines");
+        assert_eq!(run_view(s.terminals.get(&key)), RunView::Exited { code: 1, expanded: false }, "exit collapses the card");
+        assert!(!s.terminals.get(&key).unwrap().output_shown(), "collapsed: header only");
         s.toggle_run_lines(&key);
-        assert_eq!(run_view(s.terminals.get(&key)), RunView::Exited { code: 1, expanded: true, collapsible: true });
+        assert_eq!(run_view(s.terminals.get(&key)), RunView::Exited { code: 1, expanded: true });
         assert_eq!(s.terminals.get(&key).unwrap().shown_rows().len(), 7, "expanded: every line");
         s.toggle_run_lines(&key);
-        assert_eq!(s.terminals.get(&key).unwrap().shown_rows().len(), COLLAPSED, "collapsed again");
+        assert!(!s.terminals.get(&key).unwrap().output_shown(), "collapsed again");
     }
 
     #[test]

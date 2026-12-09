@@ -12,8 +12,8 @@
 //!   is logged or kept: it goes straight to the PTY.
 //! - Size: the card's width sets the columns; 12 rows, 30 while the program uses the alternate
 //!   screen (a full-screen program such as vim or top). The wheel scrolls the scrollback.
-//! - Ended: the terminal stays in the card, collapsed to its last [`COLLAPSED`] lines; the card's
-//!   toggle shows them all again ([`Terminal::expanded`]).
+//! - Ended: the card collapses to its header (the exit status and a Show output toggle); the
+//!   toggle shows every line again ([`Terminal::expanded`]), scrollable at the same height.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -31,7 +31,6 @@ use crate::state::App;
 /// Rows while the program draws line by line, and on the alternate screen.
 pub const ROWS: u16 = 12;
 /// The lines an ended run keeps showing until the user expands it.
-pub const COLLAPSED: usize = 4;
 pub const ALT_ROWS: u16 = 30;
 /// Columns before the card was laid out, and the bounds a layout can set.
 pub const COLS: u16 = 100;
@@ -69,7 +68,7 @@ pub struct Terminal {
     pub alternate: bool,
     pub title: String,
     cols: u16,
-    /// An ended run shows all its lines, not only the last [`COLLAPSED`] (the card's toggle).
+    /// An ended run's output shows in the card (the card's Show output toggle); hidden by default.
     pub expanded: bool,
     /// Wheel points not yet worth a whole row.
     wheel: f32,
@@ -315,15 +314,12 @@ impl Terminal {
     }
 
     /// The rows to draw: the whole screen while it runs (and for a full-screen program); once
-    /// it ended, up to the last row with something on it, and only the last [`COLLAPSED`] of
-    /// those unless expanded.
+    /// it ended, up to the last row with something on it (the card hides them until expanded).
     pub fn shown_rows(&self) -> Vec<Rc<GridRow>> {
         if self.exit.is_none() || self.alternate {
             return self.rows.clone();
         }
-        let used = self.used_rows();
-        let from = if self.expanded { 0 } else { used.saturating_sub(COLLAPSED) };
-        self.rows[from..used].to_vec()
+        self.rows[..self.used_rows()].to_vec()
     }
 
     /// The screen's rows up to the last one with something on it (at least one).
@@ -332,9 +328,9 @@ impl Terminal {
         used.min(self.rows.len())
     }
 
-    /// An ended run has more lines than its collapsed view shows: the card offers the toggle.
-    pub fn collapsible(&self) -> bool {
-        self.exit.is_some() && !self.alternate && self.used_rows() > COLLAPSED
+    /// The card shows the terminal: while it runs, and once ended only when expanded.
+    pub fn output_shown(&self) -> bool {
+        self.exit.is_none() || self.expanded
     }
 
     /// The wheel moved the content `dy` points (positive: down, so the view goes up into the
@@ -658,20 +654,17 @@ mod tests {
         assert!(!Rc::ptr_eq(&before[0], &t.rows[0]), "the row the cursor left is rebuilt");
         t.ended(0);
         assert_eq!(t.shown_rows().len(), 3, "an ended run shows up to its last line");
-        assert!(!t.collapsible(), "three lines fit the collapsed view");
     }
 
     #[test]
-    fn an_ended_run_collapses_to_its_last_lines_until_expanded() {
+    fn an_ended_run_collapses_until_expanded() {
         let mut t = Terminal::replay(30, ROWS, b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\n");
         assert_eq!(t.shown_rows().len(), usize::from(ROWS), "running: the whole screen");
-        assert!(!t.collapsible(), "a running terminal does not collapse");
+        assert!(t.output_shown(), "a running terminal shows");
         t.ended(1);
-        assert!(t.collapsible());
-        let shown = t.shown_rows();
-        assert_eq!(shown.len(), COLLAPSED, "collapsed: the last lines");
-        assert!(Rc::ptr_eq(&shown[0], &t.rows[2]), "the collapsed view starts at line three");
+        assert!(!t.output_shown(), "exit collapses it, whatever the status");
         t.expanded = true;
+        assert!(t.output_shown());
         assert_eq!(t.shown_rows().len(), 6, "expanded: every line it printed");
     }
 

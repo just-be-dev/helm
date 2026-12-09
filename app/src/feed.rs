@@ -1712,6 +1712,11 @@ fn command_acts(s: &App, k: &Kit, n: &needs::Need<'_>, key: &str, ph: Phase, ter
             .build(k)
             .key(format!("{key}-details")),
     );
+    // An ended run collapses to its header; this shows its output again.
+    if let Some(t) = term {
+        let rk = (cid.clone(), iid.clone());
+        acts = acts.children(command::output_toggle(k, key, &rk, command::run_view(Some(t)), true));
+    }
     if let Some(t) = term.filter(|t| t.running()) {
         let (c2, i2) = (cid, iid);
         return acts.child(el().grow(1.0)).child(

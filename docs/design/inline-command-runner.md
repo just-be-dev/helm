@@ -159,7 +159,7 @@ There is no quit guard any more: quitting the app leaves the command running.
   When the PTY's termios has ECHO off, a lock badge reads "Typing is hidden". A running command
   cannot be moved to an external terminal, so "Open in terminal" is hidden at this point.
 * **After it ends:** an exit badge (`exit 0` green, otherwise red, with the same hints as the
-  note: 130 Ctrl-C, 143 stopped). The terminal collapses to its last lines and can be expanded
+  note: 130 Ctrl-C, 143 stopped). The card collapses to its header (exit badge and a Show output toggle) and can be expanded
   and scrolled through its scrollback. The scrollback is held in memory only and dropped when the
   item is dismissed.
 * **Quitting the app with a run in progress** leaves the command running under its PTY host;

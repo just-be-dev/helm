@@ -1266,8 +1266,8 @@ pub fn inline_fullscreen(s: &mut App) {
     inline_run(s, &screen, None);
 }
 
-/// An inline run that ended with exit 0: the terminal collapses to its last lines, the exit
-/// shows in the card's header, and Show all expands it.
+/// An inline run that ended with exit 0: the card collapses to its header (the exit in green
+/// and Show output).
 pub fn inline_ended(s: &mut App) {
     inline_run(
         s,
@@ -1278,7 +1278,7 @@ pub fn inline_ended(s: &mut App) {
     );
 }
 
-/// `inline_ended` after Show all, with a failure (exit 1, in red): every line it left.
+/// `inline_ended` after Show output, with a failure (exit 1, in red): every line it left.
 pub fn inline_ended_expanded(s: &mut App) {
     let t = inline_run(
         s,
