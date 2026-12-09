@@ -2106,6 +2106,27 @@ pub fn artifact_question(s: &mut App) {
     p.notes.unread = vec!["q1".into()];
 }
 
+/// The question's proposal accepted into the drafts: the state under "Proposed change".
+pub fn artifact_accepted(s: &mut App) {
+    artifact_question(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    let q = p.notes.comments.iter_mut().find(|c| c.id == "q1").unwrap();
+    q.replies[2].proposal.as_mut().unwrap().state = Some("accepted".into());
+}
+
+/// Expanded with the accepted proposal: in a wide window the margin grows toward the edge.
+pub fn artifact_full_accepted(s: &mut App) {
+    artifact_accepted(s);
+    s.artifacts.full.on = true;
+}
+
+/// "Comment on document" after scrolling well down (`scripts/note-scrolled.json` scrolls and
+/// presses it): the composer opens beside the visible part of the document, not at its top.
+pub fn artifact_note_scrolled(s: &mut App) {
+    artifact_full_accepted(s);
+    s.artifacts.panel.as_mut().unwrap().notes.composer = None;
+}
+
 /// Find in the document (⌘F): "the submit" matches across inline formatting and a comment's
 /// passage, the second match current (blue, ringed) over the comment's yellow.
 pub fn artifact_find(s: &mut App) {

@@ -66,7 +66,10 @@ fn enters_and_exits() {
         assert!(rt.find(k).is_some(), "the title bar has {k}");
     }
     let r = rt.elements().into_iter().find(|e| e.path.ends_with("artifact-body")).unwrap().rect;
-    assert!(r[2] <= READ_W + 2.0 * PAD + crate::annotate::MARGIN_SPAN + 1.0, "a reading column, not the window: {r:?}");
+    assert!(
+        r[2] <= READ_W + 2.0 * PAD + crate::annotate::MARGIN_SPAN + (crate::annotate::MARGIN_MAX_W - crate::annotate::MARGIN_W) + 1.0,
+        "a reading column, not the window: {r:?}"
+    );
     assert!(rt.find(crate::annotate::MARGIN_KEY).is_some(), "the comments sit in the margin");
 
     press(&mut rt, "artifact-full-exit");

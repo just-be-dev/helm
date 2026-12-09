@@ -1,0 +1,5 @@
+[
+	{ "t": 0.5, "type": "scroll", "key": "artifact-scroll", "dy": -500 },
+	{ "t": 1.5, "type": "tap", "key": "comment-note" },
+	{ "t": 2.0, "type": "type", "text": "Overall this reads well" }
+]
