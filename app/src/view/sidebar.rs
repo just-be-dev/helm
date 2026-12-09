@@ -91,14 +91,7 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
 }
 
 pub(crate) fn avatar(name: &str, k: &Kit) -> El {
-    let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
-    let hue = name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360;
-    row()
-        .size(18.0, 18.0)
-        .radius(5.0)
-        .center()
-        .fill(rune::oklch(0.62, 0.12, hue as f32))
-        .child(text(initial).font(k.ty.small_medium).color(Color::WHITE))
+    crate::avatar::avatar(name, 18.0, k)
 }
 
 fn footer(s: &App, k: &Kit) -> El {
