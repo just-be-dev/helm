@@ -344,7 +344,7 @@ pub fn thread_title(t: &UsageByThread) -> String {
 
 /// "agent" for an agent's own thread, else the thread kind ("coding", "simple", "trivial", "thread").
 pub fn thread_kind(t: &UsageByThread) -> String {
-    if t.role == "agent" { "agent".into() } else { t.kind.clone().unwrap_or_else(|| "thread".into()) }
+    if t.role == "agent" { role_name("agent") } else { t.kind.clone().unwrap_or_else(|| "thread".into()) }
 }
 
 /// "archived", or its state in words ("needs input").
@@ -357,12 +357,22 @@ pub fn agent_title(c: &UsageByAgent) -> String {
 }
 
 /// What a role means, in a few words.
+/// A role's display name (the role id stays as helmd sends it).
+pub fn role_name(role: &str) -> String {
+    match role {
+        "dispatch" | "bridge" => "admiral".into(),
+        "agent" => "captain".into(),
+        "thread" => "crew".into(),
+        other => other.into(),
+    }
+}
+
 pub fn role_blurb(role: &str) -> &'static str {
     match role {
         // "bridge": the role's name in a helmd from before the rename.
-        "dispatch" | "bridge" => "the Admiral model",
-        "agent" => "agents' own turns",
-        "thread" => "threads",
+        "dispatch" | "bridge" => "orchestration agent",
+        "agent" => "captains' own turns",
+        "thread" => "crew threads",
         "compaction" => "context summaries",
         "summary" => "recent-work summaries",
         "classifier" => "router classifier (no cost data)",
@@ -668,7 +678,7 @@ fn roles_card(k: &Kit, r: &UsageSummaryResult) -> El {
             k,
             format!("role-{}", x.role),
             role_color(k, &x.role),
-            (x.role.clone(), role_blurb(&x.role).to_string()),
+            (role_name(&x.role), role_blurb(&x.role).to_string()),
             &x.totals,
             total,
         ));
@@ -928,6 +938,14 @@ mod tests {
             ]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn roles_show_their_display_names() {
+        assert_eq!((role_name("dispatch"), role_blurb("dispatch")), ("admiral".into(), "orchestration agent"));
+        assert_eq!((role_name("agent"), role_blurb("agent")), ("captain".into(), "captains' own turns"));
+        assert_eq!((role_name("thread"), role_blurb("thread")), ("crew".into(), "crew threads"));
+        assert_eq!(role_name("compaction"), "compaction");
     }
 
     #[test]
