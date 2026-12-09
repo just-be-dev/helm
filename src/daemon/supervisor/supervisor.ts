@@ -238,6 +238,8 @@ class ThreadRunner {
 	compacting = false;
 	/** A restart past its safety timeout wants to stop this run; it waits for the compaction to end. */
 	pauseAfterCompaction = false;
+	/** Tool calls running now (`tool_execution_start` without its `_end`), by tool call id. */
+	readonly openTools = new Set<string>();
 	/** `Supervisor.codeGeneration` when the child started: an older one runs old extension code. */
 	childGeneration = 0;
 	/** Being archived or deleted: refuse deliveries and start nothing. */
@@ -438,6 +440,21 @@ export class Supervisor {
 		const out: string[] = [];
 		for (const r of this.runners.values()) {
 			if ((r.run && !r.run.finished) || r.lock.busy || r.compacting || this.slots.isWaiting(r.id)) out.push(r.id);
+		}
+		return out;
+	}
+
+	/**
+	 * What a deferred restart (live reload) waits out before it pauses anything: agents with a turn
+	 * in progress, and threads with a tool call running. A thread between tool calls (its model step)
+	 * is fine to pause: it stops at its next step boundary.
+	 */
+	quietBlockers(): string[] {
+		const out: string[] = [];
+		for (const r of this.runners.values()) {
+			const running = r.run !== undefined && !r.run.finished;
+			if (running && this.ctx.store.getThread(r.id)?.role === "agent") out.push(r.id);
+			else if (r.openTools.size > 0) out.push(`${r.id} (tool call)`);
 		}
 		return out;
 	}
@@ -1441,6 +1458,15 @@ export class Supervisor {
 						this.background(r, "stop for restart", () => this.stopForRestartLocked(r));
 					}
 				}
+				if (event.event.type === "tool_execution_start" || event.event.type === "tool_execution_end") {
+					// SAFETY: tool_execution_* events carry the tool call's id (Pi docs/rpc.md).
+					const id = String((event.event as unknown as { toolCallId?: unknown }).toolCallId ?? "");
+					if (event.event.type === "tool_execution_start") r.openTools.add(id);
+					else {
+						r.openTools.delete(id);
+						this.ctx.lifecycle.quietMayHaveChanged();
+					}
+				}
 				if (event.event.type === "queue_update") {
 					// SAFETY: a queue_update event carries the complete current queues as string arrays (Pi docs/json.md).
 					const q = event.event as unknown as { steering?: string[]; followUp?: string[] };
@@ -1459,7 +1485,9 @@ export class Supervisor {
 			case "settled": {
 				const current = run ?? this.newRun([]);
 				r.run = undefined;
+				r.openTools.clear();
 				current.settled = event.run;
+				this.ctx.lifecycle.quietMayHaveChanged();
 				this.background(r, "finish run", () => this.finishRun(r, current));
 				return;
 			}
@@ -1468,6 +1496,7 @@ export class Supervisor {
 				r.childOff?.();
 				r.childOff = undefined;
 				r.compacting = false;
+				r.openTools.clear();
 				this.clearIdleTimer(r);
 				if (!run) {
 					if (!event.expected) this.log.warn(`${r.id}: idle Pi process exited (code ${event.code})`);
@@ -2296,7 +2325,12 @@ export class Supervisor {
 				this.persist(r);
 			}
 		}
-		for (const r of this.runners.values()) {
+		// Agents first, then the threads the restart paused, then the rest: a resumed agent turn must not
+		// wait for a running slot behind threads whose messages piled up during the restart.
+		const rank = (r: ThreadRunner): number =>
+			this.ctx.store.getThread(r.id)?.role === "agent" ? 0 : r.pending.inbox.some((d) => d.resume) ? 1 : 2;
+		const order = [...this.runners.values()].sort((a, b) => rank(a) - rank(b));
+		for (const r of order) {
 			if (r.pending.inbox.length > 0 || r.pending.reports.length > 0) {
 				this.background(r, "recover", async () => void (await this.drainLocked(r)));
 			}

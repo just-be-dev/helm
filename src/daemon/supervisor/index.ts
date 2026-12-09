@@ -82,6 +82,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 		const offLeftovers = watchLeftovers(ctx, supervisor, shells, options.toolWatchdogTickMs ?? 30_000);
 		ctx.setRuntimeStats(() => supervisor.stats());
 		const offBusy = ctx.lifecycle.addBusyCheck("supervisor", () => supervisor.busyThreads());
+		const offQuiet = ctx.lifecycle.addQuietCheck("supervisor", () => supervisor.quietBlockers());
 		const offRecycle = ctx.lifecycle.addRecycler((reason) => supervisor.recycle(reason));
 		const offPause = ctx.lifecycle.addPauser({
 			pause: () => supervisor.pauseForRestart(),
@@ -109,6 +110,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			off();
 			offCommands();
 			offBusy();
+			offQuiet();
 			offRecycle();
 			offPause();
 			offChildren();

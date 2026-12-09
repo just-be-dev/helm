@@ -63,6 +63,11 @@ export interface FakeReplySpec {
 	 * Pi's `turn_end` (`src/extension/pause-gate`).
 	 */
 	toolSteps?: number;
+	/**
+	 * Each tool step also runs a tool for this long after its model step, between Pi's
+	 * `tool_execution_start` and `tool_execution_end` events. Default: no tool events.
+	 */
+	toolMs?: number;
 }
 
 export type FakeReply = string | FakeReplySpec;
@@ -371,6 +376,20 @@ export class FakePiChild implements PiChild {
 			for (let step = 0; step < (reply.toolSteps ?? 0); step++) {
 				await this.sleep(reply.delayMs ?? this.world.delayMs);
 				if (this.aborted || this._status !== "ready") break;
+				if (reply.toolMs !== undefined) {
+					const toolCallId = `tool-${assistantMessages + 1}`;
+					// SAFETY: the fields Pi's tool_execution_* events carry that helmd reads (Pi docs/rpc.md).
+					const ev = (type: string) =>
+						({ type, toolCallId, toolName: "bash", args: {} }) as unknown as Extract<
+							PiChildEvent,
+							{ type: "pi_event" }
+						>["event"];
+					this.emit({ type: "pi_event", event: ev("tool_execution_start") });
+					await this.sleep(reply.toolMs);
+					if (this._status !== "ready") break;
+					this.emit({ type: "pi_event", event: ev("tool_execution_end") });
+					if (this.aborted) break;
+				}
 				assistantMessages++;
 				history.push({ role: "assistant", text: `(tool step ${step + 1})` });
 				const file = this.options.sessionFile;

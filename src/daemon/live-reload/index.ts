@@ -12,7 +12,8 @@
  *    and start on the new code with their next message (`ctx.lifecycle.recycle`);
  * 3. the app: `dev.appInstallCommand` when app/ changed and the app is installed (a failed build
  *    leaves the installed app alone; the running app relaunches itself when its binary changes);
- * 4. helmd: when its own code changed, a restart once nothing runs (`ctx.lifecycle.restart`).
+ * 4. helmd: when its own code changed, a restart once nothing runs (`ctx.lifecycle.restart`),
+ *    deferred to a quiet moment (no agent turn, no tool call running; at most `QUIET_WAIT_MS`).
  *
  * Off when `dev.liveReload` is false (read again at every change, no restart needed) or when
  * helmd does not run from a git checkout (an npm install).
@@ -28,7 +29,7 @@ import { withoutGitRepoEnv } from "../../protocol/env.ts";
 import type { DevReloadEvent, ReloadParts } from "../../protocol/events.ts";
 import { loadConfig } from "../../store/config.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
-import { changedFiles, checkoutClosures, classifyChanges } from "./classify.ts";
+import { changedFiles, checkoutClosures, classifyChanges, runtimeDepsDiffer } from "./classify.ts";
 import { type Change, ChangeDetector } from "./detector.ts";
 import { gitDirOf, readCheckoutState } from "./git.ts";
 
@@ -39,6 +40,9 @@ export {
 	classifyChanges,
 	importClosure,
 	relativeImports,
+	runtimeDepsDiffer,
+	runtimeImports,
+	runtimePackages,
 } from "./classify.ts";
 export { type Change, ChangeDetector } from "./detector.ts";
 export { type CheckoutState, readCheckoutState } from "./git.ts";
@@ -242,7 +246,9 @@ export class LiveReload {
 			return;
 		}
 		const files = await changedFiles(this.root, change.from, change.to);
-		const parts = classifyChanges(files, this.root, checkoutClosures(this.root));
+		const touchesDeps = files === undefined || files.some((f) => f === "package.json" || f === "package-lock.json");
+		const runtimeDepsChanged = touchesDeps ? await runtimeDepsDiffer(this.root, change.from, change.to) : false;
+		const parts = classifyChanges(files, this.root, checkoutClosures(this.root), { runtimeDepsChanged });
 		this.ctx.log.info(
 			`live reload: ${range} on ${config.dev.branch} (${files ? `${files.length} files` : "diff unavailable"}) touches ${describe(parts)}`,
 		);
@@ -275,15 +281,18 @@ export class LiveReload {
 		if (parts.app) await this.installApp(change, parts, config, run, logPath, range);
 
 		if (parts.daemon) {
-			// Running threads pause at their next step boundary; helmd restarts once all have, and resumes them.
-			const result = this.ctx.lifecycle.restart(`new code ${range}`);
+			// First a quiet moment (no agent turn, no tool call running; at most 10 minutes), then running
+			// threads pause at their next step boundary; helmd restarts once all have, and resumes them.
+			const result = this.ctx.lifecycle.restart(`new code ${range}`, { whenQuiet: true });
 			const waitingFor = result.pending?.waitingFor ?? [];
 			this.publish(change, parts, {
 				phase: "restart_pending",
 				text:
 					waitingFor.length === 0
 						? `helmd restarts on the new code (${range}) in a moment.`
-						: `helmd restarts on the new code (${range}) once ${waitingFor.length} running thing(s) pause at their next step; they resume after it.`,
+						: result.pending?.phase === "waiting"
+							? `helmd restarts on the new code (${range}) once no agent turn or tool call runs (now: ${waitingFor.length}); running threads then pause at their next step and resume after it.`
+							: `helmd restarts on the new code (${range}) once ${waitingFor.length} running thing(s) pause at their next step; they resume after it.`,
 				waitingFor,
 			});
 		}
