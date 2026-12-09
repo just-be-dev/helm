@@ -5,8 +5,9 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import {
 	ARTIFACT_LIMITS,
 	ARTIFACT_REPLY_USER,
@@ -18,6 +19,7 @@ import {
 	isArtifactId,
 	type OutputFile,
 } from "../../protocol/artifacts.ts";
+import type { ImageRef } from "../../protocol/attachments.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, notFound } from "../../protocol/errors.ts";
 import type { Agent, Thread } from "../../protocol/model.ts";
 import {
@@ -55,13 +57,15 @@ import {
 	readArtifact,
 	readArtifactText,
 	readOutputs,
+	type VideoInput,
 	withFileState,
 	withPreview,
 	withPreviews,
 } from "../../store/artifacts.ts";
+import { storeImages } from "../../store/attachments.ts";
 import type { DaemonContext } from "../context.ts";
-import { sendReviewComments, sendReviewFollowUp } from "../review/service.ts";
 import type { HandlerContext } from "../registry.ts";
+import { sendReviewComments, sendReviewFollowUp } from "../review/service.ts";
 import { linkBaseFor, resolveArtifactLink } from "./artifact-links.ts";
 import { syncDecisionItem } from "./decision-digest.ts";
 import type { Digests } from "./digests.ts";
@@ -76,6 +80,7 @@ import {
 } from "./messages.ts";
 import { Mutex } from "./mutex.ts";
 import type { Supervisor } from "./supervisor.ts";
+import { DEFAULT_VIDEO_TOOLS, makePoster, probeVideo, readManifest, type VideoTools } from "./video.ts";
 
 export function registerArtifactHandlers(
 	ctx: DaemonContext,
@@ -83,6 +88,7 @@ export function registerArtifactHandlers(
 	send: Pick<SupervisorHandlers, "sendAsUser">,
 	renderPreview: HtmlPreviewRenderer | null = null,
 	digests?: Digests,
+	videoTools: VideoTools = DEFAULT_VIDEO_TOOLS,
 ): () => void {
 	const store = ctx.store;
 	const reg = ctx.handlers;
@@ -194,14 +200,53 @@ export function registerArtifactHandlers(
 		};
 	};
 
-	reg.register("artifact.publish", (params, h) => {
+	/** A video's facts, scenes and poster (made with ffmpeg into a temp file when none is given). */
+	const prepareVideo = async (
+		params: { path: string; poster?: unknown; manifest?: unknown },
+		warnings: string[],
+	): Promise<{ input: VideoInput; cleanup: () => void }> => {
+		const tools = videoTools;
+		const input: VideoInput = { source: params.path, maxBytes: ctx.config().artifacts.maxVideoBytes };
+		let cleanup = () => {};
+		if (statSync(params.path).size > input.maxBytes) return { input, cleanup }; // the store refuses it
+		const probed = await probeVideo(tools, params.path);
+		input.info = probed.info;
+		if (probed.warning) warnings.push(probed.warning);
+		if (params.manifest !== undefined) {
+			const m = readManifest(regularFile(params.manifest).path);
+			if (m.warning) warnings.push(m.warning);
+			if (m.scenes) input.scenes = m.scenes;
+		}
+		if (params.poster !== undefined) input.poster = regularFile(params.poster).path;
+		else {
+			const dir = mkdtempSync(join(tmpdir(), "helm-poster-"));
+			cleanup = () => rmSync(dir, { recursive: true, force: true });
+			const out = join(dir, "poster.jpg");
+			const d = probed.info.durationSeconds;
+			const at = d !== undefined ? Math.min(1, d / 2) : 0;
+			if (await makePoster(tools, params.path, out, at)) input.poster = out;
+			else warnings.push("no poster: ffmpeg is not available or failed (pass poster to give one)");
+		}
+		return { input, cleanup };
+	};
+
+	reg.register("artifact.publish", async (params, h) => {
 		const thread = actingThread(h, params.agentId, params.threadId);
 		const agent = agentOrThrow(thread.agentId);
 		const cp = store.agentPaths(agent.id);
 		if (params.body !== undefined && params.path !== undefined) throw invalidParams("give body or path, not both");
 		let bytes: Uint8Array | undefined;
 		let source: string | undefined;
-		if (params.path !== undefined) {
+		const warnings: string[] = [];
+		let video: { input: VideoInput; cleanup: () => void } | undefined;
+		if (params.kind !== "video" && (params.poster !== undefined || params.manifest !== undefined))
+			throw invalidParams("poster and manifest go with kind video");
+		if (params.kind === "video") {
+			if (params.path === undefined) throw invalidParams("a video artifact needs path (the mp4 file)");
+			if (params.body !== undefined) throw invalidParams("a video artifact takes path, not body");
+			source = regularFile(params.path).path;
+			video = await prepareVideo({ ...params, path: source }, warnings);
+		} else if (params.path !== undefined) {
 			const max = params.kind === "image" ? ARTIFACT_LIMITS.maxImageBytes : ARTIFACT_LIMITS.maxTextBytes;
 			source = regularFile(params.path, max).path;
 			bytes = readFileSync(source);
@@ -210,18 +255,24 @@ export function registerArtifactHandlers(
 		}
 		if (params.kind === "image" && bytes === undefined)
 			throw invalidParams("an image artifact needs path (the image file)");
-		const published = publishArtifact(cp, {
-			agentId: agent.id,
-			threadId: thread.id,
-			...(params.id !== undefined ? { id: params.id } : {}),
-			title: params.title,
-			kind: params.kind,
-			...(typeof params.body === "string" ? { text: params.body } : {}),
-			...(bytes ? { bytes } : {}),
-			...(params.note !== undefined ? { note: params.note } : {}),
-			...(params.decisionsNeedYou === false ? { decisionsNeedYou: false } : {}),
-			linkBase: linkBaseFor(thread, source),
-		});
+		let published: ReturnType<typeof publishArtifact>;
+		try {
+			published = publishArtifact(cp, {
+				agentId: agent.id,
+				threadId: thread.id,
+				...(params.id !== undefined ? { id: params.id } : {}),
+				title: params.title,
+				kind: params.kind,
+				...(typeof params.body === "string" ? { text: params.body } : {}),
+				...(bytes ? { bytes } : {}),
+				...(params.note !== undefined ? { note: params.note } : {}),
+				...(params.decisionsNeedYou === false ? { decisionsNeedYou: false } : {}),
+				linkBase: linkBaseFor(thread, source),
+				...(video ? { video: video.input } : {}),
+			});
+		} finally {
+			video?.cleanup();
+		}
 		const link = artifactLink(agent.id, published.artifact.id);
 		addOutput(cp, outputOfArtifact(agent, published.artifact, thread.id));
 		if (thread.role === "thread")
@@ -234,8 +285,9 @@ export function registerArtifactHandlers(
 		const blocks = published.version.decisions ?? [];
 		const answers = readAnswers(cp, published.artifact.id);
 		syncDecisions(published.artifact);
-		if (blocks.length === 0 && answers.length === 0) return { artifact, version, link };
-		return { artifact, version, link, decisions: decisionSummary(blocks, answers) };
+		const extra = warnings.length > 0 ? { warnings } : {};
+		if (blocks.length === 0 && answers.length === 0) return { artifact, version, link, ...extra };
+		return { artifact, version, link, decisions: decisionSummary(blocks, answers), ...extra };
 	});
 
 	reg.register("artifact.list", (params, h) => {
@@ -317,7 +369,12 @@ export function registerArtifactHandlers(
 				const version = artifact.versions.find((v) => v.version === n);
 				return version && version.kind === "markdown" ? readArtifactText(cp, artifact, version) : undefined;
 			};
-			return { comment: saveComment(cp, artifact, params.comment, textOf) };
+			const storeSnapshot = (raw: unknown): ImageRef => {
+				const [ref] = storeImages(ctx.paths.attachments, [raw], { ...ctx.config().attachments, maxImages: 1 });
+				if (!ref) throw invalidParams("comment.video.snapshot is empty");
+				return ref;
+			};
+			return { comment: saveComment(cp, artifact, params.comment, textOf, new Date(), storeSnapshot) };
 		}),
 	);
 
@@ -450,7 +507,8 @@ export function registerArtifactHandlers(
 			}
 			// One id per set of comments: a retry of the same send is recognized by the agent's dedup.
 			const messageId = `artifact-comments-${artifact.id}-${randomUUID()}`;
-			const delivery = await send.sendAsUser(target, text, messageId);
+			const snapshots = drafts.flatMap((c) => (c.video?.snapshot ? [c.video.snapshot] : []));
+			const delivery = await send.sendAsUser(target, text, messageId, snapshots);
 			const sent =
 				drafts.length > 0
 					? markSent(

@@ -1528,6 +1528,18 @@
 				"attachments": {
 					"$ref": "#/$defs/AttachmentLimits"
 				},
+				"artifacts": {
+					"type": "object",
+					"properties": {
+						"maxVideoBytes": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"maxVideoBytes"
+					],
+					"additionalProperties": true
+				},
 				"pi": {
 					"type": "object",
 					"properties": {
@@ -1710,6 +1722,7 @@
 				"limits",
 				"digest",
 				"attachments",
+				"artifacts",
 				"pi",
 				"compaction",
 				"recentWork",
@@ -7858,7 +7871,8 @@
 				"html",
 				"svg",
 				"mermaid",
-				"image"
+				"image",
+				"video"
 			]
 		},
 		"ArtifactPublishParams": {
@@ -7886,6 +7900,12 @@
 					"type": "string"
 				},
 				"note": {
+					"type": "string"
+				},
+				"poster": {
+					"type": "string"
+				},
+				"manifest": {
 					"type": "string"
 				},
 				"decisionsNeedYou": {
@@ -8003,6 +8023,81 @@
 			],
 			"additionalProperties": true
 		},
+		"VideoSceneSource": {
+			"type": "object",
+			"properties": {
+				"file": {
+					"type": "string"
+				},
+				"line": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"file"
+			],
+			"additionalProperties": true
+		},
+		"VideoScene": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"start": {
+					"type": "number"
+				},
+				"end": {
+					"type": "number"
+				},
+				"source": {
+					"$ref": "#/$defs/VideoSceneSource"
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"start",
+				"end"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactVideoInfo": {
+			"type": "object",
+			"properties": {
+				"durationSeconds": {
+					"type": "number"
+				},
+				"fps": {
+					"type": "number"
+				},
+				"width": {
+					"type": "number"
+				},
+				"height": {
+					"type": "number"
+				},
+				"codec": {
+					"type": "string"
+				},
+				"poster": {
+					"type": "string"
+				},
+				"manifest": {
+					"type": "string"
+				},
+				"scenes": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/VideoScene"
+					}
+				}
+			},
+			"additionalProperties": true
+		},
 		"ArtifactVersion": {
 			"type": "object",
 			"properties": {
@@ -8050,6 +8145,9 @@
 				},
 				"linkBase": {
 					"$ref": "#/$defs/ArtifactLinkBase"
+				},
+				"video": {
+					"$ref": "#/$defs/ArtifactVideoInfo"
 				}
 			},
 			"required": [
@@ -8152,6 +8250,12 @@
 				},
 				"decisions": {
 					"$ref": "#/$defs/DecisionSummary"
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
 				}
 			},
 			"required": [
@@ -8382,6 +8486,74 @@
 			],
 			"additionalProperties": true
 		},
+		"VideoRegion": {
+			"type": "object",
+			"properties": {
+				"x": {
+					"type": "number"
+				},
+				"y": {
+					"type": "number"
+				},
+				"w": {
+					"type": "number"
+				},
+				"h": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"x",
+				"y",
+				"w",
+				"h"
+			],
+			"additionalProperties": true
+		},
+		"VideoRange": {
+			"type": "object",
+			"properties": {
+				"start": {
+					"type": "number"
+				},
+				"end": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"start",
+				"end"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactVideoMark": {
+			"type": "object",
+			"properties": {
+				"t": {
+					"type": "number"
+				},
+				"frame": {
+					"type": "number"
+				},
+				"region": {
+					"$ref": "#/$defs/VideoRegion"
+				},
+				"range": {
+					"$ref": "#/$defs/VideoRange"
+				},
+				"scene": {
+					"type": "string"
+				},
+				"snapshot": {
+					"$ref": "#/$defs/ImageRef"
+				}
+			},
+			"required": [
+				"t",
+				"frame"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactComment": {
 			"type": "object",
 			"properties": {
@@ -8420,6 +8592,9 @@
 				},
 				"proposedIn": {
 					"$ref": "#/$defs/ArtifactCommentSource"
+				},
+				"video": {
+					"$ref": "#/$defs/ArtifactVideoMark"
 				}
 			},
 			"required": [
@@ -8472,6 +8647,34 @@
 						},
 						"kind": {
 							"$ref": "#/$defs/ArtifactCommentKind"
+						},
+						"video": {
+							"type": "object",
+							"properties": {
+								"t": {
+									"type": "number"
+								},
+								"frame": {
+									"type": "number"
+								},
+								"region": {
+									"$ref": "#/$defs/VideoRegion"
+								},
+								"range": {
+									"$ref": "#/$defs/VideoRange"
+								},
+								"scene": {
+									"type": "string"
+								},
+								"snapshot": {
+									"$ref": "#/$defs/ImageAttachment"
+								}
+							},
+							"required": [
+								"t",
+								"frame"
+							],
+							"additionalProperties": true
 						}
 					},
 					"required": [
@@ -14234,6 +14437,15 @@
 							"type": "number"
 						},
 						"maxTotalBytes": {
+							"type": "number"
+						}
+					},
+					"additionalProperties": true
+				},
+				"artifacts": {
+					"type": "object",
+					"properties": {
+						"maxVideoBytes": {
 							"type": "number"
 						}
 					},

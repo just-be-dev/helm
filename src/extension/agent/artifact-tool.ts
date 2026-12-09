@@ -14,7 +14,7 @@ export function artifactPublish(ctx: { client: ClientSource }) {
 	return defineHelmTool({
 		name: ARTIFACT_TOOL_NAME,
 		label: "Publish artifact",
-		description: `Publish something for the user to look at: a document (markdown), a diagram (mermaid or svg), an image (png, jpeg, gif, webp) or an HTML page. The Helm app shows it in a panel and keeps every version; publishing again with the same id adds a version.
+		description: `Publish something for the user to look at: a document (markdown), a diagram (mermaid or svg), an image (png, jpeg, gif, webp), a video (mp4) or an HTML page. The Helm app shows it in a panel and keeps every version; publishing again with the same id adds a version.
 
 Use it for a deliverable the user should read or see (a design doc, a plan, an architecture diagram, a chart, a screenshot); use report (in a thread) or your final message for notes about your own work. HTML pages cannot load anything from the network: put styles, scripts and images inline.
 
@@ -42,7 +42,8 @@ The result has a link (helm://artifact/…). Put it in your message as a Markdow
 		parameters: Type.Object({
 			title: Type.String({ description: "Short title shown on the artifact's card." }),
 			kind: stringEnum(ARTIFACT_KINDS, {
-				description: "markdown, html, svg, mermaid (the diagram source, no ``` fence) or image (needs path).",
+				description:
+					"markdown, html, svg, mermaid (the diagram source, no ``` fence) image (needs path) or video (path to an mp4).",
 			}),
 			body: Type.Optional(Type.String({ description: "The content, for markdown, html, svg and mermaid." })),
 			path: Type.Optional(
@@ -57,6 +58,15 @@ The result has a link (helm://artifact/…). Put it in your message as a Markdow
 				}),
 			),
 			note: Type.Optional(Type.String({ description: "For a new version: what changed." })),
+			poster: Type.Optional(
+				Type.String({ description: "Video only: a poster image (default: Helm takes a frame with ffmpeg)." }),
+			),
+			manifest: Type.Optional(
+				Type.String({
+					description:
+						'Video only: a JSON scene manifest, { "scenes": [{ "id", "name", "start", "end" (seconds), "source"?: { "file", "line" } }] }, so comments name scenes and source lines.',
+				}),
+			),
 		}),
 		async execute(_id, params, _signal, _update, tool) {
 			const request: Parameters<typeof callHelm<"artifact.publish">>[2] = { title: params.title, kind: params.kind };
@@ -64,12 +74,16 @@ The result has a link (helm://artifact/…). Put it in your message as a Markdow
 			if (params.path !== undefined) {
 				request.path = isAbsolute(params.path) ? params.path : resolve(tool?.cwd ?? process.cwd(), params.path);
 			}
+			const abs = (p: string) => (isAbsolute(p) ? p : resolve(tool?.cwd ?? process.cwd(), p));
+			if (params.poster !== undefined) request.poster = abs(params.poster);
+			if (params.manifest !== undefined) request.manifest = abs(params.manifest);
 			if (params.id !== undefined) request.id = params.id;
 			if (params.note !== undefined) request.note = params.note;
 			const result = await callHelm(ctx.client, "artifact.publish", request);
 			const v = result.version.version;
+			const warnings = result.warnings?.length ? `\nWarnings: ${result.warnings.join("; ")}.` : "";
 			return textResult(
-				`Published "${result.artifact.title}" as artifact ${result.artifact.id}, version ${v}. Link it in your message as [${result.artifact.title}](${result.link}). To update it later, publish again with id "${result.artifact.id}".`,
+				`Published "${result.artifact.title}" as artifact ${result.artifact.id}, version ${v}. Link it in your message as [${result.artifact.title}](${result.link}). To update it later, publish again with id "${result.artifact.id}".${warnings}`,
 				result,
 			);
 		},

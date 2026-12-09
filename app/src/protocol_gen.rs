@@ -158,6 +158,7 @@ pub struct ArtifactComment {
     pub kind: Option<String>,
     pub replies: Vec<ArtifactCommentReply>,
     pub proposed_in: Option<ArtifactCommentSource>,
+    pub video: Option<ArtifactVideoMark>,
 }
 
 /// `ArtifactCommentAnchor`.
@@ -329,6 +330,33 @@ pub struct ArtifactVersion {
     pub decisions: Vec<DecisionBlock>,
     pub decisions_need_you: bool,
     pub link_base: Option<ArtifactLinkBase>,
+    pub video: Option<ArtifactVideoInfo>,
+}
+
+/// `ArtifactVideoInfo`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactVideoInfo {
+    pub duration_seconds: Option<f64>,
+    pub fps: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub codec: Option<String>,
+    pub poster: Option<String>,
+    pub manifest: Option<String>,
+    pub scenes: Vec<VideoScene>,
+}
+
+/// `ArtifactVideoMark`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactVideoMark {
+    pub t: f64,
+    pub frame: f64,
+    pub region: Option<VideoRegion>,
+    pub range: Option<VideoRange>,
+    pub scene: Option<String>,
+    pub snapshot: Option<ImageRef>,
 }
 
 /// `AvailableModel`.
@@ -1554,6 +1582,43 @@ pub struct UsageTrendPoint {
     pub cost_usd: f64,
     pub subscription_usd: Option<f64>,
     pub calls: u64,
+}
+
+/// `VideoRange`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoRange {
+    pub start: usize,
+    pub end: usize,
+}
+
+/// `VideoRegion`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoRegion {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// `VideoScene`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoScene {
+    pub id: String,
+    pub name: String,
+    pub start: usize,
+    pub end: usize,
+    pub source: Option<VideoSceneSource>,
+}
+
+/// `VideoSceneSource`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoSceneSource {
+    pub file: String,
+    pub line: Option<u32>,
 }
 
 /// `WorkContext`.

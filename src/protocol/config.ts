@@ -5,11 +5,11 @@
 
 import * as Schema from "effect/Schema";
 import { AttachmentLimits, DEFAULT_ATTACHMENT_LIMITS } from "./attachments.ts";
-import { parseThreadModelChoice } from "./thread-models.ts";
 import { ENV } from "./env.ts";
-import { ThreadModelChoice, type ThreadModelPolicy, type ModelRef, THINKING_LEVELS, ThinkingLevel } from "./model.ts";
+import { type ModelRef, THINKING_LEVELS, ThinkingLevel, ThreadModelChoice, type ThreadModelPolicy } from "./model.ts";
 import { PiMcpConfig, readPiMcpConfig } from "./pi-mcp.ts";
 import { MutableStruct } from "./schema.ts";
+import { parseThreadModelChoice } from "./thread-models.ts";
 
 export const CACHE_RETENTIONS = ["long", "short", "default"] as const;
 export const CacheRetention = Schema.Literals(CACHE_RETENTIONS).annotate({ identifier: "CacheRetention" });
@@ -156,6 +156,13 @@ export const HelmConfigFile = MutableStruct({
 			maxImageBytes: Schema.optionalKey(Schema.Finite),
 			/** Bytes of all images of one message. Default 24 MiB. */
 			maxTotalBytes: Schema.optionalKey(Schema.Finite),
+		}),
+	),
+	/** Published artifacts (DESIGN.md "Artifacts"). */
+	artifacts: Schema.optionalKey(
+		MutableStruct({
+			/** Bytes of one video version (`kind: "video"`). Default 500 MiB. */
+			maxVideoBytes: Schema.optionalKey(Schema.Finite),
 		}),
 	),
 	pi: Schema.optionalKey(
@@ -357,6 +364,9 @@ export const HelmConfig = MutableStruct({
 		widgetLines: Schema.Finite,
 	}),
 	attachments: AttachmentLimits,
+	artifacts: MutableStruct({
+		maxVideoBytes: Schema.Finite,
+	}),
 	/**
 	 * `extraArgs` go to every Pi helm starts (dispatch and children); `agentArgs` and `threadArgs`
 	 * (WP7) only to agent or thread children, after `extraArgs`.
@@ -473,6 +483,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	},
 	digest: { widgetLines: 6 },
 	attachments: { ...DEFAULT_ATTACHMENT_LIMITS },
+	artifacts: { maxVideoBytes: 500 * 1024 * 1024 },
 	pi: {
 		command: "pi",
 		extraArgs: [],
@@ -756,6 +767,13 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		});
 		take("attachments.maxTotalBytes", attachments.maxTotalBytes, isAtLeastOne, (v) => {
 			config.attachments.maxTotalBytes = Math.floor(v);
+		});
+	}
+
+	const artifacts = section("artifacts");
+	if (artifacts) {
+		take("artifacts.maxVideoBytes", artifacts.maxVideoBytes, isAtLeastOne, (v) => {
+			config.artifacts.maxVideoBytes = Math.floor(v);
 		});
 	}
 

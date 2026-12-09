@@ -9,16 +9,24 @@
  */
 
 import * as Schema from "effect/Schema";
+import { ImageAttachment, ImageRef } from "./attachments.ts";
 import { DeliveryOutcome } from "./model.ts";
 import { ReviewComment } from "./review.ts";
 import { MutableStruct } from "./schema.ts";
 
-export const ARTIFACT_KINDS = ["markdown", "html", "svg", "mermaid", "image"] as const;
+export const ARTIFACT_KINDS = ["markdown", "html", "svg", "mermaid", "image", "video"] as const;
 export const ArtifactKind = Schema.Literals(ARTIFACT_KINDS).annotate({ identifier: "ArtifactKind" });
 export type ArtifactKind = typeof ArtifactKind.Type;
 
-/** File extension of a version's file, by kind (images: by their type). */
-export const ARTIFACT_TEXT_EXTENSIONS: Readonly<Record<Exclude<ArtifactKind, "image">, string>> = {
+/** The kinds whose version is text (a body). */
+export type ArtifactTextKind = Exclude<ArtifactKind, "image" | "video">;
+
+export function isArtifactTextKind(kind: ArtifactKind): kind is ArtifactTextKind {
+	return kind !== "image" && kind !== "video";
+}
+
+/** File extension of a version's file, by kind (images: by their type; videos: `mp4`). */
+export const ARTIFACT_TEXT_EXTENSIONS: Readonly<Record<ArtifactTextKind, string>> = {
 	markdown: "md",
 	html: "html",
 	svg: "svg",
@@ -29,6 +37,12 @@ export const ARTIFACT_LIMITS = {
 	/** UTF-8 bytes of a text kind's body. */
 	maxTextBytes: 2 * 1024 * 1024,
 	maxImageBytes: 10 * 1024 * 1024,
+	/** Default bytes of a video version; config `artifacts.maxVideoBytes` changes it. */
+	maxVideoBytes: 500 * 1024 * 1024,
+	/** A video's poster image and scene manifest files. */
+	maxPosterBytes: 10 * 1024 * 1024,
+	maxManifestBytes: 1024 * 1024,
+	maxScenes: 500,
 	maxVersions: 200,
 	maxTitleChars: 200,
 	maxIdChars: 64,
@@ -117,6 +131,83 @@ export const ArtifactLinkBase = MutableStruct({
 }).annotate({ identifier: "ArtifactLinkBase" });
 export interface ArtifactLinkBase extends Schema.Schema.Type<typeof ArtifactLinkBase> {}
 
+// ---------------------------------------------------------------- video
+
+/** Where a scene comes from in the film's source (from the scene manifest). */
+export const VideoSceneSource = MutableStruct({
+	file: Schema.String,
+	line: Schema.optionalKey(Schema.Finite),
+}).annotate({ identifier: "VideoSceneSource" });
+export interface VideoSceneSource extends Schema.Schema.Type<typeof VideoSceneSource> {}
+
+/** One scene of a video (the optional scene manifest, `v<n>.scenes.json`). */
+export const VideoScene = MutableStruct({
+	/** Stable across versions (comments name it). */
+	id: Schema.String,
+	name: Schema.String,
+	/** Seconds from the start. */
+	start: Schema.Finite,
+	end: Schema.Finite,
+	source: Schema.optionalKey(VideoSceneSource),
+}).annotate({ identifier: "VideoScene" });
+export interface VideoScene extends Schema.Schema.Type<typeof VideoScene> {}
+
+/** The scene manifest a maker publishes with a video (`manifest` path): `{ "scenes": [...] }`. */
+export const VideoManifest = MutableStruct({
+	scenes: Schema.mutable(Schema.Array(VideoScene)),
+}).annotate({ identifier: "VideoManifest" });
+export interface VideoManifest extends Schema.Schema.Type<typeof VideoManifest> {}
+
+/**
+ * A video version's facts: what ffprobe read (absent without ffprobe or when it failed), the
+ * poster (given, or made with ffmpeg), and the scenes of a valid manifest.
+ */
+export const ArtifactVideoInfo = MutableStruct({
+	durationSeconds: Schema.optionalKey(Schema.Finite),
+	fps: Schema.optionalKey(Schema.Finite),
+	width: Schema.optionalKey(Schema.Finite),
+	height: Schema.optionalKey(Schema.Finite),
+	/** ffprobe's codec name of the video stream (`h264`). */
+	codec: Schema.optionalKey(Schema.String),
+	/** File name of the poster next to the version (`v2.poster.jpg`). */
+	poster: Schema.optionalKey(Schema.String),
+	/** File name of the scene manifest next to the version (`v2.scenes.json`). */
+	manifest: Schema.optionalKey(Schema.String),
+	scenes: Schema.optionalKey(Schema.mutable(Schema.Array(VideoScene))),
+}).annotate({ identifier: "ArtifactVideoInfo" });
+export interface ArtifactVideoInfo extends Schema.Schema.Type<typeof ArtifactVideoInfo> {}
+
+/** A box on the frame, normalised 0–1 from the top-left. */
+export const VideoRegion = MutableStruct({
+	x: Schema.Finite,
+	y: Schema.Finite,
+	w: Schema.Finite,
+	h: Schema.Finite,
+}).annotate({ identifier: "VideoRegion" });
+export interface VideoRegion extends Schema.Schema.Type<typeof VideoRegion> {}
+
+/** A span of the video, in seconds. */
+export const VideoRange = MutableStruct({
+	start: Schema.Finite,
+	end: Schema.Finite,
+}).annotate({ identifier: "VideoRange" });
+export interface VideoRange extends Schema.Schema.Type<typeof VideoRange> {}
+
+/** Where a comment on a video points: a point in time, a region on its frame, or a range. */
+export const ArtifactVideoMark = MutableStruct({
+	/** Seconds from the start (a range: its start). */
+	t: Schema.Finite,
+	/** 0-based frame at `t`. */
+	frame: Schema.Finite,
+	region: Schema.optionalKey(VideoRegion),
+	range: Schema.optionalKey(VideoRange),
+	/** The manifest scene at `t`. */
+	scene: Schema.optionalKey(Schema.String),
+	/** The frame as an image (region drawn on), stored with the attachments. */
+	snapshot: Schema.optionalKey(ImageRef),
+}).annotate({ identifier: "ArtifactVideoMark" });
+export interface ArtifactVideoMark extends Schema.Schema.Type<typeof ArtifactVideoMark> {}
+
 export const ArtifactVersion = MutableStruct({
 	/** 1, 2, … */
 	version: Schema.Finite,
@@ -145,6 +236,8 @@ export const ArtifactVersion = MutableStruct({
 	decisionsNeedYou: Schema.optionalKey(Schema.Boolean),
 	/** Markdown versions: the base of the document's relative links. Absent before helmd recorded one. */
 	linkBase: Schema.optionalKey(ArtifactLinkBase),
+	/** Video versions: probe facts, poster and scenes. */
+	video: Schema.optionalKey(ArtifactVideoInfo),
 }).annotate({ identifier: "ArtifactVersion" });
 export interface ArtifactVersion extends Schema.Schema.Type<typeof ArtifactVersion> {}
 
@@ -241,9 +334,13 @@ export const ArtifactPublishParams = MutableStruct({
 	kind: ArtifactKind,
 	/** The text (markdown, HTML, SVG, mermaid). One of `body` and `path`. */
 	body: Schema.optionalKey(Schema.String),
-	/** An absolute path of a file to copy (an image, or a large text file). */
+	/** An absolute path of a file to copy (an image, an mp4, or a large text file). */
 	path: Schema.optionalKey(Schema.String),
 	note: Schema.optionalKey(Schema.String),
+	/** Video only: an absolute path of a poster image (else helmd makes one with ffmpeg). */
+	poster: Schema.optionalKey(Schema.String),
+	/** Video only: an absolute path of a JSON scene manifest (`VideoManifest`); a bad one is ignored with a warning. */
+	manifest: Schema.optionalKey(Schema.String),
 	/** Default true: open `::decision` blocks put one needs-you item for the document in the digest. */
 	decisionsNeedYou: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ArtifactPublishParams" });
@@ -267,6 +364,8 @@ export const ArtifactPublishResult = MutableStruct({
 	link: Schema.String,
 	/** Markdown versions with `::decision` blocks. */
 	decisions: Schema.optionalKey(DecisionSummary),
+	/** Things that did not stop the publish (a video's bad manifest, no ffprobe). */
+	warnings: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 }).annotate({ identifier: "ArtifactPublishResult" });
 export interface ArtifactPublishResult extends Schema.Schema.Type<typeof ArtifactPublishResult> {}
 
@@ -559,6 +658,8 @@ export const ArtifactComment = MutableStruct({
 	replies: Schema.optionalKey(Schema.mutable(Schema.Array(ArtifactCommentReply))),
 	/** A comment made by accepting a proposed change (`artifact.resolveProposal`): where from. */
 	proposedIn: Schema.optionalKey(ArtifactCommentSource),
+	/** A comment on a video: the time, frame and optional region, range and scene it points at. */
+	video: Schema.optionalKey(ArtifactVideoMark),
 }).annotate({ identifier: "ArtifactComment" });
 export interface ArtifactComment extends Schema.Schema.Type<typeof ArtifactComment> {}
 
@@ -586,6 +687,17 @@ export const ArtifactSaveCommentParams = MutableStruct({
 		text: Schema.String,
 		/** Default `comment`; a draft's kind may change until it is sent. */
 		kind: Schema.optionalKey(ArtifactCommentKind),
+		/** Video artifacts: where the comment points; `snapshot` inline (base64) or a stored image's id. */
+		video: Schema.optionalKey(
+			MutableStruct({
+				t: Schema.Finite,
+				frame: Schema.Finite,
+				region: Schema.optionalKey(VideoRegion),
+				range: Schema.optionalKey(VideoRange),
+				scene: Schema.optionalKey(Schema.String),
+				snapshot: Schema.optionalKey(ImageAttachment),
+			}),
+		),
 	}),
 }).annotate({ identifier: "ArtifactSaveCommentParams" });
 export interface ArtifactSaveCommentParams extends Schema.Schema.Type<typeof ArtifactSaveCommentParams> {}

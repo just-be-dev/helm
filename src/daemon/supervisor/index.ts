@@ -16,6 +16,7 @@ import { Scheduler } from "./scheduler.ts";
 import { ShellReaper } from "./shells.ts";
 import { Supervisor, type SupervisorOptions } from "./supervisor.ts";
 import { longCallNote, ToolWatchdog } from "./tool-watchdog.ts";
+import type { VideoTools } from "./video.ts";
 
 export { ActivityTracker, describeTool } from "./activity.ts";
 export { Digests } from "./digests.ts";
@@ -29,6 +30,8 @@ export interface SupervisorPluginOptions extends SupervisorOptions {
 	 * elsewhere; null turns previews off (the test harness does, unless a test passes a fake).
 	 */
 	htmlPreview?: HtmlPreviewRenderer | null;
+	/** ffprobe and ffmpeg for video artifacts (tests turn them off or point them elsewhere). */
+	videoTools?: VideoTools;
 	/** How often proposed commands' result directories are checked (default 1000 ms). */
 	commandPollMs?: number;
 	/** How long a run's `pid` must be gone without an `exit` before it counts as lost (tests). */
@@ -69,6 +72,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			handlers,
 			options.htmlPreview === undefined ? defaultHtmlPreviewRenderer() : options.htmlPreview,
 			digests,
+			options.videoTools,
 		);
 		const offCommands = registerCommandHandlers(ctx, {
 			digests,
