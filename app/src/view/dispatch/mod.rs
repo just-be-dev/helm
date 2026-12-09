@@ -25,7 +25,7 @@ pub(in crate::view) use composer::mention_popup;
 pub(crate) use needs_card::{needs_card, state_mark};
 pub(in crate::view) use needs_strip::need_sheet;
 pub(crate) use notices::{level_color, lifecycle_mark, stream_view, working};
-pub(crate) use running::{ACTIVITY_MAX_ROWS, activity_strip};
+pub(crate) use running::activity_strip;
 pub(crate) use transcript::{command_frame, reply_tag, route_label};
 
 pub(in crate::view) fn dispatch_pane(s: &App, k: &Kit) -> El {

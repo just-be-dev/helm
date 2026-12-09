@@ -130,8 +130,6 @@ pub struct App {
 
     /// What running threads are doing now (`activity.subscribe` and its notifications).
     pub activity: Vec<ThreadActivity>,
-    /// The Activity box shows every row, not just the first few (UI only; reset when the list fits).
-    pub activity_expanded: bool,
     activity_sub: Option<String>,
 
     // Agents and threads.
@@ -246,7 +244,6 @@ impl Default for App {
             mention_for: String::new(),
             mention_closed: None,
             activity: Vec::new(),
-            activity_expanded: false,
             activity_sub: None,
             agents: HashMap::new(),
             thread: None,
@@ -354,7 +351,7 @@ impl App {
             if let Ok(v) = reply {
                 let picture: ActivityPicture = parse(v);
                 s.activity_sub = Some(picture.subscription_id);
-                s.set_activity(picture.threads);
+                s.activity = picture.threads;
             }
         });
         s.call("dispatch.subscribe", json!({}), |s, _, reply| {
@@ -434,15 +431,7 @@ impl App {
     /// A pushed activity picture replaces the last one (pushes of an old subscription are ignored).
     pub fn apply_activity(&mut self, picture: ActivityPicture) {
         if self.activity_sub.as_deref() == Some(picture.subscription_id.as_str()) {
-            self.set_activity(picture.threads);
-        }
-    }
-
-    /// Replace the activity list; the Activity box collapses once it fits again.
-    pub fn set_activity(&mut self, threads: Vec<ThreadActivity>) {
-        self.activity = threads;
-        if self.activity.len() <= crate::view::dispatch::ACTIVITY_MAX_ROWS {
-            self.activity_expanded = false;
+            self.activity = picture.threads;
         }
     }
 

@@ -18,7 +18,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 
 mod agent;
 mod dialogs;
-pub(crate) mod dispatch;
+mod dispatch;
 mod inspector;
 mod sidebar;
 mod text;
