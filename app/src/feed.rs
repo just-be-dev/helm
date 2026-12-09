@@ -1644,7 +1644,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         let ph = command::phase(cmd);
         let copied = cmd.command.clone();
         let copy = icon_action(&glyphs::COPY, "Copy", "Copy the command")
-            .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
+            .on_press(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
             .build(k)
             .key(format!("{key}-copy"));
         r = r

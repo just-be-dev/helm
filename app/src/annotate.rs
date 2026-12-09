@@ -1073,7 +1073,7 @@ pub fn comment_button(k: &Kit, p: &Panel) -> Option<El> {
         .variant(IconButtonVariant::GhostMuted)
         .label("Comment on document")
         .help("Comment on document; select text to comment on a passage")
-        .on_press_tx(|s: &mut App, tx: &mut Tx| s.comment_note(tx));
+        .on_press(|s: &mut App, tx: &mut Tx| s.comment_note(tx));
     // ⌘⌥M comments on the selection when there is one (the floating "Comment" has it then).
     if p.notes.selection.is_none() {
         b = b.shortcut("cmd+alt+m");
@@ -1234,7 +1234,7 @@ fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32, src: &str
     let mut card = frame(k, key.clone(), current, muted);
     if found && editing.is_none() {
         let id = cm.id.clone();
-        card = card.hover_fill(k.c.surface_raised_hover).on_press_tx(move |s: &mut App, tx: &mut Tx| s.comment_show(&id, tx));
+        card = card.hover_fill(k.c.surface_raised_hover).on_press(move |s: &mut App, tx: &mut Tx| s.comment_show(&id, tx));
     }
     if question {
         let mut tag = row().w_full().gap(6.0).center_y().child(text("Question").key(format!("{key}-tag")).font(k.ty.small).color(k.c.text_accent));
@@ -1641,7 +1641,7 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
             }
             tx.live_only();
         })
-        .on_background_press_tx(move |s: &mut App, tx: &mut Tx| s.doc_press(&hits, tx))
+        .on_background_press(move |s: &mut App, tx: &mut Tx| s.doc_press(&hits, tx))
         .child(doc);
     let top = (!top.is_empty()).then(|| col().key(TOP_KEY).w_full().gap(CARD_GAP).children(top));
     let sent = earlier(k, n, sent);
@@ -1732,7 +1732,7 @@ pub fn floating(s: &App, k: &Kit, cx: &Cx<App>) -> Option<El> {
         small("Comment", ButtonVariant::Submit)
             .shortcut("cmd+alt+m")
             .help("Comment on the selected passage (⌥⌘M)")
-            .on_press_tx(|s: &mut App, tx: &mut Tx| s.comment_start(tx))
+            .on_press(|s: &mut App, tx: &mut Tx| s.comment_start(tx))
             .build(k)
             .key("comment-start")
             .keeps_text_selection()

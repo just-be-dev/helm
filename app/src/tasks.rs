@@ -266,7 +266,7 @@ fn id_chip(s: &App, k: &Kit, agent_id: &str, owner: &str, id: &str, sheet: bool)
         .radius(4.0)
         .border(1.0, k.c.border_weak)
         .hover_fill(k.c.surface_raised_hover)
-        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+        .on_press(move |s: &mut App, tx: &mut Tx| {
             if sheet || s.task(&cid, &tid).is_none() {
                 s.open_task(&cid, &tid);
             } else {

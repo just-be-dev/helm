@@ -400,7 +400,7 @@ pub fn card(s: &App, k: &Kit, key: &str, agent_id: &str, agent_name: &str, item_
     // stay text buttons below.
     let copied = c.command.clone();
     let copy = crate::feed::icon_action(&glyphs::COPY, "Copy", "Copy the command")
-        .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
+        .on_press(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
         .build(k)
         .key(format!("{key}-copy"));
     let head = row()

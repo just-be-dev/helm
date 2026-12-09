@@ -83,7 +83,7 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
             .variant(ButtonVariant::Submit)
             .control_size(ControlSize::Small)
             .disabled(empty || disabled || s.sending)
-            .on_press_tx(|s: &mut App, tx| s.submit(tx))
+            .on_press(|s: &mut App, tx: &mut Tx| s.submit(tx))
             .build(k)
             .key("composer-send"),
     );
