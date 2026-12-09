@@ -1673,7 +1673,7 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
 }
 
 /// A pinned command row's buttons: Run / Open in terminal / Details / Decline while proposed;
-/// Stop while it runs in the row's terminal; Dismiss once a kept run (its item resolved) ended.
+/// Stop while it runs in the row's terminal; nothing more once a kept run (its item resolved) ended.
 fn command_acts(s: &App, k: &Kit, n: &needs::Need<'_>, key: &str, ph: Phase, term: Option<&crate::terminal_view::Terminal>) -> El {
     let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
     let busy = s.commands.pending(n.agent_id, &n.item.id);
@@ -1729,15 +1729,8 @@ fn command_acts(s: &App, k: &Kit, n: &needs::Need<'_>, key: &str, ph: Phase, ter
         );
     }
     if s.need_item(n.agent_id, &n.item.id).is_none() {
-        // A kept run: helmd resolved the item, so only the strip still shows it.
-        let rk = (cid, iid);
-        return acts.child(
-            small_button("Dismiss", ButtonVariant::GhostMuted)
-                .help("Remove the finished run from here")
-                .on_press(move |s: &mut App| s.terminals.remove_ended(&rk))
-                .build(k)
-                .key(format!("{key}-dismiss")),
-        );
+        // A kept run: helmd resolved the item; it leaves the strip on its own (`kept_runs`).
+        return acts;
     }
     let (c2, i2) = (cid, iid);
     acts.child(
@@ -1750,12 +1743,15 @@ fn command_acts(s: &App, k: &Kit, n: &needs::Need<'_>, key: &str, ph: Phase, ter
 }
 
 /// Inline runs whose item helmd already resolved: the strip keeps their row (with the finished
-/// terminal and its exit) until the user dismisses it. (agent id, agent name, the kept item.)
+/// terminal and its exit) for a beat ([`crate::terminal_view::LEAVE_AFTER`]), longer while its
+/// output is expanded; then it leaves. The terminal stays in app state, so the item's Details…
+/// panel still shows it. (agent id, agent name, the kept item.)
 pub(crate) fn kept_runs(s: &App) -> Vec<(String, String, DigestItem)> {
+    let now = std::time::Instant::now();
     let mut kept: Vec<_> = s
         .terminals
         .iter()
-        .filter(|((agent, item), t)| t.item.is_some() && s.need_item(agent, item).is_none())
+        .filter(|((agent, item), t)| t.item.is_some() && s.need_item(agent, item).is_none() && !t.left_strip(now))
         .filter_map(|((agent, item), _)| {
             let name = s.agent_digests().iter().find(|d| &d.agent_id == agent).map_or_else(|| agent.clone(), |d| d.name.clone());
             Some((agent.clone(), name, s.command_item(agent, item)?))

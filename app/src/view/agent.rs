@@ -74,6 +74,9 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
             body = body.child(recent);
         }
         body = body.child(needs_list(s, k, id, &dg.needs_you));
+        if let Some(done) = finished_runs(s, k, id) {
+            body = body.child(done);
+        }
         // With tasks (helmd derives "In progress" from them), the Tasks section takes its place.
         if let Some(tasks) = crate::tasks::section(s, k, id) {
             body = body.child(tasks);
@@ -112,6 +115,30 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
         .scroll_edge_fade(12.0)
         .child(col().w_full().items_center().child(body));
     col().key("agent-pane").w_full().h_full().min_h(0.0).child(scroll).child(composer(s, k, &format!("Message {name}")))
+}
+
+/// Inline runs of this agent's commands that ended after helmd resolved the item: their cards
+/// (exit, Show output, Details…) stay here until the app restarts; the needs-you strip lets
+/// them go after a beat. None when there are none.
+fn finished_runs(s: &App, k: &Kit, agent_id: &str) -> Option<El> {
+    let mut items: Vec<_> = s
+        .terminals
+        .iter()
+        .filter(|((a, i), t)| a == agent_id && !t.running() && t.item.is_some() && s.need_item(a, i).is_none())
+        .filter_map(|((a, i), _)| s.command_item(a, i))
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    items.sort_by(|a, b| a.id.cmp(&b.id));
+    let name = agent_name(s, agent_id);
+    let mut c = col().key("finished-runs").gap(6.0).child(label(k, "Finished runs"));
+    for item in &items {
+        if let Some(cmd) = &item.command {
+            c = c.child(crate::command::card(s, k, &format!("agent-run-{}", item.id), agent_id, &name, &item.id, &item.text, cmd));
+        }
+    }
+    Some(c)
 }
 
 /// An agent's needs-you items; each opens the answer panel, and the thread chip of an item about

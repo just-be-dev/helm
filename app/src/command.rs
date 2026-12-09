@@ -306,6 +306,10 @@ impl App {
     pub fn toggle_run_lines(&mut self, key: &crate::terminal_view::RunKey) {
         if let Some(t) = self.terminals.get_mut(key) {
             t.expanded = !t.expanded;
+            if !t.expanded {
+                // Collapsed again: the strip's beat starts over.
+                t.settled = Some(std::time::Instant::now());
+            }
         }
     }
 
@@ -453,7 +457,10 @@ pub fn output_toggle(k: &Kit, key: &str, run_key: &crate::terminal_view::RunKey,
         if expanded { ("Hide output", "Collapse the run to its header") } else { ("Show output", "Show every line the command left on its screen") };
     let glyph = if expanded { &glyphs::CHEVRON_UP } else { &glyphs::CHEVRON_DOWN };
     let rk = run_key.clone();
-    let press = move |s: &mut App| s.toggle_run_lines(&rk);
+    let press = move |s: &mut App, tx: &mut Tx| {
+        s.toggle_run_lines(&rk);
+        tx.wake_after(crate::terminal_view::LEAVE_AFTER + std::time::Duration::from_millis(50));
+    };
     Some(if words {
         Button::new(label)
             .icon(glyph)
@@ -761,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn an_ended_run_keeps_its_row_after_helmd_resolves_the_item_until_dismissed() {
+    fn an_ended_run_leaves_the_strip_after_a_beat_unless_expanded() {
         use crate::terminal_view::{ROWS, Terminal};
         let mut s = app_with(json!({ "run": { "startedAt": "x", "cwd": "/tmp", "resultDir": "/r", "inline": true } }), true);
         let key = ("ops".to_string(), "n1".to_string());
@@ -776,8 +783,18 @@ mod tests {
         assert_eq!(kept[0].2.command.as_ref().and_then(|c| c.run.as_ref()).and_then(|r| r.exit_code), Some(0));
         s.close_need();
         assert_eq!(crate::feed::kept_runs(&s).len(), 1, "closing a panel does not drop it");
-        s.terminals.remove_ended(&key);
-        assert!(crate::feed::kept_runs(&s).is_empty(), "Dismiss drops it");
+        let beat = crate::terminal_view::LEAVE_AFTER;
+        let back = |s: &mut App| s.terminals.get_mut(&key).unwrap().settled = Some(std::time::Instant::now() - beat);
+        back(&mut s);
+        assert!(crate::feed::kept_runs(&s).is_empty(), "after the beat it leaves the strip");
+        assert!(s.command_item("ops", "n1").is_some(), "Details still shows the finished run");
+        s.toggle_run_lines(&key);
+        back(&mut s);
+        assert_eq!(crate::feed::kept_runs(&s).len(), 1, "expanded: it waits");
+        s.toggle_run_lines(&key);
+        assert_eq!(crate::feed::kept_runs(&s).len(), 1, "collapsed: the beat starts over");
+        back(&mut s);
+        assert!(crate::feed::kept_runs(&s).is_empty(), "then it leaves");
     }
 
     #[test]

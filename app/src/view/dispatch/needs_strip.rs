@@ -13,7 +13,7 @@ use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Dialog, 
 /// What agents need from the user, above the composer: one row per item (⚑ open, ✓ answered
 /// and waiting for its agent); a row opens the answer panel. Absent when nothing is asked.
 pub(super) fn needs_strip(s: &App, k: &Kit) -> Option<El> {
-    // Inline runs whose item helmd resolved stay until dismissed (`feed::kept_runs`).
+    // Inline runs whose item helmd resolved stay for a beat after they end (`feed::kept_runs`).
     let kept = crate::feed::kept_runs(s);
     let mut list = needs::entries(s.agent_digests());
     list.extend(kept.iter().map(|(agent_id, agent_name, item)| needs::Need { agent_id, agent_name, item }));

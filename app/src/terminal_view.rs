@@ -50,6 +50,9 @@ const CURSOR: Rgb = (0x8a, 0xb4, 0xf8);
 pub type RunKey = (String, String);
 
 /// One inline run's screen and process.
+/// How long a finished run's row stays in the needs-you strip (so its exit badge is seen).
+pub const LEAVE_AFTER: std::time::Duration = std::time::Duration::from_secs(4);
+
 pub struct Terminal {
     vt: Vt,
     /// `None` in sample scenes (a screen with no process behind it).
@@ -70,6 +73,9 @@ pub struct Terminal {
     cols: u16,
     /// An ended run's output shows in the card (the card's Show output toggle); hidden by default.
     pub expanded: bool,
+    /// When the ended run last settled (it exited, or its output was collapsed again): the
+    /// needs-you strip lets a kept row go [`LEAVE_AFTER`] later ([`Terminal::left_strip`]).
+    pub settled: Option<std::time::Instant>,
     /// Wheel points not yet worth a whole row.
     wheel: f32,
 }
@@ -220,6 +226,7 @@ impl Terminal {
             title: String::new(),
             cols,
             expanded: false,
+            settled: None,
             wheel: 0.0,
         };
         t.refresh();
@@ -265,6 +272,7 @@ impl Terminal {
     /// The program ended.
     pub fn ended(&mut self, code: i32) {
         self.exit = Some(code);
+        self.settled = Some(std::time::Instant::now());
         self.hidden = false;
         self.refresh();
     }
@@ -326,6 +334,13 @@ impl Terminal {
     pub fn used_rows(&self) -> usize {
         let used = self.last.iter().rposition(|r| r.iter().any(|c| !c.text.trim().is_empty())).map_or(1, |i| i + 1);
         used.min(self.rows.len())
+    }
+
+    /// Whether a kept row (item resolved) has left the needs-you strip by `now`: the run ended,
+    /// its output is collapsed, and [`LEAVE_AFTER`] passed since it settled. Only a running
+    /// terminal takes keyboard focus, so an ended one never holds it.
+    pub fn left_strip(&self, now: std::time::Instant) -> bool {
+        !self.running() && !self.expanded && self.settled.is_some_and(|at| now.duration_since(at) >= LEAVE_AFTER)
     }
 
     /// The card shows the terminal: while it runs, and once ended only when expanded.
@@ -516,10 +531,12 @@ fn on_event(key: RunKey, to_ui: ToUi<App>) -> impl Fn(Event) + Send + Sync + 'st
         }
         Event::Exited(code) => {
             let key = key.clone();
-            to_ui(Box::new(move |s: &mut App, _: &mut Tx| {
+            to_ui(Box::new(move |s: &mut App, tx: &mut Tx| {
                 if let Some(t) = s.terminals.get_mut(&key) {
                     t.ended(code);
                 }
+                // Draw again once the row may leave the strip.
+                tx.wake_after(LEAVE_AFTER + std::time::Duration::from_millis(50));
                 s.refresh_status();
             }));
         }

@@ -160,8 +160,14 @@ There is no quit guard any more: quitting the app leaves the command running.
   cannot be moved to an external terminal, so "Open in terminal" is hidden at this point.
 * **After it ends:** an exit badge (`exit 0` green, otherwise red, with the same hints as the
   note: 130 Ctrl-C, 143 stopped). The card collapses to its header (exit badge and a Show output toggle) and can be expanded
-  and scrolled through its scrollback. The scrollback is held in memory only and dropped when the
-  item is dismissed.
+  and scrolled through its scrollback. The scrollback is held in memory only, until the app
+  restarts.
+* **Leaving the needs-you strip:** the strip is for active items only. Once helmd resolves the
+  item, a finished run's row stays about 4 s (`LEAVE_AFTER`) so its exit badge is seen, then
+  leaves on its own; there is no Dismiss button. While its output is expanded it stays; collapsing
+  it starts the beat again. (An ended terminal never holds keyboard focus.) The output remains
+  reachable in the agent pane under **Finished runs** (the same card, with Show output and
+  Details…, whose answer panel shows the kept run).
 * **Quitting the app with a run in progress** leaves the command running under its PTY host;
   the relaunched app re-attaches to it (see "The PTY host").
 
