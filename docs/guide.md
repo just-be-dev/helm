@@ -1774,7 +1774,11 @@ question gets an answer from the thread (`review_reply`).
 
 **Verdict.** **Approve** answers the merge question; your agent then merges, as with any approved
 merge (Helm has no Merge button). **Request changes** sends your drafts to the thread as one
-message. If a high-risk group is unreviewed, Approve warns ("2 high-risk groups not reviewed")
+message; the review stays open where you were ("Changes requested · board-3 working…"), and you
+can keep commenting. When the thread publishes its next guide, the review says **New version
+available** instead of switching; **Load v2** shows it at the same place, with your marks kept
+on groups that did not change. "v1 of 2" with ‹ Older / Newer › moves between versions, and
+comments from earlier versions are listed on the overview. If a high-risk group is unreviewed, Approve warns ("2 high-risk groups not reviewed")
 and a second click, **Approve anyway**, goes through; it is never blocked.
 
 **From the shell.** `helm review <thread>` prints the guide as text.

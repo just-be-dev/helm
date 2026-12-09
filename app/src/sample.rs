@@ -2832,10 +2832,88 @@ pub fn review_done(s: &mut App) {
             text: "Approved. 1 comment sent to the thread. The agent has your answer and merges next.".into(),
         });
         if let Some(g) = r.got.as_mut() {
-            g.state.verdict = Some(crate::protocol::ReviewVerdict { kind: "approved".into(), at: "2026-11-24T18:40:00Z".into(), overrode: false });
+            g.state.verdict = Some(crate::protocol::ReviewVerdict {
+                kind: "approved".into(),
+                at: "2026-11-24T18:40:00Z".into(),
+                overrode: false,
+                guide_head: None,
+            });
             for c in g.state.comments.iter_mut() {
                 c.sent_at.get_or_insert_with(|| "2026-11-24T18:40:00Z".into());
             }
+        }
+    }
+}
+
+/// After Request changes: the review stays on the group, "Changes requested · board-3
+/// working…" under v1 of 1, comments sent, the verdict bar still live.
+pub fn review_working(s: &mut App) {
+    review_open(s, crate::review::Step::Group("retry".into()));
+    if let Some(t) = s.agents.get_mut("board").and_then(|d| d.work_threads.iter_mut().find(|t| t.id == "board-3")) {
+        t.state = "running".into();
+    }
+    if let Some(st) = s.status.as_mut() {
+        st.agents[0].digest.needs_you.clear();
+    }
+    if let Some(r) = s.review.as_mut() {
+        r.full = true;
+        r.head = Some("9d04e77c21".into());
+        r.outcome = Some(crate::review::Outcome {
+            ok: true,
+            text: "Changes requested. 1 comment sent to the thread. board-3 is on it; the new version shows up here.".into(),
+        });
+        if let Some(g) = r.got.as_mut() {
+            g.guide.revision = Some(1);
+            g.versions = vec![review_version(1, "9d04e77c21", "2026-11-24T17:20:00Z")];
+            g.state.verdict = Some(crate::protocol::ReviewVerdict {
+                kind: "changes_requested".into(),
+                at: "2026-11-24T18:40:00Z".into(),
+                overrode: false,
+                guide_head: Some("9d04e77c21".into()),
+            });
+            for c in g.state.comments.iter_mut() {
+                c.sent_at.get_or_insert_with(|| "2026-11-24T18:40:00Z".into());
+                c.guide_head = Some("9d04e77c21".into());
+            }
+        }
+    }
+}
+
+fn review_version(revision: u32, head: &str, at: &str) -> crate::protocol::ReviewVersion {
+    crate::protocol::ReviewVersion { revision, head: head.into(), title: "Fix the flaky checkout e2e test".into(), created_at: at.into() }
+}
+
+/// v2 landed while the reader is on v1: "New version available: v2" with Load v2; v1 of 2.
+pub fn review_newer(s: &mut App) {
+    review_working(s);
+    let both = vec![review_version(1, "9d04e77c21", "2026-11-24T17:20:00Z"), review_version(2, "e7f8a9b0c1", "2026-11-25T09:10:00Z")];
+    if let Some(r) = s.review.as_mut() {
+        r.outcome = None;
+        let mut v2 = review_got();
+        v2.guide.head = "e7f8a9b0c1".into();
+        v2.guide.revision = Some(2);
+        v2.versions = both.clone();
+        r.newer = Some(v2);
+        if let Some(g) = r.got.as_mut() {
+            g.versions = both;
+        }
+    }
+}
+
+/// v2 loaded: "v2 of 2 · ‹ Older", the comments made on v1 listed on the cover.
+pub fn review_v2(s: &mut App) {
+    review_working(s);
+    if let Some(r) = s.review.as_mut() {
+        r.outcome = None;
+        r.full = false;
+        r.step = crate::review::Step::Overview;
+        r.head = Some("e7f8a9b0c1".into());
+        if let Some(g) = r.got.as_mut() {
+            g.guide.head = "e7f8a9b0c1".into();
+            g.guide.revision = Some(2);
+            g.guide.created_at = "2026-11-25T09:10:00Z".into();
+            g.versions = vec![review_version(1, "9d04e77c21", "2026-11-24T17:20:00Z"), review_version(2, "e7f8a9b0c1", "2026-11-25T09:10:00Z")];
+            g.state.verdict = None;
         }
     }
 }

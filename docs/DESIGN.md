@@ -1229,10 +1229,24 @@ no entry for it.
    and answers. A question can be answered by the thread with `review_reply` (`review.reply`).
 6. **Approve** answers the needs-you item; **the agent then merges**, as for any approved merge.
    There is no Merge button and no merge code in helmd or the app. **Request changes** sends the
-   drafted comments to the thread as one numbered message and answers "Changes requested".
+   drafted comments to the thread as one numbered message and answers "Changes requested". The
+   review stays open where the user was ("Changes requested · <thread> working…"); more comments
+   and another Request changes go to the thread as before.
 
 A guide is keyed by `(thread, head sha)`. When the branch head moves the guide is **stale**
 (shown as "guide is for abc123, branch is now def456") and the thread is asked to update it.
+
+**Versions.** Every guide for a new head is a new version (`revision` 1, 2, …, numbered by
+`createdAt`); helmd keeps them all, and a resubmit for the same head keeps its number.
+`review.get` serves the newest by default and lists `versions`; `head` asks for an older one
+(its guide, its own diff and hunk text, `stale` against the branch). `review.state` and
+`review.setState` take the same `head`: marks are stored with the version's group ids
+(`state.guideHead`), and moving to another version carries a group's mark only when the new
+version has a group with exactly the same hunks. Comments and the verdict record the version
+they were made on (`guideHead`). The app stays on the version it shows: a new one is offered
+("New version available: v2", Load v2), never shown by itself; loading it keeps the reader's
+place (the section sharing the most hunks). "v1 of 2" with ‹ Older / Newer › as on an artifact;
+comments made on another version are listed on the overview, labelled with their version.
 
 ### Schema
 
@@ -1241,7 +1255,7 @@ A guide is keyed by `(thread, head sha)`. When the branch head moves the guide i
 
 ```
 guide    { version: 1, threadId, base, head, source: "author"|"flat", title,
-           overview (markdown, <=1500), groups[], mechanical[], checks[] }
+           overview (markdown, <=1500), groups[], mechanical[], checks[], revision? }
 group    { id, title, summary, attention: "judgment"|"skim", risk: "high"|"medium"|"low",
            why (<=600), hunks: [{ id, note? }] }          // order = review order
 mechanical { id, reason, kind: rename|generated|lockfile|snapshot|docs|format, hunks[], sample[] }

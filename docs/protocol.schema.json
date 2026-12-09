@@ -8632,6 +8632,9 @@
 					"items": {
 						"$ref": "#/$defs/ReviewCommentReply"
 					}
+				},
+				"guideHead": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -9104,6 +9107,9 @@
 					"items": {
 						"type": "string"
 					}
+				},
+				"head": {
+					"type": "string"
 				}
 			},
 			"additionalProperties": true
@@ -9274,6 +9280,9 @@
 				},
 				"createdAt": {
 					"type": "string"
+				},
+				"revision": {
+					"type": "number"
 				}
 			},
 			"required": [
@@ -9304,6 +9313,30 @@
 			"required": [
 				"guideHead",
 				"head"
+			],
+			"additionalProperties": true
+		},
+		"ReviewVersion": {
+			"type": "object",
+			"properties": {
+				"revision": {
+					"type": "number"
+				},
+				"head": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"revision",
+				"head",
+				"title",
+				"createdAt"
 			],
 			"additionalProperties": true
 		},
@@ -9500,6 +9533,9 @@
 				},
 				"overrode": {
 					"type": "boolean"
+				},
+				"guideHead": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -9518,6 +9554,9 @@
 					"type": "string"
 				},
 				"head": {
+					"type": "string"
+				},
+				"guideHead": {
 					"type": "string"
 				},
 				"reviewedGroups": {
@@ -9616,6 +9655,12 @@
 				},
 				"stale": {
 					"$ref": "#/$defs/ReviewStale"
+				},
+				"versions": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewVersion"
+					}
 				},
 				"skeleton": {
 					"$ref": "#/$defs/ReviewSkeleton"
@@ -9740,6 +9785,9 @@
 				},
 				"threadId": {
 					"type": "string"
+				},
+				"head": {
+					"type": "string"
 				}
 			},
 			"additionalProperties": true
@@ -9822,6 +9870,9 @@
 					"type": "boolean"
 				},
 				"itemId": {
+					"type": "string"
+				},
+				"head": {
 					"type": "string"
 				}
 			},

@@ -262,6 +262,110 @@ describe("guided review: review.* methods", () => {
 		assert.equal(approved.answered, undefined);
 	});
 
+	it("makes a re-published guide v2, keeps v1 servable, and carries marks only to unchanged groups", async () => {
+		const { h, thread, wt } = await setup();
+		const child = await h.child("thread", thread.id);
+		const group = (id: string, hunk: string) => ({
+			id,
+			title: id,
+			summary: "s",
+			attention: "judgment",
+			risk: "low",
+			why: "w",
+			hunks: [{ id: hunk }],
+		});
+		const hunkOf = (s: { files: { path: string; hunks: { id: string }[] }[] }, path: string) =>
+			s.files.find((f) => f.path === path)?.hunks[0]?.id ?? "";
+		const v1 = (await child.request("review.skeleton", {})).skeleton;
+		const first = await child.request("review.submitGuide", {
+			head: v1.head,
+			guide: {
+				title: "v1",
+				overview: "o",
+				groups: [group("core", hunkOf(v1, "src/core.ts")), group("extra", hunkOf(v1, "src/extra.ts"))],
+			},
+		});
+		assert.equal(first.guide?.revision, 1);
+
+		// The user marks both groups, comments, and requests changes on v1.
+		await h.client.request("review.setState", {
+			threadId: thread.id,
+			head: v1.head,
+			reviewed: { groups: ["core", "extra"] },
+			comment: { id: "c1", anchor: { groupId: "extra" }, text: "Not 2020." },
+		});
+		const asked = await h.client.request("review.setState", {
+			threadId: thread.id,
+			head: v1.head,
+			verdict: "changes_requested",
+		});
+		assert.equal(asked.state.verdict?.guideHead, v1.head);
+		assert.equal(asked.state.comments[0]?.guideHead, v1.head);
+		assert.ok(asked.state.comments[0]?.sentAt);
+
+		// The thread changes extra.ts only and publishes the guide again, with other group ids.
+		writeFileSync(join(wt, "src/extra.ts"), FILES["src/extra.ts"].replace("e20 = 20", "e20 = 21"));
+		git(wt, "commit", "-q", "-am", "fix");
+		const v2 = (await child.request("review.skeleton", {})).skeleton;
+		assert.notEqual(v2.head, v1.head);
+		assert.equal(hunkOf(v2, "src/core.ts"), hunkOf(v1, "src/core.ts"));
+		const second = await child.request("review.submitGuide", {
+			head: v2.head,
+			guide: {
+				title: "v2",
+				overview: "o",
+				groups: [group("a", hunkOf(v2, "src/core.ts")), group("b", hunkOf(v2, "src/extra.ts"))],
+			},
+		});
+		assert.equal(second.guide?.revision, 2);
+		await h.event("review.changed", (e) => e.threadId === thread.id && e.change === "guide" && e.head === v2.head);
+
+		// The newest version is served; v1 stays listed and servable at its own head.
+		const got = await h.client.request("review.get", { threadId: thread.id });
+		assert.equal(got.guide.revision, 2);
+		assert.equal(got.stale, undefined);
+		assert.deepEqual(
+			got.versions?.map((v) => [v.revision, v.head, v.title]),
+			[
+				[1, v1.head, "v1"],
+				[2, v2.head, "v2"],
+			],
+		);
+		assert.deepEqual(got.state.reviewedGroups, ["a"], "only the unchanged group keeps its mark");
+		assert.equal(got.state.guideHead, v2.head);
+		const old = await h.client.request("review.get", {
+			threadId: thread.id,
+			head: v1.head,
+			hunks: [hunkOf(v1, "src/extra.ts")],
+		});
+		assert.equal(old.guide.revision, 1);
+		assert.equal(old.head, v1.head);
+		assert.deepEqual(old.stale, { guideHead: v1.head, head: v2.head });
+		assert.deepEqual(old.state.reviewedGroups, ["core", "extra"]);
+		assert.ok(old.hunks?.[0]?.lines.includes("+export const e20 = 2020;"), "v1's diff, not the branch's");
+
+		// Marking on v2 records v2's ids; a resubmit for the same head keeps its number.
+		const marked = await h.client.request("review.setState", {
+			threadId: thread.id,
+			head: v2.head,
+			reviewed: { groups: ["b"] },
+		});
+		assert.deepEqual(marked.state.reviewedGroups, ["a", "b"]);
+		const again = await child.request("review.submitGuide", {
+			head: v2.head,
+			guide: {
+				title: "v2 again",
+				overview: "o",
+				groups: [group("a", hunkOf(v2, "src/core.ts")), group("b", hunkOf(v2, "src/extra.ts"))],
+			},
+		});
+		assert.equal(again.guide?.revision, 2);
+		await assert.rejects(
+			h.client.request("review.get", { threadId: thread.id, head: "not-a-sha" }),
+			isCode(ErrorCode.InvalidParams),
+		);
+	});
+
 	it("quotes the commented lines of a hunk", () => {
 		const hunk = {
 			id: "a#1",
