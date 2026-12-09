@@ -1174,7 +1174,7 @@ export interface PendingRestart extends Schema.Schema.Type<typeof PendingRestart
 
 /**
  * `app.soundMap` as stored, keeping only well-formed entries: a `sound` string (at most 200
- * characters) and a finite `volume` in 0..2. A malformed entry is dropped (its event plays the
+ * characters), a finite `volume` in 0..2 and a boolean `enabled`. A malformed entry is dropped (its event plays the
  * default), not an error.
  */
 export function cleanSoundMap(input: Record<string, unknown>): Record<string, SoundChoice> {
@@ -1186,7 +1186,8 @@ export function cleanSoundMap(input: Record<string, unknown>): Record<string, So
 		if (typeof r.sound === "string" && r.sound.length > 0 && r.sound.length <= 200) choice.sound = r.sound;
 		if (typeof r.volume === "number" && Number.isFinite(r.volume) && r.volume >= 0 && r.volume <= 2)
 			choice.volume = r.volume;
-		if (choice.sound !== undefined || choice.volume !== undefined) out[event] = choice;
+		if (typeof r.enabled === "boolean") choice.enabled = r.enabled;
+		if (Object.keys(choice).length > 0) out[event] = choice;
 	}
 	return out;
 }

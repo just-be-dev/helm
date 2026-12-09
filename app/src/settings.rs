@@ -68,6 +68,8 @@ pub struct Settings {
     pub avatars_open: bool,
     /// Settings → Helper models (`settings_models.rs`).
     pub helper: crate::settings_models::HelperModels,
+    /// Settings › Sound › Customize (`sounds_view.rs`).
+    pub sounds: crate::sounds_view::Page,
 }
 
 impl Settings {
@@ -122,7 +124,7 @@ pub fn doctor_answer<'a>(notices: &'a [crate::protocol::DispatchNotice], before:
 }
 
 impl App {
-    fn settings_call(&self, method: &str, params: Value, done: impl FnOnce(&mut App, &mut Tx, crate::client::Reply) + Send + 'static) {
+    pub(crate) fn settings_call(&self, method: &str, params: Value, done: impl FnOnce(&mut App, &mut Tx, crate::client::Reply) + Send + 'static) {
         if let Some(client) = &self.client {
             client.call(method, params, done)
         }
@@ -130,6 +132,7 @@ impl App {
 
     pub fn open_settings(&mut self) {
         self.select(View::Settings);
+        self.settings.sounds = Default::default();
         self.load_settings();
         self.load_helper_models();
         self.call_settings_mcp(json!({}), None);
@@ -165,7 +168,7 @@ impl App {
         self.apply_settings(v)
     }
 
-    fn apply_settings(&mut self, v: Value) {
+    pub(crate) fn apply_settings(&mut self, v: Value) {
         let result: SettingsGetResult = serde_json::from_value(v).unwrap_or_default();
         // Open the gateway section when one is configured.
         if result.credentials.iter().any(|c| GATEWAY_FIELDS.contains(&c.field.as_str()) && (c.stored || c.environment)) {
@@ -178,6 +181,8 @@ impl App {
         self.notifier.set_off(result.notifications_off.iter().cloned());
         self.sounds.enabled = result.sounds.as_deref() != Some("off");
         self.sounds.volume = crate::sound::Volume::from_setting(result.sound_volume.as_deref().unwrap_or("medium"));
+        self.sounds.map = result.sound_map.clone();
+        self.sounds.library.user = result.user_sounds.clone();
         self.settings.result = Some(result);
     }
 
@@ -230,7 +235,7 @@ impl App {
         self.save_app_setting(json!({ "soundVolume": value }));
     }
 
-    fn save_app_setting(&mut self, params: serde_json::Value) {
+    pub(crate) fn save_app_setting(&mut self, params: serde_json::Value) {
         if !self.connected() {
             return;
         }
@@ -701,10 +706,22 @@ fn sound_view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(12.0)
         .child(text("Sound").font(k.ty.body_medium).color(k.c.text_strong))
         .child(rune_kit::Switch::new(on).label("Sound effects").on_toggle(move |s: &mut App| s.set_sounds(!on)).build(k).key("settings-sounds"))
-        .child(row().child(select))
+        .child(
+            row().flex_wrap().gap(12.0).center_y().child(select).child(
+                Button::new("Customize…")
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut App| s.open_sounds_page())
+                    .build(k)
+                    .key("settings-sounds-customize"),
+            ),
+        )
 }
 
 pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+    if s.settings.sounds.open {
+        return crate::sounds_view::sounds_page(s, k, layer);
+    }
     let mut body = col().key("settings-body").w_full().max_w(720.0).gap(18.0).px(28.0).py(20.0);
     let file = s.settings.result.as_ref().map(|r| r.auth_file.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Pi's auth.json".into());
     if !s.connected() {

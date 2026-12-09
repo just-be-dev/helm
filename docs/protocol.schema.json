@@ -1431,6 +1431,9 @@
 				},
 				"volume": {
 					"type": "number"
+				},
+				"enabled": {
+					"type": "boolean"
 				}
 			},
 			"additionalProperties": true

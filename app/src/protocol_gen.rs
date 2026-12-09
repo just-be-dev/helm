@@ -1241,11 +1241,15 @@ pub struct SideModelStatus {
 }
 
 /// `SoundChoice`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SoundChoice {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sound: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub volume: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
 }
 
 /// `StatusResult`.

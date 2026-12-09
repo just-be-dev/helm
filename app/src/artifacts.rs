@@ -309,7 +309,7 @@ impl App {
         self.diagram_zoom.reset();
         self.artifacts.panel = Some(Panel { target: Some(target.clone()), ..Default::default() });
         self.review = None;
-        self.inspector.set_open(true);
+        self.open_inspector();
         self.call_public("artifact.get", get_params(&target), move |s, _, reply| {
             if s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()) != Some(&target) {
                 return;
@@ -402,7 +402,7 @@ impl App {
         }
         self.diagram_zoom.reset();
         self.artifacts.panel = Some(panel);
-        self.inspector.set_open(true);
+        self.open_inspector();
     }
 
     /// Close the panel: back to the crew thread that was open, or no inspector.

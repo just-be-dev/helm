@@ -194,7 +194,7 @@ impl App {
         let shown = c.command.clone();
         let share = self.commands.shares(agent_id, item_id, &c);
         let params = json!({ "agentId": cid, "itemId": iid, "command": shown, "shareOutput": share, "inline": inline });
-        self.cue(crate::sound::Cue::Answered);
+        self.cue(crate::sound::Cue::Run);
         self.call_public("command.run", params, move |s, tx, reply| {
             let started = reply.map_err(|e| crate::state::dispatch_error_text(&e)).and_then(|v| {
                 let run: Option<CommandRun> = v.pointer("/command/run").cloned().and_then(|r| serde_json::from_value(r).ok());

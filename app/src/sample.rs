@@ -795,6 +795,27 @@ fn sample_profiles_with(personal: serde_json::Value) -> crate::protocol::Profile
     .unwrap()
 }
 
+/// Settings › Sound › Customize: a few events changed, one off, two imported sounds.
+pub fn sounds(s: &mut App) {
+    settings(s);
+    s.settings.saved = None;
+    s.settings.show_gateway = false;
+    s.apply_settings(json!({
+        "soundMap": {
+            "sent": { "sound": "tap" },
+            "reply": { "sound": "system:Glass", "volume": 0.6 },
+            "needsYou": { "sound": "user:Ship bell.wav" },
+            "commandFailed": { "enabled": false }
+        },
+        "userSounds": [
+            { "id": "user:Ship bell.wav", "name": "Ship bell", "path": "/Users/you/.helm/sounds/Ship bell.wav" },
+            { "id": "user:Typewriter.wav", "name": "Typewriter", "path": "/Users/you/.helm/sounds/Typewriter.wav" }
+        ]
+    }));
+    s.sounds.library = std::mem::take(&mut s.sounds.library).with_system(vec!["Basso".into(), "Glass".into(), "Tink".into()]);
+    s.settings.sounds.open = true;
+}
+
 /// Settings → Profiles: three profiles, a key being typed, and a saved notice.
 pub fn profiles(s: &mut App) {
     dispatch(s);

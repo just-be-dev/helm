@@ -158,6 +158,7 @@ export const FIELD_TYPES: Readonly<Record<string, string>> = {
 	// Absent means true: older records lack them, so the app must tell absent from false.
 	"DigestItem.allowText": "Option<bool>",
 	"CommandProposal.shareOutput": "Option<bool>",
+	"SoundChoice.enabled": "Option<bool>",
 	// A select dialog has options, an input dialog none.
 	"DispatchDialog.options": "Option<Vec<String>>",
 	// Absent on items that are not assistant messages.
@@ -177,7 +178,7 @@ export const FLATTEN: Readonly<Record<string, Readonly<Record<string, string>>>>
 };
 
 /** Structs the app also sends back to helmd (`Serialize`; absent optional fields stay absent). */
-export const SERIALIZE: readonly string[] = ["ArtifactCommentAnchor"];
+export const SERIALIZE: readonly string[] = ["ArtifactCommentAnchor", "SoundChoice"];
 
 /** Small all-number structs the app copies around (`Copy`). */
 export const COPY: readonly string[] = ["TranscriptUsage"];

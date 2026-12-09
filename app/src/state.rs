@@ -924,7 +924,7 @@ impl App {
         self.thread = Some(OpenThread { id: id.to_string(), limit: THREAD_PAGE, seek, ..Default::default() });
         self.artifacts.panel = None;
         self.review = None;
-        self.inspector.set_open(true);
+        self.open_inspector();
         self.load_thread(id);
     }
 

@@ -472,7 +472,7 @@ impl App {
             if let Some(r) = self.review.as_mut() {
                 r.full = true;
             }
-            self.inspector.set_open(true);
+            self.open_inspector();
             return;
         }
         self.artifacts.panel = None;
@@ -480,7 +480,7 @@ impl App {
         let mut review = Review::new(thread_id, item_id);
         review.full = true;
         self.review = Some(review);
-        self.inspector.set_open(true);
+        self.open_inspector();
         // A diff wants room: the panel opens at its widest.
         let max = self.inspector.max_width();
         if self.inspector.width() < max {

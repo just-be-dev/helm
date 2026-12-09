@@ -18,11 +18,14 @@ import { MutableStruct } from "./schema.ts";
 /**
  * One event's sound in the app (`app.soundMap`): `sound` is "none" (silent), a built-in name
  * ("click", "pop", …), `system:<name>` (`/System/Library/Sounds/<name>.aiff`) or `user:<file>`
- * (an imported sound); missing or unknown, the event's default. `volume` trims it (1 = as is).
+ * (an imported sound); missing or unknown, the event's default. `volume` trims it (1 = as is,
+ * 0..2). `enabled` false mutes the event and keeps its sound; missing, the event's default (every
+ * event is on but "panel").
  */
 export const SoundChoice = MutableStruct({
 	sound: Schema.optionalKey(Schema.String),
 	volume: Schema.optionalKey(Schema.Finite),
+	enabled: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "SoundChoice" });
 export interface SoundChoice extends Schema.Schema.Type<typeof SoundChoice> {}
 

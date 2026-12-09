@@ -93,7 +93,7 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 				if (choice.sound !== from) continue;
 				if (to) choice.sound = to;
 				else delete choice.sound;
-				if (choice.sound === undefined && choice.volume === undefined) delete map[event];
+				if (Object.keys(choice).length === 0) delete map[event];
 			}
 			app.soundMap = map;
 		};

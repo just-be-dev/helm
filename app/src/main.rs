@@ -59,6 +59,7 @@ mod sample;
 mod settings;
 mod settings_models;
 mod sound;
+mod sounds_view;
 mod state;
 mod tasks;
 mod terminal_view;
@@ -291,6 +292,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("settings-mcp", sample::settings_mcp),
     scene("settings-helper-models", sample::settings).size(1180, 2200),
     scene("settings-notifications", sample::settings_notifications).size(1180, 1500),
+    scene("sounds", sample::sounds).size(1100, 1100),
     scene("agent-mcp-many", sample::agent_mcp_many).size(1100, 1500),
     scene("profiles", sample::profiles),
     scene("agent-settings", sample::agent_settings).size(1100, 1300),

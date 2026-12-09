@@ -29,11 +29,12 @@ describe("settings: sound map in config", () => {
 			cleanSoundMap({
 				sent: { sound: "none" },
 				reply: { sound: "pop-high", volume: 0.5 },
-				panel: { volume: 7 },
+				panel: { volume: 7, enabled: true },
+				needsYou: { enabled: "no" },
 				bad: "click",
 				run: { sound: "" },
 			}),
-			{ sent: { sound: "none" }, reply: { sound: "pop-high", volume: 0.5 } },
+			{ sent: { sound: "none" }, reply: { sound: "pop-high", volume: 0.5 }, panel: { enabled: true } },
 		);
 	});
 
@@ -88,7 +89,7 @@ describe("settings: sounds over the API", () => {
 		const before = await cli.request("settings.get", {});
 		assert.deepEqual(before.soundMap, {});
 		assert.deepEqual(before.userSounds, []);
-		const map = { sent: { sound: "none" }, commandOk: { sound: "chime-two", volume: 0.6 } };
+		const map = { sent: { sound: "none" }, commandOk: { sound: "chime-two", volume: 0.6 }, panel: { enabled: true } };
 		const r = await cli.request("settings.setApp", { soundMap: map });
 		assert.deepEqual(r.soundMap, map);
 		assert.deepEqual((await cli.request("settings.get", {})).soundMap, map);
