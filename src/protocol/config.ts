@@ -236,6 +236,13 @@ export const HelmConfigFile = MutableStruct({
 			root: Schema.optionalKey(Schema.String),
 		}),
 	),
+	/** The Helm app's display preferences. */
+	app: Schema.optionalKey(
+		MutableStruct({
+			/** Agent avatars: "dithered" (default, a mirrored dot pattern) or "letters". */
+			avatars: Schema.optionalKey(Schema.String),
+		}),
+	),
 	/** Cloudflare, for the Orchestrator classifier (Workers AI). */
 	cloudflare: Schema.optionalKey(
 		MutableStruct({
@@ -402,6 +409,10 @@ export const HelmConfig = MutableStruct({
 	projects: MutableStruct({
 		root: Schema.String,
 	}),
+	/** See `HelmConfigFile.app`. */
+	app: MutableStruct({
+		avatars: Schema.String,
+	}),
 	/** Empty `clientId`/`redirectUri`/`scopes`: the built-in defaults (see `HelmConfigFile.cloudflare`). */
 	cloudflare: MutableStruct({
 		oauth: MutableStruct({
@@ -532,6 +543,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	},
 	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
 	projects: { root: "" },
+	app: { avatars: "dithered" },
 	cloudflare: { oauth: { clientId: "", scopes: [], redirectUri: "" } },
 	dev: {
 		liveReload: true,
@@ -935,6 +947,18 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		});
 	}
 
+	const app = section("app");
+	if (app) {
+		take(
+			"app.avatars",
+			app.avatars,
+			(v): v is string => v === "dithered" || v === "letters",
+			(v) => {
+				config.app.avatars = v;
+			},
+		);
+	}
+
 	const cloudflare = section("cloudflare");
 	if (cloudflare) {
 		const oauth = cloudflare.oauth;
@@ -1054,6 +1078,30 @@ export function threadModelPolicy(config: HelmConfig): ThreadModelPolicy {
 	};
 }
 
+/** One commit a pending restart would load: short hash and subject line. */
+export const PendingCommit = MutableStruct({
+	hash: Schema.String,
+	subject: Schema.String,
+}).annotate({ identifier: "PendingCommit" });
+export interface PendingCommit extends Schema.Schema.Type<typeof PendingCommit> {}
+
+/** The new code a live-reload restart waits to load (the running code's commit to the new HEAD). */
+export const PendingChanges = MutableStruct({
+	/** Full hashes: the code helmd runs and the new HEAD. */
+	from: Schema.String,
+	to: Schema.String,
+	/** Newest first, at most `MAX_PENDING_COMMITS`. */
+	commits: Schema.mutable(Schema.Array(PendingCommit)),
+	/** Commits in the range beyond `commits`. */
+	moreCommits: Schema.optionalKey(Schema.Finite),
+	/** Changed files that need the helmd restart (the classifier's daemon side), at most `MAX_PENDING_FILES`. */
+	files: Schema.mutable(Schema.Array(Schema.String)),
+	moreFiles: Schema.optionalKey(Schema.Finite),
+}).annotate({ identifier: "PendingChanges" });
+export interface PendingChanges extends Schema.Schema.Type<typeof PendingChanges> {}
+export const MAX_PENDING_COMMITS = 8;
+export const MAX_PENDING_FILES = 12;
+
 /**
  * A restart helmd was asked for and has not done yet (`daemon.restart`, live reload). Timeline
  * (docs/DESIGN.md "Restart"): `scheduled` (until `at`) → `pausing` (every running thread pauses at
@@ -1064,7 +1112,7 @@ export const PendingRestart = MutableStruct({
 	reason: Schema.String,
 	/** ISO 8601: when the restart was asked for. */
 	since: Schema.String,
-	/** What still runs (thread ids, "dispatch", "agent:<id>"): the restart waits for each to reach its boundary. */
+	/** What still runs (thread ids, "dispatch", "agent:<id>"; an id may end in " (tool call)" or " (turn running)"): the restart waits for each to reach its boundary. */
 	waitingFor: Schema.mutable(Schema.Array(Schema.String)),
 	/** Phase `pausing`: how many threads the restart has paused (or is pausing) so far. */
 	pausing: Schema.optionalKey(Schema.Finite),
@@ -1076,5 +1124,7 @@ export const PendingRestart = MutableStruct({
 	at: Schema.optionalKey(Schema.String),
 	/** ISO 8601, phase `pausing`: the safety timeout, after which threads still running are stopped. */
 	deadline: Schema.optionalKey(Schema.String),
+	/** Live reload: the new code it waits to load. */
+	changes: Schema.optionalKey(PendingChanges),
 }).annotate({ identifier: "PendingRestart" });
 export interface PendingRestart extends Schema.Schema.Type<typeof PendingRestart> {}

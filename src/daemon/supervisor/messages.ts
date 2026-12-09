@@ -260,7 +260,9 @@ export function videoPlace(mark: NonNullable<ArtifactComment["video"]>, version?
 		: `at ${videoClock(mark.t)}`;
 	const region = mark.region
 		? `, region ${pct(mark.region.x)},${pct(mark.region.y)} ${pct(mark.region.w)}x${pct(mark.region.h)}`
-		: "";
+		: mark.point
+			? `, point ${pct(mark.point.x)},${pct(mark.point.y)}`
+			: "";
 	return `${when} (${facts.join(", ")})${region}`;
 }
 

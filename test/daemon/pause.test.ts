@@ -302,12 +302,13 @@ describe("restart when quiet (live reload)", () => {
 
 		const pausing = await h.event("daemon.restart", (e) => e.phase === "pausing");
 		assert.ok(Date.parse(pausing.time) > 0);
-		assert.deepEqual(h.supervisor.quietBlockers(), [], "the tool call had ended");
+		// Not `quietBlockers()` here: by the time the event reaches the test the thread may be in its
+		// next tool call. The log line below says the wait ended on a quiet moment, not the cap.
 		await h.event("thread.state", (e) => e.threadId === id && e.state === "paused");
 		await h.daemon.closed;
 		assert.equal(h.daemon.restartRequested, true);
 		assert.ok(
-			h.logs.some((l) => /restarting \(waited .*for a quiet moment/.test(l)),
+			h.logs.some((l) => /restarting \(waited .*for a quiet moment(?! \(none came)/.test(l)),
 			"the log says how long it waited",
 		);
 		await h.close();

@@ -62,6 +62,8 @@ pub struct Settings {
     /// `settings.mcp`: the Helm-wide MCP servers (`None` while loading).
     pub mcp: Option<Result<SettingsMcpResult, String>>,
     pub mcp_list: crate::mcp_list::McpListState,
+    /// The Avatars dropdown is open.
+    pub avatars_open: bool,
 }
 
 impl Settings {
@@ -163,7 +165,24 @@ impl App {
         if self.settings.root_edit.is_none() {
             self.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone().unwrap_or_default()));
         }
+        crate::avatar::set_style(crate::avatar::Style::from_setting(result.avatars.as_deref().unwrap_or("dithered")));
         self.settings.result = Some(result);
+    }
+
+    /// Store the avatar style (`app.avatars`: "dithered" or "letters").
+    pub fn set_avatars(&mut self, value: &'static str) {
+        self.settings.avatars_open = false;
+        crate::avatar::set_style(crate::avatar::Style::from_setting(value));
+        if let Some(r) = self.settings.result.as_mut() {
+            r.avatars = Some(value.into());
+        }
+        if !self.connected() {
+            return;
+        }
+        self.settings_call("settings.setApp", json!({ "avatars": value }), |s, _, reply| match reply {
+            Ok(v) => s.apply_settings(v),
+            Err(e) => s.settings.error = Some(settings_error(&e)),
+        });
     }
 
     /// Set one server "on", "off" or "inherit" for every agent (config.json `pi.mcp`).
@@ -173,7 +192,7 @@ impl App {
             "off" => "disable",
             _ => "inherit",
         };
-        self.call_settings_mcp(json!({ key: [server] }), Some("Saved. Agents, threads and Orchestrator get it from their next run."));
+        self.call_settings_mcp(json!({ key: [server] }), Some("Saved. Captains, threads and Admiral get it from their next run."));
     }
 
     /// Drop the whole Helm-wide `pi.mcp`.
@@ -213,7 +232,7 @@ impl App {
             s.settings.saving = None;
             match reply {
                 Ok(v) => {
-                    s.settings.saved = Some("Saved. New agents use it from now on.".into());
+                    s.settings.saved = Some("Saved. New captains use it from now on.".into());
                     s.apply_settings(v);
                 }
                 Err(e) => s.settings.error = Some(settings_error(&e)),
@@ -254,7 +273,7 @@ impl App {
                     s.settings.saved = Some(if changed == 0 {
                         "Nothing changed.".into()
                     } else {
-                        "Saved. Orchestrator uses it from the next message; no restart needed.".into()
+                        "Saved. Admiral uses it from the next message; no restart needed.".into()
                     });
                     s.apply_settings(v);
                 }
@@ -422,7 +441,7 @@ fn classifiers_view(s: &App, k: &Kit) -> El {
             .gap(8.0)
             .center_y()
             .child(
-                text("Test asks Orchestrator for /helm-doctor --live: one real classifier call.")
+                text("Test asks Admiral for /helm-doctor --live: one real classifier call.")
                     .font(k.ty.small)
                     .color(k.c.text_faint)
                     .wrap()
@@ -477,7 +496,7 @@ fn projects_root_view(s: &App, k: &Kit) -> El {
         .border(1.0, k.c.border_weak)
         .child(text("Projects root").font(k.ty.body_medium).color(k.c.text_strong))
         .child(
-            text("Where your projects live. A agent created with a bare project name (\"shell\") gets <root>/shell, and Helm creates a missing project folder itself. Leave empty to use ~/Code when it exists.")
+            text("Where your projects live. A captain created with a bare project name (\"shell\") gets <root>/shell, and Helm creates a missing project folder itself. Leave empty to use ~/Code when it exists.")
                 .font(k.ty.small)
                 .color(k.c.text_muted)
                 .wrap(),
@@ -520,7 +539,7 @@ fn mcp_view(s: &App, k: &Kit) -> El {
             crate::mcp_list::McpList {
                 key: "settings-mcp",
                 title: "Servers",
-                blurb: "Applies to every agent, thread and Orchestrator from their next run. An agent's own Tools settings can override this.",
+                blurb: "Applies to every captain, thread and Admiral from their next run. A captain's own Tools settings can override this.",
                 scope: crate::mcp_list::Scope::AllAgents,
                 servers: &r.servers,
                 warnings: &r.warnings,
@@ -537,7 +556,34 @@ fn mcp_view(s: &App, k: &Kit) -> El {
     c
 }
 
-pub fn settings_pane(s: &App, k: &Kit) -> El {
+/// Appearance: the avatar style (`app.avatars`), a dropdown.
+fn avatars_view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+    const OPTIONS: [(&str, &str); 2] = [("Dithered", "dithered"), ("Letters", "letters")];
+    let labels: Vec<&str> = OPTIONS.iter().map(|o| o.0).collect();
+    let current = if crate::avatar::style() == crate::avatar::Style::Letter { "Letters" } else { "Dithered" };
+    let select = rune_kit::Select::new("settings-avatars", &labels)
+        .appearance(rune_kit::SelectAppearance::Field)
+        .label("Avatars")
+        .width(180.0)
+        .current(Some(current))
+        .open(s.settings.avatars_open)
+        .on_toggle(|s: &mut App| s.settings.avatars_open = !s.settings.avatars_open)
+        .on_close(|s: &mut App| s.settings.avatars_open = false)
+        .on_choose(|s: &mut App, v: &str, _| {
+            if let Some(o) = OPTIONS.iter().find(|o| o.0 == v) {
+                s.set_avatars(o.1);
+            }
+        })
+        .build(k, layer);
+    col()
+        .key("settings-appearance-section")
+        .w_full()
+        .gap(12.0)
+        .child(text("Appearance").font(k.ty.body_medium).color(k.c.text_strong))
+        .child(row().child(select))
+}
+
+pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut body = col().key("settings-body").w_full().max_w(720.0).gap(18.0).px(28.0).py(20.0);
     let file = s.settings.result.as_ref().map(|r| r.auth_file.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Pi's auth.json".into());
     if !s.connected() {
@@ -551,6 +597,7 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
             .child(text("Projects").font(k.ty.body_medium).color(k.c.text_strong))
             .child(projects_root_view(s, k)),
     );
+    body = body.child(avatars_view(s, k, layer));
     body = body.child(mcp_view(s, k));
     if let Some(archived) = crate::archive::settings_list(s, k) {
         body = body.child(archived);
@@ -562,7 +609,7 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
             .child(text("Classifier credentials").font(k.ty.body_medium).color(k.c.text_strong))
             .child(
                 text(format!(
-                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where Orchestrator finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the profile Orchestrator and its router use."
+                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where Admiral finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the profile Admiral and its router use."
                 ))
                 .font(k.ty.ui)
                 .color(k.c.text_muted)

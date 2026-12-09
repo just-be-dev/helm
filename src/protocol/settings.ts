@@ -84,6 +84,8 @@ export const SettingsGetResult = MutableStruct({
 	projectsRoot: Schema.optionalKey(Schema.String),
 	/** The root in effect: the configured one, else `~/Code` when it exists, else "". */
 	projectsRootEffective: Schema.optionalKey(Schema.String),
+	/** The app's avatar style, `app.avatars` ("dithered" or "letters"). */
+	avatars: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "SettingsGetResult" });
 export interface SettingsGetResult extends Schema.Schema.Type<typeof SettingsGetResult> {}
 
@@ -92,6 +94,12 @@ export const SettingsSetProjectsRootParams = MutableStruct({
 	root: Schema.String,
 }).annotate({ identifier: "SettingsSetProjectsRootParams" });
 export interface SettingsSetProjectsRootParams extends Schema.Schema.Type<typeof SettingsSetProjectsRootParams> {}
+
+export const SettingsSetAppParams = MutableStruct({
+	/** `app.avatars`: "dithered" or "letters". */
+	avatars: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "SettingsSetAppParams" });
+export interface SettingsSetAppParams extends Schema.Schema.Type<typeof SettingsSetAppParams> {}
 
 export const SettingsSetCredentialsParams = MutableStruct({
 	/** Fields to store, by name. Values are trimmed; an empty value is an error (use `clear`). */

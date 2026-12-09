@@ -24,7 +24,7 @@ pub(super) fn sidebar(s: &App, k: &Kit) -> El {
             _ => "not running".into(),
         }
     };
-    let mut dispatch = SidebarRow::new("Orchestrator")
+    let mut dispatch = SidebarRow::new("Admiral")
         .icon(&CHAT)
         .subtitle(dispatch_detail)
         .height(44.0)
@@ -41,7 +41,7 @@ pub(super) fn sidebar(s: &App, k: &Kit) -> El {
     }
     let agents: Vec<&AgentDigest> = s.status.as_ref().map(|st| st.agents.iter().filter(|c| c.state != "archived").collect()).unwrap_or_default();
     let rows = agents.iter().map(|c| agent_row(s, k, c));
-    let section = SidebarSection::new("Agents")
+    let section = SidebarSection::new("Captains")
         .key("agents")
         .count(agents.len())
         .collapsed(s.agents_collapsed)
@@ -71,7 +71,7 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
         None => headline,
     };
     let mut r = SidebarRow::new(c.name.clone())
-        .avatar(avatar(&c.name, k))
+        .avatar(crate::avatar::avatar_in(crate::avatar::style(), &c.name, &c.agent_id, 18.0, k))
         .subtitle(headline)
         .height(46.0)
         .selected(s.view == View::Agent(id.clone()))
@@ -90,15 +90,8 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
     crate::menus::with_menu(r.build(k).key(format!("nav-{}", c.agent_id)), crate::menus::Target::Agent(c.agent_id.clone()))
 }
 
-pub(crate) fn avatar(name: &str, k: &Kit) -> El {
-    let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
-    let hue = name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360;
-    row()
-        .size(18.0, 18.0)
-        .radius(5.0)
-        .center()
-        .fill(rune::oklch(0.62, 0.12, hue as f32))
-        .child(text(initial).font(k.ty.small_medium).color(Color::WHITE))
+pub(crate) fn avatar(s: &App, name: &str, k: &Kit) -> El {
+    crate::avatar::avatar(s, name, 18.0, k)
 }
 
 fn footer(s: &App, k: &Kit) -> El {
@@ -170,13 +163,8 @@ fn footer(s: &App, k: &Kit) -> El {
     }
     // A helmd restart under way: "Restarting helmd: pausing 2 threads", then "…: resuming 2 threads".
     if let Some(p) = s.status.as_ref().and_then(|st| st.daemon.pending_restart.as_ref()) {
-        c = c.child(ui::para(
-            text(p.line(crate::activity::now_ms()))
-                .key("restart-pending")
-                .font(k.ty.small)
-                .color(k.c.text_faint)
-                .help(format!("{} · helm daemon status shows what it waits for; helm daemon restart --cancel cancels it", p.reason)),
-        ));
+        // One line; the hover has the commits it waits to load and what it waits for.
+        c = c.child(text(p.line(crate::activity::now_ms())).key("restart-pending").font(k.ty.small).color(k.c.text_faint).truncate().help(p.help()));
     } else if let Some(n) = s.status.as_ref().map(|st| st.daemon.resuming.len()).filter(|n| *n > 0) {
         c = c.child(ui::para(
             text(format!("Restarting helmd: resuming {n} thread{}", if n == 1 { "" } else { "s" }))

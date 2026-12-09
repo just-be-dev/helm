@@ -7,7 +7,6 @@ use crate::ui::{self};
 use crate::view::agent_name;
 use crate::view::dispatch::composer;
 use crate::view::dot;
-use crate::view::sidebar::avatar;
 use crate::view::state_color;
 use crate::view::text::one_line;
 use crate::view::text::usage_money;
@@ -27,7 +26,7 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
             .gap(10.0)
             .center_y()
             .flex_wrap()
-            .child(avatar(&name, k))
+            .child(crate::avatar::avatar_in(crate::avatar::style(), &name, id, 28.0, k))
             .child(ui::line(text(name.clone()).font(k.ty.body_medium).color(k.c.text_strong)))
             .child(match detail.and_then(|d| d.agent.alias.clone()) {
                 Some(alias) => Badge::new(format!("@{alias}")).variant(BadgeVariant::Subtle).build(k),
@@ -65,7 +64,7 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
     // The agent's own thread (state, cost, last reply) right under the header: the first thing
     // to read. Threads keep their list at the bottom.
     if let Some(d) = detail {
-        body = body.child(col().key("agent-thread").gap(6.0).child(label(k, "Agent thread")).child(thread_row(s, k, &d.thread)));
+        body = body.child(col().key("agent-thread").gap(6.0).child(label(k, "Captain thread")).child(thread_row(s, k, &d.thread)));
     }
     if let Some(c) = digest {
         let dg = &c.digest;

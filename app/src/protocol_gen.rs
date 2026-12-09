@@ -353,6 +353,7 @@ pub struct ArtifactVideoInfo {
 pub struct ArtifactVideoMark {
     pub t: f64,
     pub frame: f64,
+    pub point: Option<VideoPoint>,
     pub region: Option<VideoRegion>,
     pub range: Option<VideoRange>,
     pub scene: Option<String>,
@@ -813,6 +814,26 @@ pub struct OutputListResult {
     pub files: Vec<OutputFile>,
 }
 
+/// `PendingChanges`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PendingChanges {
+    pub from: String,
+    pub to: String,
+    pub commits: Vec<PendingCommit>,
+    pub more_commits: Option<f64>,
+    pub files: Vec<String>,
+    pub more_files: Option<f64>,
+}
+
+/// `PendingCommit`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PendingCommit {
+    pub hash: String,
+    pub subject: String,
+}
+
 /// `PendingRestart`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -825,6 +846,7 @@ pub struct PendingRestart {
     pub phase: Option<String>,
     pub at: Option<String>,
     pub deadline: Option<String>,
+    pub changes: Option<PendingChanges>,
 }
 
 /// `PiMcpConfig`.
@@ -1184,6 +1206,7 @@ pub struct SettingsGetResult {
     pub auth_file: String,
     pub projects_root: Option<String>,
     pub projects_root_effective: Option<String>,
+    pub avatars: Option<String>,
 }
 
 /// `SettingsMcpResult`.
@@ -1584,12 +1607,20 @@ pub struct UsageTrendPoint {
     pub calls: u64,
 }
 
+/// `VideoPoint`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
 /// `VideoRange`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VideoRange {
-    pub start: usize,
-    pub end: usize,
+    pub start: f64,
+    pub end: f64,
 }
 
 /// `VideoRegion`.
@@ -1608,8 +1639,8 @@ pub struct VideoRegion {
 pub struct VideoScene {
     pub id: String,
     pub name: String,
-    pub start: usize,
-    pub end: usize,
+    pub start: f64,
+    pub end: f64,
     pub source: Option<VideoSceneSource>,
 }
 

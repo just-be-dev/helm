@@ -82,7 +82,7 @@ export const INLINE_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** Rust types of JSON numbers, by property name (`Def.prop` wins over a bare property name). */
-export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize">> = {
+export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize" | "f64">> = {
 	// counts
 	running: "u32",
 	needsInput: "u32",
@@ -120,6 +120,11 @@ export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize">>
 	// byte offsets into text
 	start: "usize",
 	end: "usize",
+	// …except video spans, which are seconds
+	"VideoRange.start": "f64",
+	"VideoRange.end": "f64",
+	"VideoScene.start": "f64",
+	"VideoScene.end": "f64",
 	exitCode: "i64",
 	// guided review
 	"ReviewHunk.oldStart": "u32",

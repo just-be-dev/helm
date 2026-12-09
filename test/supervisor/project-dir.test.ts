@@ -87,6 +87,21 @@ describe("agent projectDir is created", () => {
 		assert.equal(cleared.projectsRoot, "");
 	});
 
+	it("settings.setApp stores app.avatars and settings.get reports it", async () => {
+		h = await boot(home, { plugins: [defaultSettingsPlugin] });
+		const cli = await HelmClient.connect({
+			socketPath: h.daemon.paths.socket,
+			hello: { role: "cli", client: { name: "test" } },
+			backoff: { initialMs: 20, maxMs: 100 },
+		});
+		h.clients.push(cli);
+		assert.equal((await cli.request("settings.get", {})).avatars, "dithered");
+		const r = await cli.request("settings.setApp", { avatars: "letters" });
+		assert.equal(r.avatars, "letters");
+		assert.equal(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).app.avatars, "letters");
+		await assert.rejects(cli.request("settings.setApp", { avatars: "blob" }), /dithered/);
+	});
+
 	it("defaults the root to ~/Code when it exists", async () => {
 		mkdirSync(join(home, "Code"));
 		h = await boot(home);

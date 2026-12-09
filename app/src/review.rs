@@ -1078,8 +1078,8 @@ fn verdict_text(kind: &str, res: &ReviewSetStateResult) -> String {
         t.push_str(&format!(" {} comment{} sent to the thread.", sent.count, if sent.count == 1 { "" } else { "s" }));
     }
     t.push_str(match (&res.answered, kind) {
-        (Some(_), "approved") => " The agent has your answer and merges next.",
-        (Some(_), _) => " The agent has your answer.",
+        (Some(_), "approved") => " The captain has your answer and merges next.",
+        (Some(_), _) => " The captain has your answer.",
         (None, _) => " No open question to answer; the verdict is recorded.",
     });
     t
@@ -2100,9 +2100,9 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
             let what = if v.overrode { "Approved anyway" } else { "Approved" };
             format!("{what} {}", crate::recent::short_day(&v.at)).trim().to_string()
         }
-        (Some((agent, i)), _, _) => format!("Answers {agent}: {}", ui::plain(&i.text)),
+        (Some((captain, i)), _, _) => format!("Answers {captain}: {}", ui::plain(&i.text)),
         (None, _, Some(v)) => format!("Changes requested {}; more comments go to the thread.", crate::recent::short_day(&v.at)).replace("  ", " "),
-        (None, _, None) => "No open question from the agent; the verdict is recorded.".into(),
+        (None, _, None) => "No open question from the captain; the verdict is recorded.".into(),
     };
     if verdict.is_some() {
         // Decided: the verdict state replaces the buttons.
@@ -2134,7 +2134,7 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Small)
         .disabled(r.busy)
-        .help("Send the drafts to the thread and answer the agent: changes requested")
+        .help("Send the drafts to the thread and answer the captain: changes requested")
         .on_press(|s: &mut App| s.review_request_changes())
         .build(k)
         .key("review-request-changes");

@@ -42,6 +42,38 @@ impl PendingRestart {
             _ => "helmd restarts once idle".into(),
         }
     }
+
+    /// The footer row's hover: the commits and helmd files the restart waits to load (live
+    /// reload's `changes`), and what it waits for.
+    pub fn help(&self) -> String {
+        let mut out = Vec::new();
+        if let Some(c) = &self.changes {
+            let n = c.commits.len() + c.more_commits.unwrap_or(0.0) as usize;
+            let mut s = format!("Waiting to load: {n} commit{}", if n == 1 { "" } else { "s" });
+            for commit in &c.commits {
+                s.push_str(&format!("\n- {} {}", commit.hash, commit.subject));
+            }
+            if let Some(more) = c.more_commits.filter(|m| *m > 0.0) {
+                s.push_str(&format!("\n+{more} more"));
+            }
+            out.push(s);
+            if !c.files.is_empty() {
+                let mut f = format!("helmd files changed: {}", c.files.join(", "));
+                if let Some(more) = c.more_files.filter(|m| *m > 0.0) {
+                    f.push_str(&format!(", +{more} more"));
+                }
+                out.push(f);
+            }
+        } else {
+            out.push(self.reason.clone());
+        }
+        if !self.waiting_for.is_empty() {
+            let who = self.waiting_for.iter().map(|w| w.replace(" (tool call)", " (in a tool call)")).collect::<Vec<_>>();
+            out.push(format!("Waiting for: {}", who.join(", ")));
+        }
+        out.push("helm daemon restart --cancel cancels it".into());
+        out.join("\n\n")
+    }
 }
 
 /// "in 3m", "in 1h 5m", "in 40s", "now" until an ISO time.
@@ -394,6 +426,19 @@ mod tests {
         // A helmd from before draining restarts: a when-idle one.
         let old: PendingRestart = serde_json::from_str(r#"{"reason":"x","since":"","waitingFor":["a"]}"#).unwrap();
         assert_eq!(old.line(now), "helmd restarts once idle (waiting for 1 thread)");
+        let live: PendingRestart = serde_json::from_str(
+            r#"{"reason":"new code","since":"","waitingFor":["helm-168 (tool call)","helm (turn running)"],"phase":"waiting",
+            "changes":{"from":"a","to":"b","commits":[{"hash":"de7ac87","subject":"Activity summaries via Haiku"},{"hash":"b810d8e","subject":"Video spike"}],
+            "moreCommits":1,"files":["src/daemon/supervisor/index.ts"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            live.help(),
+            "Waiting to load: 3 commits\n- de7ac87 Activity summaries via Haiku\n- b810d8e Video spike\n+1 more\n\n\
+             helmd files changed: src/daemon/supervisor/index.ts\n\n\
+             Waiting for: helm-168 (in a tool call), helm (turn running)\n\n\
+             helm daemon restart --cancel cancels it"
+        );
         let t: Thread = serde_json::from_str(r#"{"state":"interrupted","pausedForRestart":"2026-11-24T17:33:00Z"}"#).unwrap();
         assert_eq!(t.state_label(), "paused for restart");
         let t: Thread = serde_json::from_str(r#"{"state":"paused","pause":{"reason":"restart","since":"","midRun":true}}"#).unwrap();

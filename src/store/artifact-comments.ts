@@ -195,6 +195,11 @@ function checkVideoMark(
 	if (!seconds(m.frame) || !Number.isInteger(m.frame))
 		throw invalidParams("comment.video.frame must be a frame number");
 	const out: ArtifactVideoMark = { t: m.t, frame: m.frame };
+	if (m.point !== undefined && m.point !== null) {
+		const r = m.point as Record<string, unknown>;
+		if (!unit(r.x) || !unit(r.y)) throw invalidParams("comment.video.point must be x, y in 0..1");
+		out.point = { x: r.x, y: r.y };
+	}
 	if (m.region !== undefined && m.region !== null) {
 		const r = m.region as Record<string, unknown>;
 		if (!unit(r.x) || !unit(r.y) || !unit(r.w) || !unit(r.h) || r.x + r.w > 1.0001 || r.y + r.h > 1.0001)

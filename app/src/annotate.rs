@@ -16,6 +16,9 @@
 //! [`Rendered::source_ranges`] turns the selected part of that block into source bytes.
 //! [`resolve`] finds a passage again in another text (a later version): the quote where its
 //! context matches best, nearest its old offset, or none.
+//!
+//! A video artifact takes the same comments, drafts and Send, pointed at a time instead of a
+//! passage (`video.rs` draws the player and opens the composer with [`Composer::video`]).
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -28,7 +31,7 @@ use serde_json::json;
 use crate::artifacts::Panel;
 use crate::protocol::{
     ARTIFACT_REPLY_USER, ArtifactComment, ArtifactCommentAnchor, ArtifactCommentReply, ArtifactCommentsResult, ArtifactFollowUpResult,
-    ArtifactReplyProposal, ArtifactResolveProposalResult, ArtifactSaveCommentResult, ArtifactSendCommentsResult, HelmEvent,
+    ArtifactReplyProposal, ArtifactResolveProposalResult, ArtifactSaveCommentResult, ArtifactSendCommentsResult, ArtifactVideoMark, HelmEvent,
 };
 use crate::state::App;
 use crate::ui;
@@ -385,6 +388,24 @@ pub struct Composer {
     /// Ask (a question, answered inline) or Comment (a change, sent with the drafts), as the
     /// user picked it; None until they do, and then a text ending in "?" asks.
     pub ask: Option<bool>,
+    /// A video comment: where it points (a point, region or range at a time; `snapshot` unset).
+    pub video: Option<ArtifactVideoMark>,
+    /// The new video comment's frame as a PNG, decoded from the mp4 (`video.rs`).
+    pub snapshot: Snapshot,
+    /// Add was pressed before the snapshot decoded: it goes once the snapshot is in.
+    pub submit_waiting: bool,
+}
+
+/// A video comment's snapshot of its frame.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub enum Snapshot {
+    /// None asked for (not a video comment, or an edited one: it keeps the stored one).
+    #[default]
+    None,
+    Pending,
+    Ready(std::sync::Arc<[u8]>),
+    /// The frame could not be decoded; the comment goes without one.
+    Failed(String),
 }
 
 impl Composer {
@@ -427,6 +448,15 @@ fn commentable(p: &Panel) -> Option<(&str, &str, u32, &str)> {
     let g = p.got.as_ref()?;
     let t = p.text.as_deref()?;
     (p.kind == "markdown" && !p.show_source).then_some((g.artifact.agent_id.as_str(), g.artifact.id.as_str(), g.version.version, t))
+}
+
+/// The artifact a panel shows when it takes comments, markdown or video: (agent, id, version).
+fn owned(p: &Panel) -> Option<(&str, &str, u32)> {
+    if let Some((a, id, v, _)) = commentable(p) {
+        return Some((a, id, v));
+    }
+    let g = p.got.as_ref()?;
+    (p.kind == "video").then_some((g.artifact.agent_id.as_str(), g.artifact.id.as_str(), g.version.version))
 }
 
 /// The parts the panel's document is drawn in (none when it is drawn whole).
@@ -492,7 +522,7 @@ impl App {
 
     /// The artifact's comments (`artifact.comments`), once its version is in the panel.
     pub fn load_comments(&mut self) {
-        let Some((agent_id, id, ..)) = self.artifacts.panel.as_ref().and_then(commentable) else { return };
+        let Some((agent_id, id, _)) = self.artifacts.panel.as_ref().and_then(owned) else { return };
         let (agent_id, id) = (agent_id.to_string(), id.to_string());
         self.call_public("artifact.comments", json!({ "agentId": agent_id, "id": id }), move |s, _, reply| {
             let Some(notes) = s.notes_of(&agent_id, &id) else { return };
@@ -542,7 +572,7 @@ impl App {
         }
         let mut field = TextEdit::default();
         field.focused = true;
-        p.notes.composer = Some(Composer { editing: None, version, anchor: picked, field, ask: None });
+        p.notes.composer = Some(Composer { editing: None, version, anchor: picked, field, ask: None, ..Default::default() });
         p.notes.error = None;
         p.notes.sent_note = None;
         tx.clear_text_selection();
@@ -555,7 +585,15 @@ impl App {
         let mut field = TextEdit::new(c.text.clone());
         field.focused = true;
         let ask = Some(c.is_question());
-        p.notes.composer = Some(Composer { editing: Some(c.id.clone()), version: c.version, anchor: c.anchor.clone(), field, ask });
+        p.notes.composer = Some(Composer {
+            editing: Some(c.id.clone()),
+            version: c.version,
+            anchor: c.anchor.clone(),
+            field,
+            ask,
+            video: c.video.clone(),
+            ..Default::default()
+        });
         p.notes.current = Some(c.id.clone());
         p.notes.error = None;
     }
@@ -577,11 +615,18 @@ impl App {
     /// list shows it at once; a refusal takes it back and reopens the composer with the error.
     pub fn comment_submit(&mut self) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((agent_id, artifact_id, ..)) = commentable(p) else { return };
+        let Some((agent_id, artifact_id, _)) = owned(p) else { return };
         let (agent_id, artifact_id) = (agent_id.to_string(), artifact_id.to_string());
         let Some(c) = p.notes.composer.as_ref() else { return };
         let text = c.field.text.trim().to_string();
         if text.is_empty() {
+            return;
+        }
+        // A new video comment waits for its frame's snapshot (a few frames at most).
+        if c.snapshot == Snapshot::Pending {
+            if let Some(c) = p.notes.composer.as_mut() {
+                c.submit_waiting = true;
+            }
             return;
         }
         let c = p.notes.composer.take().unwrap_or_default();
@@ -599,6 +644,7 @@ impl App {
                 created_at: now.clone(),
                 updated_at: now,
                 kind,
+                video: c.video.clone(),
                 ..Default::default()
             },
         };
@@ -608,6 +654,10 @@ impl App {
         let mut wire = json!({ "id": comment.id, "version": comment.version, "text": text, "kind": wire_kind });
         if let Some(a) = &comment.anchor {
             wire["anchor"] = serde_json::to_value(a).unwrap_or_default();
+        }
+        // A draft being edited keeps its mark and snapshot; a new video comment sends both.
+        if let (None, Some(m)) = (&old, &c.video) {
+            wire["video"] = crate::video::mark_json(m, &c.snapshot);
         }
         let params = json!({ "agentId": agent_id, "id": artifact_id, "comment": wire });
         self.call_public("artifact.saveComment", params, move |s, _, reply| {
@@ -639,7 +689,7 @@ impl App {
     /// Delete a draft (`artifact.deleteComment`).
     pub fn comment_delete(&mut self, id: &str) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((agent_id, artifact_id, ..)) = commentable(p) else { return };
+        let Some((agent_id, artifact_id, _)) = owned(p) else { return };
         let (agent_id, artifact_id) = (agent_id.to_string(), artifact_id.to_string());
         if !p.notes.comments.iter().any(|c| c.id == id && c.sent_at.is_none()) {
             return;
@@ -671,7 +721,7 @@ impl App {
     /// "Send N comments" (`artifact.sendComments`): every draft, as one message.
     pub fn comments_send(&mut self) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((agent_id, artifact_id, ..)) = commentable(p) else { return };
+        let Some((agent_id, artifact_id, _)) = owned(p) else { return };
         let (agent_id, artifact_id) = (agent_id.to_string(), artifact_id.to_string());
         let decisions = p.decisions.drafts();
         if p.notes.sending || (p.notes.drafts().next().is_none() && decisions == 0) {
@@ -760,7 +810,7 @@ impl App {
     /// question waits for the answer.
     pub fn follow_up_send(&mut self) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((agent_id, artifact_id, ..)) = commentable(p) else { return };
+        let Some((agent_id, artifact_id, _)) = owned(p) else { return };
         let (agent_id, artifact_id) = (agent_id.to_string(), artifact_id.to_string());
         let Some(f) = p.notes.follow_up.as_mut() else { return };
         let text = f.field.text.trim().to_string();
@@ -824,7 +874,7 @@ impl App {
     /// draft: Send batches it with the other drafts and decisions instead of sending it alone.
     pub fn proposal_resolve(&mut self, comment_id: &str, reply_id: &str, accept: bool) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
-        let Some((agent_id, artifact_id, ..)) = commentable(p) else { return };
+        let Some((agent_id, artifact_id, _)) = owned(p) else { return };
         let (agent_id, artifact_id) = (agent_id.to_string(), artifact_id.to_string());
         let key = (comment_id.to_string(), reply_id.to_string());
         let Some(proposal) = proposal_of(&p.notes, comment_id, reply_id) else { return };
@@ -895,7 +945,11 @@ impl App {
         if let Some(p) = self.artifacts.panel.as_mut() {
             p.notes.current = Some(id.to_string());
             p.notes.unread.retain(|x| x != id);
-            tx.scroll_into_view(highlight_key(id));
+            // A video comment: the player goes to its frame instead.
+            match p.notes.comments.iter().find(|c| c.id == id).and_then(|c| c.video.clone()) {
+                Some(m) => crate::video::seek_to(p, &m),
+                None => tx.scroll_into_view(highlight_key(id)),
+            }
         }
     }
 
@@ -978,6 +1032,10 @@ fn quoted(t: &str) -> String {
 /// Where a comment is: its version, headings and line.
 fn place(c: &ArtifactComment, shown: u32, found: bool) -> String {
     let mut parts = vec![format!("on v{}", c.version)];
+    // A video comment's time and frame head its card (`video::mark_line`).
+    if c.video.is_some() {
+        return parts.join(" · ");
+    }
     if let Some(a) = &c.anchor {
         if !a.headings.is_empty() {
             parts.push(a.headings.join(" › "));
@@ -1084,7 +1142,7 @@ pub fn comment_button(k: &Kit, p: &Panel) -> Option<El> {
 /// The compact bar between the panel's header and the document: how many drafts wait, "Send N
 /// comments", and what went wrong or what the last send did. None when there is nothing to show.
 pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
-    let (..) = commentable(p)?;
+    owned(p)?;
     let n = &p.notes;
     let drafts = n.drafts().count();
     let decisions = p.decisions.drafts();
@@ -1211,23 +1269,25 @@ fn passage(k: &Kit, a: &ArtifactCommentAnchor, muted: bool) -> El {
         .child(ui::line(text(quoted(shown)).key("comment-quote").font(k.ty.small).color(k.c.text_muted)).grow(1.0))
 }
 
-/// The card of a new comment: its passage (or "On the whole document") and the composer.
-fn new_card(k: &Kit, composer: &Composer, key: &str) -> El {
-    let what = match &composer.anchor {
-        Some(a) => passage(k, a, false),
-        None => ui::line(text("On the whole document").key("comment-quote").font(k.ty.small).color(k.c.text_muted)),
+/// The card of a new comment: its passage (or "On the whole document", or its place in a
+/// video) and the composer.
+pub(crate) fn new_card(k: &Kit, composer: &Composer, key: &str) -> El {
+    let what = match (&composer.anchor, &composer.video) {
+        (Some(a), _) => passage(k, a, false),
+        (None, Some(m)) => crate::video::mark_line(k, m, false),
+        (None, None) => ui::line(text("On the whole document").key("comment-quote").font(k.ty.small).color(k.c.text_muted)),
     };
     frame(k, key.to_string(), true, false).shadow(4.0, 14.0, rune::oklcha(0.0, 0.0, 0.0, 0.25)).child(what).child(composer_fields(k, composer))
 }
 
 /// A comment's card. A draft's text opens it for editing (as its Edit does) and the card then
 /// holds the composer, prefilled; a sent one is greyed with when it went.
-fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32, src: &str) -> El {
+pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32, src: &str) -> El {
     let sent = cm.sent_at.is_some();
     let question = cm.is_question();
     // A sent question stays live (its answers come in under it); a sent comment greys.
     let muted = sent && !question;
-    let found = located(cm, shown, src).is_some();
+    let found = cm.video.is_some() || located(cm, shown, src).is_some();
     let key = format!("comment-{}", cm.id);
     let editing = n.composer.as_ref().filter(|c| c.editing.as_deref() == Some(cm.id.as_str()));
     let current = editing.is_some() || n.current.as_deref() == Some(cm.id.as_str());
@@ -1251,6 +1311,9 @@ fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32, src: &str
     }
     if let Some(a) = &cm.anchor {
         card = card.child(passage(k, a, muted));
+    }
+    if let Some(m) = &cm.video {
+        card = card.child(crate::video::mark_line(k, m, muted));
     }
     if let Some(c) = editing {
         return card.child(composer_fields(k, c));
@@ -1549,7 +1612,7 @@ fn follow_up_fields(s: &App, k: &Kit, f: &FollowUp, key: &str) -> El {
 }
 
 /// The sent comments, under the document: one line that opens them.
-fn earlier(k: &Kit, n: &Notes, cards: Vec<El>) -> Option<El> {
+pub(crate) fn earlier(k: &Kit, n: &Notes, cards: Vec<El>) -> Option<El> {
     if cards.is_empty() {
         return None;
     }
@@ -1593,6 +1656,9 @@ fn here(cx: &Cx<App>, key: &str) -> f32 {
 }
 
 pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
+    if p.kind == "video" && p.got.is_some() {
+        return crate::video::document(s, k, cx, p);
+    }
     let Some((.., shown, src)) = commentable(p) else { return doc };
     let n = &p.notes;
     let wide = wide(cx);

@@ -61,6 +61,10 @@ describe("video artifact helpers", () => {
 			"at 0:12.4 (frame 372, scene intro, Film.ts:140), region 40%,10% 20%x15%",
 		);
 		assert.equal(
+			videoPlace({ t: 3, frame: 90, point: { x: 0.25, y: 0.5 } }, version),
+			"at 0:03.0 (frame 90), point 25%,50%",
+		);
+		assert.equal(
 			videoPlace({ t: 20, frame: 600, range: { start: 20, end: 24.5 } }),
 			"from 0:20.0 to 0:24.5 (frame 600)",
 		);
@@ -262,11 +266,18 @@ describe("supervisor: video artifacts", () => {
 				video: { t: 20, frame: 600, range: { start: 20, end: 24.5 } },
 			},
 		});
+		const pinned = await h.client.request("artifact.saveComment", {
+			...base,
+			comment: { id: "c3", version: 1, text: "this dot", video: { t: 3, frame: 90, point: { x: 0.25, y: 0.5 } } },
+		});
+		assert.deepEqual(pinned.comment.video?.point, { x: 0.25, y: 0.5 });
+		await h.client.request("artifact.deleteComment", { ...base, commentId: "c3" });
 		for (const bad of [
 			{ t: -1, frame: 0 },
 			{ t: 1, frame: 1.5 },
 			{ t: 1, frame: 1, region: { x: 0.9, y: 0, w: 0.5, h: 0.1 } },
 			{ t: 1, frame: 1, range: { start: 5, end: 2 } },
+			{ t: 1, frame: 1, point: { x: 1.5, y: 0 } },
 			{ t: 1, frame: 1, scene: "nope" },
 		])
 			await assert.rejects(
