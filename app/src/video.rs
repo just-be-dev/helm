@@ -84,7 +84,7 @@ impl Video {
         Video {
             path: got.path.clone(),
             poster,
-            clip: play.then(|| Player::new(MediaSource::from(got.path.as_str()))),
+            clip: play.then(|| player(&got.path)),
             fps: info.fps.filter(|f| *f > 0.0).unwrap_or(30.0),
             duration: info.duration_seconds.unwrap_or(0.0),
             size: (info.width.unwrap_or(1920), info.height.unwrap_or(1080)),
@@ -131,6 +131,22 @@ impl Video {
         }
         let Some(c) = &self.clip else { return };
         if c.is_playing() { c.pause() } else { c.play() }
+    }
+
+    /// Mute or unmute the sound (`M`). Without a player, nothing to do.
+    pub fn toggle_muted(&mut self) {
+        if let Some(c) = &self.clip {
+            c.set_muted(!c.muted());
+        }
+    }
+
+    pub fn muted(&self) -> bool {
+        self.clip.as_ref().is_some_and(Player::muted)
+    }
+
+    /// False once the player knows the file has no audio track.
+    pub fn has_sound(&self) -> bool {
+        self.clip.as_ref().and_then(Player::has_sound).unwrap_or(true)
     }
 
     pub fn pause(&self) {
@@ -405,6 +421,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent) -> bool {
         Key::Right => v.step(n),
         Key::Text(t) if t == "," => v.step(-1),
         Key::Text(t) if t == "." => v.step(1),
+        Key::Text(t) if t == "m" || t == "M" => v.toggle_muted(),
         _ => return false,
     }
     true
@@ -647,6 +664,20 @@ fn controls(k: &Kit, v: &Video) -> El {
         .child(control(k, "‹", "video-back", "Previous frame (←)", |v| v.step(-1)))
         .child(control(k, "›", "video-fwd", "Next frame (→)", |v| v.step(1)))
         .child(text(readout).key("video-readout").font(k.ty.small.mono()).color(k.c.text_muted).grow(1.0).truncate())
+        .child(if v.has_sound() {
+            let label = if v.muted() { "Unmute" } else { "Mute" };
+            control(k, label, "video-mute", "Mute or unmute (M)", Video::toggle_muted)
+        } else {
+            text("No audio").key("video-no-audio").font(k.ty.small).color(k.c.text_muted)
+        })
+}
+
+/// A player for the file at `path`. Rune starts videos muted (for silent autoplay); an
+/// artifact is watched on purpose, so it plays with sound.
+pub fn player(path: &str) -> Player {
+    let p = Player::new(MediaSource::from(path));
+    p.set_muted(false);
+    p
 }
 
 /// The panel's (and full screen's) video: the player, its timeline and controls, then the new

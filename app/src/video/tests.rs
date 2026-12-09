@@ -15,6 +15,16 @@ fn clock_formats() {
 }
 
 #[test]
+fn the_player_starts_with_sound_and_m_toggles_it() {
+    let mut v = Video { clip: Some(player("/nonexistent/v1.mp4")), ..video() };
+    assert!(!v.muted(), "Rune mutes videos by default; artifacts must play with sound");
+    v.toggle_muted();
+    assert!(v.muted());
+    v.toggle_muted();
+    assert!(!v.muted());
+}
+
+#[test]
 fn frames_and_steps_without_a_player() {
     let mut v = video();
     assert_eq!(v.frame_at(1.0), 30);
