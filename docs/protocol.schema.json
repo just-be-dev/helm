@@ -1655,6 +1655,18 @@
 					],
 					"additionalProperties": true
 				},
+				"app": {
+					"type": "object",
+					"properties": {
+						"avatars": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"avatars"
+					],
+					"additionalProperties": true
+				},
 				"cloudflare": {
 					"type": "object",
 					"properties": {
@@ -1731,6 +1743,7 @@
 				"compaction",
 				"recentWork",
 				"projects",
+				"app",
 				"cloudflare",
 				"dev"
 			],
@@ -5533,6 +5546,9 @@
 				},
 				"projectsRootEffective": {
 					"type": "string"
+				},
+				"avatars": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -5552,6 +5568,15 @@
 			"required": [
 				"root"
 			],
+			"additionalProperties": true
+		},
+		"SettingsSetAppParams": {
+			"type": "object",
+			"properties": {
+				"avatars": {
+					"type": "string"
+				}
+			},
 			"additionalProperties": true
 		},
 		"SettingsSetCredentialsParams": {
@@ -5606,6 +5631,9 @@
 					"type": "string"
 				},
 				"projectsRootEffective": {
+					"type": "string"
+				},
+				"avatars": {
 					"type": "string"
 				},
 				"changed": {
@@ -11557,6 +11585,22 @@
 					],
 					"additionalProperties": true
 				},
+				"settings.setApp": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SettingsSetAppParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SettingsGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"settings.setCredentials": {
 					"type": "object",
 					"properties": {
@@ -12442,6 +12486,7 @@
 				"dispatch.unsubscribe",
 				"settings.get",
 				"settings.setProjectsRoot",
+				"settings.setApp",
 				"settings.setCredentials",
 				"profile.list",
 				"profile.create",
@@ -14589,6 +14634,15 @@
 					"type": "object",
 					"properties": {
 						"root": {
+							"type": "string"
+						}
+					},
+					"additionalProperties": true
+				},
+				"app": {
+					"type": "object",
+					"properties": {
+						"avatars": {
 							"type": "string"
 						}
 					},

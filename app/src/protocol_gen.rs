@@ -1185,6 +1185,7 @@ pub struct SettingsGetResult {
     pub auth_file: String,
     pub projects_root: Option<String>,
     pub projects_root_effective: Option<String>,
+    pub avatars: Option<String>,
 }
 
 /// `SettingsMcpResult`.

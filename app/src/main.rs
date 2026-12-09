@@ -16,6 +16,7 @@ mod annotate;
 mod archive;
 mod artifacts;
 mod attach;
+mod avatar;
 mod client;
 mod command;
 mod commits;
@@ -223,6 +224,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("reply", sample::reply),
     scene("stream", sample::stream),
     scene("dispatch-thinking", sample::dispatch_thinking),
+    scene("avatars-dithered", sample::avatars_dithered),
+    scene("avatars-letters", sample::avatars_letters),
     scene("usage-pace", sample::usage_pace),
     scene("usage-low", sample::usage_low),
     scene("usage-unused", sample::usage_unused),

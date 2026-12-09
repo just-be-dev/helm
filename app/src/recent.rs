@@ -66,7 +66,7 @@ pub fn section(s: &App, k: &Kit, agent_id: &str) -> Option<El> {
         } else if let Some(e) = &recent.last_error {
             format!("The summary could not be written: {e}")
         } else if recent.pending > 0 && recent.summary.is_none() {
-            "The summary is written after the agent's next turn.".to_string()
+            "The summary is written after the captain's next turn.".to_string()
         } else {
             return None;
         };

@@ -84,7 +84,7 @@ pub(crate) fn route_label(d: &RoutedDetails) -> String {
             Some(p) => format!("{} {:.2}", d.classifier.as_deref().unwrap_or("classifier"), p),
             None => "classifier".into(),
         },
-        "escalation" => "Orchestrator model".into(),
+        "escalation" => "Admiral model".into(),
         "command" => "/to".into(),
         "address" => "addressed".into(),
         "router" if d.guessed => "guessed".into(),
@@ -164,13 +164,12 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
         // A network error: Orchestrator answers again once the network is back. A note, not a failure.
         let why = item.error_message.clone().unwrap_or_default();
         c = c.child(
-            ui::para(text("No network: Orchestrator answers when it is back.").key(format!("{key}-network")).font(k.ty.small).color(k.c.text_faint))
+            ui::para(text("No network: Admiral answers when it is back.").key(format!("{key}-network")).font(k.ty.small).color(k.c.text_faint))
                 .help(why),
         );
     } else if failed {
         let why = item.error_message.clone().unwrap_or_else(|| item.stop_reason.clone().unwrap_or_default());
-        let label =
-            if item.stop_reason.as_deref() == Some("aborted") { "Stopped.".to_string() } else { format!("The Orchestrator model failed: {why}") };
+        let label = if item.stop_reason.as_deref() == Some("aborted") { "Stopped.".to_string() } else { format!("The Admiral model failed: {why}") };
         c = c.child(ui::para(text(label).font(k.ty.small).color(k.c.danger.icon)).selectable(true));
     }
     Some(c)
@@ -209,8 +208,8 @@ pub(crate) fn command_frame(k: &Kit, project_dir: Option<String>, from: &str) ->
 }
 
 /// A reply's avatar, name and tag; the tag wraps under the name in a narrow window.
-fn reply_header(k: &Kit, name: &str, tag: Option<El>) -> El {
-    let mut r = row().w_full().gap(8.0).center_y().flex_wrap().child(avatar(name, k)).child(speaker(k, name, None));
+fn reply_header(s: &App, k: &Kit, name: &str, tag: Option<El>) -> El {
+    let mut r = row().w_full().gap(8.0).center_y().flex_wrap().child(avatar(s, name, k)).child(speaker(k, name, None));
     if let Some(t) = tag {
         r = r.child(t);
     }
@@ -259,7 +258,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
                 .radius(12.0)
                 .fill(k.c.surface_raised_base)
                 .border(1.0, k.c.border_weak)
-                .child(reply_header(k, &d.agent_name, tag))
+                .child(reply_header(s, k, &d.agent_name, tag))
                 .child(
                     links::agent_markdown(s, &d.agent_id, &body)
                         .selectable(true)
@@ -270,7 +269,8 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
                 card = card.child(cards);
             }
             if let Some(error) = &d.error {
-                card = card.child(ui::para(text(format!("Incomplete: the agent's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
+                card =
+                    card.child(ui::para(text(format!("Incomplete: the captain's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
             }
             Some(card)
         }

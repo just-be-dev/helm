@@ -51,6 +51,21 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			authFile: authPath(),
 			projectsRoot: ctx.config().projects.root,
 			projectsRootEffective: effectiveProjectsRoot(ctx.config().projects.root) ?? "",
+			avatars: ctx.config().app.avatars,
+		});
+		ctx.handlers.register("settings.setApp", (params) => {
+			const avatars = params.avatars;
+			if (avatars !== undefined && avatars !== "dithered" && avatars !== "letters") {
+				throw invalidParams('avatars must be "dithered" or "letters"');
+			}
+			// Only `app` changes; the rest of the user's config.json stays as written.
+			const file = readJson<Record<string, unknown>>(ctx.paths.config) ?? {};
+			const app = file.app && typeof file.app === "object" ? { ...(file.app as object) } : {};
+			writeJsonAtomic(ctx.paths.config, { ...file, app: avatars ? { ...app, avatars } : app });
+			ctx.reloadConfig();
+			ctx.log.info(`settings: app.avatars set to ${avatars}`);
+			ctx.publish({ type: "settings.changed", fields: [] });
+			return describe(readPiAuth(authPath()));
 		});
 		ctx.handlers.register("settings.get", () => describe(readPiAuth(authPath())));
 		ctx.handlers.register("settings.setProjectsRoot", (params) => {

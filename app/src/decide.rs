@@ -519,7 +519,7 @@ pub fn plan_controls(s: &App, k: &Kit, p: &Panel) -> Vec<El> {
         }
         let reopen = small(if d.reopening { "Reopening…" } else { "Reopen plan" })
             .disabled(d.reopening || !s.connected())
-            .help("Open the decisions again; the agent is told")
+            .help("Open the decisions again; the captain is told")
             .on_press(|s: &mut App| s.reopen_plan())
             .build(k)
             .key("plan-reopen");
@@ -530,7 +530,7 @@ pub fn plan_controls(s: &App, k: &Kit, p: &Panel) -> Vec<El> {
         out.push(
             small("Cancel plan")
                 .disabled(!s.connected())
-                .help("Drop the open decisions and tell the agent not to act on them")
+                .help("Drop the open decisions and tell the captain not to act on them")
                 .on_press(|s: &mut App| s.cancel_plan_from_panel())
                 .build(k)
                 .key("plan-cancel"),
@@ -553,7 +553,7 @@ pub fn cancel_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     ));
     let area = TextArea::new(&c.reason)
         .label("Reason (optional)")
-        .placeholder("Why, for the agent (⌘↩ to cancel the plan)")
+        .placeholder("Why, for the captain (⌘↩ to cancel the plan)")
         .width(None)
         .auto_grow(2, 6)
         .on_edit(|s: &mut App| &mut s.cancel_plan.as_mut().expect("cancel dialog open").reason)

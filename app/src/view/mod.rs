@@ -76,11 +76,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         View::Dispatch => crate::feed::pane(s, k),
         View::Agent(id) => agent_pane(s, k, id),
         View::AgentSettings(id) => crate::agent_settings::pane(s, k, id, &mut layer),
-        View::Settings => crate::settings::settings_pane(s, k),
+        View::Settings => crate::settings::settings_pane(s, k, &mut layer),
         View::Costs => crate::costs::costs_pane(s, k, &mut layer),
     };
     let title = match &s.view {
-        View::Dispatch => "Orchestrator".to_string(),
+        View::Dispatch => "Admiral".to_string(),
         View::Agent(id) => agent_name(s, id),
         View::AgentSettings(id) => agent_name(s, id),
         View::Settings => "Settings".to_string(),
@@ -92,7 +92,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             toolbar = toolbar.trailing(
                 IconButton::new(&STOP)
                     .variant(IconButtonVariant::GhostMuted)
-                    .label("Stop the Orchestrator model")
+                    .label("Stop the Admiral model")
                     .help("Stop")
                     .on_press(|s: &mut App| s.abort())
                     .build(k)
@@ -104,7 +104,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             Button::new(if to_feed { "Feed" } else { "Transcript" })
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::Small)
-                .help(if to_feed { "Show Orchestrator as a feed" } else { "Show Orchestrator as the full chat transcript" })
+                .help(if to_feed { "Show Admiral as a feed" } else { "Show Admiral as the full chat transcript" })
                 .on_press(|s: &mut App| s.feed.transcript = !s.feed.transcript)
                 .build(k)
                 .key("toolbar-view"),

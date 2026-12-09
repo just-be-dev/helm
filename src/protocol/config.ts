@@ -236,6 +236,13 @@ export const HelmConfigFile = MutableStruct({
 			root: Schema.optionalKey(Schema.String),
 		}),
 	),
+	/** The Helm app's display preferences. */
+	app: Schema.optionalKey(
+		MutableStruct({
+			/** Agent avatars: "dithered" (default, a mirrored dot pattern) or "letters". */
+			avatars: Schema.optionalKey(Schema.String),
+		}),
+	),
 	/** Cloudflare, for the Orchestrator classifier (Workers AI). */
 	cloudflare: Schema.optionalKey(
 		MutableStruct({
@@ -402,6 +409,10 @@ export const HelmConfig = MutableStruct({
 	projects: MutableStruct({
 		root: Schema.String,
 	}),
+	/** See `HelmConfigFile.app`. */
+	app: MutableStruct({
+		avatars: Schema.String,
+	}),
 	/** Empty `clientId`/`redirectUri`/`scopes`: the built-in defaults (see `HelmConfigFile.cloudflare`). */
 	cloudflare: MutableStruct({
 		oauth: MutableStruct({
@@ -532,6 +543,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	},
 	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
 	projects: { root: "" },
+	app: { avatars: "dithered" },
 	cloudflare: { oauth: { clientId: "", scopes: [], redirectUri: "" } },
 	dev: {
 		liveReload: true,
@@ -933,6 +945,18 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("projects.root", projects.root, isString, (v) => {
 			config.projects.root = v.trim();
 		});
+	}
+
+	const app = section("app");
+	if (app) {
+		take(
+			"app.avatars",
+			app.avatars,
+			(v): v is string => v === "dithered" || v === "letters",
+			(v) => {
+				config.app.avatars = v;
+			},
+		);
 	}
 
 	const cloudflare = section("cloudflare");
