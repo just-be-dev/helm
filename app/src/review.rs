@@ -65,6 +65,15 @@ pub struct Selection {
     pub to: usize,
 }
 
+/// A press on a diff line, followed while the button is held: where it started and whether the
+/// pointer has reached another line (then it is a range pick, else a click).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineDrag {
+    pub hunk: String,
+    pub start: usize,
+    pub moved: bool,
+}
+
 /// The comment being written: where it points, and (editing a draft) which one.
 #[derive(Clone, Debug, Default)]
 pub struct Composer {
@@ -96,6 +105,8 @@ pub struct Review {
     /// Mechanical sections opened with "Show all".
     pub show_all: HashSet<String>,
     pub selection: Option<Selection>,
+    /// A line drag in progress.
+    pub drag: Option<LineDrag>,
     pub composer: Option<Composer>,
     /// Approve was held back: the unreviewed high-risk groups; the next Approve overrides.
     pub gate: Option<Vec<String>>,
@@ -238,6 +249,37 @@ pub fn line_anchor(hunk: &str, lines: &[DiffLine], from: usize, to: usize) -> Re
         side: (side == "old").then(|| "old".to_string()),
         group_id: None,
     }
+}
+
+/// The line of `hunk` under window height `y`, clamped to the hunk's first and last drawn line.
+pub fn line_at(elements: &[rune::ElementInfo], hunk: &str, y: f32) -> Option<usize> {
+    let prefix = format!("review-line-{hunk}-");
+    let rows = elements.iter().filter_map(|e| {
+        let i = e.key.as_deref()?.strip_prefix(&prefix)?.parse::<usize>().ok()?;
+        (e.visible[3] > 0.0).then_some((i, e.visible[1], e.visible[1] + e.visible[3]))
+    });
+    let mut best: Option<(usize, f32)> = None;
+    for (i, top, bottom) in rows {
+        let dist = if y < top {
+            top - y
+        } else if y >= bottom {
+            y - bottom
+        } else {
+            0.0
+        };
+        if best.is_none_or(|(_, b)| dist < b) {
+            best = Some((i, dist));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+/// Whether line `i` of `lines` is in the lines `a` comments on.
+fn anchor_covers(a: &ReviewAnchor, lines: &[DiffLine], i: usize) -> bool {
+    let (Some(start), Some(l)) = (a.start_line, lines.get(i)) else { return false };
+    let end = a.end_line.unwrap_or(start);
+    let n = if a.side.as_deref() == Some("old") { l.old } else { l.new.or(l.old) };
+    n.is_some_and(|n| start <= n && n <= end)
 }
 
 /// The index of the line a line comment ends on, to draw it under.
@@ -491,6 +533,59 @@ impl App {
             }
             _ => Some(Selection { hunk: hunk.to_string(), from: i, to: i }),
         };
+    }
+
+    /// The pointer went down on a diff line.
+    pub fn review_line_down(&mut self, hunk: &str, i: usize) {
+        if let Some(r) = self.review.as_mut() {
+            r.drag = Some(LineDrag { hunk: hunk.to_string(), start: i, moved: false });
+        }
+    }
+
+    /// The held pointer is over line `i` of the drag's hunk: select the start..i range.
+    pub fn review_line_drag_to(&mut self, i: usize) {
+        let Some(r) = self.review.as_mut() else { return };
+        let Some(d) = r.drag.as_mut() else { return };
+        if i == d.start && !d.moved {
+            return;
+        }
+        d.moved = true;
+        r.selection = Some(Selection { hunk: d.hunk.clone(), from: d.start.min(i), to: d.start.max(i) });
+    }
+
+    /// The pointer was released: a drag opens the composer on its range, a click picks.
+    pub fn review_line_up(&mut self) {
+        let Some(d) = self.review.as_mut().and_then(|r| r.drag.take()) else { return };
+        if d.moved {
+            self.review_compose_lines();
+        } else {
+            self.review_pick_line(&d.hunk, d.start);
+        }
+    }
+
+    fn review_line_drag(&mut self, hunk: &str, i: usize, d: &rune::Drag, tx: &mut Tx) {
+        match d.phase {
+            rune::Phase::Down => self.review_line_down(hunk, i),
+            rune::Phase::Move | rune::Phase::Up => {
+                let up = d.phase == rune::Phase::Up;
+                if up && d.cancelled() {
+                    if let Some(r) = self.review.as_mut() {
+                        r.drag = None;
+                    }
+                    return;
+                }
+                let y = d.window_point()[1];
+                let h = hunk.to_string();
+                tx.read_elements(move |s: &mut App, elements, _| {
+                    if let Some(at) = line_at(elements, &h, y) {
+                        s.review_line_drag_to(at);
+                    }
+                    if up {
+                        s.review_line_up();
+                    }
+                });
+            }
+        }
     }
 
     /// Start a comment on `anchor` (a group, a hunk, or the picked lines).
@@ -1188,7 +1283,9 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
             let mut composer_placed = false;
             let mut body = col().w_full().py(2.0);
             for (i, l) in lines.iter().enumerate().take(HUNK_LINES) {
-                body = body.child(diff_row(k, r, id, i, l));
+                let commented = line_comments.iter().any(|cm| anchor_covers(&cm.anchor, &lines, i))
+                    || composing.is_some_and(|cp| anchor_covers(&cp.anchor, &lines, i));
+                body = body.child(diff_row(k, r, id, i, l, commented));
                 for (j, cm) in line_comments.iter().enumerate() {
                     if !placed[j] && anchor_end_index(&cm.anchor, &lines) == Some(i) {
                         placed[j] = true;
@@ -1237,7 +1334,7 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
     c
 }
 
-fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine) -> El {
+fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine, commented: bool) -> El {
     let picked = r.selection.as_ref().is_some_and(|s| s.hunk == hunk && s.from <= i && i <= s.to);
     let (fill, mark_color) = match l.mark {
         '+' => (Some(k.c.success.bg), k.c.success.icon),
@@ -1255,13 +1352,16 @@ fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine) -> El {
         .gap(4.0)
         .px(6.0)
         .hover_fill(k.c.surface_raised_hover)
-        .on_press(move |s: &mut App| s.review_pick_line(&h, i))
+        .cursor(rune::Cursor::Pointer)
+        .on_drag(move |s: &mut App, d: &mut rune::Drag, tx: &mut Tx| s.review_line_drag(&h, i, d, tx))
         .child(num(l.old))
         .child(num(l.new))
         .child(text(l.mark.to_string()).font(k.ty.mono).color(mark_color).w(10.0))
         .child(ui::para(text(if l.text.is_empty() { " ".to_string() } else { l.text.clone() }).font(k.ty.mono).color(k.c.text_base)).grow(1.0));
     if picked {
         line = line.fill(k.c.info.bg).border_sides([0.0, 0.0, 0.0, 2.0], k.c.info.icon);
+    } else if commented {
+        line = line.fill(fill.unwrap_or(k.c.surface_weak)).border_sides([0.0, 0.0, 0.0, 2.0], k.c.warning.icon);
     } else if let Some(f) = fill {
         line = line.fill(f);
     }
@@ -1660,6 +1760,42 @@ mod tests {
         s.review_pick_line("a#1", 3);
         s.review_pick_line("a#1", 1);
         assert_eq!(s.review.as_ref().unwrap().selection, Some(Selection { hunk: "a#1".into(), from: 1, to: 3 }));
+    }
+
+    #[test]
+    fn dragging_from_one_line_to_another_selects_the_range_and_opens_the_composer() {
+        let h = ReviewHunkText {
+            path: "a.ts".into(),
+            old_start: 10,
+            new_start: 10,
+            lines: vec![" a".into(), " b".into(), "+c".into(), "+d".into(), " e".into()],
+            ..Default::default()
+        };
+        let mut s = App::default();
+        let mut r = Review::new("t", None);
+        r.hunks.insert("a#1".into(), h);
+        s.review = Some(r);
+        // Upward: down on line 3, over 2, then 1, release.
+        s.review_line_down("a#1", 3);
+        s.review_line_drag_to(2);
+        assert_eq!(s.review.as_ref().unwrap().selection, Some(Selection { hunk: "a#1".into(), from: 2, to: 3 }));
+        s.review_line_drag_to(1);
+        s.review_line_up();
+        let r = s.review.as_ref().unwrap();
+        assert_eq!(r.selection, Some(Selection { hunk: "a#1".into(), from: 1, to: 3 }));
+        let a = &r.composer.as_ref().expect("composer open").anchor;
+        assert_eq!((a.hunk_id.as_deref(), a.start_line, a.end_line), (Some("a#1"), Some(11), Some(13)));
+        assert_eq!(lines_label(a).as_deref(), Some("lines 11–13"));
+        assert!(r.drag.is_none());
+        // A press and release on one line is a click: it picks without a composer.
+        s.review_compose_cancel();
+        s.review.as_mut().unwrap().selection = None;
+        s.review_line_down("a#1", 4);
+        s.review_line_drag_to(4);
+        s.review_line_up();
+        let r = s.review.as_ref().unwrap();
+        assert_eq!(r.selection, Some(Selection { hunk: "a#1".into(), from: 4, to: 4 }));
+        assert!(r.composer.is_none());
     }
 
     #[test]

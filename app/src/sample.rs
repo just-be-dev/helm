@@ -2777,6 +2777,17 @@ pub fn review_group(s: &mut App) {
     }
 }
 
+/// A line range dragged in a hunk: the range highlighted and the composer open under it.
+pub fn review_range(s: &mut App) {
+    review_open(s, crate::review::Step::Group("retry".into()));
+    s.review_line_down("e2e/pages/checkout.ts#1a2b3c4d", 8);
+    s.review_line_drag_to(11);
+    s.review_line_up();
+    if let Some(c) = s.review.as_mut().and_then(|r| r.composer.as_mut()) {
+        c.field = rune::TextEdit::new("Pull these into a helper.");
+    }
+}
+
 /// Writing a group comment, a sent one above it; the second hunk still loading.
 pub fn review_comment(s: &mut App) {
     review_open(s, crate::review::Step::Group("wait".into()));
