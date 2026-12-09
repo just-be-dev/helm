@@ -9,7 +9,10 @@
 //! - **Rail**: the overview first, then the groups (risk dot, hunk count, a check when reviewed),
 //!   then the mechanical sections. "Hide mechanical" and "Hide reviewed" thin it.
 //! - **Stepping**: `J` (or Next) goes to the next section, `K` back, `R` marks the group reviewed
-//!   and goes on, `Shift-R` unmarks it. Marks persist in helmd (`review.setState`).
+//!   (and all its files) and goes on, `Shift-R` unmarks it. Marks persist in helmd (`review.setState`).
+//! - **Files**: a file's "Reviewed" (or `V`, the topmost card's file) marks its hunks in every
+//!   group and collapses its cards; a group whose files are all reviewed counts as reviewed. Hunk
+//!   marks are content-addressed, so a file a new version changed comes back unreviewed.
 //! - **Mechanical** sections show their reason and the spot-check sample; "Show all N hunks"
 //!   behind a click.
 //! - **Comments** on a group, a hunk, or a line range (click a line, then another to extend):
@@ -139,6 +142,8 @@ pub struct Review {
     pub hide_reviewed: bool,
     /// Mechanical sections opened with "Show all".
     pub show_all: HashSet<String>,
+    /// Reviewed files opened again (their cards otherwise collapse to the file row).
+    pub expanded: HashSet<String>,
     pub selection: Option<Selection>,
     /// A line drag in progress.
     pub drag: Option<LineDrag>,
@@ -195,8 +200,70 @@ impl Review {
         self.got.as_ref().map(|g| &g.guide)
     }
 
+    /// A group or mechanical section is reviewed when marked so, or when every file it touches is.
     pub fn reviewed(&self, group: &str) -> bool {
-        self.got.as_ref().is_some_and(|g| g.state.reviewed_groups.iter().any(|x| x == group))
+        self.got.as_ref().is_some_and(|g| g.state.reviewed_groups.iter().any(|x| x == group)) || {
+            let files = self.section_files(group);
+            !files.is_empty() && files.iter().all(|p| self.file_reviewed(p))
+        }
+    }
+
+    /// Every hunk id of a group or mechanical section.
+    pub fn section_hunks(&self, id: &str) -> Vec<String> {
+        let Some(g) = self.guide() else { return Vec::new() };
+        if let Some(x) = g.groups.iter().find(|x| x.id == id) {
+            return x.hunks.iter().map(|h| h.id.clone()).collect();
+        }
+        g.mechanical.iter().find(|m| m.id == id).map_or_else(Vec::new, |m| m.hunks.clone())
+    }
+
+    /// The file paths a group or mechanical section touches, in order, once each.
+    pub fn section_files(&self, id: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for h in self.section_hunks(id) {
+            if let Some(p) = self.hunk_path(&h)
+                && !out.contains(&p)
+            {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// A hunk's file path (the skeleton's, else the id's prefix).
+    pub fn hunk_path(&self, id: &str) -> Option<String> {
+        self.skeleton_hunk(id).map(|h| h.path.clone()).or_else(|| self.hunks.get(id).map(|h| h.path.clone()))
+    }
+
+    /// Every hunk of a file in the branch diff.
+    pub fn file_hunks(&self, path: &str) -> Vec<String> {
+        let Some(g) = &self.got else { return Vec::new() };
+        g.skeleton.files.iter().flat_map(|f| f.hunks.iter()).filter(|h| h.path == path).map(|h| h.id.clone()).collect()
+    }
+
+    /// A file is reviewed when all its hunks are (hunk marks are content-addressed, so a file a
+    /// newer version changed comes back unreviewed and an unchanged one stays reviewed).
+    pub fn file_reviewed(&self, path: &str) -> bool {
+        let Some(g) = &self.got else { return false };
+        let hunks = self.file_hunks(path);
+        !hunks.is_empty() && hunks.iter().all(|h| g.state.reviewed_hunks.contains(h))
+    }
+
+    /// Every file in the branch diff.
+    pub fn all_files(&self) -> Vec<String> {
+        let Some(g) = &self.got else { return Vec::new() };
+        let mut out: Vec<String> = Vec::new();
+        for h in g.skeleton.files.iter().flat_map(|f| f.hunks.iter()) {
+            if !out.contains(&h.path) {
+                out.push(h.path.clone());
+            }
+        }
+        out
+    }
+
+    /// Hunks the section draws, less those of reviewed files when "Hide reviewed" is on.
+    pub fn visible_hunks<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+        ids.into_iter().filter(|h| !(self.hide_reviewed && self.hunk_path(h).is_some_and(|p| self.file_reviewed(&p)))).collect()
     }
 
     /// High-risk groups not marked reviewed: what the soft gate warns about.
@@ -631,26 +698,99 @@ impl App {
     }
 
     /// Mark a group or mechanical section reviewed (or not); kept by helmd.
+    /// Mark a group or mechanical section reviewed (or not), with all its files; kept by helmd.
     pub fn review_mark(&mut self, section: &str, on: bool) {
+        let Some(r) = self.review.as_ref() else { return };
+        let files = r.section_files(section);
+        self.review_mark_marks(files, Some(section), on);
+    }
+
+    /// Mark one file reviewed (or not) in every card and group it shows in.
+    pub fn review_mark_file(&mut self, path: &str, on: bool) {
+        self.review_mark_marks(vec![path.to_string()], None, on);
+    }
+
+    /// Mark files (their hunks) and maybe a section; the groups whose derived state changes go
+    /// along, so helmd's high-risk gate sees what the rail shows.
+    fn review_mark_marks(&mut self, files: Vec<String>, section: Option<&str>, on: bool) {
         let Some(r) = self.review.as_mut() else { return };
-        let Some(g) = r.got.as_mut() else { return };
-        let marks = &mut g.state.reviewed_groups;
-        let had = marks.iter().any(|x| x == section);
-        if had == on {
+        if r.got.is_none() {
             return;
         }
+        let hunks: Vec<String> = files.iter().flat_map(|p| r.file_hunks(p)).collect();
+        let sections: Vec<String> =
+            r.guide().map_or_else(Vec::new, |g| g.groups.iter().map(|x| x.id.clone()).chain(g.mechanical.iter().map(|m| m.id.clone())).collect());
+        let Some(g) = r.got.as_mut() else { return };
+        let st = &mut g.state;
+        let before_h = st.reviewed_hunks.clone();
+        let before_g = st.reviewed_groups.clone();
         if on {
-            marks.push(section.to_string());
+            for h in &hunks {
+                if !st.reviewed_hunks.contains(h) {
+                    st.reviewed_hunks.push(h.clone());
+                }
+            }
         } else {
-            marks.retain(|x| x != section);
+            st.reviewed_hunks.retain(|h| !hunks.contains(h));
+        }
+        if let Some(id) = section {
+            if on && !st.reviewed_groups.iter().any(|x| x == id) {
+                st.reviewed_groups.push(id.to_string());
+            }
+            if !on {
+                st.reviewed_groups.retain(|x| x != id);
+            }
+        }
+        // Groups follow their files: all reviewed marks the group, one unmarked unmarks it.
+        if on {
+            let done: Vec<String> = sections
+                .iter()
+                .filter(|id| {
+                    let f = r.section_files(id);
+                    !f.is_empty() && f.iter().all(|p| r.file_reviewed(p))
+                })
+                .cloned()
+                .collect();
+            let st = &mut r.got.as_mut().expect("got").state;
+            for id in done {
+                if !st.reviewed_groups.contains(&id) {
+                    st.reviewed_groups.push(id);
+                }
+            }
+        } else {
+            let touched: Vec<String> = sections.iter().filter(|id| r.section_files(id).iter().any(|p| files.contains(p))).cloned().collect();
+            r.got.as_mut().expect("got").state.reviewed_groups.retain(|x| !touched.contains(x));
         }
         if on && r.gate.is_some() {
             let left: Vec<String> = r.unreviewed_high_risk().iter().map(|g| g.id.clone()).collect();
             r.gate = (!left.is_empty()).then_some(left);
         }
-        let key = if on { "reviewed" } else { "unreviewed" };
-        let params = json!({ "threadId": r.thread_id, key: { "groups": [section] } });
+        let st = &r.got.as_ref().expect("got").state;
+        let diff = |now: &[String], was: &[String]| -> Vec<String> { now.iter().filter(|x| !was.contains(x)).cloned().collect() };
+        let (add_h, rem_h) = (diff(&st.reviewed_hunks, &before_h), diff(&before_h, &st.reviewed_hunks));
+        let (add_g, rem_g) = (diff(&st.reviewed_groups, &before_g), diff(&before_g, &st.reviewed_groups));
+        if add_h.is_empty() && rem_h.is_empty() && add_g.is_empty() && rem_g.is_empty() {
+            return;
+        }
+        let mut params = json!({ "threadId": r.thread_id });
+        if !add_h.is_empty() || !add_g.is_empty() {
+            params["reviewed"] = json!({ "groups": add_g, "hunks": add_h });
+        }
+        if !rem_h.is_empty() || !rem_g.is_empty() {
+            params["unreviewed"] = json!({ "groups": rem_g, "hunks": rem_h });
+        }
         self.review_set_state(params);
+    }
+
+    /// `V`: toggle the file of the topmost card on screen.
+    pub fn review_toggle_visible_file(&mut self) {
+        let Some(r) = self.review.as_ref() else { return };
+        let shown = r.shown_hunks(&r.step);
+        let top = r.sticky.view[1];
+        let id = shown.iter().find(|id| r.sticky.cards.get(*id).is_some_and(|c| c[1] + c[3] > top + 1.0)).or_else(|| shown.first()).cloned();
+        let Some(path) = id.and_then(|id| r.hunk_path(&id)) else { return };
+        let on = !r.file_reviewed(&path);
+        self.review_mark_file(&path, on);
     }
 
     /// `R`: mark the section on screen reviewed and go on.
@@ -681,6 +821,7 @@ impl App {
                 }
             }
             "r" => self.review_mark_and_next(),
+            "v" => self.review_toggle_visible_file(),
             _ => return false,
         }
         true
@@ -1285,7 +1426,9 @@ fn meta(s: &App, k: &Kit, r: &Review, g: &ReviewGetResult) -> El {
     let groups = &g.guide.groups;
     let done = groups.iter().filter(|x| r.reviewed(&x.id)).count();
     let skim = groups.iter().filter(|x| x.attention == "skim").count();
-    let mut progress = format!("{done} of {} groups reviewed", groups.len());
+    let files = r.all_files();
+    let files_done = files.iter().filter(|p| r.file_reviewed(p)).count();
+    let mut progress = format!("{done} of {} groups · {files_done} of {} files reviewed", groups.len(), files.len());
     if skim > 0 {
         progress.push_str(&format!(" · {skim} skim"));
     }
@@ -1398,7 +1541,12 @@ fn rail(k: &Kit, r: &Review) -> El {
             Step::Group(id) => {
                 let Some(x) = g.groups.iter().find(|x| &x.id == id) else { continue };
                 let n = x.hunks.len();
-                let sub = format!("{} · {n} hunk{}", if x.attention == "skim" { "skim" } else { "judgment" }, if n == 1 { "" } else { "s" });
+                let mut sub = format!("{} · {n} hunk{}", if x.attention == "skim" { "skim" } else { "judgment" }, if n == 1 { "" } else { "s" });
+                let files = r.section_files(id);
+                let done = files.iter().filter(|p| r.file_reviewed(p)).count();
+                if done > 0 && done < files.len() {
+                    sub.push_str(&format!(" · {done}/{} files", files.len()));
+                }
                 (x.title.clone(), sub, Some(x.risk.clone()), r.reviewed(id))
             }
             Step::Mechanical(id) => {
@@ -1538,8 +1686,22 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
             c = c.child(group_head(k, r, x));
             c = c.children(comments(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
             c = c.children(composer_if(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
-            for h in &x.hunks {
+            let ids = r.visible_hunks(x.hunks.iter().map(|h| h.id.as_str()));
+            for h in x.hunks.iter().filter(|h| ids.contains(&h.id.as_str())) {
                 c = c.child(hunk(s, k, r, &h.id, h.note.as_deref()));
+            }
+            if ids.len() < x.hunks.len() {
+                c = c.child(
+                    faint(
+                        k,
+                        format!(
+                            "{} hunk{} of reviewed files hidden.",
+                            x.hunks.len() - ids.len(),
+                            if x.hunks.len() - ids.len() == 1 { "" } else { "s" }
+                        ),
+                    )
+                    .key("review-hidden-files"),
+                );
             }
             c = c.child(next_row(k, r, id));
         }
@@ -1563,7 +1725,7 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
                     format!("helmd's classifier tagged these {n} hunks {}. A sample to spot-check:", m.kind)
                 },
             ));
-            for h in &shown {
+            for h in r.visible_hunks(shown.iter().map(String::as_str)) {
                 c = c.child(hunk(s, k, r, h, None));
             }
             if !all && n > shown.len() {
@@ -1684,6 +1846,9 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
                 r.sticky.heads.insert(head_id.clone(), rect[3]);
             }
         }));
+    if r.hunk_path(id).is_some_and(|p| r.file_reviewed(&p) && !r.expanded.contains(&p)) {
+        return c;
+    }
     if let Some(n) = note.filter(|n| !n.trim().is_empty()) {
         c = c.child(col().w_full().px(10.0).py(6.0).child(ui::para(text(n.to_string()).font(k.ty.small).color(k.c.text_muted))));
     }
@@ -1776,8 +1941,13 @@ fn pinned(k: &Kit, r: &Review) -> Option<El> {
 fn file_head(k: &Kit, r: &Review, id: &str, comment_key: &str) -> El {
     let sk = r.skeleton_hunk(id);
     let path = sk.map_or_else(|| id.split('#').next().unwrap_or(id).to_string(), |h| h.path.clone());
-    let mut head =
-        row().w_full().gap(8.0).center_y().px(10.0).py(6.0).child(ui::line(text(path).font(k.ty.small.mono()).color(k.c.text_base)).grow(1.0));
+    let mut head = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .px(10.0)
+        .py(6.0)
+        .child(ui::line(text(path.clone()).font(k.ty.small.mono()).color(k.c.text_base)).grow(1.0));
     if let Some(h) = sk {
         head = head.child(text(format!("+{}", h.added)).font(k.ty.small.mono()).color(k.c.success.icon));
         head = head.child(text(format!("−{}", h.removed)).font(k.ty.small.mono()).color(k.c.danger.icon));
@@ -1786,6 +1956,34 @@ fn file_head(k: &Kit, r: &Review, id: &str, comment_key: &str) -> El {
     head = head.child(small(k, "Comment", ButtonVariant::GhostMuted, format!("{comment_key}-{id}"), move |s| {
         s.review_compose(ReviewAnchor { hunk_id: Some(hid.clone()), ..Default::default() })
     }));
+    let done = r.file_reviewed(&path);
+    if done {
+        let open = r.expanded.contains(&path);
+        let p = path.clone();
+        head = head.child(small(
+            k,
+            if open { "Collapse" } else { "Expand" },
+            ButtonVariant::GhostMuted,
+            format!("{comment_key}-expand-{id}"),
+            move |s| {
+                if let Some(r) = s.review.as_mut()
+                    && !r.expanded.remove(&p)
+                {
+                    r.expanded.insert(p.clone());
+                }
+            },
+        ));
+    }
+    let p = path.clone();
+    head = head.child(
+        Button::new(if done { "✓ Reviewed" } else { "Reviewed" })
+            .variant(if done { ButtonVariant::Outline } else { ButtonVariant::GhostMuted })
+            .control_size(ControlSize::Small)
+            .help(if done { "Mark this file unreviewed everywhere (V)" } else { "Mark this file reviewed everywhere (V)" })
+            .on_press(move |s: &mut App| s.review_mark_file(&p, !done))
+            .build(k)
+            .key(format!("{comment_key}-file-{id}")),
+    );
     let mut c = col().w_full().child(head.border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak));
     let header = r.hunks.get(id).and_then(|h| h.header.clone()).or_else(|| sk.and_then(|h| h.header.clone()));
     if let Some(hd) = header.filter(|h| !h.is_empty()) {
@@ -2432,6 +2630,84 @@ mod tests {
         r.hide_mechanical = true;
         r.step = Step::Overview;
         assert_eq!(r.steps(), vec![Step::Overview, Step::Group("g2".into())]);
+    }
+
+    /// Two groups sharing `a.ts`: g1 = a.ts#1 + b.ts#1, g2 = a.ts#2.
+    fn files_app(reviewed_hunks: Value, a_hunks: [&str; 2]) -> App {
+        let mut v = fixture();
+        v["guide"]["groups"] = json!([
+            { "id": "g1", "title": "Core", "summary": "s", "attention": "judgment", "risk": "high", "why": "w", "hunks": [{ "id": a_hunks[0] }, { "id": "b.ts#1" }] },
+            { "id": "g2", "title": "Edge", "summary": "s", "attention": "skim", "risk": "low", "why": "w", "hunks": [{ "id": a_hunks[1] }] }
+        ]);
+        v["guide"]["mechanical"] = json!([]);
+        v["skeleton"]["files"] = json!([
+            { "path": "a.ts", "hunks": [{ "id": a_hunks[0], "path": "a.ts" }, { "id": a_hunks[1], "path": "a.ts" }] },
+            { "path": "b.ts", "hunks": [{ "id": "b.ts#1", "path": "b.ts" }] }
+        ]);
+        v["state"]["reviewedHunks"] = reviewed_hunks;
+        let mut s = App::default();
+        s.open_review("b-3", None);
+        let (_, _, done) = s.calls.borrow_mut().remove(0);
+        done(&mut s, &mut Tx::default(), Ok(v));
+        s.calls.borrow_mut().clear();
+        s
+    }
+
+    fn last_set_state(s: &App) -> Value {
+        s.calls.borrow().iter().rev().find(|c| c.0 == "review.setState").map(|c| c.1.clone()).expect("a setState call")
+    }
+
+    #[test]
+    fn a_file_mark_applies_in_every_group_and_groups_follow_their_files() {
+        let mut s = files_app(json!([]), ["a.ts#1", "a.ts#2"]);
+        s.review_mark_file("a.ts", true);
+        let r = s.review.as_ref().unwrap();
+        assert!(r.file_reviewed("a.ts") && !r.file_reviewed("b.ts"));
+        assert!(r.reviewed("g2"), "g2 touches only a.ts");
+        assert!(!r.reviewed("g1"), "g1 still has b.ts");
+        let p = last_set_state(&s);
+        assert_eq!(p["reviewed"]["hunks"], json!(["a.ts#1", "a.ts#2"]));
+        assert_eq!(p["reviewed"]["groups"], json!(["g2"]), "helmd's gate learns the derived group");
+        s.review_mark_file("b.ts", true);
+        assert!(s.review.as_ref().unwrap().reviewed("g1"));
+        assert_eq!(last_set_state(&s)["reviewed"]["groups"], json!(["g1"]));
+        // Unmarking a shared file unmarks every group that touches it.
+        s.review_mark_file("a.ts", false);
+        let r = s.review.as_ref().unwrap();
+        assert!(!r.reviewed("g1") && !r.reviewed("g2") && r.file_reviewed("b.ts"));
+        let p = last_set_state(&s);
+        assert_eq!(p["unreviewed"]["hunks"], json!(["a.ts#1", "a.ts#2"]));
+        assert_eq!(p["unreviewed"]["groups"], json!(["g2", "g1"]));
+    }
+
+    #[test]
+    fn a_group_mark_marks_its_files_and_hide_reviewed_hides_their_cards() {
+        let mut s = files_app(json!([]), ["a.ts#1", "a.ts#2"]);
+        s.review_mark("g2", true);
+        let r = s.review.as_mut().unwrap();
+        assert!(r.file_reviewed("a.ts"), "the whole file, also its hunk in g1");
+        assert_eq!(last_set_state(&s)["reviewed"]["hunks"], json!(["a.ts#1", "a.ts#2"]));
+        let r = s.review.as_mut().unwrap();
+        assert_eq!(r.visible_hunks(["a.ts#1", "b.ts#1"]), vec!["a.ts#1", "b.ts#1"]);
+        r.hide_reviewed = true;
+        assert_eq!(r.visible_hunks(["a.ts#1", "b.ts#1"]), vec!["b.ts#1"]);
+        assert_eq!(r.steps(), vec![Step::Overview, Step::Group("g1".into())], "g2 is reviewed and leaves the rail");
+        // `V` toggles the topmost card's file.
+        s.review_go(Step::Group("g1".into()));
+        s.calls.borrow_mut().clear();
+        let key = KeyEvent { key: Key::Text("v".into()), mods: rune::Mods::default() };
+        assert!(s.review_key(&key));
+        assert!(!s.review.as_ref().unwrap().file_reviewed("a.ts"));
+    }
+
+    #[test]
+    fn a_new_version_unmarks_only_the_files_it_changed() {
+        // Marks were made on a.ts#1, a.ts#2 and b.ts#1; the new version rewrote a.ts's second hunk.
+        let s = files_app(json!(["a.ts#1", "a.ts#2", "b.ts#1"]), ["a.ts#1", "a.ts#9"]);
+        let r = s.review.as_ref().unwrap();
+        assert!(!r.file_reviewed("a.ts"), "changed since last viewed");
+        assert!(r.file_reviewed("b.ts"), "unchanged stays reviewed");
+        assert!(!r.reviewed("g1") && !r.reviewed("g2"));
     }
 
     #[test]
