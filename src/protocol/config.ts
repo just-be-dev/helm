@@ -90,6 +90,12 @@ export const HelmConfigFile = MutableStruct({
 			question: Schema.optionalKey(Schema.String),
 			/** Thinking level of `question`. Default `low`. */
 			questionThinking: Schema.optionalKey(Schema.String),
+			/**
+			 * Model that summarizes in a few words what each running thread is doing, for the activity
+			 * box (thinking off, at most once a minute per thread, only when its steps changed).
+			 * Default `pi-sub-anthropic/claude-haiku-4-5`; `null` turns the summaries off.
+			 */
+			activity: Schema.optionalKey(Schema.NullOr(Schema.String)),
 		}),
 	),
 	router: Schema.optionalKey(
@@ -337,6 +343,8 @@ export const HelmConfig = MutableStruct({
 		/** UI questions (see `HelmConfigFile.models.question`). */
 		question: Schema.String,
 		questionThinking: ThinkingLevel,
+		/** Activity summaries (see `HelmConfigFile.models.activity`); empty: off. */
+		activity: Schema.String,
 	}),
 	router: MutableStruct({
 		classifiers: Schema.mutable(Schema.Array(Schema.String)),
@@ -440,6 +448,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		agent: "anthropic/claude-opus-5-5",
 		question: "pi-sub-anthropic/claude-sonnet-5-5",
 		questionThinking: "low",
+		activity: "pi-sub-anthropic/claude-haiku-4-5",
 		thread: {
 			coding: "anthropic/claude-opus-5-5",
 			simple: "anthropic/claude-sonnet-5-5",
@@ -648,6 +657,11 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("models.questionThinking", models.questionThinking, isThinking, (v) => {
 			config.models.questionThinking = v;
 		});
+		if (models.activity === null) config.models.activity = "";
+		else
+			take("models.activity", models.activity, isModel, (v) => {
+				config.models.activity = v;
+			});
 		if (models.dispatchThinking !== undefined) {
 			if (isThinking(models.dispatchThinking)) config.models.dispatchThinking = models.dispatchThinking;
 			else
