@@ -261,6 +261,116 @@ describe("restart = pause all, restart, resume", () => {
 	});
 });
 
+describe("restart when quiet (live reload)", () => {
+	let home: string;
+	let cleanup: () => void;
+	let h: Harness | undefined;
+	beforeEach(() => {
+		({ home, cleanup } = tempHome("helm-quiet-"));
+	});
+	afterEach(async () => {
+		await h?.close();
+		h = undefined;
+		cleanup();
+	});
+
+	/** Threads whose task says "tool" run tool steps with a 400ms tool call each; the agent answers "slow" in 600ms. */
+	function toolWorld(): FakePiWorld {
+		return new FakePiWorld({
+			respond: ({ text, child }) =>
+				roleOf(child) === "thread" && text.includes("tool")
+					? { text: "tools done", toolSteps: 3, delayMs: 20, toolMs: 400 }
+					: text.includes("slow")
+						? { text: "slow done", delayMs: 600 }
+						: `ok: ${text.slice(0, 24)}`,
+		});
+	}
+
+	it("waits for a running tool call to end before pausing, then restarts and resumes", async () => {
+		const world = toolWorld();
+		h = await boot(home, { world });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
+		await h.event("agent.reply", (e) => e.agentId === "board");
+		const id = await startThread(h, "Tools", "run the tool");
+		await waitFor(() => h!.supervisor.quietBlockers().length > 0);
+
+		const result = h.ctx.lifecycle.restart("new code", { whenQuiet: true });
+		assert.equal(result.pending?.phase, "waiting");
+		assert.deepEqual(result.pending?.waitingFor, [`${id} (tool call)`]);
+		assert.equal(h.supervisor.pausingForRestart, false, "nothing paused while waiting");
+		await h.event("daemon.restart", (e) => e.phase === "waiting");
+
+		const pausing = await h.event("daemon.restart", (e) => e.phase === "pausing");
+		assert.ok(Date.parse(pausing.time) > 0);
+		assert.deepEqual(h.supervisor.quietBlockers(), [], "the tool call had ended");
+		await h.event("thread.state", (e) => e.threadId === id && e.state === "paused");
+		await h.daemon.closed;
+		assert.equal(h.daemon.restartRequested, true);
+		assert.ok(
+			h.logs.some((l) => /restarting \(waited .*for a quiet moment/.test(l)),
+			"the log says how long it waited",
+		);
+		await h.close();
+
+		h = await boot(home, { world });
+		await h.event("thread.state", (e) => e.threadId === id && e.restart === "resumed");
+		await waitFor(() => h!.ctx.store.getThread(id)?.state === "idle", 10_000);
+	});
+
+	it("waits for an agent's turn to end", async () => {
+		const world = toolWorld();
+		h = await boot(home, { world });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
+		await h.event("agent.reply", (e) => e.agentId === "board");
+		await h.client.request("agent.send", { agentId: "board", text: "slow one" });
+		await waitFor(() => h!.supervisor.quietBlockers().length === 1);
+
+		const result = h.ctx.lifecycle.restart("new code", { whenQuiet: true });
+		assert.equal(result.pending?.phase, "waiting");
+		const reply = await h.event("agent.reply", (e) => e.agentId === "board" && e.text === "slow done");
+		// Nothing runs once the turn ended: it restarts without a pausing phase.
+		const restarting = await h.event("daemon.restart", (e) => e.phase === "restarting");
+		assert.ok(restarting.seq > reply.seq, "the turn ended before the restart");
+		await h.daemon.closed;
+		assert.equal(h.daemon.restartRequested, true);
+	});
+
+	it("restarts at once when quiet, gives up waiting after the cap, and a restart asked for now cuts the wait short", async () => {
+		const world = new FakePiWorld({
+			respond: ({ text, child }) =>
+				roleOf(child) === "thread"
+					? { text: "x", toolSteps: 1, delayMs: 10, toolMs: 60_000 }
+					: `ok: ${text.slice(0, 24)}`,
+		});
+		h = await boot(home, { world, restartTimeouts: { quietMs: 300, pauseMs: 100, stopMs: 5000 } });
+		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
+		await h.event("agent.reply", (e) => e.agentId === "board");
+
+		// Quiet: no waiting phase at all (nothing runs, so it restarts right away).
+		assert.notEqual(h.ctx.lifecycle.restart("quiet", { whenQuiet: true }).pending?.phase, "waiting");
+		await h.daemon.closed;
+		await h.close();
+
+		h = await boot(home, { world, restartTimeouts: { quietMs: 300, pauseMs: 100, stopMs: 5000 } });
+		const id = await startThread(h, "Stuck", "a long tool");
+		await waitFor(() => h!.supervisor.quietBlockers().length > 0);
+		assert.equal(h.ctx.lifecycle.restart("new code", { whenQuiet: true }).pending?.phase, "waiting");
+		await h.event("daemon.restart", (e) => e.phase === "pausing");
+		await h.event("thread.state", (e) => e.threadId === id && e.state === "paused");
+		await h.daemon.closed;
+		assert.ok(h.logs.some((l) => /none came; gave up/.test(l)));
+		await h.close();
+
+		h = await boot(home, { world, restartTimeouts: { quietMs: 60_000, pauseMs: 100, stopMs: 5000 } });
+		await h.event("thread.state", (e) => e.threadId === id && e.restart === "resumed");
+		await waitFor(() => h!.supervisor.quietBlockers().length > 0);
+		assert.equal(h.ctx.lifecycle.restart("new code", { whenQuiet: true }).pending?.phase, "waiting");
+		assert.equal(h.ctx.lifecycle.restart("helm daemon restart").pending?.phase, "pausing");
+		await h.daemon.closed;
+		assert.ok(h.logs.some((l) => /cut short by a restart asked for now/.test(l)));
+	});
+});
+
 describe("scheduled restarts (daemon.restart at)", () => {
 	let home: string;
 	let cleanup: () => void;

@@ -10,12 +10,26 @@
  * host names the hosted Orchestrator while it runs or shows a dialog). Past `PAUSE_TIMEOUT_MS` the
  * pausers stop what still runs (Pi's abort); past `STOP_TIMEOUT_MS` more helmd restarts anyway.
  * The paused threads resume on the next helmd (or right away when the restart is cancelled).
+ *
+ * A restart can first wait for a quiet moment (`whenQuiet`, live reload): phase `waiting` until no
+ * quiet check names anything (no agent turn runs, no thread is inside a tool call), at most
+ * `quietWaitMs` (`QUIET_WAIT_MS`); then it pauses as above. Nothing is paused while it waits, so an
+ * agent's turn is never held up by a restart it did not ask for unless the wait runs out.
  */
 
 import { rmSync } from "node:fs";
 import type { HelmEvent } from "../protocol/events.ts";
 import type { PendingRestart } from "../protocol/methods.ts";
 import { readJson, writeJsonAtomic } from "../store/fs.ts";
+
+/** "45s", "3m 5s", "1h 2m". */
+export function formatMs(ms: number): string {
+	const s = Math.max(0, Math.round(ms / 1000));
+	if (s < 60) return `${s}s`;
+	const m = Math.floor(s / 60);
+	if (m < 60) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
+	return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}h`;
+}
 
 /** Names what is busy (thread ids, "dispatch"); empty when idle. */
 export type BusyCheck = () => string[];
@@ -119,6 +133,8 @@ export interface LifecycleOptions {
 	onRestartEvent?: (event: RestartEventInput) => void;
 	/** Where a scheduled restart is kept, so a helmd that crashes still restarts at that time (`restoreSchedule`). */
 	schedulePath?: string;
+	/** The longest a `whenQuiet` restart waits for a quiet moment before it pauses what runs. Default `QUIET_WAIT_MS`. */
+	quietWaitMs?: number;
 }
 
 export type RestartEventInput = Omit<Extract<HelmEvent, { type: "daemon.restart" }>, "seq" | "time">;
@@ -140,7 +156,15 @@ export interface Pauser {
 export interface RestartOptions {
 	/** Epoch ms: begin then rather than now. */
 	at?: number;
+	/**
+	 * Wait for a quiet moment first (no agent turn, no tool call running; the quiet checks), at most
+	 * `quietWaitMs`, before pausing anything. Live reload's restarts do; `helm daemon restart` does not.
+	 */
+	whenQuiet?: boolean;
 }
+
+/** How long a `whenQuiet` restart waits for a quiet moment before it pauses what runs anyway. */
+export const QUIET_WAIT_MS = 10 * 60 * 1000;
 
 /** How long a restart waits for running threads to reach a step boundary before it stops them. */
 export const PAUSE_TIMEOUT_MS = 90 * 1000;
@@ -152,10 +176,17 @@ export const MAX_SCHEDULE_MS = 2 ** 31 - 1;
 interface PendingEntry {
 	reason: string;
 	since: string;
-	phase: "scheduled" | "pausing";
+	phase: "scheduled" | "waiting" | "pausing";
 	at?: number;
-	/** Phase `pausing`: when what still runs is stopped. */
+	/** Phase `waiting`: when the wait for a quiet moment ends; phase `pausing`: when what still runs is stopped. */
 	deadline?: number;
+	/** Epoch ms: when it was asked for. */
+	asked: number;
+	/** Epoch ms: when it began waiting for a quiet moment / began pausing. */
+	waitingFrom?: number;
+	pausingFrom?: number;
+	/** How the wait for a quiet moment ended (for the log). */
+	quietOutcome?: "quiet" | "cap" | "joined";
 	gate?: WhenIdle;
 	timers: NodeJS.Timeout[];
 	/** Pausers were told to pause (so they must hear `resume` on cancel). */
@@ -172,6 +203,8 @@ interface SavedSchedule {
 export class Lifecycle {
 	private readonly options: LifecycleOptions;
 	private readonly checks = new Map<number, { name: string; check: BusyCheck }>();
+	private readonly quietChecks = new Map<number, { name: string; check: BusyCheck }>();
+	private quietNudge: NodeJS.Timeout | undefined;
 	private readonly recyclers = new Map<number, (reason: string) => void>();
 	private readonly pausers = new Map<number, Pauser>();
 	private nextId = 1;
@@ -192,10 +225,42 @@ export class Lifecycle {
 		return () => this.checks.delete(id);
 	}
 
+	/**
+	 * Register a quiet check: names what a `whenQuiet` restart should not interrupt right now (agent
+	 * turns, tool calls in flight). Returns its remover.
+	 */
+	addQuietCheck(name: string, check: BusyCheck): () => void {
+		const id = this.nextId++;
+		this.quietChecks.set(id, { name, check });
+		return () => this.quietChecks.delete(id);
+	}
+
+	/** What keeps it from being quiet right now, over all quiet checks; empty when quiet. */
+	unquiet(): string[] {
+		return this.collect(this.quietChecks);
+	}
+
+	/**
+	 * Something a quiet check looks at may have changed (a tool call or a turn ended): a restart
+	 * waiting for a quiet moment looks again on the next tick rather than at its next poll.
+	 */
+	quietMayHaveChanged(): void {
+		if (this.pending?.phase !== "waiting" || this.quietNudge) return;
+		this.quietNudge = setTimeout(() => {
+			this.quietNudge = undefined;
+			if (this.pending?.phase === "waiting") this.pending.gate?.check();
+		}, 0);
+		this.quietNudge.unref();
+	}
+
 	/** Everything busy right now, over all checks. */
 	busy(): string[] {
+		return this.collect(this.checks);
+	}
+
+	private collect(checks: Map<number, { name: string; check: BusyCheck }>): string[] {
 		const out: string[] = [];
-		for (const { name, check } of this.checks.values()) {
+		for (const { name, check } of checks.values()) {
 			try {
 				out.push(...check());
 			} catch (error) {
@@ -263,7 +328,11 @@ export class Lifecycle {
 		const p = this.pending;
 		if (p) {
 			if (!p.reason.includes(reason)) p.reason = `${p.reason}; ${reason}`;
-			if (p.phase === "scheduled") {
+			if (p.phase === "waiting" && !options.whenQuiet && !later) {
+				// A restart asked for now (`helm daemon restart`) does not wait for the quiet moment.
+				p.quietOutcome = "joined";
+				this.begin(p);
+			} else if (p.phase === "scheduled") {
 				if (!later) this.begin(p);
 				else if (options.at !== undefined && p.at !== undefined && options.at < p.at) this.schedule(p, options.at);
 				else this.save(p);
@@ -275,11 +344,13 @@ export class Lifecycle {
 			reason,
 			since: new Date(this.now()).toISOString(),
 			phase: "pausing",
+			asked: this.now(),
 			timers: [],
 			paused: false,
 		};
 		this.pending = entry;
 		if (later && options.at !== undefined) this.schedule(entry, options.at);
+		else if (options.whenQuiet) this.waitForQuiet(entry);
 		else this.begin(entry);
 		const pending = this.pendingRestart();
 		return pending ? { restarting: false, pending } : { restarting: true };
@@ -303,12 +374,62 @@ export class Lifecycle {
 		this.emit("scheduled", entry.reason);
 	}
 
+	/**
+	 * Wait until no quiet check names anything (no agent turn, no tool call), then begin pausing; at
+	 * most `quietWaitMs`, then begin pausing all the same. Nothing is paused meanwhile and new turns
+	 * start as usual.
+	 */
+	private waitForQuiet(entry: PendingEntry): void {
+		const unquiet = this.unquiet();
+		if (unquiet.length === 0) {
+			entry.quietOutcome = "quiet";
+			this.begin(entry);
+			return;
+		}
+		const capMs = this.options.quietWaitMs ?? QUIET_WAIT_MS;
+		entry.phase = "waiting";
+		entry.waitingFrom = this.now();
+		entry.deadline = entry.waitingFrom + capMs;
+		this.options.log.info(
+			`restart waits for a quiet moment (at most ${formatMs(capMs)}; now: ${unquiet.join(", ")}): ${entry.reason}`,
+		);
+		entry.gate = new WhenIdle({
+			busy: () => this.unquiet(),
+			quietMs: () => 0,
+			...(this.options.pollMs !== undefined ? { pollMs: this.options.pollMs } : {}),
+			...(this.options.now ? { now: this.options.now } : {}),
+			onWaiting: () => {
+				if (this.pending === entry && entry.phase === "waiting") this.emit("waiting", entry.reason);
+			},
+			action: () => {
+				if (this.pending !== entry || entry.phase !== "waiting") return;
+				entry.quietOutcome = "quiet";
+				this.begin(entry);
+			},
+		});
+		const cap = setTimeout(() => {
+			if (this.pending !== entry || entry.phase !== "waiting") return;
+			this.options.log.warn(
+				`restart: no quiet moment in ${formatMs(capMs)} (${this.unquiet().join(", ")}); pausing what runs now`,
+			);
+			entry.quietOutcome = "cap";
+			this.begin(entry);
+		}, capMs);
+		cap.unref();
+		entry.timers.push(cap);
+		this.emit("waiting", entry.reason);
+		entry.gate.start();
+	}
+
 	/** Pause every running thread; restart once nothing is busy (or after the safety timeouts). */
 	private begin(entry: PendingEntry): void {
 		for (const timer of entry.timers) clearTimeout(timer);
 		entry.timers = [];
+		entry.gate?.cancel();
+		entry.gate = undefined;
 		this.unsave();
 		entry.phase = "pausing";
+		entry.pausingFrom = this.now();
 		const pauseMs = this.options.pauseTimeoutMs ?? PAUSE_TIMEOUT_MS;
 		entry.deadline = this.now() + pauseMs;
 		entry.paused = true;
@@ -368,9 +489,28 @@ export class Lifecycle {
 		this.clear(entry);
 		this.pending = undefined;
 		this.unsave();
-		this.options.log.info(`${why}; restarting: ${entry.reason}`);
+		this.options.log.info(`${why}; restarting (${this.timeline(entry)}): ${entry.reason}`);
 		this.emit("restarting", entry.reason);
 		this.options.restartNow(entry.reason);
+	}
+
+	/** How long a restart waited, for the log: "waited 4m 10s: 3m 55s for a quiet moment, 15s pausing". */
+	private timeline(entry: PendingEntry): string {
+		const now = this.now();
+		const parts: string[] = [];
+		if (entry.at !== undefined) parts.push(`scheduled for ${new Date(entry.at).toISOString()}`);
+		if (entry.waitingFrom !== undefined) {
+			const end = entry.pausingFrom ?? now;
+			const how =
+				entry.quietOutcome === "cap"
+					? " (none came; gave up)"
+					: entry.quietOutcome === "joined"
+						? " (cut short by a restart asked for now)"
+						: "";
+			parts.push(`${formatMs(end - entry.waitingFrom)} for a quiet moment${how}`);
+		}
+		if (entry.pausingFrom !== undefined) parts.push(`${formatMs(now - entry.pausingFrom)} pausing`);
+		return `waited ${formatMs(now - entry.asked)}${parts.length > 0 ? `: ${parts.join(", ")}` : ""}`;
 	}
 
 	private clear(entry: PendingEntry): void {
@@ -386,7 +526,7 @@ export class Lifecycle {
 		const out: PendingRestart = {
 			reason: p.reason,
 			since: p.since,
-			waitingFor: p.phase === "scheduled" ? [] : this.busy(),
+			waitingFor: p.phase === "scheduled" ? [] : p.phase === "waiting" ? this.unquiet() : this.busy(),
 			phase: p.phase,
 		};
 		if (p.at !== undefined) out.at = new Date(p.at).toISOString();

@@ -64,8 +64,8 @@ export async function boot(
 		clientRole?: "dispatch" | "cli";
 		/** helmd's clock. Pass a `ManualClock` so timeouts fire only when the test advances it. */
 		clock?: Clock;
-		/** A restart's safety timeouts. */
-		restartTimeouts?: { pauseMs?: number; stopMs?: number };
+		/** A restart's timeouts. */
+		restartTimeouts?: { quietMs?: number; pauseMs?: number; stopMs?: number };
 	} = {},
 ): Promise<Harness> {
 	if (options.config) writeFileSync(join(home, "config.json"), JSON.stringify(options.config));

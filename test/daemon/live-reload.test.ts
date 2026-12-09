@@ -14,6 +14,8 @@ import {
 	liveReloadPlugin,
 	readCheckoutState,
 	relativeImports,
+	runtimeImports,
+	runtimePackages,
 } from "../../src/daemon/live-reload/index.ts";
 import { DEFAULT_CONFIG, resolveConfig } from "../../src/protocol/config.ts";
 import { withoutGitRepoEnv } from "../../src/protocol/env.ts";
@@ -167,6 +169,28 @@ describe("live reload: what a change touches", () => {
 	it("finds relative imports of every form", () => {
 		const src = `import a from "./a.ts";\nimport type { B } from "../b.ts";\nexport * from "./c.ts";\nimport "./d.ts";\nconst e = await import("./e.ts");\nimport x from "node:fs";\nimport y from "pkg";`;
 		assert.deepEqual(relativeImports(src), ["./a.ts", "../b.ts", "./c.ts", "./d.ts", "./e.ts"]);
+		// `import type` is erased: it loads nothing at runtime.
+		assert.deepEqual(runtimeImports(src), ["./a.ts", "./c.ts", "./d.ts", "./e.ts"]);
+		assert.deepEqual(runtimeImports('export type { T } from "./t.ts";\nexport { v } from "./v.ts";'), ["./v.ts"]);
+	});
+
+	it("tells runtime dependency changes from devDependency ones", () => {
+		const pkg = JSON.stringify({ dependencies: { effect: "^4" }, devDependencies: { typescript: "^5" } });
+		const lock = (effect: string, ts: string, inner = "1.0.0") =>
+			JSON.stringify({
+				lockfileVersion: 3,
+				packages: {
+					"": {},
+					"node_modules/effect": { version: effect, dependencies: { inner: "^1" } },
+					"node_modules/inner": { version: inner },
+					"node_modules/typescript": { version: ts, dev: true },
+				},
+			});
+		const ids = (l: string) => [...(runtimePackages(pkg, l)?.entries() ?? [])].sort().join("|");
+		assert.equal(ids(lock("4.0.0", "5.0.0")), ids(lock("4.0.0", "5.9.9")));
+		assert.notEqual(ids(lock("4.0.0", "5.0.0")), ids(lock("4.0.1", "5.0.0")));
+		assert.notEqual(ids(lock("4.0.0", "5.0.0")), ids(lock("4.0.0", "5.0.0", "1.0.1")));
+		assert.equal(runtimePackages(pkg, "not json"), undefined);
 	});
 
 	it("classifies by helmd's and the extension's import graphs", () => {
@@ -177,7 +201,8 @@ describe("live reload: what a change touches", () => {
 			const c = (files: string[] | undefined) => classifyChanges(files, root, closures);
 			assert.deepEqual(c(["src/daemon/server.ts"]), { daemon: true, extension: false, app: false, deps: false });
 			assert.deepEqual(c(["src/extension/ui/u.ts"]), { daemon: false, extension: true, app: false, deps: false });
-			assert.deepEqual(c(["src/protocol/p.ts"]), { daemon: true, extension: true, app: false, deps: false });
+			// helmd reaches p.ts only through `import type` (erased); the extension re-exports it.
+			assert.deepEqual(c(["src/protocol/p.ts"]), { daemon: false, extension: true, app: false, deps: false });
 			assert.deepEqual(c(["src/cli/main.ts", "docs/guide.md", "README.md"]), {
 				daemon: false,
 				extension: false,
@@ -186,9 +211,16 @@ describe("live reload: what a change touches", () => {
 			});
 			assert.deepEqual(c(["app/src/main.rs"]), { daemon: false, extension: false, app: true, deps: false });
 			assert.deepEqual(c(["package-lock.json"]), { daemon: true, extension: true, app: false, deps: true });
+			assert.deepEqual(classifyChanges(["package-lock.json"], root, closures, { runtimeDepsChanged: false }), {
+				daemon: false,
+				extension: false,
+				app: false,
+				deps: true,
+			});
+			// Templates are read from disk at each use: nothing restarts.
 			assert.deepEqual(c(["src/extension/agent/templates/AGENTS.md"]), {
-				daemon: true,
-				extension: true,
+				daemon: false,
+				extension: false,
 				app: false,
 				deps: false,
 			});
