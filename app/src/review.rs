@@ -104,6 +104,29 @@ pub struct Review {
     pub outcome: Option<Outcome>,
     /// Expanded to the whole window (⇧⌘F, the header's expand button; `fullscreen.rs`).
     pub full: bool,
+    /// Where the scroll view and the hunk cards are laid out, for the pinned file header.
+    pub sticky: Sticky,
+}
+
+/// Laid-out rects (window points) the pinned file header is computed from ([`pinned_head`]).
+#[derive(Default, Debug, Clone)]
+pub struct Sticky {
+    /// The section's scroll viewport.
+    pub view: [f32; 4],
+    /// Each hunk card's rect, by hunk id.
+    pub cards: HashMap<String, [f32; 4]>,
+    /// Each hunk card's head height (file row and `@@` line), by hunk id.
+    pub heads: HashMap<String, f32>,
+}
+
+/// The hunk whose head is pinned and its top relative to the viewport's top (0, or negative
+/// while the card's end pushes it out): the first card whose head scrolled above the top while
+/// some of its body still shows. Cards in display order: `(id, rect, head height)`.
+pub fn pinned_head<'a>(view_top: f32, cards: impl IntoIterator<Item = (&'a str, [f32; 4], f32)>) -> Option<(&'a str, f32)> {
+    cards.into_iter().find_map(|(id, r, head)| {
+        let bottom = r[1] + r[3];
+        (r[1] < view_top - 0.5 && bottom > view_top).then(|| (id, (bottom - view_top - head).min(0.0)))
+    })
 }
 
 impl Review {
@@ -779,7 +802,7 @@ fn pane(s: &App, k: &Kit, r: &Review, inset: f32) -> El {
     };
     pane = pane.child(meta(s, k, r, g));
     let wide = panel_width(s, r) >= RAIL_MIN_PANEL;
-    let content = col()
+    let scroll = col()
         .key(format!("review-scroll-{}", step_key(&r.step)))
         .grow(1.0)
         .shrink()
@@ -788,7 +811,15 @@ fn pane(s: &App, k: &Kit, r: &Review, inset: f32) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_edge_fade(12.0)
+        .on_layout(|s: &mut App, rect| {
+            if let Some(r) = s.review.as_mut() {
+                r.sticky.view = rect;
+            }
+        })
         .child(content(s, k, r).px(12.0).pb(16.0).pt(4.0));
+    // The scroll view with the pinned file header over its top (Rune has no sticky layout).
+    let content =
+        col().key("review-scroll-wrap").grow(1.0).shrink().w_full().min_w(0.0).min_h(0.0).clip_rounded(0.0).child(scroll).children(pinned(k, r));
     let body = if wide {
         row().key("review-body").w_full().grow(1.0).min_h(0.0).child(rail(k, r)).child(content)
     } else {
@@ -1151,17 +1182,8 @@ fn next_row(k: &Kit, r: &Review, id: &str) -> El {
 /// comments and the line comments under their lines.
 fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
     let sk = r.skeleton_hunk(id);
-    let path = sk.map_or_else(|| id.split('#').next().unwrap_or(id).to_string(), |h| h.path.clone());
-    let mut head =
-        row().w_full().gap(8.0).center_y().px(10.0).py(6.0).child(ui::line(text(path).font(k.ty.small.mono()).color(k.c.text_base)).grow(1.0));
-    if let Some(h) = sk {
-        head = head.child(text(format!("+{}", h.added)).font(k.ty.small.mono()).color(k.c.success.icon));
-        head = head.child(text(format!("−{}", h.removed)).font(k.ty.small.mono()).color(k.c.danger.icon));
-    }
     let hid = id.to_string();
-    head = head.child(small(k, "Comment", ButtonVariant::GhostMuted, format!("review-comment-hunk-{id}"), move |s| {
-        s.review_compose(ReviewAnchor { hunk_id: Some(hid.clone()), ..Default::default() })
-    }));
+    let head_id = id.to_string();
     let mut c = col()
         .key(format!("review-hunk-{id}"))
         .w_full()
@@ -1170,13 +1192,18 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
         .border(1.0, k.c.border_weak)
         .fill(k.c.surface_raised_base)
         .clip_rounded(8.0)
-        .child(head.border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak));
+        .on_layout(move |s: &mut App, rect| {
+            if let Some(r) = s.review.as_mut() {
+                r.sticky.cards.insert(hid.clone(), rect);
+            }
+        })
+        .child(file_head(k, r, id, "review-comment-hunk").key(format!("review-hunk-head-{id}")).on_layout(move |s: &mut App, rect| {
+            if let Some(r) = s.review.as_mut() {
+                r.sticky.heads.insert(head_id.clone(), rect[3]);
+            }
+        }));
     if let Some(n) = note.filter(|n| !n.trim().is_empty()) {
         c = c.child(col().w_full().px(10.0).py(6.0).child(ui::para(text(n.to_string()).font(k.ty.small).color(k.c.text_muted))));
-    }
-    let header = r.hunks.get(id).and_then(|h| h.header.clone()).or_else(|| sk.and_then(|h| h.header.clone()));
-    if let Some(hd) = header.filter(|h| !h.is_empty()) {
-        c = c.child(col().w_full().px(10.0).py(3.0).fill(k.c.surface_weak).child(ui::line(text(hd).font(k.ty.small.mono()).color(k.c.text_faint))));
     }
     let hunk_comments = |a: &ReviewAnchor| a.hunk_id.as_deref() == Some(id) && a.start_line.is_none();
     match r.hunks.get(id) {
@@ -1233,6 +1260,48 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
     let comp = composer_if(k, r, hunk_comments);
     if !notes.is_empty() || comp.is_some() {
         c = c.child(col().w_full().gap(6.0).px(10.0).py(8.0).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak).children(notes).children(comp));
+    }
+    c
+}
+
+/// The pinned copy of the head of the hunk scrolled under the top of the section (file row and
+/// its `@@` line), pushed up by the card's end; laid over the scroll view from the cards' rects.
+fn pinned(k: &Kit, r: &Review) -> Option<El> {
+    let st = &r.sticky;
+    let shown = r.shown_hunks(&r.step);
+    let cards = shown.iter().filter_map(|id| Some((id.as_str(), *st.cards.get(id)?, *st.heads.get(id)?)));
+    let (id, y) = pinned_head(st.view[1], cards)?;
+    let card = st.cards[id];
+    Some(
+        col()
+            .key("review-pin")
+            .absolute(card[0] - st.view[0], y)
+            .w(card[2])
+            .fill(k.c.surface_raised_base)
+            .border_sides([0.0, 1.0, 1.0, 1.0], k.c.border_weak)
+            .shadow(2.0, 6.0, rune::oklcha(0.0, 0.0, 0.0, 0.18))
+            .child(file_head(k, r, id, "review-pin-comment")),
+    )
+}
+
+/// A hunk's head: path, stats, Comment (keyed `{comment_key}-{id}`), and its `@@` line.
+fn file_head(k: &Kit, r: &Review, id: &str, comment_key: &str) -> El {
+    let sk = r.skeleton_hunk(id);
+    let path = sk.map_or_else(|| id.split('#').next().unwrap_or(id).to_string(), |h| h.path.clone());
+    let mut head =
+        row().w_full().gap(8.0).center_y().px(10.0).py(6.0).child(ui::line(text(path).font(k.ty.small.mono()).color(k.c.text_base)).grow(1.0));
+    if let Some(h) = sk {
+        head = head.child(text(format!("+{}", h.added)).font(k.ty.small.mono()).color(k.c.success.icon));
+        head = head.child(text(format!("−{}", h.removed)).font(k.ty.small.mono()).color(k.c.danger.icon));
+    }
+    let hid = id.to_string();
+    head = head.child(small(k, "Comment", ButtonVariant::GhostMuted, format!("{comment_key}-{id}"), move |s| {
+        s.review_compose(ReviewAnchor { hunk_id: Some(hid.clone()), ..Default::default() })
+    }));
+    let mut c = col().w_full().child(head.border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak));
+    let header = r.hunks.get(id).and_then(|h| h.header.clone()).or_else(|| sk.and_then(|h| h.header.clone()));
+    if let Some(hd) = header.filter(|h| !h.is_empty()) {
+        c = c.child(col().w_full().px(10.0).py(3.0).fill(k.c.surface_weak).child(ui::line(text(hd).font(k.ty.small.mono()).color(k.c.text_faint))));
     }
     c
 }
@@ -1681,3 +1750,7 @@ mod tests {
         assert_eq!(calls[1].1, json!({ "agentId": "b", "id": "b-3", "review": true }));
     }
 }
+
+#[cfg(test)]
+#[path = "review/sticky_tests.rs"]
+mod sticky_tests;

@@ -2777,6 +2777,11 @@ pub fn review_group(s: &mut App) {
     }
 }
 
+/// Two hunks in a short window, for the pinned file header (scroll it with a `--script`).
+pub fn review_sticky(s: &mut App) {
+    review_open(s, crate::review::Step::Group("wait".into()));
+}
+
 /// Writing a group comment, a sent one above it; the second hunk still loading.
 pub fn review_comment(s: &mut App) {
     review_open(s, crate::review::Step::Group("wait".into()));

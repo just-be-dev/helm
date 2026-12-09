@@ -283,6 +283,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("review-mechanical", sample::review_mechanical).size(1600, 1000),
     scene("review-gate", sample::review_gate).size(1600, 1000),
     scene("review-flat", sample::review_flat),
+    scene("review-sticky", sample::review_sticky).size(1100, 340).no_snap(),
     scene("review-done", sample::review_done).size(1600, 1000),
     scene("needs-review", sample::needs_review),
     scene("artifact-comments", sample::artifact_comments),
