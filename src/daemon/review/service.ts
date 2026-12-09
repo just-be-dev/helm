@@ -230,7 +230,12 @@ function changedLines(hunk: DiffHunk, max: number): string[] {
 		.map((l) => `${l.kind}${l.text}`);
 }
 
-function commentPlace(c: ReviewComment, guide: ReviewGuide | undefined, hunks: Map<string, DiffHunk>): string[] {
+function commentPlace(
+	c: ReviewComment,
+	guide: ReviewGuide | undefined,
+	hunks: Map<string, DiffHunk>,
+	changedSince?: ReadonlyMap<string, string>,
+): string[] {
 	const { anchor } = c;
 	const group = anchor.groupId ? guide?.groups.find((g) => g.id === anchor.groupId) : undefined;
 	const groupLabel = anchor.groupId ? `group "${group?.title ?? anchor.groupId}"` : undefined;
@@ -246,13 +251,15 @@ function commentPlace(c: ReviewComment, guide: ReviewGuide | undefined, hunks: M
 	const extra = [`hunk \`${anchor.hunkId}\``, ...(groupLabel ? [groupLabel] : [])].join(", ");
 	const head = `${where} (${extra}):`;
 	if (!hunk) return [head, "   (this hunk is no longer in the branch diff)"];
+	const then = changedSince?.get(anchor.hunkId);
+	const note = then ? [`   (written on ${then}; this code changed since, quoted as it was then)`] : [];
 	const lines =
 		anchor.startLine !== undefined
 			? quotedLines(hunk, anchor.startLine, anchor.endLine ?? anchor.startLine, anchor.side ?? "new")
 			: changedLines(hunk, QUOTE_MAX_LINES);
 	const shown = lines.slice(0, QUOTE_MAX_LINES).map((l) => `   > ${l}`);
 	if (lines.length > QUOTE_MAX_LINES) shown.push(`   > … ${lines.length - QUOTE_MAX_LINES} more lines`);
-	return [head, ...shown];
+	return [head, ...note, ...shown];
 }
 
 /** The message that carries the user's review comments to the thread (or, as a fallback, the agent). */
@@ -265,6 +272,8 @@ export function reviewCommentsMessage(input: {
 	/** The review's versions: a comment's group is looked up in the guide it was written on. */
 	guides?: readonly ReviewGuide[];
 	hunks: Map<string, DiffHunk>;
+	/** Hunks gone from the branch diff, taken from the version a comment was written on: id → "v1". */
+	changedSince?: ReadonlyMap<string, string>;
 	fallback?: boolean;
 }): string {
 	const n = input.comments.length;
@@ -286,6 +295,7 @@ export function reviewCommentsMessage(input: {
 			c,
 			input.guides?.find((g) => g.head === c.guideHead) ?? input.guide,
 			input.hunks,
+			input.changedSince,
 		);
 		lines.push("", `${i + 1}. [${c.id}] ${first}`, ...rest, ...c.text.split("\n").map((l) => `   ${l}`));
 	});
@@ -339,6 +349,7 @@ export function sendReviewComments(
 		}
 		const guides = listGuides(target.drive, target.thread.id);
 		const { guide } = servedGuide(target, review, () => new Date(), { guides });
+		const { hunks, changedSince } = await hunksFor(target.worktree, review, drafts, guides);
 		const text = reviewCommentsMessage({
 			thread,
 			branch: target.worktree.branch,
@@ -346,7 +357,8 @@ export function sendReviewComments(
 			comments: drafts,
 			guide,
 			guides,
-			hunks: diffHunks(review),
+			hunks,
+			changedSince,
 			fallback: !live,
 		});
 		const messageId = `review-comments-${thread.id}-${randomUUID()}`;
@@ -368,6 +380,34 @@ export function sendReviewComments(
 		ctx.publish({ type: "review.changed", agentId: agent.id, threadId: thread.id, head, change: "state" });
 		return { reviewSent: sent, to, delivery, messageId };
 	});
+}
+
+/**
+ * The hunks the comments point at: the branch's, plus, for a comment written on an older version
+ * whose hunk changed since, that hunk as the version had it (so it is quoted, not lost).
+ */
+async function hunksFor(
+	worktree: WorktreeInfo,
+	review: BranchReview,
+	comments: readonly ReviewComment[],
+	guides: readonly ReviewGuide[],
+): Promise<{ hunks: Map<string, DiffHunk>; changedSince: Map<string, string> }> {
+	const hunks = diffHunks(review);
+	const changedSince = new Map<string, string>();
+	for (const c of comments) {
+		const id = c.anchor.hunkId;
+		if (id === undefined || hunks.has(id) || c.guideHead === undefined || c.guideHead === review.diff.head) continue;
+		try {
+			const old = diffHunks((await reviewAt(worktree, c.guideHead)).review).get(id);
+			if (!old) continue;
+			hunks.set(id, old);
+			const g = guides.find((x) => x.head === c.guideHead);
+			changedSince.set(id, g?.revision !== undefined ? `v${g.revision}` : c.guideHead.slice(0, 7));
+		} catch {
+			// The commit is gone (a rebase): the message says the hunk is no longer in the diff.
+		}
+	}
+	return { hunks, changedSince };
 }
 
 /** A follow-up quotes the exchange so far: at most this many earlier replies, each cut to this length. */

@@ -555,5 +555,14 @@ export const ReviewSetStateResult = MutableStruct({
 			messageId: Schema.String,
 		}).annotate({ identifier: "ReviewSent" }),
 	),
+	/**
+	 * No needs-you item was open and no drafts went with it: the verdict was sent to this thread
+	 * instead (the author thread, or the agent's own thread when the author is archived).
+	 */
+	notified: Schema.optionalKey(
+		MutableStruct({
+			threadId: Schema.String,
+		}).annotate({ identifier: "ReviewNotified" }),
+	),
 }).annotate({ identifier: "ReviewSetStateResult" });
 export interface ReviewSetStateResult extends Schema.Schema.Type<typeof ReviewSetStateResult> {}

@@ -10594,6 +10594,18 @@
 			],
 			"additionalProperties": true
 		},
+		"ReviewNotified": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
 		"ReviewSetStateResult": {
 			"type": "object",
 			"properties": {
@@ -10608,6 +10620,9 @@
 				},
 				"sent": {
 					"$ref": "#/$defs/ReviewSent"
+				},
+				"notified": {
+					"$ref": "#/$defs/ReviewNotified"
 				}
 			},
 			"required": [

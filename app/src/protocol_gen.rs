@@ -1091,6 +1091,13 @@ pub struct ReviewMechanicalGroup {
     pub sample: Vec<String>,
 }
 
+/// `ReviewNotified`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewNotified {
+    pub thread_id: String,
+}
+
 /// `ReviewSent`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1107,6 +1114,7 @@ pub struct ReviewSetStateResult {
     pub gate: Option<ReviewGate>,
     pub answered: Option<ReviewAnswered>,
     pub sent: Option<ReviewSent>,
+    pub notified: Option<ReviewNotified>,
 }
 
 /// `ReviewSkeleton`.

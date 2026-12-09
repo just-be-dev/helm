@@ -251,7 +251,7 @@ describe("guided review: review.* methods", () => {
 			isCode(ErrorCode.InvalidParams),
 		);
 
-		// Approve anyway: recorded with the override; no open item left, so nothing answered.
+		// Approve anyway: recorded with the override; no open item left, so it goes to the thread.
 		const approved = await h.client.request("review.setState", {
 			threadId: thread.id,
 			verdict: "approved",
@@ -260,6 +260,7 @@ describe("guided review: review.* methods", () => {
 		assert.equal(approved.state.verdict?.kind, "approved");
 		assert.equal(approved.state.verdict?.overrode, true);
 		assert.equal(approved.answered, undefined);
+		assert.deepEqual(approved.notified, { threadId: thread.id });
 	});
 
 	it("makes a re-published guide v2, keeps v1 servable, and carries marks only to unchanged groups", async () => {
@@ -363,6 +364,117 @@ describe("guided review: review.* methods", () => {
 		await assert.rejects(
 			h.client.request("review.get", { threadId: thread.id, head: "not-a-sha" }),
 			isCode(ErrorCode.InvalidParams),
+		);
+	});
+
+	it("after changes requested on v1 and a v2, comments and verdicts go to the thread instead of the closed item", async () => {
+		const { h, thread, wt } = await setup();
+		const child = await h.child("thread", thread.id);
+		const hunkOf = (s: { files: { path: string; hunks: { id: string }[] }[] }, path: string) =>
+			s.files.find((f) => f.path === path)?.hunks[0]?.id ?? "";
+		const submit = async (title: string) => {
+			const sk = (await child.request("review.skeleton", {})).skeleton;
+			const group = (id: string, path: string) => ({
+				id,
+				title: id,
+				summary: "s",
+				attention: "skim" as const,
+				risk: "low" as const,
+				why: "w",
+				hunks: [{ id: hunkOf(sk, path) }],
+			});
+			await child.request("review.submitGuide", {
+				head: sk.head,
+				guide: { title, overview: "o", groups: [group("core", "src/core.ts"), group("extra", "src/extra.ts")] },
+			});
+			return sk;
+		};
+		const v1 = await submit("v1");
+		const agent = await h.child("agent", "board-agent");
+		await agent.request("digest.needsYou", {
+			add: {
+				id: "merge-fix",
+				text: "Merge Fix?",
+				threadId: thread.id,
+				link: `helm://review/${thread.id}`,
+				options: [{ label: "Approve" }, { label: "Request changes" }],
+			},
+		});
+		// v1: changes requested, which answers (closes) the item.
+		const asked = await h.client.request("review.setState", {
+			threadId: thread.id,
+			head: v1.head,
+			itemId: "merge-fix",
+			verdict: "changes_requested",
+		});
+		assert.equal(asked.answered?.itemId, "merge-fix");
+		// A draft on v1's extra.ts hunk, written while v1 was the latest (the stuck draft).
+		const e20 = hunkOf(v1, "src/extra.ts");
+		await h.client.request("review.setState", {
+			threadId: thread.id,
+			head: v1.head,
+			comment: { id: "old", anchor: { groupId: "extra", hunkId: e20 }, text: "Still not 2020." },
+		});
+		// The thread changes extra.ts and publishes v2.
+		writeFileSync(join(wt, "src/extra.ts"), FILES["src/extra.ts"].replace("e20 = 20", "e20 = 21"));
+		git(wt, "commit", "-q", "-am", "fix");
+		const v2 = await submit("v2");
+		assert.notEqual(hunkOf(v2, "src/extra.ts"), e20);
+
+		// v1 is read-only for comments now.
+		await assert.rejects(
+			h.client.request("review.setState", {
+				threadId: thread.id,
+				head: v1.head,
+				comment: { id: "late", anchor: { groupId: "extra" }, text: "x" },
+			}),
+			(e: HelmError) => e.code === ErrorCode.InvalidParams && /older version/.test(e.message),
+		);
+
+		// Request changes from v1 naming the closed item: no "is not open" error; it applies to v2
+		// and the draft reaches the thread, quoted from v1 where it was written.
+		const before = h.world.children.flatMap((c) => c.received).length;
+		const again = await h.client.request("review.setState", {
+			threadId: thread.id,
+			head: v1.head,
+			itemId: "merge-fix",
+			verdict: "changes_requested",
+		});
+		assert.equal(again.answered, undefined);
+		assert.equal(again.sent?.count, 1);
+		assert.equal(again.state.verdict?.guideHead, v2.head, "the verdict is on the latest version");
+		await waitFor(() => h.world.children.flatMap((c) => c.received).length > before);
+		const toThread = h.world.children
+			.flatMap((c) => c.received.map((r) => r.text))
+			.find((t) => t.includes("Still not 2020."));
+		assert.ok(toThread, "the old draft reaches the thread");
+		assert.match(toThread, /written on v1; this code changed since/);
+		assert.match(toThread, /\+export const e20 = 2020;/);
+
+		// A comment on v2, sent alone, also goes to the thread.
+		await h.client.request("review.setState", {
+			threadId: thread.id,
+			head: v2.head,
+			comment: { id: "new", anchor: { groupId: "extra" }, text: "Better." },
+		});
+		const sent = await h.client.request("artifact.sendComments", { agentId: "board", id: thread.id, review: true });
+		assert.equal(sent.reviewSent?.length, 1);
+
+		// Approve naming the closed item: no error; the verdict goes to the thread.
+		const n = h.world.children.flatMap((c) => c.received).length;
+		const approved = await h.client.request("review.setState", {
+			threadId: thread.id,
+			head: v2.head,
+			itemId: "merge-fix",
+			verdict: "approved",
+		});
+		assert.equal(approved.state.verdict?.kind, "approved");
+		assert.equal(approved.answered, undefined);
+		assert.deepEqual(approved.notified, { threadId: thread.id });
+		await waitFor(() => h.world.children.flatMap((c) => c.received).length > n);
+		assert.ok(
+			h.world.children.flatMap((c) => c.received.map((r) => r.text)).some((t) => /The user approved/.test(t)),
+			"the thread hears the approval",
 		);
 	});
 

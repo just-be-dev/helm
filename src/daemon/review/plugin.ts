@@ -56,14 +56,16 @@ const COMMENT_MAX = 4000;
 const APPROVE_OPTION = /^approve\b/i;
 const CHANGES_OPTION = /\bchanges?\b/i;
 
-/** The open needs-you item a verdict answers: named, else linked to the review, else about the thread. */
+/**
+ * The open needs-you item a verdict answers: named, else linked to the review, else about the
+ * thread. A named item that is no longer open (answered by an earlier verdict, dropped) is no
+ * error: the lookup goes on as if none was named, and with none open the verdict goes to the
+ * thread instead.
+ */
 export function verdictItem(items: readonly DigestItem[], threadId: string, itemId?: string): DigestItem | undefined {
 	const open = items.filter((i) => !i.answer && !i.command);
-	if (itemId !== undefined) {
-		const item = open.find((i) => i.id === itemId);
-		if (!item) throw invalidParams(`needs-you item ${itemId} is not open`);
-		return item;
-	}
+	const named = itemId === undefined ? undefined : open.find((i) => i.id === itemId);
+	if (named) return named;
 	const link = reviewLink(threadId);
 	return (
 		open.find((i) => i.link === link) ??
@@ -88,6 +90,41 @@ export function verdictAnswer(
 	return {
 		text: kind === "approved" ? `Approved in the guided review. ${note}`.trim() : `Changes requested. ${note}`.trim(),
 	};
+}
+
+/** The version `head` names when it is not the newest: its revision and the newest one's. */
+export function olderVersion(
+	guides: readonly ReviewGuide[],
+	head: string | undefined,
+): { revision: number; latest: number } | undefined {
+	if (head === undefined) return undefined;
+	const i = guides.findIndex((g) => g.head === head || g.head.startsWith(head));
+	if (i < 0 || i === guides.length - 1) return undefined;
+	return { revision: guides[i]?.revision ?? i + 1, latest: guides.at(-1)?.revision ?? guides.length };
+}
+
+/** The verdict as a message to the author thread, when no needs-you item was open to answer. */
+function verdictMessage(
+	kind: ReviewVerdictKind,
+	t: ReviewTarget,
+	head: string,
+	guide: ReviewGuide,
+	note: string,
+): string {
+	const version = guide.revision !== undefined && guide.source === "author" ? `v${guide.revision}, ` : "";
+	const where = `the branch \`${t.worktree.branch}\` (${reviewLink(t.thread.id)}, ${version}head ${head.slice(0, 7)})`;
+	const lines =
+		kind === "approved"
+			? [
+					`[helm] The user approved ${where} in the guided review.`,
+					"No needs-you item was open for it, so the verdict came to this thread: say in your report that the branch is approved and ready to merge.",
+				]
+			: [
+					`[helm] The user requested changes on ${where} in the guided review, without comments.`,
+					"No needs-you item was open for it, so the verdict came to this thread.",
+				];
+	if (note) lines.push(note);
+	return lines.join("\n");
 }
 
 function unique(list: readonly string[]): string[] {
@@ -180,10 +217,18 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 
 		reg.register("review.setState", async (params, h) => {
 			const t = target(h, params.agentId, params.threadId);
-			const { review, branchHead } = await reviewAt(t.worktree, params.head);
-			const head = review.diff.head;
 			const guides = listGuides(t.drive, t.thread.id);
-			const { guide } = servedGuide(t, review, now, { branchHead, pinned: params.head !== undefined, guides });
+			// An older version is read-only for comments and verdicts: a verdict applies to the
+			// latest version (the branch now), and a comment is written there.
+			const older = olderVersion(guides, params.head);
+			if (older && params.comment)
+				throw invalidParams(
+					`v${older.revision} is an older version of the review; comment on the latest version (v${older.latest})`,
+				);
+			const at = params.verdict && older ? undefined : params.head;
+			const { review, branchHead } = await reviewAt(t.worktree, at);
+			const head = review.diff.head;
+			const { guide } = servedGuide(t, review, now, { branchHead, pinned: at !== undefined, guides });
 			let item: DigestItem | undefined;
 			if (params.verdict) item = verdictItem(ctx.store.getDigest(t.agent.id).needsYou, t.thread.id, params.itemId);
 
@@ -240,6 +285,13 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 					h,
 				)) as { send: { messageId: string } };
 				result.answered = { agentId: t.agent.id, itemId: item.id, messageId: answered.send.messageId };
+			} else if (!result.sent) {
+				// No open question to answer: the verdict goes to the author thread (the agent's own
+				// thread when it is archived), like more comments do. Sent drafts already told it.
+				const to = t.thread.state === "archived" ? t.agent.threadId : t.thread.id;
+				const text = verdictMessage(params.verdict, t, review.diff.head, guide, note);
+				await reg.dispatch("thread.send", { threadId: to, text }, h);
+				result.notified = { threadId: to };
 			}
 			return result;
 		});
