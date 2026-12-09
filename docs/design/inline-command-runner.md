@@ -165,9 +165,16 @@ There is no quit guard any more: quitting the app leaves the command running.
 * **Leaving the needs-you strip:** the strip is for active items only. Once helmd resolves the
   item, a finished run's row stays about 4 s (`LEAVE_AFTER`) so its exit badge is seen, then
   leaves on its own; there is no Dismiss button. While its output is expanded it stays; collapsing
-  it starts the beat again. (An ended terminal never holds keyboard focus.) The output remains
-  reachable in the agent pane under **Finished runs** (the same card, with Show output and
-  Details…, whose answer panel shows the kept run).
+  it starts the beat again. (An ended terminal never holds keyboard focus.)
+* **Folding into the feed:** a run that ended (any exit, or lost) or was declined does not
+  vanish: it becomes a compact feed row at the time it ended (`feed::Ran`), styled like the done
+  talk rows: ▸, `$ <title>` over `→ exit 0` (green), `exit N` (red) or `declined`, then the
+  agent and the time. The feed builds it from helmd data (the item's live state, its resolved
+  record in `needs::History`, or the `helm-needs-you` entry's snapshot), so it survives a restart;
+  it is hidden while the run is still in the strip. Expanded, it is the command card: the full
+  command, the finished terminal with Show output and Details… while the app still holds the
+  session; after a restart the exit status and the shared `outputTail`. This replaced helm-180's
+  "Finished runs" list in the agent pane, which only lasted until restart.
 * **Quitting the app with a run in progress** leaves the command running under its PTY host;
   the relaunched app re-attaches to it (see "The PTY host").
 

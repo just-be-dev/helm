@@ -7,8 +7,8 @@
 //!   [`Item`]s. Your message and the replies it drew are one [`Talk`]; consecutive thread lifecycle
 //!   notices and Helm notes fold into one [`Lines`] row each; an answer folds into its card.
 //!   Only what matters stays ([`shows_note`], [`shows_needs`]): the in-between status (thread
-//!   started or finished, routine helmd notes, settled needs-you items and commands) is the
-//!   transcript's.
+//!   started or finished, routine helmd notes, settled needs-you items) is the transcript's.
+//!   Commands that ran or were declined fold into a compact [`Ran`] row.
 //! - [`pane`] draws them, with the pinned strip ([`pinned`]) and the composer.
 //!
 //! App-only: everything comes from data the app already receives. The toolbar's view button
@@ -235,6 +235,23 @@ pub enum Item<'a> {
     Lines(Lines),
     /// One agent handed information to another: a line that opens the handoff file.
     Handoff(&'a DispatchItem, HandoffDetails),
+    /// A proposed command that ran or was declined: a compact row at the time it finished.
+    Ran(Box<Ran>),
+}
+
+/// A finished (or declined) proposed command, from helmd's data (the item's latest state: the
+/// open item, its resolved record, or the entry's snapshot), so it survives a restart.
+#[derive(Debug)]
+pub struct Ran {
+    pub key: String,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub item_id: String,
+    /// The item's text ("Run `…`").
+    pub title: String,
+    pub command: crate::protocol::CommandProposal,
+    /// When it ended or was declined, else the entry's time.
+    pub time: String,
 }
 
 impl Item<'_> {
@@ -244,6 +261,7 @@ impl Item<'_> {
             Item::Needs(i, ..) => &i.entry_id,
             Item::Lines(l) => l.lines.first().map(|l| l.key.as_str()).unwrap_or(""),
             Item::Handoff(i, _) => &i.entry_id,
+            Item::Ran(r) => &r.key,
         }
     }
 
@@ -254,6 +272,7 @@ impl Item<'_> {
             Item::Needs(i, ..) => &i.timestamp,
             Item::Lines(l) => l.lines.last().map(|l| l.time.as_str()).unwrap_or(""),
             Item::Handoff(i, _) => &i.timestamp,
+            Item::Ran(r) => &r.time,
         }
     }
 }
@@ -393,9 +412,9 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
         "helm-reply" => place_reply(out, item),
         "helm-needs-you" => {
             let d: NeedsYouDetails = details(item).unwrap_or_default();
-            if let Some(card) = needs::card(&d, live)
-                && shows_needs(&d, &card, live)
-            {
+            let Some(card) = needs::card(&d, live) else { return };
+            place_runs(out, item, &d, live);
+            if shows_needs(&d, &card, live) {
                 out.push(Item::Needs(item, d, card));
             }
         }
@@ -433,6 +452,36 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
             ));
         }
         _ => {}
+    }
+}
+
+/// A proposed command that ran or was declined: one [`Ran`] row per item, once (the same item
+/// shows on every `helm-needs-you` entry of its agent while it is open).
+fn place_runs<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, d: &NeedsYouDetails, live: Live<'_>) {
+    for x in &d.items {
+        let Some(snap) = x.command.as_ref() else { continue };
+        let c = match live {
+            Some((digests, history)) => command::current(digests, Some(history), &d.agent_id, &x.id, Some(snap)),
+            None => Some(snap.clone()),
+        };
+        let Some(c) = c.filter(|c| matches!(command::phase(c), Phase::Ended(_) | Phase::Lost | Phase::Declined)) else { continue };
+        let key = format!("ran-{}-{}", d.agent_id, x.id);
+        if out.iter().any(|i| i.key() == key) {
+            continue;
+        }
+        let at = match &c.declined {
+            Some(dec) => dec.at.clone(),
+            None => c.run.as_ref().and_then(|r| r.ended_at.clone()).unwrap_or_default(),
+        };
+        out.push(Item::Ran(Box::new(Ran {
+            key,
+            agent_id: d.agent_id.clone(),
+            agent_name: d.agent_name.clone(),
+            item_id: x.id.clone(),
+            title: x.text.clone(),
+            time: if at.is_empty() { item.timestamp.clone() } else { at },
+            command: c,
+        })));
     }
 }
 
@@ -552,8 +601,8 @@ pub fn shows_note(level: &str, lifecycle: Option<&str>) -> bool {
 }
 
 /// Whether a needs-you card is a feed row: while an item on it waits for the user (it also shows
-/// in the pinned strip), or its command is running or failed. Answered and resolved items, and
-/// commands that ran or were declined, leave the feed: the answer shows on the conversation.
+/// in the pinned strip), or its command is running. Answered and resolved items leave the feed:
+/// the answer shows on the conversation. Commands that ran or were declined become [`Ran`] rows.
 pub fn shows_needs(d: &NeedsYouDetails, card: &needs::Card, live: Live<'_>) -> bool {
     card.items.iter().any(|ci| {
         let snapshot = d.items.iter().find(|x| x.id == ci.id).and_then(|x| x.command.as_ref());
@@ -562,11 +611,11 @@ pub fn shows_needs(d: &NeedsYouDetails, card: &needs::Card, live: Live<'_>) -> b
             None => Some(snap.clone()),
         });
         match command {
+            // Ended, lost or declined: its own compact row ([`Ran`]).
             Some(c) => match command::phase(&c) {
                 Phase::Proposed => ci.state == ItemState::Open,
-                Phase::Running | Phase::Lost => true,
-                Phase::Ended(code) => code != 0,
-                Phase::Declined => false,
+                Phase::Running => true,
+                Phase::Ended(_) | Phase::Lost | Phase::Declined => false,
             },
             None => ci.state == ItemState::Open,
         }
@@ -866,7 +915,14 @@ pub fn pane(s: &App, k: &Kit) -> El {
         list = list.child(view::empty_dispatch(s, k));
     }
     let mut shown: Option<i64> = None;
+    let kept = kept_runs(s);
     for item in items.iter() {
+        // A run still in the pinned strip (open, or kept for its beat) folds in once it leaves.
+        if let Item::Ran(r) = item
+            && (s.need_item(&r.agent_id, &r.item_id).is_some() || kept.iter().any(|(a, _, i)| *a == r.agent_id && i.id == r.item_id))
+        {
+            continue;
+        }
         let d = day_of(item.time(), offset);
         if let Some(d) = d.filter(|d| shown != Some(*d)) {
             list = list.child(day_header(k, d, today));
@@ -876,6 +932,7 @@ pub fn pane(s: &App, k: &Kit) -> El {
         // newest day reads as cards, older days as one-line rows. A click flips one.
         let default_card = match item {
             Item::Talk(t) => !compact.contains(&t.key),
+            Item::Ran(_) => false,
             _ => d.is_none() || d == newest_day,
         };
         let card = default_card != s.feed.is_open(item.key());
@@ -924,7 +981,82 @@ fn item_view(s: &App, k: &Kit, item: &Item<'_>, card: bool, offset: i64) -> El {
         Item::Needs(i, d, c) => needs_item(s, k, i, d, c, card, offset),
         Item::Lines(l) => lines_view(s, k, l, s.feed.is_open(item.key()), offset),
         Item::Handoff(i, d) => handoff_row(k, i, d, offset),
+        Item::Ran(r) => ran_view(s, k, r, card, offset),
     }
+}
+
+/// A finished or declined command: ▸, "$ title" over "→ exit 0" (green), "exit N" (red) or
+/// "declined", the agent and the time. Opened, it is the command's card: the full command, and
+/// the finished terminal (Show output) while the app still has it, else the shared output tail;
+/// with Details… while the app keeps the run.
+fn ran_view(s: &App, k: &Kit, r: &Ran, open: bool, offset: i64) -> El {
+    let fkey = format!("feed-{}", r.key);
+    let key = r.key.clone();
+    // This session's run: the copy its terminal kept, with the exit the terminal saw.
+    let live = s.command_item(&r.agent_id, &r.item_id).filter(|i| i.command.is_some());
+    let c = live.as_ref().and_then(|i| i.command.as_ref()).unwrap_or(&r.command);
+    if open {
+        let k2 = key.clone();
+        let mut acts = row().key(format!("{fkey}-acts")).gap(6.0).center_y();
+        if live.is_some() {
+            let (a, i) = (r.agent_id.clone(), r.item_id.clone());
+            acts = acts.child(
+                small_button("Details…", ButtonVariant::Ghost)
+                    .help("Why, where it ran, who proposed it, and whether its output went back")
+                    .on_press(move |s: &mut App| s.open_need(&a, &i))
+                    .build(k)
+                    .key(format!("{fkey}-details")),
+            );
+        }
+        acts = acts.child(
+            icon_action(&FOLD, "Fold", "Fold back to one line")
+                .on_press(move |s: &mut App| s.feed.toggle_open(&k2))
+                .build(k)
+                .key(format!("{fkey}-fold")),
+        );
+        let card = command::card(s, k, &format!("{fkey}-card"), &r.agent_id, &r.agent_name, &r.item_id, &r.title, c);
+        return col().key(fkey).w_full().gap(6.0).child(card).child(acts);
+    }
+    let first = if r.title.trim().is_empty() { &c.command } else { &r.title };
+    let (status, ink) = match command::phase(c) {
+        Phase::Ended(0) => ("→ exit 0".to_string(), k.c.success.icon),
+        Phase::Ended(code) => (format!("exit {code}"), k.c.danger.icon),
+        Phase::Lost => ("result lost".to_string(), k.c.danger.icon),
+        Phase::Declined if c.run.is_some() => ("stopped waiting".to_string(), k.c.text_faint),
+        _ => ("declined".to_string(), k.c.text_faint),
+    };
+    let what = col()
+        .gap(2.0)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .center_y()
+                .child(text("$").font(k.ty.small_medium.mono()).color(k.c.text_faint))
+                .child(ui::line(text(view::one_line(first, 160)).key(format!("{fkey}-title")).font(k.ty.small).color(k.c.text_base)).grow(1.0)),
+        )
+        .child(text(status).key(format!("{fkey}-status")).font(k.ty.small_medium.mono()).color(ink));
+    row()
+        .key(fkey.clone())
+        .role("button")
+        .label(format!("Expand: {}", view::one_line(first, 80)))
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .w_full()
+        .gap(8.0)
+        .px(14.0)
+        .py(6.0)
+        .radius(8.0)
+        .center_y()
+        .hover_fill(k.c.surface_raised_hover)
+        .on_press(move |s: &mut App| s.feed.toggle_open(&key))
+        .child(rune::icon(&glyphs::CARET_RIGHT, 12.0).color(k.c.icon_muted).key(format!("{fkey}-expand")))
+        .child(what)
+        .child(text(r.agent_name.clone()).font(k.ty.small_medium).color(k.c.text_muted).truncate().max_w(140.0).shrink())
+        .child(text(clock(&r.time, offset)).font(k.ty.small).color(k.c.text_faint))
 }
 
 /// "Research → Helm: title": a click opens the handoff file in the panel.
@@ -2007,6 +2139,7 @@ mod tests {
                 Item::Needs(i, ..) => format!("needs:{}", i.entry_id),
                 Item::Lines(l) => format!("{:?}:{}", l.kind, l.lines.len()),
                 Item::Handoff(i, d) => format!("handoff:{}:{}>{}", i.entry_id, d.from_agent_id, d.to_agent_id),
+                Item::Ran(r) => r.key.clone(),
             })
             .collect()
     }
@@ -2152,6 +2285,62 @@ mod tests {
         );
         let items = [open, answered, empty, answer];
         assert_eq!(kinds(&feed(&items)), ["needs:c"]);
+    }
+
+    fn command_card(id: &str, t: &str, item: &str, extra: serde_json::Value) -> DispatchItem {
+        let mut c = json!({ "command": "mise run deploy", "why": "ship", "shell": "zsh", "cwd": "/tmp", "proposedBy": "ops-agent",
+                            "proposedAt": t });
+        if let (Some(o), Some(e)) = (c.as_object_mut(), extra.as_object()) {
+            o.extend(e.clone());
+        }
+        helm(id, t, "helm-needs-you", json!({ "agentId": "ops", "agentName": "Ops", "items": [{ "id": item, "text": "Deploy", "command": c }] }))
+    }
+
+    #[test]
+    fn finished_and_declined_commands_fold_into_compact_rows_at_their_end() {
+        let ran = |code: i64, at: &str| {
+            json!({ "run": { "startedAt": "x", "cwd": "/tmp", "resultDir": "/r", "exitCode": code, "endedAt": at,
+                                                    "outputTail": "ok" } })
+        };
+        let items = [
+            command_card("c1", "2026-11-24T17:00:00Z", "ok", ran(0, "2026-11-24T17:40:00Z")),
+            // The same item again on a later entry: still one row.
+            command_card("c2", "2026-11-24T17:10:00Z", "ok", ran(0, "2026-11-24T17:40:00Z")),
+            command_card("c3", "2026-11-24T17:20:00Z", "bad", ran(2, "2026-11-24T17:25:00Z")),
+            command_card("c4", "2026-11-24T17:30:00Z", "no", json!({ "declined": { "at": "2026-11-24T17:31:00Z" } })),
+            command_card("c5", "2026-11-24T17:35:00Z", "open", json!({})),
+        ];
+        let f = feed(&items);
+        assert_eq!(kinds(&f), ["ran-ops-bad", "ran-ops-no", "needs:c5", "ran-ops-ok"]);
+        assert_eq!(f[3].time(), "2026-11-24T17:40:00Z", "at the time it ended");
+    }
+
+    #[test]
+    fn a_finished_run_row_expands_into_its_card_with_output() {
+        let mut rt = scene(|s| {
+            s.items = vec![
+                command_card(
+                    "c1",
+                    "2026-11-24T17:00:00Z",
+                    "ok",
+                    json!({ "run": { "startedAt": "x", "cwd": "/tmp", "resultDir": "/r", "exitCode": 0,
+                                     "endedAt": "2026-11-24T17:01:00Z", "outputTail": "deployed v42" } }),
+                ),
+                command_card("c2", "2026-11-24T17:02:00Z", "no", json!({ "declined": { "at": "2026-11-24T17:03:00Z" } })),
+            ];
+        });
+        assert!(rt.find("feed-ran-ops-ok-status").is_some(), "compact row");
+        assert!(rt.find("feed-ran-ops-no-status").is_some(), "declined row");
+        assert!(rt.find("feed-ran-ops-ok-card-tail").is_none());
+        click(&mut rt, "feed-ran-ops-ok");
+        assert!(rt.find("feed-ran-ops-ok-card-code").is_some(), "the full command");
+        assert!(rt.find("feed-ran-ops-ok-card-tail").is_some(), "the shared output tail");
+        assert!(rt.state.feed.is_open("ran-ops-ok"));
+        click(&mut rt, "feed-ran-ops-no");
+        assert!(rt.state.feed.is_open("ran-ops-no"), "a declined row expands too");
+        click(&mut rt, "feed-ran-ops-ok-fold");
+        assert!(!rt.state.feed.is_open("ran-ops-ok"), "fold toggled");
+        assert!(rt.find("feed-ran-ops-ok-card-code").is_none(), "folded");
     }
 
     #[test]
