@@ -64,7 +64,7 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
     // The agent's own thread (state, cost, last reply) right under the header: the first thing
     // to read. Threads keep their list at the bottom.
     if let Some(d) = detail {
-        body = body.child(col().key("agent-thread").gap(6.0).child(label(k, "Agent thread")).child(thread_row(s, k, &d.thread)));
+        body = body.child(col().key("agent-thread").gap(6.0).child(label(k, "Captain thread")).child(thread_row(s, k, &d.thread)));
     }
     if let Some(c) = digest {
         let dg = &c.digest;

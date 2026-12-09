@@ -1414,6 +1414,9 @@
 						},
 						"questionThinking": {
 							"$ref": "#/$defs/ThinkingLevel"
+						},
+						"activity": {
+							"type": "string"
 						}
 					},
 					"required": [
@@ -1422,7 +1425,8 @@
 						"thread",
 						"threadAllowed",
 						"question",
-						"questionThinking"
+						"questionThinking",
+						"activity"
 					],
 					"additionalProperties": true
 				},
@@ -6046,6 +6050,22 @@
 			],
 			"additionalProperties": true
 		},
+		"ActivitySummary": {
+			"type": "object",
+			"properties": {
+				"text": {
+					"type": "string"
+				},
+				"at": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"text",
+				"at"
+			],
+			"additionalProperties": true
+		},
 		"ThreadActivity": {
 			"type": "object",
 			"properties": {
@@ -6094,6 +6114,9 @@
 				},
 				"progress": {
 					"$ref": "#/$defs/ThreadProgress"
+				},
+				"summary": {
+					"$ref": "#/$defs/ActivitySummary"
 				}
 			},
 			"required": [
@@ -6300,7 +6323,8 @@
 				"thread",
 				"compaction",
 				"summary",
-				"classifier"
+				"classifier",
+				"activity"
 			]
 		},
 		"UsageByRole": {
@@ -14393,6 +14417,16 @@
 						},
 						"questionThinking": {
 							"type": "string"
+						},
+						"activity": {
+							"anyOf": [
+								{
+									"type": "string"
+								},
+								{
+									"type": "null"
+								}
+							]
 						}
 					},
 					"additionalProperties": true

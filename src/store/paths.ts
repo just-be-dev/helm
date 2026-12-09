@@ -38,6 +38,8 @@ export interface HelmPaths {
 	/** `agents/` (`agents/` before the agents rename, `migrate-agents.ts`). */
 	agentsDir: string;
 	worktreesDir: string;
+	/** Session files of helmd's activity-summary calls (`models.activity`), kept a day for the usage ledger. */
+	activitySessions: string;
 	/** Images of user messages, stored once by content (`<sha256>.<ext>`, DESIGN.md "Images"). */
 	attachments: string;
 }
@@ -125,6 +127,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		agentsDir: join(home, AGENTS_DIR),
 		worktreesDir: join(home, "worktrees"),
 		attachments: join(home, "attachments"),
+		activitySessions: join(home, "activity", "sessions"),
 	};
 }
 

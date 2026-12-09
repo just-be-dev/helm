@@ -15,6 +15,7 @@ import {
 	ACTIVITY_MAX_STEPS,
 	ACTIVITY_RECENT_STEPS,
 	type ActivityStep,
+	type ActivitySummary,
 	COMPACTION_STATUS_KEY,
 	type ThreadActivity,
 } from "../../protocol/activity.ts";
@@ -189,6 +190,12 @@ interface Track {
 	costUsd: number;
 	steps: ActivityStep[];
 	tools: ActiveTool[];
+	/** Bumped on every new step or assistant text: the activity summarizer's "changed since". */
+	rev: number;
+	/** The latest assistant text of this run (clipped). */
+	lastText?: string;
+	/** The model-written summary of this run (`models.activity`). */
+	summary?: ActivitySummary;
 	/** The open "summarising context in the background" step (Helm's compaction status). */
 	summarising?: { step: ActivityStep; startedMs: number };
 	/** A compaction_start without its compaction_end yet. */
@@ -249,6 +256,7 @@ export class ActivityTracker {
 
 	private addStep(t: Track, step: ActivityStep): void {
 		t.steps.push(step);
+		t.rev++;
 		if (t.steps.length > ACTIVITY_MAX_STEPS) t.steps.splice(0, t.steps.length - ACTIVITY_MAX_STEPS);
 	}
 
@@ -263,6 +271,7 @@ export class ActivityTracker {
 			costUsd: 0,
 			steps: [],
 			tools: [],
+			rev: 0,
 		};
 		this.tracks.set(threadId, t);
 		return t;
@@ -370,6 +379,11 @@ export class ActivityTracker {
 				const t = this.tracks.get(threadId);
 				const m = e.message;
 				if (!t || m?.role !== "assistant") return false;
+				const said = assistantText(m.content);
+				if (said && !t.runEndedAt) {
+					t.lastText = said.length > 1500 ? `${said.slice(0, 1500)}…` : said;
+					t.rev++;
+				}
 				const cost = m.usage?.cost?.total;
 				if (typeof cost !== "number" || !Number.isFinite(cost) || cost === 0) return false;
 				t.costUsd += cost;
@@ -458,6 +472,7 @@ export class ActivityTracker {
 		const since = t?.runStartedAt;
 		if (thread.progress && (!since || thread.progress.at >= since)) out.progress = { ...thread.progress };
 		const live = t && !t.runEndedAt && thread.state === "running";
+		if (live && t.summary) out.summary = { ...t.summary };
 		if (t?.runStartedAt) out.runStartedAt = t.runStartedAt;
 		if (t?.runEndedAt) out.runEndedAt = t.runEndedAt;
 		if (live) {
@@ -506,6 +521,36 @@ export class ActivityTracker {
 			);
 	}
 
+	/**
+	 * What the activity summarizer reads of a running thread: its title, its newest steps and
+	 * assistant text, and `rev` (changes whenever they do). Undefined when it is not running.
+	 */
+	summaryInput(threadId: string): { rev: number; title: string; steps: string[]; lastText?: string } | undefined {
+		const thread = this.store.getThread(threadId);
+		const t = this.tracks.get(threadId);
+		if (!thread || !t || t.runEndedAt || thread.state !== "running") return undefined;
+		const title = thread.role === "agent" ? (this.store.getAgent(thread.agentId)?.name ?? thread.name) : thread.name;
+		return {
+			rev: t.rev,
+			title,
+			steps: t.steps.slice(-10).map((s) => s.text),
+			...(t.lastText ? { lastText: t.lastText } : {}),
+		};
+	}
+
+	/** Running thread ids with a live run. */
+	runningIds(): string[] {
+		return [...this.tracks.values()].filter((t) => !t.runEndedAt).map((t) => t.threadId);
+	}
+
+	/** Store a summary for the thread's current run (ignored when the run ended). */
+	setSummary(threadId: string, text: string): void {
+		const t = this.tracks.get(threadId);
+		if (!t || t.runEndedAt) return;
+		t.summary = { text, at: this.iso() };
+		this.changed();
+	}
+
 	/** One thread with all kept steps (its last run when it is not running), or undefined. */
 	get(threadId: string): ThreadActivity | undefined {
 		const thread = this.store.getThread(threadId);
@@ -534,7 +579,21 @@ interface PiEventLike {
 	aborted?: unknown;
 	result?: unknown;
 	errorMessage?: unknown;
-	message?: { role?: string; usage?: { cost?: { total?: number } } };
+	message?: { role?: string; content?: unknown; usage?: { cost?: { total?: number } } };
+}
+
+/** The text parts of an assistant message's content, joined. */
+function assistantText(content: unknown): string {
+	if (typeof content === "string") return content.trim();
+	if (!Array.isArray(content)) return "";
+	const parts: string[] = [];
+	for (const part of content) {
+		if (part && typeof part === "object" && (part as { type?: unknown }).type === "text") {
+			const text = (part as { text?: unknown }).text;
+			if (typeof text === "string" && text.trim()) parts.push(text.trim());
+		}
+	}
+	return parts.join("\n");
 }
 
 // ------------------------------------------------------------------ throttling

@@ -147,6 +147,8 @@ pub struct App {
     pub agents_collapsed: bool,
     /// The `icon` scene: draw only the app icon (`mise run app:icon` renders Helm.icns from it).
     pub icon_only: bool,
+    /// The video-artifact spike (`video_spike.rs`, scene `video-spike`): replaces the whole view.
+    pub video_spike: Option<Box<crate::video_spike::VideoSpike>>,
     /// Orchestrator as a feed (`feed.rs`): the transcript toggle and the rows opened into cards.
     pub feed: crate::feed::FeedState,
     /// The Settings view's state (`settings.rs`).
@@ -254,6 +256,7 @@ impl Default for App {
             dispatch_toggled: Default::default(),
             agents_collapsed: false,
             icon_only: false,
+            video_spike: None,
             feed: Default::default(),
             settings: Default::default(),
             agent_settings: Default::default(),
@@ -296,7 +299,7 @@ pub fn dispatch_error_text(e: &crate::client::RpcError) -> String {
         codes::OFFLINE => "not connected to helmd".into(),
         // helmd from before the Orchestrator host (WP10): it has no dispatch.* methods.
         codes::METHOD_NOT_FOUND => {
-            "this helmd is older than the app and cannot host Orchestrator: restart it from a checkout that has the Orchestrator host (helm daemon stop, then helm daemon start)".into()
+            "this helmd is older than the app and cannot host Admiral: restart it from a checkout that has the Admiral host (helm daemon stop, then helm daemon start)".into()
         }
         _ => e.message.clone(),
     }
@@ -1561,7 +1564,7 @@ mod tests {
         let mut s = with_agents();
         type_text(&mut s, "@garden");
         let (_, rows) = s.mention().expect("popup");
-        assert_eq!(rows.last().unwrap().label, "Create agent “garden”");
+        assert_eq!(rows.last().unwrap().label, "Create captain “garden”");
         assert!(s.mention_key(&key(rune::Key::Enter)));
         assert_eq!(s.draft.text, "@garden ");
         assert_eq!(s.mention_address(), Some(mention::Address::Create("garden".into())));
@@ -1648,7 +1651,7 @@ mod tests {
         s.dispatch.notices = vec![DispatchNotice {
             id: "n".into(),
             level: "info".into(),
-            text: "2 agents".into(),
+            text: "2 captains".into(),
             time: "2026-01-01T00:00:02Z".into(),
             actions: Vec::new(),
         }];

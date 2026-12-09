@@ -24,7 +24,7 @@ pub(super) fn sidebar(s: &App, k: &Kit) -> El {
             _ => "not running".into(),
         }
     };
-    let mut dispatch = SidebarRow::new("Orchestrator")
+    let mut dispatch = SidebarRow::new("Admiral")
         .icon(&CHAT)
         .subtitle(dispatch_detail)
         .height(44.0)
@@ -41,7 +41,7 @@ pub(super) fn sidebar(s: &App, k: &Kit) -> El {
     }
     let agents: Vec<&AgentDigest> = s.status.as_ref().map(|st| st.agents.iter().filter(|c| c.state != "archived").collect()).unwrap_or_default();
     let rows = agents.iter().map(|c| agent_row(s, k, c));
-    let section = SidebarSection::new("Agents")
+    let section = SidebarSection::new("Captains")
         .key("agents")
         .count(agents.len())
         .collapsed(s.agents_collapsed)

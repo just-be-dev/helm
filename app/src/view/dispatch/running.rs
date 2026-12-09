@@ -1,6 +1,7 @@
 //! Orchestrator pane: the running strip (what the agents are doing now).
 
 use crate::activity;
+use crate::activity::NowLine;
 use crate::state::App;
 use crate::ui;
 use crate::view::dot;
@@ -44,13 +45,12 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
             .child(dot(if a.queued() || a.paused() { k.c.text_faint } else { k.c.text_accent }))
             .child(text(a.label()).font(k.ty.small_medium).color(k.c.text_base).truncate().w(150.0).shrink());
         let r = if a.paused() { r.child(Badge::new("paused").variant(BadgeVariant::Subtle).build(k)) } else { r };
-        // The thread's own progress line (`progress` tool) stands in for the live step, which the
-        // inspector still shows.
-        let now_line = match &a.progress {
-            Some(p) if !a.paused() => {
-                text(p.text.clone()).key(format!("activity-progress-{}", a.thread_id)).font(k.ty.small_medium).color(k.c.text_base)
-            }
-            _ => text(if a.paused() { String::new() } else { a.doing.clone() }).font(k.ty.small).color(doing_color),
+        // The thread's own progress line (`progress` tool), else a fresh model summary, stands in for
+        // the live step, which the inspector still shows.
+        let now_line = match a.now_line(now) {
+            NowLine::Progress(p) => text(p).key(format!("activity-progress-{}", a.thread_id)).font(k.ty.small_medium).color(k.c.text_base),
+            NowLine::Summary(s) => text(s).key(format!("activity-summary-{}", a.thread_id)).font(k.ty.small).color(k.c.text_base),
+            NowLine::Step(step) => text(step).font(k.ty.small).color(doing_color),
         };
         let r = r
             .child(now_line.truncate().grow(1.0).shrink())
@@ -100,5 +100,35 @@ mod tests {
         settle(&mut rt);
         assert!(rt.find("activity-progress-t-1").is_some(), "the progress line shows");
         assert!(rt.find("activity-progress-t-0").is_none(), "none without one");
+    }
+
+    fn iso(ms: i64) -> String {
+        crate::activity::format_iso_ms(ms)
+    }
+
+    #[test]
+    fn now_line_prefers_progress_then_a_fresh_summary_then_the_step() {
+        let now = crate::activity::parse_iso_ms("2026-01-01T10:00:00.000Z").unwrap();
+        assert_eq!(iso(now), "2026-01-01T10:00:00.000Z");
+        let mut a = ThreadActivity { doing: "thinking".into(), ..Default::default() };
+        assert_eq!(a.now_line(now), NowLine::Step("thinking".into()));
+        a.summary = Some(crate::activity::ActivitySummary { text: "writing store tests".into(), at: iso(now - 30_000) });
+        assert_eq!(a.now_line(now), NowLine::Summary("writing store tests".into()));
+        a.summary.as_mut().unwrap().at = iso(now - 180_000);
+        assert_eq!(a.now_line(now), NowLine::Step("thinking".into()), "a stale summary gives way");
+        a.summary.as_mut().unwrap().at = iso(now);
+        a.progress = Some(crate::protocol::ThreadProgress { text: "tests green".into(), ..Default::default() });
+        assert_eq!(a.now_line(now), NowLine::Progress("tests green".into()));
+    }
+
+    #[test]
+    fn a_fresh_summary_shows_in_its_row() {
+        let mut s = App::default();
+        s.activity = threads(2);
+        s.activity[0].summary = Some(crate::activity::ActivitySummary { text: "testing video overlay".into(), at: iso(activity::now_ms()) });
+        let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+        settle(&mut rt);
+        assert!(rt.find("activity-summary-t-0").is_some());
+        assert!(rt.find("activity-summary-t-1").is_none());
     }
 }

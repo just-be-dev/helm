@@ -192,7 +192,7 @@ impl App {
             "off" => "disable",
             _ => "inherit",
         };
-        self.call_settings_mcp(json!({ key: [server] }), Some("Saved. Agents, threads and Orchestrator get it from their next run."));
+        self.call_settings_mcp(json!({ key: [server] }), Some("Saved. Captains, threads and Admiral get it from their next run."));
     }
 
     /// Drop the whole Helm-wide `pi.mcp`.
@@ -232,7 +232,7 @@ impl App {
             s.settings.saving = None;
             match reply {
                 Ok(v) => {
-                    s.settings.saved = Some("Saved. New agents use it from now on.".into());
+                    s.settings.saved = Some("Saved. New captains use it from now on.".into());
                     s.apply_settings(v);
                 }
                 Err(e) => s.settings.error = Some(settings_error(&e)),
@@ -273,7 +273,7 @@ impl App {
                     s.settings.saved = Some(if changed == 0 {
                         "Nothing changed.".into()
                     } else {
-                        "Saved. Orchestrator uses it from the next message; no restart needed.".into()
+                        "Saved. Admiral uses it from the next message; no restart needed.".into()
                     });
                     s.apply_settings(v);
                 }
@@ -441,7 +441,7 @@ fn classifiers_view(s: &App, k: &Kit) -> El {
             .gap(8.0)
             .center_y()
             .child(
-                text("Test asks Orchestrator for /helm-doctor --live: one real classifier call.")
+                text("Test asks Admiral for /helm-doctor --live: one real classifier call.")
                     .font(k.ty.small)
                     .color(k.c.text_faint)
                     .wrap()
@@ -496,7 +496,7 @@ fn projects_root_view(s: &App, k: &Kit) -> El {
         .border(1.0, k.c.border_weak)
         .child(text("Projects root").font(k.ty.body_medium).color(k.c.text_strong))
         .child(
-            text("Where your projects live. A agent created with a bare project name (\"shell\") gets <root>/shell, and Helm creates a missing project folder itself. Leave empty to use ~/Code when it exists.")
+            text("Where your projects live. A captain created with a bare project name (\"shell\") gets <root>/shell, and Helm creates a missing project folder itself. Leave empty to use ~/Code when it exists.")
                 .font(k.ty.small)
                 .color(k.c.text_muted)
                 .wrap(),
@@ -539,7 +539,7 @@ fn mcp_view(s: &App, k: &Kit) -> El {
             crate::mcp_list::McpList {
                 key: "settings-mcp",
                 title: "Servers",
-                blurb: "Applies to every agent, thread and Orchestrator from their next run. An agent's own Tools settings can override this.",
+                blurb: "Applies to every captain, thread and Admiral from their next run. A captain's own Tools settings can override this.",
                 scope: crate::mcp_list::Scope::AllAgents,
                 servers: &r.servers,
                 warnings: &r.warnings,
@@ -609,7 +609,7 @@ pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(text("Classifier credentials").font(k.ty.body_medium).color(k.c.text_strong))
             .child(
                 text(format!(
-                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where Orchestrator finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the profile Orchestrator and its router use."
+                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where Admiral finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the profile Admiral and its router use."
                 ))
                 .font(k.ty.ui)
                 .color(k.c.text_muted)

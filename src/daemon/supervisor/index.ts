@@ -5,7 +5,11 @@
 
 import { join } from "node:path";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
+import { ENV } from "../../protocol/env.ts";
+import { profileChildEnv } from "../../store/profiles.ts";
+import { type ModelRunner, piModelRunner } from "../work/summarize.ts";
 import { ActivityTracker } from "./activity.ts";
+import { ActivitySummarizer } from "./activity-summary.ts";
 import { registerActivityHandlers } from "./activity-handlers.ts";
 import { registerArtifactHandlers } from "./artifact-handlers.ts";
 import { registerCommandHandlers } from "./commands.ts";
@@ -38,6 +42,10 @@ export interface SupervisorPluginOptions extends SupervisorOptions {
 	commandPidGoneMs?: number;
 	/** Finds and kills processes threads' shell commands left running (`shells.ts`). Default: one on `run/shells`; null: none. */
 	shells?: ShellReaper | null;
+	/** Runs activity-summary calls (`models.activity`). Default: a short-lived Pi child; null: no summaries. */
+	activityRunner?: ModelRunner | null;
+	/** How often the activity summarizer looks (default 10 s). */
+	activityTickMs?: number;
 	/** How often the long tool-call watchdog looks (default 30 s). */
 	toolWatchdogTickMs?: number;
 	/** Receives the running parts (tests drive the scheduler and inspect runners). */
@@ -83,6 +91,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 		const activity = new ActivityTracker(ctx.store);
 		const offChildren = supervisor.watchChildren((threadId, event) => activity.onChildEvent(threadId, event));
 		const offActivity = registerActivityHandlers(ctx, activity);
+		const offSummaries = startActivitySummaries(ctx, activity, options);
 		const offLeftovers = watchLeftovers(ctx, supervisor, shells, options.toolWatchdogTickMs ?? 30_000);
 		ctx.setRuntimeStats(() => supervisor.stats());
 		const offBusy = ctx.lifecycle.addBusyCheck("supervisor", () => supervisor.busyThreads());
@@ -119,6 +128,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			offPause();
 			offChildren();
 			offActivity();
+			offSummaries();
 			offLeftovers();
 			offArtifacts();
 			scheduler.stop();
@@ -126,6 +136,40 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			digests.dispose();
 		};
 	};
+}
+
+/** The activity summarizer (`activity-summary.ts`) on a timer; returns its stop. */
+function startActivitySummaries(
+	ctx: DaemonContext,
+	activity: ActivityTracker,
+	options: SupervisorPluginOptions,
+): () => void {
+	if (options.activityRunner === null) return () => undefined;
+	const log = ctx.log.child("activity");
+	const run: ModelRunner =
+		options.activityRunner ??
+		((call, signal) => {
+			const config = ctx.config();
+			const piBin = process.env[ENV.piBin];
+			return piModelRunner(ctx.piChildFactory, {
+				command: piBin && piBin.length > 0 ? piBin : config.pi.command,
+				extraArgs: [...config.pi.extraArgs],
+				timeoutMs: 60_000,
+				name: "Helm activity summary",
+			})(call, signal);
+		});
+	const summarizer = new ActivitySummarizer({
+		tracker: activity,
+		model: () => ctx.config().models.activity,
+		run,
+		env: (threadId) => {
+			const agentId = ctx.store.getThread(threadId)?.agentId;
+			return profileChildEnv(ctx.paths, agentId ? ctx.store.getAgent(agentId)?.profile : undefined);
+		},
+		sessionsDir: ctx.paths.activitySessions,
+		log: { info: (m) => log.info(m), warn: (m) => log.warn(m) },
+	});
+	return summarizer.start(options.activityTickMs ?? 10_000);
 }
 
 /**

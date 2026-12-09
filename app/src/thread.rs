@@ -258,7 +258,7 @@ pub fn card_of(text: &str) -> Option<(String, String, String)> {
         let title = if first.starts_with("Thread reports") || first.starts_with("Crew reports") { "Thread reports" } else { "Thread report" };
         return Some((title.into(), ids.join(", "), body.trim().to_string()));
     }
-    if first.starts_with("You are the new agent") || first.starts_with("You are the new captain") {
+    if first.starts_with("You are the new captain") || first.starts_with("You are the new captain") {
         let name = first.split('"').nth(1).unwrap_or("").to_string();
         return Some(("Agent brief".into(), name, rest.to_string()));
     }
@@ -1112,7 +1112,7 @@ mod tests {
         assert_eq!((t.as_str(), sub.as_str()), ("Thread reports", "h-1, h-2"));
         let (t, sub, _) = card_of("[helm] You are the new captain \"Warp\" (id `warp`). First turn.").unwrap();
         assert_eq!((t.as_str(), sub.as_str()), ("Agent brief", "Warp"));
-        let (t, sub, _) = card_of("[helm] You are the new agent \"Warp\" (id `warp`).").unwrap();
+        let (t, sub, _) = card_of("[helm] You are the new captain \"Warp\" (id `warp`).").unwrap();
         assert_eq!((t.as_str(), sub.as_str()), ("Agent brief", "Warp"));
         let (t, _, _) = card_of("[helm] Thread report\n\n## X (`h-9`) finished").unwrap();
         assert_eq!(t, "Thread report");

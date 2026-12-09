@@ -2138,6 +2138,16 @@ widget and `/activity`, the app in its activity strip and thread panel. Orchestr
 thread `thread.created`/`thread.reply`/`thread.state` events into lifecycle notices (entries, not
 model context, skipped during catch-up).
 
+*Activity summaries* (`src/daemon/supervisor/activity-summary.ts`): a cheap model
+(`models.activity`, default `pi-sub-anthropic/claude-haiku-4-5`, thinking off; `null` turns it
+off) says in at most 8 words what each running thread is doing, from its title, last 10 steps and
+latest assistant text (about 2k tokens). helmd looks every 10 s and calls for a thread only when
+those changed since its last summary and that summary is at least 50 s old, one call at a time,
+never for idle threads. The text lands on `ThreadActivity.summary { text, at }` (this run only).
+The app's activity box shows the thread's progress line, else a summary under 2 minutes old
+(`ACTIVITY_SUMMARY_FRESH_MS`), else the raw step. Calls run in `activity/sessions/` (kept a day)
+and count in the usage ledger as role `activity`.
+
 *Settings:* `settings.get` (Orchestrator and CLI) and `settings.setCredentials { set?, clear? }` (CLI
 only: the Helm app) manage the classifier's provider credentials (`src/protocol/settings.ts`,
 helmd's `src/daemon/settings/`). They are stored in Pi's own `auth.json`
@@ -2159,7 +2169,7 @@ app's Costs view, `helm costs` and Orchestrator's `/costs`. `usage.summary { ran
 | "30d" | "all", agentId?, topThreads? }` (dispatch and CLI; children are refused) returns the
 total (`calls`, input/output/cache-read/cache-write tokens, `costUsd`) and `cacheReadShare`
 (cache reads / all prompt tokens), then the same totals `byRole` (`dispatch`, `agent`, `thread`,
-`compaction`, `summary`, `classifier`, always all six), `byModel`, `byAgent` (with its name and whether it
+`compaction`, `summary`, `classifier`, `activity`, always all seven), `byModel`, `byAgent` (with its name and whether it
 is archived), `byThread` (the top `topThreads`, default 20, with name, role, kind, model, state,
 archived and the compaction share; `threadCount` says how many there were), and `trend`: one
 point per local hour for `today`, per local day otherwise (every day of the range, zero ones
