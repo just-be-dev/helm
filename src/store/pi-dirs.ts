@@ -157,7 +157,7 @@ export interface PiEnvInput {
 	profileId?: string;
 	/** config.json `pi.mcp`. */
 	helm?: PiMcpConfig;
-	/** The agent's `pi.mcp` (undefined for Dispatch). */
+	/** The agent's `pi.mcp` (undefined for Orchestrator). */
 	agent?: PiMcpConfig;
 	env?: NodeJS.ProcessEnv;
 }
@@ -175,7 +175,7 @@ function layersOf(input: PiEnvInput): McpLayer[] {
 	];
 }
 
-/** Plan (without writing) the directory for an agent or Dispatch; prepares the profile's directory. */
+/** Plan (without writing) the directory for an agent or Orchestrator; prepares the profile's directory. */
 export function planChildPiDir(paths: HelmPaths, input: PiEnvInput): PiDirPlan {
 	return planPiDir(paths, baseDirFor(paths, input).baseDir, layersOf(input));
 }
@@ -240,7 +240,7 @@ export function gcPiDirs(
 	return removed;
 }
 
-/** For Dispatch: the Helm-wide layer over Pi's own directory. */
+/** For Orchestrator: the Helm-wide layer over Pi's own directory. */
 export function dispatchPiInput(helm: PiMcpConfig | undefined, env?: NodeJS.ProcessEnv): PiEnvInput {
 	return { profileId: MAIN_PROFILE_ID, helm, ...(env ? { env } : {}) };
 }

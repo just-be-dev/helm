@@ -1,5 +1,5 @@
 /**
- * Needs-you items as Dispatch shows them: the list `/needs` opens (open items first, then the
+ * Needs-you items as Orchestrator shows them: the list `/needs` opens (open items first, then the
  * ones the user answered and the agent has not resolved yet), and the lines of one item in
  * context. Pure functions of the agents' digests, so the overlay and the text fallback (RPC
  * hosts) share them and tests drive them without a terminal.

@@ -1,9 +1,9 @@
 /**
  * helmd plugin: the usage ledger and `usage.summary` (the app's Costs view, `helm costs`, the
- * Dispatch's `/costs`). See `ledger.ts` for where the numbers come from.
+ * Orchestrator's `/costs`). See `ledger.ts` for where the numbers come from.
  *
  * The ledger reads its sources when a summary is asked for, a few seconds after a thread's turn
- * settles, and every few minutes (so Dispatch turns are recorded even when nobody looks). The first
+ * settles, and every few minutes (so Orchestrator turns are recorded even when nobody looks). The first
  * read after the ledger is created backfills everything the session files and the routing log
  * still hold.
  */

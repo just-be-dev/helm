@@ -27,7 +27,7 @@ export interface UsageRow {
 	/** How the calls were paid for, tagged when recorded; absent from rows written before the tag. */
 	billing?: UsageBilling;
 	/**
-	 * The profile whose login the calls ran on (`main` for Dispatch and the router), tagged when
+	 * The profile whose login the calls ran on (`main` for Orchestrator and the router), tagged when
 	 * recorded; absent from rows written before the tag (they count under the agent's profile now).
 	 */
 	profile?: string;

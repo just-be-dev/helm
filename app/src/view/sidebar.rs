@@ -1,4 +1,4 @@
-//! The sidebar: Dispatch, each agent's row, and the footer (helmd's state, costs, tools).
+//! The sidebar: Orchestrator, each agent's row, and the footer (helmd's state, costs, tools).
 
 use crate::client::Link;
 use crate::needs;
@@ -24,7 +24,7 @@ pub(super) fn sidebar(s: &App, k: &Kit) -> El {
             _ => "not running".into(),
         }
     };
-    let mut dispatch = SidebarRow::new("Dispatch")
+    let mut dispatch = SidebarRow::new("Orchestrator")
         .icon(&CHAT)
         .subtitle(dispatch_detail)
         .height(44.0)
@@ -111,7 +111,7 @@ fn footer(s: &App, k: &Kit) -> El {
     };
     let connected = matches!(s.link, Link::Connected { .. });
     // helmd's state folds into a dot while all is well (its version and the thread counts in the
-    // hover; Dispatch shows what runs); any other state says so in words.
+    // hover; Orchestrator shows what runs); any other state says so in words.
     let mut daemon_help = line.clone();
     if let Some(st) = &s.status {
         let counts = &st.counts;
@@ -164,7 +164,7 @@ fn footer(s: &App, k: &Kit) -> El {
                 .key("retry-helmd"),
         );
     }
-    // No network: one calm line and a retry button; Dispatch and the threads wait and go on by themselves.
+    // No network: one calm line and a retry button; Orchestrator and the threads wait and go on by themselves.
     if let Some(offline) = crate::network::footer(s, k) {
         c = c.child(offline);
     }

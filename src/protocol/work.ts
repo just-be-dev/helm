@@ -219,7 +219,7 @@ const oneLine = (text: string, max: number): string => {
 };
 
 /**
- * A summary as Markdown: the Drive's RECENT.md (`title`), `helm agent recent` and Dispatch's
+ * A summary as Markdown: the Drive's RECENT.md (`title`), `helm agent recent` and Orchestrator's
  * /recent. The recap paragraph first, then the pieces of work behind it under "Details". With
  * `context`, each entry quotes the user's first request and the first thread brief.
  */

@@ -15,7 +15,7 @@ use crate::state::{App, View};
 /// What a menu is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// The sidebar's Dispatch row.
+    /// The sidebar's Orchestrator row.
     Dispatch,
     /// An agent's sidebar row.
     Agent(String),

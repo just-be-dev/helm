@@ -1,5 +1,5 @@
 /**
- * What the Dispatch UI knows about Helm, and how helmd events change it. Pure: `applyEvent` takes a
+ * What the Orchestrator UI knows about Helm, and how helmd events change it. Pure: `applyEvent` takes a
  * snapshot and an event and returns the next snapshot plus whether a full resync is needed (an
  * event for an agent we have not seen, an agent created or removed, helmd restarted). The sync
  * controller (`sync.ts`) owns the I/O.
@@ -45,7 +45,7 @@ export interface UiSnapshot {
 	 * cards shown earlier say "resolved". Undefined: not loaded (a helmd before the record).
 	 */
 	needsHistory?: NeedsYouRecord[];
-	/** helmd was stopped on purpose (`helm daemon stop`): Dispatch will not start it again. */
+	/** helmd was stopped on purpose (`helm daemon stop`): Orchestrator will not start it again. */
 	stoppedOnPurpose?: boolean;
 }
 

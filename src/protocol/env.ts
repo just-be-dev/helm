@@ -1,6 +1,6 @@
 /**
  * Environment variables: the contract between helmd (which starts Pi children), the `helm`
- * launcher (which starts Dispatch), and the Helm extension (which reads them).
+ * launcher (which starts Orchestrator), and the Helm extension (which reads them).
  */
 
 import * as Schema from "effect/Schema";
@@ -27,13 +27,13 @@ export const ENV = {
 	node: "HELM_NODE",
 	/** Pi's prompt-cache retention: "long" asks Anthropic for the 1-hour cache. Set by helmd per role (`pi.cacheRetention`). */
 	cacheRetention: "PI_CACHE_RETENTION",
-	/** "1" in the Dispatch that helmd hosts for the Helm app (helmd restarts it; it does not `/reload` itself). */
+	/** "1" in the Orchestrator that helmd hosts for the Helm app (helmd restarts it; it does not `/reload` itself). */
 	dispatchHosted: "HELM_DISPATCH_HOSTED",
 } as const;
 
 /**
- * The names variables had before Dispatch was renamed (it was "the bridge"), read when the new
- * name is unset: a Dispatch an older helmd started has them, and keeps them across a `/reload`.
+ * The names variables had before Orchestrator was renamed (it was "the bridge"), read when the new
+ * name is unset: a Orchestrator an older helmd started has them, and keeps them across a `/reload`.
  */
 export const LEGACY_ENV = {
 	dispatchHosted: "HELM_BRIDGE_HOSTED",
@@ -44,7 +44,7 @@ export const LEGACY_ENV = {
 	agentId: "HELM_CAPTAIN_ID",
 } as const;
 
-/** Whether this process is the Dispatch helmd hosts for the Helm app (`HELM_DISPATCH_HOSTED`, or its legacy name). */
+/** Whether this process is the Orchestrator helmd hosts for the Helm app (`HELM_DISPATCH_HOSTED`, or its legacy name). */
 export function isHostedDispatch(env: NodeJS.ProcessEnv = process.env): boolean {
 	const value = env[ENV.dispatchHosted] || env[LEGACY_ENV.dispatchHosted];
 	return value === "1";

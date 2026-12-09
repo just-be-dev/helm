@@ -1,7 +1,7 @@
 /**
- * The Dispatch host (WP10, DESIGN.md "The Helm app"): helmd runs Dispatch as one Pi child for
- * clients without a terminal. The router, classifier, escalation and Dispatch commands are the
- * Dispatch extension's own code running in that child; the host only starts and stops it, forwards
+ * The Orchestrator host (WP10, DESIGN.md "The Helm app"): helmd runs Orchestrator as one Pi child for
+ * clients without a terminal. The router, classifier, escalation and Orchestrator commands are the
+ * Orchestrator extension's own code running in that child; the host only starts and stops it, forwards
  * what the user types, streams its turn, and relays its dialogs and notices to subscribers.
  */
 
@@ -42,7 +42,7 @@ import { checkReplyTo, resolveReplyTo } from "./reply-to.ts";
 import { joinReplyMarker } from "../../protocol/reply-to.ts";
 
 export interface DispatchHostOptions {
-	/** Stop Dispatch this long after it settled with no subscriber. Default `limits.idleStopSeconds`. */
+	/** Stop Orchestrator this long after it settled with no subscriber. Default `limits.idleStopSeconds`. */
 	idleStopMs?: number;
 	/** Cancel a dialog nobody answered after this long. Default 10 minutes. */
 	dialogTimeoutMs?: number;
@@ -94,7 +94,7 @@ export class DispatchHost {
 	};
 	private lastStreamAt = 0;
 	private disposed = false;
-	/** New extension code is on disk: stop Dispatch when it next goes idle (`recycle`). */
+	/** New extension code is on disk: stop Orchestrator when it next goes idle (`recycle`). */
 	private recycleWhenIdle = false;
 
 	constructor(ctx: DaemonContext, options: DispatchHostOptions = {}) {
@@ -144,7 +144,7 @@ export class DispatchHost {
 			try {
 				sub.push(event);
 			} catch (error) {
-				this.ctx.log.warn("Dispatch host: pushing an event failed", errorMessage(error));
+				this.ctx.log.warn("Orchestrator host: pushing an event failed", errorMessage(error));
 			}
 		}
 	}
@@ -180,7 +180,7 @@ export class DispatchHost {
 
 	// ------------------------------------------------------------------ the child
 
-	/** Start Dispatch if needed. */
+	/** Start Orchestrator if needed. */
 	async open(): Promise<DispatchHostState> {
 		await this.ensureChild();
 		this.scheduleIdle();
@@ -205,7 +205,7 @@ export class DispatchHost {
 		if (this.terminalDispatch()) {
 			throw new HelmError(
 				ErrorCode.Conflict,
-				"Dispatch is open in a terminal (`helm`); close it there first, so two Pi processes do not write the same session",
+				"Orchestrator is open in a terminal (`helm`); close it there first, so two Pi processes do not write the same session",
 			);
 		}
 		if (this.child) await this.stopChild();
@@ -224,7 +224,7 @@ export class DispatchHost {
 
 		// The Helm-wide MCP servers (config.json `pi.mcp`) over Pi's own directory.
 		const piDir = piChildEnv(paths, dispatchPiInput(config.pi.mcp));
-		for (const warning of piDir.warnings) this.ctx.log.warn(`Dispatch host: MCP servers: ${warning}`);
+		for (const warning of piDir.warnings) this.ctx.log.warn(`Orchestrator host: MCP servers: ${warning}`);
 		const env: Record<string, string> = {
 			...piDir.env,
 			...cacheRetentionEnv(config, "dispatch"),
@@ -245,7 +245,7 @@ export class DispatchHost {
 			command: piBin && piBin.length > 0 ? piBin : config.pi.command,
 			extraArgs: [...config.pi.extraArgs],
 			extensions: this.options.extensionPath ? [this.options.extensionPath] : [],
-			name: "Helm Dispatch",
+			name: "Helm Orchestrator",
 			startTimeoutMs: this.options.startTimeoutMs,
 			dialogHandler: (request) => this.askDialog(request),
 		});
@@ -258,7 +258,7 @@ export class DispatchHost {
 			try {
 				this.onChildEvent(child, event);
 			} catch (error) {
-				this.ctx.log.error(`Dispatch host: handling ${event.type} failed`, error);
+				this.ctx.log.error(`Orchestrator host: handling ${event.type} failed`, error);
 			}
 		});
 		try {
@@ -273,7 +273,7 @@ export class DispatchHost {
 			writeDispatchLaunchState(paths, applied);
 		} catch (error) {
 			const message = errorMessage(error);
-			this.ctx.log.error(`Dispatch host: could not start Dispatch: ${message}`);
+			this.ctx.log.error(`Orchestrator host: could not start Orchestrator: ${message}`);
 			if (this.child === child) {
 				this.childOff?.();
 				this.childOff = undefined;
@@ -281,10 +281,12 @@ export class DispatchHost {
 			}
 			await child.stop({ timeoutMs: 2000 }).catch(() => undefined);
 			this.setStatus("error", message);
-			throw new HelmError(ErrorCode.PiError, `could not start Dispatch: ${message}`);
+			throw new HelmError(ErrorCode.PiError, `could not start Orchestrator: ${message}`);
 		}
 		this.watchSession();
-		this.ctx.log.info(`Dispatch host: dispatch started (pid ${child.pid ?? "?"}, ${basename(this.sessionFile ?? "")})`);
+		this.ctx.log.info(
+			`Orchestrator host: dispatch started (pid ${child.pid ?? "?"}, ${basename(this.sessionFile ?? "")})`,
+		);
 		this.setStatus("ready");
 		this.markChanged();
 		return child;
@@ -316,14 +318,14 @@ export class DispatchHost {
 				for (const id of [...this.dialogs.keys()]) this.closeDialog(id, { cancelled: true });
 				if (event.expected) this.setStatus("stopped");
 				else {
-					const why = `Dispatch exited (${event.signal ?? `code ${event.code}`})${event.stderrTail ? `: ${event.stderrTail.trim().split("\n").slice(-3).join(" ")}` : ""}`;
-					this.ctx.log.warn(`Dispatch host: ${why}`);
+					const why = `Orchestrator exited (${event.signal ?? `code ${event.code}`})${event.stderrTail ? `: ${event.stderrTail.trim().split("\n").slice(-3).join(" ")}` : ""}`;
+					this.ctx.log.warn(`Orchestrator host: ${why}`);
 					this.setStatus("error", why);
 				}
 				break;
 			}
 			case "error":
-				this.ctx.log.warn(`Dispatch host: ${event.source} error: ${event.message}`);
+				this.ctx.log.warn(`Orchestrator host: ${event.source} error: ${event.message}`);
 				break;
 			case "ui":
 				this.onUi(event.request);
@@ -455,7 +457,7 @@ export class DispatchHost {
 		this.changedTimer.unref();
 	}
 
-	/** Custom entries Dispatch appends (agent replies, notices) produce no Pi event: watch the file. */
+	/** Custom entries Orchestrator appends (agent replies, notices) produce no Pi event: watch the file. */
 	private watchSession(): void {
 		this.unwatchSession();
 		const dir = this.ctx.paths.dispatchSessions;
@@ -467,7 +469,7 @@ export class DispatchHost {
 			});
 			this.watcher.on("error", () => this.unwatchSession());
 		} catch (error) {
-			this.ctx.log.warn("Dispatch host: cannot watch the session directory", errorMessage(error));
+			this.ctx.log.warn("Orchestrator host: cannot watch the session directory", errorMessage(error));
 		}
 	}
 
@@ -517,7 +519,7 @@ export class DispatchHost {
 				? await child.prompt(message.text, behavior ?? "steer", loaded)
 				: await child.prompt(message.text, undefined, loaded);
 		} catch (error) {
-			throw new HelmError(ErrorCode.PiError, `Dispatch did not take the message: ${errorMessage(error)}`);
+			throw new HelmError(ErrorCode.PiError, `Orchestrator did not take the message: ${errorMessage(error)}`);
 		}
 		this.markChanged();
 		this.scheduleIdle();
@@ -549,7 +551,7 @@ export class DispatchHost {
 	}
 
 	/**
-	 * Helm's extension code changed: stop the hosted Dispatch when it is idle, so the next message
+	 * Helm's extension code changed: stop the hosted Orchestrator when it is idle, so the next message
 	 * starts it on the new code; when busy, once it settles.
 	 */
 	recycle(): void {
@@ -561,8 +563,8 @@ export class DispatchHost {
 	private recycleIfIdle(): void {
 		if (!this.recycleWhenIdle || !this.child || this.isBusy()) return;
 		this.recycleWhenIdle = false;
-		this.ctx.log.info("Dispatch host: stopping Dispatch to load new extension code");
-		void this.stopChild().catch((error) => this.ctx.log.warn("Dispatch host: stop failed", errorMessage(error)));
+		this.ctx.log.info("Orchestrator host: stopping Orchestrator to load new extension code");
+		void this.stopChild().catch((error) => this.ctx.log.warn("Orchestrator host: stop failed", errorMessage(error)));
 	}
 
 	async stop(): Promise<boolean> {
@@ -647,8 +649,8 @@ export class DispatchHost {
 		this.idleTimer = setTimeout(() => {
 			this.idleTimer = undefined;
 			if (this.subscribers.size > 0 || this.busy || this.dialogs.size > 0 || this.child?.busy) return;
-			this.ctx.log.info("Dispatch host: stopping the idle Dispatch");
-			void this.stopChild().catch((error) => this.ctx.log.warn("Dispatch host: stop failed", errorMessage(error)));
+			this.ctx.log.info("Orchestrator host: stopping the idle Orchestrator");
+			void this.stopChild().catch((error) => this.ctx.log.warn("Orchestrator host: stop failed", errorMessage(error)));
 		}, this.idleStopMs());
 		this.idleTimer.unref();
 	}
@@ -666,9 +668,9 @@ export class DispatchHost {
 }
 
 /**
- * How images go to Dispatch: as image content of the user message, except with a slash command.
+ * How images go to Orchestrator: as image content of the user message, except with a slash command.
  * Pi hands an extension command only its argument text, so there the images' stored files are
- * appended to the text as paths, which Dispatch reads as attachments (like a path pasted in the
+ * appended to the text as paths, which Orchestrator reads as attachments (like a path pasted in the
  * terminal).
  */
 export function withImagePaths(

@@ -9,7 +9,7 @@ settled, and delete the file when it is empty.
 - **Clef through Cloudflare AI Gateway, including the authenticated gateway.** No Cloudflare
   credentials exist on the machines Helm was built on, so no live classifier call has been made
   and the `cf-aig-authorization` header (from `CLOUDFLARE_GATEWAY_TOKEN`, WP9) has never reached
-  Cloudflare. Every unaddressed message took the escalation path through the Dispatch model in the
+  Cloudflare. Every unaddressed message took the escalation path through the Orchestrator model in the
   live runs; the classifier path is covered with a scripted classifier against the real
   supervisor and with Pi's real transport against a fake `fetch`.
 - **Agent models other than Opus 5.5.** Haiku 4.5 needed the WP7 prompt changes and was re-run
@@ -23,21 +23,21 @@ settled, and delete the file when it is empty.
   1.6.0 (the version on the machine's `PATH`). Nothing else was tried.
 
 - **The Helm app (WP10) on platforms other than macOS.** Built and run on macOS (Apple
-  silicon, Rune's Metal backend) only. Verified there: helmd's Dispatch host with the real `pi` 1.6.0
-  (`test/live/dispatch-host.live.ts`: a Dispatch command handled without a model turn, an escalation
+  silicon, Rune's Metal backend) only. Verified there: helmd's Orchestrator host with the real `pi` 1.6.0
+  (`test/live/dispatch-host.live.ts`: a Orchestrator command handled without a model turn, an escalation
   to Haiku 4.5 streamed and read back from the session file), and the app itself against a real
   helmd through Rune's `--realtime --script` (`HELM_APP_CONNECT=1`): an agent created through the
-  Dispatch model, an `@notes` message typed in the composer routed by address, the agent's reply
+  Orchestrator model, an `@notes` message typed in the composer routed by address, the agent's reply
   drawn as a card, the agent pane and a thread transcript, and `/agent delete`'s confirmation
   relayed as a dialog. Not verified: a real window clicked by a person (the machine gave no
   accessibility or screen-recording permission), Linux.
 
 ## Known limits (accepted for now)
 
-- **The app's Dispatch and the terminal Dispatch take turns.** Two Pi processes must not write one
+- **The app's Orchestrator and the terminal Orchestrator take turns.** Two Pi processes must not write one
   session file, so `helm` refuses while the app is open and the host refuses while a terminal
-  Dispatch is connected (DESIGN.md "The Helm app"). The host recognises its own child by the pid in
-  `hello`; a `pi` started through a wrapper that does not exec would look like a terminal Dispatch.
+  Orchestrator is connected (DESIGN.md "The Helm app"). The host recognises its own child by the pid in
+  `hello`; a `pi` started through a wrapper that does not exec would look like a terminal Orchestrator.
 
 - **Children can act as the user.** Agent and thread children run model-written shell commands
   as the same user, with `HELM_HOME` in their environment; they can connect as `cli` (no token)
@@ -56,10 +56,10 @@ settled, and delete the file when it is empty.
   an agent reading a thread report, the report is in the session but the agent never acted on
   it. `thread.release { waitForTurn }` exists, but the CLI does not use it, because a Ctrl+C
   while waiting would leave the thread held.
-- Escalations the Dispatch model answers without routing stay open, so `helm_route` without a
+- Escalations the Orchestrator model answers without routing stay open, so `helm_route` without a
   `messageId` is refused (and lists the open ids) more often than strictly needed.
 - An agent turn that answers nothing, changes no needs-you item and asks no question stays out
-  of Dispatch ("Merged" after an approved merge shows in the digest only). Watch whether users
+  of Orchestrator ("Merged" after an approved merge shows in the digest only). Watch whether users
   miss it.
 - A user message that reaches an agent as its run ends can be listed in `inReplyTo` of that
   run's reply although the text was written before the agent read it (WP7 late notice, rated
@@ -68,6 +68,6 @@ settled, and delete the file when it is empty.
   it is unavailable the thread stays held (safe, but stuck).
 - Agent ids are not reused while a deleted agent's `worktrees/<id>` exists (a new "Board"
   becomes `board-2`). Defense in depth only; drop it if stable ids matter more.
-- Dispatch's footer status keeps the last routing line (`→ Code · started`) after `/reroute`.
+- Orchestrator's footer status keeps the last routing line (`→ Code · started`) after `/reroute`.
 - `src/extension/agent/prompt.ts` imports a constant from `src/daemon/supervisor/messages.ts`
   (extension importing daemon code; that file uses only the store and Node built-ins).

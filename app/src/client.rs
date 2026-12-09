@@ -184,7 +184,7 @@ impl<S: 'static> Client<S> {
     }
 
     /// Call a helmd method; `done` runs on the UI thread with the result (or an error when offline).
-    /// A helmd from before Dispatch was renamed knows its methods by their old names
+    /// A helmd from before Orchestrator was renamed knows its methods by their old names
     /// (`bridge.open`): a `dispatch.*` call it does not know is sent again under the old name.
     /// Run `job` on the UI thread between frames (work finished on another thread).
     pub fn post(&self, job: Job<S>) {
@@ -455,7 +455,7 @@ fn handle_line<S: 'static>(inner: &Arc<Inner<S>>, line: &str) {
     (inner.to_ui)(Box::new(move |s, tx| on_notification(s, tx, &method, params)));
 }
 
-/// Method-name prefixes from before Dispatch was renamed (it was "the bridge"), as (old, current).
+/// Method-name prefixes from before Orchestrator was renamed (it was "the bridge"), as (old, current).
 const LEGACY_METHOD_PREFIXES: [(&str, &str); 1] = [("bridge.", "dispatch.")];
 
 /// The old name of a method an older helmd knows only by it (`dispatch.open` → `bridge.open`).

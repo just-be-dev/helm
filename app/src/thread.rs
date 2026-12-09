@@ -759,7 +759,7 @@ fn thinking(k: &Kit, open: &OpenThread, key: &str, body: &str) -> El {
     thinking_block(k, key, body, is_open(open, key, false), toggle(key))
 }
 
-/// A collapsible "Thinking" block: also used by the Dispatch transcript, with its own open state.
+/// A collapsible "Thinking" block: also used by the Orchestrator transcript, with its own open state.
 pub(crate) fn thinking_block(k: &Kit, key: &str, body: &str, expanded: bool, on_toggle: impl Fn(&mut App) + 'static) -> El {
     let head = row()
         .key(format!("{key}-head"))

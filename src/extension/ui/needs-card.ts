@@ -1,5 +1,5 @@
 /**
- * The needs-you card in the Dispatch thread (`helm-needs-you`), as a plain model the renderer
+ * The needs-you card in the Orchestrator thread (`helm-needs-you`), as a plain model the renderer
  * colors. A card is a snapshot of an agent's list when it changed; each item is drawn with its
  * state now (open, answered, resolved, dropped), looked up by agent id and item id in the live
  * digest and helmd's record of items that left the list (`needsYouItemState`). Without a live

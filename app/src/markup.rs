@@ -59,7 +59,7 @@ pub fn set_window(number: Option<u32>) {
 /// What one annotation points at.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Target {
-    /// "button", "Dispatch feed item", "free rectangle", …
+    /// "button", "Orchestrator feed item", "free rectangle", …
     pub kind: String,
     /// Its visible text (or label), cut to a few hundred characters.
     pub text: String,
@@ -223,18 +223,18 @@ const ROLES: &[&str] = &[
 
 /// Key prefixes → what the user sees there.
 const KINDS: &[(&str, &str)] = &[
-    ("nav-dispatch", "sidebar: Dispatch row"),
+    ("nav-dispatch", "sidebar: Orchestrator row"),
     ("nav-settings", "sidebar: Settings button"),
     ("nav-costs", "sidebar: cost counter"),
     ("nav-", "sidebar: agent row"),
     ("agents", "sidebar: agent list"),
     ("footer", "sidebar footer"),
     ("toolbar", "toolbar"),
-    ("feed-day-", "Dispatch feed: day"),
-    ("feed-items", "Dispatch feed"),
-    ("feed-", "Dispatch feed item"),
-    ("item-", "Dispatch transcript message"),
-    ("transcript", "Dispatch transcript"),
+    ("feed-day-", "Orchestrator feed: day"),
+    ("feed-items", "Orchestrator feed"),
+    ("feed-", "Orchestrator feed item"),
+    ("item-", "Orchestrator transcript message"),
+    ("transcript", "Orchestrator transcript"),
     ("need-", "needs-you item"),
     ("needs", "needs-you strip"),
     ("composer", "composer"),
@@ -532,8 +532,8 @@ pub fn view_label(s: &App) -> String {
         }
     };
     let mut v = match &s.view {
-        View::Dispatch if s.feed.transcript => "Dispatch (transcript)".to_string(),
-        View::Dispatch => "Dispatch (feed)".to_string(),
+        View::Dispatch if s.feed.transcript => "Orchestrator (transcript)".to_string(),
+        View::Dispatch => "Orchestrator (feed)".to_string(),
         View::Agent(id) => format!("agent {}", agent(id)),
         View::AgentSettings(id) => format!("agent settings of {}", agent(id)),
         View::Settings => "Settings".to_string(),

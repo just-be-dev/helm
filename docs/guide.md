@@ -12,7 +12,7 @@ or **Limit**, in the place where it matters. They are collected again under
 Contents:
 
 1. [How the pieces fit](#how-the-pieces-fit)
-2. [Dispatch](#the-dispatch)
+2. [Orchestrator](#the-dispatch)
 3. [Routing](#routing)
 4. [Agents](#agents)
 5. [Threads, worktrees and branches](#threads-worktrees-and-branches)
@@ -22,7 +22,7 @@ Contents:
 9. [Models and cost](#models-and-cost)
 10. [Compaction](#compaction)
 11. [The Clef classifier through Cloudflare AI Gateway](#the-clef-classifier-through-cloudflare-ai-gateway)
-12. [What keeps running when Dispatch is closed](#what-keeps-running-when-the-dispatch-is-closed)
+12. [What keeps running when Orchestrator is closed](#what-keeps-running-when-the-dispatch-is-closed)
 13. [Resetting and uninstalling](#resetting-and-uninstalling)
 14. [State on disk](#state-on-disk)
 15. [Troubleshooting](#troubleshooting)
@@ -32,28 +32,28 @@ Contents:
 
 | Piece | What it is |
 | --- | --- |
-| **Dispatch** | The one Pi session you type in, started by `helm`. Pi plus the Helm extension in the `dispatch` role. |
-| **Router** | Not an agent: a function inside Dispatch that decides, for every message you type, which agent gets it. |
+| **Orchestrator** | The one Pi session you type in, started by `helm`. Pi plus the Helm extension in the `dispatch` role. |
+| **Router** | Not an agent: a function inside Orchestrator that decides, for every message you type, which agent gets it. |
 | **Agent** | A long-lived Pi session (`agent` role) that owns one area. It plans, starts threads, reads their reports, keeps a digest, and talks to you only when it must. It is told not to do project work itself. |
 | **Thread** | A full Pi session (`thread` role) an agent started for one piece of work, usually in its own git worktree. It has your normal Pi tools, skills and MCP servers. |
 | **Drive** | An agent's folder of rules, notes, digest and reports (`~/.helm/agents/<id>/drive/`). |
 | **Digest** | Per agent: a one-line headline, what needs you, what is in progress, what is done. The widget is the roll-up of all of them. |
-| **Helm app** | Optional native window (`app/`, Rust + Rune): the Dispatch chat, agents, digests and threads. helmd runs its Dispatch (see [The Helm app](#the-helm-app)). |
-| **`helmd`** | A background Node process that owns every thread and all state, and runs one `pi --mode rpc` child per thread that has work. Dispatch and the `helm` command are its clients. |
+| **Helm app** | Optional native window (`app/`, Rust + Rune): the Orchestrator chat, agents, digests and threads. helmd runs its Orchestrator (see [The Helm app](#the-helm-app)). |
+| **`helmd`** | A background Node process that owns every thread and all state, and runs one `pi --mode rpc` child per thread that has work. Orchestrator and the `helm` command are its clients. |
 
-`helmd` is started on demand and keeps running when you close Dispatch. That is what lets
+`helmd` is started on demand and keeps running when you close Orchestrator. That is what lets
 agents work while you are away, and it is why `helm daemon stop` exists. Each thread is an
 ordinary Pi session file, so nothing is hidden: you can read any of them, or take one over with
 `helm open`.
 
-## Dispatch
+## Orchestrator
 
-Dispatch was called "the bridge" before. The old names still work, so an existing install carries
+Orchestrator was called "the bridge" before. The old names still work, so an existing install carries
 on: a Helm home with `~/.helm/bridge/` and no `~/.helm/dispatch/` keeps using `bridge/` (its
 session, `launch.json`; nothing is moved), config keys `models.bridge`, `models.bridgeThinking`,
 `pi.cacheRetention.bridge` and `compaction.bridge` are read when the new key is absent (the file is
 not rewritten; `helm doctor` lists an old key that a new one overrides), `helm bridge status|stop`
-is `helm dispatch`, and helmd accepts the role `bridge`, the `bridge.*` methods (answering with
+is `helm orchestrator` (alias `helm dispatch`), and helmd accepts the role `bridge`, the `bridge.*` methods (answering with
 `bridge.event`) and `HELM_BRIDGE_HOSTED`, so an app or terminal from before the rename keeps
 working across a live reload.
 
@@ -66,38 +66,38 @@ pi --session-dir ~/.helm/dispatch/sessions --continue [--model <models.dispatch>
 
 with `HELM_ROLE=dispatch` in the environment. Consequences:
 
-- **One Dispatch thread.** `--continue` resumes the newest session in Dispatch's session
+- **One Orchestrator thread.** `--continue` resumes the newest session in Orchestrator's session
   directory, or creates the first. Running `helm` twice gives the same conversation. If you type
-  `/new`, Pi's usual new-session command, Helm asks first ("Start a new Dispatch thread?"): the new
+  `/new`, Pi's usual new-session command, Helm asks first ("Start a new Orchestrator thread?"): the new
   thread becomes the one `helm` opens from now on, agents are unaffected, and their open
   needs-you items are listed again in the new thread. `/compact` shortens a long thread instead.
 - **It is your Pi.** Your extensions, skills, prompt templates and MCP servers load in the
-  Dispatch as in any Pi session (and so does your Pi default for thinking level, which was `high`
+  Orchestrator as in any Pi session (and so does your Pi default for thinking level, which was `high`
   on the machine this was tried on; see [`models.dispatchThinking`](#configuration)). Extra Pi
   arguments go after `--`: `helm -- --offline`.
-- **Model.** `models.dispatch` is passed as `--model` only when the Dispatch session is new or the
+- **Model.** `models.dispatch` is passed as `--model` only when the Orchestrator session is new or the
   configured value changed since the last launch (remembered in `~/.helm/dispatch/launch.json`).
-  Otherwise Pi restores the session's own model, so a `/model` switch made in Dispatch sticks.
+  Otherwise Pi restores the session's own model, so a `/model` switch made in Orchestrator sticks.
   The same holds for `models.dispatchThinking`.
-- **What the Dispatch model may do.** It is told to route messages and manage agents, and not to
+- **What the Orchestrator model may do.** It is told to route messages and manage agents, and not to
   do project work, and it gets an **allowlist** of tools: Pi's `read`, `grep`, `find` and `ls`,
   and Helm's `helm_route`, `helm_agent_create`, `helm_agent_update`, `helm_agent_archive`,
   `helm_status`, `helm_digest` and `helm_thread_read`. Nothing else: no shell, no edits, and none
   of the tools your extensions or MCP servers add (subagents, codemode, `ctx_execute`, …). The
-  list is set when Dispatch starts, set again before every model run (MCP servers connect
+  list is set when Orchestrator starts, set again before every model run (MCP servers connect
   after start-up and add their tools then), and a call to any other tool that still gets through
-  is blocked. Your extensions still load in Dispatch and can add text to its prompt (the
+  is blocked. Your extensions still load in Orchestrator and can add text to its prompt (the
   model may say a tool is "mentioned but not callable"); they just cannot be used by its model.
   It only gets a turn when the router could not decide (see [Routing](#routing)) or when the
   message is about Helm itself ("what's going on?", "rename the API agent").
 - **Commands.** `/agent`, `/to`, `/reroute`, `/digest`, `/helm`, `/thread`, `/activity`, `/needs`, `/helm-doctor`,
   `/recent`, `/costs`. Each is described below. They run without a model turn, and their output is not added to the
-  Dispatch model's context.
-- **Missed events.** Dispatch remembers the last event it showed. When you open it again it
+  Orchestrator model's context.
+- **Missed events.** Orchestrator remembers the last event it showed. When you open it again it
   catches up from `~/.helm/events.jsonl`: up to four missed items are shown one by one, tagged
-  "while you were away"; more than that become one summary per agent. A brand-new Dispatch
+  "while you were away"; more than that become one summary per agent. A brand-new Orchestrator
   session starts at the present instead of replaying history, and lists open needs-you items.
-  So does a Dispatch that was closed so long that `helmd` has compacted the events it missed (see
+  So does a Orchestrator that was closed so long that `helmd` has compacted the events it missed (see
   [State on disk](#state-on-disk)); it says so.
 - **What appears in the thread.** Messages the router sent (with a routing line), an agent's
   reply when it answers something you sent, when its needs-you list changed, or when it asks a
@@ -110,7 +110,7 @@ with `HELM_ROLE=dispatch` in the environment. Consequences:
   line per thread event: `▸ Board started board-4 "Upgrade the date picker"`,
   `✓ board-4 "Upgrade the date picker" finished (12m, $1.84): <start of its report>`,
   `✗ … failed: <error>`, `? … is asking Board: <question>`. These lines are entries: they never
-  reach the Dispatch model's context, never start a turn, and are not replayed after Dispatch was
+  reach the Orchestrator model's context, never start a turn, and are not replayed after Orchestrator was
   closed. **Questions an agent hands to threads** are followed up: when an agent answers your
   message by starting or messaging a thread ("checking with a thread"), Helm keeps your
   message open, and the agent's later answer, written when the thread reports, shows in the
@@ -125,7 +125,7 @@ with `HELM_ROLE=dispatch` in the environment. Consequences:
 
 ## Routing
 
-Every message you type in Dispatch goes through the router, which decides in this order. The
+Every message you type in Orchestrator goes through the router, which decides in this order. The
 first step that decides wins.
 
 1. **Slash commands** run first; they are Pi's, not routed.
@@ -133,16 +133,16 @@ first step that decides wins.
    agents at the start of sentences or lines is [split](#one-message-for-several-agents)
    between them.
    (A message addressed this way also ends step 3's follow-up, below.)
-3. **Follow-up to Dispatch's own question**: when the Dispatch model's last reply ended with a
+3. **Follow-up to Orchestrator's own question**: when the Orchestrator model's last reply ended with a
    question ("Should I make the directory first?") less than 30 minutes ago, your next
-   unaddressed message goes to the Dispatch model, not an agent: "Yes" answers Dispatch. The
+   unaddressed message goes to the Orchestrator model, not an agent: "Yes" answers Orchestrator. The
    classifier still runs and its scores go into the hint, so "Yes, and also tell Helm X" can be
-   split: Dispatch acts on the yes and forwards X (`helm_route_split`). One message uses the
+   split: Orchestrator acts on the yes and forwards X (`helm_route_split`). One message uses the
    question up. An agent's question does not set it (those replies are matched to the agent
    by the classifier, which knows who spoke last).
 4. **Classifier**: one fast model call that scores the agents. Only used if one is set up
    ([setup](#the-clef-classifier-through-cloudflare-ai-gateway)).
-5. **Escalation**: the Dispatch model takes the turn and decides, with a hidden hint describing why
+5. **Escalation**: the Orchestrator model takes the turn and decides, with a hidden hint describing why
    the router didn't.
 
 A wrong confident route costs you more than a question, so every doubt escalates.
@@ -161,11 +161,11 @@ agent="Warp agent" add a --verbose flag
   counts at the start, middle or end, after punctuation or a newline, and inside brackets
   (`(cc @api)`). Not in an email (`me@api.dev`), a URL, a path, or backticks/code blocks. A
   mid-text `@word` that fits no agent is plain text and creates nothing. Mentions of **two or
-  more different agents** mid-text (`tell @api that @docs is done`) go to the Dispatch model,
+  more different agents** mid-text (`tell @api that @docs is done`) go to the Orchestrator model,
   which sends it to one, splits it, or asks: such a mention is often only a reference. Sentence-
   or line-start mentions still [split](#one-message-for-several-agents) right away.
-- **Mentions popup.** Typing `@` at the start of a word anywhere in a message (the terminal Dispatch's editor, and the
-  Dispatch pane of the [Helm app](#the-helm-app)) lists the active agents: `@handle`, name, and
+- **Mentions popup.** Typing `@` at the start of a word anywhere in a message (the terminal Orchestrator's editor, and the
+  Orchestrator pane of the [Helm app](#the-helm-app)) lists the active agents: `@handle`, name, and
   headline or purpose. It filters as you type (start of the alias, id or name, a word of the
   name, then looser matches) with the best match selected; Tab or Enter inserts `@handle `
   (the alias, else the id, which always resolves exactly), ↑/↓ move, Esc closes it. When what
@@ -174,7 +174,7 @@ agent="Warp agent" add a --verbose flag
   In the terminal, Pi's `@file` completion still works: the agents come first and the matching
   files follow them; an `@` glued to a word (`me@x`), inside backticks, or a path (`@src/…`)
   completes files only. Under the app's composer a hint says where the message goes:
-  `→ API`, `creates agent “name”`, or `mentions API, Docs: Dispatch decides`. The list comes from helmd (`agent.list`,
+  `→ API`, `creates agent “name”`, or `mentions API, Docs: Orchestrator decides`. The list comes from helmd (`agent.list`,
   refreshed at most every 3 s while you type); without helmd only files are offered.
 - Matching is case-insensitive. An exact **alias**, **id** or full **name** wins outright;
   otherwise the **start of the name** (two characters or more) or a **whole word** of the name
@@ -183,7 +183,7 @@ agent="Warp agent" add a --verbose flag
   back in the editor). Without a UI, the message escalates.
 - An `@name` or `agent=Name` that names no agent **creates that agent** and sends it your
   message as its first task; a notice in the thread says so. Its purpose starts as a placeholder
-  ("Created on demand…" plus your first message), so tell Dispatch what it owns ("release-notes
+  ("Created on demand…" plus your first message), so tell Orchestrator what it owns ("release-notes
   owns the changelog and release notes") and it sets the purpose the router uses. Only a word that
   matches nothing creates: if it fits several agents you pick one, and if it matches an
   archived agent the message escalates and you are told to unarchive it. `@types/node` and
@@ -231,11 +231,11 @@ each sent right away, with no confirmation and no model call. The rules:
   part, then "Full message, for context:" and your whole message.
 - **Automatic split.** A message with no mentions can be split too. When it would escalate
   anyway (no agent is confident) and the classifier scores two or more agents at least
-  `router.splitMinScore` each (default **0.3**), the Dispatch model is asked whether it holds
+  `router.splitMinScore` each (default **0.3**), the Orchestrator model is asked whether it holds
   separate requests. It then calls `helm_route_split` with each agent's part (sent at once,
   framed the same way), or routes it to one agent with `helm_route`, or asks you. A confident
   route is never split, so this adds no model call. Set `router.splitMinScore` to `0` to turn
-  it off; above 0.5 it can never fire. Even without a classifier, the Dispatch model may split
+  it off; above 0.5 it can never fire. Even without a classifier, the Orchestrator model may split
   an escalated message on its own when it clearly holds separate requests.
 - **What you see.** Your message once, then one routing line per part with its excerpt:
   `→ Board · part 1 of 2 · addressed` and `"fix the modal wrap on narrow screens."`, then
@@ -298,9 +298,9 @@ classifier. Treat classifier routing as untested until `/helm-doctor --live` wor
 Without credentials, which is the default, step 3 is skipped and everything unaddressed
 escalates.
 
-### 3. Escalation to the Dispatch model
+### 3. Escalation to the Orchestrator model
 
-The Dispatch model takes the turn. It gets a hidden hint with the reason, the classifier's
+The Orchestrator model takes the turn. It gets a hidden hint with the reason, the classifier's
 probabilities if there were any, and every agent's purpose, headline and open needs-you items.
 Reasons:
 
@@ -318,7 +318,7 @@ Reasons:
 | split | Two or more agents each scored at least `router.splitMinScore`: the message may hold separate requests (see [One message for several agents](#one-message-for-several-agents)). |
 | helmd unavailable | Helm cannot reach `helmd`. |
 
-The model then either calls `helm_route` (shown as `→ API  Dispatch model`), asks you a short
+The model then either calls `helm_route` (shown as `→ API  Orchestrator model`), asks you a short
 question, answers a status question itself, or creates an agent. `helm_route` ends its run, so
 a routed escalation costs one model call. Your message appears once, as your own message; a quote
 of what was sent is added only if the model reworded it.
@@ -336,16 +336,16 @@ Pi child it starts ahead of time so the next call skips Pi's startup. The call g
 purpose, headline, open needs-you items and recently finished work, plus the last few turns and
 recent `/reroute` corrections. The model answers an agent, `unclear`, `new` (create an agent), or
 `dispatch` (the message is for Helm itself: managing agents, a question about Helm or all agents,
-or addressed to Dispatch).
+or addressed to Orchestrator).
 
 - `hybrid` (the default): the router decides. When it names an agent, the message goes straight
-  there (logged with step `router`). Anything else goes to the Dispatch agent with a hidden note
+  there (logged with step `router`). Anything else goes to the Orchestrator agent with a hidden note
   saying why: `unclear`, `new` or `dispatch`, a failed call, or no answer within
   `router.suggestTimeoutMs`. Hybrid never guesses the last agent and never calls the classifier.
-  An answer to the Dispatch agent's own open question goes back to it without asking the router.
-- `current`: the classifier decides, escalating to the Dispatch model when it is not confident.
+  An answer to the Orchestrator agent's own open question goes back to it without asking the router.
+- `current`: the classifier decides, escalating to the Orchestrator model when it is not confident.
 
-- `shadow`: routing works as before (classifier, then the Dispatch model). The router runs on
+- `shadow`: routing works as before (classifier, then the Orchestrator model). The router runs on
   the side and logs a `suggestion` record to `routing.jsonl` for each message.
   `helm routing report [--range today|7d|30d|all] [--json]` compares those records with where
   the messages went. It counts agreement, `unclear` answers, wrong agents, latency and cost.
@@ -354,14 +354,14 @@ or addressed to Dispatch).
   (or its call fails or times out), the message goes to the agent you last wrote to within
   `router.stickyMinutes`. That route is marked **guessed** (`→ Board · guessed`), and the
   app's card offers *Move…*, which fills in `/reroute`. With no recent agent, Helm asks you to
-  pick one. `new`, `dispatch`, or no agents at all, goes to the Dispatch model.
+  pick one. `new`, `dispatch`, or no agents at all, goes to the Orchestrator model.
 
 To go back to the classifier, set `"router": { "mode": "current" }` in `~/.helm/config.json`.
 
 ### Images
 
-You can send images to an agent from either Dispatch. They travel with your message wherever the
-router sends it (an `@address`, the classifier, `/to`, an agent created on demand, or Dispatch
+You can send images to an agent from either Orchestrator. They travel with your message wherever the
+router sends it (an `@address`, the classifier, `/to`, an agent created on demand, or Orchestrator
 model's `helm_route`), and the agent's model gets them as images in your message.
 
 - **Terminal (`helm`).** Paste a screenshot with **ctrl+v** (Pi saves the clipboard image to a
@@ -375,7 +375,7 @@ model's `helm_route`), and the agent's model gets them as images in your message
   copied in Finder) or drop image files on the composer. They wait above the field as thumbnails;
   × removes one, a click opens it larger. Send with or without text. In the transcript your
   messages show their images; click one to see it larger.
-- **Images alone**, with no text and no address, go to the Dispatch model, which sees them and asks
+- **Images alone**, with no text and no address, go to the Orchestrator model, which sees them and asks
   or routes. `@board` plus an image is enough to send it to Board.
 - **Limits** (`attachments` in config.json): at most 8 images per message, 10 MiB each and
   24 MiB together, PNG, JPEG, GIF or WebP (checked by content). helmd refuses a message over a
@@ -404,8 +404,8 @@ model's `helm_route`), and the agent's model gets them as images in your message
   creates: those still say "no agent".
 - **Answering a needs-you item**: open it with `/needs` (or `alt+n`) and answer it there: the
   answer goes to the agent that asked, tied to the item (see
-  [Needs you: answering in place](#needs-you-answering-in-place)). Replying in Dispatch still
-  works: with a classifier, or with the Dispatch model (which sees every agent's open items in
+  [Needs you: answering in place](#needs-you-answering-in-place)). Replying in Orchestrator still
+  works: with a classifier, or with the Orchestrator model (which sees every agent's open items in
   its hint), a short "yes" normally reaches the agent that asked. If two agents are waiting
   on you, say which: `@api yes, merge it`.
 - **The routing log** is `~/.helm/routing.jsonl`, one JSON record per decision (time, message id,
@@ -417,7 +417,7 @@ model's `helm_route`), and the agent's model gets them as images in your message
   [The `helm` command](#the-helm-command).
 
 The routing line under a message tells you how it got there: `→ API  addressed`,
-`→ API  clef 0.93`, `→ API  Dispatch model`, plus the mode if it isn't `queue` and `moved from X`
+`→ API  clef 0.93`, `→ API  Orchestrator model`, plus the mode if it isn't `queue` and `moved from X`
 after a reroute, and `part i of n` with the part's text for a split message. In Pi's expanded view of an item (Ctrl+O) the message id is shown too.
 
 ## Agents
@@ -428,13 +428,13 @@ after a reroute, and `part i of n` with the part's text for a split message. In 
 
 ### Creating, listing, changing
 
-**Project directories.** The directory you give an agent (`--dir`, Dispatch's `projectDir`,
+**Project directories.** The directory you give an agent (`--dir`, Orchestrator's `projectDir`,
 `agent.create` / `agent.update`) does not have to exist: helmd creates it (`mkdir -p`) and says so
 ("Created ~/Code/shell"; the result carries `projectDirCreated`). `~` is expanded. Refused, with a message:
 a path through an existing file, a relative path while there is no projects root, and a directory that
 cannot be created (permissions). A bare or relative name such as `shell` or `work/shell` resolves under the
 **projects root**: `projects.root` in `config.json`, else `~/Code` when that exists (Settings in the app
-and `helm doctor` show the root in use). Dispatch is told this, so "set it up in shell" gives
+and `helm doctor` show the root in use). Orchestrator is told this, so "set it up in shell" gives
 `<root>/shell` and it never asks you to run `mkdir`. If the directory is deleted later, helmd does not
 recreate it (that would hand thread an empty folder instead of your repository): starting thread fails with
 "the project directory … no longer exists"; restore it or set a new one with `/agent set`/`agent.update`.
@@ -462,9 +462,9 @@ recreate it (that would hand thread an empty folder instead of your repository):
 - Creating an agent starts it immediately: it receives a setup note and is asked to write its
   rules, plan and first digest. That is a real model turn on the agent model.
 - You can also ask for an agent in words. If you said what it is for (and the directory), the
-  Dispatch model creates it with no further questions, and if your message was a request for work,
+  Orchestrator model creates it with no further questions, and if your message was a request for work,
   passes it on as the agent's first task.
-- To change an agent's name, alias, purpose or directory, ask Dispatch ("rename the API agent
+- To change an agent's name, alias, purpose or directory, ask Orchestrator ("rename the API agent
   to Backend", "the API agent's project is now /Users/you/code/api2"). There is no slash
   command for that. Its model, thinking level, thread models and thread limit are its **settings**:
   change them with `/agent set` (see [below](#per-agent-model-thinking-and-limits)).
@@ -532,7 +532,7 @@ Ask the user (a needs-you item) before:
 
 Two equivalent ways:
 
-1. **Tell the agent**, in Dispatch: `@api from now on, never start more than two threads
+1. **Tell the agent**, in Orchestrator: `@api from now on, never start more than two threads
    at once, and always ask before touching the migrations folder`. Its prompt tells it to write
    instructions like that into `AGENTS.md` (or `THREADS.md`, for rules threads need) so they
    outlast its conversation.
@@ -584,7 +584,7 @@ ask you only what is yours to decide, to not poll, and to end turns that change 
 
 **Schedules** are stored in `agents/<id>/schedules.json` and fire as messages to the agent
 while `helmd` is running. After downtime a missed schedule fires once. A scheduled wake-up is a
-model call, so an agent with a frequent schedule costs money while Dispatch is closed. Two
+model call, so an agent with a frequent schedule costs money while Orchestrator is closed. Two
 limits keep that bounded: a repeating schedule fires **at most every 10 minutes**
 (`everyMinutes` below 10 is refused), and an agent may have **at most 20** enabled schedules. A
 schedule does not fire again while its previous message still waits to be read.
@@ -592,13 +592,13 @@ schedule does not fire again while its previous message still waits to be read.
 ### Handoffs between agents
 
 When one agent knows something another needs (a comparison, findings, a decision you made),
-it can hand it over. Ask in Dispatch, in your own words:
+it can hand it over. Ask in Orchestrator, in your own words:
 
 ```
 pass what @research found about auth tools to @board
 ```
 
-The Dispatch model calls `helm_handoff`, which asks Research to write the handoff; Research
+The Orchestrator model calls `helm_handoff`, which asks Research to write the handoff; Research
 answers you in a sentence. From a shell:
 
 ```
@@ -609,7 +609,7 @@ helm handoff --from research --to board --title "Auth tools" -   # the topic fro
 An agent may also hand something over on its own (`agent_handoff`) when it clearly helps the
 other agent's work. Either way the handoff is saved as
 `~/.helm/agents/<receiver>/drive/handoffs/<time>-<from>-<title>.md`, delivered to the receiver
-as a `[helm] Handoff from …` message (queued if it is busy), and shown in Dispatch as one line,
+as a `[helm] Handoff from …` message (queued if it is busy), and shown in Orchestrator as one line,
 "Research → Board: Auth tools", that opens the file in the app. The receiver treats it as
 information, not as your instruction: anything that changes its scope comes back to you as a
 needs-you item. An agent cannot hand off to itself or to an archived agent.
@@ -619,7 +619,7 @@ needs-you item. An agent cannot hand off to itself or to an archived agent.
 An agent's own model, its thinking level, the model behind each thread kind and its thread limit
 (`max thread`) are copied from `config.json` into its `agent.json` when it is created. After
 that they are the agent's own **settings**: editing `config.json` changes only agents created
-later. Change an existing agent's settings in Dispatch:
+later. Change an existing agent's settings in Orchestrator:
 
 ```text
 /agent set api --model anthropic/claude-sonnet-5-5 --thinking low
@@ -638,7 +638,7 @@ API (api)
 Its own model and thinking apply from its next run; thread models apply to threads started from now on.
 ```
 
-You can also ask Dispatch in words ("switch the API agent to Sonnet"); its
+You can also ask Orchestrator in words ("switch the API agent to Sonnet"); its
 `helm_agent_update` tool takes the same settings.
 
 In the app, an agent's **Settings** page picks each model (agent model, Coding, Simple,
@@ -655,7 +655,7 @@ cannot do (a model without thinking offers only `off`), but always show the leve
 helmd keeps each profile's list for 5 minutes; reopening a dropdown after a failed listing asks
 again.
 
-- Models are checked before anything changes: Dispatch asks Pi's model registry (the model must
+- Models are checked before anything changes: Orchestrator asks Pi's model registry (the model must
   exist and Pi must have credentials for it), `helm agent set` asks `pi --list-models`. A model
   that fails the check is refused with the reason.
 - `--model` and `--thinking` restart the agent's Pi process before its next run, so the change
@@ -671,7 +671,7 @@ again.
   `--simple`, `--trivial` models are always allowed. The agent sees the list with each model's
   note and price (from Pi's model registry, else the entry's `price`) and is told to pick the
   cheapest model and lowest thinking that will do; `thread_start`, `thread_send` (with `model`)
-  and `task_plan` refuse anything else. You (Dispatch, the CLI, the app) may start thread on any
+  and `task_plan` refuse anything else. You (Orchestrator, the CLI, the app) may start thread on any
   model. Thread reports, `thread_list` and finished tasks show what each thread ran on, its turns
   and cost.
 - `--max-threads` is a whole number of at least 1 (threads that are not archived), or `default`
@@ -683,7 +683,7 @@ again.
 A **profile** is a named set of Pi credentials (API keys per provider and subscription logins
 such as Claude Pro/Max) that an agent uses: "cantrip uses the Personal profile".
 The agent, its threads, their compaction summaries and every side call they make use the
-profile's credentials. Dispatch and its router always use **main**, the built-in profile that
+profile's credentials. Orchestrator and its router always use **main**, the built-in profile that
 is Pi's own login (`~/.pi/agent/auth.json`, or `$PI_CODING_AGENT_DIR`). With no other profile,
 nothing changes: every agent runs on main, as before.
 
@@ -729,7 +729,7 @@ alias, project dir and Drive path with "Open in Finder". Each change is a `agent
 | `helm profile rm <profile>` | remove it and its credentials (not main, not the default, not while agents use it) |
 | `helm agent set <agent> --profile <id>` / `/agent set … --profile <id>` | move an agent; its threads switch from their next run |
 
-**How a new agent gets its profile** (`/agent new`, Dispatch's `helm_agent_create`, and
+**How a new agent gets its profile** (`/agent new`, Orchestrator's `helm_agent_create`, and
 `@name` creating an agent): a profile you name (`/agent new Cantrip: … --profile personal`, or
 "create it under my personal profile") wins; otherwise, when two or more profiles have a
 description, one classifier call (the router's Clef) picks the profile whose description fits the
@@ -771,7 +771,7 @@ and the thread is told to use `ask_agent` instead.
 Every Pi that Helm starts gets the MCP servers in your `~/.pi/agent/mcp.json` (or the
 profile's agent dir), changed by two layers, in this order:
 
-1. **Helm-wide**, `pi.mcp` in `~/.helm/config.json`: what Dispatch, every agent and every
+1. **Helm-wide**, `pi.mcp` in `~/.helm/config.json`: what Orchestrator, every agent and every
    thread get. For example, to keep the `sesh` server out of everything Helm runs:
    `{ "pi": { "mcp": { "disable": ["sesh"] } } }`.
 2. **Per agent**, `pi.mcp` on the agent record: what that agent and its threads get.
@@ -801,10 +801,10 @@ servers. A row's switch shows the server's effective state; flipping it sets the
 layer ("set here" / "set for all agents", with ↺ to drop the setting again), and hovering a row
 says where its state comes from. The Helm-wide list also says how many agents set a server
 differently. "Reset all" drops the layer. A change restarts the affected threads' Pi before their
-next run (every thread for a Helm-wide change; Dispatch from its next start). Project servers (`.pi/mcp.json`) still load
+next run (every thread for a Helm-wide change; Orchestrator from its next start). Project servers (`.pi/mcp.json`) still load
 only in trusted projects: Helm's children run Pi in RPC mode, where an untrusted project's
 servers are skipped, and thread worktrees under `~/.helm/worktrees` are outside a trusted
-`~/Code`. `helm open`, `helm dispatch` and the Dispatch host use the same directories.
+`~/Code`. `helm open`, `helm orchestrator` and the Orchestrator host use the same directories.
 
 ### Models and thinking by kind
 
@@ -962,8 +962,8 @@ A thread with no work has no process: `helmd` stops a thread's Pi process `limit
 Agents and threads are full Pi sessions running as you, in the background:
 
 - **They load your whole Pi setup** by default: your extensions, skills, prompt templates and
-  MCP servers, as in any Pi session (only Dispatch's *model* is limited; see
-  [Dispatch](#the-dispatch)). That is how threads get your tools, and it has costs: tens of
+  MCP servers, as in any Pi session (only Orchestrator's *model* is limited; see
+  [Orchestrator](#the-dispatch)). That is how threads get your tools, and it has costs: tens of
   thousands of extra prompt tokens per thread ([Models and cost](#models-and-cost)), and your
   extensions act in every thread. In the last test run a code-intelligence extension left a
   `.pi-lens-probe-home/` folder in each thread worktree and in the project directory the agent
@@ -1083,7 +1083,7 @@ answer so far, and its choices:
 - **Pick an option** (Enter, or its number) and the answer goes to the agent at once. **Tab**
   on an option picks it and adds a note first. **Write…** answers in your own words (agents can
   turn this off for a pick-one question). **Show thread** prints the linked thread (or the
-  agent's own) into Dispatch, like `/thread`. Esc goes back, then closes.
+  agent's own) into Orchestrator, like `/thread`. Esc goes back, then closes.
 - `/needs <id> <answer>` answers without the overlay: the words pick the option whose label they
   match, else they are sent as text (`/needs n0 in place`). Under an RPC host `/needs` prints the
   list as text.
@@ -1172,7 +1172,7 @@ all archived is done, an open needs-you item makes it waiting, a running thread 
 Where to see it:
 
 - **Helm app:** the agent pane, under the headline: the paragraph only.
-- **Terminal:** `/recent <agent>` in Dispatch (`--update` folds in new work now): the
+- **Terminal:** `/recent <agent>` in Orchestrator (`--update` folds in new work now): the
   paragraph, then the detail.
 - **Shell:** `helm agent recent <agent> [--context] [--update] [--json]`: the same.
 - **The agent itself:** `RECENT.md` in its Drive (the paragraph, then the detail), which it reads
@@ -1185,7 +1185,7 @@ the agent's next turn or the first time you look.
 ### `/digest`
 
 `/digest` prints the global digest into the thread; `/digest <agent>` one agent's. It is
-stored as a notice, not part of the Dispatch model's context. From a shell: `helm digest`,
+stored as a notice, not part of the Orchestrator model's context. From a shell: `helm digest`,
 `helm digest <agent>`. Sample (fixture data):
 
 ```text
@@ -1235,13 +1235,13 @@ each with its threads, state, last reply, age, and the transcript of the selecte
 
 Keys: `↑`/`↓` (or `k`/`j`) and PageUp/PageDown select; `m` or Enter messages the selected row;
 `s` stops it (asks `y`/`n`); `a` archives a thread (asks; the worktree is kept; agents are
-archived with `/agent archive`); `t` prints its transcript into the Dispatch thread and closes the
+archived with `/agent archive`); `t` prints its transcript into the Orchestrator thread and closes the
 dashboard; `r` refreshes; `Esc` or `q` closes. A message to a **agent** goes through the router
 like `/to` (one routed item, logged, movable with `/reroute`); a message to a **thread**
 goes straight to it.
 
-`/thread <id>` prints a thread's recent transcript into the Dispatch thread (a notice, not in the
-Dispatch model's context). Without an argument it offers a list; it also matches names and
+`/thread <id>` prints a thread's recent transcript into the Orchestrator thread (a notice, not in the
+Orchestrator model's context). Without an argument it offers a list; it also matches names and
 agent ids.
 
 ### Live activity: the activity widget and `/activity`
@@ -1274,7 +1274,7 @@ doing right now, and disappears when nothing runs:
 select, Enter shows the selected thread's steps in full (the last 40, each with how long it took,
 `✗` for a failed tool call), `Esc` goes back or closes. `/activity <thread>` opens one thread
 directly (it also shows the last run of a thread that has finished). Under an RPC host it prints
-the same as text. Nothing of it goes into the Dispatch thread.
+the same as text. Nothing of it goes into the Orchestrator thread.
 
 Where it comes from: helmd watches every Pi child's event stream (tool calls, streaming,
 retries, compaction, the cost of each assistant message) and keeps this picture in memory. It is
@@ -1296,8 +1296,8 @@ $ helm --help
 helm: one thread for many agents, built on Pi.
 
 Usage:
-  helm                          open Dispatch (starts helmd if needed)
-  helm -- <pi args>             open Dispatch with extra pi arguments
+  helm                          open Orchestrator (starts helmd if needed)
+  helm -- <pi args>             open Orchestrator with extra pi arguments
   helm status [--all]           daemon, counts, usage, and every agent's headline
   helm digest [agent]         the global digest, or one agent's
   helm costs [agent]          what the spend went to: by role, model, agent, thread, day
@@ -1356,13 +1356,13 @@ model calls), so replies and costs are placeholders.
 
 | Command | What it does |
 | --- | --- |
-| `helm` | Opens Dispatch (see [Dispatch](#the-dispatch)). Starts `helmd` first, and prints any `config.json` warnings before Pi takes the terminal. |
+| `helm` | Opens Orchestrator (see [Orchestrator](#the-dispatch)). Starts `helmd` first, and prints any `config.json` warnings before Pi takes the terminal. |
 | `helm status [--all]` | `helmd` version, pid, uptime, home; counts; token and cost totals; one line per agent. `--all` includes archived agents. |
 | `helm digest [agent]` | The global digest as Markdown, or one agent's. |
 | `helm costs [agent] [--range today\|7d\|30d\|all]` | What the spend went to: the total with tokens and the cache-read share, then by role, model, day (by hour for `today`), agent and the top ten threads. Default range `7d`; an agent narrows it to that agent. See [Watching spend](#watching-spend). |
 | `helm needs` | Every open needs-you item: id, agent, age, text, options, and your answer when you gave one. `--json` for scripts. |
 | `helm answer <item> [--option "<label>"] [text…\|-]` | Answers a needs-you item, like `/needs`: the agent gets it as your message, tied to the item. `--option` picks one of its options (case-insensitive); text can come with it or alone; `-` reads stdin. See [Needs you: answering in place](#needs-you-answering-in-place). |
-| `helm handoff --from <agent> --to <agent> [--title "…"] <about…\|->` | Asks the `--from` agent to hand what it knows about `<about>` to the `--to` agent, like asking in Dispatch. See [Handoffs between agents](#handoffs-between-agents). |
+| `helm handoff --from <agent> --to <agent> [--title "…"] <about…\|->` | Asks the `--from` agent to hand what it knows about `<about>` to the `--to` agent, like asking in Orchestrator. See [Handoffs between agents](#handoffs-between-agents). |
 | `helm agents [--all]` | Each agent: id and alias, purpose, headline, thread counts, and its settings (model and thinking, thread models, max thread). |
 | `helm agent set <agent> …` | Change an agent's settings; see [Per-agent model, thinking and limits](#per-agent-model-thinking-and-limits). Checks models with `pi --list-models` first. `--profile` moves it to another profile. |
 | `helm profile …` | Profiles, the accounts agents run on; see [Profiles](#profiles-which-account-a-agent-runs-on). |
@@ -1372,7 +1372,7 @@ model calls), so replies and costs are placeholders.
 | `helm worktrees [agent] [--remove] [--all]` | Thread worktrees and whether they are merged or have uncommitted files; `--remove` removes the finished ones. See [Cleaning up finished worktrees](#cleaning-up-finished-worktrees). `--all` also lists worktrees already removed. |
 | `helm open <thread>` | See [Talking to a thread yourself](#talking-to-a-thread-yourself). |
 | `helm daemon start` | Starts `helmd` if it isn't running. It resumes what was interrupted: interrupted threads report to their agents, interrupted agents are told to continue (each at most twice in a row without finishing a run), waiting messages are delivered. |
-| `helm daemon stop [--force] [--timeout s]` | Asks `helmd` to shut down and waits (default 30 s). `--force` gives children 1 s instead of 5 s to exit. It stays stopped, also with a Dispatch open, until `helm daemon start` or `helm`. |
+| `helm daemon stop [--force] [--timeout s]` | Asks `helmd` to shut down and waits (default 30 s). `--force` gives children 1 s instead of 5 s to exit. It stays stopped, also with a Orchestrator open, until `helm daemon start` or `helm`. |
 | `helm daemon status` | Running or not. Exit code 3 when not running. |
 | `helm daemon restart [--at …] [--cancel]` | See [Restarting helmd](#restarting-helmd). |
 | `helm thread pause\|resume <thread> \| --all` | Pauses a thread after its current step (a running one finishes its model step and tool calls first), or resumes it where it stopped. `--all`: every running thread / every paused thread. See [Restarting helmd](#restarting-helmd). |
@@ -1386,7 +1386,7 @@ model calls), so replies and costs are placeholders.
 $ helm status
 helmd 0.1.0 · pid 85766 · up 7s · ~/.helm
 1 agent · 2 threads · 0 running · 0 need input · 0 waiting · 2 processes
-usage (agents and threads; not Dispatch or classifier): 3 turns · 820 in / 162 out · $0.00
+usage (agents and threads; not Orchestrator or classifier): 3 turns · 820 in / 162 out · $0.00
 
 ⚑ API   Pagination fix in progress                                    needs you: Merge helm/api/fix-pagination-off-by-one into mai…
 
@@ -1435,8 +1435,8 @@ Things to know:
   because starting it resumes interrupted work, which costs money. `send`, `open` and `agent
   set` start it when it is not running, unless it was stopped on purpose; `doctor`, `daemon
   status` and `daemon stop` never do.
-- `usage` counts turns and tokens of **agents and thread only**, as its label says. Dispatch's
-  own turns (Pi's footer in Dispatch shows them) and the classifier calls are not included.
+- `usage` counts turns and tokens of **agents and thread only**, as its label says. Orchestrator's
+  own turns (Pi's footer in Orchestrator shows them) and the classifier calls are not included.
   The dollar figure is the sum of the cost Pi reports per message, at API prices. Under an
   Anthropic subscription login Pi reports the same prices (checked: the last end-to-end run
   showed $0.53 there), and per Pi's warning that is what extra usage bills.
@@ -1447,7 +1447,7 @@ Things to know:
   fix the -n 5 case`), or pipe it: `echo "fix the -n 5 case" | helm send api -`.
 - `helm send` to an archived agent, or one that doesn't exist, fails with an error and exit 1.
 - `helm send` delivers the text as *your* message, so the agent's reply should also appear in an
-  open Dispatch (or as catch-up later), like a reply to a message you typed there. (From the code;
+  open Orchestrator (or as catch-up later), like a reply to a message you typed there. (From the code;
   I did not run this with a real agent.)
 
 ## Configuration
@@ -1456,7 +1456,7 @@ Things to know:
 of the wrong type or out of range, and a key Helm does not know (a typo), is **ignored with a
 warning**: `helm doctor` shows `! config … ignoring limits.maxRunningThreads (wrong type or out of
 range)` or `unknown key limits.maxThreads (ignored)`, `helm` prints the warnings before it opens the
-Dispatch, and `helmd.log` has them. `helmd` never refuses to start over config. Model names are not validated at load, only when used: `helm doctor` marks a model
+Orchestrator, and `helmd.log` has them. `helmd` never refuses to start over config. Model names are not validated at load, only when used: `helm doctor` marks a model
 that `pi --list-models` doesn't list with `✗`.
 
 ```json
@@ -1530,8 +1530,8 @@ that `pi --list-models` doesn't list with `✗`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `models.dispatch` | `anthropic/claude-sonnet-5-5` | Model of the Dispatch session. Applied by the launcher when the Dispatch session is new or this value changed. |
-| `models.dispatchThinking` | unset | Pi thinking level for Dispatch: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Unset keeps Pi's default or what you chose in the session. Another value is ignored with a warning. |
+| `models.dispatch` | `anthropic/claude-sonnet-5-5` | Model of the Orchestrator session. Applied by the launcher when the Orchestrator session is new or this value changed. |
+| `models.dispatchThinking` | unset | Pi thinking level for Orchestrator: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Unset keeps Pi's default or what you chose in the session. Another value is ignored with a warning. |
 | `models.agent` | `anthropic/claude-opus-5-5` | Model of a **new** agent (existing ones: `/agent set`). |
 | `models.thread.coding` / `.simple` / `.trivial` | opus-5-5 / sonnet-5-5 / haiku-5-5 | Model of each thread kind for a **new** agent (existing ones: `/agent set`). |
 | `models.threadAllowed` | opus-5-5, sonnet-5-5, haiku-5-5 | The models agents may pick for threads (an agent's own list from `--allow` replaces it). Each entry is `"provider/id[:maxThinking]"` or `{ "model": "provider/id", "maxThinking"?: level, "goodFor"?: "one line", "price"?: { "input", "output", "cacheRead"?, "cacheWrite"? } }` (USD per MTok, used when Pi's registry has no price). The thread kind models are always allowed. |
@@ -1540,8 +1540,8 @@ that `pi --list-models` doesn't list with `✗`.
 | `router.minMargin` | `0.2` | How far ahead of the runner-up it must be. |
 | `router.timeoutMs` | `3000` | Classifier budget, including connection time; on timeout the message escalates. |
 | `router.maxCorrections` | `10` | Recent `/reroute` corrections shown to the classifier. |
-| `router.splitMinScore` | `0.3` | Auto-split: an escalating message where two or more agents each score this much asks the Dispatch model to split it. `0` turns it off. |
-| `router.mode` | `hybrid` | Which router decides a message with no address or mention. `hybrid`: helmd's one-call router sends it to the agent it names; anything else (`unclear`, for Helm itself, a failure or timeout) goes to the Dispatch model; the classifier is not called. `current`: the classifier, escalating to the Dispatch model. `shadow`: the same, and helmd's one-call router also runs and logs what it would have done (`helm routing report` compares). `direct`: the one-call router decides (see [The one-call router](#the-one-call-router)). |
+| `router.splitMinScore` | `0.3` | Auto-split: an escalating message where two or more agents each score this much asks the Orchestrator model to split it. `0` turns it off. |
+| `router.mode` | `hybrid` | Which router decides a message with no address or mention. `hybrid`: helmd's one-call router sends it to the agent it names; anything else (`unclear`, for Helm itself, a failure or timeout) goes to the Orchestrator model; the classifier is not called. `current`: the classifier, escalating to the Orchestrator model. `shadow`: the same, and helmd's one-call router also runs and logs what it would have done (`helm routing report` compares). `direct`: the one-call router decides (see [The one-call router](#the-one-call-router)). |
 | `router.model` | `""` (`models.dispatch`) | Model of the one-call router. |
 | `router.suggestTimeoutMs` | `8000` | Budget of one routing call, Pi start included; past it the call counts as failed (the sticky fallback applies). |
 | `router.stickyMinutes` | `30` | A message the one-call router finds `unclear` goes to the agent you last wrote to within this many minutes, marked guessed. |
@@ -1556,7 +1556,7 @@ that `pi --list-models` doesn't list with `✗`.
 | `attachments.maxImageBytes` | `10485760` (10 MiB) | Bytes of one image. |
 | `attachments.maxTotalBytes` | `25165824` (24 MiB) | Bytes of all images of one message. Keep it below 28 MiB: as base64 the request must fit helmd's 40 MiB line limit. |
 | `pi.command` | `pi` | Pi binary for `helmd`'s children, `helm open` and `helm doctor`. `HELM_PI_BIN` overrides it. |
-| `pi.extraArgs` | `[]` | Appended to the command line of **every** Pi Helm starts: Dispatch and all children. |
+| `pi.extraArgs` | `[]` | Appended to the command line of **every** Pi Helm starts: Orchestrator and all children. |
 | `pi.agentArgs` | `[]` | Appended after `extraArgs`, agent children only. |
 | `pi.threadArgs` | `[]` | Appended after `extraArgs`, thread children only. |
 | `pi.threadExcludeTools` | `["todo", "lens_diagnostics", "ctx_stats", "ctx_doctor", "ctx_upgrade", "ctx_purge"]` | Tools thread children leave out (names or `*` patterns), passed to Pi as `--exclude-tools` before `threadArgs`, to keep each thread's fixed prompt small: tool schemas are resent on every call. Defaults: the tools thread used least (about one session in seven for `todo` and `lens_diagnostics`, never for context-mode's maintenance tools). `[]` keeps every tool; an `--exclude-tools` in `threadArgs` replaces the list. A `helmd` restart applies it. |
@@ -1565,11 +1565,11 @@ that `pi --list-models` doesn't list with `✗`.
 | `pi.cacheRetention.agent` / `.thread` / `.dispatch` | `long`, `default`, `long` | Anthropic prompt-cache lifetime of the role's Pi process, passed as `PI_CACHE_RETENTION`: `long` is the 1-hour cache, `short` Pi's 5-minute cache, `default` leaves the variable alone. See [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). |
 | `compaction.enabled` | `true` | Helm's [background compaction](#compaction). `false`: only Pi's own compaction (near the context window). |
 | `compaction.model` | `anthropic/claude-haiku-5-5` | Model of the background summary; the session's model when it is not available. |
-| `compaction.keepRecentTokens` | `15000` (Dispatch `25000`) | Newest conversation kept word for word after a compaction (about). At least 1. |
+| `compaction.keepRecentTokens` | `15000` (Orchestrator `25000`) | Newest conversation kept word for word after a compaction (about). At least 1. |
 | `compaction.minGrowthTokens` | `40000` | Prompt tokens a session must grow after a compaction before Helm summarises or swaps again (no back-to-back compactions when one freed little). Pi's own compaction is not held back. 0 turns it off. |
 | `compaction.maxFailures` | `2` | Failed summaries after which Helm asks Pi for its own compaction. At least 1. |
 | `compaction.waitSeconds` | `60` | How long a compaction Pi starts itself waits for a summary still being written. |
-| `compaction.agent` / `.thread` / `.dispatch` | 120k/160k, 110k/140k, 120k/160k (Dispatch keeps 25k) | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens`, `minGrowthTokens` for that role. `agent` also has `idleCompactMinutes` (default 50, 0 off) and `idleCompactMinTokens` (default 60000); see [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). A `startTokens` above `swapTokens` is lowered to it with a warning. |
+| `compaction.agent` / `.thread` / `.dispatch` | 120k/160k, 110k/140k, 120k/160k (Orchestrator keeps 25k) | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens`, `minGrowthTokens` for that role. `agent` also has `idleCompactMinutes` (default 50, 0 off) and `idleCompactMinTokens` (default 60000); see [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). A `startTokens` above `swapTokens` is lowered to it with a warning. |
 | `recentWork.enabled` | `true` | Keep each agent's [recent work](#recent-work) summary. The work log is kept either way. |
 | `recentWork.model` | `""` | Model that writes the summary; empty means `compaction.model`. |
 | `recentWork.minIntervalMinutes` | `30` | At most one summary per agent this often (after its turns); `helm agent recent --update` and `/recent --update` don't wait. |
@@ -1588,16 +1588,16 @@ Numeric values must be numbers ≥ 0; `turnTimeoutMinutes` and `stallMinutes` mu
 `maxRunningThreads` and `maxThreadsPerAgent` at least 1 (0 would stop all work without saying
 why). A value outside that is ignored with a warning and the default applies.
 
-**When changes take effect.** `helmd` reads `config.json` once, when it starts. Dispatch reads
+**When changes take effect.** `helmd` reads `config.json` once, when it starts. Orchestrator reads
 the router settings and `widgetLines` from `helmd` when it starts. So after editing:
 
 1. `helm daemon stop` (children get 5 s each to exit; a running turn is cut short, the thread
-   comes back `interrupted`, and its agent is told on restart). An open Dispatch shows `helmd
+   comes back `interrupted`, and its agent is told on restart). An open Orchestrator shows `helmd
    stopped` and leaves it stopped.
-2. Quit Dispatch if it is open, and run `helm` again (it starts `helmd`).
+2. Quit Orchestrator if it is open, and run `helm` again (it starts `helmd`).
 
 Exceptions: `models.dispatch`, `models.dispatchThinking`, `pi.command` and `pi.extraArgs` for the
-Dispatch itself are read by the `helm` launcher at each launch, so a restart of Dispatch alone is
+Orchestrator itself are read by the `helm` launcher at each launch, so a restart of Orchestrator alone is
 enough for those. `pi.agentArgs`, `pi.threadArgs` and `pi.extraArgs` for children need a `helmd`
 restart. `models.agent`, `models.thread.*` and `limits.maxThreadsPerAgent` set the starting
 settings of agents created later; change existing agents with
@@ -1626,7 +1626,7 @@ development copy of Pi on `PATH`, which would be the wrong one).
 | Caller | When | Default model |
 | --- | --- | --- |
 | Classifier | Each message with no address, if one is set up | Cloudflare Clef (a small, cheap model) |
-| Dispatch | Each escalated message; status questions; creating or renaming agents | `claude-sonnet-5-5`, at your Pi default thinking |
+| Orchestrator | Each escalated message; status questions; creating or renaming agents | `claude-sonnet-5-5`, at your Pi default thinking |
 | Agent | Each message routed to it; each batch of thread reports; each schedule; its setup | `claude-opus-5-5`, thinking medium |
 | Thread | Every turn of every thread | by kind: opus / sonnet / haiku |
 
@@ -1643,7 +1643,7 @@ $0.12, and one dispatch-model turn $0.03. Most of it was prompt cache writes and
 roughly 20k-token prompts your Pi setup adds. The same kind of task (add a `--verbose` flag and a
 test to a toy CLI, then merge) with `models.agent` and `models.thread.coding` set to Sonnet 5.5
 and lean agents (`pi.agentArgs` as below) cost **$0.14** for agent and threads, plus $0.03 in
-Dispatch; the Sonnet agent delegated, asked before merging and merged as the Opus one did.
+Orchestrator; the Sonnet agent delegated, asked before merging and merged as the Opus one did.
 Real projects have bigger prompts and longer thread runs. Token counts from the build:
 
 - The prompt of a thread's first turn is about **7.8k tokens** for an agent started lean (no
@@ -1666,7 +1666,7 @@ Real projects have bigger prompts and longer thread runs. Token counts from the 
   or the subscription's API-equivalent dollars. When the limits cannot be read it says "Claude
   limits unavailable". Without a subscription login it shows the cost.
 - **Where it went:** the app's **Costs** view (click the counter at the foot of the sidebar),
-  `helm costs [agent] [--range today|7d|30d|all] [--json]`, or `/costs [range]` in Dispatch.
+  `helm costs [agent] [--range today|7d|30d|all] [--json]`, or `/costs [range]` in Orchestrator.
   They show the same breakdown for today, the last 7 or 30 days, or all time: the total with
   input, output, cache-read and cache-write tokens and the share of prompt tokens read from the
   cache (caching is what keeps long threads affordable; a low share on a busy thread is worth a
@@ -1686,11 +1686,11 @@ Real projects have bigger prompts and longer thread runs. Token counts from the 
 
   Top threads (3 of 22)
        $18.83  helm-agent           Helm                   agent · claude-opus-5-5 · idle
-       $13.09  helm-12                Images in Dispatch chat  coding · claude-opus-5-5 · archived
+       $13.09  helm-12                Images in Orchestrator chat  coding · claude-opus-5-5 · archived
        $10.39  helm-10                Answerable needs-you…  coding · claude-opus-5-5 · archived
   ```
 
-  The roles: **Dispatch** is the Dispatch model (its sessions under `~/.helm/dispatch/sessions/`);
+  The roles: **Orchestrator** is the Orchestrator model (its sessions under `~/.helm/dispatch/sessions/`);
   **agent** an agent's own turns; **thread** threads' turns; **compaction** the summaries
   that shrink a thread's context (Pi's own and Helm's [background ones](#compaction), whichever
   thread they were for); **summary** the [recent work](#recent-work) summaries; **classifier** the router's classifier calls, which report no cost, so
@@ -1703,8 +1703,8 @@ Real projects have bigger prompts and longer thread runs. Token counts from the 
   [background summary](#compaction) discarded before it was saved (a session switch or stop in
   the middle of summarising), and anything Pi did not record.
 - `helm status` and `/helm` show per-thread and total turns, tokens, cost (agents and threads
-  only, from the thread records; the costs breakdown above also has Dispatch and compaction).
-- Pi's own footer in Dispatch shows the Dispatch session's cost.
+  only, from the thread records; the costs breakdown above also has Orchestrator and compaction).
+- Pi's own footer in Orchestrator shows the Orchestrator session's cost.
 - `~/.helm/agents/<id>/threads/<thread>.json` holds each thread's `usage`.
 
 ### Making agents and thread cheaper or leaner
@@ -1731,10 +1731,10 @@ In rough order of impact:
    with full-setup thread did a small task and its merge (WP9).
 3. **Lower `limits.maxRunningThreads` and `limits.maxThreadsPerAgent`**: fewer parallel threads.
 4. **Make routing cost nothing**: address agents with `@alias`, or set up the classifier so the
-   Dispatch model isn't called per message. Set `models.dispatchThinking` to `low` or `off` (the
-   Dispatch only routes), or point `models.dispatch` at a cheaper model.
+   Orchestrator model isn't called per message. Set `models.dispatchThinking` to `low` or `off` (the
+   Orchestrator only routes), or point `models.dispatch` at a cheaper model.
 5. **Be careful with agent schedules.** A "check every 10 minutes" schedule (the shortest
-   allowed) is an agent model call every 10 minutes, whether or not you have Dispatch open, up
+   allowed) is an agent model call every 10 minutes, whether or not you have Orchestrator open, up
    to 20 schedules per agent.
 6. **A subscription is billed as extra usage.** With Pi logged in to Anthropic through a Claude
    subscription, Pi warns that "third-party harness usage draws from extra usage and is billed
@@ -1745,7 +1745,7 @@ In rough order of impact:
    before the prompt changes it answered a thread question you had reserved for yourself, wrote
    long report-style replies, and twice let a brief send a thread into your checkout. After
    the changes one small task on Haiku behaved (it delegated, the thread stayed in its worktree,
-   two-sentence reply) but once ended a turn with tool calls only, which Dispatch now labels.
+   two-sentence reply) but once ended a turn with tool calls only, which Orchestrator now labels.
    Sonnet as an agent has not been tried. Opus 5.5 agents were the best tested.
 8. **Compact earlier.** Every turn re-reads the whole conversation. Helm compacts agents at
    160k prompt tokens and threads at 200k by default ([Compaction](#compaction)); lower
@@ -1797,11 +1797,11 @@ earlier, the way opencode does: it writes the summary **in the background** whil
 keeps working, and swaps it in later, at a point between turns, with no model call at that
 moment.
 
-**How it works** (`src/extension/compaction/`, in every agent, thread and Dispatch session):
+**How it works** (`src/extension/compaction/`, in every agent, thread and Orchestrator session):
 
 1. **Background summary.** After a turn, once the prompt has reached `startTokens` (agents
    120k, thread 110k), Helm summarises everything before a cut point that keeps about
-   `keepRecentTokens` (15k; Dispatch 25k) of the newest conversation word for word. Tokens here are
+   `keepRecentTokens` (15k; Orchestrator 25k) of the newest conversation word for word. Tokens here are
    real ones: the planner's characters / 4 estimate is scaled by what the provider reported for
    the session's own calls (code and tool output come out about 1.65x the estimate, so before this
    a thread's "20k kept" was about 40k). The cut is always at a
@@ -1899,7 +1899,7 @@ Anthropic keeps a prompt cache for 5 minutes by default; a request after a longe
 whole context again. An agent wakes after gaps of minutes to hours, so most of an agent's cost
 was such rewrites. Two settings cut that:
 
-- **1-hour cache** (`pi.cacheRetention`). helmd starts agent and Dispatch Pi processes with
+- **1-hour cache** (`pi.cacheRetention`). helmd starts agent and Orchestrator Pi processes with
   `PI_CACHE_RETENTION=long`, which Pi maps to `cache_control: { type: "ephemeral", ttl: "1h" }` on
   Anthropic requests (Pi's own provider, and the `pi-sub-anthropic` extension since its 04a7a6a: agent calls after a 5–60 minute gap hit the cache 108 times and missed 12 from Dec 3, against 4 and 127 before). Thread keep Pi's default (5 minutes): they run turn after
   turn. **A 1-hour cache write costs 2x the base input price, against 1.25x for 5 minutes**; reads
@@ -1966,7 +1966,7 @@ Cloudflare credentials, so no classifier request has ever been answered live. Th
 was checked against Pi's real transport with a fake `fetch` and against Cloudflare's published
 documentation; whether Cloudflare accepts the request through a gateway and answers in the
 expected shape is unconfirmed. The step "run `/helm-doctor --live`" below is how you find out.
-Everything fails safe: if the classifier doesn't work, messages go to the Dispatch model.
+Everything fails safe: if the classifier doesn't work, messages go to the Orchestrator model.
 
 How it works: Helm uses Pi's model registry (`classify`) with the first model of
 `router.classifiers` that Pi knows and has credentials for. The default list is Clef Flash, then Clef. The Cloudflare models use Pi's `cloudflare-workers-ai`
@@ -2001,13 +2001,13 @@ request's input.
    run that gateway. Without `CLOUDFLARE_GATEWAY_TOKEN` it uses the header Pi itself would send
    for a stored `cloudflare-ai-gateway` credential (its API key), if you have one; otherwise it
    sends no gateway authentication, which an unauthenticated gateway does not need.
-   (Pi's `docs/providers.md` describes the credential formats.) The Dispatch process reads these, so
+   (Pi's `docs/providers.md` describes the credential formats.) The Orchestrator process reads these, so
    they must be present when you run `helm`, not when `helmd` starts.
 4. `helm doctor` should now say `✓ classifier credentials  ready: cloudflare-workers-ai (ready)`
    (plus the providers still missing) and, if you set the gateway, `✓ cloudflare ai gateway  in
    use: CLOUDFLARE_GATEWAY_ID set, …`. `helm doctor` cannot call the
    classifier itself (only a Pi process can); it only checks credentials.
-5. In Dispatch run `/helm-doctor`. With credentials you should see something like:
+5. In Orchestrator run `/helm-doctor`. With credentials you should see something like:
 
    ```text
    classifier: cloudflare-workers-ai/@cf/cloudflare/clef-flash via Cloudflare AI Gateway "my-gateway" (…/ai/run with cf-aig-gateway-id and cf-aig-authorization)
@@ -2022,7 +2022,7 @@ request's input.
    example agents) and prints `live call: <model> answered in N ms: board 0.9x, docs 0.0x, …`,
    or `live call failed: <the error>`. That is the first end-to-end test.
 7. Send an unaddressed message. A routing line like `→ API  clef 0.93` means the classifier
-   decided; `→ API  Dispatch model` means it escalated.
+   decided; `→ API  Orchestrator model` means it escalated.
 
 Caveats:
 
@@ -2084,8 +2084,8 @@ credential if it is among them, else pass `--account <id|name>` or run `helm clo
   entry `helm-cloudflare-oauth`, an OAuth credential in Pi's format plus the client id, scopes
   and chosen account. Pi itself ignores the entry (no Pi provider has that id). Same lock, atomic
   replace and mode 0600 as Settings.
-- **Refresh.** The access token lasts about an hour. Dispatch refreshes it when less than five
-  minutes are left, under Pi's lock on `auth.json` (so two Dispatches refresh once) and stores the
+- **Refresh.** The access token lasts about an hour. Orchestrator refreshes it when less than five
+  minutes are left, under Pi's lock on `auth.json` (so two Orchestrators refresh once) and stores the
   new tokens.
 - **Precedence.** With a usable login (an account chosen, and a refresh token or an unexpired
   access token), Workers AI calls use it: `Authorization: Bearer <access token>` on the chosen
@@ -2101,7 +2101,7 @@ credential if it is among them, else pass `--account <id|name>` or run `helm clo
 The Helm app's **Settings** (the Settings button at the bottom of the sidebar, or ⌘,) takes the
 credentials of the default classifier candidates instead of environment variables: Cloudflare API
 key and account ID, and optionally an AI Gateway ID and token. Above the fields it lists each candidate of `router.classifiers` as "credentials set"
-or with what is missing, and **Test** sends `/helm-doctor --live` to the app's Dispatch and shows
+or with what is missing, and **Test** sends `/helm-doctor --live` to the app's Orchestrator and shows
 its answer (one real classifier call).
 
 - **Where they go.** helmd writes them to Pi's own `auth.json` (`$PI_CODING_AGENT_DIR/auth.json`,
@@ -2110,10 +2110,10 @@ its answer (one real classifier call).
   `cloudflare-ai-gateway` with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` in its `env` and
   the gateway token as its key (the Cloudflare API key when you give no separate token, as Pi's
   own gateway provider does). Every Pi process reads
-  that file, so Dispatch in a terminal uses them too, and so do your other Pi sessions. Other entries of the file
+  that file, so Orchestrator in a terminal uses them too, and so do your other Pi sessions. Other entries of the file
   (your Anthropic login, say) are left alone. helmd takes Pi's lock on the file, replaces it
   atomically and keeps it mode 0600.
-- **No restart.** Pi re-reads `auth.json` when it changes, and helmd tells Dispatch
+- **No restart.** Pi re-reads `auth.json` when it changes, and helmd tells Orchestrator
   (`settings.changed`), which looks for a classifier again on the next message.
 - **Secrets stay put.** The app sends a key once; helmd never sends it back, logs it or puts it in
   an error. Settings shows only "set" or "not set" (the account and gateway IDs, which are not
@@ -2122,9 +2122,9 @@ its answer (one real classifier call).
 - **Environment variables.** Pi prefers a stored credential to the environment, field by field
   for Cloudflare, so a key stored here wins over `CLOUDFLARE_API_KEY` and the others; a field you
   leave empty still comes from the environment. Exception: `CLOUDFLARE_GATEWAY_ID` and
-  `CLOUDFLARE_GATEWAY_TOKEN` in Dispatch's environment win over the stored gateway, as before.
+  `CLOUDFLARE_GATEWAY_TOKEN` in Orchestrator's environment win over the stored gateway, as before.
   Settings marks a variable "from helmd's environment" when helmd's own environment sets it (the
-  app's Dispatch inherits helmd's environment; a terminal Dispatch has the shell's).
+  app's Orchestrator inherits helmd's environment; a terminal Orchestrator has the shell's).
 - Settings can only judge the providers it manages; for other candidates (and for whether a call
   really works) use Test or `/helm-doctor --live`.
 
@@ -2166,7 +2166,7 @@ of creating a second one.
 its own icon); `helm app` opens it, and running the task again updates it. Elsewhere,
 `mise run app:build` builds `app/target/release/helm-app` and `helm app` starts that. The app
 (`app/`) is Rust with [Rune](https://github.com/anomalyco/rune) and the OpenCode look from
-rune-kit, and it is another client of helmd, like Dispatch and the `helm` command.
+rune-kit, and it is another client of helmd, like Orchestrator and the `helm` command.
 
 **One build directory for every checkout.** mise sets `CARGO_TARGET_DIR` to
 `~/.cache/helm/cargo-target` (override with `HELM_CARGO_TARGET_DIR`), so the main checkout and
@@ -2177,10 +2177,10 @@ every thread worktree share compiled dependencies: a worktree's first build reco
 `app/target/release/helm-app`, so `helm app` and `app:install` always use this checkout's build.
 Cargo locks the directory while it builds: a build may wait for another checkout's.
 
-**Where routing happens.** The app never decides where a message goes. helmd's *Dispatch host* runs
-Dispatch as one more Pi child (`pi --mode rpc`, `HELM_ROLE=dispatch`, the Helm extension) on the
-same session file the terminal Dispatch uses, and the app sends what you type to it. So the router,
-the classifier, the Dispatch model's escalation and every Dispatch command (`/agent …`, `/to`,
+**Where routing happens.** The app never decides where a message goes. helmd's *Orchestrator host* runs
+Orchestrator as one more Pi child (`pi --mode rpc`, `HELM_ROLE=dispatch`, the Helm extension) on the
+same session file the terminal Orchestrator uses, and the app sends what you type to it. So the router,
+the classifier, the Orchestrator model's escalation and every Orchestrator command (`/agent …`, `/to`,
 `/reroute`, `/digest`, `/helm-doctor`) behave exactly as in the terminal; their text output appears
 in the chat as notices, and their questions (the fields of `/agent new`, the confirmation of
 `/agent delete`) as dialogs.
@@ -2189,13 +2189,13 @@ in the chat as notices, and their questions (the fields of `/agent new`, the con
 
 | Part | Shows |
 | --- | --- |
-| Sidebar | Dispatch (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each agent (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost; click the cost for the Costs view. ⇧⌘B hides it; ⌘R reloads the window (see Reloading below). |
-| Dispatch pane | Your messages, routing lines (`→ Board · clef 0.93`), the Dispatch model's answers, agent replies and needs-you cards (each item as it stands now: open, answered and waiting, resolved with your choice, or no longer needed; click an open or answered item to answer it), `↩ You answered …` markers (hidden when the card is right above; click to scroll to the card), notices, and thread lifecycle lines (`▸` started, `✓` finished, `✗` failed, `?` asking; click one to open the thread). The Dispatch model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results. |
+| Sidebar | Orchestrator (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each agent (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost; click the cost for the Costs view. ⇧⌘B hides it; ⌘R reloads the window (see Reloading below). |
+| Orchestrator pane | Your messages, routing lines (`→ Board · clef 0.93`), the Orchestrator model's answers, agent replies and needs-you cards (each item as it stands now: open, answered and waiting, resolved with your choice, or no longer needed; click an open or answered item to answer it), `↩ You answered …` markers (hidden when the card is right above; click to scroll to the card), notices, and thread lifecycle lines (`▸` started, `✓` finished, `✗` failed, `?` asking; click one to open the thread). The Orchestrator model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results. |
 | Activity strip | Above the composer while anything runs: a spinner with `3 running · 1 queued`, then one row per running thread (name, what it is doing now, elapsed · cost so far), as the terminal's [activity widget](#live-activity-the-activity-widget-and-activity). Click a row to open the thread. Gone when nothing runs. |
 | Needs-you strip | Above the composer (and above the activity strip) while any agent needs you: `⚑ 2 need you · 1 answered, waiting for the agent`, then one row per item (`⚑` open with its age, `✓` answered with your answer). Click a row to open the answer panel. Gone when nothing is asked. |
 | Answer panel | Opens only when you click a needs-you item (strip, transcript card, agent pane): the item with its id and age, the linked thread or PR, the agent's options as choices with their descriptions, a field for a note or your own words (absent for pick-one items), Send answer, and **Go to <agent>** / **Open <thread>** to look first. Esc or ✕ closes it. After sending, the item shows as answered until the agent resolves it, and a short "Sent to <agent>." note shows beside the composer for a few seconds (✕ dismisses it sooner; a failure stays until dismissed). |
-| Agent pane | Purpose, model, project, the digest (needs you, each clickable to answer; in progress; done) and the threads with state, model, branch and cost. Typing here sends `/to <agent> …` through Dispatch; slash commands go as typed. |
-| Composer | In the Dispatch pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates agent “name”`, `@name is archived` or `@name matches …`. ⌘V with an image (or image files copied in Finder), or a drop of image files, adds [images](#images): thumbnails above the field, × removes one, a click opens it larger. |
+| Agent pane | Purpose, model, project, the digest (needs you, each clickable to answer; in progress; done) and the threads with state, model, branch and cost. Typing here sends `/to <agent> …` through Orchestrator; slash commands go as typed. |
+| Composer | In the Orchestrator pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates agent “name”`, `@name is archived` or `@name matches …`. ⌘V with an image (or image files copied in Finder), or a drop of image files, adds [images](#images): thumbnails above the field, × removes one, a click opens it larger. |
 | Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. While it runs, a "now" block on top says what it is doing and lists its latest steps (failed tool calls in amber). |
 | Costs | What the spend went to (click the counter at the foot of the sidebar): a range (today, 7 days, 30 days, all time), the total with its tokens and the share read from the cache, a bar per day (per hour for today; hover a bar for its cost), the split by role and by model, and tables of the top agents and threads (sortable by any column; click a thread to read it, an agent to open it). See [Watching spend](#watching-spend). |
 | Settings | The projects root (a text field), archived agents (each with Restore) and the classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
@@ -2208,13 +2208,13 @@ Right-click (or control-click) a sidebar row for its menu, a native macOS menu:
 | Row | Items |
 | --- | --- |
 | An agent | **Open**; **Message…** (opens its pane with the composer focused, which sends `/to <agent> …`); **Settings** (its settings page); **Open Drive in Finder**; **Copy agent id**; **Archive agent…** |
-| Dispatch | **Open**; **Message…**; **Costs** |
+| Orchestrator | **Open**; **Message…**; **Costs** |
 | The **Agents** header | **Restore <name>** for each archived agent (or "No archived agents") |
 
 **Archive agent…** asks first and says what happens: the agent's running threads stop, it
 leaves the sidebar, and its Drive, threads and worktrees are kept. Confirming calls
 `agent.archive`; if that agent's pane, settings or one of its threads was open, the app goes
-back to Dispatch (also when it was archived from a terminal). The same button is at the bottom of
+back to Orchestrator (also when it was archived from a terminal). The same button is at the bottom of
 the agent's Settings page. Archived agents are listed under Settings → **Archived agents**,
 each with **Restore** (`agent.unarchive`, the same as `/agent unarchive`). Deleting an agent
 is never offered in the app; use `/agent delete`.
@@ -2227,32 +2227,32 @@ socket. After a later disconnect (a live-reload restart, a crash) it keeps recon
 helmd only if it stays down for 10 s and `run/helmd.pid` names no live process (a restart in
 progress). It starts helmd once per outage; helmd's own lock makes "already running" a success. If
 the start fails or times out the footer shows the error, the command it ran and `~/.helm/run/helmd.log`,
-with a Retry button. After `helm daemon stop` it waits and says so, as Dispatch does. The app's Dispatch keeps running
+with a Retry button. After `helm daemon stop` it waits and says so, as Orchestrator does. The app's Orchestrator keeps running
 while the app is open, so agent replies show up as they arrive; `limits.idleStopSeconds` after
-the app closes (and the Dispatch model is idle) helmd stops it. Its next start catches up like the
-terminal Dispatch.
+the app closes (and the Orchestrator model is idle) helmd stops it. Its next start catches up like the
+terminal Orchestrator.
 
 **Reloading.** ⌘R (View › Reload) reloads the window, as a browser's refresh does: the app drops
 its connection to helmd, connects again, forgets what helmd told it (agents, digests, the open
-thread's transcript, the Dispatch session and feed, needs-you history, costs, recent work,
-artifacts) and fetches it all anew. The process keeps running, and so do the view (Dispatch, a
+thread's transcript, the Orchestrator session and feed, needs-you history, costs, recent work,
+artifacts) and fetches it all anew. The process keeps running, and so do the view (Orchestrator, a
 agent pane, Settings or Costs), the open thread or artifact, the panes, the feed/Transcript and
 tool-call toggles, and every draft (composer text, selection and images, an open needs-you answer,
 typed Settings fields). The sidebar footer says `Reloading…` until it is back. While a message is
 being sent ⌘R does nothing and the footer says so; when helmd isn't reachable it says that instead.
 
-**The app and the terminal Dispatch.** Two Pi processes must not write the same session file, so
-they take turns. `helm` stops the app's Dispatch if the app is closed, and refuses while it is open:
-close the app or run `helm dispatch stop`. The app's Dispatch does not start while a terminal Dispatch
-is connected (the app says so; Retry once you closed it). `helm dispatch status` shows the app's
-Dispatch.
+**The app and the terminal Orchestrator.** Two Pi processes must not write the same session file, so
+they take turns. `helm` stops the app's Orchestrator if the app is closed, and refuses while it is open:
+close the app or run `helm orchestrator stop`. The app's Orchestrator does not start while a terminal Orchestrator
+is connected (the app says so; Retry once you closed it). `helm orchestrator status` shows the app's
+Orchestrator.
 
 **Running a command from a reply.** A code block tagged `sh`, `bash`, `zsh`, `shell` or `console`
-in a Dispatch reply has Copy and Run above it (other languages, untagged blocks and inline code have
+in a Orchestrator reply has Copy and Run above it (other languages, untagged blocks and inline code have
 none). Run opens a new window of your default terminal: the app macOS opens `.command` files with
 (`open <file>`; Terminal.app unless you changed it, e.g. Rex through Rex Launcher), or
 `HELM_TERMINAL=iTerm` (another app name for `open -a`). Buttons and messages name it ("Rex",
-"Terminal", else "your terminal"). It opens in the replying agent's project directory, or `~` for Dispatch's own
+"Terminal", else "your terminal"). It opens in the replying agent's project directory, or `~` for Orchestrator's own
 replies. The window shows the command and runs it only when you press Return (Ctrl-C cancels); the
 whole block runs as one script (`bash` for `bash`, `sh` for `sh`, else `zsh`), `$ ` prompts and a
 console block's output lines removed, and the window then stays on a shell in that directory.
@@ -2295,7 +2295,7 @@ its card asks you to confirm again; when the author has written the decision dow
 the card shows it as settled.
 
 **Cancelling a plan.** When a plan no longer matters (you went another way, the doc is obsolete),
-press **Cancel plan**, in the document's bar or on its needs-you item in Dispatch, instead of
+press **Cancel plan**, in the document's bar or on its needs-you item in Orchestrator, instead of
 answering every decision. It asks first and takes an optional reason. Then the open cards read
 *Plan cancelled* and take no picks, unsent picks and notes are discarded (a changed answer goes
 back to what you sent), the needs-you item is dropped, and the agent that published the doc gets
@@ -2305,7 +2305,7 @@ and a new needs-you item appears.
 
 ![Cancel plan's confirmation, with a reason](images/cancel-plan.png)
 ![A cancelled plan: the cards read "Plan cancelled", the bar offers "Reopen plan"](images/plan-cancelled.png)
-![Cancel plan on a document's needs-you item in Dispatch](images/needs-you-cancel-plan.png)
+![Cancel plan on a document's needs-you item in Orchestrator](images/needs-you-cancel-plan.png)
 
 **Questions and proposed changes.** In a document's panel, a comment ending in "?" is sent as a
 question at once and answered under it, without a new version. When the answer suggests a change,
@@ -2346,7 +2346,7 @@ Notes).
 ## The browser extension
 
 A side panel in Chrome (or Arc, Brave, Edge) for asking for changes to the page you are looking
-at: point at elements, say what should change, and Dispatch sends it to the agent that owns the
+at: point at elements, say what should change, and Orchestrator sends it to the agent that owns the
 page. The agent gets the URL, the elements' selectors, text, styles and source location, and the
 page's recent console errors.
 
@@ -2374,13 +2374,13 @@ the native host registration current. `chrome://extensions` shows the build id i
 
 **Use.** Pin Helm from the puzzle menu and click it to open the side panel. **⌖ Pick elements**
 lets you click elements on the page (click again to unpick, Enter to finish, Esc to cancel); they
-show as pills above the input. **Enter** sends (⇧↵ for a new line). The input works like Dispatch's:
+show as pills above the input. **Enter** sends (⇧↵ for a new line). The input works like Orchestrator's:
 type `@` for a list of agents (↑↓, Tab or Enter to pick, Esc to close); `@docs ` at the start
 sends the message to Docs whatever the page is, and the line under the input says where it will
 go (`→ Docs`). ↑ in an empty input recalls earlier messages, a pasted image goes along with the
-message, and `/agent list` or other Dispatch commands run as in the app. Every message goes to Dispatch as yours, like one
-typed in the Helm app, and Dispatch's router sends it on; you never pick an agent. The panel shows
-your message with where it went ("→ Acme site") and the reply, from the agent or from Dispatch.
+message, and `/agent list` or other Orchestrator commands run as in the app. Every message goes to Orchestrator as yours, like one
+typed in the Helm app, and Orchestrator's router sends it on; you never pick an agent. The panel shows
+your message with where it went ("→ Acme site") and the reply, from the agent or from Orchestrator.
 
 To help the router, Helm matches the page to agents and sends the match with the message as a
 hint (the header shows it: "Looks like: Acme site"):
@@ -2391,10 +2391,10 @@ hint (the header shows it: "Looks like: Acme site"):
 - a `file://` page inside a project directory.
 
 The router treats the match as strong evidence, but an `@address` in your text wins, and a message
-that is clearly about another agent's area goes there. With no match, Dispatch decides from the
+that is clearly about another agent's area goes there. With no match, Orchestrator decides from the
 URL and your text. The URL, title and match always go; "Page context" adds the picked elements and
 the viewport, "Console errors" the page's last errors, "Screenshot" the visible tab as an image.
-Sending needs helmd's Dispatch, like the app: while Dispatch is open in a terminal (`helm`), the
+Sending needs helmd's Orchestrator, like the app: while Orchestrator is open in a terminal (`helm`), the
 panel shows an error instead.
 
 If the panel says "native host missing", run `helm browser install` again. `mise run
@@ -2403,11 +2403,11 @@ browser:e2e` runs the end-to-end smoke test (Chrome for Testing, a test helmd, n
 ## When the network is down
 
 When the Mac loses its connection, Helm waits instead of failing every call. The app's sidebar
-footer says "Offline: waiting for the network" (Dispatch's terminal footer says it too), a
+footer says "Offline: waiting for the network" (Orchestrator's terminal footer says it too), a
 thread whose run failed on the network shows `waiting for network`, and messages you type to
-Dispatch are held. `helmd` checks again after 2 s, 5 s, 10 s, 20 s, 30 s, then every minute; once
+Orchestrator are held. `helmd` checks again after 2 s, 5 s, 10 s, 20 s, 30 s, then every minute; once
 the network answers, the waiting threads continue the same turn (with a short pause each, longer
-for a thread that failed several times) and Dispatch answers what it held.
+for a thread that failed several times) and Orchestrator answers what it held.
 
 You don't have to wait for the next check:
 
@@ -2441,7 +2441,7 @@ If a thread has not reached the end of its step 90 s after the restart began (a 
 takes minutes), Helm stops it the way Pi's Escape does. Pi passes its abort signal to a running
 `bash`, so a long build or test run ends early, and the model sees that in the tool result when it
 resumes. The thread still resumes after the restart. If something is still busy 30 s after that (a
-Pi process that does not answer, the hosted Dispatch in a long turn), `helmd` restarts anyway, and
+Pi process that does not answer, the hosted Orchestrator in a long turn), `helmd` restarts anyway, and
 whatever was cut short then comes back `interrupted`, as with `helm daemon stop` and start.
 
 `--at <time>` schedules a restart instead: `+10m`, `+1h30m`, `14:30` (the next time the clock
@@ -2456,7 +2456,7 @@ thread view) pauses a thread the same way: a running one finishes its step first
 it wait and are delivered when you resume it with `helm thread resume <thread>` (or Resume in the
 app). A restart leaves your pauses alone: the thread is still paused afterwards.
 
-**What you see.** The terminal Dispatch shows a quiet line when a restart is scheduled and when it
+**What you see.** The terminal Orchestrator shows a quiet line when a restart is scheduled and when it
 starts pausing, and the footer reads `Restarting helmd: pausing 2 threads`. After the restart it
 says `helmd restarted; 1 thread(s) paused for it resume now (board-4).`. The app shows the same
 footer line under the sidebar's counts, then `Restarting helmd: resuming 2 threads` until their
@@ -2485,7 +2485,7 @@ own commit, a `git pull`. You turn it on once:
    from before it has no restart method; the command then waits in your terminal until no thread
    runs, and stops and starts it.)
 2. Install the app once more so it can relaunch itself: `mise run app:install`.
-3. Quit and reopen the terminal Dispatch (`helm`), or run `/reload` in it.
+3. Quit and reopen the terminal Orchestrator (`helm`), or run `/reload` in it.
 
 From then on it is on by default; `"dev": { "liveReload": false }` in `config.json` turns it off
 (read again at each change, no restart needed). An npm install (no `.git`) never live-reloads.
@@ -2507,10 +2507,10 @@ fresh process), and docs nothing. In order:
 
 | Changed | What happens |
 | --- | --- |
-| `package.json`, `package-lock.json` | `dev.installCommand` first. If it fails, nothing else applies (the new code may need the packages); Dispatch and the app show the error. Your uncommitted `package-lock.json` is not rewritten (`--no-save`). |
-| extension code | The terminal Dispatch runs Pi's `/reload` (as `/helm-reload`) once its model is idle **and its editor is empty**; until then the footer says `Helm updated: reloads once the editor is empty (or run /reload)`. Agent and thread Pi processes with nothing to do stop now, busy ones as soon as their turn ends; each starts on the new code with its next message, like after an idle stop. Dispatch `helmd` hosts for the app does the same. |
-| `app/` | `dev.appInstallCommand` (about a minute). A failed build leaves the installed app untouched; the app and Dispatch show the end of the build output, and `~/.helm/run/live-reload.log` has all of it. The running app notices its new binary and relaunches itself (below). |
-| helmd's code | `helmd` restarts ([Restarting helmd](#restarting-helmd)): no new turn starts (messages wait on disk), running threads pause after their current step, and they resume after the restart. So the thread whose merge triggered the reload only finishes its step first, and a system where some thread always runs still restarts within seconds. It shuts down like `helm daemon stop` but leaves no `stopped` marker and starts its successor on the same socket from the same entry file; Dispatch, the app and `helm` commands reconnect by themselves. `helm daemon status` shows the pending restart. |
+| `package.json`, `package-lock.json` | `dev.installCommand` first. If it fails, nothing else applies (the new code may need the packages); Orchestrator and the app show the error. Your uncommitted `package-lock.json` is not rewritten (`--no-save`). |
+| extension code | The terminal Orchestrator runs Pi's `/reload` (as `/helm-reload`) once its model is idle **and its editor is empty**; until then the footer says `Helm updated: reloads once the editor is empty (or run /reload)`. Agent and thread Pi processes with nothing to do stop now, busy ones as soon as their turn ends; each starts on the new code with its next message, like after an idle stop. Orchestrator `helmd` hosts for the app does the same. |
+| `app/` | `dev.appInstallCommand` (about a minute). A failed build leaves the installed app untouched; the app and Orchestrator show the end of the build output, and `~/.helm/run/live-reload.log` has all of it. The running app notices its new binary and relaunches itself (below). |
+| helmd's code | `helmd` restarts ([Restarting helmd](#restarting-helmd)): no new turn starts (messages wait on disk), running threads pause after their current step, and they resume after the restart. So the thread whose merge triggered the reload only finishes its step first, and a system where some thread always runs still restarts within seconds. It shuts down like `helm daemon stop` but leaves no `stopped` marker and starts its successor on the same socket from the same entry file; Orchestrator, the app and `helm` commands reconnect by themselves. `helm daemon status` shows the pending restart. |
 
 The same restart is a command: see [Restarting helmd](#restarting-helmd).
 
@@ -2523,18 +2523,18 @@ itself (it looks every 3 seconds; then the sidebar footer says `New build instal
 when idle (…)`). That watcher is on only when the app runs from an app bundle;
 `HELM_APP_RELOAD=1` turns it on for a `cargo run` build, `HELM_APP_RELOAD=0` off.
 
-Your drafts survive any quit: the Dispatch composer (text, caret and selection, pasted images)
+Your drafts survive any quit: the Orchestrator composer (text, caret and selection, pasted images)
 and an open needs-you answer. The app writes them to `~/.helm/run/app-restore.json` (readable by
 you only; images in `app-restore-images/` beside it) a second after you stop typing and again
 when it quits, so a relaunch, ⌘Q or a crash keeps them. The next start puts them back in their
 fields and deletes the file; nothing is sent. Within 5 minutes it also reopens the same view
-(Dispatch, agent pane, Settings or Costs) and the open thread. Dialog answers and unsaved
+(Orchestrator, agent pane, Settings or Costs) and the open thread. Dialog answers and unsaved
 Settings fields are not saved (they hold the relaunch instead).
 
 **Edge cases.**
 
 - A failed `npm install` or app build: the old code (or app) keeps running, a warning appears in
-  Dispatch and the app, and the next commit tries again.
+  Orchestrator and the app, and the next commit tries again.
 - A tool call that runs for minutes holds the restart back for at most 90 s; then it is stopped
   and its thread resumes after the restart (see [Restarting helmd](#restarting-helmd)).
 - Uncommitted edits in the checkout are not watched; the code on disk is what loads at the next
@@ -2545,16 +2545,16 @@ Settings fields are not saved (they hold the relaunch instead).
   terminal or by the app has your login `PATH`); otherwise set `dev.appInstallCommand` to full
   paths.
 
-## What keeps running when Dispatch is closed
+## What keeps running when Orchestrator is closed
 
-Closing Dispatch stops only the Pi process you type in: the widget, the router and the
+Closing Orchestrator stops only the Pi process you type in: the widget, the router and the
 classifier. **`helmd` and everything it started keep running.** In particular:
 
 - Agents and threads that are mid-turn finish their turns and report. An agent reacts to
-  reports, so a chain of work can continue for a long time with no Dispatch open.
+  reports, so a chain of work can continue for a long time with no Orchestrator open.
 - Scheduled wake-ups fire (while `helmd` runs).
-- Needs-you items wait for you. Nothing notifies you outside Dispatch; `helm needs` from a
-  shell lists them (and `helm answer` answers one), and Dispatch shows what you missed on your
+- Needs-you items wait for you. Nothing notifies you outside Orchestrator; `helm needs` from a
+  shell lists them (and `helm answer` answers one), and Orchestrator shows what you missed on your
   next `helm`.
 - Idle threads' processes stop after `limits.idleStopSeconds`; `helmd` itself stays up idle.
 
@@ -2565,13 +2565,13 @@ set`). Looking (`helm status`, `digest`, `agents`, `threads`, `worktrees`) never
 
 **To stop everything:**
 
-1. `helm daemon stop` (add `--force` to give children 1 s instead of 5 s), Dispatch open or not.
+1. `helm daemon stop` (add `--force` to give children 1 s instead of 5 s), Orchestrator open or not.
    It refuses new messages, saves what is waiting, stops every Pi child, and exits. Runs that
    were cut short are marked `interrupted` the next time `helmd` starts, and their agents are
    told then.
-2. It stays stopped: an open Dispatch shows `helmd stopped · … · helm daemon start` and does not
+2. It stays stopped: an open Orchestrator shows `helmd stopped · … · helm daemon start` and does not
    start it again (checked live), and `helm status` answers "helmd is stopped". After a crash
-   (no deliberate stop) an open Dispatch does bring it back.
+   (no deliberate stop) an open Orchestrator does bring it back.
 3. `helm daemon status` says it is not running (exit code 3).
 
 Starting it again (`helm daemon start` or `helm`) resumes interrupted work: each interrupted thread
@@ -2592,14 +2592,14 @@ machine](#what-threads-can-do-on-your-machine).
 
 - **Remove the command:** delete the symlink (`rm ~/.local/bin/helm`, or `$HELM_BIN_DIR/helm`).
 - **Forget one agent:** `/agent delete <agent>` (its files move to `~/.helm/deleted/`).
-- **Reset everything:** `helm daemon stop`, quit Dispatch, then delete `~/.helm`. That removes
+- **Reset everything:** `helm daemon stop`, quit Orchestrator, then delete `~/.helm`. That removes
   the agents, sessions, Drives, routing log and worktrees. (`helm worktrees --remove` first
   cleans up the finished worktrees and merged branches properly.)
 - **Then clean git.** Thread worktrees are registered inside your project repositories
   (`.git/worktrees/`), and their branches `helm/<agent>/<thread>` live there too. After deleting
   `~/.helm`, run `git worktree prune` in each project, and delete the branches you don't want
   (`git branch --list 'helm/*'`).
-- Helm never touches Pi's own state (`~/.pi/agent`) except through Pi itself; Dispatch's Pi
+- Helm never touches Pi's own state (`~/.pi/agent`) except through Pi itself; Orchestrator's Pi
   sessions are under `~/.helm/dispatch/sessions`.
 
 ## State on disk
@@ -2611,7 +2611,7 @@ writes; you can read any of it, and hand-edit the Drive Markdown files.
 ~/.helm/
   config.json               your settings (you write it; Helm never does)
   DIGEST.md                 global digest, rendered by helmd
-  events.jsonl              event log (every event has a seq); Dispatch catches up from it
+  events.jsonl              event log (every event has a seq); Orchestrator catches up from it
   events.1.jsonl            older events, moved out when events.jsonl was compacted
   routing.jsonl             routing decisions and /reroute corrections
   routing.1.jsonl           older routing records
@@ -2620,9 +2620,9 @@ writes; you can read any of it, and hand-edit the Drive Markdown files.
   run/helmd.pid             single-instance lock
   run/helmd.log             helmd's log (what `helm daemon logs` shows); helmd.1.log the previous part
   run/stopped               present while helmd is stopped on purpose (helm daemon stop)
-  dispatch/                   Dispatch's working directory
-  dispatch/sessions/          Dispatch's Pi sessions
-  dispatch/launch.json        the model/thinking the launcher last passed to Dispatch
+  dispatch/                   Orchestrator's working directory
+  dispatch/sessions/          Orchestrator's Pi sessions
+  dispatch/launch.json        the model/thinking the launcher last passed to Orchestrator
   profiles/profiles.json    profiles: ids, names, descriptions, the default (no secrets)
   profiles/<id>/            a profile's Pi agent dir: its own auth.json (0600), links to ~/.pi/agent
   agents/<id>/
@@ -2643,7 +2643,7 @@ Notes:
 - **The logs have a size limit.** When `events.jsonl` passes 32 MB, `helmd` keeps its newest
   8 MB (tens of thousands of events) and moves the rest to `events.1.jsonl`, replacing the
   previous one; `routing.jsonl` does the same at 8 MB, keeping 2 MB; `run/helmd.log` is copied to
-  `helmd.1.log` and emptied at 10 MB. So each stays below about twice its limit. A Dispatch that was
+  `helmd.1.log` and emptied at 10 MB. So each stays below about twice its limit. A Orchestrator that was
   closed so long that the events it missed were compacted away says so and lists what is open
   instead of replaying. The `.1` files are for you; Helm does not read them, except that the
   usage ledger reads classifier calls out of `routing.1.jsonl` when `routing.jsonl` was compacted
@@ -2654,7 +2654,7 @@ Notes:
 
 ## Troubleshooting
 
-Start with `helm doctor` (shell) and `/helm-doctor` (in Dispatch). `helm doctor` checks the
+Start with `helm doctor` (shell) and `/helm-doctor` (in Orchestrator). `helm doctor` checks the
 environment without starting anything: Node for the CLI and for `helmd` (24+), the `pi` found and
 its version, the extension file, `config.json` (with warnings), the socket path length and mode,
 whether `helmd` answers, each configured model against `pi --list-models`, and classifier
@@ -2666,12 +2666,12 @@ $ helm doctor
 ! config                  /tmp/hd.3Yh8/config.json: config.json: ignoring limits.maxRunningThreads (wrong type or out of range)
 …
 ✗ model thread trivial      anthropic/claude-haiku-9 is not in `pi --list-models` (unknown model or no credentials)
-! classifier credentials  none (cloudflare-workers-ai (not_ready)): every message escalates to the Dispatch model
+! classifier credentials  none (cloudflare-workers-ai (not_ready)): every message escalates to the Orchestrator model
 ```
 
 (`helm doctor --json` prints `{ "ok": …, "checks": […] }`.) It exits 1 on any `✗`.
 
-`/helm-doctor` runs inside Dispatch and reports what Dispatch itself sees:
+`/helm-doctor` runs inside Orchestrator and reports what Orchestrator itself sees:
 
 ```text
 Helm doctor
@@ -2681,7 +2681,7 @@ helmd 0.1.0 pid 84258 · up 1s · events head 1
 agents 3 · threads 10 · running 6 · processes 0
 router: minConfidence 0.7 · minMargin 0.2 · timeout 3000 ms
 dispatch: events cursor 1
-classifier: none available; messages without an @address go to the Dispatch model
+classifier: none available; messages without an @address go to the Orchestrator model
   cloudflare-workers-ai/@cf/cloudflare/clef-flash: no-credentials
   cloudflare-workers-ai/@cf/cloudflare/clef: no-credentials
 (/helm-doctor --live makes one classifier call)
@@ -2696,13 +2696,13 @@ classifier: none available; messages without an @address go to the Dispatch mode
 | `helm: could not find the pi binary …` | No `pi` on `PATH` (or only one inside `node_modules`, which is skipped). Install Pi, or set `HELM_PI_BIN` or `pi.command`. |
 | `helm doctor` says `✗ model …` | The model isn't in `pi --list-models`: misspelled in `config.json`, or no credentials for its provider (`pi auth login <provider>`). |
 | `could not start helmd` / `helm daemon start` fails | Read `helm daemon logs`. Common: socket path over the limit (macOS: 103 bytes). `helm doctor` flags it; set `HELM_SOCKET` to a short path or use a shorter `HELM_HOME`. Another `helmd` already running for this home is not an error. |
-| Widget says `offline` or `reconnecting · as of …` | `helmd` is down after a crash. Dispatch tries to start it again before every reconnect; `helm daemon start` and `helm daemon logs` otherwise. After it is back, `/reload` redraws. |
-| Widget says `helmd stopped · … · helm daemon start` | Someone ran `helm daemon stop`. Nothing runs until `helm daemon start` (or quitting and reopening Dispatch). |
+| Widget says `offline` or `reconnecting · as of …` | `helmd` is down after a crash. Orchestrator tries to start it again before every reconnect; `helm daemon start` and `helm daemon logs` otherwise. After it is back, `/reload` redraws. |
+| Widget says `helmd stopped · … · helm daemon start` | Someone ran `helm daemon stop`. Nothing runs until `helm daemon start` (or quitting and reopening Orchestrator). |
 | `helm status` says "helmd is not running" | It is not running, and looking does not start it. `helm daemon start`. |
-| Every message, even obvious ones, is slow and goes through the Dispatch model | No classifier (the default). Address agents with `@alias`, or [set one up](#the-clef-classifier-through-cloudflare-ai-gateway). `/helm-doctor` says which candidate is missing credentials. |
-| A message went to the wrong agent | `/reroute <agent>`. To prevent it: address it, sharpen the agents' purposes (ask Dispatch to update them), and let the classifier learn from corrections. |
+| Every message, even obvious ones, is slow and goes through the Orchestrator model | No classifier (the default). Address agents with `@alias`, or [set one up](#the-clef-classifier-through-cloudflare-ai-gateway). `/helm-doctor` says which candidate is missing credentials. |
+| A message went to the wrong agent | `/reroute <agent>`. To prevent it: address it, sharpen the agents' purposes (ask Orchestrator to update them), and let the classifier learn from corrections. |
 | `/agent new … --dir code/x` fails: "projectDir must be an absolute path (or start with ~/)" | A relative path. Write the full path or start it with `~/`. |
-| The Dispatch model says it cannot run a command or call a tool from my setup | By design: it may only read and search files and use Helm's tools. Send the work to an agent. |
+| The Orchestrator model says it cannot run a command or call a tool from my setup | By design: it may only read and search files and use Helm's tools. Send the work to an agent. |
 | `helm worktrees --remove` removes nothing | Each entry says why: the thread is still active, its branch is not merged, or the worktree has uncommitted or untracked files (often a tool cache such as `.pi-lens-probe-home/`; delete it and retry). |
 | An agent answered "(the agent ended its turn without a reply; …)" or an empty reply | The model ended a turn with tool calls only (seen on Haiku). `helm digest <agent>` shows its state; ask again. |
 | A thread shows `✗` / state `error` | A provider error after Pi's retries (for example `overloaded (529)`), a crash, or a timeout. Nothing restarts it automatically: send it (or its agent) a message. Details: `/thread <id>`, `helm threads <agent> --state error`, `helm daemon logs`. An agent's own error also shows a notice "stopped with an error … Send it a message to retry." |
@@ -2713,7 +2713,7 @@ classifier: none available; messages without an @address go to the Dispatch mode
 | My config change did nothing | `helmd` reads config at start: `helm daemon stop`, then `helm`. Existing agents keep their settings; use `/agent set`. `helm doctor` (and `helm`) print warnings for values of the wrong type, out of range, or under unknown keys. |
 | `git worktree` errors, `branch already exists` | Helm picks a free name itself, so this comes from your own git commands. `helm worktrees` shows Helm's; `git worktree prune` after deleting directories by hand. |
 | `helm send` says a word "looks like an option" | A word starting with `-` inside the message. Use `helm send <agent> -- <text>` or pipe the text through `-`. |
-| Lines like "MCP servers need attention" appear in Dispatch | That is Pi, from your own MCP setup, not Helm. |
+| Lines like "MCP servers need attention" appear in Orchestrator | That is Pi, from your own MCP setup, not Helm. |
 
 Where to look: `helm daemon logs -f` (the supervisor logs every child start, crash and
 decision), `~/.helm/routing.jsonl` for routing, `/thread <id>` and `/helm` for what a thread
@@ -2729,8 +2729,8 @@ you may meet them:
 
 - **The Clef classifier has never answered a live request**, and the authenticated-gateway header
   has never been sent to Cloudflare (see [setup](#the-clef-classifier-through-cloudflare-ai-gateway)).
-  Routing without it, by `@address` and the Dispatch model, is the verified path.
-- **Only Anthropic models, and only macOS, have been run end to end.** Verified live: Dispatch
+  Routing without it, by `@address` and the Orchestrator model, is the verified path.
+- **Only Anthropic models, and only macOS, have been run end to end.** Verified live: Orchestrator
   (Sonnet 5.5, Haiku 4.5), Opus 5.5 agents and threads, Haiku 4.5 agents for one small task,
   on Pi 1.5.2, 1.6.0 and 1.8.0. Other providers, Linux and Windows are untested; the daemon uses a Unix
   socket and `git`.
@@ -2742,19 +2742,19 @@ you may meet them:
 - **`helm open` on a thread that is mid-turn aborts the turn.** If it was an agent reading a
   thread report, the report is in its session but it never acted on it.
 - **An agent's turn that neither answers you, nor changes its needs-you list, nor asks a
-  question stays out of Dispatch.** So "merged" after you approve a merge may appear only in
+  question stays out of Orchestrator.** So "merged" after you approve a merge may appear only in
   the digest and widget. Questions are shown, and agents are told to file them as needs-you
   items too.
 - **A message you send while an agent is busy joins its current run**, and the run's last reply
   is shown as the answer to everything it took in. Usually that reply was written after the
   agent read your message; with unlucky timing (a message arriving as the run ends) the reply
   shown under it may have been about something else. Ask again if it does not fit.
-- **`helm_route` can refuse more often than needed.** Escalations the Dispatch model answers itself
+- **`helm_route` can refuse more often than needed.** Escalations the Orchestrator model answers itself
   without routing stay open, and a later routing call without a message id is then refused (the
   refusal lists the ids).
 - A retry of exactly one kind of send, one that Pi refused, after a `helmd` restart, could
   deliver it twice.
-- Dispatch's footer status keeps the last routing line (`→ API · started`) after `/reroute`.
+- Orchestrator's footer status keeps the last routing line (`→ API · started`) after `/reroute`.
 - `helmd` is not a login service; there are no desktop notifications.
 - Worktrees hold tracked files only; `THREADS.md` has to say how to set one up. Tool caches your
   extensions leave in worktrees keep `helm worktrees --remove` from removing them until you

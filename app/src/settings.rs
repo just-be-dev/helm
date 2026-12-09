@@ -1,9 +1,9 @@
-//! Settings: the provider credentials the Dispatch router's classifier needs, entered here instead
+//! Settings: the provider credentials the Orchestrator router's classifier needs, entered here instead
 //! of in environment variables. helmd stores them in Pi's auth.json (`settings.setCredentials`)
 //! and answers only whether each is set (`settings.get`); a secret typed here is sent once and
 //! then dropped from the field (Rune's secure `TextEdit` wipes its buffers).
 //!
-//! "Test" sends `/helm-doctor --live` to Dispatch the app hosts and shows its answer.
+//! "Test" sends `/helm-doctor --live` to Orchestrator the app hosts and shows its answer.
 
 use std::collections::{HashMap, HashSet};
 
@@ -173,7 +173,7 @@ impl App {
             "off" => "disable",
             _ => "inherit",
         };
-        self.call_settings_mcp(json!({ key: [server] }), Some("Saved. Agents, threads and Dispatch get it from their next run."));
+        self.call_settings_mcp(json!({ key: [server] }), Some("Saved. Agents, threads and Orchestrator get it from their next run."));
     }
 
     /// Drop the whole Helm-wide `pi.mcp`.
@@ -254,7 +254,7 @@ impl App {
                     s.settings.saved = Some(if changed == 0 {
                         "Nothing changed.".into()
                     } else {
-                        "Saved. Dispatch uses it from the next message; no restart needed.".into()
+                        "Saved. Orchestrator uses it from the next message; no restart needed.".into()
                     });
                     s.apply_settings(v);
                 }
@@ -263,7 +263,7 @@ impl App {
         });
     }
 
-    /// Ask the hosted Dispatch for `/helm-doctor --live`; its notice is the answer.
+    /// Ask the hosted Orchestrator for `/helm-doctor --live`; its notice is the answer.
     pub fn test_classifier(&mut self) {
         self.settings.test_error = None;
         self.settings.test_before = Some(self.dispatch.notices.iter().map(|n| n.id.clone()).collect());
@@ -422,7 +422,7 @@ fn classifiers_view(s: &App, k: &Kit) -> El {
             .gap(8.0)
             .center_y()
             .child(
-                text("Test asks Dispatch for /helm-doctor --live: one real classifier call.")
+                text("Test asks Orchestrator for /helm-doctor --live: one real classifier call.")
                     .font(k.ty.small)
                     .color(k.c.text_faint)
                     .wrap()
@@ -520,7 +520,7 @@ fn mcp_view(s: &App, k: &Kit) -> El {
             crate::mcp_list::McpList {
                 key: "settings-mcp",
                 title: "Servers",
-                blurb: "Applies to every agent, thread and Dispatch from their next run. An agent's own Tools settings can override this.",
+                blurb: "Applies to every agent, thread and Orchestrator from their next run. An agent's own Tools settings can override this.",
                 scope: crate::mcp_list::Scope::AllAgents,
                 servers: &r.servers,
                 warnings: &r.warnings,
@@ -562,7 +562,7 @@ pub fn settings_pane(s: &App, k: &Kit) -> El {
             .child(text("Classifier credentials").font(k.ty.body_medium).color(k.c.text_strong))
             .child(
                 text(format!(
-                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where Dispatch finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the profile Dispatch and its router use."
+                    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in {file} (mode 0600), where Orchestrator finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the profile Orchestrator and its router use."
                 ))
                 .font(k.ty.ui)
                 .color(k.c.text_muted)

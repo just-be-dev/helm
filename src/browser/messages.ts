@@ -48,19 +48,19 @@ export const MentionsParams = MutableStruct({
 }).annotate({ identifier: "BrowserMentionsParams" });
 
 /**
- * One line of the conversation the panel shows, from the Dispatch transcript: the messages sent from
- * the browser, where the router sent them, and the replies (the agent's, or Dispatch's own).
+ * One line of the conversation the panel shows, from the Orchestrator transcript: the messages sent from
+ * the browser, where the router sent them, and the replies (the agent's, or Orchestrator's own).
  */
 export interface ConversationItem {
 	entryId: string;
 	timestamp: string;
-	/** `user`: a message sent from the browser; `agent`: an agent's reply; `dispatch`: Dispatch's own reply. */
+	/** `user`: a message sent from the browser; `agent`: an agent's reply; `dispatch`: Orchestrator's own reply. */
 	role: "user" | "agent" | "dispatch";
 	/** The whole message for `user` items (the panel folds the `[browser]` block). */
 	text: string;
 	/** `user` items: the agents the message went to (names), once routed. */
 	to?: string[];
-	/** `user` items: Dispatch's message id, which an agent's `agent.reply` names in `inReplyTo`. */
+	/** `user` items: Orchestrator's message id, which an agent's `agent.reply` names in `inReplyTo`. */
 	messageId?: string;
 	/** `agent` items: the agent's id and name. */
 	agentId?: string;
@@ -79,12 +79,12 @@ export interface BrowserMethods {
 		params: { url: string };
 		result: MatchResult & { hints: AgentHint[]; serverCwd?: string; serverCommand?: string };
 	};
-	/** The browser's exchanges in the Dispatch transcript, oldest first. */
+	/** The browser's exchanges in the Orchestrator transcript, oldest first. */
 	conversation: { params: { limit?: number }; result: { items: ConversationItem[] } };
-	/** `dispatch.send`: the message reaches Dispatch as the user's, like one typed in the Helm app. */
+	/** `dispatch.send`: the message reaches Orchestrator as the user's, like one typed in the Helm app. */
 	send: { params: SendParams; result: { disposition: "started" | "queued" | "handled" } };
 	/**
-	 * The composer's `@` completion at the cursor (agents from helmd, Dispatch's own matching) and
+	 * The composer's `@` completion at the cursor (agents from helmd, Orchestrator's own matching) and
 	 * where the text is addressed (`compose.ts`).
 	 */
 	mentions: { params: { text: string; cursor?: number }; result: ComposeResult };

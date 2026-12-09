@@ -1,4 +1,4 @@
-//! Links in rendered Markdown (Dispatch messages, the agent view, the thread inspector).
+//! Links in rendered Markdown (Orchestrator messages, the agent view, the thread inspector).
 //!
 //! Rune Kit's [`Markdown`] draws links as styled text only until it is given a handler: then a
 //! link shows a hand and a solid underline under the pointer, takes a tooltip, is a Tab stop and
@@ -119,7 +119,7 @@ mod tests {
     }
 
     /// The app's own view, as the user sees it: a bare URL and a `[text](url)` link in a
-    /// agent's reply in Dispatch, and in an assistant message in the thread inspector.
+    /// agent's reply in Orchestrator, and in an assistant message in the thread inspector.
     #[test]
     fn clicking_a_link_in_a_message_opens_it() {
         let bare = "https://podcast-studio-app-prod-qdsmizkik4otp4l5.devtools-fm.workers.dev";

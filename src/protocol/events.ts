@@ -96,7 +96,7 @@ export const AgentChangedEvent = MutableStruct({
 }).annotate({ identifier: "AgentChangedEvent" });
 export interface AgentChangedEvent extends Schema.Schema.Type<typeof AgentChangedEvent> {}
 
-/** A message was delivered to an agent (from the user via Dispatch or CLI, a schedule, or a report). */
+/** A message was delivered to an agent (from the user via Orchestrator or CLI, a schedule, or a report). */
 export const AgentMessageEvent = MutableStruct({
 	...EventBase.fields,
 	type: Schema.Literal("agent.message"),
@@ -117,7 +117,7 @@ export interface AgentMessageEvent extends Schema.Schema.Type<typeof AgentMessag
  * (the agent started or messaged threads in that turn), until the agent answers it.
  */
 export const ReplyQuestion = MutableStruct({
-	/** The user message it is about (`agent.message.messageId`, Dispatch's `helm-routed` id). */
+	/** The user message it is about (`agent.message.messageId`, Orchestrator's `helm-routed` id). */
 	messageId: Schema.String,
 	/** `open`: this reply deferred the answer. `answered`: this reply is the answer. */
 	status: Schema.Literals(["open", "answered"]),
@@ -133,7 +133,7 @@ export const ReplyQuestion = MutableStruct({
 export interface ReplyQuestion extends Schema.Schema.Type<typeof ReplyQuestion> {}
 
 /**
- * An agent's turn settled with a reply. Dispatch shows it when `inReplyToUser` is true,
+ * An agent's turn settled with a reply. Orchestrator shows it when `inReplyToUser` is true,
  * `needsYouChanged` is true, or it answers an open question (`question.status` "answered"); other
  * agent turns only move the digest. Also published, with `question` "answered", when an agent
  * delivers an answer with its `answer_user` tool (`agent.answer`) in the middle of a turn.
@@ -407,7 +407,7 @@ export interface ScheduleFiredEvent extends Schema.Schema.Type<typeof ScheduleFi
 
 /**
  * Stored classifier credentials changed (`settings.setCredentials`). Names the fields only, never
- * values. Dispatch drops its cached classifier choice so the change applies to the next message.
+ * values. Orchestrator drops its cached classifier choice so the change applies to the next message.
  */
 export const SettingsChangedEvent = MutableStruct({
 	...EventBase.fields,
@@ -434,7 +434,7 @@ export interface ReloadParts extends Schema.Schema.Type<typeof ReloadParts> {}
  * the checkout it runs from, and says how far applying them got.
  *
  * - `ready`: the new code is on disk (dependencies installed when they changed). Pi processes
- *   whose extension code changed reload now (the terminal Dispatch with `/reload` when idle).
+ *   whose extension code changed reload now (the terminal Orchestrator with `/reload` when idle).
  * - `deps_failed`: installing dependencies failed; nothing else is applied.
  * - `app_building`, `app_installed`, `app_failed`: the Helm app's rebuild. A failed build leaves
  *   the installed app as it was.

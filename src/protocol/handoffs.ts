@@ -3,7 +3,7 @@
  * write-up into the receiving agent's Drive (`handoffs/<time>-<from>-<slug>.md`), delivers it to
  * that agent as a `[helm] Handoff from …` message (queued while it is busy), and publishes
  * `agent.handoff`. Agents hand off with `agent.handoff` (their `agent_handoff` tool); the user's
- * clients ask the source agent to do it with `agent.handoffRequest` (Dispatch's `helm_handoff`,
+ * clients ask the source agent to do it with `agent.handoffRequest` (Orchestrator's `helm_handoff`,
  * `helm handoff`).
  */
 

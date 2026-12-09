@@ -74,7 +74,7 @@ export function handoffMessage(handoff: Handoff, body: string): string {
 
 /**
  * The request the source agent gets (`agent.handoffRequest`), delivered as the user's message so
- * its reply reaches the user in Dispatch.
+ * its reply reaches the user in Orchestrator.
  */
 export function handoffRequestMessage(input: { from: Agent; to: Agent; about: string; title?: string }): string {
 	const { to, about, title } = input;

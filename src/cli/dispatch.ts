@@ -1,15 +1,15 @@
 /**
- * `helm` with no subcommand: open Dispatch.
+ * `helm` with no subcommand: open Orchestrator.
  *
- * Starts helmd if needed, then runs the real `pi` in Dispatch's working directory
- * (`$HELM_HOME/dispatch`) with `HELM_ROLE=dispatch`, the Helm extension, the Dispatch session
- * directory, and `--continue` (so there is always one Dispatch thread: Pi continues the newest
+ * Starts helmd if needed, then runs the real `pi` in Orchestrator's working directory
+ * (`$HELM_HOME/dispatch`) with `HELM_ROLE=dispatch`, the Helm extension, the Orchestrator session
+ * directory, and `--continue` (so there is always one Orchestrator thread: Pi continues the newest
  * session in that directory, or creates the first one).
  *
- * The Dispatch model (`models.dispatch`) and thinking level (`models.dispatchThinking`, optional) are
- * passed only when the Dispatch session is new or the config value changed since the launcher last
+ * The Orchestrator model (`models.dispatch`) and thinking level (`models.dispatchThinking`, optional) are
+ * passed only when the Orchestrator session is new or the config value changed since the launcher last
  * passed it (recorded in `$HELM_HOME/dispatch/launch.json`). Otherwise Pi restores the session's
- * own model and thinking level, so a `/model` or thinking change made in Dispatch lasts.
+ * own model and thinking level, so a `/model` or thinking change made in Orchestrator lasts.
  */
 
 import { spawn } from "node:child_process";
@@ -51,7 +51,7 @@ export {
 	writeDispatchLaunchState,
 } from "../store/dispatch-session.ts";
 
-/** The command line that opens Dispatch (exported for tests and `helm doctor`). Reads files; writes none. */
+/** The command line that opens Orchestrator (exported for tests and `helm doctor`). Reads files; writes none. */
 export function dispatchLaunch(io: CliIO, paths: HelmPaths, extraArgs: string[] = []): DispatchLaunch {
 	const { config, warnings } = loadConfig(paths.config);
 	const pi = findPi(io.env, config.pi.command);
@@ -67,7 +67,7 @@ export function dispatchLaunch(io: CliIO, paths: HelmPaths, extraArgs: string[] 
 	const keptThinking = thinking ?? last.thinking;
 	if (keptThinking) applied.thinking = keptThinking;
 	// HELM_PI_BIN pins helmd's children to the same Pi, even if helmd is later started from
-	// inside Dispatch with a PATH that would find another `pi` first.
+	// inside Orchestrator with a PATH that would find another `pi` first.
 	const env = piEnv(io.env, { [ENV.role]: "dispatch", [ENV.home]: paths.home, [ENV.piBin]: pi.path });
 	return { command: pi.path, args, cwd: paths.dispatchDir, env, applied, warnings };
 }
@@ -131,7 +131,7 @@ export async function openDispatch(io: CliIO, extraArgs: string[]): Promise<numb
 	} catch (error) {
 		throw new CliError(`could not start helmd: ${(error as Error).message}`);
 	}
-	// WP10: the Helm app's Dispatch (hosted by helmd) uses the same session file.
+	// WP10: the Helm app's Orchestrator (hosted by helmd) uses the same session file.
 	const client = await connectCli(io, { ensure: false });
 	try {
 		await claimDispatchFromHost(client);

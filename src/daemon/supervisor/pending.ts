@@ -64,7 +64,7 @@ export interface PendingState {
 	networkResumes?: number;
 	/**
 	 * User message ids the thread's current run answers (saved while a run is tracked). After helmd
-	 * stopped mid-run, the first run after the restart answers them, so its reply reaches Dispatch.
+	 * stopped mid-run, the first run after the restart answers them, so its reply reaches Orchestrator.
 	 */
 	runUserIds?: string[];
 }

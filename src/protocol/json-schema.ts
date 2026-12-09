@@ -5,7 +5,7 @@
  * committed file is out of date.
  *
  * The root is an object whose properties name the entry points: every method's params and
- * result, the event and Dispatch-event unions, the JSON-RPC framing, and the records helmd keeps
+ * result, the event and Orchestrator-event unions, the JSON-RPC framing, and the records helmd keeps
  * on disk. Each named schema is a `$defs` entry (its `identifier` annotation).
  */
 

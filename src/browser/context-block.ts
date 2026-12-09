@@ -1,6 +1,6 @@
 /**
  * The `[browser]` context block of a message sent from the browser extension (DESIGN.md "Browser
- * extension"). The side panel sends every message to Dispatch as the user's message: what the user
+ * extension"). The side panel sends every message to Orchestrator as the user's message: what the user
  * typed, a blank line, then this block. The block says which page the user is on and which agent
  * the native host matched to it, as a hint:
  *
@@ -19,12 +19,12 @@
  * cannot end early; the reader takes the first unescaped ` [<id>], by ` as the end of the name (a block
  * written before the escaping reads as it did).
  *
- * With no match the hint line reads `- Matched agent (hint): none …`, and Dispatch decides from the
+ * With no match the hint line reads `- Matched agent (hint): none …`, and Orchestrator decides from the
  * URL and the text as for any message.
  *
- * Dispatch's router splits the block off (`splitBrowserContext`) so addresses and mentions are read
+ * Orchestrator's router splits the block off (`splitBrowserContext`) so addresses and mentions are read
  * from what the user typed only, gives the hint to the classifier, and sends the whole message on.
- * Pure and dependency-free: the extension bundle, the native host and Dispatch all import it.
+ * Pure and dependency-free: the extension bundle, the native host and Orchestrator all import it.
  */
 
 export const BROWSER_PREFIX = "[browser] ";

@@ -8,8 +8,8 @@
 //! are real spend. A card per Claude subscription login shows how much of its 5-hour and weekly
 //! allowance is left (`usage.limits`).
 //!
-//! helmd reads the numbers out of every Pi session file (threads and Dispatch) into its usage
-//! ledger, so archived threads and Dispatch count; the router's classifier reports no cost.
+//! helmd reads the numbers out of every Pi session file (threads and Orchestrator) into its usage
+//! ledger, so archived threads and Orchestrator count; the router's classifier reports no cost.
 
 use std::borrow::Cow;
 
@@ -360,7 +360,7 @@ pub fn agent_title(c: &UsageByAgent) -> String {
 pub fn role_blurb(role: &str) -> &'static str {
     match role {
         // "bridge": the role's name in a helmd from before the rename.
-        "dispatch" | "bridge" => "the Dispatch model",
+        "dispatch" | "bridge" => "the Orchestrator model",
         "agent" => "agents' own turns",
         "thread" => "threads",
         "compaction" => "context summaries",
@@ -704,7 +704,7 @@ fn profiles_card(k: &Kit, r: &UsageSummaryResult) -> El {
     let mut c = card(k, "costs-profiles").child(label(k, "By profile"));
     for (i, ch) in r.by_profile.iter().enumerate() {
         let name = ch.name.clone().unwrap_or_else(|| ch.profile_id.clone());
-        let blurb = if ch.profile_id == "main" { "Pi's own login; Dispatch and router too".to_string() } else { ch.profile_id.clone() };
+        let blurb = if ch.profile_id == "main" { "Pi's own login; Orchestrator and router too".to_string() } else { ch.profile_id.clone() };
         c = c.child(share_row(k, format!("profile-{}", ch.profile_id), palette(k, i), (name, blurb), &ch.totals, total));
     }
     c

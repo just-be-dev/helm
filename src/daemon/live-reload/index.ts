@@ -7,8 +7,8 @@
  *
  * 1. dependencies: `dev.installCommand` when package.json or package-lock.json changed (a failure
  *    stops here: nothing else loads code that may need the missing packages);
- * 2. `dev.reload { phase: "ready" }`: the terminal Dispatch `/reload`s itself when idle; if only the
- *    extension changed, helmd's Pi children and the hosted Dispatch stop as soon as they are idle
+ * 2. `dev.reload { phase: "ready" }`: the terminal Orchestrator `/reload`s itself when idle; if only the
+ *    extension changed, helmd's Pi children and the hosted Orchestrator stop as soon as they are idle
  *    and start on the new code with their next message (`ctx.lifecycle.recycle`);
  * 3. the app: `dev.appInstallCommand` when app/ changed and the app is installed (a failed build
  *    leaves the installed app alone; the running app relaunches itself when its binary changes);
@@ -307,7 +307,7 @@ export class LiveReload {
 		const installed = (this.options.appInstalled ?? defaultAppInstalled)();
 		// The installer quits the running app and relaunches it with this helmd's environment, so
 		// the new app connects to this helmd. Another helmd (a test's, or one on a second HELM_HOME)
-		// would take the user's app over: Agents 0 and a Dispatch that cannot start.
+		// would take the user's app over: Agents 0 and a Orchestrator that cannot start.
 		const appsHelmd = this.isAppsHelmd();
 		if (!config.dev.appInstall || !installed || !appsHelmd) {
 			const why = !config.dev.appInstall

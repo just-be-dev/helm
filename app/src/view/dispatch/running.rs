@@ -1,4 +1,4 @@
-//! Dispatch pane: the running strip (what the agents are doing now).
+//! Orchestrator pane: the running strip (what the agents are doing now).
 
 use crate::activity;
 use crate::state::App;

@@ -19,7 +19,7 @@ function sleep(ms: number): Promise<void> {
 
 export async function daemonStart(io: CliIO, opts: { json: boolean }): Promise<number> {
 	const paths = cliPaths(io);
-	// Pin helmd's children to the real pi, as the Dispatch launcher does.
+	// Pin helmd's children to the real pi, as the Orchestrator launcher does.
 	const env = { ...io.env };
 	if (!env[ENV.piBin]) {
 		try {

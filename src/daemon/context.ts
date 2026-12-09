@@ -66,13 +66,13 @@ export interface DaemonContext {
 	 */
 	runtimeStats(): RuntimeStats;
 	setRuntimeStats(provider: () => RuntimeStats): void;
-	/** The identified socket connections right now (WP10: the Dispatch host checks for a terminal Dispatch). */
+	/** The identified socket connections right now (WP10: the Orchestrator host checks for a terminal Orchestrator). */
 	connections(): ConnectionInfo[];
 	/** Begin a clean shutdown (same as the `shutdown` method). */
 	shutdown(reason: string, options?: ShutdownOptions): Promise<void>;
 	/**
 	 * Busy checks, Pi-process recycling, and helmd restarts (now or when idle). The supervisor and
-	 * the Dispatch host register what they run; live reload and `daemon.restart` use it.
+	 * the Orchestrator host register what they run; live reload and `daemon.restart` use it.
 	 */
 	readonly lifecycle: Lifecycle;
 	/**

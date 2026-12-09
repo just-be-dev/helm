@@ -1,7 +1,7 @@
 /**
  * Creating an agent on demand: when the user sends a message to an agent that does not exist
  * (`@name …`, `agent=Name …`, `/to name …`, `/reroute name`, `helm send name …`), Helm creates
- * it instead of failing. Dispatch and the CLI build the `agent.create` params here, so both
+ * it instead of failing. Orchestrator and the CLI build the `agent.create` params here, so both
  * name it, describe it, and hand it the message the same way; helmd validates and creates it as it
  * does any other agent (Drive from the templates, its own thread, the setup note).
  *
@@ -33,7 +33,7 @@ export function autoAgentName(ref: string): string | undefined {
 /**
  * The placeholder purpose of an agent created on demand. It says so, so the agent asks the user
  * what it owns, and quotes the first message: the router's best signal until the user sets a real
- * purpose (`helm_agent_update` from Dispatch).
+ * purpose (`helm_agent_update` from Orchestrator).
  */
 export function autoAgentPurpose(name: string, firstMessage?: string): string {
 	const text = firstMessage?.replace(/\s+/gu, " ").trim() ?? "";

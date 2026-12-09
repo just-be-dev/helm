@@ -28,7 +28,7 @@ import { matchAgents, parseAddress } from "./router.ts";
 
 export type MentionTarget =
 	| { kind: "agent"; agent: RouteAgent; ref: string }
-	/** No agent has this name: Dispatch creates one (`src/protocol/auto-agent.ts`). */
+	/** No agent has this name: Orchestrator creates one (`src/protocol/auto-agent.ts`). */
 	| { kind: "new"; ref: string; name: string };
 
 export interface MentionPart {

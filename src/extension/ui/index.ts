@@ -1,15 +1,15 @@
 /**
- * Helm extension, ui module (WP4): what the user sees in Dispatch.
+ * Helm extension, ui module (WP4): what the user sees in Orchestrator.
  *
  * - The digest widget above the editor and the footer status (`UI_KEYS`), kept current from
  *   helmd events by `UiSync`.
  * - `/digest [agent]`, `/helm` (dashboard overlay; a text dashboard under an RPC host),
  *   `/thread <id>` (`UI_COMMANDS`).
- * - Message and entry renderers for the Dispatch module's items (`HELM_MESSAGE`) and our own views.
+ * - Message and entry renderers for the Orchestrator module's items (`HELM_MESSAGE`) and our own views.
  *
  * Nothing here opens a socket or starts a timer during the extension factory: the sync starts in
  * `session_start` and stops on shutdown (`helm.onShutdown`). Every handler catches its own
- * errors, so helmd being down, a dropped socket, or a `/reload` never breaks Dispatch.
+ * errors, so helmd being down, a dropped socket, or a `/reload` never breaks Orchestrator.
  */
 
 import { randomUUID } from "node:crypto";
@@ -215,7 +215,7 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		await current?.stop();
 	});
 
-	/** Put a view into the Dispatch thread. Entries stay out of the model's context. */
+	/** Put a view into the Orchestrator thread. Entries stay out of the model's context. */
 	const show: Show = (ctx, type, data, text) => {
 		pi.appendEntry(type, data);
 		// RPC hosts do not run renderers: give them the text too.
@@ -469,8 +469,8 @@ async function threadCommand(ui: DispatchUi, ctx: ExtensionCommandContext, arg: 
 }
 
 /**
- * The user messages an agent from the dashboard. Through Dispatch's router when Dispatch
- * module runs in this process (it always does in a Dispatch): one routed item in the thread (so the
+ * The user messages an agent from the dashboard. Through Orchestrator's router when Orchestrator
+ * module runs in this process (it always does in a Orchestrator): one routed item in the thread (so the
  * agent's reply there has its context), a `routing.log` decision (step "command"), and `/reroute`
  * can move it. Without it, send and show the item here. Returns the dashboard's status text.
  */

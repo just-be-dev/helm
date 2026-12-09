@@ -1,6 +1,6 @@
 /**
  * Helm's background compaction, wired into Pi (see `controller.ts` for how it works). Registered by
- * the agent, thread and Dispatch modules with their role. Settings come from helmd's `config.get`
+ * the agent, thread and Orchestrator modules with their role. Settings come from helmd's `config.get`
  * (the `compaction` section of config.json), read on first use and again every few minutes.
  */
 
@@ -110,7 +110,7 @@ export function registerCompaction(
 			}),
 	};
 	const historyThreadId = options.historyThreadId ?? helm.env?.threadId;
-	// Dispatch has no history tools: no refs to point to.
+	// Orchestrator has no history tools: no refs to point to.
 	if (historyThreadId && options.role !== "dispatch") deps.historyThreadId = historyThreadId;
 	if (options.stateBlock) deps.stateBlock = options.stateBlock;
 	if (options.onCompacted) deps.onCompacted = options.onCompacted;

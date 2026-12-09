@@ -1,5 +1,5 @@
 /**
- * Dispatch runtime: the routing actions the input handler, the tools, and the commands share
+ * Orchestrator runtime: the routing actions the input handler, the tools, and the commands share
  * (read agents, classify, send to an agent, log, escalate), plus the event stream with
  * catch-up. One instance per Pi extension runtime (a session replacement or `/reload` builds a
  * new one).
@@ -76,9 +76,9 @@ import {
 import { type MentionSplit, partText } from "./split.ts";
 import { DispatchState, type UserMessagePart, type UserMessageRecord } from "./state.ts";
 
-/** Custom entry holding the last event seq Dispatch has handled. */
+/** Custom entry holding the last event seq Orchestrator has handled. */
 export const CURSOR_ENTRY = "helm-dispatch-cursor";
-/** The cursor entry's type before Dispatch was renamed; sessions written then still hold it. */
+/** The cursor entry's type before Orchestrator was renamed; sessions written then still hold it. */
 export const LEGACY_CURSOR_ENTRY = "helm-bridge-cursor";
 
 export interface DispatchOptions {
@@ -104,7 +104,7 @@ export interface SendRequest {
 	probability?: number;
 	reroutedFrom?: string;
 	note?: string;
-	/** Step "escalation": the Dispatch model sends other text than the user typed. */
+	/** Step "escalation": the Orchestrator model sends other text than the user typed. */
 	reworded?: boolean;
 	/** `/reroute` moves a message already in the thread (shown as a routing line with a quote). */
 	rerouted?: boolean;
@@ -181,11 +181,11 @@ export function toRouteAgent(info: AgentInfo): RouteAgent {
 	return c;
 }
 
-/** What the session's own entries say about where Dispatch left off. */
+/** What the session's own entries say about where Orchestrator left off. */
 export interface RestoredSession {
 	/** Highest event seq the session recorded (cursor entries and shown items), if any. */
 	cursor: number | undefined;
-	/** User messages Dispatch routed or escalated, oldest first (`routedTo` once routed). */
+	/** User messages Orchestrator routed or escalated, oldest first (`routedTo` once routed). */
 	userMessages: Array<{
 		messageId: string;
 		text: string;
@@ -199,14 +199,14 @@ export interface RestoredSession {
 	/** Agent replies shown in the thread, with the time they were shown. */
 	replies: Array<HelmReplyDetails & { at: number }>;
 	/**
-	 * Escalated messages the Dispatch model never answered: no assistant message follows the hint
-	 * (Dispatch quit or was killed before its turn ended) and nothing routed them. They reached
-	 * no agent, although the user's message is in the thread; Dispatch says so on start.
+	 * Escalated messages the Orchestrator model never answered: no assistant message follows the hint
+	 * (Orchestrator quit or was killed before its turn ended) and nothing routed them. They reached
+	 * no agent, although the user's message is in the thread; Orchestrator says so on start.
 	 */
 	unhandled: Array<{ messageId: string; text: string }>;
 }
 
-/** Read Dispatch's own items from the current branch. Pure. */
+/** Read Orchestrator's own items from the current branch. Pure. */
 export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSession {
 	const restored: RestoredSession = { cursor: undefined, userMessages: [], replies: [], unhandled: [] };
 	/** Escalations whose model turn has not been seen yet (an assistant message or a notice settles them). */
@@ -228,9 +228,9 @@ export function restoreFromEntries(entries: readonly SessionEntry[]): RestoredSe
 	for (const entry of entries) {
 		if (entry.type === "message" && entry.message.role === "assistant") openHints.clear();
 		if (entry.type !== "custom" && entry.type !== "custom_message") continue;
-		// Dispatch is the only writer of these custom types, and it always writes them with the
+		// Orchestrator is the only writer of these custom types, and it always writes them with the
 		// matching details shape from ../shared/messages.ts or prompt.ts (`data`/`details` are
-		// `unknown`). Items shown while the Dispatch model streamed are entries (`data`), with a hidden
+		// `unknown`). Items shown while the Orchestrator model streamed are entries (`data`), with a hidden
 		// message copy (`details`) for the model's context: both are read, once.
 		// Entries written before the agents rename carry the old keys (`captainId`…).
 		const raw: unknown = upgradeV1(entry.type === "custom" ? entry.data : entry.details, sameString);
@@ -298,12 +298,12 @@ export class Dispatch {
 	private readonly cloudflareOAuth = cachedCloudflareToken(piAuthPath(process.env));
 	private ctx: ExtensionContext | undefined;
 	private queue: Promise<unknown> = Promise.resolve();
-	/** Dispatch's own last reply ended with a question; the next unaddressed message answers it. */
+	/** Orchestrator's own last reply ended with a question; the next unaddressed message answers it. */
 	private pendingQuestion: { text: string; at: number } | undefined;
 	private subscription: Subscription | undefined;
 	private readonly aborter = new AbortController();
 	private savedCursor = 0;
-	/** A cursor save waits for the Dispatch model's run to settle (see `saveCursor`). */
+	/** A cursor save waits for the Orchestrator model's run to settle (see `saveCursor`). */
 	private cursorDeferred = false;
 	private cursorTimer: NodeJS.Timeout | undefined;
 	private lastCursorSave = 0;
@@ -312,9 +312,9 @@ export class Dispatch {
 	readonly reloader: DispatchReloader;
 	/** The footer line on a pending helmd restart (restart.ts). */
 	readonly restartStatus: RestartStatus;
-	/** Waiting for the network after the Dispatch model's run failed on it (offline.ts). */
+	/** Waiting for the network after the Orchestrator model's run failed on it (offline.ts). */
 	readonly offline: DispatchOffline;
-	/** The Dispatch that helmd hosts for the Helm app (the app shows live-reload notices itself). */
+	/** The Orchestrator that helmd hosts for the Helm app (the app shows live-reload notices itself). */
 	readonly hosted: boolean;
 	/** Resolves when the event stream is running (or failed to start). For tests. */
 	eventsReady: Promise<void> = Promise.resolve();
@@ -366,8 +366,8 @@ export class Dispatch {
 		this.emitter.bind(ctx);
 	}
 
-	/** The Dispatch model's run settled: Pi has appended every message it held; save a deferred cursor. */
-	/** `agent_end`: remember whether the Dispatch model's last words were a question to the user. */
+	/** The Orchestrator model's run settled: Pi has appended every message it held; save a deferred cursor. */
+	/** `agent_end`: remember whether the Orchestrator model's last words were a question to the user. */
 	onAgentEnd(messages: readonly unknown[]): void {
 		this.offline.onRunEnd(messages);
 		for (let i = messages.length - 1; i >= 0; i--) {
@@ -564,7 +564,7 @@ export class Dispatch {
 		}
 		this.emitter.notice({
 			level: "info",
-			text: `There was no agent "${name}", so Helm created ${agent.name} (id ${agent.id}). Say what it owns and Dispatch sets its purpose; until then the router knows it by name and your first message.${agent.profile ? ` It uses the ${agent.profile} profile (${agent.profileChoice?.reason ?? "chosen"}); /agent set ${agent.id} --profile <id> changes it.` : ""}`,
+			text: `There was no agent "${name}", so Helm created ${agent.name} (id ${agent.id}). Say what it owns and Orchestrator sets its purpose; until then the router knows it by name and your first message.${agent.profile ? ` It uses the ${agent.profile} profile (${agent.profileChoice?.reason ?? "chosen"}); /agent set ${agent.id} --profile <id> changes it.` : ""}`,
 			agentId: agent.id,
 		});
 		return agent;
@@ -819,7 +819,7 @@ export class Dispatch {
 		const run = this.queue.then(() =>
 			this.route(event, ctx).catch((error: unknown): InputEventResult => {
 				// Fail toward asking: an unexpected error must not lose the message.
-				this.emitter.notify(`Helm router error: ${errorText(error)}; asking the Dispatch model.`, "warning");
+				this.emitter.notify(`Helm router error: ${errorText(error)}; asking the Orchestrator model.`, "warning");
 				return { action: "continue" };
 			}),
 		);
@@ -884,14 +884,14 @@ export class Dispatch {
 		const nameless = needsClassifier(input.text, agents);
 		const openQuestion = asked !== undefined && this.now() - asked.at <= PENDING_QUESTION_MS;
 		// `router.mode` "direct": helmd's one-call router decides what the rules leave (a reply to
-		// Dispatch's own open question still goes to the Dispatch model). It falls back to the
+		// Orchestrator's own open question still goes to the Orchestrator model). It falls back to the
 		// classifier path below when helmd cannot answer at all.
 		if (nameless && routerMode === "direct" && !openQuestion) {
 			const done = await this.routeDirect(ctx, messageId, agents, event, input, "direct");
 			if (done) return done;
 		}
-		// "hybrid": the one-call router sends what it is sure of; the rest goes to the Dispatch
-		// agent, as does a reply to Dispatch's open question (below, with no classifier call).
+		// "hybrid": the one-call router sends what it is sure of; the rest goes to the Orchestrator
+		// agent, as does a reply to Orchestrator's open question (below, with no classifier call).
 		if (nameless && routerMode === "hybrid" && !openQuestion) {
 			const done = await this.routeDirect(ctx, messageId, agents, event, input, "hybrid");
 			if (done) return done;
@@ -1003,7 +1003,7 @@ export class Dispatch {
 				if (decision.scores) failed.scores = decision.scores;
 				this.emitter.notice({
 					level: "warning",
-					text: `Could not send to ${this.state.agentName(decision.agentId)} (${errorText(error)}); asking the Dispatch model instead.`,
+					text: `Could not send to ${this.state.agentName(decision.agentId)} (${errorText(error)}); asking the Orchestrator model instead.`,
 					agentId: decision.agentId,
 				});
 				return this.escalate(failed, messageId, agents, event, input, classifierError);
@@ -1043,7 +1043,7 @@ export class Dispatch {
 			await this.sendToAgent(req);
 			return { action: "handled" };
 		} catch {
-			return undefined; // the usual path tells the user and asks the Dispatch model
+			return undefined; // the usual path tells the user and asks the Orchestrator model
 		}
 	}
 
@@ -1058,13 +1058,13 @@ export class Dispatch {
 
 	/**
 	 * `router.mode` "direct": route by helmd's one model call. An agent (the model's, or the sticky
-	 * one marked `guessed`) is sent to; `helm` (create an agent, or none exist) goes to the Dispatch
-	 * model; `unclear` with nobody to fall back on asks the user, else the Dispatch model.
+	 * one marked `guessed`) is sent to; `helm` (create an agent, or none exist) goes to the Orchestrator
+	 * model; `unclear` with nobody to fall back on asks the user, else the Orchestrator model.
 	 * Undefined: helmd could not answer at all, route as before.
 	 *
 	 * "hybrid": only an agent the model named is sent to (helmd never guesses in this mode).
-	 * `unclear`, `helm` (a request for Dispatch itself: managing agents, questions about Helm or
-	 * all agents), a failed call or a timeout go to the Dispatch agent; the user is never asked to
+	 * `unclear`, `helm` (a request for Orchestrator itself: managing agents, questions about Helm or
+	 * all agents), a failed call or a timeout go to the Orchestrator agent; the user is never asked to
 	 * pick, and the classifier is not called. Never undefined.
 	 */
 	private async routeDirect(
@@ -1135,7 +1135,7 @@ export class Dispatch {
 				note += "; unclear, the user picked";
 			}
 		}
-		// `helm` may be both the Dispatch agent and an agent's id: `forDispatch` tells them apart.
+		// `helm` may be both the Orchestrator agent and an agent's id: `forDispatch` tells them apart.
 		if (suggestion.forDispatch !== true && agents.some((c) => c.id === target)) {
 			const req: SendRequest = { agentId: target, text, mode, messageId, step: "router", note };
 			if (guessed) req.guessed = true;
@@ -1146,7 +1146,7 @@ export class Dispatch {
 			} catch (error) {
 				this.emitter.notice({
 					level: "warning",
-					text: `Could not send to ${this.state.agentName(target)} (${errorText(error)}); asking the Dispatch model instead.`,
+					text: `Could not send to ${this.state.agentName(target)} (${errorText(error)}); asking the Orchestrator model instead.`,
 					agentId: target,
 				});
 				return this.escalate(
@@ -1201,7 +1201,7 @@ export class Dispatch {
 			if (candidates.length) failed.candidates = candidates;
 			this.emitter.notice({
 				level: "warning",
-				text: `Could not send your message to any of its agents; asking the Dispatch model instead.`,
+				text: `Could not send your message to any of its agents; asking the Orchestrator model instead.`,
 			});
 			return this.escalate(failed, messageId, agents, event, input);
 		}
@@ -1227,7 +1227,7 @@ export class Dispatch {
 		}
 	}
 
-	/** Let the Dispatch model take the turn, with a hidden hint saying why. Never drops the message. */
+	/** Let the Orchestrator model take the turn, with a hidden hint saying why. Never drops the message. */
 	private escalate(
 		decision: Extract<RouteDecision, { action: "escalate" }>,
 		messageId: string,
@@ -1278,13 +1278,13 @@ export class Dispatch {
 		}
 		if (decision.reason !== "helm-unavailable") this.logDecision(record);
 		const images = input.fromPaths.length > 0 ? [...(event.images ?? []), ...toPiImages(input.fromPaths)] : undefined;
-		// The Dispatch model is offline: the message waits in the thread and is answered when the
+		// The Orchestrator model is offline: the message waits in the thread and is answered when the
 		// network is back (offline.ts), instead of failing once more.
 		const held: { text: string; images?: typeof images } = { text: event.text };
 		if (images ?? event.images?.length) held.images = images ?? event.images;
 		if (this.offline.hold(held)) return { action: "handled" };
-		this.setStatus(`→ Dispatch model (${shortReason(decision.reason)})`);
-		// Image files named in the text: attach them, so the Dispatch model sees them without reading.
+		this.setStatus(`→ Orchestrator model (${shortReason(decision.reason)})`);
+		// Image files named in the text: attach them, so the Orchestrator model sees them without reading.
 		if (images) return { action: "transform", text: event.text, images };
 		return { action: "continue" };
 	}
@@ -1382,11 +1382,11 @@ export class Dispatch {
 			this.state.cursor = restored.cursor;
 			this.savedCursor = restored.cursor;
 		}
-		// Dispatch stopped while its model was deciding where these go: they reached no agent.
+		// Orchestrator stopped while its model was deciding where these go: they reached no agent.
 		for (const { messageId, text } of restored.unhandled) {
 			this.emitter.notice({
 				level: "warning",
-				text: `Not sent to any agent (Dispatch closed before it was routed): "${text.length > 200 ? `${text.slice(0, 199)}…` : text}". Send it again, or use /to <agent>.`,
+				text: `Not sent to any agent (Orchestrator closed before it was routed): "${text.length > 200 ? `${text.slice(0, 199)}…` : text}". Send it again, or use /to <agent>.`,
 				unhandledMessageId: messageId,
 			});
 		}
@@ -1409,7 +1409,7 @@ export class Dispatch {
 		const infos = await this.listAgents(true).catch(() => [] as AgentInfo[]);
 		const { headSeq, oldestSeq } = await client.request("status", {});
 		if (this.stopped) return;
-		// helmd compacted events.jsonl past the cursor (Dispatch was closed for a long time): the
+		// helmd compacted events.jsonl past the cursor (Orchestrator was closed for a long time): the
 		// events in between are gone, so start at the head like a new session and say what is open.
 		const missed = hadCursor && oldestSeq !== undefined && oldestSeq > this.state.cursor + 1;
 		if (missed) hadCursor = false;
@@ -1420,19 +1420,19 @@ export class Dispatch {
 			for (const info of infos)
 				this.state.needsYouSeen.set(info.agent.id, new Map(info.digest.needsYou.map((i) => [i.id, i.text])));
 		}
-		// Answers already on the items when Dispatch starts are not news. Replayed digests carry
+		// Answers already on the items when Orchestrator starts are not news. Replayed digests carry
 		// every answer given so far, so even a catch-up cannot tell which are new: it shows none (the
 		// agents' replies to them still show).
 		for (const info of infos)
 			for (const item of info.digest.needsYou) if (item.answer) this.state.answersSeen.add(item.answer.messageId);
 
 		if (!hadCursor) {
-			// A new Dispatch session: start at the head instead of replaying all history, and say what is open.
+			// A new Orchestrator session: start at the head instead of replaying all history, and say what is open.
 			this.state.cursor = headSeq;
 			this.saveCursor(true);
 			const open = [...this.state.agents.values()].filter((c) => !c.archived && c.needsYou.length > 0);
 			const lead = missed
-				? "Dispatch was closed so long that Helm's event log no longer holds what happened meanwhile; /digest shows where every agent stands."
+				? "Orchestrator was closed so long that Helm's event log no longer holds what happened meanwhile; /digest shows where every agent stands."
 				: undefined;
 			const items = open.length
 				? `Open items:\n${open.map((c) => `- ${c.name} needs you: ${c.needsYou.map((i) => i.text).join("; ")}`).join("\n")}`
@@ -1501,8 +1501,8 @@ export class Dispatch {
 	 * Persist the cursor as a custom entry: at once after something was shown (so a restart never
 	 * shows it twice), otherwise at most every `cursorSaveIntervalMs`.
 	 *
-	 * Never while the Dispatch model streams: Pi holds `triggerTurn: false` messages until the turn
-	 * ends and loses them if Dispatch quits first, so a cursor written then could pass an item
+	 * Never while the Orchestrator model streams: Pi holds `triggerTurn: false` messages until the turn
+	 * ends and loses them if Orchestrator quits first, so a cursor written then could pass an item
 	 * that never reached the session. The save waits for `agent_settled` (`onSettled`). Items shown
 	 * meanwhile are entries that carry their seq, so a restart does not show them twice either.
 	 */
@@ -1595,7 +1595,7 @@ export function splitRequests(split: Pick<MentionSplit, "preamble" | "parts">): 
 	}));
 }
 
-/** How long Dispatch's open question keeps the next unaddressed message for itself. */
+/** How long Orchestrator's open question keeps the next unaddressed message for itself. */
 const PENDING_QUESTION_MS = 30 * 60_000;
 
 function assistantText(content: unknown): string {
@@ -1616,7 +1616,7 @@ function isTimeout(error: unknown): boolean {
 	return isHelmError(error, ErrorCode.Unavailable) || /timed out/iu.test(errorText(error));
 }
 
-/** Why a message the one-call router did not send to an agent goes to the Dispatch model. */
+/** Why a message the one-call router did not send to an agent goes to the Orchestrator model. */
 function routerEscalation(routerMode: "direct" | "hybrid", target: string, failed: boolean): EscalationReason {
 	if (routerMode === "direct") return target === ROUTE_UNCLEAR ? "unclear" : "helm";
 	if (failed) return "router-unavailable";

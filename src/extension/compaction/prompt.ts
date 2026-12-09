@@ -75,7 +75,7 @@ const ROLE_NOTES: Record<CompactionRole, string> = {
 - Record every question to the user that is still open, and answers the user gave in this stretch (point to the answer).`,
 	thread: `This agent is a Helm thread: it works on one task in a git worktree and its final message is a report to its agent. Its task statement is supplied again separately: summarise it in one line under Goal.
 - In Current State, record files changed, tests and checks run with their result (pass/fail, not their output), commits on the branch and what is left.`,
-	dispatch: `This agent is Helm's Dispatch: it routes the user's messages to agents and answers questions about them.
+	dispatch: `This agent is Helm's Orchestrator: it routes the user's messages to agents and answers questions about them.
 - Record which agent the user last talked to, open questions and pending routing decisions.`,
 };
 

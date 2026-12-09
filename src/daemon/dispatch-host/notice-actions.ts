@@ -1,5 +1,5 @@
 /**
- * One-click fixes for Dispatch notices. Pi's notices tell the user what to do ("Run /mcp to fix.");
+ * One-click fixes for Orchestrator notices. Pi's notices tell the user what to do ("Run /mcp to fix.");
  * a slash command cannot be run from the Helm app, so helmd recognises the notices it can fix and
  * attaches the shell command that does it. The app shows one button per action and runs the
  * command in its inline terminal.

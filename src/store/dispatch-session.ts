@@ -1,7 +1,7 @@
 /**
- * Dispatch's session on disk, shared by the `helm` launcher (terminal Dispatch) and helmd's Dispatch
+ * Orchestrator's session on disk, shared by the `helm` launcher (terminal Orchestrator) and helmd's Orchestrator
  * host (WP10): which session file `--continue` picks, and the model and thinking level last passed
- * to Dispatch (`dispatch/launch.json`), so both pass `--model`/`--thinking` only for a new session or
+ * to Orchestrator (`dispatch/launch.json`), so both pass `--model`/`--thinking` only for a new session or
  * a changed config value.
  */
 
@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { ensureDir, readJson, writeJsonAtomic } from "./fs.ts";
 import type { HelmPaths } from "./paths.ts";
 
-/** The model and thinking level the launcher (or the Dispatch host) last passed to Dispatch. */
+/** The model and thinking level the launcher (or the Orchestrator host) last passed to Orchestrator. */
 export interface DispatchLaunchState {
 	model?: string;
 	thinking?: string;
@@ -36,12 +36,12 @@ export function writeDispatchLaunchState(paths: HelmPaths, state: DispatchLaunch
 	writeJsonAtomic(dispatchLaunchStatePath(paths), state);
 }
 
-/** Whether the Dispatch session directory holds a session `--continue` would resume. */
+/** Whether the Orchestrator session directory holds a session `--continue` would resume. */
 export function hasDispatchSession(paths: HelmPaths): boolean {
 	return newestDispatchSession(paths) !== undefined;
 }
 
-/** The session file `pi --continue` resumes: the most recently modified `*.jsonl` in the Dispatch session directory. */
+/** The session file `pi --continue` resumes: the most recently modified `*.jsonl` in the Orchestrator session directory. */
 export function newestDispatchSession(paths: HelmPaths): string | undefined {
 	let names: string[];
 	try {
@@ -62,7 +62,7 @@ export function newestDispatchSession(paths: HelmPaths): string | undefined {
 	return best?.path;
 }
 
-/** A path for a new Dispatch session in Pi's naming (`<time>_<uuid>.jsonl`); Pi creates it on the first message. */
+/** A path for a new Orchestrator session in Pi's naming (`<time>_<uuid>.jsonl`); Pi creates it on the first message. */
 export function newDispatchSessionPath(paths: HelmPaths, now = new Date()): string {
 	const stamp = now.toISOString().replace(/[:.]/gu, "-");
 	return join(paths.dispatchSessions, `${stamp}_${randomUUID()}.jsonl`);

@@ -1,5 +1,5 @@
 /**
- * Dispatch slash commands (`DISPATCH_COMMANDS`): /agent, /to, /reroute, /helm-doctor, /costs, /recent. Output goes
+ * Orchestrator slash commands (`DISPATCH_COMMANDS`): /agent, /to, /reroute, /helm-doctor, /costs, /recent. Output goes
  * to `ctx.ui.notify` (shown in the chat, not persisted, not in the model's context): it answers a
  * question the user just asked. Routed messages still go into the thread as `helm-routed`.
  */
@@ -137,7 +137,7 @@ export function parseAgentSet(args: string): { ref: string; input: AgentSettings
 	return { ref, input };
 }
 
-function agentCompletions(dispatch: Dispatch, prefix: string): AutocompleteItem[] | null {
+function agentCompletions(dispatch: Orchestrator, prefix: string): AutocompleteItem[] | null {
 	const p = prefix.toLowerCase();
 	const items = [...dispatch.state.agents.values()]
 		.filter((c) => !c.archived)
@@ -146,7 +146,7 @@ function agentCompletions(dispatch: Dispatch, prefix: string): AutocompleteItem[
 	return items.length > 0 ? items : null;
 }
 
-export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): void {
+export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Orchestrator): void {
 	const agentCommand: Parameters<ExtensionAPI["registerCommand"]>[1] = {
 		description:
 			"Agents: new | list | show <agent> | set <agent> --model … | rename <agent> <new name> [--alias a] | archive | unarchive | delete <agent>",
@@ -312,7 +312,7 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 	});
 }
 
-async function agentNew(dispatch: Dispatch, ctx: ExtensionCommandContext, args: string): Promise<void> {
+async function agentNew(dispatch: Orchestrator, ctx: ExtensionCommandContext, args: string): Promise<void> {
 	const parsed = parseAgentNew(args);
 	if (ctx.hasUI) {
 		parsed.name ??= (await ctx.ui.input("Agent name", "e.g. Board"))?.trim() || undefined;
@@ -352,7 +352,7 @@ async function agentNew(dispatch: Dispatch, ctx: ExtensionCommandContext, args: 
 	);
 }
 
-async function agentRename(dispatch: Dispatch, ctx: ExtensionCommandContext, args: string): Promise<void> {
+async function agentRename(dispatch: Orchestrator, ctx: ExtensionCommandContext, args: string): Promise<void> {
 	const usage = 'Usage: /agent rename <agent> <new name> [--alias a] (--alias "" removes it)';
 	const parsed = parseAgentRename(args);
 	if (!parsed.ref) return say(ctx, usage, "warning");
@@ -384,7 +384,7 @@ async function agentRename(dispatch: Dispatch, ctx: ExtensionCommandContext, arg
 	);
 }
 
-async function agentList(dispatch: Dispatch, ctx: ExtensionCommandContext, all: boolean): Promise<void> {
+async function agentList(dispatch: Orchestrator, ctx: ExtensionCommandContext, all: boolean): Promise<void> {
 	const infos = await dispatch.listAgents(all);
 	if (infos.length === 0) return say(ctx, "No agents yet. Create one with /agent new, or just say what you need.");
 	const lines = infos.map((i) => {
@@ -398,7 +398,7 @@ async function agentList(dispatch: Dispatch, ctx: ExtensionCommandContext, all: 
 	say(ctx, lines.join("\n"));
 }
 
-async function agentShow(dispatch: Dispatch, ctx: ExtensionCommandContext, ref: string): Promise<void> {
+async function agentShow(dispatch: Orchestrator, ctx: ExtensionCommandContext, ref: string): Promise<void> {
 	if (!ref) return say(ctx, "Usage: /agent show <agent>", "warning");
 	const target = await dispatch.resolveAgent(ref, { includeArchived: true });
 	if (!target.ok) return say(ctx, target.error, "warning");
@@ -420,7 +420,7 @@ async function agentShow(dispatch: Dispatch, ctx: ExtensionCommandContext, ref: 
 	say(ctx, lines.join("\n"));
 }
 
-/** Check models against Pi's catalog and credentials, as Dispatch sees them. */
+/** Check models against Pi's catalog and credentials, as Orchestrator sees them. */
 function checkModels(ctx: ExtensionCommandContext, models: string[]): string | undefined {
 	const registry = ctx.modelRegistry as Partial<ExtensionCommandContext["modelRegistry"]> | undefined;
 	if (!registry?.find) return undefined;
@@ -442,7 +442,7 @@ export async function resolveProfileId(client: Pick<HelmClient, "request">, ref:
 	return found.id;
 }
 
-async function agentSet(dispatch: Dispatch, ctx: ExtensionCommandContext, args: string): Promise<void> {
+async function agentSet(dispatch: Orchestrator, ctx: ExtensionCommandContext, args: string): Promise<void> {
 	const usage = `Usage: /agent set <agent> ${AGENT_SETTINGS_USAGE}`;
 	let parsed: ReturnType<typeof parseAgentSet>;
 	let change: ReturnType<typeof agentSettingsPatch>;
@@ -475,7 +475,7 @@ async function agentSet(dispatch: Dispatch, ctx: ExtensionCommandContext, args: 
 }
 
 async function agentLifecycle(
-	dispatch: Dispatch,
+	dispatch: Orchestrator,
 	ctx: ExtensionCommandContext,
 	sub: "archive" | "unarchive" | "delete",
 	args: string,
@@ -535,13 +535,13 @@ export function parseRerouteArgs(args: string): { ref: string; part?: number } |
 	return trimmed ? { ref: trimmed } : undefined;
 }
 
-function partList(parts: readonly UserMessagePart[], dispatch: Dispatch): string {
+function partList(parts: readonly UserMessagePart[], dispatch: Orchestrator): string {
 	return parts.map((p) => `${p.index} → ${dispatch.state.agentName(p.agentId)}`).join(", ");
 }
 
 /** Move one part of the last (split) message to another agent: helmd frames it again for it. */
 async function reroutePart(
-	dispatch: Dispatch,
+	dispatch: Orchestrator,
 	ctx: ExtensionCommandContext,
 	index: number,
 	ref: string,
@@ -584,7 +584,7 @@ async function reroutePart(
 	say(ctx, `Moved part ${index} to ${to.name}${outcome}${told} The correction is recorded for the router.`);
 }
 
-async function reroute(dispatch: Dispatch, ctx: ExtensionCommandContext, ref: string): Promise<void> {
+async function reroute(dispatch: Orchestrator, ctx: ExtensionCommandContext, ref: string): Promise<void> {
 	const last = dispatch.state.lastUserMessage;
 	if (!last) return say(ctx, "There is no message of yours to move.", "warning");
 	if (last.parts?.length) {
@@ -655,7 +655,11 @@ async function reroute(dispatch: Dispatch, ctx: ExtensionCommandContext, ref: st
 	}
 }
 
-export async function doctorReport(dispatch: Dispatch, ctx: ExtensionCommandContext, live: boolean): Promise<string> {
+export async function doctorReport(
+	dispatch: Orchestrator,
+	ctx: ExtensionCommandContext,
+	live: boolean,
+): Promise<string> {
 	const lines: string[] = ["Helm doctor"];
 	lines.push(`mode: ${ctx.mode} · HELM_HOME ${dispatch.helm.paths.home}`);
 	try {
@@ -685,7 +689,7 @@ export async function doctorReport(dispatch: Dispatch, ctx: ExtensionCommandCont
 		lines.push(`classifier: ${description.model} via ${description.endpoint ?? "?"}`);
 		if (description.auth) lines.push(`classifier auth: ${description.auth}`);
 	} else {
-		lines.push("classifier: none available; messages without an @address go to the Dispatch model");
+		lines.push("classifier: none available; messages without an @address go to the Orchestrator model");
 	}
 	for (const t of description?.tried ?? []) lines.push(`  ${t.model}: ${t.status}`);
 	if (live && description?.model) {

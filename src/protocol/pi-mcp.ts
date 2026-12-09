@@ -1,7 +1,7 @@
 /**
  * Per-agent MCP servers (docs/guide.md "MCP servers per agent"): a diff over the user's own Pi
  * `mcp.json`. Layers apply in order: the user's `<pi agent dir>/mcp.json`, then the Helm-wide
- * `pi.mcp` of config.json (every agent, thread and Dispatch), then the agent's own `pi.mcp`
+ * `pi.mcp` of config.json (every agent, thread and Orchestrator), then the agent's own `pi.mcp`
  * (agent.json; its threads use it too). helmd writes the merged file into a generated Pi agent
  * directory (`src/store/pi-dirs.ts`) and starts the child with `PI_CODING_AGENT_DIR` pointing at it.
  *

@@ -1,8 +1,8 @@
 /**
- * Choosing a new agent's profile in Dispatch (`src/protocol/profiles.ts`): an explicit choice
+ * Choosing a new agent's profile in Orchestrator (`src/protocol/profiles.ts`): an explicit choice
  * first; else, when more than one profile has a description, one classifier call (the router's
  * classifier, `RouteClassifier.choose`) picks among the descriptions from the agent's name,
- * purpose and first message; else the default. Dispatch passes the result to `agent.create`
+ * purpose and first message; else the default. Orchestrator passes the result to `agent.create`
  * (`profile`, `profileChoice`), and helmd records it on the agent.
  *
  * Failure is a supported state: no classifier, a timeout, or an unsure answer all mean the default

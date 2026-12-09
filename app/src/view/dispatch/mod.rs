@@ -1,4 +1,4 @@
-//! The Dispatch pane: transcript, running strip, pinned needs-you, composer.
+//! The Orchestrator pane: transcript, running strip, pinned needs-you, composer.
 //!
 //! Split by what each part draws: `running` (the strip over the feed), `needs_strip` (pinned
 //! needs-you and its sheet), `transcript` (the feed's items), `needs_card` (needs-you cards and

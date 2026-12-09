@@ -1,4 +1,4 @@
-//! Dispatch pane: notices, lifecycle marks, and the live stream (working, thinking).
+//! Orchestrator pane: notices, lifecycle marks, and the live stream (working, thinking).
 
 use super::transcript::speaker;
 use crate::links;
@@ -9,7 +9,7 @@ use crate::view::text::one_line;
 use rune::{Color, El, col, row, text};
 use rune_kit::{Kit, Spinner};
 
-/// The mark of a thread lifecycle notice (Dispatch's renderer uses the same).
+/// The mark of a thread lifecycle notice (Orchestrator's renderer uses the same).
 pub(crate) fn lifecycle_mark(k: &Kit, lifecycle: &str) -> (&'static str, Color) {
     match lifecycle {
         "started" => ("▸", k.c.text_accent),
@@ -58,14 +58,14 @@ pub(crate) fn working(k: &Kit, tool: Option<&str>) -> El {
         .child(text(label).font(k.ty.small).color(k.c.text_faint))
 }
 
-/// A Dispatch reply's thinking as a collapsible block; `default` is its open state until toggled.
+/// A Orchestrator reply's thinking as a collapsible block; `default` is its open state until toggled.
 pub(super) fn dispatch_thinking(s: &App, k: &Kit, key: &str, body: &str, default: bool) -> El {
     let expanded = default != s.dispatch_toggled.contains(key);
     let owned = key.to_string();
     crate::thread::thinking_block(k, key, body.trim(), expanded, move |s: &mut App| s.toggle_dispatch_block(&owned))
 }
 
-/// The reply Dispatch is streaming. With `transcript` (the Transcript view) its thinking shows as a
+/// The reply Orchestrator is streaming. With `transcript` (the Transcript view) its thinking shows as a
 /// block, open until the answer starts; without (the feed) only the last line, until the answer starts.
 pub(crate) fn stream_view(k: &Kit, body: &str, thinking: &str, tool: Option<&str>, transcript: Option<&App>) -> El {
     let mut c = col().key("stream").w_full().gap(6.0).child(speaker(k, "Helm", None));

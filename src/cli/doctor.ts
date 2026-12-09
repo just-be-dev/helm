@@ -183,7 +183,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 		add(
 			"helmd",
 			"ok",
-			`not running${pid ? ` (stale pid file ${pid})` : ""}; Dispatch or \`helm daemon start\` starts it`,
+			`not running${pid ? ` (stale pid file ${pid})` : ""}; Orchestrator or \`helm daemon start\` starts it`,
 		);
 	}
 
@@ -231,7 +231,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 			ready.length ? "ok" : "warn",
 			ready.length
 				? `ready: ${ready.join(", ")}${missing.length ? `; missing: ${missing.join(", ")}` : ""}`
-				: `none (${missing.join(", ")}): every message escalates to the Dispatch model`,
+				: `none (${missing.join(", ")}): every message escalates to the Orchestrator model`,
 		);
 	}
 	if (classifierProviders(config.router.classifiers).includes("cloudflare-workers-ai")) {

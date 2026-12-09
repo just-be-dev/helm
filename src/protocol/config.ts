@@ -80,7 +80,7 @@ export const HelmConfigFile = MutableStruct({
 			 * list (`helm agent set --allow`) replaces this one for it. Default: Opus, Sonnet and Haiku.
 			 */
 			threadAllowed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Unknown))),
-			/** Dispatch's thinking level; read by the launcher only. Unset: Pi's default or the session's. */
+			/** Orchestrator's thinking level; read by the launcher only. Unset: Pi's default or the session's. */
 			dispatchThinking: Schema.optionalKey(Schema.String),
 		}),
 	),
@@ -93,7 +93,7 @@ export const HelmConfigFile = MutableStruct({
 			/** How many recent corrections are passed to the classifier as examples. */
 			maxCorrections: Schema.optionalKey(Schema.Finite),
 			/**
-			 * Auto-split: when two or more agents each score at least this, the Dispatch model is asked
+			 * Auto-split: when two or more agents each score at least this, the Orchestrator model is asked
 			 * whether the message holds separate requests for them. Only checked for a message that
 			 * escalates anyway, so it adds no model call. Default 0.3 (the runner-up agent in real
 			 * routing logs stayed at or below 0.18); 0 turns it off; above 0.5 it can never fire.
@@ -102,9 +102,9 @@ export const HelmConfigFile = MutableStruct({
 			/**
 			 * Which router decides an unaddressed message (docs/proposals/dispatch-routing.md, phase 1):
 			 * - `hybrid` (default): helmd's one-call router (`routing.suggest`) decides; when it names
-			 *   no agent (`unclear`, a request for Dispatch itself, an error, a timeout) the message goes
-			 *   to the Dispatch agent. The classifier is not called. No sticky guessing.
-			 * - `current`: the classifier, escalating to the Dispatch model;
+			 *   no agent (`unclear`, a request for Orchestrator itself, an error, a timeout) the message goes
+			 *   to the Orchestrator agent. The classifier is not called. No sticky guessing.
+			 * - `current`: the classifier, escalating to the Orchestrator model;
 			 * - `shadow`: as `current`, and the one-call router also runs and logs what it would have
 			 *   done (`helm routing report` compares);
 			 * - `direct`: the one-call router decides; `unclear` goes to the agent you last wrote to
@@ -172,7 +172,7 @@ export const HelmConfigFile = MutableStruct({
 			threadExcludeSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/**
 			 * Helm-wide MCP server changes over the user's Pi `mcp.json`, for every agent, thread and
-			 * Dispatch (before each agent's own `pi.mcp`), e.g. `{ "disable": ["sesh"] }`
+			 * Orchestrator (before each agent's own `pi.mcp`), e.g. `{ "disable": ["sesh"] }`
 			 * (`src/protocol/pi-mcp.ts`, docs/guide.md "MCP servers per agent").
 			 */
 			mcp: Schema.optionalKey(PiMcpConfig),
@@ -190,7 +190,7 @@ export const HelmConfigFile = MutableStruct({
 			),
 		}),
 	),
-	/** Helm's background compaction of agent, thread and Dispatch sessions (docs/guide.md "Compaction"). */
+	/** Helm's background compaction of agent, thread and Orchestrator sessions (docs/guide.md "Compaction"). */
 	compaction: Schema.optionalKey(CompactionConfigFile),
 	/** Each agent's rolling "Recent work" summary (docs/guide.md "Recent work"). */
 	recentWork: Schema.optionalKey(
@@ -215,7 +215,7 @@ export const HelmConfigFile = MutableStruct({
 			root: Schema.optionalKey(Schema.String),
 		}),
 	),
-	/** Cloudflare, for the Dispatch classifier (Workers AI). */
+	/** Cloudflare, for the Orchestrator classifier (Workers AI). */
 	cloudflare: Schema.optionalKey(
 		MutableStruct({
 			/**
@@ -476,7 +476,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		// 15k verbatim since summaries went thin (pointers into the history; agents were at 25k): replay
 		// of 5 agent sessions, 25k → 15k: post-swap context median 58k → 50k, 10% more turns between
 		// compactions, ~4% less prompt-cache cost per 100 turns (docs/DESIGN.md "Compaction").
-		// Dispatch has no history tools, so it keeps 25k.
+		// Orchestrator has no history tools, so it keeps 25k.
 		keepRecentTokens: 15_000,
 		minGrowthTokens: 40_000,
 		maxFailures: 2,
@@ -517,7 +517,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Config keys from before Dispatch was renamed (it was "the bridge"), as [section path, legacy key,
+ * Config keys from before Orchestrator was renamed (it was "the bridge"), as [section path, legacy key,
  * current key]. `resolveConfig` reads a legacy key when the current one is absent; the file is
  * never rewritten.
  */

@@ -1,5 +1,5 @@
 /**
- * `@` mentions in Dispatch's editor: typing `@` at the start of a word, anywhere in a message,
+ * `@` mentions in Orchestrator's editor: typing `@` at the start of a word, anywhere in a message,
  * lists the agents (handle, name, headline or purpose), filtered as you type; Tab or Enter
  * inserts `@handle `.
  * When the typed name matches no agent, the last row says that sending creates one

@@ -18,7 +18,7 @@ use crate::client::{RpcError, codes};
 use crate::protocol::{Agent, ProfileInfo, ProfileListResult};
 use crate::state::App;
 
-/// Pi's own login (`MAIN_PROFILE_ID` in src/protocol/profiles.ts): agents without a profile, Dispatch and the router.
+/// Pi's own login (`MAIN_PROFILE_ID` in src/protocol/profiles.ts): agents without a profile, Orchestrator and the router.
 pub const MAIN_PROFILE: &str = "main";
 
 const NOT_IMPLEMENTED: i64 = -32000;
@@ -804,7 +804,7 @@ pub fn profiles_section(s: &App, k: &Kit) -> El {
         .gap(12.0)
         .child(text("Profiles").font(k.ty.body_medium).color(k.c.text_strong))
         .child(
-            text("A profile is the account a agent uses: its API keys and subscription logins. A agent, its threads, their summaries and side calls all use their profile's credentials; Dispatch uses main. New agents get the profile whose description fits them best (when two or more have one), else the default. Keys are stored in the profile's own auth.json (mode 0600) and never shown again.")
+            text("A profile is the account a agent uses: its API keys and subscription logins. A agent, its threads, their summaries and side calls all use their profile's credentials; Orchestrator uses main. New agents get the profile whose description fits them best (when two or more have one), else the default. Keys are stored in the profile's own auth.json (mode 0600) and never shown again.")
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
                 .wrap_anywhere()

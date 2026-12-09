@@ -555,7 +555,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		ctx.publish({ type: "thread.created", agentId: id, threadId: thread.id, thread });
 
 		// The first message: helm's setup note, and the user's first message when there is one
-		// (delivered as the user's, so the agent's answer shows in Dispatch).
+		// (delivered as the user's, so the agent's answer shows in Orchestrator).
 		const result: AgentCreateResult = {
 			agent,
 			thread,
@@ -659,7 +659,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		agent: agent.pi?.mcp,
 	});
 
-	/** Remove generated Pi agent directories no agent or Dispatch would get now and no Pi uses. */
+	/** Remove generated Pi agent directories no agent or Orchestrator would get now and no Pi uses. */
 	const collectPiDirs = (): void => {
 		try {
 			const keep = new Set<string>();
@@ -756,7 +756,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				writeJsonAtomic(ctx.paths.config, next);
 				ctx.reloadConfig();
 				ctx.log.info(`Helm-wide MCP servers ${before} -> ${JSON.stringify(mcp ?? null)}`);
-				// Every thread gets the new servers from its next run; Dispatch from its next start.
+				// Every thread gets the new servers from its next run; Orchestrator from its next start.
 				for (const t of store.listThreads({})) sup.restartBeforeNextRun(t.id);
 				collectPiDirs();
 			}
@@ -1279,7 +1279,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	});
 
 	// Pauses (docs/DESIGN.md "Pause"): one thread, or `all` the caller may touch (the user, from the CLI, the app or
-	// Dispatch: every thread and agent; an agent: its threads). `thread.pause` with `all` takes the running ones,
+	// Orchestrator: every thread and agent; an agent: its threads). `thread.pause` with `all` takes the running ones,
 	// `thread.resume` with `all` the paused ones.
 	const pauseTargets = (
 		h: Parameters<typeof scopedThread>[0],

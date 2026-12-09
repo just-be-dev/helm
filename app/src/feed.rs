@@ -1,9 +1,9 @@
-//! Dispatch as a feed (docs/proposals/dispatch-feed.md, v1): the session's entries as feed items
+//! Orchestrator as a feed (docs/proposals/dispatch-feed.md, v1): the session's entries as feed items
 //! instead of chat bubbles. Read from the top down it goes from general to specific: older days
 //! as one-line rows, the newest day as cards, then the open needs-you items pinned right above the
 //! composer, where they can be answered without scrolling.
 //!
-//! - [`project`] is the pure part: it turns the Dispatch timeline (items and notices) into
+//! - [`project`] is the pure part: it turns the Orchestrator timeline (items and notices) into
 //!   [`Item`]s. Your message and the replies it drew are one [`Talk`]; consecutive thread lifecycle
 //!   notices and Helm notes fold into one [`Lines`] row each; an answer folds into its card.
 //!   Only what matters stays ([`shows_note`], [`shows_needs`]): the in-between status (thread
@@ -66,7 +66,7 @@ impl FeedState {
 
 // ---------------------------------------------------------------- the projection
 
-/// One conversation: your message (absent when an agent or Dispatch spoke first), where it went,
+/// One conversation: your message (absent when an agent or Orchestrator spoke first), where it went,
 /// and what came back.
 #[derive(Debug)]
 pub struct Talk<'a> {
@@ -77,7 +77,7 @@ pub struct Talk<'a> {
     pub message_ids: Vec<String>,
     pub routes: Vec<RoutedDetails>,
     pub replies: Vec<(&'a DispatchItem, ReplyDetails)>,
-    /// Dispatch's own messages and tool output.
+    /// Orchestrator's own messages and tool output.
     pub helm: Vec<&'a DispatchItem>,
     /// The threads this exchange is about, first seen first ([`talk_threads`]).
     pub threads: Vec<String>,
@@ -151,12 +151,12 @@ impl Talk<'_> {
         d.question.as_ref().is_some_and(|q| q.answered())
     }
 
-    /// An agent's run failed, or the Dispatch model did (not a lost network).
+    /// An agent's run failed, or the Orchestrator model did (not a lost network).
     pub fn failed(&self) -> bool {
         self.replies.iter().any(|(_, d)| d.error.is_some()) || self.helm_said().any(|i| i.stop_reason.is_some() && !i.network)
     }
 
-    /// Dispatch's messages with something to show (text, or a failure).
+    /// Orchestrator's messages with something to show (text, or a failure).
     fn helm_said(&self) -> impl Iterator<Item = &DispatchItem> {
         self.helm.iter().copied().filter(|i| i.role == "assistant" && (!i.text.is_empty() || i.stop_reason.is_some()))
     }
@@ -168,7 +168,7 @@ pub enum LinesKind {
     /// Threads that failed (`helm-notice` with `lifecycle`; started, finished and asking
     /// lines are the transcript's).
     Thread,
-    /// Helm's own notes that warn: helmd and Dispatch notices with level warning or error.
+    /// Helm's own notes that warn: helmd and Orchestrator notices with level warning or error.
     Notes,
 }
 
@@ -180,7 +180,7 @@ pub struct Line {
     pub lifecycle: Option<String>,
     pub thread_id: Option<String>,
     pub time: String,
-    /// A Dispatch notice with one-click fixes (`notice_actions.rs`); such a line stands alone.
+    /// A Orchestrator notice with one-click fixes (`notice_actions.rs`); such a line stands alone.
     pub notice: Option<DispatchNotice>,
 }
 
@@ -508,7 +508,7 @@ pub fn weight(level: &str, lifecycle: Option<&str>) -> Weight {
     if wrong { Weight::Attention } else { Weight::Info }
 }
 
-/// Whether a notice (helmd's, Dispatch's, a thread lifecycle line) is a feed row: only when
+/// Whether a notice (helmd's, Orchestrator's, a thread lifecycle line) is a feed row: only when
 /// something went wrong. The rest stays in the transcript.
 pub fn shows_note(level: &str, lifecycle: Option<&str>) -> bool {
     weight(level, lifecycle) == Weight::Attention
@@ -764,7 +764,7 @@ pub struct ReplyTarget {
     pub agent_name: String,
     /// The card's user message (`helm-routed` `messageId`).
     pub message_id: Option<String>,
-    /// The Dispatch entry id of the agent's reply on the card.
+    /// The Orchestrator entry id of the agent's reply on the card.
     pub reply_id: Option<String>,
     /// What the chip quotes: the answer's headline, else your question.
     pub quote: String,
@@ -810,7 +810,7 @@ impl ReplyTarget {
 
 // ---------------------------------------------------------------- the pane
 
-/// The Dispatch pane as a feed.
+/// The Orchestrator pane as a feed.
 pub fn pane(s: &App, k: &Kit) -> El {
     let timeline = s.timeline();
     let items = project(&timeline, s.needs_live());
@@ -901,7 +901,7 @@ fn handoff_row(k: &Kit, item: &DispatchItem, d: &HandoffDetails, offset: i64) ->
         .on_press(move |s: &mut App| s.open_output(&agent, &file))
 }
 
-/// Who a talk is with: the agents that replied or were addressed, else Helm (Dispatch).
+/// Who a talk is with: the agents that replied or were addressed, else Helm (Orchestrator).
 fn talk_people(t: &Talk<'_>) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut add = |id: &str, name: &str| {
@@ -923,7 +923,7 @@ fn talk_title(t: &Talk<'_>) -> String {
     if people.is_empty() { "Helm".into() } else { people.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ") }
 }
 
-/// The talk's headline: the first reply's first sentence, else Dispatch's, else your message.
+/// The talk's headline: the first reply's first sentence, else Orchestrator's, else your message.
 fn talk_headline(t: &Talk<'_>) -> String {
     // An answered question: the answer, not the acknowledgement that deferred it.
     let answer = t.replies.iter().rev().find(|(_, d)| Talk::is_answer(d));
@@ -1327,11 +1327,11 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         if item.stop_reason.is_some() {
             let why = item.error_message.clone().unwrap_or_else(|| item.stop_reason.clone().unwrap_or_default());
             let (note, ink) = if item.network {
-                ("No network: Dispatch answers when it is back.".to_string(), k.c.text_faint)
+                ("No network: Orchestrator answers when it is back.".to_string(), k.c.text_faint)
             } else if item.stop_reason.as_deref() == Some("aborted") {
                 ("Stopped.".to_string(), k.c.text_faint)
             } else {
-                (format!("The Dispatch model failed: {why}"), k.c.danger.icon)
+                (format!("The Orchestrator model failed: {why}"), k.c.danger.icon)
             };
             part = part.child(ui::para(text(note).font(k.ty.small).color(ink)).selectable(true));
         }
@@ -2294,7 +2294,7 @@ mod tests {
             assert!(!src.chars().any(|c| c as u32 > 0xFFFF || c == '\u{FFFD}'), "an astral-plane character (emoji)");
         }
         let d = RoutedDetails { agent_name: "Helm".into(), step: "escalation".into(), images: vec![Default::default()], ..Default::default() };
-        assert_eq!(view::route_label(&d), "→ Helm · Dispatch model · 1 image");
+        assert_eq!(view::route_label(&d), "→ Helm · Orchestrator model · 1 image");
     }
 
     fn question(status: &str) -> serde_json::Value {

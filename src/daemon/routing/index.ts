@@ -8,12 +8,12 @@
  * stays `unclear` and the caller lets the user pick.
  *
  * helmd appends a `RoutingSuggestionRecord` to `routing.jsonl` for every call, so `router.mode`
- * "shadow" can be compared with what the classifier and the Dispatch model did (`helm routing
- * report`). helmd never sends the message here: the Dispatch extension does, with `agent.send`.
+ * "shadow" can be compared with what the classifier and the Orchestrator model did (`helm routing
+ * report`). helmd never sends the message here: the Orchestrator extension does, with `agent.send`.
  *
  * What it knows of the conversation comes from published events (`agent.message` from the
  * user, `agent.reply` to the user), seeded from `events.jsonl` at start, so it is the same for
- * every client (terminal Dispatch, the app, `helm send`).
+ * every client (terminal Orchestrator, the app, `helm send`).
  *
  * Each call runs on a pre-started one-prompt Pi child (`warm.ts`), so Pi's start is not on the
  * message's path.
@@ -165,7 +165,7 @@ export class Router {
 			message: params.text,
 			...(params.hasImages ? { hasImages: true } : {}),
 		});
-		// "hybrid" never guesses: what the model does not name goes to the Dispatch agent.
+		// "hybrid" never guesses: what the model does not name goes to the Orchestrator agent.
 		const sticky = mode === "hybrid" ? undefined : this.sticky(active);
 
 		const record: RoutingSuggestionRecord = {
@@ -180,7 +180,7 @@ export class Router {
 		};
 		const started = Date.now();
 		if (agents.length === 0) {
-			// Nothing to choose from: the caller creates an agent (today: the Dispatch model).
+			// Nothing to choose from: the caller creates an agent (today: the Orchestrator model).
 			record.target = ROUTE_HELM;
 			record.modelTarget = ROUTE_HELM;
 			record.forDispatch = true;
@@ -194,7 +194,7 @@ export class Router {
 				if (!parsed.ok) record.error = parsed.error;
 				else {
 					if (parsed.answer.why) record.why = parsed.answer.why;
-					// `new` and `dispatch` are Helm's job: the Dispatch agent creates the agent or answers.
+					// `new` and `dispatch` are Helm's job: the Orchestrator agent creates the agent or answers.
 					const route = parsed.answer.route;
 					if (route === ROUTE_NEW || route === ROUTE_DISPATCH) {
 						record.modelTarget = ROUTE_HELM;

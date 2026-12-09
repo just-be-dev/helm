@@ -31,9 +31,9 @@ export interface HelmPaths {
 	stopped: string;
 	/** A scheduled helmd restart (`helm daemon restart --at`), kept so it survives a helmd crash. */
 	restartSchedule: string;
-	/** Dispatch's working directory (`dispatchDirName`: `dispatch/`, or `bridge/` in a Helm home from before the rename). */
+	/** Orchestrator's working directory (`dispatchDirName`: `dispatch/`, or `bridge/` in a Helm home from before the rename). */
 	dispatchDir: string;
-	/** Session directory of Dispatch (`pi --session-dir`). */
+	/** Session directory of Orchestrator (`pi --session-dir`). */
 	dispatchSessions: string;
 	/** `agents/` (`agents/` before the agents rename, `migrate-agents.ts`). */
 	agentsDir: string;
@@ -82,16 +82,16 @@ export function resolveHelmHome(env: NodeJS.ProcessEnv = process.env): string {
 	return resolve(fromEnv && fromEnv.length > 0 ? fromEnv : join(homedir(), ".helm"));
 }
 
-/** Dispatch's directory in `HELM_HOME`. */
+/** Orchestrator's directory in `HELM_HOME`. */
 export const DISPATCH_DIR = "dispatch";
-/** Its name before Dispatch was renamed (it was "the bridge"). */
+/** Its name before Orchestrator was renamed (it was "the bridge"). */
 export const LEGACY_DISPATCH_DIR = "bridge";
 
 /**
- * The directory Dispatch lives in: `dispatch/`, except in a Helm home from before the rename,
- * which has `bridge/` and no `dispatch/`: that one stays in use as it is, so Dispatch continues
+ * The directory Orchestrator lives in: `dispatch/`, except in a Helm home from before the rename,
+ * which has `bridge/` and no `dispatch/`: that one stays in use as it is, so Orchestrator continues
  * the same session (Pi records its working directory in the session, the usage ledger keys its
- * rows by path, and a Dispatch still running on old code keeps writing there). Nothing is moved.
+ * rows by path, and a Orchestrator still running on old code keeps writing there). Nothing is moved.
  */
 export function dispatchDirName(home: string): string {
 	if (existsSync(join(home, DISPATCH_DIR))) return DISPATCH_DIR;

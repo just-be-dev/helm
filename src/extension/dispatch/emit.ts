@@ -1,8 +1,8 @@
 /**
- * Putting Helm items into the Dispatch thread (types and details in `../shared/messages.ts`; the ui
+ * Putting Helm items into the Orchestrator thread (types and details in `../shared/messages.ts`; the ui
  * module draws them). Each item has a plain-text `content` that reads well without a renderer.
  *
- * Message or entry (does the Dispatch model see it on a later escalation?):
+ * Message or entry (does the Orchestrator model see it on a later escalation?):
  *
  * | Item | As | Why |
  * | --- | --- | --- |
@@ -12,15 +12,15 @@
  * | `helm-needs-you` with only removals | entry | Bookkeeping; the digest shows the current list. |
  * | `helm-notice` (errors, restarts) | entry (+ `ui.notify` for warnings outside the TUI) | Not worth context. |
  * | `helm-handoff` | message | One line ("Research → Helm: title"); the model needs it to answer "what did Research send?". |
- * | catch-up summary | message (`helm-notice`) | One bounded summary of what happened while Dispatch was closed. |
+ * | catch-up summary | message (`helm-notice`) | One bounded summary of what happened while Orchestrator was closed. |
  *
- * Messages are sent with `triggerTurn: false`: they never start a Dispatch model turn. While the
- * Dispatch model is streaming, Pi (1.5.2–1.8.0) holds such messages until the current turn ends (and drops
- * them if Dispatch quits first). So while it streams, a message item is shown at once as an
+ * Messages are sent with `triggerTurn: false`: they never start a Orchestrator model turn. While the
+ * Orchestrator model is streaming, Pi (1.5.2–1.8.0) holds such messages until the current turn ends (and drops
+ * them if Orchestrator quits first). So while it streams, a message item is shown at once as an
  * entry, and its copy for the model's context is sent hidden (`display: false`): Pi appends it
  * when the turn ends. Shown once, persisted at once, and still in the model's context. Readers of
- * the session file (helmd's Dispatch host) skip hidden Helm messages for the same reason, and a
- * hosted Dispatch sends no `ui.notify` copy of the entry (the host shows the entry itself).
+ * the session file (helmd's Orchestrator host) skip hidden Helm messages for the same reason, and a
+ * hosted Orchestrator sends no `ui.notify` copy of the entry (the host shows the entry itself).
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -46,7 +46,7 @@ export interface Notifier {
 	notify(message: string, type?: "info" | "warning" | "error"): void;
 }
 
-/** The parts of an ExtensionContext the emitter reads (the newest one Dispatch was handed). */
+/** The parts of an ExtensionContext the emitter reads (the newest one Orchestrator was handed). */
 export interface EmitterContext {
 	readonly hasUI: boolean;
 	readonly mode?: string;
@@ -66,7 +66,7 @@ function quote(text: string, max = 120): string {
 /**
  * The routed item's text. It never repeats a message that is already in the thread: an escalated
  * message is there as the user's own message (only the route is added, or what was sent when the
- * Dispatch model reworded it), and a `/reroute` moves a message shown before (a short quote).
+ * Orchestrator model reworded it), and a `/reroute` moves a message shown before (a short quote).
  */
 export function routedContent(d: HelmRoutedDetails): string {
 	const pics = d.images?.length ? ` (${describeImages(d.images)})` : "";
@@ -77,7 +77,7 @@ export function routedContent(d: HelmRoutedDetails): string {
 		const how = d.rerouted
 			? `/reroute${d.reroutedFrom ? `, moved from ${d.reroutedFrom}` : ""}`
 			: d.step === "escalation"
-				? "Dispatch model"
+				? "Orchestrator model"
 				: "";
 		const tag = `part ${d.split.index} of ${d.split.count}${how ? `, ${how}` : ""}`;
 		const line = `→ ${d.agentName} (${tag})${mode}: ${quote(d.text, 80)}${pics}`;
@@ -88,7 +88,7 @@ export function routedContent(d: HelmRoutedDetails): string {
 		return `→ ${d.agentName} (/reroute${moved})${mode}: ${quote(d.text)}${pics}`;
 	}
 	if (d.step === "escalation") {
-		return `→ ${d.agentName} (Dispatch model)${mode}${d.reworded ? `: sent ${quote(d.text, 400)}` : ""}${pics}`;
+		return `→ ${d.agentName} (Orchestrator model)${mode}${d.reworded ? `: sent ${quote(d.text, 400)}` : ""}${pics}`;
 	}
 	const how =
 		d.step === "classifier" && d.confidence !== undefined
@@ -131,7 +131,7 @@ export class ThreadEmitter {
 	private readonly sink: ThreadSink;
 	private ctx: EmitterContext | undefined;
 	/**
-	 * The host shows the thread's entries itself (helmd's Dispatch host reads the session file for
+	 * The host shows the thread's entries itself (helmd's Orchestrator host reads the session file for
 	 * the app), so an entry needs no `ui.notify` copy: that copy would be a second line.
 	 */
 	private readonly hostShowsEntries: boolean;
@@ -146,7 +146,7 @@ export class ThreadEmitter {
 		this.ctx = ctx;
 	}
 
-	/** Whether the Dispatch model is mid-run (Pi would hold a `triggerTurn: false` message until the turn ends). */
+	/** Whether the Orchestrator model is mid-run (Pi would hold a `triggerTurn: false` message until the turn ends). */
 	busy(): boolean {
 		try {
 			return this.ctx ? !this.ctx.isIdle() : false;
@@ -218,7 +218,7 @@ export class ThreadEmitter {
 		this.message(HELM_MESSAGE.handoff, handoffContent(details), details);
 	}
 
-	/** A notice the Dispatch model should see later (catch-up summaries). */
+	/** A notice the Orchestrator model should see later (catch-up summaries). */
 	noticeMessage(details: HelmNoticeDetails): void {
 		this.message(HELM_MESSAGE.notice, noticeContent(details), details);
 	}

@@ -39,7 +39,7 @@ impl Need<'_> {
 }
 
 /// Every needs-you item of the active agents: open ones first (oldest question first), then the
-/// answered ones (newest answer first). The same order as Dispatch's `/needs`.
+/// answered ones (newest answer first). The same order as Orchestrator's `/needs`.
 pub fn entries(agents: &[AgentDigest]) -> Vec<Need<'_>> {
     let mut out: Vec<Need<'_>> = agents
         .iter()

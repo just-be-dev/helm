@@ -101,7 +101,7 @@ fn message_numbers_each_annotation_with_its_context() {
     a.ids = vec!["agent board".into()];
     let marks = vec![
         Mark { note: "Too small\nand grey".into(), target: a, view: "agent “Board” (board)".into(), shot: 0 },
-        Mark { note: "Cramped".into(), target: target("free rectangle"), view: "Dispatch (feed)".into(), shot: 0 },
+        Mark { note: "Cramped".into(), target: target("free rectangle"), view: "Orchestrator (feed)".into(), shot: 0 },
     ];
     let m = message(&marks, [1180.0, 760.0], &[Ok(())]);
     assert!(m.starts_with("UI annotations from the Helm app (2)"), "{m}");
@@ -109,7 +109,7 @@ fn message_numbers_each_annotation_with_its_context() {
     assert!(m.contains("attached screenshot"), "{m}");
     assert!(m.contains("\n1. Too small\n   and grey\n   View: agent “Board” (board)\n   Picked: button in composer “Send”\n"), "{m}");
     assert!(m.contains("   Where: main pane; key `composer-send`\n   Element path: main-pane › composer › composer-send\n   Ids: agent board\n   Bounds: x 10, y 20, w 101, h 30\n"), "{m}");
-    assert!(m.contains("\n2. Cramped\n   View: Dispatch (feed)\n   Picked: free rectangle\n   Where: main pane\n   Bounds:"), "{m}");
+    assert!(m.contains("\n2. Cramped\n   View: Orchestrator (feed)\n   Picked: free rectangle\n   Where: main pane\n   Bounds:"), "{m}");
     let none = message(&marks[..1], [800.0, 600.0], &[Err("no native window to capture".into())]);
     assert!(none.contains("(1): the user marked one place") && none.contains("No screenshot: no native window to capture."), "{none}");
     assert_eq!(sent_text(1, false), "Sent 1 annotation to Helm");
@@ -454,9 +454,9 @@ fn the_helm_agent_is_found_by_handle_or_checkout() {
 fn ready(rt: &mut Runtime<App>) {
     rt.update(|s, _| {
         let target = Target { kind: "button".into(), rect: [10.0, 10.0, 40.0, 20.0], ..Default::default() };
-        let mark = |note: &str| Mark { note: note.into(), target: target.clone(), view: "Dispatch".into(), shot: 0 };
+        let mark = |note: &str| Mark { note: note.into(), target: target.clone(), view: "Orchestrator".into(), shot: 0 };
         s.markup = Markup { on: true, marks: vec![mark("a"), mark("b")], ..Default::default() };
-        s.markup.shots = vec![Shot { view: "Dispatch".into(), image: Some(Ok(vec![1, 2, 3])), open: false }];
+        s.markup.shots = vec![Shot { view: "Orchestrator".into(), image: Some(Ok(vec![1, 2, 3])), open: false }];
         s.markup_deliver();
     });
 }

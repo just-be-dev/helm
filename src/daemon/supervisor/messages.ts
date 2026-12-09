@@ -23,7 +23,7 @@ export const REPORT_REPLY_MAX_CHARS = 2000;
 /**
  * A new agent's first message: who it is and how to get set up. With `userText` (the user
  * created the agent with a first message), that message follows, and the agent answers it;
- * the whole text is delivered as the user's message so the answer reaches Dispatch.
+ * the whole text is delivered as the user's message so the answer reaches Orchestrator.
  */
 export function firstAgentMessage(agent: Agent, drivePath: string, userText?: string): string {
 	const lines = [

@@ -3,7 +3,7 @@
  *
  * Sources are JSONL files helmd reads from where it last stopped: every thread's Pi session
  * (`agents/<id>/sessions/<thread>.jsonl`), the recent-work summary calls
- * (`agents/<id>/work/sessions/*.jsonl`, role `summary`), Dispatch's sessions (`dispatch/sessions/*.jsonl`) and
+ * (`agents/<id>/work/sessions/*.jsonl`, role `summary`), Orchestrator's sessions (`dispatch/sessions/*.jsonl`) and
  * `routing.jsonl` (classifier calls). Each read of a source that grew appends one ledger line:
  *
  *     {"src":"agents/board/sessions/board-3.jsonl","to":51234,"lt":"…","lm":"anthropic/…","seen":[…],
@@ -169,7 +169,7 @@ export interface LedgerOptions {
 	/** Role of a thread id (agent or threads), from the store. Default: `-agent` (or `-agent`) suffix → agent. */
 	threadRole?: (agentId: string, threadId: string) => "agent" | "thread" | undefined;
 	/**
-	 * Billing mode of a call of `model` by a source of `agentId` (none: Dispatch, the router):
+	 * Billing mode of a call of `model` by a source of `agentId` (none: Orchestrator, the router):
 	 * tags new rows, and rows recorded before the tag when they are read. Default: untagged.
 	 */
 	billing?: (agentId: string | undefined, model: string, profileId?: string) => UsageBilling;
@@ -285,7 +285,7 @@ export class UsageLedger {
 		this.needsNewline = false;
 	}
 
-	/** The sources that exist now: thread sessions, summary calls, Dispatch sessions, the routing log. */
+	/** The sources that exist now: thread sessions, summary calls, Orchestrator sessions, the routing log. */
 	private discover(): Array<{ path: string; owner: SourceOwner; routing?: boolean }> {
 		const found: Array<{ path: string; owner: SourceOwner; routing?: boolean }> = [];
 		let agents: string[] = [];

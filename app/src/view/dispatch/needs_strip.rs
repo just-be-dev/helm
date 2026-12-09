@@ -1,4 +1,4 @@
-//! Dispatch pane: the pinned needs-you strip and the sheet it opens.
+//! Orchestrator pane: the pinned needs-you strip and the sheet it opens.
 
 use crate::activity;
 use crate::links;

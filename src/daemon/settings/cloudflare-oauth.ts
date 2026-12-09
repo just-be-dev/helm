@@ -1,10 +1,10 @@
 /**
- * Cloudflare OAuth login for the Dispatch classifier: Authorization Code with PKCE (S256), a
+ * Cloudflare OAuth login for the Orchestrator classifier: Authorization Code with PKCE (S256), a
  * public client (token endpoint auth method `none`, no client secret), a loopback redirect.
  *
  * - `helm cloudflare login` (src/cli/cloudflare.ts) runs the browser flow, finds the account
  *   with `GET /accounts`, and stores the result in Pi's auth.json under `helm-cloudflare-oauth`.
- * - Dispatch's classifier (`PiRegistryClassifier`, option `cloudflareOAuth`) asks
+ * - Orchestrator's classifier (`PiRegistryClassifier`, option `cloudflareOAuth`) asks
  *   `freshCloudflareToken` for a token before each Workers AI call and passes it to Pi as the
  *   request's API key with the account id in `env`; Pi's Workers AI transport sends it as
  *   `Authorization: Bearer …`, which is what an OAuth access token needs. The stored API key
@@ -448,7 +448,7 @@ export async function freshCloudflareToken(
 /**
  * A `freshCloudflareToken` that keeps the last token in memory until it needs refreshing, and
  * reads auth.json again at most every `recheckMs` otherwise (a logout or a new login shows up).
- * For Dispatch's classifier, which asks before every call.
+ * For Orchestrator's classifier, which asks before every call.
  */
 export function cachedCloudflareToken(
 	path: string,

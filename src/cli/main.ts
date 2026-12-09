@@ -2,8 +2,8 @@
 /**
  * The `helm` command. `bin/helm` runs this file (from src/ in a checkout, dist/ when installed).
  *
- *   helm                         open Dispatch (start helmd if needed, run pi as Dispatch)
- *   helm -- <pi args>            open Dispatch with extra pi arguments
+ *   helm                         open Orchestrator (start helmd if needed, run pi as Orchestrator)
+ *   helm -- <pi args>            open Orchestrator with extra pi arguments
  *   helm status [--all] [--json]
  *   helm digest [agent] [--json]
  *   helm needs [--json]
@@ -80,8 +80,8 @@ import { routingCommand } from "./routing.ts";
 export const USAGE = `helm: one thread for many agents, built on Pi.
 
 Usage:
-  helm                          open Dispatch (starts helmd if needed)
-  helm -- <pi args>             open Dispatch with extra pi arguments
+  helm                          open Orchestrator (starts helmd if needed)
+  helm -- <pi args>             open Orchestrator with extra pi arguments
   helm status [--all]           daemon, counts, usage, and every agent's headline
   helm digest [agent]           the global digest, or one agent's
   helm costs [agent]            what the spend went to: by role, model, agent, thread, day
@@ -111,7 +111,7 @@ Usage:
   helm agent mcp <agent>        change its MCP servers (over yours and config.json's pi.mcp; its threads too):
        [--disable x,…] [--enable x,…] [--inherit x,…] (drop its own setting) [--only a,b|all] [--reset]
   helm mcp                      the Helm-wide MCP servers (config.json pi.mcp; every agent, thread and
-                                Dispatch): [--disable x,…] [--enable x,…] [--inherit x,…] (back to your
+                                Orchestrator): [--disable x,…] [--enable x,…] [--inherit x,…] (back to your
                                 mcp.json) [--reset] (drop the whole layer)
   helm agent rename <agent> <new name…>
                                 a new display name; its id, Drive and threads stay, and the old
@@ -143,7 +143,7 @@ Usage:
   helm daemon restart [--at <+10m|14:30|ISO>] [--cancel]
                                 restart helmd on the code on disk: running threads pause at their
                                 next step, helmd restarts, they resume. --at: later.
-  helm cloudflare login         log the Dispatch classifier in to Cloudflare (OAuth, instead of an API key)
+  helm cloudflare login         log the Orchestrator classifier in to Cloudflare (OAuth, instead of an API key)
        [--account id|name] [--client-id id] [--no-browser] [--timeout <seconds>]
   helm cloudflare status|logout the login and how the classifier authenticates / remove (and revoke) it
   helm cloudflare account [id|name]
@@ -156,7 +156,7 @@ Usage:
   helm network retry [thread]   offline? check the network now and resume what waits for it
   helm doctor                   check pi, node, helmd, models, and classifier credentials
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
-  helm dispatch status|stop     the Dispatch that helmd hosts for the Helm app (stop hands it to the terminal)
+  helm orchestrator status|stop the Orchestrator that helmd hosts for the Helm app (stop hands it to the terminal)
 
 Read commands take --json and do not start helmd. helm send takes its options before or after
 the message; put "--" before a message with words that start with "-".
@@ -657,8 +657,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "app":
 			expectArgs(rest, 0, "helm app");
 			return appCommand(io);
+		case "orchestrator":
 		case "dispatch":
-			expectArgs(rest, 1, "helm dispatch status|stop");
+			expectArgs(rest, 1, "helm orchestrator status|stop");
 			return dispatchCommand(io, rest[0], { json });
 		case "cloudflare": {
 			const [action, ...args] = rest;

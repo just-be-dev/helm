@@ -1,4 +1,4 @@
-//! Run buttons on the shell commands agents show in Dispatch.
+//! Run buttons on the shell commands agents show in Orchestrator.
 //!
 //! A fenced code block tagged `sh`, `bash`, `zsh`, `shell` or `console` gets Copy and Run above
 //! it (other languages, untagged fences and inline code get nothing). Run never runs anything in
@@ -113,7 +113,7 @@ pub fn wrapper_script(dir: &Path, shown_dir: &str, body: &Path, scratch: &Path, 
     let title = sh_quote(&format!("Helm: a command from {from}, to run in {shown_dir}:"));
     format!(
         "#!/bin/sh\n\
-         # Written by the Helm app for a Run button in Dispatch; removed when it ends.\n\
+         # Written by the Helm app for a Run button in Orchestrator; removed when it ends.\n\
          trap 'rm -rf {scratch}' EXIT\n\
          trap 'rm -rf {scratch}; exit 130' INT HUP TERM\n\
          cd {dir} || exit 1\n\

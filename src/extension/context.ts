@@ -1,5 +1,5 @@
 /**
- * What the extension entry hands each role module. One HelmExtension per Pi process: Dispatch
+ * What the extension entry hands each role module. One HelmExtension per Pi process: Orchestrator
  * and UI modules share its client (one socket, one `hello`).
  */
 
@@ -15,7 +15,7 @@ export interface HelmExtension {
 	readonly paths: HelmPaths;
 	/**
 	 * The shared helmd client, connected on first use (never during the extension factory: Pi may
-	 * load extensions without starting a session). Dispatch starts helmd if needed; agent and
+	 * load extensions without starting a session). Orchestrator starts helmd if needed; agent and
 	 * thread children connect to the helmd that started them.
 	 */
 	client(): Promise<HelmClient>;

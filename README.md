@@ -1,18 +1,18 @@
 # Helm
 
-Many agents behind one chat thread, built on [Pi](https://pi.dev). You talk to **Dispatch**, a
+Many agents behind one chat thread, built on [Pi](https://pi.dev). You talk to **Orchestrator**, a
 single Pi thread. It routes each message to a **agent**, a long-lived Pi agent that owns one
 area of work (a repository, a feature). Agents start **threads**, Pi sessions in their own
 git worktrees, to do the work, and bring you only what needs your decision. Everything runs
 locally in Pi and a small daemon, `helmd`.
 
-![The Helm app: agents in the sidebar, the Dispatch chat with a needs-you item and running threads, and a thread's transcript](docs/images/helm-app.png)
+![The Helm app: agents in the sidebar, the Orchestrator chat with a needs-you item and running threads, and a thread's transcript](docs/images/helm-app.png)
 
 ```text
-you ─► Dispatch (Pi) ─► router ─► agent ─► thread ─► thread …
+you ─► Orchestrator (Pi) ─► router ─► agent ─► thread ─► thread …
         ▲  widget      │          │ (Pi, long-lived)  (Pi, own worktree and branch)
-        │  /helm       └─ address · classifier · Dispatch model
-        └──────────── helmd: owns every thread, keeps running when Dispatch closes
+        │  /helm       └─ address · classifier · Orchestrator model
+        └──────────── helmd: owns every thread, keeps running when Orchestrator closes
 ```
 
 Status: 0.1.0, tested on macOS with Pi 1.5.2–1.8.0 and Anthropic models only.
@@ -27,13 +27,13 @@ mise install && mise run link   # or: ln -s "$PWD/bin/helm" ~/.local/bin/helm
 helm doctor                     # check the setup
 ```
 
-A `!` on classifier credentials is expected: without a classifier, Dispatch's own model routes
+A `!` on classifier credentials is expected: without a classifier, Orchestrator's own model routes
 unaddressed messages. To package for install outside a checkout: `npm pack`.
 
 ## Before you start
 
 - **It is expensive by default.** Agents and `coding` thread run on Opus 5.5 and keep working
-  (and spending) in the background, even with Dispatch closed. Set cheaper models in
+  (and spending) in the background, even with Orchestrator closed. Set cheaper models in
   `~/.helm/config.json` *before* creating agents; see
   [Models and cost](docs/guide.md#models-and-cost). A Claude subscription login is billed as
   extra usage.
@@ -43,7 +43,7 @@ unaddressed messages. To package for install outside a checkout: `npm pack`.
 ## Quick start
 
 ```sh
-helm    # starts helmd and opens Dispatch
+helm    # starts helmd and opens Orchestrator
 ```
 
 ```text
@@ -62,11 +62,11 @@ guess.
 | `/helm` | dashboard of agents, threads and transcripts |
 | `helm status` | state from any shell |
 | `helm worktrees --remove` | clean up finished worktrees |
-| `helm daemon stop` | stop everything (closing Dispatch does not) |
+| `helm daemon stop` | stop everything (closing Orchestrator does not) |
 
 ## The Helm app (optional)
 
-A native desktop window for Dispatch, written in Rust with [Rune](https://github.com/anomalyco/rune)
+A native desktop window for Orchestrator, written in Rust with [Rune](https://github.com/anomalyco/rune)
 (`app/`).
 
 ```sh

@@ -241,7 +241,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 					lifecycle.dispose();
 					network.dispose();
 					if (shutdownOptions.restart) restartRequested = true;
-					// Stopped on purpose: connected Dispatch instances must not start helmd again on their own (that
+					// Stopped on purpose: connected Orchestrator instances must not start helmd again on their own (that
 					// would wake every interrupted agent right after `helm daemon stop`). A crash leaves
 					// no marker, so clients still bring helmd back after one. A restart leaves none
 					// either: the successor starts at once, and should it fail, clients start helmd.

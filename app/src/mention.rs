@@ -1,4 +1,4 @@
-//! `@` mentions in the Dispatch composer, the app's copy of `src/extension/dispatch/mentions.ts`:
+//! `@` mentions in the Orchestrator composer, the app's copy of `src/extension/dispatch/mentions.ts`:
 //! typing `@` at the start of a word, anywhere in a message, lists the agents, filtered as you type; choosing one
 //! inserts `@handle `. When the router would not resolve what was typed, the last row says that
 //! sending creates that agent (`src/protocol/auto-agent.ts`), or that the name is archived.
@@ -49,13 +49,13 @@ pub struct MentionRow {
 pub enum Address {
     /// Reaches this agent (its name).
     Match(String),
-    /// Fits several agents: Dispatch asks which.
+    /// Fits several agents: Orchestrator asks which.
     Ambiguous(Vec<String>),
     /// Names no agent: sending creates one by this name.
     Create(String),
     /// Names only archived agents.
     Archived(String),
-    /// No leading address, but mentions of several agents (their names): Dispatch's model decides.
+    /// No leading address, but mentions of several agents (their names): Orchestrator's model decides.
     Several(Vec<String>),
 }
 
@@ -319,7 +319,7 @@ fn mention_refs(text: &str) -> Vec<String> {
 /// The address of a message once its token is complete (followed by whitespace or `, : ; ! ?`),
 /// and what sending does with it; `None` while there is none or it is being typed. A leading
 /// `@name` is the address (and may create an agent); without one, the agents mentioned
-/// anywhere are: one agent is a match, several leave it to Dispatch, unknown names are text.
+/// anywhere are: one agent is a match, several leave it to Orchestrator, unknown names are text.
 pub fn address(text: &str, agents: &[MentionAgent]) -> Option<Address> {
     let active: Vec<&MentionAgent> = agents.iter().filter(|c| !c.archived).collect();
     let Some(rest) = text.trim_start().strip_prefix('@') else { return mentioned(text, &active) };

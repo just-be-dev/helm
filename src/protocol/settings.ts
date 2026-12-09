@@ -1,10 +1,10 @@
 /**
- * Settings the Helm app edits through helmd: the provider credentials the Dispatch router's
+ * Settings the Helm app edits through helmd: the provider credentials the Orchestrator router's
  * classifier needs (`settings.get`, `settings.setCredentials`).
  *
  * Storage (helmd's `src/daemon/settings/`): Pi's own `auth.json` (`$PI_CODING_AGENT_DIR`, default
  * `~/.pi/agent`), as API-key credentials with an `env` object, the format `/login` writes. Pi reads
- * it in every Pi process, Dispatch started from a terminal included, and re-reads it when the
+ * it in every Pi process, Orchestrator started from a terminal included, and re-reads it when the
  * file changes, so no restart is needed. Stored values win over environment variables (Pi's own
  * precedence); the Cloudflare account and gateway ids fall back to the environment per field.
  *
@@ -44,7 +44,7 @@ export const CredentialStatus = MutableStruct({
 	stored: Schema.Boolean,
 	/** The stored value, for non-secret fields only (account and gateway ids). Never for secrets. */
 	value: Schema.optionalKey(Schema.String),
-	/** helmd's own environment sets `env` (Dispatch the app hosts inherits it). */
+	/** helmd's own environment sets `env` (Orchestrator the app hosts inherits it). */
 	environment: Schema.Boolean,
 	/** Set when the stored credential is not an API key Settings may edit, e.g. "oauth". No current field uses it. */
 	storedKind: Schema.optionalKey(Schema.Literal("oauth")),
@@ -54,7 +54,7 @@ export interface CredentialStatus extends Schema.Schema.Type<typeof CredentialSt
 /**
  * A classifier candidate (`router.classifiers`) as far as helmd can tell from stored credentials
  * and its own environment. Only a Pi process can say whether Pi knows the model and whether a call
- * works: `/helm-doctor --live` in Dispatch.
+ * works: `/helm-doctor --live` in Orchestrator.
  */
 export const ClassifierCandidateStatus = MutableStruct({
 	/** "provider/id" as configured. */

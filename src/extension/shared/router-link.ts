@@ -1,8 +1,8 @@
 /**
- * How the ui module (WP4) sends a user message through the Dispatch module's router (WP3) without
- * importing it: Dispatch registers a link for its `HelmExtension` (both modules get the same
+ * How the ui module (WP4) sends a user message through the Orchestrator module's router (WP3) without
+ * importing it: Orchestrator registers a link for its `HelmExtension` (both modules get the same
  * object), and the ui module looks it up when the user messages an agent from the `/helm`
- * dashboard. Sending through Dispatch gives one routed item in the thread, a `routing.log`
+ * dashboard. Sending through Orchestrator gives one routed item in the thread, a `routing.log`
  * decision, and makes the message the one `/reroute` moves.
  */
 

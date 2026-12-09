@@ -35,7 +35,7 @@ export const ROOTS: readonly string[] = [
 	"ProfileListResult",
 	"ModelsListResult",
 	"SettingsGetResult",
-	// Dispatch host
+	// Orchestrator host
 	"DispatchStateResult",
 	"DispatchHostState",
 	"DispatchReadResult",

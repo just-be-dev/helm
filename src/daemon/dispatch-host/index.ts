@@ -1,5 +1,5 @@
 /**
- * helmd plugin: the Dispatch host (WP10). Registers the `dispatch.*` methods.
+ * helmd plugin: the Orchestrator host (WP10). Registers the `dispatch.*` methods.
  */
 
 import {
@@ -50,7 +50,7 @@ export function dispatchHostPlugin(options: DispatchHostOptions = {}): DaemonPlu
 		h.register("dispatch.unsubscribe", (params, hctx) => ({
 			unsubscribed: host.unsubscribe(params.subscriptionId, hctx.conn.id),
 		}));
-		const offBusy = ctx.lifecycle.addBusyCheck("Dispatch host", () => (host.isBusy() ? ["dispatch"] : []));
+		const offBusy = ctx.lifecycle.addBusyCheck("Orchestrator host", () => (host.isBusy() ? ["dispatch"] : []));
 		const offRecycle = ctx.lifecycle.addRecycler(() => host.recycle());
 		return (shutdown) => {
 			offBusy();

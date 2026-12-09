@@ -1,8 +1,8 @@
 /**
- * The side panel's conversation, read from the Dispatch transcript (`dispatch.read`): every message
+ * The side panel's conversation, read from the Orchestrator transcript (`dispatch.read`): every message
  * sent from the browser (it carries a `[browser]` block, `context-block.ts`), where the router sent
- * it, and the replies to it: the agent's (`helm-reply` items naming the message id) and Dispatch's
- * own (assistant text before the user's next message). Everything else in Dispatch stays out.
+ * it, and the replies to it: the agent's (`helm-reply` items naming the message id) and Orchestrator's
+ * own (assistant text before the user's next message). Everything else in Orchestrator stays out.
  * Pure.
  */
 
@@ -43,10 +43,10 @@ function details<T>(item: DispatchItem): T {
 	return (typeof item.details === "object" && item.details !== null ? item.details : {}) as unknown as T;
 }
 
-/** The browser's exchanges in a Dispatch transcript, oldest first, at most `limit` items. */
+/** The browser's exchanges in a Orchestrator transcript, oldest first, at most `limit` items. */
 export function browserConversation(items: readonly DispatchItem[], limit = DEFAULT_CONVERSATION): ConversationItem[] {
 	const out: ConversationItem[] = [];
-	/** The browser message the next routing and Dispatch replies belong to (until the user's next message). */
+	/** The browser message the next routing and Orchestrator replies belong to (until the user's next message). */
 	let open: ConversationItem | undefined;
 	const byMessageId = new Map<string, ConversationItem>();
 
@@ -76,7 +76,7 @@ export function browserConversation(items: readonly DispatchItem[], limit = DEFA
 				addRoute(known, d);
 				continue;
 			}
-			// Sent by the Dispatch model (escalation) or rerouted: the message is already in the thread.
+			// Sent by the Orchestrator model (escalation) or rerouted: the message is already in the thread.
 			if (d.step === "escalation" || d.rerouted) {
 				if (open) addRoute(open, d);
 				continue;

@@ -4,8 +4,8 @@
  * `needsClassifier()` says so, and acts on the decision.
  *
  * Order (DESIGN.md "The router"): explicit address, then the classifier, then escalation to the
- * Dispatch model. Every doubt escalates: a wrong confident route costs the user more than a turn
- * of the Dispatch model.
+ * Orchestrator model. Every doubt escalates: a wrong confident route costs the user more than a turn
+ * of the Orchestrator model.
  */
 
 import { hasFormerAlias } from "../../protocol/agent-names.ts";
@@ -42,7 +42,7 @@ export interface RouterThresholds {
 	minMargin: number;
 	/**
 	 * Auto-split: two or more agents at or above this escalate with reason `split`, so the
-	 * Dispatch model can split the message (`helm_route_split`). Omitted: no auto-split.
+	 * Orchestrator model can split the message (`helm_route_split`). Omitted: no auto-split.
 	 */
 	splitMinScore?: number;
 }
@@ -57,7 +57,7 @@ export type AddressOutcome =
 	/** More than one agent fits the reference: ask the user to pick. */
 	| { kind: "ambiguous"; candidates: RouteAgent[]; body: string; mode?: DeliveryMode; ref: string }
 	/**
-	 * The address (`@name` or `agent=Name`) names no active agent: Dispatch creates one by
+	 * The address (`@name` or `agent=Name`) names no active agent: Orchestrator creates one by
 	 * that name (`src/protocol/auto-agent.ts`). `@types/node` and `@board's` are not addresses.
 	 */
 	| { kind: "unknown"; body: string; mode?: DeliveryMode; ref: string };
@@ -190,7 +190,7 @@ export function classifierLabels(agents: readonly RouteAgent[]): Map<string, str
 }
 
 export type EscalationReason =
-	/** No active agent yet: the Dispatch model offers to create one. */
+	/** No active agent yet: the Orchestrator model offers to create one. */
 	| "no-agents"
 	/** No classifier configured or available, it failed, timed out, or answered nonsense. */
 	| "classifier-unavailable"
@@ -203,8 +203,8 @@ export type EscalationReason =
 	/** Two or more agents scored at least `splitMinScore`: the message may hold parts for each. */
 	| "split"
 	/**
-	 * Dispatch's own last reply ended with a question that is still open (recent, and this message
-	 * is not addressed): the reply is probably the answer, so the Dispatch model takes it. The hint
+	 * Orchestrator's own last reply ended with a question that is still open (recent, and this message
+	 * is not addressed): the reply is probably the answer, so the Orchestrator model takes it. The hint
 	 * still carries the classifier scores, so it can forward other parts to agents.
 	 */
 	| "followup"
@@ -229,8 +229,8 @@ export type EscalationReason =
 	/** `router.mode` "hybrid": helmd's one-call router named no agent (`unclear`). Set by the caller. */
 	| "router-unclear"
 	/**
-	 * "hybrid": the router says the message is for Dispatch itself (create or manage agents, a
-	 * question about Helm or all agents, addressed to Dispatch), or there are no agents. Set by the caller.
+	 * "hybrid": the router says the message is for Orchestrator itself (create or manage agents, a
+	 * question about Helm or all agents, addressed to Orchestrator), or there are no agents. Set by the caller.
 	 */
 	| "router-dispatch"
 	/** "hybrid": the router call failed or timed out. Set by the caller. */
@@ -284,13 +284,13 @@ export interface DecideInput {
 	config: RouterThresholds;
 	/** The message carries images. They go wherever the text goes; only images alone escalate. */
 	hasImages?: boolean;
-	/** Dispatch's own question is open (see `EscalationReason` "followup"). Addressed messages ignore it. */
+	/** Orchestrator's own question is open (see `EscalationReason` "followup"). Addressed messages ignore it. */
 	pendingQuestion?: boolean;
 }
 
 /**
  * Whether the classifier should be asked for this message. It reads the text only: images go along
- * with whatever it decides, and images without text are left to the Dispatch model.
+ * with whatever it decides, and images without text are left to the Orchestrator model.
  */
 export function needsClassifier(text: string, agents: readonly RouteAgent[]): boolean {
 	if (agents.length === 0) return false;
@@ -394,7 +394,7 @@ export function decideRoute(input: DecideInput): RouteDecision {
 			text,
 			...base,
 			...(scores && scores !== "unavailable" ? { scores } : {}),
-			note: "reply to Dispatch's own open question",
+			note: "reply to Orchestrator's own open question",
 		};
 	}
 	if (scores === undefined || scores === "unavailable") {

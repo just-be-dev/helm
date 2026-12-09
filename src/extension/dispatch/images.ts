@@ -1,5 +1,5 @@
 /**
- * Images in Dispatch (DESIGN.md "Images"). A message reaches Dispatch with images two ways:
+ * Images in Orchestrator (DESIGN.md "Images"). A message reaches Orchestrator with images two ways:
  *
  * - As image content (`InputEvent.images`): RPC prompts, which is how the Helm app sends them
  *   (`dispatch.send { images }`).
@@ -9,7 +9,7 @@
  *   `[image: name.png]` in its place.
  *
  * Either way the router forwards the images with the message (`agent.send { images }`); the
- * Dispatch model sees them when it takes the message itself.
+ * Orchestrator model sees them when it takes the message itself.
  */
 
 import { readFileSync, statSync } from "node:fs";
@@ -32,7 +32,7 @@ export interface PiImage {
 	mimeType: string;
 }
 
-/** An image Dispatch forwards: what goes to helmd and the reference helmd stores it under. */
+/** An image Orchestrator forwards: what goes to helmd and the reference helmd stores it under. */
 export interface AttachedImage {
 	input: ImageInput;
 	ref: ImageRef;
@@ -152,7 +152,7 @@ export function stripImageMarkers(text: string): string {
 		.trim();
 }
 
-/** Pi image content for attached images (for a `transform` result, so the Dispatch model sees them). */
+/** Pi image content for attached images (for a `transform` result, so the Orchestrator model sees them). */
 export function toPiImages(images: readonly AttachedImage[]): PiImage[] {
 	return images.map((i) => ({ type: "image", data: i.input.data, mimeType: i.input.mimeType }));
 }

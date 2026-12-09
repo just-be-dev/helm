@@ -1,9 +1,9 @@
 /**
- * `helm cloudflare login|status|account|logout`: the Cloudflare OAuth login Dispatch's classifier
+ * `helm cloudflare login|status|account|logout`: the Cloudflare OAuth login Orchestrator's classifier
  * uses for Workers AI instead of an API key (`src/daemon/settings/cloudflare-oauth.ts`).
  *
  * The login is stored in Pi's auth.json (entry `helm-cloudflare-oauth`), next to the API-key
- * credentials Settings edit; Dispatch reads it there within a minute, no restart needed.
+ * credentials Settings edit; Orchestrator reads it there within a minute, no restart needed.
  */
 
 import { spawn } from "node:child_process";
@@ -187,7 +187,7 @@ async function login(io: CliIO, options: CloudflareCommandOptions): Promise<numb
 		io.stdout(
 			"Cloudflare issued no refresh token, so this login lasts until the access token expires (about an hour). Give the OAuth client the Refresh Token grant type, then log in again.\n",
 		);
-	if (chosen) io.stdout(`Dispatch's classifier uses account ${chosen.name} (${chosen.id}).\n`);
+	if (chosen) io.stdout(`Orchestrator's classifier uses account ${chosen.name} (${chosen.id}).\n`);
 	else if (accountsError)
 		io.stdout(`Could not choose an account: ${accountsError}\nChoose one with: helm cloudflare account <id|name>\n`);
 	else if (accounts.length === 0)
@@ -312,7 +312,7 @@ async function account(io: CliIO, wanted: string | undefined, options: Cloudflar
 	if (!chosen) throw new CliError(`no account "${wanted}"`);
 	const next = await setCloudflareOAuthAccount(path, chosen);
 	if (options.json) printJson(io, describe(next, path));
-	else io.stdout(`Dispatch's classifier uses account ${chosen.name} (${chosen.id}).\n`);
+	else io.stdout(`Orchestrator's classifier uses account ${chosen.name} (${chosen.id}).\n`);
 	return 0;
 }
 

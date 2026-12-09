@@ -1,15 +1,15 @@
 /**
- * Dispatch while the network is down (docs/DESIGN.md "Offline").
+ * Orchestrator while the network is down (docs/DESIGN.md "Offline").
  *
- * When a run of the Dispatch model ends on a network error (`isNetworkError`; Pi's own
- * auto-retry has given up by then), Dispatch goes offline: it tells helmd (`network.report`,
+ * When a run of the Orchestrator model ends on a network error (`isNetworkError`; Pi's own
+ * auto-retry has given up by then), Orchestrator goes offline: it tells helmd (`network.report`,
  * which checks the network and keeps checking with backoff), shows one footer line instead of an
- * error per attempt, and holds every message the user sends to the Dispatch model meanwhile: it
+ * error per attempt, and holds every message the user sends to the Orchestrator model meanwhile: it
  * goes into the session as a visible `helm-held` message without starting a turn. Messages routed
  * to agents still go to helmd, which holds their runs until the network is back.
  *
  * When the network is back (`network.changed` from helmd, or helmd found it online when told),
- * Dispatch starts one turn with a hidden note that asks the model to answer the failed message
+ * Orchestrator starts one turn with a hidden note that asks the model to answer the failed message
  * and the held ones. Attempts that fail while helmd says it is online back off
  * (2 s, 10 s, 30 s, 60 s) and stop after `MAX_ONLINE_RETRIES`, so a provider that is down while
  * the network is up does not spin: its error then surfaces as usual.
@@ -46,7 +46,7 @@ export interface OfflineHooks {
 	store(message: HeldMessage): void;
 	/** Show or clear the footer line. */
 	status(text: string | undefined): void;
-	/** Whether the Dispatch model is idle (a resume waits for the current run). */
+	/** Whether the Orchestrator model is idle (a resume waits for the current run). */
 	idle(): boolean;
 	now?: () => number;
 }
@@ -87,7 +87,7 @@ export class DispatchOffline {
 		this.hooks = hooks;
 	}
 
-	/** Dispatch is waiting for the network. */
+	/** Orchestrator is waiting for the network. */
 	get offline(): boolean {
 		return this.since !== undefined;
 	}
@@ -101,7 +101,7 @@ export class DispatchOffline {
 	}
 
 	/**
-	 * `agent_end` of the Dispatch model. A run that failed on the network makes Dispatch wait; any
+	 * `agent_end` of the Orchestrator model. A run that failed on the network makes Orchestrator wait; any
 	 * other ending (an answer, or a real error) ends the wait.
 	 */
 	onRunEnd(messages: readonly unknown[]): void {
@@ -122,7 +122,7 @@ export class DispatchOffline {
 	}
 
 	/**
-	 * A message the router would hand to the Dispatch model. While offline it is held (returns
+	 * A message the router would hand to the Orchestrator model. While offline it is held (returns
 	 * true) and goes out when the network is back.
 	 */
 	hold(message: HeldMessage): boolean {
@@ -146,7 +146,7 @@ export class DispatchOffline {
 		}
 	}
 
-	/** The run Dispatch was waiting for is over (`agent_settled`): a due resume may go now. */
+	/** The run Orchestrator was waiting for is over (`agent_settled`): a due resume may go now. */
 	onSettled(): void {
 		if (this.offline && !this.resuming && this.timer === undefined && this.dueWhileBusy) {
 			this.dueWhileBusy = false;
@@ -210,7 +210,7 @@ export class DispatchOffline {
 	/** Retries keep failing while the network is up: stop waiting; the error shows as usual. */
 	private giveUp(): void {
 		this.clear();
-		this.hooks.status(`The Dispatch model is not reachable: ${this.error ?? "network error"}`);
+		this.hooks.status(`The Orchestrator model is not reachable: ${this.error ?? "network error"}`);
 	}
 
 	private clear(): void {

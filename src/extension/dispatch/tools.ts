@@ -1,5 +1,5 @@
 /**
- * Tools of the Dispatch model, used only on escalation: route a message, manage agents, read
+ * Tools of the Orchestrator model, used only on escalation: route a message, manage agents, read
  * status, digests, and threads. All of them call helmd; none touches the project.
  */
 
@@ -52,7 +52,7 @@ function excerpt(text: string, max = 80): string {
  * name it.
  */
 export function pickEscalation(
-	dispatch: Dispatch,
+	dispatch: Orchestrator,
 	messageId: string | undefined,
 ): { ok: true; escalation: UserMessageRecord | undefined } | { ok: false; error: string } {
 	if (messageId) {
@@ -73,7 +73,7 @@ export function pickEscalation(
 	return { ok: true, escalation: open[0] ?? dispatch.state.latestEscalation() };
 }
 
-export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): void {
+export function registerDispatchTools(pi: ExtensionAPI, dispatch: Orchestrator): void {
 	pi.registerTool({
 		name: "helm_route",
 		label: "Route to agent",
@@ -121,7 +121,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 					mode,
 					messageId,
 					step: "escalation",
-					note: "routed by the Dispatch model",
+					note: "routed by the Orchestrator model",
 					reworded: given !== undefined && given !== "" && given !== escalation?.text.trim(),
 					// The user's images go with their message, reworded or not.
 					...(escalation?.images?.length ? { images: escalation.images } : {}),
@@ -220,7 +220,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 					messageId: escalation.messageId,
 					step: "escalation",
 					message: escalation.text,
-					note: `split by the Dispatch model into ${parts.length} parts`,
+					note: `split by the Orchestrator model into ${parts.length} parts`,
 					...(escalation.images?.length ? { images: escalation.images } : {}),
 				});
 				const sent = result.sent.map((s) => `${s.index}. ${s.name}`).join(", ");
@@ -317,7 +317,7 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 							mode: "queue",
 							messageId: escalation.messageId,
 							step: "escalation",
-							note: "first message of an agent the Dispatch model created",
+							note: "first message of an agent the Orchestrator model created",
 							reworded: firstMessage !== escalation.text.trim(),
 							...(escalation.images?.length ? { images: escalation.images } : {}),
 						},

@@ -1,11 +1,11 @@
 /**
  * The side panel composer's `@` mentions (DESIGN.md "Browser extension"), worked out in the native
- * host with Dispatch's own code so the panel completes and addresses exactly as Dispatch routes:
- * `mentionQuery`/`mentionRows` from the terminal Dispatch's editor (`src/extension/dispatch/mentions.ts`),
+ * host with Orchestrator's own code so the panel completes and addresses exactly as Orchestrator routes:
+ * `mentionQuery`/`mentionRows` from the terminal Orchestrator's editor (`src/extension/dispatch/mentions.ts`),
  * and the address the text will have, as the Helm app shows it under its composer
  * (`app/src/mention.rs` `address`), from the router's `parseAddress`/`readMentions`.
  *
- * The panel inserts `@handle ` (the agent's alias, else its id). Dispatch's router splits the
+ * The panel inserts `@handle ` (the agent's alias, else its id). Orchestrator's router splits the
  * `[browser]` block off before it reads addresses, so a leading `@handle` addresses the message to that
  * agent and a mention elsewhere does when it is the only agent mentioned.
  */
@@ -18,13 +18,13 @@ import { autoAgentName } from "../protocol/auto-agent.ts";
 export type ComposeAddress =
 	/** Reaches this agent. */
 	| { kind: "match"; agentId: string; name: string }
-	/** Fits several agents: Dispatch asks which. */
+	/** Fits several agents: Orchestrator asks which. */
 	| { kind: "ambiguous"; agentIds: string[] }
 	/** Names no agent: sending creates one by this name. */
 	| { kind: "create"; name: string }
 	/** Names only archived agents. */
 	| { kind: "archived"; ref: string }
-	/** Mentions several agents (names): Dispatch's model decides. */
+	/** Mentions several agents (names): Orchestrator's model decides. */
 	| { kind: "several"; names: string[] };
 
 export interface ComposeResult {
@@ -41,7 +41,7 @@ const TYPING_ADDRESS = /^@[^\s,:;!?]*$/u;
 /**
  * The address of a message once its token is complete; undefined while there is none or it is being
  * typed. A leading `@name` is the address (and may create an agent); without one, the agents
- * mentioned anywhere: one agent is a match, several leave it to Dispatch, unknown names are text.
+ * mentioned anywhere: one agent is a match, several leave it to Orchestrator, unknown names are text.
  */
 export function composeAddress(text: string, agents: readonly MentionAgent[]): ComposeAddress | undefined {
 	const active = agents.filter((c) => !c.archived);

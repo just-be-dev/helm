@@ -2,9 +2,9 @@
 //!
 //! The app drops its connection to helmd (`Client::reconnect`), and once the client is connected
 //! again it throws away everything it learned from helmd (agents, digests, the open thread's
-//! transcript, the Dispatch session and feed, needs-you history, costs, recent work, artifacts and
+//! transcript, the Orchestrator session and feed, needs-you history, costs, recent work, artifacts and
 //! output lists) and fetches it all anew through the ordinary (re)connect path (`App::on_link`).
-//! Kept, as a browser keeps the address and the form fields: the view (Dispatch, an agent, a
+//! Kept, as a browser keeps the address and the form fields: the view (Orchestrator, an agent, a
 //! settings or costs page), the open thread or artifact panel, the panes, the feed/Transcript
 //! toggle, the tool-call toggle, and every draft (the composer's text, selection and images, the
 //! needs-you answer panel, the Settings fields). Images decoded from helmd's attachment store stay

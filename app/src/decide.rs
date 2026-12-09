@@ -10,7 +10,7 @@
 //! answer down). A pick saves a draft at once (`artifact.decide`); drafts go with the comments'
 //! Send, in one message. Older versions show their cards read-only.
 //!
-//! "Cancel plan" (here, in the panel's bar, and on the doc's needs-you item in Dispatch) asks for
+//! "Cancel plan" (here, in the panel's bar, and on the doc's needs-you item in Orchestrator) asks for
 //! a confirmation and an optional reason, then `artifact.cancelDecisions`: the open cards read
 //! "Plan cancelled" and take no answers until "Reopen plan" (`artifact.reopenDecisions`) or a new
 //! version with open decisions.

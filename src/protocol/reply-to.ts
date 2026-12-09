@@ -1,9 +1,9 @@
 /**
- * Replies to one exchange of the Dispatch feed (the app's Reply on a card, `dispatch.send`'s
+ * Replies to one exchange of the Orchestrator feed (the app's Reply on a card, `dispatch.send`'s
  * `replyTo`).
  *
- * helmd's Dispatch host knows the transcript, so it resolves the target there (the user's
- * question and the agent's answer) and hands the result to the Dispatch router as a marker line in
+ * helmd's Orchestrator host knows the transcript, so it resolves the target there (the user's
+ * question and the agent's answer) and hands the result to the Orchestrator router as a marker line in
  * front of the user's text: `[helm:reply-to] {json}`. The router splits it off
  * (`splitReplyMarker`), sends the message straight to `agentId` with no classifier call, puts
  * `context` before the user's words in what the agent receives, and shows the routed item as a
@@ -16,7 +16,7 @@ export interface ReplyMarker {
 	agentId: string;
 	/** The user message of the card (`helm-routed` `messageId`). */
 	messageId?: string;
-	/** The Dispatch entry id of the agent's reply (`helm-reply`). */
+	/** The Orchestrator entry id of the agent's reply (`helm-reply`). */
 	replyId?: string;
 	/** A short quote of the replied-to message, for the feed's "↩ reply to …" line. */
 	quote: string;

@@ -1,6 +1,6 @@
 /**
  * Billing mode of a model call: whether its provider ran on a subscription login, an API key, or
- * neither, read from the `auth.json` of the profile the call ran under (Pi's own for Dispatch, the
+ * neither, read from the `auth.json` of the profile the call ran under (Pi's own for Orchestrator, the
  * router and agents of `main`). helmd tags each ledger row when it records it; rows written
  * before the tag existed are resolved the same way when a summary reads them.
  */
@@ -84,13 +84,13 @@ export class BillingResolver {
 		return auth;
 	}
 
-	/** The profile a source's calls run under: its agent's, `main` for Dispatch and the router. */
+	/** The profile a source's calls run under: its agent's, `main` for Orchestrator and the router. */
 	profile(agentId: string | undefined): string {
 		return (agentId !== undefined ? this.profileOf(agentId) : undefined) ?? MAIN_PROFILE_ID;
 	}
 
 	/**
-	 * Billing mode of a call of `model` by a source of `agentId` (none: Dispatch, the router), on
+	 * Billing mode of a call of `model` by a source of `agentId` (none: Orchestrator, the router), on
 	 * `profileId`'s login when the call was recorded with one, else the agent's profile now.
 	 */
 	billing(agentId: string | undefined, model: string, profileId?: string): UsageBilling {

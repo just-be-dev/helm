@@ -1,10 +1,10 @@
 /**
- * The contract between the Dispatch module (WP3), which puts Helm items into the Dispatch thread,
+ * The contract between the Orchestrator module (WP3), which puts Helm items into the Orchestrator thread,
  * and the ui module (WP4), which draws them. Both import from here; neither edits it without
  * saying so in its final report.
  *
- * The Dispatch module emits each item either with `pi.sendMessage({ customType, content, display:
- * true, details })` (when the Dispatch model should see it on a later escalation) or with
+ * The Orchestrator module emits each item either with `pi.sendMessage({ customType, content, display:
+ * true, details })` (when the Orchestrator model should see it on a later escalation) or with
  * `pi.appendEntry(customType, details)` (when it should stay out of the model's context). The ui
  * module registers a message renderer and an entry renderer for every type, so either works.
  * `content`, when present, is a plain-text fallback that reads well without a renderer.
@@ -15,11 +15,11 @@ import type { ReplyQuestion } from "../../protocol/events.ts";
 import type { DigestItem, RoutingStep, ThreadState } from "../../protocol/model.ts";
 
 export const HELM_MESSAGE = {
-	/** A user message that the router sent to an agent without a Dispatch model turn. */
+	/** A user message that the router sent to an agent without a Orchestrator model turn. */
 	routed: "helm-routed",
-	/** An agent's reply shown in Dispatch. */
+	/** An agent's reply shown in Orchestrator. */
 	reply: "helm-reply",
-	/** A change to an agent's needs-you list shown in Dispatch. */
+	/** A change to an agent's needs-you list shown in Orchestrator. */
 	needsYou: "helm-needs-you",
 	/** The user answered a needs-you item (from any client: /needs, the Helm app, `helm answer`). */
 	answer: "helm-answer",
@@ -56,7 +56,7 @@ export interface HelmRoutedDetails {
 	 */
 	rerouted?: boolean;
 	/**
-	 * Step "escalation" only: the Dispatch model sent other text than the user typed. The item then
+	 * Step "escalation" only: the Orchestrator model sent other text than the user typed. The item then
 	 * quotes what was sent. (An escalated message is already in the thread as the user's own
 	 * message, so the item never shows it again as a user message.)
 	 */
@@ -87,7 +87,7 @@ export interface HelmSplitPart {
 	/**
 	 * The whole message, on the first item of a message the router split (step "address"): that
 	 * item shows it as the user's message, the others only their routing lines. Omitted when the
-	 * message is already in the thread (the Dispatch model split it) and on later parts.
+	 * message is already in the thread (the Orchestrator model split it) and on later parts.
 	 */
 	message?: string;
 }
@@ -101,7 +101,7 @@ export interface HelmReplyDetails {
 	inReplyTo?: string;
 	/** Event seq of the `agent.reply` event. */
 	seq: number;
-	/** True when shown during catch-up after Dispatch was closed. */
+	/** True when shown during catch-up after Orchestrator was closed. */
 	catchUp?: boolean;
 	/** Set when the agent's run ended in an error: `text` is what it wrote before that (may be partial). */
 	error?: string;
@@ -176,7 +176,7 @@ export interface HelmHandoffDetails {
 	seq: number;
 }
 
-/** What happened to a thread, for its lifecycle notice in Dispatch. */
+/** What happened to a thread, for its lifecycle notice in Orchestrator. */
 export type ThreadLifecycle = "started" | "finished" | "failed" | "asking";
 
 export interface HelmMessageDetails {
@@ -189,15 +189,15 @@ export interface HelmMessageDetails {
 }
 
 /**
- * Slash commands of the Dispatch role, split so two modules never register the same name.
- * The Dispatch module owns the first list, the ui module the second.
+ * Slash commands of the Orchestrator role, split so two modules never register the same name.
+ * The Orchestrator module owns the first list, the ui module the second.
  */
 export const DISPATCH_COMMANDS = ["agent", "to", "reroute", "helm-doctor", "costs", "recent"] as const;
 export const UI_COMMANDS = ["digest", "helm", "thread", "activity", "needs"] as const;
 
 /** Keys for `ctx.ui.setStatus` and `ctx.ui.setWidget`, so modules do not collide. */
 export const UI_KEYS = {
-	/** Footer: the router's last decision or state (Dispatch module). */
+	/** Footer: the router's last decision or state (Orchestrator module). */
 	routerStatus: "helm-router",
 	/** Footer: counts across agents (ui module). */
 	digestStatus: "helm-digest",

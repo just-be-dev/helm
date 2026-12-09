@@ -454,7 +454,7 @@ function taskUpdate(ctx: AgentToolContext) {
 
 // ------------------------------------------------------------------ digest_set
 
-/** Give items without an id the id of an existing item with the same text, so Dispatch does not see them as new. */
+/** Give items without an id the id of an existing item with the same text, so Orchestrator does not see them as new. */
 export function keepItemIds(
 	items: DigestItemInput[] | undefined,
 	existing: DigestItem[],
@@ -480,7 +480,7 @@ function digestSet(ctx: AgentToolContext) {
 For one outcome without a task use digest_done (it adds the item on top without resending the list); for one needs-you item use needs_you. Pass a whole list here only to rewrite or prune it.
 
 - \`headline\`: one line, at most ${DIGEST_HEADLINE_MAX} characters, the state of your area right now.
-- \`needsYou\`: only decisions and blockers that are the user's (approvals, real tradeoffs, access, questions only they can answer). Not progress. Each new item here is shown to the user in Dispatch.
+- \`needsYou\`: only decisions and blockers that are the user's (approvals, real tradeoffs, access, questions only they can answer). Not progress. Each new item here is shown to the user in Orchestrator.
 - \`done\`: recent outcomes that have no task, newest first; Helm keeps the newest 10. A finished task's outcome is its \`task_update\` outcome, not a done item. Resolved needs-you items do not go here.
 
 "In progress" is not yours to write: Helm fills it from your active tasks.
@@ -546,7 +546,7 @@ function answerUser(ctx: AgentToolContext) {
 		description: `Deliver the answer to a question the user asked earlier and you deferred: when your reply to a user message started or messaged threads (thread_start, thread_send), Helm keeps that message open, and the user sees it as waiting for your answer. A later turn that takes a report from that thread and ends with text (without starting or messaging threads again) delivers its final message as the answer on its own, so you rarely need this tool. Use it to answer before your turn ends, to answer from a turn that also messages threads, or to pick the question when several are open (\`messageId\`, listed in the error when it is ambiguous). Write the answer itself, as in a reply: a few sentences, the answer first. After it, end your turn with a one-line note; your final message is not shown again.`,
 		promptSnippet: "Deliver the answer to an open question the user asked earlier",
 		parameters: Type.Object({
-			text: Type.String({ description: "The answer, as the user reads it in Dispatch." }),
+			text: Type.String({ description: "The answer, as the user reads it in Orchestrator." }),
 			messageId: Type.Optional(
 				Type.String({ description: "The user message it answers. Default: the only open question." }),
 			),
@@ -618,7 +618,7 @@ function needsYou(ctx: AgentToolContext) {
 		label: "Needs you",
 		description: `Add or resolve one item on your digest's needs-you list without rewriting the whole digest.
 
-\`add\`: something only the user can decide or unblock (an approval, a choice with real tradeoffs, access, a question only they can answer). The user sees it in Dispatch, between other agents' items, and answers it there without opening your conversation, so write it to stand alone:
+\`add\`: something only the user can decide or unblock (an approval, a choice with real tradeoffs, access, a question only they can answer). The user sees it in Orchestrator, between other agents' items, and answers it there without opening your conversation, so write it to stand alone:
   - \`text\`: one line that names the subject and what you need, e.g. "Agent view's Done section: keep, fold into Tasks, or collapse?", not "What should happen to it?".
   - \`context\` (strongly recommended): a few sentences of Markdown (at most ${NEEDS_YOU_CONTEXT_MAX} characters): why you ask now, what each choice changes, and which you recommend and why. The user reads it when they open the item.
   - \`options\` (optional): when the answer is a choice, up to ${NEEDS_YOU_OPTIONS_MAX} choices, each a short \`label\` (at most ${NEEDS_YOU_LABEL_MAX} characters) and a \`description\` of what picking it means (at most ${NEEDS_YOU_DESCRIPTION_MAX} characters). Mark the one you recommend with \`recommended: true\` (at most one). The user picks one, like a question dialog.
@@ -890,7 +890,7 @@ function agentHandoff(ctx: AgentToolContext) {
 		name: "agent_handoff",
 		label: "Hand off to agent",
 		description:
-			"Hand information to another agent: findings, a comparison, a decision the user made, context its work needs. Helm saves it in the other agent's Drive (handoffs/) and delivers it to that agent as a [helm] message (queued while it is busy); the user sees a line for it in Dispatch. The receiver has seen none of your conversation, so write `body` as a self-contained write-up: what you found, why it matters to that agent, the evidence and sources (files, links, artifacts; list them in `refs` too), so it needs nothing else. It is information, not orders: the receiver acts on it within its own purpose. Not for yourself, and not for archived agents.",
+			"Hand information to another agent: findings, a comparison, a decision the user made, context its work needs. Helm saves it in the other agent's Drive (handoffs/) and delivers it to that agent as a [helm] message (queued while it is busy); the user sees a line for it in Orchestrator. The receiver has seen none of your conversation, so write `body` as a self-contained write-up: what you found, why it matters to that agent, the evidence and sources (files, links, artifacts; list them in `refs` too), so it needs nothing else. It is information, not orders: the receiver acts on it within its own purpose. Not for yourself, and not for archived agents.",
 		promptSnippet: "Hand findings or context to another agent (saved in its Drive and delivered)",
 		parameters: Type.Object({
 			to: Type.String({ description: "The receiving agent: id, alias, or name (see agent_list)." }),

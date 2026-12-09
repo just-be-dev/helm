@@ -2,7 +2,7 @@
 //! protocol schema are generated into `protocol_gen.rs` (`mise run protocol:gen`) and re-exported
 //! here; this file adds the app's helpers on them and the few shapes that stay hand-written: the
 //! event unions (`HelmEvent`, `DispatchEvent`, read loosely as one struct / a tagged enum) and the
-//! details of Helm items in the Dispatch thread (src/extension/shared/messages.ts, not protocol).
+//! details of Helm items in the Orchestrator thread (src/extension/shared/messages.ts, not protocol).
 
 use serde::Deserialize;
 
@@ -28,7 +28,7 @@ impl NetworkStatus {
 }
 
 impl PendingRestart {
-    /// One short line, as the terminal Dispatch's footer has it (src/extension/dispatch/restart.ts):
+    /// One short line, as the terminal Orchestrator's footer has it (src/extension/dispatch/restart.ts):
     /// "Restarting helmd: pausing 2 threads". `now` is epoch ms (a scheduled restart counts down).
     pub fn line(&self, now: i64) -> String {
         let n = self.waiting_for.len();
@@ -89,7 +89,7 @@ impl Thread {
     }
 }
 
-// ---------------------------------------------------------------- Dispatch host (src/protocol/dispatch.ts)
+// ---------------------------------------------------------------- Orchestrator host (src/protocol/dispatch.ts)
 
 impl DispatchItem {
     /// An assistant message that only failed on the network (no words, no tool calls).
@@ -200,7 +200,7 @@ impl ArtifactReplyProposal {
     }
 }
 
-// ---------------------------------------------------------------- Helm items in the Dispatch thread
+// ---------------------------------------------------------------- Helm items in the Orchestrator thread
 // (src/extension/shared/messages.ts)
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -291,7 +291,7 @@ pub struct NeedsYouDetails {
     pub changed: Vec<String>,
 }
 
-/// `helm-answer`: the user answered a needs-you item (here, in the terminal Dispatch, or with `helm answer`).
+/// `helm-answer`: the user answered a needs-you item (here, in the terminal Orchestrator, or with `helm answer`).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AnswerDetails {
@@ -328,7 +328,7 @@ pub struct HandoffDetails {
     pub path: String,
 }
 
-// ---------------------------------------------------------------- reading Dispatch item details
+// ---------------------------------------------------------------- reading Orchestrator item details
 
 /// Parse an item's details into its type, if it has them.
 pub fn details<T: for<'de> Deserialize<'de>>(item: &DispatchItem) -> Option<T> {

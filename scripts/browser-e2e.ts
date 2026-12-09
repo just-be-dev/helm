@@ -2,13 +2,13 @@
  * End-to-end smoke test of the browser extension, with no paid model calls and nothing outside a
  * temp dir: a test helmd on a FakePiWorld (agent "Site" owning a temp project dir), a dev server
  * started from that dir, Chrome for Testing (headless) with the unpacked extension and the native
- * host registered in its temp profile, and helmd's hosted Dispatch played by a stand-in for the
- * Dispatch extension (test/browser/fake-dispatch.ts) that routes to the matched agent. It opens
+ * host registered in its temp profile, and helmd's hosted Orchestrator played by a stand-in for the
+ * Orchestrator extension (test/browser/fake-dispatch.ts) that routes to the matched agent. It opens
  * the page and the side panel (as a tab), checks the panel shows the dev server's agent as a hint
  * ("Looks like: Acme site"), picks an element with the mouse, sends a message, checks that it reached
- * Dispatch as the user's message with the `[browser]` block and the hint, and waits for the
+ * Orchestrator as the user's message with the `[browser]` block and the hint, and waits for the
  * routing label and the agent's reply in the panel. Then it types `@d`, picks Docs from the
- * completion list with the keyboard and sends: Dispatch routes it to Docs by the mention. Last, it
+ * completion list with the keyboard and sends: Orchestrator routes it to Docs by the mention. Last, it
  * rebuilds the extension in place (a new build id) and checks both update paths: "Reload now" in the
  * open panel (the draft survives, the "updated" note shows), and a reload on its own once the panel
  * closes. The extension is loaded with Extensions.loadUnpacked in Developer mode, as in the user's
@@ -227,7 +227,7 @@ async function main(): Promise<void> {
 	const children: ChildProcess[] = [];
 	let cdp: Cdp | undefined;
 	const world = new FakePiWorld();
-	// "cli": helmd's hosted Dispatch does not start beside a terminal Dispatch.
+	// "cli": helmd's hosted Orchestrator does not start beside a terminal Orchestrator.
 	const h = await boot(home, { world, clientRole: "cli", plugins: [dispatchHostPlugin({ extensionPath: null })] });
 	const dispatch = fakeDispatch(h.client, {
 		agentReply: () => "Done: the Save button is now the brand violet (#6d5dfc) and bold, in src/Form.tsx.",
@@ -342,7 +342,7 @@ async function main(): Promise<void> {
 		await panel.screenshot(join(out, "panel-before-send.png"));
 		await panel.eval("document.getElementById('send').click()");
 
-		// Dispatch got it as the user's message, and its router sent it to the hinted agent.
+		// Orchestrator got it as the user's message, and its router sent it to the hinted agent.
 		await waitFor(() => dispatch.routed.length > 0, 10_000);
 		const text = dispatch.routed[0]?.text ?? "";
 		assert.equal(dispatch.routed[0]?.agentId, site.id, "routed by the hint");
@@ -359,7 +359,7 @@ async function main(): Promise<void> {
 		assert.ok(text.includes("Failed to load /api/plan: 500"), text);
 		const message = await h.event("agent.message", (e) => e.agentId === site.id && /save button/.test(e.text ?? ""));
 		assert.equal(message.text, text, "the agent gets the whole message");
-		console.log(`Dispatch received:\n${text}\n`);
+		console.log(`Orchestrator received:\n${text}\n`);
 
 		await panel.until("document.querySelectorAll('.msg.agent').length > 0", "the agent's reply in the panel", 20_000);
 		await panel.until("document.querySelectorAll('.msg.pending').length === 0", "the sent message to settle");
@@ -527,7 +527,7 @@ async function commentStep(
 		false,
 		"no bubble in an input",
 	);
-	console.log("ok: a comment on highlighted text reached Dispatch");
+	console.log("ok: a comment on highlighted text reached Orchestrator");
 }
 
 async function key(tab: Tab, key: string, code = key, keyCode = 0): Promise<void> {
@@ -535,7 +535,7 @@ async function key(tab: Tab, key: string, code = key, keyCode = 0): Promise<void
 	await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode });
 }
 
-/** Type `@`, pick Docs from the list with the keyboard, send: Dispatch routes it to Docs by the mention. */
+/** Type `@`, pick Docs from the list with the keyboard, send: Orchestrator routes it to Docs by the mention. */
 async function mentionStep(panel: Tab, dispatch: ReturnType<typeof fakeDispatch>, h: Harness, out: string) {
 	const docs = (await h.client.request("agent.list", {})).agents.find((c) => c.agent.name === "Docs")?.agent;
 	assert.ok(docs);
@@ -573,7 +573,7 @@ async function mentionStep(panel: Tab, dispatch: ReturnType<typeof fakeDispatch>
 		"→ Docs",
 		10_000,
 	);
-	console.log("ok: @docs reached Dispatch and went to Docs");
+	console.log("ok: @docs reached Orchestrator and went to Docs");
 }
 
 async function workerId(cdp: Cdp): Promise<string | undefined> {

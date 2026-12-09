@@ -48,8 +48,8 @@ export const ExtensionRole = Schema.Literals(["dispatch", "agent", "thread"]).an
 export type ExtensionRole = typeof ExtensionRole.Type;
 
 /**
- * Role names from before Dispatch was renamed (it was "the bridge"), still accepted in `hello`
- * and in `HELM_ROLE`: a Dispatch started by an older `helm` or helmd keeps its environment, and
+ * Role names from before Orchestrator was renamed (it was "the bridge"), still accepted in `hello`
+ * and in `HELM_ROLE`: a Orchestrator started by an older `helm` or helmd keeps its environment, and
  * old extension code may still be loaded while a live reload is under way.
  */
 export const LEGACY_ROLE_ALIASES = { bridge: "dispatch" } as const satisfies Record<string, HelmRole>;
@@ -472,7 +472,7 @@ export type NeedsYouOutcome = typeof NeedsYouOutcome.Type;
 
 /**
  * A needs-you item that left the agent's open list, kept by helmd (`needsYou.history`,
- * `DigestChangedEvent.resolved`) so a card shown in Dispatch earlier still knows how it ended,
+ * `DigestChangedEvent.resolved`) so a card shown in Orchestrator earlier still knows how it ended,
  * after the 10-item `done` list moved on and across restarts. helmd keeps the newest
  * `NEEDS_YOU_HISTORY_MAX` per agent in `agents/<slug>/needs-you-history.json`.
  */
@@ -701,7 +701,7 @@ export const RoutingDecisionRecord = MutableStruct({
 	messageId: Schema.String,
 	text: Schema.String,
 	step: RoutingStep,
-	/** Agent id, `helm`, or `unclear`. For escalation: what the Dispatch model decided, if anything. */
+	/** Agent id, `helm`, or `unclear`. For escalation: what the Orchestrator model decided, if anything. */
 	target: Schema.optionalKey(RouteTarget),
 	mode: Schema.optionalKey(DeliveryMode),
 	/** Classifier probabilities by label, when the classifier ran. */
@@ -737,8 +737,8 @@ export interface RoutingDecisionRecord extends Schema.Schema.Type<typeof Routing
 /**
  * What helmd's one-call router (`routing.suggest`) answered for a message, written by helmd on every
  * call: in `router.mode` "shadow" it is only a comparison (`helm routing report` matches it against
- * where the message went), in "direct" and "hybrid" the Dispatch extension also routes by it and logs
- * a decision (in "hybrid" only an agent id is routed; anything else goes to the Dispatch agent).
+ * where the message went), in "direct" and "hybrid" the Orchestrator extension also routes by it and logs
+ * a decision (in "hybrid" only an agent id is routed; anything else goes to the Orchestrator agent).
  */
 export const RoutingSuggestionRecord = MutableStruct({
 	kind: Schema.Literal("suggestion"),
@@ -749,7 +749,7 @@ export const RoutingSuggestionRecord = MutableStruct({
 	mode: Schema.Literals(["shadow", "direct", "hybrid"]),
 	/**
 	 * Final answer: an agent id (the model's or, in "shadow" and "direct", the sticky one), `helm`
-	 * (for the Dispatch agent: create an agent, a question about Helm or all agents, or no agents),
+	 * (for the Orchestrator agent: create an agent, a question about Helm or all agents, or no agents),
 	 * or `unclear`.
 	 */
 	target: RouteTarget,
@@ -758,7 +758,7 @@ export const RoutingSuggestionRecord = MutableStruct({
 	/** `target` is the sticky agent, not the model's pick. */
 	guessed: Schema.optionalKey(Schema.Boolean),
 	/**
-	 * `helm` in `target` means the Dispatch agent (the model answered `new` or `dispatch`, or there
+	 * `helm` in `target` means the Orchestrator agent (the model answered `new` or `dispatch`, or there
 	 * are no agents), not an agent whose id is `helm`. Records written before it existed leave it out.
 	 */
 	forDispatch: Schema.optionalKey(Schema.Boolean),

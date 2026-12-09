@@ -1,4 +1,4 @@
-//! The app's state and everything that changes it: connection events, helmd events, Dispatch
+//! The app's state and everything that changes it: connection events, helmd events, Orchestrator
 //! stream, and what the user does. The view (`view/`) only reads it.
 
 use std::collections::HashMap;
@@ -58,7 +58,7 @@ pub enum View {
     Costs,
 }
 
-/// The assistant message the Dispatch model is writing right now.
+/// The assistant message the Orchestrator model is writing right now.
 #[derive(Clone, Debug, Default)]
 pub struct Stream {
     pub text: String,
@@ -104,7 +104,7 @@ pub struct App {
     pub status: Option<StatusResult>,
     pub view: View,
 
-    // Dispatch.
+    // Orchestrator.
     pub dispatch: DispatchHostState,
     pub items: Vec<DispatchItem>,
     pub cursor: Option<String>,
@@ -113,7 +113,7 @@ pub struct App {
     read_again: bool,
     pub stream: Option<Stream>,
     pub tool: Option<String>,
-    /// Why Dispatch could not be opened or a message not sent (shown above the composer).
+    /// Why Orchestrator could not be opened or a message not sent (shown above the composer).
     pub dispatch_error: Option<String>,
     pub draft: TextEdit,
     pub sending: bool,
@@ -143,12 +143,12 @@ pub struct App {
     /// The window's width in points (reported by the root's layout); 0 until the first layout.
     pub win_w: f32,
     pub show_tools: bool,
-    /// Dispatch transcript blocks (thinking) the user opened or closed against their default.
+    /// Orchestrator transcript blocks (thinking) the user opened or closed against their default.
     pub dispatch_toggled: std::collections::HashSet<String>,
     pub agents_collapsed: bool,
     /// The `icon` scene: draw only the app icon (`mise run app:icon` renders Helm.icns from it).
     pub icon_only: bool,
-    /// Dispatch as a feed (`feed.rs`): the transcript toggle and the rows opened into cards.
+    /// Orchestrator as a feed (`feed.rs`): the transcript toggle and the rows opened into cards.
     pub feed: crate::feed::FeedState,
     /// The Settings view's state (`settings.rs`).
     pub settings: crate::settings::Settings,
@@ -167,7 +167,7 @@ pub struct App {
     pub network_retry: crate::network::Retry,
     /// The needs-you answer panel, while the user has one open (`needs.rs`).
     pub need: Option<crate::needs::Panel>,
-    /// Needs-you items expanded in Dispatch's strip (context, option descriptions), by
+    /// Needs-you items expanded in Orchestrator's strip (context, option descriptions), by
     /// `agent/item`.
     pub needs_expanded: std::collections::HashSet<String>,
     /// The note above the composer (`notice.rs`): "Sent to Board." after an answer, for a few
@@ -296,9 +296,9 @@ impl Default for App {
 pub fn dispatch_error_text(e: &crate::client::RpcError) -> String {
     match e.code {
         codes::OFFLINE => "not connected to helmd".into(),
-        // helmd from before the Dispatch host (WP10): it has no dispatch.* methods.
+        // helmd from before the Orchestrator host (WP10): it has no dispatch.* methods.
         codes::METHOD_NOT_FOUND => {
-            "this helmd is older than the app and cannot host Dispatch: restart it from a checkout that has the Dispatch host (helm daemon stop, then helm daemon start)".into()
+            "this helmd is older than the app and cannot host Orchestrator: restart it from a checkout that has the Orchestrator host (helm daemon stop, then helm daemon start)".into()
         }
         _ => e.message.clone(),
     }
@@ -344,7 +344,7 @@ impl App {
             return;
         }
         s.dispatch_error = None;
-        // Live helmd events (history is the Dispatch transcript's job), then the hosted Dispatch.
+        // Live helmd events (history is the Orchestrator transcript's job), then the hosted Orchestrator.
         s.call("events.subscribe", json!({}), |_, _, _| {});
         // What running threads do now. A helmd older than `activity.*` answers with an error: no strip.
         s.call("activity.subscribe", json!({}), |s, _, reply| {
@@ -456,7 +456,7 @@ impl App {
         }
         if event.kind == "agent.changed" {
             self.refresh_roster();
-            // Archived elsewhere (the TUI, Dispatch): its views close here too.
+            // Archived elsewhere (the TUI, Orchestrator): its views close here too.
             if event.change.as_deref() == Some("archived")
                 && let Some(id) = event.agent_id.clone()
             {
@@ -836,7 +836,7 @@ impl App {
         }
     }
 
-    /// Open or close one block of the Dispatch transcript (a reply's thinking).
+    /// Open or close one block of the Orchestrator transcript (a reply's thinking).
     pub fn toggle_dispatch_block(&mut self, key: &str) {
         if !self.dispatch_toggled.remove(key) {
             self.dispatch_toggled.insert(key.to_string());
@@ -883,7 +883,7 @@ impl App {
         self.inspector.set_open(false);
     }
 
-    /// What the composer sends: as typed in Dispatch; `/to <agent> …` in an agent's pane
+    /// What the composer sends: as typed in Orchestrator; `/to <agent> …` in an agent's pane
     /// (slash commands go as typed everywhere).
     pub fn outgoing(&self, typed: &str) -> String {
         match &self.view {
@@ -1043,7 +1043,7 @@ impl App {
             .collect()
     }
 
-    /// The open `@` popup: the query and its rows. Only in Dispatch (an agent's pane already
+    /// The open `@` popup: the query and its rows. Only in Orchestrator (an agent's pane already
     /// addresses its agent), with a caret and no selection, unless dismissed for this text.
     pub fn mention(&self) -> Option<(String, Vec<MentionRow>)> {
         if self.view != View::Dispatch || self.draft.anchor != self.draft.focus {
@@ -1105,7 +1105,7 @@ impl App {
         self.mention_for.clear();
     }
 
-    /// What a complete leading `@name` does when sent (the hint under the Dispatch composer).
+    /// What a complete leading `@name` does when sent (the hint under the Orchestrator composer).
     pub fn mention_address(&self) -> Option<mention::Address> {
         if self.view != View::Dispatch {
             return None;
@@ -1154,7 +1154,7 @@ impl App {
         self.acted();
     }
 
-    /// Expand or collapse one needs-you item in Dispatch's strip.
+    /// Expand or collapse one needs-you item in Orchestrator's strip.
     pub fn toggle_need_expanded(&mut self, agent_id: &str, item_id: &str) {
         let key = format!("{agent_id}/{item_id}");
         if !self.needs_expanded.remove(&key) {

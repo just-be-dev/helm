@@ -20,13 +20,13 @@ src/client/              socket client used by the extension and the CLI (WP1)
 src/extension/index.ts   entry: picks the role from HELM_ROLE (WP1 stub)
 src/extension/dispatch/    router, classifier, dispatch tools and commands (WP3)
 src/extension/ui/        digest widget, /digest, /helm dashboard, renderers (WP4)
-src/extension/shared/    types both Dispatch modules import: message types, command and UI key names
+src/extension/shared/    types both Orchestrator modules import: message types, command and UI key names
 src/extension/agent/   agent tools, prompt, Drive templates (WP5)
 src/extension/thread/      thread rules injection, report and ask_agent tools (WP5)
 src/cli/                 helm subcommands, doctor (WP5)
 test/                    unit tests next to a fake Pi child and a fake classifier
 docs/                    DESIGN.md, PLAN.md, user docs (WP6)
-src/daemon/dispatch-host/  helmd hosts Dispatch as a Pi child for the app (WP10)
+src/daemon/dispatch-host/  helmd hosts Orchestrator as a Pi child for the app (WP10)
 app/                     the Helm app: Rust + Rune desktop client of helmd (WP10)
 ```
 
@@ -36,13 +36,13 @@ app/                     the Helm app: Rust + Rune desktop client of helmd (WP10
 | --- | --- | --- | --- |
 | 1 | Foundation: scaffold, protocol types, store, Pi child runner, daemon skeleton with socket server and event stream, client, extension entry stub | none | Opus 5.5 |
 | 2 | Supervisor: agent and thread lifecycle, delivery modes, reports to agents, concurrency limit, idle stop, restart recovery, worktrees, digests, scheduler | 1 | Opus 5.5 |
-| 3 | Dispatch: router pipeline, classifier (Clef through Cloudflare AI Gateway), escalation tools, commands, agent replies in the thread, event catch-up | 1 | Opus 5.5 |
-| 4 | Dispatch UI: digest widget, footer status, `/digest`, `/helm` dashboard, message renderers | 1 | Opus 5.5 |
+| 3 | Orchestrator: router pipeline, classifier (Clef through Cloudflare AI Gateway), escalation tools, commands, agent replies in the thread, event catch-up | 1 | Opus 5.5 |
+| 4 | Orchestrator UI: digest widget, footer status, `/digest`, `/helm` dashboard, message renderers | 1 | Opus 5.5 |
 | 5 | Agent and thread roles, `helm` launcher and CLI, `helm doctor` | 1 | Opus 5.5 |
 | 6 | README and user docs | 2 to 5 | Sonnet 5.5 |
 | 7 | Integration: merge, end-to-end test against the real `pi`, fixes | 2 to 5 | Opus 5.5 |
 | 8 | Independent review of the merged result (correctness, failure handling, cost guardrails) | 7 | Opus 5.5, fresh context |
-| 10 | The Helm app: helmd Dispatch host (`src/daemon/dispatch-host/`, `dispatch.*` methods) and a native Rust + Rune client (`app/`) | 9 | Opus 5.5 |
+| 10 | The Helm app: helmd Orchestrator host (`src/daemon/dispatch-host/`, `dispatch.*` methods) and a native Rust + Rune client (`app/`) | 9 | Opus 5.5 |
 
 WP2 to WP5 run in parallel after WP1 is merged to `main`.
 
@@ -52,11 +52,11 @@ Kept by the orchestrating session.
 
 - [x] WP1 Foundation (merged)
 - [x] WP2 Supervisor (merged)
-- [x] WP3 Dispatch router (merged)
-- [x] WP4 Dispatch UI (merged)
+- [x] WP3 Orchestrator router (merged)
+- [x] WP4 Orchestrator UI (merged)
 - [x] WP5 Roles and CLI (merged)
 - [x] WP6 Docs (merged)
 - [x] WP7 Integration (merged; open items in INTEGRATION.md)
 - [x] WP8 Review (merged)
 - [x] WP9 Fix pass after the review (merged)
-- [x] WP10 The Helm app (Dispatch host in helmd, Rune client in `app/`; open items in INTEGRATION.md)
+- [x] WP10 The Helm app (Orchestrator host in helmd, Rune client in `app/`; open items in INTEGRATION.md)

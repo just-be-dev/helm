@@ -1,10 +1,10 @@
 /**
- * Renderers for the Helm items in the Dispatch thread: the four shared types the Dispatch module
+ * Renderers for the Helm items in the Orchestrator thread: the four shared types the Orchestrator module
  * emits (`HELM_MESSAGE`, see `../shared/messages.ts`) and the ui module's own views (`/digest`,
  * `/thread`, the text dashboard). Each is registered both as a message renderer (for
  * `pi.sendMessage`) and as an entry renderer (for `pi.appendEntry`).
  *
- * Renderers must never throw on odd data (old sessions, a newer Dispatch module): every field is
+ * Renderers must never throw on odd data (old sessions, a newer Orchestrator module): every field is
  * read defensively and a missing shape falls back to the message `content` as plain text.
  */
 
@@ -137,7 +137,7 @@ class RoutingLine implements Component {
  * A routed user message. The text is drawn as a user message only when this item is its one copy
  * in the thread (address, classifier, `/to`, dashboard: the router consumed the input). An
  * escalated message is already in the thread as the user's own message, so only the routing line
- * is drawn (with a quote of what was sent when the Dispatch model reworded it); `/reroute` moves a
+ * is drawn (with a quote of what was sent when the Orchestrator model reworded it); `/reroute` moves a
  * message shown before, so it gets the line and a short dim quote.
  */
 export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallback) => {
@@ -155,7 +155,7 @@ export const renderRouted: Renderer<HelmRoutedDetails> = (d, opts, theme, fallba
 		const conf = typeof d.confidence === "number" ? ` ${d.confidence.toFixed(2)}` : "";
 		how.push(`${str(d.classifier) || "classifier"}${conf}`);
 	} else if (d?.step === "address") how.push("addressed");
-	else if (d?.step === "escalation") how.push("Dispatch model");
+	else if (d?.step === "escalation") how.push("Orchestrator model");
 	else if (d?.step === "router") how.push(d.guessed ? "guessed: last agent · /reroute to move" : "router");
 	if (d?.rerouted) how.push(d.reroutedFrom ? `moved from ${oneLine(d.reroutedFrom)}` : "moved");
 	else if (d?.reroutedFrom) how.push(`rerouted from ${oneLine(d.reroutedFrom)}`);

@@ -1,6 +1,6 @@
 /**
  * The network as helmd sees it (docs/DESIGN.md "Offline"). helmd owns one connectivity monitor;
- * the supervisor, the Dispatch module and background jobs read it, and `network.changed` tells
+ * the supervisor, the Orchestrator module and background jobs read it, and `network.changed` tells
  * clients when it goes offline or comes back.
  *
  * `isNetworkError` is the one classifier every part uses: it says whether an error message means
@@ -104,7 +104,7 @@ export function networkErrorLine(error: unknown, max = 200): string {
 	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-/** The line Dispatch and the app show while offline. */
+/** The line Orchestrator and the app show while offline. */
 export const OFFLINE_TEXT = "Offline: waiting for the network; your message will be sent when it's back.";
 
 /**

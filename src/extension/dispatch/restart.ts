@@ -1,5 +1,5 @@
 /**
- * A pending helmd restart in the terminal Dispatch (docs/guide.md "Restarting helmd"): a footer line
+ * A pending helmd restart in the terminal Orchestrator (docs/guide.md "Restarting helmd"): a footer line
  * such as `Restarting helmd: pausing 2 threads` while one pauses threads, or `helmd restart
  * scheduled in 3m`, refreshed every 30 seconds so a scheduled one counts down. The notices in the thread come from
  * `interpretEvent` (events.ts); this is only the footer.

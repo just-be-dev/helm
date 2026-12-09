@@ -6,8 +6,8 @@
  * A restart (docs/DESIGN.md "Restart") tells the pausers (the supervisor) to start no new turns
  * (messages wait on disk) and to pause every running thread at its next step boundary: the model
  * step and tool calls in flight finish, the next model call does not start. helmd restarts once no
- * busy check names anything (the supervisor names threads with a run in progress; the Dispatch
- * host names the hosted Dispatch while it runs or shows a dialog). Past `PAUSE_TIMEOUT_MS` the
+ * busy check names anything (the supervisor names threads with a run in progress; the Orchestrator
+ * host names the hosted Orchestrator while it runs or shows a dialog). Past `PAUSE_TIMEOUT_MS` the
  * pausers stop what still runs (Pi's abort); past `STOP_TIMEOUT_MS` more helmd restarts anyway.
  * The paused threads resume on the next helmd (or right away when the restart is cancelled).
  */

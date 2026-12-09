@@ -156,7 +156,7 @@ export class HelmClient {
 		try {
 			return (await this.rawRequest(method, params)) as ResultOf<M>;
 		} catch (error) {
-			// An older helmd knows Dispatch's methods by their old names (`bridge.open`).
+			// An older helmd knows Orchestrator's methods by their old names (`bridge.open`).
 			const legacy = legacyMethodName(method);
 			if (!legacy || !(error instanceof HelmError) || error.code !== ErrorCode.MethodNotFound) throw error;
 			return (await this.rawRequest(legacy, params)) as ResultOf<M>;
@@ -363,7 +363,7 @@ export class HelmClient {
 			return;
 		}
 		if (isNotification(message)) {
-			// An older helmd sends Dispatch's notifications under their old names (`bridge.event`).
+			// An older helmd sends Orchestrator's notifications under their old names (`bridge.event`).
 			const method = resolveMethodAlias(message.method);
 			for (const listener of [...(this.notificationListeners.get(method) ?? [])]) {
 				try {

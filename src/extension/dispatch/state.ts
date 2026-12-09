@@ -1,7 +1,7 @@
 /**
- * What Dispatch remembers between messages: the agents it has seen (names, needs-you lists),
+ * What Orchestrator remembers between messages: the agents it has seen (names, needs-you lists),
  * the recent conversation, which agent spoke last, the last user message (for `/reroute`), and
- * escalated messages the Dispatch model may still route. In memory; rebuilt from the session's own
+ * escalated messages the Orchestrator model may still route. In memory; rebuilt from the session's own
  * entries and from helmd on start.
  */
 
@@ -56,7 +56,7 @@ interface SplitProgress {
 /** Keep this many conversation turns for the classifier. */
 const MAX_RECENT = 12;
 
-/** What Dispatch knows about a thread, for its lifecycle notices. */
+/** What Orchestrator knows about a thread, for its lifecycle notices. */
 export interface KnownThread {
 	name?: string;
 	/** When its current run started (ms), from the `thread.state` event that set it running. */
@@ -68,16 +68,16 @@ export interface KnownThread {
 
 export class DispatchState {
 	readonly agents = new Map<string, KnownAgent>();
-	/** Threads seen in events since Dispatch started (names, run start, last run). */
+	/** Threads seen in events since Orchestrator started (names, run start, last run). */
 	readonly workThreads = new Map<string, KnownThread>();
 	/**
-	 * Needs-you items per agent (id → text) as of the last event Dispatch handled. Only events
+	 * Needs-you items per agent (id → text) as of the last event Orchestrator handled. Only events
 	 * update it (not `agent.list`, which can already include a change whose event is still on its
-	 * way), so a `digest.changed` is always compared with what Dispatch last showed.
+	 * way), so a `digest.changed` is always compared with what Orchestrator last showed.
 	 */
 	readonly needsYouSeen = new Map<string, Map<string, string>>();
 	/**
-	 * `messageId`s of needs-you answers Dispatch knows about (shown, or already there when it
+	 * `messageId`s of needs-you answers Orchestrator knows about (shown, or already there when it
 	 * started), so an answer appears once however many digest changes carry it.
 	 */
 	readonly answersSeen = new Set<string>();
@@ -88,11 +88,11 @@ export class DispatchState {
 	lastUserMessage: UserMessageRecord | undefined;
 	/** Phase of the pending helmd restart as of the last `daemon.restart` event (one notice per phase). */
 	restartPhase: string | undefined;
-	/** Escalated messages by id, newest last. `routedTo` is set once the Dispatch model routed it. */
+	/** Escalated messages by id, newest last. `routedTo` is set once the Orchestrator model routed it. */
 	readonly escalations = new Map<string, UserMessageRecord>();
-	/** Seq of the newest event Dispatch has handled. */
+	/** Seq of the newest event Orchestrator has handled. */
 	cursor = 0;
-	/** User message ids this Dispatch sent itself (so `agent.message` echoes are not counted twice). */
+	/** User message ids this Orchestrator sent itself (so `agent.message` echoes are not counted twice). */
 	private readonly ownMessageIds = new Set<string>();
 	/** The conversation turn of each recent user message, to fill in `to` once it is routed. */
 	private readonly turnsById = new Map<string, ConversationTurn>();
@@ -117,7 +117,7 @@ export class DispatchState {
 		if (this.recent.length > MAX_RECENT) this.recent.splice(0, this.recent.length - MAX_RECENT);
 	}
 
-	/** Record a user message Dispatch routed or escalated. */
+	/** Record a user message Orchestrator routed or escalated. */
 	recordUserMessage(record: UserMessageRecord): void {
 		this.lastUserMessage = record;
 		this.markOwn(record.messageId);
@@ -213,7 +213,7 @@ export class DispatchState {
 	}
 
 	/**
-	 * Mark a message id as Dispatch's own before it is sent: helmd publishes `agent.message`
+	 * Mark a message id as Orchestrator's own before it is sent: helmd publishes `agent.message`
 	 * before `agent.send` answers, and that echo must not count as a second user turn.
 	 */
 	markOwn(messageId: string): void {
@@ -236,12 +236,12 @@ export class DispatchState {
 		return true;
 	}
 
-	/** Escalated messages the Dispatch model has not routed yet, oldest first. */
+	/** Escalated messages the Orchestrator model has not routed yet, oldest first. */
 	openEscalations(): UserMessageRecord[] {
 		return [...this.escalations.values()].filter((r) => r.routedTo === undefined);
 	}
 
-	/** The newest escalated message the Dispatch model has not routed yet. */
+	/** The newest escalated message the Orchestrator model has not routed yet. */
 	latestOpenEscalation(): UserMessageRecord | undefined {
 		return this.openEscalations().at(-1);
 	}

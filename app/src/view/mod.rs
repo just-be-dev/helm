@@ -1,7 +1,7 @@
 //! The window: rune-kit's shell (sidebar, main pane, inspector) in the OpenCode theme.
 //!
-//! - Sidebar: Dispatch, then each agent (state, headline, needs-you count); helmd's state below.
-//! - Main: the Dispatch transcript and composer, or an agent's digest and threads.
+//! - Sidebar: Orchestrator, then each agent (state, headline, needs-you count); helmd's state below.
+//! - Main: the Orchestrator transcript and composer, or an agent's digest and threads.
 //! - Inspector: a thread's transcript.
 
 use crate::state::{App, View};
@@ -86,7 +86,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         View::Costs => crate::costs::costs_pane(s, k, &mut layer),
     };
     let title = match &s.view {
-        View::Dispatch => "Dispatch".to_string(),
+        View::Dispatch => "Orchestrator".to_string(),
         View::Agent(id) => agent_name(s, id),
         View::AgentSettings(id) => agent_name(s, id),
         View::Settings => "Settings".to_string(),
@@ -98,7 +98,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             toolbar = toolbar.trailing(
                 IconButton::new(&STOP)
                     .variant(IconButtonVariant::GhostMuted)
-                    .label("Stop the Dispatch model")
+                    .label("Stop the Orchestrator model")
                     .help("Stop")
                     .on_press(|s: &mut App| s.abort())
                     .build(k)
@@ -111,7 +111,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                 Button::new(if to_feed { "Feed" } else { "Transcript" })
                     .variant(ButtonVariant::Ghost)
                     .control_size(ControlSize::Small)
-                    .help(if to_feed { "Show Dispatch as a feed" } else { "Show Dispatch as the full chat transcript" })
+                    .help(if to_feed { "Show Orchestrator as a feed" } else { "Show Orchestrator as the full chat transcript" })
                     .on_press(|s: &mut App| s.feed.transcript = !s.feed.transcript)
                     .build(k)
                     .key("toolbar-view"),

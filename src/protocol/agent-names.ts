@@ -1,6 +1,6 @@
 /**
  * Agent names and handles: what a rename (`agent.rename`) keeps, and how every resolver
- * (Dispatch's router, the CLI, the store, the app) treats an agent's former handles.
+ * (Orchestrator's router, the CLI, the store, the app) treats an agent's former handles.
  *
  * A rename changes the display name and the alias; the id stays (it names the agent's
  * directory, its thread ids, worktrees, branches, events and logs, and the classifier label). The

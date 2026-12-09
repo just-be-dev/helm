@@ -1,4 +1,4 @@
-//! Dispatch pane: the composer, its attachment chips and the @mention popup.
+//! Orchestrator pane: the composer, its attachment chips and the @mention popup.
 
 use crate::attach;
 use crate::mention::{Address, RowKind};
@@ -51,7 +51,7 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
             Address::Create(name) => (format!("creates agent “{name}”"), k.c.warning.icon),
             Address::Archived(name) => (format!("@{name} is archived: /agent unarchive it first"), k.c.danger.icon),
             Address::Ambiguous(ids) => (format!("matches {}: Helm will ask which", ids.join(", ")), k.c.warning.icon),
-            Address::Several(names) => (format!("mentions {}: Dispatch decides", names.join(", ")), k.c.warning.icon),
+            Address::Several(names) => (format!("mentions {}: Orchestrator decides", names.join(", ")), k.c.warning.icon),
         };
         actions = actions.child(text(hint).key("composer-address").font(k.ty.small).color(color).truncate().grow(1.0).shrink());
     } else if let Some(n) = &s.notice {
@@ -206,7 +206,7 @@ fn attachment_chips(s: &App, k: &Kit) -> Option<El> {
     Some(r)
 }
 
-/// The `@` popup above the Dispatch composer (see `mention.rs`). It takes no focus: the field keeps
+/// The `@` popup above the Orchestrator composer (see `mention.rs`). It takes no focus: the field keeps
 /// typing, and its `on_key` moves the highlight, inserts (Tab, Enter) and closes (Esc).
 pub(in crate::view) fn mention_popup(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some((query, rows)) = s.mention() else { return };

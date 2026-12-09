@@ -1,6 +1,6 @@
 /**
  * Open questions (docs/DESIGN.md "Open questions"): a user message whose reply deferred the answer
- * stays open until the agent answers it, so the answer reaches Dispatch even though it comes in
+ * stays open until the agent answers it, so the answer reaches Orchestrator even though it comes in
  * a later turn that no user message started (typically the turn that reads a thread report).
  *
  * - **Open.** A turn that answered a user message and started or messaged threads (`thread_start`,
@@ -8,7 +8,7 @@
  *   those threads.
  * - **Answered.** A later turn that took a report from one of a question's threads, did not defer
  *   again (no threads started or messaged) and ended with text answers it. A turn that did defer adds
- *   its threads to the question and stays out of Dispatch, as report turns do. The agent can also
+ *   its threads to the question and stays out of Orchestrator, as report turns do. The agent can also
  *   answer explicitly with `answer_user` (`agent.answer`).
  * - **Closed.** A reply to a newer user message that took a question's report answers it
  *   (`answered`); a newer message answered directly closes the older questions none of whose

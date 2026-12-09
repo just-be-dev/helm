@@ -102,7 +102,7 @@ impl App {
     }
 
     /// An agent was archived (here or elsewhere): out of the sidebar, and a view of it goes
-    /// back to Dispatch.
+    /// back to Orchestrator.
     pub fn agent_archived(&mut self, id: &str) {
         set_state(self, id, "archived");
         let showing = match &self.view {
@@ -327,7 +327,7 @@ mod tests {
         settle(&mut rt);
         assert_eq!(rt.state.view, View::AgentSettings("board".into()));
 
-        // The Dispatch row has its own small menu.
+        // The Orchestrator row has its own small menu.
         right_click(&mut rt, "nav-dispatch");
         assert_eq!(item_ids(&rt), [item::OPEN, item::MESSAGE, item::COSTS]);
         rt.resolve_popup(Some(item::OPEN)).expect("resolves");
@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(params, json!({ "agentId": "board" }));
         assert!(rt.state.archive.is_none() && rt.find("archive-agent-confirm").is_none());
         assert!(!sidebar_has(&rt, "board"), "the row is gone");
-        assert_eq!(rt.state.view, View::Dispatch, "its open view went back to Dispatch");
+        assert_eq!(rt.state.view, View::Dispatch, "its open view went back to Orchestrator");
     }
 
     #[test]

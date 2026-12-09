@@ -1,4 +1,4 @@
-//! Dispatch pane: needs-you cards and the markers for the answers to them.
+//! Orchestrator pane: needs-you cards and the markers for the answers to them.
 
 use crate::needs;
 use crate::needs::ItemState;

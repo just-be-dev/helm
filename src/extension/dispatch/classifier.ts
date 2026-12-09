@@ -46,7 +46,7 @@ export interface ClassifierAgent extends RouteAgent {
 	lastSpokeAt?: number;
 }
 
-/** One line of the recent Dispatch conversation. */
+/** One line of the recent Orchestrator conversation. */
 export interface ConversationTurn {
 	/** `user` for a message the user sent (with `to`), or an agent id for its reply. */
 	from: "user" | string;
@@ -68,7 +68,7 @@ export interface CorrectionExample {
 /** Everything the classifier is asked about one message. */
 export interface RouteInput {
 	message: string;
-	/** Epoch ms (Dispatch's clock; tests pass a fixed value). */
+	/** Epoch ms (Orchestrator's clock; tests pass a fixed value). */
 	now: number;
 	agents: ClassifierAgent[];
 	/** The agent that spoke to the user last, and what it said. */
@@ -328,7 +328,7 @@ export function unavailableReason(tried: ClassifierDescription["tried"]): string
 		),
 	];
 	const fix =
-		hints.length > 0 ? `; set ${hints.join(", or ")} in Dispatch's environment or in the Helm app's Settings` : "";
+		hints.length > 0 ? `; set ${hints.join(", or ")} in Orchestrator's environment or in the Helm app's Settings` : "";
 	return `no classifier available: ${parts.join(", ")}${fix}`;
 }
 

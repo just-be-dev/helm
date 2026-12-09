@@ -1,4 +1,4 @@
-//! Dispatch pane: the transcript's items (user bubbles, routing lines, replies, Helm's items).
+//! Orchestrator pane: the transcript's items (user bubbles, routing lines, replies, Helm's items).
 
 use super::needs_card::answer_marker;
 use super::needs_card::needs_card;
@@ -85,7 +85,7 @@ pub(crate) fn route_label(d: &RoutedDetails) -> String {
             Some(p) => format!("{} {:.2}", d.classifier.as_deref().unwrap_or("classifier"), p),
             None => "classifier".into(),
         },
-        "escalation" => "Dispatch model".into(),
+        "escalation" => "Orchestrator model".into(),
         "command" => "/to".into(),
         "address" => "addressed".into(),
         "router" if d.guessed => "guessed".into(),
@@ -187,15 +187,16 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
         c = c.child(chips);
     }
     if failed && item.network {
-        // A network error: Dispatch answers again once the network is back. A note, not a failure.
+        // A network error: Orchestrator answers again once the network is back. A note, not a failure.
         let why = item.error_message.clone().unwrap_or_default();
         c = c.child(
-            ui::para(text("No network: Dispatch answers when it is back.").key(format!("{key}-network")).font(k.ty.small).color(k.c.text_faint))
+            ui::para(text("No network: Orchestrator answers when it is back.").key(format!("{key}-network")).font(k.ty.small).color(k.c.text_faint))
                 .help(why),
         );
     } else if failed {
         let why = item.error_message.clone().unwrap_or_else(|| item.stop_reason.clone().unwrap_or_default());
-        let label = if item.stop_reason.as_deref() == Some("aborted") { "Stopped.".to_string() } else { format!("The Dispatch model failed: {why}") };
+        let label =
+            if item.stop_reason.as_deref() == Some("aborted") { "Stopped.".to_string() } else { format!("The Orchestrator model failed: {why}") };
         c = c.child(ui::para(text(label).font(k.ty.small).color(k.c.danger.icon)).selectable(true));
     }
     Some(c)

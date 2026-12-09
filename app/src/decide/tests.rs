@@ -262,7 +262,7 @@ fn reopening_the_plan_opens_the_cards_again() {
     assert_eq!(text_of(&rt, "decision-notify-state").as_deref(), Some("Open"));
 }
 
-/// The doc's needs-you item in Dispatch has "Cancel plan", which opens the same confirmation
+/// The doc's needs-you item in Orchestrator has "Cancel plan", which opens the same confirmation
 /// (no version: helmd takes the latest).
 #[test]
 fn the_needs_you_item_cancels_the_plan_too() {

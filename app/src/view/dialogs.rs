@@ -1,4 +1,4 @@
-//! The sheet for a dialog a Dispatch thread asks (confirm, select, input).
+//! The sheet for a dialog a Orchestrator thread asks (confirm, select, input).
 
 use crate::protocol::DispatchDialog;
 use crate::state::App;

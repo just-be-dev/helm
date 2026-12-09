@@ -1,5 +1,5 @@
 /**
- * `dispatch.send`'s `replyTo`: find the replied-to feed card in the Dispatch transcript and build
+ * `dispatch.send`'s `replyTo`: find the replied-to feed card in the Orchestrator transcript and build
  * the marker the router reads (src/protocol/reply-to.ts).
  */
 import type { DispatchItem, DispatchReplyTo } from "../../protocol/dispatch.ts";

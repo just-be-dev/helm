@@ -1,13 +1,13 @@
 /**
- * Live reload in the terminal Dispatch (docs/guide.md "Live reload"). When helmd says Helm's
+ * Live reload in the terminal Orchestrator (docs/guide.md "Live reload"). When helmd says Helm's
  * extension code changed (`dev.reload { phase: "ready", parts.extension }`, published after this
- * copy of the extension was loaded), Dispatch runs Pi's `/reload` (through its own
+ * copy of the extension was loaded), Orchestrator runs Pi's `/reload` (through its own
  * `/helm-reload` command, since only commands may call `ctx.reload()`), which loads the new code
  * from disk: Pi drops its extension cache and imports the entry again.
  *
- * It waits while the Dispatch model runs, and while the editor holds text: the user may be typing,
+ * It waits while the Orchestrator model runs, and while the editor holds text: the user may be typing,
  * and a reload must not cost them the message. Until then a footer line says a reload is pending
- * (they can also run `/reload` themselves). The Dispatch that helmd hosts for the app never reloads
+ * (they can also run `/reload` themselves). The Orchestrator that helmd hosts for the app never reloads
  * itself: helmd stops it when idle and starts it on the new code.
  */
 

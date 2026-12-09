@@ -5,13 +5,13 @@
  *
  * For each message the router was asked about, "actual" is where the message ended up: the
  * last decision with an agent (an escalation's `helm_route`, a `/reroute` correction), or
- * `helm` when the Dispatch model answered it itself. A correction always wins: it is the user
+ * `helm` when the Orchestrator model answered it itself. A correction always wins: it is the user
  * saying where the message belonged.
  *
  * The "hybrid" section replays `router.mode` "hybrid" on the same calls: a message goes straight to
  * the agent the model named (no sticky guess), anything else (`unclear`, `helm`, an error) to the
- * Dispatch agent; it is set against how the message was routed then (classifier or address, or
- * the Dispatch model).
+ * Orchestrator agent; it is set against how the message was routed then (classifier or address, or
+ * the Orchestrator model).
  */
 
 import { readText } from "../store/fs.ts";
@@ -61,11 +61,11 @@ export interface RoutingReport {
 		/** Of them, to the agent the message belonged to / to another one. */
 		directRight: number;
 		directWrong: number;
-		/** Sent to the Dispatch agent (`unclear`, `helm`, a failed call). */
+		/** Sent to the Orchestrator agent (`unclear`, `helm`, a failed call). */
 		escalated: number;
-		/** Of them, messages that ended at an agent (Dispatch forwarded them). */
+		/** Of them, messages that ended at an agent (Orchestrator forwarded them). */
 		escalatedToAgent: number;
-		/** How the same messages were routed when they came: by the Dispatch model / by a rule or the classifier or the router. */
+		/** How the same messages were routed when they came: by the Orchestrator model / by a rule or the classifier or the router. */
 		wasEscalated: number;
 		wasDirect: number;
 		/** The wrong direct routes, newest first. */
@@ -191,7 +191,7 @@ export function routingReport(text: string, since: number): RoutingReport {
 		const hybrid = report.hybrid;
 		if (firstStep.get(s.messageId) === "escalation") hybrid.wasEscalated++;
 		else hybrid.wasDirect++;
-		// `helm` is the Dispatch agent only with `forDispatch`; otherwise it is an agent of that id
+		// `helm` is the Orchestrator agent only with `forDispatch`; otherwise it is an agent of that id
 		// (records written before the flag existed: the router then had no `dispatch` answer).
 		if (!s.error && model !== "unclear" && s.forDispatch !== true) {
 			hybrid.direct++;
@@ -251,10 +251,10 @@ export function formatRoutingReport(r: RoutingReport): string {
 	if (r.compared > 0)
 		lines.push(
 			"",
-			"Hybrid (router first, the rest to the Dispatch agent), on the same messages:",
+			"Hybrid (router first, the rest to the Orchestrator agent), on the same messages:",
 			`  direct to an agent     ${h.direct} (${pct(h.direct, r.compared)}): right ${h.directRight}, wrong ${h.directWrong}`,
-			`  to the Dispatch agent  ${h.escalated} (${pct(h.escalated, r.compared)}), ${h.escalatedToAgent} of them then went to an agent`,
-			`  as routed then         Dispatch model ${h.wasEscalated} (${pct(h.wasEscalated, r.compared)}), rules, classifier or router ${h.wasDirect}`,
+			`  to the Orchestrator agent  ${h.escalated} (${pct(h.escalated, r.compared)}), ${h.escalatedToAgent} of them then went to an agent`,
+			`  as routed then         Orchestrator model ${h.wasEscalated} (${pct(h.wasEscalated, r.compared)}), rules, classifier or router ${h.wasDirect}`,
 		);
 	if (h.wrong.length > 0) {
 		lines.push("", "Hybrid's wrong direct routes (newest first):");

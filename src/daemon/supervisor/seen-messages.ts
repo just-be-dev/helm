@@ -1,5 +1,5 @@
 /**
- * `agent.send` is idempotent on `messageId`, per agent: a retry (Dispatch reconnected,
+ * `agent.send` is idempotent on `messageId`, per agent: a retry (Orchestrator reconnected,
  * an escalation routed a message the router already sent) must not reach the agent twice.
  *
  * helmd remembers the outcome of the most recent sends by (agentId, messageId). On start it

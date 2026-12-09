@@ -1,5 +1,5 @@
 /**
- * Where a needs-you item stands now, for the cards Dispatch shows (the terminal's renderer and,
+ * Where a needs-you item stands now, for the cards Orchestrator shows (the terminal's renderer and,
  * mirrored in Rust, the app's `needs::item_state`). A card is a snapshot of the list when it
  * changed; each of its items is looked up by agent id and item id in the agent's current
  * digest (open, answered) and in helmd's record of items that left the list (`NeedsYouRecord`).

@@ -1,5 +1,5 @@
 /**
- * Keeps Dispatch's copy of helmd's activity picture (`activity.subscribe` + `activity`
+ * Keeps Orchestrator's copy of helmd's activity picture (`activity.subscribe` + `activity`
  * notifications). helmd throttles the pushes; this only replaces the list and tells listeners.
  *
  * Nothing here throws to the caller. A helmd older than the activity methods answers
@@ -71,7 +71,7 @@ export class ActivitySync {
 			client = await this.client();
 		} catch (error) {
 			this.onError?.(error);
-			return; // the ui sync retries the connection; we try again when Dispatch restarts
+			return; // the ui sync retries the connection; we try again when Orchestrator restarts
 		}
 		if (this.stopped) return;
 		this.connected = client;

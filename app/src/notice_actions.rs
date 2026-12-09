@@ -1,4 +1,4 @@
-//! One-click fixes on Dispatch notices. helmd recognises notices it knows a fix for and lists
+//! One-click fixes on Orchestrator notices. helmd recognises notices it knows a fix for and lists
 //! them in `DispatchNotice.actions` (`src/daemon/dispatch-host/notice-actions.ts`): Pi's "MCP
 //! servers need attention: platform: needs sign-in" carries `pi mcp login platform`.
 //!

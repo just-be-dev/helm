@@ -1,6 +1,6 @@
 /**
  * Split messages: one user message with separate parts for several agents (DESIGN.md "Split
- * messages"). Dispatch splits a message by its sentence-start `@mentions`, or has the Dispatch
+ * messages"). Orchestrator splits a message by its sentence-start `@mentions`, or has the Orchestrator
  * model split it (`helm_route_split`); each agent gets its own part, framed with the whole
  * message for context. helmd frames a part again when `/reroute` moves it (`routing.correct`
  * with `part`), so the framing lives here, in the contract both sides share.

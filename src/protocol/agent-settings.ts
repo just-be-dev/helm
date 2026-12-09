@@ -1,5 +1,5 @@
 /**
- * An agent's settings as the user changes them (`/agent set` in Dispatch, `helm agent set`
+ * An agent's settings as the user changes them (`/agent set` in Orchestrator, `helm agent set`
  * in a shell): its own model and thinking level, the model behind each thread kind, its threads
  * limit, and its profile. Both turn the same options into a `agent.update` patch and print the same summary.
  */

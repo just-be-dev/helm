@@ -1,5 +1,5 @@
 /**
- * What the Dispatch model is told: a static system prompt section (cache-friendly), and a hidden
+ * What the Orchestrator model is told: a static system prompt section (cache-friendly), and a hidden
  * per-message hint (`helm-route-hint`) with why the router escalated, the classifier's
  * probabilities, and the agents.
  */
@@ -24,13 +24,13 @@ export interface RouteHintDetails {
 }
 
 /**
- * Pi's built-in tools the Dispatch model keeps: reading and searching files. Everything else (shell,
+ * Pi's built-in tools the Orchestrator model keeps: reading and searching files. Everything else (shell,
  * edits, codemode, tool search, subagents, MCP servers, other extensions' tools) is not declared to
- * it, and a call to it is blocked, so Dispatch cannot do project work or start agents.
+ * it, and a call to it is blocked, so Orchestrator cannot do project work or start agents.
  */
 export const DISPATCH_READ_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
 
-export const DISPATCH_SYSTEM_PROMPT = `You are Dispatch, the entry point of Helm, a meta-orchestrator. The user talks to Helm in this one thread.
+export const DISPATCH_SYSTEM_PROMPT = `You are Orchestrator, the entry point of Helm, a meta-orchestrator. The user talks to Helm in this one thread.
 
 Helm's router normally sends each user message straight to an agent without you: an agent is a long-lived agent that owns one area of work and starts threads to do it. You only get a turn when the router could not decide: there are no agents yet, the classifier was unsure or unavailable, an address was ambiguous, or the message is about Helm itself. A hidden helm-route-hint message before or after the user's message says why, with the classifier's probabilities and the active agents.
 

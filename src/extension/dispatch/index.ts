@@ -1,6 +1,6 @@
 /**
- * Helm extension, Dispatch module (WP3): the router (address → classifier → escalation), the
- * classifier, the Dispatch model's tools and system prompt, the Dispatch commands, agent replies and
+ * Helm extension, Orchestrator module (WP3): the router (address → classifier → escalation), the
+ * classifier, the Orchestrator model's tools and system prompt, the Orchestrator commands, agent replies and
  * needs-you changes in the thread, and event catch-up.
  *
  * `register` runs in Pi's extension factory: it only registers tools, commands, and handlers.
@@ -26,7 +26,7 @@ import { cachedMentionSource, createMentionProvider, toMentionAgent } from "./me
 import { DISPATCH_READ_TOOLS, DISPATCH_SYSTEM_PROMPT, PROMPT_SECTION } from "./prompt.ts";
 import { DISPATCH_TOOLS, registerDispatchTools } from "./tools.ts";
 
-/** Every tool the Dispatch model may have: reading and searching files, and Helm's own tools. */
+/** Every tool the Orchestrator model may have: reading and searching files, and Helm's own tools. */
 export const DISPATCH_ALLOWED_TOOLS: readonly string[] = [...DISPATCH_READ_TOOLS, ...DISPATCH_TOOLS];
 const ALLOWED = new Set(DISPATCH_ALLOWED_TOOLS);
 
@@ -44,7 +44,7 @@ function allowedRegistered(pi: ExtensionAPI, fallback: readonly string[]): strin
 
 export type { DispatchOptions } from "./dispatch.ts";
 
-/** Register the Dispatch module and return its runtime (tests drive it directly). */
+/** Register the Orchestrator module and return its runtime (tests drive it directly). */
 export function registerDispatch(pi: ExtensionAPI, helm: HelmExtension, options: DispatchOptions = {}): Dispatch {
 	const dispatch = new Dispatch(pi, helm, options);
 
@@ -56,7 +56,7 @@ export function registerDispatch(pi: ExtensionAPI, helm: HelmExtension, options:
 
 	pi.on("session_start", (_event, ctx) => {
 		dispatch.bind(ctx);
-		// The Dispatch model routes and manages: an allowlist, not a denylist, so a subagent manager,
+		// The Orchestrator model routes and manages: an allowlist, not a denylist, so a subagent manager,
 		// a shell-like tool or an MCP server from the user's Pi setup never reaches it. Tools that
 		// register later (MCP servers connect after start-up and activate their tools) are dropped
 		// again in before_agent_start, and a call to one mid-run is blocked in tool_call.
@@ -105,15 +105,15 @@ export function registerDispatch(pi: ExtensionAPI, helm: HelmExtension, options:
 		};
 	});
 
-	// Dispatch is meant to be one thread: `helm` continues the newest Dispatch session, so `/new`
-	// makes the fresh one "the" Dispatch from now on. Agents and their work are unaffected (they
+	// Orchestrator is meant to be one thread: `helm` continues the newest Orchestrator session, so `/new`
+	// makes the fresh one "the" Orchestrator from now on. Agents and their work are unaffected (they
 	// live in helmd), and the new session lists open needs-you items, but the old conversation is
 	// out of view. Ask first when someone can answer; RPC hosts and print mode go ahead.
 	pi.on("session_before_switch", async (event, ctx) => {
 		if (event.reason !== "new" || !ctx.hasUI) return undefined;
 		const ok = await ctx.ui.confirm(
-			"Start a new Dispatch thread?",
-			"Dispatch is one thread. A new one becomes the thread `helm` opens from now on; agents keep working and their open questions are listed again, but this conversation leaves the view. (/compact shortens this thread instead.)",
+			"Start a new Orchestrator thread?",
+			"Orchestrator is one thread. A new one becomes the thread `helm` opens from now on; agents keep working and their open questions are listed again, but this conversation leaves the view. (/compact shortens this thread instead.)",
 		);
 		return ok ? undefined : { cancel: true };
 	});
@@ -131,6 +131,6 @@ export function registerDispatch(pi: ExtensionAPI, helm: HelmExtension, options:
 
 export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 	registerDispatch(pi, helm);
-	// Helm's background compaction (docs/guide.md "Compaction"), with Dispatch's thresholds.
+	// Helm's background compaction (docs/guide.md "Compaction"), with Orchestrator's thresholds.
 	registerCompaction(pi, helm, { role: "dispatch" });
 }

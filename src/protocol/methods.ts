@@ -11,7 +11,7 @@
  *   a thread may read its own agent with `agent.get` and `digest.get`.
  * - `events.subscribe` from an agent or thread connection is limited to its own agent's events
  *   (plus events without a agentId).
- * - Routing log ownership: Dispatch (WP3) writes every routing decision with `routing.log`;
+ * - Routing log ownership: Orchestrator (WP3) writes every routing decision with `routing.log`;
  *   `agent.send` never writes routing.jsonl (its `route` is only echoed for display). An
  *   escalation that later routes appends a second decision with the same `messageId`.
  *   `routing.log` and `routing.recent` are implemented by the helmd skeleton; `routing.correct`
@@ -392,7 +392,7 @@ export const AgentCreateParams = MutableStruct({
 	limits: Schema.optionalKey(AgentLimits),
 	/**
 	 * Profile id (`profile.list`). Default: the default profile. `profileChoice` says how the
-	 * caller chose it (Dispatch's classifier); helmd records it on the agent.
+	 * caller chose it (Orchestrator's classifier); helmd records it on the agent.
 	 */
 	profile: Schema.optionalKey(Schema.String),
 	profileChoice: Schema.optionalKey(
@@ -432,7 +432,7 @@ export const AgentListParams = MutableStruct({
 }).annotate({ identifier: "AgentListParams" });
 export interface AgentListParams extends Schema.Schema.Type<typeof AgentListParams> {}
 
-/** An agent with what Dispatch and router need about it. */
+/** An agent with what Orchestrator and router need about it. */
 export const AgentInfo = MutableStruct({
 	agent: Agent,
 	/** The agent's own thread. */
@@ -530,11 +530,11 @@ export interface AgentMcpResult extends Schema.Schema.Type<typeof AgentMcpResult
 
 /**
  * The Helm-wide MCP servers (config.json `pi.mcp`, docs/guide.md "MCP servers per agent"): change
- * that layer (user only; no change fields reads it) and return the list Dispatch and every agent
+ * that layer (user only; no change fields reads it) and return the list Orchestrator and every agent
  * start from: the user's `mcp.json` with the Helm-wide layer over it. In this result each server's
  * `agent` field is the Helm-wide setting (inherit = as in the user's `mcp.json`), and
  * `overriddenBy` names the agents whose own `pi.mcp` sets it. Changes apply to each thread from
- * its next run (they restart) and to Dispatch from its next start.
+ * its next run (they restart) and to Orchestrator from its next start.
  */
 export const SettingsMcpParams = MutableStruct({
 	/** Drop the whole Helm-wide `pi.mcp` first. */
@@ -561,7 +561,7 @@ export interface SettingsMcpResult extends Schema.Schema.Type<typeof SettingsMcp
 /**
  * The environment a Pi that the CLI starts itself needs (cli only): `PI_CODING_AGENT_DIR` of the
  * generated agent directory for the agent (its profile and MCP servers), or, without `agentId`,
- * for Dispatch (the Helm-wide MCP servers). Empty when Pi's own directory serves.
+ * for Orchestrator (the Helm-wide MCP servers). Empty when Pi's own directory serves.
  */
 export const PiEnvParams = MutableStruct({
 	agentId: Schema.optionalKey(Schema.String),
@@ -627,7 +627,7 @@ export const AgentDeleteResult = MutableStruct({
 }).annotate({ identifier: "AgentDeleteResult" });
 export interface AgentDeleteResult extends Schema.Schema.Type<typeof AgentDeleteResult> {}
 
-/** Routing metadata Dispatch attaches to a routed user message. */
+/** Routing metadata Orchestrator attaches to a routed user message. */
 export const RouteInfo = MutableStruct({
 	step: RoutingDecisionRecord.fields.step,
 	/** Classifier label, e.g. "clef". */
@@ -642,7 +642,7 @@ export const AgentSendParams = MutableStruct({
 	/** Default `queue`. */
 	mode: Schema.optionalKey(DeliveryMode),
 	/**
-	 * True when the text is the user's message (the reply then appears in Dispatch as an answer,
+	 * True when the text is the user's message (the reply then appears in Orchestrator as an answer,
 	 * `agent.reply.inReplyToUser`). Default true for `dispatch` and `cli`.
 	 */
 	fromUser: Schema.optionalKey(Schema.Boolean),
@@ -703,7 +703,7 @@ export const AgentHandoffResult = MutableStruct({
 export interface AgentHandoffResult extends Schema.Schema.Type<typeof AgentHandoffResult> {}
 
 /**
- * The user asks one agent to hand something off to another (Dispatch's `helm_handoff`, `helm
+ * The user asks one agent to hand something off to another (Orchestrator's `helm_handoff`, `helm
  * handoff`): helmd delivers the request to the source agent as the user's message (a `[helm]`
  * note quoting `about`), and the source writes the handoff with `agent_handoff`. The source has
  * the context in its own conversation, so nobody has to summarise a transcript from outside.
@@ -1030,7 +1030,7 @@ export interface DigestGetResult extends Schema.Schema.Type<typeof DigestGetResu
 
 /**
  * Deliver the answer to an open question (DESIGN.md "Open questions"; the agent's `answer_user`
- * tool): publishes `agent.reply` with `question.status` "answered", which Dispatch shows under the
+ * tool): publishes `agent.reply` with `question.status` "answered", which Orchestrator shows under the
  * user's question, and closes it. `messageId` picks the question; omitted, the only open one.
  */
 export const AgentAnswerParams = MutableStruct({
@@ -1107,9 +1107,9 @@ export const DigestNeedsYouResult = MutableStruct({
 export interface DigestNeedsYouResult extends Schema.Schema.Type<typeof DigestNeedsYouResult> {}
 
 /**
- * The user answers one of an agent's needs-you items (Dispatch's `/needs`, the app's answer
+ * The user answers one of an agent's needs-you items (Orchestrator's `/needs`, the app's answer
  * panel, `helm answer`). helmd delivers a `[helm]` message to the agent quoting the answer and
- * the item id (as the user's message, so the reply reaches Dispatch), then records the answer
+ * the item id (as the user's message, so the reply reaches Orchestrator), then records the answer
  * on the item (`DigestItem.answer`) and publishes `digest.changed`. The item stays open until the
  * agent resolves it. Answering again replaces the answer and delivers again.
  */
@@ -1942,7 +1942,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"needsYou.answer": USER,
 	"needsYou.history": USER_AGENT,
 	// Proposed commands (DESIGN.md "Proposed commands"): agents propose; only the user's own
-	// clients run or decline. Run is the app's (it opens the terminal), never Dispatch's: Dispatch
+	// clients run or decline. Run is the app's (it opens the terminal), never Orchestrator's: Orchestrator
 	// hosts a model, and nothing may run without the user's click.
 	"command.propose": ["cli", "agent", "thread"],
 	"command.run": ["cli"],
@@ -1961,8 +1961,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"routing.recent": USER,
 	"routing.suggest": ["dispatch"],
 
-	// The Dispatch host (WP10): clients without a terminal (the Helm app) talk to the hosted Dispatch.
-	// Not the Dispatch role: the hosted Dispatch must not drive itself.
+	// The Orchestrator host (WP10): clients without a terminal (the Helm app) talk to the hosted Orchestrator.
+	// Not the Orchestrator role: the hosted Orchestrator must not drive itself.
 	"dispatch.state": ["cli"],
 	"dispatch.open": ["cli"],
 	"dispatch.send": ["cli"],
@@ -1975,13 +1975,13 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"dispatch.unsubscribe": ["cli"],
 
 	// Classifier credentials (the Helm app's Settings). Never agents or threads: agents must not
-	// read or change the user's provider credentials. Dispatch may read the set/unset flags.
+	// read or change the user's provider credentials. Orchestrator may read the set/unset flags.
 	"settings.get": USER,
 	"settings.setCredentials": ["cli"],
 	"settings.setProjectsRoot": ["cli"],
 
 	// Profiles (whose credentials an agent uses). Never agents or threads: agents must not read or
-	// change the user's credentials, or move themselves to another account. Dispatch reads the
+	// change the user's credentials, or move themselves to another account. Orchestrator reads the
 	// list (names and descriptions, no secrets) to choose a new agent's profile. Changes come
 	// from the user's own tools only: the CLI and the Helm app.
 	"profile.list": USER,
@@ -1994,12 +1994,12 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 
 	// Restart helmd on new code (live reload, `helm daemon restart`).
 	"daemon.restart": USER,
-	// Live activity of running threads (Dispatch's activity widget, the app's strip). The user's
+	// Live activity of running threads (Orchestrator's activity widget, the app's strip). The user's
 	// views only: agents read their threads with thread_read.
 	"activity.get": USER,
 	"activity.subscribe": USER,
 	"activity.unsubscribe": USER,
-	// Spend analysis (the app's Costs view, `helm costs`, Dispatch's /costs). The user's views only.
+	// Spend analysis (the app's Costs view, `helm costs`, Orchestrator's /costs). The user's views only.
 	"usage.summary": USER,
 	// Subscription allowance left (Claude 5-hour and weekly windows). The user's views only.
 	"usage.limits": USER,
@@ -2012,7 +2012,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"history.stats": USER,
 	"history.rebuild": USER,
 	// An agent's rolling summary of recent work (the app's agent pane, `helm agent recent`,
-	// Dispatch's /recent). The user's views, and the agent itself (its own only: memory after a
+	// Orchestrator's /recent). The user's views, and the agent itself (its own only: memory after a
 	// compaction). Never threads.
 	"work.recent": USER_AGENT,
 	"work.summarize": USER_AGENT,
@@ -2022,9 +2022,9 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"task.update": USER_AGENT,
 	"task.list": USER_AGENT,
 	"task.get": USER_AGENT,
-	// Any Pi process whose model call failed on the network (Dispatch first of all).
+	// Any Pi process whose model call failed on the network (Orchestrator first of all).
 	"network.report": ALL,
-	// The user's retry button (the app, the CLI, Dispatch).
+	// The user's retry button (the app, the CLI, Orchestrator).
 	"network.retry": USER,
 
 	// Artifacts and output files (DESIGN.md "Artifacts"). Agents publish and declare files for
@@ -2071,7 +2071,7 @@ export function isHelmMethod(value: string): value is HelmMethod {
 }
 
 /**
- * Method-name prefixes from before Dispatch was renamed (it was "the bridge"): helmd answers
+ * Method-name prefixes from before Orchestrator was renamed (it was "the bridge"): helmd answers
  * `bridge.open` as `dispatch.open`, so a Helm app built before the rename keeps working.
  * Clients do the reverse against an older helmd (`HelmClient.request`).
  */

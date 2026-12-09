@@ -1,6 +1,6 @@
 //! The Helm app: a native window for Helm, built with Rune (docs/DESIGN.md "The Helm app").
 //!
-//! It talks to helmd over its socket: the Dispatch chat through the Dispatch host (`dispatch.*`), and
+//! It talks to helmd over its socket: the Orchestrator chat through the Orchestrator host (`dispatch.*`), and
 //! agents, threads and digests through the ordinary methods. Routing stays in helmd.
 //!
 //! `helm-app` opens the window. Headless (Rune's tooling, no helmd needed):

@@ -139,7 +139,7 @@ export class NativeHost {
 			case "send": {
 				const p = decode(SendParams, params);
 				if (!p.text.trim() && !p.images?.length) throw new HelmError(ErrorCode.InvalidParams, "empty message");
-				// The Helm app's path: the message reaches Dispatch as the user's, and its router decides.
+				// The Helm app's path: the message reaches Orchestrator as the user's, and its router decides.
 				const result = await (await this.helm()).request("dispatch.send", {
 					text: p.text,
 					...(p.images?.length ? { images: p.images } : {}),

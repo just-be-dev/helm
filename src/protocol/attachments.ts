@@ -6,7 +6,7 @@
  * log and pending deliveries. The bytes reach an agent's Pi session as image content of the user
  * message when helmd delivers it.
  *
- * Pure helpers (no I/O): the Dispatch extension, the CLI and helmd share them, so an image has the
+ * Pure helpers (no I/O): the Orchestrator extension, the CLI and helmd share them, so an image has the
  * same id wherever it is computed.
  */
 

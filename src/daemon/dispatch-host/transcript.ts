@@ -1,6 +1,6 @@
 /**
- * Read the Dispatch transcript straight from its Pi session file (docs/session-format.md in the Pi
- * install): user and assistant messages, tool results, and the Helm items the Dispatch extension
+ * Read the Orchestrator transcript straight from its Pi session file (docs/session-format.md in the Pi
+ * install): user and assistant messages, tool results, and the Helm items the Orchestrator extension
  * puts into the thread, both as custom messages (`custom_message`) and as custom entries
  * (`custom`). Pi appends whole lines; a torn last line is skipped. Entry ids are the cursor.
  */
@@ -42,7 +42,7 @@ interface Entry {
 
 const HELM_TYPES: ReadonlySet<string> = new Set(DISPATCH_ITEM_TYPES);
 
-/** Longest thinking text sent per assistant message; Dispatch's is usually under 1000 characters. */
+/** Longest thinking text sent per assistant message; Orchestrator's is usually under 1000 characters. */
 const MAX_THINKING = 8000;
 
 function blocks(content: unknown): Array<Record<string, unknown>> {
@@ -74,10 +74,10 @@ function customItem(
 	display: boolean,
 ): DispatchItem | undefined {
 	if (!customType) return undefined;
-	// A message the user sent while Dispatch was offline: theirs, shown as they wrote it.
+	// A message the user sent while Orchestrator was offline: theirs, shown as they wrote it.
 	if (customType === DISPATCH_HELD_TYPE) return text ? { ...base, role: "user", text } : undefined;
 	if (HELM_TYPES.has(customType)) {
-		// A hidden Helm message is the model's copy of an item Dispatch already appended as an
+		// A hidden Helm message is the model's copy of an item Orchestrator already appended as an
 		// entry while its model was running (see `ThreadEmitter`): showing it would repeat the item.
 		if (!display) return undefined;
 		const item: DispatchItem = { ...base, role: "helm", text, customType };

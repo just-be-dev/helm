@@ -16,7 +16,7 @@
 //! marker exactly while `decide` says wait, so the installer waits too.
 //!
 //! The drafts are saved regardless, so even a relaunch that goes ahead loses nothing: the
-//! Dispatch composer (text, caret and selection, pasted images) and the needs-you answer panel.
+//! Orchestrator composer (text, caret and selection, pasted images) and the needs-you answer panel.
 //! They go to `$HELM_HOME/run/app-restore.json` (0600, images beside it in `app-restore-images/`,
 //! 0700) with the view, on quit (the installer's, ⌘Q), before the watcher's relaunch, and
 //! `SAVE_DEBOUNCE` after they last changed (so a crash keeps them too). The next start reads and
@@ -96,7 +96,7 @@ pub fn busy_marker() -> Option<PathBuf> {
 /// What the relaunch decision looks at.
 #[derive(Clone, Copy, Debug)]
 pub struct Inputs {
-    /// Some draft holds something (Dispatch text or images, the answer panel's text).
+    /// Some draft holds something (Orchestrator text or images, the answer panel's text).
     pub has_draft: bool,
     /// Since a draft last changed.
     pub typing_idle: Duration,
@@ -158,7 +158,7 @@ pub struct Restore {
     pub view: String,
     pub agent: Option<String>,
     pub thread: Option<String>,
-    /// The Dispatch composer's text, and its selection (byte offsets; equal for a caret).
+    /// The Orchestrator composer's text, and its selection (byte offsets; equal for a caret).
     pub draft: String,
     pub anchor: usize,
     pub focus: usize,
@@ -168,7 +168,7 @@ pub struct Restore {
     pub need: Option<NeedDraft>,
     pub sidebar_open: bool,
     pub show_tools: bool,
-    /// Dispatch shows the chat transcript instead of the feed.
+    /// Orchestrator shows the chat transcript instead of the feed.
     pub transcript: bool,
     /// Unix seconds when it was written.
     pub written: u64,

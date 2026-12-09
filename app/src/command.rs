@@ -19,7 +19,7 @@
 //! Nothing runs without a click on Run, and what runs is the text on the card: the app sends that
 //! text with `command.run` and helmd refuses it if it differs from the proposal.
 //!
-//! The card is one self-contained component ([`card`]) drawn in the Dispatch transcript's
+//! The card is one self-contained component ([`card`]) drawn in the Orchestrator transcript's
 //! needs-you card, the answer panel and the agent pane, so it can become a feed item later.
 
 use std::collections::{HashMap, HashSet};

@@ -5,7 +5,7 @@
  * source of truth is the Pi session files themselves: every assistant message carries its model,
  * token counts and cost, and every compaction (Helm's background summary or Pi's own) carries the
  * usage of the call that wrote it. helmd reads the new part of each session file (threads and the
- * Dispatch) and appends compact hourly rows to the ledger, so totals survive archived threads,
+ * Orchestrator) and appends compact hourly rows to the ledger, so totals survive archived threads,
  * deleted session files and the rotation of `events.jsonl`. Router classifier calls come from
  * `routing.jsonl`; the classifier reports no cost, so they count as calls at $0.
  *
@@ -26,7 +26,7 @@ export function isUsageRange(value: unknown): value is UsageRange {
 
 /**
  * What spend is attributed to:
- * - `dispatch`: the Dispatch model (terminal Dispatch and the app's hosted Dispatch share its sessions);
+ * - `dispatch`: the Orchestrator model (terminal Orchestrator and the app's hosted Orchestrator share its sessions);
  * - `agent`: agents' own turns;
  * - `thread`: threads' turns;
  * - `compaction`: context summaries (Helm's background compaction and Pi's own), in any session;
@@ -98,7 +98,7 @@ export interface UsageByAgent extends Schema.Schema.Type<typeof UsageByAgent> {}
 
 export const UsageByProfile = MutableStruct({
 	...UsageTotals.fields,
-	/** Profile id (`main` for agents without one, Dispatch and its classifier). */
+	/** Profile id (`main` for agents without one, Orchestrator and its classifier). */
 	profileId: Schema.String,
 	/** Absent when the profile no longer exists. */
 	name: Schema.optionalKey(Schema.String),
@@ -137,10 +137,10 @@ export const UsageSummaryParams = MutableStruct({
 	range: Schema.optionalKey(UsageRange),
 	/** Rows of `byThread` (default 20, at most 200). */
 	topThreads: Schema.optionalKey(Schema.Finite),
-	/** Restrict to one agent (its threads, its compactions; no Dispatch or classifier). */
+	/** Restrict to one agent (its threads, its compactions; no Orchestrator or classifier). */
 	agentId: Schema.optionalKey(Schema.String),
 	/**
-	 * Restrict to the calls made on one profile's login (`main` includes Dispatch and the
+	 * Restrict to the calls made on one profile's login (`main` includes Orchestrator and the
 	 * router). `byProfile` then holds that profile alone. Ignored by an older helmd.
 	 */
 	profileId: Schema.optionalKey(Schema.String),
@@ -172,7 +172,7 @@ export const UsageSummaryResult = MutableStruct({
 	/**
 	 * By cost, highest first: usage under the profile whose login made the calls, recorded with
 	 * each row; rows recorded before that count under the profile their agent uses now.
-	 * Dispatch and the router count under `main`. Absent from an older helmd.
+	 * Orchestrator and the router count under `main`. Absent from an older helmd.
 	 */
 	byProfile: Schema.optionalKey(Schema.mutable(Schema.Array(UsageByProfile))),
 	/** The top threads by cost, highest first (`topThreads`). */
@@ -261,7 +261,7 @@ export const UsageTextOptions = MutableStruct({
 	/** Rows of the agent and thread lists (default 5 and 10). */
 	agents: Schema.optionalKey(Schema.Finite),
 	threads: Schema.optionalKey(Schema.Finite),
-	/** Leave out the by-day bars (Dispatch's compact /costs). */
+	/** Leave out the by-day bars (Orchestrator's compact /costs). */
 	trend: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "UsageTextOptions" });
 export interface UsageTextOptions extends Schema.Schema.Type<typeof UsageTextOptions> {}
@@ -291,7 +291,7 @@ export function formatCostSplit(costUsd: number, subscriptionUsd: number | undef
 	return `${formatUsd(rest)} API + ${formatUsd(sub)} sub`;
 }
 
-/** A plain-text breakdown of a summary: `helm costs` and Dispatch's `/costs`. */
+/** A plain-text breakdown of a summary: `helm costs` and Orchestrator's `/costs`. */
 export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOptions = {}): string {
 	const t = s.total;
 	const lines: string[] = [];
@@ -446,7 +446,7 @@ export function subscriptionLabel(l: SubscriptionLimits): string {
 	return `${who} · profile ${l.profileName ?? l.profileId} · ${l.provider}`;
 }
 
-/** Plain-text remaining allowance: `helm costs`, `helm doctor`, Dispatch's /costs. */
+/** Plain-text remaining allowance: `helm costs`, `helm doctor`, Orchestrator's /costs. */
 export function formatSubscriptionLimits(r: UsageLimitsResult, now: number = Date.now()): string {
 	if (r.logins.length === 0) return "";
 	const lines = ["Subscription allowance left"];

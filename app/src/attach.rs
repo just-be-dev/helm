@@ -1,4 +1,4 @@
-//! Images in the Dispatch chat (docs/DESIGN.md "Images"): what the composer holds before sending
+//! Images in the Orchestrator chat (docs/DESIGN.md "Images"): what the composer holds before sending
 //! (`Attachments`: pasted with ⌘V or dropped files, shown as removable thumbnails above the field)
 //! and the images of transcript messages (`Media`: read from helmd's attachment store, drawn as
 //! thumbnails that open larger).

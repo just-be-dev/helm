@@ -1,8 +1,8 @@
 /**
- * The Dispatch host (WP10, DESIGN.md "The Helm app"): helmd runs Dispatch as a Pi child for
+ * The Orchestrator host (WP10, DESIGN.md "The Helm app"): helmd runs Orchestrator as a Pi child for
  * clients without a terminal (the Helm app) and exposes it through the `dispatch.*` methods and
  * `dispatch.event` notifications. Notifications are a live view of one process and are not written
- * to events.jsonl; the transcript is Dispatch's session file (`dispatch.read`).
+ * to events.jsonl; the transcript is Orchestrator's session file (`dispatch.read`).
  */
 
 import * as Schema from "effect/Schema";
@@ -11,7 +11,7 @@ import { ModelRef } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
 /**
- * Custom types of the Helm items the Dispatch extension puts into its thread. Mirrors `HELM_MESSAGE`
+ * Custom types of the Helm items the Orchestrator extension puts into its thread. Mirrors `HELM_MESSAGE`
  * in src/extension/shared/messages.ts (a test keeps them equal); helmd may not import extension code.
  */
 export const DISPATCH_ITEM_TYPES = [
@@ -24,7 +24,7 @@ export const DISPATCH_ITEM_TYPES = [
 ] as const;
 
 /**
- * Custom message type of a user message the Dispatch extension held while offline: stored in
+ * Custom message type of a user message the Orchestrator extension held while offline: stored in
  * the session without starting a turn (docs/DESIGN.md "Offline"); `dispatch.read` returns it as a
  * `user` item.
  */
@@ -35,7 +35,7 @@ export const DispatchHostStatus = Schema.Literals(["stopped", "starting", "ready
 });
 export type DispatchHostStatus = typeof DispatchHostStatus.Type;
 
-/** A dialog the hosted Dispatch asked (Pi's extension UI `select` / `confirm` / `input` / `editor`). */
+/** A dialog the hosted Orchestrator asked (Pi's extension UI `select` / `confirm` / `input` / `editor`). */
 export const DispatchDialog = MutableStruct({
 	id: Schema.String,
 	method: Schema.Literals(["select", "confirm", "input", "editor"]),
@@ -80,7 +80,7 @@ export const DispatchNoticeAction = MutableStruct({
 }).annotate({ identifier: "DispatchNoticeAction" });
 export interface DispatchNoticeAction extends Schema.Schema.Type<typeof DispatchNoticeAction> {}
 
-/** A `ui.notify` from the hosted Dispatch: command output (`/agent list`), warnings, errors. */
+/** A `ui.notify` from the hosted Orchestrator: command output (`/agent list`), warnings, errors. */
 export const DispatchNotice = MutableStruct({
 	id: Schema.String,
 	level: Schema.Literals(["info", "warning", "error"]),
@@ -93,13 +93,13 @@ export interface DispatchNotice extends Schema.Schema.Type<typeof DispatchNotice
 
 export const DispatchHostState = MutableStruct({
 	status: DispatchHostStatus,
-	/** True while the Dispatch model runs a turn. */
+	/** True while the Orchestrator model runs a turn. */
 	busy: Schema.Boolean,
-	/** The Dispatch session file in use (or the one the next start continues). */
+	/** The Orchestrator session file in use (or the one the next start continues). */
 	sessionFile: Schema.optionalKey(Schema.String),
 	model: Schema.optionalKey(ModelRef),
 	thinkingLevel: Schema.optionalKey(Schema.String),
-	/** Process id of the hosted Dispatch while it runs. */
+	/** Process id of the hosted Orchestrator while it runs. */
 	pid: Schema.optionalKey(Schema.Finite),
 	/** Why the last start failed or the process died (`status` "error"). */
 	error: Schema.optionalKey(Schema.String),
@@ -114,7 +114,7 @@ export const DispatchHostState = MutableStruct({
 }).annotate({ identifier: "DispatchHostState" });
 export interface DispatchHostState extends Schema.Schema.Type<typeof DispatchHostState> {}
 
-/** An item of the Dispatch transcript (`dispatch.read`). */
+/** An item of the Orchestrator transcript (`dispatch.read`). */
 export const DispatchItem = MutableStruct({
 	/** Pi session entry id: the cursor for `sinceEntryId`. */
 	entryId: Schema.String,
@@ -133,7 +133,7 @@ export const DispatchItem = MutableStruct({
 	stopReason: Schema.optionalKey(Schema.String),
 	errorMessage: Schema.optionalKey(Schema.String),
 	/**
-	 * Assistant messages: the error was a network error (`isNetworkError`). Dispatch retries the
+	 * Assistant messages: the error was a network error (`isNetworkError`). Orchestrator retries the
 	 * turn when the network is back; clients show it as a muted note, not as a failure. Consecutive
 	 * ones (Pi's retries) are collapsed into the last.
 	 */
@@ -143,7 +143,7 @@ export const DispatchItem = MutableStruct({
 	/** `helm` items: the item's details (`HelmRoutedDetails`, … in src/extension/shared/messages.ts). */
 	details: Schema.optionalKey(Schema.Unknown),
 	/**
-	 * User messages: the images they carried (escalated messages the Dispatch model read). helmd
+	 * User messages: the images they carried (escalated messages the Orchestrator model read). helmd
 	 * stores them under `<HELM_HOME>/attachments/` when it reads the transcript.
 	 */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
@@ -172,7 +172,7 @@ export const DispatchReplyTo = MutableStruct({
 	agentId: Schema.String,
 	/** The card's user message (`helm-routed` `messageId`). */
 	messageId: Schema.optionalKey(Schema.String),
-	/** The Dispatch entry id of the agent's reply on the card (`helm-reply`). */
+	/** The Orchestrator entry id of the agent's reply on the card (`helm-reply`). */
 	replyId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "DispatchReplyTo" });
 export interface DispatchReplyTo extends Schema.Schema.Type<typeof DispatchReplyTo> {}
@@ -180,14 +180,14 @@ export interface DispatchReplyTo extends Schema.Schema.Type<typeof DispatchReply
 export const DispatchSendParams = MutableStruct({
 	/** May be empty when `images` are given. */
 	text: Schema.String,
-	/** While the Dispatch model runs a turn: `steer` (default) or `followUp`. */
+	/** While the Orchestrator model runs a turn: `steer` (default) or `followUp`. */
 	behavior: Schema.optionalKey(Schema.Literals(["steer", "followUp"])),
 	/**
 	 * Images to send with the message (base64, checked against `attachments` in config.json). They
-	 * reach Dispatch as image content of the user message, so the router forwards them to the
-	 * agent it picks, and the Dispatch model sees them when it takes the message. Pi hands a slash
+	 * reach Orchestrator as image content of the user message, so the router forwards them to the
+	 * agent it picks, and the Orchestrator model sees them when it takes the message. Pi hands a slash
 	 * command only its argument text, so for `/to …` helmd stores the images and appends their file
-	 * paths to the text instead (Dispatch reads image paths in a message as attachments).
+	 * paths to the text instead (Orchestrator reads image paths in a message as attachments).
 	 */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageInput))),
 	/** Reply to this feed card: no classifier call, and the agent gets a reference to the exchange. */
@@ -240,7 +240,7 @@ export interface DispatchRespondResult extends Schema.Schema.Type<typeof Dispatc
 export const DispatchNewParams = MutableStruct({}).annotate({ identifier: "DispatchNewParams" });
 export type DispatchNewParams = typeof DispatchNewParams.Type;
 export const DispatchNewResult = MutableStruct({
-	/** False when Dispatch (or a dialog answer) cancelled the switch. */
+	/** False when Orchestrator (or a dialog answer) cancelled the switch. */
 	switched: Schema.Boolean,
 	sessionFile: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "DispatchNewResult" });

@@ -352,7 +352,7 @@ pub fn paused(s: &mut App) {
     s.thread = Some(OpenThread { id: "board-4".into(), read: Some(read), ..Default::default() });
 }
 
-/// No network: helmd's check fails, the Dispatch model's last run failed on it (one muted note,
+/// No network: helmd's check fails, the Orchestrator model's last run failed on it (one muted note,
 /// Pi's retries collapsed), a message typed since waits in the thread, and the footer says so.
 pub fn no_network(s: &mut App) {
     dispatch(s);
@@ -431,8 +431,8 @@ pub fn icon(s: &mut App) {
     s.icon_only = true;
 }
 
-/// Dispatch as a feed (`feed.rs`): yesterday as one-line rows, today as cards (a conversation
-/// with two replies and an artifact, Dispatch's own answer, two thread failures rolled up, a failed
+/// Orchestrator as a feed (`feed.rs`): yesterday as one-line rows, today as cards (a conversation
+/// with two replies and an artifact, Orchestrator's own answer, two thread failures rolled up, a failed
 /// app build; thread started/finished lines stay in the transcript), and the pinned strip: a decision with options, an
 /// answered item, and the proposed commands of `proposed` (one open, one running).
 pub fn feed(s: &mut App) {
@@ -656,7 +656,7 @@ pub fn feed_transcript(s: &mut App) {
     s.feed.transcript = true;
 }
 
-/// The Dispatch transcript with thinking: one reply's block closed, one opened, and a streaming
+/// The Orchestrator transcript with thinking: one reply's block closed, one opened, and a streaming
 /// reply whose thinking collapsed once the answer started.
 pub fn dispatch_thinking(s: &mut App) {
     dispatch(s);
@@ -773,7 +773,7 @@ pub fn settings(s: &mut App) {
     s.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone().unwrap_or_default()));
     s.settings.result = Some(result);
     s.settings.show_gateway = true;
-    s.settings.saved = Some("Saved. Dispatch uses it from the next message; no restart needed.".into());
+    s.settings.saved = Some("Saved. Orchestrator uses it from the next message; no restart needed.".into());
     s.dispatch.notices.push(DispatchNotice {
         id: "doc".into(),
         level: "info".into(),
@@ -834,7 +834,7 @@ pub fn needs(s: &mut App) {
 }
 
 /// A needs-you item written to stand alone: its context, options with what each changes (one
-/// recommended), and where it was asked. `expand` opens it in Dispatch's strip.
+/// recommended), and where it was asked. `expand` opens it in Orchestrator's strip.
 fn context_items(s: &mut App, expand: bool) {
     use crate::activity::{format_iso_ms, now_ms};
     let now = now_ms();
@@ -863,7 +863,7 @@ fn context_items(s: &mut App, expand: bool) {
     }
 }
 
-/// Dispatch's strip with a needs-you item expanded: context, each option with what it changes,
+/// Orchestrator's strip with a needs-you item expanded: context, each option with what it changes,
 /// the recommended one marked, and "Open conversation".
 pub fn needs_context(s: &mut App) {
     dispatch(s);
@@ -888,7 +888,7 @@ pub fn needs_conversation(s: &mut App) {
 }
 
 /// Images: two screenshots waiting in the composer, a routed message with two images, an
-/// escalated one with an image the Dispatch model looked at, and Board's reply.
+/// escalated one with an image the Orchestrator model looked at, and Board's reply.
 pub fn images(s: &mut App) {
     use crate::attach::sample_pixels;
     dispatch(s);
@@ -1315,7 +1315,7 @@ pub fn long(s: &mut App) {
         st.usage.subscription_usd = Some(33.67);
         st.counts.waiting = 3;
     }
-    let prose = "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Dispatch's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?";
+    let prose = "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Orchestrator's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?";
     let url = "https://example.com/a/very/long/path/that/never/breaks/because/it/has/no/spaces/or/hyphens/at/all/index.html?utm_source=newsletter&utm_medium=email&utm_campaign=spring_sale_2026&session=0123456789abcdef0123456789abcdef0123456789abcdef";
     s.items = serde_json::from_value(json!([
         { "entryId": "l1", "timestamp": "2026-11-24T17:30:00Z", "role": "user", "text": prose },
@@ -1344,7 +1344,7 @@ pub fn long(s: &mut App) {
     });
 }
 
-const LONG_Q: &str = "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Dispatch host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.";
+const LONG_Q: &str = "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.";
 const LONG_TOKEN: &str = "helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef";
 
 /// The needs-you answer modal on a ~250-character question, long option labels and descriptions,
@@ -1989,7 +1989,7 @@ pub fn artifact_plan_cancelled(s: &mut App) {
     });
 }
 
-/// A design doc's open decisions in Dispatch's needs-you list, with "Cancel plan".
+/// A design doc's open decisions in Orchestrator's needs-you list, with "Cancel plan".
 pub fn needs_plan(s: &mut App) {
     use crate::activity::{format_iso_ms, now_ms};
     dispatch(s);
@@ -2245,7 +2245,7 @@ pub fn artifact_diagram_alone(s: &mut App) {
     s.diagram_zoom.open(crate::diagram_zoom::Alone::Mermaid(src.to_string()));
 }
 
-/// Dispatch with a reply that links two artifacts: a card for each under the reply.
+/// Orchestrator with a reply that links two artifacts: a card for each under the reply.
 pub fn artifact_cards(s: &mut App) {
     dispatch(s);
     for a in [
@@ -2590,14 +2590,14 @@ pub fn markup(s: &mut App) {
     m.on = true;
     m.picking = true;
     m.shots = vec![
-        Shot { view: "Dispatch (feed)".into(), image: Some(Ok(Vec::new())), open: false },
+        Shot { view: "Orchestrator (feed)".into(), image: Some(Ok(Vec::new())), open: false },
         Shot { view: view.clone(), image: Some(Ok(Vec::new())), open: true },
     ];
     m.marks = vec![
         Mark {
             note: "Feed rows feel cramped".into(),
-            target: target("Dispatch feed item", [300.0, 120.0, 400.0, 60.0]),
-            view: "Dispatch (feed)".into(),
+            target: target("Orchestrator feed item", [300.0, 120.0, 400.0, 60.0]),
+            view: "Orchestrator (feed)".into(),
             shot: 0,
         },
         Mark { note: "Send is too faint".into(), target: target("button", [300.0, 520.0, 120.0, 30.0]), view: view.clone(), shot: 1 },
@@ -2605,7 +2605,7 @@ pub fn markup(s: &mut App) {
     ];
 }
 
-/// Annotating over a modal: Dispatch's dialog open, the pointer on one of its options (the
+/// Annotating over a modal: Orchestrator's dialog open, the pointer on one of its options (the
 /// outline and its label over the dialog, the path naming the modal). The rect is the option's
 /// at the snapshot size (1180×760).
 pub fn markup_dialog(s: &mut App) {

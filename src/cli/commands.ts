@@ -159,7 +159,7 @@ export async function statusCommand(io: CliIO, opts: { json: boolean; all: boole
 	const lines = [
 		`helmd ${d.version} · pid ${d.pid} · up ${formatUptime(d.uptimeSeconds)} · ${d.home}`,
 		`${plural(n.agents, "agent")} · ${plural(n.threads, "thread")} · ${n.running} running · ${n.needsInput} need input · ${n.waiting} waiting · ${plural(n.processes, "process", "processes")}`,
-		`usage (agents and threads; not Dispatch or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in${formatCacheTokens(u.cacheReadTokens, u.cacheWriteTokens)} / ${formatTokens(u.outputTokens)} out · ${formatCostSplit(u.costUsd, u.subscriptionUsd)}`,
+		`usage (agents and threads; not Orchestrator or classifier): ${plural(u.turns, "turn")} · ${formatTokens(u.inputTokens)} in${formatCacheTokens(u.cacheReadTokens, u.cacheWriteTokens)} / ${formatTokens(u.outputTokens)} out · ${formatCostSplit(u.costUsd, u.subscriptionUsd)}`,
 	];
 	if (status.agents.length) lines.push("");
 	const width = Math.min(24, Math.max(...status.agents.map((c) => c.name.length), 4));
@@ -470,7 +470,7 @@ export async function handoffCommand(
 	if (opts.json) printJson(io, result);
 	else
 		io.stdout(
-			`Asked ${result.agentId} to hand off to ${result.toAgentId} (${result.delivery}). The handoff lands in ${result.toAgentId}'s Drive (handoffs/) and shows in Dispatch.\n`,
+			`Asked ${result.agentId} to hand off to ${result.toAgentId} (${result.delivery}). The handoff lands in ${result.toAgentId}'s Drive (handoffs/) and shows in Orchestrator.\n`,
 		);
 	return 0;
 }
@@ -487,7 +487,7 @@ export async function agentsCommand(io: CliIO, opts: { json: boolean; all: boole
 		return 0;
 	}
 	if (result.agents.length === 0) {
-		io.stdout("No agents. Create one from Dispatch (run `helm`).\n");
+		io.stdout("No agents. Create one from Orchestrator (run `helm`).\n");
 		return 0;
 	}
 	const lines = result.agents.map(({ agent, digest, threadCounts: workThread }) => {
@@ -605,13 +605,13 @@ export async function helmMcpCommand(
 		printJson(io, result);
 		return 0;
 	}
-	io.stdout("Helm-wide MCP servers (every agent, thread and Dispatch)\n");
+	io.stdout("Helm-wide MCP servers (every agent, thread and Orchestrator)\n");
 	for (const l of formatEffectiveMcp(result.servers)) io.stdout(`  ${l}\n`);
 	io.stdout(`  config.json pi.mcp: ${result.mcp ? JSON.stringify(result.mcp) : "none"}\n`);
 	for (const s of result.servers)
 		if (s.overriddenBy?.length) io.stdout(`  ${s.name}: set by agent ${s.overriddenBy.join(", ")}\n`);
 	for (const w of result.warnings) io.stdout(`  warning: ${w}\n`);
-	if (changing) io.stdout("Agents, threads and Dispatch get these servers from their next run.\n");
+	if (changing) io.stdout("Agents, threads and Orchestrator get these servers from their next run.\n");
 	return 0;
 }
 
@@ -881,7 +881,7 @@ export async function sendCommand(io: CliIO, ref: string, text: string, opts: Se
 				};
 				if (!opts.json)
 					io.stderr(
-						`helm: no agent matched "${ref}", so helm created ${name} (${created.agent.id}). Set its purpose from Dispatch.${created.agent.profile ? ` It uses the ${created.agent.profile} profile (${created.agent.profileChoice?.reason ?? "default"}); change it with helm agent set ${created.agent.id} --profile <id>.` : ""}\n`,
+						`helm: no agent matched "${ref}", so helm created ${name} (${created.agent.id}). Set its purpose from Orchestrator.${created.agent.profile ? ` It uses the ${created.agent.profile} profile (${created.agent.profileChoice?.reason ?? "default"}); change it with helm agent set ${created.agent.id} --profile <id>.` : ""}\n`,
 					);
 				if (!created.delivery)
 					io.stderr(`helm: the first message to ${name} was not delivered yet (\`helm daemon logs\` says why)\n`);
@@ -990,16 +990,16 @@ export async function worktreesCommand(
 	);
 }
 
-/** `helm dispatch status|stop`: the Dispatch that helmd hosts for the Helm app (WP10). */
+/** `helm orchestrator status|stop`: the Orchestrator that helmd hosts for the Helm app (WP10). */
 export async function dispatchCommand(io: CliIO, action: string | undefined, opts: { json: boolean }): Promise<number> {
-	if (action !== "status" && action !== "stop") throw new CliError("usage: helm dispatch status|stop");
+	if (action !== "status" && action !== "stop") throw new CliError("usage: helm orchestrator status|stop");
 	return withClient(
 		io,
 		async (client) => {
 			if (action === "stop") {
 				const { stopped } = await client.request("dispatch.stop", {});
 				if (opts.json) printJson(io, { stopped });
-				else io.stdout(stopped ? "stopped the hosted Dispatch\n" : "the hosted Dispatch was not running\n");
+				else io.stdout(stopped ? "stopped the hosted Orchestrator\n" : "the hosted Orchestrator was not running\n");
 				return 0;
 			}
 			const { state } = await client.request("dispatch.state", {});
@@ -1007,7 +1007,7 @@ export async function dispatchCommand(io: CliIO, action: string | undefined, opt
 				printJson(io, state);
 				return 0;
 			}
-			const lines = [`hosted Dispatch  ${state.status}${state.busy ? " (in a turn)" : ""}`];
+			const lines = [`hosted Orchestrator  ${state.status}${state.busy ? " (in a turn)" : ""}`];
 			if (state.pid !== undefined) lines.push(`pid              ${state.pid}`);
 			if (state.sessionFile) lines.push(`session          ${state.sessionFile}`);
 			lines.push(`app clients      ${state.subscribers}`);
@@ -1021,20 +1021,20 @@ export async function dispatchCommand(io: CliIO, action: string | undefined, opt
 }
 
 /**
- * Before the terminal Dispatch opens the Dispatch session: two Pi processes must not write it. A
- * hosted Dispatch nobody watches is stopped; one the Helm app has open refuses the terminal.
+ * Before the terminal Orchestrator opens the Orchestrator session: two Pi processes must not write it. A
+ * hosted Orchestrator nobody watches is stopped; one the Helm app has open refuses the terminal.
  */
 export async function claimDispatchFromHost(client: HelmClient): Promise<void> {
 	let state: Awaited<ReturnType<typeof client.request<"dispatch.state">>>["state"];
 	try {
 		({ state } = await client.request("dispatch.state", {}));
 	} catch {
-		return; // an older helmd without the Dispatch host
+		return; // an older helmd without the Orchestrator host
 	}
 	if (state.status !== "ready" && state.status !== "starting") return;
 	if (state.subscribers > 0 || state.busy || state.dialogs.length > 0) {
 		throw new CliError(
-			"the Helm app has Dispatch open. Close the app (or run `helm dispatch stop`) first, so two Pi processes do not write the same session.",
+			"the Helm app has Orchestrator open. Close the app (or run `helm orchestrator stop`) first, so two Pi processes do not write the same session.",
 		);
 	}
 	await client.request("dispatch.stop", {});

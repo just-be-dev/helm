@@ -1,6 +1,6 @@
 /**
- * helmd events → items in the Dispatch thread. `interpretEvent` updates `DispatchState` and returns
- * what to show; `summarizeCatchUp` folds what happened while Dispatch was closed into a short
+ * helmd events → items in the Orchestrator thread. `interpretEvent` updates `DispatchState` and returns
+ * what to show; `summarizeCatchUp` folds what happened while Orchestrator was closed into a short
  * summary when there is a lot. Both are pure apart from the state they are handed.
  *
  * Shown (DESIGN.md "The router"): an agent reply when it answers a user message or the
@@ -224,7 +224,7 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 	}
 }
 
-/** Answers on the items of a `digest.changed` Dispatch has not shown yet. */
+/** Answers on the items of a `digest.changed` Orchestrator has not shown yet. */
 function newAnswers(event: Extract<HelmEvent, { type: "digest.changed" }>, state: DispatchState): Display[] {
 	const out: Display[] = [];
 	for (const item of event.digest.needsYou) {
@@ -265,7 +265,7 @@ type ThreadEvent = Extract<HelmEvent, { type: "thread.created" | "thread.reply" 
 
 /**
  * A thread's lifecycle as short notices (entries, never model context): started, finished,
- * failed, asking its agent. Catch-up replays only update what Dispatch knows: after a restart
+ * failed, asking its agent. Catch-up replays only update what Orchestrator knows: after a restart
  * the activity of the time it was closed is not worth a line each.
  */
 export function threadLifecycle(event: ThreadEvent, state: DispatchState, catchUp = false): Display[] {
@@ -376,6 +376,6 @@ export function summarizeCatchUp(items: Display[], state: DispatchState): Displa
 	}
 	lines.push(...handoffLines);
 	for (const warning of warnings) lines.push(`- ${warning}`);
-	const text = `While Dispatch was closed (${items.length} updates):\n${lines.join("\n")}`;
+	const text = `While Orchestrator was closed (${items.length} updates):\n${lines.join("\n")}`;
 	return [{ type: "summary", details: { level: "info", text } }];
 }
