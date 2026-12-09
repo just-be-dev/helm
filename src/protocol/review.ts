@@ -21,6 +21,7 @@
  */
 
 import * as Schema from "effect/Schema";
+import { DeliveryOutcome } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
 /** Guide and state format version. */
@@ -225,8 +226,19 @@ export const ReviewAnchor = MutableStruct({
 }).annotate({ identifier: "ReviewAnchor" });
 export interface ReviewAnchor extends Schema.Schema.Type<typeof ReviewAnchor> {}
 
-/** The thread's answer to a review comment (`review.reply`, the thread's `review_reply` tool). */
+/** The author of a review reply that the user wrote (a follow-up); otherwise a thread id. */
+export const REVIEW_REPLY_USER = "user";
+
+/**
+ * One turn of a review comment's conversation, after the comment itself: the thread's answer
+ * (`review.reply`, the thread's `review_reply` tool) or the user's follow-up (`review.followUp`).
+ * Older files hold answers only, without `id` and `author`: read them as `r<n>` by the thread.
+ */
 export const ReviewCommentReply = MutableStruct({
+	/** `r1`, `r2`, … in order; absent in older files (then `r<position>`). */
+	id: Schema.optionalKey(Schema.String),
+	/** `"user"` for a follow-up, else the id of the thread that answered (absent: the thread). */
+	author: Schema.optionalKey(Schema.String),
 	/** Markdown. */
 	text: Schema.String,
 	/** ISO 8601. */
@@ -242,7 +254,7 @@ export const ReviewComment = MutableStruct({
 	createdAt: Schema.String,
 	/** When it was sent to the thread (drafts have none). */
 	sentAt: Schema.optionalKey(Schema.String),
-	/** The thread's answers, oldest first (questions are answered with `review.reply`). */
+	/** The conversation after the comment, oldest first: the thread's answers and the user's follow-ups. */
 	replies: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewCommentReply))),
 }).annotate({ identifier: "ReviewComment" });
 export interface ReviewComment extends Schema.Schema.Type<typeof ReviewComment> {}
@@ -443,6 +455,31 @@ export const ReviewReplyResult = MutableStruct({
 	link: Schema.String,
 }).annotate({ identifier: "ReviewReplyResult" });
 export interface ReviewReplyResult extends Schema.Schema.Type<typeof ReviewReplyResult> {}
+
+/**
+ * The user's follow-up on a sent review comment (`review.followUp`): added to its replies and
+ * sent at once to the thread, with the place, the comment and the exchange so far quoted. Refused
+ * when the thread is archived or gone (nobody would answer).
+ */
+export const ReviewFollowUpParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
+	threadId: Schema.String,
+	commentId: Schema.String,
+	/** Markdown. */
+	text: Schema.String,
+}).annotate({ identifier: "ReviewFollowUpParams" });
+export interface ReviewFollowUpParams extends Schema.Schema.Type<typeof ReviewFollowUpParams> {}
+
+export const ReviewFollowUpResult = MutableStruct({
+	threadId: Schema.String,
+	/** The comment, with the follow-up last in its replies. */
+	comment: ReviewComment,
+	reply: ReviewCommentReply,
+	delivery: DeliveryOutcome,
+	messageId: Schema.String,
+	link: Schema.String,
+}).annotate({ identifier: "ReviewFollowUpResult" });
+export interface ReviewFollowUpResult extends Schema.Schema.Type<typeof ReviewFollowUpResult> {}
 
 export const ReviewSetStateResult = MutableStruct({
 	state: ReviewState,

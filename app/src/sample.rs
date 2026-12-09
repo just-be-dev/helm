@@ -2790,6 +2790,31 @@ pub fn review_comment(s: &mut App) {
     }
 }
 
+/// A conversation on a sent comment: question, answer, follow-up, answer, and the follow-up
+/// field open for the next turn.
+pub fn review_follow_up(s: &mut App) {
+    review_open(s, crate::review::Step::Group("wait".into()));
+    if let Some(c) = s.review.as_mut().and_then(|r| r.got.as_mut()).and_then(|g| g.state.comments.iter_mut().find(|c| c.id == "c0")) {
+        let turn = |id: &str, author: &str, text: &str, at: &str| crate::protocol::ReviewCommentReply {
+            id: Some(id.into()),
+            author: Some(author.into()),
+            text: text.into(),
+            created_at: at.into(),
+        };
+        c.replies.push(turn("r2", "user", "And on a cold runner, where the first page load also compiles the bundle?", "2026-11-24T17:38:00Z"));
+        c.replies.push(turn(
+            "r3",
+            "board-3",
+            "Cold runners take about 7s for the first `load`, still under 10s. I added a CI log line with the wait time so we see it if it creeps up.",
+            "2026-11-24T17:41:00Z",
+        ));
+    }
+    s.review_follow_up_start("c0");
+    if let Some(f) = s.review.as_mut().and_then(|r| r.follow_up.as_mut()) {
+        f.field = rune::TextEdit::new("Can the log line include the runner name?");
+    }
+}
+
 /// A mechanical section: its reason, the spot-check sample, "Show all 14 hunks".
 pub fn review_mechanical(s: &mut App) {
     review_open(s, crate::review::Step::Mechanical("lockfile".into()));

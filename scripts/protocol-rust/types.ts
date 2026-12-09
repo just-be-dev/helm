@@ -63,6 +63,7 @@ export const ROOTS: readonly string[] = [
 	"ReviewState",
 	"ReviewGetResult",
 	"ReviewStateResult",
+	"ReviewFollowUpResult",
 	"ReviewSetStateResult",
 	"ReviewSubmitGuideResult",
 ];
