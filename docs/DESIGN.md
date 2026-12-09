@@ -382,6 +382,18 @@ item's and the delivery's `messageId`, so the agent's reply carries it in `inRep
 `question.messageId` for a deferred answer). The app's UI questions use it (`app/src/markup/ask.rs`):
 a question asked at a pin is answered in a card at that pin.
 
+**UI questions.** A user message to an agent whose text is a pure UI question from the app (a
+line starting "UI question from the Helm app" or "UI question follow-up from the Helm app"; mixed
+change-and-question annotations do not count) never reaches the agent's conversation: helmd's
+`agent.send` answers it in a one-prompt Pi session (`src/daemon/supervisor/ui-questions.ts`) on
+`models.question` (default `pi-sub-anthropic/claude-sonnet-5-5`, thinking `models.questionThinking`,
+default `low`), with only `read,grep,find,ls`, no extensions or context files, in the agent's
+`projectDir` (else its thread's cwd). The answer is published as the agent's `agent.reply` with
+`inReplyTo` = the message id, so the feed and the pin's card work unchanged; a failure is a reply
+with `error`. A follow-up starts a new session: its text already carries the earlier exchange
+(the reply marker's context). *Decided:* a one-shot child, not a thread: nothing to archive, no
+slot, no worktree.
+
 What the Orchestrator model sees later (WP3): routed messages, agent replies (text capped at 1500
 characters; the renderer shows all of it), needs-you changes that add or reword items, and the
 catch-up summary are custom *messages* sent with `triggerTurn: false` (they never start a turn).

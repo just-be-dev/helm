@@ -1386,13 +1386,21 @@
 						},
 						"dispatchThinking": {
 							"$ref": "#/$defs/ThinkingLevel"
+						},
+						"question": {
+							"type": "string"
+						},
+						"questionThinking": {
+							"$ref": "#/$defs/ThinkingLevel"
 						}
 					},
 					"required": [
 						"dispatch",
 						"agent",
 						"thread",
-						"threadAllowed"
+						"threadAllowed",
+						"question",
+						"questionThinking"
 					],
 					"additionalProperties": true
 				},
@@ -14019,6 +14027,12 @@
 							"type": "array"
 						},
 						"dispatchThinking": {
+							"type": "string"
+						},
+						"question": {
+							"type": "string"
+						},
+						"questionThinking": {
 							"type": "string"
 						}
 					},

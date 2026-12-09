@@ -82,6 +82,14 @@ export const HelmConfigFile = MutableStruct({
 			threadAllowed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Unknown))),
 			/** Orchestrator's thinking level; read by the launcher only. Unset: Pi's default or the session's. */
 			dispatchThinking: Schema.optionalKey(Schema.String),
+			/**
+			 * Model that answers UI questions from the Helm app (Ask mode) in a short read-only session
+			 * instead of the agent's own conversation, "provider/id". Default
+			 * `pi-sub-anthropic/claude-sonnet-5-5`.
+			 */
+			question: Schema.optionalKey(Schema.String),
+			/** Thinking level of `question`. Default `low`. */
+			questionThinking: Schema.optionalKey(Schema.String),
 		}),
 	),
 	router: Schema.optionalKey(
@@ -319,6 +327,9 @@ export const HelmConfig = MutableStruct({
 		/** The global thread model allowlist (see `HelmConfigFile.models.threadAllowed`). */
 		threadAllowed: Schema.mutable(Schema.Array(ThreadModelChoice)),
 		dispatchThinking: Schema.optionalKey(ThinkingLevel),
+		/** UI questions (see `HelmConfigFile.models.question`). */
+		question: Schema.String,
+		questionThinking: ThinkingLevel,
 	}),
 	router: MutableStruct({
 		classifiers: Schema.mutable(Schema.Array(Schema.String)),
@@ -417,6 +428,8 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	models: {
 		dispatch: "anthropic/claude-sonnet-5-5",
 		agent: "anthropic/claude-opus-5-5",
+		question: "pi-sub-anthropic/claude-sonnet-5-5",
+		questionThinking: "low",
 		thread: {
 			coding: "anthropic/claude-opus-5-5",
 			simple: "anthropic/claude-sonnet-5-5",
@@ -617,6 +630,12 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		});
 		take("models.agent", models.agent, isModel, (v) => {
 			config.models.agent = v;
+		});
+		take("models.question", models.question, isModel, (v) => {
+			config.models.question = v;
+		});
+		take("models.questionThinking", models.questionThinking, isThinking, (v) => {
+			config.models.questionThinking = v;
 		});
 		if (models.dispatchThinking !== undefined) {
 			if (isThinking(models.dispatchThinking)) config.models.dispatchThinking = models.dispatchThinking;

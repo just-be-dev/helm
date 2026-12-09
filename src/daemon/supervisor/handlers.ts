@@ -90,6 +90,7 @@ import type { Scheduler } from "./scheduler.ts";
 import { SeenMessages } from "./seen-messages.ts";
 import type { Actor, Supervisor } from "./supervisor.ts";
 import { registerTaskHandlers, Tasks } from "./tasks.ts";
+import { answerUiQuestion, isUiQuestion } from "./ui-questions.ts";
 import { errorMessage } from "./util.ts";
 import {
 	branchExists,
@@ -892,6 +893,26 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			// Checked here, not before the duplicate check: a retry of a message the agent
 			// already has is answered as a duplicate even if the agent was archived since.
 			if (agent.state === "archived") throw invalidState(`agent ${agent.id} is archived`);
+			// A UI question from the app: a light read-only session answers it, not the agent's own.
+			if (options.fromUser && isUiQuestion(text)) {
+				const cwd = agent.projectDir ?? store.getThread(agent.threadId)?.cwd ?? store.agentPaths(agent.id).drive;
+				void answerUiQuestion(ctx, {
+					agent,
+					threadId: agent.threadId,
+					cwd,
+					text,
+					messageId,
+					...(images ? { images } : {}),
+				});
+				sup.announceAgentMessage(
+					agent.threadId,
+					{ text: options.shownText ?? text, mode, source, messageId, ...(images ? { images } : {}) },
+					"started",
+				);
+				const result: AgentSendResult = { agentId: agent.id, threadId: agent.threadId, messageId, delivery: "started" };
+				if (images) result.images = images;
+				return result;
+			}
 			let delivery: AgentSendResult["delivery"];
 			try {
 				delivery = await sup.deliver(agent.threadId, {
