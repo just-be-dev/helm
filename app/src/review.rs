@@ -26,8 +26,15 @@
 //!   reader's place (the section sharing the most hunks) and the marks helmd carries over. "v1
 //!   of 2" with "‹ Older" / "Newer ›" as on an artifact. Comments written on another version
 //!   are listed on the overview, marked with their version.
+//! - **Diff lines** are painted as diffs.com paints them (`review/paint.rs`): syntax colours by
+//!   the file's language on added, removed and unchanged lines, and the changed words of a
+//!   replaced line on a stronger wash; painted once per hunk and kept (`Review::painted`).
 
+mod paint;
+
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea, glyphs};
@@ -154,6 +161,8 @@ pub struct Review {
     pub newer: Option<ReviewGetResult>,
     /// Where the scroll view and the hunk cards are laid out, for the pinned file header.
     pub sticky: Sticky,
+    /// Each loaded hunk's lines with their syntax colours and word changes, made on first draw.
+    painted: RefCell<HashMap<String, Rc<paint::HunkPaint>>>,
 }
 
 /// Laid-out rects (window points) the pinned file header is computed from ([`pinned_head`]).
@@ -251,6 +260,17 @@ impl Review {
                 }
             }),
         }
+    }
+
+    /// A loaded hunk's lines and paint, made once per hunk text.
+    fn painted(&self, id: &str) -> Option<Rc<paint::HunkPaint>> {
+        let h = self.hunks.get(id)?;
+        if let Some(p) = self.painted.borrow().get(id).filter(|p| p.is_of(h)) {
+            return Some(p.clone());
+        }
+        let p = Rc::new(paint::HunkPaint::of(h));
+        self.painted.borrow_mut().insert(id.to_string(), p.clone());
+        Some(p)
     }
 
     /// A hunk's stats and excerpt from the skeleton.
@@ -514,6 +534,7 @@ impl App {
         let (old_step, old_hunks) = (r.step.clone(), r.shown_hunks(&r.step));
         if !same {
             r.hunks.clear();
+            r.painted.get_mut().clear();
             r.loading.clear();
             r.selection = None;
             r.gate = None;
@@ -575,6 +596,7 @@ impl App {
                 Ok(v) => {
                     let got: ReviewGetResult = serde_json::from_value(v).unwrap_or_default();
                     for h in got.hunks {
+                        r.painted.get_mut().remove(&h.id);
                         r.hunks.insert(h.id.clone(), h);
                     }
                 }
@@ -1657,9 +1679,10 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
         c = c.child(col().w_full().px(10.0).py(6.0).child(ui::para(text(n.to_string()).font(k.ty.small).color(k.c.text_muted))));
     }
     let hunk_comments = |a: &ReviewAnchor| a.hunk_id.as_deref() == Some(id) && a.start_line.is_none();
-    match r.hunks.get(id) {
-        Some(h) => {
-            let lines = diff_lines(h);
+    match r.painted(id) {
+        Some(painted) => {
+            let lines = &painted.lines;
+            let pal = paint::Palette::from_kit(k);
             let line_comments: Vec<&ReviewComment> = r.comments_on(|a| a.hunk_id.as_deref() == Some(id) && a.start_line.is_some()).collect();
             // An edited draft's composer is drawn in place of its card (`comment_card`), not here.
             let composing =
@@ -1668,18 +1691,19 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
             let mut composer_placed = false;
             let mut body = col().w_full().py(2.0);
             for (i, l) in lines.iter().enumerate().take(HUNK_LINES) {
-                let commented = line_comments.iter().any(|cm| anchor_covers(&cm.anchor, &lines, i))
-                    || composing.is_some_and(|cp| anchor_covers(&cp.anchor, &lines, i));
-                body = body.child(diff_row(k, r, id, i, l, commented));
+                let commented = line_comments.iter().any(|cm| anchor_covers(&cm.anchor, lines, i))
+                    || composing.is_some_and(|cp| anchor_covers(&cp.anchor, lines, i));
+                let spans = painted.paint.get(i).map(|p| pal.spans(l.mark, p, l.text.len())).unwrap_or_default();
+                body = body.child(diff_row(k, r, id, i, l, spans, commented));
                 for (j, cm) in line_comments.iter().enumerate() {
-                    if !placed[j] && anchor_end_index(&cm.anchor, &lines) == Some(i) {
+                    if !placed[j] && anchor_end_index(&cm.anchor, lines) == Some(i) {
                         placed[j] = true;
                         body = body.child(col().w_full().px(10.0).py(4.0).child(comment_card(k, r, cm)));
                     }
                 }
                 if let Some(cp) = composing
                     && !composer_placed
-                    && anchor_end_index(&cp.anchor, &lines) == Some(i)
+                    && anchor_end_index(&cp.anchor, lines) == Some(i)
                 {
                     composer_placed = true;
                     body = body.child(col().w_full().px(10.0).py(4.0).child(composer(k, cp)));
@@ -1761,7 +1785,7 @@ fn file_head(k: &Kit, r: &Review, id: &str, comment_key: &str) -> El {
     c
 }
 
-fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine, commented: bool) -> El {
+fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine, spans: Vec<rune::Span>, commented: bool) -> El {
     let picked = r.selection.as_ref().is_some_and(|s| s.hunk == hunk && s.from <= i && i <= s.to);
     let (fill, mark_color) = match l.mark {
         '+' => (Some(k.c.success.bg), k.c.success.icon),
@@ -1784,7 +1808,10 @@ fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine, commented: 
         .child(num(l.old))
         .child(num(l.new))
         .child(text(l.mark.to_string()).font(k.ty.mono).color(mark_color).w(10.0))
-        .child(ui::para(text(if l.text.is_empty() { " ".to_string() } else { l.text.clone() }).font(k.ty.mono).color(k.c.text_base)).grow(1.0));
+        .child(
+            ui::para(text(if l.text.is_empty() { " ".to_string() } else { l.text.clone() }).font(k.ty.mono).color(k.c.text_base).spans(spans))
+                .grow(1.0),
+        );
     if picked {
         line = line.fill(k.c.info.bg).border_sides([0.0, 0.0, 0.0, 2.0], k.c.info.icon);
     } else if commented {
