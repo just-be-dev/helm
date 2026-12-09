@@ -10,8 +10,10 @@
 //!   libghostty-vt's encoder (which follows the program's cursor-key and keypad modes); ⌘V
 //!   pastes through the terminal's bracketed paste; other ⌘ chords stay the app's. Nothing typed
 //!   is logged or kept: it goes straight to the PTY.
-//! - Size: the card's width sets the columns; 16 rows, 30 while the program uses the alternate
-//!   screen (a full-screen program such as vim or top).
+//! - Size: the card's width sets the columns; 12 rows, 30 while the program uses the alternate
+//!   screen (a full-screen program such as vim or top). The wheel scrolls the scrollback.
+//! - Ended: the terminal stays in the card, collapsed to its last [`COLLAPSED`] lines; the card's
+//!   toggle shows them all again ([`Terminal::expanded`]).
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -27,7 +29,9 @@ use crate::pty::Event;
 use crate::state::App;
 
 /// Rows while the program draws line by line, and on the alternate screen.
-pub const ROWS: u16 = 16;
+pub const ROWS: u16 = 12;
+/// The lines an ended run keeps showing until the user expands it.
+pub const COLLAPSED: usize = 4;
 pub const ALT_ROWS: u16 = 30;
 /// Columns before the card was laid out, and the bounds a layout can set.
 pub const COLS: u16 = 100;
@@ -65,6 +69,10 @@ pub struct Terminal {
     pub alternate: bool,
     pub title: String,
     cols: u16,
+    /// An ended run shows all its lines, not only the last [`COLLAPSED`] (the card's toggle).
+    pub expanded: bool,
+    /// Wheel points not yet worth a whole row.
+    wheel: f32,
 }
 
 impl std::fmt::Debug for Terminal {
@@ -212,6 +220,8 @@ impl Terminal {
             alternate: false,
             title: String::new(),
             cols,
+            expanded: false,
+            wheel: 0.0,
         };
         t.refresh();
         t
@@ -305,13 +315,43 @@ impl Terminal {
     }
 
     /// The rows to draw: the whole screen while it runs (and for a full-screen program); once
-    /// it ended, up to the last row with something on it.
+    /// it ended, up to the last row with something on it, and only the last [`COLLAPSED`] of
+    /// those unless expanded.
     pub fn shown_rows(&self) -> Vec<Rc<GridRow>> {
         if self.exit.is_none() || self.alternate {
             return self.rows.clone();
         }
+        let used = self.used_rows();
+        let from = if self.expanded { 0 } else { used.saturating_sub(COLLAPSED) };
+        self.rows[from..used].to_vec()
+    }
+
+    /// The screen's rows up to the last one with something on it (at least one).
+    pub fn used_rows(&self) -> usize {
         let used = self.last.iter().rposition(|r| r.iter().any(|c| !c.text.trim().is_empty())).map_or(1, |i| i + 1);
-        self.rows[..used.min(self.rows.len())].to_vec()
+        used.min(self.rows.len())
+    }
+
+    /// An ended run has more lines than its collapsed view shows: the card offers the toggle.
+    pub fn collapsible(&self) -> bool {
+        self.exit.is_some() && !self.alternate && self.used_rows() > COLLAPSED
+    }
+
+    /// The wheel moved the content `dy` points (positive: down, so the view goes up into the
+    /// scrollback). False when there is nothing to scroll, so the page scrolls instead.
+    pub fn wheel(&mut self, dy: f32) -> bool {
+        if self.alternate || self.vt.scrollback_rows() == 0 {
+            return false;
+        }
+        self.wheel += dy;
+        let lines = (self.wheel / cell_size().1).trunc();
+        if lines != 0.0 {
+            self.wheel -= lines * cell_size().1;
+            self.vt.scroll(-(lines as isize));
+            self.last.clear();
+            self.refresh();
+        }
+        true
     }
 
     /// The screen as text (tests, the accessibility label of an ended run).
@@ -439,6 +479,11 @@ impl Terminals {
         self.runs.insert(key, t);
     }
 
+    /// Every run the app holds (running or ended), in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = (&RunKey, &Terminal)> {
+        self.runs.iter()
+    }
+
     /// Forgets the terminal of a run that ended.
     pub fn remove_ended(&mut self, key: &RunKey) {
         if self.runs.get(key).is_some_and(|t| !t.running()) {
@@ -541,6 +586,14 @@ pub fn view(t: &Terminal, key: &RunKey, el_key: &str) -> El {
                 }
             },
         );
+    let wk = key.clone();
+    boxed = boxed.on_wheel(move |s: &mut App, ev, tx| {
+        let used = s.terminals.get_mut(&wk).is_some_and(|t| t.wheel(ev.dy));
+        if used {
+            tx.instant();
+        }
+        used
+    });
     if t.running() {
         let (k1, k2) = (key.clone(), key.clone());
         boxed = boxed.focusable(true).autofocus().label("Terminal: type here to answer the command").on_key(
@@ -605,6 +658,30 @@ mod tests {
         assert!(!Rc::ptr_eq(&before[0], &t.rows[0]), "the row the cursor left is rebuilt");
         t.ended(0);
         assert_eq!(t.shown_rows().len(), 3, "an ended run shows up to its last line");
+        assert!(!t.collapsible(), "three lines fit the collapsed view");
+    }
+
+    #[test]
+    fn an_ended_run_collapses_to_its_last_lines_until_expanded() {
+        let mut t = Terminal::replay(30, ROWS, b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\n");
+        assert_eq!(t.shown_rows().len(), usize::from(ROWS), "running: the whole screen");
+        assert!(!t.collapsible(), "a running terminal does not collapse");
+        t.ended(1);
+        assert!(t.collapsible());
+        let shown = t.shown_rows();
+        assert_eq!(shown.len(), COLLAPSED, "collapsed: the last lines");
+        assert!(Rc::ptr_eq(&shown[0], &t.rows[2]), "the collapsed view starts at line three");
+        t.expanded = true;
+        assert_eq!(t.shown_rows().len(), 6, "expanded: every line it printed");
+    }
+
+    #[test]
+    fn the_wheel_scrolls_only_when_there_is_scrollback() {
+        let mut t = Terminal::replay(30, 4, b"a\r\nb\r\nc");
+        assert!(!t.wheel(40.0), "nothing to scroll: the page takes the wheel");
+        t.feed(b"\r\nd\r\ne\r\nf\r\ng");
+        assert!(t.wheel(cell_size().1 * 2.0));
+        assert_eq!(helm_vt::row_text(&t.last[0]).trim(), "b", "two rows up into the scrollback");
     }
 
     #[test]

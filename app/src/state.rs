@@ -1282,12 +1282,8 @@ impl App {
     }
 
     pub fn close_need(&mut self) {
-        // A finished inline run of an item helmd resolved has nowhere else to show: let it go.
-        if let Some(p) = self.need.take()
-            && self.need_item(&p.agent_id, &p.item_id).is_none()
-        {
-            self.terminals.remove_ended(&(p.agent_id, p.item_id));
-        }
+        // A finished inline run stays in the needs-you strip until dismissed there.
+        self.need = None;
     }
 
     /// Send the panel's answer (`needsYou.answer`). The panel closes when helmd took it; the item

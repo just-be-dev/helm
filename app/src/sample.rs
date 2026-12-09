@@ -1203,20 +1203,27 @@ pub fn proposed_panel(s: &mut App) {
     s.open_need("ops", "n-7");
 }
 
-/// `proposed`'s running command (n-6) as an inline run in the app, its card open in the answer
-/// panel with `screen` replayed into its terminal (`terminal_view.rs`; no process behind it).
+/// `proposed`'s running command (n-6) as an inline run in the app: its row in the needs-you
+/// strip grows into the terminal, `screen` replayed into it (`terminal_view.rs`; no process
+/// behind it). With `ended`, helmd has resolved the item and the run's copy keeps the row.
 fn inline_run<'a>(s: &'a mut App, screen: &str, ended: Option<i32>) -> &'a mut crate::terminal_view::Terminal {
     proposed(s);
     let status = s.status.as_mut().expect("proposed() sets status");
-    if let Some(item) = status.agents.iter_mut().find(|c| c.agent_id == "ops").and_then(|c| c.digest.needs_you.iter_mut().find(|i| i.id == "n-6"))
+    let ops = status.agents.iter_mut().find(|c| c.agent_id == "ops").expect("proposed() has Ops");
+    let mut kept = None;
+    if let Some(item) = ops.digest.needs_you.iter_mut().find(|i| i.id == "n-6")
         && let Some(run) = item.command.as_mut().and_then(|c| c.run.as_mut())
     {
         run.inline = true;
-        run.exit_code = ended.map(i64::from);
+        kept = Some(item.clone());
     }
-    s.open_need("ops", "n-6");
+    // An ended run's item is resolved: only the run's own copy keeps it in the strip.
+    if ended.is_some() {
+        ops.digest.needs_you.retain(|i| i.id != "n-6");
+    }
     let key = ("ops".to_string(), "n-6".to_string());
     let mut t = crate::terminal_view::Terminal::replay(84, crate::terminal_view::ROWS, screen.as_bytes());
+    t.item = kept;
     if let Some(code) = ended {
         t.ended(code);
     }
@@ -1259,7 +1266,8 @@ pub fn inline_fullscreen(s: &mut App) {
     inline_run(s, &screen, None);
 }
 
-/// An inline run that ended with exit 0: the terminal shrinks to its lines, the exit shows.
+/// An inline run that ended with exit 0: the terminal collapses to its last lines, the exit
+/// shows in the card's header, and Show all expands it.
 pub fn inline_ended(s: &mut App) {
     inline_run(
         s,
@@ -1268,6 +1276,18 @@ pub fn inline_ended(s: &mut App) {
         ),
         Some(0),
     );
+}
+
+/// `inline_ended` after Show all, with a failure (exit 1, in red): every line it left.
+pub fn inline_ended_expanded(s: &mut App) {
+    let t = inline_run(
+        s,
+        &format!(
+            "{PNPM}y\r\n\x1b[32m✓\x1b[0m 0041_add_episodes \x1b[90m(212 ms)\x1b[0m\r\n\x1b[31m✗\x1b[0m 0042_backfill_slugs: duplicate key value violates unique constraint \"episodes_slug_key\"\r\n"
+        ),
+        Some(1),
+    );
+    t.expanded = true;
 }
 
 /// The proposed commands of `proposed` in Ops's agent pane.

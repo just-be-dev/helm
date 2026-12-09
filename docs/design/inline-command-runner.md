@@ -152,7 +152,7 @@ There is no quit guard any more: quitting the app leaves the command running.
 * **Before the run:** the primary button is **Run** (inline). The secondary button **Open in
   terminal** keeps today's path exactly (the user's default terminal through NSWorkspace, such as
   Rex Launcher; never a hardcoded Terminal.app). **Decline** stays.
-* **While running:** the card grows a terminal view, the full card width by about 16 rows. It
+* **While running:** the card grows a terminal view, the full card width by about 12 rows. It
   grows to about 30 rows when the program switches to the alternate screen. The view takes
   keyboard focus at once, so a password prompt is ready to type into. The header shows
   `Running · zsh · ~/dir` and a **Stop** button (SIGINT, then SIGTERM after 2 s, then SIGKILL).

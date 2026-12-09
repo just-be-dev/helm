@@ -1883,10 +1883,12 @@ terminal* beside it keeps the external path above. Design and decisions:
   bindgen). Output wakes the UI thread once per batch (`Feed`); each update copies the screen and
   rebuilds only changed rows as Rune `GridRow`s (ASCII as one styled line, wide or non-ASCII cells
   pinned to their columns, backgrounds and the cursor as fills), drawn with Rune's `grid`. The
-  card's width sets the columns (`on_layout`); 16 rows, 30 on the alternate screen. Keys: text as
-  UTF-8, named keys and Ctrl chords through libghostty's encoder (cursor-key and keypad modes),
-  ⌘V as a (bracketed when asked) paste; other ⌘ chords stay the app's. Starting a run opens the
-  answer panel and focuses its terminal.
+  card's width sets the columns (`on_layout`); 12 rows, 30 on the alternate screen; the wheel
+  scrolls the scrollback. Keys: text as UTF-8, named keys and Ctrl chords through libghostty's
+  encoder (cursor-key and keypad modes), ⌘V as a (bracketed when asked) paste; other ⌘ chords
+  stay the app's. Run grows the terminal **in the card that was clicked** (the needs-you strip's
+  row, the agent pane's card, or the answer panel's) and focuses it there; no panel opens. The
+  card's header shows `running`, then `exit N` in green or red; Stop sits under the terminal.
 - **Secrets.** The card shows *Typing is hidden* while the program reads with echo off and
   canonical mode on (`tcgetattr` on the PTY: a password or 2FA prompt; full-screen programs turn
   canonical mode off too). Echo off means the typed text is not in the output, so it is in neither
@@ -1894,8 +1896,9 @@ terminal* beside it keeps the external path above. Design and decisions:
   drawn screen for it.
 - **After the run.** helmd cleans the tail as for external runs (last `COMMAND_TAIL_LINES` = 40
   lines, at most `COMMAND_TAIL_CHARS` = 3000 characters, escape codes and carriage returns
-  removed) and resolves the item. The terminal keeps a copy of the item, so the open panel goes on
-  showing the finished screen with `Ran · exit N`; closing the panel forgets it.
+  removed) and resolves the item. The terminal keeps a copy of the item, so the needs-you strip
+  keeps the row (`feed::kept_runs`) with the finished screen, collapsed to its last 4 lines
+  (Show all / Collapse), until the user clicks Dismiss.
 - **Quitting.** ⌘Q (the app's own Quit item) asks first while a command runs ("Keep running" /
   "Quit"); quitting hangs the runs up (SIGHUP, exit 129). Rune's `on_quit` cannot veto a quit, so a
   quit from elsewhere (the Dock) hangs them up without asking.
@@ -1907,7 +1910,7 @@ terminal* beside it keeps the external path above. Design and decisions:
   `test/supervisor/commands.test.ts`: inline notes, lost runs by pid. `test/live/inline-run.live.ts`
   (no model calls): a real helmd and the built app clicking Run, typing a password and checking
   the agent's note. Sample scenes `inline-running`, `inline-password`, `inline-fullscreen`,
-  `inline-ended`.
+  `inline-ended`, `inline-ended-expanded`.
 
 ## Recent work
 

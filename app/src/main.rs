@@ -268,6 +268,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("inline-password", sample::inline_password),
     scene("inline-fullscreen", sample::inline_fullscreen),
     scene("inline-ended", sample::inline_ended),
+    scene("inline-ended-expanded", sample::inline_ended_expanded),
     scene("agent", sample::agent),
     scene("agent-purpose-edit", sample::agent_purpose_edit),
     scene("agent-purpose-placeholder", sample::agent_purpose_placeholder),

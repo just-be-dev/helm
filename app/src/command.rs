@@ -173,8 +173,10 @@ impl App {
     }
 
     /// Run on a command card: in the card's own terminal (`inline`), or in the user's terminal
-    /// app ("Open in terminal", see the module docs).
-    pub fn run_proposed(&mut self, agent_id: &str, item_id: &str, inline: bool) {
+    /// app ("Open in terminal", see the module docs). `card` is the element key of the card the
+    /// click came from: the terminal grows in that card and takes the keyboard there. Without
+    /// one (no card on screen), the item's answer panel opens to show the run.
+    pub fn run_proposed(&mut self, agent_id: &str, item_id: &str, inline: bool, card: Option<String>) {
         let Some((item, c)) = self.open_command(agent_id, item_id) else { return };
         if c.run.is_some() || c.declined.is_some() {
             return;
@@ -222,11 +224,14 @@ impl App {
                 Ok(()) => {
                     s.commands.finish(&cid, &iid, None);
                     if inline {
-                        // The run's terminal is in the item's panel: open it and type there.
-                        if s.need.as_ref().is_none_or(|p| p.agent_id != cid || p.item_id != iid) {
-                            s.open_need(&cid, &iid);
-                        }
-                        tx.focus_when_shown(crate::terminal_view::focus_key("need-command"), false);
+                        // The run's terminal grows in the card that was clicked: type there.
+                        let card = card.unwrap_or_else(|| {
+                            if s.need.as_ref().is_none_or(|p| p.agent_id != cid || p.item_id != iid) {
+                                s.open_need(&cid, &iid);
+                            }
+                            "need-command".to_string()
+                        });
+                        tx.focus_when_shown(crate::terminal_view::focus_key(&card), false);
                     }
                 }
                 Err(e) => {
@@ -294,6 +299,13 @@ impl App {
                 }
                 Err(_) => self.terminals.unreachable(key),
             }
+        }
+    }
+
+    /// The card's Show all / Collapse under an ended inline run.
+    pub fn toggle_run_lines(&mut self, key: &crate::terminal_view::RunKey) {
+        if let Some(t) = self.terminals.get_mut(key) {
+            t.expanded = !t.expanded;
         }
     }
 
@@ -379,6 +391,89 @@ pub enum Tone {
     Quiet,
 }
 
+/// What a card shows of its inline run (the card's states, besides the proposal's phase).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunView {
+    /// No run in the app's terminal: Run not clicked yet, or it ran elsewhere.
+    Idle,
+    Running,
+    /// Ended: `expanded` once the user asked for every line; `collapsible` when there are more
+    /// lines than the collapsed view shows.
+    Exited {
+        code: i32,
+        expanded: bool,
+        collapsible: bool,
+    },
+}
+
+pub fn run_view(t: Option<&crate::terminal_view::Terminal>) -> RunView {
+    match t {
+        None => RunView::Idle,
+        Some(t) if t.running() => RunView::Running,
+        Some(t) => RunView::Exited { code: t.exit.unwrap_or(-1), expanded: t.expanded, collapsible: t.collapsible() },
+    }
+}
+
+/// The run's state in the card's header, where the eye lands: running, or its exit in green or red.
+pub fn run_state(k: &Kit, key: &str, v: RunView) -> Option<El> {
+    match v {
+        RunView::Idle => None,
+        RunView::Running => Some(Badge::new("running").variant(BadgeVariant::Accent).build(k).key(format!("{key}-state"))),
+        RunView::Exited { code, .. } => {
+            Some(text(format!("exit {code}")).key(format!("{key}-state")).font(k.ty.small_medium.mono()).color(if code == 0 {
+                k.c.success.icon
+            } else {
+                k.c.danger.icon
+            }))
+        }
+    }
+}
+
+/// An inline run in a card (the command card and the needs-you strip's row): the hidden-typing
+/// note while a prompt reads with echo off, the terminal, and Show all / Collapse once it ended.
+pub fn run_block(k: &Kit, key: &str, run_key: &crate::terminal_view::RunKey, t: Option<&crate::terminal_view::Terminal>) -> Option<El> {
+    let t = t?;
+    let mut c = col().w_full().gap(8.0);
+    if t.hidden {
+        c = c.child(
+            row()
+                .key(format!("{key}-hidden"))
+                .gap(6.0)
+                .center_y()
+                .child(Badge::new("\u{1f512} Typing is hidden").variant(BadgeVariant::Accent).build(k))
+                .child(ui::line(text("What you type here is not shown and never goes to the proposer.").font(k.ty.small).color(k.c.text_faint))),
+        );
+    }
+    c = c.child(crate::terminal_view::view(t, run_key, key));
+    Some(c.children(lines_toggle(k, key, run_key, t)))
+}
+
+/// Show all / Collapse under an ended run with more lines than its collapsed view.
+fn lines_toggle(k: &Kit, key: &str, run_key: &crate::terminal_view::RunKey, t: &crate::terminal_view::Terminal) -> Option<El> {
+    if !t.collapsible() {
+        return None;
+    }
+    let hidden = t.used_rows() - crate::terminal_view::COLLAPSED;
+    let (label, help) = if t.expanded {
+        ("Collapse".to_string(), "Show only the last lines")
+    } else {
+        (format!("Show all ({hidden} more)"), "Show every line the command left on its screen")
+    };
+    let rk = run_key.clone();
+    Some(
+        row().w_full().child(
+            Button::new(label)
+                .icon(if t.expanded { &glyphs::CHEVRON_UP } else { &glyphs::CHEVRON_DOWN })
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .help(help)
+                .on_press(move |s: &mut App| s.toggle_run_lines(&rk))
+                .build(k)
+                .key(format!("{key}-lines")),
+        ),
+    )
+}
+
 /// The command card: `title` (the item's text), why, the command verbatim, where it runs, who
 /// proposed it, its outcome, Copy in its header, and Run / Decline while it is open. `key` keys its elements.
 #[allow(clippy::too_many_arguments)]
@@ -403,13 +498,19 @@ pub fn card(s: &App, k: &Kit, key: &str, agent_id: &str, agent_name: &str, item_
         .on_press(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
         .build(k)
         .key(format!("{key}-copy"));
-    let head = row()
+    let run_key = (agent_id.to_string(), item_id.to_string());
+    let term = s.terminals.get(&run_key);
+    let mut head = row()
         .w_full()
         .gap(8.0)
         .center_y()
         .flex_wrap()
         .child(text("$").font(k.ty.ui_medium.mono()).color(if open { k.c.warning.icon } else { k.c.text_faint }))
-        .child(ui::line(text(title.to_string()).font(k.ty.ui_medium).color(if open { k.c.text_base } else { k.c.text_muted })).grow(1.0).shrink())
+        .child(ui::line(text(title.to_string()).font(k.ty.ui_medium).color(if open { k.c.text_base } else { k.c.text_muted })).grow(1.0).shrink());
+    if let Some(state) = run_state(k, key, run_view(term)) {
+        head = head.child(state);
+    }
+    let head = head
         .child(Badge::new(interpreter(&c.shell)).variant(BadgeVariant::Neutral).build(k))
         .child(crate::feed::header_actions(format!("{key}-icons")).child(copy));
     body = body.child(head);
@@ -469,19 +570,8 @@ pub fn card(s: &App, k: &Kit, key: &str, agent_id: &str, agent_name: &str, item_
             );
         }
     }
-    let run_key = (agent_id.to_string(), item_id.to_string());
-    if let Some(t) = s.terminals.get(&run_key) {
-        if t.hidden {
-            body = body.child(
-                row()
-                    .key(format!("{key}-hidden"))
-                    .gap(6.0)
-                    .center_y()
-                    .child(Badge::new("🔒 Typing is hidden").variant(BadgeVariant::Accent).build(k))
-                    .child(ui::line(text("What you type here is not shown and never goes to the proposer.").font(k.ty.small).color(k.c.text_faint))),
-            );
-        }
-        body = body.child(crate::terminal_view::view(t, &run_key, key));
+    if let Some(run) = run_block(k, key, &run_key, term) {
+        body = body.child(run);
     }
     if let Some(e) = s.commands.error(agent_id, item_id) {
         body = body.child(ui::para(text(e.to_string()).key(format!("{key}-error")).font(k.ty.small).color(k.c.danger.icon)));
@@ -528,7 +618,7 @@ fn actions(s: &App, k: &Kit, key: &str, agent_id: &str, item_id: &str, c: &Comma
         );
     }
     if ph == Phase::Proposed {
-        let (cid, iid) = (agent_id.to_string(), item_id.to_string());
+        let (cid, iid, card) = (agent_id.to_string(), item_id.to_string(), key.to_string());
         bar = bar.child(
             Button::new(if busy { "Starting…" } else { "Run" })
                 .icon(&glyphs::TRIANGLE_RIGHT)
@@ -536,7 +626,7 @@ fn actions(s: &App, k: &Kit, key: &str, agent_id: &str, item_id: &str, c: &Comma
                 .control_size(ControlSize::Small)
                 .disabled(busy || offline)
                 .help("Run it now here, in this card; you see its output and can answer its prompts")
-                .on_press(move |s: &mut App| s.run_proposed(&cid, &iid, true))
+                .on_press(move |s: &mut App| s.run_proposed(&cid, &iid, true, Some(card.clone())))
                 .build(k)
                 .key(format!("{key}-run")),
         );
@@ -548,7 +638,7 @@ fn actions(s: &App, k: &Kit, key: &str, agent_id: &str, item_id: &str, c: &Comma
                 .control_size(ControlSize::Small)
                 .disabled(busy || offline)
                 .help(format!("Run it in {app} instead; the result still goes back"))
-                .on_press(move |s: &mut App| s.run_proposed(&cid, &iid, false))
+                .on_press(move |s: &mut App| s.run_proposed(&cid, &iid, false, None))
                 .build(k)
                 .key(format!("{key}-external")),
         );
@@ -653,6 +743,45 @@ mod tests {
     }
 
     #[test]
+    fn the_card_follows_its_inline_run_idle_running_exited_and_expanded() {
+        use crate::terminal_view::{COLLAPSED, ROWS, Terminal};
+        let mut s = app_with(json!({}), true);
+        let key = ("ops".to_string(), "n1".to_string());
+        assert_eq!(run_view(s.terminals.get(&key)), RunView::Idle, "before Run: no terminal");
+        s.terminals.insert(key.clone(), Terminal::replay(40, ROWS, b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7"));
+        assert_eq!(run_view(s.terminals.get(&key)), RunView::Running);
+        assert_eq!(s.terminals.get(&key).unwrap().shown_rows().len(), usize::from(ROWS), "running: the whole terminal");
+        s.terminals.get_mut(&key).unwrap().ended(1);
+        assert_eq!(run_view(s.terminals.get(&key)), RunView::Exited { code: 1, expanded: false, collapsible: true });
+        assert_eq!(s.terminals.get(&key).unwrap().shown_rows().len(), COLLAPSED, "exited: collapsed to the last lines");
+        s.toggle_run_lines(&key);
+        assert_eq!(run_view(s.terminals.get(&key)), RunView::Exited { code: 1, expanded: true, collapsible: true });
+        assert_eq!(s.terminals.get(&key).unwrap().shown_rows().len(), 7, "expanded: every line");
+        s.toggle_run_lines(&key);
+        assert_eq!(s.terminals.get(&key).unwrap().shown_rows().len(), COLLAPSED, "collapsed again");
+    }
+
+    #[test]
+    fn an_ended_run_keeps_its_row_after_helmd_resolves_the_item_until_dismissed() {
+        use crate::terminal_view::{ROWS, Terminal};
+        let mut s = app_with(json!({ "run": { "startedAt": "x", "cwd": "/tmp", "resultDir": "/r", "inline": true } }), true);
+        let key = ("ops".to_string(), "n1".to_string());
+        let mut t = Terminal::replay(40, ROWS, b"done");
+        t.item = s.need_item("ops", "n1").cloned();
+        s.terminals.insert(key.clone(), t);
+        assert!(crate::feed::kept_runs(&s).is_empty(), "open: the item's own row shows it");
+        s.terminals.get_mut(&key).unwrap().ended(0);
+        s.status.as_mut().unwrap().agents[0].digest.needs_you.clear();
+        let kept = crate::feed::kept_runs(&s);
+        assert_eq!(kept.len(), 1, "resolved: the run's copy keeps the row");
+        assert_eq!(kept[0].2.command.as_ref().and_then(|c| c.run.as_ref()).and_then(|r| r.exit_code), Some(0));
+        s.close_need();
+        assert_eq!(crate::feed::kept_runs(&s).len(), 1, "closing a panel does not drop it");
+        s.terminals.remove_ended(&key);
+        assert!(crate::feed::kept_runs(&s).is_empty(), "Dismiss drops it");
+    }
+
+    #[test]
     fn the_user_can_only_turn_sharing_off() {
         let mut s = app_with(json!({}), true);
         let c = s.need_item("ops", "n1").unwrap().command.clone().unwrap();
@@ -671,23 +800,23 @@ mod tests {
     fn run_needs_helmd_and_fires_once() {
         // Offline: nothing is sent, the card says why.
         let mut s = app_with(json!({}), false);
-        s.run_proposed("ops", "n1", true);
+        s.run_proposed("ops", "n1", true, None);
         assert!(!s.commands.pending("ops", "n1"));
         assert_eq!(s.commands.error("ops", "n1"), Some("not connected to helmd"));
         // Connected: the click is in flight until helmd answers; a second click does nothing.
         let mut s = app_with(json!({}), true);
-        s.run_proposed("ops", "n1", true);
+        s.run_proposed("ops", "n1", true, None);
         assert!(s.commands.pending("ops", "n1"));
         assert!(!s.commands.start("ops", "n1"), "already in flight");
         // A command that already ran or was declined is not run again.
         for extra in [json!({ "run": { "startedAt": "x", "cwd": "/tmp", "resultDir": "/r" } }), json!({ "declined": { "at": "x" } })] {
             let mut s = app_with(extra, true);
-            s.run_proposed("ops", "n1", true);
+            s.run_proposed("ops", "n1", true, None);
             assert!(!s.commands.pending("ops", "n1"));
         }
         // An item that is not a proposed command is not run.
         let mut s = app_with(json!({}), true);
-        s.run_proposed("ops", "nope", true);
+        s.run_proposed("ops", "nope", true, None);
         assert!(!s.commands.pending("ops", "nope"));
     }
 

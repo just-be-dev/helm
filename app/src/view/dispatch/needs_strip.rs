@@ -13,14 +13,21 @@ use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Dialog, 
 /// What agents need from the user, above the composer: one row per item (⚑ open, ✓ answered
 /// and waiting for its agent); a row opens the answer panel. Absent when nothing is asked.
 pub(super) fn needs_strip(s: &App, k: &Kit) -> Option<El> {
-    let list = needs::entries(s.agent_digests());
+    // Inline runs whose item helmd resolved stay until dismissed (`feed::kept_runs`).
+    let kept = crate::feed::kept_runs(s);
+    let mut list = needs::entries(s.agent_digests());
+    list.extend(kept.iter().map(|(agent_id, agent_name, item)| needs::Need { agent_id, agent_name, item }));
     // Nothing open or answered: no strip. ("Sent to …" is a note above the composer, `notice.rs`.)
     if list.is_empty() {
         return None;
     }
     let now = needs::now();
-    let open = list.iter().filter(|n| !n.answered()).count();
-    let answered = list.len() - open;
+    // A kept run whose command ended waits on nobody.
+    let open = list
+        .iter()
+        .filter(|n| !n.answered() && !n.item.command.as_ref().is_some_and(|c| matches!(crate::command::phase(c), crate::command::Phase::Ended(_))))
+        .count();
+    let answered = list.iter().filter(|n| n.answered()).count();
     let mut title = Vec::new();
     if open > 0 {
         title.push(format!("{open} need{} you", if open == 1 { "s" } else { "" }));
@@ -38,6 +45,11 @@ pub(super) fn needs_strip(s: &App, k: &Kit) -> Option<El> {
     let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(2.0).px(12.0).py(8.0).child(head);
     const MAX_ROWS: usize = 4;
     for n in list.iter().take(MAX_ROWS) {
+        if n.item.command.is_some() {
+            // A proposed command is a card here too: Run turns it into its terminal in place.
+            c = c.child(crate::feed::pinned_row(s, k, n, now));
+            continue;
+        }
         let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
         let selected = s.need.as_ref().is_some_and(|p| p.agent_id == n.agent_id && p.item_id == n.item.id);
         let (mark, ink) = if n.answered() { ("✓", k.c.success.icon) } else { ("⚑", k.c.warning.icon) };

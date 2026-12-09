@@ -24,8 +24,8 @@ use crate::command::{self, Phase};
 use crate::links;
 use crate::needs::{self, ItemState};
 use crate::protocol::{
-    AgentDigest, DispatchItem, DispatchNotice, HandoffDetails, ImageRef, NeedsYouDetails, NoticeDetails, OutputFile, ReplyDetails, ReplyQuestion,
-    RoutedDetails, details,
+    AgentDigest, DigestItem, DispatchItem, DispatchNotice, HandoffDetails, ImageRef, NeedsYouDetails, NoticeDetails, OutputFile, ReplyDetails,
+    ReplyQuestion, RoutedDetails, details,
 };
 use crate::state::{App, Entry};
 use crate::ui::{self, plain};
@@ -1627,16 +1627,19 @@ fn lines_view(s: &App, k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
 /// click answers), proposed commands with Run / Copy / Decline, answered items quiet until their
 /// agent resolves them. None when nothing needs you.
 pub fn pinned(s: &App, k: &Kit) -> Option<El> {
-    let list = needs::entries(s.agent_digests());
+    let kept = kept_runs(s);
+    let mut list = needs::entries(s.agent_digests());
+    list.extend(kept.iter().map(|(agent_id, agent_name, item)| needs::Need { agent_id, agent_name, item }));
     if list.is_empty() {
         return None;
     }
     let now = needs::now();
-    let open = list.iter().filter(|n| !n.answered()).count();
+    let open =
+        list.iter().filter(|n| !n.answered() && !n.item.command.as_ref().is_some_and(|c| matches!(command::phase(c), Phase::Ended(_)))).count();
     let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(8.0).px(12.0).py(10.0);
     if !list.is_empty() {
         let mut title = vec![if open > 0 { format!("{open} need{} your call", if open == 1 { "s" } else { "" }) } else { String::new() }];
-        let answered = list.len() - open;
+        let answered = list.iter().filter(|n| n.answered()).count();
         if answered > 0 {
             title.push(format!("{answered} answered, waiting for the captain"));
         }
@@ -1658,7 +1661,8 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
     let boxed = col()
         .key("needs-scroll")
         .w_full()
-        .max_h(340.0)
+        // Room for an inline run's terminal (`command::run_block`) under its command.
+        .max_h(if list.iter().any(|n| s.terminals.get(&(n.agent_id.to_string(), n.item.id.clone())).is_some()) { 480.0 } else { 340.0 })
         .scroll(ScrollSpec { stick_bottom: false })
         .child(c)
         .max_w(820.0)
@@ -1668,7 +1672,95 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
     Some(col().w_full().items_center().px(20.0).pt(6.0).child(boxed))
 }
 
-fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
+/// A pinned command row's buttons: Run / Open in terminal / Details / Decline while proposed;
+/// Stop while it runs in the row's terminal; Dismiss once a kept run (its item resolved) ended.
+fn command_acts(s: &App, k: &Kit, n: &needs::Need<'_>, key: &str, ph: Phase, term: Option<&crate::terminal_view::Terminal>) -> El {
+    let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
+    let busy = s.commands.pending(n.agent_id, &n.item.id);
+    let offline = !s.connected();
+    let mut acts = row().gap(6.0).pl(20.0).center_y().flex_wrap();
+    if ph == Phase::Proposed {
+        let (c2, i2, card) = (cid.clone(), iid.clone(), key.to_string());
+        acts = acts.child(
+            small_button(if busy { "Starting…" } else { "Run" }, ButtonVariant::Submit)
+                .icon(&glyphs::TRIANGLE_RIGHT)
+                .disabled(busy || offline)
+                .help("Run it now here: this row becomes its terminal, where you can answer its prompts")
+                .on_press(move |s: &mut App| s.run_proposed(&c2, &i2, true, Some(card.clone())))
+                .build(k)
+                .key(format!("{key}-run")),
+        );
+        let (c2, i2) = (cid.clone(), iid.clone());
+        acts = acts.child(
+            small_button("Open in terminal", ButtonVariant::Outline)
+                .disabled(busy || offline)
+                .help(format!("Run it in {} instead; the result still goes back", crate::run::terminal_name()))
+                .on_press(move |s: &mut App| s.run_proposed(&c2, &i2, false, None))
+                .build(k)
+                .key(format!("{key}-external")),
+        );
+    } else if term.is_none()
+        && let Some((mark, words, _)) = n.item.command.as_ref().and_then(command::outcome)
+    {
+        acts = acts.child(ui::line(text(format!("{mark} {words}")).font(k.ty.small).color(k.c.text_accent)));
+    }
+    let (c2, i2) = (cid.clone(), iid.clone());
+    acts = acts.child(
+        small_button("Details…", ButtonVariant::Ghost)
+            .help("Why, where it runs, who proposed it, and whether its output goes back")
+            .on_press(move |s: &mut App| s.open_need(&c2, &i2))
+            .build(k)
+            .key(format!("{key}-details")),
+    );
+    if let Some(t) = term.filter(|t| t.running()) {
+        let (c2, i2) = (cid, iid);
+        return acts.child(el().grow(1.0)).child(
+            small_button(if t.stopping() { "Stopping…" } else { "Stop" }, ButtonVariant::GhostMuted)
+                .disabled(t.stopping())
+                .help("Interrupt the command (Ctrl-C), then end it if it does not stop")
+                .on_press(move |s: &mut App| s.stop_inline(&c2, &i2))
+                .build(k)
+                .key(format!("{key}-stop")),
+        );
+    }
+    if s.need_item(n.agent_id, &n.item.id).is_none() {
+        // A kept run: helmd resolved the item, so only the strip still shows it.
+        let rk = (cid, iid);
+        return acts.child(
+            small_button("Dismiss", ButtonVariant::GhostMuted)
+                .help("Remove the finished run from here")
+                .on_press(move |s: &mut App| s.terminals.remove_ended(&rk))
+                .build(k)
+                .key(format!("{key}-dismiss")),
+        );
+    }
+    let (c2, i2) = (cid, iid);
+    acts.child(
+        small_button(if ph == Phase::Running { "Stop waiting" } else { "Decline" }, ButtonVariant::GhostMuted)
+            .disabled(busy || offline)
+            .on_press(move |s: &mut App| s.decline_proposed(&c2, &i2))
+            .build(k)
+            .key(format!("{key}-decline")),
+    )
+}
+
+/// Inline runs whose item helmd already resolved: the strip keeps their row (with the finished
+/// terminal and its exit) until the user dismisses it. (agent id, agent name, the kept item.)
+pub(crate) fn kept_runs(s: &App) -> Vec<(String, String, DigestItem)> {
+    let mut kept: Vec<_> = s
+        .terminals
+        .iter()
+        .filter(|((agent, item), t)| t.item.is_some() && s.need_item(agent, item).is_none())
+        .filter_map(|((agent, item), _)| {
+            let name = s.agent_digests().iter().find(|d| &d.agent_id == agent).map_or_else(|| agent.clone(), |d| d.name.clone());
+            Some((agent.clone(), name, s.command_item(agent, item)?))
+        })
+        .collect();
+    kept.sort_by(|a, b| (&a.0, &a.2.id).cmp(&(&b.0, &b.2.id)));
+    kept
+}
+
+pub(crate) fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
     let key = format!("need-{}-{}", n.agent_id, n.item.id);
     let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
     let quiet = s.need.as_ref().filter(|p| p.quiet && p.agent_id == n.agent_id && p.item_id == n.item.id);
@@ -1694,18 +1786,23 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
     };
     let mut r = col().key(key.clone()).w_full().gap(6.0).px(6.0).py(4.0).radius(8.0).hover_group();
     if let Some(cmd) = &n.item.command {
-        // A proposed command: the exact command, and the card's buttons (`command.rs`).
+        // A proposed command: the exact command, and the card's buttons (`command.rs`). After
+        // Run the row grows into the run's terminal (`command::run_block`), its state in the
+        // header (running, or the exit in green or red).
         let ph = command::phase(cmd);
+        let run_key = (cid.clone(), iid.clone());
+        let term = s.terminals.get(&run_key);
         let copied = cmd.command.clone();
         let copy = icon_action(&glyphs::COPY, "Copy", "Copy the command")
             .on_press(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
             .build(k)
             .key(format!("{key}-copy"));
+        let state = command::run_state(k, &key, command::run_view(term));
         r = r
             .child(head(
                 "$",
                 if ph == Phase::Proposed { k.c.warning.icon } else { k.c.text_accent },
-                link.into_iter().chain([copy]).chain(conversation_action(k, &key, n.agent_id, n.item)).collect(),
+                state.into_iter().chain(link).chain([copy]).chain(conversation_action(k, &key, n.agent_id, n.item)).collect(),
             ))
             .child(
                 text(cmd.command.clone())
@@ -1721,49 +1818,10 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
                     .fill(k.c.surface_raised_base)
                     .ml(20.0),
             );
-        let busy = s.commands.pending(n.agent_id, &n.item.id);
-        let offline = !s.connected();
-        let mut acts = row().gap(6.0).pl(20.0).center_y().flex_wrap();
-        if ph == Phase::Proposed {
-            let (c2, i2) = (cid.clone(), iid.clone());
-            acts = acts.child(
-                small_button(if busy { "Opening…" } else { "Run" }, ButtonVariant::Submit)
-                    .icon(&glyphs::TRIANGLE_RIGHT)
-                    .disabled(busy || offline)
-                    .help("Run it now here, in the command's card, where you can answer its prompts")
-                    .on_press(move |s: &mut App| s.run_proposed(&c2, &i2, true))
-                    .build(k)
-                    .key(format!("{key}-run")),
-            );
-            let (c2, i2) = (cid.clone(), iid.clone());
-            acts = acts.child(
-                small_button("Open in terminal", ButtonVariant::Outline)
-                    .disabled(busy || offline)
-                    .help(format!("Run it in {} instead; the result still goes back", crate::run::terminal_name()))
-                    .on_press(move |s: &mut App| s.run_proposed(&c2, &i2, false))
-                    .build(k)
-                    .key(format!("{key}-external")),
-            );
-        } else if let Some((mark, words, _)) = command::outcome(cmd) {
-            acts = acts.child(ui::line(text(format!("{mark} {words}")).font(k.ty.small).color(k.c.text_accent)));
+        if let Some(run) = command::run_block(k, &key, &run_key, term) {
+            r = r.child(run.pl(20.0));
         }
-        let (c2, i2) = (cid.clone(), iid.clone());
-        acts = acts.child(
-            small_button("Details…", ButtonVariant::Ghost)
-                .help("Why, where it runs, who proposed it, and whether its output goes back")
-                .on_press(move |s: &mut App| s.open_need(&c2, &i2))
-                .build(k)
-                .key(format!("{key}-details")),
-        );
-        let (c2, i2) = (cid.clone(), iid.clone());
-        acts = acts.child(
-            small_button(if ph == Phase::Running { "Stop waiting" } else { "Decline" }, ButtonVariant::GhostMuted)
-                .disabled(busy || offline)
-                .on_press(move |s: &mut App| s.decline_proposed(&c2, &i2))
-                .build(k)
-                .key(format!("{key}-decline")),
-        );
-        r = r.child(acts);
+        r = r.child(command_acts(s, k, n, &key, ph, term));
         if let Some(e) = s.commands.error(n.agent_id, &n.item.id) {
             r = r.child(ui::para(text(e.to_string()).font(k.ty.small).color(k.c.danger.icon)).pl(20.0));
         }
