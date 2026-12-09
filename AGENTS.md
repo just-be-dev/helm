@@ -146,7 +146,10 @@ integration session can reconcile parallel branches.
 - Each checkout builds into its own `app/target` (`CARGO_TARGET_DIR`, set by mise). Run cargo
   through `bash scripts/cargo.sh cargo …` (every `app:*` task does): it seeds a new target with an
   APFS clone of a warm one (seconds) and queues behind a machine-wide gate of `HELM_CARGO_JOBS`
-  (default 2) cargo jobs, printing "waiting for a cargo slot". A bare `cargo` in a fresh worktree
+  (default 2) cargo jobs, printing "waiting for a cargo slot". The heavy tasks (`check`,
+  `check:all`, `app:check`, `app:build`/`overflow`/`snap`) instead queue on one machine-wide gate,
+  `scripts/gate.sh`: `HELM_CHECK_JOBS` (default 3, 0 = off) at once, at nice 5, printing "waiting
+  for a check slot"; cargo inside one skips its own gate. A bare `cargo` in a fresh worktree
   builds from cold (minutes). `mise run app:prune` deletes stale build output.
 - Headless runs (`--snap`, `--script`, `--tree`) never connect to helmd unless `HELM_APP_CONNECT=1`;
   sample scenes live in `app/src/sample.rs`. Check visual changes with `mise run app:snap`.

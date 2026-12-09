@@ -44,8 +44,16 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
             .child(dot(if a.queued() || a.paused() { k.c.text_faint } else { k.c.text_accent }))
             .child(text(a.label()).font(k.ty.small_medium).color(k.c.text_base).truncate().w(150.0).shrink());
         let r = if a.paused() { r.child(Badge::new("paused").variant(BadgeVariant::Subtle).build(k)) } else { r };
+        // The thread's own progress line (`progress` tool) stands in for the live step, which the
+        // inspector still shows.
+        let now_line = match &a.progress {
+            Some(p) if !a.paused() => {
+                text(p.text.clone()).key(format!("activity-progress-{}", a.thread_id)).font(k.ty.small_medium).color(k.c.text_base)
+            }
+            _ => text(if a.paused() { String::new() } else { a.doing.clone() }).font(k.ty.small).color(doing_color),
+        };
         let r = r
-            .child(text(if a.paused() { String::new() } else { a.doing.clone() }).font(k.ty.small).color(doing_color).truncate().grow(1.0).shrink())
+            .child(now_line.truncate().grow(1.0).shrink())
             .child(text(a.info(now)).font(k.ty.small.mono()).color(k.c.text_faint).truncate().max_w(120.0).shrink());
         rows = rows.child(r);
     }
@@ -81,5 +89,16 @@ mod tests {
             assert!(rt.find(&format!("activity-t-{i}")).is_some(), "row {i} shown");
         }
         assert!(rt.find("activity-more").is_none(), "no expand button");
+    }
+
+    #[test]
+    fn a_progress_line_shows_in_its_row() {
+        let mut s = App::default();
+        s.activity = threads(2);
+        s.activity[1].progress = Some(crate::protocol::ThreadProgress { text: "tests green".into(), ..Default::default() });
+        let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+        settle(&mut rt);
+        assert!(rt.find("activity-progress-t-1").is_some(), "the progress line shows");
+        assert!(rt.find("activity-progress-t-0").is_none(), "none without one");
     }
 }

@@ -1299,6 +1299,7 @@ pub struct Thread {
     pub resumed_after_restart: Option<String>,
     pub waiting_for_network: Option<String>,
     pub network_error: Option<String>,
+    pub progress: Option<ThreadProgress>,
     pub usage: ThreadUsage,
     pub created_at: String,
     pub updated_at: String,
@@ -1351,6 +1352,15 @@ pub struct ThreadPause {
     pub reason: String,
     pub since: String,
     pub mid_run: bool,
+}
+
+/// `ThreadProgress`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadProgress {
+    pub text: String,
+    pub image: Option<String>,
+    pub at: String,
 }
 
 /// `ThreadReadResult`.

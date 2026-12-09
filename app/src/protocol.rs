@@ -175,6 +175,8 @@ pub struct HelmEvent {
     pub failed: bool,
     /// `artifact.comment`: a question on `artifact_id`, as stored, with its replies.
     pub comment: Option<ArtifactComment>,
+    /// `thread.progress`: the thread's new progress line.
+    pub progress: Option<crate::protocol::ThreadProgress>,
 }
 
 // ---------------------------------------------------------------- artifacts (src/protocol/artifacts.ts)

@@ -2176,7 +2176,16 @@ old shared `~/.cache/helm/cargo-target`. A worktree's first `app:check` then rec
 own crates (about 20 s instead of minutes), and parallel worktrees no longer wait on one target's
 lock. `scripts/cargo.sh` also gates cargo machine-wide: at most `HELM_CARGO_JOBS` (default 2; 0
 turns the gate off) cargo jobs run at once, the rest print "waiting for a cargo slot" and queue
-(flocks on `~/.cache/helm/cargo-slots/`). `mise run app:prune [-- --dry-run]` deletes stale output
+(flocks on `~/.cache/helm/cargo-slots/`).
+
+**One machine-wide gate for heavy checks.** `check`, `check:all`, `app:check`, `app:build`,
+`app:overflow` and `app:snap` (and so `app:install`) run through `scripts/gate.sh`: at most
+`HELM_CHECK_JOBS` (default 3; 0 turns it off) run at once on the machine, at `nice 5`. The rest
+print "waiting for a check slot (N busy)" once and, when they start, how long they waited (flocks
+on `~/.cache/helm/check-slots/`, so a killed job frees its slot). Five threads checking at once
+used to stretch each heavy step from about 50 s to about 300 s; queueing finishes them sooner.
+Nested gated calls (`check:all` runs `check` and `app:check`) reuse the slot they hold
+(`HELM_CHECK_SLOT`), and `cargo.sh` skips the cargo gate inside a check slot. `mise run app:prune [-- --dry-run]` deletes stale output
 (old crate versions and features, other checkouts' Helm crates, old incremental dirs, leftovers of
 interrupted builds) from this checkout's target and the old shared one.
 

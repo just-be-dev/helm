@@ -34,6 +34,8 @@ pub struct ThreadActivity {
     pub tool_calls: u64,
     pub cost_usd: f64,
     pub recent: Vec<ActivityStep>,
+    /// The thread's progress line of this run (`thread.progress`).
+    pub progress: Option<crate::protocol::ThreadProgress>,
 }
 
 /// `activity.subscribe`'s result and the `activity` notification's params.

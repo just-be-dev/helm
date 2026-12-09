@@ -307,6 +307,25 @@
 			],
 			"additionalProperties": true
 		},
+		"ThreadProgress": {
+			"type": "object",
+			"properties": {
+				"text": {
+					"type": "string"
+				},
+				"image": {
+					"type": "string"
+				},
+				"at": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"text",
+				"at"
+			],
+			"additionalProperties": true
+		},
 		"ThreadUsage": {
 			"type": "object",
 			"properties": {
@@ -415,6 +434,9 @@
 				},
 				"networkError": {
 					"type": "string"
+				},
+				"progress": {
+					"$ref": "#/$defs/ThreadProgress"
 				},
 				"usage": {
 					"$ref": "#/$defs/ThreadUsage"
@@ -3469,6 +3491,36 @@
 			],
 			"additionalProperties": true
 		},
+		"ThreadProgressParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"image": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"ThreadProgressResult": {
+			"type": "object",
+			"properties": {
+				"progress": {
+					"$ref": "#/$defs/ThreadProgress"
+				}
+			},
+			"required": [
+				"progress"
+			],
+			"additionalProperties": true
+		},
 		"ThreadAskParams": {
 			"type": "object",
 			"properties": {
@@ -4294,6 +4346,7 @@
 				"thread.state",
 				"thread.reply",
 				"thread.report",
+				"thread.progress",
 				"thread.archived",
 				"digest.changed",
 				"task.changed",
@@ -5997,6 +6050,9 @@
 					"items": {
 						"$ref": "#/$defs/ActivityStep"
 					}
+				},
+				"progress": {
+					"$ref": "#/$defs/ThreadProgress"
 				}
 			},
 			"required": [
@@ -10692,6 +10748,22 @@
 					],
 					"additionalProperties": true
 				},
+				"thread.progress": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadProgressParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadProgressResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"thread.ask": {
 					"type": "object",
 					"properties": {
@@ -12086,6 +12158,7 @@
 				"worktree.list",
 				"worktree.remove",
 				"thread.report",
+				"thread.progress",
 				"thread.ask",
 				"digest.set",
 				"digest.get",
@@ -12794,6 +12867,41 @@
 				"type",
 				"title",
 				"path"
+			],
+			"additionalProperties": true
+		},
+		"ThreadProgressEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"thread.progress"
+					]
+				},
+				"progress": {
+					"$ref": "#/$defs/ThreadProgress"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"agentId",
+				"threadId",
+				"type",
+				"progress"
 			],
 			"additionalProperties": true
 		},
@@ -13530,6 +13638,9 @@
 				},
 				{
 					"$ref": "#/$defs/ThreadReportEvent"
+				},
+				{
+					"$ref": "#/$defs/ThreadProgressEvent"
 				},
 				{
 					"$ref": "#/$defs/ThreadArchivedEvent"

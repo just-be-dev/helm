@@ -36,8 +36,11 @@ export interface StartDaemonOptions {
 	env?: NodeJS.ProcessEnv;
 	plugins?: DaemonPlugin[];
 	piChildFactory?: PiChildFactory;
-	/** A restart's safety timeouts (tests): pausing, then stopping. Default `PAUSE_TIMEOUT_MS`, `STOP_TIMEOUT_MS`. */
-	restartTimeouts?: { pauseMs?: number; stopMs?: number };
+	/**
+	 * A restart's timeouts (tests): waiting for a quiet moment, pausing, then stopping. Default
+	 * `QUIET_WAIT_MS`, `PAUSE_TIMEOUT_MS`, `STOP_TIMEOUT_MS`.
+	 */
+	restartTimeouts?: { quietMs?: number; pauseMs?: number; stopMs?: number };
 	logger?: Logger;
 	/** Echo the log to stderr. */
 	foreground?: boolean;
@@ -172,6 +175,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			log,
 			...(options.restartTimeouts?.pauseMs !== undefined ? { pauseTimeoutMs: options.restartTimeouts.pauseMs } : {}),
 			...(options.restartTimeouts?.stopMs !== undefined ? { stopTimeoutMs: options.restartTimeouts.stopMs } : {}),
+			...(options.restartTimeouts?.quietMs !== undefined ? { quietWaitMs: options.restartTimeouts.quietMs } : {}),
 			restartNow: (reason) => {
 				void ctx.shutdown(`restart: ${reason}`, { restart: true });
 			},

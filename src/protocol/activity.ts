@@ -10,7 +10,7 @@
  */
 
 import * as Schema from "effect/Schema";
-import { ThreadState } from "./model.ts";
+import { ThreadProgress, ThreadState } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
 /** helmd pushes at most one `activity` notification per this many milliseconds per subscriber. */
@@ -65,6 +65,8 @@ export const ThreadActivity = MutableStruct({
 	costUsd: Schema.Finite,
 	/** The newest steps, oldest first. */
 	recent: Schema.mutable(Schema.Array(ActivityStep)),
+	/** The thread's latest progress line (`thread.progress`), when it set one in this run. */
+	progress: Schema.optionalKey(ThreadProgress),
 }).annotate({ identifier: "ThreadActivity" });
 export interface ThreadActivity extends Schema.Schema.Type<typeof ThreadActivity> {}
 

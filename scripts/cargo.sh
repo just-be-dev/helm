@@ -81,7 +81,8 @@ merge_clippy_units() {
 }
 if [ "${HELM_CARGO_NO_SEED:-}" != 1 ]; then merge_clippy_units || true; fi
 
-if [ -n "${HELM_CARGO_SLOT:-}" ] || [ "${HELM_CARGO_JOBS:-2}" = 0 ]; then exec "$@"; fi
+# Inside a check slot (scripts/gate.sh), that slot is the gate.
+if [ -n "${HELM_CARGO_SLOT:-}" ] || [ -n "${HELM_CHECK_SLOT:-}" ] || [ "${HELM_CARGO_JOBS:-2}" = 0 ]; then exec "$@"; fi
 slots="$HOME/.cache/helm/cargo-slots"
 mkdir -p "$slots"
 exec perl -MFcntl=:flock -e '
