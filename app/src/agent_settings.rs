@@ -586,16 +586,14 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
             .w_full()
             .gap(16.0)
             .child(col().w_full().gap(6.0).child(label(k, "Captain model")).child(model_field(s, k, layer, id, "model", "Captain model")))
-            .child(
-                col().w_full().gap(6.0).child(label(k, "Thinking")).child(thinking_select(
-                    s,
-                    k,
-                    layer,
-                    id,
-                    &current,
-                    s.agent_settings.model(s.agent_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()),
-                )),
-            ),
+            .child(col().w_full().gap(6.0).child(label(k, "Thinking")).child(thinking_select(
+                s,
+                k,
+                layer,
+                id,
+                &current,
+                s.agent_settings.model(s.agent_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()),
+            ))),
     );
     let mut work_thread = col().key("agent-thread").w_full().gap(16.0).child(label(k, "Crew models"));
     let kinds = [
