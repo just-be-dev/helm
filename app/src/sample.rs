@@ -2844,6 +2844,11 @@ pub fn review_group(s: &mut App) {
     }
 }
 
+/// Two hunks in a short window, for the pinned file header (scroll it with a `--script`).
+pub fn review_sticky(s: &mut App) {
+    review_open(s, crate::review::Step::Group("wait".into()));
+}
+
 /// A line range dragged in a hunk: the range highlighted and the composer open under it.
 pub fn review_range(s: &mut App) {
     review_open(s, crate::review::Step::Group("retry".into()));
