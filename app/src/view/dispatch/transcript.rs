@@ -14,7 +14,6 @@ use crate::state::{App, Entry};
 use crate::ui::{self, plain};
 use crate::view::dot;
 use crate::view::sidebar::avatar;
-use crate::view::text::clip;
 use crate::view::text::one_line;
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, CodeFrame, ControlSize, Kit, glyphs};
@@ -136,25 +135,8 @@ fn item_view(s: &App, k: &Kit, item: &DispatchItem) -> Option<El> {
     match item.role.as_str() {
         "user" => Some(user_bubble(s, k, key, &item.text, &item.images)),
         "assistant" => assistant_view(s, k, key, item),
-        "tool" => {
-            if !s.show_tools {
-                return None;
-            }
-            let name = item.tool_name.clone().unwrap_or_else(|| "tool".into());
-            let ink = if item.is_error { k.c.danger.icon } else { k.c.text_faint };
-            Some(
-                col()
-                    .key(key)
-                    .w_full()
-                    .gap(4.0)
-                    .px(12.0)
-                    .py(8.0)
-                    .radius(8.0)
-                    .fill(k.c.surface_weak)
-                    .child(text(format!("↳ {name}")).font(k.ty.small_medium).color(ink))
-                    .child(text(clip(&item.text, 1200)).font(k.ty.small.mono()).color(k.c.text_muted).wrap_anywhere().selectable(true)),
-            )
-        }
+        // The Orchestrator's own tool calls stay hidden.
+        "tool" => None,
         "helm" => helm_item(s, k, key, item),
         "summary" => Some(text("Earlier conversation was summarized.").key(key).font(k.ty.small.italic()).color(k.c.text_faint)),
         "custom" => Some(text(item.text.clone()).key(key).font(k.ty.small).color(k.c.text_faint)),
@@ -163,10 +145,9 @@ fn item_view(s: &App, k: &Kit, item: &DispatchItem) -> Option<El> {
 }
 
 fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
-    let tools = item.tool_calls.clone().unwrap_or_default();
     let failed = item.stop_reason.is_some();
     let think = item.thinking.as_deref().filter(|t| !t.trim().is_empty());
-    if item.text.is_empty() && !failed && think.is_none() && (!s.show_tools || tools.is_empty()) {
+    if item.text.is_empty() && !failed && think.is_none() {
         return None;
     }
     let mut c = col().key(key.clone()).w_full().gap(6.0).child(speaker(k, "Helm", None));
@@ -178,13 +159,6 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
         if let Some(cards) = crate::artifacts::cards(s, k, &key, &item.text) {
             c = c.child(cards);
         }
-    }
-    if s.show_tools && !tools.is_empty() {
-        let mut chips = row().gap(6.0);
-        for t in tools {
-            chips = chips.child(Badge::new(t).variant(BadgeVariant::Subtle).build(k));
-        }
-        c = c.child(chips);
     }
     if failed && item.network {
         // A network error: Orchestrator answers again once the network is back. A note, not a failure.

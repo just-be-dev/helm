@@ -108,7 +108,6 @@ impl App {
         s.sidebar = old.sidebar;
         s.inspector = old.inspector;
         s.win_w = old.win_w;
-        s.show_tools = old.show_tools;
         s.agents_collapsed = old.agents_collapsed;
         s.icon_only = old.icon_only;
         s.feed.transcript = old.feed.transcript;
@@ -163,7 +162,6 @@ mod tests {
         s.view = View::Agent("board".into());
         s.open_thread("helm-7");
         s.feed.transcript = true;
-        s.show_tools = true;
         s.draft = rune::TextEdit::new("half a thought");
         s.draft.set_selection(2, 6);
         s.need = Some(crate::needs::Panel::new("board", "n1"));
@@ -184,7 +182,7 @@ mod tests {
         assert_eq!(crate::refresh::footer_note(&s), None);
         assert_eq!(s.view, View::Agent("board".into()));
         assert_eq!(s.thread.as_ref().map(|t| t.id.as_str()), Some("helm-7"));
-        assert!(s.feed.transcript && s.show_tools);
+        assert!(s.feed.transcript);
         assert_eq!(s.draft.text, "half a thought");
         assert_eq!((s.draft.anchor, s.draft.focus), (2, 6));
         assert_eq!(s.need.as_ref().map(|p| p.item_id.as_str()), Some("n1"));

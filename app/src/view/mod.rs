@@ -50,12 +50,6 @@ static PLUS: Icon = Icon {
 
 static STOP: Icon = Icon { name: "helm-stop", view: 16.0, body: r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor"/>"# };
 
-static TOOLS: Icon = Icon {
-    name: "helm-tools",
-    view: 16.0,
-    body: r#"<path d="M4 4H12M4 8H12M4 12H9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#,
-};
-
 /// The app icon on Apple's 1024-point grid: an 824-point rounded square, the wheel in it.
 pub fn icon_view() -> El {
     let top = rune::oklch(0.42, 0.09, 230.0);
@@ -106,26 +100,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             );
         }
         let to_feed = s.feed.transcript;
-        toolbar = toolbar
-            .trailing(
-                Button::new(if to_feed { "Feed" } else { "Transcript" })
-                    .variant(ButtonVariant::Ghost)
-                    .control_size(ControlSize::Small)
-                    .help(if to_feed { "Show Orchestrator as a feed" } else { "Show Orchestrator as the full chat transcript" })
-                    .on_press(|s: &mut App| s.feed.transcript = !s.feed.transcript)
-                    .build(k)
-                    .key("toolbar-view"),
-            )
-            .trailing(
-                IconButton::new(&TOOLS)
-                    .variant(IconButtonVariant::GhostMuted)
-                    .expanded(s.show_tools)
-                    .label(if s.show_tools { "Hide tool output" } else { "Show tool output" })
-                    .help(if s.show_tools { "Hide tool output" } else { "Show tool output" })
-                    .on_press(|s: &mut App| s.show_tools = !s.show_tools)
-                    .build(k)
-                    .key("toolbar-tools"),
-            );
+        toolbar = toolbar.trailing(
+            Button::new(if to_feed { "Feed" } else { "Transcript" })
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .help(if to_feed { "Show Orchestrator as a feed" } else { "Show Orchestrator as the full chat transcript" })
+                .on_press(|s: &mut App| s.feed.transcript = !s.feed.transcript)
+                .build(k)
+                .key("toolbar-view"),
+        );
     }
     // Annotate UI, in every view's toolbar (`markup.rs`).
     toolbar = toolbar.trailing(crate::markup::toolbar_button(s, k));

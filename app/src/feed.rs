@@ -1359,12 +1359,6 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         let words = if running { format!("{name} is working…") } else { format!("Waiting for {name}") };
         body = body.child(w.child(text(words).font(k.ty.small).color(k.c.text_faint)));
     }
-    if s.show_tools {
-        let tools: Vec<String> = t.helm.iter().filter_map(|i| i.tool_name.clone()).collect();
-        if !tools.is_empty() {
-            body = body.child(ui::line(text(format!("↳ {}", tools.join(", "))).font(k.ty.small.mono()).color(k.c.text_faint)).pl(26.0));
-        }
-    }
     // Below the reply: Move… (consequential, so a text button) and the thread chips.
     let mut extras = row().key(format!("{key}-extras")).gap(6.0).pl(26.0).flex_wrap().center_y();
     let mut has_extras = !t.threads.is_empty();

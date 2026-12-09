@@ -167,7 +167,6 @@ pub struct Restore {
     /// The needs-you answer panel, when one was open.
     pub need: Option<NeedDraft>,
     pub sidebar_open: bool,
-    pub show_tools: bool,
     /// Orchestrator shows the chat transcript instead of the feed.
     pub transcript: bool,
     /// Unix seconds when it was written.
@@ -186,7 +185,6 @@ impl Default for Restore {
             images: Vec::new(),
             need: None,
             sidebar_open: true,
-            show_tools: false,
             transcript: false,
             written: 0,
         }
@@ -269,7 +267,6 @@ impl Restore {
             images,
             need,
             sidebar_open: s.sidebar.is_open(),
-            show_tools: s.show_tools,
             transcript: s.feed.transcript,
             written: unix_now(),
         }
@@ -316,7 +313,6 @@ impl Restore {
             s.need = Some(p);
         }
         s.sidebar.set_open(self.sidebar_open);
-        s.show_tools = self.show_tools;
         s.feed.transcript = self.transcript;
     }
 
@@ -557,6 +553,12 @@ mod tests {
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n-not-really-a-png";
 
     #[test]
+    fn an_old_restore_file_with_show_tools_still_loads() {
+        let r: Restore = serde_json::from_str(r#"{"view":"dispatch","showTools":true,"transcript":true}"#).unwrap();
+        assert!(r.transcript);
+    }
+
+    #[test]
     fn relaunches_when_nothing_would_be_lost() {
         assert_eq!(decide(inputs(false, 0)), Decision::Now, "an empty composer, even just typed in");
         assert_eq!(decide(inputs(false, u64::MAX)), Decision::Now);
@@ -614,7 +616,6 @@ mod tests {
             p.text = rune::TextEdit::new("after the deploy");
             p.option = Some("Yes".into());
         }
-        s.show_tools = true;
         let dir = temp("restore");
         let path = dir.join("app-restore.json");
         Restore::capture(&s).save(&path).unwrap();
@@ -636,7 +637,6 @@ mod tests {
         assert_eq!((need.agent_id.as_str(), need.item_id.as_str()), ("board", "db"));
         assert_eq!(need.text.text, "after the deploy");
         assert_eq!(need.option.as_deref(), Some("Yes"));
-        assert!(fresh.show_tools);
         // Restored, never sent: the text sits in the composer and nothing is in flight.
         assert!(!fresh.sending && !need.sending);
         assert!(fresh.items.is_empty() && fresh.dispatch_error.is_none());
