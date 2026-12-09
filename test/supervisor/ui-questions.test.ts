@@ -53,7 +53,10 @@ describe("supervisor: UI questions", () => {
 		assert.deepEqual(tools, ["read", "grep", "find", "ls"]);
 		assert.ok(!tools.includes("bash"));
 		assert.ok(args[args.lastIndexOf("--exclude-tools") + 1]?.split(",").includes("bash"));
-		assert.ok(args.includes("--no-extensions"));
+		// Extensions stay on (pi-sub-anthropic is an extension provider); Helm's own extension registers nothing.
+		assert.ok(!args.includes("--no-extensions"));
+		assert.equal(light.options.env?.HELM_ROLE, "");
+		for (const flag of ["--no-mcp", "--no-skills", "--no-context-files"]) assert.ok(args.includes(flag), flag);
 		// The agent's own conversation never saw it.
 		if (agentChild)
 			assert.ok(!world.history(agentChild.options.sessionFile).some((m) => m.text.includes("UI question")));

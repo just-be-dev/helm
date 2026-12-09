@@ -29,9 +29,15 @@ export function isUiQuestion(text: string): boolean {
 /** The only tools a question session has. Never bash: a UI question must not run commands. */
 export const QUESTION_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
 
-/** Read-only tools, nothing from the user's Pi setup. Passed after `pi.extraArgs`, so they win. */
+/**
+ * Read-only tools, nothing else from the user's Pi setup. Passed after `pi.extraArgs`, so they win.
+ *
+ * Extensions stay on (like the Recent-work one-shot call): a provider can come from an extension
+ * (`pi-sub-anthropic`), and with `--no-extensions` Pi does not know its models. `--tools` is an
+ * allowlist over every tool, extension tools included, and `HELM_ROLE` is cleared so Helm's own
+ * extension registers nothing.
+ */
 export const QUESTION_PI_ARGS: readonly string[] = [
-	"--no-extensions",
 	"--tools",
 	QUESTION_TOOLS.join(","),
 	"--exclude-tools",
