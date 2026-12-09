@@ -8593,6 +8593,22 @@
 			],
 			"additionalProperties": true
 		},
+		"VideoPoint": {
+			"type": "object",
+			"properties": {
+				"x": {
+					"type": "number"
+				},
+				"y": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"x",
+				"y"
+			],
+			"additionalProperties": true
+		},
 		"VideoRegion": {
 			"type": "object",
 			"properties": {
@@ -8641,6 +8657,9 @@
 				},
 				"frame": {
 					"type": "number"
+				},
+				"point": {
+					"$ref": "#/$defs/VideoPoint"
 				},
 				"region": {
 					"$ref": "#/$defs/VideoRegion"
@@ -8763,6 +8782,9 @@
 								},
 								"frame": {
 									"type": "number"
+								},
+								"point": {
+									"$ref": "#/$defs/VideoPoint"
 								},
 								"region": {
 									"$ref": "#/$defs/VideoRegion"

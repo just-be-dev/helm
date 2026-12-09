@@ -681,7 +681,7 @@ pub fn capture() -> Result<Vec<u8>, String> {
     own.or_else(|why| screencapture(id).map_err(|e| format!("{why}; {e}")))
 }
 
-fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     let path = std::env::temp_dir().join(format!("helm-annotations-{}-{w}x{h}.png", std::process::id()));
     rune::render::write_png(&path, w, h, rgba).map_err(|e| format!("could not encode the window image: {e}"))?;
     let bytes = std::fs::read(&path).map_err(|e| format!("could not encode the window image: {e}"));

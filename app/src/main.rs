@@ -58,7 +58,7 @@ mod tasks;
 mod terminal_view;
 mod thread;
 mod ui;
-mod video_spike;
+mod video;
 mod view;
 
 use std::sync::Arc;
@@ -69,9 +69,6 @@ use crate::client::{Client, HelmPaths, ToUi};
 use crate::state::App;
 
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if let Some(v) = s.video_spike.as_deref_mut() {
-        return v.on_key(ev);
-    }
     // ⇧⌘A annotates Helm's own UI; while on, ⌘↩ sends and Esc steps back (`markup.rs`).
     if markup::is_toggle(ev) {
         s.markup_toggle();
@@ -113,6 +110,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // ⌘R reloads the window (`refresh.rs`); ⇧⌘R and ⌥⌘R stay free.
     if ev.is_command('r') && !ev.mods.shift && !ev.mods.alt {
         s.reload_window();
+        return true;
+    }
+    // Space, ← → and , . play and step the panel's video (`video.rs`).
+    if video::on_key(s, ev) {
         return true;
     }
     // J / K / R / ⇧R step through an open review (`review.rs`); text fields take letters first.
@@ -175,14 +176,12 @@ fn find_menu_items() -> Vec<MenuItem<App>> {
 /// Every frame: the lightbox's zoom glide, and the drafts (`reload.rs`: the busy marker goes up
 /// the moment one changes).
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
-    if let Some(v) = s.video_spike.as_deref_mut() {
-        return v.poll(tx);
-    }
     s.on_frame();
     fullscreen::poll(s, tx);
+    let played = video::poll(s, tx);
     let expired = notice::poll(s, now, tx) | s.markup_poll(now, tx) | artifacts::poll_copied(s, now);
     let peeked = peek::poll(s, now);
-    lightbox::poll(s, now, tx) || expired || peeked
+    lightbox::poll(s, now, tx) || expired || peeked || played
 }
 
 /// The app is quitting (⌘Q, the Dock, Rune's installer replacing it): keep the drafts.
@@ -311,6 +310,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("review-v2", sample::review_v2),
     scene("needs-review", sample::needs_review),
     scene("artifact-comments", sample::artifact_comments),
+    scene("artifact-video", sample::artifact_video),
+    scene("artifact-video-full", sample::artifact_video_full).size(1600, 1100),
     scene("artifact-link-missing", sample::artifact_link_missing),
     scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),
@@ -353,7 +354,6 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("markup-ask", sample::markup_ask).size(1180, 760),
     scene("markup-ask-waiting", sample::markup_ask_waiting).size(1180, 760),
     scene("markup-ask-answer", sample::markup_ask_answer).size(1180, 760),
-    scene("video-spike", sample::video_spike).size(1100, 760).no_snap(),
 ];
 
 /// Rune's `(name, builder)` view of `SCENE_DEFS`.
