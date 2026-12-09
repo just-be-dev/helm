@@ -186,6 +186,13 @@ export const VideoRegion = MutableStruct({
 }).annotate({ identifier: "VideoRegion" });
 export interface VideoRegion extends Schema.Schema.Type<typeof VideoRegion> {}
 
+/** A point on the frame (a pin), normalised 0–1 from the top-left. */
+export const VideoPoint = MutableStruct({
+	x: Schema.Finite,
+	y: Schema.Finite,
+}).annotate({ identifier: "VideoPoint" });
+export interface VideoPoint extends Schema.Schema.Type<typeof VideoPoint> {}
+
 /** A span of the video, in seconds. */
 export const VideoRange = MutableStruct({
 	start: Schema.Finite,
@@ -199,6 +206,8 @@ export const ArtifactVideoMark = MutableStruct({
 	t: Schema.Finite,
 	/** 0-based frame at `t`. */
 	frame: Schema.Finite,
+	/** A pin on the frame (a click, where a region is a dragged box). */
+	point: Schema.optionalKey(VideoPoint),
 	region: Schema.optionalKey(VideoRegion),
 	range: Schema.optionalKey(VideoRange),
 	/** The manifest scene at `t`. */
@@ -692,6 +701,7 @@ export const ArtifactSaveCommentParams = MutableStruct({
 			MutableStruct({
 				t: Schema.Finite,
 				frame: Schema.Finite,
+				point: Schema.optionalKey(VideoPoint),
 				region: Schema.optionalKey(VideoRegion),
 				range: Schema.optionalKey(VideoRange),
 				scene: Schema.optionalKey(Schema.String),

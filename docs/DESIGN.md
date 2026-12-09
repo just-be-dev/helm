@@ -994,8 +994,8 @@ VideoScene        { id, name, start, end (seconds), source?: { file, line? } }
   a poster (`v<n>.poster.jpg`) unless the publisher gives `poster`; both are optional, and
   without them the publish succeeds with `warnings`. An optional scene manifest (`manifest`,
   `{ scenes: VideoScene[] }`) is validated and kept as `v<n>.scenes.json`; an invalid one is
-  ignored with a warning. Comments on a video carry `video: { t, frame, region?, range?, scene?,
-  snapshot? }` (region in 0..1 fractions; scene must be in the manifest); Send writes their place
+  ignored with a warning. Comments on a video carry `video: { t, frame, point?, region?, range?,
+  scene?, snapshot? }` (point and region in 0..1 fractions; scene must be in the manifest); Send writes their place
   ("at 0:12.4 (frame 372, scene intro, Film.ts:140)") and attaches the snapshots as images. The
   CLI shows them with `helm artifact list|show`.
 

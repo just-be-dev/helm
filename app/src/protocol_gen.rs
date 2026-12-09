@@ -353,6 +353,7 @@ pub struct ArtifactVideoInfo {
 pub struct ArtifactVideoMark {
     pub t: f64,
     pub frame: f64,
+    pub point: Option<VideoPoint>,
     pub region: Option<VideoRegion>,
     pub range: Option<VideoRange>,
     pub scene: Option<String>,
@@ -1582,6 +1583,14 @@ pub struct UsageTrendPoint {
     pub cost_usd: f64,
     pub subscription_usd: Option<f64>,
     pub calls: u64,
+}
+
+/// `VideoPoint`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoPoint {
+    pub x: f64,
+    pub y: f64,
 }
 
 /// `VideoRange`.
