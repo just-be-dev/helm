@@ -374,6 +374,14 @@ above). Now helmd tracks such a message as an **open question**
   transcript attach the answer to the message it answers the same way; the TUI shows it as a
   reply.
 
+**Client-chosen message ids.** `dispatch.send` takes an optional `messageId`, so a client can
+find the reply to a message it sent without a new tool: the host appends a final marker line
+`[helm:message-id <id>]` (`src/protocol/message-id.ts`) to the text it hands Dispatch (it survives
+slash commands such as `/to`), Dispatch splits it off before routing and uses the id as the routed
+item's and the delivery's `messageId`, so the agent's reply carries it in `inReplyTo` (or
+`question.messageId` for a deferred answer). The app's UI questions use it (`app/src/markup/ask.rs`):
+a question asked at a pin is answered in a card at that pin.
+
 What the Dispatch model sees later (WP3): routed messages, agent replies (text capped at 1500
 characters; the renderer shows all of it), needs-you changes that add or reword items, and the
 catch-up summary are custom *messages* sent with `triggerTurn: false` (they never start a turn).
