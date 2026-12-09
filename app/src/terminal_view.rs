@@ -534,6 +534,7 @@ fn on_event(key: RunKey, to_ui: ToUi<App>) -> impl Fn(Event) + Send + Sync + 'st
             to_ui(Box::new(move |s: &mut App, tx: &mut Tx| {
                 if let Some(t) = s.terminals.get_mut(&key) {
                     t.ended(code);
+                    s.cue(crate::sound::Cue::RunExited(code));
                 }
                 // Draw again once the row may leave the strip.
                 tx.wake_after(LEAVE_AFTER + std::time::Duration::from_millis(50));

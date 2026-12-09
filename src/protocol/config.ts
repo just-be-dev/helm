@@ -243,6 +243,10 @@ export const HelmConfigFile = MutableStruct({
 			avatars: Schema.optionalKey(Schema.String),
 			/** Desktop notifications the app does not post: kinds by name, or "all" for the master switch. */
 			notificationsOff: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/** Sound effects in the app: on (default) or off. */
+			sounds: Schema.optionalKey(Schema.Boolean),
+			/** Their volume: "low", "medium" (default) or "high". */
+			soundVolume: Schema.optionalKey(Schema.String),
 		}),
 	),
 	/** Cloudflare, for the Orchestrator classifier (Workers AI). */
@@ -415,6 +419,8 @@ export const HelmConfig = MutableStruct({
 	app: MutableStruct({
 		avatars: Schema.String,
 		notificationsOff: Schema.mutable(Schema.Array(Schema.String)),
+		sounds: Schema.Boolean,
+		soundVolume: Schema.String,
 	}),
 	/** Empty `clientId`/`redirectUri`/`scopes`: the built-in defaults (see `HelmConfigFile.cloudflare`). */
 	cloudflare: MutableStruct({
@@ -546,7 +552,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	},
 	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
 	projects: { root: "" },
-	app: { avatars: "dithered", notificationsOff: [] },
+	app: { avatars: "dithered", notificationsOff: [], sounds: true, soundVolume: "medium" },
 	cloudflare: { oauth: { clientId: "", scopes: [], redirectUri: "" } },
 	dev: {
 		liveReload: true,
@@ -963,6 +969,22 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("app.notificationsOff", app.notificationsOff, isStringArray, (v) => {
 			config.app.notificationsOff = [...v];
 		});
+		take(
+			"app.sounds",
+			app.sounds,
+			(v): v is boolean => typeof v === "boolean",
+			(v) => {
+				config.app.sounds = v;
+			},
+		);
+		take(
+			"app.soundVolume",
+			app.soundVolume,
+			(v): v is string => v === "low" || v === "medium" || v === "high",
+			(v) => {
+				config.app.soundVolume = v;
+			},
+		);
 	}
 
 	const cloudflare = section("cloudflare");

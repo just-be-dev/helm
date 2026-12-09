@@ -347,6 +347,7 @@ impl App {
             params["clear"] = json!(true);
         }
         let block = block_id.to_string();
+        self.cue(crate::sound::Cue::Answered);
         self.call_public("artifact.decide", params, move |s, _, reply| {
             let Some(d) = s.decisions_of(&agent_id, &id) else { return };
             match reply {

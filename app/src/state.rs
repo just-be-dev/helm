@@ -156,6 +156,8 @@ pub struct App {
     pub settings: crate::settings::Settings,
     /// Desktop notifications (`notify.rs`).
     pub notifier: crate::notify::Notifier,
+    /// Sound effects (`sound.rs`).
+    pub sounds: crate::sound::Sounds,
     /// Settings → Profiles, also read by the agent pane (`profiles.rs`).
     pub profiles: crate::profiles::Profiles,
     pub agent_settings: crate::agent_settings::AgentSettings,
@@ -267,6 +269,7 @@ impl Default for App {
             icon_only: false,
             feed: Default::default(),
             settings: Default::default(),
+            sounds: Default::default(),
             agent_settings: Default::default(),
             purpose_edit: None,
             profiles: Default::default(),
@@ -573,6 +576,7 @@ impl App {
                 }
                 stream.done = done;
                 if done {
+                    self.cue(crate::sound::Cue::Reply);
                     self.read_dispatch();
                 }
                 tx.scroll_to_bottom("transcript");
@@ -643,7 +647,13 @@ impl App {
         self.call("status", json!({}), |s, _, reply| {
             s.status_loading = false;
             if let Ok(v) = reply {
-                s.status = Some(parse(v));
+                let status: StatusResult = parse(v);
+                let open =
+                    crate::needs::entries(&status.agents).iter().filter(|n| !n.answered()).map(|n| format!("{}/{}", n.agent_id, n.item.id)).collect();
+                if s.sounds.new_needs(open) {
+                    s.cue(crate::sound::Cue::NeedArrived);
+                }
+                s.status = Some(status);
                 s.notify_status();
                 s.reattach_runs();
             }
@@ -973,6 +983,7 @@ impl App {
         self.draft.clear();
         self.sending = true;
         self.dispatch_error = None;
+        self.cue(crate::sound::Cue::Sent);
         let draft = typed.clone();
         let images = self.attachments.take();
         let mut params = json!({ "text": text });
@@ -1406,6 +1417,7 @@ impl App {
             p.sending = true;
             p.error = None;
         }
+        self.cue(crate::sound::Cue::Answered);
         self.call("needsYou.answer", params, move |s, _, reply| {
             let same = s.need.as_ref().is_some_and(|p| p.agent_id == agent_id && p.item_id == item_id);
             match reply {

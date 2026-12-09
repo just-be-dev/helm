@@ -112,6 +112,10 @@ export const SettingsGetResult = MutableStruct({
 	avatars: Schema.optionalKey(Schema.String),
 	/** `app.notificationsOff`: the desktop notifications the app does not post (kinds, or "all"). */
 	notificationsOff: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/** `app.sounds`: the app's sound effects, "on" (default) or "off". */
+	sounds: Schema.optionalKey(Schema.String),
+	/** `app.soundVolume`: "low", "medium" (default) or "high". */
+	soundVolume: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "SettingsGetResult" });
 export interface SettingsGetResult extends Schema.Schema.Type<typeof SettingsGetResult> {}
 
@@ -126,6 +130,10 @@ export const SettingsSetAppParams = MutableStruct({
 	avatars: Schema.optionalKey(Schema.String),
 	/** `app.notificationsOff`: replaces the list. */
 	notificationsOff: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/** `app.sounds`: sound effects "on" or "off". */
+	sounds: Schema.optionalKey(Schema.String),
+	/** `app.soundVolume`: "low", "medium" or "high". */
+	soundVolume: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "SettingsSetAppParams" });
 export interface SettingsSetAppParams extends Schema.Schema.Type<typeof SettingsSetAppParams> {}
 

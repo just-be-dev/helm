@@ -58,6 +58,7 @@ mod run;
 mod sample;
 mod settings;
 mod settings_models;
+mod sound;
 mod state;
 mod tasks;
 mod terminal_view;

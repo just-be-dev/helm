@@ -67,11 +67,19 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			projectsRootEffective: effectiveProjectsRoot(ctx.config().projects.root) ?? "",
 			avatars: ctx.config().app.avatars,
 			notificationsOff: [...ctx.config().app.notificationsOff],
+			sounds: ctx.config().app.sounds ? "on" : "off",
+			soundVolume: ctx.config().app.soundVolume,
 		});
 		ctx.handlers.register("settings.setApp", (params) => {
 			const avatars = params.avatars;
 			if (avatars !== undefined && avatars !== "dithered" && avatars !== "letters") {
 				throw invalidParams('avatars must be "dithered" or "letters"');
+			}
+			const { sounds, soundVolume } = params;
+			if (sounds !== undefined && sounds !== "on" && sounds !== "off")
+				throw invalidParams('sounds must be "on" or "off"');
+			if (soundVolume !== undefined && !["low", "medium", "high"].includes(soundVolume)) {
+				throw invalidParams('soundVolume must be "low", "medium" or "high"');
 			}
 			// Only `app` changes; the rest of the user's config.json stays as written.
 			const file = readJson<Record<string, unknown>>(ctx.paths.config) ?? {};
@@ -83,9 +91,11 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			const next: Record<string, unknown> = { ...app };
 			if (avatars) next.avatars = avatars;
 			if (off !== undefined) next.notificationsOff = off;
+			if (sounds !== undefined) next.sounds = sounds === "on";
+			if (soundVolume !== undefined) next.soundVolume = soundVolume;
 			writeJsonAtomic(ctx.paths.config, { ...file, app: next });
 			ctx.reloadConfig();
-			ctx.log.info(`settings: app set (avatars ${avatars ?? "unchanged"})`);
+			ctx.log.info(`settings: app set to ${JSON.stringify(params)}`);
 			ctx.publish({ type: "settings.changed", fields: [] });
 			return describe(readPiAuth(authPath()));
 		});

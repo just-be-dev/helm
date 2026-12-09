@@ -176,6 +176,8 @@ impl App {
         }
         crate::avatar::set_style(crate::avatar::Style::from_setting(result.avatars.as_deref().unwrap_or("dithered")));
         self.notifier.set_off(result.notifications_off.iter().cloned());
+        self.sounds.enabled = result.sounds.as_deref() != Some("off");
+        self.sounds.volume = crate::sound::Volume::from_setting(result.sound_volume.as_deref().unwrap_or("medium"));
         self.settings.result = Some(result);
     }
 
@@ -201,6 +203,38 @@ impl App {
             return;
         }
         self.settings_call("settings.setApp", json!({ "avatars": value }), |s, _, reply| match reply {
+            Ok(v) => s.apply_settings(v),
+            Err(e) => s.settings.error = Some(settings_error(&e)),
+        });
+    }
+
+    /// Sound effects on or off (`app.sounds`); turning them on plays a click to hear the volume.
+    pub fn set_sounds(&mut self, on: bool) {
+        self.sounds.enabled = on;
+        if let Some(r) = self.settings.result.as_mut() {
+            r.sounds = Some(if on { "on" } else { "off" }.into());
+        }
+        self.cue(crate::sound::Cue::Answered);
+        self.save_app_setting(json!({ "sounds": if on { "on" } else { "off" } }));
+    }
+
+    /// Their volume (`app.soundVolume`), played once at the new level.
+    pub fn set_sound_volume(&mut self, volume: crate::sound::Volume) {
+        self.sounds.dropdown_open = false;
+        self.sounds.volume = volume;
+        let value = crate::sound::Volume::ALL.iter().find(|o| o.0 == volume).map_or("medium", |o| o.2);
+        if let Some(r) = self.settings.result.as_mut() {
+            r.sound_volume = Some(value.into());
+        }
+        self.cue(crate::sound::Cue::Answered);
+        self.save_app_setting(json!({ "soundVolume": value }));
+    }
+
+    fn save_app_setting(&mut self, params: serde_json::Value) {
+        if !self.connected() {
+            return;
+        }
+        self.settings_call("settings.setApp", params, |s, _, reply| match reply {
             Ok(v) => s.apply_settings(v),
             Err(e) => s.settings.error = Some(settings_error(&e)),
         });
@@ -642,6 +676,34 @@ fn notifications_view(s: &App, k: &Kit) -> El {
     c.child(kinds)
 }
 
+/// Sound: effects on or off, and their volume (a dropdown).
+fn sound_view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+    use crate::sound::Volume;
+    let labels: Vec<&str> = Volume::ALL.iter().map(|o| o.1).collect();
+    let select = rune_kit::Select::new("settings-sound-volume", &labels)
+        .appearance(rune_kit::SelectAppearance::Field)
+        .label("Volume")
+        .width(180.0)
+        .current(Some(s.sounds.volume.label()))
+        .open(s.sounds.dropdown_open)
+        .on_toggle(|s: &mut App| s.sounds.dropdown_open = !s.sounds.dropdown_open)
+        .on_close(|s: &mut App| s.sounds.dropdown_open = false)
+        .on_choose(|s: &mut App, v: &str, _| {
+            if let Some(o) = Volume::ALL.iter().find(|o| o.1 == v) {
+                s.set_sound_volume(o.0);
+            }
+        })
+        .build(k, layer);
+    let on = s.sounds.enabled;
+    col()
+        .key("settings-sound-section")
+        .w_full()
+        .gap(12.0)
+        .child(text("Sound").font(k.ty.body_medium).color(k.c.text_strong))
+        .child(rune_kit::Switch::new(on).label("Sound effects").on_toggle(move |s: &mut App| s.set_sounds(!on)).build(k).key("settings-sounds"))
+        .child(row().child(select))
+}
+
 pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut body = col().key("settings-body").w_full().max_w(720.0).gap(18.0).px(28.0).py(20.0);
     let file = s.settings.result.as_ref().map(|r| r.auth_file.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Pi's auth.json".into());
@@ -657,6 +719,7 @@ pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(projects_root_view(s, k)),
     );
     body = body.child(avatars_view(s, k, layer));
+    body = body.child(sound_view(s, k, layer));
     body = body.child(mcp_view(s, k));
     if let Some(archived) = crate::archive::settings_list(s, k) {
         body = body.child(archived);
