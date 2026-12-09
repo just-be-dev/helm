@@ -224,7 +224,7 @@ pub fn status_line(state: ItemState, answer: Option<&NeedsYouAnswer>, agent: &st
 pub fn card_title(state: ItemState, agent: &str) -> String {
     match state {
         ItemState::Open => format!("{agent} needs you"),
-        ItemState::Answered => format!("{agent}: answered, waiting for the agent"),
+        ItemState::Answered => format!("{agent}: answered, waiting for the captain"),
         ItemState::Resolved => format!("{agent}: resolved"),
         ItemState::Dropped => format!("{agent}: no longer needed"),
         ItemState::Closed => format!("{agent}: closed"),
@@ -454,7 +454,7 @@ mod tests {
         let caps = vec![agent("helm", vec![answered.clone()])];
         assert_eq!(
             draw(&card(&d, Some((&caps, &none))).unwrap()),
-            "Helm: answered, waiting for the agent\nAnswered Merge it?\n  You chose Merge — squash it · waiting for Helm"
+            "Helm: answered, waiting for the captain\nAnswered Merge it?\n  You chose Merge — squash it · waiting for Helm"
         );
         let c = card(&d, Some((&caps, &none))).unwrap();
         assert_eq!(c.items[0].status.as_ref().unwrap().1, "Merge", "the option apart, to draw it bold");

@@ -360,7 +360,7 @@ pub fn agent_title(c: &UsageByAgent) -> String {
 pub fn role_blurb(role: &str) -> &'static str {
     match role {
         // "bridge": the role's name in a helmd from before the rename.
-        "dispatch" | "bridge" => "the Orchestrator model",
+        "dispatch" | "bridge" => "the Admiral model",
         "agent" => "agents' own turns",
         "thread" => "threads",
         "compaction" => "context summaries",
@@ -698,7 +698,7 @@ fn profiles_card(k: &Kit, r: &UsageSummaryResult) -> El {
     let mut c = card(k, "costs-profiles").child(label(k, "By profile"));
     for (i, ch) in r.by_profile.iter().enumerate() {
         let name = ch.name.clone().unwrap_or_else(|| ch.profile_id.clone());
-        let blurb = if ch.profile_id == "main" { "Pi's own login; Orchestrator and router too".to_string() } else { ch.profile_id.clone() };
+        let blurb = if ch.profile_id == "main" { "Pi's own login; Admiral and router too".to_string() } else { ch.profile_id.clone() };
         c = c.child(share_row(k, format!("profile-{}", ch.profile_id), palette(k, i), (name, blurb), &ch.totals, total));
     }
     c
@@ -717,8 +717,8 @@ fn agents_table(s: &App, k: &Kit) -> El {
         |s: &App| s.costs.agent_order.len(),
         |s: &App, i| Cow::Borrowed(s.costs.agent(i).map_or("", |c| c.agent_id.as_str())),
     )
-    .name("Top agents by cost")
-    .column(TableColumn::new("agent", "Agent").flex(2.0).min(140.0).sortable())
+    .name("Top captains by cost")
+    .column(TableColumn::new("agent", "Captain").flex(2.0).min(140.0).sortable())
     .column(TableColumn::new("calls", "Calls").width(80.0).align(Align::End).sortable())
     .column(TableColumn::new("cache", "Cached").width(80.0).align(Align::End).sortable())
     .column(TableColumn::new("share", "Share").width(70.0).align(Align::End))
@@ -744,7 +744,7 @@ fn agents_table(s: &App, k: &Kit) -> El {
     })
     .build(s, k);
     card(k, "costs-agents")
-        .child(label(k, "Top agents"))
+        .child(label(k, "Top captains"))
         .child(col().key("costs-agents-table").w_full().h(table_height(n)).child(table.h(table_height(n))))
 }
 
@@ -760,7 +760,7 @@ fn threads_table(s: &App, k: &Kit) -> El {
     .column(TableColumn::new("thread", "Thread").flex(3.0).min(160.0).sortable())
     .column(TableColumn::new("kind", "Kind").width(78.0).sortable())
     .column(TableColumn::new("state", "State").width(92.0).sortable())
-    .column(TableColumn::new("agent", "Agent").flex(1.0).min(80.0).sortable())
+    .column(TableColumn::new("agent", "Captain").flex(1.0).min(80.0).sortable())
     .column(TableColumn::new("model", "Model").flex(1.0).min(90.0).sortable())
     .column(TableColumn::new("calls", "Calls").width(64.0).align(Align::End).sortable())
     .column(TableColumn::new("cache", "Cached").width(70.0).align(Align::End).sortable())

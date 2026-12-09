@@ -26,7 +26,7 @@ pub(super) fn needs_strip(s: &App, k: &Kit) -> Option<El> {
         title.push(format!("{open} need{} you", if open == 1 { "s" } else { "" }));
     }
     if answered > 0 {
-        title.push(format!("{answered} answered, waiting for the agent"));
+        title.push(format!("{answered} answered, waiting for the captain"));
     }
     let head = row()
         .w_full()
@@ -107,7 +107,7 @@ pub(in crate::view) fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             .open(true)
             .fit()
             .width(440.0)
-            .description("The agent resolved this item meanwhile.")
+            .description("The captain resolved this item meanwhile.")
             .on_close(|s: &mut App| s.close_need())
             .build(k, layer);
         return;
@@ -253,7 +253,7 @@ pub(in crate::view) fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .variant(ButtonVariant::GhostMuted)
                 .control_size(ControlSize::Small)
                 .icon(&crate::feed::CONVERSATION)
-                .help("The agent's conversation, at the turn that asked this")
+                .help("The captain's conversation, at the turn that asked this")
                 .on_press(move |s: &mut App| s.open_need_source(&cid3, &source))
                 .build(k)
                 .key("need-go-conversation"),

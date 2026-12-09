@@ -28,7 +28,7 @@ pub struct ArchiveConfirm {
 pub fn consequences(name: &str) -> String {
     format!(
         "{name}'s running threads stop and it leaves the sidebar. Its Drive, threads and worktrees are kept. \
-         Restore it any time: right-click the Agents header, use Settings → Archived agents, or /agent unarchive."
+         Restore it any time: right-click the Captains header, use Settings → Archived captains, or /agent unarchive."
     )
 }
 
@@ -88,7 +88,7 @@ impl App {
             Ok(_) => {
                 s.archive = None;
                 s.agent_archived(&id);
-                s.set_notice(Notice::success(format!("Archived {name}. Restore it from the Agents header's menu or Settings.")));
+                s.set_notice(Notice::success(format!("Archived {name}. Restore it from the Captains header's menu or Settings.")));
                 s.refresh_status();
                 s.refresh_roster();
             }
@@ -193,7 +193,7 @@ pub fn settings_button(s: &App, k: &Kit, id: &str) -> El {
         ))
         .child(
             row().child(
-                Button::new("Archive agent…")
+                Button::new("Archive captain…")
                     .variant(ButtonVariant::Danger)
                     .control_size(ControlSize::Small)
                     .disabled(!s.connected())
@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(params, json!({ "agentId": "board" }));
         assert!(rt.state.archive.is_none() && rt.find("archive-agent-confirm").is_none());
         assert!(!sidebar_has(&rt, "board"), "the row is gone");
-        assert_eq!(rt.state.view, View::Dispatch, "its open view went back to Orchestrator");
+        assert_eq!(rt.state.view, View::Dispatch, "its open view went back to Admiral");
     }
 
     #[test]
