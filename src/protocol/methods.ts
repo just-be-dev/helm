@@ -130,6 +130,7 @@ import {
 	ScheduleSpec,
 	ThinkingLevel,
 	Thread,
+	ThreadProgress,
 	ThreadState,
 	ThreadUsage,
 	TranscriptItem,
@@ -996,6 +997,20 @@ export const ThreadReportResult = MutableStruct({
 }).annotate({ identifier: "ThreadReportResult" });
 export interface ThreadReportResult extends Schema.Schema.Type<typeof ThreadReportResult> {}
 
+export const ThreadProgressParams = MutableStruct({
+	/** Implied for a thread connection. */
+	threadId: Schema.optionalKey(Schema.String),
+	/** One line, e.g. "first build green". */
+	text: Schema.String,
+	/** Absolute path of an image file, e.g. a first screenshot. */
+	image: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ThreadProgressParams" });
+export interface ThreadProgressParams extends Schema.Schema.Type<typeof ThreadProgressParams> {}
+export const ThreadProgressResult = MutableStruct({
+	progress: ThreadProgress,
+}).annotate({ identifier: "ThreadProgressResult" });
+export interface ThreadProgressResult extends Schema.Schema.Type<typeof ThreadProgressResult> {}
+
 export const ThreadAskParams = MutableStruct({
 	threadId: Schema.optionalKey(Schema.String),
 	question: Schema.String,
@@ -1536,6 +1551,10 @@ export const HelmMethods = Schema.Struct({
 		params: ThreadReportParams,
 		result: ThreadReportResult,
 	}),
+	"thread.progress": Schema.Struct({
+		params: ThreadProgressParams,
+		result: ThreadProgressResult,
+	}),
 	"thread.ask": Schema.Struct({
 		params: ThreadAskParams,
 		result: ThreadAskResult,
@@ -1935,6 +1954,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"worktree.remove": USER,
 
 	"thread.report": ["thread"],
+	"thread.progress": ["thread"],
 	"thread.ask": ["thread"],
 
 	"digest.set": USER_AGENT,

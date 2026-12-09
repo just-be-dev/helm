@@ -4,7 +4,7 @@ use crate::state::App;
 use crate::thread;
 use crate::ui;
 use crate::view::text::usage_money;
-use rune::{Cx, El, Icon, ScrollPos, ScrollSpec, col, row, text};
+use rune::{Cx, El, Icon, ScrollPos, ScrollSpec, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, glyphs};
 
 /// Two bars: pause the thread at its next step.
@@ -21,6 +21,33 @@ static PLAY: Icon = Icon {
 };
 /// A rounded square: stop the thread.
 static STOP: Icon = Icon { name: "helm-stop", view: 16.0, body: r#"<rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor"/>"# };
+
+/// The thread's latest progress line (`progress` tool), with its image as a small thumbnail
+/// that opens the lightbox.
+fn progress_line(s: &App, k: &Kit, p: &crate::protocol::ThreadProgress) -> El {
+    let mut line = row().key("thread-progress").w_full().gap(8.0).center_y().mt(2.0);
+    if let Some(path) = &p.image
+        && let Some(crate::attach::FileImage::Ready(px)) = s.media.file(path)
+    {
+        let name = path.rsplit('/').next().unwrap_or(path).to_string();
+        let viewing = crate::attach::Viewing { title: name.clone(), pixels: px.clone(), size: None, path: Some(path.clone()) };
+        line = line.child(
+            el().key("thread-progress-image")
+                .role("button")
+                .label(format!("Enlarge image {name}"))
+                .focusable(true)
+                .cursor(rune::Cursor::Pointer)
+                .help(crate::lightbox::ENLARGE)
+                .on_press(move |s: &mut App| s.show_image(viewing.clone()))
+                .w(64.0)
+                .h(40.0)
+                .radius(4.0)
+                .border(1.0, k.c.border_weak)
+                .pixels_fit(&px, rune::SurfaceFit::Fill),
+        );
+    }
+    line.child(ui::para(text(p.text.clone()).font(k.ty.small_medium).color(k.c.text_base)).grow(1.0))
+}
 
 pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
     if let Some(r) = &s.review {
@@ -118,6 +145,10 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
     if let Some(t) = thread {
         let state = format!("{} · {} · {} turns · {}", t.state_label(), t.model.short(), t.usage.turns, usage_money(&t.usage));
         meta = meta.child(ui::para(text(state).font(k.ty.small).color(k.c.text_faint)));
+        // The live picture has it first; the thread record keeps the latest after the run.
+        if let Some(p) = s.activity_of(&t.id).and_then(|a| a.progress.as_ref()).or(t.progress.as_ref()) {
+            meta = meta.child(progress_line(s, k, p));
+        }
         if let Some(w) = &t.worktree {
             meta = meta.child(ui::para(text(format!("{}  ({})", w.path, w.branch)).font(k.ty.small.mono()).color(k.c.text_faint)));
         }

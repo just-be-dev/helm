@@ -200,6 +200,7 @@ pub fn activity(s: &mut App) {
           "runStartedAt": ago(95), "doing": "checking on board-4", "doingSince": ago(3), "toolCalls": 4, "costUsd": 0.21, "recent": [] },
         { "threadId": "board-4", "agentId": "board", "role": "thread", "name": "Upgrade the date picker", "state": "running",
           "runStartedAt": ago(734), "doing": "running npm test -- date-picker", "doingSince": ago(21), "toolCalls": 23, "costUsd": 1.84,
+          "progress": { "text": "build green, running the date picker tests", "image": "/tmp/board-4/first-snap.png", "at": ago(60) },
           "recent": [
             { "at": ago(160), "text": "reading src/components/DatePicker.tsx", "tool": "read", "durationMs": 14 },
             { "at": ago(120), "text": "editing src/components/DatePicker.tsx", "tool": "edit", "durationMs": 31 },
@@ -235,6 +236,7 @@ pub fn activity(s: &mut App) {
         ] }
     }))
     .unwrap();
+    s.media.samples.insert("/tmp/board-4/first-snap.png".into(), crate::attach::sample_pixels(320, 200, [40, 70, 120], [180, 90, 140]));
     s.thread = Some(OpenThread { id: "board-4".into(), read: Some(read), ..Default::default() });
     s.inspector.set_open(true);
 }

@@ -38,6 +38,7 @@ export function registerActivityHandlers(
 		if (event.type === "thread.state") tracker.onThreadState(event.threadId, event.state);
 		else if (event.type === "thread.archived") tracker.forget(event.threadId);
 		else if (event.type === "agent.changed" && event.change === "updated") tracker.refresh();
+		else if (event.type === "thread.progress") tracker.refresh();
 	});
 
 	h.register("activity.get", (params) => {
