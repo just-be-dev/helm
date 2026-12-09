@@ -3,7 +3,7 @@ experimental = true
 pin = true
 
 [tools]
-node = "24.18.1"
+node = "24.24.0"
 # The Helm app (app/) builds with Rune, which pins this toolchain.
 rust = "1.99.1"
 

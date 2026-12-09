@@ -75,7 +75,7 @@ fn side_highlights<'a>(lang: Option<&str>, lines: impl Iterator<Item = &'a str>)
         text.push_str(l);
         text.push('\n');
     }
-    let hl = syntax::highlight(lang, &text);
+    let hl = syntax::Highlighter::builtin().highlight(lang, &text);
     let mut out = Vec::with_capacity(starts.len());
     for (k, &a) in starts.iter().enumerate() {
         let b = starts.get(k + 1).map_or(text.len(), |n| n - 1);

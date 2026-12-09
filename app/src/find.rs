@@ -250,7 +250,7 @@ pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
             .label(label.to_string())
             .shortcut(shortcut.to_string())
             .disabled(!has)
-            .on_press_tx(move |s: &mut App, tx| {
+            .on_press(move |s: &mut App, tx: &mut Tx| {
                 s.find_step(forward, tx);
                 // Typing goes on in the field, as after ↩.
                 s.find.field.focused = true;
@@ -262,7 +262,7 @@ pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
         .variant(if f.case { ButtonVariant::Outline } else { ButtonVariant::Ghost })
         .control_size(ControlSize::Small)
         .help(if f.case { "Matching case; press to ignore case" } else { "Ignoring case; press to match case" })
-        .on_press_tx(|s: &mut App, tx| {
+        .on_press(|s: &mut App, tx: &mut Tx| {
             s.find.case = !s.find.case;
             s.find_changed(tx);
             s.find.field.focused = true;

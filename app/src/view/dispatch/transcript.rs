@@ -189,7 +189,7 @@ pub(crate) fn command_frame(k: &Kit, project_dir: Option<String>, from: &str) ->
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
             .help("Copy the command")
-            .on_press_tx(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
+            .on_press(move |_: &mut App, tx: &mut Tx| tx.copy(copied.clone()))
             .build(&k)
             .key(format!("code-{}-copy", cf.index));
         let (dir, who) = (project_dir.clone(), from.clone());

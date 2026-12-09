@@ -417,7 +417,7 @@ fn main() {
     // The icon scene renders onto a transparent canvas (Rune's PNGs keep the alpha).
     let args: Vec<String> = std::env::args().collect();
     if args.windows(2).any(|w| w[0] == "--scene" && w[1] == "icon") {
-        app = app.window_options(rune::WindowOptions { transparent: true, ..Default::default() });
+        app = app.window_options(rune::WindowOptions::default().transparent(true));
     }
     // The window's CGWindowID, for the annotations' screenshot (`markup::capture`).
     app = app.on_window(|w: &rune::WindowHandle| markup::set_window(w.window_number()));

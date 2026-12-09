@@ -625,7 +625,7 @@ pub fn copy_path(k: &Kit, p: &Panel, path: &str, font: rune::TextStyle, key: &st
         .cursor(rune::Cursor::Pointer)
         .radius(3.0)
         .hover_fill(k.c.surface_raised_hover)
-        .on_press_tx(move |s: &mut App, tx: &mut rune::Tx| {
+        .on_press(move |s: &mut App, tx: &mut rune::Tx| {
             tx.copy(full.clone());
             let due = tx.clock() + COPIED_SECS;
             if let Some(p) = s.artifacts.panel.as_mut() {

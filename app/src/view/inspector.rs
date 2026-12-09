@@ -176,7 +176,7 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
                 Button::new("↓ New activity")
                     .variant(ButtonVariant::Contrast)
                     .control_size(ControlSize::Small)
-                    .on_press_tx(|s: &mut App, tx| s.jump_to_latest(tx))
+                    .on_press(|s: &mut App, tx: &mut rune::Tx| s.jump_to_latest(tx))
                     .build(k)
                     .key("thread-new-activity"),
             ),

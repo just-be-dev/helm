@@ -57,17 +57,20 @@
 		"@biomejs/biome": "2.6.10",
 		"@earendil-works/pi-coding-agent": "1.8.0",
 		"@earendil-works/pi-tui": "1.8.0",
-		"@effect/tsgo": "0.74.3",
-		"@tanstack/oracles": "^0.0.1",
+		"@effect/tsgo": "0.76.2",
+		"@tanstack/oracles": "^0.0.4",
 		"@types/chrome": "0.3.10",
 		"@types/node": "24.19.2",
 		"esbuild": "0.28.2",
 		"fast-check": "^4.11.0",
 		"typebox": "1.4.8",
 		"typescript": "7.0.2",
-		"vitest": "^4.1.12"
+		"vitest": "^5.1.2"
 	},
 	"dependencies": {
 		"effect": "4.2.1"
+	},
+	"overrides": {
+		"minimatch": "^11.0.12"
 	}
 }

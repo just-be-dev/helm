@@ -150,7 +150,7 @@ pub(crate) fn answer_marker(k: &Kit, key: String, d: &AnswerDetails, card_key: O
             .child(text("⚑ above").font(k.ty.small).color(k.c.text_accent))
             .role("button")
             .label(format!("Show the question: {}", one_line(&d.item_text, 80)))
-            .on_press_tx(move |_: &mut App, tx| tx.scroll_center_in("transcript", card.clone()));
+            .on_press(move |_: &mut App, tx: &mut rune::Tx| tx.scroll_center_in("transcript", card.clone()));
     }
     line
 }

@@ -500,7 +500,7 @@ fn frame(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> 
             _ => continue,
         };
         if let Some(id) = id {
-            mark = mark.cursor(rune::Cursor::Pointer).on_press_tx(move |s: &mut App, tx: &mut Tx| s.comment_focus(&id, tx));
+            mark = mark.cursor(rune::Cursor::Pointer).on_press(move |s: &mut App, tx: &mut Tx| s.comment_focus(&id, tx));
         }
         f = f.child(mark);
     }
@@ -586,7 +586,7 @@ fn timeline(k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> El {
                 .center()
                 .child(el().size(3.0, BAR_H - 6.0).radius(1.5).fill(if on { rune::oklch(0.98, 0.0, 0.0) } else { mark_color() })),
         };
-        bar = bar.child(mark.role("button").label(format!("Comment at {}", clock(m.t))).help(format!("{}: {}", mark_label(m), c.text)).on_press_tx(
+        bar = bar.child(mark.role("button").label(format!("Comment at {}", clock(m.t))).help(format!("{}: {}", mark_label(m), c.text)).on_press(
             move |s: &mut App, tx: &mut Tx| {
                 s.comment_show(&id, tx);
                 s.comment_focus(&id, tx);
