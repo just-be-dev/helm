@@ -143,11 +143,11 @@ integration session can reconcile parallel branches.
 - The app holds no Helm logic beyond display: routing is helmd's (the Dispatch host). It connects
   as `cli` (client name `helm-app`); every reply and notification reaches the UI thread through
   `AppHandle::update`, so state is only touched between frames.
-- Cargo builds into the shared `CARGO_TARGET_DIR` mise sets (`~/.cache/helm/cargo-target`), not
-  `app/target`: run cargo through mise (`mise run app:*`, or `mise exec -- cargo …` in `app/`)
-  and take the binary from `app/target/release/helm-app` (copied there by `app:build`), never
-  from the shared directory, which holds whichever checkout built last. A build may wait on
-  "Blocking waiting for file lock" while another checkout builds; that is expected.
+- Each checkout builds into its own `app/target` (`CARGO_TARGET_DIR`, set by mise). Run cargo
+  through `bash scripts/cargo.sh cargo …` (every `app:*` task does): it seeds a new target with an
+  APFS clone of a warm one (seconds) and queues behind a machine-wide gate of `HELM_CARGO_JOBS`
+  (default 2) cargo jobs, printing "waiting for a cargo slot". A bare `cargo` in a fresh worktree
+  builds from cold (minutes). `mise run app:prune` deletes stale build output.
 - Headless runs (`--snap`, `--script`, `--tree`) never connect to helmd unless `HELM_APP_CONNECT=1`;
   sample scenes live in `app/src/sample.rs`. Check visual changes with `mise run app:snap`.
 

@@ -12,12 +12,13 @@ postinstall = "npm install"
 
 [env]
 _.path = "node_modules/.bin"
-# Every checkout (the main one and each thread worktree) builds the app into one shared Cargo
-# target, so Rune and the other dependencies compile once instead of per worktree (3-6 GB and
-# minutes each). Override with HELM_CARGO_TARGET_DIR. HELM_APP_CHECKOUT tells app/build.rs which
-# checkout is building, so helm-app itself is recompiled when another checkout built last.
-# The app:* tasks copy the finished binary to app/target/release/helm-app (what `helm app` runs).
-CARGO_TARGET_DIR = "{{ env.HELM_CARGO_TARGET_DIR | default(value=env.HOME ~ '/.cache/helm/cargo-target') }}"
+# Each checkout (the main one and each thread worktree) builds the app into its own target,
+# app/target, so parallel worktrees never block on one shared target's lock. Run cargo through
+# scripts/cargo.sh (every app:* task does): it seeds a new target with an APFS clone of a warm one
+# and lets at most $HELM_CARGO_JOBS (default 2) cargo jobs run at once machine-wide.
+# Override the target with HELM_CARGO_TARGET_DIR. HELM_APP_CHECKOUT tells app/build.rs which
+# checkout is building (it mattered when targets were shared; harmless now).
+CARGO_TARGET_DIR = "{{ env.HELM_CARGO_TARGET_DIR | default(value=config_root ~ '/app/target') }}"
 HELM_APP_CHECKOUT = "{{ config_root }}"
 # libghostty-vt (the app's terminal emulation, app/crates/helm-vt): Ghostty's prebuilt static
 # library, fetched and checked by `mise run app:vt`. Override to link another build of 1.0.x.
@@ -148,8 +149,8 @@ description = "Build the Helm app (release) and copy it to app/target/release/he
 depends = ["app:vt"]
 dir = "app"
 run = """
-cargo build --release
-# The shared target holds whichever checkout built last: keep this checkout's binary in app/target.
+bash ../scripts/cargo.sh cargo build --release
+# With HELM_CARGO_TARGET_DIR elsewhere, keep this checkout's binary in app/target.
 bin="${CARGO_TARGET_DIR:-target}/release/helm-app"
 mkdir -p target/release
 [ "$bin" -ef target/release/helm-app ] || cp -f "$bin" target/release/helm-app
@@ -159,12 +160,17 @@ mkdir -p target/release
 description = "Open the Helm app (starts helmd if needed)"
 depends = ["app:vt"]
 dir = "app"
-run = "cargo run --release"
+run = "bash ../scripts/cargo.sh cargo run --release"
 
 [tasks."app:check"]
 description = "Format check, then clippy and unit tests in parallel, of the Helm app (and its helm-vt crate)"
 depends = ["app:vt"]
-run = "bash scripts/app-check.sh"
+run = "bash scripts/cargo.sh bash scripts/app-check.sh"
+
+[tasks."app:prune"]
+description = "Delete stale Cargo build output (old crate versions and features, other checkouts' Helm crates, old incremental dirs) from this checkout's target and the old shared ~/.cache/helm/cargo-target; `-- --dry-run` to only count"
+depends = ["app:vt"]
+run = "bash scripts/cargo.sh node scripts/cargo-prune.ts"
 
 [tasks."app:overflow"]
 description = "Render every app scene at 520x800 and 1400x900 and fail when an element overflows its parent (scripts/overflow.py, with an allowlist)"
@@ -206,7 +212,7 @@ description = "Render the app icon (the app's icon scene) to app/assets/Helm.icn
 depends = ["app:vt"]
 dir = "app"
 run = """
-cargo build
+bash ../scripts/cargo.sh cargo build
 tmp=$(mktemp -d)
 "${CARGO_TARGET_DIR:-target}/debug/helm-app" --scene icon --size 1024x1024 --scale 1 --snap "$tmp/icon.png" >/dev/null
 mkdir "$tmp/Helm.iconset"
