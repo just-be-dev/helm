@@ -8596,10 +8596,19 @@
 		"ReviewCommentReply": {
 			"type": "object",
 			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"author": {
+					"type": "string"
+				},
 				"text": {
 					"type": "string"
 				},
 				"createdAt": {
+					"type": "string"
+				},
+				"guideHead": {
 					"type": "string"
 				}
 			},
@@ -9991,6 +10000,64 @@
 			"required": [
 				"threadId",
 				"comment",
+				"link"
+			],
+			"additionalProperties": true
+		},
+		"ReviewFollowUpParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"commentId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				},
+				"guideHead": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"commentId",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"ReviewFollowUpResult": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"comment": {
+					"$ref": "#/$defs/ReviewComment"
+				},
+				"reply": {
+					"$ref": "#/$defs/ReviewCommentReply"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"link": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"comment",
+				"reply",
+				"delivery",
+				"messageId",
 				"link"
 			],
 			"additionalProperties": true
@@ -11926,6 +11993,22 @@
 					],
 					"additionalProperties": true
 				},
+				"review.followUp": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ReviewFollowUpParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ReviewFollowUpResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"output.add": {
 					"type": "object",
 					"properties": {
@@ -12074,6 +12157,7 @@
 				"review.state",
 				"review.setState",
 				"review.reply",
+				"review.followUp",
 				"output.add",
 				"output.list"
 			],

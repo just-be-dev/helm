@@ -903,8 +903,11 @@ pub struct ReviewComment {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReviewCommentReply {
+    pub id: Option<String>,
+    pub author: Option<String>,
     pub text: String,
     pub created_at: String,
+    pub guide_head: Option<String>,
 }
 
 /// `ReviewFile`.
@@ -919,6 +922,18 @@ pub struct ReviewFile {
     pub added: u32,
     pub removed: u32,
     pub hunks: Vec<ReviewHunk>,
+}
+
+/// `ReviewFollowUpResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewFollowUpResult {
+    pub thread_id: String,
+    pub comment: ReviewComment,
+    pub reply: ReviewCommentReply,
+    pub delivery: String,
+    pub message_id: String,
+    pub link: String,
 }
 
 /// `ReviewGate`.

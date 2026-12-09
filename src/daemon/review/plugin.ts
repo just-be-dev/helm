@@ -7,7 +7,10 @@
  * - `review.get`: the guide for the branch's current head (author, stale author, or flat), or
  *   for an older version (`head`), the skeleton, the user's state, the list of versions, and
  *   hunk text on request. Every author guide is a version (`revision`); old ones stay.
- * - `review.reply`: the thread answers a sent review comment (a question); stored on the comment.
+ * - `review.reply`: the thread answers a sent review comment (a question); stored on the comment
+ *   as the next reply (`r1`, `r2`, …).
+ * - `review.followUp` (registered with the artifact handlers, which deliver as the user): the user
+ *   follows up on a comment; `sendReviewFollowUp` sends it and stores it as the next reply.
  * - `review.state` / `review.setState`: reviewed marks, draft comments and the verdict in
  *   `drive/reviews/<threadId>/review.json`. The verdict answers the agent's needs-you item through
  *   `needsYou.answer` ("changes_requested" first sends the drafts through `artifact.sendComments`
@@ -32,6 +35,7 @@ import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import { validateGuide } from "./guide.ts";
 import {
+	appendReply,
 	carryMarks,
 	currentReview,
 	diffHunks,
@@ -251,7 +255,13 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				if (!comment) throw invalidParams(`no review comment ${params.commentId} on thread ${t.thread.id}`);
 				if (!comment.sentAt) throw invalidParams(`review comment ${params.commentId} has not been sent to the thread`);
 				const at = now().toISOString();
-				comment.replies = [...(comment.replies ?? []), { text, createdAt: at }];
+				const author = h.conn.role === "thread" ? (h.conn.threadId ?? t.thread.id) : t.thread.id;
+				appendReply(comment, t.thread.id, {
+					author,
+					text,
+					createdAt: at,
+					...(state.guideHead !== undefined ? { guideHead: state.guideHead } : {}),
+				});
 				state.updatedAt = at;
 				writeState(t.drive, state);
 				return { comment, head: state.head };

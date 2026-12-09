@@ -10,7 +10,10 @@ import type { ArtifactCommentTarget } from "../../protocol/artifacts.ts";
 import { forbidden, invalidParams, notFound } from "../../protocol/errors.ts";
 import type { Agent, DeliveryOutcome, Thread, WorktreeInfo } from "../../protocol/model.ts";
 import {
+	REVIEW_REPLY_USER,
 	type ReviewComment,
+	type ReviewCommentReply,
+	type ReviewFollowUpResult,
 	type ReviewGuide,
 	type ReviewHunkText,
 	type ReviewStale,
@@ -364,5 +367,150 @@ export function sendReviewComments(
 		writeState(target.drive, next);
 		ctx.publish({ type: "review.changed", agentId: agent.id, threadId: thread.id, head, change: "state" });
 		return { reviewSent: sent, to, delivery, messageId };
+	});
+}
+
+/** A follow-up quotes the exchange so far: at most this many earlier replies, each cut to this length. */
+const FOLLOW_UP_HISTORY = 12;
+const FOLLOW_UP_ENTRY_CHARS = 2000;
+const REVIEW_REPLY_MAX = 4000;
+
+/** The comment's replies with their stable ids (`r<n>`) and authors filled in (older files have neither). */
+export function withReplyIds(
+	replies: readonly ReviewCommentReply[] | undefined,
+	threadId: string,
+): ReviewCommentReply[] {
+	return (replies ?? []).map((r, i) => ({ ...r, id: r.id ?? `r${i + 1}`, author: r.author ?? threadId }));
+}
+
+/** Append a reply to `comment` (in place) with the next id; returns it. */
+export function appendReply(
+	comment: ReviewComment,
+	threadId: string,
+	reply: { author: string; text: string; createdAt: string; guideHead?: string },
+): ReviewCommentReply {
+	const replies = withReplyIds(comment.replies, threadId);
+	const added: ReviewCommentReply = { id: `r${replies.length + 1}`, ...reply };
+	comment.replies = [...replies, added];
+	return added;
+}
+
+const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)} …` : text);
+
+/**
+ * The message that carries the user's follow-up on a review comment to the thread: the place
+ * (file, lines, quoted code), the comment, the exchange so far, and the follow-up.
+ */
+export function reviewFollowUpMessage(input: {
+	thread: Pick<Thread, "id" | "name">;
+	branch: string;
+	head: string;
+	/** The comment, with the follow-up already last in its replies. */
+	comment: ReviewComment;
+	guide?: ReviewGuide;
+	guides?: readonly ReviewGuide[];
+	hunks: Map<string, DiffHunk>;
+}): string {
+	const c = input.comment;
+	const ofComment = input.guides?.find((g) => g.head === c.guideHead);
+	const replies = c.replies ?? [];
+	const latest = replies[replies.length - 1];
+	const earlier = replies.slice(0, -1);
+	const shown = earlier.slice(-FOLLOW_UP_HISTORY);
+	const lines = [
+		`[helm] The user followed up on their review comment [${c.id}] on the branch \`${input.branch}\` (${reviewLink(input.thread.id)}, head ${input.head.slice(0, 7)}).`,
+		"",
+		...commentPlace(c, ofComment ?? input.guide, input.hunks),
+		...(ofComment?.revision !== undefined && c.guideHead !== input.guide?.head
+			? ["", `(The comment was made on version ${ofComment.revision} of the review.)`]
+			: []),
+		"",
+		"The comment:",
+		"",
+		...c.text.split("\n").map((l) => `   ${l}`),
+		"",
+		"The exchange so far:",
+	];
+	if (shown.length < earlier.length) lines.push("", `   (${earlier.length - shown.length} earlier messages left out)`);
+	for (const r of shown) {
+		const who = r.author === REVIEW_REPLY_USER ? "The user" : "You";
+		lines.push(
+			"",
+			`${who}:`,
+			"",
+			...cut(r.text, FOLLOW_UP_ENTRY_CHARS)
+				.split("\n")
+				.map((l) => `   ${l}`),
+		);
+	}
+	lines.push("", "The follow-up:", "", ...(latest?.text ?? "").split("\n").map((l) => `   ${l}`));
+	lines.push(
+		"",
+		`Answer it with review_reply (comment id \`${c.id}\`); the answer shows under the comment in the review. If it asks for a change, make it on the branch and say so in the reply.`,
+	);
+	return lines.join("\n");
+}
+
+/**
+ * The user's follow-up on a sent review comment: sent to the thread with the exchange so far,
+ * then stored last in the comment's replies. Refused when the thread is archived or gone.
+ */
+export function sendReviewFollowUp(
+	ctx: DaemonContext,
+	input: {
+		agentId?: string;
+		threadId: string;
+		commentId: string;
+		text: string;
+		guideHead?: string;
+		conn: ConnectionInfo;
+		sendAsUser: (thread: Thread, text: string, messageId: string) => Promise<DeliveryOutcome>;
+	},
+): Promise<ReviewFollowUpResult> {
+	const text = input.text.trim();
+	if (!text) throw invalidParams("follow-up text is empty");
+	if (text.length > REVIEW_REPLY_MAX) throw invalidParams(`follow-up is longer than ${REVIEW_REPLY_MAX} characters`);
+	const target = resolveTarget(ctx.store, input.conn, input.agentId, input.threadId);
+	const { thread, agent } = target;
+	const live = ctx.store.getThread(thread.id);
+	if (!live || live.state === "archived")
+		throw invalidParams(`thread ${thread.id} is archived, so nobody would answer; the follow-up was not sent`);
+	return withReviewLock(thread.id, async () => {
+		const review = await currentReview(target.worktree);
+		const head = review.diff.head;
+		const state = readState(target.drive, thread.id, head);
+		const comment = state.comments.find((c) => c.id === input.commentId);
+		if (!comment) throw notFound(`review comment ${input.commentId}`);
+		if (!comment.sentAt) throw invalidParams(`review comment ${input.commentId} has not been sent to the thread`);
+		const at = new Date().toISOString();
+		const draft = { ...comment };
+		const guideHead = input.guideHead ?? state.guideHead;
+		const reply = appendReply(draft, thread.id, {
+			author: REVIEW_REPLY_USER,
+			text,
+			createdAt: at,
+			...(guideHead !== undefined ? { guideHead } : {}),
+		});
+		const guides = listGuides(target.drive, thread.id);
+		const { guide } = servedGuide(target, review, () => new Date(), { guides });
+		const message = reviewFollowUpMessage({
+			guides,
+			thread,
+			branch: target.worktree.branch,
+			head,
+			comment: draft,
+			guide,
+			hunks: diffHunks(review),
+		});
+		const messageId = `review-follow-up-${thread.id}-${randomUUID()}`;
+		const delivery = await input.sendAsUser(live, message, messageId);
+		const next: ReviewState = {
+			...state,
+			comments: state.comments.map((c) => (c.id === draft.id ? draft : c)),
+			updatedAt: at,
+		};
+		writeState(target.drive, next);
+		ctx.publish({ type: "review.changed", agentId: agent.id, threadId: thread.id, head, change: "state" });
+		return { threadId: thread.id, comment: draft, reply, delivery, messageId, link: reviewLink(thread.id) };
 	});
 }
