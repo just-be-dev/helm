@@ -584,20 +584,20 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
         col()
             .key("agent-model")
             .w_full()
-            .gap(6.0)
-            .child(label(k, "Captain model"))
-            .child(model_field(s, k, layer, id, "model", "Captain model"))
-            .child(label(k, "Thinking"))
-            .child(thinking_select(
-                s,
-                k,
-                layer,
-                id,
-                &current,
-                s.agent_settings.model(s.agent_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()),
-            )),
+            .gap(16.0)
+            .child(col().w_full().gap(6.0).child(label(k, "Captain model")).child(model_field(s, k, layer, id, "model", "Captain model")))
+            .child(
+                col().w_full().gap(6.0).child(label(k, "Thinking")).child(thinking_select(
+                    s,
+                    k,
+                    layer,
+                    id,
+                    &current,
+                    s.agent_settings.model(s.agent_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()),
+                )),
+            ),
     );
-    let mut work_thread = col().key("agent-thread").w_full().gap(6.0).child(label(k, "Crew models"));
+    let mut work_thread = col().key("agent-thread").w_full().gap(16.0).child(label(k, "Crew models"));
     let kinds = [
         ("coding", "Coding", "code changes and design"),
         ("simple", "Simple", "small, well-defined edits and lookups"),
@@ -607,9 +607,14 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
         work_thread = work_thread.child(
             col()
                 .w_full()
-                .gap(2.0)
-                .child(crate::ui::line(text(name.to_string()).font(k.ty.small).color(k.c.text_muted)))
-                .child(crate::ui::para(text(hint.to_string()).font(k.ty.small).color(k.c.text_faint)))
+                .gap(6.0)
+                .child(
+                    col()
+                        .w_full()
+                        .gap(2.0)
+                        .child(crate::ui::line(text(name.to_string()).font(k.ty.small_medium).color(k.c.text_muted)))
+                        .child(crate::ui::para(text(hint.to_string()).font(k.ty.small).color(k.c.text_faint))),
+                )
                 .child(model_field(s, k, layer, id, key, name)),
         );
     }
