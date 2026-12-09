@@ -775,7 +775,7 @@ pub fn settings(s: &mut App) {
     s.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone().unwrap_or_default()));
     s.settings.result = Some(result);
     s.settings.show_gateway = true;
-    s.settings.saved = Some("Saved. Orchestrator uses it from the next message; no restart needed.".into());
+    s.settings.saved = Some("Saved. Admiral uses it from the next message; no restart needed.".into());
     s.dispatch.notices.push(DispatchNotice {
         id: "doc".into(),
         level: "info".into(),
@@ -1317,7 +1317,7 @@ pub fn long(s: &mut App) {
         st.usage.subscription_usd = Some(33.67);
         st.counts.waiting = 3;
     }
-    let prose = "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Orchestrator's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?";
+    let prose = "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Admiral's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?";
     let url = "https://example.com/a/very/long/path/that/never/breaks/because/it/has/no/spaces/or/hyphens/at/all/index.html?utm_source=newsletter&utm_medium=email&utm_campaign=spring_sale_2026&session=0123456789abcdef0123456789abcdef0123456789abcdef";
     s.items = serde_json::from_value(json!([
         { "entryId": "l1", "timestamp": "2026-11-24T17:30:00Z", "role": "user", "text": prose },
@@ -1346,7 +1346,7 @@ pub fn long(s: &mut App) {
     });
 }
 
-const LONG_Q: &str = "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.";
+const LONG_Q: &str = "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.";
 const LONG_TOKEN: &str = "helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef";
 
 /// The needs-you answer modal on a ~250-character question, long option labels and descriptions,
@@ -2592,14 +2592,14 @@ pub fn markup(s: &mut App) {
     m.on = true;
     m.picking = true;
     m.shots = vec![
-        Shot { view: "Orchestrator (feed)".into(), image: Some(Ok(Vec::new())), open: false },
+        Shot { view: "Admiral (feed)".into(), image: Some(Ok(Vec::new())), open: false },
         Shot { view: view.clone(), image: Some(Ok(Vec::new())), open: true },
     ];
     m.marks = vec![
         Mark {
             note: "Feed rows feel cramped".into(),
-            target: target("Orchestrator feed item", [300.0, 120.0, 400.0, 60.0]),
-            view: "Orchestrator (feed)".into(),
+            target: target("Admiral feed item", [300.0, 120.0, 400.0, 60.0]),
+            view: "Admiral (feed)".into(),
             shot: 0,
             ..Default::default()
         },
@@ -2681,8 +2681,8 @@ pub fn markup_ask_waiting(s: &mut App) {
 /// [`markup_ask_waiting`] once Helm answered: the answer (markdown) in the card at the pin.
 pub fn markup_ask_answer(s: &mut App) {
     markup_ask_waiting(s);
-    let answer = "Your last Orchestrator message went to **Docs** because you named it (`@d` or `/to docs`), not by \
-                  routing; a routed message says *routed* instead.\n\nThe sidebar draws it from Orchestrator's last route.";
+    let answer = "Your last Admiral message went to **Docs** because you named it (`@d` or `/to docs`), not by \
+                  routing; a routed message says *routed* instead.\n\nThe sidebar draws it from Admiral's last route.";
     s.items.push(
         serde_json::from_value(
             json!({ "entryId": "e-ask", "timestamp": "2026-11-24T17:40:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",

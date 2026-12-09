@@ -63,10 +63,10 @@ pub fn overridden(s: &EffectiveMcpServer) -> bool {
 /// Where the server's current state comes from, in a word or two.
 pub fn source_word(s: &EffectiveMcpServer, scope: Scope) -> &'static str {
     if overridden(s) {
-        return if scope == Scope::Agent { "this agent" } else { "all agents" };
+        return if scope == Scope::Agent { "this captain" } else { "all captains" };
     }
     match s.changed_by.as_deref().unwrap_or(s.from.as_str()) {
-        "helm" => "all agents",
+        "helm" => "all captains",
         "agent" => "this agent",
         _ => "yours",
     }
@@ -75,7 +75,7 @@ pub fn source_word(s: &EffectiveMcpServer, scope: Scope) -> &'static str {
 /// The hover help of a row: transport, where it is defined, who set its state, agent overrides.
 pub fn row_help(s: &EffectiveMcpServer, scope: Scope) -> String {
     let defined = match s.from.as_str() {
-        "helm" => "defined in config.json (all agents)",
+        "helm" => "defined in config.json (all captains)",
         "agent" => "defined by this agent",
         _ => "defined in your ~/.pi/agent/mcp.json",
     };
@@ -126,7 +126,7 @@ fn server_row(l: &McpList, k: &Kit, s: &EffectiveMcpServer) -> El {
     if !s.overridden_by.is_empty() {
         let n = s.overridden_by.len();
         left = left.child(shrinking(
-            text(format!("{n} agent{} differ{}", if n == 1 { "" } else { "s" }, if n == 1 { "s" } else { "" }))
+            text(format!("{n} captain{} differ{}", if n == 1 { "" } else { "s" }, if n == 1 { "s" } else { "" }))
                 .key(format!("{}-{}-agents", l.key, s.name))
                 .font(k.ty.small)
                 .color(k.c.text_muted)
@@ -134,7 +134,7 @@ fn server_row(l: &McpList, k: &Kit, s: &EffectiveMcpServer) -> El {
         ));
     }
     if overridden(s) {
-        let tag = if l.scope == Scope::Agent { "set here" } else { "set for all agents" };
+        let tag = if l.scope == Scope::Agent { "set here" } else { "set for all captains" };
         left = left.child(shrinking(text(tag).key(format!("{}-{}-tag", l.key, s.name)).font(k.ty.small).color(k.c.text_accent)));
     }
     let mut r = row().key(format!("{}-{}", l.key, s.name)).w_full().h(28.0).gap(6.0).center_y().child(left).help(row_help(s, l.scope));
@@ -251,10 +251,10 @@ mod tests {
         let mut s = server("x", false, "inherit");
         assert_eq!(source_word(&s, Scope::Agent), "yours");
         s.changed_by = Some("helm".into());
-        assert_eq!(source_word(&s, Scope::Agent), "all agents");
+        assert_eq!(source_word(&s, Scope::Agent), "all captains");
         s.agent = "off".into();
-        assert_eq!(source_word(&s, Scope::Agent), "this agent");
-        assert_eq!(source_word(&s, Scope::AllAgents), "all agents");
+        assert_eq!(source_word(&s, Scope::Agent), "this captain");
+        assert_eq!(source_word(&s, Scope::AllAgents), "all captains");
         s.overridden_by = vec!["Board".into()];
         assert!(row_help(&s, Scope::AllAgents).ends_with("overridden by Board"));
     }
