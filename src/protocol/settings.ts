@@ -15,6 +15,27 @@
 import * as Schema from "effect/Schema";
 import { MutableStruct } from "./schema.ts";
 
+/**
+ * One event's sound in the app (`app.soundMap`): `sound` is "none" (silent), a built-in name
+ * ("click", "pop", …), `system:<name>` (`/System/Library/Sounds/<name>.aiff`) or `user:<file>`
+ * (an imported sound); missing or unknown, the event's default. `volume` trims it (1 = as is).
+ */
+export const SoundChoice = MutableStruct({
+	sound: Schema.optionalKey(Schema.String),
+	volume: Schema.optionalKey(Schema.Finite),
+}).annotate({ identifier: "SoundChoice" });
+export interface SoundChoice extends Schema.Schema.Type<typeof SoundChoice> {}
+
+/** A sound the user imported into `~/.helm/sounds/`. */
+export const UserSound = MutableStruct({
+	/** `user:<file>`, what `SoundChoice.sound` names. */
+	id: Schema.String,
+	name: Schema.String,
+	/** The file, absolute, for the app to play. */
+	path: Schema.String,
+}).annotate({ identifier: "UserSound" });
+export interface UserSound extends Schema.Schema.Type<typeof UserSound> {}
+
 /** One editable credential. `env` is the environment variable Pi (or Helm) reads otherwise. */
 export const CREDENTIAL_FIELDS = {
 	cloudflareApiKey: { label: "Cloudflare API key", env: "CLOUDFLARE_API_KEY", secret: true },
@@ -116,6 +137,12 @@ export const SettingsGetResult = MutableStruct({
 	sounds: Schema.optionalKey(Schema.String),
 	/** `app.soundVolume`: "low", "medium" (default) or "high". */
 	soundVolume: Schema.optionalKey(Schema.String),
+	/** `app.soundMap`: per-event sound choices; an event not in it plays its default. */
+	soundMap: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(SoundChoice))),
+	/** The sounds the user imported (`~/.helm/sounds/`), by name. */
+	userSounds: Schema.optionalKey(Schema.mutable(Schema.Array(UserSound))),
+	/** `settings.importSound`: the id of the sound just imported (`user:<file>`). */
+	imported: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "SettingsGetResult" });
 export interface SettingsGetResult extends Schema.Schema.Type<typeof SettingsGetResult> {}
 
@@ -134,6 +161,8 @@ export const SettingsSetAppParams = MutableStruct({
 	sounds: Schema.optionalKey(Schema.String),
 	/** `app.soundVolume`: "low", "medium" or "high". */
 	soundVolume: Schema.optionalKey(Schema.String),
+	/** `app.soundMap`, replaced whole: per-event sound choices by event key. `{}` resets every event to its default. */
+	soundMap: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(SoundChoice))),
 }).annotate({ identifier: "SettingsSetAppParams" });
 export interface SettingsSetAppParams extends Schema.Schema.Type<typeof SettingsSetAppParams> {}
 
@@ -146,6 +175,27 @@ export const SettingsSetModelsParams = MutableStruct({
 	activity: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "SettingsSetModelsParams" });
 export interface SettingsSetModelsParams extends Schema.Schema.Type<typeof SettingsSetModelsParams> {}
+
+export const SettingsImportSoundParams = MutableStruct({
+	/** An audio file (wav, aiff, caf, mp3, m4a) on this machine, absolute. */
+	path: Schema.String,
+	/** Its name in the pickers; default the file's name without its extension. */
+	name: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "SettingsImportSoundParams" });
+export interface SettingsImportSoundParams extends Schema.Schema.Type<typeof SettingsImportSoundParams> {}
+
+export const SettingsRenameSoundParams = MutableStruct({
+	/** `user:<file>`, from `userSounds`. */
+	id: Schema.String,
+	name: Schema.String,
+}).annotate({ identifier: "SettingsRenameSoundParams" });
+export interface SettingsRenameSoundParams extends Schema.Schema.Type<typeof SettingsRenameSoundParams> {}
+
+export const SettingsDeleteSoundParams = MutableStruct({
+	/** `user:<file>`, from `userSounds`. Events that played it go back to their default. */
+	id: Schema.String,
+}).annotate({ identifier: "SettingsDeleteSoundParams" });
+export interface SettingsDeleteSoundParams extends Schema.Schema.Type<typeof SettingsDeleteSoundParams> {}
 
 export const SettingsSetCredentialsParams = MutableStruct({
 	/** Fields to store, by name. Values are trimmed; an empty value is an error (use `clear`). */

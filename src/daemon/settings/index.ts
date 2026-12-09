@@ -5,7 +5,7 @@
  */
 
 import { isAbsolute, join } from "node:path";
-import { DEFAULT_CONFIG, parseModelRef } from "../../protocol/config.ts";
+import { cleanSoundMap, DEFAULT_CONFIG, parseModelRef } from "../../protocol/config.ts";
 import { invalidParams } from "../../protocol/errors.ts";
 import { THINKING_LEVELS } from "../../protocol/model.ts";
 import type { CredentialField, SettingsGetResult, SideModelStatus } from "../../protocol/settings.ts";
@@ -25,6 +25,7 @@ import {
 	updatePiAuth,
 	validateChange,
 } from "./pi-auth.ts";
+import { deleteSound, importSound, listUserSounds, renameSound } from "./sounds.ts";
 
 export {
 	applyChange,
@@ -69,6 +70,50 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			notificationsOff: [...ctx.config().app.notificationsOff],
 			sounds: ctx.config().app.sounds ? "on" : "off",
 			soundVolume: ctx.config().app.soundVolume,
+			soundMap: ctx.config().app.soundMap,
+			userSounds: listUserSounds(soundsDir()),
+		});
+		const soundsDir = (): string => join(ctx.paths.home, "sounds");
+		/** Change `app` in config.json; the rest of the user's config.json stays as written. */
+		const updateApp = (change: (app: Record<string, unknown>) => void, what: string): void => {
+			const file = readJson<Record<string, unknown>>(ctx.paths.config) ?? {};
+			const next: Record<string, unknown> = file.app && typeof file.app === "object" ? { ...(file.app as object) } : {};
+			change(next);
+			writeJsonAtomic(ctx.paths.config, { ...file, app: next });
+			ctx.reloadConfig();
+			ctx.log.info(`settings: ${what}`);
+			ctx.publish({ type: "settings.changed", fields: [] });
+		};
+		/** Point the events that played `from` at `to`, or back at their default when `to` is undefined. */
+		const remapSound = (from: string, to: string | undefined) => (app: Record<string, unknown>) => {
+			const map = cleanSoundMap(
+				app.soundMap && typeof app.soundMap === "object" ? (app.soundMap as Record<string, unknown>) : {},
+			);
+			for (const [event, choice] of Object.entries(map)) {
+				if (choice.sound !== from) continue;
+				if (to) choice.sound = to;
+				else delete choice.sound;
+				if (choice.sound === undefined && choice.volume === undefined) delete map[event];
+			}
+			app.soundMap = map;
+		};
+		ctx.handlers.register("settings.importSound", async (params) => {
+			if (typeof params.path !== "string" || !isAbsolute(params.path)) throw invalidParams("path must be absolute");
+			const sound = await importSound(soundsDir(), params.path, params.name);
+			ctx.log.info(`settings: imported sound ${sound.id} from ${params.path}`);
+			ctx.publish({ type: "settings.changed", fields: [] });
+			return { ...describe(readPiAuth(authPath())), imported: sound.id };
+		});
+		ctx.handlers.register("settings.renameSound", (params) => {
+			const sound = renameSound(soundsDir(), params.id, params.name);
+			if (sound.id !== params.id)
+				updateApp(remapSound(params.id, sound.id), `renamed sound ${params.id} to ${sound.id}`);
+			return describe(readPiAuth(authPath()));
+		});
+		ctx.handlers.register("settings.deleteSound", (params) => {
+			deleteSound(soundsDir(), params.id);
+			updateApp(remapSound(params.id, undefined), `deleted sound ${params.id}`);
+			return describe(readPiAuth(authPath()));
 		});
 		ctx.handlers.register("settings.setApp", (params) => {
 			const avatars = params.avatars;
@@ -81,22 +126,24 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			if (soundVolume !== undefined && !["low", "medium", "high"].includes(soundVolume)) {
 				throw invalidParams('soundVolume must be "low", "medium" or "high"');
 			}
-			// Only `app` changes; the rest of the user's config.json stays as written.
-			const file = readJson<Record<string, unknown>>(ctx.paths.config) ?? {};
-			const app = file.app && typeof file.app === "object" ? { ...(file.app as object) } : {};
+			const soundMap = params.soundMap === undefined ? undefined : cleanSoundMap(params.soundMap);
 			const off = params.notificationsOff;
 			if (off !== undefined && !(Array.isArray(off) && off.every((k) => typeof k === "string"))) {
 				throw invalidParams("notificationsOff must be a list of strings");
 			}
-			const next: Record<string, unknown> = { ...app };
-			if (avatars) next.avatars = avatars;
-			if (off !== undefined) next.notificationsOff = off;
-			if (sounds !== undefined) next.sounds = sounds === "on";
-			if (soundVolume !== undefined) next.soundVolume = soundVolume;
-			writeJsonAtomic(ctx.paths.config, { ...file, app: next });
-			ctx.reloadConfig();
-			ctx.log.info(`settings: app set to ${JSON.stringify(params)}`);
-			ctx.publish({ type: "settings.changed", fields: [] });
+			updateApp(
+				(next) => {
+					if (avatars) next.avatars = avatars;
+					if (off !== undefined) next.notificationsOff = off;
+					if (sounds !== undefined) next.sounds = sounds === "on";
+					if (soundVolume !== undefined) next.soundVolume = soundVolume;
+					if (soundMap !== undefined) {
+						if (Object.keys(soundMap).length > 0) next.soundMap = soundMap;
+						else delete next.soundMap;
+					}
+				},
+				`app set to ${JSON.stringify(params)}`,
+			);
 			return describe(readPiAuth(authPath()));
 		});
 		ctx.handlers.register("settings.setModels", (params) => {

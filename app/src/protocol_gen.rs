@@ -1211,6 +1211,9 @@ pub struct SettingsGetResult {
     pub notifications_off: Vec<String>,
     pub sounds: Option<String>,
     pub sound_volume: Option<String>,
+    pub sound_map: BTreeMap<String, SoundChoice>,
+    pub user_sounds: Vec<UserSound>,
+    pub imported: Option<String>,
 }
 
 /// `SettingsMcpResult`.
@@ -1235,6 +1238,14 @@ pub struct SideModelStatus {
     pub status: String,
     pub missing: Vec<String>,
     pub source: Option<String>,
+}
+
+/// `SoundChoice`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SoundChoice {
+    pub sound: Option<String>,
+    pub volume: Option<f64>,
 }
 
 /// `StatusResult`.
@@ -1623,6 +1634,15 @@ pub struct UsageTrendPoint {
     pub cost_usd: f64,
     pub subscription_usd: Option<f64>,
     pub calls: u64,
+}
+
+/// `UserSound`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UserSound {
+    pub id: String,
+    pub name: String,
+    pub path: String,
 }
 
 /// `VideoPoint`.

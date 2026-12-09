@@ -159,6 +159,9 @@ import {
 	SettingsGetParams,
 	SettingsGetResult,
 	SettingsSetCredentialsParams,
+	SettingsImportSoundParams,
+	SettingsRenameSoundParams,
+	SettingsDeleteSoundParams,
 	SettingsSetCredentialsResult,
 	SettingsSetProjectsRootParams,
 	SettingsSetAppParams,
@@ -1701,6 +1704,18 @@ export const HelmMethods = Schema.Struct({
 		params: SettingsSetModelsParams,
 		result: SettingsGetResult,
 	}),
+	"settings.importSound": Schema.Struct({
+		params: SettingsImportSoundParams,
+		result: SettingsGetResult,
+	}),
+	"settings.renameSound": Schema.Struct({
+		params: SettingsRenameSoundParams,
+		result: SettingsGetResult,
+	}),
+	"settings.deleteSound": Schema.Struct({
+		params: SettingsDeleteSoundParams,
+		result: SettingsGetResult,
+	}),
 	"settings.setCredentials": Schema.Struct({
 		params: SettingsSetCredentialsParams,
 		result: SettingsSetCredentialsResult,
@@ -2018,6 +2033,9 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"settings.setProjectsRoot": ["cli"],
 	"settings.setApp": ["cli"],
 	"settings.setModels": ["cli"],
+	"settings.importSound": ["cli"],
+	"settings.renameSound": ["cli"],
+	"settings.deleteSound": ["cli"],
 
 	// Profiles (whose credentials an agent uses). Never agents or threads: agents must not read or
 	// change the user's credentials, or move themselves to another account. Orchestrator reads the

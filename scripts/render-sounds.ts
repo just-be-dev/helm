@@ -1,7 +1,7 @@
 // Renders the app's sound effects (app/assets/sounds/*.wav) from corte's Foley, the same synths and
 // gains the Helm demo video used, so the app sounds like the film.
 //
-//   CORTE_VIDEO=/path/to/node_modules/corte-video bun scripts/render-sounds.ts
+//   CORTE_VIDEO=/path/to/node_modules/corte-video node scripts/render-sounds.ts
 //
 // corte-video (0.1.2) is not a dependency of Helm: point CORTE_VIDEO at any install of it (default:
 // resolve "corte-video"). Each Foley sound carries its synth (`source.render(age, noise)`); this
@@ -25,6 +25,15 @@ const sounds: ReadonlyArray<[string, unknown, number]> = [
 	["chime", Foley.chime(), 0.3],
 	// A failed run: the same chime, a minor chord a fourth lower.
 	["chime-low", Foley.chime({ notes: [55, 58, 62, 67] }), 0.25],
+	// Variants for Settings › Sound › Customize (not in the film).
+	["click-soft", Foley.click({ rate: 0.75 }), 0.35],
+	["click-high", Foley.click({ rate: 1.6 }), 0.4],
+	["snip", Foley.snip({ rate: 1.4 }), 0.3],
+	["pop-high", Foley.pop({ rate: 1.5 }), 0.3],
+	["pop-low", Foley.pop({ rate: 0.7 }), 0.3],
+	["tap", Foley.impact({ rate: 1.8 }), 0.35],
+	["chime-two", Foley.chime({ notes: [76, 84] }), 0.3],
+	["bell", Foley.kaching({ rate: 1.4, strikes: 1 }), 0.25],
 ];
 
 interface Synth {

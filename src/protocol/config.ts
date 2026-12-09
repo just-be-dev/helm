@@ -9,6 +9,7 @@ import { ENV } from "./env.ts";
 import { type ModelRef, THINKING_LEVELS, ThinkingLevel, ThreadModelChoice, type ThreadModelPolicy } from "./model.ts";
 import { PiMcpConfig, readPiMcpConfig } from "./pi-mcp.ts";
 import { MutableStruct } from "./schema.ts";
+import { SoundChoice } from "./settings.ts";
 import { parseThreadModelChoice } from "./thread-models.ts";
 
 export const CACHE_RETENTIONS = ["long", "short", "default"] as const;
@@ -247,6 +248,11 @@ export const HelmConfigFile = MutableStruct({
 			sounds: Schema.optionalKey(Schema.Boolean),
 			/** Their volume: "low", "medium" (default) or "high". */
 			soundVolume: Schema.optionalKey(Schema.String),
+			/**
+			 * Per-event sounds, by event key ("sent", "answered", "run", "reply", "needsYou",
+			 * "commandOk", "commandFailed", "panel"). An event not listed plays its default.
+			 */
+			soundMap: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(SoundChoice))),
 		}),
 	),
 	/** Cloudflare, for the Orchestrator classifier (Workers AI). */
@@ -421,6 +427,7 @@ export const HelmConfig = MutableStruct({
 		notificationsOff: Schema.mutable(Schema.Array(Schema.String)),
 		sounds: Schema.Boolean,
 		soundVolume: Schema.String,
+		soundMap: Schema.Record(Schema.String, Schema.mutableKey(SoundChoice)),
 	}),
 	/** Empty `clientId`/`redirectUri`/`scopes`: the built-in defaults (see `HelmConfigFile.cloudflare`). */
 	cloudflare: MutableStruct({
@@ -552,7 +559,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	},
 	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
 	projects: { root: "" },
-	app: { avatars: "dithered", notificationsOff: [], sounds: true, soundVolume: "medium" },
+	app: { avatars: "dithered", notificationsOff: [], sounds: true, soundVolume: "medium", soundMap: {} },
 	cloudflare: { oauth: { clientId: "", scopes: [], redirectUri: "" } },
 	dev: {
 		liveReload: true,
@@ -985,6 +992,14 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 				config.app.soundVolume = v;
 			},
 		);
+		take(
+			"app.soundMap",
+			app.soundMap,
+			(v): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v),
+			(v) => {
+				config.app.soundMap = cleanSoundMap(v);
+			},
+		);
 	}
 
 	const cloudflare = section("cloudflare");
@@ -1156,3 +1171,22 @@ export const PendingRestart = MutableStruct({
 	changes: Schema.optionalKey(PendingChanges),
 }).annotate({ identifier: "PendingRestart" });
 export interface PendingRestart extends Schema.Schema.Type<typeof PendingRestart> {}
+
+/**
+ * `app.soundMap` as stored, keeping only well-formed entries: a `sound` string (at most 200
+ * characters) and a finite `volume` in 0..2. A malformed entry is dropped (its event plays the
+ * default), not an error.
+ */
+export function cleanSoundMap(input: Record<string, unknown>): Record<string, SoundChoice> {
+	const out: Record<string, SoundChoice> = {};
+	for (const [event, raw] of Object.entries(input)) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw) || event.length > 64) continue;
+		const r = raw as Record<string, unknown>;
+		const choice: SoundChoice = {};
+		if (typeof r.sound === "string" && r.sound.length > 0 && r.sound.length <= 200) choice.sound = r.sound;
+		if (typeof r.volume === "number" && Number.isFinite(r.volume) && r.volume >= 0 && r.volume <= 2)
+			choice.volume = r.volume;
+		if (choice.sound !== undefined || choice.volume !== undefined) out[event] = choice;
+	}
+	return out;
+}

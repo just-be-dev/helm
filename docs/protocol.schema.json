@@ -1423,6 +1423,18 @@
 			],
 			"additionalProperties": true
 		},
+		"SoundChoice": {
+			"type": "object",
+			"properties": {
+				"sound": {
+					"type": "string"
+				},
+				"volume": {
+					"type": "number"
+				}
+			},
+			"additionalProperties": true
+		},
 		"HelmConfig": {
 			"type": "object",
 			"properties": {
@@ -1727,13 +1739,20 @@
 						},
 						"soundVolume": {
 							"type": "string"
+						},
+						"soundMap": {
+							"type": "object",
+							"additionalProperties": {
+								"$ref": "#/$defs/SoundChoice"
+							}
 						}
 					},
 					"required": [
 						"avatars",
 						"notificationsOff",
 						"sounds",
-						"soundVolume"
+						"soundVolume",
+						"soundMap"
 					],
 					"additionalProperties": true
 				},
@@ -5648,6 +5667,26 @@
 			],
 			"additionalProperties": true
 		},
+		"UserSound": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"path": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"path"
+			],
+			"additionalProperties": true
+		},
 		"SettingsGetResult": {
 			"type": "object",
 			"properties": {
@@ -5692,6 +5731,21 @@
 				},
 				"soundVolume": {
 					"type": "string"
+				},
+				"soundMap": {
+					"type": "object",
+					"additionalProperties": {
+						"$ref": "#/$defs/SoundChoice"
+					}
+				},
+				"userSounds": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/UserSound"
+					}
+				},
+				"imported": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -5730,6 +5784,12 @@
 				},
 				"soundVolume": {
 					"type": "string"
+				},
+				"soundMap": {
+					"type": "object",
+					"additionalProperties": {
+						"$ref": "#/$defs/SoundChoice"
+					}
 				}
 			},
 			"additionalProperties": true
@@ -5747,6 +5807,49 @@
 					"type": "string"
 				}
 			},
+			"additionalProperties": true
+		},
+		"SettingsImportSoundParams": {
+			"type": "object",
+			"properties": {
+				"path": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"path"
+			],
+			"additionalProperties": true
+		},
+		"SettingsRenameSoundParams": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"name"
+			],
+			"additionalProperties": true
+		},
+		"SettingsDeleteSoundParams": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id"
+			],
 			"additionalProperties": true
 		},
 		"SettingsSetCredentialsParams": {
@@ -5822,6 +5925,21 @@
 					"type": "string"
 				},
 				"soundVolume": {
+					"type": "string"
+				},
+				"soundMap": {
+					"type": "object",
+					"additionalProperties": {
+						"$ref": "#/$defs/SoundChoice"
+					}
+				},
+				"userSounds": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/UserSound"
+					}
+				},
+				"imported": {
 					"type": "string"
 				},
 				"changed": {
@@ -11805,6 +11923,54 @@
 					],
 					"additionalProperties": true
 				},
+				"settings.importSound": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SettingsImportSoundParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SettingsGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"settings.renameSound": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SettingsRenameSoundParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SettingsGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"settings.deleteSound": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SettingsDeleteSoundParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SettingsGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"settings.setCredentials": {
 					"type": "object",
 					"properties": {
@@ -12692,6 +12858,9 @@
 				"settings.setProjectsRoot",
 				"settings.setApp",
 				"settings.setModels",
+				"settings.importSound",
+				"settings.renameSound",
+				"settings.deleteSound",
 				"settings.setCredentials",
 				"profile.list",
 				"profile.create",
@@ -14861,6 +15030,12 @@
 						},
 						"soundVolume": {
 							"type": "string"
+						},
+						"soundMap": {
+							"type": "object",
+							"additionalProperties": {
+								"$ref": "#/$defs/SoundChoice"
+							}
 						}
 					},
 					"additionalProperties": true
