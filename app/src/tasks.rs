@@ -472,7 +472,8 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         body = body.child(r);
     }
     if let Some(outcome) = task.outcome.as_ref().filter(|o| !o.trim().is_empty()) {
-        body = body.child(ui::para(text(format!("Outcome: {outcome}")).font(k.ty.small).color(k.c.text_muted)));
+        let md = crate::links::agent_markdown(s, &cid, &format!("Outcome: {outcome}"));
+        body = body.child(md.style(crate::feed::compact_markdown(k)).selectable(true).build(k));
     }
     if t.phase == "blocked" {
         body = body.child(ui::para(

@@ -72,7 +72,7 @@ pub fn section(s: &App, k: &Kit, agent_id: &str) -> Option<El> {
         };
         return Some(c.child(ui::para(text(note).font(k.ty.ui).color(k.c.text_faint))));
     };
-    let mut c = c.child(ui::para(text(recap.clone()).font(k.ty.ui).color(k.c.text_base)));
+    let mut c = c.child(crate::links::agent_markdown(s, agent_id, recap).selectable(true).build(k));
     let mut foot = Vec::new();
     if let Some(day) = recent.summary.as_ref().map(|s| short_day(&s.updated_at)).filter(|d| !d.is_empty()) {
         foot.push(format!("as of {day}"));
