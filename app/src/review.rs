@@ -34,8 +34,8 @@ use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, IconButt
 use serde_json::{Value, json};
 
 use crate::protocol::{
-    DigestItem, ReviewAnchor, ReviewComment, ReviewCommentReply, ReviewGetResult, ReviewGroup, ReviewGuide, ReviewHunk, ReviewHunkText,
-    ReviewSetStateResult, ReviewStateResult, ReviewVersion,
+    DigestItem, ReviewAnchor, ReviewComment, ReviewCommentReply, ReviewFollowUpResult, ReviewGetResult, ReviewGroup, ReviewGuide, ReviewHunk,
+    ReviewHunkText, ReviewSetStateResult, ReviewStateResult, ReviewVersion,
 };
 use crate::state::App;
 use crate::ui;
@@ -48,6 +48,10 @@ const HUNK_LINES: usize = 400;
 /// Below this panel width the rail gives way to a one-line stepper.
 const RAIL_MIN_PANEL: f32 = 600.0;
 const COMPOSER_KEY: &str = "review-composer-input";
+/// The follow-up field in a comment card.
+pub const FOLLOW_KEY: &str = "review-follow-input";
+/// `ReviewCommentReply.author` of the user's follow-ups (helmd's `REVIEW_REPLY_USER`).
+pub const REPLY_USER: &str = "user";
 
 /// `helm://review/<threadId>`: the thread whose review it opens.
 pub fn parse_link(link: &str) -> Option<String> {
@@ -90,6 +94,22 @@ pub struct Composer {
     pub editing: Option<String>,
 }
 
+/// The user's follow-up on a sent comment the thread answered, written in its card.
+#[derive(Clone, Debug, Default)]
+pub struct FollowUp {
+    /// The comment's id.
+    pub id: String,
+    pub field: TextEdit,
+    pub sending: bool,
+    /// Why the last send failed (shown in the card; the text stays).
+    pub error: Option<String>,
+}
+
+/// Whether the user spoke last on a sent comment: a follow-up the thread has not answered yet.
+pub fn awaiting_reply(c: &ReviewComment) -> bool {
+    c.sent_at.is_some() && c.replies.last().is_some_and(|r| r.author.as_deref() == Some(REPLY_USER))
+}
+
 /// What the last verdict or send did, shown above the verdict bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
@@ -116,6 +136,10 @@ pub struct Review {
     /// A line drag in progress.
     pub drag: Option<LineDrag>,
     pub composer: Option<Composer>,
+    pub follow_up: Option<FollowUp>,
+    /// The thread is archived or gone (from the agent's thread list, or helmd refused a
+    /// follow-up): the cards say so instead of offering "Follow up".
+    pub thread_closed: Option<String>,
     /// Approve was held back: the unreviewed high-risk groups; the next Approve overrides.
     pub gate: Option<Vec<String>>,
     /// A verdict or send in flight.
@@ -128,6 +152,29 @@ pub struct Review {
     pub head: Option<String>,
     /// A newer version than the one on screen, offered and never shown by itself.
     pub newer: Option<ReviewGetResult>,
+    /// Where the scroll view and the hunk cards are laid out, for the pinned file header.
+    pub sticky: Sticky,
+}
+
+/// Laid-out rects (window points) the pinned file header is computed from ([`pinned_head`]).
+#[derive(Default, Debug, Clone)]
+pub struct Sticky {
+    /// The section's scroll viewport.
+    pub view: [f32; 4],
+    /// Each hunk card's rect, by hunk id.
+    pub cards: HashMap<String, [f32; 4]>,
+    /// Each hunk card's head height (file row and `@@` line), by hunk id.
+    pub heads: HashMap<String, f32>,
+}
+
+/// The hunk whose head is pinned and its top relative to the viewport's top (0, or negative
+/// while the card's end pushes it out): the first card whose head scrolled above the top while
+/// some of its body still shows. Cards in display order: `(id, rect, head height)`.
+pub fn pinned_head<'a>(view_top: f32, cards: impl IntoIterator<Item = (&'a str, [f32; 4], f32)>) -> Option<(&'a str, f32)> {
+    cards.into_iter().find_map(|(id, r, head)| {
+        let bottom = r[1] + r[3];
+        (r[1] < view_top - 0.5 && bottom > view_top).then(|| (id, (bottom - view_top - head).min(0.0)))
+    })
 }
 
 impl Review {
@@ -787,6 +834,100 @@ impl App {
         self.review_set_state(params);
     }
 
+    /// "Follow up" on a comment the thread answered: its field opens in the card, focused.
+    pub fn review_follow_up_start(&mut self, id: &str) {
+        let closed = self.review.as_ref().and_then(|r| self.review_thread_closed(r));
+        let Some(r) = self.review.as_mut() else { return };
+        if let Some(why) = closed {
+            r.thread_closed = Some(why);
+            return;
+        }
+        if r.follow_up.as_ref().is_some_and(|f| f.id == id) {
+            return;
+        }
+        let mut field = TextEdit::default();
+        field.focused = true;
+        r.follow_up = Some(FollowUp { id: id.to_string(), field, ..Default::default() });
+    }
+
+    pub fn review_follow_up_cancel(&mut self) {
+        if let Some(r) = self.review.as_mut() {
+            r.follow_up = None;
+        }
+    }
+
+    /// Send the follow-up (`review.followUp`): it shows in the card at once, the card waits for
+    /// the thread's answer, and a refusal (the thread archived) puts the text back with the reason.
+    pub fn review_follow_up_send(&mut self) {
+        let Some(r) = self.review.as_mut() else { return };
+        let Some(f) = r.follow_up.as_mut() else { return };
+        let text = f.field.text.trim().to_string();
+        if text.is_empty() || f.sending {
+            return;
+        }
+        f.sending = true;
+        f.error = None;
+        let comment_id = f.id.clone();
+        let thread_id = r.thread_id.clone();
+        let Some(g) = r.got.as_mut() else { return };
+        // The version on screen (an author guide's head): the follow-up records it, like comments.
+        let guide_head = (g.guide.source == "author").then(|| g.guide.head.clone());
+        let Some(c) = g.state.comments.iter_mut().find(|c| c.id == comment_id) else { return };
+        let before = c.clone();
+        let at = crate::activity::format_iso_ms(crate::activity::now_ms());
+        c.replies.push(ReviewCommentReply {
+            id: Some("pending".into()),
+            author: Some(REPLY_USER.into()),
+            text: text.clone(),
+            created_at: at,
+            guide_head: guide_head.clone(),
+        });
+        let mut params = json!({ "threadId": thread_id, "commentId": comment_id, "text": text });
+        if let Some(h) = guide_head {
+            params["guideHead"] = json!(h);
+        }
+        self.call("review.followUp", params, move |s, _, reply| {
+            let Some(r) = s.review.as_mut().filter(|r| r.thread_id == thread_id) else { return };
+            let slot = r.got.as_mut().and_then(|g| g.state.comments.iter_mut().find(|c| c.id == before.id));
+            match reply {
+                Ok(v) => {
+                    let res: ReviewFollowUpResult = serde_json::from_value(v).unwrap_or_default();
+                    if let Some(c) = slot
+                        && res.comment.id == before.id
+                    {
+                        *c = res.comment;
+                    }
+                    if r.follow_up.as_ref().is_some_and(|f| f.id == before.id) {
+                        r.follow_up = None;
+                    }
+                }
+                Err(e) => {
+                    if let Some(c) = slot {
+                        *c = before;
+                    }
+                    if e.message.contains("archived") {
+                        r.thread_closed = Some(e.message.clone());
+                    }
+                    if let Some(f) = r.follow_up.as_mut() {
+                        f.sending = false;
+                        f.error = Some(e.message);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Why follow-ups cannot reach the review's thread, when the agent's thread list says so.
+    fn review_thread_closed(&self, r: &Review) -> Option<String> {
+        if let Some(why) = &r.thread_closed {
+            return Some(why.clone());
+        }
+        let agent = r.got.as_ref()?.agent_id.as_str();
+        let d = self.agents.get(agent)?;
+        let t = std::iter::once(&d.thread).chain(d.work_threads.iter()).find(|t| t.id == r.thread_id)?;
+        (t.state == "archived").then(|| format!("Thread {} is archived, so nobody would answer a follow-up.", r.thread_id))
+    }
+
     pub fn review_delete_comment(&mut self, id: &str) {
         let Some(r) = self.review.as_mut() else { return };
         if let Some(g) = r.got.as_mut() {
@@ -1023,7 +1164,7 @@ fn pane(s: &App, k: &Kit, r: &Review, inset: f32) -> El {
     };
     pane = pane.child(meta(s, k, r, g));
     let wide = panel_width(s, r) >= RAIL_MIN_PANEL;
-    let content = col()
+    let scroll = col()
         .key(format!("review-scroll-{}", step_key(&r.step)))
         .grow(1.0)
         .shrink()
@@ -1032,7 +1173,15 @@ fn pane(s: &App, k: &Kit, r: &Review, inset: f32) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_edge_fade(12.0)
+        .on_layout(|s: &mut App, rect| {
+            if let Some(r) = s.review.as_mut() {
+                r.sticky.view = rect;
+            }
+        })
         .child(content(s, k, r).px(12.0).pb(16.0).pt(4.0));
+    // The scroll view with the pinned file header over its top (Rune has no sticky layout).
+    let content =
+        col().key("review-scroll-wrap").grow(1.0).shrink().w_full().min_w(0.0).min_h(0.0).clip_rounded(0.0).child(scroll).children(pinned(k, r));
     let body = if wide {
         row().key("review-body").w_full().grow(1.0).min_h(0.0).child(rail(k, r)).child(content)
     } else {
@@ -1484,17 +1633,8 @@ fn next_row(k: &Kit, r: &Review, id: &str) -> El {
 /// comments and the line comments under their lines.
 fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
     let sk = r.skeleton_hunk(id);
-    let path = sk.map_or_else(|| id.split('#').next().unwrap_or(id).to_string(), |h| h.path.clone());
-    let mut head =
-        row().w_full().gap(8.0).center_y().px(10.0).py(6.0).child(ui::line(text(path).font(k.ty.small.mono()).color(k.c.text_base)).grow(1.0));
-    if let Some(h) = sk {
-        head = head.child(text(format!("+{}", h.added)).font(k.ty.small.mono()).color(k.c.success.icon));
-        head = head.child(text(format!("−{}", h.removed)).font(k.ty.small.mono()).color(k.c.danger.icon));
-    }
     let hid = id.to_string();
-    head = head.child(small(k, "Comment", ButtonVariant::GhostMuted, format!("review-comment-hunk-{id}"), move |s| {
-        s.review_compose(ReviewAnchor { hunk_id: Some(hid.clone()), ..Default::default() })
-    }));
+    let head_id = id.to_string();
     let mut c = col()
         .key(format!("review-hunk-{id}"))
         .w_full()
@@ -1503,13 +1643,18 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
         .border(1.0, k.c.border_weak)
         .fill(k.c.surface_raised_base)
         .clip_rounded(8.0)
-        .child(head.border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak));
+        .on_layout(move |s: &mut App, rect| {
+            if let Some(r) = s.review.as_mut() {
+                r.sticky.cards.insert(hid.clone(), rect);
+            }
+        })
+        .child(file_head(k, r, id, "review-comment-hunk").key(format!("review-hunk-head-{id}")).on_layout(move |s: &mut App, rect| {
+            if let Some(r) = s.review.as_mut() {
+                r.sticky.heads.insert(head_id.clone(), rect[3]);
+            }
+        }));
     if let Some(n) = note.filter(|n| !n.trim().is_empty()) {
         c = c.child(col().w_full().px(10.0).py(6.0).child(ui::para(text(n.to_string()).font(k.ty.small).color(k.c.text_muted))));
-    }
-    let header = r.hunks.get(id).and_then(|h| h.header.clone()).or_else(|| sk.and_then(|h| h.header.clone()));
-    if let Some(hd) = header.filter(|h| !h.is_empty()) {
-        c = c.child(col().w_full().px(10.0).py(3.0).fill(k.c.surface_weak).child(ui::line(text(hd).font(k.ty.small.mono()).color(k.c.text_faint))));
     }
     let hunk_comments = |a: &ReviewAnchor| a.hunk_id.as_deref() == Some(id) && a.start_line.is_none();
     match r.hunks.get(id) {
@@ -1570,6 +1715,48 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
     let comp = composer_if(k, r, hunk_comments);
     if !notes.is_empty() || comp.is_some() {
         c = c.child(col().w_full().gap(6.0).px(10.0).py(8.0).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak).children(notes).children(comp));
+    }
+    c
+}
+
+/// The pinned copy of the head of the hunk scrolled under the top of the section (file row and
+/// its `@@` line), pushed up by the card's end; laid over the scroll view from the cards' rects.
+fn pinned(k: &Kit, r: &Review) -> Option<El> {
+    let st = &r.sticky;
+    let shown = r.shown_hunks(&r.step);
+    let cards = shown.iter().filter_map(|id| Some((id.as_str(), *st.cards.get(id)?, *st.heads.get(id)?)));
+    let (id, y) = pinned_head(st.view[1], cards)?;
+    let card = st.cards[id];
+    Some(
+        col()
+            .key("review-pin")
+            .absolute(card[0] - st.view[0], y)
+            .w(card[2])
+            .fill(k.c.surface_raised_base)
+            .border_sides([0.0, 1.0, 1.0, 1.0], k.c.border_weak)
+            .shadow(2.0, 6.0, rune::oklcha(0.0, 0.0, 0.0, 0.18))
+            .child(file_head(k, r, id, "review-pin-comment")),
+    )
+}
+
+/// A hunk's head: path, stats, Comment (keyed `{comment_key}-{id}`), and its `@@` line.
+fn file_head(k: &Kit, r: &Review, id: &str, comment_key: &str) -> El {
+    let sk = r.skeleton_hunk(id);
+    let path = sk.map_or_else(|| id.split('#').next().unwrap_or(id).to_string(), |h| h.path.clone());
+    let mut head =
+        row().w_full().gap(8.0).center_y().px(10.0).py(6.0).child(ui::line(text(path).font(k.ty.small.mono()).color(k.c.text_base)).grow(1.0));
+    if let Some(h) = sk {
+        head = head.child(text(format!("+{}", h.added)).font(k.ty.small.mono()).color(k.c.success.icon));
+        head = head.child(text(format!("−{}", h.removed)).font(k.ty.small.mono()).color(k.c.danger.icon));
+    }
+    let hid = id.to_string();
+    head = head.child(small(k, "Comment", ButtonVariant::GhostMuted, format!("{comment_key}-{id}"), move |s| {
+        s.review_compose(ReviewAnchor { hunk_id: Some(hid.clone()), ..Default::default() })
+    }));
+    let mut c = col().w_full().child(head.border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak));
+    let header = r.hunks.get(id).and_then(|h| h.header.clone()).or_else(|| sk.and_then(|h| h.header.clone()));
+    if let Some(hd) = header.filter(|h| !h.is_empty()) {
+        c = c.child(col().w_full().px(10.0).py(3.0).fill(k.c.surface_weak).child(ui::line(text(hd).font(k.ty.small.mono()).color(k.c.text_faint))));
     }
     c
 }
@@ -1681,18 +1868,100 @@ fn comment_card(k: &Kit, r: &Review, c: &ReviewComment) -> El {
         .fill(k.c.surface_raised_base)
         .child(head)
         .child(ui::para(text(c.text.clone()).font(k.ty.ui).color(if sent { k.c.text_muted } else { k.c.text_base })).selectable(true))
-        .children(c.replies.iter().map(|rp| reply(k, rp)))
+        .children(c.replies.iter().map(|rp| reply(k, r, rp)))
+        .children(conversation_foot(k, r, c))
 }
 
-/// The thread's answer to a sent comment (`review.reply`), indented under it.
-fn reply(k: &Kit, rp: &ReviewCommentReply) -> El {
+/// One turn after a sent comment, indented under it: the thread's answer (`review.reply`) or
+/// the user's follow-up (`review.followUp`).
+fn reply(k: &Kit, r: &Review, rp: &ReviewCommentReply) -> El {
+    let by_user = rp.author.as_deref() == Some(REPLY_USER);
+    let mut who = (if by_user { "You followed up" } else { "Thread replied" }).to_string();
+    // A turn from another version than the one on screen says which.
+    if let (Some(h), Some(g)) = (rp.guide_head.as_deref(), r.guide())
+        && g.head != h
+    {
+        who = format!("{who} · on {}", r.version_label(h).unwrap_or_else(|| "an earlier version".into()));
+    }
+    let body = if by_user {
+        ui::para(text(rp.text.clone()).font(k.ty.ui).color(k.c.text_muted)).selectable(true)
+    } else {
+        crate::links::markdown(rp.text.clone()).selectable(true).build(k)
+    };
     col()
         .w_full()
         .gap(2.0)
         .pl(8.0)
-        .border_sides([0.0, 0.0, 0.0, 2.0], k.c.border_weak)
-        .child(text("Thread replied").font(k.ty.small).color(k.c.text_faint))
-        .child(crate::links::markdown(rp.text.clone()).selectable(true).build(k))
+        .border_sides([0.0, 0.0, 0.0, 2.0], if by_user { k.c.text_accent } else { k.c.border_weak })
+        .child(text(who).font(k.ty.small).color(k.c.text_faint))
+        .child(body)
+}
+
+/// Under a sent comment's conversation: "Thread is replying…" while the user spoke last, the
+/// follow-up field when open, else "Follow up" (or why the thread cannot answer).
+fn conversation_foot(k: &Kit, r: &Review, c: &ReviewComment) -> Option<El> {
+    if c.sent_at.is_none() || c.replies.is_empty() {
+        return None;
+    }
+    let key = format!("review-comment-{}", c.id);
+    let note = |t: String, color| ui::para(text(t).font(k.ty.small).color(color));
+    let open = r.follow_up.as_ref().filter(|f| f.id == c.id);
+    if awaiting_reply(c) && open.is_none_or(|f| f.sending) {
+        let line = match &r.thread_closed {
+            Some(why) => note(why.clone(), k.c.text_faint),
+            None => note("Thread is replying…".into(), k.c.text_faint),
+        };
+        return Some(line.key(format!("{key}-waiting")));
+    }
+    if let Some(f) = open {
+        return Some(follow_up_field(k, f));
+    }
+    if let Some(why) = &r.thread_closed {
+        return Some(note(why.clone(), k.c.text_faint).key(format!("{key}-closed")));
+    }
+    let id = c.id.clone();
+    Some(
+        row()
+            .w_full()
+            .child(small(k, "Follow up", ButtonVariant::GhostMuted, format!("review-follow-{}", c.id), move |s| s.review_follow_up_start(&id))),
+    )
+}
+
+/// The follow-up's field in its card, with Cancel and Send.
+fn follow_up_field(k: &Kit, f: &FollowUp) -> El {
+    let has_text = !f.field.text.trim().is_empty();
+    let field = TextArea::new(&f.field)
+        .label("Follow-up")
+        .placeholder("Ask the thread more about this (⌘↩ to send, Esc to cancel)")
+        .width(None)
+        .auto_grow(2, 8)
+        .on_edit(|s: &mut App| &mut s.review.as_mut().expect("review open").follow_up.as_mut().expect("follow-up open").field)
+        .on_submit(|s: &mut App, _: &mut Tx| s.review_follow_up_send())
+        .on_key(|s: &mut App, ev, _| {
+            if ev.key == Key::Escape {
+                s.review_follow_up_cancel();
+                return true;
+            }
+            false
+        })
+        .build(k)
+        .key(FOLLOW_KEY);
+    let mut buttons = row().w_full().gap(6.0).center_y();
+    buttons = match &f.error {
+        Some(e) => buttons.child(ui::line(text(e.clone()).font(k.ty.small).color(k.c.danger.icon)).grow(1.0)),
+        None => buttons.child(el().grow(1.0)),
+    };
+    buttons = buttons.child(small(k, "Cancel", ButtonVariant::Ghost, "review-follow-cancel", |s| s.review_follow_up_cancel())).child(
+        Button::new(if f.sending { "Sending…" } else { "Send" })
+            .variant(ButtonVariant::Submit)
+            .control_size(ControlSize::Small)
+            .disabled(!has_text || f.sending)
+            .shortcut("cmd+enter")
+            .on_press(|s: &mut App| s.review_follow_up_send())
+            .build(k)
+            .key("review-follow-send"),
+    );
+    col().key("review-follow").w_full().gap(6.0).pt(2.0).child(field).child(buttons)
 }
 
 fn composer(k: &Kit, c: &Composer) -> El {
@@ -1877,6 +2146,56 @@ mod tests {
         let mut tx = Tx::default();
         done(&mut s, &mut tx, Ok(fixture()));
         s
+    }
+
+    #[test]
+    fn follow_up_opens_sends_and_takes_the_answer() {
+        let mut s = open();
+        let sent = json!({ "id": "q1", "anchor": { "hunkId": "a.ts#1", "startLine": 3 }, "text": "Why?", "createdAt": "", "sentAt": "x",
+            "replies": [{ "text": "Because.", "createdAt": "" }] });
+        s.review.as_mut().unwrap().got.as_mut().unwrap().state.comments.push(serde_json::from_value(sent).unwrap());
+        s.review_follow_up_start("q1");
+        let f = s.review.as_ref().unwrap().follow_up.as_ref().expect("composer open");
+        assert!(f.field.focused && f.id == "q1");
+        s.review.as_mut().unwrap().follow_up.as_mut().unwrap().field = TextEdit::new("Which spec?");
+        s.review_follow_up_send();
+        let (method, params, done) = s.calls.borrow_mut().remove(0);
+        assert_eq!(method, "review.followUp");
+        assert_eq!(params["guideHead"], "b", "the version on screen goes along");
+        assert_eq!(
+            (params["threadId"].as_str(), params["commentId"].as_str(), params["text"].as_str()),
+            (Some("b-3"), Some("q1"), Some("Which spec?"))
+        );
+        let c = |s: &App| s.review.as_ref().unwrap().got.as_ref().unwrap().state.comments[0].clone();
+        assert!(awaiting_reply(&c(&s)), "shows at once, waiting for the thread");
+        let stored = json!({ "threadId": "b-3", "delivery": "started", "messageId": "m", "link": "",
+            "reply": { "id": "r2", "author": "user", "text": "Which spec?", "createdAt": "" },
+            "comment": { "id": "q1", "anchor": {}, "text": "Why?", "createdAt": "", "sentAt": "x",
+                "replies": [{ "id": "r1", "author": "b-3", "text": "Because.", "createdAt": "" }, { "id": "r2", "author": "user", "text": "Which spec?", "createdAt": "" }] } });
+        done(&mut s, &mut Tx::default(), Ok(stored));
+        assert!(s.review.as_ref().unwrap().follow_up.is_none(), "closes once sent");
+        assert_eq!(c(&s).replies.iter().map(|r| r.id.clone().unwrap_or_default()).collect::<Vec<_>>(), ["r1", "r2"]);
+        assert!(awaiting_reply(&c(&s)));
+    }
+
+    #[test]
+    fn a_refused_follow_up_keeps_the_text_and_says_why() {
+        let mut s = open();
+        let sent =
+            json!({ "id": "q1", "anchor": {}, "text": "Why?", "createdAt": "", "sentAt": "x", "replies": [{ "text": "Because.", "createdAt": "" }] });
+        s.review.as_mut().unwrap().got.as_mut().unwrap().state.comments.push(serde_json::from_value(sent).unwrap());
+        s.review_follow_up_start("q1");
+        s.review.as_mut().unwrap().follow_up.as_mut().unwrap().field = TextEdit::new("Still there?");
+        s.review_follow_up_send();
+        let (_, _, done) = s.calls.borrow_mut().remove(0);
+        let err = crate::client::RpcError { code: -32602, message: "thread b-3 is archived".into() };
+        done(&mut s, &mut Tx::default(), Err(err));
+        let r = s.review.as_ref().unwrap();
+        let f = r.follow_up.as_ref().expect("still open");
+        assert_eq!(f.field.text, "Still there?");
+        assert!(!f.sending && f.error.is_some());
+        assert_eq!(r.got.as_ref().unwrap().state.comments[0].replies.len(), 1, "the optimistic turn is taken back");
+        assert!(r.thread_closed.is_some());
     }
 
     #[test]
@@ -2179,3 +2498,7 @@ mod tests {
         assert_eq!(calls[1].1, json!({ "agentId": "b", "id": "b-3", "review": true }));
     }
 }
+
+#[cfg(test)]
+#[path = "review/sticky_tests.rs"]
+mod sticky_tests;

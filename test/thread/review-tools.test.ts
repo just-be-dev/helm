@@ -91,6 +91,59 @@ describe("thread review tools", () => {
 		assert.match(reply.text, /q1/);
 		const { state } = await h.client.request("review.state", { threadId: thread.id });
 		assert.equal(state.comments[0]?.replies?.[0]?.text, "The spec says 33.");
+		assert.equal(state.comments[0]?.replies?.[0]?.id, "r1");
+
+		// The user follows up: the thread gets the place, the question, the answer and the follow-up.
+		const fu = await h.client.request("review.followUp", { threadId: thread.id, commentId: "q1", text: "Which spec?" });
+		assert.equal(fu.reply.id, "r2");
+		assert.equal(fu.reply.author, "user");
+		assert.equal(fu.reply.guideHead, head, "the follow-up records the version the user is on");
+		const received = () =>
+			h.world.children.filter((c) => c.options.env?.HELM_THREAD_ID === thread.id).flatMap((c) => c.received);
+		await waitFor(() => received().some((m) => m.text.includes("followed up on their review comment [q1]")));
+		const msg = received().find((m) => m.text.includes("[q1]") && m.text.includes("Which spec?"))?.text ?? "";
+		assert.match(msg, /src\/core\.ts/);
+		assert.match(msg, /Why 33\?/);
+		assert.match(msg, /The spec says 33\./);
+		assert.match(msg, /review_reply/);
+		const again = await runTool(tools, "review_reply", { commentId: "q1", text: "RFC 9999." });
+		assert.match(again.text, /q1/);
+		const after = (await h.client.request("review.state", { threadId: thread.id })).state.comments[0]?.replies ?? [];
+		assert.deepEqual(
+			after.map((r) => [r.id, r.author, r.text]),
+			[
+				["r1", thread.id, "The spec says 33."],
+				["r2", "user", "Which spec?"],
+				["r3", thread.id, "RFC 9999."],
+			],
+		);
+
+		// An archived thread would not answer: the follow-up is refused, nothing stored.
+		await h.client.request("thread.archive", { threadId: thread.id });
+		await assert.rejects(
+			h.client.request("review.followUp", { threadId: thread.id, commentId: "q1", text: "Still there?" }),
+			/archived/,
+		);
+		const kept = (await h.client.request("review.state", { threadId: thread.id })).state.comments[0]?.replies ?? [];
+		assert.equal(kept.length, 3);
+	});
+
+	it("reads replies of older files (no ids) as r1, r2", async () => {
+		const { withReplyIds } = await import("../../src/daemon/review/service.ts");
+		const out = withReplyIds(
+			[
+				{ text: "a", createdAt: "x" },
+				{ text: "b", createdAt: "y" },
+			],
+			"t1",
+		);
+		assert.deepEqual(
+			out.map((r) => [r.id, r.author]),
+			[
+				["r1", "t1"],
+				["r2", "t1"],
+			],
+		);
 	});
 
 	it("tells threads how to write the guide", () => {

@@ -60,7 +60,7 @@ import {
 	withPreviews,
 } from "../../store/artifacts.ts";
 import type { DaemonContext } from "../context.ts";
-import { sendReviewComments } from "../review/service.ts";
+import { sendReviewComments, sendReviewFollowUp } from "../review/service.ts";
 import type { HandlerContext } from "../registry.ts";
 import { linkBaseFor, resolveArtifactLink } from "./artifact-links.ts";
 import { syncDecisionItem } from "./decision-digest.ts";
@@ -392,6 +392,19 @@ export function registerArtifactHandlers(
 				open: open.length,
 			});
 			return answer ? { answer } : {};
+		}),
+	);
+
+	// The user's follow-up on a review comment: sent as the user, like the review comments above.
+	reg.register("review.followUp", (params, h) =>
+		sendReviewFollowUp(ctx, {
+			...(params.agentId !== undefined ? { agentId: params.agentId } : {}),
+			threadId: params.threadId,
+			commentId: params.commentId,
+			text: params.text,
+			...(params.guideHead !== undefined ? { guideHead: params.guideHead } : {}),
+			conn: h.conn,
+			sendAsUser: send.sendAsUser,
 		}),
 	);
 

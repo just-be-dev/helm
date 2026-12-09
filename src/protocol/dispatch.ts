@@ -192,6 +192,12 @@ export const DispatchSendParams = MutableStruct({
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageInput))),
 	/** Reply to this feed card: no classifier call, and the agent gets a reference to the exchange. */
 	replyTo: Schema.optionalKey(DispatchReplyTo),
+	/**
+	 * The message's id, chosen by the client so it can find the answer: the routed item
+	 * (`helm-routed` `messageId`) and the agent's reply (`helm-reply` `inReplyTo`) carry it. Letters,
+	 * digits, `-` and `_`, at most 80 (src/protocol/message-id.ts). Default: Dispatch picks one.
+	 */
+	messageId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "DispatchSendParams" });
 export interface DispatchSendParams extends Schema.Schema.Type<typeof DispatchSendParams> {}
 export const DispatchSendResult = MutableStruct({

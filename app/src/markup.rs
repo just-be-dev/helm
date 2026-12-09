@@ -36,7 +36,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use rune::{Cursor, Cx, Drag, El, ElementInfo, Phase, PointerEvent, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl, TextArea};
 use serde_json::{Value, json};
 
 use crate::notice::Notice;
@@ -75,9 +75,13 @@ pub struct Target {
     pub rect: [f32; 4],
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mark {
     pub note: String,
+    /// A question to answer (the note box's Ask), not a change to make.
+    pub ask: bool,
+    /// The view it was made on, for its question's pin ([`ask::Ask::screen`]).
+    pub screen: Option<View>,
     pub target: Target,
     /// The view it was made on ([`view_label`]).
     pub view: String,
@@ -144,6 +148,10 @@ pub struct Markup {
     pub editing: Option<Editing>,
     /// The note box's text.
     pub note: TextEdit,
+    /// The note box is in Ask mode: the note is a question, sent at once and answered at its pin.
+    pub ask: bool,
+    /// Questions sent, with their pins and answers ([`ask`]); they outlive the mode.
+    pub asks: Vec<ask::Ask>,
     /// Discard with unsent notes: the bar asks before throwing them away.
     pub confirm_discard: bool,
     pub send: Option<Send>,
@@ -560,10 +568,30 @@ fn bounds(r: [f32; 4]) -> String {
 /// that order. With more than one, each annotation names its own.
 pub fn message(marks: &[Mark], window: [f32; 2], shots: &[Result<(), String>]) -> String {
     let n = marks.len();
-    let mut out = format!(
-        "UI annotations from the Helm app ({n}): the user marked {} in Helm's own UI to fix or change.\n",
-        if n == 1 { "one place" } else { "these places" }
-    );
+    let q = marks.iter().filter(|m| m.ask).count();
+    let mut out = match (q, n) {
+        (0, _) => format!(
+            "UI annotations from the Helm app ({n}): the user marked {} in Helm's own UI to fix or change.\n",
+            if n == 1 { "one place" } else { "these places" }
+        ),
+        (q, n) if q == n => format!(
+            "UI question from the Helm app: the user asks about {} in Helm's own UI.\n\
+             Answer the question{} in your reply: explain how it works (read the code as needed). Don't change code or start work for it.\n\
+             The Helm app shows your reply at the pin.\n",
+            if n == 1 { "one place" } else { "these places" },
+            if q == 1 { "" } else { "s" }
+        ),
+        (q, n) => format!(
+            "UI annotations from the Helm app ({n}): the user marked these places in Helm's own UI: {} to fix or change, and {q} question{} (marked Question).\n\
+             Answer the question{} in your reply, without changing code for {}; the Helm app shows your reply at {} pin{}.\n",
+            n - q,
+            if q == 1 { "" } else { "s" },
+            if q == 1 { "" } else { "s" },
+            if q == 1 { "it" } else { "them" },
+            if q == 1 { "its" } else { "their" },
+            if q == 1 { "" } else { "s" },
+        ),
+    };
     out.push_str(&format!("Window {}×{} points; bounds are window points from its top left.\n", window[0].round(), window[1].round()));
     let taken = shots.iter().filter(|s| s.is_ok()).count();
     let mut why: Vec<&str> = shots.iter().filter_map(|s| s.as_ref().err().map(String::as_str)).collect();
@@ -591,7 +619,8 @@ pub fn message(marks: &[Mark], window: [f32; 2], shots: &[Result<(), String>]) -
         .collect();
     for (i, m) in marks.iter().enumerate() {
         let t = &m.target;
-        out.push_str(&format!("\n{}. {}\n", i + 1, m.note.trim().replace('\n', "\n   ")));
+        let tag = if m.ask { "Question: " } else { "" };
+        out.push_str(&format!("\n{}. {tag}{}\n", i + 1, m.note.trim().replace('\n', "\n   ")));
         out.push_str(&format!("   View: {}\n", m.view));
         if shots.len() > 1 {
             match numbered.get(m.shot) {
@@ -616,6 +645,18 @@ pub fn message(marks: &[Mark], window: [f32; 2], shots: &[Result<(), String>]) -
         out.push_str(&format!("   Bounds: {}\n", bounds(t.rect)));
     }
     out
+}
+
+/// The confirmation of a message with questions: where the answer shows.
+pub fn ask_sent_text(questions: usize, n: usize, created: bool) -> String {
+    let what = match (questions, n) {
+        (1, 1) => "your question".to_string(),
+        (q, n) if q == n => format!("your {q} questions"),
+        (1, n) => format!("your question and {} annotation{}", n - 1, if n == 2 { "" } else { "s" }),
+        (q, n) => format!("your {q} questions and {} annotation{}", n - q, if n - q == 1 { "" } else { "s" }),
+    };
+    let to = if created { "a new Helm agent" } else { "Helm" };
+    format!("Asked {to} {what}; the answer shows at the pin")
 }
 
 /// The confirmation.
@@ -807,8 +848,8 @@ impl App {
     /// (Esc and the bar do that).
     pub fn markup_toggle(&mut self) {
         if !self.markup.on {
-            let (note, session) = (self.markup.sent_note.take(), self.markup.session);
-            self.markup = Markup { on: true, picking: true, sent_note: note, session, ..Default::default() };
+            let (note, session, asks) = (self.markup.sent_note.take(), self.markup.session, std::mem::take(&mut self.markup.asks));
+            self.markup = Markup { on: true, picking: true, sent_note: note, session, asks, ..Default::default() };
         } else if self.markup.picking && self.markup.marks.is_empty() && self.markup.editing.is_none() {
             self.markup_stop_picking();
         } else {
@@ -883,8 +924,8 @@ impl App {
     }
 
     pub fn markup_exit(&mut self) {
-        let (note, session) = (self.markup.sent_note.take(), self.markup.session + 1);
-        self.markup = Markup { sent_note: note, session, ..Default::default() };
+        let (note, session, asks) = (self.markup.sent_note.take(), self.markup.session + 1, std::mem::take(&mut self.markup.asks));
+        self.markup = Markup { sent_note: note, session, asks, ..Default::default() };
     }
 
     fn markup_pick(&mut self, target: Target) {
@@ -894,6 +935,7 @@ impl App {
         m.hover = None;
         m.note = TextEdit::new("");
         m.note.focused = true;
+        m.ask = false;
         m.editing = Some(Editing { target });
     }
 
@@ -903,6 +945,7 @@ impl App {
     /// shot stays open until its screenshot is in, so the image shows the pin.
     pub fn markup_add(&mut self) {
         let view = view_label(self);
+        let screen = Some(self.view.clone());
         let m = &mut self.markup;
         let Some(e) = m.editing.as_ref() else { return };
         let note = m.note.text.trim().to_string();
@@ -920,7 +963,8 @@ impl App {
                 m.shots.len() - 1
             }
         };
-        m.marks.push(Mark { note, target, view, shot });
+        let ask = std::mem::take(&mut m.ask);
+        m.marks.push(Mark { note, ask, screen, target, view, shot });
         m.retake(shot);
         m.picking = false;
         m.passthrough = false;
@@ -950,6 +994,12 @@ impl App {
         if m.marks.is_empty() && !m.picking {
             self.markup_exit();
         }
+    }
+
+    /// ↩ in the note box, or its Add / Ask: a note joins the draft; a question goes at once,
+    /// with the draft (one message, one answer).
+    pub fn markup_submit(&mut self) {
+        if self.markup.ask { self.markup_send() } else { self.markup_add() }
     }
 
     /// ⌘↩ or Send: add the note being written, then send everything once the screenshots are in.
@@ -1050,6 +1100,28 @@ impl App {
         let text = message(&marks, m.window, &shots);
         let n = marks.len();
         let session = m.session;
+        // Questions: the message gets an id of ours, and each question a pin that waits for the
+        // reply to it (`markup/ask.rs`).
+        let asks: Vec<ask::Ask> = match marks.iter().any(|mk| mk.ask) {
+            false => Vec::new(),
+            true => {
+                let id = ask::new_id();
+                let first = marks.iter().filter(|mk| mk.ask).count() == 1;
+                marks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, mk)| mk.ask)
+                    .map(|(i, mk)| ask::Ask {
+                        n: i + 1,
+                        target: mk.target.clone(),
+                        screen: mk.screen.clone(),
+                        turns: vec![(id.clone(), mk.note.clone())],
+                        open: first,
+                        ..Default::default()
+                    })
+                    .collect()
+            }
+        };
         // To the Helm agent; one is created first when there is none (`markup/agent.rs`).
         self.call("agent.list", json!({ "includeArchived": true }), move |s, _, reply| {
             if s.markup.session != session {
@@ -1062,7 +1134,7 @@ impl App {
                 Err(e) => return s.markup_failed(&e.message),
             };
             match agent::find(&agents, agent::is_checkout).map(|c| c.id.clone()) {
-                Some(id) => s.markup_post(&id, text, images, n, false),
+                Some(id) => s.markup_post(&id, text, images, n, false, asks),
                 None => {
                     let params = agent::create_params(&agent::free_name(&agents), agent::local_checkout(agent::is_checkout).as_deref());
                     s.call("agent.create", params, move |s, _, reply| {
@@ -1073,7 +1145,7 @@ impl App {
                             Ok(v) => {
                                 let id = v["agent"]["id"].as_str().unwrap_or(agent::HANDLE).to_string();
                                 s.refresh_roster();
-                                s.markup_post(&id, text, images, n, true);
+                                s.markup_post(&id, text, images, n, true, asks);
                             }
                             Err(e) => s.markup_failed(&format!("could not create a Helm agent: {}", e.message)),
                         }
@@ -1084,16 +1156,25 @@ impl App {
     }
 
     /// `/to <agent>` with the message and screenshots, through `dispatch.send`.
-    fn markup_post(&mut self, agent: &str, text: String, images: Vec<Value>, n: usize, created: bool) {
+    /// With questions, under their message id, so the reply is their answer.
+    fn markup_post(&mut self, agent: &str, text: String, images: Vec<Value>, n: usize, created: bool, mut asks: Vec<ask::Ask>) {
         let mut params = json!({ "text": format!("/to {agent} {text}") });
         if !images.is_empty() {
             params["images"] = Value::from(images);
+        }
+        if let Some(a) = asks.first() {
+            params["messageId"] = Value::from(a.id());
+        }
+        for a in &mut asks {
+            a.agent = agent.to_string();
         }
         let session = self.markup.session;
         self.call("dispatch.send", params, move |s, _, reply| match reply {
             Ok(_) => {
                 s.markup_exit();
-                s.markup.sent_note = Some(Notice::success(sent_text(n, created)));
+                let text = if asks.is_empty() { sent_text(n, created) } else { ask_sent_text(asks.len(), n, created) };
+                s.markup.sent_note = Some(Notice::success(text));
+                s.markup.asks.extend(asks);
                 s.read_dispatch();
             }
             Err(e) if s.markup.session == session => s.markup_failed(&e.message),
@@ -1321,6 +1402,10 @@ pub fn modal_open(s: &App) -> bool {
 /// The mode's layer, pushed over everything else (`view/mod.rs`).
 pub fn layer(s: &App, k: &Kit, _cx: &Cx<App>, out: &mut Vec<El>) {
     let m = &s.markup;
+    // Questions' pins and answers, under the mode's own layer (not in a screenshot).
+    if m.capture.is_none() && !modal_open(s) {
+        ask::layer(s, k, out);
+    }
     if !m.on {
         if let Some(n) = &m.sent_note {
             out.push(toast(k, n));
@@ -1419,13 +1504,22 @@ fn note_box(s: &App, k: &Kit, e: &Editing) -> El {
         x = r[0].clamp(8.0, (w - NOTE_W - 8.0).max(8.0));
         y = r[1] + r[3] + 10.0;
     }
-    y = y.clamp(8.0, (h - 150.0).max(8.0));
+    y = y.clamp(8.0, (h - 190.0).max(8.0));
+    let ask = s.markup.ask;
+    let pick = SegmentedControl::new(&["Change", "Ask"], Some(usize::from(ask)))
+        .label("Kind")
+        .fit()
+        .help(0, "Something to fix or change: joins the draft, sent with ⌘↩")
+        .help(1, "A question about how this works: sent now, answered here at the pin; no code changes")
+        .on_pick(|s: &mut App, i: usize, _: &mut Tx| s.markup.ask = i == 1)
+        .build(k)
+        .key(format!("{PREFIX}kind"));
     let field = TextArea::new(&s.markup.note)
-        .label("Annotation note")
-        .placeholder("What's wrong here?")
+        .label(if ask { "Question" } else { "Annotation note" })
+        .placeholder(if ask { "What do you want to know about it?" } else { "What's wrong here?" })
         .auto_grow(2, 6)
         .on_edit(|s: &mut App| &mut s.markup.note)
-        .on_submit(|s: &mut App, _: &mut Tx| s.markup_add())
+        .on_submit(|s: &mut App, _: &mut Tx| s.markup_submit())
         .on_key(note_key)
         .build(k)
         .key(format!("{PREFIX}note"));
@@ -1441,15 +1535,27 @@ fn note_box(s: &App, k: &Kit, e: &Editing) -> El {
         .fill(k.c.surface_raised_base)
         .border(1.0, k.c.border_base)
         .shadow(4.0, 16.0, rune::oklcha(0.0, 0.0, 0.0, 0.3))
-        .child(text(what).font(k.ty.small).color(k.c.text_muted).truncate())
+        .child(row().w_full().gap(8.0).center_y().child(pick).child(text(what).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).shrink()))
         .child(field)
         .child(
             row()
                 .w_full()
                 .gap(6.0)
                 .center_y()
-                .child(text("↩ add · ⌘↩ send all · Esc").font(k.ty.small).color(k.c.text_faint).grow(1.0).shrink().truncate())
-                .child(small("Add", ButtonVariant::Submit).on_press(|s: &mut App| s.markup_add()).build(k).key(format!("{PREFIX}add"))),
+                .child(
+                    text(if ask { "↩ ask now · Esc" } else { "↩ add · ⌘↩ send all · Esc" })
+                        .font(k.ty.small)
+                        .color(k.c.text_faint)
+                        .grow(1.0)
+                        .shrink()
+                        .truncate(),
+                )
+                .child(
+                    small(if ask { "Ask" } else { "Add" }, ButtonVariant::Submit)
+                        .on_press(|s: &mut App| s.markup_submit())
+                        .build(k)
+                        .key(format!("{PREFIX}add")),
+                ),
         )
 }
 
@@ -1580,6 +1686,7 @@ fn toast(k: &Kit, n: &Notice) -> El {
 }
 
 pub mod agent;
+pub mod ask;
 
 #[cfg(test)]
 mod tests;

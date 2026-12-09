@@ -90,6 +90,12 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.sidebar.toggle();
         return true;
     }
+    // Esc closes the open sidebar, once nothing more specific (find, zoom, fullscreen, a
+    // composer, a popover, an image or a dialog) took it.
+    if ev.key == rune::Key::Escape && s.sidebar.is_open() && s.viewing.is_none() && s.dispatch.dialogs.is_empty() {
+        s.sidebar.toggle();
+        return true;
+    }
     if ev.is_command(',') {
         s.open_settings();
         return true;
@@ -282,9 +288,11 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("review-full", sample::review_full).size(1600, 1000),
     scene("review-range", sample::review_range).size(1600, 1000),
     scene("review-comment", sample::review_comment).size(1600, 1000),
+    scene("review-follow-up", sample::review_follow_up).size(1600, 1000),
     scene("review-mechanical", sample::review_mechanical).size(1600, 1000),
     scene("review-gate", sample::review_gate).size(1600, 1000),
     scene("review-flat", sample::review_flat),
+    scene("review-sticky", sample::review_sticky).size(1100, 340).no_snap(),
     scene("review-done", sample::review_done).size(1600, 1000),
     scene("review-working", sample::review_working).size(1600, 1000),
     scene("review-newer", sample::review_newer).size(1600, 1000),
@@ -330,6 +338,9 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("markup", sample::markup).no_snap(),
     scene("markup-idle", sample::markup_idle).no_snap(),
     scene("markup-dialog", sample::markup_dialog).size(1180, 760),
+    scene("markup-ask", sample::markup_ask).size(1180, 760),
+    scene("markup-ask-waiting", sample::markup_ask_waiting).size(1180, 760),
+    scene("markup-ask-answer", sample::markup_ask_answer).size(1180, 760),
 ];
 
 /// Rune's `(name, builder)` view of `SCENE_DEFS`.

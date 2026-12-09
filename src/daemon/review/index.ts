@@ -28,7 +28,11 @@ export {
 	quotedLines,
 	type ReviewTarget,
 	resolveTarget,
+	appendReply,
 	reviewCommentsMessage,
+	reviewFollowUpMessage,
 	sendReviewComments,
+	sendReviewFollowUp,
+	withReplyIds,
 } from "./service.ts";
 export { guidePath, latestGuide, listGuides, readGuide, readState, reviewsDir, statePath } from "./store.ts";

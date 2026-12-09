@@ -100,8 +100,8 @@ fn message_numbers_each_annotation_with_its_context() {
     a.chain = vec!["main-pane".into(), "composer".into(), "composer-send".into()];
     a.ids = vec!["agent board".into()];
     let marks = vec![
-        Mark { note: "Too small\nand grey".into(), target: a, view: "agent “Board” (board)".into(), shot: 0 },
-        Mark { note: "Cramped".into(), target: target("free rectangle"), view: "Orchestrator (feed)".into(), shot: 0 },
+        Mark { note: "Too small\nand grey".into(), target: a, view: "agent “Board” (board)".into(), shot: 0, ..Default::default() },
+        Mark { note: "Cramped".into(), target: target("free rectangle"), view: "Orchestrator (feed)".into(), shot: 0, ..Default::default() },
     ];
     let m = message(&marks, [1180.0, 760.0], &[Ok(())]);
     assert!(m.starts_with("UI annotations from the Helm app (2)"), "{m}");
@@ -350,7 +350,7 @@ fn capture_runs_after_a_frame_without_the_note_box() {
     let mut s = App::default();
     s.markup.on = true;
     s.markup.picking = true;
-    s.markup.marks.push(Mark { note: "x".into(), target: target("panel"), view: "Settings".into(), shot: 0 });
+    s.markup.marks.push(Mark { note: "x".into(), target: target("panel"), view: "Settings".into(), shot: 0, ..Default::default() });
     s.markup.shots.push(Shot { view: crate::markup::view_label(&s), image: None, open: true });
     s.markup.editing = Some(Editing { target: target("panel") });
     s.markup.capture = Some(Capture { shot: 0, at: None, running: false });
@@ -454,7 +454,7 @@ fn the_helm_agent_is_found_by_handle_or_checkout() {
 fn ready(rt: &mut Runtime<App>) {
     rt.update(|s, _| {
         let target = Target { kind: "button".into(), rect: [10.0, 10.0, 40.0, 20.0], ..Default::default() };
-        let mark = |note: &str| Mark { note: note.into(), target: target.clone(), view: "Orchestrator".into(), shot: 0 };
+        let mark = |note: &str| Mark { note: note.into(), target: target.clone(), view: "Orchestrator".into(), shot: 0, ..Default::default() };
         s.markup = Markup { on: true, marks: vec![mark("a"), mark("b")], ..Default::default() };
         s.markup.shots = vec![Shot { view: "Orchestrator".into(), image: Some(Ok(vec![1, 2, 3])), open: false }];
         s.markup_deliver();
@@ -571,4 +571,131 @@ fn annotating_the_lightbox_picks_its_image() {
     }
     assert!(!rt.state.markup.picking);
     assert!(rt.state.viewing.is_some(), "the lightbox stays open");
+}
+
+// ------------------------------------------------------------------ questions (`ask.rs`)
+
+fn answer_call(rt: &mut Runtime<App>, method: &str, reply: Result<Value, crate::client::RpcError>) -> Value {
+    let calls: Vec<_> = rt.state.calls.borrow_mut().drain(..).collect();
+    let (_, params, done) = calls.into_iter().rfind(|(m, ..)| m == method).expect(method);
+    rt.update(move |s, tx| done(s, tx, reply));
+    settle(rt);
+    params
+}
+
+fn reply_item(id: &str, in_reply_to: &str, text: &str) -> crate::protocol::DispatchItem {
+    serde_json::from_value(json!({ "entryId": id, "timestamp": "2026-11-24T17:40:00Z", "role": "helm", "customType": "helm-reply", "text": "",
+        "details": { "agentId": "board", "agentName": "Board", "threadId": "board", "text": text, "inReplyTo": in_reply_to } }))
+    .unwrap()
+}
+
+#[test]
+fn a_question_is_framed_to_be_answered_not_built() {
+    let ask = |note: &str| Mark { note: note.into(), ask: true, target: target("button"), view: "Orchestrator (feed)".into(), ..Default::default() };
+    let change = Mark { note: "Too faint".into(), target: target("button"), view: "Orchestrator (feed)".into(), ..Default::default() };
+    let one = message(&[ask("Why is this grey?")], [800.0, 600.0], &[Ok(())]);
+    assert!(one.starts_with("UI question from the Helm app: the user asks about one place"), "{one}");
+    assert!(one.contains("Answer the question in your reply") && one.contains("Don't change code"), "{one}");
+    assert!(one.contains("\n1. Question: Why is this grey?\n"), "{one}");
+    let mixed = message(&[change, ask("Why is this grey?")], [800.0, 600.0], &[Ok(())]);
+    assert!(mixed.starts_with("UI annotations from the Helm app (2)"), "{mixed}");
+    assert!(mixed.contains("1 to fix or change, and 1 question (marked Question)"), "{mixed}");
+    assert!(mixed.contains("\n1. Too faint\n") && mixed.contains("\n2. Question: Why is this grey?\n"), "{mixed}");
+    assert_eq!(ask_sent_text(1, 1, false), "Asked Helm your question; the answer shows at the pin");
+    assert_eq!(ask_sent_text(1, 3, false), "Asked Helm your question and 2 annotations; the answer shows at the pin");
+    assert_eq!(ask_sent_text(2, 2, true), "Asked a new Helm agent your 2 questions; the answer shows at the pin");
+}
+
+#[test]
+fn ask_mode_sends_the_note_at_once() {
+    let mut rt = app(crate::sample::agent);
+    rt.key(toggle());
+    settle(&mut rt);
+    let (x, y) = rt.find("composer-send").expect("send button");
+    click(&mut rt, x, y);
+    assert!(rt.find("markup-kind").is_some(), "the note box has Change / Ask");
+    rt.state.markup.ask = true;
+    type_text(&mut rt, "why grey?");
+    rt.key(plain(Key::Enter));
+    settle(&mut rt);
+    let m = &rt.state.markup;
+    assert_eq!(m.marks.len(), 1);
+    assert!(m.marks[0].ask && m.marks[0].screen.as_ref() == Some(&rt.state.view), "{:?}", m.marks[0]);
+    assert_eq!(m.error.as_deref(), Some("Not connected to helmd"), "↩ in Ask mode sends, not only adds");
+    assert!(!m.ask, "the next note starts as a change");
+}
+
+#[test]
+fn a_question_goes_with_its_id_and_its_answer_shows_at_the_pin() {
+    let mut rt = app(crate::sample::agent);
+    let view = rt.state.view.clone();
+    let mark = |note: &str, ask: bool| Mark { note: note.into(), ask, screen: Some(view.clone()), target: target("button"), ..Default::default() };
+    let asks = vec![ask::Ask {
+        n: 2,
+        target: target("button"),
+        screen: Some(view.clone()),
+        turns: vec![("m-ask-x".into(), "why grey?".into())],
+        open: true,
+        ..Default::default()
+    }];
+    let text = message(&[mark("Too faint", false), mark("why grey?", true)], [1180.0, 760.0], &[]);
+    rt.update(move |s, _| s.markup_post("board", text, Vec::new(), 2, false, asks));
+    let params = answer_call(&mut rt, "dispatch.send", Ok(json!({})));
+    assert_eq!(params["messageId"], "m-ask-x", "{params}");
+    assert!(params["text"].as_str().unwrap().starts_with("/to board UI annotations"), "{params}");
+    let a = &rt.state.markup.asks[0];
+    assert_eq!(a.agent, "board");
+    assert!(ask::waiting(&rt.state.items, a));
+    assert!(rt.find("markup-ask-0-pin").is_some() && rt.find("markup-ask-0-waiting").is_some(), "pin and waiting card");
+
+    // A reply to another message is not the answer; the one with its id is.
+    let it = reply_item("e1", "m-other", "unrelated");
+    rt.update(move |s, _| s.items.push(it));
+    let it = reply_item("e2", "m-ask-x", "Because it is **disabled**.");
+    rt.update(move |s, _| s.items.push(it));
+    settle(&mut rt);
+    assert_eq!(ask::replies(&rt.state.items, "m-ask-x").len(), 1);
+    assert!(!ask::waiting(&rt.state.items, &rt.state.markup.asks[0]));
+    assert!(rt.find("markup-ask-0-waiting").is_none(), "answered");
+    assert!(rt.find("markup-ask-0-answer-0-0").is_some(), "the answer in the card");
+
+    // Follow up: a Reply to the question's card, under a new id that the next answer carries.
+    rt.update(|s, _| s.ask_follow_start(0));
+    rt.state.markup.asks[0].follow.as_mut().unwrap().text = "and when enabled?".into();
+    rt.update(|s, _| s.ask_follow_send(0));
+    let params = answer_call(&mut rt, "dispatch.send", Ok(json!({})));
+    assert_eq!(params["replyTo"], json!({ "agentId": "board", "messageId": "m-ask-x" }), "{params}");
+    let follow = params["messageId"].as_str().unwrap().to_string();
+    assert_ne!(follow, "m-ask-x");
+    let a = &rt.state.markup.asks[0];
+    assert_eq!(a.turns.len(), 2);
+    assert!(a.follow.is_none() && a.has(&follow) && ask::waiting(&rt.state.items, a));
+    let it = reply_item("e3", &follow, "Then it is blue.");
+    rt.update(move |s, _| s.items.push(it));
+    settle(&mut rt);
+    assert!(rt.find("markup-ask-0-answer-1-0").is_some());
+
+    // Dismiss hides pin and card; "Show at pin" in Orchestrator brings them back on their view.
+    rt.update(|s, _| s.ask_dismiss(0));
+    settle(&mut rt);
+    assert!(rt.find("markup-ask-0-pin").is_none());
+    rt.update(|s, _| s.select(View::Dispatch));
+    settle(&mut rt);
+    rt.update(|s, _| s.ask_show("m-ask-x"));
+    settle(&mut rt);
+    assert_eq!(rt.state.view, view);
+    assert!(rt.find("markup-ask-0-pin").is_some() && rt.find("markup-ask-0").is_some());
+}
+
+#[test]
+fn a_failed_follow_up_keeps_the_text() {
+    let mut rt = app(crate::sample::markup_ask_answer);
+    rt.update(|s, _| s.ask_follow_start(0));
+    rt.state.markup.asks[0].follow.as_mut().unwrap().text = "more?".into();
+    rt.update(|s, _| s.ask_follow_send(0));
+    answer_call(&mut rt, "dispatch.send", Err(crate::client::RpcError { code: -1, message: "boom".into() }));
+    let a = &rt.state.markup.asks[0];
+    assert_eq!(a.error.as_deref(), Some("Not sent: boom"));
+    assert_eq!(a.turns.len(), 1);
+    assert_eq!(a.follow.as_ref().map(|f| f.text.as_str()), Some("more?"));
 }

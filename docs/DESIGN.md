@@ -374,6 +374,14 @@ above). Now helmd tracks such a message as an **open question**
   transcript attach the answer to the message it answers the same way; the TUI shows it as a
   reply.
 
+**Client-chosen message ids.** `dispatch.send` takes an optional `messageId`, so a client can
+find the reply to a message it sent without a new tool: the host appends a final marker line
+`[helm:message-id <id>]` (`src/protocol/message-id.ts`) to the text it hands Orchestrator (it survives
+slash commands such as `/to`), Orchestrator splits it off before routing and uses the id as the routed
+item's and the delivery's `messageId`, so the agent's reply carries it in `inReplyTo` (or
+`question.messageId` for a deferred answer). The app's UI questions use it (`app/src/markup/ask.rs`):
+a question asked at a pin is answered in a card at that pin.
+
 What the Orchestrator model sees later (WP3): routed messages, agent replies (text capped at 1500
 characters; the renderer shows all of it), needs-you changes that add or reword items, and the
 catch-up summary are custom *messages* sent with `triggerTurn: false` (they never start a turn).
@@ -724,7 +732,7 @@ of the base, plus links to `auth.json`, `mcp-auth.json` and `trust.json` even be
 so Pi's writes land in the user's files. The hash covers the base and the merged text, so equal
 configs share a directory. The child gets `PI_CODING_AGENT_DIR`; a helmd started inside a
 generated dir follows the marker back to the base. Agents and threads use their agent's layers,
-Orchestrator (host, `helm orchestrator`) only the Helm-wide one (`pi.env`). Directories are leased while
+Orchestrator (host, `helm dispatch`) only the Helm-wide one (`pi.env`). Directories are leased while
 a child (or a `helm open` holder) runs; the rest are removed after 24 hours untouched, checked at
 start and on every change. `agent.mcp` (user only, so an agent cannot widen its own tools) edits
 the agent's layer and restarts its threads before their next run.

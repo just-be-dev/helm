@@ -22,6 +22,7 @@ import { routerLink } from "../../src/extension/shared/router-link.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, HelmError } from "../../src/protocol/errors.ts";
 import type { RoutingDecisionRecord } from "../../src/protocol/model.ts";
+import { joinMessageIdMarker } from "../../src/protocol/message-id.ts";
 import { joinReplyMarker } from "../../src/protocol/reply-to.ts";
 import { sleep, tempHome, testEnv, useClassifierRouter, waitFor } from "../helpers.ts";
 import { FakeAgents, FakePi, testHelm } from "./helpers.ts";
@@ -191,6 +192,27 @@ describe("Dispatch module", () => {
 			replyId: "e9",
 			quote: "Here are a few name ideas",
 		});
+	});
+
+	it("an annotation question keeps the app's message id: the routed item and the agent's answer carry it", async () => {
+		// The Helm app's Ask mode: `/to <agent> …` with `dispatch.send`'s `messageId` (the host's marker line).
+		const text = "UI question from the Helm app: the user asks about one place in Helm's own UI.";
+		await pi.commands.get("to")!.handler(joinMessageIdMarker(`board ${text}`, "m-ask-1"), pi.ctx());
+		const send = world.sends[0]!;
+		assert.equal(send.messageId, "m-ask-1");
+		assert.equal(send.text, text, "the marker never reaches the agent");
+		const [routed] = pi.messagesOf(HELM_MESSAGE.routed);
+		assert.ok(routed);
+		assert.equal((routed.details as { messageId: string }).messageId, "m-ask-1");
+		world.reply("board", "It counts threads that wait for a slot.", { inReplyTo: send.messageId });
+		await waitFor(() => pi.messagesOf(HELM_MESSAGE.reply).length === 1);
+		const [reply] = pi.messagesOf(HELM_MESSAGE.reply);
+		assert.equal((reply!.details as { inReplyTo?: string }).inReplyTo, "m-ask-1");
+
+		// A plain message with the marker (no slash command) keeps it too.
+		await pi.input(joinMessageIdMarker("@board and this?", "m-ask-2"));
+		assert.equal(world.sends[1]?.messageId, "m-ask-2");
+		assert.equal(world.sends[1]?.text, "and this?");
 	});
 
 	it("keeps the @address of a reply and routes as usual when another agent is addressed", async () => {

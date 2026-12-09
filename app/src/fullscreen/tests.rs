@@ -239,3 +239,32 @@ fn clicking_the_path_copies_it() {
     }
     assert!(rt.state.artifacts.panel.as_ref().unwrap().path_copied.is_none(), "then the path again");
 }
+
+/// Esc closes the sidebar once nothing over it takes the key: the expanded document goes first.
+#[test]
+fn escape_closes_the_sidebar_last() {
+    let mut rt = app();
+    rt.update(|s, _| s.sidebar.set_open(true));
+    settle(&mut rt);
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(expanded(&rt));
+    rt.key(esc());
+    settle(&mut rt);
+    assert!(!expanded(&rt), "the first Esc leaves the expanded view");
+    assert!(rt.state.sidebar.is_open(), "and the sidebar stays");
+
+    rt.update(|s, _| {
+        s.viewing = Some(crate::attach::Viewing { title: "x".into(), pixels: rune::Pixels::default(), size: Some((10, 10)), path: None })
+    });
+    settle(&mut rt);
+    rt.key(esc());
+    settle(&mut rt);
+    assert!(rt.state.sidebar.is_open(), "an open image keeps the sidebar");
+    rt.update(|s, _| s.close_image());
+    settle(&mut rt);
+
+    rt.key(esc());
+    settle(&mut rt);
+    assert!(!rt.state.sidebar.is_open(), "then Esc closes the sidebar");
+}

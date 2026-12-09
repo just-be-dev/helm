@@ -2599,9 +2599,22 @@ pub fn markup(s: &mut App) {
             target: target("Orchestrator feed item", [300.0, 120.0, 400.0, 60.0]),
             view: "Orchestrator (feed)".into(),
             shot: 0,
+            ..Default::default()
         },
-        Mark { note: "Send is too faint".into(), target: target("button", [300.0, 520.0, 120.0, 30.0]), view: view.clone(), shot: 1 },
-        Mark { note: "Too much space here".into(), target: target("free rectangle", [60.0, 220.0, 260.0, 90.0]), view, shot: 1 },
+        Mark {
+            note: "Send is too faint".into(),
+            target: target("button", [300.0, 520.0, 120.0, 30.0]),
+            view: view.clone(),
+            shot: 1,
+            ..Default::default()
+        },
+        Mark {
+            note: "Too much space here".into(),
+            target: target("free rectangle", [60.0, 220.0, 260.0, 90.0]),
+            view,
+            shot: 1,
+            ..Default::default()
+        },
     ];
 }
 
@@ -2623,6 +2636,58 @@ pub fn markup_dialog(s: &mut App) {
         rect: [396.0, 385.0, 388.0, 24.0],
         ..Default::default()
     });
+}
+
+/// The place the Ask scenes ask about: Dispatch's "→ Docs (addressed)" line in the sidebar.
+fn ask_target() -> crate::markup::Target {
+    crate::markup::Target {
+        kind: "text".into(),
+        text: "→ Docs (addressed)".into(),
+        area: "sidebar".into(),
+        rect: [46.0, 76.0, 112.0, 20.0],
+        ..Default::default()
+    }
+}
+
+const ASK_QUESTION: &str = "What does “addressed” mean here?";
+
+/// The note box in Ask mode on the agent view: a question about a sidebar line, being written.
+pub fn markup_ask(s: &mut App) {
+    agent(s);
+    let m = &mut s.markup;
+    m.on = true;
+    m.picking = true;
+    m.ask = true;
+    m.note = rune::TextEdit::new(ASK_QUESTION);
+    m.editing = Some(crate::markup::Editing { target: ask_target() });
+}
+
+/// A question asked at a pin on the agent view, waiting for Helm's answer (the mode is off).
+pub fn markup_ask_waiting(s: &mut App) {
+    agent(s);
+    s.markup.asks = vec![crate::markup::ask::Ask {
+        agent: "board".into(),
+        n: 1,
+        target: ask_target(),
+        screen: Some(s.view.clone()),
+        turns: vec![("m-ask-1".into(), ASK_QUESTION.into())],
+        open: true,
+        ..Default::default()
+    }];
+}
+
+/// [`markup_ask_waiting`] once Helm answered: the answer (markdown) in the card at the pin.
+pub fn markup_ask_answer(s: &mut App) {
+    markup_ask_waiting(s);
+    let answer = "Your last Orchestrator message went to **Docs** because you named it (`@d` or `/to docs`), not by \
+                  routing; a routed message says *routed* instead.\n\nThe sidebar draws it from Orchestrator's last route.";
+    s.items.push(
+        serde_json::from_value(
+            json!({ "entryId": "e-ask", "timestamp": "2026-11-24T17:40:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
+            "details": { "agentId": "board", "agentName": "Board", "threadId": "board", "text": answer, "inReplyTo": "m-ask-1" } }),
+        )
+        .unwrap(),
+    );
 }
 
 /// [`markup`] after Esc: the app in use, the three annotations kept in the bar's draft.
@@ -2779,6 +2844,11 @@ pub fn review_group(s: &mut App) {
     }
 }
 
+/// Two hunks in a short window, for the pinned file header (scroll it with a `--script`).
+pub fn review_sticky(s: &mut App) {
+    review_open(s, crate::review::Step::Group("wait".into()));
+}
+
 /// A line range dragged in a hunk: the range highlighted and the composer open under it.
 pub fn review_range(s: &mut App) {
     review_open(s, crate::review::Step::Group("retry".into()));
@@ -2800,6 +2870,32 @@ pub fn review_comment(s: &mut App) {
         }
         r.hunks.remove("e2e/pages/checkout.ts#9c0d1e2f");
         r.loading.insert("e2e/pages/checkout.ts#9c0d1e2f".into());
+    }
+}
+
+/// A conversation on a sent comment: question, answer, follow-up, answer, and the follow-up
+/// field open for the next turn.
+pub fn review_follow_up(s: &mut App) {
+    review_open(s, crate::review::Step::Group("wait".into()));
+    if let Some(c) = s.review.as_mut().and_then(|r| r.got.as_mut()).and_then(|g| g.state.comments.iter_mut().find(|c| c.id == "c0")) {
+        let turn = |id: &str, author: &str, text: &str, at: &str| crate::protocol::ReviewCommentReply {
+            id: Some(id.into()),
+            author: Some(author.into()),
+            text: text.into(),
+            created_at: at.into(),
+            guide_head: None,
+        };
+        c.replies.push(turn("r2", "user", "And on a cold runner, where the first page load also compiles the bundle?", "2026-11-24T17:38:00Z"));
+        c.replies.push(turn(
+            "r3",
+            "board-3",
+            "Cold runners take about 7s for the first `load`, still under 10s. I added a CI log line with the wait time so we see it if it creeps up.",
+            "2026-11-24T17:41:00Z",
+        ));
+    }
+    s.review_follow_up_start("c0");
+    if let Some(f) = s.review.as_mut().and_then(|r| r.follow_up.as_mut()) {
+        f.field = rune::TextEdit::new("Can the log line include the runner name?");
     }
 }
 

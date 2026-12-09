@@ -2336,6 +2336,20 @@ tells it to own your copy of Helm, to clone it if needed, to make and install ch
 offer (never without asking) a pull request upstream when a change is done. The confirmation then
 says *Created a Helm agent and sent 2 annotations*.
 
+**Asking about the app.** The note box has **Change / Ask**. Switch it to **Ask** to ask how
+something works instead of asking for a change: Enter (or **Ask**) sends the question at once,
+with the draft, as one message the Helm agent is told to answer without changing code. Its pin turns
+into a "?" that stays on that view after annotating ends, with a card beside it that says *Waiting
+for Helm…* until the agent replies; the reply then shows in the card. **Follow up** asks more in the
+same card (it goes to that agent as a Reply to the question), **Hide** keeps only the pin (click it
+to reopen the card) and **Dismiss** removes both. The question's card in Orchestrator has **Show at
+pin**, which goes back to its view and opens the card. The link is the message id: the app sends the
+question through `dispatch.send` with a `messageId` of its own, and Orchestrator records the agent's
+reply with that id in `inReplyTo` (DESIGN.md "Client-chosen message ids"). The pins live for the app's run.
+
+![Ask mode in the note box](images/markup-ask.png)
+![A question's answer in the card at its pin](images/markup-ask-answer.png)
+
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
 renders the sample scenes (`helm-app --list-scenes` lists them; they are defined in `SCENE_DEFS` in
 `app/src/main.rs`), dark and light, to

@@ -39,6 +39,7 @@ import { errorMessage, withTimeout } from "../supervisor/util.ts";
 import { dispatchPiInput, leasePiDir, piChildEnv } from "../../store/pi-dirs.ts";
 import { readDispatchTranscript } from "./transcript.ts";
 import { checkReplyTo, resolveReplyTo } from "./reply-to.ts";
+import { isMessageId, joinMessageIdMarker } from "../../protocol/message-id.ts";
 import { joinReplyMarker } from "../../protocol/reply-to.ts";
 
 export interface DispatchHostOptions {
@@ -499,8 +500,11 @@ export class DispatchHost {
 		behavior: "steer" | "followUp" | undefined,
 		images?: unknown,
 		replyTo?: unknown,
+		messageId?: unknown,
 	): Promise<"started" | "queued" | "handled"> {
 		const target = checkReplyTo(replyTo);
+		if (messageId !== undefined && !isMessageId(messageId))
+			throw invalidParams("messageId must be letters, digits, - and _ (at most 80)");
 		// Checked and stored first: a refused image sends nothing.
 		const refs = storeImages(this.ctx.paths.attachments, images, this.ctx.config().attachments);
 		if (typeof text !== "string" || (text.trim().length === 0 && refs.length === 0))
@@ -510,6 +514,8 @@ export class DispatchHost {
 		const message = withImagePaths(text, refs, this.ctx.paths.attachments);
 		// A reply to a feed card: the router reads the marker line (src/protocol/reply-to.ts).
 		if (target) message.text = joinReplyMarker(resolveReplyTo(this.read({ limit: 2000 }).items, target), message.text);
+		// An id the client chose: the router reads the last marker line (src/protocol/message-id.ts).
+		if (messageId !== undefined) message.text = joinMessageIdMarker(message.text, messageId);
 		const loaded = message.inline ? loadImages(this.ctx.paths.attachments, refs).images : [];
 		const child = await this.ensureChild();
 		this.clearIdle();
