@@ -275,7 +275,7 @@ describe("classifier: PiRegistryClassifier", () => {
 			"no classifier available: cloudflare-workers-ai/@cf/cloudflare/clef-flash (no credentials), " +
 				"cloudflare-workers-ai/@cf/cloudflare/clef (no credentials), " +
 				"nope/x (not in Pi's catalog); set CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID (or run helm cloudflare login) " +
-				"in Dispatch's environment or in the Helm app's Settings",
+				"in Orchestrator's environment or in the Helm app's Settings",
 		);
 		assert.equal(unavailableReason([]), "no classifier available (router.classifiers is empty)");
 	});

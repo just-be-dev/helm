@@ -158,7 +158,7 @@ describe("Dispatch module", () => {
 		assert.deepEqual(send.route, { step: "address" });
 		const [routed] = pi.messagesOf(HELM_MESSAGE.routed);
 		assert.equal(routed?.content, "→ Board: fix the flaky e2e test");
-		assert.deepEqual(routed?.options, { triggerTurn: false }, "never starts a Dispatch model turn");
+		assert.deepEqual(routed?.options, { triggerTurn: false }, "never starts a Orchestrator model turn");
 		assert.ok(routed);
 		assert.equal((routed.details as { messageId: string }).messageId, send.messageId);
 		const logged = await waitFor(() => decisions().find((d) => d.messageId === send.messageId));
@@ -265,14 +265,14 @@ describe("Dispatch module", () => {
 		assert.equal(world.sends[1]?.agentId, "board");
 		assert.equal(world.sends[1]?.text, `the button too\n\n${block}`);
 
-		// Not confident: the Dispatch model decides, with the matched agent as the candidate.
+		// Not confident: the Orchestrator model decides, with the matched agent as the candidate.
 		classifier.answer = () => scores({ docs: 0.5, board: 0.2, unclear: 0.3 });
 		assert.equal((await pi.input(`and this?\n\n${block}`)).action, "continue");
 		const hints = pi.messagesOf(ROUTE_HINT);
 		assert.match(String(hints.at(-1)?.content), /Candidates: docs\b/u);
 	});
 
-	it("escalates a low-confidence call to the Dispatch model with a hidden hint, and logs it", async () => {
+	it("escalates a low-confidence call to the Orchestrator model with a hidden hint, and logs it", async () => {
 		classifier.answer = () => scores({ board: 0.55, docs: 0.25, unclear: 0.2 });
 		assert.equal((await pi.input("write up what changed")).action, "continue");
 		assert.equal(world.sends.length, 0);
@@ -378,7 +378,7 @@ describe("Dispatch module", () => {
 		);
 	});
 
-	it("while the Dispatch model streams: a routed message is still handled; an escalation follows Pi's queue", async () => {
+	it("while the Orchestrator model streams: a routed message is still handled; an escalation follows Pi's queue", async () => {
 		assert.equal((await pi.input("@docs !steer add the 0.3 notes", { streamingBehavior: "steer" })).action, "handled");
 		assert.equal(world.sends[0]?.mode, "steer");
 		assert.equal((await pi.input("hmm, what about that", { streamingBehavior: "followUp" })).action, "continue");
@@ -631,7 +631,7 @@ describe("Dispatch module", () => {
 
 	it("an @address to an agent that does not exist creates it, with the message as its first", async () => {
 		const result = await pi.input("@release-notes write the notes for 0.4");
-		assert.equal(result.action, "handled", "no Dispatch model turn");
+		assert.equal(result.action, "handled", "no Orchestrator model turn");
 		assert.equal(classifier.inputs.length, 0);
 		assert.equal(pi.messagesOf(ROUTE_HINT).length, 0, "not escalated");
 		assert.equal(world.creates.length, 1);
@@ -668,7 +668,7 @@ describe("Dispatch module", () => {
 	it("does not create an agent over an archived one, or for @types/node: the message escalates or classifies", async () => {
 		world.agents.get("docs")!.agent.state = "archived";
 		const result = await pi.input("@docs fix the changelog");
-		assert.equal(result.action, "continue", "escalated to the Dispatch model");
+		assert.equal(result.action, "continue", "escalated to the Orchestrator model");
 		assert.equal(world.creates.length, 0);
 		const hint = pi.messagesOf(ROUTE_HINT).at(-1)?.details as { reason: string; note: string };
 		assert.equal(hint.reason, "unknown-agent");
@@ -839,13 +839,13 @@ describe("Dispatch module", () => {
 		assert.ok(world.agents.has("gatekeeper"));
 	});
 
-	it("an escalated message routed by the Dispatch model is not shown again: the item is the routing line only", async () => {
+	it("an escalated message routed by the Orchestrator model is not shown again: the item is the routing line only", async () => {
 		classifier.answer = () => scores({ board: 0.5, docs: 0.5 });
 		await pi.input("polish the release notes");
 		const route = pi.tools.get("helm_route")!;
 		await route.execute("t1", { agent: "docs" });
 		const [routed] = pi.messagesOf(HELM_MESSAGE.routed);
-		assert.equal(routed?.content, "→ Docs (Dispatch model)", "the user's message is already in the thread");
+		assert.equal(routed?.content, "→ Docs (Orchestrator model)", "the user's message is already in the thread");
 		const details = routed?.details as { step: string; reworded?: boolean; text: string };
 		assert.equal(details.step, "escalation");
 		assert.equal(details.reworded, undefined);
@@ -856,7 +856,7 @@ describe("Dispatch module", () => {
 		const hint = pi.messagesOf(ROUTE_HINT)[1]?.details as { messageId: string };
 		await route.execute("t2", { agent: "docs", message: "Tidy the onboarding docs.", messageId: hint.messageId });
 		const reworded = pi.messagesOf(HELM_MESSAGE.routed)[1];
-		assert.equal(reworded?.content, '→ Docs (Dispatch model): sent "Tidy the onboarding docs."');
+		assert.equal(reworded?.content, '→ Docs (Orchestrator model): sent "Tidy the onboarding docs."');
 		assert.equal((reworded?.details as { reworded?: boolean } | undefined)?.reworded, true);
 	});
 
@@ -916,7 +916,7 @@ describe("Dispatch module", () => {
 		);
 	});
 
-	it("while the Dispatch model streams, items show at once as entries and the cursor waits for the run to settle", async () => {
+	it("while the Orchestrator model streams, items show at once as entries and the cursor waits for the run to settle", async () => {
 		pi.streaming = true;
 		const cursorsBefore = pi.rec.entries.filter((e) => e.customType === CURSOR_ENTRY).length;
 		// A message routed mid-turn (Pi would hold a display message until the turn ends).
@@ -984,7 +984,7 @@ describe("Dispatch module", () => {
 		assert.equal(world.creates[1]?.messageId, hint.messageId, "the agent's answer comes back as a reply to it");
 		const routed = pi.messagesOf(HELM_MESSAGE.routed);
 		assert.equal(routed.length, 1);
-		assert.equal(routed[0]?.content, "→ Site (Dispatch model)");
+		assert.equal(routed[0]?.content, "→ Site (Orchestrator model)");
 		assert.equal(dispatch.state.escalations.get(hint.messageId)?.routedTo, "site");
 		const logged = await waitFor(() => decisions().find((d) => d.messageId === hint.messageId && d.target));
 		assert.equal(logged.target, "site");
@@ -1028,7 +1028,7 @@ describe("Dispatch module", () => {
 		assert.deepEqual(world.corrections.at(-1), { messageId: result.messageId, toAgentId: "docs", resend: true });
 	});
 
-	it("tells the Dispatch model to route and manage, and gives it an allowlist of tools", async () => {
+	it("tells the Orchestrator model to route and manage, and gives it an allowlist of tools", async () => {
 		// At session_start: reading and searching files plus Helm's tools, nothing else.
 		assert.deepEqual([...pi.activeTools].sort(), [...DISPATCH_ALLOWED_TOOLS].sort());
 		// A tool registered later (an MCP server that connected, a subagent manager) is activated by
@@ -1341,8 +1341,8 @@ describe("Dispatch module", () => {
 			assert.deepEqual(
 				items.map((m) => m.content),
 				[
-					'→ Board (part 1 of 2, Dispatch model): "Fix the flaky e2e test."',
-					'→ Docs (part 2 of 2, Dispatch model): "Add a changelog entry for the e2e fix."',
+					'→ Board (part 1 of 2, Orchestrator model): "Fix the flaky e2e test."',
+					'→ Docs (part 2 of 2, Orchestrator model): "Add a changelog entry for the e2e fix."',
 				],
 			);
 			const logged = await waitFor(() => {
@@ -1486,7 +1486,7 @@ describe("dispatch catch-up", () => {
 		await waitFor(() => pi.messagesOf(HELM_MESSAGE.notice).length === 1);
 		assert.equal(pi.messagesOf(HELM_MESSAGE.reply).length, 0);
 		const text = String(pi.messagesOf(HELM_MESSAGE.notice)[0]?.content);
-		assert.match(text, /While Dispatch was closed \(7 updates\)/u);
+		assert.match(text, /While Orchestrator was closed \(7 updates\)/u);
 		assert.match(text, /Board replied 6 times\. Latest: "reply 6"/u);
 		assert.match(text, /Docs needs you: Approve the outline\?/u);
 		// Live events after the catch-up are shown normally.
@@ -1629,7 +1629,7 @@ describe("Dispatch router.mode", () => {
 		assert.match(String(logged.note), /the user picked/);
 	});
 
-	it("direct: helm (create an agent) goes to the Dispatch model", async () => {
+	it("direct: helm (create an agent) goes to the Orchestrator model", async () => {
 		await start("direct");
 		answer = { target: "helm", modelTarget: "helm" };
 		assert.equal((await pi.input("start a garden planner project")).action, "continue");

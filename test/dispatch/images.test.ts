@@ -1,7 +1,7 @@
 /**
  * Images through Dispatch (DESIGN.md "Images"): image content (RPC, the Helm app) and image file
  * paths in the text (Pi's terminal paste and dragged files) go with the message to the agent the
- * router picks, the transcript says so, and the Dispatch model sees them when it takes the message.
+ * router picks, the transcript says so, and the Orchestrator model sees them when it takes the message.
  */
 
 import assert from "node:assert/strict";
@@ -179,7 +179,7 @@ describe("dispatch: routing messages with images", () => {
 		assert.equal((await pi.input(`@board ${file}`)).action, "handled");
 		assert.equal(world.sends[0]?.text, "", "only an image: no text to send");
 		assert.equal(world.sends[0]?.images?.length, 1);
-		// No address and no words: the Dispatch model takes it, and sees the image attached.
+		// No address and no words: the Orchestrator model takes it, and sees the image attached.
 		const alone = (await pi.input(file)) as { action: string; text?: string; images?: unknown[] };
 		assert.equal(alone.action, "transform");
 		assert.equal(alone.text, file, "the model keeps the path it can read");
@@ -204,7 +204,7 @@ describe("dispatch: routing messages with images", () => {
 			(await pi.input("which one is better?", { images: [{ type: "image", mimeType: "image/png", data: b64(img) }] }))
 				.action,
 			"continue",
-			"image content reaches the Dispatch model as it is",
+			"image content reaches the Orchestrator model as it is",
 		);
 		await pi.tools.get("helm_route")!.execute("t1", { agent: "docs", message: "Which layout is better?" });
 		assert.deepEqual(world.sends[0]?.images, [{ mimeType: "image/png", data: b64(img) }]);
@@ -233,7 +233,7 @@ describe("dispatch: routing messages with images", () => {
 });
 
 /**
- * Helm.app regression: a message with pasted images escalated to the Dispatch model and routed by
+ * Helm.app regression: a message with pasted images escalated to the Orchestrator model and routed by
  * helm_route showed three times in the app's transcript: the routed entry (appended at once, the
  * model being mid-turn), a `ui.notify` copy of it (a host notice), and the hidden model copy Pi
  * appends after the turn. Each message must show once, whichever path routes it.
@@ -296,7 +296,7 @@ describe("dispatch: one routed item per message in the app's transcript", () => 
 		}));
 		const text = "When a historical card is resolved, it should collapse in the transcript";
 		assert.equal((await pi.input(text, { images, source: "rpc" })).action, "continue");
-		pi.streaming = true; // the Dispatch model's turn: helm_route runs inside it
+		pi.streaming = true; // the Orchestrator model's turn: helm_route runs inside it
 		await pi.tools.get("helm_route")!.execute("t1", { agent: "helm", message: `${text}, keeping its answer.` });
 		assert.equal(world.sends[0]?.images?.length, 2);
 		pi.streaming = false; // Pi now appends the hidden copy for the model's context
@@ -311,7 +311,7 @@ describe("dispatch: one routed item per message in the app's transcript", () => 
 		classifier.answer = () => scores({ board: 0.95, helm: 0.03, unclear: 0.02 });
 		assert.equal((await pi.input("the header overlaps the sidebar")).action, "handled");
 		assert.equal(routedItems().length, 1);
-		pi.streaming = true; // typed while the Dispatch model runs
+		pi.streaming = true; // typed while the Orchestrator model runs
 		assert.equal((await pi.input("@helm look at this", { source: "rpc" })).action, "handled");
 		pi.streaming = false;
 		assert.equal(routedItems().length, 2);

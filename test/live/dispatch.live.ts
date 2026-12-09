@@ -6,7 +6,7 @@
  *
  * Checks: an @address is handled with no model run and shows in the thread; an address typed while
  * the model streams is still handled and not queued into the run; an escalation reaches the
- * Dispatch model (the live model (test/live/model.ts)) with the hidden hint and the helm_* tools, and it
+ * Orchestrator model (the live model (test/live/model.ts)) with the hidden hint and the helm_* tools, and it
  * routes with helm_route; an agent reply event appears in the thread without a model run.
  * Two or three cheap model calls in total.
  */
@@ -61,7 +61,7 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 		world.add("board", "Board", "The board web app: UI, inspector, e2e tests", "b");
 		world.add("docs", "Docs", "User documentation and the changelog");
 		// No classifiers: the defaults resolve through the user's Pi credentials (a Cloudflare login
-		// reaches clef), and a local classifier would route the message before the Dispatch model sees it.
+		// reaches clef), and a local classifier would route the message before the Orchestrator model sees it.
 		writeFileSync(join(home, "config.json"), JSON.stringify({ router: { classifiers: [] } }));
 		daemon = await startDaemon({
 			home,
@@ -114,7 +114,7 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 		assert.equal(world.sends[0]?.agentId, "board");
 		assert.equal(world.sends[0]?.text, "fix the flaky e2e test");
 		await sleep(500);
-		assert.equal(runStarts(), 0, "no Dispatch model run");
+		assert.equal(runStarts(), 0, "no Orchestrator model run");
 		const routed = (await messages()).filter((m) => m.customType === "helm-routed");
 		assert.equal(routed.length, 1);
 		assert.equal(routed[0]?.content, "→ Board: fix the flaky e2e test");
@@ -137,7 +137,7 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 		assert.equal(runStarts(), 0);
 	});
 
-	it("escalates to the Dispatch model, which routes with helm_route; an address typed mid-run is not queued into it", async () => {
+	it("escalates to the Orchestrator model, which routes with helm_route; an address typed mid-run is not queued into it", async () => {
 		const settled = new Promise<void>((resolve) =>
 			child.on((e) => {
 				if (e.type === "settled") resolve();
@@ -163,7 +163,7 @@ describe("Dispatch module in the real pi (RPC mode)", () => {
 		const toDocs = world.sends.filter((s) => s.agentId === "docs");
 		console.log("sends:", JSON.stringify(world.sends));
 		console.log("assistant:", JSON.stringify(all.filter((m) => m.role === "assistant").map((m) => m.content)));
-		assert.equal(toDocs.length, 1, "the Dispatch model routed the message once with helm_route");
+		assert.equal(toDocs.length, 1, "the Orchestrator model routed the message once with helm_route");
 		assert.deepEqual(toDocs[0]?.route, { step: "escalation" });
 		assert.equal(
 			all.filter((m) => m.role === "user").length,

@@ -220,7 +220,7 @@ describe("router: images", () => {
 		assert.equal(d.action === "route" && d.step, "classifier");
 	});
 
-	it("images with no text and no address go to the Dispatch model; an empty message is rejected", () => {
+	it("images with no text and no address go to the Orchestrator model; an empty message is rejected", () => {
 		const d = decideRoute({ text: "", agents, scores: undefined, config, hasImages: true });
 		assert.equal(d.action === "escalate" && d.reason, "images");
 		assert.equal(decideRoute({ text: "", agents, scores: undefined, config }).action, "reject");

@@ -420,7 +420,7 @@ describe("renderers", () => {
 			step: "escalation",
 			delivery: "queue",
 		});
-		assert.equal(escalated.trim(), "→ Docs  Dispatch model");
+		assert.equal(escalated.trim(), "→ Docs  Orchestrator model");
 		assert.doesNotMatch(escalated, /polish/);
 		assert.match(
 			text(HELM_MESSAGE.routed, {
@@ -432,7 +432,7 @@ describe("renderers", () => {
 				delivery: "queue",
 				reworded: true,
 			}).trim(),
-			/^→ Docs {2}Dispatch model {2}"Polish the notes\."$/,
+			/^→ Docs {2}Orchestrator model {2}"Polish the notes\."$/,
 		);
 		// /reroute: the line and a short quote on one line, not the message again.
 		const moved = text(HELM_MESSAGE.routed, {

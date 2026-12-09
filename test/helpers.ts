@@ -19,7 +19,7 @@ export function tempHome(prefix = "helm-", base = tmpdir()): { home: string; cle
 }
 
 /**
- * Pins `router.mode` "current" (the classifier, escalating to the Dispatch model) in `home`'s
+ * Pins `router.mode` "current" (the classifier, escalating to the Orchestrator model) in `home`'s
  * config.json, for tests of the classifier path written before "hybrid" became the default.
  */
 export function useClassifierRouter(home: string): void {

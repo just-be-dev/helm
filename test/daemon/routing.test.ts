@@ -203,7 +203,7 @@ describe("routing.suggest", () => {
 		assert.ok(aborted, "the call is cancelled on timeout");
 	});
 
-	it("`new` and no agents at all are Helm's (the Dispatch model creates an agent)", async () => {
+	it("`new` and no agents at all are Helm's (the Orchestrator model creates an agent)", async () => {
 		const h = await start();
 		const none = await suggest("start a garden planner");
 		assert.equal(none.target, "helm");
@@ -269,7 +269,7 @@ describe("routing.suggest", () => {
 			'"dispatch"',
 			"create, rename, archive",
 			"what's everyone doing?",
-			"addressed to Dispatch or Helm",
+			"addressed to Orchestrator or Helm",
 			"Never pick an agent for these",
 		])
 			assert.ok(ROUTE_SYSTEM_PROMPT.includes(want), `system prompt has ${want}`);
@@ -305,7 +305,7 @@ describe("helm routing report", () => {
 				costUsd: 0.003,
 			}),
 			line({ kind: "decision", time: T(0), messageId: "a", text: "fix e2e", step: "classifier", target: "board" }),
-			// Unclear, sticky right; the Dispatch model routed it after an escalation.
+			// Unclear, sticky right; the Orchestrator model routed it after an escalation.
 			line({
 				kind: "suggestion",
 				time: T(1),
@@ -342,7 +342,7 @@ describe("helm routing report", () => {
 				fromAgentId: "docs",
 				toAgentId: "board",
 			}),
-			// Unclear and nobody to fall back on; the Dispatch model answered itself.
+			// Unclear and nobody to fall back on; the Orchestrator model answered itself.
 			line({
 				kind: "suggestion",
 				time: T(4),

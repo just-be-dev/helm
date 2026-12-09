@@ -161,7 +161,7 @@ describe("DispatchOffline", () => {
 	});
 });
 
-/** No scores: every message goes to the Dispatch model. */
+/** No scores: every message goes to the Orchestrator model. */
 class NoClassifier implements RouteClassifier {
 	readonly label = "none";
 	lastError: string | undefined = "no credentials";
@@ -219,7 +219,7 @@ describe("Dispatch module offline → online", () => {
 		await pi.emit("session_start", { type: "session_start", reason: "startup" });
 		await dispatch.eventsReady;
 
-		// The user asks; the Dispatch model's run fails on the network (Pi gave up retrying).
+		// The user asks; the Orchestrator model's run fails on the network (Pi gave up retrying).
 		assert.equal((await pi.input("what is Board doing?")).action, "continue");
 		up = false;
 		await pi.emit("agent_end", { type: "agent_end", messages: failedRun(ENOTFOUND) });

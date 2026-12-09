@@ -438,7 +438,7 @@ describe("CLI against helmd", () => {
 		assert.match(io.out.join(""), /board-7: removed \/wt\/board\/board-7, deleted helm\/board\/board-7/u);
 	});
 
-	it("opens Dispatch: real pi, dispatch cwd and session dir, --continue, Dispatch model, extension, role", async () => {
+	it("opens Dispatch: real pi, dispatch cwd and session dir, --continue, Orchestrator model, extension, role", async () => {
 		const pi = writeFakePi(join(fakeDir, "bin"));
 		writeFileSync(
 			join(helm.home, "config.json"),

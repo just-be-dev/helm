@@ -5,7 +5,7 @@
  * A probe extension, loaded next to Helm, stands in for the user's Pi setup: it registers a tool at
  * load (like any extension), another one after start-up (like an MCP server that connects late; Pi
  * activates it on registration), and re-activates `bash` and the late tool in the middle of the
- * Dispatch model's run (after its first tool result). It records the tool names of every provider
+ * Orchestrator model's run (after its first tool result). It records the tool names of every provider
  * request. Checks: no request declares a tool outside the allowlist until the probe forces them in
  * mid-run, and a call to a forced-in tool is blocked by Helm and never runs.
  */

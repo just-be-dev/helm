@@ -91,7 +91,7 @@ describe("decideRoute: mentions anywhere", () => {
 		assert.equal(d.action === "route" && d.agentId, "board");
 		assert.equal(d.action === "route" && d.text, "ask @ops about the keys");
 	});
-	it("several agents mid-text escalate to the Dispatch model with them as candidates", () => {
+	it("several agents mid-text escalate to the Orchestrator model with them as candidates", () => {
 		const d = route("tell @ops that @brd is done");
 		assert.equal(d.action, "escalate");
 		assert.equal(d.action === "escalate" && d.reason, "mentions");

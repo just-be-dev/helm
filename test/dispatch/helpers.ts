@@ -307,7 +307,7 @@ export class FakePi {
 	activeTools = ["read", "bash", "edit", "write"];
 	/** Every registered tool: Pi's built-ins, then extension tools in registration order. */
 	readonly allTools = ["read", "bash", "edit", "write", "grep", "find", "ls", "codemode", "tool_search"];
-	/** True while the Dispatch model "streams" (`ctx.isIdle()` is false). */
+	/** True while the Orchestrator model "streams" (`ctx.isIdle()` is false). */
 	streaming = false;
 	/** Session entries (what `sessionManager.getBranch()` returns); messages and entries are appended. */
 	readonly entries: SessionEntry[] = [];
