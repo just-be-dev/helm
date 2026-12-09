@@ -52,7 +52,7 @@ function excerpt(text: string, max = 80): string {
  * name it.
  */
 export function pickEscalation(
-	dispatch: Orchestrator,
+	dispatch: Dispatch,
 	messageId: string | undefined,
 ): { ok: true; escalation: UserMessageRecord | undefined } | { ok: false; error: string } {
 	if (messageId) {
@@ -73,7 +73,7 @@ export function pickEscalation(
 	return { ok: true, escalation: open[0] ?? dispatch.state.latestEscalation() };
 }
 
-export function registerDispatchTools(pi: ExtensionAPI, dispatch: Orchestrator): void {
+export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): void {
 	pi.registerTool({
 		name: "helm_route",
 		label: "Route to agent",
