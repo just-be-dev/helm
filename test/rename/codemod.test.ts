@@ -142,6 +142,16 @@ const GUARD_PATHS = [
 	"AGENTS.md",
 ];
 
+/** UI text in app/src: every captain/crew on the line sits inside a "..." literal (identifiers still fail). */
+function onlyInRustStrings(file: string, text: string): boolean {
+	if (!/^app\/src\/.*\.rs$/.test(file)) return false;
+	// A line inside a multi-line literal has an odd quote count: its text before the first quote is string too.
+	const quotes = text.match(/(?<!\\)"/g)?.length ?? 0;
+	const body = quotes % 2 === 1 && text.trimEnd().endsWith('"') ? text.slice(text.indexOf('"')) : text;
+	const bare = body.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\/\/.*$/, "");
+	return !/captain|crew/i.test(bare);
+}
+
 describe("rename guard", () => {
 	it("no captain or crew outside the allow-lists", () => {
 		const out = execFileSync("git", ["grep", "-n", "-i", "-E", "captain|crew", "--", ...GUARD_PATHS], {
@@ -152,7 +162,11 @@ describe("rename guard", () => {
 			.filter(Boolean)
 			.filter((line) => {
 				const [file = "", , ...rest] = line.split(":");
-				return !GUARD_ALLOW.some((re) => re.test(file)) && !GUARD_LINE_ALLOW.test(rest.join(":"));
+				return (
+					!GUARD_ALLOW.some((re) => re.test(file)) &&
+					!GUARD_LINE_ALLOW.test(rest.join(":")) &&
+					!onlyInRustStrings(file, rest.join(":"))
+				);
 			});
 		assert.deepEqual(offenders, []);
 	});

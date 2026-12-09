@@ -2100,7 +2100,7 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
             let what = if v.overrode { "Approved anyway" } else { "Approved" };
             format!("{what} {}", crate::recent::short_day(&v.at)).trim().to_string()
         }
-        (Some((captain, i)), _, _) => format!("Answers {captain}: {}", ui::plain(&i.text)),
+        (Some((agent, i)), _, _) => format!("Answers {agent}: {}", ui::plain(&i.text)),
         (None, _, Some(v)) => format!("Changes requested {}; more comments go to the thread.", crate::recent::short_day(&v.at)).replace("  ", " "),
         (None, _, None) => "No open question from the captain; the verdict is recorded.".into(),
     };
