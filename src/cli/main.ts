@@ -41,6 +41,7 @@ import { HelmError } from "../protocol/errors.ts";
 import type { DeploymentInput } from "../protocol/model.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
+import { artifactCommand } from "./artifact.ts";
 import { BROWSER_USAGE, browserCommand } from "./browser.ts";
 import { cloudflareCommand } from "./cloudflare.ts";
 import {
@@ -52,10 +53,10 @@ import {
 	agentShowCommand,
 	agentsCommand,
 	answerCommand,
-	handoffCommand,
 	costsCommand,
 	digestCommand,
 	dispatchCommand,
+	handoffCommand,
 	helmMcpCommand,
 	historyCommand,
 	needsCommand,
@@ -139,6 +140,9 @@ Usage:
        [--remove]               remove the finished ones (never forced; branches only if merged)
   helm open <thread>            take over a thread's session in an interactive pi
   helm review <thread>          a thread's guided review: the guide (author or flat), groups, state
+  helm artifact list <agent>    published artifacts (videos: duration, fps, size, codec, scenes)
+  helm artifact show <agent> <id> [version]
+                                one version: file, facts (video: poster, scenes) or the text
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
   helm daemon restart [--at <+10m|14:30|ISO>] [--cancel]
                                 restart helmd on the code on disk: running threads pause at their
@@ -279,6 +283,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	task: [],
 	open: [],
 	review: [],
+	artifact: [],
 	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel"],
 	doctor: [],
 	network: [],
@@ -642,6 +647,11 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			const [threadId] = rest;
 			if (!threadId) throw new CliError("usage: helm review <thread> [--json]");
 			return reviewCommand(io, threadId, { json });
+		}
+		case "artifact": {
+			expectArgs(rest, 4, "helm artifact list <agent> | helm artifact show <agent> <id> [version]");
+			const [sub, ...args] = rest;
+			return artifactCommand(io, sub, args, { json });
 		}
 		case "daemon":
 			expectArgs(rest, 1, "helm daemon start|stop|restart|status|logs");

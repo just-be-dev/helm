@@ -9,7 +9,19 @@
  * helmd is the only writer. Functions take the agent's paths so tests need no daemon.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+	closeSync,
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	readSync,
+	renameSync,
+	rmSync,
+	statSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
 	ARTIFACT_HTML_CSP,
@@ -18,11 +30,15 @@ import {
 	type Artifact,
 	type ArtifactKind,
 	type ArtifactLinkBase,
+	type ArtifactTextKind,
 	type ArtifactVersion,
+	type ArtifactVideoInfo,
 	type DecisionBlock,
 	isArtifactId,
 	isArtifactKind,
+	isArtifactTextKind,
 	type OutputFile,
+	type VideoScene,
 } from "../protocol/artifacts.ts";
 import { IMAGE_EXTENSIONS, sniffImage } from "../protocol/attachments.ts";
 import { ErrorCode, HelmError, invalidParams } from "../protocol/errors.ts";
@@ -46,6 +62,21 @@ export interface PublishInput {
 	decisionsNeedYou?: boolean;
 	/** Markdown: where the document's relative links point (kept on the version). */
 	linkBase?: ArtifactLinkBase;
+	/** Videos: the mp4 to copy (never read into memory) and what helmd found about it. */
+	video?: VideoInput;
+}
+
+export interface VideoInput {
+	/** Absolute path of the mp4. */
+	source: string;
+	/** The size cap (config `artifacts.maxVideoBytes`). */
+	maxBytes: number;
+	/** ffprobe's facts (empty without ffprobe). */
+	info?: ArtifactVideoInfo;
+	/** A poster image to copy next to the version. */
+	poster?: string;
+	/** The scenes of a valid manifest. */
+	scenes?: VideoScene[];
 }
 
 export interface Published {
@@ -55,7 +86,7 @@ export interface Published {
 	path: string;
 }
 
-const TEXT_MIME: Readonly<Record<Exclude<ArtifactKind, "image">, string>> = {
+const TEXT_MIME: Readonly<Record<ArtifactTextKind, string>> = {
 	markdown: "text/markdown",
 	html: "text/html",
 	svg: "image/svg+xml",
@@ -173,7 +204,8 @@ function cleanTitle(title: unknown): string {
 /** Store a new version (a new artifact when `id` is absent or names none yet). */
 export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new Date()): Published {
 	const title = cleanTitle(input.title);
-	if (!isArtifactKind(input.kind)) throw invalidParams(`kind must be one of markdown, html, svg, mermaid, image`);
+	if (!isArtifactKind(input.kind))
+		throw invalidParams(`kind must be one of markdown, html, svg, mermaid, image, video`);
 	if (input.id !== undefined && !isArtifactId(input.id)) {
 		throw invalidParams(
 			"id must be lowercase letters, digits and hyphens (at most 64), starting with a letter or digit",
@@ -189,7 +221,19 @@ export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new D
 	let mimeType: string;
 	let bytes: number;
 	let decisions: DecisionBlock[] = [];
-	if (input.kind === "image") {
+	let video: { info: ArtifactVideoInfo; source: string; poster?: { from: string; ext: string } } | undefined;
+	if (input.kind === "video") {
+		const v = input.video;
+		if (!v) throw invalidParams("a video artifact needs a file (path, an mp4)");
+		const checked = checkVideo(v);
+		bytes = checked.bytes;
+		data = "";
+		mimeType = "video/mp4";
+		ext = "mp4";
+		const info: ArtifactVideoInfo = { ...(v.info ?? {}) };
+		if (v.scenes && v.scenes.length > 0) info.scenes = v.scenes;
+		video = { info, source: v.source, ...(checked.poster ? { poster: checked.poster } : {}) };
+	} else if (input.kind === "image") {
 		const raw = input.bytes;
 		if (!raw || raw.length === 0) throw invalidParams("an image artifact needs a file (path)");
 		if (raw.length > ARTIFACT_LIMITS.maxImageBytes)
@@ -201,6 +245,7 @@ export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new D
 		ext = IMAGE_EXTENSIONS[sniffed.mimeType];
 		bytes = raw.length;
 	} else {
+		if (!isArtifactTextKind(input.kind)) throw invalidParams(`kind ${input.kind} needs a file`);
 		let text = input.text ?? (input.bytes ? Buffer.from(input.bytes).toString("utf8") : undefined);
 		if (text === undefined || text.trim().length === 0) throw invalidParams("body (or path) is required");
 		if (input.kind === "svg" && !/<svg[\s>]/i.test(text))
@@ -243,6 +288,11 @@ export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new D
 		...(decisions.length > 0 && input.decisionsNeedYou === false ? { decisionsNeedYou: false } : {}),
 		...(input.kind === "markdown" && input.linkBase ? { linkBase: input.linkBase } : {}),
 	};
+	if (video) {
+		if (video.poster) video.info.poster = `v${number}.poster.${video.poster.ext}`;
+		if (video.info.scenes) video.info.manifest = `v${number}.scenes.json`;
+		version.video = video.info;
+	}
 	const artifact: Artifact = {
 		id,
 		agentId: input.agentId,
@@ -256,9 +306,72 @@ export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new D
 	};
 	const path = join(artifactDir(cp, id), version.file);
 	// The version file first: artifact.json never names a file that is not there.
-	writeFileAtomic(path, data);
+	if (video) {
+		const dir = artifactDir(cp, id);
+		copyAtomic(video.source, path);
+		if (video.poster && video.info.poster) copyAtomic(video.poster.from, join(dir, video.info.poster));
+		if (video.info.scenes && video.info.manifest)
+			writeJsonAtomic(join(dir, video.info.manifest), { scenes: video.info.scenes });
+	} else writeFileAtomic(path, data);
 	writeJsonAtomic(artifactJson(cp, id), artifact);
 	return { artifact, version, path };
+}
+
+/** Size cap, mp4 header and poster checks of a video, before anything is written. */
+function checkVideo(v: VideoInput): { bytes: number; poster?: { from: string; ext: string } } {
+	let size: number;
+	try {
+		size = statSync(v.source).size;
+	} catch {
+		throw invalidParams(`cannot read ${v.source}`);
+	}
+	if (size === 0) throw invalidParams("the video file is empty");
+	if (size > v.maxBytes)
+		limitThrow(
+			`video is ${size} bytes (${mib(size)}); at most ${v.maxBytes} (${mib(v.maxBytes)}, config artifacts.maxVideoBytes). Re-encode it smaller (lower bitrate or resolution) or raise the limit`,
+		);
+	if (!looksLikeMp4File(v.source)) throw invalidParams("not an mp4 file (no ftyp box); render or remux to .mp4");
+	if (!v.poster) return { bytes: size };
+	let head: Uint8Array;
+	try {
+		if (statSync(v.poster).size > ARTIFACT_LIMITS.maxPosterBytes)
+			limitThrow(`poster is larger than ${ARTIFACT_LIMITS.maxPosterBytes} bytes`);
+		head = readFileSync(v.poster);
+	} catch (error) {
+		if (error instanceof HelmError) throw error;
+		throw invalidParams(`cannot read poster ${v.poster}`);
+	}
+	const sniffed = sniffImage(head);
+	if (!sniffed) throw invalidParams("poster is not a PNG, JPEG, GIF or WebP image");
+	return { bytes: size, poster: { from: v.poster, ext: IMAGE_EXTENSIONS[sniffed.mimeType] } };
+}
+
+function mib(n: number): string {
+	return `${(n / 1024 / 1024).toFixed(1)} MiB`;
+}
+
+function looksLikeMp4File(path: string): boolean {
+	const fd = openSync(path, "r");
+	try {
+		const head = Buffer.alloc(12);
+		const n = readSync(fd, head, 0, 12, 0);
+		return n === 12 && head.subarray(4, 8).toString("latin1") === "ftyp";
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/** Copy a (possibly large) file into place via a temp name, so a reader never sees half of it. */
+function copyAtomic(from: string, to: string): void {
+	mkdirSync(join(to, ".."), { recursive: true });
+	const tmp = `${to}.${process.pid}.tmp`;
+	try {
+		copyFileSync(from, tmp);
+		renameSync(tmp, to);
+	} catch (error) {
+		rmSync(tmp, { force: true });
+		throw error;
+	}
 }
 
 function limitThrow(what: string): never {
@@ -267,7 +380,7 @@ function limitThrow(what: string): never {
 
 /** The body of a text version, or undefined for images and missing files. */
 export function readArtifactText(cp: AgentPaths, artifact: Artifact, version: ArtifactVersion): string | undefined {
-	if (version.kind === "image") return undefined;
+	if (!isArtifactTextKind(version.kind)) return undefined;
 	try {
 		return readFileSync(artifactVersionPath(cp, artifact, version), "utf8");
 	} catch {

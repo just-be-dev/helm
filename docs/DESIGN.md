@@ -981,9 +981,23 @@ Two things the user can open from the Helm app besides the chat.
 Artifact          { id, agentId, threadId (first publisher), title, kind, version (latest),
                     createdAt, updatedAt, versions: ArtifactVersion[] (oldest first) }
 ArtifactVersion   { version (1, 2, …), threadId, title, kind, file (name in the artifact's
-                    directory), bytes, mimeType, createdAt, note? }
-kind              "markdown" | "html" | "svg" | "mermaid" | "image"
+                    directory), bytes, mimeType, createdAt, note?, video? }
+kind              "markdown" | "html" | "svg" | "mermaid" | "image" | "video"
+ArtifactVideoInfo { durationSeconds?, fps?, width?, height?, codec? (ffprobe), poster? (file),
+                    manifest? (file), scenes?: VideoScene[] }
+VideoScene        { id, name, start, end (seconds), source?: { file, line? } }
 ```
+
+- **Video.** `kind: "video"` publishes an mp4 from `path` (checked by its `ftyp` header), copied
+  atomically (temp file, rename) as `v<n>.mp4`, at most `artifacts.maxVideoBytes` (config,
+  default 500 MiB; `LimitReached` names it). helmd runs `ffprobe` for the facts and `ffmpeg` for
+  a poster (`v<n>.poster.jpg`) unless the publisher gives `poster`; both are optional, and
+  without them the publish succeeds with `warnings`. An optional scene manifest (`manifest`,
+  `{ scenes: VideoScene[] }`) is validated and kept as `v<n>.scenes.json`; an invalid one is
+  ignored with a warning. Comments on a video carry `video: { t, frame, region?, range?, scene?,
+  snapshot? }` (region in 0..1 fractions; scene must be in the manifest); Send writes their place
+  ("at 0:12.4 (frame 372, scene intro, Film.ts:140)") and attaches the snapshots as images. The
+  CLI shows them with `helm artifact list|show`.
 
 - **Id.** A slug (`[a-z0-9][a-z0-9-]*`, at most 64), unique per agent: the agent and its threads
   share one namespace. `artifact.publish` without an `id` allocates a new one from the title

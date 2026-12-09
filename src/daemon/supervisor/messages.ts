@@ -10,6 +10,7 @@ import {
 	ARTIFACT_REPLY_USER,
 	type Artifact,
 	type ArtifactComment,
+	type ArtifactVersion,
 	artifactLink,
 	type DecisionAnswer,
 	type DecisionBlock,
@@ -230,7 +231,38 @@ const FOLLOW_UP_HISTORY = 12;
 const FOLLOW_UP_ENTRY_CHARS = 2000;
 
 type CommentForMessage = Pick<ArtifactComment, "version" | "anchor" | "text"> &
-	Partial<Pick<ArtifactComment, "id" | "kind" | "proposedIn">>;
+	Partial<Pick<ArtifactComment, "id" | "kind" | "proposedIn" | "video">>;
+
+/** `0:12.4`, `1:02:03.5`: seconds as a clock with tenths. */
+export function videoClock(seconds: number): string {
+	const tenths = Math.round(seconds * 10);
+	const h = Math.floor(tenths / 36000);
+	const m = Math.floor((tenths % 36000) / 600);
+	const s = ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
+	return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+const pct = (v: number): string => `${Math.round(v * 100)}%`;
+
+/**
+ * Where a video comment points: `at 0:12.4 (frame 372, scene intro, Film.ts:140), region 40%,10% 20%x15%`,
+ * or `from 0:20.0 to 0:24.5 (frame 600, scene pricing)` for a range.
+ */
+export function videoPlace(mark: NonNullable<ArtifactComment["video"]>, version?: ArtifactVersion): string {
+	const facts = [`frame ${mark.frame}`];
+	if (mark.scene) {
+		const scene = version?.video?.scenes?.find((s) => s.id === mark.scene);
+		facts.push(`scene ${mark.scene}`);
+		if (scene?.source) facts.push(scene.source.line ? `${scene.source.file}:${scene.source.line}` : scene.source.file);
+	}
+	const when = mark.range
+		? `from ${videoClock(mark.range.start)} to ${videoClock(mark.range.end)}`
+		: `at ${videoClock(mark.t)}`;
+	const region = mark.region
+		? `, region ${pct(mark.region.x)},${pct(mark.region.y)} ${pct(mark.region.w)}x${pct(mark.region.h)}`
+		: "";
+	return `${when} (${facts.join(", ")})${region}`;
+}
 
 const indent = (text: string): string[] =>
 	text
@@ -241,7 +273,7 @@ const indent = (text: string): string[] =>
 /** Where a comment is: "On v2, under "A › B", line 5:" and its passage quoted. */
 function commentPlace(
 	c: CommentForMessage,
-	artifact: Pick<Artifact, "version">,
+	artifact: Pick<Artifact, "version"> & Partial<Pick<Artifact, "versions">>,
 	numbered: string,
 	question: boolean,
 ): string[] {
@@ -252,6 +284,11 @@ function commentPlace(
 			: c.proposedIn
 				? `A change you proposed in your answer to question \`${c.proposedIn.commentId}\`, accepted by the user, on`
 				: "On";
+	if (c.video) {
+		const version = artifact.versions?.find((v) => v.version === c.version);
+		const snap = c.video.snapshot ? " (snapshot attached)" : "";
+		return [`${numbered}${label} v${c.version}${old}, ${videoPlace(c.video, version)}${snap}:`];
+	}
 	if (!c.anchor) {
 		return [`${numbered}${label} the whole document, v${c.version}${old}:`];
 	}
@@ -280,7 +317,7 @@ function questionRule(artifactId: string, what: string): string {
  * and no change. A send with both keeps them in two labelled sections.
  */
 export function artifactCommentsMessage(input: {
-	artifact: Pick<Artifact, "id" | "title" | "version" | "agentId">;
+	artifact: Pick<Artifact, "id" | "title" | "version" | "agentId"> & Partial<Pick<Artifact, "kind" | "versions">>;
 	comments: readonly CommentForMessage[];
 	fallbackFrom?: Pick<Thread, "id" | "name">;
 }): string {
@@ -324,7 +361,9 @@ export function artifactCommentsMessage(input: {
 		const these = mixed ? "the comments" : "these comments";
 		lines.push(
 			"",
-			`Revise the document for ${these}, then publish the new version with artifact_publish and the same id (\`${artifact.id}\`), with a note saying what changed. The quotes are the markdown source of the version named; find them there. If a comment needs no change, say why in your reply.`,
+			artifact.kind === "video"
+				? `Revise the video for ${these}: re-render it and publish the new version with artifact_publish (kind video) and the same id (\`${artifact.id}\`), with the scene manifest and a note saying what changed, per comment time. The attached snapshots are the frames the comments point at, in order (a region is drawn on them). If a comment needs no change, say why in your reply.`
+				: `Revise the document for ${these}, then publish the new version with artifact_publish and the same id (\`${artifact.id}\`), with a note saying what changed. The quotes are the markdown source of the version named; find them there. If a comment needs no change, say why in your reply.`,
 		);
 	}
 	if (questions.length > 0) {

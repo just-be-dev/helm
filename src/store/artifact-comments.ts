@@ -12,15 +12,17 @@ import { join } from "node:path";
 import {
 	ARTIFACT_COMMENT_KINDS,
 	ARTIFACT_COMMENT_LIMITS,
+	ARTIFACT_PROPOSAL_ACTIONS,
 	type Artifact,
 	type ArtifactComment,
 	type ArtifactCommentAnchor,
 	type ArtifactCommentKind,
 	type ArtifactCommentReply,
 	type ArtifactCommentTarget,
-	ARTIFACT_PROPOSAL_ACTIONS,
 	type ArtifactReplyProposal,
+	type ArtifactVideoMark,
 } from "../protocol/artifacts.ts";
+import type { ImageRef } from "../protocol/attachments.ts";
 import { ErrorCode, HelmError, invalidParams, invalidState, notFound } from "../protocol/errors.ts";
 import { artifactDir } from "./artifacts.ts";
 import { readJson, writeJsonAtomic } from "./fs.ts";
@@ -131,6 +133,8 @@ export function saveComment(
 	input: unknown,
 	versionText: (version: number) => string | undefined,
 	now = new Date(),
+	/** Stores a video comment's snapshot (`ImageInput` or a stored `ImageRef`); absent: snapshots are refused. */
+	storeSnapshot?: (raw: unknown) => ImageRef,
 ): ArtifactComment {
 	if (!input || typeof input !== "object") throw invalidParams("comment must be an object");
 	const c = input as Record<string, unknown>;
@@ -148,6 +152,8 @@ export function saveComment(
 		const updated: ArtifactComment = { ...old, text, updatedAt: time };
 		if (kind === "question") updated.kind = kind;
 		else if (kind === "comment") delete updated.kind;
+		if (c.video !== undefined && c.video !== null)
+			updated.video = checkVideoMark(c.video, artifact, old.version, storeSnapshot);
 		comments[at] = updated;
 		writeComments(cp, artifact.id, comments);
 		return updated;
@@ -164,9 +170,53 @@ export function saveComment(
 		if (body === undefined) throw invalidParams("only a text artifact's comments may quote a passage");
 		comment.anchor = checkAnchor(c.anchor, body);
 	}
+	if (c.video !== undefined && c.video !== null)
+		comment.video = checkVideoMark(c.video, artifact, version, storeSnapshot);
 	comments.push(comment);
 	writeComments(cp, artifact.id, comments);
 	return comment;
+}
+
+const unit = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+const seconds = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+
+/** Check a video comment's mark against the version (a video; scene ids from its manifest). */
+function checkVideoMark(
+	value: unknown,
+	artifact: Artifact,
+	version: number,
+	storeSnapshot?: (raw: unknown) => ImageRef,
+): ArtifactVideoMark {
+	const v = artifact.versions.find((x) => x.version === version);
+	if (v?.kind !== "video") throw invalidParams("comment.video goes only on a video version");
+	if (typeof value !== "object" || value === null) throw invalidParams("comment.video must be an object");
+	const m = value as Record<string, unknown>;
+	if (!seconds(m.t)) throw invalidParams("comment.video.t must be seconds (>= 0)");
+	if (!seconds(m.frame) || !Number.isInteger(m.frame))
+		throw invalidParams("comment.video.frame must be a frame number");
+	const out: ArtifactVideoMark = { t: m.t, frame: m.frame };
+	if (m.region !== undefined && m.region !== null) {
+		const r = m.region as Record<string, unknown>;
+		if (!unit(r.x) || !unit(r.y) || !unit(r.w) || !unit(r.h) || r.x + r.w > 1.0001 || r.y + r.h > 1.0001)
+			throw invalidParams("comment.video.region must be x, y, w, h in 0..1 inside the frame");
+		out.region = { x: r.x, y: r.y, w: r.w, h: r.h };
+	}
+	if (m.range !== undefined && m.range !== null) {
+		const r = m.range as Record<string, unknown>;
+		if (!seconds(r.start) || !seconds(r.end) || r.end < r.start)
+			throw invalidParams("comment.video.range must be start and end seconds with start <= end");
+		out.range = { start: r.start, end: r.end };
+	}
+	if (m.scene !== undefined && m.scene !== null) {
+		if (typeof m.scene !== "string" || !v.video?.scenes?.some((s) => s.id === m.scene))
+			throw invalidParams(`comment.video.scene is not a scene of v${version}`);
+		out.scene = m.scene;
+	}
+	if (m.snapshot !== undefined && m.snapshot !== null) {
+		if (!storeSnapshot) throw invalidParams("comment.video.snapshot cannot be stored here");
+		out.snapshot = storeSnapshot(m.snapshot);
+	}
+	return out;
 }
 
 /** Delete a draft; false when there is none with that id. A sent comment stays. */

@@ -274,7 +274,8 @@ export interface SupervisorHandlers {
 	 * Deliver the user's message to a thread (queued if busy): an agent's through
 	 * `agent.send` (deduplicated by `messageId`), a thread's directly.
 	 */
-	sendAsUser: (thread: Thread, text: string, messageId: string) => Promise<DeliveryOutcome>;
+	/** `images`: stored images (`storeImages`) that go with the text. */
+	sendAsUser: (thread: Thread, text: string, messageId: string, images?: ImageRef[]) => Promise<DeliveryOutcome>;
 }
 
 export function registerSupervisorHandlers(ctx: DaemonContext, parts: SupervisorParts): SupervisorHandlers {
@@ -1787,12 +1788,17 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			}
 			await sup.deliver(thread.id, { text, source: "system" });
 		},
-		sendAsUser: async (thread, text, messageId) => {
+		sendAsUser: async (thread, text, messageId, images) => {
+			const attached = images?.length ? { images } : {};
 			if (thread.role === "agent") {
-				const sent = await sendToAgent(agentOrThrow(thread.agentId), text, { fromUser: true, messageId });
+				const sent = await sendToAgent(agentOrThrow(thread.agentId), text, {
+					fromUser: true,
+					messageId,
+					...attached,
+				});
 				return sent.delivery;
 			}
-			return sup.deliver(thread.id, { text, source: "user", messageId });
+			return sup.deliver(thread.id, { text, source: "user", messageId, ...attached });
 		},
 	};
 }
