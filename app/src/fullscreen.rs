@@ -190,13 +190,42 @@ pub fn expand_icon(k: &Kit, on: bool) -> El {
 /// The reading column for `child`: [`READ_W`] of text, with room for the margin when the
 /// document takes comments (`margin`). With room to spare, a gap as wide as the margin on the
 /// left keeps the text itself centred.
-fn column(s: &App, child: El, margin: bool, is_doc: bool) -> El {
-    let span = if margin { crate::annotate::MARGIN_SPAN } else { 0.0 };
+fn column(win_w: f32, child: El, margin: bool, is_doc: bool) -> El {
+    let extra = if margin { extra_for(win_w) } else { 0.0 };
+    let span = if margin { crate::annotate::MARGIN_SPAN + extra } else { 0.0 };
     let w = READ_W + 2.0 * PAD + span;
-    let lead = if margin && s.win_w >= w + span + 48.0 { span } else { 0.0 };
+    let lead = if margin && (extra > 0.0 || win_w >= w + span + 48.0) { span } else { 0.0 };
     let inner = if margin && !is_doc { row().w_full().child(child.grow(1.0).shrink()).child(el().w(span).min_w(span)) } else { child };
     col().w_full().max_w(w + lead).pl(lead).child(inner)
 }
+
+/// How much wider than its base the comment margin gets in fullscreen: the spare width on the
+/// right, down to [`EDGE`] from the window's edge, up to `annotate::MARGIN_MAX_W`. Growing it
+/// by `e` also grows the leading gap by `e`, so the text stays where it was. 0 in the panel and
+/// in windows too narrow for the centred layout.
+pub fn margin_extra(s: &App, cx: &Cx<App>) -> f32 {
+    if !s.is_expanded() {
+        return 0.0;
+    }
+    extra_for(win_w(s, cx))
+}
+
+/// The window's width: `App::win_w`, or the scroll view's before the window reported it.
+fn win_w(s: &App, cx: &Cx<App>) -> f32 {
+    if s.win_w > 0.0 { s.win_w } else { cx.layout(SCROLL_KEY).map_or(0.0, |r| r[2]) }
+}
+
+fn extra_for(win_w: f32) -> f32 {
+    let span = crate::annotate::MARGIN_SPAN;
+    let w = READ_W + 2.0 * PAD + span;
+    if win_w < w + span + 48.0 {
+        return 0.0;
+    }
+    ((win_w - (w + span)) / 2.0 - EDGE).clamp(0.0, crate::annotate::MARGIN_MAX_W - crate::annotate::MARGIN_W)
+}
+
+/// The room a widened margin leaves to the window's edge.
+const EDGE: f32 = 24.0;
 
 fn centred(c: El) -> El {
     col().w_full().items_center().child(c)
@@ -205,16 +234,17 @@ fn centred(c: El) -> El {
 /// The expanded document, in the window's place (the view's layers still go over it).
 pub fn view(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     // The margin shows when the scroll view (the window's width) has room (`annotate::wide`).
-    let margin = crate::annotate::takes_comments(p) && s.win_w >= crate::annotate::MARGIN_MIN_W;
+    let win_w = win_w(s, cx);
+    let margin = crate::annotate::takes_comments(p) && win_w >= crate::annotate::MARGIN_MIN_W;
     let doc = crate::annotate::document(s, k, cx, p, crate::artifacts::body(s, k, p));
     let body = col().key("artifact-body").w_full().gap(8.0).px(PAD).pt(8.0).pb(48.0).child(doc);
     let mut page = col().key("artifact-full").w_full().h_full().min_h(0.0).fill(k.c.surface_base).child(title_bar(s, k, cx, p));
     // After the document is built: the counter reads its matches (`find.rs`).
     let bars: Vec<El> = [crate::find::bar(s, k, p), crate::annotate::bar(s, k, p)].into_iter().flatten().collect();
     if !bars.is_empty() {
-        page = page.child(centred(column(s, col().w_full().pt(10.0).children(bars), margin, false)));
+        page = page.child(centred(column(win_w, col().w_full().pt(10.0).children(bars), margin, false)));
     }
-    page.child(scroller(s, centred(column(s, body, margin, true))))
+    page.child(scroller(s, centred(column(win_w, body, margin, true))))
 }
 
 /// Title, version, Source toggle and exit, clear of the traffic lights; it moves the window.

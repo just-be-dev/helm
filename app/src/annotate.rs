@@ -997,7 +997,9 @@ fn place(c: &ArtifactComment, shown: u32, found: bool) -> String {
 /// lists them under the document, in the document's order.
 pub const MARGIN_MIN_W: f32 = 620.0;
 /// The margin's width.
-const MARGIN_W: f32 = 232.0;
+pub const MARGIN_W: f32 = 232.0;
+/// The widest the margin grows to with room to spare (fullscreen, `fullscreen::margin_extra`).
+pub const MARGIN_MAX_W: f32 = 420.0;
 const MARGIN_GAP: f32 = 14.0;
 /// What the margin adds to the document's width: its cards and the gap before them.
 pub const MARGIN_SPAN: f32 = MARGIN_W + MARGIN_GAP;
@@ -1385,13 +1387,12 @@ fn proposal_box(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, reply_id: &st
         }
         Some(_) => ("Dismissed", k.c.text_faint),
     };
-    let mut head = row().w_full().gap(6.0).center_y().child(text("Proposed change").font(k.ty.small_medium).color(if open {
-        k.c.text_accent
-    } else {
-        k.c.text_muted
-    }));
+    // The state goes under the title: beside it, "Accepted · in your drafts" overflows a
+    // narrow card.
+    let mut head =
+        col().w_full().gap(2.0).child(text("Proposed change").font(k.ty.small_medium).color(if open { k.c.text_accent } else { k.c.text_muted }));
     if !state.is_empty() {
-        head = head.child(el_grow()).child(text(state).key(format!("{key}-state")).font(k.ty.small).color(color).nowrap());
+        head = head.child(ui::para(text(state).key(format!("{key}-state")).font(k.ty.small).color(color)));
     }
     let mut b = col()
         .key(key.clone())
@@ -1584,6 +1585,13 @@ struct Placed {
 /// document in its order, the notes head it, and a new comment's composer floats under its
 /// passage. Sent comments wait, folded, at the end. A press on a highlighted passage makes its
 /// comment the current one. `doc` is the rendered document; other panels pass through.
+/// The top of the scroll view's visible part, in the points of the element `key` (0 when it
+/// is in view or not laid out yet), plus a small gap.
+fn here(cx: &Cx<App>, key: &str) -> f32 {
+    let (Some(v), Some(e)) = (cx.layout(crate::fullscreen::SCROLL_KEY), cx.layout(key)) else { return 0.0 };
+    (v[1] - e[1]).max(0.0) + if v[1] > e[1] { 8.0 } else { 0.0 }
+}
+
 pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     let Some((.., shown, src)) = commentable(p) else { return doc };
     let n = &p.notes;
@@ -1593,9 +1601,9 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     let mut top = Vec::new();
     let mut placed = Vec::new();
     let mut sent = Vec::new();
-    if let Some(c) = composer.filter(|c| c.anchor.is_none()) {
-        top.push(new_card(k, c, NEW_KEY));
-    }
+    // A new note on the whole document opens where the reader is: beside the top of the
+    // visible part of the document (see `here` below), not at its top.
+    let note = composer.filter(|c| c.anchor.is_none()).map(|c| new_card(k, c, NEW_KEY));
     // Drafts, and questions asked on this version (their answers come in beside the passage).
     let beside = |c: &&ArtifactComment| c.sent_at.is_none() || (c.is_question() && c.version == shown);
     for cm in n.comments.iter().filter(beside) {
@@ -1650,14 +1658,26 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
         let heights: Vec<f32> = rows.iter().map(|(_, c)| cx.layout_size(&c.key).map_or(CARD_GUESS_H, |s| s[1])).collect();
         let floor = top.as_ref().map_or(0.0, |_| cx.layout_size(TOP_KEY).map_or(0.0, |s| s[1]) + CARD_GAP);
         let focus = rows.iter().position(|(_, c)| c.focus);
+        let (mut desired, mut heights, mut focus) = (desired, heights, focus);
+        let mut rows = rows;
+        if let Some(el) = note {
+            // The visible top, in the margin's points (`here`).
+            let y = here(cx, MARGIN_KEY).max(floor);
+            let i = desired.iter().position(|d| *d > y).unwrap_or(desired.len());
+            desired.insert(i, y);
+            heights.insert(i, cx.layout_size(NEW_KEY).map_or(CARD_GUESS_H * 1.5, |s| s[1]));
+            rows.insert(i, (y, Placed { start: 0, hl: NEW_HL_KEY.into(), key: NEW_KEY.into(), focus: true, el }));
+            focus = Some(i);
+        }
         let tops = stack(&desired, &heights, floor, focus);
         let bottom = tops.iter().zip(&heights).map(|(t, h)| t + h).fold(floor, f32::max);
-        let mut margin = col().key(MARGIN_KEY).w(MARGIN_W).min_w(MARGIN_W).min_h(bottom);
+        let mw = MARGIN_W + crate::fullscreen::margin_extra(s, cx);
+        let mut margin = col().key(MARGIN_KEY).w(mw).min_w(mw).min_h(bottom);
         if let Some(top) = top {
             margin = margin.child(top);
         }
         for ((_, c), y) in rows.into_iter().zip(tops) {
-            margin = margin.child(c.el.absolute(0.0, y).w(MARGIN_W));
+            margin = margin.child(c.el.absolute(0.0, y).w(mw));
         }
         let mut body = col().key(BODY_KEY).w_full().gap(8.0).child(row().w_full().gap(MARGIN_GAP).child(doc.grow(1.0).shrink()).child(margin));
         if let Some(sent) = sent {
@@ -1677,6 +1697,11 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     }
     if let Some(sent) = sent {
         body = body.child(sent);
+    }
+    if let Some(el) = note {
+        let at = here(cx, BODY_KEY);
+        let h = cx.layout_size(NEW_KEY).map_or(CARD_GUESS_H * 1.5, |s| s[1]);
+        body = body.min_h(at + h).child(el.pin(Some(0.0), Some(at), Some(0.0), None));
     }
     // The new comment's composer floats over the document, just under its passage.
     if let Some((_, el)) = floating {
