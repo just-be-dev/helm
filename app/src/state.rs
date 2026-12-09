@@ -1031,9 +1031,37 @@ impl App {
     /// Files dropped on the composer (or pasted from Finder): the images among them.
     pub fn attach_files(&mut self, files: &[std::path::PathBuf]) {
         for f in files {
+            if crate::attach::needs_conversion(f) {
+                self.attach_heic(f.clone());
+                continue;
+            }
             if self.attachments.add_file(f, self.media.cache.as_ref()).is_err() {
                 break;
             }
+        }
+    }
+
+    /// A HEIC/HEIF photo: converted to JPEG off the UI thread, then attached (or its error shown).
+    fn attach_heic(&mut self, path: std::path::PathBuf) {
+        let name = crate::attach::converted_name(&path);
+        match self.client.as_ref() {
+            Some(client) => {
+                let client = client.clone();
+                std::thread::spawn(move || {
+                    let result = crate::attach::convert_heic(&path);
+                    client.post(Box::new(move |s: &mut App, _: &mut Tx| s.heic_converted(&name, result)));
+                });
+            }
+            None => self.heic_converted(&name, crate::attach::convert_heic(&path)),
+        }
+    }
+
+    fn heic_converted(&mut self, name: &str, result: Result<(Vec<u8>, (u32, u32)), String>) {
+        match result {
+            Ok((bytes, size)) => {
+                let _ = self.attachments.add(name, std::sync::Arc::from(bytes), Some(size), self.media.cache.as_ref());
+            }
+            Err(e) => self.attachments.fail(e),
         }
     }
 

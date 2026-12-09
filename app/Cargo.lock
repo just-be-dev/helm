@@ -1210,6 +1210,7 @@ name = "helm-app"
 version = "0.1.0"
 dependencies = [
  "helm-vt",
+ "image",
  "nix",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",

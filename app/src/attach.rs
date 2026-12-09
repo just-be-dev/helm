@@ -25,6 +25,11 @@ pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: usize = 24 * 1024 * 1024;
 /// File extensions the composer takes.
 pub const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+/// File extensions converted to JPEG before they are attached (iPhone photos): the models take
+/// no HEIC.
+pub const CONVERT_EXTENSIONS: &[&str] = &["heic", "heif"];
+/// Long side of a converted photo, in pixels.
+pub const MAX_CONVERTED_SIDE: u32 = 2048;
 /// Side of a composer thumbnail, in points.
 pub const THUMB: f32 = 56.0;
 
@@ -75,6 +80,55 @@ fn megabytes(bytes: usize) -> String {
 /// "1.2 MB", "340 KB".
 pub fn size_label(bytes: usize) -> String {
     if bytes >= 1024 * 1024 { format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0)) } else { format!("{} KB", bytes.div_ceil(1024)) }
+}
+
+/// Whether a file is a HEIC/HEIF photo to convert ([`convert_heic`]) instead of attaching as is.
+pub fn needs_conversion(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    CONVERT_EXTENSIONS.contains(&ext.as_str())
+}
+
+/// A HEIC/HEIF photo as a JPEG: decoded by ImageIO (`sips`), turned upright by its EXIF
+/// orientation, scaled to [`MAX_CONVERTED_SIDE`] on the long side. Returns the JPEG and its
+/// pixel size. Slow (a few hundred ms): call it off the UI thread.
+pub fn convert_heic(path: &Path) -> Result<(Vec<u8>, (u32, u32)), String> {
+    use image::{ImageDecoder, ImageEncoder};
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
+    let fail = |why: String| format!("Could not convert {name}: {why}");
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("helm-heic-{}-{n}.jpg", std::process::id()));
+    let out = std::process::Command::new("sips")
+        .args(["-s", "format", "jpeg", "-Z", &MAX_CONVERTED_SIDE.to_string()])
+        .arg(path)
+        .arg("--out")
+        .arg(&tmp)
+        .output()
+        .map_err(|e| fail(e.to_string()))?;
+    let jpeg = std::fs::read(&tmp);
+    let _ = std::fs::remove_file(&tmp);
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(fail(if err.is_empty() { "not a readable image".into() } else { err }));
+    }
+    let jpeg = jpeg.map_err(|e| fail(e.to_string()))?;
+    let mut decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&jpeg)).map_err(|e| fail(e.to_string()))?;
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| fail(e.to_string()))?;
+    img.apply_orientation(orientation);
+    let img = img.into_rgb8();
+    let (w, h) = img.dimensions();
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 85)
+        .write_image(img.as_raw(), w, h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| fail(e.to_string()))?;
+    Ok((bytes, (w, h)))
+}
+
+/// The attachment name of a converted photo: `IMG_1.HEIC` → `IMG_1.jpg`.
+pub fn converted_name(path: &Path) -> String {
+    let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
+    format!("{stem}.jpg")
 }
 
 /// One image waiting in the composer.
@@ -190,6 +244,11 @@ impl Attachments {
                 Err(e)
             }
         }
+    }
+
+    /// Record why an image was not added (shown above the field).
+    pub fn fail(&mut self, e: String) {
+        self.error = Some(e);
     }
 
     pub fn remove(&mut self, key: u64) {
@@ -493,5 +552,46 @@ mod tests {
     fn describes_an_image() {
         assert_eq!(describe(Some("a.png"), Some((1280, 720))), "a.png · 1280×720");
         assert_eq!(describe(None, None), "image");
+    }
+
+    /// A real HEIC (made by `sips`) converts to an upright JPEG scaled to 2048 on the long side.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_heic_photo_converts_to_a_scaled_jpeg() {
+        use image::ImageEncoder;
+        let dir = std::env::temp_dir().join(format!("helm-heic-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 3000×1000: red left half, blue right half.
+        let (w, h) = (3000u32, 1000u32);
+        let mut px = Vec::with_capacity((w * h * 3) as usize);
+        for _ in 0..h {
+            for x in 0..w {
+                px.extend_from_slice(if x < w / 2 { &[255, 0, 0] } else { &[0, 0, 255] });
+            }
+        }
+        let mut src = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut src, 90).write_image(&px, w, h, image::ExtendedColorType::Rgb8).unwrap();
+        let jpg = dir.join("src.jpg");
+        std::fs::write(&jpg, src).unwrap();
+        let heic = dir.join("IMG_1.HEIC");
+        let ok = std::process::Command::new("sips").args(["-s", "format", "heic"]).arg(&jpg).arg("--out").arg(&heic).output().unwrap();
+        assert!(ok.status.success());
+        assert!(needs_conversion(&heic) && needs_conversion(Path::new("a.heif")) && !needs_conversion(&jpg));
+        assert_eq!(converted_name(&heic), "IMG_1.jpg");
+        let (bytes, size) = convert_heic(&heic).unwrap();
+        assert_eq!(sniff(&bytes), Some("image/jpeg"));
+        assert!(size.0 == 2048 && (682..=683).contains(&size.1), "{size:?}");
+        let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).unwrap().into_rgb8();
+        assert_eq!(img.dimensions(), size);
+        let (l, r) = (img.get_pixel(100, 300), img.get_pixel(1900, 300));
+        assert!(l[0] > 200 && l[2] < 60 && r[2] > 200 && r[0] < 60, "{l:?} {r:?}");
+        let mut a = Attachments::default();
+        a.add(&converted_name(&heic), bytes.into(), Some(size), None).unwrap();
+        assert_eq!(a.items[0].mime, "image/jpeg");
+        // Not an image: the error, not a silent drop.
+        let bad = dir.join("bad.heic");
+        std::fs::write(&bad, b"nope").unwrap();
+        assert!(convert_heic(&bad).unwrap_err().starts_with("Could not convert bad.heic"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
