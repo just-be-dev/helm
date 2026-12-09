@@ -1588,8 +1588,8 @@ pub struct UsageTrendPoint {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VideoRange {
-    pub start: usize,
-    pub end: usize,
+    pub start: f64,
+    pub end: f64,
 }
 
 /// `VideoRegion`.
@@ -1608,8 +1608,8 @@ pub struct VideoRegion {
 pub struct VideoScene {
     pub id: String,
     pub name: String,
-    pub start: usize,
-    pub end: usize,
+    pub start: f64,
+    pub end: f64,
     pub source: Option<VideoSceneSource>,
 }
 
