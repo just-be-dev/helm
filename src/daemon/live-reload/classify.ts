@@ -112,6 +112,19 @@ export function classifyChanges(
 
 const TEMPLATES_DIR = "src/extension/agent/templates/";
 
+/**
+ * The changed files that make `classifyChanges` restart helmd (its daemon side): files in helmd's
+ * import graph, runtime assets, and the package files when runtime dependencies changed.
+ */
+export function daemonFiles(
+	files: string[],
+	root: string,
+	closures: Closures,
+	options: { runtimeDepsChanged?: boolean } = {},
+): string[] {
+	return files.filter((file) => classifyChanges([file], root, closures, options).daemon);
+}
+
 interface LockEntry {
 	version?: string;
 	resolved?: string;
@@ -218,6 +231,33 @@ export function changedFiles(root: string, from: string, to: string): Promise<st
 							.map((l) => l.trim())
 							.filter(Boolean),
 					);
+			},
+		);
+	});
+}
+
+/** `git log from..to` in the checkout, newest first, as short hash and subject; undefined when git fails. */
+export function commitLog(
+	root: string,
+	from: string,
+	to: string,
+): Promise<{ hash: string; subject: string }[] | undefined> {
+	return new Promise((done) => {
+		execFile(
+			"git",
+			["-C", root, "log", "--format=%h%x09%s", `${from}..${to}`],
+			{ env: withoutGitRepoEnv(process.env), maxBuffer: 16 * 1024 * 1024 },
+			(error, stdout) => {
+				if (error) return done(undefined);
+				done(
+					stdout
+						.split("\n")
+						.filter(Boolean)
+						.map((line) => {
+							const tab = line.indexOf("\t");
+							return { hash: line.slice(0, tab), subject: line.slice(tab + 1) };
+						}),
+				);
 			},
 		);
 	});

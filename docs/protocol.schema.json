@@ -76,6 +76,58 @@
 				"idle"
 			]
 		},
+		"PendingCommit": {
+			"type": "object",
+			"properties": {
+				"hash": {
+					"type": "string"
+				},
+				"subject": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"hash",
+				"subject"
+			],
+			"additionalProperties": true
+		},
+		"PendingChanges": {
+			"type": "object",
+			"properties": {
+				"from": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				},
+				"commits": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/PendingCommit"
+					}
+				},
+				"moreCommits": {
+					"type": "number"
+				},
+				"files": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"moreFiles": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"from",
+				"to",
+				"commits",
+				"files"
+			],
+			"additionalProperties": true
+		},
 		"PendingRestart": {
 			"type": "object",
 			"properties": {
@@ -111,6 +163,9 @@
 				},
 				"deadline": {
 					"type": "string"
+				},
+				"changes": {
+					"$ref": "#/$defs/PendingChanges"
 				}
 			},
 			"required": [

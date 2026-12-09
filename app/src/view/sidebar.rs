@@ -170,13 +170,8 @@ fn footer(s: &App, k: &Kit) -> El {
     }
     // A helmd restart under way: "Restarting helmd: pausing 2 threads", then "…: resuming 2 threads".
     if let Some(p) = s.status.as_ref().and_then(|st| st.daemon.pending_restart.as_ref()) {
-        c = c.child(ui::para(
-            text(p.line(crate::activity::now_ms()))
-                .key("restart-pending")
-                .font(k.ty.small)
-                .color(k.c.text_faint)
-                .help(format!("{} · helm daemon status shows what it waits for; helm daemon restart --cancel cancels it", p.reason)),
-        ));
+        // One line; the hover has the commits it waits to load and what it waits for.
+        c = c.child(text(p.line(crate::activity::now_ms())).key("restart-pending").font(k.ty.small).color(k.c.text_faint).truncate().help(p.help()));
     } else if let Some(n) = s.status.as_ref().map(|st| st.daemon.resuming.len()).filter(|n| *n > 0) {
         c = c.child(ui::para(
             text(format!("Restarting helmd: resuming {n} thread{}", if n == 1 { "" } else { "s" }))

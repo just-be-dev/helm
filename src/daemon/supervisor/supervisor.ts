@@ -453,7 +453,7 @@ export class Supervisor {
 		const out: string[] = [];
 		for (const r of this.runners.values()) {
 			const running = r.run !== undefined && !r.run.finished;
-			if (running && this.ctx.store.getThread(r.id)?.role === "agent") out.push(r.id);
+			if (running && this.ctx.store.getThread(r.id)?.role === "agent") out.push(`${r.id} (turn running)`);
 			else if (r.openTools.size > 0) out.push(`${r.id} (tool call)`);
 		}
 		return out;
