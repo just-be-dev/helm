@@ -127,6 +127,8 @@ pub struct Markup {
     pub picking: bool,
     /// ⌥ is held while picking: the catcher is lifted so clicks reach the app.
     pub passthrough: bool,
+    /// The modifiers held now (from `on_modifiers`), for clicks that read them (⌘-click on an artifact card).
+    pub held: rune::Mods,
     pub hover: Option<Target>,
     /// The pointer's last place over the catcher (window points).
     pub pointer: Option<[f32; 2]>,
@@ -1239,6 +1241,7 @@ pub fn on_key(s: &mut App, ev: &rune::KeyEvent) -> bool {
 /// is written, where ⌥ types characters).
 pub fn on_modifiers(s: &mut App, mods: rune::Mods) {
     let m = &mut s.markup;
+    m.held = mods;
     let through = m.on && m.picking && m.editing.is_none() && mods.alt && !mods.cmd && !mods.ctrl;
     if through == m.passthrough {
         return;

@@ -266,6 +266,12 @@ impl App {
             return;
         }
         let Some(t) = parse_link(url) else { return crate::links::open(url) };
+        self.open_artifact_expanded(t);
+    }
+
+    /// Open an artifact expanded to the whole window, as `open_link_expanded` (an HTML page goes to
+    /// the browser, an image stays in the panel). Leaving fullscreen drops back to the panel.
+    pub fn open_artifact_expanded(&mut self, t: Target) {
         self.open_artifact(t);
         if self.artifacts.panel.as_ref().is_some_and(crate::fullscreen::expandable) {
             self.artifacts.full.restore = Some(0.0);
@@ -894,6 +900,7 @@ fn card(s: &App, k: &Kit, key: &str, label: &str, t: Target) -> El {
         .key(key.to_string())
         .role("button")
         .label(format!("Open artifact {title}"))
+        .help("Open full screen (⌘-click: open in the side panel)")
         .focusable(true)
         .cursor(rune::Cursor::Pointer)
         .w_full()
@@ -906,7 +913,10 @@ fn card(s: &App, k: &Kit, key: &str, label: &str, t: Target) -> El {
         .fill(if open { k.c.surface_raised_hover } else { k.c.surface_raised_base })
         .hover_fill(k.c.surface_raised_hover)
         .border(1.0, k.c.border_weak)
-        .on_press(move |s: &mut App| s.open_artifact(t.clone()))
+        .on_press(move |s: &mut App| {
+            let m = s.markup.held;
+            if m.cmd || m.alt { s.open_artifact(t.clone()) } else { s.open_artifact_expanded(t.clone()) }
+        })
         .child(kind_mark(k))
         .child(info)
         // The thread that published it (a thread's id; an agent's own thread shows none).
@@ -1267,6 +1277,32 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
         assert!(rt.state.artifacts.panel.is_none(), "a click goes to the browser, not the panel");
+    }
+
+    /// A feed card opens its artifact full screen; ⌘-click opens the side panel instead.
+    #[test]
+    fn a_card_click_opens_full_screen_and_cmd_click_the_panel() {
+        let view = |s: &App, cx: &mut rune::Cx<App>| {
+            let k = rune_theme_opencode::kit(cx.system_dark());
+            col().w(600.0).child(cards(s, k, "feed-x-y", "[Plan](helm://artifact/b/plan)").unwrap())
+        };
+        let mut rt = rune::Runtime::new(App::default(), view, (600.0, 400.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, y) = rt.find("feed-x-y-artifact-0").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.artifacts.panel.is_some());
+        assert!(rt.state.artifacts.full.on, "a click opens full screen");
+        rt.state.artifacts.full.on = false;
+        rt.state.close_panel();
+        rt.state.markup.held = rune::Mods { cmd: true, ..Default::default() };
+        rt.frame(2.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(3.0 / 60.0);
+        assert!(rt.state.artifacts.panel.is_some(), "⌘-click opens the panel");
+        assert!(!rt.state.artifacts.full.on);
     }
 
     #[test]
