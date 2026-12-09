@@ -1560,7 +1560,7 @@ fn recent_work() -> crate::protocol::WorkRecentResult {
     serde_json::from_value(json!({
         "pending": 1, "running": false,
         "summary": { "agentId": "board", "updatedAt": "2026-11-24T17:45:00Z",
-            "recap": "The flaky checkout e2e test is fixed: the submit click no longer races the payment iframe, and CI passed three runs in a row. Before that the shop's e2e suite moved onto CI and the unused checkout feature flag was removed." }
+            "recap": "The flaky checkout e2e test is fixed: the submit click no longer races the payment iframe, and CI passed three runs in a row (merged 1e40ed4). Before that the shop's e2e suite moved onto CI and the unused checkout feature flag was removed (merged 5cddd76; 9a8b7c6 is not pushed yet)." }
     }))
     .unwrap()
 }
@@ -1571,6 +1571,8 @@ pub fn recent(s: &mut App) {
     s.thread = None;
     s.inspector.set_open(false);
     s.recent.by_agent.insert("board".into(), recent_work());
+    // Pushed commits link to GitHub; 9a8b7c6 is local only and stays plain.
+    crate::commits::seed("~/code/shop", Some("https://github.com/acme/shop"), &["1e40ed4", "5cddd76"]);
 }
 
 /// A recap with long words and a long error: everything must wrap or cut.

@@ -668,6 +668,14 @@ pub fn running_label(doing: &str) -> String {
     }
 }
 
+/// A thread's own text, with its agent's commit hashes linked (`commits.rs`).
+fn thread_markdown(s: &App, open: &OpenThread, src: &str) -> rune_kit::Markdown {
+    match open.read.as_ref() {
+        Some(r) => links::agent_markdown(s, &r.thread.agent_id, src),
+        None => links::markdown(src.to_string()),
+    }
+}
+
 fn block(s: &App, k: &Kit, open: &OpenThread, b: &Block, role: &str) -> El {
     match b {
         Block::User { key, text: body } => {
@@ -686,7 +694,7 @@ fn block(s: &App, k: &Kit, open: &OpenThread, b: &Block, role: &str) -> El {
         }
         Block::Card { key, title, sub, body } => card(k, open, key, title, sub, body),
         Block::Assistant { key, text: body } => {
-            let mut c = col().key(key.clone()).w_full().shrink().gap(6.0).child(links::markdown(body.clone()).selectable(true).build(k));
+            let mut c = col().key(key.clone()).w_full().shrink().gap(6.0).child(thread_markdown(s, open, body).selectable(true).build(k));
             if let Some(cards) = crate::artifacts::cards(s, k, key, body) {
                 c = c.child(cards);
             }

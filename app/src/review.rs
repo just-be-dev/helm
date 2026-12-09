@@ -1634,7 +1634,9 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
         Some(h) => {
             let lines = diff_lines(h);
             let line_comments: Vec<&ReviewComment> = r.comments_on(|a| a.hunk_id.as_deref() == Some(id) && a.start_line.is_some()).collect();
-            let composing = r.composer.as_ref().filter(|c| c.anchor.hunk_id.as_deref() == Some(id) && c.anchor.start_line.is_some());
+            // An edited draft's composer is drawn in place of its card (`comment_card`), not here.
+            let composing =
+                r.composer.as_ref().filter(|c| c.editing.is_none() && c.anchor.hunk_id.as_deref() == Some(id) && c.anchor.start_line.is_some());
             let mut placed = vec![false; line_comments.len()];
             let mut composer_placed = false;
             let mut body = col().w_full().py(2.0);
@@ -2125,6 +2127,32 @@ mod tests {
         assert!(!f.sending && f.error.is_some());
         assert_eq!(r.got.as_ref().unwrap().state.comments[0].replies.len(), 1, "the optimistic turn is taken back");
         assert!(r.thread_closed.is_some());
+    }
+
+    #[test]
+    fn editing_a_line_comment_draws_one_composer() {
+        use rune::{Env, Runtime};
+        let composers = |s: App| {
+            let mut rt = Runtime::new(s, crate::view::view, (1600.0, 1000.0), Env::new(true, 1.0));
+            for i in 0..4 {
+                rt.frame(if i == 0 { 0.0 } else { 0.5 });
+            }
+            let n = rt.elements().iter().filter(|e| e.key.as_deref() == Some(COMPOSER_KEY)).count();
+            (n, rt.state)
+        };
+        let mut s = App::default();
+        crate::sample::review_range(&mut s);
+        s.review_compose_cancel();
+        let c = s.review.as_ref().unwrap().got.as_ref().unwrap().state.comments.iter().find(|c| c.anchor.start_line.is_some()).unwrap().clone();
+        s.review_edit_comment(&c.id);
+        let (n, mut s) = composers(s);
+        assert_eq!(n, 1, "the edit box is drawn once, in place of the card");
+        // Cancel, then a new comment on the same lines still opens its own composer.
+        s.review_compose_cancel();
+        s.review_compose(c.anchor.clone());
+        let (n, s) = composers(s);
+        assert_eq!(n, 1);
+        assert!(s.review.as_ref().unwrap().composer.as_ref().unwrap().editing.is_none());
     }
 
     #[test]

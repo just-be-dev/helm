@@ -1275,7 +1275,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         longer |= !short;
         if full || short {
             part = part.child(
-                links::markdown(md.clone())
+                links::agent_markdown(s, &d.agent_id, &md)
                     .selectable(true)
                     .code_frame(view::command_frame(k, s.project_dir_of(&d.agent_id), &d.agent_name))
                     .build(k),

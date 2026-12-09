@@ -30,6 +30,12 @@ pub fn markdown(src: impl Into<String>) -> Markdown {
     Markdown::new(src).on_link(|s: &mut App, url| s.open_link(url)).link_help(help)
 }
 
+/// [`markdown`] for an agent's own text: commit hashes link to its project's GitHub commit view
+/// once pushed (`commits.rs`).
+pub fn agent_markdown(s: &App, agent_id: &str, src: &str) -> Markdown {
+    markdown(crate::commits::link(src, s.project_dir_of(agent_id).as_deref()))
+}
+
 pub(crate) fn help(url: &str) -> Option<String> {
     if crate::artifacts::parse_link(url).is_some() {
         return Some("Open the artifact".to_string());

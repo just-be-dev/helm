@@ -18,6 +18,7 @@ mod artifacts;
 mod attach;
 mod client;
 mod command;
+mod commits;
 mod costs;
 mod decide;
 mod deployments;
@@ -409,6 +410,8 @@ fn main() {
             // Images decode on Rune's worker; a finished one asks for a frame.
             let wake = image_handle.clone();
             s.media.cache = Some(rune::image::ImageCache::new(Arc::new(move || wake.update(|_: &mut App, _: &mut Tx| {}))));
+            let wake = image_handle.clone();
+            commits::set_wake(Arc::new(move || wake.update(|_: &mut App, _: &mut Tx| {})));
             s.media.dir = Some(paths.attachments.clone());
             // Relaunched on a new build, or reopened after a quit or crash: the drafts (never
             // sent), and the view and open thread when that was a moment ago.
