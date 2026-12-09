@@ -366,6 +366,7 @@ pub fn role_blurb(role: &str) -> &'static str {
         "compaction" => "context summaries",
         "summary" => "recent-work summaries",
         "classifier" => "router classifier (no cost data)",
+        "activity" => "activity summaries",
         _ => "",
     }
 }
@@ -419,6 +420,7 @@ fn role_color(k: &Kit, role: &str) -> Color {
         "thread" => palette(k, 2),
         "compaction" => palette(k, 3),
         "summary" => palette(k, 4),
+        "activity" => palette(k, 5),
         _ => k.c.text_faint,
     }
 }

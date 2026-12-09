@@ -36,6 +36,30 @@ pub struct ThreadActivity {
     pub recent: Vec<ActivityStep>,
     /// The thread's progress line of this run (`thread.progress`).
     pub progress: Option<crate::protocol::ThreadProgress>,
+    /// A cheap model's few words on what it is doing (`models.activity`), from this run.
+    pub summary: Option<ActivitySummary>,
+}
+
+/// A model-written summary of what a thread is doing (`ThreadActivity.summary`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ActivitySummary {
+    pub text: String,
+    pub at: String,
+}
+
+/// A summary older than this no longer stands in for the live step (helmd's `ACTIVITY_SUMMARY_FRESH_MS`).
+pub const SUMMARY_FRESH_MS: i64 = 120_000;
+
+/// What the running box says a thread is doing now.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NowLine {
+    /// The thread's own progress line.
+    Progress(String),
+    /// A fresh model summary.
+    Summary(String),
+    /// The raw live step.
+    Step(String),
 }
 
 /// `activity.subscribe`'s result and the `activity` notification's params.
@@ -53,6 +77,23 @@ impl ThreadActivity {
             return if self.name.is_empty() { self.agent_id.clone() } else { self.name.clone() };
         }
         if self.name.is_empty() || self.name == self.thread_id { self.thread_id.clone() } else { format!("{} {}", self.thread_id, self.name) }
+    }
+
+    /// The line for the running box: the progress line, else a fresh summary, else the live step.
+    pub fn now_line(&self, now_ms: i64) -> NowLine {
+        if self.paused() {
+            return NowLine::Step(String::new());
+        }
+        if let Some(p) = &self.progress {
+            return NowLine::Progress(p.text.clone());
+        }
+        if let Some(s) = &self.summary
+            && !s.text.is_empty()
+            && parse_iso_ms(&s.at).is_some_and(|at| now_ms - at < SUMMARY_FRESH_MS)
+        {
+            return NowLine::Summary(s.text.clone());
+        }
+        NowLine::Step(self.doing.clone())
     }
 
     /// Waiting for a free slot (`limits.maxRunningThreads`), not running yet.

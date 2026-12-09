@@ -496,7 +496,7 @@ describe("usage: summaries", () => {
 		const role = Object.fromEntries(s.byRole.map((r) => [r.role, r]));
 		assert.deepEqual(
 			s.byRole.map((r) => r.role),
-			["dispatch", "agent", "thread", "compaction", "summary", "classifier"],
+			["dispatch", "agent", "thread", "compaction", "summary", "classifier", "activity"],
 		);
 		assert.equal(role.dispatch?.costUsd, 0.4);
 		assert.equal(role.agent?.costUsd, 2);

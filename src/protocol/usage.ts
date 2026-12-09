@@ -31,9 +31,10 @@ export function isUsageRange(value: unknown): value is UsageRange {
  * - `thread`: threads' turns;
  * - `compaction`: context summaries (Helm's background compaction and Pi's own), in any session;
  * - `summary`: helmd's recent-work summaries (`work.recent`);
- * - `classifier`: the router's classifier calls (no cost data; counted as calls).
+ * - `classifier`: the router's classifier calls (no cost data; counted as calls);
+ * - `activity`: helmd's activity summaries of running threads (`models.activity`).
  */
-export const USAGE_ROLES = ["dispatch", "agent", "thread", "compaction", "summary", "classifier"] as const;
+export const USAGE_ROLES = ["dispatch", "agent", "thread", "compaction", "summary", "classifier", "activity"] as const;
 export const UsageRole = Schema.Literals(USAGE_ROLES).annotate({ identifier: "UsageRole" });
 export type UsageRole = typeof UsageRole.Type;
 

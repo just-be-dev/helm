@@ -79,6 +79,7 @@ export async function boot(
 			supervisorPlugin({
 				extensionPath: null,
 				htmlPreview: null,
+				activityRunner: null,
 				...options.plugin,
 				onReady: (p) => {
 					parts = p;

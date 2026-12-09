@@ -10,7 +10,7 @@ import type { UsageBilling } from "../../protocol/usage.ts";
 export type RowKind = "turn" | "compaction" | "classifier";
 /** Whose session a source is. */
 /** Who a session belongs to; `summary`: helmd's recent-work summary calls (`agents/<id>/work/sessions/`). */
-export type SessionRole = "dispatch" | "agent" | "thread" | "summary";
+export type SessionRole = "dispatch" | "agent" | "thread" | "summary" | "activity";
 
 /** Usage of one hour, model and kind: the unit the ledger stores. */
 export interface UsageRow {

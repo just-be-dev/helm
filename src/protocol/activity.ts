@@ -43,6 +43,17 @@ export const ActivityStep = MutableStruct({
 }).annotate({ identifier: "ActivityStep" });
 export interface ActivityStep extends Schema.Schema.Type<typeof ActivityStep> {}
 
+/** How old an activity summary may be and still stand in for the live step. */
+export const ACTIVITY_SUMMARY_FRESH_MS = 120_000;
+
+/** A model-written summary of what a thread is doing. */
+export const ActivitySummary = MutableStruct({
+	text: Schema.String,
+	/** ISO time it was written. */
+	at: Schema.String,
+}).annotate({ identifier: "ActivitySummary" });
+export interface ActivitySummary extends Schema.Schema.Type<typeof ActivitySummary> {}
+
 /** What one thread is doing. Present while it runs; `activity.get` with a `threadId` also returns the last run. */
 export const ThreadActivity = MutableStruct({
 	threadId: Schema.String,
@@ -67,6 +78,11 @@ export const ThreadActivity = MutableStruct({
 	recent: Schema.mutable(Schema.Array(ActivityStep)),
 	/** The thread's latest progress line (`thread.progress`), when it set one in this run. */
 	progress: Schema.optionalKey(ThreadProgress),
+	/**
+	 * A cheap model's few words on what it is doing now (`models.activity`), from this run. The app
+	 * shows it when there is no progress line and it is fresh (`ACTIVITY_SUMMARY_FRESH_MS`).
+	 */
+	summary: Schema.optionalKey(ActivitySummary),
 }).annotate({ identifier: "ThreadActivity" });
 export interface ThreadActivity extends Schema.Schema.Type<typeof ThreadActivity> {}
 

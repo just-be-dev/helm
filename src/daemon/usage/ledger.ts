@@ -305,6 +305,7 @@ export class UsageLedger {
 				found.push({ path, owner: { role: "summary", agentId } });
 		}
 		for (const path of listJsonl(this.paths.dispatchSessions)) found.push({ path, owner: { role: "dispatch" } });
+		for (const path of listJsonl(this.paths.activitySessions)) found.push({ path, owner: { role: "activity" } });
 		found.push({ path: this.paths.routing, owner: { role: "dispatch" }, routing: true });
 		return found;
 	}
