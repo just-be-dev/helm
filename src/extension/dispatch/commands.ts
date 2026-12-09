@@ -655,11 +655,7 @@ async function reroute(dispatch: Dispatch, ctx: ExtensionCommandContext, ref: st
 	}
 }
 
-export async function doctorReport(
-	dispatch: Dispatch,
-	ctx: ExtensionCommandContext,
-	live: boolean,
-): Promise<string> {
+export async function doctorReport(dispatch: Dispatch, ctx: ExtensionCommandContext, live: boolean): Promise<string> {
 	const lines: string[] = ["Helm doctor"];
 	lines.push(`mode: ${ctx.mode} · HELM_HOME ${dispatch.helm.paths.home}`);
 	try {
