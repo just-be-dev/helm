@@ -298,7 +298,10 @@ pub fn restart(s: &mut App) {
     status.daemon.pending_restart = Some(
         serde_json::from_value(json!({
             "reason": "new code 3f2a1bc..9d04e77", "since": "2026-11-24T17:30:00Z", "waitingFor": ["board-agent", "board-4"],
-            "phase": "pausing", "pausing": 2
+            "phase": "pausing", "pausing": 2,
+            "changes": { "from": "3f2a1bc", "to": "9d04e77", "commits": [
+                { "hash": "9d04e77", "subject": "Activity summaries via Haiku" }, { "hash": "b810d8e", "subject": "Video spike" }
+            ], "files": ["src/daemon/supervisor/index.ts"] }
         }))
         .unwrap(),
     );

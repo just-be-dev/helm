@@ -292,9 +292,16 @@ fn timeline(v: &VideoSpike) -> El {
     }
     let ticks = v.pins.iter().map(|p| p.time).chain(v.regions.iter().map(|r| r.time));
     for (i, t) in ticks.enumerate() {
-        bar = bar.child(el().key(format!("tick-{i}")).absolute(x_of(t) - 1.0, BAR_H - 8.0).size(3.0, 8.0).fill(rune::oklch(0.85, 0.15, 80.0)));
+        bar = bar.child(
+            el().key(format!("tick-{i}"))
+                .absolute((x_of(t) - 1.0).clamp(0.0, VIDEO_W - 3.0), BAR_H - 8.0)
+                .size(3.0, 8.0)
+                .fill(rune::oklch(0.85, 0.15, 80.0)),
+        );
     }
-    bar.child(el().key("playhead").absolute(x_of(now) - 1.0, -3.0).size(2.0, BAR_H + 6.0).fill(rune::oklch(0.98, 0.0, 0.0)))
+    bar.child(
+        el().key("playhead").absolute((x_of(now) - 1.0).clamp(0.0, VIDEO_W - 2.0), -3.0).size(2.0, BAR_H + 6.0).fill(rune::oklch(0.98, 0.0, 0.0)),
+    )
 }
 
 fn button(key: &'static str, label: String, on: bool, f: fn(&mut VideoSpike)) -> El {

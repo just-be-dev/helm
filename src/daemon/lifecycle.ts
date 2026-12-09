@@ -19,6 +19,7 @@
 
 import { rmSync } from "node:fs";
 import type { HelmEvent } from "../protocol/events.ts";
+import type { PendingChanges } from "../protocol/config.ts";
 import type { PendingRestart } from "../protocol/methods.ts";
 import { readJson, writeJsonAtomic } from "../store/fs.ts";
 
@@ -161,6 +162,8 @@ export interface RestartOptions {
 	 * `quietWaitMs`, before pausing anything. Live reload's restarts do; `helm daemon restart` does not.
 	 */
 	whenQuiet?: boolean;
+	/** Live reload: the new code the restart loads (replaces what a pending restart had). */
+	changes?: PendingChanges;
 }
 
 /** How long a `whenQuiet` restart waits for a quiet moment before it pauses what runs anyway. */
@@ -191,6 +194,7 @@ interface PendingEntry {
 	timers: NodeJS.Timeout[];
 	/** Pausers were told to pause (so they must hear `resume` on cancel). */
 	paused: boolean;
+	changes?: PendingChanges;
 }
 
 interface SavedSchedule {
@@ -328,6 +332,7 @@ export class Lifecycle {
 		const p = this.pending;
 		if (p) {
 			if (!p.reason.includes(reason)) p.reason = `${p.reason}; ${reason}`;
+			if (options.changes) p.changes = options.changes;
 			if (p.phase === "waiting" && !options.whenQuiet && !later) {
 				// A restart asked for now (`helm daemon restart`) does not wait for the quiet moment.
 				p.quietOutcome = "joined";
@@ -348,6 +353,7 @@ export class Lifecycle {
 			timers: [],
 			paused: false,
 		};
+		if (options.changes) entry.changes = options.changes;
 		this.pending = entry;
 		if (later && options.at !== undefined) this.schedule(entry, options.at);
 		else if (options.whenQuiet) this.waitForQuiet(entry);
@@ -531,6 +537,7 @@ export class Lifecycle {
 		};
 		if (p.at !== undefined) out.at = new Date(p.at).toISOString();
 		if (p.deadline !== undefined) out.deadline = new Date(p.deadline).toISOString();
+		if (p.changes) out.changes = p.changes;
 		return out;
 	}
 

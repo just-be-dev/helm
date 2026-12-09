@@ -813,6 +813,26 @@ pub struct OutputListResult {
     pub files: Vec<OutputFile>,
 }
 
+/// `PendingChanges`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PendingChanges {
+    pub from: String,
+    pub to: String,
+    pub commits: Vec<PendingCommit>,
+    pub more_commits: Option<f64>,
+    pub files: Vec<String>,
+    pub more_files: Option<f64>,
+}
+
+/// `PendingCommit`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PendingCommit {
+    pub hash: String,
+    pub subject: String,
+}
+
 /// `PendingRestart`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -825,6 +845,7 @@ pub struct PendingRestart {
     pub phase: Option<String>,
     pub at: Option<String>,
     pub deadline: Option<String>,
+    pub changes: Option<PendingChanges>,
 }
 
 /// `PiMcpConfig`.

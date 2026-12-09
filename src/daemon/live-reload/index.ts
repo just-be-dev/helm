@@ -24,12 +24,19 @@ import { createWriteStream, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { HelmConfig } from "../../protocol/config.ts";
+import { type HelmConfig, MAX_PENDING_COMMITS, MAX_PENDING_FILES, type PendingChanges } from "../../protocol/config.ts";
 import { withoutGitRepoEnv } from "../../protocol/env.ts";
 import type { DevReloadEvent, ReloadParts } from "../../protocol/events.ts";
 import { loadConfig } from "../../store/config.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
-import { changedFiles, checkoutClosures, classifyChanges, runtimeDepsDiffer } from "./classify.ts";
+import {
+	changedFiles,
+	checkoutClosures,
+	classifyChanges,
+	commitLog,
+	daemonFiles,
+	runtimeDepsDiffer,
+} from "./classify.ts";
 import { type Change, ChangeDetector } from "./detector.ts";
 import { gitDirOf, readCheckoutState } from "./git.ts";
 
@@ -248,7 +255,8 @@ export class LiveReload {
 		const files = await changedFiles(this.root, change.from, change.to);
 		const touchesDeps = files === undefined || files.some((f) => f === "package.json" || f === "package-lock.json");
 		const runtimeDepsChanged = touchesDeps ? await runtimeDepsDiffer(this.root, change.from, change.to) : false;
-		const parts = classifyChanges(files, this.root, checkoutClosures(this.root), { runtimeDepsChanged });
+		const closures = checkoutClosures(this.root);
+		const parts = classifyChanges(files, this.root, closures, { runtimeDepsChanged });
 		this.ctx.log.info(
 			`live reload: ${range} on ${config.dev.branch} (${files ? `${files.length} files` : "diff unavailable"}) touches ${describe(parts)}`,
 		);
@@ -283,7 +291,8 @@ export class LiveReload {
 		if (parts.daemon) {
 			// First a quiet moment (no agent turn, no tool call running; at most 10 minutes), then running
 			// threads pause at their next step boundary; helmd restarts once all have, and resumes them.
-			const result = this.ctx.lifecycle.restart(`new code ${range}`, { whenQuiet: true });
+			const changes = await this.pendingChanges(change, closures, runtimeDepsChanged);
+			const result = this.ctx.lifecycle.restart(`new code ${range}`, { whenQuiet: true, changes });
 			const waitingFor = result.pending?.waitingFor ?? [];
 			this.publish(change, parts, {
 				phase: "restart_pending",
@@ -296,6 +305,33 @@ export class LiveReload {
 				waitingFor,
 			});
 		}
+	}
+
+	/**
+	 * What the pending restart loads: from the code helmd runs (the `from` of a restart already
+	 * pending, else this change's) to the new HEAD, the commits and the files that need helmd.
+	 */
+	private async pendingChanges(
+		change: Change,
+		closures: ReturnType<typeof checkoutClosures>,
+		runtimeDepsChanged: boolean,
+	): Promise<PendingChanges> {
+		const from = this.ctx.lifecycle.pendingRestart()?.changes?.from ?? change.from;
+		const [log, files] = await Promise.all([
+			commitLog(this.root, from, change.to),
+			changedFiles(this.root, from, change.to),
+		]);
+		const commits = log ?? [];
+		const daemon = files ? daemonFiles(files, this.root, closures, { runtimeDepsChanged }) : [];
+		const out: PendingChanges = {
+			from,
+			to: change.to,
+			commits: commits.slice(0, MAX_PENDING_COMMITS),
+			files: daemon.slice(0, MAX_PENDING_FILES),
+		};
+		if (commits.length > MAX_PENDING_COMMITS) out.moreCommits = commits.length - MAX_PENDING_COMMITS;
+		if (daemon.length > MAX_PENDING_FILES) out.moreFiles = daemon.length - MAX_PENDING_FILES;
+		return out;
 	}
 
 	/** Whether this helmd is the one the installed app finds: its default home and socket. */

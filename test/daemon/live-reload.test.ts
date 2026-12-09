@@ -305,11 +305,15 @@ describe("live reload: applying changes in helmd", () => {
 		assert.equal(d.ctx.info.liveReload?.branch, "main");
 		let busy = ["board-agent"];
 		d.ctx.lifecycle.addBusyCheck("test", () => busy);
-		const to = commit(root, {
-			"package.json": '{ "x": 1 }\n',
-			"app/src/main.rs": "fn main() { }\n",
-			"src/daemon/server.ts": "export const x = 2;\n",
-		});
+		const to = commit(
+			root,
+			{
+				"package.json": '{ "x": 1 }\n',
+				"app/src/main.rs": "fn main() { }\n",
+				"src/daemon/server.ts": "export const x = 2;\n",
+			},
+			"New server bits",
+		);
 		const pending = await waitFor(() => reloads().find((e) => e.phase === "restart_pending"));
 		assert.deepEqual(commands, ["install-deps", "build-app"]);
 		assert.deepEqual(
@@ -320,6 +324,11 @@ describe("live reload: applying changes in helmd", () => {
 		assert.deepEqual(pending.parts, { daemon: true, extension: true, app: true, deps: true });
 		assert.deepEqual(pending.waitingFor, ["board-agent"]);
 		assert.equal(d.ctx.lifecycle.pendingRestart()?.waitingFor[0], "board-agent");
+		// The status names the new code it waits to load: commits and helmd's changed files.
+		const changes = d.ctx.lifecycle.pendingRestart()?.changes;
+		assert.equal(changes?.to, to);
+		assert.deepEqual(changes?.commits, [{ hash: git(root, "rev-parse", "--short", to), subject: "New server bits" }]);
+		assert.deepEqual(changes?.files, ["package.json", "src/daemon/server.ts"]);
 		// Running threads pause at their next step boundary; new turns wait.
 		assert.equal(d.ctx.lifecycle.pendingRestart()?.phase, "pausing");
 		assert.match(pending.text, /pause at their next step; they resume after it/);
