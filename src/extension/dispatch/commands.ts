@@ -14,6 +14,7 @@ import {
 	agentSettingsPatch,
 	describeAgentSettings,
 } from "../../protocol/agent-settings.ts";
+import { splitMessageIdMarker } from "../../protocol/message-id.ts";
 import { findProfile } from "../../protocol/profiles.ts";
 import { parseModelRef } from "../../protocol/config.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
@@ -161,7 +162,9 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 		},
 		async handler(args, ctx) {
 			dispatch.bind(ctx);
-			const { first, rest } = splitFirst(args);
+			// An id the client chose (`dispatch.send`'s `messageId`) ends the text as a marker line.
+			const own = splitMessageIdMarker(args);
+			const { first, rest } = splitFirst(own?.body ?? args);
 			const sub = first.toLowerCase() || "list";
 			try {
 				if (sub === "new") return await agentNew(dispatch, ctx, rest);
@@ -195,7 +198,9 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 		async handler(args, ctx) {
 			dispatch.bind(ctx);
 			dispatch.clearPendingQuestion();
-			const { first, rest } = splitFirst(args);
+			// An id the client chose (`dispatch.send`'s `messageId`) ends the text as a marker line.
+			const own = splitMessageIdMarker(args);
+			const { first, rest } = splitFirst(own?.body ?? args);
 			const { mode, text: typed } = takeMode(rest);
 			// Pi hands a command only its text: images come as file paths in it (pasted or dragged in
 			// the terminal, or appended by helmd for the Helm app).
@@ -208,7 +213,7 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 				const message = {
 					text: text.trim(),
 					mode,
-					messageId: `m-${randomUUID()}`,
+					messageId: own?.messageId ?? `m-${randomUUID()}`,
 					step: "command",
 					note: "/to",
 					...(attached.images.length > 0 ? { images: attached.images } : {}),

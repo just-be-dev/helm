@@ -321,6 +321,22 @@ describe("Dispatch host: helmd", () => {
 		assert.deepEqual(child.received[1], { text: `/to board look ${stored}`, via: "prompt" });
 		await waitFor(() => !child.busy);
 
+		// An id the client chose goes as the last line, after the paths (src/protocol/message-id.ts).
+		await client.request("dispatch.send", {
+			text: "/to board what is this?",
+			images: [{ mimeType: "image/png", data: b64(shot) }],
+			messageId: "m-ask-1",
+		});
+		assert.deepEqual(child.received[2], {
+			text: `/to board what is this? ${stored}\n[helm:message-id m-ask-1]`,
+			via: "prompt",
+		});
+		await waitFor(() => !child.busy);
+		await assert.rejects(client.request("dispatch.send", { text: "hi", messageId: "bad id!" }), (e: HelmError) => {
+			assert.equal(e.code, ErrorCode.InvalidParams);
+			return true;
+		});
+
 		// Images alone are a message; too many are refused before anything is sent.
 		const only = await client.request("dispatch.send", {
 			text: "",
