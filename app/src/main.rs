@@ -56,6 +56,7 @@ mod tasks;
 mod terminal_view;
 mod thread;
 mod ui;
+mod video_spike;
 mod view;
 
 use std::sync::Arc;
@@ -66,6 +67,9 @@ use crate::client::{Client, HelmPaths, ToUi};
 use crate::state::App;
 
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Some(v) = s.video_spike.as_deref_mut() {
+        return v.on_key(ev);
+    }
     // ⇧⌘A annotates Helm's own UI; while on, ⌘↩ sends and Esc steps back (`markup.rs`).
     if markup::is_toggle(ev) {
         s.markup_toggle();
@@ -169,6 +173,9 @@ fn find_menu_items() -> Vec<MenuItem<App>> {
 /// Every frame: the lightbox's zoom glide, and the drafts (`reload.rs`: the busy marker goes up
 /// the moment one changes).
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
+    if let Some(v) = s.video_spike.as_deref_mut() {
+        return v.poll(tx);
+    }
     s.on_frame();
     fullscreen::poll(s, tx);
     let expired = notice::poll(s, now, tx) | s.markup_poll(now, tx) | artifacts::poll_copied(s, now);
@@ -342,6 +349,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("markup-ask", sample::markup_ask).size(1180, 760),
     scene("markup-ask-waiting", sample::markup_ask_waiting).size(1180, 760),
     scene("markup-ask-answer", sample::markup_ask_answer).size(1180, 760),
+    scene("video-spike", sample::video_spike).size(1100, 760).no_snap(),
 ];
 
 /// Rune's `(name, builder)` view of `SCENE_DEFS`.

@@ -69,6 +69,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.icon_only {
         return icon_view();
     }
+    if let Some(v) = &s.video_spike {
+        return crate::video_spike::view(v, cx);
+    }
     let k = rune_theme_opencode::kit(cx.system_dark());
     let mut layer = Vec::new();
     let main = match &s.view {

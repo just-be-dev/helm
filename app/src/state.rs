@@ -147,6 +147,8 @@ pub struct App {
     pub agents_collapsed: bool,
     /// The `icon` scene: draw only the app icon (`mise run app:icon` renders Helm.icns from it).
     pub icon_only: bool,
+    /// The video-artifact spike (`video_spike.rs`, scene `video-spike`): replaces the whole view.
+    pub video_spike: Option<Box<crate::video_spike::VideoSpike>>,
     /// Orchestrator as a feed (`feed.rs`): the transcript toggle and the rows opened into cards.
     pub feed: crate::feed::FeedState,
     /// The Settings view's state (`settings.rs`).
@@ -254,6 +256,7 @@ impl Default for App {
             dispatch_toggled: Default::default(),
             agents_collapsed: false,
             icon_only: false,
+            video_spike: None,
             feed: Default::default(),
             settings: Default::default(),
             agent_settings: Default::default(),

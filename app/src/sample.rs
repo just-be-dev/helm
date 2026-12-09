@@ -3053,3 +3053,16 @@ pub fn needs_review(s: &mut App) {
     s.thread = None;
     s.inspector.set_open(false);
 }
+
+/// The video-artifact spike (`video_spike.rs`): the corte demo paused on one frame, with a pin,
+/// a region and two ranges. Not in `app:snap` (it needs the clip on disk).
+pub fn video_spike(s: &mut App) {
+    use crate::video_spike::{PinMark, RegionMark, VideoSpike, default_source};
+    let mut v = VideoSpike::new(&default_source());
+    let t = 12.5;
+    v.clip.seek(t);
+    v.pins.push(PinMark { at: [0.3, 0.42], time: t });
+    v.regions.push(RegionMark { rect: [0.38, 0.3, 0.3, 0.36], time: t });
+    v.ranges = vec![(4.0, 9.5), (30.0, 41.0)];
+    s.video_spike = Some(Box::new(v));
+}
