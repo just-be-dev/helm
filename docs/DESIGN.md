@@ -997,7 +997,12 @@ VideoScene        { id, name, start, end (seconds), source?: { file, line? } }
   ignored with a warning. Comments on a video carry `video: { t, frame, point?, region?, range?,
   scene?, snapshot? }` (point and region in 0..1 fractions; scene must be in the manifest); Send writes their place
   ("at 0:12.4 (frame 372, scene intro, Film.ts:140)") and attaches the snapshots as images. The
-  CLI shows them with `helm artifact list|show`.
+  CLI shows them with `helm artifact list|show`. The app (`app/src/video.rs`) plays the mp4 with
+  AVFoundation in the panel and full screen (space, frame step, scrub, time/frame/scene
+  readout): a click on the frame makes a point comment, a dragged box a region, a ⇧-drag on the
+  timeline a range; each new one sends the exact frame (decoded from the mp4, mark drawn on) as
+  its snapshot. Comments of the version show as pins, boxes and timeline ticks; cards show the
+  poster and duration.
 
 - **Id.** A slug (`[a-z0-9][a-z0-9-]*`, at most 64), unique per agent: the agent and its threads
   share one namespace. `artifact.publish` without an `id` allocates a new one from the title

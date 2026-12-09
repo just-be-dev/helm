@@ -159,6 +159,8 @@ pub struct Panel {
     pub links: crate::doc_links::Resolved,
     /// Why the last relative link clicked did not open, shown above the document.
     pub link_note: Option<String>,
+    /// A video artifact's player (`video.rs`).
+    pub video: Option<crate::video::Video>,
 }
 
 impl Panel {
@@ -349,6 +351,11 @@ impl App {
         panel.decisions = Default::default();
         panel.links = Default::default();
         panel.link_note = None;
+        // A live app plays the mp4; headless runs show the poster.
+        let keep = panel.video.as_ref().is_some_and(|v| v.path == got.path);
+        if !keep {
+            panel.video = (got.version.kind == "video").then(|| crate::video::Video::of(&got, s.client.is_some()));
+        }
         let prefetch = (got.version.kind == "markdown").then(|| panel.target.clone().zip(got.text.clone())).flatten();
         panel.got = Some(got);
         if let Some((target, text)) = prefetch {
@@ -507,6 +514,7 @@ fn kind_label(kind: &str) -> &str {
         "svg" => "SVG",
         "mermaid" => "diagram",
         "image" => "image",
+        "video" => "video",
         "report" => "report",
         "file" => "file",
         "artifact" => "artifact",
@@ -881,12 +889,21 @@ fn card(s: &App, k: &Kit, key: &str, label: &str, t: Target) -> El {
     if let Some(a) = known {
         sub.push(kind_label(&a.kind).to_string());
     }
+    // A video shows its poster in place of the kind mark, and its duration.
+    let video = known.filter(|a| a.kind == "video").and_then(|a| linked_version(a, &t)).map(|v| crate::video::card_facts(s, &t.agent_id, &t.id, v));
+    if let Some(d) = video.as_ref().and_then(|v| v.1) {
+        sub.push(crate::video::short_clock(d));
+    }
     match (t.version, known.map(|a| a.version)) {
         (Some(v), Some(latest)) if v < latest => sub.push(format!("v{v} of {latest}")),
         (Some(v), _) => sub.push(format!("v{v}")),
         (None, Some(latest)) => sub.push(format!("v{latest}")),
         (None, None) => {}
     }
+    let mark = match &video {
+        Some((poster, _)) => crate::video::card_poster(s, &format!("{key}-poster"), poster.as_deref()),
+        None => kind_mark(k),
+    };
     let open = s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()).is_some_and(|o| o.agent_id == t.agent_id && o.id == t.id);
     let mut info = col().gap(2.0).grow(1.0).shrink().child(ui::line(text(title.clone()).font(k.ty.ui_medium).color(k.c.text_base)));
     if !sub.is_empty() {
@@ -913,7 +930,7 @@ fn card(s: &App, k: &Kit, key: &str, label: &str, t: Target) -> El {
             let m = s.markup.held;
             if m.cmd || m.alt { s.open_artifact(t.clone()) } else { s.open_artifact_expanded(t.clone()) }
         })
-        .child(kind_mark(k))
+        .child(mark)
         .child(info)
         // The thread that published it (a thread's id; an agent's own thread shows none).
         .children(

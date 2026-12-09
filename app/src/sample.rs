@@ -1865,7 +1865,116 @@ pub fn artifact_comments(s: &mut App) {
     ];
     let mut field = rune::TextEdit::new("Which runner was this, and how slow?");
     field.focused = true;
-    p.notes.composer = Some(crate::annotate::Composer { editing: None, version: 3, anchor: Some(at("on a slow CI runner")), field, ask: None });
+    p.notes.composer = Some(crate::annotate::Composer {
+        editing: None,
+        version: 3,
+        anchor: Some(at("on a slow CI runner")),
+        field,
+        ask: None,
+        ..Default::default()
+    });
+}
+
+const VIDEO_DIR: &str = "/Users/me/.helm/agents/board/drive/artifacts/launch-teaser";
+
+/// The "Launch teaser" video artifact (two versions, three scenes), remembered, with its
+/// poster where the panel looks (beside the mp4) and where a card does (the Drive).
+fn sample_video(s: &mut App) -> crate::protocol::Artifact {
+    let mut a = sample_artifact("launch-teaser", "Launch teaser", "video", 2, "board-3");
+    let info = json!({ "durationSeconds": 12.0, "fps": 30.0, "width": 1920, "height": 1080, "codec": "h264", "poster": "v2.poster.png",
+        "scenes": [ { "id": "intro", "name": "Intro", "start": 0.0, "end": 3.0 }, { "id": "logo-reveal", "name": "Logo reveal", "start": 3.0, "end": 7.5 },
+                    { "id": "outro", "name": "Outro", "start": 7.5, "end": 12.0 } ] });
+    for v in &mut a.versions {
+        v.file = format!("v{}.mp4", v.version);
+        v.mime_type = "video/mp4".into();
+        v.video = serde_json::from_value(info.clone()).ok();
+    }
+    s.artifacts.remember(a.clone());
+    for dir in [VIDEO_DIR, "~/.helm/agents/board/drive/artifacts/launch-teaser"] {
+        s.media.samples.insert(format!("{dir}/v2.poster.png"), crate::attach::sample_pixels(480, 270, [20, 30, 70], [200, 110, 60]));
+    }
+    a
+}
+
+/// The full-screen video: [`artifact_video`] expanded.
+pub fn artifact_video_full(s: &mut App) {
+    artifact_video(s);
+    s.artifacts.full.on = true;
+}
+
+/// A video artifact in the panel (`video.rs`): paused at 0:04.00 on the poster (headless runs
+/// have no player), with a pin and a region on this frame, a range on the timeline, a sent
+/// comment folded under them, and the composer open on a new point.
+pub fn artifact_video(s: &mut App) {
+    use crate::protocol::{ArtifactComment, ArtifactVideoMark, VideoPoint, VideoRange, VideoRegion};
+    agent(s);
+    s.thread = None;
+    let a = sample_video(s);
+    let version = a.versions.last().cloned().unwrap();
+    let dir = VIDEO_DIR;
+    let got = crate::protocol::ArtifactGetResult { artifact: a.clone(), version, path: format!("{dir}/v2.mp4"), text: None };
+    // HELM_VIDEO_SAMPLE=<an mp4> plays a real file (`mise run app:run -- --scene artifact-video`).
+    let real = std::env::var("HELM_VIDEO_SAMPLE").ok().filter(|p| !p.is_empty());
+    let got = match &real {
+        Some(path) => crate::protocol::ArtifactGetResult { path: path.clone(), ..got },
+        None => got,
+    };
+    let mut video = crate::video::Video::of(&got, real.is_some());
+    video.seek(4.0);
+    let mark = |t: f64| ArtifactVideoMark { t, frame: (t * 30.0).round(), ..Default::default() };
+    let comment = |id: &str, version: u32, m: ArtifactVideoMark, text: &str, sent: bool| ArtifactComment {
+        id: id.into(),
+        version,
+        text: text.into(),
+        created_at: "2026-11-24T17:50:00Z".into(),
+        updated_at: "2026-11-24T17:50:00Z".into(),
+        sent_at: sent.then(|| "2026-11-24T18:02:00Z".into()),
+        video: Some(m),
+        ..Default::default()
+    };
+    let mut notes = crate::annotate::Notes { loaded: true, current: Some("v2".into()), ..Default::default() };
+    notes.comments = vec![
+        comment("v0", 1, ArtifactVideoMark { scene: Some("intro".into()), ..mark(1.5) }, "The title card is cut off on the left.", true),
+        comment(
+            "v1",
+            2,
+            ArtifactVideoMark { point: Some(VideoPoint { x: 0.32, y: 0.4 }), scene: Some("logo-reveal".into()), ..mark(4.0) },
+            "The logo lands a few frames late here.",
+            false,
+        ),
+        comment(
+            "v2",
+            2,
+            ArtifactVideoMark { region: Some(VideoRegion { x: 0.55, y: 0.55, w: 0.3, h: 0.25 }), scene: Some("logo-reveal".into()), ..mark(4.0) },
+            "This tagline is too small to read on a phone.",
+            false,
+        ),
+        comment(
+            "v3",
+            2,
+            ArtifactVideoMark { range: Some(VideoRange { start: 8.0, end: 10.5 }), scene: Some("outro".into()), ..mark(8.0) },
+            "The outro drags: cut it to about a second.",
+            false,
+        ),
+    ];
+    let mut field = rune::TextEdit::new("Ease this in instead of popping?");
+    field.focused = true;
+    notes.composer = Some(crate::annotate::Composer {
+        version: 2,
+        field,
+        video: Some(ArtifactVideoMark { point: Some(VideoPoint { x: 0.7, y: 0.3 }), scene: Some("logo-reveal".into()), ..mark(4.0) }),
+        snapshot: crate::annotate::Snapshot::Ready(std::sync::Arc::from(vec![0u8])),
+        ..Default::default()
+    });
+    s.artifacts.panel = Some(crate::artifacts::Panel {
+        target: Some(crate::artifacts::Target { agent_id: "board".into(), id: a.id.clone(), version: None }),
+        kind: "video".into(),
+        got: Some(got),
+        video: Some(video),
+        notes,
+        ..Default::default()
+    });
+    s.inspector.set_open(true);
 }
 
 /// [`artifact_comments`] in a wide panel: the comments sit in a margin beside the document,
@@ -1882,8 +1991,14 @@ pub fn artifact_edit(s: &mut App) {
     let c = p.notes.comments.iter().find(|c| c.id == "c2").cloned().unwrap();
     let mut field = rune::TextEdit::new(c.text.clone());
     field.focused = true;
-    p.notes.composer =
-        Some(crate::annotate::Composer { editing: Some(c.id.clone()), version: c.version, anchor: c.anchor.clone(), field, ask: None });
+    p.notes.composer = Some(crate::annotate::Composer {
+        editing: Some(c.id.clone()),
+        version: c.version,
+        anchor: c.anchor.clone(),
+        field,
+        ask: None,
+        ..Default::default()
+    });
 }
 
 /// A plan with live decisions: a `choose` block answered (a draft, with a note, against the
@@ -2247,7 +2362,8 @@ pub fn artifact_diagram_alone(s: &mut App) {
     s.diagram_zoom.open(crate::diagram_zoom::Alone::Mermaid(src.to_string()));
 }
 
-/// Orchestrator with a reply that links two artifacts: a card for each under the reply.
+/// Orchestrator with a reply that links three artifacts: a card for each under the reply (the
+/// video with its poster and duration).
 pub fn artifact_cards(s: &mut App) {
     dispatch(s);
     for a in [
@@ -2256,11 +2372,12 @@ pub fn artifact_cards(s: &mut App) {
     ] {
         s.artifacts.remember(a);
     }
+    sample_video(s);
     let more: Vec<DispatchItem> = serde_json::from_value(json!([
         { "entryId": "a1", "timestamp": "2026-11-24T17:40:00Z", "role": "user", "text": "@b why did checkout flake?" },
         { "entryId": "a2", "timestamp": "2026-11-24T17:41:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
           "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent", "seq": 96,
-                       "text": "The submit click raced the payment iframe. I wrote it up in [Why checkout flakes](helm://artifact/board/checkout-flake?v=2), with the [sequence](helm://artifact/board/checkout-sequence)." } }
+                       "text": "The submit click raced the payment iframe. I wrote it up in [Why checkout flakes](helm://artifact/board/checkout-flake?v=2), with the [sequence](helm://artifact/board/checkout-sequence) and a [Launch teaser](helm://artifact/board/launch-teaser) cut." } }
     ]))
     .unwrap();
     s.items.extend(more);
@@ -3052,17 +3169,4 @@ pub fn needs_review(s: &mut App) {
     review_need(s);
     s.thread = None;
     s.inspector.set_open(false);
-}
-
-/// The video-artifact spike (`video_spike.rs`): the corte demo paused on one frame, with a pin,
-/// a region and two ranges. Not in `app:snap` (it needs the clip on disk).
-pub fn video_spike(s: &mut App) {
-    use crate::video_spike::{PinMark, RegionMark, VideoSpike, default_source};
-    let mut v = VideoSpike::new(&default_source());
-    let t = 12.5;
-    v.clip.seek(t);
-    v.pins.push(PinMark { at: [0.3, 0.42], time: t });
-    v.regions.push(RegionMark { rect: [0.38, 0.3, 0.3, 0.36], time: t });
-    v.ranges = vec![(4.0, 9.5), (30.0, 41.0)];
-    s.video_spike = Some(Box::new(v));
 }
