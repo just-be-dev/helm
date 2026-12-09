@@ -285,7 +285,12 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
                 .fill(k.c.surface_raised_base)
                 .border(1.0, k.c.border_weak)
                 .child(reply_header(k, &d.agent_name, tag))
-                .child(links::markdown(body).selectable(true).code_frame(command_frame(k, s.project_dir_of(&d.agent_id), &d.agent_name)).build(k));
+                .child(
+                    links::agent_markdown(s, &d.agent_id, &body)
+                        .selectable(true)
+                        .code_frame(command_frame(k, s.project_dir_of(&d.agent_id), &d.agent_name))
+                        .build(k),
+                );
             if let Some(cards) = artifacts {
                 card = card.child(cards);
             }

@@ -70,9 +70,8 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
     if let Some(c) = digest {
         let dg = &c.digest;
         if !dg.headline.is_empty() {
-            body = body.child(
-                col().gap(4.0).child(label(k, "Headline")).child(text(dg.headline.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere()),
-            );
+            body = body
+                .child(col().gap(4.0).child(label(k, "Headline")).child(crate::links::agent_markdown(s, id, &dg.headline).selectable(true).build(k)));
         }
         if let Some(recent) = crate::recent::section(s, k, id) {
             body = body.child(recent);
