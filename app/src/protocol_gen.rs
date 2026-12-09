@@ -896,6 +896,7 @@ pub struct ReviewComment {
     pub created_at: String,
     pub sent_at: Option<String>,
     pub replies: Vec<ReviewCommentReply>,
+    pub guide_head: Option<String>,
 }
 
 /// `ReviewCommentReply`.
@@ -939,6 +940,7 @@ pub struct ReviewGetResult {
     pub head: String,
     pub guide: ReviewGuide,
     pub stale: Option<ReviewStale>,
+    pub versions: Vec<ReviewVersion>,
     pub skeleton: ReviewSkeleton,
     pub state: ReviewState,
     pub hunks: Vec<ReviewHunkText>,
@@ -973,6 +975,7 @@ pub struct ReviewGuide {
     pub mechanical: Vec<ReviewMechanicalGroup>,
     pub checks: Vec<String>,
     pub created_at: String,
+    pub revision: Option<u32>,
 }
 
 /// `ReviewHunk`.
@@ -1070,6 +1073,7 @@ pub struct ReviewState {
     pub version: u32,
     pub thread_id: String,
     pub head: String,
+    pub guide_head: Option<String>,
     pub reviewed_groups: Vec<String>,
     pub reviewed_hunks: Vec<String>,
     pub comments: Vec<ReviewComment>,
@@ -1115,6 +1119,17 @@ pub struct ReviewVerdict {
     pub kind: String,
     pub at: String,
     pub overrode: bool,
+    pub guide_head: Option<String>,
+}
+
+/// `ReviewVersion`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewVersion {
+    pub revision: u32,
+    pub head: String,
+    pub title: String,
+    pub created_at: String,
 }
 
 /// `SettingsGetResult`.

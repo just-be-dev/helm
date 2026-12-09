@@ -13,6 +13,14 @@
  * - `ReviewState`: the user's progress next to it (`review.json`): reviewed marks, comments, the
  *   verdict.
  *
+ * Versions: every author guide the thread submits for a new head is a new version of the review
+ * (`ReviewGuide.revision`, 1-based; a resubmit for the same head replaces that version). Old
+ * guides stay stored, so `review.get` can serve any version (`head`) with its own diff, and the
+ * app can show "v2 of 3" and offer a newer version without moving the reader to it. Group ids are
+ * the author's and differ between versions, so group marks name the version they were made on
+ * (`ReviewState.guideHead`) and helmd carries them to another version only for groups with the
+ * same hunks. Comments and the verdict name their version too.
+ *
  * Hunk ids are `<path>#<hash>`: `hash` is 8 hex digits of the SHA-1 of the hunk's change (the
  * path, the old path of a rename, and its removed and added lines, not line numbers or context),
  * so an id survives commits that do not touch that hunk. A second identical change in the same
@@ -190,8 +198,24 @@ export const ReviewGuide = MutableStruct({
 	checks: Schema.mutable(Schema.Array(Schema.String)),
 	/** ISO 8601. */
 	createdAt: Schema.String,
+	/**
+	 * The version: 1 for the thread's first author guide, then one more per new head. Absent on
+	 * a flat guide and on guides stored before versioning (helmd numbers those by `createdAt`).
+	 */
+	revision: Schema.optionalKey(Schema.Finite),
 }).annotate({ identifier: "ReviewGuide" });
 export interface ReviewGuide extends Schema.Schema.Type<typeof ReviewGuide> {}
+
+/** One version of a review: an author guide, without its groups. */
+export const ReviewVersion = MutableStruct({
+	revision: Schema.Finite,
+	/** The branch head the guide was written for (pass it as `head` to `review.get`). */
+	head: Schema.String,
+	title: Schema.String,
+	/** ISO 8601. */
+	createdAt: Schema.String,
+}).annotate({ identifier: "ReviewVersion" });
+export interface ReviewVersion extends Schema.Schema.Type<typeof ReviewVersion> {}
 
 /** Group id helmd gives the hunks an author guide leaves out. */
 export const UNASSIGNED_GROUP_ID = "unassigned";
@@ -244,6 +268,8 @@ export const ReviewComment = MutableStruct({
 	sentAt: Schema.optionalKey(Schema.String),
 	/** The thread's answers, oldest first (questions are answered with `review.reply`). */
 	replies: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewCommentReply))),
+	/** The guide head (version) it was written on; absent before versioning. */
+	guideHead: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ReviewComment" });
 export interface ReviewComment extends Schema.Schema.Type<typeof ReviewComment> {}
 
@@ -258,6 +284,8 @@ export const ReviewVerdict = MutableStruct({
 	at: Schema.String,
 	/** Approved while high-risk groups were unreviewed (the soft gate's "Approve anyway"). */
 	overrode: Schema.optionalKey(Schema.Boolean),
+	/** The guide head (version) it was given on; absent before versioning. */
+	guideHead: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ReviewVerdict" });
 export interface ReviewVerdict extends Schema.Schema.Type<typeof ReviewVerdict> {}
 
@@ -267,6 +295,11 @@ export const ReviewState = MutableStruct({
 	threadId: Schema.String,
 	/** The head the marks were made against. */
 	head: Schema.String,
+	/**
+	 * The guide head (version) whose group ids `reviewedGroups` names. Absent before versioning:
+	 * then the marks are read as made on whatever guide is served.
+	 */
+	guideHead: Schema.optionalKey(Schema.String),
 	reviewedGroups: Schema.mutable(Schema.Array(Schema.String)),
 	reviewedHunks: Schema.mutable(Schema.Array(Schema.String)),
 	comments: Schema.mutable(Schema.Array(ReviewComment)),
@@ -311,13 +344,18 @@ export const ReviewGetParams = MutableStruct({
 	threadId: Schema.optionalKey(Schema.String),
 	/** Hunk ids whose text to include in `hunks` (the app loads them per group). */
 	hunks: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/**
+	 * A version to serve (a `ReviewVersion.head`): its guide, and the diff, skeleton and hunks at
+	 * that commit. Default: the guide served for the branch as it is now.
+	 */
+	head: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ReviewGetParams" });
 export interface ReviewGetParams extends Schema.Schema.Type<typeof ReviewGetParams> {}
 
 export const ReviewGetResult = MutableStruct({
 	agentId: Schema.String,
 	threadId: Schema.String,
-	/** The branch now: its base ref and name, merge-base and head shas. */
+	/** The branch (now, or at the version asked for): its base ref and name, merge-base and head shas. */
 	baseRef: Schema.String,
 	branch: Schema.String,
 	base: Schema.String,
@@ -328,6 +366,8 @@ export const ReviewGetResult = MutableStruct({
 	 */
 	guide: ReviewGuide,
 	stale: Schema.optionalKey(ReviewStale),
+	/** Every version (author guide) of this review, oldest first; the last is the newest. */
+	versions: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewVersion))),
 	/** The current diff's files and hunks (stats, headers, excerpts, mechanical tags). */
 	skeleton: ReviewSkeleton,
 	state: ReviewState,
@@ -378,6 +418,8 @@ export interface ReviewSubmitGuideResult extends Schema.Schema.Type<typeof Revie
 export const ReviewStateParams = MutableStruct({
 	agentId: Schema.optionalKey(Schema.String),
 	threadId: Schema.optionalKey(Schema.String),
+	/** The version the reader is on: group marks are carried to its guide. */
+	head: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ReviewStateParams" });
 export interface ReviewStateParams extends Schema.Schema.Type<typeof ReviewStateParams> {}
 
@@ -423,6 +465,11 @@ export const ReviewSetStateParams = MutableStruct({
 	override: Schema.optionalKey(Schema.Boolean),
 	/** The needs-you item the verdict answers (default: found as above). */
 	itemId: Schema.optionalKey(Schema.String),
+	/**
+	 * The version the user is on (a `ReviewVersion.head`): marks, comments and the verdict are
+	 * checked against and recorded for its guide. Default: the guide served for the branch now.
+	 */
+	head: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ReviewSetStateParams" });
 export interface ReviewSetStateParams extends Schema.Schema.Type<typeof ReviewSetStateParams> {}
 
