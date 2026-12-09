@@ -1250,6 +1250,19 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             you = you.child(crate::peek::mark(k, format!("{key}-you-images"), &t.images));
         }
         body = body.child(you);
+        // A question asked at a pin in the app (`markup/ask.rs`): back to its view and card.
+        if let Some(a) = s.markup.asks.iter().find(|a| t.message_ids.iter().any(|id| a.has(id))) {
+            let id = a.id().to_string();
+            body = body.child(
+                row().pl(26.0).child(
+                    small_button("Show at pin", ButtonVariant::Ghost)
+                        .help("Open the view it was asked on, with the answer at its pin")
+                        .on_press(move |s: &mut App| s.ask_show(&id))
+                        .build(k)
+                        .key(format!("{key}-ask-pin")),
+                ),
+            );
+        }
         let routed: Vec<String> = t.routes.iter().map(view::route_label).collect();
         if !routed.is_empty() {
             body = body.child(ui::line(text(routed.join("  ")).font(k.ty.small).color(k.c.text_faint)).pl(26.0));

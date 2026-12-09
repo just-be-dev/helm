@@ -13,6 +13,7 @@ import type {
 	InputEventResult,
 	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
+import { splitMessageIdMarker } from "../../protocol/message-id.ts";
 import { type ReplyMarker, splitReplyMarker } from "../../protocol/reply-to.ts";
 import { type BrowserContextParts, joinBrowserContext, splitBrowserContext } from "../../browser/context-block.ts";
 import type { HelmClient, Subscription } from "../../client/index.ts";
@@ -829,11 +830,16 @@ export class Dispatch {
 
 	private async route(event: InputEvent, ctx: ExtensionContext): Promise<InputEventResult> {
 		this.bind(ctx);
-		const messageId = `m-${randomUUID()}`;
+		// An id the client chose (`dispatch.send`'s `messageId`), else a fresh one.
+		const own = splitMessageIdMarker(event.text);
+		const messageId = own?.messageId ?? `m-${randomUUID()}`;
 		// Images as content (RPC, the Helm app) and image files named in the text (pasted or dragged
 		// in the terminal): they go wherever the message goes. The router reads `[image: name]`
 		// where a path was.
-		const attached = collectImages(event.text, event.images, { cwd: ctx.cwd, limits: this.config.attachments });
+		const attached = collectImages(own?.body ?? event.text, event.images, {
+			cwd: ctx.cwd,
+			limits: this.config.attachments,
+		});
 		const images = attached.images;
 		const hasImages = images.length > 0;
 		// A message that is only pasted images (and maybe an address) has no words to route by.

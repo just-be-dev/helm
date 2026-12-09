@@ -2599,9 +2599,22 @@ pub fn markup(s: &mut App) {
             target: target("Dispatch feed item", [300.0, 120.0, 400.0, 60.0]),
             view: "Dispatch (feed)".into(),
             shot: 0,
+            ..Default::default()
         },
-        Mark { note: "Send is too faint".into(), target: target("button", [300.0, 520.0, 120.0, 30.0]), view: view.clone(), shot: 1 },
-        Mark { note: "Too much space here".into(), target: target("free rectangle", [60.0, 220.0, 260.0, 90.0]), view, shot: 1 },
+        Mark {
+            note: "Send is too faint".into(),
+            target: target("button", [300.0, 520.0, 120.0, 30.0]),
+            view: view.clone(),
+            shot: 1,
+            ..Default::default()
+        },
+        Mark {
+            note: "Too much space here".into(),
+            target: target("free rectangle", [60.0, 220.0, 260.0, 90.0]),
+            view,
+            shot: 1,
+            ..Default::default()
+        },
     ];
 }
 
@@ -2623,6 +2636,58 @@ pub fn markup_dialog(s: &mut App) {
         rect: [396.0, 385.0, 388.0, 24.0],
         ..Default::default()
     });
+}
+
+/// The place the Ask scenes ask about: Dispatch's "→ Docs (addressed)" line in the sidebar.
+fn ask_target() -> crate::markup::Target {
+    crate::markup::Target {
+        kind: "text".into(),
+        text: "→ Docs (addressed)".into(),
+        area: "sidebar".into(),
+        rect: [46.0, 76.0, 112.0, 20.0],
+        ..Default::default()
+    }
+}
+
+const ASK_QUESTION: &str = "What does “addressed” mean here?";
+
+/// The note box in Ask mode on the agent view: a question about a sidebar line, being written.
+pub fn markup_ask(s: &mut App) {
+    agent(s);
+    let m = &mut s.markup;
+    m.on = true;
+    m.picking = true;
+    m.ask = true;
+    m.note = rune::TextEdit::new(ASK_QUESTION);
+    m.editing = Some(crate::markup::Editing { target: ask_target() });
+}
+
+/// A question asked at a pin on the agent view, waiting for Helm's answer (the mode is off).
+pub fn markup_ask_waiting(s: &mut App) {
+    agent(s);
+    s.markup.asks = vec![crate::markup::ask::Ask {
+        agent: "board".into(),
+        n: 1,
+        target: ask_target(),
+        screen: Some(s.view.clone()),
+        turns: vec![("m-ask-1".into(), ASK_QUESTION.into())],
+        open: true,
+        ..Default::default()
+    }];
+}
+
+/// [`markup_ask_waiting`] once Helm answered: the answer (markdown) in the card at the pin.
+pub fn markup_ask_answer(s: &mut App) {
+    markup_ask_waiting(s);
+    let answer = "Your last Dispatch message went to **Docs** because you named it (`@d` or `/to docs`), not by \
+                  routing; a routed message says *routed* instead.\n\nThe sidebar draws it from Dispatch's last route.";
+    s.items.push(
+        serde_json::from_value(
+            json!({ "entryId": "e-ask", "timestamp": "2026-11-24T17:40:00Z", "role": "helm", "customType": "helm-reply", "text": "Board: …",
+            "details": { "agentId": "board", "agentName": "Board", "threadId": "board", "text": answer, "inReplyTo": "m-ask-1" } }),
+        )
+        .unwrap(),
+    );
 }
 
 /// [`markup`] after Esc: the app in use, the three annotations kept in the bar's draft.
