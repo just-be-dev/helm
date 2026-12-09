@@ -152,6 +152,16 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     // Annotating the UI: over everything else (`markup.rs`).
     crate::markup::layer(s, k, cx, &mut layer);
+    // One diagram of the artifact panel on its own, over the panel or the expanded document
+    // (`diagram_zoom.rs`).
+    if let Some(o) = s.artifacts.panel.as_ref().and_then(|p| crate::diagram_zoom::overlay(s, k, cx, p)) {
+        return rune_kit::root(o, layer).on_layout(|s: &mut App, r| {
+            crate::lightbox::measured(s, r);
+            if (s.win_w - r[2]).abs() > 0.5 {
+                s.win_w = r[2];
+            }
+        });
+    }
     // The artifact panel's document, expanded to the whole window (`fullscreen.rs`).
     if let Some(p) = s.artifacts.panel.as_ref().filter(|_| s.is_expanded()) {
         return rune_kit::root(crate::fullscreen::view(s, k, cx, p), layer).on_layout(|s: &mut App, r| {

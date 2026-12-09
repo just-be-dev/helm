@@ -2185,6 +2185,43 @@ pub fn artifact_diagram_zoom_full(s: &mut App) {
     s.artifacts.full.on = true;
 }
 
+/// A flowchart far wider than the panel's column, in a document: fitted whole at fit.
+const WIDE_FLOW: &str = "# Layers\n\n```mermaid\nflowchart TD\n  Harness[Agent harness] --> Evals[Evals] & Planner[Planner] & Tools[Tool router] & Sandbox[Sandbox] & Store[State store] & Review[Review queue] & Deploy[Deploy gate] & Metrics[Metrics] & Report[Weekly report] & Logs[Trace logs]\n```\n";
+
+/// A document with a wide flowchart in the panel, the pointer on it (its bar and expand button).
+pub fn artifact_diagram_wide(s: &mut App) {
+    artifact(s);
+    let a = s.artifacts.known.get(&("board".into(), "checkout-sequence".into())).cloned().unwrap();
+    let version = a.versions.last().cloned().unwrap();
+    s.artifacts.panel = Some(crate::artifacts::Panel {
+        target: Some(crate::artifacts::Target { agent_id: "board".into(), id: a.id.clone(), version: None }),
+        kind: "markdown".into(),
+        text: Some(WIDE_FLOW.into()),
+        got: Some(crate::protocol::ArtifactGetResult {
+            artifact: a,
+            version,
+            path: "~/.helm/agents/board/drive/artifacts/layers/v1.md".into(),
+            text: Some(WIDE_FLOW.into()),
+        }),
+        ..Default::default()
+    });
+    s.diagram_zoom.hovered = Some(crate::diagram_zoom::key_in("", 0));
+}
+
+/// The same document expanded (⇧⌘F): the flowchart, wider than the column, fitted whole.
+pub fn artifact_diagram_wide_full(s: &mut App) {
+    artifact_diagram_wide(s);
+    s.artifacts.full.on = true;
+}
+
+/// The same document expanded (⇧⌘F), its diagram opened on its own over it.
+pub fn artifact_diagram_alone(s: &mut App) {
+    artifact_diagram_wide(s);
+    s.artifacts.full.on = true;
+    let src = WIDE_FLOW.split("```mermaid\n").nth(1).and_then(|r| r.split("```").next()).unwrap_or_default();
+    s.diagram_zoom.open(crate::diagram_zoom::Alone::Mermaid(src.to_string()));
+}
+
 /// Dispatch with a reply that links two artifacts: a card for each under the reply.
 pub fn artifact_cards(s: &mut App) {
     dispatch(s);

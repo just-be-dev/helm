@@ -42,7 +42,7 @@ const PAD: f32 = 12.0;
 /// The scroll view, in the panel and here.
 pub const SCROLL_KEY: &str = "artifact-scroll";
 
-static EXPAND: Icon = Icon {
+pub(crate) static EXPAND: Icon = Icon {
     name: "helm-expand",
     view: 16.0,
     body: r#"<path d="M9.5 3.5H12.5V6.5M12.5 3.5L9 7M6.5 12.5H3.5V9.5M3.5 12.5L7 9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,

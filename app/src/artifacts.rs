@@ -118,7 +118,7 @@ pub enum Picture {
 }
 
 impl Picture {
-    fn shown(&self) -> Option<(rune::Pixels, (u32, u32))> {
+    pub(crate) fn shown(&self) -> Option<(rune::Pixels, (u32, u32))> {
         match self {
             Picture::Image(i) => {
                 let [w, h] = i.size().filter(|_| i.is_ready() && i.error().is_none())?;
@@ -520,7 +520,7 @@ pub(crate) fn clipped(t: &str) -> (String, bool) {
 }
 
 /// A fenced code block whose fence no line of `body` can close.
-fn fenced(lang: &str, body: &str) -> String {
+pub(crate) fn fenced(lang: &str, body: &str) -> String {
     let mut fence = "```".to_string();
     while body.contains(&fence) {
         fence.push('`');
@@ -750,18 +750,27 @@ pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
 pub const SVG_ZOOM_KEY: &str = "diagram-zoom-svg";
 
 /// An SVG raster for the zoom the panel shows it at: the same drawing at more pixels a point.
-fn sharp_svg(s: &App, p: &Panel) -> Option<Picture> {
-    let scale = s.diagram_zoom.sharp_scale(SVG_ZOOM_KEY);
-    if scale <= 2.0 {
+fn sharp_svg(s: &App, p: &Panel, key: &str, width: f32) -> Option<Picture> {
+    let scale = s.diagram_zoom.sharp_scale(key);
+    if scale <= 2.0 && width <= 640.0 {
         return None;
     }
     let c = s.media.cache.as_ref()?;
     let i = match (&p.text, &p.file) {
-        (Some(t), _) => c.svg(t.as_bytes().to_vec(), 640.0, scale),
-        (None, Some(f)) => c.file(&f.path, 640.0, scale),
+        (Some(t), _) => c.svg(t.as_bytes().to_vec(), width, scale),
+        (None, Some(f)) => c.file(&f.path, width, scale),
         _ => return None,
     };
     Some(Picture::Image(i))
+}
+
+/// The panel's SVG for the diagram overlay, rasterized for `width` points at its zoom, and the
+/// size it says it has.
+pub fn alone_svg(s: &App, p: &Panel, width: f32) -> Option<(rune::Pixels, [f32; 2])> {
+    let (px, (w, h)) = p.picture.as_ref()?.shown()?;
+    let key = crate::diagram_zoom::ALONE_KEY;
+    let shown = sharp_svg(s, p, key, width).and_then(|sharp| sharp.shown()).map(|(px, _)| px).unwrap_or(px);
+    Some((shown, [w.max(1) as f32, h.max(1) as f32]))
 }
 
 fn picture(s: &App, k: &Kit, p: &Panel, pic: &Picture) -> El {
@@ -772,9 +781,9 @@ fn picture(s: &App, k: &Kit, p: &Panel, pic: &Picture) -> El {
     let ratio = w.max(1) as f32 / h.max(1) as f32;
     if p.kind == "svg" {
         // Zoomed in place, from a raster at the zoom once it decodes (the 2× one until then).
-        let shown = sharp_svg(s, p).and_then(|sharp| sharp.shown()).map(|(px, _)| px).unwrap_or(px);
+        let shown = sharp_svg(s, p, SVG_ZOOM_KEY, 640.0).and_then(|sharp| sharp.shown()).map(|(px, _)| px).unwrap_or(px);
         let drawing = el().key("artifact-picture").role("image").label(p.title()).w_full().h_full().pixels_fit(&shown, rune::SurfaceFit::Fit);
-        return crate::diagram_zoom::frame(&s.diagram_zoom, k, SVG_ZOOM_KEY, drawing)
+        return crate::diagram_zoom::frame(&s.diagram_zoom, k, SVG_ZOOM_KEY, drawing, Some(crate::diagram_zoom::Alone::Svg))
             .max_w((w as f32 / 2.0).max(64.0))
             .aspect_ratio(ratio)
             .radius(6.0);

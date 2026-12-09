@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 
-use rune::{Drag, El, Key, KeyEvent, Phase, Tx, el, row, text};
+use rune::{Drag, El, Key, KeyEvent, Phase, Tx, col, el, row, text};
 use rune_kit::image_zoom::math::{self, FIT_VIEW, STEP, ZoomBounds, ZoomView};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
@@ -28,6 +28,18 @@ pub const MAX_SCALE: f32 = 8.0;
 pub const DETAIL_SCALE: f32 = 2.0;
 /// Every zoomable diagram's key starts so.
 pub const KEY_PREFIX: &str = "diagram-zoom-";
+
+/// The key of the diagram overlay's frame.
+pub const ALONE_KEY: &str = "diagram-zoom-alone";
+
+/// The diagram opened on its own over the whole window (the card's expand button).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Alone {
+    /// A mermaid diagram, by its source.
+    Mermaid(String),
+    /// The panel's SVG.
+    Svg,
+}
 
 /// The panel's diagrams' views, by key (an unlisted one is fitted).
 #[derive(Clone, Default)]
@@ -41,6 +53,10 @@ pub struct DiagramZoom {
     pub active: Option<String>,
     /// The view a drag started from.
     grab: Option<ZoomView>,
+    /// A drag is panning now (the grabbing cursor).
+    pub panning: bool,
+    /// The diagram shown alone over the window, if any.
+    pub alone: Option<Alone>,
 }
 
 impl DiagramZoom {
@@ -85,6 +101,25 @@ impl DiagramZoom {
     pub fn preset(&mut self, key: &str, scale: f32) {
         self.views.insert(key.to_string(), ZoomView { scale, x: 0.0, y: 0.0 });
         self.hovered = Some(key.to_string());
+    }
+
+    /// The expand button: `what` alone over the window, fitted.
+    pub fn open(&mut self, what: Alone) {
+        self.views.remove(ALONE_KEY);
+        self.sizes.remove(ALONE_KEY);
+        self.hovered = None;
+        self.active = Some(ALONE_KEY.to_string());
+        self.alone = Some(what);
+    }
+
+    /// The overlay's close button and its last Escape: back to the document.
+    pub fn close(&mut self) {
+        self.alone = None;
+        self.views.remove(ALONE_KEY);
+        self.sizes.remove(ALONE_KEY);
+        if self.active.as_deref() == Some(ALONE_KEY) {
+            self.active = None;
+        }
     }
 
     /// The card's layout: the size its view is held in.
@@ -161,7 +196,8 @@ impl DiagramZoom {
             Phase::Down => {
                 self.active = Some(key.to_string());
                 self.grab = self.zoomed(key).then(|| self.view(key));
-                false
+                self.panning = self.grab.is_some();
+                self.panning
             }
             Phase::Move => match self.grab {
                 Some(from) => {
@@ -174,10 +210,11 @@ impl DiagramZoom {
             Phase::Up => {
                 let moved = travel[0].abs() > 3.0 || travel[1].abs() > 3.0;
                 self.grab = None;
+                let was = std::mem::take(&mut self.panning);
                 if clicks == 2 && !moved {
                     self.toggle(key, at);
                 }
-                false
+                was
             }
         }
     }
@@ -185,6 +222,9 @@ impl DiagramZoom {
     /// The diagram keys act on: the one under the pointer, else the last one used, if it is
     /// still on screen (measured since the document opened).
     fn target(&self) -> Option<String> {
+        if self.alone.is_some() {
+            return Some(ALONE_KEY.to_string());
+        }
         self.hovered.clone().or_else(|| self.active.clone()).filter(|k| self.sizes.contains_key(k))
     }
 
@@ -193,6 +233,15 @@ impl DiagramZoom {
     pub fn key(&mut self, ev: &KeyEvent) -> bool {
         let m = ev.mods;
         match &ev.key {
+            // Over the overlay, only its diagram counts: fit it, then close.
+            Key::Escape if self.alone.is_some() => {
+                if self.zoomed(ALONE_KEY) {
+                    self.fit(ALONE_KEY);
+                } else {
+                    self.close();
+                }
+                true
+            }
             Key::Escape if self.any_zoomed() => {
                 let keys: Vec<String> = self.views.keys().cloned().collect();
                 for k in keys {
@@ -237,9 +286,12 @@ impl App {
 pub fn zoomable(md: rune_kit::Markdown, s: &App, k: &Kit, scope: &str) -> rune_kit::Markdown {
     let z = s.diagram_zoom.clone();
     let (dark, scope) = (k.dark, scope.to_string());
-    md.diagram_frame(move |card, d| {
+    // Fit means the whole diagram: the default 60% floor cropped a wide flowchart's sides at
+    // fit, with no way to pan to them. Zoom gives the detail back.
+    md.style(rune_kit::markdown::MarkdownStyle::from_kit(k).diagram_min_scale(0.0)).diagram_frame(move |card, d| {
         let k = rune_theme_opencode::kit(dark);
-        frame(&z, k, &key_in(&scope, d.index), card)
+        let alone = (!d.open).then(|| Alone::Mermaid(d.source.to_string()));
+        frame(&z, k, &key_in(&scope, d.index), card, alone)
     })
 }
 
@@ -250,7 +302,7 @@ pub fn key_in(scope: &str, index: usize) -> String {
 
 /// `content` (a diagram's card, filling the width) in a card-sized window that zooms and pans
 /// it, with the zoom bar over its top-right corner while the pointer is on it or it is zoomed.
-pub fn frame(z: &DiagramZoom, k: &Kit, key: &str, content: El) -> El {
+pub fn frame(z: &DiagramZoom, k: &Kit, key: &str, content: El, alone: Option<Alone>) -> El {
     let v = z.view(key);
     let zoomed = z.zoomed(key);
     let hovered = z.hovered.as_deref() == Some(key);
@@ -286,16 +338,16 @@ pub fn frame(z: &DiagramZoom, k: &Kit, key: &str, content: El) -> El {
         })
         .child(content.scale(v.scale).offset(v.x, v.y));
     if zoomed {
-        e = e.cursor(rune::Cursor::Grab);
+        e = e.cursor(if z.panning { rune::Cursor::Grabbing } else { rune::Cursor::Grab });
     }
-    if hovered || zoomed {
-        e = e.child(row().pin(None, Some(6.0), Some(6.0), None).child(bar(z, k, key)));
+    if hovered || zoomed || key == ALONE_KEY {
+        e = e.child(row().pin(None, Some(6.0), Some(6.0), None).child(bar(z, k, key, alone)));
     }
     e
 }
 
 /// −, the level, +, Fit.
-fn bar(z: &DiagramZoom, k: &Kit, key: &str) -> El {
+fn bar(z: &DiagramZoom, k: &Kit, key: &str, alone: Option<Alone>) -> El {
     let (a, b, c) = (key.to_string(), key.to_string(), key.to_string());
     let tnum = k.ty.small.features("'tnum' 1");
     let bar = row()
@@ -331,7 +383,90 @@ fn bar(z: &DiagramZoom, k: &Kit, key: &str) -> El {
                 .build(k)
                 .key(format!("{key}-fit")),
         );
+    let bar = match alone {
+        Some(what) => bar.child(
+            IconButton::new(&crate::fullscreen::EXPAND)
+                .variant(IconButtonVariant::Ghost)
+                .label("Open the diagram on its own")
+                .on_press(move |s: &mut App| s.diagram_zoom.open(what.clone()))
+                .build(k)
+                .key(format!("{key}-expand")),
+        ),
+        None => bar,
+    };
     bar.border(1.0, k.c.border_base)
+}
+
+/// The padding around the overlay's diagram.
+const ALONE_PAD: f32 = 24.0;
+/// The overlay's title bar.
+const ALONE_BAR_H: f32 = 52.0;
+
+/// The diagram opened on its own (`DiagramZoom::alone`), filling the window over the panel or
+/// the expanded document, with the same zoom and pan. Laid out for the window's width, so a wide
+/// flowchart reads as it does best, and fitted whole into the room.
+pub fn overlay(s: &App, k: &Kit, cx: &rune::Cx<App>, p: &crate::artifacts::Panel) -> Option<El> {
+    let what = s.diagram_zoom.alone.clone()?;
+    let [ww, wh] = s.lightbox.window;
+    let (ww, wh) = if ww > 0.0 { (ww, wh) } else { (s.win_w.max(800.0), 600.0) };
+    let room = [(ww - 4.0 * ALONE_PAD).max(120.0), (wh - ALONE_BAR_H - 4.0 * ALONE_PAD).max(120.0)];
+    let (drawing, size, fill, border) = match &what {
+        Alone::Mermaid(src) => {
+            let style = rune_kit::markdown::MarkdownStyle::from_kit(k).diagram_max_width(room[0]).diagram_min_scale(0.0);
+            let d = rune_kit::mermaid::drawing(src, &style, room[0])?;
+            (d.el, d.size, d.surface, d.surface_border)
+        }
+        Alone::Svg => {
+            let (px, size) = crate::artifacts::alone_svg(s, p, room[0])?;
+            let ratio = size[0] / size[1];
+            let size = if room[0] / room[1] > ratio { [room[1] * ratio, room[1]] } else { [room[0], room[0] / ratio] };
+            (
+                el().w(size[0]).h(size[1]).role("image").label(p.title()).pixels_fit(&px, rune::SurfaceFit::Fit),
+                size,
+                k.c.surface_base,
+                k.c.border_weak,
+            )
+        }
+    };
+    let size = [size[0] + 2.0 * ALONE_PAD, size[1] + 2.0 * ALONE_PAD];
+    let fit = (room[0] / size[0].max(1.0)).min(room[1] / size[1].max(1.0)).min(2.0);
+    // The card at its own size, centred and scaled to fit the room the frame zooms.
+    let card = el().w(size[0]).h(size[1]).min_w(size[0]).padding(ALONE_PAD).center().radius(6.0).fill(fill).border(0.5, border).child(drawing);
+    let content = col().w_full().h_full().center().child(card.scale(fit));
+    // The frame is the whole room, so the bar sits in its corner clear of a fitted drawing.
+    let framed = frame(&s.diagram_zoom, k, ALONE_KEY, content, None).h_full();
+    let bar = row()
+        .key("diagram-alone-bar")
+        .w_full()
+        .h(ALONE_BAR_H)
+        .gap(8.0)
+        .center_y()
+        .pl(cx.titlebar_inset() + 16.0)
+        .pr(12.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
+        .window_drag()
+        .child(
+            el().grow(1.0).shrink().min_w(0.0).child(text(p.title()).key("diagram-alone-title").font(k.ty.ui_medium).color(k.c.text_base).truncate()),
+        )
+        .child(
+            IconButton::new(k.glyph.close)
+                .variant(IconButtonVariant::GhostMuted)
+                .label("Close the diagram")
+                .shortcut("escape")
+                .on_press(|s: &mut App| s.diagram_zoom.close())
+                .build(k)
+                .key("diagram-alone-close"),
+        );
+    Some(
+        col()
+            .key("diagram-alone")
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .fill(k.c.surface_base)
+            .child(bar)
+            .child(col().key("diagram-alone-room").w_full().grow(1.0).min_h(0.0).center().padding(ALONE_PAD).child(framed)),
+    )
 }
 
 #[cfg(test)]
@@ -445,5 +580,32 @@ mod tests {
         assert_eq!(z.sharp_scale(K), 4.0);
         z.zoom_at(K, 3.0, [0.0, 0.0]);
         assert_eq!(z.sharp_scale(K), 6.0, "300% draws from a 6× raster");
+    }
+
+    #[test]
+    fn esc_in_the_overlay_fits_then_closes_and_leaves_the_rest() {
+        let mut z = DiagramZoom::default();
+        z.measured("diagram-zoom-0", [600.0, 300.0]);
+        z.zoom_in("diagram-zoom-0");
+        z.open(Alone::Mermaid("flowchart LR\n a --> b".into()));
+        z.measured(ALONE_KEY, [1200.0, 800.0]);
+        z.zoom_in(ALONE_KEY);
+        let esc = esc();
+        assert!(z.key(&esc) && z.alone.is_some() && !z.zoomed(ALONE_KEY), "first Esc fits");
+        assert!(z.key(&esc) && z.alone.is_none(), "then closes");
+        assert!(z.zoomed("diagram-zoom-0"), "the document's diagram behind is untouched");
+    }
+
+    #[test]
+    fn a_drag_on_a_zoomed_diagram_is_panning_until_released() {
+        let mut z = DiagramZoom::default();
+        z.measured(K, [600.0, 300.0]);
+        assert!(!z.press(K, Phase::Down, [0.0, 0.0], 1, [0.0, 0.0]) && !z.panning, "fitted: nothing to pan");
+        z.press(K, Phase::Up, [0.0, 0.0], 1, [0.0, 0.0]);
+        z.zoom_in(K);
+        z.press(K, Phase::Down, [0.0, 0.0], 1, [0.0, 0.0]);
+        assert!(z.panning);
+        z.press(K, Phase::Up, [10.0, 0.0], 1, [0.0, 0.0]);
+        assert!(!z.panning);
     }
 }

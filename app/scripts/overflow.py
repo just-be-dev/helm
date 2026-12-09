@@ -15,6 +15,11 @@ ALLOW = [
     ("viewer", "image", "*"),       # the image viewer's zoomed image is clipped by design
     ("artifact-diagram-zoom", "figure", "*"),  # a diagram zoomed in place is clipped by its card
     ("artifact-diagram-zoom-full", "figure", "*"),
+    # A diagram wider than its card is drawn scaled down to fit (`diagram_min_scale(0)`); its
+    # layout box keeps the unscaled width, though nothing paints outside the card.
+    ("artifact-diagram-wide", "group", ""),
+    ("artifact-diagram-wide-full", "group", ""),
+    ("artifact-diagram-alone", "figure", "*"),
     ("icon", "*", "*"),             # the icon scene is a drawing, not UI
 ]
 # Subtrees skipped: the inspector is collapsed (laid out off to the side) in a narrow window,
