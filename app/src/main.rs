@@ -18,6 +18,7 @@ mod artifacts;
 mod attach;
 mod client;
 mod command;
+mod commits;
 mod costs;
 mod decide;
 mod deployments;
@@ -279,12 +280,16 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("review", sample::review).size(1600, 1000),
     scene("review-group", sample::review_group).size(1600, 1000),
     scene("review-full", sample::review_full).size(1600, 1000),
+    scene("review-range", sample::review_range).size(1600, 1000),
     scene("review-comment", sample::review_comment).size(1600, 1000),
     scene("review-mechanical", sample::review_mechanical).size(1600, 1000),
     scene("review-gate", sample::review_gate).size(1600, 1000),
     scene("review-flat", sample::review_flat),
     scene("review-sticky", sample::review_sticky).size(1100, 340).no_snap(),
     scene("review-done", sample::review_done).size(1600, 1000),
+    scene("review-working", sample::review_working).size(1600, 1000),
+    scene("review-newer", sample::review_newer).size(1600, 1000),
+    scene("review-v2", sample::review_v2),
     scene("needs-review", sample::needs_review),
     scene("artifact-comments", sample::artifact_comments),
     scene("artifact-link-missing", sample::artifact_link_missing),
@@ -405,6 +410,8 @@ fn main() {
             // Images decode on Rune's worker; a finished one asks for a frame.
             let wake = image_handle.clone();
             s.media.cache = Some(rune::image::ImageCache::new(Arc::new(move || wake.update(|_: &mut App, _: &mut Tx| {}))));
+            let wake = image_handle.clone();
+            commits::set_wake(Arc::new(move || wake.update(|_: &mut App, _: &mut Tx| {})));
             s.media.dir = Some(paths.attachments.clone());
             // Relaunched on a new build, or reopened after a quit or crash: the drafts (never
             // sent), and the view and open thread when that was a moment ago.

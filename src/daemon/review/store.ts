@@ -6,11 +6,13 @@
  *
  * The state is one file per thread, not per head: hunk ids are content hashes, so marks and
  * comments made on an older head still point at the same change after the branch moves.
+ * Each guide is a version of the review (`revision`); old ones are kept, never replaced, unless
+ * the thread submits again for the same head.
  */
 
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { REVIEW_VERSION, ReviewGuide, ReviewState } from "../../protocol/review.ts";
+import { REVIEW_VERSION, ReviewGuide, ReviewState, type ReviewVersion } from "../../protocol/review.ts";
 import { decodeJson } from "../../protocol/schema.ts";
 import { readJson, writeJsonAtomic } from "../../store/fs.ts";
 import { Mutex } from "../supervisor/mutex.ts";
@@ -46,32 +48,58 @@ function decodeGuide(path: string): ReviewGuide | undefined {
 	return r.ok ? r.value : undefined;
 }
 
-/** The author guide stored for `head`, if any. */
-export function readGuide(drive: string, threadId: string, head: string): ReviewGuide | undefined {
-	return decodeGuide(guidePath(drive, threadId, head));
-}
-
-/** The newest stored guide of any head (by `createdAt`). */
-export function latestGuide(drive: string, threadId: string): ReviewGuide | undefined {
+/**
+ * Every stored author guide of the thread, oldest first (by `createdAt`), each with its
+ * `revision`: the stored one, else (guides written before versioning) one more than the last.
+ */
+export function listGuides(drive: string, threadId: string): ReviewGuide[] {
 	let names: string[];
 	try {
 		names = readdirSync(reviewsDir(drive, threadId));
 	} catch {
-		return undefined;
+		return [];
 	}
-	let best: ReviewGuide | undefined;
+	const guides: ReviewGuide[] = [];
 	for (const name of names) {
 		if (!SAFE.test(name) || name === "review.json") continue;
 		const guide = decodeGuide(join(reviewsDir(drive, threadId), name, "guide.json"));
-		if (guide && (!best || guide.createdAt > best.createdAt)) best = guide;
+		if (guide) guides.push(guide);
 	}
-	return best;
+	guides.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+	let last = 0;
+	for (const g of guides) {
+		g.revision = g.revision !== undefined && g.revision > last ? g.revision : last + 1;
+		last = g.revision;
+	}
+	return guides;
 }
 
-export function writeGuide(drive: string, guide: ReviewGuide): string {
-	const path = guidePath(drive, guide.threadId, guide.head);
-	writeJsonAtomic(path, guide);
-	return path;
+/** The versions of a review, oldest first. */
+export function versionsOf(guides: readonly ReviewGuide[]): ReviewVersion[] {
+	return guides.map((g) => ({ revision: g.revision ?? 0, head: g.head, title: g.title, createdAt: g.createdAt }));
+}
+
+/** The author guide stored for `head`, if any (with its revision). */
+export function readGuide(drive: string, threadId: string, head: string): ReviewGuide | undefined {
+	return listGuides(drive, threadId).find((g) => g.head === head);
+}
+
+/** The newest stored guide of any head (by `createdAt`). */
+export function latestGuide(drive: string, threadId: string): ReviewGuide | undefined {
+	return listGuides(drive, threadId).at(-1);
+}
+
+/**
+ * Store an author guide as a version: a new head gets the next revision, a resubmit for a head
+ * that has a guide keeps that version's number. Returns the guide as stored.
+ */
+export function writeGuide(drive: string, guide: ReviewGuide): ReviewGuide {
+	const guides = listGuides(drive, guide.threadId);
+	const same = guides.find((g) => g.head === guide.head);
+	const revision = same?.revision ?? (guides.at(-1)?.revision ?? 0) + 1;
+	const stored: ReviewGuide = { ...guide, revision };
+	writeJsonAtomic(guidePath(drive, guide.threadId, guide.head), stored);
+	return stored;
 }
 
 export function emptyState(threadId: string, head: string, now: Date): ReviewState {
