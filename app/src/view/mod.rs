@@ -8,8 +8,8 @@ use crate::state::{App, View};
 use crate::view::agent::agent_pane;
 use crate::view::dialogs::dialog_sheet;
 use crate::view::dispatch::dispatch_pane;
-use crate::view::dispatch::mention_popup;
 use crate::view::dispatch::need_sheet;
+use crate::view::dispatch::{mention_popup, path_popup};
 use crate::view::inspector::inspector;
 use crate::view::sidebar::sidebar;
 use rune::{Color, Cx, El, Icon, col, el};
@@ -114,6 +114,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Annotate UI, in every view's toolbar (`markup.rs`).
     toolbar = toolbar.trailing(crate::markup::toolbar_button(s, k));
     mention_popup(s, k, &mut layer);
+    path_popup(s, k, &mut layer);
     crate::peek::layer(s, k, &mut layer);
     usage_card::layer(s, k, &mut layer);
     crate::lightbox::layer(s, k, cx, &mut layer);

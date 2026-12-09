@@ -42,6 +42,7 @@ mod network;
 mod notice;
 mod notice_actions;
 mod notify;
+mod paths;
 mod peek;
 mod pick;
 mod profiles;
@@ -463,6 +464,8 @@ fn main() {
             s.media.cache = Some(rune::image::ImageCache::new(Arc::new(move || wake.update(|_: &mut App, _: &mut Tx| {}))));
             let wake = image_handle.clone();
             commits::set_wake(Arc::new(move || wake.update(|_: &mut App, _: &mut Tx| {})));
+            let wake = image_handle.clone();
+            paths::set_wake(Arc::new(move || wake.update(|_: &mut App, _: &mut Tx| {})));
             s.media.dir = Some(paths.attachments.clone());
             // Relaunched on a new build, or reopened after a quit or crash: the drafts (never
             // sent), and the view and open thread when that was a moment ago.

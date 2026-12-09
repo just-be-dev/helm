@@ -1217,6 +1217,75 @@ impl App {
         });
     }
 
+    // ------------------------------------------------------------------ file paths
+
+    /// The open path popup (`paths.rs`): the typed path and the matching entries. In every
+    /// composer, with a caret and no selection, unless dismissed for this text.
+    pub fn path_completion(&self) -> Option<(String, Vec<crate::paths::Entry>)> {
+        if self.draft.anchor != self.draft.focus || self.mention_closed.as_deref() == Some(self.draft.text.as_str()) {
+            return None;
+        }
+        let tok = crate::paths::token(&self.draft.text, self.draft.focus)?;
+        let (dir, leaf) = tok.split();
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let base = match &self.view {
+            View::Agent(id) | View::AgentSettings(id) => self.project_dir_of(id).map(|d| crate::paths::resolve(&d, home.as_deref(), None)),
+            _ => None,
+        }
+        .flatten()
+        .or_else(|| home.clone());
+        let path = crate::paths::resolve(dir, home.as_deref(), base.as_deref())?;
+        let rows = crate::paths::filter(&crate::paths::list(&path)?, leaf);
+        (!rows.is_empty()).then(|| (tok.text.to_string(), rows))
+    }
+
+    /// Keys for the path popup, like `mention_key`.
+    pub fn path_key(&mut self, ev: &rune::KeyEvent) -> bool {
+        let Some((query, rows)) = self.path_completion() else { return false };
+        let active = self.mention_highlight(&query, rows.len());
+        let plain = !(ev.mods.shift || ev.mods.cmd || ev.mods.alt || ev.mods.ctrl);
+        match ev.key {
+            rune::Key::Down | rune::Key::Up => {
+                let n = rows.len();
+                self.mention_active = if ev.key == rune::Key::Down { (active + 1) % n } else { (active + n - 1) % n };
+                self.mention_for = query;
+                true
+            }
+            rune::Key::Tab | rune::Key::Enter if plain => {
+                self.choose_path(active);
+                true
+            }
+            rune::Key::Escape => {
+                self.mention_closed = Some(self.draft.text.clone());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn hover_path(&mut self, index: usize) {
+        if let Some((query, _)) = self.path_completion() {
+            self.mention_active = index;
+            self.mention_for = query;
+        }
+    }
+
+    /// Insert entry `index`: a directory as `name/` (the popup moves into it), a file as its name
+    /// (the popup closes).
+    pub fn choose_path(&mut self, index: usize) {
+        let Some((_, rows)) = self.path_completion() else { return };
+        let Some(entry) = rows.get(index) else { return };
+        let Some(tok) = crate::paths::token(&self.draft.text, self.draft.focus) else { return };
+        let (range, insert) = crate::paths::completion(&tok, entry);
+        self.draft.set_selection(range.start, range.end);
+        self.draft.insert(&insert);
+        self.mention_active = 0;
+        self.mention_for.clear();
+        if !entry.dir {
+            self.mention_closed = Some(self.draft.text.clone());
+        }
+    }
+
     /// What a complete leading `@name` does when sent (the hint under the Orchestrator composer).
     pub fn mention_address(&self) -> Option<mention::Address> {
         if self.view != View::Dispatch {

@@ -21,7 +21,7 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         .disabled(disabled)
         .on_edit(|s: &mut App| &mut s.draft)
         .on_submit(|s: &mut App, tx: &mut Tx| s.submit(tx))
-        .on_key(|s: &mut App, ev, _| s.mention_key(ev))
+        .on_key(|s: &mut App, ev, _| s.mention_key(ev) || s.path_key(ev))
         .on_input_paste(|s: &mut App, content, _| s.paste(content))
         .build(k)
         .key("composer-field");
@@ -243,5 +243,40 @@ pub(in crate::view) fn mention_popup(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .label("Captains")
         .on_active(|s: &mut App, i| s.hover_mention(i))
         .on_choose(|s: &mut App, id, _| s.choose_mention(id.parse().unwrap_or(0)))
+        .build(k, layer);
+}
+
+static FOLDER: rune::Icon = rune::Icon {
+    name: "helm-composer-folder",
+    view: 16.0,
+    body: r#"<path d="M2.5 4.5C2.5 3.95 2.95 3.5 3.5 3.5H6.3L7.8 5H12.5C13.05 5 13.5 5.45 13.5 6V11.5C13.5 12.05 13.05 12.5 12.5 12.5H3.5C2.95 12.5 2.5 12.05 2.5 11.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// The file path popup above any composer (see `paths.rs`), keyed like the `@` popup.
+pub(in crate::view) fn path_popup(s: &App, k: &Kit, layer: &mut Vec<El>) {
+    if s.mention().is_some() {
+        return;
+    }
+    let Some((query, rows)) = s.path_completion() else { return };
+    let active = s.mention_highlight(&query, rows.len());
+    let items: Vec<PopupItem> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            if e.dir {
+                PopupItem::new(i.to_string(), format!("{}/", e.name)).leading(rune::icon(&FOLDER, 14.0).color(k.c.text_faint))
+            } else {
+                PopupItem::new(i.to_string(), e.name.clone())
+            }
+        })
+        .collect();
+    PopupList::new("paths", "composer")
+        .anchored("composer", Side::Top, Align::Start, 6.0)
+        .width(460.0)
+        .items(items)
+        .active(Some(active))
+        .label("Files")
+        .on_active(|s: &mut App, i| s.hover_path(i))
+        .on_choose(|s: &mut App, id, _| s.choose_path(id.parse().unwrap_or(0)))
         .build(k, layer);
 }
