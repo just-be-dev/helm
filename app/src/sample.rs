@@ -3180,4 +3180,3 @@ pub fn avatars_letters(s: &mut App) {
     crate::avatar::set_style(crate::avatar::Style::Letter);
     dispatch(s);
 }
-
