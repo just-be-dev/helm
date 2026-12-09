@@ -519,6 +519,14 @@ impl App {
             let id = id.clone();
             self.load_agent(&id);
         }
+        // A new progress line: the open thread's header shows it (no reload).
+        if event.kind == "thread.progress"
+            && let (Some(open), Some(thread), Some(progress)) = (&mut self.thread, &event.thread_id, &event.progress)
+            && &open.id == thread
+            && let Some(read) = &mut open.read
+        {
+            read.thread.progress = Some(progress.clone());
+        }
         if let (Some(open), Some(thread)) = (&self.thread, &event.thread_id)
             && &open.id == thread
             && matches!(event.kind.as_str(), "thread.state" | "thread.reply" | "agent.reply")

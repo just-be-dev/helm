@@ -255,6 +255,20 @@ export const WorktreeInfo = MutableStruct({
 }).annotate({ identifier: "WorktreeInfo" });
 export interface WorktreeInfo extends Schema.Schema.Type<typeof WorktreeInfo> {}
 
+/**
+ * A thread's latest progress line (`thread.progress`): a one-line status for the user, e.g.
+ * "tests green, taking screenshot", optionally with an image (a first screenshot). For the user
+ * only: it does not wake the agent.
+ */
+export const ThreadProgress = MutableStruct({
+	text: Schema.String,
+	/** Absolute path of an image file (png, jpeg, gif, webp). */
+	image: Schema.optionalKey(Schema.String),
+	/** ISO time it was set. */
+	at: Schema.String,
+}).annotate({ identifier: "ThreadProgress" });
+export interface ThreadProgress extends Schema.Schema.Type<typeof ThreadProgress> {}
+
 export const Thread = MutableStruct({
 	/** e.g. "board-12" for thread, "board-agent" for the agent's own thread. */
 	id: Schema.String,
@@ -307,6 +321,8 @@ export const Thread = MutableStruct({
 	waitingForNetwork: Schema.optionalKey(Schema.String),
 	/** The network error that stopped it, one line (with `waitingForNetwork`). */
 	networkError: Schema.optionalKey(Schema.String),
+	/** The thread's latest progress line (`thread.progress`); kept until the next one. */
+	progress: Schema.optionalKey(ThreadProgress),
 	usage: ThreadUsage,
 	createdAt: Schema.String,
 	updatedAt: Schema.String,

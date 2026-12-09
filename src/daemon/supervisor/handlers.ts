@@ -65,8 +65,12 @@ import {
 	THINKING_LEVELS,
 	type ThinkingLevel,
 	type Thread,
+	type ThreadProgress,
 	type ThreadState,
 } from "../../protocol/model.ts";
+
+/** Longest progress line helmd keeps (characters). */
+const PROGRESS_MAX_CHARS = 200;
 import { MAIN_PROFILE_ID, type ProfileChoice, type ProfileChoiceBy } from "../../protocol/profiles.ts";
 import { frameSplitPart } from "../../protocol/split.ts";
 import { loadRef, storeImages } from "../../store/attachments.ts";
@@ -1546,6 +1550,22 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		indexReport(ctx, thread, title, path);
 		ctx.publish({ type: "thread.report", agentId: thread.agentId, threadId: thread.id, title, path });
 		return { path };
+	});
+
+	reg.register("thread.progress", (params, h) => {
+		const thread = scopedThread(h, params.threadId, "write");
+		const text = requireString(params.text, "text").replace(/\s+/g, " ").trim().slice(0, PROGRESS_MAX_CHARS);
+		const progress: ThreadProgress = { text, at: new Date().toISOString() };
+		if (params.image !== undefined) {
+			const image = requireString(params.image, "image");
+			if (!isAbsolute(image)) throw invalidParams("image must be an absolute path");
+			if (!existsSync(image)) throw invalidParams(`no file at ${image}`);
+			progress.image = image;
+		}
+		store.updateThread(thread.id, { progress });
+		// For the user only: no agent is woken (nothing delivers this event to an agent).
+		ctx.publish({ type: "thread.progress", agentId: thread.agentId, threadId: thread.id, progress });
+		return { progress };
 	});
 
 	reg.register("thread.ask", async (params, h) => {

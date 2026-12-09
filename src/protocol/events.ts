@@ -25,6 +25,7 @@ import {
 	Schedule,
 	Thread,
 	ThreadPause,
+	ThreadProgress,
 	ThreadState,
 	ThreadUsage,
 } from "./model.ts";
@@ -244,6 +245,16 @@ export const ThreadReportEvent = MutableStruct({
 	path: Schema.String,
 }).annotate({ identifier: "ThreadReportEvent" });
 export interface ThreadReportEvent extends Schema.Schema.Type<typeof ThreadReportEvent> {}
+
+/** A thread set its progress line (`thread.progress`). For the user: agents are not woken by it. */
+export const ThreadProgressEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("thread.progress"),
+	agentId: Schema.String,
+	threadId: Schema.String,
+	progress: ThreadProgress,
+}).annotate({ identifier: "ThreadProgressEvent" });
+export interface ThreadProgressEvent extends Schema.Schema.Type<typeof ThreadProgressEvent> {}
 
 /**
  * An agent handed something off to another (DESIGN.md "Handoffs"): helmd wrote `handoff.path` in
@@ -509,6 +520,7 @@ export const HelmEvent = Schema.Union([
 	ThreadStateEvent,
 	ThreadReplyEvent,
 	ThreadReportEvent,
+	ThreadProgressEvent,
 	ThreadArchivedEvent,
 	DigestChangedEvent,
 	TaskChangedEvent,
@@ -547,6 +559,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"thread.state",
 	"thread.reply",
 	"thread.report",
+	"thread.progress",
 	"thread.archived",
 	"digest.changed",
 	"task.changed",

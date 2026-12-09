@@ -454,6 +454,9 @@ export class ActivityTracker {
 			costUsd: t ? Math.round(t.costUsd * 1e6) / 1e6 : 0,
 			recent: t ? t.steps.slice(-steps).map((s) => ({ ...s })) : [],
 		};
+		// The progress line of this run only: one from an earlier run would be stale.
+		const since = t?.runStartedAt;
+		if (thread.progress && (!since || thread.progress.at >= since)) out.progress = { ...thread.progress };
 		const live = t && !t.runEndedAt && thread.state === "running";
 		if (t?.runStartedAt) out.runStartedAt = t.runStartedAt;
 		if (t?.runEndedAt) out.runEndedAt = t.runEndedAt;

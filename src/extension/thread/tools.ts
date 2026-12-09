@@ -6,6 +6,7 @@
  */
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { isAbsolute, resolve } from "node:path";
 import { Type } from "typebox";
 import {
 	ARTIFACT_REPLY_TOOL_NAME,
@@ -215,6 +216,37 @@ function reviewReply(ctx: ThreadToolContext) {
 	});
 }
 
+const PROGRESS_TOOL_NAME = "progress";
+
+/** `progress`: a one-line status the user sees in the Helm app while the thread works (`thread.progress`). */
+function progress(ctx: ThreadToolContext) {
+	return defineHelmTool({
+		name: PROGRESS_TOOL_NAME,
+		label: "Progress",
+		description: `Show the user a one-line status of your work in the Helm app, e.g. "plan made: 3 files to change", "first build green", "tests green, taking screenshot". Optionally attach an image (a first screenshot), shown as a thumbnail. Only the latest line is kept.
+
+Call it at milestones (plan made, first build green, tests green, screenshot taken), not for every step. It is for the user only: your agent is not woken or told, so it does not replace your final report.`,
+		promptSnippet: "Show the user a one-line progress status (optionally a screenshot) at milestones",
+		parameters: Type.Object({
+			text: Type.String({ description: 'One short line, e.g. "tests green, taking screenshot".' }),
+			image: Type.Optional(
+				Type.String({
+					description: "An image file (png, jpeg, gif, webp), relative to your working directory or absolute.",
+				}),
+			),
+		}),
+		async execute(_id, params, _signal, _update, tool) {
+			const request: { text: string; image?: string; threadId?: string } = { text: params.text };
+			if (params.image !== undefined) {
+				request.image = isAbsolute(params.image) ? params.image : resolve(tool?.cwd ?? process.cwd(), params.image);
+			}
+			if (ctx.threadId) request.threadId = ctx.threadId;
+			const result = await callHelm(ctx.client, "thread.progress", request);
+			return textResult(`Progress shown to the user: ${result.progress.text}`, result);
+		},
+	});
+}
+
 export function threadTools(ctx: ThreadToolContext): ToolDefinition[] {
 	// SAFETY: each definition is fully typed by defineHelmTool; the array only erases the per-tool parameter types.
 	return [
@@ -223,6 +255,7 @@ export function threadTools(ctx: ThreadToolContext): ToolDefinition[] {
 		artifactPublish(ctx),
 		artifactReply(ctx),
 		shareFile(ctx),
+		progress(ctx),
 		proposeCommand(ctx),
 		historySearch(ctx, "thread"),
 		historyRead(ctx),
@@ -238,6 +271,7 @@ export const THREAD_TOOL_NAMES = [
 	ARTIFACT_TOOL_NAME,
 	ARTIFACT_REPLY_TOOL_NAME,
 	SHARE_FILE_TOOL_NAME,
+	PROGRESS_TOOL_NAME,
 	COMMAND_TOOL_NAME,
 	HISTORY_SEARCH_TOOL_NAME,
 	HISTORY_READ_TOOL_NAME,
