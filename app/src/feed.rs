@@ -2233,6 +2233,21 @@ mod tests {
     }
 
     #[test]
+    fn the_review_button_on_a_needs_you_item_opens_the_review_fullscreen() {
+        let mut rt = scene(|s| {
+            crate::sample::feed(s);
+            let status = s.status.as_mut().expect("feed sets status");
+            let n = status.agents.iter_mut().flat_map(|a| a.digest.needs_you.iter_mut()).find(|n| n.id == "n1").expect("n1");
+            n.link = Some("helm://review/board-3".into());
+        });
+        click(&mut rt, "need-board-n1-review");
+        let r = rt.state.review.as_ref().expect("review opened");
+        assert_eq!(r.thread_id, "board-3");
+        assert_eq!(r.item_id.as_deref(), Some("n1"));
+        assert!(r.full, "fullscreen");
+    }
+
+    #[test]
     fn a_done_talk_is_one_row_that_expands_and_opens_its_thread() {
         let mut rt = scene(crate::sample::feed);
         // Docs' changelog talk: done (docs-2 finished, nothing open), so a compact row with its chip.

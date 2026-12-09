@@ -459,8 +459,9 @@ fn short(sha: &str) -> &str {
 }
 
 impl App {
-    /// Open a thread's review in the panel (closing an artifact there). `item_id`: the needs-you
-    /// item it was opened from, which the verdict answers.
+    /// Open a thread's review fullscreen (closing an artifact in the panel); Esc or the exit
+    /// button drop back to the panel. `item_id`: the needs-you item it was opened from, which the
+    /// verdict answers.
     pub fn open_review(&mut self, thread_id: &str, item_id: Option<String>) {
         if self.review.as_ref().is_some_and(|r| r.thread_id == thread_id) {
             if item_id.is_some()
@@ -468,12 +469,17 @@ impl App {
             {
                 r.item_id = item_id;
             }
+            if let Some(r) = self.review.as_mut() {
+                r.full = true;
+            }
             self.inspector.set_open(true);
             return;
         }
         self.artifacts.panel = None;
         self.artifacts.full.on = false;
-        self.review = Some(Review::new(thread_id, item_id));
+        let mut review = Review::new(thread_id, item_id);
+        review.full = true;
+        self.review = Some(review);
         self.inspector.set_open(true);
         // A diff wants room: the panel opens at its widest.
         let max = self.inspector.max_width();
@@ -2261,10 +2267,11 @@ mod tests {
     }
 
     #[test]
-    fn a_review_link_opens_the_review_in_the_panel() {
+    fn a_review_link_opens_the_review_fullscreen() {
         let mut s = App::default();
         s.open_link("helm://review/b-3");
         assert_eq!(s.review.as_ref().map(|r| r.thread_id.as_str()), Some("b-3"));
+        assert!(s.is_review_expanded());
         assert!(s.artifacts.panel.is_none());
         assert_eq!(s.calls.borrow()[0].0, "review.get");
     }
@@ -2275,7 +2282,9 @@ mod tests {
         let ev = |key: Key, shift: bool, cmd: bool| KeyEvent { key, mods: rune::Mods { shift, cmd, ..Default::default() } };
         let esc = ev(Key::Escape, false, false);
         let toggle = ev(Key::Command('f'), true, true);
-        assert!(!s.is_review_expanded() && !s.expand_key(&esc), "Esc does nothing in the panel");
+        assert!(s.is_review_expanded(), "a review opens fullscreen");
+        assert!(s.expand_key(&esc) && !s.is_review_expanded(), "Esc drops to the panel");
+        assert!(!s.expand_key(&esc), "Esc does nothing in the panel");
         assert!(s.expand_key(&toggle) && s.is_review_expanded(), "⇧⌘F expands");
         // J still steps in fullscreen.
         assert!(s.review_key(&ev(Key::Text("j".into()), false, false)));

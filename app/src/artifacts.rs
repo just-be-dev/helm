@@ -259,11 +259,7 @@ impl App {
     /// Esc or the exit button drop back to the panel, as after ⇧⌘F.
     pub fn open_link_expanded(&mut self, url: &str) {
         if let Some(thread) = crate::review::parse_link(url) {
-            self.open_review(&thread, None);
-            if let Some(r) = self.review.as_mut() {
-                r.full = true;
-            }
-            return;
+            return self.open_review(&thread, None);
         }
         let Some(t) = parse_link(url) else { return crate::links::open(url) };
         self.open_artifact_expanded(t);

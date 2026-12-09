@@ -2816,6 +2816,8 @@ fn review_open(s: &mut App, step: crate::review::Step) {
     review_need(s);
     s.open_review("board-3", Some("n-review".into()));
     let r = s.review.as_mut().expect("open_review sets it");
+    // The panel scenes show the review docked; `review_full` expands it again.
+    r.full = false;
     r.got = Some(review_got());
     for h in review_hunks() {
         r.hunks.insert(h.id.clone(), h);
