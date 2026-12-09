@@ -4,7 +4,7 @@ use crate::activity;
 use crate::state::App;
 use crate::ui;
 use crate::view::dot;
-use rune::{Color, El, col, row, text};
+use rune::{Color, El, ScrollSpec, col, row, text};
 use rune_kit::{Badge, BadgeVariant, Kit, Spinner};
 
 /// What running threads do now, above the composer: one row each (who, doing now, elapsed and
@@ -22,8 +22,8 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
         .child(Spinner::new().size(10.0).color(k.c.icon_muted).build(k))
         .child(ui::line(text(activity::strip_title(&s.activity)).font(k.ty.small_medium).color(k.c.text_muted)));
     let mut list = col().key("activity").role("group").label("Activity").w_full().gap(2.0).px(12.0).py(8.0).child(head);
-    const MAX_ROWS: usize = 5;
-    for a in s.activity.iter().take(MAX_ROWS) {
+    let mut rows = col().w_full().gap(2.0);
+    for a in &s.activity {
         let id = a.thread_id.clone();
         let selected = s.thread.as_ref().is_some_and(|o| o.id == a.thread_id);
         let doing_color = if a.quiet() { k.c.text_faint } else { k.c.text_base };
@@ -47,11 +47,39 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
         let r = r
             .child(text(if a.paused() { String::new() } else { a.doing.clone() }).font(k.ty.small).color(doing_color).truncate().grow(1.0).shrink())
             .child(text(a.info(now)).font(k.ty.small.mono()).color(k.c.text_faint).truncate().max_w(120.0).shrink());
-        list = list.child(r);
+        rows = rows.child(r);
     }
-    if s.activity.len() > MAX_ROWS {
-        list = list.child(text(format!("{} more running", s.activity.len() - MAX_ROWS)).font(k.ty.small).color(k.c.text_faint).px(6.0));
-    }
+    // Every running and queued thread shows; past about ten rows the list scrolls, so Dispatch keeps its room.
+    list = list.child(if s.activity.len() > 10 { rows.max_h(270.0).scroll(ScrollSpec::default()) } else { rows });
     let boxed = list.max_w(820.0).radius(k.radius.lg).fill(k.c.surface_weak).border(1.0, k.c.border_weak);
     Some(col().w_full().items_center().px(20.0).pt(6.0).child(boxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activity::ThreadActivity;
+    use rune::{Env, Runtime};
+
+    fn settle(rt: &mut Runtime<App>) {
+        for i in 0..4 {
+            rt.frame(if i == 0 { 1.0 / 60.0 } else { 0.25 });
+        }
+    }
+
+    fn threads(n: usize) -> Vec<ThreadActivity> {
+        (0..n).map(|i| ThreadActivity { thread_id: format!("t-{i}"), doing: "thinking".into(), ..Default::default() }).collect()
+    }
+
+    #[test]
+    fn every_active_thread_shows_without_a_cap() {
+        let mut s = App::default();
+        s.activity = threads(12);
+        let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+        settle(&mut rt);
+        for i in 0..10 {
+            assert!(rt.find(&format!("activity-t-{i}")).is_some(), "row {i} shown");
+        }
+        assert!(rt.find("activity-more").is_none(), "no expand button");
+    }
 }
