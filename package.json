@@ -65,7 +65,7 @@
 		"fast-check": "^4.11.0",
 		"typebox": "1.4.8",
 		"typescript": "7.0.2",
-		"vitest": "^4.1.12"
+		"vitest": "^5.1.2"
 	},
 	"dependencies": {
 		"effect": "4.2.1"
