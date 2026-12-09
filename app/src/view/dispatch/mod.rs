@@ -68,9 +68,9 @@ pub(in crate::view) fn dispatch_pane(s: &App, k: &Kit) -> El {
 
 pub(crate) fn empty_dispatch(s: &App, k: &Kit) -> El {
     let lead = if s.status.as_ref().is_some_and(|st| !st.agents.is_empty()) {
-        "Say what you need. Helm sends it to the agent it belongs to, or asks."
+        "Say what you need. Helm sends it to the captain it belongs to, or asks."
     } else {
-        "No agents yet. Tell Helm what you want to work on, for example: \"Set up a agent for the docs in ~/code/site\"."
+        "No captains yet. Tell Helm what you want to work on, for example: \"Set up a captain for the docs in ~/code/site\"."
     };
     col()
         .key("empty")
@@ -79,6 +79,6 @@ pub(crate) fn empty_dispatch(s: &App, k: &Kit) -> El {
         .gap(10.0)
         .items_center()
         .child(rune::icon(&WHEEL, 28.0).color(k.c.icon_faint))
-        .child(ui::line(text("One thread for many agents").font(k.ty.body_medium).color(k.c.text_base)))
+        .child(ui::line(text("One thread for many captains").font(k.ty.body_medium).color(k.c.text_base)))
         .child(ui::para(text(lead).font(k.ty.ui).color(k.c.text_muted)).max_w(460.0))
 }

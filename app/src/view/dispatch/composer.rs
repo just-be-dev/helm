@@ -48,10 +48,10 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         // A complete leading `@name` or mentions anywhere: where it goes, or that sending creates an agent.
         let (hint, color) = match address {
             Address::Match(name) => (format!("→ {name}"), k.c.text_accent),
-            Address::Create(name) => (format!("creates agent “{name}”"), k.c.warning.icon),
+            Address::Create(name) => (format!("creates captain “{name}”"), k.c.warning.icon),
             Address::Archived(name) => (format!("@{name} is archived: /agent unarchive it first"), k.c.danger.icon),
             Address::Ambiguous(ids) => (format!("matches {}: Helm will ask which", ids.join(", ")), k.c.warning.icon),
-            Address::Several(names) => (format!("mentions {}: Orchestrator decides", names.join(", ")), k.c.warning.icon),
+            Address::Several(names) => (format!("mentions {}: Admiral decides", names.join(", ")), k.c.warning.icon),
         };
         actions = actions.child(text(hint).key("composer-address").font(k.ty.small).color(color).truncate().grow(1.0).shrink());
     } else if let Some(n) = &s.notice {
@@ -228,7 +228,7 @@ pub(in crate::view) fn mention_popup(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .width(460.0)
         .items(items)
         .active(Some(active))
-        .label("Agents")
+        .label("Captains")
         .on_active(|s: &mut App, i| s.hover_mention(i))
         .on_choose(|s: &mut App, id, _| s.choose_mention(id.parse().unwrap_or(0)))
         .build(k, layer);

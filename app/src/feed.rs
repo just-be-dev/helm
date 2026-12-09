@@ -1311,7 +1311,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             part = part.child(pending_line(s, k, &ikey, d, q));
         }
         if let Some(error) = &d.error {
-            part = part.child(ui::para(text(format!("Incomplete: the agent's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
+            part = part.child(ui::para(text(format!("Incomplete: the captain's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
         }
         body = body.child(part);
     }
@@ -1340,11 +1340,11 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         if item.stop_reason.is_some() {
             let why = item.error_message.clone().unwrap_or_else(|| item.stop_reason.clone().unwrap_or_default());
             let (note, ink) = if item.network {
-                ("No network: Orchestrator answers when it is back.".to_string(), k.c.text_faint)
+                ("No network: Admiral answers when it is back.".to_string(), k.c.text_faint)
             } else if item.stop_reason.as_deref() == Some("aborted") {
                 ("Stopped.".to_string(), k.c.text_faint)
             } else {
-                (format!("The Orchestrator model failed: {why}"), k.c.danger.icon)
+                (format!("The Admiral model failed: {why}"), k.c.danger.icon)
             };
             part = part.child(ui::para(text(note).font(k.ty.small).color(ink)).selectable(true));
         }
@@ -1367,7 +1367,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         has_extras = true;
         extras = extras.child(
             small_button("Move…", ButtonVariant::Outline)
-                .help("The router guessed this agent: send the message to another one (/reroute)")
+                .help("The router guessed this captain: send the message to another one (/reroute)")
                 .on_press(|s: &mut App| s.move_last())
                 .build(k)
                 .key(format!("{key}-move")),
@@ -1463,7 +1463,7 @@ fn needs_item(s: &App, k: &Kit, item: &DispatchItem, d: &NeedsYouDetails, card: 
             if card.state == ItemState::Open {
                 "pinned below".into()
             } else {
-                "answered, waiting for the agent".into()
+                "answered, waiting for the captain".into()
             }
         }
         (None, _) => {
@@ -1584,7 +1584,7 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
         let mut title = vec![if open > 0 { format!("{open} need{} your call", if open == 1 { "s" } else { "" }) } else { String::new() }];
         let answered = list.len() - open;
         if answered > 0 {
-            title.push(format!("{answered} answered, waiting for the agent"));
+            title.push(format!("{answered} answered, waiting for the captain"));
         }
         title.retain(|t| !t.is_empty());
         c = c.child(
@@ -1795,7 +1795,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         let (glyph, words, help) = if expanded {
             (&glyphs::CHEVRON_UP, "Less", "Back to one line")
         } else {
-            (&glyphs::CHEVRON_DOWN, "Why?", "The agent's context and what each option changes")
+            (&glyphs::CHEVRON_DOWN, "Why?", "The captain's context and what each option changes")
         };
         acts = acts.child(
             small_button(words, ButtonVariant::GhostMuted)
@@ -1811,7 +1811,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         acts = acts.child(
             small_button("Open conversation", ButtonVariant::GhostMuted)
                 .icon(&CONVERSATION)
-                .help("The agent's conversation, at the turn that asked this")
+                .help("The captain's conversation, at the turn that asked this")
                 .on_press(move |s: &mut App| s.open_need_source(&c2, &source))
                 .build(k)
                 .key(format!("{key}-open-conversation")),
@@ -1823,7 +1823,7 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         acts = acts.child(
             small_button("Cancel plan", ButtonVariant::GhostMuted)
                 .disabled(!s.connected())
-                .help("Drop the document's open decisions and tell the agent not to act on them")
+                .help("Drop the document's open decisions and tell the captain not to act on them")
                 .on_press(move |s: &mut App| s.cancel_plan_start(&c2, &a2, &title, None))
                 .build(k)
                 .key(format!("{key}-cancel-plan")),
@@ -2316,7 +2316,7 @@ mod tests {
             assert!(!src.chars().any(|c| c as u32 > 0xFFFF || c == '\u{FFFD}'), "an astral-plane character (emoji)");
         }
         let d = RoutedDetails { agent_name: "Helm".into(), step: "escalation".into(), images: vec![Default::default()], ..Default::default() };
-        assert_eq!(view::route_label(&d), "→ Helm · Orchestrator model · 1 image");
+        assert_eq!(view::route_label(&d), "→ Helm · Admiral model · 1 image");
     }
 
     fn question(status: &str) -> serde_json::Value {
