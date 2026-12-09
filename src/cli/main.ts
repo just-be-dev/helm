@@ -285,7 +285,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	routing: ["range"],
 	cloudflare: ["account", "client-id", "no-browser", "timeout"],
 	worktrees: ["remove", "all"],
-	dispatch: [],
+	orchestrator: [],
 	mcp: ["disable", "enable", "inherit", "reset"],
 	app: [],
 	browser: [],
@@ -293,7 +293,8 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 
 /** Command names from before a rename, still accepted and not listed in the usage: old name → current. */
 const COMMAND_ALIASES: Readonly<Record<string, string>> = {
-	bridge: "dispatch",
+	bridge: "orchestrator",
+	dispatch: "orchestrator",
 	charter: "profile",
 	captain: "agent",
 	captains: "agents",
@@ -658,7 +659,6 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			expectArgs(rest, 0, "helm app");
 			return appCommand(io);
 		case "orchestrator":
-		case "dispatch":
 			expectArgs(rest, 1, "helm orchestrator status|stop");
 			return dispatchCommand(io, rest[0], { json });
 		case "cloudflare": {

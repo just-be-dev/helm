@@ -95,8 +95,9 @@ describe("legacy names: CLI", () => {
 			return { env: {}, out, stdout: (t) => out.push(t), stderr: () => {}, readStdin: async () => "" };
 		};
 		// A bad action fails in the dispatch command itself (before connecting), not as an unknown command.
-		await assert.rejects(runCli(["bridge", "nope"], io()), /usage: helm dispatch status\|stop/u);
-		await assert.rejects(runCli(["dispatch", "nope"], io()), /usage: helm dispatch status\|stop/u);
+		await assert.rejects(runCli(["bridge", "nope"], io()), /usage: helm orchestrator status\|stop/u);
+		await assert.rejects(runCli(["dispatch", "nope"], io()), /usage: helm orchestrator status\|stop/u);
+		await assert.rejects(runCli(["orchestrator", "nope"], io()), /usage: helm orchestrator status\|stop/u);
 		const help = io();
 		await runCli(["--help"], help);
 		assert.doesNotMatch(help.out.join(""), /bridge/iu, "the alias is not listed");
