@@ -1296,6 +1296,17 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
         let id = cm.id.clone();
         card = card.hover_fill(k.c.surface_raised_hover).on_press(move |s: &mut App, tx: &mut Tx| s.comment_show(&id, tx));
     }
+    if !sent && editing.is_none() {
+        // Return on a focused (pressed) draft edits it; Space stays the panel's (a video plays).
+        let id = cm.id.clone();
+        card = card.on_key(move |s: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
+            if ev.key != rune::Key::Enter || ev.mods != rune::Mods::default() {
+                return false;
+            }
+            s.comment_edit(&id);
+            true
+        });
+    }
     if question {
         let mut tag = row().w_full().gap(6.0).center_y().child(text("Question").key(format!("{key}-tag")).font(k.ty.small).color(k.c.text_accent));
         if n.unread.contains(&cm.id) {
@@ -1323,8 +1334,18 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
     card = if sent {
         card.child(words)
     } else {
-        let id = cm.id.clone();
-        card.child(col().key(format!("{key}-text")).w_full().label("Edit this comment").on_press(move |s: &mut App| s.comment_edit(&id)).child(words))
+        let (id, enter) = (cm.id.clone(), cm.id.clone());
+        // Return edits the focused text, as a press does; Space stays the panel's (a video plays).
+        let text_el = col().key(format!("{key}-text")).w_full().label("Edit this comment").on_press(move |s: &mut App| s.comment_edit(&id)).on_key(
+            move |s: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
+                if ev.key != rune::Key::Enter || ev.mods != rune::Mods::default() {
+                    return false;
+                }
+                s.comment_edit(&enter);
+                true
+            },
+        );
+        card.child(text_el.child(words))
     };
     let mut meta = row().w_full().gap(4.0).center_y().child(ui::line(text(place(cm, shown, found)).font(k.ty.small).color(k.c.text_faint)).grow(1.0));
     if let Some(at) = &cm.sent_at {

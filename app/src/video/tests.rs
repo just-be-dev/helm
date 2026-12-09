@@ -168,6 +168,63 @@ fn a_composer_with_text_is_kept() {
     assert!(n.error.is_some());
 }
 
+/// Space plays or pauses even with a comment card focused; Return still edits that card; with
+/// the composer focused, Space types.
+#[test]
+fn space_plays_over_a_focused_card_and_types_in_the_composer() {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+    let key = |k: Key| KeyEvent { key: k, mods: Mods::default() };
+    let space = || key(Key::Text(" ".into()));
+    let mut s = panel();
+    for t in [1.0, 2.0] {
+        let m = mark_of(&s, |v| v.range_mark(t, t + 0.5));
+        add(&mut s, m);
+    }
+    s.calls.borrow_mut().clear();
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.on_key = Some(crate::on_key);
+    let settle = |rt: &mut Runtime<App>| {
+        (0..4).for_each(|_| {
+            rt.frame(1.0 / 60.0);
+        })
+    };
+    settle(&mut rt);
+    let toggles = |rt: &Runtime<App>| rt.state.artifacts.panel.as_ref().unwrap().video.as_ref().unwrap().toggles;
+    let composer = |rt: &Runtime<App>| rt.state.artifacts.panel.as_ref().unwrap().notes.composer.is_some();
+    // Press the first card (its time line): it seeks to its comment and takes focus.
+    let (x, y) = rt.find("comment-quote").expect("a card");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.state.artifacts.panel.as_ref().unwrap().video.as_ref().unwrap().now(), 1.0, "the card seeks");
+    assert!(!composer(&rt));
+    // A press leaves focus alone; Tab onto a card, as the ringed card in the report.
+    for _ in 0..80 {
+        if rt.presented_focus_key().is_some_and(|k| k.starts_with("comment-")) {
+            break;
+        }
+        rt.key(key(Key::Tab));
+        settle(&mut rt);
+    }
+    let focused = rt.presented_focus_key().map(str::to_string);
+    assert!(focused.as_deref().is_some_and(|k| k.starts_with("comment-")), "a card has focus: {focused:?}");
+    rt.key(space());
+    settle(&mut rt);
+    assert_eq!(toggles(&rt), 1, "Space plays");
+    assert!(!composer(&rt), "Space does not edit the focused card");
+    rt.key(key(Key::Enter));
+    settle(&mut rt);
+    assert!(composer(&rt), "Return edits it");
+    let before = toggles(&rt);
+    rt.key(space());
+    settle(&mut rt);
+    assert_eq!(toggles(&rt), before, "the composer takes Space");
+    let typed = rt.state.artifacts.panel.as_ref().unwrap().notes.composer.as_ref().unwrap().field.text.to_string();
+    assert!(typed.ends_with(' '), "Space types: {typed:?}");
+}
+
 #[test]
 fn a_card_seeks_to_its_comment() {
     let mut s = panel();

@@ -54,6 +54,9 @@ pub struct Video {
     pub poster: Option<String>,
     /// None in headless runs and tests.
     pub clip: Option<Player>,
+    /// How many times `toggle` ran (tests have no player to ask).
+    #[cfg(test)]
+    pub toggles: u32,
     /// From ffprobe (helmd), for when the player has not said yet.
     pub fps: f64,
     pub duration: f64,
@@ -122,6 +125,10 @@ impl Video {
     }
 
     pub fn toggle(&mut self) {
+        #[cfg(test)]
+        {
+            self.toggles += 1;
+        }
         let Some(c) = &self.clip else { return };
         if c.is_playing() { c.pause() } else { c.play() }
     }
@@ -401,6 +408,13 @@ pub fn on_key(s: &mut App, ev: &KeyEvent) -> bool {
         _ => return false,
     }
     true
+}
+
+/// The artifact panel's own `on_key`: Rune runs it for any focused control inside the panel
+/// (never for a focused text field) before Space presses that control, so a focused comment
+/// card or button does not swallow Space while a video is shown.
+pub fn panel_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
+    on_key(s, ev)
 }
 
 // ---------------------------------------------------------------- view

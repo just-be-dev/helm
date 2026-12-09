@@ -238,7 +238,8 @@ pub fn view(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     let margin = crate::annotate::takes_comments(p) && win_w >= crate::annotate::MARGIN_MIN_W;
     let doc = crate::annotate::document(s, k, cx, p, crate::artifacts::body(s, k, p));
     let body = col().key("artifact-body").w_full().gap(8.0).px(PAD).pt(8.0).pb(48.0).child(doc);
-    let mut page = col().key("artifact-full").w_full().h_full().min_h(0.0).fill(k.c.surface_base).child(title_bar(s, k, cx, p));
+    let mut page =
+        col().key("artifact-full").on_key(crate::video::panel_key).w_full().h_full().min_h(0.0).fill(k.c.surface_base).child(title_bar(s, k, cx, p));
     // After the document is built: the counter reads its matches (`find.rs`).
     let bars: Vec<El> = [crate::find::bar(s, k, p), crate::annotate::bar(s, k, p)].into_iter().flatten().collect();
     if !bars.is_empty() {
