@@ -150,6 +150,8 @@ pub struct Panel {
     pub error: Option<String>,
     /// Markdown, SVG and mermaid: the source instead of the rendered document or the drawing.
     pub show_source: bool,
+    /// The version note shows whole, not folded.
+    pub note_open: bool,
     /// A markdown artifact's comments (`annotate.rs`).
     pub notes: crate::annotate::Notes,
     /// A markdown artifact's `::decision` answers (`decide.rs`).
@@ -563,10 +565,11 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
             .key("artifact-close"),
     );
 
-    let mut meta = col().key("artifact-meta").w_full().gap(6.0).px(12.0).pb(8.0);
+    let mut meta = col().key("artifact-meta").w_full().gap(8.0).px(12.0).pb(8.0);
     if let Some(g) = &p.got {
         let v = &g.version;
-        let mut line = vec![format!("v{} of {}", v.version, g.artifact.version)];
+        let (n, latest) = (v.version, g.artifact.version);
+        let mut line = vec![format!("v{n} of {latest}")];
         if !v.thread_id.is_empty() {
             line.push(s.thread_name(&g.artifact.agent_id, &v.thread_id));
         }
@@ -574,9 +577,35 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
         if !day.is_empty() {
             line.push(day);
         }
-        meta = meta.child(ui::para(text(line.join(" · ")).font(k.ty.small).color(k.c.text_faint)));
-        if let Some(note) = v.note.as_deref().filter(|n| !n.is_empty()) {
-            meta = meta.child(ui::para(text(note.to_string()).font(k.ty.small).color(k.c.text_muted)));
+        // One secondary line; the version steps sit at its end, as in the full-screen bar.
+        let step = |label: &str, key: &str, help: &str, to: u32, on: bool| {
+            Button::new(label)
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .help(help.to_string())
+                .disabled(!on)
+                .on_press(move |s: &mut App| s.open_version(to))
+                .build(k)
+                .key(key.to_string())
+        };
+        let mut info = row()
+            .key("artifact-meta-line")
+            .w_full()
+            .gap(2.0)
+            .center_y()
+            .child(text(line.join(" · ")).key("artifact-meta-text").font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink());
+        if latest > 1 {
+            info = info.child(step("‹", "artifact-older", "Older version", n.saturating_sub(1), n > 1)).child(step(
+                "›",
+                "artifact-newer",
+                "Newer version",
+                n + 1,
+                n < latest,
+            ));
+        }
+        meta = meta.child(info);
+        if let Some(note) = v.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            meta = meta.child(version_note(k, p, note));
         }
     } else if let Some(f) = &p.file {
         meta = meta.child(copy_path(k, p, &f.path, k.ty.small.mono(), "artifact-path"));
@@ -596,6 +625,40 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
         panel = panel.child(bar);
     }
     panel.child(crate::fullscreen::scroller(s, body))
+}
+
+/// Past this many characters or lines a version note folds to a few lines.
+const NOTE_FOLD_CHARS: usize = 160;
+const NOTE_FOLD_H: f32 = 72.0;
+
+/// The publisher's note on this version: markdown on a muted ground with a rule at its left,
+/// folded to a few lines behind "Show more" when it is long.
+fn version_note(k: &Kit, p: &Panel, note: &str) -> El {
+    let long = note.chars().count() > NOTE_FOLD_CHARS || note.lines().count() > 3;
+    let folded = long && !p.note_open;
+    let mut md = col()
+        .key("artifact-note-text")
+        .w_full()
+        .child(crate::links::markdown(note.to_string()).style(crate::feed::compact_markdown(k)).selectable(true).build(k));
+    if folded {
+        md = md.max_h(NOTE_FOLD_H).clip_fade(0.0, 0.0, 0.0, 14.0);
+    }
+    let mut body = col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(md);
+    if long {
+        let label = if p.note_open { "Show less" } else { "Show more" };
+        body = body.child(small_button(k, label, "artifact-note-toggle", |s| {
+            if let Some(p) = s.artifacts.panel.as_mut() {
+                p.note_open = !p.note_open;
+            }
+        }));
+    }
+    row()
+        .key("artifact-note")
+        .w_full()
+        .radius(4.0)
+        .fill(k.c.surface_weak)
+        .child(el().w(2.0).fill(k.c.border_base))
+        .child(col().grow(1.0).shrink().min_w(0.0).px(10.0).py(6.0).child(body))
 }
 
 fn small_button(k: &Kit, label: &str, key: &str, f: impl Fn(&mut App) + 'static) -> El {
@@ -665,22 +728,11 @@ pub fn header_icons(k: &Kit, p: &Panel) -> Vec<El> {
     v
 }
 
-/// Older / newer and open in the browser or Preview; None when there are none. (The source
+/// Open in the browser or Preview; None when there are none. (The source
 /// view is full screen's; comment and reveal are header icons.)
 fn actions(k: &Kit, p: &Panel) -> Option<El> {
     let mut any = false;
     let mut r = row().key("artifact-actions").w_full().gap(4.0).flex_wrap().center_y();
-    if let Some(g) = &p.got {
-        let (v, latest) = (g.version.version, g.artifact.version);
-        if v > 1 {
-            any = true;
-            r = r.child(small_button(k, "‹ Older", "artifact-older", move |s| s.open_version(v - 1)));
-        }
-        if v < latest {
-            any = true;
-            r = r.child(small_button(k, "Newer ›", "artifact-newer", move |s| s.open_version(v + 1)));
-        }
-    }
     if let Some(path) = p.path().map(str::to_string) {
         // Pages open in the browser; the other kinds are shown here already.
         if p.kind == "html" {

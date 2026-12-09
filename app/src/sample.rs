@@ -1873,6 +1873,8 @@ pub fn agent_rename(s: &mut App) {
 
 // ---------------------------------------------------------------- artifacts
 
+const LONG_NOTE: &str = "v2, per comment (all v1 times):\n- 0:02.1 (roll-up): removed the stray title card and re-timed the logo so it lands on the beat\n- 0:04.0 (logo): eased the logo in over six frames instead of popping it\n- 0:08.0 (outro): cut the outro from four seconds to about one\n- 0:10.5 (tagline): enlarged the tagline so it reads on a phone";
+
 fn sample_artifact(id: &str, title: &str, kind: &str, versions: u32, thread: &str) -> crate::protocol::Artifact {
     let ext = match kind {
         "markdown" => "md",
@@ -1885,7 +1887,7 @@ fn sample_artifact(id: &str, title: &str, kind: &str, versions: u32, thread: &st
         .map(|v| {
             json!({ "version": v, "threadId": thread, "title": title, "kind": kind, "file": format!("v{v}.{ext}"), "bytes": 2048,
                     "mimeType": "text/plain", "createdAt": format!("2026-11-24T1{v}:00:00Z"),
-                    "note": if v > 1 { Some("Reworked the retry section after the CI run.") } else { None } })
+                    "note": if v > 1 { Some(if kind == "video" { LONG_NOTE } else { "Reworked the retry section after the CI run." }) } else { None } })
         })
         .collect();
     serde_json::from_value(json!({

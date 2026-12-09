@@ -665,7 +665,7 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
         .child(frame(s, k, cx, p, v, shown))
         .child(timeline(k, cx, p, v, shown))
         .child(controls(k, v))
-        .child(ui::para(text(hint).font(k.ty.small).color(k.c.text_faint)));
+        .child(ui::para(text(hint).font(k.ty.text_xsmall).color(k.c.text_faint)));
     if let Some(c) = n.composer.as_ref().filter(|c| c.editing.is_none()) {
         let mut card = crate::annotate::new_card(k, c, crate::annotate::NEW_KEY);
         if c.video.is_some() {
