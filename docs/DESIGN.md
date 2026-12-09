@@ -387,8 +387,9 @@ line starting "UI question from the Helm app" or "UI question follow-up from the
 change-and-question annotations do not count) never reaches the agent's conversation: helmd's
 `agent.send` answers it in a one-prompt Pi session (`src/daemon/supervisor/ui-questions.ts`) on
 `models.question` (default `pi-sub-anthropic/claude-sonnet-5-5`, thinking `models.questionThinking`,
-default `low`), with only `read,grep,find,ls`, no extensions or context files, in the agent's
-`projectDir` (else its thread's cwd). The answer is published as the agent's `agent.reply` with
+default `low`), with only `read,grep,find,ls` (never bash: a UI question must not run commands;
+bash, edit and write are also excluded explicitly), no extensions or context files, in the agent's
+`projectDir` (else its thread's cwd), stopped after a hard 5-minute limit (`QUESTION_TIMEOUT_MS`). The answer is published as the agent's `agent.reply` with
 `inReplyTo` = the message id, so the feed and the pin's card work unchanged; a failure is a reply
 with `error`. A follow-up starts a new session: its text already carries the earlier exchange
 (the reply marker's context). *Decided:* a one-shot child, not a thread: nothing to archive, no

@@ -26,11 +26,16 @@ export function isUiQuestion(text: string): boolean {
 	return QUESTION.test(text);
 }
 
-/** Read-only tools, nothing from the user's Pi setup. */
+/** The only tools a question session has. Never bash: a UI question must not run commands. */
+export const QUESTION_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
+
+/** Read-only tools, nothing from the user's Pi setup. Passed after `pi.extraArgs`, so they win. */
 export const QUESTION_PI_ARGS: readonly string[] = [
 	"--no-extensions",
 	"--tools",
-	"read,grep,find,ls",
+	QUESTION_TOOLS.join(","),
+	"--exclude-tools",
+	"bash,edit,write",
 	"--no-skills",
 	"--no-context-files",
 	"--no-prompt-templates",
@@ -38,7 +43,8 @@ export const QUESTION_PI_ARGS: readonly string[] = [
 	"--no-mcp",
 ];
 
-const TIMEOUT_MS = 5 * 60_000;
+/** Hard limit per question, Pi's start included; the child is stopped when it is reached. */
+export const QUESTION_TIMEOUT_MS = 5 * 60_000;
 
 export function questionSystemPrompt(agent: Agent, cwd: string): string {
 	return [
@@ -60,8 +66,8 @@ export interface QuestionRun {
 }
 
 /** Answer in the background; always ends with an `agent.reply` (the answer or the error). */
-export function answerUiQuestion(ctx: DaemonContext, q: QuestionRun): Promise<void> {
-	return runQuestion(ctx, q).then(
+export function answerUiQuestion(ctx: DaemonContext, q: QuestionRun, timeoutMs = QUESTION_TIMEOUT_MS): Promise<void> {
+	return runQuestion(ctx, q, timeoutMs).then(
 		(r) => publish(ctx, q, r.text, undefined, r.costUsd),
 		(error) => publish(ctx, q, "", errorMessage(error), 0),
 	);
@@ -85,7 +91,11 @@ function publish(ctx: DaemonContext, q: QuestionRun, text: string, error: string
 	ctx.publish(event);
 }
 
-async function runQuestion(ctx: DaemonContext, q: QuestionRun): Promise<{ text: string; costUsd: number }> {
+async function runQuestion(
+	ctx: DaemonContext,
+	q: QuestionRun,
+	timeoutMs: number,
+): Promise<{ text: string; costUsd: number }> {
 	const config = ctx.config();
 	const model = parseModelRef(config.models.question);
 	if (!model) throw new Error(`models.question "${config.models.question}" is not "provider/id"`);
@@ -101,19 +111,22 @@ async function runQuestion(ctx: DaemonContext, q: QuestionRun): Promise<{ text: 
 		thinking: config.models.questionThinking,
 		env: { [ENV.role]: "" },
 		command: piBin && piBin.length > 0 ? piBin : config.pi.command,
-		extraArgs: [...QUESTION_PI_ARGS, ...config.pi.extraArgs],
+		extraArgs: [...config.pi.extraArgs, ...QUESTION_PI_ARGS],
 		appendSystemPrompt: [questionSystemPrompt(q.agent, q.cwd)],
 		name: `Helm question (${q.agent.name})`,
 	});
-	try {
-		await withTimeout(child.start(), 60_000, "Pi did not start in time");
+	const answer = async (): Promise<{ text: string; costUsd: number }> => {
+		await child.start();
 		const images = q.images?.length ? loadImages(ctx.paths.attachments, q.images).images : [];
 		await child.prompt(q.text, undefined, images);
-		const run = await child.waitForSettled(TIMEOUT_MS);
+		const run = await child.waitForSettled(timeoutMs);
 		if (!run) throw new Error("the question model did not answer in time");
 		if (run.stopReason === "error" || run.aborted)
 			throw new Error(run.errorMessage ?? (run.aborted ? "aborted" : "the model failed"));
 		return { text: run.text, costUsd: run.usage.costUsd };
+	};
+	try {
+		return await withTimeout(answer(), timeoutMs, `no answer within ${Math.round(timeoutMs / 1000)} s`);
 	} finally {
 		await settleWithin(
 			child.stop({ timeoutMs: 2000 }).catch(() => undefined),

@@ -6,6 +6,9 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
+import type { DaemonContext } from "../../src/daemon/context.ts";
+import { answerUiQuestion } from "../../src/daemon/supervisor/ui-questions.ts";
+import { DEFAULT_CONFIG } from "../../src/protocol/config.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
 
@@ -44,11 +47,39 @@ describe("supervisor: UI questions", () => {
 		assert.ok(light, "a question session ran");
 		assert.deepEqual(light.options.model, { provider: "pi-sub-anthropic", id: "claude-sonnet-5-5" });
 		assert.equal(light.options.thinking, "low");
-		assert.ok(light.options.extraArgs?.includes("read,grep,find,ls"));
+		// Read-only tools only, never bash, and the allowlist comes last so nothing overrides it.
+		const args = light.options.extraArgs ?? [];
+		const tools = args[args.lastIndexOf("--tools") + 1]?.split(",") ?? [];
+		assert.deepEqual(tools, ["read", "grep", "find", "ls"]);
+		assert.ok(!tools.includes("bash"));
+		assert.ok(args[args.lastIndexOf("--exclude-tools") + 1]?.split(",").includes("bash"));
+		assert.ok(args.includes("--no-extensions"));
 		// The agent's own conversation never saw it.
 		if (agentChild)
 			assert.ok(!world.history(agentChild.options.sessionFile).some((m) => m.text.includes("UI question")));
 		assert.equal(h.supervisor.thread("board-agent").state, "idle");
+	});
+
+	it("a question that runs past the hard timeout is stopped and answered with an error", async () => {
+		const world = new FakePiWorld({ respond: () => ({ text: "late", delayMs: 60_000 }) });
+		const published: Array<Record<string, unknown>> = [];
+		// SAFETY: answerUiQuestion only uses config, piChildFactory, paths.attachments, log and publish.
+		const ctx = {
+			config: () => DEFAULT_CONFIG,
+			piChildFactory: world.factory,
+			paths: { attachments: home },
+			log: { info: () => undefined, warn: () => undefined },
+			publish: (e: Record<string, unknown>) => published.push(e),
+		} as unknown as DaemonContext;
+		// SAFETY: the session reads only id, name and purpose of the agent.
+		const agent = { id: "board", name: "Board", purpose: "p" } as unknown as Parameters<
+			typeof answerUiQuestion
+		>[1]["agent"];
+		await answerUiQuestion(ctx, { agent, threadId: "board-agent", cwd: home, text: QUESTION, messageId: "t1" }, 50);
+		assert.equal(published.length, 1);
+		assert.equal(published[0]?.inReplyTo, "t1");
+		assert.match(String(published[0]?.error), /no answer within/);
+		assert.equal(world.children[0]?.status, "exited");
 	});
 
 	it("a UI change annotation still goes to the agent", async () => {
