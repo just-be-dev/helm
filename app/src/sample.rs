@@ -2849,6 +2849,32 @@ pub fn review_sticky(s: &mut App) {
     review_open(s, crate::review::Step::Group("wait".into()));
 }
 
+/// Syntax colours and word changes: a TypeScript hunk and a Rust one (with a block comment
+/// opened before the change) in one group.
+pub fn review_syntax(s: &mut App) {
+    review_open(s, crate::review::Step::Group("wait".into()));
+    let Some(r) = s.review.as_mut() else { return };
+    let rust: crate::protocol::ReviewHunkText = serde_json::from_value(json!({
+        "id": "app/src/retry.rs#7d8e9f00", "path": "app/src/retry.rs", "header": "impl Retry {", "oldStart": 30, "newStart": 30, "lines": [
+            "     /* How long to wait before the next attempt,",
+            "        doubling each time. */",
+            "     pub fn delay(&self, attempt: u32) -> Duration {",
+            "-        let base = Duration::from_millis(250);",
+            "-        base * 2u32.pow(attempt)",
+            "+        let base = Duration::from_millis(self.base_ms);",
+            "+        // Cap it, so a long outage doesn't wait for minutes.",
+            "+        (base * 2u32.pow(attempt.min(6))).min(MAX_DELAY)",
+            "     }",
+            " ",
+            "     #[must_use]",
+            "     pub const fn attempts(&self) -> u8 { self.max }" ] }))
+    .unwrap();
+    if let Some(g) = r.got.as_mut().and_then(|g| g.guide.groups.iter_mut().find(|g| g.id == "wait")) {
+        g.hunks.insert(0, serde_json::from_value(json!({ "id": rust.id })).unwrap());
+    }
+    r.hunks.insert(rust.id.clone(), rust);
+}
+
 /// A line range dragged in a hunk: the range highlighted and the composer open under it.
 pub fn review_range(s: &mut App) {
     review_open(s, crate::review::Step::Group("retry".into()));
