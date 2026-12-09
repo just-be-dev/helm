@@ -1071,12 +1071,12 @@ fn compact_row(k: &Kit, key: String, (mark, ink): (&str, Color), who: &str, what
 }
 
 /// The top line of a card: avatar, who, what happened, its icon actions, time.
-fn card_meta(k: &Kit, who: &str, kind: &str, kind_ink: Color, acts: El, time: &str) -> El {
+fn card_meta(s: &App, k: &Kit, who: &str, kind: &str, kind_ink: Color, acts: El, time: &str) -> El {
     row()
         .w_full()
         .gap(6.0)
         .center_y()
-        .child(view::avatar(who, k))
+        .child(view::avatar(s, who, k))
         .child(ui::line(text(who.to_string()).font(k.ty.small_medium).color(k.c.text_base)))
         .child(text("·").font(k.ty.small).color(k.c.text_faint))
         .child(ui::line(text(kind.to_string()).font(k.ty.small_medium).color(kind_ink)))
@@ -1385,7 +1385,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         acts = acts.child(reply(id, name));
     }
     acts = acts.children(talk_icons(s, k, t, &key, longer, thread));
-    let meta = card_meta(k, &talk_title(t), kind, kind_ink, acts, &clock(&t.last, offset));
+    let meta = card_meta(s, k, &talk_title(t), kind, kind_ink, acts, &clock(&t.last, offset));
     let body = col().w_full().gap(8.0).child(meta).child(body);
     let border = if failed { k.c.warning.icon.alpha(0.5) } else { k.c.border_weak };
     col().key(key).w_full().px(14.0).py(12.0).radius(12.0).fill(k.c.surface_raised_base).border(1.0, border).hover_group().child(body)

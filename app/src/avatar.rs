@@ -1,7 +1,6 @@
-//! Agent avatars: the letter on a coloured square, or a dithered pattern in the dither-kit spirit
-//! (tripwire.sh/dither-kit's `DitherAvatar`: deterministic per name). The style comes from
-//! `HELM_AVATARS` (`letter`, `mirror`, `gradient`, `blob`; default `mirror`), an experiment
-//! switch until one style is picked.
+//! Agent avatars: a mirrored dither pattern seeded from the agent's stable id, in the spirit of
+//! tripwire.sh/dither-kit's `DitherAvatar`, or the letter on a coloured square. The style is the
+//! `app.avatars` setting ("dithered" or "letters"), applied when settings load.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -13,37 +12,20 @@ use crate::dither::{PITCH, dithered};
 pub enum Style {
     Letter = 1,
     Mirror = 2,
-    Gradient = 3,
-    Blob = 4,
 }
 
 static STYLE: AtomicU8 = AtomicU8::new(0);
 
 impl Style {
-    pub fn parse(s: &str) -> Option<Style> {
-        Some(match s {
-            "letter" => Style::Letter,
-            "mirror" => Style::Mirror,
-            "gradient" => Style::Gradient,
-            "blob" => Style::Blob,
-            _ => return None,
-        })
+    /// The `app.avatars` setting value.
+    pub fn from_setting(v: &str) -> Style {
+        if v == "letters" { Style::Letter } else { Style::Mirror }
     }
 }
 
-/// The current style: set by `set_style` (sample scenes), else `HELM_AVATARS`, else mirror.
+/// The current style (dithered until settings say otherwise).
 pub fn style() -> Style {
-    match STYLE.load(Ordering::Relaxed) {
-        1 => Style::Letter,
-        2 => Style::Mirror,
-        3 => Style::Gradient,
-        4 => Style::Blob,
-        _ => {
-            let s = std::env::var("HELM_AVATARS").ok().and_then(|v| Style::parse(v.trim())).unwrap_or(Style::Mirror);
-            STYLE.store(s as u8, Ordering::Relaxed);
-            s
-        }
-    }
+    if STYLE.load(Ordering::Relaxed) == Style::Letter as u8 { Style::Letter } else { Style::Mirror }
 }
 
 pub fn set_style(s: Style) {
@@ -70,18 +52,27 @@ impl Rng {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     }
-    fn unit(&mut self) -> f32 {
-        (self.next() >> 40) as f32 / (1u64 << 24) as f32
-    }
 }
 
-/// The avatar of `name`, `size` points square, in the current style.
-pub fn avatar(name: &str, size: f32, k: &rune_kit::Kit) -> El {
-    avatar_in(style(), name, size, k)
+/// The seed of `name`'s pattern: the id of the agent called (or aliased) `name`, else the name.
+pub fn seed_for(s: &crate::state::App, name: &str) -> String {
+    let agents = s.status.as_ref().map(|st| st.agents.as_slice()).unwrap_or_default();
+    let bare = name.trim_start_matches('@');
+    agents
+        .iter()
+        .find(|a| a.agent_id == name || a.name == name || a.alias.as_deref() == Some(bare))
+        .or_else(|| agents.iter().find(|a| a.name.eq_ignore_ascii_case(name)))
+        .map_or_else(|| name.to_string(), |a| a.agent_id.clone())
 }
 
-pub fn avatar_in(style: Style, name: &str, size: f32, k: &rune_kit::Kit) -> El {
-    let h = hue(name);
+/// The avatar of the agent shown as `name`, `size` points square, in the current style.
+pub fn avatar(s: &crate::state::App, name: &str, size: f32, k: &rune_kit::Kit) -> El {
+    avatar_in(style(), name, &seed_for(s, name), size, k)
+}
+
+/// The avatar in `style`: the letter of `name`, or the pattern of `seed` (the agent's id).
+pub fn avatar_in(style: Style, name: &str, seed_text: &str, size: f32, k: &rune_kit::Kit) -> El {
+    let h = hue(if style == Style::Letter { name } else { seed_text });
     let radius = (size * 0.28).round();
     if style == Style::Letter {
         let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
@@ -94,51 +85,23 @@ pub fn avatar_in(style: Style, name: &str, size: f32, k: &rune_kit::Kit) -> El {
     }
     let bg = rune::oklch(0.30, 0.07, h);
     let ink = rune::oklch(0.80, 0.14, h);
-    let field = density_field(style, seed(name));
+    let field = mirror_field(seed(seed_text));
     rune::el().size(size, size).radius(radius).fill(bg).child(rune::canvas_with(move |[w, hh], _| pattern(&field, w, hh, ink)).size(size, size))
 }
 
 /// Cells of the pattern grid (the field is sampled per dot).
 const N: usize = 8;
 
-/// A density (0–1) per cell of an `N`×`N` grid.
-fn density_field(style: Style, seed: u64) -> [[f32; N]; N] {
+/// An identicon-like field: the left half random cells in four levels, mirrored.
+fn mirror_field(seed: u64) -> [[f32; N]; N] {
     let mut r = Rng(seed);
+    let levels = [0.0, 0.0, 0.5, 1.0];
     let mut f = [[0.0; N]; N];
-    match style {
-        Style::Letter => {}
-        // Identicon-like: left half random cells in four levels, mirrored.
-        Style::Mirror => {
-            let levels = [0.0, 0.0, 0.5, 1.0];
-            for row in f.iter_mut() {
-                for x in 0..N / 2 {
-                    let v = levels[(r.next() % 4) as usize];
-                    row[x] = v;
-                    row[N - 1 - x] = v;
-                }
-            }
-        }
-        // A linear ramp at a seeded angle.
-        Style::Gradient => {
-            let a = r.unit() * std::f32::consts::TAU;
-            let (dx, dy) = (a.cos(), a.sin());
-            for (y, row) in f.iter_mut().enumerate() {
-                for (x, v) in row.iter_mut().enumerate() {
-                    let (u, w) = ((x as f32 + 0.5) / N as f32 - 0.5, (y as f32 + 0.5) / N as f32 - 0.5);
-                    *v = (0.5 + (u * dx + w * dy) * 1.4).clamp(0.0, 1.0);
-                }
-            }
-        }
-        // Metaballs: three seeded soft blobs.
-        Style::Blob => {
-            let balls: Vec<(f32, f32, f32)> = (0..3).map(|_| (0.2 + 0.6 * r.unit(), 0.2 + 0.6 * r.unit(), 0.10 + 0.12 * r.unit())).collect();
-            for (y, row) in f.iter_mut().enumerate() {
-                for (x, v) in row.iter_mut().enumerate() {
-                    let (u, w) = ((x as f32 + 0.5) / N as f32, (y as f32 + 0.5) / N as f32);
-                    let s: f32 = balls.iter().map(|&(cx, cy, rr)| (-((u - cx).powi(2) + (w - cy).powi(2)) / (rr * rr)).exp()).sum();
-                    *v = s.clamp(0.0, 1.0);
-                }
-            }
+    for row in f.iter_mut() {
+        for x in 0..N / 2 {
+            let v = levels[(r.next() % 4) as usize];
+            row[x] = v;
+            row[N - 1 - x] = v;
         }
     }
     f
@@ -167,9 +130,9 @@ mod tests {
 
     #[test]
     fn fields_are_deterministic_and_mirrored() {
-        let a = density_field(Style::Mirror, seed("Helm"));
-        assert_eq!(a, density_field(Style::Mirror, seed("Helm")));
-        assert_ne!(a, density_field(Style::Mirror, seed("podcast-studio")));
+        let a = mirror_field(seed("Helm"));
+        assert_eq!(a, mirror_field(seed("Helm")));
+        assert_ne!(a, mirror_field(seed("podcast-studio")));
         for row in a {
             for x in 0..N {
                 assert_eq!(row[x], row[N - 1 - x]);

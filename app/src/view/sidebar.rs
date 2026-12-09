@@ -71,7 +71,7 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
         None => headline,
     };
     let mut r = SidebarRow::new(c.name.clone())
-        .avatar(avatar(&c.name, k))
+        .avatar(crate::avatar::avatar_in(crate::avatar::style(), &c.name, &c.agent_id, 18.0, k))
         .subtitle(headline)
         .height(46.0)
         .selected(s.view == View::Agent(id.clone()))
@@ -90,8 +90,8 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
     crate::menus::with_menu(r.build(k).key(format!("nav-{}", c.agent_id)), crate::menus::Target::Agent(c.agent_id.clone()))
 }
 
-pub(crate) fn avatar(name: &str, k: &Kit) -> El {
-    crate::avatar::avatar(name, 18.0, k)
+pub(crate) fn avatar(s: &App, name: &str, k: &Kit) -> El {
+    crate::avatar::avatar(s, name, 18.0, k)
 }
 
 fn footer(s: &App, k: &Kit) -> El {

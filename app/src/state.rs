@@ -398,9 +398,8 @@ impl App {
         self.profiles.loading = false;
         // The agent pane shows profiles too; the list is small.
         self.load_profiles();
-        if self.view == View::Settings {
-            self.load_settings();
-        }
+        // Always: the avatar style lives in settings.
+        self.load_settings();
         if self.view == View::Costs {
             self.load_costs();
         }

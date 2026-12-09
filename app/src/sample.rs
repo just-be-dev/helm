@@ -3054,20 +3054,12 @@ pub fn needs_review(s: &mut App) {
     s.inspector.set_open(false);
 }
 
-/// The avatar experiment: the dispatch scene with each avatar style (HELM_AVATARS).
-pub fn avatars_letter(s: &mut App) {
-    crate::avatar::set_style(crate::avatar::Style::Letter);
-    dispatch(s);
-}
-pub fn avatars_mirror(s: &mut App) {
+/// Agent avatars: the dispatch scene with the dithered (default) and the letter style.
+pub fn avatars_dithered(s: &mut App) {
     crate::avatar::set_style(crate::avatar::Style::Mirror);
     dispatch(s);
 }
-pub fn avatars_gradient(s: &mut App) {
-    crate::avatar::set_style(crate::avatar::Style::Gradient);
-    dispatch(s);
-}
-pub fn avatars_blob(s: &mut App) {
-    crate::avatar::set_style(crate::avatar::Style::Blob);
+pub fn avatars_letters(s: &mut App) {
+    crate::avatar::set_style(crate::avatar::Style::Letter);
     dispatch(s);
 }

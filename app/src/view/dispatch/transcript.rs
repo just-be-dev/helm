@@ -209,8 +209,8 @@ pub(crate) fn command_frame(k: &Kit, project_dir: Option<String>, from: &str) ->
 }
 
 /// A reply's avatar, name and tag; the tag wraps under the name in a narrow window.
-fn reply_header(k: &Kit, name: &str, tag: Option<El>) -> El {
-    let mut r = row().w_full().gap(8.0).center_y().flex_wrap().child(avatar(name, k)).child(speaker(k, name, None));
+fn reply_header(s: &App, k: &Kit, name: &str, tag: Option<El>) -> El {
+    let mut r = row().w_full().gap(8.0).center_y().flex_wrap().child(avatar(s, name, k)).child(speaker(k, name, None));
     if let Some(t) = tag {
         r = r.child(t);
     }
@@ -259,7 +259,7 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
                 .radius(12.0)
                 .fill(k.c.surface_raised_base)
                 .border(1.0, k.c.border_weak)
-                .child(reply_header(k, &d.agent_name, tag))
+                .child(reply_header(s, k, &d.agent_name, tag))
                 .child(
                     links::agent_markdown(s, &d.agent_id, &body)
                         .selectable(true)

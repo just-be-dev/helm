@@ -161,6 +161,7 @@ import {
 	SettingsSetCredentialsParams,
 	SettingsSetCredentialsResult,
 	SettingsSetProjectsRootParams,
+	SettingsSetAppParams,
 } from "./settings.ts";
 import {
 	TaskGetParams,
@@ -1691,6 +1692,10 @@ export const HelmMethods = Schema.Struct({
 		params: SettingsSetProjectsRootParams,
 		result: SettingsGetResult,
 	}),
+	"settings.setApp": Schema.Struct({
+		params: SettingsSetAppParams,
+		result: SettingsGetResult,
+	}),
 	"settings.setCredentials": Schema.Struct({
 		params: SettingsSetCredentialsParams,
 		result: SettingsSetCredentialsResult,
@@ -2005,6 +2010,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"settings.get": USER,
 	"settings.setCredentials": ["cli"],
 	"settings.setProjectsRoot": ["cli"],
+	"settings.setApp": ["cli"],
 
 	// Profiles (whose credentials an agent uses). Never agents or threads: agents must not read or
 	// change the user's credentials, or move themselves to another account. Orchestrator reads the
