@@ -425,15 +425,8 @@ fn role_color(k: &Kit, role: &str) -> Color {
 
 /// A track with a filled part `share` (0–1) wide.
 fn share_bar(k: &Kit, share: f64, color: Color) -> El {
-    let share = share.clamp(0.0, 1.0) as f32;
-    let mut track = row().w_full().h(6.0).radius(3.0).fill(k.c.surface_weak);
-    if share > 0.0 {
-        track = track.child(el().h(6.0).radius(3.0).fill(color).grow(share.max(0.004)));
-    }
-    if share < 1.0 {
-        track = track.child(el().h(6.0).grow(1.0 - share));
-    }
-    track
+    let track = k.c.text_faint;
+    rune::canvas_with(move |size, _| crate::dither::share_bar(size, share, color, track)).w_full().h(6.0)
 }
 
 fn headline(s: &App, k: &Kit, r: &UsageSummaryResult) -> El {
@@ -621,13 +614,12 @@ fn trend_chart(k: &Kit, r: &UsageSummaryResult) -> El {
         } else {
             format!("{}: {} · {} calls", point_label(&p.start), usd(p.cost_usd), group_digits(p.calls))
         };
-        let bar = col().key(format!("bar-{}", p.start)).grow(1.0).h(CHART_H).justify_end().help(tip).child(
-            el().w_full().h(if p.cost_usd > 0.0 { h.max(2.0) } else { 1.0 }).radius(2.0).fill(if p.cost_usd > 0.0 {
-                palette(k, 0)
-            } else {
-                k.c.border_weak
-            }),
-        );
+        let bar = col().key(format!("bar-{}", p.start)).grow(1.0).h(CHART_H).justify_end().help(tip).child(if p.cost_usd > 0.0 {
+            let ink = k.c.icon_accent;
+            rune::canvas_with(move |size, _| crate::dither::column(size, ink)).w_full().h(h.max(2.0))
+        } else {
+            el().w_full().h(1.0).fill(k.c.border_weak)
+        });
         bars = bars.child(bar);
         let tag = if labelled(i, n) { point_label(&p.start) } else { String::new() };
         labels = labels.child(text(tag).font(k.ty.text_xsmall).color(k.c.text_faint).grow(1.0).w(0.0));
