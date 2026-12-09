@@ -2638,7 +2638,7 @@ pub fn markup_dialog(s: &mut App) {
     });
 }
 
-/// The place the Ask scenes ask about: Dispatch's "→ Docs (addressed)" line in the sidebar.
+/// The place the Ask scenes ask about: Orchestrator's "→ Docs (addressed)" line in the sidebar.
 fn ask_target() -> crate::markup::Target {
     crate::markup::Target {
         kind: "text".into(),
