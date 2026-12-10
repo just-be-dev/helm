@@ -1160,6 +1160,7 @@ pub struct ReviewState {
     pub reviewed_hunks: Vec<String>,
     pub comments: Vec<ReviewComment>,
     pub verdict: Option<ReviewVerdict>,
+    pub summary: Option<String>,
     pub updated_at: String,
 }
 

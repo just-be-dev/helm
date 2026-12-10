@@ -63,6 +63,7 @@ const HUNK_LINES: usize = 400;
 /// Below this panel width the rail gives way to a one-line stepper.
 const RAIL_MIN_PANEL: f32 = 600.0;
 const COMPOSER_KEY: &str = "review-composer-input";
+const SUMMARY_KEY: &str = "review-summary-input";
 /// The follow-up field in a comment card.
 pub const FOLLOW_KEY: &str = "review-follow-input";
 /// `ReviewCommentReply.author` of the user's follow-ups (helmd's `REVIEW_REPLY_USER`).
@@ -153,6 +154,11 @@ pub struct Review {
     /// A line drag in progress.
     pub drag: Option<LineDrag>,
     pub composer: Option<Composer>,
+    /// The footer's general comment on the whole review (`ReviewState.summary`, a draft helmd
+    /// keeps): saved when it changed and the reader moves on, sends, gives a verdict or closes.
+    pub summary: TextEdit,
+    /// `summary` was edited since it was last saved.
+    pub summary_dirty: bool,
     pub follow_up: Option<FollowUp>,
     /// The thread is archived or gone (from the agent's thread list, or helmd refused a
     /// follow-up): the cards say so instead of offering "Follow up".
@@ -277,6 +283,27 @@ impl Review {
     }
 
     /// Comments not sent yet, oldest first.
+    /// The general comment as it will be sent (the field's text, trimmed).
+    pub fn summary_text(&self) -> String {
+        self.summary.text.trim().to_string()
+    }
+
+    /// What "Send" sends: the line drafts, plus one for a general comment.
+    pub fn send_count(&self) -> usize {
+        self.drafts().len() + usize::from(!self.summary_text().is_empty())
+    }
+
+    /// Take helmd's draft general comment into the field unless the reader is editing it.
+    pub fn sync_summary(&mut self) {
+        if self.summary_dirty || self.summary.focused {
+            return;
+        }
+        let saved = self.got.as_ref().and_then(|g| g.state.summary.clone()).unwrap_or_default();
+        if self.summary.text != saved {
+            self.summary = TextEdit::new(&saved);
+        }
+    }
+
     pub fn drafts(&self) -> Vec<&ReviewComment> {
         self.got.as_ref().map_or_else(Vec::new, |g| g.state.comments.iter().filter(|c| c.sent_at.is_none()).collect())
     }
@@ -580,6 +607,7 @@ impl App {
     }
 
     pub fn close_review(&mut self) {
+        self.review_save_summary();
         self.review = None;
         if self.thread.is_none() && self.artifacts.panel.is_none() {
             self.inspector.set_open(false);
@@ -641,6 +669,7 @@ impl App {
         }
         r.got = Some(got);
         r.error = None;
+        r.sync_summary();
         if !same {
             r.step = r.place_for(&old_step, &old_hunks);
         }
@@ -702,6 +731,7 @@ impl App {
     }
 
     pub fn review_go(&mut self, step: Step) {
+        self.review_save_summary();
         let Some(r) = self.review.as_mut() else { return };
         if r.step != step {
             r.selection = None;
@@ -828,7 +858,7 @@ impl App {
     /// `J`, `K`, `R`, `Shift-R` while a review is open and nothing else takes letters.
     pub fn review_key(&mut self, ev: &KeyEvent) -> bool {
         let Some(r) = &self.review else { return false };
-        if r.composer.is_some() || self.need.is_some() || !self.dispatch.dialogs.is_empty() || self.markup.on {
+        if r.composer.is_some() || r.summary.focused || self.need.is_some() || !self.dispatch.dialogs.is_empty() || self.markup.on {
             return false;
         }
         if ev.mods.cmd || ev.mods.alt || ev.mods.ctrl || ev.mods.logo {
@@ -864,10 +894,43 @@ impl App {
                     if let Some(g) = r.got.as_mut() {
                         g.state = res.state;
                     }
+                    r.sync_summary();
                 }
                 Err(e) => r.outcome = Some(Outcome { ok: false, text: e.message }),
             }
         });
+    }
+
+    /// Save the general comment as a draft when it changed (not on an older version, which is
+    /// read-only); `then` runs once helmd has it (at once when there was nothing to save).
+    fn review_save_summary_then(&mut self, then: impl FnOnce(&mut App) + Send + 'static) {
+        let Some(r) = self.review.as_mut().filter(|r| r.summary_dirty && r.older().is_none()) else { return then(self) };
+        r.summary_dirty = false;
+        let id = r.thread_id.clone();
+        let mut params = json!({ "threadId": id, "summary": r.summary_text() });
+        if let Some(h) = &r.head {
+            params["head"] = json!(h);
+        }
+        self.call("review.setState", params, move |s, _, reply| {
+            let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
+            match reply {
+                Ok(v) => {
+                    let res: ReviewSetStateResult = serde_json::from_value(v).unwrap_or_default();
+                    if let Some(g) = r.got.as_mut() {
+                        g.state = res.state;
+                    }
+                    then(s);
+                }
+                Err(e) => {
+                    r.summary_dirty = true;
+                    r.outcome = Some(Outcome { ok: false, text: e.message });
+                }
+            }
+        });
+    }
+
+    pub fn review_save_summary(&mut self) {
+        self.review_save_summary_then(|_| {});
     }
 
     /// `review.changed`: a guide was published (a new version is offered) or the state changed
@@ -891,6 +954,7 @@ impl App {
                     && let Some(g) = r.got.as_mut()
                 {
                     g.state = serde_json::from_value::<ReviewStateResult>(v).unwrap_or_default().state;
+                    r.sync_summary();
                 }
             });
         }
@@ -1129,11 +1193,20 @@ impl App {
         self.review_set_state(params);
     }
 
-    /// "Send n comments": the drafts to the crew thread, as one message.
+    /// "Send n comments": the drafts and the general comment to the crew thread, as one message.
     pub fn review_send_comments(&mut self) {
+        let Some(r) = self.review.as_ref() else { return };
+        if r.busy || r.send_count() == 0 || r.older().is_some() {
+            return;
+        }
+        self.review_save_summary_then(|s| s.review_send_drafts());
+    }
+
+    fn review_send_drafts(&mut self) {
         let Some(r) = self.review.as_mut() else { return };
         let Some(g) = &r.got else { return };
-        if r.busy || r.drafts().is_empty() {
+        let general = g.state.summary.as_deref().is_some_and(|t| !t.trim().is_empty());
+        if r.busy || (r.drafts().is_empty() && !general) {
             return;
         }
         r.busy = true;
@@ -1151,7 +1224,13 @@ impl App {
                             }
                         }
                     }
-                    let n = sent.len();
+                    if general && let Some(g) = r.got.as_mut() {
+                        g.state.summary = None;
+                    }
+                    if general && !r.summary_dirty {
+                        r.summary = TextEdit::default();
+                    }
+                    let n = sent.len() + usize::from(general);
                     r.outcome = Some(Outcome { ok: true, text: format!("Sent {n} comment{} to the crew thread.", if n == 1 { "" } else { "s" }) });
                 }
                 Err(e) => r.outcome = Some(Outcome { ok: false, text: e.message }),
@@ -1187,6 +1266,11 @@ impl App {
         r.outcome = None;
         let id = r.thread_id.clone();
         let mut params = json!({ "threadId": id, "verdict": kind });
+        // The general comment goes with the verdict as its summary body.
+        if r.summary_dirty {
+            params["summary"] = json!(r.summary_text());
+            r.summary_dirty = false;
+        }
         if overrides {
             params["override"] = json!(true);
         }
@@ -1205,6 +1289,8 @@ impl App {
                     if let Some(g) = r.got.as_mut() {
                         g.state = res.state.clone();
                     }
+                    r.summary.focused = false;
+                    r.sync_summary();
                     if let Some(gate) = res.gate {
                         r.gate = Some(gate.unreviewed_high_risk);
                         return;
@@ -2283,6 +2369,26 @@ fn composer(k: &Kit, c: &Composer) -> El {
     col().key("review-composer").w_full().gap(6.0).child(field).child(buttons)
 }
 
+/// The footer's general comment on the whole review: one line until focused or written in.
+/// ⌘↩ sends it (with any line drafts); Approve / Request changes take it as their summary.
+fn summary_field(k: &Kit, r: &Review) -> El {
+    let open = r.summary.focused || !r.summary.text.is_empty();
+    TextArea::new(&r.summary)
+        .label("Comment on the whole review")
+        .placeholder("Leave a comment on the whole review… (⌘↩ to send)")
+        .width(None)
+        .auto_grow(if open { 3 } else { 1 }, if open { 8 } else { 1 })
+        .on_edit(|s: &mut App| &mut s.review.as_mut().expect("review open").summary)
+        .on_change(|s: &mut App, _: &mut Tx| {
+            if let Some(r) = s.review.as_mut() {
+                r.summary_dirty = true;
+            }
+        })
+        .on_submit(|s: &mut App, _: &mut Tx| s.review_send_comments())
+        .build(k)
+        .key(SUMMARY_KEY)
+}
+
 /// Pinned at the bottom: drafts to send, the outcome of the last action, the gate's warning,
 /// and Approve / Request changes tied to the agent's question.
 fn footer(s: &App, k: &Kit, r: &Review) -> El {
@@ -2290,6 +2396,7 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
     // Approved is final; after Request changes the review goes on (more comments, more requests).
     let verdict = r.got.as_ref().and_then(|g| g.state.verdict.as_ref()).filter(|v| v.kind == "approved");
     let drafts = r.drafts().len();
+    let sends = r.send_count();
     if let Some((on, latest)) = r.older() {
         // An older version is read-only: no sending, no verdict; they act on the latest.
         if let Some(o) = &r.outcome {
@@ -2319,7 +2426,11 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
                 ),
         );
     }
-    if drafts > 0 && verdict.is_none() {
+    if verdict.is_none() {
+        c = c.child(summary_field(k, r));
+    }
+    if sends > 0 && verdict.is_none() {
+        let label = if drafts == 0 { "Send comment".to_string() } else { format!("Send {sends} comment{}", if sends == 1 { "" } else { "s" }) };
         c = c.child(
             row()
                 .key("review-drafts")
@@ -2327,11 +2438,11 @@ fn footer(s: &App, k: &Kit, r: &Review) -> El {
                 .gap(8.0)
                 .center_y()
                 .child(
-                    ui::line(text(format!("{drafts} draft comment{}", if drafts == 1 { "" } else { "s" })).font(k.ty.small).color(k.c.text_muted))
+                    ui::line(text(format!("{sends} draft comment{}", if sends == 1 { "" } else { "s" })).font(k.ty.small).color(k.c.text_muted))
                         .grow(1.0),
                 )
                 .child(
-                    Button::new(format!("Send {drafts} comment{}", if drafts == 1 { "" } else { "s" }))
+                    Button::new(label)
                         .variant(ButtonVariant::Outline)
                         .control_size(ControlSize::Small)
                         .disabled(r.busy)

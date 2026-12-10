@@ -275,10 +275,17 @@ export function reviewCommentsMessage(input: {
 	/** Hunks gone from the branch diff, taken from the version a comment was written on: id → "v1". */
 	changedSince?: ReadonlyMap<string, string>;
 	fallback?: boolean;
+	/** The user's general comment on the whole review, shown above the line comments. */
+	summary?: string;
 }): string {
 	const n = input.comments.length;
+	const summary = input.summary?.trim() ?? "";
+	const what =
+		n === 0
+			? "a comment on the review of"
+			: `${n} review comment${n === 1 ? "" : "s"}${summary ? " and a general comment" : ""} on`;
 	const lines = [
-		`[helm] The user left ${n} review comment${n === 1 ? "" : "s"} on the branch \`${input.branch}\` (${reviewLink(input.thread.id)}, head ${input.head.slice(0, 7)}).`,
+		`[helm] The user left ${what} the branch \`${input.branch}\` (${reviewLink(input.thread.id)}, head ${input.head.slice(0, 7)}).`,
 	];
 	if (input.fallback)
 		lines.push(
@@ -290,6 +297,8 @@ export function reviewCommentsMessage(input: {
 			"",
 			"Address them on the branch, then call review_skeleton and review_guide again: the user gets that as the next version of the review. Answer a question with review_reply (the comment id is in brackets).",
 		);
+	if (summary)
+		lines.push("", "The user's comment on the whole review:", "", ...summary.split("\n").map((l) => `   ${l}`));
 	input.comments.forEach((c, i) => {
 		const [first, ...rest] = commentPlace(
 			c,
@@ -335,7 +344,9 @@ export function sendReviewComments(
 				if (c.sentAt) throw invalidParams(`review comment ${id} was already sent`);
 			}
 		const drafts = state.comments.filter((c) => !c.sentAt && (!wanted || wanted.has(c.id)));
-		if (drafts.length === 0) throw invalidParams("no draft review comments to send");
+		// The general comment goes with a "Send all" only.
+		const summary = wanted ? "" : (state.summary?.trim() ?? "");
+		if (drafts.length === 0 && !summary) throw invalidParams("no draft review comments to send");
 		const { thread, agent } = target;
 		const live = thread.state !== "archived";
 		const to: ArtifactCommentTarget = { threadId: thread.id, agentId: agent.id };
@@ -360,6 +371,7 @@ export function sendReviewComments(
 			hunks,
 			changedSince,
 			fallback: !live,
+			summary,
 		});
 		const messageId = `review-comments-${thread.id}-${randomUUID()}`;
 		const delivery = await input.sendAsUser(recipient, text, messageId);
@@ -376,6 +388,7 @@ export function sendReviewComments(
 			}),
 			updatedAt: sentAt,
 		};
+		if (summary) delete next.summary;
 		writeState(target.drive, next);
 		ctx.publish({ type: "review.changed", agentId: agent.id, threadId: thread.id, head, change: "state" });
 		return { reviewSent: sent, to, delivery, messageId };

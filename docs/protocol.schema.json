@@ -10261,6 +10261,9 @@
 				"verdict": {
 					"$ref": "#/$defs/ReviewVerdict"
 				},
+				"summary": {
+					"type": "string"
+				},
 				"updatedAt": {
 					"type": "string"
 				}
@@ -10542,6 +10545,9 @@
 					"$ref": "#/$defs/ReviewCommentDraft"
 				},
 				"deleteComment": {
+					"type": "string"
+				},
+				"summary": {
 					"type": "string"
 				},
 				"verdict": {

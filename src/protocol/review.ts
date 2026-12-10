@@ -318,6 +318,11 @@ export const ReviewState = MutableStruct({
 	reviewedHunks: Schema.mutable(Schema.Array(Schema.String)),
 	comments: Schema.mutable(Schema.Array(ReviewComment)),
 	verdict: Schema.optionalKey(ReviewVerdict),
+	/**
+	 * The draft general comment on the whole review (like a review summary body): sent with the
+	 * next verdict or "Send comments", above the line comments, then cleared.
+	 */
+	summary: Schema.optionalKey(Schema.String),
 	/** ISO 8601. */
 	updatedAt: Schema.String,
 }).annotate({ identifier: "ReviewState" });
@@ -474,6 +479,8 @@ export const ReviewSetStateParams = MutableStruct({
 	comment: Schema.optionalKey(ReviewCommentDraft),
 	/** A draft comment's id. */
 	deleteComment: Schema.optionalKey(Schema.String),
+	/** The draft general comment on the whole review (`ReviewState.summary`); "" clears it. */
+	summary: Schema.optionalKey(Schema.String),
 	verdict: Schema.optionalKey(ReviewVerdictKind),
 	/** "Approve anyway": approve with high-risk groups unreviewed. */
 	override: Schema.optionalKey(Schema.Boolean),

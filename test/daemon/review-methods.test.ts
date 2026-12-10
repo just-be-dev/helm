@@ -430,6 +430,17 @@ describe("guided review: review.* methods", () => {
 			}),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams && /older version/.test(e.message),
 		);
+		// So is the general comment.
+		await assert.rejects(
+			h.client.request("review.setState", { threadId: thread.id, head: v1.head, summary: "late" }),
+			(e: HelmError) => e.code === ErrorCode.InvalidParams && /older version/.test(e.message),
+		);
+		// A general comment on v2 is a draft that persists (review.json), then goes with the verdict.
+		await h.client.request("review.setState", { threadId: thread.id, head: v2.head, summary: "Overall: rename e20." });
+		assert.equal(
+			(await h.client.request("review.state", { threadId: thread.id })).state.summary,
+			"Overall: rename e20.",
+		);
 
 		// Request changes from v1 naming the closed item: no "is not open" error; it applies to v2
 		// and the draft reaches the thread, quoted from v1 where it was written.
@@ -450,6 +461,20 @@ describe("guided review: review.* methods", () => {
 		assert.ok(toThread, "the old draft reaches the thread");
 		assert.match(toThread, /written on v1; this code changed since/);
 		assert.match(toThread, /\+export const e20 = 2020;/);
+		assert.ok(
+			toThread.indexOf("Overall: rename e20.") < toThread.indexOf("Still not 2020."),
+			"the general comment goes above the line comments",
+		);
+		assert.equal(again.state.summary, undefined, "sent: the draft is cleared");
+
+		// The general comment alone ("Send comment").
+		await h.client.request("review.setState", { threadId: thread.id, head: v2.head, summary: "Just a thought." });
+		const alone = await h.client.request("artifact.sendComments", { agentId: "board", id: thread.id, review: true });
+		assert.equal(alone.reviewSent?.length, 0);
+		await waitFor(() =>
+			h.world.children.flatMap((c) => c.received.map((r) => r.text)).some((t) => t.includes("Just a thought.")),
+		);
+		assert.equal((await h.client.request("review.state", { threadId: thread.id })).state.summary, undefined);
 
 		// A comment on v2, sent alone, also goes to the thread.
 		await h.client.request("review.setState", {
@@ -460,7 +485,8 @@ describe("guided review: review.* methods", () => {
 		const sent = await h.client.request("artifact.sendComments", { agentId: "board", id: thread.id, review: true });
 		assert.equal(sent.reviewSent?.length, 1);
 
-		// Approve naming the closed item: no error; the verdict goes to the thread.
+		// Approve naming the closed item: no error; the verdict goes to the thread, with the general comment.
+		await h.client.request("review.setState", { threadId: thread.id, head: v2.head, summary: "Ship it, nice work." });
 		const n = h.world.children.flatMap((c) => c.received).length;
 		const approved = await h.client.request("review.setState", {
 			threadId: thread.id,
@@ -476,6 +502,13 @@ describe("guided review: review.* methods", () => {
 			h.world.children.flatMap((c) => c.received.map((r) => r.text)).some((t) => /The user approved/.test(t)),
 			"the thread hears the approval",
 		);
+		assert.ok(
+			h.world.children
+				.flatMap((c) => c.received.map((r) => r.text))
+				.some((t) => /The user approved/.test(t) && t.includes("Ship it, nice work.")),
+			"the general comment goes with the approval",
+		);
+		assert.equal(approved.state.summary, undefined);
 	});
 
 	it("quotes the commented lines of a hunk", () => {

@@ -99,3 +99,66 @@ fn the_verdict_outcome_says_where_it_went() {
     let res = ReviewSetStateResult { sent: Some(crate::protocol::ReviewSent { count: 1, message_id: "m".into() }), ..Default::default() };
     assert_eq!(verdict_text("changes_requested", &res), "Changes requested. 1 comment sent to the crew thread.");
 }
+
+#[test]
+fn the_general_comment_is_hidden_on_an_older_version() {
+    let mut rt = opened("b");
+    assert!(rt.find(SUMMARY_KEY).is_none());
+    rt.update(|s, _| {
+        let r = s.review.as_mut().unwrap();
+        r.summary = TextEdit::new("late");
+        r.summary_dirty = true;
+        s.review_save_summary();
+        s.review_send_comments();
+        assert!(s.calls.borrow().is_empty(), "nothing is saved or sent from v1");
+    });
+}
+
+#[test]
+fn the_general_comment_is_a_draft_sent_alone_or_with_a_verdict() {
+    let mut rt = opened("c");
+    assert!(rt.find(SUMMARY_KEY).is_some());
+    rt.update(|s, _| {
+        // A saved draft comes back from helmd into the field.
+        let mut v = version("c");
+        v["state"]["summary"] = json!("Saved overall");
+        v["state"]["comments"] = json!([]);
+        s.review_show(serde_json::from_value(v).unwrap(), Some("c".into()));
+        let r = s.review.as_mut().unwrap();
+        assert_eq!(r.summary.text, "Saved overall");
+        assert_eq!(r.send_count(), 1);
+        // Edited: Send saves it first, then sends ("Send comment", no line drafts).
+        r.summary = TextEdit::new("Overall: fine");
+        r.summary_dirty = true;
+        s.review_send_comments();
+        let (m, p, done) = s.calls.borrow_mut().remove(0);
+        assert_eq!(m, "review.setState");
+        assert_eq!(p["summary"], json!("Overall: fine"));
+        let mut st = version("c")["state"].clone();
+        st["summary"] = json!("Overall: fine");
+        st["comments"] = json!([]);
+        done(s, &mut Tx::default(), Ok(json!({ "state": st })));
+        let (m, _, done) = s.calls.borrow_mut().remove(0);
+        assert_eq!(m, "artifact.sendComments");
+        done(s, &mut Tx::default(), Ok(json!({ "sent": [], "reviewSent": [] })));
+        let r = s.review.as_mut().unwrap();
+        assert!(r.summary.text.is_empty());
+        assert_eq!(r.outcome.as_ref().unwrap().text, "Sent 1 comment to the crew thread.");
+        // With a verdict: it rides along as the summary.
+        for verdict in ["approved", "changes_requested"] {
+            let r = s.review.as_mut().unwrap();
+            r.busy = false;
+            r.summary = TextEdit::new("Summary body");
+            r.summary_dirty = true;
+            if verdict == "approved" {
+                s.review_verdict("approved", true);
+            } else {
+                s.review_request_changes();
+            }
+            let (m, p, _) = s.calls.borrow_mut().remove(0);
+            assert_eq!(m, "review.setState");
+            assert_eq!(p["verdict"], json!(verdict));
+            assert_eq!(p["summary"], json!("Summary body"));
+        }
+    });
+}

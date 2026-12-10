@@ -224,7 +224,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 			// An older version is read-only for comments and verdicts: a verdict applies to the
 			// latest version (the branch now), and a comment is written there.
 			const older = olderVersion(guides, params.head);
-			if (older && params.comment)
+			if (older && (params.comment || params.summary !== undefined))
 				throw invalidParams(
 					`v${older.revision} is an older version of the review; comment on the latest version (v${older.latest})`,
 				);
@@ -262,10 +262,11 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 			}
 			if (!params.verdict) return result;
 
+			const summary = applied.state.summary?.trim() ?? "";
 			let note = "";
 			if (params.verdict === "changes_requested") {
 				const drafts = applied.state.comments.filter((c) => !c.sentAt).length;
-				if (drafts > 0) {
+				if (drafts > 0 || summary) {
 					const sent = await reg.dispatch(
 						"artifact.sendComments",
 						{ agentId: t.agent.id, id: t.thread.id, review: true },
@@ -273,12 +274,25 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 					);
 					const { messageId, reviewSent } = sent as { messageId: string; reviewSent?: ReviewComment[] };
 					result.sent = { count: reviewSent?.length ?? drafts, messageId };
-					note = `${result.sent.count} review comment${result.sent.count === 1 ? "" : "s"} sent to thread ${t.thread.id}.`;
+					const n = result.sent.count;
+					note = `${n > 0 ? `${n} review comment${n === 1 ? "" : "s"}` : "The comment"}${n > 0 && summary ? " and the general comment" : ""} sent to thread ${t.thread.id}.`;
+					if (summary) note = `${summary}\n\n${note}`;
 					result.state = carryMarks(readState(t.drive, t.thread.id, head, now()), guide, guides);
 				}
 			} else if (applied.state.verdict?.overrode) {
 				const n = guide.groups.filter((g) => g.risk === "high" && !applied.state.reviewedGroups.includes(g.id)).length;
 				note = `Approved anyway with ${n} high-risk group${n === 1 ? "" : "s"} unreviewed.`;
+			}
+			if (params.verdict === "approved" && summary) {
+				note = note ? `${summary}\n\n${note}` : summary;
+				// Sent with the verdict: the draft is used up.
+				result.state = await withReviewLock(t.thread.id, () => {
+					const s = readState(t.drive, t.thread.id, head, now());
+					delete s.summary;
+					writeState(t.drive, s);
+					return carryMarks(s, guide, guides);
+				});
+				changed(t, head, "state");
 			}
 			if (item) {
 				const answer = verdictAnswer(item, params.verdict, note);
@@ -332,7 +346,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 /** Apply marks and comment edits to a copy of `state` (the verdict is the caller's). */
 export function applyChanges(
 	state: ReviewState,
-	params: Pick<ReviewSetStateParams, "reviewed" | "unreviewed" | "comment" | "deleteComment">,
+	params: Pick<ReviewSetStateParams, "reviewed" | "unreviewed" | "comment" | "deleteComment" | "summary">,
 	guide: ReviewGuide,
 	hunkIds: ReadonlySet<string>,
 	at: Date,
@@ -394,6 +408,12 @@ export function applyChanges(
 		if (i < 0) throw invalidParams(`no review comment ${params.deleteComment}`);
 		if (next.comments[i]?.sentAt) throw invalidParams(`review comment ${params.deleteComment} was sent`);
 		next.comments.splice(i, 1);
+	}
+	if (params.summary !== undefined) {
+		const text = params.summary.trim();
+		if (text.length > COMMENT_MAX) throw invalidParams(`comment text is longer than ${COMMENT_MAX} characters`);
+		if (text) next.summary = params.summary;
+		else delete next.summary;
 	}
 	return next;
 }
