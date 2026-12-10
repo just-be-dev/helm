@@ -305,6 +305,8 @@ pub struct ReplyDetails {
     pub in_reply_to: Option<String>,
     pub catch_up: bool,
     pub error: Option<String>,
+    /// The agent's run was stopped (or timed out) before it answered: the wait is over.
+    pub stopped: bool,
     pub split: Option<ReplySplit>,
     /// An open question (`agent.reply.question`): `open` on the reply that deferred to its threads,
     /// `answered` on the later reply that answers the message `message_id`.

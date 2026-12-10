@@ -1767,8 +1767,12 @@ export class Supervisor {
 			} else if (run.abortReason !== "release") {
 				this.reportThreadRun(r, thread, run, settled, state, statePatch.error);
 			}
-		} else if (!aborted && !(settled?.errorMessage && !text)) {
+		} else if (!aborted) {
+			// A failed run with no text still ends the user's wait: the reply carries the error.
 			this.publishAgentReply(thread, run, text, stranded, settled?.errorMessage);
+		} else if (run.abortReason === "stop" || run.abortReason === "timeout") {
+			// Stopped (or timed out): the user's open messages get an outcome instead of a wait.
+			this.publishAgentReply(thread, run, text, stranded, statePatch.error, true);
 		}
 
 		if (r.restartAfterRun && !r.run) await this.stopChild(r);
@@ -1823,6 +1827,7 @@ export class Supervisor {
 		text: string,
 		stranded: Delivery[],
 		error: string | undefined,
+		stopped = false,
 	): void {
 		const userIds = [
 			...run.carriedUserIds,
@@ -1845,6 +1850,13 @@ export class Supervisor {
 		if (unique.length > 0) event.inReplyTo = unique[unique.length - 1];
 		if (unique.length > 1) event.inReplyToAll = unique;
 		if (error) event.error = error;
+		if (stopped) {
+			// Only worth an event when it ends a user's wait; open questions stay as they are.
+			if (unique.length === 0) return;
+			event.stopped = true;
+			this.ctx.publish(event);
+			return;
+		}
 		const consumed = run.deliveries.filter((d) => !stranded.includes(d));
 		const facts: TurnFacts = {
 			user: consumed

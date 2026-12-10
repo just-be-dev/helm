@@ -146,7 +146,7 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 				threadId: event.threadId,
 				// Live (Haiku): an agent can end a turn with tool calls only. Say so instead of
 				// showing an empty reply under its name.
-				text: event.text.trim() ? event.text : EMPTY_REPLY_TEXT,
+				text: event.text.trim() || event.stopped || event.error ? event.text : EMPTY_REPLY_TEXT,
 				seq: event.seq,
 			};
 			if (event.inReplyTo) {
@@ -159,6 +159,7 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 			// `error` (helmd ≥ the WP7 protocol additions): the run that wrote this text ended in an error.
 			const failed = (event as typeof event & { error?: unknown }).error;
 			if (typeof failed === "string" && failed) details.error = failed;
+			if (event.stopped) details.stopped = true;
 			return [{ type: "reply", details }];
 		}
 		case "thread.created":

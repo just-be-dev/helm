@@ -13286,6 +13286,9 @@
 				"error": {
 					"type": "string"
 				},
+				"stopped": {
+					"type": "boolean"
+				},
 				"question": {
 					"$ref": "#/$defs/ReplyQuestion"
 				}

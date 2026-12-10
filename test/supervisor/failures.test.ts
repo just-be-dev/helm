@@ -433,6 +433,20 @@ describe("supervisor: failures and races", () => {
 		assert.equal(reports.length, 1);
 	});
 
+	it("stopping an agent's run ends the user's wait with a stopped agent.reply", async () => {
+		const world = new FakePiWorld({
+			respond: ({ text, child }) =>
+				roleOf(child) === "agent" && text.includes("try again") ? { text: "c", delayMs: 5000 } : "c",
+		});
+		const h = await agentWithThreads(world);
+		const sent = await h.client.request("agent.send", { agentId: "board", text: "try again" });
+		await waitFor(() => h.supervisor.thread("board-agent").state === "running");
+		await h.client.request("thread.stop", { threadId: "board-agent" });
+		const reply = await h.event("agent.reply", (e) => e.inReplyTo === sent.messageId);
+		assert.equal(reply.stopped, true);
+		assert.equal(h.supervisor.thread("board-agent").state, "stopped");
+	});
+
 	it("messages during shutdown are refused; queued work survives a restart", async () => {
 		const world = new FakePiWorld({
 			respond: ({ text, child }) => (roleOf(child) === "thread" ? { text: `r:${text}`, delayMs: 10_000 } : "c"),

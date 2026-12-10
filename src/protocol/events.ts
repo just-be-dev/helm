@@ -160,6 +160,12 @@ export const AgentReplyEvent = MutableStruct({
 	 */
 	error: Schema.optionalKey(Schema.String),
 	/**
+	 * Set when the run was stopped (`thread.stop`) or timed out before it answered: `text` is what
+	 * the agent wrote before that (often empty). Published only when it answered user messages, so
+	 * their wait ends ("stopped") instead of staying open.
+	 */
+	stopped: Schema.optionalKey(Schema.Boolean),
+	/**
 	 * The reply opened a question (it answered a user message and deferred: the agent started or
 	 * messaged threads in the turn) or answers one (a later turn, typically on a thread report).
 	 */

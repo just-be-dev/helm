@@ -172,7 +172,7 @@ impl Talk<'_> {
     /// Its reply has come and nothing went wrong: no agent still to answer, no failed run.
     pub fn finished(&self) -> bool {
         let answered = !self.replies.is_empty() || self.helm_said().next().is_some();
-        answered && self.waiting().is_empty() && !self.failed() && self.pending().is_none()
+        answered && self.waiting().is_empty() && !self.failed() && !self.stopped() && self.pending().is_none()
     }
 
     /// An agent deferred its answer to its threads (an open question) and the answer has not come yet:
@@ -188,9 +188,14 @@ impl Talk<'_> {
         d.question.as_ref().is_some_and(|q| q.answered())
     }
 
+    /// An agent's run was stopped before it answered (and nothing answered after).
+    pub fn stopped(&self) -> bool {
+        self.replies.iter().any(|(_, d)| d.stopped)
+    }
+
     /// An agent's run failed, or the Orchestrator model did (not a lost network).
     pub fn failed(&self) -> bool {
-        !self.acked && (self.replies.iter().any(|(_, d)| d.error.is_some()) || self.helm_said().any(|i| i.stop_reason.is_some() && !i.network))
+        !self.acked && (self.replies.iter().any(|(_, d)| d.error.is_some() && !d.stopped) || self.helm_said().any(|i| i.stop_reason.is_some() && !i.network))
     }
 
     /// Orchestrator's messages with something to show (text, or a failure).
@@ -1388,6 +1393,8 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         ("needs a look", k.c.warning.icon)
     } else if pending.is_some() {
         ("waiting on crew", k.c.text_faint)
+    } else if t.stopped() && !t.replies.iter().any(|(_, d)| !d.stopped) {
+        ("stopped", k.c.text_faint)
     } else if t.replies.iter().any(|(_, d)| Talk::is_answer(d)) {
         ("answered", k.c.text_accent)
     } else if !t.replies.is_empty() {
@@ -1441,7 +1448,18 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
                 ),
             );
         }
-        let routed: Vec<String> = t.routes.iter().map(view::route_label).collect();
+        // Once an agent replied or was stopped, "started" / "steer" no longer describes anything.
+        let routed: Vec<String> = t
+            .routes
+            .iter()
+            .map(|r| {
+                if t.replies.iter().any(|(_, d)| d.agent_id == r.agent_id) && !r.delivery.is_empty() {
+                    view::route_label(&RoutedDetails { delivery: String::new(), ..r.clone() })
+                } else {
+                    view::route_label(r)
+                }
+            })
+            .collect();
         if !routed.is_empty() {
             body = body.child(ui::line(text(routed.join("  ")).font(k.ty.small).color(k.c.text_faint)).pl(26.0));
         }
@@ -1488,7 +1506,14 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         {
             part = part.child(pending_line(s, k, &ikey, d, q));
         }
-        if let Some(error) = &d.error {
+        if d.stopped {
+            part = part.child(
+                ui::line(
+                    text(d.error.as_ref().map_or("Stopped by you".to_string(), |e| format!("Stopped: {e}"))).font(k.ty.small).color(k.c.text_faint),
+                )
+                .key(format!("{ikey}-stopped")),
+            );
+        } else if let Some(error) = &d.error {
             part = part.child(ui::para(text(format!("Incomplete: the captain's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
         }
         body = body.child(part);
@@ -2164,6 +2189,23 @@ mod tests {
         let Item::Talk(t) = &f[0] else { panic!() };
         assert_eq!(t.last, "2026-11-24T17:34:00Z");
         assert!(t.waiting().is_empty());
+    }
+
+    #[test]
+    fn a_stopped_run_ends_the_wait() {
+        let mut stopped = reply("e2", "2026-11-24T17:31:00Z", "board", Some("m1"), "");
+        stopped.details.as_mut().unwrap()["stopped"] = json!(true);
+        // The outcome is part of the stored item, so it reads the same after a restart.
+        let items = [routed("e1", "2026-11-24T17:30:00Z", "m1", "board", "try again"), stopped];
+        let f = feed(&items);
+        let Item::Talk(t) = &f[0] else { panic!() };
+        assert!(t.waiting().is_empty());
+        assert!(t.stopped() && !t.failed() && !t.finished());
+        // A later message to the same agent waits as usual.
+        let items = [items[0].clone(), items[1].clone(), routed("e3", "2026-11-24T17:32:00Z", "m2", "board", "again")];
+        let f = feed(&items);
+        let Item::Talk(t) = &f[1] else { panic!() };
+        assert_eq!(t.waiting(), [("board", "board")]);
     }
 
     #[test]

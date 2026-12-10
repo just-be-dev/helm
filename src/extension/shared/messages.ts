@@ -105,6 +105,8 @@ export interface HelmReplyDetails {
 	catchUp?: boolean;
 	/** Set when the agent's run ended in an error: `text` is what it wrote before that (may be partial). */
 	error?: string;
+	/** Set when the agent's run was stopped before it answered (`agent.reply.stopped`). */
+	stopped?: boolean;
 	/**
 	 * The reply answers part `index` of a split message (`inReplyTo`); `replied` of its `count`
 	 * agents have replied so far, this one included ("1 of 2 replied").
