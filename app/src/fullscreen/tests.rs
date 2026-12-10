@@ -273,3 +273,29 @@ fn escape_closes_the_sidebar_last() {
     settle(&mut rt);
     assert!(!rt.state.sidebar.is_open(), "then Esc closes the sidebar");
 }
+
+/// Expanded, a video fills the window whole: wider than the reading column in a wide window,
+/// the window's width in a narrow tall one, and its hint line in view without scrolling.
+#[test]
+fn video_fills_the_window() {
+    for (w, h) in [(1180.0, 760.0), (640.0, 1000.0)] {
+        let mut s = App::default();
+        crate::sample::artifact_video_full(&mut s);
+        let mut rt = Runtime::new(s, crate::view::view, (w, h), Env::new(true, 1.0));
+        settle(&mut rt);
+        let els = rt.elements();
+        let rect = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("no {key}"));
+        let f = rect(crate::video::FRAME_KEY);
+        let body = rect("video-body");
+        let ratio = rt.state.artifacts.panel.as_ref().unwrap().video.as_ref().unwrap().ratio();
+        assert!((f[2] / f[3] - ratio).abs() < 0.05, "keeps its ratio: {f:?}");
+        assert!(f[0] >= 0.0 && f[0] + f[2] <= w, "inside the window: {f:?}");
+        if w > 1000.0 {
+            assert!(f[2] > READ_W + 40.0 || body[1] + body[3] > h - 60.0, "fills the room at {w}x{h}: {f:?}");
+        } else {
+            assert!(f[2] > w - 120.0, "the narrow window's width: {f:?}");
+        }
+        let hint_bottom = f[1] + f[3] + VIDEO_CHROME;
+        assert!(hint_bottom <= h + 1.0, "controls in view at {w}x{h}: frame {f:?}");
+    }
+}

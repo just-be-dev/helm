@@ -204,7 +204,7 @@ fn column(win_w: f32, child: El, margin: bool, is_doc: bool) -> El {
 /// by `e` also grows the leading gap by `e`, so the text stays where it was. 0 in the panel and
 /// in windows too narrow for the centred layout.
 pub fn margin_extra(s: &App, cx: &Cx<App>) -> f32 {
-    if !s.is_expanded() {
+    if !s.is_expanded() || s.artifacts.panel.as_ref().is_some_and(|p| media_ratio(p).is_some()) {
         return 0.0;
     }
     extra_for(win_w(s, cx))
@@ -231,19 +231,63 @@ fn centred(c: El) -> El {
     col().w_full().items_center().child(c)
 }
 
+/// Under a video's frame in [`view`]: the timeline, the controls row and the hint, with their gaps.
+const VIDEO_CHROME: f32 = 104.0;
+/// Room kept around a video or image that fills the window.
+const MEDIA_EDGE: f32 = 16.0;
+
+/// A video's or an image's width over height, when the panel shows one: it fills the window
+/// expanded, instead of sitting in the reading column.
+fn media_ratio(p: &Panel) -> Option<(f32, f32)> {
+    if let Some(v) = &p.video {
+        return Some((v.ratio().max(0.01), VIDEO_CHROME));
+    }
+    if p.kind != "image" {
+        return None;
+    }
+    let (_, (w, h)) = p.picture.as_ref()?.shown()?;
+    Some((w.max(1) as f32 / h.max(1) as f32, 0.0))
+}
+
+/// The width of a frame of `ratio` (with `chrome` points under it) that fits whole in a view
+/// of `view` points (`[w, h]`), beside a comment margin of `span`.
+pub fn fit_width(view: [f32; 2], ratio: f32, chrome: f32, span: f32) -> f32 {
+    let room_w = view[0] - 2.0 * (PAD + MEDIA_EDGE) - span;
+    let room_h = view[1] - 8.0 - MEDIA_EDGE - chrome;
+    room_w.min(room_h * ratio).max(160.0)
+}
+
+/// The scroll view's size: laid out, else the window's less the title bar.
+fn view_size(s: &App, cx: &Cx<App>) -> [f32; 2] {
+    if let Some(r) = cx.layout(SCROLL_KEY).filter(|r| r[3] > 0.0) {
+        return [r[2], r[3]];
+    }
+    let [w, h] = s.lightbox.window;
+    [win_w(s, cx).max(w), if h > 0.0 { h - 52.0 } else { 600.0 }]
+}
+
 /// The expanded document, in the window's place (the view's layers still go over it).
 pub fn view(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     // The margin shows when the scroll view (the window's width) has room (`annotate::wide`).
     let win_w = win_w(s, cx);
     let margin = crate::annotate::takes_comments(p) && win_w >= crate::annotate::MARGIN_MIN_W;
     let doc = crate::annotate::document(s, k, cx, p, crate::artifacts::body(s, k, p));
-    let body = col().key("artifact-body").w_full().gap(8.0).px(PAD).pt(8.0).pb(48.0).child(doc);
+    let media = media_ratio(p);
+    let body = col().key("artifact-body").w_full().gap(8.0).px(PAD).pt(8.0).pb(if media.is_some() { MEDIA_EDGE } else { 48.0 }).child(doc);
     let mut page =
         col().key("artifact-full").on_key(crate::video::panel_key).w_full().h_full().min_h(0.0).fill(k.c.surface_base).child(title_bar(s, k, cx, p));
     // After the document is built: the counter reads its matches (`find.rs`).
     let bars: Vec<El> = [crate::find::bar(s, k, p), crate::annotate::bar(s, k, p)].into_iter().flatten().collect();
     if !bars.is_empty() {
         page = page.child(centred(column(win_w, col().w_full().pt(10.0).children(bars), margin, false)));
+    }
+    if let Some((ratio, chrome)) = media {
+        // Fitted whole, timeline and controls included, and centred with its margin.
+        let span = if margin { crate::annotate::MARGIN_SPAN } else { 0.0 };
+        let view = view_size(s, cx);
+        let w = fit_width(view, ratio, chrome, span) + 2.0 * PAD + span;
+        let lead = if margin && view[0] >= w + span + 2.0 * MEDIA_EDGE { span } else { 0.0 };
+        return page.child(scroller(s, centred(col().w_full().max_w(w + lead).pl(lead).child(body))));
     }
     page.child(scroller(s, centred(column(win_w, body, margin, true))))
 }

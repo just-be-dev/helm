@@ -863,7 +863,8 @@ fn picture(s: &App, k: &Kit, p: &Panel, pic: &Picture) -> El {
         .help(crate::lightbox::ENLARGE)
         .on_press(move |s: &mut App| s.show_image(viewing.clone()))
         .w_full()
-        .max_w((w as f32 / 2.0).max(64.0))
+        // Expanded, it fills the room `fullscreen::view` fits it to, up to its own pixels.
+        .max_w(if s.is_expanded() { w as f32 } else { (w as f32 / 2.0).max(64.0) })
         .aspect_ratio(ratio)
         .radius(6.0)
         .pixels_fit(&px, rune::SurfaceFit::Fit)
