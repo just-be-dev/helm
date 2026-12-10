@@ -684,36 +684,67 @@ pub fn player(path: &str) -> Player {
 /// comment's composer and the comment cards, as `annotate::document` lists them for a narrow
 /// panel.
 pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
-    let Some(g) = &p.got else { return col() };
-    let Some(v) = &p.video else { return ui::para(text("No video to play.").font(k.ty.small).color(k.c.text_faint)) };
+    let Some(player) = player_part(s, k, cx, p) else { return col() };
+    player.children(feedback(s, k, p))
+}
+
+/// The key of the hint line under the controls: [`chrome_height`] measures down to it.
+pub const HINT_KEY: &str = "video-hint";
+
+/// The player alone: frame, timeline, controls and hint (`video-body`). None before the
+/// artifact loaded.
+pub fn player_part(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> Option<El> {
+    let g = p.got.as_ref()?;
+    let Some(v) = &p.video else { return Some(ui::para(text("No video to play.").font(k.ty.small).color(k.c.text_faint))) };
+    let shown = g.version.version;
+    let hint = "Click the frame for a point, drag a box for a region, ⇧-drag the timeline for a range.";
+    Some(
+        col()
+            .key("video-body")
+            .w_full()
+            .gap(8.0)
+            .child(frame(s, k, cx, p, v, shown))
+            .child(timeline(k, cx, p, v, shown))
+            .child(controls(k, v))
+            .child(ui::para(text(hint).font(k.ty.text_xsmall).color(k.c.text_faint)).key(HINT_KEY)),
+    )
+}
+
+/// The height under the frame down to the hint's bottom (timeline, controls, hint and gaps),
+/// as last laid out.
+pub fn chrome_height(cx: &Cx<App>) -> Option<f32> {
+    let f = cx.layout(FRAME_KEY).filter(|r| r[3] > 0.0)?;
+    let h = cx.layout(HINT_KEY).filter(|r| r[3] > 0.0)?;
+    Some(h[1] + h[3] - (f[1] + f[3])).filter(|c| *c > 0.0)
+}
+
+/// The feedback under (or beside) the player: the new comment's composer, the drafts and
+/// questions in time order, then the sent comments folded under "Earlier".
+pub fn feedback(s: &App, k: &Kit, p: &Panel) -> Vec<El> {
+    let Some(g) = &p.got else { return Vec::new() };
+    if p.video.is_none() {
+        return Vec::new();
+    }
     let shown = g.version.version;
     let n = &p.notes;
-    let hint = "Click the frame for a point, drag a box for a region, ⇧-drag the timeline for a range.";
-    let mut body = col()
-        .key("video-body")
-        .w_full()
-        .gap(8.0)
-        .child(frame(s, k, cx, p, v, shown))
-        .child(timeline(k, cx, p, v, shown))
-        .child(controls(k, v))
-        .child(ui::para(text(hint).font(k.ty.text_xsmall).color(k.c.text_faint)));
+    let mut out = Vec::new();
     if let Some(c) = n.composer.as_ref().filter(|c| c.editing.is_none()) {
         let mut card = crate::annotate::new_card(k, c, crate::annotate::NEW_KEY);
         if c.video.is_some() {
             card = card.child(snapshot_note(k, c));
         }
-        body = body.child(card);
+        out.push(card);
     }
-    // Drafts and questions on this version, in time order; sent comments fold under them.
     let beside = |c: &&ArtifactComment| c.sent_at.is_none() || (c.is_question() && c.version == shown);
     let mut open: Vec<&ArtifactComment> = n.comments.iter().filter(beside).collect();
     open.sort_by(|a, b| {
         let t = |c: &ArtifactComment| c.video.as_ref().map_or(f64::MAX, |m| m.t);
         t(a).total_cmp(&t(b))
     });
-    body = body.children(open.into_iter().map(|cm| crate::annotate::card(s, k, n, cm, shown, "")));
+    out.extend(open.into_iter().map(|cm| crate::annotate::card(s, k, n, cm, shown, "")));
     let sent: Vec<El> = n.comments.iter().filter(|c| !beside(c)).rev().map(|cm| crate::annotate::card(s, k, n, cm, shown, "")).collect();
-    body.children(crate::annotate::earlier(k, n, sent))
+    out.extend(crate::annotate::earlier(k, n, sent));
+    out
 }
 
 /// Under a new video comment: whether its snapshot is ready.

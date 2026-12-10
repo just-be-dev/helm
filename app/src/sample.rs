@@ -2084,6 +2084,24 @@ pub fn artifact_video_full(s: &mut App) {
     s.artifacts.full.on = true;
 }
 
+/// [`artifact_video_full`] with many notes: three drafts, ten sent comments unfolded under
+/// "Earlier", and the composer open, all in the feedback column.
+pub fn artifact_video_full_notes(s: &mut App) {
+    artifact_video_full(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    let base = p.notes.comments[0].clone();
+    for i in 1..10u32 {
+        let mut c = base.clone();
+        c.id = format!("sent{i}");
+        c.text = format!("Earlier note {i}: tighten the cut around here.");
+        if let Some(m) = c.video.as_mut() {
+            m.t = f64::from(i);
+        }
+        p.notes.comments.push(c);
+    }
+    p.notes.show_earlier = true;
+}
+
 /// A video artifact in the panel (`video.rs`): paused at 0:04.00 on the poster (headless runs
 /// have no player), with a pin and a region on this frame, a range on the timeline, a sent
 /// comment folded under them, and the composer open on a new point.

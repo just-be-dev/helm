@@ -343,6 +343,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-video-full", sample::artifact_video_full).size(1600, 1100),
     scene("artifact-video-full-wide", sample::artifact_video_full).size(1180, 760),
     scene("artifact-video-full-tall", sample::artifact_video_full).size(640, 1000),
+    scene("artifact-video-full-notes", sample::artifact_video_full_notes).size(1180, 760),
     scene("artifact-link-missing", sample::artifact_link_missing),
     scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),

@@ -274,11 +274,11 @@ fn escape_closes_the_sidebar_last() {
     assert!(!rt.state.sidebar.is_open(), "then Esc closes the sidebar");
 }
 
-/// Expanded, a video fills the window whole: wider than the reading column in a wide window,
-/// the window's width in a narrow tall one, and its hint line in view without scrolling.
+/// Expanded, a video fits whole beside its feedback column in a wide window and above its
+/// feedback in a narrow one, with the composer and drafts in view without scrolling.
 #[test]
-fn video_fills_the_window() {
-    for (w, h) in [(1180.0, 760.0), (640.0, 1000.0)] {
+fn video_leaves_room_for_feedback() {
+    for (w, h) in [(1180.0, 760.0), (1600.0, 1100.0), (640.0, 1000.0)] {
         let mut s = App::default();
         crate::sample::artifact_video_full(&mut s);
         let mut rt = Runtime::new(s, crate::view::view, (w, h), Env::new(true, 1.0));
@@ -286,16 +286,36 @@ fn video_fills_the_window() {
         let els = rt.elements();
         let rect = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("no {key}"));
         let f = rect(crate::video::FRAME_KEY);
-        let body = rect("video-body");
+        let hint = rect(crate::video::HINT_KEY);
         let ratio = rt.state.artifacts.panel.as_ref().unwrap().video.as_ref().unwrap().ratio();
         assert!((f[2] / f[3] - ratio).abs() < 0.05, "keeps its ratio: {f:?}");
-        assert!(f[0] >= 0.0 && f[0] + f[2] <= w, "inside the window: {f:?}");
-        if w > 1000.0 {
-            assert!(f[2] > READ_W + 40.0 || body[1] + body[3] > h - 60.0, "fills the room at {w}x{h}: {f:?}");
+        assert!(hint[1] + hint[3] <= h + 1.0, "controls in view at {w}x{h}: {hint:?}");
+        let composer = rect(crate::annotate::NEW_KEY);
+        assert!(composer[1] + 40.0 <= h && composer[0] + composer[2] <= w + 1.0, "composer in view at {w}x{h}: {composer:?}");
+        if w >= SIDE_MIN_W {
+            let side = rect("video-feedback");
+            assert!(side[2] >= SIDE_MIN - 1.0 && side[2] <= SIDE_MAX + 1.0, "column width: {side:?}");
+            assert!(f[0] + f[2] <= side[0], "video left of the column: {f:?} {side:?}");
+            assert!(composer[0] >= side[0], "composer in the column");
         } else {
             assert!(f[2] > w - 120.0, "the narrow window's width: {f:?}");
+            assert!(composer[1] >= hint[1] + hint[3], "composer below the player");
         }
-        let hint_bottom = f[1] + f[3] + VIDEO_CHROME;
-        assert!(hint_bottom <= h + 1.0, "controls in view at {w}x{h}: frame {f:?}");
     }
+}
+
+#[test]
+fn video_fit_math() {
+    // Wide: a column of 300..=360 at the right, the frame fits the rest.
+    let a = video_fit([1180.0, 700.0], 16.0 / 9.0, 100.0);
+    assert_eq!(a.side, Some(354.0));
+    assert!(a.frame_w <= 1180.0 - 354.0 - 2.0 * PAD);
+    assert!(a.frame_w / (16.0 / 9.0) + 100.0 <= 700.0);
+    assert_eq!(video_fit([2400.0, 900.0], 1.0, 100.0).side, Some(SIDE_MAX));
+    assert_eq!(video_fit([900.0, 900.0], 1.0, 100.0).side, Some(SIDE_MIN));
+    // Narrow: stacked, with room for the feedback under the controls.
+    let b = video_fit([640.0, 1000.0], 16.0 / 9.0, 100.0);
+    assert_eq!(b.side, None);
+    let c = video_fit([640.0, 500.0], 16.0 / 9.0, 100.0);
+    assert!(c.frame_w / (16.0 / 9.0) + 100.0 + FEEDBACK_MIN_H <= 500.0, "{c:?}");
 }

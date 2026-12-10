@@ -231,8 +231,35 @@ fn centred(c: El) -> El {
     col().w_full().items_center().child(c)
 }
 
-/// Under a video's frame in [`view`]: the timeline, the controls row and the hint, with their gaps.
+/// Under a video's frame in [`view`]: the timeline, the controls row and the hint, with their
+/// gaps, until `video::chrome_height` measured them.
 const VIDEO_CHROME: f32 = 104.0;
+/// From this view width on, a video's feedback sits in a column at its right.
+pub const SIDE_MIN_W: f32 = 860.0;
+/// The feedback column's width bounds.
+pub const SIDE_MIN: f32 = 300.0;
+pub const SIDE_MAX: f32 = 360.0;
+/// Below a video in a narrow window: the room kept for the composer and drafts.
+pub const FEEDBACK_MIN_H: f32 = 180.0;
+/// The key of the area under the bars that a video and its feedback share.
+const STAGE_KEY: &str = "video-stage";
+
+/// How an expanded video lays out in a view of `view` points: the frame's width, and the
+/// feedback column's width when it sits beside the video (else the feedback goes below).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VideoFit {
+    pub frame_w: f32,
+    pub side: Option<f32>,
+}
+
+/// The [`VideoFit`] of a video of `ratio` with `chrome` points under its frame.
+pub fn video_fit(view: [f32; 2], ratio: f32, chrome: f32) -> VideoFit {
+    if view[0] >= SIDE_MIN_W {
+        let side = (view[0] * 0.3).clamp(SIDE_MIN, SIDE_MAX);
+        return VideoFit { frame_w: fit_width(view, ratio, chrome, side), side: Some(side) };
+    }
+    VideoFit { frame_w: fit_width(view, ratio, chrome + FEEDBACK_MIN_H, 0.0), side: None }
+}
 /// Room kept around a video or image that fills the window.
 const MEDIA_EDGE: f32 = 16.0;
 
@@ -281,6 +308,9 @@ pub fn view(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     if !bars.is_empty() {
         page = page.child(centred(column(win_w, col().w_full().pt(10.0).children(bars), margin, false)));
     }
+    if let (Some((ratio, _)), true) = (media, p.video.is_some()) {
+        return page.child(video_stage(s, k, cx, p, ratio));
+    }
     if let Some((ratio, chrome)) = media {
         // Fitted whole, timeline and controls included, and centred with its margin.
         let span = if margin { crate::annotate::MARGIN_SPAN } else { 0.0 };
@@ -290,6 +320,39 @@ pub fn view(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
         return page.child(scroller(s, centred(col().w_full().max_w(w + lead).pl(lead).child(body))));
     }
     page.child(scroller(s, centred(column(win_w, body, margin, true))))
+}
+
+/// An expanded video: the player fitted whole with its feedback beside it (a column of its
+/// own scroll) or, in a narrow window, below it, so both are in view while it plays.
+fn video_stage(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, ratio: f32) -> El {
+    let view = cx.layout(STAGE_KEY).filter(|r| r[3] > 0.0).map_or_else(|| view_size(s, cx), |r| [r[2], r[3]]);
+    let chrome = crate::video::chrome_height(cx).unwrap_or(VIDEO_CHROME);
+    let fit = video_fit(view, ratio, chrome);
+    let Some(player) = crate::video::player_part(s, k, cx, p) else { return col().key(STAGE_KEY).w_full().grow(1.0).min_h(0.0) };
+    let feedback = crate::video::feedback(s, k, p);
+    let body = |c: El| col().key("artifact-body").w_full().gap(8.0).px(PAD).pt(8.0).pb(MEDIA_EDGE).child(c);
+    let stage = col().key(STAGE_KEY).w_full().grow(1.0).min_h(0.0);
+    let Some(side) = fit.side else {
+        let c = player.children(feedback);
+        return stage.child(scroller(s, centred(col().w_full().max_w(fit.frame_w + 2.0 * PAD).child(body(c)))));
+    };
+    let list = if feedback.is_empty() {
+        vec![crate::ui::para(text("Mark a point, region or range to comment.").key("video-feedback-empty").font(k.ty.small).color(k.c.text_faint))]
+    } else {
+        feedback
+    };
+    let column = col()
+        .key("video-feedback")
+        .w(side)
+        .min_w(side)
+        .h_full()
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_edge_fade(12.0)
+        .child(col().w_full().gap(8.0).pl(4.0).pr(PAD).pt(8.0).pb(MEDIA_EDGE).children(list));
+    let left =
+        col().grow(1.0).shrink().h_full().min_h(0.0).child(scroller(s, centred(col().w_full().max_w(fit.frame_w + 2.0 * PAD).child(body(player)))));
+    stage.child(row().w_full().h_full().min_h(0.0).child(left).child(column))
 }
 
 /// Title, version, Source toggle and exit, clear of the traffic lights; it moves the window.
