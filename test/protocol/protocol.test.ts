@@ -93,7 +93,8 @@ describe("methods", () => {
 		assert.ok(HELM_METHODS.length >= 30);
 		assert.deepEqual([...METHOD_ROLES.hello].sort(), ["agent", "cli", "dispatch", "thread"]);
 		assert.deepEqual(METHOD_ROLES["thread.report"], ["thread"]);
-		assert.ok(!METHOD_ROLES["agent.create"].includes("agent"));
+		assert.ok(METHOD_ROLES["agent.create"].includes("agent"));
+		assert.ok(!METHOD_ROLES["agent.create"].includes("thread"));
 	});
 });
 

@@ -76,6 +76,7 @@ export const INLINE_NAMES: Readonly<Record<string, string>> = {
 	"DaemonInfo.liveReload": "LiveReloadInfo",
 	"AgentGetResult.threadCounts": "ThreadCounts",
 	"AgentInfo.threadCounts": "ThreadCounts",
+	"Agent.createdBy": "AgentCreator",
 	"ThreadReadResult.transcript": "Transcript",
 	"CommandProposal.declined": "CommandDeclined",
 	"SubscriptionLimits.extraUsage": "ExtraUsage",

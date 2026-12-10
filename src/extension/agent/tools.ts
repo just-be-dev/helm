@@ -46,6 +46,7 @@ import {
 	SHARE_FILE_TOOL_NAME,
 	shareFile,
 } from "./artifact-tool.ts";
+import { AGENT_CREATE_TOOL_NAME, agentCreate } from "./agent-create-tool.ts";
 import { COMMAND_TOOL_NAME, proposeCommand } from "./command-tool.ts";
 import {
 	describeDelivery,
@@ -968,6 +969,7 @@ export function agentTools(ctx: AgentToolContext): ToolDefinition[] {
 		agentDigest(ctx),
 		agentHandoff(ctx),
 		agentSetPurpose(ctx),
+		agentCreate(ctx),
 		artifactPublish(ctx),
 		artifactReply(ctx),
 		shareFile(ctx),
@@ -1000,6 +1002,7 @@ export const AGENT_TOOL_NAMES = [
 	"agent_digest",
 	"agent_handoff",
 	"agent_set_purpose",
+	AGENT_CREATE_TOOL_NAME,
 	ARTIFACT_TOOL_NAME,
 	ARTIFACT_REPLY_TOOL_NAME,
 	SHARE_FILE_TOOL_NAME,

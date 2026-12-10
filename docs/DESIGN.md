@@ -633,6 +633,7 @@ Agent tools (all call `helmd`):
 | `schedule` | Wake the agent later or on a schedule with a task (`at` once, `everyMinutes`, or `dailyAt` with `days`); also `list` and `cancel`. |
 | `agent_list`, `agent_digest` | Read other agents' names, purposes, and digests (read-only). |
 | `agent_handoff` | Hand findings to another agent (`to`, `title`, `body`, optional `refs`): `agent.handoff`, see "Handoffs". |
+| `agent_create` | Create a new agent when the user asks for a new long-lived area of work (`name`, `purpose`, optional `projectDir`, `firstMessage` brief, `userRequest`, `profile`, `model`, `thinking`): `agent.create` from an agent connection, the user's creation path plus `Agent.createdBy`, a `[helm]` first message naming the creator, a cap of `AGENT_CREATES_PER_DAY` (3) per agent per 24 hours, and an Orchestrator line. The profile is chosen as Orchestrator chooses it (`profile.list` is open to agents for this). |
 
 The agent edits `AGENTS.md`, `THREADS.md`, and `NOTES.md` with its normal file tools, and appends
 to `NOTES.md` with `notes`. *Why the bookkeeping tools:* across all agent sessions, 38% of tool

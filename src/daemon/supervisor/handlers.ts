@@ -35,18 +35,19 @@ import {
 	HANDOFF_TITLE_MAX_CHARS,
 	type Handoff,
 } from "../../protocol/handoffs.ts";
-import type {
-	AgentCreateParams,
-	AgentCreateResult,
-	AgentDeleteResult,
-	AgentInfo,
-	AgentSendResult,
-	AgentUpdateParams,
-	ThreadWorktree,
-	NeedsYouAnswerResult,
-	RoutingCorrectResult,
-	ThreadPauseParams,
-	ThreadReadResult,
+import {
+	AGENT_CREATES_PER_DAY,
+	type AgentCreateParams,
+	type AgentCreateResult,
+	type AgentDeleteResult,
+	type AgentInfo,
+	type AgentSendResult,
+	type AgentUpdateParams,
+	type ThreadWorktree,
+	type NeedsYouAnswerResult,
+	type RoutingCorrectResult,
+	type ThreadPauseParams,
+	type ThreadReadResult,
 } from "../../protocol/methods.ts";
 import {
 	type Agent,
@@ -87,7 +88,13 @@ import type { HandlerContext } from "../registry.ts";
 import { indexReport } from "./artifact-handlers.ts";
 import type { Digests } from "./digests.ts";
 import { askedFrom, validateDigestInput } from "./digests.ts";
-import { firstAgentMessage, movedMessageNote, movedPartNote, needsYouAnswerMessage } from "./messages.ts";
+import {
+	createdAgentMessage,
+	firstAgentMessage,
+	movedMessageNote,
+	movedPartNote,
+	needsYouAnswerMessage,
+} from "./messages.ts";
 import { handoffFileId, handoffMarkdown, handoffMessage, handoffRequestMessage } from "./handoffs.ts";
 import { Mutex } from "./mutex.ts";
 import type { Scheduler } from "./scheduler.ts";
@@ -394,7 +401,13 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const clash = store
 			.listAgents({ includeArchived: true })
 			.find((c) => c.id !== self?.id && currentHandles(c).includes(lower));
-		if (clash) throw new HelmError(ErrorCode.Conflict, `"${value}" is already agent ${clash.id}'s name, alias or id`);
+		if (!clash) return;
+		if (!self && clash.state === "archived")
+			throw new HelmError(
+				ErrorCode.Conflict,
+				`"${value}" is already the name, alias or id of the archived agent ${clash.id}; restore it (/agent unarchive ${clash.id}) instead of creating a new one, or pick another name`,
+			);
+		throw new HelmError(ErrorCode.Conflict, `"${value}" is already agent ${clash.id}'s name, alias or id`);
 	};
 
 	const publishAgent = (
@@ -482,10 +495,25 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 	// ---------------------------------------------------------- agents
 
-	reg.register("agent.create", async (params) => {
+	reg.register("agent.create", async (params, h) => {
+		// An agent creating an agent (`agent_create`): recorded, capped, and its brief is a [helm] note.
+		const creator = h.conn.role === "agent" ? writableAgent(h, undefined) : undefined;
 		const name = tidyAgentName(params.name);
 		checkNameFree(name);
 		const purpose = requireString(params.purpose, "purpose");
+		if (creator) {
+			if (params.images !== undefined || params.limits !== undefined || params.messageId !== undefined)
+				throw invalidParams("an agent may not pass images, limits or messageId");
+			const since = Date.now() - 24 * 60 * 60 * 1000;
+			const recent = store
+				.listAgents({ includeArchived: true })
+				.filter((a) => a.createdBy?.agentId === creator.id && Date.parse(a.createdAt) > since);
+			if (recent.length >= AGENT_CREATES_PER_DAY)
+				throw new HelmError(
+					ErrorCode.Conflict,
+					`you created ${recent.length} agents in the last 24 hours (${recent.map((a) => a.id).join(", ")}), the most an agent may; ask the user to create this one (e.g. "@${name} …" in Orchestrator) instead`,
+				);
+		} else if (params.userRequest !== undefined) throw invalidParams("userRequest is for agents only");
 		// Checked first: it awaits git, and nothing below may await before the agent is saved
 		// (two creates could get the same id).
 		const checkedDir =
@@ -536,6 +564,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			updatedAt: now,
 		};
 		if (alias) agent.alias = alias;
+		if (creator) agent.createdBy = { agentId: creator.id, name: creator.name };
 		if (projectDir !== undefined) agent.projectDir = projectDir;
 		if (params.thinking !== undefined) agent.thinking = checkThinking(params.thinking, "thinking");
 		if (params.limits !== undefined) {
@@ -568,7 +597,12 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			...(checkedDir?.created ? { projectDirCreated: true } : {}),
 		};
 		try {
-			if (userText) {
+			if (creator && agent.createdBy) {
+				const request = typeof params.userRequest === "string" ? params.userRequest : undefined;
+				const text = createdAgentMessage(agent, drivePath, agent.createdBy, userText, request);
+				const sent = await sendToAgent(agent, text, { fromUser: false });
+				result.delivery = sent.delivery;
+			} else if (userText) {
 				const sent = await sendToAgent(agent, firstAgentMessage(agent, drivePath, userText), {
 					fromUser: true,
 					messageId: params.messageId || randomUUID(),

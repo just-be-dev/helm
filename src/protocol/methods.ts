@@ -387,6 +387,9 @@ export interface ShutdownResult extends Schema.Schema.Type<typeof ShutdownResult
 
 // ---------------------------------------------------------------- agents
 
+/** How many agents one agent may create (`agent_create`) in 24 hours: a guard against runaway loops. */
+export const AGENT_CREATES_PER_DAY = 3;
+
 export const AgentCreateParams = MutableStruct({
 	name: Schema.String,
 	purpose: Schema.String,
@@ -419,6 +422,13 @@ export const AgentCreateParams = MutableStruct({
 	messageId: Schema.optionalKey(Schema.String),
 	/** Images that go with `firstMessage` (as in `agent.send`). Refused without `firstMessage`. */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageAttachment))),
+	/**
+	 * From an agent (`agent_create`) only: the user's words that asked for the new agent, quoted in
+	 * its first message. An agent's `firstMessage` is its brief, delivered as a `[helm]` message
+	 * that names the creating agent (not as the user's message), and no more than
+	 * `AGENT_CREATES_PER_DAY` creations per agent per 24 hours are allowed.
+	 */
+	userRequest: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "AgentCreateParams" });
 export interface AgentCreateParams extends Schema.Schema.Type<typeof AgentCreateParams> {}
 export const AgentCreateResult = MutableStruct({
@@ -1946,7 +1956,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"config.get": ALL,
 	shutdown: USER,
 
-	"agent.create": USER,
+	"agent.create": USER_AGENT,
 	"agent.list": USER_AGENT,
 	// A thread may read only its own agent (the handler scopes it); the thread module reads it each run.
 	"agent.get": ALL,
@@ -2041,7 +2051,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// change the user's credentials, or move themselves to another account. Orchestrator reads the
 	// list (names and descriptions, no secrets) to choose a new agent's profile. Changes come
 	// from the user's own tools only: the CLI and the Helm app.
-	"profile.list": USER,
+	"profile.list": USER_AGENT,
 	"profile.create": ["cli"],
 	"profile.update": ["cli"],
 	"profile.delete": ["cli"],

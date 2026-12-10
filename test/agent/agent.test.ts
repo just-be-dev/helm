@@ -13,7 +13,7 @@ import { NEEDS_YOU_CONTEXT_MAX } from "../../src/protocol/model.ts";
 import { DRIVE_TEMPLATE_FILES, readDriveTemplate } from "../../src/store/templates.ts";
 import { grow, sessionWithModel, templateSummary } from "../compaction/helpers.ts";
 import { waitFor } from "../helpers.ts";
-import { beforeAgentStart, fakeHelm, fakePi, runTool, startTestHelm, type TestHelm } from "./harness.ts";
+import { beforeAgentStart, fakeHelm, fakePi, MODEL, POLICY, runTool, startTestHelm, type TestHelm } from "./harness.ts";
 
 describe("agent module", () => {
 	let helm: TestHelm;
@@ -545,6 +545,60 @@ describe("agent module", () => {
 
 	it("turns helmd errors into messages the model can act on", async () => {
 		await assert.rejects(runTool(api.tools, "thread_read", { threadId: "nope" }), /Not found: thread nope not found/);
+	});
+});
+
+describe("agent_create", () => {
+	it("passes the brief and the user's request to agent.create", async () => {
+		let created: unknown;
+		const helm = await startTestHelm({
+			overrides: {
+				"agent.create": (p) => {
+					created = p;
+					const now = new Date().toISOString();
+					const agent = {
+						id: "malleable",
+						name: p.name,
+						purpose: p.purpose,
+						model: MODEL,
+						threadModels: POLICY,
+						threadId: "malleable-agent",
+						state: "active" as const,
+						createdAt: now,
+						updatedAt: now,
+						createdBy: { agentId: "board", name: "Board" },
+					};
+					const thread = { ...helm.workThread, id: "malleable-agent", agentId: "malleable", role: "agent" as const };
+					return { agent, thread, delivery: "started" as const };
+				},
+			},
+		});
+		try {
+			const client = await helm.connect("agent");
+			const api = fakePi();
+			register(
+				api.pi,
+				fakeHelm("agent", helm.home, async () => client, { agentId: "board" }),
+			);
+			const { text } = await runTool(api.tools, "agent_create", {
+				name: "Malleable",
+				purpose: "A moonframe-like framework on effect-rune.",
+				firstMessage: "Read moonframe first.",
+				userRequest: "I want to make a similar framework to moonframe using effect-rune",
+				thinking: "low",
+			});
+			assert.match(text, /Created agent Malleable \(id malleable\)/);
+			assert.deepEqual(created, {
+				name: "Malleable",
+				purpose: "A moonframe-like framework on effect-rune.",
+				firstMessage: "Read moonframe first.",
+				userRequest: "I want to make a similar framework to moonframe using effect-rune",
+				thinking: "low",
+				// Only the main profile (the real profile.list): nothing to choose, helmd applies its default.
+			});
+		} finally {
+			await helm.stop();
+		}
 	});
 });
 

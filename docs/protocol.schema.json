@@ -737,6 +737,22 @@
 				"pi": {
 					"$ref": "#/$defs/AgentPiConfig"
 				},
+				"createdBy": {
+					"type": "object",
+					"properties": {
+						"agentId": {
+							"type": "string"
+						},
+						"name": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"agentId",
+						"name"
+					],
+					"additionalProperties": true
+				},
 				"threadId": {
 					"type": "string"
 				},
@@ -2027,6 +2043,9 @@
 					"items": {
 						"$ref": "#/$defs/ImageAttachment"
 					}
+				},
+				"userRequest": {
+					"type": "string"
 				}
 			},
 			"required": [

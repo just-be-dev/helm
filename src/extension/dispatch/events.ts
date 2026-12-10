@@ -70,6 +70,15 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 						: { ...known, archived: c.state === "archived" },
 				);
 			}
+			// An agent created another (`agent_create`): one line for the user, in the model's context too
+			// (like a handoff), so Orchestrator knows the new agent exists and who made it.
+			if (event.change === "created" && c.createdBy) {
+				const by = state.agents.get(c.createdBy.agentId)?.name ?? c.createdBy.name;
+				const purpose = c.purpose.replace(/\s+/gu, " ").trim();
+				const short = purpose.length > 300 ? `${purpose.slice(0, 299)}…` : purpose;
+				const text = `${by} created the agent ${c.name} (${c.id}): ${short}`;
+				return [{ type: "summary", details: { level: "info", text, agentId: c.id, seq: event.seq } }];
+			}
 			return [];
 		}
 		case "digest.changed": {

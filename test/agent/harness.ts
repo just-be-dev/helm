@@ -332,7 +332,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			}),
 		);
 		// Guided review: only through `overrides` (the real methods are src/daemon/review).
-		for (const m of ["review.skeleton", "review.submitGuide", "review.reply"] as const)
+		for (const m of ["review.skeleton", "review.submitGuide", "review.reply", "agent.create"] as const)
 			h.register(
 				m,
 				record(m, () => {

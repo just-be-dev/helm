@@ -172,6 +172,7 @@ export function formatAgentInfo(info: AgentInfo, selfId: string | undefined): st
 	return [
 		`- ${c.name}${you}${archived} (${names})`,
 		`    purpose: ${firstLine(c.purpose, 300)}`,
+		...(c.createdBy ? [`    created by: ${c.createdBy.name} (${c.createdBy.agentId})`] : []),
 		`    headline: ${info.digest.headline || "(none)"}`,
 		...(info.digest.deployments?.length
 			? [`    live at: ${info.digest.deployments.map((d) => (d.label ? `${d.label} ${d.url}` : d.url)).join(" · ")}`]

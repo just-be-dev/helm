@@ -28,11 +28,20 @@ pub struct Agent {
     pub profile: Option<String>,
     pub profile_choice: Option<ProfileChoice>,
     pub pi: Option<AgentPiConfig>,
+    pub created_by: Option<AgentCreator>,
     pub thread_id: String,
     pub state: String,
     pub created_at: String,
     pub updated_at: String,
     pub archived_at: Option<String>,
+}
+
+/// `Agent.createdBy`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentCreator {
+    pub agent_id: String,
+    pub name: String,
 }
 
 /// `AgentDigest`.

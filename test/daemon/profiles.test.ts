@@ -323,10 +323,10 @@ describe("profiles: helmd", () => {
 		assert.deepEqual([main.env, main.args], [{}, ["auth", "login", "openai-codex"]]);
 	});
 
-	it("agents and thread cannot reach profiles; Dispatch may only list them", async () => {
+	it("threads cannot reach profiles; agents and Dispatch may only list them (agent_create's choice)", async () => {
 		for (const method of Object.keys(METHOD_ROLES).filter((m) => m.startsWith("profile."))) {
 			const roles = METHOD_ROLES[method as keyof typeof METHOD_ROLES];
-			assert.ok(!roles.includes("agent") && !roles.includes("thread"), `${method} is not for agents`);
+			assert.ok(!roles.includes("thread"), `${method} is not for threads`);
 			if (method !== "profile.list") assert.deepEqual(roles, ["cli"], `${method} is the user's tools only`);
 		}
 		const cli = await connect();
@@ -335,8 +335,10 @@ describe("profiles: helmd", () => {
 		const { thread } = await cli.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
 		const asAgent = await connect("agent", agent.threadId);
 		const asThread = await connect("thread", thread.id);
+		// Agents list profiles (no credential values) to choose one for agent_create.
+		assert.equal((await asAgent.request("profile.list", {})).profiles.length, 2);
+		await assert.rejects(asThread.request("profile.list", {}), (e: HelmError) => e.code === ErrorCode.Forbidden);
 		for (const client of [asAgent, asThread]) {
-			await assert.rejects(client.request("profile.list", {}), (e: HelmError) => e.code === ErrorCode.Forbidden);
 			await assert.rejects(
 				client.request("profile.setCredentials", { profileId: "personal", set: { anthropic: KEY } }),
 				(e: HelmError) => e.code === ErrorCode.Forbidden,

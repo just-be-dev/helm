@@ -223,6 +223,16 @@ export const Agent = MutableStruct({
 	 * `pi.mcp`. Changed by the user only (`agent.mcp`), never by the agent.
 	 */
 	pi: Schema.optionalKey(AgentPiConfig),
+	/**
+	 * The agent that created it with its `agent_create` tool (`agent.create` from an agent
+	 * connection), and that agent's name then. Absent: the user created it.
+	 */
+	createdBy: Schema.optionalKey(
+		MutableStruct({
+			agentId: Schema.String,
+			name: Schema.String,
+		}),
+	),
 	/** The agent's own thread id (`<slug>-agent`). */
 	threadId: Schema.String,
 	state: AgentState,

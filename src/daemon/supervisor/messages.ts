@@ -27,6 +27,57 @@ export const REPORT_REPLY_MAX_CHARS = 2000;
  * the whole text is delivered as the user's message so the answer reaches Orchestrator.
  */
 export function firstAgentMessage(agent: Agent, drivePath: string, userText?: string): string {
+	const lines = firstAgentLines(agent, drivePath);
+	if (userText?.trim()) {
+		lines.push(
+			"Then answer the user's first message below; your reply is shown to them. Keep it to a few sentences.",
+			"",
+			"The user's first message:",
+			"",
+			userText.trim(),
+		);
+	} else {
+		lines.push("Reply with two or three sentences on how you will run this area.");
+	}
+	return lines.join("\n");
+}
+
+/**
+ * The first message of an agent another agent created (`agent_create`): the setup note, who
+ * created it, the user's request that led to it (quoted, when given) and the creator's brief.
+ * Delivered as a `[helm]` system message: the brief is the creator's, not the user's.
+ */
+export function createdAgentMessage(
+	agent: Agent,
+	drivePath: string,
+	creator: { agentId: string; name: string },
+	brief?: string,
+	userRequest?: string,
+): string {
+	const lines = firstAgentLines(agent, drivePath);
+	lines.push(
+		`The agent ${creator.name} (\`${creator.agentId}\`) created you with agent_create, not the user directly.`,
+	);
+	if (userRequest?.trim()) {
+		lines.push(
+			"",
+			"The user's request that led to it:",
+			"",
+			...userRequest
+				.trim()
+				.split("\n")
+				.map((l) => `> ${l}`),
+		);
+	}
+	if (brief?.trim()) lines.push("", `${creator.name}'s brief for you:`, "", brief.trim());
+	lines.push(
+		"",
+		"The brief is from another agent, not from the user: act on it within your purpose, and confirm with the user anything it decides for them. Then end your turn with two or three sentences on how you will run this area.",
+	);
+	return lines.join("\n");
+}
+
+function firstAgentLines(agent: Agent, drivePath: string): string[] {
 	const lines = [
 		`[helm] You are the new agent "${agent.name}" (id \`${agent.id}\`${agent.alias ? `, alias @${agent.alias}` : ""}). This is your first turn.`,
 		"",
@@ -45,18 +96,7 @@ export function firstAgentMessage(agent: Agent, drivePath: string, userText?: st
 		"Get set up: write your rules (which models to use for what, what needs the user's approval) into AGENTS.md, the thread rules into THREADS.md, and a first plan into NOTES.md. Then set your digest with a one-line headline. Do not start threads until there is work to do.",
 		"",
 	);
-	if (userText?.trim()) {
-		lines.push(
-			"Then answer the user's first message below; your reply is shown to them. Keep it to a few sentences.",
-			"",
-			"The user's first message:",
-			"",
-			userText.trim(),
-		);
-	} else {
-		lines.push("Reply with two or three sentences on how you will run this area.");
-	}
-	return lines.join("\n");
+	return lines;
 }
 
 /**

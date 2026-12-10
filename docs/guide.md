@@ -595,6 +595,7 @@ The agent's tools (all talk to `helmd`):
 | `schedule` | Wake itself later: once (`at`), every N minutes, or daily at HH:MM (machine local time) on chosen days. |
 | `agent_list`, `agent_digest` | Read other agents (read-only). |
 | `agent_handoff` | Hand findings to another agent: saved in its Drive's `handoffs/` and delivered to it. |
+| `agent_create` | Create a new agent when you ask for a new long-lived area of work (at most 3 per agent a day); Orchestrator shows who created it. |
 
 It also has Pi's normal file and shell tools, which is how it rewrites its Drive files. Its prompt
 tells it to delegate project work instead of doing it, to keep replies to a few sentences, to

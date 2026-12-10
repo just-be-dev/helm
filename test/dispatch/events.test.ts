@@ -252,6 +252,28 @@ describe("dispatch events", () => {
 		assert.match(resumed[0]?.type === "notice" ? resumed[0].details.text : "", /paused for it resume now \(board-3\)/);
 	});
 
+	it("shows a line when an agent created another (agent_create), in the model's context", () => {
+		const s = stateWithBoard();
+		const agent = {
+			...makeAgent("malleable", "Malleable", "A moonframe-like framework"),
+			createdBy: { agentId: "board", name: "Old name" },
+		};
+		const shown = interpretEvent(
+			{ type: "agent.changed", seq: ++seq, time, agentId: "malleable", change: "created", agent },
+			s,
+		);
+		assert.equal(shown.length, 1);
+		assert.equal(shown[0]?.type, "summary");
+		assert.equal(shown[0]?.details.text, "Board created the agent Malleable (malleable): A moonframe-like framework");
+		assert.equal(s.agentName("malleable"), "Malleable");
+		// The user's own agents get no line.
+		const plain = makeAgent("other", "Other", "p");
+		assert.deepEqual(
+			interpretEvent({ type: "agent.changed", seq: ++seq, time, agentId: "other", change: "created", agent: plain }, s),
+			[],
+		);
+	});
+
 	it("tracks agent renames and user messages sent from elsewhere", () => {
 		const s = stateWithBoard();
 		const agent = makeAgent("board", "Board v2", "p");
