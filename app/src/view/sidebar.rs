@@ -76,7 +76,7 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
         .height(46.0)
         .selected(s.view == View::Agent(id.clone()))
         .on_select(move |s: &mut App, _| s.select(View::Agent(id.clone())));
-    let open = c.digest.needs_you.iter().filter(|i| i.answer.is_none()).count();
+    let open = c.digest.needs_you.iter().filter(|i| crate::needs::waits(i)).count();
     if open > 0 {
         r = r.badge(open.to_string()).status(RowStatus::Attention);
     } else if c.running > 0 {

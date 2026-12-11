@@ -1790,8 +1790,8 @@ they are shown, without taking over the screen: nothing opens unless the user op
   or Open the linked thread (agent pane plus inspector). It calls `needsYou.answer` directly.
   In the Orchestrator feed (the default view, `app/src/feed.rs`, docs/proposals/dispatch-feed.md) the
   strip is the pinned section: options are buttons that answer in one click (no sheet; *Other…*
-  opens it), and open or running proposed commands show their command with Run, Copy, Details…
-  and Decline. The toolbar's *Transcript* button switches back to the chat view.
+  opens it), and proposed commands not run yet show their command with Run, Open in terminal,
+  Copy and Decline (a running one is in the command dock, "Proposed commands"). The toolbar's *Transcript* button switches back to the chat view.
 - **CLI.** `helm needs` lists open items with ids and options; `helm answer <id> [--option
   <label>] [text…|-]` answers one.
 
@@ -1887,9 +1887,14 @@ terminal* beside it keeps the external path above. Design and decisions:
   card's width sets the columns (`on_layout`); 12 rows, 30 on the alternate screen; the wheel
   scrolls the scrollback. Keys: text as UTF-8, named keys and Ctrl chords through libghostty's
   encoder (cursor-key and keypad modes), ⌘V as a (bracketed when asked) paste; other ⌘ chords
-  stay the app's. Run grows the terminal **in the card that was clicked** (the needs-you strip's
-  row, the agent pane's card, or the answer panel's) and focuses it there; no panel opens. The
-  card's header shows `running`, then `exit N` in green or red; Stop sits under the terminal.
+  stay the app's. Once Run is clicked the item is **no longer a needs-you** (`needs::listed`): it
+  leaves the Needs-you strip and every needs-you count (strip, sidebar badges) and moves to the
+  **command dock** (`app/src/dock.rs`), pinned above the composer under the running threads (and in
+  the agent's own pane): `$ <title> · <agent> · running 4m`, the last line it printed, **Show /
+  Hide** (the live terminal under the row, at most 260 pt tall, scrolling inside; remembered per
+  run) and **Stop**. Run shows the terminal and focuses it there, so prompts can be answered at
+  once. A run in the user's terminal app is in the dock too, with **Stop waiting**. The command's
+  card elsewhere says it runs, with *Show in dock* and Stop, and no second terminal.
 - **Secrets.** The card shows *Typing is hidden* while the program reads with echo off and
   canonical mode on (`tcgetattr` on the PTY: a password or 2FA prompt; full-screen programs turn
   canonical mode off too). Echo off means the typed text is not in the output, so it is in neither
@@ -1897,9 +1902,11 @@ terminal* beside it keeps the external path above. Design and decisions:
   drawn screen for it.
 - **After the run.** helmd cleans the tail as for external runs (last `COMMAND_TAIL_LINES` = 40
   lines, at most `COMMAND_TAIL_CHARS` = 3000 characters, escape codes and carriage returns
-  removed) and resolves the item. The terminal keeps a copy of the item, so the needs-you strip
-  keeps the row (`feed::kept_runs`) with the finished screen, collapsed to its last 4 lines
-  (Show all / Collapse), until the user clicks Dismiss.
+  removed) and resolves the item. The dock row stays while the process runs; once it exits the row
+  shows the exit for a beat (`terminal_view::LEAVE_AFTER`) and leaves, and the feed's ran-command
+  card keeps the outcome (`✓` or `✗ exit N`). The terminal keeps a copy of the item, so a row whose
+  item helmd resolved stays for its beat. After a relaunch the dock lists what helmd says still
+  runs (re-attached through the PTY host); helmd marks a dead run lost, so no stale "running" stays.
 - **Quitting.** ⌘Q (the app's own Quit item) asks first while a command runs ("Keep running" /
   "Quit"); quitting hangs the runs up (SIGHUP, exit 129). Rune's `on_quit` cannot veto a quit, so a
   quit from elsewhere (the Dock) hangs them up without asking.

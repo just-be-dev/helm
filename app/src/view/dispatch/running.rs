@@ -9,19 +9,26 @@ use rune::{Color, El, ScrollSpec, col, row, text};
 use rune_kit::{Badge, BadgeVariant, Kit, Spinner};
 
 /// What running threads do now, above the composer: one row each (who, doing now, elapsed and
-/// cost); a row opens its thread in the inspector. Absent when nothing runs.
+/// cost); a row opens its thread in the inspector. Under them, the command dock (`dock.rs`): the
+/// proposed commands that run now. Absent when nothing runs.
 pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
-    if s.activity.is_empty() {
+    let commands = crate::dock::runs(s);
+    if s.activity.is_empty() && commands.is_empty() {
         return None;
     }
     let now = activity::now_ms();
+    let mut title = vec![activity::strip_title(&s.activity)];
+    if !commands.is_empty() {
+        title.push(crate::dock::count_label(commands.len()));
+    }
+    title.retain(|t| !t.is_empty());
     // The spinner keeps frames coming, so elapsed times stay current while something runs.
     let head = row()
         .w_full()
         .gap(8.0)
         .center_y()
         .child(Spinner::new().size(10.0).color(k.c.icon_muted).build(k))
-        .child(ui::line(text(activity::strip_title(&s.activity)).font(k.ty.small_medium).color(k.c.text_muted)));
+        .child(ui::line(text(title.join(" · ")).key("activity-title").font(k.ty.small_medium).color(k.c.text_muted)));
     let mut list = col().key("activity").role("group").label("Activity").w_full().gap(2.0).px(12.0).py(8.0).child(head);
     let mut rows = col().w_full().gap(2.0);
     for a in &s.activity {
@@ -58,7 +65,12 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
         rows = rows.child(r);
     }
     // Every running and queued thread shows; past about ten rows the list scrolls, so Orchestrator keeps its room.
-    list = list.child(if s.activity.len() > 10 { rows.max_h(270.0).scroll(ScrollSpec::default()) } else { rows });
+    if !s.activity.is_empty() {
+        list = list.child(if s.activity.len() > 10 { rows.max_h(270.0).scroll(ScrollSpec::default()) } else { rows });
+    }
+    if !commands.is_empty() {
+        list = list.child(crate::dock::rows(s, k, &commands));
+    }
     let boxed = list.max_w(820.0).radius(k.radius.lg).fill(k.c.surface_weak).border(1.0, k.c.border_weak);
     Some(col().w_full().items_center().px(20.0).pt(6.0).child(boxed))
 }

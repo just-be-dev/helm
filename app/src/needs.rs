@@ -38,13 +38,34 @@ impl Need<'_> {
     }
 }
 
+/// Whether an item on an agent's needs-you list is the user's to deal with: a question, or a
+/// proposed command not run yet. Once Run is clicked the command is no longer a needs-you (it
+/// shows in the command dock, `dock.rs`, while it runs); one that ended or was declined waits on
+/// nobody, though helmd may not have resolved it yet.
+pub fn listed(item: &DigestItem) -> bool {
+    item.command.as_ref().is_none_or(|c| crate::command::phase(c) == crate::command::Phase::Proposed)
+}
+
+/// Whether an item waits on the user: listed ([`listed`]) and not answered. What every needs-you
+/// count counts (the strip, the sidebar badges, the `@` popup).
+pub fn waits(item: &DigestItem) -> bool {
+    item.answer.is_none() && listed(item)
+}
+
 /// Every needs-you item of the active agents: open ones first (oldest question first), then the
-/// answered ones (newest answer first). The same order as Orchestrator's `/needs`.
+/// answered ones (newest answer first). The same order as Orchestrator's `/needs`. Commands that
+/// run or ran are left out ([`listed`]).
 pub fn entries(agents: &[AgentDigest]) -> Vec<Need<'_>> {
     let mut out: Vec<Need<'_>> = agents
         .iter()
         .filter(|c| c.state != "archived")
-        .flat_map(|c| c.digest.needs_you.iter().map(move |item| Need { agent_id: c.agent_id.as_str(), agent_name: c.name.as_str(), item }))
+        .flat_map(|c| {
+            c.digest.needs_you.iter().filter(|item| listed(item)).map(move |item| Need {
+                agent_id: c.agent_id.as_str(),
+                agent_name: c.name.as_str(),
+                item,
+            })
+        })
         .collect();
     out.sort_by(|a, b| {
         a.answered().cmp(&b.answered()).then_with(|| {

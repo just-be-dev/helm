@@ -49,10 +49,10 @@ const CURSOR: Rgb = (0x8a, 0xb4, 0xf8);
 /// A run's key: (agent, item).
 pub type RunKey = (String, String);
 
-/// One inline run's screen and process.
-/// How long a finished run's row stays in the needs-you strip (so its exit badge is seen).
+/// How long a finished run's row stays in the command dock (so its exit badge is seen).
 pub const LEAVE_AFTER: std::time::Duration = std::time::Duration::from_secs(4);
 
+/// One inline run's screen and process.
 pub struct Terminal {
     vt: Vt,
     /// `None` in sample scenes (a screen with no process behind it).
@@ -73,8 +73,11 @@ pub struct Terminal {
     cols: u16,
     /// An ended run's output shows in the card (the card's Show output toggle); hidden by default.
     pub expanded: bool,
-    /// When the ended run last settled (it exited, or its output was collapsed again): the
-    /// needs-you strip lets a kept row go [`LEAVE_AFTER`] later ([`Terminal::left_strip`]).
+    /// The command dock shows this run's terminal under its row (Show / Hide, `dock.rs`). A run
+    /// started here opens shown; one re-attached after a relaunch opens hidden.
+    pub docked: bool,
+    /// When the run ended: the command dock lets its row go [`LEAVE_AFTER`] later
+    /// ([`Terminal::left_dock`]).
     pub settled: Option<std::time::Instant>,
     /// Wheel points not yet worth a whole row.
     wheel: f32,
@@ -226,6 +229,7 @@ impl Terminal {
             title: String::new(),
             cols,
             expanded: false,
+            docked: false,
             settled: None,
             wheel: 0.0,
         };
@@ -336,11 +340,21 @@ impl Terminal {
         used.min(self.rows.len())
     }
 
-    /// Whether a kept row (item resolved) has left the needs-you strip by `now`: the run ended,
-    /// its output is collapsed, and [`LEAVE_AFTER`] passed since it settled. Only a running
-    /// terminal takes keyboard focus, so an ended one never holds it.
-    pub fn left_strip(&self, now: std::time::Instant) -> bool {
-        !self.running() && !self.expanded && self.settled.is_some_and(|at| now.duration_since(at) >= LEAVE_AFTER)
+    /// Whether the run's row has left the command dock by `now`: it ended [`LEAVE_AFTER`] ago.
+    /// (Its output stays on the feed's ran card.)
+    pub fn left_dock(&self, now: std::time::Instant) -> bool {
+        !self.running() && self.settled.is_some_and(|at| now.duration_since(at) >= LEAVE_AFTER)
+    }
+
+    /// The screen's last line with something on it, trimmed: the dock's preview of a hidden run.
+    pub fn last_line(&self) -> String {
+        self.last
+            .iter()
+            .rev()
+            .map(|r| r.iter().filter(|c| c.width > 0).map(|c| if c.text.is_empty() { " " } else { c.text.as_str() }).collect::<String>())
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.trim().to_string())
+            .unwrap_or_default()
     }
 
     /// The card shows the terminal: while it runs, and once ended only when expanded.

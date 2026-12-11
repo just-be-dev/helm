@@ -13,20 +13,14 @@ use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Dialog, 
 /// What agents need from the user, above the composer: one row per item (⚑ open, ✓ answered
 /// and waiting for its agent); a row opens the answer panel. Absent when nothing is asked.
 pub(super) fn needs_strip(s: &App, k: &Kit) -> Option<El> {
-    // Inline runs whose item helmd resolved stay for a beat after they end (`feed::kept_runs`).
-    let kept = crate::feed::kept_runs(s);
-    let mut list = needs::entries(s.agent_digests());
-    list.extend(kept.iter().map(|(agent_id, agent_name, item)| needs::Need { agent_id, agent_name, item }));
+    // Commands that run are in the dock (`dock.rs`), not here (`needs::listed`).
+    let list = needs::entries(s.agent_digests());
     // Nothing open or answered: no strip. ("Sent to …" is a note above the composer, `notice.rs`.)
     if list.is_empty() {
         return None;
     }
     let now = needs::now();
-    // A kept run whose command ended waits on nobody.
-    let open = list
-        .iter()
-        .filter(|n| !n.answered() && !n.item.command.as_ref().is_some_and(|c| matches!(crate::command::phase(c), crate::command::Phase::Ended(_))))
-        .count();
+    let open = list.iter().filter(|n| !n.answered()).count();
     let answered = list.iter().filter(|n| n.answered()).count();
     let mut title = Vec::new();
     if open > 0 {
@@ -46,18 +40,14 @@ pub(super) fn needs_strip(s: &App, k: &Kit) -> Option<El> {
     const MAX_ROWS: usize = 4;
     for n in list.iter().take(MAX_ROWS) {
         if n.item.command.is_some() {
-            // A proposed command is a card here too: Run turns it into its terminal in place.
+            // A proposed command is a card here too: Run sends it to the dock.
             c = c.child(crate::feed::pinned_row(s, k, n, now));
             continue;
         }
         let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
         let selected = s.need.as_ref().is_some_and(|p| p.agent_id == n.agent_id && p.item_id == n.item.id);
         let (mark, ink) = if n.answered() { ("✓", k.c.success.icon) } else { ("⚑", k.c.warning.icon) };
-        let right = match n.item.command.as_ref().map(crate::command::phase) {
-            Some(crate::command::Phase::Running) => "running".to_string(),
-            None if n.answered() => format!("answered: {}", needs::answer_text(n.item)),
-            _ => n.state_label(now),
-        };
+        let right = if n.answered() { format!("answered: {}", needs::answer_text(n.item)) } else { n.state_label(now) };
         let verb = if n.item.command.is_some() { "Review the command from" } else { "Answer" };
         let key = format!("need-{}-{}", n.agent_id, n.item.id);
         let link = crate::feed::link_action(s, k, format!("{key}-link"), n.item.link.as_deref());

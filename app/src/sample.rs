@@ -1224,8 +1224,8 @@ pub fn proposed_panel(s: &mut App) {
     s.open_need("ops", "n-7");
 }
 
-/// `proposed`'s running command (n-6) as an inline run in the app: its row in the needs-you
-/// strip grows into the terminal, `screen` replayed into it (`terminal_view.rs`; no process
+/// `proposed`'s running command (n-6) as an inline run in the app: its row in the command dock
+/// (`dock.rs`) shows the terminal, `screen` replayed into it (`terminal_view.rs`; no process
 /// behind it). With `ended`, helmd has resolved the item and the run's copy keeps the row.
 fn inline_run<'a>(s: &'a mut App, screen: &str, ended: Option<i32>) -> &'a mut crate::terminal_view::Terminal {
     proposed(s);
@@ -1245,6 +1245,7 @@ fn inline_run<'a>(s: &'a mut App, screen: &str, ended: Option<i32>) -> &'a mut c
     let key = ("ops".to_string(), "n-6".to_string());
     let mut t = crate::terminal_view::Terminal::replay(84, crate::terminal_view::ROWS, screen.as_bytes());
     t.item = kept;
+    t.docked = true;
     if let Some(code) = ended {
         t.ended(code);
     }

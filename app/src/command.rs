@@ -3,9 +3,11 @@
 //! The card shows why, the exact command, where it runs and who proposed it, with three buttons:
 //!
 //! - **Run**: `command.run` with `inline` (helmd records the run and makes a private result
-//!   directory), then the command runs in a PTY of the app's own, drawn in the card as a terminal
-//!   that takes the keyboard (`pty.rs`, `terminal_view.rs`): browser logins, 2FA and password
-//!   prompts work there. The click was the consent, so it starts at once. **Stop** interrupts it.
+//!   directory), then the command runs in a PTY of the app's own. From then on it is no longer a
+//!   needs-you: it moves to the command dock above the composer (`dock.rs`), where its terminal
+//!   shows and takes the keyboard (`pty.rs`, `terminal_view.rs`): browser logins, 2FA and password
+//!   prompts work there. The card says it runs, with **Show in dock** and **Stop** (no second
+//!   terminal). The click was the consent, so it starts at once. **Stop** interrupts it.
 //!   When it ends, the app writes the exit status (and the raw output, when shared) into the
 //!   result directory, as the terminal wrapper does, and helmd tells the proposer and resolves the
 //!   item. If the PTY does not start, `command.cancel` makes the item open again.
@@ -172,11 +174,10 @@ impl App {
         Some((item.clone(), item.command.clone()?))
     }
 
-    /// Run on a command card: in the card's own terminal (`inline`), or in the user's terminal
-    /// app ("Open in terminal", see the module docs). `card` is the element key of the card the
-    /// click came from: the terminal grows in that card and takes the keyboard there. Without
-    /// one (no card on screen), the item's answer panel opens to show the run.
-    pub fn run_proposed(&mut self, agent_id: &str, item_id: &str, inline: bool, card: Option<String>) {
+    /// Run on a command card: in the app's own terminal (`inline`), shown in the command dock
+    /// (`dock.rs`) where it takes the keyboard, or in the user's terminal app ("Open in
+    /// terminal", see the module docs).
+    pub fn run_proposed(&mut self, agent_id: &str, item_id: &str, inline: bool) {
         let Some((item, c)) = self.open_command(agent_id, item_id) else { return };
         if c.run.is_some() || c.declined.is_some() {
             return;
@@ -224,15 +225,11 @@ impl App {
             match opened {
                 Ok(()) => {
                     s.commands.finish(&cid, &iid, None);
+                    // It runs: out of Needs-you and into the dock now, not at the next `status`.
+                    s.note_run(&cid, &iid, run);
                     if inline {
-                        // The run's terminal grows in the card that was clicked: type there.
-                        let card = card.unwrap_or_else(|| {
-                            if s.need.as_ref().is_none_or(|p| p.agent_id != cid || p.item_id != iid) {
-                                s.open_need(&cid, &iid);
-                            }
-                            "need-command".to_string()
-                        });
-                        tx.focus_when_shown(crate::terminal_view::focus_key(&card), false);
+                        // The run's terminal is in the dock: type there.
+                        s.show_in_dock(&(cid.clone(), iid.clone()), tx);
                     }
                 }
                 Err(e) => {
@@ -244,7 +241,16 @@ impl App {
         });
     }
 
-    /// The command in a PTY of the app's own, shown in the card (`terminal_view.rs`).
+    /// Records `run` on the item in the app's copy of the digest (helmd's next `status` says the same).
+    fn note_run(&mut self, agent_id: &str, item_id: &str, run: CommandRun) {
+        let Some(st) = self.status.as_mut() else { return };
+        let item = st.agents.iter_mut().filter(|d| d.agent_id == agent_id).flat_map(|d| d.digest.needs_you.iter_mut()).find(|i| i.id == item_id);
+        if let Some(c) = item.and_then(|i| i.command.as_mut()).filter(|c| c.run.is_none()) {
+            c.run = Some(run);
+        }
+    }
+
+    /// The command in a PTY of the app's own, shown in the command dock (`terminal_view.rs`, `dock.rs`).
     fn start_inline(
         &mut self,
         agent_id: &str,
@@ -268,6 +274,7 @@ impl App {
         };
         let mut t = crate::terminal_view::start(&spec, key.clone(), to_ui)?;
         t.item = Some(item);
+        t.docked = true;
         self.terminals.insert(key, t);
         Ok(())
     }
@@ -365,7 +372,7 @@ pub fn outcome(c: &CommandProposal) -> Option<(&'static str, String, Tone)> {
     let at = |t: &str| if t.is_empty() { String::new() } else { format!(" · {}", ago(t)) };
     Some(match phase(c) {
         Phase::Proposed => return None,
-        Phase::Running if run?.inline => ("▶", format!("Running here{}", at(&run?.started_at)), Tone::Busy),
+        Phase::Running if run?.inline => ("▶", format!("Running in the dock{}", at(&run?.started_at)), Tone::Busy),
         Phase::Running => ("▶", format!("Running in your terminal{}", at(&run?.started_at)), Tone::Busy),
         Phase::Ended(0) => ("✓", format!("Ran · exit 0{}", at(run?.ended_at.as_deref().unwrap_or_default())), Tone::Good),
         Phase::Ended(code) => {
@@ -593,7 +600,10 @@ pub fn card_with(
             );
         }
     }
-    if let Some(run) = run_block(k, key, &run_key, term) {
+    // A running command's terminal is in the dock (`dock.rs`); an ended one's output shows here.
+    if view != RunView::Running
+        && let Some(run) = run_block(k, key, &run_key, term)
+    {
         body = body.child(run);
     }
     if let Some(e) = s.commands.error(agent_id, item_id) {
@@ -641,15 +651,15 @@ fn actions(s: &App, k: &Kit, key: &str, agent_id: &str, item_id: &str, c: &Comma
         );
     }
     if ph == Phase::Proposed {
-        let (cid, iid, card) = (agent_id.to_string(), item_id.to_string(), key.to_string());
+        let (cid, iid) = (agent_id.to_string(), item_id.to_string());
         bar = bar.child(
             Button::new(if busy { "Starting…" } else { "Run" })
                 .icon(&glyphs::TRIANGLE_RIGHT)
                 .variant(ButtonVariant::Submit)
                 .control_size(ControlSize::Small)
                 .disabled(busy || offline)
-                .help("Run it now here, in this card; you see its output and can answer its prompts")
-                .on_press(move |s: &mut App| s.run_proposed(&cid, &iid, true, Some(card.clone())))
+                .help("Run it now here; its terminal opens in the running dock, where you can answer its prompts")
+                .on_press(move |s: &mut App| s.run_proposed(&cid, &iid, true))
                 .build(k)
                 .key(format!("{key}-run")),
         );
@@ -661,7 +671,7 @@ fn actions(s: &App, k: &Kit, key: &str, agent_id: &str, item_id: &str, c: &Comma
                 .control_size(ControlSize::Small)
                 .disabled(busy || offline)
                 .help(format!("Run it in {app} instead; the result still goes back"))
-                .on_press(move |s: &mut App| s.run_proposed(&cid, &iid, false, None))
+                .on_press(move |s: &mut App| s.run_proposed(&cid, &iid, false))
                 .build(k)
                 .key(format!("{key}-external")),
         );
@@ -670,7 +680,19 @@ fn actions(s: &App, k: &Kit, key: &str, agent_id: &str, item_id: &str, c: &Comma
     if ph == Phase::Running
         && let Some(t) = s.terminals.get(&run_key).filter(|t| t.running())
     {
-        // A run in the app: Stop signals it (the proposer gets its real exit status).
+        // A run in the app: its terminal is in the dock; Stop signals it (the proposer gets its
+        // real exit status).
+        let rk = run_key.clone();
+        bar = bar.child(
+            Button::new("Show in dock")
+                .icon(&glyphs::CHEVRON_DOWN)
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .help("Its terminal is in the running dock above the composer")
+                .on_press(move |s: &mut App, tx: &mut Tx| s.show_in_dock(&rk, tx))
+                .build(k)
+                .key(format!("{key}-dock")),
+        );
         let (cid, iid) = run_key;
         bar = bar.child(el().grow(1.0));
         bar = bar.child(
@@ -785,33 +807,30 @@ mod tests {
     }
 
     #[test]
-    fn an_ended_run_leaves_the_strip_after_a_beat_unless_expanded() {
-        use crate::terminal_view::{ROWS, Terminal};
+    fn a_running_card_points_to_the_dock_instead_of_a_second_terminal() {
+        use crate::terminal_view::{ROWS, Terminal, focus_key};
+        use rune::{Env, Runtime};
         let mut s = app_with(json!({ "run": { "startedAt": "x", "cwd": "/tmp", "resultDir": "/r", "inline": true } }), true);
         let key = ("ops".to_string(), "n1".to_string());
-        let mut t = Terminal::replay(40, ROWS, b"done");
+        let mut t = Terminal::replay(40, ROWS, b"working");
         t.item = s.need_item("ops", "n1").cloned();
         s.terminals.insert(key.clone(), t);
-        assert!(crate::feed::kept_runs(&s).is_empty(), "open: the item's own row shows it");
-        s.terminals.get_mut(&key).unwrap().ended(0);
-        s.status.as_mut().unwrap().agents[0].digest.needs_you.clear();
-        let kept = crate::feed::kept_runs(&s);
-        assert_eq!(kept.len(), 1, "resolved: the run's copy keeps the row");
-        assert_eq!(kept[0].2.command.as_ref().and_then(|c| c.run.as_ref()).and_then(|r| r.exit_code), Some(0));
-        s.close_need();
-        assert_eq!(crate::feed::kept_runs(&s).len(), 1, "closing a panel does not drop it");
-        let beat = crate::terminal_view::LEAVE_AFTER;
-        let back = |s: &mut App| s.terminals.get_mut(&key).unwrap().settled = Some(std::time::Instant::now() - beat);
-        back(&mut s);
-        assert!(crate::feed::kept_runs(&s).is_empty(), "after the beat it leaves the strip");
-        assert!(s.command_item("ops", "n1").is_some(), "Details still shows the finished run");
-        s.toggle_run_lines(&key);
-        back(&mut s);
-        assert_eq!(crate::feed::kept_runs(&s).len(), 1, "expanded: it waits");
-        s.toggle_run_lines(&key);
-        assert_eq!(crate::feed::kept_runs(&s).len(), 1, "collapsed: the beat starts over");
-        back(&mut s);
-        assert!(crate::feed::kept_runs(&s).is_empty(), "then it leaves");
+        s.view = crate::state::View::Agent("ops".into());
+        let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+        for i in 0..4 {
+            rt.frame(if i == 0 { 1.0 / 60.0 } else { 0.25 });
+        }
+        let dock = crate::dock::row_key(&key);
+        assert!(rt.find(&dock).is_some(), "the agent's pane has its dock");
+        assert!(rt.find("agent-need-n1").is_none(), "not under Needs you");
+        assert!(rt.find(&focus_key(&dock)).is_none(), "hidden until shown");
+        let k2 = key.clone();
+        rt.update(move |s, tx| s.show_in_dock(&k2, tx));
+        assert!(rt.state.terminals.get(&key).unwrap().docked);
+        for _ in 0..3 {
+            rt.frame(0.25);
+        }
+        assert!(rt.find(&focus_key(&dock)).is_some(), "Show in dock opens its terminal there");
     }
 
     #[test]
@@ -833,23 +852,23 @@ mod tests {
     fn run_needs_helmd_and_fires_once() {
         // Offline: nothing is sent, the card says why.
         let mut s = app_with(json!({}), false);
-        s.run_proposed("ops", "n1", true, None);
+        s.run_proposed("ops", "n1", true);
         assert!(!s.commands.pending("ops", "n1"));
         assert_eq!(s.commands.error("ops", "n1"), Some("not connected to helmd"));
         // Connected: the click is in flight until helmd answers; a second click does nothing.
         let mut s = app_with(json!({}), true);
-        s.run_proposed("ops", "n1", true, None);
+        s.run_proposed("ops", "n1", true);
         assert!(s.commands.pending("ops", "n1"));
         assert!(!s.commands.start("ops", "n1"), "already in flight");
         // A command that already ran or was declined is not run again.
         for extra in [json!({ "run": { "startedAt": "x", "cwd": "/tmp", "resultDir": "/r" } }), json!({ "declined": { "at": "x" } })] {
             let mut s = app_with(extra, true);
-            s.run_proposed("ops", "n1", true, None);
+            s.run_proposed("ops", "n1", true);
             assert!(!s.commands.pending("ops", "n1"));
         }
         // An item that is not a proposed command is not run.
         let mut s = app_with(json!({}), true);
-        s.run_proposed("ops", "nope", true, None);
+        s.run_proposed("ops", "nope", true);
         assert!(!s.commands.pending("ops", "nope"));
     }
 

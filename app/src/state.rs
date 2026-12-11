@@ -1116,7 +1116,7 @@ impl App {
                     alias: d.alias.clone(),
                     former_aliases: Vec::new(),
                     about: d.digest.headline.clone(),
-                    needs_you: d.digest.needs_you.iter().filter(|i| i.answer.is_none()).count(),
+                    needs_you: d.digest.needs_you.iter().filter(|i| crate::needs::waits(i)).count(),
                     archived: d.state == "archived",
                 })
                 .collect();
@@ -1133,7 +1133,7 @@ impl App {
                     alias: c.alias.clone(),
                     former_aliases: c.former_aliases.clone(),
                     about,
-                    needs_you: digest.needs_you.iter().filter(|i| i.answer.is_none()).count(),
+                    needs_you: digest.needs_you.iter().filter(|i| crate::needs::waits(i)).count(),
                     archived: c.state == "archived",
                 }
             })

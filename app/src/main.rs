@@ -26,6 +26,7 @@ mod deployments;
 mod diagram_zoom;
 mod dither;
 mod doc_links;
+mod dock;
 mod feed;
 mod find;
 mod fullscreen;

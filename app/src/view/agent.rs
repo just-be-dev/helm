@@ -111,12 +111,16 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_edge_fade(12.0)
         .child(col().w_full().items_center().child(body));
-    col().key("agent-pane").w_full().h_full().min_h(0.0).child(scroll).child(composer(s, k, &format!("Message {name}")))
+    // Its commands that run now: the command dock, as in Orchestrator (`dock.rs`).
+    let dock = crate::dock::agent_dock(s, k, id);
+    col().key("agent-pane").w_full().h_full().min_h(0.0).child(scroll).children(dock).child(composer(s, k, &format!("Message {name}")))
 }
 
 /// An agent's needs-you items; each opens the answer panel, and the thread chip of an item about
 /// a thread opens that thread.
+/// Commands that run or ran are left out (`needs::listed`): a running one is in the dock.
 fn needs_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::DigestItem]) -> El {
+    let items: Vec<&crate::protocol::DigestItem> = items.iter().filter(|i| crate::needs::listed(i)).collect();
     let mut c = col().gap(6.0).child(label(k, "Needs you"));
     if items.is_empty() {
         c = c.child(text("Nothing waits on you.").font(k.ty.ui).color(k.c.text_faint));
