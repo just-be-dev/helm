@@ -31,13 +31,18 @@ pub fn plain(md: &str) -> String {
     let mut rest = out.as_str();
     while let Some(i) = rest.find('[') {
         let after = &rest[i + 1..];
-        match (after.find("]("), after.find(')')) {
-            (Some(a), Some(b)) if a < b => {
+        // The label may hold parentheses ("Slides (v2)"): the url's `)` is the first after `](`.
+        let link = after.find("](").filter(|a| !after[..*a].contains('[')).and_then(|a| {
+            let url = &after[a + 2..];
+            url.find(')').filter(|b| !url[..*b].contains(char::is_whitespace)).map(|b| (a, a + 2 + b))
+        });
+        match link {
+            Some((a, b)) => {
                 s.push_str(&rest[..i]);
                 s.push_str(&after[..a]);
                 rest = &after[b + 1..];
             }
-            _ => {
+            None => {
                 s.push_str(&rest[..=i]);
                 rest = after;
             }

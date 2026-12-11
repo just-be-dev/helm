@@ -982,7 +982,7 @@ fn day_header(k: &Kit, d: i64, today: i64) -> El {
 fn item_view(s: &App, k: &Kit, item: &Item<'_>, card: bool, offset: i64) -> El {
     match item {
         Item::Talk(t) if card => talk_card(s, k, t, offset),
-        Item::Talk(t) => talk_line(k, t, offset),
+        Item::Talk(t) => talk_line(s, k, t, offset),
         Item::Needs(i, d, c) => needs_item(s, k, i, d, c, card, offset),
         Item::Lines(l) => lines_view(s, k, l, s.feed.is_open(item.key()), offset),
         Item::Handoff(i, d) => handoff_row(k, i, d, offset),
@@ -1155,6 +1155,126 @@ pub(crate) fn thread_chips(k: &Kit, key: &str, ids: &[String]) -> Option<El> {
     Some(r)
 }
 
+/// The distinct `helm://artifact/…` links in `md`, first seen first, each with its Markdown
+/// label when it is the target of `[label](url)`.
+pub(crate) fn artifact_links(md: &str) -> Vec<(String, Option<String>)> {
+    const PREFIX: &str = "helm://artifact/";
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    let mut from = 0;
+    while let Some(i) = md[from..].find(PREFIX).map(|i| i + from) {
+        let end = md[i..].find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"' | '\'' | '`')).map_or(md.len(), |e| i + e);
+        let url = md[i..end].trim_end_matches(['.', ',', ';']).to_string();
+        from = end.max(i + PREFIX.len());
+        if crate::artifacts::parse_link(&url).is_none() {
+            continue;
+        }
+        // `[label](url)`: the label runs back from the `](` before the url to its `[`.
+        let label = md[..i].strip_suffix("](").and_then(|head| {
+            let mut depth = 0usize;
+            for (j, c) in head.char_indices().rev() {
+                match c {
+                    ']' => depth += 1,
+                    '[' if depth == 0 => return Some(head[j + 1..].trim().to_string()).filter(|l| !l.is_empty()),
+                    '[' => depth -= 1,
+                    _ => {}
+                }
+            }
+            None
+        });
+        match out.iter_mut().find(|(u, _)| *u == url) {
+            Some((_, l)) => {
+                if l.is_none() {
+                    *l = label;
+                }
+            }
+            None => out.push((url, label)),
+        }
+    }
+    out
+}
+
+/// The artifact links in all of a talk's replies, deduplicated, in order.
+fn talk_artifact_links(t: &Talk<'_>) -> Vec<(String, Option<String>)> {
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    for (item, d) in &t.replies {
+        for (url, label) in artifact_links(if d.text.is_empty() { &item.text } else { &d.text }) {
+            if !out.iter().any(|(u, _)| *u == url) {
+                out.push((url, label));
+            }
+        }
+    }
+    out
+}
+
+/// A play triangle, for a video artifact.
+static PLAY: Icon = Icon {
+    name: "helm-play",
+    view: 16.0,
+    body: r#"<path d="M5 3.5V12.5L12.5 8L5 3.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// An artifact link as a small chip: its kind's icon and title; a click opens it in the panel.
+fn artifact_chip(s: &App, k: &Kit, key: String, url: &str, label: Option<&str>) -> El {
+    let t = crate::artifacts::parse_link(url);
+    let known = t.as_ref().and_then(|t| s.artifacts.known(t).map(|a| (a, crate::artifacts::linked_version(a, t))));
+    let title = known
+        .map(|(a, v)| v.map_or(a.title.as_str(), |v| v.title.as_str()).to_string())
+        .or_else(|| label.map(str::to_string))
+        .or_else(|| t.as_ref().map(|t| t.id.clone()))
+        .unwrap_or_default();
+    let kind = known.map_or("", |(a, v)| v.map_or(a.kind.as_str(), |v| v.kind.as_str()));
+    let icon = match kind {
+        "markdown" | "report" | "text" => &glyphs::FILE_TEXT,
+        "html" => &glyphs::FILE_CODE,
+        "image" | "svg" => &glyphs::FILE_IMAGE,
+        "video" => &PLAY,
+        "mermaid" => &glyphs::FILE,
+        _ => &DOC,
+    };
+    let version = t.as_ref().and_then(|t| t.version).or(known.map(|(a, _)| a.version));
+    let help = match version {
+        Some(v) => format!("{title} (version {v})"),
+        None => title.clone(),
+    };
+    let url = url.to_string();
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("Open {title}"))
+        .help(help)
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .gap(4.0)
+        .center_y()
+        .px(6.0)
+        .py(1.0)
+        .radius(5.0)
+        .border(1.0, k.c.border_weak)
+        .hover_fill(k.c.surface_raised_hover)
+        .shrink()
+        .min_w(0.0)
+        .max_w(200.0)
+        .on_press(move |s: &mut App| s.open_link(&url))
+        .child(rune::icon(icon, 12.0).color(k.c.text_accent))
+        .child(text(title).font(k.ty.small).color(k.c.text_accent).truncate().shrink().min_w(0.0))
+}
+
+/// Up to three artifact chips, then "+2"; None for none.
+fn artifact_chips(s: &App, k: &Kit, key: &str, links: &[(String, Option<String>)]) -> Option<El> {
+    if links.is_empty() {
+        return None;
+    }
+    let mut r = row().key(format!("{key}-artifacts")).gap(4.0).center_y().justify_end().shrink().min_w(0.0);
+    for (i, (url, label)) in links.iter().take(3).enumerate() {
+        r = r.child(artifact_chip(s, k, format!("{key}-artifact-{i}"), url, label.as_deref()));
+    }
+    if links.len() > 3 {
+        let rest = links[3..].iter().map(|(u, l)| l.clone().unwrap_or_else(|| u.clone())).collect::<Vec<_>>().join(", ");
+        r = r.child(text(format!("+{}", links.len() - 3)).font(k.ty.small).color(k.c.text_faint).help(rest));
+    }
+    Some(r)
+}
+
 /// The action a talk's reply took, in one line: its headline, else what is still awaited.
 fn talk_action(t: &Talk<'_>) -> String {
     talk_headline(t)
@@ -1163,7 +1283,7 @@ fn talk_action(t: &Talk<'_>) -> String {
 /// A done talk as a compact row: ▸, "You: request" over "→ what was done", the thread chips,
 /// who and when. A click (or the chevron) opens the full card; a chip opens its thread, and with
 /// no thread the agent's name opens the agent's thread.
-fn talk_line(k: &Kit, t: &Talk<'_>, offset: i64) -> El {
+fn talk_line(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     let key = t.key.clone();
     let fkey = format!("feed-{key}");
     let action = talk_action(t);
@@ -1189,6 +1309,7 @@ fn talk_line(k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             .center_y()
             .child(text(arrow).font(k.ty.small_medium).color(ink))
             .child(ui::line(text(action.clone()).key(format!("{fkey}-action")).font(k.ty.small).color(k.c.text_muted)).grow(1.0))
+            .children(artifact_chips(s, k, &fkey, &talk_artifact_links(t)))
             .children(thread_chips(k, &fkey, threads)),
     );
     let mut r = row()
@@ -2393,6 +2514,26 @@ mod tests {
         no_path["path"] = json!("");
         let items = [helm("h1", "2026-11-24T17:30:00Z", "helm-handoff", d), helm("h2", "2026-11-24T17:31:00Z", "helm-handoff", no_path)];
         assert_eq!(kinds(&feed(&items)), ["handoff:h1:research>board"]);
+    }
+
+    #[test]
+    fn artifact_links_are_distinct_and_in_order() {
+        let md = "Deck: [Malleable software (talk slides)](helm://artifact/helm/deck) and helm://artifact/helm/notes?v=2.\n\
+                  Again [Deck](helm://artifact/helm/deck), [web](https://x.dev), [bad](helm://artifact/helm/BAD)";
+        assert_eq!(
+            artifact_links(md),
+            vec![
+                ("helm://artifact/helm/deck".to_string(), Some("Malleable software (talk slides)".to_string())),
+                ("helm://artifact/helm/notes?v=2".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn summaries_show_link_titles_not_urls() {
+        let (head, _) = headline("The fallback deck is ready: [Malleable software (talk slides)](helm://artifact/helm/deck)");
+        assert_eq!(head, "The fallback deck is ready: Malleable software (talk slides)");
+        assert_eq!(plain("See [a](https://x.dev) and [b] (c)"), "See a and [b] (c)");
     }
 
     #[test]
