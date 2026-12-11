@@ -993,7 +993,7 @@ fn item_view(s: &App, k: &Kit, item: &Item<'_>, card: bool, offset: i64) -> El {
 /// A finished or declined command: ▸, "$ title" over "→ exit 0" (green), "exit N" (red) or
 /// "declined", the agent and the time. Opened, it is the command's card: the full command, and
 /// the finished terminal (Show output) while the app still has it, else the shared output tail;
-/// with Details… while the app keeps the run.
+/// with a fold icon in its header.
 fn ran_view(s: &App, k: &Kit, r: &Ran, open: bool, offset: i64) -> El {
     let fkey = format!("feed-{}", r.key);
     let key = r.key.clone();
@@ -1002,25 +1002,12 @@ fn ran_view(s: &App, k: &Kit, r: &Ran, open: bool, offset: i64) -> El {
     let c = live.as_ref().and_then(|i| i.command.as_ref()).unwrap_or(&r.command);
     if open {
         let k2 = key.clone();
-        let mut acts = row().key(format!("{fkey}-acts")).gap(6.0).center_y();
-        if live.is_some() {
-            let (a, i) = (r.agent_id.clone(), r.item_id.clone());
-            acts = acts.child(
-                small_button("Details…", ButtonVariant::Ghost)
-                    .help("Why, where it ran, who proposed it, and whether its output went back")
-                    .on_press(move |s: &mut App| s.open_need(&a, &i))
-                    .build(k)
-                    .key(format!("{fkey}-details")),
-            );
-        }
-        acts = acts.child(
-            icon_action(&FOLD, "Fold", "Fold back to one line")
-                .on_press(move |s: &mut App| s.feed.toggle_open(&k2))
-                .build(k)
-                .key(format!("{fkey}-fold")),
-        );
-        let card = command::card(s, k, &format!("{fkey}-card"), &r.agent_id, &r.agent_name, &r.item_id, &r.title, c);
-        return col().key(fkey).w_full().gap(6.0).child(card).child(acts);
+        let fold = icon_action(&FOLD, "Fold", "Fold back to one line")
+            .on_press(move |s: &mut App| s.feed.toggle_open(&k2))
+            .build(k)
+            .key(format!("{fkey}-fold"));
+        let card = command::card_with(s, k, &format!("{fkey}-card"), &r.agent_id, &r.agent_name, &r.item_id, &r.title, c, Some(fold));
+        return col().key(fkey).w_full().gap(6.0).child(card);
     }
     let first = if r.title.trim().is_empty() { &c.command } else { &r.title };
     let (status, ink) = match command::phase(c) {

@@ -480,6 +480,21 @@ pub fn output_toggle(k: &Kit, key: &str, run_key: &crate::terminal_view::RunKey,
 /// proposed it, its outcome, Copy in its header, and Run / Decline while it is open. `key` keys its elements.
 #[allow(clippy::too_many_arguments)]
 pub fn card(s: &App, k: &Kit, key: &str, agent_id: &str, agent_name: &str, item_id: &str, title: &str, c: &CommandProposal) -> El {
+    card_with(s, k, key, agent_id, agent_name, item_id, title, c, None)
+}
+
+/// `card` with an extra header icon (the feed's fold control for a ran command).
+pub fn card_with(
+    s: &App,
+    k: &Kit,
+    key: &str,
+    agent_id: &str,
+    agent_name: &str,
+    item_id: &str,
+    title: &str,
+    c: &CommandProposal,
+    fold: Option<El>,
+) -> El {
     let ph = phase(c);
     let open = ph == Phase::Proposed;
     let from = proposer(s, agent_id, agent_name, c);
@@ -518,7 +533,7 @@ pub fn card(s: &App, k: &Kit, key: &str, agent_id: &str, agent_name: &str, item_
     }
     let head = head
         .child(Badge::new(interpreter(&c.shell)).variant(BadgeVariant::Neutral).build(k))
-        .child(crate::feed::header_actions(format!("{key}-icons")).child(copy));
+        .child(crate::feed::header_actions(format!("{key}-icons")).children(fold).child(copy));
     body = body.child(head);
     if !c.why.trim().is_empty() {
         body = body.child(ui::para(text(c.why.trim().to_string()).font(k.ty.small).color(k.c.text_muted)).selectable(true));
