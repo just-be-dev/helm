@@ -1019,11 +1019,13 @@ fn page_card(s: &App, k: &Kit, key: &str, a: &Artifact, t: Target) -> El {
         .gap(2.0)
         .grow(1.0)
         .shrink()
+        .min_w(96.0)
         .child(ui::line(text(title.clone()).font(k.ty.ui_medium).color(k.c.text_base)))
         .child(ui::line(text(sub.join(" · ")).font(k.ty.small).color(k.c.text_faint)));
     let foot = row()
         .w_full()
         .gap(10.0)
+        .flex_wrap()
         .center_y()
         .child(kind_mark(k))
         .child(info)
