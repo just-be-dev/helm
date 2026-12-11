@@ -738,6 +738,13 @@ fn actions(k: &Kit, p: &Panel) -> Option<El> {
         if p.kind == "html" {
             any = true;
             let open = path.clone();
+            let furl = file_url(&path);
+            r = r.child(
+                crate::feed::icon_action(&glyphs::COPY, "Copy link", "Copy link")
+                    .on_press(move |s: &mut App, tx: &mut rune::Tx| copied_link(s, tx, &furl))
+                    .build(k)
+                    .key("artifact-copy-link"),
+            );
             r = r.child(small_button(k, "Open in browser", "artifact-open", move |_| spawn_open(&[&open])));
         }
         if p.kind == "image" {
@@ -1020,6 +1027,7 @@ fn page_card(s: &App, k: &Kit, key: &str, a: &Artifact, t: Target) -> El {
         .center_y()
         .child(kind_mark(k))
         .child(info)
+        .child(copy_link_button(k, t.clone()).key(format!("{key}-copy-link")))
         .child(text("Open in browser").font(k.ty.small_medium).color(k.c.text_accent));
     let open = t.clone();
     col()
@@ -1040,6 +1048,39 @@ fn page_card(s: &App, k: &Kit, key: &str, a: &Artifact, t: Target) -> El {
         .on_press(move |s: &mut App| s.open_page(open.clone()))
         .children(page_preview(s, k, &format!("{key}-preview"), &v, &title, t))
         .child(foot.px(4.0))
+}
+
+/// The URL "Open in browser" opens: the page's file on disk (`open <path>`), as a file URL.
+fn file_url(path: &str) -> String {
+    let mut out = String::from("file://");
+    for b in path.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn copied_link(s: &mut App, tx: &mut rune::Tx, url: &str) {
+    tx.copy(url.to_string());
+    s.set_notice(crate::notice::Notice::success("Link copied."));
+}
+
+/// A copy-link icon button for a page card: fetches the page's path, then copies its file URL.
+fn copy_link_button(k: &Kit, t: Target) -> El {
+    crate::feed::icon_action(&glyphs::COPY, "Copy link", "Copy link")
+        .on_press(move |s: &mut App, _: &mut rune::Tx| {
+            s.call_public("artifact.get", get_params(&t), |s, tx, reply| {
+                if let Ok(v) = reply {
+                    let got: ArtifactGetResult = serde_json::from_value(v).unwrap_or_default();
+                    if got.version.kind == "html" {
+                        copied_link(s, tx, &file_url(&got.path));
+                    }
+                }
+            });
+        })
+        .build(k)
 }
 
 fn kind_mark(k: &Kit) -> El {
