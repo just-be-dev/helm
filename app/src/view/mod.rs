@@ -14,7 +14,7 @@ use crate::view::inspector::inspector;
 use crate::view::sidebar::sidebar;
 use rune::{Color, Cx, El, Icon, col, el};
 use rune_kit::shell::{SidebarToggle, SplitView, Toolbar};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
 mod agent;
 mod dialogs;
@@ -102,10 +102,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         let to_feed = s.feed.transcript;
         toolbar = toolbar.trailing(
-            Button::new(if to_feed { "Feed" } else { "Transcript" })
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .help(if to_feed { "Show Admiral as a feed" } else { "Show Admiral as the full chat transcript" })
+            IconButton::new(&crate::feed::CONVERSATION)
+                .variant(if to_feed { IconButtonVariant::Ghost } else { IconButtonVariant::GhostMuted })
+                .label(if to_feed { "Feed view" } else { "Transcript view" })
+                .help(if to_feed { "Feed view" } else { "Transcript view" })
                 .on_press(|s: &mut App| s.feed.transcript = !s.feed.transcript)
                 .build(k)
                 .key("toolbar-view"),
