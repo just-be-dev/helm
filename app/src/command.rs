@@ -484,6 +484,7 @@ pub fn card(s: &App, k: &Kit, key: &str, agent_id: &str, agent_name: &str, item_
 }
 
 /// `card` with an extra header icon (the feed's fold control for a ran command).
+#[allow(clippy::too_many_arguments)]
 pub fn card_with(
     s: &App,
     k: &Kit,
