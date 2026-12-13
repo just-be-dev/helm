@@ -132,6 +132,12 @@ export function describeAgentSettings(agent: Agent, defaultMaxThreads?: number):
 		`model:    ${formatModelRef(agent.model)} · thinking ${agent.thinking ?? DEFAULT_AGENT_THINKING}`,
 		`threads:  coding ${formatModelRef(agent.threadModels.coding)} · simple ${formatModelRef(agent.threadModels.simple)} · trivial ${formatModelRef(agent.threadModels.trivial)}`,
 		`allowed:  ${agent.threadAllowed ? agent.threadAllowed.map((e) => `${formatModelRef(e.model)}${e.maxThinking ? `:${e.maxThinking}` : ""}`).join(", ") || "(only the thread models)" : "config's models.threadAllowed (default)"}, plus the thread models`,
+		...(agent.threadAllowed ?? [])
+			.filter((e) => e.allowedBy)
+			.map(
+				(e) =>
+					`          ${formatModelRef(e.model)} added by ${e.allowedBy?.name} at ${e.allowedBy?.at}${e.allowedBy?.request ? ` ("${e.allowedBy.request}")` : ""}`,
+			),
 		`max threads: ${maxText}`,
 		...(agent.profile !== undefined
 			? [`profile:  ${agent.profile}${agent.profileChoice ? ` (${agent.profileChoice.reason})` : ""}`]

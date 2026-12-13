@@ -567,6 +567,29 @@
 			],
 			"additionalProperties": true
 		},
+		"ThreadModelAllowedBy": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"at": {
+					"type": "string"
+				},
+				"request": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agentId",
+				"name",
+				"at"
+			],
+			"additionalProperties": true
+		},
 		"ThreadModelChoice": {
 			"type": "object",
 			"properties": {
@@ -581,6 +604,9 @@
 				},
 				"price": {
 					"$ref": "#/$defs/ThreadModelPrice"
+				},
+				"allowedBy": {
+					"$ref": "#/$defs/ThreadModelAllowedBy"
 				}
 			},
 			"required": [
@@ -2184,6 +2210,9 @@
 				"price": {
 					"$ref": "#/$defs/ThreadModelPrice"
 				},
+				"allowedBy": {
+					"$ref": "#/$defs/ThreadModelAllowedBy"
+				},
 				"kinds": {
 					"type": "array",
 					"items": {
@@ -2370,6 +2399,43 @@
 			},
 			"required": [
 				"agent"
+			],
+			"additionalProperties": true
+		},
+		"AgentAllowThreadModelParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"model": {
+					"type": "string"
+				},
+				"maxThinking": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"request": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"model"
+			],
+			"additionalProperties": true
+		},
+		"AgentAllowThreadModelResult": {
+			"type": "object",
+			"properties": {
+				"agent": {
+					"$ref": "#/$defs/Agent"
+				},
+				"changed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"agent",
+				"changed"
 			],
 			"additionalProperties": true
 		},
@@ -10993,6 +11059,22 @@
 					],
 					"additionalProperties": true
 				},
+				"agent.allowThreadModel": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/AgentAllowThreadModelParams"
+						},
+						"result": {
+							"$ref": "#/$defs/AgentAllowThreadModelResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"agent.rename": {
 					"type": "object",
 					"properties": {
@@ -12843,6 +12925,7 @@
 				"agent.list",
 				"agent.get",
 				"agent.update",
+				"agent.allowThreadModel",
 				"agent.rename",
 				"agent.mcp",
 				"settings.mcp",
@@ -13140,6 +13223,9 @@
 						"name"
 					],
 					"additionalProperties": true
+				},
+				"threadModelAllowed": {
+					"$ref": "#/$defs/ThreadModelChoice"
 				}
 			},
 			"required": [

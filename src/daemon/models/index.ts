@@ -8,7 +8,10 @@
 
 import { execFile } from "node:child_process";
 import { ENV } from "../../protocol/env.ts";
-import { invalidParams, notFound } from "../../protocol/errors.ts";
+import { formatModelRef, parseModelRef } from "../../protocol/config.ts";
+import { forbidden, invalidParams, notFound } from "../../protocol/errors.ts";
+import { type Agent, THINKING_LEVELS, type ThinkingLevel, type ThreadModelChoice } from "../../protocol/model.ts";
+import { sameModel } from "../../protocol/thread-models.ts";
 import { type ModelsListResult, parsePiModelTable } from "../../protocol/models.ts";
 import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
@@ -88,6 +91,63 @@ export function modelsPlugin(options: ModelsPluginOptions = {}): DaemonPlugin {
 			const result = load(profileId);
 			cache.set(profileId, { at: now(), result });
 			return result;
+		});
+		// An agent allows a model for its own threads (`thread_model_allow`): only one its profile runs.
+		ctx.handlers.register("agent.allowThreadModel", async (params, h) => {
+			if (h.conn.role !== "agent" || !h.conn.agentId) throw forbidden("only an agent may allow a model for itself");
+			if (params.agentId !== undefined && params.agentId !== h.conn.agentId)
+				throw forbidden("an agent may only change its own thread model allowlist");
+			const agentId = h.conn.agentId;
+			if (typeof params.model !== "string") throw invalidParams("model must be a string");
+			const ref = parseModelRef(params.model.trim());
+			if (!ref) throw invalidParams(`model must be provider/id, got "${params.model}"`);
+			if (params.maxThinking !== undefined && !THINKING_LEVELS.includes(params.maxThinking as ThinkingLevel))
+				throw invalidParams(`maxThinking must be one of ${THINKING_LEVELS.join(", ")}`);
+			const before = ctx.store.getAgent(agentId);
+			if (!before) throw notFound(`agent ${agentId}`);
+			const profileId = before.profile ?? MAIN_PROFILE_ID;
+			const hit = cache.get(profileId);
+			let available = hit && now() - hit.at < ttlMs ? await hit.result : undefined;
+			if (!available || available.error) {
+				const result = load(profileId);
+				cache.set(profileId, { at: now(), result });
+				available = await result;
+			}
+			if (available.error) throw invalidParams(`cannot check the models of profile ${profileId}: ${available.error}`);
+			const known = available.models.find((m) => m.provider === ref.provider && m.name === ref.id);
+			if (!known) {
+				// The same model id on another provider the profile has credentials for (e.g. pi-sub-anthropic).
+				const elsewhere = available.models.filter((m) => m.name === ref.id).map((m) => m.id);
+				throw invalidParams(
+					`${formatModelRef(ref)} is not a model the agent's profile (${profileId}) can run${elsewhere.length ? `; available as ${elsewhere.join(", ")}` : "; see models.list"}`,
+				);
+			}
+			// Read again after the await so a concurrent update is not overwritten.
+			const agent = ctx.store.getAgent(agentId) as Agent;
+			const list = [...(agent.threadAllowed ?? ctx.config().models.threadAllowed ?? [])];
+			const at = list.findIndex((e) => sameModel(e.model, ref));
+			const old = at >= 0 ? list[at] : undefined;
+			if (old && old.maxThinking === params.maxThinking) return { agent, changed: false };
+			const request = params.request?.replace(/\s+/g, " ").trim().slice(0, 500);
+			const entry: ThreadModelChoice = {
+				...(old ?? {}),
+				model: ref,
+				allowedBy: {
+					agentId,
+					name: agent.name,
+					at: new Date().toISOString(),
+					...(request ? { request } : {}),
+				},
+			};
+			if (params.maxThinking !== undefined) entry.maxThinking = params.maxThinking;
+			else delete entry.maxThinking;
+			if (at >= 0) list[at] = entry;
+			else list.push(entry);
+			const next: Agent = { ...agent, threadAllowed: list, updatedAt: entry.allowedBy?.at ?? agent.updatedAt };
+			ctx.store.saveAgent(next);
+			ctx.log.info(`agent ${agentId} allowed ${formatModelRef(ref)} for its threads`);
+			ctx.publish({ type: "agent.changed", agentId, change: "updated", agent: next, threadModelAllowed: entry });
+			return { agent: next, changed: true };
 		});
 		return () => cache.clear();
 	};

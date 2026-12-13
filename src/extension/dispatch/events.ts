@@ -79,6 +79,13 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 				const text = `${by} created the agent ${c.name} (${c.id}): ${short}`;
 				return [{ type: "summary", details: { level: "info", text, agentId: c.id, seq: event.seq } }];
 			}
+			// An agent allowed a model for its threads itself (`thread_model_allow`): the user sees it.
+			if (event.change === "updated" && event.threadModelAllowed) {
+				const e = event.threadModelAllowed;
+				const cap = e.maxThinking ? ` (max thinking ${e.maxThinking})` : "";
+				const text = `${c.name} allowed ${e.model.id}${cap} for its threads; undo with /agent set ${c.alias ?? c.name} --disallow ${e.model.provider}/${e.model.id}`;
+				return [{ type: "summary", details: { level: "info", text, agentId: c.id, seq: event.seq } }];
+			}
 			return [];
 		}
 		case "digest.changed": {

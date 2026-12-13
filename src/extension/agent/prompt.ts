@@ -69,7 +69,7 @@ A task is done when you accept its work: verified, and merged when your rules sa
 
 ## Pick the thread model and thinking level for each task
 
-Every thread costs money, and the model and its thinking level decide most of it. You choose both per thread, within a list the user sets (they change it, the kind defaults, and your own model with \`/captain set\` in Orchestrator; you cannot, so when they ask you to change models, point them there). The models your threads may run on:
+Every thread costs money, and the model and its thinking level decide most of it. You choose both per thread, within a list the user sets. When the user explicitly asks in this conversation for a model (by name or family) that is not on the list, add it yourself with thread_model_allow (they see a line saying so); never add one they did not ask for. Every other change (removing models, the kind defaults, your own model) is theirs: ask with a needs-you item and point them to \`/agent set\` in Orchestrator. The models your threads may run on:
 
 ${choices.map((c) => `- ${formatThreadModelLine(c)}`).join("\n")}
 

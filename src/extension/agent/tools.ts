@@ -3,6 +3,7 @@
  * knows about each operation, so they say when and why to use it, not only what it does.
  */
 
+import { THREAD_MODEL_ALLOW_TOOL_NAME, threadModelAllow } from "./thread-model-allow-tool.ts";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { parseModelRef } from "../../protocol/config.ts";
@@ -970,6 +971,7 @@ export function agentTools(ctx: AgentToolContext): ToolDefinition[] {
 		agentHandoff(ctx),
 		agentSetPurpose(ctx),
 		agentCreate(ctx),
+		threadModelAllow(ctx),
 		artifactPublish(ctx),
 		artifactReply(ctx),
 		shareFile(ctx),
@@ -1003,6 +1005,7 @@ export const AGENT_TOOL_NAMES = [
 	"agent_handoff",
 	"agent_set_purpose",
 	AGENT_CREATE_TOOL_NAME,
+	THREAD_MODEL_ALLOW_TOOL_NAME,
 	ARTIFACT_TOOL_NAME,
 	ARTIFACT_REPLY_TOOL_NAME,
 	SHARE_FILE_TOOL_NAME,

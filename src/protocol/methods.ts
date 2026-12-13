@@ -506,6 +506,28 @@ export const AgentUpdateParams = MutableStruct({
 	}),
 }).annotate({ identifier: "AgentUpdateParams" });
 export interface AgentUpdateParams extends Schema.Schema.Type<typeof AgentUpdateParams> {}
+/**
+ * `agent.allowThreadModel`: an agent adds a model to its own thread allowlist (`thread_model_allow`),
+ * only when the user asked for that model. The model must be one the agent's profile can run.
+ */
+export const AgentAllowThreadModelParams = MutableStruct({
+	/** Omitted: the calling agent. Another agent's id is refused. */
+	agentId: Schema.optionalKey(Schema.String),
+	/** "provider/id". */
+	model: Schema.String,
+	maxThinking: Schema.optionalKey(ThinkingLevel),
+	/** The user's words that asked for the model, recorded with the entry. */
+	request: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "AgentAllowThreadModelParams" });
+export interface AgentAllowThreadModelParams extends Schema.Schema.Type<typeof AgentAllowThreadModelParams> {}
+
+export const AgentAllowThreadModelResult = MutableStruct({
+	agent: Agent,
+	/** False when the model was already allowed with the same cap. */
+	changed: Schema.Boolean,
+}).annotate({ identifier: "AgentAllowThreadModelResult" });
+export interface AgentAllowThreadModelResult extends Schema.Schema.Type<typeof AgentAllowThreadModelResult> {}
+
 export const AgentUpdateResult = MutableStruct({
 	agent: Agent,
 	/** Set when helmd created the missing project directory. */
@@ -1470,6 +1492,10 @@ export const HelmMethods = Schema.Struct({
 		params: AgentUpdateParams,
 		result: AgentUpdateResult,
 	}),
+	"agent.allowThreadModel": Schema.Struct({
+		params: AgentAllowThreadModelParams,
+		result: AgentAllowThreadModelResult,
+	}),
 	"agent.rename": Schema.Struct({
 		params: AgentRenameParams,
 		result: AgentRenameResult,
@@ -1957,6 +1983,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	shutdown: USER,
 
 	"agent.create": USER_AGENT,
+	// An agent only, on its own allowlist (the handler checks); the user uses agent.update.
+	"agent.allowThreadModel": ["agent"],
 	"agent.list": USER_AGENT,
 	// A thread may read only its own agent (the handler scopes it); the thread module reads it each run.
 	"agent.get": ALL,

@@ -156,6 +156,16 @@ export const ThreadModelPrice = MutableStruct({
 }).annotate({ identifier: "ThreadModelPrice" });
 export interface ThreadModelPrice extends Schema.Schema.Type<typeof ThreadModelPrice> {}
 
+/** Who added an allowlist entry: an agent (`thread_model_allow`) because the user asked for it. */
+export const ThreadModelAllowedBy = MutableStruct({
+	agentId: Schema.String,
+	name: Schema.String,
+	at: Schema.String,
+	/** The user's words, when the agent quoted them. */
+	request: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ThreadModelAllowedBy" });
+export interface ThreadModelAllowedBy extends Schema.Schema.Type<typeof ThreadModelAllowedBy> {}
+
 /** One entry of an allowlist. */
 export const ThreadModelChoice = MutableStruct({
 	model: ModelRef,
@@ -165,6 +175,8 @@ export const ThreadModelChoice = MutableStruct({
 	goodFor: Schema.optionalKey(Schema.String),
 	/** Fallback price when Pi's model registry does not know the model. */
 	price: Schema.optionalKey(ThreadModelPrice),
+	/** Set when the agent added it itself (`thread_model_allow`) because the user asked for it. */
+	allowedBy: Schema.optionalKey(ThreadModelAllowedBy),
 }).annotate({ identifier: "ThreadModelChoice" });
 export interface ThreadModelChoice extends Schema.Schema.Type<typeof ThreadModelChoice> {}
 

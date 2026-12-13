@@ -123,6 +123,7 @@ pub struct AllowedThreadModel {
     pub max_thinking: Option<String>,
     pub good_for: Option<String>,
     pub price: Option<ThreadModelPrice>,
+    pub allowed_by: Option<ThreadModelAllowedBy>,
     pub kinds: Vec<String>,
 }
 
@@ -1418,6 +1419,16 @@ pub struct ThreadCounts {
     pub needs_input: u32,
 }
 
+/// `ThreadModelAllowedBy`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadModelAllowedBy {
+    pub agent_id: String,
+    pub name: String,
+    pub at: String,
+    pub request: Option<String>,
+}
+
 /// `ThreadModelChoice`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1426,6 +1437,7 @@ pub struct ThreadModelChoice {
     pub max_thinking: Option<String>,
     pub good_for: Option<String>,
     pub price: Option<ThreadModelPrice>,
+    pub allowed_by: Option<ThreadModelAllowedBy>,
 }
 
 /// `ThreadModelPolicy`.

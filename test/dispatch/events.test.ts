@@ -252,6 +252,28 @@ describe("dispatch events", () => {
 		assert.match(resumed[0]?.type === "notice" ? resumed[0].details.text : "", /paused for it resume now \(board-3\)/);
 	});
 
+	it("shows a line when an agent allowed a model for its threads (thread_model_allow)", () => {
+		const s = stateWithBoard();
+		const agent = makeAgent("plato", "Plato", "p");
+		const shown = interpretEvent(
+			{
+				type: "agent.changed",
+				seq: ++seq,
+				time,
+				agentId: "plato",
+				change: "updated",
+				agent,
+				threadModelAllowed: { model: { provider: "pi-sub-anthropic", id: "claude-fable-5-2" } },
+			},
+			s,
+		);
+		assert.equal(shown.length, 1);
+		assert.match(
+			shown[0]?.type === "summary" ? shown[0].details.text : "",
+			/^Plato allowed claude-fable-5-2 for its threads; undo with \/agent set Plato --disallow pi-sub-anthropic\/claude-fable-5-2$/u,
+		);
+	});
+
 	it("shows a line when an agent created another (agent_create), in the model's context", () => {
 		const s = stateWithBoard();
 		const agent = {

@@ -406,6 +406,29 @@ describe("CLI against helmd", () => {
 		io = captureIO(setEnv);
 		await runCli(["agents"], io);
 		assert.match(io.out.join(""), /threads: +coding anthropic\/claude-sonnet-5-5 · simple/u);
+		io = captureIO(setEnv);
+		assert.equal(
+			await runCli(
+				[
+					"agent",
+					"set",
+					"bd",
+					"--allow",
+					"anthropic/claude-haiku-5-5:low",
+					"--disallow",
+					"anthropic/claude-sonnet-5-5",
+				],
+				io,
+			),
+			0,
+		);
+		assert.deepEqual(helm.calls.at(-1)?.params, {
+			agentId: "board",
+			patch: {
+				threadAllowedAdd: [{ model: { provider: "anthropic", id: "claude-haiku-5-5" }, maxThinking: "low" }],
+				threadAllowedRemove: [{ provider: "anthropic", id: "claude-sonnet-5-5" }],
+			},
+		});
 		const calls = helm.calls.length;
 		await assert.rejects(
 			runCli(["agent", "set", "bd", "--model", "anthropic/claude-nope"], captureIO(setEnv)),

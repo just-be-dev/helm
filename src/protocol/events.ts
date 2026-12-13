@@ -17,6 +17,7 @@ import { PendingRestart } from "./config.ts";
 import { Handoff } from "./handoffs.ts";
 import {
 	Agent,
+	ThreadModelChoice,
 	CommandProposal,
 	DeliveryMode,
 	DeliveryOutcome,
@@ -94,6 +95,8 @@ export const AgentChangedEvent = MutableStruct({
 			alias: Schema.optionalKey(Schema.String),
 		}),
 	),
+	/** Set on an `updated` where the agent allowed a model for its threads itself (`thread_model_allow`). */
+	threadModelAllowed: Schema.optionalKey(ThreadModelChoice),
 }).annotate({ identifier: "AgentChangedEvent" });
 export interface AgentChangedEvent extends Schema.Schema.Type<typeof AgentChangedEvent> {}
 
