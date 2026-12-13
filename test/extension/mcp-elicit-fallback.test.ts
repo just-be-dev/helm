@@ -101,10 +101,12 @@ describe("mcp-elicit fallback: helmd item", () => {
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
-		const crew = await h.child("thread", thread.id);
+		const threadClient = await h.child("thread", thread.id);
 		const { pi, fire } = fakePi();
-		registerFallback(pi, { client: async () => crew });
+		const errors: unknown[] = [];
+		registerFallback(pi, { client: async () => threadClient, onError: (e) => errors.push(e) });
 		await fire(result("c1", pending()));
+		assert.deepEqual(errors, []);
 		const harness = h;
 		await waitFor(() => harness.digests.current("board").needsYou.some((i) => i.elicitation));
 		const item = harness.digests.current("board").needsYou.find((i) => i.elicitation);
