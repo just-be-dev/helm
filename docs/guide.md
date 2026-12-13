@@ -2831,6 +2831,10 @@ did, the session files for everything.
 If you need to report a problem: `helm doctor --json`, the last lines of `helmd.log`, and
 the `routing.jsonl` record for the message.
 
+## Approvals and questions from MCP servers
+
+When an MCP server needs an approval or an answer, it shows up in needs-you like any other item. For an approval, open the link, approve in the browser, and answer in Helm; the call continues once the server accepts. Declining ends the request. Items expire and disappear if the thread ends or helmd restarts.
+
 ## Known limits
 
 Most were found by the people who built Helm and are open. None is hidden by the interface, so

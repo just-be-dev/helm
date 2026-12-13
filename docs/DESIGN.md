@@ -1920,6 +1920,15 @@ terminal* beside it keeps the external path above. Design and decisions:
   the agent's note. Sample scenes `inline-running`, `inline-password`, `inline-fullscreen`,
   `inline-ended`, `inline-ended-expanded`.
 
+## Elicitation
+
+MCP servers can ask the user for something mid-call: approve an action in a browser (URL mode) or fill a form. Pi's `McpClient` does not handle this, so Helm answers it for Pi and shows it as a needs-you item.
+
+- **Transport wrapper** (`src/extension/mcp-elicit/`). `ElicitingTransport` wraps a thread's MCP transport. It declares the `elicitation` capability (`form`, `url`), and handles `-32042` (URLElicitationRequiredError, 2025-11-25), `input_required` (MRTR, 2026-07-28) and server `elicitation/create` requests. Each is asked through helmd; on accept the call is retried (new JSON-RPC id, answered to Pi under the original id), with synthetic progress notifications so Pi's timeout does not fire. Aborted calls drop their items. Pi never sees the elicitation.
+- **helmd plugin** (`src/daemon/elicitation/`). `elicitation.open` adds a needs-you item on the thread's agent, owned by the calling thread (`DigestItem.elicitation`). `needsYou.answer` on it records the answer and publishes `elicitation.answered` to the waiting thread; the agent gets no `[helm]` message. `elicitation.close`, the item's `expiresAt`, the thread ending and a helmd restart remove the item.
+- **Needs-you mapping** (`src/protocol/elicitation-map.ts`, pure). URL mode: the item's link is the URL, options "Open approval" / "Decline". Form mode: yes/no or option buttons and free text derived from `requestedSchema`; the answer is validated against the schema and a bad one is re-asked.
+- **Trust.** Only the browser grant approves a URL elicitation. Answering "Open approval" in Helm only means the user went to the page; the server decides when the call may proceed, and Helm never treats the answer as the approval itself. Neither the agent nor the model can answer an item.
+
 ## Recent work
 
 The digest says where an agent stands; **recent work** says what it has done lately. The user
