@@ -59,6 +59,11 @@ export class HandlerRegistry {
 		}
 	}
 
+	/** The current handler of `method` (a plugin that wraps another's handler calls it). */
+	get(method: string): ((params: unknown, ctx: HandlerContext) => unknown) | undefined {
+		return this.handlers.get(method)?.handler;
+	}
+
 	has(method: string): boolean {
 		return this.handlers.has(method);
 	}

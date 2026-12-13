@@ -190,6 +190,13 @@ export function validateDeploymentInput(input: unknown, where = "set"): Deployme
 	return out;
 }
 
+const byDaemon = new WeakMap<DaemonContext, Digests>();
+
+/** The supervisor's `Digests` of this helmd (for plugins that add helmd-owned items), if it runs. */
+export function digestsOf(ctx: DaemonContext): Digests | undefined {
+	return byDaemon.get(ctx);
+}
+
 export class Digests {
 	private readonly ctx: DaemonContext;
 	private timer: NodeJS.Timeout | undefined;
@@ -199,6 +206,7 @@ export class Digests {
 
 	constructor(ctx: DaemonContext) {
 		this.ctx = ctx;
+		byDaemon.set(ctx, this);
 		this.off = ctx.onEvent((event) => {
 			if (ROLLUP_EVENTS.has(event.type)) this.scheduleGlobal();
 			if (IN_PROGRESS_EVENTS.has(event.type) && "agentId" in event && event.agentId)

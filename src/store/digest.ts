@@ -34,7 +34,8 @@ export function newDigestItemId(): string {
  * Item fields helmd owns (`askedAt`, `answer`, `command`, `source`): only taken from a stored
  * digest, never from an agent's input.
  */
-type StoredItem = DigestItemInput & Partial<Pick<DigestItem, "askedAt" | "answer" | "command" | "source">>;
+type StoredItem = DigestItemInput &
+	Partial<Pick<DigestItem, "askedAt" | "answer" | "command" | "source" | "elicitation">>;
 
 function copyCommand(command: CommandProposal): CommandProposal {
 	const out: CommandProposal = { ...command };
@@ -60,6 +61,7 @@ function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): Di
 			if (keepOwned && item.askedAt) out.askedAt = item.askedAt;
 			if (keepOwned && item.answer) out.answer = { ...item.answer };
 			if (keepOwned && item.command) out.command = copyCommand(item.command);
+			if (keepOwned && item.elicitation) out.elicitation = { ...item.elicitation };
 			return out;
 		});
 }
@@ -97,6 +99,9 @@ function carryNeedsYou(
 		else delete out.answer;
 		// A proposed command stays what it is, whatever the agent's digest says (keyed by id).
 		if (prev.command) out.command = copyCommand(prev.command);
+		// So does an MCP elicitation (helmd-owned, set by elicitation.open).
+		if (prev.elicitation) out.elicitation = { ...prev.elicitation };
+		else delete out.elicitation;
 		return out;
 	});
 }
