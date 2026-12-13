@@ -40,14 +40,14 @@ describe("elicitation: helmd", () => {
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
-		const crew = await h.child("thread", thread.id);
+		const worker = await h.child("thread", thread.id);
 		const agent = await h.child("agent", "board-agent");
 		app = await HelmClient.connect({
 			socketPath: h.daemon.paths.socket,
 			hello: { role: "cli", client: { name: "helm-app" } },
 			reconnect: false,
 		});
-		return { h, world, crew, agent, app, threadId: thread.id };
+		return { h, world, worker, agent, app, threadId: thread.id };
 	}
 
 	const open = (c: HelmClient) =>
@@ -59,9 +59,9 @@ describe("elicitation: helmd", () => {
 		});
 
 	it("opens an item owned by the thread; the answer goes to the thread, not the agent", async () => {
-		const { h, world, crew, app, threadId } = await setup();
+		const { h, world, worker, app, threadId } = await setup();
 		const before = world.live().flatMap((c) => c.received.map((r) => r.text)).length;
-		const { itemId } = await open(crew);
+		const { itemId } = await open(worker);
 		const item = h.digests.current("board").needsYou.find((i) => i.id === itemId);
 		assert.ok(item);
 		assert.equal(item.text, "hub: Approve desk_add_comment?");
@@ -77,15 +77,15 @@ describe("elicitation: helmd", () => {
 		const after = world.live().flatMap((c) => c.received.map((r) => r.text));
 		assert.ok(!after.slice(before).some((t) => /Approve desk_add_comment/.test(t)), "no [helm] message to the agent");
 
-		assert.deepEqual(await crew.request("elicitation.close", { itemId, outcome: "resolved" }), { closed: true });
+		assert.deepEqual(await worker.request("elicitation.close", { itemId, outcome: "resolved" }), { closed: true });
 		assert.ok(!h.digests.current("board").needsYou.some((i) => i.id === itemId));
-		assert.deepEqual(await crew.request("elicitation.close", { itemId, outcome: "resolved" }), { closed: false });
+		assert.deepEqual(await worker.request("elicitation.close", { itemId, outcome: "resolved" }), { closed: false });
 	});
 
 	it("maps a form with the shared mapping: a bad answer is refused, a good one validated", async () => {
-		const { h, crew, app } = await setup();
+		const { h, worker, app } = await setup();
 		const requestedSchema = { type: "object", properties: { n: { type: "integer", minimum: 1 } }, required: ["n"] };
-		const { itemId } = await crew.request("elicitation.open", {
+		const { itemId } = await worker.request("elicitation.open", {
 			server: "s",
 			mode: "form",
 			message: "How many?",
@@ -106,14 +106,14 @@ describe("elicitation: helmd", () => {
 	});
 
 	it("only the waiting thread closes its item; other items still answer the agent", async () => {
-		const { h, crew, agent, app } = await setup();
-		const { itemId } = await open(crew);
+		const { h, worker, agent, app } = await setup();
+		const { itemId } = await open(worker);
 		await assert.rejects(
 			agent.request("elicitation.close", { itemId, outcome: "dropped" }),
 			isCode(ErrorCode.Forbidden),
 		);
 		await assert.rejects(
-			crew.request("elicitation.open", { threadId: "board-agent", server: "s", mode: "url", message: "m", url: "u" }),
+			worker.request("elicitation.open", { threadId: "board-agent", server: "s", mode: "url", message: "m", url: "u" }),
 			isCode(ErrorCode.Forbidden),
 		);
 		await assert.rejects(agent.request("needsYou.answer", { itemId, option: "Decline" }), isCode(ErrorCode.Forbidden));
@@ -127,8 +127,8 @@ describe("elicitation: helmd", () => {
 	});
 
 	it("drops the item at expiresAt and when the thread ends", async () => {
-		const { h, crew, threadId } = await setup();
-		const { itemId } = await crew.request("elicitation.open", {
+		const { h, worker, threadId } = await setup();
+		const { itemId } = await worker.request("elicitation.open", {
 			server: "s",
 			mode: "form",
 			message: "Name?",
@@ -142,7 +142,7 @@ describe("elicitation: helmd", () => {
 		const record = h.digests.history("board").find((r) => r.itemId === itemId);
 		assert.equal(record?.outcome, "dropped");
 
-		const second = await open(crew);
+		const second = await open(worker);
 		await h.client.request("thread.stop", { threadId });
 		await waitFor(() => !h.digests.current("board").needsYou.some((i) => i.id === second.itemId));
 	});
