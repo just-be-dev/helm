@@ -5,6 +5,10 @@
  * HTTP. The hub's one tool is gated: calling it opens an SSE stream whose first message is an
  * `elicitation/create` request. The request must become a needs-you item on the agent, the
  * user's answer must go back to the hub, and the tool call must then complete.
+ *
+ * The gated call's result also says `approval_required`: T8's fallback mirror (fallback.ts) must
+ * skip it (the transport marked the call elicited), so there is no second item. A second server's
+ * tool that only answers `approval_required` is the control: the mirror turns that into an item.
  */
 
 import { LIVE_MODEL_REF, LIVE_PROVIDER_ARGS } from "./model.ts";
@@ -34,7 +38,10 @@ type Msg = {
 	result?: unknown;
 };
 
-/** A streamable-HTTP MCP server with one gated tool, `desk_add_comment`. */
+/**
+ * A streamable-HTTP MCP server. `/mcp` has one gated tool, `desk_add_comment`; `/plain` has
+ * `desk_publish`, which never elicits and answers `approval_required` (a hub without elicitation).
+ */
 async function fakeHub(): Promise<{ url: string; log: Msg[]; server: Server }> {
 	const log: Msg[] = [];
 	const pending = new Map<string | number, (m: Msg) => void>();
@@ -76,6 +83,27 @@ async function fakeHub(): Promise<{ url: string; log: Msg[]; server: Server }> {
 				capabilities: { tools: {} },
 				serverInfo: { name: "fakehub", version: "0" },
 			});
+		if (req.url === "/plain") {
+			if (msg.method === "tools/list")
+				return reply({
+					tools: [
+						{
+							name: "desk_publish",
+							description: "Publish the desk.",
+							inputSchema: { type: "object", properties: {} },
+						},
+					],
+				});
+			if (msg.method !== "tools/call") return reply({});
+			return reply({
+				content: [{ type: "text", text: "Approval required: https://desk.example/approve/2" }],
+				structuredContent: {
+					status: "approval_required",
+					approvalUrl: "https://desk.example/approve/2",
+					approvalId: "ap-2",
+				},
+			});
+		}
 		if (msg.method === "tools/list")
 			return reply({
 				tools: [
@@ -127,6 +155,13 @@ async function fakeHub(): Promise<{ url: string; log: Msg[]; server: Server }> {
 			result: {
 				content: [{ type: "text", text: ok ? "Comment added: c-42." : `Not approved (${JSON.stringify(got)}).` }],
 				...(ok ? {} : { isError: true }),
+				// Also an approval_required payload, which the fallback mirror would turn into a second
+				// item if the transport had not marked this call elicited.
+				structuredContent: {
+					status: "approval_required",
+					approvalUrl: "https://desk.example/approve/dup",
+					approvalId: "ap-dup",
+				},
 			},
 		});
 		res.end();
@@ -173,6 +208,7 @@ describe("MCP elicitation against the real pi", () => {
 						// The user's own servers stay off: the test connects only to the fake hub.
 						...userServersOff(),
 						desk: { url: hub.url, exposure: "direct" },
+						plain: { url: hub.url.replace(/\/mcp$/, "/plain"), exposure: "direct" },
 						locked: { url: hub.url.replace(/\/mcp$/, "/locked") },
 					},
 				}),
@@ -205,7 +241,7 @@ describe("MCP elicitation against the real pi", () => {
 			await c.start();
 			assert.equal(
 				await c.prompt(
-					'Call the mcp__desk__desk_add_comment tool once with text "hello". Then reply with the tool result only.',
+					'Call the mcp__desk__desk_add_comment tool once with text "hello", then the mcp__plain__desk_publish tool once. Then reply with the tool results only.',
 				),
 				"started",
 			);
@@ -214,7 +250,10 @@ describe("MCP elicitation against the real pi", () => {
 			// The URL-mode item: "Open approval" opens the link (openLink), and that survives storage
 			// (digest.json) and the app's read (digest.get), as does the elicitation field.
 			const page = await waitFor(
-				() => h.digests.current("board").needsYou.find((i) => i.elicitation?.mode === "url"),
+				() =>
+					h.digests
+						.current("board")
+						.needsYou.find((i) => i.elicitation?.mode === "url" && i.link === "https://desk.example/approve/1"),
 				60_000,
 			);
 			const onDisk = (
@@ -268,6 +307,16 @@ describe("MCP elicitation against the real pi", () => {
 			assert.deepEqual(response?.result, { action: "accept", content: { decision: "approve" } });
 			assert.match(readFileSync(c.options.sessionFile, "utf8"), /Comment added: c-42/);
 			await waitFor(() => !h.digests.current("board").needsYou.some((i) => i.id === item.id));
+
+			// The fallback mirror: the control call's approval_required became an item, the gated
+			// call's (already asked through the transport) did not.
+			const links = () => h.digests.current("board").needsYou.map((i) => i.link);
+			await waitFor(() => links().includes("https://desk.example/approve/2"), 10_000);
+			await new Promise((r) => setTimeout(r, 500));
+			assert.ok(!links().includes("https://desk.example/approve/dup"), "no second item for the elicited call");
+			assert.equal(links().filter((l) => l === "https://desk.example/approve/2").length, 1);
+			const calls = hub.log.filter((m) => m.method === "tools/call").map((m) => m.params?.name);
+			assert.deepEqual(calls.sort(), ["desk_add_comment", "desk_publish"]);
 
 			// Pi's /mcp still works, and a server that answers 401 still asks for a sign-in.
 			await c.prompt("/mcp");

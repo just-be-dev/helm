@@ -21,8 +21,9 @@
  * The transport types are declared here (structurally Pi's `McpTransport` from
  * `@earendil-works/pi-mcp`), so this module needs no runtime import.
  */
-import type { ElicitationOpenParams, EventsSubscribeParams, HelmEvent, NeedsYouOutcome } from "../../protocol/index.ts";
+
 import { type ElicitRequest, type ElicitResult, validateContent } from "../../protocol/elicitation-map.ts";
+import type { ElicitationOpenParams, EventsSubscribeParams, HelmEvent, NeedsYouOutcome } from "../../protocol/index.ts";
 
 // ------------------------------------------------------------------ MCP transport shape
 
@@ -76,6 +77,12 @@ export interface ElicitingTransportOptions {
 	keepaliveMs?: number;
 	/** Pause before re-sending a call whose elicitations were all answered already. Default 1 s. */
 	retryDelayMs?: number;
+	/**
+	 * A `tools/call` is about to ask the user (once per call): an elicitation of its own, or a server
+	 * `elicitation/create` request while it is in flight. Pi's tool call id is not on the wire, so the
+	 * caller matches the tool name and arguments (index.ts), to keep the fallback mirror off it.
+	 */
+	onElicited?: (call: { tool: string; arguments: unknown }) => void;
 }
 
 export const URL_ELICITATION_REQUIRED = -32042;
@@ -174,6 +181,8 @@ interface Call extends Asker {
 	keepalive: NodeJS.Timeout | undefined;
 	progress: number;
 	done: boolean;
+	/** `onElicited` was called for it. */
+	reported?: boolean;
 }
 
 export class ElicitingTransport implements McpTransport {
@@ -193,7 +202,7 @@ export class ElicitingTransport implements McpTransport {
 
 	constructor(inner: McpTransport, options: ElicitingTransportOptions) {
 		this.#inner = inner;
-		this.#opts = { keepaliveMs: 20_000, retryDelayMs: 1_000, ...options };
+		this.#opts = { keepaliveMs: 20_000, retryDelayMs: 1_000, onElicited: () => {}, ...options };
 		inner.onMessage((message) => this.#receive(message));
 	}
 
@@ -366,7 +375,19 @@ export class ElicitingTransport implements McpTransport {
 	}
 
 	/** Opens one item and waits for a valid answer (a form answer failing the schema is asked again). */
+	/** Tells `onElicited` about a call that asks the user (once per call). */
+	#reportElicited(call: Call): void {
+		if (call.reported || call.done) return;
+		call.reported = true;
+		try {
+			this.#opts.onElicited({ tool: String(call.request.params.name), arguments: call.request.params.arguments });
+		} catch {
+			// The fallback mirror's bookkeeping must not break the call.
+		}
+	}
+
 	async #elicit(call: Asker, key: string, req: ElicitRequest): Promise<ElicitResult> {
+		if ("request" in call) this.#reportElicited(call as Call);
 		let ask: ElicitRequest = req;
 		for (;;) {
 			const handle = await this.#abortable(call, this.#opts.elicitor.open(ask));
@@ -503,6 +524,9 @@ export class ElicitingTransport implements McpTransport {
 				.catch(() => undefined);
 			return;
 		}
+		// The request belongs to a call in flight (on HTTP, the call's SSE stream), but which one is not
+		// on the wire: every tools/call in flight counts as elicited.
+		for (const call of this.#byOrig.values()) this.#reportElicited(call);
 		const asker: Asker = { abort: new AbortController(), items: new Map() };
 		this.#serverRequests.set(id, asker);
 		let reply: JsonRpcMessage;

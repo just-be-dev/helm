@@ -56,6 +56,12 @@ describe("mcp-elicit fallback: parsing", () => {
 			url: "https://agents.example/approvals/ap1",
 			expiresAt: "2030-01-01T00:00:00.000Z",
 		});
+		// Pi's MCP tools pass the whole CallToolResult as the event's structured content.
+		assert.deepEqual(
+			approvalRequired({ content: [], isError: true, structuredContent: pending() }),
+			approvalRequired(pending()),
+		);
+		assert.equal(approvalRequired({ content: [], structuredContent: { status: "ok" } }), undefined);
 		assert.equal(approvalRequired({ status: "ok" }), undefined);
 		assert.equal(approvalRequired({ status: "approval_required" }), undefined);
 		assert.equal(approvalRequired({ status: "approval_required", approvalUrl: "javascript:x" }), undefined);

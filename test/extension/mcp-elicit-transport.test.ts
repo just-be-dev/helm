@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/client.ts";
-import type { ElicitRequest, ElicitResult } from "../../src/protocol/elicitation-map.ts";
 import {
 	CLIENT_CAPABILITIES_META,
 	type ElicitationClient,
@@ -14,6 +13,7 @@ import {
 	type McpTransportSendOptions,
 	URL_ELICITATION_REQUIRED,
 } from "../../src/extension/mcp-elicit/transport.ts";
+import type { ElicitRequest, ElicitResult } from "../../src/protocol/elicitation-map.ts";
 import type { HelmEvent } from "../../src/protocol/index.ts";
 import { deferred, waitFor } from "../helpers.ts";
 
@@ -97,7 +97,14 @@ const done = () => ({ result: { content: [{ type: "text", text: "ok" }] } });
 function setup(script: Reply[], answers: (ElicitResult | "never")[], keepaliveMs = 60_000) {
 	const inner = new FakeInner(script);
 	const user = scriptedElicitor(answers);
-	const t = new ElicitingTransport(inner, { server: "hub", elicitor: user.elicitor, keepaliveMs, retryDelayMs: 1 });
+	const elicited: { tool: string; arguments: unknown }[] = [];
+	const t = new ElicitingTransport(inner, {
+		server: "hub",
+		elicitor: user.elicitor,
+		keepaliveMs,
+		retryDelayMs: 1,
+		onElicited: (c) => elicited.push(c),
+	});
 	const received: JsonRpcMessage[] = [];
 	t.onMessage((m) => received.push(m));
 	const call = (id = 7, signal?: AbortSignal) =>
@@ -111,7 +118,7 @@ function setup(script: Reply[], answers: (ElicitResult | "never")[], keepaliveMs
 			{ ...(signal ? { signal } : {}), headers: { "Mcp-Method": "tools/call" } },
 		);
 	const final = () => received.find((m) => m.id !== undefined);
-	return { inner, user, t, received, call, final };
+	return { inner, user, t, received, call, final, elicited };
 }
 
 describe("ElicitingTransport", () => {
@@ -380,6 +387,33 @@ describe("ElicitingTransport", () => {
 		assert.deepEqual(user.closed, [{ itemId: "item-1", outcome: "dropped" }]);
 		assert.equal(inner.sent.length, 0, "no answer to a cancelled request");
 		assert.equal(received.length, 0);
+	});
+
+	it("reports each call that asks the user once, for the fallback mirror", async () => {
+		// A call whose own result asks (input_required, twice): reported once.
+		const a = setup(
+			[() => inputRequired("s1"), () => inputRequired("s2"), done],
+			[{ action: "accept" }, { action: "accept" }],
+		);
+		await a.call();
+		await waitFor(() => a.final() !== undefined);
+		assert.deepEqual(a.elicited, [{ tool: "desk_add_comment", arguments: { text: "hi" } }]);
+		// A plain call is not reported.
+		const c = setup([done], []);
+		await c.call();
+		await waitFor(() => c.final() !== undefined);
+		assert.deepEqual(c.elicited, []);
+		// A server request while a call is in flight counts for that call.
+		const b = setup([() => undefined], [{ action: "accept" }]);
+		await b.call(8);
+		b.inner.push({
+			jsonrpc: "2.0",
+			id: "s1",
+			method: "elicitation/create",
+			params: { mode: "url", url: "https://x", message: "m", elicitationId: "e" },
+		});
+		await waitFor(() => b.inner.sent.some((s) => s.message.id === "s1"));
+		assert.deepEqual(b.elicited, [{ tool: "desk_add_comment", arguments: { text: "hi" } }]);
 	});
 });
 

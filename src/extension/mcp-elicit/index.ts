@@ -19,10 +19,11 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as piAgent from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import * as piAgent from "@earendil-works/pi-coding-agent";
 import type { HelmExtension } from "../context.ts";
 import { expandHome, resolveConfigValueOrThrow, resolveHeadersOrThrow } from "./config-value.ts";
+import { markElicited } from "./fallback.ts";
 import { ElicitingTransport, type Elicitor, helmElicitor, type McpTransport } from "./transport.ts";
 
 /** What Pi's transport factory gets for a server (Pi's `McpServerEntry`, the parts Helm reads). */
@@ -45,6 +46,7 @@ export interface PiMcp {
 		headers?: Record<string, string>;
 		authProvider?: unknown;
 	}) => McpTransport;
+	createMcpToolName: (server: string, tool: string) => string;
 	StdioTransport: new (options: {
 		command: string;
 		args?: string[];
@@ -72,6 +74,45 @@ export interface McpElicitDeps {
 	/** Pi's agent directory (for `settings.json`). */
 	agentDir?: string;
 	elicitor?: Elicitor;
+	/** Told the Pi tool call id of each call the transport asked the user for (the fallback skips it). */
+	markElicited?: (toolCallId: string) => void;
+}
+
+/** JSON with sorted object keys, so equal arguments compare equal. */
+function stable(value: unknown): string {
+	return JSON.stringify(value, (_key, v: unknown) =>
+		v && typeof v === "object" && !Array.isArray(v)
+			? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+			: v,
+	);
+}
+
+/**
+ * Pi's MCP tool calls in flight (from `tool_call` to `tool_result`), so a `tools/call` the transport
+ * asked the user for can be traced back to Pi's tool call id: the same Pi tool name, then the same
+ * arguments when several are in flight, oldest first.
+ */
+export class McpToolCalls {
+	readonly #open: { toolCallId: string; toolName: string; args: string }[] = [];
+
+	start(toolCallId: string, toolName: string, input: unknown): void {
+		if (toolName.startsWith("mcp__")) this.#open.push({ toolCallId, toolName, args: stable(input ?? {}) });
+	}
+
+	end(toolCallId: string): void {
+		const i = this.#open.findIndex((c) => c.toolCallId === toolCallId);
+		if (i >= 0) this.#open.splice(i, 1);
+	}
+
+	/** Takes the matching call off the list and returns its id. */
+	take(toolName: string, args: unknown): string | undefined {
+		const named = this.#open.filter((c) => c.toolName === toolName);
+		const key = stable(args ?? {});
+		const hit = named.find((c) => c.args === key) ?? named[0];
+		if (!hit) return undefined;
+		this.end(hit.toolCallId);
+		return hit.toolCallId;
+	}
 }
 
 /** Same major and minor (`1.10.0` fits `1.10.3`). */
@@ -186,9 +227,26 @@ export async function registerMcpElicit(
 
 	const elicitor = deps.elicitor ?? helmElicitor(() => helm.client());
 	const { mcp } = loaded;
+	// A call the transport asked the user for gets no second ("approval_required") item from the
+	// fallback mirror (fallback.ts).
+	const mark = deps.markElicited ?? markElicited;
+	const calls = new McpToolCalls();
+	pi.on("tool_call", (event) => {
+		calls.start(event.toolCallId, event.toolName, event.input);
+	});
+	pi.on("tool_result", (event) => {
+		calls.end(event.toolCallId);
+	});
 	await create({
 		createTransport: (entry, cwd, authProvider) =>
-			new ElicitingTransport(defaultTransport(mcp, entry, cwd, authProvider), { server: entry.name, elicitor }),
+			new ElicitingTransport(defaultTransport(mcp, entry, cwd, authProvider), {
+				server: entry.name,
+				elicitor,
+				onElicited: ({ tool, arguments: args }) => {
+					const id = calls.take(mcp.createMcpToolName(entry.name, tool), args);
+					if (id) mark(id);
+				},
+			}),
 	})(pi);
 	return "wrapped";
 }

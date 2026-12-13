@@ -29,10 +29,15 @@ function toIso(v: unknown): string | undefined {
 	return undefined;
 }
 
-/** Reads an `approval_required` payload out of a result's structured content, or undefined. */
+/**
+ * Reads an `approval_required` payload out of a result's structured content, or undefined. Pi's MCP
+ * tools put the whole `CallToolResult` there (`{ content, structuredContent, isError }`, Pi 1.10
+ * `extensions/mcp/tools.ts`), so the server's own structured content is one level down.
+ */
 export function approvalRequired(structured: unknown): ApprovalRequired | undefined {
 	if (!structured || typeof structured !== "object" || Array.isArray(structured)) return undefined;
 	const s = structured as Record<string, unknown>;
+	if (s.status === undefined && "structuredContent" in s) return approvalRequired(s.structuredContent);
 	if (s.status !== "approval_required") return undefined;
 	const url = typeof s.approvalUrl === "string" ? s.approvalUrl : typeof s.url === "string" ? s.url : undefined;
 	if (!url || !/^https?:\/\//.test(url)) return undefined;
