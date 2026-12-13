@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { HelmClient } from "../../src/client/client.ts";
-import type { ElicitRequest, ElicitResult } from "../../src/extension/mcp-elicit/map.ts";
+import type { ElicitRequest, ElicitResult } from "../../src/protocol/elicitation-map.ts";
 import {
 	CLIENT_CAPABILITIES_META,
 	type ElicitationClient,

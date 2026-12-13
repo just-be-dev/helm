@@ -5,8 +5,8 @@
  * `elicitationResult` turns the user's answer to that item into the MCP `ElicitResult`, validated
  * against `requestedSchema`. A bad answer gives `{ ok: false, error }`: the caller re-asks.
  */
-import type { ElicitationAction, NeedsYouOption } from "../../protocol/index.ts";
-import { NEEDS_YOU_DESCRIPTION_MAX, NEEDS_YOU_LABEL_MAX, NEEDS_YOU_OPTIONS_MAX } from "../../protocol/index.ts";
+import type { ElicitationAction, NeedsYouOption } from "./model.ts";
+import { NEEDS_YOU_DESCRIPTION_MAX, NEEDS_YOU_LABEL_MAX, NEEDS_YOU_OPTIONS_MAX } from "./model.ts";
 
 export const OPEN_APPROVAL = "Open approval";
 export const DECLINE = "Decline";

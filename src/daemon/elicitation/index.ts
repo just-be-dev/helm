@@ -12,8 +12,9 @@
 
 import { randomUUID } from "node:crypto";
 import { forbidden, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
-import type { ElicitationAction, DigestItem, NeedsYouAnswer, NeedsYouOption, Thread } from "../../protocol/model.ts";
-import type { ElicitationOpenParams, NeedsYouAnswerResult } from "../../protocol/index.ts";
+import type { DigestItem, NeedsYouAnswer, Thread } from "../../protocol/model.ts";
+import type { NeedsYouAnswerResult } from "../../protocol/index.ts";
+import { type ElicitRequest, elicitationItem, elicitationResult } from "../../protocol/elicitation-map.ts";
 import { newDigestItemId } from "../../store/digest.ts";
 import type { ClockTimer } from "../clock.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
@@ -21,99 +22,29 @@ import type { HandlerContext } from "../registry.ts";
 import { checkNeedsYouAnswer } from "../supervisor/handlers.ts";
 import { askedFrom, digestsOf } from "../supervisor/digests.ts";
 
-export const OPEN_APPROVAL = "Open approval";
-export const DECLINE = "Decline";
-
 /** Thread states in which no MCP call can still be waiting. */
 const ENDED_STATES: ReadonlySet<Thread["state"]> = new Set(["stopped", "archived", "error", "interrupted"]);
 
 type Schema = Record<string, unknown>;
 
-/** The single property of a flat form schema, if it has exactly one. */
-function soleProperty(schema: Schema | undefined): [string, Schema] | undefined {
-	const props = schema?.properties;
-	if (!props || typeof props !== "object") return undefined;
-	const entries = Object.entries(props as Record<string, unknown>);
-	if (entries.length !== 1) return undefined;
-	const [name, prop] = entries[0]!;
-	return [name, prop && typeof prop === "object" ? (prop as Schema) : {}];
-}
-
-/** The item's options and whether it takes text (a simple first cut; the transport validates). */
-export function itemShape(params: ElicitationOpenParams): { options: NeedsYouOption[]; allowText: boolean } {
-	const decline: NeedsYouOption = { label: DECLINE };
-	if (params.mode === "url") {
-		return { options: [{ label: OPEN_APPROVAL, recommended: true, openLink: true }, decline], allowText: false };
-	}
-	const sole = soleProperty(params.requestedSchema);
-	if (sole) {
-		const [, prop] = sole;
-		if (prop.type === "boolean") {
-			const yes: NeedsYouOption = { label: "Yes" };
-			const no: NeedsYouOption = { label: "No" };
-			if (prop.default === true) yes.recommended = true;
-			if (prop.default === false) no.recommended = true;
-			return { options: [yes, no, decline], allowText: false };
-		}
-		const titled = Array.isArray(prop.oneOf) ? prop.oneOf : undefined;
-		if (titled) {
-			const options = titled
-				.filter((o): o is { const: unknown; title?: unknown } => !!o && typeof o === "object" && "const" in o)
-				.map((o) => ({ label: typeof o.title === "string" ? o.title : String(o.const), description: String(o.const) }));
-			if (options.length > 0) return { options: [...options, decline], allowText: false };
-		}
-		if (Array.isArray(prop.enum) && prop.enum.length > 0) {
-			const names = Array.isArray(prop.enumNames) ? prop.enumNames : [];
-			const options = prop.enum.map((v, i) => {
-				const label = typeof names[i] === "string" ? (names[i] as string) : String(v);
-				return label === String(v) ? { label } : { label, description: String(v) };
-			});
-			return { options: [...options, decline], allowText: false };
-		}
-	}
-	return { options: [decline], allowText: true };
-}
-
-function coerce(value: string, prop: Schema): unknown {
-	if (prop.type === "number" || prop.type === "integer") {
-		const n = Number(value);
-		return Number.isFinite(n) ? n : value;
-	}
-	if (prop.type === "boolean") return /^(yes|true)$/i.test(value);
-	return value;
-}
-
-/** The user's answer as an `ElicitResult` (action and content). */
-export function answerToResult(
-	elicited: { mode: "form" | "url"; requestedSchema?: Schema },
-	item: Pick<DigestItem, "options">,
-	answer: { option?: string; text?: string },
-): { action: ElicitationAction; content?: Record<string, unknown> } {
-	if (answer.option === DECLINE) return { action: "decline" };
-	if (elicited.mode === "url") return { action: "accept" };
-	const sole = soleProperty(elicited.requestedSchema);
-	if (answer.option !== undefined) {
-		const picked = item.options?.find((o) => o.label === answer.option);
-		const raw = picked?.description ?? answer.option;
-		if (!sole) return { action: "accept", content: { value: raw } };
-		return { action: "accept", content: { [sole[0]]: coerce(raw, sole[1]) } };
-	}
-	const text = answer.text ?? "";
-	if (sole) return { action: "accept", content: { [sole[0]]: coerce(text, sole[1]) } };
-	try {
-		const parsed: unknown = JSON.parse(text);
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
-			return { action: "accept", content: parsed as Record<string, unknown> };
-	} catch {
-		// Not JSON: handed over as is; the transport re-asks when it does not fit.
-	}
-	return { action: "accept", content: { value: text } };
+/** The elicitation an item stands for, in the shape of the shared mapping (src/protocol/elicitation-map.ts). */
+function elicitRequest(params: {
+	server: string;
+	mode: "form" | "url";
+	message: string;
+	url?: string;
+	requestedSchema?: Schema;
+}): ElicitRequest {
+	return params.mode === "url"
+		? { server: params.server, mode: "url", message: params.message, url: params.url ?? "" }
+		: { server: params.server, mode: "form", message: params.message, requestedSchema: params.requestedSchema ?? {} };
 }
 
 interface Open {
 	agentId: string;
 	threadId: string;
-	requestedSchema?: Schema;
+	/** What was asked (the requested schema is kept here, not in the digest). */
+	request: ElicitRequest;
 	timer?: ClockTimer;
 }
 
@@ -162,22 +93,23 @@ export function elicitationPlugin(): DaemonPlugin {
 				if (Number.isNaN(at)) throw invalidParams("expiresAt must be an ISO 8601 time");
 				expiresIn = Math.max(0, at - ctx.clock.now());
 			}
-			const { options, allowText } = itemShape(params);
+			const request = elicitRequest({ ...params, server, message });
+			const shape = elicitationItem(request);
 			const item: DigestItem = {
 				id: newDigestItemId(),
-				text: `${server}: ${message}`,
+				text: shape.text,
 				threadId: thread.id,
-				options,
+				options: shape.options,
 				askedAt: new Date(ctx.clock.now()).toISOString(),
 				elicitation: { threadId: thread.id, server, mode: params.mode },
 			};
-			if (!allowText) item.allowText = false;
-			if (params.url) item.link = params.url;
+			if (!shape.allowText) item.allowText = false;
+			if (shape.link) item.link = shape.link;
+			if (shape.context) item.context = shape.context;
 			const source = askedFrom(ctx, thread.id);
 			if (source) item.source = source;
 			digests.addCommandItem(thread.agentId, item);
-			const entry: Open = { agentId: thread.agentId, threadId: thread.id };
-			if (params.requestedSchema) entry.requestedSchema = params.requestedSchema;
+			const entry: Open = { agentId: thread.agentId, threadId: thread.id, request };
 			if (expiresIn !== undefined) entry.timer = ctx.clock.setTimeout(() => drop(item.id), expiresIn);
 			open.set(item.id, entry);
 			return { itemId: item.id };
@@ -207,13 +139,15 @@ export function elicitationPlugin(): DaemonPlugin {
 				if (!item?.elicitation) throw notFound(`needs-you item ${params.itemId}`);
 				if (item.answer) throw invalidState(`needs-you item ${item.id} is already answered`);
 				const answer = checkNeedsYouAnswer(item, params.option, params.text);
+				// The shared mapping validates against requestedSchema: a bad answer is refused here, so
+				// the user answers again on the same item.
+				const mapped = elicitationResult(entry.request, answer);
+				if (!mapped.ok) throw invalidParams(mapped.error);
 				const messageId = params.messageId || `a-${randomUUID()}`;
 				const recorded: NeedsYouAnswer = { ...answer, answeredAt: new Date(ctx.clock.now()).toISOString(), messageId };
 				if (h.conn.clientName) recorded.by = h.conn.clientName;
 				const marked = digests.markAnswered(entry.agentId, item.id, recorded);
-				const elicited: { mode: "form" | "url"; requestedSchema?: Schema } = { mode: item.elicitation.mode };
-				if (entry.requestedSchema) elicited.requestedSchema = entry.requestedSchema;
-				const result = answerToResult(elicited, item, answer);
+				const result = mapped.result;
 				ctx.publish({
 					type: "elicitation.answered",
 					agentId: entry.agentId,

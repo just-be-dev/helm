@@ -20,7 +20,7 @@
  * `@earendil-works/pi-mcp`), so this module needs no runtime import.
  */
 import type { ElicitationOpenParams, EventsSubscribeParams, HelmEvent, NeedsYouOutcome } from "../../protocol/index.ts";
-import { type ElicitRequest, type ElicitResult, validateContent } from "./map.ts";
+import { type ElicitRequest, type ElicitResult, validateContent } from "../../protocol/elicitation-map.ts";
 
 // ------------------------------------------------------------------ MCP transport shape
 

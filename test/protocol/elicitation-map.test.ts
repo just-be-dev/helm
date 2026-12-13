@@ -5,7 +5,7 @@ import {
 	type ElicitRequest,
 	elicitationItem,
 	elicitationResult,
-} from "../../src/extension/mcp-elicit/map.ts";
+} from "../../src/protocol/elicitation-map.ts";
 
 const form = (properties: Record<string, unknown>, required?: string[]): ElicitRequest => ({
 	server: "hub",

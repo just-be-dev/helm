@@ -8,40 +8,13 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { HelmClient } from "../../src/client/index.ts";
 import { ManualClock } from "../../src/daemon/clock.ts";
-import { answerToResult, elicitationPlugin, itemShape } from "../../src/daemon/elicitation/index.ts";
+import { elicitationPlugin } from "../../src/daemon/elicitation/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 
 const isCode = (code: number) => (e: HelmError) => e.code === code;
-
-describe("elicitation: mapping", () => {
-	it("maps url mode, enums and booleans to options, and answers to an ElicitResult", () => {
-		const url = itemShape({ server: "hub", mode: "url", message: "m", url: "https://x" });
-		assert.deepEqual(
-			url.options.map((o) => o.label),
-			["Open approval", "Decline"],
-		);
-		assert.equal(url.options[0]?.openLink, true);
-		const schema = { type: "object", properties: { color: { type: "string", enum: ["red", "blue"] } } };
-		const form = itemShape({ server: "s", mode: "form", message: "m", requestedSchema: schema });
-		assert.deepEqual(
-			form.options.map((o) => o.label),
-			["red", "blue", "Decline"],
-		);
-		assert.deepEqual(answerToResult({ mode: "form", requestedSchema: schema }, form, { option: "blue" }), {
-			action: "accept",
-			content: { color: "blue" },
-		});
-		assert.deepEqual(answerToResult({ mode: "url" }, url, { option: "Decline" }), { action: "decline" });
-		const n = { type: "object", properties: { n: { type: "integer" } } };
-		assert.deepEqual(answerToResult({ mode: "form", requestedSchema: n }, {}, { text: "4" }), {
-			action: "accept",
-			content: { n: 4 },
-		});
-	});
-});
 
 describe("elicitation: helmd", () => {
 	let home: string;
@@ -107,6 +80,29 @@ describe("elicitation: helmd", () => {
 		assert.deepEqual(await crew.request("elicitation.close", { itemId, outcome: "resolved" }), { closed: true });
 		assert.ok(!h.digests.current("board").needsYou.some((i) => i.id === itemId));
 		assert.deepEqual(await crew.request("elicitation.close", { itemId, outcome: "resolved" }), { closed: false });
+	});
+
+	it("maps a form with the shared mapping: a bad answer is refused, a good one validated", async () => {
+		const { h, crew, app } = await setup();
+		const requestedSchema = { type: "object", properties: { n: { type: "integer", minimum: 1 } }, required: ["n"] };
+		const { itemId } = await crew.request("elicitation.open", {
+			server: "s",
+			mode: "form",
+			message: "How many?",
+			requestedSchema,
+		});
+		const item = h.digests.current("board").needsYou.find((i) => i.id === itemId);
+		assert.deepEqual(
+			item?.options?.map((o) => o.label),
+			["Decline"],
+		);
+		assert.match(item?.context ?? "", /integer/);
+		await assert.rejects(app.request("needsYou.answer", { itemId, text: "zero" }), isCode(ErrorCode.InvalidParams));
+		await assert.rejects(app.request("needsYou.answer", { itemId, text: "0" }), isCode(ErrorCode.InvalidParams));
+		await app.request("needsYou.answer", { itemId, text: " 4 " });
+		const event = await h.event("elicitation.answered", (e) => e.itemId === itemId);
+		assert.equal(event.action, "accept");
+		assert.deepEqual(event.content, { n: 4 });
 	});
 
 	it("only the waiting thread closes its item; other items still answer the agent", async () => {
