@@ -197,6 +197,8 @@ pub struct App {
     /// Files and folders dropped on the composer that are not images: pills that send only their
     /// absolute paths (`[file] <path>` lines appended to the message), never their content.
     pub file_refs: Vec<std::path::PathBuf>,
+    /// The inspector's composer: drafts per thread (`thread_compose.rs`).
+    pub compose: crate::thread_compose::Compose,
     /// A file drag is over the composer.
     pub drop_over: bool,
     /// An image opened larger.
@@ -291,6 +293,7 @@ impl Default for App {
             peek: Default::default(),
             usage_hover: false,
             file_refs: Vec::new(),
+            compose: Default::default(),
             drop_over: false,
             viewing: None,
             lightbox: Default::default(),

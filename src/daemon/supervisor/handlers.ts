@@ -1326,6 +1326,17 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			source: h.conn.role === "agent" ? "agent" : "user",
 		});
 		if (h.conn.role === "agent") sup.noteThreadTouched(thread.agentId, thread.id);
+		else {
+			// The user wrote to a worker thread directly (the app's inspector): its agent learns it
+			// with its next run, so the next report is no surprise. Does not wake the agent.
+			const agent = store.getAgent(thread.agentId);
+			const quote = text.length > 300 ? `${text.slice(0, 300)}…` : text;
+			if (agent && agent.state !== "archived") {
+				void sup
+					.noteForNextRun(agent.threadId, `[helm] The user wrote to ${thread.id} directly: ${quote}`)
+					.catch((error) => ctx.log.warn(`${thread.id}: could not note the user's message: ${errorMessage(error)}`));
+			}
+		}
 		return { threadId: thread.id, delivery };
 	});
 

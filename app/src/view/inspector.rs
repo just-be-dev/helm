@@ -182,5 +182,8 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
             ),
         );
     }
+    if let Some(t) = thread {
+        pane = pane.child(crate::thread_compose::composer(s, k, t));
+    }
     pane
 }

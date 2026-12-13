@@ -579,6 +579,24 @@ export class Supervisor {
 		return outcome;
 	}
 
+	/**
+	 * A `[helm]` note that should not wake the thread: it goes into a running turn as a follow-up,
+	 * else it waits (`deferred`) and goes out with the thread's next run.
+	 */
+	async noteForNextRun(threadId: string, text: string): Promise<void> {
+		if (this.closing) return;
+		const r = this.runner(threadId);
+		await r.lock.run(async () => {
+			const d: Delivery = { text, mode: "queue", source: "system", time: new Date(this.clock.now()).toISOString() };
+			if (r.run && r.child?.status === "ready") {
+				await this.deliverLocked(r, d);
+				return;
+			}
+			r.pending.deferred.push(d);
+			this.persist(r);
+		});
+	}
+
 	private assertDeliverable(thread: Thread): void {
 		if (thread.state === "archived") throw invalidState(`thread ${thread.id} is archived`);
 		const agent = this.ctx.store.getAgent(thread.agentId);

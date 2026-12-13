@@ -65,6 +65,7 @@ mod state;
 mod tasks;
 mod terminal_view;
 mod thread;
+mod thread_compose;
 mod ui;
 mod video;
 mod view;

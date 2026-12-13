@@ -57,6 +57,31 @@ describe("supervisor: interrupted and failed runs", () => {
 		assert.match(report?.text ?? "", new RegExp(`Report files: ${filed.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 	});
 
+	it("the user's message to a worker thread is noted for its agent ", async () => {
+		const agentSaw: string[] = [];
+		const world = new FakePiWorld({
+			respond: async ({ text, child }) => {
+				if (roleOf(child) === "agent") agentSaw.push(text);
+				return `ok: ${text}`;
+			},
+		});
+		h = await boot(home, { world });
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Dig", task: "wait" });
+		await waitFor(() => h?.supervisor.thread(thread.id).state === "idle");
+		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		const sent = await h.client.request("thread.send", { threadId: thread.id, text: "also check X", mode: "steer" });
+		assert.equal(sent.threadId, thread.id);
+		// It rides along with the agent's next run (here: the thread's report).
+		const note = `The user wrote to ${thread.id} directly: also check X`;
+		await waitFor(() =>
+			[...agentSaw, ...(h?.supervisor.pendingFor("board-agent").deferred.map((d) => d.text) ?? [])].some((t) =>
+				t.includes(note),
+			),
+		);
+	});
+
 	it("needsYouChanged compares with the digest from before an interrupted agent run", async () => {
 		let agent: HelmClient | undefined;
 		const world = new FakePiWorld({
