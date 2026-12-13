@@ -11,6 +11,7 @@ export * from "./agent-names.ts";
 export * from "./config.ts";
 export * from "./dispatch.ts";
 export * from "./env.ts";
+export * from "./elicitation.ts";
 export * from "./errors.ts";
 export * from "./pi-mcp.ts";
 export * from "./events.ts";

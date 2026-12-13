@@ -574,6 +574,15 @@ pub struct Digest {
     pub deployments: Vec<Deployment>,
 }
 
+/// `DigestElicitation`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DigestElicitation {
+    pub thread_id: String,
+    pub server: String,
+    pub mode: String,
+}
+
 /// `DigestItem`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -589,6 +598,7 @@ pub struct DigestItem {
     pub asked_at: Option<String>,
     pub answer: Option<NeedsYouAnswer>,
     pub command: Option<CommandProposal>,
+    pub elicitation: Option<DigestElicitation>,
 }
 
 /// `DispatchDialog`.
@@ -767,6 +777,7 @@ pub struct NeedsYouOption {
     pub label: String,
     pub description: Option<String>,
     pub recommended: bool,
+    pub open_link: bool,
 }
 
 /// `NeedsYouRecord`.

@@ -363,6 +363,11 @@ export const NeedsYouOption = MutableStruct({
 	description: Schema.optionalKey(Schema.String),
 	/** The option the agent recommends (at most one per item). */
 	recommended: Schema.optionalKey(Schema.Boolean),
+	/**
+	 * Picking it opens the item's `link` first, then answers (an MCP URL elicitation's "Open
+	 * approval"). Only on items with a `link`.
+	 */
+	openLink: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "NeedsYouOption" });
 export interface NeedsYouOption extends Schema.Schema.Type<typeof NeedsYouOption> {}
 
@@ -445,6 +450,30 @@ export const CommandProposal = MutableStruct({
 }).annotate({ identifier: "CommandProposal" });
 export interface CommandProposal extends Schema.Schema.Type<typeof CommandProposal> {}
 
+/** How an MCP server elicits: a form (`requestedSchema`) or a URL the user opens. */
+export const ElicitationMode = Schema.Literals(["form", "url"]).annotate({ identifier: "ElicitationMode" });
+export type ElicitationMode = typeof ElicitationMode.Type;
+
+/** The MCP `ElicitResult.action`. */
+export const ElicitationAction = Schema.Literals(["accept", "decline", "cancel"]).annotate({
+	identifier: "ElicitationAction",
+});
+export type ElicitationAction = typeof ElicitationAction.Type;
+
+/**
+ * A needs-you item that stands for an MCP elicitation (`DigestItem.elicitation`, set by helmd from
+ * `elicitation.open`): its answer goes to the waiting thread as `elicitation.answered`, not to the
+ * agent.
+ */
+export const DigestElicitation = MutableStruct({
+	/** The thread whose MCP call is waiting. */
+	threadId: Schema.String,
+	/** The MCP server's name (as in the thread's mcp.json). */
+	server: Schema.String,
+	mode: ElicitationMode,
+}).annotate({ identifier: "DigestElicitation" });
+export interface DigestElicitation extends Schema.Schema.Type<typeof DigestElicitation> {}
+
 /**
  * Where a needs-you item was asked (`DigestItem.source`), set by helmd when an agent or threads
  * thread adds it: the thread whose turn added it and the newest entry of its session then (the
@@ -494,6 +523,8 @@ export const DigestItem = MutableStruct({
 	 * card (Run, Copy, Decline) instead of a question; it resolves by itself when the run ends.
 	 */
 	command: Schema.optionalKey(CommandProposal),
+	/** Needs-you items only: the MCP elicitation it stands for (`elicitation.open`), set by helmd. */
+	elicitation: Schema.optionalKey(DigestElicitation),
 }).annotate({ identifier: "DigestItem" });
 export interface DigestItem extends Schema.Schema.Type<typeof DigestItem> {}
 export const COMMAND_SHELLS: readonly CommandShell[] = ["zsh", "bash", "sh"];

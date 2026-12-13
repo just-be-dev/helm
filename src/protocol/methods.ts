@@ -178,6 +178,12 @@ import {
 	TaskUpdateResult,
 } from "./tasks.ts";
 import { ModelsListParams, ModelsListResult } from "./models.ts";
+import {
+	ElicitationCloseParams,
+	ElicitationCloseResult,
+	ElicitationOpenParams,
+	ElicitationOpenResult,
+} from "./elicitation.ts";
 import { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import {
 	ReviewGetParams,
@@ -1648,6 +1654,14 @@ export const HelmMethods = Schema.Struct({
 		params: CommandDeclineParams,
 		result: CommandDeclineResult,
 	}),
+	"elicitation.open": Schema.Struct({
+		params: ElicitationOpenParams,
+		result: ElicitationOpenResult,
+	}),
+	"elicitation.close": Schema.Struct({
+		params: ElicitationCloseParams,
+		result: ElicitationCloseResult,
+	}),
 	"schedule.set": Schema.Struct({
 		params: ScheduleSetParams,
 		result: ScheduleSetResult,
@@ -2038,6 +2052,10 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"command.run": ["cli"],
 	"command.cancel": ["cli"],
 	"command.decline": USER,
+	// MCP elicitation (DESIGN.md "Elicitation"): the waiting thread's own MCP transport opens and
+	// closes the item; the user answers through needsYou.answer.
+	"elicitation.open": ["agent", "thread"],
+	"elicitation.close": ["agent", "thread"],
 
 	"schedule.set": USER_AGENT,
 	"schedule.list": USER_AGENT,

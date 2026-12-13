@@ -887,6 +887,9 @@
 				},
 				"recommended": {
 					"type": "boolean"
+				},
+				"openLink": {
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -1025,6 +1028,33 @@
 			],
 			"additionalProperties": true
 		},
+		"ElicitationMode": {
+			"type": "string",
+			"enum": [
+				"form",
+				"url"
+			]
+		},
+		"DigestElicitation": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"server": {
+					"type": "string"
+				},
+				"mode": {
+					"$ref": "#/$defs/ElicitationMode"
+				}
+			},
+			"required": [
+				"threadId",
+				"server",
+				"mode"
+			],
+			"additionalProperties": true
+		},
 		"DigestItem": {
 			"type": "object",
 			"properties": {
@@ -1063,6 +1093,9 @@
 				},
 				"command": {
 					"$ref": "#/$defs/CommandProposal"
+				},
+				"elicitation": {
+					"$ref": "#/$defs/DigestElicitation"
 				}
 			},
 			"required": [
@@ -4329,6 +4362,78 @@
 			],
 			"additionalProperties": true
 		},
+		"ElicitationOpenParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"server": {
+					"type": "string"
+				},
+				"mode": {
+					"$ref": "#/$defs/ElicitationMode"
+				},
+				"message": {
+					"type": "string"
+				},
+				"url": {
+					"type": "string"
+				},
+				"requestedSchema": {
+					"type": "object"
+				},
+				"expiresAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"server",
+				"mode",
+				"message"
+			],
+			"additionalProperties": true
+		},
+		"ElicitationOpenResult": {
+			"type": "object",
+			"properties": {
+				"itemId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"itemId"
+			],
+			"additionalProperties": true
+		},
+		"ElicitationCloseParams": {
+			"type": "object",
+			"properties": {
+				"itemId": {
+					"type": "string"
+				},
+				"outcome": {
+					"$ref": "#/$defs/NeedsYouOutcome"
+				}
+			},
+			"required": [
+				"itemId",
+				"outcome"
+			],
+			"additionalProperties": true
+		},
+		"ElicitationCloseResult": {
+			"type": "object",
+			"properties": {
+				"closed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"closed"
+			],
+			"additionalProperties": true
+		},
 		"Weekday": {
 			"type": "string",
 			"enum": [
@@ -4569,7 +4674,8 @@
 				"artifact.decision",
 				"artifact.plan",
 				"output.added",
-				"command.changed"
+				"command.changed",
+				"elicitation.answered"
 			]
 		},
 		"EventsSubscribeParams": {
@@ -11683,6 +11789,38 @@
 					],
 					"additionalProperties": true
 				},
+				"elicitation.open": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ElicitationOpenParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ElicitationOpenResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"elicitation.close": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ElicitationCloseParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ElicitationCloseResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"schedule.set": {
 					"type": "object",
 					"properties": {
@@ -12964,6 +13102,8 @@
 				"command.run",
 				"command.cancel",
 				"command.decline",
+				"elicitation.open",
+				"elicitation.close",
 				"schedule.set",
 				"schedule.list",
 				"schedule.cancel",
@@ -14404,6 +14544,56 @@
 			],
 			"additionalProperties": true
 		},
+		"ElicitationAction": {
+			"type": "string",
+			"enum": [
+				"accept",
+				"decline",
+				"cancel"
+			]
+		},
+		"ElicitationAnsweredEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"elicitation.answered"
+					]
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"action": {
+					"$ref": "#/$defs/ElicitationAction"
+				},
+				"content": {
+					"type": "object"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"agentId",
+				"threadId",
+				"type",
+				"itemId",
+				"action"
+			],
+			"additionalProperties": true
+		},
 		"HelmEvent": {
 			"anyOf": [
 				{
@@ -14492,6 +14682,9 @@
 				},
 				{
 					"$ref": "#/$defs/CommandChangedEvent"
+				},
+				{
+					"$ref": "#/$defs/ElicitationAnsweredEvent"
 				}
 			]
 		},

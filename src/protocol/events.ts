@@ -22,6 +22,7 @@ import {
 	DeliveryMode,
 	DeliveryOutcome,
 	Digest,
+	ElicitationAction,
 	NeedsYouRecord,
 	Schedule,
 	Thread,
@@ -516,6 +517,23 @@ export const NetworkChangedEvent = MutableStruct({
 }).annotate({ identifier: "NetworkChangedEvent" });
 export interface NetworkChangedEvent extends Schema.Schema.Type<typeof NetworkChangedEvent> {}
 
+/**
+ * The user answered an MCP elicitation's needs-you item (`DigestItem.elicitation`); the waiting
+ * thread's transport turns it into the server's `ElicitResult`.
+ */
+export const ElicitationAnsweredEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("elicitation.answered"),
+	agentId: Schema.String,
+	/** The waiting thread. */
+	threadId: Schema.String,
+	itemId: Schema.String,
+	action: ElicitationAction,
+	/** Form mode with "accept": the answer, keyed by the `requestedSchema` property names. */
+	content: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(Schema.Unknown))),
+}).annotate({ identifier: "ElicitationAnsweredEvent" });
+export interface ElicitationAnsweredEvent extends Schema.Schema.Type<typeof ElicitationAnsweredEvent> {}
+
 export const HelmEvent = Schema.Union([
 	DaemonStartedEvent,
 	DaemonStoppingEvent,
@@ -546,6 +564,7 @@ export const HelmEvent = Schema.Union([
 	ArtifactPlanEvent,
 	OutputAddedEvent,
 	CommandChangedEvent,
+	ElicitationAnsweredEvent,
 ]).annotate({ identifier: "HelmEvent" });
 export type HelmEvent = typeof HelmEvent.Type;
 
@@ -585,6 +604,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"artifact.plan",
 	"output.added",
 	"command.changed",
+	"elicitation.answered",
 ];
 
 /** Distributes Omit over the union so each member keeps its own fields. */
