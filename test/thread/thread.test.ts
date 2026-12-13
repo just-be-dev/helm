@@ -46,6 +46,7 @@ describe("thread module", () => {
 			"session_before_compact",
 			"session_compact",
 			"session_start",
+			"tool_result",
 			"turn_end",
 		]);
 	});

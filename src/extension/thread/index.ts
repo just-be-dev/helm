@@ -23,6 +23,7 @@ import { LEGACY_THREADS_MD, THREADS_MD } from "../../store/migrate-agents.ts";
 import { loadSelf } from "../agent/self.ts";
 import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
+import { registerFallback } from "../mcp-elicit/fallback.ts";
 import { registerPauseGate } from "../pause-gate/index.ts";
 import { registerToolPairing } from "../tool-pairing/index.ts";
 import {
@@ -46,6 +47,8 @@ export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<v
 	// A paused thread stops at its next step boundary.
 	registerPauseGate(pi, helm);
 	registerCompaction(pi, helm, { role: "thread" });
+	// An MCP `approval_required` result (a server that cannot elicit) becomes a needs-you item.
+	registerFallback(pi, { client: () => helm.client() });
 
 	const excludedSkills = threadExcludedSkills(helm);
 	pi.on("before_agent_start", async (event, ctx) => {
