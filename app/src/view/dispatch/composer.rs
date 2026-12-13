@@ -89,7 +89,7 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
                 .key("composer-stop"),
         );
     }
-    let empty = s.draft.text.trim().is_empty() && s.attachments.is_empty();
+    let empty = s.draft.text.trim().is_empty() && s.attachments.is_empty() && s.file_refs.is_empty();
     actions = actions.child(
         Button::new(if s.sending { "Sending…" } else { "Send" })
             .variant(ButtonVariant::Submit)
@@ -114,19 +114,17 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
     if let Some(chips) = attachment_chips(s, k) {
         boxed = boxed.child(chips);
     }
+    if let Some(pills) = file_pills(s, k) {
+        boxed = boxed.child(pills);
+    }
     boxed = boxed.child(field).child(actions);
-    // Drop image files anywhere on the composer (Finder, a browser, a screenshot thumbnail).
-    col()
-        .key("composer-drop")
-        .w_full()
-        .items_center()
-        .px(20.0)
-        .pb(16.0)
-        .pt(8.0)
-        .child(boxed)
-        .on_drop_files(|s: &mut App, files, _| s.attach_files(files))
-        .accepts_extensions(attach::EXTENSIONS)
-        .on_drop_hover(|s: &mut App, over, _| s.drop_over = over)
+    col().key("composer-drop").w_full().items_center().px(20.0).pb(16.0).pt(8.0).child(boxed)
+}
+
+/// A pane holding the composer: files dropped anywhere on it go to the composer (images as
+/// attachments, anything else as a path pill), and the composer is highlighted while dragging.
+pub(crate) fn drop_target(pane: El) -> El {
+    pane.on_drop_files(|s: &mut App, files, _| s.attach_files(files)).on_drop_hover(|s: &mut App, over, _| s.drop_over = over)
 }
 
 /// The card the next message replies to (Reply): "↩ Replying to Board: “quote”", with × to clear it.
@@ -214,6 +212,48 @@ fn attachment_chips(s: &App, k: &Kit) -> Option<El> {
             )
             .child(remove);
         r = r.child(chip);
+    }
+    Some(r)
+}
+
+/// Dropped files that are not images: a pill per path (icon, name, the full path as tooltip, ×).
+/// Only the path is sent (`[file] <path>`), never the file.
+fn file_pills(s: &App, k: &Kit) -> Option<El> {
+    if s.file_refs.is_empty() {
+        return None;
+    }
+    let mut r = row().key("composer-files").role("list").label("Attached files").w_full().gap(6.0).px(10.0).pt(10.0).flex_wrap();
+    for (i, path) in s.file_refs.iter().enumerate() {
+        let name = path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+        let full = path.to_string_lossy().into_owned();
+        let icon = if path.is_dir() { &glyphs::FOLDER } else { &glyphs::FILE };
+        let remove = IconButton::new(&glyphs::CLOSE)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label(format!("Remove {name}"))
+            .help("Remove")
+            .on_press(move |s: &mut App| s.remove_file_ref(i))
+            .build(k)
+            .key(format!("file-ref-{i}-remove"));
+        let pill = row()
+            .key(format!("file-ref-{i}"))
+            .role("listitem")
+            .label(full.clone())
+            .help(full)
+            .max_w(280.0)
+            .shrink()
+            .gap(6.0)
+            .py(2.0)
+            .pl(8.0)
+            .pr(2.0)
+            .radius(k.radius.lg)
+            .center_y()
+            .fill(k.c.surface_weak)
+            .border(1.0, k.c.border_weak)
+            .child(rune::icon(icon, 12.0).color(k.c.icon_muted))
+            .child(ui::line(text(name).font(k.ty.small_medium).color(k.c.text_base)).shrink())
+            .child(remove);
+        r = r.child(pill);
     }
     Some(r)
 }

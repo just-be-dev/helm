@@ -194,6 +194,9 @@ pub struct App {
     pub peek: crate::peek::Peek,
     /// The pointer is on the sidebar's usage glance: its hover card is open (`view/usage_card.rs`).
     pub usage_hover: bool,
+    /// Files and folders dropped on the composer that are not images: pills that send only their
+    /// absolute paths (`[file] <path>` lines appended to the message), never their content.
+    pub file_refs: Vec<std::path::PathBuf>,
     /// A file drag is over the composer.
     pub drop_over: bool,
     /// An image opened larger.
@@ -287,6 +290,7 @@ impl Default for App {
             media: Default::default(),
             peek: Default::default(),
             usage_hover: false,
+            file_refs: Vec::new(),
             drop_over: false,
             viewing: None,
             lightbox: Default::default(),
@@ -961,7 +965,7 @@ impl App {
 
     pub fn submit(&mut self, tx: &mut Tx) {
         let typed = self.draft.text.trim().to_string();
-        if typed.is_empty() && self.attachments.is_empty() {
+        if typed.is_empty() && self.attachments.is_empty() && self.file_refs.is_empty() {
             return;
         }
         self.acted();
@@ -973,13 +977,15 @@ impl App {
         // Images alone in an agent's pane still go to that agent. A reply goes to its card's agent
         // anyway, so it needs no `/to` (helmd puts its marker before the text).
         let target = self.reply_target.take();
-        let text = if target.is_some() {
+        let mut text = if target.is_some() {
             typed.clone()
         } else if typed.is_empty() {
             self.outgoing("").trim_end().to_string()
         } else {
             self.outgoing(&typed)
         };
+        let files = std::mem::take(&mut self.file_refs);
+        text = with_file_refs(&text, &files);
         self.draft.clear();
         self.sending = true;
         self.dispatch_error = None;
@@ -1002,6 +1008,9 @@ impl App {
                         s.draft = TextEdit::new(draft);
                     }
                     s.attachments.restore(images);
+                    if s.file_refs.is_empty() {
+                        s.file_refs = files;
+                    }
                     if s.reply_target.is_none() {
                         s.reply_target = target;
                     }
@@ -1039,9 +1048,16 @@ impl App {
         false
     }
 
-    /// Files dropped on the composer (or pasted from Finder): the images among them.
+    /// Files dropped on the composer (or pasted from Finder): images become attachments, any
+    /// other file or folder a path pill.
     pub fn attach_files(&mut self, files: &[std::path::PathBuf]) {
         for f in files {
+            let image = !f.is_dir()
+                && f.extension().and_then(|e| e.to_str()).is_some_and(|e| crate::attach::EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
+            if !image && !crate::attach::needs_conversion(f) {
+                self.add_file_ref(f);
+                continue;
+            }
             if crate::attach::needs_conversion(f) {
                 self.attach_heic(f.clone());
                 continue;
@@ -1073,6 +1089,20 @@ impl App {
                 let _ = self.attachments.add(name, std::sync::Arc::from(bytes), Some(size), self.media.cache.as_ref());
             }
             Err(e) => self.attachments.fail(e),
+        }
+    }
+
+    /// Add a path pill (absolute; once per path).
+    pub fn add_file_ref(&mut self, path: &std::path::Path) {
+        let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        if !self.file_refs.contains(&abs) {
+            self.file_refs.push(abs);
+        }
+    }
+
+    pub fn remove_file_ref(&mut self, index: usize) {
+        if index < self.file_refs.len() {
+            self.file_refs.remove(index);
         }
     }
 
@@ -1551,6 +1581,23 @@ impl Entry<'_> {
     }
 }
 
+/// The message text with one `[file] <absolute path>` line per dropped file: the agent reads the
+/// path and opens the file itself (nothing is uploaded).
+pub fn with_file_refs(text: &str, files: &[std::path::PathBuf]) -> String {
+    let mut out = text.to_string();
+    for f in files {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(FILE_REF_PREFIX);
+        out.push_str(&f.to_string_lossy());
+    }
+    out
+}
+
+/// What starts a dropped file's line in a sent message.
+pub const FILE_REF_PREFIX: &str = "[file] ";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1638,6 +1685,27 @@ mod tests {
         let key = s.attachments.items[0].key;
         s.remove_attachment(key);
         assert_eq!(s.attachments.len(), 2);
+    }
+
+    #[test]
+    fn dropped_files_become_path_pills_and_go_as_file_lines() {
+        let mut s = App::default();
+        let dir = std::env::temp_dir().join(format!("helm-app-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("x.pdf");
+        std::fs::write(&pdf, b"%PDF").unwrap();
+        s.attach_files(&[pdf.clone(), dir.clone(), pdf.clone()]);
+        assert_eq!(s.file_refs, vec![pdf.clone(), dir.clone()], "one pill per path, folders too");
+        assert!(s.attachments.is_empty(), "no content is attached");
+        s.remove_file_ref(1);
+        assert_eq!(s.file_refs, vec![pdf.clone()]);
+        assert_eq!(with_file_refs("read this", &s.file_refs), format!("read this\n[file] {}", pdf.display()));
+        assert_eq!(with_file_refs("", &s.file_refs), format!("[file] {}", pdf.display()));
+        // Sending with pills alone is allowed; when it cannot start, they stay.
+        let mut tx = rune::Tx::default();
+        s.submit(&mut tx);
+        assert_eq!(s.file_refs, vec![pdf]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

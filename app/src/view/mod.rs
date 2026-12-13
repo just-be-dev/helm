@@ -25,8 +25,8 @@ mod text;
 mod usage_card;
 
 pub(crate) use dispatch::{
-    activity_strip, command_frame, composer, empty_dispatch, level_color, lifecycle_mark, needs_card, pick_items, reply_tag, route_label, state_mark,
-    stream_view, working,
+    activity_strip, command_frame, composer, drop_target, empty_dispatch, level_color, lifecycle_mark, needs_card, pick_items, reply_tag, route_label,
+    state_mark, stream_view, working,
 };
 pub(crate) use sidebar::avatar;
 pub(crate) use text::one_line;

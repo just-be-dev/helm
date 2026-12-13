@@ -964,7 +964,7 @@ pub fn pane(s: &App, k: &Kit) -> El {
     if let Some(strip) = view::activity_strip(s, k) {
         pane = pane.child(strip);
     }
-    pane.child(view::composer(s, k, "Message Helm — @agent to address one, / for commands"))
+    view::drop_target(pane.child(view::composer(s, k, "Message Helm — @agent to address one, / for commands")))
 }
 
 fn day_header(k: &Kit, d: i64, today: i64) -> El {

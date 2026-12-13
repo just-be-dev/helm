@@ -164,6 +164,8 @@ pub struct Restore {
     pub focus: usize,
     /// Images pasted or dropped into the composer.
     pub images: Vec<SavedImage>,
+    /// Dropped files' path pills (absolute paths).
+    pub files: Vec<PathBuf>,
     /// The needs-you answer panel, when one was open.
     pub need: Option<NeedDraft>,
     pub sidebar_open: bool,
@@ -183,6 +185,7 @@ impl Default for Restore {
             anchor: 0,
             focus: 0,
             images: Vec::new(),
+            files: Vec::new(),
             need: None,
             sidebar_open: true,
             transcript: false,
@@ -213,7 +216,10 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Whether the drafts hold anything worth keeping.
 fn has_draft(s: &App) -> bool {
-    !s.draft.text.trim().is_empty() || !s.attachments.is_empty() || s.need.as_ref().is_some_and(|p| !p.text.text.trim().is_empty())
+    !s.draft.text.trim().is_empty()
+        || !s.attachments.is_empty()
+        || !s.file_refs.is_empty()
+        || s.need.as_ref().is_some_and(|p| !p.text.text.trim().is_empty())
 }
 
 /// Changes whenever a draft does (text, selection, images, the answer panel).
@@ -224,6 +230,7 @@ fn drafts_signature(s: &App) -> u64 {
     for a in &s.attachments.items {
         a.key.hash(&mut h);
     }
+    s.file_refs.hash(&mut h);
     if let Some(p) = &s.need {
         (&p.agent_id, &p.item_id, &p.option, &p.text.text).hash(&mut h);
     }
@@ -265,6 +272,7 @@ impl Restore {
             anchor: s.draft.anchor,
             focus: s.draft.focus,
             images,
+            files: s.file_refs.clone(),
             need,
             sidebar_open: s.sidebar.is_open(),
             transcript: s.feed.transcript,
@@ -274,7 +282,15 @@ impl Restore {
 
     /// Only the drafts, the view at its defaults (a restore file from long ago).
     fn drafts_only(self) -> Self {
-        Restore { draft: self.draft, anchor: self.anchor, focus: self.focus, images: self.images, need: self.need, ..Default::default() }
+        Restore {
+            draft: self.draft,
+            anchor: self.anchor,
+            focus: self.focus,
+            images: self.images,
+            files: self.files,
+            need: self.need,
+            ..Default::default()
+        }
     }
 
     /// Put the view and the drafts back. Drafts go into their fields, focused; nothing is sent.
@@ -300,6 +316,9 @@ impl Restore {
             if let Some(bytes) = &img.bytes {
                 let _ = s.attachments.add(&img.name, bytes.clone(), img.size, s.media.cache.as_ref());
             }
+        }
+        for f in &self.files {
+            s.add_file_ref(f);
         }
         if let Some(n) = &self.need
             && s.need.is_none()

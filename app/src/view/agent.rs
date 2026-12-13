@@ -113,7 +113,11 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
         .child(col().w_full().items_center().child(body));
     // Its commands that run now: the command dock, as in Orchestrator (`dock.rs`).
     let dock = crate::dock::agent_dock(s, k, id);
-    col().key("agent-pane").w_full().h_full().min_h(0.0).child(scroll).children(dock).child(composer(s, k, &format!("Message {name}")))
+    crate::view::drop_target(col().key("agent-pane").w_full().h_full().min_h(0.0).child(scroll).children(dock).child(composer(
+        s,
+        k,
+        &format!("Message {name}"),
+    )))
 }
 
 /// An agent's needs-you items; each opens the answer panel, and the thread chip of an item about

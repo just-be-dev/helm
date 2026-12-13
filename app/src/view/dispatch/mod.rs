@@ -21,7 +21,7 @@ mod pick_card;
 mod running;
 mod transcript;
 
-pub(crate) use composer::composer;
+pub(crate) use composer::{composer, drop_target};
 pub(in crate::view) use composer::{mention_popup, path_popup};
 pub(crate) use needs_card::{needs_card, state_mark};
 pub(in crate::view) use needs_strip::need_sheet;
@@ -67,7 +67,7 @@ pub(in crate::view) fn dispatch_pane(s: &App, k: &Kit) -> El {
     if let Some(strip) = activity_strip(s, k) {
         pane = pane.child(strip);
     }
-    pane.child(composer(s, k, "Message Helm — @agent to address one, / for commands"))
+    composer::drop_target(pane.child(composer(s, k, "Message Helm — @agent to address one, / for commands")))
 }
 
 pub(crate) fn empty_dispatch(s: &App, k: &Kit) -> El {
