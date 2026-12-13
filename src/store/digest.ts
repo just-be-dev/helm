@@ -99,9 +99,20 @@ function carryNeedsYou(
 		else delete out.answer;
 		// A proposed command stays what it is, whatever the agent's digest says (keyed by id).
 		if (prev.command) out.command = copyCommand(prev.command);
-		// So does an MCP elicitation (helmd-owned, set by elicitation.open).
-		if (prev.elicitation) out.elicitation = { ...prev.elicitation };
-		else delete out.elicitation;
+		// So does an MCP elicitation (helmd-owned, set by elicitation.open): its link, options and
+		// answer field are how the user's answer maps to the server's result, so an agent's rewrite
+		// (or a copy that lost `openLink`) does not change them.
+		if (prev.elicitation) {
+			out.elicitation = { ...prev.elicitation };
+			if (prev.link) out.link = prev.link;
+			else delete out.link;
+			if (prev.options) out.options = prev.options.map((o) => ({ ...o }));
+			else delete out.options;
+			if (prev.allowText === false) out.allowText = false;
+			else delete out.allowText;
+			if (prev.context) out.context = prev.context;
+			else delete out.context;
+		} else delete out.elicitation;
 		return out;
 	});
 }

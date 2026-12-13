@@ -75,6 +75,8 @@ function checkItem(item: unknown, where: string, needsYou = false): DigestItemIn
 			if (!i.allowText && !out.options) throw invalidParams(`${where}.allowText: false needs options to pick from`);
 			if (!i.allowText) out.allowText = false;
 		}
+		if (out.options?.some((o) => o.openLink) && !out.link)
+			throw invalidParams(`${where}: an openLink option needs the item's link`);
 		if (i.context !== undefined) {
 			if (typeof i.context !== "string") throw invalidParams(`${where}.context must be a string`);
 			const context = i.context.trim();
@@ -100,7 +102,10 @@ export function askedFrom(ctx: Pick<DaemonContext, "store">, threadId: string | 
 	return source;
 }
 
-/** Needs-you options: objects with a short unique label and an optional description. */
+/**
+ * Needs-you options: objects with a short unique label, an optional description, and the
+ * optional `recommended` and `openLink` flags.
+ */
 export function checkOptions(value: unknown, where: string): NeedsYouOption[] {
 	if (!Array.isArray(value)) throw invalidParams(`${where} must be an array`);
 	if (value.length > NEEDS_YOU_OPTIONS_MAX) throw invalidParams(`${where}: at most ${NEEDS_YOU_OPTIONS_MAX} options`);
@@ -132,6 +137,10 @@ export function checkOptions(value: unknown, where: string): NeedsYouOption[] {
 				if (recommended > 1) throw invalidParams(`${where}: recommend at most one option`);
 				option.recommended = true;
 			}
+		}
+		if (o.openLink !== undefined) {
+			if (typeof o.openLink !== "boolean") throw invalidParams(`${at}.openLink must be a boolean`);
+			if (o.openLink) option.openLink = true;
 		}
 		return option;
 	});

@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { HelmClient } from "../../src/client/index.ts";
+import type { Digest } from "../../src/protocol/index.ts";
 import { findPi } from "../../src/cli/pi.ts";
 import { extensionEntryPath } from "../../src/client/index.ts";
 import { elicitationPlugin } from "../../src/daemon/elicitation/index.ts";
@@ -89,6 +90,20 @@ async function fakeHub(): Promise<{ url: string; log: Msg[]; server: Server }> {
 		// The gated tool: ask for approval on the call's SSE stream, then answer the call there.
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 		const sse = (m: unknown) => res.write(`event: message\ndata: ${JSON.stringify(m)}\n\n`);
+		// First a URL-mode elicitation (the hub's approval page), then a form.
+		const opened = new Promise<Msg>((resolve) => pending.set("open-1", resolve));
+		sse({
+			jsonrpc: "2.0",
+			id: "open-1",
+			method: "elicitation/create",
+			params: {
+				mode: "url",
+				message: "Review the desk policy",
+				url: "https://desk.example/approve/1",
+				elicitationId: "e-1",
+			},
+		});
+		const page = (await opened).result as { action?: string } | undefined;
 		const answer = new Promise<Msg>((resolve) => pending.set("approve-1", resolve));
 		sse({
 			jsonrpc: "2.0",
@@ -105,7 +120,7 @@ async function fakeHub(): Promise<{ url: string; log: Msg[]; server: Server }> {
 			},
 		});
 		const got = (await answer).result as { action?: string; content?: { decision?: string } } | undefined;
-		const ok = got?.action === "accept" && got.content?.decision === "approve";
+		const ok = page?.action === "accept" && got?.action === "accept" && got.content?.decision === "approve";
 		sse({
 			jsonrpc: "2.0",
 			id: msg.id,
@@ -196,8 +211,39 @@ describe("MCP elicitation against the real pi", () => {
 			);
 
 			// The hub's request reaches the agent's needs-you; the user approves it in the app.
+			// The URL-mode item: "Open approval" opens the link (openLink), and that survives storage
+			// (digest.json) and the app's read (digest.get), as does the elicitation field.
+			const page = await waitFor(
+				() => h.digests.current("board").needsYou.find((i) => i.elicitation?.mode === "url"),
+				60_000,
+			);
+			const onDisk = (
+				JSON.parse(readFileSync(h.ctx.store.agentPaths("board").digestJson, "utf8")) as Digest
+			).needsYou.find((i) => i.id === page.id);
+			const viaApp = (await app.request("digest.get", { agentId: "board" })).agents[0]?.digest.needsYou.find(
+				(i) => i.id === page.id,
+			);
+			for (const [where, it] of [
+				["helmd", page],
+				["digest.json", onDisk],
+				["digest.get", viaApp],
+			] as const) {
+				assert.equal(it?.text, "desk: Review the desk policy", where);
+				assert.equal(it?.link, "https://desk.example/approve/1", where);
+				assert.deepEqual(it?.elicitation, { threadId: thread.id, server: "desk", mode: "url" }, where);
+				assert.deepEqual(
+					it?.options?.map((o) => [o.label, o.openLink === true]),
+					[
+						["Open approval", true],
+						["Decline", false],
+					],
+					where,
+				);
+			}
+			await app.request("needsYou.answer", { itemId: page.id, option: "Open approval" });
+
 			const item = await waitFor(
-				() => h.digests.current("board").needsYou.find((i) => i.elicitation?.threadId === thread.id),
+				() => h.digests.current("board").needsYou.find((i) => i.elicitation?.mode === "form"),
 				60_000,
 			);
 			assert.equal(item.text, "desk: Approve desk_add_comment?");
@@ -216,6 +262,8 @@ describe("MCP elicitation against the real pi", () => {
 				form: {},
 				url: {},
 			});
+			const opened = hub.log.find((m) => m.id === "open-1" && m.method === undefined);
+			assert.deepEqual(opened?.result, { action: "accept" });
 			const response = hub.log.find((m) => m.id === "approve-1" && m.method === undefined);
 			assert.deepEqual(response?.result, { action: "accept", content: { decision: "approve" } });
 			assert.match(readFileSync(c.options.sessionFile, "utf8"), /Comment added: c-42/);
