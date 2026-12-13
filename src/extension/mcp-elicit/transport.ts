@@ -14,7 +14,9 @@
  * retry is a new JSON-RPC id; the final response goes to Pi under its original id. While waiting,
  * a synthetic `notifications/progress` every `keepaliveMs` resets Pi's request timeout. When Pi
  * aborts the call (signal, `notifications/cancelled`, timeout), an MRTR server is told `decline`
- * and the open items are dropped. Answering SSE `elicitation/create` requests is T5.
+ * and the open items are dropped.
+ * - **`elicitation/create` requests** from the server (on an SSE stream or stdio): asked the same
+ *   way and answered with the `ElicitResult`; a `notifications/cancelled` for one drops its item.
  *
  * The transport types are declared here (structurally Pi's `McpTransport` from
  * `@earendil-works/pi-mcp`), so this module needs no runtime import.
@@ -152,7 +154,14 @@ function readRound(server: string, response: JsonRpcMessage): Round | undefined 
 
 class Aborted extends Error {}
 
-interface Call {
+/** What asking the user needs: an abort signal and the items opened. */
+interface Asker {
+	abort: AbortController;
+	/** Items opened, by elicitation key; `result` once answered. */
+	items: Map<string, { itemId: string; result?: ElicitResult }>;
+}
+
+interface Call extends Asker {
 	origId: JsonRpcId;
 	request: JsonRpcMessage & { params: Json };
 	headers: Record<string, string> | undefined;
@@ -161,9 +170,6 @@ interface Call {
 	wireId: JsonRpcId;
 	/** Resolves with the response to the attempt in flight. */
 	response: ((message: JsonRpcMessage) => void) | undefined;
-	abort: AbortController;
-	/** Items opened for this call, by elicitation key; `result` once answered. */
-	items: Map<string, { itemId: string; result?: ElicitResult }>;
 	lastState: { keys: string[]; requestState: string | undefined } | undefined;
 	keepalive: NodeJS.Timeout | undefined;
 	progress: number;
@@ -181,6 +187,8 @@ export class ElicitingTransport implements McpTransport {
 	readonly #ignored = new Set<JsonRpcId>();
 	/** Aborted calls' attempt in flight, by original id, for Pi's `notifications/cancelled` that follows. */
 	readonly #abortedWire = new Map<JsonRpcId, JsonRpcId>();
+	/** Server `elicitation/create` requests being asked, by their JSON-RPC id. */
+	readonly #serverRequests = new Map<JsonRpcId, Asker>();
 	#nextId = 1;
 
 	constructor(inner: McpTransport, options: ElicitingTransportOptions) {
@@ -203,6 +211,7 @@ export class ElicitingTransport implements McpTransport {
 
 	async close(): Promise<void> {
 		for (const call of [...this.#byOrig.values()]) this.#abort(call);
+		for (const id of [...this.#serverRequests.keys()]) this.#dropServerRequest(id);
 		await this.#inner.close();
 	}
 
@@ -357,7 +366,7 @@ export class ElicitingTransport implements McpTransport {
 	}
 
 	/** Opens one item and waits for a valid answer (a form answer failing the schema is asked again). */
-	async #elicit(call: Call, key: string, req: ElicitRequest): Promise<ElicitResult> {
+	async #elicit(call: Asker, key: string, req: ElicitRequest): Promise<ElicitResult> {
 		let ask: ElicitRequest = req;
 		for (;;) {
 			const handle = await this.#abortable(call, this.#opts.elicitor.open(ask));
@@ -379,7 +388,7 @@ export class ElicitingTransport implements McpTransport {
 		}
 	}
 
-	#abortable<T>(call: Call, promise: Promise<T>): Promise<T> {
+	#abortable<T>(call: Asker, promise: Promise<T>): Promise<T> {
 		const signal = call.abort.signal;
 		if (signal.aborted) return Promise.reject(new Aborted());
 		return new Promise<T>((resolve, reject) => {
@@ -461,6 +470,17 @@ export class ElicitingTransport implements McpTransport {
 	}
 
 	#receive(message: JsonRpcMessage): void {
+		if (message.method === "elicitation/create" && message.id !== undefined) {
+			void this.#answerServerRequest(message.id, message.params);
+			return;
+		}
+		if (message.method === "notifications/cancelled" && message.id === undefined && isObject(message.params)) {
+			const id = message.params.requestId as JsonRpcId;
+			if (this.#serverRequests.has(id)) {
+				this.#dropServerRequest(id);
+				return;
+			}
+		}
 		const isResponse = message.method === undefined && message.id !== undefined;
 		if (isResponse) {
 			const id = message.id as JsonRpcId;
@@ -472,6 +492,46 @@ export class ElicitingTransport implements McpTransport {
 			}
 		}
 		this.#emit(message);
+	}
+
+	/** Asks a server's `elicitation/create` request through Helm and answers it. */
+	async #answerServerRequest(id: JsonRpcId, params: unknown): Promise<void> {
+		const req = elicitRequest(this.#opts.server, params);
+		if (!req) {
+			await this.#inner
+				.send({ jsonrpc: "2.0", id, error: { code: -32602, message: "Unsupported elicitation request" } })
+				.catch(() => undefined);
+			return;
+		}
+		const asker: Asker = { abort: new AbortController(), items: new Map() };
+		this.#serverRequests.set(id, asker);
+		let reply: JsonRpcMessage;
+		try {
+			const result = await this.#elicit(asker, `request:${id}`, req);
+			reply = { jsonrpc: "2.0", id, result };
+		} catch (error) {
+			if (error instanceof Aborted || asker.abort.signal.aborted) return;
+			reply = {
+				jsonrpc: "2.0",
+				id,
+				error: { code: -32603, message: `Helm elicitation failed: ${(error as Error).message}` },
+			};
+		}
+		if (this.#serverRequests.get(id) !== asker) return;
+		this.#serverRequests.delete(id);
+		for (const { itemId } of asker.items.values())
+			void this.#opts.elicitor.close(itemId, "resolved").catch(() => undefined);
+		await this.#inner.send(reply).catch(() => undefined);
+	}
+
+	/** The server gave up on a request (or the transport closes): drop its items. */
+	#dropServerRequest(id: JsonRpcId): void {
+		const asker = this.#serverRequests.get(id);
+		if (!asker) return;
+		this.#serverRequests.delete(id);
+		asker.abort.abort();
+		for (const { itemId } of asker.items.values())
+			void this.#opts.elicitor.close(itemId, "dropped").catch(() => undefined);
 	}
 
 	#emit(message: JsonRpcMessage): void {

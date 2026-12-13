@@ -35,8 +35,9 @@ import {
 	taskInContext,
 } from "./prompt.ts";
 import { threadTools } from "./tools.ts";
+import { registerMcpElicit } from "../mcp-elicit/index.ts";
 
-export function register(pi: ExtensionAPI, helm: HelmExtension): void {
+export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<void> {
 	const toolContext: Parameters<typeof threadTools>[0] = { client: () => helm.client() };
 	if (helm.env.threadId) toolContext.threadId = helm.env.threadId;
 	for (const tool of threadTools(toolContext)) pi.registerTool(tool);
@@ -81,6 +82,8 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 		if (threadsMd?.trim()) sections[THREAD_RULES_SECTION] = buildThreadRulesSection(threadsMd, threadPath);
 		else delete sections[THREAD_RULES_SECTION];
 	});
+	// Pi's MCP, with server elicitations (approvals) going to the agent's needs-you.
+	await registerMcpElicit(pi, helm);
 }
 
 const CONFIG_TTL_MS = 5 * 60_000;

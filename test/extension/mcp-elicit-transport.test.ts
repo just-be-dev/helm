@@ -331,6 +331,56 @@ describe("ElicitingTransport", () => {
 		answer.resolve({ action: "accept" });
 		await waitFor(() => received.some((m) => m.id === 1));
 	});
+
+	it("answers a server's elicitation/create request (SSE or stdio) without Pi seeing it", async () => {
+		const { inner, user, received } = setup(
+			[],
+			[
+				{ action: "accept", content: { n: "x" } },
+				{ action: "accept", content: { n: 3 } },
+			],
+		);
+		const requestedSchema = { type: "object", properties: { n: { type: "integer" } }, required: ["n"] };
+		inner.push({
+			jsonrpc: "2.0",
+			id: "s1",
+			method: "elicitation/create",
+			params: { message: "How many?", requestedSchema },
+		});
+		await waitFor(() => inner.sent.some((s) => s.message.id === "s1"));
+		assert.deepEqual(inner.sent.at(-1)?.message, {
+			jsonrpc: "2.0",
+			id: "s1",
+			result: { action: "accept", content: { n: 3 } },
+		});
+		assert.equal(user.opened.length, 2, "the invalid answer is asked again");
+		assert.match(user.opened[1]?.req.message ?? "", /last answer/);
+		assert.deepEqual(user.closed, [
+			{ itemId: "item-1", outcome: "dropped" },
+			{ itemId: "item-2", outcome: "resolved" },
+		]);
+		assert.equal(received.length, 0);
+
+		inner.push({ jsonrpc: "2.0", id: "s2", method: "elicitation/create", params: { mode: "bogus" } });
+		await waitFor(() => inner.sent.some((s) => s.message.id === "s2"));
+		assert.equal(inner.sent.at(-1)?.message.error?.code, -32602);
+	});
+
+	it("drops the item when the server cancels its elicitation/create request", async () => {
+		const { inner, user, received } = setup([], ["never"]);
+		inner.push({
+			jsonrpc: "2.0",
+			id: 9,
+			method: "elicitation/create",
+			params: { mode: "url", url: "https://x", message: "m", elicitationId: "e" },
+		});
+		await waitFor(() => user.opened.length === 1);
+		inner.push({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 9 } });
+		await waitFor(() => user.closed.length === 1);
+		assert.deepEqual(user.closed, [{ itemId: "item-1", outcome: "dropped" }]);
+		assert.equal(inner.sent.length, 0, "no answer to a cancelled request");
+		assert.equal(received.length, 0);
+	});
 });
 
 describe("helmElicitor", () => {

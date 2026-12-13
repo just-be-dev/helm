@@ -34,6 +34,7 @@ import {
 import { loadSelf } from "./self.ts";
 import { fetchStateBlock } from "./state-block.ts";
 import { agentTools } from "./tools.ts";
+import { registerMcpElicit } from "../mcp-elicit/index.ts";
 
 export const NOTES_REMINDER_TYPE = "helm-agent-notes";
 
@@ -62,7 +63,7 @@ export function piHasContextFile(
 	return files.some((file) => file.content === fresh && realPath(file.path) === real);
 }
 
-export function register(pi: ExtensionAPI, helm: HelmExtension): void {
+export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<void> {
 	const agentId = async (): Promise<string> => {
 		if (helm.env.agentId) return helm.env.agentId;
 		const self = (await helm.client()).hello.self;
@@ -128,4 +129,6 @@ export function register(pi: ExtensionAPI, helm: HelmExtension): void {
 			},
 		};
 	});
+	// Pi's MCP, with server elicitations (approvals) going to the agent's needs-you.
+	await registerMcpElicit(pi, helm);
 }

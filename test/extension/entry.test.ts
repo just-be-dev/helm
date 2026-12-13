@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { after, afterEach, describe, it } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import helm from "../../src/extension/index.ts";
 
@@ -31,9 +31,16 @@ function fakePi(): { pi: ExtensionAPI; calls: string[]; emit: (event: string) =>
 
 describe("extension entry", () => {
 	const saved = process.env.HELM_ROLE;
+	// Without a token the MCP module keeps Pi's built-in MCP (and reads no Pi settings), even when
+	// the tests run inside a Helm thread.
+	const savedToken = process.env.HELM_TOKEN;
+	delete process.env.HELM_TOKEN;
 	afterEach(() => {
 		if (saved === undefined) delete process.env.HELM_ROLE;
 		else process.env.HELM_ROLE = saved;
+	});
+	after(() => {
+		if (savedToken !== undefined) process.env.HELM_TOKEN = savedToken;
 	});
 
 	it("registers nothing without HELM_ROLE (or with an unknown role)", async () => {
