@@ -859,10 +859,13 @@ pub fn profiles_empty(s: &mut App) {
     s.set_add_step("personal", crate::profiles::AddStep::Choose);
 }
 
-/// Profiles: Personal waiting for a login in the terminal.
+/// Profiles: Personal waiting for a ChatGPT login running in the inline terminal.
 pub fn profiles_waiting(s: &mut App) {
     profiles_scene(s, json!([]));
-    s.profiles.waiting = Some(crate::profiles::Waiting { profile: "personal".into(), provider: "anthropic".into() });
+    s.profiles.waiting = Some(crate::profiles::Waiting { profile: "personal".into(), provider: "openai-codex".into(), inline: true });
+    let screen = b"Logging in to openai-codex\r\nOpen this URL in your browser:\r\nhttps://auth.openai.com/oauth/authorize?client_id=app_...\r\nWaiting for the browser\xe2\x80\xa6";
+    let t = crate::terminal_view::Terminal::replay(72, crate::terminal_view::ROWS, screen);
+    s.terminals.insert(crate::profiles::login_run_key("personal"), t);
 }
 
 /// Settings with Cloudflare stored, the gateway id from the environment, and a test answer.

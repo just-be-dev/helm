@@ -516,6 +516,15 @@ impl Terminals {
         }
     }
 
+    /// Stops `key`'s run if it still runs and drops its terminal (a profile login cancelled).
+    pub fn discard(&mut self, key: &RunKey) {
+        if let Some(mut t) = self.runs.remove(key)
+            && t.running()
+        {
+            t.stop();
+        }
+    }
+
     /// Whether to try attaching to `key`'s host: no terminal for it yet, and no failed try.
     pub fn may_attach(&self, key: &RunKey) -> bool {
         !self.runs.contains_key(key) && !self.unreachable.contains(key)

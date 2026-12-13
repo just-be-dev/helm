@@ -11,7 +11,7 @@ import { ENV } from "../../protocol/env.ts";
 import { invalidParams, notFound } from "../../protocol/errors.ts";
 import { type ModelsListResult, parsePiModelTable } from "../../protocol/models.ts";
 import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
-import { profileChildEnv } from "../../store/profiles.ts";
+import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
 import type { DaemonPlugin } from "../context.ts";
 
 /** Run `pi --list-models` (or a fake in tests): stdout on success, else an Error. */
@@ -76,6 +76,12 @@ export function modelsPlugin(options: ModelsPluginOptions = {}): DaemonPlugin {
 				const agent = ctx.store.getAgent(p.agentId);
 				if (!agent) throw notFound(`agent ${p.agentId}`);
 				profileId = agent.profile ?? MAIN_PROFILE_ID;
+			}
+			if (p.profileId !== undefined) {
+				if (typeof p.profileId !== "string") throw invalidParams("profileId must be a string");
+				if (p.profileId !== MAIN_PROFILE_ID && !readProfiles(ctx.paths).profiles.some((x) => x.id === p.profileId))
+					throw notFound(`profile ${p.profileId}`);
+				profileId = p.profileId;
 			}
 			const hit = cache.get(profileId);
 			if (hit && p.refresh !== true && now() - hit.at < ttlMs) return hit.result;

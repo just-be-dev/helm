@@ -3,9 +3,12 @@
 //! only which providers hold a credential and of what kind; an API key typed here is sent once and
 //! then dropped from the field (a secure `TextEdit`).
 //!
-//! A subscription login (Claude Pro/Max) is Pi's own `pi auth login`, which needs a terminal: the
-//! app opens the user's terminal (`run::open_script`: the default app for `.command` files, or
-//! `HELM_TERMINAL`) on `helm profile login <id> <provider>`.
+//! A subscription login (Claude Pro/Max, ChatGPT Plus/Pro) is Pi's own `pi auth login`, which needs
+//! a terminal: `helm profile login <id> <provider>` runs in an inline terminal under the profile's
+//! card (`terminal_view.rs` under a PTY host, docs/design/inline-command-runner.md "Other Run
+//! buttons"). "Open in terminal" opens the user's terminal on it instead (`run::open_script`: the
+//! default app for `.command` files, or `HELM_TERMINAL`). Either way the card waits for the
+//! credential to show up in the profile's auth.json (helmd's `profile.changed`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -59,6 +62,13 @@ pub enum AddStep {
 pub struct Waiting {
     pub profile: String,
     pub provider: String,
+    /// The login runs in the app's inline terminal ([`login_run_key`]), not the user's terminal app.
+    pub inline: bool,
+}
+
+/// The inline terminal of a profile's login.
+pub fn login_run_key(profile: &str) -> crate::terminal_view::RunKey {
+    ("profile-login".to_string(), profile.to_string())
 }
 
 #[derive(Default)]
@@ -302,6 +312,7 @@ impl App {
         {
             self.profiles.waiting = None;
             self.profiles.error = None;
+            self.terminals.discard(&login_run_key(&w.profile));
             self.profiles.saved = Some(format!("Signed in to {}. Its captains use it from their next run.", provider_name(&w.provider)));
         }
         self.profiles.list = Some(list);
@@ -411,7 +422,9 @@ impl App {
     }
 
     pub fn cancel_login_wait(&mut self) {
-        self.profiles.waiting = None;
+        if let Some(w) = self.profiles.waiting.take() {
+            self.terminals.discard(&login_run_key(&w.profile));
+        }
         self.profiles.saved = None;
     }
 
@@ -424,8 +437,50 @@ impl App {
         );
     }
 
-    /// Open the terminal on `helm profile login <id> <provider>` (Pi's login needs a terminal).
+    /// Run `helm profile login <id> <provider>` (Pi's login needs a terminal) in an inline
+    /// terminal under the card; the user's terminal app when that cannot start.
     pub fn login_profile(&mut self, id: &str, provider: &str) {
+        match self.login_inline(id, provider) {
+            Ok(()) => {
+                self.profiles.error = None;
+                self.profiles.saved = None;
+                self.profiles.waiting = Some(Waiting { profile: id.to_string(), provider: provider.to_string(), inline: true });
+            }
+            Err(_) => self.login_profile_in_terminal(id, provider),
+        }
+    }
+
+    /// The login in a PTY of the app's own (a host process, so it outlives an app relaunch).
+    fn login_inline(&mut self, id: &str, provider: &str) -> Result<(), String> {
+        if cfg!(test) {
+            return Err("no PTY in tests".into());
+        }
+        let to_ui = self.client.as_ref().map(|c| c.to_ui()).ok_or("not connected to helmd")?;
+        let key = login_run_key(id);
+        self.terminals.discard(&key);
+        // The host writes pid, exit and output.log into a result directory; nobody reads them here.
+        let dir = std::env::temp_dir().join(format!("helm-profile-login-{id}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let script = login_script(&crate::client::helm_bin(), id, provider);
+        let cwd = crate::run::home().unwrap_or_else(std::env::temp_dir);
+        let spec = crate::pty::Spec {
+            script: &script,
+            interpreter: "sh",
+            cwd: &cwd,
+            result: Some(&dir),
+            share_output: false,
+            size: (self.terminals.cols, crate::terminal_view::ROWS),
+            env: crate::pty::login_env(),
+        };
+        let t = crate::terminal_view::start(&spec, key.clone(), to_ui)?;
+        self.terminals.insert(key, t);
+        Ok(())
+    }
+
+    /// Open the user's terminal app on `helm profile login <id> <provider>` ("Open in terminal").
+    pub fn login_profile_in_terminal(&mut self, id: &str, provider: &str) {
+        self.terminals.discard(&login_run_key(id));
         let script = login_script(&crate::client::helm_bin(), id, provider);
         let path = std::env::temp_dir().join(format!("helm-profile-login-{id}.command"));
         let opened = std::fs::write(&path, script)
@@ -439,7 +494,7 @@ impl App {
             Ok(()) => {
                 self.profiles.error = None;
                 self.profiles.saved = None;
-                self.profiles.waiting = Some(Waiting { profile: id.to_string(), provider: provider.to_string() });
+                self.profiles.waiting = Some(Waiting { profile: id.to_string(), provider: provider.to_string(), inline: false });
             }
             Err(_) => {
                 let app = crate::run::terminal_name();
@@ -524,6 +579,29 @@ fn credentials_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
     }
     if let Some(w) = waiting {
         let cid = id.clone();
+        let run_key = login_run_key(&c.id);
+        let term = w.inline.then(|| s.terminals.get(&run_key)).flatten();
+        let ended = term.filter(|t| !t.running()).and_then(|t| t.exit);
+        let status = match (w.inline, ended) {
+            (false, _) => format!("Waiting for login in {}\u{2026}", crate::run::terminal_name()),
+            (true, None) => "Logging in below\u{2026}".to_string(),
+            (true, Some(code)) => format!("The login ended (exit {code}) without a credential."),
+        };
+        let note = if w.inline {
+            format!("Pi's login stores it in {}/auth.json; this updates when it finishes. Answer its prompts in the terminal below.", c.agent_dir)
+        } else {
+            format!(
+                "{} is running Pi's login, which stores it in {}/auth.json. This updates when it finishes.",
+                capitalized(&crate::run::terminal_name()),
+                c.agent_dir
+            )
+        };
+        let (oid, oprov) = (c.id.clone(), w.provider.clone());
+        let open_external = w.inline.then(|| {
+            small_button(k, "Open in terminal", ButtonVariant::Ghost, false, format!("profile-wait-open-{}", c.id), move |s| {
+                s.login_profile_in_terminal(&oid, &oprov)
+            })
+        });
         block = block.child(
             col()
                 .key(format!("profile-waiting-{}", c.id))
@@ -541,29 +619,16 @@ fn credentials_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
                                 .grow(1.0)
                                 .shrink()
                                 .child(crate::ui::para(text(provider_name(&w.provider)).font(k.ty.ui_medium).color(k.c.text_base)))
-                                .child(crate::ui::para(
-                                    text(format!("Waiting for login in {}\u{2026}", crate::run::terminal_name()))
-                                        .font(k.ty.small)
-                                        .color(k.c.warning.icon),
-                                )),
+                                .child(crate::ui::para(text(status).font(k.ty.small).color(k.c.warning.icon))),
                         )
                         .child(small_button(k, "Cancel", ButtonVariant::Ghost, false, format!("profile-wait-cancel-{}", c.id), move |s| {
                             let _ = &cid;
                             s.cancel_login_wait()
                         })),
                 )
-                .child(
-                    crate::ui::para(
-                        text(format!(
-                            "{} is running Pi's login, which stores it in {}/auth.json. This updates when it finishes.",
-                            capitalized(&crate::run::terminal_name()),
-                            c.agent_dir
-                        ))
-                        .font(k.ty.small)
-                        .color(k.c.text_faint),
-                    )
-                    .px(15.0),
-                ),
+                .child(crate::ui::para(text(note).font(k.ty.small).color(k.c.text_faint)).px(15.0))
+                .children(term.map(|t| crate::terminal_view::view(t, &run_key, &format!("profile-login-{}", c.id))))
+                .children(open_external.map(|b| row().w_full().px(15.0).child(b))),
         );
     }
     match step {
@@ -920,9 +985,30 @@ mod tests {
     }
 
     #[test]
+    fn an_inline_login_terminal_goes_when_the_login_lands_or_is_cancelled() {
+        use crate::terminal_view::{ROWS, Terminal};
+        let mut s = App::default();
+        let key = login_run_key("personal");
+        s.terminals.insert(key.clone(), Terminal::replay(40, ROWS, b"Open this URL to log in"));
+        s.profiles.waiting = Some(Waiting { profile: "personal".into(), provider: "openai-codex".into(), inline: true });
+        s.apply_profiles(list());
+        assert!(s.terminals.get(&key).is_some(), "kept while the login runs");
+        let mut signed = list();
+        signed.profiles[1].credentials =
+            vec![ProfileCredentialStatus { provider: "openai-codex".into(), kind: "oauth".into(), ..Default::default() }];
+        s.apply_profiles(signed);
+        assert!(s.profiles.waiting.is_none());
+        assert!(s.terminals.get(&key).is_none(), "the login's terminal goes with the wait");
+        s.terminals.insert(key.clone(), Terminal::replay(40, ROWS, b"..."));
+        s.profiles.waiting = Some(Waiting { profile: "personal".into(), provider: "openai-codex".into(), inline: true });
+        s.cancel_login_wait();
+        assert!(s.terminals.get(&key).is_none());
+    }
+
+    #[test]
     fn a_login_the_card_waits_for_flips_to_signed_in_when_the_list_shows_it() {
         let mut s = App::default();
-        s.profiles.waiting = Some(Waiting { profile: "personal".into(), provider: "anthropic".into() });
+        s.profiles.waiting = Some(Waiting { profile: "personal".into(), provider: "anthropic".into(), inline: false });
         s.apply_profiles(list());
         assert!(s.profiles.waiting.is_some(), "still no login in personal");
         let mut signed = list();
@@ -931,7 +1017,7 @@ mod tests {
         assert!(s.profiles.waiting.is_none());
         assert!(s.profiles.saved.as_deref().unwrap().starts_with("Signed in to Anthropic"));
         // A key for the provider is not the login being waited for.
-        s.profiles.waiting = Some(Waiting { profile: "personal".into(), provider: "openai-codex".into() });
+        s.profiles.waiting = Some(Waiting { profile: "personal".into(), provider: "openai-codex".into(), inline: true });
         s.apply_profiles(list());
         assert!(s.profiles.waiting.is_some());
         s.cancel_login_wait();

@@ -27,6 +27,8 @@ export interface AvailableModel extends Schema.Schema.Type<typeof AvailableModel
 export const ModelsListParams = MutableStruct({
 	/** Whose profile decides the providers. Absent: `main` (Pi's own login). */
 	agentId: Schema.optionalKey(Schema.String),
+	/** A profile by id instead (wins over `agentId`), e.g. the one `helm agent set --profile` is about to set. */
+	profileId: Schema.optionalKey(Schema.String),
 	/** Skip the cache (answers up to five minutes old are reused). */
 	refresh: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ModelsListParams" });

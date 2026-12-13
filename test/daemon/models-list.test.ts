@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import { type ListModels, modelsPlugin } from "../../src/daemon/models/index.ts";
+import { profilesPlugin } from "../../src/daemon/profiles/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { METHOD_ROLES } from "../../src/protocol/index.ts";
 import { parsePiModelTable } from "../../src/protocol/models.ts";
@@ -60,7 +61,7 @@ describe("models.list", () => {
 		daemon = await startDaemon({
 			home,
 			env,
-			plugins: [modelsPlugin({ listModels, env })],
+			plugins: [modelsPlugin({ listModels, env }), profilesPlugin()],
 			logger: createMemoryLogger(),
 			piChildFactory: new FakePiWorld().factory,
 		});
@@ -85,6 +86,21 @@ describe("models.list", () => {
 		await c.request("models.list", { refresh: true });
 		assert.equal(runs, 2);
 		await assert.rejects(c.request("models.list", { agentId: "nobody" }));
+	});
+
+	it("lists a profile's own providers (a ChatGPT login: openai-codex «Astra») by profileId", async () => {
+		const CODEX = `${TABLE}openai-codex      gpt-6.3-astra                         272K     128K     yes       yes\n`;
+		const c = await start(async (_command, env) => (env.PI_CODING_AGENT_DIR?.includes("/profiles/") ? CODEX : TABLE));
+		const { profile } = await c.request("profile.create", { name: "Personal" });
+		const main = await c.request("models.list", {});
+		assert.equal(
+			main.models.some((m) => m.provider === "openai-codex"),
+			false,
+		);
+		const r = await c.request("models.list", { profileId: profile.id });
+		assert.equal(r.profileId, profile.id);
+		assert.ok(r.models.some((m) => m.id === "openai-codex/gpt-6.3-astra" && m.provider === "openai-codex"));
+		await assert.rejects(c.request("models.list", { profileId: "nobody" }));
 	});
 
 	it("says why when Pi fails, and does not cache the failure", async () => {

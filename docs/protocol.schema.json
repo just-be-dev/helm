@@ -7153,6 +7153,9 @@
 				"agentId": {
 					"type": "string"
 				},
+				"profileId": {
+					"type": "string"
+				},
 				"refresh": {
 					"type": "boolean"
 				}

@@ -670,16 +670,25 @@ export async function agentSetCommand(
 	} catch (error) {
 		throw new CliError((error as Error).message);
 	}
-	// Check the models against Pi's catalog first: a typo would only show as a failed run later.
-	const known = change.models.length > 0 ? await listPiModels(io) : undefined;
-	if (known) {
-		const unknown = change.models.filter((m) => !known.has(m));
-		if (unknown.length)
-			throw new CliError(`${unknown.join(", ")}: not in \`pi --list-models\` (unknown model or no credentials)`);
-	} else if (change.models.length > 0)
-		io.stderr("helm: could not run `pi --list-models`; the models were not checked\n");
 	const result = await withClient(io, async (client) => {
 		const info = await findAgent(client, ref);
+		// Check the models against Pi's catalog first (a typo would only show as a failed run later),
+		// under the agent's profile (or the one being set): its logins decide the providers, e.g.
+		// `openai-codex` after a ChatGPT login.
+		if (change.models.length > 0) {
+			const profileId = opts.input.profile ?? info.agent.profile;
+			const listed = await client
+				.request("models.list", profileId ? { profileId, refresh: true } : { agentId: info.agent.id, refresh: true })
+				.catch(() => undefined);
+			const known = listed && !listed.error ? new Set(listed.models.map((m) => m.id)) : await listPiModels(io);
+			if (known) {
+				const unknown = change.models.filter((m) => !known.has(m));
+				if (unknown.length)
+					throw new CliError(
+						`${unknown.join(", ")}: not in \`pi --list-models\` for profile ${listed?.profileId ?? "main"} (unknown model or no credentials)`,
+					);
+			} else io.stderr("helm: could not run `pi --list-models`; the models were not checked\n");
+		}
 		return client.request("agent.update", { agentId: info.agent.id, patch: change.patch });
 	});
 	if (opts.json) {

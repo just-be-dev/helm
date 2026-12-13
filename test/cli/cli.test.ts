@@ -419,7 +419,11 @@ describe("CLI against helmd", () => {
 		assert.match(legacy.err.join(""), /"helm captain" is now "helm agent"/u);
 		assert.match(legacy.err.join(""), /--max-crew is now --max-threads/u);
 		await assert.rejects(runCli(["status", "--model", "x/y"], captureIO(setEnv)), /does not take --model/u);
-		assert.equal(helm.calls.length, calls, "nothing reached helmd");
+		assert.deepEqual(
+			helm.calls.slice(calls).filter((c) => c.method === "agent.update"),
+			[],
+			"no change reached helmd",
+		);
 	});
 
 	it("agent set --purpose replaces the purpose and refuses an empty one", async () => {
