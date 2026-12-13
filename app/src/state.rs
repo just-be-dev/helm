@@ -1437,6 +1437,7 @@ impl App {
             return;
         };
         let Some(params) = panel.params(item) else { return };
+        let link = crate::needs::link_to_open(item, panel.option.as_deref()).map(str::to_string);
         if !self.connected() {
             if let Some(p) = self.need.as_mut() {
                 p.error = Some("not connected to helmd".into());
@@ -1449,6 +1450,10 @@ impl App {
         if let Some(p) = self.need.as_mut() {
             p.sending = true;
             p.error = None;
+        }
+        // An `openLink` option ("Open approval") opens the item's link first, then answers.
+        if let Some(url) = link {
+            crate::links::open(&url);
         }
         self.cue(crate::sound::Cue::Answered);
         self.call("needsYou.answer", params, move |s, _, reply| {

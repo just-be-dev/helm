@@ -76,6 +76,27 @@ describe("needs-you model", () => {
 		assert.match(needsText(entries, NOW).join("\n"), /- Blue\/green: no downtime[\s\S]*\/needs <id> <answer>/);
 		assert.deepEqual(needsText([], NOW), ["Nothing needs you."]);
 	});
+
+	it("shows an elicitation's link and waits for the decision in the browser", () => {
+		const entry = {
+			agentId: "board",
+			agentName: "Board",
+			item: {
+				id: "mcp",
+				text: "Approve?",
+				link: "https://example.com/a",
+				elicitation: { threadId: "t", server: "linear", mode: "url" as const },
+				options: [{ label: "Open approval", openLink: true }],
+			},
+		};
+		assert.equal(needChoices(entry)[0]?.description, "opens https://example.com/a");
+		assert.match(needsText([entry], NOW).join("\n"), /https:\/\/example\.com\/a[\s\S]*- Open approval \(opens https/);
+		const answered = {
+			...entry,
+			item: { ...entry.item, answer: { option: "Open approval", answeredAt: "x", messageId: "m", by: "helm-app" } },
+		};
+		assert.match(needContextLines(answered, NOW).at(-1)!, /waiting for decision in browser$/);
+	});
 });
 
 function setup(itemId?: string) {

@@ -61,7 +61,7 @@ export function answerText(item: DigestItem): string {
 
 /** Short state of an item: its age when open, "answered" when it waits for the agent. */
 export function needState(item: DigestItem, nowMs: number): { text: string; tone: "warning" | "success" | "muted" } {
-	if (item.answer) return { text: "answered", tone: "success" };
+	if (item.answer) return { text: item.elicitation ? "waiting for decision in browser" : "answered", tone: "success" };
 	const age = agoIso(item.askedAt, nowMs);
 	return { text: age && age !== "now" ? `${age} ago` : age === "now" ? "just now" : "open", tone: "muted" };
 }
@@ -84,6 +84,7 @@ export function needChoices(entry: NeedEntry): NeedChoice[] {
 	for (const o of item.options ?? []) {
 		const choice: NeedChoice = { kind: "option", label: o.label, value: o.label };
 		if (o.description) choice.description = o.description;
+		if (o.openLink && item.link) choice.description = [o.description, `opens ${item.link}`].filter(Boolean).join(" · ");
 		out.push(choice);
 	}
 	if (item.allowText !== false || (item.options?.length ?? 0) === 0) {
@@ -110,7 +111,7 @@ export function needContextLines(entry: NeedEntry, nowMs: number): string[] {
 	if (item.answer) {
 		const when = agoIso(item.answer.answeredAt, nowMs);
 		lines.push(
-			`✓ You answered${when ? ` ${when === "now" ? "just now" : `${when} ago`}` : ""}: ${answerText(item)} · waiting for ${entry.agentName} to resolve it`,
+			`✓ You answered${when ? ` ${when === "now" ? "just now" : `${when} ago`}` : ""}: ${answerText(item)} · ${item.elicitation ? "waiting for decision in browser" : `waiting for ${entry.agentName} to resolve it`}`,
 		);
 	}
 	return lines;
@@ -122,7 +123,10 @@ export function needsText(entries: NeedEntry[], nowMs: number): string[] {
 	const lines: string[] = [];
 	for (const entry of entries) {
 		lines.push(...needContextLines(entry, nowMs));
-		for (const o of entry.item.options ?? []) lines.push(`  - ${o.label}${o.description ? `: ${o.description}` : ""}`);
+		for (const o of entry.item.options ?? [])
+			lines.push(
+				`  - ${o.label}${o.description ? `: ${o.description}` : ""}${o.openLink && entry.item.link ? ` (opens ${entry.item.link})` : ""}`,
+			);
 		lines.push("");
 	}
 	lines.push("Answer with /needs <id> <answer>, or pick an option with /needs <id> <option label>.");

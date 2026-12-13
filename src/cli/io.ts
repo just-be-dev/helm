@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 /**
  * What every CLI command gets: the environment, output writers, and a client factory. Tests
  * pass their own to capture output.
@@ -15,6 +16,8 @@ export interface CliIO {
 	stderr(text: string): void;
 	/** Read all of stdin (for `helm send <agent> -`). */
 	readStdin(): Promise<string>;
+	/** Open a URL in the default browser (`open <url>`); tests record it instead. */
+	openUrl?(url: string): void;
 }
 
 export function processIO(): CliIO {
@@ -26,6 +29,10 @@ export function processIO(): CliIO {
 			const chunks: Buffer[] = [];
 			for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
 			return Buffer.concat(chunks).toString("utf8");
+		},
+		openUrl: (url) => {
+			const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+			spawn(cmd, [url], { stdio: "ignore", detached: true }).unref();
 		},
 	};
 }

@@ -3389,6 +3389,22 @@ pub fn needs_review(s: &mut App) {
     s.inspector.set_open(false);
 }
 
+/// An MCP URL elicitation answered with "Open approval": the card waits for the decision in the browser.
+pub fn needs_elicitation(s: &mut App) {
+    agent(s);
+    let status = s.status.as_mut().expect("agent() sets status");
+    status.agents[0].digest.needs_you = serde_json::from_value(json!([
+        { "id": "n-elicit", "text": "Linear asks you to approve access to your workspace", "threadId": "board-3",
+          "link": "https://linear.app/oauth/authorize?client_id=demo", "askedAt": "2026-11-24T17:40:00Z",
+          "elicitation": { "threadId": "board-3", "server": "linear", "mode": "url" },
+          "options": [ { "label": "Open approval", "openLink": true, "recommended": true }, { "label": "Decline" } ],
+          "answer": { "option": "Open approval", "answeredAt": "2026-11-24T17:41:00Z", "messageId": "e-1", "by": "helm-app" } }
+    ]))
+    .unwrap();
+    s.thread = None;
+    s.inspector.set_open(false);
+}
+
 /// Agent avatars: the dispatch scene with the dithered (default) and the letter style.
 pub fn avatars_dithered(s: &mut App) {
     crate::avatar::set_style(crate::avatar::Style::Mirror);

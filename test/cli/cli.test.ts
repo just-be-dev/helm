@@ -758,4 +758,36 @@ describe("helm needs and helm answer", () => {
 		await runCli(["needs"], io);
 		assert.match(io.out.join(""), /answered, waiting for the agent[\s\S]*your answer: Blue\/green — go ahead/u);
 	});
+
+	it("an openLink option opens the item's link, then answers", async () => {
+		h = await boot(home, { world: new FakePiWorld() });
+		await h.client.request("agent.create", { name: "Board", purpose: "p" });
+		const link = "https://example.com/approve";
+		await h.client.request("digest.needsYou", {
+			agentId: "board",
+			add: {
+				id: "mcp",
+				text: "Approve?",
+				link,
+				options: [{ label: "Open approval" }, { label: "Decline" }],
+			},
+		});
+		// helmd sets `openLink` itself (from `elicitation.open`); mark the stored option directly.
+		const stored = h.ctx.store.getDigest("board").needsYou[0]?.options?.[0];
+		assert.ok(stored);
+		stored.openLink = true;
+		const env = testEnv(home);
+		let io = captureIO(env);
+		assert.equal(await runCli(["needs"], io), 0);
+		assert.match(io.out.join(""), /- Open approval \(opens the link\)[\s\S]*https:\/\/example\.com\/approve/u);
+		const opened: string[] = [];
+		io = { ...captureIO(env), openUrl: (u: string) => opened.push(u) };
+		assert.equal(await runCli(["answer", "mcp", "--option", "open approval"], io), 0);
+		assert.deepEqual(opened, [link]);
+		assert.match(
+			(io as ReturnType<typeof captureIO>).out.join(""),
+			/Opening https[\s\S]*Answered mcp for board.*Link: https/u,
+		);
+		assert.equal(h.ctx.store.getDigest("board").needsYou[0]?.answer?.option, "Open approval");
+	});
 });

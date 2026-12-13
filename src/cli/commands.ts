@@ -417,10 +417,17 @@ export async function needsCommand(io: CliIO, opts: { json: boolean }): Promise<
 	const lines: string[] = [];
 	for (const { agent, item } of open) {
 		const age = since(item.askedAt);
-		const state = item.answer ? "answered, waiting for the agent" : "open";
+		const state = item.answer
+			? item.elicitation
+				? "waiting for decision in browser"
+				: "answered, waiting for the agent"
+			: "open";
 		lines.push(`⚑ ${item.id}  ${agent.name}${age ? ` · ${age} ago` : ""} · ${state}`);
 		lines.push(`  ${item.text}`);
-		for (const o of item.options ?? []) lines.push(`    - ${o.label}${o.description ? `: ${o.description}` : ""}`);
+		for (const o of item.options ?? [])
+			lines.push(
+				`    - ${o.label}${o.description ? `: ${o.description}` : ""}${o.openLink && item.link ? " (opens the link)" : ""}`,
+			);
 		if (item.options?.length && item.allowText === false) lines.push("    (pick one)");
 		const refs = [item.threadId, item.link].filter(Boolean).join(" · ");
 		if (refs) lines.push(`  ${refs}`);
@@ -439,7 +446,18 @@ export async function answerCommand(
 	text: string,
 	opts: { json: boolean; option?: string | undefined },
 ): Promise<number> {
-	const result = await withClient(io, (client) => {
+	let link: string | undefined;
+	const result = await withClient(io, async (client) => {
+		// The item's link: shown, and opened first when the option has `openLink` ("Open approval").
+		const digest = await client.request("digest.get", {});
+		const item = digest.agents.flatMap((c) => c.digest.needsYou).find((i) => i.id === itemId);
+		link = item?.link;
+		const wanted = opts.option?.trim().toLowerCase();
+		const option = wanted ? item?.options?.find((o) => o.label.toLowerCase() === wanted) : undefined;
+		if (link && option?.openLink) {
+			if (!opts.json) io.stdout(`Opening ${link}\n`);
+			io.openUrl?.(link);
+		}
 		const params: { itemId: string; option?: string; text?: string } = { itemId };
 		if (opts.option) params.option = opts.option;
 		if (text.trim()) params.text = text;
@@ -448,7 +466,7 @@ export async function answerCommand(
 	if (opts.json) printJson(io, result);
 	else {
 		const name = result.agentId;
-		io.stdout(`Answered ${itemId} for ${name} (${result.send.delivery}).\n`);
+		io.stdout(`Answered ${itemId} for ${name} (${result.send.delivery}).${link ? ` Link: ${link}` : ""}\n`);
 	}
 	return 0;
 }

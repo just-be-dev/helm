@@ -2028,9 +2028,18 @@ pub(crate) fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El 
     if n.answered() {
         let said = needs::answer_text(n.item);
         let talk = conversation_action(k, &key, n.agent_id, n.item);
-        return r
-            .child(head("✓", k.c.success.icon, link.into_iter().chain(talk).collect()))
-            .child(ui::line(text(format!("you answered: {said} · waiting for {}", n.agent_name)).font(k.ty.small).color(k.c.success.icon)).pl(20.0));
+        return r.child(head("✓", k.c.success.icon, link.into_iter().chain(talk).collect())).child(
+            ui::line(
+                text(if n.item.elicitation.is_some() {
+                    format!("you answered: {said} · {}", needs::WAITING_IN_BROWSER)
+                } else {
+                    format!("you answered: {said} · waiting for {}", n.agent_name)
+                })
+                .font(k.ty.small)
+                .color(k.c.success.icon),
+            )
+            .pl(20.0),
+        );
     }
     // Open crew thread as an icon, unless the thread's chip (a thread) already opens it, or
     // "Open conversation" goes there anyway.

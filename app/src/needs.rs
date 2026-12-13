@@ -28,7 +28,7 @@ impl Need<'_> {
     /// "asked 4m ago", "answered", or "" when the age is unknown.
     pub fn state_label(&self, now: i64) -> String {
         if self.answered() {
-            return "answered".into();
+            return if self.item.elicitation.is_some() { WAITING_IN_BROWSER.into() } else { "answered".into() };
         }
         match elapsed(self.item.asked_at.as_deref(), now).as_str() {
             "" => String::new(),
@@ -335,6 +335,20 @@ impl Panel {
     }
 }
 
+/// The label of an answered elicitation item that is still open: the MCP server waits for the
+/// user's decision on the page the "Open approval" option opened.
+pub const WAITING_IN_BROWSER: &str = "waiting for decision in browser";
+
+/// The link to open before answering with `option`: the item's `link` when the option has
+/// `openLink` (an MCP URL elicitation's "Open approval").
+pub fn link_to_open<'a>(item: &'a DigestItem, option: Option<&str>) -> Option<&'a str> {
+    let o = item.options.iter().find(|o| Some(o.label.as_str()) == option)?;
+    if !o.open_link {
+        return None;
+    }
+    item.link.as_deref().filter(|l| !l.is_empty())
+}
+
 /// Whether the user may write their own answer (absent `allowText`, or no options, means yes).
 /// Whether an item has more to show than its line: the agent's context or an option's description.
 pub fn has_details(item: &DigestItem) -> bool {
@@ -358,6 +372,24 @@ pub fn now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_link_options_and_waiting_label() {
+        let mut it: DigestItem = serde_json::from_value(json!({
+            "id": "e", "text": "Approve", "link": "https://example.com/approve",
+            "elicitation": { "threadId": "t", "server": "s", "mode": "url" },
+            "options": [ { "label": "Open approval", "openLink": true }, { "label": "Decline" } ]
+        }))
+        .unwrap();
+        assert_eq!(link_to_open(&it, Some("Open approval")), Some("https://example.com/approve"));
+        assert_eq!(link_to_open(&it, Some("Decline")), None);
+        assert_eq!(link_to_open(&it, None), None);
+        it.answer = Some(NeedsYouAnswer { option: Some("Open approval".into()), ..Default::default() });
+        let n = Need { agent_id: "a", agent_name: "a", item: &it };
+        assert_eq!(n.state_label(0), WAITING_IN_BROWSER);
+        it.link = None;
+        assert_eq!(link_to_open(&it, Some("Open approval")), None);
+    }
     use crate::activity::format_iso_ms;
     use crate::protocol::{NeedsYouAnswer, NeedsYouOption};
 

@@ -180,7 +180,12 @@ fn needs_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::Digest
             line = line.child(crate::review::review_button(k, key, move |s: &mut App| s.open_review(&tid, Some(iid.clone()))));
         }
         if answered {
-            line = line.child(text(format!("answered: {}", one_line(&needs::answer_text(item), 40))).font(k.ty.small).color(k.c.success.icon));
+            let said = if item.elicitation.is_some() {
+                needs::WAITING_IN_BROWSER.to_string()
+            } else {
+                format!("answered: {}", one_line(&needs::answer_text(item), 40))
+            };
+            line = line.child(text(said).font(k.ty.small).color(k.c.success.icon).truncate().shrink());
         } else {
             line = line.child(text("Answer").font(k.ty.small_medium).color(k.c.text_accent));
         }

@@ -47,7 +47,8 @@ pub(super) fn needs_strip(s: &App, k: &Kit) -> Option<El> {
         let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
         let selected = s.need.as_ref().is_some_and(|p| p.agent_id == n.agent_id && p.item_id == n.item.id);
         let (mark, ink) = if n.answered() { ("✓", k.c.success.icon) } else { ("⚑", k.c.warning.icon) };
-        let right = if n.answered() { format!("answered: {}", needs::answer_text(n.item)) } else { n.state_label(now) };
+        let right =
+            if n.answered() && n.item.elicitation.is_none() { format!("answered: {}", needs::answer_text(n.item)) } else { n.state_label(now) };
         let verb = if n.item.command.is_some() { "Review the command from" } else { "Answer" };
         let key = format!("need-{}-{}", n.agent_id, n.item.id);
         let link = crate::feed::link_action(s, k, format!("{key}-link"), n.item.link.as_deref());
@@ -167,15 +168,17 @@ pub(in crate::view) fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         body = body.child(text(refs.join(" · ")).font(k.ty.small.mono()).color(k.c.text_faint).wrap_anywhere().selectable(true));
     }
     if item.answer.is_some() {
+        let then = if item.elicitation.is_some() {
+            format!("Opened the link; {}", needs::WAITING_IN_BROWSER)
+        } else {
+            format!("Waiting for {name} to resolve it")
+        };
         body = body.child(
-            text(format!(
-                "You answered: {}. Waiting for {name} to resolve it; you can answer again.",
-                needs::answer_text(item).trim_end_matches('.')
-            ))
-            .key("need-answered")
-            .font(k.ty.small)
-            .wrap_anywhere()
-            .color(k.c.success.icon),
+            text(format!("You answered: {}. {then}; you can answer again.", needs::answer_text(item).trim_end_matches('.')))
+                .key("need-answered")
+                .font(k.ty.small)
+                .wrap_anywhere()
+                .color(k.c.success.icon),
         );
     }
     for (i, o) in item.options.iter().enumerate() {
