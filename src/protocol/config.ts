@@ -85,7 +85,7 @@ export const HelmConfigFile = MutableStruct({
 			/**
 			 * Model that answers UI questions from the Helm app (Ask mode) in a short read-only session
 			 * instead of the agent's own conversation, "provider/id". Default
-			 * `pi-sub-anthropic/claude-sonnet-5-5`.
+			 * `anthropic/claude-sonnet-5-5`.
 			 */
 			question: Schema.optionalKey(Schema.String),
 			/** Thinking level of `question`. Default `low`. */
@@ -93,7 +93,7 @@ export const HelmConfigFile = MutableStruct({
 			/**
 			 * Model that summarizes in a few words what each running thread is doing, for the activity
 			 * box (thinking off, at most once a minute per thread, only when its steps changed).
-			 * Default `pi-sub-anthropic/claude-haiku-4-5`; `null` turns the summaries off.
+			 * Default `anthropic/claude-haiku-5-5`; `null` turns the summaries off.
 			 */
 			activity: Schema.optionalKey(Schema.NullOr(Schema.String)),
 		}),
@@ -460,9 +460,9 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	models: {
 		dispatch: "anthropic/claude-sonnet-5-5",
 		agent: "anthropic/claude-opus-5-5",
-		question: "pi-sub-anthropic/claude-sonnet-5-5",
+		question: "anthropic/claude-sonnet-5-5",
 		questionThinking: "low",
-		activity: "pi-sub-anthropic/claude-haiku-4-5",
+		activity: "anthropic/claude-haiku-5-5",
 		thread: {
 			coding: "anthropic/claude-opus-5-5",
 			simple: "anthropic/claude-sonnet-5-5",

@@ -4,9 +4,11 @@
  * Secret values are never logged, never put in an error, and never returned.
  */
 
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { DEFAULT_CONFIG, parseModelRef } from "../../protocol/config.ts";
 import { invalidParams } from "../../protocol/errors.ts";
-import type { CredentialField, SettingsGetResult } from "../../protocol/settings.ts";
+import { THINKING_LEVELS } from "../../protocol/model.ts";
+import type { CredentialField, SettingsGetResult, SideModelStatus } from "../../protocol/settings.ts";
 import { readJson, writeJsonAtomic } from "../../store/fs.ts";
 import type { DaemonPlugin } from "../context.ts";
 import { effectiveProjectsRoot, expandHome } from "../projects.ts";
@@ -16,8 +18,10 @@ import {
 	credentialStatuses,
 	type LockOptions,
 	type PiAuthData,
+	piAgentDir,
 	piAuthPath,
 	readPiAuth,
+	sideModelStatus,
 	updatePiAuth,
 	validateChange,
 } from "./pi-auth.ts";
@@ -45,7 +49,17 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 	return (ctx) => {
 		const env = options.env ?? process.env;
 		const authPath = (): string => options.authPath ?? piAuthPath(env);
+		const sideModels = (data: PiAuthData): SideModelStatus[] => {
+			const { models } = ctx.config();
+			const modelsJson = readJson<Record<string, unknown>>(join(piAgentDir(env), "models.json"));
+			const d = DEFAULT_CONFIG.models;
+			return [
+				sideModelStatus("question", models.question, d.question, models.questionThinking, data, env, modelsJson),
+				sideModelStatus("activity", models.activity, d.activity, undefined, data, env, modelsJson),
+			];
+		};
 		const describe = (data: PiAuthData): SettingsGetResult => ({
+			sideModels: sideModels(data),
 			credentials: credentialStatuses(data, env),
 			classifiers: classifierStatuses(ctx.config().router.classifiers, data, env),
 			authFile: authPath(),
@@ -72,6 +86,35 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			writeJsonAtomic(ctx.paths.config, { ...file, app: next });
 			ctx.reloadConfig();
 			ctx.log.info(`settings: app set (avatars ${avatars ?? "unchanged"})`);
+			ctx.publish({ type: "settings.changed", fields: [] });
+			return describe(readPiAuth(authPath()));
+		});
+		ctx.handlers.register("settings.setModels", (params) => {
+			const { question, questionThinking, activity } = params;
+			for (const [name, v] of [
+				["question", question],
+				["activity", activity],
+			] as const) {
+				if (v !== undefined && typeof v !== "string") throw invalidParams(`${name} must be a string`);
+				if (v && !parseModelRef(v)) throw invalidParams(`${name} must be "provider/id"`);
+			}
+			if (questionThinking !== undefined && !(THINKING_LEVELS as readonly string[]).includes(questionThinking))
+				throw invalidParams(`questionThinking must be one of ${THINKING_LEVELS.join(", ")}`);
+			// Only `models.question`, `questionThinking` and `activity` change; the rest stays as written.
+			const file = readJson<Record<string, unknown>>(ctx.paths.config) ?? {};
+			const models = file.models && typeof file.models === "object" ? { ...(file.models as object) } : {};
+			const next: Record<string, unknown> = { ...models };
+			if (question !== undefined) {
+				if (question) next.question = question;
+				else delete next.question;
+			}
+			if (questionThinking !== undefined) next.questionThinking = questionThinking;
+			if (activity !== undefined) next.activity = activity === "" ? null : activity;
+			writeJsonAtomic(ctx.paths.config, { ...file, models: next });
+			ctx.reloadConfig();
+			ctx.log.info(
+				`settings: side models set (question ${question ?? "unchanged"}, thinking ${questionThinking ?? "unchanged"}, activity ${activity === undefined ? "unchanged" : activity || "off"})`,
+			);
 			ctx.publish({ type: "settings.changed", fields: [] });
 			return describe(readPiAuth(authPath()));
 		});

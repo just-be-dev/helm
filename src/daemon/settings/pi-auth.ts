@@ -34,9 +34,10 @@ import {
 	type CredentialStatus,
 	credentialValueProblem,
 	isCredentialField,
+	type SideModelStatus,
 } from "../../protocol/settings.ts";
-import { piAgentDir } from "../../store/profiles.ts";
 import { writeFileAtomic } from "../../store/fs.ts";
+import { piAgentDir } from "../../store/profiles.ts";
 
 export const WORKERS_AI = "cloudflare-workers-ai";
 export const AI_GATEWAY = "cloudflare-ai-gateway";
@@ -247,6 +248,36 @@ export function classifierStatuses(
 }
 
 // ---------------------------------------------------------------- the file
+
+/**
+ * Whether `model`'s provider can be called with the credentials of profile `main`: an entry in
+ * auth.json (`/login`, an extension's OAuth login), an `apiKey` for it in models.json, or
+ * `<PROVIDER>_API_KEY` in the environment. Pure but for the models.json read (`modelsJson`).
+ */
+export function sideModelStatus(
+	setting: SideModelStatus["setting"],
+	model: string,
+	defaultModel: string,
+	thinking: string | undefined,
+	data: PiAuthData,
+	env: NodeJS.ProcessEnv,
+	modelsJson: Record<string, unknown> | undefined,
+): SideModelStatus {
+	const base = { setting, model, defaultModel, ...(thinking !== undefined ? { thinking } : {}) };
+	if (model === "") return { ...base, status: "off" };
+	const ref = parseModelRef(model);
+	if (!ref) return { ...base, status: "invalid" };
+	const withProvider = { ...base, provider: ref.provider };
+	if (data[ref.provider] !== undefined) return { ...withProvider, status: "ready", source: "login" };
+	if (env[`${ref.provider.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`])
+		return { ...withProvider, status: "ready", source: "environment" };
+	const providers = modelsJson?.providers;
+	const custom =
+		providers && typeof providers === "object" ? (providers as Record<string, unknown>)[ref.provider] : undefined;
+	if (custom && typeof custom === "object" && "apiKey" in custom)
+		return { ...withProvider, status: "ready", source: "models.json" };
+	return { ...withProvider, status: "no-credentials", missing: [`a login for ${ref.provider}`] };
+}
 
 /** Read auth.json; `{}` when it does not exist. Throws `InvalidState` when it is not a JSON object. */
 export function readPiAuth(path: string): PiAuthData {

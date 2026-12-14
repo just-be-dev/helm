@@ -72,12 +72,36 @@ export const ClassifierCandidateStatus = MutableStruct({
 }).annotate({ identifier: "ClassifierCandidateStatus" });
 export interface ClassifierCandidateStatus extends Schema.Schema.Type<typeof ClassifierCandidateStatus> {}
 
+/**
+ * One side call's model (Settings → Helper models): `question` answers the app's UI questions
+ * (Ask mode), `activity` writes the activity summaries. Credentials are judged from the profile
+ * `main` (Pi's own auth.json, models.json, `<PROVIDER>_API_KEY`); an agent's own profile may differ.
+ */
+export const SideModelStatus = MutableStruct({
+	setting: Schema.Literals(["question", "activity"]),
+	/** "provider/id" in effect ("" when `off`). */
+	model: Schema.String,
+	/** The default for this setting. */
+	defaultModel: Schema.String,
+	/** Thinking level, for `question`. */
+	thinking: Schema.optionalKey(Schema.String),
+	provider: Schema.optionalKey(Schema.String),
+	/** `off`: the activity summaries are switched off. Otherwise as `ClassifierCandidateStatus.status`. */
+	status: Schema.Literals(["ready", "no-credentials", "unchecked", "invalid", "off"]),
+	/** What is missing, for `no-credentials`. */
+	missing: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	source: Schema.optionalKey(Schema.Literals(["login", "environment", "models.json"])),
+}).annotate({ identifier: "SideModelStatus" });
+export interface SideModelStatus extends Schema.Schema.Type<typeof SideModelStatus> {}
+
 export const SettingsGetParams = MutableStruct({}).annotate({ identifier: "SettingsGetParams" });
 export type SettingsGetParams = typeof SettingsGetParams.Type;
 
 export const SettingsGetResult = MutableStruct({
 	credentials: Schema.mutable(Schema.Array(CredentialStatus)),
 	classifiers: Schema.mutable(Schema.Array(ClassifierCandidateStatus)),
+	/** The side-call models (`models.question`, `models.activity`) and whether they can be called. */
+	sideModels: Schema.optionalKey(Schema.mutable(Schema.Array(SideModelStatus))),
 	/** Pi's auth.json that holds the stored credentials. */
 	authFile: Schema.String,
 	/** `projects.root` as configured ("" when unset). */
@@ -104,6 +128,16 @@ export const SettingsSetAppParams = MutableStruct({
 	notificationsOff: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 }).annotate({ identifier: "SettingsSetAppParams" });
 export interface SettingsSetAppParams extends Schema.Schema.Type<typeof SettingsSetAppParams> {}
+
+export const SettingsSetModelsParams = MutableStruct({
+	/** `models.question`, "provider/id"; "" restores the default. */
+	question: Schema.optionalKey(Schema.String),
+	/** `models.questionThinking`: off, minimal, low, medium, high, xhigh or max. */
+	questionThinking: Schema.optionalKey(Schema.String),
+	/** `models.activity`, "provider/id"; "" switches the summaries off. */
+	activity: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "SettingsSetModelsParams" });
+export interface SettingsSetModelsParams extends Schema.Schema.Type<typeof SettingsSetModelsParams> {}
 
 export const SettingsSetCredentialsParams = MutableStruct({
 	/** Fields to store, by name. Values are trimmed; an empty value is an error (use `clear`). */

@@ -809,6 +809,10 @@ pub fn settings(s: &mut App) {
             { "model": "cloudflare-workers-ai/@cf/cloudflare/clef-flash", "provider": "cloudflare-workers-ai", "status": "ready", "source": "settings" },
             { "model": "cloudflare-workers-ai/@cf/cloudflare/clef", "provider": "cloudflare-workers-ai", "status": "ready", "source": "settings" }
         ],
+        "sideModels": [
+            { "setting": "question", "model": "pi-sub-anthropic/claude-sonnet-5-5", "defaultModel": "anthropic/claude-sonnet-5-5", "thinking": "low", "provider": "pi-sub-anthropic", "status": "no-credentials", "missing": ["a login for pi-sub-anthropic"] },
+            { "setting": "activity", "model": "anthropic/claude-haiku-5-5", "defaultModel": "anthropic/claude-haiku-5-5", "provider": "anthropic", "status": "ready", "source": "login" }
+        ],
         "authFile": "/Users/you/.pi/agent/auth.json",
         "projectsRoot": "",
         "projectsRootEffective": "/Users/you/Code"
@@ -819,6 +823,14 @@ pub fn settings(s: &mut App) {
     s.settings.loading = false;
     s.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone().unwrap_or_default()));
     s.settings.result = Some(result);
+    let mut list = models();
+    list.models.push(
+        serde_json::from_value(
+            json!({ "id": "anthropic/claude-haiku-5-5", "provider": "anthropic", "name": "claude-haiku-5-5", "contextWindow": 200000 }),
+        )
+        .unwrap(),
+    );
+    s.settings.helper.models = Some(list);
     s.settings.show_gateway = true;
     s.settings.saved = Some("Saved. Admiral uses it from the next message; no restart needed.".into());
     s.dispatch.notices.push(DispatchNotice {

@@ -1567,6 +1567,8 @@ that `pi --list-models` doesn't list with `✗`.
 | `models.dispatchThinking` | unset | Pi thinking level for Orchestrator: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Unset keeps Pi's default or what you chose in the session. Another value is ignored with a warning. |
 | `models.agent` | `anthropic/claude-opus-5-5` | Model of a **new** agent (existing ones: `/agent set`). |
 | `models.thread.coding` / `.simple` / `.trivial` | opus-5-5 / sonnet-5-5 / haiku-5-5 | Model of each thread kind for a **new** agent (existing ones: `/agent set`). |
+| `models.question` / `models.questionThinking` | `anthropic/claude-sonnet-5-5` / `low` | The model that answers the Helm app's UI questions (Ask mode) in a short read-only session. Settable in the app (**Settings → Helper models**, `settings.setModels`). |
+| `models.activity` | `anthropic/claude-haiku-5-5` | The model that writes the activity summaries; `null` turns them off (the app's checkbox). Same Settings section. |
 | `models.threadAllowed` | opus-5-5, sonnet-5-5, haiku-5-5 | The models agents may pick for threads (an agent's own list from `--allow` replaces it). Each entry is `"provider/id[:maxThinking]"` or `{ "model": "provider/id", "maxThinking"?: level, "goodFor"?: "one line", "price"?: { "input", "output", "cacheRead"?, "cacheWrite"? } }` (USD per MTok, used when Pi's registry has no price). The thread kind models are always allowed. |
 | `router.classifiers` | the four above | Classifier models, tried in order; the first that is in Pi's catalog and has credentials is used. `[]` turns the classifier off. |
 | `router.minConfidence` | `0.7` | Probability the top agent needs to win. |
@@ -2128,6 +2130,22 @@ credential if it is among them, else pass `--account <id|name>` or run `helm clo
 - **AI Gateway.** The gateway headers work the same with a login; an authenticated gateway still
   needs `CLOUDFLARE_GATEWAY_TOKEN` or a stored gateway credential.
 - `helm cloudflare logout` removes the entry and asks Cloudflare to revoke the token.
+
+### Helper models
+
+Two background calls run on models you choose, not on an agent's own: the answers to the app's UI
+questions (`models.question`, with `models.questionThinking`) and the activity summaries
+(`models.activity`). In the app, **Settings → Helper models** has a dropdown for each (the same
+model picker as an agent's Settings), the thinking level for questions, and a checkbox that
+switches the summaries off. Each model's line says whether its provider has credentials in the
+main profile (Pi's `auth.json`, `models.json`, or `<PROVIDER>_API_KEY`); `pi-sub-anthropic` models
+work when you pick them and are logged in to it. There is no `helm config set`: edit `config.json`.
+
+The defaults use `anthropic/…`, like the agent and thread models. When a helper model's provider
+has no credentials in the profile ("No API key found for …"), the call is retried on a fallback
+(the agent's own model for a question, the `trivial` thread model for a summary), helmd logs one
+warning per model (it does not try the failing model again for five minutes), and an error that
+remains says to change the model in Settings → Helper models.
 
 ### Classifier credentials in the app
 
