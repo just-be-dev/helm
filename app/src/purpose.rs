@@ -113,9 +113,10 @@ pub fn block(s: &App, k: &Kit, id: &str, purpose: &str) -> El {
     let mut line = row().key("agent-purpose").w_full().gap(6.0).items_start();
     if purpose.is_empty() || placeholder {
         // The placeholder is a note to the agent, not for the user: the hint stands in for it.
-        let c = col().grow(1.0).shrink().child(
-            text("Set a purpose: what does this agent own?").key("agent-purpose-hint").font(k.ty.ui).color(k.c.text_faint),
-        );
+        let c = col()
+            .grow(1.0)
+            .shrink()
+            .child(text("Set a purpose: what does this agent own?").key("agent-purpose-hint").font(k.ty.ui).color(k.c.text_faint));
         line = line.child(c.cursor(Cursor::Pointer).on_press(move |s: &mut App| s.purpose_edit_start(&sid)));
     } else {
         line = line.child(
