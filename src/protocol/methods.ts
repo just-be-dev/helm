@@ -1930,7 +1930,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"agent.list": USER_AGENT,
 	// A thread may read only its own agent (the handler scopes it); the thread module reads it each run.
 	"agent.get": ALL,
-	"agent.update": USER,
+	// An agent may change only its own purpose (the handler refuses any other field).
+	"agent.update": USER_AGENT,
 	// The user changes an agent's MCP servers, never the agent itself (self-escalation).
 	"agent.mcp": USER,
 	"settings.mcp": USER,

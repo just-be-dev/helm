@@ -690,6 +690,7 @@ export async function agentSetCommand(
 	io.stdout(
 		`${[
 			`${result.agent.name} (${result.agent.id})`,
+			...(change.patch.purpose !== undefined ? [`  purpose:  ${result.agent.purpose}`] : []),
 			...describeAgentSettings(result.agent, defaultMaxThreads).map((l) => `  ${l}`),
 			"Its own model and thinking apply from its next run; thread models apply to threads started from now on.",
 			...(change.patch.profile !== undefined

@@ -607,6 +607,10 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		writableAgent(h, params.agentId); // refuse before running git
 		const patch = params.patch;
 		if (!patch || typeof patch !== "object") throw invalidParams("patch is required");
+		if (h.conn.role === "agent") {
+			const others = Object.keys(patch).filter((k) => k !== "purpose" && patch[k as keyof typeof patch] !== undefined);
+			if (others.length > 0) throw forbidden(`an agent may only change its own purpose, not ${others.join(", ")}`);
+		}
 		// Awaited before the agent is read, so a concurrent update is not overwritten.
 		const checkedDir =
 			patch.projectDir !== undefined && patch.projectDir !== null

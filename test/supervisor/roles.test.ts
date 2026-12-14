@@ -23,6 +23,25 @@ describe("supervisor: role scoping", () => {
 		cleanup();
 	});
 
+	it("an agent may change only its own purpose with agent.update", async () => {
+		h = await boot(home);
+		const { agent } = await h.client.request("agent.create", { name: "Board", purpose: "p" });
+		await h.client.request("agent.create", { name: "Warp", purpose: "q" });
+		const board = await h.child("agent", agent.threadId);
+		const res = await board.request("agent.update", { agentId: "board", patch: { purpose: "new" } });
+		assert.equal(res.agent.purpose, "new");
+		const forbidden = (e: HelmError) => e.code === ErrorCode.Forbidden;
+		await assert.rejects(board.request("agent.update", { agentId: "warp", patch: { purpose: "x" } }), forbidden);
+		await assert.rejects(board.request("agent.update", { agentId: "board", patch: { name: "X" } }), forbidden);
+		await assert.rejects(
+			board.request("agent.update", { agentId: "board", patch: { purpose: "x", model: { provider: "a", id: "b" } } }),
+			forbidden,
+		);
+		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
+		const workThread = await h.child("thread", thread.id);
+		await assert.rejects(workThread.request("agent.update", { agentId: "board", patch: { purpose: "x" } }), forbidden);
+	});
+
 	it("a thread connection gets its own agent with agent.get, not another; loadSelf reads it fresh", async () => {
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });

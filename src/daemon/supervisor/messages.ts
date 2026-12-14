@@ -35,6 +35,11 @@ export function firstAgentMessage(agent: Agent, drivePath: string, userText?: st
 		`Your Drive is ${drivePath}. Its AGENTS.md holds your rules, THREADS.md the rules every thread reads, and NOTES.md your plan.`,
 	];
 	if (agent.projectDir) lines.push(`Threads start from the project at ${agent.projectDir}.`);
+	if (agent.purpose.startsWith("Created on demand"))
+		lines.push(
+			"",
+			"Your purpose is only a placeholder. Ask the user what you are for (propose one from their messages) and, once they confirm, set it yourself with agent_set_purpose.",
+		);
 	lines.push(
 		"",
 		"Get set up: write your rules (which models to use for what, what needs the user's approval) into AGENTS.md, the thread rules into THREADS.md, and a first plan into NOTES.md. Then set your digest with a one-line headline. Do not start threads until there is work to do.",

@@ -2050,8 +2050,8 @@ archived agent fails with "unarchive it" instead of creating a second one. Orche
 and call the ordinary `agent.create`, so the name rules, Drive, thread and setup note are the
 same as for any agent: the name is the reference as typed (without `@`), the id its slug, and
 the purpose a placeholder that says the agent was created on demand and quotes the first
-message (the router's only signal until someone sets a real purpose with `helm_agent_update`;
-the Orchestrator prompt tells the model to). The message goes as `firstMessage` with the message id,
+message (the router's only signal until a real purpose is set: by the user in the app or `helm agent set --purpose`, by the agent itself with `agent_set_purpose` once the user confirms, or with `helm_agent_update`;
+the Orchestrator prompt tells the model to). `agent.update` is open to agent connections for `purpose` only, on the agent's own record. The message goes as `firstMessage` with the message id,
 so it is delivered as the user's and its answer shows in Orchestrator; Orchestrator shows the
 routing line, logs the decision (step `address` or `command`), and adds a notice saying it
 created the agent. `/reroute` creates the agent with only the setup note, then moves the

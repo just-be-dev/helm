@@ -43,9 +43,7 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
             ),
     );
     if let Some(d) = detail {
-        if !d.agent.purpose.is_empty() {
-            head = head.child(text(d.agent.purpose.clone()).font(k.ty.ui).color(k.c.text_muted).wrap_anywhere());
-        }
+        head = head.child(crate::purpose::block(s, k, id, &d.agent.purpose));
         let mut meta = vec![d.agent.model.short()];
         // Which account it runs on, once there is more than one (the picker is in its settings).
         if s.profiles.all().len() > 1 || d.agent.profile.is_some() {
