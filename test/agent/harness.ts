@@ -176,6 +176,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 				const c = ctx.store.getAgent(p.agentId);
 				if (!c) throw notFound("agent");
 				const next: Agent = { ...c };
+				if (p.patch.purpose !== undefined) next.purpose = p.patch.purpose;
 				if (p.patch.model) next.model = p.patch.model;
 				if (p.patch.thinking) next.thinking = p.patch.thinking;
 				if (p.patch.threadModels) next.threadModels = { ...c.threadModels, ...p.patch.threadModels };

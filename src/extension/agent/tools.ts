@@ -885,6 +885,25 @@ function agentDigest(ctx: AgentToolContext) {
 	});
 }
 
+function agentSetPurpose(ctx: AgentToolContext) {
+	return defineHelmTool({
+		name: "agent_set_purpose",
+		label: "Set own purpose",
+		description:
+			'Set your own purpose: one or two sentences on what you own and what you do not, shown under your name in the app and used by the router to send you messages. Use it once the user has confirmed what you are for (most of all when your purpose still starts "Created on demand"). Do not invent a purpose: ask the user first, then set it. It replaces the old text, and only your own purpose can be changed.',
+		promptSnippet: "Set your own purpose once the user has confirmed it",
+		parameters: Type.Object({
+			purpose: Type.String({ description: "The new purpose, plain text, one or two sentences." }),
+		}),
+		async execute(_id, params) {
+			const purpose = params.purpose.trim();
+			if (!purpose) throw new Error("purpose must not be empty");
+			const result = await callHelm(ctx.client, "agent.update", { agentId: await ctx.agentId(), patch: { purpose } });
+			return textResult(`Your purpose is now: ${result.agent.purpose}`, result);
+		},
+	});
+}
+
 function agentHandoff(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "agent_handoff",
@@ -948,6 +967,7 @@ export function agentTools(ctx: AgentToolContext): ToolDefinition[] {
 		agentList(ctx),
 		agentDigest(ctx),
 		agentHandoff(ctx),
+		agentSetPurpose(ctx),
 		artifactPublish(ctx),
 		artifactReply(ctx),
 		shareFile(ctx),
@@ -979,6 +999,7 @@ export const AGENT_TOOL_NAMES = [
 	"agent_list",
 	"agent_digest",
 	"agent_handoff",
+	"agent_set_purpose",
 	ARTIFACT_TOOL_NAME,
 	ARTIFACT_REPLY_TOOL_NAME,
 	SHARE_FILE_TOOL_NAME,

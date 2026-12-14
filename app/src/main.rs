@@ -47,6 +47,7 @@ mod profiles;
 mod protocol;
 mod protocol_gen;
 mod pty;
+mod purpose;
 mod recent;
 mod refresh;
 mod reload;
@@ -98,6 +99,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // thread), then the left sidebar, once nothing more specific (find, zoom, fullscreen, a
     // composer, a popover, an image or a dialog) took it.
     if ev.key == rune::Key::Escape && s.viewing.is_none() && s.dispatch.dialogs.is_empty() {
+        // The purpose editor in the agent pane takes Esc before any panel (`purpose.rs`).
+        if s.purpose_edit_escape() {
+            return true;
+        }
         if s.close_right_panel() {
             return true;
         }
@@ -259,6 +264,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("inline-fullscreen", sample::inline_fullscreen),
     scene("inline-ended", sample::inline_ended),
     scene("agent", sample::agent),
+    scene("agent-purpose-edit", sample::agent_purpose_edit),
+    scene("agent-purpose-placeholder", sample::agent_purpose_placeholder),
     scene("restart", sample::restart),
     scene("restart-resuming", sample::restart_resuming),
     scene("paused", sample::paused),

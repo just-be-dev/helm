@@ -136,6 +136,8 @@ export function describeTool(name: string, rawArgs: unknown, cwd?: string, home?
 			return "recording a deployment link";
 		case "schedule":
 			return "setting a schedule";
+		case "agent_set_purpose":
+			return "setting its purpose";
 		case "agent_list":
 		case "agent_digest":
 		case "captain_list":

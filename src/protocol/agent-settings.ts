@@ -16,6 +16,8 @@ import { MutableStruct } from "./schema.ts";
 export const DEFAULT_AGENT_THINKING: ThinkingLevel = "medium";
 
 export const AgentSettingsInput = MutableStruct({
+	/** What the agent owns: replaces its purpose. */
+	purpose: Schema.optionalKey(Schema.String),
 	/** The agent's own model, "provider/id". */
 	model: Schema.optionalKey(Schema.String),
 	thinking: Schema.optionalKey(Schema.String),
@@ -37,7 +39,7 @@ export const AgentSettingsInput = MutableStruct({
 export interface AgentSettingsInput extends Schema.Schema.Type<typeof AgentSettingsInput> {}
 
 export const AGENT_SETTINGS_USAGE =
-	"[--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-threads n|default] [--profile id] [--allow provider/id[:maxThinking],…] [--disallow provider/id,…] [--allowed provider/id[:maxThinking],…|default]";
+	"[--purpose text] [--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-threads n|default] [--profile id] [--allow provider/id[:maxThinking],…] [--disallow provider/id,…] [--allowed provider/id[:maxThinking],…|default]";
 
 /** The patch for `agent.update`, and every model it names (to check before sending). Throws on bad input. */
 export function agentSettingsPatch(input: AgentSettingsInput): {
@@ -52,6 +54,11 @@ export function agentSettingsPatch(input: AgentSettingsInput): {
 		models.push(formatModelRef(ref));
 		return ref;
 	};
+	if (input.purpose !== undefined) {
+		const purpose = input.purpose.trim();
+		if (!purpose) throw new Error("--purpose must not be empty");
+		patch.purpose = purpose;
+	}
 	if (input.model !== undefined) patch.model = model(input.model, "--model");
 	if (input.thinking !== undefined) {
 		const level = input.thinking.trim().toLowerCase() as ThinkingLevel;

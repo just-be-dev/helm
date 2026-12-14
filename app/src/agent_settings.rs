@@ -6,7 +6,7 @@
 //! off for this agent and its threads.
 
 use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectAppearance, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectAppearance, TextArea, TextInput};
 use serde_json::{Value, json};
 
 use crate::model_picker::{ModelPicker, thinking_levels};
@@ -32,6 +32,9 @@ pub struct AgentSettings {
     pub alias: TextEdit,
     pub orig_name: String,
     pub orig_alias: String,
+    /// The purpose field, saved with `agent.update` ("Save purpose").
+    pub purpose: TextEdit,
+    pub orig_purpose: String,
     /// `agent.mcp` for the agent shown (`None` while loading), and whose it is.
     pub mcp: Option<Result<AgentMcpResult, String>>,
     pub mcp_for: String,
@@ -84,6 +87,10 @@ impl AgentSettings {
             self.name = TextEdit::new(&c.name);
             self.alias = TextEdit::new(&alias);
         }
+        if force || !self.purpose_changed() {
+            self.purpose = TextEdit::new(&c.purpose);
+        }
+        self.orig_purpose = c.purpose.clone();
         self.orig_name = c.name.clone();
         self.orig_alias = alias;
     }
@@ -91,6 +98,11 @@ impl AgentSettings {
     /// Whether the name or alias field differs from what helmd has.
     pub fn renaming(&self) -> bool {
         self.name.text.trim() != self.orig_name || self.alias.text.trim().trim_start_matches('@') != self.orig_alias
+    }
+
+    /// Whether the purpose field differs from what helmd has.
+    pub fn purpose_changed(&self) -> bool {
+        self.purpose.text.trim() != self.orig_purpose.trim()
     }
 
     pub fn value(&self, key: &str) -> &str {
@@ -175,6 +187,18 @@ impl App {
         if cs.open.is_some() && (cs.models_for != id || cs.models.as_ref().is_some_and(|m| m.error.is_some())) {
             self.load_models(id);
         }
+    }
+
+    /// Save the purpose field (`agent.update`); blank is refused.
+    pub fn save_purpose(&mut self, id: &str) {
+        let cs = &self.agent_settings;
+        let Some(params) = crate::purpose::purpose_params(id, &cs.purpose.text, &cs.orig_purpose) else {
+            if cs.purpose.text.trim().is_empty() {
+                self.agent_settings.error = Some("A purpose can't be empty.".into());
+            }
+            return;
+        };
+        self.agent_patch(id, params["patch"].clone(), "Purpose saved. The router uses it from now on.");
     }
 
     /// Save the name and alias fields (`agent.rename`; helmd checks they are free).
@@ -381,6 +405,44 @@ pub fn login_state(p: &crate::protocol::ProfileInfo, now_ms: i64) -> &'static st
     if expired { "login expired" } else { "logged in" }
 }
 
+/// The purpose: what the agent owns, shown under its name; saved with its own button.
+fn purpose_block(s: &App, k: &Kit, id: &str) -> El {
+    let cs = &s.agent_settings;
+    let sid = id.to_string();
+    let field = TextArea::new(&cs.purpose)
+        .placeholder("What this agent owns and what it does not")
+        .width(None)
+        .auto_grow(2, 8)
+        .disabled(!s.connected())
+        .on_edit(|s: &mut App| &mut s.agent_settings.purpose)
+        .on_submit(move |s: &mut App, _: &mut Tx| s.save_purpose(&sid))
+        .build(k)
+        .key("agent-purpose-field");
+    let mut c = col().key("agent-purpose-block").w_full().gap(6.0).child(label(k, "Purpose")).child(field);
+    if crate::purpose::is_placeholder(&cs.orig_purpose) {
+        c = c.child(crate::ui::para(
+            text("This is a placeholder from when the agent was created on demand. Say what it owns; it can set this itself once you tell it.")
+                .font(k.ty.small)
+                .color(k.c.text_faint),
+        ));
+    }
+    if cs.purpose_changed() {
+        let bid = id.to_string();
+        c = c.child(
+            row().w_full().justify_end().child(
+                Button::new("Save purpose")
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .shortcut("cmd+enter")
+                    .on_press(move |s: &mut App| s.save_purpose(&bid))
+                    .build(k)
+                    .key("agent-purpose-save"),
+            ),
+        );
+    }
+    c
+}
+
 /// The name and alias, saved together ("Rename"); the id stays.
 fn name_block(s: &App, k: &Kit, id: &str) -> El {
     let cs = &s.agent_settings;
@@ -514,6 +576,7 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
         body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
     }
     body = body.child(name_block(s, k, id));
+    body = body.child(purpose_block(s, k, id));
     body = body.child(profile_block(s, k, layer, c));
 
     let current = c.thinking.clone().unwrap_or_else(|| "medium".into());
@@ -791,6 +854,35 @@ mod tests {
         assert_eq!(rename_params("board", "Board", "", "Board", "brd"), Some(json!({ "agentId": "board", "name": "Board", "alias": null })));
         assert_eq!(rename_params("board", "Board", "brd", "Board", "brd"), None);
         assert_eq!(rename_params("board", "   ", "x", "Board", "brd"), None);
+    }
+
+    #[test]
+    fn the_purpose_field_fills_keeps_edits_and_saves_through_agent_update() {
+        let mut cs = AgentSettings::default();
+        let mut c = agent();
+        c.purpose = "The shop.".into();
+        cs.fill(&c, true);
+        assert_eq!(cs.purpose.text, "The shop.");
+        assert!(!cs.purpose_changed());
+        cs.purpose = TextEdit::new("The shop and its docs.");
+        assert!(cs.purpose_changed());
+        // A live reload keeps the text being typed; opening the page resets it.
+        cs.fill(&c, false);
+        assert_eq!(cs.purpose.text, "The shop and its docs.");
+        cs.fill(&c, true);
+        assert_eq!(cs.purpose.text, "The shop.");
+
+        let mut s = App::default();
+        s.agent_settings = cs;
+        s.agent_settings.purpose = TextEdit::new(" New purpose ");
+        s.save_purpose("board");
+        let (method, params, _) = s.calls.borrow_mut().remove(0);
+        assert_eq!(method, "agent.update");
+        assert_eq!(params, json!({ "agentId": "board", "patch": { "purpose": "New purpose" } }));
+        s.agent_settings.purpose = TextEdit::new("  ");
+        s.save_purpose("board");
+        assert!(s.calls.borrow().is_empty());
+        assert!(s.agent_settings.error.is_some());
     }
 
     #[test]

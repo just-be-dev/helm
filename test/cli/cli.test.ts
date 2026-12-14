@@ -422,6 +422,19 @@ describe("CLI against helmd", () => {
 		assert.equal(helm.calls.length, calls, "nothing reached helmd");
 	});
 
+	it("agent set --purpose replaces the purpose and refuses an empty one", async () => {
+		const io = captureIO(env);
+		assert.equal(await runCli(["agent", "set", "bd", "--purpose", "  Ship the inspector.  "], io), 0);
+		assert.deepEqual(helm.calls.at(-1)?.params, { agentId: "board", patch: { purpose: "Ship the inspector." } });
+		assert.match(io.out.join(""), /purpose: +/u);
+		const calls = helm.calls.length;
+		await assert.rejects(
+			runCli(["agent", "set", "bd", "--purpose", " "], captureIO(env)),
+			/--purpose must not be empty/u,
+		);
+		assert.equal(helm.calls.length, calls);
+	});
+
 	it("worktrees lists thread worktrees and --remove removes only the removable ones", async () => {
 		let io = captureIO(env);
 		assert.equal(await runCli(["worktrees"], io), 0);

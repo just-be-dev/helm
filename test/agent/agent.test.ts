@@ -535,6 +535,14 @@ describe("agent module", () => {
 		assert.match(all.text, /All good/);
 	});
 
+	it("agent_set_purpose changes the agent's own purpose", async () => {
+		const set = await runTool(api.tools, "agent_set_purpose", { purpose: "  Own the board.  " });
+		assert.match(set.text, /Your purpose is now: Own the board\./);
+		const list = await runTool(api.tools, "agent_list", {});
+		assert.match(list.text, /purpose: Own the board\./);
+		await assert.rejects(runTool(api.tools, "agent_set_purpose", { purpose: "  " }), /must not be empty/);
+	});
+
 	it("turns helmd errors into messages the model can act on", async () => {
 		await assert.rejects(runTool(api.tools, "thread_read", { threadId: "nope" }), /Not found: thread nope not found/);
 	});

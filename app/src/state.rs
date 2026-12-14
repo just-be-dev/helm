@@ -157,6 +157,8 @@ pub struct App {
     /// Settings → Profiles, also read by the agent pane (`profiles.rs`).
     pub profiles: crate::profiles::Profiles,
     pub agent_settings: crate::agent_settings::AgentSettings,
+    /// The purpose being edited under the agent's name in its pane (`purpose.rs`).
+    pub purpose_edit: Option<crate::purpose::PurposeEdit>,
     /// The Costs view's state (`costs.rs`).
     pub costs: crate::costs::Costs,
     /// Agents' recent-work summaries (`recent.rs`).
@@ -261,6 +263,7 @@ impl Default for App {
             feed: Default::default(),
             settings: Default::default(),
             agent_settings: Default::default(),
+            purpose_edit: None,
             profiles: Default::default(),
             costs: Default::default(),
             recent: Default::default(),
@@ -831,6 +834,7 @@ impl App {
             }
         }
         if self.view != view {
+            self.purpose_edit = None;
             self.tasks.sheet = None;
             self.thread = None;
             self.artifacts.panel = None;

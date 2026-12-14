@@ -1417,7 +1417,27 @@ pub fn long_modals(s: &mut App) {
     }
 }
 
-/// The agent pane with long names, purpose, digest lines, branch names and errors.
+/// The agent pane with the purpose being edited (a multi-line field with Save and Cancel).
+pub fn agent_purpose_edit(s: &mut App) {
+    agent(s);
+    s.purpose_edit_start("board");
+    if let Some(e) = s.purpose_edit.as_mut() {
+        e.field = rune::TextEdit::new(
+            "The shop's storefront: checkout, cart and the e2e suite.\nNot the admin app or the docs site: those are Ops and Docs.",
+        );
+        e.field.focused = false;
+    }
+}
+
+/// The agent pane of an agent created on demand: the placeholder purpose, muted, with the hint.
+pub fn agent_purpose_placeholder(s: &mut App) {
+    agent(s);
+    if let Some(d) = s.agents.get_mut("board") {
+        d.agent.purpose = crate::mention::new_purpose("board", "can you look at the iframe race in checkout?");
+    }
+}
+
+/// The agent pane with the long names, purpose, digest lines, branch names and errors.
 pub fn long_agent(s: &mut App) {
     agent(s);
     let name = "Board of the shop's storefront, checkout, cart and the end to end suite";

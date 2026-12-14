@@ -226,7 +226,7 @@ pub fn new_purpose(name: &str, first_message: &str) -> String {
     if !excerpt.is_empty() {
         out.push_str(&format!(" Their first message: \"{excerpt}\"."));
     }
-    out.push_str(" The purpose is not set yet: work it out from the user's messages and confirm it with them.");
+    out.push_str(" The purpose is not set yet: ask the user what this agent is for, then set it yourself with agent_set_purpose.");
     out
 }
 

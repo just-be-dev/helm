@@ -14,6 +14,7 @@
  *   helm agent set <agent> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-threads n|default]
  *       [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
  *   helm agent set <agent> --profile <id>
+ *   helm agent set <agent> --purpose "…"
  *   helm agent show <agent> [--effective] [--json]
  *   helm agent mcp <agent> [--disable x,…] [--enable x,…] [--inherit x,…] [--only a,b|all] [--reset] [--json]
  *   helm agent rename <agent> <new name…> [--alias a] [--json]
@@ -107,6 +108,7 @@ Usage:
        [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-threads n|default]
        [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
        (the thread model allowlist: models and max thinking its agent may pick for threads)
+       [--purpose "…"]          what it owns (shown under its name in the app; the router reads it)
        [--profile id]           the profile it uses (whose credentials it and its threads use)
   helm agent show <agent>       its settings [--effective: also the MCP servers its Pi gets, and from where]
   helm agent mcp <agent>        change its MCP servers (over yours and config.json's pi.mcp; its threads too):
@@ -188,6 +190,7 @@ const OPTIONS = {
 	drain: { type: "boolean" },
 	at: { type: "string" },
 	cancel: { type: "boolean" },
+	purpose: { type: "string" },
 	model: { type: "string" },
 	thinking: { type: "string" },
 	coding: { type: "string" },
@@ -255,6 +258,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	agents: ["all"],
 	agent: [
 		"alias",
+		"purpose",
 		"model",
 		"thinking",
 		"coding",
@@ -608,6 +612,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			return agentSetCommand(io, ref, {
 				json,
 				input: {
+					purpose: values.purpose,
 					model: values.model,
 					thinking: values.thinking,
 					coding: values.coding,

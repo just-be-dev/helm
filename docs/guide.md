@@ -199,8 +199,10 @@ agent="Warp agent" add a --verbose flag
   and opens it. The `@` list while you type is completion and is unchanged.
 - An `@name` or `agent=Name` that names no agent **creates that agent** and sends it your
   message as its first task; a notice in the thread says so. Its purpose starts as a placeholder
-  ("Created on demand…" plus your first message), so tell Orchestrator what it owns ("release-notes
-  owns the changelog and release notes") and it sets the purpose the router uses. Only a word that
+  ("Created on demand…" plus your first message). The agent asks you what it owns and, once you
+  confirm, sets its own purpose with its `agent_set_purpose` tool. You can also set it yourself
+  ([Changing an agent's purpose](#changing-an-agents-purpose)) or tell Orchestrator ("release-notes
+  owns the changelog and release notes"); the router uses it. Only a word that
   matches nothing creates: if it fits several agents you pick one, and if it matches an
   archived agent the message escalates and you are told to unarchive it. `@types/node` and
   `@board's` are not addresses (the token must end at a space, `,` `:` `;` `!` `?` or the end).
@@ -653,6 +655,21 @@ API (api)
   max thread: 3
 Its own model and thinking apply from its next run; thread models apply to threads started from now on.
 ```
+
+### Changing an agent's purpose
+
+An agent's purpose is the line under its name. The router and the other agents read it, so keep
+it to what the agent owns. Four ways to change it, all through `agent.update`:
+
+- **In the app**, click the purpose in the agent pane (or the pencil beside it) to edit it in
+  place: a multi-line field with Save and Cancel (⌘↩ saves, Esc cancels). A placeholder purpose
+  ("Created on demand…") shows as a muted "Set a purpose" hint instead. The agent's **Settings**
+  page has a Purpose field under Name with its own Save purpose button.
+- **From a shell:** `helm agent set api --purpose "The REST API: routes, auth and migrations."`
+- **Ask the agent**, or let it ask you: an agent created on demand asks what it is for and sets
+  its own purpose with `agent_set_purpose` once you confirm. An agent may change only its own
+  purpose (helmd refuses any other field or agent from an agent connection).
+- **Ask Orchestrator**, whose `helm_agent_update` tool takes `purpose` too.
 
 You can also ask Orchestrator in words ("switch the API agent to Sonnet"); its
 `helm_agent_update` tool takes the same settings.

@@ -41,7 +41,7 @@ export function autoAgentPurpose(name: string, firstMessage?: string): string {
 	return [
 		`Created on demand when the user wrote to "${name}", which did not exist yet.`,
 		excerpt ? `Their first message: "${excerpt}".` : "",
-		"The purpose is not set yet: work it out from the user's messages and confirm it with them.",
+		"The purpose is not set yet: ask the user what this agent is for, then set it yourself with agent_set_purpose.",
 	]
 		.filter(Boolean)
 		.join(" ");
