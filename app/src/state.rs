@@ -889,6 +889,21 @@ impl App {
         self.load_thread(id);
     }
 
+    /// Esc: close the right panel, the review, else the artifact panel, else the open thread.
+    /// False when none is open.
+    pub fn close_right_panel(&mut self) -> bool {
+        if self.review.is_some() {
+            self.close_review();
+        } else if self.artifacts.panel.is_some() {
+            self.close_panel();
+        } else if self.thread.is_some() {
+            self.close_thread();
+        } else {
+            return false;
+        }
+        true
+    }
+
     pub fn close_thread(&mut self) {
         self.thread = None;
         self.artifacts.panel = None;
@@ -1414,6 +1429,20 @@ mod tests {
         let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x04\0\0\0\x03".to_vec();
         v.extend([8, 6, 0, 0, 0]);
         v
+    }
+
+    #[test]
+    fn esc_closes_the_right_panel_before_the_sidebar() {
+        let mut s = App::default();
+        s.open_thread("t-1");
+        assert!(s.sidebar.is_open());
+        let esc = rune::KeyEvent { key: rune::Key::Escape, mods: Default::default() };
+        let mut tx = rune::Tx::default();
+        assert!(crate::on_key(&mut s, &esc, &mut tx));
+        assert!(s.thread.is_none());
+        assert!(s.sidebar.is_open());
+        assert!(crate::on_key(&mut s, &esc, &mut tx));
+        assert!(!s.sidebar.is_open());
     }
 
     #[test]
