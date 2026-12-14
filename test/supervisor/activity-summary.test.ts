@@ -28,7 +28,7 @@ function thread(id: string, state: Thread["state"] = "running"): Thread {
 
 const pi = (event: Record<string, unknown>): PiChildEvent => ({ type: "pi_event", event: event as never });
 
-function setup(model = "pi-sub-anthropic/claude-haiku-4-5") {
+function setup(model = "anthropic/claude-haiku-5-5") {
 	let now = Date.parse("2026-01-01T10:00:00.000Z");
 	const threads = [thread("board-1"), thread("board-2")];
 	const store: ActivityStore = {
@@ -136,7 +136,7 @@ describe("activity summaries", () => {
 	});
 
 	it("reads models.activity from config (null: off)", () => {
-		assert.equal(resolveConfig({}).config.models.activity, "pi-sub-anthropic/claude-haiku-4-5");
+		assert.equal(resolveConfig({}).config.models.activity, "anthropic/claude-haiku-5-5");
 		assert.equal(resolveConfig({ models: { activity: null } }).config.models.activity, "");
 		assert.equal(resolveConfig({ models: { activity: "a/b" } }).config.models.activity, "a/b");
 	});

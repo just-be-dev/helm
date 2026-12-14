@@ -386,7 +386,7 @@ a question asked at a pin is answered in a card at that pin.
 line starting "UI question from the Helm app" or "UI question follow-up from the Helm app"; mixed
 change-and-question annotations do not count) never reaches the agent's conversation: helmd's
 `agent.send` answers it in a one-prompt Pi session (`src/daemon/supervisor/ui-questions.ts`) on
-`models.question` (default `pi-sub-anthropic/claude-sonnet-5-5`, thinking `models.questionThinking`,
+`models.question` (default `anthropic/claude-sonnet-5-5`, set in Settings → Helper models, `settings.setModels`; on missing credentials it falls back to the agent's model, `src/daemon/side-models.ts`; thinking `models.questionThinking`,
 default `low`), with only `read,grep,find,ls` (never bash: a UI question must not run commands;
 bash, edit and write are also excluded explicitly), no extensions or context files, in the agent's
 `projectDir` (else its thread's cwd), stopped after a hard 5-minute limit (`QUESTION_TIMEOUT_MS`). The answer is published as the agent's `agent.reply` with
@@ -2144,7 +2144,7 @@ thread `thread.created`/`thread.reply`/`thread.state` events into lifecycle noti
 model context, skipped during catch-up).
 
 *Activity summaries* (`src/daemon/supervisor/activity-summary.ts`): a cheap model
-(`models.activity`, default `pi-sub-anthropic/claude-haiku-4-5`, thinking off; `null` turns it
+(`models.activity`, default `anthropic/claude-haiku-5-5`, settable like `models.question`, falling back to the `trivial` thread model without credentials; thinking off; `null` turns it
 off) says in at most 8 words what each running thread is doing, from its title, last 10 steps and
 latest assistant text (about 2k tokens). helmd looks every 10 s and calls for a thread only when
 those changed since its last summary and that summary is at least 50 s old, one call at a time,

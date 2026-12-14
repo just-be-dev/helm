@@ -345,4 +345,47 @@ describe("settings: helmd methods", () => {
 		);
 		assert.equal(JSON.parse(readFileSync(authPath, "utf8"))["cloudflare-workers-ai"], undefined);
 	});
+	it("side models: defaults, a round trip through config.json, credentials flagged, bad values refused", async () => {
+		const client = await connect();
+		const before = await client.request("settings.get", {});
+		const q = before.sideModels?.find((m) => m.setting === "question");
+		assert.equal(q?.model, "anthropic/claude-sonnet-5-5");
+		assert.equal(q?.status, "ready"); // auth.json holds an anthropic login
+		assert.equal(before.sideModels?.find((m) => m.setting === "activity")?.model, "anthropic/claude-haiku-5-5");
+
+		writeFileSync(join(home, "config.json"), JSON.stringify({ router: { minConfidence: 0.5 } }));
+		const after = await client.request("settings.setModels", {
+			question: "pi-sub-anthropic/claude-sonnet-5-5",
+			questionThinking: "high",
+			activity: "",
+		});
+		const file = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
+		assert.equal(file.router.minConfidence, 0.5, "the rest of config.json stays");
+		assert.deepEqual(file.models, {
+			question: "pi-sub-anthropic/claude-sonnet-5-5",
+			questionThinking: "high",
+			activity: null,
+		});
+		const sq = after.sideModels?.find((m) => m.setting === "question");
+		assert.equal(sq?.model, "pi-sub-anthropic/claude-sonnet-5-5");
+		assert.equal(sq?.thinking, "high");
+		assert.equal(sq?.status, "no-credentials");
+		assert.equal(after.sideModels?.find((m) => m.setting === "activity")?.status, "off");
+
+		const reset = await client.request("settings.setModels", { question: "", activity: "anthropic/claude-haiku-5-5" });
+		assert.equal(reset.sideModels?.find((m) => m.setting === "question")?.model, "anthropic/claude-sonnet-5-5");
+		assert.equal(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).models.question, undefined);
+
+		for (const bad of [{ question: "nonsense" }, { questionThinking: "ultra" }]) {
+			await assert.rejects(
+				client.request("settings.setModels", bad),
+				(e: HelmError) => e.code === ErrorCode.InvalidParams,
+			);
+		}
+		const dispatch = await connect("dispatch");
+		await assert.rejects(
+			dispatch.request("settings.setModels", { question: "" }),
+			(e: HelmError) => e.code === ErrorCode.Forbidden,
+		);
+	});
 });

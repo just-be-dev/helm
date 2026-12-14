@@ -45,7 +45,7 @@ describe("supervisor: UI questions", () => {
 
 		const light = world.children.slice(before).find((c) => c.options.name?.startsWith("Helm question"));
 		assert.ok(light, "a question session ran");
-		assert.deepEqual(light.options.model, { provider: "pi-sub-anthropic", id: "claude-sonnet-5-5" });
+		assert.deepEqual(light.options.model, { provider: "anthropic", id: "claude-sonnet-5-5" });
 		assert.equal(light.options.thinking, "low");
 		// Read-only tools only, never bash, and the allowlist comes last so nothing overrides it.
 		const args = light.options.extraArgs ?? [];
@@ -61,6 +61,45 @@ describe("supervisor: UI questions", () => {
 		if (agentChild)
 			assert.ok(!world.history(agentChild.options.sessionFile).some((m) => m.text.includes("UI question")));
 		assert.equal(h.supervisor.thread("board-agent").state, "idle");
+	});
+
+	it("a question model without credentials falls back to the agent's model; one warning", async () => {
+		const world = new FakePiWorld({
+			respond: ({ child }) =>
+				child.options.model?.provider === "pi-sub-anthropic"
+					? { text: "", error: "No API key found for pi-sub-anthropic." }
+					: "fallback answer",
+		});
+		const warnings: string[] = [];
+		const published: Array<Record<string, unknown>> = [];
+		const config = {
+			...DEFAULT_CONFIG,
+			models: { ...DEFAULT_CONFIG.models, question: "pi-sub-anthropic/claude-sonnet-5-5" },
+		};
+		// SAFETY: answerUiQuestion only uses config, piChildFactory, paths, log and publish.
+		const ctx = {
+			config: () => config,
+			piChildFactory: world.factory,
+			paths: { attachments: home },
+			log: { info: () => undefined, warn: (m: string) => warnings.push(m) },
+			publish: (e: Record<string, unknown>) => published.push(e),
+		} as unknown as DaemonContext;
+		// SAFETY: the session reads id, name, purpose, model and profile of the agent.
+		const agent = {
+			id: "board",
+			name: "Board",
+			purpose: "p",
+			model: { provider: "anthropic", id: "claude-opus-5-5" },
+		} as unknown as Parameters<typeof answerUiQuestion>[1]["agent"];
+		for (const id of ["a", "b"])
+			await answerUiQuestion(ctx, { agent, threadId: "board-agent", cwd: home, text: QUESTION, messageId: id });
+		assert.deepEqual(
+			published.map((e) => e.text),
+			["fallback answer", "fallback answer"],
+		);
+		assert.equal(warnings.length, 1);
+		assert.match(warnings[0] ?? "", /Helper models/);
+		assert.deepEqual(world.children.at(-1)?.options.model, { provider: "anthropic", id: "claude-opus-5-5" });
 	});
 
 	it("a question that runs past the hard timeout is stopped and answered with an error", async () => {

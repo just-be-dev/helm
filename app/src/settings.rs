@@ -66,6 +66,8 @@ pub struct Settings {
     pub mcp_list: crate::mcp_list::McpListState,
     /// The Avatars dropdown is open.
     pub avatars_open: bool,
+    /// Settings → Helper models (`settings_models.rs`).
+    pub helper: crate::settings_models::HelperModels,
 }
 
 impl Settings {
@@ -98,7 +100,7 @@ pub fn keep_error(e: &RpcError) -> Option<String> {
     (e.code != codes::OFFLINE).then(|| settings_error(e))
 }
 
-fn settings_error(e: &RpcError) -> String {
+pub fn settings_error(e: &RpcError) -> String {
     match e.code {
         codes::OFFLINE => "not connected to helmd".into(),
         codes::METHOD_NOT_FOUND | NOT_IMPLEMENTED => {
@@ -129,6 +131,7 @@ impl App {
     pub fn open_settings(&mut self) {
         self.select(View::Settings);
         self.load_settings();
+        self.load_helper_models();
         self.call_settings_mcp(json!({}), None);
         self.load_profiles();
     }
@@ -156,6 +159,10 @@ impl App {
                 Err(e) => s.settings.error = keep_error(&e),
             }
         });
+    }
+
+    pub fn apply_settings_public(&mut self, v: Value) {
+        self.apply_settings(v)
     }
 
     fn apply_settings(&mut self, v: Value) {
@@ -656,6 +663,7 @@ pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     body = body.child(crate::profiles::profiles_section(s, k));
     body = body.child(notifications_view(s, k));
+    body = body.child(crate::settings_models::helper_models_view(s, k, layer));
     body = body.child(
         col()
             .gap(6.0)

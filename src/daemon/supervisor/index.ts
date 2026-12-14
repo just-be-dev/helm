@@ -4,13 +4,13 @@
  */
 
 import { join } from "node:path";
-import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { ENV } from "../../protocol/env.ts";
 import { profileChildEnv } from "../../store/profiles.ts";
+import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { type ModelRunner, piModelRunner } from "../work/summarize.ts";
 import { ActivityTracker } from "./activity.ts";
-import { ActivitySummarizer } from "./activity-summary.ts";
 import { registerActivityHandlers } from "./activity-handlers.ts";
+import { ActivitySummarizer } from "./activity-summary.ts";
 import { registerArtifactHandlers } from "./artifact-handlers.ts";
 import { registerCommandHandlers } from "./commands.ts";
 import { Digests } from "./digests.ts";
@@ -161,6 +161,7 @@ function startActivitySummaries(
 	const summarizer = new ActivitySummarizer({
 		tracker: activity,
 		model: () => ctx.config().models.activity,
+		fallbackModel: () => ctx.config().models.thread.trivial,
 		run,
 		env: (threadId) => {
 			const agentId = ctx.store.getThread(threadId)?.agentId;

@@ -56,6 +56,7 @@ mod review;
 mod run;
 mod sample;
 mod settings;
+mod settings_models;
 mod state;
 mod tasks;
 mod terminal_view;
@@ -282,6 +283,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("no-network-retried", sample::no_network_retried),
     scene("settings", sample::settings),
     scene("settings-mcp", sample::settings_mcp),
+    scene("settings-helper-models", sample::settings).size(1180, 2200),
     scene("settings-notifications", sample::settings_notifications).size(1180, 1500),
     scene("agent-mcp-many", sample::agent_mcp_many).size(1100, 1500),
     scene("profiles", sample::profiles),

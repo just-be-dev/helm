@@ -1203,6 +1203,7 @@ pub struct ReviewVersion {
 pub struct SettingsGetResult {
     pub credentials: Vec<CredentialStatus>,
     pub classifiers: Vec<ClassifierCandidateStatus>,
+    pub side_models: Vec<SideModelStatus>,
     pub auth_file: String,
     pub projects_root: Option<String>,
     pub projects_root_effective: Option<String>,
@@ -1218,6 +1219,20 @@ pub struct SettingsMcpResult {
     pub servers: Vec<EffectiveMcpServer>,
     pub base_dir: String,
     pub warnings: Vec<String>,
+}
+
+/// `SideModelStatus`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SideModelStatus {
+    pub setting: String,
+    pub model: String,
+    pub default_model: String,
+    pub thinking: Option<String>,
+    pub provider: Option<String>,
+    pub status: String,
+    pub missing: Vec<String>,
+    pub source: Option<String>,
 }
 
 /// `StatusResult`.

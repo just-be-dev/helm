@@ -5585,6 +5585,61 @@
 			],
 			"additionalProperties": true
 		},
+		"SideModelStatus": {
+			"type": "object",
+			"properties": {
+				"setting": {
+					"type": "string",
+					"enum": [
+						"question",
+						"activity"
+					]
+				},
+				"model": {
+					"type": "string"
+				},
+				"defaultModel": {
+					"type": "string"
+				},
+				"thinking": {
+					"type": "string"
+				},
+				"provider": {
+					"type": "string"
+				},
+				"status": {
+					"type": "string",
+					"enum": [
+						"ready",
+						"no-credentials",
+						"unchecked",
+						"invalid",
+						"off"
+					]
+				},
+				"missing": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"source": {
+					"type": "string",
+					"enum": [
+						"login",
+						"environment",
+						"models.json"
+					]
+				}
+			},
+			"required": [
+				"setting",
+				"model",
+				"defaultModel",
+				"status"
+			],
+			"additionalProperties": true
+		},
 		"SettingsGetResult": {
 			"type": "object",
 			"properties": {
@@ -5598,6 +5653,12 @@
 					"type": "array",
 					"items": {
 						"$ref": "#/$defs/ClassifierCandidateStatus"
+					}
+				},
+				"sideModels": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SideModelStatus"
 					}
 				},
 				"authFile": {
@@ -5653,6 +5714,21 @@
 			},
 			"additionalProperties": true
 		},
+		"SettingsSetModelsParams": {
+			"type": "object",
+			"properties": {
+				"question": {
+					"type": "string"
+				},
+				"questionThinking": {
+					"type": "string"
+				},
+				"activity": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
 		"SettingsSetCredentialsParams": {
 			"type": "object",
 			"properties": {
@@ -5696,6 +5772,12 @@
 					"type": "array",
 					"items": {
 						"$ref": "#/$defs/ClassifierCandidateStatus"
+					}
+				},
+				"sideModels": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SideModelStatus"
 					}
 				},
 				"authFile": {
@@ -11681,6 +11763,22 @@
 					],
 					"additionalProperties": true
 				},
+				"settings.setModels": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SettingsSetModelsParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SettingsGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"settings.setCredentials": {
 					"type": "object",
 					"properties": {
@@ -12567,6 +12665,7 @@
 				"settings.get",
 				"settings.setProjectsRoot",
 				"settings.setApp",
+				"settings.setModels",
 				"settings.setCredentials",
 				"profile.list",
 				"profile.create",

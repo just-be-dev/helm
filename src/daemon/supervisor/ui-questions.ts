@@ -12,11 +12,13 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImageRef } from "../../protocol/attachments.ts";
-import { parseModelRef } from "../../protocol/config.ts";
+import { formatModelRef, parseModelRef } from "../../protocol/config.ts";
 import { ENV } from "../../protocol/env.ts";
 import type { Agent } from "../../protocol/model.ts";
 import { loadImages } from "../../store/attachments.ts";
+import { profileChildEnv } from "../../store/profiles.ts";
 import type { DaemonContext } from "../context.ts";
+import { SideModelFallback } from "../side-models.ts";
 import { errorMessage, settleWithin, withTimeout } from "./util.ts";
 
 /** Pure questions only: a message that also asks for changes goes to the agent. */
@@ -71,6 +73,18 @@ export interface QuestionRun {
 	images?: ImageRef[];
 }
 
+const fallbacks = new WeakMap<DaemonContext, SideModelFallback>();
+
+/** One per daemon, so "no credentials" is remembered and warned about once, not per question. */
+function fallbackFor(ctx: DaemonContext): SideModelFallback {
+	let f = fallbacks.get(ctx);
+	if (!f) {
+		f = new SideModelFallback({ warn: (m) => ctx.log.warn(m) });
+		fallbacks.set(ctx, f);
+	}
+	return f;
+}
+
 /** Answer in the background; always ends with an `agent.reply` (the answer or the error). */
 export function answerUiQuestion(ctx: DaemonContext, q: QuestionRun, timeoutMs = QUESTION_TIMEOUT_MS): Promise<void> {
 	return runQuestion(ctx, q, timeoutMs).then(
@@ -103,8 +117,27 @@ async function runQuestion(
 	timeoutMs: number,
 ): Promise<{ text: string; costUsd: number }> {
 	const config = ctx.config();
-	const model = parseModelRef(config.models.question);
-	if (!model) throw new Error(`models.question "${config.models.question}" is not "provider/id"`);
+	if (!parseModelRef(config.models.question))
+		throw new Error(`models.question "${config.models.question}" is not "provider/id"`);
+	const profile = q.agent.profile ?? "main";
+	return fallbackFor(ctx).run(
+		"models.question",
+		profile,
+		config.models.question,
+		q.agent.model ? formatModelRef(q.agent.model) : undefined,
+		(m) => runQuestionOn(ctx, q, timeoutMs, m),
+	);
+}
+
+async function runQuestionOn(
+	ctx: DaemonContext,
+	q: QuestionRun,
+	timeoutMs: number,
+	modelRef: string,
+): Promise<{ text: string; costUsd: number }> {
+	const config = ctx.config();
+	const model = parseModelRef(modelRef);
+	if (!model) throw new Error(`"${modelRef}" is not "provider/id"`);
 	const piBin = process.env[ENV.piBin];
 	const sessionFile = join(
 		tmpdir(),
@@ -115,7 +148,7 @@ async function runQuestion(
 		cwd: q.cwd,
 		model,
 		thinking: config.models.questionThinking,
-		env: { [ENV.role]: "" },
+		env: { [ENV.role]: "", ...profileChildEnv(ctx.paths, q.agent.profile) },
 		command: piBin && piBin.length > 0 ? piBin : config.pi.command,
 		extraArgs: [...config.pi.extraArgs, ...QUESTION_PI_ARGS],
 		appendSystemPrompt: [questionSystemPrompt(q.agent, q.cwd)],

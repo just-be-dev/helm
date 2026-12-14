@@ -14,6 +14,7 @@
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ensureDir } from "../../store/fs.ts";
+import { SideModelFallback } from "../side-models.ts";
 import type { ModelRunner } from "../work/summarize.ts";
 import type { ActivityTracker } from "./activity.ts";
 
@@ -33,6 +34,8 @@ export interface ActivitySummarizerOptions {
 	model: () => string;
 	/** Runs one call; `env` is the thread's profile environment. */
 	run: ModelRunner;
+	/** The model to use when `model` has no credentials in the thread's profile. Absent: none. */
+	fallbackModel?: (threadId: string) => string | undefined;
 	/** Extra environment for a thread's call (its agent's profile). */
 	env?: (threadId: string) => Record<string, string>;
 	/** Where call sessions go (kept a day, for the usage ledger); absent: temporary files. */
@@ -74,9 +77,14 @@ export class ActivitySummarizer {
 	private readonly controller = new AbortController();
 	private totalCostUsd = 0;
 	private lastError = "";
+	private readonly fallback: SideModelFallback;
 
 	constructor(options: ActivitySummarizerOptions) {
 		this.o = options;
+		this.fallback = new SideModelFallback({
+			warn: (m) => this.o.log?.warn(m),
+			...(options.now ? { now: options.now } : {}),
+		});
 	}
 
 	private now(): number {
@@ -120,15 +128,23 @@ export class ActivitySummarizer {
 					`${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}-${threadId}.jsonl`,
 				);
 			}
-			const answer = await this.o.run(
-				{
-					system: ACTIVITY_SUMMARY_SYSTEM,
-					prompt: activityPrompt(input),
-					model,
-					...(this.o.env ? { env: this.o.env(threadId) } : {}),
-					...(sessionFile ? { sessionFile } : {}),
-				},
-				this.controller.signal,
+			const env = this.o.env ? this.o.env(threadId) : undefined;
+			const answer = await this.fallback.run(
+				"models.activity",
+				env?.PI_CODING_AGENT_DIR ?? "main",
+				model,
+				this.o.fallbackModel?.(threadId),
+				(m) =>
+					this.o.run(
+						{
+							system: ACTIVITY_SUMMARY_SYSTEM,
+							prompt: activityPrompt(input),
+							model: m,
+							...(env ? { env } : {}),
+							...(sessionFile ? { sessionFile } : {}),
+						},
+						this.controller.signal,
+					),
 			);
 			this.totalCostUsd += answer.costUsd;
 			const text = cleanSummary(answer.text);
