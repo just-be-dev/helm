@@ -367,6 +367,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("feed-cards", sample::feed_cards).size(1180, 1000),
     scene("feed-question", sample::feed_question),
     scene("feed-question-answered", sample::feed_question_answered),
+    scene("feed-failed", sample::feed_failed).size(1180, 1000),
+    scene("feed-acked", sample::feed_acked).size(1180, 1000),
     scene("feed-transcript", sample::feed_transcript).size(1180, 1000),
     scene("feed-peek", sample::feed_peek).no_snap(),
     scene("markup", sample::markup).no_snap(),
@@ -468,6 +470,7 @@ fn main() {
                 // The login shell's PATH for inline runs, read once before the first Run.
                 pty::warm_login_env();
                 s.reload.restore_path = Some(paths.restore.clone());
+                s.feed.keep_acked(paths.acked.clone());
                 reload::tick(to_ui.clone());
                 if let Ok(exe) = std::env::current_exe() {
                     // Rune's installer quits a bundled app; the busy marker holds it while typing.

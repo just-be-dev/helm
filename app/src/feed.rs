@@ -40,9 +40,43 @@ pub struct FeedState {
     open: HashSet<String>,
     /// Talks showing their full reply (markdown, Run on shell blocks) instead of headlines.
     full: HashSet<String>,
+    /// Talks whose failure the user acknowledged ("Got it"): they read as done and collapse.
+    acked: HashSet<String>,
+    /// Where `acked` is kept between runs (`$HELM_HOME/run/app-feed-acked.json`); none headless.
+    acked_path: Option<std::path::PathBuf>,
 }
 
 impl FeedState {
+    /// Keep acknowledgements in `path`, and read the ones saved there.
+    pub fn keep_acked(&mut self, path: std::path::PathBuf) {
+        let saved = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok());
+        self.acked.extend(saved.unwrap_or_default());
+        self.acked_path = Some(path);
+    }
+
+    pub fn is_acked(&self, key: &str) -> bool {
+        self.acked.contains(key)
+    }
+
+    /// "Got it": the talk stops needing a look and collapses to its one-line row.
+    pub fn acknowledge(&mut self, key: &str) {
+        self.acked.insert(key.to_string());
+        self.open.remove(key);
+        self.full.remove(key);
+        let Some(path) = &self.acked_path else { return };
+        let mut keys: Vec<&String> = self.acked.iter().collect();
+        keys.sort();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(json) = serde_json::to_string(&keys) {
+            let tmp = path.with_extension("tmp");
+            if std::fs::write(&tmp, json).is_ok() {
+                let _ = std::fs::rename(&tmp, path);
+            }
+        }
+    }
+
     pub fn is_open(&self, key: &str) -> bool {
         self.open.contains(key)
     }
@@ -85,6 +119,8 @@ pub struct Talk<'a> {
     pub last: String,
     /// Your newest message: the one `/reroute` moves (the card's *Move* on a guessed route).
     pub newest: bool,
+    /// The user acknowledged its failure: it no longer counts as failed (set by [`pane`]).
+    pub acked: bool,
 }
 
 impl Talk<'_> {
@@ -100,6 +136,7 @@ impl Talk<'_> {
             threads: Vec::new(),
             last: time.to_string(),
             newest: false,
+            acked: false,
         }
     }
 
@@ -153,7 +190,7 @@ impl Talk<'_> {
 
     /// An agent's run failed, or the Orchestrator model did (not a lost network).
     pub fn failed(&self) -> bool {
-        self.replies.iter().any(|(_, d)| d.error.is_some()) || self.helm_said().any(|i| i.stop_reason.is_some() && !i.network)
+        !self.acked && (self.replies.iter().any(|(_, d)| d.error.is_some()) || self.helm_said().any(|i| i.stop_reason.is_some() && !i.network))
     }
 
     /// Orchestrator's messages with something to show (text, or a failure).
@@ -604,7 +641,8 @@ pub fn compact_talks(items: &[Item<'_>], work: &Work, newest_day: Option<i64>, o
             }
         }
         let today = newest_day.is_none() || day_of(&t.last, offset) == newest_day;
-        if !newest && !work.busy(t, agent_open) && (t.finished() || !today) {
+        // An acknowledged failure folds even as the newest talk.
+        if t.acked || (!newest && !work.busy(t, agent_open) && (t.finished() || !today)) {
             out.insert(t.key.clone());
         }
         newest = false;
@@ -813,7 +851,12 @@ impl ReplyTarget {
 /// The Orchestrator pane as a feed.
 pub fn pane(s: &App, k: &Kit) -> El {
     let timeline = s.timeline();
-    let items = project(&timeline, s.needs_live());
+    let mut items = project(&timeline, s.needs_live());
+    for item in items.iter_mut() {
+        if let Item::Talk(t) = item {
+            t.acked = s.feed.is_acked(&t.key);
+        }
+    }
     let offset = local_offset();
     let today = day(needs::now(), offset);
     let newest_day = items.last().and_then(|i| day_of(i.time(), offset));
@@ -1075,7 +1118,7 @@ fn compact_row(k: &Kit, key: String, (mark, ink): (&str, Color), who: &str, what
 fn card_meta(s: &App, k: &Kit, who: &str, kind: &str, kind_ink: Color, acts: El, time: &str) -> El {
     row()
         .w_full()
-        .gap(6.0)
+        .gap(5.0)
         .center_y()
         .child(view::avatar(s, who, k))
         .child(ui::line(text(who.to_string()).font(k.ty.small_medium).color(k.c.text_base)))
@@ -1207,7 +1250,9 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     let waiting = t.waiting();
     let failed = t.failed();
     let pending = t.pending();
-    let (kind, kind_ink) = if failed {
+    let (kind, kind_ink) = if t.acked {
+        ("acknowledged", k.c.text_faint)
+    } else if failed {
         ("needs a look", k.c.warning.icon)
     } else if pending.is_some() {
         ("waiting on threads", k.c.text_faint)
@@ -1386,6 +1431,14 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         acts = acts.child(reply(id, name));
     }
     acts = acts.children(talk_icons(s, k, t, &key, longer, thread));
+    if failed {
+        let tk = t.key.clone();
+        let got = icon_action(&glyphs::CHECK_SMALL, "Got it", "Acknowledge: it stops needing a look and folds to one line")
+            .on_press(move |s: &mut App| s.feed.acknowledge(&tk))
+            .build(k)
+            .key(format!("{key}-ack"));
+        acts = row().gap(2.0).center_y().child(got).child(acts);
+    }
     let meta = card_meta(s, k, &talk_title(t), kind, kind_ink, acts, &clock(&t.last, offset));
     let body = col().w_full().gap(8.0).child(meta).child(body);
     let border = if failed { k.c.warning.icon.alpha(0.5) } else { k.c.border_weak };
@@ -1422,7 +1475,7 @@ fn talk_icons(s: &App, k: &Kit, t: &Talk<'_>, key: &str, longer: bool, thread: O
         let help = format!("Open thread {id}");
         out.push(icon_action(&OPEN, "Open thread", help).on_press(move |s: &mut App| s.open_thread(&id)).build(k).key(format!("{key}-thread")));
     }
-    if s.feed.is_open(&t.key) {
+    {
         let tk = t.key.clone();
         out.push(
             icon_action(&FOLD, "Fold", "Fold back to one line")
@@ -2355,6 +2408,34 @@ mod tests {
         assert_eq!(talk_headline(t), "Stripe in test mode.", "a compact row shows the answer");
     }
 
+    /// "Got it" on a failed talk: it stops being failed, collapses to its row, expands again with
+    /// its chevron, and the acknowledgement survives a restart.
+    #[test]
+    fn acknowledging_a_failed_talk_collapses_it_and_persists() {
+        use rune::{Env, Runtime};
+        let path = std::env::temp_dir().join(format!("helm-acked-{}-{}.json", std::process::id(), line!()));
+        let _ = std::fs::remove_file(&path);
+        let mut s = App::default();
+        crate::sample::feed_failed(&mut s);
+        s.feed.keep_acked(path.clone());
+        let mut rt = Runtime::new(s, crate::view::view, (1180.0, 1000.0), Env::new(true, 1.0));
+        for _ in 0..4 {
+            rt.frame(0.5);
+        }
+        assert!(rt.find("feed-q2-ack").is_some() && rt.find("feed-q2-fold").is_some(), "a card with Got it and a fold chevron");
+        click(&mut rt, "feed-q2-ack");
+        assert!(rt.find("feed-q2-ack").is_none() && rt.find("feed-q2-fold").is_none(), "collapsed to a row");
+        assert!(rt.find("feed-q2-expand").is_some(), "its one-line row");
+        click(&mut rt, "feed-q2-expand");
+        assert!(rt.find("feed-q2-fold").is_some() && rt.find("feed-q2-ack").is_none(), "expanded again, no longer needing a look");
+        // A new run of the app reads it back.
+        let mut again = FeedState::default();
+        assert!(!again.is_acked("q2"));
+        again.keep_acked(path.clone());
+        assert!(again.is_acked("q2"));
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// The whole pane, as the user sees it: the sample scenes draw, the pinned strip holds the
     /// open items (commands too) and closed commands are one-line rows.
     #[test]
@@ -2368,6 +2449,8 @@ mod tests {
             crate::sample::split,
             crate::sample::feed_question,
             crate::sample::feed_question_answered,
+            crate::sample::feed_failed,
+            crate::sample::feed_acked,
         ] {
             let mut s = App::default();
             scene(&mut s);
