@@ -924,7 +924,7 @@ fn context_items(s: &mut App, expand: bool) {
     let ago = |secs: i64| format_iso_ms(now - secs * 1000);
     let status = s.status.as_mut().expect("dispatch() sets status");
     status.agents[0].digest.needs_you = serde_json::from_value(json!([
-        { "id": "n-3", "text": "Admin page: keep the old onSelect shim after the date picker upgrade?", "threadId": "board-4", "askedAt": ago(840),
+        { "id": "n-3", "text": "Admin page: keep the old onSelect shim after the date picker upgrade?", "threadId": "board-4", "askedAt": ago(840), "link": "helm://review/board-4",
           "context": "board-4 moved the booking flow to react-day-picker v9; `npm test -- date-picker` passes (34/34). The admin page still calls the picker through an `onSelect as any` shim that hides v9's `undefined` range.\n\nRemoving it means fixing two handlers in `AdminCalendar.tsx` (about 20 minutes for board-4). Keeping it ships today but leaves a type hole that the next upgrade will trip on. I recommend **Remove it**.",
           "options": [
             { "label": "Remove it", "description": "board-4 fixes the two admin handlers, then the branch is ready to merge (about 20 minutes).", "recommended": true },
@@ -951,6 +951,12 @@ fn context_items(s: &mut App, expand: bool) {
 pub fn needs_context(s: &mut App) {
     dispatch(s);
     context_items(s, true);
+}
+
+/// The same strip at 520px wide with the sidebar closed (the scene's size): everything wraps.
+pub fn needs_context_narrow(s: &mut App) {
+    needs_context(s);
+    s.sidebar.set_open(false);
 }
 
 /// The agent view's answer panel on the same item.

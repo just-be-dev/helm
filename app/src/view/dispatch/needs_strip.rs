@@ -230,7 +230,7 @@ pub(in crate::view) fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
     }
     let (cid, tid) = (panel.agent_id.clone(), item.thread_id.clone());
     let (cid2, tid2) = (cid.clone(), tid.clone());
-    let mut actions = row().w_full().gap(8.0).center_y().child(
+    let mut actions = row().w_full().gap(8.0).center_y().flex_wrap().child(
         Button::new(format!("Go to {name}"))
             .variant(ButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
