@@ -203,19 +203,9 @@ fn card(s: &App, k: &Kit, i: usize, a: &Ask, wait: bool) -> El {
     let key = format!("{PREFIX}ask-{i}");
     let r = fit(s, a.target.rect);
     let (w, h) = window(s);
-    // Beside the pin as the note box was: right of the place, else left, else below.
-    let cw = CARD_W.min(w - 16.0).max(200.0);
-    let mut x = r[0] + r[2] + 10.0;
-    if x + cw > w - 8.0 {
-        x = r[0] - cw - 10.0;
-    }
-    let mut y = r[1];
-    if x < 8.0 {
-        x = r[0].clamp(8.0, (w - cw - 8.0).max(8.0));
-        y = r[1] + r[3] + 10.0;
-    }
     let max_h = 420.0_f32.min((h - 16.0).max(160.0));
-    y = y.clamp(8.0, (h - max_h.min(260.0) - 8.0).max(8.0));
+    let cw = CARD_W.min(w - 16.0).max(200.0);
+    let [x, y] = crate::markup::place_popover(r, [cw, max_h.min(300.0)], [w, h]);
     let head = row()
         .w_full()
         .gap(6.0)

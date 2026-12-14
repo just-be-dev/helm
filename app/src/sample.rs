@@ -2865,6 +2865,20 @@ pub fn markup_ask(s: &mut App) {
     m.editing = Some(crate::markup::Editing { target: ask_target() });
 }
 
+/// The note box for a free rectangle at the window's bottom-left over the sidebar footer (the
+/// reported bug: it ran off the window). 1920×1050 like the report.
+pub fn markup_bottom_left(s: &mut App) {
+    agent(s);
+    let m = &mut s.markup;
+    m.on = true;
+    m.picking = true;
+    m.window = [1920.0, 1050.0];
+    m.note = rune::TextEdit::new("What is this footer?");
+    m.editing = Some(crate::markup::Editing {
+        target: crate::markup::Target { kind: "area".into(), area: "sidebar".into(), rect: [117.0, 749.0, 504.0, 301.0], ..Default::default() },
+    });
+}
+
 /// A question asked at a pin on the agent view, waiting for Helm's answer (the mode is off).
 pub fn markup_ask_waiting(s: &mut App) {
     agent(s);

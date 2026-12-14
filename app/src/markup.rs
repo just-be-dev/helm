@@ -48,6 +48,38 @@ pub const PREFIX: &str = "markup-";
 /// A press that moves less than this is a click, not a drag (points).
 const DRAG_MIN: f32 = 6.0;
 const NOTE_W: f32 = 300.0;
+/// The note box's height, as far as placement reserves (it grows with its text up to about this).
+const NOTE_H: f32 = 200.0;
+/// The gap kept between a popover and the window's edge, and between it and its place.
+const POP_MARGIN: f32 = 8.0;
+
+/// Where a popover of `size` goes for the place `r` (x, y, w, h) in a window of `win`: the top-left,
+/// always inside the window with a margin. Below the place if it fits, else above, else beside
+/// it (right, then left), else over the place's own area, else pinned to the window's edge.
+/// Horizontally it follows the place's left edge, shifted to fit. Shared by every popover that
+/// anchors to an annotation or pin (the note box, the Ask card).
+pub fn place_popover(r: [f32; 4], size: [f32; 2], win: [f32; 2]) -> [f32; 2] {
+    let m = POP_MARGIN;
+    let (pw, ph) = (size[0].min(win[0] - 2.0 * m).max(0.0), size[1].min(win[1] - 2.0 * m).max(0.0));
+    let fit_x = |x: f32| x.clamp(m, (win[0] - pw - m).max(m));
+    let fit_y = |y: f32| y.clamp(m, (win[1] - ph - m).max(m));
+    let (below, above) = (r[1] + r[3] + m, r[1] - m - ph);
+    if below + ph <= win[1] - m {
+        return [fit_x(r[0]), below];
+    }
+    if above >= m {
+        return [fit_x(r[0]), above];
+    }
+    let (right, left) = (r[0] + r[2] + m, r[0] - m - pw);
+    if right + pw <= win[0] - m {
+        return [right, fit_y(r[1])];
+    }
+    if left >= m {
+        return [left, fit_y(r[1])];
+    }
+    // Over the place: its bottom-left corner inside it, else the window's edge.
+    [fit_x(r[0] + m), fit_y(r[1] + r[3] - ph - m)]
+}
 
 /// The native window's CGWindowID (0: none yet), set by `main.rs` from `App::on_window`.
 static WINDOW: AtomicU32 = AtomicU32::new(0);
@@ -1494,17 +1526,7 @@ fn note_box(s: &App, k: &Kit, e: &Editing) -> El {
     let r = e.target.rect;
     let win = s.markup.window;
     let (w, h) = (if win[0] > 0.0 { win[0] } else { s.win_w.max(800.0) }, if win[1] > 0.0 { win[1] } else { 760.0 });
-    // Beside the pick: right of it when there's room, else left, else below.
-    let mut x = r[0] + r[2] + 10.0;
-    if x + NOTE_W > w - 8.0 {
-        x = r[0] - NOTE_W - 10.0;
-    }
-    let mut y = r[1];
-    if x < 8.0 {
-        x = r[0].clamp(8.0, (w - NOTE_W - 8.0).max(8.0));
-        y = r[1] + r[3] + 10.0;
-    }
-    y = y.clamp(8.0, (h - 190.0).max(8.0));
+    let [x, y] = place_popover(r, [NOTE_W, NOTE_H], [w, h]);
     let ask = s.markup.ask;
     let pick = SegmentedControl::new(&["Change", "Ask"], Some(usize::from(ask)))
         .label("Kind")
