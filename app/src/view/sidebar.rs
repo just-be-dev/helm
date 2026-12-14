@@ -237,7 +237,6 @@ fn usage_glance(s: &App, k: &Kit) -> El {
         .key("nav-costs")
         .role("button")
         .label(label)
-        .help(g.help)
         .w_full()
         .min_w(0.0)
         .gap(3.0)
@@ -249,6 +248,7 @@ fn usage_glance(s: &App, k: &Kit) -> El {
         .fill(if open { k.c.surface_raised_hover } else { Color::TRANSPARENT })
         .hover_fill(k.c.surface_raised_hover)
         .on_press(|s: &mut App| s.open_costs())
+        .on_hover_change(|s: &mut App, over, _| s.usage_hover = over)
         .child(head);
     if let Some(p) = &g.pace {
         let w = (width - BAR_INSET).max(40.0);

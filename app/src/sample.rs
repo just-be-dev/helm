@@ -138,6 +138,31 @@ pub fn usage_no_login(s: &mut App) {
     s.costs.personal_usd = Some(1204.5);
 }
 
+/// The usage glance hovered: the card over it, Main on pace, spend $0.
+pub fn usage_card(s: &mut App) {
+    usage_pace(s);
+    main_week(s, 25.0, 5 * 86_400_000 + 6 * 3_600_000);
+    s.costs.personal_usd = Some(0.0);
+    s.usage_hover = true;
+}
+
+/// The card with two profiles: Main (weekly ahead of pace, 5-hour nearly spent) and Personal,
+/// whose login expired.
+pub fn usage_card_two(s: &mut App) {
+    usage_pace(s);
+    main_week(s, 82.0, 5 * 86_400_000 + 6 * 3_600_000);
+    if let Some(l) = s.costs.limits.as_mut() {
+        l.logins[0].windows[0].utilization = 41.0;
+        let mut p = l.logins[0].clone();
+        p.profile_id = "personal".into();
+        p.profile_name = Some("Personal".into());
+        p.status = "expired".into();
+        p.windows.clear();
+        l.logins.push(p);
+    }
+    s.usage_hover = true;
+}
+
 /// The sidebar at its narrowest (200): the glance leaves out the reset ("38% used").
 pub fn usage_narrow(s: &mut App) {
     usage_pace(s);

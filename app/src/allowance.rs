@@ -161,8 +161,36 @@ pub struct Glance {
     pub spend: Option<String>,
     /// Other profiles nearly spent: "Warp 4% left".
     pub others: Option<String>,
-    /// The hover: every profile, exact reset times, what the spend counts.
-    pub help: String,
+    /// The hover card: every profile, exact reset times, what the spend counts.
+    pub card: Card,
+}
+
+/// The hover card's content (rendered by `view/usage_card.rs`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Card {
+    /// Main first, then the other profiles.
+    pub sections: Vec<Section>,
+    /// "$31.92" of Main's API spend over `SPEND_RANGE`; `None` until read.
+    pub spend: Option<String>,
+}
+
+/// One profile: "Main · Claude", a row per limit window, or the reason there are none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Section {
+    pub title: String,
+    pub rows: Vec<Row>,
+    /// Why there are no rows: "Login expired, sign in again".
+    pub note: Option<String>,
+}
+
+/// One limit window: "Weekly", 25% used, "resets Sat 22:59 · 5d 6h", "on pace".
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub label: String,
+    pub used: f64,
+    pub level: Level,
+    pub reset: Option<String>,
+    pub pace: Option<&'static str>,
 }
 
 fn left(w: &SubscriptionWindow) -> f64 {
@@ -186,44 +214,74 @@ fn reset_short(reset_ms: i64, now_ms: i64, offset: i64) -> String {
     }
 }
 
-/// "Sat 14:00 (in 2d 6h)": the exact local reset time and how far off it is.
-fn reset_exact(reset_ms: i64, now_ms: i64, offset: i64) -> String {
-    let iso = crate::activity::format_iso_ms(reset_ms);
-    let clock = crate::feed::clock(&iso, offset);
-    format!("{} {clock} (in {})", weekday(reset_ms, offset), crate::costs::reset_in(Some(&iso), now_ms))
-}
-
 fn weekday(ms: i64, offset: i64) -> &'static str {
     const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     DAYS[(crate::feed::day(ms, offset) + 4).rem_euclid(7) as usize]
 }
 
-/// "me@example.com: 5-hour 58% left (resets Sat 14:00 (in 3h 20m)), weekly …".
-fn login_line(l: &SubscriptionLimits, now_ms: i64, offset: i64) -> String {
-    let who = match (&l.account, &l.profile_name) {
-        (Some(a), Some(n)) => format!("{n} · {a}"),
-        (Some(a), None) => format!("{} · {a}", l.profile_id),
-        (None, Some(n)) => n.clone(),
-        (None, None) => l.profile_id.clone(),
-    };
-    let what = match l.status.as_str() {
-        "expired" => "login token expired, limits unknown".to_string(),
-        "error" => format!("could not read limits ({})", l.error.as_deref().unwrap_or("unknown error")),
-        _ if l.windows.is_empty() => "no active limit windows reported".to_string(),
-        _ => l
-            .windows
-            .iter()
-            .map(|w| {
-                let p = pace(w, now_ms);
-                match p.reset_ms {
-                    Some(r) => format!("{} {:.0}% left (resets {})", w.label, p.left_pct(), reset_exact(r, now_ms, offset)),
-                    None => format!("{} {:.0}% left", w.label, p.left_pct()),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", "),
-    };
-    format!("{who}: {what}")
+/// "Sat 22:59 · 5d 6h" (a day or more off) or "19:29 · 3h 14m": the local reset time and how far off.
+fn reset_card(reset_ms: i64, now_ms: i64, offset: i64) -> String {
+    let iso = crate::activity::format_iso_ms(reset_ms);
+    let clock = crate::feed::clock(&iso, offset);
+    let left = crate::costs::reset_in(Some(&iso), now_ms);
+    if reset_ms - now_ms >= DAY_MS { format!("resets {} {clock} · {left}", weekday(reset_ms, offset)) } else { format!("resets {clock} · {left}") }
+}
+
+/// "Weekly" for "weekly", "5-hour" stays.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// How far the use is from an even spend of the window.
+fn pace_hint(p: &Pace) -> Option<&'static str> {
+    let gone = p.elapsed? * 100.0;
+    Some(if p.used > gone + PACE_SLACK {
+        "ahead of pace"
+    } else if p.used < gone - PACE_SLACK {
+        "under pace"
+    } else {
+        "on pace"
+    })
+}
+
+/// Percentage points of use around the share of the window gone that still count as "on pace".
+const PACE_SLACK: f64 = 10.0;
+
+fn service_name(l: &SubscriptionLimits) -> String {
+    match l.service.as_str() {
+        "claude" => "Claude".into(),
+        "" if l.provider.is_empty() => "Claude".into(),
+        "" => capital(&l.provider),
+        s => capital(s),
+    }
+}
+
+/// The card's section for one profile's logins.
+fn section(group: &[&SubscriptionLimits], now_ms: i64, offset: i64) -> Section {
+    let first = group[0];
+    let name = first.profile_name.clone().unwrap_or_else(|| first.profile_id.clone());
+    let title = format!("{name} · {}", service_name(first));
+    let mut rows = Vec::new();
+    for l in group.iter().filter(|l| l.status == "ok") {
+        for w in &l.windows {
+            let p = pace(w, now_ms);
+            let weekly = window_span_ms(&w.id) == Some(WEEK_MS);
+            rows.push(Row {
+                label: capital(&w.label),
+                used: p.used_pct(),
+                level: level(&p, now_ms),
+                reset: p.reset_ms.map(|r| reset_card(r, now_ms, offset)),
+                pace: if weekly { pace_hint(&p) } else { None },
+            });
+        }
+    }
+    let note = rows.is_empty().then(|| match group.iter().find(|l| l.status != "ok") {
+        Some(l) if l.status == "expired" => "Login expired, sign in again".to_string(),
+        Some(l) => format!("Could not read limits ({})", l.error.as_deref().unwrap_or("unknown error")),
+        None => "No active limit windows".to_string(),
+    });
+    Section { title, rows, note }
 }
 
 /// The window the bar shows for Main's logins: the tightest weekly one, else the tightest.
@@ -240,23 +298,12 @@ pub fn glance(limits: Known, spend_usd: Option<f64>, now_ms: i64, offset: i64) -
         _ => &[],
     };
     let main: Vec<&SubscriptionLimits> = logins.iter().filter(|l| l.profile_id == MAIN_PROFILE).collect();
-    let mut help: Vec<String> = Vec::new();
     let main_pace = main_window(&main).map(|w| pace(w, now_ms));
     let mut level = main_pace.as_ref().map_or(Level::Normal, |p| level(p, now_ms));
     let (mut line, mut short) = match (&main_pace, limits) {
         (Some(p), _) => {
             let when = p.reset_ms.map(|r| reset_short(r, now_ms, offset));
             let resets = when.as_ref().map(|w| format!(" · resets {w}")).unwrap_or_default();
-            help.push(match (p.reset_ms, p.elapsed) {
-                (Some(r), Some(e)) => format!(
-                    "Main · Claude: {:.0}% of the {} allowance used with {:.0}% of the window gone; resets {}",
-                    p.used_pct(),
-                    p.label,
-                    e * 100.0,
-                    reset_exact(r, now_ms, offset)
-                ),
-                _ => format!("Main · Claude: {:.0}% of the {} allowance used", p.used_pct(), p.label),
-            });
             match level {
                 Level::Low | Level::Critical => (format!("Low: {:.0}% left{resets}", p.left_pct()), format!("Low: {:.0}% left", p.left_pct())),
                 Level::Unused => {
@@ -266,21 +313,9 @@ pub fn glance(limits: Known, spend_usd: Option<f64>, now_ms: i64, offset: i64) -
                 Level::Normal => (format!("{:.0}% used{resets}", p.used_pct()), format!("{:.0}% used", p.used_pct())),
             }
         }
-        (None, Known::Loading) => {
-            help.push("Claude subscription limits: reading…".into());
-            ("Reading limits…".into(), "Reading…".into())
-        }
-        (None, Known::Read(_)) if main.is_empty() => {
-            help.push("Main has no Claude subscription login".into());
-            ("No Claude login".into(), "No login".into())
-        }
-        (None, _) => {
-            help.push(match limits {
-                Known::Failed => "Claude subscription limits: helmd could not read them".to_string(),
-                _ => "Claude subscription limits of Main: unknown".to_string(),
-            });
-            ("Claude limits unavailable".into(), "Limits unavailable".into())
-        }
+        (None, Known::Loading) => ("Reading limits…".into(), "Reading…".into()),
+        (None, Known::Read(_)) if main.is_empty() => ("No Claude login".into(), "No login".into()),
+        (None, _) => ("Claude limits unavailable".into(), "Limits unavailable".into()),
     };
     // A nearly spent 5-hour window blocks work now, whatever the week says.
     if level < Level::Low
@@ -307,26 +342,33 @@ pub fn glance(limits: Known, spend_usd: Option<f64>, now_ms: i64, offset: i64) -
         seen.push(&l.profile_id);
         let group: Vec<&SubscriptionLimits> = logins.iter().filter(|x| x.profile_id == l.profile_id).collect();
         let name = l.profile_name.as_deref().unwrap_or(&l.profile_id);
-        match group.iter().filter_map(|x| tightest(x)).min_by(|a, b| left(a).total_cmp(&left(b))) {
-            Some(w) => {
-                help.push(format!("Profile {name}: {:.0}% of the {} allowance left", left(w), w.label));
-                if w.utilization >= CRITICAL_USED {
-                    others.push(format!("{name} {:.0}% left", left(w)));
-                }
-            }
-            None => help.push(format!("Profile {name}: limits unknown")),
+        if let Some(w) = group.iter().filter_map(|x| tightest(x)).min_by(|a, b| left(a).total_cmp(&left(b)))
+            && w.utilization >= CRITICAL_USED
+        {
+            others.push(format!("{name} {:.0}% left", left(w)));
         }
     }
-    help.extend(logins.iter().map(|l| login_line(l, now_ms, offset)));
-    let spend = spend_usd.map(|usd| {
-        help.push(format!(
-            "Main's spend in the last 7 days: {} billed at API rates (API keys and keys from the environment; subscription use is not counted)",
-            crate::costs::usd(usd)
-        ));
-        crate::costs::usd(usd)
-    });
-    help.push("Click for the cost analysis".into());
-    Glance { pace: main_pace, level, line, short, spend, others: (!others.is_empty()).then(|| others.join(" · ")), help: help.join("\n") }
+    let spend = spend_usd.map(crate::costs::usd);
+    // The card: Main first, then the other profiles in the order helmd lists them.
+    let mut sections: Vec<Section> = Vec::new();
+    if main.is_empty() {
+        let note = match limits {
+            Known::Loading => "Reading limits…",
+            Known::Failed => "helmd could not read the limits",
+            Known::Read(_) => "No Claude login",
+        };
+        sections.push(Section { title: "Main · Claude".to_string(), rows: Vec::new(), note: Some(note.into()) });
+    }
+    let mut ids: Vec<&str> = Vec::new();
+    for l in logins.iter().filter(|l| l.profile_id == MAIN_PROFILE).chain(logins.iter().filter(|l| l.profile_id != MAIN_PROFILE)) {
+        if !ids.contains(&l.profile_id.as_str()) {
+            ids.push(&l.profile_id);
+            let group: Vec<&SubscriptionLimits> = logins.iter().filter(|x| x.profile_id == l.profile_id).collect();
+            sections.push(section(&group, now_ms, offset));
+        }
+    }
+    let card = Card { sections, spend: spend.clone() };
+    Glance { pace: main_pace, level, line, short, spend, others: (!others.is_empty()).then(|| others.join(" · ")), card }
 }
 
 /// Main's spend at API rates from a `usage.summary` for Main: its `byProfile` row, else the total
@@ -503,9 +545,13 @@ mod tests {
         let g = glance(Known::Read(&l), Some(31.92), NOW, 0);
         assert_eq!((g.level, g.line.as_str(), g.short.as_str()), (Level::Normal, "38% used · resets Sat", "38% used"));
         assert_eq!(g.spend.as_deref(), Some("$31.92"));
-        assert!(g.help.contains("38% of the weekly allowance used with 68% of the window gone; resets Sat 14:00 (in 2d 6h)"), "{}", g.help);
-        assert!(g.help.contains("5-hour 92% left (resets Thu 10:00 (in 2h))"), "{}", g.help);
-        assert!(g.help.contains("$31.92 billed at API rates"), "{}", g.help);
+        let main = &g.card.sections[0];
+        assert_eq!((main.title.as_str(), main.note.as_deref(), g.card.sections.len()), ("main · Claude", None, 1));
+        let [five, wk] = &main.rows[..] else { panic!("{:?}", main.rows) };
+        assert_eq!((five.label.as_str(), five.used, five.reset.as_deref(), five.pace), ("5-hour", 8.0, Some("resets 10:00 · 2h"), None));
+        assert_eq!((wk.label.as_str(), wk.used, wk.reset.as_deref()), ("Weekly", 38.0, Some("resets Sat 14:00 · 2d 6h")));
+        assert_eq!(wk.pace, Some("under pace"));
+        assert_eq!(g.card.spend.as_deref(), Some("$31.92"));
         // Under a day to go: "in 5h" instead of the day.
         assert_eq!(glance(Known::Read(&week(70.0, 5 * HOUR_MS)), None, NOW, 0).line, "70% used · resets in 5h");
     }
@@ -540,8 +586,11 @@ mod tests {
         let l = limits(json!({ "logins": [warp.clone(), main.clone()] }));
         let g = glance(Known::Read(&l), None, NOW, 0);
         assert_eq!((g.line.as_str(), g.others.as_deref()), ("10% used · resets Mon", None));
-        assert!(g.help.contains("Profile Warp: 40% of the weekly allowance left"), "{}", g.help);
-        assert!(g.help.contains("Warp · warp@example.com: weekly 40% left"), "{}", g.help);
+        // Two profiles: Main first, then Warp, each with its own header and rows.
+        let titles: Vec<&str> = g.card.sections.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["main · Claude", "Warp · Claude"]);
+        let warp_row = &g.card.sections[1].rows[0];
+        assert_eq!((warp_row.label.as_str(), warp_row.used, warp_row.reset.as_deref(), warp_row.pace), ("Weekly", 60.0, None, None));
         warp["windows"][0]["utilization"] = json!(96.5);
         let l = limits(json!({ "logins": [warp, main] }));
         assert_eq!(glance(Known::Read(&l), None, NOW, 0).others.as_deref(), Some("Warp 3% left"));
@@ -573,16 +622,43 @@ mod tests {
         let error = limits(json!({ "logins": [{ "profileId": "main", "status": "error", "error": "HTTP 500" }] }));
         let empty = limits(json!({ "logins": [login("main", "ok", json!([]))] }));
         for (known, line, why) in [
-            (Known::Read(&expired), "Claude limits unavailable", "login token expired"),
-            (Known::Read(&error), "Claude limits unavailable", "could not read limits (HTTP 500)"),
-            (Known::Read(&empty), "Claude limits unavailable", "no active limit windows"),
-            (Known::Loading, "Reading limits…", "reading…"),
-            (Known::Failed, "Claude limits unavailable", "could not read them"),
+            (Known::Read(&expired), "Claude limits unavailable", "Login expired, sign in again"),
+            (Known::Read(&error), "Claude limits unavailable", "Could not read limits (HTTP 500)"),
+            (Known::Read(&empty), "Claude limits unavailable", "No active limit windows"),
+            (Known::Loading, "Reading limits…", "Reading limits…"),
+            (Known::Failed, "Claude limits unavailable", "helmd could not read the limits"),
+            (Known::Read(&none), "No Claude login", "No Claude login"),
         ] {
             let g = glance(known, None, NOW, 0);
             assert_eq!((g.pace.is_none(), g.line.as_str(), g.spend.is_none()), (true, line, true), "{known:?}");
-            assert!(g.help.contains(why), "{known:?}: {}", g.help);
+            assert_eq!(g.card.sections.len(), 1, "{known:?}");
+            assert_eq!(g.card.sections[0].note.as_deref(), Some(why), "{known:?}");
+            assert!(g.card.sections[0].rows.is_empty(), "{known:?}");
         }
+    }
+
+    #[test]
+    fn an_expired_login_is_one_note_next_to_a_working_profile() {
+        let personal = login("personal", "expired", json!([]));
+        let main =
+            login("main", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 25, "resetsAt": at(5 * DAY_MS + 6 * HOUR_MS) }]));
+        let l = limits(json!({ "logins": [personal, main] }));
+        let g = glance(Known::Read(&l), Some(0.0), NOW, 0);
+        let s = &g.card.sections;
+        assert_eq!(s.len(), 2, "one section per profile: {s:?}");
+        assert_eq!((s[0].title.as_str(), s[0].rows.len()), ("main · Claude", 1));
+        assert_eq!((s[1].title.as_str(), s[1].note.as_deref(), s[1].rows.len()), ("personal · Claude", Some("Login expired, sign in again"), 0));
+        assert_eq!(s[0].rows[0].reset.as_deref(), Some("resets Tue 14:00 · 5d 6h"));
+        assert_eq!(g.card.spend.as_deref(), Some("$0"));
+    }
+
+    #[test]
+    fn pace_hints_compare_use_with_the_window_gone() {
+        let hint = |used: f64| pace_hint(&pace(&weekly(used, 3 * DAY_MS + 12 * HOUR_MS), NOW));
+        assert_eq!(hint(50.0), Some("on pace"));
+        assert_eq!(hint(61.0), Some("ahead of pace"));
+        assert_eq!(hint(39.0), Some("under pace"));
+        assert!(pace_hint(&pace(&weekly(10.0, 3 * DAY_MS), NOW)).is_some());
     }
 
     #[test]
