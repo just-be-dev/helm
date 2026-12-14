@@ -4,8 +4,8 @@
  * well under a second and they share disk blocks with the source until one side writes.
  *
  * Rules (docs/DESIGN.md "Worktree seeding"):
- * - Only a real clone: APFS `clonefileat(2)` on the whole directory (one call, never a copy) or
- *   `cp --reflink=always` on Linux. Where neither works (another filesystem, another volume, a
+ * - Only a real clone: APFS `clonefileat(2)` (never a copy) on pieces of at most
+ *   `CLONE_PIECE_ENTRIES` entries, or `cp --reflink=always` on Linux. Where neither works (another filesystem, another volume, a
  *   platform without either) nothing is copied.
  * - Only directories git ignores in the source, that exist there as real directories and are
  *   absent in the worktree.
@@ -20,7 +20,8 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, renameSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { basename, dirname, join, posix } from "node:path";
 import { errorMessage } from "./util.ts";
 import { findOnPath, git } from "./worktrees.ts";
@@ -57,7 +58,8 @@ export interface DirCloner {
 	clone(src: string, dest: string): Promise<void>;
 }
 
-const CLONE_TIMEOUT_MS = 120_000;
+/** A large `node_modules` (640k entries) takes 85 s in pieces; the timeout only catches a hang. */
+const CLONE_TIMEOUT_MS = 600_000;
 
 function run(cmd: string, args: string[]): Promise<void> {
 	return new Promise((resolve, reject) => {
@@ -69,16 +71,39 @@ function run(cmd: string, args: string[]): Promise<void> {
 }
 
 /**
- * macOS: `clonefileat(AT_FDCWD, src, AT_FDCWD, dst, 0)` (syscall 462) through the system Perl,
- * which clones a whole directory tree in one call and fails (ENOTSUP, EXDEV) instead of copying.
- * `cp -c` is not used: it silently falls back to a full copy.
+ * The most entries (files, directories, links) one `clonefileat(2)` call may clone. APFS holds the
+ * volume's write lock for a whole directory clone: one call on a 640k-entry `node_modules` took
+ * 52 s, and every write on the volume (helmd's state files, the app, the user's editor) waited
+ * that long. Pieces of at most 2000 entries kept the longest wait under 70 ms (85 s in total).
+ */
+export const CLONE_PIECE_ENTRIES = 2000;
+
+/**
+ * macOS: `clonefileat(AT_FDCWD, src, AT_FDCWD, dst, CLONE_NOFOLLOW)` (syscall 462) through the
+ * system Perl, which fails (ENOTSUP, EXDEV) instead of copying. A tree of at most `$max` entries
+ * is cloned in one call; a larger directory is recreated (mode and times kept) and its entries
+ * cloned the same way, so no call holds the volume for long. A capped count (it stops past `$max`)
+ * decides, so the walk reads each cloned piece once. `cp -c` is not used: it silently falls back
+ * to a full copy.
  */
 const PERL = "/usr/bin/perl";
-const CLONEFILEAT_PERL = 'syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 or die "clonefileat: $!\\n"';
-export const clonefileCloner: DirCloner = {
-	name: "clonefile",
-	clone: (src, dest) => run(PERL, ["-e", CLONEFILEAT_PERL, src, dest]),
-};
+const CLONEFILEAT_PERL = String.raw`use strict;
+my ($src, $dst, $max) = @ARGV;
+sub entries { my $p = shift; opendir(my $h, $p) or die "opendir $p: $!\n"; my @e = grep { $_ ne "." && $_ ne ".." } readdir $h; closedir $h; @e }
+sub larger { my $p = shift; my $n = 1; my @todo = ($p);
+  while (@todo) { my $d = pop @todo; for (entries($d)) { return 1 if ++$n > $max; my $q = "$d/$_"; push @todo, $q if !-l $q && -d _ } } 0 }
+sub clone { my ($s, $d) = @_;
+  if (!-l $s && -d _ && larger($s)) { my @st = lstat $s; mkdir $d, 0700 or die "mkdir $d: $!\n";
+    clone("$s/$_", "$d/$_") for entries($s);
+    chmod $st[2] & 07777, $d or die "chmod $d: $!\n"; utime $st[8], $st[9], $d; return }
+  syscall(462, -2, $s, -2, $d, 1) == 0 or die "clonefileat $s: $!\n" }
+clone($src, $dst);`;
+export function clonefileCloner(pieceEntries = CLONE_PIECE_ENTRIES): DirCloner {
+	return {
+		name: "clonefile",
+		clone: (src, dest) => run(PERL, ["-e", CLONEFILEAT_PERL, src, dest, String(pieceEntries)]),
+	};
+}
 
 /** Linux: GNU cp with `--reflink=always` fails where the filesystem cannot share extents. */
 export const reflinkCloner: DirCloner = {
@@ -88,7 +113,7 @@ export const reflinkCloner: DirCloner = {
 
 /** The cloner of this platform, or undefined where Helm knows none. */
 export function platformCloner(): DirCloner | undefined {
-	if (process.platform === "darwin") return existsSync(PERL) ? clonefileCloner : undefined;
+	if (process.platform === "darwin") return existsSync(PERL) ? clonefileCloner() : undefined;
 	if (process.platform === "linux") return reflinkCloner;
 	return undefined;
 }
@@ -287,7 +312,8 @@ export async function seedWorktree(options: {
 			renameSync(staging, target);
 			outcomes.push({ path: d.path, outcome: "cloned", ms: Date.now() - started });
 		} catch (error) {
-			rmSync(staging, { recursive: true, force: true });
+			// Async: a half-made clone can hold many entries, and helmd's event loop must not wait on it.
+			await rm(staging, { recursive: true, force: true });
 			outcomes.push({ path: d.path, outcome: "failed", reason: `${cloner.name}: ${errorMessage(error)}` });
 		}
 	}
