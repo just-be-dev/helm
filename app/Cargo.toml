@@ -21,6 +21,9 @@ path = "src/main.rs"
 rune = { git = "https://github.com/anomalyco/rune", rev = "e95581fe95f9422e1b955937417c6502bf3a2dc5", features = ["tooling"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "e95581fe95f9422e1b955937417c6502bf3a2dc5", features = ["markdown", "mermaid"] }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "e95581fe95f9422e1b955937417c6502bf3a2dc5" }
+# Desktop notifications (`notify.rs`): UNUserNotificationCenter on macOS, with click routing and the
+# "is the app in front" check. Rune's own crate, so no objc2 code of ours (the app forbids unsafe).
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "e95581fe95f9422e1b955937417c6502bf3a2dc5" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Inline runs of proposed commands (`pty.rs`, `terminal.rs`): libghostty-vt's terminal emulation

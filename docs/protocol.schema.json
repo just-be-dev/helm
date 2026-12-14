@@ -1715,10 +1715,17 @@
 					"properties": {
 						"avatars": {
 							"type": "string"
+						},
+						"notificationsOff": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
 						}
 					},
 					"required": [
-						"avatars"
+						"avatars",
+						"notificationsOff"
 					],
 					"additionalProperties": true
 				},
@@ -5604,6 +5611,12 @@
 				},
 				"avatars": {
 					"type": "string"
+				},
+				"notificationsOff": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
 				}
 			},
 			"required": [
@@ -5630,6 +5643,12 @@
 			"properties": {
 				"avatars": {
 					"type": "string"
+				},
+				"notificationsOff": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
 				}
 			},
 			"additionalProperties": true
@@ -5690,6 +5709,12 @@
 				},
 				"avatars": {
 					"type": "string"
+				},
+				"notificationsOff": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
 				},
 				"changed": {
 					"type": "array",
@@ -14699,6 +14724,12 @@
 					"properties": {
 						"avatars": {
 							"type": "string"
+						},
+						"notificationsOff": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
 						}
 					},
 					"additionalProperties": true

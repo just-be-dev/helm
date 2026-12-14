@@ -41,6 +41,7 @@ mod needs;
 mod network;
 mod notice;
 mod notice_actions;
+mod notify;
 mod peek;
 mod pick;
 mod profiles;
@@ -281,6 +282,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("no-network-retried", sample::no_network_retried),
     scene("settings", sample::settings),
     scene("settings-mcp", sample::settings_mcp),
+    scene("settings-notifications", sample::settings_notifications).size(1180, 1500),
     scene("agent-mcp-many", sample::agent_mcp_many).size(1100, 1500),
     scene("profiles", sample::profiles),
     scene("agent-settings", sample::agent_settings).size(1100, 1300),
@@ -475,6 +477,10 @@ fn main() {
                 }
             }
             allowance::poll(to_ui.clone());
+            if !rune::tooling::is_headless() {
+                let to_ui = notify::install(to_ui.clone());
+                s.notifier.set_wake(to_ui);
+            }
             s.client = Some(Client::start(paths, to_ui, App::on_link, App::on_notification));
         }
         s

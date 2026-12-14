@@ -8,7 +8,9 @@
 use std::collections::{HashMap, HashSet};
 
 use rune::{Color, El, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Kit, TextInput};
+
+use crate::ui;
 use serde_json::{Map, Value, json};
 
 use crate::client::{RpcError, codes};
@@ -166,7 +168,19 @@ impl App {
             self.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone().unwrap_or_default()));
         }
         crate::avatar::set_style(crate::avatar::Style::from_setting(result.avatars.as_deref().unwrap_or("dithered")));
+        self.notifier.set_off(result.notifications_off.iter().cloned());
         self.settings.result = Some(result);
+    }
+
+    /// Store the notifications the user switched off (`app.notificationsOff`).
+    pub fn store_notifications_off(&mut self, off: Vec<String>) {
+        if !self.connected() {
+            return;
+        }
+        self.settings_call("settings.setApp", json!({ "notificationsOff": off }), |s, _, reply| match reply {
+            Ok(v) => s.apply_settings(v),
+            Err(e) => s.settings.error = Some(settings_error(&e)),
+        });
     }
 
     /// Store the avatar style (`app.avatars`: "dithered" or "letters").
@@ -583,6 +597,44 @@ fn avatars_view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(row().child(select))
 }
 
+/// Notifications: a master switch and one per kind (`app.notificationsOff`), inline checkboxes.
+fn notifications_view(s: &App, k: &Kit) -> El {
+    use crate::notify::{ALL, Kind};
+    let n = &s.notifier;
+    let master = Checkbox::new(n.master_on())
+        .label("Desktop notifications")
+        .description("A banner when something needs you or finishes, unless you are looking at it in Helm.")
+        .on_toggle(|s: &mut App| s.toggle_notifications(ALL))
+        .build(k)
+        .key("settings-notify-all");
+    let mut c = col()
+        .key("settings-notifications-section")
+        .w_full()
+        .gap(12.0)
+        .child(ui::line(text("Notifications").font(k.ty.body_medium).color(k.c.text_strong)))
+        .child(master);
+    if !n.available() {
+        c = c.child(ui::para(
+            text("Banners show only from the installed Helm.app (mise run app:install); this build cannot post them.")
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+        ));
+    }
+    let mut kinds = col().w_full().gap(8.0).pl(24.0);
+    for kind in Kind::ALL {
+        kinds = kinds.child(
+            Checkbox::new(n.enabled(kind))
+                .label(kind.label())
+                .description(kind.blurb())
+                .disabled(!n.master_on())
+                .on_toggle(move |s: &mut App| s.toggle_notifications(kind.key()))
+                .build(k)
+                .key(format!("settings-notify-{}", kind.key())),
+        );
+    }
+    c.child(kinds)
+}
+
 pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut body = col().key("settings-body").w_full().max_w(720.0).gap(18.0).px(28.0).py(20.0);
     let file = s.settings.result.as_ref().map(|r| r.auth_file.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Pi's auth.json".into());
@@ -603,6 +655,7 @@ pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         body = body.child(archived);
     }
     body = body.child(crate::profiles::profiles_section(s, k));
+    body = body.child(notifications_view(s, k));
     body = body.child(
         col()
             .gap(6.0)

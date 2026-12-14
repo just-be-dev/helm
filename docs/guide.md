@@ -2243,8 +2243,38 @@ in the chat as notices, and their questions (the fields of `/agent new`, the con
 | Composer | In the Orchestrator pane, `@` at the start opens the [mentions popup](#1-explicit-address) above the field. While the message starts with a complete `@name `, the line under the field says where it goes: `→ Board`, `creates agent “name”`, `@name is archived` or `@name matches …`. ⌘V with an image (or image files copied in Finder), or a drop of image files, adds [images](#images): thumbnails above the field, × removes one, a click opens it larger. |
 | Thread panel | A thread's transcript (`thread.read`), its worktree and cost; Stop for a running thread. While it runs, a "now" block on top says what it is doing and lists its latest steps (failed tool calls in amber). |
 | Costs | What the spend went to (click the counter at the foot of the sidebar): a range (today, 7 days, 30 days, all time), the total with its tokens and the share read from the cache, a bar per day (per hour for today; hover a bar for its cost), the split by role and by model, and tables of the top agents and threads (sortable by any column; click a thread to read it, an agent to open it). See [Watching spend](#watching-spend). |
-| Settings | The projects root (a text field), archived agents (each with Restore) and the classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
+| Settings | Notifications (a master switch and one per kind), the projects root (a text field), archived agents (each with Restore) and the classifier's provider credentials (⌘, or the Settings button in the sidebar); see [Classifier credentials in the app](#classifier-credentials-in-the-app). |
 
+
+### Desktop notifications
+
+The app posts macOS notifications so you need not watch it. Only the installed `Helm.app` can
+(`mise run app:install`, bundle id `dev.just-be.helm`; a bare `app:run` build cannot, and Settings
+says so). The first notification asks macOS for permission; if you decline, enable it later in
+System Settings → Notifications → Helm. The call is Rune's `rune-notify` (UNUserNotificationCenter).
+
+| Notifies | Title and body |
+| --- | --- |
+| A new needs-you item | the agent's name; the item's text |
+| A merge review ready (the item links `helm://review/…`) | the agent's name; "Review ready: …" |
+| A proposed command waiting for your Run | the agent's name; "Command to approve: …" |
+| Orchestrator's answer to a message you sent it | "Orchestrator"; the answer |
+| A select card in Orchestrator ("Which agent is this for?") | the card's title; its message |
+| A thread or an agent failing (state `error`) | the agent's name; "A thread failed: …" |
+
+Not progress, not your own messages, and nothing you are looking at: a notification is dropped
+when the Helm window is in front **and** its view already shows the place the notification opens
+(that agent's pane, Orchestrator's feed, the review, the open answer panel); with the app in the
+background everything notifies. Several within three seconds become one, "3 things need you".
+Each item notifies once: items already open when the app starts, and those that return with a
+reconnect or helmd's live reload, stay quiet. Clicking a notification brings Helm forward and opens
+the item's answer panel, the agent, the review, the thread or Orchestrator's feed (a batch of
+different places only brings Helm forward).
+
+**Settings → Notifications** has a master switch (default on) and one checkbox per kind. The choice
+is stored by helmd in `config.json` as `app.notificationsOff` (the kinds switched off, `all` for the
+master) and `settings.setApp` / `settings.get` carry it. helmd does not notify on its own: with the
+app closed, nothing does (a possible follow-up is an opt-in `osascript` fallback in helmd).
 
 ### Context menus in the app
 
@@ -2612,13 +2642,14 @@ classifier. **`helmd` and everything it started keep running.** In particular:
 - Agents and threads that are mid-turn finish their turns and report. An agent reacts to
   reports, so a chain of work can continue for a long time with no Orchestrator open.
 - Scheduled wake-ups fire (while `helmd` runs).
-- Needs-you items wait for you. Nothing notifies you outside Orchestrator; `helm needs` from a
-  shell lists them (and `helm answer` answers one), and Orchestrator shows what you missed on your
-  next `helm`.
+- Needs-you items wait for you. With the Helm app running they also raise a
+  [desktop notification](#desktop-notifications); without it nothing notifies you outside
+  Orchestrator. `helm needs` from a shell lists them (and `helm answer` answers one), and
+  Orchestrator shows what you missed on your next `helm`.
 - Idle threads' processes stop after `limits.idleStopSeconds`; `helmd` itself stays up idle.
 
-`helmd` is not a system service: nothing starts it at login, and there are no desktop
-notifications. After a reboot it is down (no schedules fire, no work happens) until you run
+`helmd` is not a system service: nothing starts it at login, and it posts no desktop
+notifications itself (the app does). After a reboot it is down (no schedules fire, no work happens) until you run
 `helm`, `helm daemon start`, or a command that needs it (`helm send`, `helm open`, `helm agent
 set`). Looking (`helm status`, `digest`, `agents`, `threads`, `worktrees`) never starts it.
 
@@ -2814,7 +2845,8 @@ you may meet them:
 - A retry of exactly one kind of send, one that Pi refused, after a `helmd` restart, could
   deliver it twice.
 - Orchestrator's footer status keeps the last routing line (`→ API · started`) after `/reroute`.
-- `helmd` is not a login service; there are no desktop notifications.
+- `helmd` is not a login service, and desktop notifications come from the Helm app: with the app
+  closed, nothing notifies you.
 - Worktrees hold tracked files only; `THREADS.md` has to say how to set one up. Tool caches your
   extensions leave in worktrees keep `helm worktrees --remove` from removing them until you
   delete the caches.

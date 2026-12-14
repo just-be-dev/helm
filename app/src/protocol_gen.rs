@@ -1207,6 +1207,7 @@ pub struct SettingsGetResult {
     pub projects_root: Option<String>,
     pub projects_root_effective: Option<String>,
     pub avatars: Option<String>,
+    pub notifications_off: Vec<String>,
 }
 
 /// `SettingsMcpResult`.

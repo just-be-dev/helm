@@ -52,6 +52,7 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			projectsRoot: ctx.config().projects.root,
 			projectsRootEffective: effectiveProjectsRoot(ctx.config().projects.root) ?? "",
 			avatars: ctx.config().app.avatars,
+			notificationsOff: [...ctx.config().app.notificationsOff],
 		});
 		ctx.handlers.register("settings.setApp", (params) => {
 			const avatars = params.avatars;
@@ -61,9 +62,16 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			// Only `app` changes; the rest of the user's config.json stays as written.
 			const file = readJson<Record<string, unknown>>(ctx.paths.config) ?? {};
 			const app = file.app && typeof file.app === "object" ? { ...(file.app as object) } : {};
-			writeJsonAtomic(ctx.paths.config, { ...file, app: avatars ? { ...app, avatars } : app });
+			const off = params.notificationsOff;
+			if (off !== undefined && !(Array.isArray(off) && off.every((k) => typeof k === "string"))) {
+				throw invalidParams("notificationsOff must be a list of strings");
+			}
+			const next: Record<string, unknown> = { ...app };
+			if (avatars) next.avatars = avatars;
+			if (off !== undefined) next.notificationsOff = off;
+			writeJsonAtomic(ctx.paths.config, { ...file, app: next });
 			ctx.reloadConfig();
-			ctx.log.info(`settings: app.avatars set to ${avatars}`);
+			ctx.log.info(`settings: app set (avatars ${avatars ?? "unchanged"})`);
 			ctx.publish({ type: "settings.changed", fields: [] });
 			return describe(readPiAuth(authPath()));
 		});
