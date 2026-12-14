@@ -17,6 +17,7 @@ mod composer;
 mod needs_card;
 mod needs_strip;
 mod notices;
+mod pick_card;
 mod running;
 mod transcript;
 
@@ -25,6 +26,7 @@ pub(in crate::view) use composer::mention_popup;
 pub(crate) use needs_card::{needs_card, state_mark};
 pub(in crate::view) use needs_strip::need_sheet;
 pub(crate) use notices::{level_color, lifecycle_mark, stream_view, working};
+pub(crate) use pick_card::pick_items;
 pub(crate) use running::activity_strip;
 pub(crate) use transcript::{command_frame, reply_tag, route_label};
 
@@ -48,6 +50,8 @@ pub(in crate::view) fn dispatch_pane(s: &App, k: &Kit) -> El {
     } else if s.dispatch.busy {
         list = list.child(working(k, s.tool.as_deref()));
     }
+    // A `select` the router asks (which agent?) is a card here, answered in place; then a line.
+    list = list.children(pick_card::pick_items(s, k));
     let transcript = col()
         .key("transcript")
         .w_full()

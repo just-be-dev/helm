@@ -504,7 +504,12 @@ export class Dispatch {
 	 * reference matches any agent, archived ones included (unarchive it instead), or holds no name;
 	 * helmd's own checks (a taken alias, an invalid name) also throw.
 	 */
-	async createAgentFor(ref: string, message?: Omit<SendRequest, "agentId">): Promise<Agent> {
+	async createAgentFor(
+		ref: string,
+		message?: Omit<SendRequest, "agentId">,
+		/** The user chose "Create agent" over the partial matches: only an exact id, alias or name still refuses. */
+		chosen = false,
+	): Promise<Agent> {
 		const name = autoAgentName(ref);
 		if (!name) throw new Error(`"${ref}" is not an agent name`);
 		const all = await this.listAgents(true);
@@ -512,7 +517,8 @@ export class Dispatch {
 			name,
 			all.map((i) => toRouteAgent(i)),
 		);
-		if (existing.length > 0) {
+		const exact = existing.filter((m) => [m.id, m.alias, m.name].some((n) => n?.toLowerCase() === name.toLowerCase()));
+		if (chosen ? exact.length > 0 : existing.length > 0) {
 			const archived = existing.every((m) => all.find((i) => i.agent.id === m.id)?.agent.state === "archived");
 			const ids = existing.map((m) => m.id).join(", ");
 			throw new Error(
@@ -931,15 +937,29 @@ export class Dispatch {
 		});
 		if (browser) decision = withBrowserContext(decision, browser, agents);
 
+		let chosenCreate = false;
 		// More than one agent fits the address: let the user pick, when someone can.
 		if (decision.action === "escalate" && decision.reason === "ambiguous-address" && ctx.hasUI && decision.text) {
-			const pick = await this.pickAgent(ctx, decision.candidates ?? []);
+			const pick = await this.pickAgent(ctx, decision.candidates ?? [], {
+				text: decision.text,
+				...(decision.ref && autoAgentName(decision.ref) ? { createRef: autoAgentName(decision.ref) as string } : {}),
+			});
 			if (pick === "cancelled") {
 				ctx.ui.setEditorText(event.text);
 				this.setStatus("not sent");
 				return { action: "handled" };
 			}
-			if (pick)
+			if (typeof pick === "object") {
+				chosenCreate = true;
+				// The user chose "Create agent": the same path an unknown address takes.
+				decision = {
+					action: "create",
+					step: "address",
+					ref: pick.create,
+					text: decision.text,
+					mode: decision.mode ?? "queue",
+				};
+			} else if (pick)
 				decision = {
 					action: "route",
 					step: "address",
@@ -963,13 +983,17 @@ export class Dispatch {
 
 		if (decision.action === "create") {
 			try {
-				await this.createAgentFor(decision.ref, {
-					text: decision.text,
-					mode: decision.mode,
-					messageId,
-					step: decision.step,
-					...(hasImages ? { images } : {}),
-				});
+				await this.createAgentFor(
+					decision.ref,
+					{
+						text: decision.text,
+						mode: decision.mode,
+						messageId,
+						step: decision.step,
+						...(hasImages ? { images } : {}),
+					},
+					chosenCreate,
+				);
 				return { action: "handled" };
 			} catch (error) {
 				const failed: Extract<RouteDecision, { action: "escalate" }> = {
@@ -1135,7 +1159,7 @@ export class Dispatch {
 				this.setStatus("not sent");
 				return { action: "handled" };
 			}
-			if (pick) {
+			if (typeof pick === "string") {
 				target = pick;
 				guessed = false;
 				note += "; unclear, the user picked";
@@ -1221,12 +1245,26 @@ export class Dispatch {
 		return { action: "handled" };
 	}
 
-	private async pickAgent(ctx: ExtensionContext, ids: string[]): Promise<string | undefined | "cancelled"> {
+	/**
+	 * Ask which agent a message is for. In the Helm app the `select` is an inline card in the
+	 * Orchestrator feed (not a popup); in the terminal it is Pi's select list. With `createRef`
+	 * the last choice is `Create agent “ref”`, returned as `{ create }`.
+	 */
+	private async pickAgent(
+		ctx: ExtensionContext,
+		ids: string[],
+		ask: { text?: string; createRef?: string } = {},
+	): Promise<string | undefined | "cancelled" | { create: string }> {
 		if (ids.length === 0) return undefined;
 		const labels = ids.map((id) => `${this.state.agentName(id)} (${id})`);
+		const createLabel = ask.createRef ? `Create agent “${ask.createRef}”` : undefined;
+		const excerpt = ask.text?.replace(/\s+/gu, " ").trim() ?? "";
+		const short = excerpt.length > 120 ? `${excerpt.slice(0, 119)}…` : excerpt;
+		const title = short ? `Which agent is this for?\n“${short}”` : "Which agent?";
 		try {
-			const choice = await ctx.ui.select("Which agent?", labels);
+			const choice = await ctx.ui.select(title, createLabel ? [...labels, createLabel] : labels);
 			if (choice === undefined) return "cancelled";
+			if (createLabel && choice === createLabel && ask.createRef) return { create: ask.createRef };
 			return ids[labels.indexOf(choice)];
 		} catch {
 			return undefined;

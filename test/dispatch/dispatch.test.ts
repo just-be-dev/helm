@@ -719,6 +719,23 @@ describe("Dispatch module", () => {
 		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /matches board, bonsai/u);
 	});
 
+	it("an ambiguous address asks with the message and offers to create an agent by the typed name", async () => {
+		world.add("bonsai", "Bonsai", "Trees");
+		pi.selectAnswer = "Bonsai (bonsai)";
+		assert.equal((await pi.input("@bo prune it")).action, "handled");
+		assert.equal(world.sends.at(-1)?.agentId, "bonsai");
+		assert.equal(world.creates.length, 0);
+
+		pi.selectAnswer = "Create agent “bo”";
+		assert.equal((await pi.input("@bo water it twice a week")).action, "handled");
+		const asked = pi.selects.at(-1)!;
+		assert.match(asked.title, /^Which agent is this for\?\n“water it twice a week”$/u);
+		assert.deepEqual(asked.options, ["Board (board)", "Bonsai (bonsai)", "Create agent “bo”"]);
+		assert.equal(world.creates.at(-1)?.name, "bo");
+		assert.equal(world.creates.at(-1)?.firstMessage, "water it twice a week");
+		assert.equal(world.sends.length, 1, "the first message goes with agent.create");
+	});
+
 	it("reading, changing or removing an agent that does not exist still fails and creates nothing", async () => {
 		for (const args of ["show nobody", "set nobody --thinking low", "archive nobody", "delete nobody --yes"]) {
 			await pi.commands.get("agent")!.handler(args, pi.ctx());

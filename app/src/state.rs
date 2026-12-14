@@ -118,6 +118,9 @@ pub struct App {
     pub draft: TextEdit,
     pub sending: bool,
     pub dialog_edit: TextEdit,
+    /// Selects answered since the last message: the dialog and the option chosen (the feed keeps
+    /// them as a line where the card was).
+    pub dialogs_picked: Vec<(DispatchDialog, String)>,
     /// Every agent with its purpose (`agent.list`, archived ones too), for the `@` popup.
     pub roster: Vec<AgentInfo>,
     roster_loading: bool,
@@ -236,6 +239,7 @@ impl Default for App {
             draft: TextEdit::new(""),
             sending: false,
             dialog_edit: TextEdit::new(""),
+            dialogs_picked: Vec::new(),
             roster: Vec::new(),
             roster_loading: false,
             roster_again: false,
@@ -584,6 +588,10 @@ impl App {
                 if !self.dispatch.dialogs.iter().any(|d| d.id == dialog.id) {
                     self.dialog_edit = TextEdit::new(dialog.prefill.clone().unwrap_or_default());
                     self.dialog_edit.focused = true;
+                    if dialog.method == "select" {
+                        // The card is in Orchestrator's feed: show it.
+                        self.select(View::Dispatch);
+                    }
                     self.dispatch.dialogs.push(dialog);
                 }
             }
@@ -903,6 +911,7 @@ impl App {
             return;
         }
         self.acted();
+        self.dialogs_picked.clear();
         if self.client.is_none() || !self.connected() {
             self.dispatch_error = Some("not connected to helmd".into());
             return;
@@ -1191,6 +1200,9 @@ impl App {
 
     pub fn answer(&mut self, dialog: &DispatchDialog, answer: Value) {
         let id = dialog.id.clone();
+        if let (Some(chosen), "select") = (answer.get("value").and_then(Value::as_str), dialog.method.as_str()) {
+            self.dialogs_picked.push((dialog.clone(), chosen.to_string()));
+        }
         self.dispatch.dialogs.retain(|d| d.id != id);
         self.call("dispatch.respond", json!({ "dialogId": id, "answer": answer }), |_, _, _| {});
     }
@@ -1608,6 +1620,29 @@ mod tests {
         assert_eq!(s.mention_address(), Some(mention::Address::Match("Docs".into())));
         type_text(&mut s, "mail me@do");
         assert!(s.mention().is_none(), "an email is no mention");
+    }
+
+    #[test]
+    fn a_select_is_a_card_in_the_feed_and_resolves_in_place() {
+        use crate::pick::{is_create, split_title};
+        let mut s = with_agents();
+        s.view = View::Agent("board".into());
+        let dialog: DispatchDialog = serde_json::from_value(serde_json::json!({
+            "id": "p1", "method": "select", "time": "t",
+            "title": "Which agent is this for?\n“@doc hi”", "options": ["Docs (docs)", "Create agent “doc”"] }))
+        .unwrap();
+        assert_eq!(split_title(&dialog.title), ("Which agent is this for?", Some("“@doc hi”")));
+        assert_eq!(split_title("Which agent?"), ("Which agent?", None));
+        assert!(is_create("Create agent “doc”") && !is_create("Docs (docs)"));
+        s.on_dispatch_event(DispatchEvent::Dialog { dialog: dialog.clone() }, &mut rune::Tx::default());
+        assert_eq!(s.view, View::Dispatch, "the card is in Orchestrator's feed, so it opens there");
+        assert_eq!(s.dispatch.dialogs.len(), 1);
+        s.answer(&dialog, serde_json::json!({ "value": "Create agent “doc”" }));
+        assert!(s.dispatch.dialogs.is_empty());
+        assert_eq!(s.dialogs_picked.len(), 1);
+        assert_eq!(s.dialogs_picked[0].1, "Create agent “doc”");
+        s.answer(&dialog, serde_json::json!({ "cancelled": true }));
+        assert_eq!(s.dialogs_picked.len(), 1, "a cancel leaves no line");
     }
 
     #[test]

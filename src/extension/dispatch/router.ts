@@ -257,6 +257,8 @@ export type RouteDecision =
 			scores?: RouteScores;
 			/** Candidate agent ids, for an ambiguous address or a close classifier call. */
 			candidates?: string[];
+			/** The typed name of an ambiguous address (nothing is named exactly that: it may be a new agent). */
+			ref?: string;
 			/** One line for the routing log and the model's hint. */
 			note: string;
 	  }
@@ -347,6 +349,7 @@ export function decideRoute(input: DecideInput): RouteDecision {
 			text,
 			...base,
 			candidates: address.candidates.map((c) => c.id),
+			ref: address.ref,
 			note: `"${address.ref}" matches ${address.candidates.map((c) => c.id).join(", ")}`,
 		};
 	}
@@ -368,6 +371,7 @@ export function decideRoute(input: DecideInput): RouteDecision {
 			text,
 			...base,
 			candidates: mentioned.candidates.map((c) => c.id),
+			ref: mentioned.ref,
 			note: `"${mentioned.ref}" matches ${mentioned.candidates.map((c) => c.id).join(", ")}`,
 		};
 	}

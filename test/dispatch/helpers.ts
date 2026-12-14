@@ -312,6 +312,8 @@ export class FakePi {
 	/** Session entries (what `sessionManager.getBranch()` returns); messages and entries are appended. */
 	readonly entries: SessionEntry[] = [];
 	selectAnswer: string | undefined;
+	/** The `ui.select` calls (title and options). `selectAnswer` may be a function of them. */
+	readonly selects: { title: string; options: string[] }[] = [];
 
 	readonly api: ExtensionAPI;
 
@@ -378,7 +380,10 @@ export class FakePi {
 			ui: {
 				notify: (message: string, type?: string) => rec.notifications.push({ message, ...(type ? { type } : {}) }),
 				setStatus: (key: string, text: string | undefined) => rec.status.set(key, text),
-				select: async () => this.selectAnswer,
+				select: async (title: string, options: string[]) => {
+					this.selects.push({ title, options });
+					return this.selectAnswer;
+				},
 				confirm: async () => true,
 				input: async () => undefined,
 				setEditorText: (text: string) => rec.editorText.push(text),

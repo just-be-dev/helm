@@ -262,9 +262,33 @@ pub fn activity(s: &mut App) {
 pub fn dialog(s: &mut App) {
     dispatch(s);
     s.dispatch.dialogs.push(
-        serde_json::from_value(json!({ "id": "d1", "method": "select", "title": "Archive which agent?", "options": ["Board", "Docs", "Ops"] }))
-            .unwrap(),
+        serde_json::from_value(
+            json!({ "id": "d1", "method": "confirm", "title": "Run the migration?", "message": "It rewrites Board's thread files." }),
+        )
+        .unwrap(),
     );
+}
+
+fn pick_dialog() -> crate::protocol::DispatchDialog {
+    serde_json::from_value(json!({
+        "id": "p1", "method": "select", "time": "2026-11-24T17:44:00Z",
+        "title": "Which agent is this for?\n“@doc check the install guide”",
+        "options": ["Docs (docs)", "Docs Site (docs-site)", "Create agent “doc”"] }))
+    .unwrap()
+}
+
+/// An ambiguous address asked as a card in the feed: both matches and `Create agent “doc”`.
+pub fn pick_agent(s: &mut App) {
+    dispatch(s);
+    s.items.truncate(3);
+    s.dispatch.dialogs.push(pick_dialog());
+}
+
+/// The same card once answered: a line with the choice, and the routing line after it.
+pub fn pick_agent_done(s: &mut App) {
+    dispatch(s);
+    s.items.truncate(3);
+    s.dialogs_picked.push((pick_dialog(), "Create agent “doc”".into()));
 }
 
 pub fn agent(s: &mut App) {
