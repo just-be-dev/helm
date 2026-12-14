@@ -29,6 +29,10 @@ pub enum RowKind {
     Create {
         name: String,
     },
+    /// Several agents match, none exactly: choosing creates an agent by this name now.
+    CreateNew {
+        name: String,
+    },
     /// Only archived agents match: sending fails until one is unarchived.
     Archived {
         ids: Vec<String>,
@@ -49,8 +53,9 @@ pub struct MentionRow {
 pub enum Address {
     /// Reaches this agent (its name).
     Match(String),
-    /// Fits several agents: Orchestrator asks which.
-    Ambiguous(Vec<String>),
+    /// Fits several agents (the typed name, their ids): Orchestrator asks which, and the composer
+    /// offers to create an agent by the typed name instead.
+    Ambiguous { name: String, ids: Vec<String> },
     /// Names no agent: sending creates one by this name.
     Create(String),
     /// Names only archived agents.
@@ -200,6 +205,31 @@ fn auto_name(reference: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
+/// The message that goes to an agent created for `name`: the text without its leading `@name`
+/// (a mention in the middle stays: it reads fine to the new agent).
+pub fn message_for_new(text: &str, name: &str) -> String {
+    let text = text.trim();
+    let Some(rest) = text.strip_prefix('@') else { return text.to_string() };
+    let end = rest.find(|c: char| c.is_whitespace() || matches!(c, ',' | ':' | ';' | '!' | '?')).unwrap_or(rest.len());
+    if auto_name(&rest[..end]).is_some_and(|n| n.eq_ignore_ascii_case(name)) {
+        rest[end..].trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ':' | ';' | '!' | '?')).to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+/// The placeholder purpose of an agent created on demand (`autoAgentPurpose`).
+pub fn new_purpose(name: &str, first_message: &str) -> String {
+    let text = first_message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let excerpt = if text.chars().count() > 200 { format!("{}…", text.chars().take(199).collect::<String>()) } else { text };
+    let mut out = format!("Created on demand when the user wrote to \"{name}\", which did not exist yet.");
+    if !excerpt.is_empty() {
+        out.push_str(&format!(" Their first message: \"{excerpt}\"."));
+    }
+    out.push_str(" The purpose is not set yet: work it out from the user's messages and confirm it with them.");
+    out
+}
+
 /// Rows for a query: matching active agents, best first, then (when the router would not
 /// resolve the query to an active agent) what sending does: create one, or fail on an archived one.
 pub fn rows(query: &str, agents: &[MentionAgent]) -> Vec<MentionRow> {
@@ -216,7 +246,25 @@ pub fn rows(query: &str, agents: &[MentionAgent]) -> Vec<MentionRow> {
             description: describe(c),
         })
         .collect();
-    if query.is_empty() || !match_agents(query, active.iter().copied()).is_empty() {
+    if query.is_empty() {
+        return out;
+    }
+    let found = match_agents(query, active.iter().copied());
+    if found.len() > 1 {
+        // Ambiguous and none exact (an exact match wins outright): a new agent is a third choice.
+        if let Some(name) = auto_name(query)
+            && match_agents(&name, agents.iter().filter(|c| c.archived)).is_empty()
+        {
+            out.push(MentionRow {
+                kind: RowKind::CreateNew { name: name.clone() },
+                handle: query.to_string(),
+                label: format!("Create agent “{name}”"),
+                description: format!("or pick one of the {} agents above", found.len()),
+            });
+        }
+        return out;
+    }
+    if !found.is_empty() {
         return out;
     }
     let Some(name) = auto_name(query) else { return out };
@@ -335,7 +383,7 @@ pub fn address(text: &str, agents: &[MentionAgent]) -> Option<Address> {
     let found = match_agents(reference, active.iter().copied());
     match found.len() {
         1 => Some(Address::Match(found[0].name.clone())),
-        n if n > 1 => Some(Address::Ambiguous(found.iter().map(|c| c.id.clone()).collect())),
+        n if n > 1 => Some(Address::Ambiguous { name: auto_name(reference)?, ids: found.iter().map(|c| c.id.clone()).collect() }),
         _ => {
             if match_agents(reference, agents.iter().filter(|c| c.archived)).is_empty() {
                 Some(Address::Create(auto_name(reference)?))
@@ -350,6 +398,7 @@ pub fn address(text: &str, agents: &[MentionAgent]) -> Option<Address> {
 fn mentioned(text: &str, active: &[&MentionAgent]) -> Option<Address> {
     let mut unique: Vec<&MentionAgent> = Vec::new();
     let mut ambiguous: Vec<Vec<&MentionAgent>> = Vec::new();
+    let mut ambiguous_refs: Vec<String> = Vec::new();
     for reference in mention_refs(text) {
         let found = match_agents(&reference, active.iter().copied());
         match found.len() {
@@ -362,6 +411,7 @@ fn mentioned(text: &str, active: &[&MentionAgent]) -> Option<Address> {
             _ => {
                 if !ambiguous.contains(&found) {
                     ambiguous.push(found);
+                    ambiguous_refs.push(reference.clone());
                 }
             }
         }
@@ -369,7 +419,7 @@ fn mentioned(text: &str, active: &[&MentionAgent]) -> Option<Address> {
     match (unique.len(), ambiguous.len()) {
         (0, 0) => None,
         (1, 0) => Some(Address::Match(unique[0].name.clone())),
-        (0, 1) => Some(Address::Ambiguous(ambiguous[0].iter().map(|c| c.id.clone()).collect())),
+        (0, 1) => Some(Address::Ambiguous { name: auto_name(&ambiguous_refs[0])?, ids: ambiguous[0].iter().map(|c| c.id.clone()).collect() }),
         _ => {
             let mut names: Vec<String> = unique.iter().map(|c| c.name.clone()).collect();
             for c in ambiguous.into_iter().flatten() {
@@ -496,7 +546,29 @@ mod tests {
         assert_eq!(address("@bo", &all), None, "still typing");
         assert_eq!(address("@types/node x", &all), None);
         let twins = vec![cap("a", "Api server", None), cap("b", "Api client", None)];
-        assert_eq!(address("@api x", &twins), Some(Address::Ambiguous(vec!["a".into(), "b".into()])));
+        assert_eq!(address("@api x", &twins), Some(Address::Ambiguous { name: "api".into(), ids: vec!["a".into(), "b".into()] }));
+    }
+
+    #[test]
+    fn an_ambiguous_name_also_offers_to_create() {
+        let twins = vec![cap("warp-permissions", "Warp Permissions", None), cap("warp-shell", "Warp Shell", None)];
+        let r = rows("warp", &twins);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[2].kind, RowKind::CreateNew { name: "warp".into() });
+        assert_eq!(r[2].label, "Create agent “warp”");
+        assert_eq!(rows("permissions", &twins).len(), 1, "one match resolves, no create row");
+        let mut exact = twins.clone();
+        exact.push(cap("warp", "Warp", None));
+        assert!(rows("warp", &exact).iter().all(|r| !matches!(r.kind, RowKind::CreateNew { .. })), "an exact match wins");
+    }
+
+    #[test]
+    fn the_message_for_a_new_agent_drops_its_leading_name() {
+        assert_eq!(message_for_new("@warp", "warp"), "");
+        assert_eq!(message_for_new("@warp, set up the repo", "warp"), "set up the repo");
+        assert_eq!(message_for_new("ask @warp to x", "warp"), "ask @warp to x");
+        assert_eq!(message_for_new("@other hi", "warp"), "@other hi");
+        assert!(new_purpose("warp", "hi\n there").contains("\"hi there\""));
     }
 
     #[test]
@@ -516,6 +588,6 @@ mod tests {
         assert_eq!(address("```\n@helm x\n```\nok", &all), None);
         assert_eq!(address("@brd ask @helm x", &all), Some(Address::Match("Board".into())), "a leading address wins");
         let twins = vec![cap("a", "Api server", None), cap("b", "Api client", None)];
-        assert_eq!(address("ask @api x", &twins), Some(Address::Ambiguous(vec!["a".into(), "b".into()])));
+        assert_eq!(address("ask @api x", &twins), Some(Address::Ambiguous { name: "api".into(), ids: vec!["a".into(), "b".into()] }));
     }
 }

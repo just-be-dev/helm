@@ -50,10 +50,22 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
             Address::Match(name) => (format!("→ {name}"), k.c.text_accent),
             Address::Create(name) => (format!("creates captain “{name}”"), k.c.warning.icon),
             Address::Archived(name) => (format!("@{name} is archived: /agent unarchive it first"), k.c.danger.icon),
-            Address::Ambiguous(ids) => (format!("matches {}: Helm will ask which", ids.join(", ")), k.c.warning.icon),
+            Address::Ambiguous { ids, .. } => (format!("matches {}: Helm will ask which", ids.join(", ")), k.c.warning.icon),
             Address::Several(names) => (format!("mentions {}: Admiral decides", names.join(", ")), k.c.warning.icon),
         };
-        actions = actions.child(text(hint).key("composer-address").font(k.ty.small).color(color).truncate().grow(1.0).shrink());
+        actions = actions.child(ui::line(text(hint).key("composer-address").font(k.ty.small).color(color)).grow(1.0).shrink());
+        if let Some(Address::Ambiguous { name, .. }) = s.mention_address() {
+            // Third choice next to the matches: a new agent by the typed name (`App::create_agent_named`).
+            actions = actions.child(
+                Button::new(format!("Create agent “{name}”"))
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .disabled(s.sending)
+                    .on_press(move |s: &mut App| s.create_agent_named(name.clone()))
+                    .build(k)
+                    .key("composer-create-agent"),
+            );
+        }
     } else if let Some(n) = &s.notice {
         // "Sent to Board.": a few seconds, then the usual hint again (`notice.rs`).
         actions = actions.child(crate::notice::line(k, "composer-notice", n, |s: &mut App| s.dismiss_notice()));
@@ -218,7 +230,7 @@ pub(in crate::view) fn mention_popup(s: &App, k: &Kit, layer: &mut Vec<El>) {
             let item = PopupItem::new(i.to_string(), r.label.clone()).description(r.description.clone());
             match r.kind {
                 RowKind::Agent { .. } => item,
-                RowKind::Create { .. } => item.leading(rune::icon(&PLUS, 14.0).color(k.c.warning.icon)),
+                RowKind::Create { .. } | RowKind::CreateNew { .. } => item.leading(rune::icon(&PLUS, 14.0).color(k.c.warning.icon)),
                 RowKind::Archived { .. } => item.leading(dot(k.c.danger.icon)),
             }
         })

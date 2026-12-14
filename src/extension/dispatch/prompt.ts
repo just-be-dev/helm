@@ -119,11 +119,19 @@ export function routeHintContent(details: RouteHintDetails, agents: readonly Rou
 			const needs = c.needsYou.length ? ` Needs the user: ${c.needsYou.join("; ")}.` : "";
 			lines.push(`- ${c.id}${alias}: ${c.name}. ${c.purpose}${headline}${needs}`);
 		}
-		lines.push(
-			details.reason === "split" || details.reason === "mentions"
-				? `If it holds separate requests for different agents, call helm_route_split with messageId ${details.messageId} and each agent's part in the user's own words. If it is one request, call helm_route with that messageId, or ask the user.`
-				: `To send it to an agent, call helm_route with messageId ${details.messageId}. If unsure, ask the user.`,
-		);
+		const ambiguousRef =
+			details.reason === "ambiguous-address" ? /^"(.+)" matches /u.exec(details.note)?.[1] : undefined;
+		if (ambiguousRef) {
+			// Nothing is named exactly that (an exact id, alias or name would have been routed), so a new agent is a third choice.
+			lines.push(
+				`Offer the user three choices: ${details.candidates?.join(" or ") ?? "one of the candidates"}, or a new agent named "${ambiguousRef}". Ask which in one short question. If they pick a candidate, call helm_route with messageId ${details.messageId}. If they want a new agent, call helm_agent_create with name "${ambiguousRef}" and the message as firstMessage (without the leading @${ambiguousRef}) with messageId ${details.messageId}; do not ask what it is for unless the message gives no hint.`,
+			);
+		} else
+			lines.push(
+				details.reason === "split" || details.reason === "mentions"
+					? `If it holds separate requests for different agents, call helm_route_split with messageId ${details.messageId} and each agent's part in the user's own words. If it is one request, call helm_route with that messageId, or ask the user.`
+					: `To send it to an agent, call helm_route with messageId ${details.messageId}. If unsure, ask the user.`,
+			);
 	}
 	return lines.join("\n");
 }
