@@ -42,6 +42,7 @@ mod network;
 mod notice;
 mod notice_actions;
 mod peek;
+mod pick;
 mod profiles;
 mod protocol;
 mod protocol_gen;
@@ -221,6 +222,8 @@ impl SceneDef {
 const SCENE_DEFS: &[SceneDef] = &[
     scene("dispatch", sample::dispatch),
     scene("mention", sample::mention),
+    scene("pick-agent", sample::pick_agent),
+    scene("pick-agent-done", sample::pick_agent_done),
     scene("mention-ambiguous", sample::mention_ambiguous),
     scene("reply", sample::reply),
     scene("stream", sample::stream),

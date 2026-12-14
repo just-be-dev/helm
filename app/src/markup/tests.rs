@@ -507,12 +507,12 @@ fn pick_takes_the_topmost_layer_over_deeper_content_under_it() {
     let rt = app(crate::sample::dialog);
     let (c, t) = ids();
     let elements = rt.elements();
-    let (x, y) = rt.find("dialog-option-1").expect("the dialog's option");
+    let (x, y) = rt.find("dialog-yes").expect("the dialog's option");
     // The content under the dialog is nested deeper than the option; the dialog still wins.
     let deeper = elements.iter().filter(|e| e.path.starts_with("kit-root/shell/") && contains(e.visible, x, y)).map(depth).max().unwrap_or(0);
     assert!(deeper > depth(&elements[under(&elements, x, y).unwrap()]), "the content under it is deeper");
     let p = pick(&elements, x, y, &c, &t).expect("the option");
-    assert_eq!(p.key.as_deref(), Some("dialog-option-1"), "{p:?}");
+    assert_eq!(p.key.as_deref(), Some("dialog-yes"), "{p:?}");
     assert_eq!(p.chain[..2], ["modal".to_string(), "dialog".to_string()], "{p:?}");
     assert_eq!(p.area, "dialog");
     // Beside the dialog, the scrim (still the modal) is under the pointer, not the shell.
@@ -531,9 +531,9 @@ fn annotating_a_dialog_keeps_it_open() {
     rt.key(toggle());
     settle(&mut rt);
     assert!(rt.state.markup.picking, "the chord works with the dialog open");
-    let (x, y) = rt.find("dialog-option-1").unwrap();
+    let (x, y) = rt.find("dialog-yes").unwrap();
     hover(&mut rt, x, y);
-    assert_eq!(rt.state.markup.hover.as_ref().and_then(|h| h.key.as_deref()), Some("dialog-option-1"));
+    assert_eq!(rt.state.markup.hover.as_ref().and_then(|h| h.key.as_deref()), Some("dialog-yes"));
     // Our outline is drawn after (over) the dialog.
     let elements = rt.elements();
     let pos = |k: &str| elements.iter().position(|e| e.path.ends_with(k) && !e.exiting);

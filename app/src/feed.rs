@@ -838,6 +838,7 @@ pub fn pane(s: &App, k: &Kit) -> El {
         let card = default_card != s.feed.is_open(item.key());
         list = list.child(item_view(s, k, item, card, offset));
     }
+    list = list.children(view::pick_items(s, k));
     if let Some(stream) = &s.stream {
         list = list.child(view::stream_view(k, &stream.text, &stream.thinking, s.tool.as_deref(), None));
     } else if s.dispatch.busy {
