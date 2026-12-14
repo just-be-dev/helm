@@ -22,6 +22,7 @@ mod dispatch;
 mod inspector;
 mod sidebar;
 mod text;
+mod usage_card;
 
 pub(crate) use dispatch::{
     activity_strip, command_frame, composer, empty_dispatch, level_color, lifecycle_mark, needs_card, pick_items, reply_tag, route_label, state_mark,
@@ -114,6 +115,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     toolbar = toolbar.trailing(crate::markup::toolbar_button(s, k));
     mention_popup(s, k, &mut layer);
     crate::peek::layer(s, k, &mut layer);
+    usage_card::layer(s, k, &mut layer);
     crate::lightbox::layer(s, k, cx, &mut layer);
     layer.extend(crate::annotate::floating(s, k, cx));
     // A select is a card in the Orchestrator feed (`view/dispatch/pick_card.rs`), not a sheet.

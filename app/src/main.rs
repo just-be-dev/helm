@@ -249,6 +249,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("usage-unavailable", sample::usage_unavailable),
     scene("usage-no-login", sample::usage_no_login),
     scene("usage-narrow", sample::usage_narrow),
+    scene("usage-card", sample::usage_card),
+    scene("usage-card-two", sample::usage_card_two),
     scene("activity", sample::activity),
     scene("needs", sample::needs),
     scene("needs-plan", sample::needs_plan),

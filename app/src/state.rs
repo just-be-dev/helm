@@ -190,6 +190,8 @@ pub struct App {
     pub media: crate::attach::Media,
     /// The hover preview of a message's images (`peek.rs`).
     pub peek: crate::peek::Peek,
+    /// The pointer is on the sidebar's usage glance: its hover card is open (`view/usage_card.rs`).
+    pub usage_hover: bool,
     /// A file drag is over the composer.
     pub drop_over: bool,
     /// An image opened larger.
@@ -281,6 +283,7 @@ impl Default for App {
             reply_target: None,
             media: Default::default(),
             peek: Default::default(),
+            usage_hover: false,
             drop_over: false,
             viewing: None,
             lightbox: Default::default(),
