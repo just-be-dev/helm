@@ -255,6 +255,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("needs", sample::needs),
     scene("needs-plan", sample::needs_plan),
     scene("needs-context", sample::needs_context),
+    scene("needs-context-narrow", sample::needs_context_narrow).size(520, 900),
     scene("needs-context-agent", sample::needs_context_agent),
     scene("needs-conversation", sample::needs_conversation),
     scene("sent", sample::sent),

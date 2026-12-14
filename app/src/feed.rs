@@ -1819,19 +1819,28 @@ fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         acts = acts.child(crate::review::review_button(k, format!("{key}-review"), move |s: &mut App| s.open_review(&thread, Some(i2.clone()))));
     }
     if expanded {
-        let mut list = col().key(format!("{key}-options")).w_full().shrink().gap(6.0).pl(20.0).pr(8.0);
+        // Every option in one wrapping row, as collapsed; what each changes in a list under it.
+        let mut opts = row().key(format!("{key}-options")).w_full().gap(6.0).pl(20.0).pr(8.0).center_y().flex_wrap();
+        let mut md = String::new();
         for (i, o) in n.item.options.iter().enumerate().take(4) {
-            let mut words = col().gap(2.0).grow(1.0).shrink().min_w(0.0);
-            if o.recommended {
-                // Text, not a badge: the column can be narrow beside a long label.
-                words = words.child(text("★ Recommended").font(k.ty.small_medium).color(k.c.text_accent).wrap_anywhere());
-            }
+            opts = opts.child(option(i, o));
             if let Some(d) = &o.description {
-                words = words.child(ui::para(text(d.clone()).font(k.ty.small).color(k.c.text_muted)).selectable(true));
+                let star = if o.recommended { " (recommended)" } else { "" };
+                md.push_str(&format!("- **{}**{star}: {d}\n", o.label));
             }
-            list = list.child(row().key(format!("{key}-choice-{i}")).w_full().gap(10.0).child(option(i, o)).child(words));
         }
-        r = r.child(list);
+        r = r.child(opts);
+        if !md.is_empty() {
+            r = r.child(
+                col()
+                    .key(format!("{key}-descriptions"))
+                    .w_full()
+                    .shrink()
+                    .pl(20.0)
+                    .pr(8.0)
+                    .child(links::markdown(md).style(compact_markdown(k)).selectable(true).build(k)),
+            );
+        }
     } else {
         for (i, o) in n.item.options.iter().enumerate().take(4) {
             acts = acts.child(option(i, o));
