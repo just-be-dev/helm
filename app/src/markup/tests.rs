@@ -699,3 +699,30 @@ fn a_failed_follow_up_keeps_the_text() {
     assert_eq!(a.turns.len(), 1);
     assert_eq!(a.follow.as_ref().map(|f| f.text.as_str()), Some("more?"));
 }
+
+#[test]
+fn popovers_stay_inside_the_window_at_every_edge_and_corner() {
+    let win = [1920.0, 1050.0];
+    let sizes = [[NOTE_W, NOTE_H], [340.0, 300.0]];
+    let (xs, ys) = ([0.0, 117.0, 960.0, 1800.0], [0.0, 400.0, 749.0, 1000.0]);
+    let rects = [[0.0, 0.0, 120.0, 50.0], [1800.0, 0.0, 120.0, 50.0], [0.0, 1000.0, 120.0, 50.0], [1800.0, 1000.0, 120.0, 50.0]];
+    let mut all: Vec<[f32; 4]> = rects.to_vec();
+    all.push([117.0, 749.0, 504.0, 301.0]); // the report: touches the bottom edge
+    all.push([0.0, 0.0, 1920.0, 1050.0]); // everything
+    all.push([600.0, 0.0, 300.0, 1050.0]); // tall
+    all.push([0.0, 300.0, 1920.0, 100.0]); // wide
+    for &x in &xs {
+        for &y in &ys {
+            all.push([x, y, 60.0, 40.0]);
+        }
+    }
+    for r in all {
+        for size in sizes {
+            let [x, y] = place_popover(r, size, win);
+            assert!(x >= 8.0 && y >= 8.0 && x + size[0] <= win[0] - 8.0 && y + size[1] <= win[1] - 8.0, "{r:?} {size:?} -> {x},{y}");
+        }
+    }
+    // Below when it fits, above when not.
+    assert_eq!(place_popover([100.0, 100.0, 50.0, 20.0], [300.0, 200.0], win)[1], 128.0);
+    assert!(place_popover([117.0, 749.0, 504.0, 301.0], [300.0, 200.0], win)[1] < 749.0 + 301.0);
+}
