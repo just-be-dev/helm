@@ -240,7 +240,8 @@ fn clicking_the_path_copies_it() {
     assert!(rt.state.artifacts.panel.as_ref().unwrap().path_copied.is_none(), "then the path again");
 }
 
-/// Esc closes the sidebar once nothing over it takes the key: the expanded document goes first.
+/// Esc closes the sidebar once nothing over it takes the key: the expanded document goes first,
+/// then the right panel.
 #[test]
 fn escape_closes_the_sidebar_last() {
     let mut rt = app();
@@ -264,6 +265,10 @@ fn escape_closes_the_sidebar_last() {
     rt.update(|s, _| s.close_image());
     settle(&mut rt);
 
+    rt.key(esc());
+    settle(&mut rt);
+    assert!(rt.state.artifacts.panel.is_none(), "then Esc closes the right panel");
+    assert!(rt.state.sidebar.is_open(), "and the sidebar stays");
     rt.key(esc());
     settle(&mut rt);
     assert!(!rt.state.sidebar.is_open(), "then Esc closes the sidebar");

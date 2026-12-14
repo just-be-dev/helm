@@ -94,11 +94,17 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.sidebar.toggle();
         return true;
     }
-    // Esc closes the open sidebar, once nothing more specific (find, zoom, fullscreen, a
+    // Esc closes the right panel first (the review, else the artifact panel, else the open
+    // thread), then the left sidebar, once nothing more specific (find, zoom, fullscreen, a
     // composer, a popover, an image or a dialog) took it.
-    if ev.key == rune::Key::Escape && s.sidebar.is_open() && s.viewing.is_none() && s.dispatch.dialogs.is_empty() {
-        s.sidebar.toggle();
-        return true;
+    if ev.key == rune::Key::Escape && s.viewing.is_none() && s.dispatch.dialogs.is_empty() {
+        if s.close_right_panel() {
+            return true;
+        }
+        if s.sidebar.is_open() {
+            s.sidebar.toggle();
+            return true;
+        }
     }
     if ev.is_command(',') {
         s.open_settings();
