@@ -86,6 +86,8 @@ export const SettingsGetResult = MutableStruct({
 	projectsRootEffective: Schema.optionalKey(Schema.String),
 	/** The app's avatar style, `app.avatars` ("dithered" or "letters"). */
 	avatars: Schema.optionalKey(Schema.String),
+	/** `app.notificationsOff`: the desktop notifications the app does not post (kinds, or "all"). */
+	notificationsOff: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 }).annotate({ identifier: "SettingsGetResult" });
 export interface SettingsGetResult extends Schema.Schema.Type<typeof SettingsGetResult> {}
 
@@ -98,6 +100,8 @@ export interface SettingsSetProjectsRootParams extends Schema.Schema.Type<typeof
 export const SettingsSetAppParams = MutableStruct({
 	/** `app.avatars`: "dithered" or "letters". */
 	avatars: Schema.optionalKey(Schema.String),
+	/** `app.notificationsOff`: replaces the list. */
+	notificationsOff: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 }).annotate({ identifier: "SettingsSetAppParams" });
 export interface SettingsSetAppParams extends Schema.Schema.Type<typeof SettingsSetAppParams> {}
 

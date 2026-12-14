@@ -102,6 +102,27 @@ describe("agent projectDir is created", () => {
 		await assert.rejects(cli.request("settings.setApp", { avatars: "blob" }), /dithered/);
 	});
 
+	it("settings.setApp stores app.notificationsOff next to avatars", async () => {
+		h = await boot(home, { plugins: [defaultSettingsPlugin] });
+		const cli = await HelmClient.connect({
+			socketPath: h.daemon.paths.socket,
+			hello: { role: "cli", client: { name: "test" } },
+			backoff: { initialMs: 20, maxMs: 100 },
+		});
+		h.clients.push(cli);
+		assert.deepEqual((await cli.request("settings.get", {})).notificationsOff, []);
+		await cli.request("settings.setApp", { avatars: "letters" });
+		const r = await cli.request("settings.setApp", { notificationsOff: ["reply", "all"] });
+		assert.deepEqual(r.notificationsOff, ["reply", "all"]);
+		assert.equal(r.avatars, "letters");
+		const app = JSON.parse(readFileSync(join(home, "config.json"), "utf8")).app;
+		assert.deepEqual(app, { avatars: "letters", notificationsOff: ["reply", "all"] });
+		await assert.rejects(
+			cli.request("settings.setApp", { notificationsOff: [1] as unknown as string[] }),
+			/Expected string|list of strings/,
+		);
+	});
+
 	it("defaults the root to ~/Code when it exists", async () => {
 		mkdirSync(join(home, "Code"));
 		h = await boot(home);

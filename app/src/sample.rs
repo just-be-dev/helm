@@ -1697,6 +1697,13 @@ pub fn agent_mcp_many(s: &mut App) {
 
 /// Settings → MCP servers (all agents): sesh off for everyone, Linear on though off in mcp.json,
 /// and agents that differ.
+/// Settings with Notifications: the master on, "Choices" and "Failures" switched off.
+pub fn settings_notifications(s: &mut App) {
+    settings(s);
+    s.settings.saved = None;
+    s.notifier.set_off(["choice".to_string(), "failure".to_string()]);
+}
+
 pub fn settings_mcp(s: &mut App) {
     settings(s);
     s.settings.saved = None;

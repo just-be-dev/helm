@@ -189,8 +189,10 @@ pub struct HelmEvent {
     pub phase: Option<String>,
     /// `dev.reload`: one line for people.
     pub text: Option<String>,
-    /// `dev.reload`: what failed (the end of the command's output).
+    /// `dev.reload`, `thread.state`: what failed (the end of the command's output).
     pub error: Option<String>,
+    /// `thread.state`: the thread's new state.
+    pub state: Option<String>,
     /// `digest.changed`: needs-you items that left the open list, as helmd recorded them.
     pub resolved: Vec<NeedsYouRecord>,
     /// `network.changed`: helmd's connectivity check.

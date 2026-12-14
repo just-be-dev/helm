@@ -154,6 +154,8 @@ pub struct App {
     pub feed: crate::feed::FeedState,
     /// The Settings view's state (`settings.rs`).
     pub settings: crate::settings::Settings,
+    /// Desktop notifications (`notify.rs`).
+    pub notifier: crate::notify::Notifier,
     /// Settings → Profiles, also read by the agent pane (`profiles.rs`).
     pub profiles: crate::profiles::Profiles,
     pub agent_settings: crate::agent_settings::AgentSettings,
@@ -224,6 +226,7 @@ impl Default for App {
     fn default() -> Self {
         App {
             client: None,
+            notifier: Default::default(),
             #[cfg(test)]
             calls: Default::default(),
             link: Link::Connecting { detail: String::new() },
@@ -453,6 +456,7 @@ impl App {
         }
         // Counts, headlines and needs-you lists come from `status`; one refresh covers a burst.
         self.refresh_status();
+        self.notify_event(event);
         if !event.resolved.is_empty()
             && let Some(history) = &mut self.needs_history
         {
@@ -595,6 +599,9 @@ impl App {
                         // The card is in Orchestrator's feed: show it.
                         self.select(View::Dispatch);
                     }
+                    // After the switch above: a card already on screen needs no banner.
+                    let screen = self.screen();
+                    self.notifier.dialog(&dialog, &screen);
                     self.dispatch.dialogs.push(dialog);
                 }
             }
@@ -634,6 +641,7 @@ impl App {
             s.status_loading = false;
             if let Ok(v) = reply {
                 s.status = Some(parse(v));
+                s.notify_status();
                 s.reattach_runs();
             }
             if std::mem::take(&mut s.status_again) {
@@ -713,6 +721,20 @@ impl App {
         if !had_cursor || read.reset || other_session {
             self.items = read.items;
         } else {
+            // Orchestrator's answer to the user's message notifies (`notify.rs`).
+            let fresh: Vec<&DispatchItem> = read.items.iter().filter(|n| !self.items.iter().any(|i| i.entry_id == n.entry_id)).collect();
+            let entries: Vec<crate::notify::Entry> = fresh
+                .iter()
+                .filter_map(|i| match i.role.as_str() {
+                    "user" if i.custom_type.is_none() => Some(crate::notify::Entry::User),
+                    "assistant" if !i.text.trim().is_empty() && i.tool_calls.as_ref().is_none_or(|t| t.is_empty()) && i.error_message.is_none() => {
+                        Some(crate::notify::Entry::Reply { id: &i.entry_id, text: &i.text })
+                    }
+                    _ => None,
+                })
+                .collect();
+            let screen = self.screen();
+            self.notifier.transcript(&entries, &screen);
             for item in read.items {
                 if !self.items.iter().any(|i| i.entry_id == item.entry_id) {
                     // Another network failure right after one: one note (helmd collapses within a read).

@@ -241,6 +241,8 @@ export const HelmConfigFile = MutableStruct({
 		MutableStruct({
 			/** Agent avatars: "dithered" (default, a mirrored dot pattern) or "letters". */
 			avatars: Schema.optionalKey(Schema.String),
+			/** Desktop notifications the app does not post: kinds by name, or "all" for the master switch. */
+			notificationsOff: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 		}),
 	),
 	/** Cloudflare, for the Orchestrator classifier (Workers AI). */
@@ -412,6 +414,7 @@ export const HelmConfig = MutableStruct({
 	/** See `HelmConfigFile.app`. */
 	app: MutableStruct({
 		avatars: Schema.String,
+		notificationsOff: Schema.mutable(Schema.Array(Schema.String)),
 	}),
 	/** Empty `clientId`/`redirectUri`/`scopes`: the built-in defaults (see `HelmConfigFile.cloudflare`). */
 	cloudflare: MutableStruct({
@@ -543,7 +546,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	},
 	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
 	projects: { root: "" },
-	app: { avatars: "dithered" },
+	app: { avatars: "dithered", notificationsOff: [] },
 	cloudflare: { oauth: { clientId: "", scopes: [], redirectUri: "" } },
 	dev: {
 		liveReload: true,
@@ -957,6 +960,9 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 				config.app.avatars = v;
 			},
 		);
+		take("app.notificationsOff", app.notificationsOff, isStringArray, (v) => {
+			config.app.notificationsOff = [...v];
+		});
 	}
 
 	const cloudflare = section("cloudflare");
