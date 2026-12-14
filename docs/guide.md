@@ -181,6 +181,16 @@ agent="Warp agent" add a --verbose flag
   matches. So `@warp` finds "Warp agent".
 - If more than one agent matches, the TUI asks "Which agent?" (Esc cancels and puts your text
   back in the editor). Without a UI, the message escalates.
+- **A partial name that fits several agents can also be a new agent.** With "Warp Permissions"
+  and "Warp Shell", `@warp` matches both and neither exactly (an exact id, alias or name
+  would win outright), so it may be a new agent called "warp". In the Helm app the hint reads
+  `matches warp-permissions, warp-shell: Helm will ask which` with a `Create agent “warp”`
+  button beside it, and the `@` popup ends with the same row: it calls `agent.create` with the
+  params auto-create builds, your message (without the leading `@warp`) as its first message
+  and your images with it; a bare `@warp` just creates the agent and opens it. When the router
+  escalates, Orchestrator's hint tells it to offer three choices (either match, or a new agent
+  with that name) and to use `helm_agent_create` if you pick the last. The terminal's
+  "Which agent?" picker still lists only the matches.
 - An `@name` or `agent=Name` that names no agent **creates that agent** and sends it your
   message as its first task; a notice in the thread says so. Its purpose starts as a placeholder
   ("Created on demand…" plus your first message), so tell Orchestrator what it owns ("release-notes

@@ -221,6 +221,7 @@ impl SceneDef {
 const SCENE_DEFS: &[SceneDef] = &[
     scene("dispatch", sample::dispatch),
     scene("mention", sample::mention),
+    scene("mention-ambiguous", sample::mention_ambiguous),
     scene("reply", sample::reply),
     scene("stream", sample::stream),
     scene("dispatch-thinking", sample::dispatch_thinking),

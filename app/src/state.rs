@@ -1103,11 +1103,65 @@ impl App {
     pub fn choose_mention(&mut self, index: usize) {
         let Some((query, rows)) = self.mention() else { return };
         let Some(row) = rows.get(index) else { return };
+        if let mention::RowKind::CreateNew { name } = &row.kind {
+            self.mention_closed = Some(self.draft.text.clone());
+            self.create_agent_named(name.clone());
+            return;
+        }
         let (range, insert) = mention::completion(&self.draft.text, self.draft.focus, &query, &row.handle);
         self.draft.set_selection(range.start, range.end);
         self.draft.insert(&insert);
         self.mention_active = 0;
         self.mention_for.clear();
+    }
+
+    /// "Create agent “name”" on an ambiguous address: `agent.create` as auto-create builds it
+    /// (`autoAgentParams`), with the composed message (the draft without its leading `@name`) and
+    /// its images as the first message. A bare `@name` creates the agent and opens it.
+    pub fn create_agent_named(&mut self, name: String) {
+        if self.sending || self.client.is_none() || !self.connected() {
+            return;
+        }
+        self.acted();
+        let message = mention::message_for_new(&self.draft.text, &name);
+        let draft = self.draft.text.clone();
+        let images = self.attachments.take();
+        let mut params = json!({ "name": name, "purpose": mention::new_purpose(&name, &message) });
+        if !message.is_empty() || !images.is_empty() {
+            params["firstMessage"] = Value::from(if !message.is_empty() {
+                message.clone()
+            } else if images.len() == 1 {
+                "(an image)".to_string()
+            } else {
+                format!("({} images)", images.len())
+            });
+            if !images.is_empty() {
+                params["images"] = Value::from(crate::attach::params(&images));
+            }
+        }
+        let bare = message.is_empty() && images.is_empty();
+        self.draft.clear();
+        self.sending = true;
+        self.dispatch_error = None;
+        self.call("agent.create", params, move |s, _, reply| {
+            s.sending = false;
+            match reply {
+                Ok(v) => {
+                    s.refresh_roster();
+                    s.read_dispatch();
+                    if bare && let Some(id) = v["agent"]["id"].as_str() {
+                        s.select(View::Agent(id.to_string()));
+                    }
+                }
+                Err(e) => {
+                    if s.draft.text.is_empty() {
+                        s.draft = TextEdit::new(draft);
+                    }
+                    s.attachments.restore(images);
+                    s.dispatch_error = Some(format!("could not create agent: {}", e.message));
+                }
+            }
+        });
     }
 
     /// What a complete leading `@name` does when sent (the hint under the Orchestrator composer).
@@ -1554,6 +1608,26 @@ mod tests {
         assert_eq!(s.mention_address(), Some(mention::Address::Match("Docs".into())));
         type_text(&mut s, "mail me@do");
         assert!(s.mention().is_none(), "an email is no mention");
+    }
+
+    #[test]
+    fn an_ambiguous_name_offers_the_create_action_and_row() {
+        let mut s = with_agents();
+        s.roster.push(AgentInfo {
+            agent: crate::protocol::Agent { id: "docs-site".into(), name: "Docs Site".into(), state: "active".into(), ..Default::default() },
+            ..Default::default()
+        });
+        s.view = View::Dispatch;
+        type_text(&mut s, "@doc check it");
+        let Some(mention::Address::Ambiguous { name, ids }) = s.mention_address() else { panic!("ambiguous") };
+        assert_eq!(name, "doc");
+        assert_eq!(ids.len(), 2);
+        type_text(&mut s, "@doc");
+        let (_, rows) = s.mention().expect("popup");
+        assert_eq!(rows.last().unwrap().kind, mention::RowKind::CreateNew { name: "doc".into() });
+        // Not connected: nothing is created and the draft stays.
+        s.create_agent_named("doc".into());
+        assert_eq!(s.draft.text, "@doc");
     }
 
     #[test]

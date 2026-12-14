@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { decideRoute, needsClassifier, type RouteAgent, readMentions } from "../../src/extension/dispatch/router.ts";
+import { routeHintContent, routeHintDetails } from "../../src/extension/dispatch/prompt.ts";
 import { findMentions } from "../../src/extension/dispatch/split.ts";
 
 const ops: RouteAgent = { id: "ops", name: "Ops", alias: "o", purpose: "Servers", needsYou: [] };
@@ -118,5 +119,21 @@ describe("decideRoute: mentions anywhere", () => {
 	it("mid-text mentions take priority over Dispatch's open question, like an address", () => {
 		const d = decideRoute({ text: "yes, and ask @ops", agents, scores: undefined, config, pendingQuestion: true });
 		assert.equal(d.action === "route" && d.agentId, "ops");
+	});
+});
+
+describe("the hint for an ambiguous address", () => {
+	it("offers the candidates and a new agent by the typed name", () => {
+		const d = route("@warp set up the repo");
+		assert.ok(d.action === "escalate");
+		const hint = routeHintContent(routeHintDetails(d, "m1", agents), agents);
+		assert.match(hint, /three choices: warp-agent or warp-ui, or a new agent named "warp"/u);
+		assert.match(hint, /helm_agent_create with name "warp"/u);
+		assert.match(hint, /helm_route with messageId m1/u);
+	});
+	it("does not for other reasons", () => {
+		const d = route("tell @ops and @board to sync");
+		assert.ok(d.action === "escalate");
+		assert.doesNotMatch(routeHintContent(routeHintDetails(d, "m1", agents), agents), /three choices/u);
 	});
 });

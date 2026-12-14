@@ -181,6 +181,24 @@ pub fn mention(s: &mut App) {
     s.draft.set_caret(2);
 }
 
+/// An ambiguous address: "@doc" fits Docs and Docs Site and no agent is named "doc", so the hint
+/// offers `Create agent "doc"` beside Send.
+pub fn mention_ambiguous(s: &mut App) {
+    dispatch(s);
+    s.roster = [("board", "Board"), ("docs", "Docs"), ("docs-site", "Docs Site")]
+        .into_iter()
+        .map(|(id, name)| {
+            let mut info = crate::protocol::AgentInfo::default();
+            info.agent.id = id.into();
+            info.agent.name = name.into();
+            info.agent.purpose = format!("{name} purpose");
+            info.agent.state = "active".into();
+            info
+        })
+        .collect();
+    s.draft = rune::TextEdit::new("@doc check the install guide");
+}
+
 pub fn stream(s: &mut App) {
     dispatch(s);
     s.items.push(serde_json::from_value(json!({ "entryId": "e9", "timestamp": "2026-11-24T17:42:00Z", "role": "user", "text": "set up a agent for the billing service in ~/code/billing" })).unwrap());
