@@ -703,6 +703,30 @@ pub fn feed_transcript(s: &mut App) {
     s.feed.transcript = true;
 }
 
+/// The feed with a failed agent run on top of today's talk: a "needs a look" card.
+pub fn feed_failed(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    feed(s);
+    let ago = |secs: i64| format_iso_ms(now_ms() - secs * 1000);
+    let mut more: Vec<DispatchItem> = serde_json::from_value(json!([
+        { "entryId": "q2", "timestamp": ago(119), "role": "helm", "customType": "helm-routed", "text": "→ Docs",
+          "details": { "messageId": "mq1", "text": "which view is the UI question about?", "agentId": "docs", "agentName": "Docs", "step": "address", "delivery": "queue" } },
+        { "entryId": "q3", "timestamp": ago(60), "role": "helm", "customType": "helm-reply", "text": "Docs: …",
+          "details": { "agentId": "docs", "agentName": "Docs", "threadId": "docs-agent", "inReplyTo": "mq1",
+                       "text": "Could not answer the UI question: the run stopped before it read the view.",
+                       "error": "529 overloaded" } }
+    ]))
+    .unwrap();
+    s.items.append(&mut more);
+    s.items.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+}
+
+/// `feed_failed` after "Got it": the card is its collapsed row.
+pub fn feed_acked(s: &mut App) {
+    feed_failed(s);
+    s.feed.acknowledge("q2");
+}
+
 /// The Orchestrator transcript with thinking: one reply's block closed, one opened, and a streaming
 /// reply whose thinking collapsed once the answer started.
 pub fn dispatch_thinking(s: &mut App) {
