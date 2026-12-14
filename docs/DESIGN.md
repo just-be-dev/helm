@@ -794,9 +794,14 @@ removes without asking; only modified and untracked files make it refuse.
 
 **Worktree seeding** (`src/daemon/supervisor/worktree-seed.ts`). Right after `git worktree add`,
 helmd gives the new worktree the ignored dependency and build directories of the checkout it was
-made from, as copy-on-write clones: APFS `clonefileat(2)` on the whole directory (one call, run
-through `/usr/bin/perl`'s `syscall`, as Node has no binding) or GNU `cp -a --reflink=always` on
-Linux. Both fail instead of copying, so another filesystem or volume gets nothing (`cp -c` is not
+made from, as copy-on-write clones: APFS `clonefileat(2)` (run through `/usr/bin/perl`'s
+`syscall`, as Node has no binding) or GNU `cp -a --reflink=always` on Linux. APFS holds the
+volume's write lock for the whole of one directory clone, so helmd clones in pieces of at most
+2000 entries (`CLONE_PIECE_ENTRIES`): a larger directory is recreated with its mode and times and
+its entries cloned the same way. In one call, a 640k-entry `node_modules` (warp-monorepo) took
+52 s, and every write on the volume (helmd's state files, the app, the editor) waited that long:
+the app froze on each thread start. In pieces it takes 85–95 s and no write waited over 70 ms.
+Both fail instead of copying, so another filesystem or volume gets nothing (`cp -c` is not
 used: it falls back to a full copy). Which directories: `seed` in `.helm/worktree.json` of the
 worktree (`false`, or a list of paths or `{ path, match }`), else detected from tracked files:
 `node_modules` next to each `package.json` with a lockfile in its directory or above, `target`

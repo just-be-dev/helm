@@ -3,16 +3,20 @@ import {
 	chmodSync,
 	cpSync,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	readlinkSync,
 	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
+	clonefileCloner,
 	type DirCloner,
 	detectSeedDirs,
 	platformCloner,
@@ -193,6 +197,52 @@ describe("worktree seeding", () => {
 		// What `cargo gc` does to stale units in the worktree's target: the source keeps its copy.
 		rmSync(join(wt, "target", "debug", "p"));
 		assert.equal(readFileSync(join(repo, "target", "debug", "p"), "utf8"), "binary");
+	});
+
+	it("clonefile in pieces: a tree larger than one piece comes out the same, links and modes included", async (t) => {
+		if (process.platform !== "darwin" || !platformCloner()) {
+			t.skip("clonefileat is macOS only");
+			return;
+		}
+		const src = join(home, "tree");
+		for (const d of ["a/b/c", "a/d", ".pnpm/x@1/node_modules/x", "ro"]) mkdirSync(join(src, d), { recursive: true });
+		for (const f of [
+			"a/b/c/1.js",
+			"a/b/c/2.js",
+			"a/b/3.js",
+			"a/d/4.js",
+			".pnpm/x@1/node_modules/x/i.js",
+			"ro/r",
+			"ro/s",
+			"ro/t",
+			"ro/u",
+		])
+			writeFileSync(join(src, f), f);
+		symlinkSync(".pnpm/x@1/node_modules/x", join(src, "x"));
+		symlinkSync("/nonexistent", join(src, "dangling"));
+		chmodSync(join(src, "a", "d", "4.js"), 0o755);
+		chmodSync(join(src, "ro"), 0o555);
+		const describe = (root: string): string[] => {
+			const out: string[] = [];
+			const walk = (rel: string): void => {
+				const st = lstatSync(join(root, rel));
+				const kind = st.isSymbolicLink() ? `-> ${readlinkSync(join(root, rel))}` : st.isDirectory() ? "dir" : "file";
+				out.push(`${rel} ${kind} ${(st.mode & 0o7777).toString(8)}`);
+				if (st.isDirectory()) for (const e of readdirSync(join(root, rel)).sort()) walk(join(rel, e));
+			};
+			walk(".");
+			return out;
+		};
+		for (const piece of [3, 1_000]) {
+			const dest = join(home, `clone-${piece}`);
+			await clonefileCloner(piece).clone(src, dest);
+			assert.deepEqual(describe(dest), describe(src), `pieces of ${piece}`);
+			assert.equal(readFileSync(join(dest, "x", "i.js"), "utf8"), ".pnpm/x@1/node_modules/x/i.js");
+			writeFileSync(join(dest, "a", "b", "3.js"), "edited");
+			assert.equal(readFileSync(join(src, "a", "b", "3.js"), "utf8"), "a/b/3.js");
+			chmodSync(join(dest, "ro"), 0o755); // so the temp home can be removed
+		}
+		chmodSync(join(src, "ro"), 0o755);
 	});
 
 	it("git-twig, when opted in: used when it works, stock git when it fails before creating anything", async () => {
