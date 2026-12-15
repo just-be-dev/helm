@@ -8,13 +8,17 @@
 import { rmSync, statSync } from "node:fs";
 import {
 	apiKeyProblem,
+	canRunOn,
+	MACHINE_ID_PATTERN,
 	PROFILE_ID_PATTERN,
+	type ProfileMachinePolicy,
 	type ProfileInfo,
 	type ProfileRecord,
 	MAIN_PROFILE_ID,
 	MAX_PROFILE_DESCRIPTION,
 	MAX_PROFILE_NAME,
 	PROVIDER_PATTERN,
+	secretRefProblem,
 } from "../../protocol/profiles.ts";
 import { ErrorCode, HelmError, invalidParams } from "../../protocol/errors.ts";
 import {
@@ -25,8 +29,10 @@ import {
 	profilesDir,
 	describeCredentials,
 	readProfiles,
+	RESERVED_PROFILE_IDS,
 	writeProfiles,
 } from "../../store/profiles.ts";
+import { ensureMachine } from "../../store/machine.ts";
 import { slugify } from "../../store/store.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { type LockOptions, type PiAuthData, readPiAuth, updatePiAuth } from "../settings/pi-auth.ts";
@@ -44,6 +50,47 @@ function text(value: unknown, what: string, max: number): string {
 	const v = value.trim();
 	if (v.length > max) throw invalidParams(`${what} is longer than ${max} characters`);
 	return v;
+}
+
+/** A policy from `profile.update`, checked; `local-only` pins this machine. */
+function machinePolicy(raw: unknown, here: string): ProfileMachinePolicy {
+	if (!raw || typeof raw !== "object") throw invalidParams("machinePolicy must be an object or null");
+	const { mode, machines } = raw as { mode?: unknown; machines?: unknown };
+	if (mode === "any") return { mode };
+	if (mode === "local-only") return { mode, machines: [here] };
+	if (mode !== "allow") throw invalidParams('machinePolicy.mode must be "any", "allow" or "local-only"');
+	if (!Array.isArray(machines) || machines.length === 0)
+		throw invalidParams("machinePolicy allow needs at least one machine id");
+	const ids: string[] = [];
+	for (const m of machines) {
+		if (typeof m !== "string" || !MACHINE_ID_PATTERN.test(m)) throw invalidParams(`"${String(m)}" is not a machine id`);
+		if (!ids.includes(m)) ids.push(m);
+	}
+	return { mode, machines: ids };
+}
+
+/** Secret references from `profile.update`, checked (names and the `<scheme>://` form; never values). */
+function secretRefs(raw: unknown): Record<string, string> {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalidParams("secrets must be an object or null");
+	const out: Record<string, string> = {};
+	for (const [name, ref] of Object.entries(raw)) {
+		if (typeof ref !== "string") throw invalidParams(`the reference of ${name} must be a string`);
+		const problem = secretRefProblem(name, ref.trim());
+		if (problem) throw invalidParams(problem);
+		out[name] = ref.trim();
+	}
+	return out;
+}
+
+function loginProviders(raw: unknown): string[] {
+	if (!Array.isArray(raw)) throw invalidParams("logins must be a list of provider names or null");
+	const out: string[] = [];
+	for (const p of raw) {
+		if (typeof p !== "string" || !PROVIDER_PATTERN.test(p))
+			throw invalidParams(`"${String(p)}" is not a provider name`);
+		if (!out.includes(p)) out.push(p);
+	}
+	return out;
 }
 
 export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugin {
@@ -99,6 +146,7 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 				throw invalidParams(
 					"id may hold lowercase letters, digits and - (at most 24), starting with a letter or digit",
 				);
+			if (RESERVED_PROFILE_IDS.includes(id)) throw invalidParams(`${id} is reserved; pick another id`);
 			if (registry.profiles.some((c) => c.id === id)) throw new HelmError(ErrorCode.Conflict, `profile ${id} exists`);
 			if (registry.profiles.some((c) => c.name.toLowerCase() === name.toLowerCase()))
 				throw new HelmError(ErrorCode.Conflict, `a profile is already named ${name}`);
@@ -127,9 +175,32 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 					throw new HelmError(ErrorCode.Conflict, `a profile is already named ${name}`);
 				record.name = name;
 			}
+			// The private fields stay off machines the policy excludes (their file is not synced there).
+			const here = ensureMachine(paths.machine).id;
+			const privateChange =
+				patch.description !== undefined || patch.secrets !== undefined || patch.logins !== undefined;
+			if (privateChange && !canRunOn(record, here))
+				throw new HelmError(
+					ErrorCode.InvalidState,
+					`${record.id} may not run on this machine (${here}); change its description, secrets and logins on a machine it allows`,
+				);
 			if (patch.description === null || patch.description === "") delete record.description;
 			else if (patch.description !== undefined)
 				record.description = text(patch.description, "description", MAX_PROFILE_DESCRIPTION);
+			if (patch.machinePolicy === null) delete record.machinePolicy;
+			else if (patch.machinePolicy !== undefined) record.machinePolicy = machinePolicy(patch.machinePolicy, here);
+			if (patch.secrets === null) delete record.secrets;
+			else if (patch.secrets !== undefined) {
+				const secrets = secretRefs(patch.secrets);
+				if (Object.keys(secrets).length > 0) record.secrets = secrets;
+				else delete record.secrets;
+			}
+			if (patch.logins === null) delete record.logins;
+			else if (patch.logins !== undefined) {
+				const logins = loginProviders(patch.logins);
+				if (logins.length > 0) record.logins = logins;
+				else delete record.logins;
+			}
 			record.updatedAt = new Date().toISOString();
 			writeProfiles(paths, registry);
 			changed(record.id);

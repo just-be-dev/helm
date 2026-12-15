@@ -6156,6 +6156,29 @@
 				"type": "null"
 			}
 		},
+		"ProfileMachinePolicy": {
+			"type": "object",
+			"properties": {
+				"mode": {
+					"type": "string",
+					"enum": [
+						"any",
+						"allow",
+						"local-only"
+					]
+				},
+				"machines": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"mode"
+			],
+			"additionalProperties": true
+		},
 		"ProfileCredentialStatus": {
 			"type": "object",
 			"properties": {
@@ -6200,6 +6223,21 @@
 				},
 				"updatedAt": {
 					"type": "string"
+				},
+				"machinePolicy": {
+					"$ref": "#/$defs/ProfileMachinePolicy"
+				},
+				"secrets": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
+				},
+				"logins": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
 				},
 				"default": {
 					"type": "boolean"
@@ -6304,6 +6342,42 @@
 							"anyOf": [
 								{
 									"type": "string"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"machinePolicy": {
+							"anyOf": [
+								{
+									"$ref": "#/$defs/ProfileMachinePolicy"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"secrets": {
+							"anyOf": [
+								{
+									"type": "object",
+									"additionalProperties": {
+										"type": "string"
+									}
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"logins": {
+							"anyOf": [
+								{
+									"type": "array",
+									"items": {
+										"type": "string"
+									}
 								},
 								{
 									"type": "null"

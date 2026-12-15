@@ -5,8 +5,12 @@
  * Personal profile."
  *
  * Storage (helmd's `src/daemon/profiles/`, `src/store/profiles.ts`):
- * - `~/.helm/profiles/profiles.json`: ids, names, descriptions and which profile is the default.
- *   No secrets.
+ * - `~/.helm/profiles/<id>.json`: the portable definition (id, name, machine policy). It travels to
+ *   every machine of the state repo, so each can say which profile an agent runs under.
+ * - `~/.helm/profiles/<id>.private.json`: the rest of the definition (description, secret
+ *   references, logins), excluded from machines the policy does not allow. References, never values.
+ * - `~/.helm/profiles/machine.local.json`: this machine's default profile and the timestamps.
+ *   Never synced. (Before portable agents all of it lived in `profiles.json`, migrated on start.)
  * - `~/.helm/profiles/<id>/`: the profile's Pi agent directory. Its `auth.json` (0600) holds the
  *   profile's credentials in Pi's own format; every other entry of Pi's agent directory
  *   (settings.json, models.json, extensions, …) is a symlink to `~/.pi/agent`, so the profile shares
@@ -49,14 +53,39 @@ export const PROFILE_PROVIDERS = [
 	{ id: "openrouter", label: "OpenRouter", login: true },
 ] as const;
 
-/** A profile as stored in profiles.json (no secrets). */
+/**
+ * Which machines may run a profile's agents (and hold their transcripts and resolve its secrets).
+ * - `any` (also: no policy at all): every machine.
+ * - `allow`: only the machine ids in `machines`.
+ * - `local-only`: only the machine the policy was set on (`machines` holds that one id); the app
+ *   shows a lock.
+ */
+export const PROFILE_POLICY_MODES = ["any", "allow", "local-only"] as const;
+export const ProfileMachinePolicy = MutableStruct({
+	mode: Schema.Literals(PROFILE_POLICY_MODES),
+	/** Machine ids (`machine.get`). Set for `allow` and `local-only`. */
+	machines: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+}).annotate({ identifier: "ProfileMachinePolicy" });
+export interface ProfileMachinePolicy extends Schema.Schema.Type<typeof ProfileMachinePolicy> {}
+
+/** A profile's definition (no secret values). */
 export const ProfileRecord = MutableStruct({
 	id: Schema.String,
 	name: Schema.String,
 	/** What it is for ("personal projects", "work at Acme"): what picks it for a new agent. */
 	description: Schema.optionalKey(Schema.String),
+	/** This machine's: when it was created here (or first seen), and last changed here. */
 	createdAt: Schema.String,
 	updatedAt: Schema.String,
+	/** Which machines may run it. Absent: any machine. */
+	machinePolicy: Schema.optionalKey(ProfileMachinePolicy),
+	/**
+	 * Secrets its children get, by name (an environment variable name such as `ANTHROPIC_API_KEY`):
+	 * a provider reference `<scheme>://<path>` (`op://Work/Anthropic/credential`), never a value.
+	 */
+	secrets: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(Schema.String))),
+	/** Providers that need a login on each machine (`anthropic`, `openai-codex`); logins never travel. */
+	logins: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 }).annotate({ identifier: "ProfileRecord" });
 export interface ProfileRecord extends Schema.Schema.Type<typeof ProfileRecord> {}
 
@@ -118,6 +147,15 @@ export const ProfileUpdateParams = MutableStruct({
 	patch: MutableStruct({
 		name: Schema.optionalKey(Schema.String),
 		description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		/**
+		 * Replaces the policy; `null` clears it (any machine). For `local-only` helmd fills in this
+		 * machine's id (`machines` is ignored). `allow` needs at least one machine.
+		 */
+		machinePolicy: Schema.optionalKey(Schema.NullOr(ProfileMachinePolicy)),
+		/** Replaces the secret references; `null` (or `{}`) clears them. */
+		secrets: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.mutableKey(Schema.String)))),
+		/** Replaces the per-machine logins; `null` (or `[]`) clears them. */
+		logins: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
 	}),
 }).annotate({ identifier: "ProfileUpdateParams" });
 export interface ProfileUpdateParams extends Schema.Schema.Type<typeof ProfileUpdateParams> {}
@@ -191,6 +229,56 @@ export function apiKeyProblem(provider: string, value: string): string | undefin
 	if (/[\s\u0000-\u001f\u007f]/u.test(value))
 		return `the ${provider} key may not contain spaces, line breaks or control characters`;
 	return undefined;
+}
+
+/** Machine ids as `machine.json` makes them (a hostname slug, maybe suffixed). */
+export const MACHINE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/u;
+
+/** Secret names: environment variable names. */
+export const SECRET_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
+
+/** Secret references: `<scheme>://<provider-specific path>`; a bare name is not one. */
+export const SECRET_REF_PATTERN = /^[a-z][a-z0-9+.-]{0,31}:\/\/\S.*$/u;
+
+/** Why a secret name/reference pair is not valid, or undefined. Never echoes the reference itself. */
+export function secretRefProblem(name: string, ref: string): string | undefined {
+	if (!SECRET_NAME_PATTERN.test(name)) return `"${name}" is not a secret name (use an environment variable name)`;
+	if (ref.length > 1024) return `the reference of ${name} is longer than 1024 characters`;
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
+	if (/[\u0000-\u001f\u007f]/u.test(ref)) return `the reference of ${name} may not contain control characters`;
+	if (!SECRET_REF_PATTERN.test(ref))
+		return `the reference of ${name} must look like <provider>://<path> (op://vault/item/field), not a value`;
+	return undefined;
+}
+
+/**
+ * May `machineId` run agents of `profile` (hold their transcripts, resolve its secrets)? Fails
+ * closed: a missing profile (its record has not reached this machine) or a policy Helm does not
+ * understand is a no. No policy, or `any`, is a yes. Pure.
+ */
+export function canRunOn(
+	profile: { machinePolicy?: { mode: string; machines?: readonly string[] } } | undefined,
+	machineId: string,
+): boolean {
+	if (!profile) return false;
+	const policy = profile.machinePolicy;
+	if (policy === undefined) return true;
+	switch (policy.mode) {
+		case "any":
+			return true;
+		case "allow":
+		case "local-only":
+			return Array.isArray(policy.machines) && policy.machines.includes(machineId);
+		default:
+			return false;
+	}
+}
+
+/** "any machine", "only on work-mbp, retro", "only on work-mbp (local)". Pure. */
+export function describeMachinePolicy(policy: ProfileMachinePolicy | undefined): string {
+	if (policy === undefined || policy.mode === "any") return "any machine";
+	const list = (policy.machines ?? []).join(", ") || "no machine";
+	return policy.mode === "local-only" ? `only on ${list} (local)` : `only on ${list}`;
 }
 
 /** Normalize a profile reference for lookup (case-insensitive id or name). */

@@ -98,7 +98,7 @@ describe("profiles: on disk", () => {
 	it("a missing or broken registry is today's behaviour: main only, the default", () => {
 		const paths = helmPaths(home, testEnv(home));
 		assert.deepEqual(readProfiles(paths), {
-			version: 1,
+			version: 2,
 			defaultId: "main",
 			profiles: [
 				{ id: "main", name: "Main", createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() },
@@ -108,7 +108,7 @@ describe("profiles: on disk", () => {
 		writeFileSync(join(home, "profiles", "profiles.json"), "{not json");
 		assert.equal(readProfiles(paths).profiles.length, 1);
 		writeProfiles(paths, {
-			version: 1,
+			version: 2,
 			defaultId: "gone",
 			profiles: [{ id: "personal", name: "Personal", createdAt: "a", updatedAt: "b" }],
 		});

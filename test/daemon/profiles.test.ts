@@ -15,6 +15,7 @@ import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/d
 import { profilesPlugin } from "../../src/daemon/profiles/index.ts";
 import { supervisorPlugin } from "../../src/daemon/supervisor/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
+import { ensureMachine } from "../../src/store/machine.ts";
 import { ErrorCode, type HelmError, type HelmEvent } from "../../src/protocol/index.ts";
 import { METHOD_ROLES } from "../../src/protocol/methods.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
@@ -135,8 +136,10 @@ describe("profiles: helmd", () => {
 		// Pi's own auth.json is untouched.
 		assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8")), { anthropic: MAIN_LOGIN });
 
-		const registry = readFileSync(join(home, "profiles", "profiles.json"), "utf8");
-		assert.equal(statSync(join(home, "profiles", "profiles.json")).mode & 0o777, 0o600);
+		const registry = ["machine.local.json", "personal.json", "personal.private.json"]
+			.map((f) => readFileSync(join(home, "profiles", f), "utf8"))
+			.join("\n");
+		assert.equal(statSync(join(home, "profiles", "machine.local.json")).mode & 0o777, 0o600);
 		const everything = [
 			registry,
 			JSON.stringify(set),
@@ -311,6 +314,55 @@ describe("profiles: helmd", () => {
 			],
 		);
 		await assert.rejects(cli.request("profile.create", { name: "personal" }), /exists|already named/u);
+	});
+
+	it("profile.update sets machine policy, secret references and logins; private fields stay off excluded machines", async () => {
+		const cli = await connect();
+		await cli.request("profile.create", { name: "Warp", description: "work" });
+		const here = ensureMachine(join(home, "machine.json")).id;
+		const local = await cli.request("profile.update", {
+			profileId: "warp",
+			patch: {
+				machinePolicy: { mode: "local-only", machines: ["ignored"] },
+				secrets: { ANTHROPIC_API_KEY: " op://Work/Anthropic/credential " },
+				logins: ["anthropic", "anthropic"],
+			},
+		});
+		assert.deepEqual(local.profile.machinePolicy, { mode: "local-only", machines: [here] });
+		assert.deepEqual(local.profile.secrets, { ANTHROPIC_API_KEY: "op://Work/Anthropic/credential" });
+		assert.deepEqual(local.profile.logins, ["anthropic"]);
+		assert.deepEqual(JSON.parse(readFileSync(join(home, "profiles", "warp.private.json"), "utf8")), {
+			description: "work",
+			secrets: { ANTHROPIC_API_KEY: "op://Work/Anthropic/credential" },
+			logins: ["anthropic"],
+		});
+
+		const refused = async (patch: Record<string, unknown>, pattern: RegExp) =>
+			assert.rejects(cli.request("profile.update", { profileId: "warp", patch } as never), (e: HelmError) => {
+				assert.match(e.message, pattern);
+				return true;
+			});
+		await refused({ secrets: { ANTHROPIC_API_KEY: "sk-ant-FAKE-value" } }, /<provider>:\/\/<path>/u);
+		await refused({ machinePolicy: { mode: "allow", machines: [] } }, /at least one machine/u);
+		await refused({ machinePolicy: { mode: "allow", machines: ["Not A Machine"] } }, /not a machine id/u);
+		await refused({ logins: ["no spaces"] }, /not a provider name/u);
+
+		const moved = await cli.request("profile.update", {
+			profileId: "warp",
+			patch: { machinePolicy: { mode: "allow", machines: ["work-mbp"] } },
+		});
+		assert.deepEqual(moved.profile.machinePolicy, { mode: "allow", machines: ["work-mbp"] });
+		await refused({ description: "x" }, /may not run on this machine/u);
+		await refused({ secrets: null }, /may not run on this machine/u);
+		const any = await cli.request("profile.update", {
+			profileId: "warp",
+			patch: { machinePolicy: null, name: "Warp 2" },
+		});
+		assert.equal(any.profile.machinePolicy, undefined);
+		const cleared = await cli.request("profile.update", { profileId: "warp", patch: { secrets: null, logins: [] } });
+		assert.equal(cleared.profile.secrets, undefined);
+		assert.equal(cleared.profile.logins, undefined);
+		await assert.rejects(cli.request("profile.create", { name: "Profiles" }), /reserved/u);
 	});
 
 	it("profile.login prepares the agent dir and says what to run; main needs no override", async () => {

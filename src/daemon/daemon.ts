@@ -16,7 +16,7 @@ import { EventLog } from "../store/event-log.ts";
 import { ensureDir, writeFileAtomic } from "../store/fs.ts";
 import { type HelmPaths, helmPaths, MAX_SOCKET_PATH_BYTES, resolveHelmHome } from "../store/paths.ts";
 import { migrateAgents } from "../store/migrate-agents.ts";
-import { migrateLegacyProfiles } from "../store/profiles.ts";
+import { migrateLegacyProfiles, migrateProfilesSplit } from "../store/profiles.ts";
 import { RoutingLog } from "../store/routing-log.ts";
 import { HelmStore } from "../store/store.ts";
 import { type Clock, systemClock } from "./clock.ts";
@@ -143,6 +143,12 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			if (moved) log.info(`profiles: ${moved}`);
 		} catch (error) {
 			log.warn(`profiles: moving the old charters directory failed: ${(error as Error).message}`);
+		}
+		try {
+			const split = migrateProfilesSplit(paths);
+			if (split) log.info(`profiles: ${split}`);
+		} catch (error) {
+			log.warn(`profiles: splitting profiles.json failed: ${(error as Error).message}`);
 		}
 		// agents/ → agents/ (docs/design/agents-rename.md, section 4). A failure stops the start:
 		// the marker lets the next start resume, and guessing on a half-moved home could lose state.

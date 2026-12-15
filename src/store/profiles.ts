@@ -1,7 +1,10 @@
 /**
- * Profiles on disk (see `src/protocol/profiles.ts`): the registry `profiles/profiles.json` and each
+ * Profiles on disk (see `src/protocol/profiles.ts`): the definitions `profiles/<id>.json` (portable:
+ * id, name, machine policy) and `profiles/<id>.private.json` (description, secret references,
+ * logins), this machine's `profiles/machine.local.json` (default id, timestamps), and each
  * profile's Pi agent directory `profiles/<id>/`. helmd writes them; the CLI only reads the
- * registry (doctor, `helm open`).
+ * registry (doctor, `helm open`). The single `profiles/profiles.json` of before is still read, and
+ * the first write (or `migrateProfilesSplit` at start) splits it and renames it `profiles.json.v1`.
  *
  * A profile's agent directory holds its own `auth.json` (0600) and a symlink to every other entry of
  * Pi's shared agent directory (`~/.pi/agent`): settings, models, extensions, MCP config and the
@@ -17,6 +20,7 @@ import {
 	readFileSync,
 	readlinkSync,
 	renameSync,
+	rmSync,
 	symlinkSync,
 	unlinkSync,
 } from "node:fs";
@@ -24,9 +28,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
 	type ProfileCredentialStatus,
+	type ProfileMachinePolicy,
 	type ProfileRecord,
 	MAIN_PROFILE_ID,
 	MAIN_PROFILE_NAME,
+	PROFILE_ID_PATTERN,
+	PROFILE_POLICY_MODES,
 } from "../protocol/profiles.ts";
 import { readJson, writeJsonAtomic } from "./fs.ts";
 import type { HelmPaths } from "./paths.ts";
@@ -45,12 +52,12 @@ export function piAgentDir(env: NodeJS.ProcessEnv): string {
 /** The environment variable Pi reads its agent directory from. */
 export const PI_AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
-/** profiles.json. */
+/** Every profile with this machine's default; read from the files above. */
 export interface ProfileRegistry {
-	version: 1;
+	version: 2;
 	defaultId: string;
 	profiles: ProfileRecord[];
-	/** Set (not stored) when profiles.json exists but cannot be read: helmd then refuses changes. */
+	/** Set (not stored) when a profile file exists but cannot be read: helmd then refuses changes. */
 	problem?: string;
 }
 
@@ -58,8 +65,50 @@ export function profilesDir(paths: HelmPaths): string {
 	return join(paths.home, "profiles");
 }
 
+/** The single registry of before the split (legacy, read until migrated). */
 export function profilesJsonPath(paths: HelmPaths): string {
 	return join(profilesDir(paths), "profiles.json");
+}
+
+/** A profile's portable definition. */
+export function profilePublicPath(paths: HelmPaths, profileId: string): string {
+	return join(profilesDir(paths), `${profileId}.json`);
+}
+
+/** The part of a definition machines outside its policy never get. */
+export function profilePrivatePath(paths: HelmPaths, profileId: string): string {
+	return join(profilesDir(paths), `${profileId}.private.json`);
+}
+
+/** This machine's default profile and timestamps; never synced. */
+export function profilesLocalPath(paths: HelmPaths): string {
+	return join(profilesDir(paths), PROFILES_LOCAL_FILE);
+}
+
+export const PROFILES_LOCAL_FILE = "machine.local.json";
+
+/** Ids a profile may not take: their `<id>.json` is another file. */
+export const RESERVED_PROFILE_IDS: readonly string[] = ["profiles"];
+
+/** machine.local.json. */
+interface LocalProfiles {
+	version: 2;
+	defaultId: string;
+	profiles: Record<string, { createdAt: string; updatedAt: string }>;
+}
+
+/** profiles/<id>.json. */
+interface PublicProfile {
+	id: string;
+	name: string;
+	machinePolicy?: ProfileMachinePolicy;
+}
+
+/** profiles/<id>.private.json. */
+interface PrivateProfile {
+	description?: string;
+	secrets?: Record<string, string>;
+	logins?: string[];
 }
 
 /**
@@ -88,47 +137,230 @@ function mainRecord(): ProfileRecord {
 	return { id: MAIN_PROFILE_ID, name: MAIN_PROFILE_NAME, createdAt: at, updatedAt: at };
 }
 
-/**
- * The registry, with `main` always first and present, and a default that exists. A missing or
- * unreadable file is the registry of today's behaviour: only `main`, the default.
- */
-export function readProfiles(paths: HelmPaths): ProfileRegistry {
-	let raw: Partial<ProfileRegistry> | undefined;
-	let problem: string | undefined;
-	try {
-		raw = readJson<Partial<ProfileRegistry>>(profilesJsonPath(paths));
-	} catch (error) {
-		problem = `${profilesJsonPath(paths)} cannot be read (${(error as Error).message}); fix or move it`;
-	}
-	const profiles: ProfileRecord[] = [];
-	const seen = new Set<string>();
-	// Compat: a registry written before the rename lists them under `charters`.
-	const legacy = (raw as { charters?: unknown } | undefined)?.charters;
-	const list = Array.isArray(raw?.profiles) ? raw.profiles : Array.isArray(legacy) ? (legacy as ProfileRecord[]) : [];
-	for (const c of list) {
-		if (!c || typeof c !== "object" || typeof c.id !== "string" || typeof c.name !== "string" || seen.has(c.id))
-			continue;
-		seen.add(c.id);
-		const record: ProfileRecord = {
-			id: c.id,
-			name: c.name,
-			createdAt: typeof c.createdAt === "string" ? c.createdAt : new Date(0).toISOString(),
-			updatedAt: typeof c.updatedAt === "string" ? c.updatedAt : new Date(0).toISOString(),
-		};
-		if (typeof c.description === "string" && c.description.trim()) record.description = c.description;
-		profiles.push(record);
-	}
-	if (!seen.has(MAIN_PROFILE_ID)) profiles.unshift(mainRecord());
-	else profiles.sort((a, b) => (a.id === MAIN_PROFILE_ID ? -1 : b.id === MAIN_PROFILE_ID ? 1 : 0));
-	const defaultId = typeof raw?.defaultId === "string" && seen.has(raw.defaultId) ? raw.defaultId : MAIN_PROFILE_ID;
-	return problem ? { version: 1, defaultId, profiles, problem } : { version: 1, defaultId, profiles };
+const EPOCH = new Date(0).toISOString();
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-/** helmd only. */
+/**
+ * A stored policy as Helm understands it. Anything else (an unknown mode, a broken list) reads as
+ * "allow no machine": a policy that cannot be read must not open a profile to every machine.
+ */
+function readPolicy(raw: unknown): ProfileMachinePolicy | undefined {
+	if (raw === undefined) return undefined;
+	const closed: ProfileMachinePolicy = { mode: "allow", machines: [] };
+	if (!isRecord(raw) || !(PROFILE_POLICY_MODES as readonly unknown[]).includes(raw.mode)) return closed;
+	const mode = raw.mode as ProfileMachinePolicy["mode"];
+	if (mode === "any") return { mode };
+	if (!Array.isArray(raw.machines) || raw.machines.some((m) => typeof m !== "string")) return closed;
+	return { mode, machines: [...new Set(raw.machines as string[])] };
+}
+
+function readSecrets(raw: unknown): Record<string, string> | undefined {
+	if (!isRecord(raw)) return undefined;
+	const out: Record<string, string> = {};
+	for (const [name, ref] of Object.entries(raw)) if (typeof ref === "string") out[name] = ref;
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function readLogins(raw: unknown): string[] | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const out = [...new Set(raw.filter((p): p is string => typeof p === "string"))];
+	return out.length > 0 ? out : undefined;
+}
+
+/** The private fields of a record, when it has any. */
+function privatePart(record: ProfileRecord): PrivateProfile | undefined {
+	const out: PrivateProfile = {};
+	if (record.description !== undefined && record.description.trim() !== "") out.description = record.description;
+	if (record.secrets && Object.keys(record.secrets).length > 0) out.secrets = { ...record.secrets };
+	if (record.logins && record.logins.length > 0) out.logins = [...record.logins];
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function publicPart(record: ProfileRecord): PublicProfile {
+	const out: PublicProfile = { id: record.id, name: record.name };
+	if (record.machinePolicy !== undefined) out.machinePolicy = record.machinePolicy;
+	return out;
+}
+
+/** The ids with a definition file in `profiles/`. */
+function definitionIds(dir: string): string[] {
+	let names: string[];
+	try {
+		names = readdirSync(dir);
+	} catch {
+		return [];
+	}
+	const ids: string[] = [];
+	for (const name of names) {
+		if (!name.endsWith(".json")) continue;
+		const id = name.slice(0, -".json".length);
+		if (PROFILE_ID_PATTERN.test(id) && !RESERVED_PROFILE_IDS.includes(id)) ids.push(id);
+	}
+	return ids.sort();
+}
+
+/** Is this parsed profiles.json the single registry of before the split? */
+function isLegacyRegistry(raw: unknown): raw is { defaultId?: unknown; profiles?: unknown; charters?: unknown } {
+	return isRecord(raw) && (Array.isArray(raw.profiles) || Array.isArray(raw.charters));
+}
+
+/**
+ * The registry, with `main` always first and present, and a default that exists. Without any file
+ * it is the registry of today's behaviour: only `main`, the default. Definitions in
+ * `<id>.json`/`<id>.private.json` win over the legacy `profiles.json`; this machine's default and
+ * timestamps come from `machine.local.json` (else the legacy file; else the epoch). A profile
+ * whose private file is not here (its policy excludes this machine) reads without description,
+ * secrets and logins.
+ */
+export function readProfiles(paths: HelmPaths): ProfileRegistry {
+	const problems: string[] = [];
+	const read = (path: string): unknown => {
+		try {
+			return readJson<unknown>(path);
+		} catch (error) {
+			problems.push(`${path} cannot be read (${(error as Error).message}); fix or move it`);
+			return undefined;
+		}
+	};
+	const byId = new Map<string, ProfileRecord>();
+	const order: string[] = [];
+	const put = (record: ProfileRecord): void => {
+		if (!byId.has(record.id)) order.push(record.id);
+		byId.set(record.id, record);
+	};
+
+	// Legacy: the one registry of before the split (lists under `charters` before the rename).
+	const legacy = read(profilesJsonPath(paths));
+	let defaultId: unknown;
+	if (isLegacyRegistry(legacy)) {
+		defaultId = legacy.defaultId;
+		const list = Array.isArray(legacy.profiles) ? legacy.profiles : (legacy.charters as unknown[]);
+		for (const c of list) {
+			if (!isRecord(c) || typeof c.id !== "string" || typeof c.name !== "string" || byId.has(c.id)) continue;
+			const record: ProfileRecord = {
+				id: c.id,
+				name: c.name,
+				createdAt: typeof c.createdAt === "string" ? c.createdAt : EPOCH,
+				updatedAt: typeof c.updatedAt === "string" ? c.updatedAt : EPOCH,
+			};
+			if (typeof c.description === "string" && c.description.trim()) record.description = c.description;
+			put(record);
+		}
+	}
+
+	const rawLocal = read(profilesLocalPath(paths));
+	const local = isRecord(rawLocal) ? rawLocal : undefined;
+	if (local && typeof local.defaultId === "string") defaultId = local.defaultId;
+	const stamps = local && isRecord(local.profiles) ? local.profiles : {};
+
+	for (const id of definitionIds(profilesDir(paths))) {
+		const pub = read(profilePublicPath(paths, id));
+		if (pub === undefined) continue;
+		if (!isRecord(pub) || pub.id !== id || typeof pub.name !== "string") {
+			problems.push(
+				`${profilePublicPath(paths, id)} is not a profile definition (id ${id} and a name); fix or move it`,
+			);
+			continue;
+		}
+		const before = byId.get(id);
+		const record: ProfileRecord = {
+			id,
+			name: pub.name,
+			createdAt: before?.createdAt ?? EPOCH,
+			updatedAt: before?.updatedAt ?? EPOCH,
+		};
+		const policy = readPolicy(pub.machinePolicy);
+		if (policy) record.machinePolicy = policy;
+		const priv = read(profilePrivatePath(paths, id));
+		if (isRecord(priv)) {
+			if (typeof priv.description === "string" && priv.description.trim()) record.description = priv.description;
+			const secrets = readSecrets(priv.secrets);
+			if (secrets) record.secrets = secrets;
+			const logins = readLogins(priv.logins);
+			if (logins) record.logins = logins;
+		} else if (priv === undefined && before?.description !== undefined) record.description = before.description;
+		put(record);
+	}
+
+	for (const id of order) {
+		const stamp = stamps[id];
+		const record = byId.get(id);
+		if (!record || !isRecord(stamp)) continue;
+		if (typeof stamp.createdAt === "string") record.createdAt = stamp.createdAt;
+		if (typeof stamp.updatedAt === "string") record.updatedAt = stamp.updatedAt;
+	}
+
+	const profiles = order.map((id) => byId.get(id) as ProfileRecord);
+	if (!byId.has(MAIN_PROFILE_ID)) profiles.unshift(mainRecord());
+	else profiles.sort((a, b) => (a.id === MAIN_PROFILE_ID ? -1 : b.id === MAIN_PROFILE_ID ? 1 : 0));
+	const def = typeof defaultId === "string" && byId.has(defaultId) ? defaultId : MAIN_PROFILE_ID;
+	const registry: ProfileRegistry = { version: 2, defaultId: def, profiles };
+	if (problems.length > 0) registry.problem = problems.join("; ");
+	return registry;
+}
+
+/** Write JSON only when it changed, so a state repo sees no churn. */
+function writeIfChanged(path: string, value: unknown): void {
+	const next = `${JSON.stringify(value, null, 2)}\n`;
+	try {
+		if (readFileSync(path, "utf8") === next) return;
+	} catch {
+		// missing: write it
+	}
+	writeJsonAtomic(path, value, { mode: 0o600 });
+}
+
+/**
+ * helmd only. Writes each profile's definition files (the private one only when the profile has
+ * private fields, and removed when it no longer does), this machine's `machine.local.json`, and
+ * removes the files of profiles no longer in the registry. Retires a legacy `profiles.json` to
+ * `profiles.json.v1`.
+ */
 export function writeProfiles(paths: HelmPaths, registry: ProfileRegistry): void {
-	mkdirSync(profilesDir(paths), { recursive: true, mode: 0o700 });
-	const { problem: _problem, ...stored } = registry;
-	writeJsonAtomic(profilesJsonPath(paths), stored, { mode: 0o600 });
+	const dir = profilesDir(paths);
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const ids = new Set<string>();
+	const local: LocalProfiles = { version: 2, defaultId: registry.defaultId, profiles: {} };
+	for (const record of registry.profiles) {
+		ids.add(record.id);
+		local.profiles[record.id] = { createdAt: record.createdAt, updatedAt: record.updatedAt };
+		// `main` as Pi left it needs no file; one with a policy (or renamed) gets one like the rest.
+		const pub = publicPart(record);
+		const plainMain =
+			record.id === MAIN_PROFILE_ID &&
+			pub.machinePolicy === undefined &&
+			pub.name === MAIN_PROFILE_NAME &&
+			!existsSync(profilePublicPath(paths, record.id));
+		if (!plainMain) writeIfChanged(profilePublicPath(paths, record.id), pub);
+		const priv = privatePart(record);
+		if (priv) writeIfChanged(profilePrivatePath(paths, record.id), priv);
+		else rmSync(profilePrivatePath(paths, record.id), { force: true });
+	}
+	for (const id of definitionIds(dir)) {
+		if (ids.has(id)) continue;
+		rmSync(profilePublicPath(paths, id), { force: true });
+		rmSync(profilePrivatePath(paths, id), { force: true });
+	}
+	writeIfChanged(profilesLocalPath(paths), local);
+	const legacy = profilesJsonPath(paths);
+	if (existsSync(legacy)) renameSync(legacy, `${legacy}.v1`);
+}
+
+/**
+ * Split the legacy `profiles/profiles.json` into the per-profile files and `machine.local.json`
+ * (helmd, at start). Existing profiles get no machine policy, i.e. any machine. Nothing happens
+ * without a legacy file, or when it cannot be read (it stays, and changes are refused until fixed).
+ * Returns what it did, for the log.
+ */
+export function migrateProfilesSplit(paths: HelmPaths): string | undefined {
+	if (!existsSync(profilesJsonPath(paths))) return undefined;
+	const registry = readProfiles(paths);
+	if (registry.problem) return undefined;
+	writeProfiles(paths, registry);
+	return `split profiles.json into ${registry.profiles.map((p) => `${p.id}.json`).join(", ")} and ${PROFILES_LOCAL_FILE}`;
 }
 
 /** The agent directory of a profile: Pi's own for `main`, else `profiles/<id>/`. */

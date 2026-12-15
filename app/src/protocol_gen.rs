@@ -927,6 +927,9 @@ pub struct ProfileInfo {
     pub description: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    pub machine_policy: Option<ProfileMachinePolicy>,
+    pub secrets: BTreeMap<String, String>,
+    pub logins: Vec<String>,
     pub default: bool,
     pub builtin: bool,
     pub agent_dir: String,
@@ -940,6 +943,14 @@ pub struct ProfileInfo {
 pub struct ProfileListResult {
     pub profiles: Vec<ProfileInfo>,
     pub default_id: String,
+}
+
+/// `ProfileMachinePolicy`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProfileMachinePolicy {
+    pub mode: String,
+    pub machines: Vec<String>,
 }
 
 /// `ReplyQuestion`.

@@ -292,7 +292,7 @@ async function authStatus(pi: string, env: NodeJS.ProcessEnv, provider: string):
 /**
  * Per-profile readiness: for each profile (when any besides \`main\` exists), whether its agent
  * directory exists and Pi finds credentials there for the providers of the configured agent and
- * thread models. Reads profiles.json; changes nothing.
+ * thread models. Reads the profile files; changes nothing.
  */
 export async function profileChecks(io: CliIO, pi: string, config: HelmConfig): Promise<Check[]> {
 	const paths = cliPaths(io);

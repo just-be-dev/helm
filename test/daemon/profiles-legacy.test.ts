@@ -100,13 +100,12 @@ describe("profiles: compat with charters", () => {
 		assert.equal(existsSync(legacy), false);
 		const dir = join(home, "profiles");
 		assert.equal(existsSync(join(dir, "charters.json")), false);
-		const stored = JSON.parse(readFileSync(join(dir, "profiles.json"), "utf8"));
-		assert.deepEqual(
-			stored.profiles.map((p: { id: string }) => p.id),
-			["main", "personal"],
-		);
-		assert.equal(stored.charters, undefined);
-		assert.equal(stored.defaultId, "personal");
+		// Then split (portable agents P0-4): one definition per profile, this machine's default apart.
+		assert.equal(existsSync(join(dir, "profiles.json")), false);
+		assert.equal(JSON.parse(readFileSync(join(dir, "personal.json"), "utf8")).id, "personal");
+		const local = JSON.parse(readFileSync(join(dir, "machine.local.json"), "utf8"));
+		assert.deepEqual(Object.keys(local.profiles), ["main", "personal"]);
+		assert.equal(local.defaultId, "personal");
 		const link = join(dir, "personal", "settings.json");
 		assert.ok(lstatSync(link).isSymbolicLink());
 		assert.equal(readlinkSync(link), join(agentDir, "settings.json"));
