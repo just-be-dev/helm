@@ -1465,7 +1465,7 @@ pub(crate) fn conversation_action(k: &Kit, key: &str, agent_id: &str, item: &cra
     let source = item.source.clone()?;
     let cid = agent_id.to_string();
     Some(
-        icon_action(&CONVERSATION, "Open conversation", "Open the conversation at the turn that asked this")
+        icon_action(&OPEN, "Open conversation", "Open the conversation at the turn that asked this")
             .on_press(move |s: &mut App| s.open_need_source(&cid, &source))
             .build(k)
             .key(format!("{key}-conversation")),
@@ -2148,7 +2148,7 @@ pub(crate) fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El 
         let c2 = cid.clone();
         acts = acts.child(
             small_button("Open conversation", ButtonVariant::GhostMuted)
-                .icon(&CONVERSATION)
+                .icon(&OPEN)
                 .help("The captain's conversation, at the turn that asked this")
                 .on_press(move |s: &mut App| s.open_need_source(&c2, &source))
                 .build(k)
