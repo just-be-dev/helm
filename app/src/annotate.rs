@@ -1124,7 +1124,7 @@ static COMMENT: Icon = Icon {
     body: r#"<path d="M3 4.5C3 3.67 3.67 3 4.5 3H11.5C12.33 3 13 3.67 13 4.5V9.5C13 10.33 12.33 11 11.5 11H7L4.5 13V11C3.67 11 3 10.33 3 9.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };
 
-/// The header's "Comment on document" icon, for a document that takes comments.
+/// The comment bar's "Comment on document" icon, for a document that takes comments.
 pub fn comment_button(k: &Kit, p: &Panel) -> Option<El> {
     commentable(p)?;
     let mut b = IconButton::new(&COMMENT)
@@ -1147,7 +1147,8 @@ pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
     let drafts = n.drafts().count();
     let decisions = p.decisions.drafts();
     let d = &p.decisions;
-    if drafts + decisions == 0 && !(d.loaded && d.total > 0) && n.error.is_none() && n.sent_note.is_none() {
+    let button = comment_button(k, p);
+    if button.is_none() && drafts + decisions == 0 && !(d.loaded && d.total > 0) && n.error.is_none() && n.sent_note.is_none() {
         return None;
     }
     let mut r = row().key("comment-actions").w_full().gap(6.0).center_y().child(el_grow());
@@ -1167,6 +1168,9 @@ pub fn bar(s: &App, k: &Kit, p: &Panel) -> Option<El> {
                 .build(k)
                 .key("comments-send"),
         );
+    }
+    if let Some(b) = button {
+        r = r.child(b);
     }
     let mut c = col().key("comment-bar").w_full().gap(6.0).px(12.0).pb(8.0).child(r);
     if let Some(e) = &n.error {

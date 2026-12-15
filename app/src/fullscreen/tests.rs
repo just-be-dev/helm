@@ -335,6 +335,10 @@ fn the_document_comment_floats_under_its_button() {
     assert!(rt.state.artifacts.full.seen.get().offset > 200.0, "scrolled far down");
     press(&mut rt, "comment-note");
     let (bx, by) = rt.find("comment-note").expect("the button");
+    let (_, ay) = rt.find("comment-actions").expect("the button lives in the comment bar");
+    assert!((by - ay).abs() < 20.0, "in the comment bar's actions row: {by} vs {ay}");
+    let (_, hy) = rt.find("artifact-full-bar").expect("the top bar");
+    assert!(by > hy + 20.0, "not in the top bar: {by} vs {hy}");
     let (px, py) = rt.find(crate::annotate::DOC_POPOVER_KEY).expect("the popover is on screen");
     assert!(px >= 0.0 && py >= 0.0 && px < 1400.0 && py < 900.0, "({px}, {py}) inside the window");
     assert!(py > by && py - by < 200.0, "under the button: {py} vs {by}");
