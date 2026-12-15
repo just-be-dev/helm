@@ -251,11 +251,7 @@ fn usage_glance(s: &App, k: &Kit) -> El {
         let mut stack = col().key("usage-bars").w_full().gap(1.0);
         for (i, b) in g.bars.iter().enumerate() {
             let ink = crate::costs::sub_color(k, b.hue);
-            let tick = match b.level {
-                Level::Low => k.c.warning.icon,
-                Level::Critical => k.c.danger.icon,
-                _ => k.c.text_muted,
-            };
+            let tick = tick_tone(k, b.level);
             let shape = crate::dither::thin_pace_bar(w, THIN_H, b.pace.used / 100.0, b.pace.elapsed, ink, k.c.text_faint, tick);
             stack = stack.child(rune::canvas(shape).key(format!("usage-bar-{i}")).w_full().h(THIN_H).help(b.tip.clone()));
         }
@@ -281,8 +277,18 @@ fn usage_glance(s: &App, k: &Kit) -> El {
     c
 }
 
+/// The tick's colour on a stacked bar: its level's tone (shared with the hover card's bars).
+pub(super) fn tick_tone(k: &Kit, level: crate::allowance::Level) -> Color {
+    use crate::allowance::Level;
+    match level {
+        Level::Low => k.c.warning.icon,
+        Level::Critical => k.c.danger.icon,
+        _ => k.c.text_muted,
+    }
+}
+
 /// A stacked bar's height: two rows of dots and the tick.
-const THIN_H: f32 = 6.0;
+pub(super) const THIN_H: f32 = 6.0;
 
 /// The pace bar's height: four rows of dots and the tick above and below them.
 const BAR_H: f32 = 12.0;
