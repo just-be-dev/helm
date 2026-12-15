@@ -113,7 +113,6 @@ export function notesTool(ctx: { drivePath: () => Promise<string> }) {
 \`read\`: the whole file, one \`section\`, or its last \`tail\` lines.
 
 To restructure or rewrite NOTES.md (drop stale lines, reorganize the plan), use edit/write on the file.`,
-		promptSnippet: "Append a line to NOTES.md (optionally under a section) or read it",
 		parameters: Type.Object({
 			action: stringEnum(["append", "read"] as const),
 			text: Type.Optional(Type.String({ description: "For append: the line(s) to add." })),

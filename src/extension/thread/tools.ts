@@ -36,10 +36,7 @@ function report(ctx: ThreadToolContext) {
 	return defineHelmTool({
 		name: "report",
 		label: "Report",
-		description: `Save a write-up as a Markdown file in your agent's Drive (reports/), for material too long for your final message: detailed findings, research notes, an analysis, a list of failures with logs. (A deliverable the user should read or see, such as a design doc or a diagram, is an artifact: use artifact_publish.) Your agent is not told when you save it: Helm only lists the file's path under the report your agent gets when your turn ends.
-
-So this does not replace your final message: still end your turn with a short report that says what the file holds and gives its path. Write the file for a reader who did not watch you work.`,
-		promptSnippet: "Save a long write-up (findings, research, logs) to the agent's Drive",
+		description: `Save a Markdown write-up too long for your final message (findings, research notes, failure logs) in your agent's Drive (reports/). Your agent is not told: Helm lists the file's path under the report your agent gets when your turn ends, so still end your turn with a short report naming the file. A deliverable for the user is an artifact (artifact_publish) instead.`,
 		parameters: Type.Object({
 			title: Type.String({ description: 'Short title, e.g. "Flaky e2e test: root cause".' }),
 			body: Type.String({ description: "The report, in Markdown." }),
@@ -57,10 +54,7 @@ function askAgent(ctx: ThreadToolContext) {
 	return defineHelmTool({
 		name: "ask_agent",
 		label: "Ask agent",
-		description: `Ask your agent a question you cannot answer yourself: a decision that is not yours (unclear requirement, a choice with real tradeoffs, a destructive or irreversible step, a change of scope) or something you lack (access, credentials, information only they have). Your thread is marked as waiting for input and the agent is told.
-
-After calling ask_agent, stop working on what depends on the answer and end your turn with a short message that restates the question and the options you see. The answer arrives as your next message. Do not ask about things you can find out or reasonably decide yourself.`,
-		promptSnippet: "Ask your agent for a decision you should not make yourself, then end your turn",
+		description: `Ask your agent for a decision that is not yours (unclear requirement, real tradeoffs, a destructive or irreversible step, a change of scope) or for something you lack (access, credentials). Marks your thread as waiting for input. Then stop work that depends on it and end your turn restating the question and the options; the answer is your next message. Do not ask what you can find out or decide yourself.`,
 		parameters: Type.Object({
 			question: Type.String({ description: "The question, with the options you see and what you recommend." }),
 		}),
@@ -111,8 +105,7 @@ function reviewSkeleton(ctx: ThreadToolContext) {
 	return defineHelmTool({
 		name: REVIEW_SKELETON_TOOL_NAME,
 		label: "Review skeleton",
-		description: `Get the deterministic skeleton of your branch for a review guide: the whole diff of your branch against its base (all commits together), every hunk with its id, line counts, a short excerpt, and the classifier's \`mechanical\` tag (generated, lockfile, snapshot, rename, whitespace, docs, repeated edits). Call it before review_guide; the guide references these hunk ids only.`,
-		promptSnippet: "Get your branch's diff skeleton (hunk ids) before writing a review guide",
+		description: `Your branch's whole diff against its base as hunk ids, line counts, short excerpts and \`mechanical\` tags. Call it before review_guide, which references these ids only.`,
 		parameters: Type.Object({}),
 		async execute() {
 			const request: { threadId?: string } = {};
@@ -137,8 +130,7 @@ function reviewGuide(ctx: ThreadToolContext) {
 	return defineHelmTool({
 		name: REVIEW_GUIDE_TOOL_NAME,
 		label: "Review guide",
-		description: `Submit the review guide for your branch: your story of the whole branch diff, which the user follows in the Helm app's review view. Call review_skeleton first and reference its hunk ids only (never paste diff text). helmd checks the guide against the real diff: every id must exist and appear once, at most ${REVIEW_LIMITS.groups} groups of at most ${REVIEW_LIMITS.hunksPerGroup} hunks, and a hunk the classifier did not tag mechanical cannot go into \`mechanical\`. Hunks you leave out land in an "Unassigned" group. When it is refused, the result lists every error: fix them and submit once more.`,
-		promptSnippet: "Submit your branch's review guide (groups of hunk ids, overview, checks) before reporting it ready",
+		description: `Submit your branch's review guide, which the user follows in the Helm app: hunk ids from review_skeleton only (no diff text), each id once, at most ${REVIEW_LIMITS.groups} groups of at most ${REVIEW_LIMITS.hunksPerGroup} hunks; only hunks tagged mechanical may go in \`mechanical\`; hunks left out land in "Unassigned". A refusal lists every error: fix them and submit again.`,
 		parameters: Type.Object({
 			head: Type.String({ description: "The head sha review_skeleton returned." }),
 			title: Type.String({ description: `Short title (at most ${REVIEW_LIMITS.title} characters).` }),
@@ -198,8 +190,7 @@ function reviewReply(ctx: ThreadToolContext) {
 	return defineHelmTool({
 		name: REVIEW_REPLY_TOOL_NAME,
 		label: "Reply on review",
-		description: `Answer a question the user left as a review comment on your branch (a "[helm] The user left … review comment" message; each comment's id is in brackets). The answer shows under the comment in the Helm app's review view. A comment that asks for a change is addressed on the branch instead; reply only when it asks something, or to say briefly how you addressed it.`,
-		promptSnippet: "Answer the user's question on a review comment, shown under the comment",
+		description: `Answer a review comment on your branch (from a "[helm] The user left … review comment" message; ids in brackets); shown under the comment. Address a change request on the branch; reply only to a question, or briefly to say how you addressed it.`,
 		parameters: Type.Object({
 			commentId: Type.String({ description: "The comment id, from the message that carried it." }),
 			text: Type.String({ description: "Your answer, in markdown." }),
@@ -223,10 +214,7 @@ function progress(ctx: ThreadToolContext) {
 	return defineHelmTool({
 		name: PROGRESS_TOOL_NAME,
 		label: "Progress",
-		description: `Show the user a one-line status of your work in the Helm app, e.g. "plan made: 3 files to change", "first build green", "tests green, taking screenshot". Optionally attach an image (a first screenshot), shown as a thumbnail. Only the latest line is kept.
-
-Call it at milestones (plan made, first build green, tests green, screenshot taken), not for every step. It is for the user only: your agent is not woken or told, so it does not replace your final report.`,
-		promptSnippet: "Show the user a one-line progress status (optionally a screenshot) at milestones",
+		description: `Show the user a one-line status in the Helm app at milestones (plan made, first build green, tests green), optionally with an image shown as a thumbnail. Only the latest line is kept; your agent is not told, so it does not replace your report.`,
 		parameters: Type.Object({
 			text: Type.String({ description: 'One short line, e.g. "tests green, taking screenshot".' }),
 			image: Type.Optional(

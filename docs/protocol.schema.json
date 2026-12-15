@@ -1733,6 +1733,18 @@
 								"type": "string"
 							}
 						},
+						"threadSkills": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"agentExcludeTools": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
 						"mcp": {
 							"$ref": "#/$defs/PiMcpConfig"
 						},
@@ -16240,6 +16252,18 @@
 							}
 						},
 						"threadExcludeSkills": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"threadSkills": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"agentExcludeTools": {
 							"type": "array",
 							"items": {
 								"type": "string"

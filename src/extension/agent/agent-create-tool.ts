@@ -44,10 +44,7 @@ export function agentCreate(ctx: { client: ClientSource; profileClassifier?: Pro
 	return defineHelmTool({
 		name: AGENT_CREATE_TOOL_NAME,
 		label: "Create agent",
-		description: `Create a new agent: a long-lived agent that owns one area of work, with its own Drive, digest and threads, shown to the user like any agent. Use it when the user asks for a new long-lived area of work (a new project, a new standing responsibility) or clearly wants one; never to split your own work, which belongs in your threads. Check agent_list first: a name that exists, or belongs to an archived agent, is refused (ask the user to restore the archived one instead). At most ${AGENT_CREATES_PER_DAY} per agent in 24 hours.
-
-The new agent starts with a [helm] message saying you created it, quoting \`userRequest\` and carrying your \`firstMessage\` as its brief. The user sees a line in Orchestrator saying you created it; tell them in your reply too.`,
-		promptSnippet: "Create a new agent for a new long-lived area of work the user asked for",
+		description: `Create a new agent (its own Drive, digest and threads) for a new long-lived area of work the user asked for or clearly wants; never to split your own work. Check agent_list first: an existing or archived name is refused (offer to restore the archived one). At most ${AGENT_CREATES_PER_DAY} per agent in 24 hours. It starts with a [helm] message quoting \`userRequest\` and carrying \`firstMessage\` as its brief; tell the user in your reply.`,
 		parameters: Type.Object({
 			name: Type.String({
 				description: "Display name, e.g. 'Malleable' (the same rules as the user's agents; its id is derived from it).",

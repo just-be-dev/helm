@@ -201,6 +201,16 @@ export const HelmConfigFile = MutableStruct({
 			 */
 			threadExcludeSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/**
+			 * When set, the only skills thread children keep in their prompt (names or `*` patterns),
+			 * before `threadExcludeSkills`. Unset (the default) keeps every skill.
+			 */
+			threadSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/**
+			 * Tools agent children leave out (names or `*` patterns, passed to Pi as `--exclude-tools`).
+			 * Default {@link DEFAULT_AGENT_EXCLUDE_TOOLS}; `[]` keeps every tool.
+			 */
+			agentExcludeTools: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/**
 			 * Helm-wide MCP server changes over the user's Pi `mcp.json`, for every agent, thread and
 			 * Orchestrator (before each agent's own `pi.mcp`), e.g. `{ "disable": ["sesh"] }`
 			 * (`src/protocol/pi-mcp.ts`, docs/guide.md "MCP servers per agent").
@@ -415,6 +425,9 @@ export const HelmConfig = MutableStruct({
 		threadArgs: Schema.mutable(Schema.Array(Schema.String)),
 		threadExcludeTools: Schema.mutable(Schema.Array(Schema.String)),
 		threadExcludeSkills: Schema.mutable(Schema.Array(Schema.String)),
+		threadSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+		/** Always set by `resolveConfig`; optional so older readers stay valid. */
+		agentExcludeTools: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 		/** `{}`: no Helm-wide change. */
 		mcp: PiMcpConfig,
 		cacheRetention: Schema.Record(Schema.Literals(["agent", "thread", "dispatch"]), Schema.mutableKey(CacheRetention)),
@@ -471,7 +484,17 @@ export const DEFAULT_THREAD_EXCLUDE_TOOLS: readonly string[] = [
 	"ctx_doctor",
 	"ctx_upgrade",
 	"ctx_purge",
+	// Dec 2026, 427 thread sessions: ctx_batch was called in 1, ctx_index in 7.
+	"ctx_batch",
+	"ctx_index",
 ];
+
+/**
+ * Tools agents leave out by default. Across 16 agent sessions (Dec 2026), `todo` was used in one,
+ * `lens_diagnostics`, `ctx_batch`, `ctx_index` and context-mode's maintenance tools in none (about 3.5k
+ * tokens of schema on every request).
+ */
+export const DEFAULT_AGENT_EXCLUDE_TOOLS: readonly string[] = DEFAULT_THREAD_EXCLUDE_TOOLS;
 
 /**
  * Skills thread leave out by default: pi-lens's skills lean on its tools, which thread leave out or
@@ -539,6 +562,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		threadArgs: [],
 		threadExcludeTools: [...DEFAULT_THREAD_EXCLUDE_TOOLS],
 		threadExcludeSkills: [...DEFAULT_THREAD_EXCLUDE_SKILLS],
+		agentExcludeTools: [...DEFAULT_AGENT_EXCLUDE_TOOLS],
 		mcp: {},
 		cacheRetention: { agent: "long", thread: "default", dispatch: "long" },
 	},
@@ -857,6 +881,12 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("pi.threadExcludeSkills", pi.threadExcludeSkills, isStringArray, (v) => {
 			config.pi.threadExcludeSkills = v;
 		});
+		take("pi.threadSkills", pi.threadSkills, isStringArray, (v) => {
+			config.pi.threadSkills = v;
+		});
+		take("pi.agentExcludeTools", pi.agentExcludeTools, isStringArray, (v) => {
+			config.pi.agentExcludeTools = v;
+		});
 		if (pi.mcp !== undefined) {
 			const read = readPiMcpConfig(pi.mcp, "pi.mcp");
 			config.pi.mcp = read.config;
@@ -1118,6 +1148,12 @@ export function cacheRetentionEnv(config: HelmConfig, role: "agent" | "thread" |
 /** Pi arguments that leave `pi.threadExcludeTools` out of a thread child (none when the list is empty). */
 export function threadExcludeToolArgs(config: HelmConfig): string[] {
 	const names = (config.pi.threadExcludeTools ?? DEFAULT_THREAD_EXCLUDE_TOOLS).map((n) => n.trim()).filter(Boolean);
+	return names.length > 0 ? ["--exclude-tools", names.join(",")] : [];
+}
+
+/** Pi arguments that leave `pi.agentExcludeTools` out of an agent child (none when the list is empty). */
+export function agentExcludeToolArgs(config: HelmConfig): string[] {
+	const names = (config.pi.agentExcludeTools ?? DEFAULT_AGENT_EXCLUDE_TOOLS).map((n) => n.trim()).filter(Boolean);
 	return names.length > 0 ? ["--exclude-tools", names.join(",")] : [];
 }
 

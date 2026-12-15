@@ -16,7 +16,6 @@ export function threadModelAllow(ctx: { client: ClientSource }) {
 		name: THREAD_MODEL_ALLOW_TOOL_NAME,
 		label: "Allow thread model",
 		description: `Add a model to your own thread model allowlist, so thread_start and thread_send can use it. Use it ONLY when the user explicitly asked in this conversation for that model (or a model by name or family, e.g. "use Fable for the review"); never on your own judgment, and never to get around a refusal. Otherwise ask the user with a needs-you item to change the list with /agent set. The model must be one your profile can run; when the same model exists on several providers, pick the one the error or models list names as available. The user sees a line in Orchestrator and can remove it with /agent set --disallow; mention it in your reply.`,
-		promptSnippet: "Allow a model the user explicitly asked for on your own thread allowlist",
 		parameters: Type.Object({
 			model: Type.String({ description: 'The model as "provider/id", e.g. "pi-sub-anthropic/claude-fable-5-2".' }),
 			maxThinking: Type.Optional(

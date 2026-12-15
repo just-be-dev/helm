@@ -1534,8 +1534,9 @@ that `pi --list-models` doesn't list with `✗`.
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
   "pi": {
     "command": "pi", "extraArgs": [], "agentArgs": [], "threadArgs": [],
-    "threadExcludeTools": ["todo", "lens_diagnostics", "ctx_stats", "ctx_doctor", "ctx_upgrade", "ctx_purge"],
+    "threadExcludeTools": ["todo", "lens_diagnostics", "ctx_stats", "ctx_doctor", "ctx_upgrade", "ctx_purge", "ctx_batch", "ctx_index"],
     "threadExcludeSkills": ["pi-lens-*"],
+    "agentExcludeTools": ["todo", "lens_diagnostics", "ctx_stats", "ctx_doctor", "ctx_upgrade", "ctx_purge", "ctx_batch", "ctx_index"],
     "cacheRetention": { "agent": "long", "thread": "default", "dispatch": "long" }
   },
   "compaction": {
@@ -1596,8 +1597,10 @@ that `pi --list-models` doesn't list with `✗`.
 | `pi.extraArgs` | `[]` | Appended to the command line of **every** Pi Helm starts: Orchestrator and all children. |
 | `pi.agentArgs` | `[]` | Appended after `extraArgs`, agent children only. |
 | `pi.threadArgs` | `[]` | Appended after `extraArgs`, thread children only. |
-| `pi.threadExcludeTools` | `["todo", "lens_diagnostics", "ctx_stats", "ctx_doctor", "ctx_upgrade", "ctx_purge"]` | Tools thread children leave out (names or `*` patterns), passed to Pi as `--exclude-tools` before `threadArgs`, to keep each thread's fixed prompt small: tool schemas are resent on every call. Defaults: the tools thread used least (about one session in seven for `todo` and `lens_diagnostics`, never for context-mode's maintenance tools). `[]` keeps every tool; an `--exclude-tools` in `threadArgs` replaces the list. A `helmd` restart applies it. |
+| `pi.threadExcludeTools` | `["todo", "lens_diagnostics", "ctx_stats", "ctx_doctor", "ctx_upgrade", "ctx_purge", "ctx_batch", "ctx_index"]` | Tools thread children leave out (names or `*` patterns), passed to Pi as `--exclude-tools` before `threadArgs`, to keep each thread's fixed prompt small: tool schemas are resent on every call. Defaults: the tools thread used least (about one session in seven for `todo` and `lens_diagnostics`, never for context-mode's maintenance tools). `[]` keeps every tool; an `--exclude-tools` in `threadArgs` replaces the list. A `helmd` restart applies it. |
 | `pi.threadExcludeSkills` | `["pi-lens-*"]` | Skills thread children leave out of the skills list in their prompt (names or `*` patterns); the thread module filters them on each run, within 5 minutes of a change. `[]` keeps every skill. |
+| `pi.threadSkills` | unset | When set, the only skills thread children keep in their prompt (names or `*` patterns), applied before `threadExcludeSkills`. Unset keeps every skill. |
+| `pi.agentExcludeTools` | same as `threadExcludeTools` | Tools agent children leave out (names or `*` patterns), passed as `--exclude-tools` before `agentArgs`. `[]` keeps every tool. |
 | `pi.mcp` | `{}` | The Helm-wide MCP server changes over your `~/.pi/agent/mcp.json` ([MCP servers per agent](#mcp-servers-per-agent)): `disable`, `enable`, `only`, `exposure`, `add`, `inherit`. Applies to each Pi from its next start. |
 | `pi.cacheRetention.agent` / `.thread` / `.dispatch` | `long`, `default`, `long` | Anthropic prompt-cache lifetime of the role's Pi process, passed as `PI_CACHE_RETENTION`: `long` is the 1-hour cache, `short` Pi's 5-minute cache, `default` leaves the variable alone. See [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). |
 | `compaction.enabled` | `true` | Helm's [background compaction](#compaction). `false`: only Pi's own compaction (near the context window). |

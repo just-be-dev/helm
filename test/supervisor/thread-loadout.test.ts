@@ -73,11 +73,28 @@ describe("supervisor: thread tool loadout", () => {
 		};
 	}
 
-	it("passes --exclude-tools to thread only, before pi.threadArgs", async () => {
+	it("passes each role its own --exclude-tools, before pi.threadArgs / pi.agentArgs", async () => {
 		const world = new FakePiWorld();
-		h = await boot(home, { world, config: { pi: { threadArgs: ["--no-mcp"], threadExcludeTools: ["todo", "x_*"] } } });
+		h = await boot(home, {
+			world,
+			config: {
+				pi: {
+					threadArgs: ["--no-mcp"],
+					threadExcludeTools: ["todo", "x_*"],
+					agentExcludeTools: ["y"],
+					agentArgs: ["-v"],
+				},
+			},
+		});
 		const { agent, thread: workThread } = await startThread(world);
 		assert.deepEqual(workThread.options.extraArgs, ["--exclude-tools", "todo,x_*", "--no-mcp"]);
+		assert.deepEqual(agent.options.extraArgs, ["--exclude-tools", "y", "-v"]);
+	});
+
+	it("leaves out the default tools for agents unless agentExcludeTools is []", async () => {
+		const world = new FakePiWorld();
+		h = await boot(home, { world, config: { pi: { agentExcludeTools: [] } } });
+		const { agent } = await startThread(world);
 		assert.ok(!agent.options.extraArgs?.includes("--exclude-tools"), "agents keep every tool");
 	});
 
