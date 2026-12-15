@@ -34,6 +34,8 @@ export const ErrorCode = {
 	Unavailable: -32030,
 	/** Protocol version mismatch in `hello`. */
 	VersionMismatch: -32040,
+	/** A secret reference could not be resolved; `data` is `{ provider, reason }` (see `secrets.ts`). */
+	SecretUnavailable: -32050,
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

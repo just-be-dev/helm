@@ -13,6 +13,7 @@ import { defaultMachinePlugin } from "./machine/index.ts";
 import { defaultModelsPlugin } from "./models/index.ts";
 import { defaultReviewPlugin } from "./review/index.ts";
 import { defaultRouterPlugin } from "./routing/index.ts";
+import { defaultSecretsPlugin } from "./secrets/index.ts";
 import { defaultSettingsPlugin } from "./settings/index.ts";
 import { defaultSupervisorPlugin } from "./supervisor/index.ts";
 import { defaultUsagePlugin } from "./usage/index.ts";
@@ -26,6 +27,7 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultElicitationPlugin,
 	defaultDispatchHostPlugin,
 	defaultSettingsPlugin,
+	defaultSecretsPlugin,
 	defaultProfilesPlugin,
 	defaultLiveReloadPlugin,
 	defaultBrowserSyncPlugin,

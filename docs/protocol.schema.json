@@ -6741,6 +6741,146 @@
 			],
 			"additionalProperties": true
 		},
+		"SecretsStatusParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"SecretUnavailableReason": {
+			"type": "string",
+			"enum": [
+				"not-installed",
+				"signed-out",
+				"locked",
+				"not-found",
+				"not-configured",
+				"invalid-ref",
+				"error"
+			]
+		},
+		"ProviderStatus": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"ready": {
+					"type": "boolean"
+				},
+				"account": {
+					"type": "string"
+				},
+				"reason": {
+					"$ref": "#/$defs/SecretUnavailableReason"
+				},
+				"message": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"ready"
+			],
+			"additionalProperties": true
+		},
+		"SecretsStatusResult": {
+			"type": "object",
+			"properties": {
+				"providers": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ProviderStatus"
+					}
+				}
+			},
+			"required": [
+				"providers"
+			],
+			"additionalProperties": true
+		},
+		"SecretsListParams": {
+			"type": "object",
+			"properties": {
+				"provider": {
+					"type": "string"
+				},
+				"scope": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"SecretListing": {
+			"type": "object",
+			"properties": {
+				"ref": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"provider": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"ref",
+				"name",
+				"provider"
+			],
+			"additionalProperties": true
+		},
+		"SecretsListResult": {
+			"type": "object",
+			"properties": {
+				"secrets": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SecretListing"
+					}
+				}
+			},
+			"required": [
+				"secrets"
+			],
+			"additionalProperties": true
+		},
+		"SecretsResolveParams": {
+			"type": "object",
+			"properties": {
+				"ref": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"ref"
+			],
+			"additionalProperties": true
+		},
+		"SecretsResolveResult": {
+			"type": "object",
+			"properties": {
+				"ref": {
+					"type": "string"
+				},
+				"provider": {
+					"type": "string"
+				},
+				"ok": {
+					"type": "boolean"
+				},
+				"length": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"ref",
+				"provider",
+				"ok",
+				"length"
+			],
+			"additionalProperties": true
+		},
 		"UsageRange": {
 			"type": "string",
 			"enum": [
@@ -12486,6 +12626,54 @@
 					],
 					"additionalProperties": true
 				},
+				"secrets.status": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SecretsStatusParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SecretsStatusResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"secrets.list": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SecretsListParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SecretsListResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"secrets.resolve": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/SecretsResolveParams"
+						},
+						"result": {
+							"$ref": "#/$defs/SecretsResolveResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"usage.summary": {
 					"type": "object",
 					"properties": {
@@ -13200,6 +13388,9 @@
 				"activity.subscribe",
 				"activity.unsubscribe",
 				"machine.get",
+				"secrets.status",
+				"secrets.list",
+				"secrets.resolve",
 				"usage.summary",
 				"usage.limits",
 				"models.list",
