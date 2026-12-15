@@ -29,7 +29,10 @@ describe("agent.allowThreadModel", () => {
 		daemon = await startDaemon({
 			home,
 			env,
-			plugins: [supervisorPlugin({ extensionPath: null }), modelsPlugin({ listModels: async () => TABLE, env })],
+			plugins: [
+				supervisorPlugin({ extensionPath: null, wakeWindowMs: 0 }),
+				modelsPlugin({ listModels: async () => TABLE, env }),
+			],
 			logger: createMemoryLogger(),
 			piChildFactory: new FakePiWorld().factory,
 			disposeTimeoutMs: 5000,

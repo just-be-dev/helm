@@ -147,6 +147,14 @@ export const HelmConfigFile = MutableStruct({
 			toolCallAlertMinutes: Schema.optionalKey(Schema.Finite),
 			/** Kill processes a thread's shell commands left running when its turn ends (servers stay until archive). Default true. */
 			reapLeftovers: Schema.optionalKey(Schema.Boolean),
+			/**
+			 * An idle agent's `[helm]` notifications (thread reports, handoffs, command results) wait this
+			 * long after the latest one for more, then wake it once for all of them. Questions and
+			 * failures from threads, and the user's messages, never wait. 0: off. Default 60.
+			 */
+			wakeWindowSeconds: Schema.optionalKey(Schema.Finite),
+			/** The longest a notification waits in that window (from the first one). Default 120. */
+			wakeWindowMaxSeconds: Schema.optionalKey(Schema.Finite),
 		}),
 	),
 	digest: Schema.optionalKey(
@@ -386,6 +394,8 @@ export const HelmConfig = MutableStruct({
 		stallMinutes: Schema.Finite,
 		toolCallAlertMinutes: Schema.Finite,
 		reapLeftovers: Schema.Boolean,
+		wakeWindowSeconds: Schema.Finite,
+		wakeWindowMaxSeconds: Schema.Finite,
 	}),
 	digest: MutableStruct({
 		widgetLines: Schema.Finite,
@@ -516,6 +526,8 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		stallMinutes: 10,
 		toolCallAlertMinutes: 20,
 		reapLeftovers: true,
+		wakeWindowSeconds: 60,
+		wakeWindowMaxSeconds: 120,
 	},
 	digest: { widgetLines: 6 },
 	attachments: { ...DEFAULT_ATTACHMENT_LIMITS },
@@ -781,6 +793,12 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		});
 		take("limits.toolCallAlertMinutes", limits.toolCallAlertMinutes, isNumber, (v) => {
 			config.limits.toolCallAlertMinutes = v;
+		});
+		take("limits.wakeWindowSeconds", limits.wakeWindowSeconds, isNumber, (v) => {
+			config.limits.wakeWindowSeconds = v;
+		});
+		take("limits.wakeWindowMaxSeconds", limits.wakeWindowMaxSeconds, isNumber, (v) => {
+			config.limits.wakeWindowMaxSeconds = v;
 		});
 		take(
 			"limits.reapLeftovers",

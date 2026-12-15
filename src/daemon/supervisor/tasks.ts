@@ -230,8 +230,12 @@ export class Tasks {
 		this.ctx.publish({ type: "task.changed", agentId, tasks, ...(ready.length > 0 ? { ready } : {}) });
 	}
 
-	/** Tell the agent (as a batched `[helm] Tasks` report) about a change it did not make. */
-	private tellAgent(agentId: string, lines: string[]): void {
+	/**
+	 * Tell the agent (as a batched `[helm] Tasks` report) about a change it did not make. `quiet`:
+	 * nothing for it to do (the user closed or started a task, archived a thread): the note does not
+	 * wake the agent and goes out with its next turn (the digest shows the change meanwhile).
+	 */
+	private tellAgent(agentId: string, lines: string[], quiet = false): void {
 		const agent = this.store.getAgent(agentId);
 		if (!agent || agent.state === "archived" || lines.length === 0) return;
 		this.sup.addReport(agentId, {
@@ -240,6 +244,7 @@ export class Tasks {
 			name: "tasks",
 			state: "idle",
 			text: lines.join("\n"),
+			...(quiet ? { quiet: true } : {}),
 			time: new Date().toISOString(),
 		});
 	}
@@ -254,7 +259,8 @@ export class Tasks {
 	private changed(agentId: string, tasks: Task[], ready: string[], by: TaskActor, note?: string): void {
 		this.publish(agentId, tasks, ready);
 		if (by === "agent") return;
-		this.tellAgent(agentId, [...(note ? [note] : []), ...this.readyLines(ready)]);
+		// Only tasks that became ready ask something of the agent (start them); a note alone waits.
+		this.tellAgent(agentId, [...(note ? [note] : []), ...this.readyLines(ready)], ready.length === 0);
 	}
 
 	/** `task.plan`: validate the whole plan (ids, keys, cycles), then write every task. */
@@ -468,7 +474,8 @@ export class Tasks {
 			this.store.saveTask(task);
 		}
 		this.publish(thread.agentId, [task], []);
-		if (by === "user" && existing) this.tellAgent(thread.agentId, [`The user started ${task.id} "${task.title}".`]);
+		if (by === "user" && existing)
+			this.tellAgent(thread.agentId, [`The user started ${task.id} "${task.title}".`], true);
 		return task;
 	}
 
