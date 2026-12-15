@@ -146,6 +146,9 @@ export class Scheduler {
 		try {
 			const now = this.now();
 			for (const agent of this.ctx.store.listAgents()) {
+				// Viewer state (portable agents): the machine holding the agent's lease fires its schedules;
+				// here they are left as they are (not advanced), as while the agent is handed over.
+				if (!this.supervisor.runsHere(agent.id)) continue;
 				const schedules = this.ctx.store.getSchedules(agent.id);
 				const due: Schedule[] = [];
 				let changed = false;

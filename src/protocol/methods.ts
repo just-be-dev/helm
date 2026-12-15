@@ -194,6 +194,7 @@ import {
 	LeaseStatusParams,
 	LeaseStatusResult,
 } from "./lease.ts";
+import { HandoverReleaseParams, HandoverReleaseResult } from "./handover.ts";
 import { MachineGetParams, MachineGetResult } from "./machine.ts";
 import { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import {
@@ -1841,6 +1842,7 @@ export const HelmMethods = Schema.Struct({
 	"lease.acquire": Schema.Struct({ params: LeaseAcquireParams, result: LeaseAcquireResult }),
 	"lease.release": Schema.Struct({ params: LeaseReleaseParams, result: LeaseReleaseResult }),
 	"lease.heartbeat": Schema.Struct({ params: LeaseHeartbeatParams, result: LeaseHeartbeatResult }),
+	"handover.release": Schema.Struct({ params: HandoverReleaseParams, result: HandoverReleaseResult }),
 	"secrets.status": Schema.Struct({ params: SecretsStatusParams, result: SecretsStatusResult }),
 	"secrets.list": Schema.Struct({ params: SecretsListParams, result: SecretsListResult }),
 	"secrets.resolve": Schema.Struct({ params: SecretsResolveParams, result: SecretsResolveResult }),
@@ -2150,6 +2152,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"lease.acquire": USER,
 	"lease.release": USER,
 	"lease.heartbeat": USER,
+	"handover.release": USER,
 	// Secret providers (`helm secrets`, the app's Settings). Values never leave helmd.
 	"secrets.status": USER,
 	"secrets.list": USER,
