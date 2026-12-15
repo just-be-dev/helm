@@ -180,6 +180,7 @@ import {
 	TaskUpdateResult,
 } from "./tasks.ts";
 import { ModelsListParams, ModelsListResult } from "./models.ts";
+import { VideoEnsureCorteParams, VideoEnsureCorteResult } from "./video.ts";
 import {
 	ElicitationCloseParams,
 	ElicitationCloseResult,
@@ -1965,6 +1966,10 @@ export const HelmMethods = Schema.Struct({
 		params: ArtifactPublishParams,
 		result: ArtifactPublishResult,
 	}),
+	"video.ensureCorte": Schema.Struct({
+		params: VideoEnsureCorteParams,
+		result: VideoEnsureCorteResult,
+	}),
 	"artifact.list": Schema.Struct({
 		params: ArtifactListParams,
 		result: ArtifactListResult,
@@ -2250,6 +2255,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// Artifacts and output files (DESIGN.md "Artifacts"). Agents publish and declare files for
 	// their own agent (handlers scope it); everyone reads within their own agent.
 	"artifact.publish": ["cli", "agent", "thread"],
+	// The corte toolchain for video artifacts (`artifact_publish` with `film`, `helm doctor --fix`).
+	"video.ensureCorte": ["cli", "agent", "thread"],
 	"artifact.list": ALL,
 	"artifact.get": ALL,
 	// The user's comments on an artifact, sent to the thread that published it. The user's views only.

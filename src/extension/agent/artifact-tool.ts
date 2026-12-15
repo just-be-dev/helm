@@ -3,14 +3,32 @@
  * document, page, diagram or image for the user; the Helm app shows it in a panel.
  */
 
-import { isAbsolute, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { Type } from "typebox";
 import { ARTIFACT_KINDS } from "../../protocol/artifacts.ts";
 import { type ClientSource, callHelm, defineHelmTool, stringEnum, textResult } from "./tool-kit.ts";
+import {
+	corteNotReadyMessage,
+	ensureCorte,
+	FILM_ENTRY,
+	type FilmRunner,
+	linkToolchain,
+	renderFilm,
+	scaffoldFilm,
+} from "./video/film.ts";
 
 export const ARTIFACT_TOOL_NAME = "artifact_publish";
 
-export function artifactPublish(ctx: { client: ClientSource }) {
+export interface ArtifactToolContext {
+	client: ClientSource;
+	/** The agent's Drive: a relative `film` is a directory in it (`films/<id>`). */
+	drivePath?: () => Promise<string>;
+	/** Tests: how a film is rendered (default: spawn corte with `process.env`). */
+	film?: { run?: FilmRunner; env?: NodeJS.ProcessEnv };
+}
+
+export function artifactPublish(ctx: ArtifactToolContext) {
 	return defineHelmTool({
 		name: ARTIFACT_TOOL_NAME,
 		label: "Publish artifact",
@@ -33,12 +51,14 @@ options:
 \`\`\`
 ::
 
-Keep ids and option keys stable across versions. Once decided, publish the next version with "settled: <key, keys or text>" in its props; "optional: true" marks one the document does not wait on. Helm adds and closes the needs-you item for open decisions itself. Link the result in your message as [Title](helm://artifact/…).`,
+Keep ids and option keys stable across versions. Once decided, publish the next version with "settled: <key, keys or text>" in its props; "optional: true" marks one the document does not wait on. Helm adds and closes the needs-you item for open decisions itself. Link the result in your message as [Title](helm://artifact/…).
+
+For a video, make a corte film and pass \`film\` (the helm-video skill says how): Helm renders it and derives the scenes and transcript.`,
 		parameters: Type.Object({
 			title: Type.String({ description: "Short title shown on the artifact's card." }),
 			kind: stringEnum(ARTIFACT_KINDS, {
 				description:
-					"markdown, html, svg, mermaid (the diagram source, no ``` fence) image (needs path) or video (path to an mp4).",
+					"markdown, html, svg, mermaid (the diagram source, no ``` fence) image (needs path) or video (a film, or path to an mp4).",
 			}),
 			body: Type.Optional(Type.String({ description: "The content, for markdown, html, svg and mermaid." })),
 			path: Type.Optional(
@@ -59,7 +79,13 @@ Keep ids and option keys stable across versions. Once decided, publish the next 
 			manifest: Type.Optional(
 				Type.String({
 					description:
-						'Video only: a JSON scene manifest, { "scenes": [{ "id", "name", "start", "end" (seconds), "source"?: { "file", "line" } }], "transcript"?: [{ "start", "end", "text", "kind"?: "voiceover" | "caption" | "on-screen", "scene"?, "speaker"? }] }, so comments name scenes and source lines. Give the transcript (every narrated line and caption, flat, in film time) whenever the video has narration or text: the user reads it beside the video, comments on it and edits lines, which come back to you as change requests.',
+						'Video only, without film: a JSON scene manifest (a file, or the JSON itself starting with {), { "scenes": [{ "id", "name", "start", "end" (seconds), "source"?: { "file", "line" } }], "transcript"?: [{ "start", "end", "text", "kind"?: "voiceover" | "caption" | "on-screen", "scene"?, "speaker"? }] }, so comments name scenes and source lines. Give the transcript (every narrated line and caption, flat, in film time) whenever the video has narration or text: the user reads it beside the video, comments on it and edits lines, which come back to you as change requests.',
+				}),
+			),
+			film: Type.Optional(
+				Type.String({
+					description:
+						"Video only: a corte film directory (with Film.ts), relative to your agent's Drive (e.g. \"films/launch\") or absolute. Helm renders it and publishes the mp4 with scenes and transcript taken from the film; give no path, manifest or transcript. A directory without Film.ts gets Helm's starter film instead of a publish.",
 				}),
 			),
 			transcript: Type.Optional(
@@ -69,7 +95,7 @@ Keep ids and option keys stable across versions. Once decided, publish the next 
 				}),
 			),
 		}),
-		async execute(_id, params, _signal, _update, tool) {
+		async execute(_id, params, signal, update, tool) {
 			const request: Parameters<typeof callHelm<"artifact.publish">>[2] = { title: params.title, kind: params.kind };
 			if (params.body !== undefined) request.body = params.body;
 			if (params.path !== undefined) {
@@ -77,15 +103,62 @@ Keep ids and option keys stable across versions. Once decided, publish the next 
 			}
 			const abs = (p: string) => (isAbsolute(p) ? p : resolve(tool?.cwd ?? process.cwd(), p));
 			if (params.poster !== undefined) request.poster = abs(params.poster);
-			if (params.manifest !== undefined) request.manifest = abs(params.manifest);
+			// A manifest starting with `{` is the JSON itself, not a path.
+			if (params.manifest !== undefined)
+				request.manifest = params.manifest.trimStart().startsWith("{") ? params.manifest : abs(params.manifest);
 			if (params.transcript !== undefined) request.transcript = abs(params.transcript);
 			if (params.id !== undefined) request.id = params.id;
 			if (params.note !== undefined) request.note = params.note;
+			const filmWarnings: string[] = [];
+			let filmNote = "";
+			if (params.film !== undefined) {
+				if (params.kind !== "video") throw new Error("film goes with kind video.");
+				if (
+					params.path !== undefined ||
+					params.body !== undefined ||
+					params.manifest !== undefined ||
+					params.transcript !== undefined
+				)
+					throw new Error("film makes the video and its manifest: give no path, body, manifest or transcript with it.");
+				const say = (text: string) => update?.({ content: [{ type: "text", text }], details: undefined });
+				const base = isAbsolute(params.film)
+					? ""
+					: ctx.drivePath
+						? await ctx.drivePath()
+						: (tool?.cwd ?? process.cwd());
+				const dir = resolve(base, params.film);
+				const corte = await ensureCorte(() => callHelm(ctx.client, "video.ensureCorte", {}), {
+					onWait: () => say("Helm is installing corte (the first time downloads the speech model)…"),
+				});
+				if (!corte.ready || !corte.command) throw new Error(corteNotReadyMessage(corte));
+				if (!existsSync(join(dir, FILM_ENTRY))) {
+					scaffoldFilm(dir);
+					linkToolchain(dir, corte.nodeModules);
+					return textResult(
+						`Nothing published: ${dir} had no ${FILM_ENTRY}, so Helm set it up from its starter film (three narrated shots), linked to Helm's corte. Write the film there (Film.ts; corte's own skill at ${corte.skills}/corte/SKILL.md has the craft), check it with \`${corte.command} timeline Film.ts\` and \`${corte.command} strip Film.ts --shot <key> --frames 0,30 --output out/strip.png\` in that directory, then call artifact_publish again with the same film.`,
+						{ dir, corte },
+					);
+				}
+				say(`Rendering ${dir}…`);
+				const rendered = await renderFilm({
+					dir,
+					corte,
+					...(ctx.film?.run ? { run: ctx.film.run } : {}),
+					...(ctx.film?.env ? { env: ctx.film.env } : {}),
+					...(signal ? { signal } : {}),
+					onProgress: (line) => say(line),
+				});
+				request.path = rendered.video;
+				request.manifest = rendered.manifestPath;
+				filmWarnings.push(...rendered.warnings);
+				filmNote = ` Helm rendered ${dir} and took ${rendered.scenes} scenes and ${rendered.lines} transcript lines from it; for a change, edit the film and publish again with the same film and id.`;
+			}
 			const result = await callHelm(ctx.client, "artifact.publish", request);
 			const v = result.version.version;
-			const warnings = result.warnings?.length ? `\nWarnings: ${result.warnings.join("; ")}.` : "";
+			const allWarnings = [...filmWarnings, ...(result.warnings ?? [])];
+			const warnings = allWarnings.length ? `\nWarnings: ${allWarnings.join("; ")}.` : "";
 			return textResult(
-				`Published "${result.artifact.title}" as artifact ${result.artifact.id}, version ${v}. Link it in your message as [${result.artifact.title}](${result.link}). To update it later, publish again with id "${result.artifact.id}".${warnings}`,
+				`Published "${result.artifact.title}" as artifact ${result.artifact.id}, version ${v}. Link it in your message as [${result.artifact.title}](${result.link}). To update it later, publish again with id "${result.artifact.id}".${filmNote}${warnings}`,
 				result,
 			);
 		},

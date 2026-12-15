@@ -31,6 +31,8 @@ export interface ThreadToolContext {
 	client: ClientSource;
 	/** This thread's id (from `HELM_THREAD_ID`); omitted means "mine" for a thread connection. */
 	threadId?: string;
+	/** The agent's Drive (a relative `film` of artifact_publish is in it). */
+	drivePath?: () => Promise<string>;
 }
 
 function report(ctx: ThreadToolContext) {

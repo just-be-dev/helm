@@ -82,7 +82,9 @@ import { Mutex } from "./mutex.ts";
 import type { Supervisor } from "./supervisor.ts";
 import {
 	DEFAULT_VIDEO_TOOLS,
+	isInlineManifest,
 	makePoster,
+	parseManifest,
 	probeVideo,
 	readManifest,
 	readTranscriptFile,
@@ -220,7 +222,9 @@ export function registerArtifactHandlers(
 		input.info = probed.info;
 		if (probed.warning) warnings.push(probed.warning);
 		if (params.manifest !== undefined) {
-			const m = readManifest(regularFile(params.manifest).path);
+			const m = isInlineManifest(params.manifest)
+				? parseManifest(params.manifest)
+				: readManifest(regularFile(params.manifest).path);
 			if (m.warning) warnings.push(m.warning);
 			if (m.transcriptWarning) warnings.push(m.transcriptWarning);
 			if (m.scenes) input.scenes = m.scenes;

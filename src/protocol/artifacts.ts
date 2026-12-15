@@ -401,7 +401,10 @@ export const ArtifactPublishParams = MutableStruct({
 	note: Schema.optionalKey(Schema.String),
 	/** Video only: an absolute path of a poster image (else helmd makes one with ffmpeg). */
 	poster: Schema.optionalKey(Schema.String),
-	/** Video only: an absolute path of a JSON scene manifest (`VideoManifest`); a bad one is ignored with a warning. */
+	/**
+	 * Video only: an absolute path of a JSON scene manifest (`VideoManifest`), or the manifest's JSON
+	 * itself (a value starting with `{`); a bad one is ignored with a warning.
+	 */
 	manifest: Schema.optionalKey(Schema.String),
 	/**
 	 * Video only: an absolute path of a WebVTT (`.vtt`) or SRT (`.srt`) file, the transcript when the

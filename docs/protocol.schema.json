@@ -10053,6 +10053,65 @@
 			],
 			"additionalProperties": true
 		},
+		"VideoEnsureCorteParams": {
+			"type": "object",
+			"properties": {
+				"checkOnly": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"VideoEnsureCorteResult": {
+			"type": "object",
+			"properties": {
+				"ready": {
+					"type": "boolean"
+				},
+				"installed": {
+					"type": "boolean"
+				},
+				"installing": {
+					"type": "boolean"
+				},
+				"dir": {
+					"type": "string"
+				},
+				"version": {
+					"type": "string"
+				},
+				"bun": {
+					"type": "string"
+				},
+				"corte": {
+					"type": "string"
+				},
+				"command": {
+					"type": "string"
+				},
+				"nodeModules": {
+					"type": "string"
+				},
+				"skills": {
+					"type": "string"
+				},
+				"problems": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"ready",
+				"installed",
+				"dir",
+				"version",
+				"nodeModules",
+				"skills"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactListParams": {
 			"type": "object",
 			"properties": {
@@ -14186,6 +14245,22 @@
 					],
 					"additionalProperties": true
 				},
+				"video.ensureCorte": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/VideoEnsureCorteParams"
+						},
+						"result": {
+							"$ref": "#/$defs/VideoEnsureCorteResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"artifact.list": {
 					"type": "object",
 					"properties": {
@@ -14674,6 +14749,7 @@
 				"network.report",
 				"network.retry",
 				"artifact.publish",
+				"video.ensureCorte",
 				"artifact.list",
 				"artifact.get",
 				"artifact.comments",

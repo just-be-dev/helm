@@ -19,10 +19,12 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_THREAD_EXCLUDE_SKILLS, matchesNamePattern } from "../../protocol/config.ts";
 import { readText } from "../../store/fs.ts";
+import { agentPaths } from "../../store/paths.ts";
 import { LEGACY_THREADS_MD, THREADS_MD } from "../../store/migrate-agents.ts";
 import { loadSelf } from "../agent/self.ts";
 import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
+import { registerHelmSkills } from "../agent/video/skill.ts";
 import { registerFallback } from "../mcp-elicit/fallback.ts";
 import { registerPauseGate } from "../pause-gate/index.ts";
 import { registerToolEconomy } from "../tool-economy/index.ts";
@@ -42,9 +44,16 @@ import { registerMcpElicit } from "../mcp-elicit/index.ts";
 export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<void> {
 	const toolContext: Parameters<typeof threadTools>[0] = { client: () => helm.client() };
 	if (helm.env.threadId) toolContext.threadId = helm.env.threadId;
+	toolContext.drivePath = async () => {
+		const self = (await helm.client()).hello.self;
+		if (!self) throw new Error("helmd did not say which agent this thread works for");
+		return agentPaths(helm.paths, self.agent.id).drive;
+	};
 	for (const tool of threadTools(toolContext)) pi.registerTool(tool);
 	// A run cut short can leave a tool call without a result; repair it before each model call.
 	registerToolPairing(pi);
+	// The helm-video skill (videos as corte films).
+	registerHelmSkills(pi);
 	// Long reads end with a continuation notice; a whole-file rewrite gets a nudge toward `edit`.
 	registerToolEconomy(pi);
 	// A paused thread stops at its next step boundary.
