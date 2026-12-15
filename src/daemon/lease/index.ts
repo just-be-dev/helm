@@ -29,6 +29,7 @@ export function leasePlugin(options: LeasePluginOptions = {}): DaemonPlugin {
 			env: options.env ?? process.env,
 			machine: ensureMachine(ctx.paths.machine),
 			clock: ctx.clock,
+			onChange: (view) => ctx.publish({ type: "lease.changed", agentId: view.agentId, lease: view }),
 			log,
 			...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),
 			...(options.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),

@@ -1,0 +1,366 @@
+//! Portable agents in the app (P0-16): which machine holds each agent (`lease.status`, kept fresh
+//! by `lease.changed` events), the holder on each sidebar row, the epoch in an agent's settings,
+//! the banner on an agent held elsewhere with "Switch here" (`lease.acquire`), and the machine
+//! policy of a profile (a lock and a machine list in the profile editor).
+//!
+//! Without a state remote helmd answers `mode: "local"`: every agent is held here, and the app
+//! shows nothing of this.
+
+use std::collections::HashMap;
+
+use rune::{El, Icon, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Kit, Select, SelectAppearance};
+use serde_json::json;
+
+use crate::protocol::{LeaseStatusResult, LeaseView, Machine, MachineGetResult, ProfileInfo};
+use crate::state::App;
+
+pub static LOCK: Icon = Icon {
+    name: "helm-lock",
+    view: 16.0,
+    body: r#"<rect x="3.5" y="7" width="9" height="6.5" rx="1.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M5.5 7V5.5C5.5 4.12 6.62 3 8 3S10.5 4.12 10.5 5.5V7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+
+/// What the app knows of leases and of this machine.
+#[derive(Default)]
+pub struct Leases {
+    pub machine: Option<Machine>,
+    /// `local` (no state remote), `shared`, or empty before the first answer.
+    pub mode: String,
+    pub views: HashMap<String, LeaseView>,
+    pub loading: bool,
+    /// The agent a `lease.acquire` is running for.
+    pub busy: Option<String>,
+    pub error: Option<String>,
+    /// The profile whose machine-policy dropdown is open.
+    pub policy_open: Option<String>,
+}
+
+impl Leases {
+    pub fn shared(&self) -> bool {
+        self.mode == "shared"
+    }
+
+    pub fn here(&self) -> &str {
+        self.machine.as_ref().map_or("", |m| m.id.as_str())
+    }
+
+    pub fn view(&self, agent: &str) -> Option<&LeaseView> {
+        self.views.get(agent).filter(|_| self.shared())
+    }
+
+    /// "retro" for a machine id: this machine's name, else the id.
+    pub fn machine_name(&self, id: &str) -> String {
+        match &self.machine {
+            Some(m) if m.id == id && !m.name.is_empty() => m.name.clone(),
+            _ => id.to_string(),
+        }
+    }
+
+    /// The holder of an agent for its sidebar row: "here", "on retro", "free", or nothing without a
+    /// state remote.
+    pub fn holder_label(&self, agent: &str) -> Option<String> {
+        let v = self.view(agent)?;
+        Some(match v.role.as_str() {
+            "holder" => "here".to_string(),
+            "viewer" => format!("on {}", self.machine_name(v.lease.as_ref().map_or("?", |l| l.holder.as_str()))),
+            _ => "free".to_string(),
+        })
+    }
+
+    /// The machines a policy can name: this one, the holders of leases, and the ones already in `policy`.
+    pub fn known_machines(&self, policy: &[String]) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        let mut add = |id: &str| {
+            if !id.is_empty() && !ids.iter().any(|i| i == id) {
+                ids.push(id.to_string());
+            }
+        };
+        add(self.here());
+        let mut holders: Vec<&str> = self.views.values().filter_map(|v| v.lease.as_ref().map(|l| l.holder.as_str())).collect();
+        holders.sort_unstable();
+        for h in holders {
+            add(h);
+        }
+        for p in policy {
+            add(p);
+        }
+        ids
+    }
+}
+
+impl App {
+    /// Read this machine's identity and every lease (cached by helmd unless `fetch`).
+    pub fn load_leases(&mut self, fetch: bool) {
+        if self.leases.loading || self.client.is_none() {
+            return;
+        }
+        self.leases.loading = true;
+        if self.leases.machine.is_none() {
+            self.call_public("machine.get", json!({}), |s, _, reply| {
+                if let Ok(v) = reply {
+                    s.leases.machine = serde_json::from_value::<MachineGetResult>(v).ok().map(|r| r.machine);
+                }
+            });
+        }
+        let params = if fetch { json!({}) } else { json!({ "fetch": false }) };
+        self.call_public("lease.status", params, |s, _, reply| {
+            s.leases.loading = false;
+            if let Ok(v) = reply {
+                s.apply_leases(serde_json::from_value(v).unwrap_or_default());
+            }
+        });
+    }
+
+    pub fn apply_leases(&mut self, r: LeaseStatusResult) {
+        self.leases.mode = r.mode;
+        self.leases.views = r.leases.into_iter().map(|v| (v.agent_id.clone(), v)).collect();
+    }
+
+    /// "Switch here": take the lease of `agent` (a forced takeover when it expired).
+    pub fn acquire_lease(&mut self, agent: &str) {
+        if self.leases.busy.is_some() {
+            return;
+        }
+        let force = self.leases.view(agent).is_some_and(|v| v.expired);
+        self.leases.busy = Some(agent.to_string());
+        self.leases.error = None;
+        self.call_public("lease.acquire", json!({ "agentId": agent, "force": force }), |s, _, reply| {
+            s.leases.busy = None;
+            match reply {
+                Ok(_) => s.load_leases(false),
+                Err(e) => s.leases.error = Some(e.message),
+            }
+        });
+    }
+}
+
+// ------------------------------------------------------------------------------------ views
+
+/// A small trailing label for an agent's sidebar row.
+pub fn row_holder(s: &App, k: &Kit, agent: &str) -> Option<El> {
+    let label = s.leases.holder_label(agent)?;
+    let color = if label.starts_with("on ") { k.c.warning.icon } else { k.c.text_faint };
+    Some(crate::ui::line(text(label.clone()).key(format!("nav-{agent}-holder")).font(k.ty.small).color(color)).help(match label.as_str() {
+        "here" => "This machine holds the agent and runs it".to_string(),
+        "free" => "Nobody holds the agent; sending a message from here claims it".to_string(),
+        _ => format!("Another machine runs this agent ({label}); this one only reads it"),
+    }))
+}
+
+/// The banner on an agent held by another machine.
+pub fn banner(s: &App, k: &Kit, agent: &str) -> Option<El> {
+    let v = s.leases.view(agent).filter(|v| v.role == "viewer")?;
+    let holder = s.leases.machine_name(v.lease.as_ref().map_or("?", |l| l.holder.as_str()));
+    let msg = if v.expired {
+        format!("Held on {holder}, but its lease expired. This machine can take it over.")
+    } else {
+        format!("Held on {holder}. This machine only reads it; messages are refused here.")
+    };
+    let id = agent.to_string();
+    let busy = s.leases.busy.is_some() || !s.connected();
+    let mut r = row()
+        .key("lease-banner")
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .px(12.0)
+        .py(8.0)
+        .radius(8.0)
+        .fill(k.c.surface_raised_base)
+        .border(1.0, k.c.warning.icon)
+        .child(rune::icon(&LOCK, 14.0).color(k.c.warning.icon))
+        .child(col().grow(1.0).shrink().child(crate::ui::para(text(msg).font(k.ty.ui).color(k.c.text_base))));
+    r = r.child(
+        Button::new(if s.leases.busy.is_some() { "Switching…" } else { "Switch here" })
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .disabled(busy)
+            .on_press(move |s: &mut App| s.acquire_lease(&id))
+            .build(k)
+            .key("lease-switch-here"),
+    );
+    let mut c = col().key("lease-banner-block").w_full().gap(4.0).child(r);
+    if let Some(e) = &s.leases.error {
+        c = c.child(crate::ui::para(text(e.clone()).key("lease-error").font(k.ty.small).color(k.c.danger.icon)));
+    }
+    Some(c)
+}
+
+/// The Lease block of an agent's settings: holder and epoch.
+pub fn settings_block(s: &App, k: &Kit, agent: &str) -> Option<El> {
+    let v = s.leases.view(agent)?;
+    let fact = |name: &str, value: String, key: &str| {
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_start()
+            .child(col().w(64.0).child(crate::ui::line(text(name.to_string()).font(k.ty.small).color(k.c.text_faint))))
+            .child(col().grow(1.0).shrink().child(crate::ui::para(text(value).key(key.to_string()).font(k.ty.small.mono()).color(k.c.text_muted))))
+    };
+    let holder = match v.role.as_str() {
+        "holder" => "this machine".to_string(),
+        "viewer" => v.lease.as_ref().map_or("another machine".into(), |l| format!("{} (not this machine)", s.leases.machine_name(&l.holder))),
+        _ => "nobody (released)".to_string(),
+    };
+    let mut b = col()
+        .key("agent-lease")
+        .w_full()
+        .gap(4.0)
+        .child(crate::ui::line(text("Lease").font(k.ty.small_medium).color(k.c.text_faint)))
+        .child(fact("holder", holder, "agent-lease-holder"));
+    if let Some(l) = &v.lease {
+        b = b.child(fact("epoch", format!("{}", l.epoch as i64), "agent-lease-epoch"));
+        b = b.child(fact("since", l.since.clone(), "agent-lease-since"));
+        b = b.child(fact("beat", format!("{}{}", l.heartbeat, if v.expired { " (expired)" } else { "" }), "agent-lease-beat"));
+    }
+    Some(b)
+}
+
+const MODES: [(&str, &str, &str); 3] = [
+    ("any", "Any machine", "Every machine may run this profile"),
+    ("local-only", "This machine only", "The login stays on the machine where you set this"),
+    ("allow", "Selected machines", "Only the machines you tick may run it"),
+];
+
+/// The profile editor's machine policy: a lock when it is restricted, a dropdown for the mode, and
+/// the machine list for "Selected machines".
+pub fn policy_block(s: &App, k: &Kit, layer: &mut Vec<El>, c: &ProfileInfo, busy: bool) -> El {
+    let mode = c.machine_policy.as_ref().map_or("any", |p| p.mode.as_str()).to_string();
+    let listed: Vec<String> = c.machine_policy.as_ref().map(|p| p.machines.clone()).unwrap_or_default();
+    let mut head = row().w_full().gap(6.0).center_y();
+    if mode != "any" {
+        head = head.child(rune::icon(&LOCK, 13.0).color(k.c.warning.icon).key(format!("profile-lock-{}", c.id)).help("Restricted to some machines"));
+    }
+    head = head.child(crate::ui::line(text("Machines").font(k.ty.small_medium).color(k.c.text_faint)));
+    let labels: Vec<&str> = MODES.iter().map(|m| m.1).collect();
+    let details: Vec<Option<String>> = MODES.iter().map(|m| Some(m.2.to_string())).collect();
+    let current = MODES.iter().find(|m| m.0 == mode).map(|m| m.1);
+    let (tid, cid, lid) = (c.id.clone(), c.id.clone(), c.id.clone());
+    let here = s.leases.here().to_string();
+    let listed2 = listed.clone();
+    let select = Select::new(format!("profile-policy-{}", c.id), &labels)
+        .details(&details)
+        .appearance(SelectAppearance::Field)
+        .width(300.0)
+        .current(current)
+        .open(s.leases.policy_open.as_deref() == Some(c.id.as_str()))
+        .disabled(busy)
+        .on_toggle(move |s: &mut App| {
+            s.leases.policy_open = if s.leases.policy_open.as_deref() == Some(tid.as_str()) { None } else { Some(tid.clone()) }
+        })
+        .on_close(move |s: &mut App| {
+            if s.leases.policy_open.as_deref() == Some(cid.as_str()) {
+                s.leases.policy_open = None;
+            }
+        })
+        .on_choose(move |s: &mut App, v: &str, _: &mut Tx| {
+            let Some(m) = MODES.iter().find(|m| m.1 == v) else { return };
+            if m.0 == mode {
+                s.leases.policy_open = None;
+                return;
+            }
+            let policy = match m.0 {
+                "any" => None,
+                "local-only" => Some(json!({ "mode": "local-only" })),
+                _ => {
+                    let mut machines = listed2.clone();
+                    if machines.is_empty() && !here.is_empty() {
+                        machines.push(here.clone());
+                    }
+                    Some(json!({ "mode": "allow", "machines": machines }))
+                }
+            };
+            s.set_machine_policy(&lid, policy);
+        })
+        .build(k, layer)
+        .w_full()
+        .shrink();
+    let mut b = col().key(format!("profile-machines-{}", c.id)).w_full().gap(6.0).child(head).child(row().child(select));
+    match c.machine_policy.as_ref().map(|p| p.mode.as_str()) {
+        Some("allow") => {
+            let mut list = col().w_full().gap(6.0).pl(4.0);
+            for id in s.leases.known_machines(&listed) {
+                let on = listed.contains(&id);
+                let (pid, mid, current) = (c.id.clone(), id.clone(), listed.clone());
+                let name = s.leases.machine_name(&id);
+                let label = if id == s.leases.here() { format!("{name} (this machine)") } else { name };
+                list = list.child(
+                    Checkbox::new(on)
+                        .label(label)
+                        .on_toggle(move |s: &mut App| {
+                            let mut machines = current.clone();
+                            if on {
+                                machines.retain(|m| *m != mid);
+                            } else {
+                                machines.push(mid.clone());
+                            }
+                            if machines.is_empty() {
+                                s.profiles.error = Some("Keep at least one machine, or pick \"Any machine\".".into());
+                            } else {
+                                s.set_machine_policy(&pid, Some(json!({ "mode": "allow", "machines": machines })));
+                            }
+                        })
+                        .build(k)
+                        .key(format!("profile-machine-{}-{id}", c.id)),
+                );
+            }
+            b = b.child(list);
+        }
+        Some("local-only") => {
+            let name =
+                c.machine_policy.as_ref().and_then(|p| p.machines.first()).map_or_else(|| "this machine".to_string(), |m| s.leases.machine_name(m));
+            b = b.child(crate::ui::para(text(format!("Only {name} may run it.")).font(k.ty.small).color(k.c.text_faint)));
+        }
+        _ => {}
+    }
+    b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn leases() -> Leases {
+        let status: LeaseStatusResult = serde_json::from_value(json!({
+            "machine": "laptop", "mode": "shared",
+            "leases": [
+                { "agentId": "board", "role": "holder", "lease": { "agentId": "board", "holder": "laptop", "epoch": 2, "since": "s", "heartbeat": "h" } },
+                { "agentId": "ops", "role": "viewer", "lease": { "agentId": "ops", "holder": "retro", "epoch": 5, "since": "s", "heartbeat": "h" } },
+                { "agentId": "docs", "role": "free" }
+            ]
+        }))
+        .unwrap();
+        let mut l = Leases {
+            machine: Some(Machine { id: "laptop".into(), name: "Laptop".into(), ..Default::default() }),
+            mode: status.mode.clone(),
+            ..Default::default()
+        };
+        l.views = status.leases.into_iter().map(|v| (v.agent_id.clone(), v)).collect();
+        l
+    }
+
+    #[test]
+    fn rows_say_here_on_machine_or_free() {
+        let l = leases();
+        assert_eq!(l.holder_label("board").as_deref(), Some("here"));
+        assert_eq!(l.holder_label("ops").as_deref(), Some("on retro"));
+        assert_eq!(l.holder_label("docs").as_deref(), Some("free"));
+        assert_eq!(l.holder_label("nobody"), None);
+    }
+
+    #[test]
+    fn local_mode_shows_nothing() {
+        let mut l = leases();
+        l.mode = "local".into();
+        assert_eq!(l.holder_label("board"), None);
+    }
+
+    #[test]
+    fn known_machines_lists_here_holders_and_the_policy() {
+        let l = leases();
+        assert_eq!(l.known_machines(&["desk".into(), "retro".into()]), vec!["laptop", "retro", "desk"]);
+        assert_eq!(l.machine_name("laptop"), "Laptop");
+        assert_eq!(l.machine_name("retro"), "retro");
+    }
+}

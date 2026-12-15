@@ -84,8 +84,12 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
     } else if c.agent_thread_state == "error" {
         r = r.status(RowStatus::Unread);
     }
-    if let Some(live) = crate::deployments::sidebar_icon(k, &c.agent_id, &c.digest.deployments) {
-        r = r.trailing(live);
+    let live = crate::deployments::sidebar_icon(k, &c.agent_id, &c.digest.deployments);
+    match (crate::lease::row_holder(s, k, &c.agent_id), live) {
+        (Some(h), Some(live)) => r = r.trailing(row().gap(6.0).center_y().child(h).child(live)),
+        (Some(h), None) => r = r.trailing(h),
+        (None, Some(live)) => r = r.trailing(live),
+        (None, None) => {}
     }
     crate::menus::with_menu(r.build(k).key(format!("nav-{}", c.agent_id)), crate::menus::Target::Agent(c.agent_id.clone()))
 }

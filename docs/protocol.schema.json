@@ -4664,6 +4664,7 @@
 				"task.changed",
 				"schedule.fired",
 				"settings.changed",
+				"lease.changed",
 				"dev.reload",
 				"work.changed",
 				"review.changed",
@@ -14625,6 +14626,40 @@
 			],
 			"additionalProperties": true
 		},
+		"LeaseChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"lease.changed"
+					]
+				},
+				"lease": {
+					"$ref": "#/$defs/LeaseView"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"agentId",
+				"type",
+				"lease"
+			],
+			"additionalProperties": true
+		},
 		"ReloadParts": {
 			"type": "object",
 			"properties": {
@@ -15234,6 +15269,9 @@
 				},
 				{
 					"$ref": "#/$defs/SettingsChangedEvent"
+				},
+				{
+					"$ref": "#/$defs/LeaseChangedEvent"
 				},
 				{
 					"$ref": "#/$defs/DevReloadEvent"
