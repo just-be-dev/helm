@@ -113,7 +113,11 @@ export function normalizeRemote(url: string): string | undefined {
 	return `${host.toLowerCase()}/${s}`;
 }
 
-/** The `origin` remote of a checkout (else the first remote), normalized; undefined when none. */
+/**
+ * The `origin` remote of a checkout (else the first remote), normalized; undefined when none. The
+ * URL as configured, before `url.<base>.insteadOf` rewriting: that is machine-local, the project's
+ * identity is what the remote is called.
+ */
 export function projectRemoteOf(dir: string): string | undefined {
 	const git = (args: string[]): string | undefined => {
 		try {
@@ -126,10 +130,12 @@ export function projectRemoteOf(dir: string): string | undefined {
 			return undefined;
 		}
 	};
-	const origin = git(["remote", "get-url", "origin"]);
+	const urlOf = (name: string): string | undefined =>
+		git(["config", "--get", `remote.${name}.url`]) ?? git(["remote", "get-url", name]);
+	const origin = urlOf("origin");
 	if (origin) return normalizeRemote(origin);
 	const first = git(["remote"])?.split("\n")[0]?.trim();
-	return first ? normalizeRemote(git(["remote", "get-url", first]) ?? "") : undefined;
+	return first ? normalizeRemote(urlOf(first) ?? "") : undefined;
 }
 
 /** Where an agent's project lives on this machine. */

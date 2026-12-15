@@ -248,6 +248,19 @@ export class HistoryIndex {
 		this.open();
 	}
 
+	/**
+	 * Drop every row and cursor of one agent (and its queued files), so the next pass reads its
+	 * session files from the start: after they arrived from another machine (handover acquire),
+	 * where a cursor of an older copy would point into a different file.
+	 */
+	forgetAgent(agentId: string): void {
+		this.queue = this.queue.filter((s) => s.agentId !== agentId);
+		this.transaction(() => {
+			this.db.prepare("DELETE FROM entries WHERE agent = ?").run(agentId);
+			this.db.prepare("DELETE FROM sources WHERE agent = ?").run(agentId);
+		});
+	}
+
 	close(): void {
 		if (this.db.isOpen) this.db.close();
 	}

@@ -29,6 +29,19 @@ import { HistoryIndex } from "./index-db.ts";
 export { redact, rowsOfLine } from "./extract.ts";
 export { HistoryIndex, KIND_WEIGHTS, quoteTerms } from "./index-db.ts";
 
+/** What other plugins may ask of the history index (handover acquire). */
+export interface HistoryHandle {
+	/** Forget one agent's rows and index its session files again from the start (in the background). */
+	rebuildAgent(agentId: string): void;
+}
+
+const handles = new WeakMap<DaemonContext, HistoryHandle>();
+
+/** The history index of a running helmd; undefined when the plugin is not loaded or is off. */
+export function historyOf(ctx: DaemonContext): HistoryHandle | undefined {
+	return handles.get(ctx);
+}
+
 export interface HistoryPluginOptions {
 	/** Index this long after a turn settles. Default 3 s. */
 	settleDelayMs?: number;
@@ -284,8 +297,15 @@ export function historyPlugin(options: HistoryPluginOptions = {}): DaemonPlugin 
 			return { started: true };
 		});
 
+		handles.set(ctx, {
+			rebuildAgent: (agentId) => {
+				index.forgetAgent(agentId);
+				pass();
+			},
+		});
 		options.onReady?.(index);
 		return () => {
+			handles.delete(ctx);
 			stopped = true;
 			off();
 			if (timer) clearTimeout(timer);
