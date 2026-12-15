@@ -935,7 +935,7 @@ impl App {
             self.close_review();
         } else if self.artifacts.panel.is_some() {
             self.close_panel();
-        } else if self.thread.is_some() {
+        } else if self.thread.is_some() || self.inspector.is_open() {
             self.close_thread();
         } else {
             return false;
@@ -1554,6 +1554,20 @@ impl Entry<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_right_panel_closes_the_inspector_and_leaves_the_sidebar() {
+        let mut s = App::default();
+        let sidebar = s.sidebar.is_open();
+        assert!(!s.close_right_panel(), "nothing on the right: Esc is not taken");
+        assert_eq!(s.sidebar.is_open(), sidebar);
+        s.open_thread("t-1");
+        assert!(s.inspector.is_open());
+        assert!(s.close_right_panel());
+        assert!(!s.inspector.is_open() && s.thread.is_none());
+        assert_eq!(s.sidebar.is_open(), sidebar, "closing the right panel leaves the sidebar alone");
+        assert!(!s.close_right_panel());
+    }
 
     fn item(id: &str, t: &str) -> DispatchItem {
         DispatchItem { entry_id: id.into(), timestamp: t.into(), role: "user".into(), text: id.into(), ..Default::default() }

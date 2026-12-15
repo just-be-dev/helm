@@ -265,6 +265,7 @@ fn escape_closes_the_sidebar_last() {
     rt.update(|s, _| s.close_image());
     settle(&mut rt);
 
+    assert!(rt.state.artifacts.panel.is_some());
     rt.key(esc());
     settle(&mut rt);
     assert!(rt.state.artifacts.panel.is_none(), "then Esc closes the right panel");
