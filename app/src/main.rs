@@ -115,6 +115,12 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.close_right_panel() {
             return true;
         }
+        // Nothing left on the right: Esc pops to the bottom of the stack, the Admiral view (the
+        // same path as its sidebar row).
+        if s.view != state::View::Dispatch {
+            s.select(state::View::Dispatch);
+            return true;
+        }
         if s.sidebar.is_open() {
             s.sidebar.toggle();
             return true;
@@ -528,6 +534,68 @@ fn main() {
         s
     })
     .run();
+}
+
+#[cfg(test)]
+mod esc_stack_tests {
+    use super::*;
+    use crate::state::View;
+    use rune::{Key, Mods};
+
+    fn esc(s: &mut App) -> bool {
+        let mut tx = Tx::default();
+        on_key(s, &KeyEvent { key: Key::Escape, mods: Mods::default() }, &mut tx)
+    }
+
+    fn agent_app() -> App {
+        let mut s = App::default();
+        s.select(View::Agent("a-1".into()));
+        s
+    }
+
+    #[test]
+    fn agent_view_goes_to_admiral() {
+        let mut s = agent_app();
+        assert!(esc(&mut s));
+        assert_eq!(s.view, View::Dispatch);
+    }
+
+    #[test]
+    fn settings_goes_to_admiral() {
+        let mut s = App::default();
+        s.select(View::Settings);
+        assert!(esc(&mut s));
+        assert_eq!(s.view, View::Dispatch);
+    }
+
+    #[test]
+    fn panel_closes_first_then_admiral() {
+        let mut s = agent_app();
+        crate::sample::artifact_comments(&mut s);
+        s.view = View::Agent("a-1".into());
+        assert!(s.artifacts.panel.is_some());
+        assert!(esc(&mut s));
+        assert!(s.artifacts.panel.is_none());
+        assert_eq!(s.view, View::Agent("a-1".into()), "the first Esc only closes the panel");
+        assert!(esc(&mut s));
+        assert_eq!(s.view, View::Dispatch);
+    }
+
+    #[test]
+    fn overlay_keeps_the_view() {
+        let mut s = agent_app();
+        s.viewing = Some(crate::attach::Viewing { title: "x".into(), pixels: rune::Pixels::default(), size: Some((10, 10)), path: None });
+        esc(&mut s);
+        assert_eq!(s.view, View::Agent("a-1".into()), "an open image owns Esc");
+    }
+
+    #[test]
+    fn admiral_is_a_no_op() {
+        let mut s = App::default();
+        s.sidebar.set_open(false);
+        assert!(!esc(&mut s));
+        assert_eq!(s.view, View::Dispatch);
+    }
 }
 
 #[cfg(test)]
