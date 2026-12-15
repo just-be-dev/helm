@@ -19,7 +19,7 @@ use std::ops::Range;
 
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::markdown::Highlight;
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Checkbox, ControlSize, Dialog, Kit, RadioItem, TextArea};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Dialog, Kit, TextArea};
 use serde_json::json;
 
 use crate::artifacts::Panel;
@@ -76,6 +76,11 @@ pub struct Decisions {
     pub cancelled: Option<DecisionsCancelled>,
     /// "Reopen plan" in flight.
     pub reopening: bool,
+    /// The decision list under "N of M decisions open" is showing.
+    pub list_open: bool,
+    /// The decision the list last jumped to: its card keeps the focus border until another
+    /// jump or a pick.
+    pub jumped: Option<String>,
 }
 
 impl Decisions {
@@ -526,7 +531,19 @@ pub fn plan_controls(s: &App, k: &Kit, p: &Panel) -> Vec<El> {
             .key("plan-reopen");
         return vec![label, reopen];
     }
-    let mut out = vec![text(open_text(d.open.len(), d.total)).key("decision-count").font(k.ty.small).color(k.c.text_faint)];
+    let count = text(open_text(d.open.len(), d.total))
+        .key("decision-count")
+        .role("button")
+        .label("Show all decisions")
+        .help("Show all the decisions; press one to jump to it")
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .font(k.ty.small)
+        .color(if d.list_open { k.c.text_base } else { k.c.text_muted })
+        .hover_fill(k.c.hover)
+        .radius(4.0)
+        .on_press(|s: &mut App| s.decision_list_toggle());
+    let mut out = vec![count];
     if latest && !d.open.is_empty() {
         out.push(
             small("Cancel plan")
@@ -538,6 +555,118 @@ pub fn plan_controls(s: &App, k: &Kit, p: &Panel) -> Vec<El> {
         );
     }
     out
+}
+
+pub const LIST_SCRIM_KEY: &str = "decision-list-scrim";
+pub const LIST_KEY: &str = "decision-list";
+/// The key of a decision list row.
+pub fn list_row_key(id: &str) -> String {
+    format!("decision-list-{id}")
+}
+
+/// The nearest heading above byte `at` of `src`.
+fn heading_before(src: &str, at: usize) -> Option<String> {
+    let head = src.get(..at)?;
+    head.lines().rev().find(|l| l.starts_with('#')).map(|l| ui::plain(l).trim().to_string()).filter(|h| !h.is_empty())
+}
+
+/// What a list row says about block `b`: Open, Optional, the picked options' labels, or the state.
+fn list_state(p: &Panel, b: &DecisionBlock) -> String {
+    let latest = p.got.as_ref().is_some_and(|g| g.version.version == g.artifact.version);
+    let d = &p.decisions;
+    let a = d.answer(&b.id);
+    let st = with_cancel(card_state(b, a, latest), latest && d.cancelled.is_some());
+    let picks: Vec<String> = match st {
+        CardState::Settled => b.settled.clone(),
+        CardState::Draft | CardState::Changed | CardState::Sent => a.map(|a| a.picks.clone()).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    if !picks.is_empty() {
+        return if b.kind == "text" { picks.join(", ") } else { picks.iter().map(|k| label_of(b, k)).collect::<Vec<_>>().join(", ") };
+    }
+    match st {
+        CardState::Draft | CardState::Changed | CardState::Sent => "Answered".into(),
+        CardState::Open if b.optional => "Optional".into(),
+        s => s.label().into(),
+    }
+}
+
+/// The popover under "N of M decisions open": one row per decision block, in order, each with
+/// its question, section and state. A press outside closes it; a row jumps to its card.
+pub fn list_popover(s: &App, k: &Kit, cx: &rune::Cx<App>, layer: &mut Vec<El>) {
+    let Some(p) = s.artifacts.panel.as_ref().filter(|p| p.decisions.list_open) else { return };
+    let Some(g) = &p.got else { return };
+    if cx.window_layout("decision-count").is_none() {
+        return;
+    }
+    layer.push(rune::el().key(LIST_SCRIM_KEY).absolute(0.0, 0.0).w_full().h_full().on_press(|s: &mut App| s.decision_list_close()).a11y_hidden());
+    let src = p.text.as_deref().unwrap_or_default();
+    let mut rows = col().key("decision-list-rows").w_full().gap(2.0);
+    for b in &g.version.decisions {
+        let id = b.id.clone();
+        let q = crate::view::one_line(&ui::plain(&b.question), 140);
+        let mut words = col().grow(1.0).shrink().gap(2.0).a11y_hidden();
+        words = words.child(text(q.clone()).font(k.ty.small_medium).color(k.c.text_base).wrap().w_full().max_lines(2));
+        if let Some(h) = heading_before(src, b.start) {
+            words = words.child(text(h).font(k.ty.small).color(k.c.text_faint).truncate());
+        }
+        let state = list_state(p, b);
+        rows = rows.child(
+            row()
+                .key(list_row_key(&b.id))
+                .role("button")
+                .label(format!("{q}: {state}"))
+                .focusable(true)
+                .cursor(rune::Cursor::Pointer)
+                .hover_fill(k.c.hover)
+                .radius(6.0)
+                .w_full()
+                .gap(10.0)
+                .px(8.0)
+                .py(6.0)
+                .items_start()
+                .child(words)
+                .child(text(crate::view::one_line(&state, 28)).font(k.ty.small).color(k.c.text_muted).a11y_hidden())
+                .on_press(move |s: &mut App, tx: &mut Tx| s.decision_jump(&id, tx)),
+        );
+    }
+    let card = col()
+        .key(LIST_KEY)
+        .role("group")
+        .label("Decisions")
+        .w(380.0)
+        .gap(4.0)
+        .padding(6.0)
+        .on_key(|s: &mut App, ev, _| {
+            let esc = ev.key == rune::Key::Escape;
+            if esc {
+                s.decision_list_close();
+            }
+            esc
+        })
+        .child(rows)
+        .anchored("decision-count", rune::Side::Bottom, rune::Align::Start, 6.0);
+    layer.push(k.elevate(card.radius(10.0).fill(k.c.surface_raised).border(1.0, k.alpha(k.c.std_border, 0.5)), &k.elevation.md));
+}
+
+impl App {
+    pub fn decision_list_toggle(&mut self) {
+        if let Some(p) = self.artifacts.panel.as_mut() {
+            p.decisions.list_open = !p.decisions.list_open;
+        }
+    }
+    pub fn decision_list_close(&mut self) {
+        if let Some(p) = self.artifacts.panel.as_mut() {
+            p.decisions.list_open = false;
+        }
+    }
+    /// A list row pressed: the list closes and the decision's card is scrolled to and marked.
+    pub fn decision_jump(&mut self, id: &str, tx: &mut Tx) {
+        let Some(p) = self.artifacts.panel.as_mut() else { return };
+        p.decisions.list_open = false;
+        p.decisions.jumped = Some(id.to_string());
+        tx.scroll_into_view(format!("decision-{id}"));
+    }
 }
 
 /// The "Cancel plan" confirmation: what happens, an optional reason, Keep / Cancel plan.
@@ -626,6 +755,53 @@ fn label_of(b: &DecisionBlock, key: &str) -> String {
     b.options.iter().find(|o| o.key == key).map_or_else(|| key.to_string(), |o| o.label.clone())
 }
 
+/// One option row: the radio (or checkbox) mark, then a column with the label, the
+/// "Recommended" badge on its own line under a long label, and the description. Built here, not
+/// with the kit's `RadioItem`/`Checkbox`, whose label does not wrap: a long label ran past the
+/// card and under the badge. Label and description wrap at the card's inner width.
+fn option_row(k: &Kit, b: &DecisionBlock, o: &crate::protocol::DecisionOption, on: bool, can: bool, why: String, press: (String, String)) -> El {
+    let multi = b.kind == "multi";
+    let c = &k.c;
+    let mut mark = rune::el()
+        .key("mark")
+        .size(16.0, 16.0)
+        .radius(if multi { 4.0 } else { 8.0 })
+        .border(1.0, if on { c.bg_accent } else { c.border_strong })
+        .fill(if on { c.bg_accent } else { c.bg_base })
+        .a11y_hidden();
+    if on {
+        mark = mark.child(rune::el().key("dot").absolute(5.0, 5.0).size(6.0, 6.0).radius(if multi { 1.0 } else { 3.0 }).fill(c.knob_on));
+    }
+    let mut words = col()
+        .key("text")
+        .grow(1.0)
+        .shrink()
+        .gap(4.0)
+        .a11y_hidden()
+        .child(text(o.label.clone()).key("label").font(k.ty.ui).color(if can { c.text_base } else { c.text_muted }).wrap().w_full());
+    if o.recommended {
+        words = words.child(row().child(Badge::new("Recommended").variant(BadgeVariant::Subtle).build(k)));
+    }
+    if !why.is_empty() {
+        words = words.child(text(why).key("description").font(k.ty.small).color(c.text_muted).wrap().w_full());
+    }
+    let mut line = row()
+        .key(format!("decision-{}-o-{}", b.id, o.key))
+        .role(if multi { "checkbox" } else { "radio" })
+        .label(o.label.clone())
+        .checked(on)
+        .w_full()
+        .gap(8.0)
+        .items_start()
+        .child(rune::el().size(16.0, 20.0).child(mark.absolute(0.0, 2.0)))
+        .child(words);
+    if can {
+        let (id, ok) = press;
+        line = line.focusable(true).cursor(rune::Cursor::Pointer).on_press(move |s: &mut App| s.decision_pick(&id, &ok));
+    }
+    line
+}
+
 /// Block `b`'s card in the document.
 pub fn card(s: &App, k: &Kit, p: &Panel, b: &DecisionBlock) -> El {
     let latest = p.got.as_ref().is_some_and(|g| g.version.version == g.artifact.version);
@@ -655,7 +831,14 @@ pub fn card(s: &App, k: &Kit, p: &Panel, b: &DecisionBlock) -> El {
         .py(10.0)
         .radius(8.0)
         // Outlined, not filled: an unchecked checkbox's weak border vanishes on a weak fill.
-        .border(1.0, if matches!(st, CardState::Open | CardState::Stale) && latest { k.c.border_focus } else { k.c.std_border })
+        .border(
+            1.0,
+            if (matches!(st, CardState::Open | CardState::Stale) && latest) || d.jumped.as_deref() == Some(b.id.as_str()) {
+                k.c.border_focus
+            } else {
+                k.c.std_border
+            },
+        )
         .child(head)
         .child(crate::links::markdown(b.question.clone()).build(k).key(key("question")));
 
@@ -673,23 +856,8 @@ pub fn card(s: &App, k: &Kit, p: &Panel, b: &DecisionBlock) -> El {
         let on = chosen.iter().any(|x| x == &o.key);
         let (id, ok) = (b.id.clone(), o.key.clone());
         let why = o.why.as_deref().map(ui::plain).unwrap_or_default();
-        let control = if b.kind == "multi" {
-            let mut cb = Checkbox::new(on).label(o.label.clone()).disabled(!can).on_toggle(move |s: &mut App| s.decision_pick(&id, &ok));
-            if !why.is_empty() {
-                cb = cb.description(why);
-            }
-            cb.build(k)
-        } else {
-            let mut r = RadioItem::new(o.label.clone(), on).disabled(!can).on_select(move |s: &mut App| s.decision_pick(&id, &ok));
-            if !why.is_empty() {
-                r = r.description(why);
-            }
-            r.build(k)
-        };
-        let mut line = row().key(format!("decision-{}-o-{}", b.id, o.key)).w_full().gap(8.0).items_start().child(control.grow(1.0).shrink());
-        if o.recommended {
-            line = line.child(Badge::new("Recommended").variant(BadgeVariant::Subtle).build(k));
-        }
+        let press = (id, ok);
+        let line = option_row(k, b, o, on, can, why, press);
         options = options.child(line);
     }
     if !b.options.is_empty() {

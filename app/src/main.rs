@@ -361,6 +361,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-node-comment", sample::artifact_node_comment).size(1600, 1100),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),
     scene("artifact-decisions", sample::artifact_decisions),
+    scene("artifact-decision-long-option", sample::artifact_decision_long_option),
+    scene("artifact-decision-list", sample::artifact_decision_list),
     scene("artifact-long-decisions", sample::artifact_long_decisions),
     scene("artifact-plan-cancel", sample::artifact_plan_cancel),
     scene("artifact-plan-cancelled", sample::artifact_plan_cancelled),

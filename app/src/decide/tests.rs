@@ -302,6 +302,40 @@ fn a_long_document_draws_its_last_decision() {
     assert!(rt.elements().iter().all(|e| e.text.as_deref().is_none_or(|t| !t.contains("Shortened here"))));
 }
 
+/// Pressing "N of M decisions open" lists every decision; a row jumps to its card and closes the list.
+#[test]
+fn the_count_opens_a_list_that_jumps() {
+    let mut s = App::default();
+    crate::sample::artifact_long_decisions(&mut s);
+    s.artifacts.full.on = true;
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    for i in 0..8 {
+        rt.frame(if i == 0 { 0.0 } else { 0.5 });
+    }
+    assert!(rt.find(LIST_KEY).is_none());
+    press(&mut rt, "decision-count");
+    assert!(rt.find(LIST_KEY).is_some(), "the list opens");
+    for id in ["booking-link", "notify", "retention"] {
+        assert!(rt.find(&list_row_key(id)).is_some(), "no row for {id}");
+    }
+    let before = rt.state.artifacts.full.seen.get().offset;
+    press(&mut rt, &list_row_key("retention"));
+    assert!(rt.find(LIST_KEY).is_none(), "a row closes the list");
+    assert_eq!(decisions(&rt).jumped.as_deref(), Some("retention"));
+    let after = rt.state.artifacts.full.seen.get().offset;
+    assert!(after > before + 100.0, "scrolled to the last decision: {before} -> {after}");
+    // Press again to open, then outside to close.
+    press(&mut rt, "decision-count");
+    assert!(rt.find(LIST_KEY).is_some());
+    rt.pointer_move(5.0, 700.0);
+    rt.pointer_down(5.0, 700.0);
+    rt.pointer_up(5.0, 700.0);
+    for _ in 0..4 {
+        rt.frame(0.5);
+    }
+    assert!(rt.find(LIST_KEY).is_none(), "a press outside closes it");
+}
+
 /// Frame time of the panel with long documents (`cargo test -- --ignored --nocapture frame_time`).
 #[test]
 #[ignore]
