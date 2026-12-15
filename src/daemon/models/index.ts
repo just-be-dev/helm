@@ -16,7 +16,7 @@ import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 import { mapModelRef } from "../../protocol/provider-map.ts";
 import { sameModel } from "../../protocol/thread-models.ts";
 import { loadProviderMap } from "../../store/config.ts";
-import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
+import { profileChildEnv, profileProviderMap, readProfiles } from "../../store/profiles.ts";
 import type { DaemonPlugin } from "../context.ts";
 
 /** Run `pi --list-models` (or a fake in tests): stdout on success, else an Error. */
@@ -119,7 +119,7 @@ export function modelsPlugin(options: ModelsPluginOptions = {}): DaemonPlugin {
 			// Allowed by its neutral name; this machine's provider map (config.local.json) decides what runs it.
 			const runs = mapModelRef(
 				ref,
-				loadProviderMap(ctx.paths.configLocal),
+				profileProviderMap(ctx.paths, profileId, loadProviderMap(ctx.paths.configLocal)),
 				available.models.map((m) => m.id),
 			).ref;
 			const known = available.models.find((m) => m.provider === runs.provider && m.name === runs.id);

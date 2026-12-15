@@ -1662,7 +1662,16 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         body = body.child(part);
     }
     for (id, name) in &waiting {
-        let running = s.agent_digests().iter().any(|c| c.agent_id == *id && c.agent_thread_state == "running");
+        let digest = s.agent_digests().iter().find(|c| c.agent_id == *id);
+        let running = digest.is_some_and(|c| c.agent_thread_state == "running");
+        // Its run could not start (no login, Pi refused the message): say so, not "Waiting for".
+        if let Some(error) = digest.filter(|c| c.agent_thread_state == "error").and_then(|c| c.agent_thread_error.as_deref()) {
+            let words = format!("{name} could not run: {error}. The message is kept for its next run.");
+            body = body.child(
+                row().key(format!("{key}-wait-{id}")).pl(26.0).child(ui::para(text(words).font(k.ty.small).color(k.c.danger.icon)).selectable(true)),
+            );
+            continue;
+        }
         let mut w = row().key(format!("{key}-wait-{id}")).gap(8.0).pl(26.0).center_y();
         if running {
             w = w.child(Spinner::new().size(12.0).color(k.c.icon_muted).build(k));

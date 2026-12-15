@@ -25,7 +25,8 @@ import {
 	unlinkSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import type { ProviderMap } from "../protocol/provider-map.ts";
 import {
 	type ProfileCredentialStatus,
 	type ProfileMachinePolicy,
@@ -476,6 +477,64 @@ export function missingLogin(
 	if (env[envName]) return undefined;
 	const name = readProfiles(paths).profiles.find((p) => p.id === profileId)?.name ?? profileId;
 	return `${name} has no login for ${provider}: helm profile login ${profileId} ${provider}, or pick a model ${name} has a login for`;
+}
+
+/**
+ * The machine's provider map (`config.local.json`) as it applies to a profile's Pi. The map stands
+ * for this machine's own Pi login (`main`); a profile with its own credential for a provider
+ * (`missingLogin` finds one) runs that provider itself, so the provider is left out of the map.
+ * A profile without one still gets the machine's mapping. helmd only.
+ */
+export function profileProviderMap(
+	paths: HelmPaths,
+	profileId: string | undefined,
+	map: ProviderMap,
+	env: NodeJS.ProcessEnv = process.env,
+): ProviderMap {
+	if (profileId === undefined || profileId === MAIN_PROFILE_ID || !map.providers) return map;
+	const providers = Object.fromEntries(
+		Object.entries(map.providers).filter(([from]) => missingLogin(paths, profileId, from, env) !== undefined),
+	);
+	return { ...map, providers };
+}
+
+/**
+ * `missingLogin` for a model's provider after the machine's provider map: a profile without its
+ * own login for `provider` can still run it through the provider the map names, if it has a login
+ * for that one. helmd only.
+ */
+export function missingModelLogin(
+	paths: HelmPaths,
+	profileId: string | undefined,
+	provider: string,
+	map: ProviderMap,
+	env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+	const missing = missingLogin(paths, profileId, provider, env);
+	const target = map.providers?.[provider];
+	if (!missing || !target || target === provider) return missing;
+	return missingLogin(paths, profileId, target, env) === undefined ? undefined : missing;
+}
+
+/**
+ * The profile whose logins a Pi child with this extra environment uses, from its
+ * `PI_CODING_AGENT_DIR`: a profile's own directory, or a generated directory (`pi-dirs.ts`) whose
+ * `auth.json` links into one. `undefined` for `main` (Pi's own directory). Pure but for reading links.
+ */
+export function childProfileId(paths: HelmPaths, childEnv: Record<string, string> | undefined): string | undefined {
+	const dir = childEnv?.[PI_AGENT_DIR_ENV];
+	if (!dir) return undefined;
+	const root = resolve(profilesDir(paths));
+	const owner = (d: string): string | undefined => (dirname(resolve(d)) === root ? basename(d) : undefined);
+	const own = owner(dir);
+	if (own) return own;
+	try {
+		const auth = join(dir, "auth.json");
+		if (!lstatSync(auth).isSymbolicLink()) return undefined;
+		return owner(dirname(resolve(dir, readlinkSync(auth))));
+	} catch {
+		return undefined;
+	}
 }
 
 /** Describe the credentials in auth.json data, without values. Pure. */

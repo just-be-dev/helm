@@ -15,12 +15,16 @@ import { parsePiModelTable } from "../protocol/models.ts";
 import { mapModelRef, type ProviderMap } from "../protocol/provider-map.ts";
 import { loadProviderMap, readPiModelsCache, writePiModelsCache } from "../store/config.ts";
 import { ensureDir } from "../store/fs.ts";
+import type { HelmPaths } from "../store/paths.ts";
+import { childProfileId, profileProviderMap } from "../store/profiles.ts";
 import type { Logger } from "./log.ts";
 
 /** Runs `pi --list-models` and returns its stdout. */
 export type ListPiModels = () => Promise<string>;
 
 export interface ProviderMapperOptions {
+	/** For the profile logins (a profile's own login for a provider is not mapped away). */
+	paths: HelmPaths;
 	configLocal: string;
 	cachePath: string;
 	runDir: string;
@@ -88,13 +92,22 @@ export class ProviderMapper {
 		return this.refreshing;
 	}
 
-	/** Wrap a child factory so it maps the child's model. */
+	/**
+	 * Wrap a child factory so it maps the child's model. A child that runs under a profile with its
+	 * own login for the model's provider keeps the provider (`profileProviderMap`).
+	 */
 	wrap(factory: PiChildFactory): PiChildFactory {
 		return (options) => {
 			if (!options.model) return factory(options);
-			const map = this.map();
-			if (!map.providers) return factory(options);
+			const machine = this.map();
+			if (!machine.providers) return factory(options);
 			void this.refresh();
+			const map = profileProviderMap(
+				this.options.paths,
+				childProfileId(this.options.paths, options.env),
+				machine,
+				this.options.env ?? process.env,
+			);
 			const mapped = mapModelRef(options.model, map, this.available);
 			if (mapped.substitution && !this.logged.has(mapped.substitution)) {
 				this.logged.add(mapped.substitution);

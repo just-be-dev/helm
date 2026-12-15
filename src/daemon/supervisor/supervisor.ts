@@ -53,7 +53,8 @@ import type { UsageBilling } from "../../protocol/usage.ts";
 import { loadImages } from "../../store/attachments.ts";
 import { needsYouChanged } from "../../store/digest.ts";
 import { leasePiDir, piChildEnv } from "../../store/pi-dirs.ts";
-import { missingLogin, readProfiles } from "../../store/profiles.ts";
+import { loadProviderMap } from "../../store/config.ts";
+import { missingModelLogin, readProfiles } from "../../store/profiles.ts";
 import { assertNotViewer } from "../lease/gate.ts";
 import { settleLeftoverRuns } from "../leftover-runs.ts";
 import { materializeProfileSecrets } from "../profiles/secrets.ts";
@@ -300,6 +301,11 @@ class ThreadRunner {
 /** A report that wakes an idle agent at once, past its wake window: a thread's question or failure. */
 export function urgentReport(item: ReportItem): boolean {
 	return item.kind !== "tasks" && (item.state === "needs_input" || item.state === "error");
+}
+
+/** The `error` of a thread whose run could not start (`failStart`); its messages were kept. */
+function isStartFailure(error: string | undefined): boolean {
+	return !!error && (error.startsWith("Pi refused the message: ") || error.startsWith("could not start Pi: "));
 }
 
 function runUserIds(run: ActiveRun): string[] {
@@ -1004,7 +1010,7 @@ export class Supervisor {
 		return run;
 	}
 
-	/** A run could not start: keep the messages, release the slot, and set `error`. */
+	/** A run could not start: keep the messages, release the slot, and set `error` (`isStartFailure`). */
 	private failStart(r: ThreadRunner, kept: Delivery[], message: string): void {
 		this.slots.release(r.id);
 		if (this.closing) {
@@ -1539,7 +1545,12 @@ export class Supervisor {
 				`profile ${profile} of agent ${thread.agentId} does not exist; pick another: helm agent set ${thread.agentId} --profile <id>`,
 			);
 		// No borrowing: a profile without its own credential for the model's provider does not start.
-		const missing = missingLogin(this.ctx.paths, profile, thread.model.provider);
+		const missing = missingModelLogin(
+			this.ctx.paths,
+			profile,
+			thread.model.provider,
+			loadProviderMap(this.ctx.paths.configLocal),
+		);
 		if (missing) throw new Error(missing);
 		const result = piChildEnv(this.ctx.paths, {
 			profileId: profile,
@@ -2479,6 +2490,23 @@ export class Supervisor {
 				});
 				this.persist(r);
 			}
+		}
+		// An agent whose run could not start (Pi refused the message, or did not start) kept its
+		// messages: the cause (a login, the provider map) may be fixed now, so they go out again once.
+		// No model ran. Threads are left alone: each failed start reports to their agent.
+		for (const thread of this.ctx.store.listThreads()) {
+			if (
+				thread.role !== "agent" ||
+				thread.state !== "error" ||
+				!isStartFailure(thread.error) ||
+				!this.runsHere(thread.agentId)
+			)
+				continue;
+			const r = this.runner(thread.id);
+			if (r.pending.deferred.length === 0) continue;
+			r.pending.inbox.unshift(...r.pending.deferred.splice(0));
+			this.persist(r);
+			this.log.info(`${thread.id}: delivering the messages kept after a failed start again`);
 		}
 		// Agents first, then the threads the restart paused, then the rest: a resumed agent turn must not
 		// wait for a running slot behind threads whose messages piled up during the restart.

@@ -116,6 +116,27 @@ describe("supervisor: user messages to agents", () => {
 		assert.equal(accepted.duplicate, undefined);
 	});
 
+	it("a message kept after Pi refused it shows the error and goes out again after a restart", async () => {
+		const world = new FakePiWorld({ failStart: () => "No API key found for pi-sub-anthropic" });
+		h = await boot(home, { world });
+		await h.client.request("agent.create", { name: "Warp", purpose: "p" });
+		await assert.rejects(h.client.request("agent.send", { agentId: "warp", text: "hi", messageId: "w1" }));
+		const digest = h.ctx.store.agentDigests().find((d) => d.agentId === "warp");
+		assert.equal(digest?.agentThreadState, "error");
+		assert.match(digest?.agentThreadError ?? "", /No API key found for pi-sub-anthropic/);
+		assert.ok(h.supervisor.pendingFor("warp-agent").deferred.some((d) => d.messageId === "w1"));
+
+		// The cause is fixed and helmd restarts: the kept message is delivered without a new one.
+		await h.close();
+		world.failStart = undefined;
+		h = await boot(home, { world });
+		await h.event("agent.reply", (e) => e.agentId === "warp");
+		const texts = userTexts(h, "warp");
+		assert.equal(texts.length, 1, "one run took the kept messages");
+		assert.match(texts[0] ?? "", /\bhi$/);
+		assert.equal(h.ctx.store.agentDigests().find((d) => d.agentId === "warp")?.agentThreadError, undefined);
+	});
+
 	it("agent.create delivers firstMessage as the user's message, after helm's setup note", async () => {
 		h = await boot(home);
 		const created = await h.client.request("agent.create", {

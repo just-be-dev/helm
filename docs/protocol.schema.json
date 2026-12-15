@@ -1238,6 +1238,9 @@
 						true
 					]
 				},
+				"agentThreadError": {
+					"type": "string"
+				},
 				"taskCounts": {
 					"$ref": "#/$defs/TaskCounts"
 				}

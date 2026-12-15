@@ -690,6 +690,8 @@ export const AgentDigest = MutableStruct({
 	agentThreadState: ThreadState,
 	/** The agent's own thread is `interrupted` waiting for the network (`Thread.waitingForNetwork`). */
 	agentWaitingForNetwork: Schema.optionalKey(Schema.Literal(true)),
+	/** The agent's own thread is in `error`: its `Thread.error` (e.g. "Pi refused the message: …"). */
+	agentThreadError: Schema.optionalKey(Schema.String),
 	/** The agent's tasks by phase, done and cancelled left out (docs/design/tasks.md). Absent when it has none. */
 	taskCounts: Schema.optionalKey(TaskCounts),
 }).annotate({ identifier: "AgentDigest" });

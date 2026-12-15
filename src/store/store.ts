@@ -536,6 +536,7 @@ export class HelmStore {
 		};
 		if (agent.alias) entry.alias = agent.alias;
 		if (own?.state === "interrupted" && own.waitingForNetwork) entry.agentWaitingForNetwork = true;
+		if (own?.state === "error" && own.error) entry.agentThreadError = own.error;
 		const taskCounts = this.taskCounts(agent.id);
 		if (taskCounts) entry.taskCounts = taskCounts;
 		return entry;
