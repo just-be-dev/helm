@@ -1,7 +1,7 @@
 /**
  * `SecretsProvider`: one backend that resolves references of its scheme (portable agents §4.2).
  * Built in: `env://NAME` (helmd's environment) and `file://path` (dev/test; `~` expands to the
- * home directory). 1Password (`op://`) plugs in through the same interface (`op.ts`, P0-6).
+ * home directory). 1Password (`op://`) plugs in through the same interface (`op.ts`).
  *
  * Runtime: Node built-ins and effect only. Values are returned to the registry and never logged.
  */
