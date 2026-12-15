@@ -6,6 +6,7 @@
 import { appendFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ensureDir } from "../store/fs.ts";
+import { redactText } from "./secrets/redact.ts";
 import { fileSize, LOG_MAX_BYTES, rotateLogFile } from "../store/rotate.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -33,7 +34,7 @@ function format(level: LogLevel, scope: string, message: string, data: unknown):
 		const detail = data instanceof Error ? (data.stack ?? data.message) : safeJson(data);
 		line += ` ${detail}`;
 	}
-	return `${line}\n`;
+	return `${redactText(line)}\n`;
 }
 
 function safeJson(value: unknown): string {

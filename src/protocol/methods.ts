@@ -201,6 +201,14 @@ import {
 	ReviewSubmitGuideParams,
 	ReviewSubmitGuideResult,
 } from "./review.ts";
+import {
+	SecretsListParams,
+	SecretsListResult,
+	SecretsResolveParams,
+	SecretsResolveResult,
+	SecretsStatusParams,
+	SecretsStatusResult,
+} from "./secrets.ts";
 import { WorkRecentParams, WorkRecentResult, WorkSummarizeParams, WorkSummarizeResult } from "./work.ts";
 
 export { PendingRestart };
@@ -1814,6 +1822,9 @@ export const HelmMethods = Schema.Struct({
 		params: ActivityUnsubscribeParams,
 		result: ActivityUnsubscribeResult,
 	}),
+	"secrets.status": Schema.Struct({ params: SecretsStatusParams, result: SecretsStatusResult }),
+	"secrets.list": Schema.Struct({ params: SecretsListParams, result: SecretsListResult }),
+	"secrets.resolve": Schema.Struct({ params: SecretsResolveParams, result: SecretsResolveResult }),
 	"usage.summary": Schema.Struct({
 		params: UsageSummaryParams,
 		result: UsageSummaryResult,
@@ -2113,6 +2124,10 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"activity.subscribe": USER,
 	"activity.unsubscribe": USER,
 	// Spend analysis (the app's Costs view, `helm costs`, Orchestrator's /costs). The user's views only.
+	// Secret providers (`helm secrets`, the app's Settings). Values never leave helmd.
+	"secrets.status": USER,
+	"secrets.list": USER,
+	"secrets.resolve": USER,
 	"usage.summary": USER,
 	// Subscription allowance left (Claude 5-hour and weekly windows). The user's views only.
 	"usage.limits": USER,
