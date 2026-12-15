@@ -6,6 +6,9 @@
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import { convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
 import { parseModelRef } from "../../protocol/config.ts";
+import { mapModelRef, type ProviderMap } from "../../protocol/provider-map.ts";
+import { loadProviderMap, readPiModelsCache } from "../../store/config.ts";
+import { helmPaths } from "../../store/paths.ts";
 import type { SummaryRequest, SummaryResult } from "./controller.ts";
 import { addUsage } from "./plan.ts";
 import {
@@ -39,10 +42,32 @@ const MAX_SUMMARY_TOKENS = 4096;
 /** Characters per token assumed when fitting the transcript into the summary model's window. */
 const CHARS_PER_TOKEN = 3.5;
 
-export function resolveSummaryModel(ctx: SummaryContext, configured: string): Model<Api> | undefined {
-	const ref = parseModelRef(configured);
+export function resolveSummaryModel(
+	ctx: SummaryContext,
+	configured: string,
+	map?: ProviderMap,
+): Model<Api> | undefined {
+	const parsed = parseModelRef(configured);
+	const ref = parsed ? mapModelRef(parsed, map, map?.providers ? readModelsCache() : undefined).ref : undefined;
 	const found = ref ? ctx.modelRegistry.find(ref.provider, ref.id) : undefined;
 	return found ?? ctx.model;
+}
+
+/** This machine's provider map (config.local.json), or none when Helm's home cannot be read. */
+function machineProviderMap(): ProviderMap | undefined {
+	try {
+		return loadProviderMap(helmPaths().configLocal);
+	} catch {
+		return undefined;
+	}
+}
+
+function readModelsCache(): string[] | undefined {
+	try {
+		return readPiModelsCache(helmPaths().piModelsCache);
+	} catch {
+		return undefined;
+	}
 }
 
 /** Keep the newest part of a transcript that is too long for the summary model. */
@@ -70,7 +95,7 @@ function failure(message: AssistantMessage): string | undefined {
 
 /** Write a summary. Throws on failure (the controller counts it). */
 export async function summarizeWithModel(ctx: SummaryContext, request: SummaryRequest): Promise<SummaryResult> {
-	const model = resolveSummaryModel(ctx, request.model);
+	const model = resolveSummaryModel(ctx, request.model, machineProviderMap());
 	if (!model) throw new Error(`no summary model (${request.model} not found and the session has none)`);
 	const window = typeof model.contextWindow === "number" && model.contextWindow > 0 ? model.contextWindow : 200_000;
 	const budgetTokens = Math.max(20_000, window - MAX_SUMMARY_TOKENS - 8_000 - 4_000);

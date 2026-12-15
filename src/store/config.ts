@@ -4,6 +4,7 @@
  */
 
 import { type HelmConfig, resolveConfig } from "../protocol/config.ts";
+import type { ProviderMap } from "../protocol/provider-map.ts";
 import { decodeJson } from "../protocol/schema.ts";
 import { LocalConfig } from "../protocol/secrets.ts";
 import { readText, writeJsonAtomic } from "./fs.ts";
@@ -70,4 +71,49 @@ export function setLocalProjectPath(path: string, remote: string, dir: string | 
 	const next = { ...raw, projects };
 	writeJsonAtomic(path, next);
 	return next as LocalConfig;
+}
+
+/**
+ * Map (or with `to` undefined, unmap) a model provider in `config.local.json`, keeping every other
+ * key. Written by `helm config providers` (a machine-local user setting, like editing the file).
+ */
+export function setLocalProvider(path: string, from: string, to: string | undefined): LocalConfig {
+	const text = readText(path);
+	let raw: Record<string, unknown> = {};
+	if (text?.trim()) {
+		const parsed: unknown = JSON.parse(text);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) raw = parsed as Record<string, unknown>;
+	}
+	const providers = { ...((raw.providers as Record<string, string> | undefined) ?? {}) };
+	if (to === undefined || to === from) delete providers[from];
+	else providers[from] = to;
+	const next: Record<string, unknown> = { ...raw, providers };
+	if (Object.keys(providers).length === 0) delete next.providers;
+	writeJsonAtomic(path, next);
+	return next as LocalConfig;
+}
+
+/** This machine's provider map from `config.local.json` (empty when unset or unreadable). */
+export function loadProviderMap(path: string): ProviderMap {
+	const { config } = loadLocalConfig(path);
+	const map: ProviderMap = {};
+	if (config.providers) map.providers = config.providers;
+	if (config.modelIds) map.modelIds = config.modelIds;
+	return map;
+}
+
+/** The cached `pi --list-models` ("provider/id"), or `undefined` when there is none. */
+export function readPiModelsCache(path: string): string[] | undefined {
+	const text = readText(path);
+	if (!text) return undefined;
+	try {
+		const parsed = JSON.parse(text) as { models?: unknown };
+		return Array.isArray(parsed.models) ? parsed.models.filter((m): m is string => typeof m === "string") : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export function writePiModelsCache(path: string, models: string[], at: string): void {
+	writeJsonAtomic(path, { at, models });
 }

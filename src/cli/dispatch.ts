@@ -15,7 +15,8 @@
 import { spawn } from "node:child_process";
 import { ensureDaemon, extensionEntryPath } from "../client/index.ts";
 import { ENV } from "../protocol/env.ts";
-import { loadConfig } from "../store/config.ts";
+import { mapModelString } from "../protocol/provider-map.ts";
+import { loadConfig, loadProviderMap, readPiModelsCache } from "../store/config.ts";
 import {
 	type DispatchLaunchState,
 	hasDispatchSession,
@@ -57,7 +58,12 @@ export function dispatchLaunch(io: CliIO, paths: HelmPaths, extraArgs: string[] 
 	const pi = findPi(io.env, config.pi.command);
 	const fresh = !hasDispatchSession(paths);
 	const last = readDispatchLaunchState(paths);
-	const model = config.models.dispatch;
+	// This machine's provider map (config.local.json) applies here too, like for helmd's children.
+	const model = mapModelString(
+		config.models.dispatch,
+		loadProviderMap(paths.configLocal),
+		readPiModelsCache(paths.piModelsCache),
+	);
 	const thinking = config.models.dispatchThinking;
 	const args = ["--session-dir", paths.dispatchSessions, "--continue"];
 	if (fresh || last.model !== model) args.push("--model", model);

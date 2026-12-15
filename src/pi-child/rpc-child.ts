@@ -15,6 +15,7 @@ import type { JsonAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { formatModelRef, parseModelRef } from "../protocol/config.ts";
 import { ENV, withoutGitRepoEnv } from "../protocol/env.ts";
 import { LineReader } from "../protocol/jsonrpc.ts";
+import { explainModelError } from "../protocol/provider-map.ts";
 import type {
 	DialogAnswer,
 	DialogHandler,
@@ -65,6 +66,7 @@ interface AssistantLike {
 	content?: Array<{ type: string; text?: string }>;
 	stopReason?: string;
 	errorMessage?: string;
+	provider?: string;
 	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } };
 }
 
@@ -110,12 +112,13 @@ class RunTracker {
 	errorMessage: string | undefined;
 	assistantMessages = 0;
 
-	addAssistant(message: AssistantLike): void {
+	addAssistant(message: AssistantLike, provider?: string): void {
 		this.assistantMessages++;
 		const text = assistantText(message);
 		if (text.length > 0) this.lastText = text;
 		this.stopReason = message.stopReason;
-		this.errorMessage = message.stopReason === "error" ? (message.errorMessage ?? "model error") : undefined;
+		this.errorMessage =
+			message.stopReason === "error" ? explainModelError(message.errorMessage ?? "model error", provider) : undefined;
 		const u = message.usage;
 		if (u) {
 			this.usage.inputTokens += u.input ?? 0;
@@ -476,9 +479,11 @@ export class RpcPiChild implements PiChild {
 			case "message_end": {
 				const message = record.message as AssistantLike | undefined;
 				if (message?.role === "assistant") {
-					this.run.addAssistant(message);
+					const provider = message.provider ?? this.options.model?.provider;
+					this.run.addAssistant(message, provider);
 					if (message.stopReason === "error") {
-						this.emit({ type: "error", source: "model", message: message.errorMessage ?? "model error" });
+						const text = explainModelError(message.errorMessage ?? "model error", provider);
+						this.emit({ type: "error", source: "model", message: text });
 					}
 				}
 				break;

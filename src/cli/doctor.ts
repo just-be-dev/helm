@@ -16,17 +16,18 @@ import { join } from "node:path";
 import { extensionEntryPath, HelmClient, resolveNodeBinary } from "../client/index.ts";
 import { readPid, socketAlive } from "../daemon/lock.ts";
 import { effectiveProjectsRoot } from "../daemon/projects.ts";
-import { MAIN_PROFILE_ID } from "../protocol/profiles.ts";
 import { type HelmConfig, parseModelRef } from "../protocol/config.ts";
 import { ENV } from "../protocol/env.ts";
 import { PROTOCOL_VERSION } from "../protocol/methods.ts";
+import { MAIN_PROFILE_ID } from "../protocol/profiles.ts";
+import { mapModelString, modelFamily, type ProviderMap } from "../protocol/provider-map.ts";
 import { formatResetIn, type UsageLimitsResult } from "../protocol/usage.ts";
 import { helmVersion } from "../protocol/version.ts";
-import { profileAgentDir, readProfiles } from "../store/profiles.ts";
-import { loadConfig } from "../store/config.ts";
+import { loadConfig, loadProviderMap } from "../store/config.ts";
 import { readJson } from "../store/fs.ts";
 import { LEGACY_AGENTS_DIR, type MigrationMarker, markerPath } from "../store/migrate-agents.ts";
 import { MAX_SOCKET_PATH_BYTES } from "../store/paths.ts";
+import { profileAgentDir, readProfiles } from "../store/profiles.ts";
 import { cloudflareAuthSummary } from "./cloudflare.ts";
 import { type CliIO, cliPaths, printJson } from "./io.ts";
 import { findPi, piVersion, run } from "./pi.ts";
@@ -54,6 +55,38 @@ export function parseModelList(text: string): Set<string> {
 		models.add(`${provider}/${id}`);
 	}
 	return models;
+}
+
+/**
+ * Providers that configured models run through (after this machine's provider map) but that have no
+ * model in `pi --list-models`, i.e. no login here, with the mapping to suggest when another listed
+ * provider offers the same model families.
+ */
+export function providerLoginWarnings(
+	models: string[],
+	available: Set<string>,
+	map: ProviderMap,
+): Array<{ provider: string; detail: string }> {
+	const listed = new Set([...available].map((m) => m.slice(0, m.indexOf("/"))));
+	const out: Array<{ provider: string; detail: string }> = [];
+	const seen = new Set<string>();
+	for (const configured of models) {
+		const ref = parseModelRef(mapModelString(configured, map, available));
+		if (!ref || listed.has(ref.provider) || seen.has(ref.provider)) continue;
+		seen.add(ref.provider);
+		const family = modelFamily(ref.id);
+		const alternatives = [...listed].filter(
+			(p) =>
+				p !== ref.provider &&
+				[...available].some((m) => m.startsWith(`${p}/`) && modelFamily(m.slice(p.length + 1)) === family),
+		);
+		const source = parseModelRef(configured)?.provider ?? ref.provider;
+		const hint = alternatives.length
+			? `; to run them through ${alternatives.join(" or ")} on this machine: \`helm config providers set ${source} ${alternatives[0]}\``
+			: "; log in with /login in pi";
+		out.push({ provider: ref.provider, detail: `no login for ${ref.provider} on this machine (${configured})${hint}` });
+	}
+	return out;
 }
 
 /** Providers of the configured classifier models, in order, without duplicates. */
@@ -199,14 +232,24 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 				["thread coding", config.models.thread.coding],
 				["thread simple", config.models.thread.simple],
 				["thread trivial", config.models.thread.trivial],
+				["question", config.models.question],
 			];
-			for (const [use, model] of wanted) {
+			const map = loadProviderMap(paths.configLocal);
+			for (const [use, configured] of wanted) {
+				const model = mapModelString(configured, map, available);
+				const shown = model === configured ? model : `${configured} → ${model}`;
 				add(
 					`model ${use}`,
 					available.has(model) ? "ok" : "fail",
-					available.has(model) ? model : `${model} is not in \`pi --list-models\` (unknown model or no credentials)`,
+					available.has(model) ? shown : `${shown} is not in \`pi --list-models\` (unknown model or no credentials)`,
 				);
 			}
+			for (const warning of providerLoginWarnings(
+				wanted.map(([, m]) => m),
+				available,
+				map,
+			))
+				add(`provider ${warning.provider}`, "warn", warning.detail);
 		} else add("models", "fail", `pi --list-models failed: ${(list.stderr || list.error || "").trim()}`);
 
 		const ready: string[] = [];
