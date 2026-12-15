@@ -711,10 +711,10 @@ pub fn poll_copied(s: &mut App, now: f64) -> bool {
     false
 }
 
-/// The header's icon actions, in the panel and full screen: comment on the document, reveal
-/// its file in Finder.
+/// The header's icon actions, in the panel and full screen: reveal its file in Finder (the
+/// comment button is in the comment bar).
 pub fn header_icons(k: &Kit, p: &Panel) -> Vec<El> {
-    let mut v: Vec<El> = crate::annotate::comment_button(k, p).into_iter().collect();
+    let mut v: Vec<El> = Vec::new();
     if let Some(path) = p.path().map(str::to_string) {
         v.push(
             IconButton::new(&FOLDER)

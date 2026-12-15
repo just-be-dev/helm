@@ -2300,6 +2300,15 @@ pub fn artifact_margin(s: &mut App) {
     s.inspector.set_width(720.0);
 }
 
+/// The expanded document with the "Comment on document" popover open under its button.
+pub fn artifact_doc_comment(s: &mut App) {
+    artifact_full(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    let mut field = rune::TextEdit::new("The intro should say who this is for.");
+    field.focused = true;
+    p.notes.composer = Some(crate::annotate::Composer { version: p.notes.comments.first().map_or(1, |c| c.version), field, ..Default::default() });
+}
+
 /// A draft being edited in the margin: its card holds the composer, prefilled, with Save.
 pub fn artifact_edit(s: &mut App) {
     artifact_margin(s);
