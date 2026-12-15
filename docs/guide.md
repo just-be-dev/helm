@@ -2528,6 +2528,18 @@ You don't have to wait for the next check:
 - **The shell**: `helm network retry [thread]` does the same. It prints `Online. Resumed …` (exit
   0) or `Still offline: <error>` (exit 1); `--json` prints the `network.retry` result.
 
+## helmd as a systemd user service (Linux)
+
+On a headless Linux machine, `helm daemon install-service` writes
+`~/.config/systemd/user/helmd.service`, which runs `node <checkout>/src/daemon/main.ts --foreground`
+with `Restart=on-failure`; `--now` also runs `systemctl --user daemon-reload` and
+`enable --now helmd.service`. Put secrets and extra variables in `$HELM_HOME/helmd.env` (the unit's
+optional `EnvironmentFile`), never in the unit. Run `loginctl enable-linger $USER` so helmd keeps
+running after logout. The unit sets `HELM_SUPERVISOR=systemd`: a requested restart (live reload,
+`helm daemon restart`) then exits with code 75 and systemd starts helmd again, instead of helmd
+spawning a detached successor. `helm doctor` reports whether the unit is current, enabled and
+active. Stop a running helmd (`helm daemon stop`) before starting the service.
+
 ## Restarting helmd
 
 `helmd` loads its code when it starts, so new code (a merge, a `git pull`, an upgrade) goes live
