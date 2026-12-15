@@ -1,0 +1,29 @@
+# helmd, the Helm daemon, as a systemd user service. Written by `helm daemon install-service`;
+# running it again rewrites this file. Secrets and extra variables go in the EnvironmentFile
+# (KEY=value lines), never here.
+#
+# Without lingering, user services stop when you log out. To keep helmd running on a headless
+# machine: loginctl enable-linger {{USER}}
+
+[Unit]
+Description=Helm daemon (helmd)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart="{{NODE}}" --disable-warning=ExperimentalWarning "{{ENTRY}}" --foreground
+WorkingDirectory={{HELM_HOME}}
+Environment="HELM_HOME={{HELM_HOME}}"
+Environment="HELM_SUPERVISOR=systemd"
+Environment="PATH={{PATH}}"
+EnvironmentFile=-{{ENV_FILE}}
+Restart=on-failure
+RestartSec=2
+# 3: another helmd already owns the socket; restarting would not help.
+RestartPreventExitStatus=3
+# helmd stops its Pi children itself on SIGTERM; give it time to finish.
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

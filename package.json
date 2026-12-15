@@ -35,7 +35,7 @@
 	],
 	"scripts": {
 		"prepare": "effect-tsgo patch",
-		"prepack": "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/agent/templates dist/extension/agent/"
+		"prepack": "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/agent/templates dist/extension/agent/ && cp -R src/cli/templates dist/cli/"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",

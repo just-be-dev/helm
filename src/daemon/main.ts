@@ -16,6 +16,13 @@ import { DaemonAlreadyRunningError, startDaemon } from "./daemon.ts";
 import { defaultPlugins } from "./plugins.ts";
 
 export const EXIT_ALREADY_RUNNING = 3;
+/**
+ * Exit code for a requested restart when a service manager supervises helmd
+ * (`HELM_SUPERVISOR=systemd`, set by the unit `helm daemon install-service` writes): helmd exits
+ * with it instead of spawning a successor, and the manager (`Restart=on-failure`) starts it again.
+ * A detached successor would be killed with the unit's control group.
+ */
+export const EXIT_RESTART = 75;
 
 function startSuccessor(logPath: string, cwd: string): void {
 	const entry = fileURLToPath(import.meta.url);
@@ -40,6 +47,7 @@ async function main(): Promise<void> {
 	try {
 		const daemon = await startDaemon({ plugins: defaultPlugins, foreground, handleSignals: true });
 		await daemon.closed;
+		if (daemon.restartRequested && process.env.HELM_SUPERVISOR === "systemd") process.exit(EXIT_RESTART);
 		if (daemon.restartRequested) {
 			try {
 				startSuccessor(daemon.paths.log, daemon.paths.home);

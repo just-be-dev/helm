@@ -28,6 +28,7 @@
  *   helm task <id> [--json]
  *   helm open <thread>
  *   helm daemon start|stop|restart|status|logs [-n N] [-f] [--at T] [--cancel] [--json]
+ *   helm daemon install-service [--now] [--json]
  *   helm cloudflare login|status|account|logout [--account id|name] [--client-id id] [--no-browser] [--json]
  *   helm browser install|uninstall|status [--json]
  *   helm network retry [thread] [--json]
@@ -70,6 +71,7 @@ import {
 	threadsCommand,
 	worktreesCommand,
 } from "./commands.ts";
+import { installService } from "./systemd.ts";
 import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop, parseRestartAt } from "./daemon.ts";
 import { openDispatch } from "./dispatch.ts";
 import { doctorCommand } from "./doctor.ts";
@@ -146,6 +148,7 @@ Usage:
   helm artifact show <agent> <id> [version]
                                 one version: file, facts (video: poster, scenes) or the text
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
+  helm daemon install-service [--now]   systemd user unit for helmd (Linux)
   helm daemon restart [--at <+10m|14:30|ISO>] [--cancel]
                                 restart helmd on the code on disk: running threads pause at their
                                 next step, helmd restarts, they resume. --at: later.
@@ -190,6 +193,7 @@ const OPTIONS = {
 	drain: { type: "boolean" },
 	at: { type: "string" },
 	cancel: { type: "boolean" },
+	now: { type: "boolean" },
 	purpose: { type: "string" },
 	model: { type: "string" },
 	thinking: { type: "string" },
@@ -291,7 +295,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	open: [],
 	review: [],
 	artifact: [],
-	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel"],
+	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel", "now"],
 	doctor: [],
 	network: [],
 	routing: ["range"],
@@ -431,6 +435,7 @@ function daemonCommand(
 		drain?: boolean | undefined;
 		at?: string | undefined;
 		cancel?: boolean | undefined;
+		now?: boolean | undefined;
 	},
 	json: boolean,
 ): Promise<number> {
@@ -452,7 +457,8 @@ function daemonCommand(
 	if (action === "logs") {
 		return daemonLogs(io, { lines: positiveNumber(values.lines, "--lines", 50), follow: values.follow === true });
 	}
-	throw new CliError("usage: helm daemon start|stop|restart|status|logs");
+	if (action === "install-service") return installService(io, { json, enable: values.now === true });
+	throw new CliError("usage: helm daemon start|stop|restart|status|logs|install-service");
 }
 
 const LINKS_USAGE =
@@ -662,7 +668,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			return artifactCommand(io, sub, args, { json });
 		}
 		case "daemon":
-			expectArgs(rest, 1, "helm daemon start|stop|restart|status|logs");
+			expectArgs(rest, 1, "helm daemon start|stop|restart|status|logs|install-service [--now]");
 			return daemonCommand(io, rest[0], values, json);
 		case "mcp":
 			expectArgs(rest, 0, "helm mcp [--disable x,…] [--enable x,…] [--inherit x,…] [--reset] [--json]");
