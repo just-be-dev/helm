@@ -25,6 +25,8 @@ use rune::{Cx, Drag, El, Key, KeyEvent, MediaSource, Phase, Player, SurfaceFit, 
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use serde_json::{Value, json};
 
+pub mod transcript;
+
 use crate::annotate::{Composer, Snapshot};
 use crate::artifacts::Panel;
 use crate::protocol::{ArtifactComment, ArtifactGetResult, ArtifactVideoMark, VideoPoint, VideoRange, VideoRegion, VideoScene};
@@ -72,6 +74,8 @@ pub struct Video {
     pub range_drag: Option<(f64, f64)>,
     /// The new comment's snapshot decoding.
     pub snap: Option<(Thumbnails, ArtifactVideoMark)>,
+    /// The version's transcript and the pane that lists it (`transcript.rs`).
+    pub transcript: transcript::Transcript,
     last: (f64, Option<f64>, bool, bool),
 }
 
@@ -89,6 +93,7 @@ impl Video {
             duration: info.duration_seconds.unwrap_or(0.0),
             size: (info.width.unwrap_or(1920), info.height.unwrap_or(1080)),
             scenes: info.scenes,
+            transcript: transcript::Transcript::of(info.transcript),
             ..Default::default()
         }
     }
@@ -178,6 +183,11 @@ impl Video {
                 self.at = ((self.frame_at(self.at) as f64 + f64::from(frames)) * fd).clamp(0.0, self.duration().max(0.0));
             }
         }
+    }
+
+    /// The transcript line on screen now.
+    pub fn line_at_now(&self) -> Option<usize> {
+        self.transcript.line_at(self.now())
     }
 
     /// The manifest's scene at `t`.
@@ -302,6 +312,15 @@ pub fn mark_json(m: &ArtifactVideoMark, snap: &Snapshot) -> Value {
     if let Some(s) = &m.scene {
         v["scene"] = json!(s);
     }
+    if let Some(t) = &m.transcript {
+        v["transcript"] = json!({ "segment": t.segment, "quote": t.quote });
+        if let Some(last) = t.last {
+            v["transcript"]["last"] = json!(last);
+        }
+        if let Some(edit) = &t.edit {
+            v["transcript"]["edit"] = json!(edit);
+        }
+    }
     if let Snapshot::Ready(png) = snap {
         let name = format!("frame-{}.png", m.frame);
         v["snapshot"] = json!({ "mimeType": "image/png", "data": crate::attach::base64(png), "name": name });
@@ -326,6 +345,15 @@ pub fn mark_label(m: &ArtifactVideoMark) -> String {
     if let Some(s) = &m.scene {
         parts.push(s.clone());
     }
+    if let Some(t) = &m.transcript {
+        let lines = match t.last {
+            Some(last) => format!("lines {}–{}", t.segment + 1, last + 1),
+            None => format!("line {}", t.segment + 1),
+        };
+        parts[1] = lines;
+        parts.push(if t.edit.is_some() { "edit" } else { "transcript" }.into());
+        return parts.join(" · ");
+    }
     parts.push(
         match (&m.point, &m.region, &m.range) {
             (_, _, Some(_)) => "range",
@@ -338,14 +366,19 @@ pub fn mark_label(m: &ArtifactVideoMark) -> String {
     parts.join(" · ")
 }
 
-/// A card's place line for a video comment, with a marker in the mark's colour.
+/// A card's place line for a video comment, with a marker in the mark's colour; under it, a
+/// transcript comment's words or a transcript edit's old and new words.
 pub fn mark_line(k: &Kit, m: &ArtifactVideoMark, muted: bool) -> El {
-    row()
+    let place = row()
         .w_full()
         .gap(6.0)
         .center_y()
         .child(el().w(8.0).h(8.0).radius(4.0).fill(if muted { k.c.border_weak } else { mark_color() }))
-        .child(ui::line(text(mark_label(m)).key("comment-quote").font(k.ty.small_medium).color(k.c.text_muted)).grow(1.0))
+        .child(ui::line(text(mark_label(m)).key("comment-quote").font(k.ty.small_medium).color(k.c.text_muted)).grow(1.0));
+    match &m.transcript {
+        Some(t) => col().w_full().gap(4.0).child(place).child(transcript::mark_words(k, t, muted)),
+        None => place,
+    }
 }
 
 /// A card pressed (or a pin): the player goes to the comment's time.
@@ -370,6 +403,11 @@ impl App {
             return;
         }
         v.pause();
+        // A frame comment shows in the comments; a transcript one under its line.
+        if m.transcript.is_none() {
+            v.transcript.tab = transcript::Tab::Comments;
+        }
+        v.transcript.edit = None;
         let snapshot = if v.request_snapshot(&m) { Snapshot::Pending } else { Snapshot::None };
         let mut field = rune::TextEdit::default();
         field.focused = true;
@@ -389,6 +427,7 @@ pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
     if c.is_playing() || c.is_seeking() || v.snap.is_some() {
         tx.wake_after(Duration::from_millis(33));
     }
+    transcript::follow(v, tx);
     let now = (c.time(), c.presented_time(), c.is_seeking(), c.is_playing());
     let changed = (now.0 - v.last.0).abs() > 1e-3 || now.1 != v.last.1 || now.2 != v.last.2 || now.3 != v.last.3;
     v.last = now;
@@ -411,6 +450,10 @@ pub fn on_key(s: &mut App, ev: &KeyEvent) -> bool {
         return false;
     }
     if s.artifacts.panel.as_ref().is_some_and(|p| p.notes.composer.as_ref().is_some_and(|c| c.field.focused)) {
+        return false;
+    }
+    let line_edit = |p: &Panel| p.video.as_ref().and_then(|v| v.transcript.edit.as_ref()).is_some_and(|e| e.field.focused);
+    if s.artifacts.panel.as_ref().is_some_and(line_edit) {
         return false;
     }
     let Some(v) = panel_video(s) else { return false };
@@ -479,7 +522,17 @@ fn frame(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> 
         .clip_rounded(6.0)
         .fill(rune::oklch(0.12, 0.0, 0.0));
     f = match (&v.clip, v.poster.as_deref().and_then(|path| s.media.file(path))) {
-        (Some(c), _) => f.video(c, SurfaceFit::Fit),
+        (Some(c), poster) => {
+            let f = f.video(c, SurfaceFit::Fit);
+            // Until the player has presented a picture its surface is empty: the poster covers it
+            // (`presented_time()` is `None` until then; `time()` already reports a seek target).
+            match poster {
+                Some(crate::attach::FileImage::Ready(px)) if c.presented_time().is_none() => {
+                    f.child(el().key("video-poster").w_full().h_full().absolute(0.0, 0.0).pixels_fit(&px, SurfaceFit::Fit))
+                }
+                _ => f,
+            }
+        }
         (None, Some(crate::attach::FileImage::Ready(px))) => f.pixels_fit(&px, SurfaceFit::Fit),
         _ => f.center().child(text("No player in this run").font(k.ty.small).color(k.c.text_faint)),
     };
@@ -531,7 +584,10 @@ fn frame(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> 
             _ => continue,
         };
         if let Some(id) = id {
-            mark = mark.cursor(rune::Cursor::Pointer).on_press(move |s: &mut App, tx: &mut Tx| s.comment_focus(&id, tx));
+            mark = mark.cursor(rune::Cursor::Pointer).on_press(move |s: &mut App, tx: &mut Tx| {
+                s.transcript_tab(transcript::Tab::Comments);
+                s.comment_focus(&id, tx);
+            });
         }
         f = f.child(mark);
     }
@@ -619,6 +675,7 @@ fn timeline(k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> El {
         };
         bar = bar.child(mark.role("button").label(format!("Comment at {}", clock(m.t))).help(format!("{}: {}", mark_label(m), c.text)).on_press(
             move |s: &mut App, tx: &mut Tx| {
+                s.transcript_tab(transcript::Tab::Comments);
                 s.comment_show(&id, tx);
                 s.comment_focus(&id, tx);
             },
@@ -685,7 +742,36 @@ pub fn player(path: &str) -> Player {
 /// panel.
 pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     let Some(player) = player_part(s, k, cx, p) else { return col() };
-    player.children(feedback(s, k, p))
+    player.children(pane(s, k, cx, p, false))
+}
+
+/// What goes beside (`beside`, filling the column) or under the player: with a transcript, the
+/// "Transcript · Comments" switch and the one chosen; without, the comments as before.
+pub fn pane(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, beside: bool) -> Vec<El> {
+    let Some(v) = p.video.as_ref().filter(|v| v.transcript.has()) else { return feedback(s, k, p) };
+    let drafts = p.notes.drafts().count();
+    let tabs = row().w_full().pt(4.0).child(transcript::tabs(k, v, drafts));
+    let body = match v.transcript.tab {
+        transcript::Tab::Transcript => transcript::list(s, k, cx, p, v, beside),
+        transcript::Tab::Comments => {
+            let mut list = feedback(s, k, p);
+            if list.is_empty() {
+                list.push(ui::para(
+                    text("Mark a point, region or range, or a transcript line, to comment.")
+                        .key("video-feedback-empty")
+                        .font(k.ty.small)
+                        .color(k.c.text_faint),
+                ));
+            }
+            let c = col().key("video-comments").w_full().gap(8.0).children(list);
+            if beside {
+                col().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).scroll_edge_fade(12.0).child(c.pb(8.0))
+            } else {
+                c
+            }
+        }
+    };
+    vec![tabs, body]
 }
 
 /// The key of the hint line under the controls: [`chrome_height`] measures down to it.

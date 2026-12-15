@@ -23,6 +23,8 @@ export function videoFacts(v: ArtifactVersion): string {
 	if (info.width !== undefined && info.height !== undefined) parts.push(`${info.width}x${info.height}`);
 	if (info.codec) parts.push(info.codec);
 	if (info.scenes?.length) parts.push(`${info.scenes.length} scene${info.scenes.length === 1 ? "" : "s"}`);
+	if (info.transcript?.length)
+		parts.push(`${info.transcript.length} transcript line${info.transcript.length === 1 ? "" : "s"}`);
 	return parts.join(" · ");
 }
 
@@ -52,6 +54,11 @@ export function formatArtifact(r: ArtifactGetResult, dir: string): string {
 		for (const s of v.video?.scenes ?? []) {
 			const src = s.source ? `  ${s.source.file}${s.source.line ? `:${s.source.line}` : ""}` : "";
 			lines.push(`  scene ${s.id}  ${s.start}s–${s.end}s  ${s.name}${src}`);
+		}
+		if (v.video?.transcript?.length) lines.push("transcript:");
+		for (const t of v.video?.transcript ?? []) {
+			const tags = [t.kind, t.scene, t.speaker].filter(Boolean).join(", ");
+			lines.push(`  ${t.start}s–${t.end}s${tags ? `  (${tags})` : ""}  ${t.text}`);
 		}
 	} else if (r.text !== undefined) lines.push("", r.text);
 	return lines.join("\n");

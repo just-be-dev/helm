@@ -43,6 +43,9 @@ export const ARTIFACT_LIMITS = {
 	maxPosterBytes: 10 * 1024 * 1024,
 	maxManifestBytes: 1024 * 1024,
 	maxScenes: 500,
+	/** A video's transcript: segments, and characters of one segment's text. */
+	maxSegments: 5000,
+	maxSegmentChars: 2000,
 	maxVersions: 200,
 	maxTitleChars: 200,
 	maxIdChars: 64,
@@ -152,9 +155,38 @@ export const VideoScene = MutableStruct({
 }).annotate({ identifier: "VideoScene" });
 export interface VideoScene extends Schema.Schema.Type<typeof VideoScene> {}
 
-/** The scene manifest a maker publishes with a video (`manifest` path): `{ "scenes": [...] }`. */
+/** What a transcript segment is: narration, a caption burned in, or other text on screen. */
+export const VIDEO_SEGMENT_KINDS = ["voiceover", "caption", "on-screen"] as const;
+export const VideoSegmentKind = Schema.Literals(VIDEO_SEGMENT_KINDS).annotate({ identifier: "VideoSegmentKind" });
+export type VideoSegmentKind = typeof VideoSegmentKind.Type;
+
+/**
+ * One line of a video's transcript (the manifest's `transcript`, or a WebVTT/SRT cue): what is
+ * said or shown from `start` to `end`. The app lists them by scene, seeks on a click and takes
+ * comments and edits on them.
+ */
+export const VideoSegment = MutableStruct({
+	/** Seconds from the start. */
+	start: Schema.Finite,
+	end: Schema.Finite,
+	text: Schema.String,
+	/** Absent: not said (the app shows it as a transcript line). */
+	kind: Schema.optionalKey(VideoSegmentKind),
+	/** The scene it belongs to (a manifest scene id); helmd fills it from the times when absent. */
+	scene: Schema.optionalKey(Schema.String),
+	/** Who says it (a WebVTT `<v Name>` voice). */
+	speaker: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "VideoSegment" });
+export interface VideoSegment extends Schema.Schema.Type<typeof VideoSegment> {}
+
+/**
+ * The scene manifest a maker publishes with a video (`manifest` path): `{ "scenes": [...],
+ * "transcript"?: [...] }`. Both lists are flat and in film time; segments name their scene or
+ * fall in one by time.
+ */
 export const VideoManifest = MutableStruct({
 	scenes: Schema.mutable(Schema.Array(VideoScene)),
+	transcript: Schema.optionalKey(Schema.mutable(Schema.Array(VideoSegment))),
 }).annotate({ identifier: "VideoManifest" });
 export interface VideoManifest extends Schema.Schema.Type<typeof VideoManifest> {}
 
@@ -174,6 +206,8 @@ export const ArtifactVideoInfo = MutableStruct({
 	/** File name of the scene manifest next to the version (`v2.scenes.json`). */
 	manifest: Schema.optionalKey(Schema.String),
 	scenes: Schema.optionalKey(Schema.mutable(Schema.Array(VideoScene))),
+	/** The transcript (manifest `transcript` or a WebVTT/SRT sidecar), by start time. */
+	transcript: Schema.optionalKey(Schema.mutable(Schema.Array(VideoSegment))),
 }).annotate({ identifier: "ArtifactVideoInfo" });
 export interface ArtifactVideoInfo extends Schema.Schema.Type<typeof ArtifactVideoInfo> {}
 
@@ -200,6 +234,23 @@ export const VideoRange = MutableStruct({
 }).annotate({ identifier: "VideoRange" });
 export interface VideoRange extends Schema.Schema.Type<typeof VideoRange> {}
 
+/**
+ * A comment on transcript text, or an edit of it: the segment (an index into the version's
+ * `video.transcript`), the words quoted, and for an edit the new text. The mark's `range` is the
+ * segments' time span and its `scene` theirs.
+ */
+export const VideoTranscriptMark = MutableStruct({
+	/** Index of the first segment in the version's transcript. */
+	segment: Schema.Finite,
+	/** A selection over several segments: the index of the last. */
+	last: Schema.optionalKey(Schema.Finite),
+	/** The words commented on (inside the segments' text); an edit: the segment's whole text. */
+	quote: Schema.String,
+	/** An edit: the segment's new text. A queued change request: the agent re-renders the video. */
+	edit: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "VideoTranscriptMark" });
+export interface VideoTranscriptMark extends Schema.Schema.Type<typeof VideoTranscriptMark> {}
+
 /** Where a comment on a video points: a point in time, a region on its frame, or a range. */
 export const ArtifactVideoMark = MutableStruct({
 	/** Seconds from the start (a range: its start). */
@@ -214,6 +265,8 @@ export const ArtifactVideoMark = MutableStruct({
 	scene: Schema.optionalKey(Schema.String),
 	/** The frame as an image (region drawn on), stored with the attachments. */
 	snapshot: Schema.optionalKey(ImageRef),
+	/** A comment on (or an edit of) the transcript; `range` is its segments' span. */
+	transcript: Schema.optionalKey(VideoTranscriptMark),
 }).annotate({ identifier: "ArtifactVideoMark" });
 export interface ArtifactVideoMark extends Schema.Schema.Type<typeof ArtifactVideoMark> {}
 
@@ -350,6 +403,11 @@ export const ArtifactPublishParams = MutableStruct({
 	poster: Schema.optionalKey(Schema.String),
 	/** Video only: an absolute path of a JSON scene manifest (`VideoManifest`); a bad one is ignored with a warning. */
 	manifest: Schema.optionalKey(Schema.String),
+	/**
+	 * Video only: an absolute path of a WebVTT (`.vtt`) or SRT (`.srt`) file, the transcript when the
+	 * manifest has none (cues with a `<v Name>` voice are voiceover, others captions).
+	 */
+	transcript: Schema.optionalKey(Schema.String),
 	/** Default true: open `::decision` blocks put one needs-you item for the document in the digest. */
 	decisionsNeedYou: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ArtifactPublishParams" });
@@ -706,6 +764,7 @@ export const ArtifactSaveCommentParams = MutableStruct({
 				range: Schema.optionalKey(VideoRange),
 				scene: Schema.optionalKey(Schema.String),
 				snapshot: Schema.optionalKey(ImageAttachment),
+				transcript: Schema.optionalKey(VideoTranscriptMark),
 			}),
 		),
 	}),

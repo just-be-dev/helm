@@ -80,7 +80,14 @@ import {
 } from "./messages.ts";
 import { Mutex } from "./mutex.ts";
 import type { Supervisor } from "./supervisor.ts";
-import { DEFAULT_VIDEO_TOOLS, makePoster, probeVideo, readManifest, type VideoTools } from "./video.ts";
+import {
+	DEFAULT_VIDEO_TOOLS,
+	makePoster,
+	probeVideo,
+	readManifest,
+	readTranscriptFile,
+	type VideoTools,
+} from "./video.ts";
 
 export function registerArtifactHandlers(
 	ctx: DaemonContext,
@@ -202,7 +209,7 @@ export function registerArtifactHandlers(
 
 	/** A video's facts, scenes and poster (made with ffmpeg into a temp file when none is given). */
 	const prepareVideo = async (
-		params: { path: string; poster?: unknown; manifest?: unknown },
+		params: { path: string; poster?: unknown; manifest?: unknown; transcript?: unknown },
 		warnings: string[],
 	): Promise<{ input: VideoInput; cleanup: () => void }> => {
 		const tools = videoTools;
@@ -215,7 +222,15 @@ export function registerArtifactHandlers(
 		if (params.manifest !== undefined) {
 			const m = readManifest(regularFile(params.manifest).path);
 			if (m.warning) warnings.push(m.warning);
+			if (m.transcriptWarning) warnings.push(m.transcriptWarning);
 			if (m.scenes) input.scenes = m.scenes;
+			if (m.transcript) input.transcript = m.transcript;
+		}
+		if (params.transcript !== undefined) {
+			const t = readTranscriptFile(regularFile(params.transcript).path, input.scenes);
+			if (t.warning) warnings.push(t.warning);
+			else if (input.transcript) warnings.push("transcript file ignored: the manifest has a transcript");
+			else if (t.segments) input.transcript = t.segments;
 		}
 		if (params.poster !== undefined) input.poster = regularFile(params.poster).path;
 		else {
@@ -239,8 +254,11 @@ export function registerArtifactHandlers(
 		let source: string | undefined;
 		const warnings: string[] = [];
 		let video: { input: VideoInput; cleanup: () => void } | undefined;
-		if (params.kind !== "video" && (params.poster !== undefined || params.manifest !== undefined))
-			throw invalidParams("poster and manifest go with kind video");
+		if (
+			params.kind !== "video" &&
+			(params.poster !== undefined || params.manifest !== undefined || params.transcript !== undefined)
+		)
+			throw invalidParams("poster, manifest and transcript go with kind video");
 		if (params.kind === "video") {
 			if (params.path === undefined) throw invalidParams("a video artifact needs path (the mp4 file)");
 			if (params.body !== undefined) throw invalidParams("a video artifact takes path, not body");

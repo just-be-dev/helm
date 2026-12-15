@@ -39,6 +39,7 @@ import {
 	isArtifactTextKind,
 	type OutputFile,
 	type VideoScene,
+	type VideoSegment,
 } from "../protocol/artifacts.ts";
 import { IMAGE_EXTENSIONS, sniffImage } from "../protocol/attachments.ts";
 import { ErrorCode, HelmError, invalidParams } from "../protocol/errors.ts";
@@ -77,6 +78,8 @@ export interface VideoInput {
 	poster?: string;
 	/** The scenes of a valid manifest. */
 	scenes?: VideoScene[];
+	/** A checked transcript (the manifest's, or a WebVTT/SRT file's), by start time. */
+	transcript?: VideoSegment[];
 }
 
 export interface Published {
@@ -232,6 +235,7 @@ export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new D
 		ext = "mp4";
 		const info: ArtifactVideoInfo = { ...(v.info ?? {}) };
 		if (v.scenes && v.scenes.length > 0) info.scenes = v.scenes;
+		if (v.transcript && v.transcript.length > 0) info.transcript = checkSegments(v.transcript, v.scenes ?? []);
 		video = { info, source: v.source, ...(checked.poster ? { poster: checked.poster } : {}) };
 	} else if (input.kind === "image") {
 		const raw = input.bytes;
@@ -290,7 +294,7 @@ export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new D
 	};
 	if (video) {
 		if (video.poster) video.info.poster = `v${number}.poster.${video.poster.ext}`;
-		if (video.info.scenes) video.info.manifest = `v${number}.scenes.json`;
+		if (video.info.scenes || video.info.transcript) video.info.manifest = `v${number}.scenes.json`;
 		version.video = video.info;
 	}
 	const artifact: Artifact = {
@@ -310,11 +314,34 @@ export function publishArtifact(cp: AgentPaths, input: PublishInput, now = new D
 		const dir = artifactDir(cp, id);
 		copyAtomic(video.source, path);
 		if (video.poster && video.info.poster) copyAtomic(video.poster.from, join(dir, video.info.poster));
-		if (video.info.scenes && video.info.manifest)
-			writeJsonAtomic(join(dir, video.info.manifest), { scenes: video.info.scenes });
+		if (video.info.manifest)
+			writeJsonAtomic(join(dir, video.info.manifest), {
+				scenes: video.info.scenes ?? [],
+				...(video.info.transcript ? { transcript: video.info.transcript } : {}),
+			});
 	} else writeFileAtomic(path, data);
 	writeJsonAtomic(artifactJson(cp, id), artifact);
 	return { artifact, version, path };
+}
+
+/**
+ * A video's transcript as the version keeps it: at most `maxSegments`, each with seconds
+ * 0 <= start <= end, text of at most `maxSegmentChars`, and a scene of the manifest when it names
+ * one; sorted by start. helmd checked the publisher's file already (`checkTranscript`): this
+ * refuses what no publish should store.
+ */
+export function checkSegments(list: readonly VideoSegment[], scenes: readonly VideoScene[]): VideoSegment[] {
+	const L = ARTIFACT_LIMITS;
+	if (list.length > L.maxSegments) throw invalidParams(`a transcript has at most ${L.maxSegments} segments`);
+	const ids = new Set(scenes.map((s) => s.id));
+	list.forEach((s, i) => {
+		if (!(s.start >= 0) || !(s.end >= s.start) || !Number.isFinite(s.end))
+			throw invalidParams(`transcript[${i}]: start and end must be seconds with 0 <= start <= end`);
+		if (typeof s.text !== "string" || !s.text.trim() || s.text.length > L.maxSegmentChars)
+			throw invalidParams(`transcript[${i}].text must be 1 to ${L.maxSegmentChars} characters`);
+		if (s.scene !== undefined && !ids.has(s.scene)) throw invalidParams(`transcript[${i}].scene is not a scene`);
+	});
+	return [...list].sort((a, b) => a.start - b.start);
 }
 
 /** Size cap, mp4 header and poster checks of a video, before anything is written. */

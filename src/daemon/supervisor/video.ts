@@ -6,7 +6,14 @@
 
 import { execFile } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
-import { ARTIFACT_LIMITS, type ArtifactVideoInfo, type VideoScene } from "../../protocol/artifacts.ts";
+import {
+	ARTIFACT_LIMITS,
+	type ArtifactVideoInfo,
+	VIDEO_SEGMENT_KINDS,
+	type VideoScene,
+	type VideoSegment,
+	type VideoSegmentKind,
+} from "../../protocol/artifacts.ts";
 
 export interface VideoTools {
 	/** Command names or paths; `null` turns the tool off. */
@@ -100,10 +107,16 @@ export async function makePoster(tools: VideoTools, path: string, out: string, a
 }
 
 /**
- * The scenes of a manifest file (`{ "scenes": [{ id, name, start, end, source?: { file, line? } }] }`),
- * or a warning saying why it is ignored.
+ * The scenes of a manifest file (`{ "scenes": [{ id, name, start, end, source?: { file, line? } }],
+ * "transcript"?: [{ start, end, text, kind?, scene?, speaker? }] }`), or a warning saying why it is
+ * ignored. A bad transcript drops only the transcript (its own warning); the scenes stay.
  */
-export function readManifest(path: string): { scenes?: VideoScene[]; warning?: string } {
+export function readManifest(path: string): {
+	scenes?: VideoScene[];
+	transcript?: VideoSegment[];
+	warning?: string;
+	transcriptWarning?: string;
+} {
 	const bad = (why: string) => ({ warning: `scene manifest ignored: ${why}` });
 	let data: unknown;
 	try {
@@ -137,5 +150,115 @@ export function readManifest(path: string): { scenes?: VideoScene[]; warning?: s
 		}
 		scenes.push(scene);
 	}
-	return { scenes };
+	const raw = (data as { transcript?: unknown }).transcript;
+	if (raw === undefined || raw === null) return { scenes };
+	const t = checkTranscript(raw, scenes);
+	return t.warning ? { scenes, transcriptWarning: t.warning } : { scenes, transcript: t.segments };
+}
+
+/**
+ * A transcript's segments, checked: each `{ start, end, text, kind?, scene?, speaker? }` with
+ * 0 <= start <= end and some text; a `scene` must be one of `scenes`, and a segment without one
+ * gets the scene its middle falls in. Sorted by start (stable). A warning instead when bad.
+ */
+export function checkTranscript(
+	list: unknown,
+	scenes: readonly VideoScene[] = [],
+): { segments?: VideoSegment[]; warning?: string } {
+	const bad = (why: string) => ({ warning: `transcript ignored: ${why}` });
+	if (!Array.isArray(list)) return bad("expected a list of segments");
+	if (list.length > ARTIFACT_LIMITS.maxSegments) return bad(`more than ${ARTIFACT_LIMITS.maxSegments} segments`);
+	const ids = new Set(scenes.map((s) => s.id));
+	const segments: VideoSegment[] = [];
+	for (const [i, raw] of list.entries()) {
+		const s = raw as Record<string, unknown> | null;
+		const at = `transcript[${i}]`;
+		const { start, end } = s ?? {};
+		if (typeof start !== "number" || typeof end !== "number" || !(start >= 0) || !(end >= start))
+			return bad(`${at}: start and end must be seconds with 0 <= start <= end`);
+		if (typeof s?.text !== "string" || !s.text.trim()) return bad(`${at}.text must be a non-empty string`);
+		if (s.text.length > ARTIFACT_LIMITS.maxSegmentChars)
+			return bad(`${at}.text is longer than ${ARTIFACT_LIMITS.maxSegmentChars} characters`);
+		const seg: VideoSegment = { start, end, text: s.text.trim() };
+		if (s.kind !== undefined && s.kind !== null) {
+			if (!(VIDEO_SEGMENT_KINDS as readonly unknown[]).includes(s.kind))
+				return bad(`${at}.kind must be one of ${VIDEO_SEGMENT_KINDS.join(", ")}`);
+			seg.kind = s.kind as VideoSegmentKind;
+		}
+		if (s.scene !== undefined && s.scene !== null) {
+			if (typeof s.scene !== "string" || !ids.has(s.scene)) return bad(`${at}.scene is not a scene of the manifest`);
+			seg.scene = s.scene;
+		} else {
+			const mid = (start + end) / 2;
+			const scene =
+				scenes.find((sc) => sc.start <= mid && mid < sc.end) ??
+				scenes.find((sc) => sc.start <= start && start < sc.end);
+			if (scene) seg.scene = scene.id;
+		}
+		if (typeof s.speaker === "string" && s.speaker.trim()) seg.speaker = s.speaker.trim();
+		segments.push(seg);
+	}
+	segments.sort((a, b) => a.start - b.start);
+	return { segments };
+}
+
+/** `00:01:02.500`, `01:02,5`, `1:02.500` → seconds; undefined when not a timestamp. */
+function cueTime(value: string): number | undefined {
+	const m = /^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?$/.exec(value.trim());
+	if (!m) return undefined;
+	const [, h = "0", min = "0", sec = "0", frac = "0"] = m;
+	return Number(h) * 3600 + Number(min) * 60 + Number(sec) + Number(frac.padEnd(3, "0")) / 1000;
+}
+
+/**
+ * The cues of a WebVTT or SRT file as raw segments (for {@link checkTranscript}): a cue with a
+ * `<v Name>` voice is voiceover by that speaker, others captions. Tags are dropped; a cue's lines
+ * join with a space. Notes, styles and regions are skipped.
+ */
+export function parseCues(text: string): Array<Record<string, unknown>> {
+	const out: Array<Record<string, unknown>> = [];
+	const blocks = text
+		.replace(/^\uFEFF/, "")
+		.replace(/\r\n?/g, "\n")
+		.split(/\n{2,}/);
+	for (const block of blocks) {
+		const lines = block.split("\n").filter((l) => l.trim() !== "");
+		const at = lines.findIndex((l) => l.includes("-->"));
+		if (at < 0) continue;
+		const [from = "", rest = ""] = (lines[at] as string).split("-->");
+		const start = cueTime(from);
+		const end = cueTime(rest.trim().split(/\s+/)[0] ?? "");
+		if (start === undefined || end === undefined) continue;
+		const body = lines.slice(at + 1).join(" ");
+		const voice = /<v(?:\.[^\s>]*)?\s+([^>]+)>/.exec(body)?.[1]?.trim();
+		const words = body
+			.replace(/<[^>]*>/g, "")
+			.replace(/&amp;/g, "&")
+			.replace(/&lt;/g, "<")
+			.replace(/&gt;/g, ">")
+			.replace(/&nbsp;/g, " ")
+			.replace(/\s+/g, " ")
+			.trim();
+		if (!words) continue;
+		out.push({ start, end, text: words, kind: voice ? "voiceover" : "caption", ...(voice ? { speaker: voice } : {}) });
+	}
+	return out;
+}
+
+/** A WebVTT/SRT sidecar's transcript (scenes from the manifest, when given), or a warning. */
+export function readTranscriptFile(
+	path: string,
+	scenes: readonly VideoScene[] = [],
+): { segments?: VideoSegment[]; warning?: string } {
+	let text: string;
+	try {
+		if (statSync(path).size > ARTIFACT_LIMITS.maxManifestBytes)
+			return { warning: `transcript ignored: larger than ${ARTIFACT_LIMITS.maxManifestBytes} bytes` };
+		text = readFileSync(path, "utf8");
+	} catch {
+		return { warning: "transcript ignored: could not be read" };
+	}
+	const cues = parseCues(text);
+	if (cues.length === 0) return { warning: "transcript ignored: no WebVTT or SRT cues in the file" };
+	return checkTranscript(cues, scenes);
 }

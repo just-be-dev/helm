@@ -1111,8 +1111,10 @@ ArtifactVersion   { version (1, 2, …), threadId, title, kind, file (name in th
                     directory), bytes, mimeType, createdAt, note?, video? }
 kind              "markdown" | "html" | "svg" | "mermaid" | "image" | "video"
 ArtifactVideoInfo { durationSeconds?, fps?, width?, height?, codec? (ffprobe), poster? (file),
-                    manifest? (file), scenes?: VideoScene[] }
+                    manifest? (file), scenes?: VideoScene[], transcript?: VideoSegment[] }
 VideoScene        { id, name, start, end (seconds), source?: { file, line? } }
+VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | "caption" |
+                    "on-screen", scene? (filled in from the midpoint), speaker? }
 ```
 
 - **Video.** `kind: "video"` publishes an mp4 from `path` (checked by its `ftyp` header), copied
@@ -1120,16 +1122,33 @@ VideoScene        { id, name, start, end (seconds), source?: { file, line? } }
   default 500 MiB; `LimitReached` names it). helmd runs `ffprobe` for the facts and `ffmpeg` for
   a poster (`v<n>.poster.jpg`) unless the publisher gives `poster`; both are optional, and
   without them the publish succeeds with `warnings`. An optional scene manifest (`manifest`,
-  `{ scenes: VideoScene[] }`) is validated and kept as `v<n>.scenes.json`; an invalid one is
-  ignored with a warning. Comments on a video carry `video: { t, frame, point?, region?, range?,
-  scene?, snapshot? }` (point and region in 0..1 fractions; scene must be in the manifest); Send writes their place
-  ("at 0:12.4 (frame 372, scene intro, Film.ts:140)") and attaches the snapshots as images. The
+  `{ scenes: VideoScene[], transcript?: VideoSegment[] }`) is validated and kept as
+  `v<n>.scenes.json`; an invalid one is ignored with a warning. The transcript is one flat list
+  in film time next to the scenes (at most 5000 segments of 2000 characters; sorted by start; a
+  segment without `scene` gets the scene its midpoint is in); a bad transcript drops only the
+  transcript, with its own warning. The publisher may instead give a WebVTT or SRT file
+  (`transcript`): a cue with a `<v Name>` voice is voiceover (speaker Name), others captions;
+  when the manifest has a transcript too, the manifest's wins with a warning. Comments on a video carry `video: { t, frame, point?, region?, range?,
+  scene?, snapshot?, transcript? }` (point and region in 0..1 fractions; scene must be in the manifest); Send writes their place
+  ("at 0:12.4 (frame 372, scene intro, Film.ts:140)") and attaches the snapshots as images.
+  `transcript: { segment, last?, quote, edit? }` marks a comment on transcript text (segment
+  indexes into the version's transcript, `quote` must be in the text of segments `segment..last`);
+  with `edit` it is a **transcript edit**: one segment's full new text (empty: remove the line),
+  queued as a draft like any comment, its `text` an optional note. The published version is never
+  changed: Send asks the agent to change the narration or caption to the new words, re-render and
+  publish a new version ("Transcript edit on v1: change the voiceover from 0:08.2 to 0:11.0
+  (scene prompt, Film.ts:383, segment 3) from "…" to "…".").  The
   CLI shows them with `helm artifact list|show`. The app (`app/src/video.rs`) plays the mp4 with
   AVFoundation in the panel and full screen (space, frame step, scrub, time/frame/scene
   readout): a click on the frame makes a point comment, a dragged box a region, a ⇧-drag on the
   timeline a range; each new one sends the exact frame (decoded from the mp4, mark drawn on) as
   its snapshot. Comments of the version show as pins, boxes and timeline ticks; cards show the
-  poster and duration.
+  poster and duration. With a transcript (`app/src/video/transcript.rs`) a "Transcript ·
+  Comments" pane lists its lines by scene with their times: beside the expanded video from 860 pt
+  wide (`SIDE_MIN_W`), under the player otherwise (capped at 340 pt so the player stays in view).
+  A press on a line seeks to it; while playing the line on screen is highlighted and kept in view
+  (not for 4 s after the user scrolls the list). Selected words (or a whole line) get a transcript
+  comment, composed under the line; a line's Edit queues a transcript edit as a draft.
 
 - **Id.** A slug (`[a-z0-9][a-z0-9-]*`, at most 64), unique per agent: the agent and its threads
   share one namespace. `artifact.publish` without an `id` allocates a new one from the title

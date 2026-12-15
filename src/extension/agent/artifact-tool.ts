@@ -59,7 +59,13 @@ Keep ids and option keys stable across versions. Once decided, publish the next 
 			manifest: Type.Optional(
 				Type.String({
 					description:
-						'Video only: a JSON scene manifest, { "scenes": [{ "id", "name", "start", "end" (seconds), "source"?: { "file", "line" } }] }, so comments name scenes and source lines.',
+						'Video only: a JSON scene manifest, { "scenes": [{ "id", "name", "start", "end" (seconds), "source"?: { "file", "line" } }], "transcript"?: [{ "start", "end", "text", "kind"?: "voiceover" | "caption" | "on-screen", "scene"?, "speaker"? }] }, so comments name scenes and source lines. Give the transcript (every narrated line and caption, flat, in film time) whenever the video has narration or text: the user reads it beside the video, comments on it and edits lines, which come back to you as change requests.',
+				}),
+			),
+			transcript: Type.Optional(
+				Type.String({
+					description:
+						"Video only: a WebVTT (.vtt) or SRT (.srt) file of the narration or captions, when the manifest has no transcript (cues with a <v Name> voice count as voiceover).",
 				}),
 			),
 		}),
@@ -72,6 +78,7 @@ Keep ids and option keys stable across versions. Once decided, publish the next 
 			const abs = (p: string) => (isAbsolute(p) ? p : resolve(tool?.cwd ?? process.cwd(), p));
 			if (params.poster !== undefined) request.poster = abs(params.poster);
 			if (params.manifest !== undefined) request.manifest = abs(params.manifest);
+			if (params.transcript !== undefined) request.transcript = abs(params.transcript);
 			if (params.id !== undefined) request.id = params.id;
 			if (params.note !== undefined) request.note = params.note;
 			const result = await callHelm(ctx.client, "artifact.publish", request);
