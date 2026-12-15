@@ -736,6 +736,7 @@ pub struct Lease {
     pub since: String,
     pub heartbeat: String,
     pub released: Option<String>,
+    pub handover_to: Option<String>,
 }
 
 /// `LeaseAcquireResult`.

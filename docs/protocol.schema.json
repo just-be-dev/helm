@@ -6862,6 +6862,9 @@
 				},
 				"released": {
 					"type": "string"
+				},
+				"handoverTo": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -7006,6 +7009,127 @@
 			"required": [
 				"leases",
 				"lost"
+			],
+			"additionalProperties": true
+		},
+		"HandoverReleaseParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				},
+				"interrupt": {
+					"type": "boolean"
+				},
+				"timeoutMs": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"agentId",
+				"to"
+			],
+			"additionalProperties": true
+		},
+		"HandoverBranch": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"branch": {
+					"type": "string"
+				},
+				"remote": {
+					"type": "string"
+				},
+				"commit": {
+					"type": "string"
+				},
+				"wip": {
+					"type": "boolean"
+				},
+				"pushed": {
+					"type": "boolean"
+				},
+				"warning": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"branch",
+				"wip",
+				"pushed"
+			],
+			"additionalProperties": true
+		},
+		"HandoverReleaseResult": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"from": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				},
+				"lease": {
+					"$ref": "#/$defs/LeaseView"
+				},
+				"paused": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"branches": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/HandoverBranch"
+					}
+				},
+				"pendingMessages": {
+					"type": "number"
+				},
+				"state": {
+					"type": "object",
+					"properties": {
+						"pushed": {
+							"type": "number"
+						},
+						"pulled": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"pushed",
+						"pulled"
+					],
+					"additionalProperties": true
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"agentId",
+				"from",
+				"to",
+				"lease",
+				"paused",
+				"branches",
+				"pendingMessages",
+				"state",
+				"warnings"
 			],
 			"additionalProperties": true
 		},
@@ -12958,6 +13082,22 @@
 					],
 					"additionalProperties": true
 				},
+				"handover.release": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/HandoverReleaseParams"
+						},
+						"result": {
+							"$ref": "#/$defs/HandoverReleaseResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"secrets.status": {
 					"type": "object",
 					"properties": {
@@ -13724,6 +13864,7 @@
 				"lease.acquire",
 				"lease.release",
 				"lease.heartbeat",
+				"handover.release",
 				"secrets.status",
 				"secrets.list",
 				"secrets.resolve",

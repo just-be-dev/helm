@@ -7,6 +7,7 @@ import type { DaemonPlugin } from "./context.ts";
 import { defaultBrowserSyncPlugin } from "./browser-sync/index.ts";
 import { defaultElicitationPlugin } from "./elicitation/index.ts";
 import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
+import { defaultHandoverPlugin } from "./handover/index.ts";
 import { defaultHistoryPlugin } from "./history/index.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
 import { defaultLeasePlugin } from "./lease/index.ts";
@@ -26,6 +27,8 @@ export const defaultPlugins: DaemonPlugin[] = [
 	// Before the supervisor: it asks the lease service whether this machine may run an agent.
 	defaultLeasePlugin,
 	defaultSupervisorPlugin,
+	// After the lease and supervisor plugins: handover.release uses both.
+	defaultHandoverPlugin,
 	// After the supervisor: it wraps needsYou.answer and adds items through the supervisor's digests.
 	defaultElicitationPlugin,
 	defaultDispatchHostPlugin,

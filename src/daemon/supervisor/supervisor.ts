@@ -49,6 +49,7 @@ import { loadImages } from "../../store/attachments.ts";
 import { needsYouChanged } from "../../store/digest.ts";
 import { leasePiDir, piChildEnv } from "../../store/pi-dirs.ts";
 import { missingLogin, readProfiles } from "../../store/profiles.ts";
+import { assertNotViewer } from "../lease/gate.ts";
 import { materializeProfileSecrets } from "../profiles/secrets.ts";
 import { secretsRegistryOf } from "../secrets/index.ts";
 import { truncateText } from "../../store/store.ts";
@@ -351,6 +352,11 @@ export class Supervisor {
 	 * inbox on disk) and nothing is queued into runs.
 	 */
 	private restartPausing = false;
+	/**
+	 * Agents being handed over to another machine (`handover.release`): none of their threads starts a
+	 * turn here (messages wait in the inbox), and running ones pause like for a restart.
+	 */
+	private readonly handingOver = new Set<string>();
 	/** Threads resumed after the restart that paused them, until their run starts again (`status.daemon.resuming`). */
 	readonly resuming = new Set<string>();
 	private runSeq = 0;
@@ -626,7 +632,7 @@ export class Supervisor {
 
 		const run = r.run;
 		const child = r.child;
-		if (this.restartPausing || thread.pause) {
+		if (this.restartPausing || thread.pause || this.handingOver.has(thread.agentId)) {
 			// Paused or pausing (the thread, or every thread for a restart): no new turn starts and nothing
 			// goes into the run; the message waits on disk and goes out on the resume.
 			r.pending.inbox.push(d);
@@ -735,6 +741,11 @@ export class Supervisor {
 		}
 		const agent = this.ctx.store.getAgent(thread.agentId);
 		if (!agent || agent.state === "archived") return false;
+		if (!this.runsHere(agent.id)) {
+			// Being handed over, or another machine holds the agent (its lease): nothing starts here.
+			this.slots.cancel(r.id);
+			return false;
+		}
 		if (
 			(r.pending.restartWakes ?? 0) > MAX_RESTART_WAKES &&
 			!r.pending.inbox.some((d) => d.source === "user" || d.source === "schedule")
@@ -1571,7 +1582,7 @@ export class Supervisor {
 		if (thread.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
 		if (thread.state !== "running") this.updateThread(r.id, { state: "running", needs: undefined, error: undefined });
 		// Paused, or a restart pauses every thread: this run pauses at its first step boundary too.
-		if (this.restartPausing || thread.pause) {
+		if (this.restartPausing || thread.pause || this.handingOver.has(thread.agentId)) {
 			const reason = thread.pause?.reason ?? "restart";
 			this.background(r, "pause an untracked run", async () => void (await this.pauseThreadLocked(r, reason)));
 		}
@@ -2333,7 +2344,7 @@ export class Supervisor {
 		}
 		for (const threadId of interrupted) {
 			const thread = this.ctx.store.getThread(threadId);
-			if (!thread) continue;
+			if (!thread || !this.runsHere(thread.agentId)) continue;
 			if (thread.role === "thread") {
 				this.addReport(thread.agentId, {
 					threadId: thread.id,
@@ -2500,7 +2511,9 @@ export class Supervisor {
 	 */
 	private async stopForRestartLocked(r: ThreadRunner): Promise<void> {
 		const run = r.run;
-		if (!run || run.finished || run.abortReason || !this.restartPausing) return;
+		if (!run || run.finished || run.abortReason) return;
+		const agentId = this.ctx.store.getThread(r.id)?.agentId;
+		if (!this.restartPausing && !(agentId && this.handingOver.has(agentId))) return;
 		if (r.compacting) {
 			r.pauseAfterCompaction = true;
 			this.log.info(`${r.id}: compacting; stopping it for the restart once that ends`);
@@ -2556,7 +2569,7 @@ export class Supervisor {
 		if (this.closing) return;
 		for (const r of this.runners.values()) r.pauseAfterCompaction = false;
 		for (const thread of this.ctx.store.listThreads()) {
-			if (thread.pause?.reason !== "restart") continue;
+			if (thread.pause?.reason !== "restart" || !this.runsHere(thread.agentId)) continue;
 			const r = this.runner(thread.id);
 			this.background(r, "resume after a cancelled restart", async () => {
 				this.resumeLocked(r, RESUME_AFTER_CANCELLED_RESTART_NOTE);
@@ -2576,11 +2589,171 @@ export class Supervisor {
 		for (const thread of this.ctx.store.listThreads()) {
 			if (thread.state === "archived") continue;
 			if (thread.pause?.reason !== "restart" && !thread.pausedForRestart) continue;
+			// Handed over (or held by another machine): the machine that takes it resumes it.
+			if (!this.runsHere(thread.agentId)) continue;
 			const r = this.runner(thread.id);
 			this.resumeLocked(r, RESUME_AFTER_RESTART_NOTE);
 			// Shown as "resuming" (`status.daemon.resuming`) until its run starts again.
 			if (r.pending.inbox.some((d) => d.resume)) this.resuming.add(thread.id);
 		}
+	}
+
+	// ------------------------------------------------------------ handover (portable agents)
+
+	/**
+	 * May this machine start turns of `agentId`? No while it is being handed over, or while the lease
+	 * gate says another machine holds it (or this machine handed it over).
+	 */
+	runsHere(agentId: string): boolean {
+		if (this.handingOver.has(agentId)) return false;
+		try {
+			assertNotViewer(this.ctx, agentId);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	/** `runsHere` as a refusal for handlers: InvalidState naming why (`what`: "send it messages"). */
+	assertRunsHere(agentId: string, what: string): void {
+		if (this.handingOver.has(agentId)) {
+			throw new HelmError(
+				ErrorCode.InvalidState,
+				`agent ${agentId} is being handed over to another machine; this machine cannot ${what}`,
+				{ reason: "handover", agentId },
+			);
+		}
+		assertNotViewer(this.ctx, agentId, what);
+	}
+
+	/** Whether `agentId` is being handed over right now. */
+	isHandingOver(agentId: string): boolean {
+		return this.handingOver.has(agentId);
+	}
+
+	/** The agent's threads (archived ones included: their branches travel too). */
+	private agentRunners(agentId: string): ThreadRunner[] {
+		return this.ctx.store
+			.listThreads({ agentId, includeArchived: true })
+			.filter((t) => t.state !== "archived" || this.runners.has(t.id))
+			.map((t) => this.runner(t.id));
+	}
+
+	private agentRunning(agentId: string): ThreadRunner[] {
+		return this.agentRunners(agentId).filter((r) => (r.run && !r.run.finished) || r.lock.busy);
+	}
+
+	/**
+	 * Begin a handover of `agentId`: no turn of its threads starts here any more (messages wait in the
+	 * inbox), each running turn pauses at its next step boundary like for a restart (`interrupt`: is
+	 * stopped now), one still running after `timeoutMs` is stopped. Then every Pi process of the
+	 * agent is stopped, so the sessions are closed before they travel. Returns the threads it paused.
+	 */
+	async quiesceAgent(agentId: string, options: { interrupt?: boolean; timeoutMs: number }): Promise<string[]> {
+		if (this.closing) throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
+		this.handingOver.add(agentId);
+		const paused: string[] = [];
+		const runners = this.agentRunners(agentId);
+		for (const r of runners) {
+			if (this.slots.cancel(r.id) && this.ctx.store.getThread(r.id)?.queuedSince)
+				this.updateThread(r.id, { queuedSince: undefined });
+		}
+		await Promise.all(
+			runners.map((r) =>
+				r.lock.run(async () => {
+					if (!r.run || r.run.finished) return;
+					paused.push(r.id);
+					if (options.interrupt) await this.stopForRestartLocked(r);
+					else await this.pauseThreadLocked(r, "restart");
+				}),
+			),
+		);
+		if (!(await this.waitAgentIdle(agentId, options.timeoutMs))) {
+			for (const r of this.agentRunning(agentId)) {
+				this.log.warn(`${r.id}: did not reach a step boundary in time; stopping its run for the handover`);
+				await r.lock.run(() => this.stopForRestartLocked(r));
+			}
+			if (!(await this.waitAgentIdle(agentId, this.options.stopTimeoutMs + this.options.killWaitMs))) {
+				const still = this.agentRunning(agentId).map((r) => r.id);
+				throw new HelmError(ErrorCode.Unavailable, `threads of ${agentId} did not stop: ${still.join(", ")}`);
+			}
+		}
+		for (const r of this.agentRunners(agentId)) await r.lock.run(() => this.stopChild(r));
+		this.log.info(`handover of ${agentId}: ${paused.length} running thread(s) paused, Pi processes stopped`);
+		return paused;
+	}
+
+	/** Wait until no thread of `agentId` runs or holds its lock; false after `timeoutMs`. Real time. */
+	private async waitAgentIdle(agentId: string, timeoutMs: number): Promise<boolean> {
+		const deadline = Date.now() + timeoutMs;
+		for (;;) {
+			if (this.agentRunning(agentId).length === 0) return true;
+			if (Date.now() >= deadline) return false;
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+	}
+
+	/**
+	 * Take the waiting messages of the agent's threads out of this machine (their pending files are
+	 * machine-local and never travel): returns them by thread id and empties them here. Call after
+	 * `quiesceAgent`.
+	 */
+	async takePending(agentId: string): Promise<Record<string, PendingState>> {
+		const out: Record<string, PendingState> = {};
+		const ids = new Set([
+			...this.agentRunners(agentId).map((r) => r.id),
+			...listPending(this.ctx.store, agentId).filter((id) => this.ctx.store.getThread(id)),
+		]);
+		for (const id of ids) {
+			const r = this.runner(id);
+			await r.lock.run(async () => {
+				const p = r.pending;
+				// Messages Pi had queued are delivered again, as after a crash.
+				if (p.inflight.length > 0) {
+					p.inbox.unshift(...p.inflight);
+					p.inflight = [];
+				}
+				if (p.inbox.length > 0 || p.deferred.length > 0 || p.reports.length > 0 || p.runUserIds?.length) {
+					out[id] = structuredClone(p);
+				}
+				r.pending = emptyPending();
+				this.persist(r);
+			});
+		}
+		return out;
+	}
+
+	/** Put messages `takePending` took back (a failed handover, or the target's acquire). */
+	async restorePending(pending: Record<string, PendingState>): Promise<void> {
+		for (const [id, state] of Object.entries(pending)) {
+			if (!this.ctx.store.getThread(id)) continue;
+			const r = this.runner(id);
+			await r.lock.run(async () => {
+				r.pending.inbox.push(...state.inbox);
+				r.pending.deferred.push(...state.deferred);
+				r.pending.reports.push(...state.reports);
+				if (state.runUserIds?.length) r.pending.runUserIds = [...(r.pending.runUserIds ?? []), ...state.runUserIds];
+				this.persist(r);
+			});
+		}
+	}
+
+	/**
+	 * End a handover. `cancelled`: it failed before the lease moved; the threads it paused resume and
+	 * what waited starts. Otherwise the lease gate keeps the agent off this machine from now on.
+	 */
+	endHandover(agentId: string, options: { cancelled: boolean }): void {
+		if (!this.handingOver.delete(agentId) || !options.cancelled || this.closing) return;
+		for (const r of this.agentRunners(agentId)) {
+			const thread = this.ctx.store.getThread(r.id);
+			if (!thread || thread.state === "archived") continue;
+			this.background(r, "resume after a cancelled handover", async () => {
+				if (this.ctx.store.getThread(r.id)?.pause?.reason === "restart" && !this.restartPausing)
+					this.resumeLocked(r, RESUME_AFTER_CANCELLED_RESTART_NOTE);
+				if (r.pending.inbox.length > 0 || r.pending.reports.length > 0) await this.drainLocked(r);
+			});
+		}
+		this.log.info(`handover of ${agentId} cancelled: its threads run here again`);
 	}
 
 	// ------------------------------------------------------------ network errors

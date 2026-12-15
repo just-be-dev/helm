@@ -157,6 +157,15 @@ export class LeaseService {
 	 */
 	assertNotViewer(agentId: string, what = "run it"): void {
 		const view = this.view(agentId);
+		const handedTo = view.lease?.released ? view.lease.handoverTo : undefined;
+		if (handedTo && handedTo !== this.machine.id && view.lease?.holder === this.machine.id) {
+			// This machine handed the agent over (`handover.release`) and nobody took it yet: it stays out.
+			throw new HelmError(
+				ErrorCode.InvalidState,
+				`agent ${agentId} was handed over to machine ${handedTo}; this machine (${this.machine.id}) cannot ${what}. Take it back with \`helm agent acquire ${agentId}\`.`,
+				{ reason: "lease", agentId, handoverTo: handedTo, epoch: view.lease?.epoch ?? 0 },
+			);
+		}
 		if (view.role !== "viewer" || !view.lease) return;
 		const { holder, epoch } = view.lease;
 		throw new HelmError(
@@ -234,15 +243,24 @@ export class LeaseService {
 		});
 	}
 
-	/** Release the lease of `agentId` (it must be held here at the epoch this machine took). */
-	release(agentId: string): Promise<LeaseView> {
+	/**
+	 * Release the lease of `agentId` (it must be held here at the epoch this machine took).
+	 * `handoverTo`: a handover to that machine; this machine then stays out until a machine acquires it.
+	 */
+	release(agentId: string, options: { handoverTo?: string } = {}): Promise<LeaseView> {
 		checkId(agentId);
 		return this.serial(async () => {
 			const mine = this.held.get(agentId);
 			const view = await this.cas(agentId, `lease ${agentId}: release by ${this.machine.id}`, (current) => {
 				this.assertHolder(agentId, mine, current);
 				const now = this.iso();
-				return { ...(current as Lease), heartbeat: now, released: now };
+				const { handoverTo: _old, ...lease } = current as Lease;
+				return {
+					...lease,
+					heartbeat: now,
+					released: now,
+					...(options.handoverTo ? { handoverTo: options.handoverTo } : {}),
+				};
 			});
 			this.held.delete(agentId);
 			return this.mode === "local" ? view : this.view(agentId);

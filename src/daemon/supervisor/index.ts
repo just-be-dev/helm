@@ -58,6 +58,13 @@ export interface SupervisorPluginOptions extends SupervisorOptions {
 	}) => void;
 }
 
+const running = new WeakMap<DaemonContext, { supervisor: Supervisor; scheduler: Scheduler }>();
+
+/** The supervisor of a running helmd, for plugins loaded after it (handover). */
+export function supervisorOf(ctx: DaemonContext): Supervisor | undefined {
+	return running.get(ctx)?.supervisor;
+}
+
 export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonPlugin {
 	return (ctx) => {
 		const shells =
@@ -118,8 +125,10 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 			scheduler.start();
 		});
 
+		running.set(ctx, { supervisor, scheduler });
 		options.onReady?.({ supervisor, scheduler, digests, activity, ctx });
 		return async (shutdown) => {
+			running.delete(ctx);
 			off();
 			offCommands();
 			offBusy();

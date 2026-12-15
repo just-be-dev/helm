@@ -29,6 +29,11 @@ export const Lease = MutableStruct({
 	heartbeat: Schema.String,
 	/** ISO time the holder released it; a released lease is free for any machine to take. */
 	released: Schema.optionalKey(Schema.String),
+	/**
+	 * A released lease handed over (`handover.release`): the machine it went to. Until another machine
+	 * takes the lease, the releasing machine (`holder`) does not run the agent; any machine may acquire it.
+	 */
+	handoverTo: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "Lease" });
 export interface Lease extends Schema.Schema.Type<typeof Lease> {}
 

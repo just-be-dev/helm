@@ -212,6 +212,38 @@ export async function branchMerged(repo: string, branch: string, base: string): 
 	}
 }
 
+/**
+ * Commit everything uncommitted in a worktree (`git add -A`, no hooks, never signed; an identity
+ * when git has none). Returns the new commit, or undefined when the worktree was clean.
+ */
+export async function wipCommit(path: string, message: string): Promise<string | undefined> {
+	const changes = await worktreeChanges(path);
+	if (!changes || changes.length === 0) return undefined;
+	await git(path, ["add", "-A"]);
+	const identity: string[] = [];
+	for (const [key, fallback] of [
+		["user.name", "Helm"],
+		["user.email", "helm@localhost"],
+	] as const) {
+		const set = await git(path, ["config", "--get", key]).catch(() => "");
+		if (!set) identity.push("-c", `${key}=${fallback}`);
+	}
+	await git(path, [...identity, "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", message]);
+	return git(path, ["rev-parse", "HEAD"]);
+}
+
+/** The remote a repository pushes to: `origin`, else its first remote; undefined when it has none. */
+export async function pushRemoteName(repo: string): Promise<string | undefined> {
+	const names = (await git(repo, ["remote"]).catch(() => "")).split("\n").filter(Boolean);
+	return names.includes("origin") ? "origin" : names[0];
+}
+
+/** Push `branch` to the same name on `remote` (a fast-forward; a diverged remote branch is refused). Returns its tip. */
+export async function pushBranch(repo: string, remote: string, branch: string): Promise<string> {
+	await git(repo, ["push", "--quiet", "--no-verify", remote, `refs/heads/${branch}:refs/heads/${branch}`]);
+	return git(repo, ["rev-parse", `refs/heads/${branch}`]);
+}
+
 /** Delete a branch the caller has checked is merged (`git branch -D`; -d compares with HEAD only). */
 export async function deleteBranch(repo: string, branch: string): Promise<void> {
 	await git(repo, ["branch", "-D", branch]);
