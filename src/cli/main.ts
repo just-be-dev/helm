@@ -189,7 +189,7 @@ Usage:
   helm machines rename <name>   rename this machine (its id stays) / purge <machine>: forget another
   helm agent handover <agent> --to <machine>
                                 release an agent here for another machine [--interrupt] [--timeout s]
-  helm agent acquire <agent>    take an agent on this machine [--force: its holder's lease expired]
+  helm agent acquire <agent>    take an agent on this machine (asks a live holder to hand it over) [--force: its holder's lease expired]
   helm lease [status] [agent]   which machine runs which agent [--no-fetch]
   helm lease claim [--all | <agent>…]
                                 take the free leases of agents this machine runs (no handover)

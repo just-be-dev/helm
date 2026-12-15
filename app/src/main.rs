@@ -300,6 +300,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("agent-mcp-many", sample::agent_mcp_many).size(1100, 1500),
     scene("profiles", sample::profiles),
     scene("agent-held-elsewhere", sample::agent_held_elsewhere),
+    scene("agent-switch-stalled", sample::agent_switch_stalled),
     scene("agent-lease-settings", sample::agent_lease_settings).size(1100, 1500),
     scene("profiles-machines", sample::profiles_machines).size(1100, 1500),
     scene("agent-settings", sample::agent_settings).size(1100, 1300),

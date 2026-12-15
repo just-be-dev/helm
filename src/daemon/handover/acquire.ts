@@ -31,10 +31,11 @@ import type {
 	HandoverProject,
 } from "../../protocol/handover.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
-import type { Thread } from "../../protocol/model.ts";
+import type { Agent, Thread } from "../../protocol/model.ts";
 import { canRunOn, describeMachinePolicy, MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 import { rewriteSessionCwd } from "../../pi-child/session-cwd.ts";
 import { isStateRepo, type StateContext, stateSync } from "../../state/git.ts";
+import type { ExcludedAgent } from "../../state/sparse.ts";
 import { loadLocalConfig } from "../../store/config.ts";
 import { readJson } from "../../store/fs.ts";
 import { readProfiles } from "../../store/profiles.ts";
@@ -86,38 +87,7 @@ export async function acquireAgent(deps: AcquireDeps, params: HandoverAcquirePar
 		await leases.refresh().catch(() => undefined);
 
 		// 2. Refusals.
-		const excluded = before.exclusions.agents.find((a) => a.id === agentId);
-		if (excluded) {
-			throw new HelmError(
-				ErrorCode.InvalidState,
-				`agent ${agentId} cannot run on this machine (${here}): ${excluded.reason}`,
-				{ reason: "policy", agentId, profile: excluded.profile, machine: here },
-			);
-		}
-		const agent = ctx.store.reloadAgent(agentId);
-		if (!agent) throw notFound(`agent ${agentId} (not in the state repo)`);
-		if (agent.state === "archived") throw invalidState(`agent ${agentId} is archived`);
-		const profileId = agent.profile ?? MAIN_PROFILE_ID;
-		const profile = readProfiles(ctx.paths).profiles.find((p) => p.id === profileId);
-		if (!canRunOn(profile, here)) {
-			throw new HelmError(
-				ErrorCode.InvalidState,
-				profile
-					? `the profile ${profile.name} of agent ${agentId} may run ${describeMachinePolicy(profile.machinePolicy)}, not on ${here}`
-					: `the profile ${profileId} of agent ${agentId} is not known on this machine; refusing to acquire it`,
-				{ reason: "policy", agentId, profile: profileId, machine: here },
-			);
-		}
-		if (profile) {
-			const problems = await profileReadiness(ctx, secretsRegistryOf(ctx), profile, env);
-			if (problems.length > 0) {
-				throw new HelmError(
-					ErrorCode.InvalidState,
-					`this machine is not ready for the profile ${profile.name} of agent ${agentId}; fix this here first: ${problems.join("; ")}`,
-					{ reason: "not-ready", agentId, profile: profileId, machine: here, problems },
-				);
-			}
-		}
+		const agent = await assertMayAcquire(ctx, env, agentId, before.exclusions.agents);
 		const file = handoverFilePath(ctx, agentId);
 		const handover = readJson<HandoverFile>(file);
 		const previous = leases.view(agentId);
@@ -382,4 +352,51 @@ function projectProblem(resolution: ProjectResolution): string {
 
 function errorText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Refuse, before any lease moves, when this machine may not run `agentId`: its checkout leaves the
+ * agent out, it is unknown or archived, its profile's policy excludes this machine, or the profile's
+ * secrets and logins are not ready here. Call after a pull (`excludedAgents`: its exclusions). The agent.
+ */
+export async function assertMayAcquire(
+	ctx: DaemonContext,
+	env: NodeJS.ProcessEnv,
+	agentId: string,
+	excludedAgents: ExcludedAgent[],
+): Promise<Agent> {
+	const here = leaseService(ctx)?.machine.id ?? "";
+	const excluded = excludedAgents.find((a) => a.id === agentId);
+	if (excluded) {
+		throw new HelmError(
+			ErrorCode.InvalidState,
+			`agent ${agentId} cannot run on this machine (${here}): ${excluded.reason}`,
+			{ reason: "policy", agentId, profile: excluded.profile, machine: here },
+		);
+	}
+	const agent = ctx.store.reloadAgent(agentId);
+	if (!agent) throw notFound(`agent ${agentId} (not in the state repo)`);
+	if (agent.state === "archived") throw invalidState(`agent ${agentId} is archived`);
+	const profileId = agent.profile ?? MAIN_PROFILE_ID;
+	const profile = readProfiles(ctx.paths).profiles.find((p) => p.id === profileId);
+	if (!canRunOn(profile, here)) {
+		throw new HelmError(
+			ErrorCode.InvalidState,
+			profile
+				? `the profile ${profile.name} of agent ${agentId} may run ${describeMachinePolicy(profile.machinePolicy)}, not on ${here}`
+				: `the profile ${profileId} of agent ${agentId} is not known on this machine; refusing to acquire it`,
+			{ reason: "policy", agentId, profile: profileId, machine: here },
+		);
+	}
+	if (profile) {
+		const problems = await profileReadiness(ctx, secretsRegistryOf(ctx), profile, env);
+		if (problems.length > 0) {
+			throw new HelmError(
+				ErrorCode.InvalidState,
+				`this machine is not ready for the profile ${profile.name} of agent ${agentId}; fix this here first: ${problems.join("; ")}`,
+				{ reason: "not-ready", agentId, profile: profileId, machine: here, problems },
+			);
+		}
+	}
+	return agent;
 }

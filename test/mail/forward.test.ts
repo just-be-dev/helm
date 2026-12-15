@@ -8,44 +8,16 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, afterEach, describe, it } from "node:test";
-import type { CliIO } from "../../src/cli/io.ts";
 import { runCli } from "../../src/cli/main.ts";
-import { handoverPlugin } from "../../src/daemon/handover/index.ts";
-import { leasePlugin } from "../../src/daemon/lease/index.ts";
-import { mailPlugin } from "../../src/daemon/mail/index.ts";
 import { changeBox, fetchBox, readBox } from "../../src/daemon/mail/refs.ts";
-import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { HelmError } from "../../src/protocol/errors.ts";
-import type { Machine } from "../../src/protocol/machine.ts";
-import { type StateContext, stateClone, stateInit, stateSync } from "../../src/state/git.ts";
-import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { stateClone, stateInit, stateSync } from "../../src/state/git.ts";
+import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
-
-const POLL_MS = 100;
-
-function io(env: NodeJS.ProcessEnv): CliIO {
-	return { env, stdout: () => {}, stderr: () => {}, readStdin: async () => "" };
-}
-
-function context(home: string, id: string): StateContext {
-	mkdirSync(home, { recursive: true });
-	const m: Machine = { id, name: id, platform: "linux", createdAt: "2026-01-01T00:00:00.000Z" };
-	writeFileSync(join(home, "machine.json"), JSON.stringify(m));
-	return { home, env: { ...testEnv(home), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }, machine: m };
-}
-
-const plugins = (env: NodeJS.ProcessEnv) => [
-	leasePlugin({ env }),
-	handoverPlugin({ env }),
-	mailPlugin({ env, pollMs: POLL_MS }),
-];
-
-function world(): FakePiWorld {
-	return new FakePiWorld({ respond: ({ text }) => `got: ${text.slice(0, 40)}` });
-}
+import { context, io, plugins, world } from "./helpers.ts";
 
 describe("forwarded messages: a viewer sends to the holder", () => {
 	const dirs = tempHome("helm-mail-");

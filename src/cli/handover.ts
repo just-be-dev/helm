@@ -100,9 +100,16 @@ export async function acquireCommand(
 ): Promise<number> {
 	let result: HandoverAcquireResult;
 	try {
-		result = await withClient(io, async (c) =>
-			c.request("handover.acquire", { agentId: await agentId(c, ref), ...(opts.force ? { force: true } : {}) }),
-		);
+		result = await withClient(io, async (c) => {
+			const id = await agentId(c, ref);
+			// Only for the note below: an older helmd (or a failed fetch) just goes without it.
+			const view = (await c.request("lease.status", { agentId: id }).catch(() => undefined))?.leases[0];
+			const lease = view?.lease;
+			if (!opts.json && view?.role === "viewer" && lease && !lease.released && !view.expired) {
+				io.stderr(`${lease.holder} runs ${id}: asking it to hand it over once it is idle (waiting up to 60 s)…\n`);
+			}
+			return c.request("handover.acquire", { agentId: id, ...(opts.force ? { force: true } : {}) });
+		});
 	} catch (error) {
 		const refusal = formatAcquireRefusal(error);
 		if (refusal === undefined) throw error;

@@ -3,6 +3,7 @@
  * importing each other (the handover gate does the same for leases, `lease/gate.ts`).
  */
 
+import type { HandoverAcquireResult } from "../../protocol/handover.ts";
 import type { DaemonContext } from "../context.ts";
 import type { ForwardedMessage, MailService } from "./service.ts";
 
@@ -26,4 +27,21 @@ export function setMailDeliverer(ctx: DaemonContext, deliver: (message: Forwarde
 
 export function mailDeliverer(ctx: DaemonContext): ((message: ForwardedMessage) => Promise<void>) | undefined {
 	return deliverers.get(ctx);
+}
+
+/** Release and acquire for handover requests (the handover plugin registers them). */
+export interface HandoverMoves {
+	release(agentId: string, to: string): Promise<void>;
+	acquire(agentId: string, force: boolean): Promise<HandoverAcquireResult>;
+}
+
+const moves = new WeakMap<DaemonContext, HandoverMoves>();
+
+export function setHandoverMoves(ctx: DaemonContext, value: HandoverMoves | undefined): void {
+	if (value) moves.set(ctx, value);
+	else moves.delete(ctx);
+}
+
+export function handoverMoves(ctx: DaemonContext): HandoverMoves | undefined {
+	return moves.get(ctx);
 }

@@ -2849,6 +2849,12 @@ paths, and resumes the paused threads with a `[helm]` note that they moved and w
 work. A thread whose old worktree on retro has changes of its own stays blocked with the reason.
 The app does the same with **Switch here** on an agent another machine holds.
 
+On a machine that only views the agent, `helm agent acquire cantrip` (or **Switch here**) asks the
+holder to hand it over instead: the holder releases it as soon as the agent is idle, and this
+machine takes it, usually within ten seconds. If the holder does not answer within a minute (it is
+offline) or stays busy, you get a one-line error; the request stays open, and the app offers to
+wait longer or to take the agent over once the holder's lease expires.
+
 A project is found on the new machine by its remote: map it in `config.local.json` when the
 checkout lives elsewhere there (`"projects": { "github.com/you/cantrip": "/srv/code/cantrip" }`).
 A project without a remote cannot carry its thread branches; handover warns, and those threads

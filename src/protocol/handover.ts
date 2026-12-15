@@ -64,6 +64,15 @@ export const HandoverAcquireParams = MutableStruct({
 	agentId: Schema.String,
 	/** Take the lease over from a holder whose heartbeat expired (no release from it). */
 	force: Schema.optionalKey(Schema.Boolean),
+	/**
+	 * Another machine holds a live lease: the request to hand the agent over goes to it (a
+	 * `handover-request` mail), it releases once the agent is idle, and this machine acquires. How long
+	 * this call waits for that. Default 60 s; the request stays open after (this machine still acquires
+	 * when the release lands).
+	 */
+	waitMs: Schema.optionalKey(Schema.Finite),
+	/** With a request: should the holder not release, take the lease over once it expires (waits until then). */
+	takeOver: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "HandoverAcquireParams" });
 export interface HandoverAcquireParams extends Schema.Schema.Type<typeof HandoverAcquireParams> {}
 

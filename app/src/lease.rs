@@ -1,6 +1,7 @@
 //! Portable agents in the app (P0-16): which machine holds each agent (`lease.status`, kept fresh
 //! by `lease.changed` events), the holder on each sidebar row, the epoch in an agent's settings,
-//! the banner on an agent held elsewhere with "Switch here" (`handover.acquire`: the lease, then
+//! the banner on an agent held elsewhere with "Switch here" (`handover.acquire`: helmd asks a live
+//! holder to hand the agent over and waits for the release, or takes over an expired lease; then
 //! worktrees, waiting messages and paused threads, as `helm agent acquire`), and the machine
 //! policy of a profile (a lock and a machine list in the profile editor).
 //!
@@ -32,7 +33,12 @@ pub struct Leases {
     pub loading: bool,
     /// The agent a `handover.acquire` is running for.
     pub busy: Option<String>,
+    /// The running `handover.acquire` waits for the holder's lease to expire ("Take over").
+    pub taking_over: bool,
+    /// One short line in plain words: why "Switch here" did not (yet) work.
     pub error: Option<String>,
+    /// The agent whose holder did not hand it over in time: the banner offers to wait or take over.
+    pub stalled: Option<String>,
     /// The profile whose machine-policy dropdown is open.
     pub policy_open: Option<String>,
 }
@@ -107,23 +113,61 @@ impl App {
         self.leases.views = r.leases.into_iter().map(|v| (v.agent_id.clone(), v)).collect();
     }
 
-    /// "Switch here": acquire `agent` here (a forced takeover when its lease expired). Not the bare
-    /// `lease.acquire`: that takes only the lease and leaves the threads paused on the old paths.
-    pub fn acquire_lease(&mut self, agent: &str) {
+    /// "Switch here": move `agent` to this machine. helmd asks a live holder to hand it over and
+    /// waits for the release (up to a minute); an expired lease is taken over at once (`force` only
+    /// ever takes an expired lease). `take_over`: wait until the holder's lease expires instead, then
+    /// take it. Not the bare `lease.acquire`: that takes only the lease and leaves the threads paused
+    /// on the old paths.
+    pub fn acquire_lease(&mut self, agent: &str, take_over: bool) {
         if self.leases.busy.is_some() {
             return;
         }
-        let force = self.leases.view(agent).is_some_and(|v| v.expired);
         self.leases.busy = Some(agent.to_string());
+        self.leases.taking_over = take_over;
         self.leases.error = None;
-        self.call_public("handover.acquire", json!({ "agentId": agent, "force": force }), |s, _, reply| {
+        self.leases.stalled = None;
+        let id = agent.to_string();
+        let params = json!({ "agentId": agent, "force": true, "takeOver": take_over });
+        self.call_public("handover.acquire", params, move |s, _, reply| {
             s.leases.busy = None;
+            s.leases.taking_over = false;
             match reply {
                 Ok(_) => s.load_leases(false),
-                Err(e) => s.leases.error = Some(e.message),
+                Err(e) => {
+                    // Unavailable: the holder did not hand it over in time (or the remote was out of reach).
+                    let holder = s.leases.view(&id).and_then(|v| v.lease.as_ref()).map(|l| l.holder.clone()).unwrap_or_default();
+                    if e.code == UNAVAILABLE {
+                        s.leases.stalled = Some(id);
+                    }
+                    s.leases.error = Some(plain_line(&e.message, &holder));
+                    s.load_leases(false);
+                }
             }
         });
     }
+}
+
+/// `ErrorCode.Unavailable` (src/protocol/errors.ts).
+const UNAVAILABLE: i64 = -32030;
+
+/// An error for the banner: its first clause, one short line, a sentence.
+pub fn plain_line(message: &str, holder: &str) -> String {
+    let first = message.lines().next().unwrap_or("").trim();
+    let cut = [": ", "; ", ". "].iter().filter_map(|sep| first.find(sep)).min().unwrap_or(first.len());
+    let mut line: String = first[..cut].trim_end_matches('.').to_string();
+    if line.chars().count() > 90 {
+        line = line.chars().take(89).collect::<String>() + "…";
+    }
+    if line.is_empty() {
+        return "Could not switch to this machine.".to_string();
+    }
+    // A machine name stays as it is; anything else starts a sentence.
+    if !holder.is_empty() && line.starts_with(holder) {
+        return format!("{line}.");
+    }
+    let mut chars = line.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    format!("{first}{}.", chars.as_str())
 }
 
 // ------------------------------------------------------------------------------------ views
@@ -165,7 +209,7 @@ pub fn row_holder(s: &App, k: &Kit, agent: &str) -> Option<El> {
                     "now" => " · heartbeat just now".to_string(),
                     a => format!(" · heartbeat {a} ago"),
                 };
-                (&REMOTE, k.c.warning.icon, format!("Runs on {name} · lease epoch {}{beat}\nThis machine only reads it", l.epoch))
+                (&REMOTE, k.c.warning.icon, format!("Runs on {name} · lease epoch {}{beat}\nMessages you send here run there", l.epoch))
             }
             _ => (&FREE, k.c.text_faint, "Nobody holds this agent; sending a message from here claims it".to_string()),
         }
@@ -177,13 +221,19 @@ pub fn row_holder(s: &App, k: &Kit, agent: &str) -> Option<El> {
 pub fn banner(s: &App, k: &Kit, agent: &str) -> Option<El> {
     let v = s.leases.view(agent).filter(|v| v.role == "viewer")?;
     let holder = s.leases.machine_name(v.lease.as_ref().map_or("?", |l| l.holder.as_str()));
-    let msg = if v.expired {
-        format!("Held on {holder}, but its lease expired. This machine can take it over.")
+    let switching = s.leases.busy.as_deref() == Some(agent);
+    let msg = if switching && s.leases.taking_over {
+        format!("Waiting for {holder}'s lease to expire, then this machine takes over…")
+    } else if switching && !v.expired {
+        format!("Switching to this machine… waiting for {holder} to release it.")
+    } else if v.expired {
+        format!("Runs on {holder}, but {holder} has gone quiet (its lease expired). Switch here to take it over.")
     } else {
-        format!("Held on {holder}. This machine only reads it; messages are refused here.")
+        format!("Runs on {holder}. Messages you send here run there.")
     };
     let id = agent.to_string();
     let busy = s.leases.busy.is_some() || !s.connected();
+    let stalled = !switching && !v.expired && s.leases.stalled.as_deref() == Some(agent);
     let mut r = row()
         .key("lease-banner")
         .w_full()
@@ -196,18 +246,41 @@ pub fn banner(s: &App, k: &Kit, agent: &str) -> Option<El> {
         .border(1.0, k.c.warning.icon)
         .child(rune::icon(&LOCK, 14.0).color(k.c.warning.icon))
         .child(col().grow(1.0).shrink().child(crate::ui::para(text(msg).font(k.ty.ui).color(k.c.text_base))));
-    r = r.child(
-        Button::new(if s.leases.busy.is_some() { "Switching…" } else { "Switch here" })
-            .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Small)
-            .disabled(busy)
-            .on_press(move |s: &mut App| s.acquire_lease(&id))
-            .build(k)
-            .key("lease-switch-here"),
-    );
+    if stalled {
+        let (wait, take) = (id.clone(), id);
+        r = r
+            .child(
+                Button::new("Wait")
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .disabled(busy)
+                    .on_press(move |s: &mut App| s.acquire_lease(&wait, false))
+                    .build(k)
+                    .key("lease-wait"),
+            )
+            .child(
+                Button::new("Take over")
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .disabled(busy)
+                    .on_press(move |s: &mut App| s.acquire_lease(&take, true))
+                    .build(k)
+                    .key("lease-take-over"),
+            );
+    } else {
+        r = r.child(
+            Button::new(if switching { "Switching…" } else { "Switch here" })
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .disabled(busy)
+                .on_press(move |s: &mut App| s.acquire_lease(&id, false))
+                .build(k)
+                .key("lease-switch-here"),
+        );
+    }
     let mut c = col().key("lease-banner-block").w_full().gap(4.0).child(r);
-    if let Some(e) = &s.leases.error {
-        c = c.child(crate::ui::para(text(e.clone()).key("lease-error").font(k.ty.small).color(k.c.danger.icon)));
+    if let Some(e) = s.leases.error.as_ref().filter(|_| !switching) {
+        c = c.child(crate::ui::line(text(e.clone()).key("lease-error").font(k.ty.small).color(k.c.danger.icon)));
     }
     Some(c)
 }
@@ -363,6 +436,17 @@ mod tests {
         };
         l.views = status.leases.into_iter().map(|v| (v.agent_id.clone(), v)).collect();
         l
+    }
+
+    #[test]
+    fn plain_line_keeps_one_short_sentence() {
+        assert_eq!(plain_line("retro has not answered, so it may be offline", "retro"), "retro has not answered, so it may be offline.");
+        assert_eq!(
+            plain_line("agent ops cannot run on this machine (beta): the profile Work may run only on retro", "retro"),
+            "Agent ops cannot run on this machine (beta)."
+        );
+        assert_eq!(plain_line("", "retro"), "Could not switch to this machine.");
+        assert!(plain_line(&"x".repeat(200), "retro").chars().count() <= 91);
     }
 
     #[test]

@@ -2778,6 +2778,11 @@ export class Supervisor {
 	}
 
 	/** Whether `agentId` is being handed over right now. */
+	/** No turn of `agentId`'s threads runs here (a handover request waits for this). */
+	isAgentIdle(agentId: string): boolean {
+		return this.agentRunning(agentId).length === 0;
+	}
+
 	isHandingOver(agentId: string): boolean {
 		return this.handingOver.has(agentId);
 	}

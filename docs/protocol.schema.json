@@ -7355,6 +7355,12 @@
 				},
 				"force": {
 					"type": "boolean"
+				},
+				"waitMs": {
+					"type": "number"
+				},
+				"takeOver": {
+					"type": "boolean"
 				}
 			},
 			"required": [

@@ -6,8 +6,8 @@
  *
  * The epoch is a fencing token: every acquire (including a forced takeover) bumps it, and a holder
  * whose heartbeat or release finds a different holder or epoch has lost the lease (it is "stale"
- * and stops acting for the agent). Without the lease a machine is a **viewer** of that agent: helmd
- * refuses `agent.send` there.
+ * and stops acting for the agent). Without the lease a machine is a **viewer** of that agent: it
+ * runs nothing of it, and helmd forwards `agent.send` there to the holder (`src/daemon/mail/`).
  *
  * Without a state remote (`helm state init --remote …`) there is nothing to share: every agent is
  * held here (`mode: "local"`) and the lease methods change nothing.

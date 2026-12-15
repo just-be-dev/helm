@@ -4,7 +4,8 @@
  *
  * The supervisor's handlers register how a forwarded message is delivered (`setMailDeliverer`) and
  * ask `mailService(ctx)` where to forward; both are looked up when used, so plugin order does not
- * matter. Inert without a state remote (the lease plugin's `local` mode).
+ * matter. Handover requests ("Switch here" on a viewer) use the handover plugin's release and
+ * acquire (`setHandoverMoves`) the same way. Inert without a state remote (the lease plugin's `local` mode).
  */
 
 import { join } from "node:path";
@@ -12,10 +13,10 @@ import { ensureMachine } from "../../store/machine.ts";
 import type { DaemonPlugin } from "../context.ts";
 import { leaseService } from "../lease/gate.ts";
 import { supervisorOf } from "../supervisor/index.ts";
-import { mailDeliverer, setMailService } from "./gate.ts";
+import { handoverMoves, mailDeliverer, setMailService } from "./gate.ts";
 import { MailService } from "./service.ts";
 
-export { mailService, setMailDeliverer } from "./gate.ts";
+export { mailService, setHandoverMoves, setMailDeliverer } from "./gate.ts";
 export type { DeliveredEntry, ForwardedMessage } from "./service.ts";
 
 export interface MailPluginOptions {
@@ -36,6 +37,12 @@ export function mailPlugin(options: MailPluginOptions = {}): DaemonPlugin {
 			leases: () => leaseService(ctx),
 			runsHere: (agentId) => supervisorOf(ctx)?.runsHere(agentId) ?? false,
 			deliver: () => mailDeliverer(ctx),
+			handover: () => {
+				const moves = handoverMoves(ctx);
+				const supervisor = supervisorOf(ctx);
+				if (!moves || !supervisor) return undefined;
+				return { ...moves, idle: (agentId) => supervisor.isAgentIdle(agentId) };
+			},
 			publish: (event) => {
 				ctx.publish(event);
 			},

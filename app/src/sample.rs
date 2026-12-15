@@ -1860,6 +1860,13 @@ pub fn agent_held_elsewhere(s: &mut App) {
     sample_leases(s);
 }
 
+/// "Switch here" did not get the agent in time: the holder is busy; Wait or take over when the lease expires.
+pub fn agent_switch_stalled(s: &mut App) {
+    agent_held_elsewhere(s);
+    s.leases.stalled = Some("board".into());
+    s.leases.error = Some("retro is busy with this agent and hands it over once the agent is idle.".into());
+}
+
 /// Agent settings of an agent held elsewhere: the Lease block with holder and epoch.
 pub fn agent_lease_settings(s: &mut App) {
     agent_settings(s);

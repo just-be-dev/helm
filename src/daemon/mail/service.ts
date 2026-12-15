@@ -15,12 +15,20 @@
  * the file is removed from the inbox; a delivered id still in the inbox (removal failed, helmd
  * restarted) is only removed. On a handover the ledger entries of the agent travel in
  * `handover.json`, so the next holder skips what this one delivered. Processing is serialized.
+ *
+ * Handover requests ("Switch here" on a viewer): the viewer puts a `handover-request` file into the
+ * agent's inbox; the holder answers with a `handover-ack` in the viewer's replies box, hands the
+ * agent over to it (`handover.release`) as soon as the agent is idle, or answers `handover-refused`
+ * when the release fails. The viewer looks at the lease on each poll while its request is open and
+ * acquires (`handover.acquire`) once the release lands, or, asked to, takes the lease over once it
+ * expires. A live lease is never taken.
  */
 
 import { randomBytes } from "node:crypto";
 import { ErrorCode, HelmError } from "../../protocol/errors.ts";
 import type { AgentReplyEvent, HelmEventInput } from "../../protocol/events.ts";
 import type { ImageInput } from "../../protocol/attachments.ts";
+import type { HandoverAcquireResult } from "../../protocol/handover.ts";
 import type { StateContext } from "../../state/git.ts";
 import { readJson, writeJsonAtomic } from "../../store/fs.ts";
 import type { Clock, ClockTimer } from "../clock.ts";
@@ -34,6 +42,10 @@ export const DEFAULT_MAIL_POLL_MS = 4_000;
 const AWAIT_REPLY_MS = 24 * 60 * 60_000;
 /** How long ledger entries of delivered and removed mail are kept. */
 const KEEP_MS = 7 * 24 * 60 * 60_000;
+/** The poll interval while this machine waits for a handover it asked for (the user is watching). */
+const ASKING_POLL_MS = 1_000;
+/** How long a handover request stays open (the holder honours it once the agent is idle). */
+export const HANDOVER_REQUEST_TTL_MS = 15 * 60_000;
 
 /** An inbox file: what a local `sendToAgent` would deliver, plus where it came from. */
 export interface ForwardedMessage {
@@ -63,6 +75,41 @@ export interface RelayedEvent {
 	event: Omit<AgentReplyEvent, "seq">;
 }
 
+/** An inbox file asking the holder to hand the agent over to the machine that sent it. */
+export interface HandoverRequest {
+	version: 1;
+	kind: "handover-request";
+	id: string;
+	agentId: string;
+	from: string;
+	at: string;
+}
+
+/** A replies file: the holder's answer to a handover request (`request`: its id). */
+export interface HandoverNotice {
+	version: 1;
+	kind: "handover-ack" | "handover-refused";
+	id: string;
+	agentId: string;
+	request: string;
+	from: string;
+	at: string;
+	/** `handover-refused`: why, in plain words. */
+	error?: string;
+}
+
+/** What the mail service needs of the handover plugin and the supervisor to serve requests. */
+export interface HandoverActions {
+	/** No turn of the agent's threads runs here. */
+	idle(agentId: string): boolean;
+	/** `handover.release` to `to`. */
+	release(agentId: string, to: string): Promise<void>;
+	/** `handover.acquire` here (`force`: take over an expired lease). */
+	acquire(agentId: string, force: boolean): Promise<HandoverAcquireResult>;
+}
+
+type AskOutcome = { result: HandoverAcquireResult } | { error: Error };
+
 /** A mail id this machine delivered, and where it came from (for the replies). */
 export interface DeliveredEntry {
 	messageId: string;
@@ -81,6 +128,10 @@ interface Ledger {
 	forwarded: Record<string, { agentId: string; to: string; at: string }>;
 	/** Relayed events not pushed yet (offline): retried on each tick. */
 	outbox: Array<{ to: string; file: MailFile }>;
+	/** Handover requests this machine got for agents it holds, by agent id (the latest wins). */
+	requests: Record<string, { from: string; at: string; id: string }>;
+	/** Handover requests sent from here, by agent id: open until this machine acquires or it fails. */
+	asked: Record<string, { to: string; at: string; id: string; answered?: string; takeOver?: boolean }>;
 }
 
 export interface MailServiceOptions {
@@ -96,6 +147,8 @@ export interface MailServiceOptions {
 	/** Deliver a forwarded message here, as a local send would (the supervisor's `sendToAgent`). */
 	deliver: () => ((message: ForwardedMessage) => Promise<void>) | undefined;
 	publish: (event: HelmEventInput) => void;
+	/** Release and acquire for handover requests; undefined while the handover plugin is not loaded. */
+	handover?: () => HandoverActions | undefined;
 }
 
 export class MailService {
@@ -111,6 +164,12 @@ export class MailService {
 	/** Box tips as of the last complete processing, by remote ref. */
 	private readonly seen = new Map<string, string>();
 	private stopped = false;
+	/** Calls waiting on an open request of this machine, by agent id. */
+	private readonly waiters = new Map<string, Array<(outcome: AskOutcome) => void>>();
+	/** Agents being released (holder) or acquired (requester) for a request right now. */
+	private readonly moving = new Set<string>();
+	/** The faster poll while a request of this machine is open. */
+	private askTimer: ClockTimer | undefined;
 
 	constructor(options: MailServiceOptions) {
 		this.options = options;
@@ -167,6 +226,223 @@ export class MailService {
 		return id;
 	}
 
+	// ---- handover requests: the requesting side ------------------------------------------
+
+	/**
+	 * Ask `holder` to hand `agentId` over to this machine and wait, at most `waitMs`, until this machine
+	 * acquired it. An open request of this machine is reused (no second mail). After the wait the
+	 * request stays open: the poll still acquires when the release lands. The timeout error says in
+	 * plain words whether the holder answered (busy) or not (offline).
+	 */
+	async askHandover(
+		agentId: string,
+		holder: string,
+		options: { waitMs: number; takeOver?: boolean },
+	): Promise<HandoverAcquireResult> {
+		if (!validBoxName(agentId) || !validBoxName(holder)) {
+			throw new HelmError(ErrorCode.InvalidParams, `cannot ask ${holder} for ${agentId}: not a valid id`);
+		}
+		let waiter: ((outcome: AskOutcome) => void) | undefined;
+		let timer: NodeJS.Timeout | undefined;
+		const done = new Promise<HandoverAcquireResult>((resolve, reject) => {
+			waiter = (outcome) => {
+				clearTimeout(timer);
+				if ("result" in outcome) resolve(outcome.result);
+				else reject(outcome.error);
+			};
+		});
+		const list = this.waiters.get(agentId) ?? [];
+		list.push(waiter as (outcome: AskOutcome) => void);
+		this.waiters.set(agentId, list);
+		const drop = () => {
+			const rest = (this.waiters.get(agentId) ?? []).filter((w) => w !== waiter);
+			if (rest.length > 0) this.waiters.set(agentId, rest);
+			else this.waiters.delete(agentId);
+		};
+		try {
+			await this.sendRequest(agentId, holder, options.takeOver === true);
+		} catch (error) {
+			drop();
+			throw error;
+		}
+		timer = setTimeout(() => {
+			drop();
+			waiter?.({ error: this.waitError(agentId, holder) });
+		}, options.waitMs);
+		this.poke();
+		return done;
+	}
+
+	/** The open request of this machine for `agentId`, if any (for status and tests). */
+	askedOf(agentId: string): { to: string; at: string; answered?: string; takeOver?: boolean } | undefined {
+		const ask = this.ledger.asked[agentId];
+		return ask ? { ...ask } : undefined;
+	}
+
+	private async sendRequest(agentId: string, holder: string, takeOver: boolean): Promise<void> {
+		const open = this.ledger.asked[agentId];
+		const now = this.options.clock.now();
+		if (open && open.to === holder && now - Date.parse(open.at) < HANDOVER_REQUEST_TTL_MS) {
+			if (takeOver && !open.takeOver) {
+				open.takeOver = true;
+				this.save();
+			}
+			return;
+		}
+		const id = `${ulid(now)}-${this.me}`;
+		const at = this.iso();
+		const body: HandoverRequest = { version: 1, kind: "handover-request", id, agentId, from: this.me, at };
+		try {
+			await changeBox(
+				this.state,
+				{ kind: "inbox", owner: agentId },
+				{ add: [{ id, body: `${JSON.stringify(body, null, "\t")}\n` }] },
+				`mail ${agentId}: handover request from ${this.me}`,
+			);
+		} catch (error) {
+			throw new HelmError(
+				ErrorCode.Unavailable,
+				`could not ask ${holder} to hand ${agentId} over: the state remote is not reachable (${(error as Error).message})`,
+				{ reason: "handover-request", agentId, holder },
+			);
+		}
+		this.ledger.asked[agentId] = { to: holder, at, id, ...(takeOver ? { takeOver: true } : {}) };
+		this.save();
+		this.armAskTimer();
+		this.log.info(`asked ${holder} to hand ${agentId} over (${id})`);
+	}
+
+	private waitError(agentId: string, holder: string): HelmError {
+		const ask = this.ledger.asked[agentId];
+		const answered = ask?.answered !== undefined;
+		return new HelmError(
+			ErrorCode.Unavailable,
+			answered
+				? `${holder} is busy with this agent and hands it over once the agent is idle`
+				: `${holder} has not answered, so it may be offline`,
+			{
+				reason: "handover-wait",
+				agentId,
+				holder,
+				answered,
+				open: ask !== undefined,
+				...(ask?.takeOver ? { takeOver: true } : {}),
+			},
+		);
+	}
+
+	/** End this machine's request for `agentId` and tell whoever waits on it. */
+	private endAsk(agentId: string, outcome: AskOutcome): void {
+		if (this.ledger.asked[agentId]) {
+			delete this.ledger.asked[agentId];
+			this.save();
+		}
+		if (Object.keys(this.ledger.asked).length === 0) {
+			this.askTimer?.clear();
+			this.askTimer = undefined;
+		}
+		if ("error" in outcome) this.log.warn(`handover request for ${agentId} ended: ${outcome.error.message}`);
+		const list = this.waiters.get(agentId) ?? [];
+		this.waiters.delete(agentId);
+		for (const w of list) w(outcome);
+	}
+
+	/** On each poll while a request is open: acquire once the holder released (or the lease expired, if asked to). */
+	private async checkAsked(): Promise<void> {
+		const ids = Object.keys(this.ledger.asked).filter((id) => !this.moving.has(id));
+		const leases = this.options.leases();
+		if (ids.length === 0 || !leases) return;
+		const refreshed = await leases.refresh();
+		if (refreshed.fetchError) return;
+		const refuse = (agentId: string, message: string) =>
+			this.endAsk(agentId, {
+				error: new HelmError(ErrorCode.InvalidState, message, { reason: "handover-request", agentId }),
+			});
+		for (const agentId of ids) {
+			const ask = this.ledger.asked[agentId];
+			if (!ask) continue;
+			const view = leases.view(agentId);
+			const lease = view.lease;
+			if (view.role === "holder") refuse(agentId, `${agentId} already runs on this machine`);
+			else if (!lease || lease.released) {
+				if (lease?.handoverTo && lease.handoverTo !== this.me)
+					refuse(agentId, `${lease.holder} handed ${agentId} to ${lease.handoverTo} instead`);
+				else this.acquireAsked(agentId, false);
+			} else if (view.expired && ask.takeOver) this.acquireAsked(agentId, true);
+			else if (lease.holder !== ask.to) refuse(agentId, `${agentId} moved to ${lease.holder} meanwhile`);
+			else if (!ask.takeOver && this.options.clock.now() - Date.parse(ask.at) > HANDOVER_REQUEST_TTL_MS)
+				refuse(agentId, `${ask.to} did not hand ${agentId} over in time`);
+		}
+	}
+
+	/** Acquire outside the poll (the acquire syncs the state repo and may take a while). */
+	private acquireAsked(agentId: string, force: boolean): void {
+		const actions = this.options.handover?.();
+		if (!actions) return;
+		this.moving.add(agentId);
+		this.log.info(
+			`${agentId}: ${force ? "its lease expired, taking it over" : "released for this machine, acquiring"}`,
+		);
+		void actions
+			.acquire(agentId, force)
+			.then(
+				(result) => this.endAsk(agentId, { result }),
+				(error: Error) => this.endAsk(agentId, { error }),
+			)
+			.finally(() => {
+				this.moving.delete(agentId);
+				this.poke();
+			});
+	}
+
+	// ---- handover requests: the holder's side --------------------------------------------
+
+	private notice(to: string, agentId: string, request: string, kind: HandoverNotice["kind"], error?: string): void {
+		if (!validBoxName(to)) return;
+		const id = `${ulid(this.options.clock.now())}-${this.me}`;
+		const body: HandoverNotice = {
+			version: 1,
+			kind,
+			id,
+			agentId,
+			request,
+			from: this.me,
+			at: this.iso(),
+			...(error ? { error } : {}),
+		};
+		this.ledger.outbox.push({ to, file: { id, body: `${JSON.stringify(body, null, "\t")}\n` } });
+		this.save();
+	}
+
+	/** On each poll: hand over the agents a machine asked for, each once it is idle. */
+	private serveRequests(held: string[]): void {
+		const now = this.options.clock.now();
+		for (const [agentId, request] of Object.entries(this.ledger.requests)) {
+			if (this.moving.has(agentId)) continue;
+			if (!held.includes(agentId) || now - Date.parse(request.at) > HANDOVER_REQUEST_TTL_MS) {
+				delete this.ledger.requests[agentId];
+				this.save();
+				continue;
+			}
+			const actions = this.options.handover?.();
+			if (!actions || !this.options.runsHere(agentId) || !actions.idle(agentId)) continue;
+			this.moving.add(agentId);
+			this.log.info(`${agentId} is idle: handing it over to ${request.from}, who asked (${request.id})`);
+			void actions
+				.release(agentId, request.from)
+				.catch((error: Error) => {
+					this.log.warn(`handover of ${agentId} to ${request.from} failed: ${error.message}`);
+					this.notice(request.from, agentId, request.id, "handover-refused", error.message);
+				})
+				.finally(() => {
+					if (this.ledger.requests[agentId]?.id === request.id) delete this.ledger.requests[agentId];
+					this.save();
+					this.moving.delete(agentId);
+					this.poke();
+				});
+		}
+	}
+
 	// ---- holder side ---------------------------------------------------------------------
 
 	/** An event of this helmd: relay an agent's reply to forwarded messages to the machines that sent them. */
@@ -213,6 +489,12 @@ export class MailService {
 	start(): void {
 		if (this.timer || this.stopped) return;
 		this.timer = this.options.clock.setInterval(() => void this.tick(), this.pollMs);
+		if (Object.keys(this.ledger.asked).length > 0) this.armAskTimer();
+	}
+
+	private armAskTimer(): void {
+		if (this.askTimer || this.stopped || this.pollMs <= ASKING_POLL_MS) return;
+		this.askTimer = this.options.clock.setInterval(() => void this.tick(), ASKING_POLL_MS);
 	}
 
 	/** Look now (a forward, a relay, an acquire), without waiting for the timer. */
@@ -253,7 +535,8 @@ export class MailService {
 		const unfinished = Object.entries(this.ledger.delivered)
 			.filter(([, entries]) => Object.values(entries).some((e) => !e.removed))
 			.map(([agentId]) => agentId);
-		const awaiting = Object.keys(this.ledger.forwarded).length > 0;
+		const asking = Object.keys(this.ledger.asked).length > 0;
+		const awaiting = Object.keys(this.ledger.forwarded).length > 0 || asking;
 		if (held.length === 0 && unfinished.length === 0 && !awaiting) return;
 		const repliesRef = remoteRef({ kind: "replies", owner: this.me });
 		const patterns = [repliesRef];
@@ -272,6 +555,10 @@ export class MailService {
 		}
 		const replyTip = tips.get(repliesRef);
 		if (replyTip && replyTip !== this.seen.get(repliesRef)) await this.processReplies();
+		this.serveRequests(held);
+		if (asking) await this.checkAsked();
+		// Answers to handover requests go out now, not on the next poll.
+		await this.flushOutbox();
 	}
 
 	private async processInbox(agentId: string): Promise<void> {
@@ -292,6 +579,18 @@ export class MailService {
 			// Checked before each message: a handover may start between two.
 			if (blocked || !deliver || !this.options.runsHere(agentId)) {
 				blocked = true;
+				continue;
+			}
+			const request = parseRequest(file, agentId);
+			if (request) {
+				mine[file.id] = { messageId: "", from: request.from, at: this.iso() };
+				done.push(file.id);
+				if (request.from !== this.me) {
+					this.ledger.requests[agentId] = { from: request.from, at: request.at, id: request.id };
+					this.notice(request.from, agentId, request.id, "handover-ack");
+					this.log.info(`${request.from} asks for ${agentId} (${file.id}): handing it over once it is idle`);
+				}
+				this.save();
 				continue;
 			}
 			const message = parseForwarded(file, agentId);
@@ -344,6 +643,27 @@ export class MailService {
 			done.push(file.id);
 			if (this.ledger.relayed[file.id]) continue;
 			this.ledger.relayed[file.id] = this.iso();
+			const notice = parseNotice(file);
+			if (notice) {
+				this.save();
+				const ask = this.ledger.asked[notice.agentId];
+				if (!ask || ask.id !== notice.request) continue;
+				if (notice.kind === "handover-ack") {
+					ask.answered = notice.at;
+					this.save();
+					this.log.info(`${notice.from} took the request for ${notice.agentId}`);
+				} else {
+					const why = notice.error ?? "no reason given";
+					this.endAsk(notice.agentId, {
+						error: new HelmError(ErrorCode.InvalidState, `${notice.from} could not hand it over: ${why}`, {
+							reason: "handover-request",
+							agentId: notice.agentId,
+							holder: notice.from,
+						}),
+					});
+				}
+				continue;
+			}
 			const relayed = parseRelayed(file);
 			if (!relayed) {
 				this.log.warn(`replies: dropping ${file.id}, not a relayed event`);
@@ -395,6 +715,8 @@ export class MailService {
 		this.stopped = true;
 		this.timer?.clear();
 		this.timer = undefined;
+		this.askTimer?.clear();
+		this.askTimer = undefined;
 		let timer: NodeJS.Timeout | undefined;
 		const cap = new Promise<void>((resolve) => {
 			timer = setTimeout(resolve, 5_000);
@@ -434,6 +756,8 @@ export class MailService {
 			relayed: raw?.relayed ?? {},
 			forwarded: raw?.forwarded ?? {},
 			outbox: raw?.outbox ?? [],
+			requests: raw?.requests ?? {},
+			asked: raw?.asked ?? {},
 		};
 	}
 
@@ -461,6 +785,28 @@ function parseForwarded(file: MailFile, agentId: string): ForwardedMessage | und
 			return undefined;
 		if (typeof m.from !== "string" || !["queue", "steer", "interrupt"].includes(m.mode)) return undefined;
 		return m;
+	} catch {
+		return undefined;
+	}
+}
+
+function parseRequest(file: MailFile, agentId: string): HandoverRequest | undefined {
+	try {
+		const r = JSON.parse(file.body) as HandoverRequest;
+		if (r.version !== 1 || r.kind !== "handover-request" || r.agentId !== agentId) return undefined;
+		if (typeof r.from !== "string" || typeof r.at !== "string" || typeof r.id !== "string") return undefined;
+		return r;
+	} catch {
+		return undefined;
+	}
+}
+
+function parseNotice(file: MailFile): HandoverNotice | undefined {
+	try {
+		const n = JSON.parse(file.body) as HandoverNotice;
+		if (n.version !== 1 || (n.kind !== "handover-ack" && n.kind !== "handover-refused")) return undefined;
+		if (typeof n.agentId !== "string" || typeof n.request !== "string" || typeof n.from !== "string") return undefined;
+		return n;
 	} catch {
 		return undefined;
 	}

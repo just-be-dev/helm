@@ -829,6 +829,17 @@ publishes them as its own `agent.reply`, so Orchestrator there shows the message
 with two local helmds and a bare repo at a 100 ms poll: delivered in ~0.5 s, the reply on the viewer
 in ~1.4 s; at the default 4 s poll, expect up to ~4 s each way plus the push and fetch.
 
+*Handover requests* ("Switch here", `helm agent acquire` on a viewer). `handover.acquire` of an
+agent another machine holds with a live lease never takes it: it writes a `handover-request` file
+(`kind`, the requesting machine) into the agent's inbox and waits (`waitMs`, default 60 s). The
+holder takes it in order with the messages, answers `handover-ack` into the requester's replies
+box, and runs `handover.release` to the requester as soon as no turn of the agent runs (`refused`
+with the reason when the release fails). The requester keeps the request in `run/mail.json`, polls
+every 1 s while it is open, and runs `handover.acquire` when the release lands, also after the call
+timed out (the request stays open 15 min). The timeout says "busy" when the holder answered and
+"may be offline" when not; `takeOver: true` waits instead until the lease expires and takes it over
+then. An expired lease is taken over directly (`force`), as before.
+
 With a remote, helmd acts only for the agents whose lease it holds (`actsHere`): at start, after a
 claim, and in every background path (leftover runs settled, restart recovery, waiting messages,
 schedules, digest and needs-you writes, work-log backfill). A **free** agent (no lease, or released
