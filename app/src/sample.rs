@@ -2414,8 +2414,10 @@ pub fn artifact_decision_long_option(s: &mut App) {
     let Some(g) = s.artifacts.panel.as_mut().and_then(|p| p.got.as_mut()) else { return };
     let o = &mut g.version.decisions[0].options[0];
     o.label = "No: flags for server-evaluated state live in `apps/server` or a workspace package the server depends on (my recommendation)".into();
-    o.why = Some("Keeps the flag next to the code that reads it, so a change to the flag and to its reader ship in one commit and one review.".into());
-    g.version.decisions[0].options[1].why = Some("Tracks who booked; one more step for the host, and every invite needs its own link to be sent and tracked.".into());
+    o.why =
+        Some("Keeps the flag next to the code that reads it, so a change to the flag and to its reader ship in one commit and one review.".into());
+    g.version.decisions[0].options[1].why =
+        Some("Tracks who booked; one more step for the host, and every invite needs its own link to be sent and tracked.".into());
 }
 
 /// `artifact_decisions` with the decision list open under "N of M decisions open".

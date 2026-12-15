@@ -770,9 +770,7 @@ fn option_row(k: &Kit, b: &DecisionBlock, o: &crate::protocol::DecisionOption, o
         .fill(if on { c.bg_accent } else { c.bg_base })
         .a11y_hidden();
     if on {
-        mark = mark.child(
-            rune::el().key("dot").absolute(5.0, 5.0).size(6.0, 6.0).radius(if multi { 1.0 } else { 3.0 }).fill(c.knob_on),
-        );
+        mark = mark.child(rune::el().key("dot").absolute(5.0, 5.0).size(6.0, 6.0).radius(if multi { 1.0 } else { 3.0 }).fill(c.knob_on));
     }
     let mut words = col()
         .key("text")
@@ -833,7 +831,14 @@ pub fn card(s: &App, k: &Kit, p: &Panel, b: &DecisionBlock) -> El {
         .py(10.0)
         .radius(8.0)
         // Outlined, not filled: an unchecked checkbox's weak border vanishes on a weak fill.
-        .border(1.0, if (matches!(st, CardState::Open | CardState::Stale) && latest) || d.jumped.as_deref() == Some(b.id.as_str()) { k.c.border_focus } else { k.c.std_border })
+        .border(
+            1.0,
+            if (matches!(st, CardState::Open | CardState::Stale) && latest) || d.jumped.as_deref() == Some(b.id.as_str()) {
+                k.c.border_focus
+            } else {
+                k.c.std_border
+            },
+        )
         .child(head)
         .child(crate::links::markdown(b.question.clone()).build(k).key(key("question")));
 
