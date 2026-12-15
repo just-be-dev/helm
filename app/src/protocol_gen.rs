@@ -735,6 +735,23 @@ pub struct LiveReloadInfo {
     pub commit: Option<String>,
 }
 
+/// `Machine`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Machine {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub created_at: String,
+}
+
+/// `MachineGetResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MachineGetResult {
+    pub machine: Machine,
+}
+
 /// `ModelRef`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]

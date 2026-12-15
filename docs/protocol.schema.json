@@ -6700,6 +6700,47 @@
 			],
 			"additionalProperties": true
 		},
+		"MachineGetParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"Machine": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"platform": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"platform",
+				"createdAt"
+			],
+			"additionalProperties": true
+		},
+		"MachineGetResult": {
+			"type": "object",
+			"properties": {
+				"machine": {
+					"$ref": "#/$defs/Machine"
+				}
+			},
+			"required": [
+				"machine"
+			],
+			"additionalProperties": true
+		},
 		"UsageRange": {
 			"type": "string",
 			"enum": [
@@ -12429,6 +12470,22 @@
 					],
 					"additionalProperties": true
 				},
+				"machine.get": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/MachineGetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/MachineGetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"usage.summary": {
 					"type": "object",
 					"properties": {
@@ -13142,6 +13199,7 @@
 				"activity.get",
 				"activity.subscribe",
 				"activity.unsubscribe",
+				"machine.get",
 				"usage.summary",
 				"usage.limits",
 				"models.list",

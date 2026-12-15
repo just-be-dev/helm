@@ -16,6 +16,8 @@ export interface HelmPaths {
 	routing: string;
 	/** The usage ledger (`src/daemon/usage/`): hourly spend rows read from session files. */
 	usage: string;
+	/** This machine's identity (`src/store/machine.ts`); local, never synced. */
+	machine: string;
 	/** The history index (`src/daemon/history/`): a derived SQLite FTS5 cache of the session files. */
 	history: string;
 	/** One line per `history.search` / `history.read` call, to see how agents use them. */
@@ -114,6 +116,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		events: join(home, "events.jsonl"),
 		routing: join(home, "routing.jsonl"),
 		usage: join(home, "usage.jsonl"),
+		machine: join(home, "machine.json"),
 		history: join(home, "history.db"),
 		historyLog: join(home, "history-calls.jsonl"),
 		runDir,

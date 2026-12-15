@@ -9,6 +9,7 @@ import { defaultElicitationPlugin } from "./elicitation/index.ts";
 import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
 import { defaultHistoryPlugin } from "./history/index.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
+import { defaultMachinePlugin } from "./machine/index.ts";
 import { defaultModelsPlugin } from "./models/index.ts";
 import { defaultReviewPlugin } from "./review/index.ts";
 import { defaultRouterPlugin } from "./routing/index.ts";
@@ -18,6 +19,8 @@ import { defaultUsagePlugin } from "./usage/index.ts";
 import { defaultWorkPlugin } from "./work/index.ts";
 
 export const defaultPlugins: DaemonPlugin[] = [
+	// First: later plugins (leases, profile policy) read the machine id.
+	defaultMachinePlugin,
 	defaultSupervisorPlugin,
 	// After the supervisor: it wraps needsYou.answer and adds items through the supervisor's digests.
 	defaultElicitationPlugin,
