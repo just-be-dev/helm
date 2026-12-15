@@ -18,6 +18,7 @@ import { after, afterEach, describe, it } from "node:test";
 import { handoverPlugin } from "../../src/daemon/handover/index.ts";
 import { historyPlugin } from "../../src/daemon/history/index.ts";
 import { leasePlugin } from "../../src/daemon/lease/index.ts";
+import { mailPlugin } from "../../src/daemon/mail/index.ts";
 import { secretsPlugin } from "../../src/daemon/secrets/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { readSessionCwd } from "../../src/pi-child/session-cwd.ts";
@@ -132,6 +133,7 @@ describe("portable agents: three machines end to end", () => {
 				leasePlugin({ env: b.ctx.env }),
 				secretsPlugin({ env: b.ctx.env, homeDir: root }),
 				handoverPlugin({ env: b.ctx.env }),
+				mailPlugin({ env: b.ctx.env, pollMs: 200 }),
 				historyPlugin({ intervalMs: 0, settleDelayMs: 20 }),
 			],
 		});

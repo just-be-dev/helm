@@ -41,6 +41,7 @@ import { readProfiles } from "../../store/profiles.ts";
 import type { DaemonContext } from "../context.ts";
 import { historyOf } from "../history/index.ts";
 import { leaseService } from "../lease/gate.ts";
+import { mailService } from "../mail/gate.ts";
 import { type ProjectResolution, resolveProject } from "../projects.ts";
 import { profileReadiness } from "../profiles/secrets.ts";
 import { secretsRegistryOf } from "../secrets/index.ts";
@@ -179,6 +180,7 @@ export async function acquireAgent(deps: AcquireDeps, params: HandoverAcquirePar
 				0,
 			);
 			await supervisor.restorePending(pending);
+			mailService(ctx)?.adoptEntries(agentId, handover.mail);
 			rmSync(file, { force: true });
 		}
 
@@ -206,6 +208,8 @@ export async function acquireAgent(deps: AcquireDeps, params: HandoverAcquirePar
 		});
 		for (const t of threads) if (resumed.includes(t.threadId)) t.status = "resumed";
 		await schedulerOf(ctx)?.tick();
+		// Messages forwarded to the agent while it moved: take them from its inbox now.
+		mailService(ctx)?.poke();
 
 		log.info(
 			`acquired ${agentId} from ${from ?? "?"}: project ${project.status}, ${resumed.length} resumed, ${blocked.size} blocked, ${pendingMessages} waiting message(s)`,

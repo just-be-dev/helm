@@ -908,7 +908,7 @@ export class Supervisor {
 		return false;
 	}
 
-	private publishAgentMessage(thread: Thread, d: Delivery, outcome: DeliveryOutcome): void {
+	private publishAgentMessage(thread: Thread, d: Delivery, outcome: DeliveryOutcome, forwardedTo?: string): void {
 		if (thread.role !== "agent") return;
 		this.ctx.publish({
 			type: "agent.message",
@@ -920,13 +920,20 @@ export class Supervisor {
 			mode: d.mode,
 			delivery: outcome,
 			...(d.images?.length ? { images: d.images } : {}),
+			...(forwardedTo ? { forwardedTo } : {}),
 		});
 	}
 
-	/** Publish `agent.message` for a delivery to an agent thread (used by the handlers). */
-	announceAgentMessage(threadId: string, d: Omit<Delivery, "time">, outcome: DeliveryOutcome): void {
+	/** Publish `agent.message` for a delivery to an agent thread (used by the handlers). `forwardedTo`: sent to the machine that holds it. */
+	announceAgentMessage(
+		threadId: string,
+		d: Omit<Delivery, "time">,
+		outcome: DeliveryOutcome,
+		forwardedTo?: string,
+	): void {
 		const thread = this.ctx.store.getThread(threadId);
-		if (thread) this.publishAgentMessage(thread, { ...d, time: new Date(this.clock.now()).toISOString() }, outcome);
+		if (thread)
+			this.publishAgentMessage(thread, { ...d, time: new Date(this.clock.now()).toISOString() }, outcome, forwardedTo);
 	}
 
 	/** Start a run with `deliveries` (plus anything deferred). The caller holds the lock and a slot. */

@@ -115,6 +115,12 @@ export const AgentMessageEvent = MutableStruct({
 	delivery: DeliveryOutcome,
 	/** Images that went with the message: references only, the bytes are in `<HELM_HOME>/attachments/`. */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
+	/**
+	 * The agent runs on another machine (its lease holder): the message went to its inbox in the state
+	 * repo for that machine to deliver (`delivery` is then "queued"). The machine id, or "its next
+	 * machine" during a handover from here.
+	 */
+	forwardedTo: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "AgentMessageEvent" });
 export interface AgentMessageEvent extends Schema.Schema.Type<typeof AgentMessageEvent> {}
 

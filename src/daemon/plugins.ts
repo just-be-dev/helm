@@ -11,6 +11,7 @@ import { defaultHandoverPlugin } from "./handover/index.ts";
 import { defaultHistoryPlugin } from "./history/index.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
 import { defaultLeasePlugin } from "./lease/index.ts";
+import { defaultMailPlugin } from "./mail/index.ts";
 import { defaultMachinePlugin } from "./machine/index.ts";
 import { defaultModelsPlugin } from "./models/index.ts";
 import { defaultReviewPlugin } from "./review/index.ts";
@@ -29,6 +30,8 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultSupervisorPlugin,
 	// After the lease and supervisor plugins: handover.release uses both.
 	defaultHandoverPlugin,
+	// Messages for agents another machine holds (forwarded through the state repo), and their replies.
+	defaultMailPlugin,
 	// After the supervisor: it wraps needsYou.answer and adds items through the supervisor's digests.
 	defaultElicitationPlugin,
 	defaultDispatchHostPlugin,
