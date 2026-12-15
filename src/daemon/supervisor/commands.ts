@@ -32,6 +32,7 @@ import {
 } from "../../protocol/model.ts";
 import { newDigestItemId } from "../../store/digest.ts";
 import type { DaemonContext } from "../context.ts";
+import { actsHere } from "../lease/gate.ts";
 import { expandHome } from "../projects.ts";
 import type { HandlerContext } from "../registry.ts";
 import { askedFrom, type Digests } from "./digests.ts";
@@ -504,6 +505,7 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 	/** After a restart: follow the runs that were going when helmd stopped. */
 	const recover = (): void => {
 		for (const agent of store.listAgents()) {
+			if (!actsHere(ctx, agent.id)) continue; // its runs are another machine's (shared home)
 			for (const item of store.getDigest(agent.id).needsYou) {
 				const run = item.command?.run;
 				if (run && run.exitCode === undefined && !run.lost)

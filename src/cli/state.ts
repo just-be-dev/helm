@@ -1,18 +1,29 @@
 /**
  * `helm state init|clone|status|sync`: the state repo that carries agents between machines
- * (portable agents design §6; src/state/). Runs git directly in Helm's home; helmd is not involved.
+ * (portable agents design §6; src/state/). Runs git directly in Helm's home; helmd is
+ * involved only in `init`'s lease claim, and only when it runs (`lease.claim`).
  *
- *   helm state init [--remote <url>]   make ~/.helm a state repo in place (first machine)
- *   helm state clone <url> [--force]   join an existing one (another machine)
+ *   helm state init [--remote <url>]   make ~/.helm a state repo in place (first machine); with a remote,
+ *                                      claim the lease of every agent here
+ *   helm state clone <url> [--force]   join an existing one (another machine), then fetch the leases
  *   helm state status                  branch, remote, ahead/behind, pending changes, what is left out here
  *   helm state sync                    commit, merge the remote's changes, push
  */
 
+import { existsSync, readdirSync } from "node:fs";
+import { systemClock } from "../daemon/clock.ts";
+import { fetchLeases } from "../daemon/lease/refs.ts";
+import { LeaseService } from "../daemon/lease/service.ts";
 import { socketAlive } from "../daemon/lock.ts";
+import { createMemoryLogger } from "../daemon/log.ts";
+import type { LeaseClaim, LeaseClaimResult } from "../protocol/lease.ts";
+import { agentPaths, type HelmPaths } from "../store/paths.ts";
 import { ensureMachine } from "../store/machine.ts";
 import { StateError, type StateContext, stateClone, stateInit, stateStatus, stateSync } from "../state/git.ts";
 import type { Exclusions } from "../state/sparse.ts";
+import { formatClaims } from "./handover.ts";
 import { type CliIO, CliError, cliPaths, printJson } from "./io.ts";
+import { withClient } from "./machines.ts";
 
 export const STATE_USAGE = "helm state init [--remote <url>] | clone <url> [--force] | status | sync [--json]";
 
@@ -40,7 +51,10 @@ export async function stateCommand(
 			case "init": {
 				expect(0);
 				const result = await stateInit(ctx, options.remote !== undefined ? { remote: options.remote } : {});
-				if (options.json) return json(io, result);
+				// With a remote, this machine takes the lease of every agent it has, so a machine that joins
+				// later finds them held here instead of free (a free agent runs nowhere on a shared home).
+				const leases = result.remote !== undefined ? await claimLocalAgents(io, ctx, paths) : undefined;
+				if (options.json) return json(io, { ...result, ...(leases ? { leases } : {}) });
 				io.stdout(
 					`${result.created ? "Made" : "Refreshed"} the state repo in ${ctx.home} (machine ${ctx.machine.id}): ` +
 						`${result.commit.files} files committed.\n`,
@@ -52,7 +66,8 @@ export async function stateCommand(
 				);
 				printUntracked(io, result.commit.untracked);
 				printExclusions(io, result.exclusions);
-				return 0;
+				if (leases) io.stdout(`Leases: ${formatClaims(leases)}\n`);
+				return leases?.claims.some((c) => c.outcome === "refused") ? 1 : 0;
 			}
 			case "clone": {
 				expect(1);
@@ -62,7 +77,21 @@ export async function stateCommand(
 					);
 				}
 				const result = await stateClone(ctx, args[0] as string);
-				if (options.json) return json(io, result);
+				// The leases before anything else: helmd starts from the last fetch, and an agent whose lease
+				// it has not seen looks free (it then stays inert here, but `helm lease` would mislead).
+				let leaseFetchError: string | undefined;
+				if (!result.empty) {
+					try {
+						await fetchLeases(ctx);
+					} catch (error) {
+						leaseFetchError = (error as Error).message;
+					}
+				}
+				if (options.json) return json(io, { ...result, ...(leaseFetchError ? { leaseFetchError } : {}) });
+				if (leaseFetchError)
+					io.stderr(
+						`helm: could not fetch the leases (${leaseFetchError}); helmd fetches them on its first heartbeat.\n`,
+					);
 				io.stdout(
 					result.empty
 						? `${ctx.home} now tracks ${result.remote}, which is empty: \`helm state sync\` pushes this machine's state.\n`
@@ -113,6 +142,38 @@ export async function stateCommand(
 		if (error instanceof StateError) throw new CliError(error.message);
 		throw error;
 	}
+}
+
+/**
+ * Claim the lease of every agent in this home for this machine (`helm state init` with a remote).
+ * Through helmd when it runs (so it acts on the claims at once), else directly over git.
+ */
+async function claimLocalAgents(io: CliIO, ctx: StateContext, paths: HelmPaths): Promise<LeaseClaimResult> {
+	if (await socketAlive(paths.socket)) return withClient(io, (c) => c.request("lease.claim", { all: true }));
+	const service = new LeaseService({
+		home: ctx.home,
+		env: ctx.env,
+		machine: ctx.machine,
+		clock: systemClock,
+		log: createMemoryLogger(),
+	});
+	const ids = existsSync(paths.agentsDir)
+		? readdirSync(paths.agentsDir)
+				.filter((id) => existsSync(agentPaths(paths, id).agentJson))
+				.sort()
+		: [];
+	const { mode } = await service.refresh();
+	const claims: LeaseClaim[] = [];
+	for (const agentId of ids) {
+		const before = service.view(agentId).role;
+		try {
+			const lease = await service.claim(agentId);
+			claims.push({ agentId, outcome: mode === "local" || before === "holder" ? "held" : "claimed", lease });
+		} catch (error) {
+			claims.push({ agentId, outcome: "refused", error: (error as Error).message });
+		}
+	}
+	return { machine: ctx.machine.id, mode, claims };
 }
 
 function json(io: CliIO, value: unknown): number {

@@ -812,6 +812,17 @@ first (compare-and-swap, no server). The holder heartbeats every 5 minutes; a le
 agent and no schedule fires there. `helm agent acquire --force` takes an expired lease. Without a
 state remote leases are `local` and everything runs here as before.
 
+With a remote, helmd acts only for the agents whose lease it holds (`actsHere`): at start, after a
+claim, and in every background path (leftover runs settled, restart recovery, waiting messages,
+schedules, digest and needs-you writes, work-log backfill). A **free** agent (no lease, or released
+and not yet taken) runs nowhere, so two machines sharing a home never both act for it; the one
+exception is an agent created on this machine, which runs while its claim is in flight or retried
+on the heartbeat. `helm state init --remote` claims the lease of every agent in the home, `helm
+state clone` fetches the leases, and `lease.claim` (`helm lease claim [--all | <agent>…]`) takes
+free leases on a home shared before that: never one another machine holds or one handed over to
+another machine, and it moves no worktree or thread (that is `acquire`). helmd then does for the
+claimed agent what its start skipped.
+
 *Handover* (`src/daemon/handover/`). `handover.release` (`helm agent handover <agent> --to <m>`):
 check the target's policy; quiesce (running turns pause at a step boundary, or stop now with
 `interrupt`); `wip:` commit and push every thread branch to the project's remote; move waiting

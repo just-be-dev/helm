@@ -272,6 +272,11 @@ describe("viewer state in helmd: agent.send refused without the lease", () => {
 		h = await boot(home, { plugins: [leasePlugin({ env: b.env, heartbeatMs: HEARTBEAT, ttlMs: TTL })] });
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
+		// Created on beta: beta claimed its lease (lease.status runs after the claim).
+		const created = await h.client.request("lease.status", { agentId: "board" });
+		assert.equal(created.leases[0]?.role, "holder");
+		assert.equal(created.leases[0]?.lease?.holder, "beta");
+		await h.client.request("lease.release", { agentId: "board" });
 
 		const sa = service(a, new ManualClock(Date.now()));
 		await sa.acquire("board");
@@ -287,7 +292,7 @@ describe("viewer state in helmd: agent.send refused without the lease", () => {
 			ErrorCode.InvalidState,
 			/held by machine alpha.*viewer/,
 		);
-		assert.deepEqual(refused.data, { reason: "lease", agentId: "board", holder: "alpha", epoch: 1 });
+		assert.deepEqual(refused.data, { reason: "lease", agentId: "board", holder: "alpha", epoch: 2 });
 		await rejects(
 			h.client.request("lease.acquire", { agentId: "board" }),
 			ErrorCode.InvalidState,
@@ -297,7 +302,7 @@ describe("viewer state in helmd: agent.send refused without the lease", () => {
 		await sa.release("board");
 		const taken = await h.client.request("lease.acquire", { agentId: "board" });
 		assert.equal(taken.lease.role, "holder");
-		assert.equal(taken.lease.lease?.epoch, 2);
+		assert.equal(taken.lease.lease?.epoch, 3);
 		const sent = await h.client.request("agent.send", { agentId: "board", text: "hi" });
 		assert.ok(sent.delivery);
 		const all = await h.client.request("lease.status", { fetch: false });

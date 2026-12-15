@@ -6984,6 +6984,74 @@
 			],
 			"additionalProperties": true
 		},
+		"LeaseClaimParams": {
+			"type": "object",
+			"properties": {
+				"agentIds": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"all": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"LeaseClaimOutcome": {
+			"type": "string",
+			"enum": [
+				"claimed",
+				"held",
+				"refused"
+			]
+		},
+		"LeaseClaim": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"outcome": {
+					"$ref": "#/$defs/LeaseClaimOutcome"
+				},
+				"lease": {
+					"$ref": "#/$defs/LeaseView"
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agentId",
+				"outcome"
+			],
+			"additionalProperties": true
+		},
+		"LeaseClaimResult": {
+			"type": "object",
+			"properties": {
+				"machine": {
+					"type": "string"
+				},
+				"mode": {
+					"$ref": "#/$defs/LeaseMode"
+				},
+				"claims": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/LeaseClaim"
+					}
+				}
+			},
+			"required": [
+				"machine",
+				"mode",
+				"claims"
+			],
+			"additionalProperties": true
+		},
 		"LeaseReleaseParams": {
 			"type": "object",
 			"properties": {
@@ -13231,6 +13299,22 @@
 					],
 					"additionalProperties": true
 				},
+				"lease.claim": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/LeaseClaimParams"
+						},
+						"result": {
+							"$ref": "#/$defs/LeaseClaimResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"lease.release": {
 					"type": "object",
 					"properties": {
@@ -14059,6 +14143,7 @@
 				"machine.get",
 				"lease.status",
 				"lease.acquire",
+				"lease.claim",
 				"lease.release",
 				"lease.heartbeat",
 				"handover.release",

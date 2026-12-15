@@ -55,6 +55,7 @@ import { needsYouChanged } from "../../store/digest.ts";
 import { leasePiDir, piChildEnv } from "../../store/pi-dirs.ts";
 import { missingLogin, readProfiles } from "../../store/profiles.ts";
 import { assertNotViewer } from "../lease/gate.ts";
+import { settleLeftoverRuns } from "../leftover-runs.ts";
 import { materializeProfileSecrets } from "../profiles/secrets.ts";
 import { secretsRegistryOf } from "../secrets/index.ts";
 import { truncateText } from "../../store/store.ts";
@@ -2412,8 +2413,13 @@ export class Supervisor {
 	 * After helmd started (`daemon.started`): tell agents about threads that were
 	 * interrupted, wake interrupted agents, and deliver every message that waited on disk.
 	 */
-	recover(interrupted: string[]): void {
+	recover(interrupted: string[], onlyAgent?: string): void {
+		// On a home shared with other machines, an agent this machine does not hold (or nobody holds) is
+		// left alone: no message goes out, no thread is taken back or resumed, its agent is not told.
+		const mine = (agentId: string): boolean =>
+			(onlyAgent === undefined || agentId === onlyAgent) && this.runsHere(agentId);
 		for (const agent of this.ctx.store.listAgents({ includeArchived: true })) {
+			if (!mine(agent.id)) continue;
 			for (const threadId of listPending(this.ctx.store, agent.id)) {
 				if (!this.ctx.store.getThread(threadId)) continue;
 				const r = this.runner(threadId);
@@ -2428,21 +2434,21 @@ export class Supervisor {
 		// A hold from before this start has no live holder connection: take the thread back once its
 		// session file is free.
 		for (const thread of this.ctx.store.listThreads()) {
-			if (thread.heldBy) this.holderGone(thread.id, thread.heldBy);
+			if (thread.heldBy && mine(thread.agentId)) this.holderGone(thread.id, thread.heldBy);
 		}
 		// Threads the restart paused resume with a note; their agents are not told.
-		this.resumeAfterRestart();
+		this.resumeAfterRestart(onlyAgent);
 		// Threads that waited for the network keep waiting (their resume note is in the inbox); the
 		// new helmd assumes it is online, so they resume now, and wait again if it is not.
 		for (const thread of this.ctx.store.listThreads()) {
-			if (!thread.waitingForNetwork) continue;
+			if (!thread.waitingForNetwork || !mine(thread.agentId)) continue;
 			const r = this.runner(thread.id);
 			if (thread.heldBy) this.cancelNetworkWait(r);
 			else if (!r.pending.inbox.some((d) => d.network)) this.queueNetworkResume(r);
 		}
 		for (const threadId of interrupted) {
 			const thread = this.ctx.store.getThread(threadId);
-			if (!thread || !this.runsHere(thread.agentId)) continue;
+			if (!thread || !mine(thread.agentId)) continue;
 			if (thread.role === "thread") {
 				this.addReport(thread.agentId, {
 					threadId: thread.id,
@@ -2480,6 +2486,8 @@ export class Supervisor {
 			this.ctx.store.getThread(r.id)?.role === "agent" ? 0 : r.pending.inbox.some((d) => d.resume) ? 1 : 2;
 		const order = [...this.runners.values()].sort((a, b) => rank(a) - rank(b));
 		for (const r of order) {
+			const agentId = this.ctx.store.getThread(r.id)?.agentId;
+			if (agentId === undefined || !mine(agentId)) continue;
 			if (r.pending.inbox.length > 0 || r.pending.reports.length > 0) {
 				this.background(r, "recover", async () => {
 					// Only reports waiting (held before the restart, or threads it interrupted): they wait out a
@@ -2692,9 +2700,10 @@ export class Supervisor {
 	}
 
 	/** After helmd started: resume the threads the restart paused (a user's pause stays). */
-	private resumeAfterRestart(): void {
+	private resumeAfterRestart(onlyAgent?: string): void {
 		for (const thread of this.ctx.store.listThreads()) {
 			if (thread.state === "archived") continue;
+			if (onlyAgent !== undefined && thread.agentId !== onlyAgent) continue;
 			if (thread.pause?.reason !== "restart" && !thread.pausedForRestart) continue;
 			// Handed over (or held by another machine): the machine that takes it resumes it.
 			if (!this.runsHere(thread.agentId)) continue;
@@ -2897,6 +2906,24 @@ export class Supervisor {
 		}
 		this.log.info(`acquired ${agentId}: ${resumed.length} thread(s) resumed`);
 		return resumed;
+	}
+
+	/**
+	 * This machine claimed the lease of `agentId` (`lease.claim`), which it had left alone (free on a
+	 * shared home): do what helmd's start skipped for it. Threads left `running` without a run here
+	 * become interrupted (or paused), then the restart recovery runs for the agent (its agent is told,
+	 * waiting messages go out).
+	 */
+	afterClaim(agentId: string): void {
+		if (this.closing || !this.runsHere(agentId)) return;
+		const { interrupted } = settleLeftoverRuns(
+			this.ctx,
+			(t) => t.agentId === agentId && this.runners.get(t.id)?.run === undefined,
+		);
+		this.recover(
+			interrupted.map((t) => t.id),
+			agentId,
+		);
 	}
 
 	// ------------------------------------------------------------ network errors

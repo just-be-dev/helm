@@ -187,6 +187,8 @@ import {
 import {
 	LeaseAcquireParams,
 	LeaseAcquireResult,
+	LeaseClaimParams,
+	LeaseClaimResult,
 	LeaseHeartbeatParams,
 	LeaseHeartbeatResult,
 	LeaseReleaseParams,
@@ -1850,6 +1852,7 @@ export const HelmMethods = Schema.Struct({
 	}),
 	"lease.status": Schema.Struct({ params: LeaseStatusParams, result: LeaseStatusResult }),
 	"lease.acquire": Schema.Struct({ params: LeaseAcquireParams, result: LeaseAcquireResult }),
+	"lease.claim": Schema.Struct({ params: LeaseClaimParams, result: LeaseClaimResult }),
 	"lease.release": Schema.Struct({ params: LeaseReleaseParams, result: LeaseReleaseResult }),
 	"lease.heartbeat": Schema.Struct({ params: LeaseHeartbeatParams, result: LeaseHeartbeatResult }),
 	"handover.release": Schema.Struct({ params: HandoverReleaseParams, result: HandoverReleaseResult }),
@@ -2161,6 +2164,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// Agent leases (portable agents): which machine runs each agent. Moving one is the user's call.
 	"lease.status": USER_AGENT,
 	"lease.acquire": USER,
+	"lease.claim": USER,
 	"lease.release": USER,
 	"lease.heartbeat": USER,
 	"handover.release": USER,

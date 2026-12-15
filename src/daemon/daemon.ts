@@ -22,6 +22,8 @@ import { HelmStore } from "../store/store.ts";
 import { type Clock, systemClock } from "./clock.ts";
 import type { DaemonContext, DaemonPlugin, Disposer, RuntimeStats, ShutdownOptions, TokenRegistry } from "./context.ts";
 import { registerCoreHandlers } from "./core-handlers.ts";
+import { actsHere } from "./lease/gate.ts";
+import { settleLeftoverRuns } from "./leftover-runs.ts";
 import { Lifecycle } from "./lifecycle.ts";
 import { acquirePidLock, DaemonAlreadyRunningError, probeSocket } from "./lock.ts";
 import { createFileLogger, type Logger } from "./log.ts";
@@ -309,41 +311,10 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		}
 		handlers.stubRemaining();
 
-		// A thread helmd stopped while it was pausing (a crash, or the restart's hard timeout) is paused
-		// rather than interrupted: its pause stands, and the resume continues the run.
-		for (const thread of store.listThreads()) {
-			if (thread.state !== "running" || !thread.pause) continue;
-			store.updateThread(thread.id, { state: "paused", pause: { ...thread.pause, midRun: true } });
-			ctx.publish({
-				type: "thread.state",
-				agentId: thread.agentId,
-				threadId: thread.id,
-				state: "paused",
-				prev: "running",
-				pause: { ...thread.pause, midRun: true },
-				...(thread.pause.reason === "restart" ? { restart: "paused" as const } : {}),
-			});
-		}
-		// Threads the restart paused (and, from a helmd before first-class pauses, a draining restart):
-		// the supervisor resumes them on `daemon.started`. A user's pause stays.
-		const resumed = store
-			.listThreads()
-			.filter(
-				(t) =>
-					t.state !== "archived" &&
-					((t.state === "paused" && t.pause?.reason === "restart") || t.pausedForRestart !== undefined),
-			)
-			.map((t) => t.id);
-		const interrupted = store.markInterrupted();
-		for (const thread of interrupted) {
-			ctx.publish({
-				type: "thread.state",
-				agentId: thread.agentId,
-				threadId: thread.id,
-				state: "interrupted",
-				prev: "running",
-			});
-		}
+		// Runs the last helmd left: paused or interrupted, for the agents this machine may act for (on a
+		// home shared with other machines, the threads of an agent another machine holds, or nobody
+		// holds, are left as they are).
+		const { interrupted, resumed } = settleLeftoverRuns(ctx, (t) => actsHere(ctx, t.agentId));
 
 		server = new HelmServer(ctx);
 		await server.listen(paths.socket);

@@ -2791,6 +2791,11 @@ Only what travels is tracked (agents, profile definitions, leases, machine recor
 `config.json`, `routing.jsonl`); logins (`auth.json`), `config.local.json`, `machine.json` and
 the runtime files never are.
 
+With a remote, `helm state init` also takes the lease of every agent in the home, and `helm state
+clone` fetches the leases: a machine runs only the agents it holds. An agent nobody holds runs
+nowhere until a machine takes it with `helm lease claim <agent>` (or `--all`, for every free one);
+an agent you create runs on the machine you created it on.
+
 - **Merges.** Helm registers two merge drivers in the repo's `.git/config` (on init, clone and
   every sync) and names them in `.gitattributes`: JSONL files (sessions, work logs, the routing
   log) keep both machines' entries, each once, identified by entry `id`; JSON stores under
@@ -2817,6 +2822,7 @@ sync) but do not run it, and a send there is refused with the holder's name.
 | `helm machines [list]` | machines Helm knows of: this one, lease holders, profile policies |
 | `helm machines rename <name>` / `purge <machine>` | rename this machine (its id stays) / forget another |
 | `helm lease [status] [agent] [--no-fetch]` | which machine runs which agent |
+| `helm lease claim [--all \| <agent>…]` | take free leases for this machine (never one another machine holds) |
 | `helm agent handover <agent> --to <machine> [--interrupt] [--timeout s]` | release it here for that machine |
 | `helm agent acquire <agent> [--force]` | take it on this machine (`--force`: its holder's lease expired) |
 | `helm profile policy <profile> [--allow m1,m2 \| --local-only \| --any]` | which machines may run its agents |

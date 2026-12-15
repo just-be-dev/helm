@@ -4,19 +4,20 @@
  *   helm agent handover <agent> --to <machine> [--interrupt] [--timeout s]   release it here for <machine>
  *   helm agent acquire <agent> [--force]                                     take it on this machine
  *   helm lease [status] [agent] [--no-fetch]                                 who runs which agent
+ *   helm lease claim [--all | <agent>…]                                     take free leases of agents run here
  */
 
 import type { HelmClient } from "../client/index.ts";
 import { ErrorCode, HelmError } from "../protocol/errors.ts";
 import type { HandoverAcquireResult, HandoverReleaseResult } from "../protocol/handover.ts";
-import type { LeaseStatusResult, LeaseView } from "../protocol/lease.ts";
+import type { LeaseClaimResult, LeaseStatusResult, LeaseView } from "../protocol/lease.ts";
 import { resolveAgent } from "./commands.ts";
 import { CliError, type CliIO, printJson } from "./io.ts";
 import { withClient } from "./machines.ts";
 
 export const HANDOVER_USAGE = "helm agent handover <agent> --to <machine> [--interrupt] [--timeout s] [--json]";
 export const ACQUIRE_USAGE = "helm agent acquire <agent> [--force] [--json]";
-export const LEASE_USAGE = "helm lease [status] [agent] [--no-fetch] [--json]";
+export const LEASE_USAGE = "helm lease [status] [agent] [--no-fetch] [--json] | claim [--all | <agent>…] [--json]";
 
 async function agentId(client: HelmClient, ref: string): Promise<string> {
 	const { agents } = await client.request("agent.list", { includeArchived: true });
@@ -134,8 +135,9 @@ export function formatLeases(r: LeaseStatusResult): string {
 export async function leaseCommand(
 	io: CliIO,
 	args: string[],
-	opts: { json: boolean; noFetch?: boolean },
+	opts: { json: boolean; noFetch?: boolean; all?: boolean },
 ): Promise<number> {
+	if (args[0] === "claim") return claimCommand(io, args.slice(1), opts);
 	const rest = args[0] === "status" ? args.slice(1) : args;
 	if (rest.length > 1) throw new CliError(`usage: ${LEASE_USAGE}`);
 	const result = await withClient(io, async (c) =>
@@ -147,4 +149,28 @@ export async function leaseCommand(
 	if (opts.json) printJson(io, result);
 	else io.stdout(`${formatLeases(result)}\n`);
 	return 0;
+}
+
+export function formatClaims(r: LeaseClaimResult): string {
+	if (r.mode === "local")
+		return `machine ${r.machine}, local mode (no state remote): every agent runs here, nothing to claim.`;
+	const lines = [`machine ${r.machine}:`];
+	for (const c of r.claims) {
+		if (c.outcome === "claimed") lines.push(`${c.agentId}: claimed (epoch ${c.lease?.lease?.epoch ?? "?"})`);
+		else if (c.outcome === "held") lines.push(`${c.agentId}: already held here`);
+		else lines.push(`${c.agentId}: refused: ${c.error ?? "?"}`);
+	}
+	return lines.join("\n");
+}
+
+/** `helm lease claim [--all | <agent>…]`: exit 1 when any claim was refused. */
+async function claimCommand(io: CliIO, refs: string[], opts: { json: boolean; all?: boolean }): Promise<number> {
+	if (opts.all === true ? refs.length > 0 : refs.length === 0) throw new CliError(`usage: ${LEASE_USAGE}`);
+	const result = await withClient(io, async (c) => {
+		const agentIds = opts.all === true ? [] : await Promise.all(refs.map((ref) => agentId(c, ref)));
+		return c.request("lease.claim", opts.all === true ? { all: true } : { agentIds });
+	});
+	if (opts.json) printJson(io, result);
+	else io.stdout(`${formatClaims(result)}\n`);
+	return result.claims.some((c) => c.outcome === "refused") ? 1 : 0;
 }

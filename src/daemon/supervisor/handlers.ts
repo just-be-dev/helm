@@ -29,6 +29,7 @@ import {
 	sameModel,
 } from "../../protocol/thread-models.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
+import { leaseService } from "../lease/gate.ts";
 import {
 	HANDOFF_ABOUT_MAX_CHARS,
 	HANDOFF_BODY_MAX_CHARS,
@@ -575,6 +576,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			agent.limits = checkLimits(params.limits);
 		}
 		store.createAgent(agent);
+		// Created here, so it runs here: on a shared home its lease is claimed (in the background; it
+		// runs here meanwhile, and a claim that failed offline is retried on the heartbeat).
+		void leaseService(ctx)?.createdLocally(id);
 		const drivePath = store.agentPaths(id).drive;
 		const thread = store.saveThread({
 			id: agent.threadId,

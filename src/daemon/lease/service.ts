@@ -8,6 +8,8 @@
  * never interleave their fetch and push.
  */
 
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { ErrorCode, HelmError, invalidParams, invalidState } from "../../protocol/errors.ts";
 import type { Lease, LeaseMode, LeaseView } from "../../protocol/lease.ts";
 import type { Machine } from "../../protocol/machine.ts";
@@ -58,6 +60,10 @@ export class LeaseService {
 	private readonly onChange: ((view: LeaseView) => void) | undefined;
 	/** What `onChange` last saw per agent. */
 	private readonly seen = new Map<string, string>();
+	/** Agents created on this machine by this helmd: exempt from the free fence until they have a lease. */
+	private readonly createdHere = new Set<string>();
+	/** `otherMachinesKnown()`, once true. */
+	private othersKnown = false;
 
 	constructor(options: LeaseServiceOptions) {
 		this.machine = options.machine;
@@ -162,6 +168,48 @@ export class LeaseService {
 		};
 	}
 
+	/** Whether this machine may act for `agentId` (the viewer check as a boolean). */
+	actsHere(agentId: string): boolean {
+		try {
+			this.assertNotViewer(agentId);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	/**
+	 * Is a free agent fenced here? Yes in shared mode once another machine is known (a lease another
+	 * machine holds or held, or another machine's `machines/<id>.json`): any of them could run it, so
+	 * none does until one claims it. A single machine with a state remote runs free agents as before.
+	 * An agent created here in this helmd's life is exempt while it has no lease (its claim may still be
+	 * on the way, or failed offline).
+	 */
+	private fencesFree(agentId: string): boolean {
+		if (this.mode !== "shared") return false;
+		if (this.createdHere.has(agentId) && !this.cache.has(agentId)) return false;
+		return this.otherMachinesKnown();
+	}
+
+	/** Another machine shares this home: a lease of another holder, or another machine's record. Sticky once true. */
+	otherMachinesKnown(): boolean {
+		if (this.othersKnown) return true;
+		for (const { lease } of this.cache.values()) {
+			if (lease.holder !== this.machine.id) this.othersKnown = true;
+		}
+		if (!this.othersKnown) {
+			try {
+				const mine = `${this.machine.id}.json`;
+				this.othersKnown = readdirSync(join(this.state.home, "machines")).some(
+					(name) => name.endsWith(".json") && name !== mine,
+				);
+			} catch {
+				// No machines/ directory: no other machine yet.
+			}
+		}
+		return this.othersKnown;
+	}
+
 	/** Agent ids with a lease in the cache. */
 	knownAgents(): string[] {
 		return [...this.cache.keys()];
@@ -185,6 +233,18 @@ export class LeaseService {
 				ErrorCode.InvalidState,
 				`agent ${agentId} was handed over to machine ${handedTo}; this machine (${this.machine.id}) cannot ${what}. Take it back with \`helm agent acquire ${agentId}\`.`,
 				{ reason: "lease", agentId, handoverTo: handedTo, epoch: view.lease?.epoch ?? 0 },
+			);
+		}
+		if (view.role === "free" && this.fencesFree(agentId)) {
+			// Shared with other machines and nobody holds it: it may run on any of them, so it runs on none
+			// until one takes the lease (`helm lease claim`, or `helm agent acquire` after a handover).
+			const take = handedTo
+				? `\`helm agent acquire ${agentId}\` (it was handed over to ${handedTo})`
+				: `\`helm lease claim ${agentId}\` on the machine that runs it`;
+			throw new HelmError(
+				ErrorCode.InvalidState,
+				`agent ${agentId} is free (no machine holds its lease) and this Helm home is shared with other machines; this machine (${this.machine.id}) cannot ${what} until it takes the lease: ${take}.`,
+				{ reason: "lease", agentId, free: true, epoch: view.lease?.epoch ?? 0 },
 			);
 		}
 		if (view.role !== "viewer" || !view.lease) return;
@@ -230,6 +290,55 @@ export class LeaseService {
 			if (tookOverFrom) this.log.warn(`lease of ${agentId} taken over from ${tookOverFrom}`);
 			return { view, ...(tookOverFrom ? { tookOverFrom } : {}) };
 		});
+	}
+
+	/**
+	 * Claim the lease of `agentId` for this machine, which already runs it (`helm lease claim`, `helm
+	 * state init`): a plain take of a free lease, nothing else (no worktrees, no resume; moving an
+	 * agent between machines is `handover.acquire`). Free (no lease, or released) → taken; held here
+	 * → kept; held by another machine (expired or not) or released for a handover → refused.
+	 */
+	claim(agentId: string): Promise<LeaseView> {
+		checkId(agentId);
+		return this.serial(() =>
+			this.cas(agentId, `lease ${agentId}: claim on ${this.machine.id}`, (current) => {
+				if (current && !current.released) {
+					if (current.holder === this.machine.id) return undefined;
+					throw new HelmError(
+						ErrorCode.InvalidState,
+						`agent ${agentId} is held by machine ${current.holder} (epoch ${current.epoch}); claim takes only free leases: hand it over from there, or \`helm agent acquire ${agentId} --force\` once its lease expired`,
+						{ reason: "lease", agentId, holder: current.holder, epoch: current.epoch },
+					);
+				}
+				if (current?.handoverTo) {
+					throw new HelmError(
+						ErrorCode.InvalidState,
+						`agent ${agentId} was handed over from ${current.holder} to ${current.handoverTo}; take it with \`helm agent acquire ${agentId}\`, which also moves its worktrees`,
+						{ reason: "lease", agentId, handoverTo: current.handoverTo, epoch: current.epoch },
+					);
+				}
+				const now = this.iso();
+				return { agentId, holder: this.machine.id, epoch: (current?.epoch ?? 0) + 1, since: now, heartbeat: now };
+			}),
+		);
+	}
+
+	/**
+	 * An agent was just created here (`agent.create`): it runs here at once, and its lease is claimed
+	 * in the background. A failed claim (offline) is retried on each heartbeat tick while it has no lease.
+	 */
+	createdLocally(agentId: string): Promise<void> {
+		if (!validLeaseAgentId(agentId)) return Promise.resolve();
+		this.createdHere.add(agentId);
+		return this.claimCreated(agentId);
+	}
+
+	private async claimCreated(agentId: string): Promise<void> {
+		try {
+			await this.claim(agentId); // local mode (no remote): nothing to claim, a no-op
+		} catch (error) {
+			this.log.warn(`could not claim the lease of new agent ${agentId}: ${(error as Error).message}`);
+		}
 	}
 
 	/** Renew the lease of `agentId`. Throws (and forgets the lease) when another holder or epoch replaced it. */
@@ -355,6 +464,10 @@ export class LeaseService {
 	async tick(): Promise<void> {
 		try {
 			this.notify(); // a lease may have expired since the last look
+			// Agents created here whose claim failed (offline): try again.
+			for (const agentId of this.createdHere) {
+				if (!this.cache.has(agentId)) await this.claimCreated(agentId);
+			}
 			if (this.held.size > 0) await this.heartbeatAll();
 			else {
 				const refreshed = await this.refresh();

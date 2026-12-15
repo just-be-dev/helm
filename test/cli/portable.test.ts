@@ -154,4 +154,27 @@ describe("portable CLI", () => {
 		const s = await run(env, ["secrets", "test", "env://X"]);
 		assert.equal(s.out, "env://X: resolves (12 characters, via env)\n");
 	});
+
+	it("lease claim: --all or agents, a refusal exits 1", async () => {
+		const seen: unknown[] = [];
+		const env = await start({
+			"lease.claim": (params) => {
+				seen.push(params);
+				return {
+					machine: "mac",
+					mode: "shared",
+					claims: [
+						{ agentId: "board", outcome: "claimed", lease: leases.leases[0] },
+						{ agentId: "ops", outcome: "refused", error: "ops is held by machine retro" },
+					],
+				};
+			},
+		});
+		const all = await run(env, ["lease", "claim", "--all"]);
+		assert.equal(all.code, 1);
+		assert.match(all.out, /board: claimed \(epoch 3\)\nops: refused: ops is held by machine retro/);
+		assert.deepEqual(seen[0], { all: true });
+		await assert.rejects(run(env, ["lease", "claim"]), /usage: helm lease/);
+		await assert.rejects(run(env, ["lease", "claim", "--all", "board"]), /usage: helm lease/);
+	});
 });

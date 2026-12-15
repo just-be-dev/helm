@@ -19,7 +19,19 @@ export function leaseService(ctx: DaemonContext): LeaseService | undefined {
 	return services.get(ctx);
 }
 
-/** Throws `InvalidState` (data `{ reason: "lease", holder, epoch }`) when another machine holds `agentId`. */
+/**
+ * Whether this machine may act for `agentId` (run it, deliver to it, fire its schedules, write its
+ * digest and work log): false when another machine holds it, when this machine handed it over, and,
+ * on a home shared with other machines, when nobody holds it. True without the lease plugin.
+ */
+export function actsHere(ctx: DaemonContext, agentId: string): boolean {
+	return services.get(ctx)?.actsHere(agentId) ?? true;
+}
+
+/**
+ * Throws `InvalidState` (data `{ reason: "lease", … }`) when this machine may not act for `agentId`
+ * (`actsHere` is false).
+ */
 export function assertNotViewer(ctx: DaemonContext, agentId: string, what?: string): void {
 	services.get(ctx)?.assertNotViewer(agentId, what);
 }

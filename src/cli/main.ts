@@ -38,6 +38,7 @@
  *   helm agent handover <agent> --to <machine> [--interrupt] [--timeout s] [--json]
  *   helm agent acquire <agent> [--force] [--json]
  *   helm lease [status] [agent] [--no-fetch] [--json]
+ *   helm lease claim [--all | <agent>…] [--json]
  *   helm profile policy <profile> [--allow m,… | --local-only | --any] [--json]
  *   helm secrets [status] | list [provider] [--scope s] | test <ref> [--json]
  *   helm config providers [list] | set <provider> <runs-through> | unset <provider> [--json]
@@ -188,6 +189,8 @@ Usage:
                                 release an agent here for another machine [--interrupt] [--timeout s]
   helm agent acquire <agent>    take an agent on this machine [--force: its holder's lease expired]
   helm lease [status] [agent]   which machine runs which agent [--no-fetch]
+  helm lease claim [--all | <agent>…]
+                                take the free leases of agents this machine runs (no handover)
   helm secrets [status]         secret providers here / list [provider] [--scope s] / test <ref>
   helm config providers         this machine's model provider map (set anthropic pi-sub-anthropic | unset anthropic)
   helm doctor                   check pi, node, helmd, models, and classifier credentials
@@ -326,7 +329,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	],
 	profile: ["name", "description", "id", "default", "api-key", "clear", "allow", "local-only", "any"],
 	machines: [],
-	lease: ["no-fetch"],
+	lease: ["no-fetch", "all"],
 	secrets: ["scope"],
 	threads: ["state", "all"],
 	thread: ["all"],
@@ -712,7 +715,7 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			return machinesCommand(io, action, args, { json });
 		}
 		case "lease":
-			return leaseCommand(io, rest, { json, noFetch: values["no-fetch"] === true });
+			return leaseCommand(io, rest, { json, noFetch: values["no-fetch"] === true, all: values.all === true });
 		case "secrets": {
 			const [action, ...args] = rest;
 			return secretsCommand(io, action, args, { json, scope: values.scope });

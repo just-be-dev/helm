@@ -36,6 +36,7 @@ import {
 	setDeployment,
 } from "../../store/digest.ts";
 import type { DaemonContext } from "../context.ts";
+import { actsHere } from "../lease/gate.ts";
 
 const GLOBAL_DEBOUNCE_MS = 100;
 const ROLLUP_EVENTS = new Set<HelmEvent["type"]>([
@@ -238,6 +239,8 @@ export class Digests {
 			for (const id of due) {
 				try {
 					if (!this.ctx.store.getAgent(id)) continue;
+					// An agent this machine does not act for (shared home): its digest is its holder's to write.
+					if (!actsHere(this.ctx, id)) continue;
 					const current = this.ctx.store.getDigest(id);
 					const next = this.ctx.store.derivedInProgress(id);
 					if (JSON.stringify(next) !== JSON.stringify(current.inProgress)) this.set(id, current, false);

@@ -18,6 +18,7 @@ import { type ElicitRequest, elicitationItem, elicitationResult } from "../../pr
 import { newDigestItemId } from "../../store/digest.ts";
 import type { ClockTimer } from "../clock.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
+import { actsHere } from "../lease/gate.ts";
 import type { HandlerContext } from "../registry.ts";
 import { checkNeedsYouAnswer } from "../supervisor/handlers.ts";
 import { askedFrom, digestsOf } from "../supervisor/digests.ts";
@@ -179,6 +180,7 @@ export function elicitationPlugin(): DaemonPlugin {
 			} else if (event.type === "daemon.started") {
 				// Left over from an earlier helmd: their transports are gone with it.
 				for (const agent of store.listAgents()) {
+					if (!actsHere(ctx, agent.id)) continue; // another machine's (shared home)
 					for (const item of store.getDigest(agent.id).needsYou) {
 						if (item.elicitation && !open.has(item.id)) digests.closeItem(agent.id, item.id, true);
 					}

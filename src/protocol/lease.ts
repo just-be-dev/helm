@@ -95,6 +95,37 @@ export const LeaseAcquireResult = MutableStruct({
 }).annotate({ identifier: "LeaseAcquireResult" });
 export interface LeaseAcquireResult extends Schema.Schema.Type<typeof LeaseAcquireResult> {}
 
+export const LeaseClaimParams = MutableStruct({
+	/** The agents to claim (ids). */
+	agentIds: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/** Every agent on this machine (archived ones too). */
+	all: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "LeaseClaimParams" });
+export interface LeaseClaimParams extends Schema.Schema.Type<typeof LeaseClaimParams> {}
+
+export const LEASE_CLAIM_OUTCOMES = ["claimed", "held", "refused"] as const;
+export const LeaseClaimOutcome = Schema.Literals(LEASE_CLAIM_OUTCOMES).annotate({ identifier: "LeaseClaimOutcome" });
+export type LeaseClaimOutcome = typeof LeaseClaimOutcome.Type;
+
+export const LeaseClaim = MutableStruct({
+	agentId: Schema.String,
+	/** `claimed`: taken now; `held`: this machine held it already; `refused`: see `error`. */
+	outcome: LeaseClaimOutcome,
+	/** This machine's view after the claim (absent when refused before any fetch). */
+	lease: Schema.optionalKey(LeaseView),
+	/** Why it was refused (another machine holds it, a handover is pending, the remote is unreachable). */
+	error: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "LeaseClaim" });
+export interface LeaseClaim extends Schema.Schema.Type<typeof LeaseClaim> {}
+
+export const LeaseClaimResult = MutableStruct({
+	/** This machine's id. */
+	machine: Schema.String,
+	mode: LeaseMode,
+	claims: Schema.mutable(Schema.Array(LeaseClaim)),
+}).annotate({ identifier: "LeaseClaimResult" });
+export interface LeaseClaimResult extends Schema.Schema.Type<typeof LeaseClaimResult> {}
+
 export const LeaseReleaseParams = MutableStruct({ agentId: Schema.String }).annotate({
 	identifier: "LeaseReleaseParams",
 });

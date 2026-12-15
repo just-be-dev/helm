@@ -432,10 +432,11 @@ export class HelmStore {
 	 * On helmd start: threads that were `running` become `interrupted`. Returns them (after the
 	 * change) so the caller can publish events and tell their agents.
 	 */
-	markInterrupted(): Thread[] {
+	markInterrupted(include: (thread: Thread) => boolean = () => true): Thread[] {
 		const changed: Thread[] = [];
 		for (const thread of this.threads.values()) {
-			if (thread.state === "running") changed.push(this.updateThread(thread.id, { state: "interrupted" }));
+			if (thread.state === "running" && include(thread))
+				changed.push(this.updateThread(thread.id, { state: "interrupted" }));
 		}
 		return changed;
 	}

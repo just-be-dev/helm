@@ -34,6 +34,7 @@ import { readMachine } from "../../store/machine.ts";
 import { agentPaths } from "../../store/paths.ts";
 import { missingLogin, profileChildEnv } from "../../store/profiles.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
+import { actsHere } from "../lease/gate.ts";
 import type { HandlerContext } from "../registry.ts";
 import { errorMessage } from "../supervisor/util.ts";
 import { WorkLog, WorkLogExtractor } from "./log.ts";
@@ -90,7 +91,10 @@ export class RecentWork {
 
 	/** Backfill the agents that have no log yet, then seed the live extractor. */
 	start(): void {
-		const missing = this.ctx.store.listAgents().filter((c) => !this.state(c.id).log.exists());
+		// An agent another machine holds (or nobody holds, on a shared home) keeps the log its holder writes.
+		const missing = this.ctx.store
+			.listAgents()
+			.filter((c) => actsHere(this.ctx, c.id) && !this.state(c.id).log.exists());
 		if (missing.length > 0) this.backfill(new Set(missing.map((c) => c.id)));
 		for (const c of this.ctx.store.listAgents()) this.extractor.seedDigest(c.id, this.ctx.store.getDigest(c.id));
 		this.extractor.seedTasks(this.ctx.store.listTasks());
@@ -151,6 +155,7 @@ export class RecentWork {
 			return;
 		}
 		const got = this.extractor.extract(event);
+		if (event.agentId && !actsHere(this.ctx, event.agentId)) return; // its holder's log (shared home)
 		if (got && this.ctx.store.getAgent(got.agentId)) {
 			try {
 				this.state(got.agentId).log.append(got.entries);
@@ -178,6 +183,8 @@ export class RecentWork {
 	trigger(agentId: string, force: boolean): WorkSummarizeResult {
 		const config = this.ctx.config().recentWork;
 		if (!config.enabled) return { started: false, reason: "recentWork.enabled is false" };
+		if (!actsHere(this.ctx, agentId))
+			return { started: false, reason: "another machine runs this agent (or nobody holds its lease yet)" };
 		const s = this.state(agentId);
 		if (s.running) return { started: true };
 		if (this.pending(agentId).length === 0 && !needsRecap(s))

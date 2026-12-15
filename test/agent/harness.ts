@@ -340,6 +340,7 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			// Portable agents (test/cli/portable.test.ts).
 			"machine.get",
 			"lease.status",
+			"lease.claim",
 			"handover.release",
 			"handover.acquire",
 			"secrets.status",
