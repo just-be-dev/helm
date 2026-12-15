@@ -8,7 +8,7 @@
  * AI authenticates (OAuth login from `helm cloudflare login`, else API key + account id), and, when
  * profiles exist, each profile's readiness for the configured agent and thread models. With
  * helmd running, it also shows how much of each Claude subscription login's allowance is left
- * (`usage.limits`).
+ * (`usage.limits`). On Linux, or when installed, the helmd systemd user service (`systemd.ts`).
  */
 
 import { existsSync, statSync } from "node:fs";
@@ -30,6 +30,7 @@ import { MAX_SOCKET_PATH_BYTES } from "../store/paths.ts";
 import { cloudflareAuthSummary } from "./cloudflare.ts";
 import { type CliIO, cliPaths, printJson } from "./io.ts";
 import { findPi, piVersion, run } from "./pi.ts";
+import { serviceChecks } from "./systemd.ts";
 
 export type CheckLevel = "ok" | "warn" | "fail";
 export interface Check {
@@ -239,6 +240,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 		add("cloudflare auth", cf.ok ? "ok" : "warn", `${cf.mode}: ${cf.detail}`);
 	}
 	if (pi) checks.push(...(await profileChecks(io, pi, config)));
+	checks.push(...(await serviceChecks(io)));
 	const gateway = [
 		"CLOUDFLARE_GATEWAY_ID",
 		"CLOUDFLARE_GATEWAY_TOKEN",

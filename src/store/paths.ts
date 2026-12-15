@@ -11,6 +11,8 @@ import { AGENT_JSON, AGENTS_DIR, THREADS_MD } from "./migrate-agents.ts";
 export interface HelmPaths {
 	home: string;
 	config: string;
+	/** Machine-specific settings (secret providers); never synced. */
+	configLocal: string;
 	globalDigest: string;
 	events: string;
 	routing: string;
@@ -112,6 +114,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 	return {
 		home,
 		config: join(home, "config.json"),
+		configLocal: join(home, "config.local.json"),
 		globalDigest: join(home, "DIGEST.md"),
 		events: join(home, "events.jsonl"),
 		routing: join(home, "routing.jsonl"),

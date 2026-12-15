@@ -27,6 +27,7 @@ import { acquirePidLock, DaemonAlreadyRunningError, probeSocket } from "./lock.t
 import { createFileLogger, type Logger } from "./log.ts";
 import { NetworkMonitor, type NetworkMonitorOptions } from "./network.ts";
 import { HandlerRegistry } from "./registry.ts";
+import { redactDeep } from "./secrets/redact.ts";
 import { HelmServer } from "./server.ts";
 
 export interface StartDaemonOptions {
@@ -223,7 +224,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 				return loaded.config;
 			},
 			publish: (input: HelmEventInput) => {
-				const event = events.append(input);
+				// Resolved secret values never reach events.jsonl or subscribers.
+				const event = events.append(redactDeep(input));
 				for (const listener of [...listeners]) {
 					try {
 						listener(event);

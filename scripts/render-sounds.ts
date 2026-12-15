@@ -3,16 +3,16 @@
 //
 //   CORTE_VIDEO=/path/to/node_modules/corte-video node scripts/render-sounds.ts
 //
-// corte-video (0.1.2) is not a dependency of Helm: point CORTE_VIDEO at any install of it (default:
-// resolve "corte-video"). Each Foley sound carries its synth (`source.render(age, noise)`); this
-// renders it the way corte's mixer does (48 kHz, seeded noise, tanh), scales it by the demo's gain,
+// corte-video (0.2.0) is not a dependency of Helm: point CORTE_VIDEO at any install of it (default:
+// resolve "corte-video/kit": 0.2.0 moved Foley there). Each Foley sound carries its synth
+// (`source.render(age, noise)`); this renders it the way corte's mixer does (48 kHz, seeded noise, tanh), scales it by the demo's gain,
 // trims the silent tail and writes 16-bit mono WAV.
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const corte = process.env.CORTE_VIDEO ?? "corte-video";
-const { Foley } = await import(corte.startsWith("/") ? join(corte, "index.js") : corte);
+const { Foley } = await import(corte.startsWith("/") ? join(corte, "kit.js") : `${corte}/kit`);
 
 const RATE = 48_000;
 const out = join(dirname(fileURLToPath(import.meta.url)), "..", "app", "assets", "sounds");
