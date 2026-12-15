@@ -134,6 +134,10 @@ export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize" |
 	"VideoRange.end": "f64",
 	"VideoScene.start": "f64",
 	"VideoScene.end": "f64",
+	"VideoSegment.start": "f64",
+	"VideoSegment.end": "f64",
+	"VideoTranscriptMark.segment": "usize",
+	"VideoTranscriptMark.last": "usize",
 	exitCode: "i64",
 	// guided review
 	"ReviewHunk.oldStart": "u32",
