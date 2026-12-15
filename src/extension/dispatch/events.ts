@@ -236,6 +236,11 @@ export function interpretEvent(event: HelmEvent, state: DispatchState, catchUp =
 			const detail = event.error ? `\n${excerpt(event.error, 600)}` : "";
 			return [{ type: "notice", details: { level: "warning", text: `${event.text}${detail}`, seq: event.seq } }];
 		}
+		case "dev.update": {
+			// Auto-update: one quiet line after a pull; a failure (helmd sends each at most once a day).
+			const level = event.phase === "failed" ? "warning" : "info";
+			return [{ type: "notice", details: { level, text: event.text, seq: event.seq } }];
+		}
 		default:
 			return [];
 	}

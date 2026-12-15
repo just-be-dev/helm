@@ -491,6 +491,10 @@ impl App {
         }
         if event.kind == "settings.changed" && self.view == View::Settings {
             self.load_settings();
+            self.load_update_status();
+        }
+        if event.kind == "dev.update" {
+            self.on_dev_update(event);
         }
         if event.kind == "lease.changed" || event.kind == "agent.changed" {
             self.load_leases(false);
@@ -648,6 +652,20 @@ impl App {
         let id = format!("dev-reload-{}", event.seq);
         if !self.dispatch.notices.iter().any(|n| n.id == id) {
             self.dispatch.notices.push(DispatchNotice { id, level: level.into(), text, time: event.time.clone(), actions: Vec::new() });
+        }
+    }
+
+    /// Auto-update: one quiet note after a pull, a warning when it failed (helmd sends each failure
+    /// at most once a day). Live reload's notices follow for the rebuild.
+    fn on_dev_update(&mut self, event: &HelmEvent) {
+        let level = if event.phase.as_deref() == Some("failed") { "warning" } else { "info" };
+        let id = format!("dev-update-{}", event.seq);
+        if !self.dispatch.notices.iter().any(|n| n.id == id) {
+            let text = event.text.clone().unwrap_or_default();
+            self.dispatch.notices.push(DispatchNotice { id, level: level.into(), text, time: event.time.clone(), actions: Vec::new() });
+        }
+        if self.view == View::Settings {
+            self.load_update_status();
         }
     }
 

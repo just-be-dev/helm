@@ -309,6 +309,19 @@ export const HelmConfigFile = MutableStruct({
 			installCommand: Schema.optionalKey(Schema.String),
 		}),
 	),
+	/**
+	 * Auto-update (docs/DESIGN.md "Auto-update"): a Helm that runs from a git checkout fetches
+	 * `origin` and fast-forwards `dev.branch` when it is strictly behind and clean; live reload
+	 * applies the new commits.
+	 */
+	autoUpdate: Schema.optionalKey(
+		MutableStruct({
+			/** Default true. */
+			enabled: Schema.optionalKey(Schema.Boolean),
+			/** How often to fetch. Default 15 (at least 1). */
+			intervalMinutes: Schema.optionalKey(Schema.Finite),
+		}),
+	),
 }).annotate({ identifier: "HelmConfigFile" });
 export interface HelmConfigFile extends Schema.Schema.Type<typeof HelmConfigFile> {}
 
@@ -468,6 +481,11 @@ export const HelmConfig = MutableStruct({
 		appInstallCommand: Schema.String,
 		installCommand: Schema.String,
 	}),
+	/** See `HelmConfigFile.autoUpdate`. */
+	autoUpdate: MutableStruct({
+		enabled: Schema.Boolean,
+		intervalMinutes: Schema.Finite,
+	}),
 }).annotate({ identifier: "HelmConfig" });
 export interface HelmConfig extends Schema.Schema.Type<typeof HelmConfig> {}
 
@@ -607,6 +625,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		// user's checkout may hold an uncommitted package-lock.json).
 		installCommand: "npm install --no-save --no-audit --no-fund",
 	},
+	autoUpdate: { enabled: true, intervalMinutes: 15 },
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1092,6 +1111,21 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		});
 		take("dev.installCommand", dev.installCommand, isString, (v) => {
 			config.dev.installCommand = v;
+		});
+	}
+
+	const autoUpdate = section("autoUpdate");
+	if (autoUpdate) {
+		take(
+			"autoUpdate.enabled",
+			autoUpdate.enabled,
+			(v): v is boolean => typeof v === "boolean",
+			(v) => {
+				config.autoUpdate.enabled = v;
+			},
+		);
+		take("autoUpdate.intervalMinutes", autoUpdate.intervalMinutes, isAtLeastOne, (v) => {
+			config.autoUpdate.intervalMinutes = v;
 		});
 	}
 

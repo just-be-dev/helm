@@ -1641,6 +1641,25 @@ pub struct TranscriptUsage {
     pub cost_usd: f64,
 }
 
+/// `UpdateStatus`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UpdateStatus {
+    pub mode: String,
+    pub enabled: bool,
+    pub interval_minutes: f64,
+    pub checkout: Option<String>,
+    pub branch: Option<String>,
+    pub running: bool,
+    pub checked_at: Option<String>,
+    pub outcome: Option<String>,
+    pub text: String,
+    pub ahead: Option<f64>,
+    pub behind: Option<f64>,
+    pub head: Option<String>,
+    pub error: Option<String>,
+}
+
 /// `UsageByAgent`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]

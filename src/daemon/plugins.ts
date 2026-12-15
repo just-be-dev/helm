@@ -10,6 +10,7 @@ import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
 import { defaultHandoverPlugin } from "./handover/index.ts";
 import { defaultHistoryPlugin } from "./history/index.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
+import { defaultAutoUpdatePlugin } from "./auto-update/index.ts";
 import { defaultLeasePlugin } from "./lease/index.ts";
 import { defaultMailPlugin } from "./mail/index.ts";
 import { defaultMachinePlugin } from "./machine/index.ts";
@@ -39,6 +40,8 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultSecretsPlugin,
 	defaultProfilesPlugin,
 	defaultLiveReloadPlugin,
+	// Pulls origin into the checkout; live reload (above) applies what it pulls.
+	defaultAutoUpdatePlugin,
 	defaultBrowserSyncPlugin,
 	defaultUsagePlugin,
 	defaultModelsPlugin,

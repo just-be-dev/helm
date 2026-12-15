@@ -54,6 +54,8 @@ export const ROOTS: readonly string[] = [
 	"OutputListResult",
 	// machine
 	"MachineGetResult",
+	// auto-update
+	"UpdateStatus",
 	// leases
 	"LeaseStatusResult",
 	"LeaseAcquireResult",

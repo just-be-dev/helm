@@ -2257,6 +2257,30 @@ restarts helmd through `ctx.lifecycle`, which pauses running threads first ("Res
 Supervisor). Plugins register busy checks, recyclers and pausers there. docs/guide.md "Live
 reload" has the details.
 
+*Auto-update* (`src/daemon/auto-update/`, `src/protocol/update.ts`): live reload follows the local
+ref and never fetches; auto-update supplies the pull. When helmd runs from a git checkout (not a
+linked worktree), it runs `git fetch origin +refs/heads/<dev.branch>:refs/remotes/origin/<dev.branch>`
+60 s after start and then every `autoUpdate.intervalMinutes` (config.json `autoUpdate: { enabled:
+true, intervalMinutes: 15 }`, read again at every tick, so a hand edit applies without a restart).
+It runs `git merge --ff-only` only when all of these hold: HEAD is on `dev.branch`, no merge, rebase,
+cherry-pick or revert is in progress (`readCheckoutState`), `git status --porcelain
+--untracked-files=no` is empty, and the branch is strictly behind origin's (`rev-list --left-right
+--count`: 0 ahead, more than 0 behind). Ahead or diverged is skipped quietly; a local `main` that
+is ahead of GitHub is normal. It never resets, rebases or stashes. One check runs at a time.
+Everything after the pull is live reload's: it sees the new commit on `dev.branch` and installs
+dependencies, restarts helmd (running threads pause and resume), and rebuilds the app. What the
+user sees: one `dev.update { phase: "updated", text: "Helm updated to abc1234 (3 commits)" }`
+(the app and the terminal Orchestrator show it as a quiet notice); a fetch or merge error is
+logged every time and sent as `dev.update { phase: "failed" }` at most once a day per distinct
+text (kept in `run/auto-update.json` with the last status). Skips and "up to date" publish
+nothing. Methods: `update.status` (the last check: outcome, text, ahead/behind, `checkedAt`),
+`update.run { pull? }` (check now; `pull: false` only fetches and reports), `update.set { enabled?,
+intervalMinutes? }` (config.json `autoUpdate`, CLI and app only). `helm update` runs a check and
+pull now, `helm update --check` reports only; the app's Settings › Updates has the switch, the
+status line ("Up to date · checked 3 min ago") and "Check now". Without a checkout (a release
+build) the plugin only reports "auto-update: release mode not built yet" (phase 2: a signed release
+and a custom updater).
+
 *Live activity* (`src/protocol/activity.ts`, the supervisor's `activity.ts`): Orchestrator and CLI
 only. The supervisor lets an `ActivityTracker` watch every current Pi child's events
 (`Supervisor.watchChildren`): `run_start`, `tool_execution_start/end`, `message_update`

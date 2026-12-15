@@ -43,6 +43,7 @@
  *   helm secrets [status] | list [provider] [--scope s] | test <ref> [--json]
  *   helm config providers [list] | set <provider> <runs-through> | unset <provider> [--json]
  *   helm doctor [--json]
+ *   helm update [--check] [--json]
  */
 
 import { realpathSync } from "node:fs";
@@ -88,6 +89,7 @@ import { doctorCommand } from "./doctor.ts";
 import { ACQUIRE_USAGE, acquireCommand, HANDOVER_USAGE, handoverCommand, leaseCommand } from "./handover.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
 import { machinesCommand } from "./machines.ts";
+import { UPDATE_USAGE, updateCommand } from "./update.ts";
 import { openCommand } from "./open.ts";
 import { profileCommand } from "./profiles.ts";
 import { reviewCommand } from "./review.ts";
@@ -194,6 +196,8 @@ Usage:
   helm secrets [status]         secret providers here / list [provider] [--scope s] / test <ref>
   helm config providers         this machine's model provider map (set anthropic pi-sub-anthropic | unset anthropic)
   helm doctor                   check pi, node, helmd, models, and classifier credentials
+  helm update [--check]         fast-forward the checkout Helm runs from to origin/main now (live reload
+                                applies it); --check: fetch and say where it stands, no pull
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
   helm orchestrator status|stop the Orchestrator that helmd hosts for the Helm app (stop hands it to the terminal)
 
@@ -282,6 +286,7 @@ const OPTIONS = {
 	interrupt: { type: "boolean" },
 	scope: { type: "string" },
 	"no-fetch": { type: "boolean" },
+	check: { type: "boolean" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -340,6 +345,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	artifact: [],
 	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel", "now"],
 	doctor: [],
+	update: ["check"],
 	network: [],
 	routing: ["range"],
 	cloudflare: ["account", "client-id", "no-browser", "timeout"],
@@ -774,6 +780,9 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "routing":
 			expectArgs(rest, 1, "helm routing report [--range today|7d|30d|all] [--json]");
 			return routingCommand(io, rest[0], { json, range: values.range });
+		case "update":
+			expectArgs(rest, 0, UPDATE_USAGE);
+			return updateCommand(io, { check: values.check === true, json });
 		case "network":
 			expectArgs(rest, 2, "helm network retry [thread] [--json]");
 			return networkCommand(io, rest[0], rest[1], { json });

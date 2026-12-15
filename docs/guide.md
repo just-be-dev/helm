@@ -2675,6 +2675,16 @@ Settings fields are not saved (they hold the relaunch instead).
   terminal or by the app has your login `PATH`); otherwise set `dev.appInstallCommand` to full
   paths.
 
+**Auto-update.** Live reload only notices commits that reach your checkout; auto-update brings
+them in. About a minute after `helmd` starts and then every 15 minutes it fetches `origin/main`
+and fast-forwards your `main` when it is strictly behind, on `main`, clean (untracked files are
+fine) and not mid-merge or mid-rebase; live reload then does the rest. A `main` that is ahead of
+or diverged from origin is left alone. After an update you see one note, "Helm updated to abc1234
+(3 commits)"; a failed fetch shows once a day at most. `helm update` checks and pulls now, `helm
+update --check` only says where things stand; Settings › Updates has a switch and "Check now".
+`"autoUpdate": { "enabled": false }` in `config.json` turns it off, `intervalMinutes` changes how
+often it checks.
+
 ## What keeps running when Orchestrator is closed
 
 Closing Orchestrator stops only the Pi process you type in: the widget, the router and the

@@ -30,6 +30,7 @@ export * from "./settings.ts";
 export * from "./tasks.ts";
 export * from "./lease.ts";
 export * from "./machine.ts";
+export * from "./update.ts";
 export * from "./usage.ts";
 export * from "./version.ts";
 export * from "./work.ts";

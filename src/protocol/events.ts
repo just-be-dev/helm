@@ -504,6 +504,25 @@ export const DevReloadEvent = MutableStruct({
 }).annotate({ identifier: "DevReloadEvent" });
 export interface DevReloadEvent extends Schema.Schema.Type<typeof DevReloadEvent> {}
 
+/**
+ * Auto-update (docs/DESIGN.md "Auto-update"): `updated` once helmd fast-forwarded its checkout
+ * (live reload then applies the commits, `dev.reload`); `failed` when a fetch or merge failed, at
+ * most once a day per distinct error. Nothing for a check that changed nothing or was skipped.
+ */
+export const DevUpdateEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("dev.update"),
+	phase: Schema.Literals(["updated", "failed"]),
+	/** One line for people: "Helm updated to abc1234 (3 commits)". */
+	text: Schema.String,
+	/** `updated`: the commits before and after, and how many came in. */
+	from: Schema.optionalKey(Schema.String),
+	to: Schema.optionalKey(Schema.String),
+	commits: Schema.optionalKey(Schema.Finite),
+	error: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "DevUpdateEvent" });
+export interface DevUpdateEvent extends Schema.Schema.Type<typeof DevUpdateEvent> {}
+
 /** An agent's recent-work summary was rewritten (`work.recent` has it). */
 export const WorkChangedEvent = MutableStruct({
 	...EventBase.fields,
@@ -574,6 +593,7 @@ export const HelmEvent = Schema.Union([
 	SettingsChangedEvent,
 	LeaseChangedEvent,
 	DevReloadEvent,
+	DevUpdateEvent,
 	WorkChangedEvent,
 	ReviewChangedEvent,
 	NetworkChangedEvent,
@@ -615,6 +635,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"settings.changed",
 	"lease.changed",
 	"dev.reload",
+	"dev.update",
 	"work.changed",
 	"review.changed",
 	"network.changed",

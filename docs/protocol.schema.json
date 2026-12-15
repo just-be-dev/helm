@@ -1920,6 +1920,22 @@
 						"installCommand"
 					],
 					"additionalProperties": true
+				},
+				"autoUpdate": {
+					"type": "object",
+					"properties": {
+						"enabled": {
+							"type": "boolean"
+						},
+						"intervalMinutes": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"enabled",
+						"intervalMinutes"
+					],
+					"additionalProperties": true
 				}
 			},
 			"required": [
@@ -1935,7 +1951,8 @@
 				"projects",
 				"app",
 				"cloudflare",
-				"dev"
+				"dev",
+				"autoUpdate"
 			],
 			"additionalProperties": true
 		},
@@ -4701,6 +4718,7 @@
 				"settings.changed",
 				"lease.changed",
 				"dev.reload",
+				"dev.update",
 				"work.changed",
 				"review.changed",
 				"network.changed",
@@ -6849,6 +6867,98 @@
 			"required": [
 				"machine"
 			],
+			"additionalProperties": true
+		},
+		"UpdateStatusParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"UpdateOutcome": {
+			"type": "string",
+			"enum": [
+				"up_to_date",
+				"updated",
+				"behind",
+				"skipped",
+				"error"
+			]
+		},
+		"UpdateStatus": {
+			"type": "object",
+			"properties": {
+				"mode": {
+					"type": "string",
+					"enum": [
+						"checkout",
+						"release"
+					]
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"intervalMinutes": {
+					"type": "number"
+				},
+				"checkout": {
+					"type": "string"
+				},
+				"branch": {
+					"type": "string"
+				},
+				"running": {
+					"type": "boolean"
+				},
+				"checkedAt": {
+					"type": "string"
+				},
+				"outcome": {
+					"$ref": "#/$defs/UpdateOutcome"
+				},
+				"text": {
+					"type": "string"
+				},
+				"ahead": {
+					"type": "number"
+				},
+				"behind": {
+					"type": "number"
+				},
+				"head": {
+					"type": "string"
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"mode",
+				"enabled",
+				"intervalMinutes",
+				"running",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"UpdateRunParams": {
+			"type": "object",
+			"properties": {
+				"pull": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"UpdateSetParams": {
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"intervalMinutes": {
+					"type": "number"
+				}
+			},
 			"additionalProperties": true
 		},
 		"LeaseStatusParams": {
@@ -13277,6 +13387,54 @@
 					],
 					"additionalProperties": true
 				},
+				"update.status": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/UpdateStatusParams"
+						},
+						"result": {
+							"$ref": "#/$defs/UpdateStatus"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"update.run": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/UpdateRunParams"
+						},
+						"result": {
+							"$ref": "#/$defs/UpdateStatus"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"update.set": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/UpdateSetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/UpdateStatus"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"lease.status": {
 					"type": "object",
 					"properties": {
@@ -14151,6 +14309,9 @@
 				"activity.subscribe",
 				"activity.unsubscribe",
 				"machine.get",
+				"update.status",
+				"update.run",
+				"update.set",
 				"lease.status",
 				"lease.acquire",
 				"lease.claim",
@@ -15187,6 +15348,59 @@
 			],
 			"additionalProperties": true
 		},
+		"DevUpdateEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"dev.update"
+					]
+				},
+				"phase": {
+					"type": "string",
+					"enum": [
+						"updated",
+						"failed"
+					]
+				},
+				"text": {
+					"type": "string"
+				},
+				"from": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				},
+				"commits": {
+					"type": "number"
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"type",
+				"phase",
+				"text"
+			],
+			"additionalProperties": true
+		},
 		"WorkChangedEvent": {
 			"type": "object",
 			"properties": {
@@ -15711,6 +15925,9 @@
 				},
 				{
 					"$ref": "#/$defs/DevReloadEvent"
+				},
+				{
+					"$ref": "#/$defs/DevUpdateEvent"
 				},
 				{
 					"$ref": "#/$defs/WorkChangedEvent"
@@ -16489,6 +16706,18 @@
 						},
 						"installCommand": {
 							"type": "string"
+						}
+					},
+					"additionalProperties": true
+				},
+				"autoUpdate": {
+					"type": "object",
+					"properties": {
+						"enabled": {
+							"type": "boolean"
+						},
+						"intervalMinutes": {
+							"type": "number"
 						}
 					},
 					"additionalProperties": true

@@ -14,7 +14,7 @@ use crate::ui;
 use serde_json::{Map, Value, json};
 
 use crate::client::{RpcError, codes};
-use crate::protocol::{ClassifierCandidateStatus, CredentialStatus, SettingsGetResult, SettingsMcpResult};
+use crate::protocol::{ClassifierCandidateStatus, CredentialStatus, SettingsGetResult, SettingsMcpResult, UpdateStatus};
 use crate::state::{App, View};
 
 /// A group of fields saved together.
@@ -70,6 +70,10 @@ pub struct Settings {
     pub helper: crate::settings_models::HelperModels,
     /// Settings › Sound › Customize (`sounds_view.rs`).
     pub sounds: crate::sounds_view::Page,
+    /// Auto-update (`update.status`); `None` until loaded, or from a helmd without it.
+    pub update: Option<UpdateStatus>,
+    /// "Check now" was pressed and `update.run` has not answered yet.
+    pub update_checking: bool,
 }
 
 impl Settings {
@@ -137,6 +141,42 @@ impl App {
         self.load_helper_models();
         self.call_settings_mcp(json!({}), None);
         self.load_profiles();
+        self.load_update_status();
+    }
+
+    /// Auto-update's last check (`update.status`). A helmd without it leaves the section hidden.
+    pub fn load_update_status(&mut self) {
+        self.settings_call("update.status", json!({}), |s, _, reply| {
+            if let Ok(v) = reply {
+                s.settings.update = serde_json::from_value(v).ok();
+            }
+        });
+    }
+
+    /// Auto-update on or off (config.json `autoUpdate.enabled`).
+    pub fn set_auto_update(&mut self, on: bool) {
+        if let Some(u) = self.settings.update.as_mut() {
+            u.enabled = on;
+        }
+        self.settings_call("update.set", json!({ "enabled": on }), |s, _, reply| match reply {
+            Ok(v) => s.settings.update = serde_json::from_value(v).ok(),
+            Err(e) => s.settings.error = Some(settings_error(&e)),
+        });
+    }
+
+    /// "Check now": fetch and fast-forward now (`update.run`); live reload applies a pull.
+    pub fn check_update_now(&mut self) {
+        if self.settings.update_checking || !self.connected() {
+            return;
+        }
+        self.settings.update_checking = true;
+        self.settings_call("update.run", json!({}), |s, _, reply| {
+            s.settings.update_checking = false;
+            match reply {
+                Ok(v) => s.settings.update = serde_json::from_value(v).ok(),
+                Err(e) => s.settings.error = Some(settings_error(&e)),
+            }
+        });
     }
 
     pub fn load_settings(&mut self) {
@@ -718,6 +758,67 @@ fn sound_view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         )
 }
 
+/// The auto-update status line: "Up to date · checked 3 min ago".
+pub fn update_line(u: &UpdateStatus, now_ms: i64) -> String {
+    let Some(at) = u.checked_at.as_deref().and_then(crate::activity::parse_iso_ms) else { return u.text.clone() };
+    let min = ((now_ms - at) / 60_000).max(0);
+    let ago = match min {
+        0 => "just now".to_string(),
+        m if m < 60 => format!("{m} min ago"),
+        m if m < 48 * 60 => format!("{} h ago", m / 60),
+        m => format!("{} d ago", m / (24 * 60)),
+    };
+    format!("{} · checked {ago}", u.text)
+}
+
+/// Updates: auto-update on or off, the last check, and "Check now" (`update.*`).
+fn update_view(s: &App, k: &Kit) -> Option<El> {
+    let u = s.settings.update.as_ref()?;
+    let mut c = col().key("settings-update-section").w_full().gap(12.0).child(text("Updates").font(k.ty.body_medium).color(k.c.text_strong));
+    if u.mode == "release" {
+        return Some(c.child(ui::para(text(u.text.clone()).font(k.ty.small).color(k.c.text_muted))));
+    }
+    let on = u.enabled;
+    let branch = u.branch.clone().unwrap_or_else(|| "main".into());
+    c = c.child(
+        rune_kit::Switch::new(on)
+            .label("Update automatically")
+            .disabled(!s.connected())
+            .on_toggle(move |s: &mut App| s.set_auto_update(!on))
+            .build(k)
+            .key("settings-update-auto"),
+    );
+    c = c.child(ui::para(
+        text(format!(
+            "Every {} min Helm fetches origin and fast-forwards {branch} when it is behind and clean, then restarts on the new code. Local commits are never touched: an ahead or diverged {branch} is skipped.",
+            u.interval_minutes
+        ))
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .wrap(),
+    ));
+    let color = if u.outcome.as_deref() == Some("error") { k.c.danger.icon } else { k.c.text_muted };
+    let line = if s.settings.update_checking || u.running { "Checking…".to_string() } else { update_line(u, crate::activity::now_ms()) };
+    Some(
+        c.child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .center_y()
+                .child(text(line).key("settings-update-status").font(k.ty.small).color(color).wrap_anywhere().grow(1.0).min_w(0.0))
+                .child(
+                    Button::new("Check now")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Small)
+                        .disabled(s.settings.update_checking || u.running || !s.connected())
+                        .on_press(|s: &mut App| s.check_update_now())
+                        .build(k)
+                        .key("settings-update-check"),
+                ),
+        ),
+    )
+}
+
 pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if s.settings.sounds.open {
         return crate::sounds_view::sounds_page(s, k, layer);
@@ -735,6 +836,9 @@ pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(text("Projects").font(k.ty.body_medium).color(k.c.text_strong))
             .child(projects_root_view(s, k)),
     );
+    if let Some(update) = update_view(s, k) {
+        body = body.child(update);
+    }
     body = body.child(avatars_view(s, k, layer));
     body = body.child(sound_view(s, k, layer));
     body = body.child(mcp_view(s, k));
@@ -835,6 +939,17 @@ mod tests {
         let r: SettingsGetResult = serde_json::from_value(v).unwrap();
         assert!(r.credentials[0].stored && r.credentials[0].value.is_none());
         assert_eq!(candidate_text(&r.classifiers[0]), ("no credentials: Cloudflare API key missing".to_string(), false));
+    }
+
+    #[test]
+    fn the_update_line_says_how_long_ago_it_checked() {
+        let at = crate::activity::parse_iso_ms("2030-01-01T09:00:00Z").unwrap();
+        let mut u = UpdateStatus { text: "Up to date".into(), ..Default::default() };
+        assert_eq!(update_line(&u, at), "Up to date");
+        u.checked_at = Some("2030-01-01T09:00:00Z".into());
+        assert_eq!(update_line(&u, at + 20_000), "Up to date · checked just now");
+        assert_eq!(update_line(&u, at + 3 * 60_000), "Up to date · checked 3 min ago");
+        assert_eq!(update_line(&u, at + 3 * 3_600_000), "Up to date · checked 3 h ago");
     }
 
     #[test]

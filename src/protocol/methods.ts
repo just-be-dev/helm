@@ -203,6 +203,7 @@ import {
 	HandoverReleaseResult,
 } from "./handover.ts";
 import { MachineGetParams, MachineGetResult } from "./machine.ts";
+import { UpdateRunParams, UpdateSetParams, UpdateStatus, UpdateStatusParams } from "./update.ts";
 import { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import {
 	ReviewGetParams,
@@ -1855,6 +1856,9 @@ export const HelmMethods = Schema.Struct({
 		params: MachineGetParams,
 		result: MachineGetResult,
 	}),
+	"update.status": Schema.Struct({ params: UpdateStatusParams, result: UpdateStatus }),
+	"update.run": Schema.Struct({ params: UpdateRunParams, result: UpdateStatus }),
+	"update.set": Schema.Struct({ params: UpdateSetParams, result: UpdateStatus }),
 	"lease.status": Schema.Struct({ params: LeaseStatusParams, result: LeaseStatusResult }),
 	"lease.acquire": Schema.Struct({ params: LeaseAcquireParams, result: LeaseAcquireResult }),
 	"lease.claim": Schema.Struct({ params: LeaseClaimParams, result: LeaseClaimResult }),
@@ -2158,6 +2162,10 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 
 	// Restart helmd on new code (live reload, `helm daemon restart`).
 	"daemon.restart": USER,
+	// Auto-update (`helm update`, the app's Settings): the user's own tools.
+	"update.status": USER,
+	"update.run": USER,
+	"update.set": ["cli"],
 	// Live activity of running threads (Orchestrator's activity widget, the app's strip). The user's
 	// views only: agents read their threads with thread_read.
 	"activity.get": USER,
