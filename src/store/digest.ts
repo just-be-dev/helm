@@ -19,7 +19,9 @@ import {
 	type NeedsYouAnswer,
 	type NeedsYouRecord,
 	type NeedsYouSource,
+	type PullRequest,
 } from "../protocol/model.ts";
+import { formatPullRequest } from "../protocol/pull-requests.ts";
 import type { Task } from "../protocol/tasks.ts";
 
 export function emptyDigest(now = new Date().toISOString()): Digest {
@@ -35,7 +37,7 @@ export function newDigestItemId(): string {
  * digest, never from an agent's input.
  */
 type StoredItem = DigestItemInput &
-	Partial<Pick<DigestItem, "askedAt" | "answer" | "command" | "source" | "elicitation">>;
+	Partial<Pick<DigestItem, "askedAt" | "answer" | "command" | "source" | "elicitation" | "pullRequest">>;
 
 function copyCommand(command: CommandProposal): CommandProposal {
 	const out: CommandProposal = { ...command };
@@ -62,6 +64,7 @@ function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): Di
 			if (keepOwned && item.answer) out.answer = { ...item.answer };
 			if (keepOwned && item.command) out.command = copyCommand(item.command);
 			if (keepOwned && item.elicitation) out.elicitation = { ...item.elicitation };
+			if (keepOwned && item.pullRequest) out.pullRequest = { ...item.pullRequest };
 			return out;
 		});
 }
@@ -113,6 +116,11 @@ function carryNeedsYou(
 			if (prev.context) out.context = prev.context;
 			else delete out.context;
 		} else delete out.elicitation;
+		// A pull request's item is the poller's (src/daemon/pulls): its payload and link stay.
+		if (prev.pullRequest) {
+			out.pullRequest = { ...prev.pullRequest };
+			if (prev.link) out.link = prev.link;
+		} else delete out.pullRequest;
 		return out;
 	});
 }
@@ -156,6 +164,9 @@ export function normalizeDigest(
 	// Deployments are helmd's: an agent's digest never sets them, so they come from `previous`.
 	const deployments = fromStore ? (input as Partial<Digest>).deployments : previous.deployments;
 	if (Array.isArray(deployments) && deployments.length > 0) digest.deployments = deployments.map((d) => ({ ...d }));
+	// So are pull requests (`digest.pullRequest`, the detector and the poller).
+	const pulls = fromStore ? (input as Partial<Digest>).pullRequests : previous.pullRequests;
+	if (Array.isArray(pulls) && pulls.length > 0) digest.pullRequests = pulls.map((p) => ({ ...p }));
 	return digest;
 }
 
@@ -235,6 +246,11 @@ function renderDeployments(deployments: readonly Deployment[] | undefined): stri
 export function deploymentsLine(deployments: readonly Deployment[] | undefined): string {
 	if (!deployments?.length) return "";
 	return `Live: ${deployments.map((d) => (d.label ? `${d.label} <${d.url}>` : `<${d.url}>`)).join(" · ")}`;
+}
+
+function renderPullRequests(pulls: readonly PullRequest[] | undefined): string[] {
+	if (!pulls?.length) return [];
+	return ["## Pull requests", "", ...pulls.map((p) => `- ${formatPullRequest(p)}`), ""];
 }
 
 /** Whether the needs-you lists differ (by id and text). */
@@ -335,6 +351,7 @@ export function renderAgentDigest(name: string, digest: Digest, tasks: readonly 
 	lines.push(...renderSection("In progress", digest.inProgress));
 	lines.push(...renderSection("Recently done", recentOutcomes(tasks, digest.done)));
 	lines.push(...renderDeployments(digest.deployments));
+	lines.push(...renderPullRequests(digest.pullRequests));
 	lines.push(`_Updated ${digest.updatedAt}_`, "");
 	return lines.join("\n");
 }
@@ -370,6 +387,8 @@ export function renderGlobalDigest(entries: AgentDigest[], now = new Date().toIS
 		lines.push(`${entry.digest.headline || "_No headline yet._"}${counts.length ? ` — ${counts.join(", ")}` : ""}`);
 		const live = deploymentsLine(entry.digest.deployments);
 		if (live) lines.push("", live);
+		const open = (entry.digest.pullRequests ?? []).filter((p) => p.state === "open");
+		if (open.length > 0) lines.push("", "Pull requests:", ...open.map((p) => `- ${formatPullRequest(p)}`));
 		if (entry.digest.needsYou.length > 0) {
 			lines.push("", "Needs you:", ...entry.digest.needsYou.map(renderItem));
 		}

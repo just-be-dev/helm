@@ -118,6 +118,8 @@ import {
 	DigestInput,
 	DigestItem,
 	DigestItemInput,
+	PullRequest,
+	PullRequestInput,
 	HelmRole,
 	LegacyHelmRole,
 	ModelRef,
@@ -1196,6 +1198,32 @@ export const DigestDeploymentResult = MutableStruct({
 	removed: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "DigestDeploymentResult" });
 export interface DigestDeploymentResult extends Schema.Schema.Type<typeof DigestDeploymentResult> {}
+/**
+ * Register or stop tracking one of an agent's pull requests (`Digest.pullRequests`): the
+ * `pull_request` tool of agents and threads. `set` adds the PR (or updates its thread, task and
+ * note), and helmd checks it on GitHub within a minute; `remove` takes its URL or `owner/name#number`.
+ * A thread registers on its own agent, with itself as `threadId` by default. `dismiss` (the PR card's
+ * "Not now", URL or `owner/name#number`) drops the PR's open needs-you item without telling the
+ * agent; it comes back on the PR's next new review activity or transition. Publishes `digest.changed`.
+ * Pass exactly one of `set`, `remove` and `dismiss`.
+ */
+export const DigestPullRequestParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
+	set: Schema.optionalKey(PullRequestInput),
+	remove: Schema.optionalKey(Schema.String),
+	dismiss: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "DigestPullRequestParams" });
+export interface DigestPullRequestParams extends Schema.Schema.Type<typeof DigestPullRequestParams> {}
+export const DigestPullRequestResult = MutableStruct({
+	digest: Digest,
+	/** The stored entry (`set`). */
+	pullRequest: Schema.optionalKey(PullRequest),
+	/** Whether `remove` found an entry. */
+	removed: Schema.optionalKey(Schema.Boolean),
+	/** Whether `dismiss` found an open item. */
+	dismissed: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "DigestPullRequestResult" });
+export interface DigestPullRequestResult extends Schema.Schema.Type<typeof DigestPullRequestResult> {}
 
 export const DigestNeedsYouResult = MutableStruct({
 	digest: Digest,
@@ -1668,6 +1696,10 @@ export const HelmMethods = Schema.Struct({
 		params: DigestDeploymentParams,
 		result: DigestDeploymentResult,
 	}),
+	"digest.pullRequest": Schema.Struct({
+		params: DigestPullRequestParams,
+		result: DigestPullRequestResult,
+	}),
 	"needsYou.answer": Schema.Struct({
 		params: NeedsYouAnswerParams,
 		result: NeedsYouAnswerResult,
@@ -2097,6 +2129,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// Only an agent answers its own open questions.
 	"agent.answer": ["agent"],
 	"digest.deployment": USER_AGENT,
+	// A thread registers the PRs it opens on its own agent (the handler scopes it).
+	"digest.pullRequest": ALL,
 	// Only the user answers what an agent asked the user.
 	"needsYou.answer": USER,
 	"needsYou.history": USER_AGENT,

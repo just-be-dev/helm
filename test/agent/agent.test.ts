@@ -436,6 +436,23 @@ describe("agent module", () => {
 		assert.match(removed.text, /Removed prod\.\nlive at: \(none\)/);
 	});
 
+	it("pull_request registers and stops tracking a PR", async () => {
+		const url = "https://github.com/Makisuo/bark/pull/67";
+		const set = await runTool(api.tools, "pull_request", { action: "set", url, threadId: "board-1", note: "okta" });
+		assert.deepEqual(helm.calls.at(-1)?.params, { agentId: "board", set: { url, threadId: "board-1", note: "okta" } });
+		assert.match(
+			set.text,
+			/^Registered Makisuo\/bark#67;.*\npull requests:\n {2}- Makisuo\/bark#67: not checked yet <https/,
+		);
+		assert.match(readFileSync(join(drive, "DIGEST.md"), "utf8"), /## Pull requests/);
+		await assert.rejects(
+			runTool(api.tools, "pull_request", { action: "set", url: "https://gitlab.com/x" }),
+			/GitHub pull request/,
+		);
+		const removed = await runTool(api.tools, "pull_request", { action: "remove", url: "Makisuo/bark#67" });
+		assert.match(removed.text, /^Stopped tracking Makisuo\/bark#67\.\npull requests: \(none\)$/);
+	});
+
 	it("needs_you adds and resolves an item", async () => {
 		const added = await runTool(api.tools, "needs_you", {
 			action: "add",

@@ -25,7 +25,11 @@ import {
 	type NeedsYouOption,
 	type NeedsYouRecord,
 	type NeedsYouSource,
+	PULL_REQUESTS_MAX,
+	type PullRequest,
+	type PullRequestVia,
 } from "../../protocol/model.ts";
+import { isClosedPullRequest, parsePullRequestRef, pullRequestKey } from "../../protocol/pull-requests.ts";
 import { lastMessageEntryId } from "../../pi-child/transcript.ts";
 import {
 	leftNeedsYou,
@@ -198,6 +202,81 @@ export function validateDeploymentInput(input: unknown, where = "set"): Deployme
 	if (env) out.env = env;
 	if (note) out.note = note;
 	return out;
+}
+
+/** A checked `digest.pullRequest` set: the PR it names and the optional fields. */
+export interface PullRequestSet {
+	repo: string;
+	number: number;
+	url: string;
+	threadId?: string;
+	taskId?: string;
+	note?: string;
+}
+
+export function validatePullRequestInput(input: unknown, where = "set"): PullRequestSet {
+	if (!input || typeof input !== "object") throw invalidParams(`${where} must be an object with a url`);
+	const d = input as Record<string, unknown>;
+	const r = parsePullRequestRef({
+		...(typeof d.url === "string" ? { url: d.url } : {}),
+		...(typeof d.repo === "string" ? { repo: d.repo } : {}),
+		...(typeof d.number === "number" ? { number: d.number } : {}),
+	});
+	if (!r)
+		throw invalidParams(
+			`${where} needs a GitHub pull request: url https://github.com/<owner>/<name>/pull/<number>, or repo "owner/name" and number`,
+		);
+	const out: PullRequestSet = { ...r };
+	const threadId = oneLineField(d.threadId, `${where}.threadId`, 200);
+	const taskId = oneLineField(d.taskId, `${where}.taskId`, 200);
+	const note = oneLineField(d.note, `${where}.note`, DEPLOYMENT_TEXT_MAX);
+	if (threadId) out.threadId = threadId;
+	if (taskId) out.taskId = taskId;
+	if (note) out.note = note;
+	return out;
+}
+
+/**
+ * `pulls` with `set` registered: an entry with the same key gets the new thread, task and note (and
+ * `via: "tool"` wins over `detected`); a new one goes on top, unpolled. Over `PULL_REQUESTS_MAX`,
+ * the oldest merged or closed entry goes first, else the oldest.
+ */
+export function registerPullRequest(
+	pulls: readonly PullRequest[] | undefined,
+	set: PullRequestSet,
+	via: PullRequestVia,
+	now: string,
+): { pullRequests: PullRequest[]; pullRequest: PullRequest } {
+	const key = pullRequestKey(set);
+	const list = [...(pulls ?? [])];
+	const at = list.findIndex((p) => pullRequestKey(p) === key);
+	if (at !== -1) {
+		const p: PullRequest = { ...list[at]! };
+		if (set.threadId) p.threadId = set.threadId;
+		if (set.taskId) p.taskId = set.taskId;
+		if (set.note) p.note = set.note;
+		if (via === "tool") p.via = "tool";
+		list[at] = p;
+		return { pullRequests: list, pullRequest: p };
+	}
+	const p: PullRequest = {
+		repo: set.repo,
+		number: set.number,
+		url: set.url,
+		via,
+		state: "open",
+		attention: "unknown",
+		registeredAt: now,
+	};
+	if (set.threadId) p.threadId = set.threadId;
+	if (set.taskId) p.taskId = set.taskId;
+	if (set.note) p.note = set.note;
+	const out = [p, ...list];
+	while (out.length > PULL_REQUESTS_MAX) {
+		const closed = out.findLastIndex((x) => x !== p && isClosedPullRequest(x));
+		out.splice(closed === -1 ? out.length - 1 : closed, 1);
+	}
+	return { pullRequests: out, pullRequest: p };
 }
 
 const byDaemon = new WeakMap<DaemonContext, Digests>();
@@ -391,6 +470,81 @@ export class Digests {
 		}
 		if (next.deployments?.length === 0) delete next.deployments;
 		return { digest: this.set(agentId, next, false), ...result };
+	}
+
+	/**
+	 * Register (`set`) or stop tracking (`remove`, by URL or `owner/name#number`) one pull request,
+	 * or `dismiss` its open needs-you item ("Not now"). Stopping and dismissing take the item off the
+	 * list (dropped); a dismissed one comes back only on a new signal (`PullRequest.notified` stays).
+	 */
+	pullRequest(
+		agentId: string,
+		change: { set?: unknown; remove?: unknown; dismiss?: unknown },
+		options: { via?: PullRequestVia; threadId?: string } = {},
+	): { digest: Digest; pullRequest?: PullRequest; removed?: boolean; dismissed?: boolean } {
+		const given = [change.set, change.remove, change.dismiss].filter((v) => v !== undefined).length;
+		if (given !== 1) throw invalidParams("pass one of set, remove and dismiss");
+		const current = this.ctx.store.getDigest(agentId);
+		if (change.dismiss !== undefined) {
+			const r = typeof change.dismiss === "string" ? parsePullRequestRef(change.dismiss) : undefined;
+			if (!r) throw invalidParams("dismiss must be a pull request's URL or owner/name#number");
+			const key = pullRequestKey(r);
+			const at = (current.pullRequests ?? []).findIndex((p) => pullRequestKey(p) === key);
+			const pr = current.pullRequests?.[at];
+			const item = pr?.itemId ? current.needsYou.find((i) => i.id === pr.itemId) : undefined;
+			if (!pr || !item) return { digest: current, dismissed: false };
+			const pullRequests = [...(current.pullRequests ?? [])];
+			const next: PullRequest = { ...pr };
+			delete next.itemId;
+			pullRequests[at] = next;
+			const digest: Digest = { ...current, pullRequests, needsYou: current.needsYou.filter((i) => i !== item) };
+			return {
+				digest: this.set(agentId, digest, false, { via: "needsYou", dropped: new Set([item.id]) }),
+				dismissed: true,
+			};
+		}
+		if (change.set !== undefined) {
+			const set = validatePullRequestInput(change.set);
+			if (!set.threadId && options.threadId) set.threadId = options.threadId;
+			const now = new Date(this.ctx.clock.now()).toISOString();
+			const { pullRequests, pullRequest } = registerPullRequest(current.pullRequests, set, options.via ?? "tool", now);
+			return { digest: this.set(agentId, { ...current, pullRequests }, false), pullRequest };
+		}
+		if (typeof change.remove !== "string")
+			throw invalidParams("remove must be a pull request's URL or owner/name#number");
+		const r = parsePullRequestRef(change.remove);
+		if (!r) throw invalidParams("remove must be a pull request's URL or owner/name#number");
+		const key = pullRequestKey(r);
+		const gone = current.pullRequests?.find((p) => pullRequestKey(p) === key);
+		if (!gone) return { digest: current, removed: false };
+		const pullRequests = (current.pullRequests ?? []).filter((p) => p !== gone);
+		const next: Digest = { ...current, pullRequests };
+		if (pullRequests.length === 0) delete next.pullRequests;
+		const item = gone.itemId ? next.needsYou.find((i) => i.id === gone.itemId) : undefined;
+		if (item) next.needsYou = next.needsYou.filter((i) => i !== item);
+		const dropped = new Set(item ? [item.id] : []);
+		return { digest: this.set(agentId, next, false, { via: "needsYou", dropped }), removed: true };
+	}
+
+	/**
+	 * Apply the poller's change to one agent's digest as stored (`src/daemon/pulls`): `change` gets a
+	 * copy and returns the next digest, or undefined for no change (nothing written, no event).
+	 * `dropped` names the needs-you items it took off as no longer needed (the rest resolved).
+	 */
+	updatePullRequests(
+		agentId: string,
+		change: (digest: Digest) => { digest: Digest; dropped?: ReadonlySet<string> } | undefined,
+	): Digest | undefined {
+		const current = this.ctx.store.getDigest(agentId);
+		const copy: Digest = {
+			...current,
+			needsYou: current.needsYou.map((i) => ({ ...i })),
+			...(current.pullRequests ? { pullRequests: current.pullRequests.map((p) => ({ ...p })) } : {}),
+		};
+		const next = change(copy);
+		if (!next) return undefined;
+		if (next.digest.pullRequests?.length === 0) delete next.digest.pullRequests;
+		return this.set(agentId, next.digest, false, { via: "needsYou", dropped: next.dropped ?? new Set() });
 	}
 
 	/**

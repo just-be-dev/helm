@@ -3708,3 +3708,57 @@ pub fn avatars_letters(s: &mut App) {
     crate::avatar::set_style(crate::avatar::Style::Letter);
     dispatch(s);
 }
+
+/// Pull requests (`Digest.pullRequests`): chips in the sidebar rows (Board: review comments and
+/// ready to merge; Docs: a draft), on Board's reply that names #418, and the two needs-you items
+/// they raised in the feed, with Ask Board to address / Checks / Review guide / Not now.
+pub fn pulls(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    connected(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let pr = |n: u64, title: &str, thread: &str, attention: &str, extra: serde_json::Value| {
+        let mut v = json!({ "repo": "acme/shop", "number": n, "url": format!("https://github.com/acme/shop/pull/{n}"), "title": title,
+            "threadId": thread, "via": "tool", "state": "open", "draft": false, "attention": attention, "registeredAt": ago(86_400), "polledAt": ago(120) });
+        if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+            o.extend(e.clone());
+        }
+        v
+    };
+    let changes =
+        pr(418, "Fix flaky checkout test", "board-3", "changes", json!({ "checks": "passing", "review": "changes", "unresolvedThreads": 3 }));
+    let merge =
+        pr(421, "Upgrade react-day-picker to v9", "board-4", "merge", json!({ "checks": "passing", "review": "approved", "mergeable": "clean" }));
+    let merged = pr(412, "Remove the unused feature flag", "", "merged", json!({ "state": "merged", "closedAt": ago(7200) }));
+    let item = |id: &str, p: &serde_json::Value, text: &str, extra: serde_json::Value| {
+        let mut v = json!({ "id": id, "text": text, "link": p["url"], "threadId": p["threadId"], "askedAt": ago(600),
+            "pullRequest": { "repo": p["repo"], "number": p["number"], "url": p["url"], "attention": p["attention"], "title": p["title"], "threadId": p["threadId"] } });
+        if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+            o.extend(e.clone());
+        }
+        v
+    };
+    let ask = json!({
+        "options": [{ "label": "Ask Board to address", "description": "Sends the open review threads to the agent, which hands the fixes to its thread.", "recommended": true }],
+        "context": "- tests/e2e/checkout.spec.ts:42 @maya: Retrying the submit hides real failures; wait for the iframe instead?\n- tests/e2e/checkout.spec.ts:57 @maya: This timeout is 30s, the suite default is 10s.\n- playwright.config.ts:12 @sam: Why bump retries globally?"
+    });
+    let items = json!([
+        item("n-pr1", &changes, "PR #418 \"Fix flaky checkout test\": 3 review comments", ask),
+        item("n-pr2", &merge, "PR #421 \"Upgrade react-day-picker to v9\" is approved and ready to merge", json!({}))
+    ]);
+    let status = s.status.as_mut().expect("connected() sets status");
+    status.agents[0].digest.needs_you = serde_json::from_value(items.clone()).unwrap();
+    status.agents[0].digest.pull_requests = serde_json::from_value(json!([changes, merge, merged])).unwrap();
+    status.agents[1].digest.pull_requests = serde_json::from_value(json!([{
+        "repo": "acme/site", "number": 67, "url": "https://github.com/acme/site/pull/67", "title": "Install guide for 0.2", "threadId": "docs-2",
+        "via": "detected", "state": "open", "draft": true, "checks": "pending", "attention": "draft", "registeredAt": ago(3600) }]))
+    .unwrap();
+    s.items = serde_json::from_value(json!([
+        { "entryId": "q1", "timestamp": ago(900), "role": "helm", "customType": "helm-reply", "text": "Board: …",
+          "details": { "agentId": "board", "agentName": "Board", "threadId": "board-agent", "seq": 88,
+                       "text": "Thread `board-3` opened PR #418 for the flaky checkout test; CI is green. I'll watch it for review comments." } },
+        { "entryId": "q2", "timestamp": ago(600), "role": "helm", "customType": "helm-needs-you", "text": "Board needs you",
+          "details": { "agentId": "board", "agentName": "Board", "seq": 89, "added": ["n-pr1", "n-pr2"], "items": items } }
+    ]))
+    .unwrap();
+}

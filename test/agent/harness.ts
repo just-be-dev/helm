@@ -9,7 +9,11 @@ import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type DaemonPlugin, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
 import { profilesPlugin } from "../../src/daemon/profiles/index.ts";
 import type { HandlerContext } from "../../src/daemon/registry.ts";
-import { validateDeploymentInput } from "../../src/daemon/supervisor/digests.ts";
+import {
+	registerPullRequest,
+	validateDeploymentInput,
+	validatePullRequestInput,
+} from "../../src/daemon/supervisor/digests.ts";
 import { UsageLedger } from "../../src/daemon/usage/ledger.ts";
 import { summarize } from "../../src/daemon/usage/summary.ts";
 import type { HelmExtension } from "../../src/extension/context.ts";
@@ -17,7 +21,8 @@ import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { HelmEnv } from "../../src/protocol/env.ts";
 import { notFound, notImplemented } from "../../src/protocol/errors.ts";
 import type { HelmMethod, ParamsOf, ResultOf } from "../../src/protocol/methods.ts";
-import type { Agent, ExtensionRole, Schedule, Thread } from "../../src/protocol/model.ts";
+import type { Agent, Digest, ExtensionRole, Schedule, Thread } from "../../src/protocol/model.ts";
+import { parsePullRequestRef, pullRequestKey } from "../../src/protocol/pull-requests.ts";
 import { removeDeployment, setDeployment } from "../../src/store/digest.ts";
 import { agentThreadId, emptyUsage, helmPaths } from "../../src/store/index.ts";
 import { tempHome, testEnv } from "../helpers.ts";
@@ -382,6 +387,30 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 				}
 				const { deployments, removed } = removeDeployment(d.deployments, p.remove ?? "");
 				return { digest: ctx.store.setDigest(id, { ...d, deployments }), removed };
+			}),
+		);
+		h.register(
+			"digest.pullRequest",
+			record("digest.pullRequest", (p) => {
+				const id = p.agentId ?? "board";
+				const d = ctx.store.getDigest(id);
+				if (p.set) {
+					const now = new Date().toISOString();
+					const { pullRequests, pullRequest } = registerPullRequest(
+						d.pullRequests,
+						validatePullRequestInput(p.set),
+						"tool",
+						now,
+					);
+					return { digest: ctx.store.setDigest(id, { ...d, pullRequests }), pullRequest };
+				}
+				const ref = parsePullRequestRef(p.remove ?? "");
+				const key = ref ? pullRequestKey(ref) : "";
+				const pullRequests = (d.pullRequests ?? []).filter((x) => pullRequestKey(x) !== key);
+				const removed = pullRequests.length !== (d.pullRequests ?? []).length;
+				const next: Digest = { ...d, pullRequests };
+				if (pullRequests.length === 0) delete next.pullRequests;
+				return { digest: ctx.store.setDigest(id, next), removed };
 			}),
 		);
 		h.register(

@@ -1606,6 +1606,9 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         if let Some(cards) = crate::artifacts::cards(s, k, &ikey, &md) {
             part = part.child(cards);
         }
+        if let Some(pulls) = crate::pulls::reply_chips(s, k, &ikey, &d.agent_id, &md) {
+            part = part.child(pulls);
+        }
         if let Some(tag) = view::reply_tag(d) {
             part = part.child(ui::line(text(tag).font(k.ty.small).color(k.c.text_faint)));
         }
@@ -2127,6 +2130,10 @@ pub(crate) fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El 
         acts = acts.child(
             small_button(answer, ButtonVariant::Ghost).on_press(move |s: &mut App| s.open_need(&c2, &i2)).build(k).key(format!("{key}-answer")),
         );
+    }
+    // A pull request's item (review comments, ready to merge): Review, Checks ↗, Not now (`pulls.rs`).
+    if let Some(pr) = &n.item.pull_request {
+        acts = acts.children(crate::pulls::item_actions(s, k, &key, n.agent_id, pr));
     }
     if expandable {
         let (c2, i2) = (cid.clone(), iid.clone());

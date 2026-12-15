@@ -1055,6 +1055,50 @@
 			],
 			"additionalProperties": true
 		},
+		"PullRequestAttention": {
+			"type": "string",
+			"enum": [
+				"changes",
+				"merge",
+				"draft",
+				"failing",
+				"conflict",
+				"waiting",
+				"merged",
+				"closed",
+				"unknown"
+			]
+		},
+		"DigestPullRequest": {
+			"type": "object",
+			"properties": {
+				"repo": {
+					"type": "string"
+				},
+				"number": {
+					"type": "number"
+				},
+				"url": {
+					"type": "string"
+				},
+				"attention": {
+					"$ref": "#/$defs/PullRequestAttention"
+				},
+				"title": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"repo",
+				"number",
+				"url",
+				"attention"
+			],
+			"additionalProperties": true
+		},
 		"DigestItem": {
 			"type": "object",
 			"properties": {
@@ -1096,6 +1140,9 @@
 				},
 				"elicitation": {
 					"$ref": "#/$defs/DigestElicitation"
+				},
+				"pullRequest": {
+					"$ref": "#/$defs/DigestPullRequest"
 				}
 			},
 			"required": [
@@ -1126,6 +1173,129 @@
 			"required": [
 				"url",
 				"updatedAt"
+			],
+			"additionalProperties": true
+		},
+		"PullRequestVia": {
+			"type": "string",
+			"enum": [
+				"tool",
+				"detected"
+			]
+		},
+		"PullRequestState": {
+			"type": "string",
+			"enum": [
+				"open",
+				"merged",
+				"closed"
+			]
+		},
+		"PullRequestChecks": {
+			"type": "string",
+			"enum": [
+				"pending",
+				"passing",
+				"failing",
+				"none"
+			]
+		},
+		"PullRequestReview": {
+			"type": "string",
+			"enum": [
+				"none",
+				"requested",
+				"changes_requested",
+				"approved"
+			]
+		},
+		"PullRequestMergeable": {
+			"type": "string",
+			"enum": [
+				"clean",
+				"conflict",
+				"blocked",
+				"unknown"
+			]
+		},
+		"PullRequest": {
+			"type": "object",
+			"properties": {
+				"repo": {
+					"type": "string"
+				},
+				"number": {
+					"type": "number"
+				},
+				"url": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"taskId": {
+					"type": "string"
+				},
+				"note": {
+					"type": "string"
+				},
+				"via": {
+					"$ref": "#/$defs/PullRequestVia"
+				},
+				"state": {
+					"$ref": "#/$defs/PullRequestState"
+				},
+				"draft": {
+					"type": "boolean"
+				},
+				"checks": {
+					"$ref": "#/$defs/PullRequestChecks"
+				},
+				"review": {
+					"$ref": "#/$defs/PullRequestReview"
+				},
+				"mergeable": {
+					"$ref": "#/$defs/PullRequestMergeable"
+				},
+				"unresolvedThreads": {
+					"type": "number"
+				},
+				"attention": {
+					"$ref": "#/$defs/PullRequestAttention"
+				},
+				"registeredAt": {
+					"type": "string"
+				},
+				"ghUpdatedAt": {
+					"type": "string"
+				},
+				"polledAt": {
+					"type": "string"
+				},
+				"closedAt": {
+					"type": "string"
+				},
+				"error": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"notified": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"repo",
+				"number",
+				"url",
+				"via",
+				"state",
+				"attention",
+				"registeredAt"
 			],
 			"additionalProperties": true
 		},
@@ -1160,6 +1330,12 @@
 					"type": "array",
 					"items": {
 						"$ref": "#/$defs/Deployment"
+					}
+				},
+				"pullRequests": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/PullRequest"
 					}
 				}
 			},
@@ -4105,6 +4281,69 @@
 					"$ref": "#/$defs/Deployment"
 				},
 				"removed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"digest"
+			],
+			"additionalProperties": true
+		},
+		"PullRequestInput": {
+			"type": "object",
+			"properties": {
+				"url": {
+					"type": "string"
+				},
+				"repo": {
+					"type": "string"
+				},
+				"number": {
+					"type": "number"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"taskId": {
+					"type": "string"
+				},
+				"note": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"DigestPullRequestParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"set": {
+					"$ref": "#/$defs/PullRequestInput"
+				},
+				"remove": {
+					"type": "string"
+				},
+				"dismiss": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"DigestPullRequestResult": {
+			"type": "object",
+			"properties": {
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				},
+				"pullRequest": {
+					"$ref": "#/$defs/PullRequest"
+				},
+				"removed": {
+					"type": "boolean"
+				},
+				"dismissed": {
 					"type": "boolean"
 				}
 			},
@@ -12715,6 +12954,22 @@
 					],
 					"additionalProperties": true
 				},
+				"digest.pullRequest": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DigestPullRequestParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DigestPullRequestResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"needsYou.answer": {
 					"type": "object",
 					"properties": {
@@ -14342,6 +14597,7 @@
 				"agent.answer",
 				"digest.done",
 				"digest.deployment",
+				"digest.pullRequest",
 				"needsYou.answer",
 				"needsYou.history",
 				"command.propose",

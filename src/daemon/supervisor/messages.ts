@@ -106,7 +106,7 @@ function firstAgentLines(agent: Agent, drivePath: string): string[] {
  * user's message. Quotes the item and the answer and says what to do next.
  */
 export function needsYouAnswerMessage(
-	item: Pick<DigestItem, "id" | "text" | "options">,
+	item: Pick<DigestItem, "id" | "text" | "options" | "context" | "pullRequest">,
 	answer: { option?: string; text?: string },
 ): string {
 	const quote = (text: string): string =>
@@ -120,6 +120,26 @@ export function needsYouAnswerMessage(
 	if (answer.text?.trim()) {
 		if (answer.option) lines.push("");
 		lines.push(answer.option ? "And wrote:" : "Their answer:", "", quote(answer.text));
+	}
+	const pr = item.pullRequest;
+	if (pr) {
+		lines.push(
+			"",
+			`The pull request: ${pr.repo}#${pr.number} <${pr.url}>${pr.threadId ? ` (thread \`${pr.threadId}\`)` : ""}.`,
+		);
+		if (pr.attention === "changes" && item.context?.trim())
+			lines.push(
+				"",
+				"Its open review threads:",
+				"",
+				item.context.trim(),
+				"",
+				"Hand the fixes to the thread that owns the PR (or a new one), push them, and reply on the threads.",
+			);
+		lines.push(
+			"",
+			"Helm resolves this item by itself once GitHub shows the PR has moved on; resolve it earlier if you are done.",
+		);
 	}
 	lines.push(
 		"",

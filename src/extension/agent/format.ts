@@ -10,12 +10,14 @@ import type {
 	Deployment,
 	Digest,
 	DigestItem,
+	PullRequest,
 	Schedule,
 	ScheduleSpec,
 	Thread,
 } from "../../protocol/model.ts";
 import { formatCostSplit } from "../../protocol/usage.ts";
 import { formatDeployment } from "../../store/digest.ts";
+import { attentionLabel, formatPullRequest } from "../../protocol/pull-requests.ts";
 import { clip, firstLine, indent } from "./tool-kit.ts";
 
 /** Longest tool output text (characters); Pi's own tools stop at 50 KB. */
@@ -132,6 +134,7 @@ export function formatDigest(digest: Digest): string {
 		`done (outcomes without a task; task outcomes are in task_list):\n${formatItems(digest.done)}`,
 	];
 	if (digest.deployments?.length) lines.push(formatDeployments(digest.deployments));
+	if (digest.pullRequests?.length) lines.push(formatPullRequests(digest.pullRequests));
 	return lines.join("\n");
 }
 
@@ -163,6 +166,12 @@ export function formatDeployments(deployments: readonly Deployment[] | undefined
 	return `live at:\n${deployments.map((d) => `  - ${formatDeployment(d)}`).join("\n")}`;
 }
 
+/** "pull requests:" and one line per PR, or "pull requests: (none)". */
+export function formatPullRequests(pulls: readonly PullRequest[] | undefined): string {
+	if (!pulls?.length) return "pull requests: (none)";
+	return `pull requests:\n${pulls.map((p) => `  - ${formatPullRequest(p)}`).join("\n")}`;
+}
+
 export function formatAgentInfo(info: AgentInfo, selfId: string | undefined): string {
 	const c = info.agent;
 	const names = [c.id, c.alias ? `alias "${c.alias}"` : ""].filter(Boolean).join(", ");
@@ -176,6 +185,11 @@ export function formatAgentInfo(info: AgentInfo, selfId: string | undefined): st
 		`    headline: ${info.digest.headline || "(none)"}`,
 		...(info.digest.deployments?.length
 			? [`    live at: ${info.digest.deployments.map((d) => (d.label ? `${d.label} ${d.url}` : d.url)).join(" · ")}`]
+			: []),
+		...(info.digest.pullRequests?.length
+			? [
+					`    pull requests: ${info.digest.pullRequests.map((p) => `${p.repo}#${p.number} (${attentionLabel(p)})`).join(" · ")}`,
+				]
 			: []),
 		`    threads: ${info.threadCounts.total} threads, ${info.threadCounts.running} running, ${info.threadCounts.needsInput} waiting for an answer; ${needs} needs-you item${needs === 1 ? "" : "s"}`,
 	].join("\n");

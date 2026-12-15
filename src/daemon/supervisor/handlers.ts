@@ -1724,6 +1724,14 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return digests.deployment(agent.id, { set: params.set, remove: params.remove });
 	});
 
+	reg.register("digest.pullRequest", (params, h) => {
+		// A thread registers on its own agent, as the PR's thread unless it names another.
+		const agent = h.conn.role === "thread" ? readableAgent(h, params.agentId) : writableAgent(h, params.agentId);
+		const options: { threadId?: string } = {};
+		if (h.conn.role === "thread" && h.conn.threadId) options.threadId = h.conn.threadId;
+		return digests.pullRequest(agent.id, { set: params.set, remove: params.remove, dismiss: params.dismiss }, options);
+	});
+
 	reg.register("needsYou.answer", async (params, h) => {
 		const itemId = requireString(params.itemId, "itemId");
 		let agent: Agent;
