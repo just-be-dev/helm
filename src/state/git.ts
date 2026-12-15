@@ -29,7 +29,7 @@ import {
 } from "./layout.ts";
 
 const LOCAL_TIMEOUT_MS = 60_000;
-const NETWORK_TIMEOUT_MS = 180_000;
+export const NETWORK_TIMEOUT_MS = 180_000;
 /** Push attempts when another machine pushed between our fetch and push. */
 const PUSH_ATTEMPTS = 3;
 const REMOTE_MAIN = `${STATE_REMOTE}/${STATE_BRANCH}`;
@@ -50,20 +50,21 @@ export interface StateContext {
 	machine: Machine;
 }
 
-interface GitResult {
+export interface GitResult {
 	code: number;
 	stdout: Buffer;
 	stderr: string;
 }
 
-interface RunOptions {
+export interface RunOptions {
 	stdin?: string;
 	timeoutMs?: number;
 	/** Return a failed result instead of throwing. */
 	allowFail?: boolean;
 }
 
-function run(ctx: StateContext, args: string[], options: RunOptions = {}): Promise<GitResult> {
+/** Run git in the state repo (no shell, prompts off, a timeout). Throws a `StateError` on failure unless `allowFail`. */
+export function runGit(ctx: StateContext, args: string[], options: RunOptions = {}): Promise<GitResult> {
 	return new Promise((resolve, reject) => {
 		const child = spawn("git", args, {
 			cwd: ctx.home,
@@ -101,6 +102,8 @@ function run(ctx: StateContext, args: string[], options: RunOptions = {}): Promi
 	});
 }
 
+const run = runGit;
+
 async function text(ctx: StateContext, args: string[], options: RunOptions = {}): Promise<string> {
 	return (await run(ctx, args, options)).stdout.toString("utf8").trim();
 }
@@ -129,13 +132,13 @@ async function revExists(ctx: StateContext, rev: string): Promise<boolean> {
 	return (await run(ctx, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], { allowFail: true })).code === 0;
 }
 
-async function remoteUrl(ctx: StateContext): Promise<string | undefined> {
+export async function remoteUrl(ctx: StateContext): Promise<string | undefined> {
 	const result = await run(ctx, ["remote", "get-url", STATE_REMOTE], { allowFail: true });
 	return result.code === 0 ? result.stdout.toString("utf8").trim() : undefined;
 }
 
 /** `-c` flags for commits and merges: never signed; an identity when git has none configured. */
-async function commitConfig(ctx: StateContext): Promise<string[]> {
+export async function commitConfig(ctx: StateContext): Promise<string[]> {
 	const flags = ["-c", "commit.gpgsign=false"];
 	const email = await run(ctx, ["config", "user.email"], { allowFail: true });
 	if (email.code !== 0 || email.stdout.toString("utf8").trim() === "") {

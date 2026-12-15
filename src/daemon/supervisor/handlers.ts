@@ -83,6 +83,7 @@ import { readJson, writeFileAtomic, writeJsonAtomic } from "../../store/fs.ts";
 import { readProfiles } from "../../store/profiles.ts";
 import { agentThreadId, emptyUsage, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
+import { assertNotViewer } from "../lease/gate.ts";
 import { ensureProjectDir, expandHome } from "../projects.ts";
 import type { HandlerContext } from "../registry.ts";
 import { indexReport } from "./artifact-handlers.ts";
@@ -998,6 +999,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 	reg.register("agent.send", (params, h) => {
 		const agent = writableAgent(h, params.agentId);
+		// Viewer state (portable agents): another machine holds this agent's lease and runs it.
+		assertNotViewer(ctx, agent.id, "send it messages");
 		const images = storeImages(ctx.paths.attachments, params.images, ctx.config().attachments);
 		const text = messageText(params.text, "text", images.length > 0);
 		const options: Parameters<typeof sendToAgent>[2] = { fromUser: params.fromUser ?? true };

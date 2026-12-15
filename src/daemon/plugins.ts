@@ -9,6 +9,7 @@ import { defaultElicitationPlugin } from "./elicitation/index.ts";
 import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
 import { defaultHistoryPlugin } from "./history/index.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
+import { defaultLeasePlugin } from "./lease/index.ts";
 import { defaultMachinePlugin } from "./machine/index.ts";
 import { defaultModelsPlugin } from "./models/index.ts";
 import { defaultReviewPlugin } from "./review/index.ts";
@@ -22,6 +23,8 @@ import { defaultWorkPlugin } from "./work/index.ts";
 export const defaultPlugins: DaemonPlugin[] = [
 	// First: later plugins (leases, profile policy) read the machine id.
 	defaultMachinePlugin,
+	// Before the supervisor: it asks the lease service whether this machine may run an agent.
+	defaultLeasePlugin,
 	defaultSupervisorPlugin,
 	// After the supervisor: it wraps needsYou.answer and adds items through the supervisor's digests.
 	defaultElicitationPlugin,

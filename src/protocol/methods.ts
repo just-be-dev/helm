@@ -184,6 +184,16 @@ import {
 	ElicitationOpenParams,
 	ElicitationOpenResult,
 } from "./elicitation.ts";
+import {
+	LeaseAcquireParams,
+	LeaseAcquireResult,
+	LeaseHeartbeatParams,
+	LeaseHeartbeatResult,
+	LeaseReleaseParams,
+	LeaseReleaseResult,
+	LeaseStatusParams,
+	LeaseStatusResult,
+} from "./lease.ts";
 import { MachineGetParams, MachineGetResult } from "./machine.ts";
 import { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import {
@@ -1827,6 +1837,10 @@ export const HelmMethods = Schema.Struct({
 		params: MachineGetParams,
 		result: MachineGetResult,
 	}),
+	"lease.status": Schema.Struct({ params: LeaseStatusParams, result: LeaseStatusResult }),
+	"lease.acquire": Schema.Struct({ params: LeaseAcquireParams, result: LeaseAcquireResult }),
+	"lease.release": Schema.Struct({ params: LeaseReleaseParams, result: LeaseReleaseResult }),
+	"lease.heartbeat": Schema.Struct({ params: LeaseHeartbeatParams, result: LeaseHeartbeatResult }),
 	"secrets.status": Schema.Struct({ params: SecretsStatusParams, result: SecretsStatusResult }),
 	"secrets.list": Schema.Struct({ params: SecretsListParams, result: SecretsListResult }),
 	"secrets.resolve": Schema.Struct({ params: SecretsResolveParams, result: SecretsResolveResult }),
@@ -2131,6 +2145,11 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// Spend analysis (the app's Costs view, `helm costs`, Orchestrator's /costs). The user's views only.
 	// This machine's identity (portable agents).
 	"machine.get": ALL,
+	// Agent leases (portable agents): which machine runs each agent. Moving one is the user's call.
+	"lease.status": USER_AGENT,
+	"lease.acquire": USER,
+	"lease.release": USER,
+	"lease.heartbeat": USER,
 	// Secret providers (`helm secrets`, the app's Settings). Values never leave helmd.
 	"secrets.status": USER,
 	"secrets.list": USER,

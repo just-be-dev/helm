@@ -726,6 +726,54 @@ pub struct ImageRef {
     pub height: Option<u32>,
 }
 
+/// `Lease`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Lease {
+    pub agent_id: String,
+    pub holder: String,
+    pub epoch: f64,
+    pub since: String,
+    pub heartbeat: String,
+    pub released: Option<String>,
+}
+
+/// `LeaseAcquireResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LeaseAcquireResult {
+    pub lease: LeaseView,
+    pub took_over_from: Option<String>,
+}
+
+/// `LeaseReleaseResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LeaseReleaseResult {
+    pub lease: LeaseView,
+}
+
+/// `LeaseStatusResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LeaseStatusResult {
+    pub machine: String,
+    pub mode: String,
+    pub leases: Vec<LeaseView>,
+    pub fetch_error: Option<String>,
+}
+
+/// `LeaseView`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LeaseView {
+    pub agent_id: String,
+    pub role: String,
+    pub lease: Option<Lease>,
+    pub expired: bool,
+    pub expires_at: Option<String>,
+}
+
 /// `DaemonInfo.liveReload`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
