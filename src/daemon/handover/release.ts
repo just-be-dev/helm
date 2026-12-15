@@ -28,6 +28,8 @@ import { writeJsonAtomic } from "../../store/fs.ts";
 import { readProfiles } from "../../store/profiles.ts";
 import type { DaemonContext } from "../context.ts";
 import { leaseService } from "../lease/gate.ts";
+import { mailService } from "../mail/gate.ts";
+import type { DeliveredEntry } from "../mail/service.ts";
 import { normalizeRemote, projectRemoteOf } from "../projects.ts";
 import { secretsRegistryOf } from "../secrets/index.ts";
 import type { PendingState } from "../supervisor/pending.ts";
@@ -54,6 +56,11 @@ export interface HandoverFile {
 	/** The agent's `projectDir` there and its normalized remote, so the target can find its checkout. */
 	projectDir?: string;
 	projectRemote?: string;
+	/**
+	 * Forwarded messages this machine delivered (mail ledger entries by mail id): the target does not
+	 * deliver them again if they are still in the agent's inbox.
+	 */
+	mail?: Record<string, DeliveredEntry>;
 }
 
 export function handoverFilePath(ctx: DaemonContext, agentId: string): string {
@@ -128,7 +135,9 @@ export async function releaseAgent(deps: ReleaseDeps, params: HandoverReleasePar
 			branches.push(await releaseBranch(thread.id, wt, from, warnings));
 		}
 
-		// 4. Waiting messages.
+		// 4. Waiting messages. A forwarded message in delivery lands first; then what this machine
+		// delivered of the agent's inbox goes along, so the target does not deliver it again.
+		const delivered = await mailService(ctx)?.handoverEntries(agentId);
 		taken = await supervisor.takePending(agentId);
 		const pendingMessages = Object.values(taken).reduce(
 			(n, p) => n + p.inbox.length + p.deferred.length + p.reports.length,
@@ -144,6 +153,7 @@ export async function releaseAgent(deps: ReleaseDeps, params: HandoverReleasePar
 			paused,
 			branches,
 			home: ctx.paths.home,
+			...(delivered && Object.keys(delivered).length > 0 ? { mail: delivered } : {}),
 		};
 		if (agent.projectDir) {
 			handover.projectDir = agent.projectDir;

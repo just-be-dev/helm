@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, rmdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { lastAssistantText, readTranscript } from "../../pi-child/transcript.ts";
 import type { ImageRef } from "../../protocol/attachments.ts";
@@ -30,6 +30,7 @@ import {
 } from "../../protocol/thread-models.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
 import { leaseService } from "../lease/gate.ts";
+import { mailService, setMailDeliverer } from "../mail/gate.ts";
 import {
 	HANDOFF_ABOUT_MAX_CHARS,
 	HANDOFF_BODY_MAX_CHARS,
@@ -75,7 +76,7 @@ import {
 const PROGRESS_MAX_CHARS = 200;
 import { MAIN_PROFILE_ID, type ProfileChoice, type ProfileChoiceBy } from "../../protocol/profiles.ts";
 import { frameSplitPart } from "../../protocol/split.ts";
-import { loadRef, storeImages } from "../../store/attachments.ts";
+import { imagePath, loadRef, storeImages } from "../../store/attachments.ts";
 import { answerSummary } from "../../store/digest.ts";
 import { worktreePath } from "../../store/paths.ts";
 import { dispatchPiInput, gcPiDirs, leasePiDir, piChildEnv, planChildPiDir } from "../../store/pi-dirs.ts";
@@ -966,6 +967,49 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				if (images) result.images = images;
 				return result;
 			}
+			// Another machine runs the agent (its lease holder, or the machine it is handed over to):
+			// forward the message there through the state repo (mail/). A free agent nobody was handed
+			// stays refused, with the lease gate's reason.
+			if (!sup.runsHere(agent.id)) {
+				const mail = mailService(ctx);
+				const to = mail?.forwardTarget(agent.id, sup.isHandingOver(agent.id));
+				if (!mail || !to) sup.assertRunsHere(agent.id, "send it messages");
+				else {
+					const inline = images?.map((ref) => ({
+						mimeType: ref.mimeType,
+						data: readFileSync(imagePath(ctx.paths.attachments, ref)).toString("base64"),
+						...(ref.name ? { name: ref.name } : {}),
+					}));
+					await mail.forward(
+						{
+							agentId: agent.id,
+							text,
+							mode,
+							fromUser: options.fromUser,
+							messageId,
+							...(options.shownText !== undefined ? { shownText: options.shownText } : {}),
+							...(options.hold && !options.fromUser ? { hold: true } : {}),
+							...(inline ? { images: inline } : {}),
+						},
+						to,
+					);
+					sup.announceAgentMessage(
+						agent.threadId,
+						{ text: options.shownText ?? text, mode, source, messageId, ...(images ? { images } : {}) },
+						"queued",
+						to,
+					);
+					const result: AgentSendResult = {
+						agentId: agent.id,
+						threadId: agent.threadId,
+						messageId,
+						delivery: "queued",
+						forwardedTo: to,
+					};
+					if (images) result.images = images;
+					return result;
+				}
+			}
 			let delivery: AgentSendResult["delivery"];
 			try {
 				delivery = await sup.deliver(agent.threadId, {
@@ -1010,8 +1054,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	reg.register("agent.send", (params, h) => {
 		const agent = writableAgent(h, params.agentId);
 		// Viewer state (portable agents): another machine holds this agent's lease and runs it, or it is
-		// being handed over.
-		sup.assertRunsHere(agent.id, "send it messages");
+		// being handed over. sendToAgent forwards the message there, or refuses with the reason.
 		const images = storeImages(ctx.paths.attachments, params.images, ctx.config().attachments);
 		const text = messageText(params.text, "text", images.length > 0);
 		const options: Parameters<typeof sendToAgent>[2] = { fromUser: params.fromUser ?? true };
@@ -1307,8 +1350,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 
 	reg.register("thread.send", async (params, h) => {
 		const thread = scopedThread(h, params.threadId, "write");
-		// Viewer state (portable agents), as for agent.send.
-		sup.assertRunsHere(thread.agentId, "send to its threads");
+		// Viewer state (portable agents): a message to the agent itself is forwarded to the machine that
+		// runs it (sendToAgent); its threads take messages only there.
+		if (thread.role !== "agent") sup.assertRunsHere(thread.agentId, "send to its threads");
 		const text = requireString(params.text, "text");
 		const mode = params.mode !== undefined ? checkMode(params.mode) : "queue";
 		if (thread.role === "agent") {
@@ -1846,6 +1890,30 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			}
 		}
 		return result;
+	});
+
+	// Messages another machine forwarded for an agent this machine runs (mail/): delivered as the
+	// sender's helmd would have, under the same message id (so a repeat is a duplicate).
+	setMailDeliverer(ctx, async (m) => {
+		const agent = agentOrThrow(m.agentId);
+		if (!sup.runsHere(agent.id)) {
+			// Never forward it on from here: the next holder takes it from the inbox.
+			throw new HelmError(ErrorCode.Unavailable, `agent ${agent.id} does not run on this machine now`);
+		}
+		const images = m.images?.length ? storeImages(ctx.paths.attachments, m.images, ctx.config().attachments) : [];
+		try {
+			await sendToAgent(agent, m.text, {
+				mode: m.mode,
+				fromUser: m.fromUser,
+				messageId: m.messageId,
+				...(m.shownText !== undefined ? { shownText: m.shownText } : {}),
+				...(m.hold ? { hold: true } : {}),
+				...(images.length > 0 ? { images } : {}),
+			});
+		} catch (error) {
+			// PiError: helmd kept it for the agent's next run, so it was delivered.
+			if (!(error instanceof HelmError && error.code === ErrorCode.PiError)) throw error;
+		}
 	});
 
 	return {

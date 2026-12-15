@@ -808,9 +808,26 @@ ready ("unlock 1Password"), a listed login (`logins`) not made here.
 remote holding `leases/<agent>.json` (`{ holder, epoch, since, heartbeat, handoverTo? }`). A move
 is a commit on the fetched tip pushed without force: a rejected push means another machine moved
 first (compare-and-swap, no server). The holder heartbeats every 5 minutes; a lease expires after
-15. A machine without the lease is a **viewer**: the lease gate refuses sends and starts for the
-agent and no schedule fires there. `helm agent acquire --force` takes an expired lease. Without a
-state remote leases are `local` and everything runs here as before.
+15. A machine without the lease is a **viewer**: the lease gate refuses starts and sends to the
+agent's threads, and no schedule fires there; a message to the agent itself is forwarded (below).
+`helm agent acquire --force` takes an expired lease. Without a state remote leases are `local` and
+everything runs here as before.
+
+*Forwarded messages* (`src/daemon/mail/`). `agent.send`, and every other send to an agent (needs-you
+answers, messages and handoffs between agents), on a viewer writes the message to the agent's inbox branch `inbox/<agentId>` on the state
+remote (one file per message, named by a ULID and the sender; images inline) and returns `queued`
+with `forwardedTo: <holder>`; `agent.message` carries the same field. During a handover from here
+or after a release to a machine, it goes to the inbox too and the next holder takes it. A free
+agent nobody was handed is still refused. Every helmd that holds agents polls the mailbox tips with
+one `git ls-remote` every 4 s (and on a send, a relay or an acquire), fetches only a box whose tip
+moved, delivers each message as a local send under the sender's message id, records the mail id in
+`run/mail.json` (machine-local) before removing the file with a compare-and-swap push, and never
+delivers a recorded id again. `handover.json` carries those records to the next holder. The
+holder relays the agent's `agent.reply` events that answer a forwarded message into the sender's
+`replies/<machineId>` branch; the sender's helmd (polling while it waits on a reply, up to a day)
+publishes them as its own `agent.reply`, so Orchestrator there shows the message answered. Measured
+with two local helmds and a bare repo at a 100 ms poll: delivered in ~0.5 s, the reply on the viewer
+in ~1.4 s; at the default 4 s poll, expect up to ~4 s each way plus the push and fetch.
 
 With a remote, helmd acts only for the agents whose lease it holds (`actsHere`): at start, after a
 claim, and in every background path (leftover runs settled, restart recovery, waiting messages,

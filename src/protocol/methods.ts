@@ -748,6 +748,11 @@ export const AgentSendResult = MutableStruct({
 	duplicate: Schema.optionalKey(Schema.Boolean),
 	/** The stored images of the message, when it had any (also in `agent.message`). */
 	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
+	/**
+	 * Another machine holds the agent: the message was forwarded to it through the state repo (see
+	 * `AgentMessageEvent.forwardedTo`); its holder delivers it and the reply comes back as `agent.reply`.
+	 */
+	forwardedTo: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "AgentSendResult" });
 export interface AgentSendResult extends Schema.Schema.Type<typeof AgentSendResult> {}
 

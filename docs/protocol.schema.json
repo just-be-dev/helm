@@ -2926,6 +2926,9 @@
 					"items": {
 						"$ref": "#/$defs/ImageRef"
 					}
+				},
+				"forwardedTo": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -3081,6 +3084,9 @@
 					"items": {
 						"$ref": "#/$defs/ImageRef"
 					}
+				},
+				"forwardedTo": {
+					"type": "string"
 				},
 				"toAgentId": {
 					"type": "string"
@@ -14437,6 +14443,9 @@
 					"items": {
 						"$ref": "#/$defs/ImageRef"
 					}
+				},
+				"forwardedTo": {
+					"type": "string"
 				}
 			},
 			"required": [
