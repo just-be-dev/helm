@@ -101,5 +101,12 @@ export const LocalConfig = MutableStruct({
 	 * `src/daemon/projects.ts`) to this machine's checkout path (`~` allowed).
 	 */
 	projects: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+	/**
+	 * Model provider map (`src/protocol/provider-map.ts`): a provider named in synced settings to the
+	 * provider that runs its models on this machine, e.g. `{ "anthropic": "pi-sub-anthropic" }`.
+	 */
+	providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+	/** Mapped "provider/id" to the id that provider uses instead, e.g. `{ "pi-sub-anthropic/claude-haiku-5-5": "claude-haiku-4-5" }`. */
+	modelIds: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 }).annotate({ identifier: "LocalConfig" });
 export interface LocalConfig extends Schema.Schema.Type<typeof LocalConfig> {}

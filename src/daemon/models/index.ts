@@ -7,13 +7,15 @@
  */
 
 import { execFile } from "node:child_process";
-import { ENV } from "../../protocol/env.ts";
 import { formatModelRef, parseModelRef } from "../../protocol/config.ts";
+import { ENV } from "../../protocol/env.ts";
 import { forbidden, invalidParams, notFound } from "../../protocol/errors.ts";
 import { type Agent, THINKING_LEVELS, type ThinkingLevel, type ThreadModelChoice } from "../../protocol/model.ts";
-import { sameModel } from "../../protocol/thread-models.ts";
 import { type ModelsListResult, parsePiModelTable } from "../../protocol/models.ts";
 import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
+import { mapModelRef } from "../../protocol/provider-map.ts";
+import { sameModel } from "../../protocol/thread-models.ts";
+import { loadProviderMap } from "../../store/config.ts";
 import { profileChildEnv, readProfiles } from "../../store/profiles.ts";
 import type { DaemonPlugin } from "../context.ts";
 
@@ -114,7 +116,13 @@ export function modelsPlugin(options: ModelsPluginOptions = {}): DaemonPlugin {
 				available = await result;
 			}
 			if (available.error) throw invalidParams(`cannot check the models of profile ${profileId}: ${available.error}`);
-			const known = available.models.find((m) => m.provider === ref.provider && m.name === ref.id);
+			// Allowed by its neutral name; this machine's provider map (config.local.json) decides what runs it.
+			const runs = mapModelRef(
+				ref,
+				loadProviderMap(ctx.paths.configLocal),
+				available.models.map((m) => m.id),
+			).ref;
+			const known = available.models.find((m) => m.provider === runs.provider && m.name === runs.id);
 			if (!known) {
 				// The same model id on another provider the profile has credentials for (e.g. pi-sub-anthropic).
 				const elsewhere = available.models.filter((m) => m.name === ref.id).map((m) => m.id);

@@ -24,6 +24,8 @@ export interface HelmPaths {
 	history: string;
 	/** One line per `history.search` / `history.read` call, to see how agents use them. */
 	historyLog: string;
+	/** Cached `pi --list-models` ("provider/id" lines) for the provider map's id fallback; local, derived. */
+	piModelsCache: string;
 	runDir: string;
 	socket: string;
 	pid: string;
@@ -122,6 +124,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		machine: join(home, "machine.json"),
 		history: join(home, "history.db"),
 		historyLog: join(home, "history-calls.jsonl"),
+		piModelsCache: join(runDir, "pi-models.json"),
 		runDir,
 		socket: socketOverride && socketOverride.length > 0 ? resolve(socketOverride) : join(runDir, "helm.sock"),
 		pid: join(runDir, "helmd.pid"),

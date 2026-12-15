@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 /**
  * The `helm` command. `bin/helm` runs this file (from src/ in a checkout, dist/ when installed).
  *
@@ -33,6 +34,7 @@
  *   helm browser install|uninstall|status [--json]
  *   helm network retry [thread] [--json]
  *   helm state init [--remote url] | clone <url> [--force] | status | sync [--json]
+ *   helm config providers [list] | set <provider> <runs-through> | unset <provider> [--json]
  *   helm doctor [--json]
  */
 
@@ -72,7 +74,7 @@ import {
 	threadsCommand,
 	worktreesCommand,
 } from "./commands.ts";
-import { installService } from "./systemd.ts";
+import { configCommand } from "./config-providers.ts";
 import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop, parseRestartAt } from "./daemon.ts";
 import { openDispatch } from "./dispatch.ts";
 import { doctorCommand } from "./doctor.ts";
@@ -82,6 +84,7 @@ import { profileCommand } from "./profiles.ts";
 import { reviewCommand } from "./review.ts";
 import { routingCommand } from "./routing.ts";
 import { stateCommand } from "./state.ts";
+import { installService } from "./systemd.ts";
 
 export const USAGE = `helm: one thread for many agents, built on Pi.
 
@@ -169,6 +172,7 @@ Usage:
                                 make ~/.helm a git state repo in place, so agents can move between machines
   helm state clone <url>        join an existing state repo on another machine [--force: helmd running]
   helm state status|sync        where it stands / commit, merge the remote's changes, push
+  helm config providers         this machine's model provider map (set anthropic pi-sub-anthropic | unset anthropic)
   helm doctor                   check pi, node, helmd, models, and classifier credentials
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
   helm orchestrator status|stop the Orchestrator that helmd hosts for the Helm app (stop hands it to the terminal)
@@ -720,6 +724,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 				...(values.remote !== undefined ? { remote: values.remote } : {}),
 			});
 		}
+		case "config":
+			return configCommand(io, rest, { json });
 		case "doctor":
 			expectArgs(rest, 0, "helm doctor [--json]");
 			return doctorCommand(io, { json });

@@ -14,8 +14,8 @@ import { helmVersion } from "../protocol/version.ts";
 import { type LoadedConfig, loadConfig } from "../store/config.ts";
 import { EventLog } from "../store/event-log.ts";
 import { ensureDir, writeFileAtomic } from "../store/fs.ts";
-import { type HelmPaths, helmPaths, MAX_SOCKET_PATH_BYTES, resolveHelmHome } from "../store/paths.ts";
 import { migrateAgents } from "../store/migrate-agents.ts";
+import { type HelmPaths, helmPaths, MAX_SOCKET_PATH_BYTES, resolveHelmHome } from "../store/paths.ts";
 import { migrateLegacyProfiles, migrateProfilesSplit } from "../store/profiles.ts";
 import { RoutingLog } from "../store/routing-log.ts";
 import { HelmStore } from "../store/store.ts";
@@ -26,6 +26,7 @@ import { Lifecycle } from "./lifecycle.ts";
 import { acquirePidLock, DaemonAlreadyRunningError, probeSocket } from "./lock.ts";
 import { createFileLogger, type Logger } from "./log.ts";
 import { NetworkMonitor, type NetworkMonitorOptions } from "./network.ts";
+import { type ListPiModels, ProviderMapper } from "./provider-map.ts";
 import { HandlerRegistry } from "./registry.ts";
 import { redactDeep } from "./secrets/redact.ts";
 import { HelmServer } from "./server.ts";
@@ -37,6 +38,8 @@ export interface StartDaemonOptions {
 	env?: NodeJS.ProcessEnv;
 	plugins?: DaemonPlugin[];
 	piChildFactory?: PiChildFactory;
+	/** Runs `pi --list-models` for the provider map's id fallback (`provider-map.ts`); tests inject it. */
+	listPiModels?: ListPiModels;
 	/**
 	 * A restart's timeouts (tests): waiting for a quiet moment, pausing, then stopping. Default
 	 * `QUIET_WAIT_MS`, `PAUSE_TIMEOUT_MS`, `STOP_TIMEOUT_MS`.
@@ -206,6 +209,15 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			},
 		});
 
+		const providerMapper = new ProviderMapper({
+			configLocal: paths.configLocal,
+			cachePath: paths.piModelsCache,
+			runDir: paths.runDir,
+			log,
+			env,
+			...(options.listPiModels ? { listModels: options.listPiModels } : {}),
+		});
+		void providerMapper.refresh();
 		const ctx: DaemonContext = {
 			info,
 			paths,
@@ -215,7 +227,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 			handlers,
 			tokens,
 			log,
-			piChildFactory: options.piChildFactory ?? createPiChild,
+			piChildFactory: providerMapper.wrap(options.piChildFactory ?? createPiChild),
 			config: () => loaded.config,
 			configWarnings: () => loaded.warnings,
 			reloadConfig: () => {
