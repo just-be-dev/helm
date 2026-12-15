@@ -9411,6 +9411,9 @@
 				"manifest": {
 					"type": "string"
 				},
+				"transcript": {
+					"type": "string"
+				},
 				"decisionsNeedYou": {
 					"type": "boolean"
 				}
@@ -9568,6 +9571,43 @@
 			],
 			"additionalProperties": true
 		},
+		"VideoSegmentKind": {
+			"type": "string",
+			"enum": [
+				"voiceover",
+				"caption",
+				"on-screen"
+			]
+		},
+		"VideoSegment": {
+			"type": "object",
+			"properties": {
+				"start": {
+					"type": "number"
+				},
+				"end": {
+					"type": "number"
+				},
+				"text": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/VideoSegmentKind"
+				},
+				"scene": {
+					"type": "string"
+				},
+				"speaker": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"start",
+				"end",
+				"text"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactVideoInfo": {
 			"type": "object",
 			"properties": {
@@ -9596,6 +9636,12 @@
 					"type": "array",
 					"items": {
 						"$ref": "#/$defs/VideoScene"
+					}
+				},
+				"transcript": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/VideoSegment"
 					}
 				}
 			},
@@ -10045,6 +10091,28 @@
 			],
 			"additionalProperties": true
 		},
+		"VideoTranscriptMark": {
+			"type": "object",
+			"properties": {
+				"segment": {
+					"type": "number"
+				},
+				"last": {
+					"type": "number"
+				},
+				"quote": {
+					"type": "string"
+				},
+				"edit": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"segment",
+				"quote"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactVideoMark": {
 			"type": "object",
 			"properties": {
@@ -10068,6 +10136,9 @@
 				},
 				"snapshot": {
 					"$ref": "#/$defs/ImageRef"
+				},
+				"transcript": {
+					"$ref": "#/$defs/VideoTranscriptMark"
 				}
 			},
 			"required": [
@@ -10193,6 +10264,9 @@
 								},
 								"snapshot": {
 									"$ref": "#/$defs/ImageAttachment"
+								},
+								"transcript": {
+									"$ref": "#/$defs/VideoTranscriptMark"
 								}
 							},
 							"required": [

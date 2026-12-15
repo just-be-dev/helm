@@ -20,7 +20,9 @@ import {
 	type ArtifactCommentReply,
 	type ArtifactCommentTarget,
 	type ArtifactReplyProposal,
+	type ArtifactVersion,
 	type ArtifactVideoMark,
+	type VideoTranscriptMark,
 } from "../protocol/artifacts.ts";
 import type { ImageRef } from "../protocol/attachments.ts";
 import { ErrorCode, HelmError, invalidParams, invalidState, notFound } from "../protocol/errors.ts";
@@ -141,8 +143,12 @@ export function saveComment(
 	const L = ARTIFACT_COMMENT_LIMITS;
 	const id = checkString(c.id, "comment.id", L.maxIdChars, true);
 	if (!COMMENT_ID.test(id)) throw invalidParams("comment.id may hold only letters, digits, - and _");
-	const text = checkString(c.text, "comment.text", L.maxTextChars, true).trim();
+	// A transcript edit says what it wants in its new text: its note may be empty.
+	const edits =
+		typeof (c.video as { transcript?: { edit?: unknown } } | null | undefined)?.transcript?.edit === "string";
+	const text = checkString(c.text, "comment.text", L.maxTextChars, !edits).trim();
 	const kind = checkKind(c.kind);
+	if (edits && kind === "question") throw invalidParams("a transcript edit is a comment, not a question");
 	const comments = readComments(cp, artifact.id);
 	const at = comments.findIndex((x) => x.id === id);
 	const time = now.toISOString();
@@ -220,6 +226,40 @@ function checkVideoMark(
 	if (m.snapshot !== undefined && m.snapshot !== null) {
 		if (!storeSnapshot) throw invalidParams("comment.video.snapshot cannot be stored here");
 		out.snapshot = storeSnapshot(m.snapshot);
+	}
+	if (m.transcript !== undefined && m.transcript !== null)
+		out.transcript = checkTranscriptMark(m.transcript, v, version);
+	return out;
+}
+
+/**
+ * A transcript mark against the version's transcript: its segments exist, the quote is in their
+ * text (joined with spaces), and an edit's new text is there and differs from the old.
+ */
+function checkTranscriptMark(value: unknown, v: ArtifactVersion, version: number): VideoTranscriptMark {
+	const segments = v.video?.transcript ?? [];
+	const L = ARTIFACT_COMMENT_LIMITS;
+	if (typeof value !== "object" || value === null) throw invalidParams("comment.video.transcript must be an object");
+	const t = value as Record<string, unknown>;
+	const index = (x: unknown): x is number =>
+		typeof x === "number" && Number.isInteger(x) && x >= 0 && x < segments.length;
+	if (!index(t.segment))
+		throw invalidParams(`comment.video.transcript.segment is not a segment of v${version}'s transcript`);
+	const last = t.last ?? t.segment;
+	if (!index(last) || last < t.segment) throw invalidParams("comment.video.transcript.last must be a later segment");
+	const quote = checkString(t.quote, "comment.video.transcript.quote", L.maxQuoteChars, true);
+	const said = segments
+		.slice(t.segment, last + 1)
+		.map((s) => s.text)
+		.join(" ");
+	if (!said.includes(quote.trim())) throw invalidParams("comment.video.transcript.quote is not in the segment's text");
+	const out: VideoTranscriptMark = { segment: t.segment, quote: quote.trim() };
+	if (last !== t.segment) out.last = last;
+	if (t.edit !== undefined && t.edit !== null) {
+		const edit = checkString(t.edit, "comment.video.transcript.edit", L.maxTextChars, false).trim();
+		if (last !== t.segment) throw invalidParams("a transcript edit changes one segment");
+		if (edit === said.trim()) throw invalidParams("comment.video.transcript.edit is the same as the text");
+		out.edit = edit;
 	}
 	return out;
 }

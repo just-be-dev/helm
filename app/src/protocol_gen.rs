@@ -356,6 +356,7 @@ pub struct ArtifactVideoInfo {
     pub poster: Option<String>,
     pub manifest: Option<String>,
     pub scenes: Vec<VideoScene>,
+    pub transcript: Vec<VideoSegment>,
 }
 
 /// `ArtifactVideoMark`.
@@ -369,6 +370,7 @@ pub struct ArtifactVideoMark {
     pub range: Option<VideoRange>,
     pub scene: Option<String>,
     pub snapshot: Option<ImageRef>,
+    pub transcript: Option<VideoTranscriptMark>,
 }
 
 /// `AvailableModel`.
@@ -1831,6 +1833,28 @@ pub struct VideoScene {
 pub struct VideoSceneSource {
     pub file: String,
     pub line: Option<u32>,
+}
+
+/// `VideoSegment`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoSegment {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+    pub kind: Option<String>,
+    pub scene: Option<String>,
+    pub speaker: Option<String>,
+}
+
+/// `VideoTranscriptMark`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VideoTranscriptMark {
+    pub segment: f64,
+    pub last: Option<f64>,
+    pub quote: String,
+    pub edit: Option<String>,
 }
 
 /// `WorkContext`.

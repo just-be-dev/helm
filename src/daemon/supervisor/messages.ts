@@ -11,6 +11,8 @@ import {
 	type Artifact,
 	type ArtifactComment,
 	type ArtifactVersion,
+	type VideoSegment,
+	type VideoTranscriptMark,
 	artifactLink,
 	type DecisionAnswer,
 	type DecisionBlock,
@@ -311,6 +313,55 @@ export function videoPlace(mark: NonNullable<ArtifactComment["video"]>, version?
 	return `${when} (${facts.join(", ")})${region}`;
 }
 
+/** The segments a transcript mark is on, from the version (absent in old or foreign versions). */
+function markSegments(t: VideoTranscriptMark, version?: ArtifactVersion): VideoSegment[] {
+	return version?.video?.transcript?.slice(t.segment, (t.last ?? t.segment) + 1) ?? [];
+}
+
+/** `voiceover`, `caption`, `on-screen text`, or `transcript line` when the kinds differ or are unknown. */
+function segmentKind(segments: readonly VideoSegment[]): string {
+	const kinds = new Set(segments.map((s) => s.kind));
+	const [kind] = kinds;
+	if (kinds.size !== 1 || kind === undefined) return "transcript line";
+	return kind === "on-screen" ? "on-screen text" : kind;
+}
+
+/** `from 0:12.0 to 0:18.0 (scene prompt, Film.ts:140; segment 4)`: a transcript mark's place. */
+function transcriptWhen(mark: NonNullable<ArtifactComment["video"]>, version?: ArtifactVersion): string {
+	const t = mark.transcript as VideoTranscriptMark;
+	const facts: string[] = [];
+	if (mark.scene) {
+		const scene = version?.video?.scenes?.find((s) => s.id === mark.scene);
+		facts.push(`scene ${mark.scene}`);
+		if (scene?.source) facts.push(scene.source.line ? `${scene.source.file}:${scene.source.line}` : scene.source.file);
+	}
+	facts.push(t.last !== undefined ? `segments ${t.segment + 1}–${t.last + 1}` : `segment ${t.segment + 1}`);
+	const r = mark.range ?? { start: mark.t, end: mark.t };
+	return `from ${videoClock(r.start)} to ${videoClock(r.end)} (${facts.join(", ")})`;
+}
+
+const inQuotes = (text: string): string => `"${truncateText(text.replace(/\s+/g, " ").trim(), COMMENT_QUOTE_CHARS)}"`;
+
+/**
+ * A transcript comment's or edit's head line: `On v1, voiceover from 0:12.0 to 0:18.0 (scene
+ * prompt, segment 4), on "…":`, or for an edit `Transcript edit on v1: change the voiceover from
+ * 0:12.0 to 0:18.0 (…) from "…" to "…".`
+ */
+export function transcriptPlace(
+	mark: NonNullable<ArtifactComment["video"]>,
+	version: ArtifactVersion | undefined,
+	label: string,
+	versionName: string,
+): string {
+	const t = mark.transcript as VideoTranscriptMark;
+	const kind = segmentKind(markSegments(t, version));
+	const when = transcriptWhen(mark, version);
+	if (t.edit === undefined) return `${label} ${versionName}, ${kind} ${when}, on ${inQuotes(t.quote)}:`;
+	const to = t.edit ? `to ${inQuotes(t.edit)}` : "to nothing (remove it)";
+	const head = label === "On" ? `Transcript edit on ${versionName}` : `${label} ${versionName}, a transcript edit`;
+	return `${head}: change the ${kind} ${when} from ${inQuotes(t.quote)} ${to}.`;
+}
+
 const indent = (text: string): string[] =>
 	text
 		.trim()
@@ -331,6 +382,10 @@ function commentPlace(
 			: c.proposedIn
 				? `A change you proposed in your answer to question \`${c.proposedIn.commentId}\`, accepted by the user, on`
 				: "On";
+	if (c.video?.transcript) {
+		const version = artifact.versions?.find((v) => v.version === c.version);
+		return [`${numbered}${transcriptPlace(c.video, version, label, `v${c.version}${old}`)}`];
+	}
 	if (c.video) {
 		const version = artifact.versions?.find((v) => v.version === c.version);
 		const snap = c.video.snapshot ? " (snapshot attached)" : "";
@@ -397,7 +452,8 @@ export function artifactCommentsMessage(input: {
 	const section = (list: readonly CommentForMessage[], question: boolean): void => {
 		for (const c of list) {
 			n++;
-			lines.push("", ...commentPlace(c, artifact, `${n}. `, question), "", ...indent(c.text));
+			lines.push("", ...commentPlace(c, artifact, `${n}. `, question));
+			if (c.text.trim()) lines.push("", ...indent(c.text));
 		}
 	};
 	if (mixed) lines.push("", "## Comments: revise the document for these");
@@ -409,7 +465,11 @@ export function artifactCommentsMessage(input: {
 		lines.push(
 			"",
 			artifact.kind === "video"
-				? `Revise the video for ${these}: re-render it and publish the new version with artifact_publish (kind video) and the same id (\`${artifact.id}\`), with the scene manifest and a note saying what changed, per comment time. The attached snapshots are the frames the comments point at, in order (a region is drawn on them). If a comment needs no change, say why in your reply.`
+				? `Revise the video for ${these}: re-render it and publish the new version with artifact_publish (kind video) and the same id (\`${artifact.id}\`), with the scene manifest and a note saying what changed, per comment time. The attached snapshots are the frames the comments point at, in order (a region is drawn on them). If a comment needs no change, say why in your reply.${
+						comments.some((c) => c.video?.transcript?.edit !== undefined)
+							? " A transcript edit gives the exact new words for that line: change the narration (re-voice it) or caption to them, let the timing follow the new line, re-render, and publish with the updated transcript in the manifest. The published version stays as it was."
+							: ""
+					}`
 				: `Revise the document for ${these}, then publish the new version with artifact_publish and the same id (\`${artifact.id}\`), with a note saying what changed. The quotes are the markdown source of the version named; find them there. If a comment needs no change, say why in your reply.`,
 		);
 	}
