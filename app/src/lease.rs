@@ -1,6 +1,7 @@
 //! Portable agents in the app (P0-16): which machine holds each agent (`lease.status`, kept fresh
 //! by `lease.changed` events), the holder on each sidebar row, the epoch in an agent's settings,
-//! the banner on an agent held elsewhere with "Switch here" (`lease.acquire`), and the machine
+//! the banner on an agent held elsewhere with "Switch here" (`handover.acquire`: the lease, then
+//! worktrees, waiting messages and paused threads, as `helm agent acquire`), and the machine
 //! policy of a profile (a lock and a machine list in the profile editor).
 //!
 //! Without a state remote helmd answers `mode: "local"`: every agent is held here, and the app
@@ -29,7 +30,7 @@ pub struct Leases {
     pub mode: String,
     pub views: HashMap<String, LeaseView>,
     pub loading: bool,
-    /// The agent a `lease.acquire` is running for.
+    /// The agent a `handover.acquire` is running for.
     pub busy: Option<String>,
     pub error: Option<String>,
     /// The profile whose machine-policy dropdown is open.
@@ -117,7 +118,8 @@ impl App {
         self.leases.views = r.leases.into_iter().map(|v| (v.agent_id.clone(), v)).collect();
     }
 
-    /// "Switch here": take the lease of `agent` (a forced takeover when it expired).
+    /// "Switch here": acquire `agent` here (a forced takeover when its lease expired). Not the bare
+    /// `lease.acquire`: that takes only the lease and leaves the threads paused on the old paths.
     pub fn acquire_lease(&mut self, agent: &str) {
         if self.leases.busy.is_some() {
             return;
@@ -125,7 +127,7 @@ impl App {
         let force = self.leases.view(agent).is_some_and(|v| v.expired);
         self.leases.busy = Some(agent.to_string());
         self.leases.error = None;
-        self.call_public("lease.acquire", json!({ "agentId": agent, "force": force }), |s, _, reply| {
+        self.call_public("handover.acquire", json!({ "agentId": agent, "force": force }), |s, _, reply| {
             s.leases.busy = None;
             match reply {
                 Ok(_) => s.load_leases(false),

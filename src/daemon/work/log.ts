@@ -6,6 +6,7 @@
  * each agent, thread names), so the live listener and the backfill from `events.jsonl` share it.
  */
 
+import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { Digest, Thread } from "../../protocol/model.ts";
@@ -18,8 +19,8 @@ import {
 	type WorkLogKind,
 } from "../../protocol/work.ts";
 import { ensureDir, isNotFound, writeFileAtomic } from "../../store/fs.ts";
-import { agentPaths, type HelmPaths } from "../../store/paths.ts";
 import { LegacyIds } from "../../store/migrate-agents.ts";
+import { agentPaths, type HelmPaths } from "../../store/paths.ts";
 import { isAgentThreadId } from "../../store/store.ts";
 
 /** Cut text to `max` characters on a word boundary when one is near, marking the cut. */
@@ -222,20 +223,50 @@ export class WorkLogExtractor {
 	}
 }
 
-/** One agent's log file, cached in memory once read. */
+/** A short tag for a machine id (`-k3x9`), so work-log ids made on two machines never collide. */
+export function machineTag(machineId: string | undefined): string {
+	if (!machineId) return "";
+	const n = createHash("sha256").update(machineId).digest().readUInt32BE(0);
+	return `-${(n % 36 ** 4).toString(36).padStart(4, "0")}`;
+}
+
+/**
+ * One agent's log file, cached in memory once read.
+ *
+ * Entries come with the seq of the event that made them, but event seqs are per machine: once an
+ * agent moved (portable agents), the log holds another machine's higher seqs. `append` keeps the
+ * log's seqs increasing by shifting a batch past the last one, and ends every id with this
+ * machine's tag (`e601-k3x9`), so ids stay unique when two machines' logs merge.
+ */
 export class WorkLog {
 	private entries: WorkLogEntry[] | undefined;
 	private readonly path: string;
 	private readonly dir: string;
 	private readonly max: number;
 	private readonly home: string;
+	private readonly tag: string;
+	/** The highest event seq appended by this process: an event seen twice is logged once. */
+	private lastEventSeq = 0;
 
-	constructor(paths: HelmPaths, agentId: string, options: { max?: number } = {}) {
+	constructor(paths: HelmPaths, agentId: string, options: { max?: number; machineId?: string } = {}) {
 		this.home = paths.home;
 		const p = agentPaths(paths, agentId);
 		this.path = p.workLog;
 		this.dir = p.workDir;
 		this.max = options.max ?? WORK_LOG_MAX;
+		this.tag = machineTag(options.machineId);
+	}
+
+	/** `entries` (made from events), numbered after seq `last` and tagged with this machine. */
+	private stamp(entries: readonly WorkLogEntry[], last: number): WorkLogEntry[] {
+		if (entries.length === 0) return [];
+		const first = Math.min(...entries.map((e) => e.seq));
+		const shift = first > last ? 0 : last + 1 - first;
+		if (shift === 0 && this.tag === "") return [...entries];
+		return entries.map((e) => {
+			const seq = e.seq + shift;
+			return { ...e, id: `${e.id.replace(/^e\d+/, `e${seq}`)}${this.tag}`, seq };
+		});
 	}
 
 	/** True when the file exists (a backfill has run or entries were logged). */
@@ -262,9 +293,10 @@ export class WorkLog {
 	append(entries: readonly WorkLogEntry[]): void {
 		if (entries.length === 0) return;
 		const all = this.load();
-		const last = this.lastSeq();
-		const fresh = entries.filter((e) => e.seq > last);
-		if (fresh.length === 0) return;
+		const unseen = entries.filter((e) => e.seq > this.lastEventSeq);
+		if (unseen.length === 0) return;
+		this.lastEventSeq = Math.max(...unseen.map((e) => e.seq));
+		const fresh = this.stamp(unseen, this.lastSeq());
 		ensureDir(this.dir);
 		appendFileSync(this.path, fresh.map((e) => `${JSON.stringify(e)}\n`).join(""));
 		this.existed = true;
@@ -274,7 +306,8 @@ export class WorkLog {
 
 	/** Write the whole log (a backfill), trimmed. */
 	replace(entries: readonly WorkLogEntry[]): void {
-		this.entries = [...entries];
+		this.entries = this.stamp(entries, 0);
+		this.lastEventSeq = Math.max(0, ...entries.map((e) => e.seq));
 		this.trim(true);
 	}
 

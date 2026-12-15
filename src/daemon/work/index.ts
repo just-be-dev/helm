@@ -29,9 +29,10 @@ import {
 	type WorkSummarizeResult,
 	type WorkSummary,
 } from "../../protocol/work.ts";
-import { missingLogin, profileChildEnv } from "../../store/profiles.ts";
 import { ensureDir, readJson, writeFileAtomic, writeJsonAtomic } from "../../store/fs.ts";
+import { readMachine } from "../../store/machine.ts";
 import { agentPaths } from "../../store/paths.ts";
+import { missingLogin, profileChildEnv } from "../../store/profiles.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import { errorMessage } from "../supervisor/util.ts";
@@ -114,12 +115,21 @@ export class RecentWork {
 		}
 	}
 
+	/** This machine's id (machine.json), for machine-unique work-log ids; none before helmd wrote it. */
+	private machineId(): string | undefined {
+		try {
+			return readMachine(this.ctx.paths.machine)?.id;
+		} catch {
+			return undefined;
+		}
+	}
+
 	private state(agentId: string): AgentWork {
 		let s = this.agents.get(agentId);
 		if (!s) {
 			const summary = readJson<WorkSummary>(agentPaths(this.ctx.paths, agentId).workSummary);
 			s = {
-				log: new WorkLog(this.ctx.paths, agentId),
+				log: new WorkLog(this.ctx.paths, agentId, { machineId: this.machineId() }),
 				summary,
 				lastAttempt: summary ? Date.parse(summary.updatedAt) || 0 : 0,
 			};

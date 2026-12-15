@@ -236,8 +236,11 @@ describe("handover.release", () => {
 			(e: HelmError) => e.code === ErrorCode.Unavailable && /cannot push helm\/board\/work/.test(e.message),
 		);
 		assert.equal(h.supervisor.isHandingOver("board"), false);
-		await waitFor(() => h?.ctx.store.getThread(started.thread)?.state === "running");
-		assert.equal(h.ctx.store.getThread(started.thread)?.pause, undefined);
+		// Resumed here: the resume note gets a quick answer, so the run may be over by the next poll.
+		await waitFor(() => {
+			const t = h?.ctx.store.getThread(started.thread);
+			return t && t.pause === undefined && (t.state === "running" || t.state === "idle");
+		});
 		const status = await h.client.request("lease.status", { agentId: "board", fetch: false });
 		assert.equal(status.leases[0]?.role, "holder");
 		assert.equal(existsSync(join(b.home, "agents", "board", "handover.json")), false);
