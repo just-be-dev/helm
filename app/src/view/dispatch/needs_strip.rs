@@ -257,7 +257,7 @@ pub(in crate::view) fn need_sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
             Button::new("Open conversation")
                 .variant(ButtonVariant::GhostMuted)
                 .control_size(ControlSize::Small)
-                .icon(&crate::feed::CONVERSATION)
+                .icon(&crate::feed::OPEN)
                 .help("The captain's conversation, at the turn that asked this")
                 .on_press(move |s: &mut App| s.open_need_source(&cid3, &source))
                 .build(k)
