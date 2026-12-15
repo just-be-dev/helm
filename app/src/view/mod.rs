@@ -119,6 +119,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     usage_card::layer(s, k, &mut layer);
     crate::lightbox::layer(s, k, cx, &mut layer);
     layer.extend(crate::annotate::floating(s, k, cx));
+    crate::annotate::doc_popover(s, k, cx, &mut layer);
     // A select is a card in the Orchestrator feed (`view/dispatch/pick_card.rs`), not a sheet.
     for dialog in s.dispatch.dialogs.iter().filter(|d| d.method != "select").take(1) {
         dialog_sheet(s, k, dialog, &mut layer);

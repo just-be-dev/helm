@@ -169,7 +169,9 @@ fn state_carries_over() {
     let frac = before.offset / before.max;
     assert!((frac - 0.5).abs() < 0.02, "{before:?}");
 
-    press(&mut rt, "artifact-expand");
+    // By keyboard: a press on the button would be a press outside the open composer, which closes it.
+    rt.key(toggle());
+    settle(&mut rt);
     assert!(expanded(&rt));
     let after = rt.state.artifacts.full.seen.get();
     assert!(after.full, "the expanded scroll view reported in");
@@ -319,4 +321,36 @@ fn video_fit_math() {
     assert_eq!(b.side, None);
     let c = video_fit([640.0, 500.0], 16.0 / 9.0, 100.0);
     assert!(c.frame_w / (16.0 / 9.0) + 100.0 + FEEDBACK_MIN_H <= 500.0, "{c:?}");
+}
+
+/// "Comment on document" floats under its button, inside the window, however far the document
+/// is scrolled; the draft saves as before and a press outside closes it.
+#[test]
+fn the_document_comment_floats_under_its_button() {
+    let mut rt = app();
+    rt.update(|s, _| s.artifacts.full.on = true);
+    settle(&mut rt);
+    rt.update(|_, tx| tx.scroll_to_instant(SCROLL_KEY, 0.0, 100000.0));
+    settle(&mut rt);
+    assert!(rt.state.artifacts.full.seen.get().offset > 200.0, "scrolled far down");
+    press(&mut rt, "comment-note");
+    let (bx, by) = rt.find("comment-note").expect("the button");
+    let (px, py) = rt.find(crate::annotate::DOC_POPOVER_KEY).expect("the popover is on screen");
+    assert!(px >= 0.0 && py >= 0.0 && px < 1400.0 && py < 900.0, "({px}, {py}) inside the window");
+    assert!(py > by && py - by < 200.0, "under the button: {py} vs {by}");
+    assert!((px - bx).abs() < 400.0, "near the button: {px} vs {bx}");
+    assert!(rt.find("comment-add").is_some());
+    rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().notes.composer.as_mut().unwrap().field = TextEdit::new("Say who it is for."));
+    settle(&mut rt);
+    press(&mut rt, "comment-add");
+    let n = &rt.state.artifacts.panel.as_ref().unwrap().notes;
+    assert!(n.comments.iter().any(|c| c.text == "Say who it is for."));
+    assert!(rt.find(crate::annotate::DOC_POPOVER_KEY).is_none());
+    press(&mut rt, "comment-note");
+    assert!(rt.find(crate::annotate::DOC_POPOVER_KEY).is_some());
+    rt.pointer_move(300.0, 500.0);
+    rt.pointer_down(300.0, 500.0);
+    rt.pointer_up(300.0, 500.0);
+    settle(&mut rt);
+    assert!(rt.state.artifacts.panel.as_ref().unwrap().notes.composer.is_none(), "a press outside closes it");
 }

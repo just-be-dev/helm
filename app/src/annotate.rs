@@ -23,7 +23,7 @@
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use rune::{Cx, El, Icon, SelectionChange, TextEdit, TextSelection, Tx, col, row, text};
+use rune::{Align, Cx, El, Icon, SelectionChange, Side, TextEdit, TextSelection, Tx, col, row, text};
 use rune_kit::markdown::{Block, Case, Highlight, Rendered, parse_cached};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl, TextArea};
 use serde_json::json;
@@ -1289,7 +1289,7 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
     let muted = sent && !question;
     let found = cm.video.is_some() || located(cm, shown, src).is_some();
     let key = format!("comment-{}", cm.id);
-    let editing = n.composer.as_ref().filter(|c| c.editing.as_deref() == Some(cm.id.as_str()));
+    let editing = n.composer.as_ref().filter(|c| c.editing.as_deref() == Some(cm.id.as_str()) && !doc_level(c));
     let current = editing.is_some() || n.current.as_deref() == Some(cm.id.as_str());
     let mut card = frame(k, key.clone(), current, muted);
     if found && editing.is_none() {
@@ -1669,11 +1669,40 @@ struct Placed {
 /// document in its order, the notes head it, and a new comment's composer floats under its
 /// passage. Sent comments wait, folded, at the end. A press on a highlighted passage makes its
 /// comment the current one. `doc` is the rendered document; other panels pass through.
-/// The top of the scroll view's visible part, in the points of the element `key` (0 when it
-/// is in view or not laid out yet), plus a small gap.
-fn here(cx: &Cx<App>, key: &str) -> f32 {
-    let (Some(v), Some(e)) = (cx.layout(crate::fullscreen::SCROLL_KEY), cx.layout(key)) else { return 0.0 };
-    (v[1] - e[1]).max(0.0) + if v[1] > e[1] { 8.0 } else { 0.0 }
+/// A composer for the whole document (new, or editing a whole-document draft): it floats under
+/// the header's "Comment on document" button (see [`doc_popover`]), not in the document.
+fn doc_level(c: &Composer) -> bool {
+    c.anchor.is_none() && c.video.is_none()
+}
+
+/// The key of the click-away layer under the document-comment popover.
+const DOC_SCRIM_KEY: &str = "comment-doc-scrim";
+/// The key of the document-comment popover.
+pub const DOC_POPOVER_KEY: &str = "comment-doc-popover";
+const DOC_POPOVER_W: f32 = 340.0;
+
+/// The whole-document composer as a floating popover under the "Comment on document" button,
+/// right-aligned and kept inside the window by rune's anchoring; a press outside closes it and
+/// Escape (in the field) does too. Nothing when no such composer is open or the button is not
+/// on screen.
+pub fn doc_popover(s: &App, k: &Kit, cx: &Cx<App>, layer: &mut Vec<El>) {
+    let Some(c) = s.artifacts.panel.as_ref().and_then(|p| p.notes.composer.as_ref()).filter(|c| doc_level(c)) else { return };
+    if cx.window_layout("comment-note").is_none() {
+        return;
+    }
+    layer.push(rune::el().key(DOC_SCRIM_KEY).absolute(0.0, 0.0).w_full().h_full().on_press(|s: &mut App| s.comment_cancel()).a11y_hidden());
+    let what = if c.editing.is_some() { "Edit comment on document" } else { "Comment on document" };
+    let card = col()
+        .key(DOC_POPOVER_KEY)
+        .role("group")
+        .label(what)
+        .w(DOC_POPOVER_W)
+        .gap(6.0)
+        .padding(10.0)
+        .child(ui::line(text(what).key("comment-quote").font(k.ty.small).color(k.c.text_muted)))
+        .child(composer_fields(k, c))
+        .anchored("comment-note", Side::Bottom, Align::End, 6.0);
+    layer.push(k.elevate(card.radius(10.0).fill(k.c.surface_raised).border(1.0, k.alpha(k.c.std_border, 0.5)), &k.elevation.md));
 }
 
 pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
@@ -1683,14 +1712,11 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     let Some((.., shown, src)) = commentable(p) else { return doc };
     let n = &p.notes;
     let wide = wide(cx);
-    let composer = n.composer.as_ref().filter(|c| c.editing.is_none());
+    let composer = n.composer.as_ref().filter(|c| c.editing.is_none() && !doc_level(c));
 
     let mut top = Vec::new();
     let mut placed = Vec::new();
     let mut sent = Vec::new();
-    // A new note on the whole document opens where the reader is: beside the top of the
-    // visible part of the document (see `here` below), not at its top.
-    let note = composer.filter(|c| c.anchor.is_none()).map(|c| new_card(k, c, NEW_KEY));
     // Drafts, and questions asked on this version (their answers come in beside the passage).
     let beside = |c: &&ArtifactComment| c.sent_at.is_none() || (c.is_question() && c.version == shown);
     for cm in n.comments.iter().filter(beside) {
@@ -1745,17 +1771,6 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
         let heights: Vec<f32> = rows.iter().map(|(_, c)| cx.layout_size(&c.key).map_or(CARD_GUESS_H, |s| s[1])).collect();
         let floor = top.as_ref().map_or(0.0, |_| cx.layout_size(TOP_KEY).map_or(0.0, |s| s[1]) + CARD_GAP);
         let focus = rows.iter().position(|(_, c)| c.focus);
-        let (mut desired, mut heights, mut focus) = (desired, heights, focus);
-        let mut rows = rows;
-        if let Some(el) = note {
-            // The visible top, in the margin's points (`here`).
-            let y = here(cx, MARGIN_KEY).max(floor);
-            let i = desired.iter().position(|d| *d > y).unwrap_or(desired.len());
-            desired.insert(i, y);
-            heights.insert(i, cx.layout_size(NEW_KEY).map_or(CARD_GUESS_H * 1.5, |s| s[1]));
-            rows.insert(i, (y, Placed { start: 0, hl: NEW_HL_KEY.into(), key: NEW_KEY.into(), focus: true, el }));
-            focus = Some(i);
-        }
         let tops = stack(&desired, &heights, floor, focus);
         let bottom = tops.iter().zip(&heights).map(|(t, h)| t + h).fold(floor, f32::max);
         let mw = MARGIN_W + crate::fullscreen::margin_extra(s, cx);
@@ -1784,11 +1799,6 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     }
     if let Some(sent) = sent {
         body = body.child(sent);
-    }
-    if let Some(el) = note {
-        let at = here(cx, BODY_KEY);
-        let h = cx.layout_size(NEW_KEY).map_or(CARD_GUESS_H * 1.5, |s| s[1]);
-        body = body.min_h(at + h).child(el.pin(Some(0.0), Some(at), Some(0.0), None));
     }
     // The new comment's composer floats over the document, just under its passage.
     if let Some((_, el)) = floating {
