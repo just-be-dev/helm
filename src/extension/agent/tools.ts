@@ -111,8 +111,6 @@ The thread sees nothing of your conversation, so \`task\` must be a complete bri
 \`kind\` picks a default model and thinking level: \`coding\` (code changes, debugging, design, judgment), \`simple\` (docs, mechanical edits, research, summaries), \`trivial\` (lookups, renames, formatting, one command). Or choose \`model\` and \`thinking\` yourself from your thread model list (in your instructions); a model not on it, or thinking above its cap, is refused. A planned task's own model and thinking apply unless you pass others. Pick the cheapest model and lowest thinking that will do the job well; if it fails, move the thread to a stronger model with thread_send \`model\` rather than starting on the top model.
 
 In a git project the thread gets its own worktree on a new branch (from \`baseBranch\`, default the project's current branch), so parallel threads do not collide and the user's checkout stays untouched. Do not tell it to work in the project's main checkout or on the main branch; merging its branch is a separate step you take later. A \`cwd\` inside any git repository (another repository included) likewise gets its own worktree of that repository. Without a project or \`cwd\`, it gets an empty scratch directory. The thread starts working immediately; when its turn ends Helm sends you its report as a message. Do not poll it.`,
-		promptSnippet:
-			"Start a thread for one piece of work (complete task brief; kind, or model + thinking from your list)",
 		parameters: Type.Object({
 			taskId: Type.Optional(Type.String({ description: 'A planned task to start, e.g. "helm-41" (see task_list).' })),
 			force: Type.Optional(
@@ -201,7 +199,6 @@ function threadSend(ctx: AgentToolContext) {
 An idle thread starts a turn in every mode. Every message wakes the thread and produces another report to you, so send one only when you want it to act.
 
 \`model\` and \`thinking\` move the thread to another model or thinking level from your thread model list, from its next run on, keeping its conversation: use it when a cheaper model failed or got stuck, instead of starting a fresh thread on a stronger one.`,
-		promptSnippet: "Message a thread (answer, correction, or follow-up work)",
 		parameters: Type.Object({
 			threadId: threadIdParam,
 			message: Type.String({ description: "The message. Self-contained: say what you want and why." }),
@@ -243,7 +240,6 @@ function threadRead(ctx: AgentToolContext) {
 		description: `Read a thread: its state, where it works, and its full last reply. With \`transcript: true\`, also the recent entries of its conversation (messages and tool calls), for when the report is not enough to understand what happened.
 
 Reports reach you as messages without asking, so use this to look closer, not to poll. Each transcript read returns a cursor; pass it as \`sinceEntryId\` to see only what is new.`,
-		promptSnippet: "Read a thread's state, full last reply, and optionally its transcript",
 		parameters: Type.Object({
 			threadId: threadIdParam,
 			transcript: Type.Optional(Type.Boolean({ description: "Include transcript entries. Default false." })),
@@ -271,7 +267,6 @@ function threadList(ctx: AgentToolContext) {
 		label: "List threads",
 		description:
 			"List your threads with their state (idle, running, needs_input, interrupted, error, stopped), model, and the first line of their last reply. Use it to get your bearings, for example after your conversation was compacted. Archived threads are left out unless `includeArchived` is true.",
-		promptSnippet: "List your threads and their states",
 		parameters: Type.Object({
 			includeArchived: Type.Optional(Type.Boolean({ description: "Include archived threads. Default false." })),
 		}),
@@ -294,7 +289,6 @@ function threadStop(ctx: AgentToolContext) {
 		label: "Stop thread",
 		description:
 			"Abort a thread's current run. The thread keeps its conversation and worktree, and a later thread_send starts it again. Use it when a thread is doing the wrong thing or is no longer needed; to correct it instead, use thread_send with mode `steer` or `interrupt`.",
-		promptSnippet: "Abort a thread's current run",
 		parameters: Type.Object({ threadId: threadIdParam }),
 		async execute(_id, params) {
 			const result = await callHelm(ctx.client, "thread.stop", { threadId: params.threadId });
@@ -309,7 +303,6 @@ function threadArchive(ctx: AgentToolContext) {
 		label: "Archive thread",
 		description:
 			"Archive a thread whose work is finished (merged, abandoned, or reported and no longer needed). Its task becomes done, which unblocks the tasks that wait on it (to record an outcome, use task_update status done instead). It disappears from thread_list and can no longer be messaged. Its worktree and branch are kept unless `removeWorktree` is true; remove the worktree only when its branch is merged or the work is discarded.",
-		promptSnippet: "Archive a finished thread",
 		parameters: Type.Object({
 			threadId: threadIdParam,
 			removeWorktree: Type.Optional(
@@ -365,7 +358,6 @@ function taskPlan(ctx: AgentToolContext) {
 Give each task the cheapest \`model\` and lowest \`thinking\` from your thread model list that will do it well (or just a \`kind\`); thread_start taskId uses them. Choices off the list are refused.
 
 Use \`key\` to let tasks of the same plan depend on each other before they have ids. Dependency cycles, self-dependencies and other agents' tasks are refused; nothing is created then. Returns the new ids and which tasks are ready now.`,
-		promptSnippet: "Plan work as tasks with dependencies (nothing starts until thread_start taskId)",
 		parameters: Type.Object({ tasks: Type.Array(taskPlanItemSchema, { minItems: 1 }) }),
 		async execute(_id, params) {
 			const result = await callHelm(ctx.client, "task.plan", {
@@ -388,7 +380,6 @@ function taskList(ctx: AgentToolContext) {
 		label: "List tasks",
 		description:
 			"List your tasks grouped by phase: needs attention (needs input, failed, reported: review and mark done), running, ready (start with thread_start taskId), blocked (and on what), and with includeDone the done and cancelled ones. Use it to get your bearings, for example after your conversation was compacted.",
-		promptSnippet: "List your tasks by phase (ready, blocked, running, …)",
 		parameters: Type.Object({
 			includeDone: Type.Optional(Type.Boolean({ description: "Also done and cancelled tasks. Default false." })),
 		}),
@@ -413,7 +404,6 @@ function taskUpdate(ctx: AgentToolContext) {
 - \`status: "pending"\`: reopen a done or cancelled task that never started.
 - Edit \`title\`, \`brief\`, \`kind\`, \`model\`, \`thinking\` (from your thread model list; "" clears them), \`parent\`, or the dependencies with \`addBlockedBy\` / \`removeBlockedBy\` (cycles are refused).
 - \`outcome\`: one line on what came of it, with done or cancelled. A done task's outcome is what the user sees as done: it shows on the task in the app and in your digest's "Recently done", so no digest_done call is needed.`,
-		promptSnippet: "Mark a task done or cancelled, or edit it and its dependencies",
 		parameters: Type.Object({
 			taskId: Type.String({ description: 'The task, e.g. "helm-41".' }),
 			status: Type.Optional(stringEnum(["done", "cancelled", "pending"] as const, { description: "New status." })),
@@ -488,7 +478,6 @@ For one outcome without a task use digest_done (it adds the item on top without 
 "In progress" is not yours to write: Helm fills it from your active tasks.
 
 Keep the \`id\` of items that stay; an item without an id whose text matches an existing item keeps that item's id.`,
-		promptSnippet: "Set your digest headline (lists left out stay), or rewrite a whole list",
 		parameters: Type.Object({
 			headline: Type.String({ description: `One line, at most ${DIGEST_HEADLINE_MAX} characters.` }),
 			needsYou: Type.Optional(Type.Array(digestItemSchema)),
@@ -546,7 +535,6 @@ function answerUser(ctx: AgentToolContext) {
 		name: "answer_user",
 		label: "Answer the user",
 		description: `Deliver the answer to a question the user asked earlier and you deferred: when your reply to a user message started or messaged threads (thread_start, thread_send), Helm keeps that message open, and the user sees it as waiting for your answer. A later turn that takes a report from that thread and ends with text (without starting or messaging threads again) delivers its final message as the answer on its own, so you rarely need this tool. Use it to answer before your turn ends, to answer from a turn that also messages threads, or to pick the question when several are open (\`messageId\`, listed in the error when it is ambiguous). Write the answer itself, as in a reply: a few sentences, the answer first. After it, end your turn with a one-line note; your final message is not shown again.`,
-		promptSnippet: "Deliver the answer to an open question the user asked earlier",
 		parameters: Type.Object({
 			text: Type.String({ description: "The answer, as the user reads it in Orchestrator." }),
 			messageId: Type.Optional(
@@ -573,7 +561,6 @@ function digestDone(ctx: AgentToolContext) {
 		description: `Add one outcome that has no task on top of your digest's done list, without resending the list. Helm keeps the newest ${DIGEST_DONE_MAX}; an item with the same text moves to the top instead of showing twice. Pass \`headline\` to update the headline in the same call.
 
 Use it for something that landed outside a task (a deploy, a merge or decision you made yourself). A task's outcome goes in task_update \`outcome\` instead: it shows with the task and in "Recently done" already. Do not record answered needs-you items here.`,
-		promptSnippet: "Add one outcome without a task on top of your digest (optionally a new headline)",
 		parameters: Type.Object({
 			text: Type.String({ description: 'One line, e.g. "Login redirect fixed (merged)".' }),
 			threadId: Type.Optional(Type.String({ description: "The thread it is about." })),
@@ -629,7 +616,6 @@ Helm records the turn that added the item, and the user can open your conversati
 \`resolve\`: remove an item once the user answered and you acted on it, or once it no longer applies. It disappears from the list (it does not go to \`done\`); pass \`drop: true\` when it simply became moot rather than handled.
 
 When the user answers an item directly you get a message "[helm] The user answered your needs-you item \`<id>\`: …" quoting their pick and words. Act on it, then resolve the item: until then the user sees it as answered and waiting for you. Decisions written as decision blocks in a published document already get an item; don't add another for them.`,
-		promptSnippet: "Add or resolve one needs-you item on your digest",
 		parameters: Type.Object({
 			action: stringEnum(["add", "resolve"] as const),
 			text: Type.Optional(
@@ -721,7 +707,6 @@ function deployment(ctx: AgentToolContext) {
 \`remove\`: drop an entry by its label or URL once that deployment is gone.
 
 Threads report deploy URLs in their reports; you record them here. The list is separate from digest_set, which keeps it.`,
-		promptSnippet: "Record (set) or remove a link where your project is deployed",
 		parameters: Type.Object({
 			action: stringEnum(["set", "remove"] as const),
 			url: Type.Optional(Type.String({ description: "For set: the live http(s) URL." })),
@@ -797,7 +782,6 @@ function schedule(ctx: AgentToolContext) {
 		description: `Wake yourself later with a task: once (\`at\`), at an interval (\`everyMinutes\`), or daily (\`dailyAt\` "HH:MM" in the local time of the machine, optionally on certain \`days\`). When it fires, Helm sends you \`task\` as a message.
 
 Use it for follow-ups that depend on time (check a deploy, a nightly triage, a reminder to the user), not to wait for threads: their reports arrive on their own. Every run costs a turn: \`everyMinutes\` must be at least 10, and you may have at most 20 enabled schedules. Write \`task\` so that you will know what to do when you read it without context. \`list\` shows your schedules; \`cancel\` removes one; \`set\` with a \`scheduleId\` changes one.`,
-		promptSnippet: "Wake yourself later or on a schedule with a task",
 		parameters: Type.Object({
 			action: stringEnum(["set", "list", "cancel"] as const),
 			task: Type.Optional(Type.String({ description: "For set: the message you will receive." })),
@@ -850,7 +834,6 @@ function agentList(ctx: AgentToolContext) {
 		label: "List agents",
 		description:
 			"List all agents in Helm (you included): name, id, alias, purpose, headline, and thread counts. Read-only. Use it to check whether another agent already owns some work, or to tell the user who does. You cannot direct other agents' threads; to pass another agent information, use agent_handoff.",
-		promptSnippet: "List all agents with their purposes and headlines (read-only)",
 		parameters: Type.Object({}),
 		async execute() {
 			const selfId = await ctx.agentId().catch(() => undefined);
@@ -869,7 +852,6 @@ function agentDigest(ctx: AgentToolContext) {
 		label: "Agent digest",
 		description:
 			"Read an agent's digest (headline, needs-you, in progress, done, live links), yours included, with item ids. Without `agentId`, the global roll-up of all agents. Read-only.",
-		promptSnippet: "Read an agent's digest or the global roll-up (read-only)",
 		parameters: Type.Object({
 			agentId: Type.Optional(
 				Type.String({ description: "Agent id (see agent_list). Omit for the roll-up of all agents." }),
@@ -893,7 +875,6 @@ function agentSetPurpose(ctx: AgentToolContext) {
 		label: "Set own purpose",
 		description:
 			'Set your own purpose: one or two sentences on what you own and what you do not, shown under your name in the app and used by the router to send you messages. Use it once the user has confirmed what you are for (most of all when your purpose still starts "Created on demand"). Do not invent a purpose: ask the user first, then set it. It replaces the old text, and only your own purpose can be changed.',
-		promptSnippet: "Set your own purpose once the user has confirmed it",
 		parameters: Type.Object({
 			purpose: Type.String({ description: "The new purpose, plain text, one or two sentences." }),
 		}),
@@ -912,7 +893,6 @@ function agentHandoff(ctx: AgentToolContext) {
 		label: "Hand off to agent",
 		description:
 			"Hand information to another agent: findings, a comparison, a decision the user made, context its work needs. Helm saves it in the other agent's Drive (handoffs/) and delivers it to that agent as a [helm] message (queued while it is busy); the user sees a line for it in Orchestrator. The receiver has seen none of your conversation, so write `body` as a self-contained write-up: what you found, why it matters to that agent, the evidence and sources (files, links, artifacts; list them in `refs` too), so it needs nothing else. It is information, not orders: the receiver acts on it within its own purpose. Not for yourself, and not for archived agents.",
-		promptSnippet: "Hand findings or context to another agent (saved in its Drive and delivered)",
 		parameters: Type.Object({
 			to: Type.String({ description: "The receiving agent: id, alias, or name (see agent_list)." }),
 			title: Type.String({ description: "One line naming what it is about (at most 200 characters)." }),

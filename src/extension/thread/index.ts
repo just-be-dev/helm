@@ -6,7 +6,7 @@
  *   (`thread_task`, only once a compaction dropped the first message that carries it, so it is not
  *   sent twice), and the agent's THREADS.md (`thread_rules`), re-read each time. Pi only sends a
  *   section again when it changed.
- * - Skills matching `pi.threadExcludeSkills` leave the prompt (tools: helmd passes
+ * - Skills outside `pi.threadSkills` (when set) or matching `pi.threadExcludeSkills` leave the prompt (tools: helmd passes
  *   `pi.threadExcludeTools` to Pi as `--exclude-tools`).
  * - Tools: `report` and `ask_agent` (`tools.ts`).
  * - Background compaction (`../compaction/`). The sections above are part of the system prompt, which
@@ -55,11 +55,11 @@ export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<v
 		const sections = event.systemPromptOptions.sections;
 		const skills = event.systemPromptOptions.skills;
 		if (skills && skills.length > 0) {
-			const patterns = await excludedSkills();
-			if (patterns.length > 0) {
-				const kept = skills.filter((skill) => !matchesNamePattern(skill.name, patterns));
-				skills.splice(0, skills.length, ...kept);
-			}
+			const { only, exclude } = await excludedSkills();
+			const kept = skills.filter(
+				(skill) => (!only || matchesNamePattern(skill.name, only)) && !matchesNamePattern(skill.name, exclude),
+			);
+			if (kept.length !== skills.length) skills.splice(0, skills.length, ...kept);
 		}
 		const self = await loadSelf(helm);
 		if (!self) {
@@ -91,20 +91,27 @@ export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<v
 
 const CONFIG_TTL_MS = 5 * 60_000;
 
-/** `pi.threadExcludeSkills` from helmd's config, cached; the default while helmd cannot be reached. */
-function threadExcludedSkills(helm: Pick<HelmExtension, "client">): () => Promise<string[]> {
-	let cached: { at: number; value: string[] } | undefined;
+interface SkillFilter {
+	/** `pi.threadSkills`: when set, only these skills stay. */
+	only?: string[];
+	/** `pi.threadExcludeSkills`. */
+	exclude: string[];
+}
+
+/** `pi.threadSkills` and `pi.threadExcludeSkills` from helmd's config, cached; the defaults while helmd cannot be reached. */
+function threadExcludedSkills(helm: Pick<HelmExtension, "client">): () => Promise<SkillFilter> {
+	let cached: { at: number; value: SkillFilter } | undefined;
 	return async () => {
 		if (cached && Date.now() - cached.at < CONFIG_TTL_MS) return cached.value;
 		try {
 			const client = await helm.client();
-			const value = (await client.request("config.get", {})).config.pi.threadExcludeSkills ?? [
-				...DEFAULT_THREAD_EXCLUDE_SKILLS,
-			];
+			const pi = (await client.request("config.get", {})).config.pi;
+			const value: SkillFilter = { exclude: pi.threadExcludeSkills ?? [...DEFAULT_THREAD_EXCLUDE_SKILLS] };
+			if (pi.threadSkills) value.only = pi.threadSkills;
 			cached = { at: Date.now(), value };
 			return value;
 		} catch {
-			return cached?.value ?? [...DEFAULT_THREAD_EXCLUDE_SKILLS];
+			return cached?.value ?? { exclude: [...DEFAULT_THREAD_EXCLUDE_SKILLS] };
 		}
 	};
 }

@@ -15,12 +15,7 @@ export function proposeCommand(ctx: { client: ClientSource }) {
 	return defineHelmTool({
 		name: COMMAND_TOOL_NAME,
 		label: "Propose command",
-		description: `Propose a shell command for the user to run themselves: one that needs their machine, their login or their say-so (a browser or 2FA login, rotating a credential, a deploy, an install, anything you may not or cannot run). The user sees a card with the exact command, why, and where it runs, and clicks Run (it opens in their terminal, where they can answer prompts), Copy, or Decline. Nothing runs without their click.
-
-Use this instead of writing "please run …" in a needs-you item or a message. Do not use it for commands you can run yourself.
-
-When it ends you get "[helm] The user ran your proposed command …: exit <status>" with the last lines of its output (unless shareOutput is false), or "[helm] The user declined …". The card resolves by itself; do not resolve it. Set shareOutput: false when the command prints secrets (tokens, keys).`,
-		promptSnippet: "Propose a shell command for the user to run with one click (instead of asking them to run it)",
+		description: `Propose a shell command the user runs themselves with one click: one that needs their machine, login or say-so (a browser or 2FA login, a credential, a deploy, an install), instead of asking in prose. Not for commands you can run. You get "[helm] The user ran your proposed command …: exit <status>" with the end of its output, or "[helm] The user declined …"; the card resolves by itself. shareOutput: false when it prints secrets.`,
 		parameters: Type.Object({
 			command: Type.String({
 				description:

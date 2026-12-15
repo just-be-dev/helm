@@ -28,7 +28,12 @@ import { extensionEntryPath } from "../../client/ensure-daemon.ts";
 import { cancelDialog } from "../../pi-child/rpc-child.ts";
 import type { PiChild, PiChildEvent, PromptImage, SettledRun } from "../../pi-child/types.ts";
 import { describeImage, type ImageRef } from "../../protocol/attachments.ts";
-import { cacheRetentionEnv, compactionSettings, threadExcludeToolArgs } from "../../protocol/config.ts";
+import {
+	agentExcludeToolArgs,
+	cacheRetentionEnv,
+	compactionSettings,
+	threadExcludeToolArgs,
+} from "../../protocol/config.ts";
 import { ENV, LEGACY_ENV } from "../../protocol/env.ts";
 import { ErrorCode, HelmError, invalidState, notFound } from "../../protocol/errors.ts";
 import type {
@@ -1356,12 +1361,12 @@ export class Supervisor {
 			thinking: thread.thinking,
 			env,
 			command: piBin && piBin.length > 0 ? piBin : config.pi.command,
-			// Threads leave out `pi.threadExcludeTools`; Pi keeps the last `--exclude-tools`, so one in
-			// `threadArgs` replaces it.
+			// Threads leave out `pi.threadExcludeTools`, agents `pi.agentExcludeTools`; Pi keeps the last
+			// `--exclude-tools`, so one in `threadArgs`/`agentArgs` replaces it.
 			extraArgs: [
 				...config.pi.extraArgs,
 				...(thread.role === "agent"
-					? config.pi.agentArgs
+					? [...agentExcludeToolArgs(config), ...config.pi.agentArgs]
 					: [...threadExcludeToolArgs(config), ...config.pi.threadArgs]),
 			],
 			extensions: this.options.extensionPath ? [this.options.extensionPath] : [],

@@ -79,7 +79,6 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		label: "Route to agent",
 		description:
 			"Send the user's message to an agent. By default sends the escalated user message word for word; pass `message` only to send different text (for example a version the user approved). Pass `messageId` (from the router hint) when more than one escalated message is waiting. Each escalated message can be routed once; a second call is refused.",
-		promptSnippet: "Send the user's escalated message to an agent",
 		promptGuidelines: [
 			"Use helm_route only when one agent clearly fits; otherwise ask the user which agent they mean.",
 		],
@@ -158,7 +157,6 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		label: "Split to agents",
 		description:
 			"Send the user's escalated message to several agents at once, each with its own part: for a message that holds separate requests for different agents. Each agent receives its part, the names of the other agents, and the whole message for context. Pass at least two different agents. Write each part in the user's own words (it may repeat shared context). Sent right away; each escalated message can be routed once.",
-		promptSnippet: "Send each agent its part of a message that holds requests for several agents",
 		promptGuidelines: [
 			"Use helm_route_split only when the message clearly holds separate requests for different agents; for one request use helm_route.",
 		],
@@ -242,7 +240,6 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		label: "Create agent",
 		description:
 			"Create an agent: a long-lived agent that owns one area of work. When the user asked for an agent and said what it is for (and, for code, the directory), create it right away; do not ask them to confirm. Only when the agent is your own suggestion, propose it first and create it after the user agrees.",
-		promptSnippet: "Create an agent for an area of work",
 		parameters: Type.Object({
 			name: Type.String({ description: "Display name, e.g. 'Board'" }),
 			purpose: Type.String({ description: "One or two sentences: what this agent owns. The router's main signal." }),
@@ -421,7 +418,6 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		name: "helm_status",
 		label: "Helm status",
 		description: "Agents with their purpose, headline, running threads, and what needs the user.",
-		promptSnippet: "Read Helm's status: agents, headlines, what needs the user",
 		parameters: Type.Object({}),
 		async execute() {
 			try {
@@ -475,7 +471,6 @@ export function registerDispatchTools(pi: ExtensionAPI, dispatch: Dispatch): voi
 		label: "Hand off between agents",
 		description:
 			"Pass what one agent knows to another: Helm asks the source agent (`from`) to write a self-contained handoff about `about` and send it to `to` with its agent_handoff tool. The source has the context in its own conversation, so you do not read or summarise it yourself. The handoff lands in the receiver's Drive and shows as a line in this thread; the source's one-sentence reply answers the user. Pass `messageId` (from the router hint) for the user's message this handles.",
-		promptSnippet: "Ask one agent to hand its findings or context to another agent",
 		promptGuidelines: [
 			"Use helm_handoff when the user asks to pass, share, forward or hand off what one agent found or knows to another agent; not helm_route.",
 		],
