@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { HelmClient } from "../../src/client/index.ts";
+import { ManualClock } from "../../src/daemon/clock.ts";
 import { elicitationPlugin } from "../../src/daemon/elicitation/index.ts";
 import {
 	approvalRequired,
@@ -103,7 +104,9 @@ describe("mcp-elicit fallback: helmd item", () => {
 
 	it("adds the URL-mode needs-you item on the thread's agent", async () => {
 		const world = new FakePiWorld();
-		h = await boot(home, { world, plugins: [elicitationPlugin()] });
+		// A fixed clock a month before the approval expires: the expiry timer only fires if advanced.
+		const clock = new ManualClock(Date.parse("2029-12-01T00:00:00Z"));
+		h = await boot(home, { world, clock, plugins: [elicitationPlugin()] });
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hi" });
 		await waitFor(() => h?.supervisor.thread("board-agent").state === "idle");
 		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });

@@ -20,12 +20,28 @@ export interface Clock {
 	setInterval(fn: () => void, ms: number): ClockTimer;
 }
 
-/** The real clock: `Date.now` and Node's timers, unref'd. */
+/** The longest delay Node's `setTimeout` takes; a longer one is clamped to 1 ms (TimeoutOverflowWarning). */
+export const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * The real clock: `Date.now` and Node's timers, unref'd. A timeout longer than `MAX_TIMER_MS`
+ * (about 24.8 days, e.g. an elicitation that expires next year) is armed in steps, so it fires
+ * late rather than at once.
+ */
 export const systemClock: Clock = {
 	now: () => Date.now(),
 	setTimeout(fn, ms) {
-		const timer = setTimeout(fn, ms);
-		timer.unref();
+		const at = Date.now() + ms;
+		let timer: ReturnType<typeof setTimeout>;
+		const arm = (delay: number) => {
+			timer = setTimeout(() => {
+				const left = at - Date.now();
+				if (left > 0 && delay === MAX_TIMER_MS) arm(Math.min(left, MAX_TIMER_MS));
+				else fn();
+			}, delay);
+			timer.unref();
+		};
+		arm(ms > MAX_TIMER_MS ? MAX_TIMER_MS : ms);
 		return { clear: () => clearTimeout(timer) };
 	},
 	setInterval(fn, ms) {
