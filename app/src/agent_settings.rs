@@ -578,6 +578,9 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
     body = body.child(name_block(s, k, id));
     body = body.child(purpose_block(s, k, id));
     body = body.child(profile_block(s, k, layer, c));
+    if let Some(lease) = crate::lease::settings_block(s, k, id) {
+        body = body.child(lease);
+    }
 
     let current = c.thinking.clone().unwrap_or_else(|| "medium".into());
     body = body.child(

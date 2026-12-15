@@ -365,6 +365,17 @@ impl App {
         );
     }
 
+    /// Replace a profile's machine policy (`None` clears it: any machine).
+    pub fn set_machine_policy(&mut self, profile: &str, policy: Option<Value>) {
+        self.leases.policy_open = None;
+        self.profile_change(
+            profile.to_string(),
+            "profile.update",
+            json!({ "profileId": profile, "patch": { "machinePolicy": policy } }),
+            "Machine policy saved.",
+        );
+    }
+
     pub fn make_default_profile(&mut self, id: &str) {
         self.profile_change(
             id.to_string(),
@@ -736,7 +747,7 @@ fn agents_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
     b
 }
 
-fn profile_card(s: &App, k: &Kit, c: &ProfileInfo) -> El {
+fn profile_card(s: &App, k: &Kit, layer: &mut Vec<El>, c: &ProfileInfo) -> El {
     let busy = s.profiles.busy.is_some() || !s.connected();
     let id = c.id.clone();
     let mut head = row()
@@ -748,6 +759,14 @@ fn profile_card(s: &App, k: &Kit, c: &ProfileInfo) -> El {
         .child(crate::ui::line(text(c.id.clone()).font(k.ty.small.mono()).color(k.c.text_faint)));
     if c.default {
         head = head.child(Badge::new("default").variant(BadgeVariant::Accent).build(k));
+    }
+    if c.machine_policy.as_ref().is_some_and(|p| p.mode != "any") {
+        head = head.child(
+            rune::icon(&crate::lease::LOCK, 13.0)
+                .color(k.c.warning.icon)
+                .key(format!("profile-head-lock-{}", c.id))
+                .help("Only some machines may run this profile"),
+        );
     }
     if c.builtin {
         head = head.child(Badge::new("Pi's own login").variant(BadgeVariant::Subtle).build(k));
@@ -814,7 +833,7 @@ fn profile_card(s: &App, k: &Kit, c: &ProfileInfo) -> El {
         card = card.child(r);
     }
 
-    card.child(credentials_block(s, k, c, busy)).child(agents_block(s, k, c, busy))
+    card.child(credentials_block(s, k, c, busy)).child(crate::lease::policy_block(s, k, layer, c, busy)).child(agents_block(s, k, c, busy))
 }
 
 fn new_profile(s: &App, k: &Kit) -> El {
@@ -862,7 +881,7 @@ fn new_profile(s: &App, k: &Kit) -> El {
 }
 
 /// The Profiles section of Settings.
-pub fn profiles_section(s: &App, k: &Kit) -> El {
+pub fn profiles_section(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut c = col()
         .key("settings-profiles")
         .w_full()
@@ -881,7 +900,7 @@ pub fn profiles_section(s: &App, k: &Kit) -> El {
         c = c.child(text(saved.clone()).key("profiles-saved").font(k.ty.small).color(k.c.success.icon).wrap_anywhere());
     }
     for profile in s.profiles.all() {
-        c = c.child(profile_card(s, k, profile));
+        c = c.child(profile_card(s, k, layer, profile));
     }
     if s.profiles.list.is_some() {
         c = c.child(new_profile(s, k));

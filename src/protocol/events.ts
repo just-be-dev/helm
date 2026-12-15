@@ -15,6 +15,7 @@ import {
 import { ImageRef } from "./attachments.ts";
 import { PendingRestart } from "./config.ts";
 import { Handoff } from "./handoffs.ts";
+import { LeaseView } from "./lease.ts";
 import {
 	Agent,
 	ThreadModelChoice,
@@ -437,6 +438,18 @@ export const SettingsChangedEvent = MutableStruct({
 }).annotate({ identifier: "SettingsChangedEvent" });
 export interface SettingsChangedEvent extends Schema.Schema.Type<typeof SettingsChangedEvent> {}
 
+/**
+ * An agent's lease moved on this machine's view: acquired, released, taken over, lost to another
+ * machine (seen by a fetch), or expired. `lease` is this machine's `LeaseView` after the change.
+ */
+export const LeaseChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("lease.changed"),
+	agentId: Schema.String,
+	lease: LeaseView,
+}).annotate({ identifier: "LeaseChangedEvent" });
+export interface LeaseChangedEvent extends Schema.Schema.Type<typeof LeaseChangedEvent> {}
+
 /** What a change to Helm's checkout touches (live reload, `dev.reload`). */
 export const ReloadParts = MutableStruct({
 	/** Code helmd runs (its import graph from src/daemon/main.ts): helmd restarts when idle. */
@@ -553,6 +566,7 @@ export const HelmEvent = Schema.Union([
 	TaskChangedEvent,
 	ScheduleFiredEvent,
 	SettingsChangedEvent,
+	LeaseChangedEvent,
 	DevReloadEvent,
 	WorkChangedEvent,
 	ReviewChangedEvent,
@@ -593,6 +607,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"task.changed",
 	"schedule.fired",
 	"settings.changed",
+	"lease.changed",
 	"dev.reload",
 	"work.changed",
 	"review.changed",

@@ -741,7 +741,7 @@ pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(archived) = crate::archive::settings_list(s, k) {
         body = body.child(archived);
     }
-    body = body.child(crate::profiles::profiles_section(s, k));
+    body = body.child(crate::profiles::profiles_section(s, k, layer));
     body = body.child(notifications_view(s, k));
     body = body.child(crate::settings_models::helper_models_view(s, k, layer));
     body = body.child(

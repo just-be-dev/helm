@@ -160,6 +160,7 @@ pub struct App {
     pub sounds: crate::sound::Sounds,
     /// Settings → Profiles, also read by the agent pane (`profiles.rs`).
     pub profiles: crate::profiles::Profiles,
+    pub leases: crate::lease::Leases,
     pub agent_settings: crate::agent_settings::AgentSettings,
     /// The purpose being edited under the agent's name in its pane (`purpose.rs`).
     pub purpose_edit: Option<crate::purpose::PurposeEdit>,
@@ -278,6 +279,7 @@ impl Default for App {
             agent_settings: Default::default(),
             purpose_edit: None,
             profiles: Default::default(),
+            leases: Default::default(),
             costs: Default::default(),
             recent: Default::default(),
             reload: Default::default(),
@@ -421,6 +423,9 @@ impl App {
         self.profiles.loading = false;
         // The agent pane shows profiles too; the list is small.
         self.load_profiles();
+        // Who holds each agent (inert without a state remote).
+        self.leases.loading = false;
+        self.load_leases(true);
         // Always: the avatar style lives in settings.
         self.load_settings();
         if self.view == View::Costs {
@@ -486,6 +491,9 @@ impl App {
         }
         if event.kind == "settings.changed" && self.view == View::Settings {
             self.load_settings();
+        }
+        if event.kind == "lease.changed" || event.kind == "agent.changed" {
+            self.load_leases(false);
         }
         if event.kind == "settings.changed" || event.kind == "agent.changed" {
             self.load_profiles();

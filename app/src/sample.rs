@@ -1788,6 +1788,55 @@ pub fn agent_settings(s: &mut App) {
     s.agent_settings.mcp_list.open = true;
 }
 
+/// A state remote is set: this machine is "Laptop"; Board runs on "retro", Ops here, Docs nobody.
+fn sample_leases(s: &mut App) {
+    s.leases.machine =
+        Some(crate::protocol::Machine { id: "laptop".into(), name: "Laptop".into(), platform: "darwin".into(), created_at: String::new() });
+    let beat = "2026-11-29T01:10:00.000Z";
+    let status = serde_json::from_value(json!({
+        "machine": "laptop", "mode": "shared",
+        "leases": [
+            { "agentId": "board", "role": "viewer", "expired": false, "expiresAt": "2026-11-29T01:25:00.000Z",
+              "lease": { "agentId": "board", "holder": "retro", "epoch": 4, "since": "2026-11-28T18:02:00.000Z", "heartbeat": beat } },
+            { "agentId": "ops", "role": "holder", "expiresAt": "2026-11-29T01:25:00.000Z",
+              "lease": { "agentId": "ops", "holder": "laptop", "epoch": 2, "since": "2026-11-29T00:30:00.000Z", "heartbeat": beat } },
+            { "agentId": "docs", "role": "free",
+              "lease": { "agentId": "docs", "holder": "laptop", "epoch": 7, "since": "2026-11-27T09:00:00.000Z", "heartbeat": beat, "released": beat } }
+        ]
+    }))
+    .unwrap();
+    s.apply_leases(status);
+}
+
+/// An agent held on another machine: the banner with "Switch here", and the holders in the sidebar.
+pub fn agent_held_elsewhere(s: &mut App) {
+    agent(s);
+    sample_leases(s);
+}
+
+/// Agent settings of an agent held elsewhere: the Lease block with holder and epoch.
+pub fn agent_lease_settings(s: &mut App) {
+    agent_settings(s);
+    sample_leases(s);
+}
+
+/// Settings → Profiles with machine policies: Personal local-only, Work on two machines (the list), Main any.
+pub fn profiles_machines(s: &mut App) {
+    profiles(s);
+    s.set_add_step("work", crate::profiles::AddStep::Closed);
+    s.profiles.saved = None;
+    sample_leases(s);
+    let mut list = sample_profiles();
+    for c in &mut list.profiles {
+        c.machine_policy = match c.id.as_str() {
+            "personal" => Some(crate::protocol::ProfileMachinePolicy { mode: "local-only".into(), machines: vec!["laptop".into()] }),
+            "work" => Some(crate::protocol::ProfileMachinePolicy { mode: "allow".into(), machines: vec!["laptop".into(), "retro".into()] }),
+            _ => None,
+        };
+    }
+    s.apply_profiles(list);
+}
+
 /// An agent's MCP servers at scale: 15 servers, the filter field, a few set for this agent.
 pub fn agent_mcp_many(s: &mut App) {
     agent_settings(s);

@@ -32,6 +32,8 @@ export interface LeaseServiceOptions {
 	log: Logger;
 	heartbeatMs?: number;
 	ttlMs?: number;
+	/** Called when an agent's view changed (acquire, release, takeover, lost, expired). */
+	onChange?: (view: LeaseView) => void;
 }
 
 export interface Refreshed {
@@ -53,9 +55,13 @@ export class LeaseService {
 	private mode: LeaseMode = "local";
 	private chain: Promise<unknown> = Promise.resolve();
 	private timer: ClockTimer | undefined;
+	private readonly onChange: ((view: LeaseView) => void) | undefined;
+	/** What `onChange` last saw per agent. */
+	private readonly seen = new Map<string, string>();
 
 	constructor(options: LeaseServiceOptions) {
 		this.machine = options.machine;
+		this.onChange = options.onChange;
 		this.clock = options.clock;
 		this.log = options.log;
 		this.heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
@@ -107,6 +113,21 @@ export class LeaseService {
 			if (lease.holder === this.machine.id && !lease.released && !this.held.has(agentId)) {
 				this.held.set(agentId, lease.epoch);
 			}
+		}
+		this.notify();
+	}
+
+	/** Publish the agents whose view differs from the last one published (the first sighting by a fetch is silent). */
+	private notify(only?: string[]): void {
+		const explicit = only !== undefined;
+		if (!this.onChange) return;
+		const ids = only ?? [...new Set([...this.cache.keys(), ...this.seen.keys()])];
+		for (const id of ids) {
+			const view = this.view(id);
+			const key = `${view.role}|${view.lease?.holder}|${view.lease?.epoch}|${view.lease?.released ?? ""}|${view.expired ?? false}`;
+			const before = this.seen.get(id);
+			this.seen.set(id, key);
+			if (before !== key && (before !== undefined || explicit)) this.onChange(view);
 		}
 	}
 
@@ -245,6 +266,7 @@ export class LeaseService {
 				return { ...(current as Lease), heartbeat: now, released: now };
 			});
 			this.held.delete(agentId);
+			this.notify([agentId]);
 			return this.mode === "local" ? view : this.view(agentId);
 		});
 	}
@@ -289,6 +311,7 @@ export class LeaseService {
 			if (outcome.pushed) {
 				this.cache.set(agentId, { lease: next, tip: outcome.tip });
 				if (!next.released) this.held.set(agentId, next.epoch);
+				this.notify([agentId]);
 				return this.view(agentId);
 			}
 			if (attempt >= CAS_ATTEMPTS) {
@@ -313,6 +336,7 @@ export class LeaseService {
 	/** One tick: renew held leases (each renewal fetches), or just fetch when nothing is held. */
 	async tick(): Promise<void> {
 		try {
+			this.notify(); // a lease may have expired since the last look
 			if (this.held.size > 0) await this.heartbeatAll();
 			else {
 				const refreshed = await this.refresh();

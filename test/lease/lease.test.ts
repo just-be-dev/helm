@@ -123,6 +123,27 @@ describe("leases over a bare remote, two machines", () => {
 		assert.deepEqual(await writeLease(b, stale, undefined, "no parent"), { pushed: false });
 	});
 
+	it("publishes a change on acquire, on release and when a fetch shows a takeover", async () => {
+		const clock = new ManualClock();
+		const seen: string[] = [];
+		const sa = new LeaseService({
+			home: a.home,
+			env: a.env,
+			machine: a.machine,
+			clock,
+			log: createMemoryLogger(),
+			ttlMs: TTL,
+			onChange: (v) => seen.push(`${v.agentId}:${v.role}`),
+		});
+		await sa.acquire("evt");
+		await sa.acquire("evt"); // already held: no change
+		await sa.release("evt");
+		assert.deepEqual(seen, ["evt:holder", "evt:free"]);
+		await service(b, clock).acquire("evt");
+		await sa.refresh();
+		assert.deepEqual(seen, ["evt:holder", "evt:free", "evt:viewer"]);
+	});
+
 	it("expiry and forced takeover; the stale holder is rejected", async () => {
 		const clockA = new ManualClock();
 		const clockB = new ManualClock();

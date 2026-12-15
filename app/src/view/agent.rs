@@ -59,6 +59,9 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
         head = head.child(live);
     }
     body = body.child(head);
+    if let Some(banner) = crate::lease::banner(s, k, id) {
+        body = body.child(banner);
+    }
     // The agent's own thread (state, cost, last reply) right under the header: the first thing
     // to read. Threads keep their list at the bottom.
     if let Some(d) = detail {
