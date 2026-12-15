@@ -210,6 +210,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		});
 
 		const providerMapper = new ProviderMapper({
+			paths,
 			configLocal: paths.configLocal,
 			cachePath: paths.piModelsCache,
 			runDir: paths.runDir,

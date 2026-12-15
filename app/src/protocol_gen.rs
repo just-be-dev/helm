@@ -57,6 +57,7 @@ pub struct AgentDigest {
     pub needs_input: u32,
     pub agent_thread_state: String,
     pub agent_waiting_for_network: bool,
+    pub agent_thread_error: Option<String>,
     pub task_counts: BTreeMap<String, u32>,
 }
 
