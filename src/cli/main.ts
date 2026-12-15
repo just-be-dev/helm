@@ -32,6 +32,7 @@
  *   helm cloudflare login|status|account|logout [--account id|name] [--client-id id] [--no-browser] [--json]
  *   helm browser install|uninstall|status [--json]
  *   helm network retry [thread] [--json]
+ *   helm state init [--remote url] | clone <url> [--force] | status | sync [--json]
  *   helm doctor [--json]
  */
 
@@ -80,6 +81,7 @@ import { openCommand } from "./open.ts";
 import { profileCommand } from "./profiles.ts";
 import { reviewCommand } from "./review.ts";
 import { routingCommand } from "./routing.ts";
+import { stateCommand } from "./state.ts";
 
 export const USAGE = `helm: one thread for many agents, built on Pi.
 
@@ -163,6 +165,10 @@ Usage:
   helm routing report           how the one-call router (router.mode shadow/direct) compares with
        [--range today|7d|30d|all] what routing did: agreement, unclear, latency, cost (default 7d)
   helm network retry [thread]   offline? check the network now and resume what waits for it
+  helm state init [--remote url]
+                                make ~/.helm a git state repo in place, so agents can move between machines
+  helm state clone <url>        join an existing state repo on another machine [--force: helmd running]
+  helm state status|sync        where it stands / commit, merge the remote's changes, push
   helm doctor                   check pi, node, helmd, models, and classifier credentials
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
   helm orchestrator status|stop the Orchestrator that helmd hosts for the Helm app (stop hands it to the terminal)
@@ -246,6 +252,7 @@ const OPTIONS = {
 	from: { type: "string" },
 	to: { type: "string" },
 	title: { type: "string" },
+	remote: { type: "string" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -300,6 +307,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	network: [],
 	routing: ["range"],
 	cloudflare: ["account", "client-id", "no-browser", "timeout"],
+	state: ["remote", "force"],
 	worktrees: ["remove", "all"],
 	orchestrator: [],
 	mcp: ["disable", "enable", "inherit", "reset"],
@@ -704,6 +712,14 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "network":
 			expectArgs(rest, 2, "helm network retry [thread] [--json]");
 			return networkCommand(io, rest[0], rest[1], { json });
+		case "state": {
+			const [action, ...args] = rest;
+			return stateCommand(io, action, args, {
+				json,
+				force: values.force === true,
+				...(values.remote !== undefined ? { remote: values.remote } : {}),
+			});
+		}
 		case "doctor":
 			expectArgs(rest, 0, "helm doctor [--json]");
 			return doctorCommand(io, { json });
