@@ -1649,6 +1649,12 @@
 						},
 						"reapLeftovers": {
 							"type": "boolean"
+						},
+						"wakeWindowSeconds": {
+							"type": "number"
+						},
+						"wakeWindowMaxSeconds": {
+							"type": "number"
 						}
 					},
 					"required": [
@@ -1658,7 +1664,9 @@
 						"turnTimeoutMinutes",
 						"stallMinutes",
 						"toolCallAlertMinutes",
-						"reapLeftovers"
+						"reapLeftovers",
+						"wakeWindowSeconds",
+						"wakeWindowMaxSeconds"
 					],
 					"additionalProperties": true
 				},
@@ -15981,6 +15989,12 @@
 						},
 						"reapLeftovers": {
 							"type": "boolean"
+						},
+						"wakeWindowSeconds": {
+							"type": "number"
+						},
+						"wakeWindowMaxSeconds": {
+							"type": "number"
 						}
 					},
 					"additionalProperties": true

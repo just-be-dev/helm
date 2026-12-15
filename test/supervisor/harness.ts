@@ -80,6 +80,8 @@ export async function boot(
 				extensionPath: null,
 				htmlPreview: null,
 				activityRunner: null,
+				// Reports wake an idle agent at once unless a test opens the wake window itself.
+				wakeWindowMs: 0,
 				...options.plugin,
 				onReady: (p) => {
 					parts = p;

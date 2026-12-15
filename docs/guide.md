@@ -896,7 +896,8 @@ Other cases:
 2. When its turn ends, errors, or it asks something, `helmd` sends the agent a **report**: the
    thread's name, id and state, and the start of its final message (cut after 2000 characters),
    plus paths of any files it left with `report`. Reports that arrive while the agent is busy
-   are batched into one message. The agent reads, answers with `thread_send`, starts more
+   are batched into one message; an idle agent waits up to a minute (two at most) for more before
+   waking, unless the thread asks something or failed (`limits.wakeWindowSeconds`). The agent reads, answers with `thread_send`, starts more
    threads, updates its digest, or adds a needs-you item for you.
 3. A thread that needs a decision calls `ask_agent` and goes to state `needs_input`. The
    agent should answer it itself if it can and pass it to you (a needs-you item) only if the

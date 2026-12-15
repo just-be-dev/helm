@@ -108,6 +108,13 @@ export interface SupervisorOptions {
 	maxTalkOnlyReports?: number;
 	/** At most this many report-only wake-ups of one agent per hour. Default 60. */
 	maxReportWakesPerHour?: number;
+	/**
+	 * Wake window for an idle agent's `[helm]` notifications (`holdWake`): wait this long after the
+	 * latest one, and at most `wakeWindowMaxMs` after the first, then deliver them as one turn.
+	 * Default: config `limits.wakeWindowSeconds` (60) and `limits.wakeWindowMaxSeconds` (120). 0: off.
+	 */
+	wakeWindowMs?: number;
+	wakeWindowMaxMs?: number;
 	/** Extension loaded into every child with `-e`. Default: Helm's entry. `null`: none. */
 	extensionPath?: string | null;
 	/** Clock for the scheduler (tests). */
@@ -140,7 +147,12 @@ export interface SupervisorOptions {
 /** Delays between checks of a held thread whose holder is gone (the last one repeats). */
 const HOLD_CHECK_DELAYS_MS = [0, 2000, 10_000, 30_000, 60_000];
 
-type ResolvedOptions = Required<Omit<SupervisorOptions, "extensionPath" | "now" | "childEnv">> & {
+type ResolvedOptions = Required<
+	Omit<SupervisorOptions, "extensionPath" | "now" | "childEnv" | "wakeWindowMs" | "wakeWindowMaxMs">
+> & {
+	/** Unset: config `limits`, read on each use (so a config change applies at once). */
+	wakeWindowMs: number | undefined;
+	wakeWindowMaxMs: number | undefined;
 	extensionPath: string | null;
 	now: () => Date;
 	childEnv: ((thread: Thread) => Record<string, string>) | undefined;
@@ -254,6 +266,13 @@ class ThreadRunner {
 	reportWakes: number[] = [];
 	wakeRetryTimer: ClockTimer | undefined;
 	/**
+	 * Wake window (agent threads): an idle agent's held `[helm]` notifications go out as one turn
+	 * when it closes (`holdWake`). Not persisted: what it holds is in `pending` on disk.
+	 */
+	wakeTimer: ClockTimer | undefined;
+	/** When the open wake window started (its first held notification). */
+	wakeWindowStart: number | undefined;
+	/**
 	 * Report files (thread.report) written while no run was tracked, or by an interrupted run whose
 	 * replacement could not start: listed in the thread's next report.
 	 */
@@ -272,6 +291,11 @@ class ThreadRunner {
 }
 
 /** User message ids a run answers: those carried from runs it replaced, then its own. */
+/** A report that wakes an idle agent at once, past its wake window: a thread's question or failure. */
+export function urgentReport(item: ReportItem): boolean {
+	return item.kind !== "tasks" && (item.state === "needs_input" || item.state === "error");
+}
+
 function runUserIds(run: ActiveRun): string[] {
 	const own = run.deliveries.filter((d) => d.source === "user" && d.messageId).map((d) => d.messageId as string);
 	return [...new Set([...run.carriedUserIds, ...own])];
@@ -401,6 +425,8 @@ export class Supervisor {
 			schedulerTickMs: options.schedulerTickMs ?? 30_000,
 			maxTalkOnlyReports: options.maxTalkOnlyReports ?? 3,
 			maxReportWakesPerHour: options.maxReportWakesPerHour ?? 60,
+			wakeWindowMs: options.wakeWindowMs,
+			wakeWindowMaxMs: options.wakeWindowMaxMs,
 			extensionPath: options.extensionPath === undefined ? extensionEntryPath() : options.extensionPath,
 			now: options.now ?? (() => new Date(this.clock.now())),
 			sessionInUse: options.sessionInUse ?? ((file) => sessionFileInUse(file)),
@@ -568,6 +594,11 @@ export class Supervisor {
 			messageId?: string;
 			images?: ImageRef[];
 			shownText?: string;
+			/**
+			 * A `[helm]` notification that may wait in the agent's wake window (`holdWake`) instead of
+			 * waking an idle agent at once. Ignored for threads and for steer/interrupt.
+			 */
+			hold?: boolean;
 		},
 	): Promise<DeliveryOutcome> {
 		if (this.closing) throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
@@ -583,7 +614,7 @@ export class Supervisor {
 		if (input.shownText !== undefined && input.shownText !== input.text) delivery.shownText = input.shownText;
 		if (input.images && input.images.length > 0) delivery.images = input.images;
 		const r = this.runner(threadId);
-		const outcome = await r.lock.run(() => this.deliverLocked(r, delivery));
+		const outcome = await r.lock.run(() => this.deliverLocked(r, delivery, input.hold === true));
 		return outcome;
 	}
 
@@ -612,7 +643,7 @@ export class Supervisor {
 		if (agent.state === "archived") throw invalidState(`agent ${agent.id} is archived`);
 	}
 
-	private async deliverLocked(r: ThreadRunner, d: Delivery): Promise<DeliveryOutcome> {
+	private async deliverLocked(r: ThreadRunner, d: Delivery, hold = false): Promise<DeliveryOutcome> {
 		if (this.closing) throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
 		if (r.retired || this.runners.get(r.id) !== r) throw invalidState(`thread ${r.id} is being archived`);
 		const thread = this.thread(r.id);
@@ -682,6 +713,19 @@ export class Supervisor {
 			r.pending.inbox.push(d);
 			this.persist(r);
 			return "waiting";
+		}
+		if (hold && thread.role === "agent" && d.mode === "queue" && !this.slots.isWaiting(r.id) && this.holdWake(r)) {
+			// An idle agent's notification: it waits on disk for the wake window, then goes with the rest.
+			r.pending.inbox.push(d);
+			this.persist(r);
+			return "waiting";
+		}
+		if (r.wakeTimer) {
+			// A wake window is open and this message does not wait: it goes now, with what the window held.
+			this.clearWakeWindow(r);
+			r.pending.inbox.push(d);
+			this.persist(r);
+			return (await this.drainLocked(r)) ? "started" : "waiting";
 		}
 		if (r.pending.inbox.length > 0 || this.slots.isWaiting(r.id)) {
 			r.pending.inbox.push(d);
@@ -786,6 +830,50 @@ export class Supervisor {
 		}
 	}
 
+	/** The wake window: quiet time after the latest held notification, and its cap after the first. */
+	private wakeWindow(): { quietMs: number; maxMs: number } {
+		const limits = this.ctx.config().limits;
+		return {
+			quietMs: this.options.wakeWindowMs ?? limits.wakeWindowSeconds * 1000,
+			maxMs: this.options.wakeWindowMaxMs ?? limits.wakeWindowMaxSeconds * 1000,
+		};
+	}
+
+	/**
+	 * Debounce an idle agent's wake-up: open (or extend) its wake window instead of starting a turn
+	 * now. When the window closes (`quietMs` after the latest notification, at most `maxMs` after the
+	 * first) everything waiting goes out as one turn. A message that does not wait (the user's, a
+	 * schedule, a question or failure from a thread) closes the window early and takes the rest along.
+	 * Returns false when the window is off or already over (deliver now). The caller holds the lock;
+	 * what the window holds is already in `pending` on disk, so a restart loses nothing.
+	 */
+	private holdWake(r: ThreadRunner): boolean {
+		if (this.closing || r.run) return false;
+		const { quietMs, maxMs } = this.wakeWindow();
+		if (!(quietMs > 0)) return false;
+		const now = this.clock.now();
+		const start = r.wakeWindowStart ?? now;
+		const due = Math.min(now + quietMs, start + Math.max(0, maxMs));
+		if (due <= now) {
+			this.clearWakeWindow(r);
+			return false;
+		}
+		r.wakeTimer?.clear();
+		r.wakeWindowStart = start;
+		r.wakeTimer = this.clock.setTimeout(() => {
+			r.wakeTimer = undefined;
+			r.wakeWindowStart = undefined;
+			this.background(r, "deliver held notifications", async () => void (await this.drainLocked(r)));
+		}, due - now);
+		return true;
+	}
+
+	private clearWakeWindow(r: ThreadRunner): void {
+		r.wakeTimer?.clear();
+		r.wakeTimer = undefined;
+		r.wakeWindowStart = undefined;
+	}
+
 	/** Whether batched reports may wake this agent now (loop guard and hourly rate limit). */
 	private reportsCanWake(r: ThreadRunner): boolean {
 		if (!r.pending.reports.some((item) => !item.quiet)) return false;
@@ -847,6 +935,7 @@ export class Supervisor {
 			all.push(report);
 			this.publishAgentMessage(thread, report, "started");
 		}
+		this.clearWakeWindow(r); // this run takes everything the window held
 		this.clearIdleTimer(r);
 		this.clearIdleCompact(r);
 		let child: PiChild;
@@ -2089,8 +2178,11 @@ export class Supervisor {
 		cr.pending.reports.push(item);
 		this.persist(cr);
 		if (this.closing || item.quiet) return;
+		const urgent = urgentReport(item);
 		this.background(cr, "deliver reports", async () => {
 			if (cr.run) return; // batched: delivered when the agent's run settles
+			// Idle: a question or failure goes now; anything else waits in the wake window for more.
+			if (!urgent && this.holdWake(cr)) return;
 			await this.drainLocked(cr);
 		});
 	}
@@ -2246,6 +2338,7 @@ export class Supervisor {
 		r.idleCompactTimer = undefined;
 		r.wakeRetryTimer?.clear();
 		r.wakeRetryTimer = undefined;
+		this.clearWakeWindow(r);
 		this.clearNetworkTimer(r);
 	}
 
@@ -2383,7 +2476,16 @@ export class Supervisor {
 		const order = [...this.runners.values()].sort((a, b) => rank(a) - rank(b));
 		for (const r of order) {
 			if (r.pending.inbox.length > 0 || r.pending.reports.length > 0) {
-				this.background(r, "recover", async () => void (await this.drainLocked(r)));
+				this.background(r, "recover", async () => {
+					// Only reports waiting (held before the restart, or threads it interrupted): they wait out a
+					// wake window, so the restart's burst of reports is one turn.
+					const onlyReports =
+						r.pending.inbox.length === 0 &&
+						this.ctx.store.getThread(r.id)?.role === "agent" &&
+						!r.pending.reports.some(urgentReport);
+					if (onlyReports && this.holdWake(r)) return;
+					await this.drainLocked(r);
+				});
 			}
 		}
 	}
