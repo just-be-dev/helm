@@ -195,7 +195,8 @@ impl Talk<'_> {
 
     /// An agent's run failed, or the Orchestrator model did (not a lost network).
     pub fn failed(&self) -> bool {
-        !self.acked && (self.replies.iter().any(|(_, d)| d.error.is_some() && !d.stopped) || self.helm_said().any(|i| i.stop_reason.is_some() && !i.network))
+        !self.acked
+            && (self.replies.iter().any(|(_, d)| d.error.is_some() && !d.stopped) || self.helm_said().any(|i| i.stop_reason.is_some() && !i.network))
     }
 
     /// Orchestrator's messages with something to show (text, or a failure).
