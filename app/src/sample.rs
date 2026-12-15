@@ -2407,6 +2407,25 @@ pub fn artifact_decisions(s: &mut App) {
     s.inspector.set_width(720.0);
 }
 
+/// `artifact_decisions` with a long recommended option label (and a long description): both
+/// wrap inside the card and the "Recommended" badge sits under the label.
+pub fn artifact_decision_long_option(s: &mut App) {
+    artifact_decisions(s);
+    let Some(g) = s.artifacts.panel.as_mut().and_then(|p| p.got.as_mut()) else { return };
+    let o = &mut g.version.decisions[0].options[0];
+    o.label = "No: flags for server-evaluated state live in `apps/server` or a workspace package the server depends on (my recommendation)".into();
+    o.why = Some("Keeps the flag next to the code that reads it, so a change to the flag and to its reader ship in one commit and one review.".into());
+    g.version.decisions[0].options[1].why = Some("Tracks who booked; one more step for the host, and every invite needs its own link to be sent and tracked.".into());
+}
+
+/// `artifact_decisions` with the decision list open under "N of M decisions open".
+pub fn artifact_decision_list(s: &mut App) {
+    artifact_decisions(s);
+    if let Some(p) = s.artifacts.panel.as_mut() {
+        p.decisions.list_open = true;
+    }
+}
+
 /// "Cancel plan" pressed in the panel's bar: the confirmation with a reason typed.
 pub fn artifact_plan_cancel(s: &mut App) {
     artifact_decisions(s);
