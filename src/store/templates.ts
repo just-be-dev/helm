@@ -18,12 +18,14 @@ const FALLBACK: Record<DriveTemplateFile, string> = {
 	"NOTES.md": "# {{name}}: notes\n",
 };
 
-export function templateVariables(agent: Agent): Record<string, string> {
+/** `projectRemote`: the project's normalized git remote, when known (portable agents). */
+export function templateVariables(agent: Agent, projectRemote = ""): Record<string, string> {
 	return {
 		name: agent.name,
 		id: agent.id,
 		purpose: agent.purpose,
 		projectDir: agent.projectDir ?? "",
+		projectRemote,
 		agentModel: formatModelRef(agent.model),
 		codingModel: formatModelRef(agent.threadModels.coding),
 		simpleModel: formatModelRef(agent.threadModels.simple),

@@ -96,5 +96,10 @@ export interface SecretsLocalConfig extends Schema.Schema.Type<typeof SecretsLoc
 /** `config.local.json`: machine-specific settings (never synced, in the state repo's `.gitignore`). */
 export const LocalConfig = MutableStruct({
 	secrets: Schema.optionalKey(SecretsLocalConfig),
+	/**
+	 * Project map: normalized git remote (`host/owner/repo`, see `normalizeRemote` in
+	 * `src/daemon/projects.ts`) to this machine's checkout path (`~` allowed).
+	 */
+	projects: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 }).annotate({ identifier: "LocalConfig" });
 export interface LocalConfig extends Schema.Schema.Type<typeof LocalConfig> {}
