@@ -34,6 +34,12 @@
  *   helm browser install|uninstall|status [--json]
  *   helm network retry [thread] [--json]
  *   helm state init [--remote url] | clone <url> [--force] | status | sync [--json]
+ *   helm machines [list] | rename <name…> | purge <machine> [--json]
+ *   helm agent handover <agent> --to <machine> [--interrupt] [--timeout s] [--json]
+ *   helm agent acquire <agent> [--force] [--json]
+ *   helm lease [status] [agent] [--no-fetch] [--json]
+ *   helm profile policy <profile> [--allow m,… | --local-only | --any] [--json]
+ *   helm secrets [status] | list [provider] [--scope s] | test <ref> [--json]
  *   helm config providers [list] | set <provider> <runs-through> | unset <provider> [--json]
  *   helm doctor [--json]
  */
@@ -78,11 +84,14 @@ import { configCommand } from "./config-providers.ts";
 import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop, parseRestartAt } from "./daemon.ts";
 import { openDispatch } from "./dispatch.ts";
 import { doctorCommand } from "./doctor.ts";
+import { ACQUIRE_USAGE, acquireCommand, HANDOVER_USAGE, handoverCommand, leaseCommand } from "./handover.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
+import { machinesCommand } from "./machines.ts";
 import { openCommand } from "./open.ts";
 import { profileCommand } from "./profiles.ts";
 import { reviewCommand } from "./review.ts";
 import { routingCommand } from "./routing.ts";
+import { secretsCommand } from "./secrets.ts";
 import { stateCommand } from "./state.ts";
 import { installService } from "./systemd.ts";
 
@@ -139,6 +148,7 @@ Usage:
   helm profile login <profile> [provider]
                                 log it into a subscription with Pi's own login (default anthropic)
   helm profile default|rm <profile>
+  helm profile policy <profile> which machines may run its agents [--allow m1,m2 | --local-only | --any]
   helm threads [agent]          list threads [--state idle,running,…] [--all]
   helm thread pause|resume <thread> | --all
                                 pause running threads after their current step (messages wait) /
@@ -172,6 +182,13 @@ Usage:
                                 make ~/.helm a git state repo in place, so agents can move between machines
   helm state clone <url>        join an existing state repo on another machine [--force: helmd running]
   helm state status|sync        where it stands / commit, merge the remote's changes, push
+  helm machines [list]          machines Helm knows of (this one, lease holders, profile policies)
+  helm machines rename <name>   rename this machine (its id stays) / purge <machine>: forget another
+  helm agent handover <agent> --to <machine>
+                                release an agent here for another machine [--interrupt] [--timeout s]
+  helm agent acquire <agent>    take an agent on this machine [--force: its holder's lease expired]
+  helm lease [status] [agent]   which machine runs which agent [--no-fetch]
+  helm secrets [status]         secret providers here / list [provider] [--scope s] / test <ref>
   helm config providers         this machine's model provider map (set anthropic pi-sub-anthropic | unset anthropic)
   helm doctor                   check pi, node, helmd, models, and classifier credentials
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
@@ -257,6 +274,11 @@ const OPTIONS = {
 	to: { type: "string" },
 	title: { type: "string" },
 	remote: { type: "string" },
+	"local-only": { type: "boolean" },
+	any: { type: "boolean" },
+	interrupt: { type: "boolean" },
+	scope: { type: "string" },
+	"no-fetch": { type: "boolean" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -297,8 +319,15 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 		"only",
 		"reset",
 		"effective",
+		"to",
+		"interrupt",
+		"timeout",
+		"force",
 	],
-	profile: ["name", "description", "id", "default", "api-key", "clear"],
+	profile: ["name", "description", "id", "default", "api-key", "clear", "allow", "local-only", "any"],
+	machines: [],
+	lease: ["no-fetch"],
+	secrets: ["scope"],
 	threads: ["state", "all"],
 	thread: ["all"],
 	tasks: ["all"],
@@ -620,6 +649,22 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 				if (!ref || extra.length > 0) throw new CliError("usage: helm agent show <agent> [--effective] [--json]");
 				return agentShowCommand(io, ref, { json, effective: values.effective === true });
 			}
+			if (action === "handover") {
+				if (!ref || extra.length > 0 || !values.to) throw new CliError(`usage: ${HANDOVER_USAGE}`);
+				return handoverCommand(io, ref, {
+					json,
+					to: values.to,
+					interrupt: values.interrupt === true,
+					...(values.timeout !== undefined ? { timeoutSeconds: positiveNumber(values.timeout, "--timeout", 90) } : {}),
+				});
+			}
+			if (action === "acquire") {
+				if (!ref || extra.length > 0) throw new CliError(`usage: ${ACQUIRE_USAGE}`);
+				return acquireCommand(io, ref, { json, force: values.force === true });
+			}
+			for (const option of ["to", "interrupt", "timeout", "force"] as const)
+				if (values[option] !== undefined)
+					throw new CliError(`--${option} is for helm agent handover / acquire\nusage: ${HANDOVER_USAGE}`);
 			for (const option of ["disable", "enable", "inherit", "only", "reset", "effective"] as const)
 				if (values[option] !== undefined)
 					throw new CliError(`--${option} is for helm agent mcp / show\nusage: ${MCP_USAGE}`);
@@ -657,7 +702,20 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 				makeDefault: values.default,
 				apiKey: values["api-key"],
 				clear: values.clear,
+				allow: values.allow,
+				localOnly: values["local-only"],
+				any: values.any,
 			});
+		}
+		case "machines": {
+			const [action, ...args] = rest;
+			return machinesCommand(io, action, args, { json });
+		}
+		case "lease":
+			return leaseCommand(io, rest, { json, noFetch: values["no-fetch"] === true });
+		case "secrets": {
+			const [action, ...args] = rest;
+			return secretsCommand(io, action, args, { json, scope: values.scope });
 		}
 		case "worktrees":
 			expectArgs(rest, 1, "helm worktrees [agent] [--remove] [--all] [--json]");
