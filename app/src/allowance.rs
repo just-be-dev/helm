@@ -161,8 +161,64 @@ pub struct Glance {
     pub spend: Option<String>,
     /// Other profiles nearly spent: "Warp 4% left".
     pub others: Option<String>,
+    /// One bar per subscription login with allowance data; the footer stacks them when there
+    /// are several (the line then speaks for the tightest).
+    pub bars: Vec<Bar>,
     /// The hover card: every profile, exact reset times, what the spend counts.
     pub card: Card,
+}
+
+/// One subscription login's bar: its weekly window, else its most used one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bar {
+    /// Index into the palette; `None` while there is a single bar (the footer's own accent).
+    pub hue: Option<usize>,
+    pub pace: Pace,
+    pub level: Level,
+    /// Hover: "Claude · me@example.com · profile Main · anthropic: 28% used (weekly) · resets Fri".
+    pub tip: String,
+}
+
+/// Whether a login has windows to draw.
+pub fn has_data(l: &SubscriptionLimits) -> bool {
+    l.status == "ok" && !l.windows.is_empty()
+}
+
+/// A palette index per login, stable for a subscription (hashed from provider, profile and
+/// account, moved on to the next free one on a clash). `None` for logins without data, and for
+/// all of them while at most one has data: a lone subscription keeps the accent colour.
+/// The footer and the Costs card both call this on the same logins, so the colours agree.
+pub fn hues(logins: &[SubscriptionLimits]) -> Vec<Option<usize>> {
+    const N: usize = 6;
+    if logins.iter().filter(|l| has_data(l)).count() < 2 {
+        return vec![None; logins.len()];
+    }
+    let mut taken = [false; N];
+    logins
+        .iter()
+        .map(|l| {
+            if !has_data(l) {
+                return None;
+            }
+            let key = format!("{}|{}|{}", l.provider, l.profile_id, l.account.as_deref().unwrap_or(""));
+            // FNV-1a: fixed across runs, unlike the std hasher.
+            let h = key.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+            let mut i = (h % N as u64) as usize;
+            for _ in 0..N {
+                if !taken[i] {
+                    break;
+                }
+                i = (i + 1) % N;
+            }
+            taken[i] = true;
+            Some(i)
+        })
+        .collect()
+}
+
+/// The window a login's bar shows: its tightest weekly one, else its most used.
+fn bar_window(l: &SubscriptionLimits) -> Option<&SubscriptionWindow> {
+    main_window(&[l])
 }
 
 /// The hover card's content (rendered by `view/usage_card.rs`).
@@ -298,7 +354,25 @@ pub fn glance(limits: Known, spend_usd: Option<f64>, now_ms: i64, offset: i64) -
         _ => &[],
     };
     let main: Vec<&SubscriptionLimits> = logins.iter().filter(|l| l.profile_id == MAIN_PROFILE).collect();
-    let main_pace = main_window(&main).map(|w| pace(w, now_ms));
+    let hue = hues(logins);
+    let bars: Vec<Bar> = logins
+        .iter()
+        .zip(hue)
+        .filter_map(|(l, hue)| {
+            let p = pace(bar_window(l).filter(|_| has_data(l))?, now_ms);
+            let level = level(&p, now_ms);
+            let (who, whence) = crate::costs::login_title(l);
+            let resets = p.reset_ms.map(|r| format!(" · resets {}", reset_short(r, now_ms, offset))).unwrap_or_default();
+            let tip = format!("{who} · {whence}: {:.0}% used ({}){resets}", p.used_pct(), p.label);
+            Some(Bar { hue, pace: p, level, tip })
+        })
+        .collect();
+    // Several subscriptions: the line speaks for the tightest; one or none: Main's, as before.
+    let main_pace = if bars.len() > 1 {
+        bars.iter().max_by(|a, b| a.pace.used.total_cmp(&b.pace.used)).map(|b| b.pace.clone())
+    } else {
+        main_window(&main).map(|w| pace(w, now_ms))
+    };
     let mut level = main_pace.as_ref().map_or(Level::Normal, |p| level(p, now_ms));
     let (mut line, mut short) = match (&main_pace, limits) {
         (Some(p), _) => {
@@ -368,7 +442,7 @@ pub fn glance(limits: Known, spend_usd: Option<f64>, now_ms: i64, offset: i64) -
         }
     }
     let card = Card { sections, spend: spend.clone() };
-    Glance { pace: main_pace, level, line, short, spend, others: (!others.is_empty()).then(|| others.join(" · ")), card }
+    Glance { pace: main_pace, level, line, short, spend, others: (!others.is_empty()).then(|| others.join(" · ")), bars, card }
 }
 
 /// Main's spend at API rates from a `usage.summary` for Main: its `byProfile` row, else the total
@@ -579,13 +653,28 @@ mod tests {
     }
 
     #[test]
+    fn the_line_speaks_for_the_tightest_subscription_with_a_bar_each() {
+        let warp = login("warp", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 60 }]));
+        let main = login("main", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 10, "resetsAt": at(4 * DAY_MS) }]));
+        let l = limits(json!({ "logins": [warp, main] }));
+        let g = glance(Known::Read(&l), None, NOW, 0);
+        assert_eq!(g.short, "60% used");
+        assert_eq!(g.bars.len(), 2);
+        let (a, b) = (g.bars[0].hue, g.bars[1].hue);
+        assert!(a.is_some() && b.is_some() && a != b);
+        // A lone subscription keeps the accent.
+        let l = limits(json!({ "logins": [login("main", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 10 }]))] }));
+        assert_eq!(glance(Known::Read(&l), None, NOW, 0).bars[0].hue, None);
+    }
+
+    #[test]
     fn other_profiles_stay_out_unless_nearly_spent() {
         let mut warp = login("warp", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 60 }]));
         warp["profileName"] = json!("Warp");
         let main = login("main", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 10, "resetsAt": at(4 * DAY_MS) }]));
         let l = limits(json!({ "logins": [warp.clone(), main.clone()] }));
         let g = glance(Known::Read(&l), None, NOW, 0);
-        assert_eq!((g.line.as_str(), g.others.as_deref()), ("10% used · resets Mon", None));
+        assert_eq!((g.short.as_str(), g.others.as_deref()), ("60% used", None));
         // Two profiles: Main first, then Warp, each with its own header and rows.
         let titles: Vec<&str> = g.card.sections.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(titles, ["main · Claude", "Warp · Claude"]);

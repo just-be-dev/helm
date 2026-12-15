@@ -30,8 +30,18 @@ fn fit(len: f32) -> usize {
 /// used share (0–1) in dots of `ink`, denser toward its edge, the rest a sparse dotted track,
 /// and a tick in `tick` at the share of the window gone. Stretched to the element's width.
 pub fn pace_bar(w: f32, h: f32, used: f64, elapsed: Option<f64>, ink: Color, track: Color, tick: Color) -> rune::Shape {
+    pace_rows(w, h, 4, 2.0, used, elapsed, ink, track, tick)
+}
+
+/// A thinner pace bar for a stack of them: two rows of dots, 1 point down, in a `h` of 6.
+pub fn thin_pace_bar(w: f32, h: f32, used: f64, elapsed: Option<f64>, ink: Color, track: Color, tick: Color) -> rune::Shape {
+    pace_rows(w, h, 2, 1.0, used, elapsed, ink, track, tick)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pace_rows(w: f32, h: f32, rows: usize, top: f32, used: f64, elapsed: Option<f64>, ink: Color, track: Color, tick: Color) -> rune::Shape {
     let cols = fit(w);
-    let mut shape = row_fill(cols, 4, 2.0, used, ink, track);
+    let mut shape = row_fill(cols, rows, top, used, ink, track);
     if let Some(e) = elapsed {
         let x = (e.clamp(0.0, 1.0) as f32 * cols as f32 * PITCH).clamp(0.5, cols as f32 * PITCH - 0.5);
         shape = shape.line([x, 0.0], [x, h], 1.0, rune::LineCap::Butt, tick);

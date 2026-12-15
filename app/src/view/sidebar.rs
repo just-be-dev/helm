@@ -254,13 +254,30 @@ fn usage_glance(s: &App, k: &Kit) -> El {
         .on_press(|s: &mut App| s.open_costs())
         .on_hover_change(|s: &mut App, over, _| s.usage_hover = over)
         .child(head);
-    if let Some(p) = &g.pace {
-        let w = (width - BAR_INSET).max(40.0);
+    let w = (width - BAR_INSET).max(40.0);
+    if g.bars.len() > 1 {
+        // Several subscriptions: a thin bar each in its own colour, tightest tick in its level's tone.
+        let mut stack = col().key("usage-bars").w_full().gap(1.0);
+        for (i, b) in g.bars.iter().enumerate() {
+            let ink = crate::costs::sub_color(k, b.hue);
+            let tick = match b.level {
+                Level::Low => k.c.warning.icon,
+                Level::Critical => k.c.danger.icon,
+                _ => k.c.text_muted,
+            };
+            let shape = crate::dither::thin_pace_bar(w, THIN_H, b.pace.used / 100.0, b.pace.elapsed, ink, k.c.text_faint, tick);
+            stack = stack.child(rune::canvas(shape).key(format!("usage-bar-{i}")).w_full().h(THIN_H).help(b.tip.clone()));
+        }
+        c = c.child(stack);
+    } else if let Some(p) = &g.pace {
         let shape = crate::dither::pace_bar(w, BAR_H, p.used / 100.0, p.elapsed, ink, k.c.text_faint, tone);
         c = c.child(rune::canvas(shape).key("usage-bar").w_full().h(BAR_H));
     }
     c
 }
+
+/// A stacked bar's height: two rows of dots and the tick.
+const THIN_H: f32 = 6.0;
 
 /// The pace bar's height: four rows of dots and the tick above and below them.
 const BAR_H: f32 = 12.0;

@@ -163,6 +163,27 @@ pub fn usage_card_two(s: &mut App) {
     s.usage_hover = true;
 }
 
+/// Three subscriptions in the Costs view, so the sidebar footer stacks a bar each: Claude on
+/// pi-sub-anthropic (weekly 5%), Claude on Warp (5-hour 3%, weekly 28%), and an expired login
+/// without data, which gets no bar.
+pub fn usage_multi(s: &mut App) {
+    costs(s);
+    let now = crate::activity::now_ms();
+    let at = |ms: i64| crate::activity::format_iso_ms(now + ms);
+    let week = |used: f64, days: i64| json!({ "id": "seven_day", "label": "weekly", "utilization": used, "resetsAt": at(days * 86_400_000) });
+    let hours = |used: f64| json!({ "id": "five_hour", "label": "5-hour", "utilization": used, "resetsAt": at(2 * 3_600_000) });
+    s.costs.limits = serde_json::from_value(json!({ "logins": [
+        { "profileId": "main", "profileName": "Main", "provider": "pi-sub-anthropic", "service": "claude", "status": "ok",
+          "account": "ai@just-be.dev", "fetchedAt": at(0), "windows": [week(5.0, 6)] },
+        { "profileId": "warp", "profileName": "Warp", "provider": "anthropic", "service": "claude", "status": "ok",
+          "account": "ai@just-be.dev", "fetchedAt": at(0), "windows": [hours(3.0), week(28.0, 4)] },
+        { "profileId": "main", "profileName": "Main", "provider": "anthropic", "service": "claude", "status": "expired",
+          "account": "me@example.com", "fetchedAt": "", "windows": [] }
+    ]}))
+    .ok();
+    s.costs.personal_usd = Some(0.0);
+}
+
 /// The sidebar at its narrowest (200): the glance leaves out the reset ("38% used").
 pub fn usage_narrow(s: &mut App) {
     usage_pace(s);

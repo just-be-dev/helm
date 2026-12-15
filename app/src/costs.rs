@@ -423,6 +423,11 @@ fn palette(k: &Kit, i: usize) -> Color {
     rune::oklch(l, 0.1, hues[i % hues.len()])
 }
 
+/// A subscription's colour (`allowance::hues`): the same in the sidebar's bars and the card.
+pub fn sub_color(k: &Kit, hue: Option<usize>) -> Color {
+    hue.map_or(k.c.icon_accent, |i| palette(k, i))
+}
+
 fn role_color(k: &Kit, role: &str) -> Color {
     match role {
         "dispatch" | "bridge" => palette(k, 0),
@@ -543,13 +548,16 @@ pub fn limits_for(limits: &UsageLimitsResult, profile: Option<&str>) -> UsageLim
 /// Allowance left per Claude subscription login: a bar per window, filled by what is used.
 fn limits_card(k: &Kit, limits: &UsageLimitsResult, now_ms: i64) -> El {
     let mut c = card(k, "costs-limits").child(label(k, "Subscription allowance left"));
+    let hues = crate::allowance::hues(&limits.logins);
     for (i, l) in limits.logins.iter().enumerate() {
         let (who, whence) = login_title(l);
+        let tint = hues[i];
         let mut login = col().key(format!("limits-{i}")).w_full().gap(6.0).child(
             row()
                 .w_full()
                 .gap(8.0)
                 .center_y()
+                .children(tint.map(|_| el().key(format!("limits-{i}-swatch")).size(8.0, 8.0).radius(2.0).fill(crate::costs::sub_color(k, tint))))
                 .child(crate::ui::line(text(who).font(k.ty.ui_medium).color(k.c.text_base)))
                 .child(text(whence).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink()),
         );
@@ -564,7 +572,10 @@ fn limits_card(k: &Kit, limits: &UsageLimitsResult, now_ms: i64) -> El {
         }
         for w in &l.windows {
             let used = w.utilization.clamp(0.0, 100.0);
-            let color = if used >= 90.0 {
+            // Several subscriptions: each in its own colour, as in the sidebar; one: by how much is used.
+            let color = if tint.is_some() {
+                crate::costs::sub_color(k, tint)
+            } else if used >= 90.0 {
                 k.c.danger.icon
             } else if used >= 75.0 {
                 k.c.warning.icon
