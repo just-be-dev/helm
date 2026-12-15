@@ -272,6 +272,12 @@ fn escape_closes_the_sidebar_last() {
     settle(&mut rt);
     assert!(rt.state.artifacts.panel.is_none(), "then Esc closes the right panel");
     assert!(rt.state.sidebar.is_open(), "and the sidebar stays");
+    if rt.state.view != crate::state::View::Dispatch {
+        rt.key(esc());
+        settle(&mut rt);
+        assert_eq!(rt.state.view, crate::state::View::Dispatch, "then Esc goes to Admiral");
+        assert!(rt.state.sidebar.is_open(), "and the sidebar stays");
+    }
     rt.key(esc());
     settle(&mut rt);
     assert!(!rt.state.sidebar.is_open(), "then Esc closes the sidebar");
