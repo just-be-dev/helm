@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import type { CliIO } from "../../src/cli/io.ts";
 import { runCli } from "../../src/cli/main.ts";
 import { type RecentWork, workPlugin } from "../../src/daemon/work/index.ts";
-import { commitsIn, excerpt, WorkLog, WorkLogExtractor } from "../../src/daemon/work/log.ts";
+import { commitsIn, excerpt, machineTag, WorkLog, WorkLogExtractor } from "../../src/daemon/work/log.ts";
 import { checkStatus } from "../../src/daemon/work/status.ts";
 import {
 	applyReply,
@@ -274,6 +274,37 @@ describe("work log: storage and bounds", () => {
 		assert.deepEqual(
 			reread.since(6).map((e) => e.seq),
 			[7, 8],
+		);
+	});
+
+	it("tags ids with the machine and keeps seqs increasing after the agent moved machines", () => {
+		const paths = helmPaths(home);
+		const alpha = new WorkLog(paths, "board", { machineId: "alpha" });
+		alpha.append([entry(600, "ask", "on alpha"), { ...entry(600, "done", "same event"), id: "e600.1" }]);
+		const a = machineTag("alpha");
+		assert.match(a, /^-[0-9a-z]{4}$/);
+		assert.notEqual(a, machineTag("beta"));
+		assert.deepEqual(
+			alpha.all().map((e) => e.id),
+			[`e600${a}`, `e600.1${a}`],
+		);
+		// The log came to beta, whose event seqs are lower: logged after alpha's, with beta's tag.
+		const beta = new WorkLog(paths, "board", { machineId: "beta" });
+		beta.append([entry(12, "ask", "on beta"), entry(13, "reply", "answered")]);
+		beta.append([entry(13, "reply", "answered")]);
+		const b = machineTag("beta");
+		assert.deepEqual(
+			beta.all().map((e) => [e.id, e.seq, e.text]),
+			[
+				[`e600${a}`, 600, "on alpha"],
+				[`e600.1${a}`, 600, "same event"],
+				[`e601${b}`, 601, "on beta"],
+				[`e602${b}`, 602, "answered"],
+			],
+		);
+		assert.deepEqual(
+			beta.since(600).map((e) => e.text),
+			["on beta", "answered"],
 		);
 	});
 
