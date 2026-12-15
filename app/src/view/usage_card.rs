@@ -5,14 +5,14 @@
 use rune::{Align, El, Side, col, el, row, text};
 use rune_kit::Kit;
 
-use crate::allowance::{Level, Row, Section};
+use super::sidebar::{THIN_H, tick_tone};
+use crate::allowance::{Row, Section};
 use crate::state::App;
 use crate::ui::{line, para};
 
 /// The card's width, and its bars'.
 const WIDTH: f32 = 272.0;
 const BAR_W: f32 = 96.0;
-const BAR_H: f32 = 4.0;
 /// Between the glance and the card.
 const GAP: f32 = 6.0;
 
@@ -48,15 +48,16 @@ fn section(k: &Kit, sec: &Section) -> El {
     c
 }
 
+/// A row's bar ink and tick: the footer bar's for the same subscription.
+pub(super) fn bar_colours(k: &Kit, r: &Row) -> (rune::Color, rune::Color) {
+    (crate::costs::sub_color(k, r.hue), tick_tone(k, r.level))
+}
+
 /// "Weekly ▬▬▬▬ 25%" over "resets Sat 22:59 · 5d 6h" and the pace hint.
 fn window(k: &Kit, r: &Row) -> El {
-    let tone = match r.level {
-        Level::Critical => k.c.danger.icon,
-        Level::Low => k.c.warning.icon,
-        _ => k.c.icon_accent,
-    };
-    let fill = (BAR_W * (r.used as f32 / 100.0).clamp(0.0, 1.0)).max(if r.used > 0.0 { BAR_H } else { 0.0 });
-    let bar = el().w(BAR_W).h(BAR_H).radius(BAR_H / 2.0).fill(k.c.surface_weak).child(el().w(fill).h(BAR_H).radius(BAR_H / 2.0).fill(tone));
+    let (ink, tick) = bar_colours(k, r);
+    let shape = crate::dither::thin_pace_bar(BAR_W, THIN_H, r.used / 100.0, r.elapsed, ink, k.c.text_faint, tick);
+    let bar = rune::canvas(shape).w(BAR_W).h(THIN_H);
     let head = row()
         .w_full()
         .gap(8.0)

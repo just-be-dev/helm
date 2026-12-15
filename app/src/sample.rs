@@ -147,7 +147,7 @@ pub fn usage_card(s: &mut App) {
 }
 
 /// The card with two profiles: Main (weekly ahead of pace, 5-hour nearly spent) and Personal,
-/// whose login expired.
+/// a ChatGPT login (own colour, as in the footer).
 pub fn usage_card_two(s: &mut App) {
     usage_pace(s);
     main_week(s, 82.0, 5 * 86_400_000 + 6 * 3_600_000);
@@ -156,8 +156,9 @@ pub fn usage_card_two(s: &mut App) {
         let mut p = l.logins[0].clone();
         p.profile_id = "personal".into();
         p.profile_name = Some("Personal".into());
-        p.status = "expired".into();
-        p.windows.clear();
+        p.service = "chatgpt".into();
+        p.provider = "openai-codex".into();
+        p.windows[0].utilization = 34.0;
         l.logins.push(p);
     }
     s.usage_hover = true;

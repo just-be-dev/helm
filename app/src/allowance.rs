@@ -341,6 +341,10 @@ pub struct Row {
     pub level: Level,
     pub reset: Option<String>,
     pub pace: Option<&'static str>,
+    /// Palette slot of the profile's subscription: the footer bar's (`Bar::hue`).
+    pub hue: Option<usize>,
+    /// Share of the window gone, 0–1: the footer bar's tick.
+    pub elapsed: Option<f64>,
 }
 
 fn left(w: &SubscriptionWindow) -> f64 {
@@ -410,7 +414,7 @@ pub fn service_name(l: &SubscriptionLimits) -> String {
 }
 
 /// The card's section for one profile's logins of one subscription.
-fn section(group: &[&SubscriptionLimits], now_ms: i64, offset: i64) -> Section {
+fn section(group: &[&SubscriptionLimits], hue: Option<usize>, now_ms: i64, offset: i64) -> Section {
     let first = group[0];
     let name = first.profile_name.clone().unwrap_or_else(|| first.profile_id.clone());
     let title = format!("{name} · {}", service_name(first));
@@ -425,6 +429,8 @@ fn section(group: &[&SubscriptionLimits], now_ms: i64, offset: i64) -> Section {
                 level: level(&p, now_ms),
                 reset: p.reset_ms.map(|r| reset_card(r, now_ms, offset)),
                 pace: if weekly { pace_hint(&p) } else { None },
+                hue,
+                elapsed: p.elapsed,
             });
         }
     }
@@ -458,7 +464,7 @@ pub fn glance_split(limits: Known, spend_usd: Option<f64>, split: &[(String, f64
     let hue = hues(logins);
     let bars: Vec<Bar> = logins
         .iter()
-        .zip(hue)
+        .zip(hue.iter().copied())
         .filter_map(|(l, hue)| {
             let p = pace(bar_window(l).filter(|_| has_data(l))?, now_ms);
             let level = level(&p, now_ms);
@@ -541,7 +547,9 @@ pub fn glance_split(limits: Known, spend_usd: Option<f64>, split: &[(String, f64
         if !ids.contains(&id) {
             ids.push(id);
             let group: Vec<&SubscriptionLimits> = logins.iter().filter(|x| x.profile_id == l.profile_id && x.service == l.service).collect();
-            sections.push(section(&group, now_ms, offset));
+            let hue =
+                logins.iter().zip(&hue).find(|(x, h)| h.is_some() && x.profile_id == l.profile_id && x.service == l.service).and_then(|(_, h)| *h);
+            sections.push(section(&group, hue, now_ms, offset));
         }
     }
     let card = Card { sections, spend: spend.clone() };
@@ -902,6 +910,10 @@ mod tests {
         let titles: Vec<&str> = g.card.sections.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, ["main · Claude", "Main · ChatGPT"]);
         assert_eq!(g.card.sections[1].rows.len(), 1);
+        // The card's rows carry their subscription's footer-bar colour and tick.
+        assert_eq!(g.card.sections[0].rows[0].hue, g.bars[0].hue);
+        assert_eq!(g.card.sections[1].rows[0].hue, g.bars[1].hue);
+        assert_eq!(g.card.sections[1].rows[0].elapsed, g.bars[1].pace.elapsed);
         assert_eq!(window_span_ms("five_hour_gpt_6"), Some(5 * HOUR_MS));
     }
 
