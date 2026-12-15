@@ -99,16 +99,16 @@ pub(crate) fn avatar(s: &App, name: &str, k: &Kit) -> El {
 }
 
 fn footer(s: &App, k: &Kit) -> El {
-    let (color, line) = match &s.link {
-        Link::Connected { daemon } => (k.c.success.icon, format!("helmd {}", daemon.version)),
-        Link::Connecting { detail } if detail.is_empty() => (k.c.warning.icon, "connecting to helmd…".to_string()),
-        Link::Connecting { detail } => (k.c.warning.icon, detail.clone()),
-        Link::Stopped => (k.c.text_faint, "helmd is stopped (helm daemon start)".to_string()),
-        Link::Failed { error, .. } => (k.c.danger.icon, format!("Could not start helmd: {error}")),
+    let (color, line, label) = match &s.link {
+        Link::Connected { daemon } => (k.c.success.icon, format!("helmd {}", daemon.version), ""),
+        Link::Connecting { detail } if detail.is_empty() => (k.c.warning.icon, "connecting to helmd…".to_string(), "connecting…"),
+        Link::Connecting { detail } => (k.c.warning.icon, detail.clone(), "reconnecting…"),
+        Link::Stopped => (k.c.text_faint, "helmd is stopped (helm daemon start)".to_string(), "helmd stopped"),
+        Link::Failed { error, .. } => (k.c.danger.icon, format!("Could not start helmd: {error}"), "helmd offline"),
     };
     let connected = matches!(s.link, Link::Connected { .. });
-    // helmd's state folds into a dot while all is well (its version and the thread counts in the
-    // hover; Orchestrator shows what runs); any other state says so in words.
+    // A healthy helmd takes no room: its version and the thread counts ride on Settings' hover
+    // (Orchestrator shows what runs). Any other state shows a dot and a short label on the right.
     let mut daemon_help = line.clone();
     if let Some(st) = &s.status {
         let counts = &st.counts;
@@ -120,11 +120,15 @@ fn footer(s: &App, k: &Kit) -> El {
             daemon_help.push_str(&format!(" · {} need input", counts.needs_input));
         }
     }
-    let mut status =
-        row().w_full().gap(6.0).center_y().child(row().key("helmd-status").size(13.0, 18.0).center().help(daemon_help).child(dot(color)));
-    if !connected {
-        status = status.child(text(line).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).shrink());
-    } else {
+    let settings = Button::new("Settings")
+        .variant(if s.view == View::Settings { ButtonVariant::Outline } else { ButtonVariant::GhostMuted })
+        .control_size(ControlSize::Small)
+        .on_press(|s: &mut App| s.open_settings())
+        .build(k)
+        .key("nav-settings");
+    let mut status = row().w_full().gap(6.0).center_y();
+    if connected {
+        status = status.child(settings.help(daemon_help));
         // Another profile nearly spent: the one exception to "Main only".
         let others = crate::allowance::glance(s.known_limits(), None, crate::activity::now_ms(), 0).others;
         let warn = others.map(|o| {
@@ -135,18 +139,23 @@ fn footer(s: &App, k: &Kit) -> El {
                 .truncate()
                 .help("Another profile's subscription allowance is nearly spent; the hover on the usage below has every profile")
         });
-        status = status.child(row().grow(1.0).shrink().min_w(0.0).children(warn));
+        status = status.child(row().grow(1.0).shrink().min_w(0.0).justify_end().children(warn));
+    } else {
+        status = status.child(settings).child(
+            row()
+                .key("helmd-status")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(6.0)
+                .center_y()
+                .justify_end()
+                .help(daemon_help)
+                .child(dot(color))
+                .child(text(label).font(k.ty.small).color(k.c.text_muted).truncate()),
+        );
     }
-    let mut c = col().key("footer").w_full().gap(6.0).px(10.0).pt(6.0).pb(8.0).child(
-        status.child(
-            Button::new("Settings")
-                .variant(if s.view == View::Settings { ButtonVariant::Outline } else { ButtonVariant::GhostMuted })
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut App| s.open_settings())
-                .build(k)
-                .key("nav-settings"),
-        ),
-    );
+    let mut c = col().key("footer").w_full().gap(6.0).px(10.0).pt(6.0).pb(8.0).child(status);
     if let Link::Failed { command, .. } = &s.link {
         c = c.child(text(format!("Ran: {command}. Log: ~/.helm/run/helmd.log")).font(k.ty.small).color(k.c.text_faint).wrap_anywhere()).child(
             Button::new("Retry")
@@ -292,3 +301,39 @@ pub(super) const THIN_H: f32 = 6.0;
 
 /// The pace bar's height: four rows of dots and the tick above and below them.
 const BAR_H: f32 = 12.0;
+
+#[cfg(test)]
+mod tests {
+    use crate::client::Link;
+    use crate::state::App;
+    use rune::{Env, Runtime};
+
+    fn keys(s: App) -> (Vec<String>, Vec<String>) {
+        let mut rt = Runtime::new(s, crate::view::view, (1180.0, 760.0), Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let keys = els.iter().filter_map(|e| e.key.clone()).collect();
+        let texts = els.iter().filter_map(|e| e.text.clone()).collect();
+        (keys, texts)
+    }
+
+    #[test]
+    fn healthy_helmd_shows_no_status() {
+        let mut s = App::default();
+        s.link = Link::Connected { daemon: Box::default() };
+        let (k, _) = keys(s);
+        assert!(!k.iter().any(|k| k == "helmd-status"));
+        assert!(k.iter().any(|k| k == "nav-settings"));
+    }
+
+    #[test]
+    fn disconnected_helmd_shows_a_labelled_status() {
+        let mut s = App::default();
+        s.link = Link::Connecting { detail: "helmd is not answering".into() };
+        let (k, t) = keys(s);
+        assert!(k.iter().any(|k| k == "helmd-status"));
+        assert!(t.iter().any(|t| t == "reconnecting…"), "{t:?}");
+    }
+}
