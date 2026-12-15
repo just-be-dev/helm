@@ -112,9 +112,9 @@ export const reflinkCloner: DirCloner = {
 };
 
 /** The cloner of this platform, or undefined where Helm knows none. */
-export function platformCloner(): DirCloner | undefined {
-	if (process.platform === "darwin") return existsSync(PERL) ? clonefileCloner() : undefined;
-	if (process.platform === "linux") return reflinkCloner;
+export function platformCloner(platform: NodeJS.Platform = process.platform): DirCloner | undefined {
+	if (platform === "darwin") return existsSync(PERL) ? clonefileCloner() : undefined;
+	if (platform === "linux") return reflinkCloner;
 	return undefined;
 }
 

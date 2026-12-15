@@ -89,8 +89,9 @@ export function defaultCheckoutRoot(): string | undefined {
 	return gitDirOf(root) ? root : undefined;
 }
 
-function defaultAppInstalled(): boolean {
-	return process.platform === "darwin" && existsSync(join(homedir(), "Applications", "Helm.app"));
+/** Only macOS has an installed `Helm.app` to rebuild; elsewhere live reload skips the app. */
+export function defaultAppInstalled(platform: NodeJS.Platform = process.platform, home = homedir()): boolean {
+	return platform === "darwin" && existsSync(join(home, "Applications", "Helm.app"));
 }
 
 const TAIL_BYTES = 1500;
@@ -349,7 +350,7 @@ export class LiveReload {
 		logPath: string,
 		range: string,
 	): Promise<void> {
-		const installed = (this.options.appInstalled ?? defaultAppInstalled)();
+		const installed = (this.options.appInstalled ?? (() => defaultAppInstalled()))();
 		// The installer quits the running app and relaunches it with this helmd's environment, so
 		// the new app connects to this helmd. Another helmd (a test's, or one on a second HELM_HOME)
 		// would take the user's app over: Agents 0 and a Orchestrator that cannot start.

@@ -23,8 +23,8 @@ export function appCandidates(
 	return { bundle, binary };
 }
 
-export async function appCommand(io: CliIO): Promise<number> {
-	const { bundle, binary } = appCandidates(io.env);
+export async function appCommand(io: CliIO, platform = process.platform): Promise<number> {
+	const { bundle, binary } = appCandidates(io.env, platform);
 	// The app reads HELM_HOME and HELM_SOCKET; pass them on when they are set.
 	const passed = [ENV.home, ENV.socket].filter((name) => io.env[name]);
 	const installed = bundle.find((path) => existsSync(path));
@@ -45,9 +45,12 @@ export async function appCommand(io: CliIO): Promise<number> {
 		io.stdout(`started ${binary}\n`);
 		return 0;
 	}
-	const how =
-		process.platform === "darwin"
-			? "`mise run app:install` in the Helm checkout builds it and installs ~/Applications/Helm.app"
-			: "`mise run app:build` in the Helm checkout builds it";
-	throw new CliError(`the Helm app is not built yet: ${how}`);
+	throw new CliError(`the Helm app is not built yet: ${appBuildHint(platform)}`);
+}
+
+/** How to get the app on this platform (no `Helm.app` bundle outside macOS). */
+export function appBuildHint(platform: NodeJS.Platform = process.platform): string {
+	return platform === "darwin"
+		? "`mise run app:install` in the Helm checkout builds it and installs ~/Applications/Helm.app"
+		: "`mise run app:build` in the Helm checkout builds it";
 }

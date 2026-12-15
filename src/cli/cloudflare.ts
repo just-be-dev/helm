@@ -51,17 +51,28 @@ export interface CloudflareCommandOptions {
 
 export const CLOUDFLARE_USAGE = "helm cloudflare login|status|account|logout";
 
+/** The command that opens a URL here, or undefined on a headless box (no display: print the URL instead). */
+export function browserOpener(
+	url: string,
+	platform: NodeJS.Platform = process.platform,
+	env: NodeJS.ProcessEnv = process.env,
+): [string, string[]] | undefined {
+	if (platform !== "darwin" && platform !== "win32" && !env.DISPLAY && !env.WAYLAND_DISPLAY) return undefined;
+	return platform === "darwin"
+		? ["open", [url]]
+		: platform === "win32"
+			? ["cmd", ["/c", "start", "", url]]
+			: ["xdg-open", [url]];
+}
+
 /** Open a URL in the default browser; false when that did not work. */
-export function openInBrowser(url: string, platform = process.platform): Promise<boolean> {
-	const [command, args] =
-		platform === "darwin"
-			? ["open", [url]]
-			: platform === "win32"
-				? ["cmd", ["/c", "start", "", url]]
-				: ["xdg-open", [url]];
+export function openInBrowser(url: string, platform = process.platform, env = process.env): Promise<boolean> {
+	const opener = browserOpener(url, platform, env);
+	if (!opener) return Promise.resolve(false);
+	const [command, args] = opener;
 	return new Promise((resolve) => {
 		try {
-			const child = spawn(command, args as string[], { stdio: "ignore", detached: true });
+			const child = spawn(command, args, { stdio: "ignore", detached: true });
 			child.once("error", () => resolve(false));
 			child.once("spawn", () => {
 				child.unref();

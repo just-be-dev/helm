@@ -1,0 +1,16 @@
+# Linux portability (portable agents P0-1): the unit tests on Linux. The app (Rust) is macOS-first and not built here.
+name: linux
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+        with:
+          install_args: node
+      - run: npm ci --no-audit --no-fund
+      - run: mise run test
