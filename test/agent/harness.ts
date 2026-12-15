@@ -49,7 +49,7 @@ export interface TestHelm {
 	stop(): Promise<void>;
 }
 
-type Handlers = {
+export type Handlers = {
 	[M in HelmMethod]?: (params: ParamsOf<M>, ctx: HandlerContext) => ResultOf<M> | Promise<ResultOf<M>>;
 };
 
@@ -332,7 +332,20 @@ export async function startTestHelm(options: { projectDir?: string; overrides?: 
 			}),
 		);
 		// Guided review: only through `overrides` (the real methods are src/daemon/review).
-		for (const m of ["review.skeleton", "review.submitGuide", "review.reply", "agent.create"] as const)
+		for (const m of [
+			"review.skeleton",
+			"review.submitGuide",
+			"review.reply",
+			"agent.create",
+			// Portable agents (test/cli/portable.test.ts).
+			"machine.get",
+			"lease.status",
+			"handover.release",
+			"handover.acquire",
+			"secrets.status",
+			"secrets.list",
+			"secrets.resolve",
+		] as const)
 			h.register(
 				m,
 				record(m, () => {
