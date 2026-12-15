@@ -52,9 +52,12 @@ history.db*
 `;
 
 export const GITATTRIBUTES = `# Helm state repo: written by \`helm state\` (src/state/ignore.ts); edits here are overwritten.
-# Append-only JSONL (sessions, work logs, the routing log) merges by keeping both sides' lines.
-/agents/**/*.jsonl merge=union
-/routing.jsonl merge=union
+# Merge drivers (src/state/merge-drivers.ts), registered in .git/config by \`helm state\`.
+# JSON stores (digest, tasks, questions, threads, …) merge per key and record id.
+/agents/**/*.json merge=helm-json
+# JSONL (sessions, work logs, the routing log) keeps both sides' entries, each once.
+/agents/**/*.jsonl merge=helm-jsonl
+/routing.jsonl merge=helm-jsonl
 # Content-addressed: never merged, never diffed.
 /attachments/** binary
 `;

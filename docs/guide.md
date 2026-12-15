@@ -2773,6 +2773,31 @@ Notes:
 - `routing.jsonl` and the sessions contain your messages and your code's content; keep the
   directory private (the socket is created `0600`, and `run/` is `0700`).
 
+### Syncing state between machines (`helm state`)
+
+`helm state init [--remote <url>]` makes `~/.helm` the checkout of a private git repo, `helm state
+clone <remote>` joins one on another machine, and `helm state sync` commits, merges and pushes.
+Only what travels is tracked (agents, profile definitions, leases, machine records, attachments,
+`config.json`, `routing.jsonl`); logins (`auth.json`), `config.local.json`, `machine.json` and
+the runtime files never are.
+
+- **Merges.** Helm registers two merge drivers in the repo's `.git/config` (on init, clone and
+  every sync) and names them in `.gitattributes`: JSONL files (sessions, work logs, the routing
+  log) keep both machines' entries, each once, identified by entry `id`; JSON stores under
+  `agents/` (digest, tasks, questions, threads, schedules, …) merge key by key and record by
+  record id, and a value both machines changed goes to the side with the newer timestamp. A git
+  without those drivers configured falls back to its line merge, which stops with a conflict
+  instead of losing anything.
+- **Which agents a machine holds.** Each machine checks out a sparse set: an agent whose
+  profile's machine policy does not allow this machine (and that profile's `.private.json`) is
+  not checked out; an agent whose `agent.json` or profile cannot be read is left out too. `helm state status`
+  lists what is left out and why.
+- **This is not isolation.** The sparse set only keeps files off the disk; git still fetches
+  every object, so anyone with the checkout (or the remote) can read an excluded agent's
+  transcripts. When agents must really be kept apart (an employer's work on a personal
+  machine), give them their own state repo on a separate remote that the other machines cannot
+  read.
+
 ## Troubleshooting
 
 Start with `helm doctor` (shell) and `/helm-doctor` (in Orchestrator). `helm doctor` checks the

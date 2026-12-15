@@ -6,7 +6,8 @@
  * Rules that hold for every commit made here: `.gitignore`/`.gitattributes` are rewritten first
  * (src/state/ignore.ts), every staged path is checked with `isNeverTracked` (a login or machine-local
  * file is taken out of the index, never committed), commits are never signed (no prompt from a
- * daemon), and the sparse set follows profile policy (src/state/layout.ts) after every merge.
+ * daemon), the sparse set follows profile policy (src/state/sparse.ts) after every merge, and the
+ * merge drivers `.gitattributes` names (src/state/merge-drivers.ts) are registered before any merge.
  *
  * Runtime: Node built-ins only. Git runs without a shell, with prompts off and a timeout.
  */
@@ -17,16 +18,9 @@ import { isAbsolute, join } from "node:path";
 import type { Machine } from "../protocol/machine.ts";
 import { withoutGitRepoEnv } from "../protocol/env.ts";
 import { isNeverTracked, writeIgnoreFiles } from "./ignore.ts";
-import {
-	type Exclusions,
-	type PolicyFiles,
-	policyExclusions,
-	policyFilesOnDisk,
-	STATE_BRANCH,
-	STATE_REMOTE,
-	sparsePatterns,
-	writeMachineRecord,
-} from "./layout.ts";
+import { STATE_BRANCH, STATE_REMOTE, writeMachineRecord } from "./layout.ts";
+import { mergeDriverConfig } from "./merge-drivers.ts";
+import { type Exclusions, type PolicyFiles, policyExclusions, policyFilesOnDisk, sparsePatterns } from "./sparse.ts";
 
 const LOCAL_TIMEOUT_MS = 60_000;
 const NETWORK_TIMEOUT_MS = 180_000;
@@ -144,6 +138,19 @@ async function commitConfig(ctx: StateContext): Promise<string[]> {
 	return flags;
 }
 
+/**
+ * Register the merge drivers `.gitattributes` names (per-id JSON, JSONL by entry) in the repo's
+ * config. Rewritten on init, clone and every sync, so the command follows Helm when it moves.
+ * Without it git falls back to its line merge, which conflicts instead of losing anything.
+ */
+async function configureMergeDrivers(ctx: StateContext): Promise<void> {
+	for (const [key, value] of mergeDriverConfig(ctx.env)) {
+		const current = await run(ctx, ["config", "--local", "--get", key], { allowFail: true });
+		if (current.code === 0 && current.stdout.toString("utf8").trim() === value) continue;
+		await run(ctx, ["config", "--local", key, value]);
+	}
+}
+
 // ---- policy and the sparse set -------------------------------------------------------------
 
 /** The policy files of commit `rev` (agent.json of each agent, the profile definitions). */
@@ -256,6 +263,7 @@ export async function stateInit(ctx: StateContext, options: { remote?: string } 
 	const created = !isStateRepo(ctx.home);
 	if (created) await run(ctx, ["init", "--quiet", `--initial-branch=${STATE_BRANCH}`]);
 	writeIgnoreFiles(ctx.home);
+	await configureMergeDrivers(ctx);
 	const exclusions = await exclusionsAt(ctx);
 	await applySparse(ctx, exclusions, false);
 	const commit = await commitAll(ctx, `helm state init on ${ctx.machine.id}`);
@@ -289,6 +297,7 @@ export async function stateClone(ctx: StateContext, remote: string): Promise<Clo
 	mkdirSync(ctx.home, { recursive: true });
 	await run(ctx, ["init", "--quiet", `--initial-branch=${STATE_BRANCH}`]);
 	try {
+		await configureMergeDrivers(ctx);
 		await run(ctx, ["remote", "add", STATE_REMOTE, remote]);
 		await run(ctx, ["fetch", "--quiet", STATE_REMOTE], { timeoutMs: NETWORK_TIMEOUT_MS });
 		const empty = !(await revExists(ctx, REMOTE_MAIN));
@@ -369,11 +378,12 @@ export interface SyncResult {
 }
 
 /**
- * Commit local changes, merge the remote's (JSONL by union), push. Retries when another machine
+ * Commit local changes, merge the remote's (JSON per id, JSONL by entry), push. Retries when another machine
  * pushed in between. A conflict aborts the merge and fails, naming the files; nothing is lost.
  */
 export async function stateSync(ctx: StateContext, options: { message?: string } = {}): Promise<SyncResult> {
 	requireRepo(ctx);
+	await configureMergeDrivers(ctx);
 	const commit = await commitAll(ctx, options.message ?? `helm state sync from ${ctx.machine.id}`);
 	const hasRemote = (await remoteUrl(ctx)) !== undefined;
 	let pulled = 0;

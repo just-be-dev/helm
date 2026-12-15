@@ -8,7 +8,7 @@ import { runCli } from "../../src/cli/main.ts";
 import type { Machine } from "../../src/protocol/machine.ts";
 import { isStateRepo, type StateContext, stateClone, stateInit, stateStatus, stateSync } from "../../src/state/git.ts";
 import { isNeverTracked } from "../../src/state/ignore.ts";
-import { policyExclusions, sparsePatterns } from "../../src/state/layout.ts";
+import { policyExclusions, sparsePatterns } from "../../src/state/sparse.ts";
 import { tempHome, testEnv } from "../helpers.ts";
 
 /** Git sees no global or system config (no user identity, no signing): what a fresh machine has. */
@@ -210,6 +210,111 @@ describe("helm state over a bare remote, two homes", () => {
 			everything.some((p) => p.length > 0 && isNeverTracked(p)),
 			false,
 			`never-tracked path in history: ${everything.filter((p) => isNeverTracked(p)).join(", ")}`,
+		);
+	});
+
+	it("registers the merge drivers .gitattributes names", () => {
+		for (const home of [a.home, b.home]) {
+			const env = gitEnv(home);
+			assert.match(
+				git(home, env, "config", "--get", "merge.helm-json.driver"),
+				/merge-driver-main\.ts' json %O %A %B %P$/,
+			);
+			assert.match(git(home, env, "config", "--get", "merge.helm-jsonl.driver"), / jsonl %O %A %B %P$/);
+			assert.equal(
+				git(home, env, "check-attr", "merge", "agents/alpha/drive/digest.json"),
+				"agents/alpha/drive/digest.json: merge: helm-json",
+			);
+		}
+	});
+
+	it("a fork of one session merges by entry: both tails, each entry once", async () => {
+		const rel = "agents/alpha/sessions/alpha-2.jsonl";
+		put(a.home, rel, '{"type":"session","id":"h"}\n{"id":"e1"}\n');
+		await stateSync(ctxA);
+		await stateSync(ctxB);
+		// Both machines append the same entry (e.g. a handover copied it), then their own tails.
+		appendFileSync(join(a.home, rel), '{"id":"a1"}\n{"id":"same","x":1}\n{"id":"a2"}\n');
+		appendFileSync(join(b.home, rel), '{"id":"same","x":1}\n{"id":"b1"}\n');
+		await stateSync(ctxA);
+		await stateSync(ctxB);
+		await stateSync(ctxA);
+		const ids = (home: string) =>
+			readFileSync(join(home, rel), "utf8")
+				.trim()
+				.split("\n")
+				.map((l) => JSON.parse(l).id);
+		assert.deepEqual(ids(b.home), ["h", "e1", "same", "b1", "a1", "a2"]);
+		assert.deepEqual(ids(a.home), ids(b.home));
+	});
+
+	it("concurrent digest and task edits on two homes merge per id", async () => {
+		const digest = "agents/alpha/drive/digest.json";
+		const task = "agents/alpha/tasks/t-1.json";
+		const questions = "agents/alpha/questions.json";
+		const write = (home: string, rel: string, value: unknown) => put(home, rel, `${JSON.stringify(value, null, 2)}\n`);
+		const read = (home: string, rel: string) => JSON.parse(readFileSync(join(home, rel), "utf8"));
+		write(a.home, digest, { headline: "h0", inProgress: [{ id: "t1", text: "one" }], done: [] });
+		write(a.home, task, { id: "t-1", state: "open", title: "Task", notes: [] });
+		write(a.home, questions, { open: [{ messageId: "q1", text: "?" }] });
+		await stateSync(ctxA);
+		await stateSync(ctxB);
+
+		// A finishes t1 and adds t2; B adds t3, edits t1's text, and renames the task.
+		write(a.home, digest, {
+			headline: "h0",
+			inProgress: [{ id: "t2", text: "two" }],
+			done: [{ id: "t1", text: "one" }],
+		});
+		write(a.home, task, { id: "t-1", state: "done", title: "Task", notes: ["from a"] });
+		write(a.home, questions, { open: [] });
+		write(b.home, digest, {
+			headline: "h0",
+			inProgress: [
+				{ id: "t1", text: "one" },
+				{ id: "t3", text: "three" },
+			],
+			done: [],
+		});
+		write(b.home, task, { id: "t-1", state: "open", title: "Renamed", notes: ["from b"] });
+		write(b.home, questions, {
+			open: [
+				{ messageId: "q1", text: "?" },
+				{ messageId: "q2", text: "new" },
+			],
+		});
+		await stateSync(ctxA);
+		await stateSync(ctxB);
+		await stateSync(ctxA);
+
+		for (const home of [a.home, b.home]) {
+			assert.deepEqual(read(home, digest), {
+				headline: "h0",
+				inProgress: [
+					{ id: "t3", text: "three" },
+					{ id: "t2", text: "two" },
+				],
+				done: [{ id: "t1", text: "one" }],
+			});
+			assert.deepEqual(read(home, task), { id: "t-1", state: "done", title: "Renamed", notes: ["from b", "from a"] });
+			assert.deepEqual(read(home, questions), { open: [{ messageId: "q2", text: "new" }] });
+		}
+		assert.equal(git(a.home, ctxA.env, "status", "--porcelain"), "");
+	});
+
+	it("a disallowed agent's files stay absent after sync", async () => {
+		put(a.home, "agents/secret/drive/NOTES.md", "private\n");
+		appendFileSync(join(a.home, "agents/secret/sessions/secret-1.jsonl"), '{"id":"s2"}\n');
+		await stateSync(ctxA);
+		const sync = await stateSync(ctxB);
+		assert.ok(sync.pulled >= 1);
+		assert.equal(existsSync(join(b.home, "agents/secret/drive")), false);
+		assert.equal(existsSync(join(b.home, "agents/secret/sessions")), false);
+		assert.equal(existsSync(join(b.home, "agents/secret/agent.json")), false);
+		assert.equal(existsSync(join(b.home, "profiles/warp.private.json")), false);
+		assert.deepEqual(
+			sync.exclusions.agents.map((x) => x.id),
+			["secret"],
 		);
 	});
 

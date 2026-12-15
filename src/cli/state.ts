@@ -11,7 +11,7 @@
 import { socketAlive } from "../daemon/lock.ts";
 import { ensureMachine } from "../store/machine.ts";
 import { StateError, type StateContext, stateClone, stateInit, stateStatus, stateSync } from "../state/git.ts";
-import type { Exclusions } from "../state/layout.ts";
+import type { Exclusions } from "../state/sparse.ts";
 import { type CliIO, CliError, cliPaths, printJson } from "./io.ts";
 
 export const STATE_USAGE = "helm state init [--remote <url>] | clone <url> [--force] | status | sync [--json]";
