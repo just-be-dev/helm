@@ -71,7 +71,7 @@ export class FakeSession implements CompactionContext {
 		const content = [{ type: "text", text: body }];
 		const message =
 			role === "toolResult"
-				? { role, toolCallId: `call-${id}`, toolName: "bash", content, isError: false, timestamp: this.seq }
+				? { role, toolCallId: `call-${id}`, toolName: "grep", content, isError: false, timestamp: this.seq }
 				: role === "system"
 					? { role, content: body, timestamp: this.seq }
 					: { role, content, timestamp: this.seq };

@@ -1906,7 +1906,13 @@ never rewritten), a tool result's text is cut to about 10k tokens (40,000 charac
 its head and tail, with a marker giving the result's history ref (`history_read` with `maxChars`
 50000) or saying to rerun the command / read the file with an offset. Pi's own tools already stop
 at 50 KB or 2000 lines and context-mode trims large outputs earlier, so this mostly catches
-extension and MCP tools (in the sessions measured, 5 of 32,000 tool results were over it).
+extension and MCP tools (in the sessions measured, 5 of 32,000 tool results were over it). Bash and
+the context-mode tools (`ctx_execute`, `ctx_search`, …) are capped tighter, at 8,000 characters.
+
+**Tool economy** (agents and threads, `src/extension/tool-economy/`). A `read` result over 16,000
+characters keeps its first whole lines and ends with `Use offset=N to continue`. A `write` that
+replaced an existing file (2 KB or more) while repeating most of it unchanged gets a one-line note
+pointing to `edit`. The agent and thread prompts say the same in a sentence.
 
 **What a summary loses.** Detail in the context: exact wording, tool output, reasoning, anything
 the model did not point to. It is not gone: `history_read` and `history_search` read it back from

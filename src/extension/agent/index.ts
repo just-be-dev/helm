@@ -22,6 +22,7 @@ import { agentPaths } from "../../store/paths.ts";
 import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
 import { registerPauseGate } from "../pause-gate/index.ts";
+import { registerToolEconomy } from "../tool-economy/index.ts";
 import { registerToolPairing } from "../tool-pairing/index.ts";
 import {
 	buildAgentPrompt,
@@ -79,6 +80,8 @@ export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<v
 	let compacted: { byHelm: boolean } | undefined;
 	// A run cut short can leave a tool call without a result; repair it before each model call.
 	registerToolPairing(pi);
+	// Long reads end with a continuation notice; a whole-file rewrite gets a nudge toward `edit`.
+	registerToolEconomy(pi);
 	// A paused thread stops at its next step boundary.
 	registerPauseGate(pi, helm);
 	registerCompaction(pi, helm, {

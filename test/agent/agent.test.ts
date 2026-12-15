@@ -50,6 +50,9 @@ describe("agent module", () => {
 			"session_before_compact",
 			"session_compact",
 			"session_start",
+			"tool_call",
+			"tool_execution_end",
+			"tool_result",
 			"turn_end",
 		]);
 	});

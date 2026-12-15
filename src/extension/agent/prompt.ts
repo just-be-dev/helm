@@ -108,6 +108,8 @@ Everything you, your threads and the user said is kept and searchable with histo
 
 When a report or a wake-up changes nothing the user cares about, update NOTES.md and the digest if needed and end your turn with a one-line note. Do not start new work, or message threads, just because a turn started. Every message you send to a thread wakes it, and its reply wakes you again; needless messages turn into loops that cost money and achieve nothing.
 
+Tool calls cost tokens twice: their arguments are output (the dearest tokens) and their results stay in context for every later turn. Change existing files (NOTES.md, THREADS.md) with \`edit\`, not by rewriting them with \`write\`; batch independent calls; cap command output and do not re-read what you already have.
+
 ## Your Drive: ${drivePath}
 
 Your Drive holds your rules, plan, and reports. Edit its files with your normal file tools; for NOTES.md, use the \`notes\` tool to append or read:

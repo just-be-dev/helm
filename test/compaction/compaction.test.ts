@@ -47,7 +47,12 @@ import {
 	serializeWithRefs,
 	summarizeWithModel,
 } from "../../src/extension/compaction/summarize.ts";
-import { capText, capToolOutputs, TOOL_OUTPUT_MAX_CHARS } from "../../src/extension/compaction/tool-cap.ts";
+import {
+	capText,
+	capToolOutputs,
+	TOOL_OUTPUT_MAX_CHARS,
+	toolOutputMaxChars,
+} from "../../src/extension/compaction/tool-cap.ts";
 import {
 	type CompactionSettings,
 	compactionSettings,
@@ -1036,7 +1041,7 @@ describe("tool-output cap", () => {
 	const result = (text: string, id = "call-1") => ({
 		role: "toolResult",
 		toolCallId: id,
-		toolName: "bash",
+		toolName: "grep",
 		content: [{ type: "text", text }],
 		isError: false,
 	});
@@ -1059,6 +1064,19 @@ describe("tool-output cap", () => {
 		assert.match(text, /rerun the command \/ read the file with offset and limit/);
 		assert.equal((messages[2] as ReturnType<typeof result>).content[0]!.text, big, "input not mutated");
 		assert.deepEqual(capToolOutputs(out, () => "x:y").messages, out, "a capped result stays put (stable prompt)");
+	});
+
+	it("caps bash and context-mode results tighter, by tool name", () => {
+		const mid = "m".repeat(20_000);
+		const bash = { ...result(mid, "b"), toolName: "bash" };
+		const other = { ...result(mid, "o"), toolName: "my_tool" };
+		const { messages: out, capped } = capToolOutputs([bash, other], () => undefined);
+		assert.equal(capped, 1);
+		const text = (out[0] as typeof bash).content[0]!.text;
+		assert.ok(text.length <= toolOutputMaxChars("bash") && toolOutputMaxChars("bash") === 8_000, `${text.length}`);
+		assert.match(text, /capped at ~2000 tokens/);
+		assert.equal(out[1], other, "other tools keep the general cap");
+		assert.deepEqual(capToolOutputs(out, () => undefined).messages, out, "stable");
 	});
 
 	it("without a ref points to rerunning; keeps images; caps string content", () => {

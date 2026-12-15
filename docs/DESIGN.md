@@ -1368,7 +1368,7 @@ earlier, opencode-style: a summary written in the background and swapped in late
   and ~4% less cache cost per 100 turns on 5 agent sessions; threads (15k kept, unchanged)
   57k → 51k, ~2%.
 - **Tool-output cap** (`tool-cap.ts`, Pi's `context` event): each tool result's text over 40,000
-  characters (~10k tokens) is cut to head and tail with a marker naming its history ref (the
+  characters (~10k tokens; 8,000 for bash and the context-mode tools, `TOOL_OUTPUT_MAX_CHARS_BY_TOOL`) is cut to head and tail with a marker naming its history ref (the
   entry holding the result, from `getBranch()` by `toolCallId`) or saying to rerun / read with an
   offset. Deterministic, so the cached prefix stays stable; the planner's estimate counts results
   as capped.

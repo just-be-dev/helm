@@ -11,7 +11,7 @@
  * bash-execution or custom message, never at a tool result (it must stay with its tool call).
  */
 
-import { TOOL_OUTPUT_MAX_CHARS, toolResultTextChars } from "./tool-cap.ts";
+import { toolResultMaxChars, toolResultTextChars } from "./tool-cap.ts";
 
 /** The parts of a session entry the planner reads. */
 export interface EntryLike {
@@ -60,7 +60,7 @@ export function estimateMessageTokens(message: unknown): number {
 	let chars = 0;
 	// A tool result over the cap is sent capped (tool-cap.ts): count what the model sees.
 	const toolChars = toolResultTextChars(message);
-	const overCap = toolChars !== undefined ? Math.max(0, toolChars - TOOL_OUTPUT_MAX_CHARS) : 0;
+	const overCap = toolChars !== undefined ? Math.max(0, toolChars - toolResultMaxChars(message)) : 0;
 	chars -= overCap;
 	const visit = (value: unknown): void => {
 		if (typeof value === "string") chars += value.length;
