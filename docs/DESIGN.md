@@ -1143,7 +1143,12 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
   readout): a click on the frame makes a point comment, a dragged box a region, a ⇧-drag on the
   timeline a range; each new one sends the exact frame (decoded from the mp4, mark drawn on) as
   its snapshot. Comments of the version show as pins, boxes and timeline ticks; cards show the
-  poster and duration.
+  poster and duration. With a transcript (`app/src/video/transcript.rs`) a "Transcript ·
+  Comments" pane lists its lines by scene with their times: beside the expanded video from 860 pt
+  wide (`SIDE_MIN_W`), under the player otherwise (capped at 340 pt so the player stays in view).
+  A press on a line seeks to it; while playing the line on screen is highlighted and kept in view
+  (not for 4 s after the user scrolls the list). Selected words (or a whole line) get a transcript
+  comment, composed under the line; a line's Edit queues a transcript edit as a draft.
 
 - **Id.** A slug (`[a-z0-9][a-z0-9-]*`, at most 64), unique per agent: the agent and its threads
   share one namespace. `artifact.publish` without an `id` allocates a new one from the title
