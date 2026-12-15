@@ -286,12 +286,15 @@ impl App {
 pub fn zoomable(md: rune_kit::Markdown, s: &App, k: &Kit, scope: &str) -> rune_kit::Markdown {
     let z = s.diagram_zoom.clone();
     let (dark, scope) = (k.dark, scope.to_string());
+    let notes = crate::annotate::node::NodeNotes::of(s);
     // Fit means the whole diagram: the default 60% floor cropped a wide flowchart's sides at
     // fit, with no way to pan to them. Zoom gives the detail back.
     md.style(rune_kit::markdown::MarkdownStyle::from_kit(k).diagram_min_scale(0.0)).diagram_frame(move |card, d| {
         let k = rune_theme_opencode::kit(dark);
         let alone = (!d.open).then(|| Alone::Mermaid(d.source.to_string()));
-        frame(&z, k, &key_in(&scope, d.index), card, alone)
+        let key = key_in(&scope, d.index);
+        let hook = (!d.open).then(|| NodeHook { source: d.source.to_string(), dark, marks: notes.marks(&key, d.source, dark) });
+        frame_with(&z, k, &key, card, alone, hook)
     })
 }
 
@@ -303,10 +306,41 @@ pub fn key_in(scope: &str, index: usize) -> String {
 /// `content` (a diagram's card, filling the width) in a card-sized window that zooms and pans
 /// it, with the zoom bar over its top-right corner while the pointer is on it or it is zoomed.
 pub fn frame(z: &DiagramZoom, k: &Kit, key: &str, content: El, alone: Option<Alone>) -> El {
+    frame_with(z, k, key, content, alone, None)
+}
+
+/// A node of a document's diagram that carries a comment, to light (`annotate/node.rs`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeMark {
+    /// The node's Mermaid id.
+    pub id: String,
+    /// The key of the light, which the comment's card sits level with in the margin.
+    pub hl: String,
+    /// The comment is being written or is the one in focus.
+    pub current: bool,
+}
+
+/// What lets a document's diagram take comments on its nodes: its source (to find the node in
+/// the document), the palette it is drawn in, and the nodes to light.
+#[derive(Clone, Debug)]
+pub struct NodeHook {
+    pub source: String,
+    pub dark: bool,
+    pub marks: Vec<NodeMark>,
+}
+
+/// [`frame`] for a diagram of a commentable document: a click on a node (without dragging)
+/// opens the comment composer for it, and the nodes with a comment are lit.
+pub fn frame_with(z: &DiagramZoom, k: &Kit, key: &str, content: El, alone: Option<Alone>, hook: Option<NodeHook>) -> El {
+    let mut content = content;
+    if let Some(h) = &hook {
+        content = content.children(lights(k, key, &h.marks));
+    }
     let v = z.view(key);
     let zoomed = z.zoomed(key);
     let hovered = z.hovered.as_deref() == Some(key);
     let (k1, k2, k3, k4, k5) = (key.to_string(), key.to_string(), key.to_string(), key.to_string(), key.to_string());
+    let click = hook;
     let mut e = el()
         .key(key.to_string())
         .w_full()
@@ -335,6 +369,13 @@ pub fn frame(z: &DiagramZoom, k: &Kit, key: &str, content: El, alone: Option<Alo
             if s.diagram_zoom.press(&k5, d.phase, [d.dx, d.dy], d.clicks, [d.x, d.y]) {
                 tx.instant();
             }
+            // A click (no drag, not half of a double-click) on a node: comment on it.
+            if let Some(h) = &click {
+                let still = d.dx.abs() <= 3.0 && d.dy.abs() <= 3.0;
+                if d.phase == Phase::Up && d.clicks == 1 && still {
+                    s.comment_node(&k5, &h.source, h.dark, tx);
+                }
+            }
         })
         .child(content.scale(v.scale).offset(v.x, v.y));
     if zoomed {
@@ -344,6 +385,53 @@ pub fn frame(z: &DiagramZoom, k: &Kit, key: &str, content: El, alone: Option<Alo
         e = e.child(row().pin(None, Some(6.0), Some(6.0), None).child(bar(z, k, key, alone)));
     }
     e
+}
+
+/// The key path of a node's hover area (`hover:n:<id>`) in the diagram framed under `frame`:
+/// the same key is in every diagram, so a layout read or an anchor names the whole chain
+/// (the frame, the card, the drawing and its fitted wrapper, as Rune's markdown builds them).
+pub fn node_path(frame: &str, hover: &str) -> String {
+    format!("{frame}/card/diagram/fit/{hover}")
+}
+
+/// The lights over the commented nodes, in the diagram's own (scaled) space: each at its node's
+/// laid-out rect, read from the node's hover area (`hover:n:<id>`) relative to the frame. Nothing
+/// until the diagram has been laid out once.
+fn lights(k: &Kit, key: &str, marks: &[NodeMark]) -> Vec<El> {
+    let Some(f) = rune::memo::layout(key) else { return Vec::new() };
+    marks
+        .iter()
+        .filter_map(|m| {
+            // The hover area is laid out at the drawing's origin and moved into place by a visual
+            // offset, which no layout read sees; the lit copy it holds is laid out the same
+            // offset back (`-r * scale`), so the two give the node's drawn place.
+            let hover = node_path(key, &format!("hover:n:{}", m.id));
+            let (h, lit) = (rune::memo::layout(&hover)?, rune::memo::layout(&format!("{hover}/lit"))?);
+            let r = [2.0 * h[0] - lit[0], 2.0 * h[1] - lit[1], h[2], h[3]];
+            let (fill, edge) = if m.current { (0.22, 0.9) } else { (0.12, 0.55) };
+            let new = m.hl == crate::annotate::NEW_HL_KEY;
+            let light = el()
+                .key(m.hl.clone())
+                .hover_passes_below()
+                .absolute(r[0] - f[0], r[1] - f[1])
+                .w(r[2])
+                .h(r[3])
+                .radius(6.0)
+                .fill(k.alpha(k.c.warning.icon, fill))
+                .border(1.0, k.alpha(k.c.warning.icon, edge));
+            // The popover floats over the new comment's light from the root view, which only
+            // runs again for a state change: say where the light is.
+            Some(if new {
+                light.on_layout(|s: &mut App, r| {
+                    if let Some(p) = s.artifacts.panel.as_mut().filter(|p| p.notes.pin_at != Some(r)) {
+                        p.notes.pin_at = Some(r);
+                    }
+                })
+            } else {
+                light
+            })
+        })
+        .collect()
 }
 
 /// −, the level, +, Fit.

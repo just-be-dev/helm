@@ -331,6 +331,9 @@ pub struct Notes {
     pub selection: Option<ArtifactCommentAnchor>,
     pub composer: Option<Composer>,
     pub sending: bool,
+    /// Where the new node comment's light was laid out, so the view that floats its popover over it
+    /// runs again when the light first appears or moves (`diagram_zoom.rs`).
+    pub pin_at: Option<[f32; 4]>,
     pub error: Option<String>,
     /// What the last send did ("Sent 2 comments to …"), for a few seconds (`notice.rs`).
     pub sent_note: Option<crate::notice::Notice>,
@@ -385,6 +388,9 @@ pub struct Composer {
     /// None: a note on the whole document.
     pub anchor: Option<ArtifactCommentAnchor>,
     pub field: TextEdit,
+    /// A comment on a diagram node: the key path of the node's hover area. The popover is
+    /// anchored to the light drawn over that node (`NEW_HL_KEY`; `node.rs`).
+    pub pin: Option<String>,
     /// Ask (a question, answered inline) or Comment (a change, sent with the drafts), as the
     /// user picked it; None until they do, and then a text ending in "?" asks.
     pub ask: Option<bool>,
@@ -1003,6 +1009,10 @@ pub fn highlights(k: &Kit, p: &Panel) -> Vec<(Range<usize>, Highlight)> {
         if sent && c.version != shown {
             continue;
         }
+        // A comment on a diagram node lights the node (`node.rs`), not text.
+        if node::is_node(c) {
+            continue;
+        }
         let Some(r) = located(c, shown, src) else { continue };
         let current = n.current.as_deref() == Some(c.id.as_str()) || composing.and_then(|x| x.editing.as_deref()) == Some(c.id.as_str());
         let h = if current {
@@ -1014,7 +1024,7 @@ pub fn highlights(k: &Kit, p: &Panel) -> Vec<(Range<usize>, Highlight)> {
         };
         out.push((r, h.key(highlight_key(&c.id))));
     }
-    if let Some(a) = composing.filter(|c| c.editing.is_none()).and_then(|c| c.anchor.as_ref()) {
+    if let Some(a) = composing.filter(|c| c.editing.is_none() && c.pin.is_none()).and_then(|c| c.anchor.as_ref()) {
         out.push((a.start..a.start + a.quote.len(), Highlight::current().key("comment-hl-new")));
     }
     out
@@ -1074,7 +1084,7 @@ const BODY_KEY: &str = "comment-body";
 const TOP_KEY: &str = "comment-top";
 /// The card of a new comment on a passage.
 pub const NEW_KEY: &str = "comment-new";
-const NEW_HL_KEY: &str = "comment-hl-new";
+pub const NEW_HL_KEY: &str = "comment-hl-new";
 
 /// The comments sit in the margin: the panel is wide enough.
 pub fn wide(cx: &Cx<App>) -> bool {
@@ -1266,11 +1276,15 @@ fn frame(k: &Kit, key: String, current: bool, muted: bool) -> El {
 /// The passage a card is about, one line, with a marker in the highlight's colour.
 fn passage(k: &Kit, a: &ArtifactCommentAnchor, muted: bool) -> El {
     let shown = a.text.as_ref().filter(|t| !t.is_empty()).unwrap_or(&a.quote);
-    row()
-        .w_full()
-        .gap(6.0)
-        .child(rune::el().w(2.0).h(16.0).radius(1.0).fill(if muted { k.c.border_weak } else { k.c.warning.icon }))
-        .child(ui::line(text(quoted(shown)).key("comment-quote").font(k.ty.small).color(k.c.text_muted)).grow(1.0))
+    row().w_full().gap(6.0).child(rune::el().w(2.0).h(16.0).radius(1.0).fill(if muted { k.c.border_weak } else { k.c.warning.icon })).child(
+        ui::line(
+            text(node::label_of(a).map_or_else(|| quoted(shown), |l| format!("diagram node {}", quoted(l))))
+                .key("comment-quote")
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+        )
+        .grow(1.0),
+    )
 }
 
 /// The card of a new comment: its passage (or "On the whole document", or its place in a
@@ -1690,22 +1704,34 @@ const DOC_POPOVER_W: f32 = 340.0;
 /// Escape (in the field) does too. Nothing when no such composer is open or the button is not
 /// on screen.
 pub fn doc_popover(s: &App, k: &Kit, cx: &Cx<App>, layer: &mut Vec<El>) {
-    let Some(c) = s.artifacts.panel.as_ref().and_then(|p| p.notes.composer.as_ref()).filter(|c| doc_level(c)) else { return };
-    if cx.window_layout("comment-note").is_none() {
+    let Some(c) = s.artifacts.panel.as_ref().and_then(|p| p.notes.composer.as_ref()).filter(|c| doc_level(c) || c.pin.is_some()) else { return };
+    // A comment on a diagram node floats under the node (its light), left-aligned.
+    let (anchor, side, align, what) = match (&c.pin, &c.anchor) {
+        (Some(_), Some(a)) => {
+            (NEW_HL_KEY, Side::Bottom, Align::Start, format!("Comment on {}", node::label_of(a).map_or("the node".to_string(), |l| format!("“{l}”"))))
+        }
+        _ => (
+            "comment-note",
+            Side::Bottom,
+            Align::End,
+            (if c.editing.is_some() { "Edit comment on document" } else { "Comment on document" }).to_string(),
+        ),
+    };
+    if cx.window_layout(anchor).is_none() {
         return;
     }
     layer.push(rune::el().key(DOC_SCRIM_KEY).absolute(0.0, 0.0).w_full().h_full().on_press(|s: &mut App| s.comment_cancel()).a11y_hidden());
-    let what = if c.editing.is_some() { "Edit comment on document" } else { "Comment on document" };
     let card = col()
         .key(DOC_POPOVER_KEY)
         .role("group")
-        .label(what)
+        .label(what.clone())
         .w(DOC_POPOVER_W)
         .gap(6.0)
         .padding(10.0)
         .child(ui::line(text(what).key("comment-quote").font(k.ty.small).color(k.c.text_muted)))
         .child(composer_fields(k, c))
-        .anchored("comment-note", Side::Bottom, Align::End, 6.0);
+        .anchored(anchor, side, align, 6.0)
+        .anchored_unscaled();
     layer.push(k.elevate(card.radius(10.0).fill(k.c.surface_raised).border(1.0, k.alpha(k.c.std_border, 0.5)), &k.elevation.md));
 }
 
@@ -1716,7 +1742,7 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     let Some((.., shown, src)) = commentable(p) else { return doc };
     let n = &p.notes;
     let wide = wide(cx);
-    let composer = n.composer.as_ref().filter(|c| c.editing.is_none() && !doc_level(c));
+    let composer = n.composer.as_ref().filter(|c| c.editing.is_none() && !doc_level(c) && c.pin.is_none());
 
     let mut top = Vec::new();
     let mut placed = Vec::new();
@@ -1841,6 +1867,8 @@ pub fn floating(s: &App, k: &Kit, cx: &Cx<App>) -> Option<El> {
             .absolute(x, y),
     )
 }
+
+pub mod node;
 
 #[cfg(test)]
 mod tests;
