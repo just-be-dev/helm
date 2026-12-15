@@ -13,6 +13,7 @@ import type { SecretsProviderFactory } from "./provider.ts";
 import { SecretsRegistry } from "./registry.ts";
 
 export { parseSecretRef, type SecretRef, tryParseSecretRef } from "./ref.ts";
+export { classifyOpError, type OpRunner, opProvider } from "./op.ts";
 export type { SecretsProvider, SecretsProviderFactory } from "./provider.ts";
 export { redactDeep, redactText, REDACTED } from "./redact.ts";
 export { SecretsRegistry } from "./registry.ts";

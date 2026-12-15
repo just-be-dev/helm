@@ -13,13 +13,15 @@ import {
 	type SecretsProviderFactory,
 	secretUnavailable,
 } from "./provider.ts";
+import { opProvider } from "./op.ts";
 import { registerSecretValue } from "./redact.ts";
 import { parseSecretRef } from "./ref.ts";
 
-/** Providers this Helm knows how to build. P0-6 adds `op`. */
+/** Providers this Helm knows how to build. */
 export const BUILTIN_PROVIDER_FACTORIES: Readonly<Record<string, SecretsProviderFactory>> = {
 	env: (_config, deps) => envProvider(deps),
 	file: (config, deps) => fileProvider(config, deps),
+	op: (config, deps) => opProvider(config, deps),
 };
 
 /** Enabled without a `config.local.json` entry. */
