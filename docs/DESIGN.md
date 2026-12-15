@@ -630,6 +630,7 @@ Agent tools (all call `helmd`):
 | `needs_you` | Shortcut: add or resolve one needs-you item. A resolved item goes on top of `done`. |
 | `notes` | Append to or read the Drive's `NOTES.md` without a shell (`src/extension/agent/notes.ts`, in the agent's process, no helmd call): `append { text, section? }` adds the lines as given at the end of the file, or at the end of a `##` section (matched case-insensitively, created at the end of the file when missing); `read { section?, tail? }` returns the file, a section, or its last N lines (cut at 20k characters). The path is fixed to `<drive>/NOTES.md`; a NOTES.md symlinked outside the Drive is refused. Rewrites still use Pi's edit/write. |
 | `deployment` | Record (`set`) or `remove` a link where the project is live: `{url, label?, env?, note?}`, http(s) only. Stored on the digest as `deployments` (`digest.deployment`), which only helmd writes: `digest_set` keeps them, setting a label again replaces that entry (a new prod URL replaces the old one), at most 8 per agent. Shown as link chips on the app's agent view, a globe icon on its sidebar row, a "Live at" section in `DIGEST.md`, a `Live:` line in the roll-up, and a `live:` line in `/helm`. The user sets them with `helm agent links`. |
+| `pull_request` | Register (`set`) or `remove` the pull requests the agent's work opened: `{url}` or `{repo, number}`, plus `threadId?`, `taskId?`, `note?` (`digest.pullRequest`, any role; a thread writes only to its own agent and its id is the default `threadId`). Agents and threads register every PR they open, fork PRs included; helmd also registers the URL a `gh pr create` run prints (`via: "detected"`). Stored on the digest as `pullRequests` (helmd-owned like `deployments`, at most 20); see "Pull requests" under Digest. |
 | `schedule` | Wake the agent later or on a schedule with a task (`at` once, `everyMinutes`, or `dailyAt` with `days`); also `list` and `cancel`. |
 | `agent_list`, `agent_digest` | Read other agents' names, purposes, and digests (read-only). |
 | `agent_handoff` | Hand findings to another agent (`to`, `title`, `body`, optional `refs`): `agent.handoff`, see "Handoffs". |
@@ -1848,6 +1849,32 @@ No model call is needed for the roll-up. In Orchestrator:
 
 To answer a needs-you item, reply in Orchestrator ("merge #41"); the router sends it to the
 agent, which acts and drops the item. Or answer it in place (below).
+
+### Pull requests
+
+`Digest.pullRequests` lists the PRs an agent's work opened (`src/daemon/pulls/`,
+`src/protocol/pull-requests.ts`). Entries come from the `pull_request` tool or from helmd seeing a
+`gh pr create` run print a PR URL; branch matching is not used (it misses fork PRs). Only helmd
+writes the list: `digest_set` keeps it.
+
+- **Polling**: the lease holder runs one batched `gh api graphql` query for every open PR every
+  5 minutes (a 1-minute tick; backoff while `gh` fails, each PR then shows the error). No webhooks.
+- **Attention**, derived in helmd from the poll: `changes` (changes requested or unresolved review
+  threads from someone other than the author or a bot), `merge` (approved, CI green, mergeable,
+  not a draft), then `draft`, `failing`, `conflict`, `waiting`, `merged`, `closed`, `unknown`.
+- **Needs-you items**: only `changes` and `merge` raise one (`DigestItem.pullRequest` set, the PR
+  as `link`). A `changes` item carries the open threads as `context` and one option, "Ask
+  <agent> to address"; its answer message carries the PR and the threads. The item rewords in
+  place while the state holds, and resolves itself when the threads are resolved, the PR merges
+  (a done line is added) or closes (dropped). Failing CI and conflicts are the agent's job, not the
+  user's: chips only. An item the agent resolved does not come back for the same signal.
+- **Not now**: `digest.pullRequest {dismiss}` drops the open item without messaging the agent; it
+  returns only on a new signal (new review activity, or a fresh transition into `merge`).
+- **Shown** as a `## Pull requests` section in `DIGEST.md`, open PRs under each agent in the
+  global digest, chips in the app (a "⎇ n ●" summary on the agent's sidebar row, a chip per PR on
+  the agent view and on reply cards that mention one), and Review / Checks ↗ / Not now on a PR's
+  needs-you item. Merged and closed PRs leave the sidebar after a day and the list after 30 days.
+  Merging from Helm is not built yet.
 
 ### Answering needs-you items
 

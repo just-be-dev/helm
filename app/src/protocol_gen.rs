@@ -575,6 +575,7 @@ pub struct Digest {
     pub done: Vec<DigestItem>,
     pub updated_at: String,
     pub deployments: Vec<Deployment>,
+    pub pull_requests: Vec<PullRequest>,
 }
 
 /// `DigestElicitation`.
@@ -602,6 +603,19 @@ pub struct DigestItem {
     pub answer: Option<NeedsYouAnswer>,
     pub command: Option<CommandProposal>,
     pub elicitation: Option<DigestElicitation>,
+    pub pull_request: Option<DigestPullRequest>,
+}
+
+/// `DigestPullRequest`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DigestPullRequest {
+    pub repo: String,
+    pub number: u64,
+    pub url: String,
+    pub attention: String,
+    pub title: Option<String>,
+    pub thread_id: Option<String>,
 }
 
 /// `DispatchDialog`.
@@ -1003,6 +1017,34 @@ pub struct ProfileListResult {
 pub struct ProfileMachinePolicy {
     pub mode: String,
     pub machines: Vec<String>,
+}
+
+/// `PullRequest`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PullRequest {
+    pub repo: String,
+    pub number: u64,
+    pub url: String,
+    pub title: Option<String>,
+    pub thread_id: Option<String>,
+    pub task_id: Option<String>,
+    pub note: Option<String>,
+    pub via: String,
+    pub state: String,
+    pub draft: bool,
+    pub checks: Option<String>,
+    pub review: Option<String>,
+    pub mergeable: Option<String>,
+    pub unresolved_threads: Option<u32>,
+    pub attention: String,
+    pub registered_at: String,
+    pub gh_updated_at: Option<String>,
+    pub polled_at: Option<String>,
+    pub closed_at: Option<String>,
+    pub error: Option<String>,
+    pub item_id: Option<String>,
+    pub notified: Option<String>,
 }
 
 /// `ReplyQuestion`.

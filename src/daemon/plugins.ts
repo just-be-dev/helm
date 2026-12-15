@@ -3,6 +3,7 @@
  */
 
 import { defaultProfilesPlugin } from "./profiles/index.ts";
+import { defaultPullsPlugin } from "./pulls/index.ts";
 import type { DaemonPlugin } from "./context.ts";
 import { defaultBrowserSyncPlugin } from "./browser-sync/index.ts";
 import { defaultElicitationPlugin } from "./elicitation/index.ts";
@@ -35,6 +36,8 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultMailPlugin,
 	// After the supervisor: it wraps needsYou.answer and adds items through the supervisor's digests.
 	defaultElicitationPlugin,
+	// After the supervisor: tracks agents' pull requests through the supervisor's digests and children.
+	defaultPullsPlugin,
 	defaultDispatchHostPlugin,
 	defaultSettingsPlugin,
 	defaultSecretsPlugin,

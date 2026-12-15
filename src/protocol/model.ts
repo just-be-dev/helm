@@ -460,6 +460,67 @@ export const ElicitationAction = Schema.Literals(["accept", "decline", "cancel"]
 });
 export type ElicitationAction = typeof ElicitationAction.Type;
 
+/** A tracked pull request's state on GitHub. */
+export const PullRequestState = Schema.Literals(["open", "merged", "closed"]).annotate({
+	identifier: "PullRequestState",
+});
+export type PullRequestState = typeof PullRequestState.Type;
+
+/** A pull request's CI: the head commit's check rollup (`none` without checks). */
+export const PullRequestChecks = Schema.Literals(["pending", "passing", "failing", "none"]).annotate({
+	identifier: "PullRequestChecks",
+});
+export type PullRequestChecks = typeof PullRequestChecks.Type;
+
+/** GitHub's review decision. */
+export const PullRequestReview = Schema.Literals(["none", "requested", "changes_requested", "approved"]).annotate({
+	identifier: "PullRequestReview",
+});
+export type PullRequestReview = typeof PullRequestReview.Type;
+
+/** Whether GitHub would merge it now (`blocked`: branch protection, behind, or checks required). */
+export const PullRequestMergeable = Schema.Literals(["clean", "conflict", "blocked", "unknown"]).annotate({
+	identifier: "PullRequestMergeable",
+});
+export type PullRequestMergeable = typeof PullRequestMergeable.Type;
+
+/**
+ * What a pull request needs, derived by helmd from its GitHub state (`src/daemon/pulls`), so the
+ * app, the CLI and the agent tools agree. Only `changes` and `merge` raise a needs-you item; the
+ * rest show as a chip. `unknown` until the first poll.
+ */
+export const PullRequestAttention = Schema.Literals([
+	"changes",
+	"merge",
+	"draft",
+	"failing",
+	"conflict",
+	"waiting",
+	"merged",
+	"closed",
+	"unknown",
+]).annotate({ identifier: "PullRequestAttention" });
+export type PullRequestAttention = typeof PullRequestAttention.Type;
+
+/** How helmd learned about a pull request: the `pull_request` tool, or a `gh pr create` it saw. */
+export const PullRequestVia = Schema.Literals(["tool", "detected"]).annotate({ identifier: "PullRequestVia" });
+export type PullRequestVia = typeof PullRequestVia.Type;
+
+/**
+ * A needs-you item raised by a tracked pull request (`DigestItem.pullRequest`, set by helmd): the
+ * app draws it as a PR card (Open on GitHub, Review guide, and for `changes` Ask to address).
+ */
+export const DigestPullRequest = MutableStruct({
+	repo: Schema.String,
+	number: Schema.Finite,
+	url: Schema.String,
+	/** `changes` or `merge`. */
+	attention: PullRequestAttention,
+	title: Schema.optionalKey(Schema.String),
+	threadId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "DigestPullRequest" });
+export interface DigestPullRequest extends Schema.Schema.Type<typeof DigestPullRequest> {}
+
 /**
  * A needs-you item that stands for an MCP elicitation (`DigestItem.elicitation`, set by helmd from
  * `elicitation.open`): its answer goes to the waiting thread as `elicitation.answered`, not to the
@@ -525,6 +586,8 @@ export const DigestItem = MutableStruct({
 	command: Schema.optionalKey(CommandProposal),
 	/** Needs-you items only: the MCP elicitation it stands for (`elicitation.open`), set by helmd. */
 	elicitation: Schema.optionalKey(DigestElicitation),
+	/** Needs-you items only: the pull request that raised it (`src/daemon/pulls`), set by helmd. */
+	pullRequest: Schema.optionalKey(DigestPullRequest),
 }).annotate({ identifier: "DigestItem" });
 export interface DigestItem extends Schema.Schema.Type<typeof DigestItem> {}
 export const COMMAND_SHELLS: readonly CommandShell[] = ["zsh", "bash", "sh"];
@@ -592,6 +655,51 @@ export const Deployment = MutableStruct({
 }).annotate({ identifier: "Deployment" });
 export interface Deployment extends Schema.Schema.Type<typeof Deployment> {}
 
+/**
+ * A pull request an agent's work opened (`Digest.pullRequests`, helmd-owned: `digest.pullRequest`
+ * and the poller write it). Keyed by `repo` + `number`. The GitHub fields are absent until the
+ * first poll.
+ */
+export const PullRequest = MutableStruct({
+	/** "owner/name". */
+	repo: Schema.String,
+	number: Schema.Finite,
+	/** https://github.com/<owner>/<name>/pull/<number> */
+	url: Schema.String,
+	title: Schema.optionalKey(Schema.String),
+	/** The thread whose work it is (its review guide is `helm://review/<threadId>`). */
+	threadId: Schema.optionalKey(Schema.String),
+	taskId: Schema.optionalKey(Schema.String),
+	/** One line from the agent. */
+	note: Schema.optionalKey(Schema.String),
+	via: PullRequestVia,
+	state: PullRequestState,
+	draft: Schema.optionalKey(Schema.Boolean),
+	checks: Schema.optionalKey(PullRequestChecks),
+	review: Schema.optionalKey(PullRequestReview),
+	mergeable: Schema.optionalKey(PullRequestMergeable),
+	/** Unresolved review threads started by someone other than the user or a bot. */
+	unresolvedThreads: Schema.optionalKey(Schema.Finite),
+	attention: PullRequestAttention,
+	registeredAt: Schema.String,
+	/** GitHub's `updatedAt` at the last poll. */
+	ghUpdatedAt: Schema.optionalKey(Schema.String),
+	/** When a poll last changed it. */
+	polledAt: Schema.optionalKey(Schema.String),
+	/** When it was merged or closed (helmd prunes such entries after `PULL_REQUEST_KEEP_DAYS`). */
+	closedAt: Schema.optionalKey(Schema.String),
+	/** Why the last poll failed ("gh is not logged in"); cleared by the next good one. */
+	error: Schema.optionalKey(Schema.String),
+	/** The open needs-you item it raised (`changes` or `merge`). */
+	itemId: Schema.optionalKey(Schema.String),
+	/**
+	 * What last raised an item ("merge", or "changes:<newest review activity>"): the same signal
+	 * does not raise one again once its item was resolved. Cleared when the PR leaves that state.
+	 */
+	notified: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "PullRequest" });
+export interface PullRequest extends Schema.Schema.Type<typeof PullRequest> {}
+
 /** Per-agent structured digest; the source of truth for DIGEST.md. */
 export const Digest = MutableStruct({
 	/** One line, at most `DIGEST_HEADLINE_MAX` characters. */
@@ -611,6 +719,11 @@ export const Digest = MutableStruct({
 	 * `digest.set`, which keeps the stored list). Omitted when there are none.
 	 */
 	deployments: Schema.optionalKey(Schema.mutable(Schema.Array(Deployment))),
+	/**
+	 * Pull requests the agent's work opened, newest first (helmd-owned: `digest.pullRequest`, the
+	 * `gh pr create` detector and the poller; never `digest.set`). Omitted when there are none.
+	 */
+	pullRequests: Schema.optionalKey(Schema.mutable(Schema.Array(PullRequest))),
 }).annotate({ identifier: "Digest" });
 export interface Digest extends Schema.Schema.Type<typeof Digest> {}
 
@@ -625,6 +738,20 @@ export const DEPLOYMENTS_MAX = 8;
 export const DEPLOYMENT_LABEL_MAX = 24;
 export const DEPLOYMENT_URL_MAX = 2000;
 export const DEPLOYMENT_TEXT_MAX = 200;
+/** At most this many pull requests per agent; registering one more drops the oldest merged or closed one. */
+export const PULL_REQUESTS_MAX = 20;
+/** Merged and closed pull requests stay this long, then helmd prunes them. */
+export const PULL_REQUEST_KEEP_DAYS = 30;
+export const PullRequestInput = MutableStruct({
+	/** https://github.com/<owner>/<name>/pull/<number>; or pass `repo` and `number`. */
+	url: Schema.optionalKey(Schema.String),
+	repo: Schema.optionalKey(Schema.String),
+	number: Schema.optionalKey(Schema.Finite),
+	threadId: Schema.optionalKey(Schema.String),
+	taskId: Schema.optionalKey(Schema.String),
+	note: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "PullRequestInput" });
+export interface PullRequestInput extends Schema.Schema.Type<typeof PullRequestInput> {}
 export const DigestItemInput = MutableStruct({
 	id: Schema.optionalKey(Schema.String),
 	text: Schema.String,

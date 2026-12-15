@@ -58,6 +58,9 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
     if let Some(live) = digest.and_then(|c| crate::deployments::chips(k, id, &c.digest.deployments)) {
         head = head.child(live);
     }
+    if let Some(pulls) = digest.and_then(|c| crate::pulls::chips(k, id, &c.digest.pull_requests)) {
+        head = head.child(pulls);
+    }
     body = body.child(head);
     if let Some(banner) = crate::lease::banner(s, k, id) {
         body = body.child(banner);

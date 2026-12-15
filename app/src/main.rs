@@ -51,6 +51,7 @@ mod profiles;
 mod protocol;
 mod protocol_gen;
 mod pty;
+mod pulls;
 mod purpose;
 mod recent;
 mod refresh;
@@ -266,6 +267,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("needs-context-narrow", sample::needs_context_narrow).size(520, 900),
     scene("needs-context-agent", sample::needs_context_agent),
     scene("needs-conversation", sample::needs_conversation),
+    scene("pulls", sample::pulls),
     scene("sent", sample::sent),
     scene("cards", sample::cards).size(1180, 1000),
     scene("commands", sample::commands),

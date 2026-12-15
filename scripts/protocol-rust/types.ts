@@ -94,6 +94,10 @@ export const INLINE_NAMES: Readonly<Record<string, string>> = {
 export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize" | "f64">> = {
 	// counts
 	running: "u32",
+	"PullRequest.number": "u64",
+	"DigestPullRequest.number": "u64",
+	"PullRequestInput.number": "u64",
+	unresolvedThreads: "u32",
 	needsInput: "u32",
 	agents: "u32",
 	threads: "u32",
