@@ -358,3 +358,4 @@ function ensureLayout(ctx: DaemonContext, env: NodeJS.ProcessEnv): void {
 }
 
 export const defaultProfilesPlugin: DaemonPlugin = profilesPlugin();
+export { apiKeyProvider, materializeProfileSecrets, profileReadiness } from "./secrets.ts";

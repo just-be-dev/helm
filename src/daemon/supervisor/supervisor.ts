@@ -49,6 +49,8 @@ import { loadImages } from "../../store/attachments.ts";
 import { needsYouChanged } from "../../store/digest.ts";
 import { leasePiDir, piChildEnv } from "../../store/pi-dirs.ts";
 import { missingLogin, readProfiles } from "../../store/profiles.ts";
+import { materializeProfileSecrets } from "../profiles/secrets.ts";
+import { secretsRegistryOf } from "../secrets/index.ts";
 import { truncateText } from "../../store/store.ts";
 import type { Clock, ClockTimer } from "../clock.ts";
 import type { DaemonContext } from "../context.ts";
@@ -1311,12 +1313,20 @@ export class Supervisor {
 		if (!existsSync(thread.cwd)) throw new Error(`working directory ${thread.cwd} does not exist`);
 		const config = this.ctx.config();
 		const paths = this.ctx.paths;
+		// Profile secrets first: a `<PROVIDER>_API_KEY` one is written into the profile's auth.json,
+		// which the login check in `piDirEnv` then sees.
+		const secretEnv = await materializeProfileSecrets(
+			this.ctx,
+			secretsRegistryOf(this.ctx),
+			this.ctx.store.getAgent(thread.agentId)?.profile,
+		);
 		const piDir = this.piDirEnv(thread);
 		// The login this Pi runs on, for the usage ledger (the agent may move to another profile later).
 		const childProfile = this.ctx.store.getAgent(thread.agentId)?.profile ?? MAIN_PROFILE_ID;
 		if (thread.profile !== childProfile) this.updateThread(thread.id, { profile: childProfile });
 		const env: Record<string, string> = {
 			...this.extraChildEnv(thread),
+			...secretEnv,
 			...piDir.env,
 			...(thread.role === "agent" || thread.role === "thread" ? cacheRetentionEnv(config, thread.role) : {}),
 			[ENV.role]: thread.role,

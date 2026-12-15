@@ -443,15 +443,22 @@ export function profileChildEnv(
  * `main` must hold its own credential: an entry in its auth.json, an `apiKey` for the provider in
  * its models.json, or `<PROVIDER>_API_KEY` in the environment. Pi does not borrow another
  * profile's login, but its own error ("No API key found") does not say which profile lacks it.
- * `main` is Pi's own directory and is not checked. helmd only.
+ * `main` is Pi's own directory and is not checked. A profile secret named `<PROVIDER>_API_KEY`
+ * also counts (`secretNames`, default the profile's own): helmd materializes it at child start.
+ * helmd only.
  */
 export function missingLogin(
 	paths: HelmPaths,
 	profileId: string | undefined,
 	provider: string,
 	env: NodeJS.ProcessEnv = process.env,
+	secretNames?: ReadonlySet<string>,
 ): string | undefined {
 	if (profileId === undefined || profileId === MAIN_PROFILE_ID) return undefined;
+	const envName = `${provider.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`;
+	const names =
+		secretNames ?? new Set(Object.keys(readProfiles(paths).profiles.find((p) => p.id === profileId)?.secrets ?? {}));
+	if (names.has(envName)) return undefined;
 	const dir = profileAgentDir(paths, profileId, env);
 	const read = (name: string): Record<string, unknown> | undefined => {
 		try {
@@ -466,7 +473,7 @@ export function missingLogin(
 	const custom =
 		providers && typeof providers === "object" ? (providers as Record<string, unknown>)[provider] : undefined;
 	if (custom && typeof custom === "object" && "apiKey" in custom) return undefined;
-	if (env[`${provider.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`]) return undefined;
+	if (env[envName]) return undefined;
 	const name = readProfiles(paths).profiles.find((p) => p.id === profileId)?.name ?? profileId;
 	return `${name} has no login for ${provider}: helm profile login ${profileId} ${provider}, or pick a model ${name} has a login for`;
 }
