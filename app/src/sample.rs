@@ -1689,6 +1689,29 @@ pub fn thread(s: &mut App) {
     s.inspector.set_open(true);
 }
 
+/// A finished thread whose report is a long markdown table (code spans holding `|`, cells that
+/// must wrap), after an earlier message helmd cut (`textChars`): the cut says so.
+pub fn thread_table(s: &mut App) {
+    agent(s);
+    let usage = json!({ "input": 30, "output": 6900, "cacheRead": 406500, "cacheWrite": 0, "costUsd": 0.19 });
+    let cut = format!("{}…", "Notes on the spec, section by section. ".repeat(20));
+    let report = "**Recommendation:** take Effect Schema's *model*, not its API.\n\n## Mapping\n\n| Concern | Effect | Telos fit |\n| --- | --- | --- |\n| Value versus wire | `Schema<A, I, R>` with `decode`/`encode` | Keep. A codec is a pure value-to-wire description, derived from the type by default. |\n| Validation | `ParseResult` with `Issue` trees | Keep, but a decode failure is an ordinary expected error. |\n| Paths | `Issue` tree with `path`, e.g. `` `Issue \\| Pointer` `` | Keep. Use a `DecodeError(path, cause)` nominal error, with paths of fields, indices and variant tags. |\n| JSON | Derived `toCodecJson` | Keep. The wire value is the `Json` type; the tag comes from the logical constructor identity, not the runtime tag. |\n| Pure versus effectful | `RD`/`RE` services | Ordinary requirements. Reject any codec that needs a live capability at a durable boundary. |\n\nI did not run any code.";
+    let read: ThreadReadResult = serde_json::from_value(json!({
+        "thread": { "id": "board-32", "agentId": "board", "role": "thread", "name": "Explore schema-style codecs", "cwd": "", "state": "archived",
+                    "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "usage": { "turns": 1, "costUsd": 0.19 } },
+        "transcript": { "items": [
+            { "entryId": "u1", "timestamp": "", "role": "user", "text": "Compare Effect Schema with the Telos codec design. Read-only." },
+            { "entryId": "a1", "timestamp": "", "role": "assistant", "text": cut, "textChars": 48210, "stopReason": "toolUse",
+              "toolCalls": [ { "id": "c1", "name": "read", "args": { "path": "spec.md" } } ] },
+            { "entryId": "r1", "timestamp": "", "role": "tool", "toolName": "read", "toolCallId": "c1", "text": "# Telos" },
+            { "entryId": "a2", "timestamp": "", "role": "assistant", "text": report, "model": "claude-sonnet-5-5", "usage": usage, "stopReason": "stop" }
+        ] }
+    }))
+    .unwrap();
+    s.thread = Some(OpenThread { id: "board-32".into(), read: Some(read), limit: 120, ..Default::default() });
+    s.inspector.set_open(true);
+}
+
 /// The same inspector on an agent thread: the injected brief and thread reports as cards,
 /// `thread_start`, `needs_you` and `digest_set` calls.
 pub fn thread_agent(s: &mut App) {

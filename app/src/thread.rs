@@ -105,6 +105,26 @@ impl Block {
     }
 }
 
+/// How much of each message the transcript asks helmd for (`thread.read` `maxItemChars`). helmd's
+/// default (4000) is sized for agents and cut long reports mid-table; the app shows whole messages.
+pub const ITEM_CHARS: u32 = 100_000;
+
+/// The note under a message helmd cut (`textChars` set): says how much is shown, so a long
+/// message never just stops.
+fn cut_note(item: &TranscriptItem, key: &str) -> Option<Block> {
+    let full = item.text_chars? as usize;
+    let shown = item.text.chars().count().saturating_sub(1);
+    Some(Block::Notice {
+        key: format!("{key}-cut"),
+        text: format!(
+            "Message cut: showing {} of {} characters. The full text is in the thread's session file.",
+            crate::costs::group_digits(shown as u64),
+            crate::costs::group_digits(full as u64)
+        ),
+        error: false,
+    })
+}
+
 /// Items in session order become blocks in the same order. `live`: the thread is running, so
 /// calls without a result in the last tool group are in flight.
 pub fn build_blocks(items: &[TranscriptItem], live: bool) -> Vec<Block> {
@@ -118,9 +138,10 @@ pub fn build_blocks(items: &[TranscriptItem], live: bool) -> Vec<Block> {
             "user" => {
                 flush_footer(&mut out, &mut turn_usage, &mut turn_model, &mut turn_calls, &key);
                 match card_of(&item.text) {
-                    Some((title, sub, body)) => out.push(Block::Card { key, title, sub, body }),
-                    None => out.push(Block::User { key, text: item.text.clone() }),
+                    Some((title, sub, body)) => out.push(Block::Card { key: key.clone(), title, sub, body }),
+                    None => out.push(Block::User { key: key.clone(), text: item.text.clone() }),
                 }
+                out.extend(cut_note(item, &key));
             }
             "assistant" => {
                 if let Some(t) = item.thinking.as_ref().filter(|t| !t.trim().is_empty()) {
@@ -132,6 +153,7 @@ pub fn build_blocks(items: &[TranscriptItem], live: bool) -> Vec<Block> {
                 if !prose.is_empty() {
                     out.push(Block::Assistant { key: format!("{key}-text"), text: prose });
                 }
+                out.extend(cut_note(item, &key));
                 for tc in &item.tool_calls {
                     push_call(&mut out, &key, tc);
                 }
@@ -1006,6 +1028,25 @@ mod tests {
         ];
         let keys: Vec<String> = build_blocks(&items, false).iter().map(|b| b.key().to_string()).collect();
         assert_eq!(keys, ["t-a", "t-b-text", "t-b-tools", "t-d-text"]);
+    }
+
+    #[test]
+    fn a_message_helmd_cut_says_so_and_a_whole_table_report_is_kept() {
+        let table =
+            "| Concern | Effect |\n| --- | --- |\n| Paths | `Issue \\| Pointer` tree with `path` |\n| JSON | Derived `toCodecJson` |\n\nDone.";
+        let items = vec![
+            item(json!({ "entryId": "a", "role": "assistant", "text": "| Paths | `Iss…", "textChars": 7948 })),
+            item(json!({ "entryId": "b", "role": "user", "text": "long…", "textChars": 1200 })),
+            item(json!({ "entryId": "c", "role": "assistant", "text": table })),
+        ];
+        let blocks = build_blocks(&items, false);
+        let keys: Vec<&str> = blocks.iter().map(|b| b.key()).collect();
+        assert_eq!(keys, ["t-a-text", "t-a-cut", "t-b", "t-b-cut", "t-c-text"]);
+        let Block::Notice { text, error, .. } = &blocks[1] else { panic!("{:?}", blocks[1].key()) };
+        assert!(!error);
+        assert!(text.contains("showing 14 of 7,948 characters"), "{text}");
+        let Block::Assistant { text, .. } = &blocks[4] else { panic!() };
+        assert_eq!(text, table, "the table and what follows it reach the renderer whole");
     }
 
     #[test]

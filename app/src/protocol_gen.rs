@@ -1604,6 +1604,7 @@ pub struct TranscriptItem {
     pub timestamp: String,
     pub role: String,
     pub text: String,
+    pub text_chars: Option<f64>,
     pub tool_name: Option<String>,
     pub is_error: bool,
     pub custom_type: Option<String>,

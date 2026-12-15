@@ -311,6 +311,37 @@ describe("readTranscript details", () => {
 			cleanup();
 		}
 	});
+
+	it("marks a cut message with its full length, and keeps it whole under a larger maxItemChars", () => {
+		const { home, cleanup } = tempHome();
+		try {
+			// A report whose table crosses the 4000-character default (plato-32 was cut at "`Iss").
+			const row = "| Paths | `Issue \\| Pointer` tree with `path` | Keep. Use a `DecodeError(path, cause)`. |\n";
+			const report = `| Concern | Effect | Telos fit |\n| --- | --- | --- |\n${row.repeat(60)}\nThe end.`;
+			const file = join(home, "r.jsonl");
+			const lines = [
+				{ type: "message", id: "u", timestamp: "t", message: { role: "user", content: "short" } },
+				{
+					type: "message",
+					id: "r",
+					timestamp: "t",
+					message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: report }] },
+				},
+			];
+			writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+			assert.ok(report.length > 4000);
+			const [user, cut] = readTranscript(file).items;
+			assert.equal(user?.textChars, undefined);
+			assert.equal(cut?.text.length, 4000);
+			assert.ok(cut?.text.endsWith("…"));
+			assert.equal(cut?.textChars, report.length);
+			const [, whole] = readTranscript(file, { maxItemChars: 100_000 }).items;
+			assert.equal(whole?.text, report);
+			assert.equal(whole?.textChars, undefined);
+		} finally {
+			cleanup();
+		}
+	});
 });
 
 describe("readTranscript", () => {

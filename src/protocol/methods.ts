@@ -870,6 +870,11 @@ export const ThreadReadParams = MutableStruct({
 	beforeEntryId: Schema.optionalKey(Schema.String),
 	/** Keep the last N items. Default 50. */
 	limit: Schema.optionalKey(Schema.Finite),
+	/**
+	 * Cut each message's text past this many characters (tool output: at least 12000). Default
+	 * 4000, which keeps agents' reads small; the app asks for more so it shows whole messages.
+	 */
+	maxItemChars: Schema.optionalKey(Schema.Finite),
 	/** Also return the last reply in full, read from the session file (`Thread.lastReply` is cut). */
 	fullReply: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ThreadReadParams" });

@@ -3206,6 +3206,9 @@
 				"limit": {
 					"type": "number"
 				},
+				"maxItemChars": {
+					"type": "number"
+				},
 				"fullReply": {
 					"type": "boolean"
 				}
@@ -3284,6 +3287,9 @@
 				},
 				"text": {
 					"type": "string"
+				},
+				"textChars": {
+					"type": "number"
 				},
 				"toolName": {
 					"type": "string"

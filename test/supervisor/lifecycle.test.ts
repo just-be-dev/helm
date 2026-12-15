@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
@@ -74,6 +74,24 @@ describe("supervisor: agents, threads, reports", () => {
 		const spaced = await h.client.request("agent.create", { name: "  Pin   board ", purpose: "p" });
 		assert.equal(spaced.agent.name, "Pin board");
 		await rejects(h.client.request("agent.create", { name: "x".repeat(65), purpose: "p" }), ErrorCode.InvalidParams);
+	});
+
+	it("thread.read cuts long messages at maxItemChars and says how long they are", async () => {
+		h = await boot(home);
+		const { thread } = await h.client.request("agent.create", { name: "Board", purpose: "p" });
+		const report = `| A | B |\n| --- | --- |\n${"| Paths | `Issue \\| Pointer` |\n".repeat(300)}End.`;
+		const entry = { type: "message", id: "r", timestamp: "t", message: { role: "assistant", content: report } };
+		mkdirSync(dirname(thread.sessionFile), { recursive: true });
+		writeFileSync(thread.sessionFile, `${JSON.stringify(entry)}\n`);
+		const read = async (params: { maxItemChars?: number }) =>
+			(await h?.client.request("thread.read", { threadId: thread.id, transcript: true, ...params }))?.transcript
+				?.items[0];
+		const cut = await read({});
+		assert.equal(cut?.text.length, 4000);
+		assert.equal(cut?.textChars, report.length);
+		const whole = await read({ maxItemChars: 100_000 });
+		assert.equal(whole?.text, report);
+		assert.equal(whole?.textChars, undefined);
 	});
 
 	it("answers user messages with agent.reply, batching queued ones into one run", async () => {

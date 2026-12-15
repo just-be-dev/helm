@@ -123,6 +123,9 @@ export interface SupervisorParts {
 	scheduler: Scheduler;
 }
 
+/** Upper bound on `thread.read` `maxItemChars`: one reply stays a bounded socket line. */
+const MAX_ITEM_CHARS_CEILING = 200_000;
+
 const THINKING_BY_KIND: Record<ThreadKind, ThinkingLevel> = { coding: "medium", simple: "low", trivial: "off" };
 
 // ------------------------------------------------------------ validation helpers
@@ -1287,6 +1290,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const options: Parameters<typeof readTranscript>[1] = { limit: params.limit ?? 50 };
 		if (params.sinceEntryId) options.sinceEntryId = params.sinceEntryId;
 		if (params.beforeEntryId) options.beforeEntryId = params.beforeEntryId;
+		if (params.maxItemChars !== undefined && params.maxItemChars > 0)
+			options.maxItemChars = Math.min(Math.floor(params.maxItemChars), MAX_ITEM_CHARS_CEILING);
 		result.transcript = readTranscript(thread.sessionFile, options);
 		return result;
 	});
