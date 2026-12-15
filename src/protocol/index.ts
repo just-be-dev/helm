@@ -26,6 +26,7 @@ export * from "./network.ts";
 export * from "./review.ts";
 export * from "./settings.ts";
 export * from "./tasks.ts";
+export * from "./machine.ts";
 export * from "./usage.ts";
 export * from "./version.ts";
 export * from "./work.ts";

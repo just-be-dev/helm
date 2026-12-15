@@ -184,6 +184,7 @@ import {
 	ElicitationOpenParams,
 	ElicitationOpenResult,
 } from "./elicitation.ts";
+import { MachineGetParams, MachineGetResult } from "./machine.ts";
 import { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import {
 	ReviewGetParams,
@@ -1814,6 +1815,10 @@ export const HelmMethods = Schema.Struct({
 		params: ActivityUnsubscribeParams,
 		result: ActivityUnsubscribeResult,
 	}),
+	"machine.get": Schema.Struct({
+		params: MachineGetParams,
+		result: MachineGetResult,
+	}),
 	"usage.summary": Schema.Struct({
 		params: UsageSummaryParams,
 		result: UsageSummaryResult,
@@ -2113,6 +2118,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"activity.subscribe": USER,
 	"activity.unsubscribe": USER,
 	// Spend analysis (the app's Costs view, `helm costs`, Orchestrator's /costs). The user's views only.
+	// This machine's identity (portable agents).
+	"machine.get": ALL,
 	"usage.summary": USER,
 	// Subscription allowance left (Claude 5-hour and weekly windows). The user's views only.
 	"usage.limits": USER,
