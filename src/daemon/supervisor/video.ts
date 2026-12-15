@@ -118,13 +118,37 @@ export function readManifest(path: string): {
 	transcriptWarning?: string;
 } {
 	const bad = (why: string) => ({ warning: `scene manifest ignored: ${why}` });
-	let data: unknown;
+	let text: string;
 	try {
 		if (statSync(path).size > ARTIFACT_LIMITS.maxManifestBytes)
 			return bad(`larger than ${ARTIFACT_LIMITS.maxManifestBytes} bytes`);
-		data = JSON.parse(readFileSync(path, "utf8"));
-	} catch (error) {
-		return bad(error instanceof SyntaxError ? "not JSON" : "could not be read");
+		text = readFileSync(path, "utf8");
+	} catch {
+		return bad("could not be read");
+	}
+	return parseManifest(text);
+}
+
+/** Is a `manifest` parameter the manifest itself (inline JSON) rather than a file path? */
+export function isInlineManifest(value: unknown): value is string {
+	return typeof value === "string" && value.trimStart().startsWith("{");
+}
+
+/** `readManifest` for the JSON text itself (an inline `manifest`). */
+export function parseManifest(text: string): {
+	scenes?: VideoScene[];
+	transcript?: VideoSegment[];
+	warning?: string;
+	transcriptWarning?: string;
+} {
+	const bad = (why: string) => ({ warning: `scene manifest ignored: ${why}` });
+	if (Buffer.byteLength(text, "utf8") > ARTIFACT_LIMITS.maxManifestBytes)
+		return bad(`larger than ${ARTIFACT_LIMITS.maxManifestBytes} bytes`);
+	let data: unknown;
+	try {
+		data = JSON.parse(text);
+	} catch {
+		return bad("not JSON");
 	}
 	const list = (data as { scenes?: unknown } | null)?.scenes;
 	if (!Array.isArray(list)) return bad('expected { "scenes": [...] }');

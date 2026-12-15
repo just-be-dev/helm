@@ -1,0 +1,153 @@
+{
+	"ok": true,
+	"video": {
+		"width": 1920,
+		"height": 1080,
+		"fps": 30,
+		"durationInFrames": 388
+	},
+	"shots": [
+		{
+			"key": "Opening",
+			"view": "Card",
+			"startFrame": 0,
+			"endFrame": 126,
+			"durationInFrames": 126,
+			"startSeconds": 0,
+			"endSeconds": 4.230833
+		},
+		{
+			"key": "Point",
+			"view": "Card",
+			"startFrame": 126,
+			"endFrame": 284,
+			"durationInFrames": 158,
+			"transition": {
+				"name": "fade",
+				"startFrame": 120,
+				"durationInFrames": 12
+			},
+			"startSeconds": 4.230833,
+			"endSeconds": 9.471083
+		},
+		{
+			"key": "Close",
+			"view": "Card",
+			"startFrame": 284,
+			"endFrame": 388,
+			"durationInFrames": 104,
+			"transition": {
+				"name": "fade",
+				"startFrame": 278,
+				"durationInFrames": 12
+			},
+			"startSeconds": 9.471083,
+			"endSeconds": 12.903458
+		}
+	],
+	"overlays": [],
+	"nests": [],
+	"sounds": [
+		{
+			"role": "dialogue",
+			"source": "film/Narrator",
+			"caption": "This is the opening: say what the film is about.",
+			"startFrame": 18,
+			"endFrame": 109,
+			"startSeconds": 0.6,
+			"endSeconds": 3.630833
+		},
+		{
+			"role": "dialogue",
+			"source": "film/Narrator",
+			"caption": "Then make one point per shot.",
+			"startFrame": 135,
+			"endFrame": 189,
+			"startSeconds": 4.530833,
+			"endSeconds": 6.267125
+		},
+		{
+			"role": "dialogue",
+			"source": "film/Narrator",
+			"caption": "The shot lasts as long as its lines.",
+			"startFrame": 195,
+			"endFrame": 267,
+			"startSeconds": 6.517125,
+			"endSeconds": 8.871083
+		},
+		{
+			"role": "dialogue",
+			"source": "film/Narrator",
+			"caption": "And close on what to remember.",
+			"startFrame": 293,
+			"endFrame": 352,
+			"startSeconds": 9.771083,
+			"endSeconds": 11.703458
+		}
+	],
+	"dialogueGaps": [
+		{
+			"startFrame": 109,
+			"endFrame": 135,
+			"startSeconds": 3.630833,
+			"endSeconds": 4.530833,
+			"frames": 26,
+			"seconds": 0.9,
+			"after": {
+				"source": "film/Narrator",
+				"caption": "This is the opening: say what the film is about."
+			},
+			"before": {
+				"source": "film/Narrator",
+				"caption": "Then make one point per shot."
+			},
+			"sources": []
+		},
+		{
+			"startFrame": 189,
+			"endFrame": 195,
+			"startSeconds": 6.267125,
+			"endSeconds": 6.517125,
+			"frames": 6,
+			"seconds": 0.25,
+			"after": {
+				"source": "film/Narrator",
+				"caption": "Then make one point per shot."
+			},
+			"before": {
+				"source": "film/Narrator",
+				"caption": "The shot lasts as long as its lines."
+			},
+			"sources": []
+		},
+		{
+			"startFrame": 267,
+			"endFrame": 293,
+			"startSeconds": 8.871083,
+			"endSeconds": 9.771083,
+			"frames": 26,
+			"seconds": 0.9,
+			"after": {
+				"source": "film/Narrator",
+				"caption": "The shot lasts as long as its lines."
+			},
+			"before": {
+				"source": "film/Narrator",
+				"caption": "And close on what to remember."
+			},
+			"sources": []
+		}
+	],
+	"strips": [
+		{
+			"kind": "voice",
+			"name": "film/Narrator",
+			"gain": 1,
+			"pan": 0,
+			"filters": []
+		}
+	],
+	"changes": [],
+	"groupStops": [],
+	"warnings": []
+}

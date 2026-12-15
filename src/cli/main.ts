@@ -42,7 +42,7 @@
  *   helm profile policy <profile> [--allow m,… | --local-only | --any] [--json]
  *   helm secrets [status] | list [provider] [--scope s] | test <ref> [--json]
  *   helm config providers [list] | set <provider> <runs-through> | unset <provider> [--json]
- *   helm doctor [--json]
+ *   helm doctor [--fix] [--json]
  *   helm update [--check] [--json]
  */
 
@@ -196,6 +196,7 @@ Usage:
   helm secrets [status]         secret providers here / list [provider] [--scope s] / test <ref>
   helm config providers         this machine's model provider map (set anthropic pi-sub-anthropic | unset anthropic)
   helm doctor                   check pi, node, helmd, models, and classifier credentials
+                                (--fix: install what Helm installs itself, e.g. corte for videos)
   helm update [--check]         fast-forward the checkout Helm runs from to origin/main now (live reload
                                 applies it); --check: fetch and say where it stands, no pull
   helm app                      open the Helm app (native window; mise run app:install puts it in ~/Applications)
@@ -287,6 +288,7 @@ const OPTIONS = {
 	scope: { type: "string" },
 	"no-fetch": { type: "boolean" },
 	check: { type: "boolean" },
+	fix: { type: "boolean" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -344,7 +346,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	review: [],
 	artifact: [],
 	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel", "now"],
-	doctor: [],
+	doctor: ["fix"],
 	update: ["check"],
 	network: [],
 	routing: ["range"],
@@ -797,8 +799,8 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 		case "config":
 			return configCommand(io, rest, { json });
 		case "doctor":
-			expectArgs(rest, 0, "helm doctor [--json]");
-			return doctorCommand(io, { json });
+			expectArgs(rest, 0, "helm doctor [--fix] [--json]");
+			return doctorCommand(io, { json, fix: values.fix === true });
 		default:
 			throw new CliError(`unknown command "${command}"\n\n${USAGE}`);
 	}

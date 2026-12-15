@@ -9,6 +9,8 @@
  * profiles exist, each profile's readiness for the configured agent and thread models. With
  * helmd running, it also shows how much of each subscription login's (Claude, ChatGPT) allowance is left
  * (`usage.limits`). On Linux, or when installed, the helmd systemd user service (`systemd.ts`).
+ * For video artifacts: Bun, FFmpeg, Helm's pinned corte and its speech model (`videoChecks`);
+ * `--fix` has helmd install corte (`video.ensureCorte`, starting helmd when needed).
  */
 
 import { existsSync, statSync } from "node:fs";
@@ -32,6 +34,7 @@ import { cloudflareAuthSummary } from "./cloudflare.ts";
 import { type CliIO, cliPaths, printJson } from "./io.ts";
 import { findPi, piVersion, run } from "./pi.ts";
 import { serviceChecks } from "./systemd.ts";
+import { fixVideo, videoChecks } from "./video.ts";
 
 export type CheckLevel = "ok" | "warn" | "fail";
 export interface Check {
@@ -284,6 +287,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 	}
 	if (pi) checks.push(...(await profileChecks(io, pi, config)));
 	checks.push(...(await serviceChecks(io)));
+	checks.push(...(await videoChecks(io)));
 	const gateway = [
 		"CLOUDFLARE_GATEWAY_ID",
 		"CLOUDFLARE_GATEWAY_TOKEN",
@@ -377,8 +381,10 @@ export async function profileChecks(io: CliIO, pi: string, config: HelmConfig): 
 	return checks;
 }
 
-export async function doctorCommand(io: CliIO, opts: { json: boolean }): Promise<number> {
+export async function doctorCommand(io: CliIO, opts: { json: boolean; fix?: boolean }): Promise<number> {
+	const fixed = opts.fix ? await fixVideo(io, { quiet: opts.json }) : undefined;
 	const checks = await runDoctor(io);
+	if (fixed) checks.push(fixed);
 	const failed = checks.some((c) => c.level === "fail");
 	if (opts.json) printJson(io, { ok: !failed, checks });
 	else {

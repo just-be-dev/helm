@@ -22,6 +22,7 @@ import { defaultSecretsPlugin } from "./secrets/index.ts";
 import { defaultSettingsPlugin } from "./settings/index.ts";
 import { defaultSupervisorPlugin } from "./supervisor/index.ts";
 import { defaultUsagePlugin } from "./usage/index.ts";
+import { defaultVideoPlugin } from "./video/index.ts";
 import { defaultWorkPlugin } from "./work/index.ts";
 
 export const defaultPlugins: DaemonPlugin[] = [
@@ -48,6 +49,7 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultBrowserSyncPlugin,
 	defaultUsagePlugin,
 	defaultModelsPlugin,
+	defaultVideoPlugin,
 	defaultHistoryPlugin,
 	defaultWorkPlugin,
 	defaultReviewPlugin,

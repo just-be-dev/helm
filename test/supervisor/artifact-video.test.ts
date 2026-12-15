@@ -193,6 +193,33 @@ describe("supervisor: video artifacts", () => {
 		assert.match(r2.warnings?.join(" ") ?? "", /scene manifest ignored: not JSON/);
 		assert.equal(r2.version.video?.poster, "v2.poster.png");
 		assert.equal(r2.version.video?.scenes, undefined);
+
+		// The manifest's JSON itself, inline, instead of a file.
+		const r3 = await workThread.request("artifact.publish", {
+			id: "demo",
+			title: "Demo",
+			kind: "video",
+			path: mp4,
+			manifest: ` ${JSON.stringify({
+				scenes: [{ id: "only", name: "Only", start: 0, end: 42.5 }],
+				transcript: [{ start: 1, end: 2, text: "Hello.", kind: "voiceover" }],
+			})}`,
+		});
+		assert.equal(r3.warnings, undefined);
+		assert.deepEqual(
+			r3.version.video?.scenes?.map((s) => s.id),
+			["only"],
+		);
+		assert.equal(r3.version.video?.transcript?.[0]?.scene, "only");
+		assert.equal(r3.version.video?.manifest, "v3.scenes.json");
+		const r4 = await workThread.request("artifact.publish", {
+			id: "demo",
+			title: "Demo",
+			kind: "video",
+			path: mp4,
+			manifest: "{ nope",
+		});
+		assert.match(r4.warnings?.join(" ") ?? "", /scene manifest ignored: not JSON/);
 	});
 
 	it("publishes without ffprobe or ffmpeg, with warnings", async () => {

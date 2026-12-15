@@ -48,6 +48,7 @@ describe("agent module", () => {
 			"before_agent_start",
 			"context",
 			"context_with_system",
+			"resources_discover",
 			"session_before_compact",
 			"session_compact",
 			"session_start",

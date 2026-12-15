@@ -1123,7 +1123,8 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
   default 500 MiB; `LimitReached` names it). helmd runs `ffprobe` for the facts and `ffmpeg` for
   a poster (`v<n>.poster.jpg`) unless the publisher gives `poster`; both are optional, and
   without them the publish succeeds with `warnings`. An optional scene manifest (`manifest`,
-  `{ scenes: VideoScene[], transcript?: VideoSegment[] }`) is validated and kept as
+  `{ scenes: VideoScene[], transcript?: VideoSegment[] }`, a file path or the JSON itself when the
+  value starts with `{`) is validated and kept as
   `v<n>.scenes.json`; an invalid one is ignored with a warning. The transcript is one flat list
   in film time next to the scenes (at most 5000 segments of 2000 characters; sorted by start; a
   segment without `scene` gets the scene its midpoint is in); a bad transcript drops only the
@@ -1151,6 +1152,22 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
   (not for 4 s after the user scrolls the list). Selected words (or a whole line) get a transcript
   comment, composed under the line; a line's Edit queues a transcript edit as a draft.
 
+- **Corte films.** Agents make videos as corte films (TypeScript; the `helm-video` skill in
+  `src/extension/skills/`, added through Pi's `resources_discover`). helmd owns one pinned corte
+  toolchain in `~/.helm/tools/corte/` (`video.ensureCorte`, `src/daemon/video/`): the pin
+  (`CORTE_TOOLCHAIN`, `src/protocol/video.ts`) is installed with `bun install` (Bun from PATH,
+  else mise's), then `corte install speech kokoro` into corte's own cache, then stamped
+  (`helm-toolchain.json`) with a `bin/corte` wrapper; one install at a time, a call waits at most
+  20 s and answers `installing` (call again). `helm doctor` checks Bun, FFmpeg (never installed
+  by Helm: `brew install ffmpeg`), the pin and the speech model; `--fix` runs the install.
+  `artifact_publish` with `film` (a directory, relative to the agent's Drive: `films/<name>`)
+  runs in the agent's or thread's process (`src/extension/agent/video/`): a directory without
+  `Film.ts` gets the starter instead of a publish; otherwise it links the film's `node_modules`
+  to the toolchain's (one `corte-video`, so fonts work), renders `out/film.mp4` with
+  `--incremental`, turns `corte timeline --json` into `out/manifest.helm.json` (a scene per shot,
+  id the slug of its key, source the `Film.shot(` line or the shot's first spoken line found by
+  text; a `voiceover` segment per dialogue line) and publishes both through the usual
+  `artifact.publish`. The default voice is Kokoro `am_michael`.
 - **Id.** A slug (`[a-z0-9][a-z0-9-]*`, at most 64), unique per agent: the agent and its threads
   share one namespace. `artifact.publish` without an `id` allocates a new one from the title
   (`design-notes`, then `design-notes-2`); with the `id` of an existing artifact it adds a version.

@@ -35,6 +35,7 @@ import {
 import { loadSelf } from "./self.ts";
 import { fetchStateBlock } from "./state-block.ts";
 import { agentTools } from "./tools.ts";
+import { registerHelmSkills } from "./video/skill.ts";
 import { registerMcpElicit } from "../mcp-elicit/index.ts";
 
 export const NOTES_REMINDER_TYPE = "helm-agent-notes";
@@ -80,6 +81,8 @@ export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<v
 	let compacted: { byHelm: boolean } | undefined;
 	// A run cut short can leave a tool call without a result; repair it before each model call.
 	registerToolPairing(pi);
+	// The helm-video skill (videos as corte films).
+	registerHelmSkills(pi);
 	// Long reads end with a continuation notice; a whole-file rewrite gets a nudge toward `edit`.
 	registerToolEconomy(pi);
 	// A paused thread stops at its next step boundary.
