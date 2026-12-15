@@ -65,6 +65,11 @@ export function supervisorOf(ctx: DaemonContext): Supervisor | undefined {
 	return running.get(ctx)?.supervisor;
 }
 
+/** The scheduler of a running helmd (handover acquire catches up its schedules). */
+export function schedulerOf(ctx: DaemonContext): Scheduler | undefined {
+	return running.get(ctx)?.scheduler;
+}
+
 export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonPlugin {
 	return (ctx) => {
 		const shells =

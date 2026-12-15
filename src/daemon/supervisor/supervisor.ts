@@ -2858,6 +2858,42 @@ export class Supervisor {
 		this.log.info(`handover of ${agentId} cancelled: its threads run here again`);
 	}
 
+	/**
+	 * Begin acquiring `agentId` from another machine (`handover.acquire`): like a handover, no turn of
+	 * its threads starts here until `finishAcquire`, while its records are pulled and rewritten.
+	 */
+	beginAcquire(agentId: string): void {
+		if (this.closing) throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
+		if (this.handingOver.has(agentId)) throw invalidState(`agent ${agentId} is already being handed over`);
+		this.handingOver.add(agentId);
+	}
+
+	/**
+	 * End an acquire. Unless `cancelled`: resume the threads in `resume` (paused for the handover;
+	 * a run the release stopped continues with `note(threadId)`), then start what waits in any thread of the
+	 * agent. Returns the threads it resumed.
+	 */
+	async finishAcquire(
+		agentId: string,
+		options: { resume?: string[]; note?: (threadId: string) => string; cancelled?: boolean },
+	): Promise<string[]> {
+		this.handingOver.delete(agentId);
+		if (options.cancelled || this.closing) return [];
+		const resumed: string[] = [];
+		for (const id of options.resume ?? []) {
+			const thread = this.ctx.store.getThread(id);
+			if (!thread || thread.agentId !== agentId || thread.state === "archived") continue;
+			const r = this.runner(id);
+			if (await r.lock.run(async () => this.resumeLocked(r, options.note?.(id)))) resumed.push(id);
+		}
+		for (const r of this.agentRunners(agentId)) {
+			if (r.pending.inbox.length > 0 || r.pending.reports.length > 0)
+				this.background(r, "start after an acquire", async () => void (await this.drainLocked(r)));
+		}
+		this.log.info(`acquired ${agentId}: ${resumed.length} thread(s) resumed`);
+		return resumed;
+	}
+
 	// ------------------------------------------------------------ network errors
 
 	/**

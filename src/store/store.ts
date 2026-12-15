@@ -134,30 +134,48 @@ export class HelmStore {
 		this.digests.clear();
 		this.needsHistory.clear();
 		this.loadIssues.length = 0;
-		for (const id of listDir(this.paths.agentsDir)) {
-			const cp = agentPaths(this.paths, id);
-			const agent = this.tryLoad(AgentSchema, cp.agentJson, renameLegacyProfileFields);
-			if (!agent) continue;
-			this.agents.set(agent.id, agent);
-			const digest = this.tryLoad(DigestSchema, cp.digestJson) ?? emptyDigest(agent.createdAt);
-			// Resolved needs-you items and command cards a helmd before 2026-12 moved to `done`.
-			digest.done = outcomesOnly(digest.done);
-			this.digests.set(agent.id, digest);
-			const history = this.loadNeedsYouHistory(cp.needsYouHistory);
-			if (history.length > 0) this.needsHistory.set(agent.id, history);
-			for (const file of listDir(cp.threadsDir)) {
-				if (!file.endsWith(".json")) continue;
-				const thread = this.tryLoad(ThreadSchema, join(cp.threadsDir, file));
-				if (thread) this.threads.set(thread.id, thread);
-			}
-			for (const file of listDir(cp.tasksDir)) {
-				if (!file.endsWith(".json")) continue;
-				// Tasks written before `blockedBy` existed have none.
-				const task = this.tryLoad(TaskSchema, join(cp.tasksDir, file), (raw) => ({ blockedBy: [], ...raw }));
-				if (task) this.tasks.set(task.id, task);
-			}
-		}
+		for (const id of listDir(this.paths.agentsDir)) this.loadAgentRecords(id);
 		this.backfillTasks();
+	}
+
+	/**
+	 * Re-read one agent's records from disk (agent.json, digest, needs-you history, threads, tasks),
+	 * after another process changed them: a state sync pulled them (handover acquire). Records of the
+	 * agent that are gone on disk are dropped.
+	 */
+	reloadAgent(agentId: string): Agent | undefined {
+		this.agents.delete(agentId);
+		this.digests.delete(agentId);
+		this.needsHistory.delete(agentId);
+		for (const [id, thread] of this.threads) if (thread.agentId === agentId) this.threads.delete(id);
+		for (const [id, task] of this.tasks) if (task.agentId === agentId) this.tasks.delete(id);
+		this.loadAgentRecords(agentId);
+		this.backfillTasks();
+		return this.agents.get(agentId);
+	}
+
+	private loadAgentRecords(id: string): void {
+		const cp = agentPaths(this.paths, id);
+		const agent = this.tryLoad(AgentSchema, cp.agentJson, renameLegacyProfileFields);
+		if (!agent) return;
+		this.agents.set(agent.id, agent);
+		const digest = this.tryLoad(DigestSchema, cp.digestJson) ?? emptyDigest(agent.createdAt);
+		// Resolved needs-you items and command cards a helmd before 2026-12 moved to `done`.
+		digest.done = outcomesOnly(digest.done);
+		this.digests.set(agent.id, digest);
+		const history = this.loadNeedsYouHistory(cp.needsYouHistory);
+		if (history.length > 0) this.needsHistory.set(agent.id, history);
+		for (const file of listDir(cp.threadsDir)) {
+			if (!file.endsWith(".json")) continue;
+			const thread = this.tryLoad(ThreadSchema, join(cp.threadsDir, file));
+			if (thread) this.threads.set(thread.id, thread);
+		}
+		for (const file of listDir(cp.tasksDir)) {
+			if (!file.endsWith(".json")) continue;
+			// Tasks written before `blockedBy` existed have none.
+			const task = this.tryLoad(TaskSchema, join(cp.tasksDir, file), (raw) => ({ blockedBy: [], ...raw }));
+			if (task) this.tasks.set(task.id, task);
+		}
 	}
 
 	/**
