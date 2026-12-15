@@ -1839,8 +1839,8 @@ pub struct VideoSceneSource {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VideoSegment {
-    pub start: usize,
-    pub end: usize,
+    pub start: f64,
+    pub end: f64,
     pub text: String,
     pub kind: Option<String>,
     pub scene: Option<String>,
@@ -1851,8 +1851,8 @@ pub struct VideoSegment {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VideoTranscriptMark {
-    pub segment: f64,
-    pub last: Option<f64>,
+    pub segment: usize,
+    pub last: Option<usize>,
     pub quote: String,
     pub edit: Option<String>,
 }

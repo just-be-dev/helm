@@ -329,13 +329,27 @@ fn video_stage(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, ratio: f32) -> El {
     let chrome = crate::video::chrome_height(cx).unwrap_or(VIDEO_CHROME);
     let fit = video_fit(view, ratio, chrome);
     let Some(player) = crate::video::player_part(s, k, cx, p) else { return col().key(STAGE_KEY).w_full().grow(1.0).min_h(0.0) };
-    let feedback = crate::video::feedback(s, k, p);
     let body = |c: El| col().key("artifact-body").w_full().gap(8.0).px(PAD).pt(8.0).pb(MEDIA_EDGE).child(c);
     let stage = col().key(STAGE_KEY).w_full().grow(1.0).min_h(0.0);
     let Some(side) = fit.side else {
-        let c = player.children(feedback);
+        let c = player.children(crate::video::pane(s, k, cx, p, false));
         return stage.child(scroller(s, centred(col().w_full().max_w(fit.frame_w + 2.0 * PAD).child(body(c)))));
     };
+    let left =
+        col().grow(1.0).shrink().h_full().min_h(0.0).child(scroller(s, centred(col().w_full().max_w(fit.frame_w + 2.0 * PAD).child(body(player)))));
+    // With a transcript: the switch, then the transcript or the comments, each scrolling.
+    if p.video.as_ref().is_some_and(|v| v.transcript.has()) {
+        let pane = crate::video::pane(s, k, cx, p, true);
+        let column = col()
+            .key("video-feedback")
+            .w(side)
+            .min_w(side)
+            .h_full()
+            .min_h(0.0)
+            .child(col().w_full().h_full().min_h(0.0).gap(8.0).pl(4.0).pr(PAD).pt(8.0).pb(MEDIA_EDGE).children(pane));
+        return stage.child(row().w_full().h_full().min_h(0.0).child(left).child(column));
+    }
+    let feedback = crate::video::feedback(s, k, p);
     let list = if feedback.is_empty() {
         vec![crate::ui::para(text("Mark a point, region or range to comment.").key("video-feedback-empty").font(k.ty.small).color(k.c.text_faint))]
     } else {
@@ -350,8 +364,6 @@ fn video_stage(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, ratio: f32) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_edge_fade(12.0)
         .child(col().w_full().gap(8.0).pl(4.0).pr(PAD).pt(8.0).pb(MEDIA_EDGE).children(list));
-    let left =
-        col().grow(1.0).shrink().h_full().min_h(0.0).child(scroller(s, centred(col().w_full().max_w(fit.frame_w + 2.0 * PAD).child(body(player)))));
     stage.child(row().w_full().h_full().min_h(0.0).child(left).child(column))
 }
 

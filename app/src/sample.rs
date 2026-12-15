@@ -2293,6 +2293,115 @@ pub fn artifact_video(s: &mut App) {
     s.inspector.set_open(true);
 }
 
+/// The sample video's transcript: narration and a title on screen, in its three scenes.
+pub fn artifact_video_transcript_lines() -> Vec<crate::protocol::VideoSegment> {
+    let line = |start: f64, end: f64, text: &str, kind: &str, scene: &str| crate::protocol::VideoSegment {
+        start,
+        end,
+        text: text.into(),
+        kind: Some(kind.into()),
+        scene: Some(scene.into()),
+        speaker: None,
+    };
+    vec![
+        line(0.3, 2.8, "Agents are great at open-ended work.", "voiceover", "intro"),
+        line(0.5, 2.9, "LAUNCH TEASER", "on-screen", "intro"),
+        line(3.2, 5.4, "But some jobs should run the same way every time.", "voiceover", "logo-reveal"),
+        line(5.6, 7.3, "Say we're onboarding new hires. We ask:", "voiceover", "logo-reveal"),
+        line(7.6, 9.8, "Turn this into a workflow I can run every Monday.", "caption", "outro"),
+        line(10.0, 11.8, "Helm writes the steps once, and runs them for you.", "voiceover", "outro"),
+    ]
+}
+
+/// [`artifact_video`] with a transcript, in the panel: the lines under the player, the one on
+/// screen (0:04.00) highlighted and pressed (its Comment and Edit showing).
+pub fn artifact_video_transcript(s: &mut App) {
+    artifact_video(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.composer = None;
+    let lines = artifact_video_transcript_lines();
+    if let Some(info) = p.got.as_mut().and_then(|g| g.version.video.as_mut()) {
+        info.transcript = lines.clone();
+    }
+    let v = p.video.as_mut().unwrap();
+    v.transcript = crate::video::transcript::Transcript::of(lines);
+    v.transcript.picked = Some(2);
+}
+
+/// [`artifact_video_transcript`] expanded: the transcript beside the video (wide) or under it.
+pub fn artifact_video_transcript_full(s: &mut App) {
+    artifact_video_transcript(s);
+    s.artifacts.full.on = true;
+}
+
+/// The transcript's comment composer, open under a line on the words selected in it.
+pub fn artifact_video_transcript_comment(s: &mut App) {
+    artifact_video_transcript_full(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    let v = p.video.as_mut().unwrap();
+    let m = v.transcript_mark(3, 3, "onboarding new hires".into(), None).unwrap();
+    v.transcript.picked = Some(3);
+    let mut field = rune::TextEdit::new("Say \"a new engineer\": it is one person in the demo.");
+    field.focused = true;
+    p.notes.composer = Some(crate::annotate::Composer {
+        version: 2,
+        field,
+        video: Some(m),
+        snapshot: crate::annotate::Snapshot::Ready(std::sync::Arc::from(vec![0u8])),
+        ..Default::default()
+    });
+}
+
+/// A transcript edit queued (struck old words, new ones under them) and another line being
+/// edited.
+pub fn artifact_video_transcript_edit(s: &mut App) {
+    artifact_video_transcript_full(s);
+    queue_transcript_edit(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    let v = p.video.as_mut().unwrap();
+    let mut field = rune::TextEdit::new("Turn this into a workflow I can run every Monday at nine.");
+    field.focused = true;
+    v.transcript.edit = Some(crate::video::transcript::LineEdit { segment: 4, field, draft: None });
+    v.transcript.picked = Some(4);
+}
+
+/// The comments side: the queued edit shown as old and new words, beside a transcript comment.
+pub fn artifact_video_transcript_drafts(s: &mut App) {
+    artifact_video_transcript_full(s);
+    queue_transcript_edit(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    let v = p.video.as_mut().unwrap();
+    let m = v.transcript_mark(2, 2, "the same way every time".into(), None).unwrap();
+    v.transcript.tab = crate::video::transcript::Tab::Comments;
+    p.notes.comments.push(crate::protocol::ArtifactComment {
+        id: "t2".into(),
+        version: 2,
+        text: "Slow this line down a little; it is the point of the video.".into(),
+        created_at: "2026-11-24T17:52:00Z".into(),
+        updated_at: "2026-11-24T17:52:00Z".into(),
+        video: Some(m),
+        ..Default::default()
+    });
+}
+
+/// A queued edit of line 4 ("onboarding new hires" to "a new engineer").
+fn queue_transcript_edit(s: &mut App) {
+    let p = s.artifacts.panel.as_mut().unwrap();
+    let v = p.video.as_ref().unwrap();
+    let m = v
+        .transcript_mark(3, 3, "Say we're onboarding new hires. We ask:".into(), Some("Say we're onboarding a new engineer. We ask:".into()))
+        .unwrap();
+    p.notes.comments.push(crate::protocol::ArtifactComment {
+        id: "t1".into(),
+        version: 2,
+        text: String::new(),
+        created_at: "2026-11-24T17:51:00Z".into(),
+        updated_at: "2026-11-24T17:51:00Z".into(),
+        video: Some(m),
+        ..Default::default()
+    });
+}
+
 /// [`artifact_comments`] in a wide panel: the comments sit in a margin beside the document,
 /// each level with its passage, the composer's card level with the selected one.
 pub fn artifact_margin(s: &mut App) {

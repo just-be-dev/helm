@@ -435,7 +435,7 @@ impl Notes {
     pub fn drafts(&self) -> impl Iterator<Item = &ArtifactComment> {
         self.comments.iter().filter(|c| c.sent_at.is_none())
     }
-    fn upsert(&mut self, c: ArtifactComment) {
+    pub(crate) fn upsert(&mut self, c: ArtifactComment) {
         match self.comments.iter_mut().find(|x| x.id == c.id) {
             Some(x) => *x = c,
             None => self.comments.push(c),
@@ -520,7 +520,7 @@ fn counted<'a>(cs: impl Iterator<Item = &'a ArtifactComment>) -> String {
 }
 
 impl App {
-    fn notes_of(&mut self, agent_id: &str, id: &str) -> Option<&mut Notes> {
+    pub(crate) fn notes_of(&mut self, agent_id: &str, id: &str) -> Option<&mut Notes> {
         let p = self.artifacts.panel.as_mut()?;
         let g = p.got.as_ref()?;
         (g.artifact.agent_id == agent_id && g.artifact.id == id).then_some(&mut p.notes)
@@ -588,6 +588,10 @@ impl App {
     pub fn comment_edit(&mut self, id: &str) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
         let Some(c) = p.notes.comments.iter().find(|c| c.id == id && c.sent_at.is_none()) else { return };
+        // A transcript edit is edited on its line (`video/transcript.rs`).
+        if crate::video::transcript::line_edit(c).is_some() {
+            return self.transcript_edit_draft(id);
+        }
         let mut field = TextEdit::new(c.text.clone());
         field.focused = true;
         let ask = Some(c.is_question());
