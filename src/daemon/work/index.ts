@@ -29,10 +29,10 @@ import {
 	type WorkSummarizeResult,
 	type WorkSummary,
 } from "../../protocol/work.ts";
-import { missingLogin, profileChildEnv } from "../../store/profiles.ts";
 import { ensureDir, readJson, writeFileAtomic, writeJsonAtomic } from "../../store/fs.ts";
 import { readMachine } from "../../store/machine.ts";
 import { agentPaths } from "../../store/paths.ts";
+import { missingLogin, profileChildEnv } from "../../store/profiles.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import { errorMessage } from "../supervisor/util.ts";

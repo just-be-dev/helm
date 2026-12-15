@@ -263,9 +263,55 @@ async function isAncestor(repo: string, a: string, b: string): Promise<boolean> 
  * Recreate a thread's worktree on this machine from its branch (handover acquire, portable agents
  * §2): fetch `branch` from the repository's push remote, point the local branch at the fetched tip
  * when that only moves it forward (a local branch ahead of it is kept; diverged ones are refused),
- * and add the worktree at `path`. An existing worktree at `path` is kept as it is. Throws an Error
- * with a message for the user when the branch cannot be found or the worktree cannot be made.
+ * and add the worktree at `path`. An existing worktree at `path` (the agent comes back to a machine
+ * it ran on before) is fast-forwarded to the fetched tip when it is clean and on `branch`, so the
+ * thread does not continue on the code it had before it left; one with changes that are not on the
+ * remote is refused. Throws an Error with a message for the user when the branch cannot be found
+ * or the worktree cannot be made or brought up to date.
  */
+/** {@link recreateWorktree} for a worktree that is still here: fast-forward it to the pushed branch. */
+async function updateExistingWorktree(
+	repo: string,
+	path: string,
+	branch: string,
+): Promise<{ created: boolean; commit: string; warning?: string }> {
+	const head = async () => git(path, ["rev-parse", "HEAD"]);
+	const current = await git(path, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "");
+	if (current !== branch) {
+		return { created: false, commit: await head(), warning: `${path} is not on ${branch}; kept it as it is` };
+	}
+	const remote = await pushRemoteName(repo);
+	if (!remote) return { created: false, commit: await head() };
+	const tracking = `refs/remotes/${remote}/${branch}`;
+	try {
+		await git(repo, ["fetch", "--quiet", "--no-tags", remote, `+refs/heads/${branch}:${tracking}`]);
+	} catch {
+		return {
+			created: false,
+			commit: await head(),
+			warning: `could not fetch ${branch} from ${remote}; the worktree ${path} stays as it was here`,
+		};
+	}
+	if (await isAncestor(path, tracking, "HEAD")) {
+		const ahead = (await head()) !== (await git(path, ["rev-parse", tracking]));
+		return ahead
+			? { created: false, commit: await head(), warning: `the worktree's ${branch} is ahead of ${remote}; kept it` }
+			: { created: false, commit: await head() };
+	}
+	if (!(await isAncestor(path, "HEAD", tracking))) {
+		throw new Error(
+			`the worktree ${path} (${branch}) and ${remote} have diverged; reconcile them (merge or reset) and acquire again`,
+		);
+	}
+	if ((await git(path, ["status", "--porcelain"])) !== "") {
+		throw new Error(
+			`the worktree ${path} has changes made after the agent left this machine; commit or discard them and acquire again`,
+		);
+	}
+	await git(path, ["merge", "--ff-only", "--quiet", tracking]);
+	return { created: false, commit: await head() };
+}
+
 export async function recreateWorktree(options: {
 	repo: string;
 	path: string;
@@ -279,7 +325,7 @@ export async function recreateWorktree(options: {
 		} catch {
 			throw new Error(`${path} exists and is not a git worktree; move it away to recreate the thread's worktree`);
 		}
-		return { created: false, commit: await git(top, ["rev-parse", "HEAD"]) };
+		return updateExistingWorktree(repo, top, branch);
 	}
 	// A worktree of this branch registered here before (its directory is gone) holds the branch.
 	await git(repo, ["worktree", "prune"]).catch(() => "");
