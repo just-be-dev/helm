@@ -29,6 +29,7 @@ import { ACTIVITY_SUMMARISING, COMPACTION_STATUS_KEY } from "../../protocol/acti
 import type { CompactionRole, CompactionSettings } from "../../protocol/config.ts";
 import {
 	addUsage,
+	baseCompaction,
 	checkHeld,
 	type EntryLike,
 	estimateEntriesTokens,
@@ -40,6 +41,7 @@ import {
 	type SummaryPlan,
 } from "./plan.ts";
 import { finishSummary, recallNote, stripHelmBlocks } from "./prompt.ts";
+import { formatRequestBlock, quotedRequests } from "./user-request.ts";
 
 /** Custom entry type of a held summary saved in the session. */
 export const HELD_ENTRY_TYPE = "helm-compaction";
@@ -339,7 +341,7 @@ export class CompactionController {
 			return undefined;
 		}
 		const held = this.held;
-		const summary = await this.finalSummary(held);
+		const summary = await this.finalSummary(held, ctx);
 		this.log(`compaction: ${ours ? "applying" : `Pi compacts (${event.reason ?? "?"}); using`} the held summary`);
 		const compaction: {
 			summary: string;
@@ -436,7 +438,7 @@ export class CompactionController {
 			const check = this.check(ctx, s);
 			if (check.ok) {
 				if (this.deferSwap(ctx, s, tokens)) return this.saveDraft();
-				const draft = await this.swapDraft(tokens);
+				const draft = await this.swapDraft(ctx, tokens);
 				return [draft];
 			}
 			this.log(`compaction: held summary dropped (${check.why}); summarising again`);
@@ -473,9 +475,9 @@ export class CompactionController {
 		this.startSummary(ctx, s, plan, true);
 	}
 
-	private async swapDraft(tokens: number): Promise<BoundaryDraft> {
+	private async swapDraft(ctx: CompactionContext, tokens: number): Promise<BoundaryDraft> {
 		const held = this.held!;
-		const summary = await this.finalSummary(held);
+		const summary = await this.finalSummary(held, ctx);
 		const details: HelmCompactionDetails = {
 			helm: { model: held.model, summarisedAt: held.createdAt, path: "boundary" },
 		};
@@ -488,8 +490,11 @@ export class CompactionController {
 		return draft;
 	}
 
-	/** The held summary with a fresh Helm state block (the one from summary time if helmd is away). */
-	private async finalSummary(held: HeldSummary): Promise<string> {
+	/**
+	 * The held summary with the user's latest request quoted verbatim (agents) and a fresh Helm state
+	 * block (the one from summary time if helmd is away).
+	 */
+	private async finalSummary(held: HeldSummary, ctx: CompactionContext): Promise<string> {
 		let block = held.stateBlock;
 		if (this.deps.stateBlock) {
 			try {
@@ -499,7 +504,28 @@ export class CompactionController {
 				// keep the one from summary time
 			}
 		}
-		return finishSummary(held.summary, recallNote(this.deps.role, this.deps.historyThreadId), block);
+		return finishSummary(
+			held.summary,
+			recallNote(this.deps.role, this.deps.historyThreadId),
+			block,
+			this.requestBlock(held, ctx),
+		);
+	}
+
+	/** Agents: the block quoting the user's open (or latest) request; undefined for other roles. */
+	private requestBlock(held: HeldSummary, ctx: CompactionContext): string | undefined {
+		if (this.deps.role !== "agent") return undefined;
+		try {
+			const projected = this.projection(ctx);
+			const options: Parameters<typeof quotedRequests>[1] = { cutEntryId: held.cutEntryId };
+			if (this.deps.historyThreadId) options.historyThreadId = this.deps.historyThreadId;
+			const previous = baseCompaction(projected)?.summary;
+			if (previous) options.previous = previous;
+			return formatRequestBlock(quotedRequests(projected, options));
+		} catch (error) {
+			this.log(`compaction: could not quote the user's request: ${String(error)}`);
+			return undefined;
+		}
 	}
 
 	/**

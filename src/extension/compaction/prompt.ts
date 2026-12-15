@@ -8,6 +8,7 @@
  */
 
 import type { CompactionRole } from "../../protocol/config.ts";
+import { REQUEST_BLOCK_END, REQUEST_BLOCK_START } from "./user-request.ts";
 
 /** The headings every summary must have, in this order. */
 export const SUMMARY_SECTIONS = [
@@ -315,9 +316,10 @@ export function stripStateBlock(summary: string): string {
 	return stripBlock(summary, STATE_BLOCK_START, STATE_BLOCK_END);
 }
 
-/** Remove the recall note and the state block: what the model wrote. */
+/** Remove the quoted user request, the recall note and the state block: what the model wrote. */
 export function stripHelmBlocks(summary: string): string {
-	return stripBlock(stripStateBlock(summary), RECALL_BLOCK_START, RECALL_BLOCK_END);
+	const rest = stripBlock(stripStateBlock(summary), RECALL_BLOCK_START, RECALL_BLOCK_END);
+	return stripBlock(rest, REQUEST_BLOCK_START, REQUEST_BLOCK_END);
 }
 
 /** The summary with the state block appended (replacing any old one). */
@@ -327,9 +329,18 @@ export function withStateBlock(summary: string, block: string | undefined): stri
 	return `${base}\n\n${STATE_BLOCK_START}\n${block.trim()}\n${STATE_BLOCK_END}`;
 }
 
-/** The final summary: what the model wrote, the recall note, then the state block. */
-export function finishSummary(summary: string, note: string | undefined, block: string | undefined): string {
+/**
+ * The final summary: what the model wrote, the user's request quoted verbatim (agents, a block from
+ * `formatRequestBlock`), the recall note, then the state block.
+ */
+export function finishSummary(
+	summary: string,
+	note: string | undefined,
+	block: string | undefined,
+	request?: string,
+): string {
 	let base = stripHelmBlocks(summary).trimEnd();
+	if (request?.trim()) base = `${base}\n\n${request.trim()}`;
 	if (note?.trim()) base = `${base}\n\n${RECALL_BLOCK_START}\n${note.trim()}\n${RECALL_BLOCK_END}`;
 	return withStateBlock(base, block);
 }
