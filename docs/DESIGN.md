@@ -765,6 +765,74 @@ a child (or a `helm open` holder) runs; the rest are removed after 24 hours unto
 start and on every change. `agent.mcp` (user only, so an agent cannot widen its own tools) edits
 the agent's layer and restarts its threads before their next run.
 
+## Machines, profile policy, leases (portable agents)
+
+One agent can run on any of the user's machines, one machine at a time. Helm state moves through
+a private git repo; one machine at a time holds an agent's **lease** and runs it; the agent's
+**profile** says which machines may hold it. Regular Pi (RPC children) runs everywhere.
+
+*Machines.* `~/.helm/machine.json` (`src/store/machine.ts`) is this machine's identity: an id (a
+slug of the hostname, made once, never rewritten, so a hostname change keeps it), a display name,
+the platform. `machines/<id>.json` in the state repo lets other machines name it
+(`helm machines`).
+
+*State repo* (`src/state/`). `helm state init|clone|sync|status`: `~/.helm` is the checkout of a
+private repo. Tracked: agents (records, sessions, Drive, work log, threads, tasks), profile
+definitions, machine records, attachments, `config.json`, `routing.jsonl`. Never tracked:
+`auth.json` (logins stay per machine; refresh tokens rotate), `config.local.json`, `machine.json`,
+`history.db` (rebuilt), `events.jsonl`, `run/`, `logs/`, worktrees (their branches travel),
+`pi-dirs/`. Two merge drivers (`merge-drivers.ts`): JSONL by entry id (both machines' entries,
+each once), JSON stores key by key and record by record id, newer timestamp wins a clash.
+
+*Profile machine policy.* `ProfileRecord.machinePolicy` is `{ mode: "allow", machines: [ids] }`;
+none means any machine; "local-only" is stored as `allow` with the creating machine's id.
+`canRunOn` fails closed (a profile that cannot be read allows nothing). It is enforced at three
+points: the **sparse checkout** (`sparse.ts`: an agent whose profile does not allow this machine,
+and that profile's `profiles/<id>.private.json` with its description, secret refs and logins, are
+not checked out), **handover** (release to, and acquire on, a disallowed machine are refused with
+the profile and policy named), and **profile edits** (private fields change only on an allowed
+machine). The sparse set keeps files off the disk, not out of git: real isolation needs a separate
+state remote.
+
+*Secrets* (`src/daemon/secrets/`). A profile maps names to references (`secrets: { NAME:
+"op://Vault/Item/field" }`), never values. Providers are enabled per machine in
+`config.local.json` (`secrets.providers`): `env://` always, `file://` for tests, `op://` through
+the 1Password CLI (desktop-app integration on macOS, a service-account token on a headless
+machine). At child start helmd resolves the agent's profile secrets into the Pi child's
+environment; a `<PROVIDER>_API_KEY` one is also written into the profile's machine-local
+`auth.json` as an `api_key` login. Values stay in helmd (cache of 5 minutes, cleared on release).
+`profileReadiness` lists what a machine lacks for a profile: a provider that is not enabled or not
+ready ("unlock 1Password"), a listed login (`logins`) not made here.
+
+*Leases* (`src/daemon/lease/`). Each agent has a branch `refs/heads/leases/<agent>` on the state
+remote holding `leases/<agent>.json` (`{ holder, epoch, since, heartbeat, handoverTo? }`). A move
+is a commit on the fetched tip pushed without force: a rejected push means another machine moved
+first (compare-and-swap, no server). The holder heartbeats every 5 minutes; a lease expires after
+15. A machine without the lease is a **viewer**: the lease gate refuses sends and starts for the
+agent and no schedule fires there. `helm agent acquire --force` takes an expired lease. Without a
+state remote leases are `local` and everything runs here as before.
+
+*Handover* (`src/daemon/handover/`). `handover.release` (`helm agent handover <agent> --to <m>`):
+check the target's policy; quiesce (running turns pause at a step boundary, or stop now with
+`interrupt`); `wip:` commit and push every thread branch to the project's remote; move waiting
+messages into `agents/<id>/handover.json`; sync state; release the lease with `handoverTo`; clear
+the secrets cache. A failure puts everything back and the agent runs here again.
+`handover.acquire` (`helm agent acquire <agent>`): sync; refuse on policy or readiness before
+the lease is touched; take the lease; find the project (the `config.local.json` map from the
+normalized remote, else the stored path); per thread rebase paths from the old Helm home,
+recreate the worktree from the pushed branch (one still here from before is fast-forwarded to
+it; one with later local changes or a diverged branch blocks the thread with the reason), and
+rewrite the session header's `cwd` (Pi runs tools in the header's cwd, spike P0-13); restore
+waiting messages; rebuild history for the agent; resume paused threads with a `[helm]` note that
+they moved machines and where they now work; run the scheduler once (an overdue schedule fires
+once). The integration test `test/integration/portable.test.ts` runs this across three temp
+homes; `test/live/handover.live.ts` checks the resume on the real Pi.
+
+*Work log ids.* Event seqs are per machine, so `WorkLog` shifts a batch below the log's last seq
+past it and ends every new entry id with a 4-character tag of the machine id (`e601-k3x9`): ids
+stay unique when two machines' logs merge, and the log keeps growing on the machine an agent
+moved to.
+
 ## Threads
 
 A thread is a full Pi session with the `thread` role. The extension injects the agent's

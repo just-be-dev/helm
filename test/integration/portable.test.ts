@@ -168,7 +168,9 @@ describe("portable agents: three machines end to end", () => {
 		await waitFor(() => h.world.history(sessionFile).some((x) => x.role === "user" && note.test(x.text)), 10_000);
 	}
 
-	it("restricted profile, refusals, secrets from op, handover both ways", async () => {
+	// One long scenario (three helmds, dozens of git fetches and pushes): about 17 s alone, past the
+	// suite's 30 s default when the whole suite runs in parallel.
+	it("restricted profile, refusals, secrets from op, handover both ways", { timeout: 120_000 }, async () => {
 		// The project, and its bare remote every machine's checkout pushes to.
 		const seed = join(root, "seed");
 		execFileSync("git", ["init", "--bare", "--quiet", "--initial-branch=main", bare]);

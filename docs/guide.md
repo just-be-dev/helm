@@ -2802,6 +2802,69 @@ the runtime files never are.
   machine), give them their own state repo on a separate remote that the other machines cannot
   read.
 
+### Running an agent on several machines
+
+With a state repo on a remote, any of your machines can run an agent, one at a time: the machine
+that holds the agent's **lease** runs it; the others see it (transcripts, Drive, tasks after a
+sync) but do not run it, and a send there is refused with the holder's name.
+
+| `helm machines [list]` | machines Helm knows of: this one, lease holders, profile policies |
+| `helm machines rename <name>` / `purge <machine>` | rename this machine (its id stays) / forget another |
+| `helm lease [status] [agent] [--no-fetch]` | which machine runs which agent |
+| `helm agent handover <agent> --to <machine> [--interrupt] [--timeout s]` | release it here for that machine |
+| `helm agent acquire <agent> [--force]` | take it on this machine (`--force`: its holder's lease expired) |
+| `helm profile policy <profile> [--allow m1,m2 \| --local-only \| --any]` | which machines may run its agents |
+| `helm secrets [status] \| list [provider] \| test <ref>` | secret providers on this machine |
+
+**Moving an agent.** On the machine that runs it, `helm agent handover cantrip --to retro`:
+running turns pause at their next step (`--interrupt` stops them now), each thread's
+uncommitted work is committed as `wip:` and its branch pushed to the project's remote, waiting
+messages are saved, state is synced and the lease released. Then on retro, `helm agent acquire
+cantrip`: Helm syncs, checks that the profile allows retro and that its secrets and logins are
+ready here (before taking the lease), recreates each thread's worktree from its pushed branch
+(a worktree left on retro from an earlier visit is fast-forwarded), points the sessions at the new
+paths, and resumes the paused threads with a `[helm]` note that they moved and where they now
+work. A thread whose old worktree on retro has changes of its own stays blocked with the reason.
+The app does the same with **Switch here** on an agent another machine holds.
+
+A project is found on the new machine by its remote: map it in `config.local.json` when the
+checkout lives elsewhere there (`"projects": { "github.com/you/cantrip": "/srv/code/cantrip" }`).
+A project without a remote cannot carry its thread branches; handover warns, and those threads
+have to start again.
+
+If the holder is gone (a laptop asleep), its lease expires 15 minutes after its last heartbeat;
+then `helm agent acquire <agent> --force` takes it. Work the old holder did not push stays there.
+
+**Keeping agents off a machine.** A profile's machine policy (`helm profile policy work --allow
+work-mbp`) keeps its agents, and the profile's description, secret refs and logins, off every
+other machine's checkout, and handover and acquire refuse a machine it does not allow. This is
+not isolation (see above).
+
+**Secrets.** A profile names secrets by reference, never by value (`op://Helm/Anthropic/key`);
+each machine says in its `config.local.json` how to resolve them:
+
+```json
+{ "secrets": { "providers": { "op": { "account": "you.1password.com" } } } }
+```
+
+On a Mac, `op` goes through the 1Password app (Settings → Developer → Integrate with 1Password
+CLI); a locked app makes acquire refuse with "unlock 1Password". `helm secrets` shows each
+provider's state, `helm secrets test <ref>` resolves one (it prints only the length).
+
+**A headless Linux machine** (for example retro):
+
+1. Install Node 24+, Pi and git; clone Helm; `helm state clone <remote>`.
+2. Run helmd as a service: `helm daemon install-service --now`, then `loginctl enable-linger
+   $USER` so it keeps running after logout.
+3. For 1Password, create a service account with read access to a vault for Helm (service
+   accounts cannot read Private vaults), put its token in a `0600` file and point
+   `config.local.json` at it: `"op": { "serviceAccountTokenFile": "/home/you/.config/helm/op-token" }`
+   (or set `OP_SERVICE_ACCOUNT_TOKEN` in `$HELM_HOME/helmd.env`).
+4. Make the subscription logins a profile lists (`helm profile login <profile>`): logins never
+   travel, since their refresh tokens rotate.
+5. Map the projects (`projects` in `config.local.json`), allow the machine in the profiles that
+   should run there, and check with `helm doctor`, `helm secrets` and `helm machines`.
+
 ## Troubleshooting
 
 Start with `helm doctor` (shell) and `/helm-doctor` (in Orchestrator). `helm doctor` checks the
