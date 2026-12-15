@@ -58,17 +58,6 @@ impl Leases {
         }
     }
 
-    /// The holder of an agent for its sidebar row: "here", "on retro", "free", or nothing without a
-    /// state remote.
-    pub fn holder_label(&self, agent: &str) -> Option<String> {
-        let v = self.view(agent)?;
-        Some(match v.role.as_str() {
-            "holder" => "here".to_string(),
-            "viewer" => format!("on {}", self.machine_name(v.lease.as_ref().map_or("?", |l| l.holder.as_str()))),
-            _ => "free".to_string(),
-        })
-    }
-
     /// The machines a policy can name: this one, the holders of leases, and the ones already in `policy`.
     pub fn known_machines(&self, policy: &[String]) -> Vec<String> {
         let mut ids: Vec<String> = Vec::new();
@@ -139,15 +128,49 @@ impl App {
 
 // ------------------------------------------------------------------------------------ views
 
-/// A small trailing label for an agent's sidebar row.
+pub static REMOTE: Icon = Icon {
+    name: "helm-remote",
+    view: 16.0,
+    body: r#"<rect x="2" y="3" width="12" height="8" rx="1.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M5.5 13.5H10.5M8 11V13.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+pub static FREE: Icon = Icon {
+    name: "helm-lease-free",
+    view: 16.0,
+    body: r#"<rect x="3.5" y="7" width="9" height="6.5" rx="1.5" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M5.5 7V5.5C5.5 4.12 6.62 3 8 3S10.5 4.12 10.5 5.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none"/>"#,
+};
+pub static HANDOVER: Icon = Icon {
+    name: "helm-handover",
+    view: 16.0,
+    body: r#"<path d="M2.5 5.5H12.5M10 3L12.5 5.5L10 8M13.5 10.5H3.5M6 8L3.5 10.5L6 13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// A small trailing icon for an agent's sidebar row, with the explanation on hover. Nothing when
+/// this machine holds the agent (and no handover is pending).
 pub fn row_holder(s: &App, k: &Kit, agent: &str) -> Option<El> {
-    let label = s.leases.holder_label(agent)?;
-    let color = if label.starts_with("on ") { k.c.warning.icon } else { k.c.text_faint };
-    Some(crate::ui::line(text(label.clone()).key(format!("nav-{agent}-holder")).font(k.ty.small).color(color)).help(match label.as_str() {
-        "here" => "This machine holds the agent and runs it".to_string(),
-        "free" => "Nobody holds the agent; sending a message from here claims it".to_string(),
-        _ => format!("Another machine runs this agent ({label}); this one only reads it"),
-    }))
+    let v = s.leases.view(agent)?;
+    let lease = v.lease.as_ref();
+    let pending = lease.and_then(|l| l.handover_to.as_deref()).filter(|t| !t.is_empty());
+    let (icon, color, help) = if let Some(to) = pending {
+        let from = lease.map_or("?", |l| l.holder.as_str());
+        (&HANDOVER, k.c.warning.icon, format!("Handover pending: {} to {}", s.leases.machine_name(from), s.leases.machine_name(to)))
+    } else {
+        match v.role.as_str() {
+            "holder" => return None,
+            "viewer" => {
+                let l = lease?;
+                let name = s.leases.machine_name(&l.holder);
+                let beat = crate::activity::elapsed(Some(&l.heartbeat), crate::activity::now_ms());
+                let beat = match beat.as_str() {
+                    "" => String::new(),
+                    "now" => " · heartbeat just now".to_string(),
+                    a => format!(" · heartbeat {a} ago"),
+                };
+                (&REMOTE, k.c.warning.icon, format!("Runs on {name} · lease epoch {}{beat}\nThis machine only reads it", l.epoch))
+            }
+            _ => (&FREE, k.c.text_faint, "Nobody holds this agent; sending a message from here claims it".to_string()),
+        }
+    };
+    Some(rune::icon(icon, 12.0).color(color).key(format!("nav-{agent}-holder")).help(help))
 }
 
 /// The banner on an agent held by another machine.
@@ -340,22 +363,6 @@ mod tests {
         };
         l.views = status.leases.into_iter().map(|v| (v.agent_id.clone(), v)).collect();
         l
-    }
-
-    #[test]
-    fn rows_say_here_on_machine_or_free() {
-        let l = leases();
-        assert_eq!(l.holder_label("board").as_deref(), Some("here"));
-        assert_eq!(l.holder_label("ops").as_deref(), Some("on retro"));
-        assert_eq!(l.holder_label("docs").as_deref(), Some("free"));
-        assert_eq!(l.holder_label("nobody"), None);
-    }
-
-    #[test]
-    fn local_mode_shows_nothing() {
-        let mut l = leases();
-        l.mode = "local".into();
-        assert_eq!(l.holder_label("board"), None);
     }
 
     #[test]
