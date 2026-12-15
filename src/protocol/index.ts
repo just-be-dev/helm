@@ -27,6 +27,7 @@ export * from "./review.ts";
 export * from "./secrets.ts";
 export * from "./settings.ts";
 export * from "./tasks.ts";
+export * from "./lease.ts";
 export * from "./machine.ts";
 export * from "./usage.ts";
 export * from "./version.ts";

@@ -6815,6 +6815,200 @@
 			],
 			"additionalProperties": true
 		},
+		"LeaseStatusParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"fetch": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"LeaseMode": {
+			"type": "string",
+			"enum": [
+				"local",
+				"shared"
+			]
+		},
+		"LeaseRole": {
+			"type": "string",
+			"enum": [
+				"holder",
+				"viewer",
+				"free"
+			]
+		},
+		"Lease": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"holder": {
+					"type": "string"
+				},
+				"epoch": {
+					"type": "number"
+				},
+				"since": {
+					"type": "string"
+				},
+				"heartbeat": {
+					"type": "string"
+				},
+				"released": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agentId",
+				"holder",
+				"epoch",
+				"since",
+				"heartbeat"
+			],
+			"additionalProperties": true
+		},
+		"LeaseView": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"role": {
+					"$ref": "#/$defs/LeaseRole"
+				},
+				"lease": {
+					"$ref": "#/$defs/Lease"
+				},
+				"expired": {
+					"type": "boolean"
+				},
+				"expiresAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agentId",
+				"role"
+			],
+			"additionalProperties": true
+		},
+		"LeaseStatusResult": {
+			"type": "object",
+			"properties": {
+				"machine": {
+					"type": "string"
+				},
+				"mode": {
+					"$ref": "#/$defs/LeaseMode"
+				},
+				"leases": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/LeaseView"
+					}
+				},
+				"fetchError": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"machine",
+				"mode",
+				"leases"
+			],
+			"additionalProperties": true
+		},
+		"LeaseAcquireParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"force": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"agentId"
+			],
+			"additionalProperties": true
+		},
+		"LeaseAcquireResult": {
+			"type": "object",
+			"properties": {
+				"lease": {
+					"$ref": "#/$defs/LeaseView"
+				},
+				"tookOverFrom": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"lease"
+			],
+			"additionalProperties": true
+		},
+		"LeaseReleaseParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agentId"
+			],
+			"additionalProperties": true
+		},
+		"LeaseReleaseResult": {
+			"type": "object",
+			"properties": {
+				"lease": {
+					"$ref": "#/$defs/LeaseView"
+				}
+			},
+			"required": [
+				"lease"
+			],
+			"additionalProperties": true
+		},
+		"LeaseHeartbeatParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"LeaseHeartbeatResult": {
+			"type": "object",
+			"properties": {
+				"leases": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/LeaseView"
+					}
+				},
+				"lost": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"leases",
+				"lost"
+			],
+			"additionalProperties": true
+		},
 		"SecretsStatusParams": {
 			"not": {
 				"type": "null"
@@ -12700,6 +12894,70 @@
 					],
 					"additionalProperties": true
 				},
+				"lease.status": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/LeaseStatusParams"
+						},
+						"result": {
+							"$ref": "#/$defs/LeaseStatusResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"lease.acquire": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/LeaseAcquireParams"
+						},
+						"result": {
+							"$ref": "#/$defs/LeaseAcquireResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"lease.release": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/LeaseReleaseParams"
+						},
+						"result": {
+							"$ref": "#/$defs/LeaseReleaseResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"lease.heartbeat": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/LeaseHeartbeatParams"
+						},
+						"result": {
+							"$ref": "#/$defs/LeaseHeartbeatResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"secrets.status": {
 					"type": "object",
 					"properties": {
@@ -13462,6 +13720,10 @@
 				"activity.subscribe",
 				"activity.unsubscribe",
 				"machine.get",
+				"lease.status",
+				"lease.acquire",
+				"lease.release",
+				"lease.heartbeat",
 				"secrets.status",
 				"secrets.list",
 				"secrets.resolve",
