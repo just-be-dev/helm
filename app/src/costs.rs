@@ -5,7 +5,7 @@
 //!
 //! Spend is split by how it is paid for: calls on a subscription login (Claude Pro/Max) are
 //! priced at API rates but covered by the subscription ("API-equivalent"), calls on an API key
-//! are real spend. A card per Claude subscription login shows how much of its 5-hour and weekly
+//! are real spend. A card per subscription login (Claude, ChatGPT) shows how much of its 5-hour and weekly
 //! allowance is left (`usage.limits`).
 //!
 //! helmd reads the numbers out of every Pi session file (threads and Orchestrator) into its usage
@@ -313,11 +313,12 @@ pub fn billing_words(mode: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// "Claude · you@example.com" and "profile Main · pi-sub-anthropic".
+/// "Claude · you@example.com" (or "ChatGPT") and "profile Main · pi-sub-anthropic".
 pub fn login_title(l: &SubscriptionLimits) -> (String, String) {
+    let name = crate::allowance::service_name(l);
     let who = match &l.account {
-        Some(a) => format!("Claude · {a}"),
-        None => "Claude".to_string(),
+        Some(a) => format!("{name} · {a}"),
+        None => name,
     };
     (who, format!("profile {} · {}", l.profile_name.as_deref().unwrap_or(&l.profile_id), l.provider))
 }
@@ -545,7 +546,7 @@ pub fn limits_for(limits: &UsageLimitsResult, profile: Option<&str>) -> UsageLim
     out
 }
 
-/// Allowance left per Claude subscription login: a bar per window, filled by what is used.
+/// Allowance left per subscription login (Claude, ChatGPT): a bar per window, filled by what is used.
 fn limits_card(k: &Kit, limits: &UsageLimitsResult, now_ms: i64) -> El {
     let mut c = card(k, "costs-limits").child(label(k, "Subscription allowance left"));
     let hues = crate::allowance::hues(&limits.logins);

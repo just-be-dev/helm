@@ -388,14 +388,17 @@ export const SubscriptionWindow = MutableStruct({
 }).annotate({ identifier: "SubscriptionWindow" });
 export interface SubscriptionWindow extends Schema.Schema.Type<typeof SubscriptionWindow> {}
 
-/** The limits of one subscription login (a Claude Pro/Max OAuth credential in a profile's auth.json). */
+/**
+ * The limits of one subscription login: a Claude Pro/Max or ChatGPT Plus/Pro (Codex) OAuth credential
+ * in a profile's auth.json.
+ */
 export const SubscriptionLimits = MutableStruct({
 	profileId: Schema.String,
 	profileName: Schema.optionalKey(Schema.String),
-	/** Pi's provider id of the credential (`anthropic`, `pi-sub-anthropic`, …). */
+	/** Pi's provider id of the credential (`anthropic`, `pi-sub-anthropic`, `openai-codex`, …). */
 	provider: Schema.String,
-	/** `claude`: the only subscription Helm can read limits of today. */
-	service: Schema.Literal("claude"),
+	/** `claude` (Claude Pro/Max) or `chatgpt` (ChatGPT Plus/Pro, the Codex allowance). */
+	service: Schema.Literals(["claude", "chatgpt"]),
 	/** The login's account email, when auth.json records it. */
 	account: Schema.optionalKey(Schema.String),
 	/** `ok`: windows filled in. `expired`: the access token expired (Pi refreshes it the next time a model call uses it). `error`: the request failed. */
@@ -441,9 +444,15 @@ export function formatResetIn(resetsAt: string | undefined, now: number = Date.n
 	return hours % 24 === 0 ? `in ${days}d` : `in ${days}d ${hours % 24}h`;
 }
 
+/** The subscription's name: "Claude", "ChatGPT". */
+export function serviceName(service: SubscriptionLimits["service"]): string {
+	return service === "chatgpt" ? "ChatGPT" : "Claude";
+}
+
 /** Who a login is, for a heading: "Claude (you@example.com) · profile Main · pi-sub-anthropic". */
 export function subscriptionLabel(l: SubscriptionLimits): string {
-	const who = l.account ? `Claude (${l.account})` : "Claude";
+	const name = serviceName(l.service);
+	const who = l.account ? `${name} (${l.account})` : name;
 	return `${who} · profile ${l.profileName ?? l.profileId} · ${l.provider}`;
 }
 

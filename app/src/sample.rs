@@ -163,9 +163,9 @@ pub fn usage_card_two(s: &mut App) {
     s.usage_hover = true;
 }
 
-/// Three subscriptions in the Costs view, so the sidebar footer stacks a bar each: Claude on
-/// pi-sub-anthropic (weekly 5%), Claude on Warp (5-hour 3%, weekly 28%), and an expired login
-/// without data, which gets no bar.
+/// Four subscriptions in the Costs view, so the sidebar footer stacks a bar each: Claude on
+/// pi-sub-anthropic (weekly 5%), ChatGPT on openai-codex (weekly 3%), Claude on Warp (5-hour 3%,
+/// weekly 28%), and an expired login without data, which gets no bar.
 pub fn usage_multi(s: &mut App) {
     costs(s);
     let now = crate::activity::now_ms();
@@ -175,6 +175,8 @@ pub fn usage_multi(s: &mut App) {
     s.costs.limits = serde_json::from_value(json!({ "logins": [
         { "profileId": "main", "profileName": "Main", "provider": "pi-sub-anthropic", "service": "claude", "status": "ok",
           "account": "ai@just-be.dev", "fetchedAt": at(0), "windows": [week(5.0, 6)] },
+        { "profileId": "main", "profileName": "Main", "provider": "openai-codex", "service": "chatgpt", "status": "ok",
+          "fetchedAt": at(0), "windows": [week(3.0, 6)] },
         { "profileId": "warp", "profileName": "Warp", "provider": "anthropic", "service": "claude", "status": "ok",
           "account": "ai@just-be.dev", "fetchedAt": at(0), "windows": [hours(3.0), week(28.0, 4)] },
         { "profileId": "main", "profileName": "Main", "provider": "anthropic", "service": "claude", "status": "expired",

@@ -8078,7 +8078,8 @@
 				"service": {
 					"type": "string",
 					"enum": [
-						"claude"
+						"claude",
+						"chatgpt"
 					]
 				},
 				"account": {

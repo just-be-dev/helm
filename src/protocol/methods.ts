@@ -2179,7 +2179,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"secrets.list": USER,
 	"secrets.resolve": USER,
 	"usage.summary": USER,
-	// Subscription allowance left (Claude 5-hour and weekly windows). The user's views only.
+	// Subscription allowance left (Claude and ChatGPT 5-hour and weekly windows). The user's views only.
 	"usage.limits": USER,
 	// The models an agent's profile can use (Pi's registry), for the app's model dropdowns.
 	"models.list": USER,

@@ -15,11 +15,14 @@ import { sourceProfile, usagePlugin } from "../../src/daemon/usage/index.ts";
 import { UsageLedger } from "../../src/daemon/usage/ledger.ts";
 import {
 	CLAUDE_USAGE_BETA,
+	CHATGPT_USAGE_URL,
 	CLAUDE_USAGE_URL,
 	claudeLogins,
 	type FetchLike,
+	parseChatGptUsage,
 	parseClaudeUsage,
 	SubscriptionLimitsReader,
+	subscriptionLogins,
 } from "../../src/daemon/usage/limits.ts";
 import { summarize } from "../../src/daemon/usage/summary.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
@@ -38,6 +41,27 @@ const SUB = "pi-sub-anthropic/claude-opus-5-5";
 const KEY = "anthropic/claude-sonnet-5-5";
 const ENV_ONLY = "openai/gpt-6";
 const FAKE_TOKEN = "sk-ant-oat01-test-not-a-real-token";
+const CHATGPT_TOKEN = "chatgpt-test-not-a-real-token";
+/** A `wham/usage` answer recorded on 2026-12-15 (ids and email removed). */
+const WHAM_ANSWER = {
+	plan_type: "prolite",
+	rate_limit: {
+		allowed: true,
+		limit_reached: false,
+		primary_window: {
+			used_percent: 3,
+			limit_window_seconds: 604800,
+			reset_after_seconds: 557638,
+			reset_at: 1797896727,
+		},
+		secondary_window: null,
+	},
+	code_review_rate_limit: null,
+	additional_rate_limits: null,
+	credits: { has_credits: false, unlimited: false, overage_limit_reached: false, balance: "0" },
+	spend_control: { reached: false, individual_limit: null },
+	rate_limit_reached_type: null,
+};
 
 const jsonl = (entries: unknown[]): string => entries.map((e) => `${JSON.stringify(e)}\n`).join("");
 function assistant(time: string, model: string, cost: number) {
@@ -294,7 +318,7 @@ const USAGE_ANSWER = {
 	limits: [{ kind: "weekly_all", percent: 8 }],
 };
 
-describe("usage limits: Claude subscription allowance", () => {
+describe("usage limits: Claude and ChatGPT subscription allowance", () => {
 	it("parses the OAuth usage answer leniently", () => {
 		const parsed = parseClaudeUsage(USAGE_ANSWER);
 		assert.deepEqual(parsed.windows, [
@@ -330,6 +354,118 @@ describe("usage limits: Claude subscription allowance", () => {
 		);
 		assert.equal(claudeLogins({ anthropic: { type: "oauth", access: "any" } }, "main").length, 1);
 		assert.deepEqual(claudeLogins(null, "main"), []);
+	});
+
+	it("finds ChatGPT (Codex) logins next to Claude ones", () => {
+		const jwt = (claims: unknown) =>
+			`eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
+		const logins = subscriptionLogins(
+			{
+				"openai-codex": { type: "oauth", access: CHATGPT_TOKEN, accountId: "acct-1", expires: 7 },
+				"my-codex": { type: "oauth", access: jwt({ iss: "https://auth.openai.com" }), accountId: "acct-2" },
+				"helm-cloudflare-oauth": { type: "oauth", access: "cf-token", accountId: "cf-account" },
+				other: { type: "oauth", access: jwt({ iss: "https://example.com" }), accountId: "x" },
+				"pi-sub-anthropic": { type: "oauth", access: FAKE_TOKEN, accountId: "anthropic-account" },
+			},
+			"main",
+			"Main",
+		);
+		assert.deepEqual(
+			logins.map((l) => [l.service, l.provider, l.accountId]),
+			[
+				["chatgpt", "my-codex", "acct-2"],
+				["chatgpt", "openai-codex", "acct-1"],
+				["claude", "pi-sub-anthropic", undefined],
+			],
+		);
+		// Without an account id the endpoint cannot be asked.
+		assert.deepEqual(subscriptionLogins({ "openai-codex": { type: "oauth", access: CHATGPT_TOKEN } }, "main"), []);
+		assert.equal(
+			claudeLogins({ "openai-codex": { type: "oauth", access: CHATGPT_TOKEN, accountId: "a" } }, "main").length,
+			0,
+		);
+	});
+
+	it("parses a wham/usage answer into windows", () => {
+		assert.deepEqual(parseChatGptUsage(WHAM_ANSWER).windows, [
+			{ id: "seven_day", label: "weekly", utilization: 3, resetsAt: "2026-12-21T23:45:27.000Z" },
+		]);
+		const both = parseChatGptUsage({
+			rate_limit: {
+				primary_window: { used_percent: 61, limit_window_seconds: 604800, reset_at: 1798000000 },
+				secondary_window: { used_percent: 12, limit_window_seconds: 18000, reset_at: 1797900000 },
+			},
+			additional_rate_limits: [
+				{
+					limit_name: "GPT-6 Astra",
+					rate_limit: { primary_window: { used_percent: 140, limit_window_seconds: 2592000, reset_at: 0 } },
+				},
+			],
+		});
+		assert.deepEqual(
+			both.windows.map((w) => [w.id, w.label, w.utilization, w.resetsAt !== undefined]),
+			[
+				["five_hour", "5-hour", 12, true],
+				["seven_day", "weekly", 61, true],
+				["30_day_gpt_6_astra", "30-day (GPT-6 Astra)", 100, false],
+			],
+		);
+		assert.deepEqual(parseChatGptUsage({ rate_limit: null }).windows, []);
+		assert.throws(() => parseChatGptUsage("nope"));
+	});
+
+	it("reads a ChatGPT login from wham/usage with its account id", async () => {
+		const { home, cleanup } = tempHome("helm-lim-");
+		try {
+			const paths = helmPaths(home);
+			const dir = join(home, "pi-agent");
+			const now = Date.parse("2026-12-15T12:51:29Z");
+			write(
+				join(dir, "auth.json"),
+				JSON.stringify({
+					"openai-codex": { type: "oauth", access: CHATGPT_TOKEN, accountId: "acct-1", expires: now + 3_600_000 },
+					"pi-sub-anthropic": { type: "oauth", access: FAKE_TOKEN, expires: now + 3_600_000 },
+				}),
+			);
+			const mock = mockFetch((auth) => ({
+				status: 200,
+				body: auth.includes(CHATGPT_TOKEN) ? WHAM_ANSWER : USAGE_ANSWER,
+			}));
+			const r = await new SubscriptionLimitsReader(paths, {
+				env: { PI_CODING_AGENT_DIR: dir },
+				fetch: mock.fetch,
+				now: () => now,
+			}).read();
+			assert.deepEqual(
+				r.logins.map((l) => [l.service, l.provider, l.status, l.windows.length]),
+				[
+					["chatgpt", "openai-codex", "ok", 1],
+					["claude", "pi-sub-anthropic", "ok", 3],
+				],
+			);
+			const call = mock.calls.find((c) => c.url === CHATGPT_USAGE_URL)!;
+			assert.equal(call.headers["chatgpt-account-id"], "acct-1");
+			assert.equal(call.headers.authorization, `Bearer ${CHATGPT_TOKEN}`);
+			assert.equal(call.headers["anthropic-beta"], undefined);
+			assert.ok(!JSON.stringify(r).includes(CHATGPT_TOKEN), "the token never leaves helmd");
+			const text = formatSubscriptionLimits(r, now);
+			assert.match(
+				text,
+				/\n {2}ChatGPT · profile Main · openai-codex\n {4}weekly\s+97% left {2}\(3% used, resets in 6d 10h\)/,
+			);
+
+			// Expired by its `expires`: no request.
+			const stale = mockFetch(() => ({ status: 200, body: WHAM_ANSWER }));
+			const later = await new SubscriptionLimitsReader(paths, {
+				env: { PI_CODING_AGENT_DIR: dir },
+				fetch: stale.fetch,
+				now: () => now + 7_200_000,
+			}).read();
+			assert.equal(later.logins[0]?.status, "expired");
+			assert.equal(stale.calls.length, 0);
+		} finally {
+			cleanup();
+		}
 	});
 
 	it("asks the endpoint per login, caches, and reports expiry and errors without the token", async () => {

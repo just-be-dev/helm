@@ -97,9 +97,10 @@ impl Pace {
     }
 }
 
-/// The length of a window from the provider's id: `five_hour`, `seven_day…`.
+/// The length of a window from the provider's id: `five_hour…`, `seven_day…` (Claude's
+/// `seven_day_opus`, ChatGPT's `five_hour_<limit>`).
 pub fn window_span_ms(id: &str) -> Option<i64> {
-    if id == "five_hour" {
+    if id.starts_with("five_hour") {
         Some(5 * HOUR_MS)
     } else if id.starts_with("seven_day") {
         Some(WEEK_MS)
@@ -304,16 +305,18 @@ fn pace_hint(p: &Pace) -> Option<&'static str> {
 /// Percentage points of use around the share of the window gone that still count as "on pace".
 const PACE_SLACK: f64 = 10.0;
 
-fn service_name(l: &SubscriptionLimits) -> String {
+/// "Claude", "ChatGPT".
+pub fn service_name(l: &SubscriptionLimits) -> String {
     match l.service.as_str() {
         "claude" => "Claude".into(),
+        "chatgpt" => "ChatGPT".into(),
         "" if l.provider.is_empty() => "Claude".into(),
         "" => capital(&l.provider),
         s => capital(s),
     }
 }
 
-/// The card's section for one profile's logins.
+/// The card's section for one profile's logins of one subscription.
 fn section(group: &[&SubscriptionLimits], now_ms: i64, offset: i64) -> Section {
     let first = group[0];
     let name = first.profile_name.clone().unwrap_or_else(|| first.profile_id.clone());
@@ -433,11 +436,13 @@ pub fn glance(limits: Known, spend_usd: Option<f64>, now_ms: i64, offset: i64) -
         };
         sections.push(Section { title: "Main · Claude".to_string(), rows: Vec::new(), note: Some(note.into()) });
     }
-    let mut ids: Vec<&str> = Vec::new();
+    // A section per profile and subscription: "Main · Claude", "Main · ChatGPT".
+    let mut ids: Vec<(&str, &str)> = Vec::new();
     for l in logins.iter().filter(|l| l.profile_id == MAIN_PROFILE).chain(logins.iter().filter(|l| l.profile_id != MAIN_PROFILE)) {
-        if !ids.contains(&l.profile_id.as_str()) {
-            ids.push(&l.profile_id);
-            let group: Vec<&SubscriptionLimits> = logins.iter().filter(|x| x.profile_id == l.profile_id).collect();
+        let id = (l.profile_id.as_str(), l.service.as_str());
+        if !ids.contains(&id) {
+            ids.push(id);
+            let group: Vec<&SubscriptionLimits> = logins.iter().filter(|x| x.profile_id == l.profile_id && x.service == l.service).collect();
             sections.push(section(&group, now_ms, offset));
         }
     }
@@ -739,6 +744,23 @@ mod tests {
         assert_eq!((s[1].title.as_str(), s[1].note.as_deref(), s[1].rows.len()), ("personal · Claude", Some("Login expired, sign in again"), 0));
         assert_eq!(s[0].rows[0].reset.as_deref(), Some("resets Tue 14:00 · 5d 6h"));
         assert_eq!(g.card.spend.as_deref(), Some("$0"));
+    }
+
+    #[test]
+    fn a_chatgpt_login_gets_its_own_bar_colour_and_section() {
+        let claude = login("main", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 25, "resetsAt": at(5 * DAY_MS) }]));
+        let chatgpt = json!({ "profileId": "main", "profileName": "Main", "provider": "openai-codex", "service": "chatgpt",
+            "status": "ok", "fetchedAt": "",
+            "windows": [{ "id": "seven_day", "label": "weekly", "utilization": 3, "resetsAt": at(6 * DAY_MS) }] });
+        let l = limits(json!({ "logins": [claude, chatgpt] }));
+        let g = glance(Known::Read(&l), None, NOW, 0);
+        assert_eq!(g.bars.len(), 2);
+        assert!(g.bars[0].hue.is_some() && g.bars[1].hue.is_some() && g.bars[0].hue != g.bars[1].hue);
+        assert!(g.bars[1].tip.starts_with("ChatGPT · profile Main · openai-codex: 3% used (weekly)"), "{}", g.bars[1].tip);
+        let titles: Vec<&str> = g.card.sections.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["main · Claude", "Main · ChatGPT"]);
+        assert_eq!(g.card.sections[1].rows.len(), 1);
+        assert_eq!(window_span_ms("five_hour_gpt_6"), Some(5 * HOUR_MS));
     }
 
     #[test]

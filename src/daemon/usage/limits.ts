@@ -1,5 +1,5 @@
 /**
- * `usage.limits`: how much of each Claude subscription's allowance is left.
+ * `usage.limits`: how much of each subscription's allowance is left (Claude and ChatGPT).
  *
  * Every profile's auth.json is searched for Claude subscription logins (an `oauth` credential of
  * the `anthropic` provider, or any `oauth` credential holding a Claude OAuth token, such as
@@ -15,6 +15,18 @@
  * undocumented: parsing is lenient and anything unexpected shows as an error, not a crash. The
  * call is read-only and costs no usage. helmd never refreshes a token itself (that rotates the
  * refresh token under Pi); an expired one is reported as such. Answers are cached briefly.
+ *
+ * ChatGPT Plus/Pro logins (Pi's `openai-codex` provider: an `oauth` credential with an
+ * `accountId`) are read from the endpoint Codex CLI's `/status` reads (`codex-rs/backend-client`,
+ * `rate_limit_status_url`):
+ *
+ *     GET https://chatgpt.com/backend-api/wham/usage
+ *     Authorization: Bearer <access token>
+ *     chatgpt-account-id: <accountId>
+ *
+ * It answers `rate_limit.primary_window` / `secondary_window` (`used_percent`,
+ * `limit_window_seconds`, `reset_at` in epoch seconds; `null` when not active) and
+ * `additional_rate_limits[]` (`limit_name`, `rate_limit`). Also read-only and free.
  */
 
 import { readFileSync } from "node:fs";
@@ -25,6 +37,7 @@ import type { HelmPaths } from "../../store/paths.ts";
 
 export const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 export const CLAUDE_USAGE_BETA = "oauth-2025-04-20";
+export const CHATGPT_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const CACHE_MS = 60_000;
 const TIMEOUT_MS = 10_000;
 
@@ -43,31 +56,109 @@ const obj = (v: unknown): Json | undefined =>
 	v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : undefined;
 const finite = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
-/** A Claude subscription login found in an auth.json (the token stays in helmd). */
-export interface ClaudeLogin {
+/** A subscription login found in an auth.json (the token stays in helmd). */
+export interface SubscriptionLogin {
 	profileId: string;
 	profileName?: string;
 	provider: string;
+	service: SubscriptionLimits["service"];
 	account?: string;
 	access: string;
+	/** ChatGPT's account id (`chatgpt-account-id`). */
+	accountId?: string;
 	expires?: number;
 }
 
 /** Claude subscription logins in auth.json data. Pure. */
-export function claudeLogins(data: unknown, profileId: string, profileName?: string): ClaudeLogin[] {
-	const out: ClaudeLogin[] = [];
+export function claudeLogins(data: unknown, profileId: string, profileName?: string): SubscriptionLogin[] {
+	return subscriptionLogins(data, profileId, profileName).filter((l) => l.service === "claude");
+}
+
+/**
+ * Claude and ChatGPT subscription logins in auth.json data, Claude first. Pure. ChatGPT: Pi's
+ * `openai-codex` provider (or any oauth credential holding an OpenAI JWT and an `accountId`).
+ */
+export function subscriptionLogins(data: unknown, profileId: string, profileName?: string): SubscriptionLogin[] {
+	const out: SubscriptionLogin[] = [];
 	for (const [provider, raw] of Object.entries(obj(data) ?? {})) {
 		const e = obj(raw);
 		if (e?.type !== "oauth" || typeof e.access !== "string" || !e.access) continue;
-		if (provider !== "anthropic" && !e.access.startsWith("sk-ant-oat")) continue;
-		const login: ClaudeLogin = { profileId, provider, access: e.access };
+		const chatgpt =
+			typeof e.accountId === "string" && e.accountId !== "" && (provider === "openai-codex" || isOpenAiJwt(e.access));
+		const claude = provider === "anthropic" || e.access.startsWith("sk-ant-oat");
+		if (!chatgpt && !claude) continue;
+		const service: SubscriptionLogin["service"] = chatgpt ? "chatgpt" : "claude";
+		const login: SubscriptionLogin = { profileId, provider, service, access: e.access };
+		if (service === "chatgpt") login.accountId = e.accountId as string;
 		if (profileName !== undefined) login.profileName = profileName;
 		if (typeof e.email === "string" && e.email) login.account = e.email;
 		const expires = finite(e.expires);
 		if (expires !== undefined) login.expires = expires;
 		out.push(login);
 	}
-	return out.sort((a, b) => a.provider.localeCompare(b.provider));
+	return out.sort((a, b) => a.service.localeCompare(b.service) || a.provider.localeCompare(b.provider));
+}
+
+/** Whether a token is a JWT issued by OpenAI's auth (`iss` https://auth.openai.com). */
+function isOpenAiJwt(token: string): boolean {
+	const part = token.split(".")[1];
+	if (!part) return false;
+	try {
+		const claims = obj(JSON.parse(Buffer.from(part, "base64url").toString("utf8")));
+		return typeof claims?.iss === "string" && claims.iss.startsWith("https://auth.openai.com");
+	} catch {
+		return false;
+	}
+}
+
+/** "5-hour", "weekly", "30-day" for a window length in seconds. */
+function spanLabel(seconds: number): { id: string; label: string } {
+	const hours = Math.round(seconds / 3600);
+	if (hours === 5) return { id: "five_hour", label: "5-hour" };
+	if (hours === 7 * 24) return { id: "seven_day", label: "weekly" };
+	if (hours % 24 === 0) return { id: `${hours / 24}_day`, label: `${hours / 24}-day` };
+	return { id: `${hours}_hour`, label: `${hours}-hour` };
+}
+
+/**
+ * The windows of a `wham/usage` answer: the main limit's primary and secondary windows, then each
+ * additional limit's ("weekly (codex_other)"), shortest first within each. Pure; throws on a
+ * non-object.
+ */
+export function parseChatGptUsage(body: unknown): Pick<SubscriptionLimits, "windows"> {
+	const data = obj(body);
+	if (!data) throw new Error("unexpected answer (not a JSON object)");
+	const windows: SubscriptionWindow[] = [];
+	const add = (limit: unknown, name?: string) => {
+		const found: { seconds: number; window: SubscriptionWindow }[] = [];
+		for (const key of ["primary_window", "secondary_window"]) {
+			const w = obj(obj(limit)?.[key]);
+			const used = finite(w?.used_percent);
+			if (!w || used === undefined) continue;
+			const seconds = finite(w.limit_window_seconds);
+			const span =
+				seconds && seconds > 0
+					? spanLabel(seconds)
+					: { id: key.replace("_window", ""), label: key.replace("_window", "") };
+			const window: SubscriptionWindow = {
+				id: name ? `${span.id}_${name.replace(/[^\w]+/g, "_").toLowerCase()}` : span.id,
+				label: name ? `${span.label} (${name})` : span.label,
+				utilization: Math.max(0, Math.min(100, used)),
+			};
+			const resetAt = finite(w.reset_at);
+			if (resetAt !== undefined && resetAt > 0) window.resetsAt = new Date(resetAt * 1000).toISOString();
+			found.push({ seconds: seconds ?? Number.POSITIVE_INFINITY, window });
+		}
+		windows.push(...found.sort((a, b) => a.seconds - b.seconds).map((f) => f.window));
+	};
+	add(data.rate_limit);
+	const extra = Array.isArray(data.additional_rate_limits) ? data.additional_rate_limits : [];
+	for (const raw of extra) {
+		const e = obj(raw);
+		const name = typeof e?.limit_name === "string" && e.limit_name ? e.limit_name : undefined;
+		if (e) add(e.rate_limit, name ?? "other");
+	}
+	return { windows };
 }
 
 /** The windows and extra usage of an `/api/oauth/usage` answer. Pure; throws on a non-object. */
@@ -142,9 +233,9 @@ export class SubscriptionLimitsReader {
 		this.onNetworkError = options.onNetworkError;
 	}
 
-	/** Every Claude subscription login of every profile. */
-	logins(): ClaudeLogin[] {
-		const out: ClaudeLogin[] = [];
+	/** Every subscription login (Claude, ChatGPT) of every profile. */
+	logins(): SubscriptionLogin[] {
+		const out: SubscriptionLogin[] = [];
 		const seen = new Set<string>();
 		for (const profile of readProfiles(this.paths).profiles) {
 			const path = profileAuthPath(this.paths, profile.id, this.env);
@@ -154,7 +245,7 @@ export class SubscriptionLimitsReader {
 			} catch {
 				continue;
 			}
-			for (const login of claudeLogins(data, profile.id, profile.name)) {
+			for (const login of subscriptionLogins(data, profile.id, profile.name)) {
 				// One login copied into two profiles is one allowance: report it once.
 				if (seen.has(login.access)) continue;
 				seen.add(login.access);
@@ -171,7 +262,7 @@ export class SubscriptionLimitsReader {
 		return { logins: await Promise.all(logins.map((l) => this.one(l, options.refresh === true))) };
 	}
 
-	private async one(login: ClaudeLogin, refresh: boolean): Promise<SubscriptionLimits> {
+	private async one(login: SubscriptionLogin, refresh: boolean): Promise<SubscriptionLimits> {
 		const key = `${login.profileId}|${login.provider}`;
 		const now = this.now();
 		const cached = this.cache.get(key);
@@ -179,7 +270,7 @@ export class SubscriptionLimitsReader {
 		const limits: SubscriptionLimits = {
 			profileId: login.profileId,
 			provider: login.provider,
-			service: "claude",
+			service: login.service,
 			status: "ok",
 			windows: [],
 			fetchedAt: new Date(now).toISOString(),
@@ -190,22 +281,21 @@ export class SubscriptionLimitsReader {
 			limits.status = "expired";
 			return limits;
 		}
+		const chatgpt = login.service === "chatgpt";
+		const url = chatgpt ? CHATGPT_USAGE_URL : CLAUDE_USAGE_URL;
+		const headers: Record<string, string> = { authorization: `Bearer ${login.access}`, accept: "application/json" };
+		if (chatgpt) headers["chatgpt-account-id"] = login.accountId ?? "";
+		else headers["anthropic-beta"] = CLAUDE_USAGE_BETA;
 		try {
-			const res = await this.fetch(CLAUDE_USAGE_URL, {
-				headers: {
-					authorization: `Bearer ${login.access}`,
-					"anthropic-beta": CLAUDE_USAGE_BETA,
-					accept: "application/json",
-				},
-				signal: AbortSignal.timeout(TIMEOUT_MS),
-			});
+			const res = await this.fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
 			if (res.status === 401) {
 				limits.status = "expired";
 			} else if (!res.ok) {
 				limits.status = "error";
-				limits.error = `HTTP ${res.status} from ${CLAUDE_USAGE_URL}`;
+				limits.error = `HTTP ${res.status} from ${url}`;
 			} else {
-				Object.assign(limits, parseClaudeUsage(await res.json()));
+				const body = await res.json();
+				Object.assign(limits, chatgpt ? parseChatGptUsage(body) : parseClaudeUsage(body));
 			}
 		} catch (error) {
 			// Offline: the last numbers (their `fetchedAt` says how old) rather than an error, when

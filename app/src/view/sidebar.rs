@@ -133,7 +133,7 @@ fn footer(s: &App, k: &Kit) -> El {
                 .font(k.ty.small)
                 .color(k.c.warning.icon)
                 .truncate()
-                .help("Another profile's Claude allowance is nearly spent; the hover on the usage below has every profile")
+                .help("Another profile's subscription allowance is nearly spent; the hover on the usage below has every profile")
         });
         status = status.child(row().grow(1.0).shrink().min_w(0.0).children(warn));
     }

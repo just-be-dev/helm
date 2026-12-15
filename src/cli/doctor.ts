@@ -7,7 +7,7 @@
  * (`pi auth check` per classifier provider, plus the Cloudflare AI Gateway variables), how Workers
  * AI authenticates (OAuth login from `helm cloudflare login`, else API key + account id), and, when
  * profiles exist, each profile's readiness for the configured agent and thread models. With
- * helmd running, it also shows how much of each Claude subscription login's allowance is left
+ * helmd running, it also shows how much of each subscription login's (Claude, ChatGPT) allowance is left
  * (`usage.limits`). On Linux, or when installed, the helmd systemd user service (`systemd.ts`).
  */
 
@@ -298,7 +298,7 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 	return checks;
 }
 
-/** One check per Claude subscription login: allowance left in its windows. Nothing from an older helmd. */
+/** One check per subscription login (Claude, ChatGPT): allowance left in its windows. Nothing from an older helmd. */
 export async function limitChecks(client: Pick<HelmClient, "request">): Promise<Check[]> {
 	let result: UsageLimitsResult;
 	try {
