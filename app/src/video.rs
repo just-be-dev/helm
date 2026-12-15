@@ -522,7 +522,17 @@ fn frame(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> 
         .clip_rounded(6.0)
         .fill(rune::oklch(0.12, 0.0, 0.0));
     f = match (&v.clip, v.poster.as_deref().and_then(|path| s.media.file(path))) {
-        (Some(c), _) => f.video(c, SurfaceFit::Fit),
+        (Some(c), poster) => {
+            let f = f.video(c, SurfaceFit::Fit);
+            // Until the player has presented a picture its surface is empty: the poster covers it
+            // (`presented_time()` is `None` until then; `time()` already reports a seek target).
+            match poster {
+                Some(crate::attach::FileImage::Ready(px)) if c.presented_time().is_none() => {
+                    f.child(el().key("video-poster").w_full().h_full().absolute(0.0, 0.0).pixels_fit(&px, SurfaceFit::Fit))
+                }
+                _ => f,
+            }
+        }
         (None, Some(crate::attach::FileImage::Ready(px))) => f.pixels_fit(&px, SurfaceFit::Fit),
         _ => f.center().child(text("No player in this run").font(k.ty.small).color(k.c.text_faint)),
     };

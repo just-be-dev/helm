@@ -185,3 +185,16 @@ fn no_transcript_no_pane() {
     assert!(rt.find("video-pane-tabs").is_none());
     assert!(rt.find(LIST_KEY).is_none());
 }
+
+/// Before a frame is presented the poster covers the (empty) video surface; headless runs
+/// have no player, so this checks the poster path draws and the card has no empty note.
+#[test]
+fn a_queued_edit_card_has_no_empty_note() {
+    let mut s = App::default();
+    crate::sample::artifact_video_transcript_drafts(&mut s);
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 860.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    assert!(rt.find("comment-transcript-edit").is_some(), "the edit card is drawn");
+    let id = rt.state.artifacts.panel.as_ref().unwrap().notes.comments.iter().find(|c| line_edit(c).is_some()).unwrap().id.clone();
+    assert!(rt.find(&format!("comment-{id}-text")).is_none(), "no empty note under the edit");
+}

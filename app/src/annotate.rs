@@ -1353,7 +1353,10 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
     }
     let fg = if muted { k.c.text_faint } else { k.c.text_base };
     let words = ui::para(text(cm.text.clone()).font(k.ty.ui).color(fg));
-    card = if sent {
+    card = if cm.text.trim().is_empty() {
+        // A transcript edit has no note: its old and new words are the card.
+        card
+    } else if sent {
         card.child(words)
     } else {
         let (id, enter) = (cm.id.clone(), cm.id.clone());
