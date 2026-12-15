@@ -358,6 +358,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-link-missing", sample::artifact_link_missing),
     scene("artifact-doc-comment", sample::artifact_doc_comment).size(1600, 1100),
     scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
+    scene("artifact-node-comment", sample::artifact_node_comment).size(1600, 1100),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),
     scene("artifact-decisions", sample::artifact_decisions),
     scene("artifact-long-decisions", sample::artifact_long_decisions),

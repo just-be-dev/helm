@@ -2613,6 +2613,49 @@ pub fn artifact_full(s: &mut App) {
     s.artifacts.full.on = true;
 }
 
+/// A plan with a flowchart, for comments on its nodes.
+pub const NODE_DOC: &str = "# Flag rollout plan\n\nThe flags live in one package; each flag is declared once and read through the client.\n\n## Layout\n\n```mermaid\nflowchart TD\n  A[Product code] --> B{Flag declared?}\n  B -- yes --> C[client.isOn]\n  B -- no --> D[\"packages/flags/feature-flags/key.ts defineFlag: key, owner, default\"]\n  D --> C\n```\n\nOwners review each flag before it ships.\n";
+
+/// The expanded plan with one draft saved on a node and the composer open on another, as the
+/// click on the node leaves it (the popover under the node, the saved node lit).
+pub fn artifact_node_comment(s: &mut App) {
+    artifact_full(s);
+    let (agent, id) = ("board".to_string(), "checkout-flake".to_string());
+    let a = s.artifacts.known.get(&(agent.clone(), id.clone())).cloned().unwrap();
+    let version = a.versions.last().cloned().unwrap();
+    let v = version.version;
+    let code = NODE_DOC.split("```mermaid\n").nth(1).and_then(|r| r.split("```").next()).unwrap_or_default();
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.text = Some(NODE_DOC.into());
+    p.got = Some(crate::protocol::ArtifactGetResult {
+        artifact: a,
+        version,
+        path: "~/.helm/agents/board/drive/artifacts/flags/v3.md".into(),
+        text: Some(NODE_DOC.into()),
+    });
+    p.notes.loaded = true;
+    let saved = crate::annotate::node::node_anchor(NODE_DOC, code, "B", "Flag declared?");
+    p.notes.comments = vec![crate::protocol::ArtifactComment {
+        id: "n1".into(),
+        version: v,
+        anchor: saved,
+        text: "Who decides what counts as declared? Say it in the plan.".into(),
+        created_at: "2026-11-24T17:50:00Z".into(),
+        updated_at: "2026-11-24T17:50:00Z".into(),
+        ..Default::default()
+    }];
+    let label = "packages/flags/feature-flags/key.ts defineFlag: key, owner, default";
+    let mut field = rune::TextEdit::new("Say where the owner list comes from.");
+    field.focused = true;
+    p.notes.composer = Some(crate::annotate::Composer {
+        version: v,
+        anchor: crate::annotate::node::node_anchor(NODE_DOC, code, "D", label),
+        field,
+        pin: Some(crate::diagram_zoom::node_path(&crate::diagram_zoom::key_in("", 0), "hover:n:D")),
+        ..Default::default()
+    });
+}
+
 /// Expanded, with the find bar open over the reading column.
 pub fn artifact_full_find(s: &mut App) {
     artifact_full(s);

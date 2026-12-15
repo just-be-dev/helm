@@ -678,3 +678,85 @@ fn old_replies_propose_nothing() {
     let rt = question_app();
     assert!(rt.find("comment-q1-proposal-r1").is_none(), "r1 proposes nothing");
 }
+
+// ---------------------------------------------------------------- diagram nodes
+
+fn node_app() -> Runtime<App> {
+    let mut s = App::default();
+    crate::sample::artifact_node_comment(&mut s);
+    // Nothing drafted or open: the test clicks.
+    let n = &mut s.artifacts.panel.as_mut().unwrap().notes;
+    n.comments.clear();
+    n.composer = None;
+    let mut rt = Runtime::new(s, crate::view::view, (1600.0, 1100.0), Env::new(true, 1.0));
+    for i in 0..8 {
+        rt.frame(if i == 0 { 0.0 } else { 0.5 });
+    }
+    rt
+}
+
+const NODE_D: &str = "hover:n:D";
+const D_LABEL: &str = "packages/flags/feature-flags/key.ts defineFlag: key, owner, default";
+
+fn click(rt: &mut Runtime<App>, key: &str) {
+    settle(rt);
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+#[test]
+fn a_node_is_found_in_the_diagrams_source() {
+    let code = "flowchart TD\n  A[Start] --> B{Ok?}\n  B -- no --> D[\"a (b) label\"]\n  D --> A\n";
+    let src = format!("## Plan\n\n```mermaid\n{code}```\n");
+    let a = node::node_anchor(&src, code, "D", "a (b) label").expect("anchor");
+    assert_eq!(a.quote, "D[\"a (b) label\"]");
+    assert_eq!(a.text.as_deref(), Some("diagram node \"a (b) label\""));
+    assert_eq!(a.headings, ["Plan"]);
+    assert_eq!(a.line, 6);
+    assert_eq!(node::label_of(&a), Some("a (b) label"));
+    // A state's name is in the line that declares it when it has no bracketed definition.
+    let seq = "sequenceDiagram\n  participant A as Alice\n  A->>B: hi\n";
+    let src = format!("```mermaid\n{seq}```\n");
+    let a = node::node_anchor(&src, seq, "p0", "Alice").expect("by label");
+    assert_eq!(a.quote, "participant A as Alice");
+}
+
+/// A click on a node opens the composer as a popover at it; Add saves a draft quoting the node;
+/// the draft lights the node, counts in the bar and goes with the batch.
+#[test]
+fn clicking_a_node_comments_on_it() {
+    let mut rt = node_app();
+    assert!(rt.find(NODE_D).is_some(), "the node's hover area is there");
+    click(&mut rt, NODE_D);
+    let c = notes(&rt).composer.clone().expect("the composer opens");
+    let a = c.anchor.clone().expect("anchored");
+    assert!(a.quote.contains(D_LABEL), "{a:?}");
+    assert_eq!(a.text.as_deref(), Some(format!("diagram node \"{D_LABEL}\"").as_str()));
+    assert_eq!(a.headings, ["Flag rollout plan", "Layout"]);
+    assert!(rt.find(crate::annotate::DOC_POPOVER_KEY).is_some(), "a popover, not a card in the margin");
+    assert!(rt.find("comment-hl-new").is_some(), "the node is lit while commenting");
+
+    rt.paste("Name the owner of this file.");
+    frames(&mut rt);
+    press(&mut rt, "comment-add");
+    let n = notes(&rt);
+    assert!(n.composer.is_none());
+    assert_eq!(n.drafts().count(), 1);
+    let id = n.comments[0].id.clone();
+    assert!(n.comments[0].anchor.as_ref().unwrap().quote.contains(D_LABEL));
+    assert!(rt.find(&highlight_key(&id)).is_some(), "the draft lights its node");
+    assert!(rt.find("comments-send").is_some(), "counted in the drafts bar");
+
+    // Clicking the node again opens its draft rather than a second one.
+    click(&mut rt, NODE_D);
+    assert_eq!(notes(&rt).composer.as_ref().and_then(|c| c.editing.as_deref()), Some(id.as_str()));
+    assert_eq!(notes(&rt).drafts().count(), 1);
+
+    // The batch carries the quote, so the agent knows the node.
+    let sent = serde_json::to_string(&notes(&rt).comments[0].anchor).unwrap();
+    assert!(sent.contains(D_LABEL), "{sent}");
+}
