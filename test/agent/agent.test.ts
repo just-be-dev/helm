@@ -35,11 +35,12 @@ describe("agent module", () => {
 		await helm.stop();
 	});
 
-	it("registers every agent tool with a description and prompt snippet", () => {
+	it("registers every agent tool with a description and no prompt snippet", () => {
 		assert.deepEqual([...api.tools.keys()], [...AGENT_TOOL_NAMES]);
 		for (const tool of api.tools.values()) {
 			assert.ok(tool.description.length > 80, `${tool.name} has a real description`);
-			assert.ok(tool.promptSnippet, `${tool.name} has a prompt snippet`);
+			// The schemas carry the descriptions; a `<tools>` line would repeat them in the prompt.
+			assert.equal(tool.promptSnippet, undefined, `${tool.name} has no prompt snippet`);
 		}
 		assert.deepEqual(api.events().sort(), [
 			"agent_before_settle",

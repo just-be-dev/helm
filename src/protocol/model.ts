@@ -884,6 +884,11 @@ export const TranscriptItem = MutableStruct({
 	timestamp: Schema.String,
 	role: Schema.Literals(["user", "assistant", "tool", "custom", "summary"]),
 	text: Schema.String,
+	/**
+	 * Set when `text` was cut (it then ends with `…`): the length of the full text. The reader
+	 * caps items (`thread.read` `maxItemChars`), so a long message must say it is incomplete.
+	 */
+	textChars: Schema.optionalKey(Schema.Finite),
 	toolName: Schema.optionalKey(Schema.String),
 	isError: Schema.optionalKey(Schema.Boolean),
 	/** Custom messages: Pi's `customType`. */

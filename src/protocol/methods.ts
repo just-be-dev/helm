@@ -194,7 +194,12 @@ import {
 	LeaseStatusParams,
 	LeaseStatusResult,
 } from "./lease.ts";
-import { HandoverReleaseParams, HandoverReleaseResult } from "./handover.ts";
+import {
+	HandoverAcquireParams,
+	HandoverAcquireResult,
+	HandoverReleaseParams,
+	HandoverReleaseResult,
+} from "./handover.ts";
 import { MachineGetParams, MachineGetResult } from "./machine.ts";
 import { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import {
@@ -870,6 +875,11 @@ export const ThreadReadParams = MutableStruct({
 	beforeEntryId: Schema.optionalKey(Schema.String),
 	/** Keep the last N items. Default 50. */
 	limit: Schema.optionalKey(Schema.Finite),
+	/**
+	 * Cut each message's text past this many characters (tool output: at least 12000). Default
+	 * 4000, which keeps agents' reads small; the app asks for more so it shows whole messages.
+	 */
+	maxItemChars: Schema.optionalKey(Schema.Finite),
 	/** Also return the last reply in full, read from the session file (`Thread.lastReply` is cut). */
 	fullReply: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ThreadReadParams" });
@@ -1843,6 +1853,7 @@ export const HelmMethods = Schema.Struct({
 	"lease.release": Schema.Struct({ params: LeaseReleaseParams, result: LeaseReleaseResult }),
 	"lease.heartbeat": Schema.Struct({ params: LeaseHeartbeatParams, result: LeaseHeartbeatResult }),
 	"handover.release": Schema.Struct({ params: HandoverReleaseParams, result: HandoverReleaseResult }),
+	"handover.acquire": Schema.Struct({ params: HandoverAcquireParams, result: HandoverAcquireResult }),
 	"secrets.status": Schema.Struct({ params: SecretsStatusParams, result: SecretsStatusResult }),
 	"secrets.list": Schema.Struct({ params: SecretsListParams, result: SecretsListResult }),
 	"secrets.resolve": Schema.Struct({ params: SecretsResolveParams, result: SecretsResolveResult }),
@@ -2153,6 +2164,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"lease.release": USER,
 	"lease.heartbeat": USER,
 	"handover.release": USER,
+	"handover.acquire": USER,
 	// Secret providers (`helm secrets`, the app's Settings). Values never leave helmd.
 	"secrets.status": USER,
 	"secrets.list": USER,

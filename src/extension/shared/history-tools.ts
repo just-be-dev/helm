@@ -22,10 +22,7 @@ export function historySearch(ctx: { client: ClientSource }, role: "agent" | "th
 		label: "Search history",
 		description: `Full-text search over past conversations: ${scope}
 
-Use it before asking about something that may already have been said or decided, or before redoing work an earlier thread may have done. Each hit has a ref (thread:entry); read the conversation around it with history_read. If nothing matches, search again with other or fewer words. Hits are past events: current state is in tasks, the digest and NOTES.md.
-
-Query syntax (SQLite FTS5): words all must match; "a phrase"; prefix*; a OR b; a NOT b. An empty query lists the newest entries matching the filters.`,
-		promptSnippet: "Search past conversations (yours before compaction, threads, the user's requests)",
+Use it before asking about or redoing what may already have been said, decided or done. Each hit has a ref for history_read. Hits are past events; current state is in tasks, the digest and NOTES.md. Query (SQLite FTS5): all words must match; "a phrase"; prefix*; a OR b; a NOT b; empty lists the newest.`,
 		parameters: Type.Object({
 			query: Type.String({ description: 'Words to find, e.g. oauth "client id" or compact*. Empty: newest entries.' }),
 			...(role === "agent"
@@ -66,7 +63,6 @@ export function historyRead(ctx: { client: ClientSource }) {
 		label: "Read history",
 		description:
 			"Read the conversation around a history_search hit: a few entries before the ref and more after it, with tool calls and (cut) tool results. Page with the first or last ref shown.",
-		promptSnippet: "Read the conversation around a history_search hit",
 		parameters: Type.Object({
 			ref: Type.String({ description: "A ref from history_search, e.g. helm-34:3f9a1c0e." }),
 			before: Type.Optional(Type.Integer({ minimum: 0, maximum: 50, description: "Entries before. Default 3." })),

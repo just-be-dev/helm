@@ -14,11 +14,9 @@ export function artifactPublish(ctx: { client: ClientSource }) {
 	return defineHelmTool({
 		name: ARTIFACT_TOOL_NAME,
 		label: "Publish artifact",
-		description: `Publish something for the user to look at: a document (markdown), a diagram (mermaid or svg), an image (png, jpeg, gif, webp), a video (mp4) or an HTML page. The Helm app shows it in a panel and keeps every version; publishing again with the same id adds a version.
+		description: `Publish a deliverable the user should read or see (design doc, plan, diagram, chart, screenshot) as markdown, mermaid, svg, an image, an mp4 or an HTML page (inline everything: no network). The Helm app shows it in a panel and keeps every version; publish again with the same id for a new version. Notes about your own work go in report or your final message instead.
 
-Use it for a deliverable the user should read or see (a design doc, a plan, an architecture diagram, a chart, a screenshot); use report (in a thread) or your final message for notes about your own work. HTML pages cannot load anything from the network: put styles, scripts and images inline.
-
-A markdown document can ask the user to decide something in place: a decision block, which the app draws as a card the user answers (their answers come back to you in one message, with their comments).
+A markdown document can ask the user to decide in place with a decision block (a card; the answers come back to you in one message):
 
 ::decision{#storage}
 Where do we keep the drafts?
@@ -35,10 +33,7 @@ options:
 \`\`\`
 ::
 
-The id is stable across versions (answers key on it; keep option keys stable too). When a decision is made, publish the next version with "settled: sqlite" (a key, a list of keys, or the text) in its props; "optional: true" marks one the document does not wait on. A malformed block fails the publish with its line. Helm puts one needs-you item on your digest for a document with open decisions and closes it when they are answered, so do not add your own needs-you item for them; just link the document in your reply.
-
-The result has a link (helm://artifact/…). Put it in your message as a Markdown link, e.g. [Design notes](helm://artifact/…), so the user can open it; Helm also lists it in your report.`,
-		promptSnippet: "Publish a document, diagram, image or HTML page for the user (versioned, shown in the Helm app)",
+Keep ids and option keys stable across versions. Once decided, publish the next version with "settled: <key, keys or text>" in its props; "optional: true" marks one the document does not wait on. Helm adds and closes the needs-you item for open decisions itself. Link the result in your message as [Title](helm://artifact/…).`,
 		parameters: Type.Object({
 			title: Type.String({ description: "Short title shown on the artifact's card." }),
 			kind: stringEnum(ARTIFACT_KINDS, {
@@ -100,10 +95,7 @@ export function artifactReply(ctx: { client: ClientSource }) {
 	return defineHelmTool({
 		name: ARTIFACT_REPLY_TOOL_NAME,
 		label: "Reply on artifact",
-		description: `Answer a question the user asked on an artifact (a "[helm] The user asked …" or "followed up …" message names the artifact id and the question's comment id). The answer shows under the question in the Helm app, as a side thread on that passage.
-
-A question asks for an answer, not a change: never revise the artifact or publish a new version because of it. If your answer suggests a change, put the change in \`proposal\` (one short paragraph or a list) and do not tell the user to leave a comment: the app shows it under your answer with Accept and Dismiss, and an accepted proposal comes back to you as the user's comment on that passage, to revise for then.`,
-		promptSnippet: "Answer the user's question on an artifact, shown under the question (no new version)",
+		description: `Answer a question the user asked on an artifact (a "[helm] The user asked …" or "followed up …" message gives the artifact and comment ids); shown under the question. Never revise or republish the artifact for a question: put a suggested change in \`proposal\`, which the user can accept in one click (it then comes back to you as their comment).`,
 		parameters: Type.Object({
 			id: Type.String({ description: "The artifact id." }),
 			commentId: Type.String({ description: "The question's comment id, from the message that asked it." }),
@@ -137,10 +129,7 @@ export function shareFile(ctx: { client: ClientSource }) {
 	return defineHelmTool({
 		name: SHARE_FILE_TOOL_NAME,
 		label: "Share file",
-		description: `List a file you made (a screenshot, a generated document, an export, a log) among your output files, so the user can open it from the Helm app. The file stays where it is; Helm records its path and does not copy it.
-
-Use it for files worth opening later, not for every file you touch. Reports you write with the report tool and artifacts you publish are listed already.`,
-		promptSnippet: "List a file you made (screenshot, generated doc, export) so the user can open it from the Helm app",
+		description: `List a file you made that is worth opening later (screenshot, generated document, export, log) among your output files in the Helm app; the path is recorded, the file not copied. Reports and artifacts are listed already.`,
 		parameters: Type.Object({
 			path: Type.String({ description: "The file, relative to your working directory or absolute." }),
 			title: Type.Optional(Type.String({ description: "A short description shown instead of the file name." })),

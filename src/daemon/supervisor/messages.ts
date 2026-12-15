@@ -200,9 +200,9 @@ export function reportMessage(items: ReportItem[]): string {
 			? "[helm] Tasks"
 			: workThread === 1 && items.length === 1
 				? "[helm] Thread report"
-				: `[helm] Thread reports (${items.length}, batched while you were busy)`;
+				: `[helm] Thread reports (${items.length}, batched)`;
 	const blocks = items.map((item) =>
-		item.kind === "tasks" ? `## Tasks now ready\n\n${item.text}` : threadBlock(item),
+		item.kind === "tasks" ? `## ${item.quiet ? "Task changes" : "Tasks now ready"}\n\n${item.text}` : threadBlock(item),
 	);
 	return [header, ...blocks].join("\n\n");
 }

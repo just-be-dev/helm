@@ -40,7 +40,8 @@ import { errorMessage } from "./util.ts";
 export interface CommandParts {
 	digests: Digests;
 	/** Deliver a `[helm]` note to a thread (the proposer), waking it; throws when it cannot take it. */
-	notify: (thread: Thread, text: string) => Promise<void>;
+	/** `hold`: an agent may get it in its wake window (a result that is no failure). */
+	notify: (thread: Thread, text: string, options?: { hold?: boolean }) => Promise<void>;
 	/** How often result directories are checked (tests pass a short one). Default 1000 ms. */
 	pollMs?: number;
 	/** How long a run's `pid` must be gone without `exit` before it is lost (tests). Default 5000 ms. */
@@ -297,7 +298,7 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 	};
 
 	/** Tell the proposer; when it cannot take the note (archived), its agent gets it. */
-	const tell = async (agentId: string, command: CommandProposal, text: string): Promise<void> => {
+	const tell = async (agentId: string, command: CommandProposal, text: string, hold = false): Promise<void> => {
 		const thread = store.getThread(command.proposedBy);
 		const agent = store.getAgent(agentId);
 		const targets = [thread, agent && store.getThread(agent.threadId)].filter(
@@ -306,7 +307,7 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 		for (const target of targets) {
 			if (target.state === "archived") continue;
 			try {
-				await notify(target, text);
+				await notify(target, text, { hold });
 				return;
 			} catch (error) {
 				ctx.log.warn(`proposed command: could not tell ${target.id}: ${errorMessage(error)}`);
@@ -414,7 +415,7 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 		const digest = digests.closeItem(agent.id, item.id, true, last);
 		if (!digest) throw notFound(`open needs-you item ${item.id}`);
 		publish(agent.id, last, "declined");
-		await tell(agent.id, last.command!, declinedMessage(item, last.command!, params.text));
+		await tell(agent.id, last.command!, declinedMessage(item, last.command!, params.text), true);
 		return { agentId: agent.id, command: last.command!, digest };
 	});
 
@@ -496,7 +497,8 @@ export function registerCommandHandlers(ctx: DaemonContext, parts: CommandParts)
 		const last: DigestItem = { ...item, command: { ...command, run } };
 		digests.closeItem(w.agentId, item.id, false, last);
 		publish(w.agentId, last, "ended");
-		await tell(w.agentId, last.command!, ranMessage(item, last.command!));
+		// A failed or lost run goes at once; a clean exit may wait in the agent's wake window.
+		await tell(w.agentId, last.command!, ranMessage(item, last.command!), !lost && exitCode === 0);
 	};
 
 	/** After a restart: follow the runs that were going when helmd stopped. */

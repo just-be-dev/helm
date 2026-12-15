@@ -90,6 +90,9 @@ export function registerDispatch(pi: ExtensionAPI, helm: HelmExtension, options:
 	pi.on("before_agent_start", (event) => {
 		const options = event.systemPromptOptions;
 		options.sections[PROMPT_SECTION] = DISPATCH_SYSTEM_PROMPT;
+		// The Orchestrator routes and cannot act on a skill (no shell, no edits): the user's skills list
+		// (about 3k tokens) leaves its prompt.
+		if (options.skills && options.skills.length > 0) options.skills.splice(0);
 		const selected = allowedRegistered(pi, options.selectedTools);
 		const same =
 			selected.length === options.selectedTools.length && selected.every((n) => options.selectedTools.includes(n));

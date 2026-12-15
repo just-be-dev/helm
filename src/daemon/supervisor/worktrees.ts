@@ -5,8 +5,8 @@
  */
 
 import { execFile } from "node:child_process";
-import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
-import { delimiter, isAbsolute, join, relative } from "node:path";
+import { accessSync, constants, existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { withoutGitRepoEnv } from "../../protocol/env.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -247,4 +247,74 @@ export async function pushBranch(repo: string, remote: string, branch: string): 
 /** Delete a branch the caller has checked is merged (`git branch -D`; -d compares with HEAD only). */
 export async function deleteBranch(repo: string, branch: string): Promise<void> {
 	await git(repo, ["branch", "-D", branch]);
+}
+
+/** Whether commit `a` is an ancestor of (or the same as) `b`. */
+async function isAncestor(repo: string, a: string, b: string): Promise<boolean> {
+	try {
+		await git(repo, ["merge-base", "--is-ancestor", a, b]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Recreate a thread's worktree on this machine from its branch (handover acquire, portable agents
+ * §2): fetch `branch` from the repository's push remote, point the local branch at the fetched tip
+ * when that only moves it forward (a local branch ahead of it is kept; diverged ones are refused),
+ * and add the worktree at `path`. An existing worktree at `path` is kept as it is. Throws an Error
+ * with a message for the user when the branch cannot be found or the worktree cannot be made.
+ */
+export async function recreateWorktree(options: {
+	repo: string;
+	path: string;
+	branch: string;
+}): Promise<{ created: boolean; commit: string; warning?: string }> {
+	const { repo, path, branch } = options;
+	if (existsSync(path)) {
+		let top = "";
+		try {
+			top = await git(path, ["rev-parse", "--show-toplevel"]);
+		} catch {
+			throw new Error(`${path} exists and is not a git worktree; move it away to recreate the thread's worktree`);
+		}
+		return { created: false, commit: await git(top, ["rev-parse", "HEAD"]) };
+	}
+	// A worktree of this branch registered here before (its directory is gone) holds the branch.
+	await git(repo, ["worktree", "prune"]).catch(() => "");
+	const remote = await pushRemoteName(repo);
+	const local = await branchExists(repo, branch);
+	let warning: string | undefined;
+	if (remote) {
+		const tracking = `refs/remotes/${remote}/${branch}`;
+		let fetched = false;
+		try {
+			await git(repo, ["fetch", "--quiet", "--no-tags", remote, `+refs/heads/${branch}:${tracking}`]);
+			fetched = true;
+		} catch (error) {
+			if (!local) {
+				throw new Error(
+					`branch ${branch} is not on ${remote} of ${repo} (${error instanceof Error ? error.message : String(error)}); push it from the machine that had it`,
+				);
+			}
+			warning = `could not fetch ${branch} from ${remote}; using the local branch`;
+		}
+		if (fetched) {
+			if (!local) await git(repo, ["branch", "--no-track", branch, tracking]);
+			else if (await isAncestor(repo, `refs/heads/${branch}`, tracking)) {
+				await git(repo, ["branch", "-f", branch, tracking]);
+			} else if (!(await isAncestor(repo, tracking, `refs/heads/${branch}`))) {
+				throw new Error(
+					`branch ${branch} in ${repo} and on ${remote} have diverged; reconcile them (merge or reset) and acquire again`,
+				);
+			} else warning = `the local branch ${branch} is ahead of ${remote}; kept it`;
+		}
+	} else if (!local) {
+		throw new Error(`branch ${branch} is not in ${repo}, which has no remote to fetch it from`);
+	}
+	mkdirSync(dirname(path), { recursive: true });
+	await git(repo, ["worktree", "add", "--", path, branch]);
+	const commit = await git(path, ["rev-parse", "HEAD"]);
+	return warning === undefined ? { created: true, commit } : { created: true, commit, warning };
 }

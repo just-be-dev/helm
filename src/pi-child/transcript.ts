@@ -206,9 +206,11 @@ function isShown(item: TranscriptItem | undefined): item is TranscriptItem {
 	);
 }
 
+/** Cut an item's text past its limit; a cut item carries `textChars` (its full length) so readers can say so. */
 function capItem(item: TranscriptItem, toolMax: number, max: number): TranscriptItem {
 	const limit = item.role === "tool" ? toolMax : max;
-	return item.text.length > limit ? { ...item, text: `${item.text.slice(0, limit - 1)}…` } : item;
+	if (item.text.length <= limit) return item;
+	return { ...item, text: `${item.text.slice(0, limit - 1)}…`, textChars: item.text.length };
 }
 
 function readAround(

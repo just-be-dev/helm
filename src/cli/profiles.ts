@@ -21,7 +21,8 @@ export const PROFILE_USAGE = `usage:
   helm profile edit <profile> [--name n] [--description "…"|""] [--api-key provider] [--clear provider]
   helm profile rm <profile>
   helm profile login <profile> [provider]     (default provider: anthropic)
-  helm profile default <profile>`;
+  helm profile default <profile>
+  helm profile policy <profile> [--allow machine,… | --local-only | --any]   (no option: show it)`;
 
 export interface ProfileOptions {
 	json: boolean;
@@ -31,6 +32,17 @@ export interface ProfileOptions {
 	makeDefault?: boolean | undefined;
 	apiKey?: string | undefined;
 	clear?: string | undefined;
+	allow?: string | undefined;
+	localOnly?: boolean | undefined;
+	any?: boolean | undefined;
+}
+
+/** A profile's machine policy in one line. */
+export function describePolicy(c: ProfileInfo): string {
+	const p = c.machinePolicy;
+	if (!p || p.mode === "any") return "any machine";
+	if (p.mode === "local-only") return `only ${p.machines?.join(", ") ?? "its machine"} (local-only)`;
+	return `only ${p.machines?.join(", ") ?? "(none)"}`;
 }
 
 async function withClient<T>(io: CliIO, fn: (client: HelmClient) => Promise<T>): Promise<T> {
@@ -65,6 +77,7 @@ export function formatProfile(c: ProfileInfo): string {
 		`  credentials: ${describeProfileCredentials(c)}`,
 		`  agents:    ${c.agents.length ? c.agents.join(", ") : "(none)"}`,
 		`  agent dir:   ${c.agentDir}`,
+		`  machines:    ${describePolicy(c)}`,
 	].join("\n");
 }
 
@@ -161,6 +174,29 @@ export async function profileCommand(
 				c.request("profile.setDefault", { profileId: (await resolveProfile(c, ref!)).id }),
 			);
 			return out(profile, "New agents get this profile when no other is chosen; existing agents keep theirs.");
+		}
+		case "policy": {
+			need(1);
+			const given = [opts.allow !== undefined, opts.localOnly === true, opts.any === true].filter(Boolean).length;
+			if (given > 1) throw new CliError("give one of --allow, --local-only, --any");
+			const profile = await withClient(io, async (c) => {
+				const found = await resolveProfile(c, ref!);
+				if (given === 0) return found;
+				let machinePolicy: ProfileInfo["machinePolicy"] | null = null;
+				if (opts.localOnly) machinePolicy = { mode: "local-only" };
+				else if (opts.allow !== undefined) {
+					const machines = opts.allow
+						.split(",")
+						.map((m) => m.trim())
+						.filter(Boolean);
+					if (machines.length === 0) throw new CliError("--allow needs at least one machine id (helm machines)");
+					machinePolicy = { mode: "allow", machines };
+				}
+				return (await c.request("profile.update", { profileId: found.id, patch: { machinePolicy } })).profile;
+			});
+			if (opts.json) printJson(io, { profile });
+			else io.stdout(`${profile.id} runs on: ${describePolicy(profile)}\n`);
+			return 0;
 		}
 		case "login":
 			need(1);

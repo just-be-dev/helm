@@ -28,7 +28,7 @@ import { writeJsonAtomic } from "../../store/fs.ts";
 import { readProfiles } from "../../store/profiles.ts";
 import type { DaemonContext } from "../context.ts";
 import { leaseService } from "../lease/gate.ts";
-import { normalizeRemote } from "../projects.ts";
+import { normalizeRemote, projectRemoteOf } from "../projects.ts";
 import { secretsRegistryOf } from "../secrets/index.ts";
 import type { PendingState } from "../supervisor/pending.ts";
 import type { Supervisor } from "../supervisor/supervisor.ts";
@@ -49,6 +49,11 @@ export interface HandoverFile {
 	/** Threads paused for the handover: the target resumes them. */
 	paused: string[];
 	branches: HandoverBranch[];
+	/** The releasing machine's Helm home: paths in the agent's records under it are rebased on the target. */
+	home?: string;
+	/** The agent's `projectDir` there and its normalized remote, so the target can find its checkout. */
+	projectDir?: string;
+	projectRemote?: string;
 }
 
 export function handoverFilePath(ctx: DaemonContext, agentId: string): string {
@@ -138,7 +143,13 @@ export async function releaseAgent(deps: ReleaseDeps, params: HandoverReleasePar
 			pending: taken,
 			paused,
 			branches,
+			home: ctx.paths.home,
 		};
+		if (agent.projectDir) {
+			handover.projectDir = agent.projectDir;
+			const projectRemote = projectRemoteOf(agent.projectDir);
+			if (projectRemote) handover.projectRemote = projectRemote;
+		}
 		writeJsonAtomic(file, handover);
 
 		// 5. State sync.
@@ -200,7 +211,10 @@ async function releaseBranch(
 		warnings.push(`${threadId}: ${out.warning}`);
 		return out;
 	}
-	const url = await git(wt.repo, ["remote", "get-url", remote]).catch(() => "");
+	// As configured (before insteadOf rewriting): the project's identity on every machine.
+	const url =
+		(await git(wt.repo, ["config", "--get", `remote.${remote}.url`]).catch(() => "")) ||
+		(await git(wt.repo, ["remote", "get-url", remote]).catch(() => ""));
 	const normalized = normalizeRemote(url);
 	if (normalized) out.remote = normalized;
 	try {

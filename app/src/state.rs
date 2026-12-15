@@ -800,7 +800,8 @@ impl App {
     pub fn load_thread(&mut self, id: &str) {
         let id = id.to_string();
         let limit = self.thread.as_ref().filter(|t| t.id == id).map_or(THREAD_PAGE, |t| t.limit.max(THREAD_PAGE));
-        self.call("thread.read", json!({ "threadId": id, "transcript": true, "limit": limit }), move |s, tx, reply| {
+        let params = json!({ "threadId": id, "transcript": true, "limit": limit, "maxItemChars": crate::thread::ITEM_CHARS });
+        self.call("thread.read", params, move |s, tx, reply| {
             let Some(open) = s.thread.as_mut().filter(|t| t.id == id) else { return };
             match reply {
                 Ok(v) => {

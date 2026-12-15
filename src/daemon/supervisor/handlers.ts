@@ -123,6 +123,9 @@ export interface SupervisorParts {
 	scheduler: Scheduler;
 }
 
+/** Upper bound on `thread.read` `maxItemChars`: one reply stays a bounded socket line. */
+const MAX_ITEM_CHARS_CEILING = 200_000;
+
 const THINKING_BY_KIND: Record<ThreadKind, ThinkingLevel> = { coding: "medium", simple: "low", trivial: "off" };
 
 // ------------------------------------------------------------ validation helpers
@@ -276,7 +279,8 @@ function mergeThreadAllowed(
 /** What other handler modules use of these (the proposed commands' notes, `commands.ts`). */
 export interface SupervisorHandlers {
 	/** Deliver a `[helm]` note to a thread: an agent's through `agent.message`, a thread's directly. */
-	notifyThread: (thread: Thread, text: string) => Promise<void>;
+	/** `hold`: an agent may get it in its wake window instead of at once (`Supervisor.deliver`). */
+	notifyThread: (thread: Thread, text: string, options?: { hold?: boolean }) => Promise<void>;
 	/**
 	 * Deliver the user's message to a thread (queued if busy): an agent's through
 	 * `agent.send` (deduplicated by `messageId`), a thread's directly.
@@ -926,6 +930,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			shownText?: string;
 			/** Stored images (`storeImages`) that go with the text. */
 			images?: ImageRef[];
+			/** A `[helm]` notification that may wait in the agent's wake window (`Supervisor.deliver`). */
+			hold?: boolean;
 		},
 	): Promise<AgentSendResult> => {
 		const messageId = options.messageId ?? randomUUID();
@@ -963,6 +969,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 					mode,
 					source,
 					messageId,
+					...(options.hold && !options.fromUser ? { hold: true } : {}),
 					...(options.shownText !== undefined ? { shownText: options.shownText } : {}),
 					...(images ? { images } : {}),
 				});
@@ -1069,6 +1076,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			const sent = await sendToAgent(to, handoffMessage(handoff, body), {
 				fromUser: false,
 				messageId: handoff.messageId,
+				hold: true,
 			});
 			delivery = sent.delivery;
 		} catch (error) {
@@ -1287,6 +1295,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const options: Parameters<typeof readTranscript>[1] = { limit: params.limit ?? 50 };
 		if (params.sinceEntryId) options.sinceEntryId = params.sinceEntryId;
 		if (params.beforeEntryId) options.beforeEntryId = params.beforeEntryId;
+		if (params.maxItemChars !== undefined && params.maxItemChars > 0)
+			options.maxItemChars = Math.min(Math.floor(params.maxItemChars), MAX_ITEM_CHARS_CEILING);
 		result.transcript = readTranscript(thread.sessionFile, options);
 		return result;
 	});
@@ -1835,9 +1845,12 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	});
 
 	return {
-		notifyThread: async (thread, text) => {
+		notifyThread: async (thread, text, notifyOptions) => {
 			if (thread.role === "agent") {
-				await sendToAgent(agentOrThrow(thread.agentId), text, { fromUser: false });
+				await sendToAgent(agentOrThrow(thread.agentId), text, {
+					fromUser: false,
+					...(notifyOptions?.hold ? { hold: true } : {}),
+				});
 				return;
 			}
 			await sup.deliver(thread.id, { text, source: "system" });

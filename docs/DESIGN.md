@@ -654,6 +654,20 @@ needed. *WP2:* batching does not use Pi `follow_up`: helmd holds reports while t
 run is going and sends them all as one message when it settles (any agent run, whatever
 started it, takes every held report along). See Supervisor for the report loop guard.
 
+**Wake window.** An idle agent is not woken by each notification on its own: a thread report
+(finished, stopped, interrupted, a long tool call), a handoff, a task that became ready, or a
+command card's clean exit or decline opens a wake window (config `limits.wakeWindowSeconds`,
+default 60; 0 turns it off). Each further notification extends it, up to
+`limits.wakeWindowMaxSeconds` (default 120) after the first; when it closes, everything waiting
+goes out as one turn. What does not wait, and closes an open window early taking the rest along:
+the user's messages (answers to needs-you items, decisions, artifact and review comments), schedules,
+a thread's question (`needs_input`) or failure (`error`), a command that failed or was lost, and
+helm's own notes (setup, restart, network resume). Notes that need no action do not wake the
+agent at all and ride along with its next turn: the user closing, cancelling or starting a task
+in the app, or archiving a thread, when no task became ready (`quiet` report items). What a
+window holds is already in the agent's `pending/` file, so a restart loses nothing; the next
+helmd holds reports again for a window, and a delivered batch is removed before its run starts.
+
 **Model policy.** Defaults, overridable per agent and in `config.json`:
 
 | Use | Model |

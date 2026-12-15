@@ -147,6 +147,14 @@ export const HelmConfigFile = MutableStruct({
 			toolCallAlertMinutes: Schema.optionalKey(Schema.Finite),
 			/** Kill processes a thread's shell commands left running when its turn ends (servers stay until archive). Default true. */
 			reapLeftovers: Schema.optionalKey(Schema.Boolean),
+			/**
+			 * An idle agent's `[helm]` notifications (thread reports, handoffs, command results) wait this
+			 * long after the latest one for more, then wake it once for all of them. Questions and
+			 * failures from threads, and the user's messages, never wait. 0: off. Default 60.
+			 */
+			wakeWindowSeconds: Schema.optionalKey(Schema.Finite),
+			/** The longest a notification waits in that window (from the first one). Default 120. */
+			wakeWindowMaxSeconds: Schema.optionalKey(Schema.Finite),
 		}),
 	),
 	digest: Schema.optionalKey(
@@ -192,6 +200,16 @@ export const HelmConfigFile = MutableStruct({
 			 * {@link DEFAULT_THREAD_EXCLUDE_SKILLS}; `[]` keeps every skill.
 			 */
 			threadExcludeSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/**
+			 * When set, the only skills thread children keep in their prompt (names or `*` patterns),
+			 * before `threadExcludeSkills`. Unset (the default) keeps every skill.
+			 */
+			threadSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+			/**
+			 * Tools agent children leave out (names or `*` patterns, passed to Pi as `--exclude-tools`).
+			 * Default {@link DEFAULT_AGENT_EXCLUDE_TOOLS}; `[]` keeps every tool.
+			 */
+			agentExcludeTools: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/**
 			 * Helm-wide MCP server changes over the user's Pi `mcp.json`, for every agent, thread and
 			 * Orchestrator (before each agent's own `pi.mcp`), e.g. `{ "disable": ["sesh"] }`
@@ -386,6 +404,8 @@ export const HelmConfig = MutableStruct({
 		stallMinutes: Schema.Finite,
 		toolCallAlertMinutes: Schema.Finite,
 		reapLeftovers: Schema.Boolean,
+		wakeWindowSeconds: Schema.Finite,
+		wakeWindowMaxSeconds: Schema.Finite,
 	}),
 	digest: MutableStruct({
 		widgetLines: Schema.Finite,
@@ -405,6 +425,9 @@ export const HelmConfig = MutableStruct({
 		threadArgs: Schema.mutable(Schema.Array(Schema.String)),
 		threadExcludeTools: Schema.mutable(Schema.Array(Schema.String)),
 		threadExcludeSkills: Schema.mutable(Schema.Array(Schema.String)),
+		threadSkills: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+		/** Always set by `resolveConfig`; optional so older readers stay valid. */
+		agentExcludeTools: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 		/** `{}`: no Helm-wide change. */
 		mcp: PiMcpConfig,
 		cacheRetention: Schema.Record(Schema.Literals(["agent", "thread", "dispatch"]), Schema.mutableKey(CacheRetention)),
@@ -461,7 +484,17 @@ export const DEFAULT_THREAD_EXCLUDE_TOOLS: readonly string[] = [
 	"ctx_doctor",
 	"ctx_upgrade",
 	"ctx_purge",
+	// Dec 2026, 427 thread sessions: ctx_batch was called in 1, ctx_index in 7.
+	"ctx_batch",
+	"ctx_index",
 ];
+
+/**
+ * Tools agents leave out by default. Across 16 agent sessions (Dec 2026), `todo` was used in one,
+ * `lens_diagnostics`, `ctx_batch`, `ctx_index` and context-mode's maintenance tools in none (about 3.5k
+ * tokens of schema on every request).
+ */
+export const DEFAULT_AGENT_EXCLUDE_TOOLS: readonly string[] = DEFAULT_THREAD_EXCLUDE_TOOLS;
 
 /**
  * Skills thread leave out by default: pi-lens's skills lean on its tools, which thread leave out or
@@ -516,6 +549,8 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		stallMinutes: 10,
 		toolCallAlertMinutes: 20,
 		reapLeftovers: true,
+		wakeWindowSeconds: 60,
+		wakeWindowMaxSeconds: 120,
 	},
 	digest: { widgetLines: 6 },
 	attachments: { ...DEFAULT_ATTACHMENT_LIMITS },
@@ -527,6 +562,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		threadArgs: [],
 		threadExcludeTools: [...DEFAULT_THREAD_EXCLUDE_TOOLS],
 		threadExcludeSkills: [...DEFAULT_THREAD_EXCLUDE_SKILLS],
+		agentExcludeTools: [...DEFAULT_AGENT_EXCLUDE_TOOLS],
 		mcp: {},
 		cacheRetention: { agent: "long", thread: "default", dispatch: "long" },
 	},
@@ -782,6 +818,12 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("limits.toolCallAlertMinutes", limits.toolCallAlertMinutes, isNumber, (v) => {
 			config.limits.toolCallAlertMinutes = v;
 		});
+		take("limits.wakeWindowSeconds", limits.wakeWindowSeconds, isNumber, (v) => {
+			config.limits.wakeWindowSeconds = v;
+		});
+		take("limits.wakeWindowMaxSeconds", limits.wakeWindowMaxSeconds, isNumber, (v) => {
+			config.limits.wakeWindowMaxSeconds = v;
+		});
 		take(
 			"limits.reapLeftovers",
 			limits.reapLeftovers,
@@ -838,6 +880,12 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		});
 		take("pi.threadExcludeSkills", pi.threadExcludeSkills, isStringArray, (v) => {
 			config.pi.threadExcludeSkills = v;
+		});
+		take("pi.threadSkills", pi.threadSkills, isStringArray, (v) => {
+			config.pi.threadSkills = v;
+		});
+		take("pi.agentExcludeTools", pi.agentExcludeTools, isStringArray, (v) => {
+			config.pi.agentExcludeTools = v;
 		});
 		if (pi.mcp !== undefined) {
 			const read = readPiMcpConfig(pi.mcp, "pi.mcp");
@@ -1100,6 +1148,12 @@ export function cacheRetentionEnv(config: HelmConfig, role: "agent" | "thread" |
 /** Pi arguments that leave `pi.threadExcludeTools` out of a thread child (none when the list is empty). */
 export function threadExcludeToolArgs(config: HelmConfig): string[] {
 	const names = (config.pi.threadExcludeTools ?? DEFAULT_THREAD_EXCLUDE_TOOLS).map((n) => n.trim()).filter(Boolean);
+	return names.length > 0 ? ["--exclude-tools", names.join(",")] : [];
+}
+
+/** Pi arguments that leave `pi.agentExcludeTools` out of an agent child (none when the list is empty). */
+export function agentExcludeToolArgs(config: HelmConfig): string[] {
+	const names = (config.pi.agentExcludeTools ?? DEFAULT_AGENT_EXCLUDE_TOOLS).map((n) => n.trim()).filter(Boolean);
 	return names.length > 0 ? ["--exclude-tools", names.join(",")] : [];
 }
 

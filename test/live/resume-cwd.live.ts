@@ -23,20 +23,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { findPi } from "../../src/cli/pi.ts";
+import { rewriteSessionCwd } from "../../src/pi-child/session-cwd.ts";
 import { tempHome } from "../helpers.ts";
 import { LIVE_MODEL, LIVE_PROVIDER_ARGS } from "./model.ts";
 
 const PI = findPi(process.env).path;
-
-/** The rewrite rule for a handed-over session: replace the header's cwd, keep every other line. */
-export function rewriteSessionCwd(sessionFile: string, newCwd: string): void {
-	const text = readFileSync(sessionFile, "utf8");
-	const nl = text.indexOf("\n");
-	const header = JSON.parse(nl < 0 ? text : text.slice(0, nl)) as { type?: string; cwd?: string };
-	if (header.type !== "session") throw new Error(`not a Pi session header: ${sessionFile}`);
-	header.cwd = newCwd;
-	writeFileSync(sessionFile, JSON.stringify(header) + (nl < 0 ? "\n" : text.slice(nl)));
-}
 
 function baseArgs(): string[] {
 	return [

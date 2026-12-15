@@ -1649,6 +1649,12 @@
 						},
 						"reapLeftovers": {
 							"type": "boolean"
+						},
+						"wakeWindowSeconds": {
+							"type": "number"
+						},
+						"wakeWindowMaxSeconds": {
+							"type": "number"
 						}
 					},
 					"required": [
@@ -1658,7 +1664,9 @@
 						"turnTimeoutMinutes",
 						"stallMinutes",
 						"toolCallAlertMinutes",
-						"reapLeftovers"
+						"reapLeftovers",
+						"wakeWindowSeconds",
+						"wakeWindowMaxSeconds"
 					],
 					"additionalProperties": true
 				},
@@ -1720,6 +1728,18 @@
 							}
 						},
 						"threadExcludeSkills": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"threadSkills": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"agentExcludeTools": {
 							"type": "array",
 							"items": {
 								"type": "string"
@@ -3206,6 +3226,9 @@
 				"limit": {
 					"type": "number"
 				},
+				"maxItemChars": {
+					"type": "number"
+				},
 				"fullReply": {
 					"type": "boolean"
 				}
@@ -3284,6 +3307,9 @@
 				},
 				"text": {
 					"type": "string"
+				},
+				"textChars": {
+					"type": "number"
 				},
 				"toolName": {
 					"type": "string"
@@ -7128,6 +7154,160 @@
 				"lease",
 				"paused",
 				"branches",
+				"pendingMessages",
+				"state",
+				"warnings"
+			],
+			"additionalProperties": true
+		},
+		"HandoverAcquireParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"force": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"agentId"
+			],
+			"additionalProperties": true
+		},
+		"HandoverProject": {
+			"type": "object",
+			"properties": {
+				"status": {
+					"type": "string",
+					"enum": [
+						"ok",
+						"missing",
+						"no-remote",
+						"none"
+					]
+				},
+				"dir": {
+					"type": "string"
+				},
+				"remote": {
+					"type": "string"
+				},
+				"cloneUrl": {
+					"type": "string"
+				},
+				"suggestedDir": {
+					"type": "string"
+				},
+				"message": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"status"
+			],
+			"additionalProperties": true
+		},
+		"HandoverAcquireThread": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"status": {
+					"type": "string",
+					"enum": [
+						"ready",
+						"resumed",
+						"blocked"
+					]
+				},
+				"cwd": {
+					"type": "string"
+				},
+				"branch": {
+					"type": "string"
+				},
+				"worktreeCreated": {
+					"type": "boolean"
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"status",
+				"cwd"
+			],
+			"additionalProperties": true
+		},
+		"HandoverAcquireResult": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"from": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				},
+				"lease": {
+					"$ref": "#/$defs/LeaseView"
+				},
+				"tookOverFrom": {
+					"type": "string"
+				},
+				"project": {
+					"$ref": "#/$defs/HandoverProject"
+				},
+				"threads": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/HandoverAcquireThread"
+					}
+				},
+				"resumed": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"pendingMessages": {
+					"type": "number"
+				},
+				"state": {
+					"type": "object",
+					"properties": {
+						"pushed": {
+							"type": "number"
+						},
+						"pulled": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"pushed",
+						"pulled"
+					],
+					"additionalProperties": true
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"agentId",
+				"to",
+				"lease",
+				"project",
+				"threads",
+				"resumed",
 				"pendingMessages",
 				"state",
 				"warnings"
@@ -13099,6 +13279,22 @@
 					],
 					"additionalProperties": true
 				},
+				"handover.acquire": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/HandoverAcquireParams"
+						},
+						"result": {
+							"$ref": "#/$defs/HandoverAcquireResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"secrets.status": {
 					"type": "object",
 					"properties": {
@@ -13866,6 +14062,7 @@
 				"lease.release",
 				"lease.heartbeat",
 				"handover.release",
+				"handover.acquire",
 				"secrets.status",
 				"secrets.list",
 				"secrets.resolve",
@@ -15981,6 +16178,12 @@
 						},
 						"reapLeftovers": {
 							"type": "boolean"
+						},
+						"wakeWindowSeconds": {
+							"type": "number"
+						},
+						"wakeWindowMaxSeconds": {
+							"type": "number"
 						}
 					},
 					"additionalProperties": true
@@ -16049,6 +16252,18 @@
 							}
 						},
 						"threadExcludeSkills": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"threadSkills": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"agentExcludeTools": {
 							"type": "array",
 							"items": {
 								"type": "string"
