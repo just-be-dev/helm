@@ -210,7 +210,7 @@ const BAR_INSET: f32 = 30.0;
 fn usage_glance(s: &App, k: &Kit) -> El {
     use crate::allowance::Level;
     let now = crate::activity::now_ms();
-    let g = crate::allowance::glance(s.known_limits(), s.costs.personal_usd, now, crate::feed::local_offset());
+    let g = crate::allowance::glance_split(s.known_limits(), s.costs.personal_usd, &s.costs.personal_split, now, crate::feed::local_offset());
     let open = s.view == View::Costs;
     let (tone, ink) = match g.level {
         Level::Normal => (if open { k.c.text_base } else { k.c.text_muted }, k.c.icon_accent),
@@ -225,18 +225,6 @@ fn usage_glance(s: &App, k: &Kit) -> El {
         None => format!("Cost analysis ({line})"),
     };
     let mono = rune::TextStyle { size: 11.0, line_height: 16.0, ..k.ty.mono };
-    let mut head =
-        row().w_full().gap(6.0).center_y().child(text(line).key("usage-line").font(k.ty.small_medium).color(tone).truncate().grow(1.0).shrink());
-    if let Some(spend) = g.spend {
-        head = head.child(
-            row()
-                .key("usage-spend")
-                .gap(3.0)
-                .center_y()
-                .child(text(spend).font(mono).color(if open { k.c.text_base } else { k.c.text_muted }))
-                .child(text(crate::allowance::SPEND_LABEL).font(mono).color(k.c.text_faint)),
-        );
-    }
     let mut c = col()
         .key("nav-costs")
         .role("button")
@@ -252,8 +240,11 @@ fn usage_glance(s: &App, k: &Kit) -> El {
         .fill(if open { k.c.surface_raised_hover } else { Color::TRANSPARENT })
         .hover_fill(k.c.surface_raised_hover)
         .on_press(|s: &mut App| s.open_costs())
-        .on_hover_change(|s: &mut App, over, _| s.usage_hover = over)
-        .child(head);
+        .on_hover_change(|s: &mut App, over, _| s.usage_hover = over);
+    // Bars only; with none (no login, still reading) a short status line stands in.
+    if g.pace.is_none() && g.bars.is_empty() {
+        c = c.child(text(line).key("usage-line").font(k.ty.small_medium).color(tone).truncate().w_full());
+    }
     let w = (width - BAR_INSET).max(40.0);
     if g.bars.len() > 1 {
         // Several subscriptions: a thin bar each in its own colour, tightest tick in its level's tone.
@@ -271,7 +262,21 @@ fn usage_glance(s: &App, k: &Kit) -> El {
         c = c.child(stack);
     } else if let Some(p) = &g.pace {
         let shape = crate::dither::pace_bar(w, BAR_H, p.used / 100.0, p.elapsed, ink, k.c.text_faint, tone);
-        c = c.child(rune::canvas(shape).key("usage-bar").w_full().h(BAR_H));
+        let mut bar = rune::canvas(shape).key("usage-bar").w_full().h(BAR_H);
+        if let [b] = g.bars.as_slice() {
+            bar = bar.help(b.tip.clone());
+        }
+        c = c.child(bar);
+    }
+    // API spend above $0: one coloured amount per service, right-aligned under the bars.
+    if !g.spends.is_empty() {
+        let mut spend = row().key("usage-spend").w_full().gap(8.0).center_y().child(rune::el().grow(1.0));
+        for (i, sp) in g.spends.iter().enumerate() {
+            spend = spend.child(
+                text(sp.text.clone()).key(format!("usage-spend-{i}")).font(mono).color(crate::costs::sub_color(k, sp.hue)).help(sp.tip.clone()),
+            );
+        }
+        c = c.child(spend);
     }
     c
 }

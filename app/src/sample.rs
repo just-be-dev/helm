@@ -183,7 +183,16 @@ pub fn usage_multi(s: &mut App) {
           "account": "me@example.com", "fetchedAt": "", "windows": [] }
     ]}))
     .ok();
+    // Main's API spend: $1.20 on Claude (Main's Claude colour) and $0.40 on ChatGPT.
+    s.costs.personal_usd = Some(1.6);
+    s.costs.personal_split = vec![("claude".into(), 1.2), ("chatgpt".into(), 0.4)];
+}
+
+/// `usage_multi` with no API spend: the footer is the bars alone.
+pub fn usage_multi_zero(s: &mut App) {
+    usage_multi(s);
     s.costs.personal_usd = Some(0.0);
+    s.costs.personal_split = Vec::new();
 }
 
 /// The sidebar at its narrowest (200): the glance leaves out the reset ("38% used").

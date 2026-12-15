@@ -45,6 +45,8 @@ pub struct Costs {
     /// Main's spend at API rates over `allowance::SPEND_RANGE`, for the sidebar footer; `None`
     /// until read, or from an older helmd.
     pub personal_usd: Option<f64>,
+    /// The same per service family (`allowance::api_by_family`), for the footer's coloured amounts.
+    pub personal_split: Vec<(String, f64)>,
     pub personal_loading: bool,
     pub loading: bool,
     /// Another load was asked for while one ran.
@@ -73,6 +75,7 @@ impl Default for Costs {
             limits_loading: false,
             limits_at: None,
             personal_usd: None,
+            personal_split: Vec::new(),
             personal_loading: false,
             loading: false,
             again: false,

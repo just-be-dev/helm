@@ -165,6 +165,8 @@ pub struct Glance {
     /// One bar per subscription login with allowance data; the footer stacks them when there
     /// are several (the line then speaks for the tightest).
     pub bars: Vec<Bar>,
+    /// Main's API spend per service family, only those above $0 (the footer shows these).
+    pub spends: Vec<Spend>,
     /// The hover card: every profile, exact reset times, what the spend counts.
     pub card: Card,
 }
@@ -185,36 +187,127 @@ pub fn has_data(l: &SubscriptionLimits) -> bool {
     l.status == "ok" && !l.windows.is_empty()
 }
 
-/// A palette index per login, stable for a subscription (hashed from provider, profile and
-/// account, moved on to the next free one on a clash). `None` for logins without data, and for
-/// all of them while at most one has data: a lone subscription keeps the accent colour.
+/// The service family of a provider id: "claude" (anthropic, pi-sub-anthropic), "chatgpt"
+/// (openai, openai-codex), else the provider itself.
+pub fn family_of(provider: &str) -> String {
+    let p = provider.to_lowercase();
+    if p.is_empty() || p.contains("anthropic") || p.contains("claude") {
+        "claude".into()
+    } else if p.contains("openai") || p.contains("chatgpt") || p.contains("codex") {
+        "chatgpt".into()
+    } else {
+        p
+    }
+}
+
+/// The family of a model id ("anthropic/claude-opus-5-5", "gpt-5").
+pub fn model_family(model: &str) -> String {
+    if let Some((p, _)) = model.split_once('/') {
+        return family_of(p);
+    }
+    let m = model.to_lowercase();
+    if m.starts_with("claude") {
+        "claude".into()
+    } else if m.starts_with("gpt") || m.starts_with("codex") || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit())) {
+        "chatgpt".into()
+    } else {
+        "other".into()
+    }
+}
+
+/// "Claude", "ChatGPT", else the family capitalised.
+pub fn family_name(family: &str) -> String {
+    match family {
+        "claude" => "Claude".into(),
+        "chatgpt" => "ChatGPT".into(),
+        f => capital(f),
+    }
+}
+
+fn login_family(l: &SubscriptionLimits) -> String {
+    match l.service.as_str() {
+        s @ ("claude" | "chatgpt") => s.into(),
+        _ => family_of(&l.provider),
+    }
+}
+
+/// The colour key: service family and profile, shared by a subscription and its API spend.
+fn colour_key(family: &str, profile: &str) -> String {
+    format!("{family}|{profile}")
+}
+
+const PALETTE_N: usize = 6;
+
+/// Hash a key to a palette slot (FNV-1a: fixed across runs, unlike the std hasher), moved on to
+/// the next free one on a clash.
+fn slot(key: &str, taken: &[usize]) -> usize {
+    let h = key.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    let mut i = (h % PALETTE_N as u64) as usize;
+    for _ in 0..PALETTE_N {
+        if !taken.contains(&i) {
+            break;
+        }
+        i = (i + 1) % PALETTE_N;
+    }
+    i
+}
+
+/// The slot of each distinct colour key among the logins with data.
+fn slots(logins: &[SubscriptionLimits]) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for l in logins.iter().filter(|l| has_data(l)) {
+        let key = colour_key(&login_family(l), &l.profile_id);
+        if !out.iter().any(|(k, _)| *k == key) {
+            let taken: Vec<usize> = out.iter().map(|(_, i)| *i).collect();
+            let i = slot(&key, &taken);
+            out.push((key, i));
+        }
+    }
+    out
+}
+
+/// A palette index per login, stable for a service family and profile (hashed, moved on to the
+/// next free one on a clash). `None` for logins without data, and for all of them while at most
+/// one has data: a lone subscription keeps the accent colour.
 /// The footer and the Costs card both call this on the same logins, so the colours agree.
 pub fn hues(logins: &[SubscriptionLimits]) -> Vec<Option<usize>> {
-    const N: usize = 6;
     if logins.iter().filter(|l| has_data(l)).count() < 2 {
         return vec![None; logins.len()];
     }
-    let mut taken = [false; N];
+    let map = slots(logins);
     logins
         .iter()
         .map(|l| {
-            if !has_data(l) {
-                return None;
-            }
-            let key = format!("{}|{}|{}", l.provider, l.profile_id, l.account.as_deref().unwrap_or(""));
-            // FNV-1a: fixed across runs, unlike the std hasher.
-            let h = key.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
-            let mut i = (h % N as u64) as usize;
-            for _ in 0..N {
-                if !taken[i] {
-                    break;
-                }
-                i = (i + 1) % N;
-            }
-            taken[i] = true;
-            Some(i)
+            let key = colour_key(&login_family(l), &l.profile_id);
+            has_data(l).then(|| map.iter().find(|(k, _)| *k == key).map(|(_, i)| *i)).flatten()
         })
         .collect()
+}
+
+/// The colour of a family's API spend on a profile: its subscription's, when there is one.
+pub fn spend_hue(logins: &[SubscriptionLimits], family: &str, profile: &str) -> Option<usize> {
+    let key = colour_key(family, profile);
+    let data: Vec<&SubscriptionLimits> = logins.iter().filter(|l| has_data(l)).collect();
+    if data.len() < 2 {
+        // A lone bar is in the accent colour: its own spend matches it, other spend gets a slot.
+        return (!data.iter().any(|l| colour_key(&login_family(l), &l.profile_id) == key)).then(|| slot(&key, &[]));
+    }
+    let map = slots(logins);
+    if let Some((_, i)) = map.iter().find(|(k, _)| *k == key) {
+        return Some(*i);
+    }
+    let taken: Vec<usize> = map.iter().map(|(_, i)| *i).collect();
+    Some(slot(&key, &taken))
+}
+
+/// One API-spend figure in the footer: a service family's spend on Main over `SPEND_RANGE`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spend {
+    pub hue: Option<usize>,
+    /// "$1.20"
+    pub text: String,
+    /// "Claude API · Main: $1.20 (7d)"
+    pub tip: String,
 }
 
 /// The window a login's bar shows: its tightest weekly one, else its most used.
@@ -352,6 +445,11 @@ fn main_window<'a>(main: &[&'a SubscriptionLimits]) -> Option<&'a SubscriptionWi
 
 /// The footer's glance for what is known of the limits and Main's spend (`spend_usd`).
 pub fn glance(limits: Known, spend_usd: Option<f64>, now_ms: i64, offset: i64) -> Glance {
+    glance_split(limits, spend_usd, &[], now_ms, offset)
+}
+
+/// `glance` with Main's API spend per service family (`api_by_family`).
+pub fn glance_split(limits: Known, spend_usd: Option<f64>, split: &[(String, f64)], now_ms: i64, offset: i64) -> Glance {
     let logins: &[SubscriptionLimits] = match limits {
         Known::Read(l) => &l.logins,
         _ => &[],
@@ -447,7 +545,31 @@ pub fn glance(limits: Known, spend_usd: Option<f64>, now_ms: i64, offset: i64) -
         }
     }
     let card = Card { sections, spend: spend.clone() };
-    Glance { pace: main_pace, level, line, short, spend, others: (!others.is_empty()).then(|| others.join(" · ")), bars, card }
+    let spends = split
+        .iter()
+        .filter(|(_, usd)| *usd >= 0.005)
+        .map(|(family, usd)| {
+            let text = crate::costs::usd(*usd);
+            Spend { hue: spend_hue(logins, family, MAIN_PROFILE), tip: format!("{} API · Main: {text} ({SPEND_LABEL})", family_name(family)), text }
+        })
+        .collect();
+    Glance { pace: main_pace, level, line, short, spend, others: (!others.is_empty()).then(|| others.join(" · ")), bars, spends, card }
+}
+
+/// Main's API spend per service family from a `usage.summary` narrowed to Main (largest first).
+pub fn api_by_family(r: &UsageSummaryResult) -> Vec<(String, f64)> {
+    let mut out: Vec<(String, f64)> = Vec::new();
+    for m in &r.by_model {
+        let t = &m.totals;
+        let usd = (t.cost_usd - t.subscription_usd.unwrap_or(0.0).clamp(0.0, t.cost_usd)).max(0.0);
+        let f = model_family(&m.model);
+        match out.iter_mut().find(|(k, _)| *k == f) {
+            Some((_, v)) => *v += usd,
+            None => out.push((f, usd)),
+        }
+    }
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    out
 }
 
 /// Main's spend at API rates from a `usage.summary` for Main: its `byProfile` row, else the total
@@ -499,6 +621,7 @@ impl App {
             // A failed read keeps the last figure (an older helmd never has one).
             if let Some(r) = reply.ok().and_then(|v| serde_json::from_value::<UsageSummaryResult>(v).ok()) {
                 s.costs.personal_usd = personal_api_usd(&r);
+                s.costs.personal_split = api_by_family(&r);
             }
         });
     }
@@ -688,6 +811,25 @@ mod tests {
         warp["windows"][0]["utilization"] = json!(96.5);
         let l = limits(json!({ "logins": [warp, main] }));
         assert_eq!(glance(Known::Read(&l), None, NOW, 0).others.as_deref(), Some("Warp 3% left"));
+    }
+
+    #[test]
+    fn api_spend_shares_its_subscriptions_colour() {
+        let mut warp = login("warp", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 5, "resetsAt": at(DAY_MS) }]));
+        warp["provider"] = json!("anthropic");
+        let mut main = login("main", "ok", json!([{ "id": "seven_day", "label": "weekly", "utilization": 5, "resetsAt": at(DAY_MS) }]));
+        main["provider"] = json!("pi-sub-anthropic");
+        let l = limits(json!({ "logins": [main, warp] }));
+        let h = hues(&l.logins);
+        assert_eq!(spend_hue(&l.logins, "claude", MAIN_PROFILE), h[0]);
+        assert_eq!(spend_hue(&l.logins, "claude", "warp"), h[1]);
+        assert_ne!(h[0], h[1]);
+        assert_eq!(model_family("anthropic/claude-opus-5-5"), "claude");
+        assert_eq!(model_family("openai-codex/gpt-5"), "chatgpt");
+        let split = [("claude".to_string(), 1.2), ("chatgpt".to_string(), 0.0)];
+        let g = glance_split(Known::Read(&l), Some(1.2), &split, NOW, 0);
+        assert_eq!(g.spends.len(), 1);
+        assert_eq!((g.spends[0].text.as_str(), g.spends[0].tip.as_str()), ("$1.20", "Claude API · Main: $1.20 (7d)"));
     }
 
     #[test]
