@@ -187,6 +187,8 @@ pub struct NodeNotes {
 }
 
 impl NodeNotes {
+    /// The drafts, and the questions asked on this version (sent, but their card still sits
+    /// beside the passage, so the node must carry the light it is level with).
     pub fn of(s: &App) -> NodeNotes {
         let Some(p) = s.artifacts.panel.as_ref() else { return NodeNotes::default() };
         let Some((.., shown, src)) = commentable(p) else { return NodeNotes::default() };
@@ -195,7 +197,7 @@ impl NodeNotes {
         let mut drafts: Vec<_> = n
             .comments
             .iter()
-            .filter(|c| c.sent_at.is_none() && c.version == shown)
+            .filter(|c| (c.sent_at.is_none() || c.is_question()) && c.version == shown)
             .filter_map(|c| {
                 let a = c.anchor.as_ref()?;
                 let current = n.current.as_deref() == Some(c.id.as_str()) || editing == Some(c.id.as_str());
