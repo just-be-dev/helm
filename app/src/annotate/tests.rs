@@ -760,3 +760,22 @@ fn clicking_a_node_comments_on_it() {
     let sent = serde_json::to_string(&notes(&rt).comments[0].anchor).unwrap();
     assert!(sent.contains(D_LABEL), "{sent}");
 }
+
+/// A question asked on a diagram node keeps its light once sent (its card sits level with the
+/// light in the margin; without one the card was pushed far below the document, out of reach).
+#[test]
+fn a_sent_node_question_keeps_its_light() {
+    let mut rt = node_app();
+    click(&mut rt, NODE_D);
+    rt.paste("Why this name?");
+    frames(&mut rt);
+    press(&mut rt, "comment-add");
+    let id = notes(&rt).comments[0].id.clone();
+    rt.update(|s, _| {
+        let c = &mut s.artifacts.panel.as_mut().unwrap().notes.comments[0];
+        c.kind = Some("question".into());
+        c.sent_at = Some("2026-12-16T16:55:43Z".into());
+    });
+    settle(&mut rt);
+    assert!(rt.find(&highlight_key(&id)).is_some(), "the sent question still lights its node");
+}
