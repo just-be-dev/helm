@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod activity;
+mod agent_order;
 mod agent_settings;
 mod allowance;
 mod annotate;
@@ -256,6 +257,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("dispatch-thinking", sample::dispatch_thinking),
     scene("avatars-dithered", sample::avatars_dithered),
     scene("avatars-letters", sample::avatars_letters),
+    scene("agents-recent", sample::agents_recent),
     scene("usage-pace", sample::usage_pace),
     scene("usage-low", sample::usage_low),
     scene("usage-unused", sample::usage_unused),

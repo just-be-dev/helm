@@ -109,6 +109,7 @@ impl App {
         s.inspector = old.inspector;
         s.win_w = old.win_w;
         s.agents_collapsed = old.agents_collapsed;
+        s.agent_sort_recent = old.agent_sort_recent;
         s.icon_only = old.icon_only;
         s.feed.transcript = old.feed.transcript;
         // Drafts.

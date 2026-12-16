@@ -28,7 +28,7 @@ pub struct ArchiveConfirm {
 pub fn consequences(name: &str) -> String {
     format!(
         "{name}'s running threads stop and it leaves the sidebar. Its Drive, threads and worktrees are kept. \
-         Restore it any time: right-click the Captains header, use Settings → Archived captains, or /agent unarchive."
+         Restore it any time: right-click the Agents header, use Settings → Archived captains, or /agent unarchive."
     )
 }
 
@@ -88,7 +88,7 @@ impl App {
             Ok(_) => {
                 s.archive = None;
                 s.agent_archived(&id);
-                s.set_notice(Notice::success(format!("Archived {name}. Restore it from the Captains header's menu or Settings.")));
+                s.set_notice(Notice::success(format!("Archived {name}. Restore it from the Agents header's menu or Settings.")));
                 s.refresh_status();
                 s.refresh_roster();
             }

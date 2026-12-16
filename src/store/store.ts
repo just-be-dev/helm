@@ -539,6 +539,15 @@ export class HelmStore {
 		if (own?.state === "error" && own.error) entry.agentThreadError = own.error;
 		const taskCounts = this.taskCounts(agent.id);
 		if (taskCounts) entry.taskCounts = taskCounts;
+		// Messages, replies and reports all touch a thread (`lastTurnAt`/`updatedAt`); a digest change touches the digest.
+		const times = [
+			entry.digest.updatedAt,
+			...threads.flatMap((t) => [t.lastTurnAt, t.updatedAt]),
+			own?.lastTurnAt,
+			own?.updatedAt,
+		];
+		const latest = times.filter((t): t is string => !!t).reduce((a, b) => (b > a ? b : a), "");
+		if (latest) entry.lastActivityAt = latest;
 		return entry;
 	}
 

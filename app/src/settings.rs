@@ -218,6 +218,11 @@ impl App {
             self.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone().unwrap_or_default()));
         }
         crate::avatar::set_style(crate::avatar::Style::from_setting(result.avatars.as_deref().unwrap_or("dithered")));
+        let recent = result.agent_sort.as_deref() != Some("name");
+        if recent != self.agent_sort_recent {
+            self.agent_sort_recent = recent;
+            self.reorder_agents(true);
+        }
         self.notifier.set_off(result.notifications_off.iter().cloned());
         self.sounds.enabled = result.sounds.as_deref() != Some("off");
         self.sounds.volume = crate::sound::Volume::from_setting(result.sound_volume.as_deref().unwrap_or("medium"));

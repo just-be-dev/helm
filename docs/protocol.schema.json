@@ -1419,6 +1419,9 @@
 				},
 				"taskCounts": {
 					"$ref": "#/$defs/TaskCounts"
+				},
+				"lastActivityAt": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -2005,6 +2008,9 @@
 						"avatars": {
 							"type": "string"
 						},
+						"agentSort": {
+							"type": "string"
+						},
 						"notificationsOff": {
 							"type": "array",
 							"items": {
@@ -2026,6 +2032,7 @@
 					},
 					"required": [
 						"avatars",
+						"agentSort",
 						"notificationsOff",
 						"sounds",
 						"soundVolume",
@@ -6207,6 +6214,9 @@
 				"avatars": {
 					"type": "string"
 				},
+				"agentSort": {
+					"type": "string"
+				},
 				"notificationsOff": {
 					"type": "array",
 					"items": {
@@ -6258,6 +6268,9 @@
 			"type": "object",
 			"properties": {
 				"avatars": {
+					"type": "string"
+				},
+				"agentSort": {
 					"type": "string"
 				},
 				"notificationsOff": {
@@ -6400,6 +6413,9 @@
 					"type": "string"
 				},
 				"avatars": {
+					"type": "string"
+				},
+				"agentSort": {
 					"type": "string"
 				},
 				"notificationsOff": {
@@ -17051,6 +17067,9 @@
 					"type": "object",
 					"properties": {
 						"avatars": {
+							"type": "string"
+						},
+						"agentSort": {
 							"type": "string"
 						},
 						"notificationsOff": {

@@ -148,6 +148,12 @@ pub struct App {
     /// Orchestrator transcript blocks (thinking) the user opened or closed against their default.
     pub dispatch_toggled: std::collections::HashSet<String>,
     pub agents_collapsed: bool,
+    /// The sidebar lists agents by recent activity (`app.agentSort`), not by name.
+    pub agent_sort_recent: bool,
+    /// Agent ids in the order the sidebar shows them; see `agent_order.rs`.
+    pub agent_order: Vec<String>,
+    /// The pointer is over the sidebar's agent list: its order is held.
+    pub sidebar_hover: bool,
     /// The `icon` scene: draw only the app icon (`mise run app:icon` renders Helm.icns from it).
     pub icon_only: bool,
     /// Orchestrator as a feed (`feed.rs`): the transcript toggle and the rows opened into cards.
@@ -272,6 +278,9 @@ impl Default for App {
             win_w: 0.0,
             dispatch_toggled: Default::default(),
             agents_collapsed: false,
+            agent_sort_recent: true,
+            agent_order: Vec::new(),
+            sidebar_hover: false,
             icon_only: false,
             feed: Default::default(),
             settings: Default::default(),
@@ -687,6 +696,7 @@ impl App {
                     s.cue(crate::sound::Cue::NeedArrived);
                 }
                 s.status = Some(status);
+                s.reorder_agents(false);
                 s.notify_status();
                 s.reattach_runs();
             }

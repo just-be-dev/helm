@@ -60,6 +60,7 @@ fn connected(s: &mut App) {
         daemon: Box::new(DaemonInfo { pid: 4242, version: "0.1.0".into(), home: "/Users/you/.helm".into(), ..Default::default() }),
     };
     s.status = Some(status());
+    s.reorder_agents(true);
     s.needs_history = Some(Default::default());
     s.dispatch = DispatchHostState { status: "ready".into(), ..Default::default() };
     s.dispatch.status_lines.insert("helm-router".into(), "→ Docs (addressed)".into());
@@ -3707,6 +3708,18 @@ pub fn avatars_dithered(s: &mut App) {
 pub fn avatars_letters(s: &mut App) {
     crate::avatar::set_style(crate::avatar::Style::Letter);
     dispatch(s);
+}
+
+/// Agents sorted by recent activity (the default): Ops, then Docs, then Board; the sort button
+/// is in the Agents header.
+pub fn agents_recent(s: &mut App) {
+    dispatch(s);
+    if let Some(st) = s.status.as_mut() {
+        for (i, c) in st.agents.iter_mut().enumerate() {
+            c.last_activity_at = Some(["2026-11-24T17:00:00Z", "2026-11-24T17:20:00Z", "2026-11-24T17:40:00Z"][i % 3].into());
+        }
+    }
+    s.reorder_agents(true);
 }
 
 /// Pull requests (`Digest.pullRequests`): chips in the sidebar rows (Board: review comments and

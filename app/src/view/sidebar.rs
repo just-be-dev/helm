@@ -7,9 +7,16 @@ use crate::state::{App, View};
 use crate::ui;
 use crate::view::CHAT;
 use crate::view::dot;
+use rune::Icon;
 use rune::{Color, El, col, row, text};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SidebarSection};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+
+static SORT: Icon = Icon {
+    name: "helm-sort",
+    view: 16.0,
+    body: r#"<path d="M4 5H12M5.5 8H10.5M7 11H9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/>"#,
+};
 
 pub(super) fn sidebar(s: &App, k: &Kit) -> El {
     let dispatch_detail = if s.dispatch.busy {
@@ -39,16 +46,31 @@ pub(super) fn sidebar(s: &App, k: &Kit) -> El {
     } else if !s.dispatch.dialogs.is_empty() || open_needs > 0 {
         dispatch = dispatch.status(RowStatus::Attention);
     }
-    let agents: Vec<&AgentDigest> = s.status.as_ref().map(|st| st.agents.iter().filter(|c| c.state != "archived").collect()).unwrap_or_default();
+    let agents: Vec<&AgentDigest> = s.ordered_agents();
     let rows = agents.iter().map(|c| agent_row(s, k, c));
-    let section = SidebarSection::new("Captains")
+    let section = SidebarSection::new("Agents")
         .key("agents")
+        .action(
+            IconButton::new(&SORT)
+                .variant(IconButtonVariant::GhostMuted)
+                .label("Sort agents")
+                .help(if s.agent_sort_recent { "Sorted by recent activity" } else { "Sorted by name" })
+                .build(k)
+                .key("agents-sort")
+                .on_press(|s: &mut App, tx: &mut rune::Tx| crate::menus::open(s, &crate::menus::Target::AgentSort, "agents-sort", tx)),
+        )
         .count(agents.len())
         .collapsed(s.agents_collapsed)
         .on_toggle(|s: &mut App, _| s.agents_collapsed = !s.agents_collapsed)
         .rows(rows);
     // Right-click the section (its header) to restore archived agents.
-    let section = crate::menus::with_menu(section.build(k), crate::menus::Target::Agents);
+    let section = crate::menus::with_menu(section.build(k), crate::menus::Target::Agents).on_hover_change(|s: &mut App, inside, _| {
+        s.sidebar_hover = inside;
+        // The pointer left: apply the reorder that was held back.
+        if !inside {
+            s.reorder_agents(false);
+        }
+    });
     Sidebar::new()
         .label("Helm")
         .inset(0.0)

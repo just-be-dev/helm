@@ -67,6 +67,7 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			projectsRoot: ctx.config().projects.root,
 			projectsRootEffective: effectiveProjectsRoot(ctx.config().projects.root) ?? "",
 			avatars: ctx.config().app.avatars,
+			agentSort: ctx.config().app.agentSort,
 			notificationsOff: [...ctx.config().app.notificationsOff],
 			sounds: ctx.config().app.sounds ? "on" : "off",
 			soundVolume: ctx.config().app.soundVolume,
@@ -120,6 +121,10 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			if (avatars !== undefined && avatars !== "dithered" && avatars !== "letters") {
 				throw invalidParams('avatars must be "dithered" or "letters"');
 			}
+			const agentSort = params.agentSort;
+			if (agentSort !== undefined && agentSort !== "recent" && agentSort !== "name") {
+				throw invalidParams('agentSort must be "recent" or "name"');
+			}
 			const { sounds, soundVolume } = params;
 			if (sounds !== undefined && sounds !== "on" && sounds !== "off")
 				throw invalidParams('sounds must be "on" or "off"');
@@ -134,6 +139,7 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			updateApp(
 				(next) => {
 					if (avatars) next.avatars = avatars;
+					if (agentSort) next.agentSort = agentSort;
 					if (off !== undefined) next.notificationsOff = off;
 					if (sounds !== undefined) next.sounds = sounds === "on";
 					if (soundVolume !== undefined) next.soundVolume = soundVolume;

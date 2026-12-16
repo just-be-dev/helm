@@ -21,6 +21,8 @@ pub enum Target {
     Agent(String),
     /// The sidebar's "Agents" section header: restoring archived agents.
     Agents,
+    /// The sidebar's sort button: Recent activity or Name.
+    AgentSort,
 }
 
 /// Item ids. A restore item is `restore:<agentId>`.
@@ -33,6 +35,8 @@ pub mod item {
     pub const ARCHIVE: &str = "archive";
     pub const COSTS: &str = "costs";
     pub const RESTORE: &str = "restore:";
+    pub const SORT_RECENT: &str = "sort-recent";
+    pub const SORT_NAME: &str = "sort-name";
     pub const NONE_ARCHIVED: &str = "none-archived";
 }
 
@@ -76,6 +80,9 @@ pub fn menu(s: &App, target: &Target) -> Option<PopupMenu> {
                 .separator()
                 .item(PopupItem::new(item::ARCHIVE, "Archive captain…").symbol("archivebox").enabled(connected))
         }
+        Target::AgentSort => PopupMenu::new()
+            .item(PopupItem::new(item::SORT_RECENT, "Recent activity").checked(s.agent_sort_recent))
+            .item(PopupItem::new(item::SORT_NAME, "Name").checked(!s.agent_sort_recent)),
         Target::Agents => {
             let archived = crate::archive::archived(s);
             if archived.is_empty() {
@@ -116,6 +123,11 @@ pub fn pick(s: &mut App, target: &Target, id: &str, tx: &mut Tx) {
                 s.set_notice(crate::notice::Notice::success(format!("Copied “{cid}”.")));
             }
             item::ARCHIVE => s.ask_archive(cid),
+            _ => {}
+        },
+        Target::AgentSort => match id {
+            item::SORT_RECENT => s.set_agent_sort(true),
+            item::SORT_NAME => s.set_agent_sort(false),
             _ => {}
         },
         Target::Agents => {

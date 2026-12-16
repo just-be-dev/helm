@@ -260,6 +260,8 @@ export const HelmConfigFile = MutableStruct({
 		MutableStruct({
 			/** Agent avatars: "dithered" (default, a mirrored dot pattern) or "letters". */
 			avatars: Schema.optionalKey(Schema.String),
+			/** Sidebar agent order: "recent" (default, latest activity first) or "name". */
+			agentSort: Schema.optionalKey(Schema.String),
 			/** Desktop notifications the app does not post: kinds by name, or "all" for the master switch. */
 			notificationsOff: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 			/** Sound effects in the app: on (default) or off. */
@@ -460,6 +462,7 @@ export const HelmConfig = MutableStruct({
 	/** See `HelmConfigFile.app`. */
 	app: MutableStruct({
 		avatars: Schema.String,
+		agentSort: Schema.String,
 		notificationsOff: Schema.mutable(Schema.Array(Schema.String)),
 		sounds: Schema.Boolean,
 		soundVolume: Schema.String,
@@ -613,7 +616,14 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	},
 	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
 	projects: { root: "" },
-	app: { avatars: "dithered", notificationsOff: [], sounds: true, soundVolume: "medium", soundMap: {} },
+	app: {
+		avatars: "dithered",
+		agentSort: "recent",
+		notificationsOff: [],
+		sounds: true,
+		soundVolume: "medium",
+		soundMap: {},
+	},
 	cloudflare: { oauth: { clientId: "", scopes: [], redirectUri: "" } },
 	dev: {
 		liveReload: true,
@@ -1038,6 +1048,14 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 			(v): v is string => v === "dithered" || v === "letters",
 			(v) => {
 				config.app.avatars = v;
+			},
+		);
+		take(
+			"app.agentSort",
+			app.agentSort,
+			(v): v is string => v === "recent" || v === "name",
+			(v) => {
+				config.app.agentSort = v;
 			},
 		);
 		take("app.notificationsOff", app.notificationsOff, isStringArray, (v) => {

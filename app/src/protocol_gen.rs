@@ -59,6 +59,7 @@ pub struct AgentDigest {
     pub agent_waiting_for_network: bool,
     pub agent_thread_error: Option<String>,
     pub task_counts: BTreeMap<String, u32>,
+    pub last_activity_at: Option<String>,
 }
 
 /// `AgentGetResult`.
@@ -1360,6 +1361,7 @@ pub struct SettingsGetResult {
     pub projects_root: Option<String>,
     pub projects_root_effective: Option<String>,
     pub avatars: Option<String>,
+    pub agent_sort: Option<String>,
     pub notifications_off: Vec<String>,
     pub sounds: Option<String>,
     pub sound_volume: Option<String>,

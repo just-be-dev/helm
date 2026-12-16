@@ -821,6 +821,8 @@ export const AgentDigest = MutableStruct({
 	agentThreadError: Schema.optionalKey(Schema.String),
 	/** The agent's tasks by phase, done and cancelled left out (docs/design/tasks.md). Absent when it has none. */
 	taskCounts: Schema.optionalKey(TaskCounts),
+	/** Latest of the agent's thread turns, thread updates and digest change (ISO time). Absent when none is known. */
+	lastActivityAt: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "AgentDigest" });
 export interface AgentDigest extends Schema.Schema.Type<typeof AgentDigest> {}
 

@@ -134,6 +134,8 @@ export const SettingsGetResult = MutableStruct({
 	projectsRootEffective: Schema.optionalKey(Schema.String),
 	/** The app's avatar style, `app.avatars` ("dithered" or "letters"). */
 	avatars: Schema.optionalKey(Schema.String),
+	/** `app.agentSort`: the sidebar's agent order, "recent" (default) or "name". */
+	agentSort: Schema.optionalKey(Schema.String),
 	/** `app.notificationsOff`: the desktop notifications the app does not post (kinds, or "all"). */
 	notificationsOff: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** `app.sounds`: the app's sound effects, "on" (default) or "off". */
@@ -158,6 +160,8 @@ export interface SettingsSetProjectsRootParams extends Schema.Schema.Type<typeof
 export const SettingsSetAppParams = MutableStruct({
 	/** `app.avatars`: "dithered" or "letters". */
 	avatars: Schema.optionalKey(Schema.String),
+	/** `app.agentSort`: "recent" or "name". */
+	agentSort: Schema.optionalKey(Schema.String),
 	/** `app.notificationsOff`: replaces the list. */
 	notificationsOff: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** `app.sounds`: sound effects "on" or "off". */
