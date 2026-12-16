@@ -279,4 +279,21 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.state.thread.is_some(), "Esc while typing does not close the thread panel");
     }
+
+    #[test]
+    fn an_image_tool_result_shows_when_open_and_opens_the_lightbox() {
+        let mut s = App::default();
+        crate::sample::thread_image(&mut s);
+        let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+        for i in 0..4 {
+            rt.frame(if i == 0 { 1.0 / 60.0 } else { 0.25 });
+        }
+        let (_, h) = rt.find("call-img-c1-img-0").expect("the image shows in the open call");
+        assert!(h > 0.0);
+        rt.update(|s, _| {
+            s.thread.as_mut().unwrap().toggled.remove("call-img-c1");
+        });
+        rt.frame(0.25);
+        assert!(rt.find("call-img-c1-img-0").is_none(), "a collapsed call shows no image");
+    }
 }

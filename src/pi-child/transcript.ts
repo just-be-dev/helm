@@ -5,6 +5,8 @@
  */
 
 import { readFileSync } from "node:fs";
+import type { ImageRef } from "../protocol/attachments.ts";
+import { storePiImage } from "../store/attachments.ts";
 import type { TranscriptItem, TranscriptToolCall } from "../protocol/model.ts";
 
 interface Entry {
@@ -74,7 +76,17 @@ function blocksText(content: unknown, toolCalls = false): string {
 	return parts.join("\n").trim();
 }
 
-function toItem(entry: Entry): TranscriptItem | undefined {
+/** The image blocks of a tool result, stored (once) under the attachments dir so clients show them by reference. */
+function toolImages(content: unknown, dir: string | undefined): ImageRef[] {
+	if (!dir) return [];
+	return blocksOf(content).flatMap((b) => {
+		if (b?.type !== "image") return [];
+		const ref = storePiImage(dir, b);
+		return ref ? [ref] : [];
+	});
+}
+
+function toItem(entry: Entry, attachmentsDir?: string): TranscriptItem | undefined {
 	if (!entry.id) return undefined;
 	const base = { entryId: entry.id, timestamp: entry.timestamp ?? "" };
 	if (entry.type === "compaction" || entry.type === "branch_summary") {
@@ -113,6 +125,8 @@ function toItem(entry: Entry): TranscriptItem | undefined {
 			if (m.toolName) item.toolName = m.toolName;
 			if (m.isError) item.isError = true;
 			if (m.toolCallId) item.toolCallId = m.toolCallId;
+			const images = toolImages(m.content, attachmentsDir);
+			if (images.length > 0) item.images = images;
 			if (typeof m.durationMs === "number") item.durationMs = m.durationMs;
 			const patch = m.details?.patch ?? m.details?.diff;
 			if (typeof patch === "string" && patch)
@@ -136,6 +150,8 @@ export interface ReadTranscriptOptions {
 	sinceEntryId?: string;
 	/** Only entries before this entry id (older history, paging back). Unknown id: up to the end. */
 	beforeEntryId?: string;
+	/** Where to store images of tool results (`<HELM_HOME>/attachments`); without it they are left out. */
+	attachmentsDir?: string;
 	/** Keep the last N items. Default 50. */
 	limit?: number;
 	/** Truncate each item's text. Default 4000. */
@@ -174,7 +190,7 @@ export function readTranscript(sessionFile: string, options: ReadTranscriptOptio
 			// torn line
 		}
 	}
-	if (options.around) return readAround(entries, options.around, options.maxItemChars ?? 4000);
+	if (options.around) return readAround(entries, options.around, options.maxItemChars ?? 4000, options.attachmentsDir);
 	let start = 0;
 	if (options.sinceEntryId) {
 		const index = entries.findIndex((e) => e.id === options.sinceEntryId);
@@ -189,7 +205,7 @@ export function readTranscript(sessionFile: string, options: ReadTranscriptOptio
 	const max = options.maxItemChars ?? 4000;
 	const items = entries
 		.slice(start, end)
-		.map(toItem)
+		.map((e) => toItem(e, options.attachmentsDir))
 		.filter(isShown)
 		.map((item) => capItem(item, Math.max(max, TOOL_TEXT_MAX_CHARS), max));
 	const limited = items.slice(-(options.limit ?? 50));
@@ -217,12 +233,13 @@ function readAround(
 	entries: Entry[],
 	around: { entryId: string; before: number; after: number },
 	max: number,
+	attachmentsDir?: string,
 ): ReadTranscriptResult {
 	const target = entries.findIndex((e) => e.id === around.entryId);
 	if (target < 0) return { items: [] };
 	const shown: Array<{ index: number; item: TranscriptItem }> = [];
 	entries.forEach((entry, index) => {
-		const item = toItem(entry);
+		const item = toItem(entry, attachmentsDir);
 		if (isShown(item)) shown.push({ index, item });
 	});
 	let anchor = shown.findIndex((s) => s.index >= target);

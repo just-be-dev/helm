@@ -333,6 +333,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("viewer", sample::viewer),
     scene("thread", sample::thread),
     scene("thread-agent", sample::thread_agent),
+    scene("thread-image", sample::thread_image),
     scene("thread-table", sample::thread_table),
     scene("long", sample::long),
     scene("long-modals", sample::long_modals),

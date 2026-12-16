@@ -1351,7 +1351,10 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			if (full !== undefined) result.lastReplyFull = full;
 		}
 		if (!params.transcript) return result;
-		const options: Parameters<typeof readTranscript>[1] = { limit: params.limit ?? 50 };
+		const options: Parameters<typeof readTranscript>[1] = {
+			limit: params.limit ?? 50,
+			attachmentsDir: ctx.paths.attachments,
+		};
 		if (params.sinceEntryId) options.sinceEntryId = params.sinceEntryId;
 		if (params.beforeEntryId) options.beforeEntryId = params.beforeEntryId;
 		if (params.maxItemChars !== undefined && params.maxItemChars > 0)
