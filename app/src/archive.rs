@@ -106,7 +106,7 @@ impl App {
     pub fn agent_archived(&mut self, id: &str) {
         set_state(self, id, "archived");
         let showing = match &self.view {
-            View::Agent(c) | View::AgentSettings(c) => c == id,
+            View::Agent(c) | View::AgentSettings(c) | View::Characters(c) => c == id,
             _ => false,
         };
         let thread_of_it = self.thread.as_ref().and_then(|t| t.read.as_ref()).is_some_and(|r| r.thread.agent_id == id);

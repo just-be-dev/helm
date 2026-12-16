@@ -18,6 +18,7 @@ mod archive;
 mod artifacts;
 mod attach;
 mod avatar;
+mod characters;
 mod client;
 mod command;
 mod commits;
@@ -257,6 +258,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("dispatch-thinking", sample::dispatch_thinking),
     scene("avatars-pixel", sample::avatars_pixel),
     scene("avatars-letters", sample::avatars_letters),
+    scene("characters", sample::characters).size(1180, 1400),
+    scene("characters-creator", sample::characters_creator),
     scene("agents-recent", sample::agents_recent),
     scene("usage-pace", sample::usage_pace),
     scene("usage-low", sample::usage_low),

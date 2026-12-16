@@ -20,7 +20,9 @@ use serde_json::json;
 
 use crate::protocol::AgentDigest;
 use crate::state::App;
-pub use sprite::{Pose, S, Sprite, Traits};
+pub use sprite::{BODIES, FACES, HAIRS, PALETTES, Pose, S, Sprite, Traits, fnv};
+/// Every hat and item the creator offers (the fallback below keeps its own short lists).
+pub use sprite::{HATS as ALL_HATS, ITEMS as ALL_ITEMS};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Style {
@@ -71,7 +73,16 @@ impl Spec {
         let mut spec = Spec::named(&c.name);
         spec.seed = a.map_or(0, |a| a.seed.max(0.0) as u64);
         if let Some(t) = a.and_then(|a| a.traits.as_ref()) {
-            spec.traits = Traits { hat: t.hat.clone(), item: t.item.clone(), hue: t.hue as f32 };
+            let o = |v: &Option<String>| v.clone().unwrap_or_default();
+            spec.traits = Traits {
+                hat: t.hat.clone(),
+                item: t.item.clone(),
+                hue: t.hue as f32,
+                hair: o(&t.hair),
+                face: o(&t.face),
+                body: o(&t.body),
+                palette: o(&t.palette),
+            };
         }
         spec.working = c.running > 0;
         spec
@@ -84,6 +95,7 @@ impl Spec {
             hat: HATS[(h % HATS.len() as u64) as usize].into(),
             item: ITEMS[((h >> 8) % ITEMS.len() as u64) as usize].into(),
             hue: ((h >> 16) % 360) as f32,
+            ..Default::default()
         };
         Spec { name: name.to_string(), seed: 0, traits, working: false }
     }
@@ -169,7 +181,7 @@ thread_local! {
 /// The layers of `spec`, built once per name, seed, traits and state.
 fn frames(spec: &Spec) -> Rc<Frames> {
     let t = &spec.traits;
-    let key = format!("{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}", spec.name, spec.seed, t.hat, t.item, t.hue, spec.working);
+    let key = format!("{}\u{0}{}\u{0}{t:?}\u{0}{}", spec.name, spec.seed, spec.working);
     if let Some(f) = FRAMES.with_borrow(|m| m.get(&key).cloned()) {
         return f;
     }
@@ -285,10 +297,16 @@ mod tests {
         c.avatar = Some(crate::protocol::AgentAvatar {
             kind: "procedural".into(),
             seed: 3.0,
-            traits: Some(crate::protocol::AgentAvatarTraits { hat: "captain".into(), item: "wheel".into(), hue: 215.0 }),
+            traits: Some(crate::protocol::AgentAvatarTraits {
+                hat: "captain".into(),
+                item: "wheel".into(),
+                hue: 215.0,
+                face: Some("happy".into()),
+                ..Default::default()
+            }),
         });
         let s = Spec::of(&c);
-        assert_eq!((s.seed, s.traits.hat.as_str(), s.traits.hue), (3, "captain", 215.0));
+        assert_eq!((s.seed, s.traits.hat.as_str(), s.traits.hue, s.traits.face.as_str()), (3, "captain", 215.0, "happy"));
     }
 
     #[test]

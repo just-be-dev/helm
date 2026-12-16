@@ -3770,6 +3770,23 @@ pub fn avatars_pixel(s: &mut App) {
     }
     s.view = View::Agent("helm".into());
 }
+/// The character creator and gallery for Helm (from the agent header's Characters): the draft
+/// with a few creator traits set, many seeds of it, random remixes and every agent.
+pub fn characters(s: &mut App) {
+    avatars_pixel(s);
+    s.select(View::Characters("helm".into()));
+    s.characters.traits.face = "happy".into();
+    s.characters.traits.hair = "silver".into();
+    s.characters.traits.body = "cape".into();
+}
+
+/// The creator with the Hat dropdown open and the preview in its working loop.
+pub fn characters_creator(s: &mut App) {
+    characters(s);
+    s.characters.working = true;
+    s.characters.open = Some("hat");
+}
+
 pub fn avatars_letters(s: &mut App) {
     crate::avatar::set_style(crate::avatar::Style::Letter);
     dispatch(s);

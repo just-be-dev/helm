@@ -52,6 +52,10 @@ pub struct AgentAvatarTraits {
     pub hat: String,
     pub item: String,
     pub hue: f64,
+    pub hair: Option<String>,
+    pub face: Option<String>,
+    pub body: Option<String>,
+    pub palette: Option<String>,
 }
 
 /// `Agent.createdBy`.

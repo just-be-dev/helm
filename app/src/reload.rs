@@ -245,6 +245,7 @@ impl Restore {
             View::AgentSettings(id) => ("agent-settings", Some(id.clone())),
             View::Settings => ("settings", None),
             View::Costs => ("costs", None),
+            View::Characters(id) => ("characters", Some(id.clone())),
         };
         let images = s
             .attachments
@@ -300,6 +301,7 @@ impl Restore {
             ("agent-settings", Some(id)) => View::AgentSettings(id.clone()),
             ("settings", _) => View::Settings,
             ("costs", _) => View::Costs,
+            ("characters", Some(id)) => View::Characters(id.clone()),
             // "dispatch", and "bridge" (its name in a restore file from before the rename).
             _ => View::Dispatch,
         };

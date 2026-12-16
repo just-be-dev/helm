@@ -79,6 +79,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         View::AgentSettings(id) => crate::agent_settings::pane(s, k, id, &mut layer),
         View::Settings => crate::settings::settings_pane(s, k, &mut layer),
         View::Costs => crate::costs::costs_pane(s, k, &mut layer),
+        View::Characters(id) => crate::characters::pane(s, k, id, &mut layer),
     };
     let title = match &s.view {
         View::Dispatch => "Admiral".to_string(),
@@ -86,6 +87,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         View::AgentSettings(id) => agent_name(s, id),
         View::Settings => "Settings".to_string(),
         View::Costs => "Costs".to_string(),
+        View::Characters(id) => format!("{} · Characters", agent_name(s, id)),
     };
     let mut toolbar = Toolbar::new().title(title);
     if s.view == View::Dispatch {

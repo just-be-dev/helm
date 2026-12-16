@@ -54,5 +54,19 @@ describe("agent.avatar.set", () => {
 		await assert.rejects(
 			h.client.request("agent.avatar.set", { agentId: "board", avatar: { kind: "procedural", seed: -1 } }),
 		);
+
+		// The character creator's explicit traits override the keyword-derived ones.
+		const traits = {
+			hat: "catears",
+			item: "coffee",
+			hue: 120,
+			hair: "pink",
+			face: "happy",
+			body: "cape",
+			palette: "neon",
+		};
+		await h.client.request("agent.avatar.set", { agentId: "board", avatar: { kind: "procedural", seed: 4, traits } });
+		const made = (await h.client.request("status", {})).agents.find((a) => a.agentId === "board");
+		assert.deepEqual(made?.avatar, { kind: "procedural", seed: 4, traits });
 	});
 });

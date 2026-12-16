@@ -56,6 +56,8 @@ pub enum View {
     Settings,
     /// What the spend went to (`costs.rs`), from the sidebar's cost counter.
     Costs,
+    /// One agent's character creator and gallery (`characters.rs`), from its header.
+    Characters(String),
 }
 
 /// The assistant message the Orchestrator model is writing right now.
@@ -168,6 +170,7 @@ pub struct App {
     pub profiles: crate::profiles::Profiles,
     pub leases: crate::lease::Leases,
     pub agent_settings: crate::agent_settings::AgentSettings,
+    pub characters: crate::characters::Characters,
     /// The purpose being edited under the agent's name in its pane (`purpose.rs`).
     pub purpose_edit: Option<crate::purpose::PurposeEdit>,
     /// The Costs view's state (`costs.rs`).
@@ -286,6 +289,7 @@ impl Default for App {
             settings: Default::default(),
             sounds: Default::default(),
             agent_settings: Default::default(),
+            characters: Default::default(),
             purpose_edit: None,
             profiles: Default::default(),
             leases: Default::default(),
@@ -888,6 +892,9 @@ impl App {
 
     pub fn select(&mut self, view: View) {
         self.acted();
+        if let View::Characters(id) = &view {
+            self.characters.fill(id, self.status.as_ref());
+        }
         if let View::AgentSettings(id) = &view {
             let id = id.clone();
             if let Some(d) = self.agents.get(&id) {

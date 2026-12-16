@@ -802,11 +802,19 @@ export const TaskCounts = Schema.Record(TaskPhase, Schema.mutableKey(Schema.opti
 });
 export type TaskCounts = typeof TaskCounts.Type;
 
-/** The costume of a procedural avatar: a hat, a chest item and the outfit hue (degrees). Unknown names draw nothing. */
+/**
+ * The costume of a procedural avatar: a hat, a chest item and the outfit hue (degrees), and what
+ * the app's character creator adds: the hair colour, face, body and palette (absent: the seed's
+ * hair, the plain face, the regular body, the classic palette). Unknown names draw nothing.
+ */
 export const AgentAvatarTraits = MutableStruct({
 	hat: Schema.String,
 	item: Schema.String,
 	hue: Schema.Finite,
+	hair: Schema.optionalKey(Schema.String),
+	face: Schema.optionalKey(Schema.String),
+	body: Schema.optionalKey(Schema.String),
+	palette: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "AgentAvatarTraits" });
 export interface AgentAvatarTraits extends Schema.Schema.Type<typeof AgentAvatarTraits> {}
 

@@ -1392,6 +1392,18 @@
 				},
 				"hue": {
 					"type": "number"
+				},
+				"hair": {
+					"type": "string"
+				},
+				"face": {
+					"type": "string"
+				},
+				"body": {
+					"type": "string"
+				},
+				"palette": {
+					"type": "string"
 				}
 			},
 			"required": [

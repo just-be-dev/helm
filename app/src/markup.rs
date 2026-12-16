@@ -578,6 +578,7 @@ pub fn view_label(s: &App) -> String {
         View::AgentSettings(id) => format!("agent settings of {}", agent(id)),
         View::Settings => "Settings".to_string(),
         View::Costs => "Costs".to_string(),
+        View::Characters(id) => format!("characters of {}", agent(id)),
     };
     if let Some(t) = &s.thread
         && s.inspector.is_open()

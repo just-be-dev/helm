@@ -74,7 +74,7 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         let hint = match &s.view {
             View::Agent(id) => format!("sends /to {id}"),
             View::Dispatch => s.dispatch.status_lines.get("helm-router").cloned().unwrap_or_default(),
-            View::AgentSettings(id) => format!("sends /to {id}"),
+            View::AgentSettings(id) | View::Characters(id) => format!("sends /to {id}"),
             View::Settings | View::Costs => String::new(),
         };
         actions = actions.child(text(hint).font(k.ty.small).color(k.c.text_faint).truncate().grow(1.0).shrink());

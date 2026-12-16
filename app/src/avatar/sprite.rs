@@ -1,7 +1,9 @@
 //! The 16×16 pixel character generator, ported from `explorations/pixel-agents/procedural.py`:
 //! a front-view figure, mirrored, outlined, deterministic from `(name, seed, traits)`. The traits
 //! (hat, chest item, outfit hue) come from helmd (`src/store/avatar.ts`); the name and seed pick
-//! the skin and hair, and a seed above 0 also turns the outfit hue.
+//! the skin and hair, and a seed above 0 also turns the outfit hue. The later traits (hair colour,
+//! face, body, palette) are empty unless the character creator set them, and empty draws exactly
+//! what the generator drew before they existed.
 
 /// Sprite side in pixels.
 pub const S: usize = 16;
@@ -14,12 +16,61 @@ pub struct Sprite {
     pub px: [[Option<Rgba>; S]; S],
 }
 
-/// The hat, chest item and outfit hue (degrees). Unknown names draw nothing.
-#[derive(Clone, PartialEq, Debug)]
+/// The hat, chest item and outfit hue (degrees), and the optional hair colour, face, body and
+/// palette ("" = the seed's hair, the plain face, the regular body, the classic palette). Unknown
+/// names draw nothing.
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Traits {
     pub hat: String,
     pub item: String,
     pub hue: f32,
+    pub hair: String,
+    pub face: String,
+    pub body: String,
+    pub palette: String,
+}
+
+/// Every value of each trait, for the creator's dropdowns and Randomize (the first is the default).
+pub const HATS: &[&str] = &[
+    "none", "hair", "long", "bun", "curly", "spiky", "mohawk", "captain", "hardhat", "goggles", "wizard", "hood", "phones", "beanie", "cap",
+    "bandana", "tophat", "crown", "laurel", "halo", "horns", "antenna", "dogears", "catears", "blob", "monitor",
+];
+pub const HAIRS: &[&str] = &["", "black", "brown", "chestnut", "blonde", "ginger", "silver", "pink", "blue", "green"];
+pub const FACES: &[&str] = &["", "happy", "blush", "sleepy", "glasses", "shades", "eyepatch", "mustache", "beard"];
+pub const ITEMS: &[&str] = &[
+    "none", "tie", "gem", "star", "heart", "badge", "gear", "cube", "rune", "wheel", "scroll", "laptop", "wrench", "mic", "coffee", "book", "flower",
+    "lantern", "wand", "sword",
+];
+pub const BODIES: &[&str] = &["", "slim", "broad", "robe", "cape", "robot"];
+pub const PALETTES: &[&str] = &["", "pastel", "neon", "earth", "night", "mono"];
+/// The rare picks of Randomize (about one in eight each time).
+pub const RARE: &[(&str, &str)] = &[("body", "robot"), ("body", "cape"), ("hat", "catears"), ("hat", "halo")];
+
+impl Traits {
+    /// A whole costume from `seed`: every trait picked, the rare ones seldom.
+    pub fn random(seed: u64) -> Traits {
+        let mut r = Rng(seed.wrapping_mul(0xd1b5_4a32_d192_ed03) ^ 0x5eed);
+        let common = |xs: &[&'static str], r: &mut Rng| loop {
+            let v = r.pick(xs);
+            if !RARE.iter().any(|(_, x)| *x == v) {
+                break v;
+            }
+        };
+        let mut t = Traits {
+            hat: common(HATS, &mut r).into(),
+            item: r.pick(ITEMS).into(),
+            hue: (r.next() % 360) as f32,
+            hair: r.pick(HAIRS).into(),
+            face: r.pick(FACES).into(),
+            body: common(BODIES, &mut r).into(),
+            palette: r.pick(PALETTES).into(),
+        };
+        if r.next() % 8 == 0 {
+            let (k, v) = r.pick(RARE);
+            if k == "body" { t.body = v.into() } else { t.hat = v.into() }
+        }
+        t
+    }
 }
 
 /// Arms and eyes of one frame.
@@ -108,25 +159,71 @@ pub fn sprite(name: &str, seed: u64, t: &Traits, pose: Pose) -> Sprite {
     let skin = r.pick(&[(28.0, 0.55, 0.78), (25.0, 0.5, 0.66), (22.0, 0.45, 0.5), (20.0, 0.4, 0.36), (35.0, 0.6, 0.84)]);
     let skin = hsl(skin.0, skin.1, skin.2);
     let hair = r.pick(&[(25.0, 0.5, 0.2), (35.0, 0.6, 0.35), (48.0, 0.7, 0.55), (0.0, 0.0, 0.15), (10.0, 0.6, 0.4), (210.0, 0.1, 0.75)]);
-    let hair = hsl(hair.0, hair.1, hair.2);
+    let hair = match t.hair.as_str() {
+        "black" => hsl(0.0, 0.0, 0.13),
+        "brown" => hsl(25.0, 0.5, 0.24),
+        "chestnut" => hsl(15.0, 0.55, 0.33),
+        "blonde" => hsl(46.0, 0.75, 0.62),
+        "ginger" => hsl(18.0, 0.7, 0.45),
+        "silver" => hsl(210.0, 0.1, 0.78),
+        "pink" => hsl(330.0, 0.7, 0.68),
+        "blue" => hsl(205.0, 0.7, 0.5),
+        "green" => hsl(140.0, 0.5, 0.42),
+        _ => hsl(hair.0, hair.1, hair.2),
+    };
     let hue = if seed == 0 { t.hue } else { t.hue + 40.0 + (r.next() % 280) as f32 };
-    let accent = hsl(hue, 0.65, 0.55);
-    let accent_d = hsl(hue, 0.6, 0.38);
-    let accent_l = hsl(hue, 0.7, 0.75);
+    // The saturation and lightness of the main, dark and light outfit colours.
+    let [(sm, lm), (sd, ld), (sl, ll)] = match t.palette.as_str() {
+        "pastel" => [(0.55, 0.74), (0.5, 0.6), (0.6, 0.87)],
+        "neon" => [(1.0, 0.55), (0.95, 0.4), (1.0, 0.72)],
+        "earth" => [(0.35, 0.45), (0.32, 0.3), (0.38, 0.66)],
+        "night" => [(0.45, 0.32), (0.4, 0.2), (0.5, 0.58)],
+        "mono" => [(0.06, 0.55), (0.06, 0.34), (0.06, 0.8)],
+        _ => [(0.65, 0.55), (0.6, 0.38), (0.7, 0.75)],
+    };
+    let accent = hsl(hue, sm, lm);
+    let accent_d = hsl(hue, sd, ld);
+    let accent_l = hsl(hue, sl, ll);
     let (shirt, shirt_d) = (accent, accent_d);
-    let eye = rgb(24, 20, 40);
     let (metal, metal_d) = (rgb(190, 196, 205), rgb(120, 128, 140));
+    let body = t.body.as_str();
+    let robot = body == "robot";
+    let skin = if robot { metal } else { skin };
+    let eye = if robot { hsl(hue + 180.0, 0.9, 0.6) } else { rgb(24, 20, 40) };
     let gold = rgb(245, 200, 70);
     let white = rgb(245, 245, 245);
+    let ink = rgb(24, 20, 40);
     let mut g = Grid([[None; S]; S]);
     let (hat, item) = (t.hat.as_str(), t.item.as_str());
 
-    // Legs, torso, head (head rows 3-8, body 9-13, legs 14-15).
-    g.rect(4, 14, 6, 15, shirt_d);
-    g.rect(4, 9, 7, 13, shirt);
-    g.rect(4, 13, 7, 13, shirt_d);
+    // Legs, torso, head (head rows 3-8, body 9-13, legs 14-15). The arms sit outside the torso.
+    let (tx, arm) = match body {
+        "slim" => (5, 3),
+        "broad" => (3, 1),
+        _ => (4, 2),
+    };
+    if body == "cape" {
+        let (cape, cape_d) = (hsl(hue + 160.0, 0.65, 0.45), hsl(hue + 160.0, 0.6, 0.32));
+        g.rect(2, 9, 3, 15, cape);
+        g.rect(1, 11, 1, 15, cape);
+        g.rect(1, 15, 3, 15, cape_d);
+    }
+    if body == "robe" {
+        g.rect(4, 9, 7, 15, shirt);
+        g.rect(3, 14, 3, 15, shirt);
+        g.rect(3, 15, 7, 15, shirt_d);
+        g.rect(7, 9, 7, 15, shirt_d);
+    } else {
+        g.rect(tx, 14, 6, 15, if robot { metal_d } else { shirt_d });
+        g.rect(tx, 9, 7, 13, shirt);
+        g.rect(tx, 13, 7, 13, shirt_d);
+    }
+    if robot {
+        g.rect(6, 10, 7, 10, metal_d);
+        g.rect(2, 6, 2, 6, metal_d);
+    }
     // Arms: a raised arm is one pixel higher (the "working" tick).
-    for (x0, up) in [(2, matches!(pose, Pose::LeftUp)), (12, matches!(pose, Pose::RightUp | Pose::RightUpBlink))] {
+    for (x0, up) in [(arm, matches!(pose, Pose::LeftUp)), (S as i32 - 2 - arm, matches!(pose, Pose::RightUp | Pose::RightUpBlink))] {
         let top = if up { 9 } else { 10 };
         g.block(x0, top, x0 + 1, top + 2, shirt);
         g.block(x0, top + 2, x0 + 1, top + 2, skin);
@@ -138,8 +235,56 @@ pub fn sprite(name: &str, seed: u64, t: &Traits, pose: Pose) -> Sprite {
     let mut lid = skin;
     g.one(5, 6, eye);
     g.one(10, 6, eye);
-    if hat != "monitor" {
+    if robot {
+        g.rect(6, 8, 7, 8, metal_d);
+    } else if hat != "monitor" {
         g.one(7, 8, [skin[0].saturating_sub(50), skin[1].saturating_sub(50), skin[2].saturating_sub(50), 255]);
+    }
+    let (pink, mouth) = (rgb(240, 130, 150), rgb(150, 50, 70));
+    match t.face.as_str() {
+        "happy" => {
+            g.rect(6, 8, 7, 8, mouth);
+            g.rect(5, 7, 5, 7, mouth);
+        }
+        "blush" => {
+            g.rect(4, 7, 4, 7, pink);
+            g.rect(7, 8, 7, 8, mouth);
+        }
+        "sleepy" => {
+            g.rect(4, 6, 5, 6, ink);
+            g.one(13, 2, white);
+            g.one(14, 1, white);
+            lid = ink;
+        }
+        "glasses" => {
+            let lens = rgb(200, 230, 245);
+            g.rect(4, 5, 6, 6, lens);
+            g.rect(7, 5, 7, 5, ink);
+            g.one(5, 6, eye);
+            g.one(10, 6, eye);
+            lid = lens;
+        }
+        "shades" => {
+            g.rect(4, 5, 6, 6, ink);
+            g.rect(7, 5, 7, 5, ink);
+            g.one(4, 5, white);
+            g.one(11, 5, rgb(90, 90, 110));
+            lid = ink;
+        }
+        "eyepatch" => {
+            g.block(9, 5, 11, 6, ink);
+            g.block(3, 4, 12, 4, ink);
+        }
+        "mustache" => {
+            g.rect(5, 8, 7, 8, hair);
+            g.rect(4, 8, 4, 8, hair);
+        }
+        "beard" => {
+            g.rect(3, 6, 3, 8, hair);
+            g.rect(4, 8, 7, 9, hair);
+            g.rect(6, 8, 7, 8, mouth);
+        }
+        _ => {}
     }
     match hat {
         "hair" => {
@@ -256,6 +401,71 @@ pub fn sprite(name: &str, seed: u64, t: &Traits, pose: Pose) -> Sprite {
             g.rect(3, 4, 7, 4, accent_l);
             g.rect(7, 1, 8, 1, white);
         }
+        "long" => {
+            g.rect(3, 2, 7, 4, hair);
+            g.rect(2, 4, 3, 10, hair);
+        }
+        "bun" => {
+            g.rect(3, 2, 7, 4, hair);
+            g.rect(6, 0, 7, 1, hair);
+            g.rect(3, 5, 3, 6, hair);
+        }
+        "curly" => {
+            g.rect(3, 2, 7, 3, hair);
+            g.rect(4, 1, 4, 1, hair);
+            g.rect(6, 1, 6, 1, hair);
+            g.rect(2, 3, 3, 7, hair);
+            g.rect(5, 4, 5, 4, hair);
+        }
+        "cap" => {
+            g.rect(3, 2, 7, 3, accent);
+            g.rect(2, 4, 7, 4, accent_d);
+            g.rect(7, 1, 7, 1, accent_l);
+            g.rect(3, 5, 3, 5, hair);
+        }
+        "bandana" => {
+            g.rect(3, 2, 7, 4, accent);
+            g.one(5, 3, white);
+            g.one(9, 2, white);
+            g.one(11, 4, white);
+            g.block(13, 3, 14, 4, accent_d);
+            g.rect(3, 5, 3, 6, hair);
+        }
+        "tophat" => {
+            let felt = rgb(34, 32, 44);
+            g.rect(4, 0, 7, 3, felt);
+            g.rect(4, 2, 7, 2, accent);
+            g.rect(2, 4, 7, 4, felt);
+            g.rect(3, 5, 3, 5, hair);
+        }
+        "crown" => {
+            g.rect(3, 4, 7, 4, hair);
+            g.rect(4, 2, 7, 3, gold);
+            g.rect(4, 1, 4, 1, gold);
+            g.rect(6, 1, 6, 1, gold);
+            g.one(7, 2, rgb(220, 50, 70));
+            g.one(8, 2, rgb(220, 50, 70));
+            g.rect(3, 5, 3, 6, hair);
+        }
+        "halo" => {
+            g.rect(3, 3, 7, 4, hair);
+            g.rect(4, 0, 7, 0, gold);
+            g.rect(3, 5, 3, 5, hair);
+        }
+        "horns" => {
+            let bone = rgb(235, 225, 200);
+            g.rect(3, 3, 7, 4, hair);
+            g.rect(3, 2, 3, 2, bone);
+            g.rect(2, 0, 2, 1, bone);
+            g.rect(3, 5, 3, 6, hair);
+        }
+        "catears" => {
+            g.rect(3, 3, 7, 4, hair);
+            g.rect(3, 1, 3, 2, hair);
+            g.rect(4, 2, 4, 2, hair);
+            g.rect(3, 2, 3, 2, pink);
+            g.rect(3, 5, 3, 6, hair);
+        }
         _ => {}
     }
     match item {
@@ -312,6 +522,53 @@ pub fn sprite(name: &str, seed: u64, t: &Traits, pose: Pose) -> Sprite {
             g.one(1, 7, accent_l);
             g.one(14, 7, accent_l);
         }
+        "heart" => {
+            let red = rgb(230, 60, 80);
+            g.rect(6, 10, 6, 10, red);
+            g.rect(6, 11, 7, 11, red);
+            g.rect(7, 12, 7, 12, red);
+        }
+        "badge" => {
+            g.block(5, 10, 6, 11, gold);
+            g.one(5, 12, accent_l);
+            g.one(6, 12, accent_d);
+        }
+        "laptop" => {
+            g.rect(5, 11, 7, 12, metal);
+            g.rect(4, 13, 7, 13, metal_d);
+            g.rect(7, 11, 7, 11, white);
+        }
+        "coffee" => {
+            g.block(14, 11, 15, 13, white);
+            g.block(14, 11, 15, 11, rgb(110, 70, 40));
+        }
+        "book" => {
+            g.block(0, 10, 1, 13, rgb(170, 60, 50));
+            g.block(1, 10, 1, 13, rgb(240, 230, 210));
+        }
+        "flower" => {
+            let petal = rgb(250, 150, 190);
+            g.block(14, 9, 14, 12, rgb(80, 160, 80));
+            g.block(13, 7, 15, 7, petal);
+            g.block(14, 6, 14, 8, petal);
+            g.one(14, 7, gold);
+        }
+        "lantern" => {
+            g.block(14, 10, 15, 12, rgb(255, 214, 110));
+            g.block(14, 9, 15, 9, metal_d);
+            g.block(14, 13, 15, 13, metal_d);
+        }
+        "wand" => {
+            g.block(14, 7, 14, 12, rgb(90, 60, 40));
+            g.block(13, 5, 15, 5, gold);
+            g.block(14, 4, 14, 6, gold);
+        }
+        "sword" => {
+            g.block(14, 2, 14, 10, metal);
+            g.one(14, 2, white);
+            g.block(13, 11, 15, 11, gold);
+            g.one(14, 12, rgb(110, 70, 40));
+        }
         _ => {}
     }
     if pose == Pose::RightUpBlink {
@@ -361,7 +618,34 @@ mod tests {
     use super::*;
 
     fn traits(hat: &str, item: &str) -> Traits {
-        Traits { hat: hat.into(), item: item.into(), hue: 215.0 }
+        Traits { hat: hat.into(), item: item.into(), hue: 215.0, ..Default::default() }
+    }
+
+    #[test]
+    fn every_trait_value_draws_and_random_is_deterministic() {
+        let base = sprite("x", 1, &traits("hair", "none"), Pose::Rest);
+        for (list, set) in [
+            (HATS, (|t: &mut Traits, v: &str| t.hat = v.into()) as fn(&mut Traits, &str)),
+            (ITEMS, |t, v| t.item = v.into()),
+            (HAIRS, |t, v| t.hair = v.into()),
+            (FACES, |t, v| t.face = v.into()),
+            (BODIES, |t, v| t.body = v.into()),
+            (PALETTES, |t, v| t.palette = v.into()),
+        ] {
+            for v in list.iter().filter(|v| !matches!(**v, "" | "none" | "hair")) {
+                let mut t = traits("hair", "none");
+                set(&mut t, v);
+                assert_ne!(sprite("x", 1, &t, Pose::Rest), base, "{v} draws something");
+            }
+        }
+        assert_eq!(Traits::random(7), Traits::random(7));
+        assert_ne!(Traits::random(7), Traits::random(8));
+        let rare = (0..400).filter(|&i| {
+            let t = Traits::random(i);
+            RARE.iter().any(|(_, v)| *v == t.body || *v == t.hat)
+        });
+        let n = rare.count();
+        assert!(n > 10 && n < 120, "rare picks are rare: {n}");
     }
 
     #[test]
