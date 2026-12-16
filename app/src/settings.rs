@@ -217,7 +217,7 @@ impl App {
         if self.settings.root_edit.is_none() {
             self.settings.root_edit = Some(rune::TextEdit::new(result.projects_root.clone().unwrap_or_default()));
         }
-        crate::avatar::set_style(crate::avatar::Style::from_setting(result.avatars.as_deref().unwrap_or("dithered")));
+        crate::avatar::set_style(crate::avatar::Style::from_setting(result.avatars.as_deref().unwrap_or("pixel")));
         let recent = result.agent_sort.as_deref() != Some("name");
         if recent != self.agent_sort_recent {
             self.agent_sort_recent = recent;
@@ -663,9 +663,9 @@ fn mcp_view(s: &App, k: &Kit) -> El {
 
 /// Appearance: the avatar style (`app.avatars`), a dropdown.
 fn avatars_view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
-    const OPTIONS: [(&str, &str); 2] = [("Dithered", "dithered"), ("Letters", "letters")];
+    const OPTIONS: [(&str, &str); 2] = [("Pixel", "pixel"), ("Letters", "letters")];
     let labels: Vec<&str> = OPTIONS.iter().map(|o| o.0).collect();
-    let current = if crate::avatar::style() == crate::avatar::Style::Letter { "Letters" } else { "Dithered" };
+    let current = if crate::avatar::style() == crate::avatar::Style::Letter { "Letters" } else { "Pixel" };
     let select = rune_kit::Select::new("settings-avatars", &labels)
         .appearance(rune_kit::SelectAppearance::Field)
         .label("Avatars")

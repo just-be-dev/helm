@@ -851,6 +851,18 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return { agent: next, changed: true };
 	});
 
+	reg.register("agent.avatar.set", (params, h) => {
+		const agent = writableAgent(h, params.agentId);
+		if (!Number.isSafeInteger(params.avatar.seed) || params.avatar.seed < 0) {
+			throw invalidParams("avatar.seed must be a whole number >= 0");
+		}
+		const avatar = store.saveAvatar(agent.id, params.avatar);
+		ctx.log.info(`agent ${agent.id}: avatar seed ${avatar.seed}`);
+		// The sidebar reads avatars from `status`, which any event refreshes.
+		publishAgent(agent, "updated");
+		return { avatar };
+	});
+
 	reg.register("agent.archive", async (params, h) => {
 		const agent = writableAgent(h, params.agentId);
 		if (agent.state === "archived") return { agent };

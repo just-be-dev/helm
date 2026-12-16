@@ -26,13 +26,24 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
             .gap(10.0)
             .center_y()
             .flex_wrap()
-            .child(crate::avatar::avatar_in(crate::avatar::style(), &name, id, 28.0, k))
+            .child(crate::avatar::avatar_of(s, id, &name, 32.0, k))
             .child(ui::line(text(name.clone()).font(k.ty.body_medium).color(k.c.text_strong)))
             .child(match detail.and_then(|d| d.agent.alias.clone()) {
                 Some(alias) => Badge::new(format!("@{alias}")).variant(BadgeVariant::Subtle).build(k),
                 None => el(),
             })
             .child(el().grow(1.0))
+            .child(if crate::avatar::style() == crate::avatar::Style::Pixel && digest.is_some() {
+                let reroll_id = id.to_string();
+                Button::new("Reroll")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .on_press(move |s: &mut App| s.reroll_avatar(&reroll_id))
+                    .build(k)
+                    .key("agent-avatar-reroll")
+            } else {
+                el()
+            })
             .child(
                 Button::new("Settings")
                     .variant(ButtonVariant::Ghost)

@@ -140,6 +140,7 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
       skills/  reports/  handoffs/
       artifacts/<artifact-id>/   published artifacts: artifact.json + v1.md, v2.md… (see Artifacts)
     outputs.json            files the agent's threads produced (see Artifacts, Output files)
+    avatar.json             its pixel avatar `{ kind: "procedural", seed, traits? }` (missing: seed 0; see Avatar)
     threads/<thread-id>.json   thread metadata
     sessions/<thread-id>.jsonl Pi session files of the agent and its threads
     pending/<thread-id>.json   messages not yet inside a Pi process (WP2, see Supervisor)
@@ -602,6 +603,13 @@ whole number ≥ 1 (`limits: null` goes back to `limits.maxThreadsPerAgent`). A 
 thinking restarts the agent's process before its next run; thread models apply to thread started
 afterwards. The agent cannot change its own settings (`agent.update` is USER only) and is
 told to point the user to `/agent set`.
+
+*Avatar:* the app draws each agent as a 16×16 pixel character (`app/src/avatar/`) from its name
+and `AgentDigest.avatar`: helmd reads `agents/<id>/avatar.json` (seed 0 when missing) and fills
+missing `traits` (hat, chest item, hue) from the name and purpose by a keyword map
+(`src/store/avatar.ts`). `agent.avatar.set { agentId, avatar }` (USER only) writes the file and
+publishes `agent.changed`; the app's Reroll sends seed + 1. It bobs while idle and taps and
+blinks while the agent has running threads; static under reduced motion.
 
 *Rename:* `agent.rename { agentId, name, alias? }` (USER only) changes an agent's display
 name and @alias; its id stays, and with it the Drive, threads, thread ids, worktrees, branches,

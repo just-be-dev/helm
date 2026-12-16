@@ -118,8 +118,8 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 		});
 		ctx.handlers.register("settings.setApp", (params) => {
 			const avatars = params.avatars;
-			if (avatars !== undefined && avatars !== "dithered" && avatars !== "letters") {
-				throw invalidParams('avatars must be "dithered" or "letters"');
+			if (avatars !== undefined && avatars !== "pixel" && avatars !== "dithered" && avatars !== "letters") {
+				throw invalidParams('avatars must be "pixel" or "letters"');
 			}
 			const agentSort = params.agentSort;
 			if (agentSort !== undefined && agentSort !== "recent" && agentSort !== "name") {

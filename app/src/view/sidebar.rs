@@ -93,7 +93,7 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
         None => headline,
     };
     let mut r = SidebarRow::new(c.name.clone())
-        .avatar(crate::avatar::avatar_in(crate::avatar::style(), &c.name, &c.agent_id, 18.0, k))
+        .avatar(crate::avatar::agent_avatar(c, 24.0, k))
         .subtitle(headline)
         .height(46.0)
         .selected(s.view == View::Agent(id.clone()))

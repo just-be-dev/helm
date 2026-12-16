@@ -36,6 +36,24 @@ pub struct Agent {
     pub archived_at: Option<String>,
 }
 
+/// `AgentAvatar`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentAvatar {
+    pub kind: String,
+    pub seed: f64,
+    pub traits: Option<AgentAvatarTraits>,
+}
+
+/// `AgentAvatarTraits`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentAvatarTraits {
+    pub hat: String,
+    pub item: String,
+    pub hue: f64,
+}
+
 /// `Agent.createdBy`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -60,6 +78,7 @@ pub struct AgentDigest {
     pub agent_thread_error: Option<String>,
     pub task_counts: BTreeMap<String, u32>,
     pub last_activity_at: Option<String>,
+    pub avatar: Option<AgentAvatar>,
 }
 
 /// `AgentGetResult`.

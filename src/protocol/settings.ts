@@ -132,7 +132,7 @@ export const SettingsGetResult = MutableStruct({
 	projectsRoot: Schema.optionalKey(Schema.String),
 	/** The root in effect: the configured one, else `~/Code` when it exists, else "". */
 	projectsRootEffective: Schema.optionalKey(Schema.String),
-	/** The app's avatar style, `app.avatars` ("dithered" or "letters"). */
+	/** The app's avatar style, `app.avatars` ("pixel" or "letters"; "dithered" is drawn as "pixel"). */
 	avatars: Schema.optionalKey(Schema.String),
 	/** `app.agentSort`: the sidebar's agent order, "recent" (default) or "name". */
 	agentSort: Schema.optionalKey(Schema.String),
@@ -158,7 +158,7 @@ export const SettingsSetProjectsRootParams = MutableStruct({
 export interface SettingsSetProjectsRootParams extends Schema.Schema.Type<typeof SettingsSetProjectsRootParams> {}
 
 export const SettingsSetAppParams = MutableStruct({
-	/** `app.avatars`: "dithered" or "letters". */
+	/** `app.avatars`: "pixel" or "letters" ("dithered" is drawn as "pixel"). */
 	avatars: Schema.optionalKey(Schema.String),
 	/** `app.agentSort`: "recent" or "name". */
 	agentSort: Schema.optionalKey(Schema.String),

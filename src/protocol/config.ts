@@ -258,7 +258,7 @@ export const HelmConfigFile = MutableStruct({
 	/** The Helm app's display preferences. */
 	app: Schema.optionalKey(
 		MutableStruct({
-			/** Agent avatars: "dithered" (default, a mirrored dot pattern) or "letters". */
+			/** Agent avatars: "pixel" (default, a 16×16 pixel character), "letters", or the legacy "dithered" (drawn as "pixel"). */
 			avatars: Schema.optionalKey(Schema.String),
 			/** Sidebar agent order: "recent" (default, latest activity first) or "name". */
 			agentSort: Schema.optionalKey(Schema.String),
@@ -617,7 +617,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	recentWork: { enabled: true, model: "", minIntervalMinutes: 30, maxEntries: 12 },
 	projects: { root: "" },
 	app: {
-		avatars: "dithered",
+		avatars: "pixel",
 		agentSort: "recent",
 		notificationsOff: [],
 		sounds: true,
@@ -1045,7 +1045,7 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take(
 			"app.avatars",
 			app.avatars,
-			(v): v is string => v === "dithered" || v === "letters",
+			(v): v is string => v === "pixel" || v === "dithered" || v === "letters",
 			(v) => {
 				config.app.avatars = v;
 			},

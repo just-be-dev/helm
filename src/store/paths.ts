@@ -77,6 +77,8 @@ export interface AgentPaths {
 	artifacts: string;
 	/** The agent's output-file index (`OutputFile[]`, newest last), written by helmd. */
 	outputsJson: string;
+	/** The agent's avatar (`AgentAvatar`), written by helmd; missing means seed 0. */
+	avatarJson: string;
 	threadsDir: string;
 	/** One `<task-id>.json` per task (docs/design/tasks.md). */
 	tasksDir: string;
@@ -163,6 +165,7 @@ export function agentPaths(paths: HelmPaths, agentId: string): AgentPaths {
 		reports: join(drive, "reports"),
 		artifacts: join(drive, "artifacts"),
 		outputsJson: join(dir, "outputs.json"),
+		avatarJson: join(dir, "avatar.json"),
 		handoffs: join(drive, "handoffs"),
 		threadsDir: join(dir, "threads"),
 		tasksDir: join(dir, "tasks"),

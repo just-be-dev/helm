@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { hasFormerAlias } from "../protocol/agent-names.ts";
 import type {
 	Agent,
+	AgentAvatar,
 	AgentDigest,
 	Digest,
 	DigestInput,
@@ -22,6 +23,7 @@ import type {
 	ThreadUsage,
 } from "../protocol/model.ts";
 import {
+	AgentAvatar as AgentAvatarSchema,
 	Agent as AgentSchema,
 	Digest as DigestSchema,
 	LAST_REPLY_MAX_CHARS,
@@ -49,6 +51,7 @@ import {
 	threadJsonPath,
 	threadSessionPath,
 } from "./paths.ts";
+import { avatarTraits } from "./avatar.ts";
 import { renameLegacyProfileFields } from "./profiles.ts";
 import { DRIVE_TEMPLATE_FILES, renderDriveTemplates } from "./templates.ts";
 
@@ -112,6 +115,7 @@ export class HelmStore {
 	private readonly threads = new Map<string, Thread>();
 	private readonly tasks = new Map<string, Task>();
 	private readonly digests = new Map<string, Digest>();
+	private readonly avatars = new Map<string, AgentAvatar>();
 	/** Per agent, oldest first; at most `NEEDS_YOU_HISTORY_MAX` each. */
 	private readonly needsHistory = new Map<string, NeedsYouRecord[]>();
 	/** Files that failed to parse during load (reported in the helmd log; never fatal). */
@@ -297,6 +301,22 @@ export class HelmStore {
 		this.saveAgent(agent);
 		if (!this.digests.has(agent.id)) this.setDigest(agent.id, emptyDigest(agent.createdAt));
 		return agent;
+	}
+
+	/** The agent's stored avatar (`avatar.json`), seed 0 without traits when there is none. */
+	getAvatar(agentId: string): AgentAvatar {
+		let avatar = this.avatars.get(agentId);
+		if (!avatar) {
+			avatar = this.tryLoad(AgentAvatarSchema, this.agentPaths(agentId).avatarJson) ?? { kind: "procedural", seed: 0 };
+			this.avatars.set(agentId, avatar);
+		}
+		return avatar;
+	}
+
+	saveAvatar(agentId: string, avatar: AgentAvatar): AgentAvatar {
+		writeJsonAtomic(this.agentPaths(agentId).avatarJson, avatar);
+		this.avatars.set(agentId, avatar);
+		return avatar;
 	}
 
 	saveAgent(agent: Agent): Agent {
@@ -548,6 +568,8 @@ export class HelmStore {
 		];
 		const latest = times.filter((t): t is string => !!t).reduce((a, b) => (b > a ? b : a), "");
 		if (latest) entry.lastActivityAt = latest;
+		const avatar = this.getAvatar(agent.id);
+		entry.avatar = { ...avatar, traits: avatar.traits ?? avatarTraits(agent.name, agent.purpose) };
 		return entry;
 	}
 

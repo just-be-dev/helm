@@ -802,6 +802,25 @@ export const TaskCounts = Schema.Record(TaskPhase, Schema.mutableKey(Schema.opti
 });
 export type TaskCounts = typeof TaskCounts.Type;
 
+/** The costume of a procedural avatar: a hat, a chest item and the outfit hue (degrees). Unknown names draw nothing. */
+export const AgentAvatarTraits = MutableStruct({
+	hat: Schema.String,
+	item: Schema.String,
+	hue: Schema.Finite,
+}).annotate({ identifier: "AgentAvatarTraits" });
+export interface AgentAvatarTraits extends Schema.Schema.Type<typeof AgentAvatarTraits> {}
+
+/**
+ * An agent's avatar, `agents/<id>/avatar.json`: a 16×16 pixel character drawn by the app from the
+ * agent's name, `seed` (a reroll adds one) and `traits` (absent: derived from the name and purpose).
+ */
+export const AgentAvatar = MutableStruct({
+	kind: Schema.Literal("procedural"),
+	seed: Schema.Finite,
+	traits: Schema.optionalKey(AgentAvatarTraits),
+}).annotate({ identifier: "AgentAvatar" });
+export interface AgentAvatar extends Schema.Schema.Type<typeof AgentAvatar> {}
+
 /** One agent's line in the global roll-up. */
 export const AgentDigest = MutableStruct({
 	agentId: Schema.String,
@@ -823,6 +842,8 @@ export const AgentDigest = MutableStruct({
 	taskCounts: Schema.optionalKey(TaskCounts),
 	/** Latest of the agent's thread turns, thread updates and digest change (ISO time). Absent when none is known. */
 	lastActivityAt: Schema.optionalKey(Schema.String),
+	/** The avatar to draw: `avatar.json` (seed 0 when missing), its traits filled in from the name and purpose. */
+	avatar: Schema.optionalKey(AgentAvatar),
 }).annotate({ identifier: "AgentDigest" });
 export interface AgentDigest extends Schema.Schema.Type<typeof AgentDigest> {}
 

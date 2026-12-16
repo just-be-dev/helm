@@ -95,11 +95,11 @@ describe("agent projectDir is created", () => {
 			backoff: { initialMs: 20, maxMs: 100 },
 		});
 		h.clients.push(cli);
-		assert.equal((await cli.request("settings.get", {})).avatars, "dithered");
+		assert.equal((await cli.request("settings.get", {})).avatars, "pixel");
 		const r = await cli.request("settings.setApp", { avatars: "letters" });
 		assert.equal(r.avatars, "letters");
 		assert.equal(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).app.avatars, "letters");
-		await assert.rejects(cli.request("settings.setApp", { avatars: "blob" }), /dithered/);
+		await assert.rejects(cli.request("settings.setApp", { avatars: "blob" }), /pixel/);
 	});
 
 	it("settings.setApp stores app.notificationsOff next to avatars", async () => {

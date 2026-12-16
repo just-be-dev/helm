@@ -1381,6 +1381,48 @@
 			},
 			"additionalProperties": true
 		},
+		"AgentAvatarTraits": {
+			"type": "object",
+			"properties": {
+				"hat": {
+					"type": "string"
+				},
+				"item": {
+					"type": "string"
+				},
+				"hue": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"hat",
+				"item",
+				"hue"
+			],
+			"additionalProperties": true
+		},
+		"AgentAvatar": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"enum": [
+						"procedural"
+					]
+				},
+				"seed": {
+					"type": "number"
+				},
+				"traits": {
+					"$ref": "#/$defs/AgentAvatarTraits"
+				}
+			},
+			"required": [
+				"kind",
+				"seed"
+			],
+			"additionalProperties": true
+		},
 		"AgentDigest": {
 			"type": "object",
 			"properties": {
@@ -1422,6 +1464,9 @@
 				},
 				"lastActivityAt": {
 					"type": "string"
+				},
+				"avatar": {
+					"$ref": "#/$defs/AgentAvatar"
 				}
 			},
 			"required": [
@@ -2734,6 +2779,34 @@
 			"required": [
 				"agent",
 				"changed"
+			],
+			"additionalProperties": true
+		},
+		"AgentAvatarSetParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"avatar": {
+					"$ref": "#/$defs/AgentAvatar"
+				}
+			},
+			"required": [
+				"agentId",
+				"avatar"
+			],
+			"additionalProperties": true
+		},
+		"AgentAvatarSetResult": {
+			"type": "object",
+			"properties": {
+				"avatar": {
+					"$ref": "#/$defs/AgentAvatar"
+				}
+			},
+			"required": [
+				"avatar"
 			],
 			"additionalProperties": true
 		},
@@ -12533,6 +12606,22 @@
 					],
 					"additionalProperties": true
 				},
+				"agent.avatar.set": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/AgentAvatarSetParams"
+						},
+						"result": {
+							"$ref": "#/$defs/AgentAvatarSetResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"agent.mcp": {
 					"type": "object",
 					"properties": {
@@ -14657,6 +14746,7 @@
 				"agent.update",
 				"agent.allowThreadModel",
 				"agent.rename",
+				"agent.avatar.set",
 				"agent.mcp",
 				"settings.mcp",
 				"pi.env",

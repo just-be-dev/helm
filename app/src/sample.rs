@@ -3700,10 +3700,42 @@ pub fn needs_elicitation(s: &mut App) {
     s.inspector.set_open(false);
 }
 
-/// Agent avatars: the dispatch scene with the dithered (default) and the letter style.
-pub fn avatars_dithered(s: &mut App) {
-    crate::avatar::set_style(crate::avatar::Style::Mirror);
+/// Agent avatars: every costume helmd's keyword map gives (`src/store/avatar.ts`) as pixel
+/// characters in the sidebar, two agents working (arm tap and blink), one rerolled (seed 2); the
+/// agent view of a working one, with its Reroll button.
+pub fn avatars_pixel(s: &mut App) {
+    crate::avatar::set_style(crate::avatar::Style::Pixel);
     dispatch(s);
+    let roster: [(&str, &str, &str, u32, u32, u32); 16] = [
+        ("agent", "antenna", "gear", 200, 0, 0),
+        ("assistant", "hair", "tie", 30, 0, 0),
+        ("bark", "dogears", "none", 25, 0, 0),
+        ("cad", "goggles", "cube", 170, 0, 0),
+        ("cantrip", "wizard", "star", 270, 0, 0),
+        ("computer", "monitor", "none", 140, 0, 0),
+        ("effect-rune", "hood", "rune", 300, 0, 0),
+        ("Helm", "captain", "wheel", 215, 0, 2),
+        ("maintainer", "hardhat", "wrench", 45, 0, 0),
+        ("malleable", "blob", "none", 330, 2, 0),
+        ("obsidian", "hood", "gem", 255, 0, 0),
+        ("plato", "laurel", "scroll", 50, 0, 0),
+        ("podcast-systems", "phones", "mic", 350, 0, 1),
+        ("ratchet", "mohawk", "gear", 20, 0, 0),
+        ("warp", "spiky", "tie", 190, 0, 0),
+        ("workspace", "beanie", "wrench", 100, 0, 0),
+    ];
+    let agents: Vec<_> = roster
+        .iter()
+        .map(|&(name, hat, item, hue, seed, running)| {
+            json!({ "agentId": name.to_lowercase(), "name": name, "state": "active", "running": running, "needsInput": 0,
+                    "agentThreadState": "idle", "avatar": { "kind": "procedural", "seed": seed, "traits": { "hat": hat, "item": item, "hue": hue } },
+                    "digest": { "headline": format!("{hat} · {item}"), "needsYou": [], "inProgress": [], "done": [], "updatedAt": "" } })
+        })
+        .collect();
+    if let Some(st) = s.status.as_mut() {
+        st.agents = serde_json::from_value(json!(agents)).unwrap();
+    }
+    s.view = View::Agent("helm".into());
 }
 pub fn avatars_letters(s: &mut App) {
     crate::avatar::set_style(crate::avatar::Style::Letter);

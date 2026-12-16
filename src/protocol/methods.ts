@@ -104,6 +104,7 @@ import {
 } from "./history.ts";
 import {
 	Agent,
+	AgentAvatar,
 	AgentDigest,
 	AgentLimits,
 	CommandProposal,
@@ -669,6 +670,18 @@ export const AgentRenameResult = MutableStruct({
 	changed: Schema.Boolean,
 }).annotate({ identifier: "AgentRenameResult" });
 export interface AgentRenameResult extends Schema.Schema.Type<typeof AgentRenameResult> {}
+
+/** Save an agent's avatar (`agents/<id>/avatar.json`); the Reroll button sends seed + 1. */
+export const AgentAvatarSetParams = MutableStruct({
+	agentId: Schema.String,
+	avatar: AgentAvatar,
+}).annotate({ identifier: "AgentAvatarSetParams" });
+export interface AgentAvatarSetParams extends Schema.Schema.Type<typeof AgentAvatarSetParams> {}
+export const AgentAvatarSetResult = MutableStruct({
+	/** The saved avatar, traits as given (absent: derived when drawn). */
+	avatar: AgentAvatar,
+}).annotate({ identifier: "AgentAvatarSetResult" });
+export interface AgentAvatarSetResult extends Schema.Schema.Type<typeof AgentAvatarSetResult> {}
 
 export const AgentArchiveParams = MutableStruct({
 	agentId: Schema.String,
@@ -1573,6 +1586,10 @@ export const HelmMethods = Schema.Struct({
 		params: AgentRenameParams,
 		result: AgentRenameResult,
 	}),
+	"agent.avatar.set": Schema.Struct({
+		params: AgentAvatarSetParams,
+		result: AgentAvatarSetResult,
+	}),
 	"agent.mcp": Schema.Struct({
 		params: AgentMcpParams,
 		result: AgentMcpResult,
@@ -2101,6 +2118,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"settings.mcp": USER,
 	"pi.env": ["cli"],
 	"agent.rename": USER,
+	"agent.avatar.set": USER,
 	"agent.archive": USER,
 	"agent.unarchive": USER,
 	"agent.delete": USER,
