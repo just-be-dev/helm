@@ -204,7 +204,7 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
         .w_full()
         .gap(10.0)
         .center_y()
-        .child(text(format!("Characters for {}", d.name)).font(k.ty.body_medium).color(k.c.text_strong))
+        .child(text(format!("Characters for {}", d.name)).font(k.ty.body_medium).color(k.c.text_strong).truncate().shrink().min_w(0.0))
         .child(el().grow(1.0))
         .child(
             Button::new("Back to agent")
@@ -273,6 +273,7 @@ fn creator(k: &Kit, id: &str, d: &Characters, saved: Option<&Spec>, layer: &mut 
     let (a, b, c) = (id.to_string(), id.to_string(), id.to_string());
     let buttons = row()
         .gap(8.0)
+        .flex_wrap()
         .center_y()
         .child(
             Button::new("Shuffle colours")
@@ -300,8 +301,8 @@ fn creator(k: &Kit, id: &str, d: &Characters, saved: Option<&Spec>, layer: &mut 
                 .key("characters-save"),
         )
         .child(text(format!("seed {}", d.seed)).font(k.ty.small).color(k.c.text_faint));
-    let right = col().gap(14.0).grow(1.0).shrink().min_w(0.0).child(grid).child(buttons);
-    row().w_full().gap(24.0).child(left).child(right)
+    let right = col().gap(14.0).grow(1.0).shrink().min_w(200.0).child(grid).child(buttons);
+    row().w_full().gap(24.0).flex_wrap().child(left).child(right)
 }
 
 /// One gallery cell: the character, a caption, and what a press does.
@@ -331,10 +332,11 @@ fn section(k: &Kit, title: &str, hint: &str, cells: Vec<El>) -> El {
         .gap(8.0)
         .child(
             row()
+                .w_full()
                 .gap(8.0)
                 .center_y()
                 .child(text(title.to_string()).font(k.ty.small_medium).color(k.c.text_strong))
-                .child(text(hint.to_string()).font(k.ty.small).color(k.c.text_faint)),
+                .child(text(hint.to_string()).font(k.ty.small).color(k.c.text_faint).truncate().shrink().min_w(0.0)),
         )
         .child(row().w_full().gap(4.0).flex_wrap().children(cells))
 }

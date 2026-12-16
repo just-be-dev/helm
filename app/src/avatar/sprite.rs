@@ -65,7 +65,7 @@ impl Traits {
             body: common(BODIES, &mut r).into(),
             palette: r.pick(PALETTES).into(),
         };
-        if r.next() % 8 == 0 {
+        if r.next().is_multiple_of(8) {
             let (k, v) = r.pick(RARE);
             if k == "body" { t.body = v.into() } else { t.hat = v.into() }
         }
