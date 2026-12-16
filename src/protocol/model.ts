@@ -1051,6 +1051,8 @@ export const TranscriptItem = MutableStruct({
 	durationMs: Schema.optionalKey(Schema.Finite),
 	/** Tool results of `edit`: the unified diff Pi produced. */
 	diff: Schema.optionalKey(Schema.String),
+	/** Tool results: the images the tool returned (Read of a PNG, a screenshot), stored once by helmd. */
+	images: Schema.optionalKey(Schema.mutable(Schema.Array(ImageRef))),
 	/** Assistant messages: the model's thinking text, when it wrote any. */
 	thinking: Schema.optionalKey(Schema.String),
 	/** Assistant messages: the tool calls it made, with their arguments (long strings cut). */

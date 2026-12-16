@@ -3611,6 +3611,12 @@
 				"diff": {
 					"type": "string"
 				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageRef"
+					}
+				},
 				"thinking": {
 					"type": "string"
 				},

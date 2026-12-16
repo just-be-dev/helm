@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::activity::ThreadActivity;
 use crate::links;
-use crate::protocol::{TranscriptItem, TranscriptToolCall, TranscriptUsage};
+use crate::protocol::{ImageRef, TranscriptItem, TranscriptToolCall, TranscriptUsage};
 use crate::state::{App, OpenThread};
 use crate::ui::{line, para, plain};
 
@@ -32,6 +32,8 @@ pub struct CallResult {
     pub is_error: bool,
     pub duration_ms: Option<u64>,
     pub diff: Option<String>,
+    /// Images the tool returned (stored by helmd), shown under the output when the call is open.
+    pub images: Vec<ImageRef>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -248,7 +250,13 @@ fn push_call(out: &mut Vec<Block>, key: &str, tc: &TranscriptToolCall) {
 }
 
 fn attach_result(out: &mut [Block], item: &TranscriptItem) {
-    let result = CallResult { text: item.text.clone(), is_error: item.is_error, duration_ms: item.duration_ms, diff: item.diff.clone() };
+    let result = CallResult {
+        text: item.text.clone(),
+        is_error: item.is_error,
+        duration_ms: item.duration_ms,
+        diff: item.diff.clone(),
+        images: item.images.clone(),
+    };
     for b in out.iter_mut().rev() {
         let Block::Tools { calls, .. } = b else { continue };
         let by_id = item.tool_call_id.as_ref().filter(|i| !i.is_empty());
@@ -723,7 +731,7 @@ fn block(s: &App, k: &Kit, open: &OpenThread, b: &Block, role: &str) -> El {
             c
         }
         Block::Thinking { key, text: body } => thinking(k, open, key, body),
-        Block::Tools { key, calls } => tools(k, open, key, calls),
+        Block::Tools { key, calls } => tools(s, k, open, key, calls),
         Block::Divider { key, summary, tokens_before } => divider(k, open, key, summary, *tokens_before),
         Block::Notice { key, text: msg, error } => {
             let (bg, fg, border) =
@@ -837,9 +845,9 @@ fn divider(k: &Kit, open: &OpenThread, key: &str, summary: &str, tokens_before: 
     c
 }
 
-fn tools(k: &Kit, open: &OpenThread, key: &str, calls: &[Call]) -> El {
+fn tools(s: &App, k: &Kit, open: &OpenThread, key: &str, calls: &[Call]) -> El {
     if calls.len() == 1 {
-        return call_view(k, open, &calls[0]);
+        return call_view(s, k, open, &calls[0]);
     }
     let expanded = is_open(open, key, group_open_by_default(calls));
     let (title, what) = group_title(calls);
@@ -863,14 +871,14 @@ fn tools(k: &Kit, open: &OpenThread, key: &str, calls: &[Call]) -> El {
     if expanded {
         let mut inner = col().w_full().shrink().gap(2.0).pl(12.0);
         for call in calls {
-            inner = inner.child(call_view(k, open, call));
+            inner = inner.child(call_view(s, k, open, call));
         }
         c = c.child(inner);
     }
     c
 }
 
-fn call_view(k: &Kit, open: &OpenThread, c: &Call) -> El {
+fn call_view(s: &App, k: &Kit, open: &OpenThread, c: &Call) -> El {
     let key = format!("call-{}", if c.id.is_empty() { c.name.clone() } else { c.id.clone() });
     let expanded = is_open(open, &key, false);
     let failed = c.result.as_ref().is_some_and(|r| r.is_error);
@@ -893,7 +901,7 @@ fn call_view(k: &Kit, open: &OpenThread, c: &Call) -> El {
     });
     let mut col_ = col().key(key.clone()).w_full().shrink().gap(4.0).child(head.on_press(toggle(&key)));
     if expanded {
-        col_ = col_.child(call_details(k, open, &key, c));
+        col_ = col_.child(call_details(s, k, open, &key, c));
     }
     col_
 }
@@ -914,7 +922,7 @@ fn show_all(k: &Kit, key: &str, more: usize, all: bool) -> Option<El> {
     Some(row().key(format!("{key}-all")).child(text(label).font(k.ty.small).color(k.c.text_accent)).on_press(toggle(&format!("all:{key}"))))
 }
 
-fn call_details(k: &Kit, open: &OpenThread, key: &str, c: &Call) -> El {
+fn call_details(s: &App, k: &Kit, open: &OpenThread, key: &str, c: &Call) -> El {
     let a = &c.args;
     let all = open.toggled.contains(&format!("all:{key}"));
     let out_text = c.result.as_ref().map(|r| r.text.as_str()).unwrap_or("");
@@ -994,7 +1002,39 @@ fn call_details(k: &Kit, open: &OpenThread, key: &str, c: &Call) -> El {
             }
         }
     }
+    if let Some(r) = &c.result {
+        for (i, img) in r.images.iter().enumerate() {
+            d = d.child(result_image(s, k, &format!("{key}-img-{i}"), img));
+        }
+    }
     d
+}
+
+/// An image a tool returned: a thumbnail at most 320 points high that opens in the lightbox.
+fn result_image(s: &App, k: &Kit, key: &str, img: &ImageRef) -> El {
+    const MAX_H: f32 = 320.0;
+    let what = crate::attach::describe(img.name.as_deref(), img.size());
+    let (w, h) = match img.size() {
+        Some((iw, ih)) if iw > 0 && ih > 0 => {
+            let h = (ih as f32).min(MAX_H);
+            (h * iw as f32 / ih as f32, h)
+        }
+        _ => (MAX_H, MAX_H),
+    };
+    let tile = el().key(key.to_string()).w_full().max_w(w).h(h).radius(6.0).help(what.clone());
+    match s.media.pixels(img) {
+        Some(px) => {
+            let r = img.clone();
+            tile.pixels_fit(&px, rune::SurfaceFit::Fit)
+                .role("button")
+                .label(format!("Open image {what}"))
+                .focusable(true)
+                .cursor(rune::Cursor::Pointer)
+                .help(format!("{what} · {}", crate::lightbox::ENLARGE))
+                .on_press(move |s: &mut App| s.view_image(&r))
+        }
+        None => tile.center().child(text(what).font(k.ty.small).color(k.c.text_faint).truncate().px(8.0)),
+    }
 }
 
 fn label_text(k: &Kit, t: &str) -> El {
@@ -1096,7 +1136,7 @@ mod tests {
         let (title, what) = group_title(&calls);
         assert_eq!((title.as_str(), what.as_str()), ("Ran 3 tools", "read ×2 · bash"));
         assert!(!group_open_by_default(&calls), "a quiet run of three collapses");
-        calls[2].result = Some(CallResult { text: String::new(), is_error: true, duration_ms: None, diff: None });
+        calls[2].result = Some(CallResult { text: String::new(), is_error: true, duration_ms: None, diff: None, images: vec![] });
         assert!(group_open_by_default(&calls), "a failure keeps it open");
         calls[2].result = None;
         calls[2].running = true;
@@ -1130,7 +1170,7 @@ mod tests {
         assert_eq!(diff_counts(&lines), (2, 1));
         let mut c = call("edit", json!({ "path": "x", "oldText": "old", "newText": "new\nmore" }));
         assert_eq!(diff_counts(&diff_lines(&c)), (2, 1));
-        c.result = Some(CallResult { text: "ok".into(), is_error: false, duration_ms: None, diff: Some(patch.into()) });
+        c.result = Some(CallResult { text: "ok".into(), is_error: false, duration_ms: None, diff: Some(patch.into()), images: vec![] });
         assert_eq!(diff_lines(&c), lines);
         let multi = call("edit", json!({ "path": "x", "edits": [{ "oldText": "a", "newText": "b" }, { "oldText": "c", "newText": "d" }] }));
         assert_eq!(diff_counts(&diff_lines(&multi)), (2, 2));
