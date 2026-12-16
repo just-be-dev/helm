@@ -3559,6 +3559,39 @@ pub fn review_follow_up(s: &mut App) {
     }
 }
 
+/// Questions asked with "Ask" (no verdict): one answered inline, one waiting for its answer,
+/// and the composer open on a third line with Ask beside Add draft.
+pub fn review_ask(s: &mut App) {
+    review_open(s, crate::review::Step::Group("retry".into()));
+    let hunk = "e2e/pages/checkout.ts#1a2b3c4d";
+    let asked = |id: &str, line: u32, text: &str, replies: Vec<crate::protocol::ReviewCommentReply>| crate::protocol::ReviewComment {
+        id: id.into(),
+        anchor: crate::protocol::ReviewAnchor { hunk_id: Some(hunk.into()), start_line: Some(line), ..Default::default() },
+        text: text.into(),
+        created_at: "2026-11-24T18:20:00Z".into(),
+        sent_at: Some("2026-11-24T18:20:00Z".into()),
+        asked: true,
+        replies,
+        guide_head: None,
+    };
+    let answer = crate::protocol::ReviewCommentReply {
+        id: Some("r1".into()),
+        author: Some("board-3".into()),
+        text: "One retry covers the detached-frame race we saw in CI; a third attempt never helped in 50 runs and only slows a real failure down."
+            .into(),
+        created_at: "2026-11-24T18:22:00Z".into(),
+        guide_head: None,
+    };
+    if let Some(g) = s.review.as_mut().and_then(|r| r.got.as_mut()) {
+        g.state.comments.push(asked("q-two", 42, "Why two attempts, not three?", vec![answer]));
+        g.state.comments.push(asked("q-timeout", 45, "Is 15s the right timeout on a cold runner?", Vec::new()));
+    }
+    s.review_compose(crate::protocol::ReviewAnchor { hunk_id: Some(hunk.into()), start_line: Some(43), ..Default::default() });
+    if let Some(c) = s.review.as_mut().and_then(|r| r.composer.as_mut()) {
+        c.field = rune::TextEdit::new("Why catch the error instead of waiting for the frame first?");
+    }
+}
+
 /// A mechanical section: its reason, the spot-check sample, "Show all 14 hunks".
 pub fn review_mechanical(s: &mut App) {
     review_open(s, crate::review::Step::Mechanical("lockfile".into()));

@@ -11,7 +11,9 @@ import { forbidden, invalidParams, notFound } from "../../protocol/errors.ts";
 import type { Agent, DeliveryOutcome, Thread, WorktreeInfo } from "../../protocol/model.ts";
 import {
 	REVIEW_REPLY_USER,
+	type ReviewAskResult,
 	type ReviewComment,
+	type ReviewCommentDraft,
 	type ReviewCommentReply,
 	type ReviewFollowUpResult,
 	type ReviewGuide,
@@ -565,5 +567,88 @@ export function sendReviewFollowUp(
 		writeState(target.drive, next);
 		ctx.publish({ type: "review.changed", agentId: agent.id, threadId: thread.id, head, change: "state" });
 		return { threadId: thread.id, comment: draft, reply, delivery, messageId, link: reviewLink(thread.id) };
+	});
+}
+
+/**
+ * The message that carries the user's question on the review to the thread: the place (file,
+ * lines, quoted code) and the question, to answer with `review_reply` without touching the code.
+ */
+export function reviewAskMessage(input: {
+	thread: Pick<Thread, "id" | "name">;
+	branch: string;
+	head: string;
+	comment: ReviewComment;
+	guide?: ReviewGuide;
+	hunks: Map<string, DiffHunk>;
+}): string {
+	const c = input.comment;
+	return [
+		`[helm] The user asked a question on the review of the branch \`${input.branch}\` (${reviewLink(input.thread.id)}, head ${input.head.slice(0, 7)}).`,
+		"",
+		...commentPlace(c, input.guide, input.hunks),
+		"",
+		"The question:",
+		"",
+		...c.text.split("\n").map((l) => `   ${l}`),
+		"",
+		`Answer it with review_reply (comment id \`${c.id}\`); the answer shows under the question in the review. It is a question, not a change request: do not change the code unless it asks you to (then say so in the reply).`,
+	].join("\n");
+}
+
+/**
+ * The user's question on the review, sent now without a verdict: the comment (new, or the draft
+ * with its id) is stored as sent and `asked`, then delivered to the thread. `apply` checks and
+ * applies the comment like `review.setState` does. Refused when the thread is archived or gone,
+ * and on an older version of the review.
+ */
+export function sendReviewQuestion(
+	ctx: DaemonContext,
+	input: {
+		agentId?: string;
+		threadId: string;
+		comment: ReviewCommentDraft;
+		head?: string;
+		conn: ConnectionInfo;
+		apply: (state: ReviewState, guide: ReviewGuide, hunkIds: ReadonlySet<string>, at: Date) => ReviewState;
+		sendAsUser: (thread: Thread, text: string, messageId: string) => Promise<DeliveryOutcome>;
+	},
+): Promise<ReviewAskResult> {
+	const target = resolveTarget(ctx.store, input.conn, input.agentId, input.threadId);
+	const { thread, agent } = target;
+	const live = ctx.store.getThread(thread.id);
+	if (!live || live.state === "archived")
+		throw invalidParams(`thread ${thread.id} is archived, so nobody would answer; the question was not sent`);
+	return withReviewLock(thread.id, async () => {
+		const guides = listGuides(target.drive, thread.id);
+		const at =
+			input.head === undefined
+				? -1
+				: guides.findIndex((g) => g.head === input.head || g.head.startsWith(input.head ?? ""));
+		if (at >= 0 && at < guides.length - 1)
+			throw invalidParams("this is an older version of the review; ask on the latest version");
+		const review = await currentReview(target.worktree);
+		const head = review.diff.head;
+		const { guide } = servedGuide(target, review, () => new Date(), { guides });
+		const hunks = diffHunks(review);
+		const now = new Date();
+		const state = carryMarks(readState(target.drive, thread.id, head, now), guide, guides);
+		const applied = input.apply(state, guide, new Set(hunks.keys()), now);
+		applied.head = head;
+		const draft = applied.comments.find((c) => c.id === input.comment.id);
+		if (!draft) throw invalidParams(`review comment ${input.comment.id} was not stored`);
+		const sentAt = now.toISOString();
+		const comment: ReviewComment = { ...draft, sentAt, asked: true };
+		const message = reviewAskMessage({ thread, branch: target.worktree.branch, head, comment, guide, hunks });
+		const messageId = `review-ask-${thread.id}-${randomUUID()}`;
+		const delivery = await input.sendAsUser(live, message, messageId);
+		const next: ReviewState = {
+			...applied,
+			comments: applied.comments.map((c) => (c.id === comment.id ? comment : c)),
+			updatedAt: sentAt,
+		};
+		writeState(target.drive, next);
+		ctx.publish({ type: "review.changed", agentId: agent.id, threadId: thread.id, head, change: "state" });
+		return { threadId: thread.id, comment, delivery, messageId, link: reviewLink(thread.id) };
 	});
 }

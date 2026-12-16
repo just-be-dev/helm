@@ -280,6 +280,8 @@ export const ReviewComment = MutableStruct({
 	createdAt: Schema.String,
 	/** When it was sent to the thread (drafts have none). */
 	sentAt: Schema.optionalKey(Schema.String),
+	/** Sent on its own as a question (`review.ask`), not with a verdict; the review stays open. */
+	asked: Schema.optionalKey(Schema.Boolean),
 	/** The conversation after the comment, oldest first: the thread's answers and the user's follow-ups. */
 	replies: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewCommentReply))),
 	/** The guide head (version) it was written on; absent before versioning. */
@@ -538,6 +540,31 @@ export const ReviewFollowUpResult = MutableStruct({
 	link: Schema.String,
 }).annotate({ identifier: "ReviewFollowUpResult" });
 export interface ReviewFollowUpResult extends Schema.Schema.Type<typeof ReviewFollowUpResult> {}
+
+/**
+ * The user asks the thread a question on the review now (`review.ask`), without a verdict: the
+ * comment (new, or a draft with the same `id`) is stored as sent with `asked`, and delivered at
+ * once with the place quoted; the thread answers with `review.reply`. Refused when the thread is
+ * archived or gone (nobody would answer) and on an older version.
+ */
+export const ReviewAskParams = MutableStruct({
+	agentId: Schema.optionalKey(Schema.String),
+	threadId: Schema.String,
+	comment: ReviewCommentDraft,
+	/** The version the user is on (a `ReviewVersion.head`); default: the latest. */
+	head: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ReviewAskParams" });
+export interface ReviewAskParams extends Schema.Schema.Type<typeof ReviewAskParams> {}
+
+export const ReviewAskResult = MutableStruct({
+	threadId: Schema.String,
+	/** The comment as stored: sent, `asked`, no replies yet. */
+	comment: ReviewComment,
+	delivery: DeliveryOutcome,
+	messageId: Schema.String,
+	link: Schema.String,
+}).annotate({ identifier: "ReviewAskResult" });
+export interface ReviewAskResult extends Schema.Schema.Type<typeof ReviewAskResult> {}
 
 export const ReviewSetStateResult = MutableStruct({
 	state: ReviewState,

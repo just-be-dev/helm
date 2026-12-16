@@ -10892,6 +10892,9 @@
 				"sentAt": {
 					"type": "string"
 				},
+				"asked": {
+					"type": "boolean"
+				},
 				"replies": {
 					"type": "array",
 					"items": {
@@ -12333,6 +12336,56 @@
 				"threadId",
 				"comment",
 				"reply",
+				"delivery",
+				"messageId",
+				"link"
+			],
+			"additionalProperties": true
+		},
+		"ReviewAskParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"comment": {
+					"$ref": "#/$defs/ReviewCommentDraft"
+				},
+				"head": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"comment"
+			],
+			"additionalProperties": true
+		},
+		"ReviewAskResult": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"comment": {
+					"$ref": "#/$defs/ReviewComment"
+				},
+				"delivery": {
+					"$ref": "#/$defs/DeliveryOutcome"
+				},
+				"messageId": {
+					"type": "string"
+				},
+				"link": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"comment",
 				"delivery",
 				"messageId",
 				"link"
@@ -14702,6 +14755,22 @@
 					],
 					"additionalProperties": true
 				},
+				"review.ask": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ReviewAskParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ReviewAskResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"output.add": {
 					"type": "object",
 					"properties": {
@@ -14877,6 +14946,7 @@
 				"review.setState",
 				"review.reply",
 				"review.followUp",
+				"review.ask",
 				"output.add",
 				"output.list"
 			],

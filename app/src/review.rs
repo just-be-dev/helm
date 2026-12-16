@@ -108,6 +108,10 @@ pub struct Composer {
     pub anchor: ReviewAnchor,
     pub field: TextEdit,
     pub editing: Option<String>,
+    /// "Ask" in flight (`review.ask`): the composer waits, then closes on success.
+    pub asking: bool,
+    /// Why the last Ask failed (shown in the composer; the text stays).
+    pub error: Option<String>,
 }
 
 /// The user's follow-up on a sent comment the thread answered, written in its card.
@@ -121,9 +125,14 @@ pub struct FollowUp {
     pub error: Option<String>,
 }
 
-/// Whether the user spoke last on a sent comment: a follow-up the thread has not answered yet.
+/// Whether the user spoke last on a sent comment: a question asked with Ask, or a follow-up,
+/// that the thread has not answered yet.
 pub fn awaiting_reply(c: &ReviewComment) -> bool {
-    c.sent_at.is_some() && c.replies.last().is_some_and(|r| r.author.as_deref() == Some(REPLY_USER))
+    c.sent_at.is_some()
+        && match c.replies.last() {
+            Some(r) => r.author.as_deref() == Some(REPLY_USER),
+            None => c.asked,
+        }
 }
 
 /// What the last verdict or send did, shown above the verdict bar.
@@ -1031,7 +1040,7 @@ impl App {
         let Some(r) = self.review.as_mut().filter(|r| r.older().is_none()) else { return };
         let mut field = TextEdit::new("");
         field.focused = true;
-        r.composer = Some(Composer { anchor, field, editing: None });
+        r.composer = Some(Composer { anchor, field, ..Default::default() });
     }
 
     /// Comment on the picked lines.
@@ -1048,7 +1057,7 @@ impl App {
         let Some(c) = r.got.as_ref().and_then(|g| g.state.comments.iter().find(|c| c.id == id)).cloned() else { return };
         let mut field = TextEdit::new(&c.text);
         field.focused = true;
-        r.composer = Some(Composer { anchor: c.anchor, field, editing: Some(c.id) });
+        r.composer = Some(Composer { anchor: c.anchor, field, editing: Some(c.id), ..Default::default() });
     }
 
     pub fn review_compose_cancel(&mut self) {
@@ -1062,7 +1071,7 @@ impl App {
         let Some(r) = self.review.as_mut() else { return };
         let Some(c) = r.composer.as_ref() else { return };
         let body = c.field.text.trim().to_string();
-        if body.is_empty() {
+        if body.is_empty() || c.asking {
             return;
         }
         let c = r.composer.take().unwrap_or_default();
@@ -1077,6 +1086,7 @@ impl App {
                 text: body.clone(),
                 created_at: now,
                 sent_at: None,
+                asked: false,
                 replies: Vec::new(),
                 guide_head,
             };
@@ -1088,6 +1098,62 @@ impl App {
         let anchor = serde_json::to_value(AnchorOut::from(&c.anchor)).unwrap_or(Value::Null);
         let params = json!({ "threadId": r.thread_id, "comment": { "id": id, "anchor": anchor, "text": body } });
         self.review_set_state(params);
+    }
+
+    /// "Ask": send the composer's comment (new, or the draft being edited) to the thread now as a
+    /// question (`review.ask`), without a verdict. The composer waits and closes once helmd has
+    /// it; the card then shows "asked · waiting for an answer" until the thread replies. A
+    /// refusal (the thread archived) keeps the text, with the reason.
+    pub fn review_compose_ask(&mut self) {
+        let closed = self.review.as_ref().and_then(|r| self.review_thread_closed(r));
+        let Some(r) = self.review.as_mut() else { return };
+        let Some(c) = r.composer.as_mut() else { return };
+        let body = c.field.text.trim().to_string();
+        if body.is_empty() || c.asking {
+            return;
+        }
+        if let Some(why) = closed {
+            c.error = Some(why);
+            return;
+        }
+        c.asking = true;
+        c.error = None;
+        let id = c.editing.clone().unwrap_or_else(crate::annotate::new_id);
+        let anchor = serde_json::to_value(AnchorOut::from(&c.anchor)).unwrap_or(Value::Null);
+        let thread_id = r.thread_id.clone();
+        let mut params = json!({ "threadId": thread_id, "comment": { "id": id, "anchor": anchor, "text": body } });
+        if let Some(h) = &r.head {
+            params["head"] = json!(h);
+        }
+        self.call("review.ask", params, move |s, _, reply| {
+            let Some(r) = s.review.as_mut().filter(|r| r.thread_id == thread_id) else { return };
+            match reply {
+                Ok(v) => {
+                    let comment: ReviewComment = serde_json::from_value(v.get("comment").cloned().unwrap_or(Value::Null)).unwrap_or_default();
+                    if let Some(g) = r.got.as_mut()
+                        && comment.id == id
+                    {
+                        match g.state.comments.iter_mut().find(|x| x.id == id) {
+                            Some(x) => *x = comment,
+                            None => g.state.comments.push(comment),
+                        }
+                    }
+                    if r.composer.as_ref().is_some_and(|c| c.asking) {
+                        r.composer = None;
+                        r.selection = None;
+                    }
+                }
+                Err(e) => {
+                    if e.message.contains("archived") {
+                        r.thread_closed = Some(e.message.clone());
+                    }
+                    if let Some(c) = r.composer.as_mut() {
+                        c.asking = false;
+                        c.error = Some(e.message);
+                    }
+                }
+            }
+        });
     }
 
     /// "Follow up" on a comment the thread answered: its field opens in the card, focused.
@@ -2195,11 +2261,17 @@ fn comment_card(k: &Kit, r: &Review, c: &ReviewComment) -> El {
         return composer(k, cp);
     }
     let sent = c.sent_at.is_some();
-    let mut head = row()
-        .w_full()
-        .gap(6.0)
-        .center_y()
-        .child(Badge::new(if sent { "Sent" } else { "Draft" }).variant(if sent { BadgeVariant::Subtle } else { BadgeVariant::Accent }).build(k));
+    let mut head = row().w_full().gap(6.0).center_y().child(
+        Badge::new(if c.asked {
+            "Asked"
+        } else if sent {
+            "Sent"
+        } else {
+            "Draft"
+        })
+        .variant(if sent { BadgeVariant::Subtle } else { BadgeVariant::Accent })
+        .build(k),
+    );
     if r.earlier(c) {
         let v = c.guide_head.as_deref().and_then(|h| r.version_label(h)).unwrap_or_else(|| "earlier version".into());
         let place = c.anchor.hunk_id.as_deref().map(|h| h.split('#').next().unwrap_or(h).to_string());
@@ -2263,7 +2335,7 @@ fn reply(k: &Kit, r: &Review, rp: &ReviewCommentReply) -> El {
 /// Under a sent comment's conversation: "Crew is replying…" while the user spoke last, the
 /// follow-up field when open, else "Follow up" (or why the thread cannot answer).
 fn conversation_foot(k: &Kit, r: &Review, c: &ReviewComment) -> Option<El> {
-    if c.sent_at.is_none() || c.replies.is_empty() {
+    if c.sent_at.is_none() || (c.replies.is_empty() && !c.asked) {
         return None;
     }
     let key = format!("review-comment-{}", c.id);
@@ -2272,6 +2344,7 @@ fn conversation_foot(k: &Kit, r: &Review, c: &ReviewComment) -> Option<El> {
     if awaiting_reply(c) && open.is_none_or(|f| f.sending) {
         let line = match &r.thread_closed {
             Some(why) => note(why.clone(), k.c.text_faint),
+            None if c.replies.is_empty() => note("Asked · waiting for an answer".into(), k.c.text_faint),
             None => note("Crew is replying…".into(), k.c.text_faint),
         };
         return Some(line.key(format!("{key}-waiting")));
@@ -2336,10 +2409,18 @@ fn composer(k: &Kit, c: &Composer) -> El {
     let has_text = !c.field.text.trim().is_empty();
     let field = TextArea::new(&c.field)
         .label("Review comment")
-        .placeholder("Your comment for the crew thread (⌘↩ to save as a draft, Esc to cancel)")
+        .placeholder("Your comment for the crew thread (⌘↩ to save as a draft, ⇧⌘↩ to ask now, Esc to cancel)")
         .width(None)
         .auto_grow(2, 8)
         .on_edit(|s: &mut App| &mut s.review.as_mut().expect("review open").composer.as_mut().expect("composer open").field)
+        // ⇧⌘↩ asks now; caught before the field's own ⌘↩ (Add draft) sees it.
+        .on_key_preview(|s: &mut App, ev: &KeyEvent, _| {
+            if ev.key == Key::Enter && ev.mods.cmd && ev.mods.shift {
+                s.review_compose_ask();
+                return true;
+            }
+            false
+        })
         .on_submit(|s: &mut App, _: &mut Tx| s.review_compose_submit())
         .on_key(|s: &mut App, ev, _| {
             if ev.key == Key::Escape {
@@ -2350,17 +2431,31 @@ fn composer(k: &Kit, c: &Composer) -> El {
         })
         .build(k)
         .key(COMPOSER_KEY);
+    let status = match &c.error {
+        Some(e) => ui::line(text(e.clone()).font(k.ty.small).color(k.c.danger.icon)),
+        None => ui::line(text(where_).font(k.ty.small).color(k.c.text_faint)),
+    };
     let buttons = row()
         .w_full()
         .gap(6.0)
         .center_y()
-        .child(ui::line(text(where_).font(k.ty.small).color(k.c.text_faint)).grow(1.0))
+        .child(status.grow(1.0))
         .child(small(k, "Cancel", ButtonVariant::Ghost, "review-compose-cancel", |s| s.review_compose_cancel()))
+        .child(
+            Button::new(if c.asking { "Asking…" } else { "Ask" })
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .disabled(!has_text || c.asking)
+                .shortcut("cmd+shift+enter")
+                .on_press(|s: &mut App| s.review_compose_ask())
+                .build(k)
+                .key("review-compose-ask"),
+        )
         .child(
             Button::new(if c.editing.is_some() { "Save" } else { "Add draft" })
                 .variant(ButtonVariant::Submit)
                 .control_size(ControlSize::Small)
-                .disabled(!has_text)
+                .disabled(!has_text || c.asking)
                 .shortcut("cmd+enter")
                 .on_press(|s: &mut App| s.review_compose_submit())
                 .build(k)
@@ -2602,6 +2697,50 @@ mod tests {
         assert!(s.review.as_ref().unwrap().follow_up.is_none(), "closes once sent");
         assert_eq!(c(&s).replies.iter().map(|r| r.id.clone().unwrap_or_default()).collect::<Vec<_>>(), ["r1", "r2"]);
         assert!(awaiting_reply(&c(&s)));
+    }
+
+    #[test]
+    fn ask_sends_a_line_question_now_and_waits_for_the_answer() {
+        let mut s = open();
+        s.review_compose(ReviewAnchor { hunk_id: Some("a.ts#1".into()), start_line: Some(94), ..Default::default() });
+        s.review.as_mut().unwrap().composer.as_mut().unwrap().field = TextEdit::new("What is the opaque type?");
+        s.review_compose_ask();
+        let (method, params, done) = s.calls.borrow_mut().remove(0);
+        assert_eq!(method, "review.ask");
+        assert_eq!(params["comment"]["text"], "What is the opaque type?");
+        assert_eq!(params["comment"]["anchor"]["startLine"], 94);
+        assert!(params.get("verdict").is_none());
+        assert!(s.review.as_ref().unwrap().composer.as_ref().unwrap().asking, "the composer waits");
+        s.review_compose_submit();
+        assert!(s.calls.borrow().is_empty(), "no draft while asking");
+        let id = params["comment"]["id"].as_str().unwrap().to_string();
+        let stored = json!({ "threadId": "b-3", "delivery": "started", "messageId": "m", "link": "",
+            "comment": { "id": id, "anchor": { "hunkId": "a.ts#1", "startLine": 94 }, "text": "What is the opaque type?", "createdAt": "", "sentAt": "x", "asked": true } });
+        done(&mut s, &mut Tx::default(), Ok(stored));
+        let r = s.review.as_ref().unwrap();
+        assert!(r.composer.is_none(), "closes once asked");
+        let c = &r.got.as_ref().unwrap().state.comments[0];
+        assert!(c.asked && awaiting_reply(c), "asked · waiting for an answer");
+        assert!(r.got.as_ref().unwrap().state.verdict.is_none(), "no verdict");
+        let mut answered = c.clone();
+        answered.replies.push(ReviewCommentReply { author: Some("b-3".into()), text: "A branded string.".into(), ..Default::default() });
+        assert!(!awaiting_reply(&answered));
+    }
+
+    #[test]
+    fn a_refused_ask_keeps_the_text_and_says_why() {
+        let mut s = open();
+        s.review_compose(ReviewAnchor { hunk_id: Some("a.ts#1".into()), ..Default::default() });
+        s.review.as_mut().unwrap().composer.as_mut().unwrap().field = TextEdit::new("Why?");
+        s.review_compose_ask();
+        let (_, _, done) = s.calls.borrow_mut().remove(0);
+        let err = crate::client::RpcError { code: -32602, message: "thread b-3 is archived".into() };
+        done(&mut s, &mut Tx::default(), Err(err));
+        let r = s.review.as_ref().unwrap();
+        let c = r.composer.as_ref().expect("still open");
+        assert_eq!(c.field.text, "Why?");
+        assert!(!c.asking && c.error.is_some());
+        assert!(r.got.as_ref().unwrap().state.comments.is_empty());
     }
 
     #[test]

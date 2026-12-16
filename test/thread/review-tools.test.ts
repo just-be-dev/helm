@@ -9,10 +9,10 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { reviewPlugin } from "../../src/daemon/review/index.ts";
-import { readDriveTemplate } from "../../src/store/templates.ts";
 import { buildThreadPrompt } from "../../src/extension/thread/prompt.ts";
 import { threadTools } from "../../src/extension/thread/tools.ts";
 import type { Thread } from "../../src/protocol/index.ts";
+import { readDriveTemplate } from "../../src/store/templates.ts";
 import { runTool } from "../agent/harness.ts";
 import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
@@ -118,8 +118,38 @@ describe("thread review tools", () => {
 			],
 		);
 
+		// A question asked now (Ask): sent without a verdict, marked asked, answered inline.
+		const asked = await h.client.request("review.ask", {
+			threadId: thread.id,
+			comment: { id: "a1", anchor: { hunkId: id, startLine: 4 }, text: "What is the opaque type?" },
+		});
+		assert.equal(asked.comment.asked, true);
+		assert.ok(asked.comment.sentAt);
+		await waitFor(() => received().some((m) => m.text.includes("asked a question")));
+		const q = received().find((m) => m.text.includes("asked a question"))?.text ?? "";
+		assert.match(q, /src\/core\.ts line 4/);
+		assert.match(q, /> \+export const c3 = 33;/);
+		assert.match(q, /What is the opaque type\?/);
+		assert.match(q, /review_reply \(comment id `a1`\)/);
+		assert.match(q, /do not change the code/);
+		const st = (await h.client.request("review.state", { threadId: thread.id })).state;
+		assert.equal(st.verdict, undefined, "no verdict");
+		await assert.rejects(
+			h.client.request("review.ask", { threadId: thread.id, comment: { id: "a1", anchor: { hunkId: id }, text: "x" } }),
+			/was sent/,
+		);
+		await runTool(tools, "review_reply", { commentId: "a1", text: "A branded string." });
+		const answered = (await h.client.request("review.state", { threadId: thread.id })).state.comments.find(
+			(c) => c.id === "a1",
+		);
+		assert.equal(answered?.replies?.[0]?.text, "A branded string.");
+
 		// An archived thread would not answer: the follow-up is refused, nothing stored.
 		await h.client.request("thread.archive", { threadId: thread.id });
+		await assert.rejects(
+			h.client.request("review.ask", { threadId: thread.id, comment: { id: "a2", anchor: {}, text: "Hello?" } }),
+			/archived/,
+		);
 		await assert.rejects(
 			h.client.request("review.followUp", { threadId: thread.id, commentId: "q1", text: "Still there?" }),
 			/archived/,

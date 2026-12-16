@@ -1108,6 +1108,7 @@ pub struct ReviewComment {
     pub text: String,
     pub created_at: String,
     pub sent_at: Option<String>,
+    pub asked: bool,
     pub replies: Vec<ReviewCommentReply>,
     pub guide_head: Option<String>,
 }

@@ -65,7 +65,8 @@ import {
 import { storeImages } from "../../store/attachments.ts";
 import type { DaemonContext } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
-import { sendReviewComments, sendReviewFollowUp } from "../review/service.ts";
+import { applyChanges } from "../review/plugin.ts";
+import { sendReviewComments, sendReviewFollowUp, sendReviewQuestion } from "../review/service.ts";
 import { linkBaseFor, resolveArtifactLink } from "./artifact-links.ts";
 import { syncDecisionItem } from "./decision-digest.ts";
 import type { Digests } from "./digests.ts";
@@ -483,6 +484,19 @@ export function registerArtifactHandlers(
 			text: params.text,
 			...(params.guideHead !== undefined ? { guideHead: params.guideHead } : {}),
 			conn: h.conn,
+			sendAsUser: send.sendAsUser,
+		}),
+	);
+
+	// The user's question on a review, sent now without a verdict, as the user like the above.
+	reg.register("review.ask", (params, h) =>
+		sendReviewQuestion(ctx, {
+			...(params.agentId !== undefined ? { agentId: params.agentId } : {}),
+			threadId: params.threadId,
+			comment: params.comment,
+			...(params.head !== undefined ? { head: params.head } : {}),
+			conn: h.conn,
+			apply: (state, guide, hunkIds, at) => applyChanges(state, { comment: params.comment }, guide, hunkIds, at),
 			sendAsUser: send.sendAsUser,
 		}),
 	);

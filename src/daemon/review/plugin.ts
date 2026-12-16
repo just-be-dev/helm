@@ -11,6 +11,8 @@
  *   as the next reply (`r1`, `r2`, …).
  * - `review.followUp` (registered with the artifact handlers, which deliver as the user): the user
  *   follows up on a comment; `sendReviewFollowUp` sends it and stores it as the next reply.
+ * - `review.ask` (registered there too): the user asks a question now, without a verdict;
+ *   `sendReviewQuestion` stores the comment as sent and `asked` (checked by `applyChanges`).
  * - `review.state` / `review.setState`: reviewed marks, draft comments and the verdict in
  *   `drive/reviews/<threadId>/review.json`. The verdict answers the agent's needs-you item through
  *   `needsYou.answer` ("changes_requested" first sends the drafts through `artifact.sendComments`
