@@ -1747,6 +1747,15 @@ pub fn thread_table(s: &mut App) {
 }
 
 /// An expanded `read` of a screenshot: the tool result carries an image the thread panel shows.
+/// An archived thread: the composer is off and offers Unarchive, the header too.
+pub fn thread_archived(s: &mut App) {
+    thread(s);
+    if let Some(r) = s.thread.as_mut().and_then(|t| t.read.as_mut()) {
+        r.thread.state = "archived".into();
+        r.thread.archived_at = Some("2026-05-01T10:00:00Z".into());
+    }
+}
+
 pub fn thread_image(s: &mut App) {
     use crate::attach::sample_pixels;
     thread_agent(s);

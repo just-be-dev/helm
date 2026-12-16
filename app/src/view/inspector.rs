@@ -125,6 +125,21 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
         );
     }
     if let Some(t) = thread
+        && t.state == "archived"
+        && t.role == "thread"
+    {
+        let id = t.id.clone();
+        head = head.child(
+            Button::new("Unarchive")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .help("Bring this thread back so you can message it")
+                .on_press(move |s: &mut App| s.unarchive_thread(&id))
+                .build(k)
+                .key("thread-unarchive"),
+        );
+    }
+    if let Some(t) = thread
         && t.worktree.is_some()
         && t.role == "thread"
     {

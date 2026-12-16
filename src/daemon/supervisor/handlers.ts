@@ -1491,6 +1491,21 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return { thread: archived };
 	});
 
+	reg.register("thread.unarchive", async (params, h) => {
+		const thread = scopedThread(h, params.threadId, "write");
+		if (thread.state !== "archived") return { thread };
+		const agent = store.getAgent(thread.agentId);
+		if (agent?.state === "archived") throw invalidState(`agent ${thread.agentId} is archived; unarchive it first`);
+		// A removed worktree is not recreated: the thread's files are gone, so it stays archived.
+		if (thread.worktree && !existsSync(thread.worktree.path))
+			throw invalidState(
+				`the worktree of ${thread.id} was removed (${thread.worktree.path}); its branch ${thread.worktree.branch} is kept, start a new thread on it instead`,
+			);
+		const restored = sup.updateThread(thread.id, { state: "stopped", archivedAt: undefined });
+		await tasks.unarchived(restored, taskActor(h));
+		return { thread: restored };
+	});
+
 	/** Stop and archive a thread (optionally removing its worktree), publish `thread.archived`. */
 	async function archiveThread(thread: Thread, dropWorktree: boolean): Promise<Thread> {
 		const { dropped } = await sup.retire(thread.id, "helm");

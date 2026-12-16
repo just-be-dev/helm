@@ -980,6 +980,19 @@ export const ThreadArchiveResult = MutableStruct({
 export interface ThreadArchiveResult extends Schema.Schema.Type<typeof ThreadArchiveResult> {}
 
 /**
+ * `thread.unarchive`: bring an archived thread back as `stopped` (a message starts it again) and
+ * its done task back to active. Refused when its worktree is gone or its agent is archived.
+ */
+export const ThreadUnarchiveParams = MutableStruct({
+	threadId: Schema.String,
+}).annotate({ identifier: "ThreadUnarchiveParams" });
+export interface ThreadUnarchiveParams extends Schema.Schema.Type<typeof ThreadUnarchiveParams> {}
+export const ThreadUnarchiveResult = MutableStruct({
+	thread: Thread,
+}).annotate({ identifier: "ThreadUnarchiveResult" });
+export interface ThreadUnarchiveResult extends Schema.Schema.Type<typeof ThreadUnarchiveResult> {}
+
+/**
  * Thread worktrees (WP9). `worktree.list` describes the git worktree of every thread that has
  * one, also of archived threads; `worktree.remove` removes a finished one. Finished: the thread
  * is archived, or it is not running and its branch is merged and its worktree has no changes (it
@@ -1664,6 +1677,10 @@ export const HelmMethods = Schema.Struct({
 		params: ThreadArchiveParams,
 		result: ThreadArchiveResult,
 	}),
+	"thread.unarchive": Schema.Struct({
+		params: ThreadUnarchiveParams,
+		result: ThreadUnarchiveResult,
+	}),
 	"thread.release": Schema.Struct({
 		params: ThreadReleaseParams,
 		result: ThreadReleaseResult,
@@ -2142,6 +2159,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"thread.pause": USER_AGENT,
 	"thread.resume": USER_AGENT,
 	"thread.archive": USER_AGENT,
+	"thread.unarchive": USER_AGENT,
 	"thread.release": USER,
 	"thread.reclaim": USER,
 	"worktree.list": USER,

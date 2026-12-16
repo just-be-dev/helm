@@ -206,6 +206,21 @@ describe("supervisor: tasks", () => {
 		assert.equal((await client.request("task.get", { taskId: "board-2" })).task.task.status, "done");
 	});
 
+	it("unarchives a thread: messageable again, its task active", async () => {
+		const harness = await bootWithAgent();
+		const { client } = harness;
+		const agent = await harness.child("agent", "board-agent");
+		await agent.request("thread.start", { name: "Work", task: "Do it." });
+		await agent.request("thread.archive", { threadId: "board-1" });
+		await assert.rejects(client.request("thread.send", { threadId: "board-1", text: "hi" }));
+		assert.equal((await client.request("task.get", { taskId: "board-1" })).task.task.status, "done");
+		const { thread } = await client.request("thread.unarchive", { threadId: "board-1" });
+		assert.equal(thread.state, "stopped");
+		assert.equal(thread.archivedAt, undefined);
+		assert.equal((await client.request("task.get", { taskId: "board-1" })).task.task.status, "active");
+		await client.request("thread.send", { threadId: "board-1", text: "hi" });
+	});
+
 	it("cancels a task, reopens a never-started one, and keeps threads away from tasks", async () => {
 		const harness = await bootWithAgent();
 		const { client } = harness;
