@@ -917,7 +917,7 @@ redirect git to another repository. The thread prompt tells a thread with a work
 original checkout (`worktree.repo`) belongs to the user, so it must not edit, commit, or switch
 branches there even when its task names that path (a live thread whose brief said
 "Repository: /tmp/proj on the main branch" committed on `main` in the user's checkout), and it
-commits on its own branch without merging unless asked. `thread.archive` keeps the worktree;
+commits on its own branch without merging unless asked. `thread.archive` keeps the worktree (`thread.unarchive`, user or agent, restores the thread as `stopped` and its done task to active; refused when the worktree is gone);
 with `removeWorktree` it runs `git worktree remove` without `--force`, so uncommitted work makes
 it fail (InvalidState, thread left `stopped`); the branch is never deleted. Note that git
 deletes *ignored* files (`.env`, local databases, `node_modules`, build output) of a worktree it
