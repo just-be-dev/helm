@@ -17,9 +17,6 @@ pub static BRANCH: Icon = Icon {
     body: r#"<circle cx="4.5" cy="3.5" r="1.6" stroke="currentColor" stroke-width="1.2" fill="none"/><circle cx="4.5" cy="12.5" r="1.6" stroke="currentColor" stroke-width="1.2" fill="none"/><circle cx="11.5" cy="12.5" r="1.6" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M4.5 5.1V10.9M11.5 10.9V6.5C11.5 5.4 10.6 4.5 9.5 4.5H7.5M8.8 3.2L7.5 4.5L8.8 5.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
-/// How long a merged or closed PR keeps its chip in the sidebar.
-const SIDEBAR_KEEP_MS: i64 = 24 * 60 * 60 * 1000;
-
 /// The short word of a PR's state, as helmd's `attentionLabel` (`src/protocol/pull-requests.ts`).
 pub fn label(p: &PullRequest) -> String {
     let ci = match p.checks.as_deref() {
@@ -77,13 +74,14 @@ pub fn describe(p: &PullRequest) -> String {
     lines.join("\n")
 }
 
-/// Whether a PR still shows in the sidebar: open, or merged/closed less than a day ago.
-pub fn in_sidebar(p: &PullRequest, now_ms: i64) -> bool {
-    if p.state == "open" {
-        return true;
-    }
-    let closed = p.closed_at.as_deref().and_then(crate::activity::parse_iso_ms);
-    closed.is_some_and(|at| now_ms - at < SIDEBAR_KEEP_MS)
+/// Whether a PR shows on an agent (pane chips, sidebar badge): only open ones, drafts included.
+/// Merged and closed PRs stay in the digest for the done list but need nothing from the user.
+pub fn is_open(p: &PullRequest) -> bool {
+    p.state == "open"
+}
+
+fn open(pulls: &[PullRequest]) -> Vec<&PullRequest> {
+    pulls.iter().filter(|p| is_open(p)).collect()
 }
 
 /// The mark before a chip's number: ✓ merged, ✕ closed, else a dot in the state's ink.
@@ -140,8 +138,8 @@ fn urgency(p: &PullRequest) -> u8 {
 
 /// The sidebar row's PR summary: "⎇ 3 ●" (how many, the most urgent state's dot), every PR in its
 /// tooltip; opens the only PR when there is one. `None` with nothing to show.
-pub fn sidebar_chips(k: &Kit, agent_id: &str, pulls: &[PullRequest], now_ms: i64) -> Option<El> {
-    let shown: Vec<&PullRequest> = pulls.iter().filter(|p| in_sidebar(p, now_ms)).collect();
+pub fn sidebar_chips(k: &Kit, agent_id: &str, pulls: &[PullRequest]) -> Option<El> {
+    let shown = open(pulls);
     let top = shown.iter().copied().max_by_key(|p| urgency(p))?;
     let tip: Vec<String> = shown.iter().map(|p| format!("#{} {}: {}", p.number, p.title.as_deref().unwrap_or(&p.repo), label(p))).collect();
     let mut r = row()
@@ -165,6 +163,7 @@ pub fn sidebar_chips(k: &Kit, agent_id: &str, pulls: &[PullRequest], now_ms: i64
 
 /// The agent view's row of PR chips (newest first), or `None` without PRs.
 pub fn chips(k: &Kit, agent_id: &str, pulls: &[PullRequest]) -> Option<El> {
+    let pulls = open(pulls);
     if pulls.is_empty() {
         return None;
     }
@@ -291,18 +290,18 @@ mod tests {
     }
 
     #[test]
-    fn merged_ones_leave_the_sidebar_after_a_day() {
-        let now = crate::activity::parse_iso_ms("2030-01-02T12:00:00Z").unwrap();
-        let mut p = pr(67, "merged");
-        p.state = "merged".into();
-        p.closed_at = Some("2030-01-02T00:00:00Z".into());
-        assert!(in_sidebar(&p, now));
-        p.closed_at = Some("2030-01-01T00:00:00Z".into());
-        assert!(!in_sidebar(&p, now));
-        assert!(in_sidebar(&pr(1, "draft"), now));
+    fn only_open_pulls_show_on_an_agent() {
         let k = rune_theme_opencode::kit(false);
-        assert!(sidebar_chips(k, "bark", &[p], now).is_none());
-        assert!(sidebar_chips(k, "bark", &[pr(1, "draft")], now).is_some());
+        let mut closed = pr(2, "closed");
+        closed.state = "closed".into();
+        let mut merged = pr(3, "merged");
+        merged.state = "merged".into();
+        let all = [pr(1, "draft"), closed.clone(), merged.clone()];
+        assert_eq!(open(&all).iter().map(|p| p.number).collect::<Vec<_>>(), vec![1]);
+        assert!(chips(k, "a", &all).is_some());
+        assert!(sidebar_chips(k, "a", &all).is_some());
+        assert!(chips(k, "a", &[closed.clone(), merged.clone()]).is_none());
+        assert!(sidebar_chips(k, "a", &[closed, merged]).is_none());
     }
 
     #[test]

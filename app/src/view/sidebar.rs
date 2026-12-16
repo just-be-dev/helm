@@ -107,7 +107,7 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
         r = r.status(RowStatus::Unread);
     }
     let live = crate::deployments::sidebar_icon(k, &c.agent_id, &c.digest.deployments);
-    let pulls = crate::pulls::sidebar_chips(k, &c.agent_id, &c.digest.pull_requests, crate::activity::now_ms());
+    let pulls = crate::pulls::sidebar_chips(k, &c.agent_id, &c.digest.pull_requests);
     let live = match (pulls, live) {
         (Some(p), Some(l)) => Some(row().gap(6.0).center_y().child(p).child(l)),
         (p, l) => p.or(l),
