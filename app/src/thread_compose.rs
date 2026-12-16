@@ -55,6 +55,22 @@ impl App {
         self.thread.as_ref()?.read.as_ref().map(|r| r.thread.clone())
     }
 
+    /// Bring an archived thread back (`thread.unarchive`) and reload it, so its composer works at once.
+    pub fn unarchive_thread(&mut self, id: &str) {
+        self.acted();
+        let id = id.to_string();
+        self.call("thread.unarchive", json!({ "threadId": id }), move |s, _, reply| match reply {
+            Ok(_) => {
+                if s.thread.as_ref().is_some_and(|t| t.id == id) {
+                    s.load_thread(&id);
+                }
+                s.refresh_status();
+                s.refresh_roster();
+            }
+            Err(e) => s.set_notice(crate::notice::Notice::error(format!("Could not unarchive: {}", e.message))),
+        });
+    }
+
     /// Send the open thread's draft; `steer` for ⌥↩ / Steer on a running worker thread.
     pub fn send_to_thread(&mut self, steer: bool, tx: &mut Tx) {
         let Some(thread) = self.open_thread_record() else { return };
@@ -147,6 +163,17 @@ pub fn composer(s: &App, k: &Kit, thread: &crate::protocol::Thread) -> El {
     let off = blocked.is_some() || draft_text.trim().is_empty() || sending;
     let mut actions = row().w_full().px(8.0).pb(6.0).gap(6.0).center_y();
     actions = actions.child(text(hint.0).key("thread-composer-hint").font(k.ty.small).color(hint.1).truncate().grow(1.0).shrink());
+    if thread.state == "archived" && !is_agent {
+        let uid = id.clone();
+        actions = actions.child(
+            Button::new("Unarchive")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut App| s.unarchive_thread(&uid))
+                .build(k)
+                .key("thread-composer-unarchive"),
+        );
+    }
     if running && !is_agent {
         actions = actions.child(
             Button::new("Steer")
@@ -245,6 +272,27 @@ mod tests {
         assert!(rt.state.calls.borrow().is_empty(), "nothing is sent");
         let t = rt.state.thread.as_ref().unwrap().read.as_ref().unwrap().thread.clone();
         assert!(blocked(&rt.state, &t).is_some());
+    }
+
+    #[test]
+    fn an_archived_thread_offers_unarchive_in_composer_and_header() {
+        let mut rt = app("thread", "archived");
+        assert!(rt.find("thread-composer-hint").is_some());
+        for key in ["thread-composer-unarchive", "thread-unarchive"] {
+            rt.state.calls.borrow_mut().clear();
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+            rt.pointer_move(x, y);
+            rt.frame(1.0 / 60.0);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+            let (m, p) = last_call(&rt);
+            assert_eq!(m, "thread.unarchive");
+            assert_eq!(p, json!({ "threadId": "board-4" }));
+        }
+        let live = app("thread", "idle");
+        assert!(live.find("thread-composer-unarchive").is_none());
+        assert!(live.find("thread-unarchive").is_none());
     }
 
     #[test]
