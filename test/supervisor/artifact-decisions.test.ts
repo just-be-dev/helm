@@ -147,6 +147,16 @@ describe("supervisor: artifact decisions", () => {
 		assert.equal(record?.outcome, "resolved");
 	});
 
+	it("the doc's task is marked covered by needs-you once the item exists, and stays marked", async () => {
+		const { h, workThread, threadId } = await setup();
+		assert.equal((await h.client.request("task.get", { taskId: threadId })).task.task.coveredByNeedsYou, undefined);
+		await workThread.request("artifact.publish", { title: "Guest booking", kind: "markdown", body: doc() });
+		assert.equal((await h.client.request("task.get", { taskId: threadId })).task.task.coveredByNeedsYou, true);
+		await h.client.request("artifact.cancelDecisions", { agentId: "board", id: "guest-booking" });
+		assert.equal(await item(h), undefined, "the item is gone");
+		assert.equal((await h.client.request("task.get", { taskId: threadId })).task.task.coveredByNeedsYou, true);
+	});
+
 	it("cancel the plan: drafts discarded, item dropped, publisher told once; reopen; a new version opens a fresh item", async () => {
 		const { h, world, threadId: workThreadId, workThread } = await setup();
 		await workThread.request("artifact.publish", { title: "Guest booking", kind: "markdown", body: doc() });

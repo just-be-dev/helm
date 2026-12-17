@@ -82,6 +82,12 @@ export const Task = MutableStruct({
 	 * published an artifact needs it unless this is `false`.
 	 */
 	needsUserAck: Schema.optionalKey(Schema.Boolean),
+	/**
+	 * Set by helmd once a needs-you item with this task's thread id, or linking one of its artifacts,
+	 * was added (a design doc's open decisions): the user was asked about it there, so a delivered
+	 * task never gets an Accept row of its own, not even after the item is resolved.
+	 */
+	coveredByNeedsYou: Schema.optionalKey(Schema.Boolean),
 	/** One line, set when the task ends (done or cancelled; kept while it is delivered). */
 	outcome: Schema.optionalKey(Schema.String),
 	/** What its thread ran on and spent, recorded when the task ended after its thread ran. */

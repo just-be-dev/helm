@@ -4,6 +4,7 @@
  * a thread state changes, because its counts come from thread states.
  */
 
+import { parseArtifactLink } from "../../protocol/artifacts.ts";
 import { invalidParams, notFound } from "../../protocol/errors.ts";
 import type { HelmEvent } from "../../protocol/events.ts";
 import type { DigestGetResult } from "../../protocol/methods.ts";
@@ -31,6 +32,7 @@ import {
 } from "../../protocol/model.ts";
 import { isClosedPullRequest, parsePullRequestRef, pullRequestKey } from "../../protocol/pull-requests.ts";
 import { lastMessageEntryId } from "../../pi-child/transcript.ts";
+import { readArtifact } from "../../store/artifacts.ts";
 import {
 	leftNeedsYou,
 	needsYouChanged,
@@ -348,6 +350,7 @@ export class Digests {
 	): Digest {
 		const before = this.ctx.store.getDigest(agentId);
 		const digest = this.ctx.store.setDigest(agentId, input, source ? { fromAgent, source } : { fromAgent });
+		this.markCovered(agentId, digest);
 		const resolved = leftNeedsYou(agentId, before, digest, how);
 		if (resolved.length > 0) {
 			try {
@@ -601,6 +604,34 @@ export class Digests {
 			else delete it.parkedAt;
 			return it;
 		});
+	}
+
+	/**
+	 * Mark the tasks the open items ask about (`Task.coveredByNeedsYou`, stored on the task so it
+	 * survives the item and a restart, and costs no history): an item's thread id, or the thread
+	 * ids of the artifact it links. The app shows no delivered row for a marked task.
+	 */
+	private markCovered(agentId: string, digest: Digest): void {
+		try {
+			const ids = new Set<string>();
+			for (const item of digest.needsYou) {
+				if (item.threadId) ids.add(item.threadId);
+				if (item.source?.threadId) ids.add(item.source.threadId);
+				const target = item.link ? parseArtifactLink(item.link) : undefined;
+				if (target?.agentId !== agentId) continue;
+				const artifact = readArtifact(this.ctx.store.agentPaths(agentId), target.id);
+				for (const v of artifact?.versions ?? []) if (v.threadId) ids.add(v.threadId);
+			}
+			const marked = [];
+			for (const id of ids) {
+				const task = this.ctx.store.getTask(id);
+				if (task?.agentId !== agentId || task.coveredByNeedsYou) continue;
+				marked.push(this.ctx.store.updateTask(id, { coveredByNeedsYou: true }));
+			}
+			if (marked.length > 0) this.ctx.publish({ type: "task.changed", agentId, tasks: marked });
+		} catch (error) {
+			this.ctx.log.error("could not mark tasks covered by needs-you items", error);
+		}
 	}
 
 	/**
