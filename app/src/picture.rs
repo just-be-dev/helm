@@ -238,22 +238,38 @@ pub fn mark_of(size: (u32, u32), at: [f32; 2], r: Option<[f32; 4]>) -> ArtifactI
     }
 }
 
-fn pin(k: &Kit, key: String, number: usize, at: [f32; 2], size: [f32; 2], look: (bool, bool, bool)) -> El {
+fn pin(k: &Kit, key: String, number: usize, at: [f32; 2], look: (bool, bool, bool), decorate: impl FnOnce(El) -> El) -> El {
     let (current, muted, question) = look;
     const D: f32 = 22.0;
     let fill = if question { question_color() } else { mark_color() };
     let ring = if current { rune::oklch(1.0, 0.0, 0.0) } else { rune::oklcha(1.0, 0.0, 0.0, 0.85) };
-    el().key(key)
+    let dot = el()
+        .key(key)
         .size(D, D)
-        .absolute(at[0] * size[0] - D / 2.0, at[1] * size[1] - D / 2.0)
+        .absolute(-D / 2.0, -D / 2.0)
         .radius(D / 2.0)
         .fill(if muted { rune::oklcha(0.72, 0.19, 45.0, 0.6) } else { fill })
         .border(if current { 3.0 } else { 2.0 }, ring)
         .center()
-        .child(text(number.to_string()).font(k.ty.text_xsmall).color(rune::oklch(0.15, 0.0, 0.0)))
+        .child(text(number.to_string()).font(k.ty.text_xsmall).color(rune::oklch(0.15, 0.0, 0.0)));
+    // A zero-size anchor at the point, `at` being fractions of the image: the spacers take
+    // percentages of the layer, so the pin follows the image's size as laid out in this very
+    // frame (a pixel position from last frame's layout lags a resize and the expand toggle).
+    layer(at, decorate(dot))
 }
 
-fn region_box(k: &Kit, key: String, number: usize, r: [f32; 4], size: [f32; 2], current: bool, question: bool) -> El {
+/// A full-size layer over the image holding `mark` at `at` (fractions) through percentage spacers.
+fn layer(at: [f32; 2], mark: El) -> El {
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(
+        col()
+            .w_full()
+            .h_full()
+            .child(el().h_frac(at[1]))
+            .child(row().w_full().h(0.0).child(el().w_frac(at[0]).h(0.0)).child(el().size(0.0, 0.0).child(mark))),
+    )
+}
+
+fn region_box(k: &Kit, key: String, number: usize, r: [f32; 4], current: bool, question: bool, decorate: impl FnOnce(El) -> El) -> El {
     let c = if question { question_color() } else { mark_color() };
     let badge = el()
         .size(18.0, 18.0)
@@ -262,18 +278,22 @@ fn region_box(k: &Kit, key: String, number: usize, r: [f32; 4], size: [f32; 2], 
         .fill(c)
         .center()
         .child(text(number.to_string()).font(k.ty.text_xsmall).color(rune::oklch(0.15, 0.0, 0.0)));
-    el().key(key)
-        .absolute(r[0] * size[0], r[1] * size[1])
-        .size((r[2] * size[0]).max(2.0), (r[3] * size[1]).max(2.0))
+    let boxed = el()
+        .key(key)
+        .w_frac(r[2])
+        .h_full()
         .radius(3.0)
         .border(if current { 3.0 } else { 2.0 }, c)
         .fill(rune::oklcha(0.72, 0.19, 45.0, if current { 0.18 } else { 0.08 }))
-        .child(badge)
+        .child(badge);
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(
+        col().w_full().h_full().child(el().h_frac(r[1])).child(row().w_full().h_frac(r[3]).child(el().w_frac(r[0]).h_full()).child(decorate(boxed))),
+    )
 }
 
 /// The image with its gesture, its marks and the Enlarge button (`artifacts::picture` calls this
 /// for an artifact image).
-pub fn surface(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, view: crate::attach::Viewing, max_w: f32, ratio: f32) -> El {
+pub fn surface(s: &App, k: &Kit, _cx: &Cx<App>, p: &Panel, view: crate::attach::Viewing, max_w: f32, ratio: f32) -> El {
     let Some((px, size)) = p.picture.as_ref().and_then(|pic| pic.shown()) else { return col() };
     let enlarge = view.clone();
     let _ = s;
@@ -314,8 +334,7 @@ pub fn surface(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, view: crate::attach::V
                 }
             }
         });
-    if let Some([_, _, w, h]) = cx.layout(PICTURE_KEY) {
-        let at = [w, h];
+    {
         let current = p.notes.current.as_deref();
         let frac = |m: &ArtifactImageMark| (m.width.max(1) as f64, m.height.max(1) as f64);
         let composing = p.notes.composer.as_ref().filter(|c| c.editing.is_none()).and_then(|c| c.image.clone().map(|m| (m, c.number)));
@@ -331,22 +350,31 @@ pub fn surface(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, view: crate::attach::V
             let is_current =
                 id.is_none() || id.as_deref() == current || p.notes.composer.as_ref().and_then(|c| c.editing.as_deref()) == id.as_deref();
             let (mw, mh) = frac(&m);
-            let mut mark = match (&m.region, &m.point) {
-                (Some(r), _) => {
-                    region_box(k, key, number, [(r.x / mw) as f32, (r.y / mh) as f32, (r.w / mw) as f32, (r.h / mh) as f32], at, is_current, question)
+            let press = id.map(|id| move |e: El| e.cursor(rune::Cursor::Pointer).on_press(move |s: &mut App, tx: &mut Tx| s.comment_focus(&id, tx)));
+            let decorate = move |e: El| match press {
+                Some(f) => f(e),
+                None => e,
+            };
+            let mark = match (&m.region, &m.point) {
+                (Some(r), _) => region_box(
+                    k,
+                    key,
+                    number,
+                    [(r.x / mw) as f32, (r.y / mh) as f32, (r.w / mw) as f32, (r.h / mh) as f32],
+                    is_current,
+                    question,
+                    decorate,
+                ),
+                (None, Some(pt)) => {
+                    pin(k, key, number, [(pt.x / mw) as f32, (pt.y / mh) as f32], (is_current, sent && !question, question), decorate)
                 }
-                (None, Some(pt)) => pin(k, key, number, [(pt.x / mw) as f32, (pt.y / mh) as f32], at, (is_current, sent && !question, question)),
                 _ => continue,
             };
-            if let Some(id) = id {
-                mark = mark.cursor(rune::Cursor::Pointer).on_press(move |s: &mut App, tx: &mut Tx| s.comment_focus(&id, tx));
-            }
             f = f.child(mark);
         }
     }
     if let Some(r) = p.picture_drag {
-        let at = cx.layout(PICTURE_KEY).map_or([0.0, 0.0], |l| [l[2], l[3]]);
-        f = f.child(region_box(k, "picture-drag".into(), marked(p).len() + 1, r, at, true, false));
+        f = f.child(region_box(k, "picture-drag".into(), marked(p).len() + 1, r, true, false, |e| e));
     }
     let button = IconButton::new(&crate::fullscreen::EXPAND)
         .variant(IconButtonVariant::Ghost)
