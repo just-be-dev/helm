@@ -1761,13 +1761,15 @@ fn flagged(k: &Kit, n: &needs::Need<'_>, card: El) -> El {
             .build(k)
             .key(format!("feed-flag-{}-{}", n.agent_id, n.item.id)),
     );
-    row()
+    // The rail sits in the list's left padding, so the card keeps its full width.
+    col()
         .key(format!("feed-flagged-{}-{}", n.agent_id, n.item.id))
         .w_full()
         .radius(12.0)
         .fill(ink.alpha(0.07))
-        .child(el().w(3.0).fill(ink).radius(2.0))
-        .child(col().grow(1.0).min_w(0.0).child(head).child(card))
+        .child(el().absolute(-7.0, 0.0).w(3.0).h_full().fill(ink).radius(2.0).a11y_hidden())
+        .child(head)
+        .child(card)
 }
 
 /// Under a reply that deferred to its threads: a spinner, who works on it, and how long the question has
