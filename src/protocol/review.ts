@@ -286,6 +286,11 @@ export const ReviewComment = MutableStruct({
 	replies: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewCommentReply))),
 	/** The guide head (version) it was written on; absent before versioning. */
 	guideHead: Schema.optionalKey(Schema.String),
+	/**
+	 * The user folded its conversation to one line in the review (`review.setState` `collapse`).
+	 * A new reply clears it, so the thread's answer is not missed.
+	 */
+	collapsed: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ReviewComment" });
 export interface ReviewComment extends Schema.Schema.Type<typeof ReviewComment> {}
 
@@ -483,6 +488,13 @@ export const ReviewSetStateParams = MutableStruct({
 	deleteComment: Schema.optionalKey(Schema.String),
 	/** The draft general comment on the whole review (`ReviewState.summary`); "" clears it. */
 	summary: Schema.optionalKey(Schema.String),
+	/** Fold or unfold a comment's conversation (`ReviewComment.collapsed`); allowed on any version. */
+	collapse: Schema.optionalKey(
+		MutableStruct({
+			commentId: Schema.String,
+			collapsed: Schema.Boolean,
+		}).annotate({ identifier: "ReviewCollapse" }),
+	),
 	verdict: Schema.optionalKey(ReviewVerdictKind),
 	/** "Approve anyway": approve with high-risk groups unreviewed. */
 	override: Schema.optionalKey(Schema.Boolean),

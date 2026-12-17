@@ -3626,6 +3626,7 @@ pub fn review_ask(s: &mut App) {
         asked: true,
         replies,
         guide_head: None,
+        collapsed: false,
     };
     let answer = crate::protocol::ReviewCommentReply {
         id: Some("r1".into()),
@@ -3642,6 +3643,44 @@ pub fn review_ask(s: &mut App) {
     s.review_compose(crate::protocol::ReviewAnchor { hunk_id: Some(hunk.into()), start_line: Some(43), ..Default::default() });
     if let Some(c) = s.review.as_mut().and_then(|r| r.composer.as_mut()) {
         c.field = rune::TextEdit::new("Why catch the error instead of waiting for the frame first?");
+    }
+}
+
+/// Two answered questions on one hunk: the first folded to one line ("2 replies"), the second
+/// open with its exchange and the Collapse control in its header.
+pub fn review_collapsed(s: &mut App) {
+    review_open(s, crate::review::Step::Group("retry".into()));
+    let hunk = "e2e/pages/checkout.ts#1a2b3c4d";
+    let turn = |id: &str, author: &str, text: &str| crate::protocol::ReviewCommentReply {
+        id: Some(id.into()),
+        author: Some(author.into()),
+        text: text.into(),
+        created_at: "2026-11-24T18:22:00Z".into(),
+        guide_head: None,
+    };
+    let asked = |id: &str, line: u32, text: &str, replies, collapsed| crate::protocol::ReviewComment {
+        id: id.into(),
+        anchor: crate::protocol::ReviewAnchor { hunk_id: Some(hunk.into()), start_line: Some(line), ..Default::default() },
+        text: text.into(),
+        created_at: "2026-11-24T18:20:00Z".into(),
+        sent_at: Some("2026-11-24T18:20:00Z".into()),
+        asked: true,
+        replies,
+        guide_head: None,
+        collapsed,
+    };
+    let folded = vec![
+        turn("r1", "board-3", "One retry covers the detached-frame race we saw in CI; a third attempt never helped in 50 runs."),
+        turn("r2", "user", "Fine, thanks."),
+    ];
+    let open = vec![
+        turn("r1", "board-3", "15s holds on a cold runner: the first `load` takes about 7s there, including the bundle compile."),
+        turn("r2", "user", "And if the runner is under load from parallel jobs?"),
+        turn("r3", "board-3", "Then about 9s. I added a CI log line with the wait time so we see it if it creeps up."),
+    ];
+    if let Some(g) = s.review.as_mut().and_then(|r| r.got.as_mut()) {
+        g.state.comments.push(asked("q-two", 42, "Why two attempts, not three? A flaky frame could need more.", folded, true));
+        g.state.comments.push(asked("q-timeout", 45, "Is 15s the right timeout on a cold runner?", open, false));
     }
 }
 
@@ -3673,7 +3712,7 @@ pub fn review_done(s: &mut App) {
     if let Some(r) = s.review.as_mut() {
         r.outcome = Some(crate::review::Outcome {
             ok: true,
-            text: "Approved. 1 comment sent to the crew thread. The agent has your answer and merges next.".into(),
+            text: "Approved. 1 comment sent to the thread. The agent has your answer and merges next.".into(),
         });
         if let Some(g) = r.got.as_mut() {
             g.state.verdict = Some(crate::protocol::ReviewVerdict {
@@ -3704,7 +3743,7 @@ pub fn review_working(s: &mut App) {
         r.head = Some("9d04e77c21".into());
         r.outcome = Some(crate::review::Outcome {
             ok: true,
-            text: "Changes requested. 1 comment sent to the crew thread. board-3 is on it; the new version shows up here.".into(),
+            text: "Changes requested. 1 comment sent to the thread. board-3 is on it; the new version shows up here.".into(),
         });
         if let Some(g) = r.got.as_mut() {
             g.guide.revision = Some(1);

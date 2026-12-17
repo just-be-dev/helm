@@ -348,7 +348,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 /** Apply marks and comment edits to a copy of `state` (the verdict is the caller's). */
 export function applyChanges(
 	state: ReviewState,
-	params: Pick<ReviewSetStateParams, "reviewed" | "unreviewed" | "comment" | "deleteComment" | "summary">,
+	params: Pick<ReviewSetStateParams, "reviewed" | "unreviewed" | "comment" | "deleteComment" | "summary" | "collapse">,
 	guide: ReviewGuide,
 	hunkIds: ReadonlySet<string>,
 	at: Date,
@@ -416,6 +416,16 @@ export function applyChanges(
 		if (text.length > COMMENT_MAX) throw invalidParams(`comment text is longer than ${COMMENT_MAX} characters`);
 		if (text) next.summary = params.summary;
 		else delete next.summary;
+	}
+	if (params.collapse) {
+		const { commentId, collapsed } = params.collapse;
+		const i = next.comments.findIndex((x) => x.id === commentId);
+		const existing = next.comments[i];
+		if (!existing) throw invalidParams(`no review comment ${commentId}`);
+		const comment: ReviewComment = { ...existing };
+		if (collapsed) comment.collapsed = true;
+		else delete comment.collapsed;
+		next.comments[i] = comment;
 	}
 	return next;
 }

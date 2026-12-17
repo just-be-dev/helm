@@ -10945,6 +10945,9 @@
 				},
 				"guideHead": {
 					"type": "string"
+				},
+				"collapsed": {
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -12155,6 +12158,22 @@
 			],
 			"additionalProperties": true
 		},
+		"ReviewCollapse": {
+			"type": "object",
+			"properties": {
+				"commentId": {
+					"type": "string"
+				},
+				"collapsed": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"commentId",
+				"collapsed"
+			],
+			"additionalProperties": true
+		},
 		"ReviewSetStateParams": {
 			"type": "object",
 			"properties": {
@@ -12178,6 +12197,9 @@
 				},
 				"summary": {
 					"type": "string"
+				},
+				"collapse": {
+					"$ref": "#/$defs/ReviewCollapse"
 				},
 				"verdict": {
 					"$ref": "#/$defs/ReviewVerdictKind"
