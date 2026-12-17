@@ -34,6 +34,8 @@ export function artifactPublish(ctx: ArtifactToolContext) {
 		label: "Publish artifact",
 		description: `Publish a deliverable the user should read or see (design doc, plan, diagram, chart, screenshot) as markdown, mermaid, svg, an image, an mp4 or an HTML page (inline everything: no network). The Helm app shows it in a panel and keeps every version; publish again with the same id for a new version. Notes about your own work go in report or your final message instead.
 
+To show images in a markdown document, publish each as an image artifact first, then embed it with ![alt](helm://artifact/<agentId>/<id>) (add ?v=<n> to pin a version; the latest otherwise). An image file next to the document you write also works, as a relative path (![alt](shots/x.png)). Other sources (absolute paths, http URLs, data URLs) show only their alt text.
+
 A markdown document can ask the user to decide in place with a decision block (a card; the answers come back to you in one message):
 
 ::decision{#storage}
