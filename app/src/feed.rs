@@ -27,7 +27,7 @@ use crate::protocol::{
     AgentDigest, DispatchItem, DispatchNotice, HandoffDetails, ImageRef, NeedsYouDetails, NoticeDetails, OutputFile, ReplyDetails, ReplyQuestion,
     RoutedDetails, details,
 };
-use crate::state::{App, Entry};
+use crate::state::{App, Entry, View};
 use crate::ui::{self, plain};
 use crate::view;
 
@@ -1123,7 +1123,13 @@ fn ran_view(s: &App, k: &Kit, r: &Ran, open: bool, offset: i64) -> El {
         .on_press(move |s: &mut App| s.feed.toggle_open(&key))
         .child(rune::icon(&glyphs::CARET_RIGHT, 12.0).color(k.c.icon_muted).key(format!("{fkey}-expand")))
         .child(what)
-        .child(text(r.agent_name.clone()).font(k.ty.small_medium).color(k.c.text_muted).truncate().max_w(140.0).shrink())
+        .child(agent_link(
+            k,
+            format!("{fkey}-agent"),
+            &r.agent_id,
+            &r.agent_name,
+            text(r.agent_name.clone()).font(k.ty.small_medium).color(k.c.text_muted).truncate().max_w(140.0).shrink(),
+        ))
         .child(text(clock(&r.time, offset)).font(k.ty.small).color(k.c.text_faint))
 }
 
@@ -1139,10 +1145,18 @@ fn handoff_row(k: &Kit, item: &DispatchItem, d: &HandoffDetails, offset: i64) ->
         ..Default::default()
     };
     let agent = d.to_agent_id.clone();
-    compact_row(k, format!("feed-{}", item.entry_id), ("⇢", k.c.text_accent), &d.from_name, &what, &[], &clock(&item.timestamp, offset))
-        .role("button")
-        .label(format!("Open the handoff from {} to {}", d.from_name, d.to_name))
-        .on_press(move |s: &mut App| s.open_output(&agent, &file))
+    compact_row(
+        k,
+        format!("feed-{}", item.entry_id),
+        ("⇢", k.c.text_accent),
+        (&d.from_name, &d.from_agent_id),
+        &what,
+        &[],
+        &clock(&item.timestamp, offset),
+    )
+    .role("button")
+    .label(format!("Open the handoff from {} to {}", d.from_name, d.to_name))
+    .on_press(move |s: &mut App| s.open_output(&agent, &file))
 }
 
 /// Who a talk is with: the agents that replied or were addressed, else Helm (Orchestrator).
@@ -1392,30 +1406,15 @@ fn talk_line(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         .child(rune::icon(&glyphs::CARET_RIGHT, 12.0).color(k.c.icon_muted).key(format!("{fkey}-expand")))
         .child(what);
     let who = text(talk_title(t)).font(k.ty.small_medium).color(k.c.text_muted).truncate().max_w(140.0).shrink();
-    let agent_thread = t.replies.iter().map(|(_, d)| d.thread_id.clone()).find(|id| !id.is_empty());
-    r = match agent_thread.filter(|_| threads.is_empty()) {
-        Some(id) => r.child(
-            row()
-                .key(format!("{fkey}-open"))
-                .role("button")
-                .label("Open crew")
-                .help(format!("Open crew thread {id}"))
-                .cursor(rune::Cursor::Pointer)
-                .px(4.0)
-                .radius(4.0)
-                .hover_fill(k.c.surface_raised_hover)
-                .shrink()
-                .on_press(move |s: &mut App| s.open_thread(&id))
-                .child(who),
-        ),
-        None => r.child(who),
-    };
+    let first = talk_people(t).into_iter().next().unwrap_or_default();
+    r = r.child(agent_link(k, format!("{fkey}-agent"), &first.0, &first.1, who));
     r.child(text(clock(&t.last, offset)).font(k.ty.small).color(k.c.text_faint))
 }
 
 /// A one-line row: mark, who, what, thread chips, time.
-fn compact_row(k: &Kit, key: String, (mark, ink): (&str, Color), who: &str, what: &str, threads: &[String], time: &str) -> El {
+fn compact_row(k: &Kit, key: String, (mark, ink): (&str, Color), (who, who_id): (&str, &str), what: &str, threads: &[String], time: &str) -> El {
     let chips = thread_chips(k, &key, threads);
+    let name_key = key.clone();
     let r = row()
         .key(key)
         .w_full()
@@ -1426,7 +1425,13 @@ fn compact_row(k: &Kit, key: String, (mark, ink): (&str, Color), who: &str, what
         .center_y()
         .hover_fill(k.c.surface_raised_hover)
         .child(text(mark.to_string()).font(k.ty.small_medium).color(ink).w(12.0))
-        .child(text(who.to_string()).font(k.ty.small_medium).color(k.c.text_muted).truncate().max_w(140.0).shrink())
+        .child(agent_link(
+            k,
+            format!("{name_key}-agent"),
+            who_id,
+            who,
+            text(who.to_string()).font(k.ty.small_medium).color(k.c.text_muted).truncate().max_w(140.0).shrink(),
+        ))
         .child(ui::line(text(what.to_string()).font(k.ty.small).color(k.c.text_muted)).grow(1.0));
     let r = match chips {
         Some(c) => r.child(c),
@@ -1435,14 +1440,49 @@ fn compact_row(k: &Kit, key: String, (mark, ink): (&str, Color), who: &str, what
     r.child(text(time.to_string()).font(k.ty.small).color(k.c.text_faint))
 }
 
+/// Wraps an agent's name or avatar so a click opens that agent's page, the same selection as its
+/// sidebar row. The press is the wrapper's own, so the card or row around it keeps its other clicks.
+/// With no id (Helm, Crew) the content comes back unchanged.
+fn agent_link(k: &Kit, key: String, id: &str, name: &str, content: El) -> El {
+    if id.is_empty() {
+        return content;
+    }
+    let id = id.to_string();
+    row()
+        .key(key)
+        .role("button")
+        .label(format!("Open {name}"))
+        .help(format!("Open {name}"))
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .center_y()
+        .radius(4.0)
+        .hover_fill(k.c.surface_raised_hover)
+        .shrink()
+        .min_w(0.0)
+        .on_press(move |s: &mut App| s.select(View::Agent(id.clone())))
+        .child(content)
+}
+
 /// The top line of a card: avatar, who, what happened, its icon actions, time.
-fn card_meta(s: &App, k: &Kit, who: &str, kind: &str, kind_ink: Color, acts: El, time: &str) -> El {
+fn card_meta(s: &App, k: &Kit, key: &str, people: &[(String, String)], (kind, kind_ink): (&str, Color), acts: El, time: &str) -> El {
+    let who = if people.is_empty() { "Helm".to_string() } else { people.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ") };
+    let first = people.first().cloned().unwrap_or_default();
+    let mut names = row().gap(2.0).center_y().shrink().min_w(0.0);
+    for (i, (id, name)) in people.iter().enumerate() {
+        let sep = if i + 1 < people.len() { "," } else { "" };
+        let label = ui::line(text(format!("{name}{sep}")).font(k.ty.small_medium).color(k.c.text_base));
+        names = names.child(agent_link(k, format!("{key}-agent-{id}"), id, name, label));
+    }
+    if people.is_empty() {
+        names = names.child(ui::line(text(who.clone()).font(k.ty.small_medium).color(k.c.text_base)));
+    }
     row()
         .w_full()
         .gap(5.0)
         .center_y()
-        .child(view::avatar(s, who, k))
-        .child(ui::line(text(who.to_string()).font(k.ty.small_medium).color(k.c.text_base)))
+        .child(agent_link(k, format!("{key}-avatar"), &first.0, &first.1, view::avatar(s, &who, k)))
+        .child(names)
         .child(text("·").font(k.ty.small).color(k.c.text_faint))
         .child(ui::line(text(kind.to_string()).font(k.ty.small_medium).color(kind_ink)))
         .child(el().grow(1.0))
@@ -1802,7 +1842,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             .key(format!("{key}-ack"));
         acts = row().gap(2.0).center_y().child(got).child(acts);
     }
-    let meta = card_meta(s, k, &talk_title(t), kind, kind_ink, acts, &clock(&t.last, offset));
+    let meta = card_meta(s, k, &key, &talk_people(t), (kind, kind_ink), acts, &clock(&t.last, offset));
     let body = col().w_full().gap(8.0).child(meta).child(body);
     let border = if failed { k.c.warning.icon.alpha(0.5) } else { k.c.border_weak };
     col().key(key).w_full().px(14.0).py(12.0).radius(12.0).fill(k.c.surface_raised_base).border(1.0, border).hover_group().child(body)
@@ -1948,7 +1988,7 @@ fn needs_item(s: &App, k: &Kit, item: &DispatchItem, d: &NeedsYouDetails, card: 
             threads.push(t.to_string());
         }
     }
-    compact_row(k, key, (mark, ink), &d.agent_name, &format!("{what}{more} — {status}"), &threads, &clock(&item.timestamp, offset))
+    compact_row(k, key, (mark, ink), (&d.agent_name, &d.agent_id), &format!("{what}{more} — {status}"), &threads, &clock(&item.timestamp, offset))
         .role("button")
         .label(format!("Show the card: {what}"))
         .on_press(move |s: &mut App| s.feed.toggle_open(&ek))
@@ -1972,7 +2012,7 @@ fn lines_view(s: &App, k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
             let fixed = crate::notice_actions::all_done(s, n);
             let (mark, ink) = if fixed { ("✓", k.c.success.icon) } else { (mark, ink) };
             let what = if fixed { format!("{} (fixed)", plain(&x.text)) } else { plain(&x.text) };
-            let head = compact_row(k, format!("{key}-head"), (mark, ink), "Helm", &what, &[], &time);
+            let head = compact_row(k, format!("{key}-head"), (mark, ink), ("Helm", ""), &what, &[], &time);
             let mut c = col().key(key.clone()).w_full().gap(4.0).child(head);
             if let Some(bar) = crate::notice_actions::bar(s, k, &key, n) {
                 c = c.child(bar.pl(34.0).pr(14.0).pb(4.0));
@@ -1981,7 +2021,7 @@ fn lines_view(s: &App, k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
         }
         let who = if l.kind == LinesKind::Thread { "Crew" } else { "Helm" };
         let threads: Vec<String> = x.thread_id.iter().filter(|t| is_work_thread(t)).cloned().collect();
-        let mut r = compact_row(k, key, (mark, ink), who, &plain(&x.text), &threads, &time);
+        let mut r = compact_row(k, key, (mark, ink), (who, ""), &plain(&x.text), &threads, &time);
         if let Some(id) = x.thread_id.clone() {
             r = r.role("button").label(format!("Open crew thread {id}")).on_press(move |s: &mut App| s.open_thread(&id));
         }
@@ -1995,7 +2035,7 @@ fn lines_view(s: &App, k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
     };
     let summary = l.lines.iter().rev().take(3).map(|x| view::one_line(&plain(&x.text), 60)).collect::<Vec<_>>().join(" · ");
     let fk = first.clone();
-    let head = compact_row(k, format!("{key}-head"), (mark, ink), who, &format!("{} {noun}: {summary}", l.lines.len()), &[], &time)
+    let head = compact_row(k, format!("{key}-head"), (mark, ink), (who, ""), &format!("{} {noun}: {summary}", l.lines.len()), &[], &time)
         .role("button")
         .label(format!("{} {noun}", if open { "Hide the" } else { "Show the" }))
         .on_press(move |s: &mut App| s.feed.toggle_open(&fk));
@@ -2234,7 +2274,13 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         .gap(8.0)
         .center_y()
         .child(text("⚑").font(k.ty.small_medium).color(mark_ink).w(12.0))
-        .child(text(n.agent_name.to_string()).font(k.ty.small_medium).color(name_ink).truncate().max_w(110.0).shrink())
+        .child(agent_link(
+            k,
+            format!("{key}-agent"),
+            n.agent_id,
+            n.agent_name,
+            text(n.agent_name.to_string()).font(k.ty.small_medium).color(name_ink).truncate().max_w(110.0).shrink(),
+        ))
         .child(ui::line(text(n.item.text.clone()).key(format!("{key}-text")).help(n.item.text.clone()).font(k.ty.small).color(text_ink)).grow(1.0))
         .children(n.item.thread_id.as_deref().filter(|t| is_work_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
         .child(header_actions(format!("{key}-icons")).children(link).children(thread).children(talk));
@@ -2313,7 +2359,13 @@ pub(crate) fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El 
             .gap(8.0)
             .center_y()
             .child(text(mark).font(k.ty.small_medium).color(ink).w(12.0))
-            .child(text(n.agent_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(140.0).shrink())
+            .child(agent_link(
+                k,
+                format!("{key}-agent"),
+                n.agent_id,
+                n.agent_name,
+                text(n.agent_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(140.0).shrink(),
+            ))
             .child(
                 ui::para(text(n.item.text.clone()).font(k.ty.small).color(if n.answered() { k.c.text_faint } else { k.c.text_base }))
                     .max_lines(2)
@@ -3054,6 +3106,20 @@ mod tests {
         click(&mut rt, "feed-g1-thread-docs-2");
         assert_eq!(rt.state.thread.as_ref().map(|t| t.id.as_str()), Some("docs-2"));
         assert!(!rt.state.feed.is_open("g1"), "the chip does not also expand the row");
+    }
+
+    /// An agent's name or avatar on a feed row opens that agent's page (as its sidebar row does).
+    #[test]
+    fn clicking_an_agent_name_in_the_feed_opens_its_page() {
+        let mut rt = scene(crate::sample::feed_cards);
+        rt.state.select(View::Dispatch);
+        click(&mut rt, "need-board-n1-agent");
+        assert_eq!(rt.state.view, View::Agent("board".into()), "a tray row's name");
+        for key in ["feed-f1-avatar", "feed-f1-agent-board"] {
+            let mut rt = scene(crate::sample::feed);
+            click(&mut rt, key);
+            assert_eq!(rt.state.view, View::Agent("board".into()), "{key}");
+        }
     }
 
     /// A needs-you item with a design doc: a document icon in the pinned row's header and in the
