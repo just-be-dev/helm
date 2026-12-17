@@ -3411,6 +3411,66 @@ pub fn tasks(s: &mut App) {
     }
 }
 
+/// A task its agent delivered (a video): waiting for the user to accept it.
+fn deliver_task(s: &mut App) {
+    s.tasks.by_agent.get_mut("board").unwrap().push(
+        serde_json::from_value(json!({
+            "phase": "delivered", "waitingOn": [], "dependents": [],
+            "task": { "id": "board-9", "agentId": "board", "title": "Video: PR 7345 architecture walkthrough", "status": "delivered",
+                      "kind": "coding", "brief": "Make a walkthrough video.", "blockedBy": [], "needsUserAck": true,
+                      "outcome": "Four-minute walkthrough with narration, published as a video artifact.",
+                      "createdBy": "agent", "createdAt": "2026-11-24T15:00:00Z", "updatedAt": "2026-11-24T17:00:00Z", "startedAt": "2026-11-24T15:10:00Z" },
+            "thread": { "state": "idle", "branch": "helm/board-9" }
+        }))
+        .unwrap(),
+    );
+    s.artifacts.remember(sample_artifact("pr-7345-walkthrough", "PR 7345 architecture walkthrough", "markdown", 1, "board-9"));
+    if let Some(st) = s.status.as_mut() {
+        st.agents[0].task_counts.insert("delivered".into(), 1);
+    }
+}
+
+/// The agent pane with a delivered task under "Needs attention": Accept and Request changes….
+pub fn task_delivered(s: &mut App) {
+    tasks(s);
+    deliver_task(s);
+}
+
+/// The same with the "Request changes" field open.
+pub fn task_delivered_changes(s: &mut App) {
+    task_delivered(s);
+    s.open_changes("board", "board-9");
+    s.tasks.changes_text = rune::TextEdit::new("The intro is too long; cut it to ten seconds.");
+}
+
+/// The Admiral feed with a card for the delivered task.
+pub fn delivered_feed(s: &mut App) {
+    dispatch(s);
+    s.tasks.by_agent.insert("board".into(), board_tasks());
+    deliver_task(s);
+}
+
+/// The delivered task's artifact open in the panel, with Accept and Request changes.
+pub fn artifact_delivered(s: &mut App) {
+    task_delivered(s);
+    s.artifacts.remember(sample_artifact("checkout-flake", "Why checkout flakes", "markdown", 3, "board-3"));
+    let a = s.artifacts.known.get(&("board".into(), "pr-7345-walkthrough".into())).cloned().unwrap();
+    let version = a.versions.last().cloned().unwrap();
+    s.artifacts.panel = Some(crate::artifacts::Panel {
+        target: Some(crate::artifacts::Target { agent_id: "board".into(), id: a.id.clone(), version: None }),
+        kind: "markdown".into(),
+        text: Some(SAMPLE_DOC.into()),
+        got: Some(crate::protocol::ArtifactGetResult {
+            artifact: a,
+            version,
+            path: "~/.helm/agents/board/drive/artifacts/pr-7345-walkthrough/v1.md".into(),
+            text: Some(SAMPLE_DOC.into()),
+        }),
+        ..Default::default()
+    });
+    s.inspector.set_open(true);
+}
+
 /// The task sheet of a blocked task: its brief, what it waits on, Start anyway and Cancel.
 pub fn task_sheet(s: &mut App) {
     tasks(s);

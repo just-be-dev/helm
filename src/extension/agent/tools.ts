@@ -113,6 +113,7 @@ In a git project the thread gets its own worktree on a new branch (from \`baseBr
 			force: Type.Optional(
 				Type.Boolean({ description: "Start the task even though some of its blockers are not done. Default false." }),
 			),
+			needsUserAck: Type.Optional(ackSchema),
 			name: Type.Optional(
 				Type.String({ description: 'Short human name, e.g. "Fix login redirect". Default: the task\'s title.' }),
 			),
@@ -162,6 +163,7 @@ In a git project the thread gets its own worktree on a new branch (from \`baseBr
 			const request: ThreadStartParams = { agentId: await ctx.agentId() };
 			if (params.taskId) request.taskId = params.taskId;
 			if (params.force) request.force = true;
+			if (params.needsUserAck !== undefined) request.needsUserAck = params.needsUserAck;
 			if (params.name) request.name = params.name;
 			if (params.task) request.task = params.task;
 			if (params.kind) request.kind = params.kind;
@@ -308,6 +310,11 @@ function threadArchive(ctx: AgentToolContext) {
 
 // ------------------------------------------------------------------ task_plan / task_list / task_update
 
+const ackSchema = Type.Boolean({
+	description:
+		"The result is something for the user to look at (a list, a document): done then waits for their acceptance. Automatic when the thread published an artifact; false opts out (an artifact that is only an internal note).",
+});
+
 const taskPlanItemSchema = Type.Object({
 	key: Type.Optional(
 		Type.String({
@@ -334,6 +341,7 @@ const taskPlanItemSchema = Type.Object({
 		}),
 	),
 	parent: Type.Optional(Type.String({ description: "A task (id or key) this one belongs under, for grouping." })),
+	needsUserAck: Type.Optional(ackSchema),
 });
 
 function taskPlan(ctx: AgentToolContext) {
@@ -362,7 +370,7 @@ function taskList(ctx: AgentToolContext) {
 		name: "task_list",
 		label: "List tasks",
 		description:
-			"List your tasks grouped by phase: needs attention (needs input, failed, reported: review and mark done), running, ready (start with thread_start taskId), blocked (and on what), and with includeDone the done and cancelled ones. Use it to get your bearings, for example after your conversation was compacted.",
+			"List your tasks grouped by phase: needs attention (needs input, failed, reported: review and mark done; delivered: waiting for the user to accept), running, ready (start with thread_start taskId), blocked (and on what), and with includeDone the done and cancelled ones. Use it to get your bearings, for example after your conversation was compacted.",
 		parameters: Type.Object({
 			includeDone: Type.Optional(Type.Boolean({ description: "Also done and cancelled tasks. Default false." })),
 		}),
@@ -380,7 +388,7 @@ function taskUpdate(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "task_update",
 		label: "Update task",
-		description: `Change one of your tasks. \`status\`: "done" (you accept the work; archives its thread, keeps the worktree, unblocks waiting tasks), "cancelled" (stops and archives its thread; re-plan what it blocked), "pending" (reopen one that never started). \`outcome\`: one line with done or cancelled; a done outcome is what the user sees as done (no digest_done needed). Also edits \`title\`, \`brief\`, \`kind\`, \`model\`, \`thinking\` ("" clears), \`parent\`, \`addBlockedBy\`/\`removeBlockedBy\`.`,
+		description: `Change one of your tasks. \`status\`: "done" (you accept the work; archives its thread, keeps the worktree, unblocks waiting tasks), "cancelled" (stops and archives its thread; re-plan what it blocked), "pending" (reopen one that never started). \`outcome\`: one line with done or cancelled; a deliverable (its thread published an artifact, or \`needsUserAck: true\`) becomes "delivered" and waits for the user to accept; a done outcome is what the user sees as done (no digest_done needed). Also edits \`title\`, \`brief\`, \`kind\`, \`model\`, \`thinking\` ("" clears), \`parent\`, \`addBlockedBy\`/\`removeBlockedBy\`.`,
 		parameters: Type.Object({
 			taskId: Type.String({ description: 'The task, e.g. "helm-41".' }),
 			status: Type.Optional(stringEnum(["done", "cancelled", "pending"] as const, { description: "New status." })),
@@ -395,9 +403,11 @@ function taskUpdate(ctx: AgentToolContext) {
 			parent: Type.Optional(Type.String({ description: 'A task id, or "" to remove the parent.' })),
 			addBlockedBy: Type.Optional(Type.Array(Type.String())),
 			removeBlockedBy: Type.Optional(Type.Array(Type.String())),
+			needsUserAck: Type.Optional(ackSchema),
 		}),
 		async execute(_id, params) {
 			const request: TaskUpdateParams = { taskId: params.taskId };
+			if (params.needsUserAck !== undefined) request.needsUserAck = params.needsUserAck;
 			if (params.status) request.status = params.status;
 			if (params.outcome) request.outcome = params.outcome;
 			if (params.title) request.title = params.title;
@@ -416,6 +426,11 @@ function taskUpdate(ctx: AgentToolContext) {
 			const t = result.task;
 			const ready =
 				result.ready.length > 0 ? `\nNow ready: ${result.ready.join(", ")}. Start them with thread_start taskId.` : "";
+			if (t.status === "delivered")
+				return textResult(
+					`Task ${t.id} "${t.title}": Delivered: waiting for the user to accept. It becomes done when they do.${ready}`,
+					result,
+				);
 			return textResult(`Task ${t.id} "${t.title}" is ${t.status}.${ready}`, result);
 		},
 	});

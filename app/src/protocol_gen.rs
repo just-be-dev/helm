@@ -1524,6 +1524,7 @@ pub struct Task {
     pub kind: Option<String>,
     pub model: Option<ModelRef>,
     pub thinking: Option<String>,
+    pub needs_user_ack: bool,
     pub outcome: Option<String>,
     pub run: Option<TaskRun>,
     pub created_by: String,

@@ -6,6 +6,8 @@
  * `task.*` handlers. `thread.start { taskId }` and `thread.archive` call into it (handlers.ts).
  */
 
+import { existsSync } from "node:fs";
+
 import { mustParseModelRef } from "../../protocol/config.ts";
 import { type AllowedThreadModel, checkThreadChoice, threadChoicesFor } from "../../protocol/thread-models.ts";
 import { forbidden, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
@@ -28,6 +30,7 @@ import {
 	taskRunOf,
 	waitingOn,
 } from "../../protocol/tasks.ts";
+import { listArtifacts } from "../../store/artifacts.ts";
 import type { DaemonContext } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import type { Supervisor } from "./supervisor.ts";
@@ -99,6 +102,11 @@ function checkTaskEffort(
 	}
 }
 
+function checkAck(value: unknown, name: string): boolean {
+	if (typeof value !== "boolean") throw invalidParams(`${name} must be true or false`);
+	return value;
+}
+
 function checkIdList(value: unknown, name: string): string[] {
 	if (value === undefined) return [];
 	if (!Array.isArray(value) || value.some((v) => typeof v !== "string" || v.trim().length === 0))
@@ -148,6 +156,17 @@ export class Tasks {
 
 	private get store() {
 		return this.ctx.store;
+	}
+
+	/**
+	 * Whether finishing the task waits for the user: the agent said so (`needsUserAck`, either way),
+	 * else its thread published an artifact (the task and its thread share an id).
+	 */
+	needsAck(task: Task): boolean {
+		if (task.needsUserAck !== undefined) return task.needsUserAck;
+		return listArtifacts(this.store.agentPaths(task.agentId)).some((a) =>
+			a.versions.some((v) => v.threadId === task.id),
+		);
 	}
 
 	private lookup = (id: string): Task | undefined => this.store.getTask(id);
@@ -301,6 +320,7 @@ export class Tasks {
 				updatedAt: now,
 			};
 			if (task.blockedBy.includes(id)) throw invalidParams(`tasks[${i}] cannot depend on itself`);
+			if (item.needsUserAck !== undefined) task.needsUserAck = checkAck(item.needsUserAck, `tasks[${i}].needsUserAck`);
 			if (item.kind !== undefined) task.kind = checkKind(item.kind, `tasks[${i}].kind`);
 			if (item.model !== undefined) task.model = checkTaskModel(item.model, `tasks[${i}].model`);
 			if (item.thinking !== undefined) task.thinking = checkTaskThinking(item.thinking, `tasks[${i}].thinking`);
@@ -343,6 +363,7 @@ export class Tasks {
 			}
 		}
 		if (params.outcome !== undefined) patch.outcome = oneLine(params.outcome, "outcome", TASK_OUTCOME_MAX);
+		if (params.needsUserAck !== undefined) patch.needsUserAck = checkAck(params.needsUserAck, "needsUserAck");
 		const add = checkIdList(params.addBlockedBy, "addBlockedBy");
 		const remove = new Set(checkIdList(params.removeBlockedBy, "removeBlockedBy"));
 		if (add.length > 0 || remove.size > 0) {
@@ -356,6 +377,7 @@ export class Tasks {
 		if (params.status !== undefined) {
 			if (!TASK_STATUSES.includes(params.status) || params.status === "active")
 				throw invalidParams("status must be done, cancelled or pending");
+			if (params.status === "delivered") throw invalidParams("status must be done, cancelled or pending");
 			note = this.statusPatch(task, params.status, patch, by);
 		}
 		const thread = this.store.getThread(task.id);
@@ -392,9 +414,18 @@ export class Tasks {
 			return by === "user" ? `The user reopened ${task.id} "${task.title}".` : undefined;
 		}
 		if (task.status === status) return undefined;
+		// An agent's "done" on a deliverable waits for the user: delivered, the outcome kept.
+		if (status === "done" && by === "agent" && this.needsAck({ ...task, ...patch })) {
+			if (task.status !== "delivered") {
+				patch.status = "delivered";
+				patch.endedAt = undefined;
+			}
+			return undefined;
+		}
 		patch.status = status;
 		patch.endedAt = now;
-		if (thread?.role === "thread" && status !== "active") patch.run = taskRunOf(thread, status, now);
+		if (thread?.role === "thread" && (status === "done" || status === "cancelled"))
+			patch.run = taskRunOf(thread, status, now);
 		if (by !== "user") return undefined;
 		if (status === "done") return `The user marked ${task.id} "${task.title}" done.`;
 		const waiting = this.dependents(task).filter((t) => t.status === "pending");
@@ -452,11 +483,16 @@ export class Tasks {
 	}
 
 	/** A task's thread was created: the task is active (a thread without a task gets one now). */
-	started(thread: Thread, by: TaskActor, existing: Task | undefined): Task {
+	started(thread: Thread, by: TaskActor, existing: Task | undefined, needsUserAck?: boolean): Task {
 		const now = new Date().toISOString();
 		let task: Task;
 		if (existing) {
-			task = this.store.updateTask(existing.id, { status: "active", startedAt: now, endedAt: undefined });
+			task = this.store.updateTask(existing.id, {
+				status: "active",
+				startedAt: now,
+				endedAt: undefined,
+				...(needsUserAck !== undefined ? { needsUserAck } : {}),
+			});
 		} else {
 			task = {
 				id: thread.id,
@@ -471,6 +507,7 @@ export class Tasks {
 				startedAt: now,
 			};
 			if (thread.kind) task.kind = thread.kind;
+			if (needsUserAck !== undefined) task.needsUserAck = needsUserAck;
 			this.store.saveTask(task);
 		}
 		this.publish(thread.agentId, [task], []);
@@ -483,6 +520,11 @@ export class Tasks {
 	async archived(thread: Thread, by: TaskActor): Promise<void> {
 		const task = this.store.getTask(thread.id);
 		if (task?.status !== "active") return;
+		if (by === "agent" && this.needsAck(task)) {
+			// Archiving is the agent's "done", and a deliverable waits for the user.
+			this.changed(thread.agentId, [this.store.updateTask(task.id, { status: "delivered" })], [], by);
+			return;
+		}
 		const endedAt = new Date().toISOString();
 		const { value: updated, ready } = await this.readyAfter(thread.agentId, () =>
 			this.store.updateTask(task.id, { status: "done", endedAt, run: taskRunOf(thread, "done", endedAt) }),
@@ -510,6 +552,80 @@ export class Tasks {
 			by,
 			by === "user" ? `The user unarchived ${task.id} "${task.title}"; its task is active again.` : undefined,
 		);
+	}
+
+	/** Bring an archived thread of a task back (stopped), as `thread.unarchive` does; false when it cannot. */
+	private restoreThread(task: Task): boolean {
+		const thread = this.store.getThread(task.id);
+		if (thread?.role !== "thread" || thread.state !== "archived") return thread !== undefined;
+		// A removed worktree is not recreated: the thread stays archived.
+		if (thread.worktree && !existsSync(thread.worktree.path)) return false;
+		this.sup.updateThread(thread.id, { state: "stopped", archivedAt: undefined });
+		return true;
+	}
+
+	/** `task.accept`: the user accepts a delivered task; it is done with the agent's outcome. */
+	async accept(taskId: string): Promise<TaskUpdateResult> {
+		const task = this.store.getTask(taskId);
+		if (!task) throw notFound(`task ${taskId}`);
+		if (task.status !== "delivered") throw invalidState(`task ${taskId} is not waiting for acceptance`);
+		const thread = this.store.getThread(task.id);
+		const endedAt = new Date().toISOString();
+		const patch: Partial<Task> = { status: "done", endedAt };
+		if (thread?.role === "thread") patch.run = taskRunOf(thread, "done", endedAt);
+		const { value: updated, ready } = await this.readyAfter(task.agentId, async () => {
+			const next = this.store.updateTask(task.id, patch);
+			if (thread && thread.state !== "archived") {
+				try {
+					await this.options.archive(thread);
+				} catch (error) {
+					this.store.saveTask(task);
+					throw invalidState(`could not archive thread ${task.id}: ${errorMessage(error)}`);
+				}
+			}
+			return next;
+		});
+		this.changed(task.agentId, [updated], ready, "user", `The user accepted ${task.id} "${task.title}"; it is done.`);
+		return { task: updated, ready };
+	}
+
+	/** `task.requestChanges`: a delivered task goes back to active and the agent hears what to change. */
+	async requestChanges(taskId: string, text: unknown): Promise<TaskUpdateResult> {
+		const task = this.store.getTask(taskId);
+		if (!task) throw notFound(`task ${taskId}`);
+		if (task.status !== "delivered") throw invalidState(`task ${taskId} is not waiting for acceptance`);
+		return this.back(task, checkBrief(text, "text"), "asked for changes on");
+	}
+
+	/** `task.reopen`: a done task goes back to active (pending when it never had a thread). */
+	async reopen(taskId: string, text: unknown): Promise<TaskUpdateResult> {
+		const task = this.store.getTask(taskId);
+		if (!task) throw notFound(`task ${taskId}`);
+		if (task.status !== "done") throw invalidState(`task ${taskId} is not done`);
+		const why = typeof text === "string" && text.trim() ? text.trim() : undefined;
+		return this.back(task, why, "reopened");
+	}
+
+	private async back(task: Task, text: string | undefined, verb: string): Promise<TaskUpdateResult> {
+		const hasThread = this.store.getThread(task.id) !== undefined;
+		const restored = hasThread && this.restoreThread(task);
+		const updated = this.store.updateTask(task.id, {
+			status: hasThread ? "active" : "pending",
+			endedAt: undefined,
+			run: undefined,
+		});
+		this.publish(task.agentId, [updated], []);
+		const steer = restored
+			? ` Steer its thread with thread_send.`
+			: hasThread
+				? " Its thread could not be restored: start a follow-up task."
+				: "";
+		this.tellAgent(
+			task.agentId,
+			[`The user ${verb} ${task.id} "${task.title}"${text ? `: ${text}` : "."}${steer}`],
+			false,
+		);
+		return { task: updated, ready: [] };
 	}
 
 	/** The line a thread report gets about its task: who waits on it and how to close it. */
@@ -559,6 +675,11 @@ export function registerTaskHandlers(ctx: DaemonContext, tasks: Tasks): void {
 		const task = scopedTask(h, params.taskId);
 		return tasks.update(agentFor(h, task.agentId), params, actor(h));
 	});
+
+	// The user's acceptance of delivered work (USER permission, see methods.ts).
+	reg.register("task.accept", (params) => tasks.accept(String(params.taskId ?? "")));
+	reg.register("task.requestChanges", (params) => tasks.requestChanges(String(params.taskId ?? ""), params.text));
+	reg.register("task.reopen", (params) => tasks.reopen(String(params.taskId ?? ""), params.text));
 
 	reg.register("task.list", (params, h) => {
 		const agentId =

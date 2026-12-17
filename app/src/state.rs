@@ -564,6 +564,10 @@ impl App {
             let id = id.clone();
             self.load_recent(&id);
         }
+        // A task changed (a delivery, an acceptance): counts and cards follow `status`.
+        if event.kind == "task.changed" {
+            self.refresh_status();
+        }
         // A task or one of its threads changed: the open agent's Tasks section reads them again.
         if let (View::Agent(id), Some(agent)) = (&self.view, &event.agent_id)
             && id == agent
@@ -710,7 +714,22 @@ impl App {
                 if s.sounds.new_needs(open) {
                     s.cue(crate::sound::Cue::NeedArrived);
                 }
+                // Delivered tasks show as cards in the feed: read the lists of agents that have some.
+                let delivered: Vec<String> =
+                    status.agents.iter().filter(|a| a.task_counts.get("delivered").copied().unwrap_or(0) > 0).map(|a| a.agent_id.clone()).collect();
                 s.status = Some(status);
+                for id in delivered {
+                    let shown = s.tasks.by_agent.get(&id).map_or(0, |l| l.iter().filter(|t| t.phase == "delivered").count());
+                    if shown as u32
+                        != s.status
+                            .as_ref()
+                            .and_then(|st| st.agents.iter().find(|a| a.agent_id == id))
+                            .map_or(0, |a| a.task_counts.get("delivered").copied().unwrap_or(0))
+                    {
+                        s.load_tasks(&id);
+                        s.load_artifacts(&id);
+                    }
+                }
                 s.reorder_agents(false);
                 s.notify_status();
                 s.reattach_runs();

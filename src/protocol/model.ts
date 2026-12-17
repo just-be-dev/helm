@@ -818,12 +818,14 @@ export interface DigestInput extends Schema.Schema.Type<typeof DigestInput> {}
  * - `running`, `needs_input`, `stopped`: active, from its thread (`interrupted` counts as running);
  * - `reported`: active, its thread is idle after a run: the agent should review and accept it;
  * - `failed`: active, its thread is in `error`;
+ * - `delivered`: finished, waiting for the user to accept it (it does not unblock dependents);
  * - `done`, `cancelled`: the stored status.
  */
 export const TASK_PHASES = [
 	"needs_input",
 	"failed",
 	"reported",
+	"delivered",
 	"stopped",
 	"running",
 	"ready",

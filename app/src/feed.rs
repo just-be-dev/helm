@@ -1022,6 +1022,8 @@ pub fn pane(s: &App, k: &Kit) -> El {
     let mut pane = col().key("dispatch-pane").w_full().h_full().min_h(0.0).child(feed);
     // A provider login that stopped working: one card per profile and provider, with the fix.
     pane = pane.children(crate::login_fix::strips(s, k));
+    // Delivered tasks wait for the user's acceptance: a card each, like a needs-you item.
+    pane = pane.children(crate::tasks::delivered_cards(s, k));
     if let Some(strip) = pinned(s, k) {
         pane = pane.child(strip);
     }

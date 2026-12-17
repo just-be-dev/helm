@@ -1,9 +1,10 @@
 /**
  * Tasks (docs/design/tasks.md): a unit of thread work that helmd stores, under the id its threads
  * thread gets (`helm-34`). A task has at most one thread, with the same id. Tasks belong to one
- * agent; `blockedBy` names other tasks of that agent, and only a `done` task unblocks.
+ * agent; `blockedBy` names other tasks of that agent, and only a `done` task unblocks (a `delivered`
+ * one waits for the user).
  *
- * helmd stores four statuses. What people see is a phase derived from the dependencies and from
+ * helmd stores five statuses (`delivered`: finished, waiting for the user to accept it). What people see is a phase derived from the dependencies and from
  * the state of the task's thread (`taskPhase`), so the two never disagree.
  */
 
@@ -24,7 +25,7 @@ import { formatCostSplit } from "./usage.ts";
 
 export { TASK_PHASES, TaskCounts, TaskPhase };
 
-export const TASK_STATUSES = ["pending", "active", "done", "cancelled"] as const;
+export const TASK_STATUSES = ["pending", "active", "delivered", "done", "cancelled"] as const;
 export const TaskStatus = Schema.Literals(TASK_STATUSES).annotate({ identifier: "TaskStatus" });
 export type TaskStatus = typeof TaskStatus.Type;
 
@@ -75,7 +76,13 @@ export const Task = MutableStruct({
 	kind: Schema.optionalKey(ThreadKind),
 	model: Schema.optionalKey(ModelRef),
 	thinking: Schema.optionalKey(ThinkingLevel),
-	/** One line, set when the task ends (done or cancelled). */
+	/**
+	 * The task's result needs the user's acceptance: when the agent marks it done it becomes
+	 * `delivered` until the user accepts. Set by the agent (`needsUserAck`); a task whose thread
+	 * published an artifact needs it unless this is `false`.
+	 */
+	needsUserAck: Schema.optionalKey(Schema.Boolean),
+	/** One line, set when the task ends (done or cancelled; kept while it is delivered). */
 	outcome: Schema.optionalKey(Schema.String),
 	/** What its thread ran on and spent, recorded when the task ended after its thread ran. */
 	run: Schema.optionalKey(TaskRun),
@@ -174,6 +181,7 @@ export function taskPhase(
 	switch (task.status) {
 		case "done":
 		case "cancelled":
+		case "delivered":
 			return task.status;
 		case "active":
 			return threadPhase(thread);
@@ -197,7 +205,7 @@ export function phaseLabel(phase: TaskPhase): string {
 
 /** The groups task lists show, in order (task_list, `helm tasks`, the app). */
 export const TASK_GROUPS: readonly { title: string; phases: readonly TaskPhase[] }[] = [
-	{ title: "Needs attention", phases: ["needs_input", "failed", "reported", "stopped"] },
+	{ title: "Needs attention", phases: ["needs_input", "failed", "delivered", "reported", "stopped"] },
 	{ title: "Running", phases: ["running"] },
 	{ title: "Ready", phases: ["ready"] },
 	{ title: "Blocked", phases: ["blocked"] },
@@ -279,6 +287,8 @@ export const TaskPlanItem = MutableStruct({
 	blockedBy: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** A task id or a key of the same plan. */
 	parent: Schema.optionalKey(Schema.String),
+	/** The result is something for the user to look at: the task waits for their acceptance before it is done. */
+	needsUserAck: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "TaskPlanItem" });
 export interface TaskPlanItem extends Schema.Schema.Type<typeof TaskPlanItem> {}
 
@@ -316,6 +326,8 @@ export const TaskUpdateParams = MutableStruct({
 	 */
 	status: Schema.optionalKey(TaskStatus),
 	outcome: Schema.optionalKey(Schema.String),
+	/** true: `done` waits for the user's acceptance (`delivered`); false: never, even with an artifact. */
+	needsUserAck: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "TaskUpdateParams" });
 export interface TaskUpdateParams extends Schema.Schema.Type<typeof TaskUpdateParams> {}
 export const TaskUpdateResult = MutableStruct({
@@ -324,6 +336,25 @@ export const TaskUpdateResult = MutableStruct({
 	ready: Schema.mutable(Schema.Array(Schema.String)),
 }).annotate({ identifier: "TaskUpdateResult" });
 export interface TaskUpdateResult extends Schema.Schema.Type<typeof TaskUpdateResult> {}
+
+export const TaskAcceptParams = MutableStruct({
+	taskId: Schema.String,
+}).annotate({ identifier: "TaskAcceptParams" });
+export interface TaskAcceptParams extends Schema.Schema.Type<typeof TaskAcceptParams> {}
+
+export const TaskRequestChangesParams = MutableStruct({
+	taskId: Schema.String,
+	/** What to change; the agent gets it. */
+	text: Schema.String,
+}).annotate({ identifier: "TaskRequestChangesParams" });
+export interface TaskRequestChangesParams extends Schema.Schema.Type<typeof TaskRequestChangesParams> {}
+
+export const TaskReopenParams = MutableStruct({
+	taskId: Schema.String,
+	/** Why; the agent gets it. */
+	text: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "TaskReopenParams" });
+export interface TaskReopenParams extends Schema.Schema.Type<typeof TaskReopenParams> {}
 
 export const TaskListParams = MutableStruct({
 	/** Implied for an agent connection; omitted by the user: every active agent. */

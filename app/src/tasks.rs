@@ -12,7 +12,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, TextInput};
 use serde_json::json;
 
 use crate::client::codes;
-use crate::protocol::{TaskInfo, TaskListResult};
+use crate::protocol::{Artifact, TaskInfo, TaskListResult};
 use crate::state::App;
 use crate::ui;
 use crate::view::{dot, one_line};
@@ -20,7 +20,7 @@ use crate::view::{dot, one_line};
 /// The groups of the section, in order, and the phases each holds (`TASK_GROUPS` in
 /// src/protocol/tasks.ts).
 pub const GROUPS: [(&str, &[&str]); 5] = [
-    ("Needs attention", &["needs_input", "failed", "reported", "stopped"]),
+    ("Needs attention", &["needs_input", "failed", "delivered", "reported", "stopped"]),
     ("Running", &["running"]),
     ("Ready", &["ready"]),
     ("Blocked", &["blocked"]),
@@ -58,6 +58,10 @@ pub struct Tasks {
     pub done: Option<(String, String)>,
     /// The form's outcome line (optional; prefilled from the thread's last reply).
     pub outcome: TextEdit,
+    /// The open "Request changes" field of a delivered task: agent id and task id.
+    pub changes: Option<(String, String)>,
+    /// What the user asks to change.
+    pub changes_text: TextEdit,
 }
 
 /// The open task sheet.
@@ -193,17 +197,74 @@ impl App {
         });
     }
 
-    /// Reopen a done or cancelled task that never ran (back to pending).
+    /// Reopen a done task (`task.reopen`: active again, its agent told) or a cancelled one that
+    /// never ran (back to pending).
     pub fn reopen_task(&mut self, agent_id: &str, task_id: &str) {
         if !self.tasks.busy.insert(task_id.to_string()) {
             return;
         }
         self.tasks.error = None;
         let (cid, tid) = (agent_id.to_string(), task_id.to_string());
-        self.call("task.update", json!({ "taskId": tid, "status": "pending" }), move |s: &mut App, _, reply| {
+        let done = self.task(agent_id, task_id).is_some_and(|t| t.task.status == "done");
+        let (method, params) =
+            if done { ("task.reopen", json!({ "taskId": tid })) } else { ("task.update", json!({ "taskId": tid, "status": "pending" })) };
+        self.call(method, params, move |s: &mut App, _, reply| {
             s.tasks.busy.remove(&tid);
             if let Err(e) = reply {
                 s.tasks.error = Some((tid.clone(), e.message));
+            }
+            s.load_tasks(&cid);
+            s.refresh_status();
+        });
+    }
+
+    /// Accept a delivered task: it becomes done with the agent's outcome.
+    pub fn accept_task(&mut self, agent_id: &str, task_id: &str) {
+        if !self.tasks.busy.insert(task_id.to_string()) {
+            return;
+        }
+        self.tasks.error = None;
+        let (cid, tid) = (agent_id.to_string(), task_id.to_string());
+        self.call("task.accept", json!({ "taskId": tid }), move |s: &mut App, _, reply| {
+            s.tasks.busy.remove(&tid);
+            if let Err(e) = reply {
+                s.tasks.error = Some((tid.clone(), e.message));
+            }
+            s.load_tasks(&cid);
+            s.refresh_status();
+        });
+    }
+
+    /// Open the inline "Request changes" field under a delivered task.
+    pub fn open_changes(&mut self, agent_id: &str, task_id: &str) {
+        self.tasks.error = None;
+        self.tasks.changes = Some((agent_id.to_string(), task_id.to_string()));
+        self.tasks.changes_text = TextEdit::default();
+        self.tasks.changes_text.focused = true;
+    }
+
+    pub fn close_changes(&mut self) {
+        self.tasks.changes = None;
+        self.tasks.changes_text = TextEdit::default();
+    }
+
+    /// Send the field's text to the agent: the task goes back to active.
+    pub fn send_changes(&mut self) {
+        let Some((cid, tid)) = self.tasks.changes.clone() else { return };
+        let text = self.tasks.changes_text.text.trim().to_string();
+        if text.is_empty() || !self.tasks.busy.insert(tid.clone()) {
+            return;
+        }
+        self.tasks.error = None;
+        self.call("task.requestChanges", json!({ "taskId": tid, "text": text }), move |s: &mut App, _, reply| {
+            s.tasks.busy.remove(&tid);
+            match reply {
+                Ok(_) => {
+                    if s.tasks.changes.as_ref().is_some_and(|(_, t)| t == &tid) {
+                        s.close_changes();
+                    }
+                }
+                Err(e) => s.tasks.error = Some((tid.clone(), e.message)),
             }
             s.load_tasks(&cid);
             s.refresh_status();
@@ -241,12 +302,15 @@ pub fn number(id: &str) -> u64 {
 
 /// The phase for people: "needs input".
 pub fn phase_label(phase: &str) -> String {
-    phase.replace('_', " ")
+    match phase {
+        "delivered" => "waiting for you to accept".to_string(),
+        _ => phase.replace('_', " "),
+    }
 }
 
 pub fn phase_color(k: &Kit, phase: &str) -> Color {
     match phase {
-        "needs_input" => k.c.warning.icon,
+        "needs_input" | "delivered" => k.c.warning.icon,
         "failed" => k.c.danger.icon,
         "reported" | "done" => k.c.success.icon,
         "running" => k.c.text_accent,
@@ -265,10 +329,10 @@ pub fn can_mark_done(t: &TaskInfo) -> bool {
     matches!(t.task.status.as_str(), "pending" | "active")
 }
 
-/// Whether "Reopen" is offered: a done or cancelled task that never ran (helmd refuses to reopen
-/// one with a thread; a follow-up task is planned instead).
+/// Whether "Reopen" is offered: any done task (`task.reopen`), or a cancelled one that never ran
+/// (helmd refuses to put one with a thread back to pending; a follow-up task is planned instead).
 pub fn can_reopen(t: &TaskInfo) -> bool {
-    matches!(t.task.status.as_str(), "done" | "cancelled") && !started(t)
+    t.task.status == "done" || (t.task.status == "cancelled" && !started(t))
 }
 
 /// The outcome "Mark done" suggests: the first line of the task's thread's last reply.
@@ -388,7 +452,7 @@ pub fn counts_line(counts: &std::collections::BTreeMap<String, u32>) -> Option<S
     let n = |phases: &[&str]| phases.iter().map(|p| counts.get(*p).copied().unwrap_or(0)).sum::<u32>();
     let parts: Vec<String> = [
         (n(&["running"]), "running"),
-        (n(&["needs_input", "failed", "reported", "stopped"]), "to check"),
+        (n(&["needs_input", "failed", "delivered", "reported", "stopped"]), "to check"),
         (n(&["ready"]), "ready"),
         (n(&["blocked"]), "blocked"),
     ]
@@ -397,6 +461,171 @@ pub fn counts_line(counts: &std::collections::BTreeMap<String, u32>) -> Option<S
     .map(|(c, what)| format!("{c} {what}"))
     .collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// The delivered tasks of an agent whose artifact is `artifact_id` (the task shares its thread's id).
+pub fn delivered_task_of<'a>(s: &'a App, agent_id: &str, a: &Artifact) -> Option<&'a TaskInfo> {
+    s.tasks.by_agent.get(agent_id)?.iter().find(|t| t.phase == "delivered" && a.versions.iter().any(|v| v.thread_id == t.task.id))
+}
+
+/// The artifacts a task's thread published, by id.
+pub fn task_artifacts<'a>(s: &'a App, agent_id: &str, task_id: &str) -> Vec<&'a Artifact> {
+    let mut out: Vec<&Artifact> =
+        s.artifacts.known.values().filter(|a| a.agent_id == agent_id && a.versions.iter().any(|v| v.thread_id == task_id)).collect();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+/// One small link per artifact of a delivered task; a press opens it in the panel.
+fn artifact_links(s: &App, k: &Kit, key: &str, agent_id: &str, task_id: &str) -> Vec<El> {
+    task_artifacts(s, agent_id, task_id)
+        .into_iter()
+        .map(|a| {
+            let url = format!("helm://artifact/{agent_id}/{}", a.id);
+            Button::new(one_line(&a.title, 40))
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .help(format!("Open {}", a.title))
+                .on_press(move |s: &mut App| s.open_link_expanded(&url))
+                .build(k)
+                .key(format!("{key}-open-{}", a.id))
+        })
+        .collect()
+}
+
+/// Accept and "Request changes…" for a delivered task (an agent-pane row, an Admiral card, the
+/// artifact panel; `key` keeps the three apart).
+pub fn delivery_buttons(s: &App, k: &Kit, key: &str, agent_id: &str, task_id: &str) -> El {
+    let busy = s.tasks.busy.contains(task_id);
+    let (c1, t1, c2, t2) = (agent_id.to_string(), task_id.to_string(), agent_id.to_string(), task_id.to_string());
+    row()
+        .gap(6.0)
+        .center_y()
+        .child(
+            Button::new(if busy { "Accepting…" } else { "Accept" })
+                .variant(ButtonVariant::Submit)
+                .control_size(ControlSize::Small)
+                .help("Accept the work: the task is done and the agent is told")
+                .disabled(busy || !s.connected())
+                .on_press(move |s: &mut App| s.accept_task(&c1, &t1))
+                .build(k)
+                .key(format!("{key}-accept")),
+        )
+        .child(
+            Button::new("Request changes…")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .help("Tell the agent what to change; the task goes back to active")
+                .disabled(busy || !s.connected())
+                .on_press(move |s: &mut App| s.open_changes(&c2, &t2))
+                .build(k)
+                .key(format!("{key}-changes")),
+        )
+}
+
+/// The inline field under a delivered task while "Request changes…" is open on it.
+pub fn changes_form(s: &App, k: &Kit, key: &str, agent_id: &str, task_id: &str) -> Option<El> {
+    if s.tasks.changes.as_ref() != Some(&(agent_id.to_string(), task_id.to_string())) {
+        return None;
+    }
+    let busy = s.tasks.busy.contains(task_id);
+    let empty = s.tasks.changes_text.text.trim().is_empty();
+    let mut c = col().key(format!("{key}-changes-form")).w_full().gap(8.0).child(
+        TextInput::new(&s.tasks.changes_text)
+            .label(format!("What to change in {task_id}"))
+            .placeholder("What should the agent change?".to_string())
+            .width(None)
+            .disabled(busy || !s.connected())
+            .on_edit(|s: &mut App| &mut s.tasks.changes_text)
+            .on_submit(|s: &mut App, _: &mut Tx| s.send_changes())
+            .build(k)
+            .key(format!("{key}-changes-text")),
+    );
+    if let Some((id, err)) = &s.tasks.error
+        && id == task_id
+    {
+        c = c.child(ui::para(text(err.clone()).font(k.ty.small).color(k.c.danger.icon)));
+    }
+    Some(
+        c.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(el().grow(1.0))
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut App| s.close_changes())
+                        .build(k)
+                        .key(format!("{key}-changes-cancel")),
+                )
+                .child(
+                    Button::new(if busy { "Sending…" } else { "Send" })
+                        .variant(ButtonVariant::Submit)
+                        .control_size(ControlSize::Small)
+                        .disabled(busy || empty || !s.connected())
+                        .on_press(|s: &mut App| s.send_changes())
+                        .build(k)
+                        .key(format!("{key}-changes-send")),
+                ),
+        ),
+    )
+}
+
+/// One card per delivered task, in the Admiral feed above the needs-you strip: the needs-you card's
+/// look, with Accept / Request changes / Open.
+pub fn delivered_cards(s: &App, k: &Kit) -> Vec<El> {
+    let Some(status) = &s.status else { return Vec::new() };
+    let mut out = Vec::new();
+    for agent in status.agents.iter().filter(|a| a.state != "archived" && a.task_counts.get("delivered").copied().unwrap_or(0) > 0) {
+        let Some(tasks) = s.tasks.by_agent.get(&agent.agent_id) else { continue };
+        for t in tasks.iter().filter(|t| t.phase == "delivered") {
+            let key = format!("delivered-{}", t.task.id);
+            let tid = t.task.id.clone();
+            let arts = task_artifacts(s, &agent.agent_id, &t.task.id);
+            let open_url = arts.first().map(|a| format!("helm://artifact/{}/{}", agent.agent_id, a.id));
+            let head = row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(dot(k.c.warning.icon))
+                .child(ui::line(text(format!("{} delivered: {}", agent.name, t.task.title)).font(k.ty.ui_medium).color(k.c.text_base)).grow(1.0));
+            let acts = row().w_full().gap(6.0).center_y().flex_wrap().child(delivery_buttons(s, k, &key, &agent.agent_id, &t.task.id)).child(
+                Button::new("Open")
+                    .variant(ButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Small)
+                    .help(if open_url.is_some() { "Open what it delivered" } else { "Open its thread" })
+                    .on_press(move |s: &mut App| match &open_url {
+                        Some(url) => s.open_link_expanded(url),
+                        None => s.open_thread(&tid),
+                    })
+                    .build(k)
+                    .key(format!("{key}-open")),
+            );
+            let mut c = col()
+                .key(key.clone())
+                .role("group")
+                .label(format!("{} delivered {}", agent.name, t.task.title))
+                .w_full()
+                .gap(6.0)
+                .px(16.0)
+                .py(12.0)
+                .radius(12.0)
+                .border(1.0, k.c.warning.icon.alpha(0.5))
+                .child(head);
+            if let Some(o) = t.task.outcome.as_deref().filter(|o| !o.trim().is_empty()) {
+                c = c.child(ui::para(text(one_line(o, 200)).font(k.ty.small).color(k.c.text_muted)));
+            }
+            c = c.child(acts);
+            if let Some(f) = changes_form(s, k, &key, &agent.agent_id, &t.task.id) {
+                c = c.child(f);
+            }
+            out.push(col().w_full().items_center().px(20.0).pt(6.0).child(c.max_w(820.0)));
+        }
+    }
+    out
 }
 
 fn label(k: &Kit, t: &str) -> El {
@@ -467,6 +696,9 @@ fn task_row(s: &App, k: &Kit, agent_id: &str, t: &TaskInfo, depth: usize) -> El 
                 .key(format!("task-start-{}", task.id)),
         );
     }
+    if t.phase == "delivered" {
+        title = title.child(delivery_buttons(s, k, &format!("task-{}", task.id), agent_id, &task.id));
+    }
     let form_open = s.tasks.done.as_ref().is_some_and(|(_, id)| id == &task.id);
     if task.status == "active" && !form_open {
         let (cid2, tid2) = (cid.clone(), tid.clone());
@@ -507,6 +739,9 @@ fn task_row(s: &App, k: &Kit, agent_id: &str, t: &TaskInfo, depth: usize) -> El 
         for b in &t.waiting_on {
             meta = meta.child(id_chip(s, k, agent_id, &task.id, b, false));
         }
+    }
+    if t.phase == "delivered" {
+        meta = meta.children(artifact_links(s, k, &format!("task-{}", task.id), agent_id, &task.id));
     }
     if let Some(branch) = t.thread.as_ref().and_then(|th| th.branch.clone()) {
         meta = meta.child(ui::line(text(branch).font(k.ty.small.mono()).color(k.c.text_faint)).max_w(260.0));
@@ -587,6 +822,11 @@ pub fn section(s: &App, k: &Kit, agent_id: &str) -> Option<El> {
             // the sheet while that is open on the task.
             if s.tasks.done.as_ref().is_some_and(|(_, id)| id == &t.task.id) && s.tasks.sheet.as_ref().is_none_or(|sh| sh.task_id != t.task.id) {
                 g = g.child(done_form(s, k, t, *depth));
+            }
+            if t.phase == "delivered"
+                && let Some(f) = changes_form(s, k, &format!("task-{}", t.task.id), agent_id, &t.task.id)
+            {
+                g = g.child(f);
             }
         }
         if done && rows.len() > DONE_SHOWN {
@@ -940,13 +1180,57 @@ mod tests {
             assert!(rt.state.tasks.done.is_none() && task_updates(&rt).is_empty());
         }
 
-        /// Reopen shows only on an ended task that never ran, and sends status pending.
+        fn calls(rt: &Runtime<App>) -> Vec<(String, serde_json::Value)> {
+            rt.state.calls.borrow().iter().map(|(m, p, _)| (m.to_string(), p.clone())).collect()
+        }
+
+        /// A cancelled task that never ran goes back to pending; a done one that ran is reopened
+        /// with `task.reopen` (active again, its agent told).
         #[test]
-        fn reopen_only_for_a_task_that_never_ran() {
+        fn reopen_a_cancelled_task_to_pending_and_a_done_one_with_task_reopen() {
             let mut rt = app(crate::sample::tasks);
-            assert!(rt.find("task-reopen-board-2").is_none(), "board-2 ran as a thread");
+            assert!(rt.find("task-reopen-board-2").is_some(), "board-2 is done: it can be reopened");
             press(&mut rt, "task-reopen-board-1");
             assert_eq!(task_updates(&rt), vec![json!({ "taskId": "board-1", "status": "pending" })]);
+            press(&mut rt, "task-reopen-board-2");
+            assert!(calls(&rt).iter().any(|(m, p)| m == "task.reopen" && p == &json!({ "taskId": "board-2" })), "{:?}", calls(&rt));
+        }
+
+        /// A delivered task shows its Accept and Request changes under Needs attention; Accept calls
+        /// `task.accept`; Request changes opens a field and Send calls `task.requestChanges`.
+        #[test]
+        fn a_delivered_task_is_accepted_or_sent_back() {
+            let mut rt = app(crate::sample::task_delivered);
+            assert!(rt.find("task-board-9-open-pr-7345-walkthrough").is_some(), "its artifact is linked");
+            press(&mut rt, "task-board-9-accept");
+            assert_eq!(calls(&rt).last().map(|(m, p)| (m.as_str(), p.clone())), Some(("task.accept", json!({ "taskId": "board-9" }))));
+
+            let mut rt = app(crate::sample::task_delivered);
+            assert!(rt.find("task-board-9-changes-form").is_none());
+            press(&mut rt, "task-board-9-changes");
+            assert!(rt.find("task-board-9-changes-form").is_some(), "an inline field, not a dialog");
+            rt.update(|s, _| s.tasks.changes_text = TextEdit::new("cut the intro"));
+            settle(&mut rt);
+            press(&mut rt, "task-board-9-changes-send");
+            assert_eq!(
+                calls(&rt).last().map(|(m, p)| (m.as_str(), p.clone())),
+                Some(("task.requestChanges", json!({ "taskId": "board-9", "text": "cut the intro" })))
+            );
+        }
+
+        /// The Admiral feed has one card per delivered task, with the same actions; the panel of its
+        /// artifact too.
+        #[test]
+        fn the_feed_and_the_panel_offer_the_same_actions() {
+            let mut rt = app(crate::sample::delivered_feed);
+            assert!(rt.find("delivered-board-9").is_some());
+            press(&mut rt, "delivered-board-9-accept");
+            assert_eq!(calls(&rt).last().map(|(m, _)| m.as_str()), Some("task.accept"));
+
+            let mut rt = app(crate::sample::artifact_delivered);
+            assert!(rt.find("artifact-delivered").is_some());
+            press(&mut rt, "artifact-delivered-changes");
+            assert!(rt.find("artifact-delivered-changes-form").is_some());
         }
     }
 }
