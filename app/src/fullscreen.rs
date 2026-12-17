@@ -11,9 +11,10 @@
 //! cards still sit beside their passages).
 //!
 //! A title bar replaces the toolbar: the artifact's title, its version (older / newer), the
-//! Source toggle and an exit button. Esc exits, after whatever else wants it first: a focused
-//! find field or comment composer, an open find bar (Esc closes it), the image lightbox or a
-//! dialog. ⇧⌘F toggles back.
+//! Source toggle and a collapse button (back to the side panel, as ⇧⌘F). Esc closes it outright,
+//! side panel and all, back to the feed or the agent pane ([`App::close_full`]), after whatever
+//! else wants it first: a focused find field or comment composer, an open find bar (Esc closes
+//! it), the image lightbox or a dialog.
 //!
 //! The scroll position carries over as a fraction of the document: the two layouts wrap the
 //! text at different widths, so the same offset in points would land elsewhere. The scroll view
@@ -24,8 +25,9 @@
 //! the same keys and button: `OpenThread::full` puts it in the main area, in place of the feed
 //! or the agent pane, the sidebar kept, its transcript and composer in a centred column of the
 //! feed's width (`view/inspector.rs`). An artifact or review opened from it then sits in the
-//! side panel beside it. Its scroll position carries over the same way, through
-//! `OpenThread::seen_scroll`; at the bottom it stays at the bottom.
+//! side panel beside it (Esc closes that first, then the conversation). Its scroll position
+//! carries over the same way, through `OpenThread::seen_scroll`; at the bottom it stays at the
+//! bottom. Esc from it closes the conversation, not back to the panel.
 //!
 //! It does not enter macOS full screen: that moves the window to its own Space, an animation
 //! and a context switch the user did not ask for, and leaving would have to remember whether
@@ -144,17 +146,40 @@ impl App {
         true
     }
 
-    /// The window's keys: ⇧⌘F toggles, Esc exits. Runs after the find bar had its Esc.
+    /// Esc from a full-window view: close it outright, not back to the side panel. An artifact or
+    /// review over an expanded conversation closes back to that conversation; otherwise the
+    /// whole right panel closes (the thread it was opened from too), back to the feed or the
+    /// agent pane. An expanded conversation closes. `false` when nothing fills the window.
+    pub fn close_full(&mut self) -> bool {
+        let under_thread = self.thread.as_ref().is_some_and(|o| o.full);
+        if self.is_review_expanded() {
+            self.close_review();
+        } else if self.is_expanded() {
+            self.close_panel();
+        } else if self.is_thread_expanded() {
+            self.close_thread();
+            return true;
+        } else {
+            return false;
+        }
+        if !under_thread {
+            self.close_thread();
+        }
+        true
+    }
+
+    /// The window's keys: ⇧⌘F toggles, Esc closes ([`App::close_full`]). Runs after the find
+    /// bar had its Esc.
     pub fn expand_key(&mut self, ev: &KeyEvent) -> bool {
         if ev.is_command('f') && ev.mods.shift && !ev.mods.alt {
             return self.toggle_expanded();
         }
         // The lightbox (an SVG's drawing, enlarged) and a dialog over it take their own Esc.
         if ev.key == Key::Escape && self.is_expanded() && self.viewing.is_none() && self.dispatch.dialogs.is_empty() {
-            return self.toggle_expanded();
+            return self.close_full();
         }
-        // An expanded conversation: Esc goes back to the panel once nothing beside it (an
-        // artifact or review in the side panel) is left for Esc to close.
+        // An expanded conversation: Esc closes it once nothing beside it (an artifact or review
+        // in the side panel) is left for Esc to close.
         if ev.key == Key::Escape
             && self.is_thread_expanded()
             && self.review.is_none()
@@ -162,7 +187,7 @@ impl App {
             && self.viewing.is_none()
             && self.dispatch.dialogs.is_empty()
         {
-            return self.toggle_thread_expanded();
+            return self.close_full();
         }
         // A review's composer takes its own Esc (cancel) first.
         if ev.key == Key::Escape
@@ -171,7 +196,7 @@ impl App {
             && self.viewing.is_none()
             && self.dispatch.dialogs.is_empty()
         {
-            return self.toggle_expanded();
+            return self.close_full();
         }
         false
     }
@@ -238,8 +263,8 @@ pub fn expand_button(k: &Kit) -> El {
 pub fn expand_icon(k: &Kit, on: bool) -> El {
     IconButton::new(if on { &COLLAPSE } else { &EXPAND })
         .variant(IconButtonVariant::GhostMuted)
-        .label(if on { "Back to the panel" } else { "Expand to the whole window" })
-        .shortcut(if on { "escape" } else { "cmd+shift+f" })
+        .label(if on { "Back to the side panel" } else { "Expand to the whole window" })
+        .shortcut("cmd+shift+f")
         .on_press(|s: &mut App| {
             s.toggle_expanded();
         })
@@ -499,8 +524,8 @@ fn title_bar(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     bar.children(crate::artifacts::header_icons(k, p)).child(
         IconButton::new(&COLLAPSE)
             .variant(IconButtonVariant::GhostMuted)
-            .label("Back to the panel")
-            .shortcut("escape")
+            .label("Back to the side panel")
+            .shortcut("cmd+shift+f")
             .on_press(|s: &mut App| {
                 s.toggle_expanded();
             })

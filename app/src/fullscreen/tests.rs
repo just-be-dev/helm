@@ -52,7 +52,8 @@ fn expanded(rt: &Runtime<App>) -> bool {
     rt.state.is_expanded() && rt.find("artifact-full").is_some()
 }
 
-/// The expand button, ⇧⌘F and the menu item's action enter; the exit button, Esc and ⇧⌘F leave.
+/// The expand button, ⇧⌘F and the menu item's action enter; the exit button and ⇧⌘F go back to
+/// the side panel; Esc closes it outright.
 #[test]
 fn enters_and_exits() {
     let mut rt = app();
@@ -88,8 +89,10 @@ fn enters_and_exits() {
     settle(&mut rt);
     rt.key(esc());
     settle(&mut rt);
-    assert!(!expanded(&rt), "Esc goes back");
-    assert!(rt.state.artifacts.panel.is_some(), "with the panel still open");
+    assert!(!expanded(&rt), "Esc leaves");
+    assert!(rt.state.artifacts.panel.is_none() && !rt.state.inspector.is_open(), "and closes the side panel too");
+    crate::sample::artifact_comments(&mut rt.state);
+    settle(&mut rt);
 
     // Images have the lightbox instead.
     rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().kind = "image".into());
@@ -188,7 +191,7 @@ fn state_carries_over() {
     rt.key(esc());
     settle(&mut rt);
     assert!(!rt.state.find.open && expanded(&rt), "Esc closes find first");
-    rt.key(esc()); // the composer waits hidden under Source, so Esc exits
+    rt.key(toggle()); // back to the side panel
     settle(&mut rt);
     assert!(!expanded(&rt));
     assert!(rt.state.artifacts.panel.as_ref().unwrap().notes.composer.is_some(), "the draft is kept");
@@ -243,7 +246,7 @@ fn clicking_the_path_copies_it() {
 }
 
 /// Esc closes the sidebar once nothing over it takes the key: the expanded document goes first,
-/// then the right panel.
+/// with the right panel.
 #[test]
 fn escape_closes_the_sidebar_last() {
     let mut rt = app();
@@ -255,8 +258,13 @@ fn escape_closes_the_sidebar_last() {
     rt.key(esc());
     settle(&mut rt);
     assert!(!expanded(&rt), "the first Esc leaves the expanded view");
+    assert!(rt.state.artifacts.panel.is_none() && !rt.state.inspector.is_open(), "and closes the right panel");
     assert!(rt.state.sidebar.is_open(), "and the sidebar stays");
 
+    // Docked in the side panel, Esc closes the panel, then the sidebar.
+    crate::sample::artifact_comments(&mut rt.state);
+    rt.state.artifacts.panel.as_mut().unwrap().notes.composer = None;
+    settle(&mut rt);
     rt.update(|s, _| {
         s.viewing = Some(crate::attach::Viewing { title: "x".into(), pixels: rune::Pixels::default(), size: Some((10, 10)), path: None })
     });
@@ -365,8 +373,8 @@ fn the_document_comment_floats_under_its_button() {
     assert!(rt.state.artifacts.panel.as_ref().unwrap().notes.composer.is_none(), "a press outside closes it");
 }
 
-/// A conversation in the inspector: the header's button, ⇧⌘F and Esc move it between the side
-/// panel and the main area (the sidebar kept), at the same place in its transcript.
+/// A conversation in the inspector: the header's button and ⇧⌘F move it between the side panel
+/// and the main area (the sidebar kept), at the same place in its transcript; Esc closes it.
 #[test]
 fn a_conversation_expands_to_the_main_area() {
     let mut s = App::default();
@@ -385,7 +393,7 @@ fn a_conversation_expands_to_the_main_area() {
     let seen = rt.state.thread.as_ref().unwrap().seen_scroll.get();
     assert!(seen.full, "the expanded transcript reported in");
 
-    // Scrolled up halfway, Esc goes back to the panel at the same place.
+    // Scrolled up halfway, ⇧⌘F goes back to the panel at the same place.
     rt.update(|_, tx| tx.scroll_to_instant(crate::view::THREAD_SCROLL, 0.0, 0.0));
     settle(&mut rt);
     let max = rt.state.thread.as_ref().unwrap().seen_scroll.get().max;
@@ -393,9 +401,9 @@ fn a_conversation_expands_to_the_main_area() {
     let half = (max / 2.0).round();
     rt.update(move |_, tx| tx.scroll_to_instant(crate::view::THREAD_SCROLL, 0.0, half));
     settle(&mut rt);
-    rt.key(esc());
+    rt.key(toggle());
     settle(&mut rt);
-    assert!(!rt.state.is_thread_expanded() && rt.find("inspector").is_some(), "Esc collapses");
+    assert!(!rt.state.is_thread_expanded() && rt.find("inspector").is_some(), "⇧⌘F collapses");
     assert!(rt.state.thread.is_some(), "and does not close the thread");
     let after = rt.state.thread.as_ref().unwrap().seen_scroll.get();
     assert!(!after.full && (after.offset / after.max - 0.5).abs() < 0.05, "the same place: {after:?}");
@@ -406,4 +414,12 @@ fn a_conversation_expands_to_the_main_area() {
     rt.key(toggle());
     settle(&mut rt);
     assert!(!rt.state.is_thread_expanded(), "and toggles back");
+
+    // Esc from the expanded conversation closes it, not back to the panel.
+    rt.key(toggle());
+    settle(&mut rt);
+    rt.key(esc());
+    settle(&mut rt);
+    assert!(rt.state.thread.is_none() && !rt.state.inspector.is_open(), "Esc closes it");
+    assert!(rt.find("thread-full").is_none() && rt.find("nav-dispatch").is_some());
 }

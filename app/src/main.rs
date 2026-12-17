@@ -102,7 +102,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.diagram_key(ev) {
         return true;
     }
-    // ⇧⌘F expands the artifact panel's document, or brings it back; Esc too (`fullscreen.rs`).
+    // ⇧⌘F expands the artifact panel's document, or brings it back; Esc closes it (`fullscreen.rs`).
     if s.expand_key(ev) {
         return true;
     }
@@ -165,7 +165,8 @@ fn reload_menu_item() -> Option<MenuItem<App>> {
 }
 
 /// View › Expand (⇧⌘F): the artifact panel's document or review fills the window, or the open
-/// conversation the main area; or it goes back to the panel (`fullscreen.rs`). `keys_first`, as Reload.
+/// conversation the main area; or it goes back to the side panel (`fullscreen.rs`; Esc closes it
+/// instead). `keys_first`, as Reload.
 fn expand_menu_item() -> Option<MenuItem<App>> {
     let key: Shortcut = "mod+shift+f".parse().ok()?;
     let item = MenuItem::new("Expand", |s: &mut App, _| {
@@ -365,6 +366,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("review-group", sample::review_group).size(1600, 1000),
     scene("review-find", sample::review_find).size(1600, 1000),
     scene("review-full", sample::review_full).size(1600, 1000),
+    scene("review-docked", sample::review_docked).size(1600, 1000),
     scene("review-range", sample::review_range).size(1600, 1000),
     scene("review-comment", sample::review_comment).size(1600, 1000),
     scene("review-follow-up", sample::review_follow_up).size(1600, 1000),

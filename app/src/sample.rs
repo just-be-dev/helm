@@ -3640,8 +3640,7 @@ fn review_open(s: &mut App, step: crate::review::Step) {
     review_need(s);
     s.open_review("board-3", Some("n-review".into()));
     let r = s.review.as_mut().expect("open_review sets it");
-    // The panel scenes show the review docked; `review_full` expands it again.
-    r.full = false;
+    // A review opens expanded to the whole window; `review_docked` shows it in the side panel.
     r.got = Some(review_got());
     for h in review_hunks() {
         r.hunks.insert(h.id.clone(), h);
@@ -3652,6 +3651,14 @@ fn review_open(s: &mut App, step: crate::review::Step) {
 /// The review's cover: overview, checks, the plan; the rail and the verdict bar.
 pub fn review(s: &mut App) {
     review_open(s, crate::review::Step::Overview);
+}
+
+/// The review docked in the side panel (its collapse button, ⇧⌘F) beside the feed.
+pub fn review_docked(s: &mut App) {
+    review_group(s);
+    if let Some(r) = s.review.as_mut() {
+        r.full = false;
+    }
 }
 
 /// A high-risk group expanded to the whole window (`fullscreen.rs`): rail left, diff wide.
@@ -3847,6 +3854,10 @@ pub fn review_gate(s: &mut App) {
 /// helmd's flat guide on a branch that moved since: both banners; a narrow panel (stepper).
 pub fn review_flat(s: &mut App) {
     review_open(s, crate::review::Step::Overview);
+    // Docked in a narrow side panel.
+    if let Some(r) = s.review.as_mut() {
+        r.full = false;
+    }
     s.inspector.set_width(420.0);
     if let Some(g) = s.review.as_mut().and_then(|r| r.got.as_mut()) {
         g.guide.source = "flat".into();
@@ -3859,6 +3870,8 @@ pub fn review_flat(s: &mut App) {
 pub fn review_done(s: &mut App) {
     review_open(s, crate::review::Step::Group("cart".into()));
     if let Some(r) = s.review.as_mut() {
+        // Approve docks the review in the side panel beside the feed.
+        r.full = false;
         r.outcome = Some(crate::review::Outcome {
             ok: true,
             text: "Approved. 1 comment sent to the thread. The agent has your answer and merges next.".into(),

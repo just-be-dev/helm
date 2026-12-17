@@ -179,7 +179,8 @@ pub struct Review {
     /// A verdict or send in flight.
     pub busy: bool,
     pub outcome: Option<Outcome>,
-    /// Expanded to the whole window (⇧⌘F, the header's expand button; `fullscreen.rs`).
+    /// Expanded to the whole window: how a review opens; ⇧⌘F or the header's button docks it in
+    /// the side panel and back (`fullscreen.rs`).
     pub full: bool,
     /// The version on screen (its guide's head), sent as `head` with every call; None until an
     /// author guide is shown (helmd's flat guide, or a stale one, follows the branch).
@@ -589,10 +590,12 @@ fn short(sha: &str) -> &str {
 }
 
 impl App {
-    /// Open a thread's review fullscreen (closing an artifact in the panel); Esc or the exit
-    /// button drop back to the panel. `item_id`: the needs-you item it was opened from, which the
-    /// verdict answers.
+    /// Open a thread's review expanded to the whole window (closing an artifact in the panel),
+    /// however it is opened; beside an expanded conversation it opens in the side panel instead.
+    /// The collapse button (⇧⌘F) docks it in the side panel; Esc closes it (`fullscreen.rs`).
+    /// `item_id`: the needs-you item it was opened from, which the verdict answers.
     pub fn open_review(&mut self, thread_id: &str, item_id: Option<String>) {
+        let full = !self.is_thread_expanded();
         if self.review.as_ref().is_some_and(|r| r.thread_id == thread_id) {
             if item_id.is_some()
                 && let Some(r) = self.review.as_mut()
@@ -600,7 +603,7 @@ impl App {
                 r.item_id = item_id;
             }
             if let Some(r) = self.review.as_mut() {
-                r.full = true;
+                r.full = r.full || full;
             }
             self.open_inspector();
             return;
@@ -608,7 +611,7 @@ impl App {
         self.artifacts.panel = None;
         self.artifacts.full.on = false;
         let mut review = Review::new(thread_id, item_id);
-        review.full = true;
+        review.full = full;
         self.review = Some(review);
         self.open_inspector();
         // A diff wants room: the panel opens at its widest.
@@ -2887,8 +2890,8 @@ mod tests {
         let esc = ev(Key::Escape, false, false);
         let toggle = ev(Key::Command('f'), true, true);
         assert!(s.is_review_expanded(), "a review opens fullscreen");
-        assert!(s.expand_key(&esc) && !s.is_review_expanded(), "Esc drops to the panel");
-        assert!(!s.expand_key(&esc), "Esc does nothing in the panel");
+        assert!(s.expand_key(&toggle) && !s.is_review_expanded() && s.review.is_some(), "⇧⌘F docks it");
+        assert!(!s.expand_key(&esc), "Esc in the side panel is the panel's (main.rs)");
         assert!(s.expand_key(&toggle) && s.is_review_expanded(), "⇧⌘F expands");
         // J still steps in fullscreen.
         assert!(s.review_key(&ev(Key::Text("j".into()), false, false)));
@@ -2897,13 +2900,40 @@ mod tests {
         s.review_compose(ReviewAnchor { group_id: Some("g1".into()), ..Default::default() });
         assert!(!s.expand_key(&esc) && s.is_review_expanded());
         s.review_compose_cancel();
-        assert!(s.expand_key(&esc) && !s.is_review_expanded(), "then Esc exits");
-        assert!(s.toggle_expanded() && s.is_review_expanded());
-        assert!(s.toggle_expanded() && !s.is_review_expanded(), "⇧⌘F toggles back");
-        // Closing the review leaves fullscreen.
-        s.toggle_expanded();
-        s.close_review();
-        assert!(!s.is_review_expanded() && !s.is_expanded());
+        assert!(s.expand_key(&esc), "then Esc closes it");
+        assert!(s.review.is_none() && s.thread.is_none() && !s.inspector.is_open(), "side panel and all");
+    }
+
+    /// Esc from a full-window review opened over a thread in the side panel closes both.
+    #[test]
+    fn esc_from_a_full_review_closes_the_thread_too() {
+        let mut s = App::default();
+        s.open_thread("b-3");
+        s.open_review("b-3", None);
+        assert!(s.is_review_expanded(), "from the thread panel it opens full too");
+        assert!(s.expand_key(&KeyEvent { key: Key::Escape, mods: Default::default() }));
+        assert!(s.review.is_none() && s.thread.is_none() && !s.inspector.is_open());
+    }
+
+    /// Beside an expanded conversation a review opens in the side panel; Esc closes it, then
+    /// a second Esc the conversation.
+    #[test]
+    fn beside_an_expanded_thread_esc_closes_the_side_panel_first() {
+        let mut s = App::default();
+        s.open_thread("b-3");
+        assert!(s.toggle_expanded() && s.is_thread_expanded());
+        s.open_review("b-3", None);
+        assert!(s.review.is_some() && !s.is_review_expanded() && s.is_thread_expanded(), "beside it");
+        let mut rt = rune::Runtime::new(s, crate::view::view, (1400.0, 900.0), rune::Env::new(true, 1.0));
+        rt.on_key = Some(crate::on_key);
+        rt.frame(1.0 / 60.0);
+        let esc = KeyEvent { key: Key::Escape, mods: Default::default() };
+        rt.key(esc.clone());
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.review.is_none() && rt.state.is_thread_expanded(), "the side panel closes first");
+        rt.key(esc);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.thread.is_none() && !rt.state.inspector.is_open(), "then the conversation");
     }
 
     #[test]

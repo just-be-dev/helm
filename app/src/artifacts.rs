@@ -262,7 +262,7 @@ impl App {
 
     /// A needs-you item's link: an artifact or a review opens expanded to the whole window (an HTML page
     /// still goes to the browser, an image stays in the panel); anything else as `open_link`.
-    /// Esc or the exit button drop back to the panel, as after ⇧⌘F.
+    /// The exit button (⇧⌘F) drops back to the side panel; Esc closes it (`fullscreen.rs`).
     pub fn open_link_expanded(&mut self, url: &str) {
         if let Some(thread) = crate::review::parse_link(url) {
             return self.open_review(&thread, None);
@@ -272,7 +272,7 @@ impl App {
     }
 
     /// Open an artifact expanded to the whole window, as `open_link_expanded` (an HTML page goes to
-    /// the browser, an image stays in the panel). Leaving fullscreen drops back to the panel.
+    /// the browser, an image stays in the panel).
     pub fn open_artifact_expanded(&mut self, t: Target) {
         self.open_artifact(t);
         if self.artifacts.panel.as_ref().is_some_and(crate::fullscreen::expandable) {

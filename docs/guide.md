@@ -1803,7 +1803,10 @@ Instead of reading a raw diff, review a finished branch from a guide the thread 
 **Opening it.** A merge question from your agent carries a **Review** button; so does any thread
 row or header whose thread has a branch, and a `helm://review/<threadId>` link in chat. With no
 author guide you get a flat guide (grouped by directory, mechanical changes collapsed, banner
-"no author guide"); the thread can be asked to write one.
+"no author guide"); the thread can be asked to write one. A review opens expanded to the whole
+window, however you open it (beside an expanded conversation it opens in the side panel
+instead); the collapse button or ⇧⌘F docks it in the side panel. Esc closes it outright, side
+panel and all, after any find bar, composer or image over it.
 
 **Reading it.** The left rail lists the groups in review order with a risk dot, hunk count and a
 check when reviewed. The overview comes first, then one group at a time: summary, why, and its
@@ -2266,7 +2269,7 @@ in the chat as notices, and their questions (the fields of `/agent new`, the con
 
 | Part | Shows |
 | --- | --- |
-| Sidebar | Orchestrator (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each agent (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost; click the cost for the Costs view. ⇧⌘B hides it, and so does Esc once nothing else takes the key; an open right panel (review, artifact panel or thread) closes first, so Esc closes the right panel, then the sidebar; ⌘R reloads the window (see Reloading below). |
+| Sidebar | Orchestrator (with the router's last decision, and `⚑ N` while N needs-you items wait on you), each agent (state, headline, count of unanswered needs-you items), and helmd's version, running and waiting threads and total cost; click the cost for the Costs view. ⇧⌘B hides it, and so does Esc once nothing else takes the key; an open right panel (review, artifact panel or thread) closes first, so Esc closes the right panel, then the sidebar; anything expanded to the whole window (a review, an artifact, a conversation) closes with its side panel in one Esc, not back to the side panel (⇧⌘F or the collapse button docks it there; an artifact or review beside an expanded conversation closes first, then the conversation); ⌘R reloads the window (see Reloading below). |
 | Orchestrator pane | Your messages, routing lines (`→ Board · clef 0.93`), the Orchestrator model's answers, agent replies and needs-you cards (each item as it stands now: open, answered and waiting, resolved with your choice, or no longer needed; click an open or answered item to answer it), `↩ You answered …` markers (hidden when the card is right above; click to scroll to the card), notices, and thread lifecycle lines (`▸` started, `✓` finished, `✗` failed, `?` asking; click one to open the thread). The Orchestrator model's turn streams in; Stop (or ⌘.) aborts it. The list icon shows tool calls and results. |
 | Activity strip | Above the composer while anything runs: a spinner with `3 running · 1 queued`, then one row per running thread (name, what it is doing now, elapsed · cost so far), as the terminal's [activity widget](#live-activity-the-activity-widget-and-activity). Click a row to open the thread. Gone when nothing runs. |
 | Needs-you strip | Above the composer (and above the activity strip) while any agent needs you: `⚑ 2 need you · 1 answered, waiting for the agent`, then one row per item (`⚑` open with its age, `✓` answered with your answer). Click a row to open the answer panel. Gone when nothing is asked. |
