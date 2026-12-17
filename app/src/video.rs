@@ -18,10 +18,15 @@
 //! Headless runs (snaps, tests) make no player: the frame is the poster and the time is
 //! [`Video::at`].
 
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
-use rune::{Cx, Drag, El, Key, KeyEvent, MediaSource, Phase, Player, SurfaceFit, ThumbnailPrecision, Thumbnails, Tx, col, el, row, text};
+use rune::{
+    Cx, Drag, El, Key, KeyEvent, MediaSource, Phase, Player, PointerEvent, SurfaceFit, Thumbnail, ThumbnailPrecision, Thumbnails, Tx, col, el, row,
+    text,
+};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use serde_json::{Value, json};
 
@@ -36,6 +41,23 @@ use crate::ui;
 pub const FRAME_KEY: &str = "video-frame";
 pub const BAR_KEY: &str = "video-timeline";
 const BAR_H: f32 = 22.0;
+/// The gap between two scene segments on the timeline, in points.
+const SCENE_GAP: f32 = 1.5;
+/// Seconds of video one hover thumbnail stands for (the cache key is the time bucket).
+const THUMB_STEP: f64 = 2.0;
+/// Longest side of a hover thumbnail, in pixels (drawn at 160 points, so 2× is sharp).
+const THUMB_PX: u32 = 320;
+/// The pointer rests this long on a bucket before its thumbnail is decoded.
+const THUMB_DEBOUNCE: Duration = Duration::from_millis(90);
+/// Thumbnails kept; past this the cache starts over.
+const THUMB_CACHE: usize = 400;
+/// The hover card's thumbnail width in points, and the card's width.
+const CARD_THUMB_W: f32 = 160.0;
+/// What the speed button cycles through, and the ladder `<` and `>` climb.
+pub const SPEED_CYCLE: [f32; 5] = [1.0, 1.25, 1.5, 2.0, 0.75];
+pub const SPEED_LADDER: [f32; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+/// The speed chosen this session (f32 bits; 0 is 1×): a new video starts at it.
+static SESSION_SPEED: AtomicU32 = AtomicU32::new(0);
 /// Longest side of a snapshot, in pixels (a 1080p frame is ~2–3 MB as PNG; this stays ~1 MB).
 const SNAP_PX: u32 = 1280;
 /// The smallest box that is a region; less is a click (a point).
@@ -45,6 +67,18 @@ const MIN_REGION: f32 = 0.015;
 const MARK_RGB: [u8; 3] = [255, 122, 38];
 fn mark_color() -> rune::Color {
     rune::oklch(0.72, 0.19, 45.0)
+}
+
+/// The pointer over the timeline.
+#[derive(Clone)]
+pub struct Hover {
+    /// The time under the pointer, seconds.
+    pub t: f64,
+    /// The pointer's x on the timeline and the timeline's width, in points.
+    pub x: f32,
+    pub w: f32,
+    /// When the pointer entered this time bucket (the debounce).
+    pub since: Instant,
 }
 
 /// The panel's player and what the pointer is doing on it.
@@ -76,6 +110,15 @@ pub struct Video {
     pub snap: Option<(Thumbnails, ArtifactVideoMark)>,
     /// The version's transcript and the pane that lists it (`transcript.rs`).
     pub transcript: transcript::Transcript,
+    /// Playback speed (1 is normal); 0 until chosen.
+    pub speed: f32,
+    /// The pointer on the timeline: its time and place, for the hover card.
+    pub hover: Option<Hover>,
+    /// Hover thumbnails by time bucket (`thumb_bucket`).
+    /// The batches are kept: dropping one cancels its decode.
+    pub thumbs: HashMap<u32, Thumbnails>,
+    /// Whether `fps` came from the manifest (ffprobe) rather than the default.
+    pub fps_known: bool,
     last: (f64, Option<f64>, bool, bool),
 }
 
@@ -85,10 +128,17 @@ impl Video {
         let info = got.version.video.clone().unwrap_or_default();
         let dir = std::path::Path::new(&got.path).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
         let poster = info.poster.as_ref().map(|p| format!("{dir}/{p}"));
+        let speed = session_speed();
+        let clip = play.then(|| player(&got.path));
+        if let Some(c) = clip.as_ref().filter(|_| speed != 1.0) {
+            c.set_rate(speed);
+        }
         Video {
             path: got.path.clone(),
             poster,
-            clip: play.then(|| player(&got.path)),
+            clip,
+            speed,
+            fps_known: info.fps.is_some_and(|f| f > 0.0),
             fps: info.fps.filter(|f| *f > 0.0).unwrap_or(30.0),
             duration: info.duration_seconds.unwrap_or(0.0),
             size: (info.width.unwrap_or(1920), info.height.unwrap_or(1080)),
@@ -106,8 +156,12 @@ impl Video {
         }
     }
 
+    /// Seconds per frame. The manifest's rate (ffprobe) wins: AVFoundation's `minFrameDuration`,
+    /// which the player reports, is the track's timescale tick for variable-rate mp4s (1/15360 s),
+    /// not a frame. Without a probed rate the player's value counts only when it is a real rate.
     pub fn frame_duration(&self) -> f64 {
-        self.clip.as_ref().and_then(Player::frame_duration).filter(|d| *d > 0.0).unwrap_or(1.0 / self.fps)
+        let player = self.clip.as_ref().and_then(Player::frame_duration);
+        frame_duration_of(self.fps, self.fps_known, player)
     }
 
     /// The 0-based frame shown at `t`.
@@ -123,6 +177,11 @@ impl Video {
     pub fn ratio(&self) -> f32 {
         let (w, h) = self.clip.as_ref().and_then(Player::natural_size).unwrap_or(self.size);
         w.max(1) as f32 / h.max(1) as f32
+    }
+
+    /// Whether a range is being ⇧-dragged on the timeline (the card stays out of its way).
+    pub fn dragging_range(&self) -> bool {
+        self.range_drag.is_some()
     }
 
     pub fn playing(&self) -> bool {
@@ -192,7 +251,68 @@ impl Video {
 
     /// The manifest's scene at `t`.
     pub fn scene_at(&self, t: f64) -> Option<&VideoScene> {
-        self.scenes.iter().find(|s| s.start <= t && t < s.end)
+        self.scene_index_at(t).map(|i| &self.scenes[i])
+    }
+
+    /// Where in the manifest the scene at `t` is (0-based).
+    pub fn scene_index_at(&self, t: f64) -> Option<usize> {
+        self.scenes.iter().position(|s| s.start <= t && t < s.end)
+    }
+
+    /// The playback speed, 1 when none was chosen.
+    pub fn rate(&self) -> f32 {
+        if self.speed > 0.0 { self.speed } else { 1.0 }
+    }
+
+    /// Play at `rate` from now on, here and in videos opened later this session.
+    pub fn set_speed(&mut self, rate: f32) {
+        let rate = rate.clamp(0.25, 4.0);
+        self.speed = rate;
+        SESSION_SPEED.store(rate.to_bits(), Ordering::Relaxed);
+        if let Some(c) = &self.clip {
+            c.set_rate(rate);
+        }
+    }
+
+    /// The speed button: the next speed of [`SPEED_CYCLE`].
+    pub fn cycle_speed(&mut self) {
+        self.set_speed(next_speed(self.rate()));
+    }
+
+    /// `>` (faster) and `<` (slower): one rung of [`SPEED_LADDER`].
+    pub fn nudge_speed(&mut self, up: bool) {
+        self.set_speed(ladder_speed(self.rate(), up));
+    }
+
+    /// The pointer is at `x` of a timeline `w` points wide; the card follows it.
+    pub fn hover_at(&mut self, x: f32, w: f32) {
+        let dur = self.duration();
+        if w <= 0.0 || dur <= 0.0 {
+            return;
+        }
+        let t = f64::from((x / w).clamp(0.0, 1.0)) * dur;
+        let fresh = self.hover.as_ref().is_none_or(|h| thumb_bucket(h.t, dur) != thumb_bucket(t, dur));
+        let since = if fresh { Instant::now() } else { self.hover.as_ref().map_or_else(Instant::now, |h| h.since) };
+        self.hover = Some(Hover { t, x, w, since });
+    }
+
+    /// Decode the hover thumbnail of `bucket` (one small exact frame); cached.
+    fn request_thumb(&mut self, bucket: u32) {
+        if self.thumbs.contains_key(&bucket) {
+            return;
+        }
+        if self.thumbs.len() >= THUMB_CACHE {
+            self.thumbs.clear();
+        }
+        let t = thumb_time(bucket, self.duration());
+        let batch = Thumbnails::request(MediaSource::from(self.path.as_str())).at(t).max_size(THUMB_PX).precision(ThumbnailPrecision::Exact).start();
+        self.thumbs.insert(bucket, batch);
+    }
+
+    /// The decoded hover thumbnail of the bucket at `t`, once it landed.
+    pub fn thumb(&self, t: f64) -> Option<&Thumbnail> {
+        let b = self.thumbs.get(&thumb_bucket(t, self.duration()))?;
+        b.frame(0).filter(|f| f.is_ready())
     }
 
     fn mark(&self, t: f64) -> ArtifactVideoMark {
@@ -253,6 +373,99 @@ impl Video {
         self.snap = None;
         Some(got)
     }
+}
+
+/// Seconds per frame from the manifest's rate (`fps`, when `known`) or the player's report; a
+/// player value below 1/240 s is a timescale tick, not a frame, and is ignored.
+pub fn frame_duration_of(fps: f64, known: bool, player: Option<f64>) -> f64 {
+    let manifest = if fps > 0.0 { 1.0 / fps } else { 1.0 / 30.0 };
+    if known {
+        return manifest;
+    }
+    player.filter(|d| d.is_finite() && *d >= 1.0 / 240.0).unwrap_or(manifest)
+}
+
+/// The frame number a mark shows. Marks saved before the fix carry the player's timescale tick
+/// count (`t` × 15360, say) instead of a frame index; those are far off `t` × `fps`, so they are
+/// recomputed from the time, which was always right. A good number is kept as saved.
+pub fn mark_frame(m: &ArtifactVideoMark, fps: f64) -> u64 {
+    let expect = (m.t * fps).max(0.0);
+    if fps > 0.0 && (m.frame - expect).abs() > fps.max(1.0) {
+        return (expect + 1e-6).floor() as u64;
+    }
+    m.frame.max(0.0) as u64
+}
+
+/// The speed after `cur` in the button's cycle (1× → 1.25× → 1.5× → 2× → 0.75× → 1×).
+pub fn next_speed(cur: f32) -> f32 {
+    match SPEED_CYCLE.iter().position(|s| (s - cur).abs() < 1e-3) {
+        Some(i) => SPEED_CYCLE[(i + 1) % SPEED_CYCLE.len()],
+        None => 1.0,
+    }
+}
+
+/// One rung up or down [`SPEED_LADDER`] from `cur` (stays at the ends).
+pub fn ladder_speed(cur: f32, up: bool) -> f32 {
+    let first = SPEED_LADDER[0];
+    let last = SPEED_LADDER[SPEED_LADDER.len() - 1];
+    if up {
+        SPEED_LADDER.iter().copied().find(|s| *s > cur + 1e-3).unwrap_or(last)
+    } else {
+        SPEED_LADDER.iter().rev().copied().find(|s| *s < cur - 1e-3).unwrap_or(first)
+    }
+}
+
+/// `1×`, `1.25×`, `0.75×`.
+pub fn speed_label(rate: f32) -> String {
+    let mut n = format!("{rate:.2}");
+    while n.ends_with('0') {
+        n.pop();
+    }
+    format!("{}×", n.trim_end_matches('.'))
+}
+
+fn session_speed() -> f32 {
+    let r = f32::from_bits(SESSION_SPEED.load(Ordering::Relaxed));
+    if r.is_finite() && r > 0.0 { r } else { 1.0 }
+}
+
+/// The media time `wall` seconds after `t` at `rate`, held at the end: what the player's clock
+/// does (the playing clip does this itself; captions and the transcript read its time).
+#[cfg(test)]
+pub fn clock_after(t: f64, wall: f64, rate: f32, duration: f64) -> f64 {
+    (t + wall * f64::from(rate)).clamp(0.0, duration.max(0.0))
+}
+
+/// The hover thumbnail's bucket for time `t`.
+pub fn thumb_bucket(t: f64, duration: f64) -> u32 {
+    (t.clamp(0.0, duration.max(0.0)) / THUMB_STEP) as u32
+}
+
+/// The time a bucket's thumbnail is taken at: its middle, inside the clip.
+pub fn thumb_time(bucket: u32, duration: f64) -> f64 {
+    ((f64::from(bucket) + 0.5) * THUMB_STEP).min((duration - 0.05).max(0.0))
+}
+
+/// The timeline's scene segments as `(scene index, x0, x1)` in points on a bar `w` wide, in
+/// manifest order; scenes that are empty, backwards or outside the clip make none.
+pub fn scene_spans(scenes: &[VideoScene], duration: f64, w: f32) -> Vec<(usize, f32, f32)> {
+    if duration <= 0.0 || w <= 0.0 {
+        return Vec::new();
+    }
+    let x = |t: f64| ((t / duration).clamp(0.0, 1.0) * f64::from(w)) as f32;
+    let spans = scenes.iter().enumerate().map(|(i, s)| (i, x(s.start), x(s.end)));
+    spans.filter(|(_, a, b)| b > a).collect()
+}
+
+/// A scene's name for display: the name, else its id.
+fn scene_name(s: &VideoScene) -> &str {
+    if s.name.is_empty() { &s.id } else { &s.name }
+}
+
+/// The hover card's title: `4 · Security boundaries`, or the time alone outside every scene.
+pub fn hover_title(scenes: &[VideoScene], t: f64) -> Option<String> {
+    let i = scenes.iter().position(|s| s.start <= t && t < s.end)?;
+    Some(format!("{} · {}", i + 1, scene_name(&scenes[i])))
 }
 
 /// Draw `m`'s point (a ring) or region (a box) on an RGBA frame, as the overlay shows it.
@@ -336,12 +549,12 @@ pub fn clock(t: f64) -> String {
 }
 
 /// What a mark points at: `0:12.43 · frame 373 · region`, `0:20.00–0:24.50 · range`.
-pub fn mark_label(m: &ArtifactVideoMark) -> String {
+pub fn mark_label(m: &ArtifactVideoMark, fps: f64) -> String {
     let mut parts = match &m.range {
         Some(r) => vec![format!("{}–{}", clock(r.start), clock(r.end))],
         None => vec![clock(m.t)],
     };
-    parts.push(format!("frame {}", m.frame as u64));
+    parts.push(format!("frame {}", mark_frame(m, fps)));
     if let Some(s) = &m.scene {
         parts.push(s.clone());
     }
@@ -368,13 +581,13 @@ pub fn mark_label(m: &ArtifactVideoMark) -> String {
 
 /// A card's place line for a video comment, with a marker in the mark's colour; under it, a
 /// transcript comment's words or a transcript edit's old and new words.
-pub fn mark_line(k: &Kit, m: &ArtifactVideoMark, muted: bool) -> El {
+pub fn mark_line(k: &Kit, m: &ArtifactVideoMark, muted: bool, fps: f64) -> El {
     let place = row()
         .w_full()
         .gap(6.0)
         .center_y()
         .child(el().w(8.0).h(8.0).radius(4.0).fill(if muted { k.c.border_weak } else { mark_color() }))
-        .child(ui::line(text(mark_label(m)).key("comment-quote").font(k.ty.small_medium).color(k.c.text_muted)).grow(1.0));
+        .child(ui::line(text(mark_label(m, fps)).key("comment-quote").font(k.ty.small_medium).color(k.c.text_muted)).grow(1.0));
     match &m.transcript {
         Some(t) => col().w_full().gap(4.0).child(place).child(transcript::mark_words(k, t, muted)),
         None => place,
@@ -428,10 +641,22 @@ pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_millis(33));
     }
     transcript::follow(v, tx);
+    let mut thumbed = false;
+    if let Some(h) = &v.hover {
+        let bucket = thumb_bucket(h.t, v.duration());
+        if !v.thumbs.contains_key(&bucket) {
+            if h.since.elapsed() >= THUMB_DEBOUNCE {
+                v.request_thumb(bucket);
+                thumbed = true;
+            } else {
+                tx.wake_after(THUMB_DEBOUNCE);
+            }
+        }
+    }
     let now = (c.time(), c.presented_time(), c.is_seeking(), c.is_playing());
     let changed = (now.0 - v.last.0).abs() > 1e-3 || now.1 != v.last.1 || now.2 != v.last.2 || now.3 != v.last.3;
     v.last = now;
-    let Some(snap) = v.take_snapshot() else { return changed };
+    let Some(snap) = v.take_snapshot() else { return changed || thumbed };
     let Some(composer) = p.notes.composer.as_mut().filter(|c| c.snapshot == Snapshot::Pending) else { return true };
     composer.snapshot = snap;
     if composer.submit_waiting {
@@ -465,6 +690,9 @@ pub fn on_key(s: &mut App, ev: &KeyEvent) -> bool {
         Key::Text(t) if t == "," => v.step(-1),
         Key::Text(t) if t == "." => v.step(1),
         Key::Text(t) if t == "m" || t == "M" => v.toggle_muted(),
+        // ⇧, and ⇧. type `<` and `>`, which the frame step (`,` `.`) never sees.
+        Key::Text(t) if t == "<" => v.nudge_speed(false),
+        Key::Text(t) if t == ">" => v.nudge_speed(true),
         _ => return false,
     }
     true
@@ -599,7 +827,7 @@ fn frame(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> 
 
 /// The timeline: the playhead, comments as ticks (a time) and bands (a range); a drag scrubs,
 /// a ⇧-drag marks a range.
-fn timeline(k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> El {
+fn timeline(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> El {
     let mut bar = el()
         .key(BAR_KEY)
         .role("slider")
@@ -610,6 +838,16 @@ fn timeline(k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> El {
         .radius(4.0)
         .fill(k.c.surface_raised_hover)
         .cursor(rune::Cursor::Pointer)
+        .on_pointer_move_local(|s: &mut App, ev: PointerEvent, _: &mut Tx| {
+            if let Some(v) = panel_video(s) {
+                v.hover_at(ev.x, ev.w);
+            }
+        })
+        .on_hover_change(|s: &mut App, on: bool, _: &mut Tx| {
+            if !on && let Some(v) = panel_video(s) {
+                v.hover = None;
+            }
+        })
         .on_drag(|s: &mut App, d: &mut Drag, tx| {
             let Some(v) = panel_video(s) else { return };
             let dur = v.duration();
@@ -648,8 +886,26 @@ fn timeline(k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> El {
     let Some(w) = cx.layout(BAR_KEY).map(|r| r[2]) else { return bar };
     let dur = v.duration().max(1e-3);
     let x_of = |t: f64| ((t / dur).clamp(0.0, 1.0) as f32) * w;
-    for s in &v.scenes {
-        bar = bar.child(el().absolute(x_of(s.start), 0.0).size(1.0, BAR_H).fill(k.c.border_weak));
+    // Scene segments with a hairline gap between them, each very slightly tinted; the one under
+    // the pointer a little more. Under the comment ticks, the range and the playhead.
+    let hovered = v.hover.as_ref().and_then(|h| v.scene_index_at(h.t));
+    for (i, a, b) in scene_spans(&v.scenes, dur, w) {
+        let (a, b) = (if a > 0.0 { a + SCENE_GAP / 2.0 } else { a }, if b < w - 0.5 { b - SCENE_GAP / 2.0 } else { b });
+        let hue = (i as f32 * 67.0 + 240.0) % 360.0;
+        let alpha = if hovered == Some(i) {
+            0.30
+        } else if i % 2 == 0 {
+            0.12
+        } else {
+            0.18
+        };
+        bar = bar.child(
+            el().key(format!("video-scene-{i}"))
+                .absolute(a, 0.0)
+                .size((b - a).max(1.0), BAR_H)
+                .radius(2.0)
+                .fill(rune::oklcha(0.62, 0.05, hue, alpha)),
+        );
     }
     let current = p.notes.current.as_deref();
     let composing = p.notes.composer.as_ref().filter(|c| c.editing.is_none()).and_then(|c| c.video.as_ref());
@@ -673,13 +929,15 @@ fn timeline(k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> El {
                 .center()
                 .child(el().size(3.0, BAR_H - 6.0).radius(1.5).fill(if on { rune::oklch(0.98, 0.0, 0.0) } else { mark_color() })),
         };
-        bar = bar.child(mark.role("button").label(format!("Comment at {}", clock(m.t))).help(format!("{}: {}", mark_label(m), c.text)).on_press(
-            move |s: &mut App, tx: &mut Tx| {
-                s.transcript_tab(transcript::Tab::Comments);
-                s.comment_show(&id, tx);
-                s.comment_focus(&id, tx);
-            },
-        ));
+        bar = bar.child(
+            mark.role("button").label(format!("Comment at {}", clock(m.t))).help(format!("{}: {}", mark_label(m, v.fps), c.text)).on_press(
+                move |s: &mut App, tx: &mut Tx| {
+                    s.transcript_tab(transcript::Tab::Comments);
+                    s.comment_show(&id, tx);
+                    s.comment_focus(&id, tx);
+                },
+            ),
+        );
     }
     if let Some(r) = composing.and_then(|m| m.range.as_ref()) {
         bar = bar.child(band("video-tick-new".into(), r.start, r.end, true));
@@ -687,7 +945,42 @@ fn timeline(k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> El {
     if let Some((a, b)) = v.range_drag {
         bar = bar.child(band("video-range-drag".into(), a, b, true));
     }
-    bar.child(el().key("video-playhead").absolute(x_of(v.now()) - 1.0, -3.0).size(2.0, BAR_H + 6.0).radius(1.0).fill(k.c.text_base))
+    bar = bar.child(el().key("video-playhead").absolute(x_of(v.now()) - 1.0, -3.0).size(2.0, BAR_H + 6.0).radius(1.0).fill(k.c.text_base));
+    match &v.hover {
+        Some(h) if !v.dragging_range() => bar.child(hover_card(s, k, v, h, w)),
+        _ => bar,
+    }
+}
+
+/// The card above the pointer on the timeline: `4 · Security boundaries`, the time, a thumbnail.
+fn hover_card(s: &App, k: &Kit, v: &Video, h: &Hover, w: f32) -> El {
+    let x = (h.x / h.w.max(1.0)).clamp(0.0, 1.0) * w;
+    let thumb_h = CARD_THUMB_W / v.ratio().max(0.1);
+    let card_w = CARD_THUMB_W + 12.0;
+    let left = (x - card_w / 2.0).clamp(0.0, (w - card_w).max(0.0));
+    // The frame: a decoded thumbnail, else (no player) the poster, else a dark box.
+    let mut shot = el().key("video-hover-thumb").w(CARD_THUMB_W).h(thumb_h).radius(4.0).clip_rounded(4.0).fill(rune::oklch(0.12, 0.0, 0.0));
+    match (v.thumb(h.t), &v.clip, v.poster.as_deref().and_then(|path| s.media.file(path))) {
+        (Some(t), ..) => shot = shot.pixels_fit(t.pixels(), SurfaceFit::Fit),
+        (None, None, Some(crate::attach::FileImage::Ready(px))) => shot = shot.pixels_fit(&px, SurfaceFit::Fit),
+        _ => {}
+    }
+    let title = hover_title(&v.scenes, h.t);
+    let mut card = col()
+        .key("video-hover-card")
+        .absolute(left, -(thumb_h + 52.0))
+        .w(card_w)
+        .padding(6.0)
+        .gap(4.0)
+        .radius(8.0)
+        .fill(k.c.surface_raised)
+        .border(1.0, k.c.border_weak)
+        .shadow(4.0, 12.0, rune::oklcha(0.0, 0.0, 0.0, 0.35))
+        .child(shot);
+    if let Some(t) = title {
+        card = card.child(text(t).key("video-hover-scene").font(k.ty.small_medium).color(k.c.text_base).truncate());
+    }
+    card.child(text(clock(h.t)).key("video-hover-time").font(k.ty.small.mono()).color(k.c.text_muted))
 }
 
 fn control(k: &Kit, label: &str, key: &str, help: &str, f: impl Fn(&mut Video) + 'static) -> El {
@@ -718,6 +1011,13 @@ fn controls(k: &Kit, v: &Video) -> El {
         .gap(4.0)
         .center_y()
         .child(control(k, play, "video-play", "Play or pause (space)", Video::toggle))
+        .child(control(
+            k,
+            &speed_label(v.rate()),
+            "video-speed",
+            "Playback speed: click to cycle 1× 1.25× 1.5× 2× 0.75× (< slower, > faster)",
+            Video::cycle_speed,
+        ))
         .child(control(k, "‹", "video-back", "Previous frame (←)", |v| v.step(-1)))
         .child(control(k, "›", "video-fwd", "Next frame (→)", |v| v.step(1)))
         .child(text(readout).key("video-readout").font(k.ty.small.mono()).color(k.c.text_muted).grow(1.0).truncate())
@@ -790,7 +1090,7 @@ pub fn player_part(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> Option<El> {
             .w_full()
             .gap(8.0)
             .child(frame(s, k, cx, p, v, shown))
-            .child(timeline(k, cx, p, v, shown))
+            .child(timeline(s, k, cx, p, v, shown))
             .child(controls(k, v))
             .child(ui::para(text(hint).font(k.ty.text_xsmall).color(k.c.text_faint)).key(HINT_KEY)),
     )
