@@ -1266,7 +1266,7 @@ fn comments(s: &App, k: &Kit, p: &Panel, v: &Video, beside: bool, empty: &str) -
             .scroll(rune::ScrollSpec { stick_bottom: true })
             .scroll_edge_fade(12.0)
             .child(c.pb(8.0));
-        col().w_full().h_full().min_h(0.0).gap(8.0).child(scroll).child(bar)
+        col().w_full().grow(1.0).min_h(0.0).gap(8.0).child(scroll).child(bar)
     } else {
         col().w_full().gap(8.0).child(c).child(bar)
     }
