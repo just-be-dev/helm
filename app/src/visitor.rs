@@ -1,6 +1,6 @@
 //! The needs-you visitor (design "The agent walks onto the screen", v2): while Helm.app is not
 //! frontmost, an agent whose needs-you item is new walks in from the right edge of the primary
-//! screen, sits near the bottom-right corner and waves until the item is answered, parked or
+//! screen, sits near the bottom-right corner, breathing and blinking, until the item is answered, parked or
 //! dismissed, then stands and walks off.
 //!
 //! - **Who** (`lineup.rs`): the trigger and line-up rules (new, unparked, unseen; held while Helm

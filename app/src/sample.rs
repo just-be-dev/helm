@@ -4762,7 +4762,7 @@ fn visitors(s: &mut App, n: usize, more: usize, hover: bool) {
     s.visitors.scene = Some(stages);
 }
 
-/// One agent needs you: it sits in the corner and waves.
+/// One agent needs you: it sits in the corner and waits.
 pub fn visitor_one(s: &mut App) {
     visitors(s, 1, 0, false);
 }

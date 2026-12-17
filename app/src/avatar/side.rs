@@ -3,27 +3,27 @@
 //!
 //! The head and torso are squeezed by the two centre columns (the face turns left, the head leads
 //! by a pixel), the legs become a walking or sitting pair in the outfit's own leg colour, and the
-//! sitting figure waves its leading arm. The design tool on the `helm-78` design branch
+//! sitting figure breathes and blinks. The design tool on the `helm-78` design branch
 //! (`app/tools/walk_frames.rs`) drew the same frames with a flag; the flag was dropped.
 
 use super::sprite::{Pose, Rgba, S, Sprite, Traits, sprite};
 
-/// The canvas, in sprite pixels: the squeezed 14-column figure with room for the waving hand on
-/// the left and the sitting legs and their outline below.
+/// The canvas, in sprite pixels: the squeezed 14-column figure with room on the left for the
+/// sitting legs and below for their outline.
 pub const W: usize = 18;
 pub const H: usize = 18;
 /// The figure's top-left on the canvas.
 const OX: i32 = 2;
 const OY: i32 = 0;
 
-/// Frames in one walk cycle, and in one wave.
+/// Frames in one walk cycle, and in the sitting idle.
 pub const WALK_FRAMES: usize = 6;
 pub const SIT_FRAMES: usize = 3;
+/// The sitting idle's loop, frame by step: rest, breathe in (a pixel lower), rest, blink.
+pub const SIT_STEPS: [usize; 8] = [0, 0, 1, 1, 0, 0, 0, 2];
 
 const OL: Rgba = [14, 10, 22, 255];
 const SHOE: Rgba = [40, 34, 60, 255];
-/// Skin when the render has none where the hand goes.
-const FALLBACK_SKIN: Rgba = [245, 185, 45, 255];
 
 /// One frame, `px[y][x]`; `clipped` counts pixels that fell outside (the tests want none).
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -86,15 +86,6 @@ fn leg_colour(f: &Sprite) -> Rgba {
     f.px[14][6].or(f.px[14][5]).unwrap_or([60, 60, 90, 255])
 }
 
-/// The column of the leading arm, by body.
-fn arm(t: &Traits) -> i32 {
-    match t.body.as_str() {
-        "slim" => 3,
-        "broad" => 1,
-        _ => 2,
-    }
-}
-
 /// Walk frames: body `dy`, arm pose, leg pixels relative to the figure (rows 14..=15), shoe pixels.
 type Legs = &'static [(i32, i32)];
 const WALK: [(i32, Pose, Legs, Legs); WALK_FRAMES] = [
@@ -145,17 +136,29 @@ pub fn walk(name: &str, seed: u64, t: &Traits, i: usize) -> Canvas {
     c
 }
 
-/// Sitting and waving, frame `i` (of [`SIT_FRAMES`]): legs straight out to the left, the body low,
-/// the leading arm raised beside the head and the hand swaying.
+/// The sitting idle, frame `i` (of [`SIT_FRAMES`]): legs straight out to the left, arms down,
+/// the body a pixel lower as it breathes, or the eyes closed for a blink: a calm "still here".
 pub fn sit(name: &str, seed: u64, t: &Traits, i: usize) -> Canvas {
-    let f = sprite(name, seed, t, Pose::LeftUp);
+    let (bob, blink) = SIT[i % SIT_FRAMES];
+    let mut f = sprite(name, seed, t, Pose::Rest);
+    if blink {
+        // The generator only blinks with an arm up: take its lids (the head pixels that differ
+        // between the two raised-arm poses) onto the resting render.
+        let (open, shut) = (sprite(name, seed, t, Pose::RightUp), sprite(name, seed, t, Pose::RightUpBlink));
+        for y in 0..=8 {
+            for x in 0..S {
+                if open.px[y][x] != shut.px[y][x] && open.px[y][x] == f.px[y][x] {
+                    f.px[y][x] = shut.px[y][x];
+                }
+            }
+        }
+    }
     let mut c = Canvas::blank();
     let robe = t.body == "robe";
     let lc = leg_colour(&f);
     let mut added = vec![];
-    // Sitting: the torso's bottom on row 15.
-    let dy = 2;
-    body(&mut c, &f, dy, false);
+    // Sitting: the torso's bottom on row 15 (16 while breathing in, where the legs cover it).
+    body(&mut c, &f, 2 + bob as i32, false);
     // The legs (or the robe's skirt, spread on the ground).
     let reach = if robe { 11 } else { 8 };
     for x in 2..=reach {
@@ -167,21 +170,11 @@ pub fn sit(name: &str, seed: u64, t: &Traits, i: usize) -> Canvas {
         added.push((OX + x, OY + 16));
     }
     c.outline_over(&added);
-    let a = arm(t);
-    let skin = f.px[11][a as usize].unwrap_or(FALLBACK_SKIN);
-    let shirt = f.px[10][a as usize].unwrap_or(skin);
-    let b = OX + a - 2;
-    let sway = [0, 1, 0][i % SIT_FRAMES];
-    let mut added = vec![];
-    for (x, y, col) in
-        [(b + 1, OY + 10 + dy, shirt), (b, OY + 9 + dy, shirt), (b, OY + 8 + dy, skin), (b, OY + 7 + dy, skin), (b - sway, OY + 6 + dy, skin)]
-    {
-        c.put(x, y, col);
-        added.push((x, y));
-    }
-    c.outline_over(&added);
     c
 }
+
+/// The idle's frames: resting, breathing in, blinking.
+const SIT: [(bool, bool); SIT_FRAMES] = [(false, false), (true, false), (false, true)];
 
 #[cfg(test)]
 mod tests {
@@ -232,13 +225,21 @@ mod tests {
     }
 
     #[test]
-    fn the_walk_moves_and_the_wave_sways() {
+    fn the_walk_moves_and_the_sitter_breathes_and_blinks() {
         for (name, seed, t) in cast() {
             let walks: Vec<Canvas> = (0..WALK_FRAMES).map(|i| walk(&name, seed, &t, i)).collect();
             assert!(walks.windows(2).all(|w| w[0] != w[1]), "{name}: each walk frame differs from the next");
-            assert_ne!(sit(&name, seed, &t, 0), sit(&name, seed, &t, 1), "{name}: the hand sways");
-            assert_eq!(sit(&name, seed, &t, 0), sit(&name, seed, &t, 2), "{name}: and comes back");
+            let sits: Vec<Canvas> = (0..SIT_FRAMES).map(|i| sit(&name, seed, &t, i)).collect();
+            assert_ne!(sits[0], sits[1], "{name}: the body bobs");
+            assert_ne!(sits[1], sits[2]);
         }
+    }
+    #[test]
+    fn most_sitters_blink() {
+        // Shades and screens have no eyes to close; everyone else blinks.
+        let cast = cast();
+        let blinks = cast.iter().filter(|(name, seed, t)| sit(name, *seed, t, 0) != sit(name, *seed, t, 2)).count();
+        assert!(blinks * 10 >= cast.len() * 7, "{blinks} of {} blink", cast.len());
     }
 
     #[test]

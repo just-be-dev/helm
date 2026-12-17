@@ -1,9 +1,9 @@
-//! One visitor window's content: the character walking or sitting and waving, its hover bubble
+//! One visitor window's content: the character walking or sitting idle, its hover bubble
 //! and ×, or the +N pill. Each runs in its own transparent overlay (`visitor.rs` places them);
 //! the same view draws the snapshot scenes.
 //!
-//! Walking redraws at [`WALK_FPS`] from the overlay's own poll; sitting draws its three wave
-//! frames as stacked canvases stepped by rune's paced loop clock at [`WAVE_FPS`] (no rebuilds),
+//! Walking redraws at [`WALK_FPS`] from the overlay's own poll; sitting draws its three idle
+//! frames (breathing, blinking) as stacked canvases stepped by rune's paced loop clock at [`IDLE_FPS`] (no rebuilds),
 //! and only the first one under reduced motion.
 
 use std::rc::Rc;
@@ -12,7 +12,7 @@ use std::time::Duration;
 use rune::{Color, Cursor, Cycle, El, Tx, col, el, row, text};
 use rune_kit::Kit;
 
-use crate::avatar::side::{self, Canvas, H, SIT_FRAMES, W, WALK_FRAMES};
+use crate::avatar::side::{self, Canvas, H, SIT_FRAMES, SIT_STEPS, W, WALK_FRAMES};
 use crate::state::App;
 
 use super::lineup::Need;
@@ -30,7 +30,7 @@ pub const PILL_H: f32 = 28.0;
 pub const SPEED: f32 = 150.0;
 const STEP_FPS: f32 = 10.0;
 const WALK_FPS: u64 = 30;
-const WAVE_FPS: f32 = 4.0;
+const IDLE_FPS: f32 = 4.0;
 
 /// What a walk ends in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,16 +223,17 @@ pub fn content(s: &Stage, k: &Kit) -> El {
     }
 }
 
-/// Sitting and waving, with the bubble and × while hovered.
+/// Sitting idle, with the bubble and × while hovered.
 fn sitting(s: &Stage, k: &Kit) -> El {
     let mut sprite = el().key("visitor-sprite").size(SPRITE_W, SPRITE_H);
     for (j, f) in s.frames.sit.iter().enumerate() {
+        let mask = SIT_STEPS.iter().enumerate().filter(|&(_, &f)| f == j).fold(0, |m, (step, _)| m | 1 << step);
         let cycle = Cycle {
-            period: 3.0 / WAVE_FPS,
+            period: SIT_STEPS.len() as f32 / IDLE_FPS,
             phase: 0.0,
-            stops: crate::avatar::stops(3, 1 << j),
+            stops: crate::avatar::stops(SIT_STEPS.len() as u32, mask),
             still: if j == 0 { 1.0 } else { 0.0 },
-            fps: WAVE_FPS,
+            fps: IDLE_FPS,
         };
         sprite = sprite.child(frame(f).absolute(0.0, 0.0).cycle(cycle));
     }

@@ -2316,7 +2316,7 @@ Closing the window does not quit the app (⌘Q does; the Dock icon brings the wi
 
 When an agent gets a new needs-you item while Helm.app is not frontmost, that agent's pixel
 character walks in from the right edge of the main screen, sits in the bottom-right corner (above
-the Dock) and waves. It stays until the item is answered, parked or dismissed, then walks off.
+the Dock) and waits, breathing and blinking. It stays until the item is answered, parked or dismissed, then walks off.
 
 - Up to three sit in line; more show as a **+N** pill, which opens the oldest of them.
 - Hover: a bubble with the agent's name and the item. Click: Helm comes forward on the item (the
