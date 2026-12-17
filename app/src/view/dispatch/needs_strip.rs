@@ -14,7 +14,8 @@ use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Dialog, 
 /// and waiting for its agent); a row opens the answer panel. Absent when nothing is asked.
 pub(super) fn needs_strip(s: &App, k: &Kit) -> Option<El> {
     // Commands that run are in the dock (`dock.rs`), not here (`needs::listed`).
-    let list = needs::entries(s.agent_digests());
+    let mut list = needs::entries(s.agent_digests());
+    list.retain(|n| !n.parked());
     // Nothing open or answered: no strip. ("Sent to …" is a note above the composer, `notice.rs`.)
     if list.is_empty() {
         return None;

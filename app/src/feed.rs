@@ -2033,8 +2033,9 @@ fn lines_view(s: &App, k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
 /// agent resolves them. None when nothing needs you. A command leaves once Run is clicked: it
 /// runs in the command dock (`dock.rs`).
 pub fn pinned(s: &App, k: &Kit) -> Option<El> {
-    let list = needs::entries(s.agent_digests());
-    if list.is_empty() {
+    // Parked items are out of the tray: behind a quiet "N parked" link at the bottom.
+    let (parked, list): (Vec<_>, Vec<_>) = needs::entries(s.agent_digests()).into_iter().partition(|n| n.parked());
+    if list.is_empty() && parked.is_empty() {
         return None;
     }
     let now = needs::now();
@@ -2066,6 +2067,9 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
     for n in &list {
         c = c.child(tray_row(s, k, n, now));
     }
+    if !parked.is_empty() {
+        c = c.child(parked_section(s, k, "tray", &parked, now));
+    }
     let tint = if open > 0 { k.c.warning.icon.alpha(0.45) } else { k.c.border_weak };
     // Capped: with many open items the strip scrolls instead of pushing the feed away.
     let boxed = col()
@@ -2079,6 +2083,46 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
         .fill(k.c.surface_weak)
         .border(1.0, tint);
     Some(col().w_full().items_center().px(20.0).pt(6.0).child(boxed))
+}
+
+/// The "N parked" link of the tray or an agent's pane (`place`: "tray" or the agent id), and under
+/// it, while open, the parked items with their full actions and *Unpark*. Collapsed by default.
+pub fn parked_section(s: &App, k: &Kit, place: &str, parked: &[needs::Need<'_>], now: i64) -> El {
+    let open = s.parked_list_open(place);
+    let p = place.to_string();
+    let mut c = col().key(format!("parked-{place}")).w_full().gap(2.0);
+    c = c.child(
+        row().w_full().child(
+            small_button(&format!("{} parked", parked.len()), ButtonVariant::GhostMuted)
+                .icon(if open { &glyphs::CHEVRON_DOWN } else { &glyphs::CARET_RIGHT })
+                .help(if open { "Hide the parked items" } else { "Items you set aside: still open, still answerable" })
+                .on_press(move |s: &mut App| s.toggle_parked_open(&p))
+                .build(k)
+                .key(format!("parked-{place}-toggle")),
+        ),
+    );
+    if open {
+        for n in parked {
+            c = c.child(tray_row(s, k, n, now));
+        }
+    }
+    c
+}
+
+/// *Park* (set the item aside: out of the tray and the counts, still open and answerable, the agent
+/// is not told) or, on a parked item, *Unpark*. Inline, no dialog.
+pub fn park_button(s: &App, k: &Kit, key: &str, agent_id: &str, item_id: &str, parked: bool) -> El {
+    let (c2, i2) = (agent_id.to_string(), item_id.to_string());
+    small_button(if parked { "Unpark" } else { "Park" }, ButtonVariant::GhostMuted)
+        .disabled(!s.connected())
+        .help(if parked {
+            "Put it back in the tray"
+        } else {
+            "Set it aside for now: it stays open and you can still answer it, but it leaves the tray and the counts"
+        })
+        .on_press(move |s: &mut App| s.park_need(&c2, &i2, !parked))
+        .build(k)
+        .key(format!("{key}-park"))
 }
 
 /// Past this, how long an item has waited reads amber.
@@ -2149,6 +2193,7 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
             small_button(label, ButtonVariant::Ghost).on_press(move |s: &mut App| s.open_need(&c2, &i2)).build(k).key(format!("{key}-answer")),
         );
     }
+    acts = acts.child(park_button(s, k, &key, n.agent_id, &n.item.id, n.parked()));
     if needs::has_details(n.item) {
         let (c2, i2) = (cid.clone(), iid);
         acts = acts.child(
@@ -2173,18 +2218,24 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         );
     }
     let secs = crate::activity::secs_since(n.item.asked_at.as_deref(), now);
-    let waited = text(secs.map(crate::activity::waited).unwrap_or_default())
-        .key(format!("{key}-waited"))
-        .font(k.ty.small)
-        .color(secs.map_or(k.c.text_faint, |secs| waited_ink(k, secs)));
+    let parked = n.parked();
+    let waited = if parked {
+        text(n.parked_label(now)).key(format!("{key}-waited")).font(k.ty.small).color(k.c.text_faint)
+    } else {
+        text(secs.map(crate::activity::waited).unwrap_or_default())
+            .key(format!("{key}-waited"))
+            .font(k.ty.small)
+            .color(secs.map_or(k.c.text_faint, |secs| waited_ink(k, secs)))
+    };
+    // A parked row is muted: it is set aside, not asking.
+    let (mark_ink, name_ink, text_ink) =
+        if parked { (k.c.text_faint, k.c.text_muted, k.c.text_muted) } else { (k.c.warning.icon, k.c.text_base, k.c.text_base) };
     let head = row()
         .gap(8.0)
         .center_y()
-        .child(text("⚑").font(k.ty.small_medium).color(k.c.warning.icon).w(12.0))
-        .child(text(n.agent_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(110.0).shrink())
-        .child(
-            ui::line(text(n.item.text.clone()).key(format!("{key}-text")).help(n.item.text.clone()).font(k.ty.small).color(k.c.text_base)).grow(1.0),
-        )
+        .child(text("⚑").font(k.ty.small_medium).color(mark_ink).w(12.0))
+        .child(text(n.agent_name.to_string()).font(k.ty.small_medium).color(name_ink).truncate().max_w(110.0).shrink())
+        .child(ui::line(text(n.item.text.clone()).key(format!("{key}-text")).help(n.item.text.clone()).font(k.ty.small).color(text_ink)).grow(1.0))
         .children(n.item.thread_id.as_deref().filter(|t| is_work_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
         .child(header_actions(format!("{key}-icons")).children(link).children(thread).children(talk));
     // One line when the tray is wide enough for the question next to its answers (the question
@@ -2201,7 +2252,7 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         .hover_group()
         .hover_fill(k.c.surface_raised_hover)
         .child(head.w(TRAY_QUESTION_MIN_W).grow(1.0).shrink().min_w(0.0))
-        .child(acts.flex_wrap().shrink().min_w(0.0).child(waited.w(56.0).justify_end()))
+        .child(acts.flex_wrap().shrink().min_w(0.0).child(waited.w(if parked { 96.0 } else { 56.0 }).justify_end()))
 }
 
 /// The width a tray row's question keeps before its answers wrap under it.
@@ -2234,7 +2285,7 @@ fn command_acts(s: &App, k: &Kit, n: &needs::Need<'_>, key: &str) -> El {
             .build(k)
             .key(format!("{key}-external")),
     );
-    let (c2, i2) = (cid, iid);
+    let (c2, i2) = (cid.clone(), iid.clone());
     acts.child(
         small_button("Decline", ButtonVariant::GhostMuted)
             .disabled(busy || offline)
@@ -2242,6 +2293,7 @@ fn command_acts(s: &App, k: &Kit, n: &needs::Need<'_>, key: &str) -> El {
             .build(k)
             .key(format!("{key}-decline")),
     )
+    .child(park_button(s, k, key, &cid, &iid, n.parked()))
 }
 
 pub(crate) fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
@@ -2399,6 +2451,7 @@ pub(crate) fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El 
     if let Some(pr) = &n.item.pull_request {
         acts = acts.children(crate::pulls::item_actions(s, k, &key, n.agent_id, pr));
     }
+    acts = acts.child(park_button(s, k, &key, n.agent_id, &n.item.id, n.parked()));
     if expandable {
         let (c2, i2) = (cid.clone(), iid.clone());
         let (glyph, words, help) = if expanded {
@@ -3154,5 +3207,46 @@ mod tests {
         let k = kinds(&items);
         assert!(!k.contains(&"needs:p1".to_string()) && !k.contains(&"needs:p2".to_string()), "declined and ran commands leave the feed: {k:?}");
         assert!(k.contains(&"needs:p3".to_string()) && k.contains(&"needs:p5".to_string()), "running and proposed ones stay: {k:?}");
+    }
+
+    #[test]
+    fn a_parked_item_leaves_the_tray_for_a_collapsed_parked_list_with_unpark() {
+        let mut rt = scene(crate::sample::admiral_parked);
+        assert_eq!(needs::open_count(rt.state.agent_digests()), 2, "the parked one is not counted");
+        assert!(rt.find("need-billing-n2").is_none(), "out of the tray");
+        assert!(rt.find("need-board-n1").is_some(), "the others stay");
+        assert!(rt.find("need-board-n1-park").is_some(), "every open item can be parked");
+        assert!(rt.find("parked-tray-toggle").is_some(), "the N parked link");
+        click(&mut rt, "parked-tray-toggle");
+        assert!(rt.find("need-billing-n2").is_some(), "the Parked list is open");
+        assert!(rt.find("need-billing-n2-opt-0").is_some(), "with its answers");
+        assert!(rt.find("need-billing-n2-park").is_some(), "and Unpark");
+        assert!(rt.state.parked_list_open("tray"));
+    }
+
+    #[test]
+    fn nothing_but_parked_items_leaves_only_the_parked_link() {
+        let rt = scene(|s| {
+            crate::sample::admiral_parked(s);
+            crate::sample::park(s, "board", "n1", 60);
+            crate::sample::park(s, "ops", "n3", 60);
+        });
+        assert_eq!(needs::open_count(rt.state.agent_digests()), 0);
+        assert!(rt.find("parked-tray-toggle").is_some());
+        assert!(rt.find("need-board-n1").is_none());
+    }
+
+    #[test]
+    fn the_agent_pane_lists_parked_items_under_a_collapsed_subsection() {
+        let mut rt = scene(|s| {
+            crate::sample::needs(s);
+            s.close_need();
+            crate::sample::park(s, "board", "n1", 3 * 3600);
+            s.select(crate::state::View::Agent("board".into()));
+        });
+        assert!(rt.find("agent-need-n1").is_none(), "collapsed");
+        click(&mut rt, "agent-parked-board-toggle");
+        assert!(rt.find("agent-need-n1").is_some());
+        assert!(rt.find("agent-need-n1-park").is_some(), "Unpark is on the row");
     }
 }

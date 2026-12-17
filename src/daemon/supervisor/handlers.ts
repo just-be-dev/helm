@@ -1814,6 +1814,26 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return result;
 	});
 
+	// Park: set an open item aside (`parkedAt`), no message to the agent; unpark puts it back.
+	for (const method of ["needsYou.park", "needsYou.unpark"] as const) {
+		reg.register(method, (params, h) => {
+			const itemId = requireString(params.itemId, "itemId");
+			let agent: Agent;
+			if (params.agentId !== undefined) agent = writableAgent(h, params.agentId);
+			else {
+				const owners = store
+					.listAgents()
+					.filter((c) => store.getDigest(c.id).needsYou.some((item) => item.id === itemId));
+				if (owners.length === 0) throw notFound(`needs-you item ${itemId}`);
+				if (owners.length > 1) throw invalidParams(`needs-you item ${itemId} is open for several agents; pass agentId`);
+				agent = owners[0]!;
+			}
+			const result = digests.park(agent.id, itemId, method === "needsYou.park");
+			if (!result) throw notFound(`needs-you item ${itemId} of agent ${agent.id}`);
+			return { agentId: agent.id, item: result.item, digest: result.digest };
+		});
+	}
+
 	reg.register("needsYou.history", (params, h) => {
 		if (h.conn.role === "agent") return { records: digests.history(writableAgent(h, params.agentId).id) };
 		if (params.agentId === undefined) return { records: digests.history(undefined) };

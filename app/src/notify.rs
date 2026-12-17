@@ -284,7 +284,8 @@ impl Notifier {
         for agent in agents {
             for item in agent.digest.needs_you.iter().filter(|i| i.answer.is_none()) {
                 let key = format!("need:{}:{}", agent.agent_id, item.id);
-                if first {
+                // Parked: never a banner, and not one on unpark either.
+                if first || item.parked_at.is_some() {
                     self.seen.insert(key);
                     continue;
                 }

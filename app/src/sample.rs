@@ -4212,6 +4212,37 @@ pub fn pulls(s: &mut App) {
     .unwrap();
 }
 
+/// Park an open needs-you item as sample data: parked `secs` ago.
+pub(crate) fn park(s: &mut App, agent_id: &str, item_id: &str, secs: i64) {
+    use crate::activity::{format_iso_ms, now_ms};
+    let at = format_iso_ms(now_ms() - secs * 1000);
+    let status = s.status.as_mut().expect("status");
+    let agent = status.agents.iter_mut().find(|a| a.agent_id == agent_id).expect("agent");
+    agent.digest.needs_you.iter_mut().find(|i| i.id == item_id).expect("item").parked_at = Some(at);
+}
+
+/// The tray with one item parked: "2 need your call" counts the others, and a quiet "1 parked"
+/// link sits at the bottom of the tray (collapsed).
+pub fn admiral_parked(s: &mut App) {
+    admiral_busy(s);
+    park(s, "billing", "n2", 2 * 3600 + 5 * 60);
+}
+
+/// The same, with the Parked list expanded: muted, how long parked, full actions plus Unpark.
+pub fn admiral_parked_open(s: &mut App) {
+    admiral_parked(s);
+    s.toggle_parked_open("tray");
+}
+
+/// An agent pane's Needs you with one item parked and its collapsed Parked subsection open.
+pub fn agent_parked(s: &mut App) {
+    needs(s);
+    s.close_need();
+    park(s, "board", "n1", 3 * 3600);
+    s.select(crate::state::View::Agent("board".into()));
+    s.toggle_parked_open("board");
+}
+
 /// Orchestrator on a busy day: five agents, a few days of exchanges with many routine
 /// acknowledgements (they fold, `fold.rs`), a merge-ready PR, an open question with options, a
 /// proposed command, a thread that started two days ago and went quiet, and three running

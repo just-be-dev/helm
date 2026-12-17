@@ -579,10 +579,28 @@ export class Digests {
 		const current = this.ctx.store.getDigest(agentId);
 		const index = current.needsYou.findIndex((item) => item.id === itemId);
 		if (index === -1) return undefined;
+		// An answer takes the item off the parked list: it shows as answered, waiting for the agent.
 		const item: DigestItem = { ...current.needsYou[index]!, answer };
+		delete item.parkedAt;
 		const needsYou = current.needsYou.map((it, i) => (i === index ? item : it));
 		const digest = this.set(agentId, { ...current, needsYou }, false);
 		return { digest, item: digest.needsYou.find((i) => i.id === itemId) ?? item };
+	}
+
+	/**
+	 * Park (`parked`) or unpark an open needs-you item: sets or clears `parkedAt`. Undefined when the
+	 * item is not open. Already in that state: nothing is written and no event is published.
+	 */
+	park(agentId: string, itemId: string, parked: boolean): { digest: Digest; item: DigestItem } | undefined {
+		const current = this.ctx.store.getDigest(agentId);
+		const item = current.needsYou.find((i) => i.id === itemId);
+		if (!item) return undefined;
+		if (Boolean(item.parkedAt) === parked) return { digest: current, item };
+		return this.updateItem(agentId, itemId, (it) => {
+			if (parked) it.parkedAt = new Date().toISOString();
+			else delete it.parkedAt;
+			return it;
+		});
 	}
 
 	/**
