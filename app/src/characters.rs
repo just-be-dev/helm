@@ -1,8 +1,11 @@
-//! An agent's characters (`View::Characters`, from the agent header): the creator, a large
-//! preview with a dropdown per trait, Shuffle colours / Randomize / Save; and the gallery, many
-//! seeds of the draft's costume, random remixes and every agent's current character. Picking a
-//! gallery cell saves it at once (`agent.avatar.set`); the creator saves on Save. Both save the
-//! traits explicitly, so they override the ones helmd derives from the agent's name and purpose.
+//! An agent's characters. The creator (a preview with a dropdown per trait, Shuffle colours /
+//! Randomize / Save) sits inline in each agent's settings (`settings_section`), with Reroll and "Browse
+//! gallery…", which opens `View::Characters`: the creator again, large, plus the gallery (many
+//! seeds of the draft's costume, random remixes and every agent's current character) and an agent
+//! dropdown. Settings → Appearance opens it too; Back and Esc return to where it was opened from.
+//! Picking a gallery cell saves it at once (`agent.avatar.set`); the creator saves on Save. Both
+//! save the traits explicitly, so they override the ones helmd derives from the agent's name and
+//! purpose.
 
 use rune::{Color, El, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectAppearance};
@@ -30,6 +33,10 @@ pub struct Characters {
     pub open: Option<&'static str>,
     /// The remix batch; Randomize moves it on.
     pub roll: u64,
+    /// Where the gallery's Back and Esc go (the agent view when it opened another way).
+    pub back: Option<View>,
+    /// The gallery's agent dropdown is open.
+    pub agent_open: bool,
 }
 
 impl Characters {
@@ -37,7 +44,8 @@ impl Characters {
     pub fn fill(&mut self, id: &str, status: Option<&StatusResult>) {
         let c = status.and_then(|st| st.agents.iter().find(|c| c.agent_id == id));
         let spec = c.map_or_else(|| Spec::named(id), Spec::of);
-        *self = Characters { agent: id.into(), name: spec.name, seed: spec.seed, traits: spec.traits, roll: spec.seed, ..Default::default() };
+        let back = self.back.take();
+        *self = Characters { agent: id.into(), name: spec.name, seed: spec.seed, traits: spec.traits, roll: spec.seed, back, ..Default::default() };
     }
 
     fn spec(&self, seed: u64, traits: Traits, working: bool) -> Spec {
@@ -125,6 +133,30 @@ impl App {
         &mut self.characters
     }
 
+    /// Open the gallery for `id`; its Back and Esc return to `back`.
+    pub fn open_characters(&mut self, id: &str, back: View) {
+        self.select(View::Characters(id.into()));
+        self.characters.back = Some(back);
+    }
+
+    /// The gallery's Back and Esc: to where it was opened from.
+    pub fn characters_back(&mut self) {
+        match self.characters.back.clone() {
+            Some(View::Settings) => self.open_settings(),
+            Some(v) => self.select(v),
+            None => {
+                let id = self.characters.agent.clone();
+                self.select(View::Agent(id));
+            }
+        }
+    }
+
+    /// Reroll in the agent's settings: the next seed, saved, and the draft follows it.
+    pub fn character_reroll(&mut self, id: &str) {
+        self.reroll_avatar(id);
+        self.characters.fill(id, self.status.as_ref());
+    }
+
     pub fn character_pick(&mut self, id: &str, key: &'static str, i: usize) {
         let d = self.draft(id);
         d.open = None;
@@ -190,27 +222,80 @@ impl App {
     }
 }
 
-pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
-    let d = if s.characters.agent == id {
+/// The draft for `id`: the creator's when it is `id`'s, else `id`'s saved character.
+fn draft_of(s: &App, id: &str) -> Characters {
+    if s.characters.agent == id {
         s.characters.clone()
     } else {
         let mut d = Characters::default();
         d.fill(id, s.status.as_ref());
         d
+    }
+}
+
+fn saved_of(s: &App, id: &str) -> Option<Spec> {
+    s.status.as_ref().and_then(|st| st.agents.iter().find(|c| c.agent_id == id)).map(Spec::of)
+}
+
+/// The Character section of an agent's settings: the creator inline (its preview the character,
+/// large and moving), Reroll, and "Browse gallery…". It shows in either avatar style, with a hint
+/// under Letters.
+pub fn settings_section(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
+    let d = draft_of(s, id);
+    let saved = saved_of(s, id);
+    let mut c = col().key("agent-character-section").w_full().gap(10.0).child(text("Character").font(k.ty.small_medium).color(k.c.text_muted));
+    if avatar::style() == Style::Letter {
+        c = c.child(crate::ui::para(
+            text("Avatars show as letters; choose Pixel under Settings → Appearance to see characters.")
+                .key("agent-character-letters")
+                .font(k.ty.small)
+                .color(k.c.text_faint),
+        ));
+    }
+    c.child(creator(k, id, &d, saved.as_ref(), layer, true))
+}
+
+pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
+    let d = draft_of(s, id);
+    let saved = saved_of(s, id);
+    let back = match &s.characters.back {
+        Some(View::Settings) => "Back to settings",
+        Some(View::AgentSettings(_)) => "Back to agent settings",
+        _ => "Back to agent",
     };
-    let saved = s.status.as_ref().and_then(|st| st.agents.iter().find(|c| c.agent_id == id)).map(Spec::of);
-    let back = id.to_string();
+    let agents: Vec<(String, String)> =
+        s.status.as_ref().map(|st| st.agents.iter().map(|c| (c.agent_id.clone(), c.name.clone())).collect()).unwrap_or_default();
+    let names: Vec<&str> = agents.iter().map(|a| a.1.as_str()).collect();
+    let current = agents.iter().find(|a| a.0 == id).map(|a| a.1.as_str());
+    let picker = Select::new("characters-agent", &names)
+        .appearance(SelectAppearance::Field)
+        .width(180.0)
+        .label("Agent")
+        .current(current)
+        .open(s.characters.agent_open)
+        .on_toggle(|s: &mut App| s.characters.agent_open = !s.characters.agent_open)
+        .on_close(|s: &mut App| s.characters.agent_open = false)
+        .on_choose(move |s: &mut App, v: &str, _: &mut Tx| {
+            s.characters.agent_open = false;
+            let id = s.status.as_ref().and_then(|st| st.agents.iter().find(|c| c.name == v)).map(|c| c.agent_id.clone());
+            if let Some(id) = id {
+                s.select(View::Characters(id));
+            }
+        })
+        .build(k, layer);
     let head = row()
         .w_full()
         .gap(10.0)
         .center_y()
-        .child(text(format!("Characters for {}", d.name)).font(k.ty.body_medium).color(k.c.text_strong).truncate().shrink().min_w(0.0))
+        .flex_wrap()
+        .child(text("Characters for").font(k.ty.body_medium).color(k.c.text_strong))
+        .child(picker)
         .child(el().grow(1.0))
         .child(
-            Button::new("Back to agent")
+            Button::new(back)
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::Small)
-                .on_press(move |s: &mut App| s.select(View::Agent(back.clone())))
+                .on_press(|s: &mut App| s.characters_back())
                 .build(k)
                 .key("characters-back"),
         );
@@ -222,21 +307,24 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
         .px(28.0)
         .py(20.0)
         .child(head)
-        .child(creator(k, id, &d, saved.as_ref(), layer))
+        .child(creator(k, id, &d, saved.as_ref(), layer, false))
         .child(gallery(s, k, id, &d, saved.as_ref()))
 }
 
-fn creator(k: &Kit, id: &str, d: &Characters, saved: Option<&Spec>, layer: &mut Vec<El>) -> El {
+/// The creator; `inline` is the agent settings' version: a smaller preview, narrower dropdowns,
+/// and Reroll and "Browse gallery…" beside Save.
+fn creator(k: &Kit, id: &str, d: &Characters, saved: Option<&Spec>, layer: &mut Vec<El>, inline: bool) -> El {
     let preview = d.spec(d.seed, d.traits.clone(), d.working);
     let unsaved = saved.is_none_or(|v| v.seed != d.seed || v.traits != d.traits);
+    let (box_, size, width) = if inline { (120.0, 88.0, 168.0) } else { (176.0, 128.0, 200.0) };
     let stage = row()
         .key("characters-preview")
-        .size(176.0, 176.0)
+        .size(box_, box_)
         .center()
         .radius(14.0)
         .fill(k.c.surface_raised)
         .border(1.0, k.c.border_weak)
-        .child(avatar::draw(Style::Pixel, &preview, 128.0, k));
+        .child(avatar::draw(Style::Pixel, &preview, size, k));
     let wid = id.to_string();
     let toggle =
         rune_kit::Switch::new(d.working).label("Working").on_toggle(move |s: &mut App| s.character_working(&wid)).build(k).key("characters-working");
@@ -252,7 +340,7 @@ fn creator(k: &Kit, id: &str, d: &Characters, saved: Option<&Spec>, layer: &mut 
         let owned = labels.clone();
         let select = Select::new(format!("characters-{key}"), &refs)
             .appearance(SelectAppearance::Field)
-            .width(200.0)
+            .width(width)
             .label(name.to_string())
             .current(cur)
             .open(d.open == Some(key))
@@ -271,10 +359,19 @@ fn creator(k: &Kit, id: &str, d: &Characters, saved: Option<&Spec>, layer: &mut 
         grid = grid.child(col().gap(4.0).child(text(name.to_string()).font(k.ty.small).color(k.c.text_faint)).child(select));
     }
     let (a, b, c) = (id.to_string(), id.to_string(), id.to_string());
-    let buttons = row()
-        .gap(8.0)
-        .flex_wrap()
-        .center_y()
+    let mut buttons = row().gap(8.0).flex_wrap().center_y();
+    if inline {
+        let r = id.to_string();
+        buttons = buttons.child(
+            Button::new("Reroll")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut App| s.character_reroll(&r))
+                .build(k)
+                .key("agent-avatar-reroll"),
+        );
+    }
+    buttons = buttons
         .child(
             Button::new("Shuffle colours")
                 .variant(ButtonVariant::Outline)
@@ -301,6 +398,17 @@ fn creator(k: &Kit, id: &str, d: &Characters, saved: Option<&Spec>, layer: &mut 
                 .key("characters-save"),
         )
         .child(text(format!("seed {}", d.seed)).font(k.ty.small).color(k.c.text_faint));
+    if inline {
+        let g = id.to_string();
+        buttons = buttons.child(el().grow(1.0)).child(
+            Button::new("Browse gallery…")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut App| s.open_characters(&g, View::AgentSettings(g.clone())))
+                .build(k)
+                .key("agent-avatar-gallery"),
+        );
+    }
     let right = col().gap(14.0).grow(1.0).shrink().min_w(200.0).child(grid).child(buttons);
     row().w_full().gap(24.0).flex_wrap().child(left).child(right)
 }
@@ -409,6 +517,23 @@ mod tests {
         );
         let c = s.status.as_ref().unwrap().agents.iter().find(|c| c.agent_id == "helm").unwrap();
         assert_eq!(Spec::of(c).traits.face, "happy");
+    }
+
+    #[test]
+    fn back_returns_to_where_it_opened() {
+        let mut s = App::default();
+        crate::sample::avatars_pixel(&mut s);
+        s.open_characters("helm", View::Settings);
+        s.select(View::Characters("bark".into()));
+        assert_eq!(s.characters.agent, "bark");
+        s.characters_back();
+        assert_eq!(s.view, View::Settings, "the agent dropdown keeps where to go back to");
+        s.open_characters("helm", View::AgentSettings("helm".into()));
+        s.character_pick("helm", "face", 1);
+        s.characters_back();
+        assert_eq!(s.view, View::AgentSettings("helm".into()));
+        s.select(View::Characters("helm".into()));
+        assert_eq!(s.characters.traits.face, avatar::FACES[1], "the draft carries over");
     }
 
     #[test]

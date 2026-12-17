@@ -680,12 +680,27 @@ fn avatars_view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             }
         })
         .build(k, layer);
+    // Characters… opens the creator and gallery for the agent last edited, else the first one;
+    // it has its own agent dropdown.
+    let agents = s.status.as_ref().map(|st| st.agents.as_slice()).unwrap_or_default();
+    let target = agents.iter().find(|c| c.agent_id == s.characters.agent).or_else(|| agents.first()).map(|c| c.agent_id.clone());
+    let characters = rune_kit::Button::new("Characters…")
+        .variant(rune_kit::ButtonVariant::Outline)
+        .control_size(rune_kit::ControlSize::Small)
+        .disabled(target.is_none())
+        .on_press(move |s: &mut App| {
+            if let Some(id) = &target {
+                s.open_characters(id, View::Settings);
+            }
+        })
+        .build(k)
+        .key("settings-characters");
     col()
         .key("settings-appearance-section")
         .w_full()
         .gap(12.0)
         .child(text("Appearance").font(k.ty.body_medium).color(k.c.text_strong))
-        .child(row().child(select))
+        .child(row().w_full().gap(12.0).center_y().flex_wrap().child(select).child(characters))
 }
 
 /// Notifications: a master switch and one per kind (`app.notificationsOff`), inline checkboxes.

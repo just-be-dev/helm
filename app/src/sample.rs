@@ -3765,7 +3765,7 @@ pub fn needs_elicitation(s: &mut App) {
 
 /// Agent avatars: every costume helmd's keyword map gives (`src/store/avatar.ts`) as pixel
 /// characters in the sidebar, two agents working (arm tap and blink), one rerolled (seed 2); the
-/// agent view of a working one, with its Reroll button.
+/// agent view of a working one.
 pub fn avatars_pixel(s: &mut App) {
     crate::avatar::set_style(crate::avatar::Style::Pixel);
     dispatch(s);
@@ -3800,11 +3800,11 @@ pub fn avatars_pixel(s: &mut App) {
     }
     s.view = View::Agent("helm".into());
 }
-/// The character creator and gallery for Helm (from the agent header's Characters): the draft
-/// with a few creator traits set, many seeds of it, random remixes and every agent.
+/// The character creator and gallery for Helm (its settings' "Browse gallery…"): the draft with
+/// a few creator traits set, many seeds of it, random remixes and every agent.
 pub fn characters(s: &mut App) {
     avatars_pixel(s);
-    s.select(View::Characters("helm".into()));
+    s.open_characters("helm", View::AgentSettings("helm".into()));
     s.characters.traits.face = "happy".into();
     s.characters.traits.hair = "silver".into();
     s.characters.traits.body = "cape".into();
@@ -3815,6 +3815,22 @@ pub fn characters_creator(s: &mut App) {
     characters(s);
     s.characters.working = true;
     s.characters.open = Some("hat");
+}
+
+/// An agent's settings with its Character section: the character large and moving, the creator's
+/// dropdowns, Reroll, Save and "Browse gallery…", a hat picked but not saved yet.
+pub fn agent_settings_character(s: &mut App) {
+    agent_settings(s);
+    crate::avatar::set_style(crate::avatar::Style::Pixel);
+    s.agent_settings.saved = None;
+    s.characters.fill("board", s.status.as_ref());
+    s.characters.traits.hat = "wizard".into();
+}
+
+/// Settings opened at Appearance: the avatar style and the Characters… entry.
+pub fn settings_appearance(s: &mut App) {
+    settings(s);
+    crate::avatar::set_style(crate::avatar::Style::Pixel);
 }
 
 pub fn avatars_letters(s: &mut App) {

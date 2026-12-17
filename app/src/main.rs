@@ -117,6 +117,11 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.close_right_panel() {
             return true;
         }
+        // The gallery goes back to where it was opened from.
+        if matches!(s.view, state::View::Characters(_)) {
+            s.characters_back();
+            return true;
+        }
         // Nothing left on the right: Esc pops to the bottom of the stack, the Admiral view (the
         // same path as its sidebar row).
         if s.view != state::View::Dispatch {
@@ -260,6 +265,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("avatars-letters", sample::avatars_letters),
     scene("characters", sample::characters).size(1180, 1400),
     scene("characters-creator", sample::characters_creator),
+    scene("agent-settings-character", sample::agent_settings_character),
+    scene("settings-appearance", sample::settings_appearance),
     scene("agents-recent", sample::agents_recent),
     scene("usage-pace", sample::usage_pace),
     scene("usage-low", sample::usage_low),
@@ -317,7 +324,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("agent-switch-stalled", sample::agent_switch_stalled),
     scene("agent-lease-settings", sample::agent_lease_settings).size(1100, 1500),
     scene("profiles-machines", sample::profiles_machines).size(1100, 1500),
-    scene("agent-settings", sample::agent_settings).size(1100, 1300),
+    scene("agent-settings", sample::agent_settings).size(1100, 1600),
     scene("agent-mcp", sample::agent_settings).size(1180, 2200),
     scene("agent-model-picker", sample::agent_model_picker),
     scene("agent-profile-picker", sample::agent_profile_picker),

@@ -371,7 +371,7 @@ mod tests {
 
     #[test]
     fn archive_from_the_agent_settings_button() {
-        let mut rt = app_sized(crate::sample::agent_settings, 1600.0);
+        let mut rt = app_sized(crate::sample::agent_settings, 2000.0);
         press(&mut rt, "agent-archive-button");
         assert_eq!(rt.state.archive.as_ref().map(|a| a.agent_id.as_str()), Some("board"));
         assert!(rt.find("archive-agent-confirm").is_some());

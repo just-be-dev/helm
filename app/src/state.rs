@@ -56,7 +56,7 @@ pub enum View {
     Settings,
     /// What the spend went to (`costs.rs`), from the sidebar's cost counter.
     Costs,
-    /// One agent's character creator and gallery (`characters.rs`), from its header.
+    /// One agent's character creator and gallery (`characters.rs`), from its settings or Settings.
     Characters(String),
 }
 
@@ -892,7 +892,10 @@ impl App {
 
     pub fn select(&mut self, view: View) {
         self.acted();
-        if let View::Characters(id) = &view {
+        // The draft carries over between the agent's settings and its gallery.
+        if let View::Characters(id) = &view
+            && self.characters.agent != *id
+        {
             self.characters.fill(id, self.status.as_ref());
         }
         if let View::AgentSettings(id) = &view {

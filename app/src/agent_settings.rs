@@ -576,6 +576,7 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
         body = body.child(text("Connecting to helmd…").font(k.ty.ui).color(k.c.warning.icon));
     }
     body = body.child(name_block(s, k, id));
+    body = body.child(crate::characters::settings_section(s, k, id, layer));
     body = body.child(purpose_block(s, k, id));
     body = body.child(profile_block(s, k, layer, c));
     if let Some(lease) = crate::lease::settings_block(s, k, id) {
