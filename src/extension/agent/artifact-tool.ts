@@ -13,6 +13,7 @@ import {
 	ensureCorte,
 	FILM_ENTRY,
 	type FilmRunner,
+	filmVoiceNote,
 	linkToolchain,
 	renderFilm,
 	scaffoldFilm,
@@ -130,14 +131,15 @@ For a video, make a corte film and pass \`film\` (the helm-video skill says how)
 						: (tool?.cwd ?? process.cwd());
 				const dir = resolve(base, params.film);
 				const corte = await ensureCorte(() => callHelm(ctx.client, "video.ensureCorte", {}), {
-					onWait: () => say("Helm is installing corte (the first time downloads the speech model)…"),
+					onWait: () =>
+						say("Helm is installing corte or the narration voice (the first time downloads the speech models)…"),
 				});
 				if (!corte.ready || !corte.command) throw new Error(corteNotReadyMessage(corte));
 				if (!existsSync(join(dir, FILM_ENTRY))) {
 					scaffoldFilm(dir);
 					linkToolchain(dir, corte.nodeModules);
 					return textResult(
-						`Nothing published: ${dir} had no ${FILM_ENTRY}, so Helm set it up from its starter film (three narrated shots), linked to Helm's corte. Write the film there (Film.ts; corte's own skill at ${corte.skills}/corte/SKILL.md has the craft), check it with \`${corte.command} timeline Film.ts\` and \`${corte.command} strip Film.ts --shot <key> --frames 0,30 --output out/strip.png\` in that directory, then call artifact_publish again with the same film.`,
+						`Nothing published: ${dir} had no ${FILM_ENTRY}, so Helm set it up from its starter film (three narrated shots), linked to Helm's corte. Write the film there (Film.ts; corte's own skill at ${corte.skills}/corte/SKILL.md has the craft), check it with \`${corte.command} timeline Film.ts\` and \`${corte.command} strip Film.ts --shot <key> --frames 0,30 --output out/strip.png\` in that directory, then call artifact_publish again with the same film. The narrator is cast with \`helmVoice()\` (the voice the user configured in Helm${corte.voice ? `, now "${corte.voice.name}" by ${corte.voice.engine === "omnivoice" ? "OmniVoice, the user's cloned voice" : "Kokoro"}` : ""}): keep it and name no voice of your own.`,
 						{ dir, corte },
 					);
 				}
@@ -153,7 +155,7 @@ For a video, make a corte film and pass \`film\` (the helm-video skill says how)
 				request.path = rendered.video;
 				request.manifest = rendered.manifestPath;
 				filmWarnings.push(...rendered.warnings);
-				filmNote = ` Helm rendered ${dir} and took ${rendered.scenes} scenes and ${rendered.lines} transcript lines from it; for a change, edit the film and publish again with the same film and id.`;
+				filmNote = ` Helm rendered ${dir} and took ${rendered.scenes} scenes and ${rendered.lines} transcript lines from it; for a change, edit the film and publish again with the same film and id.${rendered.voice ? filmVoiceNote(rendered.voice) : ""}`;
 			}
 			const result = await callHelm(ctx.client, "artifact.publish", request);
 			const v = result.version.version;

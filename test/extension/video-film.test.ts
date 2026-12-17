@@ -140,7 +140,7 @@ describe("artifact_publish with film", () => {
 			command,
 			`#!/bin/sh
 case "$1" in
-render) mkdir -p out && printf 'mp4' > out/film.mp4 && echo "Drew 10/10 frames · 100%" >&2 ;;
+render) mkdir -p out && printf 'mp4' > out/film.mp4 && echo "Drew 10/10 frames · 100%" >&2 && { [ -z "$FAKE_VOICE" ] || printf '%s' "$FAKE_VOICE" > out/voice.helm.json; } ;;
 timeline) cat '${FIXTURE.pathname}' ;;
 *) exit 2 ;;
 esac
@@ -164,7 +164,7 @@ esac
 	});
 	afterEach(() => cleanup());
 
-	function tool(ensure: () => VideoEnsureCorteResult[]) {
+	function tool(ensure: () => VideoEnsureCorteResult[], extraEnv: NodeJS.ProcessEnv = {}) {
 		const published: unknown[] = [];
 		const answers = ensure();
 		const client = {
@@ -185,7 +185,7 @@ esac
 			// SAFETY: the tool calls only `request`, which the fake implements for its two methods.
 			client: async () => client as unknown as HelmClient,
 			drivePath: async () => join(home, "drive"),
-			film: { env: { ...process.env, PATH: filmPath } },
+			film: { env: { ...process.env, PATH: filmPath, FAKE_VOICE: "", ...extraEnv } },
 		});
 		return { t, published };
 	}
@@ -219,6 +219,46 @@ esac
 			["opening", "point", "close"],
 		);
 		assert.equal(manifest.transcript[0].source, undefined, "segments carry no source; scenes do");
+	});
+
+	it("says what narrated the film: the clone's new lines, or the fallback to Kokoro as a warning", async () => {
+		const dir = join(home, "drive", "films", "voice");
+		const film = { kind: "video", title: "Voice", film: "films/voice" };
+		await run(tool(() => []).t, film);
+		assert.match(readFileSync(join(dir, "Film.ts"), "utf8"), /Narrator\.toLayer\(helmVoice\(\)\)/);
+
+		const clone = JSON.stringify({
+			voice: "me",
+			engine: "omnivoice",
+			takes: 3,
+			generated: [
+				{ text: "a", seconds: 10, similarity: 0.8 },
+				{ text: "b", seconds: 6, similarity: 0.7 },
+			],
+		});
+		const said = await run(tool(() => [], { FAKE_VOICE: clone }).t, film);
+		const text = (said.content[0] as { text: string }).text;
+		assert.match(
+			text,
+			/cloned voice "me" \(OmniVoice\): 2 new line\(s\) in 16 s \(8\.0 s a line, best of 3 takes, likeness 0\.75\)/,
+		);
+		assert.doesNotMatch(text, /Warnings/);
+
+		const fallback = JSON.stringify({
+			voice: "kokoro",
+			engine: "kokoro",
+			warning: 'the voice "me" is not set up',
+			generated: [],
+		});
+		const warned = await run(tool(() => [], { FAKE_VOICE: fallback }).t, film);
+		assert.match(
+			(warned.content[0] as { text: string }).text,
+			/Warnings: voice: the voice "me" is not set up; narrated with Kokoro am_michael instead/,
+		);
+
+		// A render without the report (a film that names its own voice) says nothing about the voice.
+		const plain = await run(tool(() => []).t, film);
+		assert.doesNotMatch((plain.content[0] as { text: string }).text, /Narrated/);
 	});
 
 	it("refuses film with a path or another kind, and says how to fix an install that failed", async () => {

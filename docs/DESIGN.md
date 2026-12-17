@@ -1192,7 +1192,8 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
   else mise's), then `corte install speech kokoro` into corte's own cache, then stamped
   (`helm-toolchain.json`) with a `bin/corte` wrapper; one install at a time, a call waits at most
   20 s and answers `installing` (call again). `helm doctor` checks Bun, FFmpeg (never installed
-  by Helm: `brew install ffmpeg`), the pin and the speech model; `--fix` runs the install.
+  by Helm: `brew install ffmpeg`), the pin, the speech model and the narration voice; `--fix`
+  runs the install.
   `artifact_publish` with `film` (a directory, relative to the agent's Drive: `films/<name>`)
   runs in the agent's or thread's process (`src/extension/agent/video/`): a directory without
   `Film.ts` gets the starter instead of a publish; otherwise it links the film's `node_modules`
@@ -1200,7 +1201,27 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
   `--incremental`, turns `corte timeline --json` into `out/manifest.helm.json` (a scene per shot,
   id the slug of its key, source the `Film.shot(` line or the shot's first spoken line found by
   text; a `voiceover` segment per dialogue line) and publishes both through the usual
-  `artifact.publish`. The default voice is Kokoro `am_michael`.
+  `artifact.publish`.
+- **Narration voice.** Films cast their narrator with `helmVoice()` from `helm-voice`, a package
+  helmd writes into the toolchain's `node_modules` (source `src/daemon/video/helm-voice/`; the
+  `bin/corte` wrapper sets `HELM_HOME`). It reads `video.voice` (config.json, default `me`) and
+  the profile `~/.helm/voices/<name>/voice.json` with its `reference.wav`, set up by
+  `video.addVoice` (`helm video voice add <name> --reference <clip> --text …`, CLI only; the clip
+  and its transcript stay on the machine). An `omnivoice` profile narrates in the user's cloned
+  voice: helmd installs the OmniVoice engine (`OMNIVOICE_TOOLCHAIN`: a uv venv in
+  `~/.helm/tools/omnivoice/` with Helm's `helm_omnivoice.py`, models in Hugging Face's cache;
+  Apple Silicon only) in the same `video.ensureCorte` job, after corte, when the configured voice
+  needs it; a failed engine install leaves corte ready and is retried only with `retryVoice`
+  (`helm doctor --fix`) or a restart. Corte's custom-voice hook (`Speech.cached`) calls the engine
+  once per render with every line not yet in corte's speech cache (keyed by the text, the
+  reference's hash, the model and `video.takes`); the engine makes `video.takes` takes a line
+  (default 3), scores each like the voice lab's pipeline (ECAPA likeness to the reference, pitch
+  range and pace, Whisper rejecting misread words and long stalls), keeps the best, trims and
+  levels it to -20 LUFS. When the voice cannot be used (not set up, reference gone, engine
+  missing) the film is narrated by Kokoro `am_michael`; `helm-voice` writes what narrated it to
+  `out/voice.helm.json`, which `renderFilm` turns into a warning (fallback) or a note (new lines,
+  seconds, likeness). `voice: "kokoro"` asks for Kokoro outright; a voice set up and not
+  configured is not a fallback (no warning), nor is the default `me` before any clone exists.
 - **Id.** A slug (`[a-z0-9][a-z0-9-]*`, at most 64), unique per agent: the agent and its threads
   share one namespace. `artifact.publish` without an `id` allocates a new one from the title
   (`design-notes`, then `design-notes-2`); with the `id` of an existing artifact it adds a version.

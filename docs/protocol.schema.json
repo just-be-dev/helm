@@ -2018,6 +2018,22 @@
 					],
 					"additionalProperties": true
 				},
+				"video": {
+					"type": "object",
+					"properties": {
+						"voice": {
+							"type": "string"
+						},
+						"takes": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"voice",
+						"takes"
+					],
+					"additionalProperties": true
+				},
 				"pi": {
 					"type": "object",
 					"properties": {
@@ -2267,6 +2283,7 @@
 				"digest",
 				"attachments",
 				"artifacts",
+				"video",
 				"pi",
 				"compaction",
 				"recentWork",
@@ -10494,8 +10511,53 @@
 			"properties": {
 				"checkOnly": {
 					"type": "boolean"
+				},
+				"retryVoice": {
+					"type": "boolean"
 				}
 			},
+			"additionalProperties": true
+		},
+		"VoiceEngine": {
+			"type": "string",
+			"enum": [
+				"omnivoice",
+				"kokoro"
+			]
+		},
+		"VideoVoiceStatus": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string"
+				},
+				"engine": {
+					"$ref": "#/$defs/VoiceEngine"
+				},
+				"ready": {
+					"type": "boolean"
+				},
+				"installing": {
+					"type": "boolean"
+				},
+				"problems": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"dir": {
+					"type": "string"
+				},
+				"takes": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"name",
+				"engine",
+				"ready"
+			],
 			"additionalProperties": true
 		},
 		"VideoEnsureCorteResult": {
@@ -10536,6 +10598,9 @@
 					"items": {
 						"type": "string"
 					}
+				},
+				"voice": {
+					"$ref": "#/$defs/VideoVoiceStatus"
 				}
 			},
 			"required": [
@@ -10545,6 +10610,93 @@
 				"version",
 				"nodeModules",
 				"skills"
+			],
+			"additionalProperties": true
+		},
+		"VideoAddVoiceParams": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string"
+				},
+				"reference": {
+					"type": "string"
+				},
+				"referenceText": {
+					"type": "string"
+				},
+				"language": {
+					"type": "string"
+				},
+				"replace": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"name",
+				"reference",
+				"referenceText"
+			],
+			"additionalProperties": true
+		},
+		"VoiceProfile": {
+			"type": "object",
+			"properties": {
+				"engine": {
+					"$ref": "#/$defs/VoiceEngine"
+				},
+				"reference": {
+					"type": "string"
+				},
+				"referenceText": {
+					"type": "string"
+				},
+				"language": {
+					"type": "string"
+				},
+				"voice": {
+					"type": "string"
+				},
+				"source": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"engine",
+				"createdAt"
+			],
+			"additionalProperties": true
+		},
+		"VideoAddVoiceResult": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string"
+				},
+				"dir": {
+					"type": "string"
+				},
+				"profile": {
+					"$ref": "#/$defs/VoiceProfile"
+				},
+				"referenceSeconds": {
+					"type": "number"
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"name",
+				"dir",
+				"profile",
+				"referenceSeconds"
 			],
 			"additionalProperties": true
 		},
@@ -15025,6 +15177,22 @@
 					],
 					"additionalProperties": true
 				},
+				"video.addVoice": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/VideoAddVoiceParams"
+						},
+						"result": {
+							"$ref": "#/$defs/VideoAddVoiceResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"artifact.list": {
 					"type": "object",
 					"properties": {
@@ -15540,6 +15708,7 @@
 				"network.retry",
 				"artifact.publish",
 				"video.ensureCorte",
+				"video.addVoice",
 				"artifact.list",
 				"artifact.get",
 				"artifact.comments",
@@ -17777,6 +17946,18 @@
 					"type": "object",
 					"properties": {
 						"maxVideoBytes": {
+							"type": "number"
+						}
+					},
+					"additionalProperties": true
+				},
+				"video": {
+					"type": "object",
+					"properties": {
+						"voice": {
+							"type": "string"
+						},
+						"takes": {
 							"type": "number"
 						}
 					},

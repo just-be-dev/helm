@@ -1,5 +1,6 @@
 import { Animation, Captions, Easing, Film, GoogleFonts, Speech, Transition, Video } from "corte-video";
 import { Effect, Schema } from "effect";
+import { helmVoice } from "helm-voice";
 
 // Helm's starter film: three shots led by the narrator. Each shot lasts as long as its lines, so
 // nothing is timed by hand: change a line and everything after it moves. Replace the words, the
@@ -52,9 +53,10 @@ const Card = Video.view({
 	},
 });
 
-// The narrator. Helm's default voice is Kokoro am_michael; the agent's AGENTS.md may name another.
+// The narrator speaks in the voice the user chose in Helm (`video.voice`: by default their own
+// cloned voice, Kokoro am_michael until it is set up). Keep `helmVoice()`; don't name a voice here.
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
-const cast = [Narrator.toLayer(Speech.model("kokoro", { voice: "am_michael", speed: 1.0 }))] as const;
+const cast = [Narrator.toLayer(helmVoice())] as const;
 
 /** Says a line and waits until it is said. Keep each line a literal string: Helm finds it by its text. */
 const say = (text: string) => Narrator.say(text);

@@ -11,6 +11,7 @@ import { PiMcpConfig, readPiMcpConfig } from "./pi-mcp.ts";
 import { MutableStruct } from "./schema.ts";
 import { SoundChoice } from "./settings.ts";
 import { parseThreadModelChoice } from "./thread-models.ts";
+import { VIDEO_VOICE_DEFAULTS, VOICE_NAME_RE } from "./video.ts";
 
 export const CACHE_RETENTIONS = ["long", "short", "default"] as const;
 export const CacheRetention = Schema.Literals(CACHE_RETENTIONS).annotate({ identifier: "CacheRetention" });
@@ -188,6 +189,19 @@ export const HelmConfigFile = MutableStruct({
 		MutableStruct({
 			/** Bytes of one video version (`kind: "video"`). Default 500 MiB. */
 			maxVideoBytes: Schema.optionalKey(Schema.Finite),
+		}),
+	),
+	/** Corte films (DESIGN.md "Corte films"). */
+	video: Schema.optionalKey(
+		MutableStruct({
+			/**
+			 * The voice films are narrated with: a voice set up with `helm video voice add <name>`
+			 * (`~/.helm/voices/<name>/`), or `kokoro` (Kokoro am_michael). Default `me`, the user's clone;
+			 * Kokoro narrates while it is not set up or its engine is missing.
+			 */
+			voice: Schema.optionalKey(Schema.String),
+			/** Takes the cloned voice makes of each line, the best kept (1 to 12). Default 3. */
+			takes: Schema.optionalKey(Schema.Finite),
 		}),
 	),
 	pi: Schema.optionalKey(
@@ -441,6 +455,10 @@ export const HelmConfig = MutableStruct({
 	artifacts: MutableStruct({
 		maxVideoBytes: Schema.Finite,
 	}),
+	video: MutableStruct({
+		voice: Schema.String,
+		takes: Schema.Finite,
+	}),
 	/**
 	 * `extraArgs` go to every Pi helm starts (dispatch and children); `agentArgs` and `threadArgs`
 	 * (WP7) only to agent or thread children, after `extraArgs`.
@@ -590,6 +608,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 	digest: { widgetLines: 6 },
 	attachments: { ...DEFAULT_ATTACHMENT_LIMITS },
 	artifacts: { maxVideoBytes: 500 * 1024 * 1024 },
+	video: { ...VIDEO_VOICE_DEFAULTS },
 	pi: {
 		command: "pi",
 		extraArgs: [],
@@ -913,6 +932,26 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 		take("artifacts.maxVideoBytes", artifacts.maxVideoBytes, isAtLeastOne, (v) => {
 			config.artifacts.maxVideoBytes = Math.floor(v);
 		});
+	}
+
+	const video = section("video");
+	if (video) {
+		take(
+			"video.voice",
+			video.voice,
+			(v): v is string => isString(v) && VOICE_NAME_RE.test(v),
+			(v) => {
+				config.video.voice = v;
+			},
+		);
+		take(
+			"video.takes",
+			video.takes,
+			(v): v is number => isAtLeastOne(v) && v <= 12,
+			(v) => {
+				config.video.takes = Math.floor(v);
+			},
+		);
 	}
 
 	const pi = section("pi");

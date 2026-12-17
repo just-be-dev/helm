@@ -1,6 +1,7 @@
 /**
  * The corte toolchain: one pinned copy of `corte-video` (and its speech runtimes) under
- * `~/.helm/tools/corte/`, installed with Bun, plus the Kokoro speech model in corte's own cache.
+ * `~/.helm/tools/corte/`, installed with Bun, plus the Kokoro speech model in corte's own cache and
+ * Helm's `helm-voice` package (the narration voice films are cast with, `voice.ts`).
  *
  * `inspectCorteToolchain` only looks (the doctor uses it, and `video.ensureCorte` with
  * `checkOnly`); `installCorteToolchain` installs what is missing and stamps the pin, so a ready
@@ -21,6 +22,7 @@ import {
 	type VideoEnsureCorteResult,
 } from "../../protocol/video.ts";
 import { writeFileAtomic, writeJsonAtomic } from "../../store/fs.ts";
+import { helmVoiceModuleProblems, writeHelmVoiceModule } from "./voice.ts";
 
 export interface RunResult {
 	code: number;
@@ -124,7 +126,9 @@ export function inspectCorteToolchain(home: string, env: NodeJS.ProcessEnv = pro
 		problems.push(`the corte toolchain is at an older pin (Helm now pins corte-video ${CORTE_TOOLCHAIN.corteVideo})`);
 	else if (!existsSync(p.corte)) problems.push(`${p.corte} is missing`);
 	else if (!existsSync(stamp.bun)) problems.push(`the Bun it was installed with is gone (${stamp.bun})`);
-	else if (!existsSync(p.command)) problems.push(`${p.command} is missing`);
+	else if (!sameText(p.command, corteWrapper(stamp.bun, p.corte, home)))
+		problems.push(`${p.command} is missing or outdated`);
+	else problems.push(...helmVoiceModuleProblems(p.nodeModules));
 	if (!speechModelInstalled(env)) problems.push(`the ${CORTE_TOOLCHAIN.speechModel} speech model is not installed`);
 	if (problems.length > 0 || !stamp) return { ...base, ready: false, installed: false, problems };
 	return { ...base, ready: true, installed: false, bun: stamp.bun, corte: p.corte, command: p.command };
@@ -216,8 +220,9 @@ export async function installCorteToolchain(
 		if (speech.code !== 0)
 			return fail(`corte install speech ${CORTE_TOOLCHAIN.speechModel} failed: ${lastLines(speech.stderr)}`);
 	}
+	writeHelmVoiceModule(p.nodeModules);
 	mkdirSync(join(p.dir, "bin"), { recursive: true });
-	writeFileAtomic(p.command, corteWrapper(bunPath, p.corte), { mode: 0o755 });
+	writeFileAtomic(p.command, corteWrapper(bunPath, p.corte, home), { mode: 0o755 });
 	const next: CorteToolchainStamp = {
 		pin,
 		bun: bunPath,
@@ -229,11 +234,22 @@ export async function installCorteToolchain(
 	return { ...after, installed: after.ready };
 }
 
-/** The `bin/corte` script: corte's CLI under the toolchain's Bun, with that Bun first on PATH. */
-export function corteWrapper(bun: string, corte: string): string {
+/**
+ * The `bin/corte` script: corte's CLI under the toolchain's Bun, with that Bun first on PATH and
+ * `HELM_HOME` set (unless set already), so `helm-voice` finds the configured voice.
+ */
+export function corteWrapper(bun: string, corte: string, home: string): string {
 	const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 	const binDir = join(bun, "..");
-	return `#!/bin/sh\n# Written by helmd (video.ensureCorte): corte from Helm's pinned toolchain.\nPATH=${q(binDir)}:"$PATH" exec ${q(bun)} ${q(corte)} "$@"\n`;
+	return `#!/bin/sh\n# Written by helmd (video.ensureCorte): corte from Helm's pinned toolchain.\nHELM_HOME="\${HELM_HOME:-${home.replace(/["\\$`]/g, "\\$&")}}" PATH=${q(binDir)}:"$PATH" exec ${q(bun)} ${q(corte)} "$@"\n`;
+}
+
+function sameText(path: string, text: string): boolean {
+	try {
+		return readFileSync(path, "utf8") === text;
+	} catch {
+		return false;
+	}
 }
 
 function lastLines(text: string, n = 8): string {

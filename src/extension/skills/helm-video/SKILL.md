@@ -25,8 +25,12 @@ corte itself; you never install it.
 
 ## Rules Helm relies on
 
-- Narration: the starter's voice is Kokoro `am_michael`. Keep it unless your agent's AGENTS.md
-  names another voice.
+- Narration: the starter casts its narrator with `helmVoice()` (from `helm-voice`), the voice the
+  user chose in Helm: by default their own cloned voice, Kokoro `am_michael` until that is set
+  up. Keep it for every narrator, and name no voice of your own unless the user or your agent's
+  AGENTS.md asks for one. A cloned voice says new lines slowly (10 to 20 s a line the first time;
+  unchanged lines come from the cache), so preview with `timeline` sparingly while lines change.
+  When Helm's answer warns that the film fell back to Kokoro, tell the user why (it says).
 - Write each spoken line as a literal string (`say("…")`), not built from pieces: Helm finds the
   line in the source by its text, so comments and transcript edits point at the right line.
 - Give every shot a `key` and keep it once published: the scene is named after it, and comments

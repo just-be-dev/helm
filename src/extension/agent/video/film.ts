@@ -8,6 +8,8 @@
  *    `corte-video` (two copies break fonts).
  * 4. `corte render --incremental` into `out/film.mp4`, streaming progress; `corte timeline --json`
  *    into `out/manifest.helm.json` through the adapter (`corte.ts`).
+ * 5. What narrated it: `helm-voice` (the package films cast their narrator with) writes
+ *    `out/voice.helm.json`; its fallback to Kokoro becomes a warning, its new lines a note.
  *
  * The caller then publishes `out/film.mp4` with that manifest through the usual `artifact.publish`:
  * helmd's publish code does not know about corte.
@@ -19,6 +21,7 @@ import {
 	existsSync,
 	lstatSync,
 	mkdirSync,
+	readFileSync,
 	readlinkSync,
 	renameSync,
 	rmSync,
@@ -36,8 +39,10 @@ export const STARTER_DIR = fileURLToPath(new URL("../../skills/helm-video/starte
 export const HELM_SKILLS_DIR = fileURLToPath(new URL("../../skills/", import.meta.url));
 
 export const FILM_ENTRY = "Film.ts";
-/** How long a render may take inside the tool call. */
-export const RENDER_TIMEOUT_MS = 10 * 60_000;
+/** How long a render may take inside the tool call (a cloned voice says new lines first: 10 to 20 s each). */
+export const RENDER_TIMEOUT_MS = 30 * 60_000;
+/** Written by `helm-voice` in the film's directory: what narrated the film. */
+export const VOICE_REPORT = join("out", "voice.helm.json");
 /** How long the tool waits for helmd to install the toolchain. */
 export const ENSURE_TIMEOUT_MS = 20 * 60_000;
 
@@ -111,7 +116,7 @@ export async function ensureCorte(
 /** Why the toolchain is not usable, as a tool error. */
 export function corteNotReadyMessage(result: VideoEnsureCorteResult): string {
 	if (result.installing)
-		return "Helm is still installing corte (its first install downloads the speech model); try again in a few minutes.";
+		return "Helm is still installing corte or the narration voice (a first install downloads the speech models); try again in a few minutes.";
 	return `Helm could not install corte: ${(result.problems ?? ["unknown problem"]).join("; ")}. The user can run \`helm doctor --fix\` (suggest it with propose_command).`;
 }
 
@@ -164,6 +169,60 @@ export interface RenderedFilm {
 	scenes: number;
 	lines: number;
 	warnings: string[];
+	/** What narrated the film (from `out/voice.helm.json`), when the film uses `helm-voice`. */
+	voice?: FilmVoice;
+}
+
+/** What narrated a film: the voice, its engine, and the lines it said new in this render. */
+export interface FilmVoice {
+	name: string;
+	engine: string;
+	takes?: number;
+	warning?: string;
+	/** Lines said new in this render (the rest came from corte's cache). */
+	newLines: number;
+	/** Seconds the new lines took, all takes included. */
+	seconds: number;
+	/** Mean speaker likeness of the kept takes (cosine to the reference). */
+	likeness?: number;
+}
+
+/** Read `out/voice.helm.json`; undefined when the film does not use `helm-voice`. */
+export function readFilmVoice(dir: string): FilmVoice | undefined {
+	let data: unknown;
+	try {
+		data = JSON.parse(readFileSync(join(dir, VOICE_REPORT), "utf8"));
+	} catch {
+		return undefined;
+	}
+	if (data === null || typeof data !== "object") return undefined;
+	const r = data as Record<string, unknown>;
+	if (typeof r.voice !== "string" || typeof r.engine !== "string") return undefined;
+	const generated = Array.isArray(r.generated) ? (r.generated as Record<string, unknown>[]) : [];
+	const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+	const likeness = generated.map((g) => num(g.similarity));
+	return {
+		name: r.voice,
+		engine: r.engine,
+		...(typeof r.takes === "number" ? { takes: r.takes } : {}),
+		...(typeof r.warning === "string" ? { warning: r.warning } : {}),
+		newLines: generated.length,
+		seconds: Math.round(generated.reduce((sum, g) => sum + num(g.seconds), 0) * 10) / 10,
+		...(likeness.length > 0
+			? { likeness: Math.round((likeness.reduce((a, b) => a + b, 0) / likeness.length) * 1000) / 1000 }
+			: {}),
+	};
+}
+
+/** One sentence on what narrated the film, for the tool's answer. */
+export function filmVoiceNote(voice: FilmVoice): string {
+	if (voice.engine !== "omnivoice")
+		return voice.warning ? " Narrated by Kokoro am_michael (the fallback; see the warning)." : " Narrated by Kokoro.";
+	const fresh =
+		voice.newLines > 0
+			? `${voice.newLines} new line(s) in ${voice.seconds} s (${(voice.seconds / voice.newLines).toFixed(1)} s a line, best of ${voice.takes ?? "?"} takes${voice.likeness !== undefined ? `, likeness ${voice.likeness}` : ""}), the rest from the cache`
+			: "every line from the cache";
+	return ` Narrated in the cloned voice "${voice.name}" (OmniVoice): ${fresh}.`;
 }
 
 /** Render a film and write its manifest. Throws an Error a model can act on. */
@@ -191,6 +250,7 @@ export async function renderFilm(opts: {
 
 	const out = join(opts.dir, "out");
 	mkdirSync(out, { recursive: true });
+	rmSync(join(opts.dir, VOICE_REPORT), { force: true });
 	const video = join(out, "film.mp4");
 	const rendered = await run(
 		command,
@@ -206,6 +266,8 @@ export async function renderFilm(opts: {
 	if (rendered.code !== 0)
 		throw new Error(`corte render failed (exit ${rendered.code}):\n${tail(rendered.stderr || rendered.stdout)}`);
 	if (!existsSync(video)) throw new Error(`corte render finished but ${video} is missing`);
+	// Before `timeline`, whose own run of the film rewrites the report (with every line cached).
+	const voice = readFilmVoice(opts.dir);
 
 	const timeline = await run(command, ["timeline", FILM_ENTRY, "--json"], {
 		cwd: opts.dir,
@@ -227,7 +289,15 @@ export async function renderFilm(opts: {
 	writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 	const corteWarnings = (data.warnings ?? []).map((w) => (typeof w === "string" ? w : JSON.stringify(w)));
 	warnings.push(...corteWarnings.map((w) => `corte: ${w}`));
-	return { video, manifestPath, scenes: manifest.scenes.length, lines: manifest.transcript?.length ?? 0, warnings };
+	if (voice?.warning) warnings.push(`voice: ${voice.warning}; narrated with Kokoro am_michael instead`);
+	return {
+		video,
+		manifestPath,
+		scenes: manifest.scenes.length,
+		lines: manifest.transcript?.length ?? 0,
+		warnings,
+		...(voice ? { voice } : {}),
+	};
 }
 
 function tail(text: string, n = 30): string {

@@ -21,5 +21,9 @@
 		"plugins": [{ "name": "@effect/language-service" }]
 	},
 	"include": ["src", "test", "bin", "scripts"],
-	"exclude": ["src/extension/skills/*/starter"]
+	"exclude": [
+		"src/extension/skills/*/starter",
+		"src/daemon/video/helm-voice/index.ts",
+		"src/daemon/video/helm-voice/index.d.ts"
+	]
 }
