@@ -143,7 +143,7 @@ export class Router {
 				id: c.id,
 				name: c.name,
 				purpose: c.purpose,
-				needsYou: digest.needsYou.map((i) => i.text),
+				needsYou: digest.needsYou.filter((i) => !i.parkedAt || i.answer).map((i) => i.text),
 				// Done tasks' outcomes, then outcomes without a task; newest first.
 				done: recentOutcomes(store.listTasks({ agentId: c.id }), digest.done).map((i) => i.text),
 			};

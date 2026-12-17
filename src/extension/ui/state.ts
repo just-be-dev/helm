@@ -236,7 +236,8 @@ export function totals(snap: UiSnapshot): Totals {
 	for (const c of snap.agents) {
 		running += c.running;
 		waiting += c.needsInput;
-		const items = c.digest?.needsYou ?? [];
+		// Parked items are set aside: they are not counted.
+		const items = (c.digest?.needsYou ?? []).filter((i) => !i.parkedAt || i.answer);
 		const done = items.filter((i) => i.answer).length;
 		needsYou += items.length - done;
 		answered += done;
