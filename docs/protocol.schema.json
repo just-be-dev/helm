@@ -869,6 +869,9 @@
 				},
 				"entryId": {
 					"type": "string"
+				},
+				"replySeq": {
+					"type": "number"
 				}
 			},
 			"required": [

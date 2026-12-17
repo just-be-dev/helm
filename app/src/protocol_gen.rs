@@ -908,6 +908,7 @@ pub struct NeedsYouRecord {
 pub struct NeedsYouSource {
     pub thread_id: String,
     pub entry_id: Option<String>,
+    pub reply_seq: Option<f64>,
 }
 
 /// `NetworkStatus`.

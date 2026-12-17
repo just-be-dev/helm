@@ -291,6 +291,45 @@ describe("needs-you answers: helmd", () => {
 		}
 	});
 
+	it("stamps the feed reply of the turn that asked on the item (replySeq), and only on that turn's items", async () => {
+		let agent: Awaited<ReturnType<Harness["child"]>> | undefined;
+		const world = new FakePiWorld({
+			respond: async ({ text }) => {
+				if (text.includes("merge?")) {
+					await agent?.request("digest.needsYou", { add: { id: "merge", text: "Merge board-3?" } });
+					return "CI is green. Merge it?";
+				}
+				return "ok";
+			},
+		});
+		const booted = await bootBoard(world);
+		agent = booted.agent;
+		const early = await agent.request("digest.needsYou", { add: { id: "early", text: "Asked outside a turn" } });
+		assert.equal(early.digest.needsYou[0]?.source?.replySeq, undefined);
+
+		const sent = await booted.h.client.request("agent.send", { agentId: "board", text: "merge?" });
+		const reply = await booted.h.event("agent.reply", (e) => e.inReplyTo === sent.messageId);
+		const changed = await booted.h.event("digest.changed", (e) =>
+			e.digest.needsYou.some((i) => i.source?.replySeq !== undefined),
+		);
+		const merge = changed.digest.needsYou.find((i) => i.id === "merge");
+		assert.equal(merge?.source?.threadId, "board-agent");
+		assert.equal(merge?.source?.replySeq, reply.seq, "the seq of the reply that turn produced");
+		assert.equal(changed.needsYouChanged, false, "a stamp is not a new question");
+		assert.equal(
+			changed.digest.needsYou.find((i) => i.id === "early")?.source?.replySeq,
+			undefined,
+			"items from before the turn keep no stamp",
+		);
+
+		// A later turn that adds nothing leaves the stamp alone.
+		const again = await booted.h.client.request("agent.send", { agentId: "board", text: "thanks" });
+		await booted.h.event("agent.reply", (e) => e.inReplyTo === again.messageId);
+		const stored = await booted.h.client.request("digest.get", { agentId: "board" });
+		const digest = stored.agents.find((a) => a.agentId === "board")?.digest;
+		assert.equal(digest?.needsYou.find((i) => i.id === "merge")?.source?.replySeq, reply.seq);
+	});
+
 	it("validates options on add and answers against the item", async () => {
 		const world = new FakePiWorld();
 		const { h, agent } = await bootBoard(world);
