@@ -55,6 +55,7 @@ import type { DeploymentInput } from "../protocol/model.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
 import { artifactCommand } from "./artifact.ts";
+import { VIDEO_VOICE_USAGE, videoCommand } from "./video.ts";
 import { BROWSER_USAGE, browserCommand } from "./browser.ts";
 import { cloudflareCommand } from "./cloudflare.ts";
 import {
@@ -165,6 +166,9 @@ Usage:
   helm artifact list <agent>    published artifacts (videos: duration, fps, size, codec, scenes)
   helm artifact show <agent> <id> [version]
                                 one version: file, facts (video: poster, scenes) or the text
+  helm video voice [list]       the voice films are narrated with, and the voices set up
+  helm video voice add <name> --reference <clip.wav> --text "<what it says>"|@<file>
+       [--replace]              set up a cloned voice (OmniVoice) from a 10–20 s clip
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
   helm daemon install-service [--now]   systemd user unit for helmd (Linux)
   helm daemon restart [--at <+10m|14:30|ISO>] [--cancel]
@@ -289,6 +293,9 @@ const OPTIONS = {
 	"no-fetch": { type: "boolean" },
 	check: { type: "boolean" },
 	fix: { type: "boolean" },
+	reference: { type: "string" },
+	text: { type: "string" },
+	replace: { type: "boolean" },
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
@@ -345,6 +352,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	open: [],
 	review: [],
 	artifact: [],
+	video: ["reference", "text", "replace"],
 	daemon: ["timeout", "lines", "follow", "force", "when-idle", "drain", "at", "cancel", "now"],
 	doctor: ["fix"],
 	update: ["check"],
@@ -748,6 +756,14 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			const [sub, ...args] = rest;
 			return artifactCommand(io, sub, args, { json });
 		}
+		case "video":
+			expectArgs(rest, 3, VIDEO_VOICE_USAGE);
+			return videoCommand(io, rest, {
+				json,
+				...(values.reference !== undefined ? { reference: values.reference } : {}),
+				...(values.text !== undefined ? { text: values.text } : {}),
+				replace: values.replace === true,
+			});
 		case "daemon":
 			expectArgs(rest, 1, "helm daemon start|stop|restart|status|logs|install-service [--now]");
 			return daemonCommand(io, rest[0], values, json);

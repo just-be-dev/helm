@@ -151,7 +151,7 @@ describe("corte toolchain", () => {
 		assert.ok(compareVersions("1.4.10", "1.4.3") > 0);
 		assert.ok(compareVersions("v1.4.3", "1.4.3") === 0);
 		assert.ok(compareVersions("1.3.9-canary", "1.4.3") < 0);
-		assert.match(corteWrapper("/a b/it's/bun", "/c/cli.js"), /'\/a b\/it'\\''s\/bun'/);
+		assert.match(corteWrapper("/a b/it's/bun", "/c/cli.js", "/h"), /'\/a b\/it'\\''s\/bun'/);
 	});
 });
 

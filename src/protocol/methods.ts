@@ -188,7 +188,7 @@ import {
 	TaskUpdateResult,
 } from "./tasks.ts";
 import { ModelsListParams, ModelsListResult } from "./models.ts";
-import { VideoEnsureCorteParams, VideoEnsureCorteResult } from "./video.ts";
+import { VideoAddVoiceParams, VideoAddVoiceResult, VideoEnsureCorteParams, VideoEnsureCorteResult } from "./video.ts";
 import {
 	ElicitationCloseParams,
 	ElicitationCloseResult,
@@ -2078,6 +2078,10 @@ export const HelmMethods = Schema.Struct({
 		params: VideoEnsureCorteParams,
 		result: VideoEnsureCorteResult,
 	}),
+	"video.addVoice": Schema.Struct({
+		params: VideoAddVoiceParams,
+		result: VideoAddVoiceResult,
+	}),
 	"artifact.list": Schema.Struct({
 		params: ArtifactListParams,
 		result: ArtifactListResult,
@@ -2380,6 +2384,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"artifact.publish": ["cli", "agent", "thread"],
 	// The corte toolchain for video artifacts (`artifact_publish` with `film`, `helm doctor --fix`).
 	"video.ensureCorte": ["cli", "agent", "thread"],
+	// A narration voice (`helm video voice add`): the user's, from the CLI only.
+	"video.addVoice": ["cli"],
 	"artifact.list": ALL,
 	"artifact.get": ALL,
 	// The user's comments on an artifact, sent to the thread that published it. The user's views only.

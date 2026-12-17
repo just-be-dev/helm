@@ -1381,6 +1381,8 @@ Usage:
   helm network retry [thread]   offline? check the network now and resume what waits for it
   helm doctor                   check pi, node, helmd, models, and classifier credentials
                                 (--fix: install what Helm installs itself, e.g. corte for videos)
+  helm video voice [list]       the voice videos are narrated with; add <name> --reference <clip>
+       [--text "…"|@file]       sets up your cloned voice (see "Videos in your voice")
 
 Read commands take --json and do not start helmd. helm send takes its options before or after
 the message; put "--" before a message with words that start with "-".
@@ -1414,7 +1416,9 @@ model calls), so replies and costs are placeholders.
 | `helm thread pause\|resume <thread> \| --all` | Pauses a thread after its current step (a running one finishes its model step and tool calls first), or resumes it where it stopped. `--all`: every running thread / every paused thread. See [Restarting helmd](#restarting-helmd). |
 | `helm daemon logs [-n N] [-f]` | Tail `run/helmd.log` (50 lines by default); `-f` follows until Ctrl+C. |
 | `helm network retry [thread] [--json]` | While `helmd` is offline: check the network now and, if it is back, resume the threads waiting for it (all, or just `thread`) at once. Exit 1 when still offline. See [When the network is down](#when-the-network-is-down). |
-| `helm doctor [--fix] [--json]` | Checks; exit 1 if any check is `✗`. Changes nothing and does not start `helmd`, except `--fix`: helmd installs Helm's pinned corte and its speech model for videos (`~/.helm/tools/corte/`). |
+| `helm doctor [--fix] [--json]` | Checks; exit 1 if any check is `✗`. Changes nothing and does not start `helmd`, except `--fix`: helmd installs Helm's pinned corte and its speech model for videos (`~/.helm/tools/corte/`), and the OmniVoice engine when the narration voice is a cloned one (`~/.helm/tools/omnivoice/`). |
+| `helm video voice [list] [--json]` | The voice videos are narrated with (`video.voice`), whether it is ready, and the voices set up. |
+| `helm video voice add <name> --reference <clip> --text "…"\|@<file> [--replace]` | Set up a cloned voice from a clip of you speaking. See [Videos in your voice](#videos-in-your-voice). |
 | `helm cloudflare login [--account id\|name] [--client-id id] [--no-browser] [--timeout s]` | Log the classifier in to Cloudflare in the browser, instead of an API key. See [Cloudflare login](#cloudflare-login-instead-of-an-api-key). |
 | `helm cloudflare status\|account [id\|name]\|logout [--json]` | How the classifier authenticates to Cloudflare / list or choose the login's account / remove (and revoke) the login. |
 
@@ -1486,6 +1490,31 @@ Things to know:
   open Orchestrator (or as catch-up later), like a reply to a message you typed there. (From the code;
   I did not run this with a real agent.)
 
+## Videos in your voice
+
+Agents narrate their videos (corte films) in **your own voice** by default: OmniVoice copies it
+from a short clip of you speaking. Set it up once:
+
+```sh
+helm video voice add me --reference ~/clip.wav --text @~/clip.txt
+helm doctor --fix
+```
+
+- **The clip:** 10 to 20 s of clean speech (about 18 s worked best; past 25 s OmniVoice starts
+  reading the clip's words aloud), any format FFmpeg reads. `--text` is what it says, word for
+  word (`@file` reads it from a file). It is copied to `~/.helm/voices/me/` and never leaves the
+  machine.
+- **The engine:** `helm doctor --fix` installs it (else the first video does): about 1.5 GB of
+  Python packages in `~/.helm/tools/omnivoice/` and 3.3 GB of models in Hugging Face's cache.
+  Apple Silicon Macs only.
+- **Speed:** each new line takes 10 to 20 s (three takes, the best kept: `video.takes`), plus
+  about 10 s to load the model once a render; lines that did not change come from a cache, so a
+  second render of the same film takes seconds.
+- **Fallback:** until the voice is set up, videos are narrated by Kokoro `am_michael`. When a
+  voice you set up cannot be used (its engine not installed yet or failing to install, its clip
+  gone), they are too, and the agent is warned and should tell you why. `helm doctor` says what
+  is missing. `"video": { "voice": "kokoro" }` chooses Kokoro outright.
+
 ## Configuration
 
 `~/.helm/config.json`. Every key is optional; an absent or invalid key gets its default. A value
@@ -1533,6 +1562,7 @@ that `pi --list-models` doesn't list with `✗`.
   },
   "digest": { "widgetLines": 6 },
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
+  "video": { "voice": "me", "takes": 3 },
   "pi": {
     "command": "pi", "extraArgs": [], "agentArgs": [], "threadArgs": [],
     "threadExcludeTools": ["todo", "lens_diagnostics", "ctx_stats", "ctx_doctor", "ctx_upgrade", "ctx_purge", "ctx_batch", "ctx_index"],
@@ -1596,6 +1626,8 @@ that `pi --list-models` doesn't list with `✗`.
 | `attachments.maxImages` | `8` | Images per message (see [Images](#images)). At least 1. |
 | `attachments.maxImageBytes` | `10485760` (10 MiB) | Bytes of one image. |
 | `attachments.maxTotalBytes` | `25165824` (24 MiB) | Bytes of all images of one message. Keep it below 28 MiB: as base64 the request must fit helmd's 40 MiB line limit. |
+| `video.voice` | `me` | The voice videos are narrated with: one set up with `helm video voice add <name>` (`~/.helm/voices/<name>/`), or `kokoro`. See [Videos in your voice](#videos-in-your-voice). Until the voice is set up and its engine installed, videos are narrated by Kokoro `am_michael`. |
+| `video.takes` | `3` | Takes the cloned voice makes of each line, the best kept (1 to 12). More takes: steadier lines, slower first renders. |
 | `pi.command` | `pi` | Pi binary for `helmd`'s children, `helm open` and `helm doctor`. `HELM_PI_BIN` overrides it. |
 | `pi.extraArgs` | `[]` | Appended to the command line of **every** Pi Helm starts: Orchestrator and all children. |
 | `pi.agentArgs` | `[]` | Appended after `extraArgs`, agent children only. |

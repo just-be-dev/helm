@@ -6,3 +6,6 @@ dist/
 
 # oracle-gaps temp workspaces
 .oracle-gaps-*/
+
+# The OmniVoice engine caches its speaker model next to the script when run from the source tree.
+src/daemon/video/omnivoice/models/
