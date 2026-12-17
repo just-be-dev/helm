@@ -611,6 +611,12 @@ export const DigestItem = MutableStruct({
 	/** Needs-you items only: when the item was first added (set by helmd). */
 	askedAt: Schema.optionalKey(Schema.String),
 	/**
+	 * Needs-you items only: when the user parked the item (`needsYou.park`), set by helmd. A parked
+	 * item is set aside: still open and answerable, but out of the counts, notifications and the
+	 * "waiting on you" status. Kept when the agent updates or re-adds the item.
+	 */
+	parkedAt: Schema.optionalKey(Schema.String),
+	/**
 	 * Needs-you items only: the user's answer (`needsYou.answer`), set by helmd. The item stays open
 	 * ("answered, waiting for the agent") until the agent resolves it. Cleared when the agent
 	 * rewords the item (a new question).

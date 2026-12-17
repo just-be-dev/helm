@@ -18,7 +18,7 @@ import {
 	type NeedsYouRecord,
 	needsYouItemState,
 } from "../../src/protocol/index.ts";
-import { answerSummary, normalizeDigest } from "../../src/store/digest.ts";
+import { answerSummary, normalizeDigest, renderGlobalDigest } from "../../src/store/digest.ts";
 import { tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
 
@@ -460,6 +460,61 @@ describe("needs-you answers: helmd", () => {
 			assert.deepEqual(summary((await again.client.request("needsYou.history", {})).records), expected);
 		} finally {
 			await again.close();
+		}
+	});
+
+	it("parks and unparks an item: persisted, no message to the agent, kept on updates, still answerable", async () => {
+		const world = new FakePiWorld();
+		const { h, agent } = await bootBoard(world);
+		await agent.request("digest.needsYou", { add: { id: "m", text: "Merge it?", options: [{ label: "Approve" }] } });
+		const received = () => world.live().reduce((n, c) => n + c.received.length, 0);
+		const before = received();
+
+		const parked = await h.client.request("needsYou.park", { itemId: "m" });
+		assert.ok(parked.item.parkedAt);
+		assert.equal(parked.digest.needsYou.length, 1, "parked items stay open");
+		const twice = await h.client.request("needsYou.park", { agentId: "board", itemId: "m" });
+		assert.equal(twice.item.parkedAt, parked.item.parkedAt, "parking twice changes nothing");
+		await assert.rejects(h.client.request("needsYou.park", { itemId: "nope" }), isCode(ErrorCode.NotFound));
+		await assert.rejects(agent.request("needsYou.park", { itemId: "m" }), isCode(ErrorCode.Forbidden));
+		assert.equal(received(), before, "parking does not message the agent");
+
+		// The agent updating or re-adding the item keeps it parked.
+		const updated = await agent.request("digest.needsYou", { add: { id: "m", text: "Merge it, really?" } });
+		assert.equal(updated.digest.needsYou[0]?.parkedAt, parked.item.parkedAt);
+		const set = await agent.request("digest.set", {
+			digest: { headline: "h", needsYou: [{ text: "Merge it, really?" }] },
+		});
+		assert.equal(set.digest.needsYou[0]?.parkedAt, parked.item.parkedAt, "same text, new id: still parked");
+		assert.match(
+			await h.client.request("digest.get", { agentId: "board" }).then((r) => r.markdown),
+			/parked by the user/,
+		);
+		const global = renderGlobalDigest((await h.client.request("digest.get", {})).agents);
+		assert.match(global, /0 need you/);
+
+		// Persisted across a reload.
+		await h.close();
+		const world2 = new FakePiWorld();
+		const again2 = await boot(home, { world: world2 });
+		try {
+			const stored = (await again2.client.request("digest.get", { agentId: "board" })).agents[0]?.digest.needsYou[0];
+			assert.equal(stored?.parkedAt, parked.item.parkedAt);
+
+			// Answering a parked item works as before and reaches the agent.
+			const id = stored?.id ?? "";
+			const answered = await again2.client.request("needsYou.answer", { itemId: id, text: "Approve" });
+			assert.equal(answered.item.answer?.text, "Approve");
+			assert.equal(answered.item.parkedAt, parked.item.parkedAt, "answering does not unpark");
+			await waitFor(() =>
+				world2.live().some((c) => c.received.some((r) => r.text.includes("The user answered your needs-you item"))),
+			);
+
+			const back = await again2.client.request("needsYou.unpark", { itemId: id });
+			assert.equal(back.item.parkedAt, undefined);
+			assert.equal(back.digest.needsYou[0]?.answer?.text, "Approve");
+		} finally {
+			await again2.close();
 		}
 	});
 });

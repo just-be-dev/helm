@@ -586,6 +586,22 @@ export class Digests {
 	}
 
 	/**
+	 * Park (`parked`) or unpark an open needs-you item: sets or clears `parkedAt`. Undefined when the
+	 * item is not open. Already in that state: nothing is written and no event is published.
+	 */
+	park(agentId: string, itemId: string, parked: boolean): { digest: Digest; item: DigestItem } | undefined {
+		const current = this.ctx.store.getDigest(agentId);
+		const item = current.needsYou.find((i) => i.id === itemId);
+		if (!item) return undefined;
+		if (Boolean(item.parkedAt) === parked) return { digest: current, item };
+		return this.updateItem(agentId, itemId, (it) => {
+			if (parked) it.parkedAt = new Date().toISOString();
+			else delete it.parkedAt;
+			return it;
+		});
+	}
+
+	/**
 	 * Add a needs-you item that carries a proposed command (`command.propose`). The command is a
 	 * helmd-owned field, so it goes in as stored state, not as an agent's input.
 	 */

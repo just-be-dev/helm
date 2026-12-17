@@ -1165,6 +1165,9 @@
 				"askedAt": {
 					"type": "string"
 				},
+				"parkedAt": {
+					"type": "string"
+				},
 				"answer": {
 					"$ref": "#/$defs/NeedsYouAnswer"
 				},
@@ -4628,6 +4631,41 @@
 				"item",
 				"digest",
 				"send"
+			],
+			"additionalProperties": true
+		},
+		"NeedsYouParkParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"itemId"
+			],
+			"additionalProperties": true
+		},
+		"NeedsYouParkResult": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"item": {
+					"$ref": "#/$defs/DigestItem"
+				},
+				"digest": {
+					"$ref": "#/$defs/Digest"
+				}
+			},
+			"required": [
+				"agentId",
+				"item",
+				"digest"
 			],
 			"additionalProperties": true
 		},
@@ -13503,6 +13541,38 @@
 					],
 					"additionalProperties": true
 				},
+				"needsYou.park": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/NeedsYouParkParams"
+						},
+						"result": {
+							"$ref": "#/$defs/NeedsYouParkResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"needsYou.unpark": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/NeedsYouParkParams"
+						},
+						"result": {
+							"$ref": "#/$defs/NeedsYouParkResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"needsYou.history": {
 					"type": "object",
 					"properties": {
@@ -15183,6 +15253,8 @@
 				"digest.deployment",
 				"digest.pullRequest",
 				"needsYou.answer",
+				"needsYou.park",
+				"needsYou.unpark",
 				"needsYou.history",
 				"command.propose",
 				"command.run",

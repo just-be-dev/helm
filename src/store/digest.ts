@@ -37,7 +37,7 @@ export function newDigestItemId(): string {
  * digest, never from an agent's input.
  */
 type StoredItem = DigestItemInput &
-	Partial<Pick<DigestItem, "askedAt" | "answer" | "command" | "source" | "elicitation" | "pullRequest">>;
+	Partial<Pick<DigestItem, "askedAt" | "parkedAt" | "answer" | "command" | "source" | "elicitation" | "pullRequest">>;
 
 function copyCommand(command: CommandProposal): CommandProposal {
 	const out: CommandProposal = { ...command };
@@ -61,6 +61,7 @@ function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): Di
 			if (typeof item.context === "string" && item.context.trim()) out.context = item.context.trim();
 			if (keepOwned && item.source) out.source = { ...item.source };
 			if (keepOwned && item.askedAt) out.askedAt = item.askedAt;
+			if (keepOwned && item.parkedAt) out.parkedAt = item.parkedAt;
 			if (keepOwned && item.answer) out.answer = { ...item.answer };
 			if (keepOwned && item.command) out.command = copyCommand(item.command);
 			if (keepOwned && item.elicitation) out.elicitation = { ...item.elicitation };
@@ -83,16 +84,23 @@ function carryNeedsYou(
 	source: NeedsYouSource | undefined,
 ): DigestItem[] {
 	const before = new Map((previous ?? []).map((item) => [item.id, item]));
+	const ids = new Set(items.map((item) => item.id));
 	return items.map((item) => {
 		const prev = before.get(item.id);
 		const out: DigestItem = { ...item };
 		delete out.source;
+		// Parked is the user's, never the agent's input: kept on the same id (reworded or not), and on
+		// a re-added item with the same text (new id) while the old one is parked.
+		delete out.parkedAt;
 		if (!prev) {
+			const twin = (previous ?? []).find((p) => p.parkedAt && p.text === item.text && !ids.has(p.id));
+			if (twin) out.parkedAt = twin.parkedAt!;
 			out.askedAt ??= now;
 			if (source) out.source = { ...source };
 			return out;
 		}
 		out.askedAt = prev.askedAt ?? item.askedAt ?? now;
+		if (prev.parkedAt) out.parkedAt = prev.parkedAt;
 		const where = prev.text === item.text ? (prev.source ?? source) : (source ?? prev.source);
 		if (where) out.source = { ...where };
 		if (!out.options && prev.options) out.options = prev.options.map((o) => ({ ...o }));
@@ -315,7 +323,8 @@ function commandNote(command: CommandProposal | undefined): string {
 function renderItem(item: DigestItem): string {
 	const refs = [item.threadId ? `\`${item.threadId}\`` : "", item.link ? `<${item.link}>` : ""].filter(Boolean);
 	const answered = item.answer ? ` — answered: ${answerSummary(item.answer)}` : commandNote(item.command);
-	return `- ${item.text}${refs.length ? ` (${refs.join(", ")})` : ""}${answered}`;
+	const parked = item.parkedAt ? " — parked by the user (set aside: do not re-ask or chase it)" : "";
+	return `- ${item.text}${refs.length ? ` (${refs.join(", ")})` : ""}${answered}${parked}`;
 }
 
 /**
@@ -359,7 +368,8 @@ export function renderAgentDigest(name: string, digest: Digest, tasks: readonly 
 /** Sort for the roll-up: agents with needs-you items first, then running, then by name. */
 export function sortAgentDigests(entries: AgentDigest[]): AgentDigest[] {
 	return [...entries].sort((a, b) => {
-		const needs = Number(b.digest.needsYou.length > 0) - Number(a.digest.needsYou.length > 0);
+		const needs =
+			Number(b.digest.needsYou.some((i) => !i.parkedAt)) - Number(a.digest.needsYou.some((i) => !i.parkedAt));
 		if (needs !== 0) return needs;
 		const running = Number(b.running > 0) - Number(a.running > 0);
 		if (running !== 0) return running;
@@ -371,7 +381,7 @@ export function sortAgentDigests(entries: AgentDigest[]): AgentDigest[] {
 export function renderGlobalDigest(entries: AgentDigest[], now = new Date().toISOString()): string {
 	const sorted = sortAgentDigests(entries);
 	const running = sorted.reduce((n, e) => n + e.running, 0);
-	const needs = sorted.reduce((n, e) => n + e.digest.needsYou.length, 0);
+	const needs = sorted.reduce((n, e) => n + e.digest.needsYou.filter((i) => !i.parkedAt).length, 0);
 	const lines = [
 		"# Helm digest",
 		"",

@@ -626,6 +626,7 @@ pub struct DigestItem {
     pub options: Vec<NeedsYouOption>,
     pub allow_text: Option<bool>,
     pub asked_at: Option<String>,
+    pub parked_at: Option<String>,
     pub answer: Option<NeedsYouAnswer>,
     pub command: Option<CommandProposal>,
     pub elicitation: Option<DigestElicitation>,

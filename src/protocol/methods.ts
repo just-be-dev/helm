@@ -1310,6 +1310,25 @@ export const NeedsYouAnswerResult = MutableStruct({
 export interface NeedsYouAnswerResult extends Schema.Schema.Type<typeof NeedsYouAnswerResult> {}
 
 /**
+ * The user parks an open needs-you item (sets it aside: not resolved, not dropped) or unparks it.
+ * Sets or clears `DigestItem.parkedAt` and publishes `digest.changed`; the agent is not messaged.
+ * The item stays open and `needsYou.answer` works on it as before. Parking a parked item (or
+ * unparking an unparked one) changes nothing.
+ */
+export const NeedsYouParkParams = MutableStruct({
+	/** The agent the item belongs to. Optional: helmd finds the item among active agents. */
+	agentId: Schema.optionalKey(Schema.String),
+	itemId: Schema.String,
+}).annotate({ identifier: "NeedsYouParkParams" });
+export interface NeedsYouParkParams extends Schema.Schema.Type<typeof NeedsYouParkParams> {}
+export const NeedsYouParkResult = MutableStruct({
+	agentId: Schema.String,
+	item: DigestItem,
+	digest: Digest,
+}).annotate({ identifier: "NeedsYouParkResult" });
+export interface NeedsYouParkResult extends Schema.Schema.Type<typeof NeedsYouParkResult> {}
+
+/**
  * How needs-you items ended (`NeedsYouRecord`), so a card shown earlier can say "resolved" or
  * "no longer needed". Open and answered items are in the digest; this has only items that left
  * the open list. Oldest first.
@@ -1761,6 +1780,14 @@ export const HelmMethods = Schema.Struct({
 		params: NeedsYouAnswerParams,
 		result: NeedsYouAnswerResult,
 	}),
+	"needsYou.park": Schema.Struct({
+		params: NeedsYouParkParams,
+		result: NeedsYouParkResult,
+	}),
+	"needsYou.unpark": Schema.Struct({
+		params: NeedsYouParkParams,
+		result: NeedsYouParkResult,
+	}),
 	"needsYou.history": Schema.Struct({
 		params: NeedsYouHistoryParams,
 		result: NeedsYouHistoryResult,
@@ -2209,6 +2236,8 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"digest.pullRequest": ALL,
 	// Only the user answers what an agent asked the user.
 	"needsYou.answer": USER,
+	"needsYou.park": USER,
+	"needsYou.unpark": USER,
 	"needsYou.history": USER_AGENT,
 	// Proposed commands (DESIGN.md "Proposed commands"): agents propose; only the user's own
 	// clients run or decline. Run is the app's (it opens the terminal), never Orchestrator's: Orchestrator
