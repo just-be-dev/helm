@@ -74,6 +74,8 @@ pub struct HelmPaths {
     pub acked: PathBuf,
     /// helmd's image store (`<HELM_HOME>/attachments`), read for transcript thumbnails.
     pub attachments: PathBuf,
+    /// The app's crash reports (`crash.rs`).
+    pub crashes: PathBuf,
 }
 
 impl HelmPaths {
@@ -91,6 +93,7 @@ impl HelmPaths {
             markup_draft: run.join("app-markup.json"),
             acked: run.join("app-feed-acked.json"),
             attachments: home.join("attachments"),
+            crashes: run.join("crashes"),
             socket,
         }
     }

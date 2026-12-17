@@ -23,6 +23,7 @@ mod client;
 mod command;
 mod commits;
 mod costs;
+mod crash;
 mod days;
 mod decide;
 mod deployments;
@@ -471,6 +472,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("feed-question", sample::feed_question),
     scene("feed-question-answered", sample::feed_question_answered),
     scene("feed-failed", sample::feed_failed).size(1180, 1000),
+    scene("crash-report", sample::crash_report).size(1180, 1000),
+    scene("crash-report-narrow", sample::crash_report_narrow).size(720, 760),
     scene("feed-acked", sample::feed_acked).size(1180, 1000),
     scene("feed-transcript", sample::feed_transcript).size(1180, 1000),
     scene("feed-peek", sample::feed_peek).no_snap(),
@@ -515,6 +518,11 @@ fn main() {
     // `helm-app --pty-host`: an inline run's host process (`host.rs`), not the app.
     if let Some(code) = host::main_from_args() {
         std::process::exit(code);
+    }
+    // A panic writes a crash report for the next launch to offer the Helm agent (`crash.rs`);
+    // windowed runs only (snapshots and scripts run headless), or a headless run against helmd.
+    if !rune::tooling::is_headless() || std::env::var("HELM_APP_CONNECT").is_ok_and(|v| v == "1") {
+        crash::install(HelmPaths::from_env().crashes);
     }
     let spec = AppSpec {
         on_key: Some(on_key),
@@ -572,6 +580,8 @@ fn main() {
             if let Some(restore) = reload::Restore::take(&paths.restore) {
                 restore.apply(&mut s);
             }
+            // An earlier run crashed: the strip that offers its report to the Helm agent.
+            s.crash.load(paths.crashes.clone());
             // An annotation in progress: reopen the mode, pins and note box (`markup/draft.rs`).
             if let Some(draft) = markup::draft::load(&paths.markup_draft) {
                 draft.apply(&mut s);

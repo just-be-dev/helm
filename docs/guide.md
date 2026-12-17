@@ -2460,6 +2460,26 @@ reply with that id in `inReplyTo` (DESIGN.md "Client-chosen message ids"). The p
 ![Ask mode in the note box](images/markup-ask.png)
 ![A question's answer in the card at its pin](images/markup-ask-answer.png)
 
+**When the app crashes.** A panic in the app writes a crash report before the app exits, to
+`$HELM_HOME/run/crashes/<time>-<pid>.json`. The report holds the panic message and source location,
+a backtrace, the app's commit and version, the view and window size, and the last 50 things you
+did (views opened, presses with the key and label of what was pressed, threads opened). Then the
+app exits as before, with the panic message on stderr. On the next launch, Orchestrator shows one
+line above the pinned items: *Helm crashed last time*, with where it panicked, and three buttons:
+
+- **Send to Helm agent** sends the report to the Helm agent (the same one annotations go to, and
+  created the same way when you have none) as one message. The message asks the agent to find
+  the root cause and fix it with a regression test.
+- **Always send** does the same, and from then on later crash reports are sent on their own once
+  the app connects to helmd. To turn it off, delete `$HELM_HOME/run/crashes/always-send`.
+- **Dismiss** keeps the file but stops offering it.
+
+A sent or dismissed report records that in its file (`sentAt`/`sentTo`, `dismissedAt`), so the app
+never offers it again. Several crashes since the last report go out together in one message.
+Sending is opt-in because the report holds UI text (the labels of what you pressed). The app only
+catches Rust panics. A native crash (a fatal signal such as SIGSEGV) leaves no report, because
+catching a signal needs unsafe code, which the app forbids.
+
 **Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
 renders the sample scenes (`helm-app --list-scenes` lists them; they are defined in `SCENE_DEFS` in
 `app/src/main.rs`), dark and light, to

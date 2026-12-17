@@ -250,6 +250,8 @@ pub struct App {
     pub cancel_plan: Option<crate::decide::CancelPlan>,
     /// Annotating Helm's own UI (⇧⌘A, `markup.rs`).
     pub markup: crate::markup::Markup,
+    /// Crash reports from earlier runs, to send to the Helm agent (`crash.rs`).
+    pub crash: crate::crash::Crashes,
     /// The "Archive agent?" confirmation, while open (`archive.rs`).
     pub archive: Option<crate::archive::ArchiveConfirm>,
     /// Agents whose `agent.unarchive` is in flight.
@@ -340,6 +342,7 @@ impl Default for App {
             tasks: Default::default(),
             cancel_plan: None,
             markup: Default::default(),
+            crash: Default::default(),
             archive: None,
             restoring: Default::default(),
         }
@@ -433,6 +436,7 @@ impl App {
         });
         s.refresh_status();
         s.refresh_roster();
+        s.crash_on_connect();
         s.load_needs_history();
         s.load_seen();
         s.read_dispatch();
@@ -1036,6 +1040,7 @@ impl App {
     /// messages when the entry is gone or too far back.
     pub fn open_thread_at(&mut self, id: &str, entry: Option<&str>) {
         self.acted();
+        crate::crash::record(format!("open thread {id}"));
         let seek = entry.map(str::to_string);
         // Switching conversations while one is expanded keeps the expanded layout.
         let full = self.thread.as_ref().is_some_and(|o| o.full);

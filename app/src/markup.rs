@@ -1243,32 +1243,39 @@ impl App {
             }
         };
         // To the Helm agent; one is created first when there is none (`markup/agent.rs`).
-        self.call("agent.list", json!({ "includeArchived": true }), move |s, _, reply| {
+        self.with_helm_agent(move |s, got| {
             if s.markup.session != session {
                 return;
             }
+            match got {
+                Ok((id, created)) => s.markup_post(&id, text, images, n, created, asks),
+                Err(why) => s.markup_failed(&why),
+            }
+        });
+    }
+
+    /// The Helm agent's id (and whether it was just created), for what the app sends Helm about
+    /// itself (annotations, crash reports, `crash.rs`): the one `agent::find` picks from
+    /// `agent.list`, else a new one through `agent.create`. Err: why not, for the user.
+    pub fn with_helm_agent(&mut self, then: impl FnOnce(&mut App, Result<(String, bool), String>) + std::marker::Send + 'static) {
+        self.call("agent.list", json!({ "includeArchived": true }), move |s, _, reply| {
             let agents: Vec<_> = match reply {
                 Ok(v) => {
                     serde_json::from_value::<crate::protocol::AgentListResult>(v).unwrap_or_default().agents.into_iter().map(|c| c.agent).collect()
                 }
-                Err(e) => return s.markup_failed(&e.message),
+                Err(e) => return then(s, Err(e.message)),
             };
             match agent::find(&agents, agent::is_checkout).map(|c| c.id.clone()) {
-                Some(id) => s.markup_post(&id, text, images, n, false, asks),
+                Some(id) => then(s, Ok((id, false))),
                 None => {
                     let params = agent::create_params(&agent::free_name(&agents), agent::local_checkout(agent::is_checkout).as_deref());
-                    s.call("agent.create", params, move |s, _, reply| {
-                        if s.markup.session != session {
-                            return;
+                    s.call("agent.create", params, move |s, _, reply| match reply {
+                        Ok(v) => {
+                            let id = v["agent"]["id"].as_str().unwrap_or(agent::HANDLE).to_string();
+                            s.refresh_roster();
+                            then(s, Ok((id, true)));
                         }
-                        match reply {
-                            Ok(v) => {
-                                let id = v["agent"]["id"].as_str().unwrap_or(agent::HANDLE).to_string();
-                                s.refresh_roster();
-                                s.markup_post(&id, text, images, n, true, asks);
-                            }
-                            Err(e) => s.markup_failed(&format!("could not create a Helm agent: {}", e.message)),
-                        }
+                        Err(e) => then(s, Err(format!("could not create a Helm agent: {}", e.message))),
                     });
                 }
             }

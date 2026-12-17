@@ -125,6 +125,8 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   run/helm.sock             JSON-RPC socket, mode 0600 (run/ is 0700, HELM_HOME itself 0700)
   run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log (run/helmd.1.log: previous part)
   run/stopped               present while helmd is stopped on purpose (see Supervisor, Restart)
+  run/crashes/              the app's own crash reports (written by Helm.app's panic hook, not helmd;
+                            `app/src/crash.rs`, guide "When the app crashes")
   dispatch/                   working directory of Orchestrator (`bridge/` in a home from before the rename)
   dispatch/sessions/          session dir of Orchestrator (`pi --session-dir`)
   agents/<slug>/

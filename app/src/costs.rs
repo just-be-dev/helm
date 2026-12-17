@@ -453,7 +453,7 @@ fn share_bar(k: &Kit, share: f64, color: Color) -> El {
 fn headline(s: &App, k: &Kit, r: &UsageSummaryResult) -> El {
     let t = &r.total;
     let big = TextStyle { size: 30.0, ..k.ty.body_medium };
-    let since = r.since.as_deref().or(r.first_at.as_deref()).map(|d| point_label(&d[..10.min(d.len())]));
+    let since = r.since.as_deref().or(r.first_at.as_deref()).map(|d| point_label(d.get(..10).unwrap_or(d)));
     let range = RANGES[s.costs.range].1;
     let mut sub = vec![format!("{} model calls", group_digits(t.calls))];
     if let Some(since) = since {

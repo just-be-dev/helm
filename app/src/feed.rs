@@ -1020,6 +1020,8 @@ pub fn pane(s: &App, k: &Kit) -> El {
         .scroll_edge_fade(12.0)
         .child(col().w_full().items_center().child(list.max_w(820.0)));
     let mut pane = col().key("dispatch-pane").w_full().h_full().min_h(0.0).child(feed);
+    // The app crashed last time: offer its report to the Helm agent (`crash.rs`).
+    pane = pane.children(crate::crash::strip(s, k, "crash-report"));
     // A provider login that stopped working: one card per profile and provider, with the fix.
     pane = pane.children(crate::login_fix::strips(s, k));
     // Delivered tasks wait for the user's acceptance: a card each, like a needs-you item.
@@ -3020,6 +3022,30 @@ mod tests {
         for _ in 0..3 {
             rt.frame(1.0 / 30.0);
         }
+    }
+
+    /// Regression (Dec 17): the needs-you chip opened helm-76, whose report had `·` seven bytes
+    /// after a character; the bare-URL autolinker sliced inside it and the app panicked.
+    #[test]
+    fn a_needs_you_chip_opens_a_thread_whose_text_has_multibyte_characters() {
+        let mut rt = scene(crate::sample::feed);
+        click(&mut rt, "need-board-n1-chip");
+        assert_eq!(rt.state.thread.as_ref().map(|t| t.id.as_str()), Some("board-3"));
+        let calls: Vec<_> = rt.state.calls.borrow_mut().drain(..).collect();
+        let (_, params, done) = calls.into_iter().rfind(|(m, ..)| m == "thread.read").expect("thread.read");
+        assert_eq!(params["threadId"], "board-3");
+        let text = (0..10).map(|n| format!("{}· status → ribbon… helm://review/board-3", "x".repeat(n))).collect::<Vec<_>>().join("\n\n");
+        let reply = json!({
+            "thread": { "id": "board-3", "agentId": "board", "role": "thread", "name": "Board work", "state": "idle" },
+            "transcript": { "items": [
+                { "entryId": "e1", "timestamp": "2026-12-17T19:19:20.900Z", "role": "assistant", "text": text }
+            ], "truncated": false },
+        });
+        rt.update(move |s, tx| done(s, tx, Ok(reply)));
+        for _ in 0..4 {
+            rt.frame(1.0 / 30.0);
+        }
+        assert!(rt.state.thread.as_ref().is_some_and(|t| t.read.is_some()), "the thread rendered");
     }
 
     #[test]
