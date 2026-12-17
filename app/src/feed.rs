@@ -2186,9 +2186,11 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
     // An answer on its way (or one that failed) shows under the full row.
     let quiet = s.need.as_ref().filter(|p| p.quiet && p.agent_id == n.agent_id && p.item_id == n.item.id);
     let sending = quiet.is_some_and(|p| p.sending || p.error.is_some());
-    if n.item.command.is_some() || n.answered() || sending || s.need_expanded(n.agent_id, &n.item.id) {
+    if n.item.command.is_some() {
         return pinned_row(s, k, n, now);
     }
+    let expandable = needs::has_details(n.item);
+    let expanded = expandable && !n.answered() && s.need_expanded(n.agent_id, &n.item.id);
     let key = format!("need-{}-{}", n.agent_id, n.item.id);
     let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
     let link = link_action(s, k, format!("{key}-link"), n.item.link.as_deref());
@@ -2199,6 +2201,9 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
             .key(format!("{key}-thread"))
     });
     let talk = conversation_action(k, &key, n.agent_id, n.item);
+    if n.answered() {
+        return answered_row(k, n, &key, now, link, talk);
+    }
     let mut acts = row().gap(6.0).center_y();
     if let Some(thread) = n.item.link.as_deref().and_then(crate::review::parse_link) {
         let i2 = iid.clone();
@@ -2236,20 +2241,24 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         );
     }
     acts = acts.child(park_button(s, k, &key, n.agent_id, &n.item.id, n.parked()));
-    if needs::has_details(n.item) {
-        let (c2, i2) = (cid.clone(), iid);
+    // The toggle keeps its slot in both states (a chevron that turns); rows without context keep
+    // the slot empty so the icons line up from row to row.
+    if expandable {
+        let (c2, i2) = (cid.clone(), iid.clone());
+        let (glyph, words, help) = if expanded {
+            (&glyphs::CHEVRON_UP, "Less", "Less")
+        } else {
+            (&glyphs::CHEVRON_DOWN, "Why?", "Why? The captain's context and what each option changes")
+        };
         acts = acts.child(
-            small_button("Why?", ButtonVariant::GhostMuted)
-                .icon(&glyphs::CHEVRON_DOWN)
-                .help("The captain's context and what each option changes")
-                .on_press(move |s: &mut App| s.toggle_need_expanded(&c2, &i2))
-                .build(k)
-                .key(format!("{key}-expand")),
+            icon_action(glyph, words, help).on_press(move |s: &mut App| s.toggle_need_expanded(&c2, &i2)).build(k).key(format!("{key}-expand")),
         );
+    } else {
+        acts = acts.child(row().w(TOGGLE_SLOT_W));
     }
     // A doc's open decisions (`artifact:<id>`): cancel the plan from here too (`decide.rs`).
     if let Some(aid) = crate::decide::decision_item_artifact(&n.item.id) {
-        let (c2, a2, title) = (cid, aid.to_string(), crate::decide::decision_item_title(&n.item.text).to_string());
+        let (c2, a2, title) = (cid.clone(), aid.to_string(), crate::decide::decision_item_title(&n.item.text).to_string());
         acts = acts.child(
             small_button("Cancel plan", ButtonVariant::GhostMuted)
                 .disabled(!s.connected())
@@ -2288,10 +2297,121 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         .child(header_actions(format!("{key}-icons")).children(link).children(thread).children(talk));
     // One line when the tray is wide enough for the question next to its answers (the question
     // takes what is left, at least TRAY_QUESTION_MIN_W); narrower, the answers wrap under it.
-    row()
-        .key(key.clone())
+    // The header is the same whether the row is open or not; opening only adds the body and footer.
+    let header = row()
         .w_full()
         .flex_wrap()
+        .gap(8.0)
+        .center_y()
+        .child(head.w(TRAY_QUESTION_MIN_W).grow(1.0).shrink().min_w(0.0))
+        .child(acts.flex_wrap().shrink().min_w(0.0).child(waited.w(if parked { 96.0 } else { 56.0 }).justify_end()));
+    let mut r = col().key(key.clone()).w_full().gap(4.0).px(6.0).py(2.0).radius(6.0).hover_group().hover_fill(k.c.surface_raised_hover).child(header);
+    if expanded {
+        r = r.children(expanded_body(s, k, n, &key, all, sending));
+    } else {
+        if sending {
+            r = r.child(ui::line(text("Sending…").font(k.ty.small).color(k.c.text_faint)).pl(20.0));
+        }
+        if let Some(e) = quiet.and_then(|p| p.error.clone()) {
+            r = r.child(ui::para(text(e).key(format!("{key}-error")).font(k.ty.small).color(k.c.danger.icon)).pl(20.0));
+        }
+    }
+    r
+}
+
+/// The width the toggle's slot keeps in a row without one (an icon button, small).
+const TOGGLE_SLOT_W: f32 = 28.0;
+
+/// What opening a tray row adds under its unchanged header: the agent's context, what each option
+/// changes, then a footer with only the actions the header does not have (the options it left
+/// out, Open conversation).
+fn expanded_body(s: &App, k: &Kit, n: &needs::Need<'_>, key: &str, all: bool, sending: bool) -> Vec<El> {
+    let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
+    let mut out = Vec::new();
+    if let Some(context) = n.item.context.as_deref() {
+        out.push(
+            col()
+                .key(format!("{key}-context"))
+                .w_full()
+                .shrink()
+                .pl(20.0)
+                .pr(8.0)
+                .child(links::markdown(context.to_string()).style(compact_markdown(k)).selectable(true).build(k)),
+        );
+    }
+    let mut md = String::new();
+    for o in n.item.options.iter().take(4) {
+        if let Some(d) = &o.description {
+            let star = if o.recommended { " (recommended)" } else { "" };
+            md.push_str(&format!("- **{}**{star}: {d}\n", o.label));
+        }
+    }
+    if !md.is_empty() {
+        out.push(
+            col()
+                .key(format!("{key}-descriptions"))
+                .w_full()
+                .shrink()
+                .pl(20.0)
+                .pr(8.0)
+                .child(links::markdown(md).style(compact_markdown(k)).selectable(true).build(k)),
+        );
+    }
+    let first = needs::recommended(n.item).unwrap_or(0);
+    let mut foot = row().key(format!("{key}-footer")).w_full().gap(6.0).pl(20.0).center_y().flex_wrap();
+    let mut any = false;
+    if !all {
+        for (i, o) in n.item.options.iter().enumerate().take(4).filter(|(i, _)| *i != first) {
+            let (c2, i2, label) = (cid.clone(), iid.clone(), o.label.clone());
+            foot = foot.child(
+                small_button(&o.label, ButtonVariant::Outline)
+                    .disabled(sending || !s.connected())
+                    .on_press(move |s: &mut App| s.quick_answer(&c2, &i2, &label))
+                    .build(k)
+                    .key(format!("{key}-opt-{i}")),
+            );
+            any = true;
+        }
+    }
+    if let Some(source) = n.item.source.clone() {
+        let c2 = cid.clone();
+        foot = foot.child(
+            small_button("Open conversation", ButtonVariant::GhostMuted)
+                .icon(&OPEN)
+                .help("The captain's conversation, at the turn that asked this")
+                .on_press(move |s: &mut App| s.open_need_source(&c2, &source))
+                .build(k)
+                .key(format!("{key}-open-conversation")),
+        );
+        any = true;
+    }
+    if any {
+        out.push(foot);
+    }
+    if sending {
+        out.push(ui::line(text("Sending…").font(k.ty.small).color(k.c.text_faint)).pl(20.0));
+    }
+    s.need.as_ref().filter(|p| p.quiet && p.agent_id == n.agent_id && p.item_id == n.item.id).and_then(|p| p.error.clone()).into_iter().for_each(
+        |e| {
+            out.push(ui::para(text(e).key(format!("{key}-error")).font(k.ty.small).color(k.c.danger.icon)).pl(20.0));
+        },
+    );
+    out
+}
+
+/// An answered item on one line: ✓, agent, the muted question (truncated first), then the answer in
+/// green where the buttons were (truncated, full text in its tooltip), the thread chip, the links
+/// and the state.
+fn answered_row(k: &Kit, n: &needs::Need<'_>, key: &str, now: i64, link: Option<El>, talk: Option<El>) -> El {
+    let said = needs::answer_text(n.item);
+    let full = if n.item.elicitation.is_some() {
+        format!("✓ {said} · {}", needs::WAITING_IN_BROWSER)
+    } else {
+        format!("✓ {said} · waiting for {}", n.agent_name)
+    };
+    row()
+        .key(key.to_string())
+        .w_full()
         .gap(8.0)
         .px(6.0)
         .py(2.0)
@@ -2299,8 +2419,37 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         .center_y()
         .hover_group()
         .hover_fill(k.c.surface_raised_hover)
-        .child(head.w(TRAY_QUESTION_MIN_W).grow(1.0).shrink().min_w(0.0))
-        .child(acts.flex_wrap().shrink().min_w(0.0).child(waited.w(if parked { 96.0 } else { 56.0 }).justify_end()))
+        .child(text("✓").font(k.ty.small_medium).color(k.c.success.icon).w(12.0))
+        .child(agent_link(
+            k,
+            format!("{key}-agent"),
+            n.agent_id,
+            n.agent_name,
+            text(n.agent_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(110.0).shrink(),
+        ))
+        .child(
+            ui::line(text(n.item.text.clone()).key(format!("{key}-text")).help(n.item.text.clone()).font(k.ty.small).color(k.c.text_faint))
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(text(full.clone()).key(format!("{key}-answered")).help(full).font(k.ty.small).color(k.c.success.icon).truncate().max_w(260.0).shrink())
+        .children(n.item.thread_id.as_deref().filter(|t| is_work_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
+        .child(header_actions(format!("{key}-icons")).children(link).children(talk))
+        .child(
+            ui::line(
+                text(
+                    crate::activity::secs_since(n.item.asked_at.as_deref(), now)
+                        .filter(|_| false)
+                        .map(crate::activity::waited)
+                        .unwrap_or_else(|| n.state_label(now)),
+                )
+                .font(k.ty.small)
+                .color(k.c.text_faint),
+            )
+            .w(56.0)
+            .justify_end(),
+        )
 }
 
 /// The width a tray row's question keeps before its answers wrap under it.
@@ -2344,11 +2493,9 @@ fn command_acts(s: &App, k: &Kit, n: &needs::Need<'_>, key: &str) -> El {
     .child(park_button(s, k, key, &cid, &iid, n.parked()))
 }
 
+/// A proposed command's card (the exact command, Run / Open in terminal / Decline).
 pub(crate) fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
     let key = format!("need-{}-{}", n.agent_id, n.item.id);
-    let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
-    let quiet = s.need.as_ref().filter(|p| p.quiet && p.agent_id == n.agent_id && p.item_id == n.item.id);
-    let sending = quiet.is_some_and(|p| p.sending);
     // How long an open item has waited (amber when long), as in the compact rows; else its state.
     let waited = crate::activity::secs_since(n.item.asked_at.as_deref(), now).filter(|_| !n.answered());
     let age = waited.map_or_else(|| n.state_label(now), crate::activity::waited);
@@ -2407,150 +2554,6 @@ pub(crate) fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El 
             r = r.child(ui::para(text(e.to_string()).font(k.ty.small).color(k.c.danger.icon)).pl(20.0));
         }
         return r;
-    }
-    if n.answered() {
-        let said = needs::answer_text(n.item);
-        let talk = conversation_action(k, &key, n.agent_id, n.item);
-        return r.child(head("✓", k.c.success.icon, link.into_iter().chain(talk).collect())).child(
-            ui::line(
-                text(if n.item.elicitation.is_some() {
-                    format!("you answered: {said} · {}", needs::WAITING_IN_BROWSER)
-                } else {
-                    format!("you answered: {said} · waiting for {}", n.agent_name)
-                })
-                .font(k.ty.small)
-                .color(k.c.success.icon),
-            )
-            .pl(20.0),
-        );
-    }
-    // Open crew thread as an icon, unless the thread's chip (a thread) already opens it, or
-    // "Open conversation" goes there anyway.
-    let open = n.item.thread_id.clone().filter(|t| !is_work_thread(t) && n.item.source.is_none()).map(|thread| {
-        icon_action(&OPEN, "Open crew", format!("Open crew thread {thread}"))
-            .on_press(move |s: &mut App| s.open_thread(&thread))
-            .build(k)
-            .key(format!("{key}-thread"))
-    });
-    let talk = conversation_action(k, &key, n.agent_id, n.item);
-    r = r.child(head("⚑", k.c.warning.icon, link.into_iter().chain(open).chain(talk).collect()));
-    // Collapsed: one row of answers. Expanded: the agent's context, then each option with
-    // what it changes.
-    let expandable = needs::has_details(n.item);
-    let expanded = expandable && s.need_expanded(n.agent_id, &n.item.id);
-    if expanded && let Some(context) = n.item.context.as_deref() {
-        r = r.child(
-            col()
-                .key(format!("{key}-context"))
-                .w_full()
-                .shrink()
-                .pl(20.0)
-                .pr(8.0)
-                .child(links::markdown(context.to_string()).style(compact_markdown(k)).selectable(true).build(k)),
-        );
-    }
-    let first = needs::recommended(n.item).unwrap_or(0);
-    let option = |i: usize, o: &crate::protocol::NeedsYouOption| {
-        let (c2, i2, label) = (cid.clone(), iid.clone(), o.label.clone());
-        let mut b = small_button(&o.label, if i == first { ButtonVariant::Submit } else { ButtonVariant::Outline })
-            .disabled(sending || !s.connected())
-            .on_press(move |s: &mut App| s.quick_answer(&c2, &i2, &label));
-        if !expanded && let Some(d) = &o.description {
-            b = b.help(d.clone());
-        }
-        b.build(k).key(format!("{key}-opt-{i}"))
-    };
-    let mut acts = row().gap(6.0).pl(20.0).center_y().flex_wrap();
-    // A branch to review (`helm://review/<thread>`): the guided review first (`review.rs`).
-    if let Some(thread) = n.item.link.as_deref().and_then(crate::review::parse_link) {
-        let i2 = iid.clone();
-        acts = acts.child(crate::review::review_button(k, format!("{key}-review"), move |s: &mut App| s.open_review(&thread, Some(i2.clone()))));
-    }
-    if expanded {
-        // Every option in one wrapping row, as collapsed; what each changes in a list under it.
-        let mut opts = row().key(format!("{key}-options")).w_full().gap(6.0).pl(20.0).pr(8.0).center_y().flex_wrap();
-        let mut md = String::new();
-        for (i, o) in n.item.options.iter().enumerate().take(4) {
-            opts = opts.child(option(i, o));
-            if let Some(d) = &o.description {
-                let star = if o.recommended { " (recommended)" } else { "" };
-                md.push_str(&format!("- **{}**{star}: {d}\n", o.label));
-            }
-        }
-        r = r.child(opts);
-        if !md.is_empty() {
-            r = r.child(
-                col()
-                    .key(format!("{key}-descriptions"))
-                    .w_full()
-                    .shrink()
-                    .pl(20.0)
-                    .pr(8.0)
-                    .child(links::markdown(md).style(compact_markdown(k)).selectable(true).build(k)),
-            );
-        }
-    } else {
-        for (i, o) in n.item.options.iter().enumerate().take(4) {
-            acts = acts.child(option(i, o));
-        }
-    }
-    let (c2, i2) = (cid.clone(), iid.clone());
-    let answer = if n.item.options.is_empty() { "Answer…" } else { "Other…" };
-    if needs::allows_text(n.item) || n.item.options.is_empty() || n.item.options.len() > 4 {
-        acts = acts.child(
-            small_button(answer, ButtonVariant::Ghost).on_press(move |s: &mut App| s.open_need(&c2, &i2)).build(k).key(format!("{key}-answer")),
-        );
-    }
-    // A pull request's item (review comments, ready to merge): Review, Checks ↗, Not now (`pulls.rs`).
-    if let Some(pr) = &n.item.pull_request {
-        acts = acts.children(crate::pulls::item_actions(s, k, &key, n.agent_id, pr));
-    }
-    acts = acts.child(park_button(s, k, &key, n.agent_id, &n.item.id, n.parked()));
-    if expandable {
-        let (c2, i2) = (cid.clone(), iid.clone());
-        let (glyph, words, help) = if expanded {
-            (&glyphs::CHEVRON_UP, "Less", "Back to one line")
-        } else {
-            (&glyphs::CHEVRON_DOWN, "Why?", "The captain's context and what each option changes")
-        };
-        acts = acts.child(
-            small_button(words, ButtonVariant::GhostMuted)
-                .icon(glyph)
-                .help(help)
-                .on_press(move |s: &mut App| s.toggle_need_expanded(&c2, &i2))
-                .build(k)
-                .key(format!("{key}-expand")),
-        );
-    }
-    if expanded && let Some(source) = n.item.source.clone() {
-        let c2 = cid.clone();
-        acts = acts.child(
-            small_button("Open conversation", ButtonVariant::GhostMuted)
-                .icon(&OPEN)
-                .help("The captain's conversation, at the turn that asked this")
-                .on_press(move |s: &mut App| s.open_need_source(&c2, &source))
-                .build(k)
-                .key(format!("{key}-open-conversation")),
-        );
-    }
-    // A doc's open decisions (`artifact:<id>`): cancel the plan from here too (`decide.rs`).
-    if let Some(aid) = crate::decide::decision_item_artifact(&n.item.id) {
-        let (c2, a2, title) = (cid.clone(), aid.to_string(), crate::decide::decision_item_title(&n.item.text).to_string());
-        acts = acts.child(
-            small_button("Cancel plan", ButtonVariant::GhostMuted)
-                .disabled(!s.connected())
-                .help("Drop the document's open decisions and tell the captain not to act on them")
-                .on_press(move |s: &mut App| s.cancel_plan_start(&c2, &a2, &title, None))
-                .build(k)
-                .key(format!("{key}-cancel-plan")),
-        );
-    }
-    r = r.child(acts);
-    if sending {
-        r = r.child(ui::line(text("Sending…").font(k.ty.small).color(k.c.text_faint)).pl(20.0));
-    }
-    if let Some(e) = quiet.and_then(|p| p.error.clone()) {
-        r = r.child(ui::para(text(e).key(format!("{key}-error")).font(k.ty.small).color(k.c.danger.icon)).pl(20.0));
     }
     r
 }
@@ -3111,6 +3114,22 @@ mod tests {
     }
 
     /// An agent's name or avatar on a feed row opens that agent's page (as its sidebar row does).
+    #[test]
+    fn expanding_a_tray_row_keeps_its_header_controls_where_they_were() {
+        let keys = ["need-board-n-3-expand", "need-board-n-3-opt-0", "need-board-n-3-park", "need-board-n-3-waited"];
+        let mut rt = scene(crate::sample::needs_context);
+        assert!(rt.state.need_expanded("board", "n-3"));
+        let open: Vec<_> = keys.iter().map(|k| rt.find(k).unwrap_or_else(|| panic!("no {k}"))).collect();
+        assert!(rt.find("need-board-n-3-context").is_some());
+        click(&mut rt, "need-board-n-3-expand");
+        assert!(!rt.state.need_expanded("board", "n-3"));
+        let shut: Vec<_> = keys.iter().map(|k| rt.find(k).unwrap()).collect();
+        // The feed may scroll as the row grows: compare x, and y relative to the toggle.
+        let rel = |v: &[(f32, f32)]| v.iter().map(|p| (p.0, p.1 - v[0].1)).collect::<Vec<_>>();
+        assert_eq!(rel(&open), rel(&shut), "same x and same line open and shut");
+        assert!(rt.find("need-board-n-3-context").is_none());
+    }
+
     #[test]
     fn clicking_an_agent_name_in_the_feed_opens_its_page() {
         let mut rt = scene(crate::sample::feed_cards);
