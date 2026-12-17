@@ -3477,7 +3477,18 @@ pub fn markup_ask(s: &mut App) {
     m.picking = true;
     m.ask = true;
     m.note = rune::TextEdit::new(ASK_QUESTION);
-    m.editing = Some(crate::markup::Editing { target: ask_target() });
+    m.editing = Some(crate::markup::Editing::new(ask_target()));
+}
+
+/// [`markup_ask`] after the marked part of the UI vanished: the outline stays where it was, the
+/// box says it changed since.
+pub fn markup_changed(s: &mut App) {
+    markup_ask(s);
+    s.markup.ask = false;
+    s.markup.note = rune::TextEdit::new("This line reads wrong");
+    if let Some(e) = s.markup.editing.as_mut() {
+        e.gone = true;
+    }
 }
 
 /// The note box for a free rectangle at the window's bottom-left over the sidebar footer (the
@@ -3489,9 +3500,12 @@ pub fn markup_bottom_left(s: &mut App) {
     m.picking = true;
     m.window = [1920.0, 1050.0];
     m.note = rune::TextEdit::new("What is this footer?");
-    m.editing = Some(crate::markup::Editing {
-        target: crate::markup::Target { kind: "area".into(), area: "sidebar".into(), rect: [117.0, 749.0, 504.0, 301.0], ..Default::default() },
-    });
+    m.editing = Some(crate::markup::Editing::new(crate::markup::Target {
+        kind: "area".into(),
+        area: "sidebar".into(),
+        rect: [117.0, 749.0, 504.0, 301.0],
+        ..Default::default()
+    }));
 }
 
 /// A question asked at a pin on the agent view, waiting for Helm's answer (the mode is off).

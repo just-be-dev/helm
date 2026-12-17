@@ -350,22 +350,130 @@ fn capture_runs_after_a_frame_without_the_note_box() {
     let mut s = App::default();
     s.markup.on = true;
     s.markup.picking = true;
-    s.markup.marks.push(Mark { note: "x".into(), target: target("panel"), view: "Settings".into(), shot: 0, ..Default::default() });
-    s.markup.shots.push(Shot { view: crate::markup::view_label(&s), image: None, open: true });
-    s.markup.editing = Some(Editing { target: target("panel") });
-    s.markup.capture = Some(Capture { shot: 0, at: None, running: false });
-    s.markup.send = Some(Send::Waiting);
+    s.markup.editing = Some(Editing::new(target("panel")));
+    s.markup.capture = Some(Capture { at: None, running: false });
     let mut rt = Runtime::new(s, crate::view::view, (900.0, 600.0), Env::new(true, 1.0));
     rt.poll = Some(crate::poll);
     rt.frame(1.0 / 60.0);
-    assert!(rt.find("markup-note").is_none() && rt.find("markup-bar").is_none(), "the screenshot frame shows pins only");
-    assert!(rt.find("markup-pin-1").is_some());
+    assert!(rt.find("markup-note").is_none() && rt.find("markup-bar").is_none(), "the screenshot frame shows the target only");
+    assert!(rt.find("markup-pin-new").is_some() && rt.find("markup-picked").is_some(), "with its outline and pin");
     for _ in 0..4 {
         rt.frame(0.25);
     }
-    // No client (headless): the capture fails, the send goes nowhere, and the state says sending.
+    // No window (headless): the capture fails, and the box opens with that on record.
     assert!(rt.state.markup.capture.is_none());
-    assert_eq!(rt.state.markup.send, Some(Send::Sending));
+    assert!(matches!(rt.state.markup.editing.as_ref().and_then(|e| e.image.as_ref()), Some(Err(_))));
+    assert!(rt.find("markup-note").is_some(), "the box opens once the capture is in");
+}
+
+/// Pick the send button on the agent view and let its capture finish (headless: it fails).
+fn open_box_on_send(rt: &mut Runtime<App>) -> (f32, f32) {
+    rt.key(toggle());
+    settle(rt);
+    let (x, y) = rt.find("composer-send").expect("send button");
+    click(rt, x, y);
+    (x, y)
+}
+
+#[test]
+fn the_box_freezes_its_target_when_it_opens() {
+    let mut rt = app(crate::sample::agent);
+    open_box_on_send(&mut rt);
+    let e = rt.state.markup.editing.clone().expect("the box is open");
+    assert!(e.image.is_some(), "the screenshot was taken as the box opened, not at submit");
+    assert_eq!(e.target.key.as_deref(), Some("composer-send"));
+    assert!(e.view.starts_with("agent"), "{:?}", e.view);
+    // The UI changes before the user is done: another view is shown, the window is resized.
+    let frozen = e.clone();
+    rt.state.view = crate::state::View::Settings;
+    rt.set_viewport((900.0, 500.0), 1.0);
+    settle(&mut rt);
+    type_text(&mut rt, "faint");
+    // Poke the capture slot with a different image: it must not be taken again at submit.
+    rt.state.markup.editing.as_mut().unwrap().image = Some(Ok(vec![1, 2, 3]));
+    rt.key(plain(Key::Enter));
+    settle(&mut rt);
+    let m = &rt.state.markup;
+    assert_eq!(m.marks.len(), 1);
+    assert_eq!(m.marks[0].target, frozen.target, "the target is the one drawn around");
+    assert_eq!(m.marks[0].view, frozen.view, "and the view it was drawn on");
+    assert_eq!(m.shots[m.marks[0].shot].image, Some(Ok(vec![1, 2, 3])), "the image is the box-open capture");
+    assert!(m.capture.is_none(), "submitting takes no screenshot");
+}
+
+#[test]
+fn each_annotation_keeps_its_own_capture() {
+    let mut rt = app(crate::sample::agent);
+    let (x, y) = open_box_on_send(&mut rt);
+    rt.state.markup.editing.as_mut().unwrap().image = Some(Ok(vec![1]));
+    type_text(&mut rt, "one");
+    rt.key(plain(Key::Enter));
+    settle(&mut rt);
+    rt.key(toggle());
+    settle(&mut rt);
+    click(&mut rt, x, y);
+    rt.state.markup.editing.as_mut().unwrap().image = Some(Ok(vec![2]));
+    type_text(&mut rt, "two");
+    rt.key(plain(Key::Enter));
+    settle(&mut rt);
+    let m = &rt.state.markup;
+    assert_eq!(m.marks.len(), 2);
+    assert_ne!(m.marks[0].shot, m.marks[1].shot);
+    assert_eq!(m.shots[m.marks[0].shot].image, Some(Ok(vec![1])));
+    assert_eq!(m.shots[m.marks[1].shot].image, Some(Ok(vec![2])));
+    // Undoing the first keeps the second's.
+    rt.state.markup_remove(0);
+    assert_eq!(rt.state.markup.shots.len(), 1);
+    assert_eq!(rt.state.markup.shots[rt.state.markup.marks[0].shot].image, Some(Ok(vec![2])));
+}
+
+#[test]
+fn the_outline_follows_a_keyed_element_and_keeps_the_hint_when_it_vanishes() {
+    let mut rt = app(crate::sample::agent);
+    open_box_on_send(&mut rt);
+    let before = rt.state.markup.editing.clone().unwrap();
+    assert!(!before.gone && before.live == before.target.rect);
+    // The layout moves: a narrower and shorter window carries the composer along.
+    rt.set_viewport((900.0, 600.0), 1.0);
+    settle(&mut rt);
+    let (x, y) = rt.find("composer-send").expect("the button is still there");
+    let e = rt.state.markup.editing.clone().unwrap();
+    assert!(!e.gone);
+    assert_ne!(e.live, e.target.rect, "the outline moved");
+    assert!(
+        (e.live[0] + e.live[2] / 2.0 - x).abs() < 1.0 && (e.live[1] + e.live[3] / 2.0 - y).abs() < 1.0,
+        "to where the button is: {:?} vs {x},{y}",
+        e.live
+    );
+    assert!(rt.find("markup-changed").is_none());
+    let moved = rt.find("markup-picked").expect("the outline");
+    assert!((moved.0 - (e.live[0] + e.live[2] / 2.0)).abs() < 3.0, "drawn at the new place");
+    // The element leaves: the outline stays at its last place, with the hint.
+    rt.state.markup.editing.as_mut().unwrap().target.key = Some("no-such-key".into());
+    settle(&mut rt);
+    let gone = rt.state.markup.editing.clone().unwrap();
+    assert!(gone.gone && gone.live == e.live, "kept at its last bounds");
+    assert!(rt.find("markup-changed").is_some(), "the hint shows");
+    assert_eq!(gone.target.rect, before.target.rect, "what is sent still names the frozen bounds");
+}
+
+#[test]
+fn a_free_rectangle_rides_the_element_under_its_centre() {
+    let rt = app(crate::sample::agent);
+    let elements = rt.elements();
+    let (x, y) = rt.find("composer-send").unwrap();
+    let r = [x - 5.0, y - 5.0, 10.0, 10.0];
+    let follow = region_anchor(&elements, r);
+    assert!(matches!(follow, Follow::Region { .. }), "{follow:?}");
+    let e = Editing { follow, ..Editing::new(Target { rect: r, ..target("free rectangle") }) };
+    assert_eq!(e.followed(&elements), Some(r), "unmoved");
+    let mut moved = elements.clone();
+    for el in &mut moved {
+        el.rect[1] -= 40.0;
+    }
+    assert_eq!(e.followed(&moved), Some([r[0], r[1] - 40.0, 10.0, 10.0]), "scrolled up 40");
+    moved.clear();
+    assert_eq!(e.followed(&moved), None, "its anchor left");
 }
 
 #[test]

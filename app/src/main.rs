@@ -447,6 +447,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("markup-idle", sample::markup_idle).no_snap(),
     scene("markup-dialog", sample::markup_dialog).size(1180, 760),
     scene("markup-ask", sample::markup_ask).size(1180, 760),
+    scene("markup-changed", sample::markup_changed).size(1180, 760),
     scene("markup-bottom-left", sample::markup_bottom_left).size(1920, 1050),
     scene("markup-ask-waiting", sample::markup_ask_waiting).size(1180, 760),
     scene("markup-ask-answer", sample::markup_ask_answer).size(1180, 760),
