@@ -13,11 +13,16 @@
 //! pins stay in a draft (the bar, with their count) while the app is used as usual, until Add
 //! another or ⇧⌘A picks again, Send or ⌘↩ sends them, or Discard (which asks) drops them.
 //!
-//! Screenshots: one per **shot**, a stretch of picking on one view without scrolling. Each pin
-//! added (re)takes its shot's screenshot right away, so it shows every pin of that shot where it
-//! was put. Scrolling, ⌥, stopping picking or another view ends the shot: its pins are no longer
-//! drawn (their places may have moved) and the next pin starts a new one. The message names the
-//! screenshot of each annotation.
+//! Screenshots: one per annotation, taken **when its note box opens** (the end of the pick or
+//! drag), not when it is added: the box waits out a frame without the bar, box and highlight,
+//! with the target's outline and pin drawn, and the screenshot is kept in the [`Editing`] with the
+//! target's key, path, text, view and bounds, all frozen then. Adding takes the frozen snapshot
+//! plus the note, whatever the UI did meanwhile. While the box is open the outline, pin and box
+//! follow the target ([`Editing::followed`]): a keyed element is found again by its key, a free
+//! rectangle rides the element under its centre (so it scrolls with its container); a target
+//! that is gone stays at its last place with a "changed since you marked it" hint. Only the
+//! outline moves: what is sent stays the frozen snapshot. Once added, a pin is not drawn again
+//! (the app is used and may move): the shot closes. The message names the screenshot of each annotation.
 //!
 //! Picking reads Rune's element list of the last frame (`Tx::read_elements`): [`pick`] takes the
 //! deepest element under the point and walks up to the first that names a part of the UI (an
@@ -131,20 +136,71 @@ pub struct Shot {
     pub open: bool,
 }
 
-/// A screenshot being taken: a frame without the bar, note box and highlight first.
+/// The note box's screenshot being taken: a frame without the bar, note box and highlight first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Capture {
-    pub shot: usize,
     /// When the chrome has faded and the capture runs.
     pub at: Option<f64>,
     /// The capture is under way (off the UI thread).
     pub running: bool,
 }
 
-/// The note box: what it is for (its text is `Markup::note`).
+/// How the note box's outline finds its target again while it is open.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Follow {
+    /// Stays where it was drawn (a free rectangle with nothing under it to follow).
+    #[default]
+    Fixed,
+    /// The picked element, found again by its key (and, when several share it, its chain).
+    Key,
+    /// A free rectangle: it moves as the element under its centre does (`path`, whose `rect` was
+    /// `at` when the rectangle was drawn), so it rides the scroll container it was drawn in.
+    Region { path: String, at: [f32; 4] },
+}
+
+/// The note box: what it is for (its text is `Markup::note`). All of it but `live` and `gone`
+/// is frozen when the box opens, from the UI as it was then: what the user marked is what is sent.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Editing {
     pub target: Target,
+    /// The view (with its open panels) when it was picked ([`view_label`]).
+    pub view: String,
+    pub screen: Option<View>,
+    /// The screenshot taken as the box opened (`None` while it is being taken), with the
+    /// target's outline and pin and without the box.
+    pub image: Option<Result<Vec<u8>, String>>,
+    pub follow: Follow,
+    /// Where the target is now: the outline, pin and note box are drawn here. Its last place
+    /// when it is `gone`.
+    pub live: [f32; 4],
+    /// The target is no longer found (a keyed element that left, or scrolled out of view).
+    pub gone: bool,
+}
+
+impl Editing {
+    pub fn new(target: Target) -> Self {
+        Editing { live: target.rect, target, ..Default::default() }
+    }
+
+    /// The target's place in the elements of the last frame; `None` when it is gone.
+    pub fn followed(&self, elements: &[ElementInfo]) -> Option<[f32; 4]> {
+        let visible = |e: &&ElementInfo| shown(e) && e.visible[2] > 0.0 && e.visible[3] > 0.0;
+        match &self.follow {
+            Follow::Fixed => Some(self.live),
+            Follow::Key => {
+                let key = self.target.key.as_deref()?;
+                let same: Vec<&ElementInfo> = elements.iter().filter(|e| e.key.as_deref() == Some(key)).collect();
+                let by_chain = same.iter().copied().filter(|e| self.target.chain.ends_with(&chain_of(&e.path))).find(visible);
+                let found = by_chain.or_else(|| if same.len() == 1 { Some(same[0]).filter(visible) } else { None });
+                found.map(|e| e.visible)
+            }
+            Follow::Region { path, at } => {
+                let e = elements.iter().find(|e| &e.path == path).filter(|e| shown(e))?;
+                let r = self.target.rect;
+                Some([r[0] + e.rect[0] - at[0], r[1] + e.rect[1] - at[1], r[2], r[3]])
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -862,14 +918,6 @@ impl Markup {
         }
     }
 
-    /// (Re)take shot `i`'s screenshot.
-    fn retake(&mut self, i: usize) {
-        if let Some(s) = self.shots.get_mut(i) {
-            s.image = None;
-            self.capture = Some(Capture { shot: i, at: None, running: false });
-        }
-    }
-
     /// Whether mark `i`'s pin is drawn: its shot is still open, on the view now shown.
     pub fn pinned(&self, i: usize, view: &str) -> bool {
         self.marks.get(i).and_then(|m| self.shots.get(m.shot)).is_some_and(|s| s.open && s.view == view)
@@ -962,7 +1010,11 @@ impl App {
         self.markup = Markup { sent_note: note, session, asks, ..Default::default() };
     }
 
-    fn markup_pick(&mut self, target: Target) {
+    /// A pick or a drag ends: the note box opens, and its target is frozen right now, with its
+    /// screenshot (taken once the box has faded out of the frame, [`Self::markup_poll`]) and the
+    /// view it is on. Later changes to the UI move the outline, never what is sent.
+    fn markup_pick(&mut self, target: Target, follow: Follow) {
+        let (view, screen) = (view_label(self), Some(self.view.clone()));
         let m = &mut self.markup;
         m.confirm_discard = false;
         m.error = None;
@@ -970,36 +1022,31 @@ impl App {
         m.note = TextEdit::new("");
         m.note.focused = true;
         m.ask = false;
-        m.editing = Some(Editing { target });
+        m.editing = Some(Editing { view, screen, follow, ..Editing::new(target) });
+        m.capture = Some(Capture { at: None, running: false });
     }
 
-    /// Enter in the note box: the note becomes a numbered annotation, on the current shot when
-    /// it is still open on this view, else on a new one; its screenshot is (re)taken now.
-    /// Picking stops (one pin is the common case): ⇧⌘A or "Add another" picks the next. The
-    /// shot stays open until its screenshot is in, so the image shows the pin.
+    /// Enter in the note box: the note becomes a numbered annotation with the target and screenshot
+    /// frozen when the box opened (each annotation keeps its own). Picking stops (one pin is the
+    /// common case): ⇧⌘A or "Add another" picks the next. Its shot is closed: the app is used
+    /// from here and may move, so the pin is not drawn again (it is in the screenshot).
     pub fn markup_add(&mut self) {
-        let view = view_label(self);
-        let screen = Some(self.view.clone());
         let m = &mut self.markup;
-        let Some(e) = m.editing.as_ref() else { return };
-        let note = m.note.text.trim().to_string();
-        if note.is_empty() {
+        if m.editing.is_none() {
             return;
         }
-        let target = e.target.clone();
-        m.editing = None;
+        let note = m.note.text.trim().to_string();
+        if note.is_empty() || m.capture.is_some() {
+            return;
+        }
+        let Some(e) = m.editing.take() else { return };
         m.note = TextEdit::new("");
-        let shot = match m.shots.iter().rposition(|s| s.open) {
-            Some(i) if m.shots[i].view == view => i,
-            _ => {
-                m.close_shots();
-                m.shots.push(Shot { view: view.clone(), image: None, open: true });
-                m.shots.len() - 1
-            }
-        };
+        m.close_shots();
+        let image = e.image.unwrap_or_else(|| Err("the screenshot was not taken".into()));
+        m.shots.push(Shot { view: e.view.clone(), image: Some(image), open: false });
+        let shot = m.shots.len() - 1;
         let ask = std::mem::take(&mut m.ask);
-        m.marks.push(Mark { note, ask, screen, target, view, shot });
-        m.retake(shot);
+        m.marks.push(Mark { note, ask, screen: e.screen, target: e.target, view: e.view, shot });
         m.picking = false;
         m.passthrough = false;
         m.hover = None;
@@ -1007,8 +1054,7 @@ impl App {
         m.confirm_discard = false;
     }
 
-    /// Undo: drop mark `i`; its screenshot goes with it when it was the only pin on it, and is
-    /// taken again when its shot is still open (so the image loses the pin too).
+    /// Undo: drop mark `i`; its screenshot goes with it. The other annotations keep theirs.
     pub fn markup_remove(&mut self, i: usize) {
         let m = &mut self.markup;
         if i >= m.marks.len() || m.busy() {
@@ -1022,8 +1068,6 @@ impl App {
                     mk.shot -= 1;
                 }
             }
-        } else if m.shots[shot].open {
-            m.retake(shot);
         }
         if m.marks.is_empty() && !m.picking {
             self.markup_exit();
@@ -1063,6 +1107,7 @@ impl App {
     /// Every frame (`main.rs` `poll`): a screenshot once the pins-only frame is up, the sent note.
     pub fn markup_poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let changed = crate::notice::tick(&mut self.markup.sent_note, now, tx);
+        self.markup_follow(tx);
         let Some(c) = self.markup.capture.clone() else { return changed };
         if c.running {
             return changed;
@@ -1079,34 +1124,51 @@ impl App {
             return changed;
         }
         self.markup.capture = Some(Capture { running: true, ..c.clone() });
-        let (session, shot) = (self.markup.session, c.shot);
+        let session = self.markup.session;
         match self.client.as_ref() {
             // Off the UI thread: a capture can take a few hundred milliseconds.
             Some(client) => {
                 let client = client.clone();
                 std::thread::spawn(move || {
                     let image = capture();
-                    client.post(Box::new(move |s: &mut App, _: &mut Tx| s.markup_captured(session, shot, image)));
+                    client.post(Box::new(move |s: &mut App, _: &mut Tx| s.markup_captured(session, image)));
                 });
             }
-            None => self.markup_captured(session, shot, capture()),
+            None => self.markup_captured(session, capture()),
         }
         true
     }
 
-    /// A screenshot is in (or not): keep it, and send when that was waiting for it.
-    pub fn markup_captured(&mut self, session: u64, shot: usize, image: Result<Vec<u8>, String>) {
+    /// While the note box is open: where its target is now (the outline, pin and box move with
+    /// it), read from the last frame. Only `live` and `gone` change; what is sent does not.
+    fn markup_follow(&mut self, tx: &mut Tx) {
+        let m = &self.markup;
+        if m.capture.is_some() || m.editing.as_ref().is_none_or(|e| e.follow == Follow::Fixed) {
+            return;
+        }
+        let session = m.session;
+        tx.read_elements(move |s: &mut App, elements, _| {
+            if s.markup.session != session || s.markup.capture.is_some() {
+                return;
+            }
+            let Some(e) = s.markup.editing.as_mut() else { return };
+            let now = e.followed(elements);
+            let (live, gone) = (now.unwrap_or(e.live), now.is_none());
+            if (e.live, e.gone) != (live, gone) {
+                (e.live, e.gone) = (live, gone);
+            }
+        });
+    }
+
+    /// The box's screenshot is in (or not): keep it with the frozen target, and open the box.
+    pub fn markup_captured(&mut self, session: u64, image: Result<Vec<u8>, String>) {
         let m = &mut self.markup;
         if m.session != session {
             return;
         }
         m.capture = None;
-        if let Some(s) = m.shots.get_mut(shot) {
-            s.image = Some(image);
-        }
-        // Not picking: the app is used and may scroll, so later pins start a new screenshot.
-        if !m.picking {
-            m.close_shots();
+        if let Some(e) = m.editing.as_mut() {
+            e.image = Some(image);
         }
         if m.send == Some(Send::Waiting) {
             self.markup_deliver();
@@ -1223,9 +1285,10 @@ impl App {
 
     fn markup_hover(&mut self, x: f32, y: f32, tx: &mut Tx) {
         self.markup.pointer = Some([x, y]);
-        if self.markup.editing.is_some() || self.markup.busy() || self.markup.drag.is_some() {
+        if self.markup.busy() || self.markup.drag.is_some() {
             return;
         }
+        // With the box open it only keeps the viewport a wheel scrolls up to date.
         self.markup_rehover(tx);
     }
 
@@ -1247,9 +1310,10 @@ impl App {
     }
 
     /// A wheel over the catcher: it scrolls the app (false: not taken), which ends the shot. The
-    /// page holds still while a note is written or a screenshot taken, so the pick stays put.
+    /// page holds still while a screenshot is taken; with the note box open it scrolls and the
+    /// outline follows its target ([`Editing::followed`]).
     fn markup_wheel(&mut self, tx: &mut Tx) -> bool {
-        if self.markup.busy() || self.markup.editing.is_some() {
+        if self.markup.busy() {
             return true;
         }
         self.markup.close_shots();
@@ -1285,20 +1349,30 @@ impl App {
                         let r = rect_of(a, b);
                         tx.read_elements(move |s: &mut App, elements, _| {
                             s.markup.window = window_size(elements);
-                            s.markup_pick(region(elements, r, &agents, &threads));
+                            let follow = region_anchor(elements, r);
+                            s.markup_pick(region(elements, r, &agents, &threads), follow);
                         });
                     }
                     None => {
                         tx.read_elements(move |s: &mut App, elements, _| {
                             s.markup.window = window_size(elements);
                             if let Some(t) = pick(elements, p[0], p[1], &agents, &threads) {
-                                s.markup_pick(t);
+                                let follow = if t.key.is_some() { Follow::Key } else { Follow::Fixed };
+                                s.markup_pick(t, follow);
                             }
                         });
                     }
                 }
             }
         }
+    }
+}
+
+/// What a free rectangle follows: the element under its centre.
+fn region_anchor(elements: &[ElementInfo], r: [f32; 4]) -> Follow {
+    match under(elements, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0) {
+        Some(i) => Follow::Region { path: elements[i].path.clone(), at: elements[i].rect },
+        None => Follow::Fixed,
     }
 }
 
@@ -1483,18 +1557,21 @@ pub fn layer(s: &App, k: &Kit, _cx: &Cx<App>, out: &mut Vec<El>) {
             layer.push(outline(format!("{PREFIX}drag"), rect_of(a, b), k.c.text_accent, k.c.text_accent.alpha(0.10)));
         }
     }
-    if !capturing && let Some(e) = &m.editing {
-        layer.push(outline(format!("{PREFIX}picked"), e.target.rect, red, red.alpha(0.10)));
+    // The box's target, wherever it is now: in its screenshot too, without the box.
+    if let Some(e) = &m.editing {
+        layer.push(outline(format!("{PREFIX}picked"), e.live, red, red.alpha(0.10)));
     }
     for &i in &pinned {
         let r = m.marks[i].target.rect;
         layer.push(pin(format!("{PREFIX}pin-{}", i + 1), i + 1, r[0], r[1], k));
     }
-    if !capturing {
-        if let Some(e) = &m.editing {
-            layer.push(pin(format!("{PREFIX}pin-new"), m.marks.len() + 1, e.target.rect[0], e.target.rect[1], k));
+    if let Some(e) = &m.editing {
+        layer.push(pin(format!("{PREFIX}pin-new"), m.marks.len() + 1, e.live[0], e.live[1], k));
+        if !capturing {
             layer.push(note_box(s, k, e));
         }
+    }
+    if !capturing {
         layer.push(bar(s, k));
     }
     // While it takes the pointer or a note, the mode is the window's topmost modal: an open
@@ -1525,7 +1602,7 @@ fn hover_label(k: &Kit, h: &Target, window: [f32; 2]) -> El {
 }
 
 fn note_box(s: &App, k: &Kit, e: &Editing) -> El {
-    let r = e.target.rect;
+    let r = e.live;
     let win = s.markup.window;
     let (w, h) = (if win[0] > 0.0 { win[0] } else { s.win_w.max(800.0) }, if win[1] > 0.0 { win[1] } else { 760.0 });
     let [x, y] = place_popover(r, [NOTE_W, NOTE_H], [w, h]);
@@ -1561,6 +1638,7 @@ fn note_box(s: &App, k: &Kit, e: &Editing) -> El {
         .shadow(4.0, 16.0, rune::oklcha(0.0, 0.0, 0.0, 0.3))
         .child(row().w_full().gap(8.0).center_y().child(pick).child(text(what).font(k.ty.small).color(k.c.text_muted).truncate().grow(1.0).shrink()))
         .child(field)
+        .children(e.gone.then(|| text("Changed since you marked it").key(format!("{PREFIX}changed")).font(k.ty.small).color(k.c.text_faint)))
         .child(
             row()
                 .w_full()
