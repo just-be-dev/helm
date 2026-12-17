@@ -203,8 +203,6 @@ pub struct App {
     /// Needs-you items expanded in Orchestrator's strip (context, option descriptions), by
     /// `agent/item`.
     pub needs_expanded: std::collections::HashSet<String>,
-    /// Where the collapsed "Parked" list is open: "tray" (Orchestrator's tray) or an agent id (its pane).
-    pub parked_open: std::collections::HashSet<String>,
     /// The note above the composer (`notice.rs`): "Sent to Board." after an answer, for a few
     /// seconds; an error until dismissed.
     pub notice: Option<crate::notice::Notice>,
@@ -322,7 +320,6 @@ impl Default for App {
             network_retry: Default::default(),
             need: None,
             needs_expanded: Default::default(),
-            parked_open: Default::default(),
             notice: None,
             needs_history: None,
             attachments: Default::default(),
@@ -1537,17 +1534,6 @@ impl App {
         if !self.needs_expanded.remove(&key) {
             self.needs_expanded.insert(key);
         }
-    }
-
-    /// Show or hide the "Parked" list of the tray (`"tray"`) or of an agent's pane (its id).
-    pub fn toggle_parked_open(&mut self, place: &str) {
-        if !self.parked_open.remove(place) {
-            self.parked_open.insert(place.to_string());
-        }
-    }
-
-    pub fn parked_list_open(&self, place: &str) -> bool {
-        self.parked_open.contains(place)
     }
 
     /// Park (`needsYou.park`) or unpark an open item: set aside without answering, no message to
