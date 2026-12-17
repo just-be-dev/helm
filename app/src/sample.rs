@@ -2467,6 +2467,33 @@ pub fn artifact_video_full_notes(s: &mut App) {
     p.notes.show_earlier = true;
 }
 
+/// [`artifact_video_full`] as a chat: comments oldest to newest, a question with its reply, and the
+/// pinned composer with some text under its anchor chip (the frame shown, in its scene).
+pub fn artifact_video_chat(s: &mut App) {
+    artifact_video_full(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.composer = None;
+    p.notes.show_earlier = false;
+    for (i, c) in p.notes.comments.iter_mut().enumerate() {
+        c.created_at = format!("2026-11-24T17:5{i}:00Z");
+    }
+    if let Some(c) = p.notes.comments.iter_mut().find(|c| c.id == "v2") {
+        c.kind = Some("question".into());
+        c.sent_at = Some("2026-11-24T17:55:00Z".into());
+        c.text = "Is this tagline legible on a phone?".into();
+        c.replies = vec![crate::protocol::ArtifactCommentReply {
+            id: "r1".into(),
+            author: "Board".into(),
+            text: "At 390pt wide it renders at about 9pt: too small. I would double it.".into(),
+            at: "2026-11-24T17:56:00Z".into(),
+            ..Default::default()
+        }];
+    }
+    let v = p.video.as_mut().unwrap();
+    v.compose.field = rune::TextEdit::new("Ease this in instead of popping");
+    v.compose.field.focused = true;
+}
+
 /// A video artifact in the panel (`video.rs`): paused at 0:04.00 on the poster (headless runs
 /// have no player), with a pin and a region on this frame, a range on the timeline, a sent
 /// comment folded under them, and the composer open on a new point.
