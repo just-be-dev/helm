@@ -132,3 +132,6 @@ process.stdin.on("end", () => {
 	process.exit(0);
 });
 process.stderr.write(`fake-pi started ${sessionFile}\n`);
+// A Helm extension log line, split across writes (helmd forwards it to its log).
+process.stderr.write("[helm] compaction: fake ");
+process.stderr.write("log line\n");

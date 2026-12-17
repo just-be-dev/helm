@@ -1718,6 +1718,10 @@ export class Supervisor {
 			case "error":
 				if (event.source !== "model") this.log.warn(`${r.id}: ${event.source} error: ${event.message}`);
 				return;
+			case "log":
+				if (event.message.includes("GUARD")) this.log.warn(`${r.id}: ${event.message}`);
+				else this.log.info(`${r.id}: ${event.message}`);
+				return;
 			case "ui":
 				return;
 		}

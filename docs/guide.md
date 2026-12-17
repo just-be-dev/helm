@@ -1940,6 +1940,11 @@ before:
   provider error, a reply that ignores the template twice), Helm stops trying and asks Pi for its
   own compaction at the next idle point past `swapTokens`; the count starts again after any
   compaction.
+- A summary call that has not answered after 5 minutes is given up and counts as a failure.
+- The guard: once the prompt reaches 1.5x `swapTokens` (210k for threads, 240k for agents), Helm
+  compacts at the next turn boundary whatever happened before, even mid-run: the run waits up to
+  3 minutes for a summary. If none comes, Pi compacts when the run ends. `helmd.log` shows it as
+  `compaction: GUARD: …`, next to the other compaction lines of each thread.
 - Pi refuses to compact a session shorter than its own `keepRecentTokens` (20k); only matters
   with very low thresholds (the held summary then waits for the next turn boundary).
 
