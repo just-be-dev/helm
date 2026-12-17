@@ -272,6 +272,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("characters", sample::characters).size(1180, 1400),
     scene("characters-creator", sample::characters_creator),
     scene("agent-settings-character", sample::agent_settings_character),
+    scene("agent-settings-character-phone", sample::agent_settings_character_phone),
     scene("settings-appearance", sample::settings_appearance),
     scene("agents-recent", sample::agents_recent),
     scene("usage-pace", sample::usage_pace),
