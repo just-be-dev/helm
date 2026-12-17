@@ -194,7 +194,7 @@ impl App {
     pub fn character_load(&mut self, id: &str, seed: u64, traits: Traits) {
         let d = self.draft(id);
         d.seed = seed;
-        d.traits = traits;
+        d.traits = Traits { item: avatar::canonical_item(&traits.item).into(), ..traits };
     }
 
     pub fn character_save(&mut self, id: &str) {

@@ -20,7 +20,7 @@ use serde_json::json;
 
 use crate::protocol::AgentDigest;
 use crate::state::App;
-pub use sprite::{BODIES, FACES, HAIRS, PALETTES, Pose, S, Sprite, Traits, fnv};
+pub use sprite::{BODIES, FACES, HAIRS, PALETTES, Pose, S, Sprite, Traits, canonical_item, fnv};
 /// Every hat and item the creator offers (the fallback below keeps its own short lists).
 pub use sprite::{HATS as ALL_HATS, ITEMS as ALL_ITEMS};
 
@@ -76,7 +76,7 @@ impl Spec {
             let o = |v: &Option<String>| v.clone().unwrap_or_default();
             spec.traits = Traits {
                 hat: t.hat.clone(),
-                item: t.item.clone(),
+                item: sprite::canonical_item(&t.item).into(),
                 hue: t.hue as f32,
                 hair: o(&t.hair),
                 face: o(&t.face),
@@ -196,9 +196,9 @@ fn frames(spec: &Spec) -> Rc<Frames> {
             layer(pose(Pose::RightUpBlink), 2.0, 8, 0b1000_0000, 0.0, 4.0),
         ]
     } else {
-        let rest = sprite::sprite(&spec.name, spec.seed, t, Pose::Rest);
-        let low = Rc::new(runs(&sprite::bob(&rest)));
-        vec![layer(Rc::new(runs(&rest)), 2.0, 2, 0b01, 1.0, 2.0), layer(low, 2.0, 2, 0b10, 0.0, 2.0)]
+        let rest = Rc::new(runs(&sprite::sprite(&spec.name, spec.seed, t, Pose::Rest)));
+        let low = Rc::new(runs(&sprite::sprite_low(&spec.name, spec.seed, t, Pose::Rest)));
+        vec![layer(rest, 2.0, 2, 0b01, 1.0, 2.0), layer(low, 2.0, 2, 0b10, 0.0, 2.0)]
     };
     let f = Rc::new(Frames { layers });
     FRAMES.with_borrow_mut(|m| m.insert(key, f.clone()));

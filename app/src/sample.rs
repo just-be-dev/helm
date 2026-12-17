@@ -4120,6 +4120,21 @@ pub fn agent_settings_character(s: &mut App) {
     s.characters.traits.hat = "wizard".into();
 }
 
+/// The creator for warp's character (hard hat, shades, slim, classic, seed 26) holding the phone, working.
+pub fn agent_settings_character_phone(s: &mut App) {
+    agent_settings_character(s);
+    s.characters.seed = 26;
+    s.characters.working = true;
+    s.characters.traits = crate::avatar::Traits {
+        hat: "hardhat".into(),
+        item: "phone".into(),
+        hue: 190.0,
+        face: "shades".into(),
+        body: "slim".into(),
+        ..Default::default()
+    };
+}
+
 /// Settings opened at Appearance: the avatar style and the Characters… entry.
 pub fn settings_appearance(s: &mut App) {
     settings(s);

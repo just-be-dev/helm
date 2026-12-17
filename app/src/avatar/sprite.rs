@@ -38,8 +38,8 @@ pub const HATS: &[&str] = &[
 pub const HAIRS: &[&str] = &["", "black", "brown", "chestnut", "blonde", "ginger", "silver", "pink", "blue", "green"];
 pub const FACES: &[&str] = &["", "happy", "blush", "sleepy", "glasses", "shades", "eyepatch", "mustache", "beard"];
 pub const ITEMS: &[&str] = &[
-    "none", "tie", "gem", "star", "heart", "badge", "gear", "cube", "rune", "wheel", "scroll", "laptop", "wrench", "mic", "coffee", "book", "flower",
-    "lantern", "wand", "sword",
+    "none", "tie", "gem", "star", "heart", "badge", "gear", "cube", "rune", "wheel", "scroll", "phone", "handheld", "wrench", "mic", "coffee",
+    "book", "flower", "lantern", "wand", "sword",
 ];
 pub const BODIES: &[&str] = &["", "slim", "broad", "robe", "cape", "robot"];
 pub const PALETTES: &[&str] = &["", "pastel", "neon", "earth", "night", "mono"];
@@ -126,12 +126,24 @@ const fn rgb(r: u8, g: u8, b: u8) -> Rgba {
     [r, g, b, 255]
 }
 
-struct Grid([[Option<Rgba>; S]; S]);
+/// A layer of pixels. `dy` moves everything drawn into it down; `lost` counts the pixels that
+/// fell off the canvas (a bug for the item layer: the tests keep it at 0).
+struct Grid {
+    px: [[Option<Rgba>; S]; S],
+    dy: i32,
+    lost: usize,
+}
 impl Grid {
+    fn new(dy: i32) -> Grid {
+        Grid { px: [[None; S]; S], dy, lost: 0 }
+    }
     /// One unmirrored pixel.
     fn one(&mut self, x: i32, y: i32, c: Rgba) {
+        let y = y + self.dy;
         if (0..S as i32).contains(&x) && (0..S as i32).contains(&y) {
-            self.0[y as usize][x as usize] = Some(c);
+            self.px[y as usize][x as usize] = Some(c);
+        } else {
+            self.lost += 1;
         }
     }
     /// An inclusive rectangle given on the left half, mirrored onto the right.
@@ -155,6 +167,39 @@ impl Grid {
 
 /// The character of `name` with `seed` and `traits`, in `pose`.
 pub fn sprite(name: &str, seed: u64, t: &Traits, pose: Pose) -> Sprite {
+    parts(name, seed, t, pose, false).sprite
+}
+
+/// The idle bob's low frame: the figure one pixel down, the feet (the last two rows) where they
+/// were, and the item carried down with the hand, drawn on top of the legs.
+pub fn sprite_low(name: &str, seed: u64, t: &Traits, pose: Pose) -> Sprite {
+    parts(name, seed, t, pose, true).sprite
+}
+
+/// A frame with the item layer kept apart, for the tests.
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct Parts {
+    pub sprite: Sprite,
+    /// The item's pixels as drawn (before the outline), `None` where it draws nothing.
+    pub item: [[Option<Rgba>; S]; S],
+    /// Item pixels that fell off the canvas.
+    pub item_lost: usize,
+}
+
+/// The item an older saved choice stands for: the laptop became the phone.
+pub fn canonical_item(item: &str) -> &str {
+    match item {
+        "laptop" => "phone",
+        other => other,
+    }
+}
+
+/// The last row an item may use in the rest frame: the torso ends at row 13, the legs start at
+/// 14, and the low frame carries the item one row down.
+#[cfg(test)]
+pub const ITEM_LAST_ROW: usize = 12;
+
+fn parts(name: &str, seed: u64, t: &Traits, pose: Pose, low: bool) -> Parts {
     let mut r = Rng(fnv(name) ^ seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
     let skin = r.pick(&[(28.0, 0.55, 0.78), (25.0, 0.5, 0.66), (22.0, 0.45, 0.5), (20.0, 0.4, 0.36), (35.0, 0.6, 0.84)]);
     let skin = hsl(skin.0, skin.1, skin.2);
@@ -193,8 +238,9 @@ pub fn sprite(name: &str, seed: u64, t: &Traits, pose: Pose) -> Sprite {
     let gold = rgb(245, 200, 70);
     let white = rgb(245, 245, 245);
     let ink = rgb(24, 20, 40);
-    let mut g = Grid([[None; S]; S]);
-    let (hat, item) = (t.hat.as_str(), t.item.as_str());
+    let mut g = Grid::new(0);
+    let mut ig = Grid::new(low as i32);
+    let (hat, item) = (t.hat.as_str(), canonical_item(&t.item));
 
     // Legs, torso, head (head rows 3-8, body 9-13, legs 14-15). The arms sit outside the torso.
     let (tx, arm) = match body {
@@ -471,103 +517,139 @@ pub fn sprite(name: &str, seed: u64, t: &Traits, pose: Pose) -> Sprite {
     match item {
         "tie" => {
             if hat == "spiky" {
-                g.rect(4, 9, 6, 13, white);
+                ig.rect(4, 9, 6, 12, white);
             }
-            g.rect(7, 9, 7, 12, accent_d);
+            ig.rect(7, 9, 7, 12, accent_d);
         }
         "gem" => {
-            g.rect(7, 10, 7, 11, accent_l);
-            g.one(7, 10, white);
+            ig.rect(7, 10, 7, 11, accent_l);
+            ig.one(7, 10, white);
         }
         "wheel" => {
-            g.rect(6, 10, 7, 11, gold);
-            g.one(7, 10, accent_d);
-            g.one(8, 10, accent_d);
+            ig.rect(6, 10, 7, 11, gold);
+            ig.one(7, 10, accent_d);
+            ig.one(8, 10, accent_d);
         }
         "rune" => {
-            g.rect(7, 10, 7, 12, accent_l);
-            g.one(6, 11, accent_l);
-            g.one(9, 11, accent_l);
+            ig.rect(7, 10, 7, 12, accent_l);
+            ig.one(6, 11, accent_l);
+            ig.one(9, 11, accent_l);
         }
         "star" => {
-            g.rect(7, 10, 7, 11, gold);
-            g.one(6, 10, gold);
-            g.one(9, 10, gold);
+            ig.rect(7, 10, 7, 11, gold);
+            ig.one(6, 10, gold);
+            ig.one(9, 10, gold);
         }
         "cube" => {
-            g.rect(6, 10, 7, 12, accent_l);
-            g.rect(6, 10, 7, 10, white);
-            g.one(9, 11, accent_d);
+            ig.rect(6, 10, 7, 12, accent_l);
+            ig.rect(6, 10, 7, 10, white);
+            ig.one(9, 11, accent_d);
         }
         "gear" => {
-            g.rect(6, 10, 7, 12, metal);
-            g.one(7, 11, metal_d);
-            g.one(8, 11, metal_d);
+            ig.rect(6, 10, 7, 12, metal);
+            ig.one(7, 11, metal_d);
+            ig.one(8, 11, metal_d);
         }
         "wrench" => {
-            g.rect(0, 8, 1, 8, metal);
-            g.one(0, 8, metal_d);
-            g.one(15, 8, metal_d);
-            g.rect(1, 9, 1, 12, metal_d);
+            ig.rect(0, 8, 1, 8, metal);
+            ig.one(0, 8, metal_d);
+            ig.one(15, 8, metal_d);
+            ig.rect(1, 9, 1, 12, metal_d);
         }
         "scroll" => {
-            g.rect(6, 11, 7, 13, rgb(235, 215, 160));
-            g.one(6, 11, rgb(180, 150, 90));
-            g.one(9, 11, rgb(180, 150, 90));
+            ig.rect(6, 10, 7, 12, rgb(235, 215, 160));
+            ig.one(6, 10, rgb(180, 150, 90));
+            ig.one(9, 10, rgb(180, 150, 90));
         }
         "mic" => {
-            g.rect(1, 9, 1, 12, rgb(60, 60, 70));
-            g.one(1, 8, accent_l);
-            g.one(14, 8, accent_l);
-            g.one(1, 7, accent_l);
-            g.one(14, 7, accent_l);
+            ig.rect(1, 9, 1, 12, rgb(60, 60, 70));
+            ig.one(1, 8, accent_l);
+            ig.one(14, 8, accent_l);
+            ig.one(1, 7, accent_l);
+            ig.one(14, 7, accent_l);
         }
         "heart" => {
             let red = rgb(230, 60, 80);
-            g.rect(6, 10, 6, 10, red);
-            g.rect(6, 11, 7, 11, red);
-            g.rect(7, 12, 7, 12, red);
+            ig.rect(6, 10, 6, 10, red);
+            ig.rect(6, 11, 7, 11, red);
+            ig.rect(7, 12, 7, 12, red);
         }
         "badge" => {
-            g.block(5, 10, 6, 11, gold);
-            g.one(5, 12, accent_l);
-            g.one(6, 12, accent_d);
+            ig.block(5, 10, 6, 11, gold);
+            ig.one(5, 12, accent_l);
+            ig.one(6, 12, accent_d);
         }
-        "laptop" => {
-            g.rect(5, 11, 7, 12, metal);
-            g.rect(4, 13, 7, 13, metal_d);
-            g.rect(7, 11, 7, 11, white);
+        "phone" => {
+            // Held up in front of the chest, the screen glowing; the working frames flicker it and tap
+            // the thumb.
+            let (case, glow, dim) = (rgb(48, 54, 74), rgb(150, 235, 255), rgb(70, 160, 205));
+            let tap = matches!(pose, Pose::RightUp | Pose::RightUpBlink);
+            let screen = if matches!(pose, Pose::LeftUp | Pose::RightUpBlink) { dim } else { glow };
+            ig.block(9, 8, 12, 12, case);
+            ig.block(10, 9, 11, 11, screen);
+            if pose == Pose::LeftUp {
+                ig.one(10, 10, white);
+            }
+            // The hand under the phone, and the thumb on the screen's edge.
+            ig.block(9, 12, 10, 12, skin);
+            if tap {
+                ig.one(10, 11, skin);
+            } else {
+                ig.one(9, 11, skin);
+            }
+        }
+        "handheld" => {
+            // A game console held in both hands in front of the chest; the working frames press the
+            // buttons and flicker the screen.
+            let (case, glow, dim) = (rgb(48, 54, 74), rgb(150, 235, 255), rgb(70, 160, 205));
+            let frame = match pose {
+                Pose::Rest => 0,
+                Pose::LeftUp => 1,
+                Pose::RightUp => 2,
+                Pose::RightUpBlink => 3,
+            };
+            ig.block(5, 9, 10, 12, case);
+            ig.block(7, 10, 8, 11, if frame == 3 { dim } else { glow });
+            if frame == 1 {
+                ig.one(7, 10, white);
+            }
+            ig.one(6, 10, if frame == 1 { white } else { metal });
+            ig.one(6, 11, metal);
+            ig.one(9, 10, if frame == 2 { white } else { rgb(240, 90, 100) });
+            ig.one(9, 11, if frame == 3 { white } else { gold });
+            ig.block(4, 11, 4, 12, skin);
+            ig.block(11, 11, 11, 12, skin);
         }
         "coffee" => {
-            g.block(14, 11, 15, 13, white);
-            g.block(14, 11, 15, 11, rgb(110, 70, 40));
+            ig.block(14, 10, 15, 12, white);
+            ig.block(14, 10, 15, 10, rgb(110, 70, 40));
         }
         "book" => {
-            g.block(0, 10, 1, 13, rgb(170, 60, 50));
-            g.block(1, 10, 1, 13, rgb(240, 230, 210));
+            ig.block(0, 9, 1, 12, rgb(170, 60, 50));
+            ig.block(1, 9, 1, 12, rgb(240, 230, 210));
         }
         "flower" => {
             let petal = rgb(250, 150, 190);
-            g.block(14, 9, 14, 12, rgb(80, 160, 80));
-            g.block(13, 7, 15, 7, petal);
-            g.block(14, 6, 14, 8, petal);
-            g.one(14, 7, gold);
+            ig.block(14, 9, 14, 12, rgb(80, 160, 80));
+            ig.block(13, 7, 15, 7, petal);
+            ig.block(14, 6, 14, 8, petal);
+            ig.one(14, 7, gold);
         }
         "lantern" => {
-            g.block(14, 10, 15, 12, rgb(255, 214, 110));
-            g.block(14, 9, 15, 9, metal_d);
-            g.block(14, 13, 15, 13, metal_d);
+            ig.block(14, 9, 15, 11, rgb(255, 214, 110));
+            ig.block(14, 8, 15, 8, metal_d);
+            ig.block(14, 12, 15, 12, metal_d);
         }
         "wand" => {
-            g.block(14, 7, 14, 12, rgb(90, 60, 40));
-            g.block(13, 5, 15, 5, gold);
-            g.block(14, 4, 14, 6, gold);
+            ig.block(14, 7, 14, 12, rgb(90, 60, 40));
+            ig.block(13, 5, 15, 5, gold);
+            ig.block(14, 4, 14, 6, gold);
         }
         "sword" => {
-            g.block(14, 2, 14, 10, metal);
-            g.one(14, 2, white);
-            g.block(13, 11, 15, 11, gold);
-            g.one(14, 12, rgb(110, 70, 40));
+            ig.block(14, 2, 14, 10, metal);
+            ig.one(14, 2, white);
+            ig.block(13, 11, 15, 11, gold);
+            ig.one(14, 12, rgb(110, 70, 40));
         }
         _ => {}
     }
@@ -576,7 +658,29 @@ pub fn sprite(name: &str, seed: u64, t: &Traits, pose: Pose) -> Sprite {
             g.one(x, y, lid);
         }
     }
-    outline(g.0)
+    let mut fig = g.px;
+    if low {
+        // The idle bob: everything above the legs one row down, the legs where they were.
+        let mut px = [[None; S]; S];
+        px[1..S - 1].copy_from_slice(&fig[..S - 2]);
+        for (row, feet) in px[S - 2..].iter_mut().zip(&fig[S - 2..]) {
+            for (p, f) in row.iter_mut().zip(feet) {
+                if f.is_some() {
+                    *p = *f;
+                }
+            }
+        }
+        fig = px;
+    }
+    // The item layer goes on last: over the body, the arms and the legs.
+    for (row, item) in fig.iter_mut().zip(&ig.px) {
+        for (p, i) in row.iter_mut().zip(item) {
+            if i.is_some() {
+                *p = *i;
+            }
+        }
+    }
+    Parts { sprite: outline(fig), item: ig.px, item_lost: ig.lost }
 }
 
 /// A dark one-pixel outline around the figure.
@@ -597,20 +701,6 @@ fn outline(p: [[Option<Rgba>; S]; S]) -> Sprite {
         }
     }
     Sprite { px: out }
-}
-
-/// The idle bob's low frame: the body one pixel down, the feet (the last two rows) where they were.
-pub fn bob(base: &Sprite) -> Sprite {
-    let mut px = [[None; S]; S];
-    px[1..S - 1].copy_from_slice(&base.px[..S - 2]);
-    for (row, feet) in px[S - 2..].iter_mut().zip(&base.px[S - 2..]) {
-        for (p, f) in row.iter_mut().zip(feet) {
-            if f.is_some() {
-                *p = *f;
-            }
-        }
-    }
-    Sprite { px }
 }
 
 #[cfg(test)]
@@ -660,15 +750,82 @@ mod tests {
     }
 
     #[test]
-    fn rest_pose_is_mirrored_and_bob_keeps_the_feet() {
+    fn rest_pose_is_mirrored_and_the_low_frame_keeps_the_feet() {
         let a = sprite("bark", 3, &traits("dogears", "gem"), Pose::Rest);
         for row in a.px {
             for x in 0..S {
                 assert_eq!(row[x].is_some(), row[S - 1 - x].is_some());
             }
         }
-        let b = bob(&a);
-        assert_eq!(b.px[S - 1], a.px[S - 1]);
-        assert_eq!(b.px[1], a.px[0]);
+        let b = sprite_low("bark", 3, &traits("dogears", "none"), Pose::Rest);
+        let c = sprite("bark", 3, &traits("dogears", "none"), Pose::Rest);
+        assert_eq!(b.px[S - 1], c.px[S - 1]);
+        assert_eq!(b.px[1], c.px[0]);
+    }
+
+    const POSES: [Pose; 4] = [Pose::Rest, Pose::LeftUp, Pose::RightUp, Pose::RightUpBlink];
+
+    /// Every item in every body, pose and frame, as `parts` draws it.
+    fn every_item_frame(mut f: impl FnMut(&str, &str, Pose, bool, &Parts)) {
+        for item in ITEMS {
+            for body in BODIES {
+                for pose in POSES {
+                    for low in [false, true] {
+                        let t = Traits { body: body.to_string(), ..traits("hair", item) };
+                        f(item, body, pose, low, &parts("x", 1, &t, pose, low));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_old_laptop_is_the_phone() {
+        assert_eq!(canonical_item("laptop"), "phone");
+        assert_eq!(canonical_item("gear"), "gear");
+        for pose in POSES {
+            assert_eq!(sprite("x", 1, &traits("hair", "laptop"), pose), sprite("x", 1, &traits("hair", "phone"), pose));
+        }
+        assert!(!ITEMS.contains(&"laptop"));
+    }
+
+    #[test]
+    fn no_item_pixel_leaves_the_canvas_in_any_frame() {
+        every_item_frame(|item, body, pose, low, p| {
+            assert_eq!(p.item_lost, 0, "{item} on {body}, {pose:?}, low {low}");
+            // The item stays above the legs (rows 14, 15), with the low frame's one row down too.
+            for (y, row) in p.item.iter().enumerate() {
+                assert!(row.iter().all(|c| c.is_none()) || y <= ITEM_LAST_ROW + low as usize, "{item} reaches row {y}");
+            }
+        });
+    }
+
+    #[test]
+    fn the_item_is_drawn_after_the_legs() {
+        // The hand-held items cover the torso, and the arms and legs under them: wherever the item draws,
+        // the sprite shows the item's colour, in the rest frame and in the low one.
+        every_item_frame(|item, body, pose, low, p| {
+            for (y, row) in p.item.iter().enumerate() {
+                for (x, c) in row.iter().enumerate() {
+                    if c.is_some() {
+                        assert_eq!(p.sprite.px[y][x], *c, "{item} on {body} at {x},{y}, {pose:?}, low {low}");
+                    }
+                }
+            }
+        });
+        // The low frame carries the item down with the figure; the feet stay.
+        let t = traits("hair", "phone");
+        let (rest, low) = (parts("x", 1, &t, Pose::Rest, false), parts("x", 1, &t, Pose::Rest, true));
+        assert_eq!(low.item[1..], rest.item[..S - 1]);
+    }
+
+    #[test]
+    fn the_working_frames_animate_the_handhelds() {
+        for item in ["phone", "handheld"] {
+            let t = traits("hair", item);
+            for (a, b) in [(Pose::Rest, Pose::LeftUp), (Pose::LeftUp, Pose::RightUp), (Pose::RightUp, Pose::RightUpBlink)] {
+                assert_ne!(parts("x", 1, &t, a, false).item, parts("x", 1, &t, b, false).item, "{item} {a:?} vs {b:?}");
+            }
+        }
     }
 }
