@@ -2616,6 +2616,7 @@ starts it.
 | `dispatch.respond { dialogId, answer }` | Answer a dialog Orchestrator asked (`/agent new` fields, `/agent delete` confirmation, starting a new session). |
 | `dispatch.new` | Start a new Orchestrator session (Pi's `new_session`; Orchestrator asks to confirm through a dialog). The app no longer offers it; kept for other clients. |
 | `dispatch.stop` | Stop the hosted Orchestrator process (`helm orchestrator stop`, to hand the session to the terminal). |
+| `dispatch.seen { until? }` | Where the user last caught up with the feed (`dispatch/seen.json`: `until`, the newest entry they had in front of them, and `at`, when). With `until` the app moves it first (`until` never goes back). Per machine, like the session it marks. |
 | `dispatch.subscribe` / `dispatch.unsubscribe` | Stream `dispatch.event` notifications to this connection. |
 
 `dispatch.event` notifications are **not** written to `events.jsonl` (they are a live view of one

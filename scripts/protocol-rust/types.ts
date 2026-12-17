@@ -39,6 +39,7 @@ export const ROOTS: readonly string[] = [
 	"DispatchStateResult",
 	"DispatchHostState",
 	"DispatchReadResult",
+	"DispatchSeenResult",
 	// artifacts and outputs
 	"ArtifactListResult",
 	"ArtifactGetResult",

@@ -718,6 +718,81 @@ pub fn feed_flagged(s: &mut App) {
         Some(crate::protocol::NeedsYouSource { thread_id: "board-agent".into(), entry_id: Some("a12".into()), reply_seq: Some(88.0) });
 }
 
+/// Older days fold to one line each (`days.rs`): `feed` plus three earlier days. Two days ago
+/// Ops merged two PRs; three days ago Board's reply raised a question that still waits, so that
+/// exchange stays out under its day's line ("1 needs you"); four days ago is opened by a click.
+/// Yesterday folds too: the user has seen it (`seen.rs`, the mark after today's first talk).
+pub fn feed_days(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    feed(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let day = 86_400;
+    let talk = |id: &str, at: i64, agent: &str, name: &str, ask: &str, answer: &str, seq: i64| {
+        json!([
+            { "entryId": format!("{id}u"), "timestamp": ago(at), "role": "helm", "customType": "helm-routed", "text": "→",
+              "details": { "messageId": format!("m{id}"), "text": ask, "agentId": agent, "agentName": name, "step": "address", "delivery": "queue" } },
+            { "entryId": format!("{id}r"), "timestamp": ago(at - 120), "role": "helm", "customType": "helm-reply", "text": "…",
+              "details": { "agentId": agent, "agentName": name, "threadId": format!("{agent}-agent"), "seq": seq, "inReplyTo": format!("m{id}"), "text": answer } }
+        ])
+    };
+    let mut more: Vec<DispatchItem> = Vec::new();
+    let mut add = |v: serde_json::Value| more.extend(serde_json::from_value::<Vec<DispatchItem>>(v).unwrap());
+    add(talk("d2a", 2 * day + 9000, "ops", "Ops", "bump node to 24 in CI", "Done: ops-3 opened acme/shop#41 and it merged green.", 40));
+    add(talk("d2b", 2 * day + 7000, "ops", "Ops", "and the runner images?", "Rebuilt; acme/shop#42 merged.", 41));
+    add(talk("d2c", 2 * day + 5000, "docs", "Docs", "@docs draft the 0.2 install guide", "Started docs-2 on the install guide.", 30));
+    add(talk(
+        "d3a",
+        3 * day + 8000,
+        "board",
+        "Board",
+        "can refunds skip the second approver?",
+        "Only with a policy change: refunds over $500 need two approvers today. Should I change it?",
+        70,
+    ));
+    add(talk("d3b", 3 * day + 6000, "board", "Board", "what's the refund volume?", "About 40 a week, 3 over $500.", 71));
+    add(talk("d4a", 4 * day + 8000, "docs", "Docs", "@docs where's the style guide?", "`docs/style.md`; the voice section is new.", 20));
+    add(talk("d4b", 4 * day + 7000, "ops", "Ops", "is staging up?", "Yes, since 9:40.", 30));
+    more.append(&mut s.items);
+    more.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+    s.items = more;
+    let pr = |n: u32| {
+        json!({ "repo": "acme/shop", "number": n, "url": format!("https://github.com/acme/shop/pull/{n}"), "via": "gh",
+                "state": "merged", "attention": "merged", "registeredAt": ago(2 * day + 9000), "closedAt": ago(2 * day + 7100) })
+    };
+    let status = s.status.as_mut().expect("feed() sets status");
+    if let Some(ops) = status.agents.iter_mut().find(|c| c.agent_id == "ops") {
+        ops.digest.pull_requests = serde_json::from_value(json!([pr(41), pr(42)])).unwrap();
+    }
+    if let Some(board) = status.agents.iter_mut().find(|c| c.agent_id == "board") {
+        board.digest.needs_you.push(
+            serde_json::from_value(json!({ "id": "n9", "text": "Change the refund policy so one approver can sign off refunds over $500?",
+                "askedAt": ago(3 * day + 7880), "source": { "threadId": "board-agent", "replySeq": 70 },
+                "options": [{ "label": "Yes, one approver" }, { "label": "Keep two" }] }))
+            .unwrap(),
+        );
+    }
+    let seen = crate::protocol::DispatchSeen { until: ago(4250), at: ago(4200) };
+    s.seen.anchor = Some(seen);
+    s.seen.visit_at = now;
+    s.seen.dismissed = true;
+    if let Some(d) = crate::feed::day_of(&ago(4 * day + 8000), crate::feed::local_offset()) {
+        s.feed.toggle_open(&crate::days::key(d));
+    }
+}
+
+/// "Since you left" (`seen.rs`): the user last looked 1h 10m ago, right after Docs's changelog
+/// reply; the line sits above Board's checkout talk, with what came since (3 exchanges, Board's
+/// merge question). Yesterday, seen, is one line.
+pub fn feed_since(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    feed(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    s.seen.anchor = Some(crate::protocol::DispatchSeen { until: ago(4250), at: ago(4200) });
+    s.seen.visit_at = now;
+}
+
 /// An open question (DESIGN.md "Open questions"): Board answered "Checking with a crew thread"
 /// and the question waits on `board-7`; a later talk with Docs sits below it.
 pub fn feed_question(s: &mut App) {

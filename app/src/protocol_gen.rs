@@ -727,6 +727,21 @@ pub struct DispatchReadResult {
     pub reset: bool,
 }
 
+/// `DispatchSeen`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DispatchSeen {
+    pub until: String,
+    pub at: String,
+}
+
+/// `DispatchSeenResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DispatchSeenResult {
+    pub seen: Option<DispatchSeen>,
+}
+
 /// `DispatchStateResult`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]

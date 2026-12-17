@@ -259,6 +259,30 @@ export const DispatchStopResult = MutableStruct({
 }).annotate({ identifier: "DispatchStopResult" });
 export interface DispatchStopResult extends Schema.Schema.Type<typeof DispatchStopResult> {}
 
+/**
+ * Where the user last caught up with the Orchestrator feed (`dispatch/seen.json`, this machine only,
+ * like the session it marks). The app moves it while the feed is in front of the user; its "Since
+ * you left" divider sits after `until`.
+ */
+export const DispatchSeen = MutableStruct({
+	/** The time of the newest feed entry the user had in front of them (ISO). */
+	until: Schema.String,
+	/** When that was (ISO): the moment they last looked. */
+	at: Schema.String,
+}).annotate({ identifier: "DispatchSeen" });
+export interface DispatchSeen extends Schema.Schema.Type<typeof DispatchSeen> {}
+
+/** Read the mark; with `until`, move it there first (never back: an older `until` changes nothing). */
+export const DispatchSeenParams = MutableStruct({
+	until: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "DispatchSeenParams" });
+export interface DispatchSeenParams extends Schema.Schema.Type<typeof DispatchSeenParams> {}
+export const DispatchSeenResult = MutableStruct({
+	/** None until the user first looked. */
+	seen: Schema.optionalKey(DispatchSeen),
+}).annotate({ identifier: "DispatchSeenResult" });
+export interface DispatchSeenResult extends Schema.Schema.Type<typeof DispatchSeenResult> {}
+
 export const DispatchSubscribeParams = MutableStruct({}).annotate({ identifier: "DispatchSubscribeParams" });
 export type DispatchSubscribeParams = typeof DispatchSubscribeParams.Type;
 export const DispatchSubscribeResult = MutableStruct({

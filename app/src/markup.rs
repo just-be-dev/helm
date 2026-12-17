@@ -271,6 +271,7 @@ const KINDS: &[(&str, &str)] = &[
     ("footer", "sidebar footer"),
     ("toolbar", "toolbar"),
     ("feed-day-", "Orchestrator feed: day"),
+    ("feed-since", "Orchestrator feed: since you left"),
     ("feed-items", "Orchestrator feed"),
     ("feed-", "Orchestrator feed item"),
     ("item-", "Orchestrator transcript message"),
