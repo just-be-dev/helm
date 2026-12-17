@@ -9,6 +9,10 @@ import json, sys
 ALLOW = [
     ("*", "grid-cell", "*"),       # rune-kit tables scroll horizontally past their viewport
     ("*", "column-header", "*"),
+    # A document's table too wide for a narrow panel keeps its columns' longest words and scrolls
+    # sideways inside its frame (`fullscreen::doc_width`).
+    ("artifact-tables", "cell", "*"),
+    ("artifact-tables-full", "cell", "*"),
     ("*", "splitter", "*"),
     ("*", "radio-group", "Range"),  # Costs range tabs: a segmented control wider than a narrow pane
     ("*", "radio-group", "Provider"),  # Profiles provider tabs, same

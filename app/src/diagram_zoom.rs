@@ -289,7 +289,18 @@ pub fn zoomable(md: rune_kit::Markdown, s: &App, k: &Kit, scope: &str) -> rune_k
     let notes = crate::annotate::node::NodeNotes::of(s);
     // Fit means the whole diagram: the default 60% floor cropped a wide flowchart's sides at
     // fit, with no way to pan to them. Zoom gives the detail back.
-    md.style(rune_kit::markdown::MarkdownStyle::from_kit(k).diagram_min_scale(0.0)).diagram_frame(move |card, d| {
+    // A document's tables size to its column: wrapping down to their columns' longest words, then
+    // scrolling, and breaking out of the reading column when the expanded view has room.
+    let mut style = rune_kit::markdown::MarkdownStyle::from_kit(k).diagram_min_scale(0.0);
+    let mut md = md;
+    if let Some(w) = s.artifacts.panel.as_ref().filter(|p| p.kind == "markdown").and_then(|p| crate::fullscreen::doc_width(s, p)) {
+        style = style.text_width(w.text).table_full_width(true);
+        if let Some(prose) = w.prose {
+            style = style.prose_width(prose).prose_center(true);
+        }
+        md = md.scroll_wide(true);
+    }
+    md.style(style).diagram_frame(move |card, d| {
         let k = rune_theme_opencode::kit(dark);
         let alone = (!d.open).then(|| Alone::Mermaid(d.source.to_string()));
         let key = key_in(&scope, d.index);

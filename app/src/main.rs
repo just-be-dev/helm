@@ -431,6 +431,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-html", sample::artifact_html),
     scene("artifact-page-cards", sample::artifact_page_cards).size(1180, 1000),
     scene("artifact-full", sample::artifact_full),
+    scene("artifact-tables", sample::artifact_tables).size(1180, 900),
+    scene("artifact-tables-full", sample::artifact_tables_full).size(1920, 1000),
     scene("artifact-full-find", sample::artifact_full_find),
     scene("thread-files", sample::thread_files),
     scene("icon", sample::icon).no_snap(),
