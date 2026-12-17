@@ -12,7 +12,7 @@ use crate::view::dispatch::need_sheet;
 use crate::view::dispatch::{mention_popup, path_popup};
 use crate::view::inspector::{inspector, side_panel, thread_full};
 use crate::view::sidebar::sidebar;
-use rune::{Color, Cx, El, Icon, col, el};
+use rune::{Color, Cx, El, Icon, Tx, col, el};
 use rune_kit::shell::{SidebarToggle, SplitView, Toolbar};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
@@ -72,6 +72,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         return icon_view();
     }
     let k = rune_theme_opencode::kit(cx.system_dark());
+    crate::crash::observe(s);
     let mut layer = Vec::new();
     // An expanded conversation takes the main area's place (`fullscreen.rs`); the side panel
     // keeps only an artifact or review opened beside it.
@@ -155,39 +156,19 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     // One diagram of the artifact panel on its own, over the panel or the expanded document
     // (`diagram_zoom.rs`).
     if let Some(o) = s.artifacts.panel.as_ref().and_then(|p| crate::diagram_zoom::overlay(s, k, cx, p)) {
-        return rune_kit::root(o, layer).on_layout(|s: &mut App, r| {
-            crate::lightbox::measured(s, r);
-            if (s.win_w - r[2]).abs() > 0.5 {
-                s.win_w = r[2];
-            }
-        });
+        return root(o, layer);
     }
     // The artifact panel's document, expanded to the whole window (`fullscreen.rs`).
     if let Some(p) = s.artifacts.panel.as_ref().filter(|_| s.is_expanded()) {
-        return rune_kit::root(crate::fullscreen::view(s, k, cx, p), layer).on_layout(|s: &mut App, r| {
-            crate::lightbox::measured(s, r);
-            if (s.win_w - r[2]).abs() > 0.5 {
-                s.win_w = r[2];
-            }
-        });
+        return root(crate::fullscreen::view(s, k, cx, p), layer);
     }
     // The guided review, expanded the same way (`review.rs`, `fullscreen.rs`).
     if let Some(r) = s.review.as_ref().filter(|r| r.full) {
-        return rune_kit::root(crate::review::full_view(s, k, cx, r), layer).on_layout(|s: &mut App, r| {
-            crate::lightbox::measured(s, r);
-            if (s.win_w - r[2]).abs() > 0.5 {
-                s.win_w = r[2];
-            }
-        });
+        return root(crate::review::full_view(s, k, cx, r), layer);
     }
     // A narrow window gives an open thread the whole width instead of squeezing three panes.
     if s.win_w > 0.0 && s.win_w < NARROW && s.inspector.is_open() {
-        return rune_kit::root(inspector(s, k, cx).key("inspector-full"), layer).on_layout(|s: &mut App, r| {
-            crate::lightbox::measured(s, r);
-            if (s.win_w - r[2]).abs() > 0.5 {
-                s.win_w = r[2];
-            }
-        });
+        return root(inspector(s, k, cx).key("inspector-full"), layer);
     }
     let (main, side) = match full_thread {
         Some(t) => (t, side_panel(s, k, cx)),
@@ -206,12 +187,19 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header())
         .reduced_motion(cx.is_reduced_motion())
         .build(k);
-    rune_kit::root(shell, layer).on_layout(|s: &mut App, r| {
-        crate::lightbox::measured(s, r);
-        if (s.win_w - r[2]).abs() > 0.5 {
-            s.win_w = r[2];
-        }
-    })
+    root(shell, layer)
+}
+
+/// The window's root: measures the window, and notes every press for a crash report (`crash.rs`).
+fn root(content: El, layer: Vec<El>) -> El {
+    rune_kit::root(content, layer)
+        .on_layout(|s: &mut App, r| {
+            crate::lightbox::measured(s, r);
+            if (s.win_w - r[2]).abs() > 0.5 {
+                s.win_w = r[2];
+            }
+        })
+        .on_any_press(|_: &mut App, _, p: rune::PointerEvent, tx: &mut Tx| crate::crash::on_press(p.window_x, p.window_y, tx))
 }
 
 /// Below this window width an open thread replaces the other panes.

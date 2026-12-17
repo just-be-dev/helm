@@ -1020,6 +1020,8 @@ pub fn pane(s: &App, k: &Kit) -> El {
         .scroll_edge_fade(12.0)
         .child(col().w_full().items_center().child(list.max_w(820.0)));
     let mut pane = col().key("dispatch-pane").w_full().h_full().min_h(0.0).child(feed);
+    // The app crashed last time: offer its report to the Helm agent (`crash.rs`).
+    pane = pane.children(crate::crash::strip(s, k, "crash-report"));
     // A provider login that stopped working: one card per profile and provider, with the fix.
     pane = pane.children(crate::login_fix::strips(s, k));
     // Delivered tasks wait for the user's acceptance: a card each, like a needs-you item.

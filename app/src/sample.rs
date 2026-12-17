@@ -533,6 +533,30 @@ pub fn offline(s: &mut App) {
     s.dispatch_error = Some("not connected to helmd".into());
 }
 
+/// The feed after a crash (`crash.rs`): "Helm crashed last time", with Send / Always send / Dismiss.
+/// In memory only; no crash file is written.
+pub fn crash_report(s: &mut App) {
+    feed(s);
+    let file = crate::crash::CrashFile {
+        version: 1,
+        at: "2026-12-17T19:22:36.000Z".into(),
+        message: "end byte index 8 is not a char boundary; it is inside '·' (bytes 7..9 of string)".into(),
+        location: Some("src/links.rs:87:109".into()),
+        thread: Some("main".into()),
+        commit: "f86a42c".into(),
+        view: "Orchestrator (feed)".into(),
+        window: [1180.0, 760.0],
+        ..Default::default()
+    };
+    s.crash.pending = vec![("/tmp/crashes/2026-12-17T19-22-36.000Z-85516.json".into(), file)];
+}
+
+/// The crash strip in a narrow window: its buttons wrap.
+pub fn crash_report_narrow(s: &mut App) {
+    crash_report(s);
+    s.crash.error = Some("Not sent: not connected to helmd".into());
+}
+
 pub fn icon(s: &mut App) {
     s.icon_only = true;
 }
