@@ -2310,6 +2310,24 @@ different places only brings Helm forward).
 is stored by helmd in `config.json` as `app.notificationsOff` (the kinds switched off, `all` for the
 master) and `settings.setApp` / `settings.get` carry it. helmd does not notify on its own: with the
 app closed, nothing does (a possible follow-up is an opt-in `osascript` fallback in helmd).
+Closing the window does not quit the app (⌘Q does; the Dock icon brings the window back).
+
+### Visitors on screen
+
+When an agent gets a new needs-you item while Helm.app is not frontmost, that agent's pixel
+character walks in from the right edge of the main screen, sits in the bottom-right corner (above
+the Dock) and waves. It stays until the item is answered, parked or dismissed, then walks off.
+
+- Up to three sit in line; more show as a **+N** pill, which opens the oldest of them.
+- Hover: a bubble with the agent's name and the item. Click: Helm comes forward on the item (the
+  character stays until you answer). **×** or right-click: it walks off and that item does not
+  come back.
+- Items that arrive while Helm is in front wait; opened there, they never come. Parked items do
+  not come. Items already open when the app starts stay quiet, as with notifications.
+- On every Space, but not over full-screen apps. macOS Focus is not read. With Reduce Motion they
+  fade in and out in place.
+- **Settings → Notifications → Visitors on screen** (default on), stored as `visitors` in
+  `app.notificationsOff`.
 
 ### Context menus in the app
 
