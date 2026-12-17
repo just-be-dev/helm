@@ -320,6 +320,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("task-delivered", sample::task_delivered),
     scene("task-delivered-changes", sample::task_delivered_changes),
     scene("delivered-feed", sample::delivered_feed),
+    scene("delivered-feed-deduped", sample::delivered_feed_deduped),
     scene("delivered-feed-open", sample::delivered_feed_open),
     scene("delivered-feed-changes", sample::delivered_feed_changes),
     scene("artifact-delivered", sample::artifact_delivered),

@@ -153,7 +153,7 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
         .height(46.0)
         .selected(s.view == View::Agent(id.clone()))
         .on_select(move |s: &mut App, _| s.select(View::Agent(id.clone())));
-    let delivered = c.task_counts.get("delivered").copied().unwrap_or(0) as usize;
+    let delivered = crate::tasks::delivered_shown(s, &c.agent_id, c.task_counts.get("delivered").copied().unwrap_or(0) as usize);
     let open = c.digest.needs_you.iter().filter(|i| crate::needs::waits(i)).count() + delivered;
     let parked = c.digest.needs_you.iter().filter(|i| needs::listed(i) && needs::parked(i)).count();
     let quiet = matches!(state, AgentState::Quiet(_));
