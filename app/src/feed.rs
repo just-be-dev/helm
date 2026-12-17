@@ -923,6 +923,11 @@ pub fn pane(s: &App, k: &Kit) -> El {
         list = list.child(view::empty_dispatch(s, k));
     }
     let raised = needs::raised_by(s.agent_digests());
+    // Older days the user has seen fold to one line each (`days.rs`); "Since you left" goes above
+    // the first item newer than where this visit's catch-up starts (`seen.rs`).
+    let folded_days = crate::days::folds(&items, today, offset, s.seen.visit_until());
+    let mut since = s.seen.line_after().map(|after| since_line(s, k, &items, after));
+    let mut folded = false;
     let mut shown: Option<i64> = None;
     let mut run: Vec<&Talk<'_>> = Vec::new();
     // The folded line of `run` (or, opened, the line and its talks as compact rows).
@@ -951,8 +956,28 @@ pub fn pane(s: &App, k: &Kit) -> El {
         let d = day_of(item.time(), offset);
         if let Some(d) = d.filter(|d| shown != Some(*d)) {
             list = flush(&mut run, list);
-            list = list.child(day_header(k, d, today));
+            folded = false;
+            if folded_days.contains(&d) {
+                let open = s.feed.is_open(&crate::days::key(d));
+                let of_day: Vec<&Item<'_>> = items.iter().filter(|i| day_of(i.time(), offset) == Some(d)).collect();
+                let sum = crate::days::Summary::of(d, &of_day, &raised, s.agent_digests(), offset);
+                list = list.child(crate::days::line(k, &sum, today, open));
+                folded = !open;
+            } else {
+                list = list.child(day_header(k, d, today));
+            }
             shown = Some(d);
+        }
+        if let Some((after, _)) = &since
+            && crate::activity::parse_iso_ms(item.time()).is_some_and(|ms| ms > *after)
+            && let Some((_, line)) = since.take()
+        {
+            list = flush(&mut run, list);
+            list = list.child(line);
+        }
+        // A folded day: only what still needs the user shows under its line.
+        if folded && !crate::days::stays_out(item, &raised) {
+            continue;
         }
         if let Item::Talk(t) = item
             && folds.contains(&t.key)
@@ -1002,6 +1027,16 @@ pub fn pane(s: &App, k: &Kit) -> El {
         pane = pane.child(strip);
     }
     view::drop_target(pane.child(view::composer(s, k, "Message Helm — @agent to address one, / for commands")))
+}
+
+/// The "Since you left" line for a catch-up after `after` (ms), with that time: what came since
+/// (exchanges, open needs-you items asked since) and how long ago the user last looked.
+fn since_line(s: &App, k: &Kit, items: &[Item<'_>], after: i64) -> (i64, El) {
+    let newer = |iso: Option<&str>| iso.and_then(crate::activity::parse_iso_ms).is_some_and(|ms| ms > after);
+    let exchanges = items.iter().filter(|i| matches!(i, Item::Talk(_)) && newer(Some(i.time()))).count();
+    let need_you = needs::entries(s.agent_digests()).iter().filter(|n| needs::waits(n.item) && newer(n.item.asked_at.as_deref())).count();
+    let left = s.seen.anchor.as_ref().and_then(|a| crate::activity::parse_iso_ms(&a.at)).unwrap_or(s.seen.visit_at);
+    (after, crate::seen::line(k, (s.seen.visit_at - left) / 1000, exchanges, need_you))
 }
 
 fn day_header(k: &Kit, d: i64, today: i64) -> El {
@@ -2892,6 +2927,38 @@ mod tests {
         assert_eq!(r.thread_id, "board-3");
         assert_eq!(r.item_id.as_deref(), Some("n1"));
         assert!(r.full, "fullscreen");
+    }
+
+    #[test]
+    fn older_days_fold_but_what_needs_you_stays_out_and_a_click_opens_one() {
+        let mut rt = scene(crate::sample::feed_days);
+        // Three days ago is one line; the exchange that raised Board's waiting question shows under it.
+        assert!(rt.find("feed-flagged-board-n9").is_some(), "the flagged exchange never hides in a fold");
+        assert!(rt.find("feed-d3bu-request").is_none() && rt.find("feed-d3bu-actions").is_none(), "the rest of the day is folded");
+        // Two days ago: folded; a click opens it, another folds it again.
+        assert!(rt.find("feed-d2au-request").is_none());
+        let d2 = day_of(&rt.state.items.iter().find(|i| i.entry_id == "d2ar").unwrap().timestamp, local_offset()).unwrap();
+        click(&mut rt, &format!("feed-day-{d2}"));
+        assert!(rt.find("feed-d2au-request").is_some(), "opened");
+        click(&mut rt, &format!("feed-day-{d2}"));
+        assert!(rt.find("feed-d2au-request").is_none(), "folded again");
+        // Four days ago was opened in the sample; today is never folded.
+        assert!(rt.find("feed-d4au-request").is_some());
+        assert!(rt.find("feed-f1-actions").is_some());
+        assert!(rt.find("feed-since").is_none(), "dismissed");
+    }
+
+    #[test]
+    fn since_you_left_sits_above_the_first_new_item_and_a_click_dismisses_it() {
+        let mut rt = scene(crate::sample::feed_since);
+        assert!(rt.find("feed-since").is_some());
+        let at = |rt: &rune::Runtime<App>, key: &str| rt.find(key).unwrap().1;
+        assert!(at(&rt, "feed-g1-request") < at(&rt, "feed-since"), "what was seen is above");
+        assert!(at(&rt, "feed-since") < at(&rt, "feed-f1-actions"), "what is new is below");
+        // Yesterday was seen: folded.
+        assert!(rt.find("feed-y1-request").is_none());
+        click(&mut rt, "feed-since");
+        assert!(rt.find("feed-since").is_none());
     }
 
     #[test]

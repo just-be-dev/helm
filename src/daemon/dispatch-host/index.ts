@@ -29,7 +29,8 @@ export function dispatchHostPlugin(options: DispatchHostOptions = {}): DaemonPlu
 		h.register("dispatch.new", () => host.newSession());
 		h.register("dispatch.stop", async () => ({ stopped: await host.stop() }));
 		h.register("dispatch.seen", (params) => {
-			const seen = params?.until === undefined ? readDispatchSeen(ctx.paths) : markDispatchSeen(ctx.paths, params.until);
+			const seen =
+				params?.until === undefined ? readDispatchSeen(ctx.paths) : markDispatchSeen(ctx.paths, params.until);
 			return seen ? { seen } : {};
 		});
 		h.register("dispatch.subscribe", (_params, hctx) => {

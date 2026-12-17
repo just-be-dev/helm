@@ -167,6 +167,8 @@ pub struct App {
     pub icon_only: bool,
     /// Orchestrator as a feed (`feed.rs`): the transcript toggle and the rows opened into cards.
     pub feed: crate::feed::FeedState,
+    /// Where the user last caught up with the feed, and this visit's "Since you left" line (`seen.rs`).
+    pub seen: crate::seen::Seen,
     /// The Settings view's state (`settings.rs`).
     pub settings: crate::settings::Settings,
     /// Desktop notifications (`notify.rs`).
@@ -293,6 +295,7 @@ impl Default for App {
             sidebar_hover: false,
             icon_only: false,
             feed: Default::default(),
+            seen: Default::default(),
             settings: Default::default(),
             sounds: Default::default(),
             agent_settings: Default::default(),
@@ -416,6 +419,7 @@ impl App {
         s.refresh_status();
         s.refresh_roster();
         s.load_needs_history();
+        s.load_seen();
         s.read_dispatch();
         if let View::Agent(id) = s.view.clone() {
             s.load_agent(&id);

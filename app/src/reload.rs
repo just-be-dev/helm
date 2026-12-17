@@ -461,7 +461,11 @@ pub fn tick(to_ui: ToUi<App>) {
     let _ = thread::Builder::new().name("helm-app-drafts".into()).spawn(move || {
         loop {
             thread::sleep(TICK);
-            to_ui(Box::new(|s: &mut App, _| s.on_drafts_tick(Instant::now())));
+            to_ui(Box::new(|s: &mut App, _| {
+                s.on_drafts_tick(Instant::now());
+                // The same clock tells whether the feed is in front of the user (`seen.rs`).
+                s.on_seen_tick(Instant::now());
+            }));
         }
     });
 }
