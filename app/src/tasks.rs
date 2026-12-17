@@ -488,6 +488,8 @@ fn artifact_links(s: &App, k: &Kit, key: &str, agent_id: &str, task_id: &str) ->
                 .help(format!("Open {}", a.title))
                 .on_press(move |s: &mut App| s.open_link_expanded(&url))
                 .build(k)
+                .shrink()
+                .min_w(0.0)
                 .key(format!("{key}-open-{}", a.id))
         })
         .collect()
@@ -496,31 +498,32 @@ fn artifact_links(s: &App, k: &Kit, key: &str, agent_id: &str, task_id: &str) ->
 /// Accept and "Request changes…" for a delivered task (an agent-pane row, an Admiral card, the
 /// artifact panel; `key` keeps the three apart).
 pub fn delivery_buttons(s: &App, k: &Kit, key: &str, agent_id: &str, task_id: &str) -> El {
+    row().gap(6.0).center_y().children(delivery_button_list(s, k, key, agent_id, task_id))
+}
+
+/// [`delivery_buttons`] as separate buttons, for a wrapping row to lay out (each wraps on its own
+/// when the row is narrow, instead of the pair overflowing).
+fn delivery_button_list(s: &App, k: &Kit, key: &str, agent_id: &str, task_id: &str) -> Vec<El> {
     let busy = s.tasks.busy.contains(task_id);
     let (c1, t1, c2, t2) = (agent_id.to_string(), task_id.to_string(), agent_id.to_string(), task_id.to_string());
-    row()
-        .gap(6.0)
-        .center_y()
-        .child(
-            Button::new(if busy { "Accepting…" } else { "Accept" })
-                .variant(ButtonVariant::Submit)
-                .control_size(ControlSize::Small)
-                .help("Accept the work: the task is done and the agent is told")
-                .disabled(busy || !s.connected())
-                .on_press(move |s: &mut App| s.accept_task(&c1, &t1))
-                .build(k)
-                .key(format!("{key}-accept")),
-        )
-        .child(
-            Button::new("Request changes…")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .help("Tell the agent what to change; the task goes back to active")
-                .disabled(busy || !s.connected())
-                .on_press(move |s: &mut App| s.open_changes(&c2, &t2))
-                .build(k)
-                .key(format!("{key}-changes")),
-        )
+    vec![
+        Button::new(if busy { "Accepting…" } else { "Accept" })
+            .variant(ButtonVariant::Submit)
+            .control_size(ControlSize::Small)
+            .help("Accept the work: the task is done and the agent is told")
+            .disabled(busy || !s.connected())
+            .on_press(move |s: &mut App| s.accept_task(&c1, &t1))
+            .build(k)
+            .key(format!("{key}-accept")),
+        Button::new("Request changes…")
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .help("Tell the agent what to change; the task goes back to active")
+            .disabled(busy || !s.connected())
+            .on_press(move |s: &mut App| s.open_changes(&c2, &t2))
+            .build(k)
+            .key(format!("{key}-changes")),
+    ]
 }
 
 /// The inline field under a delivered task while "Request changes…" is open on it.
@@ -592,7 +595,7 @@ pub fn delivered_cards(s: &App, k: &Kit) -> Vec<El> {
                 .center_y()
                 .child(dot(k.c.warning.icon))
                 .child(ui::line(text(format!("{} delivered: {}", agent.name, t.task.title)).font(k.ty.ui_medium).color(k.c.text_base)).grow(1.0));
-            let acts = row().w_full().gap(6.0).center_y().flex_wrap().child(delivery_buttons(s, k, &key, &agent.agent_id, &t.task.id)).child(
+            let acts = row().w_full().gap(6.0).center_y().flex_wrap().children(delivery_button_list(s, k, &key, &agent.agent_id, &t.task.id)).child(
                 Button::new("Open")
                     .variant(ButtonVariant::GhostMuted)
                     .control_size(ControlSize::Small)
@@ -697,7 +700,7 @@ fn task_row(s: &App, k: &Kit, agent_id: &str, t: &TaskInfo, depth: usize) -> El 
         );
     }
     if t.phase == "delivered" {
-        title = title.child(delivery_buttons(s, k, &format!("task-{}", task.id), agent_id, &task.id));
+        title = title.flex_wrap().children(delivery_button_list(s, k, &format!("task-{}", task.id), agent_id, &task.id));
     }
     let form_open = s.tasks.done.as_ref().is_some_and(|(_, id)| id == &task.id);
     if task.status == "active" && !form_open {
