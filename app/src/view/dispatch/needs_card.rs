@@ -80,11 +80,26 @@ pub(crate) fn needs_card(s: &App, k: &Kit, key: String, d: &NeedsYouDetails, car
         if let Some(fresh) = item.fresh {
             line = line.child(Badge::new(fresh).variant(BadgeVariant::Accent).build(k));
         }
+        let mut park = None;
         if item.state == ItemState::Open {
-            let label = if item.options == 0 { "Answer".to_string() } else { format!("{} options", item.options) };
-            line = line.child(text(label).font(k.ty.small_medium).color(k.c.text_accent));
+            let parked = s.need_item(&d.agent_id, &item.id).is_some_and(needs::parked);
+            let label = if parked {
+                "parked".to_string()
+            } else if item.options == 0 {
+                "Answer".to_string()
+            } else {
+                format!("{} options", item.options)
+            };
+            line = line.child(text(label).font(k.ty.small_medium).color(if parked { k.c.text_faint } else { k.c.text_accent }));
+            // Inline Park / Unpark, beside the row (its own click opens the answer panel).
+            if s.need_item(&d.agent_id, &item.id).is_some() {
+                park = Some(crate::feed::park_button(s, k, &format!("{key}-{}", item.id), &d.agent_id, &item.id, parked));
+            }
         }
-        let mut block = col().w_full().gap(2.0).child(line);
+        let mut block = col().w_full().gap(2.0).child(match park {
+            Some(p) => row().w_full().gap(4.0).center_y().child(line.grow(1.0).shrink()).child(p),
+            None => line,
+        });
         if let Some((before, option, after)) = &item.status {
             let tone = match item.state {
                 ItemState::Resolved => k.c.success.icon,

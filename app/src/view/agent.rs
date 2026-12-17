@@ -11,7 +11,7 @@ use crate::view::state_color;
 use crate::view::text::one_line;
 use crate::view::text::usage_money;
 use rune::{Color, El, ScrollSpec, col, el, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, glyphs};
 
 pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
     let digest = s.status.as_ref().and_then(|st| st.agents.iter().find(|c| c.agent_id == id));
@@ -132,16 +132,46 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
 /// a thread opens that thread.
 /// Commands that run or ran are left out (`needs::listed`): a running one is in the dock.
 fn needs_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::DigestItem]) -> El {
-    let items: Vec<&crate::protocol::DigestItem> = items.iter().filter(|i| crate::needs::listed(i)).collect();
+    let (parked, items): (Vec<&crate::protocol::DigestItem>, Vec<&crate::protocol::DigestItem>) =
+        items.iter().filter(|i| crate::needs::listed(i)).partition(|i| crate::needs::parked(i));
     let mut c = col().gap(6.0).child(label(k, "Needs you"));
     if items.is_empty() {
         c = c.child(text("Nothing waits on you.").font(k.ty.ui).color(k.c.text_faint));
     }
-    for item in items {
+    for item in &items {
+        c = c.child(need_line(s, k, agent_id, item, false));
+    }
+    // Parked: a collapsed subsection, the same rows, muted, with Unpark.
+    if !parked.is_empty() {
+        let open = s.parked_list_open(agent_id);
+        let place = agent_id.to_string();
+        c = c.child(
+            Button::new(format!("{} parked", parked.len()))
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .icon(if open { &glyphs::CHEVRON_DOWN } else { &glyphs::CARET_RIGHT })
+                .help(if open { "Hide the parked items" } else { "Items you set aside: still open, still answerable" })
+                .on_press(move |s: &mut App| s.toggle_parked_open(&place))
+                .build(k)
+                .key(format!("agent-parked-{agent_id}-toggle")),
+        );
+        if open {
+            c = c.child(label(k, "Parked"));
+            for item in &parked {
+                c = c.child(need_line(s, k, agent_id, item, true));
+            }
+        }
+    }
+    c
+}
+
+/// One needs-you row of the agent pane: a click opens the answer panel; *Park* / *Unpark* is inline.
+/// `muted`: a parked row.
+fn need_line(s: &App, k: &Kit, agent_id: &str, item: &crate::protocol::DigestItem, muted: bool) -> El {
+    {
         if let Some(cmd) = &item.command {
             let name = agent_name(s, agent_id);
-            c = c.child(crate::command::card(s, k, &format!("agent-need-{}", item.id), agent_id, &name, &item.id, &item.text, cmd));
-            continue;
+            return crate::command::card(s, k, &format!("agent-need-{}", item.id), agent_id, &name, &item.id, &item.text, cmd);
         }
         let (cid, iid) = (agent_id.to_string(), item.id.clone());
         let answered = item.answer.is_some();
@@ -157,8 +187,19 @@ fn needs_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::Digest
             .radius(6.0)
             .hover_fill(k.c.surface_raised_hover)
             .on_press(move |s: &mut App| s.open_need(&cid, &iid))
-            .child(dot(if answered { k.c.success.icon } else { k.c.warning.icon }).mt(6.0))
-            .child(text(item.text.clone()).font(k.ty.ui).color(k.c.text_base).wrap_anywhere().grow(1.0).shrink());
+            .child(
+                dot(if answered {
+                    k.c.success.icon
+                } else if muted {
+                    k.c.text_faint
+                } else {
+                    k.c.warning.icon
+                })
+                .mt(6.0),
+            )
+            .child(
+                text(item.text.clone()).font(k.ty.ui).color(if muted { k.c.text_muted } else { k.c.text_base }).wrap_anywhere().grow(1.0).shrink(),
+            );
         // The thread's chip even when a link wins the item's own click (`DigestTarget::of`).
         if let Some(tid) = item.thread_id.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string) {
             let name = s.thread_name(agent_id, &tid);
@@ -195,11 +236,19 @@ fn needs_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::Digest
             };
             line = line.child(text(said).font(k.ty.small).color(k.c.success.icon).truncate().shrink());
         } else {
+            if muted {
+                let now = needs::now();
+                let age = crate::activity::elapsed(item.parked_at.as_deref(), now);
+                let said = if age.is_empty() || age == "now" { "parked".to_string() } else { format!("parked {age}") };
+                line = line.child(text(said).font(k.ty.small).color(k.c.text_faint));
+            }
             line = line.child(text("Answer").font(k.ty.small_medium).color(k.c.text_accent));
+            // Inline Park / Unpark beside the row's own click (a sibling, so it does not open the panel).
+            let park = crate::feed::park_button(s, k, &format!("agent-need-{}", item.id), agent_id, &item.id, muted);
+            return row().w_full().gap(4.0).center_y().child(line.grow(1.0).shrink()).child(park);
         }
-        c = c.child(line);
+        line
     }
-    c
 }
 
 fn label(k: &Kit, t: &str) -> El {

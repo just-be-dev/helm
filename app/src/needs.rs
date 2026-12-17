@@ -25,6 +25,21 @@ impl Need<'_> {
         self.item.answer.is_some()
     }
 
+    /// Set aside by the user (`needsYou.park`): still open and answerable, but out of the tray and
+    /// every count. An answered item is never parked (helmd unparks it on an answer).
+    pub fn parked(&self) -> bool {
+        parked(self.item)
+    }
+
+    /// "parked 3h 05m" ("parked" when the time is unknown).
+    pub fn parked_label(&self, now: i64) -> String {
+        match elapsed(self.item.parked_at.as_deref(), now).as_str() {
+            "" => "parked".into(),
+            "now" => "parked just now".into(),
+            age => format!("parked {age}"),
+        }
+    }
+
     /// "asked 4m ago", "answered", or "" when the age is unknown.
     pub fn state_label(&self, now: i64) -> String {
         if self.answered() {
@@ -46,10 +61,16 @@ pub fn listed(item: &DigestItem) -> bool {
     item.command.as_ref().is_none_or(|c| crate::command::phase(c) == crate::command::Phase::Proposed)
 }
 
-/// Whether an item waits on the user: listed ([`listed`]) and not answered. What every needs-you
-/// count counts (the strip, the sidebar badges, the `@` popup).
+/// Whether the user parked an item: set aside, not answered. Parked items leave the tray for its
+/// "Parked" list and do not count (see [`waits`]).
+pub fn parked(item: &DigestItem) -> bool {
+    item.parked_at.is_some() && item.answer.is_none()
+}
+
+/// Whether an item waits on the user: listed ([`listed`]), not answered and not parked. What every
+/// needs-you count counts (the tray, the sidebar badges, the `@` popup, "Waiting on you").
 pub fn waits(item: &DigestItem) -> bool {
-    item.answer.is_none() && listed(item)
+    item.answer.is_none() && listed(item) && !parked(item)
 }
 
 /// Every needs-you item of the active agents: open ones first (oldest question first), then the
@@ -95,9 +116,9 @@ pub fn raised_by(agents: &[AgentDigest]) -> HashMap<(String, i64), Need<'_>> {
     out
 }
 
-/// How many items wait on the user (not answered yet).
+/// How many items wait on the user (not answered, not parked).
 pub fn open_count(agents: &[AgentDigest]) -> usize {
-    entries(agents).iter().filter(|n| !n.answered()).count()
+    entries(agents).iter().filter(|n| !n.answered() && !n.parked()).count()
 }
 
 /// "Blue/green — tonight", "Blue/green", or the text.
@@ -451,6 +472,26 @@ mod tests {
         let mut archived = agent("old", vec![item("z", 5, now)]);
         archived.state = "archived".into();
         assert_eq!(open_count(&[archived]), 0);
+    }
+
+    #[test]
+    fn parked_items_stay_open_but_do_not_count() {
+        let now = now_ms();
+        let mut pk = item("p", 600, now);
+        pk.parked_at = Some(format_iso_ms(now - 3_600_000));
+        let caps = vec![agent("board", vec![item("b", 60, now), pk.clone()])];
+        assert_eq!(entries(&caps).len(), 2, "still on the list, so still answerable");
+        assert_eq!(open_count(&caps), 1);
+        assert!(!waits(&pk) && parked(&pk));
+        let n = entries(&caps).into_iter().find(|n| n.item.id == "p").unwrap();
+        assert!(n.parked());
+        assert_eq!(n.parked_label(now), "parked 1h 00m");
+        // The sidebar's "Waiting on you" looks at `waits`: only the parked item left, nothing waits.
+        let only = agent("docs", vec![pk.clone()]);
+        assert_eq!(crate::view::sidebar::AgentState::of(&only, now, 7200), crate::view::sidebar::AgentState::Idle);
+        // An answered item is never parked.
+        pk.answer = Some(NeedsYouAnswer::default());
+        assert!(!parked(&pk));
     }
 
     #[test]

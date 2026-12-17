@@ -579,7 +579,9 @@ export class Digests {
 		const current = this.ctx.store.getDigest(agentId);
 		const index = current.needsYou.findIndex((item) => item.id === itemId);
 		if (index === -1) return undefined;
+		// An answer takes the item off the parked list: it shows as answered, waiting for the agent.
 		const item: DigestItem = { ...current.needsYou[index]!, answer };
+		delete item.parkedAt;
 		const needsYou = current.needsYou.map((it, i) => (i === index ? item : it));
 		const digest = this.set(agentId, { ...current, needsYou }, false);
 		return { digest, item: digest.needsYou.find((i) => i.id === itemId) ?? item };

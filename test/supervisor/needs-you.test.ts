@@ -501,18 +501,19 @@ describe("needs-you answers: helmd", () => {
 			const stored = (await again2.client.request("digest.get", { agentId: "board" })).agents[0]?.digest.needsYou[0];
 			assert.equal(stored?.parkedAt, parked.item.parkedAt);
 
-			// Answering a parked item works as before and reaches the agent.
+			// Unparked, then parked again; the item is the same.
 			const id = stored?.id ?? "";
+			const back = await again2.client.request("needsYou.unpark", { itemId: id });
+			assert.equal(back.item.parkedAt, undefined);
+			assert.ok((await again2.client.request("needsYou.park", { itemId: id })).item.parkedAt);
+
+			// Answering a parked item works as before and reaches the agent.
 			const answered = await again2.client.request("needsYou.answer", { itemId: id, text: "Approve" });
 			assert.equal(answered.item.answer?.text, "Approve");
-			assert.equal(answered.item.parkedAt, parked.item.parkedAt, "answering does not unpark");
+			assert.equal(answered.item.parkedAt, undefined, "answering unparks: it shows as answered");
 			await waitFor(() =>
 				world2.live().some((c) => c.received.some((r) => r.text.includes("The user answered your needs-you item"))),
 			);
-
-			const back = await again2.client.request("needsYou.unpark", { itemId: id });
-			assert.equal(back.item.parkedAt, undefined);
-			assert.equal(back.digest.needsYou[0]?.answer?.text, "Approve");
 		} finally {
 			await again2.close();
 		}

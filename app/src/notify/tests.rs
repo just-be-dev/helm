@@ -329,3 +329,15 @@ fn the_settings_toggle_stores_the_list_and_applies_it() {
     s.toggle_notifications(ALL);
     assert!(!s.notifier.master_on());
 }
+
+#[test]
+fn parked_items_never_notify_not_even_when_unparked() {
+    let mut r = rig();
+    r.n.status(&[], &away());
+    let mut parked = item("n1", "Maybe later?");
+    parked.parked_at = Some("2026-11-24T17:00:00Z".into());
+    r.n.status(&[agent("board", "Board", vec![parked])], &away());
+    r.n.status(&[agent("board", "Board", vec![item("n1", "Maybe later?")])], &away());
+    r.n.flush(&away());
+    assert!(r.posted().is_empty());
+}
