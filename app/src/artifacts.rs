@@ -150,6 +150,8 @@ pub struct Panel {
     pub error: Option<String>,
     /// Markdown, SVG and mermaid: the source instead of the rendered document or the drawing.
     pub show_source: bool,
+    /// Opened from the restore file: closes if the artifact is gone (`reload.rs`).
+    pub restored: bool,
     /// The version note shows whole, not folded.
     pub note_open: bool,
     /// A markdown artifact's comments (`annotate.rs`).
@@ -307,7 +309,7 @@ impl App {
     /// Load a version into the panel. `follow`: the panel follows a new latest version (no click
     /// asked for it), so an HTML page stays in the panel as its preview instead of opening the
     /// browser by itself.
-    fn load_panel(&mut self, target: Target, follow: bool) {
+    pub(crate) fn load_panel(&mut self, target: Target, follow: bool) {
         self.diagram_zoom.reset();
         self.artifacts.panel = Some(Panel { target: Some(target.clone()), ..Default::default() });
         self.review = None;
@@ -319,7 +321,9 @@ impl App {
             match reply {
                 Ok(v) => s.on_artifact_got(serde_json::from_value(v).unwrap_or_default(), follow),
                 Err(e) => {
-                    if let Some(panel) = s.artifacts.panel.as_mut() {
+                    if s.artifacts.panel.as_ref().is_some_and(|p| p.restored) {
+                        s.close_panel();
+                    } else if let Some(panel) = s.artifacts.panel.as_mut() {
                         panel.error = Some(e.message);
                     }
                 }
@@ -343,6 +347,7 @@ impl App {
         };
         let Some(panel) = s.artifacts.panel.as_mut() else { return };
         panel.kind = got.version.kind.clone();
+        panel.restored = false;
         if !crate::fullscreen::expandable(panel) {
             // An image asked for expanded stays in the panel; the next document opens there too.
             s.artifacts.full.on = false;

@@ -89,6 +89,8 @@ pub struct OpenThread {
     /// The conversation fills the main area instead of the side panel (⇧⌘F, the header's
     /// expand button; `fullscreen.rs`). Session only: a newly opened thread starts in the panel.
     pub full: bool,
+    /// Opened from the restore file: if helmd no longer has it, it closes (`reload.rs`).
+    pub restored: bool,
     /// Where the transcript's scroll view was last (set from `on_scroll_offset`).
     pub seen_scroll: std::rc::Rc<std::cell::Cell<crate::fullscreen::Seen>>,
     /// A toggle's scroll fraction, for the first frame of the other layout.
@@ -431,6 +433,7 @@ impl App {
         if let Some(id) = s.thread.as_ref().map(|t| t.id.clone()) {
             s.load_thread(&id);
         }
+        s.restore_panel();
         s.refetch_panels();
         let _ = tx;
     }
@@ -721,6 +724,7 @@ impl App {
                 let delivered: Vec<String> =
                     status.agents.iter().filter(|a| a.task_counts.get("delivered").copied().unwrap_or(0) > 0).map(|a| a.agent_id.clone()).collect();
                 s.status = Some(status);
+                s.validate_restored();
                 for id in delivered {
                     let shown = s.tasks.by_agent.get(&id).map_or(0, |l| l.iter().filter(|t| t.phase == "delivered").count());
                     if shown as u32
@@ -862,6 +866,20 @@ impl App {
         });
     }
 
+    /// `thread.read` failed for the open thread: show why, or (opened from the restore file, so
+    /// maybe gone) close it and stay on its agent.
+    pub fn on_thread_read_error(&mut self, message: &str) {
+        let Some(open) = self.thread.as_mut() else { return };
+        if open.restored {
+            self.thread = None;
+            if self.artifacts.panel.is_none() && self.review.is_none() {
+                self.inspector.set_open(false);
+            }
+        } else {
+            open.error = Some(message.to_string());
+        }
+    }
+
     pub fn load_thread(&mut self, id: &str) {
         let id = id.to_string();
         let limit = self.thread.as_ref().filter(|t| t.id == id).map_or(THREAD_PAGE, |t| t.limit.max(THREAD_PAGE));
@@ -875,6 +893,7 @@ impl App {
                     let placing = open.seek.is_some();
                     open.read = Some(parse(v));
                     open.error = None;
+                    open.restored = false;
                     let len = open.read.as_ref().and_then(|r| r.transcript.as_ref()).map_or(0, |t| t.items.len());
                     let mut again = false;
                     if let Some(entry) = open.seek.clone() {
@@ -916,7 +935,7 @@ impl App {
                         s.load_thread(&id);
                     }
                 }
-                Err(e) => open.error = Some(e.message),
+                Err(e) => s.on_thread_read_error(&e.message),
             }
         });
     }

@@ -68,6 +68,8 @@ pub struct HelmPaths {
     pub pid: PathBuf,
     /// What a relaunch restores (`reload.rs`).
     pub restore: PathBuf,
+    /// The annotation draft (`markup/draft.rs`); its screenshots are beside it.
+    pub markup_draft: PathBuf,
     /// The feed items the user acknowledged (`feed.rs`).
     pub acked: PathBuf,
     /// helmd's image store (`<HELM_HOME>/attachments`), read for transcript thumbnails.
@@ -86,6 +88,7 @@ impl HelmPaths {
             stopped: run.join("stopped"),
             pid: run.join("helmd.pid"),
             restore: run.join("app-restore.json"),
+            markup_draft: run.join("app-markup.json"),
             acked: run.join("app-feed-acked.json"),
             attachments: home.join("attachments"),
             socket,
