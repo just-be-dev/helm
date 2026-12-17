@@ -4,6 +4,7 @@
 
 import { defaultProfilesPlugin } from "./profiles/index.ts";
 import { defaultPullsPlugin } from "./pulls/index.ts";
+import { defaultQuietPlugin } from "./quiet/index.ts";
 import type { DaemonPlugin } from "./context.ts";
 import { defaultBrowserSyncPlugin } from "./browser-sync/index.ts";
 import { defaultElicitationPlugin } from "./elicitation/index.ts";
@@ -39,6 +40,8 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultElicitationPlugin,
 	// After the supervisor: tracks agents' pull requests through the supervisor's digests and children.
 	defaultPullsPlugin,
+	// After the supervisor: watches its threads for quiet spells and sends status checks.
+	defaultQuietPlugin,
 	defaultDispatchHostPlugin,
 	defaultSettingsPlugin,
 	defaultSecretsPlugin,

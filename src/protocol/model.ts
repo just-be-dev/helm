@@ -144,6 +144,8 @@ export type AgentState = typeof AgentState.Type;
 /** Per-agent overrides of the global `limits` config. */
 export const AgentLimits = MutableStruct({
 	maxThreads: Schema.optionalKey(Schema.Finite),
+	/** Automatic status checks of its quiet threads; overrides config `limits.statusChecks` (docs/DESIGN.md "Quiet threads"). */
+	statusChecks: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "AgentLimits" });
 export interface AgentLimits extends Schema.Schema.Type<typeof AgentLimits> {}
 
@@ -282,6 +284,33 @@ export interface WorktreeInfo extends Schema.Schema.Type<typeof WorktreeInfo> {}
  * "tests green, taking screenshot", optionally with an image (a first screenshot). For the user
  * only: it does not wake the agent.
  */
+/**
+ * A quiet spell of a work thread (docs/DESIGN.md "Quiet threads"): it runs (or was interrupted)
+ * and nothing happened for `limits.quietAfterMinutes`. helmd sets it, sends at most one status
+ * check per spell, and drops it when the thread is active again or no longer counts.
+ */
+export const ThreadQuiet = MutableStruct({
+	/** ISO time of its last activity: when the silence began. */
+	since: Schema.String,
+	/** When the status check went out (helmd's own, or the user's Nudge). */
+	checkSentAt: Schema.optionalKey(Schema.String),
+	/** When it was active again after the check; the reply it ends its run with is read for its status. */
+	answeredAt: Schema.optionalKey(Schema.String),
+	/** When it went a second window without answering: helmd raised needs-you item `itemId`. */
+	graduatedAt: Schema.optionalKey(Schema.String),
+	itemId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ThreadQuiet" });
+export interface ThreadQuiet extends Schema.Schema.Type<typeof ThreadQuiet> {}
+
+/**
+ * Whether the app's quiet-work line shows a quiet thread: when no check went out (checks are off,
+ * or it was quiet too long to nudge), or the check went unanswered past its window. While a check
+ * waits for its answer the thread is left to answer.
+ */
+export function quietShows(quiet: ThreadQuiet): boolean {
+	return !quiet.answeredAt && (!quiet.checkSentAt || quiet.graduatedAt !== undefined);
+}
+
 export const ThreadProgress = MutableStruct({
 	text: Schema.String,
 	/** Absolute path of an image file (png, jpeg, gif, webp). */
@@ -345,6 +374,8 @@ export const Thread = MutableStruct({
 	networkError: Schema.optionalKey(Schema.String),
 	/** The thread's latest progress line (`thread.progress`); kept until the next one. */
 	progress: Schema.optionalKey(ThreadProgress),
+	/** Set by helmd while the thread is quiet (docs/DESIGN.md "Quiet threads"); see `ThreadQuiet`. */
+	quiet: Schema.optionalKey(ThreadQuiet),
 	usage: ThreadUsage,
 	createdAt: Schema.String,
 	updatedAt: Schema.String,
@@ -836,6 +867,17 @@ export const AgentAvatar = MutableStruct({
 }).annotate({ identifier: "AgentAvatar" });
 export interface AgentAvatar extends Schema.Schema.Type<typeof AgentAvatar> {}
 
+/** A quiet thread as the app's quiet-work line shows it (docs/DESIGN.md "Quiet threads"). */
+export const QuietThread = MutableStruct({
+	threadId: Schema.String,
+	name: Schema.String,
+	/** ISO time of its last activity. */
+	since: Schema.String,
+	/** It did not answer helmd's status check (a needs-you item says so). */
+	graduated: Schema.optionalKey(Schema.Literal(true)),
+}).annotate({ identifier: "QuietThread" });
+export interface QuietThread extends Schema.Schema.Type<typeof QuietThread> {}
+
 /** One agent's line in the global roll-up. */
 export const AgentDigest = MutableStruct({
 	agentId: Schema.String,
@@ -859,6 +901,8 @@ export const AgentDigest = MutableStruct({
 	lastActivityAt: Schema.optionalKey(Schema.String),
 	/** The avatar to draw: `avatar.json` (seed 0 when missing), its traits filled in from the name and purpose. */
 	avatar: Schema.optionalKey(AgentAvatar),
+	/** Its quiet threads the app's quiet-work line shows (`quietShows`), quiet longest first. Absent when none. */
+	quietThreads: Schema.optionalKey(Schema.mutable(Schema.Array(QuietThread))),
 }).annotate({ identifier: "AgentDigest" });
 export interface AgentDigest extends Schema.Schema.Type<typeof AgentDigest> {}
 

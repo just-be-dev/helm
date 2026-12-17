@@ -155,6 +155,16 @@ export const HelmConfigFile = MutableStruct({
 			wakeWindowSeconds: Schema.optionalKey(Schema.Finite),
 			/** The longest a notification waits in that window (from the first one). Default 120. */
 			wakeWindowMaxSeconds: Schema.optionalKey(Schema.Finite),
+			/**
+			 * A work thread with no activity this long is quiet (docs/DESIGN.md "Quiet threads"); the
+			 * app's sidebar uses the same window for an agent's Quiet state. Default 120.
+			 */
+			quietAfterMinutes: Schema.optionalKey(Schema.Finite),
+			/**
+			 * helmd sends a quiet thread one status check and raises a needs-you item when it does not
+			 * answer (docs/DESIGN.md "Quiet threads"). An agent's `limits.statusChecks` overrides it. Default true.
+			 */
+			statusChecks: Schema.optionalKey(Schema.Boolean),
 		}),
 	),
 	digest: Schema.optionalKey(
@@ -421,6 +431,8 @@ export const HelmConfig = MutableStruct({
 		reapLeftovers: Schema.Boolean,
 		wakeWindowSeconds: Schema.Finite,
 		wakeWindowMaxSeconds: Schema.Finite,
+		quietAfterMinutes: Schema.Finite,
+		statusChecks: Schema.Boolean,
 	}),
 	digest: MutableStruct({
 		widgetLines: Schema.Finite,
@@ -572,6 +584,8 @@ export const DEFAULT_CONFIG: HelmConfig = {
 		reapLeftovers: true,
 		wakeWindowSeconds: 60,
 		wakeWindowMaxSeconds: 120,
+		quietAfterMinutes: 120,
+		statusChecks: true,
 	},
 	digest: { widgetLines: 6 },
 	attachments: { ...DEFAULT_ATTACHMENT_LIMITS },
@@ -859,6 +873,17 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 			(v: unknown): v is boolean => typeof v === "boolean",
 			(v) => {
 				config.limits.reapLeftovers = v;
+			},
+		);
+		take("limits.quietAfterMinutes", limits.quietAfterMinutes, isPositive, (v) => {
+			config.limits.quietAfterMinutes = v;
+		});
+		take(
+			"limits.statusChecks",
+			limits.statusChecks,
+			(v: unknown): v is boolean => typeof v === "boolean",
+			(v) => {
+				config.limits.statusChecks = v;
 			},
 		);
 	}

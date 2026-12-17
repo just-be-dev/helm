@@ -29,6 +29,7 @@ import {
 	Thread,
 	ThreadPause,
 	ThreadProgress,
+	ThreadQuiet,
 	ThreadState,
 	ThreadUsage,
 } from "./model.ts";
@@ -272,6 +273,19 @@ export const ThreadProgressEvent = MutableStruct({
 	progress: ThreadProgress,
 }).annotate({ identifier: "ThreadProgressEvent" });
 export interface ThreadProgressEvent extends Schema.Schema.Type<typeof ThreadProgressEvent> {}
+
+/**
+ * A work thread went quiet, its status check changed, or it is no longer quiet (`quiet` absent):
+ * `Thread.quiet` (docs/DESIGN.md "Quiet threads").
+ */
+export const ThreadQuietEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("thread.quiet"),
+	agentId: Schema.String,
+	threadId: Schema.String,
+	quiet: Schema.optionalKey(ThreadQuiet),
+}).annotate({ identifier: "ThreadQuietEvent" });
+export interface ThreadQuietEvent extends Schema.Schema.Type<typeof ThreadQuietEvent> {}
 
 /**
  * An agent handed something off to another (DESIGN.md "Handoffs"): helmd wrote `handoff.path` in
@@ -586,6 +600,7 @@ export const HelmEvent = Schema.Union([
 	ThreadReplyEvent,
 	ThreadReportEvent,
 	ThreadProgressEvent,
+	ThreadQuietEvent,
 	ThreadArchivedEvent,
 	DigestChangedEvent,
 	TaskChangedEvent,
@@ -628,6 +643,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"thread.reply",
 	"thread.report",
 	"thread.progress",
+	"thread.quiet",
 	"thread.archived",
 	"digest.changed",
 	"task.changed",

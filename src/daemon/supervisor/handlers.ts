@@ -215,7 +215,13 @@ function checkLimits(value: unknown): AgentLimits {
 	const maxThreads = (value as AgentLimits).maxThreads;
 	if (maxThreads !== undefined && (typeof maxThreads !== "number" || !Number.isInteger(maxThreads) || maxThreads < 1))
 		throw invalidParams("limits.maxThreads must be a whole number of at least 1");
-	return maxThreads === undefined ? {} : { maxThreads };
+	const statusChecks = (value as AgentLimits).statusChecks;
+	if (statusChecks !== undefined && typeof statusChecks !== "boolean")
+		throw invalidParams("limits.statusChecks must be true or false");
+	const out: AgentLimits = {};
+	if (maxThreads !== undefined) out.maxThreads = maxThreads;
+	if (statusChecks !== undefined) out.statusChecks = statusChecks;
+	return out;
 }
 
 function mergeThreadModels(base: ThreadModelPolicy, patch: unknown): ThreadModelPolicy {

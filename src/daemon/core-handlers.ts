@@ -68,6 +68,7 @@ function status(daemon: DaemonContext, includeArchived: boolean, onlyAgentId?: s
 		agents: daemon.store
 			.agentDigests({ includeArchived })
 			.filter((c) => onlyAgentId === undefined || c.agentId === onlyAgentId),
+		quietAfterMinutes: daemon.config().limits.quietAfterMinutes,
 	};
 }
 

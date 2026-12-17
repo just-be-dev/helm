@@ -364,6 +364,8 @@ export const StatusResult = MutableStruct({
 	usage: ThreadUsage,
 	/** Per agent roll-up, needs-you first (same order as the global DIGEST.md). */
 	agents: Schema.mutable(Schema.Array(AgentDigest)),
+	/** Config `limits.quietAfterMinutes`: how long without activity counts as quiet (the app's sidebar and quiet-work line). */
+	quietAfterMinutes: Schema.optionalKey(Schema.Finite),
 }).annotate({ identifier: "StatusResult" });
 export interface StatusResult extends Schema.Schema.Type<typeof StatusResult> {}
 
@@ -958,6 +960,16 @@ export const ThreadPauseResult = MutableStruct({
 	threads: Schema.mutable(Schema.Array(Thread)),
 }).annotate({ identifier: "ThreadPauseResult" });
 export interface ThreadPauseResult extends Schema.Schema.Type<typeof ThreadPauseResult> {}
+
+/** Send a quiet thread a status check now (the app's Nudge; docs/DESIGN.md "Quiet threads"). */
+export const ThreadStatusCheckParams = MutableStruct({
+	threadId: Schema.String,
+}).annotate({ identifier: "ThreadStatusCheckParams" });
+export interface ThreadStatusCheckParams extends Schema.Schema.Type<typeof ThreadStatusCheckParams> {}
+export const ThreadStatusCheckResult = MutableStruct({
+	thread: Thread,
+}).annotate({ identifier: "ThreadStatusCheckResult" });
+export interface ThreadStatusCheckResult extends Schema.Schema.Type<typeof ThreadStatusCheckResult> {}
 
 export const ThreadStopParams = MutableStruct({
 	threadId: Schema.String,
@@ -1661,6 +1673,10 @@ export const HelmMethods = Schema.Struct({
 		params: ThreadSendParams,
 		result: ThreadSendResult,
 	}),
+	"thread.statusCheck": Schema.Struct({
+		params: ThreadStatusCheckParams,
+		result: ThreadStatusCheckResult,
+	}),
 	"thread.stop": Schema.Struct({
 		params: ThreadStopParams,
 		result: ThreadStopResult,
@@ -2156,6 +2172,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"thread.read": USER_AGENT,
 	"thread.send": USER_AGENT,
 	"thread.stop": USER_AGENT,
+	"thread.statusCheck": USER,
 	"thread.pause": USER_AGENT,
 	"thread.resume": USER_AGENT,
 	"thread.archive": USER_AGENT,

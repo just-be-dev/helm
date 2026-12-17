@@ -17,8 +17,10 @@ import type {
 	DigestItem,
 	NeedsYouRecord,
 	NeedsYouSource,
+	QuietThread,
 	Schedule,
 	Thread,
+	ThreadQuiet,
 	ThreadState,
 	ThreadUsage,
 } from "../protocol/model.ts";
@@ -29,6 +31,7 @@ import {
 	LAST_REPLY_MAX_CHARS,
 	NEEDS_YOU_HISTORY_MAX,
 	NeedsYouRecord as NeedsYouRecordSchema,
+	quietShows,
 	Thread as ThreadSchema,
 } from "../protocol/model.ts";
 import { type DecodableSchema, decodeJson } from "../protocol/schema.ts";
@@ -449,6 +452,19 @@ export class HelmStore {
 	}
 
 	/**
+	 * Set or clear a thread's quiet state (docs/DESIGN.md "Quiet threads"). It does not touch
+	 * `updatedAt`: helmd noticing the silence is not the thread's activity.
+	 */
+	setThreadQuiet(threadId: string, quiet: ThreadQuiet | undefined): Thread {
+		const thread = this.threads.get(threadId);
+		if (!thread) throw new Error(`thread ${threadId} not found`);
+		const next: Thread = { ...thread };
+		if (quiet) next.quiet = quiet;
+		else delete next.quiet;
+		return this.saveThread(next);
+	}
+
+	/**
 	 * On helmd start: threads that were `running` become `interrupted`. Returns them (after the
 	 * change) so the caller can publish events and tell their agents.
 	 */
@@ -568,6 +584,16 @@ export class HelmStore {
 		];
 		const latest = times.filter((t): t is string => !!t).reduce((a, b) => (b > a ? b : a), "");
 		if (latest) entry.lastActivityAt = latest;
+		const quiet = threads
+			.filter((t) => t.role === "thread" && t.state !== "archived" && t.quiet && quietShows(t.quiet))
+			.map((t) => {
+				const q = t.quiet!;
+				const out: QuietThread = { threadId: t.id, name: t.name, since: q.since };
+				if (q.graduatedAt) out.graduated = true;
+				return out;
+			})
+			.sort((a, b) => a.since.localeCompare(b.since));
+		if (quiet.length > 0) entry.quietThreads = quiet;
 		const avatar = this.getAvatar(agent.id);
 		entry.avatar = { ...avatar, traits: avatar.traits ?? avatarTraits(agent.name, agent.purpose) };
 		return entry;

@@ -83,6 +83,7 @@ pub struct AgentDigest {
     pub task_counts: BTreeMap<String, u32>,
     pub last_activity_at: Option<String>,
     pub avatar: Option<AgentAvatar>,
+    pub quiet_threads: Vec<QuietThread>,
 }
 
 /// `AgentGetResult`.
@@ -113,6 +114,7 @@ pub struct AgentInfo {
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentLimits {
     pub max_threads: Option<f64>,
+    pub status_checks: bool,
 }
 
 /// `AgentListResult`.
@@ -1072,6 +1074,16 @@ pub struct PullRequest {
     pub notified: Option<String>,
 }
 
+/// `QuietThread`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuietThread {
+    pub thread_id: String,
+    pub name: String,
+    pub since: String,
+    pub graduated: bool,
+}
+
 /// `ReplyQuestion`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1442,6 +1454,7 @@ pub struct StatusResult {
     pub counts: Counts,
     pub usage: ThreadUsage,
     pub agents: Vec<AgentDigest>,
+    pub quiet_after_minutes: Option<f64>,
 }
 
 /// `SubscriptionLimits`.
@@ -1564,6 +1577,7 @@ pub struct Thread {
     pub waiting_for_network: Option<String>,
     pub network_error: Option<String>,
     pub progress: Option<ThreadProgress>,
+    pub quiet: Option<ThreadQuiet>,
     pub usage: ThreadUsage,
     pub created_at: String,
     pub updated_at: String,
@@ -1636,6 +1650,17 @@ pub struct ThreadProgress {
     pub text: String,
     pub image: Option<String>,
     pub at: String,
+}
+
+/// `ThreadQuiet`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadQuiet {
+    pub since: String,
+    pub check_sent_at: Option<String>,
+    pub answered_at: Option<String>,
+    pub graduated_at: Option<String>,
+    pub item_id: Option<String>,
 }
 
 /// `ThreadReadResult`.

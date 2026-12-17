@@ -381,6 +381,30 @@
 			],
 			"additionalProperties": true
 		},
+		"ThreadQuiet": {
+			"type": "object",
+			"properties": {
+				"since": {
+					"type": "string"
+				},
+				"checkSentAt": {
+					"type": "string"
+				},
+				"answeredAt": {
+					"type": "string"
+				},
+				"graduatedAt": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"since"
+			],
+			"additionalProperties": true
+		},
 		"ThreadUsage": {
 			"type": "object",
 			"properties": {
@@ -492,6 +516,9 @@
 				},
 				"progress": {
 					"$ref": "#/$defs/ThreadProgress"
+				},
+				"quiet": {
+					"$ref": "#/$defs/ThreadQuiet"
 				},
 				"usage": {
 					"$ref": "#/$defs/ThreadUsage"
@@ -619,6 +646,9 @@
 			"properties": {
 				"maxThreads": {
 					"type": "number"
+				},
+				"statusChecks": {
+					"type": "boolean"
 				}
 			},
 			"additionalProperties": true
@@ -1438,6 +1468,32 @@
 			],
 			"additionalProperties": true
 		},
+		"QuietThread": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"since": {
+					"type": "string"
+				},
+				"graduated": {
+					"type": "boolean",
+					"enum": [
+						true
+					]
+				}
+			},
+			"required": [
+				"threadId",
+				"name",
+				"since"
+			],
+			"additionalProperties": true
+		},
 		"AgentDigest": {
 			"type": "object",
 			"properties": {
@@ -1482,6 +1538,12 @@
 				},
 				"avatar": {
 					"$ref": "#/$defs/AgentAvatar"
+				},
+				"quietThreads": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/QuietThread"
+					}
 				}
 			},
 			"required": [
@@ -1607,6 +1669,9 @@
 					"items": {
 						"$ref": "#/$defs/AgentDigest"
 					}
+				},
+				"quietAfterMinutes": {
+					"type": "number"
 				}
 			},
 			"required": [
@@ -1897,6 +1962,12 @@
 						},
 						"wakeWindowMaxSeconds": {
 							"type": "number"
+						},
+						"quietAfterMinutes": {
+							"type": "number"
+						},
+						"statusChecks": {
+							"type": "boolean"
 						}
 					},
 					"required": [
@@ -1908,7 +1979,9 @@
 						"toolCallAlertMinutes",
 						"reapLeftovers",
 						"wakeWindowSeconds",
-						"wakeWindowMaxSeconds"
+						"wakeWindowMaxSeconds",
+						"quietAfterMinutes",
+						"statusChecks"
 					],
 					"additionalProperties": true
 				},
@@ -3749,6 +3822,30 @@
 			],
 			"additionalProperties": true
 		},
+		"ThreadStatusCheckParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
+		"ThreadStatusCheckResult": {
+			"type": "object",
+			"properties": {
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				}
+			},
+			"required": [
+				"thread"
+			],
+			"additionalProperties": true
+		},
 		"ThreadStopParams": {
 			"type": "object",
 			"properties": {
@@ -5075,6 +5172,7 @@
 				"thread.reply",
 				"thread.report",
 				"thread.progress",
+				"thread.quiet",
 				"thread.archived",
 				"digest.changed",
 				"task.changed",
@@ -12966,6 +13064,22 @@
 					],
 					"additionalProperties": true
 				},
+				"thread.statusCheck": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadStatusCheckParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadStatusCheckResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"thread.stop": {
 					"type": "object",
 					"properties": {
@@ -14913,6 +15027,7 @@
 				"thread.get",
 				"thread.read",
 				"thread.send",
+				"thread.statusCheck",
 				"thread.stop",
 				"thread.pause",
 				"thread.resume",
@@ -15700,6 +15815,40 @@
 				"threadId",
 				"type",
 				"progress"
+			],
+			"additionalProperties": true
+		},
+		"ThreadQuietEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"thread.quiet"
+					]
+				},
+				"quiet": {
+					"$ref": "#/$defs/ThreadQuiet"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"agentId",
+				"threadId",
+				"type"
 			],
 			"additionalProperties": true
 		},
@@ -16578,6 +16727,9 @@
 					"$ref": "#/$defs/ThreadProgressEvent"
 				},
 				{
+					"$ref": "#/$defs/ThreadQuietEvent"
+				},
+				{
 					"$ref": "#/$defs/ThreadArchivedEvent"
 				},
 				{
@@ -17171,6 +17323,12 @@
 						},
 						"wakeWindowMaxSeconds": {
 							"type": "number"
+						},
+						"quietAfterMinutes": {
+							"type": "number"
+						},
+						"statusChecks": {
+							"type": "boolean"
 						}
 					},
 					"additionalProperties": true
