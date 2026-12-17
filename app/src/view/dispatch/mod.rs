@@ -18,6 +18,7 @@ mod needs_card;
 mod needs_strip;
 mod notices;
 mod pick_card;
+mod quiet;
 mod running;
 mod transcript;
 
@@ -27,6 +28,7 @@ pub(crate) use needs_card::{needs_card, state_mark};
 pub(in crate::view) use needs_strip::need_sheet;
 pub(crate) use notices::{level_color, lifecycle_mark, stream_view, working};
 pub(crate) use pick_card::pick_items;
+pub(crate) use quiet::quiet_line;
 pub(crate) use running::activity_strip;
 pub(crate) use transcript::{command_frame, reply_tag, route_label};
 
@@ -63,6 +65,9 @@ pub(in crate::view) fn dispatch_pane(s: &App, k: &Kit) -> El {
     let mut pane = col().key("dispatch-pane").w_full().h_full().min_h(0.0).child(transcript);
     if let Some(strip) = needs_strip(s, k) {
         pane = pane.child(strip);
+    }
+    if let Some(line) = quiet_line(s, k) {
+        pane = pane.child(line);
     }
     if let Some(strip) = activity_strip(s, k) {
         pane = pane.child(strip);

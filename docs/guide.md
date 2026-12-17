@@ -1587,6 +1587,8 @@ that `pi --list-models` doesn't list with `✗`.
 | `projects.root` | unset (`~/Code` if it exists) | Where bare or relative project names resolve (see [Project directories](#creating-listing-changing)). Absolute or `~/…`. Settable in the app's Settings (`settings.setProjectsRoot`, which edits only this key). |
 | `limits.maxRunningThreads` | `6` | Concurrent runs across all threads; more wait. At least 1. |
 | `limits.maxThreadsPerAgent` | `12` | Threads (not archived) per agent, unless an agent has its own (`/agent set --max-threads`). At least 1. |
+| `limits.quietAfterMinutes` | `120` | Minutes without activity before a work thread counts as quiet (the sidebar's Quiet state and the quiet-work line above the running strip). |
+| `limits.statusChecks` | `true` | helmd sends a quiet thread one status check and raises a needs-you item when it does not answer or says it is stuck. An agent's `limits.statusChecks` overrides it. |
 | `limits.idleStopSeconds` | `300` | Idle seconds after a run before a thread's Pi process is stopped. |
 | `limits.turnTimeoutMinutes` | `180` | Longest a single run may take (must be > 0). |
 | `limits.stallMinutes` | `10` | Silence after which a running child is probed (must be > 0). |

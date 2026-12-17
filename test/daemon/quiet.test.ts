@@ -73,8 +73,9 @@ describe("quiet threads: helmd", () => {
 
 	const quietOfThread = (h: Harness, id: string) => h.ctx.store.getThread(id)?.quiet;
 	const sentChecks = (h: Harness) =>
-		new Set(h.eventsOf("thread.quiet").flatMap((e) => (e.quiet?.checkSentAt ? [`${e.threadId} ${e.quiet.checkSentAt}`] : [])))
-			.size;
+		new Set(
+			h.eventsOf("thread.quiet").flatMap((e) => (e.quiet?.checkSentAt ? [`${e.threadId} ${e.quiet.checkSentAt}`] : [])),
+		).size;
 
 	it("sends one status check per spell, then raises needs-you when it goes unanswered", async () => {
 		const { h, clock, hang } = await setup();
@@ -118,7 +119,10 @@ describe("quiet threads: helmd", () => {
 		await h.client.request("thread.send", { threadId: id, text: "go on" });
 		await waitFor(() => h.supervisor.thread(id).state === "idle");
 		assert.equal(quietOfThread(h, id), undefined);
-		assert.equal(h.digests.current("bark").needsYou.find((i) => i.id === graduated.itemId), undefined);
+		assert.equal(
+			h.digests.current("bark").needsYou.find((i) => i.id === graduated.itemId),
+			undefined,
+		);
 	});
 
 	it("an answer ends the spell; a stuck answer raises needs-you at once", async () => {
@@ -182,7 +186,10 @@ describe("quiet threads: helmd", () => {
 		const quiet = quietOfThread(h, id);
 		assert.ok(quiet && !quiet.checkSentAt);
 		const status = await h.client.request("status", {});
-		assert.deepEqual(status.agents[0]?.quietThreads?.map((q) => q.name), ["Okta"]);
+		assert.deepEqual(
+			status.agents[0]?.quietThreads?.map((q) => q.name),
+			["Okta"],
+		);
 		// Too long quiet to nudge by itself; the user's Nudge sends it.
 		await h.client.request("agent.update", { agentId: "bark", patch: { limits: { statusChecks: true } } });
 		await clock.advance(MINUTE);

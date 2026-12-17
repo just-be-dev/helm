@@ -686,6 +686,24 @@ pub fn feed_cards(s: &mut App) {
     s.feed.toggle_open("f6");
 }
 
+/// The quiet-work line above the running strip (docs/DESIGN.md "Quiet threads"): Board's
+/// "Okta login" went quiet 4h ago and did not answer helmd's status check; one more thread is quiet.
+pub fn feed_quiet(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    feed(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let status = s.status.as_mut().expect("feed() sets status");
+    status.agents[0].quiet_threads = serde_json::from_value(json!([
+        { "threadId": "board-9", "name": "Okta login", "since": ago(4 * 3600 + 12 * 60), "graduated": true }
+    ]))
+    .unwrap();
+    if let Some(c) = status.agents.get_mut(1) {
+        c.quiet_threads =
+            serde_json::from_value(json!([{ "threadId": "docs-4", "name": "API reference", "since": ago(2 * 3600 + 5 * 60) }])).unwrap();
+    }
+}
+
 /// The exchange that raised a waiting needs-you item, flagged: helmd stamped Board's reply (seq 88)
 /// on `n1` (`NeedsYouSource.replySeq`), so that card gets the amber rail, "⚑ Needs you · Board ·
 /// … · waiting 21m" and Answer, forced open. The answered `n2` carries no stamp and flags nothing.

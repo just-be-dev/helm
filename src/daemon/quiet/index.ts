@@ -137,7 +137,9 @@ export function quietPlugin(): DaemonPlugin {
 				source: { threadId: thread.id },
 			});
 			save(thread, { ...quiet, graduatedAt: iso(now), itemId });
-			ctx.log.info(`quiet: ${thread.id}: ${stuck ? "stuck" : "no answer to the status check"}; needs-you item ${itemId}`);
+			ctx.log.info(
+				`quiet: ${thread.id}: ${stuck ? "stuck" : "no answer to the status check"}; needs-you item ${itemId}`,
+			);
 			supervisor
 				.noteForNextRun(agent.threadId, `[helm] ${text}; it is on your needs-you list.`)
 				.catch((error: unknown) => ctx.log.warn(`quiet: could not tell ${agent.id}: ${String(error)}`));
@@ -228,7 +230,13 @@ export function quietPlugin(): DaemonPlugin {
 			if (!agent || !actsHere(ctx, agent.id)) return;
 			const firstLine = text.trim().split("\n")[0] ?? "";
 			if (quiet.checkSentAt && !quiet.graduatedAt && STUCK.test(firstLine)) {
-				graduate(agent, thread, quiet, ctx.clock.now(), firstLine.replace(STUCK, "").replace(/^\W+/, "") || "no reason given");
+				graduate(
+					agent,
+					thread,
+					quiet,
+					ctx.clock.now(),
+					firstLine.replace(STUCK, "").replace(/^\W+/, "") || "no reason given",
+				);
 				return;
 			}
 			end(thread);

@@ -1907,6 +1907,42 @@ writes the list: `digest_set` keeps it.
   needs-you item. Merged and closed PRs leave the sidebar after a day and the list after 30 days.
   Merging from Helm is not built yet.
 
+### Quiet threads
+
+A work thread can go silent without finishing: a run stuck in a tool, or a run that was
+interrupted or failed and nobody picked it up. helmd watches for that (`src/daemon/quiet`) and
+asks once before it bothers the user.
+
+- **Quiet**: a work thread that runs, or whose run was interrupted or failed (the turn timeout
+  included), with no activity for `limits.quietAfterMinutes` (default 120, the same window as
+  the app sidebar's Quiet state). Activity is its Pi child's events (tool calls, streaming, a
+  settled run), a progress line, and before the spell its turns and state changes. Never quiet:
+  a thread that waits on an answer (`needs_input`), is paused, held by another program, waits
+  for the network or a slot, is idle because it finished, or is archived; such a thread's spell ends.
+- **The spell** is stored on the thread (`Thread.quiet`: `since`, `checkSentAt`, `answeredAt`,
+  `graduatedAt`, `itemId`; `thread.quiet` events), so a restart neither forgets it nor sends its
+  check again. helmd setting it does not count as the thread's activity (`updatedAt` is untouched).
+- **Status check**: when a spell begins, helmd sends the thread itself one `[helm]` message
+  "Status check from <agent>: …" (steered into a running turn, starting a run for an interrupted
+  or failed thread), asking for one line that starts with WORKING or STUCK, or `ask_agent` when it
+  waits on a decision. The agent is not woken for it. A thread already quiet for two windows when
+  helmd first sees it gets no automatic check (it shows on the line; Nudge sends one).
+- **Outcomes**: activity after the check marks it answered; when that run settles the spell
+  ends, unless its reply starts with STUCK. A question through `ask_agent` makes it `needs_input`,
+  which ends the spell and takes the normal route to a needs-you item. No activity for another
+  window after the check, or a STUCK reply, raises a needs-you item on the agent ("Okta has been
+  quiet 4h and didn't answer a status check", "Okta says it is stuck: …") and tells the agent at
+  its next run. The item resolves by itself when the thread is active again.
+- **One check per spell**; activity ends the spell and the clock starts over.
+- **Settings**: config `limits.statusChecks` (default true) turns the checks off for every agent;
+  an agent's `limits.statusChecks` (`agent.update`) overrides it either way. With checks off,
+  quiet threads still show on the line.
+- **Portable agents**: only the machine that acts for the agent (`actsHere`) checks its threads.
+- **App**: `AgentDigest.quietThreads` lists what the quiet-work line shows (quiet with no check
+  out, or unanswered past its window), and `status` carries `quietAfterMinutes`. The line sits
+  above the running strip, one unboxed row: "◌ <thread> · <agent> quiet <age> [· no answer] +N",
+  Nudge (`thread.statusCheck`: a check now, from the user) and Open.
+
 ### Answering needs-you items
 
 Needs-you items are the user's queue, so they get their own presence and can be answered where
@@ -2871,7 +2907,8 @@ network errors; streaming partial replies; answering needs-you items from the pa
   "router": { "classifiers": ["…"], "minConfidence": 0.7, "minMargin": 0.2, "timeoutMs": 3000 },
   "limits": { "maxRunningThreads": 6, "maxThreadsPerAgent": 12, "idleStopSeconds": 300,
               "turnTimeoutMinutes": 180, "stallMinutes": 10,
-              "toolCallAlertMinutes": 20, "reapLeftovers": true },
+              "toolCallAlertMinutes": 20, "reapLeftovers": true,
+              "quietAfterMinutes": 120, "statusChecks": true },
   "digest": { "widgetLines": 6 },
   "attachments": { "maxImages": 8, "maxImageBytes": 10485760, "maxTotalBytes": 25165824 },
   "pi": { "command": "pi", "extraArgs": [], "agentArgs": [], "threadArgs": [],

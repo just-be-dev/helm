@@ -20,12 +20,12 @@ mod agent;
 mod dialogs;
 mod dispatch;
 mod inspector;
-mod sidebar;
+pub(crate) mod sidebar;
 mod text;
 mod usage_card;
 
 pub(crate) use dispatch::{
-    activity_strip, command_frame, composer, drop_target, empty_dispatch, level_color, lifecycle_mark, needs_card, pick_items, reply_tag,
+    activity_strip, command_frame, composer, drop_target, empty_dispatch, level_color, lifecycle_mark, needs_card, pick_items, quiet_line, reply_tag,
     route_label, state_mark, stream_view, working,
 };
 pub(crate) use inspector::THREAD_SCROLL;

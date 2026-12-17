@@ -998,6 +998,9 @@ pub fn pane(s: &App, k: &Kit) -> El {
     if let Some(strip) = pinned(s, k) {
         pane = pane.child(strip);
     }
+    if let Some(line) = view::quiet_line(s, k) {
+        pane = pane.child(line);
+    }
     if let Some(strip) = view::activity_strip(s, k) {
         pane = pane.child(strip);
     }

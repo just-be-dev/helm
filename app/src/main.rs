@@ -429,6 +429,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("feed-notice-actions", sample::feed_notice_actions),
     scene("feed-cards", sample::feed_cards).size(1180, 1000),
     scene("feed-flagged", sample::feed_flagged).size(1180, 1100),
+    scene("feed-quiet", sample::feed_quiet).size(1180, 1000),
     scene("feed-question", sample::feed_question),
     scene("feed-question-answered", sample::feed_question_answered),
     scene("feed-failed", sample::feed_failed).size(1180, 1000),

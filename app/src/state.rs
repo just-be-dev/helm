@@ -1597,6 +1597,20 @@ impl App {
         self.call("thread.stop", json!({ "threadId": id }), |s, _, _| s.refresh_status());
     }
 
+    /// Send a quiet thread a status check now (`thread.statusCheck`): the quiet-work line's Nudge.
+    pub fn nudge_thread(&mut self, id: &str) {
+        self.call("thread.statusCheck", json!({ "threadId": id }), |s, _, _| s.refresh_status());
+    }
+
+    /// How long without activity counts as quiet: helmd's `limits.quietAfterMinutes`, else
+    /// [`crate::view::sidebar::QUIET_AFTER_SECS`] (2 h).
+    pub fn quiet_after_secs(&self) -> i64 {
+        match self.status.as_ref().and_then(|st| st.quiet_after_minutes) {
+            Some(m) if m > 0.0 => (m * 60.0) as i64,
+            _ => crate::view::sidebar::QUIET_AFTER_SECS,
+        }
+    }
+
     /// Pause a thread (`thread.pause`): a running one finishes its step and stops before the next.
     pub fn pause_thread(&mut self, id: &str) {
         let tid = id.to_string();
