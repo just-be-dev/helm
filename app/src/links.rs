@@ -84,7 +84,7 @@ fn autolink_line(line: &str, out: &mut String) {
             b'<' => i = line[i..].find('>').map_or(i + 1, |e| i + e + 1),
             _ => {
                 let rest = &line[i..];
-                let starts = ["helm://", "https://", "http://"].iter().any(|p| rest.len() >= p.len() && rest[..p.len()].eq_ignore_ascii_case(p));
+                let starts = ["helm://", "https://", "http://"].iter().any(|p| rest.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p)));
                 let joined = i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'/' | b'_'));
                 if !starts || joined {
                     i += rest.chars().next().map_or(1, char::len_utf8);
@@ -163,6 +163,20 @@ mod tests {
         assert_eq!(autolink("Ready at helm://review/warp-20. It covers"), "Ready at [helm://review/warp-20](<helm://review/warp-20>). It covers");
         assert_eq!(autolink("see (https://x.dev/a_b), ok"), "see ([https://x.dev/a\\_b](<https://x.dev/a_b>)), ok");
         assert_eq!(autolink("helm://artifact/helm/x?v=2:"), "[helm://artifact/helm/x?v=2](<helm://artifact/helm/x?v=2>):");
+    }
+
+    /// The crash on helm-76's chip (Dec 17): `rest[..8]` split a `·` that started 7 bytes on, so any
+    /// text with a multibyte character at that distance panicked. Every offset, every width.
+    #[test]
+    fn multibyte_text_near_a_prefix_length_does_not_panic() {
+        for c in ['·', '→', '…', 'é', '🚀'] {
+            for pad in 0..12 {
+                let md = format!("{}{c} tail https://x.dev/{c}", "a".repeat(pad));
+                let out = autolink(&md);
+                assert!(out.contains("](<https://x.dev/"), "{md:?} → {out:?}");
+            }
+        }
+        assert_eq!(autolink("status · ribbon"), "status · ribbon");
     }
 
     #[test]
