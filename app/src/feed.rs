@@ -1020,6 +1020,8 @@ pub fn pane(s: &App, k: &Kit) -> El {
         .scroll_edge_fade(12.0)
         .child(col().w_full().items_center().child(list.max_w(820.0)));
     let mut pane = col().key("dispatch-pane").w_full().h_full().min_h(0.0).child(feed);
+    // A provider login that stopped working: one card per profile and provider, with the fix.
+    pane = pane.children(crate::login_fix::strips(s, k));
     if let Some(strip) = pinned(s, k) {
         pane = pane.child(strip);
     }
@@ -1700,6 +1702,9 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             );
         } else if let Some(error) = &d.error {
             part = part.child(ui::para(text(format!("Incomplete: the captain's run failed ({error}).")).font(k.ty.small).color(k.c.warning.icon)));
+            if crate::login_fix::is_login_error(error) {
+                part = part.children(crate::login_fix::inline_fix(s, k, &format!("{ikey}-fix"), &d.agent_id).map(|b| row().child(b)));
+            }
         }
         body = body.child(part);
     }
@@ -1744,8 +1749,15 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
         // Its run could not start (no login, Pi refused the message): say so, not "Waiting for".
         if let Some(error) = digest.filter(|c| c.agent_thread_state == "error").and_then(|c| c.agent_thread_error.as_deref()) {
             let words = format!("{name} could not run: {error}. The message is kept for its next run.");
+            let fix = crate::login_fix::is_login_error(error).then(|| crate::login_fix::inline_fix(s, k, &format!("{key}-fix-{id}"), id)).flatten();
             body = body.child(
-                row().key(format!("{key}-wait-{id}")).pl(26.0).child(ui::para(text(words).font(k.ty.small).color(k.c.danger.icon)).selectable(true)),
+                row()
+                    .key(format!("{key}-wait-{id}"))
+                    .pl(26.0)
+                    .gap(8.0)
+                    .center_y()
+                    .child(ui::para(text(words).font(k.ty.small).color(k.c.danger.icon)).selectable(true).shrink())
+                    .children(fix),
             );
             continue;
         }

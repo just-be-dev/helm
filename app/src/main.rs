@@ -39,6 +39,7 @@ mod host;
 mod lease;
 mod lightbox;
 mod links;
+mod login_fix;
 mod markup;
 mod mcp_list;
 mod mention;
@@ -340,6 +341,9 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("settings-archived", sample::settings_archived),
     scene("profiles-sub", sample::profiles_sub),
     scene("profiles-key", sample::profiles_key),
+    scene("profiles-expired", sample::profiles_expired).size(1100, 1500),
+    scene("thread-login-expired", sample::thread_login_expired),
+    scene("dispatch-login-expired", sample::dispatch_login_expired),
     scene("profiles-empty", sample::profiles_empty),
     scene("profiles-waiting", sample::profiles_waiting),
     scene("costs", sample::costs).size(1180, 1500),

@@ -70,7 +70,7 @@ describe("auth health", () => {
 
 	it("classifies errors", () => {
 		assert.equal(classifyAuthError(EXPIRED), "expired");
-		assert.equal(classifyAuthError('foo has no login for anthropic: helm profile login x'), "missing");
+		assert.equal(classifyAuthError("foo has no login for anthropic: helm profile login x"), "missing");
 		assert.equal(classifyAuthError("401 Unauthorized"), "rejected");
 		assert.equal(classifyAuthError("connection reset"), undefined);
 	});

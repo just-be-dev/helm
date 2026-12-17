@@ -17,9 +17,17 @@ type Kind = ProfileAuthProblem["kind"];
 
 /** What an auth failure is, or `undefined` when the message is not about a login. */
 export function classifyAuthError(message: string): Kind | undefined {
-	if (/invalid_grant|refresh token (has )?(expired|is invalid|was revoked)|refresh (request )?failed|token (has )?expired/i.test(message))
+	if (
+		/invalid_grant|refresh token (has )?(expired|is invalid|was revoked)|refresh (request )?failed|token (has )?expired/i.test(
+			message,
+		)
+	)
 		return "expired";
-	if (/no working login|has no login for|no api key|no credentials|not logged in|api key (is )?(missing|not set|required)/i.test(message))
+	if (
+		/no working login|has no login for|no api key|no credentials|not logged in|api key (is )?(missing|not set|required)/i.test(
+			message,
+		)
+	)
 		return "missing";
 	if (isAuthError(message)) return "rejected";
 	return undefined;

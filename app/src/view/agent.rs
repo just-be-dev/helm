@@ -65,6 +65,8 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
     if let Some(banner) = crate::lease::banner(s, k, id) {
         body = body.child(banner);
     }
+    // Its profile's broken login: the fix, in place.
+    body = body.children(crate::login_fix::agent_cards(s, k, id));
     // The agent's own thread (state, cost, last reply) right under the header: the first thing
     // to read. Threads keep their list at the bottom.
     if let Some(d) = detail {
