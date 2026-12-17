@@ -303,6 +303,8 @@ pub struct ReplyDetails {
     pub text: String,
     /// The `helm-routed` message id this reply answers (absent in older sessions).
     pub in_reply_to: Option<String>,
+    /// Event seq of the `agent.reply` (what `NeedsYouSource.reply_seq` names).
+    pub seq: Option<i64>,
     pub catch_up: bool,
     pub error: Option<String>,
     /// The agent's run was stopped (or timed out) before it answered: the wait is over.

@@ -82,6 +82,19 @@ pub fn entries(agents: &[AgentDigest]) -> Vec<Need<'_>> {
     out
 }
 
+/// The open item each feed reply raised, by (agent id, reply seq): helmd stamps the `agent.reply`
+/// seq of the asking turn on the items it added (`NeedsYouSource.replySeq`), so the feed flags that
+/// exchange. Only waiting items ([`waits`]) with the stamp count; the oldest wins a shared reply.
+pub fn raised_by(agents: &[AgentDigest]) -> HashMap<(String, i64), Need<'_>> {
+    let mut out = HashMap::new();
+    for n in entries(agents).into_iter().filter(|n| waits(n.item)) {
+        if let Some(seq) = n.item.source.as_ref().and_then(|s| s.reply_seq) {
+            out.entry((n.agent_id.to_string(), seq as i64)).or_insert(n);
+        }
+    }
+    out
+}
+
 /// How many items wait on the user (not answered yet).
 pub fn open_count(agents: &[AgentDigest]) -> usize {
     entries(agents).iter().filter(|n| !n.answered()).count()
@@ -372,6 +385,26 @@ pub fn now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raised_by_matches_the_stamped_reply_only() {
+        let digest = |items: Value| -> AgentDigest {
+            serde_json::from_value(json!({
+                "agentId": "board", "name": "Board", "state": "active",
+                "digest": { "headline": "", "needsYou": items, "inProgress": [], "done": [], "updatedAt": "" }
+            }))
+            .unwrap()
+        };
+        let agents = vec![digest(json!([
+            { "id": "a", "text": "Merge?", "askedAt": "2026-01-01T00:00:00Z", "source": { "threadId": "board-agent", "replySeq": 15 } },
+            { "id": "b", "text": "No stamp", "source": { "threadId": "board-agent" } },
+            { "id": "c", "text": "Answered", "source": { "threadId": "board-agent", "replySeq": 20 },
+              "answer": { "text": "yes", "answeredAt": "2026-01-01T00:00:00Z", "messageId": "m" } }
+        ]))];
+        let map = raised_by(&agents);
+        assert_eq!(map.len(), 1, "no stamp and answered items flag nothing");
+        assert_eq!(map.get(&("board".to_string(), 15)).map(|n| n.item.id.as_str()), Some("a"));
+    }
 
     #[test]
     fn open_link_options_and_waiting_label() {

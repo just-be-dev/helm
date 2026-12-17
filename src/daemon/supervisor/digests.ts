@@ -367,6 +367,26 @@ export class Digests {
 		return digest;
 	}
 
+	/**
+	 * Stamp the feed reply a turn ended with (`NeedsYouSource.replySeq`) on the needs-you items that
+	 * turn asked: those whose source names `threadId` and changed since `before` (the digest when
+	 * the turn started), not stamped yet. Publishes `digest.changed` when it stamps any.
+	 */
+	stampReply(agentId: string, threadId: string, replySeq: number, before: Digest): void {
+		const was = new Map(before.needsYou.map((item) => [item.id, item.source]));
+		const current = this.ctx.store.getDigest(agentId);
+		let stamped = false;
+		const needsYou = current.needsYou.map((item) => {
+			const source = item.source;
+			if (!source || source.threadId !== threadId || source.replySeq !== undefined) return item;
+			const prev = was.get(item.id);
+			if (prev && prev.threadId === source.threadId && prev.entryId === source.entryId) return item;
+			stamped = true;
+			return { ...item, source: { ...source, replySeq } };
+		});
+		if (stamped) this.set(agentId, { ...current, needsYou }, false);
+	}
+
 	/** An agent's digest as stored. */
 	current(agentId: string): Digest {
 		return this.ctx.store.getDigest(agentId);

@@ -77,6 +77,7 @@ import {
 	type ReportItem,
 	reportMessage,
 } from "./messages.ts";
+import { digestsOf } from "./digests.ts";
 import { Mutex } from "./mutex.ts";
 import {
 	type Delivery,
@@ -2006,7 +2007,7 @@ export class Supervisor {
 			// Only worth an event when it ends a user's wait; open questions stay as they are.
 			if (unique.length === 0) return;
 			event.stopped = true;
-			this.ctx.publish(event);
+			this.stampReply(thread, run, this.ctx.publish(event).seq);
 			return;
 		}
 		const consumed = run.deliveries.filter((d) => !stranded.includes(d));
@@ -2027,8 +2028,18 @@ export class Supervisor {
 		} catch (e) {
 			this.log.warn(`${thread.id}: open questions not updated: ${errorMessage(e)}`);
 		}
-		this.ctx.publish(event);
+		this.stampReply(thread, run, this.ctx.publish(event).seq);
 		for (const c of closed) this.publishQuestionClosed(thread.agentId, thread.id, c.question, c.reason);
+	}
+
+	/** The needs-you items this agent turn asked point at the feed reply it ended with. */
+	private stampReply(thread: Thread, run: ActiveRun, seq: number): void {
+		if (!run.digestBefore) return;
+		try {
+			digestsOf(this.ctx)?.stampReply(thread.agentId, thread.id, seq, run.digestBefore);
+		} catch (e) {
+			this.log.warn(`${thread.id}: needs-you items not linked to the reply: ${errorMessage(e)}`);
+		}
 	}
 
 	/** Whether a thread still works: running, queued, or waiting on an answer. */

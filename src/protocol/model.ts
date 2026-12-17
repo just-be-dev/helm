@@ -538,12 +538,19 @@ export interface DigestElicitation extends Schema.Schema.Type<typeof DigestElici
 /**
  * Where a needs-you item was asked (`DigestItem.source`), set by helmd when an agent or threads
  * thread adds it: the thread whose turn added it and the newest entry of its session then (the
- * assistant message that called the tool), so the app can open the conversation at that point.
+ * assistant message that called the tool), so the app can open the conversation at that point,
+ * and the feed reply that turn produced.
  */
 export const NeedsYouSource = MutableStruct({
 	threadId: Schema.String,
 	/** Pi session entry id (`TranscriptItem.entryId`). Absent when the session could not be read. */
 	entryId: Schema.optionalKey(Schema.String),
+	/**
+	 * Agent threads only: the event seq of the `agent.reply` the asking turn ended with
+	 * (`HelmReplyDetails.seq`), stamped by helmd when that reply is published, so the app can flag
+	 * the feed exchange that raised the item. Absent until then, and when the turn sent no reply.
+	 */
+	replySeq: Schema.optionalKey(Schema.Finite),
 }).annotate({ identifier: "NeedsYouSource" });
 export interface NeedsYouSource extends Schema.Schema.Type<typeof NeedsYouSource> {}
 

@@ -686,6 +686,20 @@ pub fn feed_cards(s: &mut App) {
     s.feed.toggle_open("f6");
 }
 
+/// The exchange that raised a waiting needs-you item, flagged: helmd stamped Board's reply (seq 88)
+/// on `n1` (`NeedsYouSource.replySeq`), so that card gets the amber rail, "⚑ Needs you · Board ·
+/// … · waiting 21m" and Answer, forced open. The answered `n2` carries no stamp and flags nothing.
+pub fn feed_flagged(s: &mut App) {
+    feed(s);
+    s.items.retain(|i| i.entry_id.starts_with('f') && !["f7", "f8", "f9", "f10", "f10a", "f10b"].contains(&i.entry_id.as_str()));
+    if let Some(d) = s.items.iter_mut().find(|i| i.entry_id == "f5").and_then(|i| i.details.as_mut()) {
+        d["seq"] = json!(88);
+    }
+    let status = s.status.as_mut().expect("feed() sets status");
+    status.agents[0].digest.needs_you[0].source =
+        Some(crate::protocol::NeedsYouSource { thread_id: "board-agent".into(), entry_id: Some("a12".into()), reply_seq: Some(88.0) });
+}
+
 /// An open question (DESIGN.md "Open questions"): Board answered "Checking with a crew thread"
 /// and the question waits on `board-7`; a later talk with Docs sits below it.
 pub fn feed_question(s: &mut App) {
@@ -2157,6 +2171,38 @@ pub fn artifact(s: &mut App) {
         ..Default::default()
     });
     s.inspector.set_open(true);
+}
+
+const IMAGES_DOC: &str = "## Before\n\nThe feed on a busy day: every reply is a full card, so the one question waiting for you \
+                           is below the fold.\n\n![Before: busy day](helm://artifact/board/feed-before)\n\n## After\n\nNeeds-you items \
+                           collect in one tray above the feed.\n\n![After: needs-you tray](helm://artifact/board/feed-after)\n\n\
+                           [Open image](helm://artifact/board/feed-before)";
+
+/// A mock screenshot: a sidebar, three feed cards and a highlighted one.
+const IMAGES_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+<rect width="1280" height="720" fill="#1d2230"/><rect width="260" height="720" fill="#151925"/>
+<rect x="24" y="40" width="200" height="18" rx="9" fill="#3a4256"/><rect x="24" y="80" width="160" height="18" rx="9" fill="#3a4256"/>
+<rect x="24" y="120" width="180" height="18" rx="9" fill="#5b6ee1"/>
+<rect x="300" y="40" width="940" height="170" rx="14" fill="#272d3d"/><rect x="300" y="230" width="940" height="170" rx="14" fill="#272d3d"/>
+<rect x="300" y="420" width="940" height="260" rx="14" fill="#272d3d" stroke="#e0a33c" stroke-width="4"/>
+<rect x="330" y="70" width="420" height="20" rx="10" fill="#59617a"/><rect x="330" y="260" width="520" height="20" rx="10" fill="#59617a"/>
+<rect x="330" y="450" width="360" height="20" rx="10" fill="#e0a33c"/></svg>"##;
+
+/// A markdown artifact embedding image artifacts (`doc_images.rs`): the first loaded inline, the
+/// second never loads and shows its alt text.
+pub fn artifact_images(s: &mut App) {
+    artifact(s);
+    let cache = rune::image::ImageCache::new(std::sync::Arc::new(|| {}));
+    let image = cache.svg(IMAGES_SVG.as_bytes().to_vec(), 640.0, 2.0);
+    let _ = image.wait();
+    if let Some(p) = s.artifacts.panel.as_mut() {
+        p.text = Some(IMAGES_DOC.into());
+        if let Some(g) = p.got.as_mut() {
+            g.text = Some(IMAGES_DOC.into());
+        }
+        let path = "~/.helm/agents/board/drive/artifacts/feed-before/v1.png".to_string();
+        p.images.insert("helm://artifact/board/feed-before".into(), crate::doc_images::Embed { image, path });
+    }
 }
 
 /// The artifact panel after a relative link in the document did not open (`doc_links.rs`): the

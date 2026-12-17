@@ -27,6 +27,7 @@ mod decide;
 mod deployments;
 mod diagram_zoom;
 mod dither;
+mod doc_images;
 mod doc_links;
 mod dock;
 mod feed;
@@ -391,6 +392,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-video-transcript-edit", sample::artifact_video_transcript_edit).size(1400, 860),
     scene("artifact-video-transcript-drafts", sample::artifact_video_transcript_drafts).size(1400, 860),
     scene("artifact-link-missing", sample::artifact_link_missing),
+    scene("artifact-images", sample::artifact_images),
     scene("artifact-doc-comment", sample::artifact_doc_comment).size(1600, 1100),
     scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
     scene("artifact-node-comment", sample::artifact_node_comment).size(1600, 1100),
@@ -426,6 +428,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("feed-long", sample::feed_long),
     scene("feed-notice-actions", sample::feed_notice_actions),
     scene("feed-cards", sample::feed_cards).size(1180, 1000),
+    scene("feed-flagged", sample::feed_flagged).size(1180, 1100),
     scene("feed-question", sample::feed_question),
     scene("feed-question-answered", sample::feed_question_answered),
     scene("feed-failed", sample::feed_failed).size(1180, 1000),
