@@ -39,7 +39,7 @@ export const STARTER_DIR = fileURLToPath(new URL("../../skills/helm-video/starte
 export const HELM_SKILLS_DIR = fileURLToPath(new URL("../../skills/", import.meta.url));
 
 export const FILM_ENTRY = "Film.ts";
-/** How long a render may take inside the tool call (a cloned voice says new lines first: ~8 s each). */
+/** How long a render may take inside the tool call (a cloned voice says new lines first: 10 to 20 s each). */
 export const RENDER_TIMEOUT_MS = 30 * 60_000;
 /** Written by `helm-voice` in the film's directory: what narrated the film. */
 export const VOICE_REPORT = join("out", "voice.helm.json");
