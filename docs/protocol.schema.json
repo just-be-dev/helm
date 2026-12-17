@@ -6765,6 +6765,42 @@
 			],
 			"additionalProperties": true
 		},
+		"ProfileAuthProblem": {
+			"type": "object",
+			"properties": {
+				"provider": {
+					"type": "string"
+				},
+				"kind": {
+					"type": "string",
+					"enum": [
+						"expired",
+						"missing",
+						"rejected"
+					]
+				},
+				"message": {
+					"type": "string"
+				},
+				"since": {
+					"type": "string"
+				},
+				"threads": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"provider",
+				"kind",
+				"message",
+				"since",
+				"threads"
+			],
+			"additionalProperties": true
+		},
 		"ProfileInfo": {
 			"type": "object",
 			"properties": {
@@ -6817,6 +6853,12 @@
 					"type": "array",
 					"items": {
 						"type": "string"
+					}
+				},
+				"authProblems": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ProfileAuthProblem"
 					}
 				}
 			},
@@ -7101,6 +7143,33 @@
 				"provider",
 				"env",
 				"args"
+			],
+			"additionalProperties": true
+		},
+		"ProfileRetryParams": {
+			"type": "object",
+			"properties": {
+				"profileId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"profileId"
+			],
+			"additionalProperties": true
+		},
+		"ProfileRetryResult": {
+			"type": "object",
+			"properties": {
+				"resumed": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"resumed"
 			],
 			"additionalProperties": true
 		},
@@ -14106,6 +14175,22 @@
 					],
 					"additionalProperties": true
 				},
+				"profile.retry": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ProfileRetryParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ProfileRetryResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"daemon.restart": {
 					"type": "object",
 					"properties": {
@@ -15140,6 +15225,7 @@
 				"profile.setDefault",
 				"profile.setCredentials",
 				"profile.login",
+				"profile.retry",
 				"daemon.restart",
 				"activity.get",
 				"activity.subscribe",

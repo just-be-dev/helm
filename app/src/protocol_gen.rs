@@ -1007,6 +1007,17 @@ pub struct PiMcpConfig {
     pub exposure: BTreeMap<String, String>,
 }
 
+/// `ProfileAuthProblem`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProfileAuthProblem {
+    pub provider: String,
+    pub kind: String,
+    pub message: String,
+    pub since: String,
+    pub threads: Vec<String>,
+}
+
 /// `ProfileChoice`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1043,6 +1054,7 @@ pub struct ProfileInfo {
     pub agent_dir: String,
     pub credentials: Vec<ProfileCredentialStatus>,
     pub agents: Vec<String>,
+    pub auth_problems: Vec<ProfileAuthProblem>,
 }
 
 /// `ProfileListResult`.

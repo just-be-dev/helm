@@ -48,6 +48,7 @@ import type {
 } from "../../protocol/model.ts";
 import { isCredentialLockError, isNetworkError, networkErrorLine } from "../../protocol/network.ts";
 import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
+import { authErrorProvider, authHealthFor, classifyAuthError } from "../profiles/auth-health.ts";
 import { formatRunLine } from "../../protocol/thread-models.ts";
 import type { UsageBilling } from "../../protocol/usage.ts";
 import { loadImages } from "../../store/attachments.ts";
@@ -71,6 +72,7 @@ import {
 	INTERRUPTED_THREAD_NOTE,
 	RESUME_AFTER_CANCELLED_RESTART_NOTE,
 	RESUME_AFTER_LOCK_NOTE,
+	RESUME_AFTER_LOGIN_NOTE,
 	RESUME_AFTER_NETWORK_NOTE,
 	RESUME_AFTER_PAUSE_NOTE,
 	RESUME_AFTER_RESTART_NOTE,
@@ -1018,6 +1020,44 @@ export class Supervisor {
 		return run;
 	}
 
+	/** A failed run or start: when the error is about the profile's login, record it (`profiles/auth-health.ts`). */
+	private noteAuthFailure(thread: Thread, message: string): void {
+		const profile = this.ctx.store.getAgent(thread.agentId)?.profile;
+		authHealthFor(this.ctx).report(profile, authErrorProvider(message, thread.model.provider), message, thread.id);
+	}
+
+	/**
+	 * After the user signed in again (`profile.retry`): restart the threads of the profile that
+	 * stopped in `error` on a login problem. Each gets a short note and goes on with what it kept.
+	 */
+	async retryAuthFailed(profileId: string): Promise<string[]> {
+		const resumed: string[] = [];
+		for (const thread of this.ctx.store.listThreads()) {
+			if (thread.state !== "error" || !thread.error || thread.heldBy) continue;
+			const agent = this.ctx.store.getAgent(thread.agentId);
+			if (!agent || agent.state === "archived" || (agent.profile ?? MAIN_PROFILE_ID) !== profileId) continue;
+			if (!classifyAuthError(thread.error)) continue;
+			const r = this.runner(thread.id);
+			await r.lock.run(async () => {
+				if (!r.pending.inbox.some((d) => d.login)) {
+					const note: Delivery = {
+						text: RESUME_AFTER_LOGIN_NOTE,
+						mode: "queue",
+						source: "system",
+						time: new Date(this.clock.now()).toISOString(),
+						login: true,
+					};
+					r.pending.inbox.unshift(note, ...r.pending.deferred.splice(0));
+					this.persist(r);
+				}
+				this.updateThread(r.id, { state: "interrupted", error: undefined });
+				await this.drainLocked(r);
+			});
+			resumed.push(thread.id);
+		}
+		return resumed;
+	}
+
 	/** A run could not start: keep the messages, release the slot, and set `error` (`isStartFailure`). */
 	private failStart(r: ThreadRunner, kept: Delivery[], message: string): void {
 		this.slots.release(r.id);
@@ -1034,6 +1074,7 @@ export class Supervisor {
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread) return;
 		this.log.warn(`${r.id}: ${message}`);
+		this.noteAuthFailure(thread, message);
 		const after = this.updateThread(r.id, { state: "error", error: message, queuedSince: undefined });
 		if (thread.state === "error") {
 			// Already in error: updateThread published nothing, but a message that waited for this
@@ -1883,6 +1924,9 @@ export class Supervisor {
 			delete r.pending.networkResumes;
 			this.persist(r);
 		} else if (!settled?.errorMessage) this.ctx.network.noteSuccess();
+		if (settled?.errorMessage && !settled.aborted) this.noteAuthFailure(thread, settled.errorMessage);
+		else if (!settled?.errorMessage && !aborted && (settled?.assistantMessages ?? 0) > 0)
+			authHealthFor(this.ctx).succeed(this.ctx.store.getAgent(thread.agentId)?.profile, thread.model.provider);
 
 		let state: ThreadState;
 		const statePatch: Partial<Thread> = {};

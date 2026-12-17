@@ -152,6 +152,8 @@ import {
 	ProfileListResult,
 	ProfileLoginParams,
 	ProfileLoginResult,
+	ProfileRetryParams,
+	ProfileRetryResult,
 	ProfileSetCredentialsParams,
 	ProfileSetCredentialsResult,
 	ProfileSetDefaultParams,
@@ -1927,6 +1929,10 @@ export const HelmMethods = Schema.Struct({
 		params: ProfileLoginParams,
 		result: ProfileLoginResult,
 	}),
+	"profile.retry": Schema.Struct({
+		params: ProfileRetryParams,
+		result: ProfileRetryResult,
+	}),
 	"daemon.restart": Schema.Struct({
 		params: DaemonRestartParams,
 		result: DaemonRestartResult,
@@ -2264,6 +2270,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"profile.setDefault": ["cli"],
 	"profile.setCredentials": ["cli"],
 	"profile.login": ["cli"],
+	"profile.retry": ["cli"],
 
 	// Restart helmd on new code (live reload, `helm daemon restart`).
 	"daemon.restart": USER,

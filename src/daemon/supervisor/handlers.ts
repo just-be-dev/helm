@@ -1487,6 +1487,13 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		return { network, resumed };
 	});
 
+	reg.register("profile.retry", async (params) => {
+		const profileId = requireString(params.profileId, "profileId");
+		const resumed = await sup.retryAuthFailed(profileId);
+		if (resumed.length > 0) ctx.log.info(`profile.retry ${profileId}: restarted ${resumed.join(", ")}`);
+		return { resumed };
+	});
+
 	reg.register("thread.archive", async (params, h) => {
 		const thread = scopedThread(h, params.threadId, "write");
 		if (thread.role === "agent") throw invalidParams("archive the agent with agent.archive");
