@@ -83,7 +83,7 @@ pub struct Full {
 /// Whether the panel shows a document that expands: anything but an image (images have the
 /// lightbox). An artifact still loading counts, so ⌘R does not drop back to the panel.
 pub fn expandable(p: &Panel) -> bool {
-    p.kind != "image" && p.kind != "html"
+    (p.kind != "image" || crate::picture::takes(p)) && p.kind != "html"
 }
 
 /// The (rendered, source) labels of the Source toggle, for kinds that have one.
@@ -431,7 +431,7 @@ pub fn view(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     // The margin shows when the scroll view (the window's width) has room (`annotate::wide`).
     let win_w = win_w(s, cx);
     let margin = crate::annotate::takes_comments(p) && win_w >= crate::annotate::MARGIN_MIN_W;
-    let doc = crate::annotate::document(s, k, cx, p, crate::artifacts::body(s, k, p));
+    let doc = crate::annotate::document(s, k, cx, p, crate::artifacts::body(s, k, cx, p));
     let media = media_ratio(p);
     let body = col().key("artifact-body").w_full().gap(8.0).px(PAD).pt(8.0).pb(if media.is_some() { MEDIA_EDGE } else { 48.0 }).child(doc);
     let mut page =
@@ -444,6 +444,9 @@ pub fn view(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     if let (Some((ratio, _)), true) = (media, p.video.is_some()) {
         return page.child(video_stage(s, k, cx, p, ratio));
     }
+    if let (Some((ratio, _)), true) = (media, crate::picture::takes(p)) {
+        return page.child(picture_stage(s, k, cx, p, ratio));
+    }
     if let Some((ratio, chrome)) = media {
         // Fitted whole, timeline and controls included, and centred with its margin.
         let span = if margin { crate::annotate::MARGIN_SPAN } else { 0.0 };
@@ -453,6 +456,48 @@ pub fn view(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
         return page.child(scroller(s, centred(col().w_full().max_w(w + lead).pl(lead).child(body))));
     }
     page.child(scroller(s, centred(column(win_w, body, margin, true))))
+}
+
+/// Under an image's frame in [`picture_stage`]: its hint line and the gap.
+const PICTURE_CHROME: f32 = 40.0;
+
+/// An expanded artifact image: fitted whole with its comments in a column beside it (their own
+/// scroll, the new comment's card among them) or, in a narrow window, below it.
+fn picture_stage(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, ratio: f32) -> El {
+    let view = view_size(s, cx);
+    let body = |c: El| col().key("artifact-body").w_full().gap(8.0).px(PAD).pt(8.0).pb(MEDIA_EDGE).child(c);
+    let figure = col().w_full().gap(8.0).child(crate::artifacts::body(s, k, cx, p)).child(crate::picture::hint(k));
+    let cards = crate::picture::feedback(s, k, p);
+    if view[0] < SIDE_MIN_W {
+        let w = fit_width(view, ratio, PICTURE_CHROME + FEEDBACK_MIN_H, 0.0);
+        let all = figure.children(cards);
+        return scroller(s, centred(col().w_full().max_w(w + 2.0 * PAD).child(body(all))));
+    }
+    let side = (view[0] * 0.3).clamp(SIDE_MIN, SIDE_MAX);
+    let w = fit_width(view, ratio, PICTURE_CHROME, side);
+    let left = col().grow(1.0).shrink().h_full().min_h(0.0).child(scroller(s, centred(col().w_full().max_w(w + 2.0 * PAD).child(body(figure)))));
+    let list = if cards.is_empty() {
+        vec![crate::ui::para(
+            text("No comments yet. Click the image for a pin or drag a box.").key("picture-feedback-empty").font(k.ty.small).color(k.c.text_faint),
+        )]
+    } else {
+        cards
+    };
+    let scroll = col()
+        .key("picture-feedback-scroll")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .gap(8.0)
+        .pl(4.0)
+        .pr(PAD)
+        .pt(8.0)
+        .pb(MEDIA_EDGE)
+        .scroll(rune::ScrollSpec { stick_bottom: true })
+        .scroll_edge_fade(12.0)
+        .children(list);
+    let column = col().key("picture-feedback").w(side).min_w(side).h_full().min_h(0.0).child(scroll);
+    col().key(STAGE_KEY).w_full().grow(1.0).min_h(0.0).child(row().w_full().h_full().min_h(0.0).child(left).child(column))
 }
 
 /// An expanded video: the player fitted whole with its feedback beside it (a column of its

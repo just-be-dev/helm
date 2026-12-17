@@ -167,6 +167,8 @@ pub struct Panel {
     pub link_note: Option<String>,
     /// A video artifact's player (`video.rs`).
     pub video: Option<crate::video::Video>,
+    /// A region being dragged on an artifact image, `[x, y, w, h]` in 0..1 (`picture.rs`).
+    pub picture_drag: Option<[f32; 4]>,
 }
 
 impl Panel {
@@ -637,7 +639,7 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
         meta = meta.child(bar);
     }
 
-    let body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(crate::annotate::document(s, k, cx, p, body(s, k, p)));
+    let body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(crate::annotate::document(s, k, cx, p, body(s, k, cx, p)));
     let mut panel = col().key("artifact-panel").on_key(crate::video::panel_key).w_full().h_full().min_h(0.0).child(head);
     // After the document is built: the counter reads its matches (`find.rs`).
     if let Some(bar) = crate::find::bar(s, k) {
@@ -782,7 +784,7 @@ fn note(k: &Kit, t: impl Into<String>) -> El {
     ui::para(text(t.into()).font(k.ty.small).color(k.c.text_faint))
 }
 
-pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
+pub fn body(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     if let Some(e) = &p.error {
         return ui::para(text(e.clone()).font(k.ty.ui).color(k.c.danger.icon));
     }
@@ -832,7 +834,7 @@ pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
         },
         ("text", Some(t)) => source("", t),
         _ => match &p.picture {
-            Some(pic) => picture(s, k, p, pic),
+            Some(pic) => picture(s, k, cx, p, pic),
             None => note(k, "Nothing to show."),
         },
     }
@@ -865,7 +867,7 @@ pub fn alone_svg(s: &App, p: &Panel, width: f32) -> Option<(rune::Pixels, [f32; 
     Some((shown, [w.max(1) as f32, h.max(1) as f32]))
 }
 
-fn picture(s: &App, k: &Kit, p: &Panel, pic: &Picture) -> El {
+fn picture(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, pic: &Picture) -> El {
     if pic.failed() {
         return note(k, "This image cannot be decoded.");
     }
@@ -884,7 +886,13 @@ fn picture(s: &App, k: &Kit, p: &Panel, pic: &Picture) -> El {
     // SVGs open in their rasterized form; the file itself is markup, not a picture for Preview.
     let path = (p.kind == "image").then(|| p.path().map(str::to_string)).flatten();
     let viewing = crate::attach::Viewing { title: what.clone(), pixels: px.clone(), size: Some((w, h)), path };
-    // Its own size at 2x at most, up to the panel's width; a click opens it larger.
+    // Its own size at 2x at most, up to the panel's width. An artifact's image takes comments (a
+    // click is a pin, a drag a region) and enlarges from its corner button (`picture.rs`).
+    if crate::picture::takes(p) {
+        let max_w = if s.is_expanded() { w as f32 } else { (w as f32 / 2.0).max(64.0) };
+        return crate::picture::surface(s, k, cx, p, viewing, max_w, ratio);
+    }
+    // A plain file's image: a click opens it larger.
     el().key("artifact-picture")
         .role("button")
         .label(format!("Enlarge image {what}"))

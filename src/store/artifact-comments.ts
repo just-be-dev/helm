@@ -21,6 +21,7 @@ import {
 	type ArtifactCommentTarget,
 	type ArtifactReplyProposal,
 	type ArtifactVersion,
+	type ArtifactImageMark,
 	type ArtifactVideoMark,
 	type VideoTranscriptMark,
 } from "../protocol/artifacts.ts";
@@ -160,6 +161,8 @@ export function saveComment(
 		else if (kind === "comment") delete updated.kind;
 		if (c.video !== undefined && c.video !== null)
 			updated.video = checkVideoMark(c.video, artifact, old.version, storeSnapshot);
+		if (c.image !== undefined && c.image !== null)
+			updated.image = checkImageMark(c.image, artifact, old.version, storeSnapshot);
 		comments[at] = updated;
 		writeComments(cp, artifact.id, comments);
 		return updated;
@@ -178,6 +181,8 @@ export function saveComment(
 	}
 	if (c.video !== undefined && c.video !== null)
 		comment.video = checkVideoMark(c.video, artifact, version, storeSnapshot);
+	if (c.image !== undefined && c.image !== null)
+		comment.image = checkImageMark(c.image, artifact, version, storeSnapshot);
 	comments.push(comment);
 	writeComments(cp, artifact.id, comments);
 	return comment;
@@ -185,6 +190,48 @@ export function saveComment(
 
 const unit = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
 const seconds = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+
+const pixel = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+
+/** Check an image comment's mark against the version (an image): pixels inside the stated size. */
+function checkImageMark(
+	value: unknown,
+	artifact: Artifact,
+	version: number,
+	storeCrop?: (raw: unknown) => ImageRef,
+): ArtifactImageMark {
+	const v = artifact.versions.find((x) => x.version === version);
+	if (v?.kind !== "image") throw invalidParams("comment.image goes only on an image version");
+	if (typeof value !== "object" || value === null) throw invalidParams("comment.image must be an object");
+	const m = value as Record<string, unknown>;
+	if (!pixel(m.width) || !pixel(m.height) || m.width < 1 || m.height < 1)
+		throw invalidParams("comment.image.width and height must be the image's size in pixels");
+	const out: ArtifactImageMark = { width: m.width, height: m.height };
+	if (m.point !== undefined && m.point !== null) {
+		const r = m.point as Record<string, unknown>;
+		if (!pixel(r.x) || !pixel(r.y) || r.x > m.width || r.y > m.height)
+			throw invalidParams("comment.image.point must be x, y in pixels inside the image");
+		out.point = { x: r.x, y: r.y };
+	}
+	if (m.region !== undefined && m.region !== null) {
+		const r = m.region as Record<string, unknown>;
+		if (
+			!pixel(r.x) ||
+			!pixel(r.y) ||
+			!pixel(r.w) ||
+			!pixel(r.h) ||
+			r.x + r.w > m.width + 0.5 ||
+			r.y + r.h > m.height + 0.5
+		)
+			throw invalidParams("comment.image.region must be x, y, w, h in pixels inside the image");
+		out.region = { x: r.x, y: r.y, w: r.w, h: r.h };
+	}
+	if (m.crop !== undefined && m.crop !== null) {
+		if (!storeCrop) throw invalidParams("comment.image.crop cannot be stored here");
+		out.crop = storeCrop(m.crop);
+	}
+	return out;
+}
 
 /** Check a video comment's mark against the version (a video; scene ids from its manifest). */
 function checkVideoMark(

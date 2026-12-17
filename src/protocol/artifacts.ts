@@ -578,6 +578,38 @@ export const ArtifactCommentAnchor = MutableStruct({
 }).annotate({ identifier: "ArtifactCommentAnchor" });
 export interface ArtifactCommentAnchor extends Schema.Schema.Type<typeof ArtifactCommentAnchor> {}
 
+/** A point on an image artifact, in the image's own pixels from the top-left. */
+export const ImagePoint = MutableStruct({
+	x: Schema.Finite,
+	y: Schema.Finite,
+}).annotate({ identifier: "ImagePoint" });
+export interface ImagePoint extends Schema.Schema.Type<typeof ImagePoint> {}
+
+/** A box on an image artifact, in the image's own pixels from the top-left. */
+export const ImageRegion = MutableStruct({
+	x: Schema.Finite,
+	y: Schema.Finite,
+	w: Schema.Finite,
+	h: Schema.Finite,
+}).annotate({ identifier: "ImageRegion" });
+export interface ImageRegion extends Schema.Schema.Type<typeof ImageRegion> {}
+
+/**
+ * Where a comment on an image points: a point (a pin) or a region, in the version's own pixels,
+ * with the image's size so the agent can place it without opening the file. No point and no
+ * region: the whole image.
+ */
+export const ArtifactImageMark = MutableStruct({
+	/** The image's size in pixels. */
+	width: Schema.Finite,
+	height: Schema.Finite,
+	point: Schema.optionalKey(ImagePoint),
+	region: Schema.optionalKey(ImageRegion),
+	/** The region (or the surroundings of the point, the point ringed) as an image, stored with the attachments. */
+	crop: Schema.optionalKey(ImageRef),
+}).annotate({ identifier: "ArtifactImageMark" });
+export interface ArtifactImageMark extends Schema.Schema.Type<typeof ArtifactImageMark> {}
+
 export const ArtifactCommentTarget = MutableStruct({
 	/** The thread the comments went to. */
 	threadId: Schema.String,
@@ -730,6 +762,8 @@ export const ArtifactComment = MutableStruct({
 	proposedIn: Schema.optionalKey(ArtifactCommentSource),
 	/** A comment on a video: the time, frame and optional region, range and scene it points at. */
 	video: Schema.optionalKey(ArtifactVideoMark),
+	/** A comment on an image: the point or region it points at, in image pixels. */
+	image: Schema.optionalKey(ArtifactImageMark),
 }).annotate({ identifier: "ArtifactComment" });
 export interface ArtifactComment extends Schema.Schema.Type<typeof ArtifactComment> {}
 
@@ -768,6 +802,16 @@ export const ArtifactSaveCommentParams = MutableStruct({
 				scene: Schema.optionalKey(Schema.String),
 				snapshot: Schema.optionalKey(ImageAttachment),
 				transcript: Schema.optionalKey(VideoTranscriptMark),
+			}),
+		),
+		/** Image artifacts: where the comment points, in image pixels; `crop` inline (base64) or a stored image's id. */
+		image: Schema.optionalKey(
+			MutableStruct({
+				width: Schema.Finite,
+				height: Schema.Finite,
+				point: Schema.optionalKey(ImagePoint),
+				region: Schema.optionalKey(ImageRegion),
+				crop: Schema.optionalKey(ImageAttachment),
 			}),
 		),
 	}),

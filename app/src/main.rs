@@ -53,6 +53,7 @@ mod notify;
 mod paths;
 mod peek;
 mod pick;
+mod picture;
 mod profiles;
 mod protocol;
 mod protocol_gen;
@@ -432,6 +433,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-find-margin", sample::artifact_find_margin).size(1600, 1100),
     scene("artifact-cards", sample::artifact_cards),
     scene("artifact-image", sample::artifact_image),
+    scene("artifact-image-comments", sample::artifact_image_comments),
+    scene("artifact-image-comments-full", sample::artifact_image_comments_full).size(1400, 860),
     scene("artifact-full-path-copied", sample::artifact_full_path_copied),
     scene("artifact-zoom", sample::artifact_zoom),
     scene("artifact-diagram-zoom", sample::artifact_diagram_zoom),

@@ -31,7 +31,8 @@ use serde_json::json;
 use crate::artifacts::Panel;
 use crate::protocol::{
     ARTIFACT_REPLY_USER, ArtifactComment, ArtifactCommentAnchor, ArtifactCommentReply, ArtifactCommentsResult, ArtifactFollowUpResult,
-    ArtifactReplyProposal, ArtifactResolveProposalResult, ArtifactSaveCommentResult, ArtifactSendCommentsResult, ArtifactVideoMark, HelmEvent,
+    ArtifactImageMark, ArtifactReplyProposal, ArtifactResolveProposalResult, ArtifactSaveCommentResult, ArtifactSendCommentsResult,
+    ArtifactVideoMark, HelmEvent,
 };
 use crate::state::App;
 use crate::ui;
@@ -396,6 +397,11 @@ pub struct Composer {
     pub ask: Option<bool>,
     /// A video comment: where it points (a point, region or range at a time; `snapshot` unset).
     pub video: Option<ArtifactVideoMark>,
+    /// A comment on an image: the point or region, in image pixels (`picture.rs`; `crop` unset,
+    /// it is made when the comment is added).
+    pub image: Option<ArtifactImageMark>,
+    /// The pin's number on the image (1-based), for the card's chip.
+    pub number: usize,
     /// The new video comment's frame as a PNG, decoded from the mp4 (`video.rs`).
     pub snapshot: Snapshot,
     /// Add was pressed before the snapshot decoded: it goes once the snapshot is in.
@@ -462,7 +468,7 @@ fn owned(p: &Panel) -> Option<(&str, &str, u32)> {
         return Some((a, id, v));
     }
     let g = p.got.as_ref()?;
-    (p.kind == "video").then_some((g.artifact.agent_id.as_str(), g.artifact.id.as_str(), g.version.version))
+    (p.kind == "video" || crate::picture::takes(p)).then_some((g.artifact.agent_id.as_str(), g.artifact.id.as_str(), g.version.version))
 }
 
 /// The parts the panel's document is drawn in (none when it is drawn whole).
@@ -602,6 +608,8 @@ impl App {
             field,
             ask,
             video: c.video.clone(),
+            image: c.image.clone(),
+            number: crate::picture::number_of(p, &c.id),
             ..Default::default()
         });
         p.notes.current = Some(c.id.clone());
@@ -639,6 +647,8 @@ impl App {
             }
             return;
         }
+        // A new image comment sends the crop of what it points at, cut from the shown pixels.
+        let crop = c.image.as_ref().filter(|_| c.editing.is_none()).and_then(|m| crate::picture::crop_png(p, m));
         let c = p.notes.composer.take().unwrap_or_default();
         let ask = c.asks();
         let kind = ask.then(|| "question".to_string());
@@ -655,6 +665,7 @@ impl App {
                 updated_at: now,
                 kind,
                 video: c.video.clone(),
+                image: c.image.clone(),
                 ..Default::default()
             },
         };
@@ -668,6 +679,9 @@ impl App {
         // A draft being edited keeps its mark and snapshot; a new video comment sends both.
         if let (None, Some(m)) = (&old, &c.video) {
             wire["video"] = crate::video::mark_json(m, &c.snapshot);
+        }
+        if let (None, Some(m)) = (&old, &c.image) {
+            wire["image"] = crate::picture::mark_json(m, crop.as_deref());
         }
         let params = json!({ "agentId": agent_id, "id": artifact_id, "comment": wire });
         self.call_public("artifact.saveComment", params, move |s, _, reply| {
@@ -955,9 +969,11 @@ impl App {
         if let Some(p) = self.artifacts.panel.as_mut() {
             p.notes.current = Some(id.to_string());
             p.notes.unread.retain(|x| x != id);
-            // A video comment: the player goes to its frame instead.
-            match p.notes.comments.iter().find(|c| c.id == id).and_then(|c| c.video.clone()) {
+            // A video comment: the player goes to its frame instead; an image comment lights its pin.
+            let found = p.notes.comments.iter().find(|c| c.id == id);
+            match found.and_then(|c| c.video.clone()) {
                 Some(m) => crate::video::seek_to(p, &m),
+                None if found.is_some_and(|c| c.image.is_some()) => {}
                 None => tx.scroll_into_view(highlight_key(id)),
             }
         }
@@ -1047,7 +1063,7 @@ fn quoted(t: &str) -> String {
 fn place(c: &ArtifactComment, shown: u32, found: bool) -> String {
     let mut parts = vec![format!("on v{}", c.version)];
     // A video comment's time and frame head its card (`video::mark_line`).
-    if c.video.is_some() {
+    if c.video.is_some() || c.image.is_some() {
         return parts.join(" · ");
     }
     if let Some(a) = &c.anchor {
@@ -1294,10 +1310,11 @@ fn passage(k: &Kit, a: &ArtifactCommentAnchor, muted: bool) -> El {
 /// The card of a new comment: its passage (or "On the whole document", or its place in a
 /// video) and the composer.
 pub(crate) fn new_card(k: &Kit, composer: &Composer, key: &str) -> El {
-    let what = match (&composer.anchor, &composer.video) {
-        (Some(a), _) => passage(k, a, false),
-        (None, Some(m)) => crate::video::mark_line(k, m, false, 0.0),
-        (None, None) => ui::line(text("On the whole document").key("comment-quote").font(k.ty.small).color(k.c.text_muted)),
+    let what = match (&composer.anchor, &composer.video, &composer.image) {
+        (Some(a), ..) => passage(k, a, false),
+        (None, Some(m), _) => crate::video::mark_line(k, m, false, 0.0),
+        (None, None, Some(m)) => crate::picture::mark_line(k, m, composer.number, false),
+        (None, None, None) => ui::line(text("On the whole document").key("comment-quote").font(k.ty.small).color(k.c.text_muted)),
     };
     frame(k, key.to_string(), true, false).shadow(4.0, 14.0, rune::oklcha(0.0, 0.0, 0.0, 0.25)).child(what).child(composer_fields(k, composer))
 }
@@ -1309,7 +1326,7 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
     let question = cm.is_question();
     // A sent question stays live (its answers come in under it); a sent comment greys.
     let muted = sent && !question;
-    let found = cm.video.is_some() || located(cm, shown, src).is_some();
+    let found = cm.video.is_some() || cm.image.is_some() || located(cm, shown, src).is_some();
     let key = format!("comment-{}", cm.id);
     let editing = n.composer.as_ref().filter(|c| c.editing.as_deref() == Some(cm.id.as_str()) && !doc_level(c));
     let current = editing.is_some() || n.current.as_deref() == Some(cm.id.as_str());
@@ -1344,6 +1361,9 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
     }
     if let Some(a) = &cm.anchor {
         card = card.child(passage(k, a, muted));
+    }
+    if let Some(m) = &cm.image {
+        card = card.child(crate::picture::mark_line(k, m, s.artifacts.panel.as_ref().map_or(0, |p| crate::picture::number_of(p, &cm.id)), muted));
     }
     if let Some(m) = &cm.video {
         // The panel's video says the rate that corrects a frame number saved before the fix.
@@ -1699,7 +1719,7 @@ struct Placed {
 /// A composer for the whole document (new, or editing a whole-document draft): it floats under
 /// the header's "Comment on document" button (see [`doc_popover`]), not in the document.
 fn doc_level(c: &Composer) -> bool {
-    c.anchor.is_none() && c.video.is_none()
+    c.anchor.is_none() && c.video.is_none() && c.image.is_none()
 }
 
 /// The key of the click-away layer under the document-comment popover.
@@ -1747,6 +1767,9 @@ pub fn doc_popover(s: &App, k: &Kit, cx: &Cx<App>, layer: &mut Vec<El>) {
 pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     if p.kind == "video" && p.got.is_some() {
         return crate::video::document(s, k, cx, p);
+    }
+    if crate::picture::takes(p) {
+        return crate::picture::document(s, k, cx, p, doc);
     }
     let Some((.., shown, src)) = commentable(p) else { return doc };
     let n = &p.notes;
