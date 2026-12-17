@@ -10878,6 +10878,71 @@
 			],
 			"additionalProperties": true
 		},
+		"ImagePoint": {
+			"type": "object",
+			"properties": {
+				"x": {
+					"type": "number"
+				},
+				"y": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"x",
+				"y"
+			],
+			"additionalProperties": true
+		},
+		"ImageRegion": {
+			"type": "object",
+			"properties": {
+				"x": {
+					"type": "number"
+				},
+				"y": {
+					"type": "number"
+				},
+				"w": {
+					"type": "number"
+				},
+				"h": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"x",
+				"y",
+				"w",
+				"h"
+			],
+			"additionalProperties": true
+		},
+		"ArtifactImageMark": {
+			"type": "object",
+			"properties": {
+				"width": {
+					"type": "number"
+				},
+				"height": {
+					"type": "number"
+				},
+				"point": {
+					"$ref": "#/$defs/ImagePoint"
+				},
+				"region": {
+					"$ref": "#/$defs/ImageRegion"
+				},
+				"crop": {
+					"$ref": "#/$defs/ImageRef"
+				}
+			},
+			"required": [
+				"width",
+				"height"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactComment": {
 			"type": "object",
 			"properties": {
@@ -10919,6 +10984,9 @@
 				},
 				"video": {
 					"$ref": "#/$defs/ArtifactVideoMark"
+				},
+				"image": {
+					"$ref": "#/$defs/ArtifactImageMark"
 				}
 			},
 			"required": [
@@ -11003,6 +11071,31 @@
 							"required": [
 								"t",
 								"frame"
+							],
+							"additionalProperties": true
+						},
+						"image": {
+							"type": "object",
+							"properties": {
+								"width": {
+									"type": "number"
+								},
+								"height": {
+									"type": "number"
+								},
+								"point": {
+									"$ref": "#/$defs/ImagePoint"
+								},
+								"region": {
+									"$ref": "#/$defs/ImageRegion"
+								},
+								"crop": {
+									"$ref": "#/$defs/ImageAttachment"
+								}
+							},
+							"required": [
+								"width",
+								"height"
 							],
 							"additionalProperties": true
 						}

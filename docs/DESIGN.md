@@ -1156,6 +1156,11 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
   when the manifest has a transcript too, the manifest's wins with a warning. Comments on a video carry `video: { t, frame, point?, region?, range?,
   scene?, snapshot?, transcript? }` (point and region in 0..1 fractions; scene must be in the manifest); Send writes their place
   ("at 0:12.4 (frame 372, scene intro, Film.ts:140)") and attaches the snapshots as images.
+  Comments on an image carry `image: { width, height, point?, region?, crop? }`: point and region
+  in the image's own pixels from the top-left, `width`×`height` its size, `crop` the region (or the
+  surroundings of the point, ringed) as an image; Send writes "On v2, point (412, 96) of 1280×800
+  (crop attached):" and attaches the crops. The app (`app/src/picture.rs`) makes them: a click on
+  the image drops a pin, a drag draws a region; the explicit Enlarge button opens the lightbox.
   `transcript: { segment, last?, quote, edit? }` marks a comment on transcript text (segment
   indexes into the version's transcript, `quote` must be in the text of segments `segment..last`);
   with `edit` it is a **transcript edit**: one segment's full new text (empty: remove the line),

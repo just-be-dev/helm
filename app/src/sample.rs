@@ -3238,6 +3238,67 @@ pub fn artifact_image(s: &mut App) {
     });
 }
 
+/// An image artifact with comments: two pins and a region on v1, one sent on v1, the composer
+/// open on a new point.
+pub fn artifact_image_comments(s: &mut App) {
+    use crate::protocol::{ArtifactComment, ArtifactImageMark, ImagePoint, ImageRegion};
+    agent(s);
+    s.thread = None;
+    let mut a = sample_video(s);
+    a.kind = "image".into();
+    let mut version = a.versions.last().cloned().unwrap();
+    version.kind = "image".into();
+    version.title = "Checkout retry banner".into();
+    let got = crate::protocol::ArtifactGetResult {
+        artifact: a.clone(),
+        version,
+        path: "/Users/sam/.helm/agents/board/drive/artifacts/banner/v2.png".into(),
+        text: None,
+    };
+    let mark = |pt: Option<(f64, f64)>, r: Option<(f64, f64, f64, f64)>| ArtifactImageMark {
+        width: 1280,
+        height: 800,
+        point: pt.map(|(x, y)| ImagePoint { x, y }),
+        region: r.map(|(x, y, w, h)| ImageRegion { x, y, w, h }),
+        ..Default::default()
+    };
+    let comment = |id: &str, t: &str, m: ArtifactImageMark, text: &str, sent: bool| ArtifactComment {
+        id: id.into(),
+        version: 2,
+        text: text.into(),
+        created_at: format!("2026-11-24T17:5{t}:00Z"),
+        updated_at: format!("2026-11-24T17:5{t}:00Z"),
+        sent_at: sent.then(|| "2026-11-24T18:02:00Z".into()),
+        image: Some(m),
+        ..Default::default()
+    };
+    let mut notes = crate::annotate::Notes { loaded: true, current: Some("i2".into()), ..Default::default() };
+    notes.comments = vec![
+        comment("i1", "0", mark(Some((320.0, 240.0)), None), "This corner looks clipped.", false),
+        comment("i2", "1", mark(None, Some((640.0, 400.0, 384.0, 240.0))), "The two buttons are too close together.", false),
+        comment("i3", "2", mark(Some((1000.0, 120.0)), None), "Is this the right shade of blue?", true),
+    ];
+    let mut field = rune::TextEdit::new("Can this be a little bigger?");
+    field.focused = true;
+    notes.composer =
+        Some(crate::annotate::Composer { version: 2, field, image: Some(mark(Some((480.0, 640.0)), None)), number: 4, ..Default::default() });
+    s.artifacts.panel = Some(crate::artifacts::Panel {
+        target: Some(crate::artifacts::Target { agent_id: "board".into(), id: a.id.clone(), version: None }),
+        kind: "image".into(),
+        got: Some(got),
+        picture: Some(crate::artifacts::Picture::Sample(crate::attach::sample_pixels(320, 200, [40, 70, 120], [180, 90, 140]), (1280, 800))),
+        notes,
+        ..Default::default()
+    });
+    s.inspector.set_open(true);
+}
+
+/// [`artifact_image_comments`], expanded.
+pub fn artifact_image_comments_full(s: &mut App) {
+    artifact_image_comments(s);
+    s.artifacts.full.on = true;
+}
+
 /// A report file a thread wrote, open in the panel (a markdown file, not an artifact).
 pub fn artifact_report_file(s: &mut App) {
     artifact(s);

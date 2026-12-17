@@ -394,7 +394,7 @@ export function registerArtifactHandlers(
 			};
 			const storeSnapshot = (raw: unknown): ImageRef => {
 				const [ref] = storeImages(ctx.paths.attachments, [raw], { ...ctx.config().attachments, maxImages: 1 });
-				if (!ref) throw invalidParams("comment.video.snapshot is empty");
+				if (!ref) throw invalidParams("comment image is empty");
 				return ref;
 			};
 			return { comment: saveComment(cp, artifact, params.comment, textOf, new Date(), storeSnapshot) };
@@ -543,7 +543,7 @@ export function registerArtifactHandlers(
 			}
 			// One id per set of comments: a retry of the same send is recognized by the agent's dedup.
 			const messageId = `artifact-comments-${artifact.id}-${randomUUID()}`;
-			const snapshots = drafts.flatMap((c) => (c.video?.snapshot ? [c.video.snapshot] : []));
+			const snapshots = drafts.flatMap((c) => [c.video?.snapshot, c.image?.crop].filter((x) => x !== undefined));
 			const delivery = await send.sendAsUser(target, text, messageId, snapshots);
 			const sent =
 				drafts.length > 0

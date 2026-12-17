@@ -196,6 +196,7 @@ pub struct ArtifactComment {
     pub replies: Vec<ArtifactCommentReply>,
     pub proposed_in: Option<ArtifactCommentSource>,
     pub video: Option<ArtifactVideoMark>,
+    pub image: Option<ArtifactImageMark>,
 }
 
 /// `ArtifactCommentAnchor`.
@@ -286,6 +287,17 @@ pub struct ArtifactGetResult {
     pub version: ArtifactVersion,
     pub path: String,
     pub text: Option<String>,
+}
+
+/// `ArtifactImageMark`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtifactImageMark {
+    pub width: u32,
+    pub height: u32,
+    pub point: Option<ImagePoint>,
+    pub region: Option<ImageRegion>,
+    pub crop: Option<ImageRef>,
 }
 
 /// `ArtifactLinkBase`.
@@ -773,6 +785,14 @@ pub struct ExtraUsage {
     pub utilization: f64,
 }
 
+/// `ImagePoint`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImagePoint {
+    pub x: f64,
+    pub y: f64,
+}
+
 /// `ImageRef`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -783,6 +803,16 @@ pub struct ImageRef {
     pub name: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+}
+
+/// `ImageRegion`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImageRegion {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
 /// `Lease`.

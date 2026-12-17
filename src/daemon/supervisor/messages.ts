@@ -302,7 +302,7 @@ const FOLLOW_UP_HISTORY = 12;
 const FOLLOW_UP_ENTRY_CHARS = 2000;
 
 type CommentForMessage = Pick<ArtifactComment, "version" | "anchor" | "text"> &
-	Partial<Pick<ArtifactComment, "id" | "kind" | "proposedIn" | "video">>;
+	Partial<Pick<ArtifactComment, "id" | "kind" | "proposedIn" | "video" | "image">>;
 
 /** `0:12.4`, `1:02:03.5`: seconds as a clock with tenths. */
 export function videoClock(seconds: number): string {
@@ -335,6 +335,23 @@ export function videoPlace(mark: NonNullable<ArtifactComment["video"]>, version?
 			? `, point ${pct(mark.point.x)},${pct(mark.point.y)}`
 			: "";
 	return `${when} (${facts.join(", ")})${region}`;
+}
+
+const px = (v: number): string => String(Math.round(v));
+
+/**
+ * Where an image comment points, in the image's own pixels from the top-left:
+ * `point (412, 96) of 1280×800`, `region x 40, y 120, 300×180 (to 340, 300) of 1280×800`, or
+ * `the whole image (1280×800)`.
+ */
+export function imagePlace(mark: NonNullable<ArtifactComment["image"]>): string {
+	const size = `${px(mark.width)}×${px(mark.height)}`;
+	if (mark.region) {
+		const r = mark.region;
+		return `region x ${px(r.x)}, y ${px(r.y)}, ${px(r.w)}×${px(r.h)} px (to ${px(r.x + r.w)}, ${px(r.y + r.h)}) of ${size}`;
+	}
+	if (mark.point) return `point (${px(mark.point.x)}, ${px(mark.point.y)}) of ${size}`;
+	return `the whole image (${size})`;
 }
 
 /** The segments a transcript mark is on, from the version (absent in old or foreign versions). */
@@ -415,6 +432,10 @@ function commentPlace(
 		const snap = c.video.snapshot ? " (snapshot attached)" : "";
 		return [`${numbered}${label} v${c.version}${old}, ${videoPlace(c.video, version)}${snap}:`];
 	}
+	if (c.image) {
+		const crop = c.image.crop ? " (crop attached)" : "";
+		return [`${numbered}${label} v${c.version}${old}, ${imagePlace(c.image)}${crop}:`];
+	}
 	if (!c.anchor) {
 		return [`${numbered}${label} the whole document, v${c.version}${old}:`];
 	}
@@ -480,21 +501,24 @@ export function artifactCommentsMessage(input: {
 			if (c.text.trim()) lines.push("", ...indent(c.text));
 		}
 	};
-	if (mixed) lines.push("", "## Comments: revise the document for these");
+	const thing = artifact.kind === "image" ? "image" : artifact.kind === "video" ? "video" : "document";
+	if (mixed) lines.push("", `## Comments: revise the ${thing} for these`);
 	section(comments, false);
-	if (mixed) lines.push("", "## Questions: answer these; do not change the document for them");
+	if (mixed) lines.push("", `## Questions: answer these; do not change the ${thing} for them`);
 	section(questions, true);
 	if (comments.length > 0) {
 		const these = mixed ? "the comments" : "these comments";
 		lines.push(
 			"",
-			artifact.kind === "video"
-				? `Revise the video for ${these}: re-render it and publish the new version with artifact_publish (kind video) and the same id (\`${artifact.id}\`), with the scene manifest and a note saying what changed, per comment time. The attached snapshots are the frames the comments point at, in order (a region is drawn on them). If a comment needs no change, say why in your reply.${
-						comments.some((c) => c.video?.transcript?.edit !== undefined)
-							? " A transcript edit gives the exact new words for that line: change the narration (re-voice it) or caption to them, let the timing follow the new line, re-render, and publish with the updated transcript in the manifest. The published version stays as it was."
-							: ""
-					}`
-				: `Revise the document for ${these}, then publish the new version with artifact_publish and the same id (\`${artifact.id}\`), with a note saying what changed. The quotes are the markdown source of the version named; find them there. If a comment needs no change, say why in your reply.`,
+			artifact.kind === "image"
+				? `Revise the image for ${these}, then publish the new version with artifact_publish (kind image) and the same id (\`${artifact.id}\`), with a note saying what changed, per comment number. Coordinates are pixels in the version named, from its top-left corner. The attached crops are the regions the comments point at, in order (a point is ringed on its crop). If a comment needs no change, say why in your reply.`
+				: artifact.kind === "video"
+					? `Revise the video for ${these}: re-render it and publish the new version with artifact_publish (kind video) and the same id (\`${artifact.id}\`), with the scene manifest and a note saying what changed, per comment time. The attached snapshots are the frames the comments point at, in order (a region is drawn on them). If a comment needs no change, say why in your reply.${
+							comments.some((c) => c.video?.transcript?.edit !== undefined)
+								? " A transcript edit gives the exact new words for that line: change the narration (re-voice it) or caption to them, let the timing follow the new line, re-render, and publish with the updated transcript in the manifest. The published version stays as it was."
+								: ""
+						}`
+					: `Revise the document for ${these}, then publish the new version with artifact_publish and the same id (\`${artifact.id}\`), with a note saying what changed. The quotes are the markdown source of the version named; find them there. If a comment needs no change, say why in your reply.`,
 		);
 	}
 	if (questions.length > 0) {
