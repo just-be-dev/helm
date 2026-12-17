@@ -3616,6 +3616,37 @@ pub fn delivered_feed(s: &mut App) {
     deliver_task(s);
 }
 
+/// The tray where two design docs were delivered with open decisions (board-10 by thread and
+/// link, board-11 by link only) next to the video: their decision items are the only rows for
+/// them, the video keeps its ◆ row.
+pub fn delivered_feed_deduped(s: &mut App) {
+    delivered_feed(s);
+    for (id, title) in [("board-10", "Design: MCP server on existing architecture"), ("board-11", "A hosted MCP server")] {
+        s.tasks.by_agent.get_mut("board").unwrap().push(
+            serde_json::from_value(json!({
+                "phase": "delivered", "waitingOn": [], "dependents": [],
+                "task": { "id": id, "agentId": "board", "title": title, "status": "delivered",
+                          "kind": "coding", "brief": "Design doc.", "blockedBy": [], "needsUserAck": true,
+                          "createdBy": "agent", "createdAt": "2026-11-24T15:00:00Z", "updatedAt": "2026-11-24T17:00:00Z" },
+                "thread": { "state": "idle" }
+            }))
+            .unwrap(),
+        );
+        let doc = format!("design-{id}");
+        s.artifacts.remember(sample_artifact(&doc, title, "markdown", 1, id));
+        let item = if id == "board-10" {
+            json!({ "id": format!("artifact:{doc}"), "text": format!("{title}: 4 of 4 decisions open"), "threadId": id,
+                    "link": format!("helm://artifact/board/{doc}"), "askedAt": "2026-11-24T16:00:00Z" })
+        } else {
+            json!({ "id": format!("artifact:{doc}"), "text": format!("{title}: 2 of 2 decisions open"),
+                    "link": format!("helm://artifact/board/{doc}"), "askedAt": "2026-11-24T16:05:00Z" })
+        };
+        let st = s.status.as_mut().unwrap();
+        st.agents[0].digest.needs_you.push(serde_json::from_value(item).unwrap());
+        *st.agents[0].task_counts.entry("delivered".into()).or_insert(0) += 1;
+    }
+}
+
 /// The tray with the delivered row open: its outcome shows under the unchanged header.
 pub fn delivered_feed_open(s: &mut App) {
     delivered_feed(s);

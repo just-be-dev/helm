@@ -584,10 +584,43 @@ pub fn delivered_list(s: &App) -> Vec<(&str, &str, &TaskInfo)> {
     let mut out = Vec::new();
     for agent in status.agents.iter().filter(|a| a.state != "archived" && a.task_counts.get("delivered").copied().unwrap_or(0) > 0) {
         let Some(tasks) = s.tasks.by_agent.get(&agent.agent_id) else { continue };
-        out.extend(tasks.iter().filter(|t| t.phase == "delivered").map(|t| (agent.agent_id.as_str(), agent.name.as_str(), t)));
+        out.extend(
+            tasks
+                .iter()
+                .filter(|t| t.phase == "delivered" && !delivered_covered(s, &agent.agent_id, t))
+                .map(|t| (agent.agent_id.as_str(), agent.name.as_str(), t)),
+        );
     }
     out.sort_by(|a, b| a.2.task.updated_at.cmp(&b.2.task.updated_at));
     out
+}
+
+/// Whether a needs-you item of the agent already asks the user about a delivered task: one on the
+/// same thread (the task shares its thread's id) or one linking to an artifact the task published
+/// (a design doc's open-decisions item). Parked and answered-but-unresolved items count: the user
+/// has been asked, or has answered and the agent is acting. A delivered task so covered has no
+/// row of its own, so the same work never shows twice.
+pub fn delivered_covered(s: &App, agent_id: &str, t: &TaskInfo) -> bool {
+    let Some(digest) = s.agent_digests().iter().find(|c| c.agent_id == agent_id) else { return false };
+    let id = t.task.id.as_str();
+    let links: Vec<String> = task_artifacts(s, agent_id, id).iter().map(|a| format!("helm://artifact/{agent_id}/{}", a.id)).collect();
+    digest.digest.needs_you.iter().filter(|i| crate::needs::listed(i)).any(|i| {
+        i.thread_id.as_deref() == Some(id)
+            || i.source.as_ref().is_some_and(|src| src.thread_id == id)
+            || i.link.as_deref().is_some_and(|l| {
+                let l = l.split(['?', '#']).next().unwrap_or(l);
+                links.iter().any(|u| u == l)
+            })
+    })
+}
+
+/// How many delivered tasks of an agent get their own row ([`delivered_list`]); the digest's raw
+/// count while its tasks are not loaded yet.
+pub fn delivered_shown(s: &App, agent_id: &str, counted: usize) -> usize {
+    match s.tasks.by_agent.get(agent_id) {
+        Some(l) if counted > 0 => l.iter().filter(|t| t.phase == "delivered" && !delivered_covered(s, agent_id, t)).count(),
+        _ => counted,
+    }
 }
 
 /// The URL of what a delivered task published (its first artifact), if anything.
@@ -1017,6 +1050,21 @@ mod tests {
             "phase": phase, "waitingOn": [], "dependents": []
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_delivered_task_with_an_open_item_has_no_row_but_a_lone_video_does() {
+        let mut s = App::default();
+        crate::sample::delivered_feed_deduped(&mut s);
+        let shown: Vec<&str> = delivered_list(&s).iter().map(|(_, _, t)| t.task.id.as_str()).collect();
+        assert_eq!(shown, vec!["board-9"], "only the video keeps a delivered row");
+        assert_eq!(delivered_shown(&s, "board", 3), 1, "the sidebar counts what the tray shows");
+        // Parked and answered items still cover the task; resolved ones (gone) do not.
+        s.status.as_mut().unwrap().agents[0].digest.needs_you.retain(|i| i.id != "artifact:design-board-10");
+        let shown: Vec<&str> = delivered_list(&s).iter().map(|(_, _, t)| t.task.id.as_str()).collect();
+        assert_eq!(shown, vec!["board-9", "board-10"]);
+        s.status.as_mut().unwrap().agents[0].digest.needs_you.last_mut().unwrap().parked_at = Some("2026-11-24T18:00:00Z".into());
+        assert_eq!(delivered_list(&s).len(), 2, "a parked item still covers its task (board-11)");
     }
 
     #[test]
