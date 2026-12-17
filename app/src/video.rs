@@ -119,7 +119,30 @@ pub struct Video {
     pub thumbs: HashMap<u32, Thumbnails>,
     /// Whether `fps` came from the manifest (ffprobe) rather than the default.
     pub fps_known: bool,
+    /// The pinned comment composer (chat-style, under the comments).
+    pub compose: Compose,
     last: (f64, Option<f64>, bool, bool),
+}
+
+/// The comment composer pinned under the comments: its text, and what the comment anchors to.
+#[derive(Clone, Default)]
+pub struct Compose {
+    pub field: rune::TextEdit,
+    /// A point, region or range drawn on the frame or timeline; None anchors to the playback
+    /// position (`typed_at`, else the time shown).
+    pub mark: Option<ArtifactVideoMark>,
+    /// The chip's × was pressed: the comment is on the whole video.
+    pub whole: bool,
+    /// The time shown when typing started (the video may have been playing).
+    pub typed_at: Option<f64>,
+    /// Ask or Comment as picked; None: text ending in "?" asks.
+    pub ask: Option<bool>,
+}
+
+impl Compose {
+    pub fn asks(&self) -> bool {
+        self.ask.unwrap_or_else(|| self.field.text.trim_end().ends_with('?'))
+    }
 }
 
 impl Video {
@@ -222,6 +245,9 @@ impl Video {
     /// Exact seek (paused).
     pub fn seek(&mut self, t: f64) {
         let t = t.clamp(0.0, self.duration().max(0.0));
+        // The composer's anchor follows the playback position again.
+        self.compose.mark = None;
+        self.compose.typed_at = None;
         match &self.clip {
             Some(c) => {
                 c.pause();
@@ -338,6 +364,25 @@ impl Video {
     pub fn range_mark(&self, a: f64, b: f64) -> ArtifactVideoMark {
         let (start, end) = (a.min(b).max(0.0), a.max(b).min(self.duration().max(a.max(b))));
         ArtifactVideoMark { range: Some(VideoRange { start, end }), ..self.mark(start) }
+    }
+
+    /// What the composer's comment points at: the drawn mark, else the playback position (the
+    /// time typing started, if it did), or None for the whole video.
+    pub fn compose_mark(&self) -> Option<ArtifactVideoMark> {
+        let c = &self.compose;
+        if c.whole {
+            return None;
+        }
+        Some(c.mark.clone().unwrap_or_else(|| self.mark(c.typed_at.unwrap_or_else(|| self.now()))))
+    }
+
+    /// The first keystroke: note the time shown and pause the video, so the comment is about
+    /// the frame the user was looking at.
+    pub fn typing(&mut self) {
+        if self.compose.field.text.is_empty() && self.compose.mark.is_none() {
+            self.compose.typed_at = Some(self.now());
+        }
+        self.pause();
     }
 
     /// Ask for the exact frame at `m.t`, for the new comment's snapshot. False without a player.
@@ -601,11 +646,90 @@ pub fn seek_to(p: &mut Panel, m: &ArtifactVideoMark) {
     }
 }
 
+/// The chip over the composer: `at 3:52.54 · Integration`, `region at …`, `0:20.00–0:24.50 · …`.
+pub fn chip_label(v: &Video, m: &ArtifactVideoMark) -> String {
+    let mut s = match (&m.range, &m.region, &m.point) {
+        (Some(r), ..) => format!("{}–{}", clock(r.start), clock(r.end)),
+        (_, Some(_), _) => format!("region at {}", clock(m.t)),
+        (_, _, Some(_)) => format!("point at {}", clock(m.t)),
+        _ => format!("at {}", clock(m.t)),
+    };
+    if let Some(id) = &m.scene {
+        let name = v.scenes.iter().find(|x| &x.id == id).map_or(id.as_str(), |x| x.name.as_str());
+        s.push_str(" · ");
+        s.push_str(name);
+    }
+    s
+}
+
 fn panel_video(s: &mut App) -> Option<&mut Video> {
     s.artifacts.panel.as_mut()?.video.as_mut()
 }
 
 impl App {
+    /// A frame gesture ended on `m`: the pinned composer anchors to it and takes focus.
+    pub fn video_anchor(&mut self, m: ArtifactVideoMark) {
+        let Some(p) = self.artifacts.panel.as_mut() else { return };
+        let Some(v) = p.video.as_mut() else { return };
+        v.pause();
+        v.transcript.tab = transcript::Tab::Comments;
+        v.transcript.edit = None;
+        v.compose.mark = Some(m);
+        v.compose.whole = false;
+        v.compose.typed_at = None;
+        v.compose.field.focused = true;
+        p.notes.error = None;
+    }
+
+    /// The chip's ×: the comment is about the whole video. Pressed again (the chip then offers
+    /// the current frame), back to the playback position.
+    pub fn compose_whole(&mut self, whole: bool) {
+        if let Some(v) = self.artifacts.panel.as_mut().and_then(|p| p.video.as_mut()) {
+            v.compose.whole = whole;
+            v.compose.mark = None;
+            v.compose.typed_at = None;
+        }
+    }
+
+    pub fn compose_ask(&mut self, ask: bool) {
+        if let Some(v) = self.artifacts.panel.as_mut().and_then(|p| p.video.as_mut()) {
+            v.compose.ask = Some(ask);
+        }
+    }
+
+    /// Enter in the composer: a draft anchored to the chip's place (`artifact.saveComment`),
+    /// waiting for its frame's snapshot like any video comment.
+    pub fn compose_submit(&mut self) {
+        let Some(p) = self.artifacts.panel.as_mut() else { return };
+        let (Some(g), Some(v)) = (p.got.as_ref(), p.video.as_mut()) else { return };
+        let text = v.compose.field.text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        if p.notes.composer.is_some() {
+            p.notes.error = Some("Finish or cancel the comment you are editing first.".into());
+            return;
+        }
+        let ask = v.compose.asks();
+        let mark = v.compose_mark();
+        let snapshot = match &mark {
+            Some(m) if v.request_snapshot(m) => Snapshot::Pending,
+            _ => Snapshot::None,
+        };
+        let version = g.version.version;
+        let mut field = rune::TextEdit::new(text);
+        field.focused = false;
+        p.notes.composer = Some(Composer { version, field, video: mark, snapshot, ask: Some(ask), ..Default::default() });
+        // The next comment starts clean (the anchor goes back to the playback position).
+        let mut next = rune::TextEdit::default();
+        next.focused = true;
+        v.compose = Compose { field: next, ..Default::default() };
+        p.notes.current = None;
+        p.notes.error = None;
+        p.notes.sent_note = None;
+        self.comment_submit();
+    }
+
     /// Open the composer on a new video comment at `m`, and start its snapshot. A composer
     /// with text in it stays (its text would be lost).
     pub fn video_comment(&mut self, m: ArtifactVideoMark) {
@@ -791,7 +915,7 @@ fn frame(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) -> 
                     Some(r) => v.region_mark(r),
                     None => v.point_mark([x1, y1]),
                 };
-                s.video_comment(m);
+                s.video_anchor(m);
             }
         }
     });
@@ -868,7 +992,7 @@ fn timeline(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, v: &Video, version: u32) 
                         if b - a >= v.frame_duration() && !d.cancelled() {
                             let m = v.range_mark(a, b);
                             v.seek(a);
-                            s.video_comment(m);
+                            s.video_anchor(m);
                         }
                     }
                 }
@@ -1048,28 +1172,15 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
 /// What goes beside (`beside`, filling the column) or under the player: with a transcript, the
 /// "Transcript · Comments" switch and the one chosen; without, the comments as before.
 pub fn pane(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, beside: bool) -> Vec<El> {
-    let Some(v) = p.video.as_ref().filter(|v| v.transcript.has()) else { return feedback(s, k, p) };
+    let Some(v) = p.video.as_ref() else { return Vec::new() };
+    if !v.transcript.has() {
+        return vec![comments(s, k, p, v, beside, "Comment below, or mark a point, region or range.")];
+    }
     let drafts = p.notes.drafts().count();
     let tabs = row().w_full().pt(4.0).child(transcript::tabs(k, v, drafts));
     let body = match v.transcript.tab {
         transcript::Tab::Transcript => transcript::list(s, k, cx, p, v, beside),
-        transcript::Tab::Comments => {
-            let mut list = feedback(s, k, p);
-            if list.is_empty() {
-                list.push(ui::para(
-                    text("Mark a point, region or range, or a transcript line, to comment.")
-                        .key("video-feedback-empty")
-                        .font(k.ty.small)
-                        .color(k.c.text_faint),
-                ));
-            }
-            let c = col().key("video-comments").w_full().gap(8.0).children(list);
-            if beside {
-                col().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).scroll_edge_fade(12.0).child(c.pb(8.0))
-            } else {
-                c
-            }
-        }
+        transcript::Tab::Comments => comments(s, k, p, v, beside, "Comment below, or mark a point, region or range, or a transcript line."),
     };
     vec![tabs, body]
 }
@@ -1114,23 +1225,123 @@ pub fn feedback(s: &App, k: &Kit, p: &Panel) -> Vec<El> {
     let shown = g.version.version;
     let n = &p.notes;
     let mut out = Vec::new();
-    if let Some(c) = n.composer.as_ref().filter(|c| c.editing.is_none()) {
-        let mut card = crate::annotate::new_card(k, c, crate::annotate::NEW_KEY);
-        if c.video.is_some() {
-            card = card.child(snapshot_note(k, c));
-        }
-        out.push(card);
-    }
+    // Oldest first, like a chat: the sent ones folded at the top, then drafts and open
+    // questions in the order they were written (a reply stays inside its comment's card).
     let beside = |c: &&ArtifactComment| c.sent_at.is_none() || (c.is_question() && c.version == shown);
-    let mut open: Vec<&ArtifactComment> = n.comments.iter().filter(beside).collect();
-    open.sort_by(|a, b| {
-        let t = |c: &ArtifactComment| c.video.as_ref().map_or(f64::MAX, |m| m.t);
-        t(a).total_cmp(&t(b))
-    });
-    out.extend(open.into_iter().map(|cm| crate::annotate::card(s, k, n, cm, shown, "")));
     let sent: Vec<El> = n.comments.iter().filter(|c| !beside(c)).rev().map(|cm| crate::annotate::card(s, k, n, cm, shown, "")).collect();
     out.extend(crate::annotate::earlier(k, n, sent));
+    let mut open: Vec<&ArtifactComment> = n.comments.iter().filter(beside).collect();
+    open.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    out.extend(open.into_iter().map(|cm| crate::annotate::card(s, k, n, cm, shown, "")));
+    // A transcript line's comment being written, or an added one waiting for its snapshot.
+    if let Some(c) = n.composer.as_ref().filter(|c| c.editing.is_none()) {
+        out.push(if c.submit_waiting {
+            snapshot_note(k, c)
+        } else {
+            let mut card = crate::annotate::new_card(k, c, crate::annotate::NEW_KEY);
+            if c.video.is_some() {
+                card = card.child(snapshot_note(k, c));
+            }
+            card
+        });
+    }
     out
+}
+
+/// The comments of a video: the list (oldest first, sticking to the bottom) with the composer
+/// pinned under it. `beside`: its own column, so the list scrolls and the composer stays.
+fn comments(s: &App, k: &Kit, p: &Panel, v: &Video, beside: bool, empty: &str) -> El {
+    let mut list = feedback(s, k, p);
+    if list.is_empty() {
+        list.push(ui::para(text(empty.to_string()).key("video-feedback-empty").font(k.ty.small).color(k.c.text_faint)));
+    }
+    let c = col().key("video-comments").w_full().gap(8.0).children(list);
+    let bar = composer(s, k, p, v);
+    if beside {
+        let scroll = col()
+            .key("video-comments-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: true })
+            .scroll_edge_fade(12.0)
+            .child(c.pb(8.0));
+        col().w_full().h_full().min_h(0.0).gap(8.0).child(scroll).child(bar)
+    } else {
+        col().w_full().gap(8.0).child(c).child(bar)
+    }
+}
+
+/// The anchor chip and the input: Return adds the comment, ⇧Return starts a new line.
+fn composer(_s: &App, k: &Kit, p: &Panel, v: &Video) -> El {
+    let c = &v.compose;
+    let chip = match v.compose_mark() {
+        Some(m) => {
+            let x = Button::new("×")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .help("Comment on the whole video instead")
+                .on_press(|s: &mut App| s.compose_whole(true))
+                .build(k)
+                .label("Comment on the whole video instead")
+                .key("compose-chip-clear");
+            row()
+                .key("compose-chip")
+                .gap(6.0)
+                .center_y()
+                .px(8.0)
+                .radius(10.0)
+                .fill(k.c.surface_weak)
+                .border(1.0, k.c.border_weak)
+                .child(el().w(8.0).h(8.0).radius(4.0).fill(mark_color()))
+                .child(ui::line(text(chip_label(v, &m)).key("compose-chip-label").font(k.ty.small_medium).color(k.c.text_muted)))
+                .child(x)
+        }
+        None => {
+            row().key("compose-chip").gap(6.0).center_y().child(ui::line(text("Whole video").font(k.ty.small_medium).color(k.c.text_muted))).child(
+                Button::new("Use this frame")
+                    .variant(ButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut App| s.compose_whole(false))
+                    .build(k)
+                    .key("compose-chip-restore"),
+            )
+        }
+    };
+    let ask = c.asks();
+    let toggle = Button::new("?")
+        .variant(if ask { ButtonVariant::Outline } else { ButtonVariant::GhostMuted })
+        .control_size(ControlSize::Small)
+        .help("A question: sent now on its own and answered under it. Off: a comment, sent with the others")
+        .on_press(move |s: &mut App| s.compose_ask(!ask))
+        .build(k)
+        .label("Ask as a question")
+        .key("compose-ask");
+    let field = rune_kit::TextArea::new(&c.field)
+        .label(if ask { "Question" } else { "Comment" })
+        .placeholder(if ask { "Ask about this moment…" } else { "Comment on this moment…" })
+        .width(None)
+        .auto_grow(1, 6)
+        .on_edit(|s: &mut App| {
+            let v = s.artifacts.panel.as_mut().and_then(|p| p.video.as_mut()).expect("video panel open while commenting");
+            v.typing();
+            &mut v.compose.field
+        })
+        .on_submit(|s: &mut App, _: &mut Tx| s.compose_submit())
+        .build(k)
+        .key("compose-input");
+    let send = Button::new("Add")
+        .variant(ButtonVariant::Submit)
+        .control_size(ControlSize::Small)
+        .disabled(c.field.text.trim().is_empty())
+        .on_press(|s: &mut App| s.compose_submit())
+        .build(k)
+        .key("compose-add");
+    let mut bar = col().key("video-composer").w_full().gap(6.0).pt(6.0);
+    if let Some(e) = &p.notes.error {
+        bar = bar.child(ui::para(text(e.clone()).font(k.ty.small).color(k.c.danger.icon)));
+    }
+    bar.child(row().w_full().child(chip)).child(row().w_full().gap(6.0).center_y().child(toggle).child(field.grow(1.0)).child(send))
 }
 
 /// Under a new video comment: whether its snapshot is ready.

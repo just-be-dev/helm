@@ -402,6 +402,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-video-hover", sample::artifact_video_hover).size(1600, 1100),
     scene("artifact-video-full-wide", sample::artifact_video_full).size(1180, 760),
     scene("artifact-video-full-tall", sample::artifact_video_full).size(640, 1000),
+    scene("artifact-video-chat", sample::artifact_video_chat).size(1400, 860),
     scene("artifact-video-full-notes", sample::artifact_video_full_notes).size(1180, 760),
     scene("artifact-video-transcript", sample::artifact_video_transcript).size(1180, 1000),
     scene("artifact-video-transcript-full", sample::artifact_video_transcript_full).size(1400, 860),

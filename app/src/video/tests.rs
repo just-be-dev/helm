@@ -338,3 +338,101 @@ fn old_frame_numbers_are_read_from_their_time() {
     assert_eq!(mark_frame(&m(10.0, 600.0), 0.0), 600, "no rate: as saved");
     assert_eq!(mark_label(&m(177.71, 2729589.0), 30.0), "2:57.71 · frame 5331 · frame");
 }
+
+fn compose(s: &mut App, text: &str) {
+    let v = s.artifacts.panel.as_mut().unwrap().video.as_mut().unwrap();
+    v.typing();
+    v.compose.field = rune::TextEdit::new(text);
+}
+
+#[test]
+fn enter_in_the_composer_adds_a_draft_at_the_current_time_and_scene() {
+    let mut s = panel();
+    s.artifacts.panel.as_mut().unwrap().video.as_mut().unwrap().seek(4.0);
+    compose(&mut s, "logo is late");
+    s.compose_submit();
+    let (method, params, _) = s.calls.borrow_mut().remove(0);
+    assert_eq!(method, "artifact.saveComment");
+    assert_eq!(params["comment"]["text"], "logo is late");
+    assert_eq!(params["comment"]["kind"], "comment", "a draft: it waits for Send");
+    let v = &params["comment"]["video"];
+    assert_eq!((v["t"].as_f64(), v["frame"].as_f64()), (Some(4.0), Some(120.0)));
+    assert_eq!(v["scene"], "logo-reveal");
+    assert!(v.get("point").is_none() && v.get("region").is_none());
+    let p = s.artifacts.panel.as_ref().unwrap();
+    assert_eq!(p.notes.drafts().count(), 1);
+    assert!(p.video.as_ref().unwrap().compose.field.text.is_empty(), "the composer is clear for the next one");
+}
+
+#[test]
+fn the_chip_names_the_place_and_its_x_makes_the_comment_whole_video() {
+    let mut s = panel();
+    s.artifacts.panel.as_mut().unwrap().video.as_mut().unwrap().seek(4.0);
+    let v = s.artifacts.panel.as_ref().unwrap().video.as_ref().unwrap();
+    assert_eq!(chip_label(v, &v.compose_mark().unwrap()), "at 0:04.00 · Logo reveal");
+    s.compose_whole(true);
+    compose(&mut s, "overall pacing is good");
+    s.compose_submit();
+    let (_, params, _) = s.calls.borrow_mut().remove(0);
+    assert!(params["comment"].get("video").is_none());
+}
+
+#[test]
+fn the_time_typing_started_is_kept() {
+    let mut s = panel();
+    let v = s.artifacts.panel.as_mut().unwrap().video.as_mut().unwrap();
+    v.seek(2.0);
+    v.typing();
+    v.compose.field = rune::TextEdit::new("x");
+    v.at = 6.0; // the video kept playing meanwhile
+    assert_eq!(v.compose_mark().unwrap().t, 2.0);
+}
+
+#[test]
+fn a_drawn_region_feeds_the_composer_anchor() {
+    let mut s = panel();
+    let m = mark_of(&s, |v| v.region_mark([0.1, 0.2, 0.3, 0.3]));
+    s.video_anchor(m);
+    let p = s.artifacts.panel.as_ref().unwrap();
+    assert!(p.notes.composer.is_none(), "no separate box opens");
+    let v = p.video.as_ref().unwrap();
+    assert!(v.compose.field.focused);
+    assert!(chip_label(v, &v.compose_mark().unwrap()).starts_with("region at "));
+    compose(&mut s, "too small");
+    s.compose_submit();
+    let (_, params, _) = s.calls.borrow_mut().remove(0);
+    assert!((params["comment"]["video"]["region"]["w"].as_f64().unwrap() - 0.3).abs() < 1e-6);
+    // A range from the timeline feeds it the same way.
+    let m = mark_of(&s, |v| v.range_mark(2.0, 3.5));
+    s.video_anchor(m);
+    let v = s.artifacts.panel.as_ref().unwrap().video.as_ref().unwrap();
+    assert_eq!(chip_label(v, &v.compose_mark().unwrap()), "0:02.00–0:03.50 · Intro");
+}
+
+#[test]
+fn comments_list_oldest_first_with_the_newest_by_the_composer() {
+    let mut s = panel();
+    let p = s.artifacts.panel.as_mut().unwrap();
+    for (id, at) in [("c", "2026-11-24T17:53:00Z"), ("a", "2026-11-24T17:51:00Z"), ("b", "2026-11-24T17:52:00Z")] {
+        // Written in a different order than their time on the video.
+        let t = if id == "a" { 9.0 } else { 1.0 };
+        let c = ArtifactComment {
+            id: id.into(),
+            version: 2,
+            text: id.into(),
+            created_at: at.into(),
+            video: Some(ArtifactVideoMark { t, ..Default::default() }),
+            ..Default::default()
+        };
+        p.notes.comments.push(c);
+    }
+    use rune::{Env, Runtime};
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    (0..4).for_each(|_| {
+        rt.frame(1.0 / 60.0);
+    });
+    let els = rt.elements();
+    let y = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect[1]).unwrap_or_else(|| panic!("no {key}"));
+    let (a, b, c, bar) = (y("comment-a"), y("comment-b"), y("comment-c"), y("video-composer"));
+    assert!(a < b && b < c && c < bar, "oldest at the top, newest by the composer: {a} {b} {c} {bar}");
+}
