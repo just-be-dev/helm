@@ -577,58 +577,27 @@ pub fn changes_form(s: &App, k: &Kit, key: &str, agent_id: &str, task_id: &str) 
     )
 }
 
-/// One card per delivered task, in the Admiral feed above the needs-you strip: the needs-you card's
-/// look, with Accept / Request changes / Open.
-pub fn delivered_cards(s: &App, k: &Kit) -> Vec<El> {
+/// The delivered tasks of every live agent, oldest first: `(agent id, agent name, task)`. They wait
+/// for the user like a needs-you item and are rows of the tray (`feed::delivered_row`).
+pub fn delivered_list(s: &App) -> Vec<(&str, &str, &TaskInfo)> {
     let Some(status) = &s.status else { return Vec::new() };
     let mut out = Vec::new();
     for agent in status.agents.iter().filter(|a| a.state != "archived" && a.task_counts.get("delivered").copied().unwrap_or(0) > 0) {
         let Some(tasks) = s.tasks.by_agent.get(&agent.agent_id) else { continue };
-        for t in tasks.iter().filter(|t| t.phase == "delivered") {
-            let key = format!("delivered-{}", t.task.id);
-            let tid = t.task.id.clone();
-            let arts = task_artifacts(s, &agent.agent_id, &t.task.id);
-            let open_url = arts.first().map(|a| format!("helm://artifact/{}/{}", agent.agent_id, a.id));
-            let head = row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(dot(k.c.warning.icon))
-                .child(ui::line(text(format!("{} delivered: {}", agent.name, t.task.title)).font(k.ty.ui_medium).color(k.c.text_base)).grow(1.0));
-            let acts = row().w_full().gap(6.0).center_y().flex_wrap().children(delivery_button_list(s, k, &key, &agent.agent_id, &t.task.id)).child(
-                Button::new("Open")
-                    .variant(ButtonVariant::GhostMuted)
-                    .control_size(ControlSize::Small)
-                    .help(if open_url.is_some() { "Open what it delivered" } else { "Open its thread" })
-                    .on_press(move |s: &mut App| match &open_url {
-                        Some(url) => s.open_link_expanded(url),
-                        None => s.open_thread(&tid),
-                    })
-                    .build(k)
-                    .key(format!("{key}-open")),
-            );
-            let mut c = col()
-                .key(key.clone())
-                .role("group")
-                .label(format!("{} delivered {}", agent.name, t.task.title))
-                .w_full()
-                .gap(6.0)
-                .px(16.0)
-                .py(12.0)
-                .radius(12.0)
-                .border(1.0, k.c.warning.icon.alpha(0.5))
-                .child(head);
-            if let Some(o) = t.task.outcome.as_deref().filter(|o| !o.trim().is_empty()) {
-                c = c.child(ui::para(text(one_line(o, 200)).font(k.ty.small).color(k.c.text_muted)));
-            }
-            c = c.child(acts);
-            if let Some(f) = changes_form(s, k, &key, &agent.agent_id, &t.task.id) {
-                c = c.child(f);
-            }
-            out.push(col().w_full().items_center().px(20.0).pt(6.0).child(c.max_w(820.0)));
-        }
+        out.extend(tasks.iter().filter(|t| t.phase == "delivered").map(|t| (agent.agent_id.as_str(), agent.name.as_str(), t)));
     }
+    out.sort_by(|a, b| a.2.task.updated_at.cmp(&b.2.task.updated_at));
     out
+}
+
+/// The URL of what a delivered task published (its first artifact), if anything.
+pub fn delivered_url(s: &App, agent_id: &str, task_id: &str) -> Option<String> {
+    task_artifacts(s, agent_id, task_id).first().map(|a| format!("helm://artifact/{agent_id}/{}", a.id))
+}
+
+/// Accept and Request changes… as separate buttons, for a wrapping row.
+pub fn delivery_list(s: &App, k: &Kit, key: &str, agent_id: &str, task_id: &str) -> Vec<El> {
+    delivery_button_list(s, k, key, agent_id, task_id)
 }
 
 fn label(k: &Kit, t: &str) -> El {
@@ -1226,7 +1195,15 @@ mod tests {
         #[test]
         fn the_feed_and_the_panel_offer_the_same_actions() {
             let mut rt = app(crate::sample::delivered_feed);
-            assert!(rt.find("delivered-board-9").is_some());
+            // A tray row (inside "needs"), not a card; collapsed it is one line high.
+            let ([_, ry, _, rh], _) = rt.presented("delivered-board-9").expect("row");
+            let ([_, ty, _, th], _) = rt.presented("needs").expect("tray");
+            assert!(ry >= ty && ry + rh <= ty + th + 1.0, "inside the tray");
+            assert!(rh < 40.0, "collapsed row is one line: {rh}");
+            assert!(rt.find("delivered-board-9-outcome").is_none());
+            press(&mut rt, "delivered-board-9-changes");
+            assert!(rt.find("delivered-board-9-changes-form").is_some());
+            let mut rt = app(crate::sample::delivered_feed);
             press(&mut rt, "delivered-board-9-accept");
             assert_eq!(calls(&rt).last().map(|(m, _)| m.as_str()), Some("task.accept"));
 

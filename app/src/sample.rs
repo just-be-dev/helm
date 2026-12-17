@@ -3609,11 +3609,24 @@ pub fn task_delivered_changes(s: &mut App) {
     s.tasks.changes_text = rune::TextEdit::new("The intro is too long; cut it to ten seconds.");
 }
 
-/// The Admiral feed with a card for the delivered task.
+/// The Admiral feed with a tray row for the delivered task.
 pub fn delivered_feed(s: &mut App) {
     dispatch(s);
     s.tasks.by_agent.insert("board".into(), board_tasks());
     deliver_task(s);
+}
+
+/// The tray with the delivered row open: its outcome shows under the unchanged header.
+pub fn delivered_feed_open(s: &mut App) {
+    delivered_feed(s);
+    s.toggle_need_expanded("board", "board-9");
+}
+
+/// The tray with Request changes… open on the delivered row.
+pub fn delivered_feed_changes(s: &mut App) {
+    delivered_feed(s);
+    s.open_changes("board", "board-9");
+    s.tasks.changes_text = rune::TextEdit::new("The intro is too long; cut it to ten seconds.");
 }
 
 /// The delivered task's artifact open in the panel, with Accept and Request changes.

@@ -17,11 +17,12 @@ pub(super) fn needs_strip(s: &App, k: &Kit) -> Option<El> {
     let mut list = needs::entries(s.agent_digests());
     list.retain(|n| !n.parked());
     // Nothing open or answered: no strip. ("Sent to …" is a note above the composer, `notice.rs`.)
-    if list.is_empty() {
+    let delivered = crate::tasks::delivered_list(s);
+    if list.is_empty() && delivered.is_empty() {
         return None;
     }
     let now = needs::now();
-    let open = list.iter().filter(|n| !n.answered()).count();
+    let open = list.iter().filter(|n| !n.answered()).count() + delivered.len();
     let answered = list.iter().filter(|n| n.answered()).count();
     let mut title = Vec::new();
     if open > 0 {
@@ -88,6 +89,9 @@ pub(super) fn needs_strip(s: &App, k: &Kit) -> Option<El> {
                     .shrink(),
             );
         c = c.child(r);
+    }
+    for (agent_id, name, t) in &delivered {
+        c = c.child(crate::feed::delivered_row(s, k, agent_id, name, t, now));
     }
     if list.len() > MAX_ROWS {
         c = c.child(text(format!("{} more", list.len() - MAX_ROWS)).font(k.ty.small).color(k.c.text_faint).px(6.0));
