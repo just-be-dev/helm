@@ -1,13 +1,14 @@
 //! Tasks (docs/design/tasks.md): the "Tasks" section of an agent's pane, the task sheet, and the
 //! sidebar's task counts. helmd stores the tasks; the app reads `task.list` and, for what the user
-//! does here, calls `thread.start { taskId }` (Start) and `task.update { status: "cancelled" }`
-//! (Cancel). helmd tells the agent about both. Planning, editing and reordering go through the
-//! agent in chat.
+//! does here, calls `thread.start { taskId }` (Start) and `task.update` with `status`
+//! "cancelled" (Cancel), "done" and an optional outcome (Mark done) or "pending" (Reopen, only for
+//! a task that never ran: helmd refuses it for one with a thread). helmd tells the agent about
+//! each. Planning, editing and reordering go through the agent in chat.
 
 use std::collections::{HashMap, HashSet};
 
-use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit};
+use rune::{Color, El, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, TextInput};
 use serde_json::json;
 
 use crate::client::codes;
@@ -35,6 +36,9 @@ const SHEET_TITLE_MAX: usize = 48;
 /// Done and cancelled tasks shown before "Show all".
 pub const DONE_SHOWN: usize = 10;
 
+/// The longest outcome "Mark done" suggests from the thread's last reply (helmd takes 300).
+const OUTCOME_SUGGEST_MAX: usize = 200;
+
 #[derive(Default)]
 pub struct Tasks {
     /// Per agent, the last answer of `task.list` (done tasks included). Absent: not loaded yet,
@@ -48,8 +52,12 @@ pub struct Tasks {
     pub sheet: Option<Sheet>,
     /// Tasks with a Start or Cancel in flight.
     pub busy: HashSet<String>,
-    /// The last Start or Cancel that failed: task id and why.
+    /// The last Start, Cancel, Mark done or Reopen that failed: task id and why.
     pub error: Option<(String, String)>,
+    /// The open "Mark done" form: agent id and task id (under its row, or in its sheet).
+    pub done: Option<(String, String)>,
+    /// The form's outcome line (optional; prefilled from the thread's last reply).
+    pub outcome: TextEdit,
 }
 
 /// The open task sheet.
@@ -102,6 +110,11 @@ impl App {
     }
 
     pub fn close_task(&mut self) {
+        if let Some(sh) = &self.tasks.sheet
+            && self.tasks.done.as_ref().is_some_and(|(_, id)| id == &sh.task_id)
+        {
+            self.close_done();
+        }
         self.tasks.sheet = None;
         self.tasks.error = None;
     }
@@ -127,6 +140,70 @@ impl App {
                     s.open_thread(&tid);
                 }
                 Err(e) => s.tasks.error = Some((tid.clone(), e.message)),
+            }
+            s.load_tasks(&cid);
+            s.refresh_status();
+        });
+    }
+
+    /// Open the "Mark done" form for a task, its outcome prefilled, selected and focused (so
+    /// Return accepts it and typing replaces it).
+    pub fn open_done(&mut self, agent_id: &str, task_id: &str) {
+        self.tasks.error = None;
+        self.tasks.done = Some((agent_id.to_string(), task_id.to_string()));
+        let mut outcome = TextEdit::new(suggested_outcome(self, agent_id, task_id));
+        outcome.set_selection(0, outcome.text.len());
+        outcome.focused = true;
+        self.tasks.outcome = outcome;
+    }
+
+    pub fn close_done(&mut self) {
+        self.tasks.done = None;
+        self.tasks.outcome = TextEdit::default();
+    }
+
+    /// Mark the form's task done with its outcome (none when empty). helmd archives its thread
+    /// (keeping the worktree), unblocks what waited on it and tells the agent.
+    pub fn mark_done(&mut self) {
+        let Some((cid, tid)) = self.tasks.done.clone() else { return };
+        if !self.tasks.busy.insert(tid.clone()) {
+            return;
+        }
+        self.tasks.error = None;
+        let mut params = json!({ "taskId": tid, "status": "done" });
+        let outcome = self.tasks.outcome.text.trim();
+        if !outcome.is_empty() {
+            params["outcome"] = json!(one_line(outcome, 300));
+        }
+        self.call("task.update", params, move |s: &mut App, _, reply| {
+            s.tasks.busy.remove(&tid);
+            match reply {
+                Ok(_) => {
+                    if s.tasks.done.as_ref().is_some_and(|(_, t)| t == &tid) {
+                        s.close_done();
+                    }
+                    if s.tasks.sheet.as_ref().is_some_and(|sh| sh.task_id == tid) {
+                        s.tasks.sheet = None;
+                    }
+                }
+                Err(e) => s.tasks.error = Some((tid.clone(), e.message)),
+            }
+            s.load_tasks(&cid);
+            s.refresh_status();
+        });
+    }
+
+    /// Reopen a done or cancelled task that never ran (back to pending).
+    pub fn reopen_task(&mut self, agent_id: &str, task_id: &str) {
+        if !self.tasks.busy.insert(task_id.to_string()) {
+            return;
+        }
+        self.tasks.error = None;
+        let (cid, tid) = (agent_id.to_string(), task_id.to_string());
+        self.call("task.update", json!({ "taskId": tid, "status": "pending" }), move |s: &mut App, _, reply| {
+            s.tasks.busy.remove(&tid);
+            if let Err(e) = reply {
+                s.tasks.error = Some((tid.clone(), e.message));
             }
             s.load_tasks(&cid);
             s.refresh_status();
@@ -181,6 +258,90 @@ pub fn phase_color(k: &Kit, phase: &str) -> Color {
 /// Whether a task has a thread to open (it started).
 pub fn started(t: &TaskInfo) -> bool {
     t.task.status == "active" || t.task.started_at.is_some() || t.thread.is_some()
+}
+
+/// Whether "Mark done" is offered: an open task (pending ones only in the sheet).
+pub fn can_mark_done(t: &TaskInfo) -> bool {
+    matches!(t.task.status.as_str(), "pending" | "active")
+}
+
+/// Whether "Reopen" is offered: a done or cancelled task that never ran (helmd refuses to reopen
+/// one with a thread; a follow-up task is planned instead).
+pub fn can_reopen(t: &TaskInfo) -> bool {
+    matches!(t.task.status.as_str(), "done" | "cancelled") && !started(t)
+}
+
+/// The outcome "Mark done" suggests: the first line of the task's thread's last reply.
+pub fn suggested_outcome(s: &App, agent_id: &str, task_id: &str) -> String {
+    s.agents
+        .get(agent_id)
+        .and_then(|d| d.work_threads.iter().find(|t| t.id == task_id))
+        .and_then(|t| t.last_reply.as_deref())
+        .and_then(|r| r.lines().map(|l| l.trim().trim_start_matches(['#', '*', '-', '>', ' '])).find(|l| !l.is_empty()))
+        .map(|l| one_line(l, OUTCOME_SUGGEST_MAX))
+        .unwrap_or_default()
+}
+
+/// The "Mark done" form: the outcome line, Cancel and Mark done ("Stop and mark done" for a
+/// running task, whose thread helmd stops).
+fn done_form(s: &App, k: &Kit, t: &TaskInfo, depth: usize) -> El {
+    let busy = s.tasks.busy.contains(&t.task.id);
+    let off = busy || !s.connected();
+    let running = t.phase == "running";
+    let mut c = col()
+        .key("task-done-form")
+        .w_full()
+        .gap(8.0)
+        .padding(10.0)
+        .ml(16.0 * depth.min(3) as f32)
+        .shrink()
+        .radius(8.0)
+        .border(1.0, k.c.border_weak)
+        .child(
+            TextInput::new(&s.tasks.outcome)
+                .label(format!("Outcome of {}", t.task.id))
+                .placeholder("Optional: one line for the done list".to_string())
+                .width(None)
+                .disabled(off)
+                .on_edit(|s: &mut App| &mut s.tasks.outcome)
+                .on_submit(|s: &mut App, _: &mut Tx| s.mark_done())
+                .build(k)
+                .key("task-done-outcome"),
+        );
+    if running {
+        c = c.child(ui::para(
+            text("It is still running: its thread is stopped and archived (the worktree stays).").font(k.ty.small).color(k.c.warning.icon),
+        ));
+    }
+    c.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(el().grow(1.0))
+            .child(
+                Button::new("Cancel")
+                    .variant(ButtonVariant::GhostMuted)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut App| s.close_done())
+                    .build(k)
+                    .key("task-done-cancel"),
+            )
+            .child(
+                Button::new(match (busy, running) {
+                    (true, _) => "Marking done…",
+                    (false, true) => "Stop and mark done",
+                    (false, false) => "Mark done",
+                })
+                .variant(if running { ButtonVariant::Danger } else { ButtonVariant::Submit })
+                .control_size(ControlSize::Small)
+                .help("Archives its thread, keeps its worktree, unblocks what waits on it. The agent is told.")
+                .disabled(off)
+                .on_press(|s: &mut App| s.mark_done())
+                .build(k)
+                .key("task-done-confirm"),
+            ),
+    )
 }
 
 /// One group's tasks in display order, each with its depth under a `parent` in the same group.
@@ -306,6 +467,34 @@ fn task_row(s: &App, k: &Kit, agent_id: &str, t: &TaskInfo, depth: usize) -> El 
                 .key(format!("task-start-{}", task.id)),
         );
     }
+    let form_open = s.tasks.done.as_ref().is_some_and(|(_, id)| id == &task.id);
+    if task.status == "active" && !form_open {
+        let (cid2, tid2) = (cid.clone(), tid.clone());
+        title = title.child(
+            Button::new("Mark done")
+                .variant(if t.phase == "running" { ButtonVariant::GhostMuted } else { ButtonVariant::Outline })
+                .control_size(ControlSize::Small)
+                .help(format!("Accept {} as done; the agent is told", task.id))
+                .disabled(s.tasks.busy.contains(&task.id) || !s.connected())
+                .on_press(move |s: &mut App| s.open_done(&cid2, &tid2))
+                .build(k)
+                .key(format!("task-done-{}", task.id)),
+        );
+    }
+    if can_reopen(t) {
+        let (cid2, tid2) = (cid.clone(), tid.clone());
+        let busy = s.tasks.busy.contains(&task.id);
+        title = title.child(
+            Button::new(if busy { "Reopening…" } else { "Reopen" })
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .help(format!("Put {} back in the plan; the agent is told", task.id))
+                .disabled(busy || !s.connected())
+                .on_press(move |s: &mut App| s.reopen_task(&cid2, &tid2))
+                .build(k)
+                .key(format!("task-reopen-{}", task.id)),
+        );
+    }
     let mut meta = row().w_full().gap(6.0).center_y().flex_wrap().child(id_chip(s, k, agent_id, &task.id, &task.id, true));
     if let Some(kind) = &task.kind {
         meta = meta.child(ui::line(text(kind.clone()).font(k.ty.small).color(k.c.text_faint)));
@@ -394,6 +583,11 @@ pub fn section(s: &App, k: &Kit, agent_id: &str) -> Option<El> {
             .child(label(k, &format!("{title} ({})", rows.len())));
         for (t, depth) in rows.iter().take(shown) {
             g = g.child(task_row(s, k, agent_id, t, *depth));
+            // The form goes under its row (not in it: the row opens the thread on a press), or in
+            // the sheet while that is open on the task.
+            if s.tasks.done.as_ref().is_some_and(|(_, id)| id == &t.task.id) && s.tasks.sheet.as_ref().is_none_or(|sh| sh.task_id != t.task.id) {
+                g = g.child(done_form(s, k, t, *depth));
+            }
         }
         if done && rows.len() > DONE_SHOWN {
             let cid = agent_id.to_string();
@@ -486,6 +680,10 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         body = body.child(ui::para(text(err.clone()).font(k.ty.small).color(k.c.danger.icon)).key("task-error"));
     }
     let busy = s.tasks.busy.contains(&task.id);
+    let form_open = s.tasks.done.as_ref().is_some_and(|(_, id)| id == &task.id);
+    if form_open {
+        body = body.child(done_form(s, k, t, 0));
+    }
     let mut actions = row().w_full().gap(8.0).center_y().flex_wrap();
     if started(t) {
         let tid = task.id.clone();
@@ -523,6 +721,32 @@ pub fn sheet(s: &App, k: &Kit, layer: &mut Vec<El>) {
         );
     }
     actions = actions.child(el().grow(1.0));
+    if can_reopen(t) {
+        let (c2, t2) = (cid.clone(), task.id.clone());
+        actions = actions.child(
+            Button::new(if busy { "Reopening…" } else { "Reopen" })
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .help("Put it back in the plan; the agent is told.")
+                .disabled(busy || !s.connected())
+                .on_press(move |s: &mut App| s.reopen_task(&c2, &t2))
+                .build(k)
+                .key("task-reopen"),
+        );
+    }
+    if can_mark_done(t) && !form_open {
+        let (c2, t2) = (cid.clone(), task.id.clone());
+        actions = actions.child(
+            Button::new("Mark done")
+                .variant(if task.status == "active" && t.phase != "running" { ButtonVariant::Submit } else { ButtonVariant::Outline })
+                .control_size(ControlSize::Small)
+                .help("Accept it as done; the agent is told.")
+                .disabled(busy || !s.connected())
+                .on_press(move |s: &mut App| s.open_done(&c2, &t2))
+                .build(k)
+                .key("task-mark-done"),
+        );
+    }
     if task.status == "pending" {
         let (c2, t2) = (cid.clone(), task.id.clone());
         let force = t.phase == "blocked";
@@ -632,5 +856,97 @@ mod tests {
     fn numbers_sort_tasks() {
         assert!(number("helm-9") < number("helm-10"));
         assert_eq!(number("odd"), u64::MAX);
+    }
+
+    mod actions {
+        use super::*;
+        use rune::{Env, Runtime};
+
+        fn app(scene: fn(&mut App)) -> Runtime<App> {
+            let mut s = App::default();
+            scene(&mut s);
+            let mut rt = Runtime::new(s, crate::view::view, (1180.0, 2400.0), Env::new(true, 1.0));
+            settle(&mut rt);
+            rt
+        }
+
+        fn settle(rt: &mut Runtime<App>) {
+            for i in 0..4 {
+                rt.frame(if i == 0 { 1.0 / 60.0 } else { 0.25 });
+            }
+        }
+
+        fn press(rt: &mut Runtime<App>, key: &str) {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+            rt.pointer_move(x, y);
+            rt.frame(1.0 / 60.0);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(rt);
+        }
+
+        fn task_updates(rt: &Runtime<App>) -> Vec<serde_json::Value> {
+            rt.state.calls.borrow().iter().filter(|(m, ..)| m == "task.update").map(|(_, p, _)| p.clone()).collect()
+        }
+
+        /// A reported task: "Mark done" opens the form prefilled from the thread's last reply;
+        /// confirming sends status done with that outcome, and the answer closes the form.
+        #[test]
+        fn mark_done_sends_the_outcome_and_closes_the_form() {
+            let mut rt = app(crate::sample::tasks);
+            assert!(rt.find("task-done-board-3").is_some(), "a reported task offers Mark done");
+            assert!(rt.find("task-done-board-5").is_none(), "a ready one offers Start instead");
+            assert!(rt.find("task-done-board-2").is_none(), "a done one offers nothing");
+            press(&mut rt, "task-done-board-3");
+            assert_eq!(rt.state.tasks.outcome.text, "Done: waits for the iframe's load event; CI green 3×.");
+            assert!(rt.find("task-done-outcome").is_some() && rt.find("task-done-board-3").is_none());
+            assert!(task_updates(&rt).is_empty(), "nothing is sent before confirming");
+            press(&mut rt, "task-done-confirm");
+            assert_eq!(
+                task_updates(&rt),
+                vec![json!({ "taskId": "board-3", "status": "done", "outcome": "Done: waits for the iframe's load event; CI green 3×." })]
+            );
+            let (_, _, done) = rt.state.calls.borrow_mut().remove(0);
+            rt.update(move |s, tx| done(s, tx, Ok(json!({ "task": {}, "ready": ["board-6"] }))));
+            settle(&mut rt);
+            assert!(rt.state.tasks.done.is_none() && rt.find("task-done-form").is_none(), "the form closes");
+        }
+
+        /// An emptied outcome is left out; a refusal shows under the row and keeps the form.
+        #[test]
+        fn an_empty_outcome_is_left_out_and_errors_show() {
+            let mut rt = app(crate::sample::tasks);
+            press(&mut rt, "task-done-board-3");
+            rt.update(|s, _| s.tasks.outcome = TextEdit::new("  "));
+            press(&mut rt, "task-done-confirm");
+            assert_eq!(task_updates(&rt), vec![json!({ "taskId": "board-3", "status": "done" })]);
+            let (_, _, done) = rt.state.calls.borrow_mut().remove(0);
+            let err = crate::client::RpcError { code: -32001, message: "task board-3 is cancelled".into() };
+            rt.update(move |s, tx| done(s, tx, Err(err)));
+            settle(&mut rt);
+            assert_eq!(rt.state.tasks.error, Some(("board-3".into(), "task board-3 is cancelled".into())));
+            assert!(rt.find("task-done-form").is_some(), "the form stays for another try");
+        }
+
+        /// A running task asks to stop its thread; Cancel closes the form without a call.
+        #[test]
+        fn a_running_task_says_its_thread_stops() {
+            let mut rt = app(crate::sample::tasks);
+            press(&mut rt, "task-done-board-4");
+            assert!(rt.find("task-done-confirm").is_some());
+            let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+            assert!(labels.iter().any(|t| t == "Stop and mark done"), "{labels:?}");
+            press(&mut rt, "task-done-cancel");
+            assert!(rt.state.tasks.done.is_none() && task_updates(&rt).is_empty());
+        }
+
+        /// Reopen shows only on an ended task that never ran, and sends status pending.
+        #[test]
+        fn reopen_only_for_a_task_that_never_ran() {
+            let mut rt = app(crate::sample::tasks);
+            assert!(rt.find("task-reopen-board-2").is_none(), "board-2 ran as a thread");
+            press(&mut rt, "task-reopen-board-1");
+            assert_eq!(task_updates(&rt), vec![json!({ "taskId": "board-1", "status": "pending" })]);
+        }
     }
 }
