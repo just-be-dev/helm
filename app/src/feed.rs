@@ -115,8 +115,6 @@ pub struct Talk<'a> {
     pub helm: Vec<&'a DispatchItem>,
     /// The threads this exchange is about, first seen first ([`talk_threads`]).
     pub threads: Vec<String>,
-    /// When it began (its first entry).
-    pub start: String,
     /// Latest activity: the feed orders by it, so a late reply brings its talk down.
     pub last: String,
     /// Your newest message: the one `/reroute` moves (the card's *Move* on a guessed route).
@@ -136,7 +134,6 @@ impl Talk<'_> {
             replies: Vec::new(),
             helm: Vec::new(),
             threads: Vec::new(),
-            start: time.to_string(),
             last: time.to_string(),
             newest: false,
             acked: false,
@@ -1762,7 +1759,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
 }
 
 /// The waiting needs-you item one of this talk's replies raised (helmd's `replySeq` stamp).
-fn raised_need<'a>(raised: &'a HashMap<(String, i64), needs::Need<'a>>, t: &Talk<'_>) -> Option<&'a needs::Need<'a>> {
+pub(crate) fn raised_need<'a>(raised: &'a HashMap<(String, i64), needs::Need<'a>>, t: &Talk<'_>) -> Option<&'a needs::Need<'a>> {
     t.replies.iter().find_map(|(_, d)| raised.get(&(d.agent_id.clone(), d.seq?)))
 }
 

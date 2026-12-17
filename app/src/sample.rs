@@ -4051,11 +4051,13 @@ pub fn admiral_busy(s: &mut App) {
         "usage": { "turns": 141, "inputTokens": 2912000, "outputTokens": 140100, "costUsd": 9.87, "subscriptionUsd": 9.1 },
         "agents": [
             ag("board", "Board", "b", 1, 1, "Flaky e2e fix is green and waiting on your merge",
-               json!([{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3", "askedAt": ago(2 * h + 20 * m) }]),
+               json!([{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3", "askedAt": ago(2 * h + 20 * m),
+                        "source": { "threadId": "board-agent", "replySeq": 90 } }]),
                json!([{ "id": "p1", "text": "Upgrading the date picker", "threadId": "board-4" }]),
                json!([{ "id": "d1", "text": "Removed the unused feature flag" }])),
             ag("billing", "Billing", "bl", 1, 1, "Refund flow blocked on one decision",
                json!([{ "id": "n2", "text": "Should refunds over $500 need a second approver?", "threadId": "billing-3", "askedAt": ago(5 * h + 10 * m),
+                        "source": { "threadId": "billing-agent", "replySeq": 50 },
                         "options": [{ "label": "Yes, require approval", "recommended": true }, { "label": "No, log only" }], "allowText": true }]),
                json!([{ "id": "p3", "text": "Split the invoice service", "threadId": "billing-3" }]), json!([])),
             ag("docs", "Docs", "d", 1, 0, "Rewriting the install guide for 0.2", json!([]),
@@ -4063,7 +4065,7 @@ pub fn admiral_busy(s: &mut App) {
             ag("mobile", "Mobile", "mo", 0, 0, "Push notification rework started Mon", json!([]),
                json!([{ "id": "p4", "text": "Push notification rework", "threadId": "mobile-2" }]), json!([])),
             ag("ops", "Ops", "o", 0, 1, "Node 24 rollout done", json!([{ "id": "n3", "text": "Deploy the CI image to prod runners? (proposed: ./scripts/roll.sh prod)", "askedAt": ago(2 * h + 20 * m),
-                        "command": { "id": "c1", "command": "./scripts/roll.sh prod", "title": "Roll CI image", "cwd": "~/code/ops" } }]), json!([]),
+                        "source": { "threadId": "ops-agent", "replySeq": 100 }, "command": { "id": "c1", "command": "./scripts/roll.sh prod", "title": "Roll CI image", "cwd": "~/code/ops" } }]), json!([]),
                json!([{ "id": "d3", "text": "Bumped Node to 24 in CI" }]))
         ]
     }))
@@ -4074,9 +4076,11 @@ pub fn admiral_busy(s: &mut App) {
         json!({ "entryId": id, "timestamp": ago(t), "role": "helm", "customType": "helm-routed", "text": format!("→ {name}"),
         "details": { "messageId": mid, "text": text, "agentId": agent, "agentName": name, "step": "address", "delivery": "queue" } })
     };
+    // Each reply's seq is its pair's number × 10; the needs-you items above name theirs (`replySeq`).
     let reply = |id: &str, t: i64, mid: &str, agent: &str, name: &str, thread: &str, text: &str| {
+        let seq = id[1..].parse::<i64>().unwrap() * 10;
         json!({ "entryId": id, "timestamp": ago(t), "role": "helm", "customType": "helm-reply", "text": format!("{name}: …"),
-        "details": { "agentId": agent, "agentName": name, "threadId": thread, "seq": 10, "inReplyTo": mid, "text": text } })
+        "details": { "agentId": agent, "agentName": name, "threadId": thread, "seq": seq, "inReplyTo": mid, "text": text } })
     };
     let pair = |n: &str, t: i64, agent: &str, name: &str, thread: &str, ask: &str, ans: &str| {
         vec![
