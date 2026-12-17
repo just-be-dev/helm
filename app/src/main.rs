@@ -342,6 +342,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("split", sample::split),
     scene("viewer", sample::viewer),
     scene("thread", sample::thread),
+    scene("readme-hero", sample::readme_hero),
     scene("thread-full", sample::thread_full),
     scene("thread-archived", sample::thread_archived),
     scene("thread-agent", sample::thread_agent),

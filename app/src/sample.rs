@@ -1730,6 +1730,22 @@ pub fn thread(s: &mut App) {
     s.inspector.set_open(true);
 }
 
+/// The README hero: Orchestrator's feed (replies, a needs-you item) beside a running thread open in
+/// the inspector, without the sample's error banner.
+pub fn readme_hero(s: &mut App) {
+    thread(s);
+    let open = s.thread.take();
+    let activity = std::mem::take(&mut s.activity);
+    dispatch(s);
+    s.view = View::Dispatch;
+    s.activity = activity;
+    s.thread = open;
+    if let Some(t) = s.thread.as_mut().and_then(|t| t.read.as_mut()).and_then(|r| r.transcript.as_mut()) {
+        t.items.retain(|i| i.entry_id != "t15");
+    }
+    s.inspector.set_open(true);
+}
+
 /// A finished thread whose report is a long markdown table (code spans holding `|`, cells that
 /// must wrap), after an earlier message helmd cut (`textChars`): the cut says so.
 pub fn thread_table(s: &mut App) {

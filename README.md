@@ -6,7 +6,10 @@ area of work (a repository, a feature). Agents start **threads**, Pi sessions in
 git worktrees, to do the work, and bring you only what needs your decision. Everything runs
 locally in Pi and a small daemon, `helmd`.
 
-![The Helm app: agents in the sidebar, the Orchestrator chat with a needs-you item and running threads, and a thread's transcript](docs/images/helm-app.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/helm-hero-light.png">
+  <img alt="The Helm app: agents with pixel-art avatars in the sidebar, the Orchestrator chat with agent replies, a needs-you item and a running-threads strip, and a running thread open in the inspector" src="docs/images/helm-hero-dark.png">
+</picture>
 
 ```text
 you ─► Orchestrator (Pi) ─► router ─► agent ─► thread ─► thread …
