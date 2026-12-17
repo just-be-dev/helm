@@ -115,6 +115,8 @@ pub struct Talk<'a> {
     pub helm: Vec<&'a DispatchItem>,
     /// The threads this exchange is about, first seen first ([`talk_threads`]).
     pub threads: Vec<String>,
+    /// When it began (its first entry).
+    pub start: String,
     /// Latest activity: the feed orders by it, so a late reply brings its talk down.
     pub last: String,
     /// Your newest message: the one `/reroute` moves (the card's *Move* on a guessed route).
@@ -134,6 +136,7 @@ impl Talk<'_> {
             replies: Vec::new(),
             helm: Vec::new(),
             threads: Vec::new(),
+            start: time.to_string(),
             last: time.to_string(),
             newest: false,
             acked: false,
@@ -200,7 +203,7 @@ impl Talk<'_> {
     }
 
     /// Orchestrator's messages with something to show (text, or a failure).
-    fn helm_said(&self) -> impl Iterator<Item = &DispatchItem> {
+    pub(crate) fn helm_said(&self) -> impl Iterator<Item = &DispatchItem> {
         self.helm.iter().copied().filter(|i| i.role == "assistant" && (!i.text.is_empty() || i.stop_reason.is_some()))
     }
 }
@@ -916,11 +919,30 @@ pub fn pane(s: &App, k: &Kit) -> El {
     let today = day(needs::now(), offset);
     let newest_day = items.last().and_then(|i| day_of(i.time(), offset));
     let compact = compact_talks(&items, &Work::of(s), newest_day, offset);
+    // Routine acknowledgements fold into one line per run of them (`fold.rs`).
+    let folds = crate::fold::foldable(&items, s.agent_digests(), &compact);
     let mut list = col().key("feed-items").w_full().gap(10.0).px(28.0).py(20.0);
     if items.is_empty() && s.stream.is_none() {
         list = list.child(view::empty_dispatch(s, k));
     }
     let mut shown: Option<i64> = None;
+    let mut run: Vec<&Talk<'_>> = Vec::new();
+    // The folded line of `run` (or, opened, the line and its talks as compact rows).
+    let flush = |run: &mut Vec<&Talk<'_>>, list: El| -> El {
+        if run.is_empty() {
+            return list;
+        }
+        let open = s.feed.is_open(&crate::fold::group_key(run[0]));
+        let group = if open {
+            // Its talks as their compact rows; a click opens one into its card in place.
+            let rows = run.iter().map(|t| if s.feed.is_open(&t.key) { talk_card(s, k, t, offset) } else { talk_line(s, k, t, offset) }).collect();
+            crate::fold::open_group(k, run, rows)
+        } else {
+            crate::fold::fold_row(k, run, false)
+        };
+        run.clear();
+        list.child(group)
+    };
     for item in items.iter() {
         // A run whose item is still open (helmd has not resolved it yet) folds in once it is.
         if let Item::Ran(r) = item
@@ -930,9 +952,17 @@ pub fn pane(s: &App, k: &Kit) -> El {
         }
         let d = day_of(item.time(), offset);
         if let Some(d) = d.filter(|d| shown != Some(*d)) {
+            list = flush(&mut run, list);
             list = list.child(day_header(k, d, today));
             shown = Some(d);
         }
+        if let Item::Talk(t) = item
+            && folds.contains(&t.key)
+        {
+            run.push(t);
+            continue;
+        }
+        list = flush(&mut run, list);
         // Talks: done ones are compact rows, the rest cards ([`compact_talks`]). Other items: the
         // newest day reads as cards, older days as one-line rows. A click flips one.
         let default_card = match item {
@@ -943,6 +973,7 @@ pub fn pane(s: &App, k: &Kit) -> El {
         let card = default_card != s.feed.is_open(item.key());
         list = list.child(item_view(s, k, item, card, offset));
     }
+    list = flush(&mut run, list);
     list = list.children(view::pick_items(s, k));
     if let Some(stream) = &s.stream {
         list = list.child(view::stream_view(k, &stream.text, &stream.thinking, s.tool.as_deref(), None));
@@ -1070,7 +1101,7 @@ fn handoff_row(k: &Kit, item: &DispatchItem, d: &HandoffDetails, offset: i64) ->
 }
 
 /// Who a talk is with: the agents that replied or were addressed, else Helm (Orchestrator).
-fn talk_people(t: &Talk<'_>) -> Vec<(String, String)> {
+pub(crate) fn talk_people(t: &Talk<'_>) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut add = |id: &str, name: &str| {
         if !id.is_empty() && !out.iter().any(|(i, _)| i == id) {
@@ -1911,7 +1942,7 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
     }
     let now = needs::now();
     let open = list.iter().filter(|n| !n.answered()).count();
-    let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(8.0).px(12.0).py(10.0);
+    let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(2.0).px(10.0).py(6.0);
     if !list.is_empty() {
         let mut title = vec![if open > 0 { format!("{open} need{} your call", if open == 1 { "s" } else { "" }) } else { String::new() }];
         let answered = list.iter().filter(|n| n.answered()).count();
@@ -1919,17 +1950,24 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
             title.push(format!("{answered} answered, waiting for the captain"));
         }
         title.retain(|t| !t.is_empty());
+        // `entries` lists open items oldest first: the first one has waited longest.
+        let oldest = list.iter().find(|n| !n.answered()).and_then(|n| crate::activity::secs_since(n.item.asked_at.as_deref(), now));
         c = c.child(
             row()
                 .w_full()
                 .gap(8.0)
+                .px(6.0)
+                .pb(2.0)
                 .center_y()
                 .child(text("⚑").font(k.ty.small_medium).color(if open > 0 { k.c.warning.icon } else { k.c.success.icon }))
-                .child(ui::line(text(title.join(" · ")).font(k.ty.small_medium).color(k.c.text_muted)).grow(1.0)),
+                .child(ui::line(text(title.join(" · ")).font(k.ty.small_medium).color(k.c.text_muted)).grow(1.0))
+                .children(
+                    oldest.map(|secs| text(format!("oldest waiting {}", crate::activity::waited(secs))).font(k.ty.small).color(waited_ink(k, secs))),
+                ),
         );
     }
     for n in &list {
-        c = c.child(pinned_row(s, k, n, now));
+        c = c.child(tray_row(s, k, n, now));
     }
     let tint = if open > 0 { k.c.warning.icon.alpha(0.45) } else { k.c.border_weak };
     // Capped: with many open items the strip scrolls instead of pushing the feed away.
@@ -1944,6 +1982,126 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
         .fill(k.c.surface_weak)
         .border(1.0, tint);
     Some(col().w_full().items_center().px(20.0).pt(6.0).child(boxed))
+}
+
+/// Past this, how long an item has waited reads amber.
+const LONG_WAIT_SECS: i64 = 4 * 3600;
+
+fn waited_ink(k: &Kit, secs: i64) -> Color {
+    if secs >= LONG_WAIT_SECS { k.c.warning.icon } else { k.c.text_faint }
+}
+
+/// At most this many characters of option labels show as buttons in a compact tray row; with more
+/// only the recommended option does, and *More…* opens the panel with all of them.
+const TRAY_OPTION_CHARS: usize = 36;
+
+/// One line of the pinned tray: ⚑, the agent, the question (one line; the whole text in its
+/// tooltip and the panel), its thread chip and icons, the answers, and how long it has waited.
+/// A proposed command, an answered item and an item opened with *Why?* keep the full row
+/// ([`pinned_row`]): a command shows its exact text before Run.
+fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
+    // An answer on its way (or one that failed) shows under the full row.
+    let quiet = s.need.as_ref().filter(|p| p.quiet && p.agent_id == n.agent_id && p.item_id == n.item.id);
+    let sending = quiet.is_some_and(|p| p.sending || p.error.is_some());
+    if n.item.command.is_some() || n.answered() || sending || s.need_expanded(n.agent_id, &n.item.id) {
+        return pinned_row(s, k, n, now);
+    }
+    let key = format!("need-{}-{}", n.agent_id, n.item.id);
+    let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
+    let link = link_action(s, k, format!("{key}-link"), n.item.link.as_deref());
+    let thread = n.item.thread_id.clone().filter(|t| !is_work_thread(t) && n.item.source.is_none()).map(|thread| {
+        icon_action(&OPEN, "Open crew", format!("Open crew thread {thread}"))
+            .on_press(move |s: &mut App| s.open_thread(&thread))
+            .build(k)
+            .key(format!("{key}-thread"))
+    });
+    let talk = conversation_action(k, &key, n.agent_id, n.item);
+    let mut acts = row().gap(6.0).center_y();
+    if let Some(thread) = n.item.link.as_deref().and_then(crate::review::parse_link) {
+        let i2 = iid.clone();
+        acts = acts.child(crate::review::review_button(k, format!("{key}-review"), move |s: &mut App| s.open_review(&thread, Some(i2.clone()))));
+    }
+    if let Some(pr) = &n.item.pull_request {
+        acts = acts.children(crate::pulls::item_actions(s, k, &key, n.agent_id, pr));
+    }
+    let options = &n.item.options;
+    let first = needs::recommended(n.item).unwrap_or(0);
+    let all = options.len() <= 2 && options.iter().map(|o| o.label.chars().count()).sum::<usize>() <= TRAY_OPTION_CHARS;
+    for (i, o) in options.iter().enumerate().filter(|(i, _)| all || *i == first) {
+        let (c2, i2, label) = (cid.clone(), iid.clone(), o.label.clone());
+        let mut b = small_button(&o.label, if i == first { ButtonVariant::Submit } else { ButtonVariant::Outline })
+            .disabled(sending || !s.connected())
+            .on_press(move |s: &mut App| s.quick_answer(&c2, &i2, &label));
+        if let Some(d) = &o.description {
+            b = b.help(d.clone());
+        }
+        acts = acts.child(b.build(k).key(format!("{key}-opt-{i}")));
+    }
+    let more = if options.is_empty() {
+        Some("Answer…")
+    } else if !all {
+        Some("More…")
+    } else if needs::allows_text(n.item) {
+        Some("Other…")
+    } else {
+        None
+    };
+    if let Some(label) = more {
+        let (c2, i2) = (cid.clone(), iid.clone());
+        acts = acts.child(
+            small_button(label, ButtonVariant::Ghost).on_press(move |s: &mut App| s.open_need(&c2, &i2)).build(k).key(format!("{key}-answer")),
+        );
+    }
+    if needs::has_details(n.item) {
+        let (c2, i2) = (cid.clone(), iid);
+        acts = acts.child(
+            small_button("Why?", ButtonVariant::GhostMuted)
+                .icon(&glyphs::CHEVRON_DOWN)
+                .help("The captain's context and what each option changes")
+                .on_press(move |s: &mut App| s.toggle_need_expanded(&c2, &i2))
+                .build(k)
+                .key(format!("{key}-expand")),
+        );
+    }
+    // A doc's open decisions (`artifact:<id>`): cancel the plan from here too (`decide.rs`).
+    if let Some(aid) = crate::decide::decision_item_artifact(&n.item.id) {
+        let (c2, a2, title) = (cid, aid.to_string(), crate::decide::decision_item_title(&n.item.text).to_string());
+        acts = acts.child(
+            small_button("Cancel plan", ButtonVariant::GhostMuted)
+                .disabled(!s.connected())
+                .help("Drop the document's open decisions and tell the captain not to act on them")
+                .on_press(move |s: &mut App| s.cancel_plan_start(&c2, &a2, &title, None))
+                .build(k)
+                .key(format!("{key}-cancel-plan")),
+        );
+    }
+    let secs = crate::activity::secs_since(n.item.asked_at.as_deref(), now);
+    row()
+        .key(key.clone())
+        .w_full()
+        .gap(8.0)
+        .px(6.0)
+        .py(2.0)
+        .radius(6.0)
+        .center_y()
+        .hover_group()
+        .hover_fill(k.c.surface_raised_hover)
+        .child(text("⚑").font(k.ty.small_medium).color(k.c.warning.icon).w(12.0))
+        .child(text(n.agent_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(110.0).shrink())
+        .child(
+            ui::line(text(n.item.text.clone()).key(format!("{key}-text")).help(n.item.text.clone()).font(k.ty.small).color(k.c.text_base)).grow(1.0),
+        )
+        .children(n.item.thread_id.as_deref().filter(|t| is_work_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
+        .child(header_actions(format!("{key}-icons")).children(link).children(thread).children(talk))
+        .child(acts)
+        .child(
+            text(secs.map(crate::activity::waited).unwrap_or_default())
+                .key(format!("{key}-waited"))
+                .font(k.ty.small)
+                .color(secs.map_or(k.c.text_faint, |secs| waited_ink(k, secs)))
+                .w(56.0)
+                .justify_end(),
+        )
 }
 
 /// A pinned command row's buttons: Run / Open in terminal / Decline (the strip only holds

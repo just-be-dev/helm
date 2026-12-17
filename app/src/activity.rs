@@ -212,6 +212,25 @@ pub fn elapsed(from: Option<&str>, now_ms: i64) -> String {
     }
 }
 
+/// How long something has waited, coarse: "just now", "12m", "2h 20m", "2d 2h".
+pub fn waited(secs: i64) -> String {
+    let (d, h, m) = (secs / 86_400, secs % 86_400 / 3600, secs % 3600 / 60);
+    if secs < 60 {
+        "just now".into()
+    } else if d > 0 {
+        format!("{d}d {h}h")
+    } else if h > 0 {
+        format!("{h}h {m:02}m")
+    } else {
+        format!("{m}m")
+    }
+}
+
+/// Seconds from `iso` until `now_ms`, none when it does not parse.
+pub fn secs_since(iso: Option<&str>, now_ms: i64) -> Option<i64> {
+    Some(((now_ms - parse_iso_ms(iso?)?) / 1000).max(0))
+}
+
 /// "$0.42", "$12", "<$0.01"; "" before anything was spent.
 pub fn cost(usd: f64) -> String {
     if !usd.is_finite() || usd <= 0.0 {
@@ -284,6 +303,17 @@ mod tests {
             cost_usd: 1.841,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn waited_is_coarse() {
+        assert_eq!(waited(30), "just now");
+        assert_eq!(waited(12 * 60), "12m");
+        assert_eq!(waited(2 * 3600 + 5 * 60), "2h 05m");
+        assert_eq!(waited(2 * 86_400 + 2 * 3600 + 59), "2d 2h");
+        let now = parse_iso_ms(NOW).unwrap();
+        assert_eq!(secs_since(Some(&at(90)), now), Some(90));
+        assert_eq!(secs_since(Some("nope"), now), None);
     }
 
     #[test]

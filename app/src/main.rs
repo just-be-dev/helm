@@ -31,6 +31,7 @@ mod doc_links;
 mod dock;
 mod feed;
 mod find;
+mod fold;
 mod fullscreen;
 mod host;
 mod lease;
@@ -343,6 +344,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("viewer", sample::viewer),
     scene("thread", sample::thread),
     scene("readme-hero", sample::readme_hero),
+    scene("admiral-busy", sample::admiral_busy),
     scene("thread-full", sample::thread_full),
     scene("thread-archived", sample::thread_archived),
     scene("thread-agent", sample::thread_agent),

@@ -3975,3 +3975,129 @@ pub fn pulls(s: &mut App) {
     ]))
     .unwrap();
 }
+
+/// Orchestrator on a busy day: five agents, a few days of exchanges with many routine
+/// acknowledgements (they fold, `fold.rs`), a merge-ready PR, an open question with options, a
+/// proposed command, a thread that started two days ago and went quiet, and three running
+/// threads. The sidebar rows lead with each agent's state; the needs-you tray is compact.
+pub fn admiral_busy(s: &mut App) {
+    use crate::activity::{ThreadActivity, format_iso_ms, now_ms};
+    connected(s);
+    let now = now_ms();
+    let ago = |secs: i64| format_iso_ms(now - secs * 1000);
+    let (m, h, d) = (60, 3600, 86_400);
+    let ag = |id: &str,
+              name: &str,
+              alias: &str,
+              running: u32,
+              needs: u32,
+              headline: &str,
+              needs_you: serde_json::Value,
+              prog: serde_json::Value,
+              done: serde_json::Value| {
+        json!({ "agentId": id, "name": name, "alias": alias, "state": "active", "running": running, "needsInput": needs, "agentThreadState": if running > 0 { "running" } else { "idle" },
+                "digest": { "headline": headline, "needsYou": needs_you, "inProgress": prog, "done": done, "updatedAt": ago(10 * m) } })
+    };
+    let status: StatusResult = serde_json::from_value(json!({
+        "daemon": { "pid": 4242, "version": "0.1.0", "home": "/Users/you/.helm" },
+        "headSeq": 220,
+        "counts": { "agents": 5, "threads": 14, "running": 3, "needsInput": 3, "waiting": 0, "processes": 3 },
+        "usage": { "turns": 141, "inputTokens": 2912000, "outputTokens": 140100, "costUsd": 9.87, "subscriptionUsd": 9.1 },
+        "agents": [
+            ag("board", "Board", "b", 1, 1, "Flaky e2e fix is green and waiting on your merge",
+               json!([{ "id": "n1", "text": "Merge board-3 (fix flaky checkout test)? CI is green.", "threadId": "board-3", "askedAt": ago(2 * h + 20 * m) }]),
+               json!([{ "id": "p1", "text": "Upgrading the date picker", "threadId": "board-4" }]),
+               json!([{ "id": "d1", "text": "Removed the unused feature flag" }])),
+            ag("billing", "Billing", "bl", 1, 1, "Refund flow blocked on one decision",
+               json!([{ "id": "n2", "text": "Should refunds over $500 need a second approver?", "threadId": "billing-3", "askedAt": ago(5 * h + 10 * m),
+                        "options": [{ "label": "Yes, require approval", "recommended": true }, { "label": "No, log only" }], "allowText": true }]),
+               json!([{ "id": "p3", "text": "Split the invoice service", "threadId": "billing-3" }]), json!([])),
+            ag("docs", "Docs", "d", 1, 0, "Rewriting the install guide for 0.2", json!([]),
+               json!([{ "id": "p2", "text": "Install guide", "threadId": "docs-2" }]), json!([])),
+            ag("mobile", "Mobile", "mo", 0, 0, "Push notification rework started Mon", json!([]),
+               json!([{ "id": "p4", "text": "Push notification rework", "threadId": "mobile-2" }]), json!([])),
+            ag("ops", "Ops", "o", 0, 1, "Node 24 rollout done", json!([{ "id": "n3", "text": "Deploy the CI image to prod runners? (proposed: ./scripts/roll.sh prod)", "askedAt": ago(2 * h + 20 * m),
+                        "command": { "id": "c1", "command": "./scripts/roll.sh prod", "title": "Roll CI image", "cwd": "~/code/ops" } }]), json!([]),
+               json!([{ "id": "d3", "text": "Bumped Node to 24 in CI" }]))
+        ]
+    }))
+    .unwrap();
+    s.status = Some(status);
+    s.reorder_agents(true);
+    let routed = |id: &str, t: i64, mid: &str, text: &str, agent: &str, name: &str| {
+        json!({ "entryId": id, "timestamp": ago(t), "role": "helm", "customType": "helm-routed", "text": format!("→ {name}"),
+        "details": { "messageId": mid, "text": text, "agentId": agent, "agentName": name, "step": "address", "delivery": "queue" } })
+    };
+    let reply = |id: &str, t: i64, mid: &str, agent: &str, name: &str, thread: &str, text: &str| {
+        json!({ "entryId": id, "timestamp": ago(t), "role": "helm", "customType": "helm-reply", "text": format!("{name}: …"),
+        "details": { "agentId": agent, "agentName": name, "threadId": thread, "seq": 10, "inReplyTo": mid, "text": text } })
+    };
+    let pair = |n: &str, t: i64, agent: &str, name: &str, thread: &str, ask: &str, ans: &str| {
+        vec![
+            routed(&format!("r{n}"), t, &format!("m{n}"), ask, agent, name),
+            reply(&format!("a{n}"), t - 30, &format!("m{n}"), agent, name, thread, ans),
+        ]
+    };
+    let mut feed: Vec<serde_json::Value> = Vec::new();
+    feed.extend(pair("1", 30 * h, "ops", "Ops", "ops-agent", "bump node to 24 in CI", "Done: Node 24 in CI, PR #77 merged."));
+    feed.extend(pair("2", 29 * h, "docs", "Docs", "docs-agent", "thanks", "Anytime."));
+    feed.extend(pair("3", 27 * h, "board", "Board", "board-agent", "remove the unused feature flag", "Removed `checkout_v1`, PR #412 merged."));
+    feed.extend(pair(
+        "4",
+        2 * d + 2 * h,
+        "mobile",
+        "Mobile",
+        "mobile-agent",
+        "start on the push notification rework",
+        "Started thread `mobile-2` for the push notification rework. I'll report back when the first pass is up.",
+    ));
+    feed.extend(pair(
+        "5",
+        6 * h + 10 * m,
+        "billing",
+        "Billing",
+        "billing-agent",
+        "split the invoice service, keep the public API",
+        "Started `billing-3`: splitting `InvoiceService` into `Invoicing` and `Refunds`.",
+    ));
+    feed.extend(pair("6", 100 * m, "billing", "Billing", "billing-agent", "ok", "👍"));
+    feed.extend(pair("7", 2 * h, "ops", "Ops", "ops-agent", "pushed?", "Yes."));
+    feed.extend(pair("8", 110 * m, "docs", "Docs", "docs-agent", "thanks", "Anytime."));
+    feed.extend(pair("9", 3 * h, "board", "Board", "board-agent", "the checkout e2e keeps failing on CI, can you look?", "Found it: the test raced the **payment iframe**. Thread `board-3` fixed it on `helm/board-3` (waits for `load`, retries once). CI passed three times. Merge it?"));
+    feed.extend(pair(
+        "10",
+        2 * h + 20 * m,
+        "ops",
+        "Ops",
+        "ops-agent",
+        "can you roll the CI image to prod too?",
+        "Proposed `./scripts/roll.sh prod`; it needs your go-ahead.",
+    ));
+    feed.extend(pair("11", 80 * m, "docs", "Docs", "docs-agent", "done?", "Not yet: the install guide still needs the mise section."));
+    feed.extend(pair("12", 40 * m, "billing", "Billing", "billing-agent", "thx", "👍"));
+    feed.extend(pair(
+        "13",
+        12 * m,
+        "docs",
+        "Docs",
+        "docs-agent",
+        "@docs mention the new mise tasks too",
+        "Added a **mise tasks** section to the install guide draft; building the preview now.",
+    ));
+    s.items = serde_json::from_value(serde_json::Value::Array(feed)).unwrap();
+    let act = |tid: &str, agent: &str, role: &str, name: &str, state: &str, start: i64, doing: &str| {
+        json!({ "threadId": tid, "agentId": agent, "role": role, "name": name, "state": state,
+        "runStartedAt": ago(start), "doing": doing, "doingSince": ago(20), "toolCalls": 12, "costUsd": 0.5, "recent": [] })
+    };
+    let acts = vec![
+        act("board-4", "board", "thread", "Upgrade the date picker", "running", 734, "running npm test -- date-picker"),
+        act("docs-2", "docs", "thread", "Install guide for 0.2", "running", 41 * 60, "writing the mise section"),
+        act("billing-3", "billing", "thread", "Split the invoice service", "running", 6 * 3600, "editing src/refunds.ts"),
+    ];
+    s.activity = serde_json::from_value::<Vec<ThreadActivity>>(json!(acts)).unwrap();
+    if let Some(st) = s.status.as_mut() {
+        for a in st.agents.iter_mut() {
+            a.last_activity_at = Some(ago(if a.agent_id == "mobile" { 2 * d + 2 * h } else { 20 * m }));
+        }
+    }
+}

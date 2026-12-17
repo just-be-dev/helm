@@ -83,15 +83,69 @@ pub(super) fn sidebar(s: &App, k: &Kit) -> El {
         .build(k)
 }
 
+/// How long an agent with open work can go without activity (and nothing running) before its
+/// sidebar row reads "Quiet". One place to change it; the feed's quiet-work line will share it.
+pub const QUIET_AFTER_SECS: i64 = 2 * 3600;
+
+/// What an agent's sidebar row leads with, most urgent first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentState {
+    /// Something on its needs-you list waits on the user: how long the oldest has waited.
+    Waiting(Option<i64>),
+    /// A thread of it runs, or the agent's own thread does.
+    Working,
+    /// Work is open (in progress or open tasks), nothing runs, and nothing happened for
+    /// [`QUIET_AFTER_SECS`]: how long it has been quiet.
+    Quiet(i64),
+    /// Nothing waits, runs or stalls.
+    Idle,
+}
+
+impl AgentState {
+    pub fn of(c: &AgentDigest, now_ms: i64) -> AgentState {
+        let waiting: Vec<_> = c.digest.needs_you.iter().filter(|i| needs::waits(i)).collect();
+        if !waiting.is_empty() {
+            let oldest = waiting.iter().filter_map(|i| crate::activity::secs_since(i.asked_at.as_deref(), now_ms)).max();
+            return AgentState::Waiting(oldest);
+        }
+        if c.running > 0 || c.agent_thread_state == "running" {
+            return AgentState::Working;
+        }
+        let open_tasks = c.task_counts.iter().any(|(phase, n)| *n > 0 && matches!(phase.as_str(), "running" | "ready" | "blocked" | "needs_input"));
+        let open_work = !c.digest.in_progress.is_empty() || open_tasks;
+        match crate::activity::secs_since(c.last_activity_at.as_deref(), now_ms) {
+            Some(secs) if open_work && secs >= QUIET_AFTER_SECS => AgentState::Quiet(secs),
+            _ => AgentState::Idle,
+        }
+    }
+
+    /// "Waiting on you 5h 10m", "Working", "Quiet 2d 2h", "Idle".
+    pub fn label(self) -> String {
+        match self {
+            AgentState::Waiting(Some(secs)) => format!("Waiting on you {}", crate::activity::waited(secs)),
+            AgentState::Waiting(None) => "Waiting on you".into(),
+            AgentState::Working => "Working".into(),
+            AgentState::Quiet(secs) => format!("Quiet {}", crate::activity::waited(secs)),
+            AgentState::Idle => "Idle".into(),
+        }
+    }
+}
+
+/// The row's subtitle: the state, open tasks ("2 running · 3 ready"), then the headline.
+pub fn agent_subtitle(c: &AgentDigest, state: AgentState) -> String {
+    let mut parts = vec![state.label()];
+    parts.extend(crate::tasks::counts_line(&c.task_counts));
+    parts.push(if c.digest.headline.is_empty() { "no digest yet".to_string() } else { c.digest.headline.clone() });
+    if c.digest.headline.is_empty() && parts.len() > 2 {
+        parts.pop();
+    }
+    parts.join(" · ")
+}
+
 fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
     let id = c.agent_id.clone();
-    let headline = if c.digest.headline.is_empty() { "no digest yet".to_string() } else { c.digest.headline.clone() };
-    // Open tasks first ("2 running · 3 ready"), then the headline.
-    let headline = match crate::tasks::counts_line(&c.task_counts) {
-        Some(counts) if c.digest.headline.is_empty() => counts,
-        Some(counts) => format!("{counts} · {headline}"),
-        None => headline,
-    };
+    let state = AgentState::of(c, needs::now());
+    let headline = agent_subtitle(c, state);
     let mut r = SidebarRow::new(c.name.clone())
         .avatar(crate::avatar::agent_avatar(c, 24.0, k))
         .subtitle(headline)
@@ -103,7 +157,7 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
         r = r.badge(open.to_string()).status(RowStatus::Attention);
     } else if c.running > 0 {
         r = r.status(RowStatus::Busy);
-    } else if c.agent_thread_state == "error" {
+    } else if c.agent_thread_state == "error" || matches!(state, AgentState::Quiet(_)) {
         r = r.status(RowStatus::Unread);
     }
     let live = crate::deployments::sidebar_icon(k, &c.agent_id, &c.digest.deployments);
@@ -344,6 +398,35 @@ mod tests {
         let keys = els.iter().filter_map(|e| e.key.clone()).collect();
         let texts = els.iter().filter_map(|e| e.text.clone()).collect();
         (keys, texts)
+    }
+
+    fn agent(json: serde_json::Value) -> crate::protocol::AgentDigest {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn agent_state_leads_with_what_matters() {
+        use super::{AgentState, agent_subtitle};
+        let now = crate::activity::parse_iso_ms("2026-03-03T12:00:00.000Z").unwrap();
+        let waiting = agent(serde_json::json!({ "agentId": "b", "name": "B", "running": 1,
+            "digest": { "headline": "Fix", "needsYou": [{ "id": "n", "text": "Merge?", "askedAt": "2026-03-03T06:50:00.000Z" }] } }));
+        assert_eq!(AgentState::of(&waiting, now), AgentState::Waiting(Some(5 * 3600 + 10 * 60)));
+        assert_eq!(agent_subtitle(&waiting, AgentState::of(&waiting, now)), "Waiting on you 5h 10m · Fix");
+        let working = agent(serde_json::json!({ "agentId": "d", "name": "D", "running": 1, "taskCounts": { "running": 1 },
+            "digest": { "headline": "Guide" } }));
+        assert_eq!(agent_subtitle(&working, AgentState::of(&working, now)), "Working · 1 running · Guide");
+        // Open work, nothing running, two days without activity: quiet.
+        let quiet = agent(serde_json::json!({ "agentId": "m", "name": "M", "lastActivityAt": "2026-03-01T10:00:00.000Z",
+            "digest": { "headline": "Push", "inProgress": [{ "id": "p", "text": "Push rework" }] } }));
+        assert_eq!(AgentState::of(&quiet, now), AgentState::Quiet(2 * 86_400 + 2 * 3600));
+        assert_eq!(AgentState::of(&quiet, now).label(), "Quiet 2d 2h");
+        // Under the threshold, or nothing open: idle.
+        let recent = agent(serde_json::json!({ "agentId": "m", "name": "M", "lastActivityAt": "2026-03-03T10:30:00.000Z",
+            "digest": { "inProgress": [{ "id": "p", "text": "Push rework" }] } }));
+        assert_eq!(AgentState::of(&recent, now), AgentState::Idle);
+        let done = agent(serde_json::json!({ "agentId": "o", "name": "O", "lastActivityAt": "2026-03-01T10:00:00.000Z", "digest": {} }));
+        assert_eq!(AgentState::of(&done, now), AgentState::Idle);
+        assert_eq!(agent_subtitle(&done, AgentState::Idle), "Idle · no digest yet");
     }
 
     #[test]
