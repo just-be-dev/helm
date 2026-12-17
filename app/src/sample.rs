@@ -1009,6 +1009,53 @@ pub fn profiles_waiting(s: &mut App) {
     s.terminals.insert(crate::profiles::login_run_key("personal"), t);
 }
 
+/// The broken login helmd reports for Main: Anthropic's refresh token expired (the case that started it).
+fn expired_main(s: &mut App) {
+    let mut list = sample_profiles();
+    list.profiles.sort_by_key(|c| c.id != "main");
+    if let Some(main) = list.profiles.iter_mut().find(|c| c.id == "main") {
+        main.auth_problems = serde_json::from_value(json!([{
+            "provider": "anthropic", "kind": "expired", "since": "2026-12-15T09:00:00Z", "threads": ["docs-agent", "docs-2"],
+            "message": "OAuth refresh failed for anthropic: Anthropic token refresh request failed. status=400; body={\"error\":\"invalid_grant\",\"error_description\":\"Refresh token expired\"}"
+        }]))
+        .unwrap();
+    }
+    s.apply_profiles(list);
+}
+
+/// Settings → Profiles with Main's Anthropic login expired: the row says so and has "Sign in again".
+pub fn profiles_expired(s: &mut App) {
+    profiles(s);
+    expired_main(s);
+    s.set_add_step("work", crate::profiles::AddStep::Closed);
+    s.profiles.saved = None;
+}
+
+/// A thread whose model call failed on the expired login: the error carries "Sign in again".
+pub fn thread_login_expired(s: &mut App) {
+    thread(s);
+    expired_main(s);
+    // Board runs on Main here.
+    if let Some(d) = s.agents.get_mut("board") {
+        d.agent.profile = None;
+    }
+    if let Some(t) = s.thread.as_mut().and_then(|t| t.read.as_mut()).and_then(|r| r.transcript.as_mut()) {
+        t.items.retain(|i| i.entry_id != "t15");
+        let err: crate::protocol::TranscriptItem = serde_json::from_value(json!({
+            "entryId": "t15", "timestamp": "", "role": "assistant", "stopReason": "error",
+            "errorMessage": "OAuth refresh failed for anthropic: Anthropic token refresh request failed. status=400; invalid_grant: Refresh token expired"
+        }))
+        .unwrap();
+        t.items.push(err);
+    }
+}
+
+/// The Admiral feed with the expired login: one card with the fix, and "Login expired" in the footer.
+pub fn dispatch_login_expired(s: &mut App) {
+    dispatch(s);
+    expired_main(s);
+}
+
 /// Settings with Cloudflare stored, the gateway id from the environment, and a test answer.
 pub fn settings(s: &mut App) {
     dispatch(s);

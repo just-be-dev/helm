@@ -736,16 +736,24 @@ fn block(s: &App, k: &Kit, open: &OpenThread, b: &Block, role: &str) -> El {
         Block::Notice { key, text: msg, error } => {
             let (bg, fg, border) =
                 if *error { (k.c.danger.bg, k.c.danger.fg, k.c.danger.border) } else { (k.c.surface_weak, k.c.text_muted, k.c.border_weak) };
+            // An error about the login: "Sign in again" right here.
+            let fix = open
+                .read
+                .as_ref()
+                .filter(|_| *error && crate::login_fix::is_login_error(msg))
+                .and_then(|r| crate::login_fix::inline_fix(s, k, &format!("{key}-fix"), &r.thread.agent_id));
             col()
                 .key(key.clone())
                 .w_full()
                 .shrink()
+                .gap(6.0)
                 .px(10.0)
                 .py(6.0)
                 .radius(8.0)
                 .fill(bg)
                 .border(1.0, border)
                 .child(para(text(msg.clone()).font(k.ty.small).color(fg)).selectable(true))
+                .children(fix.map(|b| row().w_full().child(b)))
         }
         Block::Footer { key, text: t } => line(text(t.clone()).key(key.clone()).font(k.ty.small.mono()).color(k.c.text_faint)),
     }

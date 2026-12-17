@@ -91,10 +91,25 @@ pub struct Profiles {
     pub waiting: Option<Waiting>,
     /// A profile whose Remove was pressed once.
     pub confirm_remove: Option<String>,
+    /// After signing in again: the threads that stopped on the login, to restart on a click.
+    pub retry_offer: Option<RetryOffer>,
+}
+
+/// "Restart the N threads that stopped on the login?"
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetryOffer {
+    pub profile: String,
+    pub provider: String,
+    pub threads: Vec<String>,
 }
 
 pub fn secure_blank() -> TextEdit {
     TextEdit::new("").secure()
+}
+
+/// Whether the provider has a subscription login in Pi.
+pub fn has_login(provider: &str) -> bool {
+    PROVIDERS.iter().any(|p| p.0 == provider && p.2.is_some())
 }
 
 /// "Anthropic", "OpenAI", ...; an unknown provider shows its id.
@@ -306,10 +321,18 @@ impl App {
                 *edit = TextEdit::new(&desc);
             }
         }
-        // The login the card waited for is there now: signed in.
+        // The login the card waited for is there now (and helmd no longer calls it broken): signed in.
         if let Some(w) = self.profiles.waiting.clone()
-            && list.profiles.iter().any(|c| c.id == w.profile && c.credentials.iter().any(|k| k.provider == w.provider && k.kind == "oauth"))
+            && list.profiles.iter().any(|c| {
+                c.id == w.profile
+                    && c.credentials.iter().any(|k| k.provider == w.provider && k.kind == "oauth")
+                    && !c.auth_problems.iter().any(|p| p.provider == w.provider)
+            })
         {
+            // What stopped on the broken login, to offer a restart.
+            let stopped = self.profiles.problem(&w.profile, &w.provider).map(|p| p.threads.clone()).unwrap_or_default();
+            self.profiles.retry_offer =
+                (!stopped.is_empty()).then(|| RetryOffer { profile: w.profile.clone(), provider: w.provider.clone(), threads: stopped });
             self.profiles.waiting = None;
             self.profiles.error = None;
             self.terminals.discard(&login_run_key(&w.profile));
@@ -439,6 +462,19 @@ impl App {
         self.profiles.saved = None;
     }
 
+    /// "Restart": the threads of the profile that stopped on its login go on (`profile.retry`).
+    pub fn retry_profile(&mut self, id: &str) {
+        self.profiles.retry_offer = None;
+        let id = id.to_string();
+        self.profile_call("profile.retry", json!({ "profileId": id }), move |s, _, reply| match reply {
+            Ok(v) => {
+                let n = v.get("resumed").and_then(Value::as_array).map_or(0, Vec::len);
+                s.profiles.saved = Some(format!("Restarted {n} thread{}.", if n == 1 { "" } else { "s" }));
+            }
+            Err(e) => s.profiles.error = Some(profile_error(&e)),
+        });
+    }
+
     pub fn clear_profile_credential(&mut self, id: &str, provider: &str) {
         self.profile_change(
             format!("{id}/{provider}"),
@@ -546,21 +582,88 @@ fn credentials_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
     let id = c.id.clone();
     let step = s.profiles.step(&c.id);
     let mut block = col().key(format!("profile-creds-{}", c.id)).w_full().gap(6.0).child(label(k, "Credentials"));
-    let rows = credential_rows(c);
+    let mut rows = credential_rows(c);
+    // A login that failed with no credential left (never set, or signed out) still has its row.
+    let known: Vec<String> = rows.iter().map(|r| r.provider.clone()).collect();
+    for p in c.auth_problems.iter().filter(|p| !known.contains(&p.provider)) {
+        let kind = crate::login_fix::method_for(c, &p.provider);
+        rows.push(CredentialRow {
+            provider: p.provider.clone(),
+            name: provider_name(&p.provider),
+            how: "No credential".into(),
+            kind,
+            editable: false,
+        });
+    }
     let waiting = s.profiles.waiting_for(&c.id).cloned();
+    if let Some(offer) = s.profiles.retry_offer.as_ref().filter(|o| o.profile == c.id) {
+        let n = offer.threads.len();
+        let id = c.id.clone();
+        block = block.child(
+            row()
+                .key(format!("profile-retry-{}", c.id))
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(dot(k, k.c.success.icon))
+                .child(crate::ui::para(
+                    text(format!(
+                        "Signed in to {}. {n} thread{} stopped on the login.",
+                        provider_name(&offer.provider),
+                        if n == 1 { "" } else { "s" }
+                    ))
+                    .font(k.ty.small)
+                    .color(k.c.text_base),
+                ))
+                .child(small_button(k, "Restart them", ButtonVariant::Submit, busy, format!("profile-retry-go-{}", c.id), {
+                    let id = id.clone();
+                    move |s| s.retry_profile(&id)
+                }))
+                .child(small_button(k, "Not now", ButtonVariant::Ghost, false, format!("profile-retry-skip-{}", c.id), |s| {
+                    s.profiles.retry_offer = None
+                })),
+        );
+    }
     if rows.is_empty() && waiting.is_none() {
         block = block.child(crate::ui::para(text("Nothing yet: add a subscription login or an API key.").font(k.ty.small).color(k.c.warning.icon)));
     }
     for r in &rows {
-        let line = row().w_full().gap(8.0).center_y().child(dot(k, if r.editable { k.c.success.icon } else { k.c.text_faint })).child(
-            col()
-                .gap(1.0)
-                .grow(1.0)
-                .shrink()
-                .child(crate::ui::para(text(r.name.clone()).font(k.ty.ui_medium).color(k.c.text_base)))
-                .child(crate::ui::para(text(r.how.clone()).font(k.ty.small).color(k.c.text_muted))),
-        );
+        let problem = c.auth_problems.iter().find(|p| p.provider == r.provider);
+        let mut detail = col()
+            .gap(1.0)
+            .grow(1.0)
+            .shrink()
+            .child(crate::ui::para(text(r.name.clone()).font(k.ty.ui_medium).color(k.c.text_base)))
+            .child(crate::ui::para(text(r.how.clone()).font(k.ty.small).color(k.c.text_muted)));
+        if let Some(p) = problem {
+            detail = detail
+                .child(crate::ui::para(
+                    text(crate::login_fix::words(c, p))
+                        .key(format!("profile-problem-{}-{}", c.id, r.provider))
+                        .font(k.ty.small_medium)
+                        .color(k.c.danger.icon),
+                ))
+                .child(crate::ui::para(text(p.message.clone()).font(k.ty.small).color(k.c.text_faint)));
+        }
+        let dot_color = if problem.is_some() {
+            k.c.danger.icon
+        } else if r.editable {
+            k.c.success.icon
+        } else {
+            k.c.text_faint
+        };
+        let line = row().w_full().gap(8.0).center_y().child(dot(k, dot_color)).child(detail);
         let mut item = col().key(format!("profile-cred-{}-{}", c.id, r.provider)).w_full().gap(2.0).child(line);
+        if let Some(p) = problem.filter(|p| s.profiles.waiting_for(&c.id).is_none_or(|w| w.provider != p.provider)) {
+            // The fix, right on the row: the login (or the key field) for this provider.
+            item = item.child(row().w_full().gap(4.0).px(15.0).child(crate::login_fix::fix_button(
+                k,
+                format!("profile-fix-{}-{}", c.id, r.provider),
+                c,
+                p,
+                ButtonVariant::Submit,
+            )));
+        }
         if !c.builtin && r.editable {
             // The action (sign out / remove) and a quiet way to swap the method, under the text.
             let mut actions = row().w_full().gap(4.0).px(15.0).flex_wrap();
@@ -584,9 +687,6 @@ fn credentials_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
             item = item.child(key_form(s, k, c, &r.provider, busy));
         }
         block = block.child(item);
-    }
-    if c.builtin {
-        return block;
     }
     if let Some(w) = waiting {
         let cid = id.clone();
@@ -641,6 +741,9 @@ fn credentials_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
                 .children(term.map(|t| crate::terminal_view::view(t, &run_key, &format!("profile-login-{}", c.id))))
                 .children(open_external.map(|b| row().w_full().px(15.0).child(b))),
         );
+    }
+    if c.builtin {
+        return block;
     }
     match step {
         AddStep::Key(provider) => {

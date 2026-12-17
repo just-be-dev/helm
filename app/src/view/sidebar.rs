@@ -256,6 +256,10 @@ fn footer(s: &App, k: &Kit) -> El {
     if let Some(offline) = crate::network::footer(s, k) {
         c = c.child(offline);
     }
+    // Status only when something is wrong: a provider login that stopped working.
+    if let Some(login) = crate::login_fix::footer(s, k) {
+        c = c.child(login);
+    }
     // A helmd restart under way: "Restarting helmd: pausing 2 crew", then "…: resuming 2 threads".
     if let Some(p) = s.status.as_ref().and_then(|st| st.daemon.pending_restart.as_ref()) {
         // One line; the hover has the commits it waits to load and what it waits for.

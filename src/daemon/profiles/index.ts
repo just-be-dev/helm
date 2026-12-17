@@ -35,6 +35,7 @@ import {
 import { ensureMachine } from "../../store/machine.ts";
 import { slugify } from "../../store/store.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
+import { authHealthFor } from "./auth-health.ts";
 import { type LockOptions, type PiAuthData, readPiAuth, updatePiAuth } from "../settings/pi-auth.ts";
 
 export interface ProfilesPluginOptions {
@@ -98,6 +99,17 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 		const env = options.env ?? process.env;
 		const paths = ctx.paths;
 
+		const health = authHealthFor(ctx);
+		health.attach({
+			readCredential: (profileId, provider) => readPiAuth(profileAuthPath(paths, profileId, env))[provider],
+			now: () => Date.now(),
+			changed: (profileId) => ctx.publish({ type: "settings.changed", fields: [`profile:${profileId}`] }),
+		});
+		const liveThread = (id: string): boolean => {
+			const t = ctx.store.getThread(id);
+			return t !== undefined && t.state === "error";
+		};
+
 		const info = (registry: ProfileRegistry, record: ProfileRecord): ProfileInfo => {
 			let credentials: ProfileInfo["credentials"] = [];
 			try {
@@ -105,8 +117,10 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 			} catch {
 				// unreadable auth.json: report none; doctor says why
 			}
+			const authProblems = health.problems(record.id, liveThread);
 			return {
 				...record,
+				...(authProblems.length > 0 ? { authProblems } : {}),
 				default: registry.defaultId === record.id,
 				builtin: record.id === MAIN_PROFILE_ID,
 				agentDir: profileAgentDir(paths, record.id, env),
@@ -327,7 +341,10 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 					// A profile first seen after the first pass started without an auth.json.
 					const before = signatures.get(c.id) ?? (primed ? "none" : undefined);
 					signatures.set(c.id, signature);
-					if (before !== undefined && before !== signature) changed(c.id);
+					if (before !== undefined && before !== signature) {
+						health.recheck(c.id);
+						changed(c.id);
+					}
 				}
 				for (const id of signatures.keys()) if (!seen.has(id)) signatures.delete(id);
 			} catch {

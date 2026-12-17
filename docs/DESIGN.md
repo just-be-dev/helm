@@ -746,6 +746,19 @@ prepares the directory and answers `{ env, args: ["auth","login",provider] }`; t
 with it in the terminal, the app opens the default terminal (or `HELM_TERMINAL`) on `helm profile login`. Changes publish
 `settings.changed { fields: ["profile:<id>"] }`.
 
+*Auth health* (`daemon/profiles/auth-health.ts`): a run or start that fails with an auth error
+(`invalid_grant`, "refresh failed", 401, "no working login") records a problem for the agent's
+profile and provider, in memory, with no secret (a credential is kept only as a hash). It shows in
+`profile.list` as the optional `ProfileInfo.authProblems` (`provider`, `kind` expired|missing|rejected,
+`message`, `since`, `threads`), once per profile and provider however many threads fail. A later
+successful run on that provider clears it, and so does an auth.json change that leaves a different,
+unexpired credential (a new login). `profile.retry { profileId }` (CLI role, the app) restarts the
+profile's threads that stopped in `error` on a login problem, each with a short note. The app shows
+the problem on the provider's Settings row ("Login expired, sign in again" and a "Sign in again"
+button that runs `helm profile login` in the inline terminal; Pi's browser callback needs no typing),
+inline on the thread error, the agent pane and feed, as one card per profile and provider in the
+Admiral feed, and as "Login expired" in the footer.
+
 *Choosing for a new agent* (`decideProfile`, `pickProfile`; Orchestrator's
 `extension/dispatch/profile-choice.ts`): an explicit profile first; else, with more than one
 described profile, one call to the router's classifier (`RouteClassifier.choose`, a `choice`

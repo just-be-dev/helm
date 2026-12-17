@@ -287,6 +287,10 @@ export const RESUME_AFTER_NETWORK_NOTE =
 export const RESUME_AFTER_LOCK_NOTE =
 	"[helm] Your last run stopped because another Pi process held the credential-store lock (a token refresh). helm retried it: continue where you left off.";
 
+/** Sent to a thread whose run stopped on a login problem, once the user signed in again (`profile.retry`). */
+export const RESUME_AFTER_LOGIN_NOTE =
+	"[helm] Your last run stopped because the provider login was expired or missing. The user signed in again: continue where you left off.";
+
 export function crashNote(code: number | null, signal: string | null): string {
 	return `The Pi process exited unexpectedly (code ${code ?? "none"}${signal ? `, signal ${signal}` : ""}).`;
 }

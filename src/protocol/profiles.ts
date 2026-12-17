@@ -101,6 +101,27 @@ export const ProfileCredentialStatus = MutableStruct({
 }).annotate({ identifier: "ProfileCredentialStatus" });
 export interface ProfileCredentialStatus extends Schema.Schema.Type<typeof ProfileCredentialStatus> {}
 
+/**
+ * A provider login that failed on a model call: what helmd saw last. Set when a call on the profile
+ * and provider fails with an auth error; cleared when a later call succeeds, or when the profile's
+ * auth.json changes to a credential that looks good (a new login). Held in helmd's memory.
+ * - `expired`: a subscription login whose refresh failed (`invalid_grant`, "Refresh token expired").
+ * - `missing`: no credential for the provider ("no working login", "has no login for").
+ * - `rejected`: the provider refused the credential (401, "invalid x-api-key").
+ */
+export const PROFILE_AUTH_PROBLEM_KINDS = ["expired", "missing", "rejected"] as const;
+export const ProfileAuthProblem = MutableStruct({
+	provider: Schema.String,
+	kind: Schema.Literals(PROFILE_AUTH_PROBLEM_KINDS),
+	/** The first line of the provider's error, as the model call reported it. */
+	message: Schema.String,
+	/** When it first failed (ISO). Kept while it keeps failing. */
+	since: Schema.String,
+	/** Threads (archived excluded) on this profile whose last run failed on it. */
+	threads: Schema.mutable(Schema.Array(Schema.String)),
+}).annotate({ identifier: "ProfileAuthProblem" });
+export interface ProfileAuthProblem extends Schema.Schema.Type<typeof ProfileAuthProblem> {}
+
 /** A profile as clients see it. */
 export const ProfileInfo = MutableStruct({
 	...ProfileRecord.fields,
@@ -114,6 +135,8 @@ export const ProfileInfo = MutableStruct({
 	credentials: Schema.mutable(Schema.Array(ProfileCredentialStatus)),
 	/** Agents (archived included) that use it. */
 	agents: Schema.mutable(Schema.Array(Schema.String)),
+	/** Logins that failed on a model call and have not worked since. Absent: none known. */
+	authProblems: Schema.optionalKey(Schema.mutable(Schema.Array(ProfileAuthProblem))),
 }).annotate({ identifier: "ProfileInfo" });
 export interface ProfileInfo extends Schema.Schema.Type<typeof ProfileInfo> {}
 
@@ -217,6 +240,21 @@ export const ProfileLoginResult = MutableStruct({
 	args: Schema.mutable(Schema.Array(Schema.String)),
 }).annotate({ identifier: "ProfileLoginResult" });
 export interface ProfileLoginResult extends Schema.Schema.Type<typeof ProfileLoginResult> {}
+
+/**
+ * `profile.retry`: restart the threads (agents' own included) of the profile whose last run failed
+ * on its login, after the user signed in again. Each gets a short note and goes on. Threads that
+ * are not in `error` are left alone.
+ */
+export const ProfileRetryParams = MutableStruct({
+	profileId: Schema.String,
+}).annotate({ identifier: "ProfileRetryParams" });
+export interface ProfileRetryParams extends Schema.Schema.Type<typeof ProfileRetryParams> {}
+export const ProfileRetryResult = MutableStruct({
+	/** Threads restarted. */
+	resumed: Schema.mutable(Schema.Array(Schema.String)),
+}).annotate({ identifier: "ProfileRetryResult" });
+export interface ProfileRetryResult extends Schema.Schema.Type<typeof ProfileRetryResult> {}
 
 // ---------------------------------------------------------------- pure helpers
 
