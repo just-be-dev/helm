@@ -160,11 +160,11 @@ fn reload_menu_item() -> Option<MenuItem<App>> {
     Some(MenuItem::new("Reload", |s: &mut App, _| s.reload_window()).id("reload").menu("View").key_equivalent(key).keys_first())
 }
 
-/// View › Expand Document (⇧⌘F): the artifact panel's document fills the window, or goes back
-/// to the panel (`fullscreen.rs`). `keys_first`, as Reload.
+/// View › Expand (⇧⌘F): the artifact panel's document or review fills the window, or the open
+/// conversation the main area; or it goes back to the panel (`fullscreen.rs`). `keys_first`, as Reload.
 fn expand_menu_item() -> Option<MenuItem<App>> {
     let key: Shortcut = "mod+shift+f".parse().ok()?;
-    let item = MenuItem::new("Expand Document", |s: &mut App, _| {
+    let item = MenuItem::new("Expand", |s: &mut App, _| {
         s.toggle_expanded();
     });
     Some(item.id("expand-document").menu("View").key_equivalent(key).keys_first())
@@ -342,6 +342,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("split", sample::split),
     scene("viewer", sample::viewer),
     scene("thread", sample::thread),
+    scene("thread-full", sample::thread_full),
     scene("thread-archived", sample::thread_archived),
     scene("thread-agent", sample::thread_agent),
     scene("thread-image", sample::thread_image),

@@ -1,4 +1,4 @@
-//! The artifact panel's document, expanded to the whole window (⇧⌘F, View › Expand Document,
+//! The artifact panel's document, expanded to the whole window (⇧⌘F, View › Expand,
 //! or the panel's expand button). A guided review (`review.rs`) expands the same way: the same
 //! keys and buttons toggle `Review::full`, and the window shows `review::full_view` instead.
 //!
@@ -19,6 +19,13 @@
 //! text at different widths, so the same offset in points would land elsewhere. The scroll view
 //! reports where it is ([`Seen`]); a toggle notes the fraction and the frame after the new
 //! layout reports in, `poll` scrolls there.
+//!
+//! An open conversation (a thread's or an agent's, in the inspector) expands the same way, with
+//! the same keys and button: `OpenThread::full` puts it in the main area, in place of the feed
+//! or the agent pane, the sidebar kept, its transcript and composer in a centred column of the
+//! feed's width (`view/inspector.rs`). An artifact or review opened from it then sits in the
+//! side panel beside it. Its scroll position carries over the same way, through
+//! `OpenThread::seen_scroll`; at the bottom it stays at the bottom.
 //!
 //! It does not enter macOS full screen: that moves the window to its own Space, an animation
 //! and a context switch the user did not ask for, and leaving would have to remember whether
@@ -98,6 +105,11 @@ impl App {
         self.review.as_ref().is_some_and(|r| r.full)
     }
 
+    /// The open conversation fills the main area now (and no artifact or review fills the window).
+    pub fn is_thread_expanded(&self) -> bool {
+        self.thread.as_ref().is_some_and(|o| o.full) && !self.is_expanded() && !self.is_review_expanded()
+    }
+
     /// ⇧⌘F, the expand button, the exit button: switch layouts, keeping the scroll's place.
     /// `false` when the panel shows nothing that expands.
     pub fn toggle_expanded(&mut self) -> bool {
@@ -107,11 +119,28 @@ impl App {
             return true;
         }
         if !self.is_expanded() && !self.artifacts.panel.as_ref().is_some_and(expandable) {
-            return false;
+            return self.toggle_thread_expanded();
         }
         let seen = self.artifacts.full.seen.get();
         self.artifacts.full.restore = Some(if seen.max > 0.5 { (seen.offset / seen.max).clamp(0.0, 1.0) } else { 0.0 });
         self.artifacts.full.on = !self.is_expanded();
+        true
+    }
+
+    /// The open conversation between the side panel and the main area. At the bottom it stays
+    /// at the bottom; scrolled up, it keeps its fraction of the transcript.
+    fn toggle_thread_expanded(&mut self) -> bool {
+        let Some(open) = self.thread.as_mut() else { return false };
+        let seen = open.seen_scroll.get();
+        open.restore = Some(if !open.scrolled_up.get() {
+            1.0
+        } else if seen.max > 0.5 {
+            (seen.offset / seen.max).clamp(0.0, 1.0)
+        } else {
+            0.0
+        });
+        open.full = !open.full;
+        self.inspector.set_open(true);
         true
     }
 
@@ -123,6 +152,17 @@ impl App {
         // The lightbox (an SVG's drawing, enlarged) and a dialog over it take their own Esc.
         if ev.key == Key::Escape && self.is_expanded() && self.viewing.is_none() && self.dispatch.dialogs.is_empty() {
             return self.toggle_expanded();
+        }
+        // An expanded conversation: Esc goes back to the panel once nothing beside it (an
+        // artifact or review in the side panel) is left for Esc to close.
+        if ev.key == Key::Escape
+            && self.is_thread_expanded()
+            && self.review.is_none()
+            && self.artifacts.panel.is_none()
+            && self.viewing.is_none()
+            && self.dispatch.dialogs.is_empty()
+        {
+            return self.toggle_thread_expanded();
         }
         // A review's composer takes its own Esc (cancel) first.
         if ev.key == Key::Escape
@@ -139,6 +179,7 @@ impl App {
 
 /// Every frame: once the other layout's scroll view reports in, scroll it to the noted place.
 pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
+    poll_thread(s, tx);
     let Some(frac) = s.artifacts.full.restore else { return false };
     let seen = s.artifacts.full.seen.get();
     if seen.full != s.is_expanded() {
@@ -153,6 +194,24 @@ pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
         tx.scroll_to_y(SCROLL_KEY, (frac * seen.max).round());
     }
     false
+}
+
+/// The conversation's half of [`poll`]: once the transcript in the other layout reports in,
+/// scroll it to the noted place (the bottom for 1.0).
+fn poll_thread(s: &mut App, tx: &mut Tx) {
+    let full = s.is_thread_expanded();
+    let Some(open) = s.thread.as_mut() else { return };
+    let Some(frac) = open.restore else { return };
+    let seen = open.seen_scroll.get();
+    if seen.full != full {
+        return;
+    }
+    open.restore = None;
+    if frac >= 1.0 {
+        tx.scroll_to_bottom(crate::view::THREAD_SCROLL);
+    } else if seen.max > 0.0 {
+        tx.scroll_to_y(crate::view::THREAD_SCROLL, (frac * seen.max).round());
+    }
 }
 
 /// The document's scroll view, in the panel or expanded, reporting where it is.

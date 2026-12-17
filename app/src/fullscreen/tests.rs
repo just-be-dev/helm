@@ -364,3 +364,46 @@ fn the_document_comment_floats_under_its_button() {
     settle(&mut rt);
     assert!(rt.state.artifacts.panel.as_ref().unwrap().notes.composer.is_none(), "a press outside closes it");
 }
+
+/// A conversation in the inspector: the header's button, ⇧⌘F and Esc move it between the side
+/// panel and the main area (the sidebar kept), at the same place in its transcript.
+#[test]
+fn a_conversation_expands_to_the_main_area() {
+    let mut s = App::default();
+    crate::sample::thread(&mut s);
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    rt.on_key = Some(crate::on_key);
+    rt.poll = Some(crate::poll);
+    settle(&mut rt);
+    assert!(rt.find("inspector").is_some() && rt.find("thread-full").is_none());
+    press(&mut rt, "thread-expand");
+    assert!(rt.state.is_thread_expanded() && rt.find("thread-full").is_some(), "the button expands");
+    assert!(rt.find("inspector").is_none() && rt.find("nav-dispatch").is_some(), "the sidebar stays");
+    let el = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("thread-full")).expect("laid out");
+    let [x, _, w, _] = el.rect;
+    assert!(x > 150.0 && w > 900.0, "it takes the main area: {x} {w}");
+    let seen = rt.state.thread.as_ref().unwrap().seen_scroll.get();
+    assert!(seen.full, "the expanded transcript reported in");
+
+    // Scrolled up halfway, Esc goes back to the panel at the same place.
+    rt.update(|_, tx| tx.scroll_to_instant(crate::view::THREAD_SCROLL, 0.0, 0.0));
+    settle(&mut rt);
+    let max = rt.state.thread.as_ref().unwrap().seen_scroll.get().max;
+    assert!(max > 200.0, "the transcript scrolls: {max}");
+    let half = (max / 2.0).round();
+    rt.update(move |_, tx| tx.scroll_to_instant(crate::view::THREAD_SCROLL, 0.0, half));
+    settle(&mut rt);
+    rt.key(esc());
+    settle(&mut rt);
+    assert!(!rt.state.is_thread_expanded() && rt.find("inspector").is_some(), "Esc collapses");
+    assert!(rt.state.thread.is_some(), "and does not close the thread");
+    let after = rt.state.thread.as_ref().unwrap().seen_scroll.get();
+    assert!(!after.full && (after.offset / after.max - 0.5).abs() < 0.05, "the same place: {after:?}");
+
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(rt.state.is_thread_expanded(), "⇧⌘F expands");
+    rt.key(toggle());
+    settle(&mut rt);
+    assert!(!rt.state.is_thread_expanded(), "and toggles back");
+}

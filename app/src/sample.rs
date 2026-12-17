@@ -1657,6 +1657,13 @@ pub fn long_inspector(s: &mut App) {
     }
 }
 
+/// The thread of [`thread`], expanded to the main area (⇧⌘F): the sidebar kept, the
+/// conversation in a centred column.
+pub fn thread_full(s: &mut App) {
+    thread(s);
+    assert!(s.toggle_expanded());
+}
+
 /// The thread inspector on a thread: brief, thinking, read/grep group, bash with long
 /// output, an edit diff, a failing bash, a reply with its turn footer, a compaction divider and
 /// a running tool at the end.

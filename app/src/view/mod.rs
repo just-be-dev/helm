@@ -10,7 +10,7 @@ use crate::view::dialogs::dialog_sheet;
 use crate::view::dispatch::dispatch_pane;
 use crate::view::dispatch::need_sheet;
 use crate::view::dispatch::{mention_popup, path_popup};
-use crate::view::inspector::inspector;
+use crate::view::inspector::{inspector, side_panel, thread_full};
 use crate::view::sidebar::sidebar;
 use rune::{Color, Cx, El, Icon, col, el};
 use rune_kit::shell::{SidebarToggle, SplitView, Toolbar};
@@ -28,6 +28,7 @@ pub(crate) use dispatch::{
     activity_strip, command_frame, composer, drop_target, empty_dispatch, level_color, lifecycle_mark, needs_card, pick_items, reply_tag,
     route_label, state_mark, stream_view, working,
 };
+pub(crate) use inspector::THREAD_SCROLL;
 pub(crate) use sidebar::avatar;
 pub(crate) use text::one_line;
 
@@ -72,7 +73,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     let k = rune_theme_opencode::kit(cx.system_dark());
     let mut layer = Vec::new();
+    // An expanded conversation takes the main area's place (`fullscreen.rs`); the side panel
+    // keeps only an artifact or review opened beside it.
+    let full_thread = thread_full(s, k);
     let main = match &s.view {
+        _ if full_thread.is_some() => rune::el(),
         View::Dispatch if s.feed.transcript => dispatch_pane(s, k),
         View::Dispatch => crate::feed::pane(s, k),
         View::Agent(id) => agent_pane(s, k, id),
@@ -89,8 +94,12 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         View::Costs => "Costs".to_string(),
         View::Characters(id) => format!("{} · Characters", agent_name(s, id)),
     };
+    let title = match (&full_thread, s.thread.as_ref().and_then(|o| o.read.as_ref())) {
+        (Some(_), Some(r)) => agent_name(s, &r.thread.agent_id),
+        _ => title,
+    };
     let mut toolbar = Toolbar::new().title(title);
-    if s.view == View::Dispatch {
+    if s.view == View::Dispatch && full_thread.is_none() {
         if s.dispatch.busy {
             toolbar = toolbar.trailing(
                 IconButton::new(&STOP)
@@ -180,9 +189,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             }
         });
     }
-    let shell = SplitView::new(main)
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k))
-        .inspector(&s.inspector, |s: &mut App| &mut s.inspector, inspector(s, k, cx))
+    let (main, side) = match full_thread {
+        Some(t) => (t, side_panel(s, k, cx)),
+        None => (main, Some(inspector(s, k, cx))),
+    };
+    let mut shell = SplitView::new(main).sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k));
+    if let Some(side) = side {
+        shell = shell.inspector(&s.inspector, |s: &mut App| &mut s.inspector, side);
+    }
+    let shell = shell
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(8.0)

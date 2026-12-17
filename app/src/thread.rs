@@ -826,7 +826,7 @@ fn divider(k: &Kit, open: &OpenThread, key: &str, summary: &str, tokens_before: 
         .center_y()
         .child(rule())
         .child(chevron(k, expanded))
-        .child(text(label).font(k.ty.small).color(k.c.text_faint))
+        .child(text(label).font(k.ty.small).color(k.c.text_faint).truncate().shrink().min_w(0.0))
         .child(rule())
         .on_press(toggle(key));
     let mut c = col().key(key.to_string()).w_full().shrink().gap(8.0).child(head);

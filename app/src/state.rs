@@ -86,6 +86,13 @@ pub struct OpenThread {
     pub seek: Option<String>,
     /// The block `seek` landed on, marked in the transcript.
     pub anchor: Option<String>,
+    /// The conversation fills the main area instead of the side panel (⇧⌘F, the header's
+    /// expand button; `fullscreen.rs`). Session only: a newly opened thread starts in the panel.
+    pub full: bool,
+    /// Where the transcript's scroll view was last (set from `on_scroll_offset`).
+    pub seen_scroll: std::rc::Rc<std::cell::Cell<crate::fullscreen::Seen>>,
+    /// A toggle's scroll fraction, for the first frame of the other layout.
+    pub restore: Option<f32>,
 }
 
 /// How far back "Open conversation" pages for its entry before it settles for the newest page.
@@ -975,7 +982,9 @@ impl App {
     pub fn open_thread_at(&mut self, id: &str, entry: Option<&str>) {
         self.acted();
         let seek = entry.map(str::to_string);
-        self.thread = Some(OpenThread { id: id.to_string(), limit: THREAD_PAGE, seek, ..Default::default() });
+        // Switching conversations while one is expanded keeps the expanded layout.
+        let full = self.thread.as_ref().is_some_and(|o| o.full);
+        self.thread = Some(OpenThread { id: id.to_string(), limit: THREAD_PAGE, seek, full, ..Default::default() });
         self.artifacts.panel = None;
         self.review = None;
         self.open_inspector();

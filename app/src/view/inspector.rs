@@ -49,16 +49,42 @@ fn progress_line(s: &App, k: &Kit, p: &crate::protocol::ThreadProgress) -> El {
     line.child(ui::para(text(p.text.clone()).font(k.ty.small_medium).color(k.c.text_base)).grow(1.0))
 }
 
-pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
+/// The transcript's scroll view, in the panel and expanded.
+pub(crate) const THREAD_SCROLL: &str = "thread-transcript";
+/// The expanded conversation's column: the feed's width.
+const FULL_W: f32 = 820.0;
+
+/// The side panel's review or artifact, if one is open: drawn beside an expanded conversation.
+pub(super) fn side_panel(s: &App, k: &Kit, cx: &Cx<App>) -> Option<El> {
     if let Some(r) = &s.review {
-        return crate::review::panel(s, k, r);
+        return Some(crate::review::panel(s, k, r));
     }
-    if let Some(p) = &s.artifacts.panel {
-        return crate::artifacts::panel(s, k, cx, p);
+    s.artifacts.panel.as_ref().map(|p| crate::artifacts::panel(s, k, cx, p))
+}
+
+pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
+    if let Some(p) = side_panel(s, k, cx) {
+        return p;
     }
     let Some(open) = &s.thread else {
         return col().key("inspector-empty").w_full().padding(16.0).child(text("Pick a crew thread to read it.").font(k.ty.ui).color(k.c.text_faint));
     };
+    conversation(s, k, open, false)
+}
+
+/// The open conversation expanded to the main area (`fullscreen.rs`): the panel's layout, each
+/// part in a centred column of the feed's width.
+pub(super) fn thread_full(s: &App, k: &Kit) -> Option<El> {
+    s.thread.as_ref().filter(|_| s.is_thread_expanded()).map(|open| conversation(s, k, open, true))
+}
+
+/// `el` as it sits in the expanded layout: centred, at most [`FULL_W`] wide.
+fn centred(full: bool, el: El) -> El {
+    if full { col().w_full().items_center().child(el.max_w(FULL_W)) } else { el }
+}
+
+/// A thread's or agent's conversation: header, meta, transcript and composer. `full`: expanded.
+fn conversation(s: &App, k: &Kit, open: &crate::state::OpenThread, full: bool) -> El {
     let thread = open.read.as_ref().map(|r| &r.thread);
     let title = thread.map_or(open.id.clone(), |t| t.name.clone());
     let mut head = row().w_full().gap(8.0).center_y().child(text(title).font(k.ty.ui_medium).color(k.c.text_base).truncate().grow(1.0).shrink());
@@ -146,7 +172,7 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
         let id = t.id.clone();
         head = head.child(crate::review::review_button(k, "thread-review", move |s: &mut App| s.open_review(&id, None)));
     }
-    head = head.child(
+    head = head.child(crate::fullscreen::expand_icon(k, full).key("thread-expand")).child(
         IconButton::new(&glyphs::CLOSE)
             .variant(IconButtonVariant::GhostMuted)
             .label("Close crew thread")
@@ -173,17 +199,23 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
     }
     let body = thread::transcript(s, k, open, s.activity_of(&open.id), running, role);
     let scrolled_up = open.scrolled_up.clone();
+    let seen = open.seen_scroll.clone();
     let len = open.read.as_ref().and_then(|r| r.transcript.as_ref()).map_or(0, |t| t.items.len());
-    let mut pane = col().key("inspector").w_full().h_full().min_h(0.0).child(head.px(12.0).py(8.0)).child(meta).child(
+    let head = head.px(12.0).py(8.0);
+    let (head, meta) = if full { (centred(true, head.pt(12.0)), centred(true, meta)) } else { (head, meta) };
+    let mut pane = col().key(if full { "thread-full" } else { "inspector" }).w_full().h_full().min_h(0.0).child(head).child(meta).child(
         col()
-            .key("thread-transcript")
+            .key(THREAD_SCROLL)
             .w_full()
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec { stick_bottom: true })
             .scroll_anchor()
-            .on_scroll_offset(move |p: ScrollPos| scrolled_up.set(p.offset[1] < p.max[1] - 24.0))
-            .child(body),
+            .on_scroll_offset(move |p: ScrollPos| {
+                scrolled_up.set(p.offset[1] < p.max[1] - 24.0);
+                seen.set(crate::fullscreen::Seen { full, offset: p.offset[1], max: p.max[1] });
+            })
+            .child(centred(full, body)),
     );
     if thread::show_pill(open.scrolled_up.get(), open.seen, len) {
         pane = pane.child(
@@ -198,7 +230,7 @@ pub(super) fn inspector(s: &App, k: &Kit, cx: &Cx<App>) -> El {
         );
     }
     if let Some(t) = thread {
-        pane = pane.child(crate::thread_compose::composer(s, k, t));
+        pane = pane.child(centred(full, crate::thread_compose::composer(s, k, t)));
     }
     pane
 }
