@@ -11,7 +11,7 @@ use crate::view::state_color;
 use crate::view::text::one_line;
 use crate::view::text::usage_money;
 use rune::{Color, El, ScrollSpec, col, el, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit, glyphs};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize, Kit};
 
 pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
     let digest = s.status.as_ref().and_then(|st| st.agents.iter().find(|c| c.agent_id == id));
@@ -82,6 +82,9 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
             body = body.child(recent);
         }
         body = body.child(needs_list(s, k, id, &dg.needs_you));
+        if let Some(parked) = parked_list(s, k, id, &dg.needs_you) {
+            body = body.child(parked);
+        }
         // With tasks (helmd derives "In progress" from them), the Tasks section takes its place.
         if let Some(tasks) = crate::tasks::section(s, k, id) {
             body = body.child(tasks);
@@ -132,8 +135,7 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
 /// a thread opens that thread.
 /// Commands that run or ran are left out (`needs::listed`): a running one is in the dock.
 fn needs_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::DigestItem]) -> El {
-    let (parked, items): (Vec<&crate::protocol::DigestItem>, Vec<&crate::protocol::DigestItem>) =
-        items.iter().filter(|i| crate::needs::listed(i)).partition(|i| crate::needs::parked(i));
+    let items: Vec<&crate::protocol::DigestItem> = items.iter().filter(|i| crate::needs::listed(i) && !crate::needs::parked(i)).collect();
     let mut c = col().gap(6.0).child(label(k, "Needs you"));
     if items.is_empty() {
         c = c.child(text("Nothing waits on you.").font(k.ty.ui).color(k.c.text_faint));
@@ -141,28 +143,20 @@ fn needs_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::Digest
     for item in &items {
         c = c.child(need_line(s, k, agent_id, item, false));
     }
-    // Parked: a collapsed subsection, the same rows, muted, with Unpark.
-    if !parked.is_empty() {
-        let open = s.parked_list_open(agent_id);
-        let place = agent_id.to_string();
-        c = c.child(
-            Button::new(format!("{} parked", parked.len()))
-                .variant(ButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .icon(if open { &glyphs::CHEVRON_DOWN } else { &glyphs::CARET_RIGHT })
-                .help(if open { "Hide the parked items" } else { "Items you set aside: still open, still answerable" })
-                .on_press(move |s: &mut App| s.toggle_parked_open(&place))
-                .build(k)
-                .key(format!("agent-parked-{agent_id}-toggle")),
-        );
-        if open {
-            c = c.child(label(k, "Parked"));
-            for item in &parked {
-                c = c.child(need_line(s, k, agent_id, item, true));
-            }
-        }
-    }
     c
+}
+
+/// Parked needs-you items: their own section, always open, the same rows muted with Unpark.
+fn parked_list(s: &App, k: &Kit, agent_id: &str, items: &[crate::protocol::DigestItem]) -> Option<El> {
+    let parked: Vec<&crate::protocol::DigestItem> = items.iter().filter(|i| crate::needs::listed(i) && crate::needs::parked(i)).collect();
+    if parked.is_empty() {
+        return None;
+    }
+    let mut c = col().key("agent-parked").gap(6.0).child(label(k, "Parked"));
+    for item in parked {
+        c = c.child(need_line(s, k, agent_id, item, true));
+    }
+    Some(c)
 }
 
 /// One needs-you row of the agent pane: a click opens the answer panel; *Park* / *Unpark* is inline.

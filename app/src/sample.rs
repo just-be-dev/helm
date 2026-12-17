@@ -4540,13 +4540,12 @@ pub fn sidebar_marks(s: &mut App) {
     park(s, "ops", "n3b", 3600);
 }
 
-/// An agent pane's Needs you with one item parked and its collapsed Parked subsection open.
+/// An agent pane's Needs you with one item parked: the Parked section under Needs you.
 pub fn agent_parked(s: &mut App) {
     needs(s);
     s.close_need();
     park(s, "board", "n1", 3 * 3600);
     s.select(crate::state::View::Agent("board".into()));
-    s.toggle_parked_open("board");
 }
 
 /// Orchestrator on a busy day: five agents, a few days of exchanges with many routine

@@ -3482,15 +3482,14 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_pane_lists_parked_items_under_a_collapsed_subsection() {
-        let mut rt = scene(|s| {
+    fn the_agent_pane_lists_parked_items_in_their_own_section() {
+        let rt = scene(|s| {
             crate::sample::needs(s);
             s.close_need();
             crate::sample::park(s, "board", "n1", 3 * 3600);
             s.select(crate::state::View::Agent("board".into()));
         });
-        assert!(rt.find("agent-need-n1").is_none(), "collapsed");
-        click(&mut rt, "agent-parked-board-toggle");
+        assert!(rt.find("agent-parked").is_some(), "always open");
         assert!(rt.find("agent-need-n1").is_some());
         assert!(rt.find("agent-need-n1-park").is_some(), "Unpark is on the row");
     }
