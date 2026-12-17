@@ -1628,7 +1628,16 @@ fn hover_label(k: &Kit, h: &Target, window: [f32; 2]) -> El {
 fn note_box(s: &App, k: &Kit, e: &Editing) -> El {
     let r = e.live;
     let win = s.markup.window;
-    let (w, h) = (if win[0] > 0.0 { win[0] } else { s.win_w.max(800.0) }, if win[1] > 0.0 { win[1] } else { 760.0 });
+    // The width the window has now (`win_w`): a restored draft carries the size of the window it was
+    // saved in, which a hover only refreshes later.
+    let w = match (win[0] > 0.0, s.win_w > 0.0) {
+        (true, true) => win[0].min(s.win_w),
+        (true, false) => win[0],
+        // Not measured yet (the first frame): the narrowest window the box fits in, so it cannot run off
+        // the right edge of a narrow one; the next frame has the size.
+        (false, _) => s.win_w.max(NOTE_W + 2.0 * POP_MARGIN),
+    };
+    let h = if win[1] > 0.0 { win[1] } else { 760.0 };
     let [x, y] = place_popover(r, [NOTE_W, NOTE_H], [w, h]);
     let ask = s.markup.ask;
     let pick = SegmentedControl::new(&["Change", "Ask"], Some(usize::from(ask)))
