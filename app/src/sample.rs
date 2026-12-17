@@ -3646,6 +3646,33 @@ pub fn markup_changed(s: &mut App) {
     }
 }
 
+/// A draft restored after a relaunch (`markup/draft.rs`): two pins and a note box with half a note,
+/// written to disk and read back, as the app does at launch.
+pub fn markup_restored(s: &mut App) {
+    markup(s);
+    s.markup.picking = true;
+    s.markup.note = rune::TextEdit::new("Half a note, typed when the app rest");
+    s.markup.note.set_caret(s.markup.note.text.len());
+    s.markup.editing = Some(crate::markup::Editing {
+        image: Some(Ok(b"\x89PNG\r\n\x1a\n-sample".to_vec())),
+        ..crate::markup::Editing::new(crate::markup::Target {
+            kind: "button".into(),
+            area: "main pane".into(),
+            rect: [300.0, 300.0, 140.0, 34.0],
+            ..Default::default()
+        })
+    });
+    let dir = std::env::temp_dir().join(format!("helm-app-snap-draft-{}", std::process::id()));
+    let path = dir.join("app-markup.json");
+    if crate::markup::draft::save(&s.markup, &path).is_ok()
+        && let Some(loaded) = crate::markup::draft::load(&path)
+    {
+        s.markup = Default::default();
+        loaded.apply(s);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The note box for a free rectangle at the window's bottom-left over the sidebar footer (the
 /// reported bug: it ran off the window). 1920×1050 like the report.
 pub fn markup_bottom_left(s: &mut App) {

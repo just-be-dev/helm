@@ -1107,6 +1107,7 @@ impl App {
     /// Every frame (`main.rs` `poll`): a screenshot once the pins-only frame is up, the sent note.
     pub fn markup_poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let changed = crate::notice::tick(&mut self.markup.sent_note, now, tx);
+        self.markup_keep_draft(now, tx);
         self.markup_follow(tx);
         let Some(c) = self.markup.capture.clone() else { return changed };
         if c.running {
@@ -1137,6 +1138,29 @@ impl App {
             None => self.markup_captured(session, capture()),
         }
         true
+    }
+
+    /// Keep the draft on disk (`draft.rs`): written `SAVE_DEBOUNCE` after the last edit, deleted
+    /// when it ends (sent, discarded, cancelled).
+    fn markup_keep_draft(&mut self, now: f64, tx: &mut Tx) {
+        if self.reload.markup_path.is_none() {
+            return;
+        }
+        let sig = self.markup.draft_signature();
+        let r = &mut self.reload;
+        if sig != r.markup_seen {
+            r.markup_seen = sig;
+            r.markup_changed_at = now;
+        }
+        if sig == r.markup_saved {
+            return;
+        }
+        let due = r.markup_changed_at + draft::SAVE_DEBOUNCE;
+        if now + 1e-3 < due {
+            tx.wake_at(due);
+        } else {
+            self.save_markup_draft();
+        }
     }
 
     /// While the note box is open: where its target is now (the outline, pin and box move with
@@ -1789,6 +1813,7 @@ fn toast(k: &Kit, n: &Notice) -> El {
 
 pub mod agent;
 pub mod ask;
+pub mod draft;
 
 #[cfg(test)]
 mod tests;

@@ -834,3 +834,13 @@ fn popovers_stay_inside_the_window_at_every_edge_and_corner() {
     assert_eq!(place_popover([100.0, 100.0, 50.0, 20.0], [300.0, 200.0], win)[1], 128.0);
     assert!(place_popover([117.0, 749.0, 504.0, 301.0], [300.0, 200.0], win)[1] < 749.0 + 301.0);
 }
+
+#[test]
+fn a_restored_draft_reopens_the_note_box_without_a_new_screenshot() {
+    let rt = app(crate::sample::markup_restored);
+    let m = &rt.state.markup;
+    assert!(m.on && m.capture.is_none(), "{:?}", m.capture);
+    assert_eq!(m.marks.len(), 3);
+    assert_eq!(m.note.text, "Half a note, typed when the app rest");
+    assert!(m.editing.is_some());
+}

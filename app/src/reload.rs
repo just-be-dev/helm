@@ -150,6 +150,19 @@ pub struct NeedDraft {
     pub quiet: bool,
 }
 
+/// The open artifact panel.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SavedArtifact {
+    pub agent_id: String,
+    pub id: String,
+    pub version: Option<u32>,
+    /// Expanded to the whole window.
+    pub expanded: bool,
+    /// The Source tab instead of Rendered.
+    pub source: bool,
+}
+
 /// What the new process restores.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -171,6 +184,8 @@ pub struct Restore {
     pub sidebar_open: bool,
     /// Orchestrator shows the chat transcript instead of the feed.
     pub transcript: bool,
+    /// The artifact panel, when one was open.
+    pub artifact: Option<SavedArtifact>,
     /// Unix seconds when it was written.
     pub written: u64,
 }
@@ -189,8 +204,34 @@ impl Default for Restore {
             need: None,
             sidebar_open: true,
             transcript: false,
+            artifact: None,
             written: 0,
         }
+    }
+}
+
+/// A view as a name and its agent, as the restore files keep it.
+pub fn view_parts(v: &View) -> (&'static str, Option<String>) {
+    match v {
+        View::Dispatch => ("dispatch", None),
+        View::Agent(id) => ("agent", Some(id.clone())),
+        View::AgentSettings(id) => ("agent-settings", Some(id.clone())),
+        View::Settings => ("settings", None),
+        View::Costs => ("costs", None),
+        View::Characters(id) => ("characters", Some(id.clone())),
+    }
+}
+
+/// The view a name and agent stand for; the Orchestrator for anything unknown ("bridge" is its
+/// name in a file from before the rename).
+pub fn view_from(kind: &str, agent: &Option<String>) -> View {
+    match (kind, agent) {
+        ("agent", Some(id)) => View::Agent(id.clone()),
+        ("agent-settings", Some(id)) => View::AgentSettings(id.clone()),
+        ("settings", _) => View::Settings,
+        ("costs", _) => View::Costs,
+        ("characters", Some(id)) => View::Characters(id.clone()),
+        _ => View::Dispatch,
     }
 }
 
@@ -220,6 +261,7 @@ fn has_draft(s: &App) -> bool {
         || !s.attachments.is_empty()
         || !s.file_refs.is_empty()
         || s.need.as_ref().is_some_and(|p| !p.text.text.trim().is_empty())
+        || s.markup.has_draft()
 }
 
 /// Changes whenever a draft does (text, selection, images, the answer panel).
@@ -231,6 +273,12 @@ fn drafts_signature(s: &App) -> u64 {
         a.key.hash(&mut h);
     }
     s.file_refs.hash(&mut h);
+    // The view and panels: a change is saved too (a crash comes back on the same view).
+    format!("{:?}", (&s.view, s.thread.as_ref().map(|t| &t.id), s.sidebar.is_open(), s.feed.transcript, s.is_expanded())).hash(&mut h);
+    if let Some(p) = &s.artifacts.panel {
+        format!("{:?}", (&p.target, p.show_source)).hash(&mut h);
+    }
+    s.markup.draft_signature().hash(&mut h);
     if let Some(p) = &s.need {
         (&p.agent_id, &p.item_id, &p.option, &p.text.text).hash(&mut h);
     }
@@ -239,14 +287,7 @@ fn drafts_signature(s: &App) -> u64 {
 
 impl Restore {
     pub fn capture(s: &App) -> Self {
-        let (view, agent) = match &s.view {
-            View::Dispatch => ("dispatch", None),
-            View::Agent(id) => ("agent", Some(id.clone())),
-            View::AgentSettings(id) => ("agent-settings", Some(id.clone())),
-            View::Settings => ("settings", None),
-            View::Costs => ("costs", None),
-            View::Characters(id) => ("characters", Some(id.clone())),
-        };
+        let (view, agent) = view_parts(&s.view);
         let images = s
             .attachments
             .items
@@ -277,6 +318,13 @@ impl Restore {
             need,
             sidebar_open: s.sidebar.is_open(),
             transcript: s.feed.transcript,
+            artifact: s.artifacts.panel.as_ref().and_then(|p| p.target.as_ref()).map(|t| SavedArtifact {
+                agent_id: t.agent_id.clone(),
+                id: t.id.clone(),
+                version: t.version,
+                expanded: s.is_expanded(),
+                source: s.artifacts.panel.as_ref().is_some_and(|p| p.show_source),
+            }),
             written: unix_now(),
         }
     }
@@ -296,15 +344,7 @@ impl Restore {
 
     /// Put the view and the drafts back. Drafts go into their fields, focused; nothing is sent.
     pub fn apply(&self, s: &mut App) {
-        s.view = match (self.view.as_str(), &self.agent) {
-            ("agent", Some(id)) => View::Agent(id.clone()),
-            ("agent-settings", Some(id)) => View::AgentSettings(id.clone()),
-            ("settings", _) => View::Settings,
-            ("costs", _) => View::Costs,
-            ("characters", Some(id)) => View::Characters(id.clone()),
-            // "dispatch", and "bridge" (its name in a restore file from before the rename).
-            _ => View::Dispatch,
-        };
+        s.view = view_from(&self.view, &self.agent);
         if let Some(id) = &self.thread {
             s.thread = Some(crate::state::OpenThread { id: id.clone(), ..Default::default() });
             s.inspector.set_open(true);
@@ -335,6 +375,13 @@ impl Restore {
         }
         s.sidebar.set_open(self.sidebar_open);
         s.feed.transcript = self.transcript;
+        // Loaded once helmd is connected (`restore_panel`), and the whole view checked against
+        // what still exists once `status` is in (`validate_restored`).
+        s.reload.restore_artifact = self.artifact.clone();
+        s.reload.restore_check = self.view != "dispatch" || self.thread.is_some() || self.artifact.is_some();
+        if let Some(t) = s.thread.as_mut() {
+            t.restored = true;
+        }
     }
 
     /// Read and delete the restore file and its images. The view comes back only from a fresh
@@ -389,6 +436,21 @@ impl Restore {
     }
 }
 
+impl App {
+    /// Write the annotation draft now (or delete it when there is none).
+    pub fn save_markup_draft(&mut self) {
+        let Some(path) = self.reload.markup_path.clone() else { return };
+        let sig = self.markup.draft_signature();
+        if sig == self.reload.markup_saved {
+            return;
+        }
+        match crate::markup::draft::save(&self.markup, &path) {
+            Ok(()) => self.reload.markup_saved = sig,
+            Err(e) => eprintln!("helm-app: could not save the annotation draft: {e}"),
+        }
+    }
+}
+
 /// The app's side of live reload (in `App`).
 #[derive(Default)]
 pub struct Reload {
@@ -407,6 +469,17 @@ pub struct Reload {
     changed: Option<Instant>,
     /// The drafts as last written to `restore_path`.
     saved: Option<u64>,
+    /// The artifact panel to open once connected (from the restore file).
+    pub restore_artifact: Option<SavedArtifact>,
+    /// The restored view, thread and panel are still to be checked against `status`.
+    pub restore_check: bool,
+    /// Where the annotation draft is kept (`markup/draft.rs`); none headless.
+    pub markup_path: Option<PathBuf>,
+    /// The annotation draft's signature as last written (0: none on disk), and the one seen now
+    /// with the time (`markup_poll`'s clock) it changed to that.
+    pub markup_saved: u64,
+    pub markup_seen: u64,
+    pub markup_changed_at: f64,
 }
 
 impl Reload {
@@ -512,8 +585,43 @@ impl App {
         self.reload.hold(wait);
     }
 
+    /// Open the artifact panel the restore file had, once helmd is connected. An HTML page stays
+    /// in the panel as its preview (`follow`), as the panel following a new version does.
+    pub fn restore_panel(&mut self) {
+        let Some(a) = self.reload.restore_artifact.take() else { return };
+        let target = crate::artifacts::Target { agent_id: a.agent_id, id: a.id, version: a.version };
+        self.load_panel(target, true);
+        if let Some(p) = self.artifacts.panel.as_mut() {
+            p.restored = true;
+            p.show_source = a.source;
+        }
+        if a.expanded {
+            self.artifacts.full.restore = Some(0.0);
+            self.artifacts.full.on = true;
+        }
+    }
+
+    /// `status` is in: a restored view whose agent is gone falls back to the Orchestrator (with
+    /// its thread and panel, which belonged to it).
+    pub fn validate_restored(&mut self) {
+        if !std::mem::take(&mut self.reload.restore_check) {
+            return;
+        }
+        let Some(st) = self.status.as_ref() else { return };
+        let live = |id: &str| st.agents.iter().any(|a| a.agent_id == id && a.state != "archived");
+        let gone = match &self.view {
+            View::Agent(id) | View::AgentSettings(id) | View::Characters(id) => !live(id),
+            _ => false,
+        };
+        if gone {
+            self.reload.restore_artifact = None;
+            self.select(View::Dispatch);
+        }
+    }
+
     /// The app is quitting (⌘Q, the Dock, Rune's installer): save the drafts and the view.
     pub fn on_app_quit(&mut self) {
+        self.save_markup_draft();
         if let Some(path) = &self.reload.restore_path
             && let Err(e) = Restore::capture(self).save(path)
         {
@@ -669,6 +777,72 @@ mod tests {
         assert!(!path.exists() && !images_dir(&path).exists(), "the files are gone after restoring");
         assert!(Restore::take(&path).is_none(), "read once");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_artifact_panel_comes_back_and_a_stale_view_falls_back_to_the_orchestrator() {
+        let mut s = App::default();
+        s.view = View::Agent("board".into());
+        s.artifacts.panel = Some(crate::artifacts::Panel {
+            target: Some(crate::artifacts::Target { agent_id: "board".into(), id: "plan".into(), version: Some(3) }),
+            show_source: true,
+            ..Default::default()
+        });
+        s.artifacts.full.on = true;
+        s.sidebar.set_open(false);
+        let dir = temp("panel");
+        let path = dir.join("app-restore.json");
+        Restore::capture(&s).save(&path).unwrap();
+
+        let mut fresh = App::default();
+        Restore::take(&path).unwrap().apply(&mut fresh);
+        assert!(!fresh.sidebar.is_open());
+        let a = fresh.reload.restore_artifact.clone().expect("the panel waits for helmd");
+        assert_eq!((a.id.as_str(), a.version, a.expanded, a.source), ("plan", Some(3), true, true));
+        fresh.restore_panel();
+        let p = fresh.artifacts.panel.as_ref().expect("the panel is open again");
+        assert!(p.show_source && fresh.artifacts.full.on, "the Source tab, expanded");
+        assert_eq!(p.target.as_ref().map(|t| (t.agent_id.as_str(), t.version)), Some(("board", Some(3))));
+
+        // `status` says the agent is gone: back to the Orchestrator, nothing of it left open.
+        let mut stale = App::default();
+        let mut r = Restore::capture(&s);
+        r.thread = Some("board-3".into());
+        r.written = unix_now();
+        r.save(&path).unwrap();
+        Restore::take(&path).unwrap().apply(&mut stale);
+        stale.status =
+            Some(serde_json::from_value(serde_json::json!({ "agents": [{ "agentId": "docs", "name": "Docs", "state": "active" }] })).unwrap());
+        stale.validate_restored();
+        assert_eq!(stale.view, View::Dispatch);
+        assert!(stale.thread.is_none() && stale.artifacts.panel.is_none() && stale.reload.restore_artifact.is_none());
+        // A view whose agent exists stays.
+        let mut kept = App::default();
+        r.apply(&mut kept);
+        kept.status =
+            Some(serde_json::from_value(serde_json::json!({ "agents": [{ "agentId": "board", "name": "Board", "state": "active" }] })).unwrap());
+        kept.validate_restored();
+        assert_eq!(kept.view, View::Agent("board".into()));
+        assert!(kept.thread.is_some());
+    }
+
+    #[test]
+    fn a_thread_helmd_no_longer_has_closes_and_a_corrupt_restore_file_is_ignored() {
+        let mut s = App::default();
+        s.view = View::Agent("board".into());
+        s.thread = Some(crate::state::OpenThread { id: "board-9".into(), restored: true, ..Default::default() });
+        s.inspector.set_open(true);
+        s.on_thread_read_error("not found");
+        assert!(s.thread.is_none() && !s.inspector.is_open());
+        assert_eq!(s.view, View::Agent("board".into()), "the nearest valid parent: its agent");
+
+        let dir = temp("corrupt");
+        let path = dir.join("app-restore.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(Restore::take(&path).is_none());
+        assert!(!path.exists());
+        std::fs::write(&path, r#"{"view":"agent","agent":7,"thread":[]}"#).unwrap();
+        assert!(Restore::take(&path).is_none());
     }
 
     #[test]

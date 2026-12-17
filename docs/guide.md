@@ -2664,8 +2664,16 @@ and an open needs-you answer. The app writes them to `~/.helm/run/app-restore.js
 you only; images in `app-restore-images/` beside it) a second after you stop typing and again
 when it quits, so a relaunch, ⌘Q or a crash keeps them. The next start puts them back in their
 fields and deletes the file; nothing is sent. Within 5 minutes it also reopens the same view
-(Orchestrator, agent pane, Settings or Costs) and the open thread. Dialog answers and unsaved
-Settings fields are not saved (they hold the relaunch instead).
+(Orchestrator, agent pane, Settings or Costs), the open thread, the sidebar and the open artifact
+panel (version, expanded, Rendered or Source); an agent, thread or artifact that is gone falls
+back to its agent, else the Orchestrator. Scroll positions are not kept. Dialog answers and
+unsaved Settings fields are not saved (they hold the relaunch instead).
+
+An annotation in progress survives too: `~/.helm/run/app-markup.json` (screenshots as PNGs in
+`app-markup-images/`) is written 0.3 s after each edit and on quit, and deleted when you send,
+discard or cancel. The next start reopens the annotation mode with the pins and the note box at
+the same text and cursor, whatever the age of the file. Pins keep their stored bounds when the
+layout changed; they are sent as drawn. Typing in an annotation also holds the relaunch.
 
 **Edge cases.**
 

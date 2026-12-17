@@ -459,6 +459,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("feed-transcript", sample::feed_transcript).size(1180, 1000),
     scene("feed-peek", sample::feed_peek).no_snap(),
     scene("markup", sample::markup).no_snap(),
+    scene("markup-restored", sample::markup_restored).size(1180, 760),
     scene("markup-idle", sample::markup_idle).no_snap(),
     scene("markup-dialog", sample::markup_dialog).size(1180, 760),
     scene("markup-ask", sample::markup_ask).size(1180, 760),
@@ -555,11 +556,17 @@ fn main() {
             if let Some(restore) = reload::Restore::take(&paths.restore) {
                 restore.apply(&mut s);
             }
+            // An annotation in progress: reopen the mode, pins and note box (`markup/draft.rs`).
+            if let Some(draft) = markup::draft::load(&paths.markup_draft) {
+                draft.apply(&mut s);
+                s.reload.markup_saved = s.markup.draft_signature();
+            }
             let to_ui: ToUi<App> = Arc::new(move |job| handle.update(job));
             if !rune::tooling::is_headless() {
                 // The login shell's PATH for inline runs, read once before the first Run.
                 pty::warm_login_env();
                 s.reload.restore_path = Some(paths.restore.clone());
+                s.reload.markup_path = Some(paths.markup_draft.clone());
                 s.feed.keep_acked(paths.acked.clone());
                 reload::tick(to_ui.clone());
                 if let Ok(exe) = std::env::current_exe() {
