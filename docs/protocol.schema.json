@@ -3623,6 +3623,12 @@
 				"diff": {
 					"type": "string"
 				},
+				"images": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ImageRef"
+					}
+				},
 				"thinking": {
 					"type": "string"
 				},
@@ -3807,6 +3813,30 @@
 			"additionalProperties": true
 		},
 		"ThreadArchiveResult": {
+			"type": "object",
+			"properties": {
+				"thread": {
+					"$ref": "#/$defs/Thread"
+				}
+			},
+			"required": [
+				"thread"
+			],
+			"additionalProperties": true
+		},
+		"ThreadUnarchiveParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
+		"ThreadUnarchiveResult": {
 			"type": "object",
 			"properties": {
 				"thread": {
@@ -12975,6 +13005,22 @@
 					],
 					"additionalProperties": true
 				},
+				"thread.unarchive": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadUnarchiveParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadUnarchiveResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"thread.release": {
 					"type": "object",
 					"properties": {
@@ -14846,6 +14892,7 @@
 				"thread.pause",
 				"thread.resume",
 				"thread.archive",
+				"thread.unarchive",
 				"thread.release",
 				"thread.reclaim",
 				"worktree.list",

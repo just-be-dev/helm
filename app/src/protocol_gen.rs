@@ -1682,6 +1682,7 @@ pub struct TranscriptItem {
     pub tool_call_id: Option<String>,
     pub duration_ms: Option<u64>,
     pub diff: Option<String>,
+    pub images: Vec<ImageRef>,
     pub thinking: Option<String>,
     pub tool_calls: Vec<TranscriptToolCall>,
     pub model: Option<String>,

@@ -55,6 +55,22 @@ impl App {
         self.thread.as_ref()?.read.as_ref().map(|r| r.thread.clone())
     }
 
+    /// Bring an archived thread back (`thread.unarchive`) and reload it, so its composer works at once.
+    pub fn unarchive_thread(&mut self, id: &str) {
+        self.acted();
+        let id = id.to_string();
+        self.call("thread.unarchive", json!({ "threadId": id }), move |s, _, reply| match reply {
+            Ok(_) => {
+                if s.thread.as_ref().is_some_and(|t| t.id == id) {
+                    s.load_thread(&id);
+                }
+                s.refresh_status();
+                s.refresh_roster();
+            }
+            Err(e) => s.set_notice(crate::notice::Notice::error(format!("Could not unarchive: {}", e.message))),
+        });
+    }
+
     /// Send the open thread's draft; `steer` for ⌥↩ / Steer on a running worker thread.
     pub fn send_to_thread(&mut self, steer: bool, tx: &mut Tx) {
         let Some(thread) = self.open_thread_record() else { return };
@@ -147,6 +163,17 @@ pub fn composer(s: &App, k: &Kit, thread: &crate::protocol::Thread) -> El {
     let off = blocked.is_some() || draft_text.trim().is_empty() || sending;
     let mut actions = row().w_full().px(8.0).pb(6.0).gap(6.0).center_y();
     actions = actions.child(text(hint.0).key("thread-composer-hint").font(k.ty.small).color(hint.1).truncate().grow(1.0).shrink());
+    if thread.state == "archived" && !is_agent {
+        let uid = id.clone();
+        actions = actions.child(
+            Button::new("Unarchive")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut App| s.unarchive_thread(&uid))
+                .build(k)
+                .key("thread-composer-unarchive"),
+        );
+    }
     if running && !is_agent {
         actions = actions.child(
             Button::new("Steer")
@@ -248,6 +275,27 @@ mod tests {
     }
 
     #[test]
+    fn an_archived_thread_offers_unarchive_in_composer_and_header() {
+        let mut rt = app("thread", "archived");
+        assert!(rt.find("thread-composer-hint").is_some());
+        for key in ["thread-composer-unarchive", "thread-unarchive"] {
+            rt.state.calls.borrow_mut().clear();
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+            rt.pointer_move(x, y);
+            rt.frame(1.0 / 60.0);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+            let (m, p) = last_call(&rt);
+            assert_eq!(m, "thread.unarchive");
+            assert_eq!(p, json!({ "threadId": "board-4" }));
+        }
+        let live = app("thread", "idle");
+        assert!(live.find("thread-composer-unarchive").is_none());
+        assert!(live.find("thread-unarchive").is_none());
+    }
+
+    #[test]
     fn esc_with_a_draft_does_not_close_the_panel() {
         let mut rt = app("thread", "running");
         rt.update(|s, _| {
@@ -278,5 +326,22 @@ mod tests {
         rt.key(KeyEvent { key: Key::Escape, mods: Default::default() });
         rt.frame(1.0 / 60.0);
         assert!(rt.state.thread.is_some(), "Esc while typing does not close the thread panel");
+    }
+
+    #[test]
+    fn an_image_tool_result_shows_when_open_and_opens_the_lightbox() {
+        let mut s = App::default();
+        crate::sample::thread_image(&mut s);
+        let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+        for i in 0..4 {
+            rt.frame(if i == 0 { 1.0 / 60.0 } else { 0.25 });
+        }
+        let (_, h) = rt.find("call-img-c1-img-0").expect("the image shows in the open call");
+        assert!(h > 0.0);
+        rt.update(|s, _| {
+            s.thread.as_mut().unwrap().toggled.remove("call-img-c1");
+        });
+        rt.frame(0.25);
+        assert!(rt.find("call-img-c1-img-0").is_none(), "a collapsed call shows no image");
     }
 }

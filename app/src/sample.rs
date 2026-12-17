@@ -1746,6 +1746,36 @@ pub fn thread_table(s: &mut App) {
     s.inspector.set_open(true);
 }
 
+/// An expanded `read` of a screenshot: the tool result carries an image the thread panel shows.
+/// An archived thread: the composer is off and offers Unarchive, the header too.
+pub fn thread_archived(s: &mut App) {
+    thread(s);
+    if let Some(r) = s.thread.as_mut().and_then(|t| t.read.as_mut()) {
+        r.thread.state = "archived".into();
+        r.thread.archived_at = Some("2026-05-01T10:00:00Z".into());
+    }
+}
+
+pub fn thread_image(s: &mut App) {
+    use crate::attach::sample_pixels;
+    thread_agent(s);
+    let id = "e".repeat(64);
+    s.media.samples.insert(id.clone(), sample_pixels(640, 400, [40, 70, 120], [220, 150, 90]));
+    let items = json!([
+        { "entryId": "i1", "timestamp": "", "role": "assistant", "text": "Looking at the screenshot.", "stopReason": "toolUse", "model": "claude-opus-5-5",
+          "toolCalls": [ { "id": "img-c1", "name": "read", "args": { "path": "demo/prototype/screens/21-investigation-slack.png" } } ] },
+        { "entryId": "i2", "timestamp": "", "role": "tool", "toolName": "read", "toolCallId": "img-c1", "durationMs": 14, "text": "Read image file [image/png]",
+          "images": [ { "id": id, "mimeType": "image/png", "bytes": 91000, "width": 1280, "height": 800 } ] }
+    ]);
+    let items: Vec<crate::protocol::TranscriptItem> = serde_json::from_value(items).unwrap();
+    if let Some(o) = s.thread.as_mut() {
+        if let Some(t) = o.read.as_mut().and_then(|r| r.transcript.as_mut()) {
+            t.items.extend(items);
+        }
+        o.toggled.insert("call-img-c1".into());
+    }
+}
+
 /// The same inspector on an agent thread: the injected brief and thread reports as cards,
 /// `thread_start`, `needs_you` and `digest_set` calls.
 pub fn thread_agent(s: &mut App) {

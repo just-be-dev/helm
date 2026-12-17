@@ -1351,7 +1351,10 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			if (full !== undefined) result.lastReplyFull = full;
 		}
 		if (!params.transcript) return result;
-		const options: Parameters<typeof readTranscript>[1] = { limit: params.limit ?? 50 };
+		const options: Parameters<typeof readTranscript>[1] = {
+			limit: params.limit ?? 50,
+			attachmentsDir: ctx.paths.attachments,
+		};
 		if (params.sinceEntryId) options.sinceEntryId = params.sinceEntryId;
 		if (params.beforeEntryId) options.beforeEntryId = params.beforeEntryId;
 		if (params.maxItemChars !== undefined && params.maxItemChars > 0)
@@ -1486,6 +1489,21 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		// Archiving is how an agent accepts work: the thread's active task is done.
 		await tasks.archived(archived, taskActor(h));
 		return { thread: archived };
+	});
+
+	reg.register("thread.unarchive", async (params, h) => {
+		const thread = scopedThread(h, params.threadId, "write");
+		if (thread.state !== "archived") return { thread };
+		const agent = store.getAgent(thread.agentId);
+		if (agent?.state === "archived") throw invalidState(`agent ${thread.agentId} is archived; unarchive it first`);
+		// A removed worktree is not recreated: the thread's files are gone, so it stays archived.
+		if (thread.worktree && !existsSync(thread.worktree.path))
+			throw invalidState(
+				`the worktree of ${thread.id} was removed (${thread.worktree.path}); its branch ${thread.worktree.branch} is kept, start a new thread on it instead`,
+			);
+		const restored = sup.updateThread(thread.id, { state: "stopped", archivedAt: undefined });
+		await tasks.unarchived(restored, taskActor(h));
+		return { thread: restored };
 	});
 
 	/** Stop and archive a thread (optionally removing its worktree), publish `thread.archived`. */

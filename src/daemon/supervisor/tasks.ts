@@ -496,6 +496,22 @@ export class Tasks {
 		);
 	}
 
+	/** A thread was unarchived: a task archiving finished goes back to active (cancelled stays). */
+	async unarchived(thread: Thread, by: TaskActor): Promise<void> {
+		const task = this.store.getTask(thread.id);
+		if (task?.status !== "done") return;
+		const { value: updated, ready } = await this.readyAfter(thread.agentId, () =>
+			this.store.updateTask(task.id, { status: "active", endedAt: undefined, run: undefined }),
+		);
+		this.changed(
+			thread.agentId,
+			[updated],
+			ready,
+			by,
+			by === "user" ? `The user unarchived ${task.id} "${task.title}"; its task is active again.` : undefined,
+		);
+	}
+
 	/** The line a thread report gets about its task: who waits on it and how to close it. */
 	reportNote(threadId: string, state: ThreadState): string | undefined {
 		if (state !== "idle") return undefined;
