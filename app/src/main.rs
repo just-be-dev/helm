@@ -63,6 +63,7 @@ mod recent;
 mod refresh;
 mod reload;
 mod review;
+mod ribbon;
 mod run;
 mod sample;
 mod seen;
@@ -321,6 +322,18 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("long-tasks", sample::long_tasks),
     scene("dialog", sample::dialog),
     scene("offline", sample::offline),
+    scene("ribbon-restart", sample::ribbon_restart),
+    scene("ribbon-restart-open", sample::ribbon_restart_open),
+    scene("ribbon-mismatch", sample::ribbon_mismatch),
+    scene("ribbon-mismatch-open", sample::ribbon_mismatch_open),
+    scene("ribbon-offline", sample::ribbon_offline),
+    scene("ribbon-offline-open", sample::ribbon_offline_open),
+    scene("ribbon-login", sample::ribbon_login),
+    scene("ribbon-login-open", sample::ribbon_login_open),
+    scene("ribbon-update", sample::ribbon_update),
+    scene("ribbon-update-open", sample::ribbon_update_open),
+    scene("ribbon-two", sample::ribbon_two),
+    scene("ribbon-two-open", sample::ribbon_two_open),
     scene("no-network", sample::no_network),
     scene("no-network-agent", sample::no_network_agent),
     scene("no-network-checking", sample::no_network_checking),

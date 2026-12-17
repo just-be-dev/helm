@@ -4549,3 +4549,82 @@ pub fn admiral_busy(s: &mut App) {
         }
     }
 }
+
+// ---- The status ribbon (`ribbon.rs`): one scene per status, collapsed and expanded, and two at once.
+
+/// A restart waits for two threads; the new code is four commits.
+pub fn ribbon_restart(s: &mut App) {
+    agent(s);
+    let status = s.status.as_mut().expect("agent() sets status");
+    status.daemon.version = "0.9.0".into();
+    status.daemon.pending_restart = Some(
+        serde_json::from_value(json!({
+            "reason": "new code 3a0d4a1..f9f83b8", "since": "2026-11-24T17:30:00Z",
+            "waitingFor": ["cantrip-2 (tool call)", "helm-agent (turn running)"], "phase": "pausing", "pausing": 0,
+            "changes": { "from": "3a0d4a1c9e", "to": "f9f83b8d21", "moreCommits": 2, "commits": [
+                { "hash": "f9f83b8", "subject": "Activity summaries via Haiku" }, { "hash": "b810d8e", "subject": "Video spike" }
+            ], "files": ["src/daemon/supervisor/index.ts"] }
+        }))
+        .unwrap(),
+    );
+}
+
+pub fn ribbon_restart_open(s: &mut App) {
+    ribbon_restart(s);
+    s.ribbon_open = true;
+}
+
+/// helmd does not know a method the app calls: it is older than the app.
+pub fn ribbon_mismatch(s: &mut App) {
+    agent(s);
+    s.dispatch_error = Some(crate::state::HELMD_OLDER.into());
+}
+
+pub fn ribbon_mismatch_open(s: &mut App) {
+    ribbon_mismatch(s);
+    s.ribbon_open = true;
+}
+
+pub fn ribbon_offline(s: &mut App) {
+    agent(s);
+    s.link = Link::Connecting { detail: "helmd is not answering (No such file or directory)".into() };
+}
+
+pub fn ribbon_offline_open(s: &mut App) {
+    ribbon_offline(s);
+    s.ribbon_open = true;
+}
+
+pub fn ribbon_login(s: &mut App) {
+    agent(s);
+    expired_main(s);
+}
+
+pub fn ribbon_login_open(s: &mut App) {
+    ribbon_login(s);
+    s.ribbon_open = true;
+}
+
+/// A new build is installed and waits for a quiet moment.
+pub fn ribbon_update(s: &mut App) {
+    agent(s);
+    s.reload.ready = true;
+    s.reload.waiting = Some("you are typing");
+}
+
+pub fn ribbon_update_open(s: &mut App) {
+    ribbon_update(s);
+    s.ribbon_open = true;
+}
+
+/// Offline, an expired login and a pending restart at once: offline leads, "+2".
+pub fn ribbon_two(s: &mut App) {
+    ribbon_restart(s);
+    expired_main(s);
+    s.link = Link::Failed { error: "spawn helm ENOENT".into(), command: "helm daemon start".into() };
+}
+
+pub fn ribbon_two_open(s: &mut App) {
+    ribbon_two(s);
+    s.ribbon_open = true;
+}

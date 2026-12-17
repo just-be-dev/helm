@@ -126,6 +126,8 @@ pub struct App {
     pub tool: Option<String>,
     /// Why Orchestrator could not be opened or a message not sent (shown above the composer).
     pub dispatch_error: Option<String>,
+    /// The status ribbon (`ribbon.rs`) is expanded.
+    pub ribbon_open: bool,
     pub draft: TextEdit,
     pub sending: bool,
     pub dialog_edit: TextEdit,
@@ -273,6 +275,7 @@ impl Default for App {
             stream: None,
             tool: None,
             dispatch_error: None,
+            ribbon_open: false,
             draft: TextEdit::new(""),
             sending: false,
             dialog_edit: TextEdit::new(""),
@@ -343,14 +346,16 @@ impl Default for App {
     }
 }
 
+/// What a `dispatch.*` call that helmd does not know means: it is older than the app. The status
+/// ribbon (`ribbon.rs`) shows it as "helmd older than the app"; the composer does not.
+pub const HELMD_OLDER: &str = "this helmd is older than the app and cannot host Admiral: restart it from a checkout that has the Admiral host (helm daemon stop, then helm daemon start)";
+
 /// What to tell the user when a `dispatch.*` call fails.
 pub fn dispatch_error_text(e: &crate::client::RpcError) -> String {
     match e.code {
         codes::OFFLINE => "not connected to helmd".into(),
         // helmd from before the Orchestrator host (WP10): it has no dispatch.* methods.
-        codes::METHOD_NOT_FOUND => {
-            "this helmd is older than the app and cannot host Admiral: restart it from a checkout that has the Admiral host (helm daemon stop, then helm daemon start)".into()
-        }
+        codes::METHOD_NOT_FOUND => HELMD_OLDER.into(),
         _ => e.message.clone(),
     }
 }
@@ -360,6 +365,11 @@ fn parse<T: DeserializeOwned + Default>(value: Value) -> T {
 }
 
 impl App {
+    /// A `dispatch.*` call showed that helmd is older than the app.
+    pub fn helmd_older(&self) -> bool {
+        self.dispatch_error.as_deref() == Some(HELMD_OLDER)
+    }
+
     pub fn call_public(&self, method: &str, params: Value, done: impl FnOnce(&mut App, &mut Tx, Reply) + Send + 'static) {
         self.call(method, params, done)
     }

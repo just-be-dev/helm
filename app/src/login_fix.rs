@@ -146,28 +146,6 @@ pub fn inline_fix(s: &App, k: &Kit, key: &str, agent_id: &str) -> Option<El> {
     Some(fix_button(k, key.to_string(), c, p, ButtonVariant::Outline))
 }
 
-/// The footer's short label while any login is broken; a press opens Settings on it.
-pub fn footer(s: &App, k: &Kit) -> Option<El> {
-    let problems = s.profiles.problems();
-    let (_, p) = problems.first()?;
-    let label = match problems.len() {
-        1 if p.kind == "expired" => "Login expired".to_string(),
-        1 => "Login problem".to_string(),
-        n => format!("{n} login problems"),
-    };
-    let help = problems.iter().map(|(c, p)| format!("{} · {}: {}", c.name, provider_name(&p.provider), words(c, p))).collect::<Vec<_>>().join("\n");
-    Some(
-        row()
-            .key("login-problem")
-            .w_full()
-            .role("button")
-            .label(label.clone())
-            .focusable(true)
-            .on_press(|s: &mut App| s.open_settings())
-            .child(text(label).font(k.ty.small).color(k.c.danger.icon).truncate().help(help)),
-    )
-}
-
 /// Whether an error text is about a login (so a notice that shows it can carry the fix).
 pub fn is_login_error(text: &str) -> bool {
     let t = text.to_lowercase();
