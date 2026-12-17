@@ -407,6 +407,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-video-transcript", sample::artifact_video_transcript).size(1180, 1000),
     scene("artifact-video-transcript-full", sample::artifact_video_transcript_full).size(1400, 860),
     scene("artifact-video-transcript-tall", sample::artifact_video_transcript_full).size(760, 1100),
+    scene("artifact-video-transcript-comments", sample::artifact_video_transcript_comments).size(1180, 739),
+    scene("artifact-video-transcript-comments-short", sample::artifact_video_transcript_comments).size(1180, 600),
     scene("artifact-video-transcript-comment", sample::artifact_video_transcript_comment).size(1400, 860),
     scene("artifact-video-transcript-edit", sample::artifact_video_transcript_edit).size(1400, 860),
     scene("artifact-video-transcript-drafts", sample::artifact_video_transcript_drafts).size(1400, 860),

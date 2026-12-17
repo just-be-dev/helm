@@ -423,3 +423,32 @@ fn a_conversation_expands_to_the_main_area() {
     assert!(rt.state.thread.is_none() && !rt.state.inspector.is_open(), "Esc closes it");
     assert!(rt.find("thread-full").is_none() && rt.find("nav-dispatch").is_some());
 }
+
+/// Expanded, the video's composer is whole inside the window at any height, with the list above it
+/// scrolling in what is left (or, stacked in a narrow window, following the list).
+#[test]
+fn video_composer_stays_in_the_window() {
+    type Setup = fn(&mut App);
+    let setups: [(&str, Setup); 5] = [
+            ("full", crate::sample::artifact_video_full), ("chat", crate::sample::artifact_video_chat), ("notes", crate::sample::artifact_video_full_notes),
+            ("transcript", crate::sample::artifact_video_transcript_comments),
+            ("drafts", |s| {
+                crate::sample::artifact_video_transcript_drafts(s);
+                s.artifacts.panel.as_mut().unwrap().video.as_mut().unwrap().transcript.tab = crate::video::transcript::Tab::Comments;
+            }),
+        ];
+    for (name, setup) in setups {
+        for (w, h) in [(1180.0, 739.0), (1180.0, 600.0), (1920.0, 1050.0)] {
+            let mut s = App::default();
+            setup(&mut s);
+            let mut rt = Runtime::new(s, crate::view::view, (w, h), Env::new(true, 1.0));
+            settle(&mut rt);
+            let els = rt.elements();
+            let rect = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("no {key}"));
+            for key in ["video-composer", "compose-input", "compose-add"] {
+                let r = rect(key);
+                assert!(r[1] >= 0.0 && r[1] + r[3] <= h + 0.5 && r[0] + r[2] <= w + 0.5, "{key} in the window ({name} {w}x{h}): {r:?}");
+            }
+        }
+    }
+}

@@ -2610,6 +2610,12 @@ pub fn artifact_video_transcript_full(s: &mut App) {
     s.artifacts.full.on = true;
 }
 
+/// [`artifact_video_transcript_full`] on its Comments tab, with the composer pinned under the list.
+pub fn artifact_video_transcript_comments(s: &mut App) {
+    artifact_video_transcript_full(s);
+    s.artifacts.panel.as_mut().unwrap().video.as_mut().unwrap().transcript.tab = crate::video::transcript::Tab::Comments;
+}
+
 /// The transcript's comment composer, open under a line on the words selected in it.
 pub fn artifact_video_transcript_comment(s: &mut App) {
     artifact_video_transcript_full(s);
