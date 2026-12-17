@@ -271,13 +271,59 @@ pub fn expand_icon(k: &Kit, on: bool) -> El {
         .build(k)
 }
 
-/// The reading column for `child`: [`READ_W`] of text, with room for the margin when the
+/// The widest a table grows to in the expanded document, and the share of the window it takes
+/// at most: prose keeps [`READ_W`], a table that needs more breaks out of that column.
+const TABLE_MAX_W: f32 = 1400.0;
+const TABLE_SHARE: f32 = 0.9;
+
+/// The width of the expanded document's column (the room between its padding and the margin):
+/// [`READ_W`], or wider when the window has room, up to [`TABLE_MAX_W`] and [`TABLE_SHARE`] of the
+/// window, for the tables to break out into. The margin and the gap on the left keep the text
+/// centred, so they come off both sides.
+fn doc_w(win_w: f32, margin: bool) -> f32 {
+    let span = if margin { crate::annotate::MARGIN_SPAN } else { 0.0 };
+    let room = (win_w - 2.0 * PAD - 2.0 * span - 48.0).min(win_w * TABLE_SHARE - 2.0 * PAD - span).min(TABLE_MAX_W);
+    room.max(READ_W)
+}
+
+/// The widths the document's markdown lays out in: the column's width (`text`, which the tables
+/// size their columns to) and, when the column is wider than a reading line, the measure
+/// (`prose`) the text keeps, centred. None before the window's width is known.
+pub struct DocWidth {
+    pub text: f32,
+    pub prose: Option<f32>,
+}
+
+pub fn doc_width(s: &App, p: &Panel) -> Option<DocWidth> {
+    if s.win_w <= 0.0 {
+        return None;
+    }
+    let margin = crate::annotate::takes_comments(p) && s.win_w >= crate::annotate::MARGIN_MIN_W;
+    let span = if margin { crate::annotate::MARGIN_SPAN } else { 0.0 };
+    if s.is_expanded() {
+        let w = doc_w(s.win_w, margin);
+        let fits = s.win_w - 2.0 * PAD - span;
+        return Some(match w > READ_W {
+            true => DocWidth { text: w, prose: Some(READ_W) },
+            false => DocWidth { text: READ_W.min(fits), prose: None },
+        });
+    }
+    // The panel: the inspector's width (the window's when it is narrow), the document's padding
+    // off both sides and the margin beside it when it has one.
+    let panel = if s.win_w < crate::view::NARROW { s.win_w } else { s.inspector.width() };
+    let margin = crate::annotate::takes_comments(p) && panel >= crate::annotate::MARGIN_MIN_W;
+    let span = if margin { crate::annotate::MARGIN_SPAN } else { 0.0 };
+    Some(DocWidth { text: (panel - 24.0 - span).max(120.0), prose: None })
+}
+
+/// The reading column for `child`: [`doc_w`] of text, with room for the margin when the
 /// document takes comments (`margin`). With room to spare, a gap as wide as the margin on the
 /// left keeps the text itself centred.
 fn column(win_w: f32, child: El, margin: bool, is_doc: bool) -> El {
-    let extra = if margin { extra_for(win_w) } else { 0.0 };
-    let span = if margin { crate::annotate::MARGIN_SPAN + extra } else { 0.0 };
-    let w = READ_W + 2.0 * PAD + span;
+    let base = if margin { crate::annotate::MARGIN_SPAN } else { 0.0 };
+    let extra = extra_for(win_w, margin);
+    let span = if margin { base + extra } else { 0.0 };
+    let w = doc_w(win_w, margin) + 2.0 * PAD + span;
     let lead = if margin && (extra > 0.0 || win_w >= w + span + 48.0) { span } else { 0.0 };
     let inner = if margin && !is_doc { row().w_full().child(child.grow(1.0).shrink()).child(el().w(span).min_w(span)) } else { child };
     col().w_full().max_w(w + lead).pl(lead).child(inner)
@@ -291,7 +337,7 @@ pub fn margin_extra(s: &App, cx: &Cx<App>) -> f32 {
     if !s.is_expanded() || s.artifacts.panel.as_ref().is_some_and(|p| media_ratio(p).is_some()) {
         return 0.0;
     }
-    extra_for(win_w(s, cx))
+    extra_for(win_w(s, cx), true)
 }
 
 /// The window's width: `App::win_w`, or the scroll view's before the window reported it.
@@ -299,9 +345,12 @@ fn win_w(s: &App, cx: &Cx<App>) -> f32 {
     if s.win_w > 0.0 { s.win_w } else { cx.layout(SCROLL_KEY).map_or(0.0, |r| r[2]) }
 }
 
-fn extra_for(win_w: f32) -> f32 {
+fn extra_for(win_w: f32, margin: bool) -> f32 {
+    if !margin {
+        return 0.0;
+    }
     let span = crate::annotate::MARGIN_SPAN;
-    let w = READ_W + 2.0 * PAD + span;
+    let w = doc_w(win_w, true) + 2.0 * PAD + span;
     if win_w < w + span + 48.0 {
         return 0.0;
     }

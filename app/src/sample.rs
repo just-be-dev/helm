@@ -2992,6 +2992,45 @@ pub fn artifact_full(s: &mut App) {
     s.artifacts.full.on = true;
 }
 
+/// A document with a wide table (six columns, long cells) and a narrow one, with a comment on a
+/// cell of the wide one and on the paragraph after it: tables break out of the text column.
+pub const TABLE_DOC: &str = "# Document processing options\n\nWe compared six ways to process sensitive documents in-house, against what each costs to run and what it leaves out.\n\n| Option | Where it runs | Accuracy on scans | Handles tables | Operating cost | Main risk |\n| --- | --- | --- | --- | --- | --- |\n| Open-source OCR with a layout model | Our own GPU hosts in the secure enclave | Good on clean prints, weaker on faded or skewed pages | Yes, with a separate table-structure model | One GPU host plus an engineer a quarter | Accuracy drift that nobody notices until review |\n| Vision-language model on-premises | Rented dedicated hardware in our region | Best of the six on mixed layouts and handwriting | Yes, returns structured cells directly | Highest: dedicated accelerators, always on | Hardware lead time and model upgrades |\n| Commercial SDK under licence | Inside our own VPC | Very good on forms, fixed templates | Yes, with templates per document family | Per-page licence plus support contract | Vendor lock-in and licence audits |\n\nAfter the comparison, the cost column decides most of it.\n\n| Option | Cost |\n| --- | --- |\n| OCR | Low |\n| VLM | High |\n\nThat is the short version.\n";
+
+/// [`TABLE_DOC`] open in the panel, with the comments in the margin.
+pub fn artifact_tables(s: &mut App) {
+    artifact(s);
+    let doc = TABLE_DOC;
+    let at = |q: &str| {
+        let start = doc.find(q).unwrap();
+        crate::annotate::anchor_at(doc, start..start + q.len(), q)
+    };
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.text = Some(doc.into());
+    if let Some(g) = p.got.as_mut() {
+        g.text = Some(doc.into());
+    }
+    p.notes.loaded = true;
+    let comment = |id: &str, anchor, text: &str| crate::protocol::ArtifactComment {
+        id: id.into(),
+        version: 3,
+        anchor: Some(anchor),
+        text: text.into(),
+        created_at: "2026-11-24T17:50:00Z".into(),
+        updated_at: "2026-11-24T17:50:00Z".into(),
+        ..Default::default()
+    };
+    p.notes.comments = vec![
+        comment("c1", at("Hardware lead time and model upgrades"), "How long is the lead time, really?"),
+        comment("c2", at("the cost column decides most of it"), "Add the numbers."),
+    ];
+}
+
+/// [`artifact_tables`] expanded.
+pub fn artifact_tables_full(s: &mut App) {
+    artifact_tables(s);
+    s.artifacts.full.on = true;
+}
+
 /// A plan with a flowchart, for comments on its nodes.
 pub const NODE_DOC: &str = "# Flag rollout plan\n\nThe flags live in one package; each flag is declared once and read through the client.\n\n## Layout\n\n```mermaid\nflowchart TD\n  A[Product code] --> B{Flag declared?}\n  B -- yes --> C[client.isOn]\n  B -- no --> D[\"packages/flags/feature-flags/key.ts defineFlag: key, owner, default\"]\n  D --> C\n```\n\nOwners review each flag before it ships.\n";
 
