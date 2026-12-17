@@ -595,12 +595,17 @@ pub fn delivered_list(s: &App) -> Vec<(&str, &str, &TaskInfo)> {
     out
 }
 
-/// Whether a needs-you item of the agent already asks the user about a delivered task: one on the
-/// same thread (the task shares its thread's id) or one linking to an artifact the task published
+/// Whether the user was asked about a delivered task elsewhere, so it has no row of its own: helmd
+/// marked the task (`coveredByNeedsYou`, kept after the item resolved and across restarts), or a
+/// needs-you item of the agent asks about it now: one on the same thread
+/// (the task shares its thread's id) or one linking to an artifact the task published
 /// (a design doc's open-decisions item). Parked and answered-but-unresolved items count: the user
 /// has been asked, or has answered and the agent is acting. A delivered task so covered has no
 /// row of its own, so the same work never shows twice.
 pub fn delivered_covered(s: &App, agent_id: &str, t: &TaskInfo) -> bool {
+    if t.task.covered_by_needs_you {
+        return true;
+    }
     let Some(digest) = s.agent_digests().iter().find(|c| c.agent_id == agent_id) else { return false };
     let id = t.task.id.as_str();
     let links: Vec<String> = task_artifacts(s, agent_id, id).iter().map(|a| format!("helm://artifact/{agent_id}/{}", a.id)).collect();
@@ -1059,12 +1064,19 @@ mod tests {
         let shown: Vec<&str> = delivered_list(&s).iter().map(|(_, _, t)| t.task.id.as_str()).collect();
         assert_eq!(shown, vec!["board-9"], "only the video keeps a delivered row");
         assert_eq!(delivered_shown(&s, "board", 3), 1, "the sidebar counts what the tray shows");
-        // Parked and answered items still cover the task; resolved ones (gone) do not.
-        s.status.as_mut().unwrap().agents[0].digest.needs_you.retain(|i| i.id != "artifact:design-board-10");
-        let shown: Vec<&str> = delivered_list(&s).iter().map(|(_, _, t)| t.task.id.as_str()).collect();
-        assert_eq!(shown, vec!["board-9", "board-10"]);
+        // A parked item still covers its task.
         s.status.as_mut().unwrap().agents[0].digest.needs_you.last_mut().unwrap().parked_at = Some("2026-11-24T18:00:00Z".into());
-        assert_eq!(delivered_list(&s).len(), 2, "a parked item still covers its task (board-11)");
+        assert_eq!(delivered_list(&s).len(), 1);
+        // Resolved items are gone: without helmd's mark the task shows again, with it never.
+        s.status.as_mut().unwrap().agents[0].digest.needs_you.retain(|i| !i.id.starts_with("artifact:"));
+        let shown: Vec<&str> = delivered_list(&s).iter().map(|(_, _, t)| t.task.id.as_str()).collect();
+        assert_eq!(shown, vec!["board-9", "board-10", "board-11"]);
+        for t in s.tasks.by_agent.get_mut("board").unwrap().iter_mut().filter(|t| t.task.id == "board-10") {
+            t.task.covered_by_needs_you = true;
+        }
+        let shown: Vec<&str> = delivered_list(&s).iter().map(|(_, _, t)| t.task.id.as_str()).collect();
+        assert_eq!(shown, vec!["board-9", "board-11"], "a task once covered never gets its row, resolved or not");
+        assert_eq!(delivered_shown(&s, "board", 3), 2);
     }
 
     #[test]

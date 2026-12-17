@@ -9639,6 +9639,9 @@
 				"needsUserAck": {
 					"type": "boolean"
 				},
+				"coveredByNeedsYou": {
+					"type": "boolean"
+				},
 				"outcome": {
 					"type": "string"
 				},
