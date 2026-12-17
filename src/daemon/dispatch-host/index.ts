@@ -7,6 +7,7 @@ import {
 	type DispatchEventNotificationParams,
 	LEGACY_DISPATCH_EVENT_NOTIFICATION,
 } from "../../protocol/dispatch.ts";
+import { markDispatchSeen, readDispatchSeen } from "../../store/dispatch-session.ts";
 import type { DaemonPlugin } from "../context.ts";
 import { DispatchHost, type DispatchHostOptions } from "./host.ts";
 
@@ -27,6 +28,10 @@ export function dispatchHostPlugin(options: DispatchHostOptions = {}): DaemonPlu
 		h.register("dispatch.respond", (params) => ({ ok: host.respond(params.dialogId, params.answer) }));
 		h.register("dispatch.new", () => host.newSession());
 		h.register("dispatch.stop", async () => ({ stopped: await host.stop() }));
+		h.register("dispatch.seen", (params) => {
+			const seen = params?.until === undefined ? readDispatchSeen(ctx.paths) : markDispatchSeen(ctx.paths, params.until);
+			return seen ? { seen } : {};
+		});
 		h.register("dispatch.subscribe", (_params, hctx) => {
 			// A client from before the rename subscribed with `bridge.subscribe` and listens for `bridge.event`.
 			const notification = hctx.calledAs?.startsWith("bridge.")

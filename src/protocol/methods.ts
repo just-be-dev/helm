@@ -79,6 +79,8 @@ import {
 	DispatchReadResult,
 	DispatchRespondParams,
 	DispatchRespondResult,
+	DispatchSeenParams,
+	DispatchSeenResult,
 	DispatchSendParams,
 	DispatchSendResult,
 	DispatchStateParams,
@@ -1837,6 +1839,10 @@ export const HelmMethods = Schema.Struct({
 		params: DispatchStopParams,
 		result: DispatchStopResult,
 	}),
+	"dispatch.seen": Schema.Struct({
+		params: DispatchSeenParams,
+		result: DispatchSeenResult,
+	}),
 	"dispatch.subscribe": Schema.Struct({
 		params: DispatchSubscribeParams,
 		result: DispatchSubscribeResult,
@@ -2215,6 +2221,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"dispatch.respond": ["cli"],
 	"dispatch.new": ["cli"],
 	"dispatch.stop": ["cli"],
+	"dispatch.seen": ["cli"],
 	"dispatch.subscribe": ["cli"],
 	"dispatch.unsubscribe": ["cli"],
 

@@ -6084,6 +6084,40 @@
 			],
 			"additionalProperties": true
 		},
+		"DispatchSeenParams": {
+			"type": "object",
+			"properties": {
+				"until": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"DispatchSeen": {
+			"type": "object",
+			"properties": {
+				"until": {
+					"type": "string"
+				},
+				"at": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"until",
+				"at"
+			],
+			"additionalProperties": true
+		},
+		"DispatchSeenResult": {
+			"type": "object",
+			"properties": {
+				"seen": {
+					"$ref": "#/$defs/DispatchSeen"
+				}
+			},
+			"additionalProperties": true
+		},
 		"DispatchSubscribeParams": {
 			"not": {
 				"type": "null"
@@ -13670,6 +13704,22 @@
 					],
 					"additionalProperties": true
 				},
+				"dispatch.seen": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/DispatchSeenParams"
+						},
+						"result": {
+							"$ref": "#/$defs/DispatchSeenResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"dispatch.subscribe": {
 					"type": "object",
 					"properties": {
@@ -14957,6 +15007,7 @@
 				"dispatch.respond",
 				"dispatch.new",
 				"dispatch.stop",
+				"dispatch.seen",
 				"dispatch.subscribe",
 				"dispatch.unsubscribe",
 				"settings.get",

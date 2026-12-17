@@ -223,6 +223,26 @@ describe("Dispatch host: helmd", () => {
 		return { events, subscriptionId };
 	}
 
+	it("dispatch.seen: none at first, then a mark that only moves forward and survives a restart", async () => {
+		const world = new FakePiWorld();
+		await boot(world);
+		const client = await connect();
+		assert.deepEqual(await client.request("dispatch.seen", {}), {});
+		const first = (await client.request("dispatch.seen", { until: "2026-03-01T10:00:00.000Z" })).seen;
+		assert.equal(first?.until, "2026-03-01T10:00:00.000Z");
+		// An older entry (a second window behind) does not move it back; `at` still says they looked.
+		const older = (await client.request("dispatch.seen", { until: "2026-03-01T09:00:00.000Z" })).seen;
+		assert.equal(older?.until, "2026-03-01T10:00:00.000Z");
+		assert.ok(older && first && older.at >= first.at);
+		assert.equal((await client.request("dispatch.seen", { until: "nope" })).seen?.until, "2026-03-01T10:00:00.000Z");
+		for (const c of clients.splice(0)) await c.close();
+		await daemon?.shutdown("restart");
+		const running = await boot(world);
+		const again = await connect();
+		assert.equal((await again.request("dispatch.seen", {})).seen?.until, "2026-03-01T10:00:00.000Z");
+		assert.ok(existsSync(join(running.paths.dispatchDir, "seen.json")));
+	});
+
 	it("starts Dispatch as a Pi child in the Dispatch directory and continues the newest session", async () => {
 		const world = new FakePiWorld();
 		await boot(world);
