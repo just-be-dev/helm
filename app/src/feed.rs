@@ -2076,9 +2076,26 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         );
     }
     let secs = crate::activity::secs_since(n.item.asked_at.as_deref(), now);
+    let waited = text(secs.map(crate::activity::waited).unwrap_or_default())
+        .key(format!("{key}-waited"))
+        .font(k.ty.small)
+        .color(secs.map_or(k.c.text_faint, |secs| waited_ink(k, secs)));
+    let head = row()
+        .gap(8.0)
+        .center_y()
+        .child(text("⚑").font(k.ty.small_medium).color(k.c.warning.icon).w(12.0))
+        .child(text(n.agent_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(110.0).shrink())
+        .child(
+            ui::line(text(n.item.text.clone()).key(format!("{key}-text")).help(n.item.text.clone()).font(k.ty.small).color(k.c.text_base)).grow(1.0),
+        )
+        .children(n.item.thread_id.as_deref().filter(|t| is_work_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
+        .child(header_actions(format!("{key}-icons")).children(link).children(thread).children(talk));
+    // One line when the tray is wide enough for the question next to its answers (the question
+    // takes what is left, at least TRAY_QUESTION_MIN_W); narrower, the answers wrap under it.
     row()
         .key(key.clone())
         .w_full()
+        .flex_wrap()
         .gap(8.0)
         .px(6.0)
         .py(2.0)
@@ -2086,23 +2103,12 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         .center_y()
         .hover_group()
         .hover_fill(k.c.surface_raised_hover)
-        .child(text("⚑").font(k.ty.small_medium).color(k.c.warning.icon).w(12.0))
-        .child(text(n.agent_name.to_string()).font(k.ty.small_medium).color(k.c.text_base).truncate().max_w(110.0).shrink())
-        .child(
-            ui::line(text(n.item.text.clone()).key(format!("{key}-text")).help(n.item.text.clone()).font(k.ty.small).color(k.c.text_base)).grow(1.0),
-        )
-        .children(n.item.thread_id.as_deref().filter(|t| is_work_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
-        .child(header_actions(format!("{key}-icons")).children(link).children(thread).children(talk))
-        .child(acts)
-        .child(
-            text(secs.map(crate::activity::waited).unwrap_or_default())
-                .key(format!("{key}-waited"))
-                .font(k.ty.small)
-                .color(secs.map_or(k.c.text_faint, |secs| waited_ink(k, secs)))
-                .w(56.0)
-                .justify_end(),
-        )
+        .child(head.w(TRAY_QUESTION_MIN_W).grow(1.0).shrink().min_w(0.0))
+        .child(acts.flex_wrap().shrink().min_w(0.0).child(waited.w(56.0).justify_end()))
 }
+
+/// The width a tray row's question keeps before its answers wrap under it.
+const TRAY_QUESTION_MIN_W: f32 = 280.0;
 
 /// A pinned command row's buttons: Run / Open in terminal / Decline (the strip only holds
 /// commands not run yet; a running one is in the dock). Why and where it runs are in the row's
@@ -2146,7 +2152,10 @@ pub(crate) fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El 
     let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
     let quiet = s.need.as_ref().filter(|p| p.quiet && p.agent_id == n.agent_id && p.item_id == n.item.id);
     let sending = quiet.is_some_and(|p| p.sending);
-    let age = n.state_label(now);
+    // How long an open item has waited (amber when long), as in the compact rows; else its state.
+    let waited = crate::activity::secs_since(n.item.asked_at.as_deref(), now).filter(|_| !n.answered());
+    let age = waited.map_or_else(|| n.state_label(now), crate::activity::waited);
+    let age_ink = waited.map_or(k.c.text_faint, |secs| waited_ink(k, secs));
     // The item's design doc or web link, first among the header icons.
     let link = link_action(s, k, format!("{key}-link"), n.item.link.as_deref());
     let head = |mark: &'static str, ink: Color, acts: Vec<El>| {
@@ -2163,7 +2172,7 @@ pub(crate) fn pinned_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El 
             )
             .children(n.item.thread_id.as_deref().filter(|t| is_work_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
             .child(header_actions(format!("{key}-icons")).children(acts))
-            .child(ui::line(text(age.clone()).font(k.ty.small).color(k.c.text_faint)).max_w(140.0))
+            .child(ui::line(text(age.clone()).font(k.ty.small).color(age_ink)).max_w(140.0))
     };
     let mut r = col().key(key.clone()).w_full().gap(6.0).px(6.0).py(4.0).radius(8.0).hover_group();
     if let Some(cmd) = &n.item.command {
