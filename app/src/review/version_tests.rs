@@ -95,9 +95,9 @@ fn on_the_latest_version_the_stuck_draft_and_verdicts_go_to_the_thread() {
 #[test]
 fn the_verdict_outcome_says_where_it_went() {
     let res = ReviewSetStateResult { notified: Some(crate::protocol::ReviewNotified { thread_id: "b-3".into() }), ..Default::default() };
-    assert!(verdict_text("approved", &res).contains("crew thread has it"));
+    assert!(verdict_text("approved", &res).contains("thread has it"));
     let res = ReviewSetStateResult { sent: Some(crate::protocol::ReviewSent { count: 1, message_id: "m".into() }), ..Default::default() };
-    assert_eq!(verdict_text("changes_requested", &res), "Changes requested. 1 comment sent to the crew thread.");
+    assert_eq!(verdict_text("changes_requested", &res), "Changes requested. 1 comment sent to the thread.");
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn the_general_comment_is_a_draft_sent_alone_or_with_a_verdict() {
         done(s, &mut Tx::default(), Ok(json!({ "sent": [], "reviewSent": [] })));
         let r = s.review.as_mut().unwrap();
         assert!(r.summary.text.is_empty());
-        assert_eq!(r.outcome.as_ref().unwrap().text, "Sent 1 comment to the crew thread.");
+        assert_eq!(r.outcome.as_ref().unwrap().text, "Sent 1 comment to the thread.");
         // With a verdict: it rides along as the summary.
         for verdict in ["approved", "changes_requested"] {
             let r = s.review.as_mut().unwrap();
@@ -161,4 +161,37 @@ fn the_general_comment_is_a_draft_sent_alone_or_with_a_verdict() {
             assert_eq!(p["summary"], json!("Summary body"));
         }
     });
+}
+
+#[test]
+fn a_sent_conversation_folds_to_one_line_and_helmd_keeps_it() {
+    let mut rt = opened("c");
+    rt.update(|s, _| {
+        let r = s.review.as_mut().unwrap();
+        let g = r.got.as_mut().unwrap();
+        g.state.comments.push(ReviewComment {
+            id: "q".into(),
+            anchor: ReviewAnchor { group_id: Some("g1".into()), ..Default::default() },
+            text: "Why?\nMore detail".into(),
+            sent_at: Some("2025-12-09T10:00:00Z".into()),
+            asked: true,
+            replies: vec![ReviewCommentReply { author: Some("b-3".into()), text: "Because.".into(), ..Default::default() }],
+            collapsed: true,
+            ..Default::default()
+        });
+        s.review_go(Step::Group("g1".into()));
+    });
+    settle(&mut rt);
+    assert!(rt.find("review-comment-q-count").is_some(), "folded: one line with the reply count");
+    assert!(rt.find("review-collapse-q").is_none());
+    rt.update(|s, _| {
+        s.calls.borrow_mut().clear();
+        s.review_collapse_comment("q", false);
+        let calls = s.calls.borrow();
+        assert_eq!(calls[0].0, "review.setState");
+        assert_eq!(calls[0].1["collapse"], json!({ "commentId": "q", "collapsed": false }));
+    });
+    settle(&mut rt);
+    assert!(rt.find("review-collapse-q").is_some(), "unfolded: the Collapse control in its header");
+    assert!(rt.find("review-comment-q-count").is_none());
 }

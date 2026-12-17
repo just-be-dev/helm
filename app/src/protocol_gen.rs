@@ -1115,6 +1115,7 @@ pub struct ReviewComment {
     pub asked: bool,
     pub replies: Vec<ReviewCommentReply>,
     pub guide_head: Option<String>,
+    pub collapsed: bool,
 }
 
 /// `ReviewCommentReply`.

@@ -438,7 +438,7 @@ export function withReplyIds(
 	return (replies ?? []).map((r, i) => ({ ...r, id: r.id ?? `r${i + 1}`, author: r.author ?? threadId }));
 }
 
-/** Append a reply to `comment` (in place) with the next id; returns it. */
+/** Append a reply to `comment` (in place) with the next id, unfolding it; returns it. */
 export function appendReply(
 	comment: ReviewComment,
 	threadId: string,
@@ -447,6 +447,8 @@ export function appendReply(
 	const replies = withReplyIds(comment.replies, threadId);
 	const added: ReviewCommentReply = { id: `r${replies.length + 1}`, ...reply };
 	comment.replies = [...replies, added];
+	// A new turn unfolds a collapsed conversation, so the answer is not missed.
+	delete comment.collapsed;
 	return added;
 }
 

@@ -106,8 +106,23 @@ describe("thread review tools", () => {
 		assert.match(msg, /Why 33\?/);
 		assert.match(msg, /The spec says 33\./);
 		assert.match(msg, /review_reply/);
+		// The user folds the conversation; a new answer unfolds it.
+		const folded = await h.client.request("review.setState", {
+			threadId: thread.id,
+			collapse: { commentId: "q1", collapsed: true },
+		});
+		assert.equal(folded.state.comments[0]?.collapsed, true);
+		await assert.rejects(
+			h.client.request("review.setState", { threadId: thread.id, collapse: { commentId: "nope", collapsed: true } }),
+			/no review comment nope/,
+		);
 		const again = await runTool(tools, "review_reply", { commentId: "q1", text: "RFC 9999." });
 		assert.match(again.text, /q1/);
+		assert.equal(
+			(await h.client.request("review.state", { threadId: thread.id })).state.comments[0]?.collapsed,
+			undefined,
+			"a new reply unfolds the conversation",
+		);
 		const after = (await h.client.request("review.state", { threadId: thread.id })).state.comments[0]?.replies ?? [];
 		assert.deepEqual(
 			after.map((r) => [r.id, r.author, r.text]),
