@@ -175,11 +175,14 @@ import {
 	SettingsSetModelsParams,
 } from "./settings.ts";
 import {
+	TaskAcceptParams,
 	TaskGetParams,
 	TaskGetResult,
 	TaskListParams,
 	TaskListResult,
 	TaskPlanParams,
+	TaskReopenParams,
+	TaskRequestChangesParams,
 	TaskPlanResult,
 	TaskUpdateParams,
 	TaskUpdateResult,
@@ -867,6 +870,8 @@ export const ThreadStartParams = MutableStruct({
 	taskId: Schema.optionalKey(Schema.String),
 	/** Start the task even though some of its blockers are not done. */
 	force: Schema.optionalKey(Schema.Boolean),
+	/** The result is something for the user to look at: the task waits for their acceptance before it is done. */
+	needsUserAck: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "ThreadStartParams" });
 export interface ThreadStartParams extends Schema.Schema.Type<typeof ThreadStartParams> {}
 export const ThreadStartResult = MutableStruct({
@@ -2033,6 +2038,18 @@ export const HelmMethods = Schema.Struct({
 		params: TaskUpdateParams,
 		result: TaskUpdateResult,
 	}),
+	"task.accept": Schema.Struct({
+		params: TaskAcceptParams,
+		result: TaskUpdateResult,
+	}),
+	"task.requestChanges": Schema.Struct({
+		params: TaskRequestChangesParams,
+		result: TaskUpdateResult,
+	}),
+	"task.reopen": Schema.Struct({
+		params: TaskReopenParams,
+		result: TaskUpdateResult,
+	}),
 	"task.list": Schema.Struct({
 		params: TaskListParams,
 		result: TaskListResult,
@@ -2347,6 +2364,10 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// cancel or edit. Never threads.
 	"task.plan": USER_AGENT,
 	"task.update": USER_AGENT,
+	// Accepting, asking for changes on and reopening a task are the user's (docs/design/tasks.md).
+	"task.accept": USER,
+	"task.requestChanges": USER,
+	"task.reopen": USER,
 	"task.list": USER_AGENT,
 	"task.get": USER_AGENT,
 	// Any Pi process whose model call failed on the network (Orchestrator first of all).

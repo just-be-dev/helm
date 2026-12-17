@@ -1396,6 +1396,9 @@
 				"reported": {
 					"type": "number"
 				},
+				"delivered": {
+					"type": "number"
+				},
 				"stopped": {
 					"type": "number"
 				},
@@ -3499,6 +3502,9 @@
 					"type": "string"
 				},
 				"force": {
+					"type": "boolean"
+				},
+				"needsUserAck": {
 					"type": "boolean"
 				}
 			},
@@ -9505,6 +9511,9 @@
 				},
 				"parent": {
 					"type": "string"
+				},
+				"needsUserAck": {
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -9536,6 +9545,7 @@
 			"enum": [
 				"pending",
 				"active",
+				"delivered",
 				"done",
 				"cancelled"
 			]
@@ -9625,6 +9635,9 @@
 				},
 				"thinking": {
 					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"needsUserAck": {
+					"type": "boolean"
 				},
 				"outcome": {
 					"type": "string"
@@ -9755,6 +9768,9 @@
 				},
 				"outcome": {
 					"type": "string"
+				},
+				"needsUserAck": {
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -9781,6 +9797,49 @@
 			],
 			"additionalProperties": true
 		},
+		"TaskAcceptParams": {
+			"type": "object",
+			"properties": {
+				"taskId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"taskId"
+			],
+			"additionalProperties": true
+		},
+		"TaskRequestChangesParams": {
+			"type": "object",
+			"properties": {
+				"taskId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"taskId",
+				"text"
+			],
+			"additionalProperties": true
+		},
+		"TaskReopenParams": {
+			"type": "object",
+			"properties": {
+				"taskId": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"taskId"
+			],
+			"additionalProperties": true
+		},
 		"TaskListParams": {
 			"type": "object",
 			"properties": {
@@ -9799,6 +9858,7 @@
 				"needs_input",
 				"failed",
 				"reported",
+				"delivered",
 				"stopped",
 				"running",
 				"ready",
@@ -14709,6 +14769,54 @@
 					],
 					"additionalProperties": true
 				},
+				"task.accept": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TaskAcceptParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TaskUpdateResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"task.requestChanges": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TaskRequestChangesParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TaskUpdateResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"task.reopen": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TaskReopenParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TaskUpdateResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"task.list": {
 					"type": "object",
 					"properties": {
@@ -15326,6 +15434,9 @@
 				"work.recent",
 				"task.plan",
 				"task.update",
+				"task.accept",
+				"task.requestChanges",
+				"task.reopen",
 				"task.list",
 				"task.get",
 				"work.summarize",

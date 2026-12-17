@@ -153,7 +153,8 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
         .height(46.0)
         .selected(s.view == View::Agent(id.clone()))
         .on_select(move |s: &mut App, _| s.select(View::Agent(id.clone())));
-    let open = c.digest.needs_you.iter().filter(|i| crate::needs::waits(i)).count();
+    let delivered = c.task_counts.get("delivered").copied().unwrap_or(0) as usize;
+    let open = c.digest.needs_you.iter().filter(|i| crate::needs::waits(i)).count() + delivered;
     if open > 0 {
         r = r.badge(open.to_string()).status(RowStatus::Attention);
     } else if c.running > 0 {

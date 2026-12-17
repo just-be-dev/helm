@@ -1322,7 +1322,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			if (worktree) created.worktree = worktree;
 			store.saveThread(created);
 			ctx.publish({ type: "thread.created", agentId: agent.id, threadId: id, thread: created });
-			tasks.started(created, taskActor(h), planned);
+			if (params.needsUserAck !== undefined && typeof params.needsUserAck !== "boolean")
+				throw invalidParams("needsUserAck must be true or false");
+			tasks.started(created, taskActor(h), planned, params.needsUserAck);
 			return created;
 		});
 		const delivery = await sup.deliver(thread.id, {

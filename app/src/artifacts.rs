@@ -617,6 +617,20 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     if let Some(a) = actions(k, p) {
         meta = meta.child(a);
     }
+    // The artifact of a delivered task: the user accepts it, or asks for changes, right here.
+    if let Some(g) = &p.got
+        && let Some(t) = crate::tasks::delivered_task_of(s, &g.artifact.agent_id, &g.artifact)
+    {
+        let key = "artifact-delivered";
+        let mut bar = col().key(key).w_full().gap(6.0).child(ui::para(
+            text(format!("Delivered: {} is waiting for you to accept it.", t.task.title)).font(k.ty.small_medium).color(k.c.warning.icon),
+        ));
+        bar = bar.child(crate::tasks::delivery_buttons(s, k, key, &g.artifact.agent_id, &t.task.id));
+        if let Some(f) = crate::tasks::changes_form(s, k, key, &g.artifact.agent_id, &t.task.id) {
+            bar = bar.child(f);
+        }
+        meta = meta.child(bar);
+    }
 
     let body = col().key("artifact-body").w_full().gap(8.0).px(12.0).pb(16.0).child(crate::annotate::document(s, k, cx, p, body(s, k, p)));
     let mut panel = col().key("artifact-panel").on_key(crate::video::panel_key).w_full().h_full().min_h(0.0).child(head);
