@@ -201,7 +201,6 @@ pub struct App {
     /// Needs-you items expanded in Orchestrator's strip (context, option descriptions), by
     /// `agent/item`.
     pub needs_expanded: std::collections::HashSet<String>,
-    /// Where the collapsed "Parked" list is open: "tray" (Orchestrator's tray) or an agent id (its pane).
     /// The note above the composer (`notice.rs`): "Sent to Board." after an answer, for a few
     /// seconds; an error until dismissed.
     pub notice: Option<crate::notice::Notice>,
