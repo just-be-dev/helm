@@ -14,7 +14,7 @@
 //! App-only: everything comes from data the app already receives. The toolbar's view button
 //! switches back to the transcript (`FeedState::transcript`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text};
@@ -920,6 +920,7 @@ pub fn pane(s: &App, k: &Kit) -> El {
     if items.is_empty() && s.stream.is_none() {
         list = list.child(view::empty_dispatch(s, k));
     }
+    let raised = needs::raised_by(s.agent_digests());
     let mut shown: Option<i64> = None;
     for item in items.iter() {
         // A run whose item is still open (helmd has not resolved it yet) folds in once it is.
@@ -940,6 +941,13 @@ pub fn pane(s: &App, k: &Kit) -> El {
             Item::Ran(_) => false,
             _ => d.is_none() || d == newest_day,
         };
+        // The exchange that raised a waiting needs-you item: always a card, flagged.
+        if let Item::Talk(t) = item
+            && let Some(n) = raised_need(&raised, t)
+        {
+            list = list.child(flagged(k, n, item_view(s, k, item, true, offset)));
+            continue;
+        }
         let card = default_card != s.feed.is_open(item.key());
         list = list.child(item_view(s, k, item, card, offset));
     }
@@ -1720,6 +1728,46 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
     let body = col().w_full().gap(8.0).child(meta).child(body);
     let border = if failed { k.c.warning.icon.alpha(0.5) } else { k.c.border_weak };
     col().key(key).w_full().px(14.0).py(12.0).radius(12.0).fill(k.c.surface_raised_base).border(1.0, border).hover_group().child(body)
+}
+
+/// The waiting needs-you item one of this talk's replies raised (helmd's `replySeq` stamp).
+fn raised_need<'a>(raised: &'a HashMap<(String, i64), needs::Need<'a>>, t: &Talk<'_>) -> Option<&'a needs::Need<'a>> {
+    t.replies.iter().find_map(|(_, d)| raised.get(&(d.agent_id.clone(), d.seq?)))
+}
+
+/// An exchange that raised a waiting needs-you item: an amber rail and a "⚑ Needs you · agent ·
+/// question · waiting 2h 20m" line with Answer above the card. Gone once it is answered or resolved.
+fn flagged(k: &Kit, n: &needs::Need<'_>, card: El) -> El {
+    let ink = k.c.warning.icon;
+    let age = crate::activity::elapsed(n.item.asked_at.as_deref(), needs::now());
+    let (cid, iid) = (n.agent_id.to_string(), n.item.id.clone());
+    let mut head = row()
+        .w_full()
+        .gap(8.0)
+        .px(14.0)
+        .pt(8.0)
+        .pb(2.0)
+        .center_y()
+        .child(text("⚑ Needs you").font(k.ty.small_medium).color(ink))
+        .child(ui::line(text(format!("· {} · {}", n.agent_name, n.item.text)).font(k.ty.small).color(k.c.text_muted)).grow(1.0));
+    if !age.is_empty() {
+        let age = if age == "now" { "waiting just now".to_string() } else { format!("waiting {age}") };
+        head = head.child(ui::line(text(age).font(k.ty.small).color(ink)));
+    }
+    head = head.child(
+        small_button("Answer", ButtonVariant::Outline)
+            .help("Answer this needs-you item")
+            .on_press(move |s: &mut App| s.open_need(&cid, &iid))
+            .build(k)
+            .key(format!("feed-flag-{}-{}", n.agent_id, n.item.id)),
+    );
+    row()
+        .key(format!("feed-flagged-{}-{}", n.agent_id, n.item.id))
+        .w_full()
+        .radius(12.0)
+        .fill(ink.alpha(0.07))
+        .child(el().w(3.0).fill(ink).radius(2.0))
+        .child(col().grow(1.0).min_w(0.0).child(head).child(card))
 }
 
 /// Under a reply that deferred to its threads: a spinner, who works on it, and how long the question has

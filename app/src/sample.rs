@@ -686,6 +686,20 @@ pub fn feed_cards(s: &mut App) {
     s.feed.toggle_open("f6");
 }
 
+/// The exchange that raised a waiting needs-you item, flagged: helmd stamped Board's reply (seq 88)
+/// on `n1` (`NeedsYouSource.replySeq`), so that card gets the amber rail, "⚑ Needs you · Board ·
+/// … · waiting 21m" and Answer, forced open. The answered `n2` carries no stamp and flags nothing.
+pub fn feed_flagged(s: &mut App) {
+    feed(s);
+    s.items.retain(|i| i.entry_id.starts_with('f') && !["f7", "f8", "f9", "f10", "f10a", "f10b"].contains(&i.entry_id.as_str()));
+    if let Some(d) = s.items.iter_mut().find(|i| i.entry_id == "f5").and_then(|i| i.details.as_mut()) {
+        d["seq"] = json!(88);
+    }
+    let status = s.status.as_mut().expect("feed() sets status");
+    status.agents[0].digest.needs_you[0].source =
+        Some(crate::protocol::NeedsYouSource { thread_id: "board-agent".into(), entry_id: Some("a12".into()), reply_seq: Some(88.0) });
+}
+
 /// An open question (DESIGN.md "Open questions"): Board answered "Checking with a crew thread"
 /// and the question waits on `board-7`; a later talk with Docs sits below it.
 pub fn feed_question(s: &mut App) {

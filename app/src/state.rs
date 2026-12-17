@@ -1713,14 +1713,14 @@ mod tests {
         s.toggle_need_expanded("board", "n-3");
         assert!(!s.need_expanded("board", "n-3"));
 
-        let source = crate::protocol::NeedsYouSource { thread_id: "board-agent".into(), entry_id: Some("k6".into()) };
+        let source = crate::protocol::NeedsYouSource { thread_id: "board-agent".into(), entry_id: Some("k6".into()), reply_seq: None };
         s.open_need_source("board", &source);
         assert_eq!(s.view, View::Agent("board".into()));
         let open = s.thread.as_ref().expect("the thread is open");
         assert_eq!(open.id, "board-agent");
         assert_eq!(open.seek.as_deref(), Some("k6"));
         // Without an entry (the session could not be read): the thread at its newest messages.
-        s.open_need_source("board", &crate::protocol::NeedsYouSource { thread_id: "board-4".into(), entry_id: None });
+        s.open_need_source("board", &crate::protocol::NeedsYouSource { thread_id: "board-4".into(), entry_id: None, reply_seq: None });
         assert_eq!(s.thread.as_ref().and_then(|t| t.seek.clone()), None);
     }
 
