@@ -8,9 +8,9 @@ use crate::ui;
 use crate::view::CHAT;
 use crate::view::dot;
 use rune::Icon;
-use rune::{Color, El, col, row, text};
+use rune::{Color, El, col, el, row, text};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SidebarSection};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Spinner};
 
 static SORT: Icon = Icon {
     name: "helm-sort",
@@ -155,12 +155,25 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
         .on_select(move |s: &mut App, _| s.select(View::Agent(id.clone())));
     let delivered = c.task_counts.get("delivered").copied().unwrap_or(0) as usize;
     let open = c.digest.needs_you.iter().filter(|i| crate::needs::waits(i)).count() + delivered;
-    if open > 0 {
-        r = r.badge(open.to_string()).status(RowStatus::Attention);
+    let parked = c.digest.needs_you.iter().filter(|i| needs::listed(i) && needs::parked(i)).count();
+    let quiet = matches!(state, AgentState::Quiet(_));
+    // The front mark of the status slot: attention (yellow), else the busy spinner, else an error.
+    let status = if open > 0 {
+        r = r.badge(open.to_string());
+        Some(RowStatus::Attention)
     } else if c.running > 0 {
-        r = r.status(RowStatus::Busy);
-    } else if c.agent_thread_state == "error" || matches!(state, AgentState::Quiet(_)) {
-        r = r.status(RowStatus::Unread);
+        Some(RowStatus::Busy)
+    } else if c.agent_thread_state == "error" {
+        Some(RowStatus::Unread)
+    } else {
+        None
+    };
+    // Parked and quiet are muted dots stacked behind it, one ring for parked and one grey dot for
+    // quiet: they never read as "needs you".
+    if parked > 0 || quiet {
+        r = r.status(RowStatus::Other(status_stack(k, &c.agent_id, parked, quiet, status)));
+    } else if let Some(st) = status {
+        r = r.status(st);
     }
     let live = crate::deployments::sidebar_icon(k, &c.agent_id, &c.digest.deployments);
     let pulls = crate::pulls::sidebar_chips(k, &c.agent_id, &c.digest.pull_requests);
@@ -175,6 +188,50 @@ fn agent_row(s: &App, k: &Kit, c: &AgentDigest) -> El {
         (None, None) => {}
     }
     crate::menus::with_menu(r.build(k).key(format!("nav-{}", c.agent_id)), crate::menus::Target::Agent(c.agent_id.clone()))
+}
+
+/// The status slot of a row with muted marks: a ring for parked items ("N parked"), a grey dot for a
+/// quiet agent, overlapped like stacked circles with the front mark (attention, spinner, error) on top.
+fn status_stack(k: &Kit, agent_id: &str, parked: usize, quiet: bool, front: Option<RowStatus>) -> El {
+    const D: f32 = 8.0;
+    const STEP: f32 = 6.0;
+    const H: f32 = 12.0;
+    let mut marks: Vec<El> = Vec::new();
+    if quiet {
+        marks.push(
+            el().key(format!("nav-{agent_id}-quiet"))
+                .size(D, D)
+                .radius(D / 2.0)
+                .fill(k.c.text_faint)
+                .help("Quiet: open work, no activity for a while"),
+        );
+    }
+    if parked > 0 {
+        marks
+            .push(el().key(format!("nav-{agent_id}-parked")).size(D, D).radius(D / 2.0).border(1.5, k.c.text_muted).help(format!("{parked} parked")));
+    }
+    let spinner = matches!(front, Some(RowStatus::Busy));
+    let front = front.map(|f| match f {
+        RowStatus::Attention => el().size(D, D).radius(D / 2.0).fill(k.c.warning.icon).key(format!("nav-{agent_id}-attention")),
+        RowStatus::Busy => Spinner::new().size(H).color(k.c.icon_muted).build(k),
+        _ => dot(k.c.bg_accent),
+    });
+    let behind = marks.len() as f32 * STEP;
+    let w = match (&front, spinner) {
+        (None, _) => behind - STEP + D,
+        (Some(_), true) => behind + H,
+        (Some(_), false) => behind + D,
+    };
+    let mut stack = el().size(w, H);
+    let mut x = 0.0;
+    for m in marks {
+        stack = stack.child(m.absolute(x, (H - D) / 2.0));
+        x += STEP;
+    }
+    if let Some(f) = front {
+        stack = stack.child(f.absolute(x, if spinner { 0.0 } else { (H - D) / 2.0 }));
+    }
+    stack
 }
 
 pub(crate) fn avatar(s: &App, name: &str, k: &Kit) -> El {
