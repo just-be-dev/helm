@@ -5,13 +5,13 @@
  */
 
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { reviewPlugin } from "../../src/daemon/review/index.ts";
 import { readDriveTemplate } from "../../src/store/templates.ts";
 import { buildThreadPrompt } from "../../src/extension/thread/prompt.ts";
-import { threadTools } from "../../src/extension/thread/tools.ts";
+import { SKELETON_INLINE_MAX, threadTools } from "../../src/extension/thread/tools.ts";
 import type { Thread } from "../../src/protocol/index.ts";
 import { runTool } from "../agent/harness.ts";
 import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
@@ -173,6 +173,96 @@ describe("thread review tools", () => {
 		assert.equal(kept.length, 3);
 	});
 
+	it("takes the guide from a file: all errors in one refusal, fixed in place, longer overview kept", async () => {
+		const { h, thread } = await setup();
+		const child = await h.child("thread", thread.id);
+		const tools = new Map(threadTools({ client: async () => child }).map((t) => [t.name, t]));
+		const sk = await runTool(tools, "review_skeleton", {});
+		const { head } = sk.details as { head: string };
+		const id = /- (src\/core\.ts#\S+)/.exec(sk.text)?.[1] ?? "";
+		const typo = `${id.slice(0, -1)}${id.endsWith("0") ? "1" : "0"}`;
+		const overview = `Asked to change c3. ${"Long context. ".repeat(200)}`.trim();
+		assert.ok(overview.length > 1500 && overview.length < 6000);
+		const guide = (hunk: string, risk: string) =>
+			`# Core\n\n## Overview\n${overview}\n\n## Group g1: Core\nsummary: Changes c3.\nattention: judgment\nrisk: ${risk}\n\nOne constant.\n\nhunks:\n- ${hunk} the point\n\n## Checks\n- mise run check passed\n`;
+		const path = join(home, "guide.md");
+		writeFileSync(path, guide(typo, "severe"));
+
+		const both = await runTool(tools, "review_guide", { head, path, title: "x" });
+		assert.match(both.text, /either path or the inline fields/);
+
+		const bad = await runTool(tools, "review_guide", { head, path });
+		assert.match(bad.text, new RegExp(`Fix all of these in ${path.replace(/[.\\/]/g, "\\$&")}`));
+		assert.match(bad.text, /risk "severe" must be high, medium, low/, "the parse error");
+		assert.match(
+			bad.text,
+			new RegExp(
+				`unknown hunk id "${typo.replace(/[.#]/g, "\\$&")}" \\(nearest in src/core\\.ts: ${id.replace(/[.#]/g, "\\$&")}\\)`,
+			),
+		);
+		assert.match(bad.text, /1 hunk not in any group/);
+
+		writeFileSync(path, guide(id, "low"));
+		const ok = await runTool(tools, "review_guide", { head, path });
+		assert.match(ok.text, new RegExp(`helm://review/${thread.id}`));
+		assert.doesNotMatch(ok.text, /cut/);
+		const got = await h.client.request("review.get", { threadId: thread.id });
+		assert.equal(got.guide.overview, overview, "a file keeps an overview over the inline limit");
+		assert.equal(got.guide.groups[0]?.hunks[0]?.note, "the point");
+
+		// Inline, the same overview is cut with a note, not refused.
+		const inline = await runTool(tools, "review_guide", {
+			head,
+			title: "Core",
+			overview,
+			groups: [{ id: "g1", title: "Core", summary: "s", attention: "skim", risk: "low", why: "w", hunks: [{ id }] }],
+		});
+		assert.match(inline.text, /overview: \d+ characters, cut to the limit of 1500 \(a guide file allows 6000\)/);
+		const cut = await h.client.request("review.get", { threadId: thread.id });
+		assert.equal(cut.guide.overview.length, 1500);
+		assert.match(cut.guide.overview, /Cut by Helm/);
+	});
+
+	it("writes a big skeleton to a file and returns its path and a summary", async () => {
+		const files = Object.fromEntries(
+			Array.from({ length: 120 }, (_, i) => [`src/m${i}.ts`, `export const value${i} = ${i};\n`]),
+		);
+		const repo = makeRepo(join(home, "big"), files);
+		const harness = await boot(home, { plugins: [reviewPlugin()] });
+		h = harness;
+		await harness.client.request("agent.create", { name: "Big", purpose: "p", projectDir: repo, firstMessage: "hi" });
+		const { thread } = await harness.client.request("thread.start", { agentId: "big", name: "Many", task: "t" });
+		await waitFor(() => harness.supervisor.thread(thread.id).state === "idle");
+		const wt = thread.worktree?.path ?? "";
+		for (let i = 0; i < 120; i++) {
+			writeFileSync(join(wt, `src/m${i}.ts`), `export const value${i} = ${i * 1000}; // a longer changed line ${i}\n`);
+		}
+		git(wt, "add", ".");
+		git(wt, "commit", "-q", "-m", "many");
+		const child = await harness.child("thread", thread.id);
+		const tools = new Map(threadTools({ client: async () => child }).map((t) => [t.name, t]));
+		const before = process.env.TMPDIR;
+		process.env.TMPDIR = home;
+		try {
+			const sk = await runTool(tools, "review_skeleton", {});
+			const { path = "", head } = sk.details as { path?: string; head: string };
+			assert.ok(path.startsWith(home), sk.text);
+			assert.ok(existsSync(path));
+			assert.ok(sk.text.length < SKELETON_INLINE_MAX, `${sk.text.length}`);
+			assert.match(sk.text, /120 files, 120 hunks/);
+			assert.ok(sk.text.includes(path));
+			assert.match(sk.text, /- src\/m\d+\.ts \[modified\] \+1 -1, 1 hunk/);
+			assert.match(sk.text, /… 80 more files/);
+			assert.ok(sk.text.includes(head));
+			const full = readFileSync(path, "utf8");
+			assert.ok(full.length > SKELETON_INLINE_MAX);
+			assert.match(full, /- src\/m0\.ts#[0-9a-f]{8}/);
+		} finally {
+			if (before === undefined) delete process.env.TMPDIR;
+			else process.env.TMPDIR = before;
+		}
+	});
+
 	it("reads replies of older files (no ids) as r1, r2", async () => {
 		const { withReplyIds } = await import("../../src/daemon/review/service.ts");
 		const out = withReplyIds(
@@ -201,6 +291,7 @@ describe("thread review tools", () => {
 			assert.match(text, /overview/);
 			assert.match(text, /checks/);
 			assert.match(text, /review_skeleton/);
+			assert.match(text, /path/);
 		}
 	});
 });

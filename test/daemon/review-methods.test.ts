@@ -108,6 +108,22 @@ describe("guided review: review.* methods", () => {
 		assert.equal(moved.accepted, false);
 		assert.match(moved.errors[0] ?? "", /branch moved/);
 
+		// A guide file: relative to the worktree, JSON naming its head; guide and path exclude each other.
+		await assert.rejects(
+			child.request("review.submitGuide", { guide: {}, path: "g.json" }),
+			isCode(ErrorCode.InvalidParams),
+		);
+		await assert.rejects(child.request("review.submitGuide", {}), isCode(ErrorCode.InvalidParams));
+		writeFileSync(
+			join(wt, "..", "moved.json"),
+			JSON.stringify({ head: "0000000", title: "T", overview: "", groups: [] }),
+		);
+		const fileMoved = await child.request("review.submitGuide", { path: "../moved.json" });
+		assert.match(fileMoved.errors[0] ?? "", /branch moved/, "the file's head is checked");
+		const missing = await child.request("review.submitGuide", { path: "../absent.md" });
+		assert.equal(missing.accepted, false);
+		assert.match(missing.errors[0] ?? "", /cannot read the guide file .*absent\.md/);
+
 		const guide = {
 			title: "Core change",
 			overview: "Changes c3.",

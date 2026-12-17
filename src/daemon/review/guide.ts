@@ -6,15 +6,20 @@
  * - the submission has the `ReviewGuideSubmission` shape;
  * - every hunk id resolves to a hunk of the skeleton, and none appears twice (across groups and
  *   mechanical groups); group ids are unique;
- * - limits (`REVIEW_LIMITS`): at most 8 groups, 1–14 hunks per group, text lengths;
+ * - limits (`REVIEW_LIMITS`, or the longer `REVIEW_FILE_LIMITS` for a guide file): at most 8
+ *   groups, 1–14 hunks per group. Text over its length limit is cut with a warning, not refused
+ *   (the overview gets a visible note), so a long overview never costs a retry;
  * - promote-only: the classifier's tags win. A mechanical hunk may go into a group (promoted),
  *   but a hunk the classifier did not tag may not go into `mechanical`;
  * - a mechanical group's `sample` lists only its own hunks.
- * Then helmd completes it: omitted mechanical hunks are grouped by kind, omitted other hunks go to
+ * An unknown hunk id names the nearest real ids; hunks no group places are listed with the
+ * errors, so one retry can fix everything. Then helmd completes it: omitted mechanical hunks are grouped by kind, omitted other hunks go to
  * an "Unassigned" group at the end (exempt from the limits), and empty samples are filled.
  */
 
 import { dirname } from "node:path";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import {
 	type MechanicalKind,
 	REVIEW_LIMITS,
@@ -27,12 +32,17 @@ import {
 	type ReviewSkeleton,
 	UNASSIGNED_GROUP_ID,
 } from "../../protocol/review.ts";
-import { decodeJson } from "../../protocol/schema.ts";
 import { skeletonHunks } from "./skeleton.ts";
+
+export type ReviewLimits = { readonly [K in keyof typeof REVIEW_LIMITS]: number };
 
 export interface GuideOptions {
 	threadId: string;
 	now?: () => Date;
+	/** Text limits; default `REVIEW_LIMITS` (`REVIEW_FILE_LIMITS` for a guide from a file). */
+	limits?: ReviewLimits;
+	/** The longer limits a guide file would allow, named in truncation warnings. */
+	fileLimits?: ReviewLimits;
 }
 
 export type GuideValidation =
@@ -99,18 +109,29 @@ function unassignedGroup(hunks: ReviewHunk[]): ReviewGroup {
 
 /** Check an author thread's submission against `skeleton` and complete it into a guide. */
 export function validateGuide(skeleton: ReviewSkeleton, submission: unknown, options: GuideOptions): GuideValidation {
-	const decoded = decodeJson(ReviewGuideSubmission, submission);
-	if (!decoded.ok) return { ok: false, errors: [`not a review guide: ${decoded.error}`], warnings: [] };
-	const sub = decoded.value;
+	const decoded = Schema.decodeUnknownResult(ReviewGuideSubmission)(submission, { errors: "all" });
+	if (Result.isFailure(decoded)) {
+		return { ok: false, errors: [`not a review guide: ${decoded.failure.message}`], warnings: [] };
+	}
+	// SAFETY: the schema is transformation-free, so the decoded value is the submission's shape; the
+	// clone lets the length limits cut text without touching the caller's object.
+	const sub = structuredClone(submission) as ReviewGuideSubmission;
+	const limits = options.limits ?? REVIEW_LIMITS;
 	const hunks = skeletonHunks(skeleton);
 	const errors: string[] = [];
 	const warnings: string[] = [];
 	const placed = new Map<string, string>(); // hunk id → where
 	const groupIds = new Set<string>();
 
-	const tooLong = (where: string, text: string, max: number): void => {
-		if (text.length > max) errors.push(`${where}: ${text.length} characters, at most ${max}`);
+	/** `text` cut to `max` characters, with a warning (the overview also gets a visible note). */
+	const fit = (where: string, text: string, max: number, longer?: number): string => {
+		if (text.length <= max) return text;
+		const note = where === "overview" ? `\n\n_[Cut by Helm: ${text.length} characters, the limit is ${max}.]_` : "…";
+		const more = longer !== undefined && longer > max ? ` (a guide file allows ${longer})` : "";
+		warnings.push(`${where}: ${text.length} characters, cut to the limit of ${max}${more}`);
+		return text.slice(0, Math.max(0, max - note.length)).trimEnd() + note;
 	};
+	const fileMax = (key: keyof ReviewLimits): number | undefined => options.fileLimits?.[key];
 	const empty = (where: string, text: string): void => {
 		if (text.trim() === "") errors.push(`${where}: must not be empty`);
 	};
@@ -137,27 +158,27 @@ export function validateGuide(skeleton: ReviewSkeleton, submission: unknown, opt
 	};
 
 	empty("title", sub.title);
-	tooLong("title", sub.title, REVIEW_LIMITS.title);
-	tooLong("overview", sub.overview, REVIEW_LIMITS.overview);
-	if (sub.groups.length > REVIEW_LIMITS.groups) {
-		errors.push(`groups: ${sub.groups.length} groups, at most ${REVIEW_LIMITS.groups}`);
+	sub.title = fit("title", sub.title, limits.title);
+	sub.overview = fit("overview", sub.overview, limits.overview, fileMax("overview"));
+	if (sub.groups.length > limits.groups) {
+		errors.push(`groups: ${sub.groups.length} groups, at most ${limits.groups}`);
 	}
 	sub.groups.forEach((group, g) => {
 		const at = `groups[${g}]`;
 		checkGroupId(at, group.id);
 		empty(`${at}.title`, group.title);
-		tooLong(`${at}.title`, group.title, REVIEW_LIMITS.title);
-		tooLong(`${at}.summary`, group.summary, REVIEW_LIMITS.summary);
-		tooLong(`${at}.why`, group.why, REVIEW_LIMITS.why);
+		group.title = fit(`${at}.title`, group.title, limits.title);
+		group.summary = fit(`${at}.summary`, group.summary, limits.summary, fileMax("summary"));
+		group.why = fit(`${at}.why`, group.why, limits.why, fileMax("why"));
 		if (group.hunks.length === 0) errors.push(`${at}.hunks: a group needs at least one hunk`);
-		if (group.hunks.length > REVIEW_LIMITS.hunksPerGroup) {
+		if (group.hunks.length > limits.hunksPerGroup) {
 			errors.push(
-				`${at}.hunks: ${group.hunks.length} hunks, at most ${REVIEW_LIMITS.hunksPerGroup}; split the group or leave mechanical hunks out`,
+				`${at}.hunks: ${group.hunks.length} hunks, at most ${limits.hunksPerGroup}; split the group or leave mechanical hunks out`,
 			);
 		}
 		group.hunks.forEach((ref, h) => {
 			place(`${at}.hunks[${h}] (group "${group.id}")`, ref.id);
-			if (ref.note !== undefined) tooLong(`${at}.hunks[${h}].note`, ref.note, REVIEW_LIMITS.note);
+			if (ref.note !== undefined) ref.note = fit(`${at}.hunks[${h}].note`, ref.note, limits.note, fileMax("note"));
 		});
 	});
 
@@ -165,7 +186,7 @@ export function validateGuide(skeleton: ReviewSkeleton, submission: unknown, opt
 		const at = `mechanical[${m}]`;
 		checkGroupId(at, group.id);
 		empty(`${at}.reason`, group.reason);
-		tooLong(`${at}.reason`, group.reason, REVIEW_LIMITS.reason);
+		group.reason = fit(`${at}.reason`, group.reason, limits.reason);
 		if (group.hunks.length === 0) errors.push(`${at}.hunks: a group needs at least one hunk`);
 		group.hunks.forEach((id, h) => {
 			const hunk = place(`${at}.hunks[${h}] (mechanical "${group.id}")`, id);
@@ -179,20 +200,25 @@ export function validateGuide(skeleton: ReviewSkeleton, submission: unknown, opt
 		group.sample.forEach((id, s) => {
 			if (!own.has(id)) errors.push(`${at}.sample[${s}]: "${id}" is not one of this group's hunks`);
 		});
-		if (group.sample.length > REVIEW_LIMITS.sample) {
-			errors.push(`${at}.sample: ${group.sample.length} hunks, at most ${REVIEW_LIMITS.sample}`);
+		if (group.sample.length > limits.sample) {
+			errors.push(`${at}.sample: ${group.sample.length} hunks, at most ${limits.sample}`);
 		}
 		return group.sample.length > 0 ? group : { ...group, sample: pickSample(group.hunks) };
 	});
 
-	const checks = sub.checks ?? [];
-	if (checks.length > REVIEW_LIMITS.checks)
-		errors.push(`checks: ${checks.length} items, at most ${REVIEW_LIMITS.checks}`);
-	checks.forEach((check, c) => {
-		tooLong(`checks[${c}]`, check, REVIEW_LIMITS.check);
-	});
+	const checks = (sub.checks ?? []).map((check, c) => fit(`checks[${c}]`, check, limits.check));
+	if (checks.length > limits.checks) errors.push(`checks: ${checks.length} items, at most ${limits.checks}`);
 
-	if (errors.length > 0) return { ok: false, errors, warnings };
+	if (errors.length > 0) {
+		const left = [...hunks.values()].filter((h) => !placed.has(h.id) && !h.mechanical);
+		if (left.length > 0) {
+			const shown = left.slice(0, UNPLACED_SHOWN).map((h) => h.id);
+			warnings.push(
+				`${plural(left.length, "hunk")} not in any group (they would go to "Unassigned"): ${shown.join(", ")}${left.length > shown.length ? ", …" : ""}`,
+			);
+		}
+		return { ok: false, errors, warnings };
+	}
 
 	const omittedMechanical = new Set<string>();
 	const unassigned: ReviewHunk[] = [];
@@ -227,14 +253,39 @@ export function validateGuide(skeleton: ReviewSkeleton, submission: unknown, opt
 	return { ok: true, guide, warnings };
 }
 
-/** A hint for an unknown id: the file's real hunk ids, when the path part matches a file. */
+/** Unplaced hunks a refusal lists by id. */
+const UNPLACED_SHOWN = 20;
+/** Nearest ids a hint names. */
+const NEAREST = 3;
+
+/** A hint for an unknown id: the nearest real hunk ids (in its file when the path matches one). */
 function suggest(skeleton: ReviewSkeleton, id: string): string {
 	const hash = id.lastIndexOf("#");
 	const path = hash < 0 ? id : id.slice(0, hash);
 	const file = skeleton.files.find((f) => f.path === path);
-	if (!file) return " (no such file in the diff)";
-	const ids = file.hunks.map((h) => h.id);
-	return ` (${path} has ${ids.slice(0, 5).join(", ")}${ids.length > 5 ? ", …" : ""})`;
+	const pool = file ? file.hunks.map((h) => h.id) : skeleton.files.flatMap((f) => f.hunks.map((h) => h.id));
+	const nearest = pool
+		.map((candidate) => ({ candidate, d: editDistance(id, candidate) }))
+		.sort((a, b) => a.d - b.d)
+		.slice(0, NEAREST)
+		.map((x) => x.candidate);
+	if (nearest.length === 0) return " (the diff has no hunks)";
+	const where = file ? `nearest in ${path}` : "no such file in the diff; nearest";
+	return ` (${where}: ${nearest.join(", ")})`;
+}
+
+/** Levenshtein distance (ids are short, the diff's hunks at most a few thousand). */
+export function editDistance(a: string, b: string): number {
+	let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+	for (let i = 1; i <= a.length; i++) {
+		const row = [i];
+		for (let j = 1; j <= b.length; j++) {
+			const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+			row.push(Math.min((prev[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + cost));
+		}
+		prev = row;
+	}
+	return prev[b.length] ?? 0;
 }
 
 /**

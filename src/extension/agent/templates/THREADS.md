@@ -49,7 +49,11 @@ Helm app.
 - Start with an `overview`: what was asked, what changed, what behaves differently, what to check.
 - Name the checks you ran and their results in `checks` (e.g. "mise run check passed").
 - Leave mechanical hunks to the classifier; reference hunk ids only, never paste diff text.
-- If the guide is refused, fix the listed errors and submit once more. Put the guide's
+- For a guide of more than a few groups, write it to a file outside your commits (e.g.
+  `/tmp/review-guide.md`, Markdown or JSON; the format is in the `review_guide` description)
+  and pass `path` and `head`: a refusal is then fixed in the file, not re-sent, and the file
+  allows a longer overview and notes.
+- If the guide is refused, fix every listed error and submit once more. Put the guide's
   `helm://review/<threadId>` link in your report.
 - Answer a question the user leaves as a review comment with `review_reply`.
 
