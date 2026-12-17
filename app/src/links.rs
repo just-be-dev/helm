@@ -27,7 +27,7 @@ pub fn openable(url: &str) -> Option<&str> {
 /// Markdown whose links open on a click (an artifact in its panel, the rest in the browser or
 /// mail app), with the destination as their tooltip.
 pub fn markdown(src: impl Into<String>) -> Markdown {
-    Markdown::new(src).on_link(|s: &mut App, url| s.open_link(url)).link_help(help)
+    Markdown::new(autolink(&src.into())).on_link(|s: &mut App, url| s.open_link(url)).link_help(help)
 }
 
 /// [`markdown`] for an agent's own text: commit hashes link to its project's GitHub commit view
@@ -36,7 +36,91 @@ pub fn agent_markdown(s: &App, agent_id: &str, src: &str) -> Markdown {
     markdown(crate::commits::link(src, s.project_dir_of(agent_id).as_deref()))
 }
 
+/// `md` with its bare `helm://…` and `http(s)://…` URLs as Markdown links, so they click like
+/// `[x](url)` ones. Trailing punctuation stays outside the link; code spans, fenced and indented
+/// code, existing links and `<…>` are left alone.
+pub fn autolink(md: &str) -> String {
+    if !md.contains("://") {
+        return md.to_string();
+    }
+    let mut out = String::with_capacity(md.len() + 32);
+    let mut fence: Option<&str> = None;
+    for line in md.split_inclusive('\n') {
+        let t = line.trim_start();
+        if let Some(f) = fence {
+            if t.starts_with(f) {
+                fence = None;
+            }
+            out.push_str(line);
+        } else if t.starts_with("```") || t.starts_with("~~~") {
+            fence = Some(&t[..3]);
+            out.push_str(line);
+        } else if line.starts_with("    ") || line.starts_with('\t') {
+            out.push_str(line);
+        } else {
+            autolink_line(line, &mut out);
+        }
+    }
+    out
+}
+
+fn autolink_line(line: &str, out: &mut String) {
+    let b = line.as_bytes();
+    let (mut i, mut last) = (0, 0);
+    while i < b.len() {
+        match b[i] {
+            b'`' => {
+                let n = b[i..].iter().take_while(|&&c| c == b'`').count();
+                let tick = "`".repeat(n);
+                i = line[i + n..].find(&tick).map_or(b.len(), |e| i + n + e + n);
+            }
+            b'[' => {
+                // A link: label and destination stay as written.
+                i = match line[i..].find("](").and_then(|c| line[i + c..].find(')').map(|e| i + c + e + 1)) {
+                    Some(end) => end,
+                    None => i + 1,
+                };
+            }
+            b'<' => i = line[i..].find('>').map_or(i + 1, |e| i + e + 1),
+            _ => {
+                let rest = &line[i..];
+                let starts = ["helm://", "https://", "http://"].iter().any(|p| rest.len() >= p.len() && rest[..p.len()].eq_ignore_ascii_case(p));
+                let joined = i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'/' | b'_'));
+                if !starts || joined {
+                    i += rest.chars().next().map_or(1, char::len_utf8);
+                    continue;
+                }
+                let mut end = rest.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '`')).unwrap_or(rest.len());
+                while let Some(c) = rest[..end].chars().next_back() {
+                    let open = rest[..end].matches('(').count();
+                    let close = rest[..end].matches(')').count();
+                    if matches!(c, '.' | ',' | ':' | ';' | '!' | '?' | '\'' | '"' | '*' | ']') || (c == ')' && close > open) {
+                        end -= c.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                let url = &rest[..end];
+                if url.split_once("://").is_none_or(|(_, r)| r.is_empty()) {
+                    i += 1;
+                    continue;
+                }
+                out.push_str(&line[last..i]);
+                let label: String =
+                    url.chars().flat_map(|c| if matches!(c, '*' | '_' | '[' | ']' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
+                out.push_str(&format!("[{label}](<{url}>)"));
+                i += end;
+                last = i;
+            }
+        }
+    }
+    out.push_str(&line[last..]);
+}
+
 pub(crate) fn help(url: &str) -> Option<String> {
+    if crate::review::parse_link(url).is_some() {
+        return Some("Open the review".to_string());
+    }
     if crate::artifacts::parse_link(url).is_some() {
         return Some("Open the artifact".to_string());
     }
@@ -73,6 +157,25 @@ thread_local! {
 mod tests {
     use super::*;
     use rune::{Env, Runtime};
+
+    #[test]
+    fn bare_urls_become_links() {
+        assert_eq!(autolink("Ready at helm://review/warp-20. It covers"), "Ready at [helm://review/warp-20](<helm://review/warp-20>). It covers");
+        assert_eq!(autolink("see (https://x.dev/a_b), ok"), "see ([https://x.dev/a\\_b](<https://x.dev/a_b>)), ok");
+        assert_eq!(autolink("helm://artifact/helm/x?v=2:"), "[helm://artifact/helm/x?v=2](<helm://artifact/helm/x?v=2>):");
+    }
+
+    #[test]
+    fn code_and_existing_links_stay() {
+        for md in [
+            "`helm://review/a-1` here",
+            "```\nhttps://x.dev\n```\n",
+            "    https://x.dev\n",
+            "[Review](helm://review/a-1) and [https://x.dev](https://x.dev) <https://x.dev>",
+        ] {
+            assert_eq!(autolink(md), md);
+        }
+    }
 
     #[test]
     fn only_web_and_mailto_links_open() {
