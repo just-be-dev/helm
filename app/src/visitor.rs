@@ -1,12 +1,12 @@
 //! The needs-you visitor (design "The agent walks onto the screen", v2): while Helm.app is not
 //! frontmost, an agent whose needs-you item is new walks in from the right edge of the primary
-//! screen, sits near the bottom-right corner and idles (`avatar::side::IDLE`) until the item is answered, parked or
+//! screen, sits near the bottom-right corner and idles (`avatar::walk::IDLE`) until the item is answered, parked or
 //! dismissed, then stands and walks off.
 //!
 //! - **Who** (`lineup.rs`): the trigger and line-up rules (new, unparked, unseen; held while Helm
 //!   is in front; three characters, then a +N pill).
 //! - **What** (`stage.rs`): one window's content, the frames derived at runtime from the agent's
-//!   real sprite (`avatar/side.rs`).
+//!   real sprite (`avatar/walk.rs`).
 //! - **Where** (here): each character has its own small transparent overlay on the primary
 //!   display's work area (above the Dock, below the menu bar), so no large area blocks clicks.
 //!   While it walks, its window is the strip it walks along and passes every click through; once

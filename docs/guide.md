@@ -2315,9 +2315,9 @@ Closing the window does not quit the app (⌘Q does; the Dock icon brings the wi
 ### Visitors on screen
 
 When an agent gets a new needs-you item while Helm.app is not frontmost, that agent's pixel
-character walks in from the right edge of the main screen, sits in the bottom-right corner (above
-the Dock) and waits: it breathes, blinks now and then and glances out of the screen at you. It
-stays until the item is answered, parked or dismissed, then walks off.
+character walks in from the right edge of the main screen, facing you the whole time, sits in the
+bottom-right corner (above the Dock) and waits: it breathes, looks to each side and blinks now and
+then. It stays until the item is answered, parked or dismissed, then walks off.
 
 - Up to three sit in line; more show as a **+N** pill, which opens the oldest of them.
 - Hover: a bubble with the agent's name and the item. Click: Helm comes forward on the item (the
@@ -2329,8 +2329,8 @@ stays until the item is answered, parked or dismissed, then walks off.
   fade in and out in place.
 - **Settings → Notifications → Visitors on screen** (default on), stored as `visitors` in
   `app.notificationsOff`.
-- The idle is `IDLE` in `app/src/avatar/side.rs` (`breathe`); `HELM_APP_VISITOR_IDLE=hop` (a hop
-  on arrival, then still) or `fidget` (taps a foot, looks around) tries the others.
+- The idle is `IDLE` in `app/src/avatar/walk.rs` (`breathe`); `HELM_APP_VISITOR_IDLE=hop` (a hop
+  on arrival, then still) or `fidget` (taps a foot, looks from side to side) tries the others.
 
 ### Context menus in the app
 

@@ -7,8 +7,8 @@
 //! loop clock (`Cycle`): no view rebuilds, a few repaints a second while the window paints, and
 //! the first frame alone under reduced motion.
 
-pub mod side;
 mod sprite;
+pub mod walk;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
