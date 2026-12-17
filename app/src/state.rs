@@ -177,6 +177,8 @@ pub struct App {
     pub settings: crate::settings::Settings,
     /// Desktop notifications (`notify.rs`).
     pub notifier: crate::notify::Notifier,
+    /// The needs-you visitors on the desktop (`visitor.rs`).
+    pub visitors: crate::visitor::Visitors,
     /// Sound effects (`sound.rs`).
     pub sounds: crate::sound::Sounds,
     /// Settings → Profiles, also read by the agent pane (`profiles.rs`).
@@ -263,6 +265,7 @@ impl Default for App {
         App {
             client: None,
             notifier: Default::default(),
+            visitors: Default::default(),
             #[cfg(test)]
             calls: Default::default(),
             link: Link::Connecting { detail: String::new() },
@@ -753,6 +756,7 @@ impl App {
                 }
                 s.reorder_agents(false);
                 s.notify_status();
+                s.visitors_status();
                 s.reattach_runs();
             }
             if std::mem::take(&mut s.status_again) {
@@ -1523,6 +1527,7 @@ impl App {
     /// Open the answer panel on one item (the user clicked it).
     pub fn open_need(&mut self, agent_id: &str, item_id: &str) {
         self.need = Some(crate::needs::Panel::new(agent_id, item_id));
+        self.visitors.lineup.opened(&crate::visitor::lineup::key(agent_id, item_id));
         self.acted();
     }
 

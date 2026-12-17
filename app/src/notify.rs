@@ -34,6 +34,8 @@ pub const BATCH: Duration = Duration::from_secs(3);
 const BODY_MAX: usize = 180;
 /// The `all` entry of `app.notificationsOff`: the master switch.
 pub const ALL: &str = "all";
+/// The `visitors` entry: the needs-you visitors on the desktop are off ("Visitors on screen").
+pub const VISITORS: &str = "visitors";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -234,6 +236,12 @@ impl Notifier {
 
     pub fn set_off(&mut self, off: impl IntoIterator<Item = String>) {
         self.off = off.into_iter().collect();
+    }
+
+    /// The needs-you visitors on the desktop ("Visitors on screen"; `visitor.rs`), apart from
+    /// the banners' master switch.
+    pub fn visitors_on(&self) -> bool {
+        !self.off.contains(VISITORS)
     }
 
     pub fn master_on(&self) -> bool {
@@ -495,6 +503,7 @@ impl App {
             r.notifications_off = off.clone();
         }
         self.store_notifications_off(off);
+        self.visitors_setting();
     }
 }
 

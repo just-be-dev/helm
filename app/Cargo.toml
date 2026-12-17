@@ -37,9 +37,9 @@ portable-pty = "0.9"
 nix = { version = "0.28", default-features = false, features = ["term", "signal", "process"] }
 
 # Which app opens `.command` files (the user's default terminal), via NSWorkspace's safe bindings
-# (the app forbids unsafe code). Both are already in the tree through Rune's winit.
+# (the app forbids unsafe code); the needs-you visitors' Spaces and Reduce Motion (`visitor.rs`). Both are already in the tree through Rune's winit.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSApplication", "NSResponder"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSApplication", "NSResponder", "NSWindow", "NSAccessibility"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL", "NSUserDefaults"] }
 # The annotations' screenshot: the app's own window through CoreGraphics, which needs no Screen
 # Recording permission (`markup::window_image`). Also in the tree already (objc2-app-kit).

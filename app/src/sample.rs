@@ -4757,3 +4757,53 @@ pub fn ribbon_two_open(s: &mut App) {
     ribbon_two(s);
     s.ribbon_open = true;
 }
+
+/// The needs-you visitors (`visitor.rs`), drawn in the window instead of their own overlays.
+fn visitors(s: &mut App, n: usize, more: usize, hover: bool) {
+    use crate::visitor::{
+        lineup::Need,
+        stage::{Look, Stage},
+    };
+    let people = [
+        ("warp", "Merge the overlay spike into main? CI is green and the review guide is up."),
+        ("scout", "Which display should the visitors use when the laptop lid is closed?"),
+        ("bark", "Approve: npm publish --tag next"),
+    ];
+    let mut stages: Vec<Stage> = people[..n]
+        .iter()
+        .enumerate()
+        .map(|(i, (name, text))| {
+            let need = Need {
+                agent_id: (*name).into(),
+                item_id: format!("n{i}"),
+                agent: (*name).into(),
+                text: (*text).into(),
+                spec: crate::avatar::Spec::named(name),
+            };
+            let mut st = Stage::new(None, need, Look::Sit);
+            st.hover = hover && i == 0;
+            st
+        })
+        .collect();
+    if more > 0
+        && let Some(first) = stages.first()
+    {
+        stages.push(Stage::new(None, first.need.clone(), Look::Pill { more }));
+    }
+    s.visitors.scene = Some(stages);
+}
+
+/// One agent needs you: it sits in the corner and waits.
+pub fn visitor_one(s: &mut App) {
+    visitors(s, 1, 0, false);
+}
+
+/// Three in line and two more behind the pill.
+pub fn visitor_three_more(s: &mut App) {
+    visitors(s, 3, 2, false);
+}
+
+/// The pointer over the first: its bubble and ×.
+pub fn visitor_bubble(s: &mut App) {
+    visitors(s, 2, 0, true);
+}

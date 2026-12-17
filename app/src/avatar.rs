@@ -8,6 +8,7 @@
 //! the first frame alone under reduced motion.
 
 mod sprite;
+pub mod walk;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -243,7 +244,7 @@ type StopsEntry = ((u32, u32), &'static [(f32, f32)]);
 
 /// Opacity stops that show a layer in the steps of `mask` of an `n`-step loop (leaked once per
 /// pair: a handful).
-fn stops(n: u32, mask: u32) -> &'static [(f32, f32)] {
+pub(crate) fn stops(n: u32, mask: u32) -> &'static [(f32, f32)] {
     static STOPS: Mutex<Vec<StopsEntry>> = Mutex::new(Vec::new());
     let mut all = STOPS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, s)) = all.iter().find(|(k, _)| *k == (n, mask)) {

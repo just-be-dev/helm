@@ -81,6 +81,7 @@ mod thread_compose;
 mod ui;
 mod video;
 mod view;
+mod visitor;
 
 use std::sync::Arc;
 
@@ -492,6 +493,9 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("markup-bottom-left", sample::markup_bottom_left).size(1920, 1050),
     scene("markup-ask-waiting", sample::markup_ask_waiting).size(1180, 760),
     scene("markup-ask-answer", sample::markup_ask_answer).size(1180, 760),
+    scene("visitor-one", sample::visitor_one).size(640, 360),
+    scene("visitor-three-more", sample::visitor_three_more).size(640, 360),
+    scene("visitor-bubble", sample::visitor_bubble).size(640, 360),
 ];
 
 /// Rune's `(name, builder)` view of `SCENE_DEFS`.
@@ -541,7 +545,14 @@ fn main() {
     };
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     // Holding ⌥ while annotating lifts the catcher so clicks reach the app (`markup.rs`).
-    let mut app = rune::App::new(spec).chrome(chrome).on_quit(on_quit).on_modifiers(|s: &mut App, mods, _| markup::on_modifiers(s, mods));
+    // Closing the window keeps the app running (⌘Q quits; the Dock icon reopens it), so the
+    // needs-you visitors (`visitor.rs`) still come with no window open.
+    let mut app = rune::App::new(spec)
+        .chrome(chrome)
+        .keep_running()
+        .on_quit(on_quit)
+        .on_focus(|s: &mut App, focused, _| s.visitors_focus(focused))
+        .on_modifiers(|s: &mut App, mods, _| markup::on_modifiers(s, mods));
     if let Some(item) = reload_menu_item() {
         app = app.menu_item(item);
     }
@@ -566,6 +577,7 @@ fn main() {
     app = app.on_window(|w: &rune::WindowHandle| markup::set_window(w.window_number()));
     let handle = app.handle();
     let image_handle = handle.clone();
+    let visitor_handle = handle.clone();
     app.init(move || {
         let mut s = App::default();
         // Headless runs (snapshots, scripts) draw sample scenes and never touch helmd, unless
@@ -615,6 +627,11 @@ fn main() {
             if !rune::tooling::is_headless() {
                 let to_ui = notify::install(to_ui.clone());
                 s.notifier.set_wake(to_ui);
+                s.visitors.set_app(visitor_handle);
+                if let Some(n) = std::env::var("HELM_APP_VISITORS_DEMO").ok().and_then(|v| v.parse().ok()) {
+                    let leave = std::env::var("HELM_APP_VISITORS_DEMO_LEAVE").ok().and_then(|v| v.parse().ok());
+                    s.visitors_demo(n, leave);
+                }
             }
             s.client = Some(Client::start(paths, to_ui, App::on_link, App::on_notification));
         }
