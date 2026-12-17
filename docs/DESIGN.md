@@ -1234,6 +1234,12 @@ Only helmd writes there, like the rest of Helm state.
   the browser as a `file://` URL, a folder in Finder, Markdown, text and images with their
   default app, anything else revealed; a failure is a note above the document. Chat and feed
   Markdown have no base, so their relative links stay inert.
+- Images in a markdown artifact (`app/src/doc_images.rs`): `![alt](helm://artifact/<agentId>/<id>)`
+  (`?v=<n>` pins a version) embeds an image or SVG artifact through `artifact.get`, and a relative
+  path to an image file embeds it through `artifact.resolveLink`; the app decodes the file at the
+  path helmd returns, fits it to the column and opens it in the lightbox on a click. Any other
+  source, or one that does not load, is a placeholder with the alt text. The `artifact_publish`
+  tool description tells agents to embed images this way.
 - `output.add { threadId?, path, title? }` → `{ file }`: a thread declares a file it produced.
   Agent and threads, their own thread only. Publishes `output.added { agentId, threadId, file }`.
 - `output.list { agentId?, threadId? }` → `{ files }`: newest first, each with `bytes` and

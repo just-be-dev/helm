@@ -159,6 +159,8 @@ pub struct Panel {
     /// A markdown artifact's relative links helmd resolved: destination → absolute path (or why
     /// not), for their tooltips (`doc_links.rs`).
     pub links: crate::doc_links::Resolved,
+    /// A markdown artifact's embedded images that loaded, by source (`doc_images.rs`).
+    pub images: crate::doc_images::Embeds,
     /// Why the last relative link clicked did not open, shown above the document.
     pub link_note: Option<String>,
     /// A video artifact's player (`video.rs`).
@@ -352,6 +354,7 @@ impl App {
         panel.notes = Default::default();
         panel.decisions = Default::default();
         panel.links = Default::default();
+        panel.images = Default::default();
         panel.link_note = None;
         // A live app plays the mp4; headless runs show the poster.
         let keep = panel.video.as_ref().is_some_and(|v| v.path == got.path);
@@ -362,6 +365,7 @@ impl App {
         panel.got = Some(got);
         if let Some((target, text)) = prefetch {
             s.prefetch_doc_links(&target, &text);
+            s.load_doc_images(&target, &text);
         }
         s.load_comments();
         s.load_decisions();
@@ -786,7 +790,7 @@ pub fn body(s: &App, k: &Kit, p: &Panel) -> El {
             let segs = crate::decide::panel_segments(p);
             let doc = col().key(crate::annotate::DOC_KEY).w_full().on_selection_change(|s: &mut App, change, _| s.on_doc_selection(change));
             let doc = if segs.is_empty() {
-                let md = crate::diagram_zoom::zoomable(crate::doc_links::markdown(shown.to_string(), p), s, k, "")
+                let md = crate::diagram_zoom::zoomable(crate::doc_links::markdown(shown.to_string(), p, k), s, k, "")
                     .selectable(true)
                     .highlights(crate::find::highlights(s, k, shown, comments));
                 doc.child(md.build(k))

@@ -78,14 +78,16 @@ pub fn file_url(path: &str) -> String {
 }
 
 /// Markdown for a panel's document: relative links resolve against the artifact (see the module
-/// docs), the rest behave as in [`crate::links::markdown`]. A plain file has no artifact, so its
+/// docs), images embed (`doc_images.rs`), the rest behave as in [`crate::links::markdown`]. A plain file has no artifact, so its
 /// relative links stay inert.
-pub fn markdown(src: impl Into<String>, p: &Panel) -> Markdown {
+pub fn markdown(src: impl Into<String>, p: &Panel, k: &Kit) -> Markdown {
     let Some(target) = p.target.clone() else { return crate::links::markdown(src) };
     let known = p.links.clone();
-    Markdown::new(src).on_link(move |s: &mut App, url| s.open_doc_link(&target, url)).link_help(move |url| match is_relative(url) {
-        true => Some(known.get(url).cloned().unwrap_or_else(|| format!("{url} (next to the document the publisher wrote)"))),
-        false => crate::links::help(url),
+    crate::doc_images::wire(Markdown::new(src), p, k).on_link(move |s: &mut App, url| s.open_doc_link(&target, url)).link_help(move |url| {
+        match is_relative(url) {
+            true => Some(known.get(url).cloned().unwrap_or_else(|| format!("{url} (next to the document the publisher wrote)"))),
+            false => crate::links::help(url),
+        }
     })
 }
 
@@ -130,7 +132,7 @@ pub fn open_resolved(r: &ArtifactResolveLinkResult) {
     }
 }
 
-fn resolve_params(target: &Target, href: &str) -> serde_json::Value {
+pub(crate) fn resolve_params(target: &Target, href: &str) -> serde_json::Value {
     let mut params = json!({ "agentId": target.agent_id, "id": target.id, "href": href });
     if let Some(v) = target.version {
         params["version"] = json!(v);
@@ -139,7 +141,7 @@ fn resolve_params(target: &Target, href: &str) -> serde_json::Value {
 }
 
 /// The panel, when it still shows `target`.
-fn panel_on<'a>(s: &'a mut App, target: &Target) -> Option<&'a mut Panel> {
+pub(crate) fn panel_on<'a>(s: &'a mut App, target: &Target) -> Option<&'a mut Panel> {
     s.artifacts.panel.as_mut().filter(|p| p.target.as_ref() == Some(target))
 }
 
