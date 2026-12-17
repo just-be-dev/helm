@@ -160,3 +160,73 @@ fn find_covers_text_not_pictures() {
     rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().show_source = true);
     rt.update(|s, _| assert!(s.find_open(), "its source does"));
 }
+
+/// In the review, ⌘F searches every section: stepping crosses groups, reaches a group "Hide
+/// reviewed" hides (opening its collapsed file), wraps to the overview; Esc closes find first,
+/// then the review.
+#[test]
+fn review_find_steps_across_groups() {
+    let mut s = App::default();
+    crate::sample::review_group(&mut s);
+    let cart = "e2e/cart.spec.ts#3a4b5c6d";
+    let r = s.review.as_mut().unwrap();
+    r.hunks.insert(
+        cart.into(),
+        serde_json::from_value(serde_json::json!({ "id": cart, "path": "e2e/cart.spec.ts", "oldStart": 18, "newStart": 18,
+            "lines": ["-  await page.waitForTimeout(500);", "+  await waitForFrame(page, \"payment\");"] }))
+        .unwrap(),
+    );
+    r.got.as_mut().unwrap().state.reviewed_hunks.push(cart.into());
+    r.hide_reviewed = true;
+    let mut rt = Runtime::new(s, crate::view::view, (1600.0, 1000.0), Env::new(true, 1.0));
+    rt.on_key = Some(crate::on_key);
+    settle(&mut rt);
+    assert!(!rt.state.review.as_ref().unwrap().steps().contains(&crate::review::Step::Group("cart".into())), "cart is hidden");
+
+    rt.key(cmd('f', false));
+    settle(&mut rt);
+    assert!(rt.find("find-bar").is_some());
+    let asked = rt.state.calls.borrow().iter().any(|c| c.0 == "review.get" && c.1["hunks"].as_array().is_some_and(|h| h.len() == 12));
+    assert!(asked, "the lockfile hunks not loaded yet are asked for");
+    rt.paste("waitFor");
+    settle(&mut rt);
+    // The overview's one, retry's two, wait's five, cart's two; typing stays on the group shown.
+    assert_eq!(count(&rt), "2 of 10 · checkout.ts");
+    let step = |rt: &Runtime<App>| rt.state.review.as_ref().unwrap().step.clone();
+    assert_eq!(step(&rt), crate::review::Step::Group("retry".into()));
+    assert!(rt.find(&match_key(1)).is_some() && rt.find(&match_key(2)).is_some());
+
+    let go = |rt: &mut Runtime<App>, ev: KeyEvent| {
+        rt.key(ev);
+        settle(rt);
+        rt.state.find.current().unwrap()
+    };
+    go(&mut rt, cmd('g', false));
+    assert_eq!(go(&mut rt, cmd('g', false)), 3);
+    assert_eq!(step(&rt), crate::review::Step::Group("wait".into()), "into the next group");
+    assert_eq!(count(&rt), "4 of 10 · frames.ts");
+    assert!(rt.find(&match_key(3)).is_some() && rt.find(&match_key(1)).is_none());
+
+    for _ in 0..5 {
+        go(&mut rt, cmd('g', false));
+    }
+    assert_eq!(rt.state.find.current(), Some(8));
+    let r = rt.state.review.as_ref().unwrap();
+    assert_eq!(r.step, crate::review::Step::Group("cart".into()), "a hidden group is gone to");
+    assert!(r.expanded.contains("e2e/cart.spec.ts"), "its reviewed file opened");
+    assert!(rt.find(&match_key(8)).is_some(), "and the match drawn");
+
+    assert_eq!(go(&mut rt, cmd('g', false)), 9);
+    assert_eq!(go(&mut rt, cmd('g', false)), 0, "wraps");
+    assert_eq!(step(&rt), crate::review::Step::Overview);
+    assert!(rt.find(&match_key(0)).is_some(), "the overview's match is highlighted");
+    assert_eq!(go(&mut rt, cmd('g', true)), 9, "and back");
+
+    rt.key(key(Key::Escape, Mods::default()));
+    settle(&mut rt);
+    assert!(!rt.state.find.open && rt.state.review.is_some(), "Esc closes find first");
+    assert!(rt.find(&match_key(9)).is_none());
+    rt.key(key(Key::Escape, Mods::default()));
+    settle(&mut rt);
+    assert!(rt.state.review.is_none(), "then the review");
+}

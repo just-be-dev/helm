@@ -90,7 +90,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if markup::on_key(s, ev) {
         return true;
     }
-    // ⌘F, ⌘G, ⇧⌘G and Esc in the artifact panel's document (`find.rs`); unclaimed elsewhere.
+    // ⌘F, ⌘G, ⇧⌘G and Esc in the review or the artifact panel's document (`find.rs`); unclaimed elsewhere.
     if s.find_key(ev, tx) {
         return true;
     }
@@ -183,8 +183,8 @@ fn markup_menu_item() -> Option<MenuItem<App>> {
     Some(MenuItem::new("Annotate UI", |s: &mut App, _| s.markup_toggle()).id("annotate-ui").menu("View").key_equivalent(key).keys_first())
 }
 
-/// Edit › Find (⌘F), Find Next (⌘G), Find Previous (⇧⌘G): in the artifact panel's document
-/// (`find.rs`). `keys_first`: a field or `on_key` sees the chord first; the item only runs if
+/// Edit › Find (⌘F), Find Next (⌘G), Find Previous (⇧⌘G): in the open review, else the
+/// artifact panel's document (`find.rs`). `keys_first`: a field or `on_key` sees the chord first; the item only runs if
 /// nothing took it, and does nothing when the panel shows nothing to search.
 fn find_menu_items() -> Vec<MenuItem<App>> {
     let item = |title: &str, id: &str, key: &str, f: fn(&mut App, &mut Tx)| -> Option<MenuItem<App>> {
@@ -358,6 +358,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact", sample::artifact),
     scene("review", sample::review).size(1600, 1000),
     scene("review-group", sample::review_group).size(1600, 1000),
+    scene("review-find", sample::review_find).size(1600, 1000),
     scene("review-full", sample::review_full).size(1600, 1000),
     scene("review-range", sample::review_range).size(1600, 1000),
     scene("review-comment", sample::review_comment).size(1600, 1000),

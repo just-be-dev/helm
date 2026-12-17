@@ -203,7 +203,7 @@ mod tests {
     fn finds_plain_text_with_and_without_case() {
         let t = "Wait for wait, WAİT";
         assert_eq!(find_in(t, "wait", false), [0..4, 9..13]);
-        assert_eq!(find_in(t, "Wait", true), [0..4]);
+        assert_eq!(find_in(t, "Wait", true), vec![0..4]);
         assert_eq!(find_in("aaaa", "aa", false), [0..2, 2..4]);
         assert!(find_in(t, "", false).is_empty());
     }

@@ -3536,6 +3536,16 @@ pub fn review_sticky(s: &mut App) {
     review_open(s, crate::review::Step::Group("wait".into()));
 }
 
+/// ⌘F in the review: "waitFor" highlighted in the diff (on added and removed lines), the second
+/// match current, the counter naming its file.
+pub fn review_find(s: &mut App) {
+    review_open(s, crate::review::Step::Group("wait".into()));
+    s.find.open = true;
+    s.find.field = rune::TextEdit::new("waitFor");
+    s.find.field.focused = true;
+    s.find.current = 3;
+}
+
 /// Syntax colours and word changes: a TypeScript hunk and a Rust one (with a block comment
 /// opened before the change) in one group.
 pub fn review_syntax(s: &mut App) {

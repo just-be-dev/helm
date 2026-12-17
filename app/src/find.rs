@@ -189,16 +189,25 @@ fn doc_highlight(k: &Kit, current: bool, i: usize) -> Highlight {
     h.key(match_key(i))
 }
 
+/// A review match on the section on screen: its index, ranges and spot.
+type Here = (usize, Vec<Range<usize>>, Spot);
+
 /// The open review's matches, with the bar open on a query: `(index, ranges, spot)` of those on
 /// the section on screen, and the current match.
-fn review_found(s: &App, r: &Review) -> Option<(Vec<(usize, Vec<Range<usize>>, Spot)>, Option<usize>)> {
+fn review_found(s: &App, r: &Review) -> Option<(Vec<Here>, Option<usize>)> {
     let f = &s.find;
     if !f.open || f.query().is_empty() {
         return None;
     }
     let found = f.matches_in_review(r);
-    let here =
-        found.matches.iter().zip(&found.spots).enumerate().filter(|(_, (_, sp))| sp.step == r.step).map(|(i, (m, sp))| (i, m.clone(), sp.clone())).collect();
+    let here = found
+        .matches
+        .iter()
+        .zip(&found.spots)
+        .enumerate()
+        .filter(|(_, (_, sp))| sp.step == r.step)
+        .map(|(i, (m, sp))| (i, m.clone(), sp.clone()))
+        .collect();
     Some((here, f.current_of(found.matches.len())))
 }
 
@@ -365,11 +374,8 @@ pub fn bar(s: &App, k: &Kit) -> Option<El> {
     if let Some(p) = place(s).filter(|_| target == Target::Review) {
         label = format!("{label} · {p}");
     }
-    let count = text(label)
-        .key("find-count")
-        .font(k.ty.small)
-        .color(if has || f.query().is_empty() { k.c.text_faint } else { k.c.danger.icon })
-        .nowrap();
+    let count =
+        text(label).key("find-count").font(k.ty.small).color(if has || f.query().is_empty() { k.c.text_faint } else { k.c.danger.icon }).nowrap();
     let field = TextInput::new(&f.field)
         .label(if target == Target::Review { "Find in review" } else { "Find in document" })
         .placeholder("Find")
