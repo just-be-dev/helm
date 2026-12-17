@@ -73,6 +73,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     let k = rune_theme_opencode::kit(cx.system_dark());
     crate::crash::observe(s);
+    if let Some(stages) = &s.visitors.scene {
+        return crate::visitor::scene_view(stages, k, cx.window_size());
+    }
     let mut layer = Vec::new();
     // An expanded conversation takes the main area's place (`fullscreen.rs`); the side panel
     // keeps only an artifact or review opened beside it.

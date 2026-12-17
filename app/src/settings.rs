@@ -224,6 +224,7 @@ impl App {
             self.reorder_agents(true);
         }
         self.notifier.set_off(result.notifications_off.iter().cloned());
+        self.visitors_setting();
         self.sounds.enabled = result.sounds.as_deref() != Some("off");
         self.sounds.volume = crate::sound::Volume::from_setting(result.sound_volume.as_deref().unwrap_or("medium"));
         self.sounds.map = result.sound_map.clone();
@@ -738,7 +739,17 @@ fn notifications_view(s: &App, k: &Kit) -> El {
                 .key(format!("settings-notify-{}", kind.key())),
         );
     }
-    c.child(kinds)
+    c.child(kinds).child(
+        Checkbox::new(n.visitors_on())
+            .label("Visitors on screen")
+            .description(
+                "When an agent needs you and Helm is in the background, its character walks onto your screen and waits in the \
+                 bottom-right corner. Not over full-screen apps; Focus modes are not read.",
+            )
+            .on_toggle(|s: &mut App| s.toggle_notifications(crate::notify::VISITORS))
+            .build(k)
+            .key("settings-visitors"),
+    )
 }
 
 /// Sound: effects on or off, and their volume (a dropdown).
