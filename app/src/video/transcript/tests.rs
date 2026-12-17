@@ -142,9 +142,9 @@ fn labels_of_transcript_marks() {
     let s = panel();
     let v = video(&s);
     let m = v.transcript_mark(2, 3, "x".into(), None).unwrap();
-    assert_eq!(crate::video::mark_label(&m), "0:03.20–0:07.30 · lines 3–4 · logo-reveal · transcript");
+    assert_eq!(crate::video::mark_label(&m, 30.0), "0:03.20–0:07.30 · lines 3–4 · logo-reveal · transcript");
     let m = v.transcript_mark(3, 3, "x".into(), Some("y".into())).unwrap();
-    assert_eq!(crate::video::mark_label(&m), "0:05.60–0:07.30 · line 4 · logo-reveal · edit");
+    assert_eq!(crate::video::mark_label(&m, 30.0), "0:05.60–0:07.30 · line 4 · logo-reveal · edit");
 }
 
 /// Wide and expanded: the transcript is a column right of the video; narrow (and in the side

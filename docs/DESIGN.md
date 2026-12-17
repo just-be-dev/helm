@@ -1166,7 +1166,12 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
   readout): a click on the frame makes a point comment, a dragged box a region, a ⇧-drag on the
   timeline a range; each new one sends the exact frame (decoded from the mp4, mark drawn on) as
   its snapshot. Comments of the version show as pins, boxes and timeline ticks; cards show the
-  poster and duration. With a transcript (`app/src/video/transcript.rs`) a "Transcript ·
+  poster and duration. The timeline draws the scenes as faintly tinted segments with a hairline gap;
+  hovering it shows a card (`4 · Security boundaries`, the time, a thumbnail decoded per 2 s bucket
+  after a 90 ms rest, cached). The speed button next to Play cycles 1× 1.25× 1.5× 2× 0.75× (`<` `>`
+  climb a ladder), kept for the session; the frame number is time × the manifest's fps (not the
+  player's `minFrameDuration`, a timescale tick); older comments' numbers are recomputed from `t`.
+  With a transcript (`app/src/video/transcript.rs`) a "Transcript ·
   Comments" pane lists its lines by scene with their times: beside the expanded video from 860 pt
   wide (`SIDE_MIN_W`), under the player otherwise (capped at 340 pt so the player stays in view).
   A press on a line seeks to it; while playing the line on screen is highlighted and kept in view

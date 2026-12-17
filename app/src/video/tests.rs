@@ -57,7 +57,7 @@ fn marks_carry_time_frame_and_scene() {
 fn labels_and_frames() {
     let v = video();
     let m = ArtifactVideoMark { t: 12.43, frame: 373.0, region: Some(VideoRegion { x: 0.1, y: 0.1, w: 0.2, h: 0.2 }), ..Default::default() };
-    assert_eq!(mark_label(&m), "0:12.43 · frame 373 · region");
+    assert_eq!(mark_label(&m, 30.0), "0:12.43 · frame 373 · region");
     let fd = v.frame_duration();
     assert!(on_frame(&m, 12.43, fd));
     assert!(!on_frame(&m, 12.43 + fd, fd));
@@ -244,4 +244,97 @@ fn a_card_seeks_to_its_comment() {
     s.artifacts.panel.as_mut().unwrap().video.as_mut().unwrap().seek(0.0);
     s.comment_show(&id, &mut Tx::default());
     assert_eq!(s.artifacts.panel.as_ref().unwrap().video.as_ref().unwrap().now(), 8.0);
+}
+
+fn scenes() -> Vec<VideoScene> {
+    let sc = |id: &str, name: &str, start: f64, end: f64| VideoScene { id: id.into(), name: name.into(), start, end, ..Default::default() };
+    vec![sc("intro", "Intro", 0.0, 2.0), sc("sec", "Security boundaries", 2.0, 6.0), sc("bad", "Backwards", 8.0, 7.0), sc("late", "", 9.0, 40.0)]
+}
+
+#[test]
+fn scene_spans_follow_the_manifest_and_the_duration() {
+    let spans = scene_spans(&scenes(), 10.0, 200.0);
+    assert_eq!(spans, vec![(0, 0.0, 40.0), (1, 40.0, 120.0), (3, 180.0, 200.0)], "backwards scenes make none; the last is cut at the end");
+    assert!(scene_spans(&scenes(), 0.0, 200.0).is_empty());
+    assert!(scene_spans(&scenes(), 10.0, 0.0).is_empty());
+}
+
+#[test]
+fn the_hover_finds_the_scene_at_the_pointer() {
+    let mut v = Video { scenes: scenes(), ..video() };
+    assert_eq!(v.scene_index_at(0.0), Some(0));
+    assert_eq!(v.scene_index_at(2.0), Some(1), "a boundary belongs to the scene that starts there");
+    assert_eq!(v.scene_index_at(6.5), None);
+    assert_eq!(hover_title(&v.scenes, 3.0).as_deref(), Some("2 · Security boundaries"));
+    assert_eq!(hover_title(&v.scenes, 9.5).as_deref(), Some("4 · late"), "no name: the id");
+    assert_eq!(hover_title(&v.scenes, 6.5), None);
+    v.hover_at(100.0, 200.0);
+    assert_eq!(v.hover.as_ref().map(|h| h.t), Some(5.0));
+    v.hover_at(1000.0, 200.0);
+    assert_eq!(v.hover.as_ref().map(|h| h.t), Some(10.0), "clamped to the clip");
+}
+
+#[test]
+fn thumbnails_are_cached_by_time_bucket() {
+    assert_eq!(thumb_bucket(0.0, 10.0), 0);
+    assert_eq!(thumb_bucket(1.99, 10.0), 0);
+    assert_eq!(thumb_bucket(2.0, 10.0), 1);
+    assert_eq!(thumb_bucket(99.0, 10.0), 5, "clamped to the clip");
+    assert_eq!(thumb_time(0, 10.0), 1.0);
+    assert!(thumb_time(5, 10.0) < 10.0, "never past the last frame");
+}
+
+#[test]
+fn speed_cycles_and_climbs() {
+    let mut order = vec![1.0];
+    for _ in 0..5 {
+        order.push(next_speed(*order.last().unwrap()));
+    }
+    assert_eq!(order, vec![1.0, 1.25, 1.5, 2.0, 0.75, 1.0]);
+    assert_eq!(next_speed(1.1), 1.0, "an unknown speed restarts the cycle");
+    assert_eq!(ladder_speed(1.0, true), 1.25);
+    assert_eq!(ladder_speed(1.0, false), 0.75);
+    assert_eq!(ladder_speed(2.0, true), 2.0);
+    assert_eq!(ladder_speed(0.5, false), 0.5);
+    assert_eq!(
+        (speed_label(1.0), speed_label(1.25), speed_label(0.75), speed_label(1.5)),
+        ("1×".into(), "1.25×".into(), "0.75×".into(), "1.5×".into())
+    );
+    let mut v = video();
+    assert_eq!(v.rate(), 1.0);
+    v.cycle_speed();
+    assert_eq!(v.rate(), 1.25);
+    v.nudge_speed(true);
+    assert_eq!(v.rate(), 1.5);
+    v.set_speed(1.0);
+}
+
+#[test]
+fn the_clock_advances_at_the_chosen_rate() {
+    assert_eq!(clock_after(10.0, 2.0, 1.0, 60.0), 12.0);
+    assert_eq!(clock_after(10.0, 2.0, 2.0, 60.0), 14.0);
+    assert_eq!(clock_after(10.0, 2.0, 0.75, 60.0), 11.5);
+    assert_eq!(clock_after(59.0, 2.0, 2.0, 60.0), 60.0, "held at the end");
+}
+
+#[test]
+fn the_frame_number_is_a_frame_not_a_timescale_tick() {
+    // minFrameDuration of a 30 fps mp4 with a 15360 timescale: one tick (the bug's cause).
+    let tick = 1.0 / 15360.0;
+    assert_eq!(frame_duration_of(30.0, true, Some(tick)), 1.0 / 30.0, "the manifest's rate wins");
+    assert_eq!(frame_duration_of(30.0, false, Some(tick)), 1.0 / 30.0, "a tick is not a frame");
+    assert_eq!(frame_duration_of(30.0, false, Some(1.0 / 25.0)), 1.0 / 25.0, "a real rate from the player counts");
+    let v = Video { fps_known: true, ..video() };
+    assert_eq!(v.frame_at(177.71), 5331);
+    assert_eq!(v.frame_at(47.93), 1437);
+}
+
+#[test]
+fn old_frame_numbers_are_read_from_their_time() {
+    let m = |t: f64, frame: f64| ArtifactVideoMark { t, frame, ..Default::default() };
+    assert_eq!(mark_frame(&m(177.71, 2729589.0), 30.0), 5331, "saved as ticks: recomputed from t");
+    assert_eq!(mark_frame(&m(47.93, 736246.0), 30.0), 1437);
+    assert_eq!(mark_frame(&m(10.0, 600.0), 60.0), 600, "a good number is kept");
+    assert_eq!(mark_frame(&m(10.0, 600.0), 0.0), 600, "no rate: as saved");
+    assert_eq!(mark_label(&m(177.71, 2729589.0), 30.0), "2:57.71 · frame 5331 · frame");
 }

@@ -2434,6 +2434,15 @@ fn sample_video(s: &mut App) -> crate::protocol::Artifact {
     a
 }
 
+/// [`artifact_video_full`] with the pointer on the timeline at 5.0 s (the "Logo reveal" scene) and
+/// the speed at 1.5×: the hover card, the scene segments and the speed button.
+pub fn artifact_video_hover(s: &mut App) {
+    artifact_video_full(s);
+    let v = s.artifacts.panel.as_mut().and_then(|p| p.video.as_mut()).unwrap();
+    v.speed = 1.5;
+    v.hover_at(5.0 / 12.0 * 700.0, 700.0);
+}
+
 /// The full-screen video: [`artifact_video`] expanded.
 pub fn artifact_video_full(s: &mut App) {
     artifact_video(s);

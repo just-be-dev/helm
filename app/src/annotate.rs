@@ -1296,7 +1296,7 @@ fn passage(k: &Kit, a: &ArtifactCommentAnchor, muted: bool) -> El {
 pub(crate) fn new_card(k: &Kit, composer: &Composer, key: &str) -> El {
     let what = match (&composer.anchor, &composer.video) {
         (Some(a), _) => passage(k, a, false),
-        (None, Some(m)) => crate::video::mark_line(k, m, false),
+        (None, Some(m)) => crate::video::mark_line(k, m, false, 0.0),
         (None, None) => ui::line(text("On the whole document").key("comment-quote").font(k.ty.small).color(k.c.text_muted)),
     };
     frame(k, key.to_string(), true, false).shadow(4.0, 14.0, rune::oklcha(0.0, 0.0, 0.0, 0.25)).child(what).child(composer_fields(k, composer))
@@ -1346,7 +1346,9 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
         card = card.child(passage(k, a, muted));
     }
     if let Some(m) = &cm.video {
-        card = card.child(crate::video::mark_line(k, m, muted));
+        // The panel's video says the rate that corrects a frame number saved before the fix.
+        let fps = s.artifacts.panel.as_ref().and_then(|p| p.video.as_ref()).map_or(0.0, |v| v.fps);
+        card = card.child(crate::video::mark_line(k, m, muted, fps));
     }
     if let Some(c) = editing {
         return card.child(composer_fields(k, c));
