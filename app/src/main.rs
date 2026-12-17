@@ -310,6 +310,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("recent", sample::recent),
     scene("tasks", sample::tasks),
     scene("task-sheet", sample::task_sheet),
+    scene("task-mark-done", sample::task_mark_done),
     scene("long-tasks", sample::long_tasks),
     scene("dialog", sample::dialog),
     scene("offline", sample::offline),

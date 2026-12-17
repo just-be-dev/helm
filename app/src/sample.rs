@@ -3370,6 +3370,14 @@ pub fn task_sheet(s: &mut App) {
     s.open_task("board", "board-8");
 }
 
+/// "Mark done" open under a reported task's row, its outcome prefilled from the thread's last
+/// reply; the other open rows show their own "Mark done", the cancelled one that never ran "Reopen".
+pub fn task_mark_done(s: &mut App) {
+    tasks(s);
+    s.tasks.show_done.insert("board".into());
+    s.open_done("board", "board-3");
+}
+
 /// Long titles, briefs, branch names and errors in the Tasks section and the sheet.
 pub fn long_tasks(s: &mut App) {
     tasks(s);
