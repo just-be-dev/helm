@@ -37,7 +37,9 @@
 //! - **Diff lines** are painted as diffs.com paints them (`review/paint.rs`): syntax colours by
 //!   the file's language on added, removed and unchanged lines, and the changed words of a
 //!   replaced line on a stronger wash; painted once per hunk and kept (`Review::painted`).
+//! - **Find** (⌘F): the bar searches the whole review, hidden sections too (`review/find.rs`).
 
+pub mod find;
 mod paint;
 
 use std::cell::RefCell;
@@ -281,9 +283,11 @@ impl Review {
         out
     }
 
-    /// Hunks the section draws, less those of reviewed files when "Hide reviewed" is on.
+    /// Hunks the section draws, less those of reviewed files when "Hide reviewed" is on (a
+    /// reviewed file opened again stays).
     pub fn visible_hunks<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
-        ids.into_iter().filter(|h| !(self.hide_reviewed && self.hunk_path(h).is_some_and(|p| self.file_reviewed(&p)))).collect()
+        let hidden = |p: String| self.file_reviewed(&p) && !self.expanded.contains(&p);
+        ids.into_iter().filter(|h| !(self.hide_reviewed && self.hunk_path(h).is_some_and(hidden))).collect()
     }
 
     /// High-risk groups not marked reviewed: what the soft gate warns about.
@@ -686,6 +690,9 @@ impl App {
             r.step = Step::Overview;
         }
         self.review_load_hunks();
+        if self.find.open {
+            self.review_find_load();
+        }
     }
 
     /// A guide was published: fetch the newest version and offer it (never shown by itself).
@@ -712,31 +719,7 @@ impl App {
     fn review_load_hunks(&mut self) {
         let Some(r) = self.review.as_mut() else { return };
         let want: Vec<String> = r.shown_hunks(&r.step).into_iter().filter(|h| !r.hunks.contains_key(h) && !r.loading.contains(h)).collect();
-        if want.is_empty() {
-            return;
-        }
-        r.loading.extend(want.iter().cloned());
-        let id = r.thread_id.clone();
-        let mut params = json!({ "threadId": id, "hunks": want });
-        if let Some(h) = &r.head {
-            params["head"] = json!(h);
-        }
-        self.call("review.get", params, move |s, _, reply| {
-            let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
-            for h in &want {
-                r.loading.remove(h);
-            }
-            match reply {
-                Ok(v) => {
-                    let got: ReviewGetResult = serde_json::from_value(v).unwrap_or_default();
-                    for h in got.hunks {
-                        r.painted.get_mut().remove(&h.id);
-                        r.hunks.insert(h.id.clone(), h);
-                    }
-                }
-                Err(e) => r.error = Some(e.message),
-            }
-        });
+        self.review_load(want);
     }
 
     pub fn review_go(&mut self, step: Step) {
@@ -1520,7 +1503,7 @@ fn pane(s: &App, k: &Kit, r: &Review, inset: f32) -> El {
         };
         return pane.child(col().w_full().px(12.0).child(body));
     };
-    pane = pane.child(meta(s, k, r, g));
+    pane = pane.child(meta(s, k, r, g)).children(crate::find::bar(s, k));
     let wide = panel_width(s, r) >= RAIL_MIN_PANEL;
     let scroll = col()
         .key(format!("review-scroll-{}", step_key(&r.step)))
@@ -1816,7 +1799,8 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
         Step::Overview => {
             c = c.child(text("Overview").font(k.ty.body_medium).color(k.c.text_strong));
             if !g.overview.trim().is_empty() {
-                c = c.child(crate::links::markdown(g.overview.clone()).selectable(true).build(k).key("review-overview"));
+                let found = crate::find::review_overview_highlights(s, k, r);
+                c = c.child(crate::links::markdown(g.overview.clone()).selectable(true).highlights(found).build(k).key("review-overview"));
             } else {
                 c = c.child(faint(k, "The guide has no overview."));
             }
@@ -2015,7 +1999,7 @@ fn next_row(k: &Kit, r: &Review, id: &str) -> El {
 
 /// One hunk: path and stats, the thread's note, the diff (or its excerpt while loading), its
 /// comments and the line comments under their lines.
-fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
+fn hunk(s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
     let sk = r.skeleton_hunk(id);
     let hid = id.to_string();
     let head_id = id.to_string();
@@ -2052,6 +2036,7 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
             // An edited draft's composer is drawn in place of its card (`comment_card`), not here.
             let composing =
                 r.composer.as_ref().filter(|c| c.editing.is_none() && c.anchor.hunk_id.as_deref() == Some(id) && c.anchor.start_line.is_some());
+            let mut found = crate::find::review_line_highlights(s, k, r, id);
             let mut placed = vec![false; line_comments.len()];
             let mut composer_placed = false;
             let mut body = col().w_full().py(2.0);
@@ -2059,7 +2044,7 @@ fn hunk(_s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
                 let commented = line_comments.iter().any(|cm| anchor_covers(&cm.anchor, lines, i))
                     || composing.is_some_and(|cp| anchor_covers(&cp.anchor, lines, i));
                 let spans = painted.paint.get(i).map(|p| pal.spans(l.mark, p, l.text.len())).unwrap_or_default();
-                body = body.child(diff_row(k, r, id, i, l, spans, commented));
+                body = body.child(diff_row(k, r, id, i, l, spans, found.remove(&i).unwrap_or_default(), commented));
                 for (j, cm) in line_comments.iter().enumerate() {
                     if !placed[j] && anchor_end_index(&cm.anchor, lines) == Some(i) {
                         placed[j] = true;
@@ -2185,7 +2170,9 @@ fn file_head(k: &Kit, r: &Review, id: &str, comment_key: &str) -> El {
     c
 }
 
-fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine, spans: Vec<rune::Span>, commented: bool) -> El {
+/// One diff line; `found`: find's highlights on it.
+#[allow(clippy::too_many_arguments)]
+fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine, spans: Vec<rune::Span>, found: Vec<rune::TextHighlight>, commented: bool) -> El {
     let picked = r.selection.as_ref().is_some_and(|s| s.hunk == hunk && s.from <= i && i <= s.to);
     let (fill, mark_color) = match l.mark {
         '+' => (Some(k.c.success.bg), k.c.success.icon),
@@ -2209,8 +2196,14 @@ fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine, spans: Vec<
         .child(num(l.new))
         .child(text(l.mark.to_string()).font(k.ty.mono).color(mark_color).w(10.0))
         .child(
-            ui::para(text(if l.text.is_empty() { " ".to_string() } else { l.text.clone() }).font(k.ty.mono).color(k.c.text_base).spans(spans))
-                .grow(1.0),
+            ui::para(
+                text(if l.text.is_empty() { " ".to_string() } else { l.text.clone() })
+                    .font(k.ty.mono)
+                    .color(k.c.text_base)
+                    .spans(spans)
+                    .text_highlights(found),
+            )
+            .grow(1.0),
         );
     if picked {
         line = line.fill(k.c.info.bg).border_sides([0.0, 0.0, 0.0, 2.0], k.c.info.icon);
