@@ -430,13 +430,15 @@ fn a_conversation_expands_to_the_main_area() {
 fn video_composer_stays_in_the_window() {
     type Setup = fn(&mut App);
     let setups: [(&str, Setup); 5] = [
-            ("full", crate::sample::artifact_video_full), ("chat", crate::sample::artifact_video_chat), ("notes", crate::sample::artifact_video_full_notes),
-            ("transcript", crate::sample::artifact_video_transcript_comments),
-            ("drafts", |s| {
-                crate::sample::artifact_video_transcript_drafts(s);
-                s.artifacts.panel.as_mut().unwrap().video.as_mut().unwrap().transcript.tab = crate::video::transcript::Tab::Comments;
-            }),
-        ];
+        ("full", crate::sample::artifact_video_full),
+        ("chat", crate::sample::artifact_video_chat),
+        ("notes", crate::sample::artifact_video_full_notes),
+        ("transcript", crate::sample::artifact_video_transcript_comments),
+        ("drafts", |s| {
+            crate::sample::artifact_video_transcript_drafts(s);
+            s.artifacts.panel.as_mut().unwrap().video.as_mut().unwrap().transcript.tab = crate::video::transcript::Tab::Comments;
+        }),
+    ];
     for (name, setup) in setups {
         for (w, h) in [(1180.0, 739.0), (1180.0, 600.0), (1920.0, 1050.0)] {
             let mut s = App::default();
