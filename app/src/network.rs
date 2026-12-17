@@ -1,20 +1,18 @@
-//! "Retry now" while helmd is offline (docs/DESIGN.md "Offline"): the footer's refresh button next
-//! to "Offline: waiting for the network", and the inspector's Retry now on a thread that waits for
+//! "Retry now" while helmd is offline (docs/DESIGN.md "Offline"): the status ribbon's Retry now
+//! (`ribbon.rs`, "No network"), and the inspector's Retry now on a thread that waits for
 //! the network. Both call `network.retry`: helmd checks at once instead of on its backoff and, when
 //! the network answers, resumes the waiting threads without their resume backoff.
 //!
-//! While the call runs the footer line says "Offline: checking the network…" with a spinner. A check that finds the network
-//! still down leaves one faint line under the offline line ("Checked: still offline"), shown while
+//! While the call runs the ribbon says "No network · checking…". A check that finds the network
+//! still down leaves one faint line in the ribbon's details ("Checked: still offline"), shown while
 //! that same offline spell lasts. When it is back, `network.changed` (and the reply) clear the
 //! offline line, so there is nothing more to say.
 
-use rune::{El, Icon, col, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Spinner};
+use rune::Icon;
 use serde_json::{Value, json};
 
 use crate::protocol::NetworkStatus;
 use crate::state::App;
-use crate::ui;
 
 /// A circular arrow: check again.
 pub(crate) static REFRESH: Icon = Icon {
@@ -98,46 +96,6 @@ impl App {
         let n = self.offline()?;
         self.network_retry.note.as_ref().filter(|note| note.since == n.since)
     }
-}
-
-/// The footer's offline block: the line, the refresh button (or "Checking…"), and the last
-/// check's note. `None` while online.
-pub fn footer(s: &App, k: &Kit) -> Option<El> {
-    let n = s.offline()?;
-    let mut help = "Helm checks again with backoff; held messages and stopped runs go on when the network is back.".to_string();
-    if let Some(e) = &n.error {
-        help = format!("{e}\n{help}");
-    }
-    let checking = s.network_retry.checking;
-    let words = if checking { "Offline: checking the network…" } else { "Offline: waiting for the network" };
-    let mut line = row()
-        .w_full()
-        .gap(4.0)
-        .center_y()
-        .child(text(words).key("network-offline").font(k.ty.small).color(k.c.warning.icon).help(help).truncate().grow(1.0).shrink());
-    line = if checking {
-        // Where the button was, so nothing moves: the spinner (the line says "checking").
-        line.child(
-            row().key("network-checking").w(24.0).h(24.0).center_y().justify_center().child(Spinner::new().size(10.0).color(k.c.icon_muted).build(k)),
-        )
-    } else {
-        line.child(
-            IconButton::new(&REFRESH)
-                .variant(IconButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .label("Retry now")
-                .help("Check the network now and resume what waits for it")
-                .on_press(|s: &mut App| s.retry_network(None))
-                .build(k)
-                .key("network-retry"),
-        )
-    };
-    let mut c = col().w_full().gap(2.0).child(line);
-    if let Some(note) = s.network_note() {
-        let ink = if note.error { k.c.danger.icon } else { k.c.text_faint };
-        c = c.child(ui::para(text(note.text.clone()).key("network-note").font(k.ty.small).color(ink).help(note.help.clone())));
-    }
-    Some(c)
 }
 
 #[cfg(test)]

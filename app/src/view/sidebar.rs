@@ -223,7 +223,8 @@ fn footer(s: &App, k: &Kit) -> El {
                 .help("Another profile's subscription allowance is nearly spent; the hover on the usage below has every profile")
         });
         status = status.child(row().grow(1.0).shrink().min_w(0.0).justify_end().children(warn));
-    } else {
+    } else if matches!(&s.link, Link::Connecting { detail } if detail.is_empty()) {
+        // Starting up: a dot and "connecting…". Anything longer-lived (stopped, failed, reconnecting) is the ribbon's.
         status = status.child(settings).child(
             row()
                 .key("helmd-status")
@@ -237,35 +238,12 @@ fn footer(s: &App, k: &Kit) -> El {
                 .child(dot(color))
                 .child(text(label).font(k.ty.small).color(k.c.text_muted).truncate()),
         );
+    } else {
+        status = status.child(settings.help(daemon_help));
     }
     let mut c = col().key("footer").w_full().gap(6.0).px(10.0).pt(6.0).pb(8.0).child(status);
-    if let Link::Failed { command, .. } = &s.link {
-        c = c.child(text(format!("Ran: {command}. Log: ~/.helm/run/helmd.log")).font(k.ty.small).color(k.c.text_faint).wrap_anywhere()).child(
-            Button::new("Retry")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut App| {
-                    if let Some(c) = &s.client {
-                        c.retry();
-                    }
-                })
-                .build(k)
-                .key("retry-helmd"),
-        );
-    }
-    // No network: one calm line and a retry button; Orchestrator and the threads wait and go on by themselves.
-    if let Some(offline) = crate::network::footer(s, k) {
-        c = c.child(offline);
-    }
-    // Status only when something is wrong: a provider login that stopped working.
-    if let Some(login) = crate::login_fix::footer(s, k) {
-        c = c.child(login);
-    }
-    // A helmd restart under way: "Restarting helmd: pausing 2 crew", then "…: resuming 2 threads".
-    if let Some(p) = s.status.as_ref().and_then(|st| st.daemon.pending_restart.as_ref()) {
-        // One line; the hover has the commits it waits to load and what it waits for.
-        c = c.child(text(p.line(crate::activity::now_ms())).key("restart-pending").font(k.ty.small).color(k.c.text_faint).truncate().help(p.help()));
-    } else if let Some(n) = s.status.as_ref().map(|st| st.daemon.resuming.len()).filter(|n| *n > 0) {
+    // A helmd restart that has paused the threads and now resumes them (a pending one is the ribbon's).
+    if let Some(n) = s.status.as_ref().map(|st| st.daemon.resuming.len()).filter(|n| *n > 0) {
         c = c.child(ui::para(
             text(format!("Restarting helmd: resuming {n} crew"))
                 .key("restart-resuming")
@@ -279,18 +257,12 @@ fn footer(s: &App, k: &Kit) -> El {
         let color = if error { k.c.danger.icon } else { k.c.text_muted };
         c = c.child(text(note).key("refresh-note").font(k.ty.small).color(color).wrap());
     }
-    if s.reload.ready {
-        let why = s.reload.waiting.unwrap_or("relaunching");
-        c = c.child(
-            text(format!("New build installed; relaunches when idle ({why})"))
-                .key("reload-pending")
-                .font(k.ty.small)
-                .color(k.c.warning.icon)
-                .truncate(),
-        );
-    }
     if s.status.is_some() {
         c = c.child(usage_glance(s, k));
+    }
+    // Last: the status ribbon, below the usage glance (`ribbon.rs`).
+    if let Some(r) = crate::ribbon::view(s, k) {
+        c = c.child(r);
     }
     c
 }
@@ -447,9 +419,15 @@ mod tests {
     #[test]
     fn disconnected_helmd_shows_a_labelled_status() {
         let mut s = App::default();
-        s.link = Link::Connecting { detail: "helmd is not answering".into() };
+        s.link = Link::Connecting { detail: String::new() };
         let (k, t) = keys(s);
         assert!(k.iter().any(|k| k == "helmd-status"));
-        assert!(t.iter().any(|t| t == "reconnecting…"), "{t:?}");
+        assert!(t.iter().any(|t| t == "connecting…"), "{t:?}");
+        // A longer outage is the ribbon's, not a second line in the footer.
+        let mut s = App::default();
+        s.link = Link::Connecting { detail: "helmd is not answering".into() };
+        let (k, t) = keys(s);
+        assert!(!k.iter().any(|k| k == "helmd-status") && k.iter().any(|k| k == "ribbon"));
+        assert!(t.iter().any(|t| t == "helmd offline · reconnecting"), "{t:?}");
     }
 }

@@ -2594,8 +2594,9 @@ app). A restart leaves your pauses alone: the thread is still paused afterwards.
 
 **What you see.** The terminal Orchestrator shows a quiet line when a restart is scheduled and when it
 starts pausing, and the footer reads `Restarting helmd: pausing 2 threads`. After the restart it
-says `helmd restarted; 1 thread(s) paused for it resume now (board-4).`. The app shows the same
-footer line under the sidebar's counts, then `Restarting helmd: resuming 2 threads` until their
+says `helmd restarted; 1 thread(s) paused for it resume now (board-4).`. The app shows it in the status ribbon
+at the bottom of the sidebar (`Restart pending · 2 crew`; a press shows what it waits for, the new code and
+`Restart now`), then the footer reads `Restarting helmd: resuming 2 threads` until their
 runs start again. Paused threads have a `paused` badge in the running strip, the agent's thread
 list and the thread view. `helm daemon status` prints the phase and what it waits for:
 
@@ -2655,7 +2656,7 @@ Helm.app, swaps the bundle and opens the new one, but not while the app says it 
 message is being sent, a dialog is open, a Settings field is unsaved, or you are typing (a
 non-empty draft that changed in the last 30 seconds). It waits up to 15 minutes, then gives up
 and the build counts as failed. The same rule holds when the app notices a new executable by
-itself (it looks every 3 seconds; then the sidebar footer says `New build installed; relaunches
+itself (it looks every 3 seconds; then the status ribbon says `Update ready` and, expanded, `New build installed; relaunches
 when idle (…)`). That watcher is on only when the app runs from an app bundle;
 `HELM_APP_RELOAD=1` turns it on for a `cargo run` build, `HELM_APP_RELOAD=0` off.
 

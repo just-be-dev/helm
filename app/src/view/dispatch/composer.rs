@@ -28,7 +28,7 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
     let mut actions = row().w_full().px(10.0).pb(8.0).gap(8.0).center_y();
     if let Some(err) = &s.attachments.error {
         actions = actions.child(text(err.clone()).key("composer-attach-error").font(k.ty.small).color(k.c.warning.icon).grow(1.0).shrink());
-    } else if let Some(err) = &s.dispatch_error {
+    } else if let Some(err) = s.dispatch_error.as_ref().filter(|_| !s.helmd_older()) {
         actions = actions.child(text(err.clone()).key("composer-error").font(k.ty.small).color(k.c.danger.icon).grow(1.0).shrink());
         if s.connected() && s.dispatch.status != "ready" {
             actions = actions.child(
