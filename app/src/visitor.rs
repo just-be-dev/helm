@@ -1,6 +1,6 @@
 //! The needs-you visitor (design "The agent walks onto the screen", v2): while Helm.app is not
 //! frontmost, an agent whose needs-you item is new walks in from the right edge of the primary
-//! screen, sits near the bottom-right corner, breathing and blinking, until the item is answered, parked or
+//! screen, sits near the bottom-right corner and idles (`avatar::side::IDLE`) until the item is answered, parked or
 //! dismissed, then stands and walks off.
 //!
 //! - **Who** (`lineup.rs`): the trigger and line-up rules (new, unparked, unseen; held while Helm
@@ -363,7 +363,11 @@ impl App {
                     w.doing = Doing::Sitting;
                     w.handle.set_placement(Some(area.seat(w.slot, false)));
                     w.handle.set_input(OverlayInput::Regions);
-                    w.handle.update(|s: &mut Stage, _| s.look = Look::Sit);
+                    w.handle.update(|s: &mut Stage, tx| {
+                        s.sit();
+                        // The idle's intro steps from the overlay's poll.
+                        tx.wake_after(std::time::Duration::ZERO);
+                    });
                 }
             }
         }

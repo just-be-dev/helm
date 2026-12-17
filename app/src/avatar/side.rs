@@ -3,7 +3,7 @@
 //!
 //! The head and torso are squeezed by the two centre columns (the face turns left, the head leads
 //! by a pixel), the legs become a walking or sitting pair in the outfit's own leg colour, and the
-//! sitting figure breathes and blinks. The design tool on the `helm-78` design branch
+//! sitting figure idles in one of the [`Idle`]s. The design tool on the `helm-78` design branch
 //! (`app/tools/walk_frames.rs`) drew the same frames with a flag; the flag was dropped.
 
 use super::sprite::{Pose, Rgba, S, Sprite, Traits, sprite};
@@ -16,11 +16,8 @@ pub const H: usize = 18;
 const OX: i32 = 2;
 const OY: i32 = 0;
 
-/// Frames in one walk cycle, and in the sitting idle.
+/// Frames in one walk cycle.
 pub const WALK_FRAMES: usize = 6;
-pub const SIT_FRAMES: usize = 3;
-/// The sitting idle's loop, frame by step: rest, breathe in (a pixel lower), rest, blink.
-pub const SIT_STEPS: [usize; 8] = [0, 0, 1, 1, 0, 0, 0, 2];
 
 const OL: Rgba = [14, 10, 22, 255];
 const SHOE: Rgba = [40, 34, 60, 255];
@@ -68,14 +65,35 @@ fn squeeze_x(x: usize) -> Option<usize> {
     }
 }
 
+/// Where the head looks: along the walk (the turn), back over the shoulder, or out of the screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Head {
+    Side,
+    Back,
+    Front,
+}
+
 /// The upper body (rows 0..=13, or 0..=15 for a robe) of the real render, squeezed, `dy` lower.
 fn body(c: &mut Canvas, f: &Sprite, dy: i32, robe: bool) {
+    body_with(c, f, dy, robe, Head::Side);
+}
+
+fn body_with(c: &mut Canvas, f: &Sprite, dy: i32, robe: bool, head: Head) {
     let rows = if robe { 16 } else { 14 };
     for (y, row) in f.px.iter().enumerate().take(rows) {
         for (x, p) in row.iter().enumerate().take(S) {
-            if let (Some(p), Some(nx)) = (*p, squeeze_x(x)) {
-                // The head (rows 0..=8: hat, hair, face) leads one pixel to the left: the turn.
-                let lead = if y <= 8 { -1 } else { 0 };
+            let Some(p) = *p else { continue };
+            // The head (rows 0..=8: hat, hair, face).
+            let (nx, lead) = match (y <= 8, head) {
+                // Leads one pixel to the left: the turn.
+                (true, Head::Side) => (squeeze_x(x), -1),
+                // Mirrored in its squeezed columns, leading right.
+                (true, Head::Back) => (squeeze_x(S - 1 - x), 1),
+                // The front render as it is, centred over the squeezed torso.
+                (true, Head::Front) => (Some(x), -1),
+                (false, _) => (squeeze_x(x), 0),
+            };
+            if let Some(nx) = nx {
                 c.put(OX + nx as i32 + lead, OY + y as i32 + dy, p);
             }
         }
@@ -136,12 +154,29 @@ pub fn walk(name: &str, seed: u64, t: &Traits, i: usize) -> Canvas {
     c
 }
 
-/// The sitting idle, frame `i` (of [`SIT_FRAMES`]): legs straight out to the left, arms down,
-/// the body a pixel lower as it breathes, or the eyes closed for a blink: a calm "still here".
-pub fn sit(name: &str, seed: u64, t: &Traits, i: usize) -> Canvas {
-    let (bob, blink) = SIT[i % SIT_FRAMES];
+/// One sitting frame: legs straight out to the left, arms down. The idles below are made of these.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sit {
+    Rest,
+    /// Breathing in: the body a pixel lower.
+    Breathe,
+    /// The eyes closed (the generator's own lids).
+    Blink,
+    /// A look out of the screen, at the person.
+    Glance,
+    /// A look back over the shoulder.
+    LookBack,
+    /// The front foot's toes up: a tap.
+    Tap,
+    /// Crouched for a hop, and in the air.
+    Crouch,
+    Air,
+}
+
+/// The sitting frame `pose`.
+pub fn sit(name: &str, seed: u64, t: &Traits, pose: Sit) -> Canvas {
     let mut f = sprite(name, seed, t, Pose::Rest);
-    if blink {
+    if pose == Sit::Blink {
         // The generator only blinks with an arm up: take its lids (the head pixels that differ
         // between the two raised-arm poses) onto the resting render.
         let (open, shut) = (sprite(name, seed, t, Pose::RightUp), sprite(name, seed, t, Pose::RightUpBlink));
@@ -153,28 +188,88 @@ pub fn sit(name: &str, seed: u64, t: &Traits, i: usize) -> Canvas {
             }
         }
     }
+    let head = match pose {
+        Sit::Glance => Head::Front,
+        Sit::LookBack => Head::Back,
+        _ => Head::Side,
+    };
+    // Sitting: the torso's bottom on row 15 (16 when lower, where the legs cover it); in the air,
+    // everything two rows up.
+    let (bob, lift) = match pose {
+        Sit::Breathe | Sit::Crouch => (1, 0),
+        Sit::Air => (0, 2),
+        _ => (0, 0),
+    };
     let mut c = Canvas::blank();
     let robe = t.body == "robe";
     let lc = leg_colour(&f);
     let mut added = vec![];
-    // Sitting: the torso's bottom on row 15 (16 while breathing in, where the legs cover it).
-    body(&mut c, &f, 2 + bob as i32, false);
+    body_with(&mut c, &f, 2 + bob - lift, false, head);
+    let ground = OY + 16 - lift;
     // The legs (or the robe's skirt, spread on the ground).
     let reach = if robe { 11 } else { 8 };
-    for x in 2..=reach {
-        c.put(OX + x, OY + 16, lc);
-        added.push((OX + x, OY + 16));
+    // At a tap the shin lifts a row and the shoe stands up on its heel.
+    let tap = pose == Sit::Tap;
+    for x in if tap { 1 } else { 2 }..=reach {
+        let y = if tap && x <= 3 { ground - 1 } else { ground };
+        c.put(OX + x, y, lc);
+        added.push((OX + x, y));
     }
-    for x in [1, 2] {
-        c.put(OX + x, OY + 16, SHOE);
-        added.push((OX + x, OY + 16));
+    let shoe: &[(i32, i32)] = if tap { &[(0, -1), (0, -2), (0, -3), (-1, -3)] } else { &[(1, 0), (2, 0)] };
+    for &(x, y) in shoe {
+        c.put(OX + x, ground + y, SHOE);
+        added.push((OX + x, ground + y));
     }
     c.outline_over(&added);
     c
 }
 
-/// The idle's frames: resting, breathing in, blinking.
-const SIT: [(bool, bool); SIT_FRAMES] = [(false, false), (true, false), (false, true)];
+/// A sitting idle: its frames, an intro played once on arrival, then a loop (indices into
+/// `frames`, one per step at `fps`). A loop of one frame is still.
+pub struct Idle {
+    pub name: &'static str,
+    pub frames: &'static [Sit],
+    pub intro: &'static [usize],
+    pub steps: &'static [usize],
+    pub fps: f32,
+}
+
+/// Breathing, now and then a blink and a look out of the screen at the person: calm, and the
+/// glance says "you". The default ([`IDLE`]).
+pub const BREATHE: Idle = Idle {
+    name: "breathe",
+    frames: &[Sit::Rest, Sit::Breathe, Sit::Glance, Sit::Blink],
+    intro: &[],
+    steps: &[0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 2, 2, 2, 2, 2, 0, 0, 1, 1, 0, 3, 0],
+    fps: 4.0,
+};
+
+/// A small hop on arrival, then still.
+pub const HOP: Idle = Idle { name: "hop", frames: &[Sit::Rest, Sit::Crouch, Sit::Air], intro: &[1, 2, 2, 1, 0, 1, 2, 1, 0], steps: &[0], fps: 8.0 };
+
+/// Impatient: tapping a foot, looking back and out of the screen.
+pub const FIDGET: Idle = Idle {
+    name: "fidget",
+    frames: &[Sit::Rest, Sit::Tap, Sit::LookBack, Sit::Glance],
+    intro: &[],
+    steps: &[0, 1, 0, 1, 0, 1, 0, 0, 2, 2, 2, 0, 3, 3, 3, 0],
+    fps: 4.0,
+};
+
+/// The idle the visitors use.
+pub const IDLE: Idle = BREATHE;
+
+/// The visitors' idle: [`IDLE`], or another by name in `HELM_APP_VISITOR_IDLE` (`breathe`, `hop`,
+/// `fidget`) to try them.
+pub fn idle() -> &'static Idle {
+    static ALL: [Idle; 3] = [BREATHE, HOP, FIDGET];
+    static DEFAULT: Idle = IDLE;
+    static PICK: std::sync::OnceLock<&'static Idle> = std::sync::OnceLock::new();
+    PICK.get_or_init(|| {
+        let name = std::env::var("HELM_APP_VISITOR_IDLE").unwrap_or_default();
+        ALL.iter().find(|i| i.name == name).unwrap_or(&DEFAULT)
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -216,31 +311,49 @@ mod tests {
                 assert_eq!(c.clipped, 0, "{name} walk {i} clipped");
                 assert!(count(&c) > 60, "{name} walk {i} is drawn");
             }
-            for i in 0..SIT_FRAMES {
-                let c = sit(&name, seed, &t, i);
-                assert_eq!(c.clipped, 0, "{name} sit {i} clipped");
-                assert!(count(&c) > 60, "{name} sit {i} is drawn");
+            for pose in ALL_SITS {
+                let c = sit(&name, seed, &t, pose);
+                assert_eq!(c.clipped, 0, "{name} sit {pose:?} clipped");
+                assert!(count(&c) > 60, "{name} sit {pose:?} is drawn");
             }
         }
     }
 
     #[test]
-    fn the_walk_moves_and_the_sitter_breathes_and_blinks() {
+    fn the_walk_moves_and_each_sitting_pose_shows() {
         for (name, seed, t) in cast() {
             let walks: Vec<Canvas> = (0..WALK_FRAMES).map(|i| walk(&name, seed, &t, i)).collect();
             assert!(walks.windows(2).all(|w| w[0] != w[1]), "{name}: each walk frame differs from the next");
-            let sits: Vec<Canvas> = (0..SIT_FRAMES).map(|i| sit(&name, seed, &t, i)).collect();
-            assert_ne!(sits[0], sits[1], "{name}: the body bobs");
-            assert_ne!(sits[1], sits[2]);
+            let rest = sit(&name, seed, &t, Sit::Rest);
+            // Blinking and glancing need eyes (shades, screens): the rest always differs.
+            for pose in [Sit::Breathe, Sit::LookBack, Sit::Tap, Sit::Crouch, Sit::Air] {
+                assert_ne!(rest, sit(&name, seed, &t, pose), "{name}: {pose:?} shows");
+            }
         }
     }
+
     #[test]
-    fn most_sitters_blink() {
-        // Shades and screens have no eyes to close; everyone else blinks.
+    fn most_sitters_blink_and_glance() {
         let cast = cast();
-        let blinks = cast.iter().filter(|(name, seed, t)| sit(name, *seed, t, 0) != sit(name, *seed, t, 2)).count();
-        assert!(blinks * 10 >= cast.len() * 7, "{blinks} of {} blink", cast.len());
+        for pose in [Sit::Blink, Sit::Glance] {
+            let n = cast.iter().filter(|(name, seed, t)| sit(name, *seed, t, Sit::Rest) != sit(name, *seed, t, pose)).count();
+            assert!(n * 10 >= cast.len() * 7, "{pose:?}: {n} of {}", cast.len());
+        }
     }
+
+    #[test]
+    fn the_idles_are_well_formed() {
+        for idle in [BREATHE, HOP, FIDGET] {
+            let n = idle.frames.len();
+            assert!(idle.steps.iter().chain(idle.intro).all(|&i| i < n), "{}: steps in range", idle.name);
+            // The loop is drawn as one layer per frame with opacity stops (a bit mask).
+            assert!(idle.steps.len() <= 32 && !idle.steps.is_empty(), "{}", idle.name);
+            assert_eq!(idle.frames[0], Sit::Rest, "{}: the still frame (reduced motion) is the rest", idle.name);
+            assert_eq!(idle.intro.last().copied().unwrap_or(0), 0, "{}: the intro ends at rest", idle.name);
+        }
+    }
+
+    const ALL_SITS: [Sit; 8] = [Sit::Rest, Sit::Breathe, Sit::Blink, Sit::Glance, Sit::LookBack, Sit::Tap, Sit::Crouch, Sit::Air];
 
     #[test]
     fn the_side_view_keeps_the_costume() {

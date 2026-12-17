@@ -2,9 +2,9 @@
 //! and ×, or the +N pill. Each runs in its own transparent overlay (`visitor.rs` places them);
 //! the same view draws the snapshot scenes.
 //!
-//! Walking redraws at [`WALK_FPS`] from the overlay's own poll; sitting draws its three idle
-//! frames (breathing, blinking) as stacked canvases stepped by rune's paced loop clock at [`IDLE_FPS`] (no rebuilds),
-//! and only the first one under reduced motion.
+//! Walking redraws at [`WALK_FPS`] from the overlay's own poll, and so does a sitting idle's intro
+//! (played once on arrival); the idle's loop draws its frames as stacked canvases stepped by
+//! rune's paced loop clock (no rebuilds), and only the first one under reduced motion.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -12,7 +12,7 @@ use std::time::Duration;
 use rune::{Color, Cursor, Cycle, El, Tx, col, el, row, text};
 use rune_kit::Kit;
 
-use crate::avatar::side::{self, Canvas, H, SIT_FRAMES, SIT_STEPS, W, WALK_FRAMES};
+use crate::avatar::side::{self, Canvas, H, Idle, W, WALK_FRAMES};
 use crate::state::App;
 
 use super::lineup::Need;
@@ -30,7 +30,6 @@ pub const PILL_H: f32 = 28.0;
 pub const SPEED: f32 = 150.0;
 const STEP_FPS: f32 = 10.0;
 const WALK_FPS: u64 = 30;
-const IDLE_FPS: f32 = 4.0;
 
 /// What a walk ends in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,13 +69,13 @@ pub struct Frames {
 }
 
 impl Frames {
-    pub fn of(n: &Need) -> Frames {
+    pub fn of(n: &Need, idle: &Idle) -> Frames {
         let (name, seed, t) = (&n.spec.name, n.spec.seed, &n.spec.traits);
         let walk: Vec<Canvas> = (0..WALK_FRAMES).map(|i| side::walk(name, seed, t, i)).collect();
         Frames {
             walk_left: walk.iter().map(|c| Rc::new(runs(c, false))).collect(),
             walk_right: walk.iter().map(|c| Rc::new(runs(c, true))).collect(),
-            sit: (0..SIT_FRAMES).map(|i| Rc::new(runs(&side::sit(name, seed, t, i), false))).collect(),
+            sit: idle.frames.iter().map(|&p| Rc::new(runs(&side::sit(name, seed, t, p), false))).collect(),
         }
     }
 }
@@ -140,12 +139,22 @@ pub struct Stage {
     pub t: f64,
     /// The walk ended and the app was told.
     pub arrived: bool,
+    /// How it sits ([`side::idle`]).
+    pub idle: &'static Idle,
+    /// Sitting down after a walk: the idle's intro plays first, from `sat` (the frame clock).
+    pub intro: bool,
+    sat: Option<f64>,
 }
 
 impl Stage {
     pub fn new(app: Option<rune::AppHandle<App>>, need: Need, look: Look) -> Stage {
-        let frames = Rc::new(Frames::of(&need));
-        Stage { app, key: need.key(), need, frames, look, hover: false, over: [false; 2], t: 0.0, arrived: false }
+        Stage::with_idle(app, need, look, side::idle())
+    }
+
+    pub fn with_idle(app: Option<rune::AppHandle<App>>, need: Need, look: Look, idle: &'static Idle) -> Stage {
+        let frames = Rc::new(Frames::of(&need, idle));
+        let key = need.key();
+        Stage { app, key, need, frames, look, hover: false, over: [false; 2], t: 0.0, arrived: false, idle, intro: false, sat: None }
     }
 
     pub fn walk(&mut self, from: f32, to: f32, then: Then) {
@@ -153,6 +162,20 @@ impl Stage {
         self.over = [false; 2];
         self.arrived = false;
         self.look = Look::walk(from, to, then);
+    }
+
+    /// Sits down where the walk ended; the idle's intro plays first.
+    pub fn sit(&mut self) {
+        self.look = Look::Sit;
+        self.intro = !self.idle.intro.is_empty();
+        self.sat = None;
+    }
+
+    /// The intro's frame now, while it plays.
+    fn intro_frame(&self) -> Option<usize> {
+        let sat = self.sat?;
+        let i = ((self.t - sat).max(0.0) * self.idle.fps as f64) as usize;
+        self.idle.intro.get(i).copied()
     }
 
     fn over(&mut self, what: Over, over: bool) {
@@ -180,9 +203,18 @@ impl Stage {
     }
 }
 
-/// The overlay's poll: step the walk and report its end.
+/// The overlay's poll: step the walk and report its end, and play the idle's intro.
 pub fn poll(s: &mut Stage, now: f64, tx: &mut Tx) -> bool {
     s.t = now;
+    if s.look == Look::Sit && s.intro {
+        s.sat.get_or_insert(now);
+        if s.intro_frame().is_some() {
+            tx.wake_after(Duration::from_millis((1000.0 / s.idle.fps) as u64));
+        } else {
+            s.intro = false;
+        }
+        return true;
+    }
     let Look::Walk { start, then, .. } = &mut s.look else { return false };
     if start.is_none() {
         *start = Some(now);
@@ -226,16 +258,18 @@ pub fn content(s: &Stage, k: &Kit) -> El {
 /// Sitting idle, with the bubble and × while hovered.
 fn sitting(s: &Stage, k: &Kit) -> El {
     let mut sprite = el().key("visitor-sprite").size(SPRITE_W, SPRITE_H);
-    for (j, f) in s.frames.sit.iter().enumerate() {
-        let mask = SIT_STEPS.iter().enumerate().filter(|&(_, &f)| f == j).fold(0, |m, (step, _)| m | 1 << step);
-        let cycle = Cycle {
-            period: SIT_STEPS.len() as f32 / IDLE_FPS,
-            phase: 0.0,
-            stops: crate::avatar::stops(SIT_STEPS.len() as u32, mask),
-            still: if j == 0 { 1.0 } else { 0.0 },
-            fps: IDLE_FPS,
-        };
-        sprite = sprite.child(frame(f).absolute(0.0, 0.0).cycle(cycle));
+    match s.intro.then(|| s.intro_frame()).flatten() {
+        Some(i) => sprite = sprite.child(frame(&s.frames.sit[i])),
+        None => {
+            for (j, l) in idle_layers(s.idle).into_iter().enumerate() {
+                let f = frame(&s.frames.sit[j]).absolute(0.0, 0.0);
+                match l {
+                    Some(cycle) => sprite = sprite.child(f.cycle(cycle)),
+                    None if j == 0 => sprite = sprite.child(f),
+                    None => {}
+                }
+            }
+        }
     }
     let sprite = sprite
         .role("button")
@@ -266,6 +300,24 @@ fn sitting(s: &Stage, k: &Kit) -> El {
         root = root.child(b);
     }
     root.child(figure)
+}
+
+/// The idle loop's layers, one per frame: its opacity cycle, or none for a still loop (only the
+/// rest, drawn plain) and for a frame the loop never shows.
+fn idle_layers(idle: &Idle) -> Vec<Option<Cycle>> {
+    let n = idle.steps.len() as u32;
+    (0..idle.frames.len())
+        .map(|j| {
+            let mask = idle.steps.iter().enumerate().filter(|&(_, &f)| f == j).fold(0u32, |m, (step, _)| m | 1 << step);
+            (n > 1 && mask != 0).then(|| Cycle {
+                period: n as f32 / idle.fps,
+                phase: 0.0,
+                stops: crate::avatar::stops(n, mask),
+                still: if j == 0 { 1.0 } else { 0.0 },
+                fps: idle.fps,
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -375,9 +427,38 @@ mod tests {
     }
 
     #[test]
+    fn sitting_down_plays_the_intro_then_the_loop() {
+        static HOP: Idle = side::HOP;
+        let mut rt = Runtime::new(Stage::with_idle(None, need(), Look::Sit, &HOP), view, (SPRITE_W, SPRITE_H), Env::new(true, 1.0));
+        rt.poll = Some(poll);
+        rt.frame(0.0);
+        rt.state.sit();
+        assert!(rt.state.intro);
+        rt.frame(1.0 / 30.0);
+        let mut t = 0.0;
+        while rt.state.intro && t < 5.0 {
+            t += 1.0 / 30.0;
+            rt.frame(1.0 / 30.0);
+        }
+        assert!(!rt.state.intro, "the intro ends");
+        let expected = HOP.intro.len() as f64 / HOP.fps as f64;
+        assert!((t - expected).abs() < 0.2, "{t}s for {expected}s");
+    }
+
+    #[test]
+    fn idle_layers_cover_the_loop() {
+        for idle in [side::BREATHE, side::HOP, side::FIDGET] {
+            let layers = idle_layers(&idle);
+            assert_eq!(layers.len(), idle.frames.len());
+            let still = idle.steps.len() == 1;
+            assert_eq!(layers.iter().all(Option::is_none), still, "{}: a still loop has no cycles", idle.name);
+        }
+    }
+
+    #[test]
     fn frames_face_both_ways() {
-        let f = Frames::of(&need());
-        assert_eq!((f.walk_left.len(), f.walk_right.len(), f.sit.len()), (WALK_FRAMES, WALK_FRAMES, SIT_FRAMES));
+        let f = Frames::of(&need(), &side::IDLE);
+        assert_eq!((f.walk_left.len(), f.walk_right.len(), f.sit.len()), (WALK_FRAMES, WALK_FRAMES, side::IDLE.frames.len()));
         let mirror = |r: &Runs| {
             let mut v: Vec<_> = r.0.iter().map(|&(x, y, len, _)| (W as u8 - x - len, y, len)).collect();
             v.sort();
