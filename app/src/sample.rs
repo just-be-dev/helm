@@ -4383,17 +4383,26 @@ pub(crate) fn park(s: &mut App, agent_id: &str, item_id: &str, secs: i64) {
     agent.digest.needs_you.iter_mut().find(|i| i.id == item_id).expect("item").parked_at = Some(at);
 }
 
-/// The tray with one item parked: "2 need your call" counts the others, and a quiet "1 parked"
-/// link sits at the bottom of the tray (collapsed).
+/// The tray with one item parked: "2 need your call" counts the others and the parked one is not
+/// in the tray at all; it is on its agent's page, and a ring marks the agent's sidebar row.
 pub fn admiral_parked(s: &mut App) {
     admiral_busy(s);
     park(s, "billing", "n2", 2 * 3600 + 5 * 60);
 }
 
-/// The same, with the Parked list expanded: muted, how long parked, full actions plus Unpark.
-pub fn admiral_parked_open(s: &mut App) {
+/// The sidebar's marks: Board waits on you (yellow dot), Billing has only a parked item (ring),
+/// Ops waits and has one parked (ring behind the yellow dot), Mobile went quiet (grey dot).
+pub fn sidebar_marks(s: &mut App) {
     admiral_parked(s);
-    s.toggle_parked_open("tray");
+    // Billing: nothing runs, so the ring is its only mark.
+    let billing = s.status.as_mut().expect("status").agents.iter_mut().find(|a| a.agent_id == "billing").expect("billing");
+    billing.running = 0;
+    billing.agent_thread_state = "idle".into();
+    let ops = s.status.as_mut().expect("status").agents.iter_mut().find(|a| a.agent_id == "ops").expect("ops");
+    ops.digest
+        .needs_you
+        .push(serde_json::from_value(json!({ "id": "n3b", "text": "Rotate the staging deploy key?", "askedAt": "2026-11-24T17:00:00Z" })).unwrap());
+    park(s, "ops", "n3b", 3600);
 }
 
 /// An agent pane's Needs you with one item parked and its collapsed Parked subsection open.
