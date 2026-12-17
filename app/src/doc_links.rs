@@ -78,8 +78,8 @@ pub fn file_url(path: &str) -> String {
 }
 
 /// Markdown for a panel's document: relative links resolve against the artifact (see the module
-/// docs), images embed (`doc_images.rs`), the rest behave as in [`crate::links::markdown`]. A plain file has no artifact, so its
-/// relative links stay inert.
+/// docs), images embed (`doc_images.rs`), the rest behave as in [`crate::links::markdown`]. A
+/// plain file has no artifact, so its relative links stay inert.
 pub fn markdown(src: impl Into<String>, p: &Panel, k: &Kit) -> Markdown {
     let Some(target) = p.target.clone() else { return crate::links::markdown(src) };
     let known = p.links.clone();
