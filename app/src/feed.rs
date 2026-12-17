@@ -1024,8 +1024,6 @@ pub fn pane(s: &App, k: &Kit) -> El {
     pane = pane.children(crate::crash::strip(s, k, "crash-report"));
     // A provider login that stopped working: one card per profile and provider, with the fix.
     pane = pane.children(crate::login_fix::strips(s, k));
-    // Delivered tasks wait for the user's acceptance: a card each, like a needs-you item.
-    pane = pane.children(crate::tasks::delivered_cards(s, k));
     if let Some(strip) = pinned(s, k) {
         pane = pane.child(strip);
     }
@@ -2079,11 +2077,12 @@ fn lines_view(s: &App, k: &Kit, l: &Lines, open: bool, offset: i64) -> El {
 pub fn pinned(s: &App, k: &Kit) -> Option<El> {
     // Parked items are not here: they live in their agent's pane (`view/agent.rs`).
     let list: Vec<_> = needs::entries(s.agent_digests()).into_iter().filter(|n| !n.parked()).collect();
-    if list.is_empty() {
+    let delivered = crate::tasks::delivered_list(s);
+    if list.is_empty() && delivered.is_empty() {
         return None;
     }
     let now = needs::now();
-    let open = list.iter().filter(|n| !n.answered()).count();
+    let open = list.iter().filter(|n| !n.answered()).count() + delivered.len();
     let mut c = col().key("needs").role("group").label("Needs you").w_full().gap(2.0).px(10.0).py(6.0);
     if !list.is_empty() {
         let mut title = vec![if open > 0 { format!("{open} need{} your call", if open == 1 { "s" } else { "" }) } else { String::new() }];
@@ -2110,6 +2109,9 @@ pub fn pinned(s: &App, k: &Kit) -> Option<El> {
     }
     for n in &list {
         c = c.child(tray_row(s, k, n, now));
+    }
+    for (agent_id, name, t) in &delivered {
+        c = c.child(delivered_row(s, k, agent_id, name, t, now));
     }
     let tint = if open > 0 { k.c.warning.icon.alpha(0.45) } else { k.c.border_weak };
     // Capped: with many open items the strip scrolls instead of pushing the feed away.
@@ -2232,7 +2234,7 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         acts = acts.child(row().w(TOGGLE_SLOT_W));
     }
     // A doc's open decisions (`artifact:<id>`): cancel the plan from here too (`decide.rs`).
-    if let Some(aid) = crate::decide::decision_item_artifact(&n.item.id) {
+    if let Some(aid) = crate::decide::decision_item_artifact(&n.item.id).filter(|_| wide(s, DROP_CANCEL_BELOW_W)) {
         let (c2, a2, title) = (cid.clone(), aid.to_string(), crate::decide::decision_item_title(&n.item.text).to_string());
         acts = acts.child(
             small_button("Cancel plan", ButtonVariant::GhostMuted)
@@ -2265,7 +2267,7 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
                 .key(format!("{key}-agent"))
                 .center_y()
                 .shrink()
-                .min_w(0.0)
+                .min_w(TRAY_NAME_MIN_W)
                 .on_press({
                     let (c2, i2) = (cid.clone(), iid.clone());
                     move |s: &mut App| s.toggle_need_expanded(&c2, &i2)
@@ -2280,7 +2282,9 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
                     move |s: &mut App| s.toggle_need_expanded(&c2, &i2)
                 }),
         )
-        .children(n.item.thread_id.as_deref().filter(|t| is_work_thread(t)).map(|t| thread_chip(k, format!("{key}-chip"), t)))
+        .children(
+            n.item.thread_id.as_deref().filter(|t| is_work_thread(t) && wide(s, DROP_CHIP_BELOW_W)).map(|t| thread_chip(k, format!("{key}-chip"), t)),
+        )
         .child(header_actions(format!("{key}-icons")).children(link).children(thread).children(talk));
     // One line when the tray is wide enough for the question next to its answers (the question
     // takes what is left, at least TRAY_QUESTION_MIN_W); narrower, the answers wrap under it.
@@ -2290,7 +2294,7 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         .flex_wrap()
         .gap(8.0)
         .center_y()
-        .child(head.w(TRAY_QUESTION_MIN_W).grow(1.0).shrink().min_w(0.0))
+        .child(head.w(TRAY_QUESTION_MIN_W).grow(1.0).shrink().min_w(TRAY_HEAD_MIN_W))
         .child(acts.flex_wrap().shrink().min_w(0.0).child(waited.w(if parked { 96.0 } else { 56.0 }).justify_end()));
     let mut r = col().key(key.clone()).w_full().gap(4.0).px(6.0).py(2.0).radius(6.0).hover_group().hover_fill(k.c.surface_raised_hover).child(header);
     if expanded {
@@ -2301,6 +2305,99 @@ fn tray_row(s: &App, k: &Kit, n: &needs::Need<'_>, now: i64) -> El {
         }
         if let Some(e) = quiet.and_then(|p| p.error.clone()) {
             r = r.child(ui::para(text(e).key(format!("{key}-error")).font(k.ty.small).color(k.c.danger.icon)).pl(20.0));
+        }
+    }
+    r
+}
+
+/// A delivered task as a tray row: ◆ (blue, not the ⚑ flag), the agent, the title, the task chip,
+/// ↗ Open, Accept, Request changes…, the chevron and its age. The outcome and the Request-changes
+/// field are in the expanded body, so the collapsed row is one line.
+pub(crate) fn delivered_row(s: &App, k: &Kit, agent_id: &str, agent_name: &str, t: &crate::protocol::TaskInfo, now: i64) -> El {
+    let tid = t.task.id.clone();
+    let key = format!("delivered-{tid}");
+    let outcome = t.task.outcome.as_deref().map(str::trim).filter(|o| !o.is_empty());
+    let changes = crate::tasks::changes_form(s, k, &key, agent_id, &tid);
+    let expandable = outcome.is_some();
+    let expanded = changes.is_some() || (expandable && s.need_expanded(agent_id, &tid));
+    let toggle = {
+        let (c2, i2) = (agent_id.to_string(), tid.clone());
+        move |s: &mut App| s.toggle_need_expanded(&c2, &i2)
+    };
+    let open_url = crate::tasks::delivered_url(s, agent_id, &tid);
+    let open = {
+        let (url, t2) = (open_url.clone(), tid.clone());
+        small_button("↗ Open", ButtonVariant::GhostMuted)
+            .help(if open_url.is_some() { "Open what it delivered" } else { "Open its thread" })
+            .on_press(move |s: &mut App| match &url {
+                Some(url) => s.open_link_expanded(url),
+                None => s.open_thread(&t2),
+            })
+            .build(k)
+            .key(format!("{key}-open"))
+    };
+    let roomy = wide(s, DROP_CANCEL_BELOW_W);
+    let head = row()
+        .gap(8.0)
+        .center_y()
+        .child(text("◆").key(format!("{key}-mark")).font(k.ty.small_medium).color(k.c.info.icon).w(12.0))
+        .child(
+            text(agent_name.to_string())
+                .key(format!("{key}-agent"))
+                .font(k.ty.small_medium)
+                .color(k.c.text_base)
+                .truncate()
+                .min_w(TRAY_NAME_MIN_W)
+                .max_w(110.0)
+                .shrink(),
+        )
+        .child(
+            ui::line(text(t.task.title.clone()).key(format!("{key}-text")).help(t.task.title.clone()).font(k.ty.small).color(k.c.text_base))
+                .grow(1.0)
+                .on_press(toggle.clone()),
+        )
+        .children((wide(s, DROP_CHIP_BELOW_W)).then(|| thread_chip(k, format!("{key}-chip"), &tid)))
+        .children(roomy.then(|| header_actions(format!("{key}-icons")).child(open.clone())));
+    // Narrow: Open wraps down with the buttons so the title keeps its room.
+    let mut acts = row().gap(6.0).center_y().children((!roomy).then_some(open)).children(crate::tasks::delivery_list(s, k, &key, agent_id, &tid));
+    acts = acts.child(if expandable {
+        icon_action(if expanded { &glyphs::CHEVRON_UP } else { &glyphs::CHEVRON_DOWN }, if expanded { "Less" } else { "Details" }, "The outcome")
+            .on_press(toggle)
+            .build(k)
+            .key(format!("{key}-expand"))
+    } else {
+        row().w(TOGGLE_SLOT_W)
+    });
+    let secs = crate::activity::secs_since(Some(&t.task.updated_at), now);
+    let age = text(secs.map(crate::activity::waited).unwrap_or_default())
+        .key(format!("{key}-waited"))
+        .font(k.ty.small)
+        .color(secs.map_or(k.c.text_faint, |secs| waited_ink(k, secs)));
+    let header = row()
+        .w_full()
+        .flex_wrap()
+        .gap(8.0)
+        .center_y()
+        .child(head.w(TRAY_QUESTION_MIN_W).grow(1.0).shrink().min_w(TRAY_HEAD_MIN_W))
+        .child(acts.flex_wrap().shrink().min_w(0.0).child(age.w(56.0).justify_end()));
+    let mut r = col()
+        .key(key.clone())
+        .role("group")
+        .label(format!("{agent_name} delivered {}", t.task.title))
+        .w_full()
+        .gap(4.0)
+        .px(6.0)
+        .py(2.0)
+        .radius(6.0)
+        .hover_group()
+        .hover_fill(k.c.surface_raised_hover)
+        .child(header);
+    if expanded {
+        if let Some(o) = outcome {
+            r = r.child(ui::para(text(o.to_string()).key(format!("{key}-outcome")).font(k.ty.small).color(k.c.text_muted)).pl(20.0));
+        }
+        if let Some(f) = changes {
+            r = r.child(col().w_full().pl(20.0).child(f));
         }
     }
     r
@@ -2437,6 +2534,20 @@ fn answered_row(k: &Kit, n: &needs::Need<'_>, key: &str, now: i64, link: Option<
 
 /// The width a tray row's question keeps before its answers wrap under it.
 const TRAY_QUESTION_MIN_W: f32 = 280.0;
+
+/// The least a row's head (marker, agent, title) is squeezed to: past it the controls wrap under
+/// it, so the name and the title never vanish (the title truncates instead).
+const TRAY_HEAD_MIN_W: f32 = 170.0;
+/// The least the agent name and the title keep inside the head.
+const TRAY_NAME_MIN_W: f32 = 40.0;
+/// Narrower windows drop the lower-priority controls: the thread chip first, then Cancel plan.
+const DROP_CHIP_BELOW_W: f32 = 640.0;
+const DROP_CANCEL_BELOW_W: f32 = 520.0;
+
+/// The window is at least `w` wide (0 before the first layout).
+fn wide(s: &App, w: f32) -> bool {
+    s.win_w >= w
+}
 
 /// A pinned command row's buttons: Run / Open in terminal / Decline (the strip only holds
 /// commands not run yet; a running one is in the dock). Why and where it runs are in the row's
@@ -3046,6 +3157,29 @@ mod tests {
             rt.frame(1.0 / 30.0);
         }
         assert!(rt.state.thread.as_ref().is_some_and(|t| t.read.is_some()), "the thread rendered");
+    }
+
+    /// At ~400pt the name and the title keep room (the title truncates, never vanishes) in both
+    /// kinds of tray row.
+    #[test]
+    fn narrow_tray_rows_keep_their_name_and_title() {
+        use rune::{Env, Runtime};
+        for (scene, keys) in [
+            (crate::sample::feed as fn(&mut App), vec!["need-board-n1-agent", "need-board-n1-text"]),
+            (crate::sample::delivered_feed, vec!["delivered-board-9-agent", "delivered-board-9-text"]),
+        ] {
+            let mut s = App::default();
+            scene(&mut s);
+            let mut rt = Runtime::new(s, crate::view::view, (400.0, 3000.0), Env::new(true, 1.0));
+            for _ in 0..4 {
+                rt.frame(0.5);
+            }
+            for key in keys {
+                let ([_, _, w, h], _) = rt.presented(key).unwrap_or_else(|| panic!("no {key}"));
+                let least = if key.ends_with("-text") { 60.0 } else { 30.0 };
+                assert!(w >= least && h > 0.0, "{key} is visible: {w}x{h}");
+            }
+        }
     }
 
     #[test]
