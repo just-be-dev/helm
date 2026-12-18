@@ -1613,6 +1613,20 @@ earlier, opencode-style: a summary written in the background and swapped in late
   `event.signal`), else returns nothing and Pi summarises. A stale summary is dropped and redone
   at the next boundary. After `maxFailures` failures in a cycle, `ctx.compact()` once at the next
   `agent_settled` past `swapTokens` (Pi's own summary). Any compaction resets the cycle.
+- **Summary timeout**: a background summary still running after 5 minutes is aborted and counts
+  as a failure. Without it a call that never settled (a stalled stream) held the in-flight slot for
+  the life of the process, which blocked every later summary and the failure fallback: cantrip-2
+  started one summary at 110k, it never returned, and the thread grew to 430k in one long run.
+- **Guard** (`FORCE_FACTOR` 1.5: 210k for threads, 240k for agents and Orchestrator, from each
+  role's `swapTokens`): at a turn boundary past it, Helm compacts whatever its state, ignoring
+  `maxFailures` and `minGrowthTokens`: the held summary if it fits, else it holds the boundary (the
+  run waits) up to 3 minutes for the summary in flight (dropped if it has run longer) or a fresh one.
+  Without a summary in time the next try waits for 20k more and, once the run settles, Helm calls
+  `ctx.compact()` (Pi's hook path above). It fires again only after 10k of growth since the last
+  compaction. Logged as `compaction: GUARD: …`.
+- **Logs**: the extension writes `[helm] compaction: …` to Pi's stderr; `RpcPiChild` emits each
+  such line as a `log` event and the supervisor writes it to `helmd.log` under the thread id
+  (`GUARD` lines as warnings).
 - **`firstKeptEntryId`** (checked in Pi 1.6.0's bundled source and live): Pi does not validate it.
   `appendCompaction` stores it as given (and a boundary draft's `tokensBefore` is recomputed);
   `buildContextEntries` keeps path entries from that id on and keeps none when it is not on the

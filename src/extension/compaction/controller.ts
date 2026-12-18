@@ -18,8 +18,14 @@
  *    compacts on its own (its threshold, an overflow, `/compact`), the handler uses the held summary,
  *    waits up to `waitMs` for one in flight (not on overflow), or lets Pi summarise as usual. After
  *    `maxFailures` failed summaries Helm stops trying until the next compaction and, once past
- *    `swapTokens`, asks Pi for its own compaction at the next idle point. Pi's own threshold (near
- *    the context window) stays on as the backstop.
+ *    `swapTokens`, asks Pi for its own compaction at the next idle point. A summary call that does not
+ *    finish within `summaryTimeoutMs` is aborted and counts as a failure (a hung call used to block
+ *    every later summary for the rest of the process: cantrip-2 grew to 430k).
+ * 4. Guard. Once the prompt is `FORCE_FACTOR` x `swapTokens` (210k for threads, 240k for agents)
+ *    Helm compacts at the next turn boundary whatever its state: it swaps a held summary that fits,
+ *    or waits (up to `forceWaitMs`, the run paused at the boundary) for a fresh one, ignoring the
+ *    failure count and the growth gate. If that fails too, Pi compacts with its own summary once the
+ *    run settles. Pi's own threshold (near the context window) stays on as the last backstop.
  *
  * The controller holds no Pi imports: the summariser and the Helm-specific parts are injected, so
  * tests drive it with a fake context.
@@ -124,6 +130,26 @@ export interface CompactionDeps {
 	now?(): number;
 	/** Upper bound for helmd calls at swap time. Default 3000. */
 	stateBlockTimeoutMs?: number;
+	/** Upper bound for one background summary. Default `SUMMARY_TIMEOUT_MS`. */
+	summaryTimeoutMs?: number;
+	/** How long the guard holds a boundary for a summary. Default `FORCE_WAIT_MS`. */
+	forceWaitMs?: number;
+}
+
+/** The guard: past this multiple of `swapTokens` Helm compacts at the next opportunity, whatever its state. */
+export const FORCE_FACTOR = 1.5;
+/** A background summary still running after this long is aborted and counted as a failure. */
+export const SUMMARY_TIMEOUT_MS = 5 * 60_000;
+/** The longest the guard holds a turn boundary for a summary. */
+export const FORCE_WAIT_MS = 3 * 60_000;
+/** The guard fires again only after this much growth since the last compaction (no loop on a big kept part). */
+const FORCE_MIN_GROWTH = 10_000;
+/** After a forced attempt that got no summary, the next one waits for this much more growth. */
+const FORCE_RETRY_TOKENS = 20_000;
+
+/** The prompt size at which the guard forces a compaction. */
+export function forceTokens(s: Pick<CompactionSettings, "swapTokens">): number {
+	return Math.floor(s.swapTokens * FORCE_FACTOR);
 }
 
 interface InFlight {
@@ -133,6 +159,7 @@ interface InFlight {
 	baseId: string | null;
 	/** A catch-up on top of the held summary (the held one stays usable while it runs). */
 	catchUp: boolean;
+	startedAt: number;
 }
 
 /**
@@ -191,6 +218,10 @@ export class CompactionController {
 	private floorTokens: number | undefined;
 	/** A compaction happened; the next measured context size becomes `floorTokens`. */
 	private awaitFloor = false;
+	/** The guard got no summary in time: its next boundary attempt waits until the prompt reaches this. */
+	private forceRetryAt: number | undefined;
+	/** The guard asked Pi to compact while idle in this cycle. */
+	private forceAsked = false;
 
 	constructor(deps: CompactionDeps) {
 		this.deps = deps;
@@ -274,7 +305,13 @@ export class CompactionController {
 		this.saveNow();
 		if (!s.enabled) return;
 		const tokens = this.tokens(ctx);
-		if (tokens === undefined || !this.grown(tokens, s)) return;
+		if (tokens === undefined) return;
+		const grown = this.grown(tokens, s);
+		if (!this.forceAsked && this.pastGuard(tokens, s)) {
+			this.forceIdle(ctx, s, tokens);
+			return;
+		}
+		if (!grown) return;
 		if (this.held && tokens >= s.swapTokens) {
 			const check = this.check(ctx, s);
 			if (check.ok) {
@@ -421,6 +458,8 @@ export class CompactionController {
 		this.fallbackAsked = false;
 		this.swapAsked = false;
 		this.catchUpTried = false;
+		this.forceRetryAt = undefined;
+		this.forceAsked = false;
 		if (this.inflight) {
 			this.inflight.abort.abort();
 			this.inflight = undefined;
@@ -433,7 +472,11 @@ export class CompactionController {
 		const s = await this.settings(ctx);
 		if (!s.enabled) return this.saveDraft();
 		const tokens = this.tokens(ctx);
-		if (tokens === undefined || !this.grown(tokens, s)) return this.saveDraft();
+		if (tokens === undefined) return this.saveDraft();
+		const grown = this.grown(tokens, s);
+		if (this.pastGuard(tokens, s) && (this.forceRetryAt === undefined || tokens >= this.forceRetryAt))
+			return this.forceBoundary(ctx, s, tokens);
+		if (!grown) return this.saveDraft();
 		if (tokens >= s.swapTokens && this.held) {
 			const check = this.check(ctx, s);
 			if (check.ok) {
@@ -447,6 +490,109 @@ export class CompactionController {
 		}
 		if (tokens >= s.startTokens) this.maybeStart(ctx, s);
 		return this.saveDraft();
+	}
+
+	/**
+	 * Whether the prompt is past the guard: `FORCE_FACTOR` x `swapTokens` and grown a little since the
+	 * last compaction (so a compaction that left a big context is not repeated at every boundary).
+	 */
+	private pastGuard(tokens: number, s: CompactionSettings): boolean {
+		if (tokens < forceTokens(s)) return false;
+		return this.floorTokens === undefined || tokens - this.floorTokens >= FORCE_MIN_GROWTH;
+	}
+
+	private describeState(): string {
+		const parts = [
+			this.held ? `summary held (cut ${this.held.cutEntryId})` : "no summary held",
+			this.inflight
+				? `${this.inflight.catchUp ? "catch-up" : "summary"} running for ${Math.round((this.now() - this.inflight.startedAt) / 1000)}s`
+				: "none running",
+			`${this.failures} failed`,
+		];
+		return parts.join(", ");
+	}
+
+	/**
+	 * The guard at a turn boundary: compact now, with the held summary if it fits, else with one made
+	 * now (the boundary waits up to `forceWaitMs`; a summary running longer than that is dropped).
+	 * Ignores the failure count and the growth gate. Without a summary in time, the next attempt waits
+	 * for `FORCE_RETRY_TOKENS` more and Pi compacts when the run settles (`onSettled`).
+	 */
+	private async forceBoundary(ctx: CompactionContext, s: CompactionSettings, tokens: number): Promise<BoundaryDraft[]> {
+		this.log(
+			`compaction: GUARD: prompt at ${tokens} tokens is past ${FORCE_FACTOR}x the swap threshold (${forceTokens(s)}); forcing a compaction at this boundary (${this.describeState()})`,
+		);
+		if (await this.ensureSummary(ctx, s)) {
+			this.log("compaction: GUARD: compacting now");
+			return [await this.swapDraft(ctx, tokens)];
+		}
+		this.forceRetryAt = tokens + FORCE_RETRY_TOKENS;
+		this.log(
+			`compaction: GUARD: no summary in time; trying again at ${this.forceRetryAt} tokens, Pi compacts when the run settles`,
+		);
+		return this.saveDraft();
+	}
+
+	/** The guard while idle: apply the held summary, or let Pi compact (it uses a summary that gets ready). */
+	private forceIdle(ctx: CompactionContext, s: CompactionSettings, tokens: number): void {
+		this.forceAsked = true;
+		this.log(
+			`compaction: GUARD: prompt at ${tokens} tokens is past ${FORCE_FACTOR}x the swap threshold (${forceTokens(s)}) while idle; compacting (${this.describeState()})`,
+		);
+		if (this.held && this.check(ctx, s).ok) {
+			this.compactNow(ctx);
+			return;
+		}
+		this.held = undefined;
+		this.unsaved = false;
+		try {
+			ctx.compact({ onError: (error) => this.log(`compaction: GUARD: Pi's compaction failed: ${error.message}`) });
+		} catch (error) {
+			this.log(`compaction: GUARD: could not start Pi's compaction: ${String(error)}`);
+		}
+	}
+
+	/** For the guard: a held summary that fits, waiting (bounded) for one in flight or a fresh one. */
+	private async ensureSummary(ctx: CompactionContext, s: CompactionSettings): Promise<boolean> {
+		const usable = (): boolean => this.held !== undefined && this.check(ctx, s).ok;
+		if (usable()) return true;
+		if (this.held) {
+			this.log("compaction: GUARD: the held summary no longer fits; summarising again");
+			this.held = undefined;
+			this.unsaved = false;
+		}
+		const wait = this.deps.forceWaitMs ?? FORCE_WAIT_MS;
+		const running = this.inflight;
+		if (running) {
+			const left = wait - (this.now() - running.startedAt);
+			if (left > 0) {
+				await Promise.race([running.promise, sleep(left)]);
+				if (usable()) return true;
+			}
+			if (this.inflight === running) {
+				this.log("compaction: GUARD: dropping the summary in flight (too slow); starting a new one");
+				this.dropInflight();
+			}
+		}
+		if (this.disposed || this.inflight) return false;
+		const plan = planSummary(this.projection(ctx), s.keepRecentTokens, 1);
+		if (!plan) {
+			this.log("compaction: GUARD: nothing to summarise before the kept part");
+			return false;
+		}
+		this.startSummary(ctx, s, plan, false);
+		const flight = this.inflight as InFlight | undefined;
+		if (!flight) return false;
+		await Promise.race([flight.promise, sleep(wait)]);
+		if (usable()) return true;
+		if (this.inflight === flight) this.dropInflight();
+		return false;
+	}
+
+	private dropInflight(): void {
+		this.inflight?.abort.abort();
+		this.inflight = undefined;
+		this.clearStatus();
 	}
 
 	/**
@@ -594,11 +740,24 @@ export class CompactionController {
 			cutEntryId: plan.cutEntryId,
 			baseId: plan.baseId,
 			catchUp,
+			startedAt: this.now(),
 			promise: Promise.resolve(),
 		};
+		// A call that never settles (a stalled stream) would hold `inflight` for the life of the process
+		// and block every later summary and the fallback: give up after the timeout, as a failure.
+		const timeoutMs = this.deps.summaryTimeoutMs ?? SUMMARY_TIMEOUT_MS;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timedOut = new Promise<never>((_resolve, reject) => {
+			timer = setTimeout(() => {
+				reject(new Error(`timed out after ${Math.round(timeoutMs / 1000)}s`));
+				abort.abort();
+			}, timeoutMs);
+			timer.unref?.();
+		});
+		timedOut.catch(() => undefined);
 		flight.promise = (async () => {
 			try {
-				const result = await this.deps.summarize(request, ctx);
+				const result = await Promise.race([this.deps.summarize(request, ctx), timedOut]);
 				if (abort.signal.aborted || this.inflight !== flight) return;
 				if (!result.summary.trim()) throw new Error("empty summary");
 				const stateBlock = await startedState;
@@ -617,13 +776,15 @@ export class CompactionController {
 				this.unsaved = true;
 				this.log(`compaction: ${what} ready (${result.model})`);
 			} catch (error) {
-				if (isAbort(error, abort.signal)) return;
 				if (this.inflight !== flight) return;
+				const timeout = error instanceof Error && error.message.startsWith("timed out after");
+				if (!timeout && isAbort(error, abort.signal)) return;
 				this.failures++;
 				this.log(
 					`compaction: ${what} failed (${this.failures}/${s.maxFailures}): ${error instanceof Error ? error.message : String(error)}`,
 				);
 			} finally {
+				clearTimeout(timer);
 				if (this.inflight === flight) {
 					this.inflight = undefined;
 					this.clearStatus();

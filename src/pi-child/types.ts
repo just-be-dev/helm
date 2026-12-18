@@ -88,6 +88,8 @@ export type PiChildEvent =
 	| { type: "exit"; code: number | null; signal: string | null; expected: boolean; stderrTail: string }
 	/** An extension asked for a dialog; `answer` is what the dialog handler replied. */
 	| { type: "dialog"; request: PiDialogRequest; answer: DialogAnswer }
+	/** A line Helm's extension wrote to stderr for helmd's log (`[helm] …`, prefix removed). */
+	| { type: "log"; message: string }
 	/** A fire-and-forget extension UI record (notify, setStatus, setWidget, …). */
 	| { type: "ui"; request: PiUiNotice }
 	/** Every Pi session event, unmodified, for streaming displays and logs. */

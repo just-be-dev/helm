@@ -7,7 +7,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { isPiCompactionRefusal } from "../../src/daemon/supervisor/supervisor.ts";
-import { CompactionController, HELD_ENTRY_TYPE } from "../../src/extension/compaction/controller.ts";
+import {
+	type CompactionDeps,
+	CompactionController,
+	forceTokens,
+	HELD_ENTRY_TYPE,
+} from "../../src/extension/compaction/controller.ts";
 import { registerCompaction } from "../../src/extension/compaction/index.ts";
 import {
 	checkHeld,
@@ -296,6 +301,7 @@ function rig(
 	patch: Partial<CompactionSettings> = {},
 	stateBlock?: () => Promise<string | undefined>,
 	piKeep?: number | (() => number),
+	extra: Partial<CompactionDeps> = {},
 ): Rig {
 	const s = new FakeSession();
 	const sum = new FakeSummarizer();
@@ -314,6 +320,7 @@ function rig(
 		historyThreadId: "board-agent",
 		...(stateBlock ? { stateBlock } : {}),
 		...(piKeep !== undefined ? { piKeepRecentTokens: typeof piKeep === "function" ? piKeep : () => piKeep } : {}),
+		...extra,
 	});
 	c.onSessionStart(s);
 	return { s, sum, c, compacted, appended, settings };
@@ -588,6 +595,132 @@ describe("compaction controller: the swap", () => {
 		assert.equal(result.compaction.firstKeptEntryId, c.state().held?.cutEntryId);
 		assert.equal(result.compaction.tokensBefore, 165_123);
 		assert.equal(result.compaction.details.helm.path, "hook");
+	});
+});
+
+describe("compaction controller: a summary that never finishes (cantrip-2)", () => {
+	it("times out as a failure, so the next boundary starts a new summary instead of waiting forever", async () => {
+		const logs: string[] = [];
+		const { s, sum, c } = rig({}, undefined, undefined, { summaryTimeoutMs: 20, log: (m) => logs.push(m) });
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		assert.equal(sum.calls.length, 1);
+		// The call never answers (a stalled stream). Before the timeout it blocked every later summary.
+		await tick(40);
+		await c.idle();
+		assert.equal(c.state().summarising, false);
+		assert.equal(c.state().failures, 1);
+		assert.ok(sum.calls[0]!.request.signal.aborted, "the hung call is aborted");
+		assert.deepEqual(s.statuses.at(-1), ["helm-compaction", undefined]);
+		assert.ok(logs.some((l) => /background summary failed \(1\/2\): timed out after/.test(l)));
+		s.turn(2_000);
+		s.tokens = 130_000;
+		await c.onTurnEnd(s);
+		assert.equal(sum.calls.length, 2, "a new summary starts");
+		sum.last().resolve();
+		await c.idle();
+		assert.ok(c.state().held);
+	});
+});
+
+describe("compaction controller: the guard past 1.5x swapTokens", () => {
+	it("is 1.5x swapTokens: 210k for threads, 240k for agents", () => {
+		assert.equal(forceTokens(compactionSettings(DEFAULT_CONFIG, "thread")), 210_000);
+		assert.equal(forceTokens(compactionSettings(DEFAULT_CONFIG, "agent")), 240_000);
+	});
+
+	it("drops a summary stuck in flight, summarises now and compacts at the boundary, and logs it", async () => {
+		let clock = 1_000_000;
+		const logs: string[] = [];
+		const { s, sum, c, compacted } = rig({}, undefined, undefined, {
+			now: () => clock,
+			forceWaitMs: 5_000,
+			log: (m) => logs.push(m),
+		});
+		grow(s, 125_000);
+		await c.onTurnEnd(s);
+		const stuck = sum.last();
+		// The run goes on past swapTokens with nothing held (the summary hangs).
+		grow(s, 200_000);
+		assert.deepEqual(await c.onTurnEnd(s), []);
+		clock += 10_000;
+		grow(s, 245_000);
+		const pending = c.onTurnEnd(s);
+		await tick();
+		assert.ok(stuck.request.signal.aborted, "the stuck summary is dropped");
+		assert.equal(sum.calls.length, 2, "a fresh summary started");
+		sum.last().resolve(templateSummary("forced"));
+		const drafts = await pending;
+		assert.equal(drafts.length, 1);
+		assert.equal(drafts[0]!.type, "compaction");
+		assert.deepEqual(compacted, [{ byHelm: true }]);
+		assert.ok(logs.some((l) => /GUARD: prompt at 245000 tokens is past 1.5x the swap threshold \(240000\)/.test(l)));
+		assert.ok(
+			logs.some((l) => l.includes("summary running for 10s")),
+			"the log names the controller state",
+		);
+	});
+
+	it("ignores the failure count: forces a summary after maxFailures", async () => {
+		const { s, sum, c } = rig({}, undefined, undefined, { forceWaitMs: 5_000 });
+		grow(s, 125_000);
+		for (let i = 0; i < 2; i++) {
+			await c.onTurnEnd(s);
+			sum.last().reject(new Error("overloaded"));
+			await c.idle();
+		}
+		grow(s, 200_000);
+		await c.onTurnEnd(s);
+		assert.equal(sum.calls.length, 2, "the normal path gave up");
+		grow(s, 241_000);
+		const pending = c.onTurnEnd(s);
+		await tick();
+		assert.equal(sum.calls.length, 3);
+		sum.last().resolve();
+		const drafts = await pending;
+		assert.equal(drafts[0]?.type, "compaction");
+	});
+
+	it("without a summary in time: no swap, retries 20k later, and Pi compacts when the run settles", async () => {
+		const logs: string[] = [];
+		const { s, sum, c } = rig({}, undefined, undefined, { forceWaitMs: 10, log: (m) => logs.push(m) });
+		grow(s, 245_000);
+		assert.deepEqual(await c.onTurnEnd(s), []);
+		assert.equal(sum.calls.length, 1);
+		assert.ok(sum.last().request.signal.aborted, "the forced summary is dropped after the wait");
+		assert.ok(logs.some((l) => l.includes("GUARD: no summary in time; trying again at 265000 tokens")));
+		// The next boundary does not hold the run again until 20k more.
+		s.tokens = 250_000;
+		await c.onTurnEnd(s);
+		assert.equal(sum.calls.length, 2, "a normal background summary, not awaited");
+		assert.equal(c.state().summarising, true);
+		// Idle: Pi compacts (its hook waits for or makes the summary).
+		s.idle = true;
+		await c.onSettled(s);
+		assert.equal(s.compactCalls, 1);
+		await c.onSettled(s);
+		assert.equal(s.compactCalls, 1, "once per cycle");
+		c.dispose();
+	});
+
+	it("does not fire again right after a compaction that left a big context, nor when off", async () => {
+		const { s, sum, c } = rig({ minGrowthTokens: 40_000 }, undefined, undefined, { forceWaitMs: 5_000 });
+		grow(s, 245_000);
+		const pending = c.onTurnEnd(s);
+		await tick();
+		sum.last().resolve();
+		s.commit(await pending);
+		// The first measurement after the compaction is the floor; the guard needs 10k of growth.
+		s.tokens = 242_000;
+		assert.deepEqual(await c.onTurnEnd(s), []);
+		assert.equal(sum.calls.length, 1);
+
+		const off = rig({ enabled: false }, undefined, undefined, { forceWaitMs: 5_000 });
+		grow(off.s, 300_000);
+		assert.deepEqual(await off.c.onTurnEnd(off.s), []);
+		off.s.idle = true;
+		await off.c.onSettled(off.s);
+		assert.equal(off.sum.calls.length + off.s.compactCalls, 0);
 	});
 });
 

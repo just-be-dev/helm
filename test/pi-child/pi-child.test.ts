@@ -5,6 +5,7 @@ import { after, afterEach, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { type PiChildEvent, piArgs, RpcPiChild, readTranscript, type SettledRun } from "../../src/pi-child/index.ts";
+import { helmLogLine } from "../../src/pi-child/rpc-child.ts";
 import { tempHome } from "../helpers.ts";
 
 const fakePi = fileURLToPath(new URL("../fixtures/fake-pi.ts", import.meta.url));
@@ -112,6 +113,13 @@ describe("RpcPiChild (against a protocol-faithful fake pi process)", () => {
 		const exit = events.find((x) => x.type === "exit");
 		assert.ok(exit && exit.type === "exit" && exit.expected && exit.code === 0);
 		assert.match(exit.type === "exit" ? exit.stderrTail : "", /stdin closed/);
+		const logs = events.flatMap((x) => (x.type === "log" ? [x.message] : []));
+		assert.deepEqual(logs, ["compaction: fake log line"], "only `[helm]` stderr lines, joined across writes");
+	});
+
+	it("reads Helm's log lines from stderr", () => {
+		assert.equal(helmLogLine("[helm] compaction: GUARD: x\r"), "compaction: GUARD: x");
+		assert.equal(helmLogLine("fake-pi started"), undefined);
 	});
 
 	it("rejects a prompt during a run without a behavior, and aborts", async () => {

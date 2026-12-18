@@ -39,6 +39,12 @@ function toImageContent(image: PromptImage): PromptImage {
 }
 
 const STDERR_TAIL_BYTES = 8192;
+
+/** The message of a `[helm] …` stderr line from Helm's extension, or undefined for any other line. */
+export function helmLogLine(line: string): string | undefined {
+	const trimmed = line.trimEnd();
+	return trimmed.startsWith("[helm] ") ? trimmed.slice(7).slice(0, 2000) : undefined;
+}
 /**
  * Pi rejects a prompt while a compaction runs ("Cannot submit a prompt while compaction is in
  * progress"). The Helm extension compacts while idle (applying a background summary takes
@@ -211,8 +217,17 @@ export class RpcPiChild implements PiChild {
 			}
 		});
 		proc.stdout.on("end", () => reader.end());
+		let stderrLine = "";
 		proc.stderr.on("data", (chunk: Buffer) => {
-			this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-STDERR_TAIL_BYTES);
+			const text = chunk.toString("utf8");
+			this.stderrTail = (this.stderrTail + text).slice(-STDERR_TAIL_BYTES);
+			// Helm's extension logs `[helm] …` lines (compaction decisions): hand them to helmd's log.
+			const lines = (stderrLine + text).split("\n");
+			stderrLine = (lines.pop() ?? "").slice(-STDERR_TAIL_BYTES);
+			for (const line of lines) {
+				const message = helmLogLine(line);
+				if (message) this.emit({ type: "log", message });
+			}
 		});
 		proc.stdin.on("error", () => {
 			// EPIPE after the child died; the exit handler reports it
