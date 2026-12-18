@@ -2337,6 +2337,26 @@ pub fn artifact(s: &mut App) {
     s.inspector.set_open(true);
 }
 
+/// The panel after its Download button saved the plan: the inline note with Reveal.
+pub fn artifact_saved(s: &mut App) {
+    artifact(s);
+    let path = crate::run::home().unwrap_or_default().join("Downloads/why-checkout-flakes-v3.md");
+    s.artifacts.panel.as_mut().unwrap().saved = Some(crate::download::Saved::File { path, with_images: false });
+}
+
+/// The same in full screen: the note sits above the document.
+pub fn artifact_saved_full(s: &mut App) {
+    artifact_saved(s);
+    s.toggle_expanded();
+}
+
+/// A document with images saved: the note also offers the self-contained copy.
+pub fn artifact_saved_images(s: &mut App) {
+    artifact_images(s);
+    let path = crate::run::home().unwrap_or_default().join("Downloads/why-checkout-flakes-v3 (2).md");
+    s.artifacts.panel.as_mut().unwrap().saved = Some(crate::download::Saved::File { path, with_images: false });
+}
+
 const IMAGES_DOC: &str = "## Before\n\nThe feed on a busy day: every reply is a full card, so the one question waiting for you \
                            is below the fold.\n\n![Before: busy day](helm://artifact/board/feed-before)\n\n## After\n\nNeeds-you items \
                            collect in one tray above the feed.\n\n![After: needs-you tray](helm://artifact/board/feed-after)\n\n\

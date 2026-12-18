@@ -32,6 +32,7 @@ mod dither;
 mod doc_images;
 mod doc_links;
 mod dock;
+mod download;
 mod feed;
 mod find;
 mod fold;
@@ -433,6 +434,9 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-video-transcript-drafts", sample::artifact_video_transcript_drafts).size(1400, 860),
     scene("artifact-link-missing", sample::artifact_link_missing),
     scene("artifact-images", sample::artifact_images),
+    scene("artifact-saved", sample::artifact_saved),
+    scene("artifact-saved-images", sample::artifact_saved_images),
+    scene("artifact-saved-full", sample::artifact_saved_full).size(1600, 1100),
     scene("artifact-doc-comment", sample::artifact_doc_comment).size(1600, 1100),
     scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
     scene("artifact-node-comment", sample::artifact_node_comment).size(1600, 1100),
