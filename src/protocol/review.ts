@@ -236,6 +236,22 @@ export const REVIEW_LIMITS = {
 	check: 300,
 } as const;
 
+/**
+ * Text limits for a guide submitted as a file (`review.submitGuide` with `path`): a file is not
+ * re-sent on every retry, so its prose may be longer. The review panel scrolls the overview and
+ * wraps notes, so these stay readable; structure limits (groups, hunks) are the same.
+ */
+export const REVIEW_FILE_LIMITS = {
+	...REVIEW_LIMITS,
+	overview: 6000,
+	summary: 400,
+	why: 1500,
+	note: 800,
+} as const;
+
+/** The largest guide file helmd reads (bytes). */
+export const REVIEW_GUIDE_FILE_MAX = 256 * 1024;
+
 /** Excerpt size per skeleton hunk. */
 export const REVIEW_EXCERPT = { lines: 6, chars: 160 } as const;
 
@@ -424,8 +440,15 @@ export const ReviewSubmitGuideParams = MutableStruct({
 	/**
 	 * A `ReviewGuideSubmission`. Typed loosely on purpose: helmd validates it against the real
 	 * diff and returns every problem in `errors`, so the thread can fix them in one retry.
+	 * Give `guide` or `path`, not both.
 	 */
-	guide: Schema.Unknown,
+	guide: Schema.optionalKey(Schema.Unknown),
+	/**
+	 * Instead of `guide`: an absolute path (or one relative to the thread's worktree) to a guide
+	 * file helmd reads, JSON (a `ReviewGuideSubmission`, optionally with `head`) or Markdown
+	 * (the format in `src/daemon/review/guide-file.ts`). Allows the longer `REVIEW_FILE_LIMITS`.
+	 */
+	path: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ReviewSubmitGuideParams" });
 export interface ReviewSubmitGuideParams extends Schema.Schema.Type<typeof ReviewSubmitGuideParams> {}
 

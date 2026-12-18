@@ -2,8 +2,9 @@
  * helmd plugin: the guided review methods (the design artifact `guided-review-design`).
  *
  * - `review.skeleton`: the branch diff, classified (no model).
- * - `review.submitGuide`: a thread's guide for its own branch, validated against the real diff
- *   and stored as `drive/reviews/<threadId>/<head>/guide.json`.
+ * - `review.submitGuide`: a thread's guide for its own branch (inline, or a JSON or Markdown file
+ *   by `path`), validated against the real diff and stored as
+ *   `drive/reviews/<threadId>/<head>/guide.json`.
  * - `review.get`: the guide for the branch's current head (author, stale author, or flat), or
  *   for an older version (`head`), the skeleton, the user's state, the list of versions, and
  *   hunk text on request. Every author guide is a version (`revision`); old ones stay.
@@ -22,9 +23,11 @@
  *   older one is refused, a verdict pinned to one applies to the branch now.
  */
 
+import { isAbsolute, resolve } from "node:path";
 import { invalidParams } from "../../protocol/errors.ts";
 import type { DigestItem } from "../../protocol/model.ts";
 import {
+	REVIEW_FILE_LIMITS,
 	REVIEW_VERSION,
 	type ReviewComment,
 	type ReviewGetResult,
@@ -39,6 +42,7 @@ import {
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import { validateGuide } from "./guide.ts";
+import { readGuideFile } from "./guide-file.ts";
 import {
 	appendReply,
 	carryMarks,
@@ -184,24 +188,36 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 
 		reg.register("review.submitGuide", async (params, h) => {
 			const t = target(h, undefined, params.threadId);
+			if ((params.guide === undefined) === (params.path === undefined)) {
+				throw invalidParams("give the guide inline (guide) or as a file (path), not both or neither");
+			}
 			const review = await currentReview(t.worktree);
 			const head = review.diff.head;
+			const file =
+				params.path === undefined
+					? undefined
+					: readGuideFile(isAbsolute(params.path) ? params.path : resolve(t.worktree.path, params.path));
+			const wanted = params.head ?? file?.head;
 			const base: Omit<ReviewSubmitGuideResult, "accepted" | "errors" | "warnings"> = {
 				threadId: t.thread.id,
 				head,
 				link: reviewLink(t.thread.id),
 			};
-			if (params.head !== undefined && params.head !== head)
+			if (wanted !== undefined && wanted !== head && !(wanted.length >= 7 && head.startsWith(wanted)))
 				return {
 					...base,
 					accepted: false,
 					errors: [
-						`the branch moved: the guide was written for ${params.head.slice(0, 7)}, the branch is now at ${head.slice(0, 7)}; get the skeleton again and resubmit`,
+						`the branch moved: the guide was written for ${wanted.slice(0, 7)}, the branch is now at ${head.slice(0, 7)}; get the skeleton again and resubmit`,
 					],
 					warnings: [],
 				};
-			const v = validateGuide(review.skeleton, params.guide, { threadId: t.thread.id, now });
-			if (!v.ok) return { ...base, accepted: false, errors: v.errors, warnings: v.warnings };
+			if (file && !file.submission) return { ...base, accepted: false, errors: file.errors, warnings: [] };
+			const v = file
+				? validateGuide(review.skeleton, file.submission, { threadId: t.thread.id, now, limits: REVIEW_FILE_LIMITS })
+				: validateGuide(review.skeleton, params.guide, { threadId: t.thread.id, now, fileLimits: REVIEW_FILE_LIMITS });
+			const errors = [...(file?.errors ?? []), ...(v.ok ? [] : v.errors)];
+			if (!v.ok || errors.length > 0) return { ...base, accepted: false, errors, warnings: v.warnings };
 			const stored = await withReviewLock(t.thread.id, () => writeGuide(t.drive, v.guide));
 			changed(t, head, "guide");
 			return { ...base, accepted: true, guide: stored, errors: [], warnings: v.warnings };

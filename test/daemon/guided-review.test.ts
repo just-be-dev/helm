@@ -7,7 +7,13 @@ import assert from "node:assert/strict";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { ReviewGuide, ReviewSkeleton, type ReviewSkeleton as Skeleton } from "../../src/protocol/review.ts";
+import {
+	REVIEW_FILE_LIMITS,
+	REVIEW_LIMITS,
+	ReviewGuide,
+	ReviewSkeleton,
+	type ReviewSkeleton as Skeleton,
+} from "../../src/protocol/review.ts";
 import { decodeJson } from "../../src/protocol/schema.ts";
 import {
 	type BranchReview,
@@ -258,23 +264,56 @@ describe("guided review: guides", () => {
 		assert.equal(r.ok, false);
 		if (r.ok) return;
 		const text = r.errors.join("\n");
-		assert.match(text, /unknown hunk id "src\/a\.ts#deadbeef" \(src\/a\.ts has src\/a\.ts#[0-9a-f]{8}, /);
-		assert.match(text, /unknown hunk id "nope\.ts#00000000" \(no such file in the diff\)/);
+		assert.match(text, /unknown hunk id "src\/a\.ts#deadbeef" \(nearest in src\/a\.ts: src\/a\.ts#[0-9a-f]{8}, /);
+		assert.match(text, /unknown hunk id "nope\.ts#00000000" \(no such file in the diff; nearest: \S+#[0-9a-f]{8}, /);
 		assert.match(text, /groups\[1\]\.id: "g1" is used by another group/);
 		assert.match(text, new RegExp(`hunk "${c0.replace(/[.#]/g, "\\$&")}" is already in groups\\[0\\]`));
 		assert.match(text, /mechanical\[0\]\.hunks\[0\]: hunk .* is not mechanical/);
 		assert.match(text, /mechanical\[0\]\.sample\[0\]: .* is not one of this group's hunks/);
 		assert.equal(r.errors.length, 6);
+		// The refusal also names the judgment hunks no group places, so one retry fixes all.
+		assert.match(r.warnings.join("\n"), /2 hunks not in any group \(they would go to "Unassigned"\)/);
+	});
+
+	it("names the nearest id for a typo in a hunk id", () => {
+		const [c0 = ""] = core;
+		const typo = `${c0.slice(0, -1)}${c0.endsWith("0") ? "1" : "0"}`;
+		const r = validateGuide(skeleton, { title: "T", overview: "", groups: [group("g1", [typo])] }, opts);
+		assert.equal(r.ok, false);
+		if (!r.ok) assert.match(r.errors.join("\n"), new RegExp(`: ${c0.replace(/[.#]/g, "\\$&")}`));
+	});
+
+	it("cuts over-long text with warnings instead of refusing; a guide file allows more", () => {
+		const long = "o".repeat(2000);
+		const r = validateGuide(
+			skeleton,
+			{ title: "T", overview: long, groups: [group("g1", core, { why: "w".repeat(700) })] },
+			{ ...opts, fileLimits: REVIEW_FILE_LIMITS },
+		);
+		assert.equal(r.ok, true, JSON.stringify(r));
+		if (!r.ok) return;
+		assert.equal(r.guide.overview.length, REVIEW_LIMITS.overview);
+		assert.match(r.guide.overview, /_\[Cut by Helm: 2000 characters, the limit is 1500\.\]_$/);
+		assert.equal(r.guide.groups[0]?.why.length, REVIEW_LIMITS.why);
+		const w = r.warnings.join("\n");
+		assert.match(w, /overview: 2000 characters, cut to the limit of 1500 \(a guide file allows 6000\)/);
+		assert.match(w, /groups\[0\]\.why: 700 characters, cut to the limit of 600/);
+		const file = validateGuide(
+			skeleton,
+			{ title: "T", overview: long, groups: [group("g1", core)] },
+			{ ...opts, limits: REVIEW_FILE_LIMITS },
+		);
+		assert.equal(file.ok, true);
+		if (file.ok) assert.equal(file.guide.overview, long);
 	});
 
 	it("enforces the limits and reserved ids", () => {
 		const many = Array.from({ length: 9 }, (_, i) => group(`g${i}`, i < 4 ? [core[i] ?? ""] : []));
-		const r = validateGuide(skeleton, { title: "", overview: "x".repeat(1501), groups: many }, opts);
+		const r = validateGuide(skeleton, { title: "", overview: "", groups: many }, opts);
 		assert.equal(r.ok, false);
 		if (r.ok) return;
 		const text = r.errors.join("\n");
 		assert.match(text, /title: must not be empty/);
-		assert.match(text, /overview: 1501 characters, at most 1500/);
 		assert.match(text, /groups: 9 groups, at most 8/);
 		assert.match(text, /groups\[4\]\.hunks: a group needs at least one hunk/);
 		const tooMany = validateGuide(skeleton, { title: "T", overview: "", groups: [group("unassigned", core)] }, opts);

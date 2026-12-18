@@ -6,7 +6,9 @@
  */
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { isAbsolute, resolve } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { Type } from "typebox";
 import {
 	ARTIFACT_REPLY_TOOL_NAME,
@@ -16,7 +18,7 @@ import {
 	SHARE_FILE_TOOL_NAME,
 	shareFile,
 } from "../agent/artifact-tool.ts";
-import { MECHANICAL_KINDS, REVIEW_LIMITS, type ReviewSkeleton } from "../../protocol/review.ts";
+import { MECHANICAL_KINDS, REVIEW_FILE_LIMITS, REVIEW_LIMITS, type ReviewSkeleton } from "../../protocol/review.ts";
 import { COMMAND_TOOL_NAME, proposeCommand } from "../agent/command-tool.ts";
 import { PULL_REQUEST_TOOL_NAME, pullRequestTool } from "../agent/pull-request-tool.ts";
 import { type ClientSource, callHelm, defineHelmTool, textResult } from "../agent/tool-kit.ts";
@@ -104,6 +106,33 @@ export function formatSkeleton(skeleton: ReviewSkeleton): string {
 	return lines.join("\n");
 }
 
+/** A skeleton text longer than this goes to a file; the tool returns its path and a summary. */
+export const SKELETON_INLINE_MAX = 12_000;
+/** Files the summary of a skeleton written to a file lists. */
+const SKELETON_SUMMARY_FILES = 40;
+
+/** The short form of a big skeleton: header, then per file its hunk counts (no ids, no excerpts). */
+export function summarizeSkeleton(skeleton: ReviewSkeleton, text: string, path: string): string {
+	const [first = "", second = ""] = text.split("\n", 2);
+	const lines = [
+		first,
+		second,
+		"",
+		`The full skeleton (every hunk id with excerpts, ${text.length} characters) is in ${path}: read it in parts with offset/limit, or grep it for ids.`,
+		"",
+	];
+	for (const file of skeleton.files.slice(0, SKELETON_SUMMARY_FILES)) {
+		const mech = file.hunks.filter((h) => h.mechanical).length;
+		const n = file.hunks.length;
+		lines.push(
+			`- ${file.path} [${file.status}] +${file.added} -${file.removed}, ${n} hunk${n === 1 ? "" : "s"}${mech ? ` (${mech} mechanical)` : ""}`,
+		);
+	}
+	if (skeleton.files.length > SKELETON_SUMMARY_FILES)
+		lines.push(`- … ${skeleton.files.length - SKELETON_SUMMARY_FILES} more files`);
+	return lines.join("\n");
+}
+
 function reviewSkeleton(ctx: ThreadToolContext) {
 	return defineHelmTool({
 		name: REVIEW_SKELETON_TOOL_NAME,
@@ -114,12 +143,16 @@ function reviewSkeleton(ctx: ThreadToolContext) {
 			const request: { threadId?: string } = {};
 			if (ctx.threadId) request.threadId = ctx.threadId;
 			const result = await callHelm(ctx.client, "review.skeleton", request);
-			const text = `${formatSkeleton(result.skeleton)}\n\nPass head "${result.skeleton.head}" to review_guide.`;
-			return textResult(text, {
-				threadId: result.threadId,
-				head: result.skeleton.head,
-				totals: result.skeleton.totals,
-			});
+			const full = formatSkeleton(result.skeleton);
+			const tail = `\n\nPass head "${result.skeleton.head}" to review_guide. For a big guide, write it to a file and pass its path.`;
+			const details = { threadId: result.threadId, head: result.skeleton.head, totals: result.skeleton.totals };
+			if (full.length <= SKELETON_INLINE_MAX) return textResult(full + tail, details);
+			// Not Helm state: a scratch copy for the thread to read in parts, outside its worktree.
+			const dir = join(tmpdir(), "helm-review");
+			mkdirSync(dir, { recursive: true });
+			const path = join(dir, `${result.threadId}-${result.skeleton.head.slice(0, 12)}-skeleton.md`);
+			writeFileSync(path, `${full}\n`);
+			return textResult(summarizeSkeleton(result.skeleton, full, path) + tail, { ...details, path });
 		},
 	});
 }
@@ -133,26 +166,57 @@ function reviewGuide(ctx: ThreadToolContext) {
 	return defineHelmTool({
 		name: REVIEW_GUIDE_TOOL_NAME,
 		label: "Review guide",
-		description: `Submit your branch's review guide, which the user follows in the Helm app: hunk ids from review_skeleton only (no diff text), each id once, at most ${REVIEW_LIMITS.groups} groups of at most ${REVIEW_LIMITS.hunksPerGroup} hunks; only hunks tagged mechanical may go in \`mechanical\`; hunks left out land in "Unassigned". A refusal lists every error: fix them and submit again.`,
+		description: `Submit your branch's review guide, which the user follows in the Helm app: hunk ids from review_skeleton only (no diff text), each id once, at most ${REVIEW_LIMITS.groups} groups of at most ${REVIEW_LIMITS.hunksPerGroup} hunks; only hunks tagged mechanical may go in \`mechanical\`; hunks left out land in "Unassigned".
+
+Give the guide inline (title, overview, groups, …) or, better for a big guide, as a file: pass \`path\` (and head) only. A file is fixed in place after a refusal instead of re-sent, and allows longer text (overview ${REVIEW_FILE_LIMITS.overview}, why ${REVIEW_FILE_LIMITS.why}, notes ${REVIEW_FILE_LIMITS.note} characters; inline: ${REVIEW_LIMITS.overview}, ${REVIEW_LIMITS.why}, ${REVIEW_LIMITS.note}). Text over a limit is cut with a warning, not refused. Write the file outside your commits (e.g. /tmp), as JSON with the inline fields, or as Markdown:
+
+# <title>
+## Overview
+<markdown>
+## Group g1: <title>
+summary: <one sentence>
+attention: judgment|skim
+risk: high|medium|low
+<why, markdown>
+hunks:
+- <hunk id> <optional note>
+## Mechanical m1: <reason>
+kind: ${MECHANICAL_KINDS.join("|")}
+hunks:
+- <hunk id>
+## Checks
+- <check and result>
+
+A refusal lists every error at once (unknown ids with the nearest real ones, hunks no group places): fix them all and submit again.`,
 		parameters: Type.Object({
 			head: Type.String({ description: "The head sha review_skeleton returned." }),
-			title: Type.String({ description: `Short title (at most ${REVIEW_LIMITS.title} characters).` }),
-			overview: Type.String({
-				description: `Markdown, at most ${REVIEW_LIMITS.overview} characters: what was asked, what changed, what behaves differently, what to check.`,
-			}),
-			groups: Type.Array(
-				Type.Object({
-					id: Type.String({ description: 'Short id, e.g. "g1".' }),
-					title: Type.String(),
-					summary: Type.String({ description: "One sentence." }),
-					attention: Type.Union([Type.Literal("judgment"), Type.Literal("skim")]),
-					risk: Type.Union([Type.Literal("high"), Type.Literal("medium"), Type.Literal("low")]),
-					why: Type.String({
-						description: `Markdown, the reason for the risk (at most ${REVIEW_LIMITS.why} characters).`,
-					}),
-					hunks: Type.Array(HunkRefSchema),
+			path: Type.Optional(
+				Type.String({
+					description:
+						"A JSON or Markdown guide file (relative to your working directory or absolute), instead of the fields below.",
 				}),
-				{ description: "Groups by meaning, ordered by review leverage, the core change first." },
+			),
+			title: Type.Optional(Type.String({ description: `Short title (at most ${REVIEW_LIMITS.title} characters).` })),
+			overview: Type.Optional(
+				Type.String({
+					description: `Markdown, at most ${REVIEW_LIMITS.overview} characters (longer is cut): what was asked, what changed, what behaves differently, what to check.`,
+				}),
+			),
+			groups: Type.Optional(
+				Type.Array(
+					Type.Object({
+						id: Type.String({ description: 'Short id, e.g. "g1".' }),
+						title: Type.String(),
+						summary: Type.String({ description: "One sentence." }),
+						attention: Type.Union([Type.Literal("judgment"), Type.Literal("skim")]),
+						risk: Type.Union([Type.Literal("high"), Type.Literal("medium"), Type.Literal("low")]),
+						why: Type.String({
+							description: `Markdown, the reason for the risk (at most ${REVIEW_LIMITS.why} characters).`,
+						}),
+						hunks: Type.Array(HunkRefSchema),
+					}),
+					{ description: "Groups by meaning, ordered by review leverage, the core change first." },
+				),
 			),
 			mechanical: Type.Optional(
 				Type.Array(
@@ -170,17 +234,31 @@ function reviewGuide(ctx: ThreadToolContext) {
 				Type.Array(Type.String(), { description: 'Checks you ran and their results, e.g. "mise run check passed".' }),
 			),
 		}),
-		async execute(_id, params) {
-			const { head, ...guide } = params;
-			const request: { guide: unknown; head: string; threadId?: string } = { guide, head };
+		async execute(_id, params, _signal, _update, tool) {
+			const { head, path, ...guide } = params;
+			const request: { guide?: unknown; path?: string; head: string; threadId?: string } = { head };
+			if (path !== undefined) {
+				request.path = isAbsolute(path) ? path : resolve(tool?.cwd ?? process.cwd(), path);
+				const extra = Object.keys(guide);
+				if (extra.length > 0) {
+					return textResult(
+						`Review guide refused: give either path or the inline fields, not both (also got ${extra.join(", ")}). Put everything in the file and call review_guide with path and head only.`,
+						{ accepted: false },
+					);
+				}
+			} else request.guide = guide;
 			if (ctx.threadId) request.threadId = ctx.threadId;
 			const result = await callHelm(ctx.client, "review.submitGuide", request);
 			const warnings = result.warnings.length ? `\nWarnings:\n${result.warnings.map((w) => `- ${w}`).join("\n")}` : "";
-			if (!result.accepted)
+			if (!result.accepted) {
+				const fix = request.path
+					? `Fix all of these in ${request.path} and call review_guide again with the same path`
+					: "Fix all of these and call review_guide once more (for a big guide, write it to a file and pass path)";
 				return textResult(
-					`Review guide refused. Fix these and call review_guide once more:\n${result.errors.map((e) => `- ${e}`).join("\n")}${warnings}`,
+					`Review guide refused. ${fix}:\n${result.errors.map((e) => `- ${e}`).join("\n")}${warnings}`,
 					result,
 				);
+			}
 			return textResult(
 				`Review guide stored for head ${result.head.slice(0, 7)}: ${result.link}. Mention this link in your report.${warnings}`,
 				{ accepted: true, threadId: result.threadId, head: result.head, link: result.link, warnings: result.warnings },

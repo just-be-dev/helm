@@ -1478,12 +1478,18 @@ no entry for it.
 1. The thread calls `review_skeleton` (helmd's `review.skeleton`): the `baseBranch...branch`
    diff as files and hunks with stable ids (`<path>:<head>:h<n>`), small excerpts, and a
    mechanical classifier (generated, lockfile, snapshot, rename, whitespace, docs, repeated
-   edits).
-2. It calls `review_guide` (`review.submitGuide`) with groups that reference hunk ids only.
+   edits). A skeleton over 12,000 characters goes to a scratch file (`$TMPDIR/helm-review/`);
+   the tool returns its path and a per-file summary, and the thread reads it in parts.
+2. It calls `review_guide` (`review.submitGuide`) with groups that reference hunk ids only,
+   inline or, for a big guide, as a JSON or Markdown file it passes by `path` (format in
+   `src/daemon/review/guide-file.ts`): a refused file is fixed in place instead of re-sent.
    helmd validates against the real diff: every id resolves, none twice, at most 8 groups and
    14 hunks per group, and a classifier-mechanical hunk may be promoted into a judgment group
    but a non-mechanical hunk cannot be demoted into the mechanical set. Omitted hunks go to an
-   "Unassigned" group. A refused guide returns the precise errors for one retry.
+   "Unassigned" group. A refused guide returns every error at once for one retry: unknown ids
+   with the nearest real ids, and the hunks no group places. Text over a length limit is cut
+   with a warning (the overview with a visible note), never refused; a guide file has longer
+   text limits (`REVIEW_FILE_LIMITS`: overview 6000, why 1500, notes 800).
 3. No guide (never submitted, thread archived, or two refusals): `review.get` serves a **flat
    guide** (`source: "flat"`: grouped by directory, non-mechanical first, banner "no author
    guide").
@@ -1519,9 +1525,9 @@ comments made on another version are listed on the overview, labelled with their
 
 ```
 guide    { version: 1, threadId, base, head, source: "author"|"flat", title,
-           overview (markdown, <=1500), groups[], mechanical[], checks[], revision? }
+           overview (markdown, <=1500; file <=6000), groups[], mechanical[], checks[], revision? }
 group    { id, title, summary, attention: "judgment"|"skim", risk: "high"|"medium"|"low",
-           why (<=600), hunks: [{ id, note? }] }          // order = review order
+           why (<=600; file <=1500), hunks: [{ id, note? }] }          // order = review order
 mechanical { id, reason, kind: rename|generated|lockfile|snapshot|docs|format, hunks[], sample[] }
 ```
 

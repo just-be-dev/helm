@@ -12595,11 +12595,11 @@
 				"head": {
 					"type": "string"
 				},
-				"guide": {}
+				"guide": {},
+				"path": {
+					"type": "string"
+				}
 			},
-			"required": [
-				"guide"
-			],
 			"additionalProperties": true
 		},
 		"ReviewSubmitGuideResult": {
