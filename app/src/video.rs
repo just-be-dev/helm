@@ -1309,17 +1309,22 @@ fn composer(_s: &App, k: &Kit, p: &Panel, v: &Video) -> El {
         }
     };
     let ask = c.asks();
-    let toggle = Button::new("?")
-        .variant(if ask { ButtonVariant::Outline } else { ButtonVariant::GhostMuted })
-        .control_size(ControlSize::Small)
-        .help("A question: sent now on its own and answered under it. Off: a comment, sent with the others")
-        .on_press(move |s: &mut App| s.compose_ask(!ask))
-        .build(k)
-        .label("Ask as a question")
+    // Comment or question, as in the other comment composers (`annotate.rs`); on the chip row, so
+    // the field below gets the whole width. Compact, to sit beside the chip in the narrow side panel.
+    let mut small = k.clone();
+    small.metrics.segmented = Some(rune_kit::SegmentedMetrics { height: 22.0, padding_x: 6.0, ..rune_kit::SegmentedMetrics::kit(k) });
+    let pick = rune_kit::SegmentedControl::new(&["Comment", "Ask"], Some(usize::from(ask)))
+        .label("Kind")
+        .fit()
+        .help(0, "A comment: kept as a draft and sent with the others")
+        .help(1, "A question: sent now on its own and answered under it")
+        .on_pick(|s: &mut App, i: usize, _: &mut Tx| s.compose_ask(i == 1))
+        .build(&small)
         .key("compose-ask");
+    // Return (or ⌘Return) adds it, Shift+Return breaks the line; no button, the placeholder says so.
     let field = rune_kit::TextArea::new(&c.field)
         .label(if ask { "Question" } else { "Comment" })
-        .placeholder(if ask { "Ask about this moment…" } else { "Comment on this moment…" })
+        .placeholder(if ask { "Ask about this moment… (⌘↩ to ask)" } else { "Comment on this moment… (⌘↩ to add)" })
         .width(None)
         .auto_grow(1, 6)
         .on_edit(|s: &mut App| {
@@ -1330,18 +1335,11 @@ fn composer(_s: &App, k: &Kit, p: &Panel, v: &Video) -> El {
         .on_submit(|s: &mut App, _: &mut Tx| s.compose_submit())
         .build(k)
         .key("compose-input");
-    let send = Button::new("Add")
-        .variant(ButtonVariant::Submit)
-        .control_size(ControlSize::Small)
-        .disabled(c.field.text.trim().is_empty())
-        .on_press(|s: &mut App| s.compose_submit())
-        .build(k)
-        .key("compose-add");
     let mut bar = col().key("video-composer").w_full().gap(6.0).pt(6.0);
     if let Some(e) = &p.notes.error {
         bar = bar.child(ui::para(text(e.clone()).font(k.ty.small).color(k.c.danger.icon)));
     }
-    bar.child(row().w_full().child(chip)).child(row().w_full().gap(6.0).center_y().child(toggle).child(field.grow(1.0)).child(send))
+    bar.child(row().w_full().gap(6.0).center_y().justify_between().child(chip.shrink()).child(pick)).child(field)
 }
 
 /// Under a new video comment: whether its snapshot is ready.

@@ -436,3 +436,67 @@ fn comments_list_oldest_first_with_the_newest_by_the_composer() {
     let (a, b, c, bar) = (y("comment-a"), y("comment-b"), y("comment-c"), y("video-composer"));
     assert!(a < b && b < c && c < bar, "oldest at the top, newest by the composer: {a} {b} {c} {bar}");
 }
+
+/// The composer under the video: ⌘Return adds a comment, plain Return too (Shift+Return breaks
+/// the line), and "Ask" on the chip row makes the next one a question. No Add button.
+#[test]
+fn cmd_return_adds_and_the_ask_segment_makes_a_question() {
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+    let mut s = App::default();
+    crate::sample::artifact_video_transcript_comments(&mut s);
+    s.calls.borrow_mut().clear();
+    let mut rt = Runtime::new(s, crate::view::view, (1180.0, 739.0), Env::new(true, 1.0));
+    rt.on_key = Some(crate::on_key);
+    let settle = |rt: &mut Runtime<App>| {
+        (0..4).for_each(|_| {
+            rt.frame(1.0 / 60.0);
+        })
+    };
+    let press = |rt: &mut Runtime<App>, key: &str| {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    };
+    let typed = |rt: &mut Runtime<App>, t: &str| {
+        rt.key(KeyEvent { key: Key::Text(t.into()), mods: Mods::default() });
+        settle(rt);
+    };
+    let sent = |rt: &Runtime<App>| -> Vec<(String, Value)> { rt.state.calls.borrow_mut().drain(..).map(|(m, p, _)| (m, p)).collect() };
+    settle(&mut rt);
+    assert!(rt.find("compose-add").is_none(), "no Add button");
+    let chip = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("compose-chip")).unwrap().rect;
+    let input = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("compose-input")).unwrap().rect;
+    let bar = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("video-composer")).unwrap().rect;
+    assert!((chip[0] - input[0]).abs() < 0.5, "the chip and the field share a left edge: {chip:?} {input:?}");
+    assert!((input[2] - bar[2]).abs() < 0.5, "the field takes the composer's width: {input:?} {bar:?}");
+
+    press(&mut rt, "compose-input");
+    typed(&mut rt, "logo is late");
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods { cmd: true, ..Default::default() } });
+    settle(&mut rt);
+    let calls = sent(&rt);
+    let save = calls.iter().find(|(m, _)| m == "artifact.saveComment").unwrap_or_else(|| panic!("⌘Return adds: {calls:?}"));
+    assert_eq!(save.1["comment"]["text"], "logo is late");
+    assert_eq!(save.1["comment"]["kind"], "comment");
+
+    // The right half of "Comment | Ask".
+    let r = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("compose-ask")).unwrap().rect;
+    let (x, y) = (r[0] + r[2] * 0.75, r[1] + r[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(rt.state.artifacts.panel.as_ref().unwrap().video.as_ref().unwrap().compose.ask == Some(true), "Ask picked");
+    press(&mut rt, "compose-input");
+    typed(&mut rt, "why this font");
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(&mut rt);
+    let calls = sent(&rt);
+    let save = calls.iter().find(|(m, _)| m == "artifact.saveComment").unwrap_or_else(|| panic!("Return adds: {calls:?}"));
+    assert_eq!(save.1["comment"]["text"], "why this font");
+    assert_eq!(save.1["comment"]["kind"], "question");
+}
