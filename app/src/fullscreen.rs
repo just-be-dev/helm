@@ -437,7 +437,7 @@ pub fn view(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     let mut page =
         col().key("artifact-full").on_key(crate::video::panel_key).w_full().h_full().min_h(0.0).fill(k.c.surface_base).child(title_bar(s, k, cx, p));
     // After the document is built: the counter reads its matches (`find.rs`).
-    let bars: Vec<El> = [crate::find::bar(s, k), crate::annotate::bar(s, k, p)].into_iter().flatten().collect();
+    let bars: Vec<El> = [crate::find::bar(s, k), crate::download::note(k, p), crate::annotate::bar(s, k, p)].into_iter().flatten().collect();
     if !bars.is_empty() {
         page = page.child(centred(column(win_w, col().w_full().pt(10.0).children(bars), margin, false)));
     }

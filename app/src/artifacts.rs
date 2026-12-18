@@ -169,6 +169,8 @@ pub struct Panel {
     pub video: Option<crate::video::Video>,
     /// A region being dragged on an artifact image, `[x, y, w, h]` in 0..1 (`picture.rs`).
     pub picture_drag: Option<[f32; 4]>,
+    /// What the last Download click saved, or why it failed (`download.rs`).
+    pub saved: Option<crate::download::Saved>,
 }
 
 impl Panel {
@@ -624,6 +626,9 @@ pub fn panel(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
     if let Some(a) = actions(k, p) {
         meta = meta.child(a);
     }
+    if let Some(n) = crate::download::note(k, p) {
+        meta = meta.child(n);
+    }
     // The artifact of a delivered task: the user accepts it, or asks for changes, right here.
     if let Some(g) = &p.got
         && let Some(t) = crate::tasks::delivered_task_of(s, &g.artifact.agent_id, &g.artifact)
@@ -736,10 +741,10 @@ pub fn poll_copied(s: &mut App, now: f64) -> bool {
     false
 }
 
-/// The header's icon actions, in the panel and full screen: reveal its file in Finder (the
-/// comment button is in the comment bar).
+/// The header's icon actions, in the panel and full screen: download an artifact's version
+/// (`download.rs`) and reveal its file in Finder (the comment button is in the comment bar).
 pub fn header_icons(k: &Kit, p: &Panel) -> Vec<El> {
-    let mut v: Vec<El> = Vec::new();
+    let mut v: Vec<El> = crate::download::button(k, p).into_iter().collect();
     if let Some(path) = p.path().map(str::to_string) {
         v.push(
             IconButton::new(&FOLDER)

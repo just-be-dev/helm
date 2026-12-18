@@ -1310,8 +1310,13 @@ No scanning of worktrees: a thread's output files are the ones Helm saw it make.
 - **Artifact panel.** An artifact opens in the inspector's place (closing it returns to the
   thread that was open). Head: title, kind, "v2 of 3", publisher, time, the version's note;
   "‹ Older" / "Newer ›" step through versions ("Open in browser" for HTML); header icons
-  comment on the document and reveal it in Finder (in full screen too, where "Source" shows
-  markdown, SVG and mermaid as text). A panel showing the latest version
+  comment on the document, download the version shown and reveal it in Finder (in full screen
+  too, where "Source" shows markdown, SVG and mermaid as text). Download copies the version's
+  file (`artifact.get`'s `path`: a document's `.md` source with its `helm://artifact` links
+  unresolved, `.mmd`, `.svg`, `.html`, the image or the mp4) into `~/Downloads` as
+  `<title-slug>-v<n>.<ext>`, with no dialog and never over an existing file (` (2)`…); an inline
+  note says "Saved to ~/Downloads/… · Reveal" and, for a document whose images loaded, offers
+  "Save with images" (the same source with those images as `data:` URIs). A panel showing the latest version
   follows `artifact.published`. Body by kind:
   - `markdown`: rune-kit Markdown, with native mermaid diagrams (rune-kit's `mermaid` feature)
     and links that open artifacts or the browser;
