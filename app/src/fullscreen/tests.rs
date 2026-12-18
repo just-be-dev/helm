@@ -447,7 +447,7 @@ fn video_composer_stays_in_the_window() {
             settle(&mut rt);
             let els = rt.elements();
             let rect = |key: &str| els.iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect).unwrap_or_else(|| panic!("no {key}"));
-            for key in ["video-composer", "compose-input", "compose-add"] {
+            for key in ["video-composer", "compose-input", "compose-ask"] {
                 let r = rect(key);
                 assert!(r[1] >= 0.0 && r[1] + r[3] <= h + 0.5 && r[0] + r[2] <= w + 0.5, "{key} in the window ({name} {w}x{h}): {r:?}");
             }
