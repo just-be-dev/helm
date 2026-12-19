@@ -44,9 +44,62 @@ pub struct FeedState {
     acked: HashSet<String>,
     /// Where `acked` is kept between runs (`$HELM_HOME/run/app-feed-acked.json`); none headless.
     acked_path: Option<std::path::PathBuf>,
+    /// The transcript stands more than [`PIN_GAP`] above its bottom: the user scrolled up to read,
+    /// so new activity must not move it ([`FeedState::follows`]).
+    pub scrolled_up: bool,
+    /// Something arrived below while scrolled up: the "↓ New activity" pill shows (only ever set
+    /// while scrolled up; reaching the bottom clears it).
+    pub unseen: bool,
+    /// A sample scene's start: scroll the transcript to this offset, then mark activity unseen
+    /// ([`poll`]), as if items arrived while the user read up there.
+    pub scene_scrolled: Option<f32>,
 }
 
+/// Each frame: plays [`FeedState::scene_scrolled`]. Returns whether the view changed.
+pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
+    let Some(y) = s.feed.scene_scrolled else { return false };
+    if !s.feed.scrolled_up {
+        // Another frame until the transcript reports it stands up there.
+        tx.scroll_to_instant(TRANSCRIPT, 0.0, y);
+        return true;
+    }
+    s.feed.scene_scrolled = None;
+    s.feed.unseen = true;
+    true
+}
+
+/// How far above its bottom (points) the transcript still counts as at the bottom.
+pub const PIN_GAP: f32 = 24.0;
+
 impl FeedState {
+    /// Whether new activity may scroll the transcript to the bottom: only while the user is there.
+    /// When they scrolled up it marks the activity unseen instead (the pill).
+    pub fn follows(&mut self) -> bool {
+        if self.scrolled_up {
+            self.unseen = true;
+        }
+        !self.scrolled_up
+    }
+
+    /// The transcript's distance from its bottom crossed [`PIN_GAP`]; returns whether the view
+    /// changed. Reaching the bottom, by any means, clears the pill.
+    pub fn set_scrolled_up(&mut self, up: bool) -> bool {
+        let before = (self.scrolled_up, self.unseen);
+        self.scrolled_up = up;
+        // (A sample scene holds its pill until it scrolled up: a snapshot may draw one frame.)
+        if !up && self.scene_scrolled.is_none() {
+            self.unseen = false;
+        }
+        before != (self.scrolled_up, self.unseen)
+    }
+
+    /// The pill, or the user's own send: back to the bottom, following again.
+    pub fn jump_to_latest(&mut self, tx: &mut Tx) {
+        self.scrolled_up = false;
+        self.unseen = false;
+        tx.scroll_to_bottom(TRANSCRIPT);
+    }
+
     /// Keep acknowledgements in `path`, and read the ones saved there.
     pub fn keep_acked(&mut self, path: std::path::PathBuf) {
         let saved = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok());
@@ -1010,15 +1063,7 @@ pub fn pane(s: &App, k: &Kit) -> El {
     } else if s.dispatch.busy {
         list = list.child(view::working(k, s.tool.as_deref()));
     }
-    // Same key as the transcript: sending scrolls it to the bottom (`scroll_to_bottom`).
-    let feed = col()
-        .key("transcript")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: true })
-        .scroll_edge_fade(12.0)
-        .child(col().w_full().items_center().child(list.max_w(820.0)));
+    let feed = transcript_scroller(s, k, list.max_w(820.0));
     let mut pane = col().key("dispatch-pane").w_full().h_full().min_h(0.0).child(feed);
     // The app crashed last time: offer its report to the Helm agent (`crash.rs`).
     pane = pane.children(crate::crash::strip(s, k, "crash-report"));
@@ -1034,6 +1079,41 @@ pub fn pane(s: &App, k: &Kit) -> El {
         pane = pane.child(strip);
     }
     view::drop_target(pane.child(view::composer(s, k, "Message Helm — @agent to address one, / for commands")))
+}
+
+/// The scroll key of Orchestrator's feed and chat transcript (the same viewport in either view).
+pub const TRANSCRIPT: &str = "transcript";
+
+/// Orchestrator's scroller around `list` (the feed's or the chat transcript's items). At its
+/// bottom it follows new content (`stick_bottom`); scrolled up it stays where the user put it:
+/// the row at the top of the view holds still while content above it changes (`scroll_anchor`),
+/// and new activity below shows a "↓ New activity" pill over its bottom edge instead
+/// ([`FeedState::follows`]). Clicking it scrolls back down; reaching the bottom hides it.
+pub fn transcript_scroller(s: &App, k: &Kit, list: El) -> El {
+    let scroll = col()
+        .key(TRANSCRIPT)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: true })
+        .scroll_anchor()
+        .scroll_edge_fade(12.0)
+        .on_scroll_tail_gap_if(PIN_GAP, |s: &mut App, up| s.feed.set_scrolled_up(up))
+        .child(col().w_full().items_center().child(list));
+    let mut frame = col().key("transcript-frame").w_full().grow(1.0).min_h(0.0).child(scroll);
+    if s.feed.unseen {
+        frame = frame.child(
+            row().key("transcript-new-activity").justify_center().pin(Some(0.0), None, Some(0.0), Some(12.0)).child(
+                Button::new("↓ New activity")
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .on_press(|s: &mut App, tx: &mut Tx| s.feed.jump_to_latest(tx))
+                    .build(k)
+                    .key("transcript-new-activity-button"),
+            ),
+        );
+    }
+    frame
 }
 
 /// The "Since you left" line for a catch-up after `after` (ms), with that time: what came since
@@ -3492,5 +3572,97 @@ mod tests {
         assert!(rt.find("agent-parked").is_some(), "always open");
         assert!(rt.find("agent-need-n1").is_some());
         assert!(rt.find("agent-need-n1-park").is_some(), "Unpark is on the row");
+    }
+
+    /// The long feed in a normal window, with the app's per-frame poll, at the transcript's bottom.
+    fn long_feed() -> rune::Runtime<App> {
+        use rune::{Env, Runtime};
+        let mut s = App::default();
+        crate::sample::feed_long(&mut s);
+        let mut rt = Runtime::new(s, crate::view::view, (1180.0, 760.0), Env::new(true, 1.0));
+        rt.poll = Some(crate::poll);
+        settle(&mut rt);
+        rt
+    }
+
+    fn settle(rt: &mut rune::Runtime<App>) {
+        for _ in 0..8 {
+            rt.frame(0.25);
+        }
+    }
+
+    fn offset(rt: &rune::Runtime<App>) -> f64 {
+        rt.scroll_offset_f64(TRANSCRIPT).expect("the transcript scrolls").1
+    }
+
+    /// New activity below: Orchestrator's live reply streaming in, and a notice.
+    fn activity(rt: &mut rune::Runtime<App>, n: usize) {
+        let text = "A reply that keeps growing. ".repeat(40 * n);
+        let stream: crate::protocol::DispatchEvent = serde_json::from_value(json!({ "type": "stream", "text": text })).unwrap();
+        rt.update(move |s, tx| s.on_dispatch_event(stream, tx));
+        settle(rt);
+    }
+
+    /// The user scrolled up to read: new activity does not move the view; a pill says it came,
+    /// and clicking it goes back to the bottom, which follows new content again.
+    #[test]
+    fn scrolled_up_the_feed_stays_put_and_the_pill_jumps_back() {
+        let mut rt = long_feed();
+        assert!(!rt.state.feed.scrolled_up && rt.scroll_pinned(TRANSCRIPT) == Some(true), "opens at the bottom");
+        rt.update(|_, tx| tx.scroll_to_instant(TRANSCRIPT, 0.0, 300.0));
+        settle(&mut rt);
+        assert!(rt.state.feed.scrolled_up, "300 pt down from the top is up");
+        assert!(rt.find("transcript-new-activity-button").is_none(), "nothing new yet: no pill");
+        let before = offset(&rt);
+        activity(&mut rt, 1);
+        activity(&mut rt, 2);
+        assert!((offset(&rt) - before).abs() < 0.5, "the view did not move: {before} -> {}", offset(&rt));
+        assert!(rt.find("transcript-new-activity-button").is_some(), "the pill");
+
+        click(&mut rt, "transcript-new-activity-button");
+        settle(&mut rt);
+        assert!(!rt.state.feed.scrolled_up && !rt.state.feed.unseen, "back at the bottom");
+        assert!(rt.find("transcript-new-activity-button").is_none(), "the pill is gone");
+        assert_eq!(rt.scroll_pinned(TRANSCRIPT), Some(true), "and pinned");
+        let pinned = offset(&rt);
+        activity(&mut rt, 3);
+        assert!(offset(&rt) > pinned, "it follows new content again");
+        assert_eq!(rt.scroll_pinned(TRANSCRIPT), Some(true));
+    }
+
+    /// At the bottom new content keeps it there, with no pill.
+    #[test]
+    fn at_the_bottom_the_feed_follows_new_content() {
+        let mut rt = long_feed();
+        let before = offset(&rt);
+        activity(&mut rt, 2);
+        assert!(offset(&rt) > before, "it scrolled with the reply: {before} -> {}", offset(&rt));
+        assert_eq!(rt.scroll_pinned(TRANSCRIPT), Some(true));
+        assert!(!rt.state.feed.scrolled_up && rt.find("transcript-new-activity-button").is_none());
+    }
+
+    /// Scrolling back down by hand hides the pill too.
+    #[test]
+    fn reaching_the_bottom_by_hand_hides_the_pill() {
+        let mut rt = long_feed();
+        rt.update(|_, tx| tx.scroll_to_instant(TRANSCRIPT, 0.0, 300.0));
+        settle(&mut rt);
+        activity(&mut rt, 1);
+        assert!(rt.find("transcript-new-activity-button").is_some());
+        rt.update(|_, tx| tx.scroll_to_bottom_instant(TRANSCRIPT));
+        settle(&mut rt);
+        assert!(rt.find("transcript-new-activity-button").is_none() && !rt.state.feed.unseen);
+    }
+
+    /// The scene: scrolled up with the pill showing.
+    #[test]
+    fn the_new_activity_scene_shows_the_pill() {
+        use rune::{Env, Runtime};
+        let mut s = App::default();
+        crate::sample::feed_new_activity(&mut s);
+        let mut rt = Runtime::new(s, crate::view::view, (1180.0, 760.0), Env::new(true, 1.0));
+        rt.poll = Some(crate::poll);
+        settle(&mut rt);
+        assert!(rt.state.feed.scrolled_up && rt.find("transcript-new-activity-button").is_some());
     }
 }

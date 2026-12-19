@@ -228,10 +228,11 @@ fn find_menu_items() -> Vec<MenuItem<App>> {
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     s.on_frame();
     fullscreen::poll(s, tx);
+    let scene = feed::poll(s, tx);
     let played = video::poll(s, tx);
     let expired = notice::poll(s, now, tx) | s.markup_poll(now, tx) | artifacts::poll_copied(s, now);
     let peeked = peek::poll(s, now) | review::call_graph_poll(s, now, tx);
-    lightbox::poll(s, now, tx) || expired || peeked || played
+    lightbox::poll(s, now, tx) || expired || peeked || played || scene
 }
 
 /// The app is quitting (⌘Q, the Dock, Rune's installer replacing it): keep the drafts.
@@ -483,6 +484,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("icon", sample::icon).no_snap(),
     scene("feed", sample::feed).size(1180, 1000),
     scene("feed-long", sample::feed_long),
+    scene("feed-new-activity", sample::feed_new_activity),
     scene("feed-notice-actions", sample::feed_notice_actions),
     scene("feed-cards", sample::feed_cards).size(1180, 1000),
     scene("feed-flagged", sample::feed_flagged).size(1180, 1100),

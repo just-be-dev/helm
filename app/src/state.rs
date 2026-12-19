@@ -619,7 +619,7 @@ impl App {
         }
     }
 
-    fn on_dispatch_event(&mut self, event: DispatchEvent, tx: &mut Tx) {
+    pub(crate) fn on_dispatch_event(&mut self, event: DispatchEvent, tx: &mut Tx) {
         match event {
             DispatchEvent::State { state } => {
                 if state.session_file.is_some() && state.session_file != self.session_file && self.session_file.is_some() {
@@ -646,7 +646,10 @@ impl App {
                     self.cue(crate::sound::Cue::Reply);
                     self.read_dispatch();
                 }
-                tx.scroll_to_bottom("transcript");
+                // Only at the bottom: a reader who scrolled up stays put and gets the pill.
+                if self.feed.follows() {
+                    tx.scroll_to_bottom(crate::feed::TRANSCRIPT);
+                }
             }
             DispatchEvent::Tool { name, phase, .. } => {
                 self.tool = if phase == "start" { Some(name) } else { None };
@@ -654,7 +657,9 @@ impl App {
             DispatchEvent::Notice { notice } => {
                 if !self.dispatch.notices.iter().any(|n| n.id == notice.id) {
                     self.dispatch.notices.push(notice);
-                    tx.scroll_to_bottom("transcript");
+                    if self.feed.follows() {
+                        tx.scroll_to_bottom(crate::feed::TRANSCRIPT);
+                    }
                 }
             }
             DispatchEvent::Status { key, text } => match text {
@@ -819,8 +824,10 @@ impl App {
             s.reading = false;
             if let Ok(v) = reply {
                 let read: DispatchReadResult = parse(v);
-                s.apply_read(read, had_cursor);
-                tx.scroll_to_bottom("transcript");
+                let grew = s.apply_read(read, had_cursor);
+                if grew && s.feed.follows() {
+                    tx.scroll_to_bottom(crate::feed::TRANSCRIPT);
+                }
             }
             if std::mem::take(&mut s.read_again) {
                 s.read_dispatch();
@@ -828,9 +835,13 @@ impl App {
         });
     }
 
-    pub fn apply_read(&mut self, read: DispatchReadResult, had_cursor: bool) {
+    /// Returns whether the read brought anything new (a reset counts).
+    pub fn apply_read(&mut self, read: DispatchReadResult, had_cursor: bool) -> bool {
+        let before = self.items.len();
+        let mut grew = false;
         let other_session = read.session_file.is_some() && self.session_file.is_some() && read.session_file != self.session_file;
         if !had_cursor || read.reset || other_session {
+            grew = true;
             self.items = read.items;
         } else {
             // Orchestrator's answer to the user's message notifies (`notify.rs`).
@@ -854,6 +865,7 @@ impl App {
                         self.items.pop();
                     }
                     self.items.push(item);
+                    grew = true;
                 }
             }
         }
@@ -866,6 +878,7 @@ impl App {
         if self.stream.as_ref().is_some_and(|st| st.done) {
             self.stream = None;
         }
+        grew || self.items.len() != before
     }
 
     pub fn load_agent(&mut self, id: &str) {
@@ -1138,7 +1151,8 @@ impl App {
                 }
             }
         });
-        tx.scroll_to_bottom("transcript");
+        // The user's own message: back to the bottom, following again.
+        self.feed.jump_to_latest(tx);
     }
 
     // ------------------------------------------------------------------ images
