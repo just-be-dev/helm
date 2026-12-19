@@ -39,6 +39,7 @@
 //!   replaced line on a stronger wash; painted once per hunk and kept (`Review::painted`).
 //! - **Find** (⌘F): the bar searches the whole review, hidden sections too (`review/find.rs`).
 
+mod call_graph;
 pub mod find;
 mod paint;
 
@@ -1476,6 +1477,13 @@ fn panel_width(s: &App, r: &Review) -> f32 {
     if s.win_w > 0.0 && s.win_w < crate::view::NARROW { s.win_w } else { s.inspector.width() }
 }
 
+/// About how wide the content column is (the panel less the rail and padding), for drawings.
+fn content_width(s: &App, r: &Review) -> f32 {
+    let w = panel_width(s, r);
+    let rail = if w >= RAIL_MIN_PANEL { 200.0 } else { 0.0 };
+    (w - rail - 40.0).max(160.0)
+}
+
 /// The review, in the inspector's place.
 pub fn panel(s: &App, k: &Kit, r: &Review) -> El {
     pane(s, k, r, 0.0)
@@ -1816,7 +1824,7 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
             if !g.overview.trim().is_empty() {
                 let found = crate::find::review_overview_highlights(s, k, r);
                 let md = crate::links::markdown(g.overview.clone()).selectable(true).highlights(found);
-                let style = rune_kit::markdown::MarkdownStyle::from_kit(k);
+                let style = call_graph::fit_diagrams(rune_kit::markdown::MarkdownStyle::from_kit(k), content_width(s, r));
                 c = c.child(crate::diagram_zoom::zoomable_text(md, s, k, style, "review-overview-").build(k).key("review-overview"));
             } else {
                 c = c.child(faint(k, "The guide has no overview."));
@@ -1835,6 +1843,9 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
                     );
                 }
                 c = c.child(checks);
+            }
+            if let Some(graph) = r.got.as_ref().and_then(|g| g.call_graph.as_ref()) {
+                c = c.children(call_graph::section(k, graph, None, content_width(s, r)));
             }
             if let Some(got) = &r.got {
                 let n = got.skeleton.commits;
@@ -1871,6 +1882,9 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
         Step::Group(id) => {
             let Some(x) = g.groups.iter().find(|x| &x.id == id) else { return c };
             c = c.child(group_head(s, k, r, x));
+            if let Some(graph) = r.got.as_ref().and_then(|g| g.call_graph.as_ref()) {
+                c = c.children(call_graph::section(k, graph, Some(x), content_width(s, r)));
+            }
             c = c.children(comments(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
             c = c.children(composer_if(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
             let ids = r.visible_hunks(x.hunks.iter().map(|h| h.id.as_str()));
@@ -1953,7 +1967,9 @@ fn group_head(s: &App, k: &Kit, r: &Review, x: &ReviewGroup) -> El {
         c = c.child(col().key("review-why").w_full().pl(10.0).border_sides([0.0, 0.0, 0.0, 2.0], risk_color(k, &x.risk)).child({
             let md = crate::links::markdown(x.why.clone()).selectable(true);
             let scope = format!("review-why-{}-", x.id);
-            crate::diagram_zoom::zoomable_text(md, s, k, crate::feed::compact_markdown(k), &scope).build(k)
+            // The why is inset by its 10pt padding and 2pt rule.
+            let style = call_graph::fit_diagrams(crate::feed::compact_markdown(k), content_width(s, r) - 12.0);
+            crate::diagram_zoom::zoomable_text(md, s, k, style, &scope).build(k)
         }));
     }
     let gid = x.id.clone();

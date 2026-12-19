@@ -311,11 +311,12 @@ pub fn zoomable(md: rune_kit::Markdown, s: &App, k: &Kit, scope: &str) -> rune_k
 
 /// `md` with each diagram in a zoomable [`frame`] that also opens on its own, for text outside
 /// the artifact panel (the guided review's overview and group notes): `style` as the text has it,
-/// no panel widths and no node comments. `scope` keeps each text's diagrams apart.
+/// no panel widths and no node comments (the caller fits the diagrams, `call_graph::fit_diagrams`).
+/// `scope` keeps each text's diagrams apart.
 pub fn zoomable_text(md: rune_kit::Markdown, s: &App, k: &Kit, style: rune_kit::markdown::MarkdownStyle, scope: &str) -> rune_kit::Markdown {
     let z = s.diagram_zoom.clone();
     let (dark, scope) = (k.dark, scope.to_string());
-    md.style(style.diagram_min_scale(0.0)).diagram_frame(move |card, d| {
+    md.style(style).diagram_frame(move |card, d| {
         let k = rune_theme_opencode::kit(dark);
         let alone = (!d.open).then(|| Alone::Mermaid(d.source.to_string()));
         frame(&z, k, &key_in(&scope, d.index), card, alone)

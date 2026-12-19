@@ -176,6 +176,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				link: reviewLink(t.thread.id),
 			};
 			if (stale) result.stale = stale;
+			if (review.callGraph) result.callGraph = review.callGraph;
 			if (params.hunks) {
 				const hunks = diffHunks(review);
 				result.hunks = params.hunks.flatMap((id) => {

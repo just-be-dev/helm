@@ -12495,6 +12495,84 @@
 			],
 			"additionalProperties": true
 		},
+		"ReviewCallStatus": {
+			"type": "string",
+			"enum": [
+				"added",
+				"changed",
+				"removed",
+				"context"
+			]
+		},
+		"ReviewCallNode": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"path": {
+					"type": "string"
+				},
+				"status": {
+					"$ref": "#/$defs/ReviewCallStatus"
+				},
+				"hunkId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"path",
+				"status"
+			],
+			"additionalProperties": true
+		},
+		"ReviewCallEdge": {
+			"type": "object",
+			"properties": {
+				"from": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"from",
+				"to"
+			],
+			"additionalProperties": true
+		},
+		"ReviewCallGraph": {
+			"type": "object",
+			"properties": {
+				"nodes": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewCallNode"
+					}
+				},
+				"edges": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewCallEdge"
+					}
+				},
+				"more": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"nodes",
+				"edges",
+				"more"
+			],
+			"additionalProperties": true
+		},
 		"ReviewGetResult": {
 			"type": "object",
 			"properties": {
@@ -12542,6 +12620,9 @@
 				},
 				"link": {
 					"type": "string"
+				},
+				"callGraph": {
+					"$ref": "#/$defs/ReviewCallGraph"
 				}
 			},
 			"required": [
