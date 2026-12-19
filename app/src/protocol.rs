@@ -29,10 +29,10 @@ impl NetworkStatus {
 
 impl PendingRestart {
     /// One short line, as the terminal Orchestrator's footer has it (src/extension/dispatch/restart.ts):
-    /// "Restarting helmd: pausing 2 crew". `now` is epoch ms (a scheduled restart counts down).
+    /// "Restarting helmd: pausing 2 threads". `now` is epoch ms (a scheduled restart counts down).
     pub fn line(&self, now: i64) -> String {
         let n = self.waiting_for.len();
-        let threads = format!("{n} crew");
+        let threads = format!("{n} thread{}", if n == 1 { "" } else { "s" });
         match self.phase.as_deref() {
             Some("scheduled") => format!("helmd restart scheduled {}", until(self.at.as_deref(), now)),
             Some("pausing") if n > 0 => format!("Restarting helmd: pausing {threads}"),
@@ -425,13 +425,13 @@ mod tests {
             r#"{"reason":"new code","since":"2026-11-24T17:29:00Z","waitingFor":["a","b"],"phase":"pausing","deadline":"2026-11-24T17:33:00Z"}"#,
         )
         .unwrap();
-        assert_eq!(p.line(now), "Restarting helmd: pausing 2 crew");
+        assert_eq!(p.line(now), "Restarting helmd: pausing 2 threads");
         let at: PendingRestart =
             serde_json::from_str(r#"{"reason":"x","since":"","waitingFor":[],"phase":"scheduled","at":"2026-11-24T17:40:00Z"}"#).unwrap();
         assert_eq!(at.line(now), "helmd restart scheduled in 10m");
         // A helmd from before draining restarts: a when-idle one.
         let old: PendingRestart = serde_json::from_str(r#"{"reason":"x","since":"","waitingFor":["a"]}"#).unwrap();
-        assert_eq!(old.line(now), "helmd restarts once idle (waiting for 1 crew)");
+        assert_eq!(old.line(now), "helmd restarts once idle (waiting for 1 thread)");
         let live: PendingRestart = serde_json::from_str(
             r#"{"reason":"new code","since":"","waitingFor":["helm-168 (tool call)","helm (turn running)"],"phase":"waiting",
             "changes":{"from":"a","to":"b","commits":[{"hash":"de7ac87","subject":"Activity summaries via Haiku"},{"hash":"b810d8e","subject":"Video spike"}],

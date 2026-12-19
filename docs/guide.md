@@ -2673,7 +2673,7 @@ app). A restart leaves your pauses alone: the thread is still paused afterwards.
 **What you see.** The terminal Orchestrator shows a quiet line when a restart is scheduled and when it
 starts pausing, and the footer reads `Restarting helmd: pausing 2 threads`. After the restart it
 says `helmd restarted; 1 thread(s) paused for it resume now (board-4).`. The app shows it in the status ribbon
-at the bottom of the sidebar (`Restart pending · 2 crew`; a press shows what it waits for, the new code and
+at the bottom of the sidebar (`Restart pending · 2 threads`; a press shows what it waits for, the new code and
 `Restart now`), then the footer reads `Restarting helmd: resuming 2 threads` until their
 runs start again. Paused threads have a `paused` badge in the running strip, the agent's thread
 list and the thread view. `helm daemon status` prints the phase and what it waits for:

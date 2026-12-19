@@ -52,7 +52,7 @@ impl Kind {
 #[derive(Clone, Debug)]
 pub struct Item {
     pub kind: Kind,
-    /// "Restart pending · 2 crew".
+    /// "Restart pending · 2 threads".
     pub line: String,
     /// What it waits for: "cantrip-2 (tool call)", "helm-agent (turn running)".
     pub waiting: Vec<String>,
@@ -158,7 +158,7 @@ pub fn items(s: &App) -> Vec<Item> {
             let l = p.line(crate::activity::now_ms());
             l.strip_prefix("helmd r").map_or(l.clone(), |r| format!("R{r}"))
         } else if n > 0 {
-            format!("Restart pending · {n} crew")
+            format!("Restart pending · {n} thread{}", if n == 1 { "" } else { "s" })
         } else {
             "Restart pending".to_string()
         };
@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn each_status_has_its_tint_and_text() {
         let i = only(sample::ribbon_restart);
-        assert_eq!((i.kind, i.kind.tint(), i.line.as_str()), (Kind::Restart, Tint::Accent, "Restart pending · 2 crew"));
+        assert_eq!((i.kind, i.kind.tint(), i.line.as_str()), (Kind::Restart, Tint::Accent, "Restart pending · 2 threads"));
         assert_eq!(i.waiting, ["cantrip-2 (tool call)", "helm-agent (turn running)"]);
         assert_eq!(i.range.as_deref(), Some("3a0d4a1 → f9f83b8 · 4 commits"));
         let i = only(sample::ribbon_mismatch);
