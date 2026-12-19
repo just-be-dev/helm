@@ -176,7 +176,7 @@ impl App {
         if let Some(h) = &r.head {
             params["head"] = json!(h);
         }
-        self.call("review.get", params, move |s, _, reply| {
+        self.call("review.get", params, move |s, tx, reply| {
             let Some(r) = s.review.as_mut().filter(|r| r.thread_id == id) else { return };
             for h in &want {
                 r.loading.remove(h);
@@ -188,6 +188,7 @@ impl App {
                         r.painted.get_mut().remove(&h.id);
                         r.hunks.insert(h.id.clone(), h);
                     }
+                    s.review_graph_land(tx);
                 }
                 Err(e) => r.error = Some(e.message),
             }

@@ -12521,6 +12521,12 @@
 				},
 				"hunkId": {
 					"type": "string"
+				},
+				"line": {
+					"type": "number"
+				},
+				"endLine": {
+					"type": "number"
 				}
 			},
 			"required": [

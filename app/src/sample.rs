@@ -3974,6 +3974,12 @@ fn review_got() -> crate::protocol::ReviewGetResult {
     .unwrap()
 }
 
+/// One of the sample review's hunks, by id.
+#[cfg(test)]
+pub fn review_hunk(id: &str) -> crate::protocol::ReviewHunkText {
+    review_hunks().into_iter().find(|h| h.id == id).expect("a sample hunk")
+}
+
 fn review_hunks() -> Vec<crate::protocol::ReviewHunkText> {
     serde_json::from_value(json!([
         { "id": "e2e/pages/checkout.ts#1a2b3c4d", "path": "e2e/pages/checkout.ts", "header": "async submit(page: Page) {", "oldStart": 40, "newStart": 41, "lines": [
@@ -4054,11 +4060,11 @@ pub fn review_call_graph(s: &mut App) {
         got.call_graph = Some(
             serde_json::from_value(json!({
                 "nodes": [
-                    { "id": "n0", "name": "CheckoutPage.submit", "path": "e2e/pages/checkout.ts", "status": "changed", "hunkId": "e2e/pages/checkout.ts#1a2b3c4d" },
-                    { "id": "n1", "name": "CheckoutPage.open", "path": "e2e/pages/checkout.ts", "status": "changed", "hunkId": "e2e/pages/checkout.ts#9c0d1e2f" },
-                    { "id": "n2", "name": "CheckoutPage.payButton", "path": "e2e/pages/checkout.ts", "status": "context" },
-                    { "id": "n3", "name": "waitForFrame", "path": "e2e/helpers/frames.ts", "status": "added", "hunkId": "e2e/helpers/frames.ts#5e6f7a8b" },
-                    { "id": "n4", "name": "waitForPayment", "path": "e2e/helpers/frames.ts", "status": "removed", "hunkId": "e2e/helpers/frames.ts#5e6f7a8b" },
+                    { "id": "n0", "name": "CheckoutPage.submit", "path": "e2e/pages/checkout.ts", "status": "changed", "hunkId": "e2e/pages/checkout.ts#1a2b3c4d", "line": 41, "endLine": 52 },
+                    { "id": "n1", "name": "CheckoutPage.open", "path": "e2e/pages/checkout.ts", "status": "changed", "hunkId": "e2e/pages/checkout.ts#9c0d1e2f", "line": 12, "endLine": 15 },
+                    { "id": "n2", "name": "CheckoutPage.payButton", "path": "e2e/pages/checkout.ts", "status": "context", "line": 30, "endLine": 32 },
+                    { "id": "n3", "name": "waitForFrame", "path": "e2e/helpers/frames.ts", "status": "added", "hunkId": "e2e/helpers/frames.ts#5e6f7a8b", "line": 4, "endLine": 8 },
+                    { "id": "n4", "name": "waitForPayment", "path": "e2e/helpers/frames.ts", "status": "removed", "hunkId": "e2e/helpers/frames.ts#5e6f7a8b", "line": 9, "endLine": 14 },
                     { "id": "n5", "name": "payAndConfirm", "path": "e2e/flows/pay.ts", "status": "context" },
                     { "id": "n6", "name": "openCart", "path": "e2e/flows/cart.ts", "status": "context" }
                 ],

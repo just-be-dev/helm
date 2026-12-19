@@ -522,6 +522,8 @@ export function callGraphFrom(changed: ChangedSource[], others: OtherSource[]): 
 		path: f.file.path,
 		status: f.status,
 		...(f.hunkId ? { hunkId: f.hunkId } : {}),
+		line: f.def.start,
+		endLine: f.def.end,
 	}));
 	const out: ReviewCallGraph["edges"] = [];
 	for (const [a, b] of edges.values()) {

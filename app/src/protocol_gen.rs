@@ -1200,6 +1200,8 @@ pub struct ReviewCallNode {
     pub path: String,
     pub status: String,
     pub hunk_id: Option<String>,
+    pub line: Option<u32>,
+    pub end_line: Option<f64>,
 }
 
 /// `ReviewComment`.

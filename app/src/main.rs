@@ -230,7 +230,7 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     fullscreen::poll(s, tx);
     let played = video::poll(s, tx);
     let expired = notice::poll(s, now, tx) | s.markup_poll(now, tx) | artifacts::poll_copied(s, now);
-    let peeked = peek::poll(s, now);
+    let peeked = peek::poll(s, now) | review::call_graph_poll(s, now, tx);
     lightbox::poll(s, now, tx) || expired || peeked || played
 }
 

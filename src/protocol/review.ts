@@ -144,6 +144,9 @@ export const ReviewCallNode = MutableStruct({
 	status: ReviewCallStatus,
 	/** The first hunk that touches it (changed functions only). */
 	hunkId: Schema.optionalKey(Schema.String),
+	/** The function's first and last line (1-based): in the head's file, the base's for a removed one. */
+	line: Schema.optionalKey(Schema.Finite),
+	endLine: Schema.optionalKey(Schema.Finite),
 }).annotate({ identifier: "ReviewCallNode" });
 export interface ReviewCallNode extends Schema.Schema.Type<typeof ReviewCallNode> {}
 

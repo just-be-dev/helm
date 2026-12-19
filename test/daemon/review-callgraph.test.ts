@@ -91,6 +91,9 @@ test("callGraphFrom marks added, changed and removed functions and links their c
 	const edges = g.edges.map((e) => `${name.get(e.from)}>${name.get(e.to)}`).sort();
 	assert.deepEqual(edges, ["a>b", "a>c", "user>a"]);
 	assert.equal(g.nodes.find((n) => n.name === "c")?.hunkId, "x#1");
+	// Lines in the head's file, the base's for a removed function.
+	const lines = Object.fromEntries(g.nodes.map((n) => [n.name, [n.line, n.endLine]]));
+	assert.deepEqual(lines, { a: [1, 4], b: [5, 5], c: [6, 6], gone: [5, 5], user: [1, 3] });
 	assert.equal(g.more, 0);
 });
 

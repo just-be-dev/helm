@@ -40,6 +40,7 @@
 //! - **Find** (⌘F): the bar searches the whole review, hidden sections too (`review/find.rs`).
 
 mod call_graph;
+pub use call_graph::poll as call_graph_poll;
 pub mod find;
 mod paint;
 
@@ -190,6 +191,12 @@ pub struct Review {
     pub newer: Option<ReviewGetResult>,
     /// Where the scroll view and the hunk cards are laid out, for the pinned file header.
     pub sticky: Sticky,
+    /// The call graph's node under the pointer (its hand and tooltip).
+    pub graph_hover: Option<String>,
+    /// A click on a call graph node waiting for its hunk's text.
+    pub jump: Option<call_graph::Jump>,
+    /// The lines a click on a call graph node landed on, lit briefly.
+    pub flash: Option<call_graph::Flash>,
     /// Each loaded hunk's lines with their syntax colours and word changes, made on first draw.
     painted: RefCell<HashMap<String, Rc<paint::HunkPaint>>>,
 }
@@ -1845,7 +1852,7 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
                 c = c.child(checks);
             }
             if let Some(graph) = r.got.as_ref().and_then(|g| g.call_graph.as_ref()) {
-                c = c.children(call_graph::section(k, graph, None, content_width(s, r)));
+                c = c.children(call_graph::section(k, graph, None, content_width(s, r), r.graph_hover.as_deref()));
             }
             if let Some(got) = &r.got {
                 let n = got.skeleton.commits;
@@ -1883,7 +1890,7 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
             let Some(x) = g.groups.iter().find(|x| &x.id == id) else { return c };
             c = c.child(group_head(s, k, r, x));
             if let Some(graph) = r.got.as_ref().and_then(|g| g.call_graph.as_ref()) {
-                c = c.children(call_graph::section(k, graph, Some(x), content_width(s, r)));
+                c = c.children(call_graph::section(k, graph, Some(x), content_width(s, r), r.graph_hover.as_deref()));
             }
             c = c.children(comments(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
             c = c.children(composer_if(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
@@ -2200,7 +2207,8 @@ fn file_head(k: &Kit, r: &Review, id: &str, comment_key: &str) -> El {
 /// One diff line; `found`: find's highlights on it.
 #[allow(clippy::too_many_arguments)]
 fn diff_row(k: &Kit, r: &Review, hunk: &str, i: usize, l: &DiffLine, spans: Vec<rune::Span>, found: Vec<rune::TextHighlight>, commented: bool) -> El {
-    let picked = r.selection.as_ref().is_some_and(|s| s.hunk == hunk && s.from <= i && i <= s.to);
+    let picked = r.selection.as_ref().is_some_and(|s| s.hunk == hunk && s.from <= i && i <= s.to)
+        || r.flash.as_ref().is_some_and(|f| f.hunk == hunk && f.lines.contains(&i));
     let (fill, mark_color) = match l.mark {
         '+' => (Some(k.c.success.bg), k.c.success.icon),
         '-' => (Some(k.c.danger.bg), k.c.danger.icon),
@@ -3266,6 +3274,9 @@ mod tests {
 #[path = "review/sticky_tests.rs"]
 mod sticky_tests;
 
+#[cfg(test)]
+#[path = "review/call_graph_tests.rs"]
+mod call_graph_tests;
 #[cfg(test)]
 #[path = "review/version_tests.rs"]
 mod version_tests;
