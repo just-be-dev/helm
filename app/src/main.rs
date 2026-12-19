@@ -401,6 +401,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("long-inspector", sample::long_inspector),
     scene("artifact", sample::artifact),
     scene("review", sample::review).size(1600, 1000),
+    scene("review-call-graph", sample::review_call_graph).size(1600, 1000),
     scene("review-group", sample::review_group).size(1600, 1000),
     scene("review-find", sample::review_find).size(1600, 1000),
     scene("review-full", sample::review_full).size(1600, 1000),

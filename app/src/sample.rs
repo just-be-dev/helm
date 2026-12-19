@@ -4046,6 +4046,33 @@ pub fn review(s: &mut App) {
     review_open(s, crate::review::Step::Overview);
 }
 
+/// The overview with the diff's call graph: changed `submit` and `open`, the new `waitForFrame`,
+/// the removed inline wait, and the unchanged callers grey, grouped by file.
+pub fn review_call_graph(s: &mut App) {
+    review_open(s, crate::review::Step::Overview);
+    if let Some(got) = s.review.as_mut().and_then(|r| r.got.as_mut()) {
+        got.call_graph = Some(
+            serde_json::from_value(json!({
+                "nodes": [
+                    { "id": "n0", "name": "CheckoutPage.submit", "path": "e2e/pages/checkout.ts", "status": "changed", "hunkId": "e2e/pages/checkout.ts#1a2b3c4d" },
+                    { "id": "n1", "name": "CheckoutPage.open", "path": "e2e/pages/checkout.ts", "status": "changed", "hunkId": "e2e/pages/checkout.ts#9c0d1e2f" },
+                    { "id": "n2", "name": "CheckoutPage.payButton", "path": "e2e/pages/checkout.ts", "status": "context" },
+                    { "id": "n3", "name": "waitForFrame", "path": "e2e/helpers/frames.ts", "status": "added", "hunkId": "e2e/helpers/frames.ts#5e6f7a8b" },
+                    { "id": "n4", "name": "waitForPayment", "path": "e2e/helpers/frames.ts", "status": "removed", "hunkId": "e2e/helpers/frames.ts#5e6f7a8b" },
+                    { "id": "n5", "name": "payAndConfirm", "path": "e2e/flows/pay.ts", "status": "context" },
+                    { "id": "n6", "name": "openCart", "path": "e2e/flows/cart.ts", "status": "context" }
+                ],
+                "edges": [
+                    { "from": "n0", "to": "n2" }, { "from": "n1", "to": "n3" }, { "from": "n5", "to": "n1" },
+                    { "from": "n5", "to": "n0" }, { "from": "n6", "to": "n3" }
+                ],
+                "more": 3
+            }))
+            .unwrap(),
+        );
+    }
+}
+
 /// The review docked in the side panel (its collapse button, ⇧⌘F) beside the feed.
 pub fn review_docked(s: &mut App) {
     review_group(s);

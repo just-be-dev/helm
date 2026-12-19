@@ -128,6 +128,43 @@ export const ReviewSkeleton = MutableStruct({
 }).annotate({ identifier: "ReviewSkeleton" });
 export interface ReviewSkeleton extends Schema.Schema.Type<typeof ReviewSkeleton> {}
 
+/** How a function changed on the branch; `context` is an unchanged direct caller or callee. */
+export const ReviewCallStatus = Schema.Literals(["added", "changed", "removed", "context"]).annotate({
+	identifier: "ReviewCallStatus",
+});
+export type ReviewCallStatus = typeof ReviewCallStatus.Type;
+
+/** A function in the call graph of a review's diff. */
+export const ReviewCallNode = MutableStruct({
+	/** `n0`, `n1`, … (stable within one graph only). */
+	id: Schema.String,
+	/** The function's name, qualified by its `impl`/class when it has one (`Review::steps`). */
+	name: Schema.String,
+	path: Schema.String,
+	status: ReviewCallStatus,
+	/** The first hunk that touches it (changed functions only). */
+	hunkId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ReviewCallNode" });
+export interface ReviewCallNode extends Schema.Schema.Type<typeof ReviewCallNode> {}
+
+/** `from` calls `to` (node ids). */
+export const ReviewCallEdge = MutableStruct({
+	from: Schema.String,
+	to: Schema.String,
+}).annotate({ identifier: "ReviewCallEdge" });
+export interface ReviewCallEdge extends Schema.Schema.Type<typeof ReviewCallEdge> {}
+
+/**
+ * The functions a diff adds, changes or removes (TypeScript and Rust only), their calls among
+ * each other and to their direct callers and callees, capped; `more` counts the nodes left out.
+ */
+export const ReviewCallGraph = MutableStruct({
+	nodes: Schema.mutable(Schema.Array(ReviewCallNode)),
+	edges: Schema.mutable(Schema.Array(ReviewCallEdge)),
+	more: Schema.Finite,
+}).annotate({ identifier: "ReviewCallGraph" });
+export interface ReviewCallGraph extends Schema.Schema.Type<typeof ReviewCallGraph> {}
+
 /** A hunk in a guide group, with the author's optional note shown above it. */
 export const ReviewHunkRef = MutableStruct({
 	id: Schema.String,
@@ -417,6 +454,8 @@ export const ReviewGetResult = MutableStruct({
 	hunks: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewHunkText))),
 	/** The link that opens this review (`helm://review/<threadId>`). */
 	link: Schema.String,
+	/** The diff's call graph; absent when it has no TypeScript or Rust function changes. */
+	callGraph: Schema.optionalKey(ReviewCallGraph),
 }).annotate({ identifier: "ReviewGetResult" });
 export interface ReviewGetResult extends Schema.Schema.Type<typeof ReviewGetResult> {}
 
