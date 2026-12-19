@@ -1406,6 +1406,7 @@ model calls), so replies and costs are placeholders.
 | `helm profile …` | Profiles, the accounts agents run on; see [Profiles](#profiles-which-account-a-agent-runs-on). |
 | `helm threads [agent] [--state s,…] [--all]` | Threads, agent threads included. States: `idle`, `running`, `needs_input`, `paused`, `interrupted`, `error`, `stopped`, `archived`. `--all` includes archived threads. It takes an agent, not a thread id. |
 | `helm tasks [agent] [--all]` / `helm task <id>` | Tasks grouped by phase (needs attention, running, ready, blocked, and with `--all` done and cancelled), with what each waits on; one task in full (brief, blocked by, blocks, its thread). Task ids are thread ids: `helm-34` is a task and its thread. |
+| `helm send <path> <machine>`, `helm inbox`, `helm accept <id>` | Send files to another machine; see [Sending files between machines](#sending-files-between-machines-helm-send). |
 | `helm send <agent> <text…>` | Sends a message as you, **bypassing the router**. `-` reads the text from stdin. `--mode` is `queue` (default), `steer` or `interrupt`. With `--wait` it blocks until the agent's reply and prints it (`--timeout`, default 600 s; exit 2 on timeout). Without it, it prints the delivery. Options go before or after the message, never inside it. |
 | `helm worktrees [agent] [--remove] [--all]` | Thread worktrees and whether they are merged or have uncommitted files; `--remove` removes the finished ones. See [Cleaning up finished worktrees](#cleaning-up-finished-worktrees). `--all` also lists worktrees already removed. |
 | `helm open <thread>` | See [Talking to a thread yourself](#talking-to-a-thread-yourself). |
@@ -2985,6 +2986,36 @@ provider's state, `helm secrets test <ref>` resolves one (it prints only the len
    travel, since their refresh tokens rotate.
 5. Map the projects (`projects` in `config.local.json`), allow the machine in the profiles that
    should run there, and check with `helm doctor`, `helm secrets` and `helm machines`.
+6. For `helm send` (below), have a C compiler and make (`build-essential` on Debian and Ubuntu):
+   helmd builds its transfer sidecar with cargo on the machine the first time, a few minutes.
+
+### Sending files between machines (`helm send`)
+
+With a state repo on a remote, your machines send each other files directly, peer to peer
+(encrypted, through NATs; a public relay only when no direct path is found). Nothing goes
+through the state repo but a small offer, and nothing needs Tailscale or SSH.
+
+```sh
+helm send ~/.helm/voices/me retro     # on the Mac: offer your voice to retro
+helm inbox                            # on retro: offers waiting here
+helm accept 20261201t101500-3fa9c1    # fetch it; it lands in ~/.helm/voices/me/
+```
+
+| Command | What it does |
+|---|---|
+| `helm send <path> <machine>` | Offers a file or directory to a machine (by name, as `helm machines` lists it). A directory under `~/.helm/voices/` goes as a voice. Prints the offer's id. |
+| `helm inbox [--all]` | Offers waiting on this machine; `--all` lists every transfer both ways, with its state. |
+| `helm accept <id> [--replace]` | Fetches an offer. A voice lands in `~/.helm/voices/<name>/` (refused when you have one by that name, unless `--replace`); anything else in `~/.helm/inbox/<from>/<id>/`. |
+| `helm dismiss <id>` | Rejects an offer without fetching it. |
+
+A new offer shows in the feed ("mac sent voice me (3 files, 48 MB)"), and the sender's feed
+says when it arrived or failed. Offers expire after 7 days. An interrupted fetch resumes: what
+came over already is not fetched again. Each machine only serves the machines in your state repo
+and the receivers of its own open offers. The first send or accept on a machine from a checkout
+may wait a few minutes while helmd builds its transfer sidecar (`helm-iroh`; the log is
+`~/.helm/run/helm-iroh-build.log`); `helm inbox --all` shows its state. On macOS the firewall
+may ask once whether `helm-iroh` may accept incoming connections: allow it, or transfers fall
+back to the relay.
 
 ## Troubleshooting
 

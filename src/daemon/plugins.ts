@@ -15,6 +15,7 @@ import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
 import { defaultAutoUpdatePlugin } from "./auto-update/index.ts";
 import { defaultLeasePlugin } from "./lease/index.ts";
 import { defaultMailPlugin } from "./mail/index.ts";
+import { defaultTransferPlugin } from "./transfer/index.ts";
 import { defaultMachinePlugin } from "./machine/index.ts";
 import { defaultModelsPlugin } from "./models/index.ts";
 import { defaultReviewPlugin } from "./review/index.ts";
@@ -36,6 +37,8 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultHandoverPlugin,
 	// Messages for agents another machine holds (forwarded through the state repo), and their replies.
 	defaultMailPlugin,
+	// Files between the user's machines (offers through the state repo, bytes through helm-iroh).
+	defaultTransferPlugin,
 	// After the supervisor: it wraps needsYou.answer and adds items through the supervisor's digests.
 	defaultElicitationPlugin,
 	// After the supervisor: tracks agents' pull requests through the supervisor's digests and children.

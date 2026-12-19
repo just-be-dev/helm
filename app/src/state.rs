@@ -12,7 +12,7 @@ use crate::activity::{ActivityPicture, ThreadActivity};
 use crate::client::{Client, Link, Reply, codes};
 use crate::mention::{self, MentionAgent, MentionRow};
 use crate::protocol::{
-    AgentGetResult, AgentInfo, AgentListResult, DispatchDialog, DispatchEvent, DispatchHostState, DispatchItem, DispatchNotice, DispatchReadResult,
+    AgentGetResult, AgentInfo, AgentListResult, DispatchDialog, DispatchEvent, DispatchHostState, DispatchItem, DispatchNotice, DispatchNoticeAction, DispatchReadResult,
     HelmEvent, StatusResult, ThreadReadResult,
 };
 
@@ -540,6 +540,9 @@ impl App {
         if event.kind == "dev.update" {
             self.on_dev_update(event);
         }
+        if event.kind == "transfer.changed" {
+            self.on_transfer(event);
+        }
         if event.kind == "lease.changed" || event.kind == "agent.changed" {
             self.load_leases(false);
         }
@@ -714,6 +717,36 @@ impl App {
         }
         if self.view == View::Settings {
             self.load_update_status();
+        }
+    }
+
+    /// Machine-to-machine transfer (`helm send`): an offer to this machine is a notice with Accept and
+    /// Dismiss, which run `helm accept` / `helm dismiss` like any notice action; every other change
+    /// (fetched, landed, failed, the receiver's answer to an offer sent from here) is a plain note.
+    fn on_transfer(&mut self, event: &HelmEvent) {
+        let text = event.text.clone().unwrap_or_default();
+        let offer = event.offer.as_ref();
+        let field = |k: &str| offer.and_then(|o| o.get(k)).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let (id, status) = (field("id"), field("status"));
+        if id.is_empty() || text.is_empty() {
+            return;
+        }
+        let incoming = event.direction.as_deref() == Some("in");
+        let level = if status == "failed" { "warning" } else { "info" };
+        let actions = if incoming && status == "offered" {
+            let action = |label: &str, cmd: &str| DispatchNoticeAction {
+                kind: "transfer".into(),
+                label: label.into(),
+                command: format!("helm {cmd} {id}"),
+                target: format!("{cmd}-{id}"),
+            };
+            vec![action("Accept", "accept"), action("Dismiss", "dismiss")]
+        } else {
+            Vec::new()
+        };
+        let nid = format!("transfer-{id}-{status}-{}", event.direction.as_deref().unwrap_or(""));
+        if !self.dispatch.notices.iter().any(|n| n.id == nid) {
+            self.dispatch.notices.push(DispatchNotice { id: nid, level: level.into(), text, time: event.time.clone(), actions });
         }
     }
 

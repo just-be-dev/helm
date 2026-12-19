@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Machine } from "../protocol/machine.ts";
 import { withoutGitRepoEnv } from "../protocol/env.ts";
+import { readMachine } from "../store/machine.ts";
 import { isNeverTracked, writeIgnoreFiles } from "./ignore.ts";
 import { STATE_BRANCH, STATE_REMOTE, writeMachineRecord } from "./layout.ts";
 import { mergeDriverConfig } from "./merge-drivers.ts";
@@ -223,10 +224,24 @@ export interface CommitResult {
 	untracked: string[];
 }
 
+/**
+ * This machine as `machine.json` has it now: helmd adds fields after start (the transfer sidecar's
+ * node id), and a context made earlier must not write the record back without them.
+ */
+function currentMachine(ctx: StateContext): Machine {
+	try {
+		const now = readMachine(join(ctx.home, "machine.json"));
+		if (now?.id === ctx.machine.id) return now;
+	} catch {
+		// An unreadable machine.json: the context's copy.
+	}
+	return ctx.machine;
+}
+
 /** Stage everything `.gitignore` and the sparse set allow, drop never-tracked paths, commit. */
 async function commitAll(ctx: StateContext, message: string): Promise<CommitResult> {
 	writeIgnoreFiles(ctx.home);
-	writeMachineRecord(ctx.home, ctx.machine);
+	writeMachineRecord(ctx.home, currentMachine(ctx));
 	// Not --sparse: files under paths this machine may not hold (outside the sparse set) stay out.
 	// git still adds the rest but exits 1 with an advice about them; that is the expected case.
 	const add = await run(ctx, ["-c", "advice.updateSparsePath=false", "add", "--all", "--", "."], {

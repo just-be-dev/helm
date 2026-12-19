@@ -52,6 +52,8 @@ export const TransferOffer = MutableStruct({
 	files: Schema.mutable(Schema.Array(TransferFile)),
 	/** The sender's iroh node id (where the bytes are fetched from). */
 	fromNode: Schema.String,
+	/** Direct address hints for `fromNode` (`ip:port`); peers otherwise find it through relays and address lookup. */
+	fromAddrs: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** ISO 8601. */
 	created: Schema.String,
 	/** ISO 8601: the receiver ignores the offer after this. */

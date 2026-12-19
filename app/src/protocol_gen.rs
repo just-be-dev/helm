@@ -881,6 +881,7 @@ pub struct Machine {
     pub name: String,
     pub platform: String,
     pub created_at: String,
+    pub iroh_node_id: Option<String>,
 }
 
 /// `MachineGetResult`.

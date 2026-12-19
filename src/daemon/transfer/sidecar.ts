@@ -62,14 +62,17 @@ export interface Sidecar {
 
 /** Where `mise run sidecar:build` puts the binary in this checkout (release first). */
 export function sidecarBinaryCandidates(root = checkoutRoot()): string[] {
-	return [join(root, "sidecar", "target", "release", "helm-iroh"), join(root, "sidecar", "target", "debug", "helm-iroh")];
+	return [
+		join(root, "sidecar", "target", "release", "helm-iroh"),
+		join(root, "sidecar", "target", "debug", "helm-iroh"),
+	];
 }
 
 export function checkoutRoot(): string {
 	return fileURLToPath(new URL("../../../", import.meta.url)).replace(/\/$/, "");
 }
 
-/** `HELM_IROH_BIN`, else the first built binary of this checkout; undefined when none is built. */
+/** `HELM_IROH_BIN`, else this checkout's release binary, else its debug one; undefined when none is built. */
 export function resolveSidecarBinary(env: NodeJS.ProcessEnv = process.env): string | undefined {
 	const override = env.HELM_IROH_BIN;
 	if (override) return override;

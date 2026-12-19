@@ -54,6 +54,8 @@ pub fn all_done(s: &App, n: &DispatchNotice) -> bool {
 fn done_label(a: &DispatchNoticeAction) -> String {
     match a.kind.as_str() {
         "mcp-login" => format!("Signed in to {}", a.target),
+        "transfer" if a.label == "Accept" => "Accepted".into(),
+        "transfer" => "Dismissed".into(),
         _ => format!("{}: done", a.label),
     }
 }
@@ -134,7 +136,11 @@ pub fn bar(s: &App, k: &Kit, key: &str, n: &DispatchNotice) -> Option<El> {
                     .variant(if st == State::Ready { ButtonVariant::Submit } else { ButtonVariant::Ghost })
                     .control_size(ControlSize::Small)
                     .disabled(!s.connected())
-                    .help(format!("Runs `{}` here; Pi opens your browser to sign in", a.command))
+                    .help(if a.kind == "mcp-login" {
+                        format!("Runs `{}` here; Pi opens your browser to sign in", a.command)
+                    } else {
+                        format!("Runs `{}` here", a.command)
+                    })
                     .on_press(move |s: &mut App| s.run_notice_action(&id, &act))
                     .build(k)
             }

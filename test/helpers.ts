@@ -28,7 +28,8 @@ export function useClassifierRouter(home: string): void {
 
 /** An env with HELM_HOME set and HELM_SOCKET cleared. */
 export function testEnv(home: string): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = { ...process.env, HELM_HOME: home };
+	// HELM_IROH=off: no transfer sidecar (it would reach iroh's public relays); test/transfer turns it on.
+	const env: NodeJS.ProcessEnv = { ...process.env, HELM_HOME: home, HELM_IROH: "off" };
 	delete env.HELM_SOCKET;
 	delete env.HELM_ROLE;
 	return env;
