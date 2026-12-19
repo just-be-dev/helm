@@ -309,7 +309,11 @@ describe("guided review: guides", () => {
 
 	it("keeps mermaid blocks as they are, and closes one an over-long text cuts open", () => {
 		const diagram = "Flow:\n\n```mermaid\nflowchart LR\n  a[Pay] --> b{Retry?}\n  b -->|no| c[Error]\n```";
-		const ok = validateGuide(skeleton, { title: "T", overview: diagram, groups: [group("g1", core, { why: diagram })] }, opts);
+		const ok = validateGuide(
+			skeleton,
+			{ title: "T", overview: diagram, groups: [group("g1", core, { why: diagram })] },
+			opts,
+		);
 		assert.equal(ok.ok, true, JSON.stringify(ok));
 		if (ok.ok) {
 			assert.equal(ok.guide.overview, diagram);
