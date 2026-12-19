@@ -157,8 +157,16 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Annotating the UI: over everything else (`markup.rs`).
     crate::markup::layer(s, k, cx, &mut layer);
     // One diagram of the artifact panel on its own, over the panel or the expanded document
-    // (`diagram_zoom.rs`).
-    if let Some(o) = s.artifacts.panel.as_ref().and_then(|p| crate::diagram_zoom::overlay(s, k, cx, p)) {
+    // (`diagram_zoom.rs`), or of the guided review's text.
+    let alone = match (s.artifacts.panel.as_ref(), s.review.as_ref()) {
+        (Some(p), _) => crate::diagram_zoom::overlay(s, k, cx, Some(p), p.title()),
+        (None, Some(r)) => {
+            let title = r.guide().map_or_else(|| "Review".to_string(), |g| g.title.clone());
+            crate::diagram_zoom::overlay(s, k, cx, None, title)
+        }
+        (None, None) => None,
+    };
+    if let Some(o) = alone {
         return root(o, layer);
     }
     // The artifact panel's document, expanded to the whole window (`fullscreen.rs`).

@@ -274,7 +274,7 @@ impl App {
     /// The window's keys for the panel's diagrams; runs after the find bar and before the
     /// expanded view's Escape. The lightbox and dialogs keep their own keys.
     pub fn diagram_key(&mut self, ev: &KeyEvent) -> bool {
-        if self.artifacts.panel.is_none() || self.viewing.is_some() || !self.dispatch.dialogs.is_empty() {
+        if (self.artifacts.panel.is_none() && self.review.is_none()) || self.viewing.is_some() || !self.dispatch.dialogs.is_empty() {
             return false;
         }
         self.diagram_zoom.key(ev)
@@ -306,6 +306,19 @@ pub fn zoomable(md: rune_kit::Markdown, s: &App, k: &Kit, scope: &str) -> rune_k
         let key = key_in(&scope, d.index);
         let hook = (!d.open).then(|| NodeHook { source: d.source.to_string(), dark, marks: notes.marks(&key, d.source, dark) });
         frame_with(&z, k, &key, card, alone, hook)
+    })
+}
+
+/// `md` with each diagram in a zoomable [`frame`] that also opens on its own, for text outside
+/// the artifact panel (the guided review's overview and group notes): `style` as the text has it,
+/// no panel widths and no node comments. `scope` keeps each text's diagrams apart.
+pub fn zoomable_text(md: rune_kit::Markdown, s: &App, k: &Kit, style: rune_kit::markdown::MarkdownStyle, scope: &str) -> rune_kit::Markdown {
+    let z = s.diagram_zoom.clone();
+    let (dark, scope) = (k.dark, scope.to_string());
+    md.style(style.diagram_min_scale(0.0)).diagram_frame(move |card, d| {
+        let k = rune_theme_opencode::kit(dark);
+        let alone = (!d.open).then(|| Alone::Mermaid(d.source.to_string()));
+        frame(&z, k, &key_in(&scope, d.index), card, alone)
     })
 }
 
@@ -503,8 +516,9 @@ const ALONE_BAR_H: f32 = 52.0;
 
 /// The diagram opened on its own (`DiagramZoom::alone`), filling the window over the panel or
 /// the expanded document, with the same zoom and pan. Laid out for the window's width, so a wide
-/// flowchart reads as it does best, and fitted whole into the room.
-pub fn overlay(s: &App, k: &Kit, cx: &rune::Cx<App>, p: &crate::artifacts::Panel) -> Option<El> {
+/// flowchart reads as it does best, and fitted whole into the room. `p` is the artifact panel
+/// (an SVG's source), absent for a review's diagram; `title` heads the overlay.
+pub fn overlay(s: &App, k: &Kit, cx: &rune::Cx<App>, p: Option<&crate::artifacts::Panel>, title: String) -> Option<El> {
     let what = s.diagram_zoom.alone.clone()?;
     let [ww, wh] = s.lightbox.window;
     let (ww, wh) = if ww > 0.0 { (ww, wh) } else { (s.win_w.max(800.0), 600.0) };
@@ -516,6 +530,7 @@ pub fn overlay(s: &App, k: &Kit, cx: &rune::Cx<App>, p: &crate::artifacts::Panel
             (d.el, d.size, d.surface, d.surface_border)
         }
         Alone::Svg => {
+            let p = p?;
             let (px, size) = crate::artifacts::alone_svg(s, p, room[0])?;
             let ratio = size[0] / size[1];
             let size = if room[0] / room[1] > ratio { [room[1] * ratio, room[1]] } else { [room[0], room[0] / ratio] };
@@ -544,9 +559,7 @@ pub fn overlay(s: &App, k: &Kit, cx: &rune::Cx<App>, p: &crate::artifacts::Panel
         .pr(12.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
         .window_drag()
-        .child(
-            el().grow(1.0).shrink().min_w(0.0).child(text(p.title()).key("diagram-alone-title").font(k.ty.ui_medium).color(k.c.text_base).truncate()),
-        )
+        .child(el().grow(1.0).shrink().min_w(0.0).child(text(title).key("diagram-alone-title").font(k.ty.ui_medium).color(k.c.text_base).truncate()))
         .child(
             IconButton::new(k.glyph.close)
                 .variant(IconButtonVariant::GhostMuted)

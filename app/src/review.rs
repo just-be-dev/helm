@@ -1815,7 +1815,9 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
             c = c.child(text("Overview").font(k.ty.body_medium).color(k.c.text_strong));
             if !g.overview.trim().is_empty() {
                 let found = crate::find::review_overview_highlights(s, k, r);
-                c = c.child(crate::links::markdown(g.overview.clone()).selectable(true).highlights(found).build(k).key("review-overview"));
+                let md = crate::links::markdown(g.overview.clone()).selectable(true).highlights(found);
+                let style = rune_kit::markdown::MarkdownStyle::from_kit(k);
+                c = c.child(crate::diagram_zoom::zoomable_text(md, s, k, style, "review-overview-").build(k).key("review-overview"));
             } else {
                 c = c.child(faint(k, "The guide has no overview."));
             }
@@ -1868,7 +1870,7 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
         }
         Step::Group(id) => {
             let Some(x) = g.groups.iter().find(|x| &x.id == id) else { return c };
-            c = c.child(group_head(k, r, x));
+            c = c.child(group_head(s, k, r, x));
             c = c.children(comments(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
             c = c.children(composer_if(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
             let ids = r.visible_hunks(x.hunks.iter().map(|h| h.id.as_str()));
@@ -1929,7 +1931,7 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
 }
 
 /// A group's title, risk, attention, summary and why, with its mark and comment actions.
-fn group_head(k: &Kit, r: &Review, x: &ReviewGroup) -> El {
+fn group_head(s: &App, k: &Kit, r: &Review, x: &ReviewGroup) -> El {
     let mut title = row()
         .w_full()
         .gap(8.0)
@@ -1948,14 +1950,11 @@ fn group_head(k: &Kit, r: &Review, x: &ReviewGroup) -> El {
         c = c.child(ui::para(text(x.summary.clone()).font(k.ty.ui).color(k.c.text_base)));
     }
     if !x.why.trim().is_empty() {
-        c = c.child(
-            col()
-                .key("review-why")
-                .w_full()
-                .pl(10.0)
-                .border_sides([0.0, 0.0, 0.0, 2.0], risk_color(k, &x.risk))
-                .child(crate::links::markdown(x.why.clone()).style(crate::feed::compact_markdown(k)).selectable(true).build(k)),
-        );
+        c = c.child(col().key("review-why").w_full().pl(10.0).border_sides([0.0, 0.0, 0.0, 2.0], risk_color(k, &x.risk)).child({
+            let md = crate::links::markdown(x.why.clone()).selectable(true);
+            let scope = format!("review-why-{}-", x.id);
+            crate::diagram_zoom::zoomable_text(md, s, k, crate::feed::compact_markdown(k), &scope).build(k)
+        }));
     }
     let gid = x.id.clone();
     let mut actions = row().w_full().gap(6.0).center_y().flex_wrap();

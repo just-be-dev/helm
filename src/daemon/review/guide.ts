@@ -129,7 +129,13 @@ export function validateGuide(skeleton: ReviewSkeleton, submission: unknown, opt
 		const note = where === "overview" ? `\n\n_[Cut by Helm: ${text.length} characters, the limit is ${max}.]_` : "…";
 		const more = longer !== undefined && longer > max ? ` (a guide file allows ${longer})` : "";
 		warnings.push(`${where}: ${text.length} characters, cut to the limit of ${max}${more}`);
-		return text.slice(0, Math.max(0, max - note.length)).trimEnd() + note;
+		// A cut inside a fenced block (a mermaid diagram, code) closes it, so the note stays text.
+		const cutTo = (n: number): string => text.slice(0, Math.max(0, n)).trimEnd();
+		const cut = cutTo(max - note.length);
+		const fences = cut.match(/^\s*(```|~~~)/gm) ?? [];
+		if (fences.length % 2 === 0) return cut + note;
+		const close = `\n${(fences.at(-1) ?? "").trim()}`;
+		return cutTo(max - note.length - close.length) + close + note;
 	};
 	const fileMax = (key: keyof ReviewLimits): number | undefined => options.fileLimits?.[key];
 	const empty = (where: string, text: string): void => {

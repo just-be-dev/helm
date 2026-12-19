@@ -47,6 +47,10 @@ Helm app.
 - Per group: a one-sentence summary, `attention` (`judgment` or `skim`), and `risk` (`high`,
   `medium`, `low`) with the reason in `why`. Do not invent risks; say what you are unsure about.
 - Start with an `overview`: what was asked, what changed, what behaves differently, what to check.
+- Add a small mermaid diagram (a fenced `mermaid` block, under ~12 nodes) where it helps: a flow
+  across components, a state machine, a request sequence, changed module or data relationships.
+  One in the overview at most, optionally one per group's `why`, none for a trivial change. Stick
+  to `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram` or `erDiagram`.
 - Name the checks you ran and their results in `checks` (e.g. "mise run check passed").
 - Leave mechanical hunks to the classifier; reference hunk ids only, never paste diff text.
 - For a guide of more than a few groups, write it to a file outside your commits (e.g.

@@ -307,6 +307,22 @@ describe("guided review: guides", () => {
 		if (file.ok) assert.equal(file.guide.overview, long);
 	});
 
+	it("keeps mermaid blocks as they are, and closes one an over-long text cuts open", () => {
+		const diagram = "Flow:\n\n```mermaid\nflowchart LR\n  a[Pay] --> b{Retry?}\n  b -->|no| c[Error]\n```";
+		const ok = validateGuide(skeleton, { title: "T", overview: diagram, groups: [group("g1", core, { why: diagram })] }, opts);
+		assert.equal(ok.ok, true, JSON.stringify(ok));
+		if (ok.ok) {
+			assert.equal(ok.guide.overview, diagram);
+			assert.equal(ok.guide.groups[0]?.why, diagram);
+		}
+		const long = `\`\`\`mermaid\nflowchart LR\n${"  a --> b\n".repeat(200)}\`\`\``;
+		const cut = validateGuide(skeleton, { title: "T", overview: long, groups: [group("g1", core)] }, opts);
+		assert.equal(cut.ok, true);
+		if (!cut.ok) return;
+		assert.equal(cut.guide.overview.length <= REVIEW_LIMITS.overview, true);
+		assert.match(cut.guide.overview, /\n```\n\n_\[Cut by Helm: \d+ characters, the limit is 1500\.\]_$/);
+	});
+
 	it("enforces the limits and reserved ids", () => {
 		const many = Array.from({ length: 9 }, (_, i) => group(`g${i}`, i < 4 ? [core[i] ?? ""] : []));
 		const r = validateGuide(skeleton, { title: "", overview: "", groups: many }, opts);

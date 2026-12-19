@@ -162,6 +162,9 @@ const HunkRefSchema = Type.Object({
 	note: Type.Optional(Type.String({ description: "Optional short note shown above the hunk." })),
 });
 
+/** When and how a guide carries a mermaid diagram; the app draws the types named here natively. */
+export const REVIEW_DIAGRAM_GUIDANCE = `Diagrams: a fenced \`\`\`mermaid block in the overview or a group's why is drawn as a zoomable diagram. Add one only where it helps the reader: a flow across components, a state machine, a request sequence, or module or data relationships the branch changes. Keep it small (under ~12 nodes): at most one in the overview, optionally one per group, none for a trivial change. Use the types the app draws: flowchart (graph), sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram (also gantt, pie, mindmap, timeline, gitGraph, block-beta); anything else shows as code.`;
+
 function reviewGuide(ctx: ThreadToolContext) {
 	return defineHelmTool({
 		name: REVIEW_GUIDE_TOOL_NAME,
@@ -186,6 +189,8 @@ hunks:
 - <hunk id>
 ## Checks
 - <check and result>
+
+${REVIEW_DIAGRAM_GUIDANCE}
 
 A refusal lists every error at once (unknown ids with the nearest real ones, hunks no group places): fix them all and submit again.`,
 		parameters: Type.Object({

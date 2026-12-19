@@ -87,6 +87,18 @@ describe("review guide files", () => {
 		assert.deepEqual(sub.checks, ["mise run check passed", "node --test (continued)"]);
 	});
 
+	it("keeps a mermaid block in the overview and a group's why, even with field-like lines", () => {
+		const seq = "```mermaid\nsequenceDiagram\n  risk: high\n  P->>A: charge\n```";
+		const r = parseMarkdownGuide(
+			`# T\n## Overview\n\`\`\`mermaid\nflowchart LR\n  a --> b\n\`\`\`\n## Group g1: Core\nsummary: s\nattention: skim\nrisk: low\nWhy:\n${seq}\nhunks:\n- a.ts#1\n`,
+		);
+		assert.deepEqual(r.errors, []);
+		const sub = r.submission as { overview: string; groups: { why: string; risk: string }[] };
+		assert.equal(sub.overview, "```mermaid\nflowchart LR\n  a --> b\n```");
+		assert.equal(sub.groups[0]?.why, `Why:\n${seq}`);
+		assert.equal(sub.groups[0]?.risk, "low");
+	});
+
 	it("reports every parse problem at once, with lines", () => {
 		const r = parseMarkdownGuide(
 			[

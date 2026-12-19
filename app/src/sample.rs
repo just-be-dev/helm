@@ -4111,6 +4111,32 @@ pub fn review_syntax(s: &mut App) {
     r.hunks.insert(rust.id.clone(), rust);
 }
 
+/// Mermaid in a guide: a flowchart in the overview, a sequence diagram in the retry group's why,
+/// drawn natively with the artifact panel's zoom (`diagram_zoom::zoomable_text`).
+fn review_diagrams(s: &mut App, step: crate::review::Step) {
+    review_open(s, step);
+    let Some(g) = s.review.as_mut().and_then(|r| r.got.as_mut()).map(|g| &mut g.guide) else { return };
+    g.overview = "Checkout retries a declined payment once before it shows the error.\n\n\
+```mermaid\nflowchart LR\n  pay[Pay button] --> api[POST /charge]\n  api -->|declined| retry{Retry left?}\n  retry -->|yes| api\n  retry -->|no| err[Error banner]\n  api -->|ok| done[Receipt]\n```\n\n\
+Check the retry only fires on a decline, not a timeout."
+        .into();
+    if let Some(x) = g.groups.iter_mut().find(|x| x.id == "retry") {
+        x.why = "The page now waits for the second attempt before it reads the banner:\n\n\
+```mermaid\nsequenceDiagram\n  participant P as Page\n  participant A as API\n  P->>A: charge\n  A-->>P: declined\n  P->>A: charge (retry)\n  A-->>P: ok\n```"
+            .into();
+    }
+}
+
+/// The overview's flowchart.
+pub fn review_diagram(s: &mut App) {
+    review_diagrams(s, crate::review::Step::Overview);
+}
+
+/// A group's sequence diagram in its why.
+pub fn review_diagram_group(s: &mut App) {
+    review_diagrams(s, crate::review::Step::Group("retry".into()));
+}
+
 /// A line range dragged in a hunk: the range highlighted and the composer open under it.
 pub fn review_range(s: &mut App) {
     review_open(s, crate::review::Step::Group("retry".into()));
