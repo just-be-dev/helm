@@ -45,6 +45,17 @@ impl App {
         self.viewing = None;
         self.lightbox.decoding = None;
     }
+
+    /// ⌘C while the large view is open copies its image (`image_actions.rs`).
+    pub fn lightbox_key(&mut self, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        let Some(v) = &self.viewing else { return false };
+        if !ev.is_command('c') || ev.mods.shift || ev.mods.alt {
+            return false;
+        }
+        let (pixels, path) = (v.pixels.clone(), v.path.clone());
+        crate::image_actions::copy(self, tx, &pixels, path.as_deref());
+        true
+    }
 }
 
 /// The frame clock for a zoom glide: the app's `poll`.
@@ -82,6 +93,7 @@ pub fn layer(s: &App, k: &Kit, cx: &Cx<App>, layer: &mut Vec<El>) {
         return;
     }
     let image = el().key("lightbox-image").role("image").label(v.title.clone()).pixels_fit(&v.pixels, rune::SurfaceFit::Fit);
+    let image = crate::image_actions::with_menu(image, v.title.clone(), v.pixels.clone(), v.path.clone());
     let preview = Preview::new(|s: &mut App| &mut s.lightbox.zoom, natural(v), image)
         .icons(&glyphs::DASH, &PLUS)
         .labels("Zoom out", "Zoom to fit", "Zoom in", "Close")
@@ -90,7 +102,10 @@ pub fn layer(s: &App, k: &Kit, cx: &Cx<App>, layer: &mut Vec<El>) {
     let ink = rune::oklch(0.96, 0.0, 0.0);
     // The scrim is dark in either appearance, so the band above it is drawn in the dark kit.
     let dark = rune_theme_opencode::kit(true);
-    let mut band = row().key("lightbox-band").pin(Some(16.0), Some(0.0), Some(16.0), None).h(44.0).gap(12.0).center_y().child(
+    // Its leading edge clears the traffic lights, as the window's top bar and the full-window
+    // panels' bars do (the scrim covers the whole window, title bar included).
+    let lead = cx.titlebar_inset() + 16.0;
+    let mut band = row().key("lightbox-band").pin(Some(lead), Some(0.0), Some(16.0), None).h(44.0).gap(12.0).center_y().child(
         col()
             .grow(1.0)
             .shrink()
@@ -98,6 +113,7 @@ pub fn layer(s: &App, k: &Kit, cx: &Cx<App>, layer: &mut Vec<El>) {
             .child(text(v.title.clone()).font(dark.ty.ui_medium).color(ink).truncate())
             .child(text("Double-click for 100%, again to fit").font(dark.ty.small).color(rune::oklcha(0.96, 0.0, 0.0, 0.6)).truncate()),
     );
+    band = band.children(crate::image_actions::buttons(dark, "lightbox", &v.title, &v.pixels, v.path.as_deref()));
     if let Some(path) = v.path.clone() {
         band = band.child(open_in_preview(dark, "lightbox-open", path));
     }
@@ -240,6 +256,49 @@ mod tests {
         settle(&mut rt);
         click(&mut rt, "artifact-picture");
         assert!(rt.state.viewing.is_some() && !rt.state.lightbox.zoom.zoomed());
+    }
+
+    #[test]
+    fn the_band_clears_the_traffic_lights_in_the_window_and_full_window_panels() {
+        for expanded in [false, true] {
+            let mut s = App::default();
+            if expanded {
+                crate::sample::artifact_zoom_full(&mut s)
+            } else {
+                crate::sample::artifact_zoom(&mut s)
+            }
+            let mut rt = Runtime::new(s, crate::view::view, (1180.0, 760.0), Env::new(true, 1.0));
+            rt.set_titlebar_inset(78.0);
+            settle(&mut rt);
+            assert_eq!(rt.state.is_expanded(), expanded);
+            let [x, ..] = rt.presented("lightbox-band").expect("the band").0;
+            assert!(x >= 78.0 + 16.0 - 0.5, "the title starts past the lights, at {x} (expanded: {expanded})");
+        }
+    }
+
+    #[test]
+    fn copy_puts_the_image_on_the_clipboard() {
+        let mut rt = app(crate::sample::artifact_zoom);
+        rt.on_key = Some(crate::on_key);
+        let clip = rune::clipboard::memory();
+        rt.use_clipboard(&clip);
+        click(&mut rt, "lightbox-copy");
+        let got = clip.content().expect("copied");
+        assert_eq!(got.image().map(rune::ClipboardImage::size), Some((1600, 1000)), "the pixels, as PNG");
+        assert!(rt.state.notice.as_ref().is_some_and(|n| n.text == "Image copied."));
+
+        clip.set_text("other");
+        rt.key(KeyEvent { key: Key::Command('c'), mods: rune::Mods { cmd: true, ..Default::default() } });
+        settle(&mut rt);
+        assert!(clip.content().and_then(|c| c.image().map(rune::ClipboardImage::size)) == Some((1600, 1000)), "⌘C copies it too");
+        assert!(rt.state.viewing.is_some(), "and leaves it open");
+    }
+
+    #[test]
+    fn share_opens_the_share_sheet() {
+        let mut rt = app(crate::sample::artifact_zoom);
+        click(&mut rt, "lightbox-share");
+        assert!(rt.resolve_share(Ok(None)).is_ok(), "a share sheet was asked for");
     }
 
     #[test]

@@ -38,6 +38,7 @@ mod find;
 mod fold;
 mod fullscreen;
 mod host;
+mod image_actions;
 mod lease;
 mod lightbox;
 mod links;
@@ -98,6 +99,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if markup::on_key(s, ev) {
+        return true;
+    }
+    // ⌘C copies the image the large view shows (`lightbox.rs`).
+    if s.lightbox_key(ev, tx) {
         return true;
     }
     // ⌘F, ⌘G, ⇧⌘G and Esc in the review or the artifact panel's document (`find.rs`); unclaimed elsewhere.
@@ -459,6 +464,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-image-comments-full", sample::artifact_image_comments_full).size(1400, 860),
     scene("artifact-full-path-copied", sample::artifact_full_path_copied),
     scene("artifact-zoom", sample::artifact_zoom),
+    scene("artifact-zoom-full", sample::artifact_zoom_full),
     scene("artifact-diagram-zoom", sample::artifact_diagram_zoom),
     scene("artifact-diagram-zoom-full", sample::artifact_diagram_zoom_full),
     scene("artifact-diagram-wide", sample::artifact_diagram_wide),

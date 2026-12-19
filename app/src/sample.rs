@@ -3352,6 +3352,13 @@ pub fn artifact_zoom(s: &mut App) {
     });
 }
 
+/// The large view over a full-window panel: its band clears the traffic lights there too.
+pub fn artifact_zoom_full(s: &mut App) {
+    artifact_full(s);
+    let pixels = crate::attach::sample_pixels(1600, 1000, [40, 70, 120], [180, 90, 140]);
+    s.show_image(crate::attach::Viewing { title: "checkout-retry.png · 1600×1000".into(), pixels, size: Some((1600, 1000)), path: None });
+}
+
 /// A rendered page for the headless scenes: what Quick Look makes of a pricing-table mock (a
 /// header band, a title, three plan cards), 1600×1600 like helmd's previews.
 pub fn sample_page_pixels() -> rune::Pixels {

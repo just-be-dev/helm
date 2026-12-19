@@ -110,6 +110,8 @@ pub fn wire(md: Markdown, p: &Panel, k: &Kit) -> Markdown {
         let title = crate::attach::describe(Some(if f.alt.is_empty() { "Image" } else { f.alt }), size);
         let viewing =
             crate::attach::Viewing { title: title.clone(), pixels: f.image.pixels().clone(), size, path: paths.get(f.src).map(|e| e.path.clone()) };
+        // A right-click copies or shares it (`image_actions.rs`).
+        let el = crate::image_actions::with_menu(el, title.clone(), viewing.pixels.clone(), viewing.path.clone());
         el.role("button")
             .label(format!("Enlarge image {title}"))
             .focusable(true)

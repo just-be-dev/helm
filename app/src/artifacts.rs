@@ -745,6 +745,13 @@ pub fn poll_copied(s: &mut App, now: f64) -> bool {
 /// (`download.rs`) and reveal its file in Finder (the comment button is in the comment bar).
 pub fn header_icons(k: &Kit, p: &Panel) -> Vec<El> {
     let mut v: Vec<El> = crate::download::button(k, p).into_iter().collect();
+    // An image's Copy and Share (`image_actions.rs`), once it shows.
+    if p.kind == "image"
+        && let Some((px, size)) = p.picture.as_ref().and_then(Picture::shown)
+    {
+        let title = crate::attach::describe(Some(&p.title()), Some(size));
+        v.extend(crate::image_actions::buttons(k, "artifact-image", &title, &px, p.path()));
+    }
     if let Some(path) = p.path().map(str::to_string) {
         v.push(
             IconButton::new(&FOLDER)
@@ -897,8 +904,10 @@ fn picture(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, pic: &Picture) -> El {
         let max_w = if s.is_expanded() { w as f32 } else { (w as f32 / 2.0).max(64.0) };
         return crate::picture::surface(s, k, cx, p, viewing, max_w, ratio);
     }
-    // A plain file's image: a click opens it larger.
-    el().key("artifact-picture")
+    // A plain file's image: a click opens it larger, a right-click copies or shares it.
+    let picture = el().key("artifact-picture");
+    let picture = crate::image_actions::with_menu(picture, viewing.title.clone(), px.clone(), viewing.path.clone());
+    picture
         .role("button")
         .label(format!("Enlarge image {what}"))
         .focusable(true)
