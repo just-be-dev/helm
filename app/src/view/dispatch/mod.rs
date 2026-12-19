@@ -10,7 +10,7 @@ use self::transcript::entry_view;
 use crate::state::{App, Entry};
 use crate::ui;
 use crate::view::WHEEL;
-use rune::{El, ScrollSpec, col, text};
+use rune::{El, col, text};
 use rune_kit::Kit;
 
 mod composer;
@@ -54,14 +54,7 @@ pub(in crate::view) fn dispatch_pane(s: &App, k: &Kit) -> El {
     }
     // A `select` the router asks (which agent?) is a card here, answered in place; then a line.
     list = list.children(pick_card::pick_items(s, k));
-    let transcript = col()
-        .key("transcript")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: true })
-        .scroll_edge_fade(12.0)
-        .child(col().w_full().items_center().child(list.max_w(820.0)));
+    let transcript = crate::feed::transcript_scroller(s, k, list.max_w(820.0));
     let mut pane = col().key("dispatch-pane").w_full().h_full().min_h(0.0).child(transcript);
     // The app crashed last time: offer its report to the Helm agent (`crash.rs`).
     pane = pane.children(crate::crash::strip(s, k, "crash-report"));

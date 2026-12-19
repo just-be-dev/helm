@@ -701,6 +701,14 @@ pub fn feed_long(s: &mut App) {
     s.feed.toggle_open("f4a");
 }
 
+/// The feed scrolled up to read older days while activity arrived below: the transcript stays put
+/// and the "↓ New activity" pill floats over its bottom edge.
+pub fn feed_new_activity(s: &mut App) {
+    feed_long(s);
+    s.feed.scene_scrolled = Some(200.0);
+    s.feed.unseen = true;
+}
+
 /// Today's cards of `feed` only, with the needs-you row opened into its card: a conversation
 /// card (Reply / Show full reply / Open thread in its header), a needs-you card (its design doc
 /// and Fold) and the pinned cards (the items' design doc and PR links, Copy). Snapped tall so the whole talk card shows.
