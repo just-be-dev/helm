@@ -12,8 +12,8 @@ use crate::activity::{ActivityPicture, ThreadActivity};
 use crate::client::{Client, Link, Reply, codes};
 use crate::mention::{self, MentionAgent, MentionRow};
 use crate::protocol::{
-    AgentGetResult, AgentInfo, AgentListResult, DispatchDialog, DispatchEvent, DispatchHostState, DispatchItem, DispatchNotice, DispatchNoticeAction, DispatchReadResult,
-    HelmEvent, StatusResult, ThreadReadResult,
+    AgentGetResult, AgentInfo, AgentListResult, DispatchDialog, DispatchEvent, DispatchHostState, DispatchItem, DispatchNotice, DispatchNoticeAction,
+    DispatchReadResult, HelmEvent, StatusResult, ThreadReadResult,
 };
 
 /// What clicking a digest item opens: the thread it is about, else its web link. Items with
