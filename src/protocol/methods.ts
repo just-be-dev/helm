@@ -214,6 +214,16 @@ import {
 	HandoverReleaseResult,
 } from "./handover.ts";
 import { MachineGetParams, MachineGetResult } from "./machine.ts";
+import {
+	TransferAcceptParams,
+	TransferAcceptResult,
+	TransferListParams,
+	TransferListResult,
+	TransferRejectParams,
+	TransferRejectResult,
+	TransferSendParams,
+	TransferSendResult,
+} from "./transfer.ts";
 import { UpdateRunParams, UpdateSetParams, UpdateStatus, UpdateStatusParams } from "./update.ts";
 import { UsageLimitsParams, UsageLimitsResult, UsageSummaryParams, UsageSummaryResult } from "./usage.ts";
 import {
@@ -1985,6 +1995,10 @@ export const HelmMethods = Schema.Struct({
 		params: MachineGetParams,
 		result: MachineGetResult,
 	}),
+	"transfer.send": Schema.Struct({ params: TransferSendParams, result: TransferSendResult }),
+	"transfer.list": Schema.Struct({ params: TransferListParams, result: TransferListResult }),
+	"transfer.accept": Schema.Struct({ params: TransferAcceptParams, result: TransferAcceptResult }),
+	"transfer.reject": Schema.Struct({ params: TransferRejectParams, result: TransferRejectResult }),
 	"update.status": Schema.Struct({ params: UpdateStatusParams, result: UpdateStatus }),
 	"update.run": Schema.Struct({ params: UpdateRunParams, result: UpdateStatus }),
 	"update.set": Schema.Struct({ params: UpdateSetParams, result: UpdateStatus }),
@@ -2336,6 +2350,11 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// Spend analysis (the app's Costs view, `helm costs`, Orchestrator's /costs). The user's views only.
 	// This machine's identity (portable agents).
 	"machine.get": ALL,
+	// Machine-to-machine transfer (DESIGN.md "Machine-to-machine transfer"): the user's, from the CLI and the app.
+	"transfer.send": USER,
+	"transfer.list": USER,
+	"transfer.accept": USER,
+	"transfer.reject": USER,
 	// Agent leases (portable agents): which machine runs each agent. Moving one is the user's call.
 	"lease.status": USER_AGENT,
 	"lease.acquire": USER,

@@ -1,0 +1,28 @@
+[package]
+name = "helm-iroh"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Helm's iroh sidecar: imports files into a BLAKE3 blob store, serves them to allowlisted peers, fetches from peers. Driven by helmd over stdio JSON lines."
+license = "MIT"
+
+[[bin]]
+name = "helm-iroh"
+path = "src/main.rs"
+
+# Exact pins: iroh-blobs is not at 1.0 yet and churns between releases (design doc, "Risks").
+[dependencies]
+iroh = "=1.0.0"
+iroh-blobs = "=0.105.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "fs", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+futures-lite = "2"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"
