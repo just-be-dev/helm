@@ -1253,6 +1253,7 @@ pub struct ReviewGetResult {
     pub state: ReviewState,
     pub hunks: Vec<ReviewHunkText>,
     pub link: String,
+    pub assets: BTreeMap<String, String>,
 }
 
 /// `ReviewGroup`.
@@ -1285,6 +1286,7 @@ pub struct ReviewGuide {
     pub created_at: String,
     pub revision: Option<u32>,
     pub refs: BTreeMap<String, ReviewSymbolRef>,
+    pub assets: BTreeMap<String, String>,
 }
 
 /// `ReviewHunk`.

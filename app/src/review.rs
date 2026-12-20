@@ -40,6 +40,7 @@
 //! - **Find** (⌘F): the bar searches the whole review, hidden sections too (`review/find.rs`).
 
 mod callstack;
+pub mod gallery;
 pub mod jump;
 mod prose;
 pub use jump::poll as jump_poll;
@@ -197,6 +198,8 @@ pub struct Review {
     pub jump: Option<jump::Jump>,
     /// The lines a click on a callstack row landed on, lit briefly.
     pub flash: Option<jump::Flash>,
+    /// The guide's before/after images (its `:::gallery` blocks), decoding or decoded.
+    pub gallery: gallery::Images,
     /// Each loaded hunk's lines with their syntax colours and word changes, made on first draw.
     painted: RefCell<HashMap<String, Rc<paint::HunkPaint>>>,
 }
@@ -697,6 +700,8 @@ impl App {
         if !same {
             r.step = r.place_for(&old_step, &old_hunks);
         }
+        self.review_load_gallery();
+        let Some(r) = self.review.as_mut() else { return };
         if r.steps().iter().all(|x| *x != r.step) {
             r.step = Step::Overview;
         }

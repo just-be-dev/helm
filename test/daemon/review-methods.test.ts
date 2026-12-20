@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { formatReview } from "../../src/cli/review.ts";
@@ -58,6 +58,37 @@ describe("guided review: review.* methods", () => {
 		git(wt, "commit", "-q", "-m", "work");
 		return { h: harness, thread, other, wt };
 	}
+
+	it("copies a gallery's images into the version's assets and serves their paths", async () => {
+		const { h, thread, wt } = await setup();
+		const child = await h.child("thread", thread.id);
+		const { skeleton } = await child.request("review.skeleton", {});
+		const core = skeleton.files.find((f) => f.path === "src/core.ts")?.hunks[0]?.id ?? "";
+		const png = Buffer.from("89504e470d0a1a0a0000", "hex");
+		mkdirSync(join(wt, ".review-assets", "after"), { recursive: true });
+		writeFileSync(join(wt, ".review-assets", "after", "scene-dark.png"), png);
+		const gallery = (src: string) =>
+			`Look.\n\n:::gallery side-by-side [Scene]\n![Before: no scene](none "New on the branch")\n![After: the scene](${src} "The new row")\n:::`;
+		const guide = (src: string) => ({
+			title: "T",
+			overview: gallery(src),
+			groups: [
+				{ id: "g", title: "G", summary: "s", attention: "judgment", risk: "low", why: "w", hunks: [{ id: core }] },
+			],
+		});
+		const bad = await child.request("review.submitGuide", { head: skeleton.head, guide: guide("after/missing.png") });
+		assert.equal(bad.accepted, false);
+		assert.match(bad.errors.join("\n"), /overview: gallery at line 3, image 2: "after\/missing\.png" not found/);
+		const ok = await child.request("review.submitGuide", { head: skeleton.head, guide: guide("after/scene-dark.png") });
+		assert.equal(ok.accepted, true, ok.errors.join("\n"));
+		const name = ok.guide?.assets?.["after/scene-dark.png"] ?? "";
+		assert.match(name, /^[0-9a-f]{16}\.png$/);
+		const got = await h.client.request("review.get", { threadId: thread.id });
+		const drive = h.ctx.store.agentPaths("board").drive;
+		const path = join(drive, "reviews", thread.id, skeleton.head, "assets", name);
+		assert.deepEqual(got.assets, { "after/scene-dark.png": path });
+		assert.deepEqual(readFileSync(path), png);
+	});
 
 	it("serves the skeleton, stores a validated guide per head, and flags it stale when the branch moves", async () => {
 		const { h, thread, other, wt } = await setup();

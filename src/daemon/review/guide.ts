@@ -132,11 +132,21 @@ export function validateGuide(skeleton: ReviewSkeleton, submission: unknown, opt
 		warnings.push(`${where}: ${text.length} characters, cut to the limit of ${max}${more}`);
 		// A cut inside a fenced block (a mermaid diagram, code) closes it, so the note stays text.
 		const cutTo = (n: number): string => text.slice(0, Math.max(0, n)).trimEnd();
+		// So does a cut inside a `:::gallery` block (its images up to the cut stay).
+		const closing = (s: string): string => {
+			const fences = s.match(/^\s*(```|~~~)/gm) ?? [];
+			if (fences.length % 2 === 1) return `\n${(fences.at(-1) ?? "").trim()}`;
+			const opens = (s.match(/^ {0,3}:::\s*gallery\b/gm) ?? []).length;
+			const closes = (s.match(/^ {0,3}:::\s*$/gm) ?? []).length;
+			return opens > closes ? "\n:::" : "";
+		};
 		const cut = cutTo(max - note.length);
-		const fences = cut.match(/^\s*(```|~~~)/gm) ?? [];
-		if (fences.length % 2 === 0) return cut + note;
-		const close = `\n${(fences.at(-1) ?? "").trim()}`;
-		return cutTo(max - note.length - close.length) + close + note;
+		const close = closing(cut);
+		if (close === "") return cut + note;
+		let kept = cutTo(max - note.length - close.length);
+		// A gallery's image line cut short is dropped whole.
+		if (close === "\n:::" && !kept.endsWith(")")) kept = kept.slice(0, Math.max(0, kept.lastIndexOf("\n")));
+		return kept + close + note;
 	};
 	const fileMax = (key: keyof ReviewLimits): number | undefined => options.fileLimits?.[key];
 	const empty = (where: string, text: string): void => {

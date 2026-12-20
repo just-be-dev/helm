@@ -12509,6 +12509,12 @@
 					"additionalProperties": {
 						"$ref": "#/$defs/ReviewSymbolRef"
 					}
+				},
+				"assets": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
 				}
 			},
 			"required": [
@@ -12908,6 +12914,12 @@
 				},
 				"link": {
 					"type": "string"
+				},
+				"assets": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
 				}
 			},
 			"required": [

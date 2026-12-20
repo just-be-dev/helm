@@ -4149,6 +4149,38 @@ pub fn review_refs(s: &mut App) {
     .unwrap();
 }
 
+/// Before/after screenshots: the group's why holds two `:::gallery side-by-side` blocks, one
+/// with both sides, one for a view new on the branch (no before); a click enlarges a shot.
+pub fn review_gallery(s: &mut App) {
+    review_open(s, crate::review::Step::Group("retry".into()));
+    let Some(r) = s.review.as_mut() else { return };
+    let Some(got) = r.got.as_mut() else { return };
+    let x = &mut got.guide.groups[0];
+    x.why = [
+        "The checkout page shows the retry: a notice under **Pay** while the click is retried.",
+        "",
+        ":::gallery side-by-side [Checkout, the payment iframe reloading]",
+        "![Before: Pay stays pressed](before/checkout-dark.png \"Nothing says the click is being retried\")",
+        "![After: a notice under Pay](after/checkout-dark.png \"The amber notice under Pay, gone once the retry lands\")",
+        ":::",
+        "",
+        ":::gallery side-by-side [The retry log, new on this branch]",
+        "![Before: no log](none \"The view is new\")",
+        "![After: one row per retry](after/retries-dark.png \"The reason column: only frame detached\")",
+        ":::",
+    ]
+    .join("\n");
+    let shots = [
+        ("before/checkout-dark.png", crate::attach::sample_pixels(1600, 1000, [36, 40, 52], [70, 60, 90])),
+        ("after/checkout-dark.png", crate::attach::sample_pixels(1600, 1000, [36, 40, 52], [150, 110, 40])),
+        ("after/retries-dark.png", crate::attach::sample_pixels(1600, 1000, [30, 50, 60], [60, 120, 110])),
+    ];
+    for (src, px) in shots {
+        got.assets.insert(src.into(), format!("/Users/me/.helm/agents/board/drive/reviews/board-3/c3d4e5f/assets/{}.png", src.replace('/', "-")));
+        r.gallery.0.insert(src.into(), crate::artifacts::Picture::Sample(px, (1600, 1000)));
+    }
+}
+
 /// The review docked in the side panel (its collapse button, ⇧⌘F) beside the feed.
 pub fn review_docked(s: &mut App) {
     review_group(s);

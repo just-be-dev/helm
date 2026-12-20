@@ -2,6 +2,7 @@
  * Where guided reviews live in an agent's Drive (helmd writes them, atomically):
  *
  *     drive/reviews/<threadId>/<headSha>/guide.json   one author guide per branch head
+ *     drive/reviews/<threadId>/<headSha>/assets/      its gallery images, by content hash
  *     drive/reviews/<threadId>/review.json            the user's state: marks, comments, verdict
  *
  * The state is one file per thread, not per head: hunk ids are content hashes, so marks and
@@ -30,6 +31,11 @@ export function reviewsDir(drive: string, threadId: string): string {
 
 export function guidePath(drive: string, threadId: string, head: string): string {
 	return join(reviewsDir(drive, threadId), safe(head, "head"), "guide.json");
+}
+
+/** Where a version's gallery images are kept (helmd copies them there at submit, `gallery.ts`). */
+export function assetsDir(drive: string, threadId: string, head: string): string {
+	return join(reviewsDir(drive, threadId), safe(head, "head"), "assets");
 }
 
 export function statePath(drive: string, threadId: string): string {

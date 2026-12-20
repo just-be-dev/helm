@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { reviewPlugin } from "../../src/daemon/review/index.ts";
 import { readDriveTemplate } from "../../src/store/templates.ts";
 import { buildThreadPrompt } from "../../src/extension/thread/prompt.ts";
-import { SKELETON_INLINE_MAX, threadTools } from "../../src/extension/thread/tools.ts";
+import { REVIEW_WRITING_GUIDANCE, SKELETON_INLINE_MAX, threadTools } from "../../src/extension/thread/tools.ts";
 import type { Thread } from "../../src/protocol/index.ts";
 import { runTool } from "../agent/harness.ts";
 import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
@@ -293,6 +293,13 @@ describe("thread review tools", () => {
 			assert.match(text, /review_skeleton/);
 			assert.match(text, /path/);
 		}
+	});
+
+	it("asks for before/after screenshots on UI changes, and says a capture is not proof", () => {
+		assert.match(REVIEW_WRITING_GUIDANCE, /mise run review:capture/);
+		assert.match(REVIEW_WRITING_GUIDANCE, /:::gallery side-by-side/);
+		assert.match(REVIEW_WRITING_GUIDANCE, /write none as the src/);
+		assert.match(REVIEW_WRITING_GUIDANCE, /A capture is not proof: list the checks that ran/);
 	});
 });
 

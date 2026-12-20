@@ -127,7 +127,7 @@ impl Picture {
             Picture::Sample(p, size) => Some((p.clone(), *size)),
         }
     }
-    fn failed(&self) -> bool {
+    pub(crate) fn failed(&self) -> bool {
         matches!(self, Picture::Image(i) if i.is_ready() && i.error().is_some())
     }
 }

@@ -12,3 +12,6 @@ target/
 
 # The OmniVoice engine caches its speaker model next to the script when run from the source tree.
 src/daemon/video/omnivoice/models/
+
+# Before/after screenshots for a review guide (`mise run review:capture`); helmd copies them into the review.
+.review-assets/

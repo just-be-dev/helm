@@ -230,6 +230,11 @@ export const ReviewGuide = MutableStruct({
 	revision: Schema.optionalKey(Schema.Finite),
 	/** `path#symbol` or `path` (as written between `[[ ]]` in prose or a callstack block) → where it lands; resolved refs only. */
 	refs: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(ReviewSymbolRef))),
+	/**
+	 * The images of its `:::gallery` blocks: each `src` as written → the file name helmd copied it
+	 * to at submit, in the version's `assets/` dir (`drive/reviews/<threadId>/<head>/assets/`).
+	 */
+	assets: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 }).annotate({ identifier: "ReviewGuide" });
 export interface ReviewGuide extends Schema.Schema.Type<typeof ReviewGuide> {}
 
@@ -274,6 +279,16 @@ export const REVIEW_FILE_LIMITS = {
 	why: 1500,
 	note: 800,
 } as const;
+
+/**
+ * `:::gallery side-by-side` blocks (before/after screenshots): images per block, per guide, and
+ * the largest image file helmd copies (bytes). `none` as an item's src is a missing side (a
+ * scene new on the branch has no before).
+ */
+export const REVIEW_GALLERY_LIMITS = { items: 4, images: 16, bytes: 10 * 1024 * 1024 } as const;
+export const REVIEW_GALLERY_NONE = "none";
+/** Where `mise run review:capture` writes, in the worktree; a gallery src resolves against it first. */
+export const REVIEW_ASSET_DIR = ".review-assets";
 
 /** The largest guide file helmd reads (bytes). */
 export const REVIEW_GUIDE_FILE_MAX = 256 * 1024;
@@ -448,6 +463,8 @@ export const ReviewGetResult = MutableStruct({
 	hunks: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewHunkText))),
 	/** The link that opens this review (`helm://review/<threadId>`). */
 	link: Schema.String,
+	/** The guide's gallery images on this machine: each `src` as written → the file's absolute path. */
+	assets: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 }).annotate({ identifier: "ReviewGetResult" });
 export interface ReviewGetResult extends Schema.Schema.Type<typeof ReviewGetResult> {}
 

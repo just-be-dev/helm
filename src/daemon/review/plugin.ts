@@ -23,7 +23,7 @@
  *   older one is refused, a verdict pinned to one applies to the branch now.
  */
 
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { invalidParams } from "../../protocol/errors.ts";
 import type { DigestItem } from "../../protocol/model.ts";
 import {
@@ -41,6 +41,7 @@ import {
 } from "../../protocol/review.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
+import { checkGalleries, storeAssets } from "./gallery.ts";
 import { checkGuideRefs } from "./refs.ts";
 import { validateGuide } from "./guide.ts";
 import { readGuideFile } from "./guide-file.ts";
@@ -55,7 +56,7 @@ import {
 	reviewAt,
 	servedGuide,
 } from "./service.ts";
-import { listGuides, readState, versionsOf, withReviewLock, writeGuide, writeState } from "./store.ts";
+import { assetsDir, listGuides, readState, versionsOf, withReviewLock, writeGuide, writeState } from "./store.ts";
 import { resolveSymbolRefs } from "./symbols.ts";
 
 export interface ReviewPluginOptions {
@@ -177,6 +178,10 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				versions: versionsOf(guides),
 				link: reviewLink(t.thread.id),
 			};
+			if (guide.assets && Object.keys(guide.assets).length > 0) {
+				const dir = assetsDir(t.drive, t.thread.id, guide.head);
+				result.assets = Object.fromEntries(Object.entries(guide.assets).map(([src, name]) => [src, join(dir, name)]));
+			}
 			if (stale) result.stale = stale;
 			if (merged) result.merged = true;
 			if (params.hunks) {
@@ -221,10 +226,21 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				: validateGuide(review.skeleton, params.guide, { threadId: t.thread.id, now, fileLimits: REVIEW_FILE_LIMITS });
 			const errors = [...(file?.errors ?? []), ...(v.ok ? [] : v.errors)];
 			if (!v.ok || errors.length > 0) return { ...base, accepted: false, errors, warnings: v.warnings };
+			const gallery = checkGalleries(
+				[
+					{ where: "overview", text: v.guide.overview },
+					...v.guide.groups.map((g, i) => ({ where: `groups[${i}].why`, text: g.why })),
+				],
+				t.worktree.path,
+			);
+			if (gallery.errors.length > 0) return { ...base, accepted: false, errors: gallery.errors, warnings: v.warnings };
 			const linked = await checkGuideRefs(v.guide, (refs) => resolveSymbolRefs(t.worktree.repo, review.diff, refs));
 			if (Object.keys(linked.refs).length > 0) v.guide.refs = linked.refs;
 			const warnings = [...v.warnings, ...linked.warnings];
-			const stored = await withReviewLock(t.thread.id, () => writeGuide(t.drive, v.guide));
+			const stored = await withReviewLock(t.thread.id, () => {
+				if (gallery.files.size > 0) v.guide.assets = storeAssets(assetsDir(t.drive, t.thread.id, head), gallery.files);
+				return writeGuide(t.drive, v.guide);
+			});
 			changed(t, head, "guide");
 			return { ...base, accepted: true, guide: stored, errors: [], warnings };
 		});

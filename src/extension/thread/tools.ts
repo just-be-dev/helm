@@ -189,6 +189,12 @@ Pick the visual by what changed, or none:
 - behavior along a code path (bug fix, new validation, changed control flow): a \`\`\`callstack diff [<scenario>] block, one per scenario: the calls as a tree (├── └── │), each row starting with + (added), - (removed) or a space (unchanged), an optional "# comment", and [[path#symbol]] on a row to make it a click to that function's hunk (helmd warns when a ref does not resolve); at most 12 rows;
 - a protocol across components: a sequenceDiagram;
 - a data model: an erDiagram or a table;
+- app or UI changes: before/after screenshots. Run \`mise run review:capture <scene>…\` (scenes from \`helm-app --list-scenes\`; add one for a new view) to render them at the base and at HEAD into .review-assets/, then put a block in the overview or the group's why:
+  :::gallery side-by-side [<what it shows>]
+  ![Before: <caption>](before/<scene>-dark.png "<one sentence: what to look at>")
+  ![After: <caption>](after/<scene>-dark.png "<one sentence: what to look at>")
+  :::
+  Every image needs a caption and what to look at; write none as the src for a side that does not exist (a scene new on the branch has no before). A capture is not proof: list the checks that ran (app tests, app:overflow) in \`checks\`;
 - refactors, docs, config, small changes: no visual. A plain list beats a diagram for a simple sequence.
 A diagram is a fenced \`\`\`mermaid block in the overview or a group's why, drawn zoomable; keep it under ~12 nodes. The app draws flowchart (graph), sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram (also gantt, pie, mindmap, timeline, gitGraph, block-beta); anything else shows as code.`;
 

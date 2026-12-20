@@ -44,11 +44,13 @@ pub struct Block {
     pub rows: Vec<Row>,
 }
 
-/// A piece of a guide's markdown: text (a byte range of the source), or a callstack block.
+/// A piece of a guide's markdown: text (a byte range of the source), a callstack block, or a
+/// `:::gallery` of before/after images ([`super::gallery`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
     Text(Range<usize>),
     Callstack(Block),
+    Gallery(super::gallery::Gallery),
 }
 
 /// A fence line's marker (its char and length) and info string.
@@ -107,7 +109,7 @@ pub fn parse_row(line: &str, diff: bool) -> Option<Row> {
     Some(Row { mark, text, comment, refs })
 }
 
-/// `md` split around its callstack blocks; fences of other languages stay text, whole. An
+/// `md` split around its callstack and gallery blocks; fences of other languages stay text, whole. An
 /// unclosed callstack fence runs to the end.
 pub fn split(md: &str) -> Vec<Piece> {
     let mut out = Vec::new();
@@ -117,6 +119,23 @@ pub fn split(md: &str) -> Vec<Piece> {
     while let Some(line) = lines.next() {
         let start = at;
         at += line.len();
+        if let Some(title) = super::gallery::opens(line.trim_end_matches(['\n', '\r'])) {
+            let mut items = Vec::new();
+            for l in lines.by_ref() {
+                at += l.len();
+                let l = l.trim_end_matches(['\n', '\r']);
+                if super::gallery::closes(l) {
+                    break;
+                }
+                items.extend(super::gallery::parse_item(l));
+            }
+            if start > text_from && !md[text_from..start].trim().is_empty() {
+                out.push(Piece::Text(text_from..start));
+            }
+            out.push(Piece::Gallery(super::gallery::Gallery { title, items }));
+            text_from = at;
+            continue;
+        }
         let Some((c, n, info)) = fence(line.trim_end_matches(['\n', '\r'])) else { continue };
         let head = header(info);
         let mut body = Vec::new();
@@ -226,7 +245,7 @@ pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str
             .highlights(found);
         crate::diagram_zoom::zoomable_text(md, s, k, style.clone(), scope).build(k)
     };
-    if !pieces.iter().any(|p| matches!(p, Piece::Callstack(_))) {
+    if pieces.iter().all(|p| matches!(p, Piece::Text(_))) {
         return md(0..src.len(), scope);
     }
     let mut c = col().w_full().gap(10.0);
@@ -234,6 +253,7 @@ pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str
         c = c.child(match p {
             Piece::Text(range) => md(range, &format!("{scope}{i}-")),
             Piece::Callstack(b) => view(k, &b, refs, &format!("{scope}callstack-{i}")),
+            Piece::Gallery(g) => super::gallery::view(s, k, &g, &format!("{scope}gallery-{i}")),
         });
     }
     c
