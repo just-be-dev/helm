@@ -160,6 +160,15 @@ function reviewSkeleton(ctx: ThreadToolContext) {
 const HunkRefSchema = Type.Object({
 	id: Type.String({ description: "A hunk id from review_skeleton." }),
 	note: Type.Optional(Type.String({ description: "Optional short note shown above the hunk." })),
+	notes: Type.Optional(
+		Type.Array(
+			Type.Object({
+				line: Type.Number({ description: "A new-side line number inside the hunk." }),
+				text: Type.String({ description: "Markdown, drawn under that line." }),
+			}),
+			{ description: "Optional notes on single lines of the hunk." },
+		),
+	),
 });
 
 /**
@@ -173,6 +182,8 @@ export const REVIEW_WRITING_GUIDANCE = `Writing the guide:
 - Use the real function, file and type names; label anything not built *proposed*.
 - Verify every claim against the code before you write it; name what you did not check in \`checks\`.
 - Scope honestly: say what the branch does not do. Do not invent risks.
+- Write [[path#symbol]] (or [[path]]) where the prose names a changed function or file: it becomes a link to its hunk. Refs that land nowhere come back as warnings.
+- Put a remark about one line in a line note (\`notes: [{ line, text }]\`, line a new-side number inside the hunk; in a file, \`  - L42: text\` under the hunk) rather than in the hunk's note: a subtle condition, a magic number, a line easy to miss.
 
 Pick the visual by what changed, or none:
 - behavior along a code path (bug fix, new validation, changed control flow): a \`\`\`callstack diff [<scenario>] block, one per scenario: the calls as a tree (├── └── │), each row starting with + (added), - (removed) or a space (unchanged), an optional "# comment", and [[path#symbol]] on a row to make it a click to that function's hunk (helmd warns when a ref does not resolve); at most 12 rows;
@@ -199,6 +210,7 @@ risk: high|medium|low
 <why, markdown>
 hunks:
 - <hunk id> <optional note>
+  - L<line>: <optional note on that line>
 ## Mechanical m1: <reason>
 kind: ${MECHANICAL_KINDS.join("|")}
 hunks:

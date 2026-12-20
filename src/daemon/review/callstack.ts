@@ -11,13 +11,13 @@
  * ```
  * ````
  *
- * helmd resolves each row's `[[path#symbol]]` refs to hunks when the guide is submitted
- * (`ReviewGuide.refs`, so a click on the row lands on its hunk) and warns the author about refs
- * that resolve to nothing and blocks over `CALLSTACK_MAX_ROWS` rows; neither refuses the guide.
+ * helmd resolves each row's `[[path#symbol]]` refs to hunks when the guide is submitted, with the
+ * refs in its prose (`refs.ts`: `ReviewGuide.refs`, so a click on the row lands on its hunk), and
+ * warns the author about refs that resolve to nothing and blocks over `CALLSTACK_MAX_ROWS` rows;
+ * neither refuses the guide.
  */
 
-import type { ReviewGuide, ReviewSymbolRef } from "../../protocol/review.ts";
-import type { RefResolution } from "./symbols.ts";
+import type { RefUse } from "./refs.ts";
 
 /** Rows a block keeps to one scenario; more is a warning, not an error. */
 export const CALLSTACK_MAX_ROWS = 12;
@@ -85,56 +85,21 @@ export function parseCallstacks(markdown: string): CallstackBlock[] {
 	return out;
 }
 
-/** The guide's markdown texts that may hold callstack blocks, with where each is (for warnings). */
-function texts(guide: ReviewGuide): { where: string; text: string }[] {
-	const out = [{ where: "overview", text: guide.overview }];
-	for (const g of guide.groups) {
-		out.push({ where: `group ${g.id}`, text: g.why });
-		for (const h of g.hunks) if (h.note) out.push({ where: `group ${g.id}, note on ${h.id}`, text: h.note });
-	}
-	return out;
-}
-
 /**
- * The refs of a guide's callstack blocks resolved through `resolve`, and the warnings for the
- * author: a block over `CALLSTACK_MAX_ROWS` rows, a ref that lands nowhere.
+ * The refs on the rows of the callstack blocks in `text` (one guide text, `where` it is), and the
+ * warnings for blocks over `CALLSTACK_MAX_ROWS` rows.
  */
-export async function checkCallstacks(
-	guide: ReviewGuide,
-	resolve: (refs: string[]) => Promise<Map<string, RefResolution>>,
-): Promise<{ refs: Record<string, ReviewSymbolRef>; warnings: string[] }> {
+export function callstackRefs(where: string, text: string): { uses: RefUse[]; warnings: string[] } {
+	const uses: RefUse[] = [];
 	const warnings: string[] = [];
-	const uses: { where: string; ref: string }[] = [];
-	for (const { where, text } of texts(guide)) {
-		for (const block of parseCallstacks(text)) {
-			const name = block.title ? `callstack "${block.title}"` : "callstack block";
-			if (block.rows.length > CALLSTACK_MAX_ROWS) {
-				warnings.push(
-					`${where}, ${name}: ${block.rows.length} rows; keep a block to one scenario of at most ~${CALLSTACK_MAX_ROWS} rows (split it, or drop helper calls)`,
-				);
-			}
-			for (const row of block.rows) for (const ref of row.refs) uses.push({ where: `${where}, ${name}`, ref });
-		}
-	}
-	const refs: Record<string, ReviewSymbolRef> = {};
-	if (uses.length === 0) return { refs, warnings };
-	let resolved: Map<string, RefResolution>;
-	try {
-		resolved = await resolve([...new Set(uses.map((u) => u.ref))]);
-	} catch (e) {
-		warnings.push(`callstack refs not resolved: ${e instanceof Error ? e.message : String(e)}`);
-		return { refs, warnings };
-	}
-	const told = new Set<string>();
-	for (const { where, ref } of uses) {
-		const r = resolved.get(ref);
-		if (r?.ok) refs[ref] = r.ref;
-		else if (!told.has(ref)) {
-			told.add(ref);
+	for (const block of parseCallstacks(text)) {
+		const name = block.title ? `callstack "${block.title}"` : "callstack block";
+		if (block.rows.length > CALLSTACK_MAX_ROWS) {
 			warnings.push(
-				`${where}: [[${ref}]] does not resolve to a hunk (${r?.reason ?? "not looked up"}); its row will not jump`,
+				`${where}, ${name}: ${block.rows.length} rows; keep a block to one scenario of at most ~${CALLSTACK_MAX_ROWS} rows (split it, or drop helper calls)`,
 			);
 		}
+		for (const row of block.rows) for (const ref of row.refs) uses.push({ where: `${where}, ${name}`, ref, row: true });
 	}
-	return { refs, warnings };
+	return { uses, warnings };
 }

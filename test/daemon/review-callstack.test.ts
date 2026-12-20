@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blank, parseFile, resolveRef, type SourceFile } from "../../src/daemon/review/symbols.ts";
-import { CALLSTACK_MAX_ROWS, checkCallstacks, parseCallstacks } from "../../src/daemon/review/callstack.ts";
+import { CALLSTACK_MAX_ROWS, parseCallstacks } from "../../src/daemon/review/callstack.ts";
+import { checkGuideRefs, proseRefs } from "../../src/daemon/review/refs.ts";
 import type { ReviewGuide } from "../../src/protocol/review.ts";
 import type { DiffHunk } from "../../src/daemon/review/diff.ts";
 
@@ -195,12 +196,12 @@ function guideWith(overview: string, why = ""): ReviewGuide {
 	};
 }
 
-test("checkCallstacks resolves refs and warns about unresolved refs and long blocks", async () => {
+test("checkGuideRefs resolves refs and warns about unresolved refs and long blocks", async () => {
 	const rows = Array.from({ length: CALLSTACK_MAX_ROWS + 1 }, (_, i) => `+step${i}()`).join("\n");
 	const overview = `\`\`\`callstack diff [Long]\n${rows}\n\`\`\``;
 	const why = "```callstack diff [Pay]\n a() [[src/x.rs#a]]\n+└── c() [[src/x.rs#nope]]\n```";
 	const asked: string[][] = [];
-	const { refs, warnings } = await checkCallstacks(guideWith(overview, why), async (wanted) => {
+	const { refs, warnings } = await checkGuideRefs(guideWith(overview, why), async (wanted) => {
 		asked.push(wanted);
 		return new Map(wanted.map((r) => [r, resolveRef(r, [rustFile()])]));
 	});
@@ -214,9 +215,45 @@ test("checkCallstacks resolves refs and warns about unresolved refs and long blo
 	);
 });
 
-test("checkCallstacks asks nothing for a guide without refs", async () => {
-	const out = await checkCallstacks(guideWith("No blocks here."), async () => {
+test("checkGuideRefs asks nothing for a guide without refs", async () => {
+	const out = await checkGuideRefs(guideWith("No blocks here."), async () => {
 		throw new Error("not called");
 	});
 	assert.deepEqual(out, { refs: {}, warnings: [] });
+});
+
+// ------------------------------------------------------------------ refs in prose
+
+test("proseRefs finds refs outside code spans and fenced blocks", () => {
+	const md = [
+		"See [[src/x.rs#a]] and [[ src/x.rs ]].",
+		"Not `[[src/code.rs#x]]` nor ``a [[src/code.rs#y]] b``, but [[src/x.rs#c]].",
+		"```ts",
+		"[[src/fenced.ts#z]]",
+		"```",
+		"```callstack diff [Row]",
+		" a() [[src/row.rs#a]]",
+		"```",
+		"After [[src/x.rs#gone]]",
+	].join("\n");
+	assert.deepEqual(proseRefs(md), ["src/x.rs#a", "src/x.rs", "src/x.rs#c", "src/x.rs#gone"]);
+	assert.deepEqual(proseRefs("Unclosed `tick [[src/x.rs#a]]"), ["src/x.rs#a"]);
+});
+
+test("checkGuideRefs resolves refs in prose, hunk notes and line notes, and warns once per bad ref", async () => {
+	const guide = guideWith(
+		"The fix is in [[src/x.rs#a]]; [[src/x.rs]] too.",
+		"Calls [[src/x.rs#nope]] twice: [[src/x.rs#nope]].",
+	);
+	const g = guide.groups[0];
+	assert.ok(g);
+	g.hunks = [{ id: "x#1", note: "Adds [[src/x.rs#c]].", notes: [{ line: 3, text: "Was [[src/x.rs#gone]]." }] }];
+	const { refs, warnings } = await checkGuideRefs(guide, async (wanted) => {
+		return new Map(wanted.map((r) => [r, resolveRef(r, [rustFile()])]));
+	});
+	assert.deepEqual(Object.keys(refs).sort(), ["src/x.rs", "src/x.rs#a", "src/x.rs#c", "src/x.rs#gone"]);
+	assert.deepEqual(refs["src/x.rs"], { hunk: "x#1" });
+	assert.equal(refs["src/x.rs#gone"]?.removed, true);
+	assert.equal(warnings.length, 1, warnings.join("\n"));
+	assert.match(warnings[0] ?? "", /^group g1: \[\[src\/x\.rs#nope\]\] does not resolve .*plain text, not a link$/);
 });
