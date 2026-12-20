@@ -152,14 +152,14 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 
 		reg.register("review.skeleton", async (params, h) => {
 			const t = target(h, params.agentId, params.threadId);
-			const review = await currentReview(t.worktree);
+			const review = await currentReview(t.worktree, listGuides(t.drive, t.thread.id));
 			return { threadId: t.thread.id, skeleton: review.skeleton };
 		});
 
 		reg.register("review.get", async (params, h) => {
 			const t = target(h, params.agentId, params.threadId);
-			const { review, branchHead } = await reviewAt(t.worktree, params.head);
 			const guides = listGuides(t.drive, t.thread.id);
+			const { review, branchHead, merged } = await reviewAt(t.worktree, params.head, guides);
 			const { guide, stale } = servedGuide(t, review, now, { branchHead, pinned: params.head !== undefined, guides });
 			const { diff } = review;
 			const result: ReviewGetResult = {
@@ -176,6 +176,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				link: reviewLink(t.thread.id),
 			};
 			if (stale) result.stale = stale;
+			if (merged) result.merged = true;
 			if (review.callGraph) result.callGraph = review.callGraph;
 			if (params.hunks) {
 				const hunks = diffHunks(review);
@@ -192,7 +193,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 			if ((params.guide === undefined) === (params.path === undefined)) {
 				throw invalidParams("give the guide inline (guide) or as a file (path), not both or neither");
 			}
-			const review = await currentReview(t.worktree);
+			const review = await currentReview(t.worktree, listGuides(t.drive, t.thread.id));
 			const head = review.diff.head;
 			const file =
 				params.path === undefined
@@ -228,7 +229,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 			const t = target(h, params.agentId, params.threadId);
 			// The head only seeds an empty state; avoid git when a state exists.
 			let state = readState(t.drive, t.thread.id, "", now());
-			if (state.head === "") state.head = (await currentReview(t.worktree)).diff.head;
+			if (state.head === "") state.head = (await currentReview(t.worktree, listGuides(t.drive, t.thread.id))).diff.head;
 			if (params.head !== undefined) {
 				const guides = listGuides(t.drive, t.thread.id);
 				const to = guides.find((g) => g.head === params.head);
@@ -248,7 +249,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 					`v${older.revision} is an older version of the review; comment on the latest version (v${older.latest})`,
 				);
 			const at = params.verdict && older ? undefined : params.head;
-			const { review, branchHead } = await reviewAt(t.worktree, at);
+			const { review, branchHead } = await reviewAt(t.worktree, at, guides);
 			const head = review.diff.head;
 			const { guide } = servedGuide(t, review, now, { branchHead, pinned: at !== undefined, guides });
 			let item: DigestItem | undefined;

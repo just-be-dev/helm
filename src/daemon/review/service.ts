@@ -78,29 +78,111 @@ async function revParse(repo: string, ref: string): Promise<string> {
 }
 
 /**
- * The branch review at the branch's current head (git only; the diff of a head never changes,
- * so it is cached by repo, base tip and head).
+ * The branch review at the branch's current head (git only; the diff of a head against a base
+ * never changes, so it is cached by repo, base and head). `guides` pin the base (see `reviewBase`).
  */
-export async function currentReview(worktree: WorktreeInfo): Promise<BranchReview> {
-	return (await reviewAt(worktree)).review;
+export async function currentReview(
+	worktree: WorktreeInfo,
+	guides: readonly ReviewGuide[] = [],
+): Promise<BranchReview> {
+	return (await reviewAt(worktree, undefined, guides)).review;
 }
 
 const SHA = /^[0-9a-f]{7,64}$/;
 
+async function isAncestor(repo: string, ancestor: string, of: string): Promise<boolean> {
+	try {
+		await runGit(repo, ["merge-base", "--is-ancestor", ancestor, of]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Where a branch whose `head` is already in `baseTip` forked off it: the first parent of the
+ * merge commit that brought it in (the oldest commit on the base's first-parent line that
+ * contains `head`), else git's `--fork-point` (from the base's reflog), else the base the newest
+ * guide was written against. Undefined when none is a proper ancestor of `head` (say, a branch
+ * with no commits of its own).
+ */
+async function forkPoint(
+	repo: string,
+	baseRef: string,
+	baseTip: string,
+	head: string,
+	guides: readonly ReviewGuide[],
+): Promise<string | undefined> {
+	const ok = async (base: string | undefined): Promise<string | undefined> =>
+		base && base !== head && (await isAncestor(repo, base, head)) ? base : undefined;
+	const tryGit = async (args: string[]): Promise<string | undefined> => {
+		try {
+			return (await runGit(repo, args)).trim().split("\n")[0] || undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	const merge = await tryGit(["rev-list", "--first-parent", "--ancestry-path", "--reverse", `${head}..${baseTip}`]);
+	if (merge) {
+		const parent = await tryGit(["rev-parse", "--verify", "--end-of-options", `${merge}^1^{commit}`]);
+		const base = parent && (await tryGit(["merge-base", parent, head]));
+		const found = await ok(base);
+		if (found) return found;
+	}
+	const fork = await ok(await tryGit(["merge-base", "--fork-point", baseRef, head]));
+	if (fork) return fork;
+	for (const g of [...guides].reverse()) {
+		const found = await ok(g.base);
+		if (found) return found;
+	}
+	return undefined;
+}
+
+/**
+ * The base the review of `head` diffs against, and whether the branch is already merged into
+ * its base. A guide written for `head` pins the base it was computed against, so the diff stays
+ * what was reviewed after the branch is merged or the base moves on. Without one, the
+ * merge-base; for a branch already in its base (the merge-base is `head`, an empty diff), the
+ * fork point.
+ */
+export async function reviewBase(
+	repo: string,
+	baseRef: string,
+	baseTip: string,
+	head: string,
+	guides: readonly ReviewGuide[] = [],
+): Promise<{ base: string; merged: boolean }> {
+	const mergeBase = (await runGit(repo, ["merge-base", baseTip, head])).trim();
+	const inBase = mergeBase === head;
+	const pinned = guides.find((g) => g.head === head)?.base;
+	if (pinned && (pinned === mergeBase || (await isAncestor(repo, pinned, head))))
+		return { base: pinned, merged: inBase && pinned !== head };
+	if (!inBase) return { base: mergeBase, merged: false };
+	const fork = await forkPoint(repo, baseRef, baseTip, head, guides);
+	return fork ? { base: fork, merged: true } : { base: mergeBase, merged: false };
+}
+
 /**
  * The branch review at `at` (a commit of the branch, for an older version of the review), or at
- * the branch's current head; with the branch's current head either way.
+ * the branch's current head; with the branch's current head either way, and whether the branch
+ * is already merged into its base. A deleted branch is served at its newest guide's head.
  */
 export async function reviewAt(
 	worktree: WorktreeInfo,
 	at?: string,
-): Promise<{ review: BranchReview; branchHead: string }> {
+	guides: readonly ReviewGuide[] = [],
+): Promise<{ review: BranchReview; branchHead: string; merged: boolean }> {
 	const { repo, baseBranch, branch } = worktree;
 	if (at !== undefined && !SHA.test(at)) throw invalidParams(`head must be a commit sha, not ${JSON.stringify(at)}`);
 	let branchHead: string;
 	let baseTip: string;
 	try {
-		[branchHead, baseTip] = await Promise.all([revParse(repo, branch), revParse(repo, baseBranch)]);
+		baseTip = await revParse(repo, baseBranch);
+		const newest = guides.at(-1)?.head;
+		branchHead = await revParse(repo, branch).catch((error: unknown) => {
+			if (newest === undefined) throw error;
+			return revParse(repo, newest).catch(() => Promise.reject(error));
+		});
 	} catch (error) {
 		throw notFound(`branch ${branch} or its base ${baseBranch} in ${repo} (${(error as Error).message.trim()})`);
 	}
@@ -112,17 +194,15 @@ export async function reviewAt(
 			throw notFound(`commit ${at} of branch ${branch} (gone after a rebase?)`);
 		}
 	}
-	const key = `${repo}\0${baseTip}\0${head}`;
+	const { base, merged } = await reviewBase(repo, baseBranch, baseTip, head, guides);
+	const key = `${repo}\0${base}\0${head}`;
 	let review = cache.get(key);
 	if (!review) {
-		review =
-			head === branchHead
-				? buildBranchReview(repo, baseBranch, branch)
-				: buildBranchReview(repo, baseBranch, head).then((r) => ({
-						...r,
-						diff: { ...r.diff, branch },
-						skeleton: { ...r.skeleton, branch },
-					}));
+		review = buildBranchReview(repo, baseBranch, head, base).then((r) => ({
+			...r,
+			diff: { ...r.diff, branch },
+			skeleton: { ...r.skeleton, branch },
+		}));
 		cache.set(key, review);
 		review.catch(() => cache.delete(key));
 		while (cache.size > CACHE_MAX) {
@@ -131,7 +211,7 @@ export async function reviewAt(
 			cache.delete(oldest);
 		}
 	}
-	return { review: await review, branchHead };
+	return { review: await review, branchHead, merged };
 }
 
 /**
@@ -335,7 +415,7 @@ export function sendReviewComments(
 ): Promise<SendReviewCommentsResult> {
 	const target = resolveTarget(ctx.store, { role: "cli" }, input.agentId, input.threadId);
 	return withReviewLock(target.thread.id, async () => {
-		const review = await currentReview(target.worktree);
+		const review = await currentReview(target.worktree, listGuides(target.drive, target.thread.id));
 		const head = review.diff.head;
 		const state = readState(target.drive, target.thread.id, head);
 		const wanted = input.commentIds ? new Set(input.commentIds) : undefined;
@@ -413,7 +493,7 @@ async function hunksFor(
 		const id = c.anchor.hunkId;
 		if (id === undefined || hunks.has(id) || c.guideHead === undefined || c.guideHead === review.diff.head) continue;
 		try {
-			const old = diffHunks((await reviewAt(worktree, c.guideHead)).review).get(id);
+			const old = diffHunks((await reviewAt(worktree, c.guideHead, guides)).review).get(id);
 			if (!old) continue;
 			hunks.set(id, old);
 			const g = guides.find((x) => x.head === c.guideHead);
@@ -533,7 +613,7 @@ export function sendReviewFollowUp(
 	if (!live || live.state === "archived")
 		throw invalidParams(`thread ${thread.id} is archived, so nobody would answer; the follow-up was not sent`);
 	return withReviewLock(thread.id, async () => {
-		const review = await currentReview(target.worktree);
+		const review = await currentReview(target.worktree, listGuides(target.drive, thread.id));
 		const head = review.diff.head;
 		const state = readState(target.drive, thread.id, head);
 		const comment = state.comments.find((c) => c.id === input.commentId);
@@ -629,7 +709,7 @@ export function sendReviewQuestion(
 				: guides.findIndex((g) => g.head === input.head || g.head.startsWith(input.head ?? ""));
 		if (at >= 0 && at < guides.length - 1)
 			throw invalidParams("this is an older version of the review; ask on the latest version");
-		const review = await currentReview(target.worktree);
+		const review = await currentReview(target.worktree, guides);
 		const head = review.diff.head;
 		const { guide } = servedGuide(target, review, () => new Date(), { guides });
 		const hunks = diffHunks(review);

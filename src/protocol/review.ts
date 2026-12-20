@@ -448,6 +448,11 @@ export const ReviewGetResult = MutableStruct({
 	 */
 	guide: ReviewGuide,
 	stale: Schema.optionalKey(ReviewStale),
+	/**
+	 * True when the branch is already merged into `baseRef`: the diff is then against `base`, the
+	 * base its guide was written against or the fork point, not the (empty) merge-base.
+	 */
+	merged: Schema.optionalKey(Schema.Boolean),
 	/** Every version (author guide) of this review, oldest first; the last is the newest. */
 	versions: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewVersion))),
 	/** The current diff's files and hunks (stats, headers, excerpts, mechanical tags). */

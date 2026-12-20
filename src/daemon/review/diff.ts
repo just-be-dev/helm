@@ -47,11 +47,23 @@ export interface BranchDiff {
 	files: DiffFile[];
 }
 
-/** Compute the diff of `branch` against `merge-base(baseRef, branch)` in `repo`. */
-export async function computeBranchDiff(repo: string, baseRef: string, branch: string): Promise<BranchDiff> {
+/**
+ * Compute the diff of `branch` against `merge-base(baseRef, branch)` in `repo`, or against
+ * `pinnedBase` when given (the base a guide was written against, or the fork point of a branch
+ * already merged into `baseRef`).
+ */
+export async function computeBranchDiff(
+	repo: string,
+	baseRef: string,
+	branch: string,
+	pinnedBase?: string,
+): Promise<BranchDiff> {
 	const head = (await runGit(repo, ["rev-parse", "--verify", "--end-of-options", `${branch}^{commit}`])).trim();
-	const baseTip = (await runGit(repo, ["rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`])).trim();
-	const base = (await runGit(repo, ["merge-base", baseTip, head])).trim();
+	let base = pinnedBase;
+	if (base === undefined) {
+		const baseTip = (await runGit(repo, ["rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`])).trim();
+		base = (await runGit(repo, ["merge-base", baseTip, head])).trim();
+	}
 	const commits = Number((await runGit(repo, ["rev-list", "--count", `${base}..${head}`])).trim()) || 0;
 	const common = ["diff", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", base, head];
 	const [nameStatus, patch] = await Promise.all([

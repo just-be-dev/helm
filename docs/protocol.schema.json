@@ -12914,6 +12914,9 @@
 				"stale": {
 					"$ref": "#/$defs/ReviewStale"
 				},
+				"merged": {
+					"type": "boolean"
+				},
 				"versions": {
 					"type": "array",
 					"items": {

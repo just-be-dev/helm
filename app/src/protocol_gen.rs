@@ -1276,6 +1276,7 @@ pub struct ReviewGetResult {
     pub head: String,
     pub guide: ReviewGuide,
     pub stale: Option<ReviewStale>,
+    pub merged: bool,
     pub versions: Vec<ReviewVersion>,
     pub skeleton: ReviewSkeleton,
     pub state: ReviewState,

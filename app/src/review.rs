@@ -1573,9 +1573,10 @@ fn step_key(step: &Step) -> String {
 fn meta(s: &App, k: &Kit, r: &Review, g: &ReviewGetResult) -> El {
     let t = &g.skeleton.totals;
     let line = format!(
-        "{} → {} · {} file{} · +{} −{} · {}",
+        "{} → {}{} · {} file{} · +{} −{} · {}",
         g.branch,
         g.base_ref,
+        if g.merged { " (merged)" } else { "" },
         t.files,
         if t.files == 1 { "" } else { "s" },
         t.added,

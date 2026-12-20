@@ -23,9 +23,17 @@ export interface BranchReview {
 	callGraph?: ReviewCallGraph;
 }
 
-/** Compute the review of `branch` against `baseRef` in `repo` (git only, no model). */
-export async function buildBranchReview(repo: string, baseRef: string, branch: string): Promise<BranchReview> {
-	const diff = await computeBranchDiff(repo, baseRef, branch);
+/**
+ * Compute the review of `branch` against `baseRef` in `repo` (git only, no model); against
+ * `base` (a commit sha) instead of the merge-base when given.
+ */
+export async function buildBranchReview(
+	repo: string,
+	baseRef: string,
+	branch: string,
+	base?: string,
+): Promise<BranchReview> {
+	const diff = await computeBranchDiff(repo, baseRef, branch, base);
 	const markers = await findGeneratedByMarker(repo, diff);
 	const kinds = classifyDiff(diff, markers);
 	const callGraph = await computeCallGraph(repo, diff, kinds).catch(() => undefined);
