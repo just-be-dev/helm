@@ -2764,6 +2764,12 @@ fresh process), and docs nothing. In order:
 
 The same restart is a command: see [Restarting helmd](#restarting-helmd).
 
+At start and after each change to `app/`, `helmd` also runs `mise run app:seed` in the background:
+new thread worktrees get a clone of this checkout's `app/target`, and when `app/Cargo.lock` or
+the Rust toolchain changed it builds the debug and clippy dependencies there and prunes stale
+output (a couple of minutes at low priority), so threads do not each compile them. Otherwise it
+is a no-op. Its output goes to `~/.helm/run/live-reload.log`.
+
 **The app.** The installer (`mise run app:install`, which live reload runs) quits the running
 Helm.app, swaps the bundle and opens the new one, but not while the app says it is busy: while a
 message is being sent, a dialog is open, a Settings field is unsaved, or you are typing (a

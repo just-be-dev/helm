@@ -1004,6 +1004,19 @@ gc`) frees only blocks no one else holds and never touches the source. Tracked f
 of its checkout, and helmd then runs `git-twig new` when it is on PATH, falling back to git when
 twig fails before creating anything.
 
+*The Cargo seed stays warm.* The main checkout's `app/target` is what every Helm worktree gets,
+but live reload builds only the release app there, so its debug and clippy units fell behind
+`app/Cargo.lock` (Dec 2026: debug last built 11 days and one dependency bump earlier, 28k entries
+of which 23k were stale): each new worktree compiled the new dependencies itself, and seeding took
+5–7 s. helmd's live reload therefore runs `mise run app:seed` (`scripts/app-seed.sh`) in the main
+checkout, in the background, at start and after every change to `app/`: when the Cargo.lock and
+toolchain differ from the stamp in the target (`.helm-seed-warm`) it runs `cargo-prune.ts`, which
+builds what every profile needs and deletes stale units (about 2 min at nice 5, behind the check
+gate); otherwise it is a no-op. Only the helmd Helm.app connects to does it, on macOS, one run at
+a time. Helm's own crates still compile once per worktree: they bake `CARGO_MANIFEST_DIR` into
+the binary (fixtures, `bin/helm`), and `app/build.rs` reruns per checkout (`HELM_APP_CHECKOUT`)
+so a worktree never runs main's binary; reusing them would test the wrong checkout.
+
 *WP9, cleaning up:* `worktree.list { agentId?, includeRemoved? }` describes each thread's
 git worktree (`ThreadWorktree`: exists, branch exists, dirty, merged into `baseBranch`, removable,
 and a note naming the first changed paths), and `worktree.remove { threadId, deleteMergedBranch?

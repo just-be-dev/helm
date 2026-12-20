@@ -15,6 +15,13 @@
  * 4. helmd: when its own code changed, a restart once nothing runs (`ctx.lifecycle.restart`),
  *    deferred to a quiet moment (no agent turn, no tool call running; at most `QUIET_WAIT_MS`).
  *
+ * Besides, the seed: new thread worktrees get a copy-on-write clone of this checkout's Cargo
+ * target (`worktree-seed.ts`), which only the release app is built into here. At start and after
+ * each change to app/, helmd runs `seedCommand` (`mise run app:seed`) in the background: a no-op
+ * unless app/Cargo.lock or the toolchain changed since its last run, when it builds the debug and
+ * clippy dependencies new worktrees need and prunes stale units. Only the helmd Helm.app connects
+ * to does it, on macOS, one run at a time.
+ *
  * Off when `dev.liveReload` is false (read again at every change, no restart needed) or when
  * helmd does not run from a git checkout (an npm install).
  */
@@ -77,6 +84,13 @@ export interface LiveReloadOptions {
 	 * environment). Only the helmd on that home and its default socket rebuilds the app. Default: ~/.helm.
 	 */
 	appHome?: string;
+	/**
+	 * The command that keeps the checkout's Cargo target a warm seed for new worktrees (`mise run
+	 * app:seed`; see the module doc). Default: none (`defaultLiveReloadPlugin` sets it).
+	 */
+	seedCommand?: string;
+	/** Whether worktrees are seeded from this checkout's target here. Default: on macOS. */
+	seedSupported?: () => boolean;
 	/** The config to use at each change. Default: config.json read again. */
 	config?: () => HelmConfig;
 	now?: () => number;
@@ -94,6 +108,9 @@ export function defaultCheckoutRoot(): string | undefined {
 export function defaultAppInstalled(platform: NodeJS.Platform = process.platform, home = homedir()): boolean {
 	return platform === "darwin" && existsSync(join(home, "Applications", "Helm.app"));
 }
+
+/** The production seed command: scripts/app-seed.sh through mise. */
+export const SEED_COMMAND = "mise run app:seed";
 
 const TAIL_BYTES = 1500;
 
@@ -146,6 +163,8 @@ export class LiveReload {
 	private applying: Promise<void> | undefined;
 	private stopped = false;
 	private lastHolding: string | undefined;
+	private seeding: Promise<void> | undefined;
+	private seedAgain = false;
 
 	constructor(ctx: DaemonContext, root: string, options: LiveReloadOptions = {}) {
 		this.ctx = ctx;
@@ -221,6 +240,42 @@ export class LiveReload {
 		return this.applying ?? Promise.resolve();
 	}
 
+	/** Resolves when no seed run is going (tests). */
+	seedIdle(): Promise<void> {
+		return this.seeding ?? Promise.resolve();
+	}
+
+	/**
+	 * Run `seedCommand` in the background (see the module doc); a request while one runs queues one
+	 * more run after it. Never throws; a failure is logged and retried at the next trigger.
+	 */
+	warmSeed(why: string): void {
+		const command = this.options.seedCommand;
+		if (!command || this.stopped) return;
+		if (!(this.options.seedSupported ?? (() => process.platform === "darwin"))()) return;
+		if (!this.config().dev.liveReload || !this.isAppsHelmd()) return;
+		if (this.seeding) {
+			this.seedAgain = true;
+			return;
+		}
+		const run = this.options.run ?? shellRunner;
+		const logPath = join(dirname(this.ctx.paths.log), "live-reload.log");
+		this.seeding = (async () => {
+			do {
+				this.seedAgain = false;
+				this.ctx.log.info(`live reload: warming the worktree seed (${why}): ${command}`);
+				const result = await run(command, { cwd: this.root, logPath }).catch(
+					(error: unknown): CommandResult => ({ ok: false, tail: String(error) }),
+				);
+				const last = result.tail.split("\n").pop() ?? "";
+				if (result.ok) this.ctx.log.info(`live reload: worktree seed: ${last}`);
+				else this.ctx.log.warn(`live reload: warming the worktree seed failed (${logPath}): ${last}`);
+			} while (this.seedAgain && !this.stopped);
+		})().finally(() => {
+			this.seeding = undefined;
+		});
+	}
+
 	private drain(): void {
 		if (this.applying) return;
 		this.applying = (async () => {
@@ -288,7 +343,10 @@ export class LiveReload {
 		// A helmd restart below stops every child anyway.
 		if (parts.extension && !parts.daemon) this.ctx.lifecycle.recycle(range);
 
-		if (parts.app) await this.installApp(change, parts, config, run, logPath, range);
+		if (parts.app) {
+			await this.installApp(change, parts, config, run, logPath, range);
+			this.warmSeed(`app/ changed in ${range}`);
+		}
 
 		if (parts.daemon) {
 			// First a quiet moment (no agent turn, no tool call running; at most 10 minutes), then running
@@ -402,6 +460,7 @@ export function liveReloadPlugin(options: LiveReloadOptions = {}): DaemonPlugin 
 				`live reload: following ${dev.branch} in ${root}${dev.liveReload ? "" : " (dev.liveReload is off: changes are ignored)"}`,
 			);
 			live.start();
+			live.warmSeed("helmd started");
 		});
 		return () => {
 			off();
@@ -410,4 +469,4 @@ export function liveReloadPlugin(options: LiveReloadOptions = {}): DaemonPlugin 
 	};
 }
 
-export const defaultLiveReloadPlugin: DaemonPlugin = liveReloadPlugin();
+export const defaultLiveReloadPlugin: DaemonPlugin = liveReloadPlugin({ seedCommand: SEED_COMMAND });

@@ -173,6 +173,11 @@ description = "Delete stale Cargo build output (old crate versions and features,
 depends = ["app:vt"]
 run = "bash scripts/cargo.sh node scripts/cargo-prune.ts"
 
+[tasks."app:seed"]
+description = "Keep this checkout's target a warm, lean seed for new worktrees: when app/Cargo.lock or the toolchain changed since the last run, build what every profile needs and prune the rest (app:prune); else a no-op. helmd's live reload runs it in the main checkout"
+depends = ["app:vt"]
+run = "bash scripts/app-seed.sh"
+
 [tasks."app:overflow"]
 description = "Render every app scene at 520x800 and 1400x900 and fail when an element overflows its parent (scripts/overflow.py, with an allowlist)"
 depends = ["app:build"]

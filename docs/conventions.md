@@ -152,7 +152,9 @@ integration session can reconcile parallel branches.
   `check:all`, `app:check`, `app:build`/`overflow`/`snap`) instead queue on one machine-wide gate,
   `scripts/gate.sh`: `HELM_CHECK_JOBS` (default 3, 0 = off) at once, at nice 5, printing "waiting
   for a check slot"; cargo inside one skips its own gate. A bare `cargo` in a fresh worktree
-  builds from cold (minutes). `mise run app:prune` deletes stale build output.
+  builds from cold (minutes). `mise run app:prune` deletes stale build output; `mise run app:seed`
+  (which helmd runs in the main checkout) does it only when `app/Cargo.lock` changed, so the seed
+  new worktrees clone holds current dependencies.
 - Headless runs (`--snap`, `--script`, `--tree`) never connect to helmd unless `HELM_APP_CONNECT=1`;
   sample scenes live in `app/src/sample.rs`. Check visual changes with `mise run app:snap`.
 

@@ -11,6 +11,7 @@ import {
 	checkoutClosures,
 	classifyChanges,
 	importClosure,
+	type LiveReloadOptions,
 	liveReloadPlugin,
 	readCheckoutState,
 	relativeImports,
@@ -257,7 +258,11 @@ describe("live reload: applying changes in helmd", () => {
 		return failing.has(command) ? { ok: false, tail: `${command}: boom` } : { ok: true, tail: "" };
 	};
 
-	async function boot(dev: Record<string, unknown> = {}, appHome = home): Promise<RunningDaemon> {
+	async function boot(
+		dev: Record<string, unknown> = {},
+		appHome = home,
+		extra: LiveReloadOptions = {},
+	): Promise<RunningDaemon> {
 		writeFileSync(
 			join(home, "config.json"),
 			JSON.stringify({
@@ -274,7 +279,7 @@ describe("live reload: applying changes in helmd", () => {
 			home,
 			env: testEnv(home),
 			logger: createMemoryLogger(),
-			plugins: [liveReloadPlugin({ root, pollMs: 20, run: runner, appInstalled: () => true, appHome })],
+			plugins: [liveReloadPlugin({ root, pollMs: 20, run: runner, appInstalled: () => true, appHome, ...extra })],
 		});
 		d.ctx.onEvent((e) => events.push(e));
 		daemon = d;
@@ -422,6 +427,58 @@ describe("live reload: applying changes in helmd", () => {
 		const pending = await waitFor(() => reloads().find((e) => e.phase === "restart_pending"));
 		assert.equal(pending.parts.daemon, true);
 		assert.ok(d.ctx.lifecycle.cancelRestart());
+	});
+
+	it("warms the worktree seed at start and after an app/ change, one run at a time", async () => {
+		let release: (() => void) | undefined;
+		const slowRunner: CommandRunner = async (command, options) => {
+			if (command === "warm-seed" && commands.filter((c) => c === "warm-seed").length === 0) {
+				commands.push(command);
+				await new Promise<void>((r) => {
+					release = r;
+				});
+				return { ok: true, tail: "app:seed: warmed" };
+			}
+			return runner(command, options);
+		};
+		const d = await boot({}, home, { seedCommand: "warm-seed", seedSupported: () => true, run: slowRunner });
+		d.ctx.lifecycle.addBusyCheck("test", () => ["board-agent"]);
+		await waitFor(() => commands.includes("warm-seed"));
+		// Two app/ changes while the first run is going: one more run after it, not two.
+		commit(root, { "app/src/main.rs": "fn main() { 1; }\n" });
+		await waitFor(() => commands.filter((c) => c === "build-app").length === 1);
+		commit(root, { "app/src/main.rs": "fn main() { 2; }\n" });
+		await waitFor(() => commands.filter((c) => c === "build-app").length === 2);
+		// Not touching app/: no run.
+		commit(root, { "README.md": "x\n" });
+		await new Promise((r) => setTimeout(r, 150));
+		assert.deepEqual(commands, ["warm-seed", "build-app", "build-app"]);
+		release?.();
+		await waitFor(() => commands.length === 4);
+		await new Promise((r) => setTimeout(r, 100));
+		assert.deepEqual(commands, ["warm-seed", "build-app", "build-app", "warm-seed"]);
+	});
+
+	it("leaves the seed alone without clone support, for another helmd, or with dev.liveReload off", async () => {
+		const d = await boot({}, home, { seedCommand: "warm-seed", seedSupported: () => false });
+		commit(root, { "app/src/main.rs": "fn main() { 3; }\n" });
+		await waitFor(() => commands.includes("build-app"));
+		await d.shutdown("test");
+		daemon = undefined;
+		assert.deepEqual(commands, ["build-app"]);
+
+		commands = [];
+		const other = await boot({}, join(root, "the-users-helm"), { seedCommand: "warm-seed", seedSupported: () => true });
+		commit(root, { "app/src/main.rs": "fn main() { 4; }\n" });
+		await waitFor(() => other.ctx.info.liveReload?.commit === git(root, "rev-parse", "HEAD"));
+		await new Promise((r) => setTimeout(r, 150));
+		await other.shutdown("test");
+		daemon = undefined;
+		assert.deepEqual(commands, []);
+
+		await boot({ liveReload: false }, home, { seedCommand: "warm-seed", seedSupported: () => true });
+		await new Promise((r) => setTimeout(r, 150));
+		assert.deepEqual(commands, []);
 	});
 
 	it("is off when helmd does not run from a checkout", async () => {
