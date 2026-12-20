@@ -8,6 +8,7 @@ import { statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { helmGitEnv } from "../protocol/env.ts";
 
 /** `~` and `~/…` mean the user's home directory (helmd runs as the user). */
 export function expandHome(path: string): string {
@@ -122,6 +123,7 @@ export function projectRemoteOf(dir: string): string | undefined {
 	const git = (args: string[]): string | undefined => {
 		try {
 			return execFileSync("git", ["-C", dir, ...args], {
+				env: helmGitEnv(process.env),
 				encoding: "utf8",
 				stdio: ["ignore", "pipe", "ignore"],
 				timeout: 5000,

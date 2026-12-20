@@ -12,7 +12,7 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { withoutGitRepoEnv } from "../../protocol/env.ts";
+import { helmGitEnv } from "../../protocol/env.ts";
 import type { ReloadParts } from "../../protocol/events.ts";
 
 const IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']+)["']/g;
@@ -190,7 +190,7 @@ function gitShow(root: string, rev: string, file: string): Promise<string | unde
 		execFile(
 			"git",
 			["-C", root, "show", `${rev}:${file}`],
-			{ env: withoutGitRepoEnv(process.env), maxBuffer: 64 * 1024 * 1024 },
+			{ env: helmGitEnv(process.env), maxBuffer: 64 * 1024 * 1024 },
 			(error, stdout) => done(error ? undefined : stdout),
 		);
 	});
@@ -221,7 +221,7 @@ export function changedFiles(root: string, from: string, to: string): Promise<st
 		execFile(
 			"git",
 			["-C", root, "diff", "--name-only", "--no-renames", from, to],
-			{ env: withoutGitRepoEnv(process.env), maxBuffer: 16 * 1024 * 1024 },
+			{ env: helmGitEnv(process.env), maxBuffer: 16 * 1024 * 1024 },
 			(error, stdout) => {
 				if (error) done(undefined);
 				else
@@ -246,7 +246,7 @@ export function commitLog(
 		execFile(
 			"git",
 			["-C", root, "log", "--format=%h%x09%s", `${from}..${to}`],
-			{ env: withoutGitRepoEnv(process.env), maxBuffer: 16 * 1024 * 1024 },
+			{ env: helmGitEnv(process.env), maxBuffer: 16 * 1024 * 1024 },
 			(error, stdout) => {
 				if (error) return done(undefined);
 				done(

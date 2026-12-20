@@ -89,6 +89,7 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `src/daemon/usage/`, `src/protocol/usage.ts` | Usage | The usage ledger (`usage.jsonl`) and `usage.summary`, for `helm costs`, `/costs` and the app's Costs view (`app/src/costs.rs`). |
 | `src/daemon/live-reload/`, `src/daemon/lifecycle.ts` | Live reload | helmd follows its own checkout (docs/guide.md "Live reload"); `ctx.lifecycle` (busy checks, recycling, `daemon.restart`). |
 | `src/daemon/auto-update/` | Auto-update | helmd fetches origin and fast-forwards its checkout (DESIGN.md "Auto-update"); live reload applies the pull. |
+| `src/daemon/git-maintenance/` | Git maintenance | Daily `git maintenance run --task=gc` per thread repository and the state repo, idle-only, one at a time; helmd's git runs with auto-gc off (`helmGitEnv`, docs/guide.md "Git maintenance in a repository with many worktrees"). |
 | `app/` | WP10 | The Helm app: Rust + Rune. Its protocol types are generated (`app/src/protocol_gen.rs`, `mise run protocol:gen`); `app/src/protocol.rs` holds their helpers and the hand-written event unions. |
 | `test/<area>/` | the area's owner | |
 

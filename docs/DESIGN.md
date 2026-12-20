@@ -2515,6 +2515,13 @@ status line ("Up to date · checked 3 min ago") and "Check now". Without a check
 build) the plugin only reports "auto-update: release mode not built yet" (phase 2: a signed release
 and a custom updater).
 
+*Git maintenance* (`src/daemon/git-maintenance/`, `helmGitEnv` in `src/protocol/env.ts`): every
+git helmd spawns carries `gc.auto=0` and `maintenance.auto=false`, so thread worktrees sharing one
+object store never each start a detached auto-repack. In their place, hourly while no thread is
+busy, helmd runs `git maintenance run --task=gc` in the most overdue repository (the state repo and
+every thread worktree's repository; due once a day; last runs in `run/git-maintenance.json`), one at
+a time, at nice 19, without a timeout (a killed repack leaves `tmp_pack_*` behind).
+
 *Live activity* (`src/protocol/activity.ts`, the supervisor's `activity.ts`): Orchestrator and CLI
 only. The supervisor lets an `ActivityTracker` watch every current Pi child's events
 (`Supervisor.watchChildren`): `run_start`, `tool_execution_start/end`, `message_update`

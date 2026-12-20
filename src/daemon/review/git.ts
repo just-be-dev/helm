@@ -1,13 +1,13 @@
 /** Git for guided review: one runner with a large buffer and no trimming (diffs, `-z` lists). */
 
 import { execFile, spawn } from "node:child_process";
-import { withoutGitRepoEnv } from "../../protocol/env.ts";
+import { helmGitEnv } from "../../protocol/env.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 const MAX_BUFFER = 256 * 1024 * 1024;
 
 function gitEnv(): NodeJS.ProcessEnv {
-	return { ...withoutGitRepoEnv(process.env), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" };
+	return { ...helmGitEnv(process.env), GIT_OPTIONAL_LOCKS: "0" };
 }
 
 /** Run git in `repo`; resolves with stdout as is. */

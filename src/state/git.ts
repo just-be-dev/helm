@@ -16,7 +16,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Machine } from "../protocol/machine.ts";
-import { withoutGitRepoEnv } from "../protocol/env.ts";
+import { helmGitEnv } from "../protocol/env.ts";
 import { readMachine } from "../store/machine.ts";
 import { isNeverTracked, writeIgnoreFiles } from "./ignore.ts";
 import { STATE_BRANCH, STATE_REMOTE, writeMachineRecord } from "./layout.ts";
@@ -64,8 +64,7 @@ export function runGit(ctx: StateContext, args: string[], options: RunOptions = 
 		const child = spawn("git", args, {
 			cwd: ctx.home,
 			env: {
-				...withoutGitRepoEnv(ctx.env),
-				GIT_TERMINAL_PROMPT: "0",
+				...helmGitEnv(ctx.env),
 				// Merge commits use the default message instead of opening an editor.
 				GIT_MERGE_AUTOEDIT: "no",
 				LC_ALL: "C",

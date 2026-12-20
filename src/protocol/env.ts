@@ -82,6 +82,34 @@ export function withoutGitRepoEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	return out;
 }
 
+/**
+ * Config every git helmd runs carries (as `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`, like `-c`): no
+ * auto-gc and no auto-maintenance. Otherwise a commit, fetch or merge in one of dozens of thread
+ * worktrees (which share the main repository's object store) may start a detached
+ * `git maintenance run --auto`, and many of those repacking one big store at once overload the machine.
+ * helmd runs maintenance itself, once a day per repository, one repository at a time (`src/daemon/git-maintenance/`).
+ */
+export const HELM_GIT_CONFIG: ReadonlyArray<readonly [key: string, value: string]> = [
+	["gc.auto", "0"],
+	["maintenance.auto", "false"],
+];
+
+/**
+ * The environment for a git helmd spawns: `env` without the repository variables
+ * (`withoutGitRepoEnv`), with `HELM_GIT_CONFIG` set and terminal prompts off.
+ */
+export function helmGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	const out = withoutGitRepoEnv(env);
+	for (const name of Object.keys(out)) if (/^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(name)) delete out[name];
+	HELM_GIT_CONFIG.forEach(([key, value], i) => {
+		out[`GIT_CONFIG_KEY_${i}`] = key;
+		out[`GIT_CONFIG_VALUE_${i}`] = value;
+	});
+	out.GIT_CONFIG_COUNT = String(HELM_GIT_CONFIG.length);
+	out.GIT_TERMINAL_PROMPT = "0";
+	return out;
+}
+
 export const HelmEnv = MutableStruct({
 	role: Schema.optionalKey(ExtensionRole),
 	home: Schema.optionalKey(Schema.String),

@@ -13,6 +13,7 @@ import { defaultHandoverPlugin } from "./handover/index.ts";
 import { defaultHistoryPlugin } from "./history/index.ts";
 import { defaultLiveReloadPlugin } from "./live-reload/index.ts";
 import { defaultAutoUpdatePlugin } from "./auto-update/index.ts";
+import { defaultGitMaintenancePlugin } from "./git-maintenance/index.ts";
 import { defaultLeasePlugin } from "./lease/index.ts";
 import { defaultMailPlugin } from "./mail/index.ts";
 import { defaultTransferPlugin } from "./transfer/index.ts";
@@ -52,6 +53,8 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultLiveReloadPlugin,
 	// Pulls origin into the checkout; live reload (above) applies what it pulls.
 	defaultAutoUpdatePlugin,
+	// Daily git maintenance per thread repository, in place of git's auto-gc (helmd's git turns it off).
+	defaultGitMaintenancePlugin,
 	defaultBrowserSyncPlugin,
 	defaultUsagePlugin,
 	defaultModelsPlugin,

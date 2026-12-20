@@ -1,5 +1,8 @@
 node_modules/
 dist/
+# Cargo build output of any crate (app/, sidecar/, …): a committed target dir is gigabytes of
+# blobs that stay in the shared object store even after the commit is amended away.
+target/
 .DS_Store
 *.log
 .helm-test/
