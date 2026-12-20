@@ -3361,6 +3361,43 @@ pub fn artifact_image_comments(s: &mut App) {
     s.inspector.set_open(true);
 }
 
+/// A general comment draft on the image, pinned to nothing ("General", no number), beside
+/// the pinned ones; nothing being written.
+pub fn artifact_image_general(s: &mut App) {
+    artifact_image_comments(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.composer = None;
+    p.notes.current = None;
+    p.notes.comments.push(crate::protocol::ArtifactComment {
+        id: "g1".into(),
+        version: 2,
+        text: "Overall it feels cramped: give the whole banner more room to breathe.".into(),
+        created_at: "2026-11-24T17:53:00Z".into(),
+        updated_at: "2026-11-24T17:53:00Z".into(),
+        ..Default::default()
+    });
+}
+
+/// A diagram (which takes general comments only) with a general draft above it and "Comment
+/// on the whole diagram" open under its button in the comment bar.
+pub fn artifact_diagram_general(s: &mut App) {
+    artifact_diagram_zoom(s);
+    s.diagram_zoom = Default::default();
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.loaded = true;
+    p.notes.comments.push(crate::protocol::ArtifactComment {
+        id: "g1".into(),
+        version: 1,
+        text: "Show the retry path too.".into(),
+        created_at: "2026-11-24T17:53:00Z".into(),
+        updated_at: "2026-11-24T17:53:00Z".into(),
+        ..Default::default()
+    });
+    let mut field = rune::TextEdit::new("Label the arrows with what they carry.");
+    field.focused = true;
+    p.notes.composer = Some(crate::annotate::Composer { version: 1, field, ..Default::default() });
+}
+
 /// [`artifact_image_comments`], expanded.
 pub fn artifact_image_comments_full(s: &mut App) {
     artifact_image_comments(s);

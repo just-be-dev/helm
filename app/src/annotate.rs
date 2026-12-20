@@ -462,13 +462,33 @@ fn commentable(p: &Panel) -> Option<(&str, &str, u32, &str)> {
     (p.kind == "markdown" && !p.show_source).then_some((g.artifact.agent_id.as_str(), g.artifact.id.as_str(), g.version.version, t))
 }
 
-/// The artifact a panel shows when it takes comments, markdown or video: (agent, id, version).
+/// The artifact a panel shows when it takes comments: (agent, id, version). A rendered markdown
+/// version, a video, an image and an html page, SVG or diagram (those take general comments
+/// only); a plain file, a markdown source view or another kind takes none.
 fn owned(p: &Panel) -> Option<(&str, &str, u32)> {
     if let Some((a, id, v, _)) = commentable(p) {
         return Some((a, id, v));
     }
     let g = p.got.as_ref()?;
-    (p.kind == "video" || crate::picture::takes(p)).then_some((g.artifact.agent_id.as_str(), g.artifact.id.as_str(), g.version.version))
+    let takes = match p.kind.as_str() {
+        "video" | "html" | "svg" | "mermaid" => true,
+        "image" => crate::picture::takes(p),
+        _ => false,
+    };
+    takes.then_some((g.artifact.agent_id.as_str(), g.artifact.id.as_str(), g.version.version))
+}
+
+/// What a general comment is about, by the artifact's kind: "the whole image".
+fn whole_noun(kind: &str) -> &'static str {
+    match kind {
+        "markdown" => "document",
+        "image" => "image",
+        "video" => "video",
+        "html" => "page",
+        "svg" => "drawing",
+        "mermaid" => "diagram",
+        _ => "artifact",
+    }
 }
 
 /// The parts the panel's document is drawn in (none when it is drawn whole).
@@ -558,12 +578,25 @@ impl App {
         p.notes.selecting = change.dragging();
     }
 
-    /// "Comment on document": a comment on the whole document, whatever is selected.
+    /// "Comment on the whole …" in the comment bar: a general comment, on the artifact as a
+    /// whole (no passage, pin or time), whatever is selected. Every kind that takes comments.
     pub fn comment_note(&mut self, tx: &mut Tx) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
         p.notes.selection = None;
         tx.clear_text_selection();
-        self.comment_start(tx);
+        if commentable(p).is_some() {
+            return self.comment_start(tx);
+        }
+        let Some((.., version)) = owned(p) else { return };
+        // A general comment being written keeps its text.
+        if p.notes.composer.as_ref().is_some_and(|c| doc_level(c) && c.editing.is_none() && !c.field.text.trim().is_empty()) {
+            return;
+        }
+        let mut field = TextEdit::default();
+        field.focused = true;
+        p.notes.composer = Some(Composer { version, field, ..Default::default() });
+        p.notes.error = None;
+        p.notes.sent_note = None;
     }
 
     /// "Comment" (⌘⌥M): a comment on the selected passage, or on the whole document when
@@ -1074,9 +1107,8 @@ fn place(c: &ArtifactComment, shown: u32, found: bool) -> String {
         if !found && c.version != shown {
             parts.push(format!("not found in v{shown}"));
         }
-    } else {
-        parts.push("whole document".into());
     }
+    // A general comment says so on its own line (`general_line`).
     parts.join(" · ")
 }
 
@@ -1154,13 +1186,21 @@ static COMMENT: Icon = Icon {
     body: r#"<path d="M3 4.5C3 3.67 3.67 3 4.5 3H11.5C12.33 3 13 3.67 13 4.5V9.5C13 10.33 12.33 11 11.5 11H7L4.5 13V11C3.67 11 3 10.33 3 9.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none"/>"#,
 };
 
-/// The comment bar's "Comment on document" icon, for a document that takes comments.
+/// The comment bar's "Comment on the whole …" icon, for any artifact that takes comments: a
+/// general comment, pinned to nothing.
 pub fn comment_button(k: &Kit, p: &Panel) -> Option<El> {
-    commentable(p)?;
+    owned(p)?;
+    let what = whole_noun(&p.kind);
+    let how = match p.kind.as_str() {
+        "markdown" => "; select text to comment on a passage",
+        "image" => "; click the image to pin one to a point",
+        "video" => "; the field under the video comments on a moment",
+        _ => "",
+    };
     let mut b = IconButton::new(&COMMENT)
         .variant(IconButtonVariant::GhostMuted)
-        .label("Comment on document")
-        .help("Comment on document; select text to comment on a passage")
+        .label(format!("Comment on the whole {what}"))
+        .help(format!("A general comment on the whole {what}, not tied to a point{how}"))
         .on_press(|s: &mut App, tx: &mut Tx| s.comment_note(tx));
     // ⌘⌥M comments on the selection when there is one (the floating "Comment" has it then).
     if p.notes.selection.is_none() {
@@ -1307,14 +1347,29 @@ fn passage(k: &Kit, a: &ArtifactCommentAnchor, muted: bool) -> El {
     )
 }
 
-/// The card of a new comment: its passage (or "On the whole document", or its place in a
-/// video) and the composer.
+/// A general comment's head line, where a passage, pin or time would be: "General", with a
+/// neutral marker (no number).
+fn general_line(k: &Kit, key: String, muted: bool) -> El {
+    row()
+        .w_full()
+        .gap(6.0)
+        .child(rune::el().w(2.0).h(16.0).radius(1.0).fill(if muted { k.c.border_weak } else { k.c.text_faint }))
+        .child(ui::line(text("General").key(key).font(k.ty.small_medium).color(if muted { k.c.text_faint } else { k.c.text_muted })).grow(1.0))
+}
+
+/// Whether a comment is a general one: on the whole artifact, pinned to nothing.
+fn general(c: &ArtifactComment) -> bool {
+    c.anchor.is_none() && c.video.is_none() && c.image.is_none()
+}
+
+/// The card of a new comment: its passage (or "General", or its place in a video or image)
+/// and the composer.
 pub(crate) fn new_card(k: &Kit, composer: &Composer, key: &str) -> El {
     let what = match (&composer.anchor, &composer.video, &composer.image) {
         (Some(a), ..) => passage(k, a, false),
         (None, Some(m), _) => crate::video::mark_line(k, m, false, 0.0),
         (None, None, Some(m)) => crate::picture::mark_line(k, m, composer.number, false),
-        (None, None, None) => ui::line(text("On the whole document").key("comment-quote").font(k.ty.small).color(k.c.text_muted)),
+        (None, None, None) => general_line(k, "comment-quote".into(), false),
     };
     frame(k, key.to_string(), true, false).shadow(4.0, 14.0, rune::oklcha(0.0, 0.0, 0.0, 0.25)).child(what).child(composer_fields(k, composer))
 }
@@ -1361,6 +1416,10 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
     }
     if let Some(a) = &cm.anchor {
         card = card.child(passage(k, a, muted));
+    }
+    // A transcript edit is never general: it has its video mark.
+    if general(cm) {
+        card = card.child(general_line(k, format!("{key}-general"), muted));
     }
     if let Some(m) = &cm.image {
         card = card.child(crate::picture::mark_line(k, m, s.artifacts.panel.as_ref().map_or(0, |p| crate::picture::number_of(p, &cm.id)), muted));
@@ -1718,7 +1777,7 @@ struct Placed {
 /// comment the current one. `doc` is the rendered document; other panels pass through.
 /// A composer for the whole document (new, or editing a whole-document draft): it floats under
 /// the header's "Comment on document" button (see [`doc_popover`]), not in the document.
-fn doc_level(c: &Composer) -> bool {
+pub(crate) fn doc_level(c: &Composer) -> bool {
     c.anchor.is_none() && c.video.is_none() && c.image.is_none()
 }
 
@@ -1733,7 +1792,8 @@ const DOC_POPOVER_W: f32 = 340.0;
 /// Escape (in the field) does too. Nothing when no such composer is open or the button is not
 /// on screen.
 pub fn doc_popover(s: &App, k: &Kit, cx: &Cx<App>, layer: &mut Vec<El>) {
-    let Some(c) = s.artifacts.panel.as_ref().and_then(|p| p.notes.composer.as_ref()).filter(|c| doc_level(c) || c.pin.is_some()) else { return };
+    let Some(p) = s.artifacts.panel.as_ref() else { return };
+    let Some(c) = p.notes.composer.as_ref().filter(|c| doc_level(c) || c.pin.is_some()) else { return };
     // A comment on a diagram node floats under the node (its light), left-aligned.
     let (anchor, side, align, what) = match (&c.pin, &c.anchor) {
         (Some(_), Some(a)) => {
@@ -1743,7 +1803,7 @@ pub fn doc_popover(s: &App, k: &Kit, cx: &Cx<App>, layer: &mut Vec<El>) {
             "comment-note",
             Side::Bottom,
             Align::End,
-            (if c.editing.is_some() { "Edit comment on document" } else { "Comment on document" }).to_string(),
+            if c.editing.is_some() { "Edit general comment".to_string() } else { format!("Comment on the whole {}", whole_noun(&p.kind)) },
         ),
     };
     if cx.window_layout(anchor).is_none() {
@@ -1771,7 +1831,7 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     if crate::picture::takes(p) {
         return crate::picture::document(s, k, cx, p, doc);
     }
-    let Some((.., shown, src)) = commentable(p) else { return doc };
+    let Some((.., shown, src)) = commentable(p) else { return general_document(s, k, p, doc) };
     let n = &p.notes;
     let wide = wide(cx);
     let composer = n.composer.as_ref().filter(|c| c.editing.is_none() && !doc_level(c) && c.pin.is_none());
@@ -1867,6 +1927,27 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
         let at = cx.layout(BODY_KEY).zip(cx.layout(NEW_HL_KEY)).map_or(0.0, |(b, h)| h[1] + h[3] - b[1] + 6.0);
         let h = cx.layout_size(NEW_KEY).map_or(CARD_GUESS_H * 1.5, |s| s[1]);
         body = body.min_h(at + h).child(el.pin(Some(0.0), Some(at), Some(0.0), None));
+    }
+    body
+}
+
+/// A page, SVG or diagram with its general comments (the only kind it takes): drafts and open
+/// questions above it, oldest first, the sent ones folded under "Earlier" after it. Other
+/// panels pass `doc` through.
+fn general_document(s: &App, k: &Kit, p: &Panel, doc: El) -> El {
+    let Some((.., shown)) = owned(p) else { return doc };
+    let n = &p.notes;
+    let beside = |c: &&ArtifactComment| c.sent_at.is_none() || (c.is_question() && c.version == shown);
+    let mut open: Vec<&ArtifactComment> = n.comments.iter().filter(beside).collect();
+    open.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    let sent: Vec<El> = n.comments.iter().filter(|c| !beside(c)).rev().map(|cm| card(s, k, n, cm, shown, "")).collect();
+    let mut body = col().key(BODY_KEY).w_full().gap(10.0);
+    if !open.is_empty() {
+        body = body.child(col().key(TOP_KEY).w_full().gap(CARD_GAP).children(open.into_iter().map(|cm| card(s, k, n, cm, shown, ""))));
+    }
+    body = body.child(doc);
+    if let Some(sent) = earlier(k, n, sent) {
+        body = body.child(sent);
     }
     body
 }

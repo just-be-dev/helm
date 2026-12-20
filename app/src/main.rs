@@ -468,6 +468,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-image", sample::artifact_image),
     scene("artifact-image-comments", sample::artifact_image_comments),
     scene("artifact-image-comments-full", sample::artifact_image_comments_full).size(1400, 860),
+    scene("artifact-image-general", sample::artifact_image_general),
+    scene("artifact-diagram-general", sample::artifact_diagram_general),
     scene("artifact-full-path-copied", sample::artifact_full_path_copied),
     scene("artifact-zoom", sample::artifact_zoom),
     scene("artifact-zoom-full", sample::artifact_zoom_full),

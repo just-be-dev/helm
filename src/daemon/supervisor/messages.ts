@@ -437,7 +437,9 @@ function commentPlace(
 		return [`${numbered}${label} v${c.version}${old}, ${imagePlace(c.image)}${crop}:`];
 	}
 	if (!c.anchor) {
-		return [`${numbered}${label} the whole document, v${c.version}${old}:`];
+		// A general comment: about the artifact as a whole, pinned to nothing (any kind).
+		const latest = c.version !== artifact.version ? `; the latest is v${artifact.version}` : "";
+		return [`${numbered}${label} the whole artifact (v${c.version}${latest}):`];
 	}
 	const where = c.anchor.headings?.length ? `under "${c.anchor.headings.join(" › ")}", ` : "";
 	const quote = truncateText(c.anchor.quote.trim(), COMMENT_QUOTE_CHARS);

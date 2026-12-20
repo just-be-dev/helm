@@ -212,7 +212,7 @@ fn space_plays_over_a_focused_card_and_types_in_the_composer() {
     assert!(!composer(&rt));
     // A press leaves focus alone; Tab onto a card, as the ringed card in the report.
     for _ in 0..80 {
-        if rt.presented_focus_key().is_some_and(|k| k.starts_with("comment-")) {
+        if rt.presented_focus_key().is_some_and(|k| k.starts_with("comment-") && k != "comment-note") {
             break;
         }
         rt.key(key(Key::Tab));
