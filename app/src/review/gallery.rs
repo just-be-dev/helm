@@ -3,7 +3,8 @@
 //! copied the images into the review at submit (`src/daemon/review/gallery.ts`) and serves their
 //! paths in `ReviewGetResult.assets`; the review decodes them in the image cache as it shows a
 //! version ([`App::review_load_gallery`]). A click opens one in the lightbox. A `none` side (a
-//! scene new on the branch has no before) is a quiet box of the same shape.
+//! scene new on the branch has no before) is a quiet box of the same shape, and so is a side the
+//! version has no asset for ("Screenshot missing"): a block is never drawn as raw Markdown.
 //!
 //! ```md
 //! :::gallery side-by-side [The group page]
@@ -23,6 +24,9 @@ use crate::ui;
 
 /// The `src` of a missing side.
 pub const NONE: &str = "none";
+
+/// What a side reads when the version has no image for it.
+pub const MISSING: &str = "Screenshot missing";
 
 /// The widest an image is drawn in the row (a click shows it whole).
 const CELL_MAX_W: f32 = 520.0;
@@ -133,10 +137,11 @@ pub fn view(s: &App, k: &Kit, g: &Gallery, key: &str) -> El {
                     .pixels_fit(&px, rune::SurfaceFit::Fit)
             }
             None => {
+                // No asset for it: a guide stored before helmd copied images, or a file gone.
                 let label = if item.src == NONE {
                     "New on the branch"
-                } else if failed || paths.is_some_and(|p| !p.contains_key(&item.src)) {
-                    "Image not available"
+                } else if failed || paths.is_none_or(|p| !p.contains_key(&item.src)) {
+                    MISSING
                 } else {
                     "Loading…"
                 };

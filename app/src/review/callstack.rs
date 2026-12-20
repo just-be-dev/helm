@@ -238,6 +238,21 @@ pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str
     let pieces = split(src);
     let empty = BTreeMap::new();
     let refs = s.review.as_ref().and_then(|r| r.guide()).map_or(&empty, |g| &g.refs);
+    // A plain `![alt](src)` outside a gallery resolves against the version's assets too; one
+    // without a picture shows its alt text, never the broken-image glyph.
+    let pictures: std::rc::Rc<std::collections::HashMap<String, rune::image::Image>> = std::rc::Rc::new(
+        s.review
+            .as_ref()
+            .map(|r| {
+                r.gallery.0.iter().filter_map(|(src, p)| match p {
+                    crate::artifacts::Picture::Image(i) => Some((src.clone(), i.clone())),
+                    crate::artifacts::Picture::Sample(..) => None,
+                })
+            })
+            .into_iter()
+            .flatten()
+            .collect(),
+    );
     let draw = |md: rune_kit::Markdown, scope: &str| crate::diagram_zoom::zoomable_text(md, s, k, style.clone(), scope).build(k);
     let md = |range: Range<usize>, scope: &str| {
         let (text, map) = super::prose::linkify(&src[range.clone()], refs);
@@ -259,7 +274,12 @@ pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str
             })
             .link_help(|url| super::prose::help(url).or_else(|| crate::links::help(url)))
             .selectable(true)
-            .highlights(found);
+            .highlights(found)
+            .missing_image(rune_kit::MissingImage::AltText)
+            .images({
+                let pictures = pictures.clone();
+                move |src: &str| pictures.get(src).filter(|i| i.is_ready() && i.error().is_none()).cloned()
+            });
         draw(md, scope)
     };
     if pieces.iter().all(|p| matches!(p, Piece::Text(_))) {

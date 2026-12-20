@@ -4175,7 +4175,7 @@ fn review_need(s: &mut App) {
     .unwrap();
 }
 
-fn review_open(s: &mut App, step: crate::review::Step) {
+pub(crate) fn review_open(s: &mut App, step: crate::review::Step) {
     agent(s);
     review_need(s);
     s.open_review("board-3", Some("n-review".into()));
