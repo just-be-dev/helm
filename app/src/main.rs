@@ -47,6 +47,7 @@ mod markup;
 mod mcp_list;
 mod mention;
 mod menus;
+mod mermaid_diff;
 mod model_picker;
 mod needs;
 mod network;
@@ -407,6 +408,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("review-group", sample::review_group).size(1600, 1000),
     scene("review-diagram", sample::review_diagram).size(1600, 1000),
     scene("review-diagram-group", sample::review_diagram_group).size(1600, 1000),
+    scene("review-mermaid-diff", sample::review_mermaid_diff).size(1600, 1000),
+    scene("review-mermaid-diff-group", sample::review_mermaid_diff_group).size(1600, 1000),
     scene("review-find", sample::review_find).size(1600, 1000),
     scene("review-full", sample::review_full).size(1600, 1000),
     scene("review-docked", sample::review_docked).size(1600, 1000),
@@ -451,6 +454,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-doc-comment", sample::artifact_doc_comment).size(1600, 1100),
     scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
     scene("artifact-node-comment", sample::artifact_node_comment).size(1600, 1100),
+    scene("artifact-mermaid-diff", sample::artifact_mermaid_diff),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),
     scene("artifact-decisions", sample::artifact_decisions),
     scene("artifact-decision-long-option", sample::artifact_decision_long_option),

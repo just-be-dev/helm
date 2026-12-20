@@ -85,8 +85,8 @@ export function parseCallstacks(markdown: string): CallstackBlock[] {
 	return out;
 }
 
-/** The guide's markdown texts that may hold callstack blocks, with where each is (for warnings). */
-function texts(guide: ReviewGuide): { where: string; text: string }[] {
+/** The guide's markdown texts that may hold blocks (callstack, mermaid diff), with where each is (for warnings). */
+export function guideTexts(guide: ReviewGuide): { where: string; text: string }[] {
 	const out = [{ where: "overview", text: guide.overview }];
 	for (const g of guide.groups) {
 		out.push({ where: `group ${g.id}`, text: g.why });
@@ -105,7 +105,7 @@ export async function checkCallstacks(
 ): Promise<{ refs: Record<string, ReviewSymbolRef>; warnings: string[] }> {
 	const warnings: string[] = [];
 	const uses: { where: string; ref: string }[] = [];
-	for (const { where, text } of texts(guide)) {
+	for (const { where, text } of guideTexts(guide)) {
 		for (const block of parseCallstacks(text)) {
 			const name = block.title ? `callstack "${block.title}"` : "callstack block";
 			if (block.rows.length > CALLSTACK_MAX_ROWS) {

@@ -40,6 +40,7 @@
 //! - **Find** (⌘F): the bar searches the whole review, hidden sections too (`review/find.rs`).
 
 mod callstack;
+pub(crate) use callstack::{closes, fence};
 pub mod jump;
 pub use jump::poll as jump_poll;
 pub mod find;

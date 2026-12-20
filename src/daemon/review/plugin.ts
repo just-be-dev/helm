@@ -42,6 +42,7 @@ import {
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import { checkCallstacks } from "./callstack.ts";
+import { checkMermaidDiffs } from "./mermaid-diff.ts";
 import { validateGuide } from "./guide.ts";
 import { readGuideFile } from "./guide-file.ts";
 import {
@@ -223,7 +224,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 			if (!v.ok || errors.length > 0) return { ...base, accepted: false, errors, warnings: v.warnings };
 			const stacks = await checkCallstacks(v.guide, (refs) => resolveSymbolRefs(t.worktree.repo, review.diff, refs));
 			if (Object.keys(stacks.refs).length > 0) v.guide.refs = stacks.refs;
-			const warnings = [...v.warnings, ...stacks.warnings];
+			const warnings = [...v.warnings, ...stacks.warnings, ...checkMermaidDiffs(v.guide)];
 			const stored = await withReviewLock(t.thread.id, () => writeGuide(t.drive, v.guide));
 			changed(t, head, "guide");
 			return { ...base, accepted: true, guide: stored, errors: [], warnings };

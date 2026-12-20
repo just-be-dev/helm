@@ -3156,6 +3156,30 @@ pub fn artifact_tables_full(s: &mut App) {
     s.artifacts.full.on = true;
 }
 
+/// A document with a ` ```mermaid diff ` block: a session cache replaced by a store.
+pub const DIFF_DOC: &str = "# Sessions move to Postgres\n\nThe in-memory cache goes; sessions are read and written through one store.\n\n```mermaid diff\n flowchart TD\n   App[Web app] --> Auth[Auth middleware]\n-  Auth --> Cache[(Session cache)]\n-  Cache -.->|miss| DB[(Postgres)]\n+  Auth --> Store[Session store]\n+  Store --> DB[(Postgres)]\n   Auth --> API[API handlers]\n```\n\nThe store keeps a session for 30 days.\n";
+
+/// [`DIFF_DOC`] in the panel: the new store green, the cache red with dotted edges.
+pub fn artifact_mermaid_diff(s: &mut App) {
+    artifact(s);
+    let a = s.artifacts.known.get(&("board".into(), "checkout-sequence".into())).cloned().unwrap();
+    let version = a.versions.last().cloned().unwrap();
+    let mut p = crate::artifacts::Panel {
+        target: Some(crate::artifacts::Target { agent_id: "board".into(), id: a.id.clone(), version: None }),
+        kind: "markdown".into(),
+        text: Some(DIFF_DOC.into()),
+        got: Some(crate::protocol::ArtifactGetResult {
+            artifact: a,
+            version,
+            path: "~/.helm/agents/board/drive/artifacts/sessions/v1.md".into(),
+            text: Some(DIFF_DOC.into()),
+        }),
+        ..Default::default()
+    };
+    p.drawn();
+    s.artifacts.panel = Some(p);
+}
+
 /// A plan with a flowchart, for comments on its nodes.
 pub const NODE_DOC: &str = "# Flag rollout plan\n\nThe flags live in one package; each flag is declared once and read through the client.\n\n## Layout\n\n```mermaid\nflowchart TD\n  A[Product code] --> B{Flag declared?}\n  B -- yes --> C[client.isOn]\n  B -- no --> D[\"packages/flags/feature-flags/key.ts defineFlag: key, owner, default\"]\n  D --> C\n```\n\nOwners review each flag before it ships.\n";
 
@@ -4209,6 +4233,32 @@ Check the retry only fires on a decline, not a timeout."
 ```mermaid\nsequenceDiagram\n  participant P as Page\n  participant A as API\n  P->>A: charge\n  A-->>P: declined\n  P->>A: charge (retry)\n  A-->>P: ok\n```"
             .into();
     }
+}
+
+/// A `mermaid diff` in the overview (the retry branch added) and a state machine diff in the
+/// retry group's why, both drawn through the guide's shared renderer.
+fn review_mermaid_diffs(s: &mut App, step: crate::review::Step) {
+    review_open(s, step);
+    let Some(g) = s.review.as_mut().and_then(|r| r.got.as_mut()).map(|g| &mut g.guide) else { return };
+    g.overview = "Checkout retries a declined payment once before it shows the error.\n\n\
+```mermaid diff\n flowchart LR\n   pay[Pay button] --> api[POST /charge]\n-  api -->|declined| err[Error banner]\n+  api -->|declined| retry{Retry left?}\n+  retry -->|yes| api\n+  retry -->|no| err[Error banner]\n   api -->|ok| done[Receipt]\n```\n\n\
+Check the retry only fires on a decline, not a timeout."
+        .into();
+    if let Some(x) = g.groups.iter_mut().find(|x| x.id == "retry") {
+        x.why = "The payment state gains a retrying state:\n\n\
+```mermaid diff\n stateDiagram-v2\n   [*] --> Charging\n-  Charging --> Failed : declined\n+  Charging --> Retrying : declined\n+  Retrying --> Charging : retry\n+  Retrying --> Failed : no retry left\n   Charging --> Paid : ok\n```"
+            .into();
+    }
+}
+
+/// The overview's flowchart diff.
+pub fn review_mermaid_diff(s: &mut App) {
+    review_mermaid_diffs(s, crate::review::Step::Overview);
+}
+
+/// The retry group's state machine diff.
+pub fn review_mermaid_diff_group(s: &mut App) {
+    review_mermaid_diffs(s, crate::review::Step::Group("retry".into()));
 }
 
 /// The overview's flowchart.

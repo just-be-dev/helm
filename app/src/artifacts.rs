@@ -145,7 +145,12 @@ pub struct Panel {
     pub file: Option<OutputFile>,
     /// `markdown`, `html`, `svg`, `mermaid`, `image` or `text`.
     pub kind: String,
+    /// What the panel draws. A markdown document's ` ```mermaid diff ` blocks are already
+    /// expanded here ([`crate::mermaid_diff::expand_doc`]), so find, comments and decisions all
+    /// count bytes in the text drawn.
     pub text: Option<String>,
+    /// The document as written, when it differs from `text`: what the Source view shows.
+    pub written: Option<String>,
     pub picture: Option<Picture>,
     pub error: Option<String>,
     /// Markdown, SVG and mermaid: the source instead of the rendered document or the drawing.
@@ -176,6 +181,23 @@ pub struct Panel {
 }
 
 impl Panel {
+    /// A markdown document's `text` with its `mermaid diff` blocks expanded, keeping what was
+    /// written in `written`; called whenever `text` is loaded.
+    pub fn drawn(&mut self) {
+        self.written = None;
+        if self.kind != "markdown" {
+            return;
+        }
+        let Some(t) = self.text.take() else { return };
+        self.text = Some(match crate::mermaid_diff::expand_doc(&t) {
+            std::borrow::Cow::Owned(d) => {
+                self.written = Some(t);
+                d
+            }
+            std::borrow::Cow::Borrowed(_) => t,
+        });
+    }
+
     pub fn title(&self) -> String {
         if let Some(g) = &self.got {
             return g.version.title.clone();
@@ -360,6 +382,7 @@ impl App {
         }
         // A page's source is never shown: the panel draws its preview.
         panel.text = if got.version.kind == "html" { None } else { got.text.clone() };
+        panel.drawn();
         panel.picture = picture;
         panel.error = None;
         panel.notes = Default::default();
@@ -410,7 +433,10 @@ impl App {
             FileKind::Markdown | FileKind::Text => {
                 panel.kind = if kind == FileKind::Markdown { "markdown" } else { "text" }.into();
                 match read_text(&file.path) {
-                    Ok(t) => panel.text = Some(t),
+                    Ok(t) => {
+                        panel.text = Some(t);
+                        panel.drawn();
+                    }
                     Err(e) => panel.error = Some(e),
                 }
             }
@@ -817,7 +843,7 @@ pub fn body(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel) -> El {
         c
     };
     match (p.kind.as_str(), &p.text) {
-        ("markdown", Some(t)) if p.show_source => source("markdown", t),
+        ("markdown", Some(t)) if p.show_source => source("markdown", p.written.as_ref().unwrap_or(t)),
         ("markdown", Some(t)) => {
             // Whole: a shortened document would hide decisions the header counts as open.
             let shown = t.as_str();
