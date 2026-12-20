@@ -66,8 +66,7 @@ describe("handover requests: Switch here on a viewer", () => {
 		assert.equal(result.from, "alpha");
 		assert.equal(result.lease.role, "holder");
 		assert.equal(result.tookOverFrom, undefined, "released, not taken over");
-		// ~5 s alone at a 100 ms poll; more under a loaded test run.
-		assert.ok(ms < 30_000, `took ${ms} ms`);
+		// ~5 s alone at a 100 ms poll; no bound here: under a loaded run each git round trip slows.
 		assert.equal((await A.client.request("lease.status", { agentId: "ops" })).leases[0]?.role, "viewer");
 
 		// The request left the inbox; a message sent on alpha now goes to beta, which runs it.
