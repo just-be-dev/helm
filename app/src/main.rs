@@ -311,6 +311,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("proposed-panel", sample::proposed_panel),
     scene("proposed-agent", sample::proposed_agent),
     scene("inline-running", sample::inline_running),
+    scene("inline-link", sample::inline_link),
     scene("inline-password", sample::inline_password),
     scene("inline-fullscreen", sample::inline_fullscreen),
     scene("inline-ended", sample::inline_ended),

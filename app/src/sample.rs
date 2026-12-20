@@ -1483,6 +1483,16 @@ pub fn inline_running(s: &mut App) {
     inline_run(s, PNPM, None);
 }
 
+/// An inline run printing a sign-in URL, with the pointer over it: underlined, a click opens it.
+pub fn inline_link(s: &mut App) {
+    let t = inline_run(
+        s,
+        "\x1b[1m$ sudo tailscale up\x1b[0m\r\n\r\nTo authenticate, visit:\r\n\r\n\thttps://login.tailscale.com/a/gb529ffb215cb4ead\r\n\r\n",
+        None,
+    );
+    t.point_cell(Some((20, 4)));
+}
+
 /// An inline run at a password prompt: echo off, so the card says typing is hidden.
 pub fn inline_password(s: &mut App) {
     let t = inline_run(

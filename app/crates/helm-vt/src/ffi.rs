@@ -731,3 +731,44 @@ unsafe extern "C" {
         out_written: *mut usize,
     ) -> GhosttyResult;
 }
+// Added by hand in bindgen's layout (same headers, vt/screen.h, vt/point.h, vt/grid_ref.h,
+// vt/terminal.h): soft-wrapped rows and OSC 8 hyperlink URIs.
+pub type GhosttyRow = u64;
+pub const GHOSTTY_ROW_DATA_WRAP: GhosttyRowData = 1;
+pub type GhosttyRowData = ::std::os::raw::c_uint;
+unsafe extern "C" {
+    pub fn ghostty_row_get(row: GhosttyRow, data: GhosttyRowData, out: *mut ::std::os::raw::c_void) -> GhosttyResult;
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct GhosttyPointCoordinate {
+    pub x: u16,
+    pub y: u32,
+}
+pub const GHOSTTY_POINT_TAG_VIEWPORT: GhosttyPointTag = 1;
+pub type GhosttyPointTag = ::std::os::raw::c_uint;
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union GhosttyPointValue {
+    pub coordinate: GhosttyPointCoordinate,
+    pub _padding: [u64; 2usize],
+}
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct GhosttyPoint {
+    pub tag: GhosttyPointTag,
+    pub value: GhosttyPointValue,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct GhosttyGridRef {
+    pub node: *mut ::std::os::raw::c_void,
+    pub x: u16,
+    pub y: u16,
+}
+unsafe extern "C" {
+    pub fn ghostty_terminal_grid_ref(terminal: GhosttyTerminal, point: GhosttyPoint, out_ref: *mut GhosttyGridRef) -> GhosttyResult;
+}
+unsafe extern "C" {
+    pub fn ghostty_grid_ref_hyperlink_uri(ref_: *const GhosttyGridRef, buf: *mut u8, buf_len: usize, out_written: *mut usize) -> GhosttyResult;
+}
