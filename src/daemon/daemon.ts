@@ -15,7 +15,7 @@ import { type LoadedConfig, loadConfig } from "../store/config.ts";
 import { EventLog } from "../store/event-log.ts";
 import { ensureDir, writeFileAtomic } from "../store/fs.ts";
 import { migrateAgents } from "../store/migrate-agents.ts";
-import { type HelmPaths, helmPaths, MAX_SOCKET_PATH_BYTES, resolveHelmHome } from "../store/paths.ts";
+import { ensureSocketDir, type HelmPaths, helmPaths, MAX_SOCKET_PATH_BYTES, resolveHelmHome } from "../store/paths.ts";
 import { migrateLegacyProfiles, migrateProfilesSplit } from "../store/profiles.ts";
 import { RoutingLog } from "../store/routing-log.ts";
 import { HelmStore } from "../store/store.ts";
@@ -122,6 +122,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
 		// not ours to change (e.g. owned by another user); the run dir below is still private
 	}
 	ensureDir(paths.runDir, 0o700);
+	ensureSocketDir(paths.socket);
 
 	const releaseLock = acquirePidLock(paths.pid);
 	try {

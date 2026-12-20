@@ -81,6 +81,7 @@ mod terminal_view;
 mod thread;
 mod thread_compose;
 mod ui;
+mod unix_socket;
 mod video;
 mod view;
 mod visitor;

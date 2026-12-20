@@ -122,7 +122,8 @@ when the terminal fails to open.
 The app does not own the PTY directly. Each run gets a small process of its own, the **PTY host**:
 the app's own executable started as `helm-app --pty-host` (argv[0] `helm-pty-host`), in a process
 group of its own, with the run (script, shell, cwd, `resultDir`, size, login environment) written
-to its stdin as JSON. The host binds `resultDir/pty.sock`, waits (up to 5 s) for the app that
+to its stdin as JSON. The host binds `resultDir/pty.sock` (or, when that path is over the 103
+bytes a Unix socket may have, `/tmp/helm-<uid>/<hash>.sock`: `app/src/unix_socket.rs`), waits (up to 5 s) for the app that
 launched it to attach, then spawns the command in the PTY and writes `pid`, `output.log` and
 `exit` exactly as above. So a command survives the app quitting or relaunching, including
 `mise run app:install` run from a card, which quits and replaces the very app it started from.

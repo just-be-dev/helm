@@ -102,7 +102,9 @@ impl App {
     }
 }
 
-/// A fresh private directory for the run's host socket, pid and exit files.
+/// A fresh private directory for the run's host socket, pid and exit files. Under macOS's long
+/// `$TMPDIR`, `dir/pty.sock` may not fit a Unix socket; the host then listens in `/tmp`
+/// ([`crate::host::socket_path`]), so the key here may stay readable.
 fn result_dir(key: &RunKey) -> Result<PathBuf, String> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let safe: String = format!("{}-{}", key.0, key.1).chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
