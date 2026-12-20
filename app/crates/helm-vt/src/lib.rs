@@ -53,6 +53,8 @@ pub struct Cell {
     /// Columns the cell takes: 1, 2 for a wide cell (CJK, most emoji), 0 for the spacer after a
     /// wide cell or at the end of a row whose wide cell wrapped.
     pub width: u8,
+    /// The URI of the OSC 8 hyperlink the cell is part of.
+    pub link: Option<String>,
 }
 
 /// The visible screen.
@@ -60,6 +62,8 @@ pub struct Cell {
 pub struct Frame {
     /// Top to bottom, each row `cols` cells long.
     pub rows: Vec<Vec<Cell>>,
+    /// Per row: it soft-wraps, so its line goes on in the next row.
+    pub wrapped: Vec<bool>,
     /// The cursor's (column, row) in the viewport, when it is in it.
     pub cursor: Option<(u16, u16)>,
     pub cursor_visible: bool,
@@ -404,6 +408,7 @@ impl Vt {
     /// Updates the render state and copies the visible grid out (about 65 µs for 60×12).
     pub fn frame(&mut self) -> Frame {
         let mut rows = Vec::with_capacity(usize::from(self.size.1));
+        let mut wrapped = Vec::with_capacity(usize::from(self.size.1));
         // SAFETY: every get passes the out type the header documents; row and cell data is read
         // before the next render-state update. Size-prefixed structs get their `size` set.
         unsafe {
@@ -446,6 +451,15 @@ impl Vt {
                     ),
                     "cells",
                 );
+                let mut raw_row: ffi::GhosttyRow = 0;
+                let mut wraps = false;
+                if ffi::ghostty_render_state_row_get(self.rows, ffi::GHOSTTY_RENDER_STATE_ROW_DATA_RAW, (&mut raw_row as *mut ffi::GhosttyRow).cast())
+                    == ffi::GHOSTTY_SUCCESS
+                {
+                    ffi::ghostty_row_get(raw_row, ffi::GHOSTTY_ROW_DATA_WRAP, (&mut wraps as *mut bool).cast());
+                }
+                wrapped.push(wraps);
+                let y = rows.len() as u32;
                 let mut row = Vec::with_capacity(usize::from(self.size.0));
                 while ffi::ghostty_render_state_row_cells_next(self.cells) {
                     let mut buf = ffi::GhosttyBuffer { ptr: text.as_mut_ptr(), cap: text.len(), len: 0 };
@@ -477,8 +491,12 @@ impl Vt {
                     );
                     let mut wide: ffi::GhosttyCellWide = 0;
                     ffi::ghostty_cell_get(raw, ffi::GHOSTTY_CELL_DATA_WIDE, (&mut wide as *mut ffi::GhosttyCellWide).cast());
+                    let mut has_link = false;
+                    ffi::ghostty_cell_get(raw, ffi::GHOSTTY_CELL_DATA_HAS_HYPERLINK, (&mut has_link as *mut bool).cast());
+                    let link = if has_link { self.link_at(row.len() as u16, y) } else { None };
                     let f = style.flags;
                     row.push(Cell {
+                        link,
                         text: String::from_utf8_lossy(&text[..len]).into_owned(),
                         fg: color(ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR),
                         bg: color(ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR),
@@ -501,12 +519,42 @@ impl Vt {
             let rgb = |c: ffi::GhosttyColorRgb| (c.r, c.g, c.b);
             Frame {
                 rows,
+                wrapped,
                 cursor: cursor.viewport_has_value.then_some((cursor.viewport_x, cursor.viewport_y)),
                 cursor_visible: cursor.visible,
                 password_input: cursor.password_input,
                 fg: rgb(colors.foreground),
                 bg: rgb(colors.background),
             }
+        }
+    }
+}
+
+impl Vt {
+    /// The OSC 8 hyperlink URI of the viewport cell (`x`, `y`), if it has one.
+    fn link_at(&self, x: u16, y: u32) -> Option<String> {
+        let point = ffi::GhosttyPoint {
+            tag: ffi::GHOSTTY_POINT_TAG_VIEWPORT,
+            value: ffi::GhosttyPointValue { coordinate: ffi::GhosttyPointCoordinate { x, y } },
+        };
+        // SAFETY: a live terminal handle and out-pointers of the header's types; the ref is used
+        // at once, before the terminal changes. The URI is asked for its size first.
+        unsafe {
+            let mut r: ffi::GhosttyGridRef = std::mem::zeroed();
+            if ffi::ghostty_terminal_grid_ref(self.term, point, &mut r) != ffi::GHOSTTY_SUCCESS {
+                return None;
+            }
+            let mut len = 0usize;
+            let res = ffi::ghostty_grid_ref_hyperlink_uri(&r, null_mut(), 0, &mut len);
+            if res != ffi::GHOSTTY_OUT_OF_SPACE || len == 0 {
+                return None;
+            }
+            let mut buf = vec![0u8; len];
+            if ffi::ghostty_grid_ref_hyperlink_uri(&r, buf.as_mut_ptr(), buf.len(), &mut len) != ffi::GHOSTTY_SUCCESS {
+                return None;
+            }
+            buf.truncate(len);
+            String::from_utf8(buf).ok()
         }
     }
 }
@@ -629,5 +677,16 @@ mod tests {
         assert_eq!(t.size(), (20, 3));
         assert_eq!(t.frame().rows[0].len(), 20);
         assert_eq!(t.screen_text(), "0123456789abcdef");
+    }
+
+    #[test]
+    fn hyperlinks_and_soft_wraps() {
+        let (mut t, _) = vt(10, 3);
+        t.write(b"\x1b]8;;https://a.example/x\x1b\\go\x1b]8;;\x1b\\ no\r\n0123456789ab");
+        let f = t.frame();
+        assert_eq!(f.rows[0][0].link.as_deref(), Some("https://a.example/x"));
+        assert_eq!(f.rows[0][1].link.as_deref(), Some("https://a.example/x"));
+        assert_eq!(f.rows[0][3].link, None);
+        assert_eq!(f.wrapped, vec![false, true, false], "the long line wraps into the next row");
     }
 }

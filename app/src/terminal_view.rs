@@ -14,6 +14,9 @@
 //!   screen (a full-screen program such as vim or top). The wheel scrolls the scrollback.
 //! - Ended: the card collapses to its header (the exit status and a Show output toggle); the
 //!   toggle shows every line again ([`Terminal::expanded`]), scrollable at the same height.
+//! - Links: plain `http(s)://` URLs and OSC 8 hyperlinks on the screen ([`find_links`]), across
+//!   soft-wrapped rows, underline under the pointer with a hand cursor and open in the browser
+//!   on a click (`links::open`); a press that moves before it lets go opens nothing.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -81,6 +84,120 @@ pub struct Terminal {
     pub settled: Option<std::time::Instant>,
     /// Wheel points not yet worth a whole row.
     wheel: f32,
+    /// The links on the screen ([`find_links`]).
+    links: Vec<Link>,
+    /// The cell (column, row) under the pointer.
+    pointer: Option<(u16, u16)>,
+    /// Per row, the columns drawn underlined as the hovered link.
+    hot: Vec<Vec<(u16, u16)>>,
+}
+
+/// A link on the screen: where it goes, and the cells it covers as (row, start column, end
+/// column), one piece per row it wraps across.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub url: String,
+    pub cells: Vec<(u16, u16, u16)>,
+}
+
+impl Link {
+    fn covers(&self, col: u16, row: u16) -> bool {
+        self.cells.iter().any(|&(r, a, b)| r == row && (a..b).contains(&col))
+    }
+}
+
+/// The links on a screen: OSC 8 hyperlinks, and plain `http(s)://` URLs, each as one line
+/// across the rows `wrapped` says go on in the next. Only destinations `links::openable`
+/// accepts count. A URL ends at whitespace or a quote or bracket that cannot be in it; trailing
+/// punctuation (`.`, `,`, an unmatched `)`) stays outside.
+pub fn find_links(rows: &[Vec<Cell>], wrapped: &[bool]) -> Vec<Link> {
+    let mut links = Vec::new();
+    let mut start = 0;
+    while start < rows.len() {
+        let mut end = start;
+        while end + 1 < rows.len() && wrapped.get(end).copied().unwrap_or(false) {
+            end += 1;
+        }
+        // One logical line: its cells as (text, row, column, width).
+        let mut line: Vec<(&str, u16, u16, u16)> = Vec::new();
+        let mut osc: Vec<Option<&str>> = Vec::new();
+        for (r, row) in rows.iter().enumerate().take(end + 1).skip(start) {
+            for (c, cell) in row.iter().enumerate() {
+                if cell.width == 0 {
+                    continue;
+                }
+                let text = if cell.text.is_empty() { " " } else { cell.text.as_str() };
+                line.push((text, r as u16, c as u16, u16::from(cell.width)));
+                osc.push(cell.link.as_deref());
+            }
+        }
+        let piece = |from: usize, to: usize| -> Vec<(u16, u16, u16)> {
+            let mut out: Vec<(u16, u16, u16)> = Vec::new();
+            for &(_, r, c, w) in &line[from..to] {
+                match out.last_mut() {
+                    Some((lr, _, e)) if *lr == r => *e = c + w,
+                    _ => out.push((r, c, c + w)),
+                }
+            }
+            out
+        };
+        let mut i = 0;
+        while i < line.len() {
+            if let Some(url) = osc[i] {
+                let mut j = i + 1;
+                while j < line.len() && osc[j] == Some(url) {
+                    j += 1;
+                }
+                if crate::links::openable(url).is_some() {
+                    links.push(Link { url: url.trim().to_string(), cells: piece(i, j) });
+                }
+                i = j;
+                continue;
+            }
+            let at = |k: usize| line.get(k).map_or("", |e| e.0);
+            let starts =
+                |p: &str| p.chars().enumerate().all(|(n, ch)| at(i + n).len() == 1 && at(i + n).eq_ignore_ascii_case(ch.encode_utf8(&mut [0; 4])));
+            let boundary = i == 0 || !at(i - 1).chars().all(|c| c.is_alphanumeric());
+            let scheme = if starts("https://") {
+                8
+            } else if starts("http://") {
+                7
+            } else {
+                0
+            };
+            if scheme == 0 || !boundary {
+                i += 1;
+                continue;
+            }
+            let mut j = i + scheme;
+            while j < line.len() && osc[j].is_none() && at(j).chars().all(|c| !c.is_whitespace() && !c.is_control() && !"<>\"`{}|\\^".contains(c)) {
+                j += 1;
+            }
+            // Trailing punctuation, and closing brackets with no opening one in the URL.
+            while let Some(last) = j.checked_sub(1).filter(|&k| k >= i + scheme).map(at) {
+                let count = |s: &str| (i..j).filter(|&k| at(k) == s).count();
+                let unmatched = match last {
+                    ")" => count(")") > count("("),
+                    "]" => count("]") > count("["),
+                    _ => false,
+                };
+                if unmatched || matches!(last, "." | "," | ";" | ":" | "!" | "?" | "'" | "*") {
+                    j -= 1;
+                } else {
+                    break;
+                }
+            }
+            if j > i + scheme {
+                let url: String = line[i..j].iter().map(|e| e.0).collect();
+                if crate::links::openable(&url).is_some() {
+                    links.push(Link { url, cells: piece(i, j) });
+                }
+            }
+            i = j.max(i + 1);
+        }
+        start = end + 1;
+    }
+    links
 }
 
 impl std::fmt::Debug for Terminal {
@@ -141,7 +258,8 @@ type StyleRun = Option<(usize, (Rgb, bool, bool, bool))>;
 
 /// One screen row as a grid row: the narrow ASCII cells as one styled line, other cells pinned
 /// to their columns, background runs as fills, and the cursor as a fill under its cell.
-pub fn grid_row(cells: &[Cell], cursor: Option<u16>) -> GridRow {
+/// `hot` are column ranges drawn underlined (the hovered link).
+pub fn grid_row(cells: &[Cell], cursor: Option<u16>, hot: &[(u16, u16)]) -> GridRow {
     let st = style();
     let mut line = String::new();
     let mut spans: Vec<Span> = Vec::new();
@@ -185,7 +303,7 @@ pub fn grid_row(cells: &[Cell], cursor: Option<u16>) -> GridRow {
             line.push_str(&" ".repeat(usize::from(c.width)));
             continue;
         }
-        let key = (fg, c.bold, c.italic, c.underline);
+        let key = (fg, c.bold, c.italic, c.underline || hot.iter().any(|&(a, b)| (a..b).contains(&col)));
         if run.as_ref().is_none_or(|(_, k)| *k != key) {
             close(&mut spans, &mut run, line.len());
             run = Some((line.len(), key));
@@ -232,6 +350,9 @@ impl Terminal {
             docked: false,
             settled: None,
             wheel: 0.0,
+            links: Vec::new(),
+            pointer: None,
+            hot: Vec::new(),
         };
         t.refresh();
         t
@@ -292,18 +413,57 @@ impl Terminal {
         let cursor = if self.exit.is_none() && frame.cursor_visible { frame.cursor } else { None };
         self.hidden = self.exit.is_none() && (frame.password_input || self.replay_hidden || self.pty.as_ref().is_some_and(Pty::typing_hidden));
         self.title = self.vt.title();
+        self.links = find_links(&frame.rows, &frame.wrapped);
+        let mut hot = vec![Vec::new(); frame.rows.len()];
+        if let Some(link) = self.hovered() {
+            for &(r, a, b) in &link.cells {
+                if let Some(h) = hot.get_mut(usize::from(r)) {
+                    h.push((a, b));
+                }
+            }
+        }
         let mut rows = Vec::with_capacity(frame.rows.len());
         for (i, cells) in frame.rows.iter().enumerate() {
             let at = cursor.filter(|(_, r)| usize::from(*r) == i).map(|(c, _)| c);
             let was = self.cursor.filter(|(_, r)| usize::from(*r) == i).map(|(c, _)| c);
             match (self.rows.get(i), self.last.get(i)) {
-                (Some(row), Some(last)) if last == cells && at == was => rows.push(row.clone()),
-                _ => rows.push(Rc::new(grid_row(cells, at))),
+                (Some(row), Some(last)) if last == cells && at == was && self.hot.get(i) == Some(&hot[i]) => rows.push(row.clone()),
+                _ => rows.push(Rc::new(grid_row(cells, at, &hot[i]))),
             }
         }
         self.rows = rows;
         self.last = frame.rows;
         self.cursor = cursor;
+        self.hot = hot;
+    }
+
+    /// The link under the pointer.
+    pub fn hovered(&self) -> Option<&Link> {
+        let (c, r) = self.pointer?;
+        self.links.iter().find(|l| l.covers(c, r))
+    }
+
+    /// The link at a point in the terminal's box (its padding included).
+    pub fn link_at(&self, x: f32, y: f32) -> Option<&Link> {
+        let (c, r) = cell_at(x, y)?;
+        self.links.iter().find(|l| l.covers(c, r))
+    }
+
+    /// The pointer is at a point in the terminal's box (`None`: it left). True when the hovered
+    /// link changed (the rows were redrawn).
+    pub fn point(&mut self, at: Option<(f32, f32)>) -> bool {
+        self.point_cell(at.and_then(|(x, y)| cell_at(x, y)))
+    }
+
+    /// [`Terminal::point`] with the cell (column, row) under the pointer (sample scenes).
+    pub fn point_cell(&mut self, cell: Option<(u16, u16)>) -> bool {
+        let before = self.hovered().cloned();
+        self.pointer = cell;
+        if self.hovered() == before.as_ref() {
+            return false;
+        }
+        self.refresh();
+        true
     }
 
     /// The card is `cols` wide now.
@@ -594,6 +754,13 @@ pub fn reattach(result_dir: &std::path::Path, key: RunKey, cols: u16, to_ui: ToU
     Ok(over(pty, cols, ROWS))
 }
 
+/// The cell (column, row) at a point in the terminal's box, past its padding.
+fn cell_at(x: f32, y: f32) -> Option<(u16, u16)> {
+    let (cw, ch) = cell_size();
+    let (cx, cy) = ((x - PAD) / cw, (y - PAD) / ch);
+    (cx >= 0.0 && cy >= 0.0 && cx < f32::from(u16::MAX) && cy < f32::from(u16::MAX)).then_some((cx as u16, cy as u16))
+}
+
 /// The terminal element for run `key`: the grid in its dark box, focused while it runs.
 /// The key of the terminal in the card keyed `el_key` (it takes the keyboard).
 pub fn focus_key(el_key: &str) -> String {
@@ -623,6 +790,33 @@ pub fn view(t: &Terminal, key: &RunKey, el_key: &str) -> El {
                 }
             },
         );
+    let (pk, hk) = (key.clone(), key.clone());
+    boxed = boxed
+        .on_pointer_move_local(move |s: &mut App, p, _| {
+            if let Some(t) = s.terminals.get_mut(&pk) {
+                t.point(Some((p.x, p.y)));
+            }
+        })
+        .on_hover_change(move |s: &mut App, inside, _| {
+            if !inside && let Some(t) = s.terminals.get_mut(&hk) {
+                t.point(None);
+            }
+        });
+    if t.hovered().is_some() {
+        boxed = boxed.cursor(rune::Cursor::Pointer);
+    }
+    if !t.links.is_empty() {
+        // A click on a link opens it; a press that moves first (a drag) does not.
+        let ck = key.clone();
+        boxed = boxed.on_drag(move |s: &mut App, d: &mut rune::Drag, _| {
+            if !matches!(d.phase, rune::Phase::Up) || d.cancelled() || d.dx.hypot(d.dy) > 4.0 {
+                return;
+            }
+            if let Some(link) = s.terminals.get(&ck).and_then(|t| t.link_at(d.start_x, d.start_y)) {
+                crate::links::open(&link.url);
+            }
+        });
+    }
     let wk = key.clone();
     boxed = boxed.on_wheel(move |s: &mut App, ev, tx| {
         let used = s.terminals.get_mut(&wk).is_some_and(|t| t.wheel(ev.dy));
@@ -744,5 +938,46 @@ mod tests {
         assert_eq!(c(|c| c.inverse = true), (DEFAULT_BG, Some((255, 0, 0))));
         assert_eq!(c(|c| c.invisible = true), (DEFAULT_BG, None));
         assert_eq!(c(|c| c.faint = true).0, mix((255, 0, 0), DEFAULT_BG));
+    }
+
+    type Found<'a> = Vec<(&'a str, Vec<(u16, u16, u16)>)>;
+
+    fn urls(t: &Terminal) -> Found<'_> {
+        t.links.iter().map(|l| (l.url.as_str(), l.cells.clone())).collect()
+    }
+
+    #[test]
+    fn urls_on_the_screen_are_links() {
+        let t = Terminal::replay(80, 4, b"# To authenticate, visit: https://login.tailscale.com/a/gb529ffb215cb4ead\r\n");
+        assert_eq!(urls(&t), vec![("https://login.tailscale.com/a/gb529ffb215cb4ead", vec![(0, 26, 73)])]);
+        // Trailing punctuation and an unmatched bracket stay outside; matched ones stay in.
+        let t = Terminal::replay(80, 4, b"(see https://en.wikipedia.org/wiki/Rust_(language)). Or http://x.dev/a, ok\r\nnohttps://x.dev ftp://x.dev");
+        assert_eq!(urls(&t), vec![("https://en.wikipedia.org/wiki/Rust_(language)", vec![(0, 5, 50)]), ("http://x.dev/a", vec![(0, 56, 70)])]);
+        // A URL soft-wrapped across rows is one link; a hard line break ends it.
+        let t = Terminal::replay(20, 4, b"go: https://example.com/a/long/path\r\nhttps://b.dev/\r\nx");
+        assert_eq!(urls(&t), vec![("https://example.com/a/long/path", vec![(0, 4, 20), (1, 0, 15)]), ("https://b.dev/", vec![(2, 0, 14)])]);
+        // OSC 8: the link's own text, any destination the app opens (not file:).
+        let t = Terminal::replay(40, 4, b"\x1b]8;;https://docs.dev/x\x1b\\the docs\x1b]8;;\x1b\\ \x1b]8;;file:///etc\x1b\\f\x1b]8;;\x1b\\");
+        assert_eq!(urls(&t), vec![("https://docs.dev/x", vec![(0, 0, 8)])]);
+    }
+
+    #[test]
+    fn the_hovered_link_underlines_and_a_click_point_finds_it() {
+        let mut t = Terminal::replay(40, 4, b"see https://a.dev/x now\r\nplain");
+        let (cw, ch) = cell_size();
+        let at = |col: f32, row: f32| (PAD + (col + 0.5) * cw, PAD + (row + 0.5) * ch);
+        let before = t.rows.clone();
+        assert!(!t.point(Some(at(1.0, 0.0))), "plain text is no link");
+        assert!(t.hovered().is_none());
+        assert!(t.point(Some(at(10.0, 0.0))), "over the link");
+        assert_eq!(t.hovered().map(|l| l.url.as_str()), Some("https://a.dev/x"));
+        assert_eq!(t.hot[0], vec![(4, 19)], "underlined");
+        assert!(!Rc::ptr_eq(&before[0], &t.rows[0]), "the link's row is redrawn");
+        assert!(Rc::ptr_eq(&before[1], &t.rows[1]), "rows without the link are kept");
+        assert!(!t.point(Some(at(12.0, 0.0))), "the same link");
+        assert_eq!(t.link_at(at(4.0, 0.0).0, at(4.0, 0.0).1).map(|l| l.url.as_str()), Some("https://a.dev/x"));
+        assert!(t.link_at(at(19.0, 0.0).0, at(19.0, 0.0).1).is_none());
+        assert!(t.point(None), "the pointer left");
+        assert!(t.hot[0].is_empty());
     }
 }
