@@ -7,7 +7,7 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
-import { withoutGitRepoEnv } from "../../protocol/env.ts";
+import { helmGitEnv } from "../../protocol/env.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 
@@ -28,7 +28,7 @@ export function git(cwd: string, args: string[]): Promise<string> {
 			{
 				cwd,
 				timeout: GIT_TIMEOUT_MS,
-				env: { ...withoutGitRepoEnv(process.env), GIT_TERMINAL_PROMPT: "0" },
+				env: helmGitEnv(process.env),
 				maxBuffer: 4 * 1024 * 1024,
 			},
 			(error, stdout, stderr) => {
@@ -132,16 +132,11 @@ export function findOnPath(name: string, path = process.env.PATH ?? ""): string 
 
 function run(cmd: string, cwd: string, args: string[]): Promise<void> {
 	return new Promise((resolve, reject) => {
-		execFile(
-			cmd,
-			args,
-			{ cwd, timeout: GIT_TIMEOUT_MS, env: { ...withoutGitRepoEnv(process.env), GIT_TERMINAL_PROMPT: "0" } },
-			(error, _stdout, stderr) => {
-				if (error)
-					reject(new GitError(`${cmd} ${args.join(" ")}: ${String(stderr || error.message).trim()}`, String(stderr)));
-				else resolve();
-			},
-		);
+		execFile(cmd, args, { cwd, timeout: GIT_TIMEOUT_MS, env: helmGitEnv(process.env) }, (error, _stdout, stderr) => {
+			if (error)
+				reject(new GitError(`${cmd} ${args.join(" ")}: ${String(stderr || error.message).trim()}`, String(stderr)));
+			else resolve();
+		});
 	});
 }
 

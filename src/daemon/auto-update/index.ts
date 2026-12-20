@@ -23,7 +23,7 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import type { HelmConfig } from "../../protocol/config.ts";
-import { withoutGitRepoEnv } from "../../protocol/env.ts";
+import { helmGitEnv } from "../../protocol/env.ts";
 import { invalidParams } from "../../protocol/errors.ts";
 import type { UpdateOutcome, UpdateStatus } from "../../protocol/update.ts";
 import { loadConfig } from "../../store/config.ts";
@@ -52,7 +52,7 @@ export type GitRunner = (args: string[], options: { cwd: string; timeoutMs: numb
 /** git with helmd's environment minus git's repository variables, never prompting for credentials. */
 export const execGit: GitRunner = (args, { cwd, timeoutMs }) =>
 	new Promise((done) => {
-		const env: NodeJS.ProcessEnv = { ...withoutGitRepoEnv(process.env), GIT_TERMINAL_PROMPT: "0" };
+		const env: NodeJS.ProcessEnv = helmGitEnv(process.env);
 		env.GIT_SSH_COMMAND ??= "ssh -o BatchMode=yes";
 		execFile("git", args, { cwd, env, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
 			const killed = error && (error as { killed?: boolean }).killed;

@@ -946,6 +946,40 @@ calc-2         idle         clean, not merged
 Plain git works too (`git worktree list`, `git worktree remove <path>`, `git branch -d <branch>`,
 `git worktree prune` after deleting a directory by hand).
 
+### Git maintenance in a repository with many worktrees
+
+Every thread worktree shares the object store of the repository it came from. Git normally runs
+`git maintenance run --auto` (a detached `git gc`/repack) after a commit, fetch or merge once
+enough loose objects pile up. With dozens of worktrees each one can start its own, and a dozen
+repacks of one big store at once can load the machine for hours and leave gigabytes of
+`.git/objects/pack/tmp_pack_*` files behind when they are killed.
+
+So Helm turns git's automatic maintenance off and runs it itself:
+
+- **helmd's own git** (worktrees, review, mail and lease refs, the state repo, auto-update, live
+  reload) always runs with `gc.auto=0` and `maintenance.auto=false` (`helmGitEnv` in
+  `src/protocol/env.ts`, passed as `GIT_CONFIG_*` variables).
+- **Once a day per repository**, while no thread is busy, helmd runs `git maintenance run
+  --task=gc` there, one repository at a time, at low CPU priority and never killed half-way. The
+  repositories are the state repo (`~/.helm`) and the repository of every thread worktree. The
+  last run per repository is in `~/.helm/run/git-maintenance.json`; the log says when each ran
+  and how long it took.
+- **Threads' own shell git** (an agent's `git commit` in its worktree) is not helmd's spawn and
+  does not get that config. Turn auto-maintenance off in the repository itself, once:
+
+  ```console
+  $ git -C ~/Code/myproject config maintenance.auto false
+  $ git -C ~/Code/myproject config gc.auto 0
+  ```
+
+  The repository's config applies to all its worktrees. helmd's daily run still maintains it.
+
+To maintain a repository now, run `git maintenance run --task=gc` in it yourself (one at a time).
+If the repository is unexpectedly large, look for build output that was committed and then
+amended or reset away: its blobs stay in the store, unreachable, until a gc prunes them two weeks
+later (`git count-objects -vH`; a pack with a `.mtimes` file next to it is a cruft pack of
+unreachable objects).
+
 ### Thread states
 
 | State | Meaning |
