@@ -4100,31 +4100,34 @@ pub fn review(s: &mut App) {
     review_open(s, crate::review::Step::Overview);
 }
 
-/// The overview with the diff's call graph: changed `submit` and `open`, the new `waitForFrame`,
-/// the removed inline wait, and the unchanged callers grey, grouped by file.
-pub fn review_call_graph(s: &mut App) {
+/// The overview leading with its scenario as a `callstack diff` block: the inline wait removed,
+/// `waitForFrame` and the retry added; rows with a resolved ref go to their hunk on a click.
+pub fn review_callstack(s: &mut App) {
     review_open(s, crate::review::Step::Overview);
-    if let Some(got) = s.review.as_mut().and_then(|r| r.got.as_mut()) {
-        got.call_graph = Some(
-            serde_json::from_value(json!({
-                "nodes": [
-                    { "id": "n0", "name": "CheckoutPage.submit", "path": "e2e/pages/checkout.ts", "status": "changed", "hunkId": "e2e/pages/checkout.ts#1a2b3c4d", "line": 41, "endLine": 52 },
-                    { "id": "n1", "name": "CheckoutPage.open", "path": "e2e/pages/checkout.ts", "status": "changed", "hunkId": "e2e/pages/checkout.ts#9c0d1e2f", "line": 12, "endLine": 15 },
-                    { "id": "n2", "name": "CheckoutPage.payButton", "path": "e2e/pages/checkout.ts", "status": "context", "line": 30, "endLine": 32 },
-                    { "id": "n3", "name": "waitForFrame", "path": "e2e/helpers/frames.ts", "status": "added", "hunkId": "e2e/helpers/frames.ts#5e6f7a8b", "line": 4, "endLine": 8 },
-                    { "id": "n4", "name": "waitForPayment", "path": "e2e/helpers/frames.ts", "status": "removed", "hunkId": "e2e/helpers/frames.ts#5e6f7a8b", "line": 9, "endLine": 14 },
-                    { "id": "n5", "name": "payAndConfirm", "path": "e2e/flows/pay.ts", "status": "context" },
-                    { "id": "n6", "name": "openCart", "path": "e2e/flows/cart.ts", "status": "context" }
-                ],
-                "edges": [
-                    { "from": "n0", "to": "n2" }, { "from": "n1", "to": "n3" }, { "from": "n5", "to": "n1" },
-                    { "from": "n5", "to": "n0" }, { "from": "n6", "to": "n3" }
-                ],
-                "more": 3
-            }))
-            .unwrap(),
-        );
-    }
+    let Some(g) = s.review.as_mut().and_then(|r| r.got.as_mut()).map(|got| &mut got.guide) else { return };
+    g.overview = [
+        "Before: the checkout test clicked **Pay** before the payment iframe had loaded, so about one run in five submitted an empty form. After: the page waits for the iframe, and a click the iframe reload swallows is retried once.",
+        "",
+        "```callstack diff [Pay on the checkout page]",
+        " test(\"checkout pays\")",
+        " ├── CheckoutPage.open(page) [[e2e/pages/checkout.ts#CheckoutPage.open]]",
+        " │   ├── page.goto(\"/checkout\")",
+        "-│   └── page.waitForTimeout(1000) # raced the iframe",
+        "+│   └── waitForFrame(page, \"payment\") [[e2e/helpers/frames.ts#waitForFrame]] # until load, at most 10s",
+        " └── CheckoutPage.submit(page) [[e2e/pages/checkout.ts#CheckoutPage.submit]]",
+        "     ├── payButton(page).click()",
+        "+    └── on \"frame was detached\": click once more # the only retry",
+        "```",
+        "",
+        "Decided: retry only on `frame was detached`, because any other failure is real. Start with the retry.",
+    ]
+    .join("\n");
+    g.refs = serde_json::from_value(json!({
+        "e2e/pages/checkout.ts#CheckoutPage.open": { "hunk": "e2e/pages/checkout.ts#9c0d1e2f", "line": 12, "endLine": 15 },
+        "e2e/pages/checkout.ts#CheckoutPage.submit": { "hunk": "e2e/pages/checkout.ts#1a2b3c4d", "line": 41, "endLine": 52 },
+        "e2e/helpers/frames.ts#waitForFrame": { "hunk": "e2e/helpers/frames.ts#5e6f7a8b", "line": 4, "endLine": 8 }
+    }))
+    .unwrap();
 }
 
 /// The review docked in the side panel (its collapse button, ⇧⌘F) beside the feed.

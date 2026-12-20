@@ -231,7 +231,7 @@ fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     let scene = feed::poll(s, tx);
     let played = video::poll(s, tx);
     let expired = notice::poll(s, now, tx) | s.markup_poll(now, tx) | artifacts::poll_copied(s, now);
-    let peeked = peek::poll(s, now) | review::call_graph_poll(s, now, tx);
+    let peeked = peek::poll(s, now) | review::jump_poll(s, now, tx);
     lightbox::poll(s, now, tx) || expired || peeked || played || scene
 }
 
@@ -403,7 +403,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("long-inspector", sample::long_inspector),
     scene("artifact", sample::artifact),
     scene("review", sample::review).size(1600, 1000),
-    scene("review-call-graph", sample::review_call_graph).size(1600, 1000),
+    scene("review-callstack", sample::review_callstack).size(1600, 1000),
     scene("review-group", sample::review_group).size(1600, 1000),
     scene("review-diagram", sample::review_diagram).size(1600, 1000),
     scene("review-diagram-group", sample::review_diagram_group).size(1600, 1000),

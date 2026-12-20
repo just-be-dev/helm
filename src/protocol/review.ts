@@ -128,45 +128,19 @@ export const ReviewSkeleton = MutableStruct({
 }).annotate({ identifier: "ReviewSkeleton" });
 export interface ReviewSkeleton extends Schema.Schema.Type<typeof ReviewSkeleton> {}
 
-/** How a function changed on the branch; `context` is an unchanged direct caller or callee. */
-export const ReviewCallStatus = Schema.Literals(["added", "changed", "removed", "context"]).annotate({
-	identifier: "ReviewCallStatus",
-});
-export type ReviewCallStatus = typeof ReviewCallStatus.Type;
-
-/** A function in the call graph of a review's diff. */
-export const ReviewCallNode = MutableStruct({
-	/** `n0`, `n1`, … (stable within one graph only). */
-	id: Schema.String,
-	/** The function's name, qualified by its `impl`/class when it has one (`Review::steps`). */
-	name: Schema.String,
-	path: Schema.String,
-	status: ReviewCallStatus,
-	/** The first hunk that touches it (changed functions only). */
-	hunkId: Schema.optionalKey(Schema.String),
-	/** The function's first and last line (1-based): in the head's file, the base's for a removed one. */
+/**
+ * Where a guide's `[[path#symbol]]` ref lands (helmd resolves the refs in its `callstack`
+ * blocks when the guide is submitted): the hunk, and the function's lines in it.
+ */
+export const ReviewSymbolRef = MutableStruct({
+	hunk: Schema.String,
+	/** The function's first and last line (1-based): new-side numbers, old-side when `removed`. */
 	line: Schema.optionalKey(Schema.Finite),
 	endLine: Schema.optionalKey(Schema.Finite),
-}).annotate({ identifier: "ReviewCallNode" });
-export interface ReviewCallNode extends Schema.Schema.Type<typeof ReviewCallNode> {}
-
-/** `from` calls `to` (node ids). */
-export const ReviewCallEdge = MutableStruct({
-	from: Schema.String,
-	to: Schema.String,
-}).annotate({ identifier: "ReviewCallEdge" });
-export interface ReviewCallEdge extends Schema.Schema.Type<typeof ReviewCallEdge> {}
-
-/**
- * The functions a diff adds, changes or removes (TypeScript and Rust only), their calls among
- * each other and to their direct callers and callees, capped; `more` counts the nodes left out.
- */
-export const ReviewCallGraph = MutableStruct({
-	nodes: Schema.mutable(Schema.Array(ReviewCallNode)),
-	edges: Schema.mutable(Schema.Array(ReviewCallEdge)),
-	more: Schema.Finite,
-}).annotate({ identifier: "ReviewCallGraph" });
-export interface ReviewCallGraph extends Schema.Schema.Type<typeof ReviewCallGraph> {}
+	/** The function is gone at the head (its lines are the base's). */
+	removed: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "ReviewSymbolRef" });
+export interface ReviewSymbolRef extends Schema.Schema.Type<typeof ReviewSymbolRef> {}
 
 /** A hunk in a guide group, with the author's optional note shown above it. */
 export const ReviewHunkRef = MutableStruct({
@@ -244,6 +218,8 @@ export const ReviewGuide = MutableStruct({
 	 * a flat guide and on guides stored before versioning (helmd numbers those by `createdAt`).
 	 */
 	revision: Schema.optionalKey(Schema.Finite),
+	/** `path#symbol` (as written between `[[ ]]` in a callstack block) → where it lands; resolved refs only. */
+	refs: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(ReviewSymbolRef))),
 }).annotate({ identifier: "ReviewGuide" });
 export interface ReviewGuide extends Schema.Schema.Type<typeof ReviewGuide> {}
 
@@ -462,8 +438,6 @@ export const ReviewGetResult = MutableStruct({
 	hunks: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewHunkText))),
 	/** The link that opens this review (`helm://review/<threadId>`). */
 	link: Schema.String,
-	/** The diff's call graph; absent when it has no TypeScript or Rust function changes. */
-	callGraph: Schema.optionalKey(ReviewCallGraph),
 }).annotate({ identifier: "ReviewGetResult" });
 export interface ReviewGetResult extends Schema.Schema.Type<typeof ReviewGetResult> {}
 

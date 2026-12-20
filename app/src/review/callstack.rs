@@ -1,0 +1,271 @@
+//! `callstack` blocks in a guide's markdown (overview, a group's why): one scenario traced as
+//! nested calls, drawn as monospace tree rows. In a `callstack diff` block a `+` row is green, a
+//! `-` row red, an unchanged row grey. A row with a `[[path#symbol]]` ref helmd resolved
+//! (`ReviewGuide.refs`) shows a hand and "Go to path:line"; a click goes to its hunk and lights
+//! the function's lines there ([`super::jump`]).
+//!
+//! ````md
+//! ```callstack diff [Create a thread from the app]
+//!  thread = createThread(task) [[src/daemon/threads.ts#createThread]]
+//! -└── return spawnPi(task)
+//! +├── worktree = ensureWorktree(task) # new: one per thread
+//! +└── return spawnPi(task, worktree) [[src/pi-child/spawn.ts#spawnPi]]
+//! ```
+//! ````
+//!
+//! The markdown is split around the blocks ([`split`]); the text between them is drawn as before.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use rune::{El, Span, Tx, col, row, text};
+use rune_kit::Kit;
+use rune_kit::markdown::{Highlight, MarkdownStyle};
+
+use crate::protocol::ReviewSymbolRef;
+use crate::state::App;
+use crate::ui;
+
+/// One row: its mark (`+`, `-` or a space), the tree glyphs and call, an optional `# comment`,
+/// and the `path#symbol` of each `[[ ]]` on it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub mark: char,
+    pub text: String,
+    pub comment: Option<String>,
+    pub refs: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub title: Option<String>,
+    /// `callstack diff`: rows start with a `+`, `-` or space mark.
+    pub diff: bool,
+    pub rows: Vec<Row>,
+}
+
+/// A piece of a guide's markdown: text (a byte range of the source), or a callstack block.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Piece {
+    Text(Range<usize>),
+    Callstack(Block),
+}
+
+/// A fence line's marker (its char and length) and info string.
+fn fence(line: &str) -> Option<(char, usize, &str)> {
+    let t = line.strip_prefix("   ").or_else(|| line.strip_prefix("  ")).or_else(|| line.strip_prefix(' ')).unwrap_or(line);
+    let c = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
+    let n = t.chars().take_while(|x| *x == c).count();
+    (n >= 3).then(|| (c, n, &t[n..]))
+}
+
+fn closes(line: &str, c: char, n: usize) -> bool {
+    fence(line).is_some_and(|(c2, n2, rest)| c2 == c && n2 >= n && rest.trim().is_empty())
+}
+
+/// The info string as a callstack header (`callstack [diff] [Title]`), or None for another fence.
+fn header(info: &str) -> Option<(Option<String>, bool)> {
+    let rest = info.trim_start().strip_prefix("callstack")?;
+    if rest.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let rest = rest.trim();
+    let (diff, rest) = match rest.strip_prefix("diff") {
+        Some(r) if r.is_empty() || r.starts_with(char::is_whitespace) || r.starts_with('[') => (true, r.trim()),
+        _ => (false, rest),
+    };
+    let title = rest.strip_prefix('[').and_then(|r| r.strip_suffix(']')).unwrap_or(rest).trim();
+    Some(((!title.is_empty()).then(|| title.to_string()), diff))
+}
+
+/// One row of a block's source; None for a blank line.
+pub fn parse_row(line: &str, diff: bool) -> Option<Row> {
+    if line.trim().is_empty() {
+        return None;
+    }
+    let first = line.chars().next().unwrap_or(' ');
+    let mark = if diff && (first == '+' || first == '-') { first } else { ' ' };
+    let body = if diff && matches!(first, '+' | '-' | ' ') { &line[1..] } else { line };
+    let mut refs = Vec::new();
+    let mut plain = String::new();
+    let mut rest = body;
+    while let Some(a) = rest.find("[[") {
+        let Some(b) = rest[a + 2..].find("]]") else { break };
+        plain.push_str(&rest[..a]);
+        let r = rest[a + 2..a + 2 + b].trim();
+        if !r.is_empty() {
+            refs.push(r.to_string());
+        }
+        rest = &rest[a + 2 + b + 2..];
+    }
+    plain.push_str(rest);
+    let plain = plain.trim_end();
+    let (text, comment) = match plain.find(" # ") {
+        Some(i) => (plain[..i].trim_end().to_string(), Some(plain[i + 3..].trim().to_string())),
+        None => (plain.to_string(), None),
+    };
+    Some(Row { mark, text, comment, refs })
+}
+
+/// `md` split around its callstack blocks; fences of other languages stay text, whole. An
+/// unclosed callstack fence runs to the end.
+pub fn split(md: &str) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut text_from = 0;
+    let mut at = 0;
+    let mut lines = md.split_inclusive('\n');
+    while let Some(line) = lines.next() {
+        let start = at;
+        at += line.len();
+        let Some((c, n, info)) = fence(line.trim_end_matches(['\n', '\r'])) else { continue };
+        let head = header(info);
+        let mut body = Vec::new();
+        for l in lines.by_ref() {
+            at += l.len();
+            let l = l.trim_end_matches(['\n', '\r']);
+            if closes(l, c, n) {
+                break;
+            }
+            body.push(l);
+        }
+        let Some((title, diff)) = head else { continue };
+        if start > text_from && !md[text_from..start].trim().is_empty() {
+            out.push(Piece::Text(text_from..start));
+        }
+        out.push(Piece::Callstack(Block { title, diff, rows: body.iter().filter_map(|l| parse_row(l, diff)).collect() }));
+        text_from = at;
+    }
+    if text_from < md.len() && !md[text_from..].trim().is_empty() {
+        out.push(Piece::Text(text_from..md.len()));
+    }
+    out
+}
+
+/// Where a ref lands, for its row's tooltip: `path:line`.
+fn place(r: &str, to: &ReviewSymbolRef) -> String {
+    let path = r.split('#').next().unwrap_or(r);
+    match to.line {
+        Some(l) => format!("{path}:{l}"),
+        None => path.to_string(),
+    }
+}
+
+/// A block drawn: its title, then its rows; `key` keys it (each row `<key>-row-<i>`).
+pub fn view(k: &Kit, b: &Block, refs: &BTreeMap<String, ReviewSymbolRef>, key: &str) -> El {
+    let mut rows = col().key(format!("{key}-rows")).w_full().py(4.0).radius(6.0).fill(k.c.surface_weak).border(1.0, k.c.border_weak);
+    for (i, x) in b.rows.iter().enumerate() {
+        let (fill, mark_color, color) = match x.mark {
+            '+' => (Some(k.c.success.bg), k.c.success.icon, k.c.text_base),
+            '-' => (Some(k.c.danger.bg), k.c.danger.icon, k.c.text_base),
+            _ => (None, k.c.text_faint, if b.diff { k.c.text_muted } else { k.c.text_base }),
+        };
+        let mut body = x.text.clone();
+        let mut spans = Vec::new();
+        if let Some(c) = &x.comment {
+            let from = body.len() + 2;
+            body.push_str(&format!("  # {c}"));
+            spans.push(Span::new(from, body.len()).color(k.c.text_faint));
+        }
+        let mut line = row()
+            .key(format!("{key}-row-{i}"))
+            .w_full()
+            .min_w(0.0)
+            .gap(4.0)
+            .px(8.0)
+            .child(text(if b.diff { x.mark.to_string() } else { String::new() }).font(k.ty.mono).color(mark_color).w(if b.diff { 10.0 } else { 0.0 }))
+            .child(ui::para(text(body).font(k.ty.mono).color(color).spans(spans)).grow(1.0));
+        if let Some(f) = fill {
+            line = line.fill(f);
+        }
+        if let Some((r, to)) = x.refs.iter().find_map(|r| refs.get(r).map(|to| (r, to.clone()))) {
+            let label = format!("Go to {}", place(r, &to));
+            line = line
+                .role("button")
+                .label(label.clone())
+                .help(label)
+                .cursor(rune::Cursor::Pointer)
+                .hover_fill(k.c.surface_raised_hover)
+                .on_press(move |s: &mut App, tx: &mut Tx| s.review_jump(to.clone(), tx));
+        }
+        rows = rows.child(line);
+    }
+    let mut c = col().key(key.to_string()).w_full().gap(4.0);
+    if let Some(t) = &b.title {
+        c = c.child(ui::para(text(t.clone()).font(k.ty.small_medium).color(k.c.text_muted)));
+    }
+    c.child(rows)
+}
+
+/// A guide text drawn: markdown (its diagrams zoomable, `scope` keeping them apart) with its
+/// callstack blocks drawn as [`view`]s in place. `found`: find's highlights, by source range.
+pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str, found: Vec<(Vec<Range<usize>>, Highlight)>) -> El {
+    let pieces = split(src);
+    let md = |range: Range<usize>, scope: &str| {
+        let found: Vec<_> = found
+            .iter()
+            .filter_map(|(ms, h)| {
+                let ms: Vec<_> =
+                    ms.iter().filter(|m| range.start <= m.start && m.end <= range.end).map(|m| m.start - range.start..m.end - range.start).collect();
+                (!ms.is_empty()).then(|| (ms, h.clone()))
+            })
+            .collect();
+        let md = crate::links::markdown(src[range].to_string()).selectable(true).highlights(found);
+        crate::diagram_zoom::zoomable_text(md, s, k, style.clone(), scope).build(k)
+    };
+    if !pieces.iter().any(|p| matches!(p, Piece::Callstack(_))) {
+        return md(0..src.len(), scope);
+    }
+    let empty = BTreeMap::new();
+    let refs = s.review.as_ref().and_then(|r| r.guide()).map_or(&empty, |g| &g.refs);
+    let mut c = col().w_full().gap(10.0);
+    for (i, p) in pieces.into_iter().enumerate() {
+        c = c.child(match p {
+            Piece::Text(range) => md(range, &format!("{scope}{i}-")),
+            Piece::Callstack(b) => view(k, &b, refs, &format!("{scope}callstack-{i}")),
+        });
+    }
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_has_its_mark_text_comment_and_refs() {
+        let r = parse_row("+├── worktree = ensureWorktree(task) [[src/w.ts#ensureWorktree]] # new: one per thread", true).unwrap();
+        assert_eq!(r.mark, '+');
+        assert_eq!(r.text, "├── worktree = ensureWorktree(task)");
+        assert_eq!(r.comment.as_deref(), Some("new: one per thread"));
+        assert_eq!(r.refs, vec!["src/w.ts#ensureWorktree".to_string()]);
+        let r = parse_row(" thread = createThread(task)", true).unwrap();
+        assert_eq!((r.mark, r.text.as_str(), r.comment, r.refs.len()), (' ', "thread = createThread(task)", None, 0));
+        assert_eq!(parse_row("-x()", false).unwrap().text, "-x()", "no marks outside a diff block");
+        assert!(parse_row("   ", true).is_none());
+    }
+
+    #[test]
+    fn split_cuts_around_callstack_blocks_only() {
+        let md = "Intro.\n\n```callstack diff [Pay]\n a()\n-└── b()\n```\nBetween.\n```ts\n```callstack\n```\n~~~callstack\nrun()";
+        let pieces = split(md);
+        assert_eq!(pieces.len(), 4, "{pieces:?}");
+        assert_eq!(pieces[0], Piece::Text(0..8));
+        let Piece::Callstack(b) = &pieces[1] else { panic!() };
+        assert_eq!((b.title.as_deref(), b.diff, b.rows.len()), (Some("Pay"), true, 2));
+        assert_eq!(b.rows[1].mark, '-');
+        let Piece::Text(r) = &pieces[2] else { panic!() };
+        assert_eq!(&md[r.clone()], "Between.\n```ts\n```callstack\n```\n", "a fence inside another stays text");
+        let Piece::Callstack(b) = &pieces[3] else { panic!() };
+        assert_eq!((b.title.clone(), b.diff, b.rows[0].text.as_str()), (None, false, "run()"), "unclosed: to the end");
+        assert_eq!(split("No blocks."), vec![Piece::Text(0..10)]);
+    }
+
+    #[test]
+    fn headers_read_diff_and_title() {
+        assert_eq!(header("callstack diff [A b]"), Some((Some("A b".into()), true)));
+        assert_eq!(header(" callstack Plain"), Some((Some("Plain".into()), false)));
+        assert_eq!(header("callstack"), Some((None, false)));
+        assert_eq!(header("callstacks"), None);
+        assert_eq!(header("ts"), None);
+    }
+}

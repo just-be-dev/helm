@@ -39,8 +39,9 @@
 //!   replaced line on a stronger wash; painted once per hunk and kept (`Review::painted`).
 //! - **Find** (⌘F): the bar searches the whole review, hidden sections too (`review/find.rs`).
 
-mod call_graph;
-pub use call_graph::poll as call_graph_poll;
+mod callstack;
+pub mod jump;
+pub use jump::poll as jump_poll;
 pub mod find;
 mod paint;
 
@@ -191,12 +192,10 @@ pub struct Review {
     pub newer: Option<ReviewGetResult>,
     /// Where the scroll view and the hunk cards are laid out, for the pinned file header.
     pub sticky: Sticky,
-    /// The call graph's node under the pointer (its hand and tooltip).
-    pub graph_hover: Option<String>,
-    /// A click on a call graph node waiting for its hunk's text.
-    pub jump: Option<call_graph::Jump>,
-    /// The lines a click on a call graph node landed on, lit briefly.
-    pub flash: Option<call_graph::Flash>,
+    /// A click on a callstack row waiting for its hunk's text.
+    pub jump: Option<jump::Jump>,
+    /// The lines a click on a callstack row landed on, lit briefly.
+    pub flash: Option<jump::Flash>,
     /// Each loaded hunk's lines with their syntax colours and word changes, made on first draw.
     painted: RefCell<HashMap<String, Rc<paint::HunkPaint>>>,
 }
@@ -1831,9 +1830,8 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
             c = c.child(text("Overview").font(k.ty.body_medium).color(k.c.text_strong));
             if !g.overview.trim().is_empty() {
                 let found = crate::find::review_overview_highlights(s, k, r);
-                let md = crate::links::markdown(g.overview.clone()).selectable(true).highlights(found);
-                let style = call_graph::fit_diagrams(rune_kit::markdown::MarkdownStyle::from_kit(k), content_width(s, r));
-                c = c.child(crate::diagram_zoom::zoomable_text(md, s, k, style, "review-overview-").build(k).key("review-overview"));
+                let style = jump::fit_diagrams(rune_kit::markdown::MarkdownStyle::from_kit(k), content_width(s, r));
+                c = c.child(callstack::guide_text(s, k, &g.overview, style, "review-overview-", found).key("review-overview"));
             } else {
                 c = c.child(faint(k, "The guide has no overview."));
             }
@@ -1851,9 +1849,6 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
                     );
                 }
                 c = c.child(checks);
-            }
-            if let Some(graph) = r.got.as_ref().and_then(|g| g.call_graph.as_ref()) {
-                c = c.children(call_graph::section(k, graph, None, content_width(s, r), r.graph_hover.as_deref()));
             }
             if let Some(got) = &r.got {
                 let n = got.skeleton.commits;
@@ -1890,9 +1885,6 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
         Step::Group(id) => {
             let Some(x) = g.groups.iter().find(|x| &x.id == id) else { return c };
             c = c.child(group_head(s, k, r, x));
-            if let Some(graph) = r.got.as_ref().and_then(|g| g.call_graph.as_ref()) {
-                c = c.children(call_graph::section(k, graph, Some(x), content_width(s, r), r.graph_hover.as_deref()));
-            }
             c = c.children(comments(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
             c = c.children(composer_if(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
             let ids = r.visible_hunks(x.hunks.iter().map(|h| h.id.as_str()));
@@ -1973,11 +1965,10 @@ fn group_head(s: &App, k: &Kit, r: &Review, x: &ReviewGroup) -> El {
     }
     if !x.why.trim().is_empty() {
         c = c.child(col().key("review-why").w_full().pl(10.0).border_sides([0.0, 0.0, 0.0, 2.0], risk_color(k, &x.risk)).child({
-            let md = crate::links::markdown(x.why.clone()).selectable(true);
             let scope = format!("review-why-{}-", x.id);
             // The why is inset by its 10pt padding and 2pt rule.
-            let style = call_graph::fit_diagrams(crate::feed::compact_markdown(k), content_width(s, r) - 12.0);
-            crate::diagram_zoom::zoomable_text(md, s, k, style, &scope).build(k)
+            let style = jump::fit_diagrams(crate::feed::compact_markdown(k), content_width(s, r) - 12.0);
+            callstack::guide_text(s, k, &x.why, style, &scope, Vec::new())
         }));
     }
     let gid = x.id.clone();
@@ -3276,8 +3267,8 @@ mod tests {
 mod sticky_tests;
 
 #[cfg(test)]
-#[path = "review/call_graph_tests.rs"]
-mod call_graph_tests;
+#[path = "review/callstack_tests.rs"]
+mod callstack_tests;
 #[cfg(test)]
 #[path = "review/version_tests.rs"]
 mod version_tests;

@@ -175,7 +175,7 @@ export const REVIEW_WRITING_GUIDANCE = `Writing the guide:
 - Scope honestly: say what the branch does not do. Do not invent risks.
 
 Pick the visual by what changed, or none:
-- behavior along a code path (bug fix, new validation, changed control flow): a list of the calls in order, before and after;
+- behavior along a code path (bug fix, new validation, changed control flow): a \`\`\`callstack diff [<scenario>] block, one per scenario: the calls as a tree (├── └── │), each row starting with + (added), - (removed) or a space (unchanged), an optional "# comment", and [[path#symbol]] on a row to make it a click to that function's hunk (helmd warns when a ref does not resolve); at most 12 rows;
 - a protocol across components: a sequenceDiagram;
 - a data model: an erDiagram or a table;
 - refactors, docs, config, small changes: no visual. A plain list beats a diagram for a simple sequence.

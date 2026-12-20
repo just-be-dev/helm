@@ -134,7 +134,7 @@ describe("guided review: review.* methods", () => {
 					summary: "c3",
 					attention: "judgment",
 					risk: "high",
-					why: "public value",
+					why: "public value\n\n```callstack diff [Read c3]\n read() [[src/core.ts]]\n+└── c3 [[src/nope.ts#x]]\n```",
 					hunks: [{ id: core, note: "the point" }],
 				},
 				{
@@ -151,6 +151,12 @@ describe("guided review: review.* methods", () => {
 		};
 		const ok = await child.request("review.submitGuide", { head: skeleton.head, guide });
 		assert.equal(ok.accepted, true, ok.errors.join("\n"));
+		// Callstack refs: resolved ones stored on the guide, the rest a warning, not a refusal.
+		assert.deepEqual(ok.guide?.refs, { "src/core.ts": { hunk: core } });
+		assert.ok(
+			ok.warnings.some((w) => /group core, callstack "Read c3": \[\[src\/nope\.ts#x\]\] does not resolve/.test(w)),
+			ok.warnings.join("\n"),
+		);
 		const drive = h.ctx.store.agentPaths("board").drive;
 		assert.ok(existsSync(join(drive, "reviews", thread.id, skeleton.head, "guide.json")));
 		await h.event("review.changed", (e) => e.threadId === thread.id && e.change === "guide");

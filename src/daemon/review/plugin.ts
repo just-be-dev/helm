@@ -41,6 +41,7 @@ import {
 } from "../../protocol/review.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
+import { checkCallstacks } from "./callstack.ts";
 import { validateGuide } from "./guide.ts";
 import { readGuideFile } from "./guide-file.ts";
 import {
@@ -55,6 +56,7 @@ import {
 	servedGuide,
 } from "./service.ts";
 import { listGuides, readState, versionsOf, withReviewLock, writeGuide, writeState } from "./store.ts";
+import { resolveSymbolRefs } from "./symbols.ts";
 
 export interface ReviewPluginOptions {
 	now?: () => Date;
@@ -177,7 +179,6 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 			};
 			if (stale) result.stale = stale;
 			if (merged) result.merged = true;
-			if (review.callGraph) result.callGraph = review.callGraph;
 			if (params.hunks) {
 				const hunks = diffHunks(review);
 				result.hunks = params.hunks.flatMap((id) => {
@@ -220,9 +221,12 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				: validateGuide(review.skeleton, params.guide, { threadId: t.thread.id, now, fileLimits: REVIEW_FILE_LIMITS });
 			const errors = [...(file?.errors ?? []), ...(v.ok ? [] : v.errors)];
 			if (!v.ok || errors.length > 0) return { ...base, accepted: false, errors, warnings: v.warnings };
+			const stacks = await checkCallstacks(v.guide, (refs) => resolveSymbolRefs(t.worktree.repo, review.diff, refs));
+			if (Object.keys(stacks.refs).length > 0) v.guide.refs = stacks.refs;
+			const warnings = [...v.warnings, ...stacks.warnings];
 			const stored = await withReviewLock(t.thread.id, () => writeGuide(t.drive, v.guide));
 			changed(t, head, "guide");
-			return { ...base, accepted: true, guide: stored, errors: [], warnings: v.warnings };
+			return { ...base, accepted: true, guide: stored, errors: [], warnings };
 		});
 
 		reg.register("review.state", async (params, h) => {

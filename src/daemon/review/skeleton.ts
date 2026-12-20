@@ -4,12 +4,10 @@ import {
 	REVIEW_EXCERPT,
 	REVIEW_VERSION,
 	type MechanicalKind,
-	type ReviewCallGraph,
 	type ReviewFile,
 	type ReviewHunk,
 	type ReviewSkeleton,
 } from "../../protocol/review.ts";
-import { computeCallGraph } from "./callgraph.ts";
 import { classifyDiff, findGeneratedByMarker } from "./classify.ts";
 import { type BranchDiff, computeBranchDiff, type DiffHunk, hunkStats } from "./diff.ts";
 
@@ -19,8 +17,6 @@ export interface BranchReview {
 	/** Hunk id → kind, mechanical hunks only. */
 	kinds: Map<string, MechanicalKind>;
 	skeleton: ReviewSkeleton;
-	/** The diff's call graph (TypeScript and Rust); absent when there is none or it failed. */
-	callGraph?: ReviewCallGraph;
 }
 
 /**
@@ -36,8 +32,7 @@ export async function buildBranchReview(
 	const diff = await computeBranchDiff(repo, baseRef, branch, base);
 	const markers = await findGeneratedByMarker(repo, diff);
 	const kinds = classifyDiff(diff, markers);
-	const callGraph = await computeCallGraph(repo, diff, kinds).catch(() => undefined);
-	return { diff, kinds, skeleton: toSkeleton(diff, kinds), ...(callGraph ? { callGraph } : {}) };
+	return { diff, kinds, skeleton: toSkeleton(diff, kinds) };
 }
 
 function excerpt(hunk: DiffHunk): string[] {

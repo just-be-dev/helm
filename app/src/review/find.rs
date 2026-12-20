@@ -188,7 +188,7 @@ impl App {
                         r.painted.get_mut().remove(&h.id);
                         r.hunks.insert(h.id.clone(), h);
                     }
-                    s.review_graph_land(tx);
+                    s.review_jump_land(tx);
                 }
                 Err(e) => r.error = Some(e.message),
             }

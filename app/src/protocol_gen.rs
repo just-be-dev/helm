@@ -1176,36 +1176,6 @@ pub struct ReviewAnswered {
     pub message_id: String,
 }
 
-/// `ReviewCallEdge`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ReviewCallEdge {
-    pub from: String,
-    pub to: String,
-}
-
-/// `ReviewCallGraph`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ReviewCallGraph {
-    pub nodes: Vec<ReviewCallNode>,
-    pub edges: Vec<ReviewCallEdge>,
-    pub more: f64,
-}
-
-/// `ReviewCallNode`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ReviewCallNode {
-    pub id: String,
-    pub name: String,
-    pub path: String,
-    pub status: String,
-    pub hunk_id: Option<String>,
-    pub line: Option<u32>,
-    pub end_line: Option<f64>,
-}
-
 /// `ReviewComment`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1283,7 +1253,6 @@ pub struct ReviewGetResult {
     pub state: ReviewState,
     pub hunks: Vec<ReviewHunkText>,
     pub link: String,
-    pub call_graph: Option<ReviewCallGraph>,
 }
 
 /// `ReviewGroup`.
@@ -1315,6 +1284,7 @@ pub struct ReviewGuide {
     pub checks: Vec<String>,
     pub created_at: String,
     pub revision: Option<u32>,
+    pub refs: BTreeMap<String, ReviewSymbolRef>,
 }
 
 /// `ReviewHunk`.
@@ -1447,6 +1417,16 @@ pub struct ReviewSubmitGuideResult {
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
     pub link: String,
+}
+
+/// `ReviewSymbolRef`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewSymbolRef {
+    pub hunk: String,
+    pub line: Option<u32>,
+    pub end_line: Option<f64>,
+    pub removed: bool,
 }
 
 /// `ReviewTotals`.
