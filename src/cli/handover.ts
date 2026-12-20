@@ -16,6 +16,9 @@ import { CliError, type CliIO, printJson } from "./io.ts";
 import { withClient } from "./machines.ts";
 
 export const HANDOVER_USAGE = "helm agent handover <agent> --to <machine> [--interrupt] [--timeout s] [--json]";
+/** How long `helm agent acquire` waits for helmd: its 60 s wait for the holder plus syncs and the acquire. */
+const ACQUIRE_TIMEOUT_MS = 3 * 60_000;
+
 export const ACQUIRE_USAGE = "helm agent acquire <agent> [--force] [--json]";
 export const LEASE_USAGE = "helm lease [status] [agent] [--no-fetch] [--json] | claim [--all | <agent>…] [--json]";
 
@@ -108,7 +111,13 @@ export async function acquireCommand(
 			if (!opts.json && view?.role === "viewer" && lease && !lease.released && !view.expired) {
 				io.stderr(`${lease.holder} runs ${id}: asking it to hand it over once it is idle (waiting up to 60 s)…\n`);
 			}
-			return c.request("handover.acquire", { agentId: id, ...(opts.force ? { force: true } : {}) });
+			// helmd waits up to 60 s for the holder, after a state sync and before its own acquire: the
+			// client's default request timeout (30 s) must not end the call first.
+			return c.request(
+				"handover.acquire",
+				{ agentId: id, ...(opts.force ? { force: true } : {}) },
+				{ timeoutMs: ACQUIRE_TIMEOUT_MS },
+			);
 		});
 	} catch (error) {
 		const refusal = formatAcquireRefusal(error);

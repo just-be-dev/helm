@@ -24,6 +24,11 @@ import { alphaHoldsOps, POLL_MS, world } from "../mail/helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
 
 const code = (error: unknown): number => (error as HelmError).code;
+/**
+ * Calls answered by the other machine: a mail round trip through the git remote, which a loaded test
+ * run slows past the client's default 30 s; helmd bounds the wait itself (`DRIVE_WAIT_MS`).
+ */
+const SLOW = { timeoutMs: 120_000 };
 
 describe("remote Drive files", () => {
 	const dirs = tempHome("helm-rdrive-");
@@ -44,7 +49,7 @@ describe("remote Drive files", () => {
 		}
 	});
 
-	it("a viewer shows the holder's images and linked files", { timeout: 90_000 }, async () => {
+	it("a viewer shows the holder's images and linked files", { timeout: 180_000 }, async () => {
 		const { a, b } = await alphaHoldsOps(dirs.home);
 		const network = new FakeIrohNetwork();
 		const sidecars = new Map<string, FakeSidecar>();
@@ -88,7 +93,7 @@ describe("remote Drive files", () => {
 
 		// beta: the image artifact, through alpha.
 		const started = Date.now();
-		const got = await B.client.request("artifact.get", { agentId: "ops", id: "screenshot" });
+		const got = await B.client.request("artifact.get", { agentId: "ops", id: "screenshot" }, SLOW);
 		console.log(`# remote image resolved in ${Date.now() - started} ms`);
 		assert.ok(got.path.startsWith(join(b.home, "cache", "remote")), got.path);
 		assert.deepEqual(readFileSync(got.path), image);
@@ -96,15 +101,23 @@ describe("remote Drive files", () => {
 		assert.ok(sidecars.get("alpha")?.allowed.includes((await sidecars.get("beta")?.ready()) ?? ""));
 
 		// A relative link in a page, resolved against alpha's Drive.
-		const page = await B.client.request("artifact.get", { agentId: "ops", id: "page" });
+		const page = await B.client.request("artifact.get", { agentId: "ops", id: "page" }, SLOW);
 		assert.equal(page.text, "![a](shots/a.png)");
-		const link = await B.client.request("artifact.resolveLink", { agentId: "ops", id: "page", href: "shots/a.png" });
+		const link = await B.client.request(
+			"artifact.resolveLink",
+			{ agentId: "ops", id: "page", href: "shots/a.png" },
+			SLOW,
+		);
 		assert.equal(link.kind, "file");
 		assert.ok(link.path.startsWith(join(b.home, "cache", "remote")));
 		assert.deepEqual(readFileSync(link.path), image);
 
 		// transfer.fetch itself; a second view of a version file does not ask again.
-		const direct = await B.client.request("transfer.fetch", { agent: "ops", path: "artifacts/screenshot/v1.png" });
+		const direct = await B.client.request(
+			"transfer.fetch",
+			{ agent: "ops", path: "artifacts/screenshot/v1.png" },
+			SLOW,
+		);
 		assert.equal(direct.cached, true);
 		assert.equal(direct.from, "alpha");
 
@@ -113,11 +126,12 @@ describe("remote Drive files", () => {
 			B.client.request("transfer.fetch", { agent: "ops", path: "../../machine.json" }),
 			(e) => code(e) === ErrorCode.InvalidParams,
 		);
-		await assert.rejects(B.client.request("transfer.fetch", { agent: "ops", path: "shots/out.png" }), (e: HelmError) =>
-			/outside the Drive/.test(e.message),
+		await assert.rejects(
+			B.client.request("transfer.fetch", { agent: "ops", path: "shots/out.png" }, SLOW),
+			(e: HelmError) => /outside the Drive/.test(e.message),
 		);
 		await assert.rejects(
-			B.client.request("transfer.fetch", { agent: "ops", path: "shots/none.png" }),
+			B.client.request("transfer.fetch", { agent: "ops", path: "shots/none.png" }, SLOW),
 			(e) => code(e) === ErrorCode.NotFound,
 		);
 		// The holder's own Drive is not fetched.

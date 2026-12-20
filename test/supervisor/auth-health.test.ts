@@ -78,7 +78,11 @@ describe("auth health", () => {
 	it("a failed login is recorded once per provider, and a later success clears it", async () => {
 		await fail("A");
 		await fail("B");
-		await waitFor(async () => (await main())?.authProblems?.[0]?.threads.length === 2, 3000);
+		// Both threads are listed; the agent may be too: its turn on their reports fails on the same login.
+		await waitFor(async () => {
+			const threads = (await main())?.authProblems?.[0]?.threads ?? [];
+			return threads.includes("board-1") && threads.includes("board-2");
+		}, 3000);
 		const problems = (await main())?.authProblems ?? [];
 		assert.equal(problems.length, 1);
 		assert.equal(problems[0]?.provider, "anthropic");

@@ -68,6 +68,11 @@ export interface FakeReplySpec {
 	 * `tool_execution_start` and `tool_execution_end` events. Default: no tool events.
 	 */
 	toolMs?: number;
+	/**
+	 * Awaited at the end of each tool step (`step` from 0), before the step counts and the pause gate
+	 * looks: a test holds a run between two known steps instead of sleeping into one.
+	 */
+	hold?: (step: number) => Promise<void> | void;
 }
 
 export type FakeReply = string | FakeReplySpec;
@@ -390,6 +395,8 @@ export class FakePiChild implements PiChild {
 					this.emit({ type: "pi_event", event: ev("tool_execution_end") });
 					if (this.aborted) break;
 				}
+				if (reply.hold) await reply.hold(step);
+				if (this._status !== "ready") break;
 				assistantMessages++;
 				history.push({ role: "assistant", text: `(tool step ${step + 1})` });
 				const file = this.options.sessionFile;
