@@ -163,6 +163,8 @@ pub struct Panel {
     pub links: crate::doc_links::Resolved,
     /// A markdown artifact's embedded images that loaded, by source (`doc_images.rs`).
     pub images: crate::doc_images::Embeds,
+    /// Embedded images helmd is still looking up (on another machine: fetching), shown as "Loading".
+    pub images_loading: crate::doc_images::Loading,
     /// Why the last relative link clicked did not open, shown above the document.
     pub link_note: Option<String>,
     /// A video artifact's player (`video.rs`).

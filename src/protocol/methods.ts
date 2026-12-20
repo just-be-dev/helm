@@ -217,6 +217,8 @@ import { MachineGetParams, MachineGetResult } from "./machine.ts";
 import {
 	TransferAcceptParams,
 	TransferAcceptResult,
+	TransferFetchParams,
+	TransferFetchResult,
 	TransferListParams,
 	TransferListResult,
 	TransferRejectParams,
@@ -1999,6 +2001,7 @@ export const HelmMethods = Schema.Struct({
 	"transfer.list": Schema.Struct({ params: TransferListParams, result: TransferListResult }),
 	"transfer.accept": Schema.Struct({ params: TransferAcceptParams, result: TransferAcceptResult }),
 	"transfer.reject": Schema.Struct({ params: TransferRejectParams, result: TransferRejectResult }),
+	"transfer.fetch": Schema.Struct({ params: TransferFetchParams, result: TransferFetchResult }),
 	"update.status": Schema.Struct({ params: UpdateStatusParams, result: UpdateStatus }),
 	"update.run": Schema.Struct({ params: UpdateRunParams, result: UpdateStatus }),
 	"update.set": Schema.Struct({ params: UpdateSetParams, result: UpdateStatus }),
@@ -2355,6 +2358,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"transfer.list": USER,
 	"transfer.accept": USER,
 	"transfer.reject": USER,
+	"transfer.fetch": USER,
 	// Agent leases (portable agents): which machine runs each agent. Moving one is the user's call.
 	"lease.status": USER_AGENT,
 	"lease.acquire": USER,

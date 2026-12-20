@@ -131,6 +131,30 @@ export const TransferRejectResult = MutableStruct({ offer: TransferOffer }).anno
 });
 export interface TransferRejectResult extends Schema.Schema.Type<typeof TransferRejectResult> {}
 
+/**
+ * A file of an agent's Drive that lives on another machine (its lease holder): helmd asks the holder
+ * for it and fetches it into `~/.helm/cache/remote/` (content-addressed).
+ */
+export const TransferFetchParams = MutableStruct({
+	/** The agent whose Drive holds the file. */
+	agent: Schema.String,
+	/** Relative to the agent's Drive, with `/` separators (`artifacts/<id>/v1.png`); never leaves it. */
+	path: Schema.String,
+}).annotate({ identifier: "TransferFetchParams" });
+export interface TransferFetchParams extends Schema.Schema.Type<typeof TransferFetchParams> {}
+
+export const TransferFetchResult = MutableStruct({
+	/** A local path: the cached copy of the file. */
+	path: Schema.String,
+	/** The content hash (the cache key). */
+	hash: Schema.String,
+	/** The machine that served it. */
+	from: Schema.String,
+	/** Served from the cache without asking the holder. */
+	cached: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "TransferFetchResult" });
+export interface TransferFetchResult extends Schema.Schema.Type<typeof TransferFetchResult> {}
+
 /** "retro sent voices me (3 files, 48 MB)": the feed's line for an incoming offer. */
 export function describeOffer(offer: TransferOffer): string {
 	const who = offer.fromName ?? offer.from;

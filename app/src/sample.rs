@@ -674,6 +674,22 @@ pub fn feed_notice_actions(s: &mut App) {
     s.dispatch.notices.push(notice);
 }
 
+/// An offer from another machine (`helm send`) in the feed: "<machine> sent <name> (N files, size)"
+/// with Accept and Dismiss (`state.rs` `on_transfer`), and a landed file from earlier as a plain note.
+pub fn feed_transfer_offer(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    feed(s);
+    let event = |secs: i64, id: &str, status: &str, text: &str| -> crate::protocol::HelmEvent {
+        serde_json::from_value(json!({
+            "kind": "transfer.changed", "time": format_iso_ms(now_ms() - secs * 1000), "direction": "in", "text": text,
+            "offer": { "id": id, "status": status },
+        }))
+        .unwrap()
+    };
+    s.on_transfer(&event(3600, "t1", "landed", "Landed retro-notes.md from studio-mini in ~/Downloads/helm/retro-notes.md"));
+    s.on_transfer(&event(30, "t2", "offered", "studio-mini sent voices (3 files, 48 MB)"));
+}
+
 pub fn feed_long(s: &mut App) {
     use crate::activity::{format_iso_ms, now_ms};
     feed(s);
@@ -2409,6 +2425,15 @@ pub fn artifact_images(s: &mut App) {
         }
         let path = "~/.helm/agents/board/drive/artifacts/feed-before/v1.png".to_string();
         p.images.insert("helm://artifact/board/feed-before".into(), crate::doc_images::Embed { image, path });
+    }
+}
+
+/// The same document while helmd fetches the second image from the machine running the agent:
+/// its box reads "Loading" with a spinner (`doc_images.rs`).
+pub fn artifact_images_loading(s: &mut App) {
+    artifact_images(s);
+    if let Some(p) = s.artifacts.panel.as_mut() {
+        p.images_loading.insert("helm://artifact/board/feed-after".into());
     }
 }
 

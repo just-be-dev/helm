@@ -34,6 +34,7 @@ import { readJson, writeJsonAtomic } from "../../store/fs.ts";
 import type { Clock, ClockTimer } from "../clock.ts";
 import type { Logger } from "../log.ts";
 import type { LeaseService } from "../lease/service.ts";
+import type { DriveServed } from "../transfer/gate.ts";
 import { type Box, changeBox, fetchBox, type MailFile, readBox, remoteRef, remoteTips, validBoxName } from "./refs.ts";
 
 /** Default poll interval: a forwarded message reaches its holder within a few seconds. */
@@ -46,6 +47,8 @@ const KEEP_MS = 7 * 24 * 60 * 60_000;
 const ASKING_POLL_MS = 1_000;
 /** How long a handover request stays open (the holder honours it once the agent is idle). */
 export const HANDOVER_REQUEST_TTL_MS = 15 * 60_000;
+/** How long a Drive file request waits for the holder's answer. */
+export const DRIVE_WAIT_MS = 60_000;
 
 /** An inbox file: what a local `sendToAgent` would deliver, plus where it came from. */
 export interface ForwardedMessage {
@@ -96,6 +99,45 @@ export interface HandoverNotice {
 	at: string;
 	/** `handover-refused`: why, in plain words. */
 	error?: string;
+}
+
+/**
+ * An inbox file asking the holder for a file of the agent's Drive (`transfer.fetch`): the holder
+ * imports it into its sidecar and answers with a `drive-file` in the asking machine's replies box.
+ */
+export interface DriveRequest {
+	version: 1;
+	kind: "drive-request";
+	id: string;
+	agentId: string;
+	/** Relative to the agent's Drive. */
+	path: string;
+	/** The asking machine's sidecar node id: the holder serves it. */
+	node?: string;
+	from: string;
+	at: string;
+}
+
+/** A replies file: the holder's answer to a Drive file request (`request`: its id). */
+export interface DriveAnswer {
+	version: 1;
+	kind: "drive-file";
+	id: string;
+	agentId: string;
+	request: string;
+	from: string;
+	at: string;
+	served?: DriveServed;
+	/** Why it could not be served, in plain words. */
+	error?: string;
+	/** `NotFound` and the like, so the asking side can say the same. */
+	code?: number;
+}
+
+interface DriveWait {
+	resolve: (answer: DriveAnswer) => void;
+	reject: (error: Error) => void;
+	timer: ClockTimer;
 }
 
 /** What the mail service needs of the handover plugin and the supervisor to serve requests. */
@@ -149,6 +191,8 @@ export interface MailServiceOptions {
 	publish: (event: HelmEventInput) => void;
 	/** Release and acquire for handover requests; undefined while the handover plugin is not loaded. */
 	handover?: () => HandoverActions | undefined;
+	/** Serve a Drive file another machine asked for; undefined without the transfer plugin. */
+	serveDrive?: () => ((agentId: string, path: string, node: string | undefined) => Promise<DriveServed>) | undefined;
 }
 
 export class MailService {
@@ -170,6 +214,8 @@ export class MailService {
 	private readonly moving = new Set<string>();
 	/** The faster poll while a request of this machine is open. */
 	private askTimer: ClockTimer | undefined;
+	/** Drive file requests of this machine waiting on the holder, by request id. */
+	private readonly driveWaits = new Map<string, DriveWait>();
 
 	constructor(options: MailServiceOptions) {
 		this.options = options;
@@ -337,10 +383,7 @@ export class MailService {
 			delete this.ledger.asked[agentId];
 			this.save();
 		}
-		if (Object.keys(this.ledger.asked).length === 0) {
-			this.askTimer?.clear();
-			this.askTimer = undefined;
-		}
+		this.disarmAskTimer();
 		if ("error" in outcome) this.log.warn(`handover request for ${agentId} ended: ${outcome.error.message}`);
 		const list = this.waiters.get(agentId) ?? [];
 		this.waiters.delete(agentId);
@@ -393,6 +436,108 @@ export class MailService {
 				this.moving.delete(agentId);
 				this.poke();
 			});
+	}
+
+	// ---- Drive file requests (`transfer.fetch`) --------------------------------------------
+
+	/**
+	 * Ask `holder` for a file of `agentId`'s Drive: a `drive-request` in the agent's inbox, answered
+	 * in this machine's replies box. Resolves with the answer (served or refused); rejects when the
+	 * request cannot be written or nobody answers within `DRIVE_WAIT_MS`.
+	 */
+	async askDrive(agentId: string, holder: string, path: string, node: string | undefined): Promise<DriveAnswer> {
+		if (!validBoxName(agentId)) throw new HelmError(ErrorCode.InvalidParams, `not an agent id: ${agentId}`);
+		const id = `${ulid(this.options.clock.now())}-${this.me}`;
+		const body: DriveRequest = {
+			version: 1,
+			kind: "drive-request",
+			id,
+			agentId,
+			path,
+			...(node ? { node } : {}),
+			from: this.me,
+			at: this.iso(),
+		};
+		const answer = new Promise<DriveAnswer>((resolve, reject) => {
+			const timer = this.options.clock.setTimeout(() => {
+				this.driveWaits.delete(id);
+				this.disarmAskTimer();
+				reject(
+					new HelmError(ErrorCode.Unavailable, `${holder} did not answer, so it may be offline`, {
+						reason: "drive-request",
+						agentId,
+						holder,
+					}),
+				);
+			}, DRIVE_WAIT_MS);
+			this.driveWaits.set(id, { resolve, reject, timer });
+		});
+		try {
+			await changeBox(
+				this.state,
+				{ kind: "inbox", owner: agentId },
+				{ add: [{ id, body: `${JSON.stringify(body, null, "\t")}\n` }] },
+				`mail ${agentId}: drive request from ${this.me}`,
+			);
+		} catch (error) {
+			this.endDriveWait(id);
+			throw new HelmError(
+				ErrorCode.Unavailable,
+				`could not ask ${holder} for ${path}: the state remote is not reachable (${(error as Error).message})`,
+				{ reason: "drive-request", agentId, holder },
+			);
+		}
+		this.armAskTimer();
+		this.poke();
+		return answer;
+	}
+
+	private endDriveWait(id: string): DriveWait | undefined {
+		const wait = this.driveWaits.get(id);
+		if (!wait) return undefined;
+		this.driveWaits.delete(id);
+		wait.timer.clear();
+		this.disarmAskTimer();
+		return wait;
+	}
+
+	/** The holder's side: serve the file off the poll, then answer into the asking machine's replies box. */
+	private serveDriveRequest(request: DriveRequest): void {
+		const serve = this.options.serveDrive?.();
+		const answer = (fields: Pick<DriveAnswer, "served" | "error" | "code">): void => {
+			if (!validBoxName(request.from)) return;
+			const id = `${ulid(this.options.clock.now())}-${this.me}`;
+			const body: DriveAnswer = {
+				version: 1,
+				kind: "drive-file",
+				id,
+				agentId: request.agentId,
+				request: request.id,
+				from: this.me,
+				at: this.iso(),
+				...fields,
+			};
+			this.ledger.outbox.push({ to: request.from, file: { id, body: `${JSON.stringify(body, null, "\t")}\n` } });
+			this.save();
+			this.poke();
+		};
+		if (!serve) {
+			answer({ error: `${this.me} cannot send files (no transfer plugin)`, code: ErrorCode.Unavailable });
+			return;
+		}
+		void serve(request.agentId, request.path, request.node).then(
+			(served) => {
+				this.log.info(`serving ${request.agentId}:${request.path} to ${request.from} (${request.id})`);
+				answer({ served });
+			},
+			(error: Error) => {
+				this.log.info(`cannot serve ${request.agentId}:${request.path} to ${request.from}: ${error.message}`);
+				answer({
+					error: error.message,
+					...(error instanceof HelmError ? { code: error.code } : { code: ErrorCode.Unavailable }),
+				});
+			},
+		);
 	}
 
 	// ---- handover requests: the holder's side --------------------------------------------
@@ -497,6 +642,13 @@ export class MailService {
 		this.askTimer = this.options.clock.setInterval(() => void this.tick(), ASKING_POLL_MS);
 	}
 
+	/** Back to the normal poll once no request of this machine is open. */
+	private disarmAskTimer(): void {
+		if (Object.keys(this.ledger.asked).length > 0 || this.driveWaits.size > 0) return;
+		this.askTimer?.clear();
+		this.askTimer = undefined;
+	}
+
 	/** Look now (a forward, a relay, an acquire), without waiting for the timer. */
 	poke(): void {
 		if (this.stopped) return;
@@ -536,7 +688,7 @@ export class MailService {
 			.filter(([, entries]) => Object.values(entries).some((e) => !e.removed))
 			.map(([agentId]) => agentId);
 		const asking = Object.keys(this.ledger.asked).length > 0;
-		const awaiting = Object.keys(this.ledger.forwarded).length > 0 || asking;
+		const awaiting = Object.keys(this.ledger.forwarded).length > 0 || asking || this.driveWaits.size > 0;
 		if (held.length === 0 && unfinished.length === 0 && !awaiting) return;
 		const repliesRef = remoteRef({ kind: "replies", owner: this.me });
 		const patterns = [repliesRef];
@@ -574,6 +726,15 @@ export class MailService {
 		for (const file of files) {
 			if (mine[file.id]) {
 				done.push(file.id);
+				continue;
+			}
+			// A Drive file request needs no delivery: served off the poll, whatever else waits.
+			const drive = parseDriveRequest(file, agentId);
+			if (drive) {
+				mine[file.id] = { messageId: "", from: drive.from, at: this.iso() };
+				done.push(file.id);
+				this.save();
+				if (drive.from !== this.me) this.serveDriveRequest(drive);
 				continue;
 			}
 			// Checked before each message: a handover may start between two.
@@ -643,6 +804,12 @@ export class MailService {
 			done.push(file.id);
 			if (this.ledger.relayed[file.id]) continue;
 			this.ledger.relayed[file.id] = this.iso();
+			const driveAnswer = parseDriveAnswer(file);
+			if (driveAnswer) {
+				this.save();
+				this.endDriveWait(driveAnswer.request)?.resolve(driveAnswer);
+				continue;
+			}
 			const notice = parseNotice(file);
 			if (notice) {
 				this.save();
@@ -717,6 +884,11 @@ export class MailService {
 		this.timer = undefined;
 		this.askTimer?.clear();
 		this.askTimer = undefined;
+		for (const [id, wait] of [...this.driveWaits]) {
+			this.driveWaits.delete(id);
+			wait.timer.clear();
+			wait.reject(new HelmError(ErrorCode.Unavailable, "helmd is stopping"));
+		}
 		let timer: NodeJS.Timeout | undefined;
 		const cap = new Promise<void>((resolve) => {
 			timer = setTimeout(resolve, 5_000);
@@ -807,6 +979,30 @@ function parseNotice(file: MailFile): HandoverNotice | undefined {
 		if (n.version !== 1 || (n.kind !== "handover-ack" && n.kind !== "handover-refused")) return undefined;
 		if (typeof n.agentId !== "string" || typeof n.request !== "string" || typeof n.from !== "string") return undefined;
 		return n;
+	} catch {
+		return undefined;
+	}
+}
+
+function parseDriveRequest(file: MailFile, agentId: string): DriveRequest | undefined {
+	try {
+		const r = JSON.parse(file.body) as DriveRequest;
+		if (r.version !== 1 || r.kind !== "drive-request" || r.agentId !== agentId) return undefined;
+		if (typeof r.from !== "string" || typeof r.id !== "string" || typeof r.path !== "string") return undefined;
+		if (r.node !== undefined && typeof r.node !== "string") return undefined;
+		return r;
+	} catch {
+		return undefined;
+	}
+}
+
+function parseDriveAnswer(file: MailFile): DriveAnswer | undefined {
+	try {
+		const a = JSON.parse(file.body) as DriveAnswer;
+		if (a.version !== 1 || a.kind !== "drive-file" || typeof a.request !== "string") return undefined;
+		if (a.served !== undefined && (typeof a.served.hash !== "string" || typeof a.served.nodeId !== "string"))
+			return undefined;
+		return a;
 	} catch {
 		return undefined;
 	}

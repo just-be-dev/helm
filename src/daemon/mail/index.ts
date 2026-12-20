@@ -13,6 +13,7 @@ import { ensureMachine } from "../../store/machine.ts";
 import type { DaemonPlugin } from "../context.ts";
 import { leaseService } from "../lease/gate.ts";
 import { supervisorOf } from "../supervisor/index.ts";
+import { remoteDrive } from "../transfer/gate.ts";
 import { handoverMoves, mailDeliverer, setMailService } from "./gate.ts";
 import { MailService } from "./service.ts";
 
@@ -45,6 +46,10 @@ export function mailPlugin(options: MailPluginOptions = {}): DaemonPlugin {
 			},
 			publish: (event) => {
 				ctx.publish(event);
+			},
+			serveDrive: () => {
+				const drive = remoteDrive(ctx);
+				return drive ? (agentId, path, node) => drive.serve(agentId, path, node) : undefined;
 			},
 		});
 		setMailService(ctx, service);

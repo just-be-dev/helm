@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { ensureMachine } from "../../store/machine.ts";
 import type { DaemonPlugin } from "../context.ts";
 import { leaseService } from "../lease/gate.ts";
+import { mailService } from "../mail/gate.ts";
+import { setRemoteDrive } from "./gate.ts";
 import { SidecarBuilder } from "./build.ts";
 import { TransferService } from "./service.ts";
 import { checkoutRoot, ProcessSidecar, resolveSidecarBinary, type Sidecar } from "./sidecar.ts";
@@ -78,6 +80,15 @@ export function transferPlugin(options: TransferPluginOptions = {}): DaemonPlugi
 			},
 			...(options.pollMs !== undefined ? { pollMs: options.pollMs } : {}),
 			...(options.local ? { addrHints: true } : {}),
+			drivePath: (agentId) => ctx.store.agentPaths(agentId).drive,
+			holderOf: (agentId) => {
+				const view = leaseService(ctx)?.view(agentId);
+				return view?.role === "viewer" && view.lease && !view.lease.released ? view.lease.holder : undefined;
+			},
+			askDrive: () => {
+				const mail = mailService(ctx);
+				return mail ? (agentId, holder, path, node) => mail.askDrive(agentId, holder, path, node) : undefined;
+			},
 		});
 
 		ctx.handlers.register("transfer.send", async (params) => {
@@ -92,10 +103,17 @@ export function transferPlugin(options: TransferPluginOptions = {}): DaemonPlugi
 			offer: await service.accept(params.id, params.replace ?? false),
 		}));
 		ctx.handlers.register("transfer.reject", async (params) => ({ offer: await service.reject(params.id) }));
+		ctx.handlers.register("transfer.fetch", (params) => service.fetchDrive(params.agent, params.path));
+		setRemoteDrive(ctx, {
+			holder: (agentId) => service.driveHolder(agentId),
+			fetch: async (agentId, path) => (await service.fetchDrive(agentId, path)).path,
+			serve: (agentId, path, node) => service.serveDrive(agentId, path, node),
+		});
 
 		service.start();
 		options.onService?.(service);
 		return async () => {
+			setRemoteDrive(ctx, undefined);
 			options.onService?.(undefined);
 			await service.stop();
 		};
