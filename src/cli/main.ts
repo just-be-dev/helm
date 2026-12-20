@@ -35,6 +35,7 @@
  *   helm network retry [thread] [--json]
  *   helm state init [--remote url] | clone <url> [--force] | status | sync [--json]
  *   helm machines [list] | rename <name…> | purge <machine> [--json]
+ *   helm send <path> <machine> | inbox [--all] | accept <id> [--replace] | dismiss <id> [--json]
  *   helm agent handover <agent> --to <machine> [--interrupt] [--timeout s] [--json]
  *   helm agent acquire <agent> [--force] [--json]
  *   helm lease [status] [agent] [--no-fetch] [--json]
@@ -90,6 +91,7 @@ import { doctorCommand } from "./doctor.ts";
 import { ACQUIRE_USAGE, acquireCommand, HANDOVER_USAGE, handoverCommand, leaseCommand } from "./handover.ts";
 import { CliError, type CliIO, processIO } from "./io.ts";
 import { machinesCommand } from "./machines.ts";
+import { acceptCommand, dismissCommand, inboxCommand, isTransferSend, sendFileCommand } from "./transfer.ts";
 import { UPDATE_USAGE, updateCommand } from "./update.ts";
 import { openCommand } from "./open.ts";
 import { profileCommand } from "./profiles.ts";
@@ -191,6 +193,11 @@ Usage:
   helm state status|sync        where it stands / commit, merge the remote's changes, push
   helm machines [list]          machines Helm knows of (this one, lease holders, profile policies)
   helm machines rename <name>   rename this machine (its id stays) / purge <machine>: forget another
+  helm send <path> <machine>    offer a file or directory to another machine (peer to peer; a path with a /;
+                                a directory under ~/.helm/voices/ goes as a voice)
+  helm inbox [--all]            offers waiting here (--all: every transfer, both ways)
+  helm accept <id> [--replace]  fetch an offer (voices land in ~/.helm/voices/, the rest in ~/.helm/inbox/)
+  helm dismiss <id>             reject an offer
   helm agent handover <agent> --to <machine>
                                 release an agent here for another machine [--interrupt] [--timeout s]
   helm agent acquire <agent>    take an agent on this machine (asks a live holder to hand it over) [--force: its holder's lease expired]
@@ -343,6 +350,9 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	],
 	profile: ["name", "description", "id", "default", "api-key", "clear", "allow", "local-only", "any"],
 	machines: [],
+	inbox: ["all"],
+	accept: ["replace"],
+	dismiss: [],
 	lease: ["no-fetch", "all"],
 	secrets: ["scope"],
 	threads: ["state", "all"],
@@ -548,6 +558,10 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 	// `helm -- <pi args>`: everything after -- goes to pi.
 	const dashDash = argv.indexOf("--");
 	if (dashDash === 0) return openDispatch(io, argv.slice(1));
+	if (argv[0] === "send" && isTransferSend(argv.slice(1))) {
+		const [path, to] = argv.slice(1).filter((a) => !a.startsWith("-")) as [string, string];
+		return sendFileCommand(io, path, to, { json: argv.includes("--json") });
+	}
 	if (argv[0] === "send") return send(io, argv.slice(1));
 
 	let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>;
@@ -730,6 +744,15 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			const [action, ...args] = rest;
 			return machinesCommand(io, action, args, { json });
 		}
+		case "inbox":
+			expectArgs(rest, 0, "helm inbox [--all] [--json]");
+			return inboxCommand(io, { json, all });
+		case "accept":
+			if (rest.length !== 1) throw new CliError("usage: helm accept <transfer id> [--replace] [--json]");
+			return acceptCommand(io, rest[0] as string, { json, replace: values.replace === true });
+		case "dismiss":
+			if (rest.length !== 1) throw new CliError("usage: helm dismiss <transfer id> [--json]");
+			return dismissCommand(io, rest[0] as string, { json });
 		case "lease":
 			return leaseCommand(io, rest, { json, noFetch: values["no-fetch"] === true, all: values.all === true });
 		case "secrets": {

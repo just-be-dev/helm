@@ -211,6 +211,10 @@ pub struct HelmEvent {
     pub comment: Option<ArtifactComment>,
     /// `thread.progress`: the thread's new progress line.
     pub progress: Option<crate::protocol::ThreadProgress>,
+    /// `transfer.changed`: `in` (an offer to this machine) or `out`.
+    pub direction: Option<String>,
+    /// `transfer.changed`: the offer (`TransferOffer`); the app reads its id and status.
+    pub offer: Option<serde_json::Value>,
 }
 
 // ---------------------------------------------------------------- artifacts (src/protocol/artifacts.ts)

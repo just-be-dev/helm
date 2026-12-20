@@ -5245,6 +5245,7 @@
 				"work.changed",
 				"review.changed",
 				"network.changed",
+				"transfer.changed",
 				"artifact.published",
 				"artifact.preview",
 				"artifact.comment",
@@ -7482,6 +7483,9 @@
 				},
 				"createdAt": {
 					"type": "string"
+				},
+				"irohNodeId": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -7501,6 +7505,271 @@
 			},
 			"required": [
 				"machine"
+			],
+			"additionalProperties": true
+		},
+		"TransferKind": {
+			"type": "string",
+			"enum": [
+				"voice",
+				"file",
+				"dir"
+			]
+		},
+		"TransferSendParams": {
+			"type": "object",
+			"properties": {
+				"path": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/TransferKind"
+				}
+			},
+			"required": [
+				"path",
+				"to"
+			],
+			"additionalProperties": true
+		},
+		"TransferFile": {
+			"type": "object",
+			"properties": {
+				"path": {
+					"type": "string"
+				},
+				"size": {
+					"type": "number"
+				},
+				"hash": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"path",
+				"size",
+				"hash"
+			],
+			"additionalProperties": true
+		},
+		"TransferStatus": {
+			"type": "string",
+			"enum": [
+				"offered",
+				"accepted",
+				"received",
+				"rejected",
+				"failed"
+			]
+		},
+		"TransferOffer": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"from": {
+					"type": "string"
+				},
+				"fromName": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/TransferKind"
+				},
+				"name": {
+					"type": "string"
+				},
+				"root": {
+					"type": "string"
+				},
+				"format": {
+					"type": "string",
+					"enum": [
+						"raw",
+						"hashseq"
+					]
+				},
+				"size": {
+					"type": "number"
+				},
+				"files": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/TransferFile"
+					}
+				},
+				"fromNode": {
+					"type": "string"
+				},
+				"fromAddrs": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"created": {
+					"type": "string"
+				},
+				"expires": {
+					"type": "string"
+				},
+				"status": {
+					"$ref": "#/$defs/TransferStatus"
+				},
+				"updated": {
+					"type": "string"
+				},
+				"acceptNode": {
+					"type": "string"
+				},
+				"landedAt": {
+					"type": "string"
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"from",
+				"to",
+				"kind",
+				"name",
+				"root",
+				"format",
+				"size",
+				"files",
+				"fromNode",
+				"created",
+				"expires",
+				"status"
+			],
+			"additionalProperties": true
+		},
+		"TransferSendResult": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"offer": {
+					"$ref": "#/$defs/TransferOffer"
+				}
+			},
+			"required": [
+				"id",
+				"offer"
+			],
+			"additionalProperties": true
+		},
+		"TransferDirection": {
+			"type": "string",
+			"enum": [
+				"in",
+				"out"
+			]
+		},
+		"TransferListParams": {
+			"type": "object",
+			"properties": {
+				"direction": {
+					"$ref": "#/$defs/TransferDirection"
+				},
+				"status": {
+					"$ref": "#/$defs/TransferStatus"
+				}
+			},
+			"additionalProperties": true
+		},
+		"TransferEntry": {
+			"type": "object",
+			"properties": {
+				"direction": {
+					"$ref": "#/$defs/TransferDirection"
+				},
+				"offer": {
+					"$ref": "#/$defs/TransferOffer"
+				}
+			},
+			"required": [
+				"direction",
+				"offer"
+			],
+			"additionalProperties": true
+		},
+		"TransferListResult": {
+			"type": "object",
+			"properties": {
+				"transfers": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/TransferEntry"
+					}
+				},
+				"sidecar": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"transfers"
+			],
+			"additionalProperties": true
+		},
+		"TransferAcceptParams": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"replace": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"TransferAcceptResult": {
+			"type": "object",
+			"properties": {
+				"offer": {
+					"$ref": "#/$defs/TransferOffer"
+				}
+			},
+			"required": [
+				"offer"
+			],
+			"additionalProperties": true
+		},
+		"TransferRejectParams": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id"
+			],
+			"additionalProperties": true
+		},
+		"TransferRejectResult": {
+			"type": "object",
+			"properties": {
+				"offer": {
+					"$ref": "#/$defs/TransferOffer"
+				}
+			},
+			"required": [
+				"offer"
 			],
 			"additionalProperties": true
 		},
@@ -14736,6 +15005,70 @@
 					],
 					"additionalProperties": true
 				},
+				"transfer.send": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TransferSendParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TransferSendResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"transfer.list": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TransferListParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TransferListResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"transfer.accept": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TransferAcceptParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TransferAcceptResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"transfer.reject": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TransferRejectParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TransferRejectResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"update.status": {
 					"type": "object",
 					"properties": {
@@ -15762,6 +16095,10 @@
 				"activity.subscribe",
 				"activity.unsubscribe",
 				"machine.get",
+				"transfer.send",
+				"transfer.list",
+				"transfer.accept",
+				"transfer.reject",
 				"update.status",
 				"update.run",
 				"update.set",
@@ -17011,6 +17348,47 @@
 			],
 			"additionalProperties": true
 		},
+		"TransferChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"transfer.changed"
+					]
+				},
+				"direction": {
+					"$ref": "#/$defs/TransferDirection"
+				},
+				"offer": {
+					"$ref": "#/$defs/TransferOffer"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"type",
+				"direction",
+				"offer",
+				"text"
+			],
+			"additionalProperties": true
+		},
 		"ArtifactPublishedEvent": {
 			"type": "object",
 			"properties": {
@@ -17433,6 +17811,9 @@
 				},
 				{
 					"$ref": "#/$defs/NetworkChangedEvent"
+				},
+				{
+					"$ref": "#/$defs/TransferChangedEvent"
 				},
 				{
 					"$ref": "#/$defs/ArtifactPublishedEvent"

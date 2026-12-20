@@ -36,6 +36,7 @@ import {
 import { NetworkStatus } from "./network.ts";
 import { MutableStruct } from "./schema.ts";
 import { Task } from "./tasks.ts";
+import { TransferDirection, TransferOffer } from "./transfer.ts";
 
 const EventBase = MutableStruct({
 	seq: Schema.Finite,
@@ -570,6 +571,20 @@ export const NetworkChangedEvent = MutableStruct({
 export interface NetworkChangedEvent extends Schema.Schema.Type<typeof NetworkChangedEvent> {}
 
 /**
+ * A machine-to-machine transfer changed (DESIGN.md "Machine-to-machine transfer"): an offer arrived
+ * (`direction: "in"`, `status: "offered"`), was accepted, landed, failed or was dismissed.
+ */
+export const TransferChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("transfer.changed"),
+	direction: TransferDirection,
+	offer: TransferOffer,
+	/** One line for the feed ("retro sent voice me (3 files, 48 MB)"). */
+	text: Schema.String,
+}).annotate({ identifier: "TransferChangedEvent" });
+export interface TransferChangedEvent extends Schema.Schema.Type<typeof TransferChangedEvent> {}
+
+/**
  * The user answered an MCP elicitation's needs-you item (`DigestItem.elicitation`); the waiting
  * thread's transport turns it into the server's `ElicitResult`.
  */
@@ -612,6 +627,7 @@ export const HelmEvent = Schema.Union([
 	WorkChangedEvent,
 	ReviewChangedEvent,
 	NetworkChangedEvent,
+	TransferChangedEvent,
 	ArtifactPublishedEvent,
 	ArtifactPreviewEvent,
 	ArtifactCommentEvent,
@@ -655,6 +671,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"work.changed",
 	"review.changed",
 	"network.changed",
+	"transfer.changed",
 	"artifact.published",
 	"artifact.preview",
 	"artifact.comment",

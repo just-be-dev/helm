@@ -853,6 +853,45 @@ publishes them as its own `agent.reply`, so Orchestrator there shows the message
 with two local helmds and a bare repo at a 100 ms poll: delivered in ~0.5 s, the reply on the viewer
 in ~1.4 s; at the default 4 s poll, expect up to ~4 s each way plus the push and fetch.
 
+*Machine-to-machine transfer* (`src/daemon/transfer/`, `sidecar/`). Files move between machines
+peer to peer over [iroh](https://iroh.computer) (QUIC, hole punching, n0's public relays as the
+fallback), never through the state repo, and with no Tailscale or SSH. The data plane is
+`helm-iroh`, a Rust sidecar (iroh 1.0.0, iroh-blobs 0.105.0, pinned in `sidecar/Cargo.lock`)
+that helmd spawns and supervises (restart with backoff) and talks to over stdio, one JSON object
+per line: `import(path) -> {hash, format, size, files}` (a directory becomes a `hashseq`: a
+manifest blob of `[{path, size, hash}]` followed by every file, so the receiver can verify and
+resume per file), `fetch(nodeId, hash, format, dest[, addrs])` (resumable: blobs already in the
+local store are not fetched again), `status`, and `allow(nodeIds)`. Its secret key is
+`~/.helm/iroh/secret.key` (its node id is stable) and its store `~/.helm/iroh/blobs/`. It serves
+only node ids on the allowlist, which lives in memory and helmd sets at every start: the
+`irohNodeId` of every other machine record, plus the `acceptNode` of each open offer it sent.
+Other connections are refused before a byte is read; peers can read blobs, never push them. The
+sidecar starts lazily, once the home has a state remote (or on the first send or accept), and
+helmd publishes its node id in this machine's record (`machine.json`, then the state repo).
+helmd running from a checkout builds the binary itself (`mise run sidecar:build`, the Rust
+toolchain mise pins) when it is missing or older than `sidecar/`'s sources, as after an
+auto-update pull, and restarts the sidecar once no fetch runs; a failed build is retried after
+an hour (`run/helm-iroh-build.log`). Linux machines build it the same way, on the machine. The
+sidecar needs no change for remote Drive reads (a later `transfer.fetch`): those are imports on
+the holder and fetches on the reader.
+
+The control plane uses the same refs as forwarded messages: an offer is a JSON file in the
+receiver's `transfers/<machineId>` branch on the state remote (`TransferOffer`: id, from, to,
+`kind` `voice`, `dir` or `file`, name, root hash, format, files, size, the sender's node id and
+expiry, 7 days). `transfer.send` imports the path, records the offer in `run/transfers.json`
+(machine-local), and pushes it. Each helmd polls its own box and the boxes it sent to with one
+`git ls-remote` (every 10 s while the state remote is shared, and right after a send or an
+accept); a new offer becomes a `transfer.changed` event (direction `in`, text "alpha sent voice
+me (3 files, 48 MB)"). `transfer.accept` writes `accepted` with its own node id (`acceptNode`)
+into the offer, so the sender allows it at its next poll even before the machine records sync,
+then fetches with retries (1 s to 30 s backoff, about a minute in all) into a staging dir and moves it into place: a `voice` to
+`~/.helm/voices/<name>/` (refused when it exists unless `replace`; replaced only after the fetch
+succeeded), anything else to `~/.helm/inbox/<from>/<id>/<name>`. The outcome (`received` with
+`landedAt`, or `failed` with the error) goes back into the offer; the sender reports it as its
+own `transfer.changed` (direction `out`) and removes ended offers from the box.
+`transfer.reject` marks it `rejected` without fetching. `transfer.list` reads the ledger and the
+sidecar's state.
+
 *Handover requests* ("Switch here", `helm agent acquire` on a viewer). `handover.acquire` of an
 agent another machine holds with a live lease never takes it: it writes a `handover-request` file
 (`kind`, the requesting machine) into the agent's inbox and waits (`waitMs`, default 60 s). The

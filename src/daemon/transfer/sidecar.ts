@@ -1,0 +1,261 @@
+/**
+ * The `helm-iroh` sidecar (`sidecar/`, Rust): its stdio JSON-lines client and its supervisor.
+ *
+ * helmd starts one sidecar per machine with `--dir ~/.helm/iroh`, restarts it with backoff when it
+ * exits, and stops it on shutdown. Requests carry an id; replies come back with it, so fetches run
+ * concurrently with `status`. See `sidecar/src/main.rs` for the line protocol.
+ */
+
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { LineReader } from "../../protocol/jsonrpc.ts";
+import type { Logger } from "../log.ts";
+
+/** What `import` returns: a file is one raw blob, a directory a collection of its files. */
+export interface ImportResult {
+	hash: string;
+	format: "raw" | "hashseq";
+	size: number;
+	files: { path: string; size: number; hash: string }[];
+}
+
+export interface FetchParams {
+	nodeId: string;
+	hash: string;
+	format: "raw" | "hashseq";
+	/** A file (raw) or a directory (hashseq); its parent is created. */
+	dest: string;
+	/** Direct address hints (`ip:port`), for peers on this host (tests). */
+	addrs?: string[];
+}
+
+export interface FetchResult {
+	size: number;
+	/** Payload bytes that came over the network (0 when everything was here already). */
+	fetched: number;
+	files: { path: string; size: number; hash: string }[];
+}
+
+export interface SidecarStatus {
+	nodeId: string;
+	addrs: string[];
+	allowed: string[];
+	version: string;
+}
+
+/** The sidecar as the transfer service uses it; tests pass a fake. */
+export interface Sidecar {
+	/** Resolves once the sidecar is up (its node id). Rejects when it cannot start. */
+	ready(): Promise<string>;
+	/** The node id once known. */
+	nodeId(): string | undefined;
+	/** `ready`, `starting`, or why it is not running. */
+	state(): string;
+	import(path: string): Promise<ImportResult>;
+	fetch(params: FetchParams): Promise<FetchResult>;
+	status(): Promise<SidecarStatus>;
+	allow(nodeIds: string[]): Promise<void>;
+	stop(): Promise<void>;
+}
+
+/** Where `mise run sidecar:build` puts the binary in this checkout (release first). */
+export function sidecarBinaryCandidates(root = checkoutRoot()): string[] {
+	return [
+		join(root, "sidecar", "target", "release", "helm-iroh"),
+		join(root, "sidecar", "target", "debug", "helm-iroh"),
+	];
+}
+
+export function checkoutRoot(): string {
+	return fileURLToPath(new URL("../../../", import.meta.url)).replace(/\/$/, "");
+}
+
+/** `HELM_IROH_BIN`, else this checkout's release binary, else its debug one; undefined when none is built. */
+export function resolveSidecarBinary(env: NodeJS.ProcessEnv = process.env): string | undefined {
+	const override = env.HELM_IROH_BIN;
+	if (override) return override;
+	return sidecarBinaryCandidates().find((p) => existsSync(p));
+}
+
+export interface ProcessSidecarOptions {
+	binary: string;
+	/** `~/.helm/iroh`. */
+	dir: string;
+	/** No relays and no address lookup (loopback tests). */
+	local?: boolean;
+	log: Logger;
+	/** Restart after an unexpected exit (default true). */
+	restart?: boolean;
+}
+
+interface Pending {
+	resolve: (value: Record<string, unknown>) => void;
+	reject: (error: Error) => void;
+}
+
+const MAX_BACKOFF_MS = 60_000;
+
+/** The real sidecar: a supervised child process. */
+export class ProcessSidecar implements Sidecar {
+	private child: ChildProcessWithoutNullStreams | undefined;
+	private readonly pending = new Map<number, Pending>();
+	private nextId = 1;
+	private id: string | undefined;
+	private why = "starting";
+	private stopped = false;
+	private backoffMs = 1_000;
+	private restartTimer: NodeJS.Timeout | undefined;
+	private waiters: { resolve: (id: string) => void; reject: (e: Error) => void }[] = [];
+	private allowed: string[] | undefined;
+	/** Fetch progress by request id (bytes so far). */
+	readonly progress = new Map<number, number>();
+
+	private readonly options: ProcessSidecarOptions;
+
+	constructor(options: ProcessSidecarOptions) {
+		this.options = options;
+		this.spawn();
+	}
+
+	ready(): Promise<string> {
+		if (this.id && this.child) return Promise.resolve(this.id);
+		if (this.stopped) return Promise.reject(new Error("helm-iroh stopped"));
+		return new Promise((resolve, reject) => this.waiters.push({ resolve, reject }));
+	}
+
+	nodeId(): string | undefined {
+		return this.id;
+	}
+
+	state(): string {
+		return this.why;
+	}
+
+	private spawn(): void {
+		const args = ["--dir", this.options.dir, ...(this.options.local ? ["--local"] : [])];
+		const child = spawn(this.options.binary, args, { stdio: ["pipe", "pipe", "pipe"] });
+		this.child = child;
+		this.why = "starting";
+		const lines = new LineReader((line) => this.onLine(line));
+		child.stdout.on("data", (chunk: Buffer) => lines.push(chunk));
+		child.stderr.on("data", (chunk: Buffer) => {
+			const text = chunk.toString("utf8").trim();
+			if (text) this.options.log.debug(`helm-iroh: ${text.slice(0, 500)}`);
+		});
+		child.on("error", (error) => {
+			this.why = `cannot start helm-iroh: ${error.message}`;
+			this.options.log.warn(this.why);
+		});
+		child.on("exit", (code, signal) => {
+			if (this.child !== child) return;
+			this.child = undefined;
+			this.id = undefined;
+			const error = new Error(`helm-iroh exited (${signal ?? `code ${code}`})`);
+			for (const p of this.pending.values()) p.reject(error);
+			this.pending.clear();
+			if (this.stopped) return;
+			if (this.why === "starting" || this.why === "ready") this.why = error.message;
+			if (this.options.restart === false) {
+				for (const w of this.waiters.splice(0)) w.reject(error);
+				return;
+			}
+			this.options.log.warn(`${error.message}; restarting in ${Math.round(this.backoffMs / 1000)}s`);
+			this.restartTimer = setTimeout(() => {
+				this.restartTimer = undefined;
+				if (!this.stopped) this.spawn();
+			}, this.backoffMs);
+			this.restartTimer.unref();
+			this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
+		});
+	}
+
+	private onLine(line: string): void {
+		let msg: Record<string, unknown>;
+		try {
+			msg = JSON.parse(line) as Record<string, unknown>;
+		} catch {
+			this.options.log.warn(`helm-iroh: unreadable line ${line.slice(0, 200)}`);
+			return;
+		}
+		if (msg.event === "ready" && typeof msg.nodeId === "string") {
+			this.id = msg.nodeId;
+			this.why = "ready";
+			this.backoffMs = 1_000;
+			for (const w of this.waiters.splice(0)) w.resolve(msg.nodeId);
+			// A restarted sidecar starts with an empty allowlist: give it the last one again.
+			if (this.allowed) void this.allow(this.allowed).catch(() => {});
+			return;
+		}
+		if (msg.event === "error") {
+			this.why = `helm-iroh: ${String(msg.error)}`;
+			this.options.log.warn(this.why);
+			return;
+		}
+		if (msg.event === "progress") {
+			if (typeof msg.id === "number" && typeof msg.bytes === "number") this.progress.set(msg.id, msg.bytes);
+			return;
+		}
+		if (typeof msg.id !== "number") return;
+		const pending = this.pending.get(msg.id);
+		if (!pending) return;
+		this.pending.delete(msg.id);
+		this.progress.delete(msg.id);
+		if (msg.ok === true) pending.resolve(msg);
+		else pending.reject(new Error(typeof msg.error === "string" ? msg.error : "helm-iroh request failed"));
+	}
+
+	private async request(op: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+		await this.ready();
+		const child = this.child;
+		if (!child) throw new Error("helm-iroh is not running");
+		const id = this.nextId++;
+		return new Promise((resolve, reject) => {
+			this.pending.set(id, { resolve, reject });
+			child.stdin.write(`${JSON.stringify({ id, op, ...params })}\n`);
+		});
+	}
+
+	async import(path: string): Promise<ImportResult> {
+		// SAFETY: the sidecar's `import` reply has exactly these fields (sidecar/src/main.rs `import`).
+		return (await this.request("import", { path })) as unknown as ImportResult;
+	}
+
+	async fetch(params: FetchParams): Promise<FetchResult> {
+		// SAFETY: the sidecar's `fetch` reply has exactly these fields (sidecar/src/main.rs `fetch`).
+		return (await this.request("fetch", { ...params })) as unknown as FetchResult;
+	}
+
+	async status(): Promise<SidecarStatus> {
+		// SAFETY: the sidecar's `status` reply has exactly these fields (sidecar/src/main.rs `handle`).
+		return (await this.request("status")) as unknown as SidecarStatus;
+	}
+
+	async allow(nodeIds: string[]): Promise<void> {
+		this.allowed = [...nodeIds];
+		await this.request("allow", { nodeIds });
+	}
+
+	async stop(): Promise<void> {
+		this.stopped = true;
+		this.why = "stopped";
+		if (this.restartTimer) clearTimeout(this.restartTimer);
+		for (const w of this.waiters.splice(0)) w.reject(new Error("helm-iroh stopped"));
+		const child = this.child;
+		if (!child) return;
+		await new Promise<void>((resolve) => {
+			const timer = setTimeout(() => {
+				child.kill("SIGKILL");
+				resolve();
+			}, 3_000);
+			child.once("exit", () => {
+				clearTimeout(timer);
+				resolve();
+			});
+			// Closing stdin is the sidecar's signal to shut down cleanly (flushes the blob store).
+			child.stdin.end();
+		});
+		this.child = undefined;
+	}
+}

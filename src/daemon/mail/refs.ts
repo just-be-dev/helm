@@ -6,6 +6,8 @@
  *   Files `inbox/<agentId>/<mailId>.json`; whichever machine holds the agent takes them.
  * - `refs/heads/replies/<machineId>`: events for a machine (the replies to what it forwarded).
  *   Files `replies/<machineId>/<mailId>.json`.
+ * - `refs/heads/transfers/<machineId>`: file transfer offers to a machine (`daemon/transfer`).
+ *   Files `transfers/<machineId>/<transferId>.json`.
  *
  * Every write is a commit on the fetched tip pushed without force: a rejected push means another
  * machine wrote first (fetch and apply the change again). Fetched tips live under `refs/helm/…`.
@@ -14,12 +16,12 @@
 import { commitConfig, NETWORK_TIMEOUT_MS, runGit, type StateContext } from "../../state/git.ts";
 import { STATE_REMOTE } from "../../state/layout.ts";
 
-export type BoxKind = "inbox" | "replies";
+export type BoxKind = "inbox" | "replies" | "transfers";
 
 /** A mailbox: an agent's inbox or a machine's replies. */
 export interface Box {
 	kind: BoxKind;
-	/** The agent id (inbox) or machine id (replies). */
+	/** The agent id (inbox) or machine id (replies, transfers). */
 	owner: string;
 }
 

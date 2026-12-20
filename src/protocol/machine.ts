@@ -16,6 +16,11 @@ export const Machine = MutableStruct({
 	platform: Schema.String,
 	/** ISO timestamp. */
 	createdAt: Schema.String,
+	/**
+	 * The `helm-iroh` sidecar's node id (its public key), set once the sidecar has started here. Peers
+	 * read it from `machines/<id>.json` to know whom to serve (DESIGN.md "Machine-to-machine transfer").
+	 */
+	irohNodeId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "Machine" });
 export interface Machine extends Schema.Schema.Type<typeof Machine> {}
 

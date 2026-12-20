@@ -241,3 +241,11 @@ run = "./node_modules/.bin/alchemy deploy --stage prod"
 description = "Delete Helm's Cloudflare OAuth client"
 dir = "infra"
 run = "./node_modules/.bin/alchemy destroy --stage prod"
+
+[tasks."sidecar:build"]
+description = "Build helm-iroh (sidecar/, the transfer data plane) in release mode into sidecar/target/release/helm-iroh; helmd runs this itself when the binary is missing or stale"
+run = "HELM_CARGO_NO_SEED=1 HELM_CARGO_TARGET_DIR=\"$PWD/sidecar/target\" bash scripts/cargo.sh cargo build --release --locked --manifest-path sidecar/Cargo.toml"
+
+[tasks."sidecar:check"]
+description = "Clippy and format check of helm-iroh"
+run = "HELM_CARGO_NO_SEED=1 HELM_CARGO_TARGET_DIR=\"$PWD/sidecar/target\" bash scripts/cargo.sh sh -c 'cargo fmt --manifest-path sidecar/Cargo.toml --check && cargo clippy --manifest-path sidecar/Cargo.toml -- -D warnings'"
