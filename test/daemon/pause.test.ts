@@ -28,17 +28,26 @@ function received(world: FakePiWorld): string[] {
 	return world.children.flatMap((c) => c.received.map((m) => m.text));
 }
 
-/** Threads whose task says "steps" run five tool steps of 80ms each; everything else answers at once. */
+/** Threads whose task says "steps" run STEPS tool steps of 80ms each; everything else answers at once. */
 /** Long enough that a loaded machine cannot finish the run before the test pauses it. */
 const STEPS = 30;
 
-function stepWorld(): FakePiWorld {
+function stepWorld(hold?: (step: number) => Promise<void> | void): FakePiWorld {
 	return new FakePiWorld({
 		respond: ({ text, child }) =>
 			roleOf(child) === "thread" && text.includes("steps")
-				? { text: "all steps done", toolSteps: STEPS, delayMs: 80 }
+				? { text: "all steps done", toolSteps: STEPS, delayMs: 80, ...(hold ? { hold } : {}) }
 				: `ok: ${text.slice(0, 24)}`,
 	});
+}
+
+/** Holds the run at the end of its second tool step (step 1) until `release()`: the test acts mid-run. */
+function holdSecondStep(): { hold: (step: number) => Promise<void> | undefined; release: () => void } {
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	return { hold: (step) => (step === 1 ? held : undefined), release };
 }
 
 async function startThread(h: Harness, name: string, task: string): Promise<string> {
@@ -61,19 +70,21 @@ describe("thread pause (supervisor)", () => {
 	});
 
 	it("finishes the step in flight, then pauses; messages wait and go out after the resume note", async () => {
-		const world = stepWorld();
+		const second = holdSecondStep();
+		const world = stepWorld(second.hold);
 		h = await boot(home, { world });
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
 		await h.event("agent.reply", (e) => e.agentId === "board");
 		const id = await startThread(h, "Steps", "do the steps");
 		await waitFor(() => h!.ctx.store.getThread(id)?.state === "running");
 		const session = h.ctx.store.getThread(id)?.sessionFile ?? "";
-		await sleep(120); // inside the second step
+		await waitFor(() => world.toolSteps.get(session) === 1); // inside the second step, held
 
 		const result = await h.client.request("thread.pause", { threadId: id });
 		assert.equal(result.threads[0]?.state, "running", "still on its way to the boundary");
 		assert.equal(result.threads[0]?.pause?.reason, "user");
 		const stepsAtPause = world.toolSteps.get(session) ?? 0;
+		second.release();
 		const paused = await h.event("thread.state", (e) => e.threadId === id && e.state === "paused");
 		assert.equal(paused.pause?.reason, "user");
 		assert.equal(paused.pause?.midRun, true);
@@ -142,7 +153,8 @@ describe("restart = pause all, restart, resume", () => {
 	});
 
 	it("pauses running threads at their boundary, restarts, and resumes only the threads it paused", async () => {
-		const world = stepWorld();
+		const second = holdSecondStep();
+		const world = stepWorld(second.hold);
 		h = await boot(home, { world });
 		await h.client.request("agent.create", { name: "Board", purpose: "p", firstMessage: "hello" });
 		await h.event("agent.reply", (e) => e.agentId === "board");
@@ -152,7 +164,7 @@ describe("restart = pause all, restart, resume", () => {
 		const running = await startThread(h, "Steps", "do the steps");
 		await waitFor(() => h!.ctx.store.getThread(running)?.state === "running");
 		const session = h.ctx.store.getThread(running)?.sessionFile ?? "";
-		await sleep(30);
+		await waitFor(() => world.toolSteps.get(session) === 1); // inside the second step, held
 
 		const result = h.ctx.lifecycle.restart("test");
 		assert.equal(result.pending?.phase, "pausing");
@@ -162,6 +174,8 @@ describe("restart = pause all, restart, resume", () => {
 		assert.equal(restartStatusText(pausing.pending!, Date.parse(pausing.time)), "Restarting helmd: pausing 1 thread");
 		// A message to an idle agent waits on disk.
 		assert.equal((await h.client.request("agent.send", { agentId: "board", text: "later" })).delivery, "waiting");
+		// Only now may the run reach its boundary (helmd restarts at once after it).
+		second.release();
 
 		const paused = await h.event("thread.state", (e) => e.threadId === running && e.state === "paused");
 		assert.equal(paused.restart, "paused");

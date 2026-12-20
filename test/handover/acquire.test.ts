@@ -108,6 +108,14 @@ function stepWorld(): FakePiWorld {
 	});
 }
 
+/**
+ * Each case runs dozens of real git processes (state init, clones, pushes, a release and an acquire
+ * that sync the state repo): under a loaded full run that alone can pass the default 30 s.
+ */
+const GIT_HEAVY = { timeout: 120_000 };
+/** The same for a call: helmd syncs the state repo before it answers. */
+const SLOW = { timeoutMs: 90_000 };
+
 describe("handover.acquire", () => {
 	const dirs = tempHome("helm-acquire-");
 	const open: Harness[] = [];
@@ -217,13 +225,17 @@ describe("handover.acquire", () => {
 		);
 		writeFileSync(join(oldWorktree, "work.txt"), "half done\n");
 		await A.client.request("thread.send", { threadId: thread.id, text: "also this" });
-		const released = await A.client.request("handover.release", { agentId: "board", to: "beta", interrupt: true });
+		const released = await A.client.request(
+			"handover.release",
+			{ agentId: "board", to: "beta", interrupt: true },
+			SLOW,
+		);
 		assert.deepEqual(released.paused, [thread.id]);
 		assert.equal(released.pendingMessages, 1);
 		return { A, thread: thread.id, oldWorktree };
 	}
 
-	it("round trip: release on alpha, acquire on beta", async () => {
+	it("round trip: release on alpha, acquire on beta", GIT_HEAVY, async () => {
 		const m = await setup();
 		const projB = cloneOnBeta(m);
 		let nowB = new Date("2026-03-02T10:30:00Z");
@@ -231,7 +243,7 @@ describe("handover.acquire", () => {
 		const { A, thread: id, oldWorktree } = await releasedFromAlpha(m);
 		assert.equal(B.ctx.store.getAgent("board"), undefined, "beta has not pulled the agent yet");
 
-		const result = await B.client.request("handover.acquire", { agentId: "board" });
+		const result = await B.client.request("handover.acquire", { agentId: "board" }, SLOW);
 		assert.equal(result.from, "alpha");
 		assert.equal(result.to, "beta");
 		assert.equal(result.lease.role, "holder");
@@ -292,7 +304,7 @@ describe("handover.acquire", () => {
 		// beta holds it now: sends work here; alpha is a viewer.
 		const sent = await B.client.request("thread.send", { threadId: id, text: "next" });
 		assert.ok(sent.delivery);
-		await refused(B.client.request("handover.acquire", { agentId: "board" }), /already runs on this machine/);
+		await refused(B.client.request("handover.acquire", { agentId: "board" }, SLOW), /already runs on this machine/);
 	});
 
 	async function releasedToBeta(): Promise<{ m: Machines; B: Harness; id: string }> {
@@ -302,13 +314,13 @@ describe("handover.acquire", () => {
 		return { m, B, id };
 	}
 
-	it("refuses when the profile's policy does not allow this machine (lease untouched)", async () => {
+	it("refuses when the profile's policy does not allow this machine (lease untouched)", GIT_HEAVY, async () => {
 		const { m, B } = await releasedToBeta();
 		// Policy: the profile now allows alpha only. beta's checkout leaves the agent out; acquire refuses.
 		setPolicy(m.a.home, ["alpha"], {}, "work");
 		await stateSync(m.a);
 		const policy = await refused(
-			B.client.request("handover.acquire", { agentId: "board" }),
+			B.client.request("handover.acquire", { agentId: "board" }, SLOW),
 			/cannot run on this machine \(beta\)/,
 		);
 		assert.equal((policy.data as { reason: string }).reason, "policy");
@@ -318,7 +330,7 @@ describe("handover.acquire", () => {
 		assert.equal(B.ctx.store.getThread("board-agent"), undefined, "nothing of the agent runs on beta");
 	});
 
-	it("refuses when this machine is not ready for the profile (lease untouched)", async () => {
+	it("refuses when this machine is not ready for the profile (lease untouched)", GIT_HEAVY, async () => {
 		const { m, B } = await releasedToBeta();
 		// Readiness: allowed again, but the profile needs a secret provider and a login beta lacks.
 		setPolicy(
@@ -332,7 +344,7 @@ describe("handover.acquire", () => {
 		);
 		await stateSync(m.a);
 		const notReady = await refused(
-			B.client.request("handover.acquire", { agentId: "board" }),
+			B.client.request("handover.acquire", { agentId: "board" }, SLOW),
 			/not ready for the profile/,
 		);
 		const data = notReady.data as { reason: string; problems: string[] };
@@ -350,12 +362,12 @@ describe("handover.acquire", () => {
 		assert.equal(B.supervisor.isHandingOver("board"), false);
 	});
 
-	it("reports a project with no checkout here; its thread stays paused", async () => {
+	it("reports a project with no checkout here; its thread stays paused", GIT_HEAVY, async () => {
 		const { m, B, id } = await releasedToBeta();
 		// Ready, but no checkout of the project on beta (nothing mapped): taken, project reported, thread stays paused.
 		login(m.b, "work", "anthropic");
 		renameSync(m.projA, `${m.projA}-elsewhere`); // alpha's path is not on beta (one disk in this test)
-		const result = await B.client.request("handover.acquire", { agentId: "board" });
+		const result = await B.client.request("handover.acquire", { agentId: "board" }, SLOW);
 		assert.equal(result.lease.role, "holder");
 		assert.equal(result.project.status, "missing");
 		assert.equal(result.project.remote, REMOTE_ID);

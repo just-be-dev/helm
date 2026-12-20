@@ -150,16 +150,24 @@ export class HelmClient {
 		return () => set.delete(listener);
 	}
 
-	async request<M extends HelmMethod>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
+	/**
+	 * Call a method. `timeoutMs` overrides `requestTimeoutMs` for this call: for a method that waits on
+	 * purpose (`handover.acquire` waits up to its `waitMs` for another machine).
+	 */
+	async request<M extends HelmMethod>(
+		method: M,
+		params: ParamsOf<M>,
+		options: { timeoutMs?: number } = {},
+	): Promise<ResultOf<M>> {
 		if (this._status === "closed") throw new HelmError(ErrorCode.Unavailable, "client closed");
 		if (this._status !== "connected") await this.waitConnected();
 		try {
-			return (await this.rawRequest(method, params)) as ResultOf<M>;
+			return (await this.rawRequest(method, params, options.timeoutMs)) as ResultOf<M>;
 		} catch (error) {
 			// An older helmd knows Orchestrator's methods by their old names (`bridge.open`).
 			const legacy = legacyMethodName(method);
 			if (!legacy || !(error instanceof HelmError) || error.code !== ErrorCode.MethodNotFound) throw error;
-			return (await this.rawRequest(legacy, params)) as ResultOf<M>;
+			return (await this.rawRequest(legacy, params, options.timeoutMs)) as ResultOf<M>;
 		}
 	}
 
@@ -323,16 +331,19 @@ export class HelmClient {
 		for (const event of early ?? []) sub.deliver(event);
 	}
 
-	private rawRequest(method: string, params: unknown): Promise<unknown> {
+	private rawRequest(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
 		const socket = this.socket;
 		if (!socket || socket.destroyed)
 			return Promise.reject(new HelmError(ErrorCode.Unavailable, "not connected to helmd"));
 		const id = this.nextId++;
 		return new Promise((resolve, reject) => {
-			const timer = setTimeout(() => {
-				this.pending.delete(id);
-				reject(new HelmError(ErrorCode.Unavailable, `${method} timed out`));
-			}, this.options.requestTimeoutMs ?? 30_000);
+			const timer = setTimeout(
+				() => {
+					this.pending.delete(id);
+					reject(new HelmError(ErrorCode.Unavailable, `${method} timed out`));
+				},
+				timeoutMs ?? this.options.requestTimeoutMs ?? 30_000,
+			);
 			timer.unref();
 			this.pending.set(id, { resolve, reject, timer });
 			socket.write(encodeLine({ jsonrpc: "2.0", id, method, params }));
