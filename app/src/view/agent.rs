@@ -176,21 +176,15 @@ fn need_line(s: &App, k: &Kit, agent_id: &str, item: &crate::protocol::DigestIte
             .focusable(true)
             .w_full()
             .gap(8.0)
-            .px(6.0)
-            .py(3.0)
-            .radius(6.0)
-            .hover_fill(k.c.surface_raised_hover)
+            .center_y()
             .on_press(move |s: &mut App| s.open_need(&cid, &iid))
-            .child(
-                dot(if answered {
-                    k.c.success.icon
-                } else if muted {
-                    k.c.text_faint
-                } else {
-                    k.c.warning.icon
-                })
-                .mt(6.0),
-            )
+            .child(dot(if answered {
+                k.c.success.icon
+            } else if muted {
+                k.c.text_faint
+            } else {
+                k.c.warning.icon
+            }))
             .child(
                 text(item.text.clone()).font(k.ty.ui).color(if muted { k.c.text_muted } else { k.c.text_base }).wrap_anywhere().grow(1.0).shrink(),
             );
@@ -234,15 +228,21 @@ fn need_line(s: &App, k: &Kit, agent_id: &str, item: &crate::protocol::DigestIte
                 let now = needs::now();
                 let age = crate::activity::elapsed(item.parked_at.as_deref(), now);
                 let said = if age.is_empty() || age == "now" { "parked".to_string() } else { format!("parked {age}") };
-                line = line.child(text(said).font(k.ty.small).color(k.c.text_faint));
+                line = line.child(text(said).font(k.ty.small).color(k.c.text_faint).truncate().shrink());
             }
             line = line.child(text("Answer").font(k.ty.small_medium).color(k.c.text_accent));
             // Inline Park / Unpark beside the row's own click (a sibling, so it does not open the panel).
             let park = crate::feed::park_button(s, k, &format!("agent-need-{}", item.id), agent_id, &item.id, muted);
-            return row().w_full().gap(4.0).center_y().child(line.grow(1.0).shrink()).child(park);
+            return need_row(k).child(line.grow(1.0).shrink()).child(park);
         }
-        line
+        need_row(k).child(line.grow(1.0).shrink())
     }
+}
+
+/// The needs-you row's frame: the hover highlight covers the title, its actions and Park, which
+/// share one centred line.
+fn need_row(k: &Kit) -> El {
+    row().w_full().gap(4.0).center_y().px(6.0).py(3.0).radius(6.0).hover_fill(k.c.surface_raised_hover)
 }
 
 fn label(k: &Kit, t: &str) -> El {

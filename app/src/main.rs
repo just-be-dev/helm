@@ -392,6 +392,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("admiral-parked", sample::admiral_parked),
     scene("sidebar-marks", sample::sidebar_marks),
     scene("agent-parked", sample::agent_parked),
+    scene("agent-need-review", sample::agent_need_review),
     scene("thread-full", sample::thread_full),
     scene("thread-archived", sample::thread_archived),
     scene("thread-agent", sample::thread_agent),

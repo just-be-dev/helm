@@ -4866,6 +4866,20 @@ pub(crate) fn park(s: &mut App, agent_id: &str, item_id: &str, secs: i64) {
     agent.digest.needs_you.iter_mut().find(|i| i.id == item_id).expect("item").parked_at = Some(at);
 }
 
+/// The agent pane with a two-line needs-you item that has a task label and a review link: its
+/// label, Review, Answer and Park share one line inside the row.
+pub fn agent_need_review(s: &mut App) {
+    needs(s);
+    s.close_need();
+    let board = &mut s.status.as_mut().expect("status").agents[0];
+    board.digest.needs_you = serde_json::from_value(json!([
+        { "id": "n1", "text": "Merge the Telos CLI framework, shell runner and calculator example? CI is green and the diff is small.",
+          "threadId": "board-3", "link": "helm://review/board-3", "askedAt": "2026-11-24T17:00:00Z" }
+    ]))
+    .unwrap();
+    s.select(crate::state::View::Agent("board".into()));
+}
+
 /// The tray with one item parked: "2 need your call" counts the others and the parked one is not
 /// in the tray at all; it is on its agent's page, and a ring marks the agent's sidebar row.
 pub fn admiral_parked(s: &mut App) {
