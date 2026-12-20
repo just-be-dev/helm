@@ -2078,8 +2078,13 @@ pub fn agent_settings(s: &mut App) {
 
 /// A state remote is set: this machine is "Laptop"; Board runs on "retro", Ops here, Docs nobody.
 fn sample_leases(s: &mut App) {
-    s.leases.machine =
-        Some(crate::protocol::Machine { id: "laptop".into(), name: "Laptop".into(), platform: "darwin".into(), created_at: String::new() });
+    s.leases.machine = Some(crate::protocol::Machine {
+        id: "laptop".into(),
+        name: "Laptop".into(),
+        platform: "darwin".into(),
+        created_at: String::new(),
+        iroh_node_id: None,
+    });
     let beat = "2026-11-29T01:10:00.000Z";
     let status = serde_json::from_value(json!({
         "machine": "laptop", "mode": "shared",
