@@ -87,7 +87,7 @@ export function withoutGitRepoEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * auto-gc and no auto-maintenance. Otherwise a commit, fetch or merge in one of dozens of thread
  * worktrees (which share the main repository's object store) may start a detached
  * `git maintenance run --auto`, and many of those repacking one big store at once overload the machine.
- * helmd runs maintenance itself, once a day per repository, under one lock (`daemon/git-maintenance.ts`).
+ * helmd runs maintenance itself, once a day per repository, one repository at a time (`src/daemon/git-maintenance/`).
  */
 export const HELM_GIT_CONFIG: ReadonlyArray<readonly [key: string, value: string]> = [
 	["gc.auto", "0"],
