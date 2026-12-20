@@ -72,6 +72,7 @@ mod ribbon;
 mod run;
 mod sample;
 mod seen;
+mod services;
 mod settings;
 mod settings_models;
 mod sound;
@@ -406,6 +407,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact", sample::artifact),
     scene("review", sample::review).size(1600, 1000),
     scene("review-callstack", sample::review_callstack).size(1600, 1000),
+    scene("review-services", sample::review_services).size(1600, 1000),
     scene("review-refs", sample::review_refs).size(1600, 1000),
     scene("review-group", sample::review_group).size(1600, 1000),
     scene("review-diagram", sample::review_diagram).size(1600, 1000),
@@ -457,6 +459,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
     scene("artifact-node-comment", sample::artifact_node_comment).size(1600, 1100),
     scene("artifact-mermaid-diff", sample::artifact_mermaid_diff),
+    scene("artifact-services", sample::artifact_services),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),
     scene("artifact-decisions", sample::artifact_decisions),
     scene("artifact-decision-long-option", sample::artifact_decision_long_option),

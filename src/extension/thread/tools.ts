@@ -187,7 +187,7 @@ export const REVIEW_WRITING_GUIDANCE = `Writing the guide:
 
 Pick the visual by what changed, or none:
 - behavior along a code path (bug fix, new validation, changed control flow): a \`\`\`callstack diff [<scenario>] block, one per scenario: the calls as a tree (├── └── │), each row starting with + (added), - (removed) or a space (unchanged), an optional "# comment", and [[path#symbol]] on a row to make it a click to that function's hunk (helmd warns when a ref does not resolve); at most 12 rows;
-- a protocol across components: a sequenceDiagram;
+- a change that crosses processes (protocol, mail, sync; app ↔ helmd ↔ pi child ↔ store): a \`\`\`services [<scenario>] block: \`participant <id> "Label"\` lines (at most 5), then one message per line, \`<from> -> <to>: <label> [[path#symbol]]\` (\`-->\` for a reply), each followed by the state it changes as indented \`<participant>.<key>: <change>\` lines (\`store.tasks: +helm-12\`); the app numbers the messages and draws participant columns with the state beside each step; a message's ref makes it a click to its hunk; at most ~15 messages;
 - a data model: an erDiagram or a table;
 - a structure or flow that changes (a state machine, components, a data model): a \`\`\`mermaid diff block, the diagram once with each line starting with + (added), - (removed) or a space (unchanged); the app draws added nodes and edges green, removed ones red (edges dotted). Colours work in flowchart, stateDiagram-v2, classDiagram and erDiagram (edges only in flowcharts); to relabel a node, put it on its own -/+ lines;
 - refactors, docs, config, small changes: no visual. A plain list beats a diagram for a simple sequence.
