@@ -25,6 +25,7 @@ ALLOW = [
     ("artifact-diagram-wide-full", "group", ""),
     ("review-mermaid-diff", "group", ""),
     ("artifact-mermaid-diff", "group", ""),
+    ("artifact-services", "group", ""),  # its sequenceDiagram, scaled to fit the same way
     ("review-call-graph", "group", ""),
     ("artifact-diagram-alone", "figure", "*"),
     ("icon", "*", "*"),             # the icon scene is a drawing, not UI

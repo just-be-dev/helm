@@ -3161,18 +3161,50 @@ pub const DIFF_DOC: &str = "# Sessions move to Postgres\n\nThe in-memory cache g
 
 /// [`DIFF_DOC`] in the panel: the new store green, the cache red with dotted edges.
 pub fn artifact_mermaid_diff(s: &mut App) {
+    artifact_doc(s, DIFF_DOC);
+}
+
+/// A document with a ` ```services ` block: the steps of a thread's creation across processes.
+pub const SERVICES_DOC: &str = "# Threads get a worktree
+
+Creating a thread now makes its worktree before Pi starts.
+
+```services [Create a thread from the app]
+participant app \"Helm app\"
+participant helmd
+participant pi \"pi child\"
+participant store
+app -> helmd: thread.create(task)
+  store.tasks: +helm-12
+helmd -> helmd: ensureWorktree(helm-12)
+  helmd.worktrees: +helm-12
+helmd -> pi: spawn(task, worktree)
+pi --> helmd: ready
+  store.threads: helm-12 running
+helmd --> app: event thread.changed
+```
+
+A worktree that fails to build stops the thread before Pi starts.\n";
+
+/// [`SERVICES_DOC`] in the panel: the sequence diagram, numbered, and the table of state changes.
+pub fn artifact_services(s: &mut App) {
+    artifact_doc(s, SERVICES_DOC);
+}
+
+/// `doc` as the open artifact's markdown, expanded as the panel draws it.
+fn artifact_doc(s: &mut App, doc: &str) {
     artifact(s);
     let a = s.artifacts.known.get(&("board".into(), "checkout-sequence".into())).cloned().unwrap();
     let version = a.versions.last().cloned().unwrap();
     let mut p = crate::artifacts::Panel {
         target: Some(crate::artifacts::Target { agent_id: "board".into(), id: a.id.clone(), version: None }),
         kind: "markdown".into(),
-        text: Some(DIFF_DOC.into()),
+        text: Some(doc.into()),
         got: Some(crate::protocol::ArtifactGetResult {
             artifact: a,
             version,
             path: "~/.helm/agents/board/drive/artifacts/sessions/v1.md".into(),
-            text: Some(DIFF_DOC.into()),
+            text: Some(doc.into()),
         }),
         ..Default::default()
     };
@@ -4150,6 +4182,39 @@ pub fn review_callstack(s: &mut App) {
         "e2e/pages/checkout.ts#CheckoutPage.open": { "hunk": "e2e/pages/checkout.ts#9c0d1e2f", "line": 12, "endLine": 15 },
         "e2e/pages/checkout.ts#CheckoutPage.submit": { "hunk": "e2e/pages/checkout.ts#1a2b3c4d", "line": 41, "endLine": 52 },
         "e2e/helpers/frames.ts#waitForFrame": { "hunk": "e2e/helpers/frames.ts#5e6f7a8b", "line": 4, "endLine": 8 }
+    }))
+    .unwrap();
+}
+
+/// A change across processes as a ` ```services ` block in the overview: participant columns,
+/// numbered messages with arrows, the state each one changes beside it; the first message has a
+/// resolved ref (a click goes to its hunk).
+pub fn review_services(s: &mut App) {
+    review_open(s, crate::review::Step::Overview);
+    let Some(g) = s.review.as_mut().and_then(|r| r.got.as_mut()).map(|got| &mut got.guide) else { return };
+    g.overview = [
+        "Before: the app created a thread and helmd started Pi in the main checkout. After: helmd makes the thread's worktree first, and Pi starts inside it.",
+        "",
+        "```services [Create a thread from the app]",
+        "participant app \"Helm app\"",
+        "participant helmd",
+        "participant pi \"pi child\"",
+        "participant store \"state repo\"",
+        "app -> helmd: thread.create(task) [[src/daemon/threads.ts#createThread]]",
+        "  store.tasks: +helm-12",
+        "helmd -> helmd: ensureWorktree(helm-12) [[src/daemon/worktree.ts#ensureWorktree]]",
+        "  helmd.worktrees: +helm-12 (branch helm/helm-12)",
+        "helmd -> pi: spawn(task, worktree)",
+        "pi --> helmd: ready",
+        "  store.threads: helm-12 running",
+        "helmd --> app: event thread.changed",
+        "```",
+        "",
+        "Decided: a worktree that fails stops the thread before Pi starts, because Pi in the main checkout would edit the user's files.",
+    ]
+    .join("\n");
+    g.refs = serde_json::from_value(json!({
+        "src/daemon/threads.ts#createThread": { "hunk": "src/daemon/threads.ts#9c0d1e2f", "line": 40, "endLine": 71 }
     }))
     .unwrap();
 }

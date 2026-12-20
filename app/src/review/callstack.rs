@@ -44,13 +44,15 @@ pub struct Block {
     pub rows: Vec<Row>,
 }
 
-/// A piece of a guide's markdown: text (a byte range of the source), a callstack block, or a
-/// `mermaid diff` block as the plain mermaid fence it draws ([`crate::mermaid_diff`]).
+/// A piece of a guide's markdown: text (a byte range of the source), a callstack block, a
+/// `mermaid diff` block as the plain mermaid fence it draws ([`crate::mermaid_diff`]), or a
+/// `services` block ([`crate::services`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
     Text(Range<usize>),
     Callstack(Block),
     Diagram(String),
+    Services(crate::services::Block),
 }
 
 /// A fence line's marker (its char and length) and info string.
@@ -109,7 +111,7 @@ pub fn parse_row(line: &str, diff: bool) -> Option<Row> {
     Some(Row { mark, text, comment, refs })
 }
 
-/// `md` split around its callstack and `mermaid diff` blocks; fences of other languages stay
+/// `md` split around its callstack, `mermaid diff` and `services` blocks; fences of other languages stay
 /// text, whole. An unclosed fence runs to the end.
 pub fn split(md: &str) -> Vec<Piece> {
     let mut out = Vec::new();
@@ -131,7 +133,8 @@ pub fn split(md: &str) -> Vec<Piece> {
             body.push(l);
         }
         let diagram = crate::mermaid_diff::is_diff_info(info);
-        if head.is_none() && !diagram {
+        let services = crate::services::header(info);
+        if head.is_none() && !diagram && services.is_none() {
             continue;
         }
         if start > text_from && !md[text_from..start].trim().is_empty() {
@@ -139,6 +142,7 @@ pub fn split(md: &str) -> Vec<Piece> {
         }
         out.push(match head {
             Some((title, diff)) => Piece::Callstack(Block { title, diff, rows: body.iter().filter_map(|l| parse_row(l, diff)).collect() }),
+            None if services.is_some() => Piece::Services(crate::services::parse(services.flatten(), &body)),
             None => {
                 let marker: String = std::iter::repeat_n(c, n.max(3)).collect();
                 Piece::Diagram(format!("{marker}mermaid\n{}\n{marker}\n", crate::mermaid_diff::expand(&body.join("\n"))))
@@ -209,7 +213,8 @@ pub fn view(k: &Kit, b: &Block, refs: &BTreeMap<String, ReviewSymbolRef>, key: &
 
 /// A guide text drawn: markdown (its diagrams zoomable, `scope` keeping them apart) with its
 /// `[[ref]]`s as links to their hunks ([`super::prose`]), its callstack blocks drawn as
-/// [`view`]s and its `mermaid diff` blocks as their diagrams, in place. `found`: find's highlights, by source range.
+/// [`view`]s, its `mermaid diff` blocks as their diagrams and its `services` blocks as
+/// [`crate::services::view`]s, in place. `found`: find's highlights, by source range.
 pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str, found: Vec<(Vec<Range<usize>>, Highlight)>) -> El {
     let pieces = split(src);
     let empty = BTreeMap::new();
@@ -247,6 +252,7 @@ pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str
             Piece::Text(range) => md(range, &format!("{scope}{i}-")),
             Piece::Callstack(b) => view(k, &b, refs, &format!("{scope}callstack-{i}")),
             Piece::Diagram(d) => draw(crate::links::markdown(d), &format!("{scope}{i}-")),
+            Piece::Services(b) => crate::services::view(k, &b, refs, &format!("{scope}services-{i}")),
         });
     }
     c
@@ -294,6 +300,15 @@ mod tests {
         assert!(d.starts_with("````mermaid\nflowchart LR\nA --> B\nstyle A ") && d.ends_with("\n````\n"), "{d}");
         let Piece::Text(r) = &pieces[2] else { panic!() };
         assert_eq!(&md[r.clone()], "After.\n```mermaid\ngraph LR\n```\n", "a plain mermaid fence stays text");
+    }
+
+    #[test]
+    fn split_reads_a_services_block() {
+        let md = "Before.\n```services [S]\nparticipant a\na -> a: x\n```\nAfter.";
+        let pieces = split(md);
+        assert_eq!(pieces.len(), 3, "{pieces:?}");
+        let Piece::Services(b) = &pieces[1] else { panic!("{pieces:?}") };
+        assert_eq!((b.title.as_deref(), b.messages.len()), (Some("S"), 1));
     }
 
     #[test]

@@ -145,8 +145,8 @@ pub struct Panel {
     pub file: Option<OutputFile>,
     /// `markdown`, `html`, `svg`, `mermaid`, `image` or `text`.
     pub kind: String,
-    /// What the panel draws. A markdown document's ` ```mermaid diff ` blocks are already
-    /// expanded here ([`crate::mermaid_diff::expand_doc`]), so find, comments and decisions all
+    /// What the panel draws. A markdown document's ` ```mermaid diff ` and ` ```services ` blocks
+    /// are already expanded here ([`crate::mermaid_diff::expand_doc`], [`crate::services::expand_doc`]), so find, comments and decisions all
     /// count bytes in the text drawn.
     pub text: Option<String>,
     /// The document as written, when it differs from `text`: what the Source view shows.
@@ -181,20 +181,27 @@ pub struct Panel {
 }
 
 impl Panel {
-    /// A markdown document's `text` with its `mermaid diff` blocks expanded, keeping what was
-    /// written in `written`; called whenever `text` is loaded.
+    /// A markdown document's `text` with its `mermaid diff` and `services` blocks expanded,
+    /// keeping what was written in `written`; called whenever `text` is loaded.
     pub fn drawn(&mut self) {
         self.written = None;
         if self.kind != "markdown" {
             return;
         }
         let Some(t) = self.text.take() else { return };
-        self.text = Some(match crate::mermaid_diff::expand_doc(&t) {
-            std::borrow::Cow::Owned(d) => {
+        let diagrams = crate::mermaid_diff::expand_doc(&t);
+        let owned = |c: std::borrow::Cow<'_, str>| match c {
+            std::borrow::Cow::Owned(d) => Some(d),
+            std::borrow::Cow::Borrowed(_) => None,
+        };
+        let services = owned(crate::services::expand_doc(&diagrams));
+        let drawn = services.or_else(|| owned(diagrams));
+        self.text = Some(match drawn {
+            Some(d) => {
                 self.written = Some(t);
                 d
             }
-            std::borrow::Cow::Borrowed(_) => t,
+            None => t,
         });
     }
 
