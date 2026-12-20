@@ -60,7 +60,8 @@ pub type Job<S> = Box<dyn FnOnce(&mut S, &mut Tx) + Send>;
 pub type ToUi<S> = Arc<dyn Fn(Job<S>) + Send + Sync>;
 type Callback<S> = Box<dyn FnOnce(&mut S, &mut Tx, Reply) + Send>;
 
-/// Where helmd lives: `HELM_SOCKET`, else `$HELM_HOME/run/helm.sock`, `HELM_HOME` defaulting to `~/.helm`.
+/// Where helmd lives: `HELM_SOCKET`, else `$HELM_HOME/run/helm.sock` (a short path in `/tmp` when that
+/// is too long for a socket), `HELM_HOME` defaulting to `~/.helm`.
 #[derive(Clone, Debug)]
 pub struct HelmPaths {
     pub socket: PathBuf,
@@ -85,7 +86,12 @@ impl HelmPaths {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".helm"));
         let run = home.join("run");
-        let socket = std::env::var_os("HELM_SOCKET").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| run.join("helm.sock"));
+        // A HELM_HOME too long for a socket path puts helmd's in /tmp, as `socketPath` in
+        // src/store/paths.ts does.
+        let socket = std::env::var_os("HELM_SOCKET")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| crate::unix_socket::path(&run, "helm.sock"));
         HelmPaths {
             stopped: run.join("stopped"),
             pid: run.join("helmd.pid"),

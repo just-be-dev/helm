@@ -28,6 +28,7 @@ import { type HelmConfig, MAX_PENDING_COMMITS, MAX_PENDING_FILES, type PendingCh
 import { withoutGitRepoEnv } from "../../protocol/env.ts";
 import type { DevReloadEvent, ReloadParts } from "../../protocol/events.ts";
 import { loadConfig } from "../../store/config.ts";
+import { socketPath } from "../../store/paths.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import {
 	changedFiles,
@@ -339,7 +340,7 @@ export class LiveReload {
 	private isAppsHelmd(): boolean {
 		const appHome = resolve(this.options.appHome ?? join(homedir(), ".helm"));
 		const { home, socket } = this.ctx.paths;
-		return resolve(home) === appHome && resolve(socket) === join(appHome, "run", "helm.sock");
+		return resolve(home) === appHome && resolve(socket) === socketPath(join(appHome, "run"), "helm.sock");
 	}
 
 	private async installApp(

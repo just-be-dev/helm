@@ -38,6 +38,12 @@ pub const HOST_FLAG: &str = "--pty-host";
 const HOST_NAME: &str = "helm-pty-host";
 /// The socket's name in the run's result directory.
 pub const SOCKET: &str = "pty.sock";
+
+/// Where the host of the run in `dir` listens: `dir/pty.sock`, or a short path in `/tmp` when
+/// that is too long for a Unix socket ([`crate::unix_socket::path`]).
+pub fn socket_path(dir: &Path) -> PathBuf {
+    crate::unix_socket::path(dir, SOCKET)
+}
 /// Output the host keeps for an app that attaches later.
 const SCROLLBACK: usize = 4 << 20;
 /// How long a new run waits for its host's socket.
@@ -131,8 +137,12 @@ pub fn host_main() -> i32 {
             return 2;
         }
     };
-    let sock = spec.result.join(SOCKET);
+    let sock = socket_path(&spec.result);
     let _ = std::fs::remove_file(&sock);
+    if let Err(e) = crate::unix_socket::ensure_dir(&sock) {
+        eprintln!("helm-pty-host: {e}");
+        return 1;
+    }
     let listener = match UnixListener::bind(&sock) {
         Ok(l) => l,
         Err(e) => {
@@ -299,8 +309,7 @@ pub fn launch(spec: &Spec<'_>, on_event: impl Fn(Event) + Send + Sync + 'static)
         env: spec.env.to_vec(),
     };
     let json = serde_json::to_vec(&host).map_err(|e| e.to_string())?;
-    let sock = dir.join(SOCKET);
-    let _ = std::fs::remove_file(&sock);
+    let _ = std::fs::remove_file(socket_path(dir));
     let err = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("host.log")).map(Stdio::from).unwrap_or(Stdio::null());
     let mut child = {
         use std::os::unix::process::CommandExt;
@@ -338,7 +347,7 @@ pub type OnEvent = Arc<dyn Fn(Event) + Send + Sync>;
 
 /// Attaches to the host of the run whose result directory is `dir`.
 pub fn attach(dir: &Path, on_event: OnEvent) -> Result<Remote, String> {
-    let stream = UnixStream::connect(dir.join(SOCKET)).map_err(|e| e.to_string())?;
+    let stream = UnixStream::connect(socket_path(dir)).map_err(|e| e.to_string())?;
     let mut reader = stream.try_clone().map_err(|e| e.to_string())?;
     let exited = Arc::new(AtomicBool::new(false));
     let hidden = Arc::new(AtomicBool::new(false));
@@ -503,11 +512,37 @@ mod tests {
         assert!(file(&run.dir, "output.log").unwrap().contains("hello-host"));
         assert!(run.remote.exited());
         let deadline = Instant::now() + Duration::from_secs(2);
-        while run.dir.join(SOCKET).exists() && Instant::now() < deadline {
+        while socket_path(&run.dir).exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(!run.dir.join(SOCKET).exists(), "the host removes its socket when the command ends");
+        assert!(!socket_path(&run.dir).exists(), "the host removes its socket when the command ends");
         let _ = std::fs::remove_dir_all(&run.dir);
+    }
+
+    /// A result directory too long for `dir/pty.sock` (a notice run under macOS's `$TMPDIR`) still
+    /// gets a host: the socket moves to a short path, and attach finds it there.
+    #[test]
+    fn a_run_in_a_long_directory_still_gets_a_socket() {
+        use std::os::unix::ffi::OsStrExt;
+        let base = temp_dir("long");
+        let dir = base.join("helm-notice-runs").join(format!("notice-{}-pi_mcp_login_platform-1712345678901234567", "x".repeat(40)));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(dir.join(SOCKET).as_os_str().as_bytes().len() > 104, "the test needs a path over the limit");
+        let (tx, events) = mpsc::channel();
+        let spec =
+            Spec { script: "echo long-ok; exit 3", interpreter: "sh", cwd: &dir, result: Some(&dir), share_output: true, size: (80, 24), env: &[] };
+        let remote = launch(&spec, sender(tx)).expect("the host answers");
+        let (out, code) = read_until(&events, "\u{0}never");
+        assert_eq!(code, Some(3));
+        assert!(out.contains("long-ok"), "{out:?}");
+        assert!(remote.exited());
+        assert_eq!(file(&dir, "exit").as_deref(), Some("3\n"));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while socket_path(&dir).exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!socket_path(&dir).exists(), "the host removes its short socket too");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

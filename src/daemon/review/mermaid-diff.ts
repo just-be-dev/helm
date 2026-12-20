@@ -15,7 +15,7 @@
  */
 
 import type { ReviewGuide } from "../../protocol/review.ts";
-import { guideTexts } from "./callstack.ts";
+import { guideTexts } from "./refs.ts";
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 

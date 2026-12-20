@@ -4154,6 +4154,25 @@ pub fn review_callstack(s: &mut App) {
     .unwrap();
 }
 
+/// Refs and line notes: the group's why names [[path#symbol]]s, drawn as monospace links to their
+/// hunks (one helmd could not resolve stays plain), and a line note sits under the retry's
+/// condition.
+pub fn review_refs(s: &mut App) {
+    review_open(s, crate::review::Step::Group("retry".into()));
+    let Some(g) = s.review.as_mut().and_then(|r| r.got.as_mut()).map(|got| &mut got.guide) else { return };
+    g.refs = serde_json::from_value(json!({
+        "e2e/pages/checkout.ts#CheckoutPage.submit": { "hunk": "e2e/pages/checkout.ts#1a2b3c4d", "line": 41, "endLine": 52 },
+        "e2e/helpers/frames.ts#waitForFrame": { "hunk": "e2e/helpers/frames.ts#5e6f7a8b", "line": 4, "endLine": 8 }
+    }))
+    .unwrap();
+    let x = &mut g.groups[0];
+    x.why = "A retry can **mask a real failure**. [[e2e/pages/checkout.ts#CheckoutPage.submit]] retries only on `frame detached`, and only after [[e2e/helpers/frames.ts#waitForFrame]] saw the iframe load; the second failure still fails the test (see [[e2e/report.ts#logFlake]]).".into();
+    x.hunks[0].notes = serde_json::from_value(json!([
+        { "line": 48, "text": "Only a detached frame is retried; any other error, or a second detach, is thrown as before. Same wait as [[e2e/helpers/frames.ts#waitForFrame]]." }
+    ]))
+    .unwrap();
+}
+
 /// The review docked in the side panel (its collapse button, ⇧⌘F) beside the feed.
 pub fn review_docked(s: &mut App) {
     review_group(s);

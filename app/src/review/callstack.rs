@@ -208,27 +208,39 @@ pub fn view(k: &Kit, b: &Block, refs: &BTreeMap<String, ReviewSymbolRef>, key: &
 }
 
 /// A guide text drawn: markdown (its diagrams zoomable, `scope` keeping them apart) with its
-/// callstack blocks drawn as [`view`]s and its `mermaid diff` blocks as their diagrams, in place.
-/// `found`: find's highlights, by source range.
+/// `[[ref]]`s as links to their hunks ([`super::prose`]), its callstack blocks drawn as
+/// [`view`]s and its `mermaid diff` blocks as their diagrams, in place. `found`: find's highlights, by source range.
 pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str, found: Vec<(Vec<Range<usize>>, Highlight)>) -> El {
     let pieces = split(src);
+    let empty = BTreeMap::new();
+    let refs = s.review.as_ref().and_then(|r| r.guide()).map_or(&empty, |g| &g.refs);
     let draw = |md: rune_kit::Markdown, scope: &str| crate::diagram_zoom::zoomable_text(md, s, k, style.clone(), scope).build(k);
     let md = |range: Range<usize>, scope: &str| {
+        let (text, map) = super::prose::linkify(&src[range.clone()], refs);
         let found: Vec<_> = found
             .iter()
             .filter_map(|(ms, h)| {
-                let ms: Vec<_> =
-                    ms.iter().filter(|m| range.start <= m.start && m.end <= range.end).map(|m| m.start - range.start..m.end - range.start).collect();
+                let ms: Vec<_> = ms
+                    .iter()
+                    .filter(|m| range.start <= m.start && m.end <= range.end)
+                    .map(|m| super::prose::remap(&map, m.start - range.start..m.end - range.start))
+                    .collect();
                 (!ms.is_empty()).then(|| (ms, h.clone()))
             })
             .collect();
-        draw(crate::links::markdown(src[range].to_string()).selectable(true).highlights(found), scope)
+        let md = crate::links::markdown(text)
+            .on_link_tx(|s: &mut App, url: &str, tx: &mut Tx| match url.strip_prefix(super::prose::SCHEME) {
+                Some(r) => s.review_ref(r, tx),
+                None => s.open_link(url),
+            })
+            .link_help(|url| super::prose::help(url).or_else(|| crate::links::help(url)))
+            .selectable(true)
+            .highlights(found);
+        draw(md, scope)
     };
     if !pieces.iter().any(|p| !matches!(p, Piece::Text(_))) {
         return md(0..src.len(), scope);
     }
-    let empty = BTreeMap::new();
-    let refs = s.review.as_ref().and_then(|r| r.guide()).map_or(&empty, |g| &g.refs);
     let mut c = col().w_full().gap(10.0);
     for (i, p) in pieces.into_iter().enumerate() {
         c = c.child(match p {

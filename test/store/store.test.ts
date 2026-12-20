@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { type Agent, NEEDS_YOU_HISTORY_MAX, type NeedsYouRecord, type Thread } from "../../src/protocol/index.ts";
+import { fnv1a64, MAX_SOCKET_PATH_BYTES, shortSocketDir, socketPath } from "../../src/store/paths.ts";
 import {
 	agentThreadId,
 	EventLog,
@@ -65,6 +66,18 @@ describe("paths", () => {
 		assert.equal(paths.socket, "/tmp/s.sock");
 		assert.equal(helmPaths("/x/y", {}).socket, "/x/y/run/helm.sock");
 		assert.equal(helmPaths("/x/y", {}).events, "/x/y/events.jsonl");
+	});
+
+	it("keeps helmd's socket path under the Unix limit for a long HELM_HOME", () => {
+		const home = `/Users/someone/.helm/pi-dirs/467deb164048550f/agents/${"a".repeat(60)}/drive`;
+		const socket = helmPaths(home, {}).socket;
+		assert.ok(Buffer.byteLength(socket) <= MAX_SOCKET_PATH_BYTES, socket);
+		assert.equal(dirname(socket), shortSocketDir());
+		assert.equal(helmPaths(home, {}).socket, socket, "stable for the same home");
+		assert.notEqual(helmPaths(`${home}2`, {}).socket, socket);
+		// The app computes the same name (app/src/unix_socket.rs `the_hash_matches_the_typescript_side`).
+		assert.equal(fnv1a64("/a/run/helm.sock"), "da67313ed09f2e8e");
+		assert.equal(socketPath("/short", "x.sock"), "/short/x.sock");
 	});
 });
 

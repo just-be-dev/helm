@@ -297,7 +297,7 @@ impl App {
             }
         }
         for (key, dir, item) in going {
-            if !dir.join(crate::host::SOCKET).exists() {
+            if !crate::host::socket_path(&dir).exists() {
                 continue;
             }
             match crate::terminal_view::reattach(&dir, key.clone(), self.terminals.cols, to_ui.clone()) {

@@ -42,6 +42,7 @@
 mod callstack;
 pub(crate) use callstack::{closes, fence};
 pub mod jump;
+mod prose;
 pub use jump::poll as jump_poll;
 pub mod find;
 mod paint;
@@ -56,7 +57,7 @@ use serde_json::{Value, json};
 
 use crate::protocol::{
     DigestItem, ReviewAnchor, ReviewComment, ReviewCommentReply, ReviewFollowUpResult, ReviewGetResult, ReviewGroup, ReviewGuide, ReviewHunk,
-    ReviewHunkText, ReviewSetStateResult, ReviewStateResult, ReviewVersion,
+    ReviewHunkText, ReviewLineNote, ReviewSetStateResult, ReviewStateResult, ReviewVersion,
 };
 use crate::state::App;
 use crate::ui;
@@ -1890,7 +1891,7 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
             c = c.children(composer_if(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
             let ids = r.visible_hunks(x.hunks.iter().map(|h| h.id.as_str()));
             for h in x.hunks.iter().filter(|h| ids.contains(&h.id.as_str())) {
-                c = c.child(hunk(s, k, r, &h.id, h.note.as_deref()));
+                c = c.child(hunk(s, k, r, &h.id, h.note.as_deref(), &h.notes));
             }
             if ids.len() < x.hunks.len() {
                 c = c.child(
@@ -1928,7 +1929,7 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
                 },
             ));
             for h in r.visible_hunks(shown.iter().map(String::as_str)) {
-                c = c.child(hunk(s, k, r, h, None));
+                c = c.child(hunk(s, k, r, h, None, &[]));
             }
             if !all && n > shown.len() {
                 let mid = id.clone();
@@ -2024,9 +2025,9 @@ fn next_row(k: &Kit, r: &Review, id: &str) -> El {
     c
 }
 
-/// One hunk: path and stats, the thread's note, the diff (or its excerpt while loading), its
-/// comments and the line comments under their lines.
-fn hunk(s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
+/// One hunk: path and stats, the thread's note, the diff (or its excerpt while loading) with the
+/// thread's line notes under their lines, its comments and the line comments under their lines.
+fn hunk(s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>, line_notes: &[ReviewLineNote]) -> El {
     let sk = r.skeleton_hunk(id);
     let hid = id.to_string();
     let head_id = id.to_string();
@@ -2052,7 +2053,8 @@ fn hunk(s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
         return c;
     }
     if let Some(n) = note.filter(|n| !n.trim().is_empty()) {
-        c = c.child(col().w_full().px(10.0).py(6.0).child(ui::para(text(n.to_string()).font(k.ty.small).color(k.c.text_muted))));
+        let style = crate::feed::compact_markdown(k);
+        c = c.child(col().w_full().px(10.0).py(6.0).child(callstack::guide_text(s, k, n, style, &format!("review-note-{id}-"), Vec::new())));
     }
     let hunk_comments = |a: &ReviewAnchor| a.hunk_id.as_deref() == Some(id) && a.start_line.is_none();
     match r.painted(id) {
@@ -2072,6 +2074,11 @@ fn hunk(s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>) -> El {
                     || composing.is_some_and(|cp| anchor_covers(&cp.anchor, lines, i));
                 let spans = painted.paint.get(i).map(|p| pal.spans(l.mark, p, l.text.len())).unwrap_or_default();
                 body = body.child(diff_row(k, r, id, i, l, spans, found.remove(&i).unwrap_or_default(), commented));
+                for (j, n) in line_notes.iter().enumerate() {
+                    if note_line(lines, n.line) == Some(i) {
+                        body = body.child(line_note(s, k, id, j, n));
+                    }
+                }
                 for (j, cm) in line_comments.iter().enumerate() {
                     if !placed[j] && anchor_end_index(&cm.anchor, lines) == Some(i) {
                         placed[j] = true;
@@ -2196,6 +2203,33 @@ fn file_head(k: &Kit, r: &Review, id: &str, comment_key: &str) -> El {
     }
     c
 }
+
+/// The index of the line a line note stands under: the line with new-side number `line` (in
+/// `lines` as drawn, up to [`HUNK_LINES`]); None when the hunk does not show it.
+fn note_line(lines: &[DiffLine], line: u32) -> Option<usize> {
+    lines.iter().take(HUNK_LINES).position(|l| l.new == Some(line))
+}
+
+/// A thread's note on one diff line, drawn under it: a subtle row, its markdown aligned with the
+/// code, a rule in the left gutter.
+fn line_note(s: &App, k: &Kit, hunk: &str, j: usize, n: &ReviewLineNote) -> El {
+    let style = crate::feed::compact_markdown(k);
+    let scope = format!("review-line-note-{hunk}-{j}-");
+    // The line numbers' columns (2 × 34pt, gaps, the mark) put the text under the code.
+    col()
+        .key(format!("review-line-note-{hunk}-{j}"))
+        .w_full()
+        .min_w(0.0)
+        .pl(LINE_NOTE_INDENT)
+        .pr(10.0)
+        .py(5.0)
+        .fill(k.c.surface_weak)
+        .border_sides([1.0, 0.0, 1.0, 2.0], k.c.border_weak)
+        .child(callstack::guide_text(s, k, &n.text, style, &scope, Vec::new()))
+}
+
+/// Where a line note's text starts: under the diff line's code (`diff_row`'s columns).
+const LINE_NOTE_INDENT: f32 = 6.0 + 34.0 + 4.0 + 34.0 + 4.0 + 10.0 + 4.0;
 
 /// One diff line; `found`: find's highlights on it.
 #[allow(clippy::too_many_arguments)]

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { daemonEntryPath, ensureDaemon } from "../../src/client/ensure-daemon.ts";
 import { HelmClient } from "../../src/client/index.ts";
@@ -93,6 +93,21 @@ describe("helmd skeleton", () => {
 		const config = await client.request("config.get", {});
 		assert.equal(config.config.limits.maxRunningThreads, 6);
 		await client.close();
+	});
+
+	it("starts and answers under a HELM_HOME too long for a socket path", async () => {
+		const deep = join(home, "pi-dirs", "467deb164048550f", "agents", "a".repeat(60));
+		mkdirSync(deep, { recursive: true });
+		assert.ok(Buffer.byteLength(join(deep, "run", "helm.sock")) > 104);
+		daemon = await start(deep);
+		assert.ok(Buffer.byteLength(daemon.paths.socket) <= 103, daemon.paths.socket);
+		assert.equal(statSync(dirname(daemon.paths.socket)).mode & 0o777, 0o700);
+		const client = await connect(daemon);
+		assert.equal(client.hello.daemon.pid, process.pid);
+		await client.close();
+		await daemon.shutdown("test end");
+		daemon = undefined;
+		assert.equal(existsSync(helmPaths(deep, testEnv(deep)).socket), false, "the socket is removed on shutdown");
 	});
 
 	it("rejects requests before hello, bad versions, unknown methods, and forbidden roles", async () => {

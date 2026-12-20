@@ -122,7 +122,8 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   routing.jsonl             routing decisions and corrections (compacted)
   events.1.jsonl, routing.1.jsonl   what the last compaction moved out (WP9)
   usage.jsonl               the usage ledger: spend per source, hour, model and kind (see helmd API, Usage)
-  run/helm.sock             JSON-RPC socket, mode 0600 (run/ is 0700, HELM_HOME itself 0700)
+  run/helm.sock             JSON-RPC socket, mode 0600 (run/ is 0700, HELM_HOME itself 0700); under a
+                            HELM_HOME too long for a socket path: /tmp/helm-<uid>/<hash>.sock
   run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log (run/helmd.1.log: previous part)
   run/stopped               present while helmd is stopped on purpose (see Supervisor, Restart)
   run/crashes/              the app's own crash reports (written by Helm.app's panic hook, not helmd;

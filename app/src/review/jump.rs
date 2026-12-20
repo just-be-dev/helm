@@ -1,5 +1,5 @@
 //! Going to a place in a guided review's diff from somewhere else in the review (a `callstack`
-//! block's row): its group (or mechanical section), its file's card opened if it was collapsed,
+//! block's row, a `[[ref]]` link in the guide's prose): its group (or mechanical section), its file's card opened if it was collapsed,
 //! scrolled to the function's first changed line, and the lines it changes in that hunk lit for
 //! [`FLASH_SECS`]. A jump made before the hunk's text is loaded lands once it is.
 
@@ -97,6 +97,14 @@ impl App {
             self.review_load(vec![hunk]);
         }
         self.review_jump_land(tx);
+    }
+
+    /// Go to the hunk of a guide's `[[ref]]` (a link in its prose), when helmd resolved it.
+    pub fn review_ref(&mut self, r: &str, tx: &mut Tx) {
+        let to = self.review.as_ref().and_then(|v| v.guide()).and_then(|g| g.refs.get(r)).cloned();
+        if let Some(to) = to {
+            self.review_jump(to, tx);
+        }
     }
 
     /// Land a pending jump once its hunk's text is here: scroll to its lines and light them.

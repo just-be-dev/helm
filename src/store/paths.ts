@@ -2,9 +2,9 @@
  * Locations of Helm state (DESIGN.md "State on disk"). `HELM_HOME` defaults to `~/.helm`.
  */
 
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { ENV } from "../protocol/env.ts";
 import { AGENT_JSON, AGENTS_DIR, THREADS_MD } from "./migrate-agents.ts";
 
@@ -111,6 +111,53 @@ export function dispatchDirName(home: string): string {
 /** macOS limits a Unix socket path to 103 bytes (Linux: 107). */
 export const MAX_SOCKET_PATH_BYTES = 103;
 
+/** FNV-1a, 64 bits, as 16 hex digits: the same hash as `app/src/unix_socket.rs`. */
+export function fnv1a64(text: string): string {
+	let h = 0xcbf29ce484222325n;
+	for (const b of Buffer.from(text)) {
+		h ^= BigInt(b);
+		h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+	}
+	return h.toString(16).padStart(16, "0");
+}
+
+/** Where sockets go whose own place is too long: `/tmp/helm-<uid>`. */
+export function shortSocketDir(): string {
+	return `/tmp/helm-${process.getuid?.() ?? 0}`;
+}
+
+/**
+ * The socket `name` in `dir`: `dir/name` when it fits a Unix socket path, else
+ * `/tmp/helm-<uid>/<hash of dir/name>.sock`, so a long `HELM_HOME` still gets a socket ("path must
+ * be shorter than SUN_LEN" otherwise). Keep in step with `app/src/unix_socket.rs`, which the app
+ * uses to find helmd's socket and the command hosts' sockets.
+ */
+export function socketPath(dir: string, name: string): string {
+	const full = join(dir, name);
+	if (Buffer.byteLength(full) <= MAX_SOCKET_PATH_BYTES) return full;
+	return join(shortSocketDir(), `${fnv1a64(full)}.sock`);
+}
+
+/**
+ * Makes the directory of a socket from {@link socketPath} before it is bound: `/tmp/helm-<uid>` is
+ * created private (0700); one held by another user, or a symlink, is refused.
+ */
+export function ensureSocketDir(socket: string): void {
+	const dir = dirname(socket);
+	if (dir !== shortSocketDir()) return;
+	try {
+		mkdirSync(dir, { mode: 0o700 });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+	}
+	const st = lstatSync(dir);
+	const uid = process.getuid?.();
+	if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) {
+		throw new Error(`${dir} is not a directory of this user's; cannot put helmd's socket there`);
+	}
+	if ((st.mode & 0o777) !== 0o700) chmodSync(dir, 0o700);
+}
+
 export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessEnv = process.env): HelmPaths {
 	const runDir = join(home, "run");
 	const dispatchDir = join(home, dispatchDirName(home));
@@ -128,7 +175,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		historyLog: join(home, "history-calls.jsonl"),
 		piModelsCache: join(runDir, "pi-models.json"),
 		runDir,
-		socket: socketOverride && socketOverride.length > 0 ? resolve(socketOverride) : join(runDir, "helm.sock"),
+		socket: socketOverride && socketOverride.length > 0 ? resolve(socketOverride) : socketPath(runDir, "helm.sock"),
 		pid: join(runDir, "helmd.pid"),
 		log: join(runDir, "helmd.log"),
 		stopped: join(runDir, "stopped"),

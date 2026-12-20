@@ -82,6 +82,7 @@ mod terminal_view;
 mod thread;
 mod thread_compose;
 mod ui;
+mod unix_socket;
 mod video;
 mod view;
 mod visitor;
@@ -405,6 +406,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact", sample::artifact),
     scene("review", sample::review).size(1600, 1000),
     scene("review-callstack", sample::review_callstack).size(1600, 1000),
+    scene("review-refs", sample::review_refs).size(1600, 1000),
     scene("review-group", sample::review_group).size(1600, 1000),
     scene("review-diagram", sample::review_diagram).size(1600, 1000),
     scene("review-diagram-group", sample::review_diagram_group).size(1600, 1000),

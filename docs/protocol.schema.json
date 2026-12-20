@@ -12313,6 +12313,22 @@
 				"low"
 			]
 		},
+		"ReviewLineNote": {
+			"type": "object",
+			"properties": {
+				"line": {
+					"type": "number"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"line",
+				"text"
+			],
+			"additionalProperties": true
+		},
 		"ReviewHunkRef": {
 			"type": "object",
 			"properties": {
@@ -12321,6 +12337,12 @@
 				},
 				"note": {
 					"type": "string"
+				},
+				"notes": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReviewLineNote"
+					}
 				}
 			},
 			"required": [

@@ -34,7 +34,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # WezTerm's; nix (already under portable-pty) gives safe termios, signals and waitpid.
 helm-vt = { path = "crates/helm-vt" }
 portable-pty = "0.9"
-nix = { version = "0.28", default-features = false, features = ["term", "signal", "process"] }
+nix = { version = "0.28", default-features = false, features = ["term", "signal", "process", "user"] }
 
 # Which app opens `.command` files (the user's default terminal), via NSWorkspace's safe bindings
 # (the app forbids unsafe code); the needs-you visitors' Spaces and Reduce Motion (`visitor.rs`). Both are already in the tree through Rune's winit.

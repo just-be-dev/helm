@@ -1310,6 +1310,7 @@ pub struct ReviewHunk {
 pub struct ReviewHunkRef {
     pub id: String,
     pub note: Option<String>,
+    pub notes: Vec<ReviewLineNote>,
 }
 
 /// `ReviewHunkText`.
@@ -1322,6 +1323,14 @@ pub struct ReviewHunkText {
     pub old_start: u32,
     pub new_start: u32,
     pub lines: Vec<String>,
+}
+
+/// `ReviewLineNote`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewLineNote {
+    pub line: u32,
+    pub text: String,
 }
 
 /// `ReviewMechanicalGroup`.
