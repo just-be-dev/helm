@@ -101,6 +101,38 @@ export function resolveArtifactLink(base: ArtifactLinkBase, href: string): Artif
 	return { path: found, kind: statSync(found).isDirectory() ? "dir" : "file" };
 }
 
+/**
+ * A link base another machine recorded (its absolute paths), moved onto this machine's copy of the
+ * agent's Drive (`drive`): undefined unless both its directory and its root are inside the Drive
+ * (`…/agents/<agentId>/drive[/…]`). For agents that run elsewhere (`transfer.fetch`).
+ */
+export function rebaseOnDrive(base: ArtifactLinkBase, agentId: string, drive: string): ArtifactLinkBase | undefined {
+	const marker = `/agents/${agentId}/drive`;
+	const move = (path: string): string | undefined => {
+		const norm = path.replaceAll("\\", "/");
+		const at = norm.indexOf(marker);
+		if (at < 0) return undefined;
+		const rest = norm.slice(at + marker.length);
+		if (rest !== "" && !rest.startsWith("/")) return undefined;
+		const parts = rest.split("/").filter((p) => p !== "" && p !== ".");
+		if (parts.includes("..")) return undefined;
+		return resolve(drive, ...parts);
+	};
+	const dir = move(base.dir);
+	const root = move(base.root);
+	return dir && root ? { ...base, dir, root } : undefined;
+}
+
+/**
+ * The Drive-relative path (`/` separators) a link names from a base inside `drive`, or undefined
+ * when it leaves the base's root or the Drive. Lexical only: the holder checks the real path.
+ */
+export function driveLinkPath(base: ArtifactLinkBase, drive: string, href: string): string | undefined {
+	const target = resolve(base.dir, relativeLinkPath(href));
+	if (!isInside(target, base.root) || !isInside(target, drive) || target === drive) return undefined;
+	return relative(drive, target).split(sep).join("/");
+}
+
 /** `at(dir)` for every directory below `root`, breadth first and bounded; the hits. */
 function searchBelow(root: string, at: (dir: string) => string | undefined): string[] {
 	const hits: string[] = [];

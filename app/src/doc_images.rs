@@ -5,18 +5,20 @@
 //! - a relative path (`shots/x.png`) to an image next to the document the publisher wrote,
 //!   through `artifact.resolveLink` (the same guard as relative links, `doc_links.rs`).
 //!
-//! helmd gives the file's path; the image cache reads and decodes it off the UI thread. Each
+//! helmd gives the file's path (a Drive on another machine: its holder's copy, fetched into
+//! `~/.helm/cache/remote/` first, which can take a few seconds); the image cache reads and
+//! decodes it off the UI thread. While helmd looks a source up, its box reads "Loading". Each
 //! picture fits the column, keeping its aspect ratio, and opens in the lightbox on a click. An
 //! image that does not load (any other source, a missing or non-image artifact, a headless run)
 //! or is still decoding shows a placeholder: a quiet box with an image icon and its alt text,
 //! never Chromium's broken-image glyph. Rune's Markdown only lets an app restyle images it has a
 //! picture for, so those get a tiny shared [`placeholder`] picture that `image_frame` replaces.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rune::image::{Image, ImageCache};
 use rune::{El, row, text};
-use rune_kit::{Kit, Markdown, MissingImage, glyphs};
+use rune_kit::{Kit, Markdown, MissingImage, Spinner, glyphs};
 use serde_json::json;
 
 use crate::artifacts::{FileKind, Panel, Target, file_kind, parse_link};
@@ -38,6 +40,9 @@ pub struct Embed {
 
 /// Embeds by source as written in the document; one that did not load has no entry.
 pub type Embeds = HashMap<String, Embed>;
+
+/// Sources helmd is still looking up (or fetching from another machine).
+pub type Loading = HashSet<String>;
 
 /// The image sources in a Markdown text (`![alt](src)`, `![alt](<src> "title")`), in order,
 /// each once.
@@ -78,12 +83,18 @@ fn placeholder() -> Image {
     PLACEHOLDER.with(|(_, i)| i.clone())
 }
 
-/// An image that is not shown: its alt text in a quiet box with an image icon.
-fn missing(k: &Kit, alt: &str) -> El {
+/// An image that is not shown: its alt text in a quiet box with an image icon, or with a spinner
+/// and "Loading" while helmd looks it up.
+fn missing(k: &Kit, alt: &str, loading: bool) -> El {
     let alt = if alt.trim().is_empty() { "Image" } else { alt };
+    let (label, icon) = if loading {
+        (format!("Loading {alt}…"), Spinner::new().size(14.0).color(k.c.icon_muted).build(k))
+    } else {
+        (alt.to_string(), rune::icon(&glyphs::FILE_IMAGE, 14.0).color(k.c.icon_muted).a11y_hidden())
+    };
     row()
         .role("image")
-        .label(alt.to_string())
+        .label(label.clone())
         .w_full()
         .gap(8.0)
         .px(12.0)
@@ -92,19 +103,19 @@ fn missing(k: &Kit, alt: &str) -> El {
         .radius(6.0)
         .fill(k.c.surface_raised_base)
         .border(1.0, k.c.border_weak)
-        .child(rune::icon(&glyphs::FILE_IMAGE, 14.0).color(k.c.icon_muted).a11y_hidden())
-        .child(crate::ui::para(text(alt.to_string()).font(k.ty.small).color(k.c.text_muted)).shrink())
+        .child(icon)
+        .child(crate::ui::para(text(label).font(k.ty.small).color(k.c.text_muted)).shrink())
 }
 
 /// Markdown with the panel's embeds wired in: loaded pictures inline (a click enlarges them),
 /// a placeholder with the alt text for the rest.
 pub fn wire(md: Markdown, p: &Panel, k: &Kit) -> Markdown {
-    let (shown, paths, k) = (p.images.clone(), p.images.clone(), k.clone());
+    let (shown, paths, loading, k) = (p.images.clone(), p.images.clone(), p.images_loading.clone(), k.clone());
     let ready = |i: &Image| i.is_ready() && i.error().is_none();
     let images = move |src: &str| Some(shown.get(src).map(|e| e.image.clone()).filter(ready).unwrap_or_else(placeholder));
     md.missing_image(MissingImage::AltText).images(images).image_frame(move |el: El, f| {
         if f.image.id() == placeholder().id() {
-            return missing(&k, f.alt);
+            return missing(&k, f.alt, loading.contains(f.src));
         }
         let size = f.image.size().map(|[w, h]| (w, h));
         let title = crate::attach::describe(Some(if f.alt.is_empty() { "Image" } else { f.alt }), size);
@@ -129,12 +140,19 @@ impl App {
         }
         for href in image_srcs(src).into_iter().take(LOAD_MAX) {
             let (doc, href) = (target.clone(), href.trim().to_string());
-            if let Some(t) = parse_link(&href) {
+            let (artifact, relative) = (parse_link(&href), is_relative(&href));
+            if (artifact.is_some() || relative)
+                && let Some(p) = panel_on(self, target)
+            {
+                p.images_loading.insert(href.clone());
+            }
+            if let Some(t) = artifact {
                 let mut params = json!({ "agentId": t.agent_id, "id": t.id });
                 if let Some(v) = t.version {
                     params["version"] = json!(v);
                 }
                 self.call_public("artifact.get", params, move |s, _, reply| {
+                    s.done_loading(&doc, &href);
                     let Ok(v) = reply else { return };
                     let got: ArtifactGetResult = serde_json::from_value(v).unwrap_or_default();
                     s.artifacts.remember(got.artifact.clone());
@@ -142,8 +160,9 @@ impl App {
                         s.show_embed(&doc, href, got.path);
                     }
                 });
-            } else if is_relative(&href) {
+            } else if relative {
                 self.call_public("artifact.resolveLink", resolve_params(target, &href), move |s, _, reply| {
+                    s.done_loading(&doc, &href);
                     let Ok(v) = reply else { return };
                     let r: ArtifactResolveLinkResult = serde_json::from_value(v).unwrap_or_default();
                     if r.kind == "file" && matches!(file_kind(&r.path), FileKind::Image | FileKind::Svg) {
@@ -151,6 +170,13 @@ impl App {
                     }
                 });
             }
+        }
+    }
+
+    /// helmd answered for `href` (a path, or why not): no longer "Loading".
+    fn done_loading(&mut self, doc: &Target, href: &str) {
+        if let Some(p) = panel_on(self, doc) {
+            p.images_loading.remove(href);
         }
     }
 

@@ -5,7 +5,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import {
@@ -17,6 +17,7 @@ import {
 	type ArtifactVersion,
 	artifactLink,
 	isArtifactId,
+	isArtifactTextKind,
 	type OutputFile,
 } from "../../protocol/artifacts.ts";
 import type { ImageRef } from "../../protocol/attachments.ts";
@@ -67,7 +68,8 @@ import type { DaemonContext } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import { applyChanges } from "../review/plugin.ts";
 import { sendReviewComments, sendReviewFollowUp, sendReviewQuestion } from "../review/service.ts";
-import { linkBaseFor, resolveArtifactLink } from "./artifact-links.ts";
+import { remoteDrive, type RemoteDrive } from "../transfer/gate.ts";
+import { driveLinkPath, linkBaseFor, rebaseOnDrive, resolveArtifactLink } from "./artifact-links.ts";
 import { syncDecisionItem } from "./decision-digest.ts";
 import type { Digests } from "./digests.ts";
 import type { SupervisorHandlers } from "./handlers.ts";
@@ -323,38 +325,70 @@ export function registerArtifactHandlers(
 		return { artifacts: artifacts.map((a) => withPreviews(cp, a, previews !== undefined)) };
 	});
 
-	reg.register("artifact.get", (params, h) => {
+	/** Remote Drive reads (`transfer.fetch`) when `agentId`'s Drive lives on another machine. */
+	const remoteOf = (agentId: string): RemoteDrive | undefined => {
+		const drive = remoteDrive(ctx);
+		return drive?.holder(agentId) ? drive : undefined;
+	};
+
+	const pickVersion = (artifact: Artifact, version: number | undefined): ArtifactVersion | undefined =>
+		version === undefined
+			? artifact.versions[artifact.versions.length - 1]
+			: artifact.versions.find((v) => v.version === version);
+
+	/**
+	 * The artifact and version asked for. The state repo carries a Drive to the other machines only
+	 * on a sync, so when the agent runs elsewhere and this copy lacks the artifact or the version,
+	 * the holder's `artifact.json` is fetched (`transfer.fetch`).
+	 */
+	const findVersion = async (
+		agentId: string,
+		id: string,
+		wanted: number | undefined,
+	): Promise<{ artifact: Artifact; version: ArtifactVersion }> => {
+		let artifact = readArtifact(store.agentPaths(agentId), id);
+		const drive = remoteOf(agentId);
+		if (drive && (!artifact || !pickVersion(artifact, wanted))) {
+			try {
+				const path = await drive.fetch(agentId, `artifacts/${id}/artifact.json`);
+				const fetched = JSON.parse(readFileSync(path, "utf8")) as Artifact;
+				if (fetched?.id === id && Array.isArray(fetched.versions)) artifact = fetched;
+			} catch (error) {
+				if (!artifact) throw error;
+			}
+		}
+		if (!artifact) throw notFound(`artifact ${id}`);
+		const version = pickVersion(artifact, wanted);
+		if (!version) throw notFound(`version ${wanted} of artifact ${id}`);
+		return { artifact, version };
+	};
+
+	reg.register("artifact.get", async (params, h) => {
 		const agent = readable(h, params.agentId);
 		if (!isArtifactId(params.id)) throw invalidParams("id is not an artifact id");
 		const cp = store.agentPaths(agent.id);
-		const artifact = readArtifact(cp, params.id);
-		if (!artifact) throw notFound(`artifact ${params.id}`);
-		const version =
-			params.version === undefined
-				? artifact.versions[artifact.versions.length - 1]
-				: artifact.versions.find((v) => v.version === params.version);
-		if (!version) throw notFound(`version ${params.version} of artifact ${params.id}`);
-		const text = readArtifactText(cp, artifact, version);
-		wantPreview(agent.id, artifact, version);
+		const { artifact, version } = await findVersion(agent.id, params.id, params.version);
+		let path = artifactVersionPath(cp, artifact, version);
+		let text = readArtifactText(cp, artifact, version);
+		const drive = existsSync(path) ? undefined : remoteOf(agent.id);
+		if (drive) {
+			// Not synced here yet: the holder's copy (a local cached path, so the app reads it as ever).
+			path = await drive.fetch(agent.id, `artifacts/${artifact.id}/${version.file}`);
+			if (isArtifactTextKind(version.kind)) text = readFileSync(path, "utf8");
+		} else wantPreview(agent.id, artifact, version);
 		return {
 			artifact: withPreviews(cp, artifact, previews !== undefined),
 			version: withPreview(cp, artifact, version, previews !== undefined),
-			path: artifactVersionPath(cp, artifact, version),
+			path,
 			...(text !== undefined ? { text } : {}),
 		};
 	});
 
-	reg.register("artifact.resolveLink", (params, h) => {
+	reg.register("artifact.resolveLink", async (params, h) => {
 		const agent = readable(h, params.agentId);
 		if (!isArtifactId(params.id)) throw invalidParams("id is not an artifact id");
 		if (typeof params.href !== "string") throw invalidParams("href must be a string");
-		const artifact = readArtifact(store.agentPaths(agent.id), params.id);
-		if (!artifact) throw notFound(`artifact ${params.id}`);
-		const version =
-			params.version === undefined
-				? artifact.versions[artifact.versions.length - 1]
-				: artifact.versions.find((v) => v.version === params.version);
-		if (!version) throw notFound(`version ${params.version} of artifact ${params.id}`);
+		const { version } = await findVersion(agent.id, params.id, params.version);
 		let base = version.linkBase;
 		if (!base) {
 			// Published before helmd recorded a base: the publishing thread's cwd and worktree.
@@ -362,7 +396,21 @@ export function registerArtifactHandlers(
 			if (!thread) throw notFound(`thread ${version.threadId}, which published version ${version.version},`);
 			base = linkBaseFor(thread);
 		}
-		return resolveArtifactLink(base, params.href);
+		const drive = remoteOf(agent.id);
+		const localDrive = store.agentPaths(agent.id).drive;
+		// The agent runs elsewhere, so the base names the holder's paths. Inside its Drive: this
+		// machine's copy, else the holder's file (`transfer.fetch`). Anything else (a worktree) only
+		// resolves where the same path exists here.
+		const rebased = drive ? rebaseOnDrive(base, agent.id, localDrive) : undefined;
+		if (!drive || !rebased) return resolveArtifactLink(base, params.href);
+		try {
+			return resolveArtifactLink(rebased, params.href);
+		} catch (error) {
+			if (!(error instanceof HelmError) || error.code !== ErrorCode.NotFound) throw error;
+			const rel = driveLinkPath(rebased, localDrive, params.href);
+			if (!rel) throw error;
+			return { path: await drive.fetch(agent.id, rel), kind: "file" as const };
+		}
 	});
 
 	// ------------------------------------------------------------ comments (the user's)

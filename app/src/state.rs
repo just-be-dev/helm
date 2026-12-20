@@ -728,7 +728,7 @@ impl App {
     /// Machine-to-machine transfer (`helm send`): an offer to this machine is a notice with Accept and
     /// Dismiss, which run `helm accept` / `helm dismiss` like any notice action; every other change
     /// (fetched, landed, failed, the receiver's answer to an offer sent from here) is a plain note.
-    fn on_transfer(&mut self, event: &HelmEvent) {
+    pub(crate) fn on_transfer(&mut self, event: &HelmEvent) {
         let text = event.text.clone().unwrap_or_default();
         let offer = event.offer.as_ref();
         let field = |k: &str| offer.and_then(|o| o.get(k)).and_then(|v| v.as_str()).unwrap_or_default().to_string();

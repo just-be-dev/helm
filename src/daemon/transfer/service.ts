@@ -15,11 +15,15 @@
  *
  * Landing places: a voice in `~/.helm/voices/<name>/` (refused when it exists, unless replacing),
  * anything else in `~/.helm/inbox/<from>/<id>/<name>`.
+ *
+ * Remote Drive files (`transfer.fetch`): a file of an agent another machine holds is asked of the
+ * holder through the mail channel (`askDrive`); the holder imports it (`serveDrive`, only files inside
+ * that Drive) and serves the asking node; the file lands in `~/.helm/cache/remote/<hash>/<name>`.
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ErrorCode, HelmError } from "../../protocol/errors.ts";
 import type { Machine } from "../../protocol/machine.ts";
 import { Machine as MachineSchema } from "../../protocol/machine.ts";
@@ -39,6 +43,7 @@ import { readMachine } from "../../store/machine.ts";
 import type { Clock, ClockTimer } from "../clock.ts";
 import type { Logger } from "../log.ts";
 import { type Box, changeBox, fetchBox, readBox, remoteRef, remoteTips, validBoxName } from "../mail/refs.ts";
+import type { DriveServed } from "./gate.ts";
 import type { Sidecar } from "./sidecar.ts";
 
 export const DEFAULT_TRANSFER_POLL_MS = 10_000;
@@ -46,6 +51,56 @@ export const DEFAULT_TRANSFER_POLL_MS = 10_000;
 export const OFFER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Delays between fetch attempts after an accept (the sender learns whom to serve on its next poll). */
 const FETCH_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+
+/** How long the holder serves a node that asked for a Drive file. */
+const SERVE_ASKER_MS = 60 * 60_000;
+/** How long a cached Drive file counts as current without asking again (artifact versions: always). */
+const DRIVE_FRESH_MS = 30_000;
+/** Delays between fetch attempts of a Drive file. */
+const DRIVE_RETRY_MS = [500, 2_000];
+/** An artifact version file never changes once published (`artifacts/<id>/v<n>.<ext>`). */
+const IMMUTABLE_DRIVE_PATH = /^artifacts\/[^/]+\/v\d+\.[a-z0-9]+$/;
+/** Content hashes as the sidecar gives them (hex): safe as a directory name. */
+const HASH = /^[0-9a-f]{16,128}$/;
+
+/**
+ * A Drive-relative path as `transfer.fetch` takes it, normalised (`/` separators), or a HelmError:
+ * no absolute, home or Windows paths, no `.`/`..` or empty segments, no control characters.
+ */
+export function driveRelative(path: unknown): string {
+	if (typeof path !== "string" || path === "") throw new HelmError(ErrorCode.InvalidParams, "path is required");
+	if (path.length > 1024) throw new HelmError(ErrorCode.InvalidParams, "path is too long");
+	for (let i = 0; i < path.length; i++) {
+		const c = path.charCodeAt(i);
+		if (c < 0x20 || c === 0x7f) throw new HelmError(ErrorCode.InvalidParams, "path has control characters");
+	}
+	if (isAbsolute(path) || path.startsWith("~") || path.includes("\\"))
+		throw new HelmError(ErrorCode.InvalidParams, `path must be relative to the Drive: ${path}`);
+	const parts = path.split("/");
+	if (parts.some((p) => p === "" || p === "." || p === ".."))
+		throw new HelmError(ErrorCode.InvalidParams, `path must stay inside the Drive: ${path}`);
+	return parts.join("/");
+}
+
+function inside(path: string, root: string): boolean {
+	const rel = relative(root, path);
+	return rel !== "" && !rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel);
+}
+
+/** The holder's answer to a Drive file request, as the mail channel brings it. */
+export interface DriveReply {
+	from: string;
+	served?: DriveServed;
+	error?: string;
+	code?: number;
+}
+
+interface DriveCacheEntry {
+	hash: string;
+	path: string;
+	from: string;
+	at: number;
+}
 
 /** Names that may become a directory or file name here (a voice's name, a sent file's name). */
 const SAFE_NAME = /^[A-Za-z0-9_][A-Za-z0-9 ._+()-]*$/;
@@ -100,6 +155,14 @@ export interface TransferServiceOptions {
 	pollMs?: number;
 	/** Put the sidecar's direct addresses in offers (peers on the same host: tests). */
 	addrHints?: boolean;
+	/** An agent's Drive directory on this machine. */
+	drivePath?: (agentId: string) => string;
+	/** The machine holding an agent's lease when that is another one (its Drive lives there). */
+	holderOf?: (agentId: string) => string | undefined;
+	/** Ask the holder for a Drive file (the mail channel); undefined without the mail plugin. */
+	askDrive?: () =>
+		| ((agentId: string, holder: string, path: string, node: string | undefined) => Promise<DriveReply>)
+		| undefined;
 }
 
 const OPEN: readonly TransferStatus[] = ["offered", "accepted", "failed"];
@@ -121,12 +184,19 @@ export class TransferService {
 	private restartWanted = false;
 	/** Accepts whose fetch is running, by offer id. */
 	private readonly running = new Map<string, Promise<void>>();
+	/** Nodes that asked for a Drive file here, served until the time given. */
+	private readonly askers = new Map<string, number>();
+	/** Drive files fetched here, by `<agent>/<path>` (a cache index; the files are content-addressed). */
+	private readonly driveCache = new Map<string, DriveCacheEntry>();
+	/** Drive fetches running, by `<agent>/<path>`: a second view waits on the first. */
+	private readonly driveFetches = new Map<string, Promise<{ path: string; hash: string; from: string }>>();
 
 	constructor(options: TransferServiceOptions) {
 		this.options = options;
 		this.me = options.state.machine.id;
 		this.home = options.state.home;
 		this.ledger = this.load();
+		this.loadDriveCache();
 	}
 
 	start(): void {
@@ -401,6 +471,156 @@ export class TransferService {
 		this.options.publish({ type: "transfer.changed", direction, offer, text: eventText(direction, offer) });
 	}
 
+	// ---- remote Drive files -----------------------------------------------------------------
+
+	/** The machine holding `agentId`'s Drive when it is not this one. */
+	driveHolder(agentId: string): string | undefined {
+		if (!this.options.shared()) return undefined;
+		const holder = this.options.holderOf?.(agentId);
+		return holder && holder !== this.me ? holder : undefined;
+	}
+
+	private get remoteCache(): string {
+		return join(this.home, "cache", "remote");
+	}
+
+	/**
+	 * `transfer.fetch`: a file of a Drive another machine holds, as a local path. A cached copy is
+	 * used without asking when it cannot have changed (an artifact version) or was fetched moments
+	 * ago; otherwise the holder is asked for the file's hash, and only new content is fetched.
+	 */
+	async fetchDrive(
+		agentId: string,
+		path: string,
+	): Promise<{ path: string; hash: string; from: string; cached?: boolean }> {
+		if (!validBoxName(agentId)) throw new HelmError(ErrorCode.InvalidParams, `not an agent id: ${agentId}`);
+		const rel = driveRelative(path);
+		const holder = this.driveHolder(agentId);
+		if (!holder) throw new HelmError(ErrorCode.InvalidState, `the Drive of ${agentId} is on this machine`);
+		const key = `${agentId}/${rel}`;
+		const hit = this.driveCache.get(key);
+		if (
+			hit &&
+			existsSync(hit.path) &&
+			(IMMUTABLE_DRIVE_PATH.test(rel) || this.options.clock.now() - hit.at < DRIVE_FRESH_MS)
+		)
+			return { path: hit.path, hash: hit.hash, from: hit.from, cached: true };
+		const running = this.driveFetches.get(key);
+		if (running) return running;
+		const run = this.fetchDriveNow(agentId, rel, holder).finally(() => this.driveFetches.delete(key));
+		this.driveFetches.set(key, run);
+		return run;
+	}
+
+	private async fetchDriveNow(
+		agentId: string,
+		rel: string,
+		holder: string,
+	): Promise<{ path: string; hash: string; from: string }> {
+		const ask = this.options.askDrive?.();
+		if (!ask) throw new HelmError(ErrorCode.Unavailable, "cannot reach other machines (no mail plugin)");
+		const sidecar = this.requireSidecar();
+		const node = await sidecar.ready();
+		const reply = await ask(agentId, holder, rel, node);
+		const served = reply.served;
+		if (!served) {
+			const code = reply.code === ErrorCode.NotFound ? ErrorCode.NotFound : ErrorCode.Unavailable;
+			throw new HelmError(code, `${reply.from}: ${reply.error ?? "could not send the file"}`);
+		}
+		if (!HASH.test(served.hash) || served.format !== "raw")
+			throw new HelmError(ErrorCode.Unavailable, `${reply.from} answered with an unusable hash`);
+		const dir = join(this.remoteCache, served.hash);
+		const dest = join(dir, basename(rel));
+		if (!existsSync(dest)) {
+			const partial = join(dir, `.partial-${randomBytes(4).toString("hex")}`);
+			mkdirSync(dir, { recursive: true });
+			let lastError: Error | undefined;
+			for (let attempt = 0; attempt <= DRIVE_RETRY_MS.length && !this.stopped; attempt++) {
+				if (attempt > 0) await this.sleep(DRIVE_RETRY_MS[attempt - 1] ?? 2_000);
+				try {
+					await sidecar.fetch({
+						nodeId: served.nodeId,
+						hash: served.hash,
+						format: "raw",
+						dest: partial,
+						...(served.addrs ? { addrs: served.addrs } : {}),
+					});
+					lastError = undefined;
+					break;
+				} catch (error) {
+					lastError = error as Error;
+					this.options.log.info(`drive ${agentId}:${rel}: attempt ${attempt + 1} failed: ${lastError.message}`);
+				}
+			}
+			if (lastError || this.stopped) {
+				rmSync(partial, { force: true });
+				throw new HelmError(
+					ErrorCode.Unavailable,
+					`could not fetch ${rel} from ${reply.from}: ${lastError?.message ?? "helmd stopped"}`,
+				);
+			}
+			renameSync(partial, dest);
+		}
+		const entry: DriveCacheEntry = { hash: served.hash, path: dest, from: reply.from, at: this.options.clock.now() };
+		this.driveCache.set(`${agentId}/${rel}`, entry);
+		this.saveDriveCache();
+		return { path: dest, hash: served.hash, from: reply.from };
+	}
+
+	/**
+	 * The holder's side of `transfer.fetch`: import a regular file inside `agentId`'s Drive (no
+	 * traversal, no symlink out of it) and serve `node` for a while.
+	 */
+	async serveDrive(agentId: string, path: string, node: string | undefined): Promise<DriveServed> {
+		if (!validBoxName(agentId) || !this.options.drivePath)
+			throw new HelmError(ErrorCode.NotFound, `no Drive for ${agentId} here`);
+		const rel = driveRelative(path);
+		const drive = this.options.drivePath(agentId);
+		let realDrive: string;
+		let real: string;
+		try {
+			realDrive = realpathSync(drive);
+			real = realpathSync(join(drive, ...rel.split("/")));
+		} catch {
+			throw new HelmError(ErrorCode.NotFound, `File not found: ${rel}`);
+		}
+		if (!inside(real, realDrive)) throw new HelmError(ErrorCode.Forbidden, `${rel} leads outside the Drive`);
+		if (!statSync(real).isFile()) throw new HelmError(ErrorCode.InvalidParams, `${rel} is not a file`);
+		const sidecar = this.requireSidecar();
+		const nodeId = await sidecar.ready();
+		const imported = await sidecar.import(real);
+		if (node && /^[0-9a-z]{20,128}$/.test(node)) {
+			this.askers.set(node, this.options.clock.now() + SERVE_ASKER_MS);
+			await this.refreshAllowlist();
+		}
+		return {
+			hash: imported.hash,
+			format: imported.format,
+			size: imported.size,
+			nodeId,
+			...(this.options.addrHints ? { addrs: (await sidecar.status()).addrs } : {}),
+		};
+	}
+
+	private loadDriveCache(): void {
+		let raw: Record<string, DriveCacheEntry> | undefined;
+		try {
+			raw = readJson<Record<string, DriveCacheEntry>>(join(this.remoteCache, "index.json"));
+		} catch {
+			return;
+		}
+		if (!raw || typeof raw !== "object") return;
+		for (const [key, e] of Object.entries(raw)) {
+			if (typeof e?.hash !== "string" || typeof e.path !== "string" || typeof e.at !== "number") continue;
+			if (!HASH.test(e.hash) || dirname(e.path) !== join(this.remoteCache, e.hash)) continue;
+			this.driveCache.set(key, e);
+		}
+	}
+
+	private saveDriveCache(): void {
+		writeJsonAtomic(join(this.remoteCache, "index.json"), Object.fromEntries(this.driveCache));
+	}
+
 	// ---- polling ----------------------------------------------------------------------------
 
 	async tick(): Promise<void> {
@@ -528,6 +748,11 @@ export class TransferService {
 		for (const m of this.machines()) if (m.irohNodeId) ids.add(m.irohNodeId);
 		for (const e of Object.values(this.ledger.transfers)) {
 			if (e.direction === "out" && OPEN.includes(e.offer.status) && e.offer.acceptNode) ids.add(e.offer.acceptNode);
+		}
+		const now = this.options.clock.now();
+		for (const [node, until] of this.askers) {
+			if (until < now) this.askers.delete(node);
+			else ids.add(node);
 		}
 		const key = [...ids].sort().join(",");
 		if (key === this.allowed) return;

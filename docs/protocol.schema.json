@@ -7773,6 +7773,45 @@
 			],
 			"additionalProperties": true
 		},
+		"TransferFetchParams": {
+			"type": "object",
+			"properties": {
+				"agent": {
+					"type": "string"
+				},
+				"path": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"agent",
+				"path"
+			],
+			"additionalProperties": true
+		},
+		"TransferFetchResult": {
+			"type": "object",
+			"properties": {
+				"path": {
+					"type": "string"
+				},
+				"hash": {
+					"type": "string"
+				},
+				"from": {
+					"type": "string"
+				},
+				"cached": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"path",
+				"hash",
+				"from"
+			],
+			"additionalProperties": true
+		},
 		"UpdateStatusParams": {
 			"not": {
 				"type": "null"
@@ -15069,6 +15108,22 @@
 					],
 					"additionalProperties": true
 				},
+				"transfer.fetch": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/TransferFetchParams"
+						},
+						"result": {
+							"$ref": "#/$defs/TransferFetchResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"update.status": {
 					"type": "object",
 					"properties": {
@@ -16099,6 +16154,7 @@
 				"transfer.list",
 				"transfer.accept",
 				"transfer.reject",
+				"transfer.fetch",
 				"update.status",
 				"update.run",
 				"update.set",

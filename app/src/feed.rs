@@ -343,7 +343,8 @@ pub fn project<'a>(timeline: &[Entry<'a>], live: Live<'_>) -> Vec<Item<'a>> {
     let mut out: Vec<Item<'a>> = Vec::new();
     for entry in timeline {
         match entry {
-            Entry::Notice(n) if shows_note(&n.level, None) => out.push(line_item(
+            // A notice with actions (a transfer offer's Accept / Dismiss) waits on the user too.
+            Entry::Notice(n) if shows_note(&n.level, None) || !n.actions.is_empty() => out.push(line_item(
                 LinesKind::Notes,
                 Line {
                     key: format!("notice-{}", n.id),
@@ -2899,7 +2900,7 @@ mod tests {
     }
 
     #[test]
-    fn helmd_notices_show_only_when_they_warn() {
+    fn helmd_notices_show_when_they_warn_or_have_actions() {
         let n = |id: &str, level: &str, time: &str| crate::protocol::DispatchNotice {
             id: id.into(),
             level: level.into(),
@@ -2912,6 +2913,14 @@ mod tests {
         let f = project(&timeline, None);
         assert_eq!(kinds(&f), ["Notes:1"]);
         assert_eq!(f[0].key(), "notice-offline");
+
+        // An info notice with actions (an incoming transfer offer) waits on the user: it shows.
+        let mut offer = n("transfer-t1-offered-in", "info", "2026-11-24T17:32:00Z");
+        offer.actions.push(crate::protocol::DispatchNoticeAction { kind: "transfer".into(), label: "Accept".into(), ..Default::default() });
+        let notices = [n("reloaded", "info", "2026-11-24T17:30:00Z"), offer];
+        let timeline: Vec<Entry<'_>> = notices.iter().map(Entry::Notice).collect();
+        let f = project(&timeline, None);
+        assert_eq!(f.iter().map(|i| i.key()).collect::<Vec<_>>(), ["notice-transfer-t1-offered-in"]);
     }
 
     /// A day of routine lines only has no items, so the pane draws no header for it.
