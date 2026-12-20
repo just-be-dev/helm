@@ -18,6 +18,14 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 target="${HELM_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR:-$here/app/target}}"
 export CARGO_TARGET_DIR="$target"
 
+# Thread worktrees build once or twice, so incremental compilation only costs disk (~0.7 GB of
+# helm-app/helm-vt cache per worktree). Turn it off there; the main checkout keeps it for the dev
+# loop and app:seed. Only workspace crates are incremental, so the seeded dependency units (and
+# their fingerprints) are unaffected. An explicit CARGO_INCREMENTAL wins.
+if [ -z "${CARGO_INCREMENTAL:-}" ] && [ "$(git -C "$here" rev-parse --path-format=absolute --git-dir 2>/dev/null)" != "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; then
+	export CARGO_INCREMENTAL=0
+fi
+
 # .helm-seeded marks a target this script set up (rust-analyzer may have made a cold debug/ first).
 if [ ! -e "$target/.helm-seeded" ] && [ "${HELM_CARGO_NO_SEED:-}" != 1 ]; then
 	main="$(git -C "$here" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
@@ -36,6 +44,8 @@ if [ ! -e "$target/.helm-seeded" ] && [ "${HELM_CARGO_NO_SEED:-}" != 1 ]; then
 			[ -d "$seed/$d" ] || continue
 			cp -c -R -p "$seed/$d" "$target/" 2>/dev/null || cp -R -p "$seed/$d" "$target/"
 		done
+		# Incremental caches are useless when incremental is off: drop the cloned ones.
+		[ "${CARGO_INCREMENTAL:-}" = 0 ] && rm -rf "$target"/debug/incremental "$target"/clippy/debug/incremental "$target"/release/incremental
 		echo "cargo.sh: seeded in $((SECONDS - start))s" >&2
 		break
 	done
