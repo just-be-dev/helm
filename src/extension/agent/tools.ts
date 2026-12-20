@@ -348,7 +348,7 @@ function taskPlan(ctx: AgentToolContext) {
 	return defineHelmTool({
 		name: "task_plan",
 		label: "Plan tasks",
-		description: `Add tasks to your plan, many in one call: one per piece a single thread can finish, each with a complete brief, the cheapest \`model\`/\`thinking\` from your list that will do (or a \`kind\`), and \`blockedBy\` where it needs another's result (\`key\` lets tasks of one plan refer to each other). Nothing starts until thread_start taskId. Cycles and other agents' tasks are refused. Returns the new ids and which tasks are ready.`,
+		description: `Add tasks to your plan, many in one call: one per piece a single thread can finish, each with a complete brief, the cheapest \`model\`/\`thinking\` from your list that will do (or a \`kind\`), and \`blockedBy\` where it needs another's result (\`key\` lets tasks of one plan refer to each other). Nothing starts until thread_start taskId. Cycles and other agents' tasks are refused. Returns the new ids and which tasks are ready. Order work as phases, the smallest useful slice first; give each phase's first task a goal in the end user's terms (what they can do or see after) and a one-line \`why now\`.`,
 		parameters: Type.Object({ tasks: Type.Array(taskPlanItemSchema, { minItems: 1 }) }),
 		async execute(_id, params) {
 			const result = await callHelm(ctx.client, "task.plan", {
@@ -461,9 +461,9 @@ function digestSet(ctx: AgentToolContext) {
 		label: "Set digest",
 		description: `Set your digest, the user's view of your area in the roll-up. Lists you leave out stay (\`{ headline }\` alone changes only the headline); an empty list clears one. Pass whole lists only to rewrite or prune; use digest_done and needs_you for single items.
 
-- \`headline\`: one line, at most ${DIGEST_HEADLINE_MAX} characters, the state of your area now.
+- \`headline\`: one line, at most ${DIGEST_HEADLINE_MAX} characters, the state of your area now, in behaviour the user sees, not files or commits.
 - \`needsYou\`: only the user's decisions and blockers, never progress; new items show in Orchestrator.
-- \`done\`: outcomes without a task, newest first (Helm keeps 10).
+- \`done\`: outcomes without a task, newest first (Helm keeps 10); each says what now behaves differently ("Reviews show before/after screenshots"), not which files or commits changed.
 
 Keep the \`id\` of items that stay; an item without an id whose text matches keeps that item's id.`,
 		parameters: Type.Object({
