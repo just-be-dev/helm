@@ -186,7 +186,7 @@ dir = "app"
 run = "bash ../scripts/gate.sh bash ../scripts/app-snap.sh"
 
 [tasks."review:capture"]
-description = "Before/after screenshots of app scenes for a review guide's :::gallery: `mise run review:capture <scene>… [--base main] [--theme dark|light|both]` builds the app at the merge-base in a temporary worktree (seeded Cargo target) and writes .review-assets/{before,after}/<scene>-<theme>.png"
+description = "Before/after screenshots of app scenes for a review guide's :::gallery: `mise run review:capture <scene>… [--base main] [--theme dark|light|both]` builds the app at the merge-base in a temporary worktree with one machine-wide Cargo target (~/.cache/helm/review-base) and writes .review-assets/{before,after}/<scene>-<theme>.png"
 depends = ["app:build"]
 run = "bash scripts/review-capture.sh"
 

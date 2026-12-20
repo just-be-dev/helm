@@ -4,21 +4,39 @@
 #
 # Renders each scene with the app built at HEAD (this checkout, `mise run app:build` first) into
 # .review-assets/after/<scene>-<theme>.png, and with the app built at the base (merge-base of
-# HEAD and --base, default main) into .review-assets/before/. The base is built in a detached
-# worktree (app/target/review-base-src) whose Cargo target (app/target/review-base) is kept
-# between runs and seeded by an APFS clone of this checkout's target, so only Helm's crates
-# rebuild. A scene the base does not have (new on the branch) gets no before: it is listed, and
-# the guide writes `none` there. Prints the gallery lines to paste. .review-assets/ is not committed; helmd copies the images
-# into the review at submit.
+# HEAD and --base, default main) into .review-assets/before/. A scene the base does not have
+# (new on the branch) gets no before: it is listed, and the guide writes `none` there. Prints the
+# gallery lines to paste. .review-assets/ is not committed; helmd copies the images into the
+# review at submit.
+#
+# The base build is shared by every checkout on the machine, in $HELM_REVIEW_BASE_DIR (default
+# ~/.cache/helm/review-base): one Cargo target (target/, seeded once by cargo.sh with an APFS
+# clone of the main checkout's, so dependencies never rebuild) and a temporary detached worktree
+# (src/) at a fixed path, so Cargo's fingerprints keep matching and each run overwrites the last
+# build instead of adding one. A lock there serializes captures; the worktree is removed and
+# pruned when the capture ends, however it ends.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
+shared="${HELM_REVIEW_BASE_DIR:-$HOME/.cache/helm/review-base}"
+
+# One capture at a time on the machine: rerun this script under a flock() held by a perl parent
+# (a killed capture frees it).
+if [ -z "${HELM_REVIEW_CAPTURE_LOCKED:-}" ]; then
+	mkdir -p "$shared"
+	export HELM_REVIEW_CAPTURE_LOCKED=1
+	exec perl -MFcntl=:flock -e '
+		open(my $f, ">>", shift) or die "review:capture: lock: $!\n";
+		if (!flock($f, LOCK_EX | LOCK_NB)) { print STDERR "review:capture: waiting for another capture\n"; flock($f, LOCK_EX) or die; }
+		system(@ARGV); exit($? == -1 ? 1 : ($? & 127) ? 128 + ($? & 127) : $? >> 8);
+	' "$shared/lock" bash "$0" "$@"
+fi
 base_ref=main theme=dark scenes=()
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--base) base_ref="$2"; shift 2 ;;
 		--theme) theme="$2"; shift 2 ;;
-		-h | --help) sed -n 2,13p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		-h | --help) sed -n 2,20p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 		*) scenes+=("$1"); shift ;;
 	esac
 done
@@ -49,18 +67,17 @@ for s in "${scenes[@]}"; do
 	snap "$after_bin" "$out/after" "$s" || { echo "review:capture: no scene \"$s\" at HEAD (helm-app --list-scenes)" >&2; exit 1; }
 done
 
-# Before: a detached worktree at the base, kept (like its Cargo target) at a fixed path in the
-# ignored app/target so Cargo's fingerprints stay valid and a rerun rebuilds only what changed;
-# the target is seeded by an APFS clone of this checkout's.
-wt="$here/app/target/review-base-src"
-if [ -f "$wt/.git" ]; then
-	git -C "$wt" checkout --quiet --detach --force "$base"
-else
+# Before: the shared target and a fresh worktree at the base (see the top).
+wt="$shared/src"
+drop_worktree() {
+	git -C "$here" worktree remove --force "$wt" >/dev/null 2>&1 || true
 	rm -rf "$wt"
-	git worktree prune
-	git worktree add --quiet --detach "$wt" "$base"
-fi
-export HELM_CARGO_TARGET_DIR="$here/app/target/review-base" HELM_CARGO_SEED="$here/app/target"
+	git -C "$here" worktree prune
+}
+drop_worktree
+trap drop_worktree EXIT
+git worktree add --quiet --detach "$wt" "$base"
+export HELM_CARGO_TARGET_DIR="$shared/target" HELM_CARGO_SEED="$here/app/target"
 echo "review:capture: building the app at ${base:0:7} (the base)" >&2
 build() { (cd "$wt/app" && bash "$here/scripts/cargo.sh" cargo build --release --quiet); }
 # A build cut short can leave dep-info Cargo cannot read: rebuild Helm's crate once from clean.

@@ -47,6 +47,7 @@ mod markup;
 mod mcp_list;
 mod mention;
 mod menus;
+mod mermaid_diff;
 mod model_picker;
 mod needs;
 mod network;
@@ -71,6 +72,7 @@ mod ribbon;
 mod run;
 mod sample;
 mod seen;
+mod services;
 mod settings;
 mod settings_models;
 mod sound;
@@ -405,11 +407,14 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact", sample::artifact),
     scene("review", sample::review).size(1600, 1000),
     scene("review-callstack", sample::review_callstack).size(1600, 1000),
+    scene("review-services", sample::review_services).size(1600, 1000),
     scene("review-refs", sample::review_refs).size(1600, 1000),
     scene("review-gallery", sample::review_gallery).size(1600, 1000),
     scene("review-group", sample::review_group).size(1600, 1000),
     scene("review-diagram", sample::review_diagram).size(1600, 1000),
     scene("review-diagram-group", sample::review_diagram_group).size(1600, 1000),
+    scene("review-mermaid-diff", sample::review_mermaid_diff).size(1600, 1000),
+    scene("review-mermaid-diff-group", sample::review_mermaid_diff_group).size(1600, 1000),
     scene("review-find", sample::review_find).size(1600, 1000),
     scene("review-full", sample::review_full).size(1600, 1000),
     scene("review-docked", sample::review_docked).size(1600, 1000),
@@ -454,6 +459,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-doc-comment", sample::artifact_doc_comment).size(1600, 1100),
     scene("artifact-margin", sample::artifact_margin).size(1600, 1100),
     scene("artifact-node-comment", sample::artifact_node_comment).size(1600, 1100),
+    scene("artifact-mermaid-diff", sample::artifact_mermaid_diff),
+    scene("artifact-services", sample::artifact_services),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),
     scene("artifact-decisions", sample::artifact_decisions),
     scene("artifact-decision-long-option", sample::artifact_decision_long_option),
@@ -471,6 +478,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-image", sample::artifact_image),
     scene("artifact-image-comments", sample::artifact_image_comments),
     scene("artifact-image-comments-full", sample::artifact_image_comments_full).size(1400, 860),
+    scene("artifact-image-general", sample::artifact_image_general).size(1400, 860),
+    scene("artifact-diagram-general", sample::artifact_diagram_general),
     scene("artifact-full-path-copied", sample::artifact_full_path_copied),
     scene("artifact-zoom", sample::artifact_zoom),
     scene("artifact-zoom-full", sample::artifact_zoom_full),

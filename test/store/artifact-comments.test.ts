@@ -268,7 +268,7 @@ describe("artifact comments: the message", () => {
 				"",
 				"   Why not helmd?",
 				"",
-				"2. On the whole document, v1 (the latest is v2):",
+				"2. On the whole artifact (v1; the latest is v2):",
 				"",
 				"   Shorter overall.",
 				"",
@@ -330,7 +330,7 @@ describe("artifact comments: the message", () => {
 		assert.ok(text.indexOf("Add a diagram.") > comments && text.indexOf("Add a diagram.") < questions);
 		assert.ok(
 			text.indexOf("2. Question `q1`") > questions &&
-				text.indexOf("3. Question `q2`, on the whole document") > questions,
+				text.indexOf("3. Question `q2`, on the whole artifact (v2)") > questions,
 		);
 		assert.match(text, /Revise the document for the comments, then publish/);
 		assert.match(text, /Answer each question with the artifact_reply tool/);

@@ -1,8 +1,8 @@
 /**
  * `[[path#symbol]]` and `[[path]]` refs in a review guide's markdown: in its prose (overview, a
- * group's why, a hunk's note and line notes) and on the rows of its `callstack` blocks. The app
- * draws a prose ref as a link named by the symbol (or the file) that goes to the hunk; a row's ref
- * makes the row go there.
+ * group's why, a hunk's note and line notes), on the rows of its `callstack` blocks and on the
+ * messages of its `services` blocks. The app draws a prose ref as a link named by the symbol (or
+ * the file) that goes to the hunk; a row's or a message's ref makes the row go there.
  *
  * helmd resolves every ref to a hunk when the guide is submitted (`resolveSymbolRefs`) into
  * `ReviewGuide.refs`, and warns the author about refs that land nowhere; that never refuses the
@@ -11,13 +11,15 @@
 
 import type { ReviewGuide, ReviewSymbolRef } from "../../protocol/review.ts";
 import { callstackRefs } from "./callstack.ts";
+import { servicesRefs } from "./services.ts";
 import type { RefResolution } from "./symbols.ts";
 
-/** One `[[ref]]` in a guide, `where` it is (for warnings); `row` when on a callstack row. */
+/** One `[[ref]]` in a guide, `where` it is (for warnings); `row` on a callstack row, `step` on a services message. */
 export interface RefUse {
 	where: string;
 	ref: string;
 	row?: boolean;
+	step?: boolean;
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
@@ -69,8 +71,8 @@ export function proseRefs(markdown: string): string[] {
 	return out;
 }
 
-/** The guide's markdown texts, with where each is (for warnings). */
-function texts(guide: ReviewGuide): { where: string; text: string }[] {
+/** The guide's markdown texts (refs, callstack and mermaid diff blocks), with where each is (for warnings). */
+export function guideTexts(guide: ReviewGuide): { where: string; text: string }[] {
 	const out = [{ where: "overview", text: guide.overview }];
 	for (const g of guide.groups) {
 		out.push({ where: `group ${g.id}`, text: g.why });
@@ -84,7 +86,8 @@ function texts(guide: ReviewGuide): { where: string; text: string }[] {
 
 /**
  * The guide's refs (prose and callstack rows) resolved through `resolve`, and the warnings for
- * the author: a callstack block over its row limit, a ref that lands nowhere.
+ * the author: a callstack block over its row limit, a services block it cannot read, a ref that
+ * lands nowhere.
  */
 export async function checkGuideRefs(
 	guide: ReviewGuide,
@@ -92,10 +95,13 @@ export async function checkGuideRefs(
 ): Promise<{ refs: Record<string, ReviewSymbolRef>; warnings: string[] }> {
 	const warnings: string[] = [];
 	const uses: RefUse[] = [];
-	for (const { where, text } of texts(guide)) {
+	for (const { where, text } of guideTexts(guide)) {
 		const stacks = callstackRefs(where, text);
 		warnings.push(...stacks.warnings);
 		uses.push(...stacks.uses);
+		const services = servicesRefs(where, text);
+		warnings.push(...services.warnings);
+		uses.push(...services.uses);
 		for (const ref of proseRefs(text)) uses.push({ where, ref });
 	}
 	const refs: Record<string, ReviewSymbolRef> = {};
@@ -108,12 +114,16 @@ export async function checkGuideRefs(
 		return { refs, warnings };
 	}
 	const told = new Set<string>();
-	for (const { where, ref, row } of uses) {
+	for (const { where, ref, row, step } of uses) {
 		const r = resolved.get(ref);
 		if (r?.ok) refs[ref] = r.ref;
 		else if (!told.has(ref)) {
 			told.add(ref);
-			const effect = row ? "its row will not jump" : "it shows as plain text, not a link";
+			const effect = row
+				? "its row will not jump"
+				: step
+					? "its message will not jump"
+					: "it shows as plain text, not a link";
 			warnings.push(`${where}: [[${ref}]] does not resolve to a hunk (${r?.reason ?? "not looked up"}); ${effect}`);
 		}
 	}

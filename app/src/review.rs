@@ -41,6 +41,7 @@
 
 mod callstack;
 pub mod gallery;
+pub(crate) use callstack::{closes, fence};
 pub mod jump;
 mod prose;
 pub use jump::poll as jump_poll;

@@ -43,6 +43,7 @@ import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import type { HandlerContext } from "../registry.ts";
 import { checkGalleries, storeAssets } from "./gallery.ts";
 import { checkGuideRefs } from "./refs.ts";
+import { checkMermaidDiffs } from "./mermaid-diff.ts";
 import { validateGuide } from "./guide.ts";
 import { readGuideFile } from "./guide-file.ts";
 import {
@@ -236,7 +237,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 			if (gallery.errors.length > 0) return { ...base, accepted: false, errors: gallery.errors, warnings: v.warnings };
 			const linked = await checkGuideRefs(v.guide, (refs) => resolveSymbolRefs(t.worktree.repo, review.diff, refs));
 			if (Object.keys(linked.refs).length > 0) v.guide.refs = linked.refs;
-			const warnings = [...v.warnings, ...linked.warnings];
+			const warnings = [...v.warnings, ...linked.warnings, ...checkMermaidDiffs(v.guide)];
 			const stored = await withReviewLock(t.thread.id, () => {
 				if (gallery.files.size > 0) v.guide.assets = storeAssets(assetsDir(t.drive, t.thread.id, head), gallery.files);
 				return writeGuide(t.drive, v.guide);

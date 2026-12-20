@@ -53,8 +53,8 @@ Helm app.
 - Use real function, file and type names; label anything not built *proposed*. Verify each
   claim against the code before you write it.
 - Pick the visual by what changed, or none: behavior along a code path (bug fix, validation,
-  control flow) gets the calls in order, before and after; a protocol across components a
-  `sequenceDiagram`; a data model an `erDiagram` or a table; refactors, docs, config and small
+  control flow) gets the calls in order, before and after; a change across processes
+  (protocol, mail, sync) a `services` block with the state each message changes; a data model an `erDiagram` or a table; refactors, docs, config and small
   changes no visual. A plain list beats a diagram for a simple sequence; keep a diagram under
   ~12 nodes.
 - Scope honestly: say what the branch does not do, and put what you did not check in `checks`

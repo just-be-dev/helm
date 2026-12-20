@@ -44,24 +44,28 @@ pub struct Block {
     pub rows: Vec<Row>,
 }
 
-/// A piece of a guide's markdown: text (a byte range of the source), a callstack block, or a
-/// `:::gallery` of before/after images ([`super::gallery`]).
+/// A piece of a guide's markdown: text (a byte range of the source), a callstack block, a
+/// `mermaid diff` block as the plain mermaid fence it draws ([`crate::mermaid_diff`]), a
+/// `services` block ([`crate::services`]), or a `:::gallery` of before/after images
+/// ([`super::gallery`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
     Text(Range<usize>),
     Callstack(Block),
+    Diagram(String),
+    Services(crate::services::Block),
     Gallery(super::gallery::Gallery),
 }
 
 /// A fence line's marker (its char and length) and info string.
-pub(super) fn fence(line: &str) -> Option<(char, usize, &str)> {
+pub(crate) fn fence(line: &str) -> Option<(char, usize, &str)> {
     let t = line.strip_prefix("   ").or_else(|| line.strip_prefix("  ")).or_else(|| line.strip_prefix(' ')).unwrap_or(line);
     let c = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
     let n = t.chars().take_while(|x| *x == c).count();
     (n >= 3).then(|| (c, n, &t[n..]))
 }
 
-pub(super) fn closes(line: &str, c: char, n: usize) -> bool {
+pub(crate) fn closes(line: &str, c: char, n: usize) -> bool {
     fence(line).is_some_and(|(c2, n2, rest)| c2 == c && n2 >= n && rest.trim().is_empty())
 }
 
@@ -109,8 +113,8 @@ pub fn parse_row(line: &str, diff: bool) -> Option<Row> {
     Some(Row { mark, text, comment, refs })
 }
 
-/// `md` split around its callstack and gallery blocks; fences of other languages stay text, whole. An
-/// unclosed callstack fence runs to the end.
+/// `md` split around its callstack, `mermaid diff`, `services` and `:::gallery` blocks; fences of
+/// other languages stay text, whole. An unclosed fence runs to the end.
 pub fn split(md: &str) -> Vec<Piece> {
     let mut out = Vec::new();
     let mut text_from = 0;
@@ -147,11 +151,22 @@ pub fn split(md: &str) -> Vec<Piece> {
             }
             body.push(l);
         }
-        let Some((title, diff)) = head else { continue };
+        let diagram = crate::mermaid_diff::is_diff_info(info);
+        let services = crate::services::header(info);
+        if head.is_none() && !diagram && services.is_none() {
+            continue;
+        }
         if start > text_from && !md[text_from..start].trim().is_empty() {
             out.push(Piece::Text(text_from..start));
         }
-        out.push(Piece::Callstack(Block { title, diff, rows: body.iter().filter_map(|l| parse_row(l, diff)).collect() }));
+        out.push(match head {
+            Some((title, diff)) => Piece::Callstack(Block { title, diff, rows: body.iter().filter_map(|l| parse_row(l, diff)).collect() }),
+            None if services.is_some() => Piece::Services(crate::services::parse(services.flatten(), &body)),
+            None => {
+                let marker: String = std::iter::repeat_n(c, n.max(3)).collect();
+                Piece::Diagram(format!("{marker}mermaid\n{}\n{marker}\n", crate::mermaid_diff::expand(&body.join("\n"))))
+            }
+        });
         text_from = at;
     }
     if text_from < md.len() && !md[text_from..].trim().is_empty() {
@@ -216,12 +231,14 @@ pub fn view(k: &Kit, b: &Block, refs: &BTreeMap<String, ReviewSymbolRef>, key: &
 }
 
 /// A guide text drawn: markdown (its diagrams zoomable, `scope` keeping them apart) with its
-/// `[[ref]]`s as links to their hunks ([`super::prose`]) and its callstack blocks drawn as
-/// [`view`]s in place. `found`: find's highlights, by source range.
+/// `[[ref]]`s as links to their hunks ([`super::prose`]), its callstack blocks drawn as
+/// [`view`]s, its `mermaid diff` blocks as their diagrams and its `services` blocks as
+/// [`crate::services::view`]s, in place. `found`: find's highlights, by source range.
 pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str, found: Vec<(Vec<Range<usize>>, Highlight)>) -> El {
     let pieces = split(src);
     let empty = BTreeMap::new();
     let refs = s.review.as_ref().and_then(|r| r.guide()).map_or(&empty, |g| &g.refs);
+    let draw = |md: rune_kit::Markdown, scope: &str| crate::diagram_zoom::zoomable_text(md, s, k, style.clone(), scope).build(k);
     let md = |range: Range<usize>, scope: &str| {
         let (text, map) = super::prose::linkify(&src[range.clone()], refs);
         let found: Vec<_> = found
@@ -243,7 +260,7 @@ pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str
             .link_help(|url| super::prose::help(url).or_else(|| crate::links::help(url)))
             .selectable(true)
             .highlights(found);
-        crate::diagram_zoom::zoomable_text(md, s, k, style.clone(), scope).build(k)
+        draw(md, scope)
     };
     if pieces.iter().all(|p| matches!(p, Piece::Text(_))) {
         return md(0..src.len(), scope);
@@ -253,6 +270,8 @@ pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str
         c = c.child(match p {
             Piece::Text(range) => md(range, &format!("{scope}{i}-")),
             Piece::Callstack(b) => view(k, &b, refs, &format!("{scope}callstack-{i}")),
+            Piece::Diagram(d) => draw(crate::links::markdown(d), &format!("{scope}{i}-")),
+            Piece::Services(b) => crate::services::view(k, &b, refs, &format!("{scope}services-{i}")),
             Piece::Gallery(g) => super::gallery::view(s, k, &g, &format!("{scope}gallery-{i}")),
         });
     }
@@ -290,6 +309,26 @@ mod tests {
         let Piece::Callstack(b) = &pieces[3] else { panic!() };
         assert_eq!((b.title.clone(), b.diff, b.rows[0].text.as_str()), (None, false, "run()"), "unclosed: to the end");
         assert_eq!(split("No blocks."), vec![Piece::Text(0..10)]);
+    }
+
+    #[test]
+    fn split_draws_a_mermaid_diff_as_its_expanded_diagram() {
+        let md = "Before.\n````mermaid diff\n flowchart LR\n+A --> B\n````\nAfter.\n```mermaid\ngraph LR\n```\n";
+        let pieces = split(md);
+        assert_eq!(pieces.len(), 3, "{pieces:?}");
+        let Piece::Diagram(d) = &pieces[1] else { panic!("{pieces:?}") };
+        assert!(d.starts_with("````mermaid\nflowchart LR\nA --> B\nstyle A ") && d.ends_with("\n````\n"), "{d}");
+        let Piece::Text(r) = &pieces[2] else { panic!() };
+        assert_eq!(&md[r.clone()], "After.\n```mermaid\ngraph LR\n```\n", "a plain mermaid fence stays text");
+    }
+
+    #[test]
+    fn split_reads_a_services_block() {
+        let md = "Before.\n```services [S]\nparticipant a\na -> a: x\n```\nAfter.";
+        let pieces = split(md);
+        assert_eq!(pieces.len(), 3, "{pieces:?}");
+        let Piece::Services(b) = &pieces[1] else { panic!("{pieces:?}") };
+        assert_eq!((b.title.as_deref(), b.messages.len()), (Some("S"), 1));
     }
 
     #[test]

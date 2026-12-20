@@ -3156,6 +3156,62 @@ pub fn artifact_tables_full(s: &mut App) {
     s.artifacts.full.on = true;
 }
 
+/// A document with a ` ```mermaid diff ` block: a session cache replaced by a store.
+pub const DIFF_DOC: &str = "# Sessions move to Postgres\n\nThe in-memory cache goes; sessions are read and written through one store.\n\n```mermaid diff\n flowchart TD\n   App[Web app] --> Auth[Auth middleware]\n-  Auth --> Cache[(Session cache)]\n-  Cache -.->|miss| DB[(Postgres)]\n+  Auth --> Store[Session store]\n+  Store --> DB[(Postgres)]\n   Auth --> API[API handlers]\n```\n\nThe store keeps a session for 30 days.\n";
+
+/// [`DIFF_DOC`] in the panel: the new store green, the cache red with dotted edges.
+pub fn artifact_mermaid_diff(s: &mut App) {
+    artifact_doc(s, DIFF_DOC);
+}
+
+/// A document with a ` ```services ` block: the steps of a thread's creation across processes.
+pub const SERVICES_DOC: &str = "# Threads get a worktree
+
+Creating a thread now makes its worktree before Pi starts.
+
+```services [Create a thread from the app]
+participant app \"Helm app\"
+participant helmd
+participant pi \"pi child\"
+participant store
+app -> helmd: thread.create(task)
+  store.tasks: +helm-12
+helmd -> helmd: ensureWorktree(helm-12)
+  helmd.worktrees: +helm-12
+helmd -> pi: spawn(task, worktree)
+pi --> helmd: ready
+  store.threads: helm-12 running
+helmd --> app: event thread.changed
+```
+
+A worktree that fails to build stops the thread before Pi starts.\n";
+
+/// [`SERVICES_DOC`] in the panel: the sequence diagram, numbered, and the table of state changes.
+pub fn artifact_services(s: &mut App) {
+    artifact_doc(s, SERVICES_DOC);
+}
+
+/// `doc` as the open artifact's markdown, expanded as the panel draws it.
+fn artifact_doc(s: &mut App, doc: &str) {
+    artifact(s);
+    let a = s.artifacts.known.get(&("board".into(), "checkout-sequence".into())).cloned().unwrap();
+    let version = a.versions.last().cloned().unwrap();
+    let mut p = crate::artifacts::Panel {
+        target: Some(crate::artifacts::Target { agent_id: "board".into(), id: a.id.clone(), version: None }),
+        kind: "markdown".into(),
+        text: Some(doc.into()),
+        got: Some(crate::protocol::ArtifactGetResult {
+            artifact: a,
+            version,
+            path: "~/.helm/agents/board/drive/artifacts/sessions/v1.md".into(),
+            text: Some(doc.into()),
+        }),
+        ..Default::default()
+    };
+    p.drawn();
+    s.artifacts.panel = Some(p);
+}
+
 /// A plan with a flowchart, for comments on its nodes.
 pub const NODE_DOC: &str = "# Flag rollout plan\n\nThe flags live in one package; each flag is declared once and read through the client.\n\n## Layout\n\n```mermaid\nflowchart TD\n  A[Product code] --> B{Flag declared?}\n  B -- yes --> C[client.isOn]\n  B -- no --> D[\"packages/flags/feature-flags/key.ts defineFlag: key, owner, default\"]\n  D --> C\n```\n\nOwners review each flag before it ships.\n";
 
@@ -3359,6 +3415,43 @@ pub fn artifact_image_comments(s: &mut App) {
         ..Default::default()
     });
     s.inspector.set_open(true);
+}
+
+/// A general comment draft on the image, pinned to nothing ("General", no number), beside
+/// the pinned ones; nothing being written. Expanded, so the cards sit beside the image.
+pub fn artifact_image_general(s: &mut App) {
+    artifact_image_comments_full(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.composer = None;
+    p.notes.current = None;
+    p.notes.comments.push(crate::protocol::ArtifactComment {
+        id: "g1".into(),
+        version: 2,
+        text: "Overall it feels cramped: give the whole banner more room to breathe.".into(),
+        created_at: "2026-11-24T17:53:00Z".into(),
+        updated_at: "2026-11-24T17:53:00Z".into(),
+        ..Default::default()
+    });
+}
+
+/// A diagram (which takes general comments only) with a general draft above it and "Comment
+/// on the whole diagram" open under its button in the comment bar.
+pub fn artifact_diagram_general(s: &mut App) {
+    artifact_diagram_zoom(s);
+    s.diagram_zoom = Default::default();
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.loaded = true;
+    p.notes.comments.push(crate::protocol::ArtifactComment {
+        id: "g1".into(),
+        version: 1,
+        text: "Show the retry path too.".into(),
+        created_at: "2026-11-24T17:53:00Z".into(),
+        updated_at: "2026-11-24T17:53:00Z".into(),
+        ..Default::default()
+    });
+    let mut field = rune::TextEdit::new("Label the arrows with what they carry.");
+    field.focused = true;
+    p.notes.composer = Some(crate::annotate::Composer { version: 1, field, ..Default::default() });
 }
 
 /// [`artifact_image_comments`], expanded.
@@ -4130,6 +4223,39 @@ pub fn review_callstack(s: &mut App) {
     .unwrap();
 }
 
+/// A change across processes as a ` ```services ` block in the overview: participant columns,
+/// numbered messages with arrows, the state each one changes beside it; the first message has a
+/// resolved ref (a click goes to its hunk).
+pub fn review_services(s: &mut App) {
+    review_open(s, crate::review::Step::Overview);
+    let Some(g) = s.review.as_mut().and_then(|r| r.got.as_mut()).map(|got| &mut got.guide) else { return };
+    g.overview = [
+        "Before: the app created a thread and helmd started Pi in the main checkout. After: helmd makes the thread's worktree first, and Pi starts inside it.",
+        "",
+        "```services [Create a thread from the app]",
+        "participant app \"Helm app\"",
+        "participant helmd",
+        "participant pi \"pi child\"",
+        "participant store \"state repo\"",
+        "app -> helmd: thread.create(task) [[src/daemon/threads.ts#createThread]]",
+        "  store.tasks: +helm-12",
+        "helmd -> helmd: ensureWorktree(helm-12) [[src/daemon/worktree.ts#ensureWorktree]]",
+        "  helmd.worktrees: +helm-12 (branch helm/helm-12)",
+        "helmd -> pi: spawn(task, worktree)",
+        "pi --> helmd: ready",
+        "  store.threads: helm-12 running",
+        "helmd --> app: event thread.changed",
+        "```",
+        "",
+        "Decided: a worktree that fails stops the thread before Pi starts, because Pi in the main checkout would edit the user's files.",
+    ]
+    .join("\n");
+    g.refs = serde_json::from_value(json!({
+        "src/daemon/threads.ts#createThread": { "hunk": "src/daemon/threads.ts#9c0d1e2f", "line": 40, "endLine": 71 }
+    }))
+    .unwrap();
+}
+
 /// Refs and line notes: the group's why names [[path#symbol]]s, drawn as monospace links to their
 /// hunks (one helmd could not resolve stays plain), and a line note sits under the retry's
 /// condition.
@@ -4260,6 +4386,32 @@ Check the retry only fires on a decline, not a timeout."
 ```mermaid\nsequenceDiagram\n  participant P as Page\n  participant A as API\n  P->>A: charge\n  A-->>P: declined\n  P->>A: charge (retry)\n  A-->>P: ok\n```"
             .into();
     }
+}
+
+/// A `mermaid diff` in the overview (the retry branch added) and a state machine diff in the
+/// retry group's why, both drawn through the guide's shared renderer.
+fn review_mermaid_diffs(s: &mut App, step: crate::review::Step) {
+    review_open(s, step);
+    let Some(g) = s.review.as_mut().and_then(|r| r.got.as_mut()).map(|g| &mut g.guide) else { return };
+    g.overview = "Checkout retries a declined payment once before it shows the error.\n\n\
+```mermaid diff\n flowchart LR\n   pay[Pay button] --> api[POST /charge]\n-  api -->|declined| err[Error banner]\n+  api -->|declined| retry{Retry left?}\n+  retry -->|yes| api\n+  retry -->|no| err[Error banner]\n   api -->|ok| done[Receipt]\n```\n\n\
+Check the retry only fires on a decline, not a timeout."
+        .into();
+    if let Some(x) = g.groups.iter_mut().find(|x| x.id == "retry") {
+        x.why = "The payment state gains a retrying state:\n\n\
+```mermaid diff\n stateDiagram-v2\n   [*] --> Charging\n-  Charging --> Failed : declined\n+  Charging --> Retrying : declined\n+  Retrying --> Charging : retry\n+  Retrying --> Failed : no retry left\n   Charging --> Paid : ok\n```"
+            .into();
+    }
+}
+
+/// The overview's flowchart diff.
+pub fn review_mermaid_diff(s: &mut App) {
+    review_mermaid_diffs(s, crate::review::Step::Overview);
+}
+
+/// The retry group's state machine diff.
+pub fn review_mermaid_diff_group(s: &mut App) {
+    review_mermaid_diffs(s, crate::review::Step::Group("retry".into()));
 }
 
 /// The overview's flowchart.

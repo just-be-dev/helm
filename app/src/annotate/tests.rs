@@ -779,3 +779,72 @@ fn a_sent_node_question_keeps_its_light() {
     settle(&mut rt);
     assert!(rt.find(&highlight_key(&id)).is_some(), "the sent question still lights its node");
 }
+
+/// The app with `sample` in the panel, comments loaded and nothing being written.
+fn kind_app(sample: fn(&mut App)) -> Runtime<App> {
+    let mut s = App::default();
+    sample(&mut s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.notes.loaded = true;
+    p.notes.composer = None;
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    rt
+}
+
+fn svg_sample(s: &mut App) {
+    crate::sample::artifact_diagram_zoom(s);
+    let p = s.artifacts.panel.as_mut().unwrap();
+    p.kind = "svg".into();
+    p.text = Some(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="teal"/></svg>"#.into());
+}
+
+/// "Comment on the whole …" in the comment bar makes a general draft on every kind that takes
+/// comments: no passage, pin or time, labelled "General", counted, edited, deleted and sent
+/// with the rest.
+#[test]
+fn every_kind_takes_a_general_comment() {
+    type Sample = (&'static str, fn(&mut App));
+    let samples: [Sample; 6] = [
+        ("markdown", crate::sample::artifact),
+        ("image", crate::sample::artifact_image_comments),
+        ("video", crate::sample::artifact_video),
+        ("html", crate::sample::artifact_html),
+        ("svg", svg_sample),
+        ("mermaid", crate::sample::artifact_diagram_zoom),
+    ];
+    for (kind, sample) in samples {
+        let mut rt = kind_app(sample);
+        assert_eq!(rt.state.artifacts.panel.as_ref().unwrap().kind, kind);
+        let before = notes(&rt).drafts().count();
+        press(&mut rt, "comment-note");
+        let c = notes(&rt).composer.clone().unwrap_or_else(|| panic!("{kind}: the composer opens"));
+        assert!(doc_level(&c) && c.editing.is_none(), "{kind}: a general comment");
+        assert!(rt.find(DOC_POPOVER_KEY).is_some(), "{kind}: it floats under the button");
+        rt.paste("Too busy overall.");
+        frames(&mut rt);
+        press(&mut rt, "comment-add");
+        let n = notes(&rt);
+        assert!(n.composer.is_none(), "{kind}");
+        assert_eq!(n.drafts().count(), before + 1, "{kind}: it is a draft");
+        let g = n.comments.iter().find(|c| c.text == "Too busy overall.").cloned().unwrap();
+        assert!(g.anchor.is_none() && g.image.is_none() && g.video.is_none(), "{kind}: pinned to nothing");
+        assert!(rt.find("comment-count").is_some() && rt.find("comments-send").is_some(), "{kind}: counted and sent with the rest");
+        assert!(rt.find(&format!("comment-{}-general", g.id)).is_some(), "{kind}: its card says General");
+
+        // Edit it (under the button again), then delete it.
+        assert!(rt.find(&format!("comment-{}-edit", g.id)).is_some(), "{kind}: Edit");
+        let id = g.id.clone();
+        rt.update(move |s, _| s.comment_edit(&id));
+        settle(&mut rt);
+        assert_eq!(notes(&rt).composer.as_ref().and_then(|c| c.editing.clone()), Some(g.id.clone()), "{kind}");
+        assert!(rt.find(DOC_POPOVER_KEY).is_some(), "{kind}: the edit floats under the button");
+        rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().notes.composer.as_mut().unwrap().field = TextEdit::new("Calmer, please."));
+        rt.update(|s, _| s.comment_submit());
+        settle(&mut rt);
+        assert!(notes(&rt).comments.iter().any(|c| c.id == g.id && c.text == "Calmer, please."), "{kind}");
+        let id = g.id.clone();
+        rt.update(move |s, _| s.comment_delete(&id));
+        assert_eq!(notes(&rt).drafts().count(), before, "{kind}: deleted");
+    }
+}

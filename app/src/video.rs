@@ -1233,8 +1233,9 @@ pub fn feedback(s: &App, k: &Kit, p: &Panel) -> Vec<El> {
     let mut open: Vec<&ArtifactComment> = n.comments.iter().filter(beside).collect();
     open.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     out.extend(open.into_iter().map(|cm| crate::annotate::card(s, k, n, cm, shown, "")));
-    // A transcript line's comment being written, or an added one waiting for its snapshot.
-    if let Some(c) = n.composer.as_ref().filter(|c| c.editing.is_none()) {
+    // A transcript line's comment being written, or an added one waiting for its snapshot (a
+    // general comment's composer floats under the comment bar's button instead).
+    if let Some(c) = n.composer.as_ref().filter(|c| c.editing.is_none() && (c.submit_waiting || !crate::annotate::doc_level(c))) {
         out.push(if c.submit_waiting {
             snapshot_note(k, c)
         } else {

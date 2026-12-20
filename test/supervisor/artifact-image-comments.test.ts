@@ -87,11 +87,19 @@ describe("supervisor: image comments", () => {
 			);
 		}
 
-		await h.client.request("artifact.sendComments", { ...base, commentIds: ["a1"] });
+		// A general comment: no mark, about the image as a whole.
+		const g1 = await h.client.request("artifact.saveComment", {
+			...base,
+			comment: { id: "g1", version: 1, text: "Warmer colours overall" },
+		});
+		assert.equal(g1.comment.image, undefined);
+
+		await h.client.request("artifact.sendComments", { ...base, commentIds: ["a1", "g1"] });
 		const got = await waitFor(() =>
-			world.children.flatMap((c) => c.received).find((m) => m.text.startsWith("[helm] The user left a comment")),
+			world.children.flatMap((c) => c.received).find((m) => m.text.startsWith("[helm] The user left 2 comments")),
 		);
 		assert.match(got.text, /1\. On v1, point \(13, 30\) of 64×40 \(crop attached\):\n\n {3}This dot is too faint/);
+		assert.match(got.text, /2\. On the whole artifact \(v1\):\n\n {3}Warmer colours overall/);
 		assert.match(got.text, /Revise the image for these comments/);
 		assert.equal(got.images?.length, 1, "the crop goes along as an image");
 	});
