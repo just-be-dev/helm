@@ -3362,9 +3362,9 @@ pub fn artifact_image_comments(s: &mut App) {
 }
 
 /// A general comment draft on the image, pinned to nothing ("General", no number), beside
-/// the pinned ones; nothing being written.
+/// the pinned ones; nothing being written. Expanded, so the cards sit beside the image.
 pub fn artifact_image_general(s: &mut App) {
-    artifact_image_comments(s);
+    artifact_image_comments_full(s);
     let p = s.artifacts.panel.as_mut().unwrap();
     p.notes.composer = None;
     p.notes.current = None;
