@@ -20,6 +20,7 @@
  *
  * hunks:
  * - src/a.ts#1a2b3c4d  an optional note shown above the hunk
+ *   - L42: an optional note drawn under new-side line 42 of that hunk
  * - src/b.ts#5e6f7a8b
  *
  * ## Mechanical m1: 40 files, identical rename
@@ -92,8 +93,14 @@ interface MdGroup {
 	title: string;
 	fields: Map<string, string>;
 	why: string[];
-	hunks: { id: string; note?: string }[];
+	hunks: HunkItem[];
 	inHunks: boolean;
+}
+
+interface HunkItem {
+	id: string;
+	note?: string;
+	notes?: { line: number; text: string }[];
 }
 
 interface MdMechanical {
@@ -107,12 +114,14 @@ interface MdMechanical {
 const SECTION = /^##\s+(overview|checks|group|mechanical)\b[ \t:]*(.*)$/i;
 const FIELD = /^([a-z]+):\s*(.*)$/i;
 const BULLET = /^\s*[-*+]\s+(.*)$/;
+/** A line note under a hunk item: an indented `- L42: text`. */
+const LINE_NOTE = /^\s+[-*+]\s+L(\d+)\b\s*[:—–-]?\s*(.*)$/;
 const HUNK_ID = /^(\S(?:.*?\S)?#[0-9a-f]{8}(?:\.\d+)?)(?:\s+(.*))?$/;
 const GROUP_FIELDS = new Set(["summary", "attention", "risk"]);
 const MECHANICAL_FIELDS = new Set(["kind", "sample"]);
 
 /** A hunk list item: `<id> [note]`, the id optionally in backticks, the note after `:`/`—`/`-`. */
-function hunkItem(item: string): { id: string; note?: string } {
+function hunkItem(item: string): HunkItem {
 	const ticked = /^`([^`]+)`(.*)$/.exec(item);
 	const m = ticked ? null : HUNK_ID.exec(item);
 	const [id, rest] = ticked ? [(ticked[1] ?? "").trim(), ticked[2]] : m ? [m[1] ?? "", m[2]] : splitFirst(item);
@@ -198,6 +207,12 @@ export function parseMarkdownGuide(text: string): GuideFile {
 			}
 			if (g.inHunks) {
 				if (line.trim() === "") return;
+				const ln = LINE_NOTE.exec(line);
+				const last = section.kind === "group" ? section.group.hunks.at(-1) : undefined;
+				if (ln && last) {
+					last.notes = [...(last.notes ?? []), { line: Number(ln[1]), text: (ln[2] ?? "").trim() }];
+					return;
+				}
 				const b = BULLET.exec(line);
 				if (!b) {
 					errors.push(`line ${n}: under hunks:, write each hunk as "- <hunk id> [note]"`);

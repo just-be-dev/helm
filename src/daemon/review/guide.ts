@@ -28,6 +28,7 @@ import {
 	type ReviewGuide,
 	ReviewGuideSubmission,
 	type ReviewHunk,
+	type ReviewLineNote,
 	type ReviewMechanicalGroup,
 	type ReviewSkeleton,
 	UNASSIGNED_GROUP_ID,
@@ -183,8 +184,16 @@ export function validateGuide(skeleton: ReviewSkeleton, submission: unknown, opt
 			);
 		}
 		group.hunks.forEach((ref, h) => {
-			place(`${at}.hunks[${h}] (group "${group.id}")`, ref.id);
+			const hunk = place(`${at}.hunks[${h}] (group "${group.id}")`, ref.id);
 			if (ref.note !== undefined) ref.note = fit(`${at}.hunks[${h}].note`, ref.note, limits.note, fileMax("note"));
+			if (ref.notes !== undefined) {
+				const kept = checkLineNotes(`${at}.hunks[${h}].notes`, ref.notes, hunk, warnings).map((n, i) => ({
+					...n,
+					text: fit(`${at}.hunks[${h}].notes[${i}]`, n.text, limits.note, fileMax("note")),
+				}));
+				if (kept.length > 0) ref.notes = kept;
+				else delete ref.notes;
+			}
 		});
 	});
 
@@ -257,6 +266,31 @@ export function validateGuide(skeleton: ReviewSkeleton, submission: unknown, opt
 		createdAt: (options.now?.() ?? new Date()).toISOString(),
 	};
 	return { ok: true, guide, warnings };
+}
+
+/**
+ * The line notes that stand on a new-side line of `hunk`; the others are dropped with a warning
+ * naming the hunk's lines (a note can only be drawn under a line the diff shows).
+ */
+function checkLineNotes(
+	where: string,
+	notes: ReviewLineNote[],
+	hunk: ReviewHunk | undefined,
+	warnings: string[],
+): ReviewLineNote[] {
+	if (!hunk) return notes;
+	const first = hunk.newStart;
+	const last = hunk.newStart + hunk.newLines - 1;
+	return notes.filter((n, i) => {
+		if (n.text.trim() === "") {
+			warnings.push(`${where}[${i}]: empty note on line ${n.line}, dropped`);
+			return false;
+		}
+		if (Number.isInteger(n.line) && hunk.newLines > 0 && n.line >= first && n.line <= last) return true;
+		const lines = hunk.newLines > 0 ? `its new-side lines are ${first}–${last}` : "it has no new-side lines";
+		warnings.push(`${where}[${i}]: line ${n.line} is not in hunk ${hunk.id} (${lines}); the note was dropped`);
+		return false;
+	});
 }
 
 /** Unplaced hunks a refusal lists by id. */

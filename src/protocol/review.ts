@@ -129,8 +129,8 @@ export const ReviewSkeleton = MutableStruct({
 export interface ReviewSkeleton extends Schema.Schema.Type<typeof ReviewSkeleton> {}
 
 /**
- * Where a guide's `[[path#symbol]]` ref lands (helmd resolves the refs in its `callstack`
- * blocks when the guide is submitted): the hunk, and the function's lines in it.
+ * Where a guide's `[[path#symbol]]` (or `[[path]]`) ref lands (helmd resolves the refs in its
+ * prose and `callstack` blocks when the guide is submitted): the hunk, and the function's lines in it.
  */
 export const ReviewSymbolRef = MutableStruct({
 	hunk: Schema.String,
@@ -142,10 +142,20 @@ export const ReviewSymbolRef = MutableStruct({
 }).annotate({ identifier: "ReviewSymbolRef" });
 export interface ReviewSymbolRef extends Schema.Schema.Type<typeof ReviewSymbolRef> {}
 
-/** A hunk in a guide group, with the author's optional note shown above it. */
+/** An author's note on one line of a hunk, drawn as a row under that diff line. */
+export const ReviewLineNote = MutableStruct({
+	/** A new-side line number inside the hunk. */
+	line: Schema.Finite,
+	/** Markdown. */
+	text: Schema.String,
+}).annotate({ identifier: "ReviewLineNote" });
+export interface ReviewLineNote extends Schema.Schema.Type<typeof ReviewLineNote> {}
+
+/** A hunk in a guide group, with the author's optional note shown above it and notes on its lines. */
 export const ReviewHunkRef = MutableStruct({
 	id: Schema.String,
 	note: Schema.optionalKey(Schema.String),
+	notes: Schema.optionalKey(Schema.mutable(Schema.Array(ReviewLineNote))),
 }).annotate({ identifier: "ReviewHunkRef" });
 export interface ReviewHunkRef extends Schema.Schema.Type<typeof ReviewHunkRef> {}
 
@@ -218,7 +228,7 @@ export const ReviewGuide = MutableStruct({
 	 * a flat guide and on guides stored before versioning (helmd numbers those by `createdAt`).
 	 */
 	revision: Schema.optionalKey(Schema.Finite),
-	/** `path#symbol` (as written between `[[ ]]` in a callstack block) → where it lands; resolved refs only. */
+	/** `path#symbol` or `path` (as written between `[[ ]]` in prose or a callstack block) → where it lands; resolved refs only. */
 	refs: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(ReviewSymbolRef))),
 }).annotate({ identifier: "ReviewGuide" });
 export interface ReviewGuide extends Schema.Schema.Type<typeof ReviewGuide> {}

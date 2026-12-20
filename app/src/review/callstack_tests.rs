@@ -1,4 +1,4 @@
-//! A click on a `callstack` row with a resolved ref goes to its function in the diff.
+//! A click on a `callstack` row or a prose `[[ref]]` link with a resolved ref goes to its function in the diff; line notes sit under their lines.
 use super::*;
 use rune::{Env, Runtime};
 
@@ -106,4 +106,40 @@ fn a_click_waits_for_its_hunks_text() {
         s.review_jump_land(tx);
     });
     assert_eq!(review(&rt).flash.as_ref().map(|f| f.lines.clone()), Some(3..8));
+}
+
+/// The `review-refs` scene: refs in the retry group's why, a line note under line 48.
+fn refs_app() -> Runtime<App> {
+    let mut s = App::default();
+    crate::sample::review_refs(&mut s);
+    let mut rt = Runtime::new(s, crate::view::view, (1600.0, 1000.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn a_ref_in_prose_is_a_link_to_its_function() {
+    let mut rt = refs_app();
+    assert!(rt.find("helm-ref:e2e/report.ts#logFlake").is_none(), "a ref helmd could not resolve is no link");
+    let (x, y) = rt.find("helm-ref:e2e/helpers/frames.ts#waitForFrame").expect("the why's link");
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.cursor(), rune::Cursor::Pointer, "a hand over the link");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    let r = review(&rt);
+    assert_eq!(r.step, Step::Group("wait".into()), "the group holding waitForFrame's hunk");
+    assert_eq!(r.flash.as_ref().map(|f| (f.hunk.as_str(), f.lines.clone())), Some((FRAMES, 3..8)));
+}
+
+#[test]
+fn a_line_note_sits_under_its_line() {
+    let rt = refs_app();
+    // New-side line 48 is the hunk's tenth line (after the context line, two removed, six added).
+    let line = rt.presented(&format!("review-line-{SUBMIT}-9")).expect("line 48").0;
+    let next = rt.presented(&format!("review-line-{SUBMIT}-10")).expect("line 49").0;
+    let note = rt.presented(&format!("review-line-note-{SUBMIT}-0")).expect("the note is drawn").0;
+    assert!(line[1] + line[3] <= note[1] + 0.5 && note[1] + note[3] <= next[1] + 0.5, "between 48 and 49: {line:?} {note:?} {next:?}");
+    assert!(rt.find("helm-ref:e2e/helpers/frames.ts#waitForFrame").is_some(), "the note's markdown links its ref too");
 }
