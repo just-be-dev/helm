@@ -39,7 +39,7 @@
 //!   replaced line on a stronger wash; painted once per hunk and kept (`Review::painted`).
 //! - **Find** (⌘F): the bar searches the whole review, hidden sections too (`review/find.rs`).
 
-mod callstack;
+pub mod callstack;
 pub mod gallery;
 pub(crate) use callstack::{closes, fence};
 pub mod jump;

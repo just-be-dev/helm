@@ -461,6 +461,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-node-comment", sample::artifact_node_comment).size(1600, 1100),
     scene("artifact-mermaid-diff", sample::artifact_mermaid_diff),
     scene("artifact-services", sample::artifact_services),
+    scene("artifact-callstack", sample::artifact_callstack),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),
     scene("artifact-decisions", sample::artifact_decisions),
     scene("artifact-decision-long-option", sample::artifact_decision_long_option),

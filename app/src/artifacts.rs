@@ -181,7 +181,7 @@ pub struct Panel {
 }
 
 impl Panel {
-    /// A markdown document's `text` with its `mermaid diff` and `services` blocks expanded,
+    /// A markdown document's `text` with its `mermaid diff`, `services` and `callstack` blocks expanded,
     /// keeping what was written in `written`; called whenever `text` is loaded.
     pub fn drawn(&mut self) {
         self.written = None;
@@ -195,7 +195,8 @@ impl Panel {
             std::borrow::Cow::Borrowed(_) => None,
         };
         let services = owned(crate::services::expand_doc(&diagrams));
-        let drawn = services.or_else(|| owned(diagrams));
+        let stacks = owned(crate::review::callstack::expand_doc(services.as_deref().unwrap_or(&diagrams)));
+        let drawn = stacks.or(services).or_else(|| owned(diagrams));
         self.text = Some(match drawn {
             Some(d) => {
                 self.written = Some(t);

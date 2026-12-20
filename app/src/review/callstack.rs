@@ -175,6 +175,49 @@ pub fn split(md: &str) -> Vec<Piece> {
     out
 }
 
+/// `md` with each `callstack` fence drawn as markdown, for a document that is drawn as text (an
+/// artifact): the title in bold, then the rows in a `diff` fence (so `+` rows are green and `-`
+/// rows red) or a plain one, refs as plain text. Borrowed when it has none.
+pub fn expand_doc(md: &str) -> std::borrow::Cow<'_, str> {
+    let mut out = String::new();
+    let mut found = false;
+    let mut lines = md.split_inclusive('\n');
+    while let Some(line) = lines.next() {
+        let bare = line.trim_end_matches(['\n', '\r']);
+        let Some((c, n, info)) = fence(bare) else {
+            out.push_str(line);
+            continue;
+        };
+        let head = header(info);
+        let mut body = Vec::new();
+        let mut raw = vec![line];
+        for l in lines.by_ref() {
+            raw.push(l);
+            if closes(l.trim_end_matches(['\n', '\r']), c, n) {
+                break;
+            }
+            body.push(l.trim_end_matches(['\n', '\r']));
+        }
+        let Some((title, diff)) = head else {
+            out.extend(raw);
+            continue;
+        };
+        found = true;
+        let marker: String = std::iter::repeat_n(c, n.max(3)).collect();
+        if let Some(t) = title {
+            out.push_str(&format!("**{t}**\n\n"));
+        }
+        out.push_str(&format!("{marker}{}\n", if diff { "diff" } else { "text" }));
+        for r in body.iter().filter_map(|l| parse_row(l, diff)) {
+            let mark = if diff { r.mark.to_string() } else { String::new() };
+            let comment = r.comment.map_or(String::new(), |c| format!("  # {c}"));
+            out.push_str(&format!("{mark}{}{comment}\n", r.text));
+        }
+        out.push_str(&format!("{marker}\n"));
+    }
+    if found { std::borrow::Cow::Owned(out) } else { std::borrow::Cow::Borrowed(md) }
+}
+
 /// Where a ref lands, for its row's tooltip: `path:line`.
 fn place(r: &str, to: &ReviewSymbolRef) -> String {
     let path = r.split('#').next().unwrap_or(r);
@@ -320,6 +363,13 @@ mod tests {
         assert!(d.starts_with("````mermaid\nflowchart LR\nA --> B\nstyle A ") && d.ends_with("\n````\n"), "{d}");
         let Piece::Text(r) = &pieces[2] else { panic!() };
         assert_eq!(&md[r.clone()], "After.\n```mermaid\ngraph LR\n```\n", "a plain mermaid fence stays text");
+    }
+
+    #[test]
+    fn expand_doc_draws_callstack_fences_as_diff_fences() {
+        let md = "A.\n```callstack diff [Pay]\n a() [[x.ts#a]]\n+└── b() # new\n```\n```ts\nx\n```\n```callstack\nrun()\n```\n";
+        assert_eq!(expand_doc(md), "A.\n**Pay**\n\n```diff\n a()\n+└── b()  # new\n```\n```ts\nx\n```\n```text\nrun()\n```\n");
+        assert!(matches!(expand_doc("No blocks.\n"), std::borrow::Cow::Borrowed(_)));
     }
 
     #[test]

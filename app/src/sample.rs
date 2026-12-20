@@ -3191,6 +3191,14 @@ pub fn artifact_services(s: &mut App) {
     artifact_doc(s, SERVICES_DOC);
 }
 
+/// A design doc with a PROPOSED ` ```callstack diff ` block.
+pub const CALLSTACK_DOC: &str = "# Threads get a worktree (proposed)\n\nCreating a thread would make its worktree before Pi starts.\n\n```callstack diff [Create a thread from the app (proposed)]\n thread = createThread(task) [[src/daemon/threads.ts#createThread]]\n-└── return spawnPi(task)\n+├── worktree = ensureWorktree(task) # new: one per thread\n+└── return spawnPi(task, worktree) [[src/pi-child/spawn.ts#spawnPi]]\n```\n\nA worktree that fails to build stops the thread before Pi starts.\n";
+
+/// [`CALLSTACK_DOC`] in the panel: the added rows green, the removed row red.
+pub fn artifact_callstack(s: &mut App) {
+    artifact_doc(s, CALLSTACK_DOC);
+}
+
 /// `doc` as the open artifact's markdown, expanded as the panel draws it.
 fn artifact_doc(s: &mut App, doc: &str) {
     artifact(s);
