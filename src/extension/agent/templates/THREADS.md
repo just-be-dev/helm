@@ -44,14 +44,21 @@ Helm app.
 - The guide covers the whole branch diff against its base, not your commits one by one.
 - Group by meaning, never per commit (and not per file). Order groups by review leverage, the
   core change first.
+- Scenarios first: before writing, name the 1–3 things a user or caller does that now behave
+  differently, with before and after. The `overview` leads with them in plain sentences, then
+  the decisions the task or user made ("decided: X, because Y"), then what to check.
 - Per group: a one-sentence summary, `attention` (`judgment` or `skim`), and `risk` (`high`,
-  `medium`, `low`) with the reason in `why`. Do not invent risks; say what you are unsure about.
-- Start with an `overview`: what was asked, what changed, what behaves differently, what to check.
-- Add a small mermaid diagram (a fenced `mermaid` block, under ~12 nodes) where it helps: a flow
-  across components, a state machine, a request sequence, changed module or data relationships.
-  One in the overview at most, optionally one per group's `why`, none for a trivial change. Stick
-  to `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram` or `erDiagram`.
-- Name the checks you ran and their results in `checks` (e.g. "mise run check passed").
+  `medium`, `low`). Its `why` opens with one sentence a cold reader needs on why the group
+  exists, then the reason for the risk. Do not invent risks; say what you are unsure about.
+- Use real function, file and type names; label anything not built *proposed*. Verify each
+  claim against the code before you write it.
+- Pick the visual by what changed, or none: behavior along a code path (bug fix, validation,
+  control flow) gets the calls in order, before and after; a protocol across components a
+  `sequenceDiagram`; a data model an `erDiagram` or a table; refactors, docs, config and small
+  changes no visual. A plain list beats a diagram for a simple sequence; keep a diagram under
+  ~12 nodes.
+- Scope honestly: say what the branch does not do, and put what you did not check in `checks`
+  next to the checks you ran and their results (e.g. "mise run check passed").
 - Leave mechanical hunks to the classifier; reference hunk ids only, never paste diff text.
 - For a guide of more than a few groups, write it to a file outside your commits (e.g.
   `/tmp/review-guide.md`, Markdown or JSON; the format is in the `review_guide` description)

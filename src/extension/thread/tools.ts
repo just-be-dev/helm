@@ -162,8 +162,24 @@ const HunkRefSchema = Type.Object({
 	note: Type.Optional(Type.String({ description: "Optional short note shown above the hunk." })),
 });
 
-/** When and how a guide carries a mermaid diagram; the app draws the types named here natively. */
-export const REVIEW_DIAGRAM_GUIDANCE = `Diagrams: a fenced \`\`\`mermaid block in the overview or a group's why is drawn as a zoomable diagram. Add one only where it helps the reader: a flow across components, a state machine, a request sequence, or module or data relationships the branch changes. Keep it small (under ~12 nodes): at most one in the overview, optionally one per group, none for a trivial change. Use the types the app draws: flowchart (graph), sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram (also gantt, pie, mindmap, timeline, gitGraph, block-beta); anything else shows as code.`;
+/**
+ * How to write a guide a cold reader can follow: scenarios first, real names, verified claims,
+ * and the visual picked by what changed (the app draws the mermaid types named here natively).
+ */
+export const REVIEW_WRITING_GUIDANCE = `Writing the guide:
+- Scenarios first. Name the 1–3 things a user or caller does that behave differently, with before and after for each; the overview leads with them in plain sentences, then what to check.
+- Each group's why says in one sentence, for a reader new to the code, why the group exists; then the risk. The first group holds the entry point.
+- Keep the decisions the task or user made: "decided: X, because Y".
+- Use the real function, file and type names; label anything not built *proposed*.
+- Verify every claim against the code before you write it; name what you did not check in \`checks\`.
+- Scope honestly: say what the branch does not do. Do not invent risks.
+
+Pick the visual by what changed, or none:
+- behavior along a code path (bug fix, new validation, changed control flow): a list of the calls in order, before and after;
+- a protocol across components: a sequenceDiagram;
+- a data model: an erDiagram or a table;
+- refactors, docs, config, small changes: no visual. A plain list beats a diagram for a simple sequence.
+A diagram is a fenced \`\`\`mermaid block in the overview or a group's why, drawn zoomable; keep it under ~12 nodes. The app draws flowchart (graph), sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram (also gantt, pie, mindmap, timeline, gitGraph, block-beta); anything else shows as code.`;
 
 function reviewGuide(ctx: ThreadToolContext) {
 	return defineHelmTool({
@@ -190,7 +206,7 @@ hunks:
 ## Checks
 - <check and result>
 
-${REVIEW_DIAGRAM_GUIDANCE}
+${REVIEW_WRITING_GUIDANCE}
 
 A refusal lists every error at once (unknown ids with the nearest real ones, hunks no group places): fix them all and submit again.`,
 		parameters: Type.Object({
@@ -204,7 +220,7 @@ A refusal lists every error at once (unknown ids with the nearest real ones, hun
 			title: Type.Optional(Type.String({ description: `Short title (at most ${REVIEW_LIMITS.title} characters).` })),
 			overview: Type.Optional(
 				Type.String({
-					description: `Markdown, at most ${REVIEW_LIMITS.overview} characters (longer is cut): what was asked, what changed, what behaves differently, what to check.`,
+					description: `Markdown, at most ${REVIEW_LIMITS.overview} characters (longer is cut): the scenarios that behave differently (before and after), the decisions kept, what changed, what to check.`,
 				}),
 			),
 			groups: Type.Optional(
@@ -216,7 +232,7 @@ A refusal lists every error at once (unknown ids with the nearest real ones, hun
 						attention: Type.Union([Type.Literal("judgment"), Type.Literal("skim")]),
 						risk: Type.Union([Type.Literal("high"), Type.Literal("medium"), Type.Literal("low")]),
 						why: Type.String({
-							description: `Markdown, the reason for the risk (at most ${REVIEW_LIMITS.why} characters).`,
+							description: `Markdown, at most ${REVIEW_LIMITS.why} characters: one sentence on why this group exists, then the reason for the risk.`,
 						}),
 						hunks: Type.Array(HunkRefSchema),
 					}),
