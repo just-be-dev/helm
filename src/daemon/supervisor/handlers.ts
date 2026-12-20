@@ -83,7 +83,7 @@ import { dispatchPiInput, gcPiDirs, leasePiDir, piChildEnv, planChildPiDir } fro
 import { agentSetting, editMcpConfig, isEmptyMcpConfig, type McpEdit } from "../../protocol/pi-mcp.ts";
 import { readJson, writeFileAtomic, writeJsonAtomic } from "../../store/fs.ts";
 import { readProfiles } from "../../store/profiles.ts";
-import { agentThreadId, emptyUsage, slugify } from "../../store/store.ts";
+import { agentThreadId, emptyUsage, idNumber, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
 import { ensureProjectDir, expandHome } from "../projects.ts";
 import type { HandlerContext } from "../registry.ts";
@@ -1216,7 +1216,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			// Checked again under the lock: two starts of the same task race here.
 			if (planned) tasks.checkStart(agent, planned.id, true);
 			const id = planned ? planned.id : store.allocateThreadId(agent.id);
-			const number = id.slice(agent.id.length + 1);
+			// The number, not a slice by the agent id: after a rename the id's prefix is the new name.
+			const number = String(idNumber(id));
 			const slug = slugify(name, 40);
 			// Worktree and scratch names: the slug, then `<slug>-<n>`, then `<slug>-<n>-2`, …
 			const slugCandidate = (i: number): string =>

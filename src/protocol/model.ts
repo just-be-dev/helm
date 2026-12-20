@@ -891,6 +891,11 @@ export const AgentDigest = MutableStruct({
 	agentId: Schema.String,
 	name: Schema.String,
 	alias: Schema.optionalKey(Schema.String),
+	/**
+	 * Prefixes its task and thread ids use besides its id (`telos` for `telos-157` once plato was
+	 * renamed telos), from its stored records, oldest first. Absent when it has none.
+	 */
+	idPrefixes: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	state: AgentState,
 	digest: Digest,
 	/** Thread + agent threads currently `running`. */

@@ -73,6 +73,7 @@ pub struct AgentDigest {
     pub agent_id: String,
     pub name: String,
     pub alias: Option<String>,
+    pub id_prefixes: Vec<String>,
     pub state: String,
     pub digest: Digest,
     pub running: u32,

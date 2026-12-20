@@ -67,7 +67,13 @@ export function emptyUsage(): ThreadUsage {
 
 /** Lowercase ASCII slug: letters, digits, single hyphens; at most `max` characters. */
 export function slugify(text: string, max = 32): string {
-	const slug = text
+	const slug = slugOrEmpty(text, max);
+	return slug.length > 0 ? slug : "x";
+}
+
+/** `slugify` without the `x` stand-in: "" when the text has no letters or digits. */
+export function slugOrEmpty(text: string, max = 32): string {
+	return text
 		.normalize("NFKD")
 		.replace(/[\u0300-\u036f]/g, "")
 		.toLowerCase()
@@ -75,8 +81,10 @@ export function slugify(text: string, max = 32): string {
 		.replace(/^-+|-+$/g, "")
 		.slice(0, max)
 		.replace(/-+$/g, "");
-	return slug.length > 0 ? slug : "x";
 }
+
+/** Agent ids are slugs of the name at most this long; an agent's id prefix after a rename too. */
+export const AGENT_ID_MAX = 24;
 
 export function truncateText(text: string, max = LAST_REPLY_MAX_CHARS): string {
 	return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
@@ -93,9 +101,14 @@ export function isAgentThreadId(threadId: string, agentId: string): boolean {
 }
 
 /** The number after the last hyphen of an id (`helm-34` → 34), or 0. */
-function idNumber(id: string): number {
+export function idNumber(id: string): number {
 	const n = Number(id.slice(id.lastIndexOf("-") + 1));
 	return Number.isInteger(n) ? n : 0;
+}
+
+/** The prefix of a numbered task or thread id (`telos-157` → `telos`), or undefined (`helm-agent`). */
+export function numberedIdPrefix(id: string): string | undefined {
+	return /^(.+)-\d+$/.exec(id)?.[1];
 }
 
 function listDir(path: string): string[] {
@@ -275,7 +288,7 @@ export class HelmStore {
 	 * agent stay until removed, and a new agent with the same id would reuse their paths.
 	 */
 	allocateAgentId(name: string): string {
-		const base = slugify(name, 24);
+		const base = slugify(name, AGENT_ID_MAX);
 		if (!this.agentIdTaken(base)) return base;
 		for (let n = 2; ; n++) {
 			const candidate = `${base}-${n}`;
@@ -283,10 +296,26 @@ export class HelmStore {
 		}
 	}
 
-	/** See `allocateAgentId`. */
+	/**
+	 * See `allocateAgentId`. An id another agent's task or thread ids use as their prefix (a
+	 * renamed agent's new name) is taken too: the new agent's ids would mix with them.
+	 */
 	agentIdTaken(agentId: string): boolean {
 		const cp = this.agentPaths(agentId);
-		return this.agents.has(agentId) || existsSync(cp.dir) || existsSync(cp.worktreesDir);
+		return (
+			this.agents.has(agentId) ||
+			existsSync(cp.dir) ||
+			existsSync(cp.worktreesDir) ||
+			this.idPrefixOwners(agentId).size > 0
+		);
+	}
+
+	/** The agents whose stored task or thread ids are `<prefix>-<n>`. */
+	private idPrefixOwners(prefix: string): Set<string> {
+		const owners = new Set<string>();
+		for (const records of [this.threads.values(), this.tasks.values()])
+			for (const r of records) if (numberedIdPrefix(r.id) === prefix) owners.add(r.agentId);
+		return owners;
 	}
 
 	/**
@@ -370,20 +399,68 @@ export class HelmStore {
 	}
 
 	/**
-	 * Next task (and threads) id for an agent: `<agentId>-<n>`, n one more than the highest
-	 * used by its threads and tasks. A task's thread gets the task's id, so they share one space.
+	 * The prefix of an agent's next task and thread ids: the slug of its current name (as agent
+	 * ids are made), so a renamed agent's new ids carry its new name. Its id when the slug is
+	 * empty or is another agent's handle: another agent's id, alias, name slug, a former alias,
+	 * or the prefix of another agent's ids. Old ids keep their prefix; every lookup goes through
+	 * the stored records, never through the prefix.
 	 */
+	idPrefixFor(agentId: string): string {
+		const agent = this.agents.get(agentId);
+		if (!agent) return agentId;
+		const slug = slugOrEmpty(agent.name, AGENT_ID_MAX);
+		if (!slug || slug === agentId) return agentId;
+		const cp = this.agentPaths(slug);
+		if (existsSync(cp.dir) || existsSync(cp.worktreesDir)) return agentId;
+		for (const other of this.agents.values()) {
+			if (other.id === agentId) continue;
+			const handles = [other.id, other.alias, other.name, ...(other.formerAliases ?? [])];
+			if (handles.some((h) => h !== undefined && (h.toLowerCase() === slug || slugOrEmpty(h, AGENT_ID_MAX) === slug)))
+				return agentId;
+		}
+		for (const owner of this.idPrefixOwners(slug)) if (owner !== agentId) return agentId;
+		return slug;
+	}
+
+	/**
+	 * The prefixes of an agent's stored task and thread ids other than its id (`telos` for
+	 * `telos-157` after a rename from plato), oldest first.
+	 */
+	idPrefixesOf(agentId: string): string[] {
+		const first = new Map<string, number>();
+		for (const records of [this.threads.values(), this.tasks.values()])
+			for (const r of records) {
+				if (r.agentId !== agentId) continue;
+				const prefix = numberedIdPrefix(r.id);
+				if (!prefix || prefix === agentId) continue;
+				const n = idNumber(r.id);
+				if (n < (first.get(prefix) ?? Number.POSITIVE_INFINITY)) first.set(prefix, n);
+			}
+		return [...first.keys()].sort((a, b) => (first.get(a) ?? 0) - (first.get(b) ?? 0));
+	}
+
+	/**
+	 * The next `count` task (and thread) ids for an agent: `<prefix>-<n>` (`idPrefixFor`), n
+	 * counting on from the highest number its threads and tasks use under any prefix, so a rename
+	 * keeps one counter (plato-156, then telos-157). A task's thread gets the task's id, so they
+	 * share one space. A number some other record already holds under that prefix is skipped.
+	 */
+	allocateIds(agentId: string, count: number): string[] {
+		const prefix = this.idPrefixFor(agentId);
+		let n = 0;
+		for (const records of [this.threads.values(), this.tasks.values()])
+			for (const r of records) if (r.agentId === agentId && numberedIdPrefix(r.id)) n = Math.max(n, idNumber(r.id));
+		const ids: string[] = [];
+		while (ids.length < count) {
+			const id = `${prefix}-${++n}`;
+			if (!this.threads.has(id) && !this.tasks.has(id)) ids.push(id);
+		}
+		return ids;
+	}
+
+	/** The next thread id: see `allocateIds`. */
 	allocateThreadId(agentId: string): string {
-		const prefix = `${agentId}-`;
-		let max = 0;
-		const consider = (owner: string, id: string): void => {
-			if (owner !== agentId || !id.startsWith(prefix)) return;
-			const n = Number(id.slice(prefix.length));
-			if (Number.isInteger(n) && n > max) max = n;
-		};
-		for (const thread of this.threads.values()) consider(thread.agentId, thread.id);
-		for (const task of this.tasks.values()) consider(task.agentId, task.id);
-		return `${prefix}${max + 1}`;
+		return this.allocateIds(agentId, 1)[0] as string;
 	}
 
 	/** Same as `allocateThreadId`: tasks and threads share the id space. */
@@ -571,6 +648,8 @@ export class HelmStore {
 			agentThreadState: own?.state ?? "idle",
 		};
 		if (agent.alias) entry.alias = agent.alias;
+		const idPrefixes = this.idPrefixesOf(agent.id);
+		if (idPrefixes.length > 0) entry.idPrefixes = idPrefixes;
 		if (own?.state === "interrupted" && own.waitingForNetwork) entry.agentWaitingForNetwork = true;
 		if (own?.state === "error" && own.error) entry.agentThreadError = own.error;
 		const taskCounts = this.taskCounts(agent.id);

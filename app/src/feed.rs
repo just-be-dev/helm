@@ -469,7 +469,7 @@ fn place_helm<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_
                 }
             }
         }
-        "helm-reply" => place_reply(out, item),
+        "helm-reply" => place_reply(out, item, live),
         "helm-needs-you" => {
             let d: NeedsYouDetails = details(item).unwrap_or_default();
             let Some(card) = needs::card(&d, live) else { return };
@@ -545,7 +545,7 @@ fn place_runs<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, d: &NeedsYouD
     }
 }
 
-fn place_reply<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem) {
+fn place_reply<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem, live: Live<'_>) {
     let time = item.timestamp.as_str();
     let d: ReplyDetails = details(item).unwrap_or_default();
     // A later answer to an open question joins the talk of the message it answers.
@@ -569,7 +569,11 @@ fn place_reply<'a>(out: &mut Vec<Item<'a>>, item: &'a DispatchItem) {
     let Item::Talk(t) = &mut out[at] else { return };
     t.touch(time);
     let md = if d.text.is_empty() { item.text.as_str() } else { d.text.as_str() };
-    for id in mentioned_threads(md, &d.agent_id) {
+    // Its thread ids carry its id, or after a rename its new name (`AgentDigest.idPrefixes`).
+    let digest = live.and_then(|(digests, _)| digests.iter().find(|g| g.agent_id == d.agent_id));
+    let mut prefixes = vec![d.agent_id.as_str()];
+    prefixes.extend(digest.into_iter().flat_map(|g| g.id_prefixes.iter().map(String::as_str)));
+    for id in mentioned_threads(md, &prefixes) {
         t.add_thread(&id);
     }
     t.replies.push((item, d));
@@ -608,14 +612,28 @@ pub fn is_own_thread(id: &str, agent_id: &str) -> bool {
     id.strip_prefix(agent_id).is_some_and(|rest| rest == "-agent" || rest == "-captain")
 }
 
-/// The thread ids an agent's reply names: `<agentId>-<n>`, as helmd allocates them
-/// (`allocateThreadId`), standing alone (not inside a longer word or path). In order, once each.
-pub fn mentioned_threads(md: &str, agent_id: &str) -> Vec<String> {
+/// The thread ids an agent's reply names: `<prefix>-<n>` for one of its id prefixes (its id,
+/// and the names it had when helmd allocated them: `allocateIds`), standing alone (not inside a
+/// longer word or path). In order, once each.
+pub fn mentioned_threads(md: &str, prefixes: &[&str]) -> Vec<String> {
+    let mut found: Vec<(usize, String)> = prefixes.iter().flat_map(|p| mentions_with(md, p)).collect();
+    found.sort_by_key(|(at, _)| *at);
     let mut out: Vec<String> = Vec::new();
-    if agent_id.is_empty() {
+    for (_, id) in found {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// `mentioned_threads` for one prefix, with where each mention starts.
+fn mentions_with(md: &str, id_prefix: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    if id_prefix.is_empty() {
         return out;
     }
-    let prefix = format!("{agent_id}-");
+    let prefix = format!("{id_prefix}-");
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
     let mut from = 0;
     while let Some(i) = md[from..].find(&prefix) {
@@ -630,10 +648,7 @@ pub fn mentioned_threads(md: &str, agent_id: &str) -> Vec<String> {
         if digits.is_empty() || md[end..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
             continue;
         }
-        let id = format!("{prefix}{digits}");
-        if !out.contains(&id) {
-            out.push(id);
-        }
+        out.push((start, format!("{prefix}{digits}")));
     }
     out
 }
@@ -3135,8 +3150,10 @@ mod tests {
             .collect();
         // ops-1 has no talk with Ops to join: no chip anywhere. An agent's thread is no thread.
         assert_eq!(threads, [("r2", vec!["docs-2".to_string()]), ("r1", vec!["board-4".to_string(), "board-5".to_string()])]);
-        assert_eq!(mentioned_threads("see helm-19, helm-2x and helm-19. (helm-20)", "helm"), ["helm-19", "helm-20"]);
-        assert!(mentioned_threads("myhelm-3 /helm-3a helm-captain", "helm").is_empty());
+        assert_eq!(mentioned_threads("see helm-19, helm-2x and helm-19. (helm-20)", &["helm"]), ["helm-19", "helm-20"]);
+        assert!(mentioned_threads("myhelm-3 /helm-3a helm-captain", &["helm"]).is_empty());
+        // A renamed agent's thread ids carry its old id or its new name: both count, in order.
+        assert_eq!(mentioned_threads("telos-157 follows plato-156; telos-157 again", &["plato", "telos"]), ["telos-157", "plato-156"]);
         assert!(!is_work_thread("board-agent") && !is_work_thread("board-agent") && is_work_thread("board-3"));
         assert!(is_own_thread("board-agent", "board") && is_own_thread("board-agent", "board"));
         assert!(!is_own_thread("board-3", "board") && !is_own_thread("boardx-agent", "board"));

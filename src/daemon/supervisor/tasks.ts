@@ -287,15 +287,15 @@ export class Tasks {
 		if (agent.state === "archived") throw invalidState(`agent ${agent.id} is archived`);
 		if (!Array.isArray(items) || items.length === 0) throw invalidParams("tasks must be a non-empty list");
 		if (items.length > TASK_PLAN_MAX) throw invalidParams(`at most ${TASK_PLAN_MAX} tasks per plan`);
-		// Ids first, so keys resolve. allocateTaskId looks at stored tasks, so count on from it.
-		const first = Number(this.store.allocateTaskId(agent.id).slice(agent.id.length + 1));
+		// Ids first, so keys resolve (the prefix is the agent's current name: `Store.allocateIds`).
+		const ids = this.store.allocateIds(agent.id, items.length);
 		const keys: Record<string, string> = {};
 		items.forEach((item, i) => {
 			if (typeof item !== "object" || item === null) throw invalidParams(`tasks[${i}] must be an object`);
 			if (item.key === undefined) return;
 			if (typeof item.key !== "string" || !item.key.trim()) throw invalidParams(`tasks[${i}].key must be a string`);
 			if (keys[item.key] !== undefined) throw invalidParams(`tasks[${i}].key "${item.key}" is used twice`);
-			keys[item.key] = `${agent.id}-${first + i}`;
+			keys[item.key] = ids[i] as string;
 		});
 		const resolve = (ref: string, where: string): string => {
 			const id = keys[ref] ?? ref;
@@ -305,7 +305,7 @@ export class Tasks {
 		const now = new Date().toISOString();
 		const choices = threadChoicesFor(agent, this.ctx.config());
 		const tasks: Task[] = items.map((item, i) => {
-			const id = `${agent.id}-${first + i}`;
+			const id = ids[i] as string;
 			const task: Task = {
 				id,
 				agentId: agent.id,
