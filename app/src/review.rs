@@ -3310,5 +3310,8 @@ mod sticky_tests;
 #[path = "review/callstack_tests.rs"]
 mod callstack_tests;
 #[cfg(test)]
+#[path = "review/gallery_tests.rs"]
+mod gallery_tests;
+#[cfg(test)]
 #[path = "review/version_tests.rs"]
 mod version_tests;
