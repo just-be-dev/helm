@@ -4701,6 +4701,31 @@ pub fn needs_elicitation(s: &mut App) {
     s.inspector.set_open(false);
 }
 
+/// Computer use: a thread asks to drive the computer through cua-driver; the inline approval card
+/// pinned over the Orchestrator's composer with "Allow for 15 min" and "Deny" as buttons in place.
+pub fn needs_computer(s: &mut App) {
+    dispatch(s);
+    let status = s.status.as_mut().expect("dispatch() sets status");
+    status.agents[0].digest.needs_you = serde_json::from_value(json!([
+        { "id": "n-computer", "text": "Attach demo video wants to use your computer (screenshot)", "threadId": "board-3",
+          "askedAt": "2026-11-24T17:40:00Z",
+          "context": "It sees your screen and acts in your apps through cua-driver, your logged-in Chrome included, for 15 minutes or until its run ends. Stop ends it at once.",
+          "computer": { "threadId": "board-3", "tool": "screenshot" }, "allowText": false,
+          "options": [ { "label": "Allow for 15 min" }, { "label": "Deny" } ] }
+    ]))
+    .unwrap();
+}
+
+/// Computer use: a thread holds the screen lease; the strip over the composer with Stop.
+pub fn computer_lease(s: &mut App) {
+    dispatch(s);
+    s.computer.lease = serde_json::from_value(json!({
+        "threadId": "board-3", "agentId": "board", "threadName": "Attach demo video",
+        "grantedAt": "2026-11-24T17:41:00Z", "expiresAt": "2026-11-24T17:56:00Z", "itemId": "n-computer"
+    }))
+    .unwrap();
+}
+
 /// Agent avatars: every costume helmd's keyword map gives (`src/store/avatar.ts`) as pixel
 /// characters in the sidebar, two agents working (arm tap and blink), one rerolled (seed 2); the
 /// agent view of a working one.

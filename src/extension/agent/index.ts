@@ -37,6 +37,7 @@ import { fetchStateBlock } from "./state-block.ts";
 import { agentTools } from "./tools.ts";
 import { registerHelmSkills } from "./video/skill.ts";
 import { registerMcpElicit } from "../mcp-elicit/index.ts";
+import { registerComputerGate } from "../computer-gate/index.ts";
 
 export const NOTES_REMINDER_TYPE = "helm-agent-notes";
 
@@ -87,6 +88,8 @@ export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<v
 	registerToolEconomy(pi);
 	// A paused thread stops at its next step boundary.
 	registerPauseGate(pi, helm);
+	// cua-driver calls (the `computer` MCP server) need helmd's screen lease and the user's approval.
+	registerComputerGate(pi, helm);
 	registerCompaction(pi, helm, {
 		role: "agent",
 		stateBlock,

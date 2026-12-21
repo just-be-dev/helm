@@ -474,6 +474,27 @@ pub struct CommandRun {
     pub inline: bool,
 }
 
+/// `ComputerStatusResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ComputerStatusResult {
+    pub lease: Option<ScreenLease>,
+    pub pending: Vec<ScreenRequest>,
+    pub driver: Option<CuaDriverStatus>,
+    pub enabled_for: Vec<String>,
+    pub pinned_version: String,
+    pub install_command: String,
+}
+
+/// `ComputerStopResult`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ComputerStopResult {
+    pub lease: Option<ScreenLease>,
+    pub revoked: bool,
+    pub error: Option<String>,
+}
+
 /// `StatusResult.counts`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -498,6 +519,19 @@ pub struct CredentialStatus {
     pub value: Option<String>,
     pub environment: bool,
     pub stored_kind: Option<String>,
+}
+
+/// `CuaDriverStatus`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CuaDriverStatus {
+    pub installed: bool,
+    pub path: Option<String>,
+    pub version: Option<String>,
+    pub accessibility: bool,
+    pub screen_recording: bool,
+    pub ready: bool,
+    pub problem: Option<String>,
 }
 
 /// `DaemonInfo`.
@@ -617,6 +651,14 @@ pub struct Digest {
     pub pull_requests: Vec<PullRequest>,
 }
 
+/// `DigestComputer`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DigestComputer {
+    pub thread_id: String,
+    pub tool: Option<String>,
+}
+
 /// `DigestElicitation`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -644,6 +686,7 @@ pub struct DigestItem {
     pub command: Option<CommandProposal>,
     pub elicitation: Option<DigestElicitation>,
     pub pull_request: Option<DigestPullRequest>,
+    pub computer: Option<DigestComputer>,
 }
 
 /// `DigestPullRequest`.
@@ -1469,6 +1512,28 @@ pub struct ReviewVersion {
     pub head: String,
     pub title: String,
     pub created_at: String,
+}
+
+/// `ScreenLease`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ScreenLease {
+    pub thread_id: String,
+    pub agent_id: String,
+    pub thread_name: Option<String>,
+    pub granted_at: String,
+    pub expires_at: String,
+    pub item_id: Option<String>,
+}
+
+/// `ScreenRequest`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ScreenRequest {
+    pub thread_id: String,
+    pub agent_id: String,
+    pub item_id: String,
+    pub asked_at: String,
 }
 
 /// `SettingsGetResult`.

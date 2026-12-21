@@ -8,6 +8,7 @@ export * from "./artifacts.ts";
 export * from "./attachments.ts";
 export * from "./auto-agent.ts";
 export * from "./agent-names.ts";
+export * from "./computer.ts";
 export * from "./config.ts";
 export * from "./dispatch.ts";
 export * from "./env.ts";

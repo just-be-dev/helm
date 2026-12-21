@@ -1132,6 +1132,21 @@
 			],
 			"additionalProperties": true
 		},
+		"DigestComputer": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"tool": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
 		"DigestItem": {
 			"type": "object",
 			"properties": {
@@ -1179,6 +1194,9 @@
 				},
 				"pullRequest": {
 					"$ref": "#/$defs/DigestPullRequest"
+				},
+				"computer": {
+					"$ref": "#/$defs/DigestComputer"
 				}
 			},
 			"required": [
@@ -2962,6 +2980,15 @@
 					}
 				},
 				"inherit": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"add": {
+					"type": "object"
+				},
+				"remove": {
 					"type": "array",
 					"items": {
 						"type": "string"
@@ -5014,6 +5041,269 @@
 			],
 			"additionalProperties": true
 		},
+		"ComputerAcquireParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"tool": {
+					"type": "string"
+				},
+				"noNewRequest": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ComputerAcquireStatus": {
+			"type": "string",
+			"enum": [
+				"granted",
+				"pending",
+				"busy",
+				"denied",
+				"setup",
+				"none"
+			]
+		},
+		"ScreenLease": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadName": {
+					"type": "string"
+				},
+				"grantedAt": {
+					"type": "string"
+				},
+				"expiresAt": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"agentId",
+				"grantedAt",
+				"expiresAt"
+			],
+			"additionalProperties": true
+		},
+		"ComputerAcquireResult": {
+			"type": "object",
+			"properties": {
+				"status": {
+					"$ref": "#/$defs/ComputerAcquireStatus"
+				},
+				"lease": {
+					"$ref": "#/$defs/ScreenLease"
+				},
+				"holder": {
+					"$ref": "#/$defs/ScreenLease"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"message": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"status"
+			],
+			"additionalProperties": true
+		},
+		"ComputerReleaseParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ComputerReleaseResult": {
+			"type": "object",
+			"properties": {
+				"released": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"released"
+			],
+			"additionalProperties": true
+		},
+		"ComputerStopParams": {
+			"not": {
+				"type": "null"
+			}
+		},
+		"ComputerStopResult": {
+			"type": "object",
+			"properties": {
+				"lease": {
+					"$ref": "#/$defs/ScreenLease"
+				},
+				"revoked": {
+					"type": "boolean"
+				},
+				"error": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"revoked"
+			],
+			"additionalProperties": true
+		},
+		"ComputerStatusParams": {
+			"type": "object",
+			"properties": {
+				"driver": {
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ScreenRequest": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"askedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"agentId",
+				"itemId",
+				"askedAt"
+			],
+			"additionalProperties": true
+		},
+		"CuaDriverStatus": {
+			"type": "object",
+			"properties": {
+				"installed": {
+					"type": "boolean"
+				},
+				"path": {
+					"type": "string"
+				},
+				"version": {
+					"type": "string"
+				},
+				"accessibility": {
+					"type": "boolean"
+				},
+				"screenRecording": {
+					"type": "boolean"
+				},
+				"ready": {
+					"type": "boolean"
+				},
+				"problem": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"installed",
+				"ready"
+			],
+			"additionalProperties": true
+		},
+		"ComputerStatusResult": {
+			"type": "object",
+			"properties": {
+				"lease": {
+					"$ref": "#/$defs/ScreenLease"
+				},
+				"pending": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ScreenRequest"
+					}
+				},
+				"driver": {
+					"$ref": "#/$defs/CuaDriverStatus"
+				},
+				"enabledFor": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"pinnedVersion": {
+					"type": "string"
+				},
+				"installCommand": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"pending",
+				"enabledFor",
+				"pinnedVersion",
+				"installCommand"
+			],
+			"additionalProperties": true
+		},
+		"ComputerEnableParams": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"enabled": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"agentId",
+				"enabled"
+			],
+			"additionalProperties": true
+		},
+		"ComputerEnableResult": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"server": {
+					"type": "object"
+				},
+				"driver": {
+					"$ref": "#/$defs/CuaDriverStatus"
+				}
+			},
+			"required": [
+				"agentId",
+				"enabled",
+				"driver"
+			],
+			"additionalProperties": true
+		},
 		"Weekday": {
 			"type": "string",
 			"enum": [
@@ -5259,7 +5549,8 @@
 				"artifact.plan",
 				"output.added",
 				"command.changed",
-				"elicitation.answered"
+				"elicitation.answered",
+				"computer.changed"
 			]
 		},
 		"EventsSubscribeParams": {
@@ -14371,6 +14662,86 @@
 					],
 					"additionalProperties": true
 				},
+				"computer.acquire": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ComputerAcquireParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ComputerAcquireResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"computer.release": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ComputerReleaseParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ComputerReleaseResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"computer.stop": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ComputerStopParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ComputerStopResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"computer.status": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ComputerStatusParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ComputerStatusResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
+				"computer.enable": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ComputerEnableParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ComputerEnableResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"schedule.set": {
 					"type": "object",
 					"properties": {
@@ -16092,6 +16463,11 @@
 				"command.decline",
 				"elicitation.open",
 				"elicitation.close",
+				"computer.acquire",
+				"computer.release",
+				"computer.stop",
+				"computer.status",
+				"computer.enable",
 				"schedule.set",
 				"schedule.list",
 				"schedule.cancel",
@@ -17774,6 +18150,58 @@
 			],
 			"additionalProperties": true
 		},
+		"ComputerChange": {
+			"type": "string",
+			"enum": [
+				"requested",
+				"granted",
+				"denied",
+				"released",
+				"expired",
+				"stopped",
+				"dropped"
+			]
+		},
+		"ComputerChangedEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"computer.changed"
+					]
+				},
+				"change": {
+					"$ref": "#/$defs/ComputerChange"
+				},
+				"itemId": {
+					"type": "string"
+				},
+				"lease": {
+					"$ref": "#/$defs/ScreenLease"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"threadId",
+				"type",
+				"change"
+			],
+			"additionalProperties": true
+		},
 		"HelmEvent": {
 			"anyOf": [
 				{
@@ -17877,6 +18305,9 @@
 				},
 				{
 					"$ref": "#/$defs/ElicitationAnsweredEvent"
+				},
+				{
+					"$ref": "#/$defs/ComputerChangedEvent"
 				}
 			]
 		},

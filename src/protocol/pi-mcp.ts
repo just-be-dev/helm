@@ -224,6 +224,10 @@ export interface McpEdit {
 	enable?: string[];
 	/** Drop the agent's own setting for these names (back to inherited). */
 	inherit?: string[];
+	/** Add or replace these servers in the layer's `add`. */
+	add?: Record<string, unknown>;
+	/** Drop these from the layer's `add`, and its on/off setting for them. */
+	remove?: string[];
 }
 
 function without(list: string[] | undefined, names: readonly string[]): string[] | undefined {
@@ -246,6 +250,15 @@ export function editMcpConfig(current: PiMcpConfig | undefined, edit: McpEdit): 
 	};
 	if (edit.only === null) delete next.only;
 	else if (edit.only !== undefined) next.only = [...new Set(edit.only)];
+	if (edit.add && Object.keys(edit.add).length > 0) next.add = { ...next.add, ...structuredClone(edit.add) };
+	if (edit.remove?.length) {
+		if (next.add) {
+			for (const n of edit.remove) delete next.add[n];
+			if (Object.keys(next.add).length === 0) delete next.add;
+		}
+		set("enable", without(next.enable, edit.remove));
+		set("disable", without(next.disable, edit.remove));
+	}
 	if (edit.disable?.length) {
 		set("disable", withAdded(next.disable, edit.disable));
 		set("enable", without(next.enable, edit.disable));

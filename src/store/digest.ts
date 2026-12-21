@@ -37,7 +37,12 @@ export function newDigestItemId(): string {
  * digest, never from an agent's input.
  */
 type StoredItem = DigestItemInput &
-	Partial<Pick<DigestItem, "askedAt" | "parkedAt" | "answer" | "command" | "source" | "elicitation" | "pullRequest">>;
+	Partial<
+		Pick<
+			DigestItem,
+			"askedAt" | "parkedAt" | "answer" | "command" | "source" | "elicitation" | "pullRequest" | "computer"
+		>
+	>;
 
 function copyCommand(command: CommandProposal): CommandProposal {
 	const out: CommandProposal = { ...command };
@@ -66,6 +71,7 @@ function normalizeItems(items: StoredItem[] | undefined, keepOwned: boolean): Di
 			if (keepOwned && item.command) out.command = copyCommand(item.command);
 			if (keepOwned && item.elicitation) out.elicitation = { ...item.elicitation };
 			if (keepOwned && item.pullRequest) out.pullRequest = { ...item.pullRequest };
+			if (keepOwned && item.computer) out.computer = { ...item.computer };
 			return out;
 		});
 }
@@ -124,6 +130,13 @@ function carryNeedsYou(
 			if (prev.context) out.context = prev.context;
 			else delete out.context;
 		} else delete out.elicitation;
+		// A computer-use approval card is helmd's (src/daemon/computer): its options stay the card's.
+		if (prev.computer) {
+			out.computer = { ...prev.computer };
+			if (prev.options) out.options = prev.options.map((o) => ({ ...o }));
+			if (prev.allowText === false) out.allowText = false;
+			if (prev.context) out.context = prev.context;
+		} else delete out.computer;
 		// A pull request's item is the poller's (src/daemon/pulls): its payload and link stay.
 		if (prev.pullRequest) {
 			out.pullRequest = { ...prev.pullRequest };

@@ -2302,6 +2302,45 @@ MCP servers can ask the user for something mid-call: approve an action in a brow
 - **Needs-you mapping** (`src/protocol/elicitation-map.ts`, pure). URL mode: the item's link is the URL, options "Open approval" / "Decline". Form mode: yes/no or option buttons and free text derived from `requestedSchema`; the answer is validated against the schema and a bad one is re-asked.
 - **Trust.** Only the browser grant approves a URL elicitation. Answering "Open approval" in Helm only means the user went to the page; the server decides when the call may proceed, and Helm never treats the answer as the approval itself. Neither the agent nor the model can answer an item.
 
+## Computer use
+
+Threads can drive the user's Mac (apps, and the user's logged-in Chrome) through
+[cua-driver](https://github.com/trycua/cua) (pinned `CUA_DRIVER_VERSION`, 0.82.1), an MCP server
+that acts on windows in the background. Slice 1, desktop-first; spec:
+`design-computer-use-for-helm-agents` v2 in the Helm agent's drive.
+
+- **Enable (user only).** `computer.enable` (`helm computer enable <agent>`) adds the `computer`
+  server (`computerMcpServer`: `cua-driver mcp --grant existing-profile`, the grant
+  `browser_prepare` needs to attach to the user's Chrome profile) to the agent's own MCP layer
+  through `agent.mcp` with its new `add`/`remove` edits; both are user-only, so an agent cannot
+  give itself the screen. cua-driver runs in its `standard` permission mode.
+- **Screen lease** (`src/daemon/computer/`, in memory). One thread at a time holds it.
+  `computer.acquire` answers `granted` (the caller holds it), `busy` (another thread does),
+  `denied` (the user said no or pressed Stop, for the rest of that run), `setup` (cua-driver
+  missing or without Accessibility / Screen Recording: a proposed-command card with the pinned
+  install or `cua-driver permissions grant`, one per agent; Helm never installs or grants), or
+  `pending` with a new approval card. The lease lasts `COMPUTER_LEASE_MINUTES` (15) and ends
+  when its time is up, when the holder's run ends (any `thread.state` but `running`), on
+  `computer.release`, on `computer.stop`, and with helmd (leftover cards are dropped at start).
+  Changes go out as `computer.changed`.
+- **Approval card.** A needs-you item with `DigestItem.computer`, options "Allow for 15 min" /
+  "Deny", no free text, dropped unanswered after `COMPUTER_APPROVAL_MINUTES` (5). Inline in the
+  pinned strip, never a modal. Only the user answers it (`needsYou.answer` from an agent or
+  thread connection is `Forbidden`); the agent gets no `[helm]` message.
+- **Gate** (`src/extension/computer-gate/`). A Pi `tool_call` handler in agents and threads
+  calls `computer.acquire` before every `mcp__computer__*` call except `get_guide`
+  (`needsScreenLease`), waits on `computer.changed` for a pending card, and blocks the call with
+  helmd's reason otherwise. Screenshots count: they send the screen to the model provider.
+  helmd unreachable blocks the call. Only a thread connection can hold the lease.
+- **Stop.** `computer.stop` (user only; the app's strip over the composer, `helm computer stop`)
+  ends the lease, denies that run, and runs `cua-driver revoke --all`.
+- **Status.** `computer.status` (`helm computer status`): the lease, open cards, agents with the
+  server on, and with `driver: true` the cua-driver probe (`src/daemon/computer/driver.ts`:
+  `--version`, `permissions status --json`).
+- **Skill.** `github-pr-attach` (`src/extension/skills/`) attaches a file to a PR comment in the
+  user's Chrome: `browser_set_input_files` first, the macOS open panel as fallback, and checks
+  the result with `gh`.
+
 ## Recent work
 
 The digest says where an agent stands; **recent work** says what it has done lately. The user
