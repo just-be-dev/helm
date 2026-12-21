@@ -90,7 +90,7 @@ export function computerGate(client: () => Promise<ComputerGateClient>, waitMs =
 	};
 }
 
-/** Register the gate on a Helm session (agent, thread or Orchestrator: only a thread's call can pass). */
+/** Register the gate on an agent's or a thread's session (both get the agent's MCP layer). */
 export function registerComputerGate(pi: ExtensionAPI, helm: { client: () => Promise<ComputerGateClient> }): void {
 	const gate = computerGate(() => helm.client());
 	pi.on("tool_call", async (event, ctx) => {

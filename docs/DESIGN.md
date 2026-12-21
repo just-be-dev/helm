@@ -2331,7 +2331,8 @@ that acts on windows in the background. Slice 1, desktop-first; spec:
   calls `computer.acquire` before every `mcp__computer__*` call except `get_guide`
   (`needsScreenLease`), waits on `computer.changed` for a pending card, and blocks the call with
   helmd's reason otherwise. Screenshots count: they send the screen to the model provider.
-  helmd unreachable blocks the call. Only a thread connection can hold the lease.
+  helmd unreachable blocks the call. The holder is a Pi session (a thread, or the agent's own
+  thread, which gets the same MCP layer); Orchestrator has no `computer` server.
 - **Stop.** `computer.stop` (user only; the app's strip over the composer, `helm computer stop`)
   ends the lease, denies that run, and runs `cua-driver revoke --all`.
 - **Status.** `computer.status` (`helm computer status`): the lease, open cards, agents with the

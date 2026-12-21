@@ -115,7 +115,7 @@ export function computerPlugin(options: ComputerPluginOptions = {}): DaemonPlugi
 		/** The caller's own thread (a thread's gate asks only for itself). */
 		const ownThread = (h: HandlerContext, threadId: string | undefined): Thread => {
 			const own = h.conn.threadId;
-			if (!own) throw forbidden("only a thread can use the computer");
+			if (!own) throw forbidden("only an agent's or a thread's session can use the computer");
 			if (threadId !== undefined && threadId !== own) throw forbidden("a thread may only ask for itself");
 			const thread = store.getThread(own);
 			if (!thread) throw notFound(`thread ${own}`);
