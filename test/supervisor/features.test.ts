@@ -192,6 +192,35 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal(docs.thread.worktree, undefined);
 	});
 
+	it("archiving a thread deletes the Cargo target dirs of its own worktree, not the user's checkout", async () => {
+		const repo = join(home, "proj");
+		makeRepo(repo, { ...APP_REPO, "app/Cargo.toml": "[package]\n", ".gitignore": "target/\n" });
+		const makeTarget = (dir: string) => {
+			mkdirSync(join(dir, "target", "debug"), { recursive: true });
+			writeFileSync(join(dir, "target", "debug", "big.bin"), "x".repeat(4096));
+		};
+		makeTarget(join(repo, "app"));
+		h = await boot(home);
+		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo, firstMessage: "hi" });
+		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Build", task: "t" });
+		const plain = await h.client.request("thread.start", {
+			agentId: "board",
+			name: "Plain",
+			task: "t",
+			worktree: false,
+		});
+		const wt = thread.worktree?.path ?? "";
+		makeTarget(join(wt, "app"));
+		await waitFor(() => h?.supervisor.thread(thread.id).state === "idle");
+		await waitFor(() => h?.supervisor.thread(plain.thread.id).state === "idle");
+		await h.client.request("thread.archive", { threadId: thread.id });
+		await h.client.request("thread.archive", { threadId: plain.thread.id });
+		await waitFor(() => !existsSync(join(wt, "app", "target")));
+		assert.ok(existsSync(join(wt, "app", "Cargo.toml")), "sources stay");
+		assert.equal(git(wt, "status", "--porcelain"), "", "the worktree stays clean");
+		assert.ok(existsSync(join(repo, "app", "target", "debug", "big.bin")), "the user's checkout keeps its target");
+	});
+
 	it("worktree.list and worktree.remove: only finished worktrees go, never forced, branches only when merged", async () => {
 		const repo = join(home, "proj");
 		makeRepo(repo, APP_REPO);

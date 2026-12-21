@@ -978,6 +978,21 @@ it fail (InvalidState, thread left `stopped`); the branch is never deleted. Note
 deletes *ignored* files (`.env`, local databases, `node_modules`, build output) of a worktree it
 removes without asking; only modified and untracked files make it refuse.
 
+**Build output on archive** (`src/daemon/build-output.ts`). A kept worktree still drops its
+rebuildable build output: when a thread is archived (`thread.archive`, a task done or cancelled,
+`agent.delete` without `removeWorktrees`), helmd deletes the Cargo `target/` dirs of its worktree
+in the background (`target/` with a `CACHEDIR.TAG` inside or a `Cargo.toml` beside, up to 3
+levels down, never through a symlink, `node_modules` or `.git`). Guards (`pruneRefusal`): the
+thread has a worktree of its own, it resolves (realpath) strictly inside `~/.helm/worktrees`, it
+is not the repository itself, and no other thread that is not archived has it as worktree or
+works inside it. Each dir is renamed into `~/.helm/worktrees/.trash/` first, so a build in a
+reused (unarchived) worktree finds no target and rebuilds, then removed by `nice rm -rf`; the
+log names what was freed, and failures. Sources, branches, `node_modules` (an APFS clone) and
+the worktree stay. `helm worktrees --prune-build` does the same, with the same guards, for
+archived threads' worktrees on demand; `helm doctor` sums the target dirs under the worktrees
+root (one `du`, stopped after 5 s: then "at least") and warns at 50 GB, or at 1 GB when the
+disk has under 10% free. A shared `CARGO_TARGET_DIR` was ruled out: it still rebuilt per worktree.
+
 **Worktree seeding** (`src/daemon/supervisor/worktree-seed.ts`). Right after `git worktree add`,
 helmd gives the new worktree the ignored dependency and build directories of the checkout it was
 made from, as copy-on-write clones: APFS `clonefileat(2)` (run through `/usr/bin/perl`'s

@@ -44,6 +44,7 @@ import { formatWorkSummary } from "../protocol/work.ts";
 import { loadConfig } from "../store/config.ts";
 import { formatDeployment } from "../store/digest.ts";
 import { listPiModels } from "./doctor.ts";
+import { findBuildDirs, formatBytes, pruneBuildOutput, pruneRefusal } from "../daemon/build-output.ts";
 import { CliError, type CliIO, cliPaths, connectCli, printJson } from "./io.ts";
 import { resolveProfile } from "./profiles.ts";
 
@@ -1013,6 +1014,43 @@ export async function worktreesCommand(
 			if (opts.json) printJson(io, { results });
 			else if (results.length === 0) io.stdout("Nothing to remove. `helm worktrees` says why for each.\n");
 			return failed ? 1 : 0;
+		},
+		{ ensure: false },
+	);
+}
+
+/**
+ * `helm worktrees [agent] --prune-build`: delete the Cargo `target/` dirs of archived threads'
+ * worktrees (what helmd does on archive, for worktrees archived before it did), with the same
+ * guards (`pruneRefusal`): only Helm worktrees, inside the worktrees root, no live thread in them.
+ */
+export async function pruneBuildCommand(io: CliIO, ref: string | undefined, opts: { json: boolean }): Promise<number> {
+	return withClient(
+		io,
+		async (client) => {
+			const agentId = ref ? (await findAgent(client, ref)).agent.id : undefined;
+			const { threads } = await client.request("thread.list", { includeArchived: true });
+			const root = cliPaths(io).worktreesDir;
+			const results: Array<{ threadId: string; path: string; dirs: string[]; bytes?: number; errors: string[] }> = [];
+			let total = 0;
+			for (const thread of threads) {
+				if (thread.state !== "archived" || !thread.worktree) continue;
+				if (agentId && thread.agentId !== agentId) continue;
+				if (pruneRefusal(thread, threads, root) !== undefined) continue;
+				if (findBuildDirs(thread.worktree.path).length === 0) continue;
+				const r = await pruneBuildOutput(thread.worktree.path, root);
+				results.push({ threadId: thread.id, path: thread.worktree.path, ...r });
+				total += r.bytes ?? 0;
+				if (!opts.json) {
+					const size = r.bytes !== undefined ? ` (${formatBytes(r.bytes)})` : "";
+					io.stdout(`${thread.id}: deleted ${r.dirs.map((d) => shortHome(io, d)).join(", ")}${size}\n`);
+					for (const e of r.errors) io.stderr(`${thread.id}: ${e}\n`);
+				}
+			}
+			if (opts.json) printJson(io, { results, bytes: total });
+			else if (results.length === 0) io.stdout("No build output in archived threads' worktrees.\n");
+			else io.stdout(`Freed ${formatBytes(total)} in ${plural(results.length, "worktree")}.\n`);
+			return results.some((r) => r.errors.length > 0) ? 1 : 0;
 		},
 		{ ensure: false },
 	);

@@ -943,6 +943,14 @@ calc-2         idle         clean, not merged
 - Worktrees of an agent without a project (scratch directories) are not listed; delete them by
   hand under `~/.helm/worktrees/<agent>/`.
 
+Archived worktrees stay, but their build output does not: when a thread is archived, helmd
+deletes the Cargo `target/` dirs in its worktree (only a worktree Helm made for that thread,
+under `~/.helm/worktrees`, that no other live thread uses; sources, branch and `node_modules`
+stay). If the worktree is used again, the next build starts from scratch. For worktrees archived
+before Helm did this, `helm worktrees [agent] --prune-build` deletes them now and prints what it
+freed. `helm doctor` warns (`worktree build output`) when the target dirs under
+`~/.helm/worktrees` add up to 50 GB, or when the disk is nearly full.
+
 Plain git works too (`git worktree list`, `git worktree remove <path>`, `git branch -d <branch>`,
 `git worktree prune` after deleting a directory by hand).
 
@@ -1442,7 +1450,7 @@ model calls), so replies and costs are placeholders.
 | `helm tasks [agent] [--all]` / `helm task <id>` | Tasks grouped by phase (needs attention, running, ready, blocked, and with `--all` done and cancelled), with what each waits on; one task in full (brief, blocked by, blocks, its thread). Task ids are thread ids: `helm-34` is a task and its thread. |
 | `helm send <path> <machine>`, `helm inbox`, `helm accept <id>` | Send files to another machine; see [Sending files between machines](#sending-files-between-machines-helm-send). |
 | `helm send <agent> <text…>` | Sends a message as you, **bypassing the router**. `-` reads the text from stdin. `--mode` is `queue` (default), `steer` or `interrupt`. With `--wait` it blocks until the agent's reply and prints it (`--timeout`, default 600 s; exit 2 on timeout). Without it, it prints the delivery. Options go before or after the message, never inside it. |
-| `helm worktrees [agent] [--remove] [--all]` | Thread worktrees and whether they are merged or have uncommitted files; `--remove` removes the finished ones. See [Cleaning up finished worktrees](#cleaning-up-finished-worktrees). `--all` also lists worktrees already removed. |
+| `helm worktrees [agent] [--remove] [--prune-build] [--all]` | Thread worktrees and whether they are merged or have uncommitted files; `--remove` removes the finished ones; `--prune-build` deletes the Cargo `target/` dirs of archived threads' worktrees. See [Cleaning up finished worktrees](#cleaning-up-finished-worktrees). `--all` also lists worktrees already removed. |
 | `helm open <thread>` | See [Talking to a thread yourself](#talking-to-a-thread-yourself). |
 | `helm daemon start` | Starts `helmd` if it isn't running. It resumes what was interrupted: interrupted threads report to their agents, interrupted agents are told to continue (each at most twice in a row without finishing a run), waiting messages are delivered. |
 | `helm daemon stop [--force] [--timeout s]` | Asks `helmd` to shut down and waits (default 30 s). `--force` gives children 1 s instead of 5 s to exit. It stays stopped, also with a Orchestrator open, until `helm daemon start` or `helm`. |

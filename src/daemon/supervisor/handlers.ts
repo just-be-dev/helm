@@ -105,6 +105,7 @@ import type { Actor, Supervisor } from "./supervisor.ts";
 import { registerTaskHandlers, Tasks } from "./tasks.ts";
 import { answerUiQuestion, isUiQuestion } from "./ui-questions.ts";
 import { errorMessage } from "./util.ts";
+import { formatBytes, pruneBuildOutput, pruneRefusal } from "../build-output.ts";
 import {
 	branchExists,
 	branchMerged,
@@ -911,7 +912,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 					keptWorktrees.push(thread.worktree.path);
 					ctx.log.warn(`kept worktree ${thread.worktree.path}: ${errorMessage(error)}`);
 				}
-			}
+			} else if (thread.state !== "archived") dropBuildOutput({ ...thread, state: "archived" });
 		}
 		if (params.removeWorktrees) {
 			try {
@@ -1546,7 +1547,29 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		});
 		ctx.publish({ type: "thread.archived", agentId: thread.agentId, threadId: thread.id, thread: archived });
 		sup.forget(thread.id);
+		if (!dropWorktree) dropBuildOutput(archived);
 		return archived;
+	}
+
+	/**
+	 * Delete the rebuildable build output (Cargo `target/` dirs) of an archived thread's own
+	 * worktree, in the background (docs/DESIGN.md "Thread worktrees"). Logs what was freed and
+	 * failures; skipped silently when a guard in `pruneRefusal` says the worktree is not its alone.
+	 */
+	function dropBuildOutput(thread: Thread): void {
+		if (!thread.worktree) return;
+		const root = ctx.paths.worktreesDir;
+		if (pruneRefusal(thread, store.listThreads({ includeArchived: true }), root) !== undefined) return;
+		void pruneBuildOutput(thread.worktree.path, root).then(
+			(r) => {
+				for (const e of r.errors) ctx.log.warn(`${thread.id}: build output: ${e}`);
+				if (r.dirs.length > 0)
+					ctx.log.info(
+						`${thread.id}: deleted build output ${r.dirs.join(", ")}${r.bytes !== undefined ? ` (${formatBytes(r.bytes)} freed)` : ""}`,
+					);
+			},
+			(error) => ctx.log.warn(`${thread.id}: build output not deleted: ${errorMessage(error)}`),
+		);
 	}
 
 	// ------------------------------------------------------------ thread worktrees

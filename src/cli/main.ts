@@ -22,7 +22,7 @@
  *   helm agent recent <agent> [--context] [--update] [--json]
  *   helm agent links <agent> [add <url> [--label l] [--env e] [--note n] | remove <label|url>] [--json]
  *   helm profile list|new|edit|rm|login|default …
- *   helm worktrees [agent] [--remove] [--json]
+ *   helm worktrees [agent] [--remove | --prune-build] [--json]
  *   helm threads [agent] [--state s,…] [--all] [--json]
  *   helm thread pause|resume <thread> | --all [--json]
  *   helm tasks [agent] [--all] [--json]
@@ -83,6 +83,7 @@ import {
 	threadPauseCommand,
 	threadsCommand,
 	worktreesCommand,
+	pruneBuildCommand,
 } from "./commands.ts";
 import { configCommand } from "./config-providers.ts";
 import { daemonLogs, daemonRestart, daemonStart, daemonStatus, daemonStop, parseRestartAt } from "./daemon.ts";
@@ -163,6 +164,7 @@ Usage:
   helm task <id>                one task: brief, dependencies both ways, its thread
   helm worktrees [agent]        thread worktrees: merged? uncommitted changes? [--all]
        [--remove]               remove the finished ones (never forced; branches only if merged)
+       [--prune-build]          delete the build output (Cargo target/) of archived threads' worktrees
   helm open <thread>            take over a thread's session in an interactive pi
   helm review <thread>          a thread's guided review: the guide (author or flat), groups, state
   helm artifact list <agent>    published artifacts (videos: duration, fps, size, codec, scenes)
@@ -253,6 +255,7 @@ const OPTIONS = {
 	disallow: { type: "string" },
 	allowed: { type: "string" },
 	remove: { type: "boolean" },
+	"prune-build": { type: "boolean" },
 	option: { type: "string" },
 	range: { type: "string" },
 	context: { type: "boolean" },
@@ -370,7 +373,7 @@ const COMMAND_OPTIONS: Record<string, OptionName[]> = {
 	routing: ["range"],
 	cloudflare: ["account", "client-id", "no-browser", "timeout"],
 	state: ["remote", "force"],
-	worktrees: ["remove", "all"],
+	worktrees: ["remove", "all", "prune-build"],
 	orchestrator: [],
 	mcp: ["disable", "enable", "inherit", "reset"],
 	app: [],
@@ -760,7 +763,11 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 			return secretsCommand(io, action, args, { json, scope: values.scope });
 		}
 		case "worktrees":
-			expectArgs(rest, 1, "helm worktrees [agent] [--remove] [--all] [--json]");
+			expectArgs(rest, 1, "helm worktrees [agent] [--remove | --prune-build] [--all] [--json]");
+			if (values["prune-build"] === true) {
+				if (values.remove === true) throw new CliError("use --remove or --prune-build, not both");
+				return pruneBuildCommand(io, rest[0], { json });
+			}
 			return worktreesCommand(io, rest[0], { json, all, remove: values.remove === true });
 		case "open": {
 			const [threadId] = rest;

@@ -10,12 +10,14 @@
  * helmd running, it also shows how much of each subscription login's (Claude, ChatGPT) allowance is left
  * (`usage.limits`). On Linux, or when installed, the helmd systemd user service (`systemd.ts`).
  * For video artifacts: Bun, FFmpeg, Helm's pinned corte and its speech model (`videoChecks`);
- * `--fix` has helmd install corte (`video.ensureCorte`, starting helmd when needed).
+ * `--fix` has helmd install corte (`video.ensureCorte`, starting helmd when needed). The size of
+ * the Cargo `target/` dirs in thread worktrees (`measureBuildOutput`, capped at a few seconds).
  */
 
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { extensionEntryPath, HelmClient, resolveNodeBinary } from "../client/index.ts";
+import { buildOutputCheck, measureBuildOutput } from "../daemon/build-output.ts";
 import { readPid, socketAlive } from "../daemon/lock.ts";
 import { effectiveProjectsRoot } from "../daemon/projects.ts";
 import { type HelmConfig, parseModelRef } from "../protocol/config.ts";
@@ -288,6 +290,8 @@ export async function runDoctor(io: CliIO): Promise<Check[]> {
 	if (pi) checks.push(...(await profileChecks(io, pi, config)));
 	checks.push(...(await serviceChecks(io)));
 	checks.push(...(await videoChecks(io)));
+	const build = buildOutputCheck(await measureBuildOutput(paths.worktreesDir));
+	add("worktree build output", build.level, build.detail);
 	const gateway = [
 		"CLOUDFLARE_GATEWAY_ID",
 		"CLOUDFLARE_GATEWAY_TOKEN",
