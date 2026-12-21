@@ -45,7 +45,7 @@ describe("supervisor: UI questions", () => {
 
 		const light = world.children.slice(before).find((c) => c.options.name?.startsWith("Helm question"));
 		assert.ok(light, "a question session ran");
-		assert.deepEqual(light.options.model, { provider: "anthropic", id: "claude-sonnet-5-5" });
+		assert.deepEqual(light.options.model, { provider: "anthropic", id: "claude-sonnet-5-6" });
 		assert.equal(light.options.thinking, "low");
 		// Read-only tools only, never bash, and the allowlist comes last so nothing overrides it.
 		const args = light.options.extraArgs ?? [];

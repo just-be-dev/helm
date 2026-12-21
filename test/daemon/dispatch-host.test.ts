@@ -260,11 +260,11 @@ describe("Dispatch host: helmd", () => {
 		assert.equal(dirname(child.options.sessionFile), join(home, "dispatch", "sessions"));
 		assert.deepEqual(
 			child.options.model,
-			{ provider: "anthropic", id: "claude-sonnet-5-5" },
+			{ provider: "anthropic", id: "claude-sonnet-5-6" },
 			"a new session gets the model",
 		);
 		assert.deepEqual(JSON.parse(readFileSync(join(home, "dispatch", "launch.json"), "utf8")), {
-			model: "anthropic/claude-sonnet-5-5",
+			model: "anthropic/claude-sonnet-5-6",
 		});
 
 		// The session exists now (Pi wrote it); after a stop, the next start continues it without --model.
