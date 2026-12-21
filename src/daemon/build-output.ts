@@ -1,7 +1,7 @@
 /**
  * Rebuildable build output in thread worktrees (docs/DESIGN.md "Thread worktrees"): Cargo
  * `target/` directories, which grow to gigabytes per worktree. helmd deletes them when a thread is
- * archived (`pruneThreadBuildOutput`), `helm worktrees --prune-build` does the same for archived
+ * archived (`dropBuildOutput` in supervisor/handlers.ts), `helm worktrees --prune-build` does the same for archived
  * threads' worktrees on demand, and `helm doctor` sums them (`measureBuildOutput`).
  *
  * Deletion never touches source files, branches or the worktree itself, only `target/` dirs that
