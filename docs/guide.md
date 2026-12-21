@@ -844,8 +844,8 @@ servers are skipped, and thread worktrees under `~/.helm/worktrees` are outside 
 
 | Kind | Default model | Default thinking | For |
 | --- | --- | --- | --- |
-| `coding` | `anthropic/claude-opus-5-5` | medium | code changes, debugging, design, judgment |
-| `simple` | `anthropic/claude-sonnet-5-5` | low | docs, mechanical edits, research, summaries |
+| `coding` | `anthropic/claude-opus-5-6` | medium | code changes, debugging, design, judgment |
+| `simple` | `anthropic/claude-sonnet-5-6` | low | docs, mechanical edits, research, summaries |
 | `trivial` | `anthropic/claude-haiku-5-5` | off | lookups, renames, formatting, one command |
 
 The agent picks the kind (it is told to use the cheapest that does the job, and `coding` when
@@ -1478,8 +1478,8 @@ API (api @api)
   purpose:  The REST API in /Users/you/code/api: endpoints, schema, release.
   headline: Pagination fix in progress
   threads:  1 thread, 0 running, 0 need input
-  model:    anthropic/claude-opus-5-5 · thinking medium
-  thread:     coding anthropic/claude-opus-5-5 · simple anthropic/claude-sonnet-5-5 · trivial anthropic/claude-haiku-5-5
+  model:    anthropic/claude-opus-5-6 · thinking medium
+  thread:     coding anthropic/claude-opus-5-6 · simple anthropic/claude-sonnet-5-6 · trivial anthropic/claude-haiku-5-5
   max thread: 12 (default)
 
 $ helm threads
@@ -1570,12 +1570,12 @@ that `pi --list-models` doesn't list with `✗`.
 ```json
 {
   "models": {
-    "dispatch": "anthropic/claude-sonnet-5-5",
+    "dispatch": "anthropic/claude-sonnet-5-6",
     "dispatchThinking": "low",
-    "agent": "anthropic/claude-opus-5-5",
+    "agent": "anthropic/claude-opus-5-6",
     "thread": {
-      "coding": "anthropic/claude-opus-5-5",
-      "simple": "anthropic/claude-sonnet-5-5",
+      "coding": "anthropic/claude-opus-5-6",
+      "simple": "anthropic/claude-sonnet-5-6",
       "trivial": "anthropic/claude-haiku-5-5"
     }
   },
@@ -1640,13 +1640,13 @@ that `pi --list-models` doesn't list with `✗`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `models.dispatch` | `anthropic/claude-sonnet-5-5` | Model of the Orchestrator session. Applied by the launcher when the Orchestrator session is new or this value changed. |
+| `models.dispatch` | `anthropic/claude-sonnet-5-6` | Model of the Orchestrator session. Applied by the launcher when the Orchestrator session is new or this value changed. |
 | `models.dispatchThinking` | unset | Pi thinking level for Orchestrator: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Unset keeps Pi's default or what you chose in the session. Another value is ignored with a warning. |
-| `models.agent` | `anthropic/claude-opus-5-5` | Model of a **new** agent (existing ones: `/agent set`). |
-| `models.thread.coding` / `.simple` / `.trivial` | opus-5-5 / sonnet-5-5 / haiku-5-5 | Model of each thread kind for a **new** agent (existing ones: `/agent set`). |
-| `models.question` / `models.questionThinking` | `anthropic/claude-sonnet-5-5` / `low` | The model that answers the Helm app's UI questions (Ask mode) in a short read-only session. Settable in the app (**Settings → Helper models**, `settings.setModels`). |
+| `models.agent` | `anthropic/claude-opus-5-6` | Model of a **new** agent (existing ones: `/agent set`). |
+| `models.thread.coding` / `.simple` / `.trivial` | opus-5-6 / sonnet-5-6 / haiku-5-5 | Model of each thread kind for a **new** agent (existing ones: `/agent set`). |
+| `models.question` / `models.questionThinking` | `anthropic/claude-sonnet-5-6` / `low` | The model that answers the Helm app's UI questions (Ask mode) in a short read-only session. Settable in the app (**Settings → Helper models**, `settings.setModels`). |
 | `models.activity` | `anthropic/claude-haiku-5-5` | The model that writes the activity summaries; `null` turns them off (the app's checkbox). Same Settings section. |
-| `models.threadAllowed` | opus-5-5, sonnet-5-5, haiku-5-5 | The models agents may pick for threads (an agent's own list from `--allow` replaces it). Each entry is `"provider/id[:maxThinking]"` or `{ "model": "provider/id", "maxThinking"?: level, "goodFor"?: "one line", "price"?: { "input", "output", "cacheRead"?, "cacheWrite"? } }` (USD per MTok, used when Pi's registry has no price). The thread kind models are always allowed. |
+| `models.threadAllowed` | opus-5-6, sonnet-5-6, haiku-5-5 | The models agents may pick for threads (an agent's own list from `--allow` replaces it). Each entry is `"provider/id[:maxThinking]"` or `{ "model": "provider/id", "maxThinking"?: level, "goodFor"?: "one line", "price"?: { "input", "output", "cacheRead"?, "cacheWrite"? } }` (USD per MTok, used when Pi's registry has no price). The thread kind models are always allowed. |
 | `router.classifiers` | the four above | Classifier models, tried in order; the first that is in Pi's catalog and has credentials is used. `[]` turns the classifier off. |
 | `router.minConfidence` | `0.7` | Probability the top agent needs to win. |
 | `router.minMargin` | `0.2` | How far ahead of the runner-up it must be. |
@@ -1744,8 +1744,8 @@ development copy of Pi on `PATH`, which would be the wrong one).
 | Caller | When | Default model |
 | --- | --- | --- |
 | Classifier | Each message with no address, if one is set up | Cloudflare Clef (a small, cheap model) |
-| Orchestrator | Each escalated message; status questions; creating or renaming agents | `claude-sonnet-5-5`, at your Pi default thinking |
-| Agent | Each message routed to it; each batch of thread reports; each schedule; its setup | `claude-opus-5-5`, thinking medium |
+| Orchestrator | Each escalated message; status questions; creating or renaming agents | `claude-sonnet-5-6`, at your Pi default thinking |
+| Agent | Each message routed to it; each batch of thread reports; each schedule; its setup | `claude-opus-5-6`, thinking medium |
 | Thread | Every turn of every thread | by kind: opus / sonnet / haiku |
 
 The big spender is normally threads on the `coding` kind, because they are long, tool-heavy

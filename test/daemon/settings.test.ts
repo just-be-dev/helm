@@ -349,7 +349,7 @@ describe("settings: helmd methods", () => {
 		const client = await connect();
 		const before = await client.request("settings.get", {});
 		const q = before.sideModels?.find((m) => m.setting === "question");
-		assert.equal(q?.model, "anthropic/claude-sonnet-5-5");
+		assert.equal(q?.model, "anthropic/claude-sonnet-5-6");
 		assert.equal(q?.status, "ready"); // auth.json holds an anthropic login
 		assert.equal(before.sideModels?.find((m) => m.setting === "activity")?.model, "anthropic/claude-haiku-5-5");
 
@@ -373,7 +373,7 @@ describe("settings: helmd methods", () => {
 		assert.equal(after.sideModels?.find((m) => m.setting === "activity")?.status, "off");
 
 		const reset = await client.request("settings.setModels", { question: "", activity: "anthropic/claude-haiku-5-5" });
-		assert.equal(reset.sideModels?.find((m) => m.setting === "question")?.model, "anthropic/claude-sonnet-5-5");
+		assert.equal(reset.sideModels?.find((m) => m.setting === "question")?.model, "anthropic/claude-sonnet-5-6");
 		assert.equal(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).models.question, undefined);
 
 		for (const bad of [{ question: "nonsense" }, { questionThinking: "ultra" }]) {

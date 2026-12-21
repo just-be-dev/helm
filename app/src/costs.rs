@@ -342,6 +342,13 @@ pub fn short_model(model: &str) -> &str {
     model.rsplit('/').next().unwrap_or(model)
 }
 
+/// "opus-5-6" from "anthropic/claude-opus-5-6", for the narrow model column: nearly every model is
+/// a Claude, so the prefix goes; other models keep their short id ("gpt-5").
+pub fn model_column(model: &str) -> &str {
+    let short = short_model(model);
+    short.strip_prefix("claude-").unwrap_or(short)
+}
+
 pub fn thread_title(t: &UsageByThread) -> String {
     t.name.clone().unwrap_or_else(|| t.thread_id.clone())
 }
@@ -801,8 +808,7 @@ fn threads_table(s: &App, k: &Kit) -> El {
                 let name = s.costs.result.as_ref().and_then(|r| r.by_agent.iter().find(|c| c.agent_id == t.agent_id)).map(agent_title);
                 Cell::text(name.unwrap_or_else(|| t.agent_id.clone())).muted()
             }
-            // "opus-5-5": the column is narrow and nearly every model is a Claude.
-            "model" => Cell::text(t.model.as_deref().map(short_model).unwrap_or("").trim_start_matches("claude-").to_string()).muted(),
+            "model" => Cell::text(t.model.as_deref().map(model_column).unwrap_or("").to_string()).muted(),
             "calls" => Cell::text(group_digits(t.totals.calls)).mono().muted(),
             "cache" => Cell::text(format!("{:.0}%", cache_share(&t.totals) * 100.0)).mono().muted(),
             _ => dim(Cell::text(usd(t.totals.cost_usd)).mono()),
@@ -1014,6 +1020,10 @@ mod tests {
         assert_eq!(percent(73.6, 93.6), "79%");
         assert_eq!(percent(0.0, 1.0), "");
         assert_eq!(short_model("cloudflare-workers-ai/@cf/cloudflare/clef-flash"), "clef-flash");
+        assert_eq!(short_model("anthropic/claude-opus-5-6"), "claude-opus-5-6");
+        assert_eq!(model_column("anthropic/claude-opus-5-6"), "opus-5-6");
+        assert_eq!(model_column("pi-sub-anthropic/claude-sonnet-5-6"), "sonnet-5-6");
+        assert_eq!(model_column("openai-codex/gpt-5"), "gpt-5");
         let t = UsageTotals { input_tokens: 10, cache_read_tokens: 80, cache_write_tokens: 10, ..Default::default() };
         assert!((cache_share(&t) - 0.8).abs() < 1e-9);
     }

@@ -87,7 +87,7 @@ export const HelmConfigFile = MutableStruct({
 			/**
 			 * Model that answers UI questions from the Helm app (Ask mode) in a short read-only session
 			 * instead of the agent's own conversation, "provider/id". Default
-			 * `anthropic/claude-sonnet-5-5`.
+			 * `anthropic/claude-sonnet-5-6`.
 			 */
 			question: Schema.optionalKey(Schema.String),
 			/** Thinking level of `question`. Default `low`. */
@@ -555,24 +555,29 @@ export const DEFAULT_THREAD_EXCLUDE_SKILLS: readonly string[] = ["pi-lens-*"];
 
 export const DEFAULT_CONFIG: HelmConfig = {
 	models: {
-		dispatch: "anthropic/claude-sonnet-5-5",
-		agent: "anthropic/claude-opus-5-5",
-		question: "anthropic/claude-sonnet-5-5",
+		dispatch: "anthropic/claude-sonnet-5-6",
+		agent: "anthropic/claude-opus-5-6",
+		question: "anthropic/claude-sonnet-5-6",
 		questionThinking: "low",
 		activity: "anthropic/claude-haiku-5-5",
 		thread: {
-			coding: "anthropic/claude-opus-5-5",
-			simple: "anthropic/claude-sonnet-5-5",
+			coding: "anthropic/claude-opus-5-6",
+			simple: "anthropic/claude-sonnet-5-6",
 			trivial: "anthropic/claude-haiku-5-5",
 		},
+		// Prices (USD per MTok, Anthropic's list prices) are a fallback for a Pi whose registry does not
+		// know the model yet (Pi 1.10.0 and older know neither 5.6 model without a models.json entry);
+		// the registry's price wins where it has one (`threadChoicesWithPrices`).
 		threadAllowed: [
 			{
-				model: { provider: "anthropic", id: "claude-opus-5-5" },
+				model: { provider: "anthropic", id: "claude-opus-5-6" },
 				goodFor: "hard debugging, design with real tradeoffs, large or risky changes",
+				price: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 			},
 			{
-				model: { provider: "anthropic", id: "claude-sonnet-5-5" },
+				model: { provider: "anthropic", id: "claude-sonnet-5-6" },
 				goodFor: "most coding, reviews, analysis, research, docs",
+				price: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 			},
 			{
 				model: { provider: "anthropic", id: "claude-haiku-5-5" },

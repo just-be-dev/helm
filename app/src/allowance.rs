@@ -833,6 +833,8 @@ mod tests {
         assert_eq!(spend_hue(&l.logins, "claude", "warp"), h[1]);
         assert_ne!(h[0], h[1]);
         assert_eq!(model_family("anthropic/claude-opus-5-5"), "claude");
+        assert_eq!(model_family("anthropic/claude-opus-5-6"), "claude");
+        assert_eq!(model_family("claude-sonnet-5-6"), "claude");
         assert_eq!(model_family("openai-codex/gpt-5"), "chatgpt");
         let split = [("claude".to_string(), 1.2), ("chatgpt".to_string(), 0.0)];
         let g = glance_split(Known::Read(&l), Some(1.2), &split, NOW, 0);

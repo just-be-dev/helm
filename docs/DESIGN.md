@@ -390,7 +390,7 @@ a question asked at a pin is answered in a card at that pin.
 line starting "UI question from the Helm app" or "UI question follow-up from the Helm app"; mixed
 change-and-question annotations do not count) never reaches the agent's conversation: helmd's
 `agent.send` answers it in a one-prompt Pi session (`src/daemon/supervisor/ui-questions.ts`) on
-`models.question` (default `anthropic/claude-sonnet-5-5`, set in Settings → Helper models, `settings.setModels`; on missing credentials it falls back to the agent's model, `src/daemon/side-models.ts`; thinking `models.questionThinking`,
+`models.question` (default `anthropic/claude-sonnet-5-6`, set in Settings → Helper models, `settings.setModels`; on missing credentials it falls back to the agent's model, `src/daemon/side-models.ts`; thinking `models.questionThinking`,
 default `low`), with only `read,grep,find,ls` (never bash: a UI question must not run commands;
 bash, edit and write are also excluded explicitly), no extensions or context files, in the agent's
 `projectDir` (else its thread's cwd), stopped after a hard 5-minute limit (`QUESTION_TIMEOUT_MS`). The answer is published as the agent's `agent.reply` with
@@ -684,10 +684,10 @@ helmd holds reports again for a window, and a delivered batch is removed before 
 
 | Use | Model |
 | --- | --- |
-| Orchestrator (escalation, status questions) | `anthropic/claude-sonnet-5-5` |
-| Agent | `anthropic/claude-opus-5-5` |
-| Thread, `coding` | `anthropic/claude-opus-5-5` |
-| Thread, `simple` (docs, mechanical edits, research, summaries) | `anthropic/claude-sonnet-5-5` |
+| Orchestrator (escalation, status questions) | `anthropic/claude-sonnet-5-6` |
+| Agent | `anthropic/claude-opus-5-6` |
+| Thread, `coding` | `anthropic/claude-opus-5-6` |
+| Thread, `simple` (docs, mechanical edits, research, summaries) | `anthropic/claude-sonnet-5-6` |
 | Thread, `trivial` (lookups, renames, formatting) | `anthropic/claude-haiku-5-5` |
 
 *Verified in WP7* with the real `pi` (Orchestrator under tmux and under an RPC host, a throwaway git
@@ -3086,9 +3086,9 @@ network errors; streaming partial replies; answering needs-you items from the pa
 ```json
 {
   "models": {
-    "dispatch": "anthropic/claude-sonnet-5-5",
-    "agent": "anthropic/claude-opus-5-5",
-    "thread": { "coding": "anthropic/claude-opus-5-5", "simple": "anthropic/claude-sonnet-5-5", "trivial": "anthropic/claude-haiku-5-5" },
+    "dispatch": "anthropic/claude-sonnet-5-6",
+    "agent": "anthropic/claude-opus-5-6",
+    "thread": { "coding": "anthropic/claude-opus-5-6", "simple": "anthropic/claude-sonnet-5-6", "trivial": "anthropic/claude-haiku-5-5" },
     "dispatchThinking": "low"
   },
   "router": { "classifiers": ["…"], "minConfidence": 0.7, "minMargin": 0.2, "timeoutMs": 3000 },
