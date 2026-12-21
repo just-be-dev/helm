@@ -60,6 +60,8 @@ pub(in crate::view) fn dispatch_pane(s: &App, k: &Kit) -> El {
     pane = pane.children(crate::crash::strip(s, k, "crash-report"));
     // A provider login that stopped working: one card per profile and provider, with the fix.
     pane = pane.children(crate::login_fix::strips(s, k));
+    // A thread drives the computer (the screen lease): who, until when, and Stop.
+    pane = pane.children(crate::computer::strip(s, k, "computer-lease"));
     if let Some(strip) = needs_strip(s, k) {
         pane = pane.child(strip);
     }

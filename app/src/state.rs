@@ -184,6 +184,8 @@ pub struct App {
     /// Settings → Profiles, also read by the agent pane (`profiles.rs`).
     pub profiles: crate::profiles::Profiles,
     pub leases: crate::lease::Leases,
+    /// Who drives the computer through cua-driver (the screen lease) and the Stop chip.
+    pub computer: crate::computer::Computer,
     pub agent_settings: crate::agent_settings::AgentSettings,
     pub characters: crate::characters::Characters,
     /// The purpose being edited under the agent's name in its pane (`purpose.rs`).
@@ -313,6 +315,7 @@ impl Default for App {
             purpose_edit: None,
             profiles: Default::default(),
             leases: Default::default(),
+            computer: Default::default(),
             costs: Default::default(),
             recent: Default::default(),
             reload: Default::default(),
@@ -470,6 +473,9 @@ impl App {
         // Who holds each agent (inert without a state remote).
         self.leases.loading = false;
         self.load_leases(true);
+        // Who drives the computer (the screen lease's Stop strip).
+        self.computer.loading = false;
+        self.load_computer();
         // Always: the avatar style lives in settings.
         self.load_settings();
         if self.view == View::Costs {
@@ -542,6 +548,9 @@ impl App {
         }
         if event.kind == "transfer.changed" {
             self.on_transfer(event);
+        }
+        if event.kind == "computer.changed" {
+            self.load_computer();
         }
         if event.kind == "lease.changed" || event.kind == "agent.changed" {
             self.load_leases(false);

@@ -61,6 +61,9 @@ export const ROOTS: readonly string[] = [
 	"LeaseStatusResult",
 	"LeaseAcquireResult",
 	"LeaseReleaseResult",
+	// computer use (the screen lease)
+	"ComputerStatusResult",
+	"ComputerStopResult",
 	// usage
 	"UsageSummaryResult",
 	"UsageLimitsResult",

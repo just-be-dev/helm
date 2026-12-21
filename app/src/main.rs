@@ -22,6 +22,7 @@ mod characters;
 mod client;
 mod command;
 mod commits;
+mod computer;
 mod costs;
 mod crash;
 mod days;
@@ -435,6 +436,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("review-v2", sample::review_v2),
     scene("needs-review", sample::needs_review),
     scene("needs-elicitation", sample::needs_elicitation),
+    scene("needs-computer", sample::needs_computer),
+    scene("computer-lease", sample::computer_lease),
     scene("artifact-comments", sample::artifact_comments),
     scene("artifact-video", sample::artifact_video),
     scene("artifact-video-full", sample::artifact_video_full).size(1600, 1100),

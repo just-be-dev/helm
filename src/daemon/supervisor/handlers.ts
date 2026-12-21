@@ -755,6 +755,17 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (disable) edit.disable = disable;
 		if (enable) edit.enable = enable;
 		if (inherit) edit.inherit = inherit;
+		if (params.add !== undefined) {
+			const add = params.add as unknown;
+			if (!add || typeof add !== "object" || Array.isArray(add)) throw invalidParams("add must map names to servers");
+			for (const [name, server] of Object.entries(add)) {
+				if (!name.trim() || !server || typeof server !== "object" || Array.isArray(server))
+					throw invalidParams(`add.${name} must be a server object`);
+			}
+			if (Object.keys(add).length > 0) edit.add = add as Record<string, unknown>;
+		}
+		const remove = names(params.remove, "remove");
+		if (remove) edit.remove = remove;
 		const changing = Object.keys(edit).length > 0;
 		let agent = changing ? writableAgent(h, params.agentId) : readableAgent(h, params.agentId);
 		if (changing) {

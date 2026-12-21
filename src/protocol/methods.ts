@@ -188,6 +188,18 @@ import {
 	TaskUpdateResult,
 } from "./tasks.ts";
 import { ModelsListParams, ModelsListResult } from "./models.ts";
+import {
+	ComputerAcquireParams,
+	ComputerAcquireResult,
+	ComputerEnableParams,
+	ComputerEnableResult,
+	ComputerReleaseParams,
+	ComputerReleaseResult,
+	ComputerStatusParams,
+	ComputerStatusResult,
+	ComputerStopParams,
+	ComputerStopResult,
+} from "./computer.ts";
 import { VideoAddVoiceParams, VideoAddVoiceResult, VideoEnsureCorteParams, VideoEnsureCorteResult } from "./video.ts";
 import {
 	ElicitationCloseParams,
@@ -614,6 +626,10 @@ export const AgentMcpParams = MutableStruct({
 	enable: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	/** Drop the agent's own setting for these (back to inherited). */
 	inherit: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
+	/** Add or replace servers in the agent's own layer (Pi's mcp.json entry shape), e.g. `computer`. */
+	add: Schema.optionalKey(Schema.Record(Schema.String, Schema.mutableKey(Schema.Unknown))),
+	/** Drop servers the agent's own layer added, and its on/off setting for them. */
+	remove: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 }).annotate({ identifier: "AgentMcpParams" });
 export interface AgentMcpParams extends Schema.Schema.Type<typeof AgentMcpParams> {}
 export const AgentMcpResult = MutableStruct({
@@ -1833,6 +1849,26 @@ export const HelmMethods = Schema.Struct({
 		params: ElicitationCloseParams,
 		result: ElicitationCloseResult,
 	}),
+	"computer.acquire": Schema.Struct({
+		params: ComputerAcquireParams,
+		result: ComputerAcquireResult,
+	}),
+	"computer.release": Schema.Struct({
+		params: ComputerReleaseParams,
+		result: ComputerReleaseResult,
+	}),
+	"computer.stop": Schema.Struct({
+		params: ComputerStopParams,
+		result: ComputerStopResult,
+	}),
+	"computer.status": Schema.Struct({
+		params: ComputerStatusParams,
+		result: ComputerStatusResult,
+	}),
+	"computer.enable": Schema.Struct({
+		params: ComputerEnableParams,
+		result: ComputerEnableResult,
+	}),
 	"schedule.set": Schema.Struct({
 		params: ScheduleSetParams,
 		result: ScheduleSetResult,
@@ -2288,6 +2324,13 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	// closes the item; the user answers through needsYou.answer.
 	"elicitation.open": ["agent", "thread"],
 	"elicitation.close": ["agent", "thread"],
+	// Computer use (DESIGN.md "Computer use"): a thread's gate asks for and gives back the screen
+	// lease; only the user stops it or enables the `computer` server for an agent.
+	"computer.acquire": ["thread", "agent"],
+	"computer.release": ["thread", "agent"],
+	"computer.stop": USER,
+	"computer.status": ALL,
+	"computer.enable": USER,
 
 	"schedule.set": USER_AGENT,
 	"schedule.list": USER_AGENT,

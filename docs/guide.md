@@ -3139,6 +3139,27 @@ the `routing.jsonl` record for the message.
 
 When an MCP server needs an approval or an answer, it shows up in needs-you like any other item. For an approval, open the link, approve in the browser, and answer in Helm; the call continues once the server accepts. Declining ends the request. Items expire and disappear if the thread ends or helmd restarts.
 
+## Computer use
+
+A thread can use your Mac (apps, and your logged-in Chrome) through
+[cua-driver](https://github.com/trycua/cua), for example to attach a video to a pull request
+comment. It is off until you turn it on per agent, and every use asks you first.
+
+1. Install cua-driver once (Helm is tested with 0.82.1) and give CuaDriver.app Accessibility
+   and Screen Recording in System Settings. `helm computer status` prints the exact commands;
+   when a thread needs it and it is missing, Helm proposes them as a command card.
+2. `helm computer enable board` gives Board and its threads the `computer` tools from their
+   next run (`helm computer disable board` takes them away). Only you can do this.
+3. When a thread first wants the computer, a card appears in needs-you: **Allow for 15 min**
+   or **Deny**. Allowed, the thread holds the screen for 15 minutes or until its run ends;
+   denied, it does not ask again in that run. One thread at a time: another one is told the
+   computer is busy.
+4. While a thread holds it, a strip over the composer says who and until when. **Stop** (or
+   `helm computer stop`) ends it at once and revokes cua-driver's sessions.
+
+The thread sees your screen and acts as you in your apps; screenshots go to the model
+provider. Allow it for work you would watch.
+
 ## Known limits
 
 Most were found by the people who built Helm and are open. None is hidden by the interface, so

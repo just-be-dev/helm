@@ -9,6 +9,7 @@
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { ImageRef } from "./attachments.ts";
+import { DigestComputer } from "./computer.ts";
 import { AgentPiConfig } from "./pi-mcp.ts";
 import { MutableStruct } from "./schema.ts";
 
@@ -632,6 +633,12 @@ export const DigestItem = MutableStruct({
 	elicitation: Schema.optionalKey(DigestElicitation),
 	/** Needs-you items only: the pull request that raised it (`src/daemon/pulls`), set by helmd. */
 	pullRequest: Schema.optionalKey(DigestPullRequest),
+	/**
+	 * Needs-you items only: a thread asks to use the computer (`computer.acquire`, DESIGN.md
+	 * "Computer use"), set by helmd. Only the user answers it; the answer grants or denies the
+	 * screen lease and goes to no agent.
+	 */
+	computer: Schema.optionalKey(DigestComputer),
 }).annotate({ identifier: "DigestItem" });
 export interface DigestItem extends Schema.Schema.Type<typeof DigestItem> {}
 export const COMMAND_SHELLS: readonly CommandShell[] = ["zsh", "bash", "sh"];

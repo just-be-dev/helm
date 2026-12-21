@@ -15,6 +15,7 @@ import {
 import { ImageRef } from "./attachments.ts";
 import { PendingRestart } from "./config.ts";
 import { Handoff } from "./handoffs.ts";
+import { ComputerChange, ScreenLease } from "./computer.ts";
 import { LeaseView } from "./lease.ts";
 import {
 	Agent,
@@ -601,6 +602,22 @@ export const ElicitationAnsweredEvent = MutableStruct({
 }).annotate({ identifier: "ElicitationAnsweredEvent" });
 export interface ElicitationAnsweredEvent extends Schema.Schema.Type<typeof ElicitationAnsweredEvent> {}
 
+/**
+ * The screen lease changed (DESIGN.md "Computer use"): a card opened, the user allowed or denied
+ * it, or the lease ended. `lease` is the lease now (absent: nobody holds the screen); `threadId`
+ * is the thread the change is about.
+ */
+export const ComputerChangedEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("computer.changed"),
+	change: ComputerChange,
+	threadId: Schema.String,
+	agentId: Schema.optionalKey(Schema.String),
+	itemId: Schema.optionalKey(Schema.String),
+	lease: Schema.optionalKey(ScreenLease),
+}).annotate({ identifier: "ComputerChangedEvent" });
+export interface ComputerChangedEvent extends Schema.Schema.Type<typeof ComputerChangedEvent> {}
+
 export const HelmEvent = Schema.Union([
 	DaemonStartedEvent,
 	DaemonStoppingEvent,
@@ -636,6 +653,7 @@ export const HelmEvent = Schema.Union([
 	OutputAddedEvent,
 	CommandChangedEvent,
 	ElicitationAnsweredEvent,
+	ComputerChangedEvent,
 ]).annotate({ identifier: "HelmEvent" });
 export type HelmEvent = typeof HelmEvent.Type;
 
@@ -680,6 +698,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"output.added",
 	"command.changed",
 	"elicitation.answered",
+	"computer.changed",
 ];
 
 /** Distributes Omit over the union so each member keeps its own fields. */

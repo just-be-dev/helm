@@ -57,6 +57,7 @@ import { helmVersion } from "../protocol/version.ts";
 import { appCommand } from "./app.ts";
 import { artifactCommand } from "./artifact.ts";
 import { VIDEO_VOICE_USAGE, videoCommand } from "./video.ts";
+import { COMPUTER_USAGE, computerCommand } from "./computer.ts";
 import { BROWSER_USAGE, browserCommand } from "./browser.ts";
 import { cloudflareCommand } from "./cloudflare.ts";
 import {
@@ -173,6 +174,9 @@ Usage:
   helm video voice [list]       the voice films are narrated with, and the voices set up
   helm video voice add <name> --reference <clip.wav> --text "<what it says>"|@<file>
        [--replace]              set up a cloned voice (OmniVoice) from a 10–20 s clip
+  helm computer status          computer use: cua-driver's install and macOS grants, who has the screen
+  helm computer enable|disable <agent>   give an agent's threads the cua-driver tools (each use asks you)
+  helm computer stop            end the screen lease and run cua-driver revoke --all
   helm daemon start|stop|status|logs [-n <lines>] [-f] [--force]
   helm daemon install-service [--now]   systemd user unit for helmd (Linux)
   helm daemon restart [--at <+10m|14:30|ISO>] [--cancel]
@@ -821,6 +825,11 @@ export async function runCli(argv: string[], io: CliIO): Promise<number> {
 				noBrowser: values["no-browser"] === true,
 				timeoutSeconds: positiveNumber(values.timeout, "--timeout", 300),
 			});
+		}
+		case "computer": {
+			expectArgs(rest, 2, COMPUTER_USAGE);
+			const [action, ...args] = rest;
+			return computerCommand(io, action, args, { json });
 		}
 		case "browser":
 			expectArgs(rest, 1, BROWSER_USAGE);

@@ -7,6 +7,7 @@ import { defaultPullsPlugin } from "./pulls/index.ts";
 import { defaultQuietPlugin } from "./quiet/index.ts";
 import type { DaemonPlugin } from "./context.ts";
 import { defaultBrowserSyncPlugin } from "./browser-sync/index.ts";
+import { defaultComputerPlugin } from "./computer/index.ts";
 import { defaultElicitationPlugin } from "./elicitation/index.ts";
 import { defaultDispatchHostPlugin } from "./dispatch-host/index.ts";
 import { defaultHandoverPlugin } from "./handover/index.ts";
@@ -42,6 +43,8 @@ export const defaultPlugins: DaemonPlugin[] = [
 	defaultTransferPlugin,
 	// After the supervisor: it wraps needsYou.answer and adds items through the supervisor's digests.
 	defaultElicitationPlugin,
+	// After the supervisor: the screen lease's approval cards go through its digests and needsYou.answer.
+	defaultComputerPlugin,
 	// After the supervisor: tracks agents' pull requests through the supervisor's digests and children.
 	defaultPullsPlugin,
 	// After the supervisor: watches its threads for quiet spells and sends status checks.

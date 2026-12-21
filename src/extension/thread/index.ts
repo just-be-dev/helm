@@ -40,6 +40,7 @@ import {
 } from "./prompt.ts";
 import { threadTools } from "./tools.ts";
 import { registerMcpElicit } from "../mcp-elicit/index.ts";
+import { registerComputerGate } from "../computer-gate/index.ts";
 
 export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<void> {
 	const toolContext: Parameters<typeof threadTools>[0] = { client: () => helm.client() };
@@ -58,6 +59,8 @@ export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<v
 	registerToolEconomy(pi);
 	// A paused thread stops at its next step boundary.
 	registerPauseGate(pi, helm);
+	// cua-driver calls (the `computer` MCP server) need helmd's screen lease and the user's approval.
+	registerComputerGate(pi, helm);
 	registerCompaction(pi, helm, { role: "thread" });
 	// An MCP `approval_required` result (a server that cannot elicit) becomes a needs-you item.
 	registerFallback(pi, { client: () => helm.client() });
