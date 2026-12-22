@@ -1880,7 +1880,9 @@ In rough order of impact:
 6. **Set a limit for Claude extra usage.** Pi warns that "third-party harness usage draws from extra
    usage and is billed per token, not your Claude plan limits". Helm cannot see which of the two a
    call used: Anthropic reports the plan's windows and the month's extra usage for the whole
-   account, not per call. So read `$` figures for a subscription login as API-equivalent, and look
+   account, not per call. What we saw on one login with extra usage on (December 2026): the plan's
+   windows rose with Helm's calls while the extra-usage total stayed flat, so extra usage seems to
+   start only once a window is used up. That is an observation, not a promise. So read `$` figures for a subscription login as API-equivalent, and look
    at **Claude extra usage** in the Costs view or `helm costs` for the credits really used. With
    extra usage on, set a monthly limit (<https://claude.ai/settings/usage>) before leaving agents
    working unattended; "no monthly limit" there means nothing stops it but your credits. With it
