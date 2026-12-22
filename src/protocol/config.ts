@@ -6,7 +6,14 @@
 import * as Schema from "effect/Schema";
 import { AttachmentLimits, DEFAULT_ATTACHMENT_LIMITS } from "./attachments.ts";
 import { ENV } from "./env.ts";
-import { type ModelRef, THINKING_LEVELS, ThinkingLevel, ThreadModelChoice, type ThreadModelPolicy } from "./model.ts";
+import {
+	type ModelRef,
+	THINKING_LEVELS,
+	THREAD_KINDS,
+	ThinkingLevel,
+	ThreadModelChoice,
+	type ThreadModelPolicy,
+} from "./model.ts";
 import { PiMcpConfig, readPiMcpConfig } from "./pi-mcp.ts";
 import { MutableStruct } from "./schema.ts";
 import { SoundChoice } from "./settings.ts";
@@ -82,6 +89,14 @@ export const HelmConfigFile = MutableStruct({
 			 * list (`helm agent set --allow`) replaces this one for it. Default: Opus, Sonnet and Haiku.
 			 */
 			threadAllowed: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Unknown))),
+			/** Default thinking level of each thread kind (`agent set --coding p/id:level` overrides it for an agent). */
+			threadThinking: Schema.optionalKey(
+				MutableStruct({
+					coding: Schema.optionalKey(Schema.String),
+					simple: Schema.optionalKey(Schema.String),
+					trivial: Schema.optionalKey(Schema.String),
+				}),
+			),
 			/** Orchestrator's thinking level; read by the launcher only. Unset: Pi's default or the session's. */
 			dispatchThinking: Schema.optionalKey(Schema.String),
 			/**
@@ -415,6 +430,8 @@ export const HelmConfig = MutableStruct({
 		}),
 		/** The global thread model allowlist (see `HelmConfigFile.models.threadAllowed`). */
 		threadAllowed: Schema.mutable(Schema.Array(ThreadModelChoice)),
+		/** Default thinking by thread kind (see `HelmConfigFile.models.threadThinking`). */
+		threadThinking: MutableStruct({ coding: ThinkingLevel, simple: ThinkingLevel, trivial: ThinkingLevel }),
 		dispatchThinking: Schema.optionalKey(ThinkingLevel),
 		/** UI questions (see `HelmConfigFile.models.question`). */
 		question: Schema.String,
@@ -565,6 +582,7 @@ export const DEFAULT_CONFIG: HelmConfig = {
 			simple: "anthropic/claude-sonnet-5-6",
 			trivial: "anthropic/claude-haiku-5-5",
 		},
+		threadThinking: { coding: "medium", simple: "low", trivial: "off" },
 		// Prices (USD per MTok, Anthropic's list prices) are a fallback for a Pi whose registry does not
 		// know the model yet (Pi 1.10.0 and older know neither 5.6 model without a models.json entry);
 		// the registry's price wins where it has one (`threadChoicesWithPrices`).
@@ -813,6 +831,15 @@ export function resolveConfig(input: unknown): { config: HelmConfig; warnings: s
 				config.models.thread.trivial = v;
 			});
 		} else if (models.thread !== undefined) warnings.push("config.json: ignoring models.thread (expected an object)");
+		if (isRecord(models.threadThinking)) {
+			const levels = models.threadThinking;
+			unknownKeys("models.threadThinking", levels, THREAD_KINDS);
+			for (const kind of THREAD_KINDS)
+				take(`models.threadThinking.${kind}`, levels[kind], isThinking, (v) => {
+					config.models.threadThinking[kind] = v;
+				});
+		} else if (models.threadThinking !== undefined)
+			warnings.push("config.json: ignoring models.threadThinking (expected an object)");
 		if (Array.isArray(models.threadAllowed)) {
 			const list: ThreadModelChoice[] = [];
 			models.threadAllowed.forEach((value, i) => {

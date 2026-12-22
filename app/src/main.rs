@@ -83,6 +83,7 @@ mod tasks;
 mod terminal_view;
 mod thread;
 mod thread_compose;
+mod thread_models;
 mod ui;
 mod unix_socket;
 mod video;
@@ -368,6 +369,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("agent-lease-settings", sample::agent_lease_settings).size(1100, 1500),
     scene("profiles-machines", sample::profiles_machines).size(1100, 1500),
     scene("agent-settings", sample::agent_settings).size(1100, 1600),
+    scene("agent-threads", sample::agent_threads).size(1100, 1900),
+    scene("settings-threads", sample::settings_threads).size(1100, 2600),
     scene("agent-mcp", sample::agent_settings).size(1180, 2200),
     scene("agent-model-picker", sample::agent_model_picker),
     scene("agent-profile-picker", sample::agent_profile_picker),

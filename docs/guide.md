@@ -461,7 +461,7 @@ recreate it (that would hand thread an empty folder instead of your repository):
 /agent new <Name>: <purpose> [--alias a] [--dir /absolute/path or ~/path]
 /agent list [all]
 /agent show <agent>
-/agent set <agent> [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-threads n|default]
+/agent set <agent> [--model p/id] [--thinking level] [--coding p/id[:thinking]] [--simple …] [--trivial …] [--max-threads n|default]
        [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
 /agent archive <agent>
 /agent unarchive <agent>
@@ -696,6 +696,9 @@ again.
   applies from the next message; a run in progress finishes on the old model.
 - `--coding`, `--simple`, `--trivial` apply to threads started afterwards; running thread keep
   their model. Kinds you don't name keep theirs.
+  `--coding p/id:high` also sets the kind's default thinking level for this agent;
+  `--coding p/id:default` follows config's `models.threadThinking` again. In the app: the agent's
+  settings → **Thread models**, and Settings → **Thread models** for the defaults.
 - `--allow`, `--disallow` and `--allowed` edit the agent's **thread model allowlist**: the models
   (and, after a colon, the highest thinking level) the agent may pick for its threads, e.g.
   `--allow anthropic/claude-sonnet-5-5:high,anthropic/claude-haiku-5-5:low`. `--allow` adds or
@@ -1389,7 +1392,7 @@ Usage:
        [--mode queue|steer|interrupt] [--wait] [--timeout <seconds>]
   helm agents [--all]         list agents with their models and limits
   helm agent set <agent>    change an agent's settings:
-       [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-threads n|default]
+       [--model p/id] [--thinking level] [--coding p/id[:thinking]] [--simple …] [--trivial …] [--max-threads n|default]
        [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
                                 the thread model allowlist (models and max thinking for thread)
        [--profile id]           the profile it uses (whose credentials it and its threads use)
@@ -1646,6 +1649,7 @@ that `pi --list-models` doesn't list with `✗`.
 | `models.thread.coding` / `.simple` / `.trivial` | opus-5-6 / sonnet-5-6 / haiku-5-5 | Model of each thread kind for a **new** agent (existing ones: `/agent set`). |
 | `models.question` / `models.questionThinking` | `anthropic/claude-sonnet-5-6` / `low` | The model that answers the Helm app's UI questions (Ask mode) in a short read-only session. Settable in the app (**Settings → Helper models**, `settings.setModels`). |
 | `models.activity` | `anthropic/claude-haiku-5-5` | The model that writes the activity summaries; `null` turns them off (the app's checkbox). Same Settings section. |
+| `models.threadThinking` | `{ "coding": "medium", "simple": "low", "trivial": "off" }` | Default thinking level of each thread kind, for every agent without its own (`/agent set --coding p/id:level`). Settable in the app (**Settings → Thread models**). |
 | `models.threadAllowed` | opus-5-6, sonnet-5-6, haiku-5-5 | The models agents may pick for threads (an agent's own list from `--allow` replaces it). Each entry is `"provider/id[:maxThinking]"` or `{ "model": "provider/id", "maxThinking"?: level, "goodFor"?: "one line", "price"?: { "input", "output", "cacheRead"?, "cacheWrite"? } }` (USD per MTok, used when Pi's registry has no price). The thread kind models are always allowed. |
 | `router.classifiers` | the four above | Classifier models, tried in order; the first that is in Pi's catalog and has credentials is used. `[]` turns the classifier off. |
 | `router.minConfidence` | `0.7` | Probability the top agent needs to win. |

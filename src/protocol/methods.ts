@@ -113,6 +113,8 @@ import {
 	CommandShell,
 	ThreadKind,
 	ThreadModelPolicy,
+	ThreadThinking,
+	ThreadThinkingPatch,
 	DeliveryMode,
 	DeliveryOutcome,
 	Deployment,
@@ -553,6 +555,10 @@ export const AgentGetResult = MutableStruct({
 	drivePath: Schema.String,
 	/** The models its threads may run on: its allowlist with the kind models (absent from older helmd). */
 	threadChoices: Schema.optionalKey(Schema.mutable(Schema.Array(AllowedThreadModel))),
+	/** Whether `threadChoices` comes from the agent's own list, not config's `models.threadAllowed`. */
+	threadAllowedOwn: Schema.optionalKey(Schema.Boolean),
+	/** Config's `models.threadThinking`, every kind: what a kind without `agent.threadThinking` runs at. */
+	threadThinkingDefaults: Schema.optionalKey(ThreadThinking),
 }).annotate({ identifier: "AgentGetResult" });
 export interface AgentGetResult extends Schema.Schema.Type<typeof AgentGetResult> {}
 
@@ -567,6 +573,8 @@ export const AgentUpdateParams = MutableStruct({
 		model: Schema.optionalKey(ModelRef),
 		thinking: Schema.optionalKey(ThinkingLevel),
 		threadModels: Schema.optionalKey(MutableStruct(Struct.map(ThreadModelPolicy.fields, Schema.optionalKey))),
+		/** Default thinking by thread kind; `null` for a kind returns to config's `models.threadThinking`. */
+		threadThinking: Schema.optionalKey(ThreadThinkingPatch),
 		/** Replace the agent's thread model allowlist; `null` returns to config's `models.threadAllowed`. */
 		threadAllowed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ThreadModelChoice)))),
 		/** Add (or replace, by model) entries of the allowlist (the agent's own, else a copy of the global one). */

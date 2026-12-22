@@ -5,13 +5,20 @@
  */
 
 import { isAbsolute, join } from "node:path";
-import { cleanSoundMap, DEFAULT_CONFIG, parseModelRef } from "../../protocol/config.ts";
+import {
+	cleanSoundMap,
+	DEFAULT_CONFIG,
+	formatModelRef,
+	parseModelRef,
+	threadModelPolicy,
+} from "../../protocol/config.ts";
 import { invalidParams } from "../../protocol/errors.ts";
-import { THINKING_LEVELS } from "../../protocol/model.ts";
-import type { CredentialField, SettingsGetResult, SideModelStatus } from "../../protocol/settings.ts";
+import { THINKING_LEVELS, THREAD_KINDS } from "../../protocol/model.ts";
+import type { CredentialField, SettingsGetResult, SideModelStatus, ThreadDefaults } from "../../protocol/settings.ts";
 import { readJson, writeJsonAtomic } from "../../store/fs.ts";
 import type { DaemonPlugin } from "../context.ts";
 import { effectiveProjectsRoot, expandHome } from "../projects.ts";
+import { mergeThreadAllowed, mergeThreadModels, mergeThreadThinking } from "../thread-settings.ts";
 import {
 	applyChange,
 	classifierStatuses,
@@ -46,6 +53,8 @@ export interface SettingsPluginOptions {
 	lock?: LockOptions;
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
 export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugin {
 	return (ctx) => {
 		const env = options.env ?? process.env;
@@ -59,8 +68,19 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 				sideModelStatus("activity", models.activity, d.activity, undefined, data, env, modelsJson),
 			];
 		};
+		const threadDefaults = (): ThreadDefaults => {
+			const config = ctx.config();
+			const file = readJson<{ models?: { threadAllowed?: unknown } }>(ctx.paths.config);
+			return {
+				models: threadModelPolicy(config),
+				thinking: { ...config.models.threadThinking },
+				allowed: config.models.threadAllowed,
+				allowedSet: Array.isArray(file?.models?.threadAllowed),
+			};
+		};
 		const describe = (data: PiAuthData): SettingsGetResult => ({
 			sideModels: sideModels(data),
+			threadDefaults: threadDefaults(),
 			credentials: credentialStatuses(data, env),
 			classifiers: classifierStatuses(ctx.config().router.classifiers, data, env),
 			authFile: authPath(),
@@ -163,9 +183,16 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			}
 			if (questionThinking !== undefined && !(THINKING_LEVELS as readonly string[]).includes(questionThinking))
 				throw invalidParams(`questionThinking must be one of ${THINKING_LEVELS.join(", ")}`);
-			// Only `models.question`, `questionThinking` and `activity` change; the rest stays as written.
+			// Checked before anything is written.
+			const config = ctx.config();
+			const kinds =
+				params.threadModels !== undefined
+					? mergeThreadModels(threadModelPolicy(config), params.threadModels)
+					: undefined;
+			const allowed = mergeThreadAllowed(undefined, config.models.threadAllowed, params);
+			// Only the settings named in `params` change; the rest stays as written.
 			const file = readJson<Record<string, unknown>>(ctx.paths.config) ?? {};
-			const models = file.models && typeof file.models === "object" ? { ...(file.models as object) } : {};
+			const models: Record<string, unknown> = isObject(file.models) ? { ...file.models } : {};
 			const next: Record<string, unknown> = { ...models };
 			if (question !== undefined) {
 				if (question) next.question = question;
@@ -173,11 +200,21 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): DaemonPlugi
 			}
 			if (questionThinking !== undefined) next.questionThinking = questionThinking;
 			if (activity !== undefined) next.activity = activity === "" ? null : activity;
+			if (kinds) {
+				const own: Record<string, unknown> = isObject(models.thread) ? { ...models.thread } : {};
+				for (const kind of THREAD_KINDS) if (params.threadModels?.[kind]) own[kind] = formatModelRef(kinds[kind]);
+				next.thread = own;
+			}
+			if (params.threadThinking !== undefined)
+				next.threadThinking = mergeThreadThinking(
+					isObject(models.threadThinking) ? models.threadThinking : {},
+					params.threadThinking,
+				);
+			if (allowed === null) delete next.threadAllowed;
+			else if (allowed) next.threadAllowed = allowed.map((e) => ({ ...e, model: formatModelRef(e.model) }));
 			writeJsonAtomic(ctx.paths.config, { ...file, models: next });
 			ctx.reloadConfig();
-			ctx.log.info(
-				`settings: side models set (question ${question ?? "unchanged"}, thinking ${questionThinking ?? "unchanged"}, activity ${activity === undefined ? "unchanged" : activity || "off"})`,
-			);
+			ctx.log.info(`settings: models set (${JSON.stringify(params)})`);
 			ctx.publish({ type: "settings.changed", fields: [] });
 			return describe(readPiAuth(authPath()));
 		});

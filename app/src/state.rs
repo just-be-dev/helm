@@ -187,6 +187,8 @@ pub struct App {
     /// Who drives the computer through cua-driver (the screen lease) and the Stop chip.
     pub computer: crate::computer::Computer,
     pub agent_settings: crate::agent_settings::AgentSettings,
+    /// The open dropdown of a "Thread models" section (`thread_models.rs`).
+    pub thread_models_open: Option<String>,
     pub characters: crate::characters::Characters,
     /// The purpose being edited under the agent's name in its pane (`purpose.rs`).
     pub purpose_edit: Option<crate::purpose::PurposeEdit>,
@@ -311,6 +313,7 @@ impl Default for App {
             settings: Default::default(),
             sounds: Default::default(),
             agent_settings: Default::default(),
+            thread_models_open: None,
             characters: Default::default(),
             purpose_edit: None,
             profiles: Default::default(),

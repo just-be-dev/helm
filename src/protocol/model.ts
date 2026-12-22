@@ -39,6 +39,22 @@ export const ThreadKind = Schema.Literals(["coding", "simple", "trivial"]).annot
 export type ThreadKind = typeof ThreadKind.Type;
 export const THREAD_KINDS: readonly ThreadKind[] = ["coding", "simple", "trivial"];
 
+/** The default thinking level of each thread kind; a kind left out follows the layer below. */
+export const ThreadThinking = MutableStruct({
+	coding: Schema.optionalKey(ThinkingLevel),
+	simple: Schema.optionalKey(ThinkingLevel),
+	trivial: Schema.optionalKey(ThinkingLevel),
+}).annotate({ identifier: "ThreadThinking" });
+export interface ThreadThinking extends Schema.Schema.Type<typeof ThreadThinking> {}
+
+/** A change to a `ThreadThinking`: `null` drops the kind's own level. */
+export const ThreadThinkingPatch = MutableStruct({
+	coding: Schema.optionalKey(Schema.NullOr(ThinkingLevel)),
+	simple: Schema.optionalKey(Schema.NullOr(ThinkingLevel)),
+	trivial: Schema.optionalKey(Schema.NullOr(ThinkingLevel)),
+}).annotate({ identifier: "ThreadThinkingPatch" });
+export interface ThreadThinkingPatch extends Schema.Schema.Type<typeof ThreadThinkingPatch> {}
+
 /** Roles a socket connection can take in `hello`. `cli` is the `helm` command; `dispatch` also hosts the UI. */
 export const HelmRole = Schema.Literals(["dispatch", "agent", "thread", "cli"]).annotate({ identifier: "HelmRole" });
 export type HelmRole = typeof HelmRole.Type;
@@ -219,6 +235,8 @@ export const Agent = MutableStruct({
 	/** Thinking level of the agent's own thread. */
 	thinking: Schema.optionalKey(ThinkingLevel),
 	threadModels: ThreadModelPolicy,
+	/** Its own default thinking levels by thread kind. A kind left out: config's `models.threadThinking`. */
+	threadThinking: Schema.optionalKey(ThreadThinking),
 	/**
 	 * The models its threads may run on (`src/protocol/thread-models.ts`). Absent: config's
 	 * `models.threadAllowed`. The `threadModels` are allowed either way.

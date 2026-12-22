@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import type { HelmClient } from "../../src/client/index.ts";
+import { HelmClient } from "../../src/client/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { agentSettingsPatch } from "../../src/protocol/agent-settings.ts";
 import { resolveConfig } from "../../src/protocol/config.ts";
@@ -93,6 +93,19 @@ describe("thread models: pure helpers", () => {
 		assert.deepEqual(models, ["x/a", "x/b"]);
 		assert.equal(agentSettingsPatch({ allowed: "default" }).patch.threadAllowed, null);
 		assert.throws(() => agentSettingsPatch({ allowed: "default", allow: "x/a" }), /cannot be combined/);
+	});
+
+	it("agent set --coding p/id:level sets the kind's thinking, :default drops it", () => {
+		const { patch, models } = agentSettingsPatch({ coding: "x/a:high", simple: "x/b:default", trivial: "x/c" });
+		assert.deepEqual(patch.threadModels, { coding: ref("x/a"), simple: ref("x/b"), trivial: ref("x/c") });
+		assert.deepEqual(patch.threadThinking, { coding: "high", simple: null });
+		assert.deepEqual(models, ["x/a", "x/b", "x/c"]);
+	});
+
+	it("models.threadThinking fills in the defaults and drops a bad level with a warning", () => {
+		const { config, warnings } = resolveConfig({ models: { threadThinking: { coding: "high", simple: "huge" } } });
+		assert.deepEqual(config.models.threadThinking, { coding: "high", simple: "low", trivial: "off" });
+		assert.equal(warnings.length, 1);
 	});
 
 	it("formatRunLine says model, kind, thinking, turns and cost", () => {
@@ -251,5 +264,36 @@ describe("supervisor: thread model allowlist", () => {
 		);
 		const reset = await h!.client.request("agent.update", { agentId: "board", patch: { threadAllowed: null } });
 		assert.equal(reset.agent.threadAllowed, undefined);
+	});
+
+	it("a kind's thinking: config's default, then the agent's own, then the default again", async () => {
+		const start = async (name: string) =>
+			(await agent.request("thread.start", { name, task: "t", kind: "coding" })).thread.thinking;
+		assert.equal(await start("a"), "medium");
+		const cli = await HelmClient.connect({ socketPath: h!.daemon.paths.socket, hello: { role: "cli" } });
+		h!.clients.push(cli);
+		await cli.request("settings.setModels", { threadThinking: { coding: "low" } });
+		assert.equal(await start("b"), "low");
+		const set = await h!.client.request("agent.update", {
+			agentId: "board",
+			patch: { threadThinking: { coding: "xhigh" } },
+		});
+		assert.deepEqual(set.agent.threadThinking, { coding: "xhigh" });
+		assert.equal(await start("c"), "xhigh");
+		const got = await h!.client.request("agent.get", { agentId: "board" });
+		assert.equal(got.threadAllowedOwn, false);
+		assert.deepEqual(got.threadThinkingDefaults, { coding: "low", simple: "low", trivial: "off" });
+		const cleared = await h!.client.request("agent.update", {
+			agentId: "board",
+			patch: { threadThinking: { coding: null } },
+		});
+		assert.equal(cleared.agent.threadThinking, undefined);
+		await assert.rejects(
+			h!.client.request("agent.update", {
+				agentId: "board",
+				patch: { threadThinking: { coding: "huge" as "high" } },
+			}),
+			(e: HelmError) => e.code === ErrorCode.InvalidParams,
+		);
 	});
 });
