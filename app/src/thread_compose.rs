@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use crate::compose_markdown;
 use crate::state::App;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
@@ -108,7 +109,7 @@ impl App {
         tx.scroll_to_bottom("thread-transcript");
     }
 
-    /// The field's keys: ⌥↩ steers; Esc with a draft stays in the field.
+    /// The field's keys: ⌥↩ steers; ↩ in a code fence adds a line; Esc with a draft stays in the field.
     pub fn thread_compose_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match ev.key {
             Key::Enter if ev.mods.alt && !ev.mods.shift => {
@@ -119,7 +120,10 @@ impl App {
                 let id = self.thread.as_ref().map(|t| t.id.clone()).unwrap_or_default();
                 self.compose.drafts.get(&id).is_some_and(|d| !d.text.is_empty())
             }
-            _ => false,
+            _ => {
+                let id = self.thread.as_ref().map(|t| t.id.clone()).unwrap_or_default();
+                self.compose.drafts.get_mut(&id).is_some_and(|d| compose_markdown::enter(d, ev))
+            }
         }
     }
 }
@@ -134,7 +138,7 @@ pub fn composer(s: &App, k: &Kit, thread: &crate::protocol::Thread) -> El {
     let is_agent = thread.role == "agent";
     let placeholder = if is_agent { format!("Message {}", thread.agent_id) } else { format!("Message {}", thread.name) };
     let edit_id = id.clone();
-    let field = TextArea::new(&draft)
+    let area = TextArea::new(&draft)
         .label("Message the thread")
         .placeholder(placeholder)
         .plain()
@@ -144,9 +148,8 @@ pub fn composer(s: &App, k: &Kit, thread: &crate::protocol::Thread) -> El {
         .disabled(blocked.is_some())
         .on_edit(move |s: &mut App| s.compose.drafts.entry(edit_id.clone()).or_default())
         .on_submit(|s: &mut App, tx: &mut Tx| s.send_to_thread(false, tx))
-        .on_key(|s: &mut App, ev, tx| s.thread_compose_key(ev, tx))
-        .build(k)
-        .key("thread-composer-field");
+        .on_key(|s: &mut App, ev, tx| s.thread_compose_key(ev, tx));
+    let field = compose_markdown::styled(area, k, draft_text).build(k).key("thread-composer-field");
     let running = thread.state == "running";
     let sending = s.compose.sending.as_deref() == Some(id.as_str());
     let hint = if let Some(why) = blocked {
@@ -326,6 +329,35 @@ mod tests {
         rt.key(KeyEvent { key: Key::Escape, mods: Default::default() });
         rt.frame(1.0 / 60.0);
         assert!(rt.state.thread.is_some(), "Esc while typing does not close the thread panel");
+    }
+
+    #[test]
+    fn enter_in_an_open_fence_adds_a_line_and_undoes_as_one_step() {
+        let mut rt = app("thread", "running");
+        let (x, y) = rt.find("thread-composer-field").expect("the composer");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        let draft = |rt: &Runtime<App>| rt.state.compose.drafts.get("board-4").map(|d| d.text.clone()).unwrap_or_default();
+        let enter = |mods| KeyEvent { key: Key::Enter, mods };
+        rt.paste("```rust");
+        rt.key(enter(Default::default()));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(draft(&rt), "```rust\n");
+        rt.update(|s, _| {
+            s.compose.drafts.get_mut("board-4").unwrap().undo();
+        });
+        assert_eq!(draft(&rt), "```rust");
+        rt.paste("\nx\n```");
+        rt.key(enter(Default::default()));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(draft(&rt), "", "Enter after the closing line sends");
+        rt.update(|s, _| s.compose.sending = None);
+        rt.frame(1.0 / 60.0);
+        rt.paste("```\nopen");
+        rt.key(enter(rune::Mods { cmd: true, ..Default::default() }));
+        assert_eq!(draft(&rt), "", "⌘Enter sends from an open fence");
     }
 
     #[test]

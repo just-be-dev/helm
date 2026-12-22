@@ -22,6 +22,7 @@ mod characters;
 mod client;
 mod command;
 mod commits;
+mod compose_markdown;
 mod computer;
 mod costs;
 mod crash;
@@ -278,6 +279,7 @@ impl SceneDef {
 const SCENE_DEFS: &[SceneDef] = &[
     scene("dispatch", sample::dispatch),
     scene("mention", sample::mention),
+    scene("composer-markdown", sample::composer_markdown),
     scene("pick-agent", sample::pick_agent),
     scene("pick-agent-done", sample::pick_agent_done),
     scene("mention-ambiguous", sample::mention_ambiguous),

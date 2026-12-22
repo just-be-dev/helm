@@ -1,6 +1,7 @@
 //! Orchestrator pane: the composer, its attachment chips and the @mention popup.
 
 use crate::attach;
+use crate::compose_markdown;
 use crate::mention::{Address, RowKind};
 use crate::state::{App, View};
 use crate::ui::{self};
@@ -11,7 +12,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 
 pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
     let disabled = !s.connected();
-    let field = TextArea::new(&s.draft)
+    let area = TextArea::new(&s.draft)
         .label("Message")
         .placeholder(placeholder.to_string())
         .plain()
@@ -21,10 +22,9 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         .disabled(disabled)
         .on_edit(|s: &mut App| &mut s.draft)
         .on_submit(|s: &mut App, tx: &mut Tx| s.submit(tx))
-        .on_key(|s: &mut App, ev, _| s.mention_key(ev) || s.path_key(ev))
-        .on_input_paste(|s: &mut App, content, _| s.paste(content))
-        .build(k)
-        .key("composer-field");
+        .on_key(|s: &mut App, ev, _| s.mention_key(ev) || s.path_key(ev) || compose_markdown::enter(&mut s.draft, ev))
+        .on_input_paste(|s: &mut App, content, _| s.paste(content));
+    let field = compose_markdown::styled(area, k, &s.draft.text).build(k).key("composer-field");
     let mut actions = row().w_full().px(10.0).pb(8.0).gap(8.0).center_y();
     if let Some(err) = &s.attachments.error {
         actions = actions.child(text(err.clone()).key("composer-attach-error").font(k.ty.small).color(k.c.warning.icon).grow(1.0).shrink());
