@@ -183,6 +183,11 @@ export function saveComment(
 		comment.video = checkVideoMark(c.video, artifact, version, storeSnapshot);
 	if (c.image !== undefined && c.image !== null)
 		comment.image = checkImageMark(c.image, artifact, version, storeSnapshot);
+	if (c.decision !== undefined && c.decision !== null) {
+		const block = artifact.versions.find((v) => v.version === version)?.decisions?.find((b) => b.id === c.decision);
+		if (!block) throw invalidParams(`comment.decision is not a decision in v${version} of artifact ${artifact.id}`);
+		comment.decision = block.id;
+	}
 	comments.push(comment);
 	writeComments(cp, artifact.id, comments);
 	return comment;
@@ -482,6 +487,7 @@ export function resolveProposal(
 			proposedIn: { commentId, replyId },
 		};
 		if (question.anchor) draft.anchor = question.anchor;
+		if (question.decision) draft.decision = question.decision;
 		proposal.state = "accepted";
 		proposal.commentId = id;
 		comments.push(draft);

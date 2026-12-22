@@ -2941,6 +2941,46 @@ pub fn artifact_decisions(s: &mut App) {
     s.inspector.set_width(720.0);
 }
 
+/// `artifact_decisions` with a question asked on the open decision and answered in its card, and
+/// "Ask" open on the first (its draft pick and note as they were).
+pub fn artifact_decision_ask(s: &mut App) {
+    artifact_decisions(s);
+    s.decision_ask_start("notify");
+    let p = s.artifacts.panel.as_mut().unwrap();
+    let anchor = p.notes.composer.take().and_then(|c| c.anchor);
+    p.notes.comments.push(crate::protocol::ArtifactComment {
+        id: "q1".into(),
+        version: 3,
+        anchor,
+        decision: Some("notify".into()),
+        text: "Does the guest's email count toward the one per person?".into(),
+        created_at: "2026-11-24T18:10:00Z".into(),
+        updated_at: "2026-11-24T18:14:00Z".into(),
+        sent_at: Some("2026-11-24T18:10:00Z".into()),
+        sent_to: Some(crate::protocol::ArtifactCommentTarget { thread_id: "board-3".into(), agent_id: "board".into(), fallback_from: None }),
+        kind: Some("question".into()),
+        replies: vec![crate::protocol::ArtifactCommentReply {
+            id: "r1".into(),
+            author: "board-3".into(),
+            text: "Yes. The confirmation is that **one email**; a reschedule updates the calendar event instead.".into(),
+            at: "2026-11-24T18:14:00Z".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    s.decision_ask_start("booking-link");
+    if let Some(c) = s.artifacts.panel.as_mut().and_then(|p| p.notes.composer.as_mut()) {
+        c.field = rune::TextEdit::new("Can a guest move their slot with a shared link?");
+    }
+}
+
+/// The same in a panel too narrow for the margin.
+pub fn artifact_decision_ask_narrow(s: &mut App) {
+    artifact_decision_ask(s);
+    s.artifacts.panel.as_mut().unwrap().notes.comments.retain(|c| c.id != "c1");
+    s.inspector.set_width(420.0);
+}
+
 /// `artifact_decisions` with a long recommended option label (and a long description): both
 /// wrap inside the card and the "Recommended" badge sits under the label.
 pub fn artifact_decision_long_option(s: &mut App) {

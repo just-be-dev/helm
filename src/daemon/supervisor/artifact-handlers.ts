@@ -38,6 +38,7 @@ import {
 	cancelDecisions,
 	cancelledNow,
 	decide,
+	decisionStanding,
 	decisionSummary,
 	draftAnswers,
 	latestBlocks,
@@ -579,6 +580,7 @@ export function registerArtifactHandlers(
 				throw invalidParams(withDecisions ? "no draft comments or decisions to send" : "no draft comments to send");
 			const { target, to, fallbackFrom } = commentRoute(agent, artifact);
 			const { blocks } = latestBlocks(artifact);
+			const standing = (blockId: string) => decisionStanding(cp, artifact, blockId);
 			let text: string;
 			if (answers.length > 0) {
 				// The open blocks once these are sent: the drafts count as delivered.
@@ -592,10 +594,19 @@ export function registerArtifactHandlers(
 					answers,
 					open,
 					comments: drafts,
+					standing: (blockId) => {
+						const a = answers.find((x) => x.blockId === blockId);
+						return a ? { state: "answered", answer: a } : standing(blockId);
+					},
 					...(fallbackFrom ? { fallbackFrom } : {}),
 				});
 			} else {
-				text = artifactCommentsMessage({ artifact, comments: drafts, ...(fallbackFrom ? { fallbackFrom } : {}) });
+				text = artifactCommentsMessage({
+					artifact,
+					comments: drafts,
+					standing,
+					...(fallbackFrom ? { fallbackFrom } : {}),
+				});
 			}
 			// One id per set of comments: a retry of the same send is recognized by the agent's dedup.
 			const messageId = `artifact-comments-${artifact.id}-${randomUUID()}`;
@@ -682,6 +693,7 @@ export function registerArtifactHandlers(
 			const message = artifactFollowUpMessage({
 				artifact,
 				comment: { ...question, replies },
+				standing: (blockId) => decisionStanding(cp, artifact, blockId),
 				nameOf: (id) => store.getThread(id)?.name ?? id,
 				...(fallbackFrom ? { fallbackFrom } : {}),
 			});

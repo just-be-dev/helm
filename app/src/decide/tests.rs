@@ -119,9 +119,14 @@ fn counts_open_and_drafts() {
 use rune::{Env, Runtime};
 
 fn panel() -> Runtime<App> {
+    panel_in(900.0)
+}
+
+/// `panel` in a window `height` tall (tall enough: every card is on screen to press).
+fn panel_in(height: f32) -> Runtime<App> {
     let mut s = App::default();
     crate::sample::artifact_decisions(&mut s);
-    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 900.0), Env::new(true, 1.0));
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, height), Env::new(true, 1.0));
     for i in 0..8 {
         rt.frame(if i == 0 { 0.0 } else { 0.5 });
     }
@@ -352,5 +357,109 @@ fn frame_time_of_long_documents() {
             rt.frame(0.016);
         }
         eprintln!("filler {filler}: first frame {first:?}, next frames {:?} each", t1.elapsed() / 10);
+    }
+}
+
+// ---------------------------------------------------------------- ask about a decision
+
+/// Take the one pending call named `method`.
+fn call(rt: &Runtime<App>, method: &str) -> crate::state::TestCall {
+    let mut calls = rt.state.calls.borrow_mut();
+    let i = calls.iter().position(|(m, ..)| m == method).unwrap_or_else(|| panic!("no {method} call"));
+    calls.remove(i)
+}
+
+/// "Ask" on a card sends the question alone and at once; the draft pick, its note and a note
+/// still being written stay, and the answer shows in the card with "Follow up".
+#[test]
+fn asking_on_a_card_sends_only_the_question_and_keeps_the_drafts() {
+    let mut rt = panel_in(1800.0);
+    let before = decisions(&rt).answers.clone();
+    press(&mut rt, "decision-notify-note-edit");
+    rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().decisions.editing.as_mut().unwrap().1.text = "half a note".into());
+    press(&mut rt, "decision-notify-ask");
+    assert!(rt.find("decision-notify-ask").is_none() && rt.find(crate::annotate::INPUT_KEY).is_some(), "the field opens in the card");
+    assert!(rt.find("comment-kind").is_none() && rt.find(crate::annotate::NEW_KEY).is_none(), "and nowhere else");
+    rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().notes.composer.as_mut().unwrap().field = rune::TextEdit::new("Will this cost more"));
+    press(&mut rt, "comment-add");
+
+    let (_, params, done) = call(&rt, "artifact.saveComment");
+    let wire = params["comment"].clone();
+    assert_eq!((wire["kind"].as_str(), wire["decision"].as_str(), wire["version"].as_u64()), (Some("question"), Some("notify"), Some(3)));
+    assert_eq!(wire["anchor"]["quote"], "Who gets an email when a guest books?");
+    let mut saved = wire.clone();
+    saved["createdAt"] = "2026-11-24T18:00:00Z".into();
+    saved["updatedAt"] = "2026-11-24T18:00:00Z".into();
+    let reply = serde_json::json!({ "comment": saved });
+    rt.update(move |s, tx| done(s, tx, Ok(reply)));
+    settle(&mut rt);
+    let (_, params, done) = call(&rt, "artifact.sendComments");
+    assert_eq!(params["commentIds"], serde_json::json!([wire["id"]]), "the question alone: not the draft comment");
+    assert!(params.get("includeDecisions").is_none(), "nor the decisions: {params}");
+    saved["sentAt"] = "2026-11-24T18:00:01Z".into();
+    let to = serde_json::json!({ "threadId": "board-3", "agentId": "board" });
+    saved["sentTo"] = to.clone();
+    let reply = serde_json::json!({ "sent": [saved], "to": to, "delivery": "delivered", "messageId": "m1" });
+    rt.update(move |s, tx| done(s, tx, Ok(reply)));
+    settle(&mut rt);
+
+    assert_eq!(decisions(&rt).answers, before, "the draft pick and its note stay");
+    assert_eq!(decisions(&rt).editing.as_ref().map(|(id, f)| (id.as_str(), f.text.as_str())), Some(("notify", "half a note")));
+    assert!(rt.state.artifacts.panel.as_ref().unwrap().notes.drafts().any(|c| c.id == "c1"), "the comment is still a draft");
+
+    let card = format!("comment-{}", wire["id"].as_str().unwrap());
+    let drawn = |rt: &Runtime<App>, what: &str| rt.elements().into_iter().any(|e| e.path.contains(&format!("/decision-notify/{card}/")) && e.path.contains(what));
+    assert!(drawn(&rt, &format!("{card}-waiting")), "it waits in the card");
+    rt.update({
+        let mut c = saved.clone();
+        c["replies"] = serde_json::json!([{ "id": "r1", "author": "board-3", "text": "No, it is free.", "at": "2026-11-24T18:01:00Z" }]);
+        move |s, _| {
+            let event = crate::protocol::HelmEvent {
+                agent_id: Some("board".into()),
+                artifact_id: s.artifacts.panel.as_ref().and_then(|p| p.got.as_ref()).map(|g| g.artifact.id.clone()),
+                comment: Some(serde_json::from_value(c).unwrap()),
+                ..Default::default()
+            };
+            s.on_artifact_comment(&event);
+        }
+    });
+    settle(&mut rt);
+    assert!(drawn(&rt, &format!("{card}-reply-r1")) && drawn(&rt, &format!("{card}-follow")), "the answer and Follow up are in the card");
+    assert!(!drawn(&rt, &format!("{card}-waiting")));
+}
+
+/// Settled, cancelled and older-version cards take a question too; a typed one is not thrown away.
+#[test]
+fn asking_works_on_cards_that_take_no_answer() {
+    let mut rt = panel_in(1800.0);
+    press(&mut rt, "decision-retention-ask");
+    let asking = |rt: &Runtime<App>| rt.state.artifacts.panel.as_ref().unwrap().notes.composer.as_ref().and_then(|c| c.decision.clone());
+    assert_eq!(asking(&rt).as_deref(), Some("retention"));
+    rt.update(|s, _| s.artifacts.panel.as_mut().unwrap().notes.composer.as_mut().unwrap().field = rune::TextEdit::new("Why 90"));
+    press(&mut rt, "decision-booking-link-ask");
+    assert_eq!(asking(&rt).as_deref(), Some("retention"), "the typed question stays open");
+
+    let mut s = App::default();
+    crate::sample::artifact_plan_cancelled(&mut s);
+    s.artifacts.panel.as_mut().unwrap().got.as_mut().unwrap().artifact.version = 4;
+    let mut rt = Runtime::new(s, crate::view::view, (1400.0, 1800.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    press(&mut rt, "decision-booking-link-ask");
+    assert_eq!(asking(&rt).as_deref(), Some("booking-link"));
+}
+
+/// Asking on a card at the bottom of the window brings the field into view.
+#[test]
+fn asking_scrolls_the_field_into_view() {
+    for h in (500..1000).step_by(50) {
+        let mut rt = panel_in(h as f32);
+        let Some((_, y)) = rt.find("decision-booking-link-ask") else { continue };
+        if y > h as f32 - 20.0 {
+            continue;
+        }
+        press(&mut rt, "decision-booking-link-ask");
+        settle(&mut rt);
+        let (_, y) = rt.find("comment-add").expect("the field is open");
+        assert!(y < h as f32, "Send at {y} in a window {h} tall");
     }
 }

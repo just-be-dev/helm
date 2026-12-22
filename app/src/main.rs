@@ -484,6 +484,8 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("artifact-callstack", sample::artifact_callstack),
     scene("artifact-edit", sample::artifact_edit).size(1600, 1100),
     scene("artifact-decisions", sample::artifact_decisions),
+    scene("artifact-decision-ask", sample::artifact_decision_ask).size(1400, 1100),
+    scene("artifact-decision-ask-narrow", sample::artifact_decision_ask_narrow).size(1100, 1100),
     scene("artifact-decision-long-option", sample::artifact_decision_long_option),
     scene("artifact-decision-list", sample::artifact_decision_list),
     scene("artifact-long-decisions", sample::artifact_long_decisions),

@@ -1517,6 +1517,12 @@ options:
   pick, marked when it differs from the recommendation or changes an earlier answer, then the
   blocks still open, and the instruction to record the answers with `settled:` in the next
   version. Every change publishes `artifact.decision { agentId, artifactId, blockId, answer? }`.
+- **Asking first.** "Ask" on a card asks the author a question (the same questions as above, with
+  `ArtifactComment.decision` the block's id): it goes alone, at once, and leaves picks, notes and the
+  open count as they are. The message carries the block's question and options and says where the
+  decision stands (open: the question is not an answer; answered, settled or cancelled: it changes
+  nothing). The question and its side thread draw inside the card. Settled, sent, cancelled and
+  older-version cards take questions too.
 - **Needs you.** One digest item per document with open blocks ("<title>: 1 of 2 decisions open",
   `link` to the artifact, the open questions as context; `decision-digest.ts`), added at publish,
   updated on every answer and send, and closed once nothing is open. A document with nine

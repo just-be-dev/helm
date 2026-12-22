@@ -258,6 +258,56 @@ describe("supervisor: artifact decisions", () => {
 		assert.equal(answers[0]?.previous, undefined);
 	});
 
+	it("a question on a decision goes alone, names the decision and its options, and answers nothing", async () => {
+		const { h, world, workThread } = await setup();
+		await workThread.request("artifact.publish", { title: "Guest booking", kind: "markdown", body: doc() });
+		const base = { agentId: "board", id: "guest-booking" };
+		await h.client.request("artifact.decide", { ...base, version: 1, blockId: "booking-link", picks: ["b"] });
+		await h.client.request("artifact.saveComment", {
+			...base,
+			comment: { id: "c1", version: 1, text: "Add a diagram." },
+		});
+		const ask = (id: string, text: string, decision = "booking-link") =>
+			h.client.request("artifact.saveComment", {
+				...base,
+				comment: { id, version: 1, text, kind: "question", decision },
+			});
+		await assert.rejects(ask("q0", "?", "nope"), (e) => code(e) === ErrorCode.InvalidParams);
+		assert.equal((await ask("q1", "Can we switch later?")).comment.decision, "booking-link");
+		const received = (what: string) =>
+			waitFor(() => world.children.flatMap((c) => c.received).find((m) => m.text.includes(what))?.text);
+
+		const sent = await h.client.request("artifact.sendComments", { ...base, commentIds: ["q1"] });
+		assert.deepEqual(
+			sent.sent.map((c) => c.id),
+			["q1"],
+		);
+		const text = await received("Can we switch later?");
+		assert.match(text, /Question `q1`, on decision `booking-link` in v1:/);
+		assert.match(text, /Decision \(pick one\): Which booking link model for v1\?/);
+		assert.match(text, /- `a` One reusable link per show \(you recommend it\)\n {3}- `b` One link per invited guest/);
+		assert.match(text, /Decision `booking-link` is still open: this question is not an answer to it\./);
+		assert.doesNotMatch(text, /Add a diagram|The user decided/);
+		const { answers, open } = await h.client.request("artifact.decisions", base);
+		assert.equal(answers[0]?.state, "draft", "the pick stays a draft");
+		assert.deepEqual(open, ["booking-link", "retention"]);
+		assert.equal((await item(h))?.text, "Guest booking: 2 of 2 decisions open");
+
+		await workThread.request("artifact.reply", { id: "guest-booking", commentId: "q1", text: "Yes, in a week." });
+		await h.client.request("artifact.followUp", { ...base, commentId: "q1", text: "At what cost?" });
+		const followUp = await received("At what cost?");
+		assert.match(followUp, /Decision `booking-link` is still open/);
+
+		// Once answered, a question says so and changes nothing.
+		await h.client.request("artifact.sendComments", base);
+		await ask("q2", "Is b still right?");
+		await h.client.request("artifact.sendComments", { ...base, commentIds: ["q2"] });
+		assert.match(
+			await received("Is b still right?"),
+			/The user already answered decision `booking-link` \(b\. One link/,
+		);
+	});
+
 	it("decisionsNeedYou: false adds no item", async () => {
 		const { h, workThread } = await setup();
 		await workThread.request("artifact.publish", {

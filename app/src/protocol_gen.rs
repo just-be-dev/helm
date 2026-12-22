@@ -201,6 +201,7 @@ pub struct ArtifactComment {
     pub proposed_in: Option<ArtifactCommentSource>,
     pub video: Option<ArtifactVideoMark>,
     pub image: Option<ArtifactImageMark>,
+    pub decision: Option<String>,
 }
 
 /// `ArtifactCommentAnchor`.

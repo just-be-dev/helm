@@ -10,6 +10,9 @@
 //! answer down). A pick saves a draft at once (`artifact.decide`); drafts go with the comments'
 //! Send, in one message. Older versions show their cards read-only.
 //!
+//! "Ask" on a card asks the author about the decision before answering it: a question like those on
+//! a passage (`annotate.rs`), sent alone, with its answers and follow-ups drawn in the card.
+//!
 //! "Cancel plan" (here, in the panel's bar, and on the doc's needs-you item in Orchestrator) asks for
 //! a confirmation and an optional reason, then `artifact.cancelDecisions`: the open cards read
 //! "Plan cancelled" and take no answers until "Reopen plan" (`artifact.reopenDecisions`) or a new
@@ -24,7 +27,7 @@ use serde_json::json;
 
 use crate::artifacts::Panel;
 use crate::protocol::{
-    ArtifactCancelDecisionsResult, ArtifactDecideResult, ArtifactDecisionsResult, DecisionAnswer, DecisionBlock, DecisionsCancelled,
+    ArtifactCancelDecisionsResult, ArtifactComment, ArtifactDecideResult, ArtifactDecisionsResult, DecisionAnswer, DecisionBlock, DecisionsCancelled,
 };
 use crate::state::App;
 use crate::ui;
@@ -273,6 +276,24 @@ pub fn open_text(open: usize, total: usize) -> String {
     format!("{open} of {total} decision{} open", if total == 1 { "" } else { "s" })
 }
 
+/// Where block `b`'s question is in the document: what a question on the card quotes.
+fn question_anchor(src: &str, b: &DecisionBlock) -> Option<crate::protocol::ArtifactCommentAnchor> {
+    let block = src.get(b.start..b.end)?;
+    let (at, len) = match block.find(&b.question) {
+        Some(at) if !b.question.is_empty() => (at, b.question.len()),
+        _ => (0, block.lines().next()?.len()),
+    };
+    let start = b.start + at;
+    Some(crate::annotate::anchor_at(src, start..start + len, &ui::plain(&b.question)))
+}
+
+/// Whether `c` was made on a decision of the version shown and draws in that card: drafts, and
+/// questions with their answers. The rest are in the margin or under "Earlier", like any comment.
+pub fn in_card(p: &Panel, c: &ArtifactComment) -> bool {
+    let (Some(id), Some(g)) = (&c.decision, &p.got) else { return false };
+    c.version == g.version.version && (c.sent_at.is_none() || c.is_question()) && g.version.decisions.iter().any(|b| &b.id == id)
+}
+
 // ---------------------------------------------------------------- actions
 
 /// The artifact a panel shows with its blocks: agent, id, version shown, whether it is the latest.
@@ -389,6 +410,33 @@ impl App {
         let mut field = TextEdit::new(start.unwrap_or_default());
         field.focused = true;
         p.decisions.editing = Some((block_id.to_string(), field));
+    }
+
+    /// "Ask": a question to the author about block `block_id`, in its card. It is a comment of
+    /// kind `question` like any other (`annotate.rs`), sent alone; picks and notes stay as they are.
+    pub fn decision_ask_start(&mut self, block_id: &str) {
+        let Some(p) = self.artifacts.panel.as_mut() else { return };
+        let (Some(g), Some(src)) = (&p.got, &p.text) else { return };
+        let Some(b) = g.version.decisions.iter().find(|b| b.id == block_id) else { return };
+        if p.notes.composer.as_ref().is_some_and(|c| !c.field.text.trim().is_empty()) {
+            p.notes.error = Some("Finish or cancel the comment you are writing first.".into());
+            return;
+        }
+        let mut field = TextEdit::default();
+        field.focused = true;
+        p.notes.composer = Some(crate::annotate::Composer {
+            version: g.version.version,
+            anchor: question_anchor(src, b),
+            field,
+            ask: Some(true),
+            decision: Some(b.id.clone()),
+            ..Default::default()
+        });
+        p.notes.error = None;
+        p.notes.sent_note = None;
+        if let Some((_, note)) = p.decisions.editing.as_mut() {
+            note.focused = false;
+        }
     }
 
     pub fn decision_note_cancel(&mut self) {
@@ -930,6 +978,26 @@ pub fn card(s: &App, k: &Kit, p: &Panel, b: &DecisionBlock) -> El {
         foot = foot.child(text(t).key(key("said")).font(k.ty.small).color(k.c.text_faint));
     }
     foot = foot.child(rune::el().grow(1.0));
+    let asking = p.notes.composer.as_ref().filter(|c| c.editing.is_none() && c.decision.as_deref() == Some(b.id.as_str()));
+    if asking.is_none() {
+        let id = b.id.clone();
+        foot = foot.child(
+            Button::new("Ask")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .disabled(!s.connected())
+                .help("Ask the author; your picks stay as they are")
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.decision_ask_start(&id);
+                    // The field opens under the card's last line, maybe below the fold.
+                    if s.artifacts.panel.as_ref().and_then(|p| p.notes.composer.as_ref()).is_some() {
+                        tx.scroll_into_view("comment-add");
+                    }
+                })
+                .build(k)
+                .key(key("ask")),
+        );
+    }
     if can && editing.is_none() {
         let id = b.id.clone();
         let label = match (b.kind == "text", a.and_then(|a| a.text.as_deref()).is_some_and(|t| !t.is_empty())) {
@@ -945,7 +1013,15 @@ pub fn card(s: &App, k: &Kit, p: &Panel, b: &DecisionBlock) -> El {
             foot = foot.child(small(k, undo, key("clear"), move |s| s.decide(&id, Vec::new(), None, true)));
         }
     }
-    c.child(foot)
+    c = c.child(foot);
+    let (shown, src) = (p.got.as_ref().map_or(0, |g| g.version.version), p.text.as_deref().unwrap_or_default());
+    for cm in p.notes.comments.iter().filter(|c| c.decision.as_deref() == Some(b.id.as_str()) && in_card(p, c)) {
+        c = c.child(crate::annotate::card(s, k, &p.notes, cm, shown, src));
+    }
+    if let Some(composer) = asking {
+        c = c.child(crate::annotate::composer_fields(k, composer));
+    }
+    c
 }
 
 /// The document cut at its blocks: text parts as selectable markdown (keyed by

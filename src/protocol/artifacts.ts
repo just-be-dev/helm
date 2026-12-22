@@ -764,6 +764,8 @@ export const ArtifactComment = MutableStruct({
 	video: Schema.optionalKey(ArtifactVideoMark),
 	/** A comment on an image: the point or region it points at, in image pixels. */
 	image: Schema.optionalKey(ArtifactImageMark),
+	/** Made on a `::decision` card: the block's id, in the comment's version. Not an answer to it. */
+	decision: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ArtifactComment" });
 export interface ArtifactComment extends Schema.Schema.Type<typeof ArtifactComment> {}
 
@@ -791,6 +793,8 @@ export const ArtifactSaveCommentParams = MutableStruct({
 		text: Schema.String,
 		/** Default `comment`; a draft's kind may change until it is sent. */
 		kind: Schema.optionalKey(ArtifactCommentKind),
+		/** Asked on a `::decision` card: the block's id, in `version`. */
+		decision: Schema.optionalKey(Schema.String),
 		/** Video artifacts: where the comment points; `snapshot` inline (base64) or a stored image's id. */
 		video: Schema.optionalKey(
 			MutableStruct({

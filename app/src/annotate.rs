@@ -406,6 +406,8 @@ pub struct Composer {
     pub snapshot: Snapshot,
     /// Add was pressed before the snapshot decoded: it goes once the snapshot is in.
     pub submit_waiting: bool,
+    /// Written on a `::decision` card: the block's id. The card holds the field (`decide.rs`).
+    pub decision: Option<String>,
 }
 
 /// A video comment's snapshot of its frame.
@@ -643,6 +645,7 @@ impl App {
             video: c.video.clone(),
             image: c.image.clone(),
             number: crate::picture::number_of(p, &c.id),
+            decision: c.decision.clone(),
             ..Default::default()
         });
         p.notes.current = Some(c.id.clone());
@@ -699,6 +702,7 @@ impl App {
                 kind,
                 video: c.video.clone(),
                 image: c.image.clone(),
+                decision: c.decision.clone(),
                 ..Default::default()
             },
         };
@@ -708,6 +712,9 @@ impl App {
         let mut wire = json!({ "id": comment.id, "version": comment.version, "text": text, "kind": wire_kind });
         if let Some(a) = &comment.anchor {
             wire["anchor"] = serde_json::to_value(a).unwrap_or_default();
+        }
+        if let Some(d) = &comment.decision {
+            wire["decision"] = json!(d);
         }
         // A draft being edited keeps its mark and snapshot; a new video comment sends both.
         if let (None, Some(m)) = (&old, &c.video) {
@@ -1004,6 +1011,13 @@ impl App {
             p.notes.unread.retain(|x| x != id);
             // A video comment: the player goes to its frame instead; an image comment lights its pin.
             let found = p.notes.comments.iter().find(|c| c.id == id);
+            if let Some(d) = found.and_then(|c| c.decision.as_deref()) {
+                // Drawn in its decision's card, unless it is on an earlier version.
+                if !found.is_some_and(|c| crate::decide::in_card(p, c)) {
+                    tx.scroll_into_view(format!("decision-{d}"));
+                }
+                return;
+            }
             match found.and_then(|c| c.video.clone()) {
                 Some(m) => crate::video::seek_to(p, &m),
                 None if found.is_some_and(|c| c.image.is_some()) => {}
@@ -1261,7 +1275,7 @@ fn el_grow() -> El {
 }
 
 /// The composer's field and its Cancel and Add (or Save) buttons.
-fn composer_fields(k: &Kit, composer: &Composer) -> El {
+pub(crate) fn composer_fields(k: &Kit, composer: &Composer) -> El {
     let editing = composer.editing.is_some();
     let has_text = !composer.field.text.trim().is_empty();
     let ask = composer.asks();
@@ -1317,7 +1331,12 @@ fn composer_fields(k: &Kit, composer: &Composer) -> El {
             .build(k)
             .key("comment-add"),
         );
-    col().w_full().gap(6.0).child(row().w_full().child(pick)).child(field).child(buttons)
+    let mut c = col().w_full().gap(6.0);
+    // On a decision's card the button pressed says which it is.
+    if composer.decision.is_none() {
+        c = c.child(row().w_full().child(pick));
+    }
+    c.child(field).child(buttons)
 }
 
 /// A card's frame: raised and outlined when it is the current one.
@@ -1414,7 +1433,9 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
             text("Proposed change, accepted").key(format!("{key}-tag")).font(k.ty.small).color(if muted { k.c.text_faint } else { k.c.text_accent });
         card = card.child(ui::line(tag));
     }
-    if let Some(a) = &cm.anchor {
+    // Inside its decision's card the question is right above: no passage, no place.
+    let in_card = s.artifacts.panel.as_ref().is_some_and(|p| crate::decide::in_card(p, cm));
+    if let Some(a) = cm.anchor.as_ref().filter(|_| !in_card) {
         card = card.child(passage(k, a, muted));
     }
     // A transcript edit is never general: it has its video mark.
@@ -1453,7 +1474,8 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
         );
         card.child(text_el.child(words))
     };
-    let mut meta = row().w_full().gap(4.0).center_y().child(ui::line(text(place(cm, shown, found)).font(k.ty.small).color(k.c.text_faint)).grow(1.0));
+    let at = if in_card { String::new() } else { place(cm, shown, found) };
+    let mut meta = row().w_full().gap(4.0).center_y().child(ui::line(text(at).font(k.ty.small).color(k.c.text_faint)).grow(1.0));
     if let Some(at) = &cm.sent_at {
         let when = format!("{} {}", if question { "asked" } else { "sent" }, when(at));
         meta = meta.child(text(when.trim_end().to_string()).key(format!("{key}-sent")).font(k.ty.small).color(k.c.text_faint));
@@ -1834,14 +1856,15 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     let Some((.., shown, src)) = commentable(p) else { return general_document(s, k, p, doc) };
     let n = &p.notes;
     let wide = wide(cx);
-    let composer = n.composer.as_ref().filter(|c| c.editing.is_none() && !doc_level(c) && c.pin.is_none());
+    let composer = n.composer.as_ref().filter(|c| c.editing.is_none() && !doc_level(c) && c.pin.is_none() && c.decision.is_none());
 
     let mut top = Vec::new();
     let mut placed = Vec::new();
     let mut sent = Vec::new();
     // Drafts, and questions asked on this version (their answers come in beside the passage).
+    // Those made on a decision draw in its card (`decide::card`).
     let beside = |c: &&ArtifactComment| c.sent_at.is_none() || (c.is_question() && c.version == shown);
-    for cm in n.comments.iter().filter(beside) {
+    for cm in n.comments.iter().filter(beside).filter(|c| !crate::decide::in_card(p, c)) {
         let el = card(s, k, n, cm, shown, src);
         match located(cm, shown, src) {
             Some(r) => {

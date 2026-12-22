@@ -18,6 +18,7 @@ import {
 	type DecisionBlock,
 } from "../../protocol/artifacts.ts";
 import type { Agent, DigestItem, Thread, ThreadState } from "../../protocol/model.ts";
+import type { DecisionStanding } from "../../store/artifact-decisions.ts";
 import { truncateText } from "../../store/store.ts";
 
 /** How much of a thread's last reply goes into a report; the rest is a `thread_read` away. */
@@ -300,9 +301,11 @@ const COMMENT_QUOTE_CHARS = 1200;
 /** A follow-up quotes the exchange so far: at most this many earlier messages, each cut to this length. */
 const FOLLOW_UP_HISTORY = 12;
 const FOLLOW_UP_ENTRY_CHARS = 2000;
+/** A decision's question, whole (`DECISION_LIMITS.maxQuestionChars`). */
+const DECISION_QUESTION_CHARS = 2000;
 
 type CommentForMessage = Pick<ArtifactComment, "version" | "anchor" | "text"> &
-	Partial<Pick<ArtifactComment, "id" | "kind" | "proposedIn" | "video" | "image">>;
+	Partial<Pick<ArtifactComment, "id" | "kind" | "proposedIn" | "video" | "image" | "decision">>;
 
 /** `0:12.4`, `1:02:03.5`: seconds as a clock with tenths. */
 export function videoClock(seconds: number): string {
@@ -409,6 +412,44 @@ const indent = (text: string): string[] =>
 		.split("\n")
 		.map((line) => (line ? `   ${line}` : ""));
 
+/** The `::decision` block a comment was made on, in the comment's version. */
+function decisionOf(
+	c: Pick<CommentForMessage, "version" | "decision">,
+	artifact: Partial<Pick<Artifact, "versions">>,
+): DecisionBlock | undefined {
+	if (!c.decision) return undefined;
+	return artifact.versions?.find((v) => v.version === c.version)?.decisions?.find((b) => b.id === c.decision);
+}
+
+/** A decision as the user saw it on its card: the question, how it is answered, and every option. */
+function decisionLines(block: DecisionBlock): string[] {
+	const how = { choose: "pick one", multi: "pick any", text: "free text" }[block.type];
+	const out = [`   Decision (${how}): ${oneLine(block.question, DECISION_QUESTION_CHARS)}`];
+	for (const o of block.options) {
+		const why = o.why ? `: ${oneLine(o.why)}` : "";
+		out.push(`   - \`${o.key}\` ${oneLine(o.label)}${o.recommended ? " (you recommend it)" : ""}${why}`);
+	}
+	if (block.default) out.push(`   Suggested answer: "${oneLine(block.default)}"`);
+	return out;
+}
+
+/** Where the decision a question was asked on stands, so the question is not read as an answer. */
+function standingLine(block: DecisionBlock, standing: DecisionStanding): string {
+	const id = `\`${block.id}\``;
+	switch (standing.state) {
+		case "open":
+			return `Decision ${id} is still open: this question is not an answer to it. Do not settle or act on it; the user decides on the card.`;
+		case "answered":
+			return `The user already answered decision ${id} (${answerText(block, standing.answer?.picks ?? [], standing.answer?.text)}): this question does not change that answer.`;
+		case "settled":
+			return `Decision ${id} is settled in the latest version: this question does not reopen it.`;
+		case "cancelled":
+			return `The user cancelled the plan decision ${id} belongs to: this question does not reopen it.`;
+		case "gone":
+			return `The latest version no longer has decision ${id}: this question is not an answer to it.`;
+	}
+}
+
 /** Where a comment is: "On v2, under "A › B", line 5:" and its passage quoted. */
 function commentPlace(
 	c: CommentForMessage,
@@ -417,6 +458,7 @@ function commentPlace(
 	question: boolean,
 ): string[] {
 	const old = c.version !== artifact.version ? ` (the latest is v${artifact.version})` : "";
+	const block = decisionOf(c, artifact);
 	const label =
 		question && c.id
 			? `Question \`${c.id}\`, on`
@@ -436,6 +478,8 @@ function commentPlace(
 		const crop = c.image.crop ? " (crop attached)" : "";
 		return [`${numbered}${label} v${c.version}${old}, ${imagePlace(c.image)}${crop}:`];
 	}
+	if (block)
+		return [`${numbered}${label} decision \`${block.id}\` in v${c.version}${old}:`, "", ...decisionLines(block)];
 	if (!c.anchor) {
 		// A general comment: about the artifact as a whole, pinned to nothing (any kind).
 		const latest = c.version !== artifact.version ? `; the latest is v${artifact.version}` : "";
@@ -468,6 +512,8 @@ function questionRule(artifactId: string, what: string): string {
 export function artifactCommentsMessage(input: {
 	artifact: Pick<Artifact, "id" | "title" | "version" | "agentId"> & Partial<Pick<Artifact, "kind" | "versions">>;
 	comments: readonly CommentForMessage[];
+	/** Where a decision stands, for the questions asked on one. */
+	standing?: (blockId: string) => DecisionStanding;
 	fallbackFrom?: Pick<Thread, "id" | "name">;
 }): string {
 	const { artifact } = input;
@@ -500,7 +546,7 @@ export function artifactCommentsMessage(input: {
 		for (const c of list) {
 			n++;
 			lines.push("", ...commentPlace(c, artifact, `${n}. `, question));
-			if (c.text.trim()) lines.push("", ...indent(c.text));
+			if (c.text.trim()) lines.push("", ...(decisionOf(c, artifact) ? ["   The user:", ""] : []), ...indent(c.text));
 		}
 	};
 	const thing = artifact.kind === "image" ? "image" : artifact.kind === "video" ? "video" : "document";
@@ -524,6 +570,7 @@ export function artifactCommentsMessage(input: {
 		);
 	}
 	if (questions.length > 0) {
+		lines.push(...standingLines(questions, artifact, input.standing));
 		lines.push("", questionRule(artifact.id, questions.length === 1 ? "the question" : "each question"));
 	}
 	return lines.join("\n");
@@ -541,8 +588,19 @@ function answerText(block: DecisionBlock | undefined, picks: readonly string[], 
 		.join(", ");
 }
 
-function oneLine(s: string): string {
-	return truncateText(s.replace(/\s+/g, " ").trim(), 300);
+function oneLine(s: string, max = 300): string {
+	return truncateText(s.replace(/\s+/g, " ").trim(), max);
+}
+
+/** One line per decision the questions were asked on, after a blank line (none: nothing). */
+function standingLines(
+	questions: readonly Pick<CommentForMessage, "version" | "decision">[],
+	artifact: Partial<Pick<Artifact, "versions">>,
+	standing: ((blockId: string) => DecisionStanding) | undefined,
+): string[] {
+	if (!standing) return [];
+	const blocks = new Map(questions.map((c) => decisionOf(c, artifact)).flatMap((b) => (b ? [[b.id, b] as const] : [])));
+	return [...blocks.values()].flatMap((b) => ["", standingLine(b, standing(b.id))]);
 }
 
 /**
@@ -561,6 +619,8 @@ export function artifactDecisionsMessage(input: {
 	/** Ids of the blocks still open after this send. */
 	open: readonly string[];
 	comments?: readonly CommentForMessage[];
+	/** Where a decision stands once these are sent, for the questions asked on one. */
+	standing?: (blockId: string) => DecisionStanding;
 	fallbackFrom?: Pick<Thread, "id" | "name">;
 }): string {
 	const { artifact, blocks } = input;
@@ -602,7 +662,11 @@ export function artifactDecisionsMessage(input: {
 	);
 	const comments = input.comments ?? [];
 	if (comments.length > 0) {
-		const rest = artifactCommentsMessage({ artifact, comments }).split("\n");
+		const rest = artifactCommentsMessage({
+			artifact,
+			comments,
+			...(input.standing ? { standing: input.standing } : {}),
+		}).split("\n");
 		// Its first line is the header: here it reads as a continuation.
 		const head = (rest[0] ?? "").replace(/^\[helm\] The user /, "With these decisions, the user ");
 		lines.push("", "---", "", head, ...rest.slice(1));
@@ -674,9 +738,11 @@ export function artifactPlanReopenedMessage(input: {
  * that answers questions on the artifact (or its agent, `fallbackFrom` as above).
  */
 export function artifactFollowUpMessage(input: {
-	artifact: Pick<Artifact, "id" | "title" | "version" | "agentId">;
+	artifact: Pick<Artifact, "id" | "title" | "version" | "agentId"> & Partial<Pick<Artifact, "versions">>;
 	/** The question, with the follow-up already last in its replies. */
-	comment: Pick<ArtifactComment, "id" | "version" | "anchor" | "text" | "replies">;
+	comment: Pick<ArtifactComment, "id" | "version" | "anchor" | "text" | "replies" | "decision">;
+	/** Where a decision stands, for a question asked on one. */
+	standing?: (blockId: string) => DecisionStanding;
 	/** Display name of a thread that answered. */
 	nameOf: (threadId: string) => string;
 	fallbackFrom?: Pick<Thread, "id" | "name">;
@@ -713,6 +779,7 @@ export function artifactFollowUpMessage(input: {
 		}
 	}
 	lines.push("", "The follow-up:", "", ...indent(latest?.text ?? ""));
+	lines.push(...standingLines([comment], artifact, input.standing));
 	lines.push("", questionRule(artifact.id, `the follow-up (comment id \`${comment.id}\`)`));
 	return lines.join("\n");
 }

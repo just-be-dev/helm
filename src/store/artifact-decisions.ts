@@ -128,6 +128,27 @@ export function openBlocks(blocks: readonly DecisionBlock[], answers: readonly D
 	);
 }
 
+/** Where one decision stands for the user, against the latest version. */
+export interface DecisionStanding {
+	/** `gone`: the latest version no longer has the block. */
+	state: "open" | "answered" | "settled" | "cancelled" | "gone";
+	/** `answered`: the answer as last sent (an unsent change is not in it). */
+	answer?: { picks: string[]; text?: string };
+}
+
+/** Where decision `blockId` stands. A draft the user has not sent leaves it open. */
+export function decisionStanding(cp: AgentPaths, artifact: Artifact, blockId: string): DecisionStanding {
+	const block = latestBlocks(artifact).blocks.find((b) => b.id === blockId);
+	if (!block) return { state: "gone" };
+	if (block.settled) return { state: "settled" };
+	const a = readAnswers(cp, artifact.id).find((x) => x.blockId === blockId);
+	if (a && delivered(a, block)) {
+		const { picks, text } = a.previous ?? a;
+		return { state: "answered", answer: { picks, ...(text !== undefined ? { text } : {}) } };
+	}
+	return { state: cancelledNow(cp, artifact) ? "cancelled" : "open" };
+}
+
 /** What a publish found: counts, and warnings on settled blocks that differ from the user's answers. */
 export function decisionSummary(blocks: readonly DecisionBlock[], answers: readonly DecisionAnswer[]): DecisionSummary {
 	const warnings: string[] = [];

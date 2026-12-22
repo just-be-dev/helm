@@ -11907,6 +11907,9 @@
 				},
 				"image": {
 					"$ref": "#/$defs/ArtifactImageMark"
+				},
+				"decision": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -11959,6 +11962,9 @@
 						},
 						"kind": {
 							"$ref": "#/$defs/ArtifactCommentKind"
+						},
+						"decision": {
+							"type": "string"
 						},
 						"video": {
 							"type": "object",
