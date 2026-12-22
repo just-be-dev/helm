@@ -240,6 +240,15 @@ pub fn mention(s: &mut App) {
     s.draft.set_caret(2);
 }
 
+/// A draft with markdown in it: styled as typed, its markers dimmed, the last fence still open.
+pub fn composer_markdown(s: &mut App) {
+    dispatch(s);
+    s.draft = rune::TextEdit::new(
+        "Run `mise run check`, **then** *maybe* ~~skip~~ see [docs](https://x.dev)\n- first\n> quoted\n```rust\nlet a = \"**not bold**\"; // `b`\n",
+    );
+    s.draft.focused = true;
+}
+
 /// An ambiguous address: "@doc" fits Docs and Docs Site and no agent is named "doc", so the hint
 /// offers `Create agent "doc"` beside Send.
 pub fn mention_ambiguous(s: &mut App) {

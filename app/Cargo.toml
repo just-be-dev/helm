@@ -24,6 +24,9 @@ rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "e95581
 # Desktop notifications (`notify.rs`): UNUserNotificationCenter on macOS, with click routing and the
 # "is the app in front" check. Rune's own crate, so no objc2 code of ours (the app forbids unsafe).
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "e95581fe95f9422e1b955937417c6502bf3a2dc5" }
+# Styles the composer's draft (`compose_markdown.rs`) with the parser rune-kit renders markdown with:
+# already in the tree (same version), so no new crate.
+pulldown-cmark = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # HEIC drops (`attach::convert_heic`): read sips' JPEG, apply its EXIF orientation, re-encode.
