@@ -762,9 +762,9 @@ impl App {
         let before_g = st.reviewed_groups.clone();
         if on {
             let mut have: HashSet<String> = st.reviewed_hunks.iter().cloned().collect();
-            st.reviewed_hunks.extend(hunks.into_iter().filter(|h| have.insert(h.clone())));
+            st.reviewed_hunks.extend(hunks.iter().filter(|h| have.insert((*h).clone())).cloned());
         } else {
-            let gone: HashSet<String> = hunks.into_iter().collect();
+            let gone: HashSet<&String> = hunks.iter().collect();
             st.reviewed_hunks.retain(|h| !gone.contains(h));
         }
         if let Some(id) = section {
