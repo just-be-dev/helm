@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { formatReview } from "../../src/cli/review.ts";
 import { quotedLines, reviewPlugin } from "../../src/daemon/review/index.ts";
 import { ErrorCode, type HelmError, type Thread } from "../../src/protocol/index.ts";
+import { png as pngFile } from "../fixtures/images.ts";
 import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
 
@@ -64,7 +65,7 @@ describe("guided review: review.* methods", () => {
 		const child = await h.child("thread", thread.id);
 		const { skeleton } = await child.request("review.skeleton", {});
 		const core = skeleton.files.find((f) => f.path === "src/core.ts")?.hunks[0]?.id ?? "";
-		const png = Buffer.from("89504e470d0a1a0a0000", "hex");
+		const png = pngFile(4, 4);
 		mkdirSync(join(wt, ".review-assets", "after"), { recursive: true });
 		writeFileSync(join(wt, ".review-assets", "after", "scene-dark.png"), png);
 		const gallery = (src: string) =>

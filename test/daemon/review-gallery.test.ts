@@ -6,6 +6,7 @@ import { checkGalleries, parseGalleries, resolveAsset, storeAssets } from "../..
 import { parseMarkdownGuide } from "../../src/daemon/review/guide-file.ts";
 import { validateGuide } from "../../src/daemon/review/guide.ts";
 import type { ReviewSkeleton } from "../../src/protocol/review.ts";
+import { png } from "../fixtures/images.ts";
 import { tempHome } from "../helpers.ts";
 
 test("parses side-by-side galleries with caption, src and what to look at", () => {
@@ -47,13 +48,13 @@ test("syntax errors: unknown layout, a non-image line, an unclosed block", () =>
 	]);
 });
 
-test("checks captions, what to look at, files; none is a missing side", () => {
+test("checks captions, what to look at, files; none is a missing side", async () => {
 	const { home: wt, cleanup } = tempHome("helm-gallery-");
 	try {
 		mkdirSync(join(wt, ".review-assets", "after"), { recursive: true });
-		writeFileSync(join(wt, ".review-assets", "after", "x.png"), "png");
+		writeFileSync(join(wt, ".review-assets", "after", "x.png"), png(4, 4));
 		mkdirSync(join(wt, "docs"));
-		writeFileSync(join(wt, "docs", "y.png"), "png");
+		writeFileSync(join(wt, "docs", "y.png"), png(4, 4));
 		const md = [
 			":::gallery side-by-side",
 			'![Before](none "New scene")',
@@ -64,7 +65,7 @@ test("checks captions, what to look at, files; none is a missing side", () => {
 			'![Text](notes.txt "t")',
 			":::",
 		].join("\n");
-		const r = checkGalleries([{ where: "groups[0].why", text: md }], wt);
+		const r = await checkGalleries([{ where: "groups[0].why", text: md }], wt);
 		assert.deepEqual(
 			[...r.files],
 			[
@@ -90,7 +91,15 @@ test("checks captions, what to look at, files; none is a missing side", () => {
 		const name = stored["after/x.png"] ?? "";
 		assert.match(name, /^[0-9a-f]{16}\.png$/);
 		assert.equal(stored["docs/y.png"], name, "same bytes, same file");
-		assert.equal(readFileSync(join(dir, name), "utf8"), "png");
+		assert.deepEqual(readFileSync(join(dir, name)), png(4, 4));
+
+		writeFileSync(join(wt, "docs", "y.png"), png(4, 4).subarray(0, -12));
+		const cut = await checkGalleries(
+			[{ where: "overview", text: ':::gallery side-by-side\n![After](docs/y.png "The row")\n:::' }],
+			wt,
+		);
+		assert.match(cut.errors[0] ?? "", /image 1: the app cannot show "docs\/y\.png": it is cut short/);
+		assert.equal(cut.files.size, 0);
 	} finally {
 		cleanup();
 	}

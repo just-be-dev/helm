@@ -352,7 +352,7 @@ mod tests {
         let p = s.artifacts.panel.as_mut().unwrap();
         let cache = rune::image::ImageCache::new(std::sync::Arc::new(|| {}));
         let image = cache.svg(b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec(), 16.0, 1.0);
-        p.images.insert("helm://artifact/board/x".into(), crate::doc_images::Embed { image, path: png.to_string_lossy().into_owned() });
+        p.images.insert("helm://artifact/board/x".into(), crate::doc_images::Embed { image, full: None, path: png.to_string_lossy().into_owned() });
         assert!(offers_images(p));
         s.download_artifact(true);
         let with = out.join(format!("why-checkout-flakes-v{v}-with-images.md"));

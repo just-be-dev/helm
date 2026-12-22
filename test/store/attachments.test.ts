@@ -142,7 +142,7 @@ describe("images: the attachment store", () => {
 				() => storeImages(dir, [{ mimeType: "image/png", data: b64(png(1, 1, "", 300)) }], limits),
 				(e) => code(e) === ErrorCode.LimitReached && (e as Error).message.includes("maxImageBytes"),
 			);
-			const big = (salt: string) => ({ mimeType: "image/png", data: b64(png(1, 1, salt, 150)) });
+			const big = (salt: string) => ({ mimeType: "image/png", data: b64(png(1, 1, salt, 75)) });
 			assert.throws(
 				() => storeImages(dir, [big("a"), big("b")], limits),
 				(e) => code(e) === ErrorCode.LimitReached && (e as Error).message.includes("maxTotalBytes"),

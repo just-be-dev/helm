@@ -288,7 +288,7 @@ pub fn guide_text(s: &App, k: &Kit, src: &str, style: MarkdownStyle, scope: &str
             .as_ref()
             .map(|r| {
                 r.gallery.0.iter().filter_map(|(src, p)| match p {
-                    crate::artifacts::Picture::Image(i) => Some((src.clone(), i.clone())),
+                    crate::artifacts::Picture::Image(i, _) => Some((src.clone(), i.clone())),
                     crate::artifacts::Picture::Sample(..) => None,
                 })
             })

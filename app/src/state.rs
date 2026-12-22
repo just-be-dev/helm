@@ -1300,7 +1300,7 @@ impl App {
         let Some(a) = self.attachments.items.iter().find(|a| a.key == key) else { return };
         let size = a.pixel_size();
         // The thumbnail until the whole image decodes, so the large view is never a blown-up thumbnail.
-        let full = self.media.cache.as_ref().map(|c| c.load(a.bytes.clone()));
+        let full = self.media.cache.as_ref().map(|c| crate::image_load::bytes(c, a.bytes.clone()));
         let pixels = full.as_ref().map_or_else(|| a.thumb.clone(), |i| i.pixels().clone());
         let title = crate::attach::describe(Some(&a.name), size);
         self.show_image(crate::attach::Viewing { title, pixels, size, path: None });

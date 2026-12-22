@@ -35,6 +35,8 @@ const SVG_PT: f32 = 960.0;
 #[derive(Clone)]
 pub struct Embed {
     pub image: Image,
+    /// The file's own size when it decoded scaled down (`image_load.rs`).
+    pub full: Option<(u32, u32)>,
     pub path: String,
 }
 
@@ -115,9 +117,14 @@ pub fn wire(md: Markdown, p: &Panel, k: &Kit) -> Markdown {
     let images = move |src: &str| Some(shown.get(src).map(|e| e.image.clone()).filter(ready).unwrap_or_else(placeholder));
     md.missing_image(MissingImage::AltText).images(images).image_frame(move |el: El, f| {
         if f.image.id() == placeholder().id() {
-            return missing(&k, f.alt, loading.contains(f.src));
+            let why = paths.get(f.src).and_then(|e| crate::image_load::why(&e.image));
+            return match why {
+                Some(why) if f.alt.trim().is_empty() => missing(&k, &why, false),
+                Some(why) => missing(&k, &format!("{}: {why}", f.alt), false),
+                None => missing(&k, f.alt, loading.contains(f.src)),
+            };
         }
-        let size = f.image.size().map(|[w, h]| (w, h));
+        let size = crate::image_load::shown_size(f.image, paths.get(f.src).and_then(|e| e.full));
         let title = crate::attach::describe(Some(if f.alt.is_empty() { "Image" } else { f.alt }), size);
         let viewing =
             crate::attach::Viewing { title: title.clone(), pixels: f.image.pixels().clone(), size, path: paths.get(f.src).map(|e| e.path.clone()) };
@@ -183,9 +190,9 @@ impl App {
     /// An embed's file, decoding in the image cache, for the panel when it still shows `doc`.
     fn show_embed(&mut self, doc: &Target, href: String, path: String) {
         let Some(cache) = self.media.cache.as_ref() else { return };
-        let image = cache.file(&path, SVG_PT, 2.0);
+        let (image, full) = crate::image_load::file(cache, &path, SVG_PT);
         if let Some(p) = panel_on(self, doc) {
-            p.images.insert(href, Embed { image, path });
+            p.images.insert(href, Embed { image, full, path });
         }
     }
 }

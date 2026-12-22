@@ -2424,7 +2424,7 @@ pub fn artifact_images(s: &mut App) {
             g.text = Some(IMAGES_DOC.into());
         }
         let path = "~/.helm/agents/board/drive/artifacts/feed-before/v1.png".to_string();
-        p.images.insert("helm://artifact/board/feed-before".into(), crate::doc_images::Embed { image, path });
+        p.images.insert("helm://artifact/board/feed-before".into(), crate::doc_images::Embed { image, full: None, path });
     }
 }
 

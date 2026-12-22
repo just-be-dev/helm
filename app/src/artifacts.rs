@@ -113,22 +113,32 @@ pub fn file_kind(path: &str) -> FileKind {
 /// A picture in the panel: decoding (or decoded) in the image cache, or sample pixels.
 #[derive(Clone)]
 pub enum Picture {
-    Image(rune::image::Image),
+    /// The image, and the file's own size when it decoded scaled down (`image_load.rs`).
+    Image(rune::image::Image, Option<(u32, u32)>),
     Sample(rune::Pixels, (u32, u32)),
 }
 
 impl Picture {
     pub(crate) fn shown(&self) -> Option<(rune::Pixels, (u32, u32))> {
         match self {
-            Picture::Image(i) => {
-                let [w, h] = i.size().filter(|_| i.is_ready() && i.error().is_none())?;
-                Some((i.pixels().clone(), (w, h)))
+            Picture::Image(i, full) => {
+                let size = crate::image_load::shown_size(i, *full).filter(|_| i.is_ready() && i.error().is_none())?;
+                Some((i.pixels().clone(), size))
             }
             Picture::Sample(p, size) => Some((p.clone(), *size)),
         }
     }
-    pub(crate) fn failed(&self) -> bool {
-        matches!(self, Picture::Image(i) if i.is_ready() && i.error().is_some())
+    /// Why it cannot be shown, once it failed to decode.
+    pub(crate) fn failed(&self) -> Option<String> {
+        match self {
+            Picture::Image(i, _) => crate::image_load::why(i),
+            Picture::Sample(..) => None,
+        }
+    }
+    /// An image file (`image_load.rs`); an SVG rasterizes for `size_pt`.
+    pub(crate) fn file(cache: &rune::image::ImageCache, path: &str, size_pt: f32) -> Picture {
+        let (image, full) = crate::image_load::file(cache, path, size_pt);
+        Picture::Image(image, full)
     }
 }
 
@@ -377,8 +387,8 @@ impl App {
             return s.close_panel();
         }
         let picture = match got.version.kind.as_str() {
-            "svg" => got.text.as_ref().and_then(|t| s.media.cache.as_ref().map(|c| Picture::Image(c.svg(t.as_bytes().to_vec(), 640.0, 2.0)))),
-            "image" => s.media.cache.as_ref().map(|c| Picture::Image(c.file(&got.path, 0.0, 2.0))),
+            "svg" => got.text.as_ref().and_then(|t| s.media.cache.as_ref().map(|c| Picture::Image(c.svg(t.as_bytes().to_vec(), 640.0, 2.0), None))),
+            "image" => s.media.cache.as_ref().map(|c| Picture::file(c, &got.path, 0.0)),
             _ => None,
         };
         let Some(panel) = s.artifacts.panel.as_mut() else { return };
@@ -434,7 +444,7 @@ impl App {
             FileKind::Image | FileKind::Svg => {
                 panel.kind = if kind == FileKind::Svg { "svg" } else { "image" }.into();
                 match self.media.cache.as_ref() {
-                    Some(c) => panel.picture = Some(Picture::Image(c.file(&file.path, 640.0, 2.0))),
+                    Some(c) => panel.picture = Some(Picture::file(c, &file.path, 640.0)),
                     None => panel.error = Some("Images cannot be shown in this run.".into()),
                 }
             }
@@ -903,7 +913,7 @@ fn sharp_svg(s: &App, p: &Panel, key: &str, width: f32) -> Option<Picture> {
         (None, Some(f)) => c.file(&f.path, width, scale),
         _ => return None,
     };
-    Some(Picture::Image(i))
+    Some(Picture::Image(i, None))
 }
 
 /// The panel's SVG for the diagram overlay, rasterized for `width` points at its zoom, and the
@@ -916,8 +926,8 @@ pub fn alone_svg(s: &App, p: &Panel, width: f32) -> Option<(rune::Pixels, [f32; 
 }
 
 fn picture(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, pic: &Picture) -> El {
-    if pic.failed() {
-        return note(k, "This image cannot be decoded.");
+    if let Some(why) = pic.failed() {
+        return note(k, &why);
     }
     let Some((px, (w, h))) = pic.shown() else { return note(k, "Loading…") };
     let ratio = w.max(1) as f32 / h.max(1) as f32;

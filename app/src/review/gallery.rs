@@ -102,8 +102,8 @@ impl App {
         let Some(got) = r.got.as_ref() else { return };
         let mut images = HashMap::new();
         for (src, path) in &got.assets {
-            let keep = r.gallery.0.get(src).filter(|p| matches!(p, Picture::Image(i) if i.error().is_none())).cloned();
-            images.insert(src.clone(), keep.unwrap_or_else(|| Picture::Image(cache.file(path, 0.0, 2.0))));
+            let keep = r.gallery.0.get(src).filter(|p| matches!(p, Picture::Image(i, _) if i.error().is_none())).cloned();
+            images.insert(src.clone(), keep.unwrap_or_else(|| Picture::file(cache, path, 0.0)));
         }
         r.gallery = Images(images);
     }
@@ -121,7 +121,7 @@ pub fn view(s: &App, k: &Kit, g: &Gallery, key: &str) -> El {
     for (i, item) in g.items.iter().enumerate() {
         let ik = format!("{key}-item-{i}");
         let frame = el().key(format!("{ik}-image")).w_full().aspect_ratio(ratio).radius(6.0).border(1.0, k.c.border_weak);
-        let failed = images.and_then(|m| m.get(&item.src)).is_some_and(Picture::failed);
+        let failed = images.and_then(|m| m.get(&item.src)).and_then(Picture::failed);
         let picture = match shown(&item.src) {
             Some((px, (w, h))) => {
                 let title = crate::attach::describe(Some(&item.caption), Some((w, h)));
@@ -139,11 +139,13 @@ pub fn view(s: &App, k: &Kit, g: &Gallery, key: &str) -> El {
             None => {
                 // No asset for it: a guide stored before helmd copied images, or a file gone.
                 let label = if item.src == NONE {
-                    "New on the branch"
-                } else if failed || paths.is_none_or(|p| !p.contains_key(&item.src)) {
-                    MISSING
+                    "New on the branch".to_string()
+                } else if let Some(why) = failed {
+                    why
+                } else if paths.is_none_or(|p| !p.contains_key(&item.src)) {
+                    MISSING.to_string()
                 } else {
-                    "Loading…"
+                    "Loading…".to_string()
                 };
                 frame.fill(k.c.surface_weak).center().padding(8.0).child(ui::para(text(label).font(k.ty.small).color(k.c.text_faint)))
             }

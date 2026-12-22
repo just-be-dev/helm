@@ -40,6 +40,7 @@ mod fold;
 mod fullscreen;
 mod host;
 mod image_actions;
+mod image_load;
 mod lease;
 mod lightbox;
 mod links;

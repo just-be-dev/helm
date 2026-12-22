@@ -227,7 +227,7 @@ export function reviewPlugin(options: ReviewPluginOptions = {}): DaemonPlugin {
 				: validateGuide(review.skeleton, params.guide, { threadId: t.thread.id, now, fileLimits: REVIEW_FILE_LIMITS });
 			const errors = [...(file?.errors ?? []), ...(v.ok ? [] : v.errors)];
 			if (!v.ok || errors.length > 0) return { ...base, accepted: false, errors, warnings: v.warnings };
-			const gallery = checkGalleries(
+			const gallery = await checkGalleries(
 				[
 					{ where: "overview", text: v.guide.overview },
 					...v.guide.groups.map((g, i) => ({ where: `groups[${i}].why`, text: g.why })),

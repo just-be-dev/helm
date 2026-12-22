@@ -22,6 +22,7 @@ import { readFileSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, normalize, sep } from "node:path";
 import { REVIEW_ASSET_DIR, REVIEW_GALLERY_LIMITS, REVIEW_GALLERY_NONE } from "../../protocol/review.ts";
 import { writeFileAtomic } from "../../store/fs.ts";
+import { imageProblem } from "../image-check.ts";
 
 export interface GalleryItem {
 	caption: string;
@@ -130,8 +131,17 @@ export function resolveAsset(worktree: string, src: string): { path: string } | 
 	};
 }
 
+/** Why the app cannot show the image file `src` resolved to, if it cannot. */
+async function fileProblem(src: string, path: string): Promise<string | undefined> {
+	const problem = await imageProblem(readFileSync(path));
+	return problem && `the app cannot show "${src}": ${problem}`;
+}
+
 /** Check every gallery in `texts` (`where` names each, e.g. `overview`, `groups[0].why`). */
-export function checkGalleries(texts: { where: string; text: string }[], worktree: string): GalleryCheck {
+export async function checkGalleries(
+	texts: { where: string; text: string }[],
+	worktree: string,
+): Promise<GalleryCheck> {
 	const errors: string[] = [];
 	const files = new Map<string, string>();
 	for (const { where, text } of texts) {
@@ -143,17 +153,18 @@ export function checkGalleries(texts: { where: string; text: string }[], worktre
 			if (g.items.length > REVIEW_GALLERY_LIMITS.items) {
 				errors.push(`${at}: ${g.items.length} images, at most ${REVIEW_GALLERY_LIMITS.items}`);
 			}
-			g.items.forEach((item, i) => {
+			for (const [i, item] of g.items.entries()) {
 				const it = `${at}, image ${i + 1}`;
 				if (item.caption === "") errors.push(`${it}: needs a caption (the alt text, e.g. "Before: …")`);
 				if (item.look === "") {
 					errors.push(`${it}: needs one sentence on what to look at, as its title: ![caption](src "what to look at")`);
 				}
-				if (item.src === REVIEW_GALLERY_NONE || files.has(item.src)) return;
+				if (item.src === REVIEW_GALLERY_NONE || files.has(item.src)) continue;
 				const r = resolveAsset(worktree, item.src);
-				if ("error" in r) errors.push(`${it}: ${r.error}`);
-				else files.set(item.src, r.path);
-			});
+				const problem = "error" in r ? r.error : await fileProblem(item.src, r.path);
+				if (problem) errors.push(`${it}: ${problem}`);
+				else if ("path" in r) files.set(item.src, r.path);
+			}
 		}
 	}
 	if (files.size > REVIEW_GALLERY_LIMITS.images) {

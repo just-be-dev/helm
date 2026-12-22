@@ -188,7 +188,7 @@ impl Attachments {
         };
         let (thumb, image) = match images {
             Some(cache) => {
-                let image = cache.load_scaled(bytes.clone(), THUMB * 2.0, 2.0);
+                let image = crate::image_load::thumb(cache, bytes.clone(), THUMB * 4.0);
                 (image.pixels().clone(), Some(image))
             }
             None => (Pixels::new(), None),
@@ -316,7 +316,7 @@ impl Media {
             return (image.error().is_none()).then(|| image.pixels().clone());
         }
         let path = self.path(r)?;
-        let image = cache.file(path, 0.0, 2.0);
+        let image = crate::image_load::file(cache, path, 0.0).0;
         let pixels = image.pixels().clone();
         loaded.insert(r.id.clone(), image);
         Some(pixels)
@@ -331,7 +331,7 @@ impl Media {
         }
         let (Some(cache), Some(path)) = (self.cache.as_ref(), self.path(r)) else { return Thumb::Missing };
         let mut loaded = self.loaded.borrow_mut();
-        let image = loaded.entry(r.id.clone()).or_insert_with(|| cache.file(path, 0.0, 2.0));
+        let image = loaded.entry(r.id.clone()).or_insert_with(|| crate::image_load::file(cache, path, 0.0).0);
         if !image.is_ready() {
             return Thumb::Loading;
         }
@@ -349,7 +349,7 @@ impl Media {
         }
         let cache = self.cache.as_ref()?;
         let mut loaded = self.loaded.borrow_mut();
-        let image = loaded.entry(format!("file:{path}")).or_insert_with(|| cache.file(path, 0.0, 2.0));
+        let image = loaded.entry(format!("file:{path}")).or_insert_with(|| crate::image_load::file(cache, path, 0.0).0);
         if !image.is_ready() {
             return Some(FileImage::Loading);
         }

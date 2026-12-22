@@ -115,6 +115,17 @@ describe("supervisor: artifacts and output files", () => {
 		const r = await agent.request("artifact.publish", { title: "Screenshot", kind: "image", path: file });
 		assert.equal(r.artifact.threadId, "board-agent");
 		assert.equal(r.version.mimeType, "image/png");
+		// One the app cannot show never becomes an artifact, and the agent reads why.
+		writeFileSync(file, png(8, 6).subarray(0, 80));
+		await assert.rejects(
+			agent.request("artifact.publish", { title: "Cut", kind: "image", path: file }),
+			(e) => code(e) === ErrorCode.InvalidParams && /cannot show this image: it is cut short/.test(String(e)),
+		);
+		const listed = await agent.request("artifact.list", { agentId: "board" });
+		assert.deepEqual(
+			listed.artifacts.map((a) => a.title),
+			["Screenshot"],
+		);
 		await assert.rejects(
 			agent.request("artifact.publish", { title: "x", kind: "image" }),
 			(e) => code(e) === ErrorCode.InvalidParams,

@@ -27,8 +27,9 @@ rune-notify = { git = "https://github.com/anomalyco/rune", rev = "e95581fe95f942
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # HEIC drops (`attach::convert_heic`): read sips' JPEG, apply its EXIF orientation, re-encode.
+# The other formats: reading an image's size before it loads (`image_load.rs`).
 # Already in the tree through Rune (same version), so no new crate.
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 # Inline runs of proposed commands (`pty.rs`, `terminal.rs`): libghostty-vt's terminal emulation
 # through the app's own safe wrapper (the only crate with `unsafe`), and a PTY. portable-pty is
 # WezTerm's; nix (already under portable-pty) gives safe termios, signals and waitpid.

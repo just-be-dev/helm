@@ -65,6 +65,7 @@ import {
 } from "../../store/artifacts.ts";
 import { storeImages } from "../../store/attachments.ts";
 import type { DaemonContext } from "../context.ts";
+import { imageProblem } from "../image-check.ts";
 import type { HandlerContext } from "../registry.ts";
 import { applyChanges } from "../review/plugin.ts";
 import { sendReviewComments, sendReviewFollowUp, sendReviewQuestion } from "../review/service.ts";
@@ -239,8 +240,11 @@ export function registerArtifactHandlers(
 			else if (input.transcript) warnings.push("transcript file ignored: the manifest has a transcript");
 			else if (t.segments) input.transcript = t.segments;
 		}
-		if (params.poster !== undefined) input.poster = regularFile(params.poster).path;
-		else {
+		if (params.poster !== undefined) {
+			input.poster = regularFile(params.poster, ARTIFACT_LIMITS.maxPosterBytes).path;
+			const problem = await imageProblem(readFileSync(input.poster));
+			if (problem) throw invalidParams(`the app cannot show this poster: ${problem}. Nothing was published`);
+		} else {
 			const dir = mkdtempSync(join(tmpdir(), "helm-poster-"));
 			cleanup = () => rmSync(dir, { recursive: true, force: true });
 			const out = join(dir, "poster.jpg");
@@ -280,6 +284,10 @@ export function registerArtifactHandlers(
 		}
 		if (params.kind === "image" && bytes === undefined)
 			throw invalidParams("an image artifact needs path (the image file)");
+		if (params.kind === "image" && bytes) {
+			const problem = await imageProblem(bytes);
+			if (problem) throw invalidParams(`the app cannot show this image: ${problem}. Nothing was published`);
+		}
 		let published: ReturnType<typeof publishArtifact>;
 		try {
 			published = publishArtifact(cp, {
