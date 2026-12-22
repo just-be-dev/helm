@@ -2874,6 +2874,22 @@ fails when `protocol_gen.rs` is stale.
 To add a protocol field: add it to the schema in `src/protocol/`, run `mise run protocol:gen`,
 commit the three files. Use it from the app if it needs it.
 
+### Comments on selected text
+
+Text selected in the Orchestrator feed or transcript, an agent's pane (headline, recent work) or an
+open thread shows a "Comment" button at the end of the selection (⌥⌘M; `app/src/quote.rs`). Its note
+box sends nothing: Add puts the passage as a markdown quote, with the comment under it, into the
+composer, where it can be edited and more comments added.
+
+- An agent's text is addressed `@agent`, and the message is a reply (`replyTo`) to that answer.
+- Comments for several agents each start with their own `@agent` line, so the router splits them
+  into one message per agent; the message is then a reply to no single card.
+- The user's or Orchestrator's own text gets no address. A thread's text goes to that thread's
+  composer; an archived thread's takes no comments.
+- `@names` inside the quoted passage are put in backticks, so they address no one.
+- The quote is the text as drawn, without its markdown (bold, links). A selection across two
+  messages belongs to the one it begins in. Needs-you cards and one-line rows take no comments yet.
+
 ## Browser extension
 
 A Chrome (MV3) extension with a side panel for asking for changes to the web page in the current

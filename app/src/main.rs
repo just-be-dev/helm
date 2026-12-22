@@ -65,6 +65,7 @@ mod protocol_gen;
 mod pty;
 mod pulls;
 mod purpose;
+mod quote;
 mod recent;
 mod refresh;
 mod reload;
@@ -193,7 +194,16 @@ fn expand_menu_item() -> Option<MenuItem<App>> {
 /// Edit › Comment (⌥⌘M): a comment on the passage selected in the artifact panel (`annotate.rs`).
 fn comment_menu_item() -> Option<MenuItem<App>> {
     let key: Shortcut = "mod+alt+m".parse().ok()?;
-    Some(MenuItem::new("Comment", |s: &mut App, tx| s.comment_start(tx)).id("comment").menu("Edit").key_equivalent(key))
+    Some(
+        MenuItem::new("Comment", |s: &mut App, tx| {
+            if !s.quote_start() {
+                s.comment_start(tx);
+            }
+        })
+        .id("comment")
+        .menu("Edit")
+        .key_equivalent(key),
+    )
 }
 
 /// View › Annotate UI (⇧⌘A): mark parts of Helm's UI and send them to the Helm agent
@@ -517,6 +527,7 @@ const SCENE_DEFS: &[SceneDef] = &[
     scene("crash-report", sample::crash_report).size(1180, 1000),
     scene("crash-report-narrow", sample::crash_report_narrow).size(720, 760),
     scene("feed-acked", sample::feed_acked).size(1180, 1000),
+    scene("quote", sample::quote).size(1180, 1000),
     scene("feed-transcript", sample::feed_transcript).size(1180, 1000),
     scene("feed-peek", sample::feed_peek).no_snap(),
     scene("markup", sample::markup).no_snap(),
