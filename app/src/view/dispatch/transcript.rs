@@ -7,9 +7,11 @@ use super::notices::level_color;
 use super::notices::lifecycle_mark;
 use super::notices::notice_view;
 use crate::attach;
+use crate::feed::ReplyTarget;
 use crate::links;
 use crate::needs;
 use crate::protocol::{AnswerDetails, DispatchItem, ImageRef, NeedsYouDetails, NoticeDetails, ReplyDetails, RoutedDetails, details};
+use crate::quote::{self, To};
 use crate::state::{App, Entry};
 use crate::ui::{self, plain};
 use crate::view::dot;
@@ -42,7 +44,7 @@ fn user_bubble(s: &App, k: &Kit, key: String, body: &str, images: &[ImageRef]) -
                 .child(text(body.to_string()).font(k.ty.body).color(k.c.text_strong).wrap_anywhere().selectable(true)),
         );
     }
-    row().key(key).w_full().justify_end().child(c)
+    quote::source(row().key(key.clone()).w_full().justify_end().child(c), &key, To::Nobody)
 }
 
 /// The images of a transcript message: thumbnails (up to 160 points high) that open larger.
@@ -150,7 +152,7 @@ fn assistant_view(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<
     if item.text.is_empty() && !failed && think.is_none() {
         return None;
     }
-    let mut c = col().key(key.clone()).w_full().gap(6.0).child(speaker(k, "Helm", None));
+    let mut c = quote::source(col().key(key.clone()), &key, To::Nobody).w_full().gap(6.0).child(speaker(k, "Helm", None));
     if let Some(t) = think {
         c = c.child(dispatch_thinking(s, k, &format!("{key}-think"), t, false));
     }
@@ -249,8 +251,15 @@ fn helm_item(s: &App, k: &Kit, key: String, item: &DispatchItem) -> Option<El> {
             let tag = reply_tag(&d).map(|t| Badge::new(t).variant(BadgeVariant::Subtle).build(k));
             let body = if d.text.is_empty() { item.text.clone() } else { d.text.clone() };
             let artifacts = crate::artifacts::cards(s, k, &key, &body);
-            let mut card = col()
-                .key(key)
+            // Selected text is commented on to the agent that wrote it, as a reply to this answer.
+            let to = To::Agent(ReplyTarget {
+                agent_id: d.agent_id.clone(),
+                agent_name: d.agent_name.clone(),
+                message_id: d.in_reply_to.clone(),
+                reply_id: Some(item.entry_id.clone()),
+                quote: one_line(&crate::feed::headline(&body).0, 120),
+            });
+            let mut card = quote::source(col().key(key.clone()), &key, to)
                 .w_full()
                 .gap(8.0)
                 .px(16.0)

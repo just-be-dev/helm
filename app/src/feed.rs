@@ -27,6 +27,7 @@ use crate::protocol::{
     AgentDigest, DispatchItem, DispatchNotice, HandoffDetails, ImageRef, NeedsYouDetails, NoticeDetails, OutputFile, ReplyDetails, ReplyQuestion,
     RoutedDetails, details,
 };
+use crate::quote::{self, To};
 use crate::state::{App, Entry, View};
 use crate::ui::{self, plain};
 use crate::view;
@@ -1814,9 +1815,9 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
                     .build(k),
             );
         } else {
-            part = part.child(ui::para(text(head).font(k.ty.body_medium).color(k.c.text_strong)));
+            part = part.child(ui::para(text(head).font(k.ty.body_medium).color(k.c.text_strong)).selectable(true));
             if !rest.is_empty() {
-                part = part.child(text(rest).font(k.ty.ui).color(k.c.text_muted).max_lines(2).wrap_anywhere().shrink());
+                part = part.child(text(rest).font(k.ty.ui).color(k.c.text_muted).max_lines(2).wrap_anywhere().shrink().selectable(true));
             }
         }
         if let Some(cards) = crate::artifacts::cards(s, k, &ikey, &md) {
@@ -1846,7 +1847,17 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
                 part = part.children(crate::login_fix::inline_fix(s, k, &format!("{ikey}-fix"), &d.agent_id).map(|b| row().child(b)));
             }
         }
-        body = body.child(part);
+        // Selected text is commented on to the agent that wrote it, as a reply to this answer.
+        let to = match d.agent_id.as_str() {
+            "" => To::Nobody,
+            id => To::Agent(ReplyTarget {
+                reply_id: Some(item.entry_id.clone()),
+                message_id: d.in_reply_to.clone(),
+                quote: view::one_line(&headline(&md).0, 120),
+                ..ReplyTarget::of(t, id, &d.agent_name)
+            }),
+        };
+        body = body.child(quote::source(part, &ikey, to));
     }
     for item in t.helm_said() {
         let ikey = format!("{key}-{}", item.entry_id);
@@ -1881,7 +1892,7 @@ fn talk_card(s: &App, k: &Kit, t: &Talk<'_>, offset: i64) -> El {
             };
             part = part.child(ui::para(text(note).font(k.ty.small).color(ink)).selectable(true));
         }
-        body = body.child(part);
+        body = body.child(quote::source(part, &ikey, To::Nobody));
     }
     for (id, name) in &waiting {
         let digest = s.agent_digests().iter().find(|c| c.agent_id == *id);

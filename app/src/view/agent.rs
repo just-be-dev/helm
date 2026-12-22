@@ -75,11 +75,15 @@ pub(super) fn agent_pane(s: &App, k: &Kit, id: &str) -> El {
     if let Some(c) = digest {
         let dg = &c.digest;
         if !dg.headline.is_empty() {
-            body = body
-                .child(col().gap(4.0).child(label(k, "Headline")).child(crate::links::agent_markdown(s, id, &dg.headline).selectable(true).build(k)));
+            let headline = col()
+                .key("agent-headline")
+                .gap(4.0)
+                .child(label(k, "Headline"))
+                .child(crate::links::agent_markdown(s, id, &dg.headline).selectable(true).build(k));
+            body = body.child(crate::quote::source(headline, "agent-headline", crate::quote::To::agent(id, &name)));
         }
         if let Some(recent) = crate::recent::section(s, k, id) {
-            body = body.child(recent);
+            body = body.child(crate::quote::source(recent, "recent-work", crate::quote::To::agent(id, &name)));
         }
         body = body.child(needs_list(s, k, id, &dg.needs_you));
         if let Some(parked) = parked_list(s, k, id, &dg.needs_you) {

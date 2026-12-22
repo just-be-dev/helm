@@ -926,6 +926,16 @@ pub fn feed_transcript(s: &mut App) {
     s.feed.transcript = true;
 }
 
+/// Commenting on a passage of an answer in the feed (`quote.rs`): the note box, half filled in.
+pub fn quote(s: &mut App) {
+    feed(s);
+    let passage =
+        crate::quote::Passage { source: String::new(), to: crate::quote::To::agent("docs", "Docs"), text: "The install guide is drafted".into() };
+    let mut field = rune::TextEdit::new("Does it cover upgrades from 0.1?");
+    field.focused = true;
+    s.quote.note = Some(crate::quote::Note { passage, field, at: [520.0, 420.0, 180.0, 18.0] });
+}
+
 /// The feed with a failed agent run on top of today's talk: a "needs a look" card.
 pub fn feed_failed(s: &mut App) {
     use crate::activity::{format_iso_ms, now_ms};

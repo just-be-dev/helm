@@ -616,7 +616,13 @@ fn toggle(key: &str) -> impl Fn(&mut App) + 'static {
 /// Everything the inspector scrolls: the blocks, then the live step.
 pub fn transcript(s: &App, k: &Kit, open: &OpenThread, live: Option<&ThreadActivity>, running: bool, role: &str) -> El {
     let items = open.read.as_ref().and_then(|r| r.transcript.as_ref());
-    let mut list = col().key("thread-items").w_full().gap(12.0).px(16.0).py(12.0).shrink();
+    let to = crate::quote::To::Thread(open.id.clone());
+    let mut list = col().key("thread-items");
+    // An archived thread takes no message, so its text takes no comments.
+    if open.read.as_ref().is_some_and(|r| r.thread.state != "archived") {
+        list = crate::quote::source(list, "thread-items", to);
+    }
+    let mut list = list.w_full().gap(12.0).px(16.0).py(12.0).shrink();
     if let Some(err) = &open.error {
         list = list.child(para(text(err.clone()).font(k.ty.small).color(k.c.danger.icon)).selectable(true));
     }

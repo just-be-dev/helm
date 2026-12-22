@@ -228,6 +228,8 @@ pub struct App {
     pub file_refs: Vec<std::path::PathBuf>,
     /// The inspector's composer: drafts per thread (`thread_compose.rs`).
     pub compose: crate::thread_compose::Compose,
+    /// Commenting on text selected in a conversation (`quote.rs`).
+    pub quote: crate::quote::Quote,
     /// A file drag is over the composer.
     pub drop_over: bool,
     /// An image opened larger.
@@ -335,6 +337,7 @@ impl Default for App {
             usage_hover: false,
             file_refs: Vec::new(),
             compose: Default::default(),
+            quote: Default::default(),
             drop_over: false,
             viewing: None,
             lightbox: Default::default(),
