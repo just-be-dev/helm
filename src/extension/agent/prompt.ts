@@ -10,8 +10,8 @@
 
 import { REPORT_REPLY_MAX_CHARS } from "../../daemon/supervisor/messages.ts";
 import { formatModelRef } from "../../protocol/config.ts";
-import { type AllowedThreadModel, formatThreadModelLine } from "../../protocol/thread-models.ts";
-import type { Agent } from "../../protocol/model.ts";
+import { type AllowedThreadModel, formatThreadModelLine, kindThinking } from "../../protocol/thread-models.ts";
+import type { Agent, ThinkingLevel, ThreadKind } from "../../protocol/model.ts";
 
 /** Section names (tags in the system prompt). */
 export const AGENT_SECTION = "helm_agent";
@@ -25,10 +25,13 @@ export interface AgentPromptInput {
 	drivePath: string;
 	/** The models its threads may run on, prices filled in (`threadChoicesWithPrices`). Default: the kind models. */
 	threadChoices?: AllowedThreadModel[];
+	/** The default thinking level of each thread kind. */
+	threadThinking?: Record<ThreadKind, ThinkingLevel>;
 }
 
-export function buildAgentPrompt({ agent, drivePath, threadChoices }: AgentPromptInput): string {
+export function buildAgentPrompt({ agent, drivePath, threadChoices, threadThinking }: AgentPromptInput): string {
 	const policy = agent.threadModels;
+	const thinking = (kind: ThreadKind) => threadThinking?.[kind] ?? kindThinking(agent, { models: {} }, kind);
 	const choices =
 		threadChoices && threadChoices.length > 0
 			? threadChoices
@@ -65,7 +68,7 @@ The model and thinking level decide most of a thread's cost. You choose both per
 
 ${choices.map((c) => `- ${formatThreadModelLine(c)}`).join("\n")}
 
-\`kind\` (thread_start, task_plan) picks a default: \`coding\` (${formatModelRef(policy.coding)}, thinking medium) for code, debugging and judgment; \`simple\` (${formatModelRef(policy.simple)}, thinking low) for docs, mechanical edits, research and summaries; \`trivial\` (${formatModelRef(policy.trivial)}, thinking off) for lookups, renames, formatting, one command. Or pass \`model\` and \`thinking\` from the list. Pick the cheapest model and the lowest thinking level that will do the job well; go stronger only for hard work (subtle bugs, real design tradeoffs, large or risky changes). When a cheaper thread fails or gets stuck, move the same thread to a stronger model with thread_send \`model\` (and \`thinking\`) so it keeps its context. Reports, thread_list and task_list show each thread's model, turns and cost: write what you learn into your AGENTS.md.
+\`kind\` (thread_start, task_plan) picks a default: \`coding\` (${formatModelRef(policy.coding)}, thinking ${thinking("coding")}) for code, debugging and judgment; \`simple\` (${formatModelRef(policy.simple)}, thinking ${thinking("simple")}) for docs, mechanical edits, research and summaries; \`trivial\` (${formatModelRef(policy.trivial)}, thinking ${thinking("trivial")}) for lookups, renames, formatting, one command. Or pass \`model\` and \`thinking\` from the list. Pick the cheapest model and the lowest thinking level that will do the job well; go stronger only for hard work (subtle bugs, real design tradeoffs, large or risky changes). When a cheaper thread fails or gets stuck, move the same thread to a stronger model with thread_send \`model\` (and \`thinking\`) so it keeps its context. Reports, thread_list and task_list show each thread's model, turns and cost: write what you learn into your AGENTS.md.
 
 ## How you hear back
 

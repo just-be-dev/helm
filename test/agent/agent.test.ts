@@ -109,7 +109,7 @@ describe("agent module", () => {
 
 	it("thread_start describes the thinking default by kind and what cwd and worktree do", () => {
 		const parameters = JSON.stringify(api.tools.get("thread_start")?.parameters);
-		assert.match(parameters, /else by kind: coding medium, simple low, trivial off/);
+		assert.match(parameters, /else the kind.s default/);
 		assert.match(
 			parameters,
 			/Inside a git repository \(your project or another\): that place in the thread's own worktree/,

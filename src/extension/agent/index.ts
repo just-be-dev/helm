@@ -108,7 +108,12 @@ export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<v
 		}
 		const registry = ctx.modelRegistry;
 		const threadChoices = threadChoicesWithPrices(self.threadChoices, (m) => registry?.find(m.provider, m.id)?.cost);
-		sections[AGENT_SECTION] = buildAgentPrompt({ agent: self.agent, drivePath: self.drivePath, threadChoices });
+		sections[AGENT_SECTION] = buildAgentPrompt({
+			agent: self.agent,
+			drivePath: self.drivePath,
+			threadChoices,
+			threadThinking: self.threadThinking,
+		});
 
 		// The Drive's AGENTS.md, unless Pi already has the same text as a context file (an agent
 		// runs in its Drive, so Pi loads it at process start and keeps that copy).

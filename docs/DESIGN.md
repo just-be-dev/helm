@@ -195,6 +195,7 @@ interface Agent {
   projectDir?: string;   // threads start from this directory
   model: ModelRef;       // the agent's own model
   threadModels: ThreadModelPolicy;
+  threadThinking?: ThreadThinking; // default thinking by kind; absent: config's
   threadId: string;      // the agent's own thread
   state: "active" | "archived";
   createdAt: string; updatedAt: string;
@@ -1735,7 +1736,7 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   (<id>)"`, `-e <Helm extension entry>`, `pi.extraArgs` then `pi.agentArgs` or
   `pi.threadArgs` (WP7), and the environment `HELM_ROLE`,
   `HELM_HOME`, `HELM_SOCKET`, `HELM_THREAD_ID`, `HELM_AGENT_ID`, `HELM_TOKEN`. Default
-  thinking: agent `medium`; thread by kind `coding` medium, `simple` low, `trivial` off.
+  thinking: agent `medium`; thread by kind (`models.threadThinking`, or the agent's own `threadThinking`) `coding` medium, `simple` low, `trivial` off.
 - **Slots.** A thread holds one of `limits.maxRunningThreads` slots from the moment helmd
   starts a run (including starting the process) until it settles or the process dies.
   Messages queued into a running run need no slot. Without a free slot a message waits

@@ -1122,6 +1122,16 @@ pub fn settings(s: &mut App) {
             { "setting": "question", "model": "pi-sub-anthropic/claude-sonnet-5-5", "defaultModel": "anthropic/claude-sonnet-5-5", "thinking": "low", "provider": "pi-sub-anthropic", "status": "no-credentials", "missing": ["a login for pi-sub-anthropic"] },
             { "setting": "activity", "model": "anthropic/claude-haiku-5-5", "defaultModel": "anthropic/claude-haiku-5-5", "provider": "anthropic", "status": "ready", "source": "login" }
         ],
+        "threadDefaults": {
+            "models": { "coding": { "provider": "anthropic", "id": "claude-opus-5-5" }, "simple": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "trivial": { "provider": "anthropic", "id": "claude-haiku-4-5" } },
+            "thinking": { "coding": "medium", "simple": "low", "trivial": "off" },
+            "allowed": [
+                { "model": { "provider": "anthropic", "id": "claude-opus-5-5" } },
+                { "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "maxThinking": "high" },
+                { "model": { "provider": "anthropic", "id": "claude-haiku-4-5" }, "maxThinking": "low" }
+            ],
+            "allowedSet": false
+        },
         "authFile": "/Users/you/.pi/agent/auth.json",
         "projectsRoot": "",
         "projectsRootEffective": "/Users/you/Code"
@@ -2099,6 +2109,15 @@ pub fn agent_settings(s: &mut App) {
     s.inspector.set_open(false);
     if let Some(d) = s.agents.get_mut("board") {
         d.drive_path = "~/.helm/agents/board/drive".into();
+        d.agent.thread_thinking = Some(crate::protocol::ThreadThinking { coding: Some("high".into()), ..Default::default() });
+        d.thread_allowed_own = true;
+        d.thread_choices = serde_json::from_value(json!([
+            { "model": { "provider": "openrouter", "id": "glm-5" }, "maxThinking": "medium", "goodFor": "cheap bulk edits" },
+            { "model": { "provider": "anthropic", "id": "claude-opus-5-5" }, "kinds": ["coding"] },
+            { "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" }, "maxThinking": "high", "kinds": ["simple"] },
+            { "model": { "provider": "anthropic", "id": "claude-haiku-4-5" }, "kinds": ["trivial"] }
+        ]))
+        .unwrap();
     }
     let c = s.agents["board"].agent.clone();
     s.agent_settings.fill(&c, true);
@@ -2108,6 +2127,19 @@ pub fn agent_settings(s: &mut App) {
     s.agent_settings.mcp_for = "board".into();
     s.agent_settings.mcp = Some(Ok(agent_mcp(c)));
     s.agent_settings.mcp_list.open = true;
+}
+
+/// The agent settings page with an allowed model's highest thinking level being picked.
+pub fn agent_threads(s: &mut App) {
+    agent_settings(s);
+    s.agent_settings.saved = None;
+    s.thread_models_open = Some("agent-threads-max-openrouter/glm-5".into());
+}
+
+/// Settings with a kind's default thinking level being picked.
+pub fn settings_threads(s: &mut App) {
+    settings(s);
+    s.thread_models_open = Some("default-threads-coding-thinking".into());
 }
 
 /// A state remote is set: this machine is "Laptop"; Board runs on "retro", Ops here, Docs nobody.

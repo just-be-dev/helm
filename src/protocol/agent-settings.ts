@@ -9,7 +9,14 @@ import { PROFILE_ID_PATTERN } from "./profiles.ts";
 import { formatModelRef, parseModelRef } from "./config.ts";
 import { type ThreadModelChoice, parseAllowSpec } from "./thread-models.ts";
 import type { AgentUpdateParams } from "./methods.ts";
-import { type Agent, THREAD_KINDS, type ThreadKind, THINKING_LEVELS, type ThinkingLevel } from "./model.ts";
+import {
+	type Agent,
+	THREAD_KINDS,
+	type ThreadKind,
+	type ThreadThinkingPatch,
+	THINKING_LEVELS,
+	type ThinkingLevel,
+} from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
 /** The thinking level an agent without its own runs at (helmd's default). */
@@ -21,7 +28,7 @@ export const AgentSettingsInput = MutableStruct({
 	/** The agent's own model, "provider/id". */
 	model: Schema.optionalKey(Schema.String),
 	thinking: Schema.optionalKey(Schema.String),
-	/** Thread models by kind, "provider/id". */
+	/** Thread models by kind, "provider/id[:thinking]"; ":default" follows config's thinking level again. */
 	coding: Schema.optionalKey(Schema.String),
 	simple: Schema.optionalKey(Schema.String),
 	trivial: Schema.optionalKey(Schema.String),
@@ -39,7 +46,7 @@ export const AgentSettingsInput = MutableStruct({
 export interface AgentSettingsInput extends Schema.Schema.Type<typeof AgentSettingsInput> {}
 
 export const AGENT_SETTINGS_USAGE =
-	"[--purpose text] [--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id] [--simple provider/id] [--trivial provider/id] [--max-threads n|default] [--profile id] [--allow provider/id[:maxThinking],…] [--disallow provider/id,…] [--allowed provider/id[:maxThinking],…|default]";
+	"[--purpose text] [--model provider/id] [--thinking off|minimal|low|medium|high|xhigh|max] [--coding provider/id[:thinking|default]] [--simple …] [--trivial …] [--max-threads n|default] [--profile id] [--allow provider/id[:maxThinking],…] [--disallow provider/id,…] [--allowed provider/id[:maxThinking],…|default]";
 
 /** The patch for `agent.update`, and every model it names (to check before sending). Throws on bad input. */
 export function agentSettingsPatch(input: AgentSettingsInput): {
@@ -65,11 +72,21 @@ export function agentSettingsPatch(input: AgentSettingsInput): {
 		if (!THINKING_LEVELS.includes(level)) throw new Error(`--thinking must be one of ${THINKING_LEVELS.join(", ")}`);
 		patch.thinking = level;
 	}
+	const thinking: ThreadThinkingPatch = {};
 	const workThread: Partial<Record<ThreadKind, ReturnType<typeof model>>> = {};
 	for (const kind of THREAD_KINDS) {
 		const value = input[kind];
-		if (value !== undefined) workThread[kind] = model(value, `--${kind}`);
+		if (value === undefined) continue;
+		const reset = /:default$/i.test(value.trim());
+		const spec = parseAllowSpec(reset ? value.trim().slice(0, -":default".length) : value);
+		if (typeof spec === "string") model("", `--${kind}`);
+		else {
+			workThread[kind] = model(formatModelRef(spec.model), `--${kind}`);
+			if (reset) thinking[kind] = null;
+			else if (spec.maxThinking) thinking[kind] = spec.maxThinking;
+		}
 	}
+	if (Object.keys(thinking).length > 0) patch.threadThinking = thinking;
 	if (Object.keys(workThread).length > 0) patch.threadModels = workThread;
 	if (input.maxThreads !== undefined) {
 		const value = input.maxThreads.trim().toLowerCase();
@@ -126,11 +143,13 @@ export function agentSettingsPatch(input: AgentSettingsInput): {
 /** One line per setting, for `/agent show`, `/agent set` and `helm agent set`. */
 export function describeAgentSettings(agent: Agent, defaultMaxThreads?: number): string[] {
 	const max = agent.limits?.maxThreads;
+	const kind = (k: ThreadKind) =>
+		`${k} ${formatModelRef(agent.threadModels[k])}${agent.threadThinking?.[k] ? ` (thinking ${agent.threadThinking[k]})` : ""}`;
 	let maxText = defaultMaxThreads !== undefined ? `${defaultMaxThreads} (default)` : "default";
 	if (max !== undefined) maxText = String(max);
 	return [
 		`model:    ${formatModelRef(agent.model)} · thinking ${agent.thinking ?? DEFAULT_AGENT_THINKING}`,
-		`threads:  coding ${formatModelRef(agent.threadModels.coding)} · simple ${formatModelRef(agent.threadModels.simple)} · trivial ${formatModelRef(agent.threadModels.trivial)}`,
+		`threads:  ${THREAD_KINDS.map(kind).join(" · ")}`,
 		`allowed:  ${agent.threadAllowed ? agent.threadAllowed.map((e) => `${formatModelRef(e.model)}${e.maxThinking ? `:${e.maxThinking}` : ""}`).join(", ") || "(only the thread models)" : "config's models.threadAllowed (default)"}, plus the thread models`,
 		...(agent.threadAllowed ?? [])
 			.filter((e) => e.allowedBy)

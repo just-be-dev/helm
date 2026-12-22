@@ -23,6 +23,7 @@ pub struct Agent {
     pub model: ModelRef,
     pub thinking: Option<String>,
     pub thread_models: ThreadModelPolicy,
+    pub thread_thinking: Option<ThreadThinking>,
     pub thread_allowed: Vec<ThreadModelChoice>,
     pub limits: Option<AgentLimits>,
     pub profile: Option<String>,
@@ -98,6 +99,8 @@ pub struct AgentGetResult {
     pub work_threads: Vec<Thread>,
     pub drive_path: String,
     pub thread_choices: Vec<AllowedThreadModel>,
+    pub thread_allowed_own: bool,
+    pub thread_thinking_defaults: Option<ThreadThinking>,
 }
 
 /// `AgentInfo`.
@@ -1543,6 +1546,7 @@ pub struct SettingsGetResult {
     pub credentials: Vec<CredentialStatus>,
     pub classifiers: Vec<ClassifierCandidateStatus>,
     pub side_models: Vec<SideModelStatus>,
+    pub thread_defaults: Option<ThreadDefaults>,
     pub auth_file: String,
     pub projects_root: Option<String>,
     pub projects_root_effective: Option<String>,
@@ -1744,6 +1748,16 @@ pub struct ThreadCounts {
     pub needs_input: u32,
 }
 
+/// `ThreadDefaults`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadDefaults {
+    pub models: ThreadModelPolicy,
+    pub thinking: ThreadThinking,
+    pub allowed: Vec<ThreadModelChoice>,
+    pub allowed_set: bool,
+}
+
 /// `ThreadModelAllowedBy`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1820,6 +1834,15 @@ pub struct ThreadReadResult {
     pub thread: Thread,
     pub last_reply_full: Option<String>,
     pub transcript: Option<Transcript>,
+}
+
+/// `ThreadThinking`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadThinking {
+    pub coding: Option<String>,
+    pub simple: Option<String>,
+    pub trivial: Option<String>,
 }
 
 /// `ThreadUsage`.

@@ -88,6 +88,8 @@ pub struct ModelPicker<'a> {
     pub list: Option<&'a ModelsListResult>,
     pub open: bool,
     pub disabled: bool,
+    /// What an empty field says once the list has loaded.
+    pub placeholder: &'static str,
 }
 
 impl ModelPicker<'_> {
@@ -119,7 +121,7 @@ impl ModelPicker<'_> {
             .appearance(SelectAppearance::Field)
             .width(360.0)
             .label(self.label.clone())
-            .placeholder(if self.list.is_none() { "Loading models…" } else { "Choose a model" })
+            .placeholder(if self.list.is_none() { "Loading models…" } else { self.placeholder })
             .current(current.or((!self.current.is_empty()).then_some(self.current)))
             .invalid(unavailable(self.list, self.current))
             .open(open)

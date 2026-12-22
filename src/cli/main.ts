@@ -12,7 +12,7 @@
  *   helm handoff --from <agent> --to <agent> [--title t] <about…|-> [--json]
  *   helm send <agent> <message…|-> [--mode queue|steer|interrupt] [--wait [--timeout s]] [--json]
  *   helm agents [--all] [--json]
- *   helm agent set <agent> [--model p/id] [--thinking l] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-threads n|default]
+ *   helm agent set <agent> [--model p/id] [--thinking l] [--coding p/id[:thinking]] [--simple …] [--trivial …] [--max-threads n|default]
  *       [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
  *   helm agent set <agent> --profile <id>
  *   helm agent set <agent> --purpose "…"
@@ -129,7 +129,7 @@ Usage:
        [--title "…"]            a title to suggest
   helm agents [--all]           list agents with their models and limits
   helm agent set <agent>      change an agent's settings:
-       [--model p/id] [--thinking level] [--coding p/id] [--simple p/id] [--trivial p/id] [--max-threads n|default]
+       [--model p/id] [--thinking level] [--coding p/id[:thinking]] [--simple …] [--trivial …] [--max-threads n|default]
        [--allow p/id[:maxThinking],…] [--disallow p/id,…] [--allowed p/id[:maxThinking],…|default]
        (the thread model allowlist: models and max thinking its agent may pick for threads)
        [--purpose "…"]          what it owns (shown under its name in the app; the router reads it)

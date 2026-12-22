@@ -20,13 +20,11 @@ import {
 import { DEFAULT_AGENT_THINKING } from "../../protocol/agent-settings.ts";
 import { threadModelPolicy, formatModelRef, mustParseModelRef } from "../../protocol/config.ts";
 import {
-	type ThreadModelChoice,
 	checkThreadChoice,
 	threadChoicesFor,
 	findThreadModel,
+	kindThinking,
 	minThinking,
-	parseThreadModelChoice,
-	sameModel,
 } from "../../protocol/thread-models.ts";
 import { ErrorCode, forbidden, HelmError, invalidParams, invalidState, notFound } from "../../protocol/errors.ts";
 import { leaseService } from "../lease/gate.ts";
@@ -86,6 +84,13 @@ import { readProfiles } from "../../store/profiles.ts";
 import { agentThreadId, emptyUsage, idNumber, slugify } from "../../store/store.ts";
 import type { DaemonContext } from "../context.ts";
 import { ensureProjectDir, expandHome } from "../projects.ts";
+import {
+	checkModel,
+	checkThinking,
+	mergeThreadAllowed,
+	mergeThreadModels,
+	mergeThreadThinking,
+} from "../thread-settings.ts";
 import type { HandlerContext } from "../registry.ts";
 import { indexReport } from "./artifact-handlers.ts";
 import type { Digests } from "./digests.ts";
@@ -129,8 +134,6 @@ export interface SupervisorParts {
 /** Upper bound on `thread.read` `maxItemChars`: one reply stays a bounded socket line. */
 const MAX_ITEM_CHARS_CEILING = 200_000;
 
-const THINKING_BY_KIND: Record<ThreadKind, ThinkingLevel> = { coding: "medium", simple: "low", trivial: "off" };
-
 // ------------------------------------------------------------ validation helpers
 
 function requireString(value: unknown, name: string): string {
@@ -144,28 +147,6 @@ function messageText(value: unknown, name: string, hasImages: boolean): string {
 	if (value === undefined || value === null) return "";
 	if (typeof value !== "string") throw invalidParams(`${name} must be a string`);
 	return value.trim();
-}
-
-function checkModel(value: unknown, name: string): ModelRef {
-	if (typeof value === "string") {
-		try {
-			return mustParseModelRef(value);
-		} catch {
-			throw invalidParams(`${name} must be "provider/id"`);
-		}
-	}
-	const m = value as Partial<ModelRef> | undefined;
-	if (!m || typeof m.provider !== "string" || !m.provider || typeof m.id !== "string" || !m.id) {
-		throw invalidParams(`${name} must be { provider, id }`);
-	}
-	return { provider: m.provider, id: m.id };
-}
-
-function checkThinking(value: unknown, name: string): ThinkingLevel {
-	if (typeof value !== "string" || !THINKING_LEVELS.includes(value as ThinkingLevel)) {
-		throw invalidParams(`${name} must be one of ${THINKING_LEVELS.join(", ")}`);
-	}
-	return value as ThinkingLevel;
 }
 
 export { expandHome };
@@ -223,64 +204,6 @@ function checkLimits(value: unknown): AgentLimits {
 	if (maxThreads !== undefined) out.maxThreads = maxThreads;
 	if (statusChecks !== undefined) out.statusChecks = statusChecks;
 	return out;
-}
-
-function mergeThreadModels(base: ThreadModelPolicy, patch: unknown): ThreadModelPolicy {
-	if (patch === undefined) return base;
-	if (!patch || typeof patch !== "object") throw invalidParams("threadModels must be an object");
-	const out = { ...base };
-	for (const kind of THREAD_KINDS) {
-		const value = (patch as Record<string, unknown>)[kind];
-		if (value !== undefined) out[kind] = checkModel(value, `threadModels.${kind}`);
-	}
-	return out;
-}
-
-/** One list of `ThreadModelChoice` from the protocol, checked. */
-function checkThreadChoices(value: unknown, name: string): ThreadModelChoice[] {
-	if (!Array.isArray(value)) throw invalidParams(`${name} must be a list`);
-	return value.map((v, i) => {
-		const entry = parseThreadModelChoice(v);
-		if (typeof entry === "string") throw invalidParams(`${name}[${i}]: ${entry}`);
-		return entry;
-	});
-}
-
-/**
- * The agent's next `threadAllowed` from a `agent.update` patch: undefined when unchanged, null
- * to return to the global list. Adding to or removing from an agent without a list of its own
- * starts from a copy of the global list.
- */
-function mergeThreadAllowed(
-	own: ThreadModelChoice[] | undefined,
-	global: readonly ThreadModelChoice[],
-	patch: AgentUpdateParams["patch"],
-): ThreadModelChoice[] | null | undefined {
-	const { threadAllowed, threadAllowedAdd, threadAllowedRemove } = patch;
-	if (threadAllowed === undefined && threadAllowedAdd === undefined && threadAllowedRemove === undefined)
-		return undefined;
-	if (threadAllowed === null) {
-		if (threadAllowedAdd !== undefined || threadAllowedRemove !== undefined)
-			throw invalidParams(
-				"threadAllowed null (back to the global list) cannot be combined with threadAllowedAdd/Remove",
-			);
-		return null;
-	}
-	let list = threadAllowed !== undefined ? checkThreadChoices(threadAllowed, "threadAllowed") : [...(own ?? global)];
-	if (threadAllowedRemove !== undefined) {
-		if (!Array.isArray(threadAllowedRemove)) throw invalidParams("threadAllowedRemove must be a list");
-		const gone = threadAllowedRemove.map((m, i) => checkModel(m, `threadAllowedRemove[${i}]`));
-		list = list.filter((e) => !gone.some((g) => sameModel(g, e.model)));
-	}
-	if (threadAllowedAdd !== undefined) {
-		for (const entry of checkThreadChoices(threadAllowedAdd, "threadAllowedAdd")) {
-			const at = list.findIndex((e) => sameModel(e.model, entry.model));
-			// Re-adding a model replaces its cap and keeps a note or price it had.
-			if (at >= 0) list[at] = { ...list[at], ...entry };
-			else list.push(entry);
-		}
-	}
-	return list;
 }
 
 // ------------------------------------------------------------ the handlers
@@ -650,6 +573,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			workThreads: store.listThreads({ agentId: agent.id, role: "thread" }),
 			drivePath: store.agentPaths(agent.id).drive,
 			threadChoices: threadChoicesFor(agent, ctx.config()),
+			threadAllowedOwn: agent.threadAllowed !== undefined,
+			threadThinkingDefaults: ctx.config().models.threadThinking,
 		};
 	});
 
@@ -676,6 +601,10 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		if (patch.model !== undefined) next.model = checkModel(patch.model, "model");
 		if (patch.thinking !== undefined) next.thinking = checkThinking(patch.thinking, "thinking");
 		if (patch.threadModels !== undefined) next.threadModels = mergeThreadModels(agent.threadModels, patch.threadModels);
+		if (patch.threadThinking !== undefined) {
+			next.threadThinking = mergeThreadThinking(agent.threadThinking, patch.threadThinking);
+			if (Object.keys(next.threadThinking).length === 0) delete next.threadThinking;
+		}
 		const allowed = mergeThreadAllowed(agent.threadAllowed, ctx.config().models.threadAllowed ?? [], patch);
 		if (allowed === null) delete next.threadAllowed;
 		else if (allowed !== undefined) next.threadAllowed = allowed;
@@ -1210,7 +1139,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			}
 		}
 		// A default thinking level stays within the model's cap.
-		const thinking = askedThinking ?? minThinking(THINKING_BY_KIND[kind], choice?.maxThinking);
+		const thinking = askedThinking ?? minThinking(kindThinking(agent, ctx.config(), kind), choice?.maxThinking);
 		let lock = creating.get(agent.id);
 		if (!lock) {
 			lock = new Mutex();

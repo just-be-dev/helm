@@ -572,6 +572,21 @@
 			],
 			"additionalProperties": true
 		},
+		"ThreadThinking": {
+			"type": "object",
+			"properties": {
+				"coding": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"simple": {
+					"$ref": "#/$defs/ThinkingLevel"
+				},
+				"trivial": {
+					"$ref": "#/$defs/ThinkingLevel"
+				}
+			},
+			"additionalProperties": true
+		},
 		"ThreadModelPrice": {
 			"type": "object",
 			"properties": {
@@ -774,6 +789,9 @@
 				},
 				"threadModels": {
 					"$ref": "#/$defs/ThreadModelPolicy"
+				},
+				"threadThinking": {
+					"$ref": "#/$defs/ThreadThinking"
 				},
 				"threadAllowed": {
 					"type": "array",
@@ -1888,6 +1906,26 @@
 								"$ref": "#/$defs/ThreadModelChoice"
 							}
 						},
+						"threadThinking": {
+							"type": "object",
+							"properties": {
+								"coding": {
+									"$ref": "#/$defs/ThinkingLevel"
+								},
+								"simple": {
+									"$ref": "#/$defs/ThinkingLevel"
+								},
+								"trivial": {
+									"$ref": "#/$defs/ThinkingLevel"
+								}
+							},
+							"required": [
+								"coding",
+								"simple",
+								"trivial"
+							],
+							"additionalProperties": true
+						},
 						"dispatchThinking": {
 							"$ref": "#/$defs/ThinkingLevel"
 						},
@@ -1906,6 +1944,7 @@
 						"agent",
 						"thread",
 						"threadAllowed",
+						"threadThinking",
 						"question",
 						"questionThinking",
 						"activity"
@@ -2707,6 +2746,12 @@
 					"items": {
 						"$ref": "#/$defs/AllowedThreadModel"
 					}
+				},
+				"threadAllowedOwn": {
+					"type": "boolean"
+				},
+				"threadThinkingDefaults": {
+					"$ref": "#/$defs/ThreadThinking"
 				}
 			},
 			"required": [
@@ -2717,6 +2762,42 @@
 				"workThreads",
 				"drivePath"
 			],
+			"additionalProperties": true
+		},
+		"ThreadThinkingPatch": {
+			"type": "object",
+			"properties": {
+				"coding": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ThinkingLevel"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"simple": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ThinkingLevel"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"trivial": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ThinkingLevel"
+						},
+						{
+							"type": "null"
+						}
+					]
+				}
+			},
 			"additionalProperties": true
 		},
 		"AgentUpdateParams": {
@@ -2774,6 +2855,9 @@
 								}
 							},
 							"additionalProperties": true
+						},
+						"threadThinking": {
+							"$ref": "#/$defs/ThreadThinkingPatch"
 						},
 						"threadAllowed": {
 							"anyOf": [
@@ -6770,6 +6854,33 @@
 			],
 			"additionalProperties": true
 		},
+		"ThreadDefaults": {
+			"type": "object",
+			"properties": {
+				"models": {
+					"$ref": "#/$defs/ThreadModelPolicy"
+				},
+				"thinking": {
+					"$ref": "#/$defs/ThreadThinking"
+				},
+				"allowed": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ThreadModelChoice"
+					}
+				},
+				"allowedSet": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"models",
+				"thinking",
+				"allowed",
+				"allowedSet"
+			],
+			"additionalProperties": true
+		},
 		"UserSound": {
 			"type": "object",
 			"properties": {
@@ -6810,6 +6921,9 @@
 					"items": {
 						"$ref": "#/$defs/SideModelStatus"
 					}
+				},
+				"threadDefaults": {
+					"$ref": "#/$defs/ThreadDefaults"
 				},
 				"authFile": {
 					"type": "string"
@@ -6914,6 +7028,49 @@
 				},
 				"activity": {
 					"type": "string"
+				},
+				"threadModels": {
+					"type": "object",
+					"properties": {
+						"coding": {
+							"$ref": "#/$defs/ModelRef"
+						},
+						"simple": {
+							"$ref": "#/$defs/ModelRef"
+						},
+						"trivial": {
+							"$ref": "#/$defs/ModelRef"
+						}
+					},
+					"additionalProperties": true
+				},
+				"threadThinking": {
+					"$ref": "#/$defs/ThreadThinkingPatch"
+				},
+				"threadAllowed": {
+					"anyOf": [
+						{
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/ThreadModelChoice"
+							}
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"threadAllowedAdd": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ThreadModelChoice"
+					}
+				},
+				"threadAllowedRemove": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ModelRef"
+					}
 				}
 			},
 			"additionalProperties": true
@@ -7011,6 +7168,9 @@
 					"items": {
 						"$ref": "#/$defs/SideModelStatus"
 					}
+				},
+				"threadDefaults": {
+					"$ref": "#/$defs/ThreadDefaults"
 				},
 				"authFile": {
 					"type": "string"
@@ -18755,6 +18915,21 @@
 						},
 						"threadAllowed": {
 							"type": "array"
+						},
+						"threadThinking": {
+							"type": "object",
+							"properties": {
+								"coding": {
+									"type": "string"
+								},
+								"simple": {
+									"type": "string"
+								},
+								"trivial": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": true
 						},
 						"dispatchThinking": {
 							"type": "string"

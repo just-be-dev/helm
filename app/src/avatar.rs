@@ -31,7 +31,23 @@ pub enum Style {
     Pixel = 2,
 }
 
+#[cfg(not(test))]
 static STYLE: AtomicU8 = AtomicU8::new(0);
+// Tests run in parallel, and the style changes page layouts: each test thread has its own.
+#[cfg(test)]
+thread_local! {
+    static STYLE: AtomicU8 = const { AtomicU8::new(0) };
+}
+
+#[cfg(not(test))]
+fn with_style<R>(f: impl FnOnce(&AtomicU8) -> R) -> R {
+    f(&STYLE)
+}
+
+#[cfg(test)]
+fn with_style<R>(f: impl FnOnce(&AtomicU8) -> R) -> R {
+    STYLE.with(f)
+}
 
 impl Style {
     /// The `app.avatars` setting value.
@@ -42,11 +58,11 @@ impl Style {
 
 /// The current style (pixel until settings say otherwise).
 pub fn style() -> Style {
-    if STYLE.load(Ordering::Relaxed) == Style::Letter as u8 { Style::Letter } else { Style::Pixel }
+    if with_style(|v| v.load(Ordering::Relaxed)) == Style::Letter as u8 { Style::Letter } else { Style::Pixel }
 }
 
 pub fn set_style(s: Style) {
-    STYLE.store(s as u8, Ordering::Relaxed);
+    with_style(|v| v.store(s as u8, Ordering::Relaxed));
 }
 
 /// The hue the letter avatar has always used, kept so an agent keeps its colour.

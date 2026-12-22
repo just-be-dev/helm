@@ -376,6 +376,26 @@ describe("settings: helmd methods", () => {
 		assert.equal(reset.sideModels?.find((m) => m.setting === "question")?.model, "anthropic/claude-sonnet-5-6");
 		assert.equal(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).models.question, undefined);
 
+		// The thread defaults: only what is named changes in config.json.
+		const glm = { provider: "x", id: "glm" };
+		assert.equal(reset.threadDefaults?.allowedSet, false);
+		const threads = await client.request("settings.setModels", {
+			threadModels: { simple: glm },
+			threadThinking: { coding: "high" },
+			threadAllowedAdd: [{ model: glm, maxThinking: "low" }],
+			threadAllowedRemove: [{ provider: "anthropic", id: "claude-haiku-5-5" }],
+		});
+		assert.deepEqual(threads.threadDefaults?.models.simple, glm);
+		assert.deepEqual(threads.threadDefaults?.thinking, { coding: "high", simple: "low", trivial: "off" });
+		assert.equal(threads.threadDefaults?.allowedSet, true);
+		const written = JSON.parse(readFileSync(join(home, "config.json"), "utf8")).models;
+		assert.deepEqual(written.thread, { simple: "x/glm" });
+		assert.deepEqual(written.threadThinking, { coding: "high" });
+		const names = threads.threadDefaults?.allowed.map((e) => e.model.id) ?? [];
+		assert.ok(names.includes("glm") && !names.includes("claude-haiku-5-5"), names.join());
+		const builtIn = await client.request("settings.setModels", { threadAllowed: null });
+		assert.equal(builtIn.threadDefaults?.allowedSet, false);
+
 		for (const bad of [{ question: "nonsense" }, { questionThinking: "ultra" }]) {
 			await assert.rejects(
 				client.request("settings.setModels", bad),

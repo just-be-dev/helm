@@ -13,6 +13,8 @@
  */
 
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
+import { ModelRef, ThreadModelChoice, ThreadModelPolicy, ThreadThinking, ThreadThinkingPatch } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 
 /**
@@ -118,6 +120,22 @@ export const SideModelStatus = MutableStruct({
 }).annotate({ identifier: "SideModelStatus" });
 export interface SideModelStatus extends Schema.Schema.Type<typeof SideModelStatus> {}
 
+/**
+ * The thread model settings in config.json. `models` is copied into a new agent; `thinking` and
+ * `allowed` apply to every agent without its own.
+ */
+export const ThreadDefaults = MutableStruct({
+	/** `models.thread`. */
+	models: ThreadModelPolicy,
+	/** `models.threadThinking`, every kind. */
+	thinking: ThreadThinking,
+	/** `models.threadAllowed`. */
+	allowed: Schema.mutable(Schema.Array(ThreadModelChoice)),
+	/** Whether config.json sets `models.threadAllowed` (else `allowed` is Helm's built-in list). */
+	allowedSet: Schema.Boolean,
+}).annotate({ identifier: "ThreadDefaults" });
+export interface ThreadDefaults extends Schema.Schema.Type<typeof ThreadDefaults> {}
+
 export const SettingsGetParams = MutableStruct({}).annotate({ identifier: "SettingsGetParams" });
 export type SettingsGetParams = typeof SettingsGetParams.Type;
 
@@ -126,6 +144,8 @@ export const SettingsGetResult = MutableStruct({
 	classifiers: Schema.mutable(Schema.Array(ClassifierCandidateStatus)),
 	/** The side-call models (`models.question`, `models.activity`) and whether they can be called. */
 	sideModels: Schema.optionalKey(Schema.mutable(Schema.Array(SideModelStatus))),
+	/** The thread model settings agents start from or inherit. */
+	threadDefaults: Schema.optionalKey(ThreadDefaults),
 	/** Pi's auth.json that holds the stored credentials. */
 	authFile: Schema.String,
 	/** `projects.root` as configured ("" when unset). */
@@ -180,6 +200,16 @@ export const SettingsSetModelsParams = MutableStruct({
 	questionThinking: Schema.optionalKey(Schema.String),
 	/** `models.activity`, "provider/id"; "" switches the summaries off. */
 	activity: Schema.optionalKey(Schema.String),
+	/** `models.thread`: the kind models a new agent starts with. */
+	threadModels: Schema.optionalKey(MutableStruct(Struct.map(ThreadModelPolicy.fields, Schema.optionalKey))),
+	/** `models.threadThinking`; `null` for a kind restores Helm's default. */
+	threadThinking: Schema.optionalKey(ThreadThinkingPatch),
+	/** Replace `models.threadAllowed`; `null` restores Helm's built-in list. */
+	threadAllowed: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ThreadModelChoice)))),
+	/** Add (or replace, by model) entries of `models.threadAllowed`. */
+	threadAllowedAdd: Schema.optionalKey(Schema.mutable(Schema.Array(ThreadModelChoice))),
+	/** Remove these models from `models.threadAllowed`. */
+	threadAllowedRemove: Schema.optionalKey(Schema.mutable(Schema.Array(ModelRef))),
 }).annotate({ identifier: "SettingsSetModelsParams" });
 export interface SettingsSetModelsParams extends Schema.Schema.Type<typeof SettingsSetModelsParams> {}
 

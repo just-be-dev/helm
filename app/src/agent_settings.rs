@@ -129,7 +129,7 @@ pub fn model_patch(key: &str, value: &str) -> Option<Value> {
 }
 
 impl App {
-    fn agent_patch(&mut self, id: &str, patch: Value, saved: &str) {
+    pub(crate) fn agent_patch(&mut self, id: &str, patch: Value, saved: &str) {
         let (id, saved) = (id.to_string(), saved.to_string());
         self.agent_settings.error = None;
         self.agent_settings.saved = None;
@@ -323,6 +323,7 @@ fn model_field(s: &App, k: &Kit, layer: &mut Vec<El>, id: &str, key: &'static st
         list: cs.models.as_ref().filter(|_| cs.models_for == id),
         open: cs.open == Some(key),
         disabled: !s.connected(),
+        placeholder: "Choose a model",
     }
     .build(
         k,
@@ -599,28 +600,7 @@ pub fn pane(s: &App, k: &Kit, id: &str, layer: &mut Vec<El>) -> El {
                 s.agent_settings.model(s.agent_settings.value("model")).and_then(|m| m.thinking_cap.as_deref()),
             ))),
     );
-    let mut work_thread = col().key("agent-thread").w_full().gap(16.0).child(label(k, "Crew models"));
-    let kinds = [
-        ("coding", "Coding", "code changes and design"),
-        ("simple", "Simple", "small, well-defined edits and lookups"),
-        ("trivial", "Trivial", "mechanical chores: renames, formatting, summaries"),
-    ];
-    for (key, name, hint) in kinds {
-        work_thread = work_thread.child(
-            col()
-                .w_full()
-                .gap(6.0)
-                .child(
-                    col()
-                        .w_full()
-                        .gap(2.0)
-                        .child(crate::ui::line(text(name.to_string()).font(k.ty.small_medium).color(k.c.text_muted)))
-                        .child(crate::ui::para(text(hint.to_string()).font(k.ty.small).color(k.c.text_faint))),
-                )
-                .child(model_field(s, k, layer, id, key, name)),
-        );
-    }
-    body = body.child(work_thread);
+    body = body.child(crate::thread_models::agent_section(s, k, layer, d, |layer, key, name| model_field(s, k, layer, id, key, name)));
     body = body.child(mcp_block(s, k, id));
 
     let mut facts = col().key("agent-facts").w_full().gap(4.0).child(label(k, "About"));

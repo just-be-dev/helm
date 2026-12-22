@@ -878,6 +878,7 @@ pub fn settings_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     body = body.child(crate::profiles::profiles_section(s, k, layer));
     body = body.child(notifications_view(s, k));
+    body = body.child(crate::thread_models::defaults_section(s, k, layer));
     body = body.child(crate::settings_models::helper_models_view(s, k, layer));
     body = body.child(
         col()

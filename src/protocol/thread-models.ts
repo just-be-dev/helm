@@ -11,7 +11,7 @@
  */
 
 import * as Schema from "effect/Schema";
-import { formatModelRef, parseModelRef } from "./config.ts";
+import { DEFAULT_CONFIG, formatModelRef, parseModelRef } from "./config.ts";
 import {
 	THREAD_KINDS,
 	ThreadKind,
@@ -21,6 +21,7 @@ import {
 	THINKING_LEVELS,
 	type ThinkingLevel,
 	type Thread,
+	type ThreadThinking,
 } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 import { formatCostSplit } from "./usage.ts";
@@ -92,6 +93,17 @@ export function threadChoicesFor(
 	config: { models: { threadAllowed?: readonly ThreadModelChoice[] } },
 ): AllowedThreadModel[] {
 	return effectiveThreadModels(agent, config.models.threadAllowed ?? []);
+}
+
+/** The default thinking level of a kind: the agent's own, else config's. */
+export function kindThinking(
+	agent: { threadThinking?: ThreadThinking },
+	config: { models: { threadThinking?: ThreadThinking } },
+	kind: ThreadKind,
+): ThinkingLevel {
+	return (
+		agent.threadThinking?.[kind] ?? config.models.threadThinking?.[kind] ?? DEFAULT_CONFIG.models.threadThinking[kind]
+	);
 }
 
 /** "anthropic/claude-sonnet-5-5 (max thinking high)", for error messages and lists. */

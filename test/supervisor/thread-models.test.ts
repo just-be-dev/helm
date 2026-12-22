@@ -95,6 +95,19 @@ describe("thread models: pure helpers", () => {
 		assert.throws(() => agentSettingsPatch({ allowed: "default", allow: "x/a" }), /cannot be combined/);
 	});
 
+	it("agent set --coding p/id:level sets the kind's thinking, :default drops it", () => {
+		const { patch, models } = agentSettingsPatch({ coding: "x/a:high", simple: "x/b:default", trivial: "x/c" });
+		assert.deepEqual(patch.threadModels, { coding: ref("x/a"), simple: ref("x/b"), trivial: ref("x/c") });
+		assert.deepEqual(patch.threadThinking, { coding: "high", simple: null });
+		assert.deepEqual(models, ["x/a", "x/b", "x/c"]);
+	});
+
+	it("models.threadThinking fills in the defaults and drops a bad level with a warning", () => {
+		const { config, warnings } = resolveConfig({ models: { threadThinking: { coding: "high", simple: "huge" } } });
+		assert.deepEqual(config.models.threadThinking, { coding: "high", simple: "low", trivial: "off" });
+		assert.equal(warnings.length, 1);
+	});
+
 	it("formatRunLine says model, kind, thinking, turns and cost", () => {
 		const line = formatRunLine({
 			model: SONNET,
@@ -131,6 +144,7 @@ describe("supervisor: thread model allowlist", () => {
 						simple: "anthropic/claude-sonnet-5-5",
 						trivial: "anthropic/claude-haiku-5-5",
 					},
+					threadThinking: { trivial: "minimal" },
 					threadAllowed: [{ model: "x/cheap", maxThinking: "low", goodFor: "lookups" }],
 				},
 			},
@@ -240,6 +254,19 @@ describe("supervisor: thread model allowlist", () => {
 			},
 		});
 		assert.deepEqual(added.agent.threadAllowed, [{ model: ref("y/new"), maxThinking: "medium" }]);
+		const allow = async (entry: object) =>
+			(
+				await h!.client.request("agent.update", {
+					agentId: "board",
+					patch: { threadAllowedAdd: [{ model: ref("y/new"), ...entry }] },
+				})
+			).agent.threadAllowed;
+		assert.deepEqual(await allow({ goodFor: "bulk", maxThinking: "low" }), [
+			{ model: ref("y/new"), goodFor: "bulk", maxThinking: "low" },
+		]);
+		// Without a cap: the old one goes ("any thinking" in the app), the note stays.
+		assert.deepEqual(await allow({}), [{ model: ref("y/new"), goodFor: "bulk" }]);
+		await allow({ maxThinking: "medium" });
 		const got = await h!.client.request("agent.get", { agentId: "board" });
 		assert.deepEqual(
 			got.threadChoices?.map((c) => c.model.id),
@@ -251,5 +278,32 @@ describe("supervisor: thread model allowlist", () => {
 		);
 		const reset = await h!.client.request("agent.update", { agentId: "board", patch: { threadAllowed: null } });
 		assert.equal(reset.agent.threadAllowed, undefined);
+	});
+
+	it("a kind's thinking: config's default, then the agent's own, then the default again", async () => {
+		const start = async (name: string) =>
+			(await agent.request("thread.start", { name, task: "t", kind: "trivial" })).thread.thinking;
+		assert.equal(await start("a"), "minimal");
+		const set = await h!.client.request("agent.update", {
+			agentId: "board",
+			patch: { threadThinking: { trivial: "xhigh" } },
+		});
+		assert.deepEqual(set.agent.threadThinking, { trivial: "xhigh" });
+		assert.equal(await start("c"), "xhigh");
+		const got = await h!.client.request("agent.get", { agentId: "board" });
+		assert.equal(got.threadAllowedOwn, false);
+		assert.deepEqual(got.threadThinkingDefaults, { coding: "medium", simple: "low", trivial: "minimal" });
+		const cleared = await h!.client.request("agent.update", {
+			agentId: "board",
+			patch: { threadThinking: { trivial: null } },
+		});
+		assert.equal(cleared.agent.threadThinking, undefined);
+		await assert.rejects(
+			h!.client.request("agent.update", {
+				agentId: "board",
+				patch: { threadThinking: { coding: "huge" as "high" } },
+			}),
+			(e: HelmError) => e.code === ErrorCode.InvalidParams,
+		);
 	});
 });

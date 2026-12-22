@@ -135,8 +135,7 @@ In a git project the thread gets its own worktree on a new branch (from \`baseBr
 			),
 			thinking: Type.Optional(
 				stringEnum(THINKING_LEVELS, {
-					description:
-						"Thinking level, within the model's cap. Default: the task's, else by kind: coding medium, simple low, trivial off (capped).",
+					description: "Thinking level, within the model's cap. Default: the task's, else the kind's default (capped).",
 				}),
 			),
 			worktree: Type.Optional(
