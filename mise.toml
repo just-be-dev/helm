@@ -221,7 +221,9 @@ dir = "app"
 run = """
 # Rune's installer (scripts/mac-app) from the Rune checkout Cargo uses.
 rune_dir=$(cargo metadata --format-version 1 | python3 -c 'import json,sys,os; m=json.load(sys.stdin); print(next(os.path.dirname(os.path.dirname(os.path.dirname(p["manifest_path"]))) for p in m["packages"] if p["name"]=="rune"))')
-"$rune_dir/scripts/mac-app" --name Helm --id dev.just-be.helm --exe helm-app --bin target/release/helm-app --icon assets/Helm.icns
+# app-install.sh recovers when macOS leaves the new app stopped half-launched ("declined quit").
+bash ../scripts/app-install.sh "$HOME/Applications/Helm.app" helm-app \\
+  "$rune_dir/scripts/mac-app" --name Helm --id dev.just-be.helm --exe helm-app --bin target/release/helm-app --icon assets/Helm.icns
 echo "installed ~/Applications/Helm.app (open it with: helm app)"
 """
 
