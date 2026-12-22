@@ -24,6 +24,9 @@ pub const KINDS: [(&str, &str, &str); 3] = [
 /// The allowlist's option for "no cap".
 const ANY: &str = "any";
 
+/// Gets the picked "provider/id".
+type PickFn = Rc<dyn Fn(&mut App, &str)>;
+
 /// Whose settings a section edits.
 #[derive(Clone, PartialEq)]
 pub enum Scope {
@@ -163,6 +166,7 @@ fn level_select(
 }
 
 /// A kind's default thinking level. On an agent the first option follows the default.
+#[allow(clippy::too_many_arguments)]
 fn kind_thinking(
     s: &App,
     k: &Kit,
@@ -189,19 +193,11 @@ fn kind_thinking(
     })
 }
 
-fn picker(
-    s: &App,
-    k: &Kit,
-    layer: &mut Vec<El>,
-    key: String,
-    label: &str,
-    current: &str,
-    list: Option<&ModelsListResult>,
-    on_choose: Rc<dyn Fn(&mut App, &str)>,
-) -> El {
+#[allow(clippy::too_many_arguments)]
+fn picker(s: &App, k: &Kit, layer: &mut Vec<El>, key: String, label: &str, current: &str, list: Option<&ModelsListResult>, on_choose: PickFn) -> El {
     let (toggle, shut) = (key.clone(), key.clone());
     let open = s.thread_models_open.as_deref() == Some(key.as_str());
-    ModelPicker { key, label: label.to_string(), current, list, open, disabled: !s.connected() }.build(
+    ModelPicker { key, label: label.to_string(), current, list, open, disabled: !s.connected(), placeholder: "Add a model…" }.build(
         k,
         layer,
         move |s: &mut App, _: &mut Tx| s.toggle_thread_select(&toggle),
@@ -234,18 +230,25 @@ fn allowed_row(s: &App, k: &Kit, layer: &mut Vec<El>, scope: &Scope, e: &Entry, 
     }
     let current = e.max.as_deref().unwrap_or(ANY);
     let levels = thinking_levels(&THINKING, cap, current);
-    let mut options = vec![ANY.to_string()];
-    options.extend(levels.iter().map(|l| l.to_string()));
-    let at = options.iter().position(|o| o == current);
-    let (sc, base, values) = (scope.clone(), e.json.clone(), options.clone());
-    let max = level_select(s, k, layer, format!("{prefix}-max-{}", e.model), "Max thinking", 120.0, options, at, move |s, i| {
+    let mut values = vec![ANY];
+    values.extend(levels);
+    let at = values.iter().position(|v| *v == current);
+    let shown = |v: &&str| match *v {
+        ANY => "any thinking".to_string(),
+        "off" => "no thinking".to_string(),
+        v => format!("up to {v}"),
+    };
+    let options: Vec<String> = values.iter().map(shown).collect();
+    let (sc, base) = (scope.clone(), e.json.clone());
+    let values: Vec<String> = values.into_iter().map(str::to_string).collect();
+    let max = level_select(s, k, layer, format!("{prefix}-max-{}", e.model), "Highest thinking", 140.0, options, at, move |s, i| {
         let mut next = base.clone();
         if values[i] != ANY {
             next["maxThinking"] = json!(values[i]);
         }
         s.save_thread_models(&sc, json!({ "threadAllowedAdd": [next] }))
     });
-    let mut r = row()
+    let r = row()
         .key(format!("{prefix}-allowed-{}", e.model))
         .w_full()
         .gap(8.0)
@@ -276,8 +279,7 @@ fn allowed_row(s: &App, k: &Kit, layer: &mut Vec<El>, scope: &Scope, e: &Entry, 
                 .key(format!("{prefix}-remove-{}", e.model)),
         );
     }
-    r = r.child(slot);
-    r
+    r.child(slot)
 }
 
 /// The allowlist: a row per model, a picker that adds one, and Reset when the list is its own.
@@ -294,9 +296,7 @@ fn allowlist(s: &App, k: &Kit, layer: &mut Vec<El>, scope: &Scope, entries: &[En
         .gap(8.0)
         .center_y()
         .child(text("Allowed models").font(k.ty.small_medium).color(k.c.text_muted))
-        .child(text(source).key(format!("{prefix}-source")).font(k.ty.small).color(k.c.text_faint))
-        .child(rune::el().grow(1.0))
-        .child(text("Max thinking").font(k.ty.small).color(k.c.text_faint));
+        .child(text(source).key(format!("{prefix}-source")).font(k.ty.small).color(k.c.text_faint).grow(1.0).shrink().min_w(0.0).truncate());
     if own {
         let sc = scope.clone();
         head = head.child(
@@ -320,7 +320,7 @@ fn allowlist(s: &App, k: &Kit, layer: &mut Vec<El>, scope: &Scope, entries: &[En
         l
     });
     let sc = scope.clone();
-    let add: Rc<dyn Fn(&mut App, &str)> = Rc::new(move |s, v| {
+    let add: PickFn = Rc::new(move |s, v| {
         if let Some(model) = parse_model(v) {
             s.save_thread_models(&sc, json!({ "threadAllowedAdd": [{ "model": model }] }))
         }
@@ -339,11 +339,8 @@ pub fn agent_section(
     let c = &d.agent;
     let scope = Scope::Agent(c.id.clone());
     let list = s.agent_settings.models.as_ref().filter(|_| s.agent_settings.models_for == c.id);
-    let mut b = col()
-        .key("agent-thread")
-        .w_full()
-        .gap(16.0)
-        .child(crate::ui::line(text("Thread models").font(k.ty.small_medium).color(k.c.text_faint)));
+    let mut b =
+        col().key("agent-thread").w_full().gap(16.0).child(crate::ui::line(text("Thread models").font(k.ty.small_medium).color(k.c.text_faint)));
     for (kind, name, hint) in KINDS {
         let cap = s.agent_settings.model(s.agent_settings.value(kind)).and_then(|m| m.thinking_cap.as_deref());
         // helmd before `threadThinkingDefaults` ran the kinds at these levels.
@@ -363,21 +360,13 @@ pub fn agent_section(
 /// Settings → Thread models: the kind models new agents start with, and the thinking levels and
 /// allowlist of every agent without its own.
 pub fn defaults_section(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
-    let mut b = col()
-        .key("settings-thread-models-section")
-        .w_full()
-        .gap(16.0)
-        .child(
-            col()
-                .w_full()
-                .gap(4.0)
-                .child(crate::ui::line(text("Thread models").font(k.ty.body_medium).color(k.c.text_strong)))
-                .child(crate::ui::para(
-                    text("Kind models are for new agents; thinking and the allowed list for every agent without its own.")
-                        .font(k.ty.small)
-                        .color(k.c.text_faint),
-                )),
-        );
+    let mut b = col().key("settings-thread-models-section").w_full().gap(16.0).child(
+        col().w_full().gap(4.0).child(crate::ui::line(text("Thread models").font(k.ty.body_medium).color(k.c.text_strong))).child(crate::ui::para(
+            text("Kind models are for new agents; thinking and the allowed list for every agent without its own.")
+                .font(k.ty.small)
+                .color(k.c.text_faint),
+        )),
+    );
     let Some(d) = s.settings.result.as_ref().and_then(|r| r.thread_defaults.as_ref()) else {
         return b.child(crate::ui::line(text("Not available from this helmd.").font(k.ty.small).color(k.c.text_muted)));
     };
@@ -390,7 +379,7 @@ pub fn defaults_section(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             _ => d.models.trivial.full(),
         };
         let cap = list.and_then(|l| l.models.iter().find(|m| m.id == current)).and_then(|m| m.thinking_cap.as_deref());
-        let pick: Rc<dyn Fn(&mut App, &str)> = Rc::new(move |s, v| {
+        let pick: PickFn = Rc::new(move |s, v| {
             if let Some(model) = parse_model(v) {
                 s.save_thread_models(&Scope::Defaults, json!({ "threadModels": { kind: model } }))
             }
@@ -450,15 +439,9 @@ mod tests {
         let mut rt = app(crate::sample::agent_settings);
         // The sample sets coding to high: option 0 is "Default (medium)".
         choose(&mut rt, "agent-threads-coding-thinking", 0);
-        assert_eq!(
-            saved(&mut rt, "agent.update"),
-            json!({ "agentId": "board", "patch": { "threadThinking": { "coding": null } } })
-        );
+        assert_eq!(saved(&mut rt, "agent.update"), json!({ "agentId": "board", "patch": { "threadThinking": { "coding": null } } }));
         choose(&mut rt, "agent-threads-simple-thinking", 1);
-        assert_eq!(
-            saved(&mut rt, "agent.update"),
-            json!({ "agentId": "board", "patch": { "threadThinking": { "simple": "off" } } })
-        );
+        assert_eq!(saved(&mut rt, "agent.update"), json!({ "agentId": "board", "patch": { "threadThinking": { "simple": "off" } } }));
     }
 
     #[test]
@@ -467,10 +450,7 @@ mod tests {
         let glm = json!({ "provider": "openrouter", "id": "glm-5" });
         // Changing the cap keeps the entry's note.
         choose(&mut rt, "agent-threads-max-openrouter/glm-5", 0);
-        assert_eq!(
-            saved(&mut rt, "agent.update")["patch"],
-            json!({ "threadAllowedAdd": [{ "model": glm, "goodFor": "cheap bulk edits" }] })
-        );
+        assert_eq!(saved(&mut rt, "agent.update")["patch"], json!({ "threadAllowedAdd": [{ "model": glm, "goodFor": "cheap bulk edits" }] }));
         press(&mut rt, "agent-threads-remove-openrouter/glm-5");
         assert_eq!(saved(&mut rt, "agent.update")["patch"], json!({ "threadAllowedRemove": [glm] }));
         assert!(rt.find("agent-threads-remove-anthropic/claude-opus-5-5").is_none(), "a kind model is always allowed");
@@ -484,10 +464,7 @@ mod tests {
         choose(&mut rt, "default-threads-coding-thinking", 0);
         assert_eq!(saved(&mut rt, "settings.setModels"), json!({ "threadThinking": { "coding": "off" } }));
         press(&mut rt, "default-threads-remove-anthropic/claude-haiku-4-5");
-        assert_eq!(
-            saved(&mut rt, "settings.setModels"),
-            json!({ "threadAllowedRemove": [{ "provider": "anthropic", "id": "claude-haiku-4-5" }] })
-        );
+        assert_eq!(saved(&mut rt, "settings.setModels"), json!({ "threadAllowedRemove": [{ "provider": "anthropic", "id": "claude-haiku-4-5" }] }));
         assert!(rt.find("default-threads-reset").is_none(), "the built-in list has nothing to reset");
         press(&mut rt, "default-threads-add-trigger");
         press(&mut rt, "default-threads-add-scroll-area/scroll/rows/option0");

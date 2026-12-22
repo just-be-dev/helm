@@ -108,6 +108,7 @@ fn picker(s: &App, k: &Kit, layer: &mut Vec<El>, key: &'static str, label: &str,
         list: s.settings.helper.models.as_ref(),
         open: s.settings.helper.open == Some(key),
         disabled: disabled || !s.connected(),
+        placeholder: "Choose a model",
     }
     .build(
         k,

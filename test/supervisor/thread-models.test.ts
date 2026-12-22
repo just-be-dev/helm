@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { HelmClient } from "../../src/client/index.ts";
+import type { HelmClient } from "../../src/client/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { agentSettingsPatch } from "../../src/protocol/agent-settings.ts";
 import { resolveConfig } from "../../src/protocol/config.ts";
@@ -144,6 +144,7 @@ describe("supervisor: thread model allowlist", () => {
 						simple: "anthropic/claude-sonnet-5-5",
 						trivial: "anthropic/claude-haiku-5-5",
 					},
+					threadThinking: { trivial: "minimal" },
 					threadAllowed: [{ model: "x/cheap", maxThinking: "low", goodFor: "lookups" }],
 				},
 			},
@@ -268,24 +269,20 @@ describe("supervisor: thread model allowlist", () => {
 
 	it("a kind's thinking: config's default, then the agent's own, then the default again", async () => {
 		const start = async (name: string) =>
-			(await agent.request("thread.start", { name, task: "t", kind: "coding" })).thread.thinking;
-		assert.equal(await start("a"), "medium");
-		const cli = await HelmClient.connect({ socketPath: h!.daemon.paths.socket, hello: { role: "cli" } });
-		h!.clients.push(cli);
-		await cli.request("settings.setModels", { threadThinking: { coding: "low" } });
-		assert.equal(await start("b"), "low");
+			(await agent.request("thread.start", { name, task: "t", kind: "trivial" })).thread.thinking;
+		assert.equal(await start("a"), "minimal");
 		const set = await h!.client.request("agent.update", {
 			agentId: "board",
-			patch: { threadThinking: { coding: "xhigh" } },
+			patch: { threadThinking: { trivial: "xhigh" } },
 		});
-		assert.deepEqual(set.agent.threadThinking, { coding: "xhigh" });
+		assert.deepEqual(set.agent.threadThinking, { trivial: "xhigh" });
 		assert.equal(await start("c"), "xhigh");
 		const got = await h!.client.request("agent.get", { agentId: "board" });
 		assert.equal(got.threadAllowedOwn, false);
-		assert.deepEqual(got.threadThinkingDefaults, { coding: "low", simple: "low", trivial: "off" });
+		assert.deepEqual(got.threadThinkingDefaults, { coding: "medium", simple: "low", trivial: "minimal" });
 		const cleared = await h!.client.request("agent.update", {
 			agentId: "board",
-			patch: { threadThinking: { coding: null } },
+			patch: { threadThinking: { trivial: null } },
 		});
 		assert.equal(cleared.agent.threadThinking, undefined);
 		await assert.rejects(

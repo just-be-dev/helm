@@ -323,6 +323,7 @@ fn model_field(s: &App, k: &Kit, layer: &mut Vec<El>, id: &str, key: &'static st
         list: cs.models.as_ref().filter(|_| cs.models_for == id),
         open: cs.open == Some(key),
         disabled: !s.connected(),
+        placeholder: "Choose a model",
     }
     .build(
         k,
