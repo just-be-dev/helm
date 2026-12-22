@@ -254,6 +254,19 @@ describe("supervisor: thread model allowlist", () => {
 			},
 		});
 		assert.deepEqual(added.agent.threadAllowed, [{ model: ref("y/new"), maxThinking: "medium" }]);
+		const allow = async (entry: object) =>
+			(
+				await h!.client.request("agent.update", {
+					agentId: "board",
+					patch: { threadAllowedAdd: [{ model: ref("y/new"), ...entry }] },
+				})
+			).agent.threadAllowed;
+		assert.deepEqual(await allow({ goodFor: "bulk", maxThinking: "low" }), [
+			{ model: ref("y/new"), goodFor: "bulk", maxThinking: "low" },
+		]);
+		// Without a cap: the old one goes ("any thinking" in the app), the note stays.
+		assert.deepEqual(await allow({}), [{ model: ref("y/new"), goodFor: "bulk" }]);
+		await allow({ maxThinking: "medium" });
 		const got = await h!.client.request("agent.get", { agentId: "board" });
 		assert.deepEqual(
 			got.threadChoices?.map((c) => c.model.id),

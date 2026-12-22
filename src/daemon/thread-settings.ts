@@ -88,9 +88,14 @@ export function mergeThreadAllowed(
 	if (threadAllowedAdd !== undefined) {
 		for (const entry of checkThreadChoices(threadAllowedAdd, "threadAllowedAdd")) {
 			const at = list.findIndex((e) => sameModel(e.model, entry.model));
-			// Re-adding a model replaces its cap and keeps a note or price it had.
-			if (at >= 0) list[at] = { ...list[at], ...entry };
-			else list.push(entry);
+			const old = list[at];
+			if (!old) {
+				list.push(entry);
+				continue;
+			}
+			// Re-adding a model replaces its cap (none given: no cap) and keeps a note or price it had.
+			const { maxThinking: _cap, ...kept } = old;
+			list[at] = { ...kept, ...entry };
 		}
 	}
 	return list;
