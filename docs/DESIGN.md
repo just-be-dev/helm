@@ -1299,6 +1299,11 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
 - **Limits.** Text kinds at most 2 MiB (UTF-8), images at most 10 MiB and PNG/JPEG/GIF/WebP by
   their header (as Images), 200 versions per artifact. `InvalidParams` / `LimitReached`, nothing
   stored.
+- **Images must be showable.** helmd checks an image artifact, a given video poster and a review
+  gallery's files before storing them (`src/daemon/image-check.ts`): whole, a variant the app
+  decodes, at most 65,535 px a side and 256 Mpx; else `InvalidParams` says what is wrong. PNG is
+  checked to the last row; JPEG, GIF and WebP by structure. The app scales an image over 8192 px a
+  side down to show it (`app/src/image_load.rs`); the stored file and comments keep its own pixels.
 
 ### Storage
 
