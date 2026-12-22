@@ -23,6 +23,8 @@ pub enum Target {
     Agents,
     /// The sidebar's sort button: Recent activity or Name.
     AgentSort,
+    /// A review rail entry: a guide group or mechanical section of the open review.
+    ReviewSection(String),
 }
 
 /// Item ids. A restore item is `restore:<agentId>`.
@@ -38,6 +40,8 @@ pub mod item {
     pub const SORT_RECENT: &str = "sort-recent";
     pub const SORT_NAME: &str = "sort-name";
     pub const NONE_ARCHIVED: &str = "none-archived";
+    pub const MARK_REVIEWED: &str = "mark-reviewed";
+    pub const MARK_UNREVIEWED: &str = "mark-unreviewed";
 }
 
 /// `el` opens `target`'s menu on a secondary press, at the pointer.
@@ -93,6 +97,17 @@ pub fn menu(s: &App, target: &Target) -> Option<PopupMenu> {
                 PopupMenu::new().items(items)
             }
         }
+        Target::ReviewSection(id) => {
+            let r = s.review.as_ref()?;
+            if r.got.is_none() || r.section_hunks(id).is_empty() {
+                return None;
+            }
+            PopupMenu::new().item(if r.reviewed(id) {
+                PopupItem::new(item::MARK_UNREVIEWED, "Mark unreviewed").symbol("circle")
+            } else {
+                PopupItem::new(item::MARK_REVIEWED, "Mark reviewed").symbol("checkmark.circle")
+            })
+        }
     };
     Some(m)
 }
@@ -135,6 +150,11 @@ pub fn pick(s: &mut App, target: &Target, id: &str, tx: &mut Tx) {
                 s.restore_agent(cid);
             }
         }
+        Target::ReviewSection(section) => match id {
+            item::MARK_REVIEWED => s.review_mark_section_only(section, true),
+            item::MARK_UNREVIEWED => s.review_mark_section_only(section, false),
+            _ => {}
+        },
     }
 }
 
