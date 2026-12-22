@@ -18,7 +18,7 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `mise run build` | emit `dist/` (JS + `.d.ts`) for npm distribution |
 | `mise run app:check` | the Helm app (`app/`, Rust + Rune): `cargo fmt --check`, clippy with `-D warnings`, unit tests (clippy and tests in parallel; clippy builds in `$CARGO_TARGET_DIR/clippy`). Run it for changes under `app/` or to the protocol it reads, or let `check:all` decide. |
 | `mise run app:run` / `app:snap` | open the app / render its sample scenes headless to `app/target/snaps` |
-| `mise run app:install` / `app:icon` | macOS: install `~/Applications/Helm.app` (Rune's `scripts/mac-app`) / re-render `app/assets/Helm.icns` from the app's `icon` scene |
+| `mise run app:install` / `app:icon` | macOS: install `~/Applications/Helm.app` (Rune's `scripts/mac-app`, through `scripts/app-install.sh`, which clears a launch macOS left stopped and retries once) / re-render `app/assets/Helm.icns` from the app's `icon` scene |
 | `mise run browser:build` / `browser:check` / `browser:e2e` | the browser extension (`browser/`, DESIGN.md "Browser extension"): build into `browser/dist` / typecheck with DOM + chrome types and build / end-to-end smoke in Chrome for Testing with a test helmd (no model calls; not part of `check`) |
 
 ## Runtime: Node 24+, TypeScript run directly
