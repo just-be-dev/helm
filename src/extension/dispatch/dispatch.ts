@@ -1511,7 +1511,7 @@ export class Dispatch {
 			this.offline.onEvent(event);
 			const isCatchUp = catchingUp && event.seq <= catchUpHead;
 			let displays = interpretEvent(event, this.state, isCatchUp);
-			if (this.hosted && (event.type === "dev.reload" || event.type === "dev.update")) displays = [];
+			if (this.hosted && ["dev.reload", "dev.update", "usage.notice"].includes(event.type)) displays = [];
 			if (isCatchUp) {
 				pending.push(...displays);
 				if (event.seq >= catchUpHead) flush();

@@ -54,6 +54,22 @@ function stateWithBoard(): DispatchState {
 }
 
 describe("dispatch events", () => {
+	it("shows a Claude allowance notice as one inline warning", () => {
+		const text = "Claude on Main: extra usage is rising";
+		const event: HelmEvent = {
+			type: "usage.notice",
+			seq: ++seq,
+			time,
+			notice: "extra_usage_rising",
+			profileId: "main",
+			provider: "anthropic",
+			text,
+		};
+		assert.deepEqual(interpretEvent(event, stateWithBoard()), [
+			{ type: "notice", details: { level: "warning", text, seq: event.seq } },
+		]);
+	});
+
 	it("shows replies to the user and needs-you changes; other agent turns stay out", () => {
 		const s = stateWithBoard();
 		assert.deepEqual(interpretEvent(reply("board", "read thread reports"), s), []);

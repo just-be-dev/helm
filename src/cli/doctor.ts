@@ -25,7 +25,7 @@ import { ENV } from "../protocol/env.ts";
 import { PROTOCOL_VERSION } from "../protocol/methods.ts";
 import { MAIN_PROFILE_ID } from "../protocol/profiles.ts";
 import { mapModelString, modelFamily, type ProviderMap } from "../protocol/provider-map.ts";
-import { formatResetIn, type UsageLimitsResult } from "../protocol/usage.ts";
+import { formatExtraUsage, formatResetIn, type UsageLimitsResult } from "../protocol/usage.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { loadConfig, loadProviderMap } from "../store/config.ts";
 import { readJson } from "../store/fs.ts";
@@ -323,6 +323,7 @@ export async function limitChecks(client: Pick<HelmClient, "request">): Promise<
 			const reset = formatResetIn(w.resetsAt);
 			return `${w.label} ${Math.round(Math.max(0, 100 - w.utilization))}% left${reset ? ` (resets ${reset})` : ""}`;
 		});
+		if (l.extraUsage) parts.push(`extra usage ${formatExtraUsage(l.extraUsage)}`);
 		const tight = l.windows.some((w) => w.utilization >= 90);
 		const who = l.account ? `${l.account}: ` : "";
 		return { name, level: tight ? "warn" : "ok", detail: `${who}${parts.join(", ") || "no active limit windows"}` };

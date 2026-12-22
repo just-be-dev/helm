@@ -539,6 +539,22 @@ export const DevUpdateEvent = MutableStruct({
 }).annotate({ identifier: "DevUpdateEvent" });
 export interface DevUpdateEvent extends Schema.Schema.Type<typeof DevUpdateEvent> {}
 
+/**
+ * Claude allowance (docs/DESIGN.md "Extra usage"): `allowance_out` when a login's weekly window is
+ * used up, once per window reset; `extra_usage_rising` when its extra usage starts growing, once per
+ * rising episode.
+ */
+export const UsageNoticeEvent = MutableStruct({
+	...EventBase.fields,
+	type: Schema.Literal("usage.notice"),
+	notice: Schema.Literals(["allowance_out", "extra_usage_rising"]),
+	profileId: Schema.String,
+	provider: Schema.String,
+	/** One or two sentences for people, naming the profile. */
+	text: Schema.String,
+}).annotate({ identifier: "UsageNoticeEvent" });
+export interface UsageNoticeEvent extends Schema.Schema.Type<typeof UsageNoticeEvent> {}
+
 /** An agent's recent-work summary was rewritten (`work.recent` has it). */
 export const WorkChangedEvent = MutableStruct({
 	...EventBase.fields,
@@ -641,6 +657,7 @@ export const HelmEvent = Schema.Union([
 	LeaseChangedEvent,
 	DevReloadEvent,
 	DevUpdateEvent,
+	UsageNoticeEvent,
 	WorkChangedEvent,
 	ReviewChangedEvent,
 	NetworkChangedEvent,
@@ -686,6 +703,7 @@ export const HELM_EVENT_TYPES: readonly HelmEventType[] = [
 	"lease.changed",
 	"dev.reload",
 	"dev.update",
+	"usage.notice",
 	"work.changed",
 	"review.changed",
 	"network.changed",
