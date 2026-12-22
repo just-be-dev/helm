@@ -823,13 +823,61 @@ pub struct EffectiveMcpServer {
     pub overridden_by: Vec<String>,
 }
 
-/// `SubscriptionLimits.extraUsage`.
+/// `ExtraUsage`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ExtraUsage {
-    pub used_usd: f64,
-    pub limit_usd: f64,
-    pub utilization: f64,
+    pub used_usd: Option<f64>,
+    pub limit_usd: Option<f64>,
+    pub utilization: Option<f64>,
+    pub enabled: Option<bool>,
+    pub reason: Option<String>,
+    pub limit_reached: bool,
+    pub currency: Option<String>,
+}
+
+/// `ExtraUsageDay`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExtraUsageDay {
+    pub day: String,
+    pub added_usd: f64,
+}
+
+/// `ExtraUsageGap`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExtraUsageGap {
+    pub from: String,
+    pub to: String,
+    pub added_usd: f64,
+}
+
+/// `ExtraUsageHistory`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExtraUsageHistory {
+    pub profile_id: String,
+    pub profile_name: Option<String>,
+    pub provider: String,
+    pub account: Option<String>,
+    pub current: ExtraUsage,
+    pub as_of: String,
+    pub since: String,
+    pub added_usd: f64,
+    pub days: Vec<ExtraUsageDay>,
+    pub gaps: Vec<ExtraUsageGap>,
+    pub by_agent: Vec<ExtraUsageShare>,
+    pub unattributed_usd: f64,
+}
+
+/// `ExtraUsageShare`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExtraUsageShare {
+    pub agent_id: Option<String>,
+    pub name: String,
+    pub estimated_usd: f64,
 }
 
 /// `ImagePoint`.
@@ -2018,6 +2066,7 @@ pub struct UsageSummaryResult {
     pub by_model: Vec<UsageByModel>,
     pub by_agent: Vec<UsageByAgent>,
     pub by_profile: Vec<UsageByProfile>,
+    pub extra_usage: Vec<ExtraUsageHistory>,
     pub by_thread: Vec<UsageByThread>,
     pub thread_count: u64,
     pub trend_unit: String,

@@ -91,7 +91,6 @@ export const INLINE_NAMES: Readonly<Record<string, string>> = {
 	"Agent.createdBy": "AgentCreator",
 	"ThreadReadResult.transcript": "Transcript",
 	"CommandProposal.declined": "CommandDeclined",
-	"SubscriptionLimits.extraUsage": "ExtraUsage",
 };
 
 /** Rust types of JSON numbers, by property name (`Def.prop` wins over a bare property name). */
@@ -180,6 +179,7 @@ export const FIELD_TYPES: Readonly<Record<string, string>> = {
 	"DigestItem.allowText": "Option<bool>",
 	"CommandProposal.shareOutput": "Option<bool>",
 	"SoundChoice.enabled": "Option<bool>",
+	"ExtraUsage.enabled": "Option<bool>",
 	// A select dialog has options, an input dialog none.
 	"DispatchDialog.options": "Option<Vec<String>>",
 	// Absent on items that are not assistant messages.

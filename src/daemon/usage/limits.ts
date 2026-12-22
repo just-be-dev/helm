@@ -31,7 +31,7 @@
 
 import { readFileSync } from "node:fs";
 import { isNetworkError } from "../../protocol/network.ts";
-import type { SubscriptionLimits, SubscriptionWindow, UsageLimitsResult } from "../../protocol/usage.ts";
+import type { ExtraUsage, SubscriptionLimits, SubscriptionWindow, UsageLimitsResult } from "../../protocol/usage.ts";
 import { profileAuthPath, readProfiles } from "../../store/profiles.ts";
 import type { HelmPaths } from "../../store/paths.ts";
 
@@ -161,13 +161,41 @@ export function parseChatGptUsage(body: unknown): Pick<SubscriptionLimits, "wind
 	return { windows };
 }
 
+/**
+ * The `extra_usage` object: amounts are minor units scaled by `decimal_places`, a null
+ * `monthly_limit` means no limit, and `disabled_reason` says why it is off. Undefined when the
+ * object or its on/off state is missing: unknown, never $0.
+ */
+function parseExtraUsage(raw: unknown): ExtraUsage | undefined {
+	const x = obj(raw);
+	if (typeof x?.is_enabled !== "boolean") return undefined;
+	const scale = 10 ** (finite(x.decimal_places) ?? 2);
+	const out: ExtraUsage = { enabled: x.is_enabled };
+	const used = finite(x.used_credits);
+	if (used !== undefined) out.usedUsd = used / scale;
+	const limit = finite(x.monthly_limit);
+	if (limit !== undefined) out.limitUsd = limit / scale;
+	const utilization = finite(x.utilization);
+	if (utilization !== undefined) out.utilization = utilization;
+	if (!x.is_enabled) {
+		if (typeof x.disabled_reason === "string" && x.disabled_reason) out.reason = x.disabled_reason.replace(/_/g, " ");
+		else if (x.user_disabled === true) out.reason = "turned off in Claude's settings";
+	}
+	if (x.spend_limit_reached === true) out.limitReached = true;
+	if (typeof x.currency === "string" && x.currency && x.currency !== "USD") out.currency = x.currency;
+	return out;
+}
+
 /** The windows and extra usage of an `/api/oauth/usage` answer. Pure; throws on a non-object. */
 export function parseClaudeUsage(body: unknown): Pick<SubscriptionLimits, "windows" | "extraUsage"> {
 	const data = obj(body);
 	if (!data) throw new Error("unexpected answer (not a JSON object)");
 	const windows: SubscriptionWindow[] = [];
 	const known = Object.keys(WINDOW_LABELS);
-	const ids = [...known, ...Object.keys(data).filter((k) => !known.includes(k) && k !== "extra_usage")];
+	const ids = [
+		...known,
+		...Object.keys(data).filter((k) => !known.includes(k) && k !== "extra_usage" && k !== "spend"),
+	];
 	for (const id of ids) {
 		const w = obj(data[id]);
 		const utilization = finite(w?.utilization);
@@ -183,15 +211,8 @@ export function parseClaudeUsage(body: unknown): Pick<SubscriptionLimits, "windo
 		windows.push(window);
 	}
 	const result: Pick<SubscriptionLimits, "windows" | "extraUsage"> = { windows };
-	const extra = obj(data.extra_usage);
-	if (extra?.is_enabled === true) {
-		const scale = 10 ** (finite(extra.decimal_places) ?? 2);
-		result.extraUsage = {
-			usedUsd: (finite(extra.used_credits) ?? 0) / scale,
-			limitUsd: (finite(extra.monthly_limit) ?? 0) / scale,
-			utilization: finite(extra.utilization) ?? 0,
-		};
-	}
+	const extra = parseExtraUsage(data.extra_usage);
+	if (extra) result.extraUsage = extra;
 	return result;
 }
 
@@ -211,6 +232,8 @@ export interface LimitsOptions {
 	now?: () => number;
 	/** A request failed on a network error (helmd's monitor checks the network). */
 	onNetworkError?: (error: unknown) => void;
+	/** Fresh numbers came in for a login (not from the cache): the extra-usage record keeps them. */
+	onRead?: (limits: SubscriptionLimits) => void;
 }
 
 /** Fetches and caches limits per login. */
@@ -220,6 +243,7 @@ export class SubscriptionLimitsReader {
 	private readonly fetch: FetchLike;
 	private readonly now: () => number;
 	private readonly onNetworkError: ((error: unknown) => void) | undefined;
+	private readonly onRead: ((limits: SubscriptionLimits) => void) | undefined;
 	/** By profile and provider; keeps the answer of the same token only. */
 	private readonly cache = new Map<string, { access: string; at: number; limits: SubscriptionLimits }>();
 
@@ -231,6 +255,7 @@ export class SubscriptionLimitsReader {
 		this.fetch = options.fetch ?? (globalThis.fetch as unknown as FetchLike);
 		this.now = options.now ?? Date.now;
 		this.onNetworkError = options.onNetworkError;
+		this.onRead = options.onRead;
 	}
 
 	/** Every subscription login (Claude, ChatGPT) of every profile. */
@@ -262,7 +287,8 @@ export class SubscriptionLimitsReader {
 		return { logins: await Promise.all(logins.map((l) => this.one(l, options.refresh === true))) };
 	}
 
-	private async one(login: SubscriptionLogin, refresh: boolean): Promise<SubscriptionLimits> {
+	/** One login's limits (cached for a minute). */
+	async one(login: SubscriptionLogin, refresh = false): Promise<SubscriptionLimits> {
 		const key = `${login.profileId}|${login.provider}`;
 		const now = this.now();
 		const cached = this.cache.get(key);
@@ -309,6 +335,7 @@ export class SubscriptionLimitsReader {
 			limits.error = error instanceof Error ? error.message : String(error);
 		}
 		if (limits.status !== "error") this.cache.set(key, { access: login.access, at: now, limits });
+		if (limits.status === "ok") this.onRead?.(limits);
 		return limits;
 	}
 }

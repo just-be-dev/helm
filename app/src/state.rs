@@ -552,6 +552,9 @@ impl App {
         if event.kind == "dev.update" {
             self.on_dev_update(event);
         }
+        if event.kind == "usage.notice" {
+            self.on_usage_notice(event);
+        }
         if event.kind == "transfer.changed" {
             self.on_transfer(event);
         }
@@ -737,6 +740,19 @@ impl App {
         }
         if self.view == View::Settings {
             self.load_update_status();
+        }
+    }
+
+    /// A Claude weekly allowance ran out or extra usage started rising: one inline note (helmd sends
+    /// each once), and an open Costs view reads again.
+    pub(crate) fn on_usage_notice(&mut self, event: &HelmEvent) {
+        let id = format!("usage-{}", event.seq);
+        if !self.dispatch.notices.iter().any(|n| n.id == id) {
+            let text = event.text.clone().unwrap_or_default();
+            self.dispatch.notices.push(DispatchNotice { id, level: "warning".into(), text, time: event.time.clone(), actions: Vec::new() });
+        }
+        if self.view == View::Costs {
+            self.load_costs();
         }
     }
 

@@ -177,7 +177,7 @@ describe("usage billing: ledger rows and summaries", () => {
 		);
 		assert.equal(
 			formatBillingLine(s),
-			"billed at API rates: $1.00 · API-equivalent, covered by subscription: $4.50 · other (key from the environment, unknown): $0.25",
+			"billed at API rates: $1.00 · on a subscription login (API-equivalent): $4.50 · other (key from the environment, unknown): $0.25",
 		);
 
 		// Reloaded from usage.jsonl, the tags survive without a resolver.
@@ -326,12 +326,12 @@ describe("usage limits: Claude and ChatGPT subscription allowance", () => {
 			{ id: "seven_day", label: "weekly", utilization: 8, resetsAt: "2026-11-29T22:59:59.727Z" },
 			{ id: "seven_day_sonnet", label: "weekly (Sonnet)", utilization: 3 },
 		]);
-		assert.equal(parsed.extraUsage, undefined, "extra usage off: not shown");
+		assert.deepEqual(parsed.extraUsage, { enabled: false, reason: "out of credits" });
 		const extra = parseClaudeUsage({
 			extra_usage: { is_enabled: true, used_credits: 1250, monthly_limit: 5000, utilization: 25 },
 			seven_day_new_thing: { utilization: 150 },
 		});
-		assert.deepEqual(extra.extraUsage, { usedUsd: 12.5, limitUsd: 50, utilization: 25 });
+		assert.deepEqual(extra.extraUsage, { enabled: true, usedUsd: 12.5, limitUsd: 50, utilization: 25 });
 		assert.deepEqual(extra.windows, [{ id: "seven_day_new_thing", label: "seven day new thing", utilization: 100 }]);
 		assert.throws(() => parseClaudeUsage([1]));
 		assert.deepEqual(parseClaudeUsage({}).windows, []);
