@@ -46,6 +46,7 @@ pub mod jump;
 mod prose;
 pub use jump::poll as jump_poll;
 pub mod find;
+mod index;
 mod paint;
 
 use std::cell::RefCell;
@@ -193,8 +194,8 @@ pub struct Review {
     pub head: Option<String>,
     /// A newer version than the one on screen, offered and never shown by itself.
     pub newer: Option<ReviewGetResult>,
-    /// Where the scroll view and the hunk cards are laid out, for the pinned file header.
-    pub sticky: Sticky,
+    /// The topmost hunk on screen (`V` marks its file), as the hunk list reports it.
+    pub top_hunk: Option<String>,
     /// A click on a callstack row waiting for its hunk's text.
     pub jump: Option<jump::Jump>,
     /// The lines a click on a callstack row landed on, lit briefly.
@@ -203,27 +204,8 @@ pub struct Review {
     pub gallery: gallery::Images,
     /// Each loaded hunk's lines with their syntax colours and word changes, made on first draw.
     painted: RefCell<HashMap<String, Rc<paint::HunkPaint>>>,
-}
-
-/// Laid-out rects (window points) the pinned file header is computed from ([`pinned_head`]).
-#[derive(Default, Debug, Clone)]
-pub struct Sticky {
-    /// The section's scroll viewport.
-    pub view: [f32; 4],
-    /// Each hunk card's rect, by hunk id.
-    pub cards: HashMap<String, [f32; 4]>,
-    /// Each hunk card's head height (file row and `@@` line), by hunk id.
-    pub heads: HashMap<String, f32>,
-}
-
-/// The hunk whose head is pinned and its top relative to the viewport's top (0, or negative
-/// while the card's end pushes it out): the first card whose head scrolled above the top while
-/// some of its body still shows. Cards in display order: `(id, rect, head height)`.
-pub fn pinned_head<'a>(view_top: f32, cards: impl IntoIterator<Item = (&'a str, [f32; 4], f32)>) -> Option<(&'a str, f32)> {
-    cards.into_iter().find_map(|(id, r, head)| {
-        let bottom = r[1] + r[3];
-        (r[1] < view_top - 0.5 && bottom > view_top).then(|| (id, (bottom - view_top - head).min(0.0)))
-    })
+    /// Lookups over the skeleton and the reviewed marks, made again when either changed.
+    index: RefCell<Option<Rc<index::Index>>>,
 }
 
 impl Review {
@@ -237,10 +219,7 @@ impl Review {
 
     /// A group or mechanical section is reviewed when marked so, or when every file it touches is.
     pub fn reviewed(&self, group: &str) -> bool {
-        self.got.as_ref().is_some_and(|g| g.state.reviewed_groups.iter().any(|x| x == group)) || {
-            let files = self.section_files(group);
-            !files.is_empty() && files.iter().all(|p| self.file_reviewed(p))
-        }
+        self.got.as_ref().is_some_and(|g| g.state.reviewed_groups.iter().any(|x| x == group)) || self.index().is_some_and(|x| x.section_done(group))
     }
 
     /// Every hunk id of a group or mechanical section.
@@ -254,15 +233,8 @@ impl Review {
 
     /// The file paths a group or mechanical section touches, in order, once each.
     pub fn section_files(&self, id: &str) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for h in self.section_hunks(id) {
-            if let Some(p) = self.hunk_path(&h)
-                && !out.contains(&p)
-            {
-                out.push(p);
-            }
-        }
-        out
+        let mut seen = HashSet::new();
+        self.section_hunks(id).iter().filter_map(|h| self.hunk_path(h)).filter(|p| seen.insert(p.clone())).collect()
     }
 
     /// A hunk's file path (the skeleton's, else the id's prefix).
@@ -272,28 +244,18 @@ impl Review {
 
     /// Every hunk of a file in the branch diff.
     pub fn file_hunks(&self, path: &str) -> Vec<String> {
-        let Some(g) = &self.got else { return Vec::new() };
-        g.skeleton.files.iter().flat_map(|f| f.hunks.iter()).filter(|h| h.path == path).map(|h| h.id.clone()).collect()
+        self.index().map_or_else(Vec::new, |x| x.file_hunks(path).to_vec())
     }
 
     /// A file is reviewed when all its hunks are (hunk marks are content-addressed, so a file a
     /// newer version changed comes back unreviewed and an unchanged one stays reviewed).
     pub fn file_reviewed(&self, path: &str) -> bool {
-        let Some(g) = &self.got else { return false };
-        let hunks = self.file_hunks(path);
-        !hunks.is_empty() && hunks.iter().all(|h| g.state.reviewed_hunks.contains(h))
+        self.index().is_some_and(|x| x.file_reviewed(path))
     }
 
     /// Every file in the branch diff.
     pub fn all_files(&self) -> Vec<String> {
-        let Some(g) = &self.got else { return Vec::new() };
-        let mut out: Vec<String> = Vec::new();
-        for h in g.skeleton.files.iter().flat_map(|f| f.hunks.iter()) {
-            if !out.contains(&h.path) {
-                out.push(h.path.clone());
-            }
-        }
-        out
+        self.index().map_or_else(Vec::new, |x| x.files.clone())
     }
 
     /// Hunks the section draws, less those of reviewed files when "Hide reviewed" is on (a
@@ -400,7 +362,8 @@ impl Review {
 
     /// A hunk's stats and excerpt from the skeleton.
     pub fn skeleton_hunk(&self, id: &str) -> Option<&ReviewHunk> {
-        self.got.as_ref()?.skeleton.files.iter().flat_map(|f| f.hunks.iter()).find(|h| h.id == id)
+        let (file, hunk) = self.index()?.place(id)?;
+        self.got.as_ref()?.skeleton.files.get(file)?.hunks.get(hunk)
     }
 
     /// Comments on the version on screen (and those from before versions), where `f` says.
@@ -687,6 +650,7 @@ impl App {
         if !same {
             r.hunks.clear();
             r.painted.get_mut().clear();
+            r.top_hunk = None;
             r.loading.clear();
             r.selection = None;
             r.gate = None;
@@ -696,6 +660,7 @@ impl App {
             r.newer = None;
         }
         r.got = Some(got);
+        r.index.take();
         r.error = None;
         r.sync_summary();
         if !same {
@@ -787,13 +752,11 @@ impl App {
         let before_h = st.reviewed_hunks.clone();
         let before_g = st.reviewed_groups.clone();
         if on {
-            for h in &hunks {
-                if !st.reviewed_hunks.contains(h) {
-                    st.reviewed_hunks.push(h.clone());
-                }
-            }
+            let mut have: HashSet<String> = st.reviewed_hunks.iter().cloned().collect();
+            st.reviewed_hunks.extend(hunks.into_iter().filter(|h| have.insert(h.clone())));
         } else {
-            st.reviewed_hunks.retain(|h| !hunks.contains(h));
+            let gone: HashSet<String> = hunks.into_iter().collect();
+            st.reviewed_hunks.retain(|h| !gone.contains(h));
         }
         if let Some(id) = section {
             if on && !st.reviewed_groups.iter().any(|x| x == id) {
@@ -803,6 +766,7 @@ impl App {
                 st.reviewed_groups.retain(|x| x != id);
             }
         }
+        r.index.take();
         // Groups follow their files: all reviewed marks the group, one unmarked unmarks it.
         if on {
             let done: Vec<String> = sections
@@ -828,7 +792,10 @@ impl App {
             r.gate = (!left.is_empty()).then_some(left);
         }
         let st = &r.got.as_ref().expect("got").state;
-        let diff = |now: &[String], was: &[String]| -> Vec<String> { now.iter().filter(|x| !was.contains(x)).cloned().collect() };
+        let diff = |now: &[String], was: &[String]| -> Vec<String> {
+            let was: HashSet<&String> = was.iter().collect();
+            now.iter().filter(|x| !was.contains(x)).cloned().collect()
+        };
         let (add_h, rem_h) = (diff(&st.reviewed_hunks, &before_h), diff(&before_h, &st.reviewed_hunks));
         let (add_g, rem_g) = (diff(&st.reviewed_groups, &before_g), diff(&before_g, &st.reviewed_groups));
         if add_h.is_empty() && rem_h.is_empty() && add_g.is_empty() && rem_g.is_empty() {
@@ -848,8 +815,7 @@ impl App {
     pub fn review_toggle_visible_file(&mut self) {
         let Some(r) = self.review.as_ref() else { return };
         let shown = r.shown_hunks(&r.step);
-        let top = r.sticky.view[1];
-        let id = shown.iter().find(|id| r.sticky.cards.get(*id).is_some_and(|c| c[1] + c[3] > top + 1.0)).or_else(|| shown.first()).cloned();
+        let id = r.top_hunk.clone().filter(|id| shown.contains(id)).or_else(|| shown.first().cloned());
         let Some(path) = id.and_then(|id| r.hunk_path(&id)) else { return };
         let on = !r.file_reviewed(&path);
         self.review_mark_file(&path, on);
@@ -1550,15 +1516,8 @@ fn pane(s: &App, k: &Kit, r: &Review, inset: f32) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_edge_fade(12.0)
-        .on_layout(|s: &mut App, rect| {
-            if let Some(r) = s.review.as_mut() {
-                r.sticky.view = rect;
-            }
-        })
         .child(content(s, k, r).px(12.0).pb(16.0).pt(4.0));
-    // The scroll view with the pinned file header over its top (Rune has no sticky layout).
-    let content =
-        col().key("review-scroll-wrap").grow(1.0).shrink().w_full().min_w(0.0).min_h(0.0).clip_rounded(0.0).child(scroll).children(pinned(k, r));
+    let content = col().key("review-scroll-wrap").grow(1.0).shrink().w_full().min_w(0.0).min_h(0.0).clip_rounded(0.0).child(scroll);
     let body = if wide {
         row().key("review-body").w_full().grow(1.0).min_h(0.0).child(rail(k, r)).child(content)
     } else {
@@ -1895,9 +1854,7 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
             c = c.children(comments(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
             c = c.children(composer_if(k, r, |a| a.group_id.as_deref() == Some(id.as_str()) && a.hunk_id.is_none()));
             let ids = r.visible_hunks(x.hunks.iter().map(|h| h.id.as_str()));
-            for h in x.hunks.iter().filter(|h| ids.contains(&h.id.as_str())) {
-                c = c.child(hunk(s, k, r, &h.id, h.note.as_deref(), &h.notes));
-            }
+            c = c.children(hunk_list(k, r, &ids));
             if ids.len() < x.hunks.len() {
                 c = c.child(
                     faint(
@@ -1933,9 +1890,7 @@ fn content(s: &App, k: &Kit, r: &Review) -> El {
                     format!("helmd's classifier tagged these {n} hunks {}. A sample to spot-check:", m.kind)
                 },
             ));
-            for h in r.visible_hunks(shown.iter().map(String::as_str)) {
-                c = c.child(hunk(s, k, r, h, None, &[]));
-            }
+            c = c.children(hunk_list(k, r, &r.visible_hunks(shown.iter().map(String::as_str))));
             if !all && n > shown.len() {
                 let mid = id.clone();
                 c = c.child(row().w_full().child(small(k, format!("Show all {n} hunks"), ButtonVariant::Outline, "review-show-all", move |s| {
@@ -2030,30 +1985,96 @@ fn next_row(k: &Kit, r: &Review, id: &str) -> El {
     c
 }
 
+/// Heights of a diff line, a folded hunk card and an open card without its lines: what a card not
+/// drawn yet is taken to measure. Low guesses: Rune mounts a few cards too many for a low one, and
+/// tries again for a high one.
+const LINE_H: f32 = 18.0;
+const FOLDED_H: f32 = 32.0;
+const CARD_H: f32 = 36.0;
+
+/// The least a hunk's card measures (wrapped lines, notes and comments only add to it).
+fn card_height(r: &Review, id: &str) -> f32 {
+    let folded = r.hunk_path(id).is_some_and(|p| r.file_reviewed(&p) && !r.expanded.contains(&p));
+    if folded {
+        return FOLDED_H;
+    }
+    let lines = r.hunks.get(id).map_or_else(|| r.skeleton_hunk(id).map_or(0, |h| h.excerpt.len()), |h| h.lines.len().min(HUNK_LINES));
+    CARD_H + lines as f32 * LINE_H
+}
+
+/// The key of a hunk's card, a row of [`hunk_list`]. `{hunk_key}/{key}` names something in it,
+/// also while the card is not built (scrolled away): scroll requests go there.
+pub(crate) fn hunk_key(id: &str) -> String {
+    format!("review-hunk-{id}")
+}
+
+/// The section's hunk cards. Only those near the viewport are built, laid out and highlighted,
+/// so a section of hundreds of hunks opens and scrolls like a small one.
+fn hunk_list(k: &Kit, r: &Review, ids: &[&str]) -> Option<El> {
+    if ids.is_empty() {
+        return None;
+    }
+    let ids: Rc<[String]> = ids.iter().map(|id| id.to_string()).collect();
+    let dark = k.dark;
+    let (keys, rows, sizes, tops) = (ids.clone(), ids.clone(), ids.clone(), ids.clone());
+    let version = (r.hunks.len(), r.loading.len(), r.expanded.len(), r.index().map(|x| x.reviewed_count()));
+    Some(
+        col()
+            .key("review-hunks")
+            .w_full()
+            .min_w(0.0)
+            .gap(12.0)
+            .growth(rune::GrowthSpec::default())
+            // Cards land at once: a folded or loaded hunk does not ease its height.
+            .instant_changes()
+            .virtual_rows(
+                ids.len(),
+                FOLDED_H,
+                move |_: &App, i| hunk_key(&keys[i]).into(),
+                move |s: &App, i| {
+                    let Some(r) = s.review.as_ref() else { return el() };
+                    let id = &rows[i];
+                    let of =
+                        r.guide().zip(r.section_id()).and_then(|(g, sec)| g.groups.iter().find(|x| x.id == sec)?.hunks.iter().find(|h| &h.id == id));
+                    hunk(s, rune_theme_opencode::kit(dark), r, id, of.and_then(|h| h.note.as_deref()), of.map_or(&[], |h| &h.notes))
+                },
+            )
+            // Also drops Rune's floor of 32 built rows: hunk cards are tall.
+            .virtual_overscan(1.0, 0.5)
+            .virtual_row_estimates(move |s: &App, i| s.review.as_ref().map(|r| card_height(r, &sizes[i])))
+            .virtual_row_estimates_version(version)
+            .on_visible_rows(move |s: &mut App, seen| {
+                if let Some(r) = s.review.as_mut() {
+                    r.top_hunk = tops.get(seen.start).cloned();
+                }
+                false
+            }),
+    )
+}
+
 /// One hunk: path and stats, the thread's note, the diff (or its excerpt while loading) with the
 /// thread's line notes under their lines, its comments and the line comments under their lines.
 fn hunk(s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>, line_notes: &[ReviewLineNote]) -> El {
     let sk = r.skeleton_hunk(id);
-    let hid = id.to_string();
-    let head_id = id.to_string();
+    #[cfg(test)]
+    large_tests::BUILT.with_borrow_mut(|b| b.push(id.to_string()));
     let mut c = col()
-        .key(format!("review-hunk-{id}"))
+        .key(hunk_key(id))
         .w_full()
         .min_w(0.0)
         .radius(8.0)
         .border(1.0, k.c.border_weak)
         .fill(k.c.surface_raised_base)
         .clip_rounded(8.0)
-        .on_layout(move |s: &mut App, rect| {
-            if let Some(r) = s.review.as_mut() {
-                r.sticky.cards.insert(hid.clone(), rect);
-            }
-        })
-        .child(file_head(k, r, id, "review-comment-hunk").key(format!("review-hunk-head-{id}")).on_layout(move |s: &mut App, rect| {
-            if let Some(r) = s.review.as_mut() {
-                r.sticky.heads.insert(head_id.clone(), rect[3]);
-            }
-        }));
+        // The head stays at the top of the section while its card scrolls under it, and the card's
+        // end pushes it out.
+        .child(
+            file_head(k, r, id, "review-comment-hunk")
+                .key(format!("review-hunk-head-{id}"))
+                .fill(k.c.surface_raised_base)
+                .sticky_top(0.0)
+                .stuck_shadow(rune::Shadow { y: 2.0, blur: 6.0, color: rune::oklcha(0.0, 0.0, 0.0, 0.18), ..Default::default() }),
+        );
     if r.hunk_path(id).is_some_and(|p| r.file_reviewed(&p) && !r.expanded.contains(&p)) {
         return c;
     }
@@ -2130,26 +2151,6 @@ fn hunk(s: &App, k: &Kit, r: &Review, id: &str, note: Option<&str>, line_notes: 
         c = c.child(col().w_full().gap(6.0).px(10.0).py(8.0).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak).children(notes).children(comp));
     }
     c
-}
-
-/// The pinned copy of the head of the hunk scrolled under the top of the section (file row and
-/// its `@@` line), pushed up by the card's end; laid over the scroll view from the cards' rects.
-fn pinned(k: &Kit, r: &Review) -> Option<El> {
-    let st = &r.sticky;
-    let shown = r.shown_hunks(&r.step);
-    let cards = shown.iter().filter_map(|id| Some((id.as_str(), *st.cards.get(id)?, *st.heads.get(id)?)));
-    let (id, y) = pinned_head(st.view[1], cards)?;
-    let card = st.cards[id];
-    Some(
-        col()
-            .key("review-pin")
-            .absolute(card[0] - st.view[0], y)
-            .w(card[2])
-            .fill(k.c.surface_raised_base)
-            .border_sides([0.0, 1.0, 1.0, 1.0], k.c.border_weak)
-            .shadow(2.0, 6.0, rune::oklcha(0.0, 0.0, 0.0, 0.18))
-            .child(file_head(k, r, id, "review-pin-comment")),
-    )
 }
 
 /// A hunk's head: path, stats, Comment (keyed `{comment_key}-{id}`), and its `@@` line.
@@ -3312,6 +3313,9 @@ mod callstack_tests;
 #[cfg(test)]
 #[path = "review/gallery_tests.rs"]
 mod gallery_tests;
+#[cfg(test)]
+#[path = "review/large_tests.rs"]
+mod large_tests;
 #[cfg(test)]
 #[path = "review/version_tests.rs"]
 mod version_tests;

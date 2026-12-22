@@ -91,7 +91,7 @@ impl App {
         r.jump = Some(Jump { to });
         if !r.hunks.contains_key(&hunk) {
             // The card is there before its text: scroll to it now, to the lines once loaded.
-            tx.scroll_into_view_in(super::find::SCROLL_SCOPE, format!("review-hunk-{hunk}"));
+            tx.scroll_into_view_in(super::find::SCROLL_SCOPE, super::hunk_key(&hunk));
         }
         if !r.hunks.contains_key(&hunk) && !r.loading.contains(&hunk) {
             self.review_load(vec![hunk]);
@@ -115,7 +115,7 @@ impl App {
         let lines = target(&j.to, &diff_lines(h));
         let hunk = j.to.hunk.clone();
         r.jump = None;
-        tx.scroll_into_view_in(super::find::SCROLL_SCOPE, format!("review-line-{hunk}-{}", lines.start));
+        tx.scroll_into_view_in(super::find::SCROLL_SCOPE, format!("{}/review-line-{hunk}-{}", super::hunk_key(&hunk), lines.start));
         r.flash = Some(Flash { hunk, lines, due: None });
     }
 }
