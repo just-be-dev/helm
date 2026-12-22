@@ -1,4 +1,4 @@
-//! The pinned file header: pinned mid-hunk, pushed out at the handoff, its Comment works.
+//! The sticky file header: held mid-hunk, pushed out at the handoff, its Comment works.
 use super::*;
 use rune::{Env, Runtime};
 
@@ -33,48 +33,38 @@ fn scroll(rt: &mut Runtime<App>, y: f32) {
     settle(rt);
 }
 
-#[test]
-fn pinned_head_math() {
-    let cards = [("a", [0.0, -50.0, 100.0, 120.0], 40.0), ("b", [0.0, 70.0, 100.0, 200.0], 40.0)];
-    assert_eq!(pinned_head(0.0, cards), Some(("a", 0.0)), "mid-file: at the top");
-    let cards = [("a", [0.0, -100.0, 100.0, 120.0], 40.0), ("b", [0.0, 20.0, 100.0, 200.0], 40.0)];
-    assert_eq!(pinned_head(0.0, cards), Some(("a", -20.0)), "the card's end pushes it up");
-    let cards = [("a", [0.0, -120.0, 100.0, 120.0], 40.0), ("b", [0.0, -10.0, 100.0, 200.0], 40.0)];
-    assert_eq!(pinned_head(0.0, cards), Some(("b", 0.0)), "the next takes over");
-    assert_eq!(pinned_head(0.0, [("a", [0.0, 0.0, 100.0, 120.0], 40.0)]), None, "not before it scrolls");
+/// How far hunk `id`'s drawn head sits below the viewport's top.
+fn head(rt: &Runtime<App>, id: &str) -> f32 {
+    rect(rt, &format!("review-hunk-head-{id}"))[1] - rect(rt, SCROLL)[1]
 }
 
 #[test]
-fn pins_mid_file_and_hands_off() {
+fn sticks_mid_file_and_hands_off() {
     let mut rt = app();
-    assert!(rt.presented("review-pin").is_none(), "nothing pinned at the top");
+    assert!(head(&rt, A) > 1.0, "nothing stuck at the top");
     let view = rect(&rt, SCROLL);
-    let a = rect(&rt, &format!("review-hunk-{A}"));
-    let rect0_b = rect(&rt, &format!("review-hunk-{B}"));
-    // Mid-file: A's head is above the top, its body still shows.
+    let a = rect(&rt, &hunk_key(A));
+    let b = rect(&rt, &hunk_key(B));
+    // Mid-file: A's card starts above the top, its body still shows.
     scroll(&mut rt, a[1] - view[1] + 60.0);
-    let pin = rect(&rt, "review-pin");
-    assert!((pin[1] - view[1]).abs() < 1.0, "pinned at the top: {pin:?} {view:?}");
-    assert!(rt.find(&format!("review-pin-comment-{A}")).is_some(), "it is A's head");
-    // The pinned Comment opens a hunk comment.
-    let (x, y) = rt.find(&format!("review-pin-comment-{A}")).unwrap();
+    assert!(rect(&rt, &hunk_key(A))[1] < view[1] - 50.0);
+    assert!(head(&rt, A).abs() < 1.0, "held at the top: {}", head(&rt, A));
+    // The stuck Comment opens a hunk comment.
+    let (x, y) = rt.find(&format!("review-comment-hunk-{A}")).unwrap();
+    assert!(y < view[1] + 40.0, "it is the stuck head's");
     rt.pointer_move(x, y);
     rt.frame(1.0 / 60.0);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     settle(&mut rt);
     let c = rt.state.review.as_ref().unwrap().composer.as_ref().map(|c| c.anchor.hunk_id.clone());
-    assert_eq!(c, Some(Some(A.to_string())), "the pinned Comment works");
+    assert_eq!(c, Some(Some(A.to_string())), "the stuck Comment works");
     rt.update(|s, _| s.review.as_mut().unwrap().composer = None);
     settle(&mut rt);
-    // Handoff: A's end 10pt below the top pushes the pin up.
-    let b = rect0_b;
+    // Handoff: A's end 10pt below the top pushes its head up.
     scroll(&mut rt, a[1] + a[3] - view[1] - 10.0);
-    let pin = rect(&rt, "review-pin");
-    assert!(pin[1] < view[1] - 1.0, "pushed up at the handoff: {pin:?} {view:?}");
-    assert!(rt.find(&format!("review-pin-comment-{A}")).is_some(), "still A's");
+    assert!(head(&rt, A) < -1.0, "pushed up at the handoff: {}", head(&rt, A));
     // Past A's end: B takes over.
     scroll(&mut rt, b[1] - view[1] + 20.0);
-    assert!(rt.find(&format!("review-pin-comment-{B}")).is_some(), "B's head now");
-    assert!(rt.find(&format!("review-pin-comment-{A}")).is_none());
+    assert!(head(&rt, B).abs() < 1.0, "B's head now: {}", head(&rt, B));
 }

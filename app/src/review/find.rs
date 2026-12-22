@@ -161,6 +161,8 @@ impl App {
                 r.show_all.insert(id.clone());
             }
         }
+        // Its card may not be built yet (scrolled away): name the match inside it.
+        let key = spot.hunk.as_ref().map_or(key.clone(), |h| format!("{}/{key}", super::hunk_key(h)));
         tx.scroll_into_view_in(SCROLL_SCOPE, key);
     }
 
