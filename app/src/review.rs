@@ -759,27 +759,36 @@ impl App {
         }
     }
 
-    /// Mark a group or mechanical section reviewed (or not); kept by helmd.
     /// Mark a group or mechanical section reviewed (or not), with all its files; kept by helmd.
     pub fn review_mark(&mut self, section: &str, on: bool) {
         let Some(r) = self.review.as_ref() else { return };
-        let files = r.section_files(section);
-        self.review_mark_marks(files, Some(section), on);
+        let hunks = r.section_files(section).iter().flat_map(|p| r.file_hunks(p)).collect();
+        self.review_mark_marks(hunks, Some(section), on, false);
+    }
+
+    /// The rail menu's mark: only the section's own hunks, so a file split with another section
+    /// counts as reviewed once both are.
+    pub fn review_mark_section_only(&mut self, section: &str, on: bool) {
+        let Some(r) = self.review.as_ref() else { return };
+        let hunks = r.section_hunks(section);
+        self.review_mark_marks(hunks, Some(section), on, true);
     }
 
     /// Mark one file reviewed (or not) in every card and group it shows in.
     pub fn review_mark_file(&mut self, path: &str, on: bool) {
-        self.review_mark_marks(vec![path.to_string()], None, on);
+        let Some(r) = self.review.as_ref() else { return };
+        let hunks = r.file_hunks(path);
+        self.review_mark_marks(hunks, None, on, false);
     }
 
-    /// Mark files (their hunks) and maybe a section; the groups whose derived state changes go
-    /// along, so helmd's high-risk gate sees what the rail shows.
-    fn review_mark_marks(&mut self, files: Vec<String>, section: Option<&str>, on: bool) {
+    /// Mark hunks and maybe a section; the groups whose derived state changes go along, so
+    /// helmd's high-risk gate sees what the rail shows. Unmarking with `section_only` leaves the
+    /// marks of other sections that share a file.
+    fn review_mark_marks(&mut self, hunks: Vec<String>, section: Option<&str>, on: bool, section_only: bool) {
         let Some(r) = self.review.as_mut() else { return };
         if r.got.is_none() {
             return;
         }
-        let hunks: Vec<String> = files.iter().flat_map(|p| r.file_hunks(p)).collect();
         let sections: Vec<String> =
             r.guide().map_or_else(Vec::new, |g| g.groups.iter().map(|x| x.id.clone()).chain(g.mechanical.iter().map(|m| m.id.clone())).collect());
         let Some(g) = r.got.as_mut() else { return };
@@ -820,7 +829,8 @@ impl App {
                 }
             }
         } else {
-            let touched: Vec<String> = sections.iter().filter(|id| r.section_files(id).iter().any(|p| files.contains(p))).cloned().collect();
+            let touched: Vec<String> =
+                sections.iter().filter(|id| !section_only && r.section_hunks(id).iter().any(|h| hunks.contains(h))).cloned().collect();
             r.got.as_mut().expect("got").state.reviewed_groups.retain(|x| !touched.contains(x));
         }
         if on && r.gate.is_some() {
@@ -1753,7 +1763,8 @@ fn rail(k: &Kit, r: &Review) -> El {
                 let mut sub = format!("{} · {n} hunk{}", if x.attention == "skim" { "skim" } else { "judgment" }, if n == 1 { "" } else { "s" });
                 let files = r.section_files(id);
                 let done = files.iter().filter(|p| r.file_reviewed(p)).count();
-                if done > 0 && done < files.len() {
+                // A checked group (marked from the menu) may still share a file.
+                if done > 0 && done < files.len() && !r.reviewed(id) {
                     sub.push_str(&format!(" · {done}/{} files", files.len()));
                 }
                 (x.title.clone(), sub, Some(x.risk.clone()), r.reviewed(id))
@@ -1798,6 +1809,10 @@ fn rail(k: &Kit, r: &Review) -> El {
                     })))
                     .child(ui::line(text(sub).font(k.ty.small).color(k.c.text_faint))),
             );
+        let item = match step {
+            Step::Overview => item,
+            Step::Group(id) | Step::Mechanical(id) => crate::menus::with_menu(item, crate::menus::Target::ReviewSection(id)),
+        };
         c = c.child(item);
     }
     c
@@ -3184,6 +3199,49 @@ mod tests {
         let key = KeyEvent { key: Key::Text("v".into()), mods: rune::Mods::default() };
         assert!(s.review_key(&key));
         assert!(!s.review.as_ref().unwrap().file_reviewed("a.ts"));
+    }
+
+    #[test]
+    fn the_rail_menu_marks_and_unmarks_only_its_sections_hunks() {
+        let mut s = files_app(json!([]), ["a.ts#1", "a.ts#2"]);
+        // Full view: wide enough for the rail.
+        s.review.as_mut().unwrap().full = true;
+        let mut rt = rune::Runtime::new(s, crate::view::view, (1600.0, 900.0), rune::Env::new(true, 1.0));
+        let settle = |rt: &mut rune::Runtime<App>| (0..4).for_each(|_| _ = rt.frame(0.5));
+        let menu = |rt: &mut rune::Runtime<App>, pick: &str| {
+            let (x, y) = rt.find("review-rail-g-g2").expect("rail entry");
+            rt.pointer_move(x, y);
+            rt.frame(1.0 / 60.0);
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+            settle(rt);
+            rt.resolve_popup(Some(pick)).expect("the item is offered");
+            settle(rt);
+        };
+        let shows = |rt: &rune::Runtime<App>, s: &str| rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains(s)));
+        settle(&mut rt);
+        let step = rt.state.review.as_ref().unwrap().step.clone();
+        assert!(shows(&rt, "0 of 2 groups · 0 of 2 files reviewed"));
+
+        menu(&mut rt, crate::menus::item::MARK_REVIEWED);
+        let r = rt.state.review.as_ref().unwrap();
+        assert!(r.reviewed("g2") && !r.reviewed("g1") && !r.file_reviewed("a.ts"));
+        assert_eq!(r.step, step, "right-click does not navigate");
+        let p = last_set_state(&rt.state);
+        assert_eq!(p["reviewed"], json!({ "groups": ["g2"], "hunks": ["a.ts#2"] }));
+        assert!(shows(&rt, "1 of 2 groups") && shows(&rt, "✓"));
+
+        // The other half of `a.ts` completes the file.
+        rt.update(|s, _| s.review_mark_section_only("g1", true));
+        settle(&mut rt);
+        assert!(shows(&rt, "2 of 2 groups · 2 of 2 files reviewed"));
+
+        menu(&mut rt, crate::menus::item::MARK_UNREVIEWED);
+        let r = rt.state.review.as_ref().unwrap();
+        assert!(r.reviewed("g1") && !r.reviewed("g2"), "g1 keeps its own mark");
+        let p = last_set_state(&rt.state);
+        assert_eq!(p["unreviewed"], json!({ "groups": ["g2"], "hunks": ["a.ts#2"] }));
+        assert!(shows(&rt, "1 of 2 groups · 1 of 2 files reviewed"));
     }
 
     #[test]
