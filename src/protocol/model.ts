@@ -284,7 +284,7 @@ export const ThreadUsage = MutableStruct({
 	cacheWriteTokens: Schema.optionalKey(Schema.Finite),
 	/** At API prices: real spend plus the API-equivalent of calls on a subscription login. */
 	costUsd: Schema.Finite,
-	/** Part of `costUsd` covered by a subscription login (not billed). Absent: none, or an older helmd. */
+	/** Part of `costUsd` that ran on a subscription login (API-equivalent, not a bill). Absent: none, or an older helmd. */
 	subscriptionUsd: Schema.optionalKey(Schema.Finite),
 }).annotate({ identifier: "ThreadUsage" });
 export interface ThreadUsage extends Schema.Schema.Type<typeof ThreadUsage> {}

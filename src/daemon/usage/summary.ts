@@ -71,6 +71,11 @@ export function roleOf(row: OwnedRow): UsageRole {
 	return row.role;
 }
 
+/** The profile whose login made a row's calls when recorded; older rows count under the agent's profile now. */
+export function profileOf(row: OwnedRow, lookup: SummaryLookup): string {
+	return row.profile ?? (row.agentId !== undefined ? lookup.getAgent(row.agentId)?.profile : undefined) ?? "main";
+}
+
 const warnedRoles = new Set<string>();
 /** A role no bucket exists for (a ledger value from an older or newer Helm): counted in the total only, logged once. */
 function warnUnknownRole(role: string): void {
@@ -141,13 +146,10 @@ export function summarize(
 	let first: number | undefined;
 	let classifierCalls = 0;
 
-	// The login the calls ran on when recorded; older rows count under the agent's profile now.
-	const profileOf = (row: OwnedRow): string =>
-		row.profile ?? (row.agentId !== undefined ? lookup.getAgent(row.agentId)?.profile : undefined) ?? "main";
 	const inRange: OwnedRow[] = [];
 	for (const row of rows) {
 		if (params.agentId !== undefined && row.agentId !== params.agentId) continue;
-		if (params.profileId !== undefined && profileOf(row) !== params.profileId) continue;
+		if (params.profileId !== undefined && profileOf(row, lookup) !== params.profileId) continue;
 		const at = hourStart(row.hour);
 		if (Number.isNaN(at)) continue;
 		if (first === undefined || at < first) first = at;
@@ -172,7 +174,7 @@ export function summarize(
 			models.set(row.model, m);
 		}
 		add(m, row);
-		const profileId = profileOf(row);
+		const profileId = profileOf(row, lookup);
 		let ch = profiles.get(profileId);
 		if (!ch) {
 			ch = { profileId, ...emptyUsageTotals() };
@@ -235,7 +237,7 @@ export function summarize(
 	}
 	if ((billings.get("subscription")?.costUsd ?? 0) > 0) {
 		notes.push(
-			"Calls on a subscription login (Claude Pro/Max, ChatGPT) are priced at API rates (API-equivalent); the subscription covers them, so they are not billed.",
+			"Calls on a subscription login (Claude Pro/Max, ChatGPT) are priced at API rates (API-equivalent), which is not a bill. Whether a call drew on the plan's allowance or on extra usage is not known per call.",
 		);
 	}
 	notes.push(

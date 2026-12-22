@@ -62,7 +62,7 @@ export const UsageTotals = MutableStruct({
 	cacheWriteTokens: Schema.Finite,
 	/** Everything at API prices: real spend and the API-equivalent of subscription calls. */
 	costUsd: Schema.Finite,
-	/** Part of `costUsd` covered by a subscription (API-equivalent, not billed). Absent from an older helmd. */
+	/** Part of `costUsd` that ran on a subscription login (API-equivalent dollars, not a bill). Absent from an older helmd. */
 	subscriptionUsd: Schema.optionalKey(Schema.Finite),
 	/** Part of `costUsd` billed at API rates (API keys). Absent from an older helmd. */
 	apiUsd: Schema.optionalKey(Schema.Finite),
@@ -127,7 +127,7 @@ export interface UsageByThread extends Schema.Schema.Type<typeof UsageByThread> 
 export const UsageTrendPoint = MutableStruct({
 	start: Schema.String,
 	costUsd: Schema.Finite,
-	/** Part of `costUsd` covered by a subscription. */
+	/** Part of `costUsd` that ran on a subscription login (API-equivalent). */
 	subscriptionUsd: Schema.optionalKey(Schema.Finite),
 	calls: Schema.Finite,
 }).annotate({ identifier: "UsageTrendPoint" });
@@ -147,6 +147,81 @@ export const UsageSummaryParams = MutableStruct({
 	profileId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "UsageSummaryParams" });
 export interface UsageSummaryParams extends Schema.Schema.Type<typeof UsageSummaryParams> {}
+
+/**
+ * Claude extra usage: credits spent past the plan's limits, as Anthropic reports them for the whole
+ * account and month (it gives no split by call, model or agent). An amount in credits, not proof of
+ * a cash payment, and never added to API-equivalent dollars.
+ */
+export const ExtraUsage = MutableStruct({
+	/** Used this month. Absent when the answer does not say. */
+	usedUsd: Schema.optionalKey(Schema.Finite),
+	/** The monthly limit. Absent: no limit is set. */
+	limitUsd: Schema.optionalKey(Schema.Finite),
+	/** Percent of the limit used; absent without a limit. */
+	utilization: Schema.optionalKey(Schema.Finite),
+	/** `false`: off, so calls past the plan's limits are refused. Absent (an older helmd): on. */
+	enabled: Schema.optionalKey(Schema.Boolean),
+	/** Why it is off, in words ("out of credits"), when Anthropic says. */
+	reason: Schema.optionalKey(Schema.String),
+	/** Anthropic says the monthly limit is reached. */
+	limitReached: Schema.optionalKey(Schema.Boolean),
+	/** ISO 4217 code when it is not USD (the amounts are then in that currency). */
+	currency: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ExtraUsage" });
+export interface ExtraUsage extends Schema.Schema.Type<typeof ExtraUsage> {}
+
+/** Extra usage added on one local day. */
+export const ExtraUsageDay = MutableStruct({
+	/** `YYYY-MM-DD`, helmd's local day. */
+	day: Schema.String,
+	addedUsd: Schema.Finite,
+}).annotate({ identifier: "ExtraUsageDay" });
+export interface ExtraUsageDay extends Schema.Schema.Type<typeof ExtraUsageDay> {}
+
+/** Growth helmd saw only after a gap over midnight (it was down, the login expired, reads failed): the day is not known. */
+export const ExtraUsageGap = MutableStruct({
+	/** ISO: the last read before the growth, and the read that showed it. */
+	from: Schema.String,
+	to: Schema.String,
+	addedUsd: Schema.Finite,
+}).annotate({ identifier: "ExtraUsageGap" });
+export interface ExtraUsageGap extends Schema.Schema.Type<typeof ExtraUsageGap> {}
+
+/** An agent's estimated share of the growth. */
+export const ExtraUsageShare = MutableStruct({
+	/** Absent for Orchestrator and Helm's own calls. */
+	agentId: Schema.optionalKey(Schema.String),
+	name: Schema.String,
+	estimatedUsd: Schema.Finite,
+}).annotate({ identifier: "ExtraUsageShare" });
+export interface ExtraUsageShare extends Schema.Schema.Type<typeof ExtraUsageShare> {}
+
+/** What helmd recorded of one Claude login's extra usage (`src/daemon/usage/extra.ts`), within a summary's range. */
+export const ExtraUsageHistory = MutableStruct({
+	profileId: Schema.String,
+	profileName: Schema.optionalKey(Schema.String),
+	provider: Schema.String,
+	account: Schema.optionalKey(Schema.String),
+	/** The newest state read, and when (ISO). */
+	current: ExtraUsage,
+	asOf: Schema.String,
+	/** ISO: the first read, a baseline. What was used before it has no day. */
+	since: Schema.String,
+	/** Seen added within the range: `days` plus `gaps`. */
+	addedUsd: Schema.Finite,
+	/** Days with growth, oldest first. */
+	days: Schema.mutable(Schema.Array(ExtraUsageDay)),
+	gaps: Schema.mutable(Schema.Array(ExtraUsageGap)),
+	/**
+	 * ESTIMATE: `addedUsd` split by API-equivalent cost over the agents whose calls on this login
+	 * fell in the same hours. Highest first.
+	 */
+	byAgent: Schema.mutable(Schema.Array(ExtraUsageShare)),
+	/** The part that grew while Helm logged no call on this login (the account is used elsewhere too). */
+	unattributedUsd: Schema.Finite,
+}).annotate({ identifier: "ExtraUsageHistory" });
+export interface ExtraUsageHistory extends Schema.Schema.Type<typeof ExtraUsageHistory> {}
 
 export const UsageSummaryResult = MutableStruct({
 	range: UsageRange,
@@ -176,6 +251,11 @@ export const UsageSummaryResult = MutableStruct({
 	 * Orchestrator and the router count under `main`. Absent from an older helmd.
 	 */
 	byProfile: Schema.optionalKey(Schema.mutable(Schema.Array(UsageByProfile))),
+	/**
+	 * Claude extra usage per login, in the range and profile asked for. Credits: not part of any
+	 * total here. Absent with an `agentId` filter, without a recorded login, and from an older helmd.
+	 */
+	extraUsage: Schema.optionalKey(Schema.mutable(Schema.Array(ExtraUsageHistory))),
 	/** The top threads by cost, highest first (`topThreads`). */
 	byThread: Schema.mutable(Schema.Array(UsageByThread)),
 	/** Threads with any usage in the range (`byThread` may be cut short). */
@@ -268,7 +348,7 @@ export const UsageTextOptions = MutableStruct({
 export interface UsageTextOptions extends Schema.Schema.Type<typeof UsageTextOptions> {}
 
 /**
- * "billed at API rates: $1.20 · API-equivalent, covered by subscription: $4.87 · other: $0.10":
+ * "billed at API rates: $1.20 · on a subscription login (API-equivalent): $4.87 · other: $0.10":
  * the split of a summary's cost by how it is paid for. Empty without the split (an older helmd)
  * or without cost.
  */
@@ -277,19 +357,77 @@ export function formatBillingLine(s: UsageSummaryResult): string {
 	const get = (b: UsageBilling): number => s.byBilling?.find((x) => x.billing === b)?.costUsd ?? 0;
 	const parts = [
 		`billed at API rates: ${formatUsd(get("api"))}`,
-		`API-equivalent, covered by subscription: ${formatUsd(get("subscription"))}`,
+		`on a subscription login (API-equivalent): ${formatUsd(get("subscription"))}`,
 	];
 	if (get("other") > 0) parts.push(`other (key from the environment, unknown): ${formatUsd(get("other"))}`);
 	return parts.join(" · ");
 }
 
-/** A short cost for a status line: "$4.10", or "$0.20 API + $3.90 sub" when part is covered by a subscription. */
+/** A short cost for a status line: "$4.10", or "$0.20 API + $3.90 sub" when part ran on a subscription login. */
 export function formatCostSplit(costUsd: number, subscriptionUsd: number | undefined): string {
 	const sub = subscriptionUsd ?? 0;
 	if (sub <= 0) return formatUsd(costUsd);
 	const rest = Math.max(0, costUsd - sub);
 	if (rest < 0.005) return `${formatUsd(sub)} sub`;
 	return `${formatUsd(rest)} API + ${formatUsd(sub)} sub`;
+}
+
+/** An extra-usage amount: "$12.50", or "12.50 EUR" for another currency. */
+export function formatCredits(amount: number, currency?: string): string {
+	return currency === undefined ? formatUsd(amount) : `${amount.toFixed(2)} ${currency}`;
+}
+
+/** "$117.22 this month, no monthly limit", "$12.50 of $50.00 this month", "off (out of credits)". */
+export function formatExtraUsage(x: ExtraUsage): string {
+	const money = (v: number): string => formatCredits(v, x.currency);
+	const used = x.usedUsd === undefined ? undefined : money(x.usedUsd);
+	if (x.enabled === false) {
+		const off = `off${x.reason ? ` (${x.reason})` : ""}`;
+		return used !== undefined && (x.usedUsd ?? 0) > 0 ? `${off}, ${used} used this month` : off;
+	}
+	if (used === undefined) return "on, amount unknown";
+	if (x.limitUsd === undefined) return `${used} this month, no monthly limit`;
+	return `${used} of ${money(x.limitUsd)} this month${x.limitReached ? ", limit reached" : ""}`;
+}
+
+/** "Dec 22 18:44", local time. */
+export function formatLocalTime(iso: string): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return iso;
+	const two = (n: number): string => String(n).padStart(2, "0");
+	const month = d.toLocaleString("en-US", { month: "short" });
+	return `${month} ${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** A summary's extra-usage section, apart from the API-equivalent dollars. Empty without a recorded login. */
+function extraUsageLines(s: UsageSummaryResult): string[] {
+	const logins = s.extraUsage ?? [];
+	if (logins.length === 0) return [];
+	const lines = ["", "Claude extra usage (credits Anthropic reports for the account; not part of the costs above)"];
+	for (const h of logins) {
+		const money = (v: number): string => formatCredits(v, h.current.currency);
+		const who = `${h.profileName ?? h.profileId}${h.account ? ` (${h.account})` : ""}`;
+		lines.push(`  ${who}: ${formatExtraUsage(h.current)}, as of ${formatLocalTime(h.asOf)}`);
+		if (h.addedUsd <= 0) {
+			if (h.current.enabled !== false)
+				lines.push(`    nothing added in this range (recorded since ${formatLocalTime(h.since)})`);
+			continue;
+		}
+		lines.push(`    added in this range: ${money(h.addedUsd)} (recorded since ${formatLocalTime(h.since)})`);
+		for (const d of h.days) lines.push(`      ${padEnd(d.day.slice(5), 6)} ${padStart(money(d.addedUsd), 9)}`);
+		for (const g of h.gaps)
+			lines.push(
+				`      ${money(g.addedUsd)} between ${formatLocalTime(g.from)} and ${formatLocalTime(g.to)} (not read in between, so the day is unknown)`,
+			);
+		lines.push("    estimate by agent (split by API-equivalent cost of calls in the same hours)");
+		for (const a of h.byAgent)
+			lines.push(`      ${padEnd(cut(a.name, 30), 30)} ${padStart(`~${money(a.estimatedUsd)}`, 9)}`);
+		if (h.unattributedUsd > 0)
+			lines.push(
+				`      ${padEnd("unattributed", 30)} ${padStart(`~${money(h.unattributedUsd)}`, 9)}  (no Helm calls then; the account may be used elsewhere)`,
+			);
+	}
+	return lines;
 }
 
 /** A plain-text breakdown of a summary: `helm costs` and Orchestrator's `/costs`. */
@@ -308,7 +446,7 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 	const billing = formatBillingLine(s);
 	if (billing) lines.push(billing);
 	if (t.calls === 0) {
-		lines.push("", "No usage recorded in this range.");
+		lines.push("", "No usage recorded in this range.", ...extraUsageLines(s));
 		return `${lines.join("\n")}\n`;
 	}
 	lines.push("", "By role");
@@ -356,6 +494,7 @@ export function formatUsageSummary(s: UsageSummaryResult, options: UsageTextOpti
 			);
 		}
 	}
+	lines.push(...extraUsageLines(s));
 	const threads = s.byThread.slice(0, options.threads ?? 10);
 	if (threads.length > 0) {
 		lines.push("", `Top threads (${threads.length} of ${s.threadCount})`);
@@ -406,14 +545,8 @@ export const SubscriptionLimits = MutableStruct({
 	error: Schema.optionalKey(Schema.String),
 	/** Active windows, shortest first. */
 	windows: Schema.mutable(Schema.Array(SubscriptionWindow)),
-	/** Pay-as-you-go credits past the plan limits, when enabled. */
-	extraUsage: Schema.optionalKey(
-		MutableStruct({
-			usedUsd: Schema.Finite,
-			limitUsd: Schema.Finite,
-			utilization: Schema.Finite,
-		}),
-	),
+	/** Credits past the plan limits, on or off. Absent when the answer does not mention them (unknown, not $0). */
+	extraUsage: Schema.optionalKey(ExtraUsage),
 	/** When the numbers were fetched (ISO). */
 	fetchedAt: Schema.String,
 }).annotate({ identifier: "SubscriptionLimits" });
@@ -478,10 +611,7 @@ export function formatSubscriptionLimits(r: UsageLimitsResult, now: number = Dat
 				`    ${padEnd(w.label, 16)} ${padStart(`${Math.round(left)}% left`, 9)}  (${Math.round(w.utilization)}% used${reset ? `, resets ${reset}` : ""})`,
 			);
 		}
-		if (l.extraUsage)
-			lines.push(
-				`    ${padEnd("extra usage", 16)} ${formatUsd(l.extraUsage.usedUsd)} of ${formatUsd(l.extraUsage.limitUsd)} this month`,
-			);
+		if (l.extraUsage) lines.push(`    ${padEnd("extra usage", 16)} ${formatExtraUsage(l.extraUsage)}`);
 	}
 	return `${lines.join("\n")}\n`;
 }

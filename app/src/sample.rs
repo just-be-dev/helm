@@ -1710,6 +1710,63 @@ pub fn costs(s: &mut App) {
     }
 }
 
+/// Extra usage in the Costs view: on without a limit and rising (Main), on with a limit and quiet
+/// (Work), off (Personal).
+pub fn costs_extra(s: &mut App) {
+    costs(s);
+    let now = crate::activity::now_ms();
+    let at = |hours: i64| crate::activity::format_iso_ms(now - hours * 3_600_000);
+    let day = |days: i64| at(days * 24)[..10].to_string();
+    let main = json!({ "enabled": true, "usedUsd": 117.22 });
+    let work = json!({ "enabled": true, "usedUsd": 12.5, "limitUsd": 50.0, "utilization": 25.0 });
+    let personal = json!({ "enabled": false, "usedUsd": 0.0, "limitUsd": 100.0, "reason": "out of credits" });
+    if let Some(r) = s.costs.result.as_mut() {
+        r.extra_usage = serde_json::from_value(json!([
+            { "profileId": "main", "profileName": "Main", "provider": "pi-sub-anthropic", "account": "me@example.com", "current": main,
+              "asOf": at(0), "since": at(140), "addedUsd": 9.6,
+              "days": [{ "day": day(4), "addedUsd": 1.1 }, { "day": day(1), "addedUsd": 4.25 }, { "day": day(0), "addedUsd": 2.25 }],
+              "gaps": [{ "from": at(90), "to": at(55), "addedUsd": 2.0 }],
+              "byAgent": [{ "agentId": "board", "name": "Board", "estimatedUsd": 5.4 }, { "agentId": "docs", "name": "Docs", "estimatedUsd": 1.95 },
+                          { "name": "Orchestrator", "estimatedUsd": 0.25 }],
+              "unattributedUsd": 2.0 },
+            { "profileId": "work", "profileName": "Work", "provider": "anthropic", "current": work,
+              "asOf": at(0), "since": at(140), "addedUsd": 0.0, "days": [], "gaps": [], "byAgent": [], "unattributedUsd": 0.0 },
+            { "profileId": "personal", "profileName": "Personal", "provider": "anthropic", "current": personal,
+              "asOf": at(1), "since": at(140), "addedUsd": 0.0, "days": [], "gaps": [], "byAgent": [], "unattributedUsd": 0.0 }
+        ]))
+        .unwrap();
+    }
+    if let Some(l) = s.costs.limits.as_mut() {
+        l.logins[0].extra_usage = serde_json::from_value(work).ok();
+        l.logins[1].extra_usage = serde_json::from_value(main).ok();
+        let mut p = l.logins[1].clone();
+        p.profile_id = "personal".into();
+        p.profile_name = Some("Personal".into());
+        p.account = Some("me@personal.example".into());
+        p.extra_usage = serde_json::from_value(personal).ok();
+        l.logins.push(p);
+    }
+}
+
+/// The two Claude allowance notices in the feed (`usage.notice`).
+pub fn feed_usage_notice(s: &mut App) {
+    use crate::activity::{format_iso_ms, now_ms};
+    feed(s);
+    let event = |secs: i64, seq: u64, text: &str| -> crate::protocol::HelmEvent {
+        serde_json::from_value(json!({ "kind": "usage.notice", "seq": seq, "time": format_iso_ms(now_ms() - secs * 1000), "text": text })).unwrap()
+    };
+    s.on_usage_notice(&event(
+        900,
+        1,
+        "Claude on Personal: weekly allowance used up, extra usage off (out of credits): calls that need it will likely be refused, not charged. Resets Nov 29 22:59.",
+    ));
+    s.on_usage_notice(&event(
+        30,
+        2,
+        "Claude on Main: extra usage is rising, +$2.25 since Nov 25 14:05 (now $117.22 this month, no monthly limit). In credits, as Anthropic reports them.",
+    ));
+}
+
 /// Costs narrowed to the Work profile (`usage.summary` with `profileId`), the dropdown open: the
 /// numbers are Work's alone and the allowance card shows only Work's login.
 pub fn costs_profile(s: &mut App) {

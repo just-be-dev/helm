@@ -38,8 +38,8 @@ unaddressed messages. To package for install outside a checkout: `npm pack`.
 - **It is expensive by default.** Agents and `coding` thread run on Opus 5.5 and keep working
   (and spending) in the background, even with Orchestrator closed. Set cheaper models in
   `~/.helm/config.json` *before* creating agents; see
-  [Models and cost](docs/guide.md#models-and-cost). A Claude subscription login is billed as
-  extra usage.
+  [Models and cost](docs/guide.md#models-and-cost). With a Claude subscription login,
+  usage past the plan's limits can draw on extra usage (credits), if you have it on.
 - **Threads are not sandboxed.** They run model-written shell commands as you, with your full Pi
   setup (extensions, MCP servers), your credentials and Helm's own socket.
 

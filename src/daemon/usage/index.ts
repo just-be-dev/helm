@@ -6,6 +6,9 @@
  * settles, and every few minutes (so Orchestrator turns are recorded even when nobody looks). The first
  * read after the ledger is created backfills everything the session files and the routing log
  * still hold.
+ *
+ * The same interval reads the Claude limits when they are due (`extra.ts`), so extra usage has a
+ * history and its warnings (`usage.notice`) come without a costs view open.
  */
 
 import { invalidParams } from "../../protocol/errors.ts";
@@ -13,6 +16,7 @@ import { isUsageRange } from "../../protocol/usage.ts";
 import { readProfiles } from "../../store/profiles.ts";
 import type { DaemonPlugin } from "../context.ts";
 import { BillingResolver } from "./billing.ts";
+import { ExtraUsageSampler, ExtraUsageStore } from "./extra.ts";
 import { type SourceOwner, UsageLedger } from "./ledger.ts";
 import { type FetchLike, SubscriptionLimitsReader } from "./limits.ts";
 import { summarize } from "./summary.ts";
@@ -31,8 +35,10 @@ export interface UsagePluginOptions {
 	env?: NodeJS.ProcessEnv;
 	/** HTTP for `usage.limits` (tests). Default: global `fetch`. */
 	fetch?: FetchLike;
-	/** Receives the ledger (tests). */
-	onReady?: (ledger: UsageLedger) => void;
+	/** Time source of the limits and extra-usage sampling (tests). Default `Date.now`. */
+	now?: () => number;
+	/** Receives the ledger, and what the interval runs: a scan, then the limit reads that are due (tests). */
+	onReady?: (ledger: UsageLedger, tick: () => Promise<void>) => void;
 }
 
 /**
@@ -79,15 +85,42 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 		const off = ctx.onEvent((event) => {
 			if (event.type === "thread.reply" || event.type === "daemon.started" || event.type === "work.changed") soon();
 		});
-		const intervalMs = options.intervalMs ?? 5 * 60_000;
-		const interval = intervalMs > 0 ? setInterval(scan, intervalMs) : undefined;
-		interval?.unref();
-
+		const now = options.now ?? Date.now;
+		const extra = new ExtraUsageStore(ctx.paths.extraUsage, (message, error) => ctx.log.warn(message, error));
 		const limits = new SubscriptionLimitsReader(ctx.paths, {
 			env,
+			now,
 			onNetworkError: (error) => void ctx.network.report(error),
+			onRead: (read) => {
+				try {
+					for (const notice of extra.record(read)) ctx.publish({ type: "usage.notice", ...notice });
+					sampler.onRead(read);
+				} catch (error) {
+					ctx.log.error("usage: could not record extra usage", error);
+				}
+			},
 			...(options.fetch === undefined ? {} : { fetch: options.fetch }),
 		});
+		const sampler = new ExtraUsageSampler({
+			store: extra,
+			logins: () => limits.logins(),
+			read: (login) => limits.one(login),
+			rows: () => ledger.rows(),
+			lookup: ctx.store,
+			offline: () => ctx.network.status().state === "offline",
+			now,
+		});
+		const tick = async (): Promise<void> => {
+			scan();
+			try {
+				await sampler.tick();
+			} catch (error) {
+				ctx.log.error("usage: could not sample extra usage", error);
+			}
+		};
+		const intervalMs = options.intervalMs ?? 5 * 60_000;
+		const interval = intervalMs > 0 ? setInterval(() => void tick(), intervalMs) : undefined;
+		interval?.unref();
 		ctx.handlers.register("usage.limits", async (params) => {
 			const p = params ?? {};
 			if (p.refresh !== undefined && typeof p.refresh !== "boolean") throw invalidParams("refresh must be a boolean");
@@ -103,20 +136,30 @@ export function usagePlugin(options: UsagePluginOptions = {}): DaemonPlugin {
 			if (p.profileId !== undefined && typeof p.profileId !== "string")
 				throw invalidParams("profileId must be a string");
 			scan();
-			const result = summarize(ledger.rows(), ctx.store, p);
+			const result = summarize(ledger.rows(), ctx.store, p, now());
 			const names = new Map(readProfiles(ctx.paths).profiles.map((c) => [c.id, c.name]));
 			for (const row of result.byProfile ?? []) {
 				const name = names.get(row.profileId);
 				if (name) row.name = name;
 			}
+			if (p.agentId === undefined) {
+				const range = { range: result.range, ...(p.profileId === undefined ? {} : { profileId: p.profileId }) };
+				const history = extra.history(ledger.rows(), ctx.store, range, now());
+				for (const h of history) {
+					const name = names.get(h.profileId);
+					if (name) h.profileName = name;
+				}
+				if (history.length > 0) result.extraUsage = history;
+			}
 			return result;
 		});
-		options.onReady?.(ledger);
+		options.onReady?.(ledger, tick);
 		return () => {
 			off();
 			if (timer) clearTimeout(timer);
 			if (interval) clearInterval(interval);
 			scan();
+			extra.flush();
 		};
 	};
 }

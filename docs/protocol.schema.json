@@ -5622,6 +5622,7 @@
 				"lease.changed",
 				"dev.reload",
 				"dev.update",
+				"usage.notice",
 				"work.changed",
 				"review.changed",
 				"network.changed",
@@ -9351,6 +9352,151 @@
 			],
 			"additionalProperties": true
 		},
+		"ExtraUsage": {
+			"type": "object",
+			"properties": {
+				"usedUsd": {
+					"type": "number"
+				},
+				"limitUsd": {
+					"type": "number"
+				},
+				"utilization": {
+					"type": "number"
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"reason": {
+					"type": "string"
+				},
+				"limitReached": {
+					"type": "boolean"
+				},
+				"currency": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": true
+		},
+		"ExtraUsageDay": {
+			"type": "object",
+			"properties": {
+				"day": {
+					"type": "string"
+				},
+				"addedUsd": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"day",
+				"addedUsd"
+			],
+			"additionalProperties": true
+		},
+		"ExtraUsageGap": {
+			"type": "object",
+			"properties": {
+				"from": {
+					"type": "string"
+				},
+				"to": {
+					"type": "string"
+				},
+				"addedUsd": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"from",
+				"to",
+				"addedUsd"
+			],
+			"additionalProperties": true
+		},
+		"ExtraUsageShare": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"estimatedUsd": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"name",
+				"estimatedUsd"
+			],
+			"additionalProperties": true
+		},
+		"ExtraUsageHistory": {
+			"type": "object",
+			"properties": {
+				"profileId": {
+					"type": "string"
+				},
+				"profileName": {
+					"type": "string"
+				},
+				"provider": {
+					"type": "string"
+				},
+				"account": {
+					"type": "string"
+				},
+				"current": {
+					"$ref": "#/$defs/ExtraUsage"
+				},
+				"asOf": {
+					"type": "string"
+				},
+				"since": {
+					"type": "string"
+				},
+				"addedUsd": {
+					"type": "number"
+				},
+				"days": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ExtraUsageDay"
+					}
+				},
+				"gaps": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ExtraUsageGap"
+					}
+				},
+				"byAgent": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ExtraUsageShare"
+					}
+				},
+				"unattributedUsd": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"profileId",
+				"provider",
+				"current",
+				"asOf",
+				"since",
+				"addedUsd",
+				"days",
+				"gaps",
+				"byAgent",
+				"unattributedUsd"
+			],
+			"additionalProperties": true
+		},
 		"UsageByThread": {
 			"type": "object",
 			"properties": {
@@ -9499,6 +9645,12 @@
 						"$ref": "#/$defs/UsageByProfile"
 					}
 				},
+				"extraUsage": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ExtraUsageHistory"
+					}
+				},
 				"byThread": {
 					"type": "array",
 					"items": {
@@ -9619,24 +9771,7 @@
 					}
 				},
 				"extraUsage": {
-					"type": "object",
-					"properties": {
-						"usedUsd": {
-							"type": "number"
-						},
-						"limitUsd": {
-							"type": "number"
-						},
-						"utilization": {
-							"type": "number"
-						}
-					},
-					"required": [
-						"usedUsd",
-						"limitUsd",
-						"utilization"
-					],
-					"additionalProperties": true
+					"$ref": "#/$defs/ExtraUsage"
 				},
 				"fetchedAt": {
 					"type": "string"
@@ -17812,6 +17947,55 @@
 			],
 			"additionalProperties": true
 		},
+		"UsageNoticeEvent": {
+			"type": "object",
+			"properties": {
+				"seq": {
+					"type": "number"
+				},
+				"time": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"threadId": {
+					"type": "string"
+				},
+				"type": {
+					"type": "string",
+					"enum": [
+						"usage.notice"
+					]
+				},
+				"notice": {
+					"type": "string",
+					"enum": [
+						"allowance_out",
+						"extra_usage_rising"
+					]
+				},
+				"profileId": {
+					"type": "string"
+				},
+				"provider": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"seq",
+				"time",
+				"type",
+				"notice",
+				"profileId",
+				"provider",
+				"text"
+			],
+			"additionalProperties": true
+		},
 		"WorkChangedEvent": {
 			"type": "object",
 			"properties": {
@@ -18435,6 +18619,9 @@
 				},
 				{
 					"$ref": "#/$defs/DevUpdateEvent"
+				},
+				{
+					"$ref": "#/$defs/UsageNoticeEvent"
 				},
 				{
 					"$ref": "#/$defs/WorkChangedEvent"

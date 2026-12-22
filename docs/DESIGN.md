@@ -122,6 +122,7 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   routing.jsonl             routing decisions and corrections (compacted)
   events.1.jsonl, routing.1.jsonl   what the last compaction moved out (WP9)
   usage.jsonl               the usage ledger: spend per source, hour, model and kind (see helmd API, Usage)
+  extra-usage.json          Claude extra usage per login: when it grew (see helmd API, Extra usage)
   run/helm.sock             JSON-RPC socket, mode 0600 (run/ is 0700, HELM_HOME itself 0700); under a
                             HELM_HOME too long for a socket path: /tmp/helm-<uid>/<hash>.sock
   run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log (run/helmd.1.log: previous part)
@@ -2704,7 +2705,8 @@ no stored credential (an environment variable, models.json). The tag is the ledg
 field; rows written before it are resolved when read. Summaries carry `total.subscriptionUsd`,
 `total.apiUsd`, `subscriptionUsd`/`apiUsd` on each breakdown row, `byBilling`, and
 `subscriptionUsd` per trend point. Subscription cost is the API-equivalent price (Pi's table),
-shown as "API-equivalent, covered by subscription" and not real spend. `Thread.usage` keeps
+shown as "on a subscription login (API-equivalent)": not a bill, and no claim that the plan covered
+it, since no call says whether it drew on the plan or on extra usage. `Thread.usage` keeps
 `subscriptionUsd` the same way (the supervisor asks the same resolver per run), so status lines
 read "$0.20 API + $3.90 sub".
 
@@ -2718,6 +2720,27 @@ undocumented endpoint Claude Code's `/usage` reads. Each login answers `windows`
 past its expiry is reported `expired` (helmd never refreshes it: that would rotate Pi's refresh
 token) and nothing is sent. Tokens never leave helmd. `helm costs`, `/costs`, `helm doctor` and
 the Costs view show it; an older helmd without the method shows costs only.
+
+*Extra usage:* the same Claude answer has `extra_usage`, the credits used past the plan's limits this
+month, for the whole account. `ExtraUsage` keeps `enabled`, `usedUsd`, `limitUsd` (absent: no
+monthly limit, not $0), `limitReached` and `reason` (why it is off). It is credits, not cash paid,
+and never summed with API-equivalent dollars. `ExtraUsageStore` (`src/daemon/usage/extra.ts`) takes
+every read, whoever asked, and keeps per login (profile, provider, account) in
+`extra-usage.json`, on this machine only:
+- The first read is a baseline. Growth is a rise between two reads; it counts on its local day
+  unless the reads lie on different days and over 90 minutes apart, which is a `gap`.
+- A smaller amount in a new month is a new period and what it already shows is growth; within a
+  month it is a correction and only the next baseline.
+- `usage.summary` without `agentId` returns `extraUsage` (`ExtraUsageHistory` per login: current
+  state, `days`, `gaps`, and the estimate `byAgent` with `unattributedUsd`). The estimate splits each
+  rise by API-equivalent cost over the subscription rows of that login in the rise's hours; a rise
+  with none is unattributed.
+- `usage.notice` (event; one inline warning in Orchestrator and the app, none in a hosted session)
+  says `allowance_out` once per weekly window and reset, and `extra_usage_rising` once per episode
+  (six hours without growth end one). What was told is saved before the event goes out.
+- `ExtraUsageSampler` runs on the ledger's five-minute interval and reads a login when nobody else
+  did for 10 minutes and Helm made calls on it since, or for an hour while its extra usage is on.
+  Not offline, and not with an expired token.
 
 Not counted: a background summary discarded before the extension saved it (a session switch or
 stop mid-summary), the classifier's cost (no provider reports it to the router), and anything Pi

@@ -4,8 +4,9 @@
 //! opens its pane.
 //!
 //! Spend is split by how it is paid for: calls on a subscription login (Claude Pro/Max) are
-//! priced at API rates but covered by the subscription ("API-equivalent"), calls on an API key
-//! are real spend. A card per subscription login (Claude, ChatGPT) shows how much of its 5-hour and weekly
+//! priced at API rates ("API-equivalent", not a bill), calls on an API key are real spend. What
+//! Claude took past the plan's limits (extra usage, credits) has its own card and is never added in.
+//! A card per subscription login (Claude, ChatGPT) shows how much of its 5-hour and weekly
 //! allowance is left (`usage.limits`).
 //!
 //! helmd reads the numbers out of every Pi session file (threads and Orchestrator) into its usage
@@ -18,7 +19,9 @@ use rune_kit::{Cell, Kit, SegmentedControl, Select, SortDir, Table, TableColumn,
 use serde_json::json;
 
 use crate::client::{RpcError, codes};
-use crate::protocol::{SubscriptionLimits, UsageByAgent, UsageByThread, UsageLimitsResult, UsageSummaryResult, UsageTotals};
+use crate::protocol::{
+    ExtraUsage, ExtraUsageHistory, SubscriptionLimits, UsageByAgent, UsageByThread, UsageLimitsResult, UsageSummaryResult, UsageTotals,
+};
 use crate::state::{App, View};
 
 /// The ranges `usage.summary` takes, with their labels.
@@ -310,7 +313,7 @@ pub fn reset_in(resets_at: Option<&str>, now_ms: i64) -> String {
 /// What a billing mode is, in words: its name and what it means.
 pub fn billing_words(mode: &str) -> (&'static str, &'static str) {
     match mode {
-        "subscription" => ("subscription", "API-equivalent, covered by subscription"),
+        "subscription" => ("subscription login", "API-equivalent, not a bill"),
         "api" => ("API key", "billed at API rates"),
         _ => ("other", "key from the environment or unknown"),
     }
@@ -505,7 +508,7 @@ fn headline(s: &App, k: &Kit, r: &UsageSummaryResult) -> El {
     head.child(stats.mt(6.0))
 }
 
-/// "$0.40 billed at API rates · $4.87 API-equivalent, covered by subscription".
+/// "$0.40 billed at API rates · $4.87 on a subscription login (API-equivalent)".
 fn billing_line(k: &Kit, r: &UsageSummaryResult) -> El {
     let cost = |m: &str| r.billing(m).map_or(0.0, |t| t.cost_usd);
     let stat = |key: &str, value: f64, what: &str, help: &str| {
@@ -527,8 +530,8 @@ fn billing_line(k: &Kit, r: &UsageSummaryResult) -> El {
         .child(stat(
             "costs-subscription",
             cost("subscription"),
-            "API-equivalent, covered by subscription",
-            "Calls on a subscription login (Claude Pro/Max), priced at API rates; the subscription covers them",
+            "on a subscription login (API-equivalent)",
+            "Calls on a subscription login (Claude Pro/Max), priced at API rates. Not a bill: whether a call drew on the plan or on extra usage is not known",
         ));
     if cost("other") > 0.0 {
         line = line.child(stat("costs-other", cost("other"), "other", "Calls whose credential Helm cannot tell (a key from the environment)"));
@@ -620,9 +623,116 @@ fn limits_card(k: &Kit, limits: &UsageLimitsResult, now_ms: i64) -> El {
             );
         }
         if let Some(x) = &l.extra_usage {
-            login = login
-                .child(text(format!("extra usage: {} of {} this month", usd(x.used_usd), usd(x.limit_usd))).font(k.ty.small).color(k.c.text_faint));
+            login = login.child(text(format!("extra usage: {}", extra_words(x))).font(k.ty.small).color(k.c.text_faint));
         }
+        c = c.child(login);
+    }
+    c
+}
+
+/// An extra-usage amount: "$12.50", or "12.50 EUR" for another currency.
+fn credits(v: f64, currency: Option<&str>) -> String {
+    currency.map_or_else(|| usd(v), |c| format!("{v:.2} {c}"))
+}
+
+/// "$117.22 this month, no monthly limit", "$12.50 of $50.00 this month", "off (out of credits)".
+pub fn extra_words(x: &ExtraUsage) -> String {
+    let money = |v: f64| credits(v, x.currency.as_deref());
+    if x.enabled == Some(false) {
+        let off = x.reason.as_ref().map_or_else(|| "off".to_string(), |r| format!("off ({r})"));
+        return match x.used_usd {
+            Some(v) if v > 0.0 => format!("{off}, {} used this month", money(v)),
+            _ => off,
+        };
+    }
+    match (x.used_usd, x.limit_usd) {
+        (None, _) => "on, amount unknown".into(),
+        (Some(v), None) => format!("{} this month, no monthly limit", money(v)),
+        (Some(v), Some(l)) => format!("{} of {} this month{}", money(v), money(l), if x.limit_reached { ", limit reached" } else { "" }),
+    }
+}
+
+/// "Nov 24 14:05", local time.
+fn local_time(iso: &str, offset: i64) -> String {
+    let Some(ms) = crate::activity::parse_iso_ms(iso) else { return iso.to_string() };
+    let local = crate::activity::format_iso_ms(ms + offset * 1000);
+    format!("{} {}", point_label(local.get(..10).unwrap_or("")), crate::feed::clock(iso, offset))
+}
+
+/// "Board ~$2.50 · unattributed ~$1.00": who drove the growth, an estimate.
+pub fn extra_estimate(h: &ExtraUsageHistory) -> String {
+    let money = |v: f64| credits(v, h.current.currency.as_deref());
+    let mut parts: Vec<String> = h.by_agent.iter().map(|a| format!("{} ~{}", a.name, money(a.estimated_usd))).collect();
+    if h.unattributed_usd > 0.0 {
+        parts.push(format!("unattributed ~{}", money(h.unattributed_usd)));
+    }
+    parts.join(" · ")
+}
+
+/// Days listed per login; earlier ones are summed in one line.
+const EXTRA_DAYS: usize = 10;
+
+/// Claude extra usage per login: this month's total and what was added per day in the range.
+/// Credits, so it stands apart from the API-equivalent dollars.
+fn extra_card(k: &Kit, logins: &[ExtraUsageHistory], offset: i64) -> El {
+    let faint = |t: String| text(t).font(k.ty.small).color(k.c.text_faint);
+    let mut c = card(k, "costs-extra").child(
+        col()
+            .w_full()
+            .gap(2.0)
+            .child(label(k, "Claude extra usage"))
+            .child(faint("Credits Anthropic reports for the account, not part of the costs on this page".into()).wrap_anywhere()),
+    );
+    for (i, h) in logins.iter().enumerate() {
+        let money = |v: f64| credits(v, h.current.currency.as_deref());
+        let name = h.profile_name.as_deref().unwrap_or(&h.profile_id);
+        let who = h.account.as_ref().map_or_else(|| name.to_string(), |a| format!("{name} · {a}"));
+        let mut login = col().key(format!("extra-{i}")).w_full().gap(5.0).child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .help(format!("Read {}, recorded since {}", local_time(&h.as_of, offset), local_time(&h.since, offset)))
+                .child(text(who).font(k.ty.ui_medium).color(k.c.text_base).truncate().grow(1.0).shrink())
+                .child(crate::ui::line(text(extra_words(&h.current)).font(k.ty.small).color(k.c.text_muted))),
+        );
+        if h.added_usd <= 0.0 {
+            if h.current.enabled != Some(false) {
+                login = login.child(faint(format!("nothing added in this range (recorded since {})", local_time(&h.since, offset))));
+            }
+            c = c.child(login);
+            continue;
+        }
+        login = login.child(faint(format!("{} added in this range (recorded since {})", money(h.added_usd), local_time(&h.since, offset))));
+        let max = h.days.iter().map(|d| d.added_usd).fold(0.0, f64::max);
+        let (earlier, shown) = h.days.split_at(h.days.len().saturating_sub(EXTRA_DAYS));
+        if !earlier.is_empty() {
+            let sum: f64 = earlier.iter().map(|d| d.added_usd).sum();
+            login = login.child(faint(format!("{} on {} earlier days", money(sum), earlier.len())));
+        }
+        for d in shown {
+            login = login.child(
+                row()
+                    .key(format!("extra-{i}-{}", d.day))
+                    .w_full()
+                    .gap(12.0)
+                    .center_y()
+                    .child(faint(point_label(&d.day)).w(56.0).shrink())
+                    .child(col().grow(1.0).child(share_bar(k, if max > 0.0 { d.added_usd / max } else { 0.0 }, palette(k, 2))))
+                    .child(text(format!("+{}", money(d.added_usd))).font(k.ty.small).color(k.c.text_base).w(72.0).shrink().align(Align::End)),
+            );
+        }
+        for g in &h.gaps {
+            let (from, to) = (local_time(&g.from, offset), local_time(&g.to, offset));
+            login = login
+                .child(faint(format!("+{} between {from} and {to}: not read in between, so the day is unknown", money(g.added_usd))).wrap_anywhere());
+        }
+        login = login.child(
+            faint(format!("Estimate by agent: {}", extra_estimate(h)))
+                .key(format!("extra-{i}-estimate"))
+                .wrap_anywhere()
+                .help("The growth split by API-equivalent cost of the calls on this login in the same hours. Unattributed: Helm made no such calls then, so the account was probably used elsewhere"),
+        );
         c = c.child(login);
     }
     c
@@ -639,7 +749,7 @@ fn trend_chart(k: &Kit, r: &UsageSummaryResult) -> El {
         let h = if max > 0.0 { (p.cost_usd / max * CHART_H as f64) as f32 } else { 0.0 };
         let tip = if p.subscription_usd.unwrap_or(0.0) > 0.0 {
             format!(
-                "{}: {} ({} covered by subscription) · {} calls",
+                "{}: {} ({} on a subscription login) · {} calls",
                 point_label(&p.start),
                 usd(p.cost_usd),
                 usd(p.subscription_usd.unwrap_or(0.0)),
@@ -899,6 +1009,9 @@ pub fn costs_pane(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             if let Some(limits) = s.costs.limits.as_ref().map(|l| limits_for(l, s.costs.profile.as_deref())).filter(|l| !l.logins.is_empty()) {
                 body = body.child(limits_card(k, &limits, crate::activity::now_ms()));
             }
+            if !r.extra_usage.is_empty() {
+                body = body.child(extra_card(k, &r.extra_usage, crate::feed::local_offset()));
+            }
             if r.total.calls == 0 {
                 body = body.child(text("Nothing was spent in this range.").font(k.ty.ui).color(k.c.text_muted));
             } else {
@@ -1069,7 +1182,7 @@ mod tests {
         assert_eq!(s.total.subscription_usd, Some(4.6));
         assert_eq!(s.billing("api").map(|t| t.cost_usd), Some(0.4));
         assert_eq!(s.billing("subscription").map(|t| t.calls), Some(2));
-        assert_eq!(billing_words("subscription").1, "API-equivalent, covered by subscription");
+        assert_eq!(billing_words("subscription").1, "API-equivalent, not a bill");
         let old: UsageSummaryResult = serde_json::from_value(json!({ "range": "7d", "total": { "costUsd": 1.0 } })).unwrap();
         assert!(old.by_billing.is_empty() && old.billing("api").is_none(), "an older helmd has no split");
 
@@ -1097,6 +1210,22 @@ mod tests {
         app.costs.apply(s);
         app.costs.limits = Some(limits);
         let _ = costs_pane(&app, k, &mut Vec::new());
+    }
+
+    #[test]
+    fn extra_usage_says_no_limit_and_off_and_labels_the_estimate() {
+        let x = |v: serde_json::Value| extra_words(&serde_json::from_value(v).unwrap());
+        assert_eq!(x(json!({ "enabled": true, "usedUsd": 117.22 })), "$117.22 this month, no monthly limit");
+        assert_eq!(x(json!({ "enabled": true, "usedUsd": 50, "limitUsd": 50, "limitReached": true })), "$50.00 of $50.00 this month, limit reached");
+        assert_eq!(x(json!({ "enabled": true, "usedUsd": 1, "limitUsd": 0 })), "$1.00 of $0 this month");
+        assert_eq!(x(json!({ "enabled": false, "usedUsd": 0, "limitUsd": 100, "reason": "out of credits" })), "off (out of credits)");
+        assert_eq!(x(json!({ "enabled": false, "usedUsd": 3 })), "off, $3.00 used this month");
+        assert_eq!(x(json!({ "enabled": true })), "on, amount unknown");
+        assert_eq!(x(json!({ "usedUsd": 2.0, "limitUsd": 5.0 })), "$2.00 of $5.00 this month", "an older helmd: on");
+        let h: ExtraUsageHistory =
+            serde_json::from_value(json!({ "byAgent": [{ "agentId": "b", "name": "Board", "estimatedUsd": 2.5 }], "unattributedUsd": 1.0 })).unwrap();
+        assert_eq!(extra_estimate(&h), "Board ~$2.50 · unattributed ~$1.00");
+        assert_eq!(local_time("2026-11-24T23:30:00.000Z", 3600), "Nov 25 00:30");
     }
 
     #[test]

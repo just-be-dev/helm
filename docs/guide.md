@@ -1523,9 +1523,9 @@ Things to know:
   status` and `daemon stop` never do.
 - `usage` counts turns and tokens of **agents and thread only**, as its label says. Orchestrator's
   own turns (Pi's footer in Orchestrator shows them) and the classifier calls are not included.
-  The dollar figure is the sum of the cost Pi reports per message, at API prices. Under an
-  Anthropic subscription login Pi reports the same prices (checked: the last end-to-end run
-  showed $0.53 there), and per Pi's warning that is what extra usage bills.
+  The dollar figure is the sum of the cost Pi reports per message, at API prices. Under a
+  subscription login Pi reports the same prices (checked: the last end-to-end run showed $0.53
+  there), but there they are API-equivalent dollars, not a bill.
 - **Words that look like options.** `helm send` reads its options before the message or after
   all of it (`helm send api --wait fix it`, `helm send api fix it --wait`), never in the middle.
   A message with a word starting with `-` inside it (`helm send api fix the -n 5 case`) is
@@ -1817,6 +1817,25 @@ Real projects have bigger prompts and longer thread runs. Token counts from the 
   that shrink a thread's context (Pi's own and Helm's [background ones](#compaction), whichever
   thread they were for); **summary** the [recent work](#recent-work) summaries; **classifier** the router's classifier calls, which report no cost, so
   they show as a count of calls at $0.
+- **Claude extra usage:** the credits Anthropic takes once a plan's limits are used up, for a
+  login that has extra usage on. The Costs view and `helm costs` show it per login, apart from the
+  costs above: these are credits as Anthropic reports them, never added to the API-equivalent
+  dollars, and not necessarily money you paid (credits can be free or prepaid).
+  - **State:** "$117.22 this month, no monthly limit", "$12.50 of $50.00 this month", "off (out of
+    credits)". `helm doctor` prints it too.
+  - **Per day:** Anthropic only gives a running total for the month, so Helm records when it grows,
+    in `~/.helm/extra-usage.json`, on this machine only. Nothing is known from before the first
+    read. Growth while Helm was not reading (helmd stopped, the login expired) is shown as an
+    amount between two times, not put on a day.
+  - **Estimate by agent:** Anthropic does not say which calls used credits. Helm splits the growth
+    by the API-equivalent cost of the calls on that login in the same hours. Growth with no such
+    calls is "unattributed": the account was probably used elsewhere, such as in Claude Code.
+  - **Notices:** one line in Orchestrator when a weekly allowance runs out (once per weekly reset)
+    and when extra usage starts rising (again only after six hours without growth). With extra
+    usage off, it says calls will likely be refused, not charged.
+  - helmd reads the limits every 10 minutes while Helm makes calls on a login, hourly while its
+    extra usage is on, and otherwise only when a view asks. It never refreshes a login, so nothing
+    is recorded while one is expired.
 - **How it is counted.** helmd reads the usage Pi writes into every session file (each assistant
   message's tokens and cost by Pi's price table, each compaction summary's) into its usage
   ledger, `~/.helm/usage.jsonl`, which keeps the numbers after a session file is gone or a log is
@@ -1858,11 +1877,16 @@ In rough order of impact:
 5. **Be careful with agent schedules.** A "check every 10 minutes" schedule (the shortest
    allowed) is an agent model call every 10 minutes, whether or not you have Orchestrator open, up
    to 20 schedules per agent.
-6. **A subscription is billed as extra usage.** With Pi logged in to Anthropic through a Claude
-   subscription, Pi warns that "third-party harness usage draws from extra usage and is billed
-   per token, not your Claude plan limits". Helm's threads count. Set a limit for extra usage
-   (<https://claude.ai/settings/usage>) before leaving agents working unattended, and read
-   `$` figures as real spend.
+6. **Set a limit for Claude extra usage.** Pi warns that "third-party harness usage draws from extra
+   usage and is billed per token, not your Claude plan limits". Helm cannot see which of the two a
+   call used: Anthropic reports the plan's windows and the month's extra usage for the whole
+   account, not per call. What we saw on one login with extra usage on (December 2026): the plan's
+   windows rose with Helm's calls while the extra-usage total stayed flat, so extra usage seems to
+   start only once a window is used up. That is an observation, not a promise. So read `$` figures for a subscription login as API-equivalent, and look
+   at **Claude extra usage** in the Costs view or `helm costs` for the credits really used. With
+   extra usage on, set a monthly limit (<https://claude.ai/settings/usage>) before leaving agents
+   working unattended; "no monthly limit" there means nothing stops it but your credits. With it
+   off, calls past the plan's limits are likely refused.
 7. **A smaller agent model.** Haiku 4.5 as an agent is cheap but was weaker in the live runs:
    before the prompt changes it answered a thread question you had reserved for yourself, wrote
    long report-style replies, and twice let a brief send a thread into your checkout. After
@@ -2903,6 +2927,7 @@ writes; you can read any of it, and hand-edit the Drive Markdown files.
   routing.jsonl             routing decisions and /reroute corrections
   routing.1.jsonl           older routing records
   usage.jsonl               the usage ledger: spend by source, hour, model and kind (helm costs, the app's Costs)
+  extra-usage.json          when each Claude login's extra usage grew, as seen from this machine
   run/helm.sock             the JSON-RPC socket, mode 0600
   run/helmd.pid             single-instance lock
   run/helmd.log             helmd's log (what `helm daemon logs` shows); helmd.1.log the previous part
