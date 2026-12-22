@@ -408,7 +408,9 @@ fn asking_on_a_card_sends_only_the_question_and_keeps_the_drafts() {
     assert!(rt.state.artifacts.panel.as_ref().unwrap().notes.drafts().any(|c| c.id == "c1"), "the comment is still a draft");
 
     let card = format!("comment-{}", wire["id"].as_str().unwrap());
-    let drawn = |rt: &Runtime<App>, what: &str| rt.elements().into_iter().any(|e| e.path.contains(&format!("/decision-notify/{card}/")) && e.path.contains(what));
+    let drawn = |rt: &Runtime<App>, what: &str| {
+        rt.elements().into_iter().any(|e| e.path.contains(&format!("/decision-notify/{card}/")) && e.path.contains(what))
+    };
     assert!(drawn(&rt, &format!("{card}-waiting")), "it waits in the card");
     rt.update({
         let mut c = saved.clone();
