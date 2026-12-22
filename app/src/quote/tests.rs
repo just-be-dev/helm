@@ -59,8 +59,7 @@ fn comment(rt: &mut Runtime<App>, source: &str, note: &str) -> String {
         .elements()
         .into_iter()
         .filter(|e| e.path.split('/').any(|p| p == source))
-        .filter(|e| e.path.contains("/b") && !e.path.contains("#link") && e.text.as_ref().is_some_and(|t| t.len() > 20 && t.is_char_boundary(12)))
-        .next_back()
+        .rfind(|e| e.path.contains("/b") && !e.path.contains("#link") && e.text.as_ref().is_some_and(|t| t.len() > 20 && t.is_char_boundary(12)))
         .unwrap_or_else(|| panic!("no text in {source}"));
     let path = el.path.clone();
     rt.update(move |_, tx| tx.select_text(path.clone(), 0..12));
