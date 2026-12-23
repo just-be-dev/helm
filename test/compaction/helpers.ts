@@ -168,6 +168,7 @@ export function sessionWithModel(reply: () => string = () => templateSummary()):
 	const out = Object.assign(session, {
 		modelRegistry: {
 			find: (_provider: string, id: string) => model(id),
+			hasConfiguredAuth: () => true,
 			complete: async () => {
 				out.summaryCalls++;
 				return {

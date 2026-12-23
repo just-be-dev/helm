@@ -12,13 +12,18 @@ import type { CliIO } from "../../src/cli/io.ts";
 import { runCli } from "../../src/cli/main.ts";
 import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import type { DaemonPlugin } from "../../src/daemon/context.ts";
 import { profilesPlugin } from "../../src/daemon/profiles/index.ts";
+import { authHealthFor } from "../../src/daemon/profiles/auth-health.ts";
 import { supervisorPlugin } from "../../src/daemon/supervisor/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ensureMachine } from "../../src/store/machine.ts";
 import { ErrorCode, type HelmError, type HelmEvent } from "../../src/protocol/index.ts";
+import type { ModelRef } from "../../src/protocol/model.ts";
 import { METHOD_ROLES } from "../../src/protocol/methods.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { workPlugin } from "../../src/daemon/work/index.ts";
+import type { ModelCall } from "../../src/daemon/work/summarize.ts";
 
 // Fake values only; none of these is a real credential.
 const KEY = "sk-ant-FAKE-profile-1111";
@@ -47,6 +52,23 @@ describe("profiles: helmd", () => {
 	const clients: HelmClient[] = [];
 	const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
 
+	const start = async (plugins: DaemonPlugin[] = []): Promise<void> => {
+		const logger = createMemoryLogger();
+		logs = logger.lines;
+		daemon = await startDaemon({
+			home,
+			env: testEnv(home),
+			plugins: [
+				supervisorPlugin({ extensionPath: null }),
+				profilesPlugin({ env: { PI_CODING_AGENT_DIR: agentDir }, watchMs: 50 }),
+				...plugins,
+			],
+			logger,
+			piChildFactory: world.factory,
+			disposeTimeoutMs: 5000,
+		});
+	};
+
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome("helm-ch-"));
 		agentDir = join(home, "pi-agent");
@@ -56,19 +78,7 @@ describe("profiles: helmd", () => {
 		// The supervisor resolves Pi's shared agent directory from its own environment.
 		process.env.PI_CODING_AGENT_DIR = agentDir;
 		world = new FakePiWorld();
-		const logger = createMemoryLogger();
-		logs = logger.lines;
-		daemon = await startDaemon({
-			home,
-			env: testEnv(home),
-			plugins: [
-				supervisorPlugin({ extensionPath: null }),
-				profilesPlugin({ env: { PI_CODING_AGENT_DIR: agentDir }, watchMs: 50 }),
-			],
-			logger,
-			piChildFactory: world.factory,
-			disposeTimeoutMs: 5000,
-		});
+		await start();
 	});
 	afterEach(async () => {
 		for (const c of clients.splice(0)) await c.close().catch(() => undefined);
@@ -243,6 +253,123 @@ describe("profiles: helmd", () => {
 		await cli.request("agent.send", { agentId: agent.id, text: "again" });
 		await waitFor(() => world.children.length === 1);
 		assert.equal(world.children[0]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "warp"));
+	});
+
+	describe("a login problem lasts as long as something on the profile uses the provider", () => {
+		const SUB = { provider: "pi-sub-anthropic", id: "claude-opus-5-5" };
+		const OWN = { provider: "anthropic", id: "claude-sonnet-5-6" };
+		const problems = async (cli: HelmClient) =>
+			(await cli.request("profile.list", {})).profiles.find((p) => p.id === "warp")?.authProblems;
+
+		/** Agent `w` on Warp (an anthropic login only), its own model and `threadModels` as given, failed on SUB. */
+		const failed = async (coding: ModelRef): Promise<HelmClient> => {
+			const cli = await connect();
+			await cli.request("profile.create", { name: "Warp" });
+			await cli.request("profile.setCredentials", { profileId: "warp", set: { anthropic: KEY } });
+			await cli.request("agent.create", {
+				name: "W",
+				purpose: "p",
+				profile: "warp",
+				model: SUB,
+				threadModels: { coding, simple: OWN, trivial: OWN },
+				firstMessage: "hi",
+			});
+			await waitFor(async () => ((await problems(cli))?.length ?? 0) === 1);
+			return cli;
+		};
+
+		it("switching the model clears it, and clients hear so", async () => {
+			const cli = await failed(OWN);
+			const [problem] = (await problems(cli)) ?? [];
+			assert.equal(problem?.provider, "pi-sub-anthropic");
+			assert.deepEqual(problem?.users, ["w"]);
+			let told = 0;
+			daemon?.ctx.onEvent((e) => {
+				if (e.type === "settings.changed" && e.fields.includes("profile:warp")) told++;
+			});
+			await cli.request("agent.update", { agentId: "w", patch: { model: OWN } });
+			assert.equal(await problems(cli), undefined);
+			assert.equal(told, 1);
+		});
+
+		it("moving the agent to another profile clears it", async () => {
+			const cli = await failed(SUB);
+			await cli.request("agent.update", { agentId: "w", patch: { profile: "main" } });
+			assert.equal(await problems(cli), undefined);
+		});
+
+		it("it stays while a thread default or the thread model list names the provider, and says which", async () => {
+			const cli = await failed(SUB);
+			await cli.request("agent.update", {
+				agentId: "w",
+				patch: { model: OWN, threadAllowed: [{ model: SUB }] },
+			});
+			assert.deepEqual((await problems(cli))?.[0]?.users, ["w thread defaults (coding)", "w thread model list"]);
+			await cli.request("agent.update", { agentId: "w", patch: { threadModels: { coding: OWN } } });
+			assert.deepEqual((await problems(cli))?.[0]?.users, ["w thread model list"]);
+			await cli.request("agent.update", { agentId: "w", patch: { threadAllowed: [] } });
+			assert.equal(await problems(cli), undefined);
+		});
+
+		describe("helper models on the provider", () => {
+			const sub = `${SUB.provider}/${SUB.id}`;
+			const calls: ModelCall[] = [];
+			beforeEach(async () => {
+				calls.length = 0;
+				writeFileSync(
+					join(home, "config.json"),
+					JSON.stringify({ models: { activity: sub, thread: { trivial: sub } }, compaction: { model: sub } }),
+				);
+				await daemon?.shutdown("config");
+				await start([
+					workPlugin({
+						runner: async (call) => {
+							calls.push(call);
+							return { text: JSON.stringify({ entries: [], earlier: "", recap: "" }), costUsd: 0 };
+						},
+					}),
+				]);
+			});
+
+			it("without a login they run on the agent's own model and profile, and do not keep the problem", async () => {
+				const cli = await failed(OWN);
+				await cli.request("agent.update", { agentId: "w", patch: { model: OWN } });
+				assert.equal(await problems(cli), undefined);
+				await cli.request("agent.send", { agentId: "w", text: "again" });
+				await waitFor(async () => {
+					await cli.request("work.summarize", { agentId: "w" }).catch(() => undefined);
+					return calls.length > 0;
+				});
+				assert.deepEqual([...new Set(calls.map((c) => c.model))], [`${OWN.provider}/${OWN.id}`]);
+				assert.equal(calls[0]?.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "warp"));
+			});
+
+			it("with a login that expired they keep it, by name", async () => {
+				const cli = await failed(OWN);
+				await cli.request("agent.update", { agentId: "w", patch: { model: OWN } });
+				await cli.request("profile.setCredentials", { profileId: "warp", set: { "pi-sub-anthropic": KEY } });
+				assert.ok(daemon);
+				authHealthFor(daemon.ctx).report("warp", "pi-sub-anthropic", "OAuth refresh failed: invalid_grant");
+				assert.deepEqual((await problems(cli))?.[0]?.users, [
+					"activity summaries (Helper models)",
+					"compaction (compaction.model)",
+					"recent work summaries (compaction.model)",
+				]);
+			});
+		});
+
+		it("an error left from before a restart does not bring it back", async () => {
+			const cli = await failed(OWN);
+			await cli.request("agent.update", { agentId: "w", patch: { model: OWN } });
+			assert.match(daemon?.ctx.store.getThread("w-agent")?.error ?? "", /no login for pi-sub-anthropic/u);
+			await daemon?.shutdown("restart");
+			await start();
+			const again = await connect();
+			assert.equal(await problems(again), undefined);
+			// The message kept from the failed start goes out on the new model.
+			await waitFor(() => daemon?.ctx.store.getThread("w-agent")?.state === "idle");
+			assert.equal(await problems(again), undefined);
+		});
 	});
 
 	it("moving an agent to another profile stops a run in progress: no further call on the old login", async () => {

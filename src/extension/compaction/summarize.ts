@@ -1,6 +1,7 @@
 /**
  * The background summary call: the configured cheap model through Pi's model registry (the
- * child's own credentials), the session's model when that one is not available.
+ * child's own credentials), the session's model when that one is not available or the child's
+ * profile has no login for it. Never another profile's login.
  */
 
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
@@ -9,6 +10,7 @@ import { parseModelRef } from "../../protocol/config.ts";
 import { mapModelRef, type ProviderMap } from "../../protocol/provider-map.ts";
 import { loadProviderMap, readPiModelsCache } from "../../store/config.ts";
 import { helmPaths } from "../../store/paths.ts";
+import { childProfileId, PI_AGENT_DIR_ENV, profileProviderMap } from "../../store/profiles.ts";
 import type { SummaryRequest, SummaryResult } from "./controller.ts";
 import { addUsage } from "./plan.ts";
 import {
@@ -29,6 +31,8 @@ export interface SummaryContext {
 	model: Model<Api> | undefined;
 	modelRegistry: {
 		find(provider: string, modelId: string): Model<Api> | undefined;
+		/** Whether the child's Pi directory has a login or key for the model's provider. */
+		hasConfiguredAuth(model: Model<Api>): boolean;
 		complete(
 			model: Model<Api>,
 			context: { systemPrompt?: string; messages: unknown[] },
@@ -50,13 +54,16 @@ export function resolveSummaryModel(
 	const parsed = parseModelRef(configured);
 	const ref = parsed ? mapModelRef(parsed, map, map?.providers ? readModelsCache() : undefined).ref : undefined;
 	const found = ref ? ctx.modelRegistry.find(ref.provider, ref.id) : undefined;
-	return found ?? ctx.model;
+	return found && ctx.modelRegistry.hasConfiguredAuth(found) ? found : (ctx.model ?? found);
 }
 
-/** This machine's provider map (config.local.json), or none when Helm's home cannot be read. */
+/** This machine's provider map as it applies to this child's profile, or none when Helm's home cannot be read. */
 function machineProviderMap(): ProviderMap | undefined {
 	try {
-		return loadProviderMap(helmPaths().configLocal);
+		const paths = helmPaths();
+		const dir = process.env[PI_AGENT_DIR_ENV];
+		const profile = childProfileId(paths, dir ? { [PI_AGENT_DIR_ENV]: dir } : undefined);
+		return profileProviderMap(paths, profile, loadProviderMap(paths.configLocal));
 	} catch {
 		return undefined;
 	}

@@ -104,7 +104,8 @@ export interface ProfileCredentialStatus extends Schema.Schema.Type<typeof Profi
 /**
  * A provider login that failed on a model call: what helmd saw last. Set when a call on the profile
  * and provider fails with an auth error; cleared when a later call succeeds, or when the profile's
- * auth.json changes to a credential that looks good (a new login). Held in helmd's memory.
+ * auth.json changes to a credential that looks good (a new login), or when nothing on the profile
+ * uses the provider any more. Held in helmd's memory.
  * - `expired`: a subscription login whose refresh failed (`invalid_grant`, "Refresh token expired").
  * - `missing`: no credential for the provider ("no working login", "has no login for").
  * - `rejected`: the provider refused the credential (401, "invalid x-api-key").
@@ -119,6 +120,8 @@ export const ProfileAuthProblem = MutableStruct({
 	since: Schema.String,
 	/** Threads (archived excluded) on this profile whose last run failed on it. */
 	threads: Schema.mutable(Schema.Array(Schema.String)),
+	/** What on the profile still uses the provider, as short names ("warp thread defaults (coding)"). */
+	users: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 }).annotate({ identifier: "ProfileAuthProblem" });
 export interface ProfileAuthProblem extends Schema.Schema.Type<typeof ProfileAuthProblem> {}
 

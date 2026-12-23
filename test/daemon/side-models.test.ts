@@ -25,18 +25,18 @@ describe("side models", () => {
 			return `ok ${m}`;
 		};
 		assert.equal(
-			await f.run("models.question", "main", "pi-sub-anthropic/a", "anthropic/b", attempt),
+			await f.run("models.question", "main", "pi-sub-anthropic/a", ["anthropic/b"], attempt),
 			"ok anthropic/b",
 		);
 		assert.equal(
-			await f.run("models.question", "main", "pi-sub-anthropic/a", "anthropic/b", attempt),
+			await f.run("models.question", "main", "pi-sub-anthropic/a", ["anthropic/b"], attempt),
 			"ok anthropic/b",
 		);
 		assert.deepEqual(tried, ["pi-sub-anthropic/a", "anthropic/b", "anthropic/b"]);
 		assert.equal(warnings.length, 1);
 		assert.match(warnings[0] ?? "", /Helper models/);
 		t += 10 * 60_000; // credentials may have been added since
-		await f.run("models.question", "main", "pi-sub-anthropic/a", "anthropic/b", attempt);
+		await f.run("models.question", "main", "pi-sub-anthropic/a", ["anthropic/b"], attempt);
 		assert.equal(tried[3], "pi-sub-anthropic/a");
 		assert.equal(warnings.length, 1);
 	});
@@ -46,17 +46,38 @@ describe("side models", () => {
 		const fail = async (): Promise<string> => {
 			throw new Error(NO_KEY);
 		};
-		await assert.rejects(f.run("models.activity", "main", "pi-sub-anthropic/a", undefined, fail), /Helper models/);
+		await assert.rejects(f.run("models.activity", "main", "pi-sub-anthropic/a", [], fail), /Helper models/);
 		await assert.rejects(
-			f.run("models.activity", "main", "pi-sub-anthropic/a", "pi-sub-anthropic/a", fail),
+			f.run("models.activity", "main", "pi-sub-anthropic/a", ["pi-sub-anthropic/a"], fail),
 			/Helper models/,
 		);
-		await assert.rejects(f.run("models.activity", "main", "x/a", "y/b", fail), /Helper models/);
+		await assert.rejects(f.run("models.activity", "main", "x/a", ["y/b"], fail), /Helper models/);
 		await assert.rejects(
-			f.run("models.activity", "main", "x/a", "y/b", async () => {
+			f.run("models.activity", "main", "x/a", ["y/b"], async () => {
 				throw new Error("boom");
 			}),
 			/^Error: boom$/,
 		);
+	});
+
+	it("skips the models the profile has no login for without a call, down to the last fallback", async () => {
+		const warnings: string[] = [];
+		const f = new SideModelFallback({ warn: (m) => warnings.push(m) });
+		const tried: string[] = [];
+		const attempt = async (m: string): Promise<string> => {
+			tried.push(m);
+			return m;
+		};
+		const own = (m: string): boolean => m.startsWith("anthropic/");
+		const models = ["pi-sub-anthropic/b", undefined, "anthropic/c"];
+		assert.equal(await f.run("models.activity", "warp", "pi-sub-anthropic/a", models, attempt, own), "anthropic/c");
+		assert.deepEqual(tried, ["anthropic/c"]);
+		assert.match(warnings.join(), /no credentials in profile warp; using "anthropic\/c"/);
+		// No login for any of them: an error, not a call.
+		await assert.rejects(
+			f.run("compaction.model", "warp", "pi-sub-anthropic/a", ["x/b"], attempt, own),
+			/no login for pi-sub-anthropic: pick another model in Helm's config.json/,
+		);
+		assert.equal(tried.length, 1);
 	});
 });

@@ -5,8 +5,10 @@
 
 import { join } from "node:path";
 import { ENV } from "../../protocol/env.ts";
+import { formatModelRef } from "../../protocol/config.ts";
 import { profileChildEnv } from "../../store/profiles.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
+import { profileHasLogin } from "../side-models.ts";
 import { type ModelRunner, piModelRunner } from "../work/summarize.ts";
 import { ActivityTracker } from "./activity.ts";
 import { registerActivityHandlers } from "./activity-handlers.ts";
@@ -22,7 +24,6 @@ import { Supervisor, type SupervisorOptions } from "./supervisor.ts";
 import { registerToolCancelHandler } from "./tool-cancel.ts";
 import { longCallNote, ToolWatchdog } from "./tool-watchdog.ts";
 import type { VideoTools } from "./video.ts";
-
 export { ActivityTracker, describeTool } from "./activity.ts";
 export { Digests } from "./digests.ts";
 export { Scheduler } from "./scheduler.ts";
@@ -173,15 +174,21 @@ function startActivitySummaries(
 				name: "Helm activity summary",
 			})(call, signal);
 		});
+	const profileOf = (threadId: string): string | undefined => {
+		const agentId = ctx.store.getThread(threadId)?.agentId;
+		return agentId ? ctx.store.getAgent(agentId)?.profile : undefined;
+	};
 	const summarizer = new ActivitySummarizer({
 		tracker: activity,
 		model: () => ctx.config().models.activity,
-		fallbackModel: () => ctx.config().models.thread.trivial,
-		run,
-		env: (threadId) => {
-			const agentId = ctx.store.getThread(threadId)?.agentId;
-			return profileChildEnv(ctx.paths, agentId ? ctx.store.getAgent(agentId)?.profile : undefined);
+		// The cheap thread model first, then the thread's own model.
+		fallbackModels: (threadId) => {
+			const own = ctx.store.getThread(threadId)?.model;
+			return [ctx.config().models.thread.trivial, own && formatModelRef(own)];
 		},
+		hasLogin: (threadId) => profileHasLogin(ctx, profileOf(threadId)),
+		run,
+		env: (threadId) => profileChildEnv(ctx.paths, profileOf(threadId)),
 		sessionsDir: ctx.paths.activitySessions,
 		log: { info: (m) => log.info(m), warn: (m) => log.warn(m) },
 	});

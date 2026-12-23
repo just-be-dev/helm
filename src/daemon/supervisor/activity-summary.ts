@@ -34,8 +34,10 @@ export interface ActivitySummarizerOptions {
 	model: () => string;
 	/** Runs one call; `env` is the thread's profile environment. */
 	run: ModelRunner;
-	/** The model to use when `model` has no credentials in the thread's profile. Absent: none. */
-	fallbackModel?: (threadId: string) => string | undefined;
+	/** The models to use, in order, when `model` has no credentials in the thread's profile. Absent: none. */
+	fallbackModels?: (threadId: string) => (string | undefined)[];
+	/** Whether the thread's profile has a login for a model. Absent: only the call's own error says. */
+	hasLogin?: (threadId: string) => (model: string) => boolean;
 	/** Extra environment for a thread's call (its agent's profile). */
 	env?: (threadId: string) => Record<string, string>;
 	/** Where call sessions go (kept a day, for the usage ledger); absent: temporary files. */
@@ -133,7 +135,7 @@ export class ActivitySummarizer {
 				"models.activity",
 				env?.PI_CODING_AGENT_DIR ?? "main",
 				model,
-				this.o.fallbackModel?.(threadId),
+				this.o.fallbackModels?.(threadId) ?? [],
 				(m) =>
 					this.o.run(
 						{
@@ -145,6 +147,7 @@ export class ActivitySummarizer {
 						},
 						this.controller.signal,
 					),
+				this.o.hasLogin?.(threadId),
 			);
 			this.totalCostUsd += answer.costUsd;
 			const text = cleanSummary(answer.text);

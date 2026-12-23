@@ -1,10 +1,17 @@
 /**
- * Side calls (UI questions `models.question`, activity summaries `models.activity`) run on models
- * the user picks in Helm.app Settings → Helper models. When the picked model's provider has no
- * credentials in the profile ("No API key found for <provider>"), the call is retried once on a
- * fallback model (the agent's own for a question, the trivial thread model for a summary) and one
- * warning says so, not one per call. An error that remains names the setting to change.
+ * Helper calls (UI questions `models.question`, activity summaries `models.activity`, recent work
+ * `recentWork.model`/`compaction.model`) run on models the user picks for all of Helm, but on the
+ * login of the profile they are about. When that profile has no login for the picked model's
+ * provider, the call runs on a fallback model with the same profile (the last one is the agent's or
+ * thread's own model), never on another profile's login, and one warning says so. An error that
+ * remains names the setting to change.
  */
+
+import { parseModelRef } from "../protocol/config.ts";
+import { MAIN_PROFILE_ID } from "../protocol/profiles.ts";
+import { loadProviderMap } from "../store/config.ts";
+import { missingModelLogin } from "../store/profiles.ts";
+import type { DaemonContext } from "./context.ts";
 
 const MISSING = /No API key found for ([^\s.:]+)/i;
 
@@ -13,11 +20,26 @@ export function missingCredentialsProvider(message: string): string | undefined 
 	return MISSING.exec(message)?.[1];
 }
 
+const settingPlace = (setting: string): string =>
+	setting.startsWith("models.") ? "Helm.app Settings → Helper models" : "Helm's config.json";
+
 /** What to tell the user, for an error of a side call: the setting to change, besides Pi's own text. */
 export function sideCallErrorText(setting: string, model: string, message: string): string {
 	const provider = missingCredentialsProvider(message);
 	if (!provider) return message;
-	return `${message} (${setting} is "${model}", and this profile has no login for ${provider}: pick another model in Helm.app Settings → Helper models, or log in with /login)`;
+	return `${message} (${setting} is "${model}", and this profile has no login for ${provider}: pick another model in ${settingPlace(setting)}, or log in with /login)`;
+}
+
+/** Whether a profile has a login for a "provider/id" model, on the machine's provider map (`main` is not checked). */
+export function profileHasLogin(
+	ctx: Pick<DaemonContext, "paths">,
+	profileId: string | undefined,
+	env: NodeJS.ProcessEnv = process.env,
+): (model: string) => boolean {
+	if (profileId === undefined || profileId === MAIN_PROFILE_ID) return () => true;
+	const map = loadProviderMap(ctx.paths.configLocal);
+	return (model) =>
+		missingModelLogin(ctx.paths, profileId, parseModelRef(model)?.provider ?? model, map, env) === undefined;
 }
 
 /** Remembers models without credentials for a while, so a failing model is not tried on every call. */
@@ -35,43 +57,50 @@ export class SideModelFallback {
 	}
 
 	/**
-	 * `attempt(model)` on the configured model; on missing credentials, on `fallback` (when there is
-	 * one and it differs). The model is keyed with the profile (`scope`): credentials are per profile.
+	 * `attempt(model)` on the configured model; without credentials for it, on the next of
+	 * `fallbacks`. `hasLogin` skips a model before a call is made; the "No API key found" of a call
+	 * does the same for what it cannot know (`main`). Models are remembered per profile (`scope`).
 	 */
 	async run<T>(
 		setting: string,
 		scope: string,
 		model: string,
-		fallback: string | undefined,
+		fallbacks: readonly (string | undefined)[],
 		attempt: (model: string) => Promise<T>,
+		hasLogin: (model: string) => boolean = () => true,
 	): Promise<T> {
-		const key = `${scope}\0${model}`;
-		const since = this.missing.get(key);
-		const skip = since !== undefined && this.now() - since < this.retryAfterMs;
-		const canFall = fallback !== undefined && fallback !== model;
-		if (!(skip && canFall)) {
+		const all = [...new Set([model, ...fallbacks.filter((m) => m !== undefined)])];
+		const usable = all.filter(hasLogin);
+		const last = usable.at(-1);
+		if (last === undefined)
+			throw new Error(
+				sideCallErrorText(setting, model, `No API key found for ${parseModelRef(model)?.provider ?? model}`),
+			);
+		const recentlyMissing = (m: string): boolean => {
+			const since = this.missing.get(`${scope}\0${m}`);
+			return since !== undefined && this.now() - since < this.retryAfterMs;
+		};
+		for (const m of usable) {
+			if (m !== last && recentlyMissing(m)) continue;
+			if (m !== model) this.warnOnce(setting, scope, model, m);
 			try {
-				return await attempt(model);
+				return await attempt(m);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
-				const provider = missingCredentialsProvider(message);
-				if (!provider) throw error;
-				this.missing.set(key, this.now());
-				if (!canFall) throw new Error(sideCallErrorText(setting, model, message));
+				if (!missingCredentialsProvider(message)) throw error;
+				this.missing.set(`${scope}\0${m}`, this.now());
+				if (m === last) throw new Error(sideCallErrorText(setting, m, message));
 			}
 		}
-		if (fallback === undefined) throw new Error(sideCallErrorText(setting, model, "No API key found"));
-		if (!this.warned.has(key)) {
-			this.warned.add(key);
-			this.warn(
-				`${setting} "${model}" has no credentials in profile ${scope}; using "${fallback}" instead (change it in Helm.app Settings → Helper models)`,
-			);
-		}
-		try {
-			return await attempt(fallback);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			throw new Error(sideCallErrorText(setting, fallback, message));
-		}
+		throw new Error(`${setting}: no model to run on`);
+	}
+
+	private warnOnce(setting: string, scope: string, model: string, used: string): void {
+		const key = `${scope}\0${model}\0${used}`;
+		if (this.warned.has(key)) return;
+		this.warned.add(key);
+		this.warn(
+			`${setting} "${model}" has no credentials in profile ${scope}; using "${used}" instead (change it in ${settingPlace(setting)})`,
+		);
 	}
 }

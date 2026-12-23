@@ -1144,6 +1144,7 @@ pub struct ProfileAuthProblem {
     pub message: String,
     pub since: String,
     pub threads: Vec<String>,
+    pub users: Vec<String>,
 }
 
 /// `ProfileChoice`.

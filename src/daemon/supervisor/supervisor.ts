@@ -1023,7 +1023,8 @@ export class Supervisor {
 	/** A failed run or start: when the error is about the profile's login, record it (`profiles/auth-health.ts`). */
 	private noteAuthFailure(thread: Thread, message: string): void {
 		const profile = this.ctx.store.getAgent(thread.agentId)?.profile;
-		authHealthFor(this.ctx).report(profile, authErrorProvider(message, thread.model.provider), message, thread.id);
+		const { provider } = thread.model;
+		authHealthFor(this.ctx).report(profile, authErrorProvider(message, provider), message, thread.id, provider);
 	}
 
 	/**
