@@ -1083,6 +1083,7 @@ fn expired_main(s: &mut App) {
     if let Some(main) = list.profiles.iter_mut().find(|c| c.id == "main") {
         main.auth_problems = serde_json::from_value(json!([{
             "provider": "anthropic", "kind": "expired", "since": "2026-12-15T09:00:00Z", "threads": ["docs-agent", "docs-2"],
+            "users": ["docs", "docs thread defaults (coding, simple)"],
             "message": "OAuth refresh failed for anthropic: Anthropic token refresh request failed. status=400; body={\"error\":\"invalid_grant\",\"error_description\":\"Refresh token expired\"}"
         }]))
         .unwrap();

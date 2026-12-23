@@ -755,9 +755,11 @@ with it in the terminal, the app opens the default terminal (or `HELM_TERMINAL`)
 (`invalid_grant`, "refresh failed", 401, "no working login") records a problem for the agent's
 profile and provider, in memory, with no secret (a credential is kept only as a hash). It shows in
 `profile.list` as the optional `ProfileInfo.authProblems` (`provider`, `kind` expired|missing|rejected,
-`message`, `since`, `threads`), once per profile and provider however many threads fail. A later
+`message`, `since`, `threads`, `users`), once per profile and provider however many threads fail. A later
 successful run on that provider clears it, and so does an auth.json change that leaves a different,
-unexpired credential (a new login). `profile.retry { profileId }` (CLI role, the app) restarts the
+unexpired credential (a new login). It also goes once nothing on the profile uses the provider
+(`provider-users.ts`: agents' models, thread defaults and model lists, open threads and tasks, the
+activity and recent-work models); `users` names what still does. `profile.retry { profileId }` (CLI role, the app) restarts the
 profile's threads that stopped in `error` on a login problem, each with a short note. The app shows
 the problem on the provider's Settings row ("Login expired, sign in again" and a "Sign in again"
 button that runs `helm profile login` in the inline terminal; Pi's browser callback needs no typing),

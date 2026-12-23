@@ -36,6 +36,7 @@ import { ensureMachine } from "../../store/machine.ts";
 import { slugify } from "../../store/store.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { authHealthFor } from "./auth-health.ts";
+import { providerUsers } from "./provider-users.ts";
 import { type LockOptions, type PiAuthData, readPiAuth, updatePiAuth } from "../settings/pi-auth.ts";
 
 export interface ProfilesPluginOptions {
@@ -102,8 +103,13 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 		const health = authHealthFor(ctx);
 		health.attach({
 			readCredential: (profileId, provider) => readPiAuth(profileAuthPath(paths, profileId, env))[provider],
+			users: (profileId, providers) => providerUsers(ctx, env, profileId, providers),
 			now: () => Date.now(),
 			changed: (profileId) => ctx.publish({ type: "settings.changed", fields: [`profile:${profileId}`] }),
+		});
+		// A model, thread default, profile or helper model changed, or a thread or task ended.
+		const offEvents = ctx.onEvent((event) => {
+			if (PRUNE_ON.has(event.type)) health.prune();
 		});
 		const liveThread = (id: string): boolean => {
 			const t = ctx.store.getThread(id);
@@ -355,11 +361,23 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 		primed = true;
 		const timer = setInterval(watch, options.watchMs ?? AUTH_WATCH_MS);
 		timer.unref();
-		return () => clearInterval(timer);
+		return () => {
+			offEvents();
+			clearInterval(timer);
+		};
 	};
 }
 
 const AUTH_WATCH_MS = 1000;
+
+/** Events after which a login problem may have lost its last user. */
+const PRUNE_ON: ReadonlySet<string> = new Set([
+	"agent.changed",
+	"settings.changed",
+	"task.changed",
+	"thread.archived",
+	"thread.state",
+]);
 
 /** At start: refresh every profile's links (an extension installed meanwhile), quietly. */
 function ensureLayout(ctx: DaemonContext, env: NodeJS.ProcessEnv): void {

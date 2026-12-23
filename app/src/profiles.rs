@@ -109,7 +109,8 @@ pub fn secure_blank() -> TextEdit {
 
 /// Whether the provider has a subscription login in Pi.
 pub fn has_login(provider: &str) -> bool {
-    PROVIDERS.iter().any(|p| p.0 == provider && p.2.is_some())
+    // Pi's subscription extensions (`pi-sub-anthropic`) register providers with a login and no key.
+    provider.starts_with("pi-sub-") || PROVIDERS.iter().any(|p| p.0 == provider && p.2.is_some())
 }
 
 /// "Anthropic", "OpenAI", ...; an unknown provider shows its id.
@@ -644,6 +645,14 @@ fn credentials_block(s: &App, k: &Kit, c: &ProfileInfo, busy: bool) -> El {
                         .color(k.c.danger.icon),
                 ))
                 .child(crate::ui::para(text(p.message.clone()).font(k.ty.small).color(k.c.text_faint)));
+            if !p.users.is_empty() {
+                detail = detail.child(crate::ui::para(
+                    text(format!("Used by {}", p.users.join(", ")))
+                        .key(format!("profile-problem-users-{}-{}", c.id, r.provider))
+                        .font(k.ty.small)
+                        .color(k.c.text_muted),
+                ));
+            }
         }
         let dot_color = if problem.is_some() {
             k.c.danger.icon

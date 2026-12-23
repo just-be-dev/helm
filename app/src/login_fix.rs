@@ -199,6 +199,10 @@ mod tests {
         assert_eq!(words(&l.profiles[0], &l.profiles[0].auth_problems[0]), "API key rejected, replace it");
         let l = list(json!([{ "provider": "openai-codex", "kind": "missing", "since": "t", "message": "x" }]), json!([]));
         assert_eq!(button_label(&l.profiles[0], &l.profiles[0].auth_problems[0]), "Sign in");
+        // A subscription extension's provider: a login, never a key.
+        let l = list(json!([{ "provider": "pi-sub-anthropic", "kind": "missing", "since": "t", "message": "x" }]), json!([]));
+        assert_eq!(words(&l.profiles[0], &l.profiles[0].auth_problems[0]), "Not signed in, sign in");
+        assert_eq!(button_label(&l.profiles[0], &l.profiles[0].auth_problems[0]), "Sign in");
     }
 
     #[test]

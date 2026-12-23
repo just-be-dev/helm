@@ -17,6 +17,7 @@ import { supervisorPlugin } from "../../src/daemon/supervisor/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ensureMachine } from "../../src/store/machine.ts";
 import { ErrorCode, type HelmError, type HelmEvent } from "../../src/protocol/index.ts";
+import type { ModelRef } from "../../src/protocol/model.ts";
 import { METHOD_ROLES } from "../../src/protocol/methods.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
 
@@ -47,15 +48,7 @@ describe("profiles: helmd", () => {
 	const clients: HelmClient[] = [];
 	const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
 
-	beforeEach(async () => {
-		({ home, cleanup } = tempHome("helm-ch-"));
-		agentDir = join(home, "pi-agent");
-		mkdirSync(join(agentDir, "extensions"), { recursive: true });
-		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ anthropic: MAIN_LOGIN }), { mode: 0o600 });
-		writeFileSync(join(agentDir, "settings.json"), "{}");
-		// The supervisor resolves Pi's shared agent directory from its own environment.
-		process.env.PI_CODING_AGENT_DIR = agentDir;
-		world = new FakePiWorld();
+	const start = async (): Promise<void> => {
 		const logger = createMemoryLogger();
 		logs = logger.lines;
 		daemon = await startDaemon({
@@ -69,6 +62,18 @@ describe("profiles: helmd", () => {
 			piChildFactory: world.factory,
 			disposeTimeoutMs: 5000,
 		});
+	};
+
+	beforeEach(async () => {
+		({ home, cleanup } = tempHome("helm-ch-"));
+		agentDir = join(home, "pi-agent");
+		mkdirSync(join(agentDir, "extensions"), { recursive: true });
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ anthropic: MAIN_LOGIN }), { mode: 0o600 });
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		// The supervisor resolves Pi's shared agent directory from its own environment.
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		world = new FakePiWorld();
+		await start();
 	});
 	afterEach(async () => {
 		for (const c of clients.splice(0)) await c.close().catch(() => undefined);
@@ -243,6 +248,92 @@ describe("profiles: helmd", () => {
 		await cli.request("agent.send", { agentId: agent.id, text: "again" });
 		await waitFor(() => world.children.length === 1);
 		assert.equal(world.children[0]?.options.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "warp"));
+	});
+
+	describe("a login problem lasts as long as something on the profile uses the provider", () => {
+		const SUB = { provider: "pi-sub-anthropic", id: "claude-opus-5-5" };
+		const OWN = { provider: "anthropic", id: "claude-sonnet-5-6" };
+		const problems = async (cli: HelmClient) =>
+			(await cli.request("profile.list", {})).profiles.find((p) => p.id === "warp")?.authProblems;
+
+		/** Agent `w` on Warp (an anthropic login only), its own model and `threadModels` as given, failed on SUB. */
+		const failed = async (coding: ModelRef): Promise<HelmClient> => {
+			const cli = await connect();
+			await cli.request("profile.create", { name: "Warp" });
+			await cli.request("profile.setCredentials", { profileId: "warp", set: { anthropic: KEY } });
+			await cli.request("agent.create", {
+				name: "W",
+				purpose: "p",
+				profile: "warp",
+				model: SUB,
+				threadModels: { coding, simple: OWN, trivial: OWN },
+				firstMessage: "hi",
+			});
+			await waitFor(async () => ((await problems(cli))?.length ?? 0) === 1);
+			return cli;
+		};
+
+		it("switching the model clears it, and clients hear so", async () => {
+			const cli = await failed(OWN);
+			const [problem] = (await problems(cli)) ?? [];
+			assert.equal(problem?.provider, "pi-sub-anthropic");
+			assert.deepEqual(problem?.users, ["w"]);
+			let told = 0;
+			daemon?.ctx.onEvent((e) => {
+				if (e.type === "settings.changed" && e.fields.includes("profile:warp")) told++;
+			});
+			await cli.request("agent.update", { agentId: "w", patch: { model: OWN } });
+			assert.equal(await problems(cli), undefined);
+			assert.equal(told, 1);
+		});
+
+		it("moving the agent to another profile clears it", async () => {
+			const cli = await failed(SUB);
+			await cli.request("agent.update", { agentId: "w", patch: { profile: "main" } });
+			assert.equal(await problems(cli), undefined);
+		});
+
+		it("it stays while a thread default or the thread model list names the provider, and says which", async () => {
+			const cli = await failed(SUB);
+			await cli.request("agent.update", {
+				agentId: "w",
+				patch: { model: OWN, threadAllowed: [{ model: SUB }] },
+			});
+			assert.deepEqual((await problems(cli))?.[0]?.users, ["w thread defaults (coding)", "w thread model list"]);
+			await cli.request("agent.update", { agentId: "w", patch: { threadModels: { coding: OWN } } });
+			assert.deepEqual((await problems(cli))?.[0]?.users, ["w thread model list"]);
+			await cli.request("agent.update", { agentId: "w", patch: { threadAllowed: [] } });
+			assert.equal(await problems(cli), undefined);
+		});
+
+		it("it stays while a helper model runs on the provider for the profile's agents", async () => {
+			const sub = `${SUB.provider}/${SUB.id}`;
+			writeFileSync(
+				join(home, "config.json"),
+				JSON.stringify({ models: { activity: sub, thread: { trivial: sub } }, compaction: { model: sub } }),
+			);
+			await daemon?.shutdown("config");
+			await start();
+			const cli = await failed(OWN);
+			await cli.request("agent.update", { agentId: "w", patch: { model: OWN } });
+			assert.deepEqual((await problems(cli))?.[0]?.users, [
+				"activity summaries (Helper models)",
+				"recent work summaries (compaction.model)",
+			]);
+		});
+
+		it("an error left from before a restart does not bring it back", async () => {
+			const cli = await failed(OWN);
+			await cli.request("agent.update", { agentId: "w", patch: { model: OWN } });
+			assert.match(daemon?.ctx.store.getThread("w-agent")?.error ?? "", /no login for pi-sub-anthropic/u);
+			await daemon?.shutdown("restart");
+			await start();
+			const again = await connect();
+			assert.equal(await problems(again), undefined);
+			// The message kept from the failed start goes out on the new model.
+			await waitFor(() => daemon?.ctx.store.getThread("w-agent")?.state === "idle");
+			assert.equal(await problems(again), undefined);
+		});
 	});
 
 	it("moving an agent to another profile stops a run in progress: no further call on the old login", async () => {

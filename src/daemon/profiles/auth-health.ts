@@ -2,7 +2,8 @@
  * Auth health: which profile logins failed on a model call and have not worked since. helmd's
  * supervisor reports a failed run (`report`) and a good one (`succeed`); the profiles plugin tells
  * it when a profile's auth.json changed (`recheck`), which clears a problem once the credential is a
- * different one that looks good. The state is in memory (a restart forgets it; the next failure sets
+ * different one that looks good, and when nothing on the profile uses the provider any more
+ * (`prune`, with `provider-users.ts`). The state is in memory (a restart forgets it; the next failure sets
  * it again) and holds no secret: a credential is remembered only as a hash.
  *
  * Shared through `authHealthFor(ctx)`: one per daemon context, whichever plugin asks first.
@@ -55,6 +56,8 @@ interface Entry {
 	message: string;
 	since: string;
 	threads: Set<string>;
+	/** The provider that failed, and those of the models that failed on it (an error may name another one). */
+	providers: Set<string>;
 	/** Hash of the credential when it failed ("none": there was none). */
 	fingerprint: string;
 }
@@ -62,6 +65,8 @@ interface Entry {
 export interface AuthHealthHooks {
 	/** The profile's stored credential for the provider (auth.json entry), or undefined. */
 	readCredential(profileId: string, provider: string): unknown;
+	/** What on the profile still runs on one of these providers, by name. */
+	users(profileId: string, providers: ReadonlySet<string>): string[];
 	now(): number;
 	/** A profile's problems changed: publish it. */
 	changed(profileId: string): void;
@@ -69,7 +74,12 @@ export interface AuthHealthHooks {
 
 export class AuthHealth {
 	private readonly entries = new Map<string, Entry>();
-	private hooks: AuthHealthHooks = { readCredential: () => undefined, now: Date.now, changed: () => {} };
+	private hooks: AuthHealthHooks = {
+		readCredential: () => undefined,
+		users: () => [],
+		now: Date.now,
+		changed: () => {},
+	};
 
 	attach(hooks: AuthHealthHooks): void {
 		this.hooks = hooks;
@@ -92,8 +102,17 @@ export class AuthHealth {
 		}
 	}
 
-	/** A model call on `profile` failed with `message`. Returns whether it was a login problem. */
-	report(profile: string | undefined, provider: string, message: string, threadId?: string): boolean {
+	/**
+	 * A model call on `profile` failed with `message`. Returns whether it was a login problem.
+	 * `modelProvider`: the provider of the model it ran, when the error names another one.
+	 */
+	report(
+		profile: string | undefined,
+		provider: string,
+		message: string,
+		threadId?: string,
+		modelProvider = provider,
+	): boolean {
 		const kind = classifyAuthError(message);
 		if (!kind) return false;
 		const id = profile ?? MAIN_PROFILE_ID;
@@ -101,6 +120,7 @@ export class AuthHealth {
 		const old = this.entries.get(key);
 		if (old) {
 			old.threads.add(threadId ?? "");
+			old.providers.add(modelProvider);
 			if (old.kind === kind && old.message === firstLine(message)) return true;
 			old.kind = kind;
 			old.message = firstLine(message);
@@ -114,6 +134,7 @@ export class AuthHealth {
 			message: firstLine(message),
 			since: new Date(this.hooks.now()).toISOString(),
 			threads: new Set(threadId ? [threadId] : []),
+			providers: new Set([provider, modelProvider]),
 			fingerprint: this.fingerprint(id, provider),
 		});
 		this.hooks.changed(id);
@@ -144,6 +165,17 @@ export class AuthHealth {
 		if (cleared) this.hooks.changed(profile);
 	}
 
+	/** Drop the problems of providers nothing on their profile uses any more (a model or profile changed). */
+	prune(): void {
+		const cleared = new Set<string>();
+		for (const [key, e] of this.entries) {
+			if (this.hooks.users(e.profile, e.providers).length > 0) continue;
+			this.entries.delete(key);
+			cleared.add(e.profile);
+		}
+		for (const profile of cleared) this.hooks.changed(profile);
+	}
+
 	/** The profile's problems, oldest first. `liveThreads` keeps the thread ids it still lists. */
 	problems(profile: string, liveThreads: (id: string) => boolean): ProfileAuthProblem[] {
 		return [...this.entries.values()]
@@ -155,7 +187,9 @@ export class AuthHealth {
 				message: e.message,
 				since: e.since,
 				threads: [...e.threads].filter((t) => t !== "" && liveThreads(t)),
-			}));
+				users: this.hooks.users(profile, e.providers),
+			}))
+			.filter((p) => p.users.length > 0);
 	}
 
 	/** Whether the profile has a problem with this provider. */
