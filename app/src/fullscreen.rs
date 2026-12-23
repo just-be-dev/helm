@@ -308,9 +308,9 @@ pub fn doc_width(s: &App, p: &Panel) -> Option<DocWidth> {
             false => DocWidth { text: READ_W.min(fits), prose: None },
         });
     }
-    // The panel: the inspector's width (the window's when it is narrow), the document's padding
+    // The panel: the detail pane's width as drawn (`view/fit.rs`), the document's padding
     // off both sides and the margin beside it when it has one.
-    let panel = if s.win_w < crate::view::NARROW { s.win_w } else { s.inspector.width() };
+    let panel = crate::view::pane_width(s);
     let margin = crate::annotate::takes_comments(p) && panel >= crate::annotate::MARGIN_MIN_W;
     let span = if margin { crate::annotate::MARGIN_SPAN } else { 0.0 };
     Some(DocWidth { text: (panel - 24.0 - span).max(120.0), prose: None })

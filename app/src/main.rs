@@ -82,6 +82,7 @@ mod settings_models;
 mod sound;
 mod sounds_view;
 mod state;
+mod steer;
 mod tasks;
 mod terminal_view;
 mod thread;

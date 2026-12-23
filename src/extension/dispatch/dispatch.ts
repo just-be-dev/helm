@@ -58,7 +58,7 @@ import {
 } from "./classifier.ts";
 import { ThreadEmitter } from "./emit.ts";
 import { type Display, interpretEvent, summarizeCatchUp } from "./events.ts";
-import { type AttachedImage, collectImages, stripImageMarkers, toPiImages } from "./images.ts";
+import { type AttachedImage, collectImages, toPiImages } from "./images.ts";
 import { DispatchOffline, HELD_MESSAGE_TYPE, NETWORK_RETRY_NOTE, NETWORK_RETRY_TYPE } from "./offline.ts";
 import { chooseProfile, type NewAgentSketch, type ProfilePick } from "./profile-choice.ts";
 import { ROUTE_HINT, type RouteHintDetails, routeHintContent, routeHintDetails } from "./prompt.ts";
@@ -840,20 +840,19 @@ export class Dispatch {
 		const own = splitMessageIdMarker(event.text);
 		const messageId = own?.messageId ?? `m-${randomUUID()}`;
 		// Images as content (RPC, the Helm app) and image files named in the text (pasted or dragged
-		// in the terminal): they go wherever the message goes. The router reads `[image: name]`
-		// where a path was.
+		// in the terminal): they go wherever the message goes. A typed path stays in the text.
 		const attached = collectImages(own?.body ?? event.text, event.images, {
 			cwd: ctx.cwd,
 			limits: this.config.attachments,
+			attachmentsDir: this.helm.paths.attachments,
 		});
 		const images = attached.images;
 		const hasImages = images.length > 0;
-		// A message that is only pasted images (and maybe an address) has no words to route by.
+		// A message that is only images (and maybe an address) has no words to route by.
+		const wordless = attached.fromPaths.length > 0 && !parseAddress(attached.words, []).body;
 		let text = attached.text;
-		if (attached.fromPaths.length > 0) {
-			const bare = stripImageMarkers(text);
-			if (!parseAddress(bare, []).body) text = bare;
-		}
+		// Pasted images alone leave no text, not just their markers.
+		if (wordless && text.replace(/\[image: [^\]\n]*\]/gu, "").trim() === attached.words) text = attached.words;
 		// A message from the browser extension: the router reads what the user typed, the classifier
 		// gets the page and its matched agent as a hint, and the block goes along wherever it is sent.
 		// A reply to a feed card (the app's Reply): helmd put the card in a marker line.
@@ -861,7 +860,7 @@ export class Dispatch {
 		if (replied) text = replied.body;
 		const browser = splitBrowserContext(text);
 		if (browser) text = browser.body;
-		const input: RouteInputMessage = { text, images, fromPaths: attached.fromPaths };
+		const input: RouteInputMessage = { text, images, fromPaths: attached.fromPaths, wordless };
 		if (browser) input.browser = browser;
 		// Any message uses up the open question: it answers it, or it is addressed elsewhere.
 		const asked = this.pendingQuestion;
@@ -893,7 +892,7 @@ export class Dispatch {
 		let classifierError: string | undefined;
 		let classifierLabel: string | undefined;
 		const routerMode = this.config.router.mode;
-		const nameless = needsClassifier(input.text, agents);
+		const nameless = !input.wordless && needsClassifier(input.text, agents);
 		const openQuestion = asked !== undefined && this.now() - asked.at <= PENDING_QUESTION_MS;
 		// `router.mode` "direct": helmd's one-call router decides what the rules leave (a reply to
 		// Orchestrator's own open question still goes to the Orchestrator model). It falls back to the
@@ -933,6 +932,7 @@ export class Dispatch {
 			scores,
 			config: this.config.router,
 			hasImages,
+			wordless: input.wordless,
 			pendingQuestion: openQuestion,
 		});
 		if (browser) decision = withBrowserContext(decision, browser, agents);
@@ -1592,12 +1592,14 @@ export class Dispatch {
 	}
 }
 
-/** A message as the router reads it: image paths replaced by `[image: name]`, and its images. */
+/** A message as the router reads it, and its images. */
 interface RouteInputMessage {
 	text: string;
 	images: AttachedImage[];
 	/** The images that came as file paths in the text (Pi's terminal paste or a dragged file). */
 	fromPaths: AttachedImage[];
+	/** Only images and their paths (and maybe an address): no words to route by. */
+	wordless?: boolean;
 	/** Sent from the browser extension: `text` is what the user typed, without the `[browser]` block. */
 	browser?: BrowserContextParts;
 }

@@ -1458,12 +1458,12 @@ fn faint(k: &Kit, t: impl Into<String>) -> El {
     ui::para(text(t.into()).font(k.ty.small).color(k.c.text_faint))
 }
 
-/// How wide the panel is drawn: the window when narrow, else the inspector.
+/// How wide the panel is drawn: the window when expanded, else the detail pane (`view/fit.rs`).
 fn panel_width(s: &App, r: &Review) -> f32 {
     if r.full && s.win_w > 0.0 {
         return s.win_w;
     }
-    if s.win_w > 0.0 && s.win_w < crate::view::NARROW { s.win_w } else { s.inspector.width() }
+    crate::view::pane_width(s)
 }
 
 /// About how wide the content column is (the panel less the rail and padding), for drawings.

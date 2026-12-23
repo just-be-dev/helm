@@ -62,6 +62,8 @@ pub(crate) fn activity_strip(s: &App, k: &Kit) -> Option<El> {
         let r = r
             .child(now_line.truncate().grow(1.0).shrink())
             .child(text(a.info(now)).font(k.ty.small.mono()).color(k.c.text_faint).truncate().max_w(120.0).shrink());
+        // A command running too long (the agent was told of it too) can be ended from here.
+        let r = if a.step_for(now).is_some_and(|(_, long)| long) { r.children(crate::steer::cancel_current(s, k, a)) } else { r };
         rows = rows.child(r);
     }
     // Every running and queued thread shows; past about ten rows the list scrolls, so Orchestrator keeps its room.

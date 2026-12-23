@@ -4013,6 +4013,41 @@
 			],
 			"additionalProperties": true
 		},
+		"ThreadCancelToolParams": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"toolCallId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId"
+			],
+			"additionalProperties": true
+		},
+		"ThreadCancelToolResult": {
+			"type": "object",
+			"properties": {
+				"threadId": {
+					"type": "string"
+				},
+				"toolCallId": {
+					"type": "string"
+				},
+				"command": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"threadId",
+				"toolCallId",
+				"command"
+			],
+			"additionalProperties": true
+		},
 		"ThreadPauseParams": {
 			"type": "object",
 			"properties": {
@@ -7757,6 +7792,9 @@
 					"type": "string"
 				},
 				"tool": {
+					"type": "string"
+				},
+				"toolCallId": {
 					"type": "string"
 				},
 				"durationMs": {
@@ -14515,6 +14553,22 @@
 					],
 					"additionalProperties": true
 				},
+				"thread.cancelTool": {
+					"type": "object",
+					"properties": {
+						"params": {
+							"$ref": "#/$defs/ThreadCancelToolParams"
+						},
+						"result": {
+							"$ref": "#/$defs/ThreadCancelToolResult"
+						}
+					},
+					"required": [
+						"params",
+						"result"
+					],
+					"additionalProperties": true
+				},
 				"thread.pause": {
 					"type": "object",
 					"properties": {
@@ -16736,6 +16790,7 @@
 				"thread.send",
 				"thread.statusCheck",
 				"thread.stop",
+				"thread.cancelTool",
 				"thread.pause",
 				"thread.resume",
 				"thread.archive",

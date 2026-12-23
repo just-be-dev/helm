@@ -204,7 +204,11 @@ export function registerDispatchCommands(pi: ExtensionAPI, dispatch: Dispatch): 
 			const { mode, text: typed } = takeMode(rest);
 			// Pi hands a command only its text: images come as file paths in it (pasted or dragged in
 			// the terminal, or appended by helmd for the Helm app).
-			const attached = extractImagePaths(typed, { cwd: ctx.cwd, limits: dispatch.helmConfig().attachments });
+			const attached = extractImagePaths(typed, {
+				cwd: ctx.cwd,
+				limits: dispatch.helmConfig().attachments,
+				attachmentsDir: dispatch.helm.paths.attachments,
+			});
 			const text = attached.text;
 			if (!first || (!text.trim() && attached.images.length === 0))
 				return say(ctx, "Usage: /to <agent> [!steer|!interrupt] <message>", "warning");

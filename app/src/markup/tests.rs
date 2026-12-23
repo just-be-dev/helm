@@ -434,7 +434,7 @@ fn the_outline_follows_a_keyed_element_and_keeps_the_hint_when_it_vanishes() {
     let before = rt.state.markup.editing.clone().unwrap();
     assert!(!before.gone && before.live == before.target.rect);
     // The layout moves: a narrower and shorter window carries the composer along.
-    rt.set_viewport((900.0, 600.0), 1.0);
+    rt.set_viewport((1130.0, 600.0), 1.0);
     settle(&mut rt);
     let (x, y) = rt.find("composer-send").expect("the button is still there");
     let e = rt.state.markup.editing.clone().unwrap();

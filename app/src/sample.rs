@@ -2018,7 +2018,8 @@ pub fn thread(s: &mut App) {
     }))
     .unwrap();
     let picture = json!([{ "threadId": "board-4", "agentId": "board", "role": "thread", "name": "Upgrade the date picker", "state": "running",
-        "runStartedAt": ago(734), "doing": "running npm test -- date-picker booking --reporter=verbose", "doingSince": ago(21), "toolCalls": 23, "costUsd": 1.84, "recent": [] }]);
+        "runStartedAt": ago(734), "doing": "running npm test -- date-picker booking --reporter=verbose", "doingSince": ago(21), "toolCalls": 23, "costUsd": 1.84,
+        "recent": [{ "at": ago(21), "text": "running npm test -- date-picker booking --reporter=verbose", "tool": "bash", "toolCallId": "c7" }] }]);
     s.activity = serde_json::from_value::<Vec<ThreadActivity>>(picture).unwrap();
     let mut open = OpenThread { id: "board-4".into(), read: Some(read), limit: 120, ..Default::default() };
     for k in ["call-c2", "call-c4", "call-c5", "call-c6", "t-t2-think"] {

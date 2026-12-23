@@ -22,6 +22,7 @@ import { agentPaths } from "../../store/paths.ts";
 import { registerCompaction } from "../compaction/index.ts";
 import type { HelmExtension } from "../context.ts";
 import { registerPauseGate } from "../pause-gate/index.ts";
+import { registerToolCancel } from "../tool-cancel/index.ts";
 import { registerToolEconomy } from "../tool-economy/index.ts";
 import { registerToolPairing } from "../tool-pairing/index.ts";
 import {
@@ -88,6 +89,8 @@ export async function register(pi: ExtensionAPI, helm: HelmExtension): Promise<v
 	registerToolEconomy(pi);
 	// A paused thread stops at its next step boundary.
 	registerPauseGate(pi, helm);
+	// A command cancelled on its own (thread.cancelTool): its result says so.
+	registerToolCancel(pi);
 	// cua-driver calls (the `computer` MCP server) need helmd's screen lease and the user's approval.
 	registerComputerGate(pi, helm);
 	registerCompaction(pi, helm, {

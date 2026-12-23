@@ -351,6 +351,7 @@ export class ActivityTracker {
 				const thread = this.store.getThread(threadId);
 				const text = describeTool(String(e.toolName ?? "tool"), e.args, thread?.cwd, this.home);
 				const step: ActivityStep = { at: this.iso(), text, tool: String(e.toolName ?? "tool") };
+				if (e.toolCallId) step.toolCallId = String(e.toolCallId);
 				this.addStep(t, step);
 				t.tools.push({ id: String(e.toolCallId ?? ""), text, step, startedMs: this.now() });
 				t.toolCalls++;

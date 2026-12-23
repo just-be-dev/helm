@@ -1025,6 +1025,24 @@ export const ThreadStopResult = MutableStruct({
 }).annotate({ identifier: "ThreadStopResult" });
 export interface ThreadStopResult extends Schema.Schema.Type<typeof ThreadStopResult> {}
 
+/**
+ * End one running shell command (Pi's `bash` tool) of a thread; its run goes on and the model is
+ * told who cancelled it. Other tools have no process helmd could end: `InvalidState`.
+ */
+export const ThreadCancelToolParams = MutableStruct({
+	threadId: Schema.String,
+	/** The running call. Absent: the thread's only running command (`InvalidState` when several run). */
+	toolCallId: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "ThreadCancelToolParams" });
+export interface ThreadCancelToolParams extends Schema.Schema.Type<typeof ThreadCancelToolParams> {}
+export const ThreadCancelToolResult = MutableStruct({
+	threadId: Schema.String,
+	toolCallId: Schema.String,
+	/** The command, on one line and shortened. */
+	command: Schema.String,
+}).annotate({ identifier: "ThreadCancelToolResult" });
+export interface ThreadCancelToolResult extends Schema.Schema.Type<typeof ThreadCancelToolResult> {}
+
 export const ThreadArchiveParams = MutableStruct({
 	threadId: Schema.String,
 	/** Default false: the worktree is kept. */
@@ -1745,6 +1763,10 @@ export const HelmMethods = Schema.Struct({
 		params: ThreadStopParams,
 		result: ThreadStopResult,
 	}),
+	"thread.cancelTool": Schema.Struct({
+		params: ThreadCancelToolParams,
+		result: ThreadCancelToolResult,
+	}),
 	"thread.pause": Schema.Struct({
 		params: ThreadPauseParams,
 		result: ThreadPauseResult,
@@ -2293,6 +2315,7 @@ export const METHOD_ROLES: { readonly [M in HelmMethod]: readonly HelmRole[] } =
 	"thread.read": USER_AGENT,
 	"thread.send": USER_AGENT,
 	"thread.stop": USER_AGENT,
+	"thread.cancelTool": USER_AGENT,
 	"thread.statusCheck": USER,
 	"thread.pause": USER_AGENT,
 	"thread.resume": USER_AGENT,

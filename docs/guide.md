@@ -283,6 +283,8 @@ How to ask for one, and where it goes:
 - **After the address**: `@api !steer stop, use the v2 endpoint instead`.
 - **`/to <agent> !steer <message>`** takes all three, including `!interrupt`.
 - **`!interrupt` is not available after an `@address`**; use `/to`.
+- **In the app**, the menu beside Send (an agent's pane or an open thread, while it runs) picks the
+  mode for the next message. ⌥↩ steers a running thread whatever the menu says.
 
 **Why the address comes first.** In Pi's editor, a line that starts with `!` is a *shell
 command*: Pi runs it and the line never reaches Helm. A message like `!steer @api stop that`
@@ -385,9 +387,10 @@ model's `helm_route`), and the agent's model gets them as images in your message
 - **Terminal (`helm`).** Paste a screenshot with **ctrl+v** (Pi saves the clipboard image to a
   temporary file and puts its path in the editor), or drag an image file onto the terminal (it
   inserts the path). Any path in your message that names a PNG, JPEG, GIF or WebP file is read
-  as an attachment: `@board the header overlaps /tmp/shot.png` sends Board "the header overlaps
-  [image: shot.png]" with the image. Quoted paths, `~/…`, backslash-escaped spaces and
-  `file://` URLs work; a path that is no readable image stays text. The routed line shows
+  as an attachment, and stays in the text as you typed it: `@board the header overlaps /tmp/shot.png`
+  sends Board that sentence and the image. Quoted paths, `~/…`, backslash-escaped spaces and
+  `file://` URLs work; a path that is no readable image is only text. A pasted screenshot's
+  temporary path reads `[image: pasted image.png]` instead. The routed line shows
   `🖼 1 image · shot.png 1280×720`.
 - **Helm app.** Paste with **⌘V** (a screenshot, an image copied in a browser, or image files
   copied in Finder) or drop image files on the composer. They wait above the field as thumbnails;
@@ -585,7 +588,7 @@ The agent's tools (all talk to `helmd`):
 | `thread_start` | Start a thread: name, a complete task brief, `kind` (`coding`/`simple`/`trivial`) or an explicit `model`, optional thinking level, `worktree`, `baseBranch`, `cwd`. With `taskId` it starts a planned task (title and brief come from the task; a blocked one needs `force`). Every thread runs a task under its own id. |
 | `thread_send` | Message a thread, `queue` / `steer` / `interrupt`. |
 | `thread_read`, `thread_list` | Look at a thread's state, its whole last reply (read from the session, not the 4000-character copy Helm keeps), transcript. |
-| `thread_stop`, `thread_archive` | Abort a run; archive a finished thread (keeps the worktree unless told to remove it). Archiving marks its task done. |
+| `thread_stop`, `thread_archive` | Abort a run, or with `commandOnly` just its running shell command; archive a finished thread (keeps the worktree unless told to remove it). Archiving marks its task done. |
 | `task_plan`, `task_list`, `task_update` | Plan tasks with `blockedBy` dependencies in one call (cycles refused; nothing starts); list them by phase; mark one done (accept) or cancelled, reopen it, or edit it. When a done task unblocks others the agent is told which are ready; it starts them itself. See `docs/design/tasks.md`. |
 | `digest_done` | Add one outcome that has no task on top of the digest's done list (`text`, optional `threadId`, `link`, and a new `headline`), without resending the list. A finished task's outcome is its `task_update` `outcome`; it shows on the task and in DIGEST.md's "Recently done". |
 | `answer_user` | Deliver the answer to a question the user asked earlier and the agent handed to threads (`text`, optional `messageId` when several are open; see "What appears in the thread"). Rarely needed: the final message of the turn that reads the thread's report is delivered as the answer on its own. |
@@ -1020,8 +1023,14 @@ A thread with no work has no process: `helmd` stops a thread's Pi process `limit
   answer within 30 s.
 - A thread tool call running longer than `limits.toolCallAlertMinutes` (20; 0 turns it off) is
   reported to its agent once, with the command, the time and the CPU of its processes. Helm
-  does not stop it; the agent steers or stops the thread. The app shows how long the current
-  command has run on the thread's live row (amber from 20 minutes).
+  does not stop it; the agent steers or stops the thread, or ends only the command. The app shows
+  how long the current command has run on the thread's live row (amber from 20 minutes).
+- **Cancel one command.** × on the live row, or on the command's own row, ends that shell command
+  and the processes it started; after 20 minutes Orchestrator's strip offers *Cancel command* too.
+  The run goes on, and the model is told who cancelled it. An agent does the same with
+  `thread_stop` and `commandOnly`. Only Pi's `bash` tool can be cancelled this way (Pi itself only
+  aborts whole runs), and not when the same command runs twice at once in the thread; stop the run
+  for those.
 - **Leftover processes.** helmd starts every agent and thread Pi with `BASH_ENV` pointing at
   `~/.helm/run/shells/record.sh`, so each shell Pi's bash tool starts notes its pid (= its process
   group) under `run/shells/<thread>/`. When a run ends (finished, stopped, aborted, or its Pi

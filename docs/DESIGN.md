@@ -637,7 +637,7 @@ Agent tools (all call `helmd`):
 | `thread_send` | Message a thread (`queue`, `steer`, or `interrupt`). |
 | `thread_read` | A thread's state, last reply, and optionally its transcript since a Pi entry id (`sinceEntryId`). *WP9:* the last reply in full (`thread.read { fullReply }` reads the last assistant text from the session file; `Thread.lastReply` is cut at 4000 characters), clipped only past the tool's 40k output with a pointer to the session file. |
 | `thread_list` | The thread with states. |
-| `thread_stop`, `thread_archive` | Stop a turn; archive a finished thread (worktree is kept unless `removeWorktree`). |
+| `thread_stop`, `thread_archive` | Stop a turn (`commandOnly`: just its running shell command); archive a finished thread (worktree is kept unless `removeWorktree`). |
 | `digest_set` | Replace the agent's structured digest. `helmd` renders `DIGEST.md` and the global digest. A headline over 100 characters is rejected (the model shortens it rather than having it cut); an item without an id whose text matches a current item keeps that item's id, so rewriting the digest does not make old needs-you items look new. *WP9:* a list the call leaves out keeps its items (an empty list clears it); a live Sonnet agent updated its headline without `needsYou` and so cleared, then re-added, an open question. |
 | `digest_done` | Add one done item on top of the list without resending it (`digest.done { add: {text, threadId?, link?}, headline? }`, USER and AGENT). An item with the same text (or id) moves to the top instead of showing twice; the list keeps the newest 10. `headline`, when given, is set in the same write. The done list holds outcomes **without a task**: a finished task's outcome is `task_update { status: "done", outcome }`, shown on the task's row in the app and, merged with the done list, as "Recently done" in DIGEST.md and the router's prompt (`recentOutcomes`). Resolved needs-you items and proposed-command cards never go to the done list; they leave the needs-you list, and their record (`needs-you-history.json`) keeps how they ended. `thread_archive` takes no done line: archiving is also used for abandoned work, and `task_update` covers accepted work. |
 | `needs_you` | Shortcut: add or resolve one needs-you item. A resolved item goes on top of `done`. |
@@ -1086,6 +1086,10 @@ Fire-and-forget records (`notify`, `setStatus`, `setWidget`, …) are emitted as
   returns them. So `interrupt` is: `clear_queue`, `abort`, `prompt` the new message, then
   re-send the cleared messages as follow-ups. `thread.stop` keeps the cleared messages for the
   thread's next run instead.
+- Pi's RPC cannot abort one tool call, only the run. `thread.cancelTool` therefore ends the process
+  tree of one `bash` call: the shell's record (`BASH_ENV`) holds its command, helmd matches it to the
+  open call and refuses when it finds none or two, and Pi's tool returns as if the command had died.
+  A `tool_result` hook (`src/extension/tool-cancel`) adds who cancelled it.
 - A run's final text is only the last assistant message's text: when several messages are
   answered in one run, `agent.reply.text` answers the last one (`inReplyToAll` lists all).
 
@@ -1172,8 +1176,9 @@ terminal Orchestrator or the Helm app, a file dragged onto either.
 - **Terminal Orchestrator.** Pi's TUI pastes a clipboard image (ctrl+v) as the path of a temporary file
   (`pi-clipboard-<uuid>.png`), and terminals insert the path of a dragged file. Orchestrator reads
   image file paths in a message (absolute, `~/`, quoted, backslash-escaped, `file://`) as
-  attachments and routes the text with `[image: name]` in their place; on escalation it attaches
-  them to the model's message too (`transform`). The routed item shows `🖼 1 image · name W×H`.
+  attachments and keeps the paths in the text as typed (a `pi-clipboard-*` file, or a copy helmd
+  stored for `/to`, reads `[image: name]` instead); on escalation it attaches them to the model's
+  message too (`transform`). The routed item shows `🖼 1 image · name W×H`.
 - **Helm app.** Images are sent with `dispatch.send { images }` and reach the hosted Orchestrator as RPC
   image content. Pi hands a slash command only its argument text, so for `/to …` (an agent's
   pane) helmd stores the images and appends their file paths instead, which `/to` reads like a
@@ -2794,7 +2799,9 @@ A native desktop window for Helm, written in Rust with [Rune](https://github.com
 ```
 
 **The window's code (`app/src/view/`).** `mod.rs` is the root layout (toolbar, split view, sheets, the
-icon scene). `sidebar.rs`, `agent.rs` (the agent pane), `inspector.rs` and `dialogs.rs` draw one
+icon scene). `fit.rs` shares the window's width: the main
+pane keeps at least 480 pt, a detail pane beside it (thread, artifact, review) gives way down to
+360 pt, and with less room it takes the main pane's place until it closes. `sidebar.rs`, `agent.rs` (the agent pane), `inspector.rs` and `dialogs.rs` draw one
 region each; `text.rs` holds the one-line and money helpers. The Orchestrator pane is `dispatch/`:
 `mod.rs` (the pane), `running.rs` (activity strip), `needs_strip.rs` (pinned needs-you and its
 sheet), `transcript.rs` (feed items), `needs_card.rs` (needs-you cards, answer markers),

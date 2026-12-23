@@ -210,6 +210,8 @@ function checkLimits(value: unknown): AgentLimits {
 
 /** What other handler modules use of these (the proposed commands' notes, `commands.ts`). */
 export interface SupervisorHandlers {
+	/** The thread a caller may act on (`write`), or the scoping error. */
+	writableThread: (h: HandlerContext, threadId: string | undefined) => Thread;
 	/** Deliver a `[helm]` note to a thread: an agent's through `agent.message`, a thread's directly. */
 	/** `hold`: an agent may get it in its wake window instead of at once (`Supervisor.deliver`). */
 	notifyThread: (thread: Thread, text: string, options?: { hold?: boolean }) => Promise<void>;
@@ -1954,6 +1956,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	});
 
 	return {
+		writableThread: (h, threadId) => scopedThread(h, threadId, "write"),
 		notifyThread: async (thread, text, notifyOptions) => {
 			if (thread.role === "agent") {
 				await sendToAgent(agentOrThrow(thread.agentId), text, {

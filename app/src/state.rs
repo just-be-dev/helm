@@ -228,6 +228,8 @@ pub struct App {
     pub file_refs: Vec<std::path::PathBuf>,
     /// The inspector's composer: drafts per thread (`thread_compose.rs`).
     pub compose: crate::thread_compose::Compose,
+    /// How a message reaches a run, and cancelling one command (`steer.rs`).
+    pub steer: crate::steer::Steer,
     /// Commenting on text selected in a conversation (`quote.rs`).
     pub quote: crate::quote::Quote,
     /// A file drag is over the composer.
@@ -337,6 +339,7 @@ impl Default for App {
             usage_hover: false,
             file_refs: Vec::new(),
             compose: Default::default(),
+            steer: Default::default(),
             quote: Default::default(),
             drop_over: false,
             viewing: None,
@@ -1066,6 +1069,10 @@ impl App {
                 self.load_profiles();
             }
         }
+        // Going where you are already brings the main pane back from under a detail pane.
+        if self.view == view && crate::view::pane_in_place(self) {
+            self.close_thread();
+        }
         if self.view != view {
             self.purpose_edit = None;
             self.tasks.sheet = None;
@@ -1155,9 +1162,18 @@ impl App {
     /// (slash commands go as typed everywhere).
     pub fn outgoing(&self, typed: &str) -> String {
         match &self.view {
-            View::Agent(id) if !typed.starts_with('/') => format!("/to {id} {typed}"),
+            // Images alone and a typed `!steer` keep their own form.
+            View::Agent(id) if !typed.starts_with('/') => {
+                let mode = if typed.is_empty() || typed.starts_with('!') { "" } else { self.agent_mode(id).directive() };
+                format!("/to {id} {mode}{typed}")
+            }
             _ => typed.to_string(),
         }
+    }
+
+    /// The delivery picked in an agent's pane; the default once its run is over.
+    fn agent_mode(&self, id: &str) -> crate::steer::Mode {
+        if self.agent_runs(id) { self.steer.mode(&crate::steer::agent_target(id)) } else { Default::default() }
     }
 
     pub fn submit(&mut self, tx: &mut Tx) {
@@ -1181,6 +1197,13 @@ impl App {
         } else {
             self.outgoing(&typed)
         };
+        let picked = match &self.view {
+            View::Agent(id) => Some((crate::steer::agent_target(id), self.agent_mode(id))),
+            _ => None,
+        };
+        if let Some((t, _)) = &picked {
+            self.steer.sent(t);
+        }
         let files = std::mem::take(&mut self.file_refs);
         text = with_file_refs(&text, &files);
         self.draft.clear();
@@ -1210,6 +1233,9 @@ impl App {
                     }
                     if s.reply_target.is_none() {
                         s.reply_target = target;
+                    }
+                    if let Some((t, mode)) = &picked {
+                        s.steer.pick(t, *mode);
                     }
                     s.dispatch_error = Some(dispatch_error_text(&e));
                 }

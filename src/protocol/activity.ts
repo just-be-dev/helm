@@ -36,6 +36,8 @@ export const ActivityStep = MutableStruct({
 	text: Schema.String,
 	/** The Pi tool name, for tool calls. */
 	tool: Schema.optionalKey(Schema.String),
+	/** Its tool call id (`thread.cancelTool`), for tool calls. */
+	toolCallId: Schema.optionalKey(Schema.String),
 	/** Set when it finished. */
 	durationMs: Schema.optionalKey(Schema.Finite),
 	/** The tool call failed. */

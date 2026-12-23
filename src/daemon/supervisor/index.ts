@@ -14,11 +14,12 @@ import { ActivitySummarizer } from "./activity-summary.ts";
 import { registerArtifactHandlers } from "./artifact-handlers.ts";
 import { registerCommandHandlers } from "./commands.ts";
 import { Digests } from "./digests.ts";
-import { registerSupervisorHandlers } from "./handlers.ts";
+import { registerSupervisorHandlers, type SupervisorHandlers } from "./handlers.ts";
 import { defaultHtmlPreviewRenderer, type HtmlPreviewRenderer } from "./html-preview.ts";
 import { Scheduler } from "./scheduler.ts";
 import { ShellReaper } from "./shells.ts";
 import { Supervisor, type SupervisorOptions } from "./supervisor.ts";
+import { registerToolCancelHandler } from "./tool-cancel.ts";
 import { longCallNote, ToolWatchdog } from "./tool-watchdog.ts";
 import type { VideoTools } from "./video.ts";
 
@@ -104,7 +105,7 @@ export function supervisorPlugin(options: SupervisorPluginOptions = {}): DaemonP
 		const offChildren = supervisor.watchChildren((threadId, event) => activity.onChildEvent(threadId, event));
 		const offActivity = registerActivityHandlers(ctx, activity);
 		const offSummaries = startActivitySummaries(ctx, activity, options);
-		const offLeftovers = watchLeftovers(ctx, supervisor, shells, options.toolWatchdogTickMs ?? 30_000);
+		const offLeftovers = watchLeftovers(ctx, supervisor, handlers, shells, options.toolWatchdogTickMs ?? 30_000);
 		ctx.setRuntimeStats(() => supervisor.stats());
 		const offBusy = ctx.lifecycle.addBusyCheck("supervisor", () => supervisor.busyThreads());
 		const offQuiet = ctx.lifecycle.addQuietCheck("supervisor", () => supervisor.quietBlockers());
@@ -196,11 +197,13 @@ function startActivitySummaries(
 function watchLeftovers(
 	ctx: DaemonContext,
 	supervisor: Supervisor,
+	handlers: SupervisorHandlers,
 	shells: ShellReaper | undefined,
 	tickMs: number,
 ): () => void {
 	const log = ctx.log.child("leftovers");
 	const watchdog = new ToolWatchdog();
+	const offCancel = registerToolCancelHandler(ctx, { supervisor, handlers, shells, watchdog });
 	// One reap at a time per thread.
 	const chains = new Map<string, Promise<void>>();
 	const reap = (threadId: string, keepServers: boolean): void => {
@@ -267,6 +270,7 @@ function watchLeftovers(
 
 	return () => {
 		clearInterval(timer);
+		offCancel();
 		offChildren();
 		offEvents();
 	};

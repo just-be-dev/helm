@@ -114,7 +114,14 @@ describe("activity: the tracker", () => {
 		workThread = tracker.snapshot()[1];
 		assert.equal(workThread?.doing, "thinking");
 		assert.deepEqual(workThread?.recent, [
-			{ at: "2026-01-01T10:00:01.000Z", text: "running mise run check", tool: "bash", durationMs: 4000, error: true },
+			{
+				at: "2026-01-01T10:00:01.000Z",
+				text: "running mise run check",
+				tool: "bash",
+				toolCallId: "c1",
+				durationMs: 4000,
+				error: true,
+			},
 		]);
 
 		const before = changes;

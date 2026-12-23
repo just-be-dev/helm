@@ -975,7 +975,7 @@ pub fn card(s: &App, k: &Kit, p: &Panel, b: &DecisionBlock) -> El {
         said = Some("An older version: answer on the latest".into());
     }
     if let Some(t) = said {
-        foot = foot.child(text(t).key(key("said")).font(k.ty.small).color(k.c.text_faint));
+        foot = foot.child(text(t).key(key("said")).font(k.ty.small).color(k.c.text_faint).wrap().shrink().min_w(0.0));
     }
     foot = foot.child(rune::el().grow(1.0));
     let asking = p.notes.composer.as_ref().filter(|c| c.editing.is_none() && c.decision.as_deref() == Some(b.id.as_str()));

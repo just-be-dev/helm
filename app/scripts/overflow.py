@@ -31,7 +31,8 @@ ALLOW = [
     ("icon", "*", "*"),             # the icon scene is a drawing, not UI
 ]
 # Subtrees skipped: the inspector is collapsed (laid out off to the side) in a narrow window,
-# and a pane squeezed to zero width by an open inspector has nothing to check.
+# and a pane squeezed to zero width by an open inspector has nothing to check (the main pane keeps
+# its 2px border while a detail pane is in its place, `src/view/fit.rs`).
 SKIP_SUBTREE = {"Inspector"}
 
 
@@ -43,7 +44,7 @@ def allowed(scene, role, name):
 
 def walk(n, scene, size, out):
     b = n.get("bounds")
-    if b and b[2] < 1:
+    if b and (b[2] < 1 or n.get("role") == "main" and b[2] <= 2):
         return
     for c in n.get("children", []):
         if c.get("name") in SKIP_SUBTREE and c.get("role") == "region" and size.startswith("520"):

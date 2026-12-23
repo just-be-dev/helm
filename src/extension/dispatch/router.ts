@@ -286,6 +286,8 @@ export interface DecideInput {
 	config: RouterThresholds;
 	/** The message carries images. They go wherever the text goes; only images alone escalate. */
 	hasImages?: boolean;
+	/** The text is only the paths of its images: nothing to classify. */
+	wordless?: boolean;
 	/** Orchestrator's own question is open (see `EscalationReason` "followup"). Addressed messages ignore it. */
 	pendingQuestion?: boolean;
 }
@@ -387,7 +389,8 @@ export function decideRoute(input: DecideInput): RouteDecision {
 	}
 
 	if (empty) return { action: "reject", text, note: "empty message" };
-	if (!text) return { action: "escalate", reason: "images", text, ...base, note: "images without text" };
+	if (!text || input.wordless)
+		return { action: "escalate", reason: "images", text, ...base, note: "images without text" };
 	if (agents.length === 0) return { action: "escalate", reason: "no-agents", text, ...base, note: "no agents" };
 
 	const scores = input.scores;

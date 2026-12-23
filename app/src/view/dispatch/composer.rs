@@ -25,6 +25,8 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         .on_key(|s: &mut App, ev, _| s.mention_key(ev) || s.path_key(ev) || compose_markdown::enter(&mut s.draft, ev))
         .on_input_paste(|s: &mut App, content, _| s.paste(content));
     let field = compose_markdown::styled(area, k, &s.draft.text).build(k).key("composer-field");
+    // A reply goes to its card's agent without `/to`, which carries the mode.
+    let steers = matches!(&s.view, View::Agent(id) if s.agent_runs(id)) && s.reply_target.is_none();
     let mut actions = row().w_full().px(10.0).pb(8.0).gap(8.0).center_y();
     if let Some(err) = &s.attachments.error {
         actions = actions.child(text(err.clone()).key("composer-attach-error").font(k.ty.small).color(k.c.warning.icon).grow(1.0).shrink());
@@ -72,6 +74,7 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
         actions = actions.child(el().grow(1.0));
     } else {
         let hint = match &s.view {
+            View::Agent(id) if steers => s.steer.mode(&crate::steer::agent_target(id)).hint().to_string(),
             View::Agent(id) => format!("sends /to {id}"),
             View::Dispatch => s.dispatch.status_lines.get("helm-router").cloned().unwrap_or_default(),
             View::AgentSettings(id) | View::Characters(id) => format!("sends /to {id}"),
@@ -81,13 +84,18 @@ pub(crate) fn composer(s: &App, k: &Kit, placeholder: &str) -> El {
     }
     if s.dispatch.busy && s.view == View::Dispatch {
         actions = actions.child(
-            Button::new("Stop")
+            Button::new("Stop Admiral")
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::Small)
                 .on_press(|s: &mut App| s.abort())
                 .build(k)
                 .key("composer-stop"),
         );
+    }
+    if let View::Agent(id) = &s.view
+        && steers
+    {
+        actions = actions.child(crate::steer::mode_trigger(s, k, &crate::steer::agent_target(id)));
     }
     let empty = s.draft.text.trim().is_empty() && s.attachments.is_empty() && s.file_refs.is_empty();
     actions = actions.child(

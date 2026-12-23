@@ -2,7 +2,8 @@
 //!
 //! - Sidebar: Orchestrator, then each agent (state, headline, needs-you count); helmd's state below.
 //! - Main: the Orchestrator transcript and composer, or an agent's digest and threads.
-//! - Inspector: a thread's transcript.
+//! - Inspector: a thread's transcript, an artifact or a review; beside the main pane, or in its
+//!   place when the window has no room for both (`fit.rs`).
 
 use crate::state::{App, View};
 use crate::view::agent::agent_pane;
@@ -19,6 +20,7 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 mod agent;
 mod dialogs;
 mod dispatch;
+mod fit;
 mod inspector;
 pub(crate) mod sidebar;
 mod text;
@@ -28,6 +30,7 @@ pub(crate) use dispatch::{
     activity_strip, command_frame, composer, drop_target, empty_dispatch, level_color, lifecycle_mark, needs_card, pick_items, quiet_line, reply_tag,
     route_label, state_mark, stream_view, working,
 };
+pub(crate) use fit::{pane_in_place, pane_width};
 pub(crate) use inspector::THREAD_SCROLL;
 pub(crate) use sidebar::avatar;
 pub(crate) use text::one_line;
@@ -102,14 +105,15 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         (Some(_), Some(r)) => agent_name(s, &r.thread.agent_id),
         _ => title,
     };
+    let fit = fit::fit(s, cx.window_size().0);
     let mut toolbar = Toolbar::new().title(title);
     if s.view == View::Dispatch && full_thread.is_none() {
         if s.dispatch.busy {
             toolbar = toolbar.trailing(
                 IconButton::new(&STOP)
                     .variant(IconButtonVariant::GhostMuted)
-                    .label("Stop the Admiral model")
-                    .help("Stop")
+                    .label("Stop the Admiral's run")
+                    .help("Stop the Admiral's run")
                     .on_press(|s: &mut App| s.abort())
                     .build(k)
                     .key("toolbar-stop"),
@@ -128,8 +132,14 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     // Annotate UI, in every view's toolbar (`markup.rs`).
     toolbar = toolbar.trailing(crate::markup::toolbar_button(s, k));
-    mention_popup(s, k, &mut layer);
-    path_popup(s, k, &mut layer);
+    if fit.swapped {
+        // The main pane is out of sight: so are its toolbar and its composer's popups.
+        toolbar = Toolbar::new();
+    } else {
+        mention_popup(s, k, &mut layer);
+        path_popup(s, k, &mut layer);
+    }
+    crate::steer::layer(s, k, fit.swapped, &mut layer);
     crate::peek::layer(s, k, &mut layer);
     usage_card::layer(s, k, &mut layer);
     crate::lightbox::layer(s, k, cx, &mut layer);
@@ -178,27 +188,24 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if let Some(r) = s.review.as_ref().filter(|r| r.full) {
         return root(crate::review::full_view(s, k, cx, r), layer);
     }
-    // A narrow window gives an open thread the whole width instead of squeezing three panes.
-    if s.win_w > 0.0 && s.win_w < NARROW && s.inspector.is_open() {
-        return root(inspector(s, k, cx).key("inspector-full"), layer);
-    }
     let (main, side) = match full_thread {
         Some(t) => (t, side_panel(s, k, cx)),
         None => (main, Some(inspector(s, k, cx))),
     };
-    let mut shell = SplitView::new(main).sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, k));
+    let mut shell = SplitView::new(fit.main(main)).sidebar(&fit.sidebar(s), |s: &mut App| &mut s.sidebar, sidebar(s, k));
     if let Some(side) = side {
-        shell = shell.inspector(&s.inspector, |s: &mut App| &mut s.inspector, side);
+        shell = fit.inspector(s, k, shell, side);
     }
     let shell = shell
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
-        .frame_inset(8.0)
+        .frame_inset(fit::FRAME)
         .toolbar_in_panel()
         .sidebar_padding(18.0, 10.0)
         .sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header())
         .reduced_motion(cx.is_reduced_motion())
-        .build(k);
+        .build(k)
+        .children(fit.cover(k));
     root(shell, layer)
 }
 
@@ -213,9 +220,6 @@ fn root(content: El, layer: Vec<El>) -> El {
         })
         .on_any_press(|_: &mut App, _, p: rune::PointerEvent, tx: &mut Tx| crate::crash::on_press(p.window_x, p.window_y, tx))
 }
-
-/// Below this window width an open thread replaces the other panes.
-pub(crate) const NARROW: f32 = 760.0;
 
 fn agent_name(s: &App, id: &str) -> String {
     s.status

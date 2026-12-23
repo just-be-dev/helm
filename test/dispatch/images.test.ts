@@ -56,10 +56,8 @@ describe("dispatch: image paths in a message", () => {
 			const escaped = a.replace(/ /gu, "\\ ");
 			const r = extractImagePaths(`look at ${escaped} and '${c}', not ${join(home, "notes.png")} or /nope/x.png.`);
 			assert.equal(r.images.length, 2);
-			assert.equal(
-				r.text,
-				`look at [image: a b.png] and [image: c.jpg], not ${join(home, "notes.png")} or /nope/x.png.`,
-			);
+			const typed = `look at ${escaped} and '${c}', not ${join(home, "notes.png")} or /nope/x.png.`;
+			assert.equal(r.text, typed, "typed paths stay as written");
 			assert.deepEqual(
 				r.images.map((i) => [i.ref.name, i.ref.width, i.ref.height, i.ref.mimeType]),
 				[
@@ -71,7 +69,17 @@ describe("dispatch: image paths in a message", () => {
 
 			const url = extractImagePaths(`file://${encodeURI(a)}`);
 			assert.equal(url.images.length, 1);
-			assert.equal(url.text, "[image: a b.png]");
+			assert.equal(url.text, `file://${encodeURI(a)}`);
+			assert.equal(url.words, "");
+
+			const quoted = extractImagePaths(`move "${a}" next to ~/nothing.png`);
+			assert.equal(quoted.text, `move "${a}" next to ~/nothing.png`);
+			assert.equal(quoted.images.length, 1);
+			// The same image twice, or also attached as content: one attachment.
+			assert.equal(extractImagePaths(`${c} ${c}`).images.length, 1);
+			assert.equal(extractImagePaths(c, { already: extractImagePaths(c).images }).images.length, 0);
+			// helmd's stored copy for a slash command is no typed path.
+			assert.equal(extractImagePaths(`x ${c}`, { attachmentsDir: home }).text, "x [image: c.jpg]");
 
 			// Pi's clipboard paste names the file pi-clipboard-<uuid>.png: shown as "pasted image".
 			const pasted = join(home, "pi-clipboard-0f8e2c1a-1111-4222-8333-123456789abc.png");
@@ -83,7 +91,7 @@ describe("dispatch: image paths in a message", () => {
 				limits: { maxImages: 1, maxImageBytes: 1000, maxTotalBytes: 1000 },
 			});
 			assert.equal(limited.images.length, 1);
-			assert.equal(limited.text, `[image: a b.png] ${c}`);
+			assert.equal(limited.text, `${escaped} ${c}`);
 
 			// A URL path is no file path.
 			assert.equal(extractImagePaths("see https://example.com/a.png").images.length, 0);
@@ -160,15 +168,15 @@ describe("dispatch: routing messages with images", () => {
 		assert.equal(logged.images?.[0]?.id, imageId(shot), "the routing log keeps the references for /reroute");
 	});
 
-	it("a pasted image path routes with the classifier; the classifier reads [image: name] in its place", async () => {
+	it("a typed image path routes with the classifier and stays in the message", async () => {
 		const file = join(home, "shot.png");
 		writeFileSync(file, png(4, 4, "t"));
 		classifier.answer = () => scores({ board: 0.92, docs: 0.04, unclear: 0.04 });
 		assert.equal((await pi.input(`the header overlaps ${file}`)).action, "handled");
-		assert.equal(classifier.inputs[0]?.message, "the header overlaps [image: shot.png]");
+		assert.equal(classifier.inputs[0]?.message, `the header overlaps ${file}`);
 		const send = world.sends[0]!;
 		assert.equal(send.agentId, "board");
-		assert.equal(send.text, "the header overlaps [image: shot.png]");
+		assert.equal(send.text, `the header overlaps ${file}`);
 		assert.equal(send.images?.[0]?.name, "shot.png");
 		assert.equal((send.images?.[0] as { data?: string } | undefined)?.data, b64(png(4, 4, "t")));
 	});
@@ -177,7 +185,7 @@ describe("dispatch: routing messages with images", () => {
 		const file = join(home, "only.png");
 		writeFileSync(file, png(2, 2, "o"));
 		assert.equal((await pi.input(`@board ${file}`)).action, "handled");
-		assert.equal(world.sends[0]?.text, "", "only an image: no text to send");
+		assert.equal(world.sends[0]?.text, file, "the typed path is the text");
 		assert.equal(world.sends[0]?.images?.length, 1);
 		// No address and no words: the Orchestrator model takes it, and sees the image attached.
 		const alone = (await pi.input(file)) as { action: string; text?: string; images?: unknown[] };
@@ -220,13 +228,13 @@ describe("dispatch: routing messages with images", () => {
 		assert.deepEqual(world.creates.at(-1)?.images, [{ mimeType: "image/png", data: b64(other) }]);
 	});
 
-	it("/to reads image paths in its text", async () => {
+	it("/to reads image paths in its text and keeps them", async () => {
 		const file = join(home, "to.jpg");
 		writeFileSync(file, jpeg(9, 9, "to"));
 		await pi.commands.get("to")!.handler(`docs ${file} put this in the guide`, pi.ctx());
 		const send = world.sends[0]!;
 		assert.equal(send.agentId, "docs");
-		assert.equal(send.text, "[image: to.jpg] put this in the guide");
+		assert.equal(send.text, `${file} put this in the guide`);
 		assert.equal(send.images?.[0]?.mimeType, "image/jpeg");
 		assert.equal(routedDetails()?.images?.[0]?.name, "to.jpg");
 	});

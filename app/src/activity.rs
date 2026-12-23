@@ -14,6 +14,8 @@ pub struct ActivityStep {
     pub at: String,
     pub text: String,
     pub tool: Option<String>,
+    /// Its tool call, for `thread.cancelTool` (absent from an older helmd).
+    pub tool_call_id: Option<String>,
     pub duration_ms: Option<u64>,
     pub error: bool,
 }

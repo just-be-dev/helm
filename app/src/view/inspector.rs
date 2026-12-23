@@ -126,8 +126,8 @@ fn conversation(s: &App, k: &Kit, open: &crate::state::OpenThread, full: bool) -
         head = head.child(
             IconButton::new(&STOP)
                 .variant(IconButtonVariant::GhostMuted)
-                .label("Stop crew thread")
-                .help("Stop")
+                .label("Stop this thread's run")
+                .help("Stop this thread's run")
                 .on_press(move |s: &mut App| s.stop_thread(&id))
                 .build(k)
                 .key("thread-stop"),

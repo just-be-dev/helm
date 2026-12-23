@@ -1,7 +1,7 @@
 //! The inspector's composer: the user writes straight to the thread shown.
 //!
 //! - A worker thread gets `thread.send` as the user (helmd notes it for the thread's agent, with
-//!   its next run). ↩ queues; ⌥↩ steers a running thread (Steer also shows as a button).
+//!   its next run). ↩ sends as the delivery menu says (`steer.rs`); ⌥↩ steers a running thread.
 //! - An agent's own conversation (`role == "agent"`) is the same as addressing that agent from
 //!   Orchestrator: `dispatch.send` with `/to <agent> …`, so it shows in the feed as usual.
 //! - An archived thread cannot be written to: the field is disabled with a hint. A stopped or idle
@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use crate::compose_markdown;
 use crate::state::App;
+use crate::steer::{Mode, thread_target};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
 use serde_json::{Value, json};
@@ -29,13 +30,13 @@ pub struct Compose {
 }
 
 /// What a message to `thread` is: a helmd method with its params.
-pub fn request(thread: &crate::protocol::Thread, typed: &str, steer: bool) -> (&'static str, Value) {
+pub fn request(thread: &crate::protocol::Thread, typed: &str, mode: Mode) -> (&'static str, Value) {
     if thread.role == "agent" {
-        return ("dispatch.send", json!({ "text": format!("/to {} {typed}", thread.agent_id) }));
+        return ("dispatch.send", json!({ "text": format!("/to {} {}{typed}", thread.agent_id, mode.directive()) }));
     }
     let mut params = json!({ "threadId": thread.id, "text": typed });
-    if steer {
-        params["mode"] = Value::from("steer");
+    if mode != Mode::Queue {
+        params["mode"] = Value::from(mode.id());
     }
     ("thread.send", params)
 }
@@ -72,7 +73,7 @@ impl App {
         });
     }
 
-    /// Send the open thread's draft; `steer` for ⌥↩ / Steer on a running worker thread.
+    /// Send the open thread's draft, delivered as its menu says; `steer` for ⌥↩.
     pub fn send_to_thread(&mut self, steer: bool, tx: &mut Tx) {
         let Some(thread) = self.open_thread_record() else { return };
         let id = thread.id.clone();
@@ -81,7 +82,15 @@ impl App {
             return;
         }
         self.acted();
-        let (method, params) = request(&thread, &typed, steer);
+        // A thread that is not running just starts with the message.
+        let target = thread_target(&id);
+        let mode = match thread.state == "running" {
+            true if steer => Mode::Steer,
+            true => self.steer.mode(&target),
+            false => Mode::Queue,
+        };
+        let (method, params) = request(&thread, &typed, mode);
+        self.steer.sent(&target);
         self.compose.drafts.remove(&id);
         self.compose.sending = Some(id.clone());
         self.compose.error = None;
@@ -102,6 +111,7 @@ impl App {
                     if d.text.is_empty() {
                         *d = TextEdit::new(typed);
                     }
+                    s.steer.pick(&target, mode);
                     s.compose.error = Some((id, crate::state::dispatch_error_text(&e)));
                 }
             }
@@ -128,7 +138,7 @@ impl App {
     }
 }
 
-/// The composer under the transcript: one line that grows, a hint and Send (plus Steer while running).
+/// The composer under the transcript: one line that grows, a hint and Send (and how it is delivered while running).
 pub fn composer(s: &App, k: &Kit, thread: &crate::protocol::Thread) -> El {
     let id = thread.id.clone();
     let blocked = blocked(s, thread);
@@ -156,10 +166,11 @@ pub fn composer(s: &App, k: &Kit, thread: &crate::protocol::Thread) -> El {
         (why.to_string(), k.c.text_faint)
     } else if let Some((_, err)) = s.compose.error.as_ref().filter(|(t, _)| *t == id) {
         (err.clone(), k.c.danger.icon)
+    } else if running {
+        let mode = s.steer.mode(&thread_target(&id));
+        (if mode == Mode::Queue { format!("{} · ⌥↩ steers", mode.hint()) } else { mode.hint().to_string() }, k.c.text_faint)
     } else if is_agent {
         (format!("sends /to {}", thread.agent_id), k.c.text_faint)
-    } else if running {
-        ("↩ queues · ⌥↩ steers".to_string(), k.c.text_faint)
     } else {
         (String::new(), k.c.text_faint)
     };
@@ -177,16 +188,8 @@ pub fn composer(s: &App, k: &Kit, thread: &crate::protocol::Thread) -> El {
                 .key("thread-composer-unarchive"),
         );
     }
-    if running && !is_agent {
-        actions = actions.child(
-            Button::new("Steer")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .disabled(off)
-                .on_press(|s: &mut App, tx: &mut Tx| s.send_to_thread(true, tx))
-                .build(k)
-                .key("thread-composer-steer"),
-        );
+    if running && blocked.is_none() {
+        actions = actions.child(crate::steer::mode_trigger(s, k, &thread_target(&id)));
     }
     actions = actions.child(
         Button::new(if sending { "Sending…" } else { "Send" })

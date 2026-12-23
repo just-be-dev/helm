@@ -11,7 +11,8 @@
  *
  * helmd starts each agent and thread Pi with `BASH_ENV` pointing at `record.sh` and
  * `HELM_SHELLS_DIR` at `run/shells/<thread-id>/`. Bash sources `BASH_ENV` before running a
- * `-c` command, so every shell Pi starts creates `<dir>/<its pid>` (the file's mtime is its start)
+ * `-c` command, so every shell Pi starts creates `<dir>/<its pid>` (the file's mtime is its start,
+ * its text the `-c` command, which is how one running tool call is found: `cancel`)
  * and then removes both variables, so the shells it starts do not record themselves (the user's
  * own `BASH_ENV`, if any, is restored and sourced). A record names a process group to look in;
  * processes in it that started after the record are the call's processes, wherever their parent
@@ -29,8 +30,9 @@
  */
 
 import { execFile } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { cancelledToolFile, ENV_SHELLS_DIR } from "../../protocol/cancelled-tool.ts";
 import { writeFileAtomic } from "../../store/fs.ts";
 
 /** One line of `ps`. */
@@ -165,7 +167,7 @@ export function planReap(
 /** The script Pi's shells source through `BASH_ENV`. */
 export const RECORD_SCRIPT = `# Written by helmd. Pi's shells source this through BASH_ENV: it notes the shell's pid so helm
 # can find processes a tool call left running (src/daemon/supervisor/shells.ts).
-if [ -n "\${HELM_SHELLS_DIR:-}" ]; then { : > "$HELM_SHELLS_DIR/$$"; } 2>/dev/null; fi
+if [ -n "\${HELM_SHELLS_DIR:-}" ]; then { printf '%s' "\${BASH_EXECUTION_STRING-}" > "$HELM_SHELLS_DIR/$$"; } 2>/dev/null; fi
 unset HELM_SHELLS_DIR BASH_ENV
 if [ -n "\${HELM_USER_BASH_ENV:-}" ]; then
 	BASH_ENV=$HELM_USER_BASH_ENV
@@ -175,7 +177,7 @@ if [ -n "\${HELM_USER_BASH_ENV:-}" ]; then
 fi
 `;
 
-export const ENV_SHELLS_DIR = "HELM_SHELLS_DIR";
+export { ENV_SHELLS_DIR };
 export const ENV_USER_BASH_ENV = "HELM_USER_BASH_ENV";
 
 export interface ShellReaperDeps {
@@ -192,6 +194,9 @@ export interface ShellReaperDeps {
 	graceMs?: number;
 	log?: { info(msg: string): void; warn(msg: string, ...rest: unknown[]): void };
 }
+
+/** How `cancel` ended: what it killed, or why it killed nothing. */
+export type CancelResult = { killed: ProcInfo[] } | { refused: "not_found" | "ambiguous" | "ended" };
 
 export interface ReapResult {
 	killed: ProcInfo[];
@@ -265,6 +270,47 @@ export class ShellReaper {
 		if (records.length === 0) return [];
 		const groups = groupsOf(await this.listProcesses(), records, this.now(), new Set([process.pid]));
 		return groups.flatMap((g) => g.procs);
+	}
+
+	/**
+	 * End one running shell command of a thread: the processes of the one recorded shell that runs
+	 * exactly `command` (Pi may put a configured prefix on the lines before it). Kills nothing when
+	 * none or several match: never a guess. `stillOpen` is asked last, right before the first signal.
+	 */
+	async cancel(
+		threadId: string,
+		call: { toolCallId: string; command: string; startedMs: number; by: string },
+		stillOpen: () => boolean = () => true,
+	): Promise<CancelResult> {
+		const dir = this.threadDir(threadId);
+		const records = this.records(threadId).filter((r) => {
+			if (r.startedMs + START_SLACK_MS < call.startedMs) return false;
+			try {
+				const ran = readFileSync(join(dir, String(r.pgid)), "utf8");
+				return ran === call.command || ran.endsWith(`\n${call.command}`);
+			} catch {
+				return false;
+			}
+		});
+		const groups = async (of: readonly ShellRecord[]) =>
+			groupsOf(await this.listProcesses(), of, this.now(), new Set([process.pid])).filter((g) => g.procs.length > 0);
+		const live = records.length > 0 ? await groups(records) : [];
+		if (!stillOpen()) return { refused: "ended" };
+		const [group, another] = live;
+		if (!group) return { refused: "not_found" };
+		if (another) return { refused: "ambiguous" };
+		// Before the kill: Pi's extension reads it as soon as the command ends.
+		writeFileAtomic(join(dir, cancelledToolFile(call.toolCallId)), call.by);
+		await this.killAll(group.procs);
+		// What the command started while it was being stopped (a trap, a retry loop).
+		const rest = (await groups([group.record])).flatMap((g) => g.procs);
+		for (const p of rest) this.kill(p.pid, "SIGKILL");
+		return { killed: [...group.procs, ...rest.filter((p) => !group.procs.some((q) => q.pid === p.pid))] };
+	}
+
+	/** The call ended: its cancel note (if any) was read. */
+	forgetCancelled(threadId: string, toolCallId: string): void {
+		rmSync(join(this.threadDir(threadId), cancelledToolFile(toolCallId)), { force: true });
 	}
 
 	/**

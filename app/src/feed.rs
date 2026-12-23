@@ -823,8 +823,10 @@ pub fn is_short(md: &str) -> bool {
 pub fn local_offset() -> i64 {
     static OFFSET: OnceLock<i64> = OnceLock::new();
     *OFFSET.get_or_init(|| {
+        // Tests: the zone in which it is now about noon. The samples are stamped minutes and hours
+        // back from now, so at a fixed offset they straddle midnight (and fold) for part of every day.
         if cfg!(test) {
-            return 0;
+            return 43_200 - (crate::activity::now_ms() / 1000).rem_euclid(86_400);
         }
         let out = std::process::Command::new("date").arg("+%z").output().ok();
         out.and_then(|o| parse_offset(String::from_utf8_lossy(&o.stdout).trim())).unwrap_or(0)

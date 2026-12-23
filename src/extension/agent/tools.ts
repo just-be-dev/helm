@@ -10,6 +10,7 @@ import { parseModelRef } from "../../protocol/config.ts";
 import type {
 	DigestDoneParams,
 	ScheduleSetParams,
+	ThreadCancelToolParams,
 	ThreadReadParams,
 	ThreadSendParams,
 	ThreadStartParams,
@@ -276,11 +277,29 @@ function threadStop(ctx: AgentToolContext) {
 		name: "thread_stop",
 		label: "Stop thread",
 		description:
-			"Abort a thread's current run. The thread keeps its conversation and worktree, and a later thread_send starts it again. Use it when a thread is doing the wrong thing or is no longer needed; to correct it instead, use thread_send with mode `steer` or `interrupt`.",
-		parameters: Type.Object({ threadId: threadIdParam }),
+			"Abort a thread's current run. The thread keeps its conversation and worktree, and a later thread_send starts it again. Use it when a thread is doing the wrong thing or is no longer needed; to correct it instead, use thread_send with mode `steer` or `interrupt`. With `commandOnly`, only its running shell command ends (e.g. a hung test) and the run goes on.",
+		parameters: Type.Object({
+			threadId: threadIdParam,
+			commandOnly: Type.Optional(
+				Type.Boolean({ description: "End only the running shell command, not the run. Default false." }),
+			),
+			toolCallId: Type.Optional(
+				Type.String({ description: "With commandOnly, when several commands run: which one (the error lists them)." }),
+			),
+		}),
 		async execute(_id, params) {
+			if (params.commandOnly === true) {
+				const request: ThreadCancelToolParams = { threadId: params.threadId };
+				if (params.toolCallId) request.toolCallId = params.toolCallId;
+				const cancelled = await callHelm(ctx.client, "thread.cancelTool", request);
+				return textResult<unknown>(
+					`Cancelled \`${cancelled.command}\` in ${cancelled.threadId}; its run continues.`,
+					cancelled,
+				);
+			}
+			if (params.toolCallId) throw new Error("toolCallId needs commandOnly: true");
 			const result = await callHelm(ctx.client, "thread.stop", { threadId: params.threadId });
-			return textResult(`Stopped.\n${formatThreadDetail(result.thread)}`, result);
+			return textResult<unknown>(`Stopped.\n${formatThreadDetail(result.thread)}`, result);
 		},
 	});
 }

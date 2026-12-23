@@ -644,12 +644,11 @@ pub fn transcript(s: &App, k: &Kit, open: &OpenThread, live: Option<&ThreadActiv
         }
     }
     if items.is_none() && open.error.is_none() {
-        list = list.child(live_row(k, None));
+        list = list.child(live_row(s, k, None));
     }
     if running {
-        list = list.child(live_row(k, live));
+        list = list.child(live_row(s, k, live));
     }
-    let _ = s;
     list
 }
 
@@ -668,7 +667,7 @@ fn anchored(k: &Kit, key: &str, body: El) -> El {
         .child(body)
 }
 
-fn live_row(k: &Kit, live: Option<&ThreadActivity>) -> El {
+fn live_row(s: &App, k: &Kit, live: Option<&ThreadActivity>) -> El {
     let now = crate::activity::now_ms();
     let (what, info, step) = match live {
         Some(a) => (running_label(&a.doing), a.info(now), a.step_for(now)),
@@ -681,9 +680,14 @@ fn live_row(k: &Kit, live: Option<&ThreadActivity>) -> El {
         .center_y()
         .child(Spinner::new().size(12.0).color(k.c.icon_muted).build(k))
         .child(line(text(what).font(k.ty.small).color(k.c.text_muted)).grow(1.0));
-    // How long the current command has run, apart from the turn's total on the right.
+    // How long the current command has run and its cancel, apart from the turn's total on the right.
     if let Some((for_, long)) = step {
         r = r.child(text(format!("for {for_}")).font(k.ty.small.mono()).color(if long { k.c.warning.icon } else { k.c.text_muted }));
+    }
+    if let Some(a) = live
+        && let Some(call) = crate::steer::current_command(a).and_then(|c| c.tool_call_id.as_deref())
+    {
+        r = r.child(crate::steer::cancel_call(s, k, &a.thread_id, call).key("cancel-live"));
     }
     r.child(text(info).font(k.ty.small.mono()).color(k.c.text_faint))
 }
@@ -913,6 +917,9 @@ fn call_view(s: &App, k: &Kit, open: &OpenThread, c: &Call) -> El {
     } else {
         el().size(12.0, 12.0)
     });
+    if c.running && c.name == "bash" && !c.id.is_empty() {
+        head = head.child(crate::steer::cancel_call(s, k, &open.id, &c.id));
+    }
     let mut col_ = col().key(key.clone()).w_full().shrink().gap(4.0).child(head.on_press(toggle(&key)));
     if expanded {
         col_ = col_.child(call_details(s, k, open, &key, c));
