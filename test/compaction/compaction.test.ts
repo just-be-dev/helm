@@ -1074,7 +1074,7 @@ describe("compaction summariser", () => {
 	});
 	const model = (id: string, contextWindow = 200_000) => ({ provider: "anthropic", id, contextWindow }) as never;
 
-	function ctx(replies: Array<ReturnType<typeof reply>>, found = true) {
+	function ctx(replies: Array<ReturnType<typeof reply>>, found = true, loggedIn = true) {
 		const calls: Array<{ model: { id: string }; messages: unknown[]; systemPrompt?: string }> = [];
 		return {
 			calls,
@@ -1082,6 +1082,7 @@ describe("compaction summariser", () => {
 				model: model("claude-opus-5-5"),
 				modelRegistry: {
 					find: (_p: string, id: string) => (found ? model(id) : undefined),
+					hasConfiguredAuth: () => loggedIn,
 					complete: async (m: { id: string }, context: { messages: unknown[]; systemPrompt?: string }) => {
 						calls.push({ model: m, ...context, messages: [...context.messages] });
 						const next = replies.shift();
@@ -1156,6 +1157,11 @@ describe("compaction summariser", () => {
 		await assert.rejects(summarizeWithModel(ctx([reply("", "error")]).ctx as never, request()), /failed|error/);
 		const { ctx: c } = ctx([], false);
 		assert.equal(resolveSummaryModel(c as never, "anthropic/claude-haiku-5-5")?.id, "claude-opus-5-5");
+		// The model exists, but the profile has no login for its provider.
+		const { ctx: out } = ctx([], true, false);
+		assert.equal(resolveSummaryModel(out as never, "pi-sub-anthropic/claude-haiku-5-5")?.id, "claude-opus-5-5");
+		const { ctx: ok } = ctx([]);
+		assert.equal(resolveSummaryModel(ok as never, "anthropic/claude-haiku-5-5")?.id, "claude-haiku-5-5");
 	});
 
 	it("keeps the newest part of a transcript that is too long", () => {

@@ -12,7 +12,9 @@ import type { CliIO } from "../../src/cli/io.ts";
 import { runCli } from "../../src/cli/main.ts";
 import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
+import type { DaemonPlugin } from "../../src/daemon/context.ts";
 import { profilesPlugin } from "../../src/daemon/profiles/index.ts";
+import { authHealthFor } from "../../src/daemon/profiles/auth-health.ts";
 import { supervisorPlugin } from "../../src/daemon/supervisor/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ensureMachine } from "../../src/store/machine.ts";
@@ -20,6 +22,8 @@ import { ErrorCode, type HelmError, type HelmEvent } from "../../src/protocol/in
 import type { ModelRef } from "../../src/protocol/model.ts";
 import { METHOD_ROLES } from "../../src/protocol/methods.ts";
 import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { workPlugin } from "../../src/daemon/work/index.ts";
+import type { ModelCall } from "../../src/daemon/work/summarize.ts";
 
 // Fake values only; none of these is a real credential.
 const KEY = "sk-ant-FAKE-profile-1111";
@@ -48,7 +52,7 @@ describe("profiles: helmd", () => {
 	const clients: HelmClient[] = [];
 	const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
 
-	const start = async (): Promise<void> => {
+	const start = async (plugins: DaemonPlugin[] = []): Promise<void> => {
 		const logger = createMemoryLogger();
 		logs = logger.lines;
 		daemon = await startDaemon({
@@ -57,6 +61,7 @@ describe("profiles: helmd", () => {
 			plugins: [
 				supervisorPlugin({ extensionPath: null }),
 				profilesPlugin({ env: { PI_CODING_AGENT_DIR: agentDir }, watchMs: 50 }),
+				...plugins,
 			],
 			logger,
 			piChildFactory: world.factory,
@@ -306,20 +311,51 @@ describe("profiles: helmd", () => {
 			assert.equal(await problems(cli), undefined);
 		});
 
-		it("it stays while a helper model runs on the provider for the profile's agents", async () => {
+		describe("helper models on the provider", () => {
 			const sub = `${SUB.provider}/${SUB.id}`;
-			writeFileSync(
-				join(home, "config.json"),
-				JSON.stringify({ models: { activity: sub, thread: { trivial: sub } }, compaction: { model: sub } }),
-			);
-			await daemon?.shutdown("config");
-			await start();
-			const cli = await failed(OWN);
-			await cli.request("agent.update", { agentId: "w", patch: { model: OWN } });
-			assert.deepEqual((await problems(cli))?.[0]?.users, [
-				"activity summaries (Helper models)",
-				"recent work summaries (compaction.model)",
-			]);
+			const calls: ModelCall[] = [];
+			beforeEach(async () => {
+				calls.length = 0;
+				writeFileSync(
+					join(home, "config.json"),
+					JSON.stringify({ models: { activity: sub, thread: { trivial: sub } }, compaction: { model: sub } }),
+				);
+				await daemon?.shutdown("config");
+				await start([
+					workPlugin({
+						runner: async (call) => {
+							calls.push(call);
+							return { text: JSON.stringify({ entries: [], earlier: "", recap: "" }), costUsd: 0 };
+						},
+					}),
+				]);
+			});
+
+			it("without a login they run on the agent's own model and profile, and do not keep the problem", async () => {
+				const cli = await failed(OWN);
+				await cli.request("agent.update", { agentId: "w", patch: { model: OWN } });
+				assert.equal(await problems(cli), undefined);
+				await cli.request("agent.send", { agentId: "w", text: "again" });
+				await waitFor(async () => {
+					await cli.request("work.summarize", { agentId: "w" }).catch(() => undefined);
+					return calls.length > 0;
+				});
+				assert.deepEqual([...new Set(calls.map((c) => c.model))], [`${OWN.provider}/${OWN.id}`]);
+				assert.equal(calls[0]?.env?.PI_CODING_AGENT_DIR, join(home, "profiles", "warp"));
+			});
+
+			it("with a login that expired they keep it, by name", async () => {
+				const cli = await failed(OWN);
+				await cli.request("agent.update", { agentId: "w", patch: { model: OWN } });
+				await cli.request("profile.setCredentials", { profileId: "warp", set: { "pi-sub-anthropic": KEY } });
+				assert.ok(daemon);
+				authHealthFor(daemon.ctx).report("warp", "pi-sub-anthropic", "OAuth refresh failed: invalid_grant");
+				assert.deepEqual((await problems(cli))?.[0]?.users, [
+					"activity summaries (Helper models)",
+					"compaction (compaction.model)",
+					"recent work summaries (compaction.model)",
+				]);
+			});
 		});
 
 		it("an error left from before a restart does not bring it back", async () => {

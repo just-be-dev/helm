@@ -66,7 +66,7 @@ export interface AuthHealthHooks {
 	/** The profile's stored credential for the provider (auth.json entry), or undefined. */
 	readCredential(profileId: string, provider: string): unknown;
 	/** What on the profile still runs on one of these providers, by name. */
-	users(profileId: string, providers: ReadonlySet<string>): string[];
+	users(profileId: string, providers: ReadonlySet<string>, missing: boolean): string[];
 	now(): number;
 	/** A profile's problems changed: publish it. */
 	changed(profileId: string): void;
@@ -169,7 +169,7 @@ export class AuthHealth {
 	prune(): void {
 		const cleared = new Set<string>();
 		for (const [key, e] of this.entries) {
-			if (this.hooks.users(e.profile, e.providers).length > 0) continue;
+			if (this.hooks.users(e.profile, e.providers, e.kind === "missing").length > 0) continue;
 			this.entries.delete(key);
 			cleared.add(e.profile);
 		}
@@ -187,7 +187,7 @@ export class AuthHealth {
 				message: e.message,
 				since: e.since,
 				threads: [...e.threads].filter((t) => t !== "" && liveThreads(t)),
-				users: this.hooks.users(profile, e.providers),
+				users: this.hooks.users(profile, e.providers, e.kind === "missing"),
 			}))
 			.filter((p) => p.users.length > 0);
 	}

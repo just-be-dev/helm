@@ -758,8 +758,8 @@ profile and provider, in memory, with no secret (a credential is kept only as a 
 `message`, `since`, `threads`, `users`), once per profile and provider however many threads fail. A later
 successful run on that provider clears it, and so does an auth.json change that leaves a different,
 unexpired credential (a new login). It also goes once nothing on the profile uses the provider
-(`provider-users.ts`: agents' models, thread defaults and model lists, open threads and tasks, the
-activity and recent-work models); `users` names what still does. `profile.retry { profileId }` (CLI role, the app) restarts the
+(`provider-users.ts`: agents' models, thread defaults and model lists, open threads and tasks, and
+helper models it has a login for: without one they fall back, `side-models.ts`); `users` names what still does. `profile.retry { profileId }` (CLI role, the app) restarts the
 profile's threads that stopped in `error` on a login problem, each with a short note. The app shows
 the problem on the provider's Settings row ("Login expired, sign in again" and a "Sign in again"
 button that runs `helm profile login` in the inline terminal; Pi's browser callback needs no typing),
@@ -1659,7 +1659,7 @@ earlier, opencode-style: a summary written in the background and swapped in late
   or custom message, never a tool result). The model-visible messages before the cut (after the
   last compaction; system messages left out) go to `summarizeWithModel` (`summarize.ts`):
   `serializeConversation(convertToLlm(...))`, the newest part if too long for the model,
-  `ctx.modelRegistry.complete` on `compaction.model` (else the session's model), one nudge if the
+  `ctx.modelRegistry.complete` on `compaction.model` (else, or when the profile has no login for it, the session's model), one nudge if the
   reply misses a template heading. `prompt.ts` holds the thin template and the update variant
   (previous summary plus newer history); see "Thin summaries". Never awaited by Pi; aborted on `session_shutdown` and
   when any compaction lands. Status `helm-compaction` while it runs.
@@ -2384,7 +2384,7 @@ nothing for it.
   and `recap`, the user's paragraph (at most `WORK_RECAP_MAX` = 600 characters; no list, no
   statuses, ids or hashes; in-progress work left out). The model rewrites the recap on every run
   from the updated entries; a reply without one keeps the previous recap.
-  A cheap model writes it (`recentWork.model`, default `compaction.model`, Haiku): it gets the
+  A cheap model writes it (`recentWork.model`, default `compaction.model`, Haiku; the agent's own model when its profile has no login for it): it gets the
   current summary and the log entries newer than `throughSeq`, and answers JSON in which each
   entry is kept by id, updated, or new, citing the log ids it covers and the commits it produced.
   **helmd derives every source from those ids** (the model cannot invent a message, thread or
@@ -2628,7 +2628,7 @@ thread `thread.created`/`thread.reply`/`thread.state` events into lifecycle noti
 model context, skipped during catch-up).
 
 *Activity summaries* (`src/daemon/supervisor/activity-summary.ts`): a cheap model
-(`models.activity`, default `anthropic/claude-haiku-5-5`, settable like `models.question`, falling back to the `trivial` thread model without credentials; thinking off; `null` turns it
+(`models.activity`, default `anthropic/claude-haiku-5-5`, settable like `models.question`, falling back to the `trivial` thread model, then the thread's own, without credentials; thinking off; `null` turns it
 off) says in at most 8 words what each running thread is doing, from its title, last 10 steps and
 latest assistant text (about 2k tokens). helmd looks every 10 s and calls for a thread only when
 those changed since its last summary and that summary is at least 50 s old, one call at a time,

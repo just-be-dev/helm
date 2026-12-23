@@ -29,14 +29,15 @@ import {
 	type WorkSummarizeResult,
 	type WorkSummary,
 } from "../../protocol/work.ts";
+import { formatModelRef } from "../../protocol/config.ts";
 import { ensureDir, readJson, writeFileAtomic, writeJsonAtomic } from "../../store/fs.ts";
 import { readMachine } from "../../store/machine.ts";
 import { agentPaths } from "../../store/paths.ts";
-import { loadProviderMap } from "../../store/config.ts";
-import { missingModelLogin, profileChildEnv } from "../../store/profiles.ts";
+import { profileChildEnv } from "../../store/profiles.ts";
 import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { actsHere } from "../lease/gate.ts";
 import type { HandlerContext } from "../registry.ts";
+import { profileHasLogin, SideModelFallback } from "../side-models.ts";
 import { errorMessage } from "../supervisor/util.ts";
 import { WorkLog, WorkLogExtractor } from "./log.ts";
 import { checkStatus, type WorkFacts } from "./status.ts";
@@ -49,7 +50,6 @@ import {
 	SUMMARY_SYSTEM_PROMPT,
 	withModelHint,
 } from "./summarize.ts";
-
 export { WorkLog, WorkLogExtractor } from "./log.ts";
 
 export interface WorkPluginOptions {
@@ -81,12 +81,14 @@ export class RecentWork {
 	private readonly agents = new Map<string, AgentWork>();
 	private readonly extractor: WorkLogExtractor;
 	private readonly abort = new AbortController();
+	private readonly fallback: SideModelFallback;
 	private closed = false;
 
 	constructor(ctx: DaemonContext, options: WorkPluginOptions) {
 		this.ctx = ctx;
 		this.now = options.now ?? Date.now;
 		this.runner = options.runner;
+		this.fallback = new SideModelFallback({ warn: (m) => ctx.log.warn(m), now: this.now });
 		this.extractor = new WorkLogExtractor((id) => ctx.store.getThread(id));
 	}
 
@@ -227,18 +229,12 @@ export class RecentWork {
 	private async run(agentId: string, s: AgentWork): Promise<void> {
 		const config = this.ctx.config();
 		const model = config.recentWork.model || config.compaction.model;
+		const setting = config.recentWork.model ? "recentWork.model" : "compaction.model";
+		let used = model;
 		const agent = this.ctx.store.getAgent(agentId);
 		let env: Record<string, string> = {};
 		try {
 			env = profileChildEnv(this.ctx.paths, agent?.profile);
-			// No borrowing: a profile without its own credential for the model's provider makes no call.
-			const missing = missingModelLogin(
-				this.ctx.paths,
-				agent?.profile,
-				model.split("/")[0] ?? model,
-				loadProviderMap(this.ctx.paths.configLocal),
-			);
-			if (missing) throw new Error(missing);
 		} catch (error) {
 			s.lastError = `profile: ${errorMessage(error)}`;
 			return;
@@ -261,20 +257,24 @@ export class RecentWork {
 			const throughSeq = batch[batch.length - 1]?.seq ?? s.summary?.throughSeq;
 			if (throughSeq === undefined) continue;
 			try {
-				const answer = await runner(
-					{
-						system: SUMMARY_SYSTEM_PROMPT,
-						// The model sees statuses as the facts have them now (an archived thread is not in progress).
-						prompt: buildPrompt(
-							s.summary && this.checked(agentId, s, structuredClone(s.summary)),
-							batch,
-							config.recentWork.maxEntries,
-						),
-						model,
-						env,
-						sessionFile: join(sessions, `${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}.jsonl`),
+				// The model sees statuses as the facts have them now (an archived thread is not in progress).
+				const prompt = buildPrompt(
+					s.summary && this.checked(agentId, s, structuredClone(s.summary)),
+					batch,
+					config.recentWork.maxEntries,
+				);
+				const sessionFile = join(sessions, `${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}.jsonl`);
+				// No borrowing: without a login for the model, the agent's own model on the same profile.
+				const answer = await this.fallback.run(
+					setting,
+					agent?.profile ?? "main",
+					model,
+					[agent && formatModelRef(agent.model)],
+					(m) => {
+						used = m;
+						return runner({ system: SUMMARY_SYSTEM_PROMPT, prompt, model: m, env, sessionFile }, this.abort.signal);
 					},
-					this.abort.signal,
+					profileHasLogin(this.ctx, agent?.profile),
 				);
 				if (this.closed) return;
 				const next = applyReply(s.summary, answer.text, {
@@ -284,7 +284,7 @@ export class RecentWork {
 					throughSeq,
 					now: new Date(this.now()).toISOString(),
 				});
-				next.model = model;
+				next.model = used;
 				next.lastCostUsd = answer.costUsd;
 				next.totalCostUsd = (s.summary?.totalCostUsd ?? 0) + answer.costUsd;
 				this.save(agentId, s, next);
@@ -298,11 +298,8 @@ export class RecentWork {
 					this.ctx.log.info(`recent work: summary of ${agentId} waits for the network: ${networkErrorLine(error)}`);
 					return;
 				}
-				s.lastError = withModelHint(
-					errorMessage(error),
-					model,
-					config.recentWork.model ? "recentWork.model" : "compaction.model",
-				);
+				// The hint names the setting, so only when its own model failed.
+				s.lastError = used === model ? withModelHint(errorMessage(error), model, setting) : errorMessage(error);
 				this.ctx.log.warn(`recent work: summary of ${agentId} failed: ${s.lastError}`);
 				return;
 			}

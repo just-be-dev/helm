@@ -103,7 +103,7 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 		const health = authHealthFor(ctx);
 		health.attach({
 			readCredential: (profileId, provider) => readPiAuth(profileAuthPath(paths, profileId, env))[provider],
-			users: (profileId, providers) => providerUsers(ctx, env, profileId, providers),
+			users: (profileId, providers, missing) => providerUsers(ctx, env, profileId, providers, missing),
 			now: () => Date.now(),
 			changed: (profileId) => ctx.publish({ type: "settings.changed", fields: [`profile:${profileId}`] }),
 		});

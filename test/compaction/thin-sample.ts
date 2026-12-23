@@ -62,6 +62,7 @@ export default function (pi: ExtensionAPI) {
 						model: sctx.model,
 						modelRegistry: {
 							find: (provider, id) => sctx.modelRegistry.find(provider, id),
+							hasConfiguredAuth: (m) => sctx.modelRegistry.hasConfiguredAuth(m),
 							complete: async (m, context, options) => {
 								const reply = await sctx.modelRegistry.complete(m, context, options);
 								raw.push(reply.content.map((b) => (b.type === "text" ? b.text : "")).join(""));

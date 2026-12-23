@@ -1686,14 +1686,14 @@ that `pi --list-models` doesn't list with `✗`.
 | `pi.mcp` | `{}` | The Helm-wide MCP server changes over your `~/.pi/agent/mcp.json` ([MCP servers per agent](#mcp-servers-per-agent)): `disable`, `enable`, `only`, `exposure`, `add`, `inherit`. Applies to each Pi from its next start. |
 | `pi.cacheRetention.agent` / `.thread` / `.dispatch` | `long`, `default`, `long` | Anthropic prompt-cache lifetime of the role's Pi process, passed as `PI_CACHE_RETENTION`: `long` is the 1-hour cache, `short` Pi's 5-minute cache, `default` leaves the variable alone. See [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). |
 | `compaction.enabled` | `true` | Helm's [background compaction](#compaction). `false`: only Pi's own compaction (near the context window). |
-| `compaction.model` | `anthropic/claude-haiku-5-5` | Model of the background summary; the session's model when it is not available. |
+| `compaction.model` | `anthropic/claude-haiku-5-5` | Model of the background summary; the session's model when it is not available or the profile has no login for it. |
 | `compaction.keepRecentTokens` | `15000` (Orchestrator `25000`) | Newest conversation kept word for word after a compaction (about). At least 1. |
 | `compaction.minGrowthTokens` | `40000` | Prompt tokens a session must grow after a compaction before Helm summarises or swaps again (no back-to-back compactions when one freed little). Pi's own compaction is not held back. 0 turns it off. |
 | `compaction.maxFailures` | `2` | Failed summaries after which Helm asks Pi for its own compaction. At least 1. |
 | `compaction.waitSeconds` | `60` | How long a compaction Pi starts itself waits for a summary still being written. |
 | `compaction.agent` / `.thread` / `.dispatch` | 120k/160k, 110k/140k, 120k/160k (Orchestrator keeps 25k) | `startTokens` (start the summary) and `swapTokens` (apply it), prompt tokens, at least 1; may also set `enabled`, `model`, `keepRecentTokens`, `minGrowthTokens` for that role. `agent` also has `idleCompactMinutes` (default 50, 0 off) and `idleCompactMinTokens` (default 60000); see [Prompt cache and idle compaction](#prompt-cache-and-idle-compaction). A `startTokens` above `swapTokens` is lowered to it with a warning. |
 | `recentWork.enabled` | `true` | Keep each agent's [recent work](#recent-work) summary. The work log is kept either way. |
-| `recentWork.model` | `""` | Model that writes the summary; empty means `compaction.model`. |
+| `recentWork.model` | `""` | Model that writes the summary; empty means `compaction.model`. The agent's own model when its profile has no login for it. |
 | `recentWork.minIntervalMinutes` | `30` | At most one summary per agent this often (after its turns); `helm agent recent --update` and `/recent --update` don't wait. |
 | `recentWork.maxEntries` | `12` | Pieces of work in the summary (older ones fold into "Earlier"). At most 50. |
 | `dev.liveReload` | `true` | [Live reload](#live-reload): pick up new commits on `dev.branch` of the checkout Helm runs from. No effect from an npm install. Read again at each change (no restart needed to switch it off). |
@@ -2267,9 +2267,9 @@ main profile (Pi's `auth.json`, `models.json`, or `<PROVIDER>_API_KEY`); `pi-sub
 work when you pick them and are logged in to it. There is no `helm config set`: edit `config.json`.
 
 The defaults use `anthropic/…`, like the agent and thread models. When a helper model's provider
-has no credentials in the profile ("No API key found for …"), the call is retried on a fallback
-(the agent's own model for a question, the `trivial` thread model for a summary), helmd logs one
-warning per model (it does not try the failing model again for five minutes), and an error that
+has no credentials in the profile, the call runs on a fallback with the same profile, never on
+another profile's login (the agent's own model for a question or recent work; for an activity summary
+the `trivial` thread model, then the thread's own), helmd logs one warning per model (it does not try the failing model again for five minutes), and an error that
 remains says to change the model in Settings → Helper models.
 
 ### Classifier credentials in the app

@@ -18,7 +18,7 @@ import type { Agent } from "../../protocol/model.ts";
 import { loadImages } from "../../store/attachments.ts";
 import { profileChildEnv } from "../../store/profiles.ts";
 import type { DaemonContext } from "../context.ts";
-import { SideModelFallback } from "../side-models.ts";
+import { profileHasLogin, SideModelFallback } from "../side-models.ts";
 import { errorMessage, settleWithin, withTimeout } from "./util.ts";
 
 /** Pure questions only: a message that also asks for changes goes to the agent. */
@@ -124,8 +124,9 @@ async function runQuestion(
 		"models.question",
 		profile,
 		config.models.question,
-		q.agent.model ? formatModelRef(q.agent.model) : undefined,
+		[q.agent.model ? formatModelRef(q.agent.model) : undefined],
 		(m) => runQuestionOn(ctx, q, timeoutMs, m),
+		profileHasLogin(ctx, q.agent.profile),
 	);
 }
 
