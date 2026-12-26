@@ -1,0 +1,248 @@
+/// ` ```services ` fences: one change that crosses processes (app ↔ helmd ↔ pi child ↔ store), traced as numbered
+/// messages between participants, each with the state it changes. Static: no stepper; every message is a row.
+///
+/// ````md
+/// ```services [Create a thread from the app]
+/// participant app "Helm app"
+/// participant helmd
+/// participant store
+/// app -> helmd: thread.create [[src/daemon/threads.ts#createThread]]
+///   store.tasks: +helm-12
+/// helmd --> app: { threadId }
+/// ```
+/// ````
+///
+/// A markdown artifact draws it as text (`expand_doc`, so find and comments keep counting bytes in the text drawn): a
+/// `sequenceDiagram` with numbered messages and a table of the state each step changes. The parser is lenient (a
+/// participant a message names but nobody declared becomes a column; a line it cannot read is skipped); helmd tells a
+/// guide's author what it skipped (`src/daemon/review/services.ts`).
+///
+/// Ported from `app/src/services.rs`. Still to draw (`view`): the block in a review guide. A header row of participant
+/// columns (and "State" when `has_state`), then a row per message: its number, an arrow between the columns `arrow`
+/// gives with the label above the columns `label_columns` gives, and its deltas in a column beside it. A message with
+/// a ref helmd resolved goes to its hunk on a click (`go_to`).
+namespace helm.services
+
+@derive(Eq, Show) pub struct Participant { pub id: str, pub label: str }
+
+@derive(Eq, Show) pub struct Message {
+    /// Indexes into `Block.participants`.
+    pub from: u64
+    pub to: u64
+    pub label: str
+    /// `-->`: a reply, drawn fainter.
+    pub reply: bool = false
+    pub refs: Vec<str> = []
+    /// `store.tasks: +helm-12`, as `("store.tasks", "+helm-12")`.
+    pub deltas: Vec<(str, str)> = []
+}
+
+@derive(Eq, Show) pub struct Block {
+    pub title: Option<str> = .None
+    pub participants: Vec<Participant> = []
+    pub messages: Vec<Message> = []
+}
+
+pub fn Block.has_state(b: Block) -> bool { b.messages.any({ m => !m.deltas.is_empty() }) }
+
+/// The info string as a services header (`services [Title]`): its title, "" without one; none for another fence.
+pub fn header(info: str) -> Option<str> {
+    let rest = std.text.strip_prefix(std.text.trim_start(info), "services") ?? return .None
+    if !rest.is_empty() && !(rest.byte(0) is ' ' | '\t' | '[') { return .None }
+    let title = rest.trim()
+    if title.starts_with("[") && title.ends_with("]") { title = title[1..title.len() - 1].trim() }
+    .Some(title)
+}
+
+/// `text` without its `[[ref]]`s, and the refs.
+fn strip_refs(text: str) -> (str, Vec<str>) {
+    let (plain, refs, at): (str, Vec<str>, u64) = ("", [], 0)
+    loop {
+        let open = text.find_from("[[", at) ?? break
+        let close = text.find_from("]]", open + 2) ?? break
+        plain.push(text[at..open])
+        let r = text[open + 2..close].trim()
+        if !r.is_empty() { refs.push(r) }
+        at = close + 2
+    }
+    plain.push(text[at..text.len()])
+    (std.text.join(std.text.split_whitespace(plain), " "), refs)
+}
+
+/// `participant <id> ["Label"]` (or `service`).
+fn participant(line: str) -> Option<Participant> {
+    let rest = std.text.strip_prefix(line, "participant ") ?? std.text.strip_prefix(line, "service ") ?? return .None
+    let (text, _) = strip_refs(rest)
+    let end = std.text.find_byte_from(text, 0, { b => b is ' ' | '"' }) ?? text.len()
+    if end == 0 { return .None }
+    let id = text[0..end].clone()
+    let quoted = std.text.split(text[end..text.len()].trim(), "\"")
+    let label = if quoted.len() > 1 && quoted[0].is_empty() { quoted[1].trim() } else { "" }
+    .Some(Participant { label: if label.is_empty() { id.clone() } else { label }, id })
+}
+
+priv struct Arrow { from: str, to: str, reply: bool, rest: str }
+
+/// `<from> -> <to>: <label>` (`-->` a reply; an optional `1.` or `1)` before it).
+fn message(line: str) -> Option<Arrow> {
+    let digits = std.text.skip_bytes(line, 0, std.text.is_ascii_digit)
+    let numbered = digits > 0 && (std.text.matches_at(line, digits, ". ") || std.text.matches_at(line, digits, ") "))
+    let parts = std.text.split_once(if numbered { std.text.trim_start(line[digits + 1..line.len()]) } else { line.clone() }, ":") ?? return .None
+    let reply = parts.before.contains("-->")
+    let ends = std.text.split_once(parts.before, if reply { "-->" } else { "->" }) ?? return .None
+    let (from, to) = (ends.before.trim(), ends.after.trim())
+    if one_word(from) && one_word(to) { .Some(Arrow { from, to, reply, rest: parts.after }) } else { .None }
+}
+
+fn one_word(s: str) -> bool { std.text.split_whitespace(s).len() == 1 }
+
+/// The column of `id`, a new one when nobody declared it.
+priv fn Block.column(mut b: Block, id: str) -> u64 {
+    if b.participants.find_index({ p => p.id == id }) is .Some(i) { return i }
+    b.participants.push(Participant { id: id.clone(), label: id.clone() })
+    b.participants.len() - 1
+}
+
+/// A block's body (the lines between its fences).
+pub fn parse(title: str, lines: Vec<str>) -> Block {
+    let b = Block { title: if title.is_empty() { .None } else { .Some(title.clone()) } }
+    for raw in lines {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("%%") { continue }
+        if participant(line) is .Some(p) {
+            if !b.participants.any({ q => q.id == p.id }) { b.participants.push(p.clone()) }
+        } else if message(line) is .Some(a) {
+            let (from, to) = (b.column(a.from), b.column(a.to))
+            let (label, refs) = strip_refs(a.rest)
+            b.messages.push(Message { from, to, label, reply: a.reply, refs })
+        } else if !b.messages.is_empty() && std.text.find_byte_from(line, 0, { c => c is ':' | '=' }) is .Some(i) {
+            let (key, change) = (line[0..i].trim(), line[i + 1..line.len()].trim())
+            if key.contains(".") && !key.contains(" ") && !change.is_empty() { b.messages[b.messages.len() - 1].deltas.push((key, change)) }
+        }
+    }
+    b
+}
+
+// ---------------------------------------------------------------- in a document
+
+/// A code fence's character, length and info string; none for a line that isn't one (`app/src/review/callstack.rs`).
+fn fence(line: str) -> Option<(u8, u64, str)> {
+    let at = std.num.min(std.text.skip_bytes(line, 0, { b => b == ' ' }), 3)
+    if at == line.len() || !(line.byte(at) is '`' | '~') { return .None }
+    let c = line.byte(at)
+    let end = std.text.skip_bytes(line, at, { b => b == c })
+    if end - at < 3 { .None } else { .Some((c, end - at, line[end..line.len()].clone())) }
+}
+
+/// A services block, and the bytes it takes in the document, fence lines included.
+@derive(Eq, Show) pub struct Found { pub start: u64, pub end: u64, pub block: Block, fence: str }
+
+/// Every services block in `md`. One nobody closes runs to the end.
+pub fn blocks(md: str) -> Vec<Found> {
+    let (out, at): (Vec<Found>, u64) = ([], 0)
+    while at < md.len() {
+        let start = at
+        let .Some(open) = fence(line_at(md, mut at)) else { continue }
+        let body: Vec<str> = []
+        while at < md.len() {
+            let line = line_at(md, mut at)
+            if fence(line) is .Some(close) && close.0 == open.0 && close.1 >= open.1 && close.2.trim().is_empty() { break }
+            body.push(line)
+        }
+        if header(open.2) is .Some(title) {
+            let mark = if open.0 == '`' { "`" } else { "~" }
+            out.push(Found { start, end: at, block: parse(title, body), fence: std.text.repeat(mark, open.1) })
+        }
+    }
+    out
+}
+
+/// The line at `at`, without its end; `at` goes to the next.
+fn line_at(md: str, mut at: u64) -> str {
+    let from = at
+    let end = std.text.find_byte_in(md, from, md.len(), '\n')
+    at = std.num.min(end + 1, md.len())
+    std.text.strip_suffix(md[from..end], "\r") ?? md[from..end].clone()
+}
+
+/// `md` with each ` ```services ` fence as markdown.
+pub fn expand_doc(md: str) -> str {
+    let (out, at): (str, u64) = ("", 0)
+    for f in blocks(md) {
+        out.push(md[at..f.start])
+        out.push(f.block.expand(f.fence))
+        at = f.end
+    }
+    out.push(md[at..md.len()])
+    out
+}
+
+/// The block as markdown: its title in bold, a `sequenceDiagram` with numbered messages, and a table of the state each
+/// step changes (when any step changes state).
+pub fn Block.expand(b: Block, fence: str) -> str {
+    let out = if b.title is .Some(t) { "**$t**\n\n" } else { "" }
+    // Numbers in the labels, not `autonumber`: a sequence diagram may skip messages to oneself when it numbers, and the
+    // table below must name the same steps.
+    out.push("${fence}mermaid\nsequenceDiagram\n")
+    for i in 0..b.participants.len() { out.push("  participant P$i as ${mermaid_text(b.participants[i].label)}\n") }
+    for i in 0..b.messages.len() {
+        let m = b.messages[i]
+        out.push("  P${m.from}${if m.reply { "-->>" } else { "->>" }}P${m.to}: ${i + 1}. ${mermaid_text(m.label)}\n")
+    }
+    out.push("$fence\n")
+    if b.has_state() { out.push("\n| # | Message | State change |\n|---|---|---|\n") }
+    for i in 0..b.messages.len() {
+        let m = b.messages[i]
+        if m.deltas.is_empty() { continue }
+        let who = "${b.participants[m.from].label} → ${b.participants[m.to].label}: ${m.label}"
+        let state = ["`${cell(d.0)}` ${cell(d.1)}" for d in m.deltas]
+        out.push("| ${i + 1} | ${cell(who)} | ${std.text.join(state, "<br>")} |\n")
+    }
+    out
+}
+
+/// A label safe in a mermaid message or participant alias.
+fn mermaid_text(s: str) -> str { s.replace(";", ",") }
+
+/// A table cell's text: pipes escaped.
+fn cell(s: str) -> str { s.replace("|", "\\|") }
+
+// ---------------------------------------------------------------- for the view
+
+/// What of a message's arrow is in one column: the line left and right of the column's middle, and the head there.
+@derive(Copy, Eq, Show) pub struct Lane { pub left: bool = false, pub right: bool = false, pub head: Head = Head.None }
+
+@derive(Copy, Eq, Show) pub enum Head {
+    None
+    /// "▶" at the end of the left half.
+    Right
+    /// "◀" at the start of the right half.
+    Left
+    /// "↻" in the right half: a message to oneself, without a line.
+    Loop
+}
+
+pub fn Message.lane(m: Message, column: u64) -> Lane {
+    if m.from == m.to { return Lane { head: if column == m.from { .Loop } else { .None } } }
+    let (lo, hi) = (std.num.min(m.from, m.to), std.num.max(m.from, m.to))
+    let head: Head = if column != m.to { .None } else if m.to > m.from { .Right } else { .Left }
+    Lane { left: lo < column && column <= hi, right: lo <= column && column < hi, head }
+}
+
+/// The columns the label goes over, first and last: those the arrow spans, at least two when there are two.
+pub fn Message.label_columns(m: Message, columns: u64) -> (u64, u64) {
+    let (lo, hi) = (std.num.min(m.from, m.to), std.num.max(m.from, m.to))
+    if lo < hi || columns < 2 { (lo, hi) } else if hi + 1 < columns { (lo, hi + 1) } else { (lo - 1, hi) }
+}
+
+/// Where a click on the message goes, and what the row is called then ("Go to src/pi.ts:12"): its first ref that helmd
+/// resolved.
+pub fn Message.go_to(m: Message, refs: Map<str, helm.protocol.ReviewSymbolRef>) -> Option<(helm.protocol.ReviewSymbolRef, str)> {
+    for r in m.refs {
+        let .Some(to) = refs.lookup(r) else { continue }
+        let path = std.text.split(r, "#")[0].clone()
+        let label = if to.line is .Some(line) { "Go to $path:$line" } else { "Go to $path" }
+        return .Some((to, label))
+    }
+    .None
+}

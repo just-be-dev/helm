@@ -1,0 +1,42 @@
+namespace helm.network_tests
+
+const SINCE: str = "2026-11-24T17:30:00Z"
+
+fn status(state: str, since: str) -> Option<helm.protocol.NetworkStatus> { .Some(helm.protocol.NetworkStatus { state: state.clone(), since: since.clone() }) }
+
+test "still offline leaves a note for this offline spell" {
+    let r = helm.network.Retry {}
+    let call = r.press(.None) ?? helm.client.Call { method: "" }
+    assert call.method == "network.retry" && call.params == "{}"
+    assert r.checking
+    // One check at a time.
+    assert r.press(.None) is .None
+    let answer = r.answered(.Ok("{\"network\":{\"state\":\"offline\",\"since\":\"$SINCE\",\"error\":\"getaddrinfo ENOTFOUND api.anthropic.com\"},\"resumed\":[]}"), SINCE, false)
+    assert !r.checking && !answer.refresh && answer.network.is_some()
+    let .Some(note) = r.current(status("offline", SINCE)) else { assert false; return }
+    assert note.text == "Checked: still offline" && note.help.contains("ENOTFOUND") && !note.error
+    // A later offline spell does not show the old note.
+    assert r.current(status("offline", "2026-11-24T18:00:00Z")) is .None
+}
+
+test "back online clears the offline line" {
+    let r = helm.network.Retry {}
+    let call = r.press(.Some("board-3")) ?? helm.client.Call { method: "" }
+    assert call.params == r#"{"threadId":"board-3"}"#
+    let answer = r.answered(.Ok(r#"{"network":{"state":"online","since":"2026-11-24T17:45:00Z"},"resumed":["board-3"]}"#), SINCE, true)
+    assert answer.refresh
+    assert r.note is .None && r.current(answer.network) is .None
+}
+
+test "a failed call says so" {
+    for (reply, help) in [
+        (Result<str, helm.client.RpcError>.Err(helm.client.RpcError { code: -1, message: "not connected to helmd" }), "not connected to helmd")
+        (.Ok("{}"), "unexpected reply")
+    ] {
+        let r = helm.network.Retry {}
+        let _ = r.press(.None)
+        let _ = r.answered(reply, SINCE, false)
+        let .Some(note) = r.current(status("offline", SINCE)) else { assert false; return }
+        assert note.error && note.text == "Could not check the network" && note.help == help
+    }
+}

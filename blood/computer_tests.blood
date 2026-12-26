@@ -1,0 +1,23 @@
+namespace helm.computer_tests
+
+test "who drives the computer, and Stop" {
+    let c = helm.computer.Computer {}
+    assert c.strip({ iso => iso.clone() }) is .None
+    assert c.load() is .Some(call) && call.method == "computer.status"
+    assert c.load() is .None
+    c.loaded(.Ok(r#"{"lease":{"threadId":"board-3","agentId":"board","threadName":"Fix login","expiresAt":"2026-03-01T14:05:00.000Z"}}"#))
+    let .Some(strip) = c.strip({ iso => iso[11..16].clone() }) else { assert false; return }
+    assert strip.title == "Fix login is using your computer until 14:05" && strip.button == "Stop"
+    c.lease = .Some(helm.protocol.ScreenLease { thread_id: "board-3" })
+    assert c.strip({ _ => "" }) is .Some(s) && s.title == "board-3 is using your computer"
+
+    assert c.stop() is .Some(call) && call.method == "computer.stop"
+    assert c.stop() is .None
+    assert c.strip({ _ => "" }) is .Some(s) && s.button == "Stopping…" && s.stopping
+    c.stopped(.Ok(r#"{"revoked":false,"error":"no such session"}"#))
+    assert c.lease is .None && c.error == .Some("cua-driver did not confirm the stop: no such session")
+    let _ = c.stop()
+    assert c.error is .None
+    c.stopped(.Err(helm.client.RpcError { code: -1, message: "helmd connection lost" }))
+    assert c.error == .Some("helmd connection lost") && !c.stopping
+}

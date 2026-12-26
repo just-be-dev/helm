@@ -1,0 +1,17 @@
+namespace helm.host_tests
+
+test "statuses read as a shell reports them" {
+    let cases: Vec<(pty.ExitStatus, i64)> = [(.Exited(2), 2), (.Signaled(2), 130), (.Signaled(1), 129), (.Signaled(15), 143), (.Unknown, 1)]
+    for (status, code) in cases { assert helm.host.status_code(status) == code }
+}
+
+test "a run writes its result with no app attached" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys } {
+        let dir = std.r#test.TempDir.with_prefix("helm-host")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        helm.host.serve(helm.host.Spec { script: "echo done; exit 4", interpreter: "sh", cwd: "/", result: dir.path(), share_output: true }, "/tmp")?
+        assert std.sys.Fs.read_text(dir.join("exit")?)? == "4\n"
+        assert std.sys.Fs.read_text(dir.join("output.log")?)? == "done\r\n"
+        assert !std.sys.Fs.exists(helm.host.socket_path(dir.path()))?
+    }
+}

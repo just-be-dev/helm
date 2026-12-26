@@ -1,0 +1,105 @@
+/// "Since you left" in the Orchestrator feed: an accent line where the user's catch-up starts, "Since you left,
+/// 2h 30m ago: 7 exchanges · 3 need you". Ported from `app/src/seen.rs`; the line is still to be drawn: a rule on
+/// both sides in the accent ink, a click sets `dismissed`, hover `LINE_HELP`.
+///
+/// **Where it is kept.** helmd keeps the mark (`dispatch.seen`, `dispatch/seen.json`): the newest feed entry the user
+/// had in front of them, and when. It outlives the app (a relaunch on a new build, a crash) and is the same for every
+/// window or client of this helmd. It is per machine, not in the state repo: the Orchestrator session it marks does
+/// not travel either, so another machine's feed is a different feed.
+///
+/// **When it moves (real data, not a guess).** The feed is *in front of the user* while the app is the active one and
+/// shows the Orchestrator view. After `DWELL` of that, the app tells helmd the newest entry's time, and again
+/// whenever a newer one arrives or `REFRESH` has passed.
+///
+/// **Where the line sits.** A *visit* starts when the feed comes in front of the user after `AWAY` without it (or at
+/// launch). Then the line's place (`anchor`) is the mark as it stood: it sits above the first item newer than that.
+/// During the visit it stays put (so a glance at another app does not take it away); the next visit moves it to where
+/// this one ended, which clears it when nothing new came. A click on the line dismisses it at once.
+namespace helm.seen
+
+/// In front of the user this long (ms) before it counts as seen.
+pub const DWELL: i64 = 10_000
+/// Away this long and the next look is a new visit (the line moves).
+pub const AWAY: i64 = 30 * 60_000
+/// While the user stays, tell helmd again this often (its `at` says when they last looked).
+pub const REFRESH: i64 = 60_000
+
+pub const LINE_HELP: str = "Where you left off. Click to dismiss"
+
+pub struct Seen {
+    /// helmd's mark, once `loaded`.
+    pub mark: Option<helm.protocol.DispatchSeen> = .None
+    priv loaded: bool = false
+    /// The line's place for this visit: the mark when the visit began (none: no line).
+    pub anchor: Option<helm.protocol.DispatchSeen> = .None
+    /// When this visit began, for "2h 30m ago".
+    pub visit_at: i64 = 0
+    /// The user dismissed this visit's line.
+    pub dismissed: bool = false
+    /// Since when the feed has been in front of the user, if it is.
+    priv looking_since: Option<i64> = .None
+    /// The last moment it was.
+    priv last_look: Option<i64> = .None
+    /// What the app last told helmd, and when.
+    priv sent: Option<(str, i64)> = .None
+}
+
+pub fn Seen.new() -> Seen { Seen {} }
+
+/// Reads helmd's mark, on connecting; the answer goes to `loaded`.
+pub fn load() -> helm.client.Call { helm.client.Call { method: "dispatch.seen" } }
+
+/// helmd's mark arrived. An older helmd has none: no line.
+pub fn Seen.loaded(mut s: Seen, reply: Result<str, helm.client.RpcError>) {
+    s.mark = (helm.client.parse<helm.protocol.DispatchSeenResult>(reply) ?? helm.protocol.DispatchSeenResult {}).seen
+    s.loaded = true
+}
+
+/// Every few seconds, with whether the feed is in front of the user and its newest entry's time: what to tell helmd,
+/// if anything. The answer goes to `told`.
+pub fn Seen.tick(mut s: Seen, now: i64, looking: bool, newest: Option<str>) -> Option<helm.client.Call> {
+    if !looking || !s.loaded {
+        s.looking_since = .None
+        return .None
+    }
+    let since = s.looking_since ?? now
+    s.looking_since = .Some(since)
+    if !(s.last_look is .Some(at) && now - at < AWAY) {
+        s.anchor = s.mark.clone()
+        s.visit_at = now
+        s.dismissed = false
+    }
+    s.last_look = .Some(now)
+    let .Some(until) = newest else { return .None }
+    if now - since < DWELL { return .None }
+    if s.sent is .Some(sent) && sent.0 == until && now - sent.1 < REFRESH { return .None }
+    s.sent = .Some((until.clone(), now))
+    .Some(helm.client.Call.new("dispatch.seen") { mut w => w.field_str("until", until) })
+}
+
+pub fn Seen.told(mut s: Seen, reply: Result<str, helm.client.RpcError>) {
+    if helm.client.parse<helm.protocol.DispatchSeenResult>(reply) is .Some(r) { s.mark = r.seen.clone() }
+}
+
+/// The anchor's time, while the line shows.
+pub fn Seen.line_after(s: Seen) -> Option<i64> { if s.dismissed { .None } else { s.visit_until() } }
+
+/// The anchor as the day fold reads it (shown or dismissed: what was new this visit stays open).
+pub fn Seen.visit_until(s: Seen) -> Option<i64> { helm.time.parse_iso_ms(s.anchor?.until) }
+
+/// "45m", "2h 30m", "3d".
+pub fn age(secs: i64) -> str {
+    let s = std.num.max(secs, 0)
+    if s < 3600 { return "${std.num.max(s / 60, 1)}m" }
+    if s < 86_400 { return "${s / 3600}h ${helm.text.pad((s % 3600 / 60).to_u64(), 2)}m" }
+    "${s / 86_400}d"
+}
+
+/// "Since you left, 2h 30m ago: 7 exchanges · 3 need you". Read aloud with ". Dismiss" behind it.
+pub fn line(away_secs: i64, exchanges: u64, need_you: u64) -> str {
+    let parts: Vec<str> = []
+    if exchanges > 0 { parts.push(helm.text.count(exchanges, "exchange")) }
+    if need_you > 0 { parts.push("$need_you ${if need_you == 1 { "needs" } else { "need" }} you") }
+    let what = "Since you left, ${age(away_secs)} ago"
+    if parts.is_empty() { what } else { "$what: ${std.text.join(parts, " · ")}" }
+}

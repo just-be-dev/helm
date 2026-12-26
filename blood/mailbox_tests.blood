@@ -1,0 +1,26 @@
+namespace helm.mailbox_tests
+
+fn readable(m: helm.mailbox.Mailbox<str>) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) ?? () }
+    std.sys.Poll.register(mut poller, m.fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    std.sys.Poll.wait(mut poller, mut events, .Some(0))? > 0
+}
+
+test "items come out in order and the descriptor follows the queue" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let m = helm.mailbox.Mailbox.open<str>()?
+        defer helm.mailbox.Mailbox.close(move m)
+        assert m.next() is .None && !readable(m)?
+        scope {
+            let other = fork { for i in 0..3 { m.put("item ${i + 0u64}") } }
+            other.join_ok()
+        }
+        assert readable(m)?
+        for i in 0..3 { assert m.next() == .Some("item ${i + 0u64}") }
+        assert m.next() is .None && !readable(m)?
+        m.put("later")
+        assert readable(m)?
+    }
+}

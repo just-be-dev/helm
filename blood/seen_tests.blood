@@ -1,0 +1,69 @@
+namespace helm.seen_tests
+
+fn mark(until: str) -> Option<helm.protocol.DispatchSeen> { .Some(helm.protocol.DispatchSeen { until: until.clone(), at: "2026-03-01T09:00:00.000Z" }) }
+
+fn reply(until: str) -> Result<str, helm.client.RpcError> { .Ok("{\"seen\":{\"until\":\"$until\",\"at\":\"2026-03-01T09:00:00.000Z\"}}") }
+
+/// The time `tick` tells helmd, "" for none.
+fn told(mut s: helm.seen.Seen, now: i64, looking: bool, newest: str) -> str {
+    let call = s.tick(now, looking, .Some(newest.clone())) ?? return ""
+    call.params.replace(r#"{"until":""#, "").replace(r#""}"#, "")
+}
+
+const T0: i64 = 1_000_000
+
+test "counts as seen after the dwell, and tells helmd again only when due" {
+    let s = helm.seen.Seen.new()
+    assert told(mut s, T0, true, "b") == ""
+    s.loaded(reply("a"))
+    assert told(mut s, T0, true, "b") == ""
+    assert s.anchor == mark("a")
+    let seen = T0 + helm.seen.DWELL
+    assert told(mut s, seen, true, "b") == "b"
+    assert told(mut s, seen + 2000, true, "b") == ""
+    assert told(mut s, seen + 4000, true, "c") == "c"
+    assert told(mut s, seen + 4000 + helm.seen.REFRESH, true, "c") == "c"
+    // Looking away resets the dwell.
+    let back = seen + helm.seen.REFRESH + 10_000
+    assert told(mut s, back, false, "d") == ""
+    assert told(mut s, back + 1000, true, "d") == ""
+}
+
+test "the line stays during a visit and moves on the next" {
+    let s = helm.seen.Seen.new()
+    s.loaded(reply("a"))
+    let _ = told(mut s, T0, true, "b")
+    s.told(reply("b"))
+    // A glance at another app: same visit, same line.
+    let _ = told(mut s, T0 + 60_000, false, "b")
+    let _ = told(mut s, T0 + 120_000, true, "b")
+    assert s.anchor == mark("a") && s.visit_at == T0
+    // Away for half an hour: the next look starts a visit after "b".
+    let later = T0 + 121_000 + helm.seen.AWAY
+    let _ = told(mut s, later, true, "c")
+    assert s.anchor == mark("b") && s.visit_at == later
+}
+
+test "dismissing hides the line but keeps the days open" {
+    let s = helm.seen.Seen.new()
+    s.loaded(reply("2026-03-01T10:00:00.000Z"))
+    let _ = s.tick(T0, true, .None)
+    assert s.line_after().is_some()
+    s.dismissed = true
+    assert s.line_after() is .None
+    assert s.visit_until().is_some()
+}
+
+test "a helmd without dispatch.seen has no line" {
+    let s = helm.seen.Seen.new()
+    s.loaded(.Err(helm.client.RpcError { code: helm.client.METHOD_NOT_FOUND, message: "" }))
+    let _ = told(mut s, T0, true, "b")
+    assert s.anchor is .None && s.line_after() is .None
+}
+
+test "the line's words" {
+    for (secs, want) in [(20i64, "1m"), (9000, "2h 30m"), (3 * 86_400 + 5, "3d")] { std.test.assert_eq(want, helm.seen.age(secs), want) }
+    assert helm.seen.line(9000, 7, 3) == "Since you left, 2h 30m ago: 7 exchanges · 3 need you"
+    assert helm.seen.line(60, 1, 1) == "Since you left, 1m ago: 1 exchange · 1 needs you"
+    assert helm.seen.line(60, 0, 0) == "Since you left, 1m ago"
+}

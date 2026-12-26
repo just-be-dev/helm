@@ -1,0 +1,557 @@
+/// A client of helmd's socket: newline-delimited JSON-RPC 2.0 (`src/protocol/jsonrpc.ts`). Ported from
+/// `app/src/client.rs`; the two sides of its shared state are two types here.
+///
+/// `Wire.run` is the background task: it connects (and reconnects, waiting longer each time), says `hello` as a
+/// `cli` connection, writes what the window sends and reads what helmd says. If helmd is not running and was not
+/// stopped on purpose (`run/stopped`), it starts it once with `helm daemon start`.
+///
+/// `Client<Tag>` is the window's half, a plain value in the app's state: it numbers the calls, remembers what each
+/// one was for (`Tag`, the app's own type) and never waits. `Wire.next` connects the two; the window's loop calls
+/// it until it says none, after handling an event and whenever `Wire.fd` is readable:
+///
+///     scope {
+///         let helmd = fork { wire.run(paths, launcher) }
+///         while window.step(mut app) {
+///             while wire.next(mut app.client) is .Some(message) { app.on_helmd(message) }
+///         }
+///         helmd.cancel()
+///     }
+namespace helm.client
+
+/// What this app calls itself in `hello`.
+pub const VERSION: str = "0.1.0"
+
+/// Codes from `src/protocol/errors.ts` that the app reacts to.
+pub const METHOD_NOT_FOUND: i64 = -32601
+pub const UNAVAILABLE: i64 = -32030
+/// The app's own: the call never reached helmd, or its answer was lost.
+pub const OFFLINE: i64 = -1
+
+@derive(Eq, Show) pub struct RpcError { pub code: i64, pub message: str }
+
+/// The state of the connection, for the footer.
+@derive(Eq, Show) pub enum Link {
+    /// Trying to connect (`detail` says why the last try failed, or that helmd is starting).
+    Connecting { detail: str }
+    Connected { daemon: helm.protocol.DaemonInfo }
+    /// helmd was stopped on purpose (`helm daemon stop`); the client keeps watching for it.
+    Stopped
+    /// Starting helmd failed or timed out; the footer shows this with a Retry button.
+    Failed { command: str, error: str }
+}
+
+/// One thing for the window to handle.
+@derive(Eq, Show) pub enum Message<Tag> {
+    Link(Link)
+    /// The answer to `call(tag, ..)`: helmd's result as JSON (`parse` reads it).
+    Reply { tag: Tag, reply: Result<str, RpcError> }
+    /// A notification, its params as JSON.
+    Event { method: str, params: str }
+}
+
+/// A method and its params as JSON.
+@derive(Eq, Show) pub struct Call { pub method: str, pub params: str = "{}" }
+
+/// `Call.new("thread.stop") { mut w => w.field_str("threadId", id) }`
+pub fn Call.new(method: str, params: (mut std.json.Writer) -> ()) -> Call {
+    let w = std.json.Writer.new()
+    w.object { mut w => params(mut w) }
+    Call { method: method.clone(), params: w.finish() }
+}
+
+/// A reply or an event as its type; none when helmd answered with an error or something else.
+pub fn parse<T: std.Json>(reply: Result<str, RpcError>) -> Option<T> {
+    if reply is .Ok(text) { try { .Some(std.json.decode<T>(text)?) } catch { std.json.Bad { .. } => .None } } else { .None }
+}
+
+// ---------------------------------------------------------------- where helmd lives
+
+@derive(Eq, Show) pub struct Paths {
+    pub socket: str
+    pub stopped: str
+    pub pid: str
+    /// What a relaunch restores (`helm.reload`).
+    pub restore: str
+    /// The annotation draft; its screenshots are beside it.
+    pub markup_draft: str
+    /// The feed items the user acknowledged.
+    pub acked: str
+    /// helmd's image store, read for transcript thumbnails.
+    pub attachments: str
+    /// The app's crash reports.
+    pub crashes: str
+}
+
+/// `HELM_SOCKET`, else `$HELM_HOME/run/helm.sock` (a short path in `/tmp` when that is too long for a socket), with
+/// `~/.helm` for `HELM_HOME`: `src/store/paths.ts` does the same.
+pub fn Paths.from_env() -> Paths needs { std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HELM_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.helm"
+    Paths {
+        socket: std.sys.Env.var_non_empty("HELM_SOCKET") ?? helm.unix_socket.path("$home/run", "helm.sock")
+        stopped: "$home/run/stopped", pid: "$home/run/helmd.pid", restore: "$home/run/app-restore.json"
+        markup_draft: "$home/run/app-markup.json", acked: "$home/run/app-feed-acked.json"
+        attachments: "$home/attachments", crashes: "$home/run/crashes"
+    }
+}
+
+/// The `helm` launcher: `HELM_BIN`, else the one of the checkout this program runs in, else `helm` on PATH.
+pub fn helm_bin() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.Env.var_non_empty("HELM_BIN") is .Some(bin) { return bin.clone() }
+    let dir = std.sys.Process.self_path() ?? ""
+    while (try std.path.parent(dir)) is .Ok(up) {
+        dir = up
+        if (std.sys.Fs.exists("$dir/bin/helm") ?? false) && (std.sys.Fs.exists("$dir/src/daemon") ?? false) { return "$dir/bin/helm" }
+    }
+    "helm"
+}
+
+/// The user's login shell: `SHELL`, else the account's shell (`dscl`), else zsh.
+pub fn login_shell() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.Env.var_non_empty("SHELL") is .Some(shell) && (std.sys.Fs.exists(shell) ?? false) { return shell.clone() }
+    let ask = std.sys.Command { args: [".", "-read", "/Users/${std.sys.Env.var("USER") ?? ""}", "UserShell"], ..std.sys.command("/usr/bin/dscl") }
+    let answer: Option<std.sys.Output> = try std.sys.Process.run(ask)
+    if answer is .Some(out) {
+        let words = std.text.split_whitespace(out.stdout)
+        if words.get_cloned(1) is .Some(shell) && (std.sys.Fs.exists(shell) ?? false) { return shell.clone() }
+    }
+    "/bin/zsh"
+}
+
+/// How to start helmd. Made before `Wire.run`, because a background task can't read the environment.
+pub struct Launcher {
+    /// For people: "/Users/me/helm/bin/helm daemon start".
+    pub shown: str
+    pub command: std.sys.Command
+}
+
+pub fn Launcher.from_env() -> Launcher needs { std.sys.Env, std.sys.Fs, std.sys.Process } { Launcher.new(helm_bin()) }
+
+/// `helm daemon start`, run through the user's login shell. An app opened from Finder or the Dock gets launchd's bare
+/// PATH, without the `node` that runs `helm` and the `pi` helmd starts; the login shell sets up the same PATH (mise,
+/// Homebrew) a terminal has. The script is valid in sh, bash, zsh and fish.
+pub fn Launcher.new(bin: str) -> Launcher needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let args = ["-l", "-c", "exec ${std.os.shell_quote(bin)} daemon start"].to_vec()
+    Launcher { shown: "$bin daemon start", command: std.sys.Command { args, cwd: std.sys.Env.var("HOME") ?? "", ..std.sys.command(login_shell()) } }
+}
+
+// ---------------------------------------------------------------- the window's half
+
+pub struct Client<Tag: Discard> {
+    /// The connection as the window last heard of it.
+    pub link: Link = Link.Connecting { detail: "" }
+    /// Which connection calls go to; none while there is none.
+    priv session: Option<u64> = .None
+    priv next_id: u64 = 1
+    priv pending: Vec<Pending<Tag>> = []
+    /// For `Wire.next` to hand over: to the background task, and to the window.
+    priv orders: Vec<Order> = []
+    priv ready: Vec<Message<Tag>> = []
+}
+
+pub fn Client.new<Tag: std.Storable>() -> Client<Tag> { Client {} }
+
+priv struct Pending<Tag: Discard> { id: u64, tag: Tag, call: Call }
+
+/// What the window asks of the background task. A line names the connection it is for: one still queued when that
+/// connection drops is not sent on the next, because its call has failed by then.
+priv enum Order {
+    Send { session: u64, line: str }
+    Drop { session: u64 }
+    Retry
+}
+
+/// What the background task tells the window.
+@derive(Eq, Show) pub enum Heard {
+    Connected { session: u64, daemon: helm.protocol.DaemonInfo }
+    Down(Link)
+    Reply { id: u64, reply: Result<str, RpcError> }
+    Event { method: str, params: str }
+}
+
+pub fn Client.connected<Tag: std.Storable>(c: Client<Tag>) -> bool { c.link is .Connected(_) }
+
+/// Calls a helmd method; the answer comes as `Message.Reply` with `tag`, an error when offline.
+pub fn Client.call<Tag: std.Storable>(mut c: Client<Tag>, move tag: Tag, move call: Call) {
+    let .Some(session) = c.session else {
+        c.ready.push(.Reply { tag, reply: .Err(RpcError { code: OFFLINE, message: "not connected to helmd" }) })
+        return
+    }
+    c.orders.push(.Send { session, line: request(c.next_id, call) })
+    c.pending.push(Pending { id: c.next_id, tag, call })
+    c.next_id += 1
+}
+
+/// Starts helmd again after a failed start (the footer's Retry button).
+pub fn Client.retry<Tag: std.Storable>(mut c: Client<Tag>) { c.orders.push(.Retry) }
+
+/// Drops the connection (⌘R, `helm.refresh`): what was in flight fails and the client connects again at once, as
+/// after helmd went away.
+pub fn Client.reconnect<Tag: std.Storable>(mut c: Client<Tag>) {
+    if c.session is .Some(session) { c.orders.push(.Drop(session)) }
+    c.session = .None
+}
+
+/// Takes in what the background task said; what the window has to handle goes to `ready`.
+pub fn Client.hear<Tag: std.Storable>(mut c: Client<Tag>, move heard: Heard) {
+    match move heard {
+        .Connected { session, daemon } => {
+            c.session = .Some(session)
+            c.set_link(.Connected(move daemon))
+        }
+        .Down(link) => {
+            c.session = .None
+            let lost = std.mem.take(mut c.pending)
+            for p in move lost {
+                c.ready.push(.Reply { tag: p.tag, reply: .Err(RpcError { code: OFFLINE, message: "helmd connection lost" }) })
+            }
+            c.set_link(move link)
+        }
+        .Event { method, params } => c.ready.push(.Event { method: renamed(method, OLD, NEW) ?? method, params })
+        .Reply { id, reply } => {
+            let .Some(at) = c.pending.find_index({ p => p.id == id }) else { return }
+            let p = c.pending.remove(at) ?? return
+            // A helmd from before Orchestrator was renamed knows its methods by their old names only.
+            if reply is .Err(e) && e.code == METHOD_NOT_FOUND && renamed(p.call.method, NEW, OLD) is .Some(old) {
+                c.call(p.tag, Call { method: old, params: p.call.params })
+            } else {
+                c.ready.push(.Reply { tag: p.tag, reply })
+            }
+        }
+    }
+}
+
+priv fn Client.set_link<Tag: std.Storable>(mut c: Client<Tag>, move link: Link) {
+    c.link = link.clone()
+    c.ready.push(.Link(move link))
+}
+
+/// The method prefix from before Orchestrator was renamed (it was "the bridge"), and today's.
+const OLD: str = "bridge."
+const NEW: str = "dispatch."
+
+/// `bridge.event` as `dispatch.event`, or the other way round; none for a method without the prefix.
+pub fn renamed(method: str, from: str, to: str) -> Option<str> {
+    if method.starts_with(from) { .Some("$to${method[from.len()..method.len()]}") } else { .None }
+}
+
+fn request(id: u64, call: Call) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${std.json.encode(call.method)},\"params\":${call.params}}\n"
+}
+
+/// One line from helmd; none for what the app has no use for. A half of a surrogate pair in a string, which
+/// JavaScript writes when it cuts an emoji in two, reads as U+FFFD.
+pub fn read_line(line: [u8]) -> Option<Heard> {
+    try {
+        let message = std.json.Cursor.new(line)
+        if message.opt_u64("id")? is .Some(id) {
+            let .Some(error) = message.opt_field("error")? else {
+                return .Some(.Reply { id, reply: .Ok(raw(message, "result", "null")?) })
+            }
+            return .Some(.Reply { id, reply: .Err(RpcError { code: error.i64_or("code", 0)?, message: error.str_or("message", "helmd error")? }) })
+        }
+        let .Some(method) = message.opt_str("method")? else { return .None }
+        .Some(.Event { method, params: raw(message, "params", "null")? })
+    } catch { std.json.Bad { .. } => .None }
+}
+
+fn raw(message: std.json.Cursor, key: str, absent: str) -> str fails { std.json.Bad } {
+    if message.opt_field(key)? is .Some(v) { std.text.from_utf8_lossy(v.raw()?) } else { absent.clone() }
+}
+
+// ---------------------------------------------------------------- between the two
+
+/// The background task and the window share this; `close` it once the task has ended.
+pub struct Wire {
+    priv orders: std.sync.Channel<Order>
+    priv heard: helm.mailbox.Mailbox<Heard>
+}
+
+pub fn Wire.open() -> Wire needs { std.sys.Unix } fails { std.sys.IoError } {
+    let heard = helm.mailbox.Mailbox.open<Heard>()?
+    Wire { orders: std.sync.Channel.unbounded(), heard }
+}
+
+pub fn Wire.close(move w: Wire) needs { std.sys.Net } {
+    let Wire { orders, heard } = move w
+    std.sync.Channel.release(move orders)
+    helm.mailbox.Mailbox.close(move heard)
+}
+
+/// Readable while helmd has said something the window hasn't taken: for `ui.Window.watch_fd` or `ui.app.Shell.fd`.
+pub fn Wire.fd(w: Wire) -> i32 { w.heard.fd() }
+
+/// Hands over what `c` has to send, and gives the next message for the window. Never waits.
+pub fn Wire.next<Tag: std.Storable>(w: Wire, mut c: Client<Tag>) -> Option<Message<Tag>> needs { std.sys.Net } {
+    loop {
+        let orders = std.mem.take(mut c.orders)
+        for order in move orders { let _ = w.orders.try_send(move order) }
+        if (try c.ready.remove(0)) is .Ok(message) { return .Some(message) }
+        let .Some(heard) = w.heard.next() else { return .None }
+        c.hear(move heard)
+    }
+}
+
+// ---------------------------------------------------------------- the background task
+
+/// What to do after a failed connect.
+@derive(Copy, Eq, Show) pub enum Next {
+    /// Keep trying the socket.
+    Wait
+    /// Run `helm daemon start` now.
+    Start
+    /// The start did not bring helmd up: show the failure and wait for Retry.
+    GiveUp
+}
+
+/// What the task knows while the socket does not answer. Times in ms.
+@derive(Copy) pub struct Down {
+    /// `run/stopped` exists (`helm daemon stop`): never start.
+    pub stopped: bool = false
+    /// `run/helmd.pid` names a live process: helmd is running, starting or restarting itself (live reload); its
+    /// single-instance lock makes a second start pointless.
+    pub helmd_alive: bool = false
+    /// helmd answered at least once since the app started.
+    pub ever_connected: bool = false
+    /// How long the socket has been unanswered.
+    pub down_for: u64 = 0
+    /// How long ago the task ran `daemon start` in this outage.
+    pub started_ago: Option<u64> = .None
+    /// A start failed or timed out and nobody pressed Retry.
+    pub failed: bool = false
+    pub retry: bool = false
+}
+
+/// Wait this long after a later disconnect before starting helmd (a live-reload restart is quick).
+pub const RESTART_GRACE: u64 = 10_000
+/// How long a start has to bring the socket up.
+pub const START_TIMEOUT: u64 = 15_000
+
+pub fn Down.next(d: Down) -> Next {
+    if d.stopped { return .Wait }
+    if d.retry { return .Start }
+    if d.failed { return .Wait }
+    if d.started_ago is .Some(ago) { return if ago >= START_TIMEOUT { .GiveUp } else { .Wait } }
+    if d.helmd_alive || (d.ever_connected && d.down_for < RESTART_GRACE) { .Wait } else { .Start }
+}
+
+/// Between two tries, in ms: doubled each time up to the last.
+const FIRST_WAIT: u64 = 200
+const LAST_WAIT: u64 = 1000
+
+/// What `Wire.run` remembers from one try to the next.
+priv struct Outage {
+    ever_connected: bool = false
+    since: u64
+    started: Option<u64> = .None
+    failed: bool = false
+    retry: bool = false
+    said: Option<Link> = .None
+}
+
+/// Keeps a connection until the scope it runs in is cancelled.
+pub fn Wire.run(w: Wire, paths: Paths, launcher: Launcher) needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let o = Outage { since: std.sys.Clock.now() }
+    let (session, wait): (u64, u64) = (0, FIRST_WAIT)
+    while !std.tasks.scope_cancelled() {
+        match try std.sys.Unix.connect(paths.socket) {
+            .Ok(fd) => {
+                session += 1
+                let ended = w.converse(fd, session)
+                std.sys.Net.close_quiet(move fd)
+                if ended.greeted {
+                    wait = FIRST_WAIT
+                    o = Outage { ever_connected: true, since: std.sys.Clock.now() }
+                }
+                w.tell_down(mut o, .Connecting(ended.why))
+            }
+            .Err(e) => if w.outage(mut o, paths, launcher, e.kind.message()) { continue }
+        }
+        o.retry = w.pause(wait)
+        wait = std.num.min(wait * 2, LAST_WAIT)
+    }
+}
+
+/// The socket did not answer: says so, or starts helmd. True to connect again without waiting.
+priv fn Wire.outage(w: Wire, mut o: Outage, paths: Paths, launcher: Launcher, error: str) -> bool needs { std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let d = Down {
+        stopped: std.sys.Fs.exists(paths.stopped) ?? false, helmd_alive: pid_alive(paths.pid), ever_connected: o.ever_connected
+        down_for: (now - o.since) / 1_000_000, started_ago: if o.started is .Some(at) { .Some((now - at) / 1_000_000) } else { .None }
+        failed: o.failed, retry: o.retry
+    }
+    let command = launcher.shown.clone()
+    match d.next() {
+        .Wait => {
+            if d.stopped { w.tell_down(mut o, .Stopped) }
+            else if !d.failed && d.started_ago is .None { w.tell_down(mut o, .Connecting("helmd is not answering ($error)")) }
+        }
+        .GiveUp => {
+            o.failed = true
+            w.tell_down(mut o, .Failed { command, error: "helmd did not answer within ${START_TIMEOUT / 1000}s" })
+        }
+        .Start => {
+            o.started = .Some(now)
+            o.failed = false
+            o.retry = false
+            w.tell_down(mut o, .Connecting("Starting helmd…"))
+            // `daemon start` waits for the socket itself; "already running" exits 0.
+            if start_helmd(launcher.command) is .Some(error) {
+                o.failed = true
+                w.tell_down(mut o, .Failed { command, error })
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// Tells the window once, not on every try.
+priv fn Wire.tell_down(w: Wire, mut o: Outage, move link: Link) needs { std.sys.Net } {
+    if o.said == .Some(link.clone()) { return }
+    o.said = .Some(link.clone())
+    w.heard.put(.Down(move link))
+}
+
+/// Waits `ms`, or until Retry is pressed: true then. Lines for a connection that is gone are dropped.
+priv fn Wire.pause(w: Wire, ms: u64) -> bool needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + ms * 1_000_000
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until { return false }
+        match w.orders.recv_timeout(until - now) {
+            .Ok(.Retry) => return true
+            .Ok(_) => continue
+            .Err(_) => return false
+        }
+    }
+}
+
+fn pid_alive(path: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let pid = std.num.parse_u64((std.sys.Fs.read_text(path) ?? "").trim()) ?? 0
+    pid > 0 && (try std.sys.Process.kill(pid, 0)) is .Ok(_)
+}
+
+/// Runs `helm daemon start`; why it failed, if it did. Left running when the app quits meanwhile.
+fn start_helmd(command: std.sys.Command) -> Option<str> needs { std.sys.Process } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Capture, own_group: false, reset_sigpipe: true }
+    try {
+        let child = std.sys.spawn_io(command, options)?
+        if !(ended(mut child) ?? true) {
+            disown(move child)
+            return .None
+        }
+        let out = std.sys.IoChild.close(move child)?
+        let how = match out.status { .Code(0) => return .None, .Code(n) => "exited with exit status: $n", .Signal(n) => "exited with signal: $n", .Unknown => "exited" }
+        let lines = [l.trim() for l in out.stderr.lines() if !l.trim().is_empty()]
+        .Some(if lines.is_empty() { how } else { "$how: ${lines[lines.len() - 1]}" })
+    } catch { std.sys.IoError { kind, .. } => .Some("could not run it: ${kind.message()}") }
+}
+
+/// Lets a program outlive the app.
+pub fn disown(move child: std.sys.IoChild) needs { std.sys.Process } {
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => {}
+        // Only Windows can refuse.
+        .Err(std.sys.IoDetachError { child: refused, .. }) => std.sys.IoChild.abort(move refused)
+    }
+}
+
+/// Waits for a program to end; false when the task is cancelled first.
+fn ended(mut child: std.sys.IoChild) -> bool fails { std.sys.IoError } {
+    while child.wait_within(500_000_000)? is .None { if std.tasks.scope_cancelled() { return false } }
+    true
+}
+
+// ---------------------------------------------------------------- one connection
+
+/// How a connection ended; `greeted` when helmd had accepted `hello`.
+priv struct Ended { why: str, greeted: bool = false }
+
+/// `hello`, then both ways until either side stops.
+priv fn Wire.converse(w: Wire, fd: std.os.Fd, session: u64) -> Ended needs { std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+    let lines = Lines {}
+    let daemon = match hello(fd, mut lines) { .Ok(daemon) => daemon.clone(), .Err(why) => return Ended { why: why.clone() } }
+    w.heard.put(.Connected { session, daemon })
+    let why = race { w.listen(fd, lines), w.speak(fd, session) }
+    Ended { why, greeted: true }
+}
+
+fn hello(fd: std.os.Fd, mut lines: Lines) -> Result<helm.protocol.DaemonInfo, str> needs { std.sys.Net, std.sys.Process } {
+    let call = Call.new("hello") { mut w =>
+        w.field_str("role", "cli")
+        w.field_u64("protocolVersion", helm.protocol.PROTOCOL_VERSION.to_u64())
+        w.field_object("client") { mut w =>
+            w.field_str("name", "helm-app")
+            w.field_str("version", VERSION)
+            w.field_u64("pid", std.sys.Process.pid().to_u64())
+        }
+    }
+    if (try std.sys.Net.send(fd, request(0, call))) is .Err(e) { return .Err(e.kind.message()) }
+    loop {
+        if lines.more(fd) is .Err(why) { return .Err(why) }
+        while lines.next() is .Some(heard) {
+            if !(heard is .Reply { id, .. } && id == 0) { continue }
+            return match heard {
+                .Reply { reply: .Err(e), .. } => .Err("helmd refused hello: ${e.message}")
+                .Reply { reply, .. } => .Ok((parse<Hello>(reply) ?? Hello {}).daemon)
+                _ => continue
+            }
+        }
+    }
+}
+
+@derive(std.Json) struct Hello { daemon: helm.protocol.DaemonInfo = helm.protocol.DaemonInfo {} }
+
+/// Reads until helmd hangs up: why it did. `read` is what came right behind the answer to `hello`.
+priv fn Wire.listen(w: Wire, fd: std.os.Fd, read: Lines) -> str needs { std.sys.Net } {
+    let lines = read.clone()
+    loop {
+        while lines.next() is .Some(heard) { w.heard.put(heard.clone()) }
+        if lines.more(fd) is .Err(why) { return why.clone() }
+    }
+}
+
+/// Writes the window's lines until it drops the connection or helmd stops taking them: why.
+priv fn Wire.speak(w: Wire, fd: std.os.Fd, session: u64) -> str needs { std.sys.Net } {
+    while (try w.orders.recv()) is .Ok(order) {
+        match order {
+            .Send { session: s, line } if s == session => {
+                if (try std.sys.Net.send(fd, line)) is .Err(e) { return "helmd connection lost: ${e.kind.message()}" }
+            }
+            .Drop(s) if s == session => return "helmd closed the connection"
+            _ => {}
+        }
+    }
+    "helmd closed the connection"
+}
+
+/// The bytes read so far, taken a line at a time.
+priv struct Lines {
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Up to here there is no line end.
+    seen: u64 = 0
+}
+
+/// Waits for more bytes; an error says why there are none.
+priv fn Lines.more(mut l: Lines, fd: std.os.Fd) -> Result<(), str> needs { std.sys.Net } {
+    match try std.sys.Net.recv(fd, mut l.bytes) {
+        .Ok(0) => .Err("helmd closed the connection")
+        .Ok(_) => .Ok(())
+        .Err(e) => .Err(e.kind.message())
+    }
+}
+
+/// The next whole line that means something.
+priv fn Lines.next(mut l: Lines) -> Option<Heard> {
+    loop {
+        let end = std.bytes.find_byte(l.bytes.view_of(), l.seen, l.bytes.len(), '\n')
+        if end == l.bytes.len() {
+            l.seen = end
+            return .None
+        }
+        let heard = read_line(l.bytes.view_of()[0..end])
+        l.bytes.consume(end + 1)
+        l.seen = 0
+        if heard.is_some() { return heard }
+    }
+}

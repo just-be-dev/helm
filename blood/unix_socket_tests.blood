@@ -1,0 +1,30 @@
+namespace helm.unix_socket_tests
+
+test "a short path stays where it is" {
+    let dir = "/Users/me/.helm/run/commands/abcd1234-0123456789ab"
+    assert helm.unix_socket.path(dir, "pty.sock") == "$dir/pty.sock"
+}
+
+test "a long path moves to a short stable one" {
+    // A notice run's directory under macOS's `$TMPDIR` with a long key: well over 104 bytes.
+    let dir = "/var/folders/xy/abcdefghijklmnopqrstuvwxyz0000gn/T/helm-notice-runs/notice-0123456789abcdef-pi_mcp_login_platform-1712345678901234567"
+    let p = helm.unix_socket.path(dir, "pty.sock")
+    assert p.len() <= helm.unix_socket.MAX_BYTES
+    assert std.path.parent(p)? == helm.unix_socket.short_dir()
+    assert p == helm.unix_socket.path(dir, "pty.sock")
+    assert p != helm.unix_socket.path("$dir/other", "pty.sock")
+}
+
+/// `fnv1a64` in src/store/paths.ts gives this too (test/store/paths.test.ts).
+test "the hash matches the TypeScript side" {
+    assert std.text.fmt_hex_u64(std.hash.fnv1a(std.bytes.of_str("/a/run/helm.sock")), 16) == "da67313ed09f2e8e"
+}
+
+test "the short directory is private" {
+    provide { std.sys.Host, std.os.Libc } {
+        let sock = helm.unix_socket.path("/x/${std.text.repeat("y", 120)}", "pty.sock")
+        helm.unix_socket.ensure_dir(sock)?
+        helm.unix_socket.ensure_dir(sock)?
+        assert std.sys.Fs.lstat(helm.unix_socket.short_dir())?.mode & 0o777 == 0o700
+    }
+}

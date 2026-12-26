@@ -1,0 +1,72 @@
+/// Computer use in the app (docs/DESIGN.md "Computer use"): while a thread holds helmd's screen lease
+/// (`computer.status`, kept fresh by `computer.changed`), a strip over the composer says who drives the computer and
+/// until when, with **Stop** (`computer.stop`: ends the lease and runs `cua-driver revoke --all`). The approval card
+/// itself is an ordinary needs-you card with `computer` set. Ported from `app/src/computer.rs`; the strip is still to
+/// be drawn from `Computer.strip`, in the frame of the pinned needs-you strip.
+namespace helm.computer
+
+pub struct Computer {
+    pub lease: Option<helm.protocol.ScreenLease> = .None
+    pub loading: bool = false
+    /// A `computer.stop` is running.
+    pub stopping: bool = false
+    /// One short line: why Stop did not fully work.
+    pub error: Option<str> = .None
+}
+
+/// What the strip over the composer says.
+@derive(Eq, Show) pub struct Strip {
+    pub title: str
+    /// Under the title, in the danger ink.
+    pub error: Option<str>
+    /// The Stop button's label; disabled while `stopping`.
+    pub button: str
+    pub stopping: bool
+}
+
+pub const STRIP_TEXT: str = "It sees your screen and acts in your apps through cua-driver."
+pub const STOP_HELP: str = "End this thread's computer use now and revoke cua-driver's sessions"
+
+/// Who holds the screen: on connecting, on every `computer.changed` and after `stopped`. None while one is read.
+pub fn Computer.load(mut c: Computer) -> Option<helm.client.Call> {
+    if c.loading { return .None }
+    c.loading = true
+    .Some(helm.client.Call { method: "computer.status" })
+}
+
+pub fn Computer.loaded(mut c: Computer, reply: Result<str, helm.client.RpcError>) {
+    c.loading = false
+    if reply is .Ok(_) { c.lease = (helm.client.parse<helm.protocol.ComputerStatusResult>(reply) ?? helm.protocol.ComputerStatusResult {}).lease }
+}
+
+/// The Stop button: ends the lease and revokes cua-driver's sessions. None while one runs.
+pub fn Computer.stop(mut c: Computer) -> Option<helm.client.Call> {
+    if c.stopping { return .None }
+    c.stopping = true
+    c.error = .None
+    .Some(helm.client.Call { method: "computer.stop" })
+}
+
+/// `load` again after this.
+pub fn Computer.stopped(mut c: Computer, reply: Result<str, helm.client.RpcError>) {
+    c.stopping = false
+    if reply is .Err(e) {
+        c.error = .Some(e.message.clone())
+        return
+    }
+    let r = helm.client.parse<helm.protocol.ComputerStopResult>(reply) ?? helm.protocol.ComputerStopResult {}
+    c.lease = .None
+    if !r.revoked { c.error = .Some("cua-driver did not confirm the stop: ${r.error ?? ""}") }
+}
+
+/// The strip, while a thread drives the computer. `clock` writes an ISO time as the wall clock does ("14:05").
+pub fn Computer.strip(c: Computer, clock: str -> str) -> Option<Strip> {
+    let lease = c.lease?
+    let name = lease.thread_name ?? ""
+    let who = if name.is_empty() { lease.thread_id } else { name }
+    let until = clock(lease.expires_at)
+    .Some(Strip {
+        title: if until.is_empty() { "$who is using your computer" } else { "$who is using your computer until $until" }
+        error: c.error.clone(), button: if c.stopping { "Stopping…" } else { "Stop" }, stopping: c.stopping
+    })
+}

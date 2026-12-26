@@ -1,0 +1,245 @@
+/// Portable agents in the app (P0-16): which machine holds each agent (`lease.status`, kept fresh by `lease.changed`
+/// events), the holder on each sidebar row, the epoch in an agent's settings, the banner on an agent held elsewhere
+/// with "Switch here" (`handover.acquire`: helmd asks a live holder to hand the agent over and waits for the release,
+/// or takes over an expired lease; then worktrees, waiting messages and paused threads, as `helm agent acquire`), and
+/// the machine policy of a profile (a lock and a machine list in the profile editor).
+///
+/// Without a state remote helmd answers `mode: "local"`: every agent is held here, and the app shows nothing of this.
+/// Ported from `app/src/lease.rs`. Still to draw: the row icon, the banner, the settings block and the policy editor,
+/// from `row_holder`, `banner`, `facts` and `Policy`; the four icons are in the Rust file.
+namespace helm.lease
+
+/// What the app knows of leases and of this machine.
+pub struct Leases {
+    pub machine: Option<helm.protocol.Machine> = .None
+    /// `local` (no state remote), `shared`, or empty before the first answer.
+    pub mode: str = ""
+    pub views: Vec<helm.protocol.LeaseView> = []
+    pub loading: bool = false
+    /// The agent a `handover.acquire` is running for.
+    pub busy: Option<str> = .None
+    /// The running `handover.acquire` waits for the holder's lease to expire ("Take over").
+    pub taking_over: bool = false
+    /// One short line in plain words: why "Switch here" did not (yet) work.
+    pub error: Option<str> = .None
+    /// The agent whose holder did not hand it over in time: the banner offers to wait or take over.
+    pub stalled: Option<str> = .None
+    /// The profile whose machine-policy dropdown is open.
+    pub policy_open: Option<str> = .None
+}
+
+pub fn Leases.shared(l: Leases) -> bool { l.mode == "shared" }
+
+/// This machine's id, "" before helmd said.
+pub fn Leases.here(l: Leases) -> str { if l.machine is .Some(m) { m.id.clone() } else { "" } }
+
+pub fn Leases.of(l: Leases, agent: str) -> Option<helm.protocol.LeaseView> {
+    if l.shared() { for v in l.views { if v.agent_id == agent { return .Some(v.clone()) } } }
+    .None
+}
+
+/// "retro" for a machine id: this machine's name, else the id.
+pub fn Leases.machine_name(l: Leases, id: str) -> str {
+    if l.machine is .Some(m) && m.id == id && !m.name.is_empty() { m.name.clone() } else { id.clone() }
+}
+
+/// The machines a policy can name: this one, the holders of leases, and the ones already in `policy`.
+pub fn Leases.known_machines(l: Leases, policy: Vec<str>) -> Vec<str> {
+    let holders = [holder(v) for v in l.views]
+    holders.sort()
+    let all: Vec<str> = [l.here()]
+    all.append_move(move holders)
+    all.append_cloned(policy)
+    let ids: Vec<str> = []
+    for id in all { if !id.is_empty() && !ids.contains(id) { ids.push(id.clone()) } }
+    ids
+}
+
+fn holder(v: helm.protocol.LeaseView) -> str { if v.lease is .Some(l) { l.holder.clone() } else { "" } }
+
+// ---------------------------------------------------------------- calls
+
+/// Reads this machine's identity, until it is known; the answer goes to `machine_read`.
+pub fn Leases.read_machine(l: Leases) -> Option<helm.client.Call> {
+    if l.machine is .None { .Some(helm.client.Call { method: "machine.get" }) } else { .None }
+}
+
+pub fn Leases.machine_read(mut l: Leases, reply: Result<str, helm.client.RpcError>) {
+    if helm.client.parse<helm.protocol.MachineGetResult>(reply) is .Some(r) { l.machine = .Some(r.machine.clone()) }
+}
+
+/// Reads every lease (cached by helmd unless `fetch`); the answer goes to `loaded`. None while one is read.
+pub fn Leases.load(mut l: Leases, fetch: bool) -> Option<helm.client.Call> {
+    if l.loading { return .None }
+    l.loading = true
+    .Some(helm.client.Call.new("lease.status") { mut w => if !fetch { w.field_bool("fetch", false) } })
+}
+
+pub fn Leases.loaded(mut l: Leases, reply: Result<str, helm.client.RpcError>) {
+    l.loading = false
+    if reply is .Err(_) { return }
+    let r = helm.client.parse<helm.protocol.LeaseStatusResult>(reply) ?? helm.protocol.LeaseStatusResult {}
+    l.mode = r.mode
+    l.views = r.leases
+}
+
+/// "Switch here": moves `agent` to this machine. helmd asks a live holder to hand it over and waits for the release
+/// (up to a minute); an expired lease is taken over at once (`force` only ever takes an expired lease). `take_over`:
+/// waits until the holder's lease expires instead, then takes it. Not the bare `lease.acquire`: that takes only the
+/// lease and leaves the threads paused on the old paths. The answer goes to `acquired`; none while one runs.
+pub fn Leases.acquire(mut l: Leases, agent: str, take_over: bool) -> Option<helm.client.Call> {
+    if l.busy.is_some() { return .None }
+    l.busy = .Some(agent.clone())
+    l.taking_over = take_over
+    l.error = .None
+    l.stalled = .None
+    .Some(helm.client.Call.new("handover.acquire") { mut w =>
+        w.field_str("agentId", agent)
+        w.field_bool("force", true)
+        w.field_bool("takeOver", take_over)
+    })
+}
+
+/// `load(false)` after this.
+pub fn Leases.acquired(mut l: Leases, reply: Result<str, helm.client.RpcError>) {
+    let agent = std.mem.take(mut l.busy) ?? ""
+    l.taking_over = false
+    let .Err(e) = reply else { return }
+    // Unavailable: the holder did not hand it over in time (or the remote was out of reach).
+    if e.code == helm.client.UNAVAILABLE { l.stalled = .Some(agent.clone()) }
+    l.error = .Some(plain_line(e.message, if l.of(agent) is .Some(v) { holder(v) } else { "" }))
+}
+
+/// An error for the banner: its first clause, one short line, a sentence.
+pub fn plain_line(message: str, holder: str) -> str {
+    let line = (message.lines().get_cloned(0) ?? "").trim()
+    for end in [": ", "; ", ". "] { line = std.text.split(line, end)[0].clone() }
+    line = line[0..std.text.rskip_bytes(line, line.len(), { b => b == '.' })].clone()
+    let chars = [c for c in line.chars()]
+    if chars.len() > 90 {
+        line = ""
+        for c in chars[0..89] { std.text.push_scalar(mut line, c) }
+        line.push("…")
+    }
+    if line.is_empty() { return "Could not switch to this machine." }
+    // A machine name stays as it is; anything else starts a sentence.
+    if !holder.is_empty() && line.starts_with(holder) { return "$line." }
+    let first = std.text.decode_char(line, 0).len
+    "${std.text.upper(line[0..first])}${line[first..line.len()]}."
+}
+
+// ---------------------------------------------------------------- what the views say
+
+/// The small icon behind an agent's sidebar row.
+@derive(Copy, Eq, Show) pub enum Icon {
+    /// Two arrows, in the warning ink: a handover is pending.
+    Handover
+    /// A screen, in the warning ink: another machine holds the agent.
+    Remote
+    /// An open lock, faint: nobody does.
+    Free
+}
+
+/// The icon and its explanation on hover; none when this machine holds the agent (and no handover is pending).
+pub fn Leases.row_holder(l: Leases, agent: str, now: i64) -> Option<(Icon, str)> {
+    let v = l.of(agent)?
+    if v.lease is .Some(lease) && !(lease.handover_to ?? "").is_empty() {
+        return .Some((.Handover, "Handover pending: ${l.machine_name(lease.holder)} to ${l.machine_name(lease.handover_to ?? "")}"))
+    }
+    if v.role == "holder" { return .None }
+    if v.role != "viewer" { return .Some((.Free, "Nobody holds this agent; sending a message from here claims it")) }
+    let lease = v.lease?
+    let beat = match helm.time.elapsed(.Some(lease.heartbeat.clone()), now) { "" => "", "now" => " · heartbeat just now", ago => " · heartbeat $ago ago" }
+    .Some((.Remote, "Runs on ${l.machine_name(lease.holder)} · lease epoch ${epoch(lease)}$beat\nMessages you send here run there"))
+}
+
+fn epoch(l: helm.protocol.Lease) -> str { helm.text.fixed(l.epoch, 0) }
+
+/// The banner on an agent held by another machine.
+@derive(Eq, Show) pub struct Banner {
+    pub text: str
+    /// Why the last try did not work, under the banner.
+    pub error: Option<str>
+    /// "Switch here" (or "Switching…"), which is `acquire(agent, false)`; none when `stalled`.
+    pub button: str = ""
+    /// Offers "Wait" (`acquire(agent, false)`) and "Take over" (`acquire(agent, true)`) instead.
+    pub stalled: bool = false
+    /// The buttons do nothing now.
+    pub disabled: bool = false
+}
+
+pub fn Leases.banner(l: Leases, agent: str, connected: bool) -> Option<Banner> {
+    let v = l.of(agent)?
+    if v.role != "viewer" { return .None }
+    let holder = if v.lease is .Some(lease) { l.machine_name(lease.holder) } else { "?" }
+    let switching = l.busy == .Some(agent.clone())
+    let text = if switching && l.taking_over { "Waiting for $holder's lease to expire, then this machine takes over…" }
+        else if switching && !v.expired { "Switching to this machine… waiting for $holder to release it." }
+        else if v.expired { "Runs on $holder, but $holder has gone quiet (its lease expired). Switch here to take it over." }
+        else { "Runs on $holder. Messages you send here run there." }
+    let stalled = !switching && !v.expired && l.stalled == .Some(agent.clone())
+    .Some(Banner {
+        text, stalled, error: if switching { .None } else { l.error.clone() }
+        button: if stalled { "" } else if switching { "Switching…" } else { "Switch here" }, disabled: l.busy.is_some() || !connected
+    })
+}
+
+/// The Lease block of an agent's settings: names and values.
+pub fn Leases.facts(l: Leases, agent: str) -> Vec<(str, str)> {
+    let .Some(v) = l.of(agent) else { return [] }
+    let who = match v.role {
+        "holder" => "this machine"
+        "viewer" => if v.lease is .Some(lease) { "${l.machine_name(lease.holder)} (not this machine)" } else { "another machine" }
+        _ => "nobody (released)"
+    }
+    let out: Vec<(str, str)> = [("holder", who)]
+    if v.lease is .Some(lease) {
+        out.push(("epoch", epoch(lease)))
+        out.push(("since", lease.since.clone()))
+        out.push(("beat", if v.expired { "${lease.heartbeat} (expired)" } else { lease.heartbeat.clone() }))
+    }
+    out
+}
+
+// ---------------------------------------------------------------- a profile's machine policy
+
+/// A policy's mode as the profile editor's dropdown has it: its id, name and explanation.
+pub const MODES: [(str, str, str); 3] = [
+    ("any", "Any machine", "Every machine may run this profile"),
+    ("local-only", "This machine only", "The login stays on the machine where you set this"),
+    ("allow", "Selected machines", "Only the machines you tick may run it"),
+]
+
+/// Hover of the lock beside "Machines" when the mode isn't `any`.
+pub const RESTRICTED: str = "Restricted to some machines"
+/// Unticking the last machine is refused with this.
+pub const KEEP_ONE: str = "Keep at least one machine, or pick \"Any machine\"."
+
+/// What choosing `mode` in the dropdown makes the policy; none for any machine, which clears it.
+pub fn Leases.with_mode(l: Leases, policy: Option<helm.protocol.ProfileMachinePolicy>, mode: str) -> Option<helm.protocol.ProfileMachinePolicy> {
+    if mode == "any" { return .None }
+    let machines: Vec<str> = if mode == "allow" && policy is .Some(p) { p.machines.clone() } else { [] }
+    if mode == "allow" && machines.is_empty() && !l.here().is_empty() { machines.push(l.here()) }
+    .Some(helm.protocol.ProfileMachinePolicy { mode: mode.clone(), machines })
+}
+
+/// Ticks or unticks a machine of an `allow` policy; none when that would leave none (`KEEP_ONE`).
+pub fn toggled(policy: helm.protocol.ProfileMachinePolicy, machine: str) -> Option<helm.protocol.ProfileMachinePolicy> {
+    let machines = [m.clone() for m in policy.machines if m != machine]
+    if machines.len() == policy.machines.len() { machines.push(machine.clone()) }
+    if machines.is_empty() { .None } else { .Some(helm.protocol.ProfileMachinePolicy { mode: "allow", machines }) }
+}
+
+/// A policy as `machinePolicy` in `profile.update`'s patch: `null` clears it.
+pub fn policy_json(policy: Option<helm.protocol.ProfileMachinePolicy>) -> str {
+    let .Some(p) = policy else { return "null" }
+    if p.mode == "allow" { std.json.encode(p) } else { "{\"mode\":${std.json.encode(p.mode)}}" }
+}
+
+/// A machine's checkbox: "Laptop (this machine)".
+pub fn Leases.machine_label(l: Leases, id: str) -> str { if id == l.here() { "${l.machine_name(id)} (this machine)" } else { l.machine_name(id) } }
+
+/// Under a `local-only` policy: "Only Laptop may run it."
+pub fn Leases.only(l: Leases, policy: helm.protocol.ProfileMachinePolicy) -> str {
+    "Only ${if policy.machines.is_empty() { "this machine" } else { l.machine_name(policy.machines[0]) }} may run it."
+}

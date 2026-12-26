@@ -1,0 +1,416 @@
+/// The PTY host: an inline run's command lives in a small program of its own, not in the app
+/// (docs/design/inline-command-runner.md "The PTY host"). So the command survives the app quitting or relaunching,
+/// including `mise run app:install` quitting the very app it was started from. Ported from `app/src/host.rs` and the
+/// process half of `app/src/pty.rs`; the app's side is `helm.remote`.
+///
+/// - **Launch.** The app starts `helm-pty-host` (this namespace's `main`), in a session of its own, and writes the
+///   run's `Spec` to its stdin (the environment never touches the disk). The host binds `pty.sock` in the run's result
+///   directory, then starts the command in a terminal.
+/// - **Attach.** An app that connects to the socket gets everything the command printed so far (the host keeps the last
+///   `SCROLLBACK` bytes in memory, so a run whose output is not shared still has its screen), then the live output; it
+///   sends keys, resizes and Stop. Any number of apps may attach in turn: a relaunched app attaches again to runs
+///   still going.
+/// - **End.** When the command ended the host tells every attached app, removes the socket and exits.
+///
+/// Frames, both ways: one kind byte, a big-endian u32 length, the payload. Keep them: a running host may be older than
+/// the app that attaches to it.
+///
+/// The host also writes the files helmd reads in the result directory, the same contract the terminal wrapper keeps:
+///
+/// - `pid`: the command's process id, right after the start, so helmd can tell a run whose host crashed (the process
+///   gone, no `exit`) and mark it lost.
+/// - `output.log`: the raw bytes, only when the output is shared; otherwise it is never created, so the bytes never
+///   reach the disk.
+/// - `exit`: the exit status, once the command ended and its last output is in `output.log`. A command killed by a
+///   signal reports 128 + the signal, as a shell does (130 Ctrl-C, 143 Stop's SIGTERM, 129 a hang-up).
+///
+/// Keystrokes are never logged or stored. A password prompt turns echo off, so what the user types there is not in the
+/// output at all.
+namespace helm.host
+
+/// What the host needs to start the command.
+@derive(std.Json, Eq, Show) pub struct Spec {
+    /// The script, verbatim (the text on the card).
+    pub script: str
+    /// `zsh`, `bash` or `sh`; anything else is `sh`.
+    pub interpreter: str
+    pub cwd: str
+    /// helmd's result directory for the run.
+    pub result: str
+    pub share_output: bool = false
+    pub cols: u16 = 80
+    pub rows: u16 = 24
+    /// What the command gets on top of the host's environment (`helm.login_env`), as KEY=VALUE.
+    pub env: Vec<str> = []
+}
+
+/// Where the host of the run in `result` listens: `pty.sock` there, or a short path in `/tmp` when that is too long for
+/// a Unix socket.
+pub fn socket_path(result: str) -> str { helm.unix_socket.path(result, "pty.sock") }
+
+// Host to app.
+pub const OUTPUT: u8 = 'O'
+/// 1 while the program reads with echo off, else 0.
+pub const HIDDEN: u8 = 'H'
+pub const EXIT: u8 = 'X'
+// App to host.
+pub const INPUT: u8 = 'I'
+/// Columns and rows, a big-endian u16 each.
+pub const RESIZE: u8 = 'R'
+pub const STOP: u8 = 'S'
+
+/// Output the host keeps for an app that attaches later.
+const SCROLLBACK: u64 = 4_194_304
+/// The host reads no more output while an app has this much to take in.
+const BEHIND: u64 = 1_048_576
+// Times in ns.
+/// How long the command waits for the app that launched it to attach, so that it sees the first byte (and a command
+/// that ends at once still reaches it).
+const ATTACH: u64 = 5_000_000_000
+/// How often the host looks whether the program reads with echo off.
+const HIDDEN_POLL: u64 = 100_000_000
+/// An app that takes nothing in for this long is let go.
+const STUCK: u64 = 2_000_000_000
+/// How long the last output may take after the command ended (a background job may hold the terminal open).
+const DRAIN: u64 = 500_000_000
+/// Stop: SIGINT, then SIGTERM after this, then SIGKILL after as long again.
+const STOP_STEP: u64 = 2_000_000_000
+
+// ---------------------------------------------------------------- a connection, from either side
+
+/// One end of a connection between an app and a host, read and written without waiting.
+pub struct Peer {
+    priv fd: std.os.Fd
+    /// The other end is still there. What it sent before it went is still in `next`.
+    pub open: bool = true
+    priv input: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv output: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// When the other end last took something, or there was nothing to take.
+    priv taken_at: u64
+}
+
+@derive(Eq, Show) pub struct Frame { pub kind: u8, pub payload: Vec<u8> }
+
+pub fn Peer.new(move fd: std.os.Fd) -> Peer needs { std.sys.Net, std.sys.Clock } {
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    Peer { fd, taken_at: std.sys.Clock.now() }
+}
+
+pub fn Peer.close(move p: Peer) needs { std.sys.Net } {
+    let Peer { fd, .. } = move p
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// For a poller.
+pub fn Peer.fd(p: Peer) -> i32 { p.fd.borrow().raw_fd() }
+
+/// Bytes the other end hasn't taken yet.
+pub fn Peer.waiting(p: Peer) -> u64 { p.output.len() }
+
+/// Sends a frame, as soon as `flush` can.
+pub fn Peer.send(mut p: Peer, kind: u8, payload: [u8]) {
+    p.output.push_byte(kind)
+    p.output.push_u32_be(payload.len().to_u32())
+    p.output.push_bytes(payload)
+}
+
+/// Writes what the other end takes now. One that has taken nothing for `STUCK` counts as gone.
+pub fn Peer.flush(mut p: Peer) needs { std.sys.Net, std.sys.Clock } {
+    let (now, sent): (u64, u64) = (std.sys.Clock.now(), 0)
+    while p.open && sent < p.output.len() {
+        match try std.sys.Net.send_from(p.fd, p.output, sent) {
+            .Ok(n) => sent += n
+            .Err(e) => {
+                if !(e.kind is .WouldBlock) { p.open = false }
+                break
+            }
+        }
+    }
+    p.output.consume(sent)
+    if sent > 0 || p.output.is_empty() { p.taken_at = now } else if now - p.taken_at > STUCK { p.open = false }
+}
+
+/// Reads what is there now.
+pub fn Peer.receive(mut p: Peer) needs { std.sys.Net } {
+    while p.open {
+        match try std.sys.Net.recv(p.fd, mut p.input) {
+            .Ok(0) => p.open = false
+            .Ok(_) => {}
+            .Err(e) => {
+                if !(e.kind is .WouldBlock) { p.open = false }
+                return
+            }
+        }
+    }
+}
+
+/// The next whole frame of what was read.
+pub fn Peer.next(mut p: Peer) -> Option<Frame> {
+    if p.input.len() < 5 { return .None }
+    let end = 5 + std.bytes.load_u32_be(p.input.view_of(), 1).to_u64()
+    if p.input.len() < end { return .None }
+    let frame = Frame { kind: p.input.view_of()[0], payload: p.input.view_of()[5..end].to_vec() }
+    p.input.consume(end)
+    .Some(frame)
+}
+
+// ---------------------------------------------------------------- the host program
+
+/// `helm-pty-host`: reads a `Spec` from stdin and runs it.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys } {
+        try {
+            serve(std.json.decode<Spec>(std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?)?, std.sys.temp_dir())?
+            0
+        } catch {
+            std.json.Bad { .. } | std.Malformed { .. } => { std.sys.Stdio.eprintln("helm-pty-host: bad spec"); 2 }
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("helm-pty-host: ${kind.message()}: $path"); 1 }
+            helm.unix_socket.Unusable { why } => { std.sys.Stdio.eprintln("helm-pty-host: $why"); 1 }
+        }
+    }
+}
+
+/// The attached apps, and what the next one has to be told.
+priv struct Host {
+    listener: std.os.Fd
+    poller: std.sys.Poller
+    apps: Vec<Peer>
+    scrollback: std.bytes.Bytes = std.bytes.Bytes.new()
+    hidden: bool = false
+}
+
+/// What the host uses of the machine.
+pub bundle Machine = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live }
+
+/// Listens on the run's socket and runs its command to the end, with or without an app attached. `temp` is the
+/// directory for temporary files.
+pub fn serve(spec: Spec, temp: str) needs { Machine, std.os.Libc, pty.PtySys } fails { std.sys.IoError, helm.unix_socket.Unusable } {
+    let sock = socket_path(spec.result)
+    helm.unix_socket.ensure_dir(sock)?
+    std.sys.Fs.remove(sock) ?? ()
+    let poller = std.sys.Poll.open()?
+    let h = Host { listener: std.sys.Unix.listen_with_mode(sock, 8, 0o600)?, poller, apps: Vec.new_linear() }
+    defer h.close()
+    defer { std.sys.Fs.remove(sock) ?? () }
+    std.sys.Net.set_nonblocking(h.listener, true)?
+    h.watch(h.listener.borrow().raw_fd())
+    let until = std.sys.Clock.now() + ATTACH
+    while h.apps.is_empty() && std.sys.Clock.now() < until { h.turn(until - std.sys.Clock.now()) }
+
+    let code = h.command(spec, temp)
+    std.sys.Fs.write_atomic("${spec.result}/exit", "$code\n") ?? ()
+    std.sys.Fs.remove(sock) ?? ()
+    h.tell(EXIT, "$code")
+    while h.apps.any({ a => a.waiting() > 0 }) { h.turn(10_000_000) }
+}
+
+priv fn Host.close(move h: Host) needs { std.sys.Net, std.sys.Poll } {
+    let Host { listener, poller, apps, .. } = move h
+    std.sys.Net.close_quiet(move listener)
+    apps.drain_with { move app => Peer.close(move app) }
+    std.sys.Poll.close(mut poller) ?? ()
+}
+
+/// `turn` returns once `fd` is readable. What woke it doesn't matter, so every descriptor has the same token.
+priv fn Host.watch(mut h: Host, fd: i32) needs { std.sys.Poll } {
+    std.sys.Poll.register(mut h.poller, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) ?? ()
+}
+
+priv fn Host.unwatch(mut h: Host, fd: i32) needs { std.sys.Poll } { std.sys.Poll.deregister(mut h.poller, fd) ?? () }
+
+/// Waits for something to do, at most `wait` ns. Then takes in new apps and what the attached ones sent, and lets go of
+/// those that went away.
+priv fn Host.turn(mut h: Host, wait: u64) needs { Machine } {
+    let events: Vec<std.sys.PollEvent> = []
+    let _ = std.sys.Poll.wait(mut h.poller, mut events, .Some(wait)) ?? 0
+    while (try std.sys.Unix.accept(h.listener)) is .Ok(fd) { h.attach(move fd) }
+    let i: u64 = 0
+    while i < h.apps.len() {
+        h.apps[i].receive()
+        h.apps[i].flush()
+        if h.apps[i].open { i += 1 } else if (try h.apps.remove(i)) is .Ok(gone) {
+            h.unwatch(gone.fd())
+            Peer.close(move gone)
+        }
+    }
+}
+
+/// A new app: the screen so far, then it follows along.
+priv fn Host.attach(mut h: Host, move fd: std.os.Fd) needs { Machine } {
+    let app = Peer.new(move fd)
+    app.send(OUTPUT, h.scrollback.view_of()[saturating(h.scrollback.len(), SCROLLBACK)..h.scrollback.len()])
+    app.send(HIDDEN, [if h.hidden { 1 } else { 0 }])
+    h.watch(app.fd())
+    h.apps.push_linear(move app)
+}
+
+/// `a - b`, 0 when that is negative.
+fn saturating(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+priv fn Host.tell(mut h: Host, kind: u8, payload: [u8]) needs { std.sys.Net, std.sys.Clock } {
+    for app in mut h.apps {
+        app.send(kind, payload)
+        app.flush()
+    }
+}
+
+/// Output of the command, for the apps attached and those to come.
+priv fn Host.print(mut h: Host, bytes: [u8]) needs { std.sys.Net, std.sys.Clock } {
+    h.scrollback.push_bytes(bytes)
+    if h.scrollback.len() > 2 * SCROLLBACK { h.scrollback.consume(h.scrollback.len() - SCROLLBACK) }
+    h.tell(OUTPUT, bytes)
+}
+
+// ---------------------------------------------------------------- the command
+
+/// The command in its terminal.
+priv struct Command {
+    pty: pty.Pty
+    /// `output.log`, when the output is shared and can be written.
+    log: Option<std.os.Fd>
+    /// The private directory its script is in.
+    scratch: str
+    /// Input it hasn't taken yet.
+    typed: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// When Stop was pressed, and how many signals it got since.
+    stop_at: Option<u64> = .None
+    signals: u64 = 0
+}
+
+/// The command didn't start; `why` is for the user.
+@derive(Eq, Show) priv struct NotStarted { why: str }
+
+/// Runs the command to its end; its exit status.
+priv fn Host.command(mut h: Host, spec: Spec, temp: str) -> i64 needs { Machine, std.os.Libc, pty.PtySys } {
+    match try start(spec, temp) {
+        .Ok(c) => h.run(move c)
+        .Err(e) => {
+            h.print("${e.why}\r\n")
+            127
+        }
+    }
+}
+
+fn start(spec: Spec, temp: str) -> Command needs { Machine, std.os.Libc, pty.PtySys } fails { NotStarted } {
+    // Private, and named after the run: one left by a host that crashed goes.
+    let scratch = "$temp/helm-run-${std.text.fmt_hex_u64(std.hash.fnv1a(std.bytes.of_str(spec.result)), 16)}"
+    std.sys.Fs.remove_tree(scratch) ?? ()
+    let body = "$scratch/command.sh"
+    try {
+        std.sys.Fs.create_dir_mode(scratch, 0o700)?
+        std.sys.write_text(body, if spec.script.ends_with("\n") { spec.script.clone() } else { "${spec.script}\n" })?
+    } catch { std.sys.IoError { kind, .. } => fail NotStarted { why: "could not write the command's script: ${kind.message()}" } }
+    errdefer std.sys.Fs.remove_tree(scratch) ?? ()
+    // Before the command, so that one whose output can't be kept as promised doesn't run.
+    let log: Option<std.os.Fd> = if spec.share_output { .Some(open_log("${spec.result}/output.log")?) } else { .None }
+    let env: Vec<(str, str)> = []
+    for entry in spec.env { if (try std.text.split_once(entry, "=")) is .Ok(kv) { env.push((kv.before.clone(), kv.after.clone())) } }
+    env.append_move([("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Helm")])
+    let options = pty.SpawnOptions { cwd: spec.cwd.clone(), env: .Overlay { set: env, unset: [] }, size: size(spec.cols, spec.rows) }
+    let shell = if spec.interpreter is "zsh" | "bash" { spec.interpreter.clone() } else { "sh" }
+    match try pty.Pty.spawn(shell, [body], options) {
+        .Ok(p) => {
+            std.sys.Fs.write_atomic("${spec.result}/pid", "${p.process_id().raw()}\n") ?? ()
+            Command { pty: move p, log: move log, scratch }
+        }
+        .Err(e) => {
+            if move log is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+            fail NotStarted { why: "could not start the command: ${e.kind.message()}" }
+        }
+    }
+}
+
+fn open_log(path: str) -> std.os.Fd needs { std.sys.Fs } fails { NotStarted } {
+    std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, 0o600) catch {
+        std.sys.IoError { kind, .. } => fail NotStarted { why: "could not write output.log: ${kind.message()}" }
+    }
+}
+
+fn size(cols: u16, rows: u16) -> pty.WinSize { pty.WinSize.new(std.num.max(rows, 2), std.num.max(cols, 2)) }
+
+/// A status as a shell's `$?`: the exit code, or 128 + the signal that ended it.
+pub fn status_code(status: pty.ExitStatus) -> i64 { match status { .Exited(n) => n.to_i64(), .Signaled(n) => 128 + n.to_i64(), .Unknown => 1 } }
+
+priv fn Host.run(mut h: Host, move c: Command) -> i64 needs { Machine, std.os.Libc, pty.PtySys } {
+    let fd = c.pty.wait_handle().as_raw_fd() ?? -1
+    nonblocking(fd)
+    let watched = false
+    let ended: Option<(i64, u64)> = .None
+    let code = loop {
+        // An app that can't keep up holds the command back, as a slow terminal does.
+        let read = !c.pty.is_eof() && !h.apps.any({ a => a.waiting() > BEHIND })
+        if read != watched { if read { h.watch(fd) } else { h.unwatch(fd) } }
+        watched = read
+        h.turn(if c.typed.is_empty() && ended is .None && (read || c.pty.is_eof()) { HIDDEN_POLL } else { 5_000_000 })
+        let now = std.sys.Clock.now()
+        for app in mut h.apps { while app.next() is .Some(frame) { c.on(frame, now) } }
+        c.pass_input()
+        c.climb(now)
+        if read { c.pass_output(mut h) }
+        let hidden = c.pty.line_mode().is_password_prompt()
+        if hidden != h.hidden {
+            h.hidden = hidden
+            h.tell(HIDDEN, [if hidden { 1 } else { 0 }])
+        }
+        if ended is .None && c.pty.try_wait() is .Some(status) { ended = .Some((status_code(status), now)) }
+        if ended is .Some(e) && (c.pty.is_eof() || now - e.1 > DRAIN) { break e.0 }
+    }
+    if watched { h.unwatch(fd) }
+    let Command { pty: ptty, log, scratch, .. } = move c
+    let _ = pty.Pty.close(move ptty)
+    if move log is .Some(file) { std.sys.Fs.close_quiet(move file) }
+    std.sys.Fs.remove_tree(scratch) ?? ()
+    code
+}
+
+/// So that input the command doesn't read never holds the host up.
+fn nonblocking(raw: i32) needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    std.sys.Net.set_nonblocking(fd, true) ?? ()
+    let _ = std.os.into_raw(move fd)
+}
+
+/// What an app sent.
+priv fn Command.on(mut c: Command, frame: Frame, now: u64) needs { pty.PtySys } {
+    match frame.kind {
+        INPUT => c.typed.push_bytes(frame.payload)
+        RESIZE if frame.payload.len() == 4 => {
+            let (cols, rows) = (std.bytes.load_u16_be(frame.payload, 0), std.bytes.load_u16_be(frame.payload, 2))
+            c.pty.resize(size(cols, rows)) ?? ()
+        }
+        STOP => c.stop_at = .Some(c.stop_at ?? now)
+        _ => {}
+    }
+}
+
+priv fn Command.pass_input(mut c: Command) needs { std.os.Libc, pty.PtySys } {
+    while !c.typed.is_empty() {
+        let n = c.pty.write_some(c.typed.view_of()) catch {
+            std.sys.IoError { kind, .. } if kind is .WouldBlock => return
+            // It ended, or no longer reads.
+            _ => c.typed.len()
+        }
+        c.typed.consume(n)
+    }
+}
+
+/// Reads what the command printed, up to a limit, so that a chatty one doesn't keep the host from its apps.
+priv fn Command.pass_output(mut c: Command, mut h: Host) needs { Machine, std.os.Libc, pty.PtySys } {
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < BEHIND && (c.pty.read_within(mut bytes, std.time.millis(0)) ?? 0) > 0 {}
+    if bytes.is_empty() { return }
+    if c.log is .Some(file) && (try std.sys.Fs.write_all(file, bytes)) is .Err(_) && std.mem.replace(mut c.log, .None) is .Some(broken) {
+        std.sys.Fs.close_quiet(move broken)
+    }
+    h.print(bytes)
+}
+
+/// Stop's ladder: the next signal when it is due, each only while the command still runs.
+priv fn Command.climb(mut c: Command, now: u64) needs { pty.PtySys } {
+    let .Some(at) = c.stop_at else { return }
+    let ladder: [pty.Signal; 3] = [.Interrupt, .Terminate, .Kill]
+    while c.signals < 3 && now - at >= c.signals * STOP_STEP {
+        c.pty.signal(ladder[c.signals]) ?? ()
+        c.signals += 1
+    }
+}

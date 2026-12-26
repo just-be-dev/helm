@@ -1,0 +1,36 @@
+namespace helm.refresh_tests
+
+fn up() -> helm.client.Link { .Connected(helm.protocol.DaemonInfo {}) }
+
+test "a reload drops the connection and starts over once it is back" {
+    let r = helm.refresh.Refresh {}
+    assert r.footer_note(true, false) is .None
+    assert r.press(up(), false) == .Reconnect && r.press(up(), false) == .Nothing
+    assert r.footer_note(true, false) == .Some(("Reloading…", false))
+    assert !r.on_link(.Connecting("helmd closed the connection"))
+    assert r.on_link(up())
+    assert r == helm.refresh.Refresh {}
+    // An ordinary reconnect resets nothing.
+    assert !r.on_link(up())
+}
+
+test "it refuses while sending or offline" {
+    let r = helm.refresh.Refresh {}
+    assert r.press(.Stopped, false) == .Nothing && !r.pending
+    assert r.footer_note(false, false) == .Some(("Could not reload: helmd isn't reachable.", true))
+    assert r.footer_note(true, false) is .None
+    assert r.press(.Failed { command: "helm daemon start", error: "no node" }, false) == .Retry
+    assert r.press(up(), true) == .Nothing && !r.pending
+    assert r.footer_note(true, true) is .Some(n) && n.0.contains("being sent") && !n.1
+    // Once it is sent, the note goes.
+    assert r.footer_note(true, false) is .None
+}
+
+test "a reload that finds helmd gone says so" {
+    for (link, note) in [(helm.client.Link.Stopped, " (it is stopped)"), (.Failed { command: "", error: "no node" }, " (no node)")] {
+        let r = helm.refresh.Refresh {}
+        let _ = r.press(up(), false)
+        assert !r.on_link(link) && !r.pending
+        assert r.footer_note(false, false) == .Some(("Could not reload: helmd isn't reachable$note.", true))
+    }
+}

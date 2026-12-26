@@ -1,0 +1,79 @@
+/// ⌘R (View › Reload): reload the window, as a browser's refresh does, without restarting the app.
+///
+/// The app drops its connection to helmd (`helm.client.Client.reconnect`), and once the client is connected again it
+/// throws away everything it learned from helmd (agents, digests, the open thread's transcript, the Orchestrator
+/// session and feed, needs-you history, costs, recent work, artifacts and output lists) and fetches it all anew
+/// through the ordinary (re)connect path. Kept, as a browser keeps the address and the form fields: the view
+/// (Orchestrator, an agent, a settings or costs page), the open thread or artifact panel, the panes, the
+/// feed/Transcript toggle, the tool-call toggle, and every draft (the composer's text, selection and images, the
+/// needs-you answer panel, the Settings fields). Images decoded from helmd's attachment store stay cached: they are
+/// content-addressed and never change.
+///
+/// A full relaunch (`helm.reload`) would do the same but costs a new window, a font and GPU start and a round trip of
+/// the drafts through disk; reconnecting reuses the path every helmd restart takes.
+///
+/// It refuses while a message is being sent (a short note says why) and when helmd is not connected (the note says
+/// helmd isn't reachable; the client keeps trying as always). The footer shows "Reloading…" until the client is back,
+/// and an error note if helmd went away meanwhile. Ported from `app/src/refresh.rs`; `App::reset_for_reload`, the
+/// list of what is kept, is still there: it needs the app's whole state.
+namespace helm.refresh
+
+/// The reload in progress, and the last note about one.
+@derive(Eq, Show) pub struct Refresh {
+    /// ⌘R dropped the connection; the next `Connected` resets and fetches again.
+    pub pending: bool = false
+    /// Why the last ⌘R did not reload: shown in the footer while it is still true.
+    pub note: Option<Note> = .None
+}
+
+@derive(Eq, Show) pub enum Note {
+    /// A message was being sent (shown until it is sent).
+    Sending
+    /// helmd isn't reachable (shown until it is connected again); the reason, in brackets, or "".
+    Unreachable(str)
+}
+
+/// What the caller does after ⌘R.
+@derive(Copy, Eq, Show) pub enum Press {
+    Nothing
+    /// `Client.reconnect`.
+    Reconnect
+    /// `Client.retry`: helmd failed to start, so try again, as the footer's Retry button does.
+    Retry
+}
+
+pub fn Refresh.press(mut r: Refresh, link: helm.client.Link, sending: bool) -> Press {
+    if r.pending { return .Nothing }
+    if sending {
+        r.note = .Some(.Sending)
+        return .Nothing
+    }
+    if !(link is .Connected(_)) {
+        r.note = .Some(.Unreachable(""))
+        return if link is .Failed { .. } { .Retry } else { .Nothing }
+    }
+    r = Refresh { pending: true }
+    .Reconnect
+}
+
+/// The link changed: helmd stopped or failed to start (error note), or it is back. True when a reload waited for
+/// that: drop what came from helmd, then fetch as on any reconnect.
+pub fn Refresh.on_link(mut r: Refresh, link: helm.client.Link) -> bool {
+    if !r.pending || link is .Connecting(_) { return false }
+    r = Refresh { note: match link {
+        .Stopped => .Some(.Unreachable(" (it is stopped)"))
+        .Failed { error, .. } => .Some(.Unreachable(" ($error)"))
+        _ => .None
+    } }
+    link is .Connected(_)
+}
+
+/// What the footer says about a reload, if anything, and whether it is an error.
+pub fn Refresh.footer_note(r: Refresh, connected: bool, sending: bool) -> Option<(str, bool)> {
+    if r.pending { return .Some(("Reloading…", false)) }
+    match r.note {
+        .Some(.Sending) if sending => .Some(("Not reloaded: a message is being sent. Press ⌘R again once it is sent.", false))
+        .Some(.Unreachable(why)) if !connected => .Some(("Could not reload: helmd isn't reachable$why.", true))
+        _ => .None
+    }
+}

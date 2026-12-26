@@ -1,0 +1,53 @@
+/// The sidebar's agent order: by recent activity (default) or by name (`app.agentSort`).
+///
+/// The order is kept and recomputed only when it is safe: never while the pointer is over the list (rows would jump
+/// under it), so a reorder waits until the pointer leaves. Archived agents are not listed; the selected agent is
+/// chosen by id, so it stays selected. Ported from `app/src/agent_order.rs`.
+namespace helm.agent_order
+
+@derive(Eq, Show) pub struct AgentOrder {
+    /// By recent activity; by name otherwise.
+    pub recent: bool = true
+    /// The ids in display order, as last computed.
+    pub ids: Vec<str> = []
+}
+
+/// Agent ids in display order: latest activity first (agents with none last), or by name.
+pub fn sorted_ids(agents: Vec<helm.protocol.AgentDigest>, recent: bool) -> Vec<str> {
+    let rows = [(last_activity(a), std.text.lower(a.name), a.agent_id.clone()) for a in agents if a.state != "archived"]
+    rows.sort_by { a, b =>
+        let by_time = if recent { b.0.cmp(a.0) } else { Ordering.Equal }
+        if by_time is .Equal { a.1.cmp(b.1) } else { by_time }
+    }
+    [r.2.clone() for r in rows]
+}
+
+fn last_activity(a: helm.protocol.AgentDigest) -> i64 {
+    if a.last_activity_at is .Some(at) { helm.time.parse_iso_ms(at) ?? std.i64.MIN } else { std.i64.MIN }
+}
+
+/// Recomputes the order now, unless the pointer is over the list: call again when it leaves.
+pub fn AgentOrder.reorder(mut o: AgentOrder, agents: Vec<helm.protocol.AgentDigest>, hover: bool) {
+    if !hover { o.ids = sorted_ids(agents, o.recent) }
+}
+
+/// The agents to list, as indexes into `agents`: the kept order, with agents it does not know yet in front (recent)
+/// or behind.
+pub fn AgentOrder.listed(o: AgentOrder, agents: Vec<helm.protocol.AgentDigest>) -> Vec<u64> {
+    let (known, fresh): (Vec<u64>, Vec<u64>) = ([], [])
+    for id in o.ids { if agents.find_index({ a => a.agent_id == id && a.state != "archived" }) is .Some(i) { known.push(i) } }
+    for i in 0..agents.len() { if agents[i].state != "archived" && !o.ids.contains(agents[i].agent_id) { fresh.push(i) } }
+    let (first, second) = if o.recent { (fresh, known) } else { (known, fresh) }
+    first.append_move(move second)
+    first
+}
+
+/// Chooses the order; the call stores it. Its answer is the settings, as from every `settings.*` call.
+pub fn AgentOrder.set(mut o: AgentOrder, recent: bool, agents: Vec<helm.protocol.AgentDigest>) -> helm.client.Call {
+    o.recent = recent
+    o.reorder(agents, false)
+    helm.client.Call.new("settings.setApp") { mut w => w.field_str("agentSort", o.name()) }
+}
+
+/// As the setting has it.
+pub fn AgentOrder.name(o: AgentOrder) -> str { if o.recent { "recent" } else { "name" } }
