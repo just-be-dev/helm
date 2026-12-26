@@ -1,0 +1,116 @@
+/// Live activity of running threads (helmd's `activity.*`, `src/protocol/activity.ts`): the strip
+/// above the Orchestrator composer and the "Now" block of the thread inspector.
+///
+/// helmd pushes the whole picture (at most once a second) as `activity` notifications after
+/// `activity.subscribe`; the app keeps the latest list and formats it here.
+/// Ported from `app/src/activity.rs`; its clock and cost functions are in `helm.time` and `helm.text`.
+namespace helm.activity
+
+/// One thing a thread did (a tool call, or a phase like "compacting its context").
+@derive(std.Json, Eq, Show) pub struct ActivityStep {
+    @std.Json(rename_all: "camelCase") pub at: str = ""
+    pub text: str = ""
+    pub tool: Option<str> = .None
+    /// Its tool call, for `thread.cancelTool` (absent from an older helmd).
+    pub tool_call_id: Option<str> = .None
+    pub duration_ms: Option<u64> = .None
+    pub error: bool = false
+}
+
+/// What one running thread is doing now.
+@derive(std.Json, Eq, Show) pub struct ThreadActivity {
+    @std.Json(rename_all: "camelCase") pub thread_id: str = ""
+    pub agent_id: str = ""
+    pub role: str = ""
+    pub name: str = ""
+    pub state: str = ""
+    pub run_started_at: Option<str> = .None
+    pub run_ended_at: Option<str> = .None
+    pub doing: str = ""
+    pub doing_since: str = ""
+    pub tool_calls: u64 = 0
+    pub cost_usd: f64 = 0.0
+    pub recent: Vec<ActivityStep> = []
+    /// The thread's progress line of this run (`thread.progress`).
+    pub progress: Option<helm.protocol.ThreadProgress> = .None
+    /// A cheap model's few words on what it is doing (`models.activity`), from this run.
+    pub summary: Option<ActivitySummary> = .None
+}
+
+/// A model-written summary of what a thread is doing (`ThreadActivity.summary`).
+@derive(std.Json, Eq, Show) pub struct ActivitySummary {
+    pub text: str = ""
+    pub at: str = ""
+}
+
+/// A summary older than this no longer stands in for the live step (helmd's `ACTIVITY_SUMMARY_FRESH_MS`).
+pub const SUMMARY_FRESH_MS: i64 = 120_000
+
+/// A tool step this long is drawn as a warning (helmd's default `limits.toolCallAlertMinutes`).
+pub const LONG_STEP_MS: i64 = 1_200_000
+
+/// What the running box says a thread is doing now: its own progress line, a fresh model summary,
+/// or the raw live step.
+@derive(Eq, Show) pub enum NowLine { Progress(str), Summary(str), Step(str) }
+
+/// `activity.subscribe`'s result and the `activity` notification's params.
+@derive(std.Json, Eq, Show) pub struct ActivityPicture {
+    @std.Json(rename_all: "camelCase") pub subscription_id: str = ""
+    pub threads: Vec<ThreadActivity> = []
+}
+
+/// The agent's name, or the thread's id and name.
+pub fn ThreadActivity.label(a: ThreadActivity) -> str {
+    if a.role == "agent" { return if a.name.is_empty() { a.agent_id.clone() } else { a.name.clone() } }
+    if a.name.is_empty() || a.name == a.thread_id { a.thread_id.clone() } else { "${a.thread_id} ${a.name}" }
+}
+
+pub fn ThreadActivity.now_line(a: ThreadActivity, now: i64) -> NowLine {
+    if a.paused() { return .Step("") }
+    if a.progress is .Some(p) { return .Progress(p.text.clone()) }
+    if a.summary is .Some(s) && !s.text.is_empty() && helm.time.parse_iso_ms(s.at) is .Some(at) && now - at < SUMMARY_FRESH_MS {
+        return .Summary(s.text.clone())
+    }
+    .Step(a.doing.clone())
+}
+
+/// Waiting for a free slot (`limits.maxRunningThreads`), not running yet.
+pub fn ThreadActivity.queued(a: ThreadActivity) -> bool { a.run_started_at is .None && a.doing == "waiting for a free slot" }
+
+/// Paused at a step boundary (`thread.pause`, or a restart); the resume continues the run.
+pub fn ThreadActivity.paused(a: ThreadActivity) -> bool { a.state == "paused" }
+
+/// The model working rather than a tool: drawn quieter.
+pub fn ThreadActivity.quiet(a: ThreadActivity) -> bool {
+    a.queued() || a.paused() || a.doing is "thinking" | "writing" | "starting"
+}
+
+/// How long the current tool step has run ("21m"), and whether that is long (20 minutes or more,
+/// when helmd reports the call to its agent). `None` while the model works or queued.
+pub fn ThreadActivity.step_for(a: ThreadActivity, now: i64) -> Option<(str, bool)> {
+    if a.quiet() || a.run_ended_at.is_some() { return .None }
+    let start = helm.time.parse_iso_ms(a.doing_since)?
+    let text = helm.time.elapsed(.Some(a.doing_since.clone()), now)
+    if text == "now" { return .None }
+    .Some((text, now - start >= LONG_STEP_MS))
+}
+
+/// Right column: "12m · $1.84", or "queued 1m".
+pub fn ThreadActivity.info(a: ThreadActivity, now: i64) -> str {
+    let here = helm.time.elapsed(.Some(a.doing_since.clone()), now)
+    if a.queued() { return "queued $here" }
+    if a.paused() { return "paused $here" }
+    let run = if a.run_started_at is .Some(_) { helm.time.elapsed(a.run_started_at, now) } else { here }
+    std.text.join([s.clone() for s in [run, helm.text.cost(a.cost_usd)] if !s.is_empty()], " · ")
+}
+
+/// The strip's title: "2 running", "1 running · 1 queued · 1 paused".
+pub fn strip_title(threads: Vec<ThreadActivity>) -> str {
+    let (queued, paused): (u64, u64) = (0, 0)
+    for t in threads { if t.queued() { queued += 1 } else if t.paused() { paused += 1 } }
+    let parts: Vec<str> = []
+    for (n, word) in [(threads.len() - queued - paused, "running"), (queued, "queued"), (paused, "paused")] {
+        if n > 0 { parts.push("$n $word") }
+    }
+    std.text.join(parts, " · ")
+}

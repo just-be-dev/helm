@@ -1,0 +1,63 @@
+/// The window driven as a person would: press, type, close. No window or GPU behind it.
+namespace helm.app_tests
+
+struct Rig { app: helm.State, w: ui.Scene<helm.Msg>, sh: ui.FakeShell }
+
+fn open() -> Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let rig = Rig { app: helm.State.new(helm.model_tests.load()?), w: ui.Scene.open<helm.Msg>(1024, 1440.0, 900.0), sh: ui.FakeShell {} }
+    rig.w.prefer(.Instant)
+    rig.draw()
+    rig
+}
+
+fn Rig.draw(mut r: Rig) { let _ = r.w.step(r.app, mut r.sh, ui.OutlineText {}) }
+
+fn Rig.send(mut r: Rig, ev: ui.Input) {
+    r.w.input(mut r.app, ev)
+    r.draw()
+}
+
+fn at(path: str) -> ui.Id {
+    let id = ui.key("window")
+    for part in path.split("/") { id = id.child(part) }
+    id
+}
+
+const DRAFT: str = "main/feed/pinned/composer/in/draft"
+
+test "an agent in the sidebar opens its own feed" {
+    provide { std.sys.Host } {
+        let r = open()?
+        r.send(.Activate { id: at("sidebar").index(1) })
+        assert r.app.agent == .Some(1)
+        r.send(.Activate { id: at("sidebar/admiral") })
+        assert r.app.agent is .None
+    }
+}
+
+test "Answer starts a message to that agent, and Send adds it to the feed" {
+    provide { std.sys.Host } {
+        let r = open()?
+        let before = r.app.rows.len()
+        let need = r.app.sample.status.agents[0].digest.needs_you[0].id.clone()
+        r.send(.Activate { id: at("main/feed/pinned/needs").child(need).child("row").child("answer") })
+        assert r.app.draft == "@board "
+        assert r.w.focused() == at(DRAFT)
+        r.send(.Commit { text: "merge it" })
+        assert r.app.draft == "@board merge it"
+        r.send(.Activate { id: at("main/feed/pinned/composer/foot/send") })
+        assert r.app.draft.is_empty() && r.app.rows.len() == before + 1
+        assert r.app.rows[before] is .Talk(t) && t.agent == "Board" && t.asked == "@board merge it"
+    }
+}
+
+test "Escape closes the thread" {
+    provide { std.sys.Host } {
+        let r = open()?
+        assert r.app.inspect
+        r.send(.Key { key: .Escape })
+        assert !r.app.inspect
+        r.send(.Activate { id: at("main/feed/pinned/running/board-4") })
+        assert r.app.inspect
+    }
+}

@@ -113,7 +113,7 @@ description = "Typecheck the browser extension (DOM + chrome types) and build it
 run = ["tsc -p browser/tsconfig.json", "node scripts/browser-build.ts --out \"${TMPDIR:-/tmp}/helm-browser-check\""]
 
 [tasks."protocol:gen"]
-description = "Regenerate docs/protocol.schema.json and the app's Rust types (app/src/protocol_gen.rs) from the protocol's Effect Schemas"
+description = "Regenerate docs/protocol.schema.json and the app's types (app/src/protocol_gen.rs, blood/protocol/gen.blood) from the protocol's Effect Schemas"
 alias = "protocol:json-schema"
 run = "node scripts/protocol-gen.ts"
 
@@ -128,6 +128,28 @@ run = "node scripts/protocol-fixtures.ts"
 [tasks.build]
 description = "Emit dist/ (JS + .d.ts) for npm distribution; not needed to run from a checkout"
 run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/agent/templates dist/extension/agent/ && cp -R src/cli/templates dist/cli/"
+
+# ---------------------------------------------------------------- the Helm app in Blood (blood/), replacing app/ piece by piece
+
+[tasks."blood:build"]
+description = "Build the Blood app to blood/out/helm (macOS; on Linux see scripts/blood-linux.sh)"
+dir = "blood"
+run = "mkdir -p out && blood build helm.main -o out/helm"
+
+[tasks."blood:run"]
+description = "Open the Blood app on its sample data"
+depends = ["blood:build"]
+dir = "blood"
+run = "./out/helm"
+
+[tasks."blood:check"]
+description = "Check, lint and test the Blood app"
+dir = "blood"
+run = "blood check && blood lint && blood test"
+
+[tasks."blood:drift"]
+description = "Which Rust files changed since they were ported to Blood, and which are still to port; `-- --mark <file>…` records a port"
+run = "node scripts/blood-drift.ts"
 
 # ---------------------------------------------------------------- the Helm app (app/, Rust + Rune)
 

@@ -1,0 +1,469 @@
+{
+ "router": "→ Docs (addressed)",
+ "status": {
+  "daemon": {
+   "pid": 4242,
+   "version": "0.1.0",
+   "home": "/Users/you/.helm"
+  },
+  "headSeq": 120,
+  "counts": {
+   "agents": 3,
+   "threads": 7,
+   "running": 2,
+   "needsInput": 1,
+   "waiting": 0,
+   "processes": 3
+  },
+  "usage": {
+   "turns": 41,
+   "inputTokens": 912000,
+   "outputTokens": 40100,
+   "costUsd": 3.87,
+   "subscriptionUsd": 3.67
+  },
+  "agents": [
+   {
+    "agentId": "board",
+    "name": "Board",
+    "alias": "b",
+    "state": "active",
+    "running": 1,
+    "needsInput": 0,
+    "agentThreadState": "idle",
+    "digest": {
+     "headline": "Flaky e2e test fixed on a branch; waiting on your merge call",
+     "needsYou": [
+      {
+       "id": "n1",
+       "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+       "threadId": "board-3"
+      }
+     ],
+     "inProgress": [
+      {
+       "id": "p1",
+       "text": "Upgrading the date picker",
+       "threadId": "board-4"
+      }
+     ],
+     "done": [
+      {
+       "id": "d1",
+       "text": "Removed the unused feature flag",
+       "link": "https://github.com/acme/shop/pull/412"
+      },
+      {
+       "id": "d2",
+       "text": "Fixed the flaky checkout test on a branch",
+       "threadId": "board-3"
+      }
+     ],
+     "updatedAt": "2026-11-24T17:40:00Z",
+     "deployments": [
+      {
+       "url": "https://shop-storefront-prod-qdsmizkik4otp4l5.acme.workers.dev",
+       "label": "prod",
+       "env": "Cloudflare Workers (acme)",
+       "note": "main at 9d04e77",
+       "updatedAt": "2026-11-24T16:10:00Z"
+      },
+      {
+       "url": "https://staging.shop.acme.dev/checkout",
+       "label": "staging",
+       "updatedAt": "2026-11-23T11:00:00Z"
+      }
+     ]
+    }
+   },
+   {
+    "agentId": "docs",
+    "name": "Docs",
+    "state": "active",
+    "running": 1,
+    "needsInput": 0,
+    "agentThreadState": "running",
+    "digest": {
+     "headline": "Rewriting the install guide for 0.2",
+     "needsYou": [],
+     "inProgress": [
+      {
+       "id": "p2",
+       "text": "Install guide"
+      }
+     ],
+     "done": [],
+     "updatedAt": "2026-11-24T17:41:00Z"
+    }
+   },
+   {
+    "agentId": "ops",
+    "name": "Ops",
+    "state": "active",
+    "running": 0,
+    "needsInput": 0,
+    "agentThreadState": "idle",
+    "digest": {
+     "headline": "",
+     "needsYou": [],
+     "inProgress": [],
+     "done": [],
+     "updatedAt": ""
+    }
+   }
+  ]
+ },
+ "items": [
+  {
+   "entryId": "e1",
+   "timestamp": "2026-11-24T17:30:00Z",
+   "role": "helm",
+   "customType": "helm-routed",
+   "text": "→ Board (clef 0.93)",
+   "details": {
+    "messageId": "m1",
+    "text": "the checkout e2e test keeps failing on CI, can you look?",
+    "agentId": "board",
+    "agentName": "Board",
+    "step": "classifier",
+    "classifier": "clef",
+    "confidence": 0.93,
+    "delivery": "queue"
+   }
+  },
+  {
+   "entryId": "e2",
+   "timestamp": "2026-11-24T17:34:00Z",
+   "role": "helm",
+   "customType": "helm-reply",
+   "text": "Board: …",
+   "details": {
+    "agentId": "board",
+    "agentName": "Board",
+    "threadId": "board-agent",
+    "seq": 88,
+    "text": "Found it: the test raced the **payment iframe**. Thread `board-3` fixed it on `helm/board-3`:\n\n- waits for the iframe's `load` event\n- retries the submit once\n\nCI passed three times in a row. Merge it?"
+   }
+  },
+  {
+   "entryId": "e3",
+   "timestamp": "2026-11-24T17:34:01Z",
+   "role": "helm",
+   "customType": "helm-needs-you",
+   "text": "Board needs you",
+   "details": {
+    "agentId": "board",
+    "agentName": "Board",
+    "seq": 89,
+    "added": [
+     "n1"
+    ],
+    "items": [
+     {
+      "id": "n1",
+      "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+      "threadId": "board-3"
+     }
+    ]
+   }
+  },
+  {
+   "entryId": "e4",
+   "timestamp": "2026-11-24T17:36:00Z",
+   "role": "user",
+   "text": "what's everyone working on?"
+  },
+  {
+   "entryId": "e5",
+   "timestamp": "2026-11-24T17:36:04Z",
+   "role": "assistant",
+   "text": "",
+   "toolCalls": [
+    "helm_status"
+   ]
+  },
+  {
+   "entryId": "e6",
+   "timestamp": "2026-11-24T17:36:05Z",
+   "role": "tool",
+   "toolName": "helm_status",
+   "text": "3 agents, 2 running"
+  },
+  {
+   "entryId": "e7",
+   "timestamp": "2026-11-24T17:36:09Z",
+   "role": "assistant",
+   "text": "Two agents are busy:\n\n| Agent | Doing |\n| --- | --- |\n| Board | upgrading the date picker (board-4) |\n| Docs | rewriting the install guide |\n\nOps is idle. **Board** is waiting on you to merge the e2e fix."
+  },
+  {
+   "entryId": "e8",
+   "timestamp": "2026-11-24T17:38:00Z",
+   "role": "helm",
+   "customType": "helm-routed",
+   "text": "→ Docs",
+   "details": {
+    "messageId": "m3",
+    "text": "@docs mention the new mise tasks too",
+    "agentId": "docs",
+    "agentName": "Docs",
+    "step": "address",
+    "delivery": "queue"
+   }
+  }
+ ],
+ "thread": {
+  "thread": {
+   "id": "board-4",
+   "agentId": "board",
+   "role": "thread",
+   "name": "Upgrade the date picker",
+   "cwd": "",
+   "state": "running",
+   "worktree": {
+    "path": "~/.helm/worktrees/board/board-4",
+    "branch": "helm/board-4"
+   },
+   "model": {
+    "provider": "anthropic",
+    "id": "claude-sonnet-5-5"
+   },
+   "usage": {
+    "turns": 3,
+    "costUsd": 0.31
+   }
+  },
+  "transcript": {
+   "truncated": true,
+   "items": [
+    {
+     "entryId": "t1",
+     "timestamp": "",
+     "role": "user",
+     "text": "Upgrade react-day-picker to v9 and fix the breaking changes. `npm test -- date-picker` must pass."
+    },
+    {
+     "entryId": "t2",
+     "timestamp": "",
+     "role": "assistant",
+     "thinking": "v9 renamed the range type and dropped the `onSelect as any` escape hatch. First find every use of the old API, then read the component, then change it.",
+     "text": "I'll start by finding where the date picker is used.",
+     "model": "claude-sonnet-5-5",
+     "usage": {
+      "input": 4200,
+      "output": 180,
+      "costUsd": 0.02
+     },
+     "stopReason": "toolUse",
+     "durationMs": 12000,
+     "toolCalls": [
+      {
+       "id": "c1",
+       "name": "grep",
+       "args": {
+        "pattern": "react-day-picker",
+        "path": "src"
+       }
+      },
+      {
+       "id": "c2",
+       "name": "read",
+       "args": {
+        "path": "src/components/DatePicker.tsx",
+        "offset": 60,
+        "limit": 61
+       }
+      },
+      {
+       "id": "c3",
+       "name": "read",
+       "args": {
+        "path": "package.json"
+       }
+      }
+     ]
+    },
+    {
+     "entryId": "t3",
+     "timestamp": "",
+     "role": "tool",
+     "toolName": "grep",
+     "toolCallId": "c1",
+     "durationMs": 40,
+     "text": "src/components/DatePicker.tsx:3:import { DayPicker } from \"react-day-picker\";\nsrc/pages/Booking.tsx:9:import type { DateRange } from \"react-day-picker\";"
+    },
+    {
+     "entryId": "t4",
+     "timestamp": "",
+     "role": "tool",
+     "toolName": "read",
+     "toolCallId": "c2",
+     "durationMs": 14,
+     "text": "  const [range, setRange] = useState<DateRange>();\n  const onSelect = (r: DateRange) => {\n    setRange(r);\n    props.onChange(r.from, r.to);\n  };\n  return <DayPicker mode=\"range\" selected={range} onSelect={onSelect as any} />;"
+    },
+    {
+     "entryId": "t5",
+     "timestamp": "",
+     "role": "tool",
+     "toolName": "read",
+     "toolCallId": "c3",
+     "durationMs": 9,
+     "text": "{ \"name\": \"booking\" }"
+    },
+    {
+     "entryId": "t6",
+     "timestamp": "",
+     "role": "assistant",
+     "text": "`onSelect` gets `undefined` when the range is cleared in v9. Running the tests first to see the baseline.",
+     "model": "claude-sonnet-5-5",
+     "usage": {
+      "input": 6100,
+      "output": 240,
+      "costUsd": 0.03
+     },
+     "stopReason": "toolUse",
+     "toolCalls": [
+      {
+       "id": "c4",
+       "name": "bash",
+       "args": {
+        "command": "npm test -- date-picker"
+       }
+      }
+     ]
+    },
+    {
+     "entryId": "t7",
+     "timestamp": "",
+     "role": "tool",
+     "toolName": "bash",
+     "toolCallId": "c4",
+     "durationMs": 9200,
+     "isError": false,
+     "text": "(34 lines)"
+    },
+    {
+     "entryId": "t8",
+     "timestamp": "",
+     "role": "assistant",
+     "text": "One failure, in the range handler. Fixing it.",
+     "model": "claude-sonnet-5-5",
+     "usage": {
+      "input": 7900,
+      "output": 410,
+      "costUsd": 0.04
+     },
+     "stopReason": "toolUse",
+     "toolCalls": [
+      {
+       "id": "c5",
+       "name": "edit",
+       "args": {
+        "path": "src/components/DatePicker.tsx",
+        "oldText": "old",
+        "newText": "new"
+       }
+      }
+     ]
+    },
+    {
+     "entryId": "t9",
+     "timestamp": "",
+     "role": "tool",
+     "toolName": "edit",
+     "toolCallId": "c5",
+     "durationMs": 22,
+     "text": "Edited src/components/DatePicker.tsx",
+     "diff": "--- a/src/components/DatePicker.tsx\n+++ b/src/components/DatePicker.tsx\n@@ -84,9 +84,12 @@\n   const [range, setRange] = useState<DateRange>();\n-  const onSelect = (r: DateRange) => {\n-    setRange(r);\n-    props.onChange(r.from, r.to);\n-  };\n+  const onSelect = (r: DateRange | undefined) => {\n+    setRange(r);\n+    if (r?.from) props.onChange(r.from, r.to ?? r.from);\n+  };\n   return (\n-    <DayPicker mode=\"range\" selected={range} onSelect={onSelect as any} />\n+    <DayPicker mode=\"range\" selected={range} onSelect={onSelect} />\n   );"
+    },
+    {
+     "entryId": "t10",
+     "timestamp": "",
+     "role": "assistant",
+     "text": "Type-checking before I run the tests again.",
+     "usage": {
+      "input": 8200,
+      "output": 90,
+      "costUsd": 0.03
+     },
+     "stopReason": "toolUse",
+     "toolCalls": [
+      {
+       "id": "c6",
+       "name": "bash",
+       "args": {
+        "command": "npx tsc --noEmit"
+       }
+      }
+     ]
+    },
+    {
+     "entryId": "t11",
+     "timestamp": "",
+     "role": "tool",
+     "toolName": "bash",
+     "toolCallId": "c6",
+     "durationMs": 7100,
+     "isError": true,
+     "text": "src/pages/Booking.tsx(41,18): error TS2322: Type '(r: DateRange | undefined) => void' is not assignable to type '(r: DateRange) => void'.\nsrc/pages/Booking.tsx(41,18): error TS2345: Argument of type 'DateRange | undefined' is not assignable to parameter of type 'DateRange'."
+    },
+    {
+     "entryId": "t12",
+     "timestamp": "",
+     "role": "assistant",
+     "text": "The picker is migrated. **Booking.tsx** still passes a handler that does not accept `undefined`:\n\n- change its signature to `(r?: DateRange) => void`\n- then re-run `npx tsc --noEmit`\n\n```ts\nconst onRange = (r?: DateRange) => setRange(r);\n```\n\nThe review is ready at helm://review/board-4. Docs: https://react-day-picker.js.org/upgrading, or `helm://review/x` in code.",
+     "model": "claude-sonnet-5-5",
+     "usage": {
+      "input": 9400,
+      "output": 380,
+      "costUsd": 0.05
+     },
+     "stopReason": "stop"
+    },
+    {
+     "entryId": "t13",
+     "timestamp": "",
+     "role": "summary",
+     "tokensBefore": 84000,
+     "text": "The thread upgraded `react-day-picker` to v9 and fixed `DatePicker.tsx`. Open: `Booking.tsx` type errors."
+    },
+    {
+     "entryId": "t14",
+     "timestamp": "",
+     "role": "user",
+     "text": "Good. Fix Booking.tsx too and run the whole date-picker suite."
+    },
+    {
+     "entryId": "t16",
+     "timestamp": "",
+     "role": "assistant",
+     "text": "Updating the handler in Booking.tsx.",
+     "usage": {
+      "input": 2100,
+      "output": 60,
+      "costUsd": 0.01
+     },
+     "stopReason": "toolUse",
+     "toolCalls": [
+      {
+       "id": "c7",
+       "name": "bash",
+       "args": {
+        "command": "npm test -- date-picker booking --reporter=verbose"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "activity": [
+  {
+   "threadId": "board-4",
+   "name": "Upgrade the date picker",
+   "state": "running",
+   "doing": "running npm test -- date-picker booking --reporter=verbose",
+   "elapsed": "12m",
+   "costUsd": 1.84
+  }
+ ]
+}

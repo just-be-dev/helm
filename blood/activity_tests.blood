@@ -1,0 +1,87 @@
+namespace helm.activity_tests
+
+const NOW: str = "2026-03-01T12:00:00.000Z"
+
+fn now() -> i64 { helm.time.parse_iso_ms(NOW) ?? 0 }
+
+fn at(secs_ago: i64) -> str { helm.time.format_iso_ms(now() - secs_ago * 1000) }
+
+fn act(id: str) -> helm.activity.ThreadActivity {
+    let agent = id.ends_with("-agent")
+    helm.activity.ThreadActivity {
+        thread_id: id.clone(), agent_id: "board", role: if agent { "agent" } else { "thread" }
+        name: if agent { "Board" } else { "Fix login" }, state: "running", run_started_at: .Some(at(725))
+        doing: "running mise run check", doing_since: at(5), cost_usd: 1.841
+    }
+}
+
+test "waited is coarse" {
+    assert helm.time.waited(30) == "just now"
+    assert helm.time.waited(12 * 60) == "12m"
+    assert helm.time.waited(2 * 3600 + 5 * 60) == "2h 05m"
+    assert helm.time.waited(2 * 86_400 + 2 * 3600 + 59) == "2d 2h"
+    assert helm.time.secs_since(.Some(at(90)), now()) == .Some(90)
+    assert helm.time.secs_since(.Some("nope"), now()) is .None
+}
+
+test "step time shows for tools and warns when long" {
+    let a = act("helm-1")
+    a.doing_since = at(240)
+    assert a.step_for(now()) == .Some(("4m", false))
+    a.doing_since = at(25 * 60)
+    assert a.step_for(now()) == .Some(("25m", true))
+    a.doing_since = at(2)
+    assert a.step_for(now()) is .None
+    a.doing = "thinking"
+    a.doing_since = at(600)
+    assert a.step_for(now()) is .None
+}
+
+test "parses helmd's timestamps" {
+    for (iso, ms) in [("1970-01-01T00:00:00.000Z", 0i64), (NOW, 1_772_366_400_000), ("2026-03-01T12:00:01Z", 1_772_366_401_000), ("2000-02-29T00:00:00.5Z", 951_782_400_500)] {
+        assert helm.time.parse_iso_ms(iso) == .Some(ms)
+    }
+    assert helm.time.parse_iso_ms("2026-03-01 12:00:00") is .None
+    assert helm.time.parse_iso_ms("") is .None
+    for iso in ["1970-01-01T00:00:00.000Z", NOW, "2000-02-29T23:59:59.999Z", "2100-12-31T01:02:03.004Z"] {
+        assert helm.time.format_iso_ms(helm.time.parse_iso_ms(iso) ?? -1) == iso
+    }
+}
+
+test "elapsed and cost" {
+    assert helm.time.elapsed(.Some(at(2)), now()) == "now"
+    assert helm.time.elapsed(.Some(at(42)), now()) == "42s"
+    assert helm.time.elapsed(.Some(at(299)), now()) == "4m"
+    assert helm.time.elapsed(.Some("2026-03-01T10:55:00.000Z"), now()) == "1h 05m"
+    assert helm.time.elapsed(.None, now()) == ""
+    assert helm.text.cost(0.0) == ""
+    assert helm.text.cost(0.004) == "<$$0.01"
+    assert helm.text.cost(0.42) == "$$0.42"
+    assert helm.text.cost(12.4) == "$$12"
+}
+
+test "rows say who, what, how long and how much" {
+    let work = act("board-3")
+    assert work.label() == "board-3 Fix login"
+    assert work.info(now()) == "12m · $$1.84"
+    assert !work.quiet()
+    let agent = helm.activity.ThreadActivity { doing: "thinking", cost_usd: 0.0, ..act("board-agent") }
+    assert agent.label() == "Board"
+    assert agent.info(now()) == "12m"
+    assert agent.quiet()
+    let queued = helm.activity.ThreadActivity { run_started_at: .None, doing: "waiting for a free slot", doing_since: at(70), ..act("board-4") }
+    assert queued.queued()
+    assert queued.info(now()) == "queued 1m"
+    assert helm.activity.strip_title([work.clone(), agent, queued]) == "2 running · 1 queued"
+    let paused = helm.activity.ThreadActivity { state: "paused", doing: "paused", doing_since: at(120), ..work.clone() }
+    assert paused.paused() && paused.quiet()
+    assert paused.info(now()) == "paused 2m"
+    assert helm.activity.strip_title([work, paused]) == "1 running · 1 paused"
+}
+
+test "a notification parses, and unknown fields are ignored" {
+    let p = std.json.decode<helm.activity.ActivityPicture>(r#"{"subscriptionId":"act-1","threads":[{"threadId":"board-3","agentId":"board","role":"thread","name":"Fix","state":"running","doing":"editing a.ts","toolCalls":2,"costUsd":0.5,"recent":[{"at":"","text":"editing a.ts","tool":"edit","durationMs":10,"future":true}],"somethingNew":1}]}"#)?
+    assert p.subscription_id == "act-1"
+    assert p.threads[0].recent[0].duration_ms == .Some(10)
+    assert p.threads[0].tool_calls == 2
+}

@@ -15,6 +15,7 @@ import { Artifact, ArtifactComment, DecisionsFile, OutputFile } from "../../src/
 import { HelmConfigFile } from "../../src/protocol/config.ts";
 import { HelmEvent } from "../../src/protocol/events.ts";
 import { protocolJsonSchema, protocolJsonSchemaText } from "../../src/protocol/json-schema.ts";
+import { protocolBloodText } from "../../scripts/protocol-blood/generate.ts";
 import { protocolRustStructNames, protocolRustText } from "../../scripts/protocol-rust/generate.ts";
 import { Agent, Digest, ModelRef, NeedsYouRecord, RoutingRecord, Schedule, Thread } from "../../src/protocol/model.ts";
 import { ModelsListResult } from "../../src/protocol/models.ts";
@@ -191,6 +192,13 @@ describe("protocol schemas: app/src/protocol_gen.rs", () => {
 	it("is up to date (run `mise run protocol:gen`)", () => {
 		const committed = readFileSync(new URL("app/src/protocol_gen.rs", root), "utf8");
 		assert.equal(committed, protocolRustText());
+	});
+});
+
+describe("protocol schemas: blood/protocol/gen.blood", () => {
+	it("is up to date (run `mise run protocol:gen`)", () => {
+		const committed = readFileSync(new URL("blood/protocol/gen.blood", root), "utf8");
+		assert.equal(committed, protocolBloodText(protocolJsonSchema()));
 	});
 });
 

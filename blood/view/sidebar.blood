@@ -1,0 +1,83 @@
+namespace helm.view
+
+pub fn sidebar(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
+    let row = ui.Style { radius: 6.0, hover_bg: .Some(ink(0x191919)) }
+    let on = v.style(ui.Style { bg: .Some(ink(SELECTED)), ..row })
+    let off = v.style(row)
+    let inner = w - 20.0
+    v.col("sidebar", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets { left: 18.0, right: 10.0, top: 0.0, bottom: 12.0 } }) { mut v =>
+        v.row("lights", ui.Box { h: .Fixed(56.0), justify: .End, pad: ui.Insets { top: 24.0, right: 6.0, left: 0.0, bottom: 0.0 } }) { mut v =>
+            glyph(mut v, "toggle", .Panel, 16.0, MUTED)
+        }
+        let waits: u64 = 0
+        for a in s.sample.status.agents { waits += a.digest.needs_you.len() }
+        v.row("admiral", ui.Box { h: .Fixed(44.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: if s.agent is .None { on } else { off } }) { mut v =>
+            v.on_click(.Select(.None))
+            v.col("ic", ui.Box { w: .Fixed(16.0), h: .Fixed(30.0) }) { mut v => glyph(mut v, "chat", .Chat, 15.0, BODY) }
+            two_lines(mut v, "Admiral", s.sample.router, inner - 118.0)
+            v.space()
+            if waits > 0 {
+                v.row("badge", ui.Box { w: .Hug, h: .Fixed(19.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { radius: 9.5, bg: .Some(ink(0x3a3a3a)) }) }) { mut v =>
+                    glyph(mut v, "flag", .Flag, 11.0, BODY)
+                    let _ = tag(mut v, "n", "${waits}", 30.0, 11.5, MEDIUM, BODY)
+                }
+                dot(mut v, "attention", WARN)
+                v.spacer("pad", .Fixed(4.0), .Fixed(1.0))
+            }
+        }
+        v.row("agents", ui.Box { h: .Fixed(41.0), align: .End, gap: 5.0, pad: ui.Insets { left: 8.0, right: 12.0, top: 0.0, bottom: 2.0 } }) { mut v =>
+            let _ = tag(mut v, "t", "Agents", 100.0, 13.0, MEDIUM, MUTED)
+            let _ = tag(mut v, "n", "${s.sample.status.agents.len()}", 30.0, 13.0, REGULAR, FAINT)
+            glyph(mut v, "down", .Down, 11.0, FAINT)
+            v.space()
+            glyph(mut v, "sort", .Sort, 15.0, MUTED)
+        }
+        for i in 0..s.sample.status.agents.len() {
+            let a = s.sample.status.agents[i]
+            let open = a.digest.needs_you.len()
+            v.row_ix(i, ui.Box { h: .Fixed(48.0), align: .Center, gap: 2.0, pad: ui.Insets { left: 4.0, right: 12.0, top: 0.0, bottom: 0.0 }, style: if s.agent is .Some(x) && x == i { on } else { off } }) { mut v =>
+                v.on_click(.Select(.Some(i)))
+                v.col("up", ui.Box { w: .Fixed(24.0), h: .Fixed(40.0) }) { mut v => avatar(mut v, "face", a.name, 24.0) }
+                let room: f32 = if open > 0 { 68.0 } else { 26.0 }
+                two_lines(mut v, a.name, helm.subtitle(a), inner - 38.0 - room)
+                v.space()
+                if open > 0 {
+                    v.row("badge", ui.Box { w: .Fixed(14.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 7.0, bg: .Some(ink(0x3a3a3a)) }) }) { mut v =>
+                        let _ = tag(mut v, "n", "${open}", 30.0, 11.0, MEDIUM, BODY)
+                    }
+                }
+                if !a.digest.deployments.is_empty() { glyph(mut v, "live", .Globe, 12.0, MUTED) }
+                if open > 0 { dot(mut v, "attention", WARN) } else if a.running > 0 { working(mut v, "busy", 11.0) }
+            }
+        }
+        v.spacer("fill", .Fill, .Fill)
+        v.row("foot", ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+            let _ = tag(mut v, "settings", "Settings", 120.0, 11.2, MEDIUM, MUTED)
+        }
+        usage(mut v, 45, 57)
+    }
+}
+
+/// A name over one muted line, as wide as `w`.
+fn two_lines(mut v: ui.View<helm.Msg>, name: str, sub: str, w: f32) {
+    v.col("lines", ui.Box { w: .Fixed(w), gap: 1.0 }) { mut v =>
+        line(mut v, "name", name, w, 13.0, MEDIUM, TEXT)
+        line(mut v, "sub", sub, w, 11.2, REGULAR, MUTED)
+    }
+}
+
+/// The week's allowance: four rows of dots, lit up to `used` percent, and a tick at the time gone.
+fn usage(mut v: ui.View<helm.Msg>, used: u64, gone: u64) {
+    v.col("usage", ui.Box { h: .Fixed(12.0) }) { mut v =>
+        for j in 0..4u64 {
+            for i in 0..71u64 {
+                let lit = i * 100 < used * 71
+                let _ = v.paint_rect(ui.PaintRect {
+                    at: ui.Rect.new(15.0 + i.to_f32() * 3.0, 2.0 + j.to_f32() * 2.4, 1.4, 1.4), fill: ink(if lit { 0x7f98df } else { 0x303030 })
+                })
+            }
+        }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(15.0 + gone.to_f32() * 2.13, 0.0, 1.5, 12.0), fill: ink(MUTED) })
+        v.describe(0, "${used}% of this week's allowance used")
+    }
+}

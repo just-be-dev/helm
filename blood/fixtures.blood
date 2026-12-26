@@ -1,0 +1,7 @@
+/// Files the tests read, by their path in the repository. Tests run in this package's folder, or
+/// with `HELM_ROOT` set where they run elsewhere (`scripts/blood-linux.sh`).
+namespace helm.fixtures
+
+pub fn text(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("${std.sys.Env.var("HELM_ROOT") ?? ".."}/$path")?
+}

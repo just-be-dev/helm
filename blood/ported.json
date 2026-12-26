@@ -1,0 +1,11 @@
+{
+	"app/build.rs": "skip: the commit comes from the build task",
+	"app/crates/helm-vt/build.rs": "skip: Blood's vt package",
+	"app/crates/helm-vt/src/ffi.rs": "skip: Blood's vt package",
+	"app/crates/helm-vt/src/lib.rs": "skip: Blood's vt and ui.terminal packages",
+	"app/src/activity.rs": "ec8e68fa861eab43e406853a5f1bb643afc28465",
+	"app/src/protocol_gen.rs": "skip: generated for Blood too (scripts/protocol-blood)",
+	"app/src/protocol.rs": "e3ab9355ec1d8ccb491b150d4caca0ba8e0b8c6d",
+	"app/src/pty.rs": "skip: Blood's pty package",
+	"app/src/unix_socket.rs": "skip: std.net"
+}

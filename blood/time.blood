@@ -1,0 +1,43 @@
+/// helmd's timestamps, and how long ago things were, in words. Ported from `app/src/activity.rs`,
+/// where every other module took them from.
+namespace helm.time
+
+/// Milliseconds since the epoch for `Date.toISOString()`'s form (`YYYY-MM-DDTHH:MM:SS(.mmm)Z`).
+pub fn parse_iso_ms(iso: str) -> Option<i64> {
+    if !iso.ends_with("Z") { return .None }
+    let t = std.time.parse_rfc3339(iso) catch { std.Malformed { .. } => return .None }
+    .Some(std.i64.div_floor(t.ns, 1_000_000))
+}
+
+/// `Date.toISOString()` for milliseconds since the epoch.
+pub fn format_iso_ms(ms: i64) -> str {
+    let whole = std.time.format_rfc3339(std.time.Timestamp { ns: std.i64.div_floor(ms, 1000) * 1_000_000_000 })
+    let milli = (ms - std.i64.div_floor(ms, 1000) * 1000).to_u64()
+    "${whole[0..19]}.${helm.text.pad(milli, 3)}Z"
+}
+
+pub fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// "now", "42s", "4m", "1h 05m": how long since `from`. "" when unknown.
+pub fn elapsed(from: Option<str>, now: i64) -> str {
+    let .Some(s) = secs_since(from, now) else { return "" }
+    if s < 5 { return "now" }
+    if s < 60 { return "${s}s" }
+    if s < 3600 { return "${s / 60}m" }
+    "${s / 3600}h ${helm.text.pad((s % 3600 / 60).to_u64(), 2)}m"
+}
+
+/// How long something has waited, coarse: "just now", "12m", "2h 20m", "2d 2h".
+pub fn waited(secs: i64) -> str {
+    let (d, h, m) = (secs / 86_400, secs % 86_400 / 3600, secs % 3600 / 60)
+    if secs < 60 { return "just now" }
+    if d > 0 { return "${d}d ${h}h" }
+    if h > 0 { return "${h}h ${helm.text.pad(m.to_u64(), 2)}m" }
+    "${m}m"
+}
+
+/// Seconds from `iso` until `now`, none when it does not parse.
+pub fn secs_since(iso: Option<str>, now: i64) -> Option<i64> {
+    let .Some(text) = iso else { return .None }
+    .Some(std.num.max((now - parse_iso_ms(text)?) / 1000, 0))
+}

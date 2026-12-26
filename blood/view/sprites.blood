@@ -1,0 +1,41 @@
+/// Pixel avatars sampled from the Rune picture: Helm draws them with a generator (avatar/sprite.rs) that is not ported.
+namespace helm.view
+
+@derive(Copy) struct Run { x: u8, y: u8, n: u8, rgb: u32 }
+
+const BOARD: [Run; 39] = [
+    Run { x: 7, y: 0, n: 2, rgb: 0xde93ec }, Run { x: 3, y: 1, n: 1, rgb: 0xde93ec }, Run { x: 5, y: 1, n: 1, rgb: 0xde93ec }, Run { x: 7, y: 1, n: 2, rgb: 0xde93ec },
+    Run { x: 4, y: 2, n: 1, rgb: 0xde93ec }, Run { x: 7, y: 2, n: 2, rgb: 0xde93ec }, Run { x: 3, y: 3, n: 10, rgb: 0xde93ec }, Run { x: 3, y: 4, n: 10, rgb: 0xde93ec },
+    Run { x: 3, y: 5, n: 1, rgb: 0xde93ec }, Run { x: 4, y: 5, n: 8, rgb: 0xb97046 }, Run { x: 12, y: 5, n: 1, rgb: 0xde93ec }, Run { x: 3, y: 6, n: 2, rgb: 0xb97046 },
+    Run { x: 5, y: 6, n: 1, rgb: 0x181428 }, Run { x: 6, y: 6, n: 4, rgb: 0xb97046 }, Run { x: 10, y: 6, n: 1, rgb: 0x181428 }, Run { x: 11, y: 6, n: 2, rgb: 0xb97046 },
+    Run { x: 3, y: 7, n: 10, rgb: 0xb97046 }, Run { x: 4, y: 8, n: 3, rgb: 0xb97046 }, Run { x: 7, y: 8, n: 1, rgb: 0x873e14 }, Run { x: 8, y: 8, n: 4, rgb: 0xb97046 },
+    Run { x: 2, y: 9, n: 10, rgb: 0xc042d7 }, Run { x: 2, y: 10, n: 4, rgb: 0xc042d7 }, Run { x: 6, y: 10, n: 4, rgb: 0xbec4cd }, Run { x: 10, y: 10, n: 4, rgb: 0xc042d7 },
+    Run { x: 2, y: 11, n: 2, rgb: 0xb97046 }, Run { x: 4, y: 11, n: 2, rgb: 0xc042d7 }, Run { x: 6, y: 11, n: 1, rgb: 0xbec4cd }, Run { x: 7, y: 11, n: 2, rgb: 0x78808c },
+    Run { x: 9, y: 11, n: 1, rgb: 0xbec4cd }, Run { x: 10, y: 11, n: 4, rgb: 0xc042d7 }, Run { x: 4, y: 12, n: 2, rgb: 0xc042d7 }, Run { x: 6, y: 12, n: 4, rgb: 0xbec4cd },
+    Run { x: 10, y: 12, n: 2, rgb: 0xc042d7 }, Run { x: 12, y: 12, n: 2, rgb: 0xb97046 }, Run { x: 4, y: 13, n: 8, rgb: 0x8a279b }, Run { x: 4, y: 14, n: 3, rgb: 0x8a279b },
+    Run { x: 9, y: 14, n: 3, rgb: 0x8a279b }, Run { x: 4, y: 15, n: 3, rgb: 0x8a279b }, Run { x: 9, y: 15, n: 3, rgb: 0x8a279b },
+]
+
+const DOCS: [Run; 25] = [
+    Run { x: 7, y: 1, n: 2, rgb: 0xf5c846 }, Run { x: 3, y: 2, n: 10, rgb: 0xf5c846 }, Run { x: 3, y: 3, n: 10, rgb: 0xf5c846 }, Run { x: 2, y: 4, n: 12, rgb: 0xe6aa28 },
+    Run { x: 3, y: 5, n: 10, rgb: 0xe6c5a8 }, Run { x: 3, y: 6, n: 2, rgb: 0xe6c5a8 }, Run { x: 5, y: 6, n: 1, rgb: 0x181428 }, Run { x: 6, y: 6, n: 4, rgb: 0xe6c5a8 },
+    Run { x: 10, y: 6, n: 1, rgb: 0x181428 }, Run { x: 11, y: 6, n: 2, rgb: 0xe6c5a8 }, Run { x: 3, y: 7, n: 10, rgb: 0xe6c5a8 }, Run { x: 4, y: 8, n: 3, rgb: 0xe6c5a8 },
+    Run { x: 7, y: 8, n: 1, rgb: 0xb49376 }, Run { x: 8, y: 8, n: 4, rgb: 0xe6c5a8 }, Run { x: 2, y: 9, n: 10, rgb: 0xd78a42 }, Run { x: 2, y: 10, n: 12, rgb: 0xd78a42 },
+    Run { x: 2, y: 11, n: 2, rgb: 0xe6c5a8 }, Run { x: 4, y: 11, n: 10, rgb: 0xd78a42 }, Run { x: 4, y: 12, n: 8, rgb: 0xd78a42 }, Run { x: 12, y: 12, n: 2, rgb: 0xe6c5a8 },
+    Run { x: 4, y: 13, n: 8, rgb: 0x9b5f27 }, Run { x: 4, y: 14, n: 3, rgb: 0x9b5f27 }, Run { x: 9, y: 14, n: 3, rgb: 0x9b5f27 }, Run { x: 4, y: 15, n: 3, rgb: 0x9b5f27 },
+    Run { x: 9, y: 15, n: 3, rgb: 0x9b5f27 },
+]
+
+const OPS: [Run; 42] = [
+    Run { x: 3, y: 2, n: 10, rgb: 0x8f6224 }, Run { x: 3, y: 3, n: 10, rgb: 0x8f6224 }, Run { x: 3, y: 4, n: 1, rgb: 0x8f6224 }, Run { x: 4, y: 4, n: 8, rgb: 0x999b27 },
+    Run { x: 12, y: 4, n: 1, rgb: 0x8f6224 }, Run { x: 3, y: 5, n: 1, rgb: 0x8f6224 }, Run { x: 4, y: 5, n: 3, rgb: 0xeaec93 }, Run { x: 7, y: 5, n: 2, rgb: 0x815037 },
+    Run { x: 9, y: 5, n: 3, rgb: 0xeaec93 }, Run { x: 12, y: 5, n: 1, rgb: 0x8f6224 }, Run { x: 3, y: 6, n: 1, rgb: 0x8f6224 }, Run { x: 4, y: 6, n: 1, rgb: 0xeaec93 },
+    Run { x: 5, y: 6, n: 1, rgb: 0x181428 }, Run { x: 6, y: 6, n: 1, rgb: 0xeaec93 }, Run { x: 7, y: 6, n: 2, rgb: 0x815037 }, Run { x: 9, y: 6, n: 1, rgb: 0xeaec93 },
+    Run { x: 10, y: 6, n: 1, rgb: 0x181428 }, Run { x: 11, y: 6, n: 1, rgb: 0xeaec93 }, Run { x: 12, y: 6, n: 1, rgb: 0x8f6224 }, Run { x: 3, y: 7, n: 1, rgb: 0x8f6224 },
+    Run { x: 4, y: 7, n: 8, rgb: 0x815037 }, Run { x: 12, y: 7, n: 1, rgb: 0x8f6224 }, Run { x: 4, y: 8, n: 3, rgb: 0x815037 }, Run { x: 7, y: 8, n: 1, rgb: 0x4f1e05 },
+    Run { x: 8, y: 8, n: 4, rgb: 0x815037 }, Run { x: 4, y: 9, n: 8, rgb: 0xd4d742 }, Run { x: 2, y: 10, n: 5, rgb: 0xd4d742 }, Run { x: 7, y: 10, n: 2, rgb: 0xeaec93 },
+    Run { x: 9, y: 10, n: 5, rgb: 0xd4d742 }, Run { x: 2, y: 11, n: 4, rgb: 0xd4d742 }, Run { x: 6, y: 11, n: 4, rgb: 0xeaec93 }, Run { x: 10, y: 11, n: 4, rgb: 0xd4d742 },
+    Run { x: 2, y: 12, n: 2, rgb: 0x815037 }, Run { x: 4, y: 12, n: 3, rgb: 0xd4d742 }, Run { x: 7, y: 12, n: 2, rgb: 0xeaec93 }, Run { x: 9, y: 12, n: 3, rgb: 0xd4d742 },
+    Run { x: 12, y: 12, n: 2, rgb: 0x815037 }, Run { x: 4, y: 13, n: 8, rgb: 0x999b27 }, Run { x: 4, y: 14, n: 3, rgb: 0x999b27 }, Run { x: 9, y: 14, n: 3, rgb: 0x999b27 },
+    Run { x: 4, y: 15, n: 3, rgb: 0x999b27 }, Run { x: 9, y: 15, n: 3, rgb: 0x999b27 },
+]

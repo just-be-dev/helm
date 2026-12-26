@@ -1,0 +1,79 @@
+namespace helm.protocol_tests
+
+/// Every record in test/fixtures/protocol (real `~/.helm` records, scrubbed) decodes into the app's
+/// types. With test/protocol/schema.test.ts this keeps them in step with src/protocol.
+fn each<T: std.Json>(kind: str) -> u64 needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let n: u64 = 0
+    for line in helm.fixtures.text("test/fixtures/protocol/$kind.jsonl")?.lines() {
+        if line.trim().is_empty() { continue }
+        let _ = std.json.decode<T>(line)?
+        n += 1
+    }
+    n
+}
+
+test "helmd's own records decode" {
+    provide { std.sys.Host } {
+        assert each<helm.protocol.HelmEvent>("event")? > 0
+        assert each<helm.protocol.Agent>("agent")? > 0
+        assert each<helm.protocol.Thread>("thread")? > 0
+        assert each<helm.protocol.Task>("task")? > 0
+        assert each<helm.protocol.Digest>("digest")? > 0
+        assert each<helm.protocol.NeedsYouRecord>("needs-you")? > 0
+        assert each<helm.protocol.Artifact>("artifact")? > 0
+        assert each<helm.protocol.ArtifactComment>("artifact-comment")? > 0
+        assert each<helm.protocol.OutputFile>("output")? > 0
+        assert each<helm.protocol.WorkSummary>("work-summary")? > 0
+    }
+}
+
+fn line(json: str) -> str fails { std.json.Bad } {
+    std.json.decode<helm.protocol.PendingRestart>(json)?.line(helm.time.parse_iso_ms("2026-11-24T17:30:00Z") ?? 0)
+}
+
+test "a pending restart reads like the terminal footer" {
+    assert line(r#"{"reason":"new code","since":"2026-11-24T17:29:00Z","waitingFor":["a","b"],"phase":"pausing","deadline":"2026-11-24T17:33:00Z"}"#)? == "Restarting helmd: pausing 2 threads"
+    assert line(r#"{"reason":"x","since":"","waitingFor":[],"phase":"scheduled","at":"2026-11-24T17:40:00Z"}"#)? == "helmd restart scheduled in 10m"
+    // A helmd from before draining restarts: a when-idle one.
+    assert line(r#"{"reason":"x","since":"","waitingFor":["a"]}"#)? == "helmd restarts once idle (waiting for 1 thread)"
+    let live = std.json.decode<helm.protocol.PendingRestart>(r#"{"reason":"new code","since":"","waitingFor":["helm-168 (tool call)","helm (turn running)"],"phase":"waiting","changes":{"from":"a","to":"b","commits":[{"hash":"de7ac87","subject":"Activity summaries via Haiku"},{"hash":"b810d8e","subject":"Video spike"}],"moreCommits":1,"files":["src/daemon/supervisor/index.ts"]}}"#)?
+    assert live.help() == "Waiting to load: 3 commits\n- de7ac87 Activity summaries via Haiku\n- b810d8e Video spike\n+1 more\n\nhelmd files changed: src/daemon/supervisor/index.ts\n\nWaiting for: helm-168 (in a tool call), helm (turn running)\n\nhelm daemon restart --cancel cancels it"
+}
+
+test "a thread's state for people" {
+    for (json, label) in [
+        (r#"{"state":"interrupted","pausedForRestart":"2026-11-24T17:33:00Z"}"#, "paused for restart")
+        (r#"{"state":"paused","pause":{"reason":"restart","since":"","midRun":true}}"#, "paused for restart")
+        (r#"{"state":"paused","pause":{"reason":"user","since":""}}"#, "paused")
+        (r#"{"state":"needs_input"}"#, "needs input")
+    ] {
+        assert std.json.decode<helm.protocol.Thread>(json)?.state_label() == label
+    }
+}
+
+test "dispatch events parse, and unknown types do not fail" {
+    assert helm.protocol.DispatchEvent.parse(r#"{"type":"stream","text":"Hel"}"#)? == .Stream { text: "Hel", thinking: .None, done: false }
+    assert helm.protocol.DispatchEvent.parse(r#"{"type":"dialogClosed","id":"d1"}"#)? == .DialogClosed("d1")
+    assert helm.protocol.DispatchEvent.parse(r#"{"type":"somethingNew","state":"not a state"}"#)? is .Unknown
+}
+
+test "needs-you items parse options and answers" {
+    let item = std.json.decode<helm.protocol.DigestItem>(r#"{"id":"db","text":"Which migration?","askedAt":"2026-01-01T00:00:00Z","allowText":false,"options":[{"label":"Blue/green","description":"no downtime"},{"label":"In place"}],"answer":{"option":"Blue/green","answeredAt":"2026-01-01T00:01:00Z","messageId":"a1","by":"helm-app"},"future":1}"#)?
+    assert item.options.len() == 2
+    assert item.options[0].description == .Some("no downtime")
+    assert item.allow_text == .Some(false)
+    assert item.answer is .Some(a) && a.option == .Some("Blue/green")
+    let old = std.json.decode<helm.protocol.DigestItem>(r#"{"id":"x","text":"Approve?"}"#)?
+    assert old.options.is_empty() && old.answer is .None && old.allow_text is .None
+}
+
+test "items parse with details" {
+    let item = std.json.decode<helm.protocol.DispatchItem>(r#"{"entryId":"e5","timestamp":"t","role":"helm","text":"→ Board","customType":"helm-routed","details":{"messageId":"m","text":"fix it.","agentId":"board","agentName":"Board","step":"classifier","classifier":"clef","confidence":0.93,"delivery":"queue","split":{"index":1,"count":2,"message":"@board fix it. @docs note it."}}}"#)?
+    let .Some(d) = helm.protocol.details<helm.protocol.RoutedDetails>(item) else { assert false; return }
+    assert d.agent_name == "Board"
+    assert d.confidence == .Some(0.93)
+    assert d.split is .Some(s) && s.index == 1 && s.count == 2 && s.message == .Some("@board fix it. @docs note it.")
+    let reply = std.json.decode<helm.protocol.DispatchItem>(r#"{"entryId":"e7","timestamp":"t","role":"helm","text":"Docs: ok","customType":"helm-reply","details":{"agentId":"docs","agentName":"Docs","threadId":"t","text":"ok","split":{"index":2,"count":2,"replied":1}}}"#)?
+    let .Some(r) = helm.protocol.details<helm.protocol.ReplyDetails>(reply) else { assert false; return }
+    assert r.split is .Some(s) && s.index == 2 && s.count == 2 && s.replied == 1
+}

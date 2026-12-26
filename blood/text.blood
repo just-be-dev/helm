@@ -1,0 +1,31 @@
+/// Numbers and strings as the app writes them.
+namespace helm.text
+
+/// "7" as "07": decimal digits, at least `width` of them.
+pub fn pad(n: u64, width: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    for _i in digits.len()..width { out.push("0") }
+    out.push(digits)
+    out
+}
+
+/// "1 thread", "2 threads".
+pub fn count(n: u64, one: str) -> str { if n == 1 { "$n $one" } else { "$n ${one}s" } }
+
+/// `x` with `places` decimals, rounded half away from zero: "1.84".
+pub fn fixed(x: f64, places: u64) -> str {
+    let scale: u64 = 1
+    for _i in 0..places { scale *= 10 }
+    let n = (std.f64.abs(x) * scale.to_f64() + 0.5).to_u64()
+    let sign = if x < 0.0 && n > 0 { "-" } else { "" }
+    if places == 0 { return "$sign$n" }
+    "$sign${n / scale}.${pad(n % scale, places)}"
+}
+
+/// "$0.42", "$12", "<$0.01"; "" before anything was spent.
+pub fn cost(usd: f64) -> str {
+    if !std.f64.is_finite(usd) || usd <= 0.0 { return "" }
+    if usd < 0.01 { return "<$$0.01" }
+    "$$${fixed(usd, if usd >= 10.0 { 0 } else { 2 })}"
+}
