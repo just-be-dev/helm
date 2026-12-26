@@ -1,4 +1,4 @@
-/// The inspector: one crew thread's transcript, and the Markdown view.
+/// The inspector: one crew thread's transcript.
 namespace helm.view
 
 pub fn thread(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
@@ -28,8 +28,9 @@ pub fn thread(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
             for i in 0..t.transcript.items.len() {
                 let e = t.transcript.items[i]
                 if e.role == "tool" { continue }
-                // An entry is redrawn only when it is opened or closed, or the panel's width changes.
-                let stamp = (i * 2 + (if s.is_open(e.entry_id) { 1u64 } else { 0u64 })) * 10000 + inner.to_u64()
+                // An entry is redrawn only when it is opened or closed, or the panel's width changes. One with
+                // text in it goes by its documents' own blocks.
+                let stamp = (i * 2 + (if s.is_open(e.entry_id) { 1u64 } else { 0u64 })) * 10000 + inner.to_u64() * 2 + (if s.light { 1 } else { 0 })
                 if v.begin_memo_prefixed("e", i, stamp) is .Some(g) {
                     entry(s, mut v, t.transcript.items, i, inner - 4.0)
                     v.end_memo(move g)
@@ -60,11 +61,15 @@ pub fn thread(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
 
 fn result(items: Vec<helm.Entry>, id: str) -> Option<u64> { items.find_index { x => x.tool_call_id == id } }
 
-fn block<M>(mut v: ui.View<M>, key: str, text: str, w: f32, bg: Ink, rgb: Ink, face: u8) {
-    v.col(key, ui.Box { style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, bg)) }), pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
-        let p = Para {}
-        p.push(text, .Plain)
-        rich(mut v, "t", p, w - 20.0, Look { ty: Type { face, ..SMALL }, rgb })
+/// One of the app's documents, with its part of the window's selection.
+fn text(s: helm.State, mut v: ui.View<helm.Msg>, key: str, id: str, w: f32, look: helm.layout.Look) {
+    document(mut v, key, s.docs.of(id), w, look, s.selection, With {}, |move e| .Text(e))
+}
+
+/// A command, or what one printed.
+fn output(s: helm.State, mut v: ui.View<helm.Msg>, key: str, id: str, w: f32, shade: helm.layout.Shade) {
+    v.col(key, ui.Box { style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)) }), pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+        text(s, mut v, "t", id, w - 20.0, helm.layout.Look { shade, ..helm.layout.OUTPUT })
     }
 }
 
@@ -75,11 +80,11 @@ fn entry(s: helm.State, mut v: ui.View<helm.Msg>, items: Vec<helm.Entry>, i: u64
             "user" => {
                 v.col("you", ui.Box { gap: 4.0, style: v.style(ui.Style { radius: 12.0, bg: .Some(ink(v, RAISED)) }), pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
                     let _ = tag(mut v, "who", "Agent", 100.0, SMALL, MUTED)
-                    markdown(mut v, "md", e.text, w - 24.0, Look { ty: UI })
+                    text(s, mut v, "md", e.entry_id, w - 24.0, helm.layout.COMPACT)
                 }
             }
             "assistant" => {
-                if !e.text.is_empty() { markdown(mut v, "md", e.text, w, Look {}) }
+                if !e.text.is_empty() { text(s, mut v, "md", e.entry_id, w, helm.layout.Look {}) }
                 for c in e.tool_calls { call(s, mut v, items, c, w) }
                 if e.stop_reason == "stop" {
                     let u = helm.turn(items, i)
@@ -107,7 +112,7 @@ fn call(s: helm.State, mut v: ui.View<helm.Msg>, items: Vec<helm.Entry>, c: helm
     let r = result(items, c.id)
     let failed = r is .Some(ix) && items[ix].is_error
     let rgb = if failed { DANGER } else { BODY }
-    let what = if c.name == "bash" { "$ ${c.args.command}" } else { if c.args.pattern.is_empty() { "${c.name} ${c.args.path}" } else { "${c.name} ${c.args.pattern} in ${c.args.path}" } }
+    let what = c.line()
     v.col(c.id, ui.Box { gap: 6.0, pad: ui.Insets { left: 8.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             v.on_click(.Open(c.id.clone()))
@@ -122,104 +127,8 @@ fn call(s: helm.State, mut v: ui.View<helm.Msg>, items: Vec<helm.Entry>, c: helm
         }
         if r is .Some(ix) && !s.is_open(c.id) {
             let out = items[ix]
-            if !out.diff.is_empty() { diff_view(mut v, out.diff, w - 8.0) }
-            else if failed { block(mut v, "cmd", what, w - 8.0, BAND, TEXT, MONO_MEDIUM); block(mut v, "out", out.text, w - 8.0, BAND, DANGER, MONO_MEDIUM) }
+            if !out.diff.is_empty() { text(s, mut v, "diff", "diff ${c.id}", w - 8.0, helm.layout.OUTPUT) }
+            else if failed { output(s, mut v, "cmd", "ran ${c.id}", w - 8.0, .Strong); output(s, mut v, "out", "out ${c.id}", w - 8.0, .Danger) }
         }
-    }
-}
-
-fn diff_view(mut v: ui.View<helm.Msg>, patch: str, w: f32) {
-    v.col("diff", ui.Box { style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)), clip_children: true }), pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
-        let lines = patch.lines()
-        for i in 0..lines.len() {
-            let l = lines[i]
-            if l.starts_with("---") || l.starts_with("+++") || l.starts_with("@@") { continue }
-            let (bg, rgb) = if l.starts_with("+") { (ADD_BG, ADD) } else if l.starts_with("-") { (DEL_BG, DANGER) } else { (BAND, MUTED) }
-            v.col_ix(i, ui.Box { style: v.style(ui.Style { bg: .Some(ink(v, bg)) }), pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                let p = Para {}
-                p.push(l, .Plain)
-                rich(mut v, "t", p, w - 20.0, Look { ty: Type { face: MONO_MEDIUM, ..CODE_SMALL }, rgb })
-            }
-        }
-    }
-}
-
-fn collect(mut p: Para, mut kind: Kind, ev: md.Inline) {
-    match ev {
-        .Text { text } => p.push(std.text.from_utf8_slice(text) ?? "", kind)
-        .Code { text } => p.push(std.text.from_utf8_slice(text) ?? "", .Code)
-        .Autolink { text, .. } => p.push(std.text.from_utf8_slice(text) ?? "", .Link)
-        .Open { tag: .Strong } => kind = .Strong
-        .Link { .. } => kind = .Link
-        .Close { .. } | .EndLink => kind = .Plain
-        .Break { .. } => p.push(" ", kind)
-        _ => {}
-    }
-}
-
-/// One drawn block of a Markdown text.
-enum Block { Para { p: Para, item: bool }, Code { lang: str, text: str } }
-
-fn blocks(src: str) -> Vec<Block> {
-    let out: Vec<Block> = []
-    let depth: u64 = 0
-    md.parse_events(src, .Gfm) { batch, mut inl =>
-        for b in batch.events {
-            match b {
-                .Para { text, .. } | .Heading { text, .. } => {
-                    let p = Para {}
-                    let kind: Kind = if b is .Heading { .. } { .Strong } else { .Plain }
-                    inl.parse(text.slice(batch.text)) { ev => collect(mut p, mut kind, ev) }
-                    out.push(.Para { p: move p, item: depth > 0 })
-                }
-                .Item { position, .. } => if position is .First { .. } { depth += 1 }
-                .EndList { count, .. } => depth -= count
-                .Code { info, text } => out.push(.Code { lang: std.text.from_utf8_slice(info.slice(batch.text)) ?? "", text: std.text.from_utf8_slice(text.slice(batch.text)) ?? "" })
-                _ => {}
-            }
-        }
-    }
-    out
-}
-
-/// Markdown as nodes: `md`'s block events, each paragraph wrapped by `rich`.
-pub fn markdown<M>(mut v: ui.View<M>, key: str, src: str, w: f32, look: Look) {
-    let bs = blocks(src)
-    v.col(key, ui.Box { gap: 10.0 }) { mut v =>
-        for i in 0..bs.len() {
-            match bs[i] {
-                .Para { p, item: true } => {
-                    v.row_ix(i, ui.Box { gap: 12.0, pad: ui.Insets { left: 13.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                        v.col("dot", ui.Box { w: .Fixed(5.0), h: .Fixed(look.ty.lh), justify: .Center }) { mut v =>
-                            v.rect("d", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: v.style(ui.Style { radius: 2.5, bg: .Some(ink(v, BODY)) }) })
-                        }
-                        rich(mut v, "p", p, w - 30.0, look)
-                    }
-                }
-                .Para { p, .. } => rich(mut v, "p${i}", p, w, look)
-                .Code { lang, text } => code(mut v, i, lang, text, w)
-            }
-        }
-    }
-}
-
-/// A code block, its words coloured by `syntax`.
-fn code<M>(mut v: ui.View<M>, n: u64, lang: str, src: str, w: f32) {
-    v.col_ix(n, ui.Box { style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, LAYER)), border: .Some(ink(v, EDGE)), border_w: 1.0 }), pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
-        let p = Para {}
-        let lexer = syntax.start(lang.trim())
-        for text in src.trim().lines() {
-            if !p.text.is_empty() { p.push("\n", .Plain) }
-            let spans: Vec<syntax.Span> = []
-            syntax.lex_line(mut lexer, text, mut spans)
-            let at: u64 = 0
-            for sp in spans {
-                let kind: Kind = match sp.tone { .Keyword => .Keyword, .Type => .Type, .Function => .Func, .Punctuation | .Operator => .Quiet, _ => .Plain }
-                p.push(text[sp.start..sp.end], kind)
-                at = sp.end
-            }
-            p.push(text[at..text.len()], .Plain)
-        }
-        rich(mut v, "t", p, w - 24.0, Look { ty: Type { size: 13.0, lh: 20.0, ..CODE }, rgb: STRONG })
     }
 }

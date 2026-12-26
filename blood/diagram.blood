@@ -1,0 +1,133 @@
+/// A Mermaid diagram laid out, and the zoom and pan of its view.
+///
+/// Ported from `app/src/diagram_zoom.rs`, with the parts of Rune Kit's `image_zoom::math` it used:
+/// a scale over the fitted size and an offset from the centre, held so a zoomed drawing always
+/// covers its card. Still there: the bar on hover, the overlay a diagram opens in, and the keys.
+namespace helm.diagram
+
+/// The most a diagram zooms over its fit.
+pub const MAX_SCALE: f32 = 8.0
+/// A double-click's level.
+pub const DETAIL_SCALE: f32 = 2.0
+/// ⌘ + and ⌘ − step by √2.
+pub const STEP: f32 = 1.4142135
+
+/// A view of a drawing: how much larger than its fit, and how far its centre is from the card's.
+@derive(Copy, Eq, Show) pub struct Zoom {
+    pub scale: f32 = 1.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// While a drag pans it: where the pointer took hold, from the drawing's centre.
+    grab: Option<Grab> = .None
+}
+
+@derive(Copy, Eq, Show) struct Grab { x: f32, y: f32 }
+
+pub fn Zoom.zoomed(z: Zoom) -> bool { z.scale > 1.001 }
+
+/// Held to its limits in a card of `w` by `h`.
+pub fn Zoom.held(z: Zoom, w: f32, h: f32) -> Zoom {
+    let scale = std.f32.clamp(z.scale, 1.0, MAX_SCALE)
+    let (mx, my) = (w * (scale - 1.0) / 2.0, h * (scale - 1.0) / 2.0)
+    Zoom { scale, x: std.f32.clamp(z.x, -mx, mx), y: std.f32.clamp(z.y, -my, my), ..z }
+}
+
+/// At `scale`, with what is at `x`, `y` from the card's centre staying there.
+pub fn Zoom.at(z: Zoom, scale: f32, x: f32, y: f32, w: f32, h: f32) -> Zoom {
+    let s = std.f32.clamp(scale, 1.0, MAX_SCALE)
+    let k = s / z.scale
+    Zoom { scale: s, x: x - (x - z.x) * k, y: y - (y - z.y) * k }.held(w, h)
+}
+
+pub fn Zoom.pan(z: Zoom, dx: f32, dy: f32, w: f32, h: f32) -> Zoom { Zoom { x: z.x + dx, y: z.y + dy, ..z }.held(w, h) }
+
+/// A double-click at `x`, `y` from the centre: 2× there, or back to fit.
+pub fn Zoom.toggle(z: Zoom, x: f32, y: f32, w: f32, h: f32) -> Zoom { if z.zoomed() { Zoom {} } else { z.at(DETAIL_SCALE, x, y, w, h) } }
+
+/// The view after something the pointer did over a card of `w` by `h`; none when it changes nothing, so
+/// an unzoomed diagram leaves the wheel to what it scrolls in.
+pub fn Zoom.on(z: Zoom, e: ui.InputEvent) -> Option<Zoom> {
+    let (w, h) = (e.rect.w, e.rect.h)
+    let (x, y) = (e.x - w / 2.0, e.y - h / 2.0)
+    match e.kind {
+        .Wheel { dy, .. } if e.mods.cmd || e.mods.ctrl => .Some(z.at(z.scale * std.f32.exp(-dy * 0.01), x, y, w, h))
+        .Wheel { dx, dy, .. } if z.zoomed() => .Some(z.pan(-dx, -dy, w, h))
+        .Down { button: .Left, clicks } if clicks % 2 == 0 => .Some(z.toggle(x, y, w, h))
+        .Down { button: .Left, .. } if z.zoomed() => .Some(Zoom { grab: .Some(Grab { x: x - z.x, y: y - z.y }), ..z })
+        .Move => if z.grab is .Some(g) { .Some(Zoom { x: x - g.x, y: y - g.y, ..z }.held(w, h)) } else { .None }
+        .Up { .. } | .Cancel => if z.grab is .Some(_) { .Some(Zoom { grab: .None, ..z }) } else { .None }
+        _ => .None
+    }
+}
+
+/// The level its bar shows: 100 at fit.
+pub fn Zoom.level(z: Zoom) -> u64 { (z.scale * 100.0 + 0.5).to_u64() }
+
+// ---------------------------------------------------------------- layout
+
+/// What a part of a diagram is, for its colour. A scene is laid out once and kept, so it holds
+/// these in place of the theme's colours, which may change.
+@derive(Copy, Eq, Show) pub enum Part { Text, Muted, Ground, Edge, Node, NodeEdge, Line, Group }
+
+/// A part as a colour no diagram can write: its red is over 1.
+priv fn named(p: Part) -> color.Rgba {
+    color.Rgba.new(match p { .Text => 2.0, .Muted => 3.0, .Ground => 4.0, .Edge => 5.0, .Node => 6.0, .NodeEdge => 7.0, .Line => 8.0, .Group => 9.0 }, 0.0, 0.0, 1.0)
+}
+
+/// The part a colour of a scene stands for; none for one the diagram itself gave.
+pub fn part(c: color.Rgba) -> Option<Part> {
+    match c.r.to_u64() {
+        2 => .Some(.Text), 3 => .Some(.Muted), 4 => .Some(.Ground), 5 => .Some(.Edge)
+        6 => .Some(.Node), 7 => .Some(.NodeEdge), 8 => .Some(.Line), 9 => .Some(.Group)
+        _ => .None
+    }
+}
+
+/// Sizes text as Helm's fonts draw it.
+@derive(Copy) struct Measure {}
+
+impl mermaid.TextMeasure for Measure {
+    fn measure_line(m: Measure, text: str, font: mermaid.FontSpec) -> mermaid.TextBox {
+        mermaid.TextBox { w: width(text, font), h: font.size_pt * 1.385 }
+    }
+    fn measure_wrap(m: Measure, text: str, font: mermaid.FontSpec, max_w: f32) -> mermaid.TextBox {
+        let (w, x, lines) = (0.0f32, 0.0f32, 1u64)
+        let space = width(" ", font)
+        for word in text.split_whitespace() {
+            let ww = width(word, font)
+            if x > 0.0 && x + space + ww > max_w { lines += 1; x = ww } else { x += ww + (if x > 0.0 { space } else { 0.0 }) }
+            w = std.f32.max(w, x)
+        }
+        mermaid.TextBox { w, h: font.size_pt * 1.385 * lines.to_f32(), wrapped: lines > 1 }
+    }
+}
+
+priv fn width(text: str, font: mermaid.FontSpec) -> f32 { helm.advance.width(text, font_face(font), font.size_pt) }
+
+/// Which of Helm's fonts a label is in.
+pub fn font_face(font: mermaid.FontSpec) -> u8 {
+    if font.mono { helm.view.MONO } else if font.weight >= 600 { helm.view.SEMIBOLD } else if font.weight >= 500 { helm.view.MEDIUM } else { helm.view.REGULAR }
+}
+
+/// `src` laid out, or why it can't be.
+pub fn scene(src: str) -> Result<mermaid.Scene, str> {
+    let style = mermaid.Style {
+        text: named(.Text), muted: named(.Muted), surface: named(.Ground), surface_border: named(.Edge)
+        node_fill: named(.Node), node_border: named(.NodeEdge), line: named(.Line)
+        cluster_fill: named(.Group), cluster_border: named(.Edge), label_bg: named(.Ground)
+        font_pt: 13.0, edge_font_pt: 13.0, title_font_pt: 14.0, min_scale: 0.0
+    }
+    let d = mermaid.parse(src) catch { e => return .Err(why(e)) }
+    let s = mermaid.layout_with(d, style, Measure {}) catch { e => return .Err(why(e)) }
+    .Ok(move s)
+}
+
+/// A parse error in words, with its line.
+pub fn why(e: mermaid.Error) -> str {
+    match e {
+        .Empty => "The diagram is empty"
+        .UnsupportedDiagram { header, .. } => "Helm doesn't draw \"$header\" diagrams"
+        .Syntax { line, message, .. } => "Line $line: $message"
+        .LimitExceeded { .. } => "The diagram is too large to draw"
+    }
+}

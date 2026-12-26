@@ -1,0 +1,40 @@
+namespace helm.selection_tests
+
+fn doc() -> helm.doc.Doc { helm.doc.Doc.markdown("d", "It doesn't wait, my_var does.\n\n- one two") }
+
+fn text(d: helm.doc.Doc, s: helm.selection.Selection) -> str { if s.within("d") is .Some((a, b)) { d.copied(a, b) } else { "" } }
+
+test "a drag selects by characters, either way" {
+    let d = doc()
+    let s = helm.selection.Selection {}.press(d, 3, 1, false)
+    assert s.dragging && s.is_empty()
+    assert text(d, s.drag(d, 7)) == "does"
+    assert text(d, s.drag(d, 0)) == "It "
+    assert !s.drag(d, 7).release().dragging
+}
+
+test "a double-click takes a word, a triple-click the paragraph, and a drag goes on by them" {
+    let d = doc()
+    let at = d.text.find("wait") ?? 0
+    let none = helm.selection.Selection {}
+    assert text(d, none.press(d, at + 1, 2, false)) == "wait"
+    assert text(d, none.press(d, 5, 2, false)) == "doesn't"
+    assert text(d, none.press(d, at + 4, 2, false)) == ","
+    assert text(d, none.press(d, (d.text.find("my_") ?? 0) + 3, 2, false)) == "my_var"
+    assert text(d, none.press(d, at, 3, false)) == "It doesn't wait, my_var does."
+    assert text(d, none.press(d, at + 1, 2, false).drag(d, 4)) == "doesn't wait"
+    assert text(d, none.press(d, at + 1, 2, false).drag(d, at + 7)) == "wait, my_var"
+    assert text(d, none.press(d, at, 3, false).drag(d, d.text.len() - 1)) == d.text
+    // At the very end of a paragraph, its last word.
+    assert text(d, none.press(d, d.text.len(), 2, false)) == "two"
+}
+
+test "Shift extends, Command-A takes all, and another document's selection isn't here" {
+    let d = doc()
+    let s = helm.selection.Selection {}.press(d, 0, 1, false).drag(d, 2).release()
+    assert text(d, s.press(d, 10, 1, true)) == "It doesn't"
+    assert text(d, s.all(d)) == d.text
+    assert s.within("other").is_none() && s.none().is_empty()
+    let other = helm.doc.Doc.plain("e", "x")
+    assert s.press(other, 1, 1, true).within("d").is_none()
+}

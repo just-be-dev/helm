@@ -1,0 +1,176 @@
+/// Documents pressed, dragged and typed at as a person would, in the gallery's window. No window or GPU behind it.
+namespace helm.view.document_tests
+
+struct Rig { app: helm.text_gallery.Gallery, w: ui.Scene<helm.text_gallery.Msg>, sh: ui.FakeShell }
+
+fn open(src: str) -> Rig {
+    let r = Rig { app: helm.text_gallery.Gallery.new(src), w: ui.Scene.open<helm.text_gallery.Msg>(1024, 1440.0, 900.0), sh: ui.FakeShell {} }
+    r.w.prefer(.Instant)
+    r.draw()
+    r
+}
+
+fn Rig.draw(mut r: Rig) { let _ = r.w.step(r.app, mut r.sh, ui.OutlineText {}) }
+
+fn Rig.send(mut r: Rig, ev: ui.Input) { r.w.input(mut r.app, ev); r.draw() }
+
+fn words() -> ui.Id { ui.key("window").child("left").child("words") }
+
+/// Where the first `text` of the document on the left is in the window.
+fn Rig.find(r: Rig, text: str) -> ui.Rect {
+    let d = r.app.words
+    let from = d.text.find(text) ?? 0
+    let at = r.w.rect_of(words()) ?? ui.Rect.zero()
+    helm.layout.cover(d, helm.layout.stack(d, at.w, helm.layout.Look {}, 100000.0, { _s => .None }), from, from + text.len())[0].offset(at.x, at.y)
+}
+
+fn Rig.drag(mut r: Rig, from: str, to: str) {
+    let (a, b) = (r.find(from), r.find(to))
+    r.send(.Down { x: a.x + 0.5, y: a.y + 10.0 })
+    r.send(.Move { x: a.x + 30.0, y: a.y + 10.0 })
+    r.send(.Move { x: b.right() - 0.5, y: b.y + 10.0 })
+    r.send(.Up { x: b.right() - 0.5, y: b.y + 10.0 })
+}
+
+fn Rig.click(mut r: Rig, on: str) {
+    let a = r.find(on)
+    r.send(.Down { x: a.x + a.w / 2.0, y: a.y + 10.0 })
+    r.send(.Up { x: a.x + a.w / 2.0, y: a.y + 10.0 })
+}
+
+fn Rig.command(mut r: Rig, ch: u32) { r.send(.Key { key: .Char { ch }, mods: ui.Mods { cmd: true } }) }
+
+fn Rig.selected(r: Rig) -> str {
+    let d = r.app.words
+    if r.app.selection.within("words") is .Some((from, to)) { d.copied(from, to) } else { "" }
+}
+
+const SRC: str = "Hello **world** and [link](https://x.dev/a).\n\n- alpha one\n- beta\n\n```\nfn main() {}\n```\n\nThe end."
+
+test "a drag selects from a paragraph into a code block, and Command-C copies it" {
+    let r = open(SRC)
+    r.drag("ello", "fn")
+    assert r.selected() == "ello world and link.\n\n- alpha one\n- beta\n\nfn"
+    assert !r.app.selection.dragging
+    // A popover hangs from its last line.
+    let code = r.find("fn")
+    assert (r.app.selection.at.x - code.x).abs() < 0.5 && (r.app.selection.at.y - code.y).abs() < 0.5
+    r.command('c')
+    assert r.app.copied == .Some("ello world and link.\n\n- alpha one\n- beta\n\nfn")
+    // Upwards too.
+    let r2 = open(SRC)
+    let (a, b) = (r2.find("beta"), r2.find("world"))
+    r2.send(.Down { x: a.right() - 0.5, y: a.y + 10.0 })
+    r2.send(.Move { x: b.x + 0.5, y: b.y + 10.0 })
+    assert r2.app.selection.dragging && r2.selected() == "world and link.\n\n- alpha one\n- beta"
+}
+
+test "a double-click takes a word, a third the paragraph, and a press elsewhere starts over" {
+    let r = open(SRC)
+    r.click("alpha")
+    assert r.selected().is_empty()
+    r.click("alpha")
+    assert r.selected() == "alpha"
+    r.click("alpha")
+    assert r.selected() == "- alpha one"
+    r.click("The")
+    assert r.selected().is_empty()
+}
+
+test "Command-A takes the document that has the focus, and Escape lets go" {
+    let r = open(SRC)
+    r.command('a')
+    assert r.app.selection.is_empty()
+    r.click("Hello")
+    r.command('a')
+    assert r.selected() == r.app.words.text
+    r.send(.Key { key: .Escape })
+    assert r.app.selection.is_empty()
+    r.command('c')
+    assert r.app.copied is .None
+}
+
+test "Shift and a press extend the selection" {
+    let r = open(SRC)
+    r.drag("Hello", "Hello")
+    let at = r.find("beta")
+    let rect = r.w.rect_of(words()) ?? ui.Rect.zero()
+    let e = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: at.right() - rect.x, y: at.y + 5.0 - rect.y, rect, mods: ui.Mods { shift: true }, time_ns: 0 }
+    let reply = helm.view.read(r.app.words, rect.w, helm.layout.Look {}, r.app.selection, helm.view.With {}, e)
+    assert reply is .Send(ev) && ev.selection is .Some(s) && s.within("words") is .Some((from, to))
+        && r.app.words.copied(from, to) == "Hello world and link.\n\n- alpha one\n- beta"
+}
+
+test "the window has one selection" {
+    let r = open(SRC)
+    r.drag("Hello", "world")
+    let hunk = r.w.rect_of(ui.key("window").child("right").child("hunk")) ?? ui.Rect.zero()
+    r.send(.Down { x: hunk.x + 200.0, y: hunk.y + 12.0 })
+    r.send(.Move { x: hunk.x + 200.0, y: hunk.y + 60.0 })
+    r.send(.Up { x: hunk.x + 200.0, y: hunk.y + 60.0 })
+    assert r.app.selection.doc == "hunk" && !r.app.selection.is_empty() && r.selected().is_empty()
+}
+
+test "a link says its address under the pointer, opens on a press, and not after a drag" {
+    let r = open(SRC)
+    let link = r.find("link")
+    r.send(.Move { x: link.x + 5.0, y: link.y + 10.0 })
+    assert r.app.selection.link == "https://x.dev/a" && r.app.selection.cursor() == .Pointer
+    assert (r.app.selection.link_at.x - link.x).abs() < 0.5
+    r.click("link")
+    assert r.app.opened == "https://x.dev/a"
+    r.app.opened = ""
+    r.drag("link", "alpha")
+    assert r.app.opened.is_empty() && r.selected() == "link.\n\n- alpha"
+    let end = r.find("The end")
+    r.send(.Move { x: end.x + 5.0, y: end.y + 5.0 })
+    assert r.app.selection.link.is_empty() && r.app.selection.cursor() == .Text
+    r.send(.Move { x: 1437.0, y: 3.0 })
+    assert r.app.selection.over.is_empty()
+}
+
+test "a press on a mark says which" {
+    let r = open("It raced on a slow CI runner today.")
+    r.click("slow")
+    assert r.app.opened == "on a slow CI runner"
+    r.app.opened = ""
+    r.click("today")
+    assert r.app.opened.is_empty()
+}
+
+test "a code block's button copies it and leaves the selection" {
+    let r = open(SRC)
+    r.drag("Hello", "world")
+    let code = r.find("fn")
+    let room = r.w.rect_of(words()) ?? ui.Rect.zero()
+    r.send(.Down { x: room.right() - 19.0, y: code.y + 7.0 })
+    r.send(.Up { x: room.right() - 19.0, y: code.y + 7.0 })
+    assert r.app.copied == .Some("fn main() {}") && r.selected() == "Hello world"
+}
+
+test "a double-click on a diagram zooms it, a drag pans it, and its document selects nothing" {
+    let r = open("x")
+    let card = ui.key("window").child("right").child("diagrams").index(1).child("diagram").child("d")
+    let at = r.w.rect_of(card) ?? ui.Rect.zero()
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    for _n in 0..2 { r.send(.Down { x, y }); r.send(.Up { x, y }) }
+    assert r.app.zooms.len() == 1 && r.app.zooms[0].1.scale == 2.0
+    r.send(.Tick { now_ns: 2000000000 })
+    r.send(.Down { x, y })
+    r.send(.Move { x: x + 40.0, y: y - 10.0 })
+    r.send(.Up { x: x + 40.0, y: y - 10.0 })
+    assert (r.app.zooms[0].1.x - 40.0).abs() < 0.01 && (r.app.zooms[0].1.y + 10.0).abs() < 0.01 && r.app.selection.is_empty()
+}
+
+test "a message that grows draws only what is new" {
+    let long = std.text.repeat("A paragraph with `code` and **more** of it.\n\n", 40)
+    let r = open(long)
+    r.app.words.grow("${long}And the")
+    r.w.invalidate()
+    r.draw()
+    let before = r.w.node_count()
+    r.app.words.grow("${long}And the end")
+    r.w.invalidate()
+    r.draw()
+    assert r.w.node_count() == before && r.app.words.blocks.len() == 41
+}

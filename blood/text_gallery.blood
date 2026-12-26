@@ -1,0 +1,115 @@
+/// `helm.text_gallery.main`: everything a document can hold, drawn by the real components, to look at
+/// and to try the selection in. With `--light` in the light theme.
+namespace helm.text_gallery
+
+const HUNK: str = r#" impl Retry {
+     /* How long to wait before the next attempt,
+        doubling each time. */
+     pub fn delay(&self, attempt: u32) -> Duration {
+-        let base = Duration::from_millis(250);
+-        base * 2u32.pow(attempt)
++        let base = Duration::from_millis(self.base_ms);
++        // Cap it, so a long outage doesn't wait for minutes, whoever asks and however often they do.
++        (base * 2u32.pow(attempt.min(6))).min(MAX_DELAY)
+     }"#
+
+const DIAGRAMS: str = r#"## Diagrams
+
+```mermaid
+sequenceDiagram
+  Test->>Page: click Pay
+  Page->>Iframe: request token
+  Iframe-->>Page: token
+  Page->>API: POST /checkout
+```
+
+```mermaid
+flowchart LR
+  a[Click] --> b{Loaded?}
+  b -->|yes| c([Submit])
+  b -.->|no| d[(Wait)]
+  d --> b
+```
+
+```mermaid
+flowchart LR
+  a[Click --> b
+```
+"#
+
+@derive(Eq) pub enum Msg { Text(helm.selection.Event) }
+
+pub struct Gallery {
+    pub words: helm.doc.Doc
+    pub diagrams: helm.doc.Doc
+    pub hunk: helm.doc.Doc
+    pub selection: helm.selection.Selection = helm.selection.Selection {}
+    pub zooms: Vec<(u64, helm.diagram.Zoom)> = []
+    pub copied: Option<str> = .None
+    pub opened: str = ""
+    pub light: bool = false
+}
+
+pub fn Gallery.new(src: str) -> Gallery {
+    Gallery { words: helm.doc.Doc.markdown("words", src), diagrams: helm.doc.Doc.markdown("diagrams", DIAGRAMS), hunk: helm.doc.Doc.diff("hunk", HUNK, "app/src/retry.rs", 29, 29) }
+}
+
+/// The marks a document can have, on the first words of the sample.
+fn marks(d: helm.doc.Doc) -> Vec<helm.selection.Mark> {
+    let out: Vec<helm.selection.Mark> = []
+    let shown: [(str, helm.selection.MarkLook); 5] = [("on a slow CI runner", .CurrentComment), ("Say so in the log", .Comment), ("Reproduce it", .Sent), ("the iframe's load event", .Match), ("missing", .CurrentMatch)]
+    for (words, look) in shown {
+        if (try d.text.find(words)).ok() is .Some(at) { out.push(helm.selection.Mark { id: words.clone(), from: at, to: at + words.len(), look }) }
+    }
+    out
+}
+
+impl ui.App<Msg> for Gallery {
+    fn draw(s: Gallery, mut v: ui.View<Msg>) {
+        let ground = helm.view.themed(mut v, s.light)
+        let card = ui.Style { bg: .Some(helm.view.ink(v, helm.view.PANEL)), border: .Some(helm.view.ink(v, helm.view.PANEL_EDGE)), border_w: 1.0, radius: 10.0 }
+        let w = (v.vp().w - 24.0) / 2.0
+        let inner = w - 40.0
+        v.row("window", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(8.0), style: ground }) { mut v =>
+            v.scroll("left", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.xy(20.0, 16.0), style: v.style(card) }) { mut v =>
+                helm.view.document(mut v, "words", s.words, inner, helm.layout.Look {}, s.selection, helm.view.With { marks: marks(s.words) }, |move e| .Text(e))
+            }
+            v.scroll("right", ui.Box { w: .Fixed(w), h: .Fill, gap: 16.0, pad: ui.Insets.xy(20.0, 16.0), style: v.style(card) }) { mut v =>
+                helm.view.document(mut v, "hunk", s.hunk, inner, helm.layout.Look {}, s.selection, helm.view.With {}, |move e| .Text(e))
+                helm.view.document(mut v, "diagrams", s.diagrams, inner, helm.layout.Look {}, s.selection, helm.view.With { zooms: s.zooms.clone() }, |move e| .Text(e))
+            }
+        }
+    }
+
+    fn on(mut s: Gallery, msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Text(e) => {
+                if e.selection is .Some(sel) { s.selection = sel.clone() }
+                match e.act {
+                    .Copy(text) => s.copied = .Some(text.clone())
+                    .Open(url) | .Mark(url) => s.opened = url.clone()
+                    .Zoom { block, zoom } => { s.zooms.retain { z => z.0 != block }; s.zooms.push((block, zoom)) }
+                    .None => {}
+                }
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } { run() }
+}
+
+fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
+    let s = Gallery.new(std.sys.Fs.read_text("sample/text.md") catch { _ => return 1 })
+    let sh = helm.open("Helm's text")
+    if !sh.is_open() { return 2 }
+    s.light = std.os.args().contains("--light")
+    // A picture shows a selection too.
+    let snap = std.os.args().contains("--headless-render")
+    let (from, to) = (s.words.text.find("before the click") ?? 0, s.words.text.find("already have") ?? 0)
+    if snap { s.selection = s.selection.press(s.words, from, 1, false).drag(s.words, to).release() }
+    helm.show(mut sh, mut s, snap, { mut g => helm.Wants { copied: std.mem.take(mut g.copied), cursor: g.selection.cursor() } })
+    sh.close()
+    0
+}

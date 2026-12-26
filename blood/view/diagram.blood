@@ -1,0 +1,86 @@
+/// A Mermaid diagram (`helm.diagram`) in Helm's colours, in a view its parent keeps.
+namespace helm.view
+
+/// Around a fitted diagram.
+priv const ROOM: f32 = helm.layout.BLOCK_PAD
+
+/// Draws `scene` in a card of `w` by `h`, seen through `zoom`. ⌘ and the wheel zoom about the pointer,
+/// a zoomed one pans with the wheel or a drag, a double-click goes to 2× there or back to fit.
+pub fn diagram<M: std.Storable>(mut v: ui.View<M>, key: str, scene: mermaid.Scene, w: f32, h: f32, zoom: helm.diagram.Zoom, send: |helm.diagram.Zoom| -> M) {
+    let fit = std.f32.min(1.0, std.f32.min((w - ROOM * 2.0) / std.f32.max(scene.width, 1.0), (h - ROOM * 2.0) / std.f32.max(scene.height, 1.0)))
+    let k = fit * zoom.scale
+    // Where the scene's top left is in the card.
+    let (x, y) = (w / 2.0 + zoom.x - scene.width * k / 2.0, h / 2.0 + zoom.y - scene.height * k / 2.0)
+    let light = is_light(v)
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true, radius: 6.0 }) }) { mut v =>
+        for layer in 0..4u8 { paint_shapes(mut v, scene, layer, x, y, k) }
+        if scene.title is .Some(t) { v.describe(0, t) }
+        // A canvas takes 256 strokes.
+        let from: u64 = 0
+        while from < scene.strokes.len() {
+            let to = std.num.min(from + ui.canvas.CTX_STROKES, scene.strokes.len())
+            v.canvas_static("s$from", ui.Size { w, h }) { mut c => for i in from..to { paint_stroke(mut c, scene.strokes[i], part_color(light, scene.strokes[i].color), x, y, k) } }
+            v.decorative()
+            from = to
+        }
+        // Triangles cover the text of their own box.
+        v.stack("labels", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => for l in scene.labels { paint_label(mut v, l, x, y, k) } }
+    }
+    v.on_input(|move e| if zoom.on(e) is .Some(z) { .Send(send(z)) } else { .Pass })
+}
+
+/// The filled shapes of one layer. Under all strokes and labels, which `mermaid` cuts around them.
+fn paint_shapes<M>(mut v: ui.View<M>, scene: mermaid.Scene, only: u8, x: f32, y: f32, k: f32) {
+    for f in scene.fills {
+        match f {
+            .Rect { x: fx, y: fy, w, h, radius, corners, color, layer } => {
+                if layer != only { continue }
+                let r = match corners { .Capsule | .Circle => std.f32.min(w, h) / 2.0, .Sharp => 0.0, .Rounded => radius }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + fx * k, y + fy * k, w * k, h * k), fill: part_color(is_light(v), color), radius: r * k })
+            }
+            .Tris { from, len, color, layer } => {
+                if layer != only { continue }
+                let c = part_color(is_light(v), color)
+                for i in from..from + len {
+                    let t = scene.tris[i.to_u64()]
+                    v.tri(ui.engine.tri_solid(x + t.a.x * k, y + t.a.y * k, x + t.b.x * k, y + t.b.y * k, x + t.c.x * k, y + t.c.y * k, c, 1.0, ui.engine.NO_CLIP, t.sharp_bits))
+                }
+            }
+        }
+    }
+}
+
+fn seen(p: mermaid.Pt, x: f32, y: f32, k: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x + p.x * k, y + p.y * k) }
+
+fn paint_stroke(mut c: ui.canvas.Ctx, s: mermaid.Stroke, color: ui.Color, x: f32, y: f32, k: f32) {
+    let dashed = s.dash_period > 0.0
+    let st = ui.canvas.StrokeStyle {
+        width: std.f32.max(s.width * k, 0.75), ink: color, dash_period: s.dash_period * k, dash_duty: if dashed { s.dash_duty } else { 1.0 }
+        caps: (if s.round_cap { ui.CAP_ROUND } else { 0u32 }) | (if dashed { ui.CAP_DASH } else { 0u32 })
+    }
+    match s.kind {
+        .Line => c.line(seen(s.p0, x, y, k), seen(s.p1, x, y, k), st)
+        .QuadBezier => c.quad_bezier(seen(s.p0, x, y, k), seen(s.ctrl, x, y, k), seen(s.p1, x, y, k), st)
+        // `mermaid` keeps an arc's centre in p0, its angles in ctrl and its radius in p1.x.
+        .Arc => c.arc(seen(s.p0, x, y, k), s.p1.x * k, s.ctrl.x, s.ctrl.y, st)
+    }
+}
+
+fn paint_label<M>(mut v: ui.View<M>, l: mermaid.Label, x: f32, y: f32, k: f32) {
+    let align: ui.TextAlign = match l.align { .Left => .Left, .Center => .Center, .Right => .Right }
+    let font = ui.Font { align, ..ui.Font.sized(l.font.size_pt * k, helm.diagram.font_face(l.font)) }
+    // A little wider than it was measured, so it never wraps.
+    let (lx, w) = (x + l.x * k, l.w * k)
+    let at = match l.align { .Left => ui.Rect.new(lx, y + l.y * k, w + 8.0, l.h * k), .Center => ui.Rect.new(lx - 8.0, y + l.y * k, w + 16.0, l.h * k), .Right => ui.Rect.new(lx - 8.0, y + l.y * k, w + 8.0, l.h * k) }
+    let color = if l.is_edge_label && helm.diagram.part(l.color) is .Some(_) { ink(v, BODY) } else { part_color(is_light(v), l.color) }
+    let _ = v.paint_text(l.text, ui.PaintText { at, color, font })
+}
+
+/// A part's colour, or the one the diagram's source gave.
+fn part_color(light: bool, c: color.Rgba) -> ui.Color {
+    let role = match helm.diagram.part(c) {
+        .None => return ui.Color { r: c.r, g: c.g, b: c.b, a: c.a }
+        .Some(p) => match p { .Text => TEXT, .Muted => BODY, .Ground => PANEL, .Edge => EDGE_STRONG, .Node => LAYER_2, .NodeEdge => EDGE_STRONG, .Line => LINE, .Group => INSET }
+    }
+    ui.Color.from_rgb(if light { role.light } else { role.dark }, 1.0)
+}

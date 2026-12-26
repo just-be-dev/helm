@@ -1,0 +1,332 @@
+/// A document (`helm.doc`) on the screen: its words painted where `helm.layout` puts them, over what
+/// is selected and marked, and the pointer and keys that select, copy and open.
+///
+/// The app keeps one [helm.selection.Selection] for the window, gives it to every document, and
+/// does what each [helm.selection.Event] says:
+///
+///     document(mut v, "body", s.doc, w, helm.layout.Look {}, s.selection, With {}, |move e| .Text(e))
+///
+/// A block is drawn again only when it, the width, or what is selected or marked in it changes.
+namespace helm.view
+
+/// What the app knows about a document that isn't in its text.
+pub struct With {
+    /// In the order they are painted; a press on several is on the last.
+    pub marks: Vec<helm.selection.Mark> = []
+    /// The pictures that have arrived. The others show their words in a box.
+    pub pictures: Vec<Picture> = []
+    /// The views of its diagrams, by their block. An unlisted one is fitted.
+    pub zooms: Vec<(u64, helm.diagram.Zoom)> = []
+}
+
+/// A picture of a document, by its address there, `w` by `h` points.
+@derive(Eq) pub struct Picture { pub src: str, pub image: ui.ImageId, pub w: f32, pub h: f32 }
+
+pub fn With.size(o: With, src: str) -> Option<helm.layout.Size> {
+    for p in o.pictures { if p.src == src { return .Some(helm.layout.Size { w: p.w, h: p.h }) } }
+    .None
+}
+
+fn With.zoom(o: With, block: u64) -> helm.diagram.Zoom {
+    for (i, z) in o.zooms { if i == block { return z } }
+    helm.diagram.Zoom {}
+}
+
+/// Draws `d` in `w` points.
+pub fn document<M: std.Clone + std.Storable>(
+    mut v: ui.View<M>, key: str, d: helm.doc.Doc, w: f32, look: helm.layout.Look, sel: helm.selection.Selection, o: With, send: |move helm.selection.Event| -> M,
+) {
+    v.col(key, ui.Box { w: .Fixed(w) }) { mut v =>
+        for i in 0..d.blocks.len() {
+            let part = Part.of(d, i, sel, o)
+            if v.begin_memo_prefixed("b", i, part.stamp(d.blocks[i].hash, w, look, helm.layout.gap(d, i), is_light(v))) is .Some(g) {
+                paint_block(mut v, d, i, w, look, part, o, send)
+                v.end_memo(move g)
+            }
+        }
+    }
+    v.on_input(|move e| match read(d, w, look, sel, o, e) { .Send(ev) => .Send(send(ev)), .Take => .Take, .Pass => .Pass })
+}
+
+/// What of the selection and the marks is in one block.
+struct Part { selected: (u64, u64), marks: Vec<helm.selection.Mark>, link: str, zoom: helm.diagram.Zoom, picture: Option<Picture> }
+
+fn Part.of(d: helm.doc.Doc, i: u64, sel: helm.selection.Selection, o: With) -> Part {
+    let b = d.blocks[i]
+    let out = Part { selected: (0, 0), marks: [], link: "", zoom: o.zoom(i), picture: .None }
+    if b.kind is .Image { src, .. } { for p in o.pictures { if p.src == src { out.picture = .Some(p.clone()) } } }
+    if b.paras.is_empty() { return out }
+    let (from, to) = (b.paras[0].from, b.paras[b.paras.len() - 1].to)
+    if sel.within(d.id) is .Some((a, z)) && a <= to && z > from { out.selected = (std.num.max(a, from), std.num.min(z, to + 1)) }
+    for m in o.marks { if m.from < to && m.to > from { out.marks.push(m.clone()) } }
+    if sel.over == d.id { out.link = sel.link.clone() }
+    out
+}
+
+priv fn Part.stamp(p: Part, hash: u64, w: f32, look: helm.layout.Look, gap: f32, light: bool) -> u64 {
+    let h = std.hash.mix64(hash ^ w.to_bits().to_u64())
+    let look_bits = look.size.to_bits().to_u64() * 64 + look.face.to_u64() * 8 + (match look.shade { .Strong => 0u64, .Body => 1, .Muted => 2, .Faint => 3, .Danger => 4 })
+    for n in [look_bits, look.lh.to_bits().to_u64(), gap.to_bits().to_u64(), p.selected.0, p.selected.1, if light { 1 } else { 0 }] { h = std.hash.mix64(h ^ n) }
+    for x in [p.zoom.scale, p.zoom.x, p.zoom.y] { h = std.hash.mix64(h ^ x.to_bits().to_u64()) }
+    let words = "${p.link}\n"
+    for m in p.marks { words.push("${m.from} ${m.to} ${m.look}\n") }
+    if p.picture is .Some(x) { words.push("${x.image} ${x.w} ${x.h}") }
+    std.hash.fnv1a_from(h, std.bytes.of_str(words).view_of())
+}
+
+// ---------------------------------------------------------------- the pointer and the keys
+
+/// What an event over the document does.
+pub fn read(d: helm.doc.Doc, w: f32, look: helm.layout.Look, sel: helm.selection.Selection, o: With, e: ui.InputEvent) -> ui.Reply<helm.selection.Event> {
+    let mine = sel.doc == d.id
+    match e.kind {
+        .Down { button: .Left, clicks } => {
+            let at = helm.layout.place(d, blocks(d, w, look, o, e.y), e.x, e.y)
+            chosen(sel.press(d, at, clicks.to_u64(), e.mods.shift))
+        }
+        .Move if mine && sel.dragging => {
+            let to = sel.drag(d, helm.layout.place(d, blocks(d, w, look, o, e.y), e.x, e.y))
+            if to == sel { .Take } else { chosen(to) }
+        }
+        .Move => {
+            let (link, at) = if d.links.is_empty() { ("", ui.Rect.zero()) } else { link_at(d, blocks(d, w, look, o, e.y), e) }
+            if sel.over == d.id && sel.link == link { .Pass } else { chosen(helm.selection.Selection { over: d.id.clone(), link, link_at: at, ..sel.clone() }) }
+        }
+        .Leave if sel.over == d.id => chosen(helm.selection.Selection { over: "", link: "", link_at: ui.Rect.zero(), ..sel.clone() })
+        .Up { button: .Left } if mine && sel.dragging => {
+            let stood = blocks(d, w, look, o, std.f32.MAX)
+            let done = sel.release()
+            if sel.within(d.id) is .Some((from, to)) { done.at = last(d, stood, from, to, e.rect); return chosen(done) }
+            let (link, _) = link_at(d, stood, e)
+            let act: helm.selection.Act = if !link.is_empty() { .Open(link) } else if mark_at(d, stood, o.marks, e.x, e.y) is .Some(id) { .Mark(id) } else { .None }
+            .Send(helm.selection.Event { selection: .Some(done), act })
+        }
+        .Cancel if mine && sel.dragging => chosen(sel.release())
+        .Key { key: .Escape, .. } if sel.within(d.id) is .Some(_) => chosen(sel.none())
+        .Key { key: .Char { ch }, .. } if e.mods == ui.Mods { cmd: true } => match ch {
+            'a' => {
+                let all = sel.all(d)
+                all.at = last(d, blocks(d, w, look, o, std.f32.MAX), 0, d.text.len(), e.rect)
+                chosen(all)
+            }
+            'c' => if sel.within(d.id) is .Some((from, to)) { .Send(helm.selection.Event { act: .Copy(d.copied(from, to)) }) } else { .Pass }
+            _ => .Pass
+        }
+        _ => .Pass
+    }
+}
+
+priv fn chosen(move s: helm.selection.Selection) -> ui.Reply<helm.selection.Event> { .Send(helm.selection.Event { selection: .Some(s) }) }
+
+/// The document's blocks down to `y`, with their places.
+fn blocks(d: helm.doc.Doc, w: f32, look: helm.layout.Look, o: With, y: f32) -> Vec<helm.layout.Stood> {
+    helm.layout.stack(d, w, look, y, { src => o.size(src) })
+}
+
+/// The last line of `from..to`, in the window.
+priv fn last(d: helm.doc.Doc, stood: Vec<helm.layout.Stood>, from: u64, to: u64, rect: ui.Rect) -> ui.Rect {
+    let r = helm.layout.cover(d, stood, from, to)
+    if r.is_empty() { rect } else { r[r.len() - 1].offset(rect.x, rect.y) }
+}
+
+/// The address of the link under the pointer, and its word in the window.
+priv fn link_at(d: helm.doc.Doc, stood: Vec<helm.layout.Stood>, e: ui.InputEvent) -> (str, ui.Rect) {
+    for s in stood {
+        if e.y < s.y || e.y >= s.y + s.laid.h { continue }
+        if s.laid.word_at(e.x, e.y - s.y) is .Some(word) && word.ink.link > 0 {
+            for line in s.laid.lines {
+                if word.from >= line.from && word.to <= line.to { return (d.link(word.ink.link), ui.Rect.new(e.rect.x + word.x, e.rect.y + s.y + line.y, word.w, line.h)) }
+            }
+        }
+    }
+    ("", ui.Rect.zero())
+}
+
+priv fn mark_at(d: helm.doc.Doc, stood: Vec<helm.layout.Stood>, marks: Vec<helm.selection.Mark>, x: f32, y: f32) -> Option<str> {
+    let found: Option<str> = .None
+    for m in marks {
+        for r in helm.layout.cover(d, stood, m.from, m.to) { if r.contains(x, y) && !m.id.is_empty() { found = .Some(m.id.clone()) } }
+    }
+    found
+}
+
+// ---------------------------------------------------------------- painting
+
+fn paint_block<M: std.Clone + std.Storable>(mut v: ui.View<M>, d: helm.doc.Doc, i: u64, w: f32, look: helm.layout.Look, part: Part, o: With, send: |move helm.selection.Event| -> M) {
+    let b = d.blocks[i]
+    v.stack_ix(i, ui.Box { w: .Fixed(w) }) { mut v =>
+        let l = helm.layout.block(d, b, w, look, if b.kind is .Image { src, .. } { o.size(src) } else { .None })
+        let top = helm.layout.gap(d, i)
+        paint_frames(mut v, d, i, top, l)
+        paint_ground(mut v, d, b, top, l)
+        for m in part.marks {
+            let (fill, edge) = match m.look { .Comment => (MARK, MARK), .CurrentComment => (MARK_NOW, MARK_NOW_EDGE), .Sent => (RAISED_HOVER, RAISED_HOVER), .Match => (FOUND, FOUND), .CurrentMatch => (FOUND_NOW, FOUND_NOW_EDGE) }
+            for r in l.rects(d.text, m.from, m.to) {
+                let at = ui.Rect.new(r.x - 1.5, top + r.y + r.h / 2.0 - 9.5, r.w + 3.0, 19.0)
+                let _ = v.paint_rect(ui.PaintRect { at, fill: ink(v, fill), radius: 4.0, border_w: if fill == edge { 0.0 } else { 1.0 }, border_color: ink(v, edge) })
+            }
+        }
+        for r in l.rects(d.text, part.selected.0, part.selected.1) { let _ = v.paint_rect(ui.PaintRect { at: r.offset(0.0, top), fill: ink(v, SELECTION) }) }
+        for a in l.areas { paint_words(mut v, d, l, a, top, part.link) }
+        if !b.paras.is_empty() { v.describe(0, d.text[b.paras[0].from..b.paras[b.paras.len() - 1].to]) }
+        if b.kind is .Heading(_) { v.describe_heading() }
+        // Its height: what is painted has none.
+        v.spacer("h", .Fixed(1.0), .Fixed(top + l.h))
+        inside(mut v, d, b, i, top, l, part, send)
+    }
+}
+
+/// The lists' marker and the quotes' bars.
+fn paint_frames<M>(mut v: ui.View<M>, d: helm.doc.Doc, i: u64, top: f32, l: helm.layout.Laid) {
+    let b = d.blocks[i]
+    let x: f32 = 0.0
+    for n in 0..b.frames.len() {
+        if b.frames[n] == .List { x += helm.layout.LIST; continue }
+        // The bar goes on between two blocks of one quote.
+        let above = i > 0 && n < b.frames.len() - b.begins && d.blocks[i - 1].frames.len() > n
+        let from = if above { 0.0 } else { top }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, from, 2.0, top + l.h - from), fill: ink(v, LAYER_3) })
+        x += helm.layout.QUOTE
+    }
+    if b.marker == .None { return }
+    let look = if l.areas.is_empty() { helm.layout.Look {} } else { l.areas[0].look }
+    // In the middle of the space the list moves its text by.
+    let (mid, line) = (x - helm.layout.LIST / 2.0, top + (if b.kind is .Code { .. } { helm.layout.BLOCK_PAD } else { 0.0 }))
+    match b.marker {
+        .Bullet => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid - 2.5, line + look.lh / 2.0 - 2.5, 5.0, 5.0), fill: ink(v, BODY), radius: 2.5 }) }
+        .Number(n) => {
+            let ww = helm.advance.width("$n.", REGULAR, look.size)
+            let _ = v.paint_text("$n.", ui.PaintText { at: ui.Rect.new(std.f32.min(mid - ww / 2.0, x - ww - 4.0), line, ww + 4.0, look.lh), color: ink(v, BODY), font: ui.Font.sized(look.size, REGULAR) })
+        }
+        .Task(done) => {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(mid - 8.0, line + look.lh / 2.0 - 8.0, 16.0, 16.0), fill: if done { ink(v, LAYER_3) } else { ui.Color.clear() }, radius: 4.0
+                border_w: 1.0, border_color: ink(v, BOX_EDGE)
+            })
+        }
+        .None => {}
+    }
+}
+
+fn card(at: ui.Rect, fill: ui.Color, border_color: ui.Color) -> ui.PaintRect { ui.PaintRect { at, fill, radius: 6.0, border_w: 1.0, border_color } }
+
+/// What a block's words stand on.
+fn paint_ground<M>(mut v: ui.View<M>, d: helm.doc.Doc, b: helm.doc.Block, top: f32, l: helm.layout.Laid) {
+    let f = l.frame.offset(0.0, top)
+    match b.kind {
+        .Rule => { let _ = v.paint_rect(ui.PaintRect { at: f, fill: ink(v, EDGE) }) }
+        .Code { .. } | .Broken { .. } => { let _ = v.paint_rect(card(f, ink(v, LAYER), ink(v, EDGE))) }
+        .Diagram { .. } => { let _ = v.paint_rect(card(f, ink(v, PANEL), ink(v, EDGE))) }
+        .Image { .. } => { let _ = v.paint_rect(card(f, ink(v, INSET), ink(v, EDGE))) }
+        .Table { .. } => {
+            let head = l.rows[0]
+            let _ = v.paint_rect(card(f, ui.Color.clear(), ink(v, EDGE)))
+            let _ = v.paint_rect(card(ui.Rect.new(f.x, f.y, f.w, head), ink(v, LAYER), ink(v, EDGE)))
+            // Square where the rows go on.
+            if l.rows.len() > 1 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(f.x + 1.0, f.y + head - 6.0, f.w - 2.0, 6.0), fill: ink(v, LAYER) }) }
+            for r in 0..l.rows.len() - 1 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(f.x, top + l.rows[r] - 1.0, f.w, 1.0), fill: ink(v, EDGE) }) }
+        }
+        .Diff { rows } => {
+            let _ = v.paint_rect(ui.PaintRect { at: f, fill: ink(v, RAISED), radius: 6.0 })
+            let n: u64 = 0
+            for line in l.lines {
+                while n + 1 < rows.len() && rows[n + 1].from <= line.from { n += 1 }
+                let r = rows[n]
+                let y = top + line.y
+                let grounds: Option<(Ink, Ink)> = match r.mark { .Added => .Some((ADD_BG, ADD_WORD)), .Removed => .Some((DEL_BG, DEL_WORD)), _ => .None }
+                if grounds is .Some((ground, _)) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(f.x, y, f.w, line.h), fill: ink(v, ground) }) }
+                if l.numbered && line.from == r.from {
+                    for (at, num) in [(0.0f32, r.old), (helm.layout.NUMBER + 4.0, r.new)] {
+                        if num == 0 { continue }
+                        let _ = v.paint_text("$num", ui.PaintText { at: ui.Rect.new(f.x + 6.0 + at, y, helm.layout.NUMBER + 8.0, line.h), color: ink(v, MUTED), font: ui.Font.sized(13.0, MONO) })
+                    }
+                }
+                if grounds is .Some((_, words)) && r.word_to > r.word_from {
+                    for w in l.rects(d.text, std.num.max(r.word_from, line.from), std.num.min(r.word_to, line.to)) {
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(w.x, y + 1.0, w.w, line.h - 2.0), fill: ink(v, words), radius: 3.0 })
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn paint_words<M>(mut v: ui.View<M>, d: helm.doc.Doc, l: helm.layout.Laid, a: helm.layout.Area, top: f32, link: str) {
+    for n in a.first..a.end {
+        let line = l.lines[n]
+        let (i, y) = (line.first, top + line.y)
+        while i < line.end {
+            // The words of one run on this line, which share a ground or an underline.
+            let first = l.words[i]
+            let end = i
+            while end < line.end && l.words[end].run == first.run { end += 1 }
+            let (ink_, last) = (first.ink, l.words[end - 1])
+            let mono = a.look.face is MONO | MONO_MEDIUM
+            if ink_.tone == .Code && !mono {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(first.x - helm.layout.CODE_PAD, y + line.h / 2.0 - 8.5, last.x + last.w - first.x + helm.layout.CODE_PAD * 2.0, 17.0), fill: code_ground(v), radius: 4.0 })
+            }
+            let color = ink(v, word_ink(ink_, a.look.shade))
+            let (face, size) = helm.layout.font(a.look, ink_)
+            if ink_.link > 0 {
+                let on = !link.is_empty() && d.link(ink_.link) == link
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(first.x, y + line.h / 2.0 + size * 0.5, last.x + last.w - first.x, 1.0), fill: ink(v, if on { ACCENT } else { LINK_LINE }) })
+            }
+            if ink_.strike { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(first.x, y + line.h / 2.0 + size * 0.04, last.x + last.w - first.x, 1.0), fill: color }) }
+            while i < end {
+                let word = l.words[i]
+                let _ = v.paint_text(d.text[word.from..word.to], ui.PaintText { at: ui.Rect.new(word.x, y, word.w + size, line.h), color, font: ui.Font.sized(size, face) })
+                i += 1
+            }
+        }
+    }
+}
+
+fn shade(s: helm.layout.Shade) -> Ink { match s { .Strong => TEXT, .Body => BODY, .Muted => MUTED, .Faint => FAINT, .Danger => DANGER } }
+
+fn word_ink(i: helm.doc.Ink, s: helm.layout.Shade) -> Ink {
+    if i.link > 0 { return ACCENT }
+    match i.tone {
+        .Plain | .Code => shade(s)
+        .Comment => COMMENT, .Keyword => KEYWORD, .Str => STRING, .Number | .Constant => NUMBER, .Type => TYPE, .Func => FUNC, .Property => PROPERTY
+        .Operator => OPERATOR, .Punct => BODY, .Added => ADD, .Removed => DANGER, .Info => ACCENT
+    }
+}
+
+/// What a block holds besides words.
+fn inside<M: std.Clone + std.Storable>(mut v: ui.View<M>, d: helm.doc.Doc, b: helm.doc.Block, i: u64, top: f32, l: helm.layout.Laid, part: Part, send: |move helm.selection.Event| -> M) {
+    let f = l.frame.offset(0.0, top)
+    let place = ui.Box { w: .Fixed(f.right()), pad: ui.Insets { left: f.x, top: f.y, right: 0.0, bottom: 0.0 } }
+    if b.marker is .Task(true) {
+        let x = (if l.areas.is_empty() { f.x } else { l.areas[0].at.x }) - helm.layout.LIST / 2.0 - 6.0
+        let lh = if l.areas.is_empty() { 20.0 } else { l.areas[0].look.lh }
+        v.col("tick", ui.Box { w: .Fixed(x + 12.0), pad: ui.Insets { left: x, top: top + lh / 2.0 - 6.0, right: 0.0, bottom: 0.0 } }) { mut v => glyph(mut v, "g", .Check, 12.0, TEXT) }
+    }
+    match b.kind {
+        .Code { .. } | .Broken { .. } => {
+            v.row("copy", ui.Box { justify: .End, pad: ui.Insets { left: f.x, top: f.y + 7.0, right: 7.0, bottom: 0.0 }, ..place }) { mut v =>
+                v.row("b", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ghost(v, ui.Style { radius: 4.0 })) }) { mut v =>
+                    v.on_click(send(helm.selection.Event { act: .Copy(d.text[b.paras[0].from..b.paras[0].to].clone()) }))
+                    v.describe(0, "Copy code")
+                    glyph(mut v, "g", .Copy, 14.0, MUTED)
+                }
+            }
+            if b.kind is .Broken { why } {
+                v.col("why", ui.Box { pad: ui.Insets { left: f.x + helm.layout.BLOCK_PAD, top: f.y + 10.0, right: 0.0, bottom: 0.0 }, ..place }) { mut v => line(mut v, "t", why, f.w - 60.0, XSMALL, DANGER) }
+            }
+        }
+        .Image { alt, .. } => {
+            v.col("picture", place) { mut v =>
+                if part.picture is .Some(p) { v.image("i", ui.Size { w: f.w, h: f.h }, p.image); v.describe(0, alt) }
+                else {
+                    v.row("words", ui.Box { h: .Fixed(f.h), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+                        glyph(mut v, "g", .Image, 16.0, MUTED)
+                        let _ = tag(mut v, "t", if alt.is_empty() { "Picture" } else { alt.clone() }, f.w - 60.0, XSMALL, MUTED)
+                    }
+                }
+            }
+        }
+        .Diagram { scene, .. } => v.col("diagram", place) { mut v => diagram(mut v, "d", scene, f.w, f.h, part.zoom, |z| send(helm.selection.Event { act: .Zoom { block: i, zoom: z } })) }
+        _ => {}
+    }
+}

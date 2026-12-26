@@ -1,0 +1,116 @@
+namespace helm.layout_tests
+
+const LOOK: helm.layout.Look = helm.layout.Look {}
+
+fn none(_src: str) -> Option<helm.layout.Size> { .None }
+
+fn md(src: str) -> helm.doc.Doc { helm.doc.Doc.markdown("d", src) }
+
+/// The lines of a document's block, their words joined by what is between them in the text.
+fn lines(d: helm.doc.Doc, i: u64, w: f32) -> Vec<str> {
+    let l = helm.layout.block(d, d.blocks[i], w, LOOK, .None)
+    [d.text[x.from..x.to].clone() for x in l.lines]
+}
+
+test "words wrap at spaces, never between two styles" {
+    let src = "The quick **brown**, *fox* (`jumps over`) the lazy dog and runs away from it all"
+    let d = md(src)
+    for w in [90.0f32, 120.0, 200.0, 333.0, 600.0] {
+        let l = helm.layout.block(d, d.blocks[0], w, LOOK, .None)
+        let words = ""
+        for x in l.words { words.push(d.text[x.from..x.to]) }
+        assert words == d.text.replace(" ", "")
+        for line in l.lines {
+            for i in line.first..line.end { assert l.words[i].x + l.words[i].w <= w + 0.1 }
+            // No line starts with what belongs to the word before.
+            assert !(d.text.byte(line.from) is ',' | ')')
+        }
+        assert (l.h - l.lines.len().to_f32() * LOOK.lh).abs() < 0.01
+    }
+}
+
+test "long words break anywhere, hyphened ones after the hyphen, ideographs beside each other" {
+    assert lines(md("ab-initio table-structure"), 0, 100.0) == ["ab-initio table-", "structure"]
+    let long = lines(md("see /root/work/helm-textkit/blood/markdown_places.blood now"), 0, 100.0)
+    assert long[0] == "see /root/work/" || long[0].starts_with("see")
+    assert std.text.join(long, "").replace(" ", "") == "see/root/work/helm-textkit/blood/markdown_places.bloodnow"
+    assert lines(md("你好世界你好世界"), 0, 60.0) == ["你好世界", "你好世界"]
+}
+
+test "line breaks and tabs in code stand" {
+    let d = md("```\na\n\n\tb\n  c\n```")
+    assert lines(d, 0, 400.0) == ["a", "", "\tb", "  c"]
+    let l = helm.layout.block(d, d.blocks[0], 400.0, LOOK, .None)
+    let c = 13.0 * 0.6
+    assert (l.words[1].x - 12.0 - c * 4.0).abs() < 0.01 && (l.words[2].x - 12.0 - c * 2.0).abs() < 0.01
+}
+
+test "a place is found again where it is drawn" {
+    let d = md("# A *title*\n\nSome **bold** text with `code in it` and a [link](x) over a few lines, naïve café — “quoted”.\n\n- one\n- two\n  1. three\n\n| a | b |\n| - | -: |\n| cell one | 2 |\n\n```\nfn x\n\n  y\n```\n\n> q")
+    let blocks = helm.layout.stack(d, 260.0, LOOK, 100000.0, { s => none(s) })
+    let seen: u64 = 0
+    for b in d.blocks {
+        for p in b.paras {
+            let at = p.from
+            while at < p.to {
+                let next = helm.advance.next(d.text, at)
+                let r = helm.layout.cover(d, blocks, at, next)
+                // A space a line is broken at is on none.
+                if r.len() == 1 && r[0].w > 1.0 && d.text.byte(at) != '\n' {
+                    let y = r[0].y + r[0].h / 2.0
+                    assert helm.layout.place(d, blocks, r[0].x + 0.4, y) == at
+                    assert helm.layout.place(d, blocks, r[0].x + r[0].w - 0.4, y) == next || r[0].w < 2.0
+                    seen += 1
+                }
+                at = next
+            }
+        }
+    }
+    assert seen > 100
+    assert helm.layout.place(d, blocks, 0.0, -5.0) == 0 && helm.layout.place(d, blocks, 0.0, 9999.0) == d.text.len()
+}
+
+test "a range covers a rectangle per line, an empty line a sliver" {
+    let d = md("```\none\n\ntwo\n```")
+    let r = helm.layout.cover(d, helm.layout.stack(d, 300.0, LOOK, 1000.0, { s => none(s) }), 1, d.text.len())
+    assert r.len() == 3 && r[1].w == 4.0 && r[0].x > r[2].x && r[1].y == r[0].y + 20.0
+}
+
+test "a table shares its room by what its cells need" {
+    let d = md("| A | B |\n| - | -: |\n| x | y |")
+    let l = helm.layout.block(d, d.blocks[0], 400.0, LOOK, .None)
+    assert l.rows.len() == 2 && l.frame.w == 400.0
+    // The second column is to the right.
+    assert (l.words[3].x + l.words[3].w - 390.0).abs() < 1.0
+    let long = md("| Key | What it does |\n| - | - |\n| path | A long description that has to go over several lines of its cell |")
+    let t = helm.layout.block(long, long.blocks[0], 220.0, LOOK, .None)
+    // The short column keeps its word whole.
+    assert t.areas[2].end - t.areas[2].first == 1 && t.areas[3].end - t.areas[3].first > 2
+    for w in t.words { assert w.x + w.w <= 220.0 }
+    // A press low in the short cell is in it.
+    assert t.nearest(long.text, 12.0, t.h - 3.0) is .Some(at) && at >= long.blocks[0].paras[2].from && at <= long.blocks[0].paras[2].to
+}
+
+test "a diff's code stands past its numbers, and wraps under itself" {
+    let d = helm.doc.Doc.diff("d", " let a = 1;\n-let b = 2; // and a comment too long for its line\n", "x.rs", 1, 1)
+    let l = helm.layout.block(d, d.blocks[0], 330.0, LOOK, .None)
+    let x = helm.layout.DIFF_CODE
+    assert l.words[0].x == x + 14.0
+    let sign = l.words.find_index { w => d.text[w.from..w.to] == "-" } ?? 0
+    assert l.words[sign].x == x && l.words[sign + 1].x == x + 14.0
+    assert l.lines.len() == 3 && l.words[l.lines[2].first].x == x + 14.0
+}
+
+test "blocks stand apart as Rune's do" {
+    let d = md("p\n\n## h\n\np\n\n- a\n- b\n  - c\n\n1. n\n\np\n\n```\nx\n```\n\n| a |\n| - |\n| b |")
+    let gaps = [helm.layout.gap(d, i) for i in 0..d.blocks.len()]
+    assert gaps == [0.0f32, 24.0, 10.0, 12.0, 4.0, 4.0, 12.0, 12.0, 12.0, 24.0]
+}
+
+test "a picture and a wide diagram shrink to the room" {
+    let d = md("![x](a.png)\n\n```mermaid\nflowchart LR\n  a[A long first label] --> b[A long second label] --> c[A third]\n```")
+    let l = helm.layout.stack(d, 200.0, LOOK, 10000.0, { _s => .Some(helm.layout.Size { w: 400.0, h: 100.0 }) })
+    assert l[0].laid.frame.w == 200.0 && l[0].laid.h == 50.0
+    assert l[1].laid.frame.w == 200.0
+    assert d.blocks[1].kind is .Diagram { scene, .. } && scene.width > 176.0 && l[1].laid.h - 24.0 < scene.height
+}

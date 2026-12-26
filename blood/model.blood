@@ -43,6 +43,10 @@ namespace helm
 
 @derive(std.Json) pub struct Args { command: str = "", path: str = "", pattern: str = "" }
 @derive(std.Json) pub struct ToolCall { id: str, name: str, args: Args }
+/// What it ran, as one line.
+pub fn ToolCall.line(c: ToolCall) -> str {
+    if c.name == "bash" { "$ ${c.args.command}" } else if c.args.pattern.is_empty() { "${c.name} ${c.args.path}" } else { "${c.name} ${c.args.pattern} in ${c.args.path}" }
+}
 @derive(std.Json) pub struct Usage { input: u64 = 0, output: u64 = 0, @std.Json(rename: "costUsd") cost_usd: f64 = 0.0 }
 @derive(std.Json) pub struct Entry {
     @std.Json(rename_all: "camelCase") entry_id: str

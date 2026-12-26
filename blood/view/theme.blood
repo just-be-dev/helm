@@ -72,6 +72,22 @@ pub const NUMBER: Ink = Ink { dark: 0xf6b683, light: 0x934f00 }
 pub const TYPE: Ink = Ink { dark: 0x6edada, light: 0x007778 }
 pub const FUNC: Ink = Ink { dark: 0x9ac9ff, light: 0x2e64a6 }
 pub const PROPERTY: Ink = Ink { dark: 0xffabb1, light: 0x9c424d }
+pub const COMMENT: Ink = Ink { dark: 0x9e9e9e, light: 0x8a8a8a }
+pub const OPERATOR: Ink = Ink { dark: 0xd8d8d8, light: 0x3d3d3d }
+/// A diff's changed words, on their line's ground.
+pub const ADD_WORD: Ink = Ink { dark: 0x2a5827, light: 0xb8e9c1 }
+pub const DEL_WORD: Ink = Ink { dark: 0x6b2a2b, light: 0xf2bbb7 }
+
+/// A diagram's lines and arrowheads.
+pub const LINE: Ink = Ink { dark: 0x888888, light: 0x8a8a8a }
+
+/// The ground of a commented passage, and of the current one with its edge; then of find's matches.
+pub const MARK: Ink = Ink { dark: 0x4a3c26, light: 0xfbe7ae }
+pub const MARK_NOW: Ink = Ink { dark: 0x6b5634, light: 0xffd491 }
+pub const MARK_NOW_EDGE: Ink = Ink { dark: 0xffca76, light: 0xc97f00 }
+pub const FOUND: Ink = Ink { dark: 0x473748, light: 0xfdedfe }
+pub const FOUND_NOW: Ink = Ink { dark: 0xa87f9b, light: 0xfad7fd }
+pub const FOUND_NOW_EDGE: Ink = Ink { dark: 0xfabbff, light: 0xf39cf9 }
 
 /// The allowance meter's dots, and the working square's.
 pub const METER: Ink = Ink { dark: 0x7f98df, light: 0x5f7af7 }
@@ -114,6 +130,9 @@ pub fn veil<M>(v: ui.View<M>, pressed: bool) -> ui.Color {
     else { ui.Color.from_rgb(0xffffff, if pressed { 0.032 } else { 0.018 }) }
 }
 
+/// Under inline code, on whatever ground its text has.
+pub fn code_ground<M>(v: ui.View<M>) -> ui.Color { if is_light(v) { ui.Color.from_rgb(0x000000, 0.13) } else { ui.Color.from_rgb(0xffffff, 0.015) } }
+
 /// A button's ground at rest, under the pointer, and pressed or reached with the keyboard.
 pub fn ghost<M>(v: ui.View<M>, base: ui.Style) -> ui.Style {
     ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(veil(v, false)), pressed_bg: .Some(veil(v, true)), ..base }
@@ -124,10 +143,11 @@ pub const MEDIUM: u8 = 17
 pub const SEMIBOLD: u8 = 18
 pub const MONO: u8 = 19
 pub const MONO_MEDIUM: u8 = 20
+pub const ITALIC: u8 = 21
 
-pub const FONTS: [(u8, str); 5] = [
+pub const FONTS: [(u8, str); 6] = [
     (REGULAR, "fonts/Inter-Regular.ttf"), (MEDIUM, "fonts/Inter-Medium.ttf"), (SEMIBOLD, "fonts/Inter-SemiBold.ttf"),
-    (MONO, "fonts/IBMPlexMono-Regular.ttf"), (MONO_MEDIUM, "fonts/IBMPlexMono-Medium.ttf"),
+    (MONO, "fonts/IBMPlexMono-Regular.ttf"), (MONO_MEDIUM, "fonts/IBMPlexMono-Medium.ttf"), (ITALIC, "fonts/Inter-Italic.otf"),
 ]
 
 /// A size of text with the line it sits on, in points.

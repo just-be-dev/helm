@@ -80,17 +80,11 @@ fn talk_card(s: helm.State, mut v: ui.View<helm.Msg>, i: u64, t: helm.Talk, w: f
                     let _ = tag(mut v, "t", "${t.agent} is working…", 200.0, SMALL, FAINT)
                 }
             } else if open {
-                markdown(mut v, "md", t.reply, inner - 24.0, Look {})
+                text(s, mut v, "md", t.key, inner - 24.0, helm.layout.Look {})
             } else {
-                let (head, rest) = helm.headline(t.reply)
-                let hp = Para {}
-                hp.push(head, .Plain)
-                rich(mut v, "h", hp, inner - 24.0, Look { ty: Type { lh: 24.0, ..PROSE_MEDIUM } })
-                if !rest.is_empty() {
-                    let rp = Para {}
-                    rp.push(rest, .Plain)
-                    rich(mut v, "r", rp, inner - 24.0, Look { ty: UI, rgb: BODY })
-                }
+                let (_, rest) = helm.headline(t.reply)
+                text(s, mut v, "h", "head ${t.key}", inner - 24.0, helm.layout.Look { lh: 24.0, face: MEDIUM, ..helm.layout.Look {} })
+                if !rest.is_empty() { text(s, mut v, "r", "rest ${t.key}", inner - 24.0, helm.layout.Look { shade: .Body, ..helm.layout.COMPACT }) }
                 let ids = threads(t.reply)
                 if !ids.is_empty() {
                     v.row("chips", ui.Box { gap: 6.0, pad: ui.Insets { top: 4.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>

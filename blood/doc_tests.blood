@@ -1,0 +1,139 @@
+namespace helm.doc_tests
+
+fn md(src: str) -> helm.doc.Doc { helm.doc.Doc.markdown("d", src) }
+
+/// The runs of a paragraph as words with what they are, plain ones bare.
+fn runs(d: helm.doc.Doc, b: u64, p: u64) -> str {
+    let (out, at) = ("", d.blocks[b].paras[p].from)
+    for r in d.blocks[b].paras[p].runs {
+        let marks = ""
+        if r.ink.strong { marks.push("b") }
+        if r.ink.em { marks.push("i") }
+        if r.ink.strike { marks.push("s") }
+        if r.ink.tone == .Code { marks.push("c") }
+        if r.ink.link > 0 { marks.push("<${d.link(r.ink.link)}>") }
+        out.push(if marks.is_empty() { d.text[at..r.end].clone() } else { "{$marks ${d.text[at..r.end]}}" })
+        at = r.end
+    }
+    out
+}
+
+test "the text is what copying the whole gives" {
+    let cases = [
+        ("Hello **world** and [link](https://x.dev/a).\n\n- alpha\n- beta\n\n```\nfn main() {}\n```\n", "Hello world and link.\n\n- alpha\n- beta\n\nfn main() {}"),
+        ("# Title\n\nWords\nover lines", "Title\n\nWords over lines"),
+        ("one  \ntwo\\\nthree", "one\ntwo\nthree"),
+        ("3) a\n4) b", "3. a\n4. b"),
+        ("- [x] done\n- [ ] open", "- [x] done\n- [ ] open"),
+        ("- a\n  - b\n    1. c\n- d", "- a\n  - b\n    1. c\n- d"),
+        ("- a\n\n  more of a\n- b", "- a\n\nmore of a\n\n- b"),
+        ("> quoted\n>\n> twice", "quoted\n\ntwice"),
+        ("before\n\n| A | B |\n| - | - |\n| 1 | `x` |\n| 2 |\n\nafter", "before\n\nA\tB\n1\tx\n2\t\n\nafter"),
+        ("a\n\n---\n\nb", "a\n\nb"),
+        ("```rs\nlet a;\n\nlet b;\n```", "let a;\n\nlet b;"),
+        ("&amp; \\* `a  b`", "& * a  b"),
+        ("-\n- b", "- \n- b"),
+    ]
+    for (src, text) in cases { assert md(src).text == text }
+}
+
+test "styles, links and bare addresses are runs" {
+    let cases = [
+        ("a **b *c* d** ~~e~~ `f`", "a {b b }{bi c}{b  d} {s e} {c f}"),
+        ("[a `b`](https://x.dev) z", "{<https://x.dev> a }{c<https://x.dev> b} z"),
+        ("see https://x.dev/a, www.x.dev or <me@x.dev>", "see {<https://x.dev/a> https://x.dev/a}, {<http://www.x.dev> www.x.dev} or {<mailto:me@x.dev> me@x.dev}"),
+        ("Read helm://artifact/board/plan?v=2. `helm://no`", "Read {<helm://artifact/board/plan?v=2> helm://artifact/board/plan?v=2}. {c helm://no}"),
+        ("**helm://review/b-1** [x](helm://review/b-2)", "{b<helm://review/b-1> helm://review/b-1} {<helm://review/b-2> x}"),
+        ("a<br>b <i>c</i>", "a\nb c"),
+        ("words ![a picture](x.png) words", "words a picture words"),
+    ]
+    for (src, want) in cases { assert runs(md(src), 0, 0) == want }
+}
+
+test "blocks say what they are and stand in" {
+    let d = md("> - a\n>   > b\n\n## H\n\n![alt](a/b.png)\n\n| l | r |\n| :- | -: |\n| 1 | 2 |\n\n***\n\n1. x\n\n2. y")
+    assert d.blocks[0].frames.len() == 2 && d.blocks[0].frames[0] == .Quote && d.blocks[0].frames[1] == .List && d.blocks[0].marker == .Bullet
+    assert d.blocks[1].frames.len() == 3 && d.blocks[1].marker == .None
+    assert d.blocks[2].kind is .Heading(2) && d.blocks[2].frames.is_empty()
+    assert d.blocks[3].kind is .Image { src: "a/b.png", alt: "alt" }
+    assert d.blocks[4].kind is .Table { aligns } && aligns.len() == 2 && aligns[1] is .Right
+    assert d.blocks[4].paras.len() == 4
+    assert d.blocks[5].kind is .Rule
+    assert d.blocks[6].marker == .Number(1) && d.blocks[7].marker == .Number(2) && !d.blocks[7].tight
+}
+
+test "code takes its language's colours" {
+    let d = md("```rust\nlet a = \"x\"; // y\n```")
+    let tones = [r.ink.tone for r in d.blocks[0].paras[0].runs]
+    assert tones[0] == .Keyword && tones.contains(.Str) && tones[tones.len() - 1] == .Comment
+}
+
+test "a diagram that parses is laid out, one that doesn't keeps its source" {
+    let d = md("```mermaid\nflowchart LR\n  a[Start] --> b[End]\n```\n\n```mermaid\nflowchart LR\n  a[\n```\n\n```mermaid\nerDiagram\n```")
+    assert d.blocks[0].kind is .Diagram { scene, .. } && scene.nodes.len() == 2 && scene.labels.len() == 2
+    assert d.blocks[1].kind is .Broken { why } && why.starts_with("Line 2")
+    assert d.text[d.blocks[1].paras[0].from..d.blocks[1].paras[0].to] == "flowchart LR\n  a["
+    assert d.blocks[2].kind is .Broken { why: "Helm doesn't draw \"erDiagram\" diagrams" }
+}
+
+test "copying a whole item keeps its marker, a part of one doesn't" {
+    let d = md("1. First\n2. Second")
+    assert d.text == "1. First\n2. Second"
+    let (a, b) = (d.blocks[0].paras[0].clone(), d.blocks[1].paras[0].clone())
+    assert d.copied(a.from, a.to) == "1. First"
+    assert d.copied(a.from, a.from + 3) == "Fir"
+    assert d.copied(a.from + 1, b.to) == "irst\n2. Second"
+    assert d.copied(b.from, b.to) == "2. Second"
+}
+
+test "places go to the source and back" {
+    let src = "# A &amp; B\n\n- one **two** `three`\n\n| x |\n| - |\n| y |\n\n```\nfn a\nfn b\n```"
+    let d = md(src)
+    for word in ["two", "three", "y", "fn b", "one"] {
+        let at = d.text.find(word) ?? 999
+        assert d.source(at, at + word.len()) is .Some(s) && src[s.start..s.end] == word
+        assert d.drawn(src.find(word) ?? 999, (src.find(word) ?? 999) + word.len()) is .Some((a, b)) && a == at && b == at + word.len()
+    }
+    // Across styles, from the first character's place to the last one's.
+    let at = d.text.find("one") ?? 999
+    assert d.source(at, at + 13) is .Some(s) && src[s.start..s.end] == "one **two** `three"
+    // An entity is one place.
+    let amp = d.text.find("&") ?? 999
+    assert d.source(amp, amp + 1) is .Some(s) && src[s.start..s.end] == "&amp;"
+    // Marks alone draw nothing.
+    assert d.drawn(0, 1) is .None
+}
+
+test "find's matches in the source are the same words drawn" {
+    let src = "The **load**\nevent, `load` and a [load event](x)"
+    let d = md(src)
+    let found = helm.markdown_places.find(src, "load event", false)
+    let drawn = [d.drawn(m[0].start, m[m.len() - 1].end) for m in found]
+    assert drawn.len() == 2
+    for r in drawn { assert r is .Some((a, b)) && d.text[a..b] is "load event" }
+}
+
+test "a growing document is what reading it whole gives, its settled blocks unchanged" {
+    let src = "Intro *a* https://x.dev\n\n- one\n- two\n\n  more\n\n1. x\n\n> q\n> r\n\nSetext\n---\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```rs\nlet a = 1;\n\nlet b;\n```\n\n    indented\n\n[l] end\n\n[l]: https://y.dev\n"
+    let d = md("")
+    let at: u64 = 0
+    while at < src.len() {
+        at = std.num.min(at + 1, src.len())
+        let first = if d.blocks.len() > 1 { d.blocks[0].hash } else { 0 }
+        d.grow(src[0..at].clone())
+        let whole = md(src[0..at].clone())
+        assert d.text == whole.text && d.blocks.len() == whole.blocks.len()
+        for i in 0..d.blocks.len() { assert d.blocks[i].hash == whole.blocks[i].hash }
+        assert first == 0 || d.blocks[0].hash == first
+    }
+    assert d.links.contains("https://y.dev")
+    // Something else altogether.
+    d.grow("new")
+    assert d.text == "new" && d.blocks.len() == 1
+}
+
+test "a plain text keeps its lines" {
+    let d = helm.doc.Doc.plain("p", "a\n\nb *c*")
+    assert d.text == "a\n\nb *c*" && d.blocks.len() == 1
+    assert helm.doc.Doc.plain("p", "").text.is_empty()
+}

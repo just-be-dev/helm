@@ -35,19 +35,26 @@ pub fn inlines(batch: md.Batch, mut inl: md.Inlines, i: u64) -> Vec<Vec<Token>> 
     match batch.events[i] {
         .Para { text, .. } | .Heading { text, .. } => [tokens(batch, mut inl, text, false)]
         .Table { text, layout } => {
-            let out = [tokens(batch, mut inl, within(text, batch.columns[c].cell), true) for c in layout.start..layout.end]
-            let at = text.start + layout.body
-            while at < text.end {
-                let end = std.bytes.find_byte(batch.text, at, text.end, '\n')
-                let cells: Vec<md.Span> = []
-                md.split_table_row(batch.text[at..end], mut cells)
-                for cell in cells { out.push(tokens(batch, mut inl, within(md.Span { start: at, end }, cell), true)) }
-                at = end + 1
-            }
+            let out: Vec<Vec<Token>> = []
+            for row in move rows(batch, mut inl, text, layout) { for cell in move row { out.push(move cell) } }
             out
         }
         _ => []
     }
+}
+
+/// The tokens of a table's cells, row by row, the header first.
+pub fn rows(batch: md.Batch, mut inl: md.Inlines, text: md.Span, layout: md.TableLayout) -> Vec<Vec<Vec<Token>>> {
+    let out: Vec<Vec<Vec<Token>>> = [[tokens(batch, mut inl, within(text, batch.columns[c].cell), true) for c in layout.start..layout.end]]
+    let at = text.start + layout.body
+    while at < text.end {
+        let end = std.bytes.find_byte(batch.text, at, text.end, '\n')
+        let cells: Vec<md.Span> = []
+        md.split_table_row(batch.text[at..end], mut cells)
+        out.push([tokens(batch, mut inl, within(md.Span { start: at, end }, cell), true) for cell in cells])
+        at = end + 1
+    }
+    out
 }
 
 priv fn within(outer: md.Span, inner: md.Span) -> md.Span { md.Span { start: outer.start + inner.start, end: outer.start + inner.end } }

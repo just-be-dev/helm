@@ -1,0 +1,468 @@
+/// Where the words of a document (`helm.doc`) stand at a width, block by block: what
+/// `helm.view.document` paints, and what a press, a selection and a highlight are looked up in.
+/// Nothing here asks the window anything (`helm.advance`), so the same layout is made again when
+/// it is needed instead of being kept.
+///
+/// The sizes and spaces are Rune Kit's `MarkdownStyle::from_kit` with Helm's fonts.
+namespace helm.layout
+
+/// The theme's text colours, by name.
+@derive(Copy, Eq, Show) pub enum Shade { Strong, Body, Muted, Faint, Danger }
+
+/// How a document's paragraphs look. Its headings and code follow from it.
+@derive(Copy, Eq, Show) pub struct Look {
+    pub size: f32 = 14.0
+    /// From one line to the next.
+    pub lh: f32 = 22.4
+    pub face: u8 = helm.view.REGULAR
+    pub shade: Shade = .Strong
+}
+
+/// Markdown at the size of the rest of the app: a note, a comment, a card's context.
+pub const COMPACT: Look = Look { size: 13.0, lh: 20.0 }
+/// A command, its output.
+pub const OUTPUT: Look = Look { size: 11.0, lh: 16.0, face: helm.view.MONO }
+
+/// How far inline code's ground reaches past its text on each side.
+pub const CODE_PAD: f32 = 3.5
+/// Around a code block's text, and a diagram.
+pub const BLOCK_PAD: f32 = 12.0
+/// On a code block's right, where its copy button stands.
+priv const COPY_ROOM: f32 = 32.0
+pub const CELL_X: f32 = 10.0
+pub const CELL_Y: f32 = 6.0
+/// What a list and a quote move their blocks by.
+pub const LIST: f32 = 32.0
+pub const QUOTE: f32 = 14.0
+/// A diff's columns: two line numbers and the sign, with their gaps, before its code.
+pub const NUMBER: f32 = 34.0
+pub const DIFF_CODE: f32 = 6.0 + NUMBER + 4.0 + NUMBER + 4.0
+
+/// A piece of text without a space in it, in one style, on one line.
+@derive(Copy, Eq, Show) pub struct Word {
+    pub x: f32
+    pub w: f32
+    pub from: u64
+    pub to: u64
+    pub ink: helm.doc.Ink
+    /// Which of its paragraph's runs it is of: a ground or an underline goes on to the next word of it.
+    pub run: u64
+}
+
+/// The text `from..to` on one line, without the space it was broken at. `words[first..end]` are on it.
+@derive(Copy, Eq, Show) pub struct Line { pub x: f32, pub y: f32, pub h: f32, pub from: u64, pub to: u64, pub first: u64, pub end: u64 }
+
+/// Where a paragraph is: `lines[first..end]` are its.
+@derive(Copy) pub struct Area { pub at: ui.Rect, pub first: u64, pub end: u64, pub look: Look }
+
+/// A block laid out, from its own top left.
+pub struct Laid {
+    pub h: f32 = 0.0
+    pub areas: Vec<Area> = []
+    pub lines: Vec<Line> = []
+    pub words: Vec<Word> = []
+    /// Its frame: a code block's, a table's, a picture's, a diagram's.
+    pub frame: ui.Rect = ui.Rect.zero()
+    /// A table's rows, by their bottoms.
+    pub rows: Vec<f32> = []
+    /// Whether a diff has its lines' numbers.
+    pub numbered: bool = false
+}
+
+/// The size of a picture that has arrived, in points.
+@derive(Copy) pub struct Size { pub w: f32, pub h: f32 }
+
+// ---------------------------------------------------------------- blocks
+
+/// How the text of `b` looks in a document of `base`.
+pub fn look_of(b: helm.doc.Block, base: Look) -> Look {
+    match b.kind {
+        .Heading(1) => Look { size: 17.0, lh: 24.0, face: helm.view.SEMIBOLD, ..base }
+        .Heading(2) => Look { size: 15.0, lh: 24.0, face: helm.view.SEMIBOLD, ..base }
+        .Heading(3) => Look { size: 13.0, lh: 20.0, face: helm.view.SEMIBOLD, ..base }
+        .Heading(_) => Look { size: 13.0, lh: 20.0, face: helm.view.SEMIBOLD, shade: .Muted }
+        .Code { .. } | .Broken { .. } => Look { size: 13.0, lh: 20.0, face: helm.view.MONO, shade: .Strong }
+        .Diff { .. } if base.face != helm.view.MONO => Look { size: 13.0, lh: 18.0, face: helm.view.MONO, shade: .Strong }
+        _ => base
+    }
+}
+
+/// Lays `b` out in `w` points. `picture`: the size of the image it shows, once that has arrived.
+pub fn block(d: helm.doc.Doc, b: helm.doc.Block, w: f32, base: Look, picture: Option<Size>) -> Laid {
+    let out = Laid {}
+    let left: f32 = 0.0
+    for f in b.frames { left += if f == .List { LIST } else { QUOTE } }
+    let (room, look) = (std.f32.max(w - left, 40.0), look_of(b, base))
+    match b.kind {
+        .Text | .Heading(_) => out.h = out.paragraph(d.text, b.paras[0], left, 0.0, room, look, 0.0)
+        .Code { .. } => out.h = out.paragraph(d.text, b.paras[0], left + BLOCK_PAD, BLOCK_PAD, room - BLOCK_PAD - COPY_ROOM, look, 0.0) + BLOCK_PAD
+        // Its reason is a line above the source.
+        .Broken { .. } => out.h = out.paragraph(d.text, b.paras[0], left + BLOCK_PAD, BLOCK_PAD + 24.0, room - BLOCK_PAD * 2.0, look, 0.0) + BLOCK_PAD
+        .Diff { rows } => {
+            // Among a transcript's output there is no room for its lines' numbers.
+            out.numbered = base.face != helm.view.MONO && rows.any { r => r.old > 0 || r.new > 0 }
+            let x = left + (if out.numbered { DIFF_CODE } else { 10.0 })
+            // The sign stands apart from the code, whose further lines start under its first.
+            out.h = out.paragraph(d.text, b.paras[0], x, 4.0, left + room - x - 6.0, look, if out.numbered { 14.0 } else { look.size * 0.6 }) + 4.0
+        }
+        .Table { aligns } => out.table(d.text, b.paras, aligns, left, room, look)
+        .Rule => out.h = 1.0
+        .Image { .. } => {
+            let (iw, ih) = if picture is .Some(p) { (p.w, p.h) } else { (room, 120.0f32) }
+            let k = std.f32.min(1.0, room / std.f32.max(iw, 1.0))
+            out.frame = ui.Rect.new(left, 0.0, iw * k, ih * k)
+            out.h = ih * k
+        }
+        .Diagram { scene, .. } => {
+            let k = std.f32.min(1.0, (room - BLOCK_PAD * 2.0) / std.f32.max(scene.width, 1.0))
+            out.h = scene.height * k + BLOCK_PAD * 2.0
+        }
+    }
+    if b.kind is .Code { .. } | .Broken { .. } | .Diff { .. } | .Diagram { .. } | .Rule { out.frame = ui.Rect.new(left, 0.0, room, out.h) }
+    out
+}
+
+/// The space between block `i` and the one before it.
+pub fn gap(d: helm.doc.Doc, i: u64) -> f32 {
+    if i == 0 { return 0.0 }
+    let a = d.blocks[i - 1]
+    let b = d.blocks[i]
+    let shared = std.num.min(a.frames.len(), b.frames.len() - b.begins)
+    let (after, before) = (around(a, shared).1, around(b, shared).0)
+    // A list's items stand close, and so does a list in an item.
+    if shared > 0 && b.frames[shared - 1] == .List && b.marker != .None { return if b.tight { 4.0 } else { 12.0 } }
+    std.f32.max(after, before)
+}
+
+/// The space above and below a block, or the list or quote it is in past the `shared` first.
+priv fn around(b: helm.doc.Block, shared: u64) -> (f32, f32) {
+    if b.frames.len() > shared { return if b.frames[shared] == .List { (8.0, 12.0) } else { (16.0, 16.0) } }
+    match b.kind {
+        .Text => (0.0, 12.0)
+        .Heading(1) => (28.0, 12.0)
+        .Heading(2) => (24.0, 10.0)
+        .Heading(_) => (20.0, 8.0)
+        .Table { .. } => (12.0, 16.0)
+        .Code { .. } | .Broken { .. } | .Diff { .. } | .Diagram { .. } => (12.0, 24.0)
+        .Rule => (32.0, 32.0)
+        .Image { .. } => (24.0, 24.0)
+    }
+}
+
+// ---------------------------------------------------------------- tables
+
+/// Its columns are as wide as their widest cell where that fits, sharing what is left; else each
+/// gives up space in proportion to what it has over its longest word.
+fn Laid.table(mut l: Laid, text: str, cells: Vec<helm.doc.Para>, aligns: Vec<md.Align>, left: f32, w: f32, look: Look) {
+    let n = aligns.len()
+    let (natural, least): (Vec<f32>, Vec<f32>) = ([CELL_X * 2.0 for _a in aligns], [CELL_X * 2.0 for _a in aligns])
+    for i in 0..cells.len() {
+        let (whole, word) = extent(text, cells[i], look)
+        natural[i % n] = std.f32.max(natural[i % n], std.f32.ceil(whole) + 1.0 + CELL_X * 2.0)
+        least[i % n] = std.f32.max(least[i % n], std.f32.ceil(std.f32.min(word, 240.0)) + 1.0 + CELL_X * 2.0)
+    }
+    let (all, low): (f32, f32) = (0.0, 0.0)
+    for i in 0..n { all += natural[i]; low += least[i] }
+    let widths = [0.0f32 for _a in aligns]
+    for i in 0..n {
+        widths[i] = if all <= w { natural[i] * w / all }
+            else if low >= w { least[i] * w / low }
+            else { least[i] + (natural[i] - least[i]) * (w - low) / (all - low) }
+    }
+    let y: f32 = 0.0
+    for r in 0..cells.len() / n {
+        let (x, bottom, first) = (left, y, l.areas.len())
+        for c in 0..n {
+            let p = cells[r * n + c]
+            let from = l.lines.len()
+            bottom = std.f32.max(bottom, l.paragraph(text, p, x + CELL_X, y + CELL_Y, widths[c] - CELL_X * 2.0, look, 0.0) + CELL_Y)
+            l.align(from, aligns[c], widths[c] - CELL_X * 2.0)
+            x += widths[c]
+        }
+        // A press beside a short cell is on it.
+        x = left
+        for c in 0..n {
+            l.areas[first + c].at = ui.Rect.new(x, y, widths[c], bottom - y)
+            x += widths[c]
+        }
+        y = bottom
+        l.rows.push(y)
+    }
+    l.frame = ui.Rect.new(left, 0.0, w, y)
+    l.h = y
+}
+
+/// How wide a cell is on one line, and its longest word.
+priv fn extent(text: str, p: helm.doc.Para, look: Look) -> (f32, f32) {
+    let l = Laid {}
+    let _ = l.paragraph(text, p, 0.0, 0.0, 100000.0, look, 0.0)
+    let (whole, word): (f32, f32) = (0.0, 0.0)
+    for w in l.words { whole = std.f32.max(whole, w.x + w.w + pad(w.ink)); word = std.f32.max(word, w.w + pad(w.ink) * 2.0) }
+    (whole, word)
+}
+
+fn Laid.align(mut l: Laid, from: u64, a: md.Align, w: f32) {
+    if a is .None | .Left { return }
+    for i in from..l.lines.len() {
+        let line = l.lines[i]
+        if line.end == line.first { continue }
+        let last = l.words[line.end - 1]
+        let shift = (w - (last.x + last.w - line.x)) * (if a is .Right { 1.0 } else { 0.5 })
+        for k in line.first..line.end { l.words[k].x += shift }
+        l.lines[i].x += shift
+    }
+}
+
+// ---------------------------------------------------------------- paragraphs
+
+priv fn pad(ink: helm.doc.Ink) -> f32 { if ink.tone == .Code { CODE_PAD } else { 0.0 } }
+
+/// The font a word is in, and its size.
+pub fn font(look: Look, ink: helm.doc.Ink) -> (u8, f32) {
+    let mono = look.face is helm.view.MONO | helm.view.MONO_MEDIUM
+    if mono { return (look.face, look.size) }
+    if ink.tone == .Code { return (helm.view.MONO, look.size * 0.9) }
+    if ink.strong { return (helm.view.SEMIBOLD, look.size) }
+    (if ink.em { helm.view.ITALIC } else { look.face }, look.size)
+}
+
+priv fn width(text: str, look: Look, ink: helm.doc.Ink) -> f32 {
+    let (face, size) = font(look, ink)
+    helm.advance.width(text, face, size)
+}
+
+/// Lays a paragraph's words on lines from `x`, `y` in `w` points and returns where it ends. `hang`
+/// is for a diff: the first character of its every line stands alone, and the rest that far past it.
+fn Laid.paragraph(mut l: Laid, text: str, p: helm.doc.Para, x: f32, y: f32, w: f32, look: Look, hang: f32) -> f32 {
+    let first = l.lines.len()
+    let line = Line { x, y: y - look.lh, h: look.lh, from: p.from, to: p.from, first: 0, end: 0 }.below(p.from, l.words.len())
+    // `pen`: how far the line has come. `sign`: a diff's next character is its sign.
+    let (at, run, pen, sign) = (p.from, 0u64, 0.0f32, hang > 0.0)
+    while at < p.to {
+        while p.runs[run].end <= at { run += 1 }
+        let c = text.byte(at)
+        if c == '\n' {
+            l.lines.push(line)
+            at += 1
+            line = line.below(at, l.words.len())
+            pen = 0.0
+            sign = hang > 0.0
+            continue
+        }
+        if sign {
+            if c != ' ' { l.word(mut line, Word { x, w: width(text[at..at + 1], look, p.runs[run].ink), from: at, to: at + 1, ink: p.runs[run].ink, run }) }
+            at += 1
+            line.to = at
+            pen = hang
+            sign = false
+            continue
+        }
+        if c is ' ' | '\t' {
+            let space = width(" ", look, p.runs[run].ink)
+            // A tab goes to the next fourth column.
+            pen = if c == ' ' { pen + space } else { hang + (std.f32.floor((pen - hang) / (space * 4.0) + 0.01) + 1.0) * space * 4.0 }
+            at += 1
+            // The space a line is broken at isn't on it.
+            if at == p.to || text.byte(at) == '\n' { line.to = at }
+            continue
+        }
+        let end = unbroken(text, at, p.to)
+        let need = needed(text, p, run, at, end, look)
+        if pen + need > w + 0.01 && line.end > line.first {
+            l.lines.push(line)
+            line = line.below(at, l.words.len())
+            pen = hang
+        }
+        // What is too long for a line of its own is broken anywhere.
+        let fits = pen + need <= w + 0.01
+        while at < end {
+            while p.runs[run].end <= at { run += 1 }
+            let (ink, to) = (p.runs[run].ink, std.num.min(end, p.runs[run].end))
+            if at == (if run > 0 { p.runs[run - 1].end } else { p.from }) { pen += pad(ink) }
+            if !fits {
+                to = fitting(text, at, to, w - pen, look, ink)
+                if to == at && line.end > line.first {
+                    l.lines.push(line)
+                    line = line.below(at, l.words.len())
+                    pen = hang
+                    continue
+                }
+                to = std.num.max(to, helm.advance.next(text, at))
+            }
+            let word = Word { x: x + pen, w: width(text[at..to], look, ink), from: at, to, ink, run }
+            l.word(mut line, word)
+            pen += word.w + (if to == p.runs[run].end { pad(ink) } else { 0.0 })
+            at = to
+        }
+    }
+    l.lines.push(line)
+    let bottom = line.y + look.lh
+    l.areas.push(Area { at: ui.Rect.new(x, y, w, bottom - y), first, end: l.lines.len(), look })
+    bottom
+}
+
+/// The empty line under this one, for the text from `at` on.
+priv fn Line.below(l: Line, at: u64, words: u64) -> Line { Line { y: l.y + l.h, from: at, to: at, first: words, end: words, ..l } }
+
+fn Laid.word(mut l: Laid, mut line: Line, w: Word) {
+    l.words.push(w)
+    line.to = w.to
+    line.end = l.words.len()
+}
+
+/// The end of the piece at `at` that stays on one line: up to a space, after a hyphen in a word, and
+/// at either side of an ideograph.
+priv fn unbroken(text: str, at: u64, to: u64) -> u64 {
+    let end = at
+    while end < to {
+        let c = text.byte(end)
+        if c is ' ' | '\n' | '\t' { return end }
+        let wide = c >= 0xe3 && text.decode_char(end).c >= 0x2e80
+        if wide && end > at { return end }
+        end = helm.advance.next(text, end)
+        if wide || c == '-' && end - 1 > at && end < to && std.text.is_ascii_alnum(text.byte(end)) && std.text.is_ascii_alnum(text.byte(end - 2)) { return end }
+    }
+    end
+}
+
+/// How much room `at..end` takes, with the grounds of the code in it.
+priv fn needed(text: str, p: helm.doc.Para, run: u64, at: u64, end: u64, look: Look) -> f32 {
+    let (w, r, from): (f32, u64, u64) = (0.0, run, at)
+    while from < end {
+        while p.runs[r].end <= from { r += 1 }
+        let to = std.num.min(end, p.runs[r].end)
+        w += width(text[from..to], look, p.runs[r].ink) + (if from > at { pad(p.runs[r].ink) } else { 0.0 }) + (if to == p.runs[r].end { pad(p.runs[r].ink) } else { 0.0 })
+        from = to
+    }
+    w
+}
+
+/// The end of what of `at..end` fits in `w` points.
+priv fn fitting(text: str, at: u64, end: u64, w: f32, look: Look, ink: helm.doc.Ink) -> u64 {
+    let (to, x): (u64, f32) = (at, 0.0)
+    while to < end {
+        let next = helm.advance.next(text, to)
+        x += width(text[to..next], look, ink)
+        if x > w { break }
+        to = next
+    }
+    to
+}
+
+// ---------------------------------------------------------------- looking up
+
+/// How far right the place `at` of a line is.
+fn Laid.x_of(l: Laid, text: str, look: Look, line: Line, at: u64) -> f32 {
+    let x = line.x
+    for i in line.first..line.end {
+        let w = l.words[i]
+        if at <= w.from { return if at < w.from && x > line.x { x } else { w.x } }
+        if at <= w.to { return w.x + width(text[w.from..at], look, w.ink) }
+        x = w.x + w.w
+    }
+    x
+}
+
+/// The place in the text nearest to the point `x`, `y` of the block; none in a block without text.
+pub fn Laid.nearest(l: Laid, text: str, x: f32, y: f32) -> Option<u64> {
+    if l.areas.is_empty() { return .None }
+    let (area, best) = (l.areas[0], std.f32.MAX)
+    for a in l.areas {
+        // Above or below first, then beside.
+        let off = std.f32.max(std.f32.max(a.at.y - y, y - a.at.bottom()), 0.0) * 1000.0 + std.f32.max(std.f32.max(a.at.x - x, x - a.at.right()), 0.0)
+        if off < best { best = off; area = a }
+    }
+    let line = l.lines[area.first]
+    for i in area.first..area.end { if l.lines[i].y <= y { line = l.lines[i] } }
+    let before = line.from
+    let edge = line.x
+    for i in line.first..line.end {
+        let w = l.words[i]
+        if x < w.x { return .Some(if x - edge < w.x - x { before } else { w.from }) }
+        if x < w.x + w.w {
+            let (at, pen) = (w.from, w.x)
+            while at < w.to {
+                let next = helm.advance.next(text, at)
+                let c = width(text[at..next], area.look, w.ink)
+                if x < pen + c / 2.0 { return .Some(at) }
+                pen += c
+                at = next
+            }
+            return .Some(w.to)
+        }
+        before = w.to
+        edge = w.x + w.w
+    }
+    .Some(line.to)
+}
+
+/// The word the point is on, or a gap between two of one link.
+pub fn Laid.word_at(l: Laid, x: f32, y: f32) -> Option<Word> {
+    for line in l.lines {
+        if y < line.y || y >= line.y + line.h { continue }
+        for i in line.first..line.end {
+            let w = l.words[i]
+            let more = i + 1 < line.end && l.words[i + 1].run == w.run
+            if x >= w.x && x < (if more { l.words[i + 1].x } else { w.x + w.w }) { return .Some(w) }
+        }
+    }
+    .None
+}
+
+/// What `from..to` of the text covers in the block, one rectangle per line.
+pub fn Laid.rects(l: Laid, text: str, from: u64, to: u64) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    for a in l.areas {
+        for i in a.first..a.end {
+            let line = l.lines[i]
+            if line.from >= to || line.to < from { continue }
+            let x = l.x_of(text, a.look, line, std.num.max(from, line.from))
+            let end = l.x_of(text, a.look, line, std.num.min(to, line.to))
+            // An empty line that the range goes over still shows.
+            if line.from == line.to && to > line.to { end = x + 4.0 }
+            if end > x { out.push(ui.Rect.new(x, line.y, end - x, line.h)) }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the whole document
+
+/// A block and how far down the document it starts.
+pub struct Stood { pub i: u64, pub y: f32, pub laid: Laid }
+
+/// The blocks of `d` down to the one at `until`, with their places.
+pub fn stack(d: helm.doc.Doc, w: f32, look: Look, until: f32, size: str -> Option<Size>) -> Vec<Stood> {
+    let (out, y): (Vec<Stood>, f32) = ([], 0.0)
+    for i in 0..d.blocks.len() {
+        y += gap(d, i)
+        if y > until && !out.is_empty() { break }
+        let b = d.blocks[i]
+        let laid = block(d, b, w, look, if b.kind is .Image { src, .. } { size(src) } else { .None })
+        let h = laid.h
+        out.push(Stood { i, y, laid })
+        y += h
+    }
+    out
+}
+
+/// The place in the document's text nearest to a point of it; above it the start, below it the end.
+pub fn place(d: helm.doc.Doc, blocks: Vec<Stood>, x: f32, y: f32) -> u64 {
+    if y < 0.0 || blocks.is_empty() { return 0 }
+    let last = blocks[blocks.len() - 1]
+    if last.i + 1 == d.blocks.len() && y > last.y + last.laid.h { return d.text.len() }
+    let at: Option<u64> = .None
+    for s in blocks {
+        // The space between two blocks is the upper one's.
+        if s.y > y && at is .Some(_) { break }
+        if s.laid.nearest(d.text, x, y - s.y) is .Some(here) { at = .Some(here) }
+    }
+    at ?? 0
+}
+
+/// What `from..to` covers of the document, one rectangle per line.
+pub fn cover(d: helm.doc.Doc, blocks: Vec<Stood>, from: u64, to: u64) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    for s in blocks { for r in s.laid.rects(d.text, from, to) { out.push(r.offset(0.0, s.y)) } }
+    out
+}
