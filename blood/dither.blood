@@ -1,0 +1,55 @@
+/// Ordered-dither (Bayer) dot fills, the look of the sidebar's pace bar and the charts of Costs (after
+/// tripwire.sh/dither-kit): squares of [DOT] points on a grid of [PITCH].
+///
+/// Each row repeats after four dots, so it is drawn as up to four dashed lines ([Dashes]) instead of a
+/// rectangle per dot.
+///
+/// Ported from `app/src/dither.rs`; `view/bars.blood` draws the lines.
+namespace helm.dither
+
+pub const PITCH: f32 = 2.0
+pub const DOT: f32 = 1.5
+/// The 4×4 thresholds, 0 to 15.
+const BAYER: [[u64; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
+/// The density of an unfilled track.
+const TRACK: f64 = 0.25
+
+/// The density above which the dot at column `x`, row `y` is on.
+fn threshold(x: u64, y: u64) -> f64 { (BAYER[y % 4][x % 4].to_f64() + 0.5) / 16.0 }
+
+/// Every fourth dot of a row, from column `from` up to `to`.
+@derive(Copy, Eq, Show) pub struct Dashes { pub row: u64, pub from: u64, pub to: u64, pub lit: bool }
+
+/// How many dots fit in `len` points, at least one.
+pub fn fit(len: f32) -> u64 { std.num.max((len / PITCH).to_u64(), 1) }
+
+/// The first column from `at` on that is `lane` in its four.
+fn first(at: u64, lane: u64) -> u64 { at + (lane + 4 - at % 4) % 4 }
+
+/// `rows` rows of `cols` dots: the first `share` (0 to 1) of the columns lit, from half dense at the start to solid at
+/// the edge, the rest a sparse track.
+pub fn bar(cols: u64, rows: u64, share: f64) -> Vec<Dashes> {
+    let lit = std.f64.round(std.f64.clamp(share, 0.0, 1.0) * cols.to_f64()).to_u64()
+    let out: Vec<Dashes> = []
+    for y in 0..rows {
+        for lane in 0..4u64 {
+            let t = threshold(lane, y)
+            // On where 0.5 + 0.5 (x + 1) / lit > t: from the start for a low threshold, else from there on.
+            let from = first(std.f64.max((2.0 * t - 1.0) * lit.to_f64(), 0.0).to_u64(), lane)
+            if from < lit { out.push(Dashes { row: y, from, to: lit, lit: true }) }
+            let from = first(lit, lane)
+            if TRACK > t && from < cols { out.push(Dashes { row: y, from, to: cols, lit: false }) }
+        }
+    }
+    out
+}
+
+/// A standing bar of `cols` by `rows` dots, half dense at the foot and solid at the top.
+pub fn column(cols: u64, rows: u64) -> Vec<Dashes> {
+    let out: Vec<Dashes> = []
+    for y in 0..rows {
+        let density = 0.5 + 0.5 * (rows - y).to_f64() / rows.to_f64()
+        for lane in 0..std.num.min(cols, 4) { if density > threshold(lane, y) { out.push(Dashes { row: y, from: lane, to: cols, lit: true }) } }
+    }
+    out
+}

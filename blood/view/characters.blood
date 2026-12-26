@@ -1,0 +1,87 @@
+/// The character creator, in an agent's settings and large in its gallery (`helm.characters`).
+namespace helm.view
+
+/// The section of an agent's settings.
+fn character_section(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    v.col("character", ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v =>
+        paragraph(mut v, "name", "Character", w, SMALL_MEDIUM, BODY)
+        if helm.avatar.Style.of(s) == .Letter { paragraph(mut v, "letters", helm.characters.LETTERS_NOTE, w, SMALL, FAINT) }
+        creator(s, mut v, true, w)
+    }
+}
+
+fn characters(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
+    page(mut v, w, 1000.0, 22.0) { mut v, w =>
+        v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            let _ = tag(mut v, "for", "Characters for", 200.0, PROSE_MEDIUM, STRONG)
+            dropdown(s, mut v, "agent", .Character, "Agent", 180.0, false)
+            v.space()
+            button(mut v, "back", helm.characters.back_label(s.characters), Button { kind: .Ghost }, .Characters(.Back))
+        }
+        creator(s, mut v, false, w)
+        v.col("gallery", ui.Box { gap: 18.0 }) { mut v =>
+            for x in helm.characters.gallery(helm.characters.shown_draft(s), s.digests) {
+                v.col(x.title, ui.Box { gap: 8.0 }) { mut v =>
+                    v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        let name = tag(mut v, "title", x.title, 120.0, SMALL_MEDIUM, STRONG)
+                        short(mut v, "hint", x.hint, w - name - 8.0, SMALL, FAINT)
+                    }
+                    let widths: Vec<f32> = [84.0f32 for _c in x.cells]
+                    spread(mut v, "cells", w, 4.0, 4.0, widths) { mut v, i => gallery_cell(mut v, x.cells[i]) }
+                }
+            }
+        }
+    }
+}
+
+fn gallery_cell(mut v: ui.View<helm.Msg>, c: helm.characters.Cell) {
+    v.stack(c.key, ui.Box { w: .Fixed(84.0), h: .Fixed(80.0) }) { mut v =>
+        let base = ui.Style { font: ui.Font.sized(0.0, REGULAR), pad: ui.Insets.zero(), radius: 10.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }
+        let st = if c.picked { ui.Style { bg: .Some(ink(v, RAISED_HOVER)), border: .Some(ink(v, EDGE_STRONG)), border_w: 1.0, ..base } } else { ui.Style { bg: .Some(ui.Color.clear()), ..base } }
+        v.button_box("action", c.caption, .Fill, .Fill, v.style(st), .Characters(c.press.clone()))
+        v.describe(if c.picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.col("face", ui.Box { h: .Fill, gap: 4.0, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            avatar(mut v, "face", c.spec, 48.0)
+            let _ = tag(mut v, "caption", c.caption, 76.0, SMALL, FAINT)
+        }
+    }
+}
+
+/// The preview, a dropdown per trait, and the buttons. `inline`, in an agent's settings: smaller, with Reroll and
+/// "Browse gallery…".
+fn creator(s: helm.App, mut v: ui.View<helm.Msg>, inline: bool, w: f32) {
+    let d = helm.characters.shown_draft(s)
+    let unsaved = d.unsaved(helm.characters.saved(s.digests, d.agent))
+    let (stage, size, wide): (f32, f32, f32) = if inline { (120.0, 88.0, 168.0) } else { (176.0, 128.0, 200.0) }
+    let right = w - stage - 24.0
+    v.row("creator", ui.Box { w: .Fixed(w), gap: 24.0, align: if inline { .Center } else { .Start } }) { mut v =>
+        v.col("left", ui.Box { w: .Fixed(stage), gap: 10.0, align: .Center }) { mut v =>
+            let st = v.style(ui.Style { radius: 14.0, bg: .Some(ink(v, STAGE)), border: .Some(ink(v, EDGE)), border_w: 1.0 })
+            v.row("stage", ui.Box { w: .Fixed(stage), h: .Fixed(stage), align: .Center, justify: .Center, style: st }) { mut v => avatar(mut v, "preview", d.preview(), size) }
+            labelled(mut v, "working", "Working") { mut v => mini_switch(mut v, "switch", "Working", d.working, false, .Characters(.Working)) }
+        }
+        v.col("right", ui.Box { w: .Fixed(right), gap: 14.0 }) { mut v =>
+            let widths: Vec<f32> = [wide for _k in helm.characters.KEYS]
+            spread(mut v, "traits", right, 12.0, 12.0, widths) { mut v, i =>
+                let key = helm.characters.KEYS[i]
+                let name = helm.characters.pick(key).name
+                v.col(key, ui.Box { w: .Fixed(wide), gap: 4.0 }) { mut v =>
+                    paragraph(mut v, "name", name, wide, SMALL, FAINT)
+                    dropdown(s, mut v, "pick", .Trait(key.clone()), name, wide, false)
+                }
+            }
+            v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                if inline { button(mut v, "reroll", "Reroll", Button { kind: .Outline }, .Characters(.Reroll)) }
+                button(mut v, "shuffle", "Shuffle colours", Button { kind: .Outline }, .Characters(.Shuffle))
+                button(mut v, "randomize", "Randomize", Button { kind: .Outline }, .Characters(.Randomize))
+                button(mut v, "save", if unsaved { "Save" } else { "Saved" }, Button { kind: .Submit, disabled: !unsaved }, .Characters(.Save))
+                let _ = tag(mut v, "seed", "seed ${d.seed}", 80.0, SMALL, FAINT)
+                if inline { v.space(); button(mut v, "browse", "Browse gallery…", Button { kind: .Ghost }, .Characters(.Open(d.agent.clone()))) }
+            }
+        }
+    }
+}
+
+/// What the character stands on.
+const STAGE: Ink = Ink { dark: 0x191919, light: 0xffffff }

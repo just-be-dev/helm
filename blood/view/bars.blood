@@ -1,0 +1,53 @@
+/// Bars of dots (`helm.dither`): the pace bars of the allowance, the shares and the chart of Costs.
+namespace helm.view
+
+/// The colours of subscriptions, roles and models, calm and distinct in both themes
+/// (`helm.allowance.PALETTE_N` of them).
+const PALETTE: [Ink; 6] = [
+    Ink { dark: 0x679dd4, light: 0x497eb3 }, Ink { dark: 0x55ac89, light: 0x338d6b }, Ink { dark: 0xbc8f4d, light: 0x9d712d }
+    Ink { dark: 0xcf7f79, light: 0xae615c }, Ink { dark: 0xa28acd, light: 0x846cad }, Ink { dark: 0x38abb1, light: 0x008c92 }
+]
+
+/// A slot of the palette; `other` for none.
+fn palette(slot: Option<u64>, other: Ink) -> Ink { if slot is .Some(i) { PALETTE[i % 6] } else { other } }
+
+fn dots(mut c: ui.canvas.Ctx, all: Vec<helm.dither.Dashes>, top: f32, on: ui.Color, off: ui.Color) {
+    let (pitch, dot) = (helm.dither.PITCH, helm.dither.DOT)
+    for d in all {
+        let y = top + d.row.to_f32() * pitch + dot * 0.5
+        let st = ui.canvas.StrokeStyle { width: dot, ink: if d.lit { on } else { off }, dash_period: pitch * 4.0, dash_duty: dot / (pitch * 4.0), caps: ui.CAP_DASH }
+        c.line(ui.canvas.Pt.new(d.from.to_f32() * pitch, y), ui.canvas.Pt.new(d.to.to_f32() * pitch, y), st)
+    }
+}
+
+/// `share` (0 to 1) of a bar `w` wide, in three rows of dots.
+fn share_bar<M>(mut v: ui.View<M>, key: str, w: f32, share: f64, role: Ink) {
+    let (on, off) = (ink(v, role), ink(v, FAINT).with_alpha(0.6))
+    v.canvas_static(key, ui.Size { w, h: 6.0 }) { mut c => dots(mut c, helm.dither.bar(helm.dither.fit(w), 3, share), 0.0, on, off) }
+    v.decorative()
+}
+
+/// How much of an allowance is used, and a tick at the share of its window that is gone. `thin`: two rows of dots in 6
+/// points, to stack several; else four in 12.
+fn pace_bar<M>(mut v: ui.View<M>, key: str, w: f32, thin: bool, used: f64, gone: Option<f64>, role: Ink, tick: Ink) {
+    let (rows, top, h): (u64, f32, f32) = if thin { (2, 1.0, 6.0) } else { (4, 2.0, 12.0) }
+    let (on, off, mark) = (ink(v, role), ink(v, FAINT).with_alpha(0.6), ink(v, tick))
+    v.canvas_static(key, ui.Size { w, h }) { mut c =>
+        let cols = helm.dither.fit(w)
+        dots(mut c, helm.dither.bar(cols, rows, used / 100.0), top, on, off)
+        if gone is .Some(at) {
+            let wide = cols.to_f32() * helm.dither.PITCH
+            let x = std.num.clamp(at.to_f32() * wide, 0.5, wide - 0.5)
+            c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, h), ui.canvas.StrokeStyle { width: 1.0, ink: mark })
+        }
+    }
+    v.decorative()
+}
+
+/// A standing bar of dots.
+fn dot_column<M>(mut v: ui.View<M>, key: str, w: f32, h: f32, role: Ink) {
+    let on = ink(v, role)
+    let rows = helm.dither.fit(h)
+    v.canvas_static(key, ui.Size { w, h }) { mut c => dots(mut c, helm.dither.column(helm.dither.fit(w), rows), h - rows.to_f32() * helm.dither.PITCH, on, on) }
+    v.decorative()
+}

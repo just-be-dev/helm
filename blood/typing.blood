@@ -1,0 +1,78 @@
+/// The pages' text areas and password fields. Blood UI's own fields are one line, and show what is
+/// typed, so these are `helm.view.Area`s: their caret, selection and undo live here, while the text
+/// itself stays with the page it belongs to, which saves it, drops it, or takes helmd's.
+namespace helm.typing
+
+/// One of them.
+@derive(Eq, Show) pub enum Place {
+    /// The purpose on an agent's settings page.
+    Purpose
+    /// A credential of Settings (`helm.settings.is_secret`).
+    Credential(str)
+    /// The API key being added to a profile.
+    Key(str)
+}
+
+pub struct Typing { areas: Vec<(Place, helm.view.Area)> = [] }
+
+/// What the page has in it.
+fn text(a: helm.App, p: Place) -> str {
+    match p {
+        .Purpose => a.agent_page.purpose.clone()
+        .Credential(field) => a.settings.typed.lookup(field) ?? ""
+        .Key(profile) => a.profiles.keys.lookup(profile) ?? ""
+    }
+}
+
+pub fn area(a: helm.App, p: Place) -> helm.view.Area {
+    for (place, area) in a.typing.areas { if place == p { return area.clone() } }
+    helm.view.Area.of(text(a, p))
+}
+
+pub fn on(mut a: helm.App, move place: Place, msg: helm.view.AreaMsg) {
+    let it = area(a, place)
+    let send = it.on(msg.clone())
+    let typed = it.text()
+    a.typing.areas.retain { e => e.0 != place }
+    a.typing.areas.push((place.clone(), it))
+    put(mut a, place, typed)
+    if !send { return }
+    match move place {
+        .Purpose => helm.agent_settings.on(mut a, .SavePurpose)
+        .Credential(field) => helm.settings.on(mut a, .SaveGroup(helm.settings.group_of(field).key))
+        .Key(profile) => helm.profiles.on(mut a, .SaveKey(profile))
+    }
+}
+
+/// A text its page changed since (saved, dropped, or helmd's) starts its area anew, with nothing to undo to: a
+/// secret that was sent is gone.
+pub fn follow(mut a: helm.App) {
+    let stale = [i for i in 0..a.typing.areas.len() if a.typing.areas[i].1.text() != text(a, a.typing.areas[i].0)]
+    for i in stale {
+        let p = a.typing.areas[i].0.clone()
+        let fresh = helm.view.Area.of(text(a, p))
+        fresh.focused = a.typing.areas[i].1.focused
+        a.typing.areas[i] = (p, fresh)
+    }
+}
+
+/// Copies and pastes what a key asked for, on the window `host`: once a turn of the app's loop.
+pub fn clipboard(mut a: helm.App, host: u64) needs { ui.WindowHost } {
+    for i in 0..a.typing.areas.len() {
+        if a.typing.areas[i].1.clip == .None { continue }
+        let (p, area) = a.typing.areas[i].clone()
+        let before = area.text()
+        area.clipboard(host)
+        a.typing.areas[i] = (p.clone(), area.clone())
+        // A paste is typing: the page takes it.
+        if area.text() != before { put(mut a, p, area.text()) }
+    }
+}
+
+fn put(mut a: helm.App, p: Place, move text: str) {
+    match p {
+        .Purpose => a.agent_page.purpose = text
+        .Credential(field) => a.settings.typed.insert(field.clone(), text)
+        .Key(profile) => a.profiles.keys.insert(profile.clone(), text)
+    }
+}

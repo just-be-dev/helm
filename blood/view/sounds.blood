@@ -1,0 +1,87 @@
+/// Settings › Sound › Customize (`helm.sounds_page`): what each moment sounds like, and the user's sounds.
+namespace helm.view
+
+fn sounds(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let p = s.sounds_page
+    page(mut v, w, 860.0, 14.0) { mut v, w =>
+        v.row("top", ui.Box { align: .Center }) { mut v =>
+            button(mut v, "back", "‹ Settings", Button { kind: .GhostMuted }, .Sounds(.Close))
+            v.space()
+            button(mut v, "reset", "Reset to defaults", Button { kind: .Ghost, disabled: !s.connected() || s.sounds.map.is_empty() }, .Sounds(.Reset))
+        }
+        page_section(mut v, "intro", "Sounds", w, 4.0) { mut v => paragraph(mut v, "blurb", helm.sounds_page.BLURB, w, UI, BODY) }
+        if !s.sounds.enabled { paragraph(mut v, "off", helm.sounds_page.OFF, w, SMALL, WARN) }
+        if !p.error.is_empty() { paragraph(mut v, "error", p.error, w, SMALL, DANGER) }
+        let st = v.style(ui.Style { bg: .Some(ink(v, RAISED)), border: .Some(ink(v, if p.over { FOCUS } else { EDGE })), border_w: 1.0, radius: 10.0 })
+        v.col("events", ui.Box { gap: 2.0, style: st, pad: ui.Insets.xy(0.0, 4.0) }) { mut v => for e in helm.sound.EVENTS { sound_event(s, mut v, e, w) } }
+        v.row("yours", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            let label = if p.importing > 0 { "Importing…" } else { "Import…" }
+            let words = w - label_width(mut v, label, .Small) - 24.0
+            page_section(mut v, "words", "Your sounds", words, 2.0) { mut v => paragraph(mut v, "blurb", helm.sounds_page.YOURS, words, SMALL, BODY) }
+            v.space()
+            button(mut v, "import", label, Button { kind: .Outline, disabled: !s.connected() || p.importing > 0 }, .Sounds(.Choose))
+        }
+        for u in s.sounds.library.user {
+            v.row("user-${u.id}", ui.Box { h: .Fixed(18.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                short(mut v, "name", u.name, w - 90.0, UI, TEXT)
+                v.space()
+                icon_button(mut v, "play", .Triangle, "Play ${u.name}", Button { kind: .Ghost, size: .Regular }, .Sounds(.PlaySound(u.id.clone())))
+                icon_button(mut v, "delete", .Close, "Delete ${u.name}", Button { kind: .Ghost, size: .Regular, disabled: !s.connected(), help_side: .BelowEnd }, .Sounds(.Delete(u.id.clone())))
+            }
+        }
+    }
+}
+
+fn event_glyph(e: helm.sound.Event) -> Glyph {
+    match e { .Sent => .ArrowRight, .Answered => .Check, .Run => .Triangle, .Reply => .Sparkle, .NeedArrived => .Star, .CommandOk => .CheckCircle, .CommandFailed => .Fail, .PanelOpened => .Left }
+}
+
+/// From this width on, a row's controls sit on its line.
+const WIDE: f32 = 700.0
+
+fn sound_event(s: helm.App, mut v: ui.View<helm.Msg>, e: helm.sound.Event, w: f32) {
+    let info = e.info()
+    let c = helm.sound.choice(e, s.sounds.map, s.sounds.library)
+    let inner = w - 24.0
+    let room = if w >= WIDE { inner - 56.0 - 374.0 } else { inner - 56.0 - 56.0 }
+    v.col(info.key, ui.Box { gap: 8.0, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
+        let over = v.hover_within(v.scope_id())
+        v.row("head", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            sound_tile(mut v, e, c.enabled, over, s.sounds_page.played.lookup(info.key) ?? 0)
+            v.col("words", ui.Box { w: .Fixed(room), gap: 2.0 }) { mut v =>
+                paragraph(mut v, "label", info.label, room, UI_MEDIUM, if c.enabled { STRONG } else { BODY })
+                paragraph(mut v, "detail", info.detail, room, SMALL, BODY)
+            }
+            v.space()
+            if w >= WIDE { sound_controls(s, mut v, e, c) }
+            mini_switch(mut v, "on", "Play a sound for ${info.label}", c.enabled, false, .Sounds(.On { event: e, on: !c.enabled }))
+        }
+        if w < WIDE { sound_controls(s, mut v, e, c) }
+    }
+}
+
+fn sound_controls(s: helm.App, mut v: ui.View<helm.Msg>, e: helm.sound.Event, c: helm.sound.Choice) {
+    let label = e.info().label
+    v.row("controls", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>
+        dropdown(s, mut v, "sound", .Sound(e), "Sound for $label", 170.0, !s.connected())
+        icon_button(mut v, "play", .Triangle, "Play the sound for $label", Button { kind: .Ghost, size: .Regular, disabled: c.sound == helm.sound.NONE }, .Sounds(.Play(e)))
+        slider(mut v, "volume", "Volume for $label", "${helm.text.fixed(c.trim * 100.0, 0)}%", 90.0, c.trim / 2.0, 0.025, |x, done| .Sounds(.Volume { event: e, volume: x * 2.0, done }))
+    }
+}
+
+const PLAYED: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.6, bounce: 0.0 }, exit: ui.motion.INSTANT.exit }
+
+/// The event's icon in a box; it acts the moment out when the pointer comes onto the row, and at every play.
+fn sound_tile(mut v: ui.View<helm.Msg>, e: helm.sound.Event, on: bool, over: bool, played: u64) {
+    let m = helm.sounds_page.motion(e)
+    let t = if over { v.spring("play$played", 1.0, PLAYED) } else { v.spring("play$played", 0.0, PLAYED) }
+    let wave = std.f32.sin(t * 3.14159265 * m.swings) * (if m.swings > 1.0 { 1.0 - t } else { 1.0 })
+    let st = v.style(ui.Style { radius: 10.0, bg: .Some(ink(v, INSET)), border: .Some(ink(v, EDGE)), border_w: 1.0 })
+    v.stack("tile", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), style: st }) { mut v =>
+        v.decorative()
+        let moved = ui.Style { scale: 1.0 + (m.scale - 1.0) * wave, rotation: m.turn * wave }
+        v.col("at", ui.Box { pad: ui.Insets { left: 13.0 + m.dx * wave, top: 13.0 + m.dy * wave, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("icon", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: v.style(moved) }) { mut v => glyph(mut v, "g", event_glyph(e), 18.0, if on { STRONG } else { FAINT }) }
+        }
+    }
+}

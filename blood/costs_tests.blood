@@ -55,9 +55,8 @@ test "a pick drops the old numbers and an answer to the old pick" {
     assert c.result is .None
     assert c.loaded(.Ok(summary()?)) is .None
     assert c.result.is_some() && c.asked is .None
-    c.profile_open = true
     assert c.pick_profile(.Some("warp")) is .Some(r) && r.params == r#"{"range":"all","topThreads":25,"profileId":"warp"}"#
-    assert !c.profile_open && c.result is .None
+    assert c.result is .None
     assert c.loaded(.Err(helm.request.Failure { code: 5, message: "bad" })) is .None
     assert c.error == .Some("bad")
 }

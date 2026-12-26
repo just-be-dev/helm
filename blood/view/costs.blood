@@ -1,0 +1,271 @@
+/// Costs (`helm.costs`): what the spend went to, by day, by how it is paid for, by role, model and
+/// profile, and the agents and threads that took the most.
+namespace helm.view
+
+fn costs(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let c = s.costs
+    page(mut v, w, 860.0, 16.0) { mut v, w =>
+        v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            segmented(mut v, "range", [r.1.clone() for r in helm.costs.RANGES], c.range, |i| .Costs(.Range(i)))
+            if helm.costs.offers_profiles(helm.costs.profile_options(s.profiles.all(), c.profile), c.profile) {
+                let open = s.dropdown is .Some(o) && o.which == .Costs
+                opener(mut v, "profile", helm.dropdown.picked(s, .Costs), Button { kind: .Ghost, size: .Large, after: .Some(.Down), on: open, help: "Profile" }, |at| .Dropdown(.Open { which: .Costs, at }))
+            }
+            v.space()
+            if c.asked.is_some() && c.result.is_some() { let _ = tag(mut v, "updating", "updating…", 80.0, SMALL, FAINT) }
+        }
+        if c.status(s.connected()) is .Some(words) { paragraph(mut v, "status", words, w, UI, if s.connected() { FAINT } else { WARN }) }
+        if c.error is .Some(why) { paragraph(mut v, "error", why, w, SMALL, DANGER) }
+        let .Some(r) = c.result else { return }
+        cost_headline(mut v, helm.costs.headline(r, c.range, s.offset), w)
+        let logins = helm.costs.limits_card(s.limits.logins ?? [], c.profile, s.now)
+        if !logins.is_empty() { cost_card(mut v, "limits", "Subscription allowance left", "", w) { mut v, w => for i in 0..logins.len() { v.col_ix(i, ui.Box { gap: 6.0 }) { mut v => login_limits(mut v, logins[i], w) } } } }
+        if !r.extra_usage.is_empty() { extra_usage(mut v, helm.costs.extra_card(r.extra_usage, s.offset), w) }
+        if r.total.calls == 0 { paragraph(mut v, "nothing", "Nothing was spent in this range.", w, UI, BODY) } else {
+            trend_chart(mut v, helm.costs.trend(r), w)
+            shares(mut v, "By billing", helm.costs.billing_shares(r), w)
+            shares(mut v, "By role", helm.costs.role_shares(r), w)
+            shares(mut v, "By model", helm.costs.model_shares(r), w)
+            if c.profile.is_none() { shares(mut v, "By profile", helm.costs.profile_shares(r), w) }
+            agents_table(s, mut v, r, w)
+            threads_table(s, mut v, r, w)
+        }
+        if !r.notes.is_empty() { v.col("notes", ui.Box { gap: 4.0 }) { mut v => for i in 0..r.notes.len() { paragraph(mut v, "n$i", r.notes[i], w, SMALL, FAINT) } } }
+    }
+}
+
+/// A card with a faint title, and a word at its end.
+fn cost_card(mut v: ui.View<helm.Msg>, key: str, title: str, end: str, w: f32, body: |mut ui.View<helm.Msg>, f32| -> ()) {
+    boxed(mut v, key, w, 10.0, EDGE) { mut v, w =>
+        v.row("title", ui.Box { h: .Fixed(12.0), gap: 8.0, align: .Center }) { mut v =>
+            let _ = tag(mut v, "name", title, w * 0.6, SMALL_MEDIUM, FAINT)
+            v.space()
+            if !end.is_empty() { let _ = tag(mut v, "end", end, w * 0.4, SMALL, FAINT) }
+        }
+        body(mut v, w)
+    }
+}
+
+const TOTAL: Type = Type { size: 30.0, lh: 24.0, face: MEDIUM }
+
+fn cost_headline(mut v: ui.View<helm.Msg>, h: helm.costs.Headline, w: f32) {
+    v.col("headline", ui.Box { gap: 8.0 }) { mut v =>
+        v.row("sum", ui.Box { h: .Fixed(24.0), gap: 10.0, align: .Center }) { mut v =>
+            let _ = tag(mut v, "total", h.total, 300.0, TOTAL, STRONG)
+            let _ = tag(mut v, "range", h.range, 200.0, UI, BODY)
+        }
+        short(mut v, "sub", h.sub, w, SMALL, FAINT)
+        if !h.billing.is_empty() {
+            let widths: Vec<f32> = [letters(mut v, x.value, UI_MEDIUM.font()) + letters(mut v, x.name, SMALL.font()) + 8.0 for x in h.billing]
+            spread(mut v, "billing", w, 20.0, 4.0, widths) { mut v, i =>
+                helped(mut v, "b$i", h.billing[i].help) { mut v =>
+                    v.row("words", ui.Box { w: .Hug, h: .Fixed(20.0), gap: 5.0, align: .Center }) { mut v =>
+                        let _ = tag(mut v, "value", h.billing[i].value, 120.0, UI_MEDIUM, TEXT)
+                        let _ = tag(mut v, "name", h.billing[i].name, w * 0.6, SMALL, FAINT)
+                    }
+                }
+            }
+        }
+        v.row("tokens", ui.Box { gap: 28.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in 0..h.tokens.len() {
+                helped(mut v, "t$i", h.tokens[i].help) { mut v =>
+                    v.col("words", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                        let _ = tag(mut v, "value", h.tokens[i].value, 120.0, UI_MEDIUM, TEXT)
+                        let _ = tag(mut v, "name", h.tokens[i].name, 200.0, SMALL, FAINT)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A swatch of a colour.
+fn swatch(mut v: ui.View<helm.Msg>, role: Ink) { v.rect("swatch", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(ink(v, role)) }) }) }
+
+/// `s` against the right edge of a column `w` wide.
+fn at_end(mut v: ui.View<helm.Msg>, key: str, s: str, w: f32, t: Type, role: Ink) {
+    v.row(key, ui.Box { w: .Fixed(w), justify: .End }) { mut v => let _ = tag(mut v, "t", s, w, t, role) }
+}
+
+fn login_limits(mut v: ui.View<helm.Msg>, l: helm.costs.Login, w: f32) {
+    v.row("who", ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
+        if l.hue.is_some() { swatch(mut v, palette(l.hue, ACCENT)) }
+        let _ = tag(mut v, "name", l.who, w * 0.6, UI_MEDIUM, TEXT)
+        let _ = tag(mut v, "whence", l.whence, w * 0.35, SMALL, FAINT)
+    }
+    if l.note is .Some(why) { paragraph(mut v, "note", why, w, SMALL, BODY) }
+    for x in l.windows {
+        // Several subscriptions: each in its own colour, as in the sidebar; one: by how much is used.
+        let role = if l.hue.is_some() { palette(l.hue, ACCENT) } else if x.level is .Low | .Critical { level(x.level) } else { PALETTE[1] }
+        v.col("window-${x.id}", ui.Box { gap: 4.0 }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
+                let name = tag(mut v, "label", x.label, 120.0, SMALL_MEDIUM, TEXT)
+                short(mut v, "detail", x.detail, w - name - 104.0, SMALL, FAINT)
+                v.space()
+                at_end(mut v, "left", x.left, 80.0, UI_MEDIUM, TEXT)
+            }
+            share_bar(mut v, "bar", w, x.used, role)
+        }
+    }
+    if l.extra is .Some(words) { paragraph(mut v, "extra", words, w, SMALL, FAINT) }
+}
+
+fn extra_usage(mut v: ui.View<helm.Msg>, all: Vec<helm.costs.Extra>, w: f32) {
+    cost_card(mut v, "extra", "Claude extra usage", "", w) { mut v, w =>
+        paragraph(mut v, "blurb", helm.costs.EXTRA_BLURB, w, SMALL, FAINT)
+        for i in 0..all.len() {
+            let x = all[i]
+            v.col_ix(i, ui.Box { gap: 5.0 }) { mut v =>
+                helped(mut v, "head", x.help) { mut v =>
+                    v.row("words", ui.Box { w: .Fixed(w), h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
+                        let _ = tag(mut v, "who", x.who, w * 0.5, UI_MEDIUM, TEXT)
+                        v.space()
+                        let _ = tag(mut v, "total", x.total, w * 0.5, SMALL, BODY)
+                    }
+                }
+                for n in 0..x.notes.len() { paragraph(mut v, "note$n", x.notes[n], w, SMALL, FAINT) }
+                for n in 0..x.days.len() {
+                    v.row("day$n", ui.Box { h: .Fixed(12.0), gap: 12.0, align: .Center }) { mut v =>
+                        short(mut v, "label", x.days[n].label, 56.0, SMALL, FAINT)
+                        share_bar(mut v, "bar", w - 152.0, x.days[n].share, PALETTE[2])
+                        at_end(mut v, "added", x.days[n].added, 72.0, SMALL, TEXT)
+                    }
+                }
+                for n in 0..x.gaps.len() { paragraph(mut v, "gap$n", x.gaps[n], w, SMALL, FAINT) }
+                if x.estimate is .Some(words) { helped(mut v, "estimate", helm.costs.EXTRA_ESTIMATE_HELP) { mut v => paragraph(mut v, "t", words, w, SMALL, FAINT) } }
+            }
+        }
+    }
+}
+
+const CHART: f32 = 120.0
+
+fn trend_chart(mut v: ui.View<helm.Msg>, t: helm.costs.Trend, w: f32) {
+    let n = t.bars.len()
+    if n == 0 { return }
+    cost_card(mut v, "trend", t.title, t.peak ?? "", w) { mut v, w =>
+        let gap: f32 = if n > 40 { 1.0 } else { 3.0 }
+        let one = (w - gap * (n - 1).to_f32()) / n.to_f32()
+        v.col("chart", ui.Box { gap: 4.0 }) { mut v =>
+            v.row("bars", ui.Box { h: .Fixed(CHART), gap }) { mut v =>
+                for b in t.bars {
+                    v.stack(b.start, ui.Box { w: .Fixed(one), h: .Fill }) { mut v =>
+                        v.rect("action", ui.Box { h: .Fill, style: v.style(ui.Style { hover_bg: .Some(veil(v, false)), radius: 2.0 }) })
+                        v.describe(0, b.tip)
+                        v.col("face", ui.Box { h: .Fill, justify: .End }) { mut v =>
+                            if b.height > 0.0 { dot_column(mut v, "dots", one, std.num.max(b.height.to_f32() * CHART, 2.0), ACCENT) }
+                            else { v.rect("none", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, EDGE)) }) }) }
+                        }
+                        help_after(mut v, b.tip)
+                    }
+                }
+            }
+            v.row("labels", ui.Box { h: .Fixed(18.0), gap }) { mut v =>
+                for i in 0..n { v.row_ix(i, ui.Box { w: .Fixed(one) }) { mut v => if !t.bars[i].label.is_empty() { let _ = tag(mut v, "t", t.bars[i].label, 60.0, XSMALL, FAINT) } } }
+            }
+        }
+    }
+}
+
+/// The figures of a bar, at once and over it.
+fn help_after(mut v: ui.View<helm.Msg>, tip: str) { if v.is_hovered(v.scope_id().child("action")) { help_box(mut v, tip, .Above, 20.0) } }
+
+fn shares(mut v: ui.View<helm.Msg>, title: str, rows: Vec<helm.costs.Share>, w: f32) {
+    if rows.is_empty() { return }
+    cost_card(mut v, title, title, "", w) { mut v, w =>
+        for r in rows {
+            let role = palette(r.hue, FAINT)
+            v.col(r.key, ui.Box { gap: 5.0 }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
+                    swatch(mut v, role)
+                    let name = tag(mut v, "name", r.name, w * 0.4, UI_MEDIUM, TEXT)
+                    short(mut v, "blurb", r.blurb, w - name - 250.0, SMALL, FAINT)
+                    v.space()
+                    at_end(mut v, "calls", r.calls, 80.0, SMALL, FAINT)
+                    at_end(mut v, "percent", r.percent, 36.0, SMALL, BODY)
+                    at_end(mut v, "cost", r.cost, 72.0, UI_MEDIUM, TEXT)
+                }
+                share_bar(mut v, "bar", w, r.share, role)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- tables
+
+/// A column of a table: its id, its heading, whether it holds numbers, and its width.
+struct Column { id: str, name: str, number: bool, w: f32 }
+
+/// The columns with their widths: a `share` of 0 is `fixed` points, the others share what is left.
+fn columns(all: [(str, str, bool)], sizes: [(f32, f32)], w: f32) -> Vec<Column> {
+    let (left, parts): (f32, f32) = (w - 20.0, 0.0)
+    for (part, fixed) in sizes { parts += part; if part == 0.0 { left -= fixed } }
+    [Column { id: all[i].0.clone(), name: all[i].1.clone(), number: all[i].2, w: if sizes[i].0 == 0.0 { sizes[i].1 } else { left * sizes[i].0 / parts } } for i in 0..all.len]
+}
+
+fn table_head(mut v: ui.View<helm.Msg>, cols: Vec<Column>, by: helm.costs.Sort, sort: |helm.costs.Sort| -> helm.Msg) {
+    v.row("head", ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        for c in cols {
+            let on = by.column == c.id
+            v.stack(c.id, ui.Box { w: .Fixed(c.w), h: .Fixed(24.0) }) { mut v =>
+                if c.id != "share" {
+                    let next = helm.costs.Sort { column: c.id.clone(), descending: if on { !by.descending } else { c.number } }
+                    v.button_box("action", "Sort by ${c.name}", .Fill, .Fill, v.style(ghost(v, ui.Style { font: ui.Font.sized(0.0, REGULAR), pad: ui.Insets.zero(), radius: 4.0 })), sort(next))
+                    if on { v.describe(ui.SELECTED, if by.descending { "descending" } else { "ascending" }) }
+                }
+                v.row("face", ui.Box { h: .Fill, align: .Center, gap: 2.0, justify: if c.number { .End } else { .Start } }) { mut v =>
+                    v.decorative()
+                    let _ = tag(mut v, "t", c.name, c.w - 14.0, UI, if on { TEXT } else { BODY })
+                    if on { glyph(mut v, "way", if by.descending { .Down } else { .Up }, 12.0, TEXT) }
+                }
+            }
+        }
+    }
+}
+
+/// A row to press; `cell` says what a column holds, and in which ink.
+fn table_row(mut v: ui.View<helm.Msg>, key: str, name: str, cols: Vec<Column>, press: Option<helm.Msg>, cell: |Column| -> (str, Ink)) {
+    v.stack(key, ui.Box { h: .Fixed(28.0) }) { mut v =>
+        if press is .Some(msg) { v.button_box("action", name, .Fill, .Fill, v.style(ghost(v, ui.Style { font: ui.Font.sized(0.0, REGULAR), pad: ui.Insets.zero(), radius: 6.0 })), msg.clone()) }
+        v.row("face", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            if press.is_some() { v.decorative() }
+            for c in cols {
+                let (words, role) = cell(c)
+                if c.number { at_end(mut v, c.id, words, c.w, CODE_SMALL, role) } else { short(mut v, c.id, words, c.w, UI, role) }
+            }
+        }
+    }
+}
+
+fn agents_table(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.protocol.UsageSummaryResult, w: f32) {
+    cost_card(mut v, "agents", "Top captains", "", w) { mut v, w =>
+        let cols = columns(helm.costs.AGENT_COLUMNS, [(1.0, 0.0), (0.0, 80.0), (0.0, 80.0), (0.0, 70.0), (0.0, 90.0)], w)
+        v.col("table", ui.Box {}) { mut v =>
+            table_head(mut v, cols, s.costs.agents, |by| .Costs(.SortAgents(by.clone())))
+            for i in s.costs.agent_order {
+                let a = r.by_agent[i]
+                // One helmd no longer knows by name has no pane.
+                let press: Option<helm.Msg> = if a.name.is_some() { .Some(.Go(.Agent(a.agent_id.clone()))) } else { .None }
+                table_row(mut v, a.agent_id, helm.costs.agent_title(a), cols, press, |c| (
+                    helm.costs.agent_cell(a, c.id, r.total.cost_usd), if c.id == "cost" || (c.id == "agent" && !a.archived) { TEXT } else { BODY }
+                ))
+            }
+        }
+    }
+}
+
+fn threads_table(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.protocol.UsageSummaryResult, w: f32) {
+    let order = s.costs.thread_order
+    cost_card(mut v, "threads", helm.costs.threads_title(order.len(), r.thread_count), "click a crew thread to read it", w) { mut v, w =>
+        let cols = columns(helm.costs.THREAD_COLUMNS, [(3.0, 0.0), (0.0, 78.0), (0.0, 92.0), (1.2, 0.0), (1.0, 0.0), (0.0, 64.0), (0.0, 70.0), (0.0, 80.0)], w)
+        v.col("table", ui.Box {}) { mut v =>
+            table_head(mut v, cols, s.costs.threads, |by| .Costs(.SortThreads(by.clone())))
+            for i in order {
+                let t = r.by_thread[i]
+                table_row(mut v, t.thread_id, helm.costs.thread_cell(t, "thread", r.by_agent), cols, .Some(.OpenThread(t.thread_id.clone())), |c| (
+                    helm.costs.thread_cell(t, c.id, r.by_agent), if (c.id is "thread" | "cost") && !t.archived { TEXT } else { BODY }
+                ))
+            }
+        }
+    }
+}

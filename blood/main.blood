@@ -42,6 +42,8 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
     app.sounds.library.assets = files.sounds.clone()
     app.sounds.library.system = helm.sound.system_sounds()
     app.terminal = helm.mac.terminal(files.root)
+    // macOS shows banners of an installed app only.
+    app.notifier.can_post = files.bundled
     if std.sys.Env.var("HELM_APP_VISITORS_DEMO") is .Some(n) { helm.visitor.stage.demo(mut app, std.num.parse_u64(n) ?? 1) }
     let desk = helm.desk.Desk.new(paths)
     desk.restore(mut app)
@@ -87,7 +89,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, root: s
         sh.window(.Main, "Helm", size.0, size.1)
         for fd in wires.fds() { sh.fd(fd, .Woken) }
         helm.view.visitor_windows(a, mut sh)
-        if !still { sh.every("tick", if a.hurried() { std.time.millis(50) } else { std.time.millis(1000) }, .Tick) }
+        if !still { sh.every("tick", std.time.millis(a.beat()), .Tick) }
     }, { win, a, mut v => match win { .Main => helm.view.window(a, mut v), .Visitor(id) => helm.view.visitor(a, mut v, id), .Pill => helm.view.visitor_pill(a, mut v) } }, { mut a, move msg, mut cmds =>
         // Blood's host plays a short script of keys at a picture.
         if snap { return }
@@ -98,7 +100,12 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, root: s
         let outside = !snap && mac.turn(mut r, .Main, "Helm", mut app, if still { start } else { helm.time.now_ms() })
         log.observe(app)
         if desk.settle(mut app, wires, mut window) || outside { r.invalidate_all(); r.wake_now() }
-        for ask in std.mem.take(mut window) { obey(mut r, app, ask, mut feed, mut thread) }
+        for ask in std.mem.take(mut window) {
+            if ask is .PickSounds {
+                update(mut app, .Sounds(.Import(helm.mac.pick_files("Import sounds", [e.clone() for e in helm.sounds_page.EXTENSIONS]))), helm.time.now_ms())
+                r.invalidate_all()
+            } else { obey(mut r, app, ask, mut feed, mut thread) }
+        }
         thread.at(helm.view.scroll_id(app, .Thread))
         helm.view.follow(mut r, .Main, mut feed)
         helm.view.follow(mut r, .Main, mut thread)
@@ -113,6 +120,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, root: s
         let _ = r.with_window(.Main) { mut sh =>
             let _ = sh.set_cursor(helm.view.pointer(app))
             changed = helm.window.clipboard(mut app, sh.host_handle())
+            helm.typing.clipboard(mut app, sh.host_handle())
             if pictures(mut app, mut sh, store) { changed = true }
         }
         if changed { r.invalidate_all(); r.wake_now() }
@@ -157,6 +165,7 @@ fn obey(mut r: ui.app.Runner<helm.visitor.stage.Win, Msg>, a: App, ask: helm.des
         .KeepPlace => thread.hold()
         .Copy(text) => { let _ = r.with_window(.Main) { mut sh => let _ = ui.WindowHost.clipboard_write(sh.host_handle(), std.bytes.of_str(text)) } }
         .Banner(b) => helm.mac.post(b)
+        .PickSounds => {}
         .Quit => r.request_quit()
     }
 }

@@ -1,0 +1,28 @@
+namespace helm.dither_tests
+
+/// Which dots the dashes turn on, row by row: "#" lit, "." track.
+fn picture(dashes: Vec<helm.dither.Dashes>, cols: u64, rows: u64) -> str {
+    let out = ""
+    for y in 0..rows {
+        for x in 0..cols {
+            let mark = " "
+            for d in dashes { if d.row == y && x >= d.from && x < d.to && (x - d.from) % 4 == 0 { mark = if d.lit { "#" } else { "." } } }
+            out.push(mark)
+        }
+        out.push("|")
+    }
+    out
+}
+
+test "a bar thickens toward its edge, and the rest is a sparse track" {
+    // A quarter of a track's dots are on; a fill starts half dense and ends solid.
+    assert picture(helm.dither.bar(8, 4, 0.0), 8, 4) == ". . . . |        |. . . . |        |"
+    let half = picture(helm.dither.bar(16, 4, 0.5), 16, 4)
+    assert half[0..16] == "########. . . . " && half[17..25] == " # #####"
+    assert helm.dither.bar(385, 3, 1.0).len() == 12
+}
+
+test "a column is solid at the top" {
+    let p = picture(helm.dither.column(8, 8), 8, 8)
+    assert p[0..8] == "########" && p.split("|")[7] == " # # # #"
+}

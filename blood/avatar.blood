@@ -4,13 +4,16 @@
 /// The character bobs (two frames, a second each) and, while the agent has running threads, taps its arms and blinks.
 /// Agents step out of phase with each other so the sidebar does not march.
 ///
-/// Ported from `app/src/avatar.rs`. Still there: drawing the letter, and the loop's clock in the view.
+/// Ported from `app/src/avatar.rs`; `view/avatar.blood` draws it.
 namespace helm.avatar
 
 @derive(Copy, Eq, Show) pub enum Style { Pixel, Letter }
 
 /// The `app.avatars` setting's value ("pixel" or "letters"; the old "dithered" draws "pixel").
 pub fn Style.from_setting(v: str) -> Style { if v == "letters" { .Letter } else { .Pixel } }
+
+/// The style the app draws in.
+pub fn Style.of(a: helm.App) -> Style { if a.settings.result is .Some(r) { Style.from_setting(r.avatars ?? "pixel") } else { .Pixel } }
 
 /// What one avatar draws.
 @derive(Eq, Show) pub struct Spec {
@@ -65,6 +68,21 @@ pub fn Spec.find(agents: Vec<helm.protocol.AgentDigest>, name: str) -> Spec {
 pub fn letter(name: str) -> (str, f32) {
     let hue = std.bytes.of_str(name).fold(0u32) { h, b => std.u32.wrapping_add(std.u32.wrapping_mul(h, 31), b.to_u32()) } % 360
     (if name.is_empty() { "?" } else { std.text.upper(name[..helm.text.char_at(name, 1)]) }, hue.to_f32())
+}
+
+/// The ground of a letter avatar, as 0xRRGGBB: oklch(0.62 0.12 hue).
+pub fn letter_ground(hue: f32) -> u32 {
+    let turn = hue.to_f64() * 3.141592653589793 / 180.0
+    let (a, b) = (0.12 * std.f64.cos(turn), 0.12 * std.f64.sin(turn))
+    let (l, m, s) = (cube(0.62 + 0.3963377774 * a + 0.2158037573 * b), cube(0.62 - 0.1055613458 * a - 0.0638541728 * b), cube(0.62 - 0.0894841775 * a - 1.2914855480 * b))
+    channel(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s) << 16 | channel(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s) << 8 | channel(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
+}
+
+fn cube(x: f64) -> f64 { x * x * x }
+
+fn channel(x: f64) -> u32 {
+    let v = std.f64.clamp(x, 0.0, 1.0)
+    std.f64.round((if v <= 0.0031308 { 12.92 * v } else { 1.055 * std.f64.pow(v, 1.0 / 2.4) - 0.055 }) * 255.0).to_u32()
 }
 
 /// How often the loop's frame can change, in seconds: a second at rest, a quarter while working.

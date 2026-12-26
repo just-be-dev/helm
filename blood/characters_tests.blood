@@ -1,0 +1,60 @@
+namespace helm.characters_tests
+
+/// The Board as a captain with a wheel.
+fn app() -> helm.App needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let a = helm.sample.base(helm.fixtures.path("blood/sample"))?
+    a.digests[0].avatar = .Some(helm.protocol.AgentAvatar { kind: "procedural", traits: .Some(helm.protocol.AgentAvatarTraits { hat: "captain", item: "wheel", hue: 215.0 }) })
+    a.calls.clear()
+    a
+}
+
+fn send(mut a: helm.App, move m: helm.characters.Msg) { helm.update(mut a, .Characters(move m), a.now) }
+
+test "the creator saves explicit traits" {
+    provide { std.sys.Host } {
+        let a = app()?
+        a.select(.Characters("board"))
+        assert a.characters.traits.hat == "captain"
+        send(mut a, .Pick { key: "hat", value: "catears" })
+        send(mut a, .Pick { key: "face", value: "happy" })
+        a.calls.clear()
+        send(mut a, .Save)
+        assert a.calls[0].request.method == "agent.avatar.set"
+        assert a.calls[0].request.params == "{\"agentId\":\"board\",\"avatar\":{\"kind\":\"procedural\",\"seed\":0,\"traits\":{\"hat\":\"catears\",\"item\":\"wheel\",\"hue\":215,\"face\":\"happy\"}}}"
+        // It shows at once.
+        assert helm.avatar.Spec.of(a.digests[0]).traits.face == "happy"
+        assert !a.characters.unsaved(helm.characters.saved(a.digests, "board"))
+    }
+}
+
+test "Back returns to where the gallery was opened, whichever agent it shows" {
+    provide { std.sys.Host } {
+        let a = app()?
+        a.view = .Settings
+        send(mut a, .Open("board"))
+        send(mut a, .Show("docs"))
+        assert a.characters.agent == "docs" && helm.characters.back_label(a.characters) == "Back to settings"
+        send(mut a, .Back)
+        assert a.view == .Settings
+        a.select(.AgentSettings("board"))
+        send(mut a, .Pick { key: "face", value: "happy" })
+        send(mut a, .Open("board"))
+        assert a.characters.traits.face == "happy"
+        send(mut a, .Back)
+        assert a.view == .AgentSettings("board")
+    }
+}
+
+test "Randomize deals the same characters every time" {
+    provide { std.sys.Host } {
+        let (a, b) = (app()?, app()?)
+        a.select(.Characters("board"))
+        b.select(.Characters("board"))
+        let before = a.characters.traits.clone()
+        send(mut a, .Randomize)
+        send(mut b, .Randomize)
+        assert a.characters.traits != before && a.characters.traits == b.characters.traits
+        let remixes = helm.characters.gallery(a.characters, a.digests)[1].cells
+        assert remixes.len() == 16 && remixes[0].press is .Set { seed, .. } && seed == remixes[0].spec.seed
+    }
+}

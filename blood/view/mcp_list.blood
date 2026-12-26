@@ -1,0 +1,62 @@
+/// The list of MCP servers (`helm.mcp_list`), in Settings and on an agent's settings page.
+namespace helm.view
+
+/// What the list belongs to, and what its controls send.
+struct Servers {
+    scope: helm.mcp_list.Scope
+    blurb: str
+    list: helm.mcp_list.List
+    servers: Vec<helm.protocol.EffectiveMcpServer>
+    warnings: Vec<str>
+    enabled: bool
+}
+
+/// A press in the list, for the page it is on.
+enum ServerMsg { Open(bool), Filter(str), Set { server: str, setting: str }, Reset }
+
+fn server_list(mut v: ui.View<helm.Msg>, key: str, l: Servers, w: f32, send: |move ServerMsg| -> helm.Msg) {
+    v.col(key, ui.Box { w: .Fixed(w), gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(14.0), align: .Center, gap: 8.0 }) { mut v =>
+            let sum = helm.mcp_list.summary(l.servers)
+            v.row("fold", ui.Box { h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                glyph(mut v, "mark", if l.list.open { .Down } else { .Right }, 12.0, BODY)
+                let _ = tag(mut v, "title", "Servers", 80.0, SMALL_MEDIUM, TEXT)
+                short(mut v, "sum", sum, w - 180.0, SMALL, FAINT)
+            }
+            v.on_click(send(.Open(!l.list.open)))
+            v.describe(if l.list.open { ui.EXPANDED } else { 0 }, "Servers, $sum")
+            if l.servers.any({ s => helm.mcp_list.overridden(s) }) { word(mut v, "reset", "Reset all", "Drop every setting made here", send(.Reset)) }
+        }
+        paragraph(mut v, "blurb", l.blurb, w, SMALL, FAINT)
+        if !l.list.open { return }
+        if l.servers.is_empty() { paragraph(mut v, "none", "No MCP servers.", w, SMALL, BODY); return }
+        if l.servers.len() > helm.mcp_list.FILTER_FROM {
+            input(mut v, "filter", "Filter servers", "Filter servers", l.list.filter, w, false, send(.Filter(l.list.filter.clone())), |move text| send(.Filter(move text)))
+        }
+        let rows = helm.mcp_list.visible(l.servers, l.list.filter)
+        if rows.is_empty() { paragraph(mut v, "no-match", "No server matches.", w, SMALL, BODY) }
+        v.col("rows", ui.Box {}) { mut v => for i in rows { server_row(mut v, l, l.servers[i], w, send) } }
+        for i in 0..l.warnings.len() { paragraph(mut v, "warning$i", l.warnings[i], w, SMALL, WARN) }
+    }
+}
+
+/// Where it comes from, and who differs, are in the row's help.
+fn server_row(mut v: ui.View<helm.Msg>, l: Servers, s: helm.protocol.EffectiveMcpServer, w: f32, send: |move ServerMsg| -> helm.Msg) {
+    let set = helm.mcp_list.overridden(s)
+    v.row(s.name, ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
+        helped(mut v, "what", helm.mcp_list.row_help(s, l.scope)) { mut v =>
+            v.row("words", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
+                dot(mut v, "on", if s.enabled { GOOD } else { FAINT })
+                let _ = tag(mut v, "name", s.name, w * 0.35, SMALL_MEDIUM, TEXT)
+                let _ = tag(mut v, "source", "${s.transport} · ${helm.mcp_list.source_word(s, l.scope)}", w * 0.3, SMALL, FAINT)
+            }
+        }
+        v.space()
+        if helm.mcp_list.differ(s) is .Some((words, help)) { helped(mut v, "differ", help) { mut v => let _ = tag(mut v, "t", words, 140.0, SMALL, BODY) } }
+        if set {
+            let _ = tag(mut v, "tag", helm.mcp_list.tag(l.scope), 140.0, SMALL, ACCENT)
+            icon_button(mut v, "inherit", .Refresh, "Back to inherited", Button { kind: .GhostMuted, disabled: !l.enabled, help_side: .BelowEnd }, send(.Set { server: s.name.clone(), setting: "inherit" }))
+        }
+        switch(mut v, "switch", "${s.name} on", s.enabled, !l.enabled, send(.Set { server: s.name.clone(), setting: if s.enabled { "off" } else { "on" } }))
+    }
+}

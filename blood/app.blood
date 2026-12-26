@@ -115,6 +115,12 @@ pub struct App {
     pub profiles: helm.profiles.Profiles = helm.profiles.Profiles {}
     pub costs: helm.costs.Costs = helm.costs.Costs {}
     pub limits: helm.allowance.Limits = helm.allowance.Limits {}
+    /// An agent's character creator.
+    pub characters: helm.characters.Characters = helm.characters.Characters {}
+    pub sounds_page: helm.sounds_page.Page = helm.sounds_page.Page {}
+    /// The open dropdown of a page, and the text areas and password fields of all of them.
+    pub dropdown: Option<helm.dropdown.Open> = .None
+    pub typing: helm.typing.Typing = helm.typing.Typing {}
     pub computer: helm.computer.Computer = helm.computer.Computer {}
     pub retry: helm.network.Retry = helm.network.Retry {}
     pub sounds: helm.sound.Sounds = helm.sound.Sounds {}
@@ -229,6 +235,12 @@ pub fn App.new() -> App { App {} }
     Settings(helm.settings.Msg)
     Profiles(helm.profiles.Msg)
     Costs(helm.costs.Msg)
+    Threads(helm.thread_models.Msg)
+    Sounds(helm.sounds_page.Msg)
+    Characters(helm.characters.Msg)
+    Dropdown(helm.dropdown.Msg)
+    /// A key or a press in one of the pages' text areas and password fields.
+    Typing { place: helm.typing.Place, msg: helm.view.AreaMsg }
     StopComputer
     /// "Retry now" while the network is away; `thread`: the inspector's, for one that waits for it.
     RetryNetwork { thread: Option<str> }
@@ -266,6 +278,9 @@ pub fn App.new() -> App { App {} }
     Settings(helm.settings.Tag)
     Profiles(helm.profiles.Tag)
     Costs(helm.costs.Tag)
+    Sounds(helm.sounds_page.Tag)
+    /// `agent.avatar.set`.
+    Avatar
     Computer { stop: bool }
     Network { since: str, thread: bool }
 }
@@ -313,9 +328,11 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     /// `Client.reconnect` and `Client.retry`.
     Reconnect
     StartHelmd
-    /// A profile's subscription login, in a terminal (`helm.profiles.login_script`).
-    /// `inline`: in a terminal here, else in the user's (`profiles.Msg.LoginOpened`).
+    /// A profile's subscription login, in a terminal here (`inline`), else in the user's (`helm.profiles.login_script`):
+    /// `profiles.Msg.LoginOpened`.
     Login { profile: str, provider: str, inline: bool }
+    /// Asks for sound files to import (`helm.sounds_page.EXTENSIONS`): `sounds_page.Msg.Import`.
+    PickSounds
     Quit
 }
 
@@ -325,7 +342,7 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
 pub fn update(mut a: App, move msg: Msg, now: i64) {
     a.now = now
     // What changes no text but the one being typed.
-    let quiet = msg is .Tick | .Woken | .Text(_) | .Composer(.Type(_)) | .PeekEnter { .. } | .PeekLeave(_) | .PeekCard(_) | .HoverAgents(_) | .Terminal(_) | .Visitor(.Step) | .Visitor(.Over { .. })
+    let quiet = msg is .Tick | .Woken | .Text(_) | .Composer(.Type(_)) | .PeekEnter { .. } | .PeekLeave(_) | .PeekCard(_) | .HoverAgents(_) | .Terminal(_) | .Visitor(.Step) | .Visitor(.Over { .. }) | .Typing { .. } | .Dropdown(_)
     match move msg {
         .Helmd(.Link(link)) => helm.helmd.linked(mut a, link)
         .Helmd(.Event { method, params }) => helm.helmd.heard(mut a, method, params)
@@ -413,9 +430,15 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .Settings(m) => helm.settings.on(mut a, m)
         .Profiles(m) => helm.profiles.on(mut a, m)
         .Costs(m) => helm.costs.on(mut a, m)
+        .Threads(m) => helm.thread_models.on(mut a, m)
+        .Sounds(m) => helm.sounds_page.on(mut a, m)
+        .Characters(m) => helm.characters.on(mut a, m)
+        .Dropdown(m) => helm.dropdown.on(mut a, m)
+        .Typing { place, msg } => helm.typing.on(mut a, place, msg)
         .StopComputer => helm.computer.stop(mut a)
         .RetryNetwork { thread } => helm.network.retry(mut a, thread)
     }
+    helm.typing.follow(mut a)
     if a.feed.stale { helm.feed.refresh(mut a) } else if !quiet { helm.documents.read(mut a) }
     helm.window.sync(mut a)
 }
@@ -467,6 +490,8 @@ fn replied(mut a: App, move tag: Tag, reply: Reply) {
         .Settings(t) => helm.settings.replied(mut a, t, reply)
         .Profiles(t) => helm.profiles.replied(mut a, t, reply)
         .Costs(t) => helm.costs.replied(mut a, t, reply)
+        .Sounds(t) => helm.sounds_page.replied(mut a, t, reply)
+        .Avatar => helm.characters.replied(mut a, reply)
         .Computer { stop } => helm.computer.replied(mut a, stop, reply)
         .Network { since, thread } => helm.network.replied(mut a, since, thread, reply)
     }
@@ -488,6 +513,13 @@ fn tick(mut a: App) {
 
 /// Something is due in less than a second: tick more often.
 pub fn App.hurried(a: App) -> bool { a.peek.due().is_some() }
+
+/// Until the next tick (ms): characters step every second, and those of agents at work every quarter.
+pub fn App.beat(a: App) -> i64 {
+    if a.hurried() { return 50 }
+    let busy = a.focused && helm.avatar.Style.of(a) == .Pixel && (a.digests.any({ d => d.running > 0 }) || (a.characters.working && a.view is .AgentSettings(_) | .Characters(_)))
+    if busy { 250 } else { 1000 }
+}
 
 // ---------------------------------------------------------------- the two lists
 
@@ -601,8 +633,10 @@ pub fn App.select(mut a: App, view: View) {
         .AgentSettings(id) => helm.agent_settings.open_page(mut a, id)
         .Settings => helm.settings.open_page(mut a)
         .Costs => helm.costs.open_page(mut a)
-        .Dispatch | .Characters(_) => {}
+        .Characters(id) => helm.characters.draft(mut a, id)
+        .Dispatch => {}
     }
+    a.dropdown = .None
     if a.view != view {
         a.purpose = .None
         a.tasks.sheet = .None
@@ -643,7 +677,7 @@ priv fn App.escape(mut a: App) {
     // A dialog is answered or cancelled in its own card; the purpose editor closes before any panel.
     if !a.session.host.dialogs.is_empty() || a.archive.confirm.is_some() || a.cancel_plan.is_some() || (a.need is .Some(p) && !p.quiet) || a.tasks.sheet.is_some() { return }
     if a.purpose.take().is_some() || a.quote.close() || a.close_panel() { return }
-    if a.view is .Characters(id) { a.select(.AgentSettings(id.clone())) } else if a.view != .Dispatch { a.select(.Dispatch) } else { a.sidebar_open = false }
+    if a.view is .Characters(_) { helm.characters.back(mut a) } else if a.view != .Dispatch { a.select(.Dispatch) } else { a.sidebar_open = false }
 }
 
 /// A review is drawn over an artifact, and that over the thread, so the top one switches.
@@ -735,6 +769,8 @@ pub fn App.forget(mut a: App) {
     a.profiles = old.profiles
     a.agent_page = old.agent_page
     a.costs.range = old.costs.range
+    a.characters = old.characters
+    a.typing = old.typing
     // This window's own.
     a.sounds = old.sounds
     a.notifier = old.notifier

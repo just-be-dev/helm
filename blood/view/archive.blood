@@ -1,0 +1,41 @@
+/// Archived agents in Settings, the archive button of an agent's settings, and its question (`helm.archive`).
+namespace helm.view
+
+/// Each with Restore; nothing when none is archived.
+fn archived_list(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let all = helm.archive.archived(s)
+    if all.is_empty() { return }
+    page_section(mut v, "archived", "Archived agents", w, 6.0) { mut v =>
+        for a in all {
+            let busy = s.archive.restoring.contains(a.id)
+            v.row(a.id, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("words", ui.Box { w: .Fixed(w - 100.0), gap: 2.0 }) { mut v =>
+                    short(mut v, "name", a.name, w - 100.0, UI, TEXT)
+                    if !a.purpose.is_empty() { short(mut v, "purpose", helm.text.words(a.purpose), w - 100.0, SMALL, FAINT) }
+                }
+                v.space()
+                button(mut v, "restore", if busy { "Restoring…" } else { "Restore" }, Button { kind: .Ghost, disabled: busy || !s.connected() }, .Archive(.Restore(a.id.clone())))
+            }
+        }
+    }
+}
+
+fn archive_button(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
+    part(mut v, "archive", "Archive", w, 6.0) { mut v =>
+        paragraph(mut v, "blurb", helm.archive.BLURB, w, SMALL, FAINT)
+        v.row("row", ui.Box {}) { mut v => button(mut v, "ask", "Archive captain…", Button { kind: .Danger, disabled: !s.connected() }, .Archive(.Ask(id.clone()))) }
+    }
+}
+
+/// "Archive Board?"
+fn archive_dialog(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let .Some(c) = s.archive.confirm else { return }
+    dialog(mut v, "archive", "Archive ${helm.text.one_line(c.name, 60)}?", helm.archive.consequences(c.name), 440.0, .Archive(.Close)) { mut v =>
+        v.key(.Enter, ui.Mods { cmd: true }, .Archive(.Confirm))
+        if c.error is .Some(why) { paragraph(mut v, "error", why, 408.0, SMALL, DANGER) }
+        ending(mut v, "feet") { mut v =>
+            button(mut v, "cancel", "Cancel", Button { kind: .GhostMuted, disabled: c.sending }, .Archive(.Close))
+            button(mut v, "archive", if c.sending { "Archiving…" } else { "Archive" }, Button { kind: .Danger, disabled: c.sending || !s.connected() }, .Archive(.Confirm))
+        }
+    }
+}

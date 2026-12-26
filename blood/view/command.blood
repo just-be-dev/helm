@@ -137,27 +137,3 @@ pub fn notice_fixes(s: helm.App, mut v: ui.View<helm.Msg>, key: str, n: helm.pro
         }
     }
 }
-
-/// The login a profile's card waits for, with its terminal when that is here.
-pub fn login_wait(s: helm.App, mut v: ui.View<helm.Msg>, key: str, c: helm.protocol.ProfileInfo, w: f32) {
-    let Option.Some(on) = s.profiles.waiting_for(c.id) else { return }
-    let run = helm.profiles.run_key(c.id)
-    let words = on.words(c.agent_dir, if s.commands.runs.lookup(run) is .Some(r) { r.exit } else { .None }, s.terminal)
-    v.col(key, ui.Box { w: .Fixed(w), gap: 4.0 }) { mut v =>
-        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            dot(mut v, "dot", WARN)
-            v.col("words", ui.Box { w: .Fixed(w - 100.0), gap: 1.0 }) { mut v =>
-                line(mut v, "name", helm.login_fix.provider_name(on.provider), w - 100.0, UI_MEDIUM, TEXT)
-                line(mut v, "status", words.status, w - 100.0, SMALL, WARN)
-            }
-            v.space()
-            button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Profiles(.CancelLogin))
-        }
-        v.row("note", ui.Box { pad: ui.Insets { left: 15.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => para(mut v, "t", words.note, w - 15.0, SMALL, MUTED) }
-        if !on.inline { return }
-        if s.terminals.get(run) is .Some(t) { terminal(mut v, "terminal", t, w) }
-        v.row("open", ui.Box { pad: ui.Insets { left: 15.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-            button(mut v, "b", "Open in terminal", Button { kind: .Ghost }, .Profiles(.LoginInTerminal { profile: c.id.clone(), provider: on.provider.clone() }))
-        }
-    }
-}

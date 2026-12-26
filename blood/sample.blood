@@ -25,6 +25,18 @@ namespace helm.sample
 
 /// The sample in the folder `dir` ("sample") as the scene `name` shows it; "" is the sample as it is.
 pub fn open(dir: str, name: str) -> helm.App needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, NoScene } {
+    let a = base(dir)?
+    if !scene(mut a, dir, name)? { fail NoScene { name: name.clone() } }
+    helm.feed.refresh(mut a)
+    helm.documents.read(mut a)
+    helm.window.sync(mut a)
+    a.calls.clear()
+    a.effects = [.ScrollToEnd(.Feed), .ScrollToEnd(.Thread)]
+    a
+}
+
+/// The sample as it is.
+pub fn base(dir: str) -> helm.App needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let s = std.json.decode<Sample>(std.sys.Fs.read_text("$dir/helm.json")?)?
     let a = helm.App.new()
     a.now = helm.time.parse_iso_ms(s.now) ?? 0
@@ -40,12 +52,9 @@ pub fn open(dir: str, name: str) -> helm.App needs { std.sys.Fs } fails { std.sy
     let id = s.thread.thread.id.clone()
     helm.inspector.open(mut a, id, .None)
     helm.inspector.show(mut a, s.thread.clone())
-    if !scene(mut a, dir, name)? { fail NoScene { name: name.clone() } }
     helm.feed.refresh(mut a)
-    helm.documents.read(mut a)
-    helm.window.sync(mut a)
     a.calls.clear()
-    a.effects = [.ScrollToEnd(.Feed), .ScrollToEnd(.Thread)]
+    a.effects.clear()
     a
 }
 
@@ -53,8 +62,7 @@ pub fn open(dir: str, name: str) -> helm.App needs { std.sys.Fs } fails { std.sy
 fn scene(mut a: helm.App, dir: str, name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     match name {
         "" => true
-        // Another area's scenes: `"costs" | "costs-profile" => helm.sample.costs.show(..)`.
-        _ => helm.sample.window.show(mut a, name, Data.read("$dir/window.json")?)?
+        _ => if helm.sample_settings.PAGES.any({ p => p == name }) { a = helm.sample_settings.open(name, dir)?; true } else { helm.sample.window.show(mut a, name, Data.read("$dir/window.json")?)? }
     }
 }
 

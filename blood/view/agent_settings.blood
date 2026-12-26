@@ -1,0 +1,86 @@
+/// One agent's settings (`helm.agent_settings`): its name, character, purpose, profile, lease, models and
+/// MCP servers, what is known of it, and the archive.
+namespace helm.view
+
+fn agent_settings(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
+    page(mut v, w, 720.0, 20.0) { mut v, w =>
+        v.row("back", ui.Box {}) { mut v => button(mut v, "go", "Back to captain", Button { kind: .Ghost }, .Go(.Agent(id.clone()))) }
+        let .Some(got) = s.agents.get_view(id) else { paragraph(mut v, "loading", "Loading…", w, UI, BODY); return }
+        let p = s.agent_page
+        let a = got.agent
+        paragraph(mut v, "title", "${a.name} settings", w, PROSE_MEDIUM, STRONG)
+        v.describe_heading()
+        news(mut v, p.news, w)
+        if !s.connected() { paragraph(mut v, "connecting", "Connecting to helmd…", w, UI, WARN) }
+        agent_names(s, mut v, w)
+        character_section(s, mut v, w)
+        part(mut v, "purpose", "Purpose", w, 6.0) { mut v =>
+            typed(s, mut v, "field", .Purpose, AreaLook { label: "Purpose", hint: helm.agent_settings.PURPOSE_HINT, w, min: 2, max: 8, send: .CmdReturn, disabled: !s.connected() })
+            if helm.purpose.is_placeholder(p.saved_purpose) { paragraph(mut v, "placeholder", helm.agent_settings.PLACEHOLDER_NOTE, w, SMALL, FAINT) }
+            if p.purpose_changed() { ending(mut v, "end") { mut v => button(mut v, "save", "Save purpose", Button { kind: .Outline, help: "⌘↩", help_side: .BelowEnd }, .AgentPage(.SavePurpose)) } }
+        }
+        part(mut v, "profile", "Profile", w, 6.0) { mut v => agent_profile(s, mut v, a, w) }
+        let lease = s.leases.facts(id)
+        if !lease.is_empty() { part(mut v, "lease", "Lease", w, 4.0) { mut v => for (name, value) in lease { fact(mut v, name, value, w) } } }
+        v.col("model", ui.Box { gap: 16.0 }) { mut v =>
+            part(mut v, "captain", "Captain model", w, 6.0) { mut v => model_picker(s, mut v, "model", .Model, "Captain model", "Choose a model", w) }
+            part(mut v, "thinking", "Thinking", w, 6.0) { mut v => dropdown(s, mut v, "level", .Thinking, "Thinking", w, !s.connected()) }
+        }
+        part(mut v, "threads", "Thread models", w, 16.0) { mut v => thread_models(s, mut v, .Agent(id.clone()), w) }
+        part(mut v, "mcp", "MCP servers", w, 6.0) { mut v => agent_servers(s, mut v, w) }
+        part(mut v, "about", "About", w, 4.0) { mut v =>
+            for f in helm.agent_settings.facts(a, got.drive_path) {
+                fact(mut v, f.name, f.value, w)
+                if f.reveals {
+                    v.row("open-${f.name}", ui.Box { pad: ui.Insets { left: 72.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => button(mut v, "go", "Open in Finder", Button { kind: .Ghost }, .AgentPage(.Open(f.value.clone()))) }
+                }
+            }
+        }
+        archive_button(s, mut v, id, w)
+    }
+}
+
+/// The name and alias, saved together; the id stays.
+fn agent_names(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let p = s.agent_page
+    let off = !s.connected()
+    part(mut v, "names", "Name", w, 6.0) { mut v =>
+        input(mut v, "field", "Name", "Board", p.name, w, off, .AgentPage(.Rename), |move t| .AgentPage(.Name(move t)))
+        paragraph(mut v, "alias-name", "Alias (for @mentions)", w, SMALL_MEDIUM, FAINT)
+        v.row("alias", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            let changed = p.renaming()
+            let room = if changed { w - label_width(mut v, "Rename", .Small) - 8.0 } else { w }
+            input(mut v, "field", "Alias", "none", p.alias, room, off, .AgentPage(.Rename), |move t| .AgentPage(.Alias(move t)))
+            if changed { button(mut v, "rename", "Rename", Button { kind: .Outline, disabled: off }, .AgentPage(.Rename)) }
+        }
+        paragraph(mut v, "note", helm.agent_settings.rename_note(p.id), w, SMALL, FAINT)
+    }
+}
+
+fn agent_profile(s: helm.App, mut v: ui.View<helm.Msg>, a: helm.protocol.Agent, w: f32) {
+    paragraph(mut v, "name-of", "${s.profiles.name_of(a)} profile", w, UI, TEXT)
+    paragraph(mut v, "source", "Source: ${helm.profiles.source(a)}.", w, SMALL, FAINT)
+    if s.profiles.profile(a.profile ?? helm.profiles.MAIN) is .Some(c) {
+        if c.credentials.is_empty() { paragraph(mut v, "none", helm.agent_settings.NO_CREDENTIALS, w, SMALL, WARN) }
+        for r in helm.profiles.rows(c) {
+            v.row("cred-${r.provider}", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                dot(mut v, "dot", if r.problem.is_some() { DANGER } else if r.known { GOOD } else { FAINT })
+                short(mut v, "how", "${r.name}: ${r.how}", w - 15.0, SMALL, BODY)
+            }
+        }
+    }
+    if s.profiles.all().len() > 1 { dropdown(s, mut v, "pick", .Profile, "Profile", w, !s.connected()) }
+}
+
+fn agent_servers(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    match s.agent_page.mcp {
+        .None => paragraph(mut v, "loading", "Loading…", w, SMALL, BODY)
+        .Some(.Err(why)) => paragraph(mut v, "error", why, w, SMALL, DANGER)
+        .Some(.Ok(r)) => {
+            let l = Servers { scope: .Agent, blurb: helm.agent_settings.MCP_BLURB, list: s.agent_page.mcp_list.clone(), servers: r.servers.clone(), warnings: r.warnings.clone(), enabled: s.connected() }
+            server_list(mut v, "servers", l, w, |move m| .AgentPage(match move m {
+                .Open(on) => .McpOpen(on), .Filter(text) => .McpFilter(text), .Set { server, setting } => .Mcp { server, setting }, .Reset => .ResetMcp
+            }))
+        }
+    }
+}

@@ -1,113 +1,15 @@
-/// The week's allowance (`helm.allowance`): the meter at the foot of the sidebar, and its card under the pointer.
+/// The meter at the foot of the sidebar with its card under the pointer: `view/allowance.blood`, placed.
 namespace helm.view
 
-/// A subscription's colour, calm and distinct in both themes.
-const HUES: [Ink; 6] = [
-    Ink { dark: 0x679dd4, light: 0x497eb3 }, Ink { dark: 0x55ac89, light: 0x338d6b }, Ink { dark: 0xbc8f4d, light: 0x9d712d },
-    Ink { dark: 0xcf7f79, light: 0xae615c }, Ink { dark: 0xa28acd, light: 0x846cad }, Ink { dark: 0x38abb1, light: 0x008c92 },
-]
-
-pub fn hue(i: Option<u64>) -> Ink { if i is .Some(n) { HUES[n % HUES.len] } else { METER } }
-
-fn level_ink(l: helm.allowance.Level) -> Ink { match l { .Low => WARN, .Critical => DANGER, .Normal | .Unused => BODY } }
-
-/// Dots are this far apart, and this wide.
-const PITCH: f32 = 3.0
-const DOT_W: f32 = 1.4
-const BAYER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
-
-/// A meter of dots `w` points wide in `rows` rows: lit up to `used` (0 to 1), denser toward its end, with a tick at the
-/// part of the time gone.
-pub fn meter<M>(mut v: ui.View<M>, key: str, w: f32, rows: u64, used: f64, gone: Option<f64>, role: Ink, tick: Ink) {
-    let step: f32 = if rows > 2 { 2.4 } else { 2.5 }
-    let top: f32 = if rows > 2 { 2.0 } else { 1.0 }
-    let h = top * 2.0 + rows.to_f32() * step
-    v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-        let cols = std.num.max((w / PITCH).to_u64(), 1)
-        let lit = std.num.min((std.f64.clamp(used, 0.0, 1.0) * cols.to_f64() + 0.5).to_u64(), cols)
-        for y in 0..rows {
-            for x in 0..cols {
-                let density: f32 = if x < lit { 0.5 + 0.5 * (x + 1).to_f32() / lit.to_f32() } else { 0.5 }
-                if density <= (BAYER[y % 4 * 4 + x % 4].to_f32() + 0.5) / 16.0 { continue }
-                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x.to_f32() * PITCH, top + y.to_f32() * step, DOT_W, DOT_W), fill: ink(v, if x < lit { role } else { METER_OFF }) })
-            }
-        }
-        if gone is .Some(g) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(std.f64.clamp(g, 0.0, 1.0).to_f32() * (cols.to_f32() * PITCH - 1.0), 0.0, 1.0, h), fill: ink(v, tick) }) }
-        v.describe(0, "${(used * 100.0 + 0.5).to_u64()}% used")
-    }
-}
-
-/// Under this the meter's words are the short ones.
-const NARROW: f32 = 240.0
-
-/// The meter in the sidebar's footer: the allowance, what the API cost, and the way to Costs.
 fn usage_glance(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
-    let g = helm.allowance.glance(s.limits, s.now, s.offset)
-    let open = s.view == .Costs
-    let words = if w < NARROW { g.short } else { g.line }
-    let role: Ink = match g.level { .Normal => if open { TEXT } else { BODY }, .Unused => ACCENT, .Low => WARN, .Critical => DANGER }
-    let ground = ui.Style { radius: 5.0, bg: if open { .Some(ink(v, RAISED_HOVER)) } else { .None }, hover_bg: .Some(ink(v, RAISED_HOVER)) }
-    v.col("usage", ui.Box { gap: 3.0, pad: ui.Insets.xy(5.0, 4.0), style: v.style(ground) }) { mut v =>
-        v.on_click(.Go(.Costs))
-        v.describe(0, if g.spend is .Some(spend) { "Cost analysis ($words; $spend API, last 7 days)" } else { "Cost analysis ($words)" })
-        let inner = w - 10.0
-        if g.pace.is_none() && g.bars.is_empty() { line(mut v, "line", words, inner, SMALL_MEDIUM, role) }
-        if g.bars.len() > 1 {
-            for i in 0..g.bars.len() { meter(mut v, "bar$i", inner, 2, g.bars[i].pace.used / 100.0, g.bars[i].pace.elapsed, hue(g.bars[i].hue), level_ink(g.bars[i].level)) }
-        } else if g.pace is .Some(p) { meter(mut v, "bar", inner, 4, p.used / 100.0, p.elapsed, if g.level is .Low | .Critical { role } else { METER }, role) }
-        if !g.spends.is_empty() {
-            v.row("spend", ui.Box { gap: 8.0 }) { mut v =>
-                v.space()
-                for i in 0..g.spends.len() { let _ = tag(mut v, "s$i", g.spends[i].text, 120.0, Type { lh: 16.0, ..CODE_SMALL }, hue(g.spends[i].hue)) }
-            }
-        }
-    }
+    allowance_glance(s, mut v, w)
     v.on_input(|move e| match e.kind { .Move => .Send(.Window(.Usage(.Some(Popup { at: e.rect })))), .Leave => .Send(.Window(.Usage(.None))), _ => .Pass })
 }
-
-const USAGE_W: f32 = 300.0
 
 /// Every profile's windows, over the meter while the pointer is on it.
 fn usage_card(s: helm.App, mut v: ui.View<helm.Msg>) {
     let .Some(over) = s.window.usage_over else { return }
-    let g = helm.allowance.glance(s.limits, s.now, s.offset)
     // Where the meter is; in a picture nothing was pointed at, so over the sidebar's foot.
     let at = if over.at == ui.Rect.zero() { ui.Rect.new(18.0, v.vp().h - 60.0, 200.0, 20.0) } else { over.at }
-    let bottom = at.y - 6.0
-    v.col("usage-card", ui.Box { w: .Fixed(at.x + USAGE_W), h: .Fixed(bottom), justify: .End, pad: ui.Insets { left: at.x, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        let w = USAGE_W - 24.0
-        v.col("card", ui.Box { w: .Fixed(USAGE_W), gap: 10.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { blocks_input: false, ..panel(v, 10.0) }) }) { mut v =>
-            for i in 0..g.sections.len() { usage_section(mut v, i, g.sections[i], w) }
-            v.col("foot", ui.Box { gap: 4.0 }) { mut v =>
-                v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, EDGE)) }) })
-                if g.spend is .Some(spend) {
-                    v.row("spend", ui.Box {}) { mut v => let _ = tag(mut v, "t", "API spend 7d", 120.0, SMALL, BODY); v.space(); let _ = tag(mut v, "n", spend, 100.0, SMALL_MEDIUM, TEXT) }
-                    small(mut v, "note", "Subscription use not counted", MUTED)
-                }
-                small(mut v, "go", "Click for cost analysis", MUTED)
-            }
-        }
-    }
-}
-
-fn usage_section(mut v: ui.View<helm.Msg>, i: u64, x: helm.allowance.Section, w: f32) {
-    v.col_at("section", i, ui.Box { gap: 6.0 }) { mut v =>
-        line(mut v, "title", x.title, w, SMALL_MEDIUM, TEXT)
-        if x.note is .Some(note) { small(mut v, "note", note, BODY) }
-        for n in 0..x.rows.len() {
-            let r = x.rows[n]
-            v.col_at("row", n, ui.Box { gap: 2.0 }) { mut v =>
-                v.row("head", ui.Box { gap: 8.0, align: .Center, h: .Fixed(14.0) }) { mut v =>
-                    line(mut v, "label", r.label, w - 146.0, SMALL, BODY)
-                    meter(mut v, "bar", 96.0, 2, r.used / 100.0, r.elapsed, hue(r.hue), level_ink(r.level))
-                    let _ = tag(mut v, "n", "${helm.text.fixed(r.used, 0)}%", 34.0, SMALL_MEDIUM, TEXT)
-                }
-                v.row("sub", ui.Box { gap: 8.0 }) { mut v =>
-                    if r.reset is .Some(t) { let _ = tag(mut v, "reset", t, w - 90.0, SMALL, MUTED) }
-                    v.space()
-                    if r.pace is .Some(t) { let _ = tag(mut v, "pace", t, 110.0, SMALL, MUTED) }
-                }
-            }
-        }
-    }
+    allowance_popover(s, mut v, at.x, at.y - 6.0)
 }

@@ -3,9 +3,8 @@
 /// taking typed text. Options are grouped by provider; a current value that is not in the list
 /// stays shown, first, under "Unavailable".
 ///
-/// Ported from `app/src/model_picker.rs`; the thinking levels are in `helm.thread_models`.
-/// Still there: the listbox (440 points wide; Escape or a press outside closes it, Up and Down open
-/// a closed one).
+/// Ported from `app/src/model_picker.rs`; the thinking levels are in `helm.thread_models`, the open list in
+/// `helm.dropdown`.
 namespace helm.model_picker
 
 /// The group a current value not in the list is shown under.

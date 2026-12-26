@@ -1,0 +1,160 @@
+/// The pages of the main pane on made-up data (`helm.sample`): Settings, profiles, an agent's settings, Costs and
+/// Characters. `sample/settings.json` holds what helmd would have said.
+///
+/// Ported from `app/src/sample.rs`, its scenes of the same names.
+namespace helm.sample_settings
+
+@derive(std.Json) struct Pages {
+    settings: helm.protocol.SettingsGetResult
+    helper_models: helm.protocol.ModelsListResult
+    /// The answer to Test.
+    doctor: helm.protocol.DispatchNotice
+    settings_mcp: helm.protocol.SettingsMcpResult
+    sounds: SoundPart
+    profiles: helm.protocol.ProfileListResult
+    /// Main's expired login.
+    problems: Vec<helm.protocol.ProfileAuthProblem>
+    costs: helm.protocol.UsageSummaryResult
+    costs_profiles: helm.protocol.ProfileListResult
+    limits: helm.protocol.UsageLimitsResult
+    limits_extra: helm.protocol.UsageLimitsResult
+    extra: Vec<helm.protocol.ExtraUsageHistory>
+    limits_card: helm.protocol.UsageLimitsResult
+    board: helm.protocol.AgentGetResult
+    choices: Vec<helm.protocol.AllowedThreadModel>
+    models: helm.protocol.ModelsListResult
+    agent_mcp: helm.protocol.AgentMcpResult
+    leases: helm.protocol.LeaseStatusResult
+}
+
+@derive(std.Json) struct SoundPart {
+    @std.Json(rename_all: "camelCase")
+    sound_map: Map<str, helm.protocol.SoundChoice>
+    user_sounds: Vec<helm.protocol.UserSound>
+}
+
+pub const PAGES: [str; 21] = [
+    "settings", "settings-notifications", "settings-mcp", "settings-archived", "sounds", "profiles", "profiles-key", "profiles-empty", "profiles-waiting", "profiles-expired",
+    "profiles-machines", "agent-settings", "agent-lease-settings", "agent-rename", "agent-model-picker", "agent-profile-picker", "agent-archive", "costs", "costs-extra",
+    "characters", "usage-card"
+]
+
+/// The app at the page `name` of [PAGES]. `dir`: the folder of the samples.
+pub fn open(name: str, dir: str) -> helm.App needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let p = std.json.decode<Pages>(std.sys.Fs.read_text("$dir/settings.json")?)?
+    let a = helm.sample.base(dir)?
+    a.close_side()
+    a.limits.logins = .Some(p.limits.logins.clone())
+    a.limits.spend = .Some(31.92)
+    if name.starts_with("settings") || name == "sounds" { settings(mut a, p) }
+    if name.starts_with("profiles") { profiles(mut a, p) }
+    if name.starts_with("agent") { agent(mut a, p) }
+    match name {
+        "settings-notifications" => a.notifier.set_off(["choice", "failure"])
+        "settings-mcp" => { a.settings.mcp = .Some(.Ok(p.settings_mcp.clone())); a.settings.mcp_list.open = true }
+        "settings-archived" => a.roster = [helm.protocol.AgentInfo { agent: helm.protocol.Agent { id: "old-shop", name: "Old shop", purpose: "The retired storefront: the v1 checkout and its data exports.", state: "archived" } }]
+        "sounds" => {
+            a.settings.news = helm.call.News {}
+            a.sounds.map = p.sounds.sound_map.clone()
+            a.sounds.library.user = p.sounds.user_sounds.clone()
+            a.sounds.library.system = ["Basso", "Glass", "Tink"]
+            a.sounds_page.open = true
+        }
+        "profiles" => { a.profiles.set_step("work", .Key("anthropic")); a.profiles.news.saved = "Key stored. Its agents use it from their next run." }
+        "profiles-key" => { first(mut a, "personal", [("anthropic", "api_key", .Some("1234")), ("openrouter", "api_key", .None)]); a.profiles.set_step("personal", .Key("anthropic")) }
+        "profiles-empty" => { first(mut a, "personal", []); a.profiles.set_step("personal", .Choose) }
+        "profiles-waiting" => { first(mut a, "personal", []); a.profiles.waiting = .Some(helm.profiles.Waiting { profile: "personal", provider: "openai-codex", inline: true }) }
+        "profiles-expired" => {
+            let list = p.profiles.clone()
+            for i in 0..list.profiles.len() { if list.profiles[i].id == "main" { list.profiles[i].auth_problems = p.problems.clone() } }
+            lead(mut list, "main")
+            a.profiles.apply(list)
+        }
+        "profiles-machines" => {
+            leases(mut a, p)
+            let list = p.profiles.clone()
+            for i in 0..list.profiles.len() {
+                match list.profiles[i].id {
+                    "personal" => list.profiles[i].machine_policy = .Some(helm.protocol.ProfileMachinePolicy { mode: "local-only", machines: ["laptop"] })
+                    "work" => list.profiles[i].machine_policy = .Some(helm.protocol.ProfileMachinePolicy { mode: "allow", machines: ["laptop", "retro"] })
+                    _ => {}
+                }
+            }
+            a.profiles.apply(list)
+        }
+        "agent-lease-settings" => leases(mut a, p)
+        "agent-rename" => { a.agent_page.name = "Pinboard"; a.agent_page.alias = "pin" }
+        "agent-model-picker" => pick(mut a, .KindModel { scope: .Agent("board"), kind: "trivial" }, ui.Rect.new(532.0, 480.0, 326.0, 28.0))
+        "agent-profile-picker" => pick(mut a, .Profile, ui.Rect.new(532.0, 480.0, 664.0, 28.0))
+        "agent-archive" => { a.select(.Agent("board")); helm.archive.on(mut a, .Ask("board")) }
+        "costs" | "costs-extra" => {
+            a.view = .Costs
+            let all = p.costs.clone()
+            if name == "costs-extra" { all.extra_usage = p.extra.clone() }
+            a.costs.apply(all)
+            a.profiles.apply(p.costs_profiles.clone())
+            if name == "costs-extra" { a.limits.logins = .Some(p.limits_extra.logins.clone()) }
+        }
+        "characters" => { helm.characters.on(mut a, .Open("board")) }
+        "usage-card" => { a.limits.logins = .Some(p.limits_card.logins.clone()); a.window.usage_over = .Some(helm.view.Popup { at: ui.Rect.zero() }) }
+        _ => {}
+    }
+    a.calls.clear()
+    a.effects.clear()
+    a
+}
+
+fn settings(mut a: helm.App, p: Pages) {
+    a.view = .Settings
+    a.settings.apply(p.settings)
+    a.settings.show_gateway = true
+    a.settings.news.saved = "Saved. Admiral uses it from the next message; no restart needed."
+    a.settings.test_before = .Some([])
+    a.session.host.notices = [p.doctor.clone()]
+    a.helper_models.models = .Some(p.helper_models.clone())
+}
+
+fn profiles(mut a: helm.App, p: Pages) {
+    a.view = .Settings
+    a.profiles.apply(p.profiles.clone())
+}
+
+/// Puts the profile `id` first.
+fn lead(mut l: helm.protocol.ProfileListResult, id: str) {
+    let front = [c.clone() for c in l.profiles if c.id == id]
+    for c in l.profiles { if c.id != id { front.push(c.clone()) } }
+    l.profiles = front
+}
+
+/// The profile `id` first in the list, with these credentials: (provider, kind, the end of its key).
+fn first(mut a: helm.App, id: str, credentials: Vec<(str, str, Option<str>)>) {
+    let .Some(list) = a.profiles.list.clone() else { return }
+    for i in 0..list.profiles.len() {
+        if list.profiles[i].id == id { list.profiles[i].credentials = [helm.protocol.ProfileCredentialStatus { provider: c.0.clone(), kind: c.1.clone(), key_hint: c.2.clone() } for c in credentials] }
+    }
+    lead(mut list, id)
+    a.profiles.apply(list)
+}
+
+/// This machine is "Laptop"; Board runs on "retro", Ops here, Docs nobody.
+fn leases(mut a: helm.App, p: Pages) {
+    a.leases.machine = .Some(helm.protocol.Machine { id: "laptop", name: "Laptop", platform: "darwin" })
+    a.leases.mode = p.leases.mode.clone()
+    a.leases.views = p.leases.leases.clone()
+}
+
+fn agent(mut a: helm.App, p: Pages) {
+    let d = p.board.clone()
+    d.agent.thread_thinking = .Some(helm.protocol.ThreadThinking { coding: .Some("high") })
+    d.thread_allowed_own = true
+    d.thread_choices = p.choices.clone()
+    a.agents.insert("board", d.clone())
+    a.profiles.apply(p.profiles.clone())
+    a.view = .AgentSettings("board")
+    a.agent_page = helm.agent_settings.open("board", .Some(d.agent))
+    a.agent_page.models = .Some(p.models.clone())
+    a.agent_page.mcp = .Some(.Ok(p.agent_mcp.clone()))
+    a.agent_page.mcp_list.open = true
+}
+
+fn pick(mut a: helm.App, which: helm.dropdown.Which, at: ui.Rect) { helm.dropdown.on(mut a, .Open { which: which.clone(), at }) }

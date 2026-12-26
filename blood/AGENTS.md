@@ -30,6 +30,9 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
   mixes the two is split, and its logic is tested without a window. Colours, sizes, icons and controls come from
   `theme`, `icons`, `buttons`, `controls`, `popup`, `area` and `scroll` there; `gallery.blood` shows each in use
   (`blood build helm.gallery.main`; `--light`, `--dialog`, `--headless-render out.png`). Popups are drawn last in the window.
+  The main pane's pages (Settings, an agent's settings, Costs, Characters) are made of `page.blood`'s pieces;
+  `helm.main --scene NAME` shows one of `helm.sample_settings.PAGES`. Their open dropdown is `App.dropdown`
+  (`helm.dropdown`), their text areas `App.typing` (`helm.typing`).
 - `mac/`: `namespace helm.mac`, what the Mac does that Blood's window doesn't: menu bar items, drops, pinches, system
   questions, banners. `mac/bridge.blood` turns them into messages after each turn. Tests use the `Quiet` layers. `helm.mac.tryout.main` is a window for trying it by hand on a Mac.
 

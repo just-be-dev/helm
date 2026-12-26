@@ -1,0 +1,194 @@
+/// Settings › Profiles (`helm.profiles`): a card per profile with its credentials, machines and agents,
+/// and a form for a new one.
+namespace helm.view
+
+fn profiles(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    page_section(mut v, "profiles", "Profiles", w, 12.0) { mut v =>
+        paragraph(mut v, "blurb", helm.profiles.BLURB, w, UI, BODY)
+        news(mut v, s.profiles.news, w)
+        for c in s.profiles.all() { profile_card(s, mut v, c, w) }
+        if s.profiles.list.is_some() { new_profile(s, mut v, w) }
+    }
+}
+
+fn profile_card(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.protocol.ProfileInfo, w: f32) {
+    let busy = s.profiles.busy || !s.connected()
+    let id = c.id
+    boxed(mut v, "profile-$id", w, 12.0, if c.r#default { FOCUS } else { EDGE }) { mut v, w =>
+        v.row("head", ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
+            let _ = tag(mut v, "name", c.name, 220.0, PROSE_MEDIUM, STRONG)
+            let _ = tag(mut v, "id", id, 120.0, CODE_SMALL, FAINT)
+            if c.r#default { badge(mut v, "default", "default", .Accent) }
+            if helm.profiles.restricted(c) { helped(mut v, "lock", helm.profiles.LOCK_HELP) { mut v => glyph(mut v, "g", .Lock, 13.0, WARN) } }
+            if c.builtin { badge(mut v, "builtin", "Pi's own login", .Subtle) }
+            v.space()
+            if !c.r#default { button(mut v, "make-default", "Make default", Button { kind: .Ghost, disabled: busy }, .Profiles(.MakeDefault(id.clone()))) }
+            if s.profiles.remove_button(c) is .Some((label, can)) {
+                let sure = s.profiles.confirm_remove == .Some(id.clone())
+                button(mut v, "remove", label, Button { kind: if sure { .Danger } else { .Ghost }, disabled: busy || !can }, .Profiles(.Remove(id.clone())))
+            }
+        }
+        let note = helm.profiles.builtin_note(c)
+        if !note.is_empty() { paragraph(mut v, "note", note, w, SMALL, FAINT) }
+        v.row("description", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            let changed = s.profiles.description_changed(c)
+            let room = if changed { w - label_width(mut v, "Save", .Small) - 8.0 } else { w }
+            input(mut v, "field", "Description", helm.profiles.DESCRIPTION_HINT, s.profiles.descriptions.lookup(id) ?? "", room, !s.connected(), .Profiles(.SaveDescription(id.clone())),
+                |move text| .Profiles(.Description { profile: id.clone(), text }))
+            if changed { button(mut v, "save", "Save", Button { kind: .Outline, disabled: busy }, .Profiles(.SaveDescription(id.clone()))) }
+        }
+        part(mut v, "credentials", "Credentials", w, 6.0) { mut v => profile_credentials(s, mut v, c, busy, w) }
+        machines(s, mut v, c, busy, w)
+        part(mut v, "agents", "Captains", w, 6.0) { mut v => profile_agents(s, mut v, c, busy, w) }
+    }
+}
+
+/// A row per provider that is set or broken, then the login under way, the key field, or "Add credentials…".
+fn profile_credentials(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.protocol.ProfileInfo, busy: bool, w: f32) {
+    let id = c.id
+    let rows = helm.profiles.rows(c)
+    let step = s.profiles.step(id)
+    let waiting = s.profiles.waiting_for(id)
+    if s.profiles.retry_offer is .Some(offer) && offer.profile == id {
+        v.row("retry", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            dot(mut v, "dot", GOOD)
+            paragraph(mut v, "words", offer.text(), w - 190.0, SMALL, TEXT)
+            button(mut v, "go", "Restart them", Button { kind: .Submit, disabled: busy }, .Profiles(.Retry(id.clone())))
+            button(mut v, "skip", "Not now", Button { kind: .Ghost }, .Profiles(.SkipRetry))
+        }
+    }
+    if rows.is_empty() && waiting.is_none() { paragraph(mut v, "none", helm.profiles.NO_CREDENTIALS, w, SMALL, WARN) }
+    for r in rows { credential(s, mut v, c, r, step, busy, w) }
+    if waiting is .Some(login) { login_waiting(s, mut v, c, login, w) }
+    if c.builtin { return }
+    match step {
+        .Key(provider) => if !rows.any({ r => r.provider == provider }) { key_form(s, mut v, id, provider, busy, w) }
+        .Choose => {
+            let options = helm.profiles.add_options(c)
+            let widths: Vec<f32> = [label_width(mut v, o.label, .Small) for o in options]
+            widths.push(label_width(mut v, "Cancel", .Small))
+            spread(mut v, "options", w, 6.0, 6.0, widths) { mut v, i =>
+                if i < options.len() {
+                    button(mut v, "add$i", options[i].label, Button { kind: .Outline, disabled: busy }, .Profiles(.Pick { profile: id.clone(), option: options[i].clone() }))
+                } else { button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Profiles(.Step { profile: id.clone(), step: .Closed })) }
+            }
+        }
+        .Closed => if s.profiles.offers_add(c) {
+            v.row("add", ui.Box {}) { mut v => button(mut v, "open", "Add credentials…", Button { kind: .Outline, disabled: !s.connected() }, .Profiles(.Step { profile: id.clone(), step: .Choose })) }
+        }
+    }
+}
+
+fn credential(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.protocol.ProfileInfo, r: helm.profiles.Row, step: helm.profiles.AddStep, busy: bool, w: f32) {
+    let id = c.id
+    let inner = w - 15.0
+    v.col("cred-${r.provider}", ui.Box { gap: 2.0 }) { mut v =>
+        v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            dot(mut v, "dot", if r.problem.is_some() { DANGER } else if r.known { GOOD } else { FAINT })
+            v.col("words", ui.Box { w: .Fixed(inner), gap: 1.0 }) { mut v =>
+                paragraph(mut v, "name", r.name, inner, UI_MEDIUM, TEXT)
+                paragraph(mut v, "how", r.how, inner, SMALL, BODY)
+                if r.problem is .Some(p) {
+                    paragraph(mut v, "problem", p.words(), inner, SMALL_MEDIUM, DANGER)
+                    paragraph(mut v, "message", p.what.message, inner, SMALL, FAINT)
+                }
+                let users = r.users()
+                if !users.is_empty() { paragraph(mut v, "users", users, inner, SMALL, BODY) }
+            }
+        }
+        let under = ui.Insets { left: 15.0, top: 0.0, right: 0.0, bottom: 0.0 }
+        if r.problem is .Some(p) && s.profiles.offers_fix(c, r) {
+            // The login, or the key field, for this provider.
+            let fix: helm.profiles.Msg = if p.method() == .Login { .Login { profile: id.clone(), provider: r.provider.clone() } } else { .Step { profile: id.clone(), step: .Key(r.provider.clone()) } }
+            v.row("fix", ui.Box { pad: under }) { mut v => button(mut v, "go", p.fix_label(), Button { kind: .Submit }, .Profiles(fix)) }
+        }
+        if r.actions(c, step) is .Some(can) {
+            v.row("actions", ui.Box { gap: 4.0, pad: under }) { mut v =>
+                button(mut v, "clear", can.clear, Button { kind: .Outline, disabled: busy }, .Profiles(.Clear { profile: id.clone(), provider: r.provider.clone() }))
+                if !can.key.is_empty() { button(mut v, "key", can.key, Button { kind: .Ghost, disabled: busy }, .Profiles(.Step { profile: id.clone(), step: .Key(r.provider.clone()) })) }
+            }
+        }
+        if !c.builtin && r.known && step == .Key(r.provider.clone()) { key_form(s, mut v, id, r.provider, busy, w) }
+    }
+}
+
+/// A login under way, with its terminal when that is one of the app's own.
+fn login_waiting(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.protocol.ProfileInfo, login: helm.profiles.Waiting, w: f32) {
+    let run = helm.profiles.run_key(c.id)
+    let (status, note) = login.text(c, if s.commands.runs.lookup(run) is .Some(r) { r.exit } else { .None }, s.terminal)
+    let inner = w - 15.0
+    v.col("waiting", ui.Box { gap: 4.0 }) { mut v =>
+        v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            dot(mut v, "dot", WARN)
+            v.col("words", ui.Box { w: .Fixed(inner - 80.0), gap: 1.0 }) { mut v =>
+                paragraph(mut v, "name", helm.login_fix.provider_name(login.provider), inner - 80.0, UI_MEDIUM, TEXT)
+                paragraph(mut v, "status", status, inner - 80.0, SMALL, WARN)
+            }
+            v.space()
+            button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Profiles(.CancelLogin))
+        }
+        v.col("under", ui.Box { gap: 4.0, pad: ui.Insets { left: 15.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            paragraph(mut v, "note", note, inner, SMALL, FAINT)
+            if login.inline {
+                if s.terminals.get(run) is .Some(t) { terminal(mut v, "terminal", t, inner) }
+                v.row("outside", ui.Box {}) { mut v => button(mut v, "go", "Open in terminal", Button { kind: .Ghost }, .Profiles(.LoginInTerminal { profile: login.profile.clone(), provider: login.provider.clone() })) }
+            }
+        }
+    }
+}
+
+fn key_form(s: helm.App, mut v: ui.View<helm.Msg>, id: str, provider: str, busy: bool, w: f32) {
+    let empty = (s.profiles.keys.lookup(id) ?? "").trim().is_empty()
+    v.col("key-form", ui.Box { gap: 6.0 }) { mut v =>
+        secret(s, mut v, "key", .Key(id.clone()), "${helm.login_fix.provider_name(provider)} API key", helm.profiles.KEY_HINT, w, !s.connected())
+        ending(mut v, "end") { mut v =>
+            button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Profiles(.Step { profile: id.clone(), step: .Closed }))
+            button(mut v, "save", "Save key", Button { kind: .Submit, disabled: busy || empty }, .Profiles(.SaveKey(id.clone())))
+        }
+    }
+}
+
+/// Which machines may run the profile: a dropdown, and the list of "Selected machines".
+fn machines(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.protocol.ProfileInfo, busy: bool, w: f32) {
+    v.col("machines", ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(12.0), gap: 6.0, align: .Center }) { mut v =>
+            if helm.profiles.restricted(c) { helped(mut v, "lock", helm.lease.RESTRICTED) { mut v => glyph(mut v, "g", .Lock, 13.0, WARN) } }
+            let _ = tag(mut v, "name", "Machines", 100.0, SMALL_MEDIUM, FAINT)
+        }
+        dropdown(s, mut v, "policy", .Policy(c.id.clone()), "Machines", w, busy)
+        let .Some(policy) = c.machine_policy else { return }
+        if policy.mode == "allow" {
+            v.col("list", ui.Box { gap: 6.0, pad: ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                for m in s.leases.known_machines(policy.machines) { tick(mut v, m, s.leases.machine_label(m), "", w - 4.0, policy.machines.contains(m), busy, .Profiles(.Machine { profile: c.id.clone(), machine: m.clone() })) }
+            }
+        }
+        if policy.mode == "local-only" { paragraph(mut v, "only", s.leases.only(policy), w, SMALL, FAINT) }
+    }
+}
+
+/// The agents on the profile, which open their settings, and those that could move to it.
+fn profile_agents(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.protocol.ProfileInfo, busy: bool, w: f32) {
+    let (on, free) = helm.profiles.agents(c, [i.agent.clone() for i in s.roster])
+    if on.is_empty() { paragraph(mut v, "none", helm.profiles.NO_AGENTS, w, UI, TEXT) }
+    let widths: Vec<f32> = [label_width(mut v, a.name, .Small) for a in on]
+    spread(mut v, "on", w, 4.0, 4.0, widths) { mut v, i => button(mut v, on[i].id, on[i].name, Button { kind: .Outline }, .Go(.AgentSettings(on[i].id.clone()))) }
+    if free.is_empty() { return }
+    let widths: Vec<f32> = [letters(mut v, "Move here:", SMALL.font()) + 2.0]
+    for a in free { widths.push(label_width(mut v, a.name, .Small)) }
+    spread(mut v, "free", w, 6.0, 4.0, widths) { mut v, i =>
+        if i == 0 { let _ = tag(mut v, "move", "Move here:", 100.0, SMALL, FAINT) }
+        else { button(mut v, free[i - 1].id, free[i - 1].name, Button { kind: .Ghost, disabled: busy }, .Profiles(.Move { agent: free[i - 1].id.clone(), profile: c.id.clone() })) }
+    }
+}
+
+fn new_profile(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let off = !s.connected()
+    let st = v.style(ui.Style { border: .Some(ink(v, EDGE)), border_w: 1.0, radius: 10.0 })
+    let w = w - 32.0
+    v.col("new-profile", ui.Box { gap: 8.0, style: st, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+        paragraph(mut v, "title", "New profile", w, UI_MEDIUM, TEXT)
+        input(mut v, "name", "Name", helm.profiles.NAME_HINT, s.profiles.new_name, w, off, .Profiles(.Create), |move t| .Profiles(.Name(move t)))
+        input(mut v, "about", "Description", helm.profiles.NEW_DESCRIPTION_HINT, s.profiles.new_description, w, off, .Profiles(.Create), |move t| .Profiles(.NewDescription(move t)))
+        ending(mut v, "end") { mut v => button(mut v, "add", "Add profile", Button { kind: .Submit, disabled: off || s.profiles.busy || s.profiles.new_name.trim().is_empty() }, .Profiles(.Create)) }
+    }
+}

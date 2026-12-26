@@ -385,5 +385,10 @@ test "a thread takes the pane's place in a narrow window, and Escape brings the 
         assert r.app.window.menu is .None && r.app.thread is .Some(_)
         r.key(.Escape, ui.Mods {})
         assert r.app.thread is .None && r.shows("page/main") && r.app.composer.draft.text == "half a thought"
+        // So does the row of the view that is already chosen.
+        r.press("page/main/card/pinned/running-at/running/column/box/rows/board-4")
+        assert !r.shows("page/main")
+        r.press("page/sidebar/admiral")
+        assert r.app.thread is .None && r.shows("page/main")
     }
 }

@@ -1,0 +1,242 @@
+/// An agent's characters. The creator (a preview with a dropdown per trait, Shuffle colours,
+/// Randomize and Save) sits in each agent's settings, with Reroll and "Browse gallery…", which opens
+/// `View.Characters`: the creator again, large, plus the gallery (many seeds of the draft's costume,
+/// random remixes and every agent's character) and an agent dropdown. Settings › Appearance opens it
+/// too; Back and Esc return to where it was opened from. A gallery cell saves at once
+/// (`agent.avatar.set`), one of Everyone only loads into the creator, and the creator saves on Save.
+/// All save the traits explicitly, over the ones helmd derives from the agent's name and purpose.
+///
+/// Ported from `app/src/characters.rs`; `view/characters.blood` draws it.
+namespace helm.characters
+
+/// The creator's draft.
+pub struct Characters {
+    /// The agent the draft is for ("" before the first).
+    pub agent: str = ""
+    pub name: str = ""
+    pub seed: u64 = 0
+    pub traits: helm.avatar.sprite.Traits = helm.avatar.sprite.Traits {}
+    /// The preview runs the working loop instead of the idle bob.
+    pub working: bool = false
+    /// The remix batch; Randomize moves it on.
+    pub roll: u64 = 0
+    /// Where the gallery's Back and Esc go; the agent's pane when it opened another way.
+    pub back: Option<helm.View> = .None
+}
+
+/// A trait's dropdown: its key, its name, and its values, the first the default.
+pub struct Pick { pub key: str, pub name: str, pub values: Vec<str> }
+
+pub const KEYS: [str; 6] = ["hat", "hair", "face", "item", "body", "palette"]
+
+pub fn pick(key: str) -> Pick {
+    match key {
+        "hat" => Pick { key: "hat", name: "Hat", values: helm.avatar.sprite.HATS.to_vec() }
+        "hair" => Pick { key: "hair", name: "Hair", values: helm.avatar.sprite.HAIRS.to_vec() }
+        "face" => Pick { key: "face", name: "Face", values: helm.avatar.sprite.FACES.to_vec() }
+        "item" => Pick { key: "item", name: "Item", values: helm.avatar.sprite.ITEMS.to_vec() }
+        "body" => Pick { key: "body", name: "Body", values: helm.avatar.sprite.BODIES.to_vec() }
+        _ => Pick { key: "palette", name: "Palette", values: helm.avatar.sprite.PALETTES.to_vec() }
+    }
+}
+
+pub fn value(t: helm.avatar.sprite.Traits, key: str) -> str {
+    match key { "hat" => t.hat.clone(), "hair" => t.hair.clone(), "face" => t.face.clone(), "item" => t.item.clone(), "body" => t.body.clone(), _ => t.palette.clone() }
+}
+
+fn put(mut t: helm.avatar.sprite.Traits, key: str, move v: str) {
+    match key { "hat" => t.hat = v, "hair" => t.hair = v, "face" => t.face = v, "item" => t.item = v, "body" => t.body = v, _ => t.palette = v }
+}
+
+/// A trait's value as the dropdown shows it.
+pub fn label(key: str, value: str) -> str {
+    match value {
+        "" => match key { "hair" => "From seed", "face" => "Plain", "body" => "Regular", "palette" => "Classic", _ => "" }
+        "none" => if key == "hat" { "No hat" } else { "Nothing" }
+        "catears" => "Cat ears"
+        "dogears" => "Dog ears"
+        "tophat" => "Top hat"
+        "hardhat" => "Hard hat"
+        "hair" => "Short hair"
+        _ => helm.text.capital(value)
+    }
+}
+
+// ------------------------------------------------------------------ the draft
+
+/// A draft of `id`'s current character.
+pub fn draft_of(agents: Vec<helm.protocol.AgentDigest>, id: str) -> Characters {
+    let spec = saved(agents, id) ?? helm.avatar.Spec.named(id)
+    Characters { agent: id.clone(), name: spec.name.clone(), seed: spec.seed, traits: spec.traits.clone(), roll: spec.seed }
+}
+
+/// The character `id` has now; none for an agent helmd does not list.
+pub fn saved(agents: Vec<helm.protocol.AgentDigest>, id: str) -> Option<helm.avatar.Spec> { .Some(helm.avatar.Spec.of(agents.find { a => a.agent_id == id }?)) }
+
+/// The draft in a costume and colours, for the preview and the gallery.
+pub fn Characters.spec(c: Characters, seed: u64, traits: helm.avatar.sprite.Traits, working: bool) -> helm.avatar.Spec {
+    helm.avatar.Spec { name: c.name.clone(), seed, traits: traits.clone(), working }
+}
+
+pub fn Characters.preview(c: Characters) -> helm.avatar.Spec { c.spec(c.seed, c.traits, c.working) }
+
+/// Whether Save has anything to save.
+pub fn Characters.unsaved(c: Characters, now: Option<helm.avatar.Spec>) -> bool { !same(now, c.seed, c.traits) }
+
+fn same(now: Option<helm.avatar.Spec>, seed: u64, t: helm.avatar.sprite.Traits) -> bool { now is .Some(s) && s.seed == seed && s.traits == t }
+
+/// Every trait and the seed at random, and a new batch of remixes.
+fn Characters.randomize(mut c: Characters) {
+    c.roll += 1
+    let n = helm.avatar.sprite.hash("${c.name}:${c.roll}")
+    c.traits = helm.avatar.sprite.Traits.random(n)
+    c.seed = 1 + n % 997
+}
+
+fn Characters.load(mut c: Characters, seed: u64, traits: helm.avatar.sprite.Traits) {
+    c.seed = seed
+    c.traits = helm.avatar.sprite.Traits { item: helm.avatar.sprite.canonical_item(traits.item), ..traits.clone() }
+}
+
+// ------------------------------------------------------------------ the gallery
+
+/// Seeds in the gallery's first section, remixes in its second.
+const SEEDS: u64 = 24
+const REMIXES: u64 = 16
+
+/// One character of the gallery, and what a press on it does.
+pub struct Cell { pub key: str, pub spec: helm.avatar.Spec, pub caption: str, pub picked: bool, pub press: Msg }
+
+pub struct Section { pub title: str, pub hint: str, pub cells: Vec<Cell> }
+
+pub fn gallery(c: Characters, agents: Vec<helm.protocol.AgentDigest>) -> [Section; 3] {
+    let now = saved(agents, c.agent)
+    let seeds: Vec<Cell> = []
+    for seed in 1..=SEEDS {
+        seeds.push(Cell { key: "seed-$seed", spec: c.spec(seed, c.traits, false), caption: "seed $seed", picked: same(now, seed, c.traits), press: .Set { seed, traits: c.traits.clone() } })
+    }
+    let remixes: Vec<Cell> = []
+    for i in 0..REMIXES {
+        let n = helm.avatar.sprite.hash("${c.name}:${c.roll}:$i")
+        let (seed, t) = (1 + n % 997, helm.avatar.sprite.Traits.random(n))
+        remixes.push(Cell { key: "remix-$i", spec: c.spec(seed, t, false), caption: label("hat", t.hat), picked: same(now, seed, t), press: .Set { seed, traits: t } })
+    }
+    let everyone: Vec<Cell> = []
+    for a in agents {
+        let spec = helm.avatar.Spec.of(a)
+        everyone.push(Cell { key: "agent-${a.agent_id}", caption: a.name.clone(), picked: a.agent_id == c.agent, press: .Load { seed: spec.seed, traits: spec.traits.clone() }, spec })
+    }
+    [
+        Section { title: "Seeds", hint: "this costume in other colours; click to use", cells: seeds }
+        Section { title: "Remixes", hint: "random costumes; Randomize deals new ones", cells: remixes }
+        Section { title: "Everyone", hint: "every agent's character; click to load it into the creator", cells: everyone }
+    ]
+}
+
+/// The gallery's Back button.
+pub fn back_label(c: Characters) -> str {
+    match c.back { .Some(.Settings) => "Back to settings", .Some(.AgentSettings(_)) => "Back to agent settings", _ => "Back to agent" }
+}
+
+/// In an agent's settings while avatars are letters.
+pub const LETTERS_NOTE: str = "Avatars show as letters; choose Pixel under Settings → Appearance to see characters."
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    /// Opens the gallery for an agent; its Back and Esc return to the view this was pressed in.
+    Open(str)
+    Back
+    /// The gallery's agent dropdown.
+    Show(str)
+    /// A trait's value, for the draft.
+    Pick { key: str, value: str }
+    /// The next seed: other skin, hair and outfit colours, the same costume.
+    Shuffle
+    Randomize
+    Working
+    Save
+    /// Saves a character at once.
+    Set { seed: u64, traits: helm.avatar.sprite.Traits }
+    /// Puts a character into the creator without saving it.
+    Load { seed: u64, traits: helm.avatar.sprite.Traits }
+    /// The next seed, saved at once (an agent's settings).
+    Reroll
+}
+
+/// The draft carries over between an agent's settings and its gallery; another agent's starts afresh.
+pub fn draft(mut a: helm.App, id: str) {
+    if a.characters.agent == id { return }
+    let back = a.characters.back.clone()
+    a.characters = Characters { back, ..draft_of(a.digests, id) }
+}
+
+/// The draft of the agent whose page shows, before anything in it was touched too.
+pub fn shown_draft(a: helm.App) -> Characters { let id = shown(a); if a.characters.agent == id { a.characters.clone() } else { draft_of(a.digests, id) } }
+
+/// The gallery's Back and Esc: to where it was opened from.
+pub fn back(mut a: helm.App) { a.select(a.characters.back.clone() ?? .Agent(a.characters.agent.clone())) }
+
+/// The messages are about the agent whose page shows.
+fn shown(a: helm.App) -> str { if a.view is .AgentSettings(id) | .Characters(id) { id.clone() } else { a.characters.agent.clone() } }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    let id = shown(a)
+    if !(msg is .Open(_) | .Back | .Show(_)) { draft(mut a, id) }
+    match move msg {
+        .Open(id) => { let from = a.view.clone(); a.select(.Characters(id)); a.characters.back = .Some(from) }
+        .Back => back(mut a)
+        .Show(id) => a.select(.Characters(id))
+        .Pick { key, value } => put(mut a.characters.traits, key, value)
+        .Shuffle => a.characters.seed += 1
+        .Randomize => a.characters.randomize()
+        .Working => a.characters.working = !a.characters.working
+        .Save => { let (seed, traits) = (a.characters.seed, a.characters.traits.clone()); set(mut a, id, seed, traits) }
+        .Set { seed, traits } => set(mut a, id, seed, traits)
+        .Load { seed, traits } => a.characters.load(seed, traits)
+        .Reroll => reroll(mut a, id)
+    }
+}
+
+@derive(std.Json) struct SetParams { @std.Json(rename_all: "camelCase") agent_id: str, avatar: Avatar }
+@derive(std.Json) struct Avatar { kind: str = "procedural", seed: u64, traits: Worn }
+/// What the creator left alone is left out.
+@derive(std.Json) struct Worn {
+    hat: str, item: str, hue: i64
+    @std.Json(omit_empty: true) hair: Option<str>
+    @std.Json(omit_empty: true) face: Option<str>
+    @std.Json(omit_empty: true) body: Option<str>
+    @std.Json(omit_empty: true) palette: Option<str>
+}
+
+/// Saves an agent's avatar, shown at once, and loads it into the draft.
+fn set(mut a: helm.App, id: str, seed: u64, traits: helm.avatar.sprite.Traits) {
+    a.characters.load(seed, traits)
+    let t = a.characters.traits.clone()
+    let hue = std.f32.round(t.hue)
+    let worn = Worn { hat: t.hat, item: t.item, hue: hue.to_i64(), hair: helm.text.said(.Some(t.hair)), face: helm.text.said(.Some(t.face)), body: helm.text.said(.Some(t.body)), palette: helm.text.said(.Some(t.palette)) }
+    for d in mut a.digests {
+        if d.agent_id != id { continue }
+        let shown = helm.protocol.AgentAvatarTraits {
+            hat: worn.hat.clone(), item: worn.item.clone(), hue: hue.to_f64(), hair: worn.hair.clone(), face: worn.face.clone(), body: worn.body.clone(), palette: worn.palette.clone()
+        }
+        d.avatar = .Some(helm.protocol.AgentAvatar { kind: "procedural", seed: seed.to_f64(), traits: .Some(shown) })
+    }
+    a.ask(.Avatar, helm.call.of("agent.avatar.set", SetParams { agent_id: id.clone(), avatar: Avatar { seed, traits: worn } }))
+}
+
+/// The next seed, with the traits helmd has; the draft follows it.
+pub fn reroll(mut a: helm.App, id: str) {
+    for d in mut a.digests {
+        if d.agent_id != id { continue }
+        let request = helm.avatar.reroll(mut d)
+        a.calls.push(helm.Ask { tag: .Avatar, request })
+    }
+    if a.characters.agent == id { a.characters.agent = ""; draft(mut a, id) }
+}
+
+/// `agent.avatar.set` answered.
+pub fn replied(mut a: helm.App, reply: helm.Reply) {
+    if reply.failure() is .Some(f) { a.warn(helm.avatar.reroll_failed(f.message)) }
+    helm.helmd.read_status(mut a)
+}

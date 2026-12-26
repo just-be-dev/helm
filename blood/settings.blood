@@ -6,7 +6,7 @@
 ///
 /// "Test" sends `/helm-doctor --live` to Orchestrator the app hosts and shows its answer.
 ///
-/// Ported from `app/src/settings.rs`. Still there: drawing. In order the page has Projects, Updates,
+/// Ported from `app/src/settings.rs`. `view/settings.blood` draws it: in order the page has Projects, Updates,
 /// Appearance, Sound, MCP servers, the archived agents, Profiles (`helm.profiles`), Notifications,
 /// the thread models' defaults (`helm.thread_models`), Helper models (`helm.settings_models`), and the
 /// classifier's credentials with the news and the candidates above the two groups.
@@ -34,6 +34,9 @@ pub const MCP_BLURB: str = "Applies to every captain, crew thread and Admiral fr
 pub const CANDIDATES_TITLE: str = "Classifier candidates (router.classifiers, first ready one is used)"
 pub const TEST_BLURB: str = "Test asks Admiral for /helm-doctor --live: one real classifier call."
 
+/// The group a field belongs to.
+pub fn group_of(field: str) -> Group { if field == GATEWAY.fields[0] || field == GATEWAY.fields[1] { GATEWAY } else { CLOUDFLARE } }
+
 /// A field whose text is never shown.
 pub fn is_secret(field: str) -> bool { field is "cloudflareApiKey" | "cloudflareGatewayToken" }
 
@@ -57,6 +60,7 @@ pub struct Settings {
     pub update: Option<helm.protocol.UpdateStatus> = .None
     /// "Check now" was pressed and has not been answered.
     pub update_checking: bool = false
+    pub mcp_list: helm.mcp_list.List = helm.mcp_list.List {}
 }
 
 pub fn error_text(f: helm.request.Failure) -> str {
@@ -386,18 +390,17 @@ pub const NO_BANNERS: str = "Banners show only from the installed Helm.app (mise
     Test
     Mcp { server: str, setting: str }
     ResetMcp
+    /// The list of servers unfolds; what is typed into its filter.
+    McpOpen(bool)
+    McpFilter(str)
     AutoUpdate(bool)
     CheckUpdate
     /// "pixel" or "letters".
     Avatars(str)
     Sounds(bool)
     Volume(helm.sound.Volume)
-    /// One event's sound, on or off, and its loudness.
-    Sound { event: helm.sound.Event, sound: str }
-    SoundOn { event: helm.sound.Event, on: bool }
     /// A row of Notifications: a kind's key, `helm.notify.ALL` or `VISITORS`.
     Notification(str)
-    HelperOpen(helm.settings_models.Select)
     Helper { which: helm.settings_models.Select, value: str }
 }
 
@@ -412,6 +415,8 @@ pub const NO_BANNERS: str = "Banners show only from the installed Helm.app (mise
     CheckUpdate
     Models
     HelperSaved
+    /// The thread models' defaults (`helm.thread_models`).
+    ThreadsSaved
 }
 
 pub fn load(mut a: helm.App) {
@@ -421,6 +426,7 @@ pub fn load(mut a: helm.App) {
 
 /// Everything the page shows.
 pub fn open_page(mut a: helm.App) {
+    a.sounds_page = helm.sounds_page.Page { importing: a.sounds_page.importing }
     load(mut a)
     mcp(mut a, load_mcp())
     read_update(mut a)
@@ -451,6 +457,8 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Test => { let request = a.settings.test(a.session.host.notices); a.ask(.Settings(.Test), request) }
         .Mcp { server, setting } => { let c = a.settings.set_mcp(server, setting); mcp(mut a, c) }
         .ResetMcp => { let c = a.settings.reset_mcp(); mcp(mut a, c) }
+        .McpOpen(open) => a.settings.mcp_list.open = open
+        .McpFilter(text) => a.settings.mcp_list.filter = text
         .AutoUpdate(on) => { let request = a.settings.set_auto_update(on); a.ask(.Settings(.AutoUpdate(on)), request) }
         .CheckUpdate => { let request = a.settings.check_update(up); a.ask_if(.Settings(.CheckUpdate), request) }
         .Avatars(style) => {
@@ -459,28 +467,18 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         }
         // Turning them on, or another volume, plays one to hear it.
         .Sounds(on) => { a.sounds.enabled = on; a.cue(.Answered); store(mut a, "sounds", if on { "on" } else { "off" }) }
-        .Volume(v) => { a.sounds.dropdown_open = false; a.sounds.volume = v; a.cue(.Answered); store(mut a, "soundVolume", v.setting()) }
-        .Sound { event, sound } => { edit_sound(mut a, event) { mut c => c.sound = .Some(sound.clone()) }; a.cue(event) }
-        .SoundOn { event, on } => edit_sound(mut a, event) { mut c => c.enabled = .Some(on) }
+        .Volume(v) => { a.sounds.volume = v; a.cue(.Answered); store(mut a, "soundVolume", v.setting()) }
         .Notification(entry) => {
             let off = a.notifier.toggled(entry)
             a.notifier.set_off(off.clone())
             a.visitors.set_on(a.notifier.is_on(helm.notify.VISITORS))
             if up { a.ask(.AppSetting, helm.call.of("settings.setApp", OffParams { notifications_off: off })) }
         }
-        .HelperOpen(which) => a.helper_models.toggle(which)
-        .Helper { which, value } => { let request = a.helper_models.save(which, value); a.ask(.Settings(.HelperSaved), request) }
+        .Helper { which, value } => { a.ask(.Settings(.HelperSaved), helm.settings_models.save(which, value)) }
     }
 }
 
 @derive(std.Json) struct OffParams { @std.Json(rename_all: "camelCase") notifications_off: Vec<str> }
-@derive(std.Json) struct SoundParams { @std.Json(rename_all: "camelCase") sound_map: Map<str, helm.protocol.SoundChoice> }
-
-fn edit_sound(mut a: helm.App, event: helm.sound.Event, edit: (mut helm.protocol.SoundChoice) -> ()) {
-    a.sounds.map = helm.sound.edited(a.sounds.map, event, edit)
-    if a.connected() { a.ask(.AppSetting, helm.call.of("settings.setApp", SoundParams { sound_map: a.sounds.map.clone() })) }
-}
-
 /// The parts of the app that follow a setting take it.
 fn applied(mut a: helm.App) {
     let .Some(r) = a.settings.result.clone() else { return }
@@ -503,6 +501,12 @@ pub fn app_set(mut a: helm.App, reply: helm.Reply) {
     applied(mut a)
 }
 
+/// The same, with a note when it worked.
+fn saved(mut a: helm.App, reply: helm.Reply, note: str) {
+    app_set(mut a, reply)
+    if reply.failure().is_none() { a.settings.news = helm.call.News { saved: note.clone() } }
+}
+
 @derive(std.Json) struct Changed { changed: Vec<str> = [] }
 
 pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
@@ -520,6 +524,7 @@ pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
         .AutoUpdate(on) => a.settings.auto_update_set(on, reply.read<helm.protocol.UpdateStatus>())
         .CheckUpdate => a.settings.update_checked(reply.read<helm.protocol.UpdateStatus>())
         .Models => a.helper_models.loaded(match reply.read<helm.protocol.ModelsListResult>() { .Ok(r) => .Ok(r), .Err(e) => .Err(helm.error_text(e)) })
-        .HelperSaved => { app_set(mut a, reply); if reply.failure().is_none() { a.settings.news.saved = helm.settings_models.SAVED } }
+        .HelperSaved => saved(mut a, reply, helm.settings_models.SAVED)
+        .ThreadsSaved => saved(mut a, reply, helm.thread_models.SAVED)
     }
 }

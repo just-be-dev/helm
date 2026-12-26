@@ -58,7 +58,7 @@ fn Bridge.heard(b: Bridge, a: helm.App) -> Vec<helm.Msg> needs { Window, System,
     while Window.next() is .Some(e) {
         match e {
             .Menu(command) => out.push(.Menu(command))
-            .Drop { paths, .. } => out.push(.Composer(.Drop(paths.clone())))
+            .Drop { paths, .. } => out.push(if a.view == .Settings && a.sounds_page.open { .Sounds(.Import(paths.clone())) } else { .Composer(.Drop(paths.clone())) })
             .Pinch(_) => {}
         }
     }

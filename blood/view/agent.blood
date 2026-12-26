@@ -29,7 +29,7 @@ fn agent_body(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, w: f32)
     let got = s.agents.get_view(id)
     v.col("head", ui.Box { gap: 6.0 }) { mut v =>
         v.row("name", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center }) { mut v =>
-            avatar(mut v, "face", helm.avatar.Spec.find(s.digests, name), 32.0)
+            agent_avatar(s, mut v, "face", helm.avatar.Spec.find(s.digests, name), 32.0)
             let _ = tag(mut v, "t", name, w - 260.0, Type { size: 14.0, lh: 20.0, face: MEDIUM }, STRONG)
             if got is .Some(g) && g.agent.alias is .Some(alias) { badge(mut v, "alias", "@$alias", .Subtle) }
             v.space()
