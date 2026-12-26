@@ -1840,6 +1840,10 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   still on its way to the boundary just goes on. A user pause takes over a restart pause, so the
   restart does not resume it. `paused` is neither idle nor failed: the activity strip lists a
   mid-run paused thread with `‖`, and `thread_list`, reports and the app show `paused`.
+  These rules, and what happens to each thread at a restart or a crash, are written in Telos
+  (`src/daemon/supervisor/thread-life/thread-life.telos`). helmd runs them compiled to JavaScript
+  (`mise run rules:build`; the output is committed, so helmd needs no build step), and
+  `mise run rules:check` tests them.
 - **Restarts** (`src/daemon/lifecycle.ts`; the supervisor's `pauseForRestart`/`stopForRestart`/
   `cancelRestartPause`). Every `daemon.restart` (`helm daemon restart`, live reload) works the same
   way: **pause all → restart → resume**. The timeline, as `status.daemon.pendingRestart.phase` and

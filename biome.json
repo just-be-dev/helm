@@ -3,7 +3,7 @@
 	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
 	"files": {
 		"ignoreUnknown": true,
-		"includes": ["**", "!dist", "!node_modules", "!**/*.md", "!docs/protocol.schema.json"]
+		"includes": ["**", "!dist", "!node_modules", "!**/*.md", "!docs/protocol.schema.json", "!**/thread-life.js"]
 	},
 	"formatter": { "enabled": true, "indentStyle": "tab", "lineWidth": 120 },
 	"linter": {

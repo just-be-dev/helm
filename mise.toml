@@ -113,6 +113,16 @@ run = "node scripts/browser-e2e.ts"
 description = "Typecheck the browser extension (DOM + chrome types) and build it to a temp dir"
 run = ["tsc -p browser/tsconfig.json", "node scripts/browser-build.ts --out \"${TMPDIR:-/tmp}/helm-browser-check\""]
 
+[tasks."rules:build"]
+description = "Compile the thread rules (src/daemon/supervisor/thread-life/thread-life.telos) to the JavaScript helmd runs; needs `telos` on PATH (or $TELOS)"
+dir = "src/daemon/supervisor/thread-life"
+run = '"${TELOS:-telos}" compile --js thread-life.telos'
+
+[tasks."rules:check"]
+description = "Test the thread rules in Telos, and fail when their compiled JavaScript is stale; needs `telos` on PATH (or $TELOS)"
+dir = "src/daemon/supervisor/thread-life"
+run = ['"${TELOS:-telos}" test .', '"${TELOS:-telos}" fmt --check thread-life.telos thread-life_test.telos', '"${TELOS:-telos}" compile --js --out - thread-life.telos | cmp - thread-life.js']
+
 [tasks."protocol:gen"]
 description = "Regenerate docs/protocol.schema.json and the app's types (app/src/protocol_gen.rs, blood/protocol/gen.blood) from the protocol's Effect Schemas"
 alias = "protocol:json-schema"
@@ -128,7 +138,7 @@ run = "node scripts/protocol-fixtures.ts"
 
 [tasks.build]
 description = "Emit dist/ (JS + .d.ts) for npm distribution; not needed to run from a checkout"
-run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/agent/templates dist/extension/agent/ && cp -R src/cli/templates dist/cli/"
+run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/agent/templates dist/extension/agent/ && cp -R src/cli/templates dist/cli/ && cp src/daemon/supervisor/thread-life/thread-life.js dist/daemon/supervisor/thread-life/"
 
 # ---------------------------------------------------------------- the Helm app in Blood (blood/), replacing app/ piece by piece
 

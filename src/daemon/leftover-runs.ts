@@ -8,6 +8,7 @@
 
 import type { Thread } from "../protocol/model.ts";
 import type { DaemonContext } from "./context.ts";
+import { lost } from "./supervisor/thread-life/index.ts";
 
 export interface LeftoverRuns {
 	/** Threads marked `interrupted` (after the change). */
@@ -18,19 +19,25 @@ export interface LeftoverRuns {
 
 export function settleLeftoverRuns(ctx: DaemonContext, include: (thread: Thread) => boolean): LeftoverRuns {
 	const { store } = ctx;
-	// A thread helmd stopped while it was pausing (a crash, or the restart's hard timeout) is paused
-	// rather than interrupted: its pause stands, and the resume continues the run.
-	for (const thread of store.listThreads()) {
-		if (thread.state !== "running" || !thread.pause || !include(thread)) continue;
-		store.updateThread(thread.id, { state: "paused", pause: { ...thread.pause, midRun: true } });
-		ctx.publish({
-			type: "thread.state",
-			agentId: thread.agentId,
-			threadId: thread.id,
-			state: "paused",
-			prev: "running",
-			pause: { ...thread.pause, midRun: true },
-			...(thread.pause.reason === "restart" ? { restart: "paused" as const } : {}),
+	const interrupted: Thread[] = [];
+	for (const before of store.listThreads()) {
+		if (before.state !== "running" || !include(before)) continue;
+		lost(before, {
+			now: () => new Date(ctx.clock.now()).toISOString(),
+			save: (patch) => {
+				const thread = store.updateThread(before.id, patch);
+				const { state, pause } = thread;
+				ctx.publish({
+					type: "thread.state",
+					agentId: thread.agentId,
+					threadId: thread.id,
+					state,
+					prev: "running",
+					...(pause ? { pause } : {}),
+					...(pause?.reason === "restart" ? { restart: "paused" as const } : {}),
+				});
+				if (state === "interrupted") interrupted.push(thread);
+			},
 		});
 	}
 	// Threads the restart paused (and, from a helmd before first-class pauses, a draining restart):
@@ -44,15 +51,5 @@ export function settleLeftoverRuns(ctx: DaemonContext, include: (thread: Thread)
 				((t.state === "paused" && t.pause?.reason === "restart") || t.pausedForRestart !== undefined),
 		)
 		.map((t) => t.id);
-	const interrupted = store.markInterrupted(include);
-	for (const thread of interrupted) {
-		ctx.publish({
-			type: "thread.state",
-			agentId: thread.agentId,
-			threadId: thread.id,
-			state: "interrupted",
-			prev: "running",
-		});
-	}
 	return { interrupted, resumed };
 }

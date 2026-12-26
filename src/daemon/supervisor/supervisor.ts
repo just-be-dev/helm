@@ -42,7 +42,6 @@ import type {
 	Digest,
 	PauseReason,
 	Thread,
-	ThreadPause,
 	ThreadState,
 	ThreadUsage,
 } from "../../protocol/model.ts";
@@ -93,6 +92,7 @@ import {
 import { QUESTION_TTL_MS, QuestionBook, type TurnFacts } from "./questions.ts";
 import { sessionFileInUse } from "./session-use.ts";
 import { SlotPool } from "./slots.ts";
+import * as life from "./thread-life/index.ts";
 import { errorMessage, settleWithin, withTimeout, withTimeoutUnlessPaused } from "./util.ts";
 
 export interface SupervisorOptions {
@@ -1257,13 +1257,7 @@ export class Supervisor {
 	async stopLocked(r: ThreadRunner, by: Actor, reason: "stop" | "release" = "stop"): Promise<void> {
 		// Stopped or released on purpose: a pause no longer applies, nor resumes it by itself.
 		const before = this.ctx.store.getThread(r.id);
-		if (before?.pausedForRestart || before?.pause) {
-			this.updateThread(r.id, {
-				pausedForRestart: undefined,
-				pause: undefined,
-				...(before.state === "paused" ? { state: "stopped" as const } : {}),
-			});
-		}
+		if (before) life.stop(before, this.lifeHost(r));
 		// Nor does a wait for the network.
 		this.cancelNetworkWait(r);
 		if (this.slots.cancel(r.id) || r.pending.inbox.length > 0) {
@@ -1768,7 +1762,7 @@ export class Supervisor {
 		run.resolveEnded();
 		if (!thread || thread.state === "archived") return;
 		if (paused) {
-			if (!r.run) await this.pausedLocked(r);
+			if (!r.run) this.pausedLocked(r);
 			return;
 		}
 		if (this.closing) return; // stays `running`; the next start marks it interrupted
@@ -1876,7 +1870,7 @@ export class Supervisor {
 				r.pending.inbox.unshift(...stranded);
 				if (run.reportFiles.length > 0) r.reportFiles.push(...run.reportFiles.splice(0));
 				this.persist(r);
-				if (this.ctx.store.getThread(r.id)?.state !== "archived") await this.pausedLocked(r);
+				if (this.ctx.store.getThread(r.id)?.state !== "archived") this.pausedLocked(r);
 			}
 			return;
 		}
@@ -1933,31 +1927,29 @@ export class Supervisor {
 		else if (!settled?.errorMessage && !aborted && (settled?.assistantMessages ?? 0) > 0)
 			authHealthFor(this.ctx).succeed(this.ctx.store.getAgent(thread.agentId)?.profile, thread.model.provider);
 
-		let state: ThreadState;
+		let ended: life.RestState;
 		const statePatch: Partial<Thread> = {};
-		if (run.abortReason === "stop" || run.abortReason === "release") state = "stopped";
+		if (run.abortReason === "stop" || run.abortReason === "release") ended = "stopped";
 		else if (run.abortReason === "timeout") {
-			state = "error";
+			ended = "error";
 			statePatch.error = this.timeoutMessage();
 		} else if (settled?.errorMessage && !settled.aborted) {
-			state = "error";
+			ended = "error";
 			statePatch.error = settled.errorMessage + networkNote + lockNote;
 		} else if (r.ask) {
-			state = "needs_input";
+			ended = "needs_input";
 			statePatch.needs = r.ask;
-		} else state = "idle";
-		r.ask = state === "needs_input" ? r.ask : undefined;
-		// Paused while this run went on, and it ended by itself before a step boundary stopped it: a
-		// user's pause holds the now idle thread; a restart's has nothing left to pause.
-		const pause = this.ctx.store.getThread(r.id)?.pause;
-		if (pause && !newRun) {
-			if (pause.reason === "user" && state === "idle") {
-				state = "paused";
-				statePatch.pause = { reason: pause.reason, since: pause.since };
-			} else statePatch.pause = undefined;
-		}
+		} else ended = "idle";
+		r.ask = ended === "needs_input" ? r.ask : undefined;
+		let state: ThreadState = ended;
 
 		if (!newRun) {
+			// A user's pause that this run got ahead of holds the thread now.
+			life.finished(this.thread(r.id), ended, {
+				...this.lifeHost(r),
+				save: (patch) => void Object.assign(statePatch, patch),
+			});
+			state = statePatch.state ?? ended;
 			this.slots.release(r.id);
 			if (thread.state === "archived") return; // archived meanwhile; nothing more to do
 			thread = this.updateThread(r.id, { ...statePatch, state });
@@ -2527,7 +2519,9 @@ export class Supervisor {
 		for (const threadId of interrupted) {
 			const thread = this.ctx.store.getThread(threadId);
 			if (!thread || !mine(thread.agentId)) continue;
-			if (thread.role === "thread") {
+			const r = this.runner(threadId);
+			const next = life.recover(thread.role, r.pending.restartWakes ?? 0, MAX_RESTART_WAKES);
+			if (next.action === "tellAgent") {
 				this.addReport(thread.agentId, {
 					threadId: thread.id,
 					name: thread.name,
@@ -2536,27 +2530,23 @@ export class Supervisor {
 					note: INTERRUPTED_THREAD_NOTE,
 					time: new Date(this.clock.now()).toISOString(),
 				});
-			} else {
-				const r = this.runner(threadId);
-				const wakes = r.pending.restartWakes ?? 0;
-				if (wakes >= MAX_RESTART_WAKES) {
-					// helmd keeps dying while this agent runs: do not pay for another run on our own.
-					const error = `helmd restarted ${wakes + 1} times in a row while this agent's turn was running, so helm did not wake it again. Send it a message to continue.`;
-					this.log.warn(`${threadId}: restart-wake limit reached; not waking the agent`);
-					this.updateThread(threadId, { state: "error", error });
-					r.pending.restartWakes = wakes + 1; // over the limit: drainLocked holds reports and notes
-					this.persist(r);
-					continue;
-				}
-				r.pending.restartWakes = wakes + 1;
+				continue;
+			}
+			r.pending.restartWakes = next.times; // over the limit: drainLocked holds reports and notes
+			if (next.action === "wake") {
 				r.pending.inbox.push({
 					text: INTERRUPTED_AGENT_NOTE,
 					mode: "queue",
 					source: "system",
 					time: new Date(this.clock.now()).toISOString(),
 				});
-				this.persist(r);
+			} else {
+				// helmd keeps dying while this agent runs: do not pay for another run on our own.
+				const error = `helmd restarted ${next.times} times in a row while this agent's turn was running, so helm did not wake it again. Send it a message to continue.`;
+				this.log.warn(`${threadId}: restart-wake limit reached; not waking the agent`);
+				this.updateThread(threadId, { state: "error", error });
 			}
+			this.persist(r);
 		}
 		// An agent whose run could not start (Pi refused the message, or did not start) kept its
 		// messages: the cause (a login, the provider map) may be fixed now, so they go out again once.
@@ -2618,32 +2608,44 @@ export class Supervisor {
 	/** Caller holds the lock. Returns whether the thread is now paused or pausing (false: it already was, or cannot be). */
 	private async pauseThreadLocked(r: ThreadRunner, reason: PauseReason): Promise<boolean> {
 		const thread = this.ctx.store.getThread(r.id);
-		if (!thread || thread.state === "archived" || thread.heldBy) return false;
-		const run = r.run && !r.run.finished ? r.run : undefined;
-		if (thread.pause) {
-			// Already paused: a user's pause takes over a restart's (it is not resumed by the restart).
-			if (reason === "user" && thread.pause.reason === "restart") {
-				this.updateThread(r.id, { pause: { ...thread.pause, reason } });
-				return true;
-			}
-			return false;
-		}
-		if (!run && reason === "restart") return false;
-		const pause: ThreadPause = { reason, since: new Date(this.clock.now()).toISOString() };
-		if (this.slots.cancel(r.id) || thread.queuedSince) this.updateThread(r.id, { queuedSince: undefined });
-		if (!run) {
-			this.updateThread(r.id, { state: "paused", pause });
-			this.persist(r);
-			this.log.info(`${r.id}: paused (${reason})`);
-			return true;
-		}
-		this.updateThread(r.id, { pause });
-		// What Pi queued for the run would start more steps: it waits in the inbox for the resume.
-		const carried = await this.clearQueueLocked(r, run);
-		if (carried.length > 0) r.pending.inbox.unshift(...carried);
-		this.persist(r);
-		this.log.info(`${r.id}: pausing at its next step boundary (${reason})`);
+		if (!thread || !(await life.pause(thread, reason, this.lifeHost(r)))) return false;
+		const how = this.thread(r.id).state === "paused" ? "paused" : "pausing at its next step boundary";
+		this.log.info(`${r.id}: ${how} (${reason})`);
 		return true;
+	}
+
+	/** What the rules in `thread-life/` ask for, done to this thread. The caller holds its lock. */
+	private lifeHost(r: ThreadRunner, note?: string): life.LifeHost {
+		return {
+			now: () => new Date(this.clock.now()).toISOString(),
+			save: (patch) => void this.updateThread(r.id, patch),
+			takeQueue: async () => {
+				if (r.run) this.putBack(r, await this.clearQueueLocked(r, r.run));
+			},
+			abort: async () => {
+				if (!r.run) return;
+				this.log.warn(`${r.id}: did not reach a step boundary in time; stopping its run for the restart`);
+				r.run.abortReason = "pause";
+				this.putBack(r, await this.abortLocked(r, r.run));
+			},
+			abortAfterCompaction: () => {
+				r.pauseAfterCompaction = true;
+				this.log.info(`${r.id}: compacting; stopping it for the restart once that ends`);
+			},
+			continueRun: (pausedBy) => {
+				const text = pausedBy === "restart" ? RESUME_AFTER_RESTART_NOTE : RESUME_AFTER_PAUSE_NOTE;
+				this.queueResumeNote(r, note ?? text, pausedBy === "restart");
+			},
+			leaveSlots: () => {
+				if (this.slots.cancel(r.id) || this.thread(r.id).queuedSince)
+					this.updateThread(r.id, { queuedSince: undefined });
+			},
+		};
+	}
+
+	private putBack(r: ThreadRunner, deliveries: Delivery[]): void {
+		r.pending.inbox.unshift(...deliveries);
+		this.persist(r);
 	}
 
 	/**
@@ -2654,36 +2656,17 @@ export class Supervisor {
 	async resumeThread(threadId: string, note?: string): Promise<{ thread: Thread; resumed: boolean }> {
 		const r = this.runner(threadId);
 		return r.lock.run(async () => {
-			const resumed = this.resumeLocked(r, note);
+			const resumed = this.resumeLocked(r, "user", note);
 			if (resumed) await this.drainLocked(r);
 			return { thread: this.thread(threadId), resumed };
 		});
 	}
 
 	/** Clear the pause and queue the resume note; the caller drains. Caller holds the lock (or the thread has no run). */
-	private resumeLocked(r: ThreadRunner, note?: string): boolean {
+	private resumeLocked(r: ThreadRunner, by: PauseReason, note?: string): boolean {
 		const thread = this.ctx.store.getThread(r.id);
-		if (!thread) return false;
-		if (!thread.pause) {
-			// From a helmd before first-class pauses: a draining restart marked it `interrupted`.
-			if (!thread.pausedForRestart) return false;
-			this.updateThread(r.id, { pausedForRestart: undefined });
-			if (!thread.heldBy) this.queueResumeNote(r, note ?? RESUME_AFTER_RESTART_NOTE, true);
-			return true;
-		}
-		const pause = thread.pause;
-		if (thread.state !== "paused") {
-			// Still running toward the boundary: it goes on.
-			this.updateThread(r.id, { pause: undefined });
-			return true;
-		}
-		const state: ThreadState = thread.needs ? "needs_input" : "idle";
-		this.updateThread(r.id, { state, pause: undefined });
-		if (pause.midRun && !thread.heldBy) {
-			const restart = pause.reason === "restart";
-			this.queueResumeNote(r, note ?? (restart ? RESUME_AFTER_RESTART_NOTE : RESUME_AFTER_PAUSE_NOTE), restart);
-		}
-		this.log.info(`${r.id}: resumed (${pause.reason} pause)`);
+		if (!thread || !life.resume(thread, by, this.lifeHost(r, note))) return false;
+		if (thread.state === "paused") this.log.info(`${r.id}: resumed (${thread.pause?.reason} pause)`);
 		return true;
 	}
 
@@ -2702,14 +2685,10 @@ export class Supervisor {
 	}
 
 	/** The run stopped at its pause: mark the thread `paused` (mid-run, so the resume continues it). Caller holds the lock. */
-	private async pausedLocked(r: ThreadRunner): Promise<void> {
+	private pausedLocked(r: ThreadRunner): void {
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread || thread.state === "archived") return;
-		const pause: ThreadPause = {
-			...(thread.pause ?? { reason: "restart" as const, since: new Date(this.clock.now()).toISOString() }),
-			midRun: true,
-		};
-		this.updateThread(r.id, { state: "paused", pause });
+		life.cutShort(thread, this.lifeHost(r));
 		this.persist(r);
 		this.armIdleTimer(r);
 	}
@@ -2722,20 +2701,9 @@ export class Supervisor {
 	private async stopForRestartLocked(r: ThreadRunner): Promise<void> {
 		const run = r.run;
 		if (!run || run.finished || run.abortReason) return;
-		const agentId = this.ctx.store.getThread(r.id)?.agentId;
-		if (!this.restartPausing && !(agentId && this.handingOver.has(agentId))) return;
-		if (r.compacting) {
-			r.pauseAfterCompaction = true;
-			this.log.info(`${r.id}: compacting; stopping it for the restart once that ends`);
-			return;
-		}
-		this.log.warn(`${r.id}: did not reach a step boundary in time; stopping its run for the restart`);
-		if (!this.ctx.store.getThread(r.id)?.pause)
-			this.updateThread(r.id, { pause: { reason: "restart", since: new Date(this.clock.now()).toISOString() } });
-		run.abortReason = "pause";
-		const carried = await this.abortLocked(r, run);
-		r.pending.inbox.unshift(...carried);
-		this.persist(r);
+		const thread = this.ctx.store.getThread(r.id);
+		if (!thread || !(this.restartPausing || this.handingOver.has(thread.agentId))) return;
+		if (!(await life.stopNow(thread, r.compacting, this.lifeHost(r)))) return;
 		if (run.settled) await this.finishRun(r, run);
 		else if (!run.finished) await this.endRunWithoutSettle(r, run, "stopped for a restart");
 	}
@@ -2779,11 +2747,10 @@ export class Supervisor {
 		if (this.closing) return;
 		for (const r of this.runners.values()) r.pauseAfterCompaction = false;
 		for (const thread of this.ctx.store.listThreads()) {
-			if (thread.pause?.reason !== "restart" || !this.runsHere(thread.agentId)) continue;
+			if (!thread.pause || !this.runsHere(thread.agentId)) continue;
 			const r = this.runner(thread.id);
 			this.background(r, "resume after a cancelled restart", async () => {
-				this.resumeLocked(r, RESUME_AFTER_CANCELLED_RESTART_NOTE);
-				await this.drainLocked(r);
+				if (this.resumeLocked(r, "restart", RESUME_AFTER_CANCELLED_RESTART_NOTE)) await this.drainLocked(r);
 			});
 		}
 		for (const r of this.runners.values()) {
@@ -2799,11 +2766,11 @@ export class Supervisor {
 		for (const thread of this.ctx.store.listThreads()) {
 			if (thread.state === "archived") continue;
 			if (onlyAgent !== undefined && thread.agentId !== onlyAgent) continue;
-			if (thread.pause?.reason !== "restart" && !thread.pausedForRestart) continue;
+			if (!thread.pause && !thread.pausedForRestart) continue;
 			// Handed over (or held by another machine): the machine that takes it resumes it.
 			if (!this.runsHere(thread.agentId)) continue;
 			const r = this.runner(thread.id);
-			this.resumeLocked(r, RESUME_AFTER_RESTART_NOTE);
+			if (!this.resumeLocked(r, "restart")) continue;
 			// Shown as "resuming" (`status.daemon.resuming`) until its run starts again.
 			if (r.pending.inbox.some((d) => d.resume)) this.resuming.add(thread.id);
 		}
@@ -2964,8 +2931,7 @@ export class Supervisor {
 			const thread = this.ctx.store.getThread(r.id);
 			if (!thread || thread.state === "archived") continue;
 			this.background(r, "resume after a cancelled handover", async () => {
-				if (this.ctx.store.getThread(r.id)?.pause?.reason === "restart" && !this.restartPausing)
-					this.resumeLocked(r, RESUME_AFTER_CANCELLED_RESTART_NOTE);
+				if (!this.restartPausing) this.resumeLocked(r, "restart", RESUME_AFTER_CANCELLED_RESTART_NOTE);
 				if (r.pending.inbox.length > 0 || r.pending.reports.length > 0) await this.drainLocked(r);
 			});
 		}
@@ -2998,7 +2964,7 @@ export class Supervisor {
 			const thread = this.ctx.store.getThread(id);
 			if (!thread || thread.agentId !== agentId || thread.state === "archived") continue;
 			const r = this.runner(id);
-			if (await r.lock.run(async () => this.resumeLocked(r, options.note?.(id)))) resumed.push(id);
+			if (await r.lock.run(async () => this.resumeLocked(r, "user", options.note?.(id)))) resumed.push(id);
 		}
 		for (const r of this.agentRunners(agentId)) {
 			if (r.pending.inbox.length > 0 || r.pending.reports.length > 0)

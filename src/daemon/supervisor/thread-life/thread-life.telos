@@ -1,0 +1,180 @@
+// When a thread pauses, resumes and comes back after a restart (docs/DESIGN.md "Pause" and
+// "Restarts"). helmd loads a thread's phase, says what happened to it, and does what this asks
+// for: saving, Pi, the inbox, the slots and the clock are all helmd's.
+
+// Who paused a thread, or resumes one. A restart resumes only what it paused itself, and the
+// user's pause stays until the user resumes it.
+pub type Reason = User | Restart
+
+pub type Rest = Idle | NeedsInput | Interrupted | Error | Stopped
+
+// Whether the pause cut a run short, which the resume then continues.
+pub type Left = AtRest | MidRun
+
+pub type Phase =
+    | Resting(Rest)
+    | Running
+    | Pausing(by: Reason, since: String) // still running, up to its next step boundary
+    | Paused(by: Reason, since: String, left: Left)
+    | Drained // interrupted by the restart of a helmd from before pauses
+    | Archived
+
+// `held`: another program has the thread's session. `asked`: it waits for an answer.
+pub type Thread = { held: Bool, asked: Bool }
+
+pub effect Record =
+    | Save(phase: Phase) -> Unit
+
+pub effect Pi =
+    | TakeQueue -> Unit // what Pi has queued for the run goes back to the front of the inbox
+    | Abort -> Unit
+    | AbortAfterCompaction -> Unit
+
+pub effect Inbox =
+    | Continue(paused_by: Reason) -> Unit // a note that continues the run, ahead of what waits
+
+pub effect Slots =
+    | Leave -> Unit
+
+pub effect Clock =
+    | Now -> String
+
+effect Life =
+    | Pause(by: Reason) -> Bool
+    | Resume(by: Reason) -> Bool
+    | Stop -> Unit
+    | StopNow(compacting: Bool) -> Bool // a restart is done waiting for the step boundary
+    | CutShort -> Unit // the run ended because of the pause
+    | Finished(rest: Rest) -> Unit // the run ended by itself
+    | Lost -> Unit // helmd stopped while the thread ran
+
+// A phase is saved before anything else happens: Pi reads the pause from disk.
+fn keep(phase: Phase) -> Phase requires Record {
+    Record.Save(phase)
+    phase
+}
+
+machine ThreadLife(saved: Phase, thread: Thread) for Life {
+    state = Phase
+    initial saved
+
+    Resting(_) | Drained, Pause(User) => {
+        Slots.Leave
+        (keep(Paused(User, Clock.Now, AtRest)), true)
+    }
+    Running, Pause(by) => {
+        let next = keep(Pausing(by, Clock.Now))
+        Pi.TakeQueue
+        (next, true)
+    }
+    // The user's pause takes over the restart's, so that the restart doesn't resume it.
+    Pausing(Restart, since), Pause(User) => (keep(Pausing(User, since)), true)
+    Paused(Restart, since, left), Pause(User) => (keep(Paused(User, since, left)), true)
+    // Paused already, or a restart that has no run to pause here.
+    s, Pause(_) => (s, false)
+
+    (Pausing(User, _) | Paused(User, _, _)) as s, Resume(Restart) => (s, false)
+    Pausing(_, _), Resume(_) => (keep(Running), true)
+    Paused(by, _, left), Resume(_) => {
+        let next = keep(Resting(thread.asked ? NeedsInput ?? Idle))
+        left == MidRun && thread.held == false ? Inbox.Continue(by)
+        (next, true)
+    }
+    Drained, Resume(_) => {
+        let next = keep(Resting(Interrupted))
+        thread.held == false ? Inbox.Continue(Restart)
+        (next, true)
+    }
+    s, Resume(_) => (s, false)
+
+    Pausing(_, _), Stop => keep(Running)
+    Paused(_, _, _), Stop => keep(Resting(Stopped))
+    Drained, Stop => keep(Resting(Interrupted))
+    s, Stop => s
+
+    (Running | Pausing(_, _)) as s, StopNow(true) => {
+        Pi.AbortAfterCompaction
+        (s, false)
+    }
+    Running, StopNow(false) => {
+        let next = keep(Pausing(Restart, Clock.Now))
+        Pi.Abort
+        (next, true)
+    }
+    Pausing(_, _) as s, StopNow(false) => {
+        Pi.Abort
+        (s, true)
+    }
+    s, StopNow(_) => (s, false)
+
+    Pausing(by, since) | Paused(by, since, _), CutShort => keep(Paused(by, since, MidRun))
+    // Resumed after Pi had stopped for the pause, so the run has to be started again.
+    Running, CutShort => {
+        let next = keep(Resting(Idle))
+        Inbox.Continue(User)
+        next
+    }
+    (Resting(_) | Drained | Archived) as s, CutShort => s
+
+    // It ended before a step boundary stopped it, so there's nothing left to continue.
+    Pausing(User, since) | Paused(User, since, _), Finished(Idle) => keep(Paused(User, since, AtRest))
+    Archived, Finished(_) => Archived
+    _, Finished(rest) => keep(Resting(rest))
+
+    Running, Lost => keep(Resting(Interrupted))
+    Pausing(by, since), Lost => keep(Paused(by, since, MidRun))
+    (Resting(_) | Paused(_, _, _) | Drained | Archived) as s, Lost => s
+}
+
+// Whether the thread is paused now, or on its way there.
+pub fn pause(saved: Phase, thread: Thread, by: Reason) -> Bool {
+    // Another program has the session of a held thread, so there's no run of ours to pause.
+    match {
+        thread.held => false
+        _ => Life.Pause(by) given ThreadLife(saved, thread)
+    }
+}
+
+// Whether a pause was lifted.
+pub fn resume(saved: Phase, thread: Thread, by: Reason) -> Bool {
+    Life.Resume(by) given ThreadLife(saved, thread)
+}
+
+pub fn stop(saved: Phase, thread: Thread) {
+    Life.Stop given ThreadLife(saved, thread)
+}
+
+// Whether the run was aborted.
+pub fn stop_now(saved: Phase, thread: Thread, compacting: Bool) -> Bool {
+    Life.StopNow(compacting) given ThreadLife(saved, thread)
+}
+
+pub fn cut_short(saved: Phase, thread: Thread) {
+    Life.CutShort given ThreadLife(saved, thread)
+}
+
+pub fn finished(saved: Phase, thread: Thread, rest: Rest) {
+    Life.Finished(rest) given ThreadLife(saved, thread)
+}
+
+pub fn lost(saved: Phase, thread: Thread) {
+    Life.Lost given ThreadLife(saved, thread)
+}
+
+// --- after a crash ---------------------------------------------------------------
+
+pub type Role = Agent | Worker
+
+pub type Recovery =
+    | TellAgent
+    | Wake(times: Int)
+    | GiveUp(times: Int)
+
+// What to do about a thread that helmd lost. An agent is woken to go on, but not when helmd has
+// already died `most` times in a row while it ran: each time costs another run.
+pub fn recover(role: Role, times: Int, most: Int) -> Recovery {
+    match role {
+        Worker => TellAgent
+        Agent => times < most ? Wake(times + 1) ?? GiveUp(times + 1)
+    }
+}

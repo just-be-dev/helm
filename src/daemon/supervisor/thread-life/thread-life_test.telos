@@ -1,0 +1,254 @@
+// Plays what happens to a thread against a helmd that only keeps notes: no Pi, clock or files.
+//
+//     mise run rules:check
+
+import std/iterate
+import std/list
+import std/property {Draw, assume, bool, check, int_in, list_of, named, one_of}
+import std/test {Assert, Suite, TestsFailed, expect, expect_equal, fail, run, suite, test}
+import thread-life as life
+
+type Event =
+    | Pause(life.Reason)
+    | Resume(life.Reason)
+    | Stop
+    | StopNow(compacting: Bool)
+    | CutShort
+    | Finished(life.Rest)
+    | Crash
+
+type Played = { phase: life.Phase, did: List<String> }
+
+effect Notes =
+    | Saved -> life.Phase
+    | Save(phase: life.Phase) -> Unit
+    | Did(what: String) -> Unit
+    | All -> List<String>
+
+impl Kept(start: life.Phase) for Notes {
+    mut saved = start
+    mut did: List<String> = []
+    Saved => saved
+    Save(phase) => {
+        saved = phase
+        did = [..did, "save"]
+    }
+    Did(what) => {
+        did = [..did, what]
+    }
+    All => did
+}
+
+fn happen(event: Event, thread: life.Thread) {
+    let saved = Notes.Saved
+    match event {
+        Pause(by) => {
+            life.pause(saved, thread, by)
+            ()
+        }
+        Resume(by) => {
+            life.resume(saved, thread, by)
+            ()
+        }
+        Stop => life.stop(saved, thread)
+        StopNow(compacting) => {
+            life.stop_now(saved, thread, compacting)
+            ()
+        }
+        CutShort => life.cut_short(saved, thread)
+        Finished(rest) => life.finished(saved, thread, rest)
+        Crash => life.lost(saved, thread)
+    }
+}
+
+fn play(thread: life.Thread, start: life.Phase, events: List<Event>) -> Played {
+    {
+        for event in events {
+            happen(event, thread) given {
+                impl life.Record {
+                    Save(phase) => Notes.Save(phase)
+                },
+                impl life.Pi {
+                    TakeQueue => Notes.Did("take the queue")
+                    Abort => Notes.Did("abort")
+                    AbortAfterCompaction => Notes.Did("abort after compaction")
+                },
+                impl life.Inbox {
+                    Continue(by) => Notes.Did(by == .User ? "continue after a pause" ?? "continue after a restart")
+                },
+                impl life.Slots {
+                    Leave => Notes.Did("leave the slots")
+                },
+                impl life.Clock {
+                    Now => "9:00"
+                },
+            }
+        }
+        { phase: Notes.Saved, did: Notes.All }
+    } given Kept(start)
+}
+
+// What `events` lead to from `start`, and what helmd did on the way.
+fn leads(start: life.Phase, events: List<Event>, phase: life.Phase, did: List<String>) requires Assert {
+    expect_equal(play({ held: false, asked: false }, start, events), { phase, did })
+}
+
+fn any_reason() -> life.Reason requires Draw {
+    one_of([life.User, life.Restart])
+}
+
+fn any_event() -> Event requires Draw {
+    match int_in(0, 6) {
+        0 => Pause(any_reason())
+        1 => Resume(any_reason())
+        2 => Stop
+        3 => StopNow(bool())
+        4 => CutShort
+        5 => Finished(one_of([life.Idle, life.NeedsInput, life.Error, life.Stopped]))
+        _ => Crash
+    }
+}
+
+fn any_phase() -> life.Phase requires Draw {
+    match int_in(0, 5) {
+        0 => life.Resting(one_of([life.Idle, life.NeedsInput, life.Interrupted, life.Error, life.Stopped]))
+        1 => life.Running
+        2 => life.Pausing(any_reason(), "8:00")
+        3 => life.Paused(any_reason(), "8:00", one_of([life.AtRest, life.MidRun]))
+        4 => life.Drained
+        _ => life.Archived
+    }
+}
+
+// Whatever happens to a thread that the user paused, it stays paused until they say otherwise.
+fn keeps_the_users_pause() requires { Draw, Assert } {
+    let events = list_of(8, any_event) |> named("events")
+    let lifted = iterate.any(events, fn(event) {
+        match event {
+            Resume(.User) | Stop | Finished(_) => true
+            _ => false
+        }
+    })
+    assume(lifted == false)
+    let played = play({ held: false, asked: false }, .Paused(.User, "8:00", .MidRun), events)
+    expect_equal(played.phase, life.Paused(life.User, "8:00", life.MidRun))
+}
+
+fn continues_once() requires { Draw, Assert } {
+    let start = any_phase() |> named("start")
+    let events: List<Event> = [.Pause(.User), .CutShort, .Resume(.User), .Resume(.User)]
+    let played = play({ held: false, asked: false }, start, events)
+    let continued = iterate.filter(played.did, fn(what) { String.find(what, "continue") != None })
+    expect(iterate.count(continued) <= 1, "continued more than once")
+    match played.phase {
+        .Pausing(_, _) | .Paused(_, _, _) => fail("still paused")
+        _ => ()
+    }
+}
+
+pub fn tests() -> List<Suite> {
+    [
+        suite("the user's pause", [
+            test("lets a run get to its next step boundary, and the resume continues it") {
+                leads(.Running, [.Pause(.User)], .Pausing(.User, "9:00"), ["save", "take the queue"])
+                leads(.Pausing(.User, "8:00"), [.CutShort], .Paused(.User, "8:00", .MidRun), ["save"])
+                leads(
+                    .Paused(.User, "8:00", .MidRun),
+                    [.Resume(.User)],
+                    .Resting(.Idle),
+                    ["save", "continue after a pause"],
+                )
+            },
+            test("holds an idle thread at once, with nothing to continue") {
+                leads(.Resting(.Idle), [.Pause(.User)], .Paused(.User, "9:00", .AtRest), ["leave the slots", "save"])
+                leads(.Paused(.User, "8:00", .AtRest), [.Resume(.User)], .Resting(.Idle), ["save"])
+            },
+            test("holds a thread whose run ended by itself on the way") {
+                leads(.Pausing(.User, "8:00"), [.Finished(.Idle)], .Paused(.User, "8:00", .AtRest), ["save"])
+                leads(.Pausing(.User, "8:00"), [.Finished(.Error)], .Resting(.Error), ["save"])
+            },
+            test("can be taken back before the boundary") {
+                leads(.Pausing(.User, "8:00"), [.Resume(.User)], .Running, ["save"])
+            },
+            test("continues the run when it's taken back just after the boundary") {
+                leads(
+                    .Pausing(.User, "8:00"),
+                    [.Resume(.User), .CutShort],
+                    .Resting(.Idle),
+                    ["save", "save", "continue after a pause"],
+                )
+            },
+            test("ends with a stop") {
+                leads(.Paused(.User, "8:00", .MidRun), [.Stop], .Resting(.Stopped), ["save"])
+                leads(.Pausing(.User, "8:00"), [.Stop], .Running, ["save"])
+            },
+            test("isn't for a thread that another program holds") {
+                let held = { held: true, asked: false }
+                expect_equal(play(held, .Running, [.Pause(.User)]).phase, life.Running)
+                expect_equal(play(held, .Paused(.User, "8:00", .MidRun), [.Resume(.User)]).did, ["save"])
+            },
+            test("goes back to a question that's still open") {
+                let asked = { held: false, asked: true }
+                let resumed = play(asked, .Paused(.User, "8:00", .AtRest), [.Resume(.User)])
+                expect_equal(resumed.phase, life.Resting(life.NeedsInput))
+            },
+        ]),
+        suite("a restart", [
+            test("pauses what runs and nothing else") {
+                leads(.Running, [.Pause(.Restart)], .Pausing(.Restart, "9:00"), ["save", "take the queue"])
+                leads(.Resting(.Idle), [.Pause(.Restart)], .Resting(.Idle), [])
+            },
+            test("resumes what it paused, and leaves the user's pause alone") {
+                leads(
+                    .Paused(.Restart, "8:00", .MidRun),
+                    [.Resume(.Restart)],
+                    .Resting(.Idle),
+                    ["save", "continue after a restart"],
+                )
+                leads(
+                    .Paused(.Restart, "8:00", .MidRun),
+                    [.Pause(.User), .Resume(.Restart)],
+                    .Paused(.User, "8:00", .MidRun),
+                    ["save"],
+                )
+            },
+            test("aborts a run that takes too long, once a compaction is over") {
+                leads(.Pausing(.Restart, "8:00"), [.StopNow(true)], .Pausing(.Restart, "8:00"), ["abort after compaction"])
+                leads(
+                    .Running,
+                    [.StopNow(false), .CutShort],
+                    .Paused(.Restart, "9:00", .MidRun),
+                    ["save", "abort", "save"],
+                )
+            },
+            test("continues the threads of a helmd from before pauses") {
+                leads(.Drained, [.Resume(.Restart)], .Resting(.Interrupted), ["save", "continue after a restart"])
+            },
+        ]),
+        suite("a crash", [
+            test("interrupts a run, but not a pause") {
+                leads(.Running, [.Crash], .Resting(.Interrupted), ["save"])
+                leads(.Pausing(.User, "8:00"), [.Crash], .Paused(.User, "8:00", .MidRun), ["save"])
+            },
+            test("wakes an agent twice in a row, then gives up") {
+                expect_equal(
+                    list.map([0, 1, 2]) fn(times) { life.recover(life.Agent, times, 2) },
+                    [life.Wake(1), life.Wake(2), life.GiveUp(3)],
+                )
+                expect_equal(life.recover(life.Worker, 5, 2), life.TellAgent)
+            },
+        ]),
+        suite("whatever happens", [
+            test("only the user lifts their own pause of a thread at rest") {
+                check(1226, 300, keeps_the_users_pause)
+            },
+            test("a run that a pause cut short is continued once") {
+                check(1227, 300, continues_once)
+            },
+        ]),
+    ]
+}
+
+fn main() -> Result<String, TestsFailed> {
+    run(tests())
+}
