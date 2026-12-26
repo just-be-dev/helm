@@ -1,0 +1,348 @@
+/// Reading the window's own laid out scene for Annotate UI (`helm.markup`): which element is under the pointer, what it
+/// is called, and where it went since.
+///
+/// A scene knows its nodes by hashed ids and not by the keys the views gave them. [Names] turns an id back into its key,
+/// from the keys written in `view/` ([KEYS]) and the ids the app shows ([Names.of]); a key that isn't there is left out
+/// of an element's path. `grep -ohE '"[a-z][a-z-]*"' view/*.blood` finds new ones.
+///
+/// Ported from the picking of `app/src/markup.rs`, which reads Rune's element list.
+namespace helm.view.pick
+
+/// Keys that name a part of Helm, with what the user sees there; "" when the key says it.
+const KEYS: [(str, str); 184] = [
+    ("sidebar", "sidebar"), ("admiral", "sidebar: Admiral row"), ("agents", "sidebar: agent list"), ("ribbon", "sidebar: connection ribbon"), ("usage", "sidebar: usage meter"), ("lights", "sidebar"), ("sidebar-edge", "the edge of the sidebar")
+    ("main", "main pane"), ("bar", "toolbar"), ("annotate", ""), ("view", ""), ("stop", ""), ("toggle", ""), ("panel-edge", "the edge of the side panel")
+    ("items", "Orchestrator feed"), ("since", "Orchestrator feed: since you left"), ("day", "Orchestrator feed: day"), ("picks", ""), ("writing", "Orchestrator feed: reply being written")
+    ("transcript", "Orchestrator transcript"), ("pinned", "pinned over the composer"), ("activity", "activity"), ("new-activity", "activity"), ("needs", "needs-you strip"), ("quiet", "quiet crew"), ("running", "running commands"), ("dock", "running commands")
+    ("composer", "composer"), ("images", ""), ("files", ""), ("send", ""), ("reply", ""), ("replying", ""), ("candidates", "completions"), ("draft", "message field")
+    ("own", "agent pane: captain thread"), ("headline", "agent pane: headline"), ("progress", "agent pane: in progress"), ("doing", "agent pane: in progress"), ("done", "agent pane: done"), ("tasks", "agent pane: tasks"), ("crew", "agent pane: crew"), ("threads", "agent pane: crew")
+    ("recent", "agent pane: recent work"), ("outputs", "agent pane: outputs"), ("artifacts", "agent pane: artifacts"), ("commands", "agent pane: commands"), ("purpose", "agent pane: purpose"), ("deployments", "agent pane: deployments"), ("pulls", "pull requests"), ("facts", "agent pane: facts"), ("alias", ""), ("settings", "")
+    ("thread", "thread"), ("log", "thread transcript"), ("say", "thread: message field"), ("steps", ""), ("call", "thread: tool call"), ("question", ""), ("answer", ""), ("answers", ""), ("options", "")
+    ("reader", "artifact panel"), ("margin", "comments beside the document"), ("margin-top", ""), ("comments", "comments"), ("comment", "comment"), ("comment-new", "comment being written"), ("comment-note", ""), ("comment-group", "comment"), ("decision-count", ""), ("rail", "review: sections"), ("graph", ""), ("diff", "diff"), ("overview", "")
+    ("player", "video"), ("timeline", "video timeline"), ("side", ""), ("poster", ""), ("gallery", "gallery"), ("versions", ""), ("version", ""), ("download", ""), ("show", ""), ("find", "find bar"), ("notice", "note"), ("banner", "banner")
+    ("menu", "menu"), ("dropdown", "dropdown"), ("dialog", "dialog"), ("need", "needs-you sheet"), ("task", "task sheet"), ("archive", "archive dialog"), ("plan", "cancel plan dialog"), ("usage-card", "usage card"), ("quote", "comment box"), ("peek", "image preview"), ("enlarged", "image viewer"), ("picture", "picture"), ("table", "table"), ("chart", "chart"), ("diagram", "diagram"), ("terminal", "terminal")
+    ("profile", "profile"), ("profiles", "settings: profiles"), ("sounds", "settings: sounds"), ("notifications", "settings: notifications"), ("visitors", "settings: visitors"), ("avatars", "settings: avatars"), ("models", "settings: models"), ("servers", "settings: MCP servers"), ("mcp", "settings: MCP servers"), ("computer", "settings: computer"), ("limits", "costs: limits"), ("share", "costs"), ("trend", "costs"), ("spend", "costs"), ("creator", "character creator"), ("characters", "characters"), ("stage", ""), ("swatch", ""), ("traits", "")
+    ("actions", ""), ("buttons", ""), ("help", ""), ("add", ""), ("cancel", ""), ("close", ""), ("save", ""), ("edit", ""), ("delete", ""), ("remove", ""), ("rename", ""), ("dismiss", ""), ("open", ""), ("copy", ""), ("run", ""), ("retry", ""), ("restart", ""), ("restore", ""), ("resume", ""), ("pause", ""), ("review", ""), ("expand", ""), ("reveal", ""), ("more", ""), ("move", ""), ("fold", ""), ("sort", ""), ("filter", ""), ("search", ""), ("agent", "")
+    ("ask", ""), ("ask-pin", ""), ("accept", ""), ("reset", ""), ("import", ""), ("test", ""), ("play", ""), ("preview", ""), ("customize", ""), ("randomize", ""), ("shuffle", ""), ("reroll", ""), ("default", ""), ("make-default", ""), ("next", ""), ("previous", ""), ("older", ""), ("latest", ""), ("newer", ""), ("range", ""), ("source", ""), ("outcome", ""), ("brief", ""), ("changes", ""), ("command", ""), ("code", ""), ("route", ""), ("image", "image"), ("video", "video"), ("login", ""), ("key", ""), ("model", "")
+]
+
+/// What the window's layers and panes are called; the first of them in an element's path is its area.
+const AREAS: [(str, str); 14] = [
+    ("sidebar", "sidebar"), ("main", "main pane"), ("thread", "inspector (thread panel)"), ("reader", "artifact panel"), ("dialog", "dialog"), ("need", "needs-you sheet"), ("task", "task sheet"), ("archive", "archive dialog"), ("plan", "cancel plan dialog")
+    ("enlarged", "image viewer"), ("menu", "menu"), ("dropdown", "dropdown"), ("peek", "image preview"), ("usage-card", "usage card")
+]
+
+/// Our own layers, which are never picked.
+const OURS: [str; 3] = ["markup", "asks", "sent"]
+
+/// The local half of a node's id: the same for one key under every parent.
+fn local(parent: ui.Id, id: ui.Id) -> u64 { std.u64.rotate_left(parent.bits, 13) ^ id.bits }
+
+/// Keys by what they add to an id, each with what it is.
+pub struct Names { by: Map<u64, (str, str)> = Map.new(), agents: Vec<str> = [], threads: Vec<str> = [] }
+
+fn Names.put(mut n: Names, key: str, what: str) { if !key.is_empty() { n.by.insert(local(ui.Id.none(), ui.Id.none().child(key)), (key.clone(), what.clone())) } }
+
+/// The views' keys, and the ids of what `a` shows.
+pub fn Names.of(a: helm.App) -> Names {
+    let n = Names {}
+    for item in a.feed.items {
+        n.put(item.key(), "Orchestrator feed item")
+        if item is .Talk(t) { for r in t.replies { n.put(r.id, "Orchestrator feed: reply") } }
+    }
+    for i in a.session.items { n.put(i.entry_id, "Orchestrator transcript message") }
+    let threads: Vec<str> = []
+    for (_, got) in a.agents.entries() {
+        threads.push(got.thread.id.clone())
+        for t in got.work_threads { threads.push(t.id.clone()) }
+        for i in got.digest.needs_you { n.put(i.id, "needs-you item") }
+    }
+    for t in a.activity { threads.push(t.thread_id.clone()) }
+    if a.thread is .Some(t) {
+        threads.push(t.id.clone())
+        for b in t.blocks { n.put(b.key, "thread transcript item") }
+    }
+    for t in threads { if !n.threads.contains(t) { n.put(t, "thread"); n.threads.push(t.clone()) } }
+    for d in a.digests {
+        n.put(d.agent_id, "sidebar: agent row")
+        n.agents.push(d.agent_id.clone())
+        for i in d.digest.needs_you { n.put(i.id, "needs-you item") }
+    }
+    for (_, tasks) in a.tasks.by_agent.entries() { for t in tasks { n.put(t.task.id, "task") } }
+    for x in a.artifacts.all() { n.put(x.id, "artifact") }
+    if a.artifacts.panel is .Some(p) { for c in p.notes.comments { n.put(helm.view.card_key(c.id), "comment") } }
+    if a.review is .Some(r) && r.got is .Some(g) { for s in g.guide.groups { for h in s.hunks { n.put(helm.view.hunk_key(h.id), "review: hunk") } } }
+    for (key, what) in KEYS { n.put(key, what) }
+    n
+}
+
+/// The key of node `i` and what it is, when it names a part of Helm.
+fn Names.name(n: Names, d: ui.engine.Decl, i: u64) -> Option<(str, str)> {
+    let p = d.parent[i].to_u64()
+    if p >= i { return .None }
+    n.by.lookup(local(d.id[p], d.id[i]))
+}
+
+/// The named nodes from the window down to `i`, with `i` itself.
+fn Names.chain(n: Names, d: ui.engine.Decl, i: u64) -> Vec<(str, str)> {
+    let (out, at): (Vec<(str, str)>, u64) = ([], i)
+    loop {
+        if n.name(d, at) is .Some(x) { out.push(x) }
+        let p = d.parent[at].to_u64()
+        if p >= at { break }
+        at = p
+    }
+    out.reverse()
+    out
+}
+
+/// The part of node `i` that shows; nothing for one that is faded out.
+fn seen<M>(w: ui.Scene<M>, i: u64) -> ui.Rect {
+    let s = w.slab.shown
+    if i >= s.presented.len() || s.id[i] != w.slab.v.decl.id[i] || s.alpha[i] <= 0.01 { return ui.Rect.zero() }
+    ui.engine.clip_to(s.clip[i], s.presented[i])
+}
+
+/// The window's layers in the order they are painted, each as its node and the one past its last: the page, then what
+/// opens over it.
+fn layers(d: ui.engine.Decl) -> Vec<(u64, u64)> {
+    let root = ui.key("window")
+    let .Some(at) = d.find(root) else { return [] }
+    let (out, i, end): (Vec<(u64, u64)>, u64, u64) = ([], at.to_u64() + 1, d.end[at.to_u64()].to_u64())
+    while i < end {
+        let to = d.end[i].to_u64()
+        if !OURS.to_vec().any({ k => root.child(k) == d.id[i] }) { out.push((i, to)) }
+        i = to
+    }
+    out
+}
+
+/// Whether node `i` of a layer over the page is something to see or to press, and not only the box that places it.
+fn solid(d: ui.engine.Decl, i: u64) -> bool {
+    let st = d.style_of(i)
+    d.kind[i] is .Text | .Button | .Icon || d.msg[i] is .Some(_) || st.bg is .Some(_) || st.border is .Some(_) || (st.overlay && st.blocks_input)
+}
+
+/// The topmost node at a point: the last painted of the topmost layer that has something there.
+fn under<M>(w: ui.Scene<M>, x: f32, y: f32) -> Option<u64> {
+    let d = w.slab.v.decl
+    let all = layers(d)
+    for n in 0..all.len() {
+        let k = all.len() - 1 - n
+        let (hit, any): (Option<u64>, bool) = (.None, k == 0)
+        for i in all[k].0..all[k].1 {
+            if d.kind[i] is .Spacer || !seen(w, i).contains(x, y) { continue }
+            hit = .Some(i)
+            any = any || solid(d, i)
+        }
+        if any && hit is .Some(_) { return hit }
+    }
+    .None
+}
+
+/// What node `i` is to a user: "button", "heading", "text", …; "group" for a box.
+fn role(d: ui.engine.Decl, i: u64) -> str {
+    for m in d.marks {
+        if m.node.to_u64() != i { continue }
+        if m.is_switch { return "switch" }
+        if m.is_dialog { return "dialog" }
+        if m.is_heading { return "heading" }
+    }
+    for x in d.images { if x.node.to_u64() == i { return "image" } }
+    // A control is a stack whose first child, "action", takes the press.
+    let action = i + 1 < d.end[i].to_u64() && d.id[i + 1] == d.id[i].child("action")
+    match d.kind[i] {
+        .Text => "text"
+        .Button if d.msg[i] is .None => "text field"
+        _ => if action || d.msg[i] is .Some(_) { "button" } else { "group" }
+    }
+}
+
+fn text_at(d: ui.engine.Decl, at: u32, len: u32) -> str { helm.text.words(std.text.from_utf8_lossy(d.bytes.view_of()[at.to_u64()..at.to_u64() + len.to_u64()])) }
+
+/// What `from..to` says, in order, without repeats: words drawn, and what is said to a screen reader.
+fn words_in(d: ui.engine.Decl, from: u64, to: u64, inside: u64 -> bool) -> Vec<str> {
+    let found: Vec<(u64, str)> = []
+    for i in from..to { if d.text_len[i] > 0 && inside(i) { found.push((i, text_at(d, d.text_at[i], d.text_len[i]))) } }
+    for m in d.marks { if m.value_len > 0 && m.node.to_u64() >= from && m.node.to_u64() < to && inside(m.node.to_u64()) { found.push((m.node.to_u64(), text_at(d, m.value_at, m.value_len))) } }
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<str> = []
+    for (_, t) in found {
+        // Not what is said already (a row's name repeats its lines), nor lone letters and dots.
+        if t.char_count() < 2 || out.any({ x => x.contains(t) }) { continue }
+        if t.ends_with("…") && out.any({ x => x.starts_with(t.replace("…", "").trim()) }) { continue }
+        out.push(t.clone())
+    }
+    out
+}
+
+fn target_of(n: Names, d: ui.engine.Decl, i: u64, over: bool, r: ui.Rect, kind: str, text: str) -> helm.markup.draft.Target {
+    let chain = n.chain(d, i)
+    let what = chain.filter({ x => !x.1.is_empty() })
+    let named: str = if what.is_empty() { "" } else { what[what.len() - 1].1.clone() }
+    let path = [x.0.clone() for x in chain]
+    let area = "window"
+    for (key, name) in AREAS { if area == "window" && path.contains(key) { area = name.clone() } }
+    let ids = ids_in(path, n.agents, n.threads)
+    // The name of what is over the page comes first in the path.
+    if over { let under_it = path; path = ["modal"]; path.append_move(under_it) }
+    helm.markup.draft.Target {
+        kind: match kind { "group" => if named.is_empty() { "panel" } else { named }, "text" if !named.is_empty() => named, _ => if named.is_empty() || !kind.starts_with("button") { kind.clone() } else { "$kind in $named" } }
+        text: helm.text.clip(text, 301), key: if n.name(d, i) is .Some(x) { .Some(x.0) } else { .None }, chain: path, area, ids, rect: helm.markup.numbers(r)
+    }
+}
+
+/// The threads and agents that keys on the path are about, threads first: "thread board-3", "agent board".
+pub fn ids_in(path: Vec<str>, agents: Vec<str>, threads: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for (what, ids) in [("thread", threads.view_of()), ("agent", agents.view_of())] {
+        for id in ids { if path.any({ k => k == id || k.ends_with("-$id") || k.starts_with("$id-") || k.contains("-$id-") }) { out.push("$what $id") } }
+    }
+    out
+}
+
+/// The part of Helm at a point, and its node: the topmost element there, or the nearest one round it that is a control
+/// or that a view gave a name.
+pub fn pick<M>(w: ui.Scene<M>, n: Names, x: f32, y: f32) -> Option<(helm.markup.draft.Target, ui.Id)> {
+    let d = w.slab.v.decl
+    let deepest = under(w, x, y)?
+    let i = deepest
+    loop {
+        let r = role(d, i)
+        if n.name(d, i).is_some() || (r != "group" && r != "text" && d.id[d.parent[i].to_u64()].child("action") != d.id[i]) { break }
+        let p = d.parent[i].to_u64()
+        if p >= i || d.id[p] == ui.key("window") { i = deepest; break }
+        i = p
+    }
+    let text = std.text.join(words_in(d, i, d.end[i].to_u64(), { _ => true }), " ")
+    let at = words_in(d, deepest, d.end[deepest].to_u64(), { _ => true })
+    if i != deepest && text.char_count() > 120 && !at.is_empty() { text = "${helm.text.clip(text, 201)} (pointer on: “${helm.text.clip(at[0], 121)}”)" }
+    .Some((target_of(n, d, i, over_page(d, i), seen(w, i), role(d, i), text), d.id[i]))
+}
+
+fn over_page(d: ui.engine.Decl, i: u64) -> bool {
+    let all = layers(d)
+    !all.is_empty() && !(i >= all[0].0 && i < all[0].1)
+}
+
+/// A free rectangle: the words drawn in it, and the smallest named part that holds all of it.
+pub fn free<M>(w: ui.Scene<M>, n: Names, r: ui.Rect) -> helm.markup.draft.Target {
+    let d = w.slab.v.decl
+    let words: Vec<str> = []
+    let holder: Option<u64> = .None
+    for (from, to) in layers(d) {
+        for x in words_in(d, from, to, { i => mostly(seen(w, i), r) }) { if !words.contains(x) { words.push(x.clone()) } }
+        for i in from..to {
+            let s = seen(w, i)
+            if s.x <= r.x + 0.5 && s.y <= r.y + 0.5 && s.right() >= r.right() - 0.5 && s.bottom() >= r.bottom() - 0.5 && n.name(d, i).is_some() { holder = .Some(i) }
+        }
+    }
+    let text = helm.text.clip(std.text.join(words, " · "), 301)
+    let .Some(i) = holder else { return helm.markup.draft.Target { kind: "free rectangle", text, area: "window", rect: helm.markup.numbers(r) } }
+    helm.markup.draft.Target { kind: "free rectangle", text, key: .None, ..target_of(n, d, i, over_page(d, i), r, "group", "") }
+}
+
+/// The middle of `s` is in `r`.
+fn mostly(s: ui.Rect, r: ui.Rect) -> bool { s.w > 0.0 && s.h > 0.0 && r.contains(s.x + s.w / 2.0, s.y + s.h / 2.0) }
+
+/// Where the open box's target is now, and whether it is gone: then it stays where it was.
+pub fn followed<M>(w: ui.Scene<M>, e: helm.markup.draft.Editing) -> (ui.Rect, bool) {
+    let last = helm.markup.rect(e.live)
+    if e.follow == "fixed" { return (last, e.gone) }
+    let id = ui.Id { bits: std.num.parse_u64(e.region_path) ?? 0 }
+    let found = w.slab.v.decl.find(id)
+    let .Some(i) = found else { return (last, true) }
+    if e.follow == "key" {
+        let r = seen(w, i.to_u64())
+        return if r.w > 0.0 && r.h > 0.0 { (r, false) } else { (last, true) }
+    }
+    let (r, was, now) = (helm.markup.rect(e.target.rect), helm.markup.rect(e.region_at), w.rect_of(id) ?? ui.Rect.zero())
+    (r.offset(now.x - was.x, now.y - was.y), false)
+}
+
+/// What the loop is to do next for Annotate UI.
+@derive(Eq, Show) pub struct Looked {
+    /// The app changed: draw it again.
+    pub changed: bool = false
+    /// The window shows the target alone: take its picture.
+    pub shoot: bool = false
+    pub focus: Option<ui.Id> = .None
+}
+
+/// Looks at what was laid out after a turn of the loop, and tells the app what it wanted to know.
+pub fn look<M>(w: ui.Scene<M>, mut a: helm.App) -> Looked {
+    let out = Looked {}
+    if a.markup.focus.is_none() && !a.markup.on { return out }
+    // Not laid out yet: the next turn.
+    if w.pending is .Rebuild { .. } | .Relayout { return out }
+    if a.markup.focus is .Some(f) && !a.markup.capture {
+        out.focus = helm.view.drawn_as(w, match f { .Note => "mark-text", .FollowUp(id) => "ask-text-$id" })
+        if out.focus.is_some() || !(f is .Note && a.markup.draft.editing.is_some()) { a.markup.focus = .None }
+    }
+    if !a.markup.on { return out }
+    let vp = w.vp()
+    a.markup.draft.window = [vp.w.to_f64(), vp.h.to_f64()]
+    if a.markup.capture {
+        a.markup.turns += 1
+        out.shoot = helm.view.drawn_as(w, "bar-at").is_none() && !w.slab.shown.moving
+        return out
+    }
+    let want = std.mem.replace(mut a.markup.want, .None)
+    match want {
+        .At { x, y } => if pick(w, Names.of(a), x, y) is .Some((target, id)) {
+            helm.markup.on(mut a, .Picked { target, follow: "key", path: "${id.bits}", at: [] })
+            out.changed = true
+        }
+        .In(r) => {
+            // It moves as what is under its middle does.
+            let target = free(w, Names.of(a), r)
+            let under_it = under(w, r.x + r.w / 2.0, r.y + r.h / 2.0)
+            let id = if under_it is .Some(i) { w.slab.v.decl.id[i] } else { ui.Id.none() }
+            helm.markup.on(mut a, if id.is_none() { .Picked { target, follow: "fixed", path: "", at: [] } } else { .Picked { target, follow: "region", path: "${id.bits}", at: helm.markup.numbers(w.rect_of(id) ?? ui.Rect.zero()) } })
+            out.changed = true
+        }
+        .None => {}
+    }
+    if a.markup.draft.editing is .Some(e) {
+        let (r, gone) = followed(w, e)
+        if gone != e.gone || r != helm.markup.rect(e.live) { helm.markup.on(mut a, .Follow { live: helm.markup.numbers(r), gone }); out.changed = true }
+    } else if a.markup.catching() && a.markup.drag.is_none() && a.markup.pointer is .Some((x, y)) {
+        let hover = pick(w, Names.of(a), x, y).map { move p => p.0 }
+        if hover != a.markup.hover { a.markup.hover = hover; out.changed = true }
+    }
+    out
+}
+
+/// [look] in the app's loop, with the screenshot and the focus. `temp`: a folder for the picture on its way.
+pub fn follow(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, mut a: helm.App, temp: str) needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+    if a.markup.focus.is_none() && !a.markup.on { return }
+    let .Some(ix) = r.find_slot(.Main) else { return }
+    let slot = r.take_slot(ix)
+    let (seen_now, soon) = (Looked {}, false)
+    if move slot is .Some(s) {
+        soon = s.session.scene.pending is .Rebuild { .. } | .Relayout
+        seen_now = look(s.session.scene, mut a)
+        r.restore_slot(ix, move s)
+    }
+    if seen_now.focus is .Some(id) {
+        let nothing: u64 = 0
+        let _ = r.send(mut nothing, .Main, .Woken, { mut _, move _, mut cmds => cmds.focus(id) })
+    }
+    if a.markup.capture && (seen_now.shoot || a.markup.turns > helm.markup.SHOT_TURNS) {
+        helm.markup.on(mut a, .Shot(if seen_now.shoot { shot(mut r, "$temp/helm-annotation-${std.sys.Process.pid()}.png") } else { .Err("the window did not come to rest") }))
+        seen_now.changed = true
+    }
+    if seen_now.changed { r.invalidate(.Main) }
+    if seen_now.changed || soon || a.markup.capture { r.wake_now() }
+}
+
+/// The window as it is now, as a PNG, or why there is none. Blood draws its last frame once more for it, so it needs no
+/// permission to record the screen.
+fn shot(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, path: str) -> Result<Vec<u8>, str> needs { ui.WindowHost, std.sys.Fs } {
+    let took = false
+    let _ = r.with_window(.Main) { mut sh => took = sh.screenshot(path) }
+    defer { std.sys.Fs.remove(path) ?? () }
+    if !took { return .Err("the window could not be drawn to a file") }
+    let png = std.sys.Fs.read(path) ?? []
+    if helm.attach.sniff(png) == .Some("image/png") { .Ok(png) } else { .Err("the window's picture could not be read") }
+}

@@ -79,6 +79,7 @@ fn scene(mut a: helm.App, dir: str, name: str) -> bool needs { std.sys.Fs } fail
             helm.sample_docs.show(mut a, std.sys.Fs.read_text("$dir/docs.json")?, page)?
             true
         }
+        _ if name.starts_with("markup") => helm.sample_markup.show(mut a, name, Data.read(["$dir/window.json"])?)?
         _ => if helm.sample_settings.PAGES.any({ p => p == name }) { a = helm.sample_settings.open(name, dir)?; true } else {
             let data = Data.read(["$dir/states.json", "$dir/window.json"])?
             helm.sample.states.show(mut a, name, data)? || helm.sample.window.show(mut a, name, data)?

@@ -21,6 +21,9 @@ pub extern service AppKit {
     @objc_class("NSSharingServicePicker") priv fn share_class() -> objc.ObjcClass
     @objc_class("NSUserDefaults") priv fn defaults_class() -> objc.ObjcClass
 
+    @objc_class("NSEvent") priv fn event_class() -> objc.ObjcClass
+    @objc("modifierFlags") priv fn mods_down(c: objc.ObjcClass) -> u64
+
     @objc("alloc") priv fn alloc(c: objc.ObjcClass) -> Obj
     @objc("class") priv fn class(o: Obj) -> objc.ObjcClass
     @objc("isKindOfClass:") priv fn is_a(o: Obj, c: objc.ObjcClass) -> bool
@@ -105,6 +108,7 @@ priv const TAG: i64 = 4000
 priv const SHIFT: u64 = 1 << 17
 priv const OPTION: u64 = 1 << 19
 priv const COMMAND: u64 = 1 << 20
+priv const CONTROL: u64 = 1 << 18
 /// `NSWindowCollectionBehavior`: CanJoinAllSpaces, Stationary, IgnoresCycle.
 priv const EVERY_SPACE: u64 = 1 | 16 | 64
 /// `NSRectEdgeMinY`
@@ -300,6 +304,11 @@ pub layer System.AppKit: System needs { AppKit, objc.Runtime, objc.AutoreleasePo
     fn active() -> bool {
         if !(std.os.target() is .MacOs) { return true }
         AppKit.is_active(the_app())
+    }
+
+    fn option_held() -> bool {
+        if !(std.os.target() is .MacOs) { return false }
+        AppKit.mods_down(AppKit.event_class()) & (OPTION | COMMAND | CONTROL) == OPTION
     }
 
     fn reduce_motion() -> bool {

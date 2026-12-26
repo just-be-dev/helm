@@ -1,0 +1,552 @@
+/// Annotating Helm's own UI: mark what you dislike and send it to the Helm agent.
+///
+/// ⇧⌘A (or View › Annotate UI, or the pen in the toolbar) starts **picking**. A catcher covers the window: moving the
+/// pointer highlights the element under it, a click picks it, a drag marks a free rectangle. A note box opens beside the
+/// pick; Enter adds the annotation and stops picking (⇧⌘A or Add another picks the next of the same draft). ⌘↩ sends
+/// every annotation as one user message to the Helm agent (`/to <it> …` through `dispatch.send`), with screenshots; a
+/// user without a Helm agent gets one first (`helm.markup.agent`). In the box's Ask mode the note is a question, sent at
+/// once and answered at its pin (`helm.markup.ask`).
+///
+/// Picking and using the app are separate states. Scrolling always passes through the catcher, and holding ⌥ lifts it so
+/// clicks reach the app. Esc closes the note box, then stops picking, then asks to discard: the annotations stay in a
+/// draft (the bar, with their count) while the app is used as usual, until they are sent or discarded. The draft is
+/// `helm.markup.draft`'s, which keeps it over a relaunch.
+///
+/// What the user marked is what is sent: the note box holds the target, the view and the screenshot as they were when it
+/// opened. While it is open the outline follows the target; one that is gone stays at its last place, with a hint.
+///
+/// `update` can't see the window. `helm.view.pick` (`view/pick.blood`) reads the laid out scene after each turn
+/// of the window's loop: it says what is under the pointer ([Msg.Hover]), turns a click or a drag ([Want]) into a
+/// [Msg.Picked], follows the open box's target, and takes the screenshot once the bar and the box are off the screen.
+///
+/// Ported from `app/src/markup.rs` and `app/src/markup/ask.rs`. An added annotation is not drawn on the window again (it
+/// is on its screenshot): the Rust app has code for it, which its own `close_shots` never lets run. A message carries
+/// at most the screenshots helmd takes ([uploads]).
+namespace helm.markup
+
+/// A press that moves less than this is a click, not a drag (points).
+pub const DRAG_MIN: f32 = 6.0
+/// The gap kept between a popover and the window's edge, and between it and its place.
+const POP_MARGIN: f32 = 8.0
+/// Turns of the loop to wait for the window to show the target alone, before the box opens without a screenshot.
+pub const SHOT_TURNS: u64 = 60
+
+/// What the loop is to find in the window.
+@derive(Copy, Eq) pub enum Want { None, At { x: f32, y: f32 }, In(ui.Rect) }
+
+@derive(Copy, Eq, Show) pub enum Sending {
+    No
+    /// Waiting for the last screenshot.
+    Waiting
+    /// The Helm agent is being looked up, or the message is on its way.
+    Now
+}
+
+/// A field to put the caret in, once it is there.
+@derive(Eq, Show) pub enum Field { Note, FollowUp(str) }
+
+/// A question on the view shown now, as it is drawn.
+@derive(Eq, Show) pub struct Shown { pub ask: helm.markup.ask.Ask, pub pin: helm.markup.ask.Pin, pub lines: Vec<helm.markup.ask.Line> }
+
+pub struct Markup {
+    /// The mode is on: the bar shows.
+    pub on: bool = false
+    /// The annotations, the open note box, and whether the catcher takes clicks (`picking`).
+    pub draft: helm.markup.draft.Draft = helm.markup.draft.Draft {}
+    pub pngs: helm.markup.draft.Pngs = helm.markup.draft.Pngs {}
+    /// ⌥ is held while picking: the catcher is lifted so clicks reach the app.
+    pub through: bool = false
+    pub hover: Option<helm.markup.draft.Target> = .None
+    /// The pointer's last place over the catcher.
+    pub pointer: Option<(f32, f32)> = .None
+    /// Where the button went down, and the rectangle dragged from there.
+    press: Option<(f32, f32)> = .None
+    pub drag: Option<ui.Rect> = .None
+    pub want: Want = .None
+    /// A screenshot is wanted: only the target's outline and pin are drawn. `turns`: how long it was waited for.
+    pub capture: bool = false
+    pub turns: u64 = 0
+    /// Discard with unsent notes: the bar asks before throwing them away.
+    pub confirm: bool = false
+    pub sending: Sending = .No
+    pub error: str = ""
+    /// "Sent 3 annotations to Helm".
+    pub sent: Option<helm.notice.Notice> = .None
+    pub focus: Option<Field> = .None
+    /// `App.asks` on the view shown now.
+    pub shown: Vec<Shown> = []
+    /// The questions' message ids so far.
+    asked: u64 = 0
+}
+
+@derive(Eq, Show) pub enum Msg {
+    /// ⇧⌘A and the pen.
+    Toggle
+    /// "Add another".
+    Pick
+    /// "Stop picking", "Cancel".
+    Stop
+    Escape
+    /// "Discard", which asks, and the answers.
+    Discard
+    Drop
+    Keep
+    /// "Undo last".
+    Undo
+    /// ↩ in the note box, or its button.
+    Submit
+    /// ⌘↩.
+    Send
+    /// The note box's Change and Ask.
+    Kind { ask: bool }
+    /// The pointer over the catcher.
+    Move { x: f32, y: f32 }
+    Press { x: f32, y: f32 }
+    Release { x: f32, y: f32 }
+    Lost
+    /// ⌥ went down or up.
+    Through(bool)
+    // What the loop found in the window.
+    Hover(Option<helm.markup.draft.Target>)
+    Picked { target: helm.markup.draft.Target, follow: str, path: str, at: Vec<f64> }
+    Follow { live: Vec<f64>, gone: bool }
+    Shot(Result<Vec<u8>, str>)
+    /// `Effect.HelmAgent`: whom to send to.
+    Agent(helm.markup.agent.Helm)
+    /// A question's pin and card, by its id.
+    Fold(str)
+    Dismiss(str)
+    FollowUp(str)
+    CancelFollowUp(str)
+    SendFollowUp(str)
+    /// "Show at pin" on its feed card.
+    Show(str)
+}
+
+@derive(Eq, Show) pub enum Tag {
+    Agents
+    Created
+    Sent { agents_new: bool, count: u64, asks: Vec<helm.markup.ask.Ask> }
+    FollowUp { ask: str, id: str }
+}
+
+/// A screenshot is being taken, or the message is on its way: input waits.
+pub fn Markup.busy(m: Markup) -> bool { m.capture || m.sending != .No }
+
+/// The catcher covers the window and takes clicks (picking without ⌥, or a screenshot).
+pub fn Markup.catching(m: Markup) -> bool { m.on && ((m.draft.picking && !m.through) || m.capture) }
+
+/// A dialog, a sheet or an image is over the window: the questions' pins wait until it is gone.
+pub fn covered(a: helm.App) -> bool {
+    a.session.host.dialogs.any({ d => d.method != "select" }) || (a.need is .Some(p) && !p.quiet) || a.tasks.sheet.is_some() || a.cancel_plan.is_some() || a.archive.confirm.is_some() || a.images.open.is_some()
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Toggle => if !a.markup.on {
+            a.markup.on = true
+            a.markup.draft.picking = true
+        } else if a.markup.draft.picking && !a.markup.draft.is_live() { stop(mut a) } else { pick_again(mut a) }
+        .Pick => pick_again(mut a)
+        .Stop => stop(mut a)
+        .Escape => { let _ = escape(mut a) }
+        .Discard => if a.markup.draft.marks.is_empty() { leave(mut a) } else { a.markup.confirm = true }
+        .Drop => leave(mut a)
+        .Keep => a.markup.confirm = false
+        .Undo => undo(mut a)
+        .Submit => if a.markup.draft.ask { send(mut a) } else { add(mut a) }
+        .Send => send(mut a)
+        .Kind { ask } => { a.markup.draft.ask = ask; a.markup.focus = .Some(.Note) }
+        .Move { x, y } => moved(mut a.markup, x, y)
+        .Press { x, y } => if !a.markup.busy() { a.markup.press = .Some((x, y)); a.markup.drag = .None }
+        .Release { x, y } => released(mut a.markup, x, y)
+        .Lost => { a.markup.press = .None; a.markup.drag = .None }
+        .Through(held) => {
+            a.markup.through = held && a.markup.on && a.markup.draft.picking && a.markup.draft.editing.is_none()
+            if a.markup.through { a.markup.hover = .None; a.markup.press = .None; a.markup.drag = .None }
+        }
+        .Hover(target) => a.markup.hover = target
+        .Picked { target, follow, path, at } => picked(mut a, helm.markup.draft.Editing { live: target.rect.clone(), target, follow, region_path: path, region_at: at })
+        .Follow { live, gone } => helm.change(mut a.markup.draft.editing) { mut e => { e.live = live.clone(); e.gone = gone } }
+        .Shot(png) => {
+            a.markup.capture = false
+            let image = match move png { .Ok(bytes) => a.markup.pngs.keep(bytes), .Err(why) => helm.markup.draft.Image { error: .Some(why) } }
+            helm.change(mut a.markup.draft.editing) { mut e => e.image = .Some(image.clone()) }
+            a.markup.focus = .Some(.Note)
+            if a.markup.sending == .Waiting { deliver(mut a) }
+        }
+        .Agent(.Agent(id)) => post(mut a, id, false)
+        .Agent(.Create(request)) => a.ask(.Markup(.Created), request)
+        .Fold(id) => change(mut a, id) { mut q => q.open = !q.open }
+        .Dismiss(id) => change(mut a, id) { mut q => q.dismiss() }
+        .FollowUp(id) => { change(mut a, id) { mut q => q.follow_start() }; a.markup.focus = .Some(.FollowUp(id)) }
+        .CancelFollowUp(id) => change(mut a, id) { mut q => q.follow = .None }
+        .SendFollowUp(id) => {
+            let mine = new_id(mut a)
+            let request: Option<helm.request.Request> = .None
+            change(mut a, id) { mut q => request = q.follow_send(mine) }
+            a.ask_if(.Markup(.FollowUp { ask: id, id: mine }), request)
+        }
+        .Show(id) => {
+            let screen: Option<helm.markup.draft.View> = .None
+            change(mut a, id) { mut q => { q.show(); screen = q.screen.clone() } }
+            if screen is .Some(v) && helm.reload.view_of(v.kind, v.agent) != a.view { a.select(helm.reload.view_of(v.kind, v.agent)) }
+        }
+    }
+}
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    match move tag {
+        // Whether a project directory is a checkout of Helm is for the loop to look up.
+        .Agents => match reply.read<helm.protocol.AgentListResult>() {
+            .Ok(got) => a.effect(.HelmAgent([i.agent.clone() for i in got.agents]))
+            .Err(e) => failed(mut a, e.message)
+        }
+        .Created => match reply.read<helm.protocol.AgentGetResult>() {
+            .Ok(got) => {
+                helm.helmd.read_roster(mut a)
+                post(mut a, if got.agent.id.is_empty() { "helm" } else { got.agent.id.clone() }, true)
+            }
+            .Err(e) => failed(mut a, helm.markup.agent.create_failed(e.message))
+        }
+        .Sent { agents_new, count, asks } => {
+            if reply.failure() is .Some(e) { failed(mut a, e.message); return }
+            leave(mut a)
+            let q = asks.len()
+            a.markup.sent = .Some(helm.notice.Notice { text: if q == 0 { sent_text(count, agents_new) } else { ask_sent_text(q, count, agents_new) } })
+            a.asks.append_move(asks)
+            helm.session.read(mut a)
+        }
+        .FollowUp { ask, id } => {
+            let why = reply.failure()
+            change(mut a, ask) { mut q => if why is .Some(e) { q.follow_failed(e.message) } else { q.follow_sent(id) } }
+            if why.is_none() { helm.session.read(mut a) }
+        }
+    }
+}
+
+priv fn change(mut a: helm.App, id: str, f: (mut helm.markup.ask.Ask) -> ()) {
+    for i in 0..a.asks.len() { if a.asks[i].id() == id { f(mut a.asks[i]); return } }
+}
+
+priv fn new_id(mut a: helm.App) -> str {
+    a.markup.asked += 1
+    helm.markup.ask.new_id(a.now, a.markup.asked)
+}
+
+// ---------------------------------------------------------------- picking
+
+/// Adds to the draft; from off, starts one.
+priv fn pick_again(mut a: helm.App) {
+    if a.markup.busy() { return }
+    a.markup.on = true
+    a.markup.draft.picking = true
+    a.markup.confirm = false
+    a.markup.error = ""
+}
+
+/// Back to using the app with the annotations kept; out of the mode when there are none.
+priv fn stop(mut a: helm.App) {
+    if a.markup.busy() { return }
+    if a.markup.draft.marks.is_empty() { leave(mut a); return }
+    a.markup.draft.picking = false
+    a.markup.draft.editing = .None
+    rest(mut a.markup)
+}
+
+/// Nothing is under way in the window.
+priv fn rest(mut m: Markup) {
+    m.through = false
+    m.hover = .None
+    m.press = .None
+    m.drag = .None
+    m.want = .None
+    m.confirm = false
+}
+
+/// Out of the mode, with the draft gone.
+priv fn leave(mut a: helm.App) { a.markup = Markup { sent: a.markup.sent.clone(), asked: a.markup.asked } }
+
+/// Esc: cancels the discard question, else closes the note box, else stops picking, else asks whether to discard the
+/// draft. It never throws annotations away without that question. False when it did nothing.
+pub fn escape(mut a: helm.App) -> bool {
+    if !a.markup.on { return false }
+    if a.markup.busy() { return true }
+    if a.markup.confirm { a.markup.confirm = false }
+    else if a.markup.draft.editing.is_some() { a.markup.draft.editing = .None }
+    else if a.markup.draft.picking { stop(mut a) }
+    else if a.markup.draft.marks.is_empty() { return false }
+    else { a.markup.confirm = true }
+    true
+}
+
+priv fn moved(mut m: Markup, x: f32, y: f32) {
+    m.pointer = .Some((x, y))
+    if m.press is .Some(from) && !m.busy() && (m.drag.is_some() || std.f32.max(std.f32.abs(x - from.0), std.f32.abs(y - from.1)) >= DRAG_MIN) {
+        m.draft.editing = .None
+        m.hover = .None
+        m.drag = .Some(between(from, (x, y)))
+    }
+}
+
+priv fn released(mut m: Markup, x: f32, y: f32) {
+    if m.press.take() is .None || m.busy() { m.drag = .None; return }
+    m.want = if m.drag.take() is .Some(r) { .In(r) } else { .At { x, y } }
+}
+
+/// The rectangle dragged from one corner to the other.
+pub fn between(a: (f32, f32), b: (f32, f32)) -> ui.Rect {
+    ui.Rect.new(std.f32.min(a.0, b.0), std.f32.min(a.1, b.1), std.f32.abs(a.0 - b.0), std.f32.abs(a.1 - b.1))
+}
+
+/// The note box opens, with the view it is on; its screenshot comes first.
+priv fn picked(mut a: helm.App, move e: helm.markup.draft.Editing) {
+    e.view = view_label(a)
+    e.screen = .Some(screen(a))
+    rest(mut a.markup)
+    a.markup.error = ""
+    a.markup.draft.ask = false
+    a.markup.draft.editing = .Some(e)
+    a.markup.capture = true
+    a.markup.turns = 0
+}
+
+/// The note becomes an annotation with the target and the screenshot of when the box opened, and picking stops: one is
+/// the common case.
+priv fn add(mut a: helm.App) {
+    if a.markup.capture { return }
+    let .Some(e) = a.markup.draft.editing.clone() else { return }
+    if e.note.trim().is_empty() { return }
+    let (ask, shot) = (a.markup.draft.ask, a.markup.draft.shots.len())
+    a.markup.draft.shots.push(helm.markup.draft.Shot { view: e.view.clone(), image: e.image ?? helm.markup.draft.Image { error: .Some("the screenshot was not taken") } })
+    a.markup.draft.marks.push(helm.markup.draft.Mark { note: e.note.trim(), ask, screen: e.screen, target: e.target, view: e.view, shot })
+    a.markup.draft.editing = .None
+    a.markup.draft.ask = false
+    a.markup.draft.picking = false
+    rest(mut a.markup)
+}
+
+/// Drops the last annotation, with its screenshot.
+priv fn undo(mut a: helm.App) {
+    if a.markup.busy() { return }
+    let .Ok(m) = try a.markup.draft.marks.pop() else { return }
+    let shot = m.shot
+    if !a.markup.draft.marks.any({ x => x.shot == shot }) {
+        let _ = try a.markup.draft.shots.remove(shot)
+        for x in mut a.markup.draft.marks { if x.shot > shot { x.shot -= 1 } }
+    }
+    if a.markup.draft.marks.is_empty() && !a.markup.draft.picking { leave(mut a) }
+}
+
+/// The draft of the last run: the mode is on again, with its note box.
+pub fn restore(mut a: helm.App, move d: helm.markup.draft.Draft, move pngs: helm.markup.draft.Pngs) {
+    a.markup.on = true
+    a.markup.draft = d
+    a.markup.pngs = pngs
+    if a.markup.draft.editing is .Some(e) {
+        a.markup.capture = e.image.is_none()
+        a.markup.focus = .Some(.Note)
+    }
+}
+
+// ---------------------------------------------------------------- where
+
+/// The view shown, by the name `helm.reload` keeps it under.
+pub fn screen(a: helm.App) -> helm.markup.draft.View {
+    let (kind, agent) = helm.reload.name_of(a.view)
+    helm.markup.draft.View { kind, agent }
+}
+
+/// Where the user is: the view, and what is open beside it.
+pub fn view_label(a: helm.App) -> str {
+    let out = match a.view {
+        .Dispatch => if a.feed.transcript { "Orchestrator (transcript)" } else { "Orchestrator (feed)" }
+        .Agent(id) => "agent ${named(a, id)}"
+        .AgentSettings(id) => "agent settings of ${named(a, id)}"
+        .Settings => "Settings"
+        .Costs => "Costs"
+        .Characters(id) => "characters of ${named(a, id)}"
+    }
+    if a.thread is .Some(t) { out.push("; thread ${t.id} open in the inspector") }
+    if a.artifacts.panel is .Some(p) {
+        let id = if p.target is .Some(t) { " (${t.agent_id}/${t.id})" } else { "" }
+        out.push("; artifact panel open: “${p.title()}”$id")
+    }
+    if a.review is .Some(r) { out.push("; review of ${r.thread_id} open") }
+    out
+}
+
+priv fn named(a: helm.App, id: str) -> str {
+    let name = a.agent_name(id)
+    if name.is_empty() || name == id { id.clone() } else { "“$name” ($id)" }
+}
+
+/// Where a popover goes: its corner, and whether that is the bottom left one.
+@derive(Copy, Eq, Show) pub struct Spot { pub x: f32, pub y: f32, pub up: bool = false }
+
+/// Where a popover of `w` × `h` goes for the place `r` in a window of `win`, always inside the window with a margin.
+/// Under the place if it fits, else over it, else beside it (right, then left), else on the place's own area. Along the
+/// window it follows the place's left edge, shifted to fit. For the note box and a question's card.
+pub fn place(r: ui.Rect, w: f32, h: f32, win: ui.Size) -> Spot {
+    let m = POP_MARGIN
+    let (pw, ph) = (std.f32.max(std.f32.min(w, win.w - 2.0 * m), 0.0), std.f32.max(std.f32.min(h, win.h - 2.0 * m), 0.0))
+    let (most_x, most_y) = (std.f32.max(win.w - pw - m, m), std.f32.max(win.h - ph - m, m))
+    let (x, y) = (std.f32.clamp(r.x, m, most_x), std.f32.clamp(r.y, m, most_y))
+    if r.bottom() + m + ph <= win.h - m { return Spot { x, y: r.bottom() + m } }
+    if r.y - m - ph >= m { return Spot { x, y: r.y - m, up: true } }
+    if r.right() + m + pw <= win.w - m { return Spot { x: r.right() + m, y } }
+    if r.x - m - pw >= m { return Spot { x: r.x - m - pw, y } }
+    Spot { x: std.f32.clamp(r.x + m, m, most_x), y: std.f32.clamp(r.bottom() - ph - m, m, most_y) }
+}
+
+pub fn rect(v: Vec<f64>) -> ui.Rect { if v.len() == 4 { ui.Rect.new(v[0].to_f32(), v[1].to_f32(), v[2].to_f32(), v[3].to_f32()) } else { ui.Rect.zero() } }
+pub fn numbers(r: ui.Rect) -> Vec<f64> { [r.x.to_f64(), r.y.to_f64(), r.w.to_f64(), r.h.to_f64()] }
+
+// ---------------------------------------------------------------- sending
+
+/// Adds the note being written, then sends everything once the screenshots are in.
+priv fn send(mut a: helm.App) {
+    if !a.markup.on || a.markup.sending != .No { return }
+    add(mut a)
+    if a.markup.draft.marks.is_empty() { return }
+    a.markup.confirm = false
+    if !a.connected() { a.markup.error = "Not connected to helmd"; return }
+    a.markup.error = ""
+    if a.markup.capture { a.markup.sending = .Waiting } else { a.markup.draft.editing = .None; deliver(mut a) }
+}
+
+/// To the Helm agent; one is made first when there is none.
+priv fn deliver(mut a: helm.App) {
+    a.markup.draft.editing = .None
+    a.markup.sending = .Now
+    a.ask(.Markup(.Agents), .new("agent.list", [("includeArchived", .Bool(true))]))
+}
+
+priv fn failed(mut a: helm.App, why: str) {
+    a.markup.sending = .No
+    a.markup.error = "Not sent: $why"
+}
+
+@derive(std.Json) struct SendParams {
+    @std.Json(rename_all: "camelCase") text: str
+    @std.Json(omit_empty: true) images: Option<Vec<helm.attach.Upload>> = .None
+    @std.Json(omit_empty: true) message_id: Option<str> = .None
+}
+
+/// The message with its screenshots. With questions it has an id of ours, and each question a pin that waits for the
+/// reply to it.
+priv fn post(mut a: helm.App, agent: str, created: bool) {
+    if a.markup.sending != .Now { return }
+    let d = a.markup.draft
+    let (images, taken) = uploads(d, a.markup.pngs)
+    let text = message(d, taken)
+    let asks: Vec<helm.markup.ask.Ask> = []
+    if d.marks.any({ m => m.ask }) {
+        let id = new_id(mut a)
+        let one = a.markup.draft.marks.count({ m => m.ask }) == 1
+        for i in 0..a.markup.draft.marks.len() {
+            let m = a.markup.draft.marks[i]
+            if m.ask { asks.push(helm.markup.ask.Ask { agent: agent.clone(), n: i + 1, rect: m.target.rect.clone(), screen: m.screen.clone(), turns: [helm.markup.ask.Turn { id: id.clone(), text: m.note.clone() }], open: one }) }
+        }
+    }
+    let params = SendParams { text: "/to $agent $text", images: if images.is_empty() { .None } else { .Some(images) }, message_id: if asks.is_empty() { .None } else { .Some(asks[0].id()) } }
+    a.ask(.Markup(.Sent { agents_new: created, count: a.markup.draft.marks.len(), asks }), helm.call.of("dispatch.send", params))
+}
+
+/// The screenshots as `dispatch.send` takes them, and for each shot why it has none. helmd takes so many images, of so
+/// many bytes, with one message, and refuses all of it when there are more.
+pub fn uploads(d: helm.markup.draft.Draft, pngs: helm.markup.draft.Pngs) -> (Vec<helm.attach.Upload>, Vec<Result<(), str>>) {
+    let (out, taken): (Vec<helm.attach.Upload>, Vec<Result<(), str>>) = ([], [])
+    let all: u64 = 0
+    for s in d.shots {
+        let png = pngs.files.get_view(s.image.file ?? "")
+        let why: str = if s.image.error is .Some(e) { e.clone() } else if png is .Some(b) {
+            if out.len() >= helm.attach.MAX_IMAGES { "a message carries ${helm.attach.MAX_IMAGES} at most" }
+            else if b.len() > helm.attach.MAX_IMAGE_BYTES || all + b.len() > helm.attach.MAX_TOTAL_BYTES { "too large to send" } else { "" }
+        } else { "the screenshot was not taken" }
+        if why.is_empty() && png is .Some(b) {
+            all += b.len()
+            out.push(helm.attach.Upload { mime_type: "image/png", data: std.enc.base64_str(b.view_of(), .Standard), name: "helm-annotations-${out.len() + 1}.png" })
+            taken.push(.Ok(()))
+        } else { taken.push(.Err(why)) }
+    }
+    (out, taken)
+}
+
+/// The message the agent gets (without the `/to <agent>` that addresses it). `shots`: each screenshot taken or why not,
+/// in order; the taken ones are attached in that order. With more than one, each annotation names its own.
+pub fn message(d: helm.markup.draft.Draft, shots: Vec<Result<(), str>>) -> str {
+    let n = d.marks.len()
+    let q = d.marks.count { m => m.ask }
+    let these: str = if n == 1 { "one place" } else { "these places" }
+    let s: str = if q == 1 { "" } else { "s" }
+    let out: str = if q == 0 { "UI annotations from the Helm app ($n): the user marked $these in Helm's own UI to fix or change.\n" }
+        else if q == n { "UI question from the Helm app: the user asks about $these in Helm's own UI.\nAnswer the question$s in your reply: explain how it works (read the code as needed). Don't change code or start work for it.\nThe Helm app shows your reply at the pin.\n" }
+        else { "UI annotations from the Helm app ($n): the user marked these places in Helm's own UI: ${n - q} to fix or change, and $q question$s (marked Question).\nAnswer the question$s in your reply, without changing code for ${if q == 1 { "it" } else { "them" }}; the Helm app shows your reply at ${if q == 1 { "its" } else { "their" }} pin$s.\n" }
+    out.push("This is Helm Blood.app, written in Blood: a key below is the name a view in `blood/view/` gives that box.\n")
+    let (w, h): (f64, f64) = if d.window.len() == 2 { (d.window[0], d.window[1]) } else { (0.0, 0.0) }
+    out.push("Window ${helm.text.fixed(w, 0)}×${helm.text.fixed(h, 0)} points; bounds are window points from its top left.\n")
+    let (taken, why): (u64, Vec<str>) = (0, [])
+    for x in shots { match x { .Ok(_) => taken += 1, .Err(e) => if !why.contains(e) { why.push(e.clone()) } } }
+    out.push(if taken == 0 { if why.is_empty() { "No screenshot.\n" } else { "No screenshot: ${std.text.join(why, "; ")}.\n" } }
+        else if shots.len() == 1 { "The attached screenshot shows the window with the annotation's numbered pin and red outline.\n" }
+        else if taken == 1 { "The attached screenshot shows the window as it was when one of the annotations was made, with its numbered pin and red outline; each annotation names its screenshot.\n" }
+        else { "The $taken attached screenshots show the window as it was when the annotations were made, with their numbered pins and red outlines; each annotation names its screenshot.\n" })
+    for i in 0..n {
+        let m = d.marks[i]
+        let t = m.target
+        out.push("\n${i + 1}. ${if m.ask { "Question: " } else { "" }}${m.note.trim().replace("\n", "\n   ")}\n   View: ${m.view}\n")
+        if shots.len() > 1 {
+            let nth: u64 = 1
+            for x in shots[0..std.num.min(m.shot, shots.len())] { if x is .Ok(_) { nth += 1 } }
+            out.push(if m.shot >= shots.len() { "   Screenshot: none\n" } else { match shots[m.shot] { .Ok(_) => "   Screenshot: $nth of $taken\n", .Err(e) => "   Screenshot: none ($e)\n" } })
+        }
+        out.push("   Picked: ${if t.text.is_empty() { t.kind.clone() } else { "${t.kind} “${t.text}”" }}\n   Where: ${t.area}${if t.key is .Some(k) { "; key `$k`" } else { "" }}\n")
+        if !t.chain.is_empty() { out.push("   Element path: ${std.text.join(t.chain, " › ")}\n") }
+        if !t.ids.is_empty() { out.push("   Ids: ${std.text.join(t.ids, ", ")}\n") }
+        let r = [helm.text.fixed(side, 0) for side in t.rect]
+        if r.len() == 4 { out.push("   Bounds: x ${r[0]}, y ${r[1]}, w ${r[2]}, h ${r[3]}\n") }
+    }
+    out
+}
+
+/// The confirmation.
+pub fn sent_text(n: u64, created: bool) -> str {
+    let what = helm.text.count(n, "annotation")
+    if created { "Created a Helm agent and sent $what" } else { "Sent $what to Helm" }
+}
+
+/// The confirmation of a message with `q` questions among `n`: where the answer shows.
+pub fn ask_sent_text(q: u64, n: u64, created: bool) -> str {
+    let asked = if q == 1 { "your question" } else { "your $q questions" }
+    let what = if q == n { asked } else { "$asked and ${helm.text.count(n - q, "annotation")}" }
+    "Asked ${if created { "a new Helm agent" } else { "Helm" }} $what; the answer shows at the pin"
+}
+
+// ---------------------------------------------------------------- what is drawn
+
+/// The bar's two lines: what state the mode is in, and how to get out of it.
+pub fn Markup.bar(m: Markup) -> (str, str) {
+    let n = m.draft.marks.len()
+    let count = if n == 0 { "No annotations yet" } else { helm.text.count(n, "annotation") }
+    if m.confirm { return ("Discard ${helm.text.count(n, "unsent annotation")}?", "Esc keeps them") }
+    if m.sending != .No { return ("Sending $count to Helm…", "") }
+    if !m.draft.picking { return ("$count · using the app", "⇧⌘A or Add another to pick more · ⌘↩ sends · Esc discards") }
+    if m.through { return ("$count · ⌥ held: using the app", "Release ⌥ to pick again") }
+    if n == 0 { return ("Picking", "Click to pick · drag for an area · scroll works · hold ⌥ to use the app · Esc to stop picking") }
+    ("$count · picking", "Click to pick · scroll works · hold ⌥ to use the app · Esc to stop picking · ⌘↩ sends")
+}
+
+/// An answer's document (`helm.documents`): reply `i` to a turn, by the turn's message id.
+pub fn answer_doc(turn: str, i: u64) -> str { "ask/$turn/$i" }
+
+/// Works out the questions on the view shown now, and their answers. After an update that may have changed them.
+pub fn look(mut a: helm.App) {
+    a.markup.shown = []
+    if a.asks.is_empty() { return }
+    let here = screen(a)
+    let names: Map<str, str> = Map.new()
+    for d in a.digests { names.insert(d.agent_id.clone(), d.name.clone()) }
+    let shown = [Shown { ask: q.clone(), pin, lines: if q.open { q.exchange(a.session.items, names) } else { [] } } for q in a.asks if q.pin(here, a.session.items) is .Some(pin)]
+    a.markup.shown = shown
+}

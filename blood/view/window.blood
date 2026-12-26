@@ -98,7 +98,7 @@ fn toolbar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, full: bool) {
                 let on = s.feed.transcript
                 icon_button(mut v, "view", .Conversation, if on { "Feed view" } else { "Transcript view" }, Button { kind: if on { .Ghost } else { .GhostMuted }, ..quiet.clone() }, .Feed(.Transcript(!on)))
             }
-            // Annotate UI (`helm.annotate`) goes here.
+            markup_button(s, mut v)
         }
     }
 }
@@ -129,6 +129,7 @@ fn over_all(s: helm.App, mut v: ui.View<helm.Msg>) {
     sheets(s, mut v)
     if s.images.open is .Some(o) { enlarged(s, mut v, o) }
     menus(s, mut v)
+    markup(s, mut v)
 }
 
 /// The menu that is open, at what opened it.

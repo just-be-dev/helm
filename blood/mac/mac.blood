@@ -65,6 +65,8 @@ pub service System {
     fn come_forward()
     /// Helm is the app in front.
     fn active() -> bool
+    /// ⌥ is held down, and neither ⌘ nor ⌃.
+    fn option_held() -> bool
     /// System Settings › Accessibility › Reduce motion. Blood doesn't ask: pass it on with
     /// `scene.prefer(.Reduced)`.
     fn reduce_motion() -> bool
@@ -94,6 +96,7 @@ pub layer Window.Quiet: Window {
 pub layer System.Quiet: System {
     fn come_forward() {}
     fn active() -> bool { true }
+    fn option_held() -> bool { false }
     fn reduce_motion() -> bool { false }
     fn ui_sounds() -> bool { true }
     fn app_for(path: str) -> Option<str> { .None }

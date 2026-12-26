@@ -64,7 +64,7 @@ fn video_player(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, 
         para(mut v, "still", helm.video.NO_PLAYER, w, XSMALL, MUTED)
     }
     // A field being typed in takes these first.
-    if x.edit.is_some() || p.notes.composer.is_some() || !x.text.is_empty() { return }
+    if s.markup.on || x.edit.is_some() || p.notes.composer.is_some() || !x.text.is_empty() { return }
     for (key, by) in [(ui.KeyIn.Left, -1i64), (ui.KeyIn.Right, 1)] {
         v.key(key, ui.Mods {}, .Video(.Step(by)))
         v.key(key, ui.Mods { shift: true }, .Video(.Step(by * 10)))

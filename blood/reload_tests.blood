@@ -16,7 +16,7 @@ test "relaunches when nothing would be lost" {
         ("typing", helm.reload.waits_for(idle, true, 0), "you are typing")
         ("until the pause", helm.reload.waits_for(idle, true, pause - 1), "you are typing")
         ("a paused draft is carried over", helm.reload.waits_for(idle, true, pause), "")
-        ("an annotation draft", helm.reload.waits_for(helm.reload.Busy { markup: true }, false, 0), "you are typing")
+        ("an annotation draft", helm.reload.waits_for(helm.reload.Busy { markup: 1 }, false, 0), "you are typing")
         ("sending", helm.reload.waits_for(helm.reload.Busy { sending: true }, false, 0), "a message is being sent")
         ("a dialog", helm.reload.waits_for(helm.reload.Busy { dialog_open: true }, false, 0), "a dialog is open")
         ("Settings", helm.reload.waits_for(helm.reload.Busy { settings_dirty: true }, false, 0), "Settings has unsaved fields")

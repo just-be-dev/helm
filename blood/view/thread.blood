@@ -151,6 +151,7 @@ fn say_box(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.protocol.Thread, c: he
     v.col("box", ui.Box { style: v.style(raised(v, EDGE)) }) { mut v =>
         let send: SendKey = if helm.compose_markdown.enter_adds_line(area.text(), area.caret()) { .CmdReturn } else { .Return }
         text_area(mut v, DRAFT_KEY, area, AreaLook { label: "Message", hint: c.placeholder.clone(), w: w - 2.0, max: 6, pad: 10.0, send, disabled: !c.enabled, bare: true, markdown: true }, |move m| .Window(.Area { field: .Thread, msg: m }))
+        markup_sends(s, mut v)
         if c.enabled {
             v.on_key(.Enter, ui.Mods { opt: true }, .Compose(.Send { steer: true }))
             if s.compose.keeps_escape(t.id) { v.on_key(.Escape, ui.Mods {}, .Woken) }

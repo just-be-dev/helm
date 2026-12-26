@@ -267,7 +267,7 @@ fn talk_body(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, c: helm.f
             flow(mut v, "threads", w - (if c.moves { 80.0 } else { 0.0 }), 6.0, sizes) { mut v, i => thread_chip(mut v, t.threads[i]) }
         }
     }
-    // "Show at pin" (`c.pin`) comes with Annotate UI (`helm.annotate`).
+    if c.pin is .Some(id) { button(mut v, "ask-pin", "Show at pin", Button { kind: .Ghost, help: "Open the view it was asked on, with the answer at its pin" }, .Markup(.Show(id.clone()))) }
 }
 
 fn talk_part(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, p: helm.feed.Part, w: f32) {

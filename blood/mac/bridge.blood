@@ -5,6 +5,7 @@
 /// - Files dropped on the window go to the composer, or to the Sounds page; its edge is lit while they are held there.
 /// - A pinch zooms the diagram or the image under it.
 /// - Whether Helm is the app in front, which decides what makes a sound and what notifies (`Msg.Focused`).
+/// - ⌥ held while Annotate UI picks lifts it off the app (`helm.markup`).
 /// - A click on a banner opens what it told of (`Msg.Banner`).
 /// - Reduce Motion, and "Play user interface sound effects", as they are switched.
 namespace helm.mac
@@ -55,6 +56,7 @@ fn Bridge.heard(b: Bridge, a: helm.App) -> Vec<helm.Msg> needs { Window, System,
     let out: Vec<helm.Msg> = []
     let active = System.active()
     if active != a.focused { out.push(.Focused(active)) }
+    if a.markup.on && a.markup.draft.picking { let held = System.option_held(); if held != a.markup.through && (!held || a.markup.draft.editing.is_none()) { out.push(.Markup(.Through(held))) } }
     while clicked() is .Some(target) { out.push(.Banner(target)) }
     while Window.next() is .Some(e) {
         match e {
@@ -67,7 +69,7 @@ fn Bridge.heard(b: Bridge, a: helm.App) -> Vec<helm.Msg> needs { Window, System,
     out
 }
 
-/// Whether a menu item has something to do now. Annotate UI isn't in this app yet.
+/// Whether a menu item has something to do now.
 pub fn offers(a: helm.App, command: Command) -> bool {
     match command {
         .Reload => true
@@ -75,6 +77,6 @@ pub fn offers(a: helm.App, command: Command) -> bool {
         .Comment => a.quote.offers() || a.review.is_none() && a.artifacts.panel is .Some(p) && p.on().is_some()
         .Find => helm.find.target(a).is_some()
         .FindNext | .FindPrevious => a.find.open
-        .Annotate => false
+        .Annotate => true
     }
 }

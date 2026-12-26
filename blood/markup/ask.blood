@@ -10,8 +10,7 @@
 /// field (sent as a Reply to the question's card, with its own id) and Dismiss. The feed card of
 /// the message has "Show at pin", which reopens the view and the card.
 ///
-/// Ported from `app/src/markup/ask.rs`. Still there: drawing the pin and the card (placed by
-/// `place_popover` of `markup.rs`), whose words are [Pin], [Ask.exchange] and the constants here.
+/// Ported from `app/src/markup/ask.rs`. `view/markup.blood` draws the pin and the card.
 namespace helm.markup.ask
 
 /// One question asked at a pin, and its follow-ups.

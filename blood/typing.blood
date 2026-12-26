@@ -11,6 +11,9 @@ namespace helm.typing
     Credential(str)
     /// The API key being added to a profile.
     Key(str)
+    /// The note box of Annotate UI, and the follow-up to a question at a pin, by its id.
+    Mark
+    FollowUp(str)
 }
 
 pub struct Typing { areas: Vec<(Place, helm.view.Area)> = [] }
@@ -21,18 +24,24 @@ fn text(a: helm.App, p: Place) -> str {
         .Purpose => a.agent_page.purpose.clone()
         .Credential(field) => a.settings.typed.lookup(field) ?? ""
         .Key(profile) => a.profiles.keys.lookup(profile) ?? ""
+        .Mark => if a.markup.draft.editing is .Some(e) { e.note.clone() } else { "" }
+        .FollowUp(id) => if (a.asks.find { q => q.id() == id }) is .Some(q) { q.follow ?? "" } else { "" }
     }
 }
 
 pub fn area(a: helm.App, p: Place) -> helm.view.Area {
     for (place, area) in a.typing.areas { if place == p { return area.clone() } }
-    helm.view.Area.of(text(a, p))
+    let fresh = helm.view.Area.of(text(a, p))
+    // A note brought back after a relaunch has its selection too.
+    if p == .Mark && a.markup.draft.editing is .Some(e) { fresh.select(e.anchor, e.focus) }
+    fresh
 }
 
 pub fn on(mut a: helm.App, move place: Place, msg: helm.view.AreaMsg) {
     let it = area(a, place)
     let send = it.on(msg.clone())
     let typed = it.text()
+    if place == .Mark { helm.change(mut a.markup.draft.editing) { mut e => { e.anchor = it.anchor(); e.focus = it.caret() } } }
     a.typing.areas.retain { e => e.0 != place }
     a.typing.areas.push((place.clone(), it))
     put(mut a, place, typed)
@@ -41,6 +50,8 @@ pub fn on(mut a: helm.App, move place: Place, msg: helm.view.AreaMsg) {
         .Purpose => helm.agent_settings.on(mut a, .SavePurpose)
         .Credential(field) => helm.settings.on(mut a, .SaveGroup(helm.settings.group_of(field).key))
         .Key(profile) => helm.profiles.on(mut a, .SaveKey(profile))
+        .Mark => helm.markup.on(mut a, .Submit)
+        .FollowUp(id) => helm.markup.on(mut a, .SendFollowUp(id))
     }
 }
 
@@ -74,5 +85,7 @@ fn put(mut a: helm.App, p: Place, move text: str) {
         .Purpose => a.agent_page.purpose = text
         .Credential(field) => a.settings.typed.insert(field.clone(), text)
         .Key(profile) => a.profiles.keys.insert(profile.clone(), text)
+        .Mark => helm.change(mut a.markup.draft.editing) { mut e => e.note = text.clone() }
+        .FollowUp(id) => for q in mut a.asks { if q.id() == id && q.follow.is_some() { q.follow = .Some(text.clone()) } }
     }
 }

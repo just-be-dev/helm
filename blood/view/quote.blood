@@ -4,6 +4,7 @@ namespace helm.view
 const NOTE_W: f32 = 320.0
 
 fn quote(s: helm.App, mut v: ui.View<helm.Msg>) {
+    if s.markup.on { return }
     let at = s.selection.at
     if s.quote.note is .Some(n) {
         popover(mut v, "quote", at, NOTE_W, 130.0, "Comment on the selected text", .Quote(.Close)) { mut v, _room =>

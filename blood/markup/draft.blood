@@ -62,8 +62,6 @@ const VERSION: u32 = 1
 @derive(std.Json, Eq, Show) pub struct Shot {
     pub view: str = ""
     pub image: Image = Image {}
-    /// More pins may join it: still picking on the same view, nothing scrolled since.
-    pub open: bool = false
 }
 
 /// The note box. All of it but `live`, `gone` and the note is frozen when the box opens, from the
@@ -74,8 +72,8 @@ const VERSION: u32 = 1
     pub screen: Option<View> = .None
     /// None: not taken yet; a draft that ends that way takes it again.
     pub image: Option<Image> = .None
-    /// How the outline finds its target again: "key", "region" (a free rectangle, which moves as
-    /// the element at `region_path` does, that was at `region_at`) or "fixed" (it stays).
+    /// How the outline finds its target again: "key" (the element whose `ui.Id` is `region_path`), "region" (a
+    /// free rectangle, which moves as the element `region_path` does, that was at `region_at`) or "fixed" (it stays).
     pub follow: str = "fixed"
     pub region_path: str = ""
     pub region_at: Vec<f64> = []
@@ -105,6 +103,9 @@ const VERSION: u32 = 1
 
 /// Something worth keeping: an annotation, or a note box open.
 pub fn Draft.is_live(d: Draft) -> bool { !d.marks.is_empty() || d.editing.is_some() }
+
+/// A number that changes with the draft; 0 when there is none.
+pub fn Draft.signature(d: Draft) -> u64 { if d.is_live() { std.num.max(std.hash.fnv1a(std.bytes.of_str(std.json.encode(d))), 1) } else { 0 } }
 
 /// The PNGs of a draft's screenshots, by file name.
 pub struct Pngs { pub files: Map<str, Vec<u8>> = Map.new() }

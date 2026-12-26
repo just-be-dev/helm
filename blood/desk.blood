@@ -8,6 +8,8 @@ pub struct Desk {
     priv at: helm.work.Setting
     pub client: helm.client.Client<helm.Tag>
     pub reload: helm.reload.Reload
+    /// When to write the annotation draft (`helm.markup.draft`).
+    priv marks: helm.markup.draft.Saver = helm.markup.draft.Saver {}
     /// The executable this is, as it was at the start (`helm.reload.stamp`); none when nothing watches it.
     priv exe: Option<(str, helm.reload.Stamp)>
     priv ticked: i64 = 0
@@ -63,11 +65,12 @@ pub fn Desk.new(paths: helm.client.Paths) -> Desk needs { std.sys.Fs, std.sys.En
 }
 
 /// For the sample: nothing is kept, and its calls answer "not connected".
-pub fn Desk.sample(paths: helm.client.Paths) -> Desk needs { std.sys.Fs, std.sys.Env, std.sys.Process } { Desk { paths: helm.client.Paths { acked: "/dev/null", ..paths.clone() }, at: helm.work.Setting.from_env(), client: helm.client.Client.new(), reload: helm.reload.Reload.new("", ""), exe: .None } }
+pub fn Desk.sample(paths: helm.client.Paths) -> Desk needs { std.sys.Fs, std.sys.Env, std.sys.Process } { Desk { paths: helm.client.Paths { acked: "/dev/null", markup_draft: "", ..paths.clone() }, at: helm.work.Setting.from_env(), client: helm.client.Client.new(), reload: helm.reload.Reload.new("", ""), exe: .None } }
 
 /// Every couple of seconds: saves drafts that settled, and looks for a new build. True to relaunch now.
 pub fn Desk.watch(mut d: Desk, mut a: helm.App) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let now = helm.time.now_ms()
+    if !d.paths.markup_draft.is_empty() && d.marks.due(a.markup.draft, now.to_f64() / 1000.0) { helm.markup.draft.save(a.markup.draft, a.markup.pngs, d.paths.markup_draft) ?? () }
     if now - d.ticked < helm.reload.TICK { return false }
     d.ticked = now
     let (drafts, busy) = (helm.reload.capture(a), helm.reload.busy(a))
@@ -82,6 +85,7 @@ pub fn Desk.watch(mut d: Desk, mut a: helm.App) -> bool needs { std.sys.Fs, std.
 
 /// The app is closing: keeps the drafts and the view, and starts the new build when there is one to start.
 pub fn Desk.quit(mut d: Desk, a: helm.App, relaunch: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    if !d.paths.markup_draft.is_empty() { helm.markup.draft.save(a.markup.draft, a.markup.pngs, d.paths.markup_draft) ?? () }
     d.reload.quit(helm.reload.capture(a), helm.time.now_ms(), { img => helm.reload.image_bytes(a, img) }) ?? ()
     if relaunch && d.exe is .Some(exe) { helm.reload.start_new_build(exe.0, std.os.args()) ?? () }
 }
@@ -94,6 +98,7 @@ pub fn Desk.restore(d: Desk, mut a: helm.App) needs { std.sys.Fs } {
     a.sounds.library.assets = SOUNDS
     a.sounds.library.system = helm.sound.system_sounds()
     if helm.reload.take(d.paths.restore, a.now) is .Some(taken) { helm.reload.restore(mut a, taken) }
+    if helm.markup.draft.load(d.paths.markup_draft) is .Some((marks, pngs)) { helm.markup.restore(mut a, marks, pngs) }
     let text = std.sys.Fs.read_text(d.paths.acked) ?? "[]"
     let keys: Vec<str> = std.json.decode<Vec<str>>(text) ?? []
     for key in keys { a.feed.acked.insert(key.clone()) }
@@ -194,6 +199,7 @@ priv fn Desk.perform(mut d: Desk, mut a: helm.App, e: helm.Effect, work: helm.wo
         .StartHelmd => d.client.retry()
         .Banner(b) => window.push(.Banner(b.clone()))
         .PickSounds => window.push(.PickSounds)
+        .HelmAgent(agents) => d.heard.push(.Markup(.Agent(helm.markup.agent.helm_agent(agents, helm.bundle.checkout()))))
         .Copy(text) => window.push(.Copy(text.clone()))
         .Focus(field) => window.push(.Focus(field))
         .ScrollToEnd(pane) => window.push(.ScrollToEnd(pane))

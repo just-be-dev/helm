@@ -86,6 +86,12 @@ pub fn read(mut a: helm.App) {
             for i in d.digest.needs_you { command_of(mut docs, a, id, i.id, i.command) }
         }
     }
+    for q in a.asks {
+        for t in q.turns {
+            let said = helm.markup.ask.replies(a.session.items, t.id)
+            for i in 0..said.len() { docs.markdown(helm.markup.answer_doc(t.id, i), said[i].text) }
+        }
+    }
     if a.artifacts.panel is .Some(p) { panel(mut docs, p) }
     if a.review is .Some(r) { review(mut docs, r) }
     a.docs = docs

@@ -97,7 +97,8 @@ pub struct App {
     pub commands: helm.command.Commands = helm.command.Commands.new()
     /// The screens of the commands the app runs itself.
     pub terminals: helm.terminal.Terminals = helm.terminal.Terminals.new()
-    /// Questions asked at a pin in the app.
+    /// Annotating the window itself, and the questions asked at a pin in it.
+    pub markup: helm.markup.Markup = helm.markup.Markup {}
     pub asks: Vec<helm.markup.ask.Ask> = []
 
     // Agents and threads.
@@ -258,6 +259,8 @@ pub fn App.new() -> App { App {} }
     Dropdown(helm.dropdown.Msg)
     /// A key or a press in one of the pages' text areas and password fields.
     Typing { place: helm.typing.Place, msg: helm.view.AreaMsg }
+    /// Annotate UI, and the questions' pins.
+    Markup(helm.markup.Msg)
     StopComputer
     /// "Retry now" while the network is away; `thread`: the inspector's, for one that waits for it.
     RetryNetwork { thread: Option<str> }
@@ -303,6 +306,7 @@ pub fn App.new() -> App { App {} }
     /// `agent.avatar.set`.
     Avatar
     Computer { stop: bool }
+    Markup(helm.markup.Tag)
     Network { since: str, thread: bool }
 }
 
@@ -367,6 +371,8 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     /// A profile's subscription login, in a terminal here (`inline`), else in the user's (`helm.profiles.login_script`):
     /// `profiles.Msg.LoginOpened`.
     Login { profile: str, provider: str, inline: bool }
+    /// Finds the Helm agent among these, or what to ask for one: `markup.Msg.Agent`.
+    HelmAgent(Vec<helm.protocol.Agent>)
     /// Asks for sound files to import (`helm.sounds_page.EXTENSIONS`): `sounds_page.Msg.Import`.
     PickSounds
     Quit
@@ -378,7 +384,7 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
 /// It changes no text but the one being typed.
 pub fn Msg.quiet(msg: Msg) -> bool {
     msg is .Tick | .Woken | .Text(_) | .Composer(.Type(_)) | .PeekEnter { .. } | .PeekLeave(_) | .PeekCard(_) | .HoverAgents(_) | .Terminal(_) | .Visitor(.Step) | .Visitor(.Over { .. }) | .Typing { .. } | .Dropdown(_)
-        | .Reader(_) | .Review(.Line { .. })
+        | .Reader(_) | .Review(.Line { .. }) | .Markup(.Move { .. }) | .Markup(.Hover(_)) | .Markup(.Follow { .. })
 }
 
 pub fn update(mut a: App, move msg: Msg, now: i64) {
@@ -414,8 +420,7 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
             .Find => helm.find.on(mut a, .Open)
             .FindNext => helm.find.on(mut a, .Step { forward: true })
             .FindPrevious => helm.find.on(mut a, .Step { forward: false })
-            // Annotate UI (`app/src/markup.rs`) isn't in this app yet.
-            .Annotate => {}
+            .Annotate => helm.markup.on(mut a, .Toggle)
         }
         .Reload => match a.refresh.press(a.link, a.composer.sending) {
             .Nothing => {}
@@ -491,10 +496,12 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .Characters(m) => helm.characters.on(mut a, m)
         .Dropdown(m) => helm.dropdown.on(mut a, m)
         .Typing { place, msg } => helm.typing.on(mut a, place, msg)
+        .Markup(m) => helm.markup.on(mut a, m)
         .StopComputer => helm.computer.stop(mut a)
         .RetryNetwork { thread } => helm.network.retry(mut a, thread)
     }
     helm.typing.follow(mut a)
+    if !quiet { helm.markup.look(mut a) }
     if !quiet { helm.video.look(mut a) }
     if a.feed.stale { helm.feed.refresh(mut a) } else if !quiet { helm.documents.read(mut a) }
     if !quiet { helm.commits.look(mut a); helm.reader.look(mut a) }
@@ -579,6 +586,7 @@ fn replied(mut a: App, move tag: Tag, reply: Reply) {
         .Sounds(t) => helm.sounds_page.replied(mut a, t, reply)
         .Avatar => helm.characters.replied(mut a, reply)
         .Computer { stop } => helm.computer.replied(mut a, stop, reply)
+        .Markup(t) => helm.markup.replied(mut a, t, reply)
         .Network { since, thread } => helm.network.replied(mut a, since, thread, reply)
     }
 }
@@ -586,6 +594,7 @@ fn replied(mut a: App, move tag: Tag, reply: Reply) {
 /// What only time does.
 fn tick(mut a: App) {
     helm.notice.tick(mut a.notice, a.now.to_f64() / 1000.0)
+    helm.notice.tick(mut a.markup.sent, a.now.to_f64() / 1000.0)
     a.peek.tick(a.now)
     if a.notifier.due is .Some(due) && due <= a.now && a.notifier.flush(a.screen()) is .Some(b) { a.effect(.Banner(b)) }
     helm.visitor.stage.demo_leaves(mut a)
@@ -599,8 +608,8 @@ fn tick(mut a: App) {
     if a.seen.line_after() != line || a.feed.day != helm.time.day(a.now, a.offset) { a.feed.stale = true }
 }
 
-/// Something is due in less than a second: tick more often.
-pub fn App.hurried(a: App) -> bool { a.peek.due().is_some() || a.review is .Some(r) && r.flash.is_some() }
+/// Something is due in less than a second, or ⌥ is watched: tick more often.
+pub fn App.hurried(a: App) -> bool { a.peek.due().is_some() || a.review is .Some(r) && r.flash.is_some() || a.markup.on && a.markup.draft.picking }
 
 /// Until the next tick (ms): characters step every second, and those of agents at work every quarter.
 pub fn App.beat(a: App) -> i64 {
@@ -758,6 +767,7 @@ pub fn App.close_panel(mut a: App) -> bool {
 
 /// The side panel first, then back to the Orchestrator, then the sidebar.
 priv fn App.escape(mut a: App) {
+    if helm.markup.escape(mut a) { return }
     // A dialog is answered or cancelled in its own card; the purpose editor closes before any panel.
     if a.images.escape() { return }
     if !a.session.host.dialogs.is_empty() || a.archive.confirm.is_some() || a.cancel_plan.is_some() || (a.need is .Some(p) && !p.quiet) || a.tasks.sheet.is_some() { return }
@@ -895,6 +905,7 @@ pub fn App.forget(mut a: App) {
     a.stage = old.stage
     a.asks = old.asks
     a.commits = old.commits
+    a.markup = old.markup
     // The commands go on, and so do their screens.
     a.commands = old.commands
     a.terminals = old.terminals
