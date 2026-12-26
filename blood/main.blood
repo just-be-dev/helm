@@ -116,6 +116,10 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
             if ask is .PickSounds {
                 update(mut app, .Sounds(.Import(helm.mac.pick_files("Import sounds", [e.clone() for e in helm.sounds_page.EXTENSIONS]))), helm.time.now_ms())
                 r.invalidate_all()
+            } else if ask is .Share { file, at } {
+                if !helm.mac.System.share("Helm", file, at.at) { app.warn("Couldn't share the image."); r.invalidate_all() }
+            } else if ask is .CopyPicture(bytes) {
+                if !(helm.image_load.png(bytes) is .Some(png) && helm.mac.copy_picture(png)) { app.warn("Couldn't copy the image."); r.invalidate_all() }
             } else { obey(mut r, app, ask, mut feed, mut thread) }
         }
         thread.at(helm.view.scroll_id(app, .Thread))
@@ -164,7 +168,7 @@ fn obey(mut r: ui.app.Runner<helm.visitor.stage.Win, Msg>, a: App, ask: helm.des
         .KeepPlace => thread.hold()
         .Copy(text) => { let _ = r.with_window(.Main) { mut sh => let _ = ui.WindowHost.clipboard_write(sh.host_handle(), std.bytes.of_str(text)) } }
         .Banner(b) => helm.mac.post(b)
-        .PickSounds => {}
+        .PickSounds | .Share { .. } | .CopyPicture(_) => {}
         .Quit => r.request_quit()
     }
 }

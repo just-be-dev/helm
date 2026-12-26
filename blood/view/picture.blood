@@ -21,6 +21,10 @@ fn picture_button(s: helm.App, mut v: ui.View<helm.Msg>, key: str, x: helm.light
     }
 }
 
+/// "Copy Image" and "Share…" on a right click of the container just closed, which shows the picture `file`.
+fn image_menu(mut v: ui.View<helm.Msg>, file: str) { right_click(mut v, |at| ask_image(file, at)) }
+fn ask_image(file: str, at: ui.Rect) -> helm.Msg { .Window(.Menu { menu: .Image { file: file.clone(), at: Popup { at } }, msg: .Open(at) }) }
+
 /// A transcript image's own size in points, in at most `w` by `h`.
 fn room_for(r: helm.protocol.ImageRef, w: f32, h: f32) -> ui.Size {
     let (iw, ih) = ((r.width ?? helm.peek.MISSING.0).to_f32(), (r.height ?? helm.peek.MISSING.1).to_f32())

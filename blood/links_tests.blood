@@ -1,36 +1,30 @@
 namespace helm.links_tests
 
-test "bare helm addresses become links" {
+/// The addresses a text links to.
+fn found(src: str) -> Vec<str> { helm.doc.Doc.markdown("d", src).links }
+
+test "bare helm addresses are links, without the punctuation after them" {
     for (src, want) in [
-        ("Ready at helm://review/warp-20. It covers", "Ready at [helm://review/warp-20](<helm://review/warp-20>). It covers")
-        ("see (helm://review/a_b), ok", "see ([helm://review/a\\_b](<helm://review/a_b>)), ok")
-        ("helm://artifact/helm/x?v=2:", "[helm://artifact/helm/x?v=2](<helm://artifact/helm/x?v=2>):")
-        ("- a **helm://review/b**\n", "- a **[helm://review/b](<helm://review/b>)**\n")
-        ("status · ribbon", "status · ribbon")
+        ("Ready at helm://review/warp-20. It covers", "helm://review/warp-20")
+        ("see (helm://review/a_b), ok", "helm://review/a_b")
+        ("helm://artifact/helm/x?v=2:", "helm://artifact/helm/x?v=2")
+        ("- a **helm://review/b**\n", "helm://review/b")
     ] {
-        assert helm.links.autolink(src) == want
+        assert found(src) == [want.clone()]
     }
+    assert found("status · ribbon").is_empty()
 }
 
 /// The Rust app once split a `·` that started 7 bytes on. Every offset, every width.
 test "text of any width around an address" {
     for c in ["·", "→", "…", "é", "🚀"] {
-        for pad in 0..12 {
-            assert helm.links.autolink("${std.text.repeat("a", pad)}$c tail helm://review/x$c").contains("](<helm://review/x$c>)")
-        }
+        for pad in 0..12 { assert found("${std.text.repeat("a", pad)}$c tail helm://review/x$c") == ["helm://review/x$c"] }
     }
 }
 
 test "code and existing links stay" {
-    for src in [
-        "`helm://review/a-1` here"
-        "```\nhelm://review/a-1\n```\n"
-        "    helm://review/a-1\n"
-        "[Review](helm://review/a-1) and [helm://review/a](helm://review/a) <helm://review/a>"
-        "xhelm://review/a and helm://"
-    ] {
-        assert helm.links.autolink(src) == src
-    }
+    for src in ["`helm://review/a-1` here", "```\nhelm://review/a-1\n```\n", "    helm://review/a-1\n", "xhelm://review/a and helm://"] { assert found(src).is_empty() }
+    assert found("[Review](helm://review/a-1) and [helm://review/a](helm://review/a)") == ["helm://review/a-1", "helm://review/a"]
 }
 
 test "only web and mailto links open" {

@@ -89,7 +89,7 @@ impl ui.App<Msg> for Gallery {
                     .Copy(text) => s.copied = .Some(text.clone())
                     .Open(url) | .Mark(url) => s.opened = url.clone()
                     .Zoom { block, zoom, .. } => { s.zooms.retain { z => z.0 != block }; s.zooms.push((block, zoom)) }
-                    .Picture(_) | .Node { .. } | .Alone { .. } | .Pan { .. } | .Run(_) | .None => {}
+                    .Picture { .. } | .PictureMenu { .. } | .Node { .. } | .Alone { .. } | .Pan { .. } | .Run(_) | .None => {}
                 }
             }
         }

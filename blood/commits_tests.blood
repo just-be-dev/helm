@@ -74,10 +74,10 @@ test "git says which commits are pushed" {
         let pushed = git(dir, ["rev-parse", "HEAD"])?
         git(dir, ["commit", "-q", "--allow-empty", "-m", "b"])?
         let local = git(dir, ["rev-parse", "HEAD"])?
-        let answer = helm.commits.Lookup { dir: dir.clone(), with_base: true, shas: [pushed.clone(), local.clone(), "deadbe1"] }.run()
+        let answer = helm.commits.Lookup { dir: dir.clone(), with_base: true, shas: [pushed.clone(), local.clone(), "deadbe1"] }.run("/")
         assert answer.base == .Some(.Some("https://github.com/o/r"))
         assert answer.shas == [(pushed, true), (local, false), ("deadbe1", false)]
         // A folder that is no repository has no base.
-        assert helm.commits.Lookup { dir: "$dir/none", with_base: true, shas: ["deadbe1"] }.run().base == .Some(.None)
+        assert helm.commits.Lookup { dir: "$dir/none", with_base: true, shas: ["deadbe1"] }.run("/").base == .Some(.None)
     }
 }

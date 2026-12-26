@@ -18,6 +18,7 @@ pub extern service AppKit {
     @objc_class("NSMenuItem") priv fn menu_item_class() -> objc.ObjcClass
     @objc_class("NSMagnificationGestureRecognizer") priv fn pinch_class() -> objc.ObjcClass
     @objc_class("NSWorkspace") priv fn workspace_class() -> objc.ObjcClass
+    @objc_class("NSSharingServicePicker") priv fn share_class() -> objc.ObjcClass
     @objc_class("NSUserDefaults") priv fn defaults_class() -> objc.ObjcClass
 
     @objc("alloc") priv fn alloc(c: objc.ObjcClass) -> Obj
@@ -62,6 +63,8 @@ pub extern service AppKit {
     @objc("initWithTarget:action:") priv fn init_pinch(r: Obj, target: Obj, action: objc.ObjcSel) -> Obj
     @objc("addGestureRecognizer:") priv fn add_recognizer(view: Obj, r: Obj)
     @objc("magnification") priv fn magnification(r: Obj) -> f64
+    @objc("view") priv fn recognized_in(r: Obj) -> Option<Obj>
+    @objc("locationInView:") priv fn location_in(r: Obj, view: Obj) -> objc.CgPoint
     @objc("setMagnification:") priv fn set_magnification(r: Obj, by: f64)
 
     @objc("delegate") priv fn delegate(window: Obj) -> Option<Obj>
@@ -72,6 +75,7 @@ pub extern service AppKit {
     @objc("draggingLocation") priv fn location(drag: Obj) -> objc.CgPoint
     @objc("draggingDestinationWindow") priv fn destination(drag: Obj) -> Option<Obj>
     @objc("frame") priv fn frame(view: Obj) -> objc.CgRect
+    @objc("isFlipped") priv fn is_flipped(view: Obj) -> bool
     @objc("valueWithPoint:") priv fn point_value(c: objc.ObjcClass, move p: objc.CgPoint) -> Obj
     @objc("pointValue") priv fn point(value: Obj) -> objc.CgPoint
     @c_symbol("helm_mac_drag_entered") priv fn entered_fn() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> u64>
@@ -85,6 +89,8 @@ pub extern service AppKit {
     @objc("path") priv fn path(url: Obj) -> Option<Obj>
     @objc("URLForApplicationToOpenURL:") priv fn app_url(workspace: Obj, url: Obj) -> Option<Obj>
     @objc("openURL:") priv fn open_url(workspace: Obj, url: Obj) -> bool
+    @objc("initWithItems:") priv fn init_share(picker: Obj, items: Obj) -> Obj
+    @objc("showRelativeToRect:ofView:preferredEdge:") priv fn show_share(picker: Obj, move at: objc.CgRect, view: Obj, edge: u64)
     @objc("standardUserDefaults") priv fn defaults(c: objc.ObjcClass) -> Obj
     @objc("objectForKey:") priv fn setting(defaults: Obj, key: Obj) -> Option<Obj>
     @objc("boolForKey:") priv fn flag(defaults: Obj, key: Obj) -> bool
@@ -101,6 +107,8 @@ priv const OPTION: u64 = 1 << 19
 priv const COMMAND: u64 = 1 << 20
 /// `NSWindowCollectionBehavior`: CanJoinAllSpaces, Stationary, IgnoresCycle.
 priv const EVERY_SPACE: u64 = 1 | 16 | 64
+/// `NSRectEdgeMinY`
+priv const BELOW: u64 = 1
 /// `OBJC_ASSOCIATION_RETAIN_NONATOMIC`
 priv const RETAIN: u64 = 1
 
@@ -232,7 +240,9 @@ priv fn read_event(o: Obj) -> Option<Event> needs { AppKit } {
         let by = AppKit.magnification(o)
         // From 0 again, so each event tells only what came since the last.
         AppKit.set_magnification(o, 0.0)
-        return if by == 0.0 { .None } else { .Some(.Pinch(by)) }
+        let Option.Some(view) = AppKit.recognized_in(o) else { return .None }
+        let at = AppKit.location_in(o, view)
+        return if by == 0.0 { .None } else { .Some(.Pinch { by, x: at.x, y: if AppKit.is_flipped(view) { at.y } else { AppKit.frame(view).size.height - at.y } }) }
     }
     if AppKit.count(o) == 1 { return .Some(.Over(AppKit.utf8(AppKit.at(o, 0)) == .Some(OVER))) }
     let (files, p) = (AppKit.at(o, 0), AppKit.point(AppKit.at(o, 1)))
@@ -281,7 +291,7 @@ pub layer Window.AppKit: Window needs { AppKit, objc.Runtime, objc.AutoreleasePo
     }
 }
 
-pub layer System.AppKit: System needs { AppKit, objc.AutoreleasePool } {
+pub layer System.AppKit: System needs { AppKit, objc.Runtime, objc.AutoreleasePool } {
     fn come_forward() {
         if !(std.os.target() is .MacOs) { return }
         AppKit.activate(the_app(), true)
@@ -325,6 +335,23 @@ pub layer System.AppKit: System needs { AppKit, objc.AutoreleasePool } {
         objc.with_autorelease_pool() {
             let Option.Some(window) = window_titled(title) else { return false }
             AppKit.set_spaces(window, EVERY_SPACE)
+            true
+        }
+    }
+
+    fn share(title: str, path: str, at: ui.Rect) -> bool {
+        if !(std.os.target() is .MacOs) { return false }
+        objc.with_autorelease_pool() {
+            let Option.Some(window) = window_titled(title) else { return false }
+            let Option.Some(view) = AppKit.content(window) else { return false }
+            let files = AppKit.array(AppKit.array_class())
+            AppKit.add(files, AppKit.file_url(AppKit.url_class(), string(path)))
+            let picker = AppKit.init_share(AppKit.alloc(AppKit.share_class()), files)
+            // It has to live for as long as it shows: until the next one.
+            AppKit.associate(the_app(), sel(c"helmShare"), picker, RETAIN)
+            let (x, y, w, h) = (at.x.to_f64(), at.y.to_f64(), std.f64.max(at.w.to_f64(), 1.0), std.f64.max(at.h.to_f64(), 1.0))
+            let top = if AppKit.is_flipped(view) { y } else { AppKit.frame(view).size.height - y - h }
+            AppKit.show_share(picker, objc.CgRect { origin: objc.CgPoint { x, y: top }, size: objc.CgSize { width: w, height: h } }, view, BELOW)
             true
         }
     }

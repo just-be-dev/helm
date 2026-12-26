@@ -49,6 +49,7 @@ pub fn base(dir: str) -> helm.App needs { std.sys.Fs } fails { std.sys.IoError, 
     a.activity = s.activity.clone()
     a.limits.logins = .Some(s.limits.logins.clone())
     a.limits.spend = .Some(31.92)
+    a.commits.learn(helm.commits.Answer { dir: "~/code/shop", base: .Some(.Some("https://github.com/acme/shop")), shas: [("1e40ed4", true), ("5cddd76", true)] })
     helm.helmd.apply_status(mut a, s.status.clone())
     let id = s.thread.thread.id.clone()
     helm.inspector.open(mut a, id, .None)

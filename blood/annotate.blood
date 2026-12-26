@@ -696,7 +696,7 @@ pub fn act(mut a: helm.App, move msg: Msg) {
         .DismissSent => p.notes.sent_note = .None
         .Node { code, id, label, pin } => { p.notes.start_node(on, code, id, label, pin); a.reader.focus = .Some(.Comment) }
         .Mark(m) => { a.reader.drag = .None; p.notes.start_mark(on, m); a.reader.focus = .Some(.Comment) }
-        .Decision(id) => { p.notes.start_decision(on, id); a.reader.focus = .Some(.Comment) }
+        .Decision(id) => { p.notes.start_decision(on, id); a.reader.focus = .Some(.Comment); a.reader.go.push(.Field(.Comment)) }
         .Selected => {
             let sel = a.selection.clone()
             let picked = helm.documents.picked(p, a.docs, sel)

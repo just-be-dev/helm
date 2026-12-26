@@ -44,12 +44,13 @@ priv fn command_of(mut docs: helm.doc.Docs, a: helm.App, agent: str, item: str, 
 /// The feed's cards and the strip under it.
 pub fn read(mut a: helm.App) {
     let docs = std.mem.replace(mut a.docs, helm.doc.Docs {})
+    let commits = std.mem.replace(mut a.commits, helm.commits.Commits {})
     for row in a.feed.rows {
         if row is .Item { at, card: true, .. } && a.feed.items[at] is .Ran(r) { card(mut docs, r.agent_id, r.item_id, r.command) }
         if row is .Item { at, .. } && a.feed.items[at] is .Needs(n) && a.feed.open.contains(n.id) { for i in n.details.items { command_of(mut docs, a, n.details.agent_id, i.id, i.command) } }
         if row is .Item { at, card: true, .. } && a.feed.items[at] is .Talk(t) {
             for p in helm.feed.card(a, t).parts {
-                if p.whole { docs.markdown(part(t.key, p), p.text) } else {
+                if p.whole { docs.markdown(part(t.key, p), commits.text(p.text, a.project_dir(p.agent_id) ?? "")) } else {
                     docs.plain(head(t.key, p), p.head)
                     docs.plain(rest(t.key, p), p.rest)
                 }
@@ -63,7 +64,7 @@ pub fn read(mut a: helm.App) {
         for i in a.session.items {
             match helm.transcript.show(i, .None) ?? continue {
                 .Helm { text, thinking: thought, .. } => { docs.markdown(said(i.entry_id), text); docs.markdown(thinking(i.entry_id), thought) }
-                .Reply { said: r, .. } => docs.markdown(said(i.entry_id), r.text)
+                .Reply { said: r, .. } => docs.markdown(said(i.entry_id), commits.text(r.text, a.project_dir(r.agent_id) ?? ""))
                 _ => {}
             }
         }
@@ -75,18 +76,20 @@ pub fn read(mut a: helm.App) {
     }
     if a.tasks.sheet is .Some(p) && a.tasks.find(p.agent_id, p.task_id) is .Some(t) {
         docs.plain(BRIEF, t.task.brief)
-        docs.markdown(OUTCOME, helm.tasks.sheet_text(t).outcome ?? "")
+        docs.markdown(OUTCOME, commits.text(helm.tasks.sheet_text(t).outcome ?? "", a.project_dir(p.agent_id) ?? ""))
     }
     if a.view is .Agent(id) {
-        if a.recent.by_agent.lookup(id) is .Some(r) && helm.recent.section(r, a.offset) is .Some(.Recap { text, .. }) { docs.markdown(recap(id), text) }
+        let dir = a.project_dir(id) ?? ""
+        if a.recent.by_agent.lookup(id) is .Some(r) && helm.recent.section(r, a.offset) is .Some(.Recap { text, .. }) { docs.markdown(recap(id), commits.text(text, dir)) }
         if a.digest(id) is .Some(d) {
-            docs.markdown(headline(id), d.digest.headline)
+            docs.markdown(headline(id), commits.text(d.digest.headline, dir))
             for i in d.digest.needs_you { command_of(mut docs, a, id, i.id, i.command) }
         }
     }
     if a.artifacts.panel is .Some(p) { panel(mut docs, p) }
     if a.review is .Some(r) { review(mut docs, r) }
     a.docs = docs
+    a.commits = commits
 }
 
 // ---------------------------------------------------------------- the artifact panel
@@ -191,6 +194,12 @@ fn review(mut docs: helm.doc.Docs, r: helm.review.Review) {
     }
 }
 
+/// The documents of the section on screen that may hold a diagram.
+pub fn guides(r: helm.review.Review) -> Vec<str> {
+    let (words, src): (str, str) = match r.step { .Overview => ("overview", r.guide().overview.clone()), .Group(id) => (id.clone(), if r.group(id) is .Some(x) { x.why.clone() } else { "" }), .Mechanical(_) => return [] }
+    [guide(words, i) for i in 0..helm.review.callstack.split(src).len()]
+}
+
 /// The texts of the overview, for find, which looks there from any section.
 pub fn overview(r: helm.review.Review) -> Vec<helm.find.Text> {
     let docs = helm.doc.Docs {}
@@ -213,11 +222,12 @@ fn words(mut docs: helm.doc.Docs, section: str, text: str, g: helm.protocol.Revi
 
 // ---------------------------------------------------------------- the thread
 
-/// The open thread's transcript.
-pub fn thread(mut docs: helm.doc.Docs, blocks: Vec<helm.thread.Block>, toggled: Set<str>) {
+/// The open thread's transcript. `dir`: its agent's project, whose commits its own words link to.
+pub fn thread(mut docs: helm.doc.Docs, mut commits: helm.commits.Commits, dir: str, blocks: Vec<helm.thread.Block>, toggled: Set<str>) {
     for b in blocks {
         match b.kind {
-            .User(text) | .Assistant(text) | .Thinking(text) => docs.markdown(block(b), text)
+            .Assistant(text) => docs.markdown(block(b), commits.text(text, dir))
+            .User(text) | .Thinking(text) => docs.markdown(block(b), text)
             .Card(c) => docs.markdown(block(b), c.body)
             .Tools(calls) => for c in calls { call(mut docs, c, toggled.contains(helm.thread.all_key(c))) }
             .Divider { summary, .. } => docs.markdown(block(b), summary)

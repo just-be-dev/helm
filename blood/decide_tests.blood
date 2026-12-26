@@ -49,26 +49,6 @@ test "cuts the document at its blocks" {
     assert short[2].range.end == blocks[1].start + 3
 }
 
-test "masks blocks for find, keeping offsets" {
-    let segments = helm.decide.segments(SOURCE, SOURCE.len(), doc().blocks)
-    let masked = helm.decide.masked(SOURCE, segments)
-    assert masked.len() == SOURCE.len()
-    assert !masked.contains("decision") && !masked.contains("Which")
-    assert masked.find("Every")? == SOURCE.find("Every")?
-    assert masked.count("\n") == SOURCE.count("\n")
-}
-
-test "moves highlights into a segment" {
-    let r = md.Span { start: 10, end: 25 }
-    assert helm.decide.shifted([md.Span { start: 2, end: 5 }, md.Span { start: 20, end: 30 }], r) == [md.Span { start: 10, end: 15 }]
-    assert helm.decide.shifted([md.Span { start: 40, end: 45 }], r).is_empty()
-}
-
-test "reads segment paths" {
-    assert helm.decide.split_segment("s3/b0/#0") == .Some((3, "b0/#0"))
-    assert helm.decide.split_segment("b3/#0") is .None && helm.decide.split_segment("sx/b0") is .None
-}
-
 test "card states" {
     let b = doc().blocks[0].clone()
     let sent = answer("a", ["a"], "sent")

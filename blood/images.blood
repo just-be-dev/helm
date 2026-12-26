@@ -9,7 +9,13 @@
 namespace helm.images
 
 /// An image, once it can be drawn: its texture, and the size of the file, which is the one comments are in.
-@derive(Copy, Eq, Show) pub struct Shown { pub image: ui.ImageId, pub w: u32, pub h: u32 }
+@derive(Copy, Eq, Show) pub struct Shown { pub image: ui.ImageId, pub w: u32, pub h: u32, pub drawing: bool = false }
+
+/// Its own size in points.
+pub fn Shown.points(s: Shown) -> ui.Size {
+    let k: f32 = if s.drawing { 1.0 } else { 0.5 }
+    ui.Size { w: s.w.to_f32() * k, h: s.h.to_f32() * k }
+}
 
 pub enum State {
     Loading
@@ -43,6 +49,21 @@ pub struct Images {
 const MOST_BYTES: u64 = 384 * 1024 * 1024
 
 pub fn Images.of(i: Images, name: str) -> Option<Shown> { if i.all.get_view(name) is .Some(s) && s is .Ready { shown, .. } { .Some(shown) } else { .None } }
+
+/// The name of the SVG at `path` drawn fine enough for `scale` times its size.
+pub fn sharp(path: str, scale: f32) -> str { if scale > 2.0 { "$path#zoom=4" } else if scale > 1.0 { "$path#zoom=2" } else { path.clone() } }
+
+/// The file of a name, and how finely it is drawn.
+fn zoomed(name: str) -> (str, u32) {
+    let cut = name.rsplit_once("#zoom=") catch { NotFound { .. } => return (name.clone(), 1) }
+    (cut.before.clone(), (std.num.parse_u64(cut.after) ?? 1).to_u32())
+}
+
+/// The finest there is of the SVG at `path` for `scale` times its size.
+pub fn Images.drawn(i: Images, path: str, scale: f32) -> Option<Shown> {
+    for k in [scale, 2.0, 1.0] { if k <= scale && i.of(sharp(path, k)) is .Some(s) { return .Some(s) } }
+    i.of(path)
+}
 
 /// The name of a message's picture: its file in helmd's store. Empty when it can't have one.
 pub fn Images.stored(i: Images, r: helm.protocol.ImageRef) -> str {
@@ -97,7 +118,7 @@ pub fn Images.came(mut i: Images, name: str, move got: Result<helm.image_load.Pi
     match move got {
         .Err(why) => i.all.insert(name.clone(), .Failed(why))
         .Ok(p) => {
-            i.all.insert(name.clone(), .Ready { shown: Shown { image: texture, w: p.w, h: p.h }, bytes: p.pixels.pixels.len() })
+            i.all.insert(name.clone(), .Ready { shown: Shown { image: texture, w: p.w, h: p.h, drawing: p.drawing }, bytes: p.pixels.pixels.len() })
             if name == i.keep { i.kept = .Some((name.clone(), p.pixels)) }
         }
     }
@@ -161,7 +182,10 @@ pub fn Loader.run(l: Loader) needs { std.sys.Net, std.sys.Fs, std.tasks.Tasks } 
 /// Reads and decodes one.
 pub fn load(move o: Order) -> Done needs { std.sys.Fs } {
     match move o {
-        .File(path) => Done { got: helm.image_load.file(path), name: path }
+        .File(name) => {
+            let (path, zoom) = zoomed(name)
+            Done { got: helm.image_load.file(path, zoom), name }
+        }
         .Bytes { name, bytes } => Done { got: helm.image_load.bytes(bytes), name }
     }
 }
@@ -171,16 +195,33 @@ pub fn load(move o: Order) -> Done needs { std.sys.Fs } {
 /// The files the window shows now.
 pub fn wanted(a: helm.App) -> Vec<str> {
     let out = said(a)
+    if a.images.open is .Some(o) && !has_bytes(o.file) {
+        out.push(o.file.clone())
+        // It may be drawn at twice its size there.
+        if o.what == .Svg { out.push(sharp(o.file, o.zoom.scale * 2.0)) }
+    }
     if a.review is .Some(r) { out.append_cloned(helm.review.gallery.shown(r)); return out }
     let .Some(p) = a.artifacts.panel else { return out }
     match helm.artifacts.say.body(p) {
-        .Picture => out.push(p.path())
+        .Picture => {
+            out.push(p.path())
+            if p.kind == "svg" && a.reader.zooms.lookup(helm.reader.SVG) is .Some(z) { out.push(sharp(p.path(), z.scale)) }
+        }
         .Video => if p.video is .Some(v) && v.poster is .Some(file) { out.push(file.clone()) }
         .Page(.Ready(png)) => out.push(png.clone())
         .Document(_) => for file in p.images.files.values_view() { out.push(file.clone()) }
         _ => {}
     }
     out
+}
+
+/// A name the app has the bytes of, not a file's.
+fn has_bytes(name: str) -> bool { name.is_empty() || name.starts_with("attached/") || name.starts_with("image/") }
+
+/// The bytes of a picture that has no file: one just pasted, or the sample's.
+fn bytes_of(a: helm.App, name: str) -> Option<Vec<u8>> {
+    if name.starts_with("image/") { return a.images.sample.lookup(name["image/".len()..]) }
+    .Some((a.composer.images.items.find { i => attached(i.key) == name })?.bytes)
 }
 
 /// The pictures of what is said: in the transcript, the open thread, and the card an image icon shows.
@@ -253,8 +294,9 @@ pub fn look(mut a: helm.App) {
     Fit
     Copy
     Preview
-    /// "Copy image" of a file that isn't open here.
+    /// "Copy image" and "Share…" of one that isn't open here.
     CopyFile(str)
+    Share { file: str, at: helm.view.Popup }
     /// A press that does nothing, on a diagram that has the window.
     Nothing
 }
@@ -271,21 +313,28 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Copy => if a.images.open is .Some(o) { copy(mut a, o.file) }
         .Preview => if a.images.open is .Some(o) && o.is_file() { a.effect(.Preview(o.file.clone())) }
         .CopyFile(file) => copy(mut a, file)
+        .Share { file, at } => a.effect(.Share { file, at })
     }
 }
 
-/// "Copy image"
+/// "Copy image": its file and its picture, or only that when it has no file.
 pub fn copy(mut a: helm.App, file: str) {
-    if !file.starts_with("/") { a.warn("Couldn't copy the image: it hasn't loaded."); return }
-    a.effect(.CopyImage(file.clone()))
+    if file.starts_with("/") { a.effect(.CopyImage(file.clone())) }
+    else if bytes_of(a, file) is .Some(bytes) { a.effect(.CopyPicture(bytes)) }
+    else { a.warn("Couldn't copy the image: it hasn't loaded."); return }
     a.say("Image copied.")
 }
 
-/// A picture in the document of the panel was pressed: it opens over the window.
-pub fn press(mut a: helm.App, src: str) {
-    let .Some(p) = a.artifacts.panel else { return }
-    let .Some(file) = p.images.files.lookup(src) else { return }
-    if a.images.of(file) is .Some(s) { a.images.open = .Some(helm.lightbox.Open { title: helm.attach.describe(.Some(helm.artifacts.file_name(file)), .Some((s.w, s.h))), what: .Image, file }) }
+/// The file of the picture `src` in the document of the panel, or in the words of the review over it.
+pub fn file_of(a: helm.App, src: str) -> Option<str> {
+    if a.review is .Some(r) { return if r.got is .Some(g) { g.assets.lookup(src) } else { .None } }
+    if a.artifacts.panel is .Some(p) { p.images.files.lookup(src) } else { .None }
+}
+
+/// A picture in a document was pressed: it opens over the window.
+pub fn press(mut a: helm.App, src: str, alt: str) {
+    let .Some(file) = file_of(a, src) else { return }
+    if a.images.of(file) is .Some(s) { a.images.open = .Some(helm.lightbox.Open { title: helm.attach.describe(.Some(if alt.is_empty() { "Image" } else { alt.clone() }), .Some((s.w, s.h))), file }) }
 }
 
 /// Escape: a zoomed one is fitted first, then it closes. False when none is open.

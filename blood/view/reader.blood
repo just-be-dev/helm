@@ -46,13 +46,60 @@ fn words_at<M>(w: ui.Scene<M>, a: helm.App, doc: str, from: u64, to: u64) -> Opt
 
 /// Looks at what was laid out, and scrolls. True when the next frame differs for it.
 pub fn look_back<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
-    if a.artifacts.panel.is_none() && a.review.is_none() { return false }
+    let pinched = pinch(w, mut a)
+    if a.artifacts.panel.is_none() && a.review.is_none() { return pinched }
+    if a.reader.hover != w.hovered() {
+        a.reader.hover = w.hovered()
+        a.reader.hovered = zoomed_under(w, a)
+    }
     // Not laid out yet: the next turn.
     if w.pending is .Rebuild { .. } | .Relayout { return false }
     let changed = false
     if a.review.is_some() { changed = look_review(mut w, mut a) } else { changed = look_artifact(mut w, mut a) }
     let went = goals(mut w, mut a)
-    changed || went
+    changed || went || pinched
+}
+
+/// The node of the diagram, or the SVG, that `Reader.zooms` has by `key`.
+fn zoom_node<M>(w: ui.Scene<M>, key: str) -> Option<ui.Id> {
+    if key == helm.reader.SVG { return drawn_as(w, key) }
+    let cut = (try key.rsplit_once("/")).ok()?
+    .Some(drawn_as(w, cut.before)?.index(std.num.parse_u64(cut.after) ?? 0).child("diagram").child("d"))
+}
+
+/// The key of what zooms under the pointer; "" over anything else.
+fn zoomed_under<M>(w: ui.Scene<M>, a: helm.App) -> str {
+    let d = w.slab.v.decl
+    let above: Vec<ui.Id> = []
+    let at = d.find(w.hovered())
+    while at is .Some(i) {
+        above.push(d.id[i.to_u64()])
+        let up = d.parent[i.to_u64()]
+        at = if up == i || up.to_u64() >= d.len() { .None } else { .Some(up) }
+    }
+    if drawn_as(w, helm.reader.SVG) is .Some(id) && above.contains(id) { return helm.reader.SVG }
+    let docs = if a.review is .Some(r) { helm.documents.guides(r) } else if a.artifacts.panel is .Some(p) { helm.documents.texts(p) } else { [] }
+    for doc in docs {
+        let blocks = a.docs.of(doc).blocks
+        for i in 0..blocks.len() { if blocks[i].kind is .Diagram { .. } && zoom_node(w, "$doc/$i") is .Some(id) && above.contains(id) { return "$doc/$i" } }
+    }
+    ""
+}
+
+/// Zooms what two fingers were on, about the place between them. True when it did.
+fn pinch<M>(w: ui.Scene<M>, mut a: helm.App) -> bool {
+    let .Some((by, x, y)) = a.reader.pinch.take() else { return false }
+    if a.images.open is .Some(o) {
+        let vp = w.vp()
+        a.images.open = .Some(helm.lightbox.Open { zoom: o.zoom.pinch(by, x - vp.w / 2.0, y - vp.h / 2.0, vp.w, vp.h), ..o })
+        return true
+    }
+    let key = a.reader.hovered.clone()
+    if key.is_empty() { return false }
+    let .Some(r) = w.rect_of(zoom_node(w, key) ?? ui.Id.none()) else { return false }
+    let was = a.reader.zooms.lookup(key) ?? helm.diagram.Zoom {}
+    helm.reader.on(mut a, .Zoom { key, zoom: was.pinch(by, x - r.x - r.w / 2.0, y - r.y - r.h / 2.0, r.w, r.h) })
+    true
 }
 
 fn port<M>(w: ui.Scene<M>, p: helm.reader.Pane) -> Option<helm.reader.Port> {
@@ -197,6 +244,7 @@ fn goals<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
             .Words { doc, at } => if a.docs.of(doc).drawn(at.start, at.end) is .Some((from, to)) { into_sight(w, mut a, doc, from, to); words_at(w, a, doc, from, to) } else { .None }
             .Card(id) => rect_as(w, card_key(id))
             .Decision(id) => rect_as(w, decision_key(id))
+            .Field(f) => rect_as(w, field_key(f))
             .Hunk { id, line } => {
                 let found = hunk_at(w, a, id, line)
                 if found is .Some((r, false)) && a.reader.tries < 8 { show_in(mut w, pane, r); .None } else if found is .Some((r, _)) { .Some(r) } else { .None }
@@ -210,7 +258,7 @@ fn goals<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
 
 /// [look_back] in the app's loop, and the focus and the clipboard of the readers' fields.
 pub fn follow_reader(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, mut a: helm.App) needs { ui.WindowHost } {
-    if a.artifacts.panel.is_none() && a.review.is_none() { return }
+    if a.artifacts.panel.is_none() && a.review.is_none() && a.reader.pinch.is_none() { return }
     let .Some(ix) = r.find_slot(.Main) else { return }
     let slot = r.take_slot(ix)
     let (again, soon, focus): (bool, bool, Option<ui.Id>) = (false, false, .None)

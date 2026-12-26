@@ -1,0 +1,62 @@
+/// The pictures' own actions (`app/src/image_actions.rs`), and which files are loaded.
+namespace helm.images_tests
+
+fn tell(mut a: helm.App, move msg: helm.images.Msg) { helm.update(mut a, .Images(msg), 0) }
+
+fn dot() -> image.Image { image.Image { w: 1, h: 1, pixels: [9, 9, 9, 255] } }
+
+test "Copy takes the file, else the bytes the picture came as, and says so" {
+    let a = helm.App.new()
+    tell(mut a, .CopyFile("/p/a.png"))
+    assert a.effects == [.CopyImage("/p/a.png")] && a.notice is .Some(n) && n.text == "Image copied."
+    a.effects.clear()
+    let jpeg = image.jpeg_encode(dot(), 90)?
+    helm.update(mut a, .Composer(.PasteImage(jpeg.clone())), 0)
+    let name = helm.images.attached(a.composer.images.items[0].key)
+    a.effects.clear()
+    tell(mut a, .Enlarge(helm.lightbox.Open { title: "pasted", file: name }))
+    tell(mut a, .Copy)
+    assert a.effects.len() == 1 && a.effects[0] is .CopyPicture(bytes) && helm.image_load.png(bytes) is .Some(png) && image.probe(png, image.Caps {}).is_some()
+    a.effects.clear()
+    tell(mut a, .CopyFile("attached/99"))
+    assert a.effects.is_empty() && a.notice is .Some(n) && n.text == "Couldn't copy the image: it hasn't loaded."
+}
+
+test "the clipboard gets a PNG: as it is, or made from the picture" {
+    let png = image.png_encode(dot())?
+    assert helm.image_load.png(png) == .Some(png.clone())
+    assert helm.image_load.png(image.jpeg_encode(dot(), 90)?) is .Some(made) && made.len() > 8 && made[0] == 0x89
+    assert helm.image_load.png(b"words") is .None
+}
+
+test "a picture's menu copies it, and shares it when it has a file" {
+    let a = helm.App.new()
+    let at = helm.view.Popup { at: ui.Rect.new(5.0, 6.0, 0.0, 0.0) }
+    let items = helm.window.menu_items(a, .Image { file: "/p/a.png", at: at.clone() })
+    assert [i.0.label.clone() for i in items] == ["Copy Image", "Share…"]
+    helm.update(mut a, items[1].1.clone(), 0)
+    assert a.effects == [.Share { file: "/p/a.png", at: at.clone() }]
+    assert helm.window.menu_items(a, .Image { file: "attached/1", at }).len() == 1
+}
+
+test "the one open over the window is loaded, and an SVG as fine as its zoom" {
+    let a = helm.App.new()
+    a.images.open = .Some(helm.lightbox.Open { title: "a", file: "/p/a.png" })
+    assert helm.images.wanted(a) == ["/p/a.png"]
+    a.images.open = .Some(helm.lightbox.Open { title: "b", what: .Svg, file: "/p/b.svg", zoom: helm.diagram.Zoom { scale: 1.5 } })
+    assert helm.images.wanted(a) == ["/p/b.svg", "/p/b.svg#zoom=4"]
+    // Until the fine one is there, the best there is stands in for it.
+    let i = helm.images.Images {}
+    assert i.drawn("/p/b.svg", 3.0) is .None
+    for (name, w) in [("/p/b.svg", 10u32), ("/p/b.svg#zoom=2", 20)] {
+        i.came(name, .Ok(helm.image_load.Picture { pixels: dot(), w, h: 10, drawing: true }), ui.ImageId.none())
+    }
+    assert i.drawn("/p/b.svg", 1.0) is .Some(s) && s.w == 10 && s.points().w == 10.0
+    assert i.drawn("/p/b.svg", 3.0) is .Some(s) && s.w == 20
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/b.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\"/></svg>")?
+        for (name, w) in [("/b.svg", 80u32), ("/b.svg#zoom=2", 160), ("/b.svg#zoom=4", 320)] {
+            assert helm.images.load(.File(name.clone())).got is .Ok(p) && p.pixels.w == w && (p.w, p.h, p.drawing) == (40, 20, true)
+        }
+    }
+}

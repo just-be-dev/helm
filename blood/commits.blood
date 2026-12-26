@@ -7,9 +7,9 @@
 /// would show a 404) and random hex stay plain text. Tokens inside code spans, code blocks and
 /// existing links are left alone.
 ///
-/// git never runs on the window's thread: `Commits.wanted` says what is not known yet, a task runs
-/// it (`Lookup.run`) and hands the answer to `Commits.learn`, and the token stays plain until then.
-/// Answers are kept for the app's lifetime, per project directory and per sha within it.
+/// git never runs on the window's thread: `Commits.text` links what is known and notes what is not yet,
+/// `helm.work` runs git (`Lookup.run`) and hands the answer to `Commits.learn`, and the token stays plain
+/// until then. Answers are kept for the app's lifetime, per project directory and per sha within it.
 ///
 /// Ported from `app/src/commits.rs`.
 namespace helm.commits
@@ -104,7 +104,11 @@ struct Repo {
     asked: Set<str> = []
 }
 
-pub struct Commits { repos: Map<str, Repo> = Map.new() }
+pub struct Commits {
+    repos: Map<str, Repo> = Map.new()
+    /// What to ask git next.
+    asks: Vec<Lookup> = []
+}
 
 /// What to ask git about a project.
 @derive(Eq, Show) pub struct Lookup { pub dir: str, pub with_base: bool, pub shas: Vec<str> }
@@ -119,13 +123,21 @@ pub fn Commits.link(c: Commits, md: str, dir: str) -> str {
     link_with(md, base) { sha => repo.shas.lookup(sha) == .Some(true) }
 }
 
+/// The same, and what is not known yet is asked for.
+pub fn Commits.text(mut c: Commits, md: str, dir: str) -> str {
+    if c.wanted(md, dir) is .Some(l) { c.asks.push(l) }
+    c.link(md, dir)
+}
+
 /// The lookup `md` still needs, once: what is returned counts as on its way.
 pub fn Commits.wanted(mut c: Commits, md: str, dir: str) -> Option<Lookup> {
+    let found = tokens(md)
+    if dir.is_empty() || found.is_empty() { return .None }
     let repo = c.repos.lookup(dir) ?? Repo {}
     let with_base = repo.base is .None
-    if dir.is_empty() || repo.base is .Some(.None) || (with_base && repo.asked.contains("")) { return .None }
+    if repo.base is .Some(.None) || (with_base && repo.asked.contains("")) { return .None }
     let shas: Vec<str> = []
-    for t in tokens(md) {
+    for t in found {
         let sha = t.of(md)
         if !repo.shas.contains(sha) && repo.asked.insert(sha.clone()) { shas.push(sha) }
     }
@@ -145,11 +157,12 @@ pub fn Commits.learn(mut c: Commits, a: Answer) {
     c.repos.insert(a.dir.clone(), repo)
 }
 
-/// Ask git. Blocks for as long as git takes: run it off the window's thread.
-pub fn Lookup.run(l: Lookup) -> Answer needs { std.sys.Process } {
+/// Ask git. Blocks for as long as git takes: run it off the window's thread. `home`: what a `~` in the directory is.
+pub fn Lookup.run(l: Lookup, home: str) -> Answer needs { std.sys.Process } {
     let out = Answer { dir: l.dir.clone() }
-    if l.with_base { out.base = .Some(remote_base(l.dir)) }
-    for sha in l.shas { out.shas.push((sha.clone(), !(out.base is .Some(.None)) && pushed(l.dir, sha))) }
+    let dir = if l.dir.starts_with("~/") { "$home${l.dir[1..]}" } else { l.dir.clone() }
+    if l.with_base { out.base = .Some(remote_base(dir)) }
+    for sha in l.shas { out.shas.push((sha.clone(), !(out.base is .Some(.None)) && pushed(dir, sha))) }
     out
 }
 
@@ -173,4 +186,15 @@ fn remote_base(dir: str) -> Option<str> needs { std.sys.Process } {
 /// The sha is a commit here and some remote-tracking branch contains it.
 fn pushed(dir: str, sha: str) -> bool needs { std.sys.Process } {
     git(dir, ["cat-file", "-e", "$sha^{commit}"]).is_some() && !(git(dir, ["branch", "-r", "--contains", sha.clone()]) ?? "").trim().is_empty()
+}
+
+// ---------------------------------------------------------------- in the app
+
+/// After every change: has git asked what the texts on screen need.
+pub fn look(mut a: helm.App) { for l in std.mem.take(mut a.commits.asks) { a.effect(.LookUp(l.clone())) } }
+
+/// git answered: the texts are read again with it (`helm.documents.read`), here the open thread's.
+pub fn on(mut a: helm.App, answer: Answer) {
+    a.commits.learn(answer)
+    helm.inspector.reread(mut a)
 }

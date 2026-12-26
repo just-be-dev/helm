@@ -92,9 +92,7 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
 fn read(mut a: helm.App, how: (mut helm.protocol.ThreadReadResult) -> ()) {
     let r: Option<helm.protocol.ThreadReadResult> = if a.thread is .Some(t) { t.read.clone() } else { .None }
     helm.change(mut r) { mut r => how(mut r) }
-    let docs = a.docs.clone()
-    if r is .Some(got) { helm.change(mut a.thread) { mut t => { let _ = helm.inspector.take(mut t, mut docs, got.clone()) } } }
-    a.docs = docs
+    if r is .Some(got) { helm.inspector.show(mut a, got.clone()) }
 }
 
 /// The thread's last reply is this error; "" leaves it out.

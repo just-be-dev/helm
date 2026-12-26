@@ -1,4 +1,4 @@
-/// An image or a diagram over the whole window (`helm.lightbox`): fitted, with ⌘ and the wheel, + and −, a drag and a
+/// An image, an SVG or a diagram over the whole window (`helm.lightbox`): fitted, with ⌘ and the wheel, + and −, a drag and a
 /// double-click to look closer.
 ///
 /// Ported from the view of `app/src/lightbox.rs`, and the overlay of `app/src/diagram_zoom.rs`.
@@ -14,39 +14,33 @@ const SCRIM_BAR: Ink = Ink { dark: 0x242424, light: 0x242424 }
 
 fn enlarged(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open) {
     let vp = v.vp()
-    let ground = if o.what == .Image { ui.Color.from_rgb(0x030303, 0.92) } else { ink(v, INSET) }
+    let ground = if o.what == .Image { ui.Color.from_rgb(0x030303, 0.96) } else { ink(v, INSET) }
     v.stack("enlarged", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ground) }) }) { mut v =>
         v.describe_dialog()
         v.key(.Escape, ui.Mods {}, .Escape)
         v.key(.Char { ch: 61 }, ui.Mods { cmd: true }, .Images(.In))
         v.key(.Char { ch: 45 }, ui.Mods { cmd: true }, .Images(.Out))
         v.key(.Char { ch: 48 }, ui.Mods { cmd: true }, .Images(.Fit))
-        match o.what {
-            .Image => enlarged_image(s, mut v, o, vp)
-            .Diagram { doc, block } => enlarged_diagram(s, mut v, doc, block, o, vp)
-        }
+        if o.what == .Image { enlarged_image(s, mut v, o, vp) } else { enlarged_drawing(s, mut v, o, vp) }
     }
 }
-
-fn about(z: helm.diagram.Zoom, moved: f32, side: f32) -> f32 { if z.zoomed() { 0.5 - moved / (side * (z.scale - 1.0)) } else { 0.5 } }
 
 fn enlarged_image(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, vp: ui.Size) {
     v.key(.Char { ch: 99 }, ui.Mods { cmd: true }, .Images(.Copy))
     let .Some(i) = s.images.of(o.file) else {
         v.on_click(.Images(.Close))
-        v.row("gone", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .Center, justify: .Center }) { mut v => let _ = tag(mut v, "t", helm.peek.NOT_FOUND, 200.0, UI, ON_SCRIM_SOFT) }
+        let why = s.images.failed(o.file) ?? (if o.file.is_empty() { helm.peek.NOT_FOUND } else { "Loading…" })
+        v.row("gone", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .Center, justify: .Center }) { mut v => let _ = tag(mut v, "t", why, vp.w - 48.0, UI, ON_SCRIM_SOFT) }
         return
     }
     let fit = helm.lightbox.fit(i.w.to_f32(), i.h.to_f32(), vp)
     let (w, h) = (i.w.to_f32() * fit, i.h.to_f32() * fit)
     let z = o.zoom
-    // The fitted image, enlarged about the point that puts its middle where the zoom moved it.
-    let st = v.style(ui.Style { scale: z.scale, anchor_x: about(z, z.x, w), anchor_y: about(z, z.y, h), radius: 6.0, clip_children: true })
-    v.row("room", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .Center, justify: .Center }) { mut v =>
-        v.image_styled("i", ui.Size { w, h }, i.image, st)
-        v.describe(0, o.title)
-    }
+    v.row("room", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .Center, justify: .Center }) { mut v => enlarged_by(mut v, o.title, i, ui.Size { w, h }, z, 6.0) }
     v.on_input(|move e| {
+        let beside = !z.zoomed() && (std.f32.abs(e.x - vp.w / 2.0) > w / 2.0 || std.f32.abs(e.y - vp.h / 2.0) > h / 2.0)
+        if beside && e.kind is .Down { button: .Left, .. } { return .Send(.Images(.Close)) }
+        if e.kind is .Down { button: .Right, .. } { return .Send(ask_image(o.file, ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 0.0, 0.0))) }
         // A double-click goes to the image's own size, not to twice its fit.
         if e.kind is .Down { button: .Left, clicks } && clicks % 2 == 0 {
             return .Send(.Images(.Zoom(helm.lightbox.actual(z, fit, e.x - vp.w / 2.0, e.y - vp.h / 2.0, vp.w, vp.h))))
@@ -59,8 +53,10 @@ fn enlarged_image(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, 
             line(mut v, "hint", helm.lightbox.HINT, vp.w - 360.0, SMALL, ON_SCRIM_SOFT)
         }
         v.space()
+        scrim_icon(mut v, "copy", .Copy, "Copy image", .Images(.Copy))
         if o.is_file() {
-            scrim_icon(mut v, "copy", .Copy, "Copy image", .Images(.Copy))
+            scrim_icon(mut v, "share", .Share, "Share image", .Images(.Share { file: o.file.clone(), at: Popup { at: ui.Rect.zero() } }))
+            opens(mut v, |at| .Images(.Share { file: o.file.clone(), at: Popup { at } }))
             v.row("preview", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
                 v.on_click(.Images(.Preview))
                 let _ = tag(mut v, "t", "Open in Preview", 110.0, SMALL_MEDIUM, ON_SCRIM)
@@ -90,20 +86,28 @@ fn scrim_icon(mut v: ui.View<helm.Msg>, key: str, g: Glyph, label: str, move msg
     }
 }
 
-fn enlarged_diagram(s: helm.App, mut v: ui.View<helm.Msg>, doc: str, block: u64, o: helm.lightbox.Open, vp: ui.Size) {
+/// A diagram or an SVG over the window, under its title.
+fn enlarged_drawing(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, vp: ui.Size) {
     v.row("band", ui.Box { w: .Fixed(vp.w), h: .Fixed(52.0), align: .Center, pad: ui.Insets { left: TRAFFIC + 14.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         let _ = tag(mut v, "title", if o.title.is_empty() { "Diagram" } else { o.title.clone() }, vp.w - 200.0, UI_MEDIUM, TEXT)
         v.space()
         icon_button(mut v, "close", .Close, "Close", Button { help: "Close (esc)", ..quiet_icon() }, .Images(.Close))
     }
-    let d = s.docs.of(doc)
-    if block >= d.blocks.len() { return }
-    if d.blocks[block].kind is .Diagram { scene, .. } {
-        let (w, h) = (vp.w - ALONE_PAD * 2.0, vp.h - 52.0 - ALONE_PAD * 2.0)
-        v.col("room", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), pad: ui.Insets { left: ALONE_PAD, top: 52.0 + ALONE_PAD, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.stack("card", ui.Box { w: .Fixed(w), h: .Fixed(h), }) { mut v =>
-                diagram(mut v, "d", scene, w, h, o.zoom, DiagramLook { bar: true, grow: true }, |move did| if did is .Zoom(z) { .Images(.Zoom(z)) } else { .Images(.Nothing) })
+    let room = ui.Size { w: vp.w - ALONE_PAD * 2.0, h: vp.h - 52.0 - ALONE_PAD * 2.0 }
+    v.col("room", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), pad: ui.Insets { left: ALONE_PAD, top: 52.0 + ALONE_PAD, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("card", ui.Box { w: .Fixed(room.w), h: .Fixed(room.h) }) { mut v =>
+            if o.what is .Diagram { doc, block } {
+                let d = s.docs.of(doc)
+                if block >= d.blocks.len() { return }
+                if d.blocks[block].kind is .Diagram { scene, .. } { diagram(mut v, "d", scene, room.w, room.h, o.zoom, DiagramLook { bar: true, grow: true }, |move did| zoomed_alone(move did)) }
+            } else if s.images.drawn(o.file, o.zoom.scale * 2.0) is .Some(i) {
+                // As large as it goes, up to twice its size.
+                let own = i.points()
+                let k = std.f32.min(2.0, std.f32.min(room.w / std.f32.max(own.w, 1.0), room.h / std.f32.max(own.h, 1.0)))
+                zoomed_picture(mut v, "d", o.title, i, ui.Size { w: own.w * k, h: own.h * k }, room, o.zoom, false, |move did| zoomed_alone(move did))
             }
         }
     }
 }
+
+fn zoomed_alone(move did: DiagramDid) -> helm.Msg { if did is .Zoom(z) { .Images(.Zoom(z)) } else { .Images(.Nothing) } }

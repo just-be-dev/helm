@@ -135,6 +135,7 @@ fn review_rail(mut v: ui.View<helm.Msg>, r: helm.review.Review) {
                         line(mut v, "sub", k.sub, RAIL_W - 47.0, SMALL, MUTED)
                     }
                 }
+                if k.step is .Group(id) | .Mechanical(id) { right_click(mut v, |at| .Window(.Menu { menu: .Section(id.clone()), msg: .Open(at) })) }
             }
         }
         v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) }) })

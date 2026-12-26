@@ -2,8 +2,8 @@
 /// click opens, and the hover. A review or an artifact opens in the app, web and mail addresses in
 /// the system's own handler, and nothing else opens.
 ///
-/// Ported from `app/src/links.rs`, with `parse_link` of `artifacts.rs` and `review.rs`. A view draws
-/// `autolink(src)`; an agent's own text goes through `commits::link` first (`commits.rs`).
+/// Ported from `app/src/links.rs`, with `parse_link` of `artifacts.rs` and `review.rs`. `helm.doc`
+/// links the bare addresses of a text; an agent's own goes through `helm.commits` first.
 namespace helm.links
 
 @derive(Eq, Show) pub enum Link {
@@ -67,40 +67,6 @@ priv fn openable(url: str) -> bool {
     let web = std.text.lower(parts.before) is "http" | "https" && parts.after.starts_with("//") && parts.after.len() > 2
     let mail = std.text.lower(parts.before) == "mailto" && !parts.after.is_empty()
     clean && (web || mail)
-}
-
-/// `src` with its bare `helm://…` addresses as markdown links, so they click like `[x](url)` ones
-/// (`md` links bare web and mail addresses itself). Trailing punctuation stays outside the link;
-/// code, links and `<…>` are left alone.
-pub fn autolink(src: str) -> str {
-    if !src.contains("helm://") { return src.clone() }
-    let found: Vec<md.Span> = []
-    md.parse_events(src, .Gfm) { batch, mut inl =>
-        for i in 0..batch.events.len() {
-            for line in helm.markdown_places.inlines(batch, mut inl, i) {
-                let linked = false
-                for t in line {
-                    match t.kind {
-                        .Link(_) => linked = true
-                        .EndLink => linked = false
-                        .Text(_) => if !linked { bare_links(src, t.start, t.end, mut found) }
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-    let (out, at) = ("", 0u64)
-    for link in found {
-        let url = src[link.start..link.end].clone()
-        let label = url.clone()
-        for c in ["\\", "*", "_", "[", "]"] { label = label.replace(c, "\\$c") }
-        out.push(src[at..link.start])
-        out.push("[$label](<$url>)")
-        at = link.end
-    }
-    out.push(src[at..src.len()])
-    out
 }
 
 /// The bare `helm://…` addresses in `src[from..to]`, without the punctuation after them.

@@ -75,7 +75,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
         .Toggle(key) => {
             helm.change(mut a.thread) { mut t => if !t.toggled.remove(key) { let _ = t.toggled.insert(key.clone()) } }
-            if a.thread is .Some(t) { helm.documents.thread(mut a.docs, t.blocks, t.toggled) }
+            reread(mut a)
         }
         .LoadOlder => {
             helm.change(mut a.thread) { mut t => t.limit += THREAD_PAGE }
@@ -107,13 +107,21 @@ pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
     }
 }
 
+/// The transcript's texts, as documents.
+pub fn reread(mut a: helm.App) {
+    let .Some(t) = a.thread else { return }
+    let dir = if t.read is .Some(r) { a.project_dir(r.thread.agent_id) ?? "" } else { "" }
+    helm.documents.thread(mut a.docs, mut a.commits, dir, t.blocks, t.toggled)
+}
+
 /// The open thread as `thread.read` gave it.
 pub fn show(mut a: helm.App, move got: helm.protocol.ThreadReadResult) {
     let .Some(t) = a.thread.take() else { return }
     let first = t.read.is_none()
     let (id, agent) = (t.id.clone(), got.thread.agent_id.clone())
-    let (more, effect) = take(mut t, mut a.docs, got)
+    let (more, effect) = take(mut t, got)
     a.thread = .Some(t)
+    reread(mut a)
     if effect is .Some(e) { a.effect(e) }
     // The panel lists the thread's files, and its messages' cards want the agent's artifacts.
     if first && !agent.is_empty() { helm.artifacts.load(mut a, agent) }
@@ -121,14 +129,13 @@ pub fn show(mut a: helm.App, move got: helm.protocol.ThreadReadResult) {
 }
 
 /// Takes in what was read. Whether to read further back for the message it opens at, and where to scroll.
-fn take(mut t: OpenThread, mut docs: helm.doc.Docs, move got: helm.protocol.ThreadReadResult) -> (bool, Option<helm.Effect>) {
+fn take(mut t: OpenThread, move got: helm.protocol.ThreadReadResult) -> (bool, Option<helm.Effect>) {
     // Still looking for the message to open at: this read is a first view too.
     let placing = t.read.is_none() || t.seek.is_some()
     let items: Vec<helm.protocol.TranscriptItem> = if got.transcript is .Some(tr) { tr.items.clone() } else { [] }
     let truncated = got.transcript is .Some(tr) && tr.truncated
     t.read = .Some(got)
     t.blocks = helm.thread.blocks(items, t.live())
-    helm.documents.thread(mut docs, t.blocks, t.toggled)
     t.error = .None
     t.restored = false
     if t.seek.clone() is .Some(entry) {

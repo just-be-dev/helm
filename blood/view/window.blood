@@ -123,12 +123,12 @@ fn dispatch_pane(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
 fn over_all(s: helm.App, mut v: ui.View<helm.Msg>) {
     reader_layers(s, mut v)
     quote(s, mut v)
-    menus(s, mut v)
     dropdown_list(s, mut v)
     usage_card(s, mut v)
     peek(s, mut v)
     sheets(s, mut v)
     if s.images.open is .Some(o) { enlarged(s, mut v, o) }
+    menus(s, mut v)
 }
 
 /// The menu that is open, at what opened it.

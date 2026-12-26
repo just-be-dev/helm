@@ -23,11 +23,11 @@ fn guide_words(s: helm.App, mut v: ui.View<helm.Msg>, key: str, r: helm.review.R
 /// A plain picture of the guide is one of the version's assets too; one without a file says its words.
 fn guide_doc(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, id: str, w: f32, look: helm.layout.Look) {
     let d = s.docs.of(id)
-    let with = With { marks: s.find.marks(d) }
+    let with = With { marks: s.find.marks(d), hint: helm.review.prose.help(s.selection.link) ?? "" }
     for i in 0..d.blocks.len() {
         if d.blocks[i].kind is .Diagram { .. } && s.reader.zooms.lookup("$id/$i") is .Some(z) { with.zooms.push((i, z)) }
         if d.blocks[i].kind is .Image { src, .. } && r.got is .Some(g) && g.assets.lookup(src) is .Some(file) && s.images.of(file) is .Some(p) {
-            with.pictures.push(Picture { src: src.clone(), image: p.image, w: p.w.to_f32() / 2.0, h: p.h.to_f32() / 2.0 })
+            with.pictures.push(Picture { src: src.clone(), image: p.image, w: p.points().w, h: p.points().h })
         }
     }
     document(mut v, id, d, w, look, s.selection, with, |move e| .Text(e))
@@ -210,5 +210,7 @@ fn shot(mut v: ui.View<helm.Msg>, caption: str, file: str, p: helm.images.Shown,
         v.col("at", placed((box_.w - w) / 2.0, (box_.h - h) / 2.0, w, h)) { mut v => v.image("i", ui.Size { w, h }, p.image) }
         v.rect("edge", ui.Box { w: .Fixed(box_.w), h: .Fixed(box_.h), style: v.style(ui.Style { radius: 6.0, border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0 }) })
         v.decorative()
+        if rested(mut v, v.scope_id()) { help_box(mut v, helm.lightbox.ENLARGE, .Below, box_.h) }
     }
+    image_menu(mut v, file)
 }

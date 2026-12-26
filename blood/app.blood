@@ -61,6 +61,8 @@ pub struct App {
     /// The texts on screen (`helm.documents`), and what of them is selected.
     pub docs: helm.doc.Docs = helm.doc.Docs {}
     pub selection: helm.selection.Selection = helm.selection.Selection {}
+    /// The commit hashes that link to GitHub.
+    pub commits: helm.commits.Commits = helm.commits.Commits {}
     /// Drawn in the light theme.
     pub light: bool = false
     /// The one line of news above the composer.
@@ -240,6 +242,7 @@ pub fn App.new() -> App { App {} }
     Reader(helm.reader.Msg)
     Images(helm.images.Msg)
     Video(helm.video.Msg)
+    Commits(helm.commits.Answer)
     Compose(helm.thread_compose.Msg)
     Tasks(helm.tasks.Msg)
     Leases(helm.lease.Msg)
@@ -339,6 +342,12 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     Preview(str)
     /// Puts the picture in a file on the clipboard.
     CopyImage(str)
+    /// Puts a picture that has no file there: the bytes it came as.
+    CopyPicture(Vec<u8>)
+    /// The share sheet for a file, beside `at`.
+    Share { file: str, at: helm.view.Popup }
+    /// Asks git about commit hashes: `Msg.Commits`.
+    LookUp(helm.commits.Lookup)
     /// Starts a command helmd recorded, here or in the user's terminal: `command.Msg.Started`.
     Start(helm.command.Start)
     /// Runs a notice's command in a terminal here: `Msg.Terminal` tells the rest.
@@ -467,6 +476,7 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .Reader(m) => helm.reader.on(mut a, m)
         .Images(m) => helm.images.on(mut a, m)
         .Video(m) => helm.video.on(mut a, m)
+        .Commits(answer) => helm.commits.on(mut a, answer)
         .Compose(m) => helm.thread_compose.on(mut a, m)
         .Tasks(m) => helm.tasks.on(mut a, m)
         .Leases(m) => helm.lease.on(mut a, m)
@@ -487,6 +497,7 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
     helm.typing.follow(mut a)
     if !quiet { helm.video.look(mut a) }
     if a.feed.stale { helm.feed.refresh(mut a) } else if !quiet { helm.documents.read(mut a) }
+    if !quiet { helm.commits.look(mut a); helm.reader.look(mut a) }
     if !quiet { helm.images.look(mut a) }
     helm.find.look(mut a)
     if !quiet { helm.view.lay_cards(mut a) }
@@ -507,10 +518,11 @@ priv fn App.text(mut a: App, e: helm.selection.Event) {
         .Copy(text) => a.effect(.Copy(text.clone()))
         .Open(url) => a.follow(url, a.selection.doc)
         .Mark(id) => if !id.is_empty() { helm.annotate.act(mut a, .Focus(id.clone())) }
-        .Zoom { doc, block, zoom } => { a.reader.zoomed = "$doc/$block"; a.reader.zooms.insert("$doc/$block", zoom) }
+        .Zoom { doc, block, zoom } => helm.reader.on(mut a, .Zoom { key: "$doc/$block", zoom })
         .Pan { doc, block, to } => a.docs.pan(doc, block, to)
-        .Alone { doc, block } => a.images.open = .Some(helm.lightbox.Open { title: if a.artifacts.panel is .Some(p) { p.title() } else { "Diagram" }, what: .Diagram { doc: doc.clone(), block } })
-        .Picture(src) => helm.images.press(mut a, src)
+        .Alone { doc, block } => a.images.open = .Some(helm.lightbox.Open { title: if a.review is .Some(r) { r.guide().title } else if a.artifacts.panel is .Some(p) { p.title() } else { "Diagram" }, what: .Diagram { doc: doc.clone(), block } })
+        .Picture { src, alt } => helm.images.press(mut a, src, alt)
+        .PictureMenu { src, at } => if helm.images.file_of(a, src) is .Some(file) { helm.window.on(mut a, .Menu { menu: .Image { file, at: at.clone() }, msg: .Open(at.at) }) }
         .Node { doc, block, node } => helm.annotate.node(mut a, doc, block, node)
         .Run(_) | .None => {}
     }
@@ -882,6 +894,7 @@ pub fn App.forget(mut a: App) {
     a.visitors = old.visitors
     a.stage = old.stage
     a.asks = old.asks
+    a.commits = old.commits
     // The commands go on, and so do their screens.
     a.commands = old.commands
     a.terminals = old.terminals

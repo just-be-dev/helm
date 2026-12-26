@@ -20,6 +20,7 @@ namespace helm.reader
     /// A comment's card, a decision's, or a field.
     Card(str)
     Decision(str)
+    Field(Field)
     /// A hunk's card, or a line of it.
     Hunk { id: str, line: Option<u64> }
 }
@@ -61,9 +62,18 @@ pub struct Reader {
     areas: Vec<(Field, helm.view.Area)> = []
     /// The views of the diagrams, by their document and block.
     pub zooms: Map<str, helm.diagram.Zoom> = Map.new()
-    /// The one zoomed last.
+    /// The one zoomed last, the one under the pointer, and what the pointer was on when that was worked out.
     pub zoomed: str = ""
+    pub hovered: str = ""
+    pub hover: ui.Id = ui.Id.none()
+    /// A pinch, until the loop, which knows what is under it, takes it: how much larger, and where in the window.
+    pub pinch: Option<(f32, f32, f32)> = .None
+    /// The document or review the zooms are of.
+    of: str = ""
 }
+
+/// The key in `zooms` of the panel's SVG.
+pub const SVG: str = "svg"
 
 @derive(Eq, Show) pub enum Msg {
     /// Typing, or anything else in a field.
@@ -75,7 +85,10 @@ pub struct Reader {
     Drag(Option<(f64, f64, f64, f64)>)
     /// The pointer, dragging over a hunk's lines, is at this height of the window.
     Over(f32)
-    /// ⌘+, ⌘− and ⌘0 on the diagram that was zoomed last, or the document's first.
+    Zoom { key: str, zoom: helm.diagram.Zoom }
+    /// Two fingers on the trackpad: 0.1 is a tenth larger.
+    Pinch { by: f64, x: f64, y: f64 }
+    /// ⌘+, ⌘− and ⌘0 on the diagram under the pointer, else on the one zoomed last.
     Larger
     Smaller
     FitAll
@@ -90,12 +103,27 @@ pub fn Reader.fit(mut r: Reader) -> bool {
 
 fn step(mut a: helm.App, by: f32) {
     if a.images.open is .Some(_) { helm.images.on(mut a, if by > 1.0 { .In } else { .Out }); return }
-    let key = a.reader.zoomed.clone()
+    let key = if a.reader.hovered.is_empty() { a.reader.zoomed.clone() } else { a.reader.hovered.clone() }
     if key.is_empty() { return }
+    a.reader.zoomed = key.clone()
     let z = a.reader.zooms.lookup(key) ?? helm.diagram.Zoom {}
     let scale = std.f32.clamp(z.scale * by, 1.0, helm.diagram.MAX_SCALE)
     let k = scale / z.scale
     a.reader.zooms.insert(key, if scale > 1.001 { helm.diagram.Zoom { scale, x: z.x * k, y: z.y * k } } else { helm.diagram.Zoom {} })
+}
+
+/// After every change: another document's diagrams, or another version's, start fitted.
+pub fn look(mut a: helm.App) {
+    let now = ""
+    if a.review is .Some(r) {
+        let .Some(g) = r.got else { return }
+        now = "${r.thread_id} ${g.head}"
+    } else if a.artifacts.panel is .Some(p) {
+        if p.got is .Some(g) { now = "${g.artifact.agent_id}/${g.artifact.id} ${g.version.version}" } else if p.file is .Some(f) { now = f.path.clone() } else { return }
+    }
+    if now == a.reader.of { return }
+    if !a.reader.of.is_empty() { a.reader.zooms.clear(); a.reader.zoomed = ""; a.reader.hovered = "" }
+    a.reader.of = now
 }
 
 /// Escape in the panel, before it closes: a list or a comment being written goes, or its diagrams fit again.
@@ -151,6 +179,11 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Enter(field) => enter(mut a, field)
         .Drag(at) => a.reader.drag = at
         .Over(y) => a.reader.over = .Some(y)
+        .Zoom { key, zoom } => { a.reader.zoomed = key.clone(); a.reader.zooms.insert(key, zoom) }
+        .Pinch { by, x, y } => {
+            let was = if a.reader.pinch is .Some((so_far, _, _)) { so_far } else { 0.0 }
+            a.reader.pinch = .Some(((1.0 + was) * (1.0 + by.to_f32()) - 1.0, x.to_f32(), y.to_f32()))
+        }
         .Larger => step(mut a, helm.diagram.STEP)
         .Smaller => step(mut a, 1.0 / helm.diagram.STEP)
         .FitAll => { let _ = a.reader.fit() }

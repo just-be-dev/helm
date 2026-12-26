@@ -5,8 +5,7 @@
 ///
 /// A link that does not resolve leaves a note above the document. Only artifact documents get
 /// this: chat and feed Markdown have no base, so `helm.links` keeps their relative links inert.
-/// Ported from `app/src/doc_links.rs`, with `file_kind` of `artifacts.rs`. Still there:
-/// a link's tooltip.
+/// Ported from `app/src/doc_links.rs`, with `file_kind` of `artifacts.rs`.
 namespace helm.doc_links
 
 /// Links looked up when a document opens, at most (for their tooltips).

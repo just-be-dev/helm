@@ -32,20 +32,21 @@ Package {
     ffi: Ffi {
         symbols: [
             "NSApplication", "NSFilenamesPboardType", "NSMagnificationGestureRecognizer", "NSMenuItem",
-            "NSMutableArray", "NSString", "NSURL", "NSUserDefaults", "NSValue", "NSWorkspace",
+            "NSMutableArray", "NSSharingServicePicker", "NSString", "NSURL", "NSUserDefaults", "NSValue", "NSWorkspace",
             "URLForApplicationToOpenURL:", "UTF8String", "accessibilityDisplayShouldReduceMotion",
             "activateIgnoringOtherApps:",
             "addGestureRecognizer:", "addItem:", "addObject:", "alloc", "array", "boolForKey:", "class",
             "class_addMethod", "contentView", "count", "delegate", "dup2", "draggingDestinationWindow", "draggingLocation",
             "draggingPasteboard", "fileURLWithPath:", "frame", "helm_mac_drag_entered", "helm_mac_drag_left", "helm_mac_drop_wanted",
-            "helm_mac_dropped", "initWithTarget:action:", "initWithTitle:action:keyEquivalent:", "isActive",
-            "isEqualToString:", "isKindOfClass:", "itemArray", "itemWithTag:", "magnification", "mainMenu",
+            "helm_mac_dropped", "initWithItems:", "initWithTarget:action:", "initWithTitle:action:keyEquivalent:", "isActive",
+            "isEqualToString:", "isFlipped", "isKindOfClass:", "itemArray", "itemWithTag:", "locationInView:", "magnification", "mainMenu",
             "objc_getAssociatedObject", "objc_setAssociatedObject", "objectAtIndex:", "objectForKey:", "openURL:",
             "path", "pointValue", "propertyListForType:", "registerForDraggedTypes:", "removeObjectAtIndex:",
             "separatorItem", "setAction:", "setCollectionBehavior:", "setDelegate:", "setKeyEquivalentModifierMask:",
             "setMagnification:", "setTag:", "setTarget:", "sharedApplication", "sharedWorkspace",
+            "showRelativeToRect:ofView:preferredEdge:",
             "standardUserDefaults", "string", "stringWithUTF8String:", "submenu", "tag", "title", "valueWithPoint:",
-            "windows",
+            "view", "windows",
         ]
         macos: Link { frameworks: ["AppKit"] }
     }

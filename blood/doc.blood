@@ -432,7 +432,7 @@ fn Doc.inline(mut d: Doc, mut p: Para, tokens: Vec<helm.markdown_places.Token>, 
     helm.links.bare_links(text, 0, text.len(), mut found)
     for f in found {
         d.links.push(text[f.start..f.end].clone())
-        p.link(p.from + f.start, p.from + f.end, d.links.len())
+        if !p.link(p.from + f.start, p.from + f.end, d.links.len()) { d.links.truncate(d.links.len() - 1) }
     }
 }
 
@@ -441,19 +441,21 @@ priv fn address(s: str) -> str {
     if s.contains(":") { s.clone() } else if s.contains("@") { "mailto:$s" } else { "http://$s" }
 }
 
-/// Makes `from..to` link `n`, but for code and what is a link already.
-fn Para.link(mut p: Para, from: u64, to: u64, n: u64) {
-    let (runs, at): (Vec<Run>, u64) = ([], p.from)
+/// Makes `from..to` link `n`, but for code and what is a link already. False when all of it was.
+fn Para.link(mut p: Para, from: u64, to: u64, n: u64) -> bool {
+    let (runs, at, linked): (Vec<Run>, u64, bool) = ([], p.from, false)
     for r in p.runs {
         let (a, b) = (std.num.clamp(from, at, r.end), std.num.clamp(to, at, r.end))
         if a < b && r.ink.link == 0 && r.ink.tone != .Code {
             if a > at { runs.push(Run { end: a, ink: r.ink }) }
             runs.push(Run { end: b, ink: Ink { link: n, ..r.ink } })
             if b < r.end { runs.push(r) }
+            linked = true
         } else { runs.push(r) }
         at = r.end
     }
     p.runs = runs
+    linked
 }
 
 fn Doc.table(mut d: Doc, mut inside: Inside, batch: md.Batch, mut inl: md.Inlines, text: md.Span, layout: md.TableLayout, at: u64) {
