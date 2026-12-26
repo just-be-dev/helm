@@ -1,0 +1,82 @@
+namespace helm.quote_tests
+
+test "a block quotes every line" {
+    assert helm.quote.block("One.\n\nTwo.", " Why? \n") == "> One.\n>\n> Two.\n\nWhy?"
+}
+
+test "quoted names address no one" {
+    for (text, want) in [
+        ("ask @docs, or me@x.dev. `@board` too", "ask `@docs`, or me@x.dev. `@board` too"), ("(@a.) @ b", "(`@a`.) @ b")
+        ("@élan.x.. ü@b", "`@élan.x`.. ü@b"), ("no names", "no names")
+    ] {
+        assert helm.quote.unmention(text) == want
+    }
+}
+
+test "comments append by agent" {
+    let (one, a) = helm.quote.append("", "> a\n\nb", .Some("docs")) { n => n == "docs" }
+    assert one == "@docs\n\n> a\n\nb" && !a
+    // The same agent again: no second address.
+    let (two, b) = helm.quote.append(one, "> c\n\nd", .Some("docs")) { n => n == "docs" }
+    assert two == "@docs\n\n> a\n\nb\n\n> c\n\nd" && !b
+    // Another agent starts its own part, and going back starts one again.
+    let (three, c) = helm.quote.append(two, "> e\n\nf", .Some("board")) { n => n == "board" }
+    assert three.ends_with("d\n\n@board\n\n> e\n\nf") && c
+    let (four, d) = helm.quote.append(three, "> g\n\nh", .Some("board")) { n => n == "board" }
+    assert four.ends_with("f\n\n> g\n\nh") && d
+    // What was typed first stays first.
+    assert helm.quote.append("Hello", "> a\n\nb", .Some("docs"), { n => n == "docs" }).0 == "@docs Hello\n\n> a\n\nb"
+    assert helm.quote.append("Hello", "> a\n\nb", .None, { _ => false }).0 == "Hello\n\n> a\n\nb"
+}
+
+fn target(agent: str, reply: Option<str>) -> helm.quote.ReplyTarget { helm.quote.ReplyTarget { agent_id: agent.clone(), reply_id: reply.clone() } }
+
+/// Board's alias is `b`; Docs has none, but its name resolves.
+fn handle(id: str) -> str { if id == "board" { "b" } else { id.clone() } }
+fn resolve(name: str) -> Option<str> { match name { "b" | "board" => .Some("board"), "docs" | "Documents" => .Some("docs"), _ => .None } }
+
+fn add(to: helm.quote.To, text: str, comment: str, draft: helm.quote.Draft) -> Option<helm.quote.Draft> {
+    let q = helm.quote.Quote {}
+    q.select("item", to, text, false)
+    if !q.start() { return .None }
+    q.add(comment, draft, { id => handle(id) }, { name => resolve(name) })
+}
+
+test "a passage of an answer goes to its agent, as a reply to it" {
+    let got = add(.Agent(target("docs", .Some("f12"))), "Ask @board.", "Say more.", helm.quote.Draft {})
+    assert got == .Some(helm.quote.Draft { text: "@docs\n\n> Ask `@board`.\n\nSay more.", reply: .Some(target("docs", .Some("f12"))) })
+    // Already replying to that agent, under another of its names: one address, and the first card stays the target.
+    let more = add(.Agent(target("docs", .Some("f12"))), "x", "y", helm.quote.Draft { text: "@Documents hi", reply: .Some(target("docs", .Some("f3"))) })
+    assert more == .Some(helm.quote.Draft { text: "@Documents hi\n\n> x\n\ny", reply: .Some(target("docs", .Some("f3"))) })
+}
+
+test "a passage of a thread stays as it is written, the user's own text has no address" {
+    assert add(.Thread("board-4"), "ask @docs", "Why?", helm.quote.Draft {}) == .Some(helm.quote.Draft { text: "> ask @docs\n\nWhy?" })
+    assert add(.Nobody, "ask @docs", "Why?", helm.quote.Draft { text: "Hi" }) == .Some(helm.quote.Draft { text: "Hi\n\n> ask `@docs`\n\nWhy?" })
+}
+
+test "a reply in progress keeps its agent" {
+    let draft = helm.quote.Draft { text: "Ship it", reply: .Some(target("board", .None)) }
+    // Each part goes to its own agent, so it replies to no one card.
+    assert add(.Agent(target("docs", .None)), "x", "Say more.", draft) == .Some(helm.quote.Draft { text: "@b Ship it\n\n@docs\n\n> x\n\nSay more." })
+}
+
+test "the button waits for the release, and the box closes without a trace" {
+    let q = helm.quote.Quote {}
+    q.select("a", .Nobody, "\nwords\n", true)
+    assert !q.offers() && q.selected is .Some(p) && p.text == "words"
+    q.select("a", .Nobody, "words", false)
+    assert q.offers()
+    // Another source hears of the selection but has none of it.
+    q.select("b", .Nobody, "", false)
+    assert q.offers()
+    assert q.start() && !q.offers()
+    // An empty note is not added.
+    assert q.add("  ", helm.quote.Draft {}, { id => handle(id) }, { name => resolve(name) }) is .None && q.note.is_some()
+    assert q.close() && !q.close() && !q.start()
+    q.select("a", .Nobody, "words", false)
+    q.select("a", .Nobody, " ", false)
+    assert q.selected is .None
+    assert helm.quote.heading(.Agent(target("docs", .None)), .None) == "To docs"
+    assert helm.quote.heading(.Thread("board-4"), .Some("Fix login")) == "To Fix login"
+}

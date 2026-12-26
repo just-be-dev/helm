@@ -1,0 +1,33 @@
+/// Requests to helmd beside `helm.request`'s: from a typed value, where one says the params better
+/// than a list of fields, and with the notice a settings page shows once they are done.
+namespace helm.call
+
+pub fn of<T: std.Json>(method: str, params: T) -> helm.request.Request {
+    helm.request.Request { method: method.clone(), params: std.json.encode(params) }
+}
+
+/// A change to save, and what the page says once it is ("" for nothing).
+@derive(Eq, Show) pub struct Change { pub request: helm.request.Request, pub saved: str }
+
+/// A page's one line of news: why a change failed, else what was saved.
+@derive(Eq, Show) pub struct News { pub error: str = "", pub saved: str = "" }
+
+/// Sends one MCP server's setting ("on", "off"; else "inherit") to `agent.mcp` or `settings.mcp`, or
+/// (`reset`) drops everything set there. Without any of them it only reads.
+@derive(std.Json) pub struct McpParams {
+    @std.Json(rename_all: "camelCase", omit_empty: true) pub agent_id: str = ""
+    @std.Json(omit_empty: true) pub enable: Vec<str> = []
+    @std.Json(omit_empty: true) pub disable: Vec<str> = []
+    @std.Json(omit_empty: true) pub inherit: Vec<str> = []
+    @std.Json(omit_empty: true) pub reset: Option<bool> = .None
+}
+
+pub fn mcp_change(agent_id: str, server: str, setting: str) -> McpParams {
+    let p = McpParams { agent_id: agent_id.clone() }
+    match setting {
+        "on" => p.enable = [server.clone()]
+        "off" => p.disable = [server.clone()]
+        _ => p.inherit = [server.clone()]
+    }
+    p
+}

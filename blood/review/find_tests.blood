@@ -1,0 +1,61 @@
+namespace helm.review.find_tests
+
+fn found(text: str, q: str, case: bool) -> Vec<(u64, u64)> { [(s.start, s.end) for s in helm.review.find.find_in(text, q, case)] }
+
+test "finds plain text with and without case" {
+    let t = "Wait for wait, WAİT"
+    // std lowers a dotted capital I to a plain i.
+    assert found(t, "wait", false) == [(0, 4), (9, 13), (15, 20)]
+    assert found(t, "Wait", true) == [(0, 4)]
+    assert found("aaaa", "aa", false) == [(0, 2), (2, 4)]
+    assert found("éÉ x", "É", false) == [(0, 2), (2, 4)]
+    assert found(t, "", false).is_empty()
+}
+
+fn review() -> helm.protocol.ReviewGetResult fails { std.json.Bad } {
+    std.json.decode<helm.protocol.ReviewGetResult>(r#"{
+        "guide": { "groups": [{ "id": "g1", "hunks": [{ "id": "a#1" }, { "id": "b#1" }] }, { "id": "g2", "hunks": [{ "id": "b#1" }, { "id": "gone" }] }],
+                   "mechanical": [{ "id": "m", "hunks": ["c#1"] }, { "id": "none", "hunks": ["gone"] }] },
+        "skeleton": { "files": [
+            { "path": "a", "hunks": [{ "id": "a#1", "path": "a" }, { "id": "a#2", "path": "a" }] }
+            , { "path": "b", "hunks": [{ "id": "b#1", "path": "b" }] }, { "path": "c", "hunks": [{ "id": "c#1", "path": "c" }] }
+        ] },
+        "state": { "reviewedHunks": ["a#1", "b#1"] }
+    }"#)?
+}
+
+fn text(id: str, lines: Vec<str>) -> helm.protocol.ReviewHunkText { helm.protocol.ReviewHunkText { id: id.clone(), lines: lines.clone() } }
+
+test "searches the loaded hunks in rail order and names the missing ones" {
+    let g = review()?.guide
+    let hunks: Map<str, helm.protocol.ReviewHunkText> = Map.new()
+    hunks.insert("c#1", text("c#1", ["+wait"]))
+    hunks.insert("b#1", text("b#1", [" x", "-Wait, wait", ""]))
+    let spots = helm.review.find.search(g, hunks, "wait", false)
+    // A hunk in two groups is found in both.
+    assert [(s.section, s.hunk.clone(), s.line, s.at.start) for s in spots]
+        == [(1, "b#1", 1, 0), (1, "b#1", 1, 6), (2, "b#1", 1, 0), (2, "b#1", 1, 6), (3, "c#1", 0, 0)]
+    assert helm.review.find.missing(g, hunks, []) == ["a#1", "gone"]
+    assert helm.review.find.section_index(g, .Mechanical("m")) == 3
+    assert helm.review.find.section_index(g, .Group("other")) == 0
+}
+
+test "a long mechanical section is searched where it is drawn" {
+    let m = helm.protocol.ReviewMechanicalGroup { id: "m", hunks: ["h$i" for i in 0u64..60], sample: ["h1", "h55"] }
+    let ids = helm.review.find.sections(helm.protocol.ReviewGuide { mechanical: [m] })[1].1.clone()
+    assert ids.len() == 41 && ids[40] == "h55"
+}
+
+test "files and sections are reviewed when all their hunks are" {
+    let r = review()?
+    let x = helm.review.index.Index.of(r)
+    assert x.files.keys() == ["a", "b", "c"]
+    assert x.file_hunks("a") == ["a#1", "a#2"] && x.file_hunks("z").is_empty()
+    assert x.place("b#1") == .Some((1, 0)) && x.place("gone") is .None
+    assert x.reviewed.items() == ["b"]
+    // A section of hunks nobody knows is not done.
+    assert x.section_done("g2") && !x.section_done("g1") && !x.section_done("none")
+    r.state.reviewed_hunks.push("a#2")
+    let y = helm.review.index.Index.of(r)
+    assert y.section_done("g1") && !y.section_done("m") && y.reviewed.len() == 2
+}

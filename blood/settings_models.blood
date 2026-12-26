@@ -1,0 +1,72 @@
+/// Settings → Helper models: the models behind the app's side calls. "UI questions" answers Ask mode
+/// (`models.question`, with its thinking level) and "Activity summaries" writes the few words in the
+/// activity box (`models.activity`, switched off with the checkbox). helmd stores them in config.json
+/// (`settings.setModels`) and says whether each model's provider has credentials (`settings.get` →
+/// `sideModels`); a model without any is marked, since a call on it falls back to another model (and
+/// logs a warning). The dropdowns are the shared model picker.
+///
+/// Ported from `app/src/settings_models.rs`: the section is still to be drawn.
+namespace helm.settings_models
+
+pub const BLURB: str = "Small side calls Helm makes in the background. They run on the main profile's logins; a model without credentials is marked, and the call falls back to another model rather than fail."
+pub const ACTIVITY_BLURB: str = "A few words on what each running thread is doing, written by a cheap model."
+/// The notice after a save.
+pub const SAVED: str = "Saved. It applies from the next call."
+
+@derive(Copy, Eq, Show) pub enum Select { Question, Thinking, Activity }
+
+/// The side-model dropdowns' own state.
+pub struct HelperModels {
+    /// `models.list` for the profile `main` (none while loading).
+    pub models: Option<helm.protocol.ModelsListResult> = .None
+    pub loading: bool = false
+    /// The dropdown that is open.
+    pub open: Option<Select> = .None
+}
+
+/// `models.list` for `main` (no agent id), for the pickers.
+pub fn HelperModels.load(mut h: HelperModels) -> Option<helm.request.Request> {
+    if h.loading { return .None }
+    h.loading = true
+    .Some(.new("models.list", []))
+}
+
+/// A failed read is an empty list that says why.
+pub fn HelperModels.loaded(mut h: HelperModels, reply: Result<helm.protocol.ModelsListResult, str>) {
+    h.loading = false
+    h.models = .Some(match reply { .Ok(list) => list.clone(), .Err(why) => helm.protocol.ModelsListResult { error: .Some(why.clone()) } })
+}
+
+pub fn HelperModels.toggle(mut h: HelperModels, s: Select) { h.open = if h.open == .Some(s) { .None } else { .Some(s) } }
+
+/// Save what a dropdown picked; for the activity model, "" switches the summaries off.
+pub fn HelperModels.save(mut h: HelperModels, s: Select, value: str) -> helm.request.Request {
+    h.open = .None
+    let key = match s { .Question => "question", .Thinking => "questionThinking", .Activity => "activity" }
+    helm.request.Request.new("settings.setModels", [(key, .Str(value.clone()))])
+}
+
+/// The checkbox: off, or on with the default model again.
+pub fn HelperModels.toggle_activity(mut h: HelperModels, m: helm.protocol.SideModelStatus) -> helm.request.Request {
+    h.save(.Activity, if m.status == "off" { m.default_model } else { "" })
+}
+
+/// What helmd says of a side model ("question", "activity").
+pub fn entry(all: Vec<helm.protocol.SideModelStatus>, setting: str) -> Option<helm.protocol.SideModelStatus> { all.find { m => m.setting == setting } }
+
+/// What the line under a model says, and whether all is well with it (else it is a warning).
+pub fn status_text(m: helm.protocol.SideModelStatus) -> (str, bool) {
+    match m.status {
+        "off" => ("Off: no summaries are written.", true)
+        "ready" => {
+            let place = match m.source ?? "" { "environment" => "helmd's environment", "models.json" => "models.json", _ => "a login" }
+            ("Credentials found ($place).", true)
+        }
+        "no-credentials" => (
+            "No credentials for ${m.provider ?? "this provider"}: calls use another model (the agent's, or Haiku) until you pick one you are logged in to.",
+            false
+        )
+        "invalid" => ("Not \"provider/id\".", false)
+        _ => ("Credentials not checked.", true)
+    }
+}

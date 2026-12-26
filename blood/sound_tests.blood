@@ -1,0 +1,118 @@
+namespace helm.sound_tests
+
+fn lib() -> helm.sound.Library {
+    helm.sound.Library { assets: "/a", user: [helm.protocol.UserSound { id: "user:Bell.wav", name: "Bell", path: "/tmp/Bell.wav" }], system: ["Glass", "Tink"] }
+}
+
+fn map(entries: Vec<(str, helm.protocol.SoundChoice)>) -> Map<str, helm.protocol.SoundChoice> {
+    let out: Map<str, helm.protocol.SoundChoice> = Map.new()
+    for e in entries { out.insert(e.0.clone(), e.1.clone()) }
+    out
+}
+
+fn pick(sound: str) -> helm.protocol.SoundChoice { helm.protocol.SoundChoice { sound: .Some(sound.clone()) } }
+
+fn id(s: Option<helm.sound.Sound>) -> str { if s is .Some(x) { x.id.clone() } else { "" } }
+
+test "defaults without a map" {
+    let want = ["click", "click", "click", "pop", "chime", "chime", "chime-low", ""]
+    let keys: Set<str> = []
+    for i in 0..8 {
+        let e = helm.sound.EVENTS[i]
+        assert id(helm.sound.resolve(e, map([]), helm.sound.Library {})) == want[i]
+        assert keys.insert(e.info().key.clone())
+        assert helm.sound.BUILTINS.len() == 13 && helm.sound.Library {}.path(e.info().sound).is_some()
+    }
+    // The panel's whoosh is off by default.
+    assert helm.sound.choice(.PanelOpened, map([]), lib()) == helm.sound.Choice { sound: "whoosh", enabled: false, trim: 1.0 }
+    assert helm.sound.exited(0) is .CommandOk && helm.sound.exited(2) is .CommandFailed
+}
+
+test "the map overrides and falls back" {
+    let m = map([
+        ("sent", pick("pop-high")), ("reply", pick("system:Glass")), ("needsYou", pick("user:Bell.wav"))
+        ("commandOk", pick("user:Gone.wav")), ("commandFailed", pick("system:Nope"))
+        ("run", helm.protocol.SoundChoice { volume: .Some(0.5) }), ("panel", helm.protocol.SoundChoice { enabled: .Some(true) })
+    ])
+    for (e, sound, path, trim) in [
+        (helm.sound.Event.Sent, "pop-high", "/a/pop-high.wav", 1.0f64), (.Reply, "system:Glass", "/System/Library/Sounds/Glass.aiff", 1.0)
+        (.NeedArrived, "user:Bell.wav", "/tmp/Bell.wav", 1.0)
+        // A deleted import or an unknown system sound: the default again.
+        (.CommandOk, "chime", "/a/chime.wav", 1.0), (.CommandFailed, "chime-low", "/a/chime-low.wav", 1.0)
+        (.Run, "click", "/a/click.wav", 0.5), (.PanelOpened, "whoosh", "/a/whoosh.wav", 1.0), (.Answered, "click", "/a/click.wav", 1.0)
+    ] {
+        assert helm.sound.resolve(e, m, lib()) == .Some(helm.sound.Sound { id: sound.clone(), path: path.clone(), trim })
+    }
+}
+
+test "none and switched off are silent" {
+    let off = helm.protocol.SoundChoice { sound: .Some("pop-low"), enabled: .Some(false) }
+    let m = map([("sent", pick("none")), ("reply", off)])
+    assert helm.sound.resolve(.Sent, m, lib()) is .None && helm.sound.resolve(.Reply, m, lib()) is .None
+    // Off keeps the pick.
+    assert helm.sound.choice(.Reply, m, lib()) == helm.sound.Choice { sound: "pop-low", enabled: false, trim: 1.0 }
+    let s = helm.sound.Sounds { map: m, library: lib() }
+    assert s.decide(.Sent, true, 10_000) is .None
+}
+
+test "edits drop what equals the default" {
+    let m = helm.sound.edited(map([]), .Sent) { c => c.sound = .Some("tap") }
+    assert m.lookup("sent") == .Some(pick("tap"))
+    assert helm.sound.edited(m, .Sent, { c => c.sound = .Some("click") }).is_empty()
+    let on = helm.sound.edited(m, .PanelOpened) { c => c.enabled = .Some(true) }
+    assert on.lookup("panel") == .Some(helm.protocol.SoundChoice { enabled: .Some(true) })
+    assert !helm.sound.edited(on, .PanelOpened, { c => c.enabled = .Some(false) }).contains("panel")
+}
+
+test "labels name every kind" {
+    for (sound, label) in [("none", "None"), ("chime-two", "Two-note chime"), ("system:Tink", "Tink"), ("user:Bell.wav", "Bell"), ("odd", "odd")] {
+        assert lib().label(sound) == label
+    }
+}
+
+test "unfocused, only needs-you plays" {
+    for e in helm.sound.EVENTS {
+        assert helm.sound.audible(e, true)
+        assert helm.sound.audible(e, false) == (e is .NeedArrived)
+    }
+}
+
+test "the limiter keeps a burst to one" {
+    let l = helm.sound.Limiter {}
+    assert l.allow("pop", 600, 5000)
+    for ms in [1i64, 10, 100, 500] { assert !l.allow("pop", 600, 5000 + ms) }
+    assert l.allow("pop", 600, 5700)
+    // Different sounds also keep a gap.
+    assert !l.allow("click", 80, 5720)
+    assert l.allow("click", 80, 5800)
+}
+
+test "nothing plays during the quiet start, or switched off" {
+    let s = helm.sound.Sounds { started: 1000, library: lib() }
+    assert s.decide(.NeedArrived, true, 1000) is .None
+    assert s.decide(.Reply, true, 2000) is .None
+    assert id(s.decide(.Reply, true, 6000)) == "pop"
+    s.enabled = false
+    for e in helm.sound.EVENTS { assert s.decide(e, true, 60_000) is .None }
+}
+
+fn ids(xs: Vec<str>) -> Set<str> {
+    let out: Set<str> = []
+    for x in xs { out.insert(x.clone()) }
+    out
+}
+
+test "the first needs list is a baseline" {
+    let s = helm.sound.Sounds {}
+    assert !s.new_needs(ids(["a", "b"]))
+    // An answered item is not new.
+    assert !s.new_needs(ids(["a"]))
+    assert s.new_needs(ids(["a", "c"]))
+}
+
+test "volumes, and how a sound is played" {
+    assert helm.sound.Volume.from_setting("high") is .High
+    assert helm.sound.Volume.from_setting("odd") is .Medium
+    let cmd = helm.sound.player(helm.sound.Sound { id: "pop", path: "/a/pop.wav", trim: 0.5 }, .Low)
+    assert cmd.program == "/usr/bin/afplay" && cmd.args == ["-v", "0.18", "/a/pop.wav"]
+}

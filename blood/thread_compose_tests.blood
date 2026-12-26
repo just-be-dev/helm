@@ -1,0 +1,66 @@
+namespace helm.thread_compose_tests
+
+fn thread(role: str, state: str) -> helm.protocol.Thread {
+    helm.protocol.Thread { id: "board-4", agent_id: "board", name: "Fix login", role: role.clone(), state: state.clone() }
+}
+
+fn typed(text: str) -> helm.thread_compose.Compose {
+    let c = helm.thread_compose.Compose {}
+    c.drafts.insert("board-4", text.clone())
+    move c
+}
+
+fn call(s: Option<helm.thread_compose.Sent>) -> str { if s is .Some(sent) { "${sent.call.method} ${sent.call.params}" } else { "none" } }
+
+test "a worker thread gets thread.send, queued or steered" {
+    let c = typed(" also check X ")
+    assert call(c.send(thread("thread", "running"), "queue", false, true)) == r#"thread.send {"threadId":"board-4","text":"also check X"}"#
+    // The draft is gone, and one message goes at a time.
+    assert !c.drafts.contains("board-4") && c.sending == .Some("board-4")
+    c.drafts.insert("board-4", "more")
+    assert c.send(thread("thread", "running"), "queue", true, true) is .None
+    c.arrived()
+    assert call(c.send(thread("thread", "running"), "queue", true, true)) == r#"thread.send {"threadId":"board-4","text":"more","mode":"steer"}"#
+    // A thread that is not running just starts with it.
+    let c = typed("go")
+    assert call(c.send(thread("thread", "idle"), "interrupt", true, true)) == r#"thread.send {"threadId":"board-4","text":"go"}"#
+}
+
+test "an agent's conversation routes as addressing the agent" {
+    let c = typed("also check X")
+    assert call(c.send(thread("agent", "idle"), "queue", false, true)) == r#"dispatch.send {"text":"/to board also check X"}"#
+    let c = typed("stop that")
+    assert call(c.send(thread("agent", "running"), "interrupt", false, true)) == r#"dispatch.send {"text":"/to board !interrupt stop that"}"#
+}
+
+test "a message that fails is the draft again" {
+    let c = typed("half")
+    let .Some(sent) = c.send(thread("thread", "idle"), "queue", false, true) else { assert false; return }
+    c.failed("board-4", sent, "not connected to helmd")
+    assert c.drafts.lookup("board-4") == .Some("half") && c.sending is .None
+    let drawn = c.composer(thread("thread", "idle"), "queue", "after this run", true)
+    assert drawn.failed && drawn.hint == "not connected to helmd" && drawn.can_send
+    // Unless another was begun.
+    c.drafts.insert("board-4", "new")
+    c.failed("board-4", sent, "again")
+    assert c.drafts.lookup("board-4") == .Some("new")
+}
+
+test "an archived thread is disabled and offers to come back" {
+    let c = typed("also check X")
+    assert c.send(thread("thread", "archived"), "queue", false, true) is .None
+    let drawn = c.composer(thread("thread", "archived"), "queue", "after this run", true)
+    assert !drawn.enabled && !drawn.can_send && drawn.unarchive && drawn.hint == "Archived: unarchive it to write here"
+    assert helm.thread_compose.unarchive("board-4").params == r#"{"threadId":"board-4"}"#
+    assert c.composer(thread("thread", "idle"), "queue", "", false).hint == "Not connected to helmd"
+}
+
+test "the composer says who gets it, and how" {
+    let c = typed("x")
+    let running = c.composer(thread("thread", "running"), "queue", "after this run", true)
+    assert running.placeholder == "Message Fix login" && running.hint == "after this run · ⌥↩ steers" && running.menu && !running.unarchive
+    assert c.composer(thread("thread", "running"), "interrupt", "stops this run first", true).hint == "stops this run first"
+    let agent = c.composer(thread("agent", "idle"), "queue", "", true)
+    assert agent.placeholder == "Message board" && agent.hint == "sends /to board" && !agent.menu
+    assert c.keeps_escape("board-4") && !c.keeps_escape("board-5")
+}

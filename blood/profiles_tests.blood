@@ -1,0 +1,179 @@
+namespace helm.profiles_tests
+
+fn info(credentials: str) -> helm.protocol.ProfileInfo fails { std.json.Bad } {
+    std.json.decode<helm.protocol.ProfileInfo>("{\"id\":\"personal\",\"name\":\"Personal\",\"agentDir\":\"/x\",\"agents\":[\"a\"],\"credentials\":$credentials}")?
+}
+
+/// Main, on Pi's own login, and Personal with these credentials.
+fn list(credentials: str) -> helm.protocol.ProfileListResult fails { std.json.Bad } {
+    let main = r#"{"id":"main","name":"Main","default":true,"builtin":true,"agentDir":"/Users/you/.pi/agent","agents":["board"],
+        "credentials":[{"provider":"anthropic","kind":"oauth","expiresAt":"2026-12-01T00:00:00.000Z"}]}"#
+    helm.protocol.ProfileListResult { profiles: [std.json.decode<helm.protocol.ProfileInfo>(main)?, info(credentials)?], default_id: "main" }
+}
+
+fn shown(credentials: str) -> helm.profiles.Profiles fails { std.json.Bad } {
+    let p = helm.profiles.Profiles {}
+    p.apply(list(credentials)?)
+    p
+}
+
+fn sent(c: Option<helm.call.Change>) -> str { if c is .Some(change) { "${change.request.method} ${change.request.params}" } else { "none" } }
+
+const OAUTH: str = r#"[{"provider":"openai-codex","kind":"oauth"}]"#
+
+test "an agent shows its profile's name and why" {
+    let p = shown("[]")?
+    let agent = helm.protocol.Agent { id: "cantrip" }
+    assert p.name_of(agent) == "Main" && helm.profiles.source(agent) == "the default"
+    agent.profile = .Some("personal")
+    agent.profile_choice = .Some(helm.protocol.ProfileChoice { by: "classifier", reason: "classifier: Personal 0.91" })
+    assert p.name_of(agent) == "Personal" && helm.profiles.source(agent) == "chosen by the classifier (Personal 0.91)"
+    agent.profile_choice = .Some(helm.protocol.ProfileChoice { by: "user", reason: "you said so" })
+    assert helm.profiles.source(agent) == "set by you"
+    // Before the list is there, the id.
+    assert helm.profiles.Profiles {}.name_of(agent) == "personal"
+}
+
+test "the profile dropdown says each profile's login" {
+    assert helm.profiles.login_state(info("[]")?, 0) == "no login"
+    assert helm.profiles.login_state(info(r#"[{"provider":"anthropic","kind":"oauth","expiresAt":"2030-01-01T00:00:00.000Z"}]"#)?, 0) == "logged in"
+    assert helm.profiles.login_state(info(r#"[{"provider":"anthropic","kind":"oauth","expiresAt":"2000-01-01T00:00:00.000Z"}]"#)?, 2_000_000_000_000) == "login expired"
+}
+
+test "the login script quotes everything" {
+    let script = helm.profiles.login_script("/Users/o'neil/helm/bin/helm", "personal", "anthropic")
+    assert script.starts_with("#!/bin/sh\n")
+    assert script.ends_with("exec '/Users/o'\\''neil/helm/bin/helm' profile login 'personal' 'anthropic'\n")
+}
+
+test "rows say how each provider is signed in, and what can be done" {
+    let c = info(r#"[{"provider":"anthropic","kind":"oauth"},{"provider":"openai","kind":"api_key","keyHint":"1234"},{"provider":"openrouter","kind":"api_key"},
+        {"provider":"odd","kind":"other"},{"provider":"openai-codex","kind":"oauth"}]"#)?
+    c.auth_problems = [helm.protocol.ProfileAuthProblem { provider: "anthropic", kind: "expired", users: ["board", "cantrip"] }, helm.protocol.ProfileAuthProblem { provider: "google", kind: "missing" }]
+    let rows = helm.profiles.rows(c)
+    assert [r.name.clone() for r in rows] == ["Anthropic", "OpenAI", "OpenRouter", "odd", "OpenAI", "Gemini"]
+    assert [r.how.clone() for r in rows] == ["Claude Pro/Max subscription", "API key ••••1234", "API key", "Stored by Pi", "ChatGPT Plus/Pro subscription", "No credential"]
+    assert rows[0].users() == "Used by board, cantrip" && rows[1].users() == "" && rows[5].problem.is_some()
+
+    let actions = [if r.actions(c, .Closed) is .Some(a) { "${a.clear}/${a.key}" } else { "" } for r in rows]
+    // A ChatGPT login has no key to use instead.
+    assert actions == ["Sign out/Use a key instead", "Remove/Replace…", "Remove/Replace…", "", "Sign out/", ""]
+    assert rows[1].actions(c, .Key("openai")) is .Some(a) && a.key == ""
+    c.builtin = true
+    assert rows[0].actions(c, .Closed) is .None
+}
+
+fn labels(credentials: str) -> Vec<str> fails { std.json.Bad } { [o.label.clone() for o in helm.profiles.add_options(info(credentials)?)] }
+
+test "only providers not yet set can be added" {
+    assert labels("[]")? == ["Claude Pro/Max login", "Anthropic API key", "ChatGPT Plus/Pro login", "OpenAI API key", "Gemini API key", "OpenRouter API key"]
+    assert labels(r#"[{"provider":"anthropic","kind":"oauth"},{"provider":"google","kind":"api_key"}]"#)? == ["ChatGPT Plus/Pro login", "OpenAI API key", "OpenRouter API key"]
+    let all = std.text.join(["{\"provider\":\"${p.id}\",\"kind\":\"api_key\"}" for p in helm.login_fix.PROVIDERS], ",")
+    assert labels("[$all]")?.is_empty()
+}
+
+test "a card lists its agents and those that could move to it" {
+    let roster: Vec<helm.protocol.Agent> = [helm.protocol.Agent { id: "a", name: "Ada" }, helm.protocol.Agent { id: "b" }]
+    let (on, free) = helm.profiles.agents(info("[]")?, roster)
+    assert on == [helm.profiles.AgentButton { id: "a", name: "Ada" }] && free == [helm.profiles.AgentButton { id: "b", name: "b" }]
+    assert helm.profiles.move_agent("b", "personal").params == r#"{"agentId":"b","patch":{"profile":"personal"}}"#
+}
+
+test "a login the card waits for flips to signed in when the list shows it" {
+    let p = shown("[]")?
+    let w = helm.profiles.Waiting { profile: "personal", provider: "openai-codex", inline: true }
+    p.login_started(w)
+    assert !p.offers_add(info("[]")?)
+    p.apply(list("[]")?)
+    assert p.waiting.is_some()
+    // A key for the provider is not the login being waited for.
+    p.apply(list(r#"[{"provider":"openai-codex","kind":"api_key"}]"#)?)
+    assert p.waiting.is_some()
+    // Nor is one helmd still calls broken.
+    let broken = list(OAUTH)?
+    broken.profiles[1].auth_problems = [helm.protocol.ProfileAuthProblem { provider: "openai-codex", kind: "expired", threads: ["a-1"] }]
+    p.apply(broken)
+    assert p.waiting.is_some()
+    p.apply(list(OAUTH)?)
+    assert p.waiting is .None && p.news.saved.starts_with("Signed in to OpenAI")
+    let .Some(offer) = p.retry_offer.clone() else { assert false; return }
+    assert offer.threads == ["a-1"] && offer.text() == "Signed in to OpenAI. 1 thread stopped on the login."
+    assert p.retry("personal").params == r#"{"profileId":"personal"}"# && p.retry_offer is .None
+    p.retried(.Ok(2))
+    assert p.news.saved == "Restarted 2 threads."
+
+    p.login_started(w)
+    p.cancel_login()
+    assert p.waiting is .None && p.news == helm.call.News {}
+}
+
+test "a login under way says where it runs" {
+    let c = info("[]")?
+    let w = helm.profiles.Waiting { profile: "personal", provider: "anthropic", inline: true }
+    assert w.text(c, .None, "").0 == "Logging in below…" && w.text(c, .Some(1), "").0 == "The login ended (exit 1) without a credential."
+    let (status, note) = helm.profiles.Waiting { inline: false, ..w }.text(c, .None, "your terminal")
+    assert status == "Waiting for login in your terminal…" && note.starts_with("Your terminal is running Pi's login, which stores it in /x/auth.json.")
+}
+
+test "a typed key is sent once and dropped, even offline" {
+    let p = shown("[]")?
+    let google = helm.profiles.AddOption { provider: "google", method: .Key, label: "" }
+    assert !p.pick("personal", google) && p.step("personal") == .Key("google")
+    assert sent(p.save_key("personal", true)) == "none"
+    p.keys.insert("personal", " sk-FAKE ")
+    assert sent(p.save_key("personal", true)) == r#"profile.setCredentials {"profileId":"personal","set":{"google":"sk-FAKE"}}"#
+    assert p.step("personal") == .Closed && p.keys.lookup("personal") == .Some("")
+
+    let p = shown("[]")?
+    let _ = p.pick("personal", google)
+    p.keys.insert("personal", "sk-FAKE")
+    assert sent(p.save_key("personal", false)) == "none" && p.keys.lookup("personal") == .Some("") && p.news.error == "not connected to helmd"
+}
+
+test "one change at a time, and what comes of it" {
+    let p = shown(OAUTH)?
+    p.new_name = " Work "
+    p.new_description = "the day job"
+    let .Some(change) = p.create(true) else { assert false; return }
+    assert change.request.params == r#"{"name":"Work","description":"the day job"}"# && p.busy && sent(p.create(true)) == "none"
+    // The form keeps what was typed until helmd has it.
+    p.changed(change, .Some(helm.request.Failure { code: -32601, message: "no" }))
+    assert p.news.error.starts_with("this helmd is older than the app and has no profiles") && p.new_name == " Work "
+    p.changed(change, .None)
+    assert p.news.saved.starts_with("Profile added.") && p.new_name == "" && p.new_description == ""
+
+    p.busy = false
+    assert sent(p.clear("personal", "openai-codex", true)) == r#"profile.setCredentials {"profileId":"personal","clear":["openai-codex"]}"#
+    p.busy = false
+    assert sent(p.set_machine_policy("personal", .Null, true)) == r#"profile.update {"profileId":"personal","patch":{"machinePolicy":null}}"#
+}
+
+test "remove asks first, and never while agents use it" {
+    let p = shown("[]")?
+    let c = info("[]")?
+    assert p.remove_button(c) == .Some(("Remove", false)) && p.remove_button(p.all()[0]) is .None
+    assert sent(p.remove("personal", true)) == "none" && p.remove_button(c) == .Some(("Remove, with its credentials?", false))
+    assert sent(p.remove("personal", true)) == r#"profile.delete {"profileId":"personal"}"#
+    // Another change in between takes the question back.
+    p.busy = false
+    let _ = p.remove("personal", true)
+    let _ = p.make_default("personal", true)
+    assert p.confirm_remove is .None
+}
+
+fn described(description: str) -> helm.protocol.ProfileListResult fails { std.json.Bad } {
+    let l = list("[]")?
+    l.profiles[1].description = .Some(description.clone())
+    l
+}
+
+test "a description being typed survives a reload, an emptied one too" {
+    let p = helm.profiles.Profiles {}
+    p.apply(described("side projects")?)
+    p.apply(described("my side projects")?)
+    assert p.descriptions.lookup("personal") == .Some("my side projects")
+    p.descriptions.insert("personal", "")
+    p.apply(described("my side projects")?)
+    assert p.descriptions.lookup("personal") == .Some("") && p.description_changed(p.all()[1])
+    assert sent(p.save_description("personal", true)) == r#"profile.update {"profileId":"personal","patch":{"description":null}}"#
+}

@@ -1,0 +1,61 @@
+namespace helm.image_load_tests
+
+/// Red above, blue below.
+fn picture(w: u32, h: u32) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..h {
+        for _x in 0..w { for b in (if y < h / 2 { [200u8, 0, 0, 255] } else { [0u8, 0, 200, 255] }) { pixels.push(b) } }
+    }
+    image.Image { w, h, pixels }
+}
+
+test "a page taller than a texture is scaled down and keeps its own size" {
+    // The size of an artifact that once read "This image cannot be decoded.".
+    assert helm.image_load.fit(1280, 8302, 8192) == (1263, 8192)
+    assert helm.image_load.fit(40, 30, 8192) == (40, 30) && helm.image_load.fit(9000, 1, 120) == (120, 1)
+    let page = picture(64, 8302)
+    for bytes in [image.png_encode(page)?, image.jpeg_encode(page, 90)?, image.webp_encode(page)?] {
+        assert helm.image_load.size(bytes) == .Some((64, 8302))
+        let p = helm.image_load.decode(bytes, helm.image_load.TEXTURE_SIDE)?
+        assert (p.w, p.h, p.pixels.w, p.pixels.h) == (64, 8302, 63, 8192)
+        assert p.pixels.pixels[0] > 150 && p.pixels.pixels[p.pixels.pixels.len() - 2] > 150
+    }
+    let still = helm.image_load.decode(image.png_encode(picture(300, 9000))?, 120)?
+    assert (still.pixels.w, still.pixels.h) == (4, 120)
+}
+
+fn why(path: str) -> str needs { std.sys.Fs } { match helm.image_load.file(path) { .Ok(p) => "${p.w}x${p.h}", .Err(e) => e.clone() } }
+
+test "a file loads by its bytes, and a failure says why" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/really-a.png", image.jpeg_encode(picture(40, 30), 90)?)?
+        std.sys.Fs.write("/cut.png", image.png_encode(picture(400, 300))?.slice(0, 60))?
+        std.sys.Fs.write("/words.png", std.bytes.of_str("hello"))?
+        assert why("/really-a.png") == "40x30"
+        assert why("/cut.png") == "This image can't be shown: the file is damaged."
+        assert why("/words.png").starts_with("This image can't be shown: ")
+        assert why("/nowhere/x.png") == "The image file is missing."
+    }
+}
+
+/// A JPEG with an EXIF orientation: an APP1 segment put after the start marker.
+fn turned(jpeg: Vec<u8>, orientation: u8) -> Vec<u8> {
+    let out: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 34]
+    out.push_str("Exif\0\0")
+    out.push_bytes([77u8, 77, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0])
+    out.push_bytes(jpeg.view_of()[2..jpeg.len()])
+    out
+}
+
+fn ink(p: helm.image_load.Picture, x: u32, y: u32) -> str {
+    if p.pixels.pixels[(y.to_u64() * p.w.to_u64() + x.to_u64()) * 4] > 100 { "R" } else { "B" }
+}
+
+test "a photo is turned as its EXIF data says" {
+    // Red above, blue below: where the red ends up, as the corners' red bytes.
+    for (orientation, corners) in [(1u8, "RR/BB"), (2, "RR/BB"), (3, "BB/RR"), (4, "BB/RR"), (5, "RB/RB"), (6, "BR/BR"), (7, "BR/BR"), (8, "RB/RB")] {
+        let p = helm.image_load.decode(turned(image.jpeg_encode(picture(40, 32), 95)?, orientation), 8192)?
+        assert (p.w, p.h) == (if orientation < 5 { (40, 32) } else { (32, 40) })
+        assert "${ink(p, 1, 1)}${ink(p, p.w - 2, 1)}/${ink(p, 1, p.h - 2)}${ink(p, p.w - 2, p.h - 2)}" == corners
+    }
+}

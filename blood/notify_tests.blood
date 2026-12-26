@@ -1,0 +1,178 @@
+namespace helm.notify_tests
+
+const AWAY: helm.notify.Screen = helm.notify.Screen { feed: true }
+
+fn item(id: str, text: str) -> helm.protocol.DigestItem { helm.protocol.DigestItem { id: id.clone(), text: text.clone() } }
+
+fn agent(id: str, name: str, move items: Vec<helm.protocol.DigestItem>) -> helm.protocol.AgentDigest {
+    helm.protocol.AgentDigest { agent_id: id.clone(), name: name.clone(), digest: helm.protocol.Digest { needs_you: items } }
+}
+
+/// A notifier past its first `status`, with nothing open then.
+fn primed() -> helm.notify.Notifier {
+    let n = helm.notify.Notifier {}
+    n.status([], AWAY, 0)
+    move n
+}
+
+fn fails(seq: u64, thread: str) -> helm.protocol.HelmEvent {
+    helm.protocol.HelmEvent { kind: "thread.state", seq, agent_id: .Some("board"), thread_id: .Some(thread.clone()), state: .Some("error"), error: .Some("boom") }
+}
+
+/// "title | body", or "none".
+fn said(b: Option<helm.notify.Banner>) -> str { if b is .Some(banner) { "${banner.title} | ${banner.body}" } else { "none" } }
+
+fn target(b: Option<helm.notify.Banner>) -> Option<helm.notify.Target> { if b is .Some(banner) { .Some(banner.target.clone()) } else { .None } }
+
+test "the first status only learns what is already open" {
+    let n = helm.notify.Notifier {}
+    n.status([agent("board", "Board", [item("n1", "old")])], AWAY, 0)
+    assert n.due is .None && n.flush(AWAY) is .None
+    // The same item again (reconnect, helmd's live reload, a refetch) stays quiet; a new one notifies.
+    n.status([agent("board", "Board", [item("n1", "old"), item("n2", "Ship it?")])], AWAY, 1000)
+    n.status([agent("board", "Board", [item("n1", "old"), item("n2", "Ship it?")])], AWAY, 2000)
+    assert n.due == .Some(4000)
+    let banner = n.flush(AWAY)
+    assert said(banner) == "Board | Ship it?" && target(banner) == .Some(.Need { agent: "board", item: "n2" })
+    assert n.due is .None
+}
+
+test "answered and parked items do not notify, not even when unparked" {
+    let n = primed()
+    let answered = item("n1", "done")
+    answered.answer = .Some(helm.protocol.NeedsYouAnswer {})
+    let parked = item("n2", "Maybe later?")
+    parked.parked_at = .Some("2026-11-24T17:00:00Z")
+    n.status([agent("board", "Board", [answered, parked])], AWAY, 0)
+    n.status([agent("board", "Board", [item("n2", "Maybe later?")])], AWAY, 0)
+    assert n.flush(AWAY) is .None
+}
+
+test "reviews and commands read differently" {
+    let review = item("n1", "Merge feature/x?")
+    review.link = .Some("helm://review/board-4")
+    let command = item("n2", "Log in to Cloudflare")
+    command.command = .Some(helm.protocol.CommandProposal {})
+    let n = primed()
+    n.status([agent("board", "Board", [review.clone()])], AWAY, 0)
+    let banner = n.flush(AWAY)
+    assert said(banner) == "Board | Review ready: Merge feature/x?" && target(banner) == .Some(.Review("board-4"))
+    n.status([agent("board", "Board", [review.clone(), command.clone()])], AWAY, 0)
+    assert said(n.flush(AWAY)) == "Board | Command to approve: Log in to Cloudflare"
+    // Two within the batch window: one banner.
+    let n = primed()
+    n.status([agent("board", "Board", [review, command])], AWAY, 0)
+    assert said(n.flush(AWAY)) == "2 things need you | Board"
+}
+
+test "what the user is looking at is suppressed only while the app is in front" {
+    let asked: Vec<helm.protocol.AgentDigest> = [agent("board", "Board", [item("n1", "Ship it?")])]
+    let there = helm.notify.Screen { focused: true, agent: .Some("board") }
+    for (offered, flushed, notifies) in [
+        (there.clone(), there.clone(), false)
+        (helm.notify.Screen { agent: .Some("board") }, helm.notify.Screen { agent: .Some("board") }, true)
+        (helm.notify.Screen { focused: true, feed: true }, helm.notify.Screen { focused: true, feed: true }, true)
+        // Looking at it by the time the batch goes out drops it.
+        (helm.notify.Screen { focused: true, feed: true }, there.clone(), false)
+    ] {
+        let n = primed()
+        n.status(asked, offered, 0)
+        assert n.flush(flushed).is_some() == notifies
+    }
+}
+
+test "a burst becomes one banner" {
+    let n = primed()
+    n.status([agent("board", "Board", [item("a", "x"), item("b", "y")]), agent("shop", "Shop", [item("c", "z")])], AWAY, 0)
+    let banner = n.flush(AWAY)
+    assert said(banner) == "3 things need you | Board, Shop" && target(banner) == .Some(.Focus)
+    // The next one is a new window.
+    n.status([agent("shop", "Shop", [item("c", "z"), item("d", "w")])], AWAY, 9000)
+    assert n.due == .Some(12_000) && said(n.flush(AWAY)) == "Shop | w"
+    // A burst about one place opens it.
+    n.event(fails(1, "board-4"), .Some("Board"), AWAY, 0)
+    n.event(fails(2, "board-4"), .Some("Board"), AWAY, 0)
+    assert target(n.flush(AWAY)) == .Some(.Thread { agent: "board", thread: "board-4" })
+}
+
+test "failures notify once per event" {
+    let n = primed()
+    n.event(fails(5, "board-4"), .Some("Board"), AWAY, 0)
+    // Replayed after a reconnect: the same seq (or an older one) is ignored.
+    n.event(fails(5, "board-4"), .Some("Board"), AWAY, 0)
+    n.event(fails(4, "board-9"), .Some("Board"), AWAY, 0)
+    assert said(n.flush(AWAY)) == "Board | A thread failed: boom"
+    // Not an error.
+    n.event(helm.protocol.HelmEvent { state: .Some("running"), ..fails(6, "board-4") }, .Some("Board"), AWAY, 0)
+    assert n.flush(AWAY) is .None
+    // An agent's own thread is "the agent", in either spelling.
+    for (seq, thread) in [(7u64, "board-agent"), (8, "board-captain")] {
+        n.event(fails(seq, thread), .None, AWAY, 0)
+        let banner = n.flush(AWAY)
+        assert said(banner) == "board | The agent failed: boom" && target(banner) == .Some(.Agent("board"))
+    }
+}
+
+test "only an answer to the user's message notifies" {
+    let n = primed()
+    // An answer with no message of the user's before it (Orchestrator reacting to a report).
+    n.transcript([.Reply { id: "e1", text: "Board finished." }], AWAY, 0)
+    assert n.flush(AWAY) is .None
+    n.transcript([.User, .Reply { id: "e3", text: "Sent to Board." }], AWAY, 0)
+    let banner = n.flush(AWAY)
+    assert said(banner) == "Orchestrator | Sent to Board." && target(banner) == .Some(.Dispatch)
+    // Reading the same entry twice does not repeat it, and the feed in front shows the next one itself.
+    n.transcript([.User, .Reply { id: "e3", text: "Sent to Board." }], AWAY, 0)
+    n.transcript([.User, .Reply { id: "e5", text: "Done." }], helm.notify.Screen { focused: true, feed: true }, 0)
+    assert n.flush(AWAY) is .None
+}
+
+test "select cards notify but text prompts do not" {
+    let n = primed()
+    let select = helm.protocol.DispatchDialog { id: "d1", method: "select", title: "Which agent is this for?" }
+    n.dialog(select, helm.notify.Screen {}, 0)
+    n.dialog(select, helm.notify.Screen {}, 0)
+    n.dialog(helm.protocol.DispatchDialog { id: "d2", method: "input", title: "Name?" }, helm.notify.Screen {}, 0)
+    let banner = n.flush(helm.notify.Screen {})
+    assert said(banner) == "Which agent is this for? | Which agent is this for?" && target(banner) == .Some(.Dispatch)
+}
+
+test "switched off kinds and the master stay quiet and do not notify later" {
+    let n = primed()
+    n.set_off(["failure"])
+    n.event(fails(1, "board-4"), .Some("Board"), AWAY, 0)
+    assert n.flush(AWAY) is .None && n.enabled(.NeedsYou) && !n.enabled(.Failure)
+    let asked: Vec<helm.protocol.AgentDigest> = [agent("board", "Board", [item("n1", "Ship it?")])]
+    n.set_off([helm.notify.ALL])
+    n.status(asked, AWAY, 0)
+    // Switching back on does not announce what arrived while off.
+    n.set_off([])
+    n.status(asked, AWAY, 0)
+    assert n.flush(AWAY) is .None
+}
+
+test "toggling adds and removes entries" {
+    let n = primed()
+    assert n.toggled("reply") == ["reply"]
+    n.set_off(["reply", helm.notify.ALL])
+    assert n.toggled(helm.notify.ALL) == ["reply"] && n.toggled("choice") == ["all", "choice", "reply"]
+    assert !n.is_on(helm.notify.ALL) && n.is_on(helm.notify.VISITORS)
+}
+
+test "bodies are plain and short" {
+    let n = primed()
+    n.transcript([.User, .Reply { id: "e", text: "**Bold** [link](http://x) ${std.text.repeat("word ", 100)}" }], AWAY, 0)
+    let .Some(b) = n.flush(AWAY) else { assert false; return }
+    assert b.body.starts_with("Bold link word") && b.body.ends_with("word…")
+    assert b.body.char_count() <= helm.notify.BODY_MAX
+}
+
+test "targets survive the banner" {
+    let targets: Vec<helm.notify.Target> = [.Focus, .Dispatch, .Agent("board"), .Need { agent: "board", item: "n1" }, .Review("board-4"), .Thread { agent: "board", thread: "board-4" }]
+    for t in targets { assert helm.notify.Target.from_info(t.to_info()) == t }
+    assert helm.notify.Target.from_info(Map.new()) == .Focus
+    let info = targets[3].to_info()
+    let _ = info.remove("item")
+    assert helm.notify.Target.from_info(info) == .Agent("board")
+    assert helm.notify.Screen { review: .Some("board-4") }.shows(targets[4])
+}

@@ -1,0 +1,51 @@
+/// Recent work: an agent's rolling summary (`work.recent`), shown in its pane under the headline as
+/// one short paragraph of what shipped lately (the summary's `recap`). helmd keeps each agent's work
+/// log and a cheap model folds it into the recap and, behind it, a structured list the agent and
+/// `helm agent recent` read; the app shows only the paragraph. helmd pushes `work.changed` when a new
+/// summary lands.
+///
+/// Ported from `app/src/recent.rs`: the section is still to be drawn.
+namespace helm.recent
+
+pub struct Recent {
+    /// Per agent, the last answer of `work.recent`.
+    pub by_agent: Map<str, helm.protocol.WorkRecentResult> = Map.new()
+    loading: Set<str> = []
+}
+
+/// Ask helmd for an agent's summary, once at a time.
+pub fn Recent.load(mut r: Recent, agent_id: str) -> Option<helm.request.Request> {
+    if !r.loading.insert(agent_id.clone()) { return .None }
+    .Some(.new("work.recent", [("agentId", .Str(agent_id.clone()))]))
+}
+
+/// None: it failed. An older helmd has no such method, and the section stays hidden.
+pub fn Recent.loaded(mut r: Recent, agent_id: str, reply: Option<helm.protocol.WorkRecentResult>) {
+    r.loading.remove(agent_id)
+    if reply is .Some(got) { r.by_agent.insert(agent_id.clone(), got.clone()) }
+}
+
+/// The "Recent work" section of an agent's pane.
+@derive(Eq, Show) pub enum Section {
+    /// The paragraph, as markdown, and a line under it: "as of Nov 27 · updating…" ("" for none).
+    Recap { text: str, foot: str }
+    /// No paragraph yet: the first summary (or the first with a recap) is on its way.
+    Note(str)
+}
+
+/// None while there is nothing to show: an older helmd, or an agent without any logged work.
+/// `offset`: seconds east of UTC.
+pub fn section(r: helm.protocol.WorkRecentResult, offset: i64) -> Option<Section> {
+    let summary = r.summary ?? helm.protocol.WorkSummary {}
+    let .Some(text) = helm.text.said(summary.recap) else {
+        if r.running { return .Some(.Note("Summarising the recent work…")) }
+        if r.last_error is .Some(e) { return .Some(.Note("The summary could not be written: $e")) }
+        let first = r.pending > 0 && r.summary.is_none()
+        return if first { .Some(.Note("The summary is written after the captain's next turn.")) } else { .None }
+    }
+    let foot: Vec<str> = []
+    if helm.time.month_day(helm.time.local(summary.updated_at, offset) ?? summary.updated_at) is .Some(day) { foot.push("as of $day") }
+    if r.running { foot.push("updating…") }
+    if r.last_error is .Some(e) { foot.push("last update failed: $e") }
+    .Some(.Recap { text, foot: std.text.join(foot, " · ") })
+}

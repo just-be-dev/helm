@@ -1,0 +1,177 @@
+/// "Thread models", on an agent's settings page (`agent.update`) and as the defaults in Settings
+/// (`settings.setModels`): the model and thinking level each thread kind starts with, and the
+/// allowlist (the models an agent may pick for its threads, each with its highest thinking level).
+/// Every pick saves at once.
+///
+/// Ported from `app/src/thread_models.rs`, with the thinking levels and "provider/id" of
+/// `agent_settings.rs` and `model_picker.rs`. The sections and their dropdowns are still to be drawn.
+namespace helm.thread_models
+
+/// Pi's thinking levels, lowest first.
+pub const THINKING: [str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+/// The thread kinds: id, name and what they are for.
+pub const KINDS: [(str, str, str); 3] = [
+    ("coding", "Coding", "code changes and design"), ("simple", "Simple", "small, well-defined edits and lookups")
+    ("trivial", "Trivial", "renames, formatting, summaries")
+]
+
+pub const DEFAULTS_BLURB: str = "Kind models are for new agents; thinking and the allowed list for every agent without its own."
+/// In place of the defaults, from a helmd that does not send them.
+pub const NO_DEFAULTS: str = "Not available from this helmd."
+/// The notice after a save.
+pub const SAVED: str = "Saved. It applies to threads started from now on."
+
+/// Whose settings a section edits: an agent's, by id, or the defaults.
+@derive(Eq, Show) pub enum Scope { Agent(str), Defaults }
+
+/// The call that saves `patch` (the `…_patch` functions below).
+pub fn Scope.save(s: Scope, patch: Vec<(str, std.json.Value)>) -> helm.request.Request {
+    match s {
+        .Agent(id) => .new("agent.update", [("agentId", .Str(id.clone())), ("patch", helm.request.object(patch))])
+        .Defaults => .new("settings.setModels", patch)
+    }
+}
+
+/// A model as helmd takes it, from "provider/id"; none when it is not one.
+pub fn parse_model(value: str) -> Option<std.json.Value> {
+    let cut = (try std.text.split_once(value.trim(), "/")).ok()?
+    if cut.before.is_empty() || cut.after.is_empty() { return .None }
+    .Some(helm.request.object([("provider", .Str(cut.before)), ("id", .Str(cut.after))]))
+}
+
+/// How high a model can think, when the list knows.
+pub fn cap_of(list: Option<helm.protocol.ModelsListResult>, model: str) -> Option<str> {
+    (list ?? helm.protocol.ModelsListResult {}).models.find({ m => m.id == model })?.thinking_cap
+}
+
+/// The thinking levels a model takes: all up to its cap (unknown cap: all), plus `current` when it
+/// lies above, so the saved setting stays visible.
+pub fn thinking_levels(cap: Option<str>, current: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let above = false
+    for level in THINKING {
+        if !above || level == current { out.push(level.clone()) }
+        if cap == .Some(level.clone()) { above = true }
+    }
+    out
+}
+
+/// A dropdown of thinking levels: what each option says, what it saves (none: nothing of its own),
+/// and the picked one.
+@derive(Eq, Show) pub struct Levels { pub options: Vec<str>, pub values: Vec<Option<str>>, pub picked: Option<u64> }
+
+/// A kind's level among the thinking settings.
+pub fn level_of(t: Option<helm.protocol.ThreadThinking>, kind: str) -> Option<str> {
+    let all = t.clone()?
+    match kind { "coding" => all.coding, "simple" => all.simple, _ => all.trivial }
+}
+
+/// The level a kind runs at on a helmd that does not say (`threadThinkingDefaults`).
+pub fn builtin_level(kind: str) -> str { match kind { "coding" => "medium", "simple" => "low", _ => "off" } }
+
+/// A kind's thinking levels. On an agent the first option follows the default.
+pub fn kind_levels(scope: Scope, own: Option<str>, default: str, cap: Option<str>) -> Levels {
+    let set = own ?? default.clone()
+    let out = Levels { options: [], values: [], picked: .None }
+    if scope is .Agent(_) {
+        out.options.push("Default ($default)")
+        out.values.push(.None)
+        if own is .None { out.picked = .Some(0) }
+    }
+    for level in thinking_levels(cap, set) {
+        if out.picked is .None && level == set { out.picked = .Some(out.options.len()) }
+        out.options.push(level.clone())
+        out.values.push(.Some(level.clone()))
+    }
+    out
+}
+
+/// Sets a kind's thinking level; none returns an agent to the default.
+pub fn thinking_patch(kind: str, level: Option<str>) -> Vec<(str, std.json.Value)> {
+    [("threadThinking", helm.request.object([(kind.clone(), if level is .Some(l) { .Str(l.clone()) } else { .Null })]))]
+}
+
+/// Sets the model new agents start a kind with (`Defaults` only: an agent's is a field of its page).
+pub fn model_patch(kind: str, model: str) -> Option<Vec<(str, std.json.Value)>> {
+    .Some([("threadModels", helm.request.object([(kind.clone(), parse_model(model)?)]))])
+}
+
+// ---------------------------------------------------------------- the allowlist
+
+/// The defaults' allowed models as an agent's are sent: without the kinds they are the default of.
+pub fn allowed_of(d: helm.protocol.ThreadDefaults) -> Vec<helm.protocol.AllowedThreadModel> {
+    [helm.protocol.AllowedThreadModel {
+        model: c.model.clone(), max_thinking: c.max_thinking.clone(), good_for: c.good_for.clone(), price: c.price.clone(), allowed_by: c.allowed_by.clone()
+    } for c in d.allowed]
+}
+
+/// The heading's note on whose list it is, and whether Reset is offered with its hover.
+pub fn source(scope: Scope, own: bool) -> (str, Option<str>) {
+    match (scope is .Agent(_), own) {
+        (true, true) => ("this agent's list", .Some("Back to the default list"))
+        (true, false) => ("the default list", .None)
+        (false, true) => ("", .Some("Back to the built-in list"))
+        (false, false) => ("built-in list", .None)
+    }
+}
+
+/// An allowlist row's name and note: "glm-5" and "openrouter · coding, simple".
+pub fn row_text(m: helm.protocol.AllowedThreadModel) -> (str, str) {
+    (m.model.id.clone(), if m.kinds.is_empty() { m.model.provider.clone() } else { "${m.model.provider} · ${std.text.join(m.kinds, ", ")}" })
+}
+
+/// A kind's default model is always allowed, whatever the list says: it has no remove button.
+pub fn removable(m: helm.protocol.AllowedThreadModel) -> bool { m.kinds.is_empty() }
+
+/// How high threads on an allowed model may think: "any thinking", "no thinking", "up to high".
+pub fn max_levels(m: helm.protocol.AllowedThreadModel, cap: Option<str>) -> Levels {
+    let out = Levels { options: ["any thinking"], values: [.None], picked: if m.max_thinking is .None { .Some(0) } else { .None } }
+    for level in thinking_levels(cap, m.max_thinking ?? "") {
+        if m.max_thinking == .Some(level.clone()) { out.picked = .Some(out.options.len()) }
+        out.options.push(if level == "off" { "no thinking" } else { "up to $level" })
+        out.values.push(.Some(level.clone()))
+    }
+    out
+}
+
+/// The models that can still be added: those not listed yet.
+pub fn addable(list: helm.protocol.ModelsListResult, allowed: Vec<helm.protocol.AllowedThreadModel>) -> helm.protocol.ModelsListResult {
+    let out = list.clone()
+    out.models.retain { m => !allowed.any({ a => a.model.full() == m.id }) }
+    out
+}
+
+fn list(move item: std.json.Value) -> std.json.Value { .List(std.buf.one(move item)) }
+
+/// Allows "provider/id".
+pub fn add_patch(model: str) -> Option<Vec<(str, std.json.Value)>> {
+    .Some([("threadAllowedAdd", list(helm.request.object([("model", parse_model(model)?)])))])
+}
+
+/// Sets how high an allowed model may think (none: any), its note, price and origin kept.
+pub fn max_patch(m: helm.protocol.AllowedThreadModel, max: Option<str>) -> Vec<(str, std.json.Value)> {
+    let o = std.json.object()
+    o.push("model", model_json(m.model))
+    if m.good_for is .Some(g) { o.push("goodFor", .Str(g.clone())) }
+    if m.price is .Some(p) {
+        let price = [("input", std.json.Value.from_f64(p.input)), ("output", std.json.Value.from_f64(p.output))].to_vec()
+        if p.cache_read is .Some(v) { price.push(("cacheRead", std.json.Value.from_f64(v))) }
+        if p.cache_write is .Some(v) { price.push(("cacheWrite", std.json.Value.from_f64(v))) }
+        o.push("price", helm.request.object(price))
+    }
+    if m.allowed_by is .Some(by) {
+        let who: Vec<(str, std.json.Value)> = [("agentId", .Str(by.agent_id.clone())), ("name", .Str(by.name.clone())), ("at", .Str(by.at.clone()))]
+        if by.request is .Some(r) { who.push(("request", .Str(r.clone()))) }
+        o.push("allowedBy", helm.request.object(who))
+    }
+    if max is .Some(level) { o.push("maxThinking", .Str(level.clone())) }
+    [("threadAllowedAdd", list(o.finish()))]
+}
+
+fn model_json(m: helm.protocol.ModelRef) -> std.json.Value { helm.request.object([("provider", .Str(m.provider.clone())), ("id", .Str(m.id.clone()))]) }
+
+pub fn remove_patch(m: helm.protocol.AllowedThreadModel) -> Vec<(str, std.json.Value)> { [("threadAllowedRemove", list(model_json(m.model)))] }
+
+/// Back to the list it would have without its own.
+pub fn reset_patch() -> Vec<(str, std.json.Value)> { [("threadAllowed", .Null)] }

@@ -1,0 +1,83 @@
+/// Folding routine acknowledgements in the Orchestrator feed: "thanks → Anytime.", "pushed? → Yes.",
+/// "ok → 👍". Consecutive ones read as one faint line ("3 quick replies · Ops “pushed?” → Yes. · …")
+/// that a click opens. The words stay on the line, so a short "No." is not hidden.
+///
+/// The heuristic (`routine`) looks at the talk alone; `foldable` adds the feed-wide safety rules. A
+/// talk folds only when all of these hold:
+///
+/// - Short both ways: you wrote one line of at most `MAX_ASK` characters (no images), and every reply
+///   is one line of at most `MAX_REPLY` characters.
+/// - Nothing attached: no link (artifact, PR, review, web), no `#123` reference, no code span, no
+///   thread named, no open or answered question, no split; Orchestrator itself said nothing.
+/// - Settled: it finished without a failure or a stop, and the feed already shows it as a done,
+///   compact row (nothing of it still runs or waits).
+/// - Not the latest from an agent: the newest talk of every agent in it stays visible.
+/// - Raised no need: none of its replies is the one a waiting needs-you item came from (helmd's
+///   `NeedsYouSource.replySeq` stamp); that exchange is flagged in the feed instead.
+///
+/// Ported from `app/src/fold.rs`. It reads talks as `Exchange`, which the feed (`feed.rs`, not ported
+/// yet) makes of its own; the line and the open group are still to be drawn.
+namespace helm.fold
+
+/// Your message: at most this many characters.
+const MAX_ASK: u64 = 24
+/// Each reply: at most this many characters.
+const MAX_REPLY: u64 = 40
+
+/// What a fold reads of one talk.
+pub struct Exchange {
+    pub key: str
+    /// Your message; none when an agent spoke first.
+    pub ask: Option<str> = .None
+    /// The replies' details, with `text` as the feed shows it (the details' text, else the entry's).
+    pub replies: Vec<helm.protocol.ReplyDetails> = []
+    /// The agents in it: id and name.
+    pub people: Vec<(str, str)> = []
+    /// It names a thread, has images, or Orchestrator said something of its own.
+    pub more: bool = false
+    /// Done, not stopped, not a failure that was acknowledged, and a compact row in the feed.
+    pub settled: bool = false
+    /// One of its replies raised a needs-you item that waits.
+    pub raised: bool = false
+}
+
+/// One line of at most `max` characters that carries nothing: no link, `#123` reference or code span.
+fn plain(text: str, max: u64) -> bool {
+    let (s, n, hash) = (text.trim(), 0u64, false)
+    for c in s.chars() {
+        n += 1
+        if c == '`' || c == '\n' || (hash && c >= '0' && c <= '9') { return false }
+        hash = c == '#'
+    }
+    n > 0 && n <= max && !s.contains("://")
+}
+
+/// A routine acknowledgement, judged on the talk alone.
+pub fn routine(t: Exchange) -> bool {
+    t.settled && !t.more && !t.replies.is_empty() && plain(t.ask ?? "", MAX_ASK)
+        && t.replies.all({ d => plain(d.text, MAX_REPLY) && d.question.is_none() && d.error.is_none() && d.split.is_none() })
+}
+
+/// The keys of the talks that fold. `talks`: the feed's, in its order.
+pub fn foldable(talks: Vec<Exchange>) -> Set<str> {
+    let (out, seen): (Set<str>, Set<str>) = ([], [])
+    for i in 0..talks.len() {
+        let t = talks[talks.len() - 1 - i]
+        let latest = false
+        for p in t.people { if seen.insert(p.0.clone()) { latest = true } }
+        if !latest && !t.raised && routine(t) { out.insert(t.key.clone()) }
+    }
+    out
+}
+
+/// "1 quick reply", "3 quick replies".
+pub fn count(talks: Vec<Exchange>) -> str { if talks.len() == 1 { "1 quick reply" } else { "${talks.len()} quick replies" } }
+
+/// The folded line's words: "Ops “pushed?” → Yes. · Docs “thanks” → Anytime."
+pub fn words(talks: Vec<Exchange>) -> str { std.text.join([summary(t) for t in talks], " · ") }
+
+fn summary(t: Exchange) -> str {
+    let who = std.text.join([p.1.clone() for p in t.people], ", ")
+    let said = std.text.join([d.text.trim() for d in t.replies], " / ")
+    "$who “${(t.ask ?? "").trim()}” → $said"
+}

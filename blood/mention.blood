@@ -1,0 +1,323 @@
+/// `@` mentions in the Orchestrator composer, the app's copy of `src/extension/dispatch/mentions.ts`:
+/// typing `@` at the start of a word, anywhere in a message, lists the agents, filtered as you type; choosing one
+/// inserts `@handle `. When the router would not resolve what was typed, the last row says that
+/// sending creates that agent (`src/protocol/auto-agent.ts`), or that the name is archived.
+///
+/// Routing stays in helmd: this only mirrors the router's `matchAgents` so the list and the
+/// hint under the field say what sending will do.
+/// Ported from `app/src/mention.rs`. Offsets are bytes.
+namespace helm.mention
+
+/// An agent as the mention list sees it.
+@derive(Eq, Show) pub struct MentionAgent {
+    pub id: str = ""
+    pub name: str = ""
+    pub alias: Option<str> = .None
+    /// Hidden handles from before a rename: an exact one still resolves, but is never listed.
+    pub former_aliases: Vec<str> = []
+    /// Headline, else purpose.
+    pub about: str = ""
+    pub needs_you: u64 = 0
+    pub archived: bool = false
+}
+
+@derive(Eq, Show) pub enum RowKind {
+    Agent { id: str }
+    /// No agent matches: sending creates one by this name.
+    Create { name: str }
+    /// Several agents match, none exactly: choosing creates an agent by this name now.
+    CreateNew { name: str }
+    /// Only archived agents match: sending fails until one is unarchived.
+    Archived { ids: Vec<str> }
+}
+
+@derive(Eq, Show) pub struct MentionRow {
+    pub kind: RowKind
+    /// Inserted after `@`.
+    pub handle: str
+    pub label: str
+    pub description: str
+}
+
+/// What a complete leading address does when sent (the hint under the composer).
+@derive(Eq, Show) pub enum Address {
+    /// Reaches this agent (its name).
+    Match(str)
+    /// Fits several agents (the typed name, their ids): Orchestrator asks which, and the composer
+    /// offers to create an agent by the typed name instead.
+    Ambiguous { name: str, ids: Vec<str> }
+    /// Names no agent: sending creates one by this name.
+    Create(str)
+    /// Names only archived agents.
+    Archived(str)
+    /// No leading address, but mentions of several agents (their names): Orchestrator's model decides.
+    Several(Vec<str>)
+}
+
+const DESCRIPTION_CHARS: u64 = 72
+
+priv fn is_name_char(c: std.text.Char) -> bool { std.text.is_alphanumeric(c) || c is '_' | '.' | '-' }
+
+/// The router's address token: a letter or digit, then letters, digits, `_ . -`.
+priv fn is_token(s: str) -> bool {
+    !s.is_empty() && std.text.is_alphanumeric(s.decode_char(0).c) && helm.text.skip(s, 0, is_name_char) == s.len()
+}
+
+/// Whether a `@` after `before` is glued to it (`me@x.com`, `x/@y`): then it is no mention.
+/// The router's `findMentions` uses the same set.
+priv fn glued(before: str) -> bool {
+    if before.is_empty() { return false }
+    let c = before.decode_char(before.char_start_before(before.len())).c
+    is_name_char(c) || c is '+' | '/' | '\\' | '@' | '=' | '&' | '%' | '#' | '~' | '$' | '`'
+}
+
+/// The marker of a line that opens or closes a fenced code block.
+priv fn fence(line: str) -> Option<str> {
+    let t = line.trim_start()
+    if t.starts_with("```") { .Some("```") } else if t.starts_with("~~~") { .Some("~~~") } else { .None }
+}
+
+/// The mention being typed: the text after a `@` that starts a word (at the start of a line, or
+/// after whitespace or punctuation such as `(` `"` `,`) up to the caret.
+/// `Some("")` right after the `@`; `None` for a path (`@src/`), an email (`me@x`), or in code.
+pub fn query(text: str, caret: u64) -> Option<str> {
+    if caret > text.len() || !text.is_char_boundary(caret) { return .None }
+    let typed = text[0..caret].clone()
+    let lines = typed.split("\n")
+    let line = lines.pop() ?? ""
+    let at = line.rfind("@") catch { NotFound { .. } => return .None }
+    let (before, token) = (line[0..at].clone(), line[at + 1..line.len()].clone())
+    if !token.is_empty() && !is_token(token) || glued(before) { return .None }
+    if before.count("`") % 2 == 1 || lines.count({ l => fence(l).is_some() }) % 2 == 1 { return .None }
+    .Some(token)
+}
+
+/// What `@` inserts for an agent: its alias, else its id (both resolve exactly).
+pub fn MentionAgent.handle(a: MentionAgent) -> str {
+    if a.alias is .Some(alias) && is_token(alias) { alias.clone() } else { a.id.clone() }
+}
+
+/// The words of a name, lowercase.
+priv fn words(name: str) -> Vec<str> {
+    let spaced = ""
+    for c in name.chars() { if std.text.is_alphanumeric(c) { spaced.push_char(c) } else { spaced.push(" ") } }
+    std.text.lower(spaced).split_whitespace()
+}
+
+/// An agent's alias, id and name, lowercase.
+priv fn keys(a: MentionAgent) -> Vec<str> {
+    let out = [std.text.lower(a.id), std.text.lower(a.name)]
+    if a.alias is .Some(alias) { out.push(std.text.lower(alias)) }
+    out
+}
+
+priv fn was(a: MentionAgent, name: str) -> bool { a.former_aliases.any { f => std.text.lower(f) == name } }
+
+priv fn starts_or_has_word(a: MentionAgent, needle: str) -> bool {
+    needle.char_count() >= 2 && std.text.lower(a.name).starts_with(needle) || words(a.name).contains(needle)
+}
+
+/// The router's `matchAgents` over the active (or the archived) agents: an exact alias, id or name
+/// wins; then a former name or alias (from before a rename); else the start of the name (two
+/// characters or more) or a whole word of it, case-insensitive.
+pub fn match_agents(reference: str, agents: Vec<MentionAgent>, archived: bool) -> Vec<MentionAgent> {
+    let needle = std.text.lower(reference.trim())
+    if needle.is_empty() { return [] }
+    let among = [a.clone() for a in agents if a.archived == archived]
+    let exact = [a.clone() for a in among if keys(a).contains(needle)]
+    if !exact.is_empty() { return exact }
+    let former = [a.clone() for a in among if was(a, needle)]
+    if !former.is_empty() { return former }
+    [a.clone() for a in among if starts_or_has_word(a, needle)]
+}
+
+priv fn is_subsequence(needle: str, hay: str) -> bool {
+    let at: u64 = 0
+    for c in hay.chars() {
+        if at < needle.len() && needle.decode_char(at).c == c { at += needle.decode_char(at).len }
+    }
+    at == needle.len()
+}
+
+/// Lower is better; `None` when the query does not fit (an empty one fits everyone alike). Everything `match_agents` accepts
+/// scores 0–2, so the agent a send would reach is always listed.
+pub fn score(query: str, a: MentionAgent) -> Option<u8> {
+    let q = std.text.lower(query)
+    let keys = keys(a)
+    if keys.contains(q) { return .Some(0) }
+    if (keys.any { k => k.starts_with(q) }) { return .Some(1) }
+    if (words(a.name).any { w => w.starts_with(q) }) || was(a, q) { return .Some(2) }
+    if (keys.any { k => k.contains(q) }) { return .Some(3) }
+    if (keys.any { k => is_subsequence(q, k) }) { .Some(4) } else { .None }
+}
+
+priv fn describe(a: MentionAgent) -> str {
+    let needs = match a.needs_you { 0 => "", 1 => " (1 needs you)", n => " ($n need you)" }
+    let head = if std.text.eq_fold(a.name, a.handle()) { "" } else { "${a.name} · " }
+    helm.text.one_line("$head${a.about}$needs", DESCRIPTION_CHARS)
+}
+
+/// The agent name a reference stands for (`autoAgentName`): no trailing `, : ; . ! ?`.
+priv fn auto_name(reference: str) -> Option<str> {
+    let end = reference.rskip_bytes(reference.len(), { b => b is ',' | ':' | ';' | '.' | '!' | '?' | ' ' })
+    let name = reference[0..end].trim()
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+/// What ends an address: whitespace or `, : ; ! ?`.
+priv fn ends_address(c: std.text.Char) -> bool { std.text.is_whitespace(c) || c is ',' | ':' | ';' | '!' | '?' }
+
+/// The message that goes to an agent created for `name`: the text without its leading `@name`
+/// (a mention in the middle stays: it reads fine to the new agent).
+pub fn message_for_new(text: str, name: str) -> str {
+    let text = text.trim()
+    if !text.starts_with("@") { return text }
+    let end = helm.text.skip(text, 1, { c => !ends_address(c) })
+    if auto_name(text[1..end]) is .Some(n) && std.text.eq_ignore_ascii_case(n, name) {
+        return text[helm.text.skip(text, end, ends_address)..text.len()].clone()
+    }
+    text
+}
+
+/// The placeholder purpose of an agent created on demand (`autoAgentPurpose`).
+pub fn new_purpose(name: str, first_message: str) -> str {
+    let excerpt = helm.text.one_line(first_message, 200)
+    let quoted = if excerpt.is_empty() { "" } else { " Their first message: \"$excerpt\"." }
+    "Created on demand when the user wrote to \"$name\", which did not exist yet.$quoted The purpose is not set yet: ask the user what this agent is for, then set it yourself with agent_set_purpose."
+}
+
+/// Rows for a query: matching active agents, best first, then (when the router would not
+/// resolve the query to an active agent) what sending does: create one, or fail on an archived one.
+pub fn rows(query: str, agents: Vec<MentionAgent>) -> Vec<MentionRow> {
+    let scored: Vec<(u8, str, MentionRow)> = []
+    for a in agents {
+        if a.archived { continue }
+        if score(query, a) is .Some(s) {
+            let handle = a.handle()
+            scored.push((s, a.name.clone(), MentionRow { kind: .Agent(a.id.clone()), label: "@$handle", description: describe(a), handle }))
+        }
+    }
+    scored.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)) }
+    let out = [row.clone() for (_, _, row) in scored]
+    let found = match_agents(query, agents, false).len()
+    if found == 1 { return out }
+    let .Some(name) = auto_name(query) else { return out }
+    let archived = [a.id.clone() for a in match_agents(name, agents, true)]
+    if found > 1 {
+        // Ambiguous and none exact (an exact match wins outright): a new agent is a third choice.
+        if archived.is_empty() {
+            out.push(MentionRow {
+                kind: .CreateNew(name.clone()), handle: query.clone(), label: "Create agent “$name”"
+                description: "or pick one of the $found agents above"
+            })
+        }
+    } else if archived.is_empty() {
+        out.push(MentionRow {
+            kind: .Create(name.clone()), handle: query.clone(), label: "Create captain “$name”"
+            description: "no captain matches @$query: sending creates one"
+        })
+    } else {
+        out.push(MentionRow {
+            handle: query.clone(), label: "@$query (archived)"
+            description: "archived captain ${std.text.join(archived, ", ")}: /agent unarchive ${archived[0]} first"
+            kind: .Archived(archived)
+        })
+    }
+    out
+}
+
+/// Bytes `start..end` of the text become `text`.
+@derive(Eq, Show) pub struct Edit { pub start: u64, pub end: u64, pub text: str }
+
+/// Replace the `@query` before `caret` with `@handle ` (no extra space when one follows).
+pub fn completion(text: str, caret: u64, query: str, handle: str) -> Edit {
+    let spaced = caret < text.len() && std.text.is_whitespace(text.decode_char(caret).c)
+    Edit { start: caret - query.len() - 1, end: caret, text: "@$handle${if spaced { "" } else { " " }}" }
+}
+
+/// The text with code (fenced blocks, backtick spans) and URL-like words blanked, so no `@` in
+/// them is read as a mention (the router's `maskCode` and URL rule). Only scanned for tokens.
+priv fn mask(text: str) -> str {
+    let prose: Vec<str> = []
+    let open: Option<str> = .None
+    for line in text.split("\n") {
+        let marker = fence(line)
+        if open.is_some() { if marker == open { open = .None } } else if marker.is_some() { open = marker } else { prose.push(line.clone()) }
+    }
+    let words = without_spans(std.text.join(prose, "\n")).replace("\n", " ").replace("\t", " ").split(" ")
+    std.text.join([if is_url(w) { "" } else { w.clone() } for w in words], " ")
+}
+
+/// Backtick spans as a space: a run of backticks, no backtick inside, the same run again.
+priv fn without_spans(text: str) -> str {
+    let (out, at) = ("", 0u64)
+    while (try text.find_from("`", at)).ok() is .Some(open) {
+        let inside = helm.text.skip(text, open, { c => c == '`' })
+        out.push(text[at..open])
+        let run: view str = text[open..inside]
+        at = inside
+        if (try text.find_from("`", inside)).ok() is .Some(close) && text.matches_at(close, run) {
+            out.push(" ")
+            at = close + run.len()
+        } else { out.push(run) }
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+priv fn is_url(word: str) -> bool {
+    let w = std.text.lower(word)
+    w.contains("://") || w.contains("www.") || w.contains("mailto:")
+}
+
+/// The names of every complete `@name` mention in the text (the router's `findMentions`): at any
+/// word start, ending at whitespace, `, : ; ! ?`, a closing bracket or quote. A token that runs to
+/// the end of the text is still being typed and not listed.
+priv fn mention_refs(text: str) -> Vec<str> {
+    let masked = mask(text)
+    let refs: Vec<str> = []
+    for (i, c) in masked.char_indices() {
+        if c != '@' || glued(masked[0..i]) { continue }
+        let end = helm.text.skip(masked, i + 1, is_name_char)
+        if end == masked.len() || !is_token(masked[i + 1..end]) { continue }
+        let next = masked.decode_char(end).c
+        if !ends_address(next) && !(next is ')' | ']' | '}' | '"' | '”') { continue }
+        if auto_name(masked[i + 1..end]) is .Some(name) { refs.push(name.clone()) }
+    }
+    refs
+}
+
+/// The address of a message once its token is complete (followed by whitespace or `, : ; ! ?`),
+/// and what sending does with it; `None` while there is none or it is being typed. A leading
+/// `@name` is the address (and may create an agent); without one, the agents mentioned
+/// anywhere are: one agent is a match, several leave it to Orchestrator, unknown names are text.
+pub fn address(text: str, agents: Vec<MentionAgent>) -> Option<Address> {
+    let t = text.trim_start()
+    if !t.starts_with("@") { return mentioned(text, agents) }
+    let end = helm.text.skip(t, 1, { c => !ends_address(c) })
+    if end == t.len() { return .None }
+    if !is_token(t[1..end]) { return mentioned(text, agents) }
+    let name = auto_name(t[1..end])?
+    let found = match_agents(name, agents, false)
+    if found.len() == 1 { return .Some(.Match(found[0].name.clone())) }
+    if found.len() > 1 { return .Some(.Ambiguous { name, ids: [a.id.clone() for a in found] }) }
+    .Some(if match_agents(name, agents, true).is_empty() { .Create(name) } else { .Archived(name) })
+}
+
+/// Mentions anywhere (no leading address): the router's `readMentions`.
+priv fn mentioned(text: str, agents: Vec<MentionAgent>) -> Option<Address> {
+    // Every agent mentioned, by id; the ids of the ones a name fits alone; the names that fit several.
+    let candidates: Map<str, str> = Map.new()
+    let sure: Set<str> = Set.new()
+    let ambiguous: Map<str, Address> = Map.new()
+    for name in mention_refs(text) {
+        let found = match_agents(name, agents, false)
+        for a in found { candidates.insert(a.id.clone(), a.name.clone()) }
+        if found.len() == 1 { sure.insert(found[0].id.clone()) }
+        if found.len() > 1 { ambiguous.insert(std.text.lower(name), .Ambiguous { name: name.clone(), ids: [a.id.clone() for a in found] }) }
+    }
+    if candidates.is_empty() { return .None }
+    if sure.is_empty() && ambiguous.len() == 1 { return .Some(ambiguous.values()[0].clone()) }
+    if candidates.len() == 1 { return .Some(.Match(candidates.values()[0].clone())) }
+    .Some(.Several(candidates.values()))
+}

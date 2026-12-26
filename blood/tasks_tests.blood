@@ -1,0 +1,222 @@
+namespace helm.tasks_tests
+
+fn info(id: str, phase: str, parent: Option<str>) -> helm.protocol.TaskInfo {
+    helm.protocol.TaskInfo { task: helm.protocol.Task { id: id.clone(), agent_id: "board", title: id.clone(), status: "pending", parent: parent.clone() }, phase: phase.clone() }
+}
+
+fn status(id: str, phase: str, status: str) -> helm.protocol.TaskInfo {
+    let t = info(id, phase, .None)
+    t.task.status = status.clone()
+    t
+}
+
+fn done(id: str, phase: str, ended: str) -> helm.protocol.TaskInfo {
+    let t = status(id, phase, phase)
+    t.task.ended_at = .Some(ended.clone())
+    t
+}
+
+fn rows(tasks: Vec<helm.protocol.TaskInfo>) -> Vec<(str, u64)> { [(r.info.task.id.clone(), r.depth) for r in helm.tasks.ordered(tasks.clone())] }
+
+test "orders by number with children under their parent" {
+    assert rows([info("c-12", "ready", .None), info("c-3", "ready", .Some("c-12")), info("c-9", "ready", .None), info("c-10", "ready", .Some("c-3"))])
+        == [("c-9", 0), ("c-12", 0), ("c-3", 1), ("c-10", 2)]
+    // A parent in another group does not hide the child; a parent loop still shows every task.
+    assert rows([info("c-2", "ready", .Some("c-1"))]) == [("c-2", 0)]
+    assert rows([info("c-1", "ready", .Some("c-2")), info("c-2", "ready", .Some("c-1"))]).len() == 2
+    assert helm.tasks.number("helm-9") < helm.tasks.number("helm-10")
+    assert helm.tasks.number("odd") == std.u64.MAX
+}
+
+test "the section's groups, done ones newest first and folded past ten" {
+    let tasks = [
+        done("c-1", "done", "2026-01-01T00:00:00Z"), done("c-2", "cancelled", "2026-03-01T00:00:00Z"), done("c-3", "done", "2026-02-01T00:00:00Z")
+        info("c-4", "blocked", .None), status("c-5", "delivered", "delivered")
+    ].to_vec()
+    let g = helm.tasks.groups(tasks, false)
+    assert helm.tasks.title(tasks) == "Tasks (2 open)"
+    assert [x.title.clone() for x in g] == ["Needs attention (1)", "Blocked (1)", "Done (3)"]
+    assert [r.info.task.id.clone() for r in g[2].rows] == ["c-2", "c-3", "c-1"]
+    assert g[2].toggle is .None
+    for i in 10u64..20 { tasks.push(done("c-$i", "done", "2026-04-01T00:00:00Z")) }
+    let folded = helm.tasks.groups(tasks, false)[2].clone()
+    assert folded.rows.len() == 10 && folded.title == "Done (13)" && folded.toggle == .Some("Show all 13")
+    let all = helm.tasks.groups(tasks, true)[2].clone()
+    assert all.rows.len() == 13 && all.toggle == .Some("Show fewer")
+}
+
+test "the counts line names what is open" {
+    let counts: Map<str, u32> = Map.new()
+    assert helm.tasks.counts_line(counts) is .None
+    for (phase, n) in [("running", 2u32), ("reported", 1), ("needs_input", 1), ("blocked", 4), ("done", 9)] { counts.insert(phase.clone(), n) }
+    assert helm.tasks.counts_line(counts) == .Some("2 running · 2 to check · 4 blocked")
+}
+
+fn labels(buttons: Vec<helm.tasks.Button>) -> Vec<str> { [b.label.clone() for b in buttons] }
+
+test "what a row and the sheet offer" {
+    let reported = status("b-3", "reported", "active")
+    let running = status("b-4", "running", "active")
+    let ready = info("b-5", "ready", .None)
+    let blocked = info("b-6", "blocked", .None)
+    let finished = status("b-2", "done", "done")
+    let dropped = status("b-1", "cancelled", "cancelled")
+    let delivered = status("b-9", "delivered", "delivered")
+    for (t, row, sheet) in [
+        (reported.clone(), ["Mark done"].to_vec(), ["Open crew", "Cancel task", "Mark done"].to_vec())
+        (ready.clone(), ["Start"], ["Cancel task", "Mark done", "Start"])
+        (blocked.clone(), [], ["Cancel task", "Mark done", "Start anyway"])
+        (finished, ["Reopen"], ["Reopen"])
+        (dropped.clone(), ["Reopen"], ["Reopen"])
+        (delivered.clone(), ["Accept", "Request changes…"], [])
+    ] {
+        assert labels(helm.tasks.row_buttons(t, false, false)) == row
+        assert labels(helm.tasks.sheet_buttons(t, false, false, false)) == sheet
+    }
+    // While its form is open the row does not offer it again.
+    assert helm.tasks.row_buttons(reported, false, true).is_empty()
+    // A cancelled one that ran is not put back: helmd refuses it.
+    dropped.task.started_at = .Some("2026-01-01T00:00:00Z")
+    assert !helm.tasks.can_reopen(dropped)
+    assert labels(helm.tasks.row_buttons(ready, true, false)) == ["Starting…"]
+    // The second press of Cancel says what it does.
+    assert helm.tasks.sheet_buttons(running, false, false, true)[1].label == "Cancel b-4 and stop its crew thread?"
+    assert helm.tasks.sheet_buttons(blocked, false, false, true)[0].label == "Cancel b-6?"
+    assert helm.tasks.done_button(running, false).label == "Stop and mark done"
+    assert helm.tasks.done_button(running, true).label == "Marking done…"
+    assert helm.tasks.done_button(delivered, false).label == "Mark done"
+}
+
+test "Mark done sends the outcome and closes the form" {
+    let s = helm.tasks.Tasks {}
+    let t = status("board-3", "reported", "active")
+    s.open_done("board", "board-3", .Some("\n## Done: waits for the iframe's load event; CI green 3×.\n\nMore."))
+    assert s.outcome == "Done: waits for the iframe's load event; CI green 3×."
+    assert s.act(.Done, t, true) is .Some(r)
+        && r.method == "task.update" && r.params == r#"{"taskId":"board-3","status":"done","outcome":"Done: waits for the iframe's load event; CI green 3×."}"#
+    // Once at a time.
+    assert s.act(.Done, t, true) is .None
+    s.answered(.Done, "board-3", .None)
+    assert s.done is .None && s.outcome == "" && s.busy.is_empty()
+}
+
+test "an empty outcome is left out, and a refusal keeps the form" {
+    let s = helm.tasks.Tasks {}
+    let t = status("board-3", "reported", "active")
+    s.open_done("board", "board-3", .None)
+    s.outcome = "  "
+    assert s.act(.Done, t, true) is .Some(r) && r.params == r#"{"taskId":"board-3","status":"done"}"#
+    s.answered(.Done, "board-3", .Some(helm.request.Failure { code: -32001, message: "task board-3 is cancelled" }))
+    assert s.error_on("board-3") == .Some("task board-3 is cancelled") && s.error_on("board-4") is .None
+    assert helm.tasks.at(s.done, "board-3")
+}
+
+test "each action's call" {
+    let s = helm.tasks.Tasks {}
+    let dropped = status("board-1", "cancelled", "cancelled")
+    for (action, t, method, params) in [
+        (helm.tasks.Action.Start, info("board-5", "ready", .None), "thread.start", r#"{"agentId":"board","taskId":"board-5","force":false}"#)
+        (.Start, info("board-6", "blocked", .None), "thread.start", r#"{"agentId":"board","taskId":"board-6","force":true}"#)
+        (.Reopen, dropped.clone(), "task.update", r#"{"taskId":"board-1","status":"pending"}"#)
+        (.Reopen, status("board-2", "done", "done"), "task.reopen", r#"{"taskId":"board-2"}"#)
+        (.Accept, status("board-9", "delivered", "delivered"), "task.accept", r#"{"taskId":"board-9"}"#)
+        (.Cancel, status("board-4", "running", "active"), "task.update", r#"{"taskId":"board-4","status":"cancelled"}"#)
+    ] {
+        assert s.act(action, t, true) is .Some(r) && r.method == method && r.params == params
+    }
+    // Offline: it says so, and the task is not stuck busy.
+    let offline = helm.tasks.Tasks {}
+    assert offline.act(.Accept, dropped, false) is .None
+    assert offline.error_on("board-1") == .Some("not connected to helmd") && offline.busy.is_empty()
+}
+
+test "a delivered task is sent back with what to change" {
+    let s = helm.tasks.Tasks {}
+    let t = status("board-9", "delivered", "delivered")
+    s.open_changes("board", "board-9")
+    assert s.act(.Changes, t, true) is .None && s.busy.is_empty()
+    s.changes_text = " cut the intro "
+    assert s.act(.Changes, t, true) is .Some(r) && r.method == "task.requestChanges" && r.params == r#"{"taskId":"board-9","text":"cut the intro"}"#
+    s.answered(.Changes, "board-9", .None)
+    assert s.changes is .None && s.changes_text == ""
+}
+
+test "a finished call closes only its own task's sheet" {
+    let s = helm.tasks.Tasks {}
+    let t = info("board-5", "ready", .None)
+    s.open_sheet("board", "board-5")
+    assert s.act(.Start, t, true).is_some()
+    s.open_sheet("board", "board-6")
+    s.answered(.Start, "board-5", .None)
+    assert helm.tasks.at(s.sheet, "board-6")
+    s.open_done("board", "board-6", .None)
+    s.close_sheet()
+    assert s.sheet is .None && s.done is .None
+}
+
+test "a list reads once more after a burst, and an older helmd has none" {
+    let s = helm.tasks.Tasks {}
+    assert s.load("board") is .Some(r) && r.params == r#"{"agentId":"board","includeDone":true}"#
+    assert s.load("board") is .None && s.load("board") is .None
+    assert s.loaded("board", .Ok(helm.protocol.TaskListResult { tasks: [info("board-1", "ready", .None)] })).is_some()
+    assert s.find("board", "board-1").is_some() && s.find("board", "board-2") is .None
+    assert s.loaded("board", .Err(helm.request.Failure { code: 5, message: "x" })) is .None
+    assert s.by_agent.contains("board")
+    assert s.load("board").is_some()
+    s.loaded("board", .Err(helm.request.Failure { code: helm.request.METHOD_NOT_FOUND, message: "x" }))
+    assert !s.by_agent.contains("board")
+}
+
+test "what a row and the sheet say" {
+    let t = std.json.decode<helm.protocol.TaskInfo>(r#"{
+        "phase": "blocked", "waitingOn": ["board-1", "board-2"], "dependents": ["board-8"], "thread": { "state": "idle", "branch": "helm/board-7", "error": " " },
+        "task": { "id": "board-7", "agentId": "board", "title": "Move every checkout test to the new page object helpers", "status": "pending", "kind": "coding",
+                  "blockedBy": ["board-1", "board-2"], "parent": "board-0", "outcome": "Half of them", "createdBy": "user",
+                  "model": { "provider": "anthropic", "id": "claude-opus-5-5" },
+                  "run": { "model": { "id": "claude-sonnet-5-5" }, "turns": 12, "costUsd": 1.841 } }
+    }"#)?
+    let r = helm.tasks.row_text(t)
+    assert r.notes == ["coding", "claude-opus-5-5"] && r.after == ["board-1", "board-2"] && r.branch == .Some("helm/board-7")
+    assert r.dependents == .Some("1 waiting on it") && r.line == .Some("Half of them")
+    let s = helm.tasks.sheet_text(t)
+    assert s.heading == "Move every checkout test to the new page object…" && s.title.is_some()
+    assert s.facts == "board-7 · blocked · coding · claude-opus-5-5 · ran on claude-sonnet-5-5, 12 turns, $$1.84 · added by you"
+    assert s.links == [("Blocked by", ["board-1", "board-2"].to_vec()), ("Blocks", ["board-8"]), ("Part of", ["board-0"])]
+    assert s.outcome == .Some("Outcome: Half of them")
+    assert s.waiting == .Some("Waiting on board-1, board-2. It becomes ready when they are done.")
+    assert helm.tasks.chip_help("board-3", .Some(status("board-3", "needs_input", "active"))) == "board-3 · needs input · board-3"
+    assert helm.tasks.chip_help("gone-1", .None) == "gone-1"
+    assert helm.tasks.phase_label("delivered") == "waiting for you to accept"
+    // An open task shows what its thread waits for before an older outcome; a finished one its outcome.
+    t.thread = .Some(helm.protocol.TaskThreadInfo { r#needs: .Some("A key") })
+    assert helm.tasks.row_text(t).line == .Some("A key")
+    t.phase = "done"
+    assert helm.tasks.row_text(t).line == .Some("Half of them")
+}
+
+fn artifact(id: str, thread: str) -> helm.protocol.Artifact {
+    helm.protocol.Artifact { id: id.clone(), agent_id: "board", versions: [helm.protocol.ArtifactVersion { thread_id: thread.clone() }] }
+}
+
+test "a delivered task the user was asked about has no row, a lone video does" {
+    let s = helm.tasks.Tasks {}
+    s.by_agent.insert("board", [status("board-9", "delivered", "delivered"), status("board-10", "delivered", "delivered"), status("board-11", "delivered", "delivered")])
+    let artifacts = [artifact("walkthrough", "board-9"), artifact("design-board-10", "board-10"), artifact("design-board-11", "board-11")].to_vec()
+    let board = std.json.decode<helm.protocol.AgentDigest>(r#"{ "agentId": "board", "name": "Board", "state": "active", "taskCounts": { "delivered": 3 }, "digest": { "needsYou": [
+        { "id": "a", "text": "4 of 4 decisions open", "threadId": "board-10" },
+        { "id": "b", "text": "2 of 2 decisions open", "link": "helm://artifact/board/design-board-11?v=2#d1", "parkedAt": "2026-11-24T18:00:00Z" }
+    ] } }"#)?
+    let shown = [d.info.task.id.clone() for d in s.delivered([board.clone()], artifacts)]
+    assert shown == ["board-9"]
+    assert s.delivered_shown(board, artifacts) == 1
+    // Resolved items are gone: without helmd's mark the task shows again, with it never.
+    board.digest.needs_you = []
+    assert s.delivered([board.clone()], artifacts).len() == 3
+    let tasks = s.of("board")
+    tasks[1].task.covered_by_needs_you = true
+    s.by_agent.insert("board", tasks)
+    assert [d.info.task.id.clone() for d in s.delivered([board.clone()], artifacts)] == ["board-9", "board-11"]
+    // Not loaded yet: the digest's own count.
+    assert helm.tasks.Tasks {}.delivered_shown(board, artifacts) == 3
+    assert s.delivered_by(artifacts[0]) is .Some(t) && t.task.id == "board-9"
+}

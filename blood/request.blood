@@ -1,0 +1,31 @@
+/// A call to helmd as a value: the state in each module returns the ones it wants made, and is told
+/// what came of them, so its rules are tested without a connection.
+/// Whoever owns the connection sends them (`app/src/client.rs`, `App::call`).
+namespace helm.request
+
+@derive(Eq, Show) pub struct Request {
+    pub method: str
+    /// The params as JSON.
+    pub params: str
+}
+
+pub fn Request.new(method: str, params: Vec<(str, std.json.Value)>) -> Request {
+    Request { method: method.clone(), params: object(params).encode() }
+}
+
+pub fn object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let o = std.json.object()
+    for f in fields { o.push(f.0, f.1) }
+    o.finish()
+}
+
+/// Why a call failed (`src/protocol/errors.ts`).
+@derive(Eq, Show) pub struct Failure { pub code: i64, pub message: str }
+
+pub const OFFLINE: i64 = -1
+pub const METHOD_NOT_FOUND: i64 = -32601
+/// A method this helmd declares but has no handler for.
+pub const NOT_IMPLEMENTED: i64 = -32000
+
+/// This helmd is older than the app and does not know the method.
+pub fn Failure.unknown_method(f: Failure) -> bool { f.code == METHOD_NOT_FOUND || f.code == NOT_IMPLEMENTED }

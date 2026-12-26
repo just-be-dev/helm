@@ -1,0 +1,36 @@
+namespace helm.purpose_tests
+
+test "editing starts from the purpose, and a placeholder starts empty" {
+    assert helm.purpose.start("board", "The shop.").text == "The shop."
+    assert helm.purpose.start("board", "Created on demand when the user wrote to \"warp\", which did not exist yet.").text == ""
+}
+
+test "a save skips blank and unchanged" {
+    assert helm.purpose.save_request("board", "  New one \n", "Old") is .Some(r)
+        && r.method == "agent.update" && r.params == r#"{"agentId":"board","patch":{"purpose":"New one"}}"#
+    assert helm.purpose.save_request("board", "  ", "Old") is .None
+    assert helm.purpose.save_request("board", "Old ", "Old") is .None
+}
+
+test "a save closes on the reply, a failed one stays with why" {
+    let edit = Option.Some(helm.purpose.Edit { agent_id: "board", text: " Everything checkout. " })
+    assert helm.purpose.save(mut edit, "The shop.").is_some()
+    assert edit is .Some(e) && e.saving
+    assert helm.purpose.save(mut edit, "The shop.") is .None
+    helm.purpose.saved(mut edit, "board", .Some(helm.request.Failure { code: -1, message: "nope" }))
+    assert edit is .Some(e) && !e.saving && e.error == .Some("nope")
+    // An editor on another agent is not closed by this reply.
+    helm.purpose.saved(mut edit, "docs", .None)
+    assert edit.is_some()
+    helm.purpose.saved(mut edit, "board", .None)
+    assert edit is .None
+}
+
+test "a blank purpose is refused and an unchanged one just closes" {
+    let edit = Option.Some(helm.purpose.Edit { agent_id: "board", text: "   " })
+    assert helm.purpose.save(mut edit, "The shop.") is .None
+    assert edit is .Some(e) && e.error == .Some("A purpose can't be empty.") && !e.saving
+    edit = .Some(helm.purpose.start("board", "The shop."))
+    assert helm.purpose.save(mut edit, "The shop.") is .None
+    assert edit is .None
+}

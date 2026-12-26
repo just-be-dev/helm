@@ -1,0 +1,99 @@
+namespace helm.attach_tests
+
+/// A PNG's start: its signature and a 2×3 header, then `pad` bytes.
+fn png(pad: u64) -> Vec<u8> {
+    let out: Vec<u8> = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 2, 0, 0, 0, 3, 8, 6, 0, 0, 0]
+    out.resize_u8(out.len() + pad, 0)
+    out
+}
+
+fn names(items: Vec<helm.attach.Attachment>) -> str { std.text.join([a.name.clone() for a in items], " ") }
+
+test "sniffs the types helmd takes" {
+    assert helm.attach.sniff(png(0)) == .Some("image/png")
+    assert helm.attach.sniff([0xffu8, 0xd8, 0xff, 0xe0]) == .Some("image/jpeg")
+    for (text, mime) in [("GIF89a....", "image/gif"), ("RIFF....WEBPVP8L", "image/webp")] { assert helm.attach.sniff(std.bytes.of_str(text)) == .Some(mime.clone()) }
+    assert helm.attach.sniff(std.bytes.of_str("hello")) is .None
+}
+
+test "adds, removes and takes images" {
+    let a = helm.attach.Attachments {}
+    assert a.add("one.png", png(0)) && a.add("two.png", png(1))
+    a.remove(a.items[0].key)
+    let sent = helm.attach.uploads(a.items)
+    assert sent.len() == 1 && std.json.encode(sent[0]).starts_with(r#"{"mimeType":"image/png","data":"iVBORw0KGgoAAAAN"#)
+    let taken = a.take()
+    assert a.items.is_empty()
+    assert a.add("three.png", png(3))
+    a.restore(taken)
+    assert names(a.items) == "two.png three.png"
+}
+
+test "refuses what helmd would" {
+    let a = helm.attach.Attachments {}
+    assert !a.add("notes.txt", std.bytes.of_str("plain text"))
+    assert a.error == .Some("notes.txt is not a PNG, JPEG, GIF or WebP image")
+    for _i in 0..helm.attach.MAX_IMAGES { assert a.add("x.png", png(0)) }
+    assert a.error is .None
+    assert !a.add("nine.png", png(0)) && a.error == .Some("A message can carry 8 images at most")
+    assert a.items.len() == helm.attach.MAX_IMAGES
+
+    let big = helm.attach.Attachments {}
+    assert !big.add("big.png", png(helm.attach.MAX_IMAGE_BYTES)) && big.error == .Some("big.png is 10.0 MB; an image can have 10 MB at most")
+    assert big.add("a.png", png(helm.attach.MAX_IMAGE_BYTES - 64)) && big.add("b.png", png(helm.attach.MAX_IMAGE_BYTES - 64))
+    assert !big.add("c.png", png(helm.attach.MAX_IMAGE_BYTES - 64)) && big.error == .Some("The images would pass 24 MB together")
+    assert helm.attach.size_label(340 * 1024) == "340 KB" && helm.attach.size_label(1) == "1 KB"
+}
+
+test "a file is checked by its name, then read" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/shot.PNG", image.png_encode(image.Image { w: 2, h: 3, pixels: Vec.filled(24, 9) })?)?
+        std.sys.Fs.write("/notes.md", std.bytes.of_str("# hi"))?
+        let a = helm.attach.Attachments {}
+        assert a.add_file("/shot.PNG") && names(a.items) == "shot.PNG"
+        assert a.items[0].size == .Some((2, 3))
+        assert !a.add_file("/notes.md") && a.error == .Some("notes.md is not a PNG, JPEG, GIF or WebP image")
+        assert !a.add_file("/gone.png") && a.error == .Some("Could not read gone.png: there is no such file")
+        assert a.items.len() == 1
+    }
+}
+
+test "names of converted photos" {
+    assert helm.attach.needs_conversion("/a/IMG_1.HEIC") && helm.attach.needs_conversion("a.heif") && !helm.attach.needs_conversion("a.jpg")
+    assert helm.attach.converted_name("/a/IMG_1.HEIC") == "IMG_1.jpg" && helm.attach.converted_name("/a/b.c.heic") == "b.c.jpg"
+}
+
+/// A real HEIC (made by `sips`) converts to an upright JPEG scaled to 2048 on the long side.
+@target(os: "macos")
+test "a HEIC photo converts to a scaled JPEG" {
+    provide { std.sys.Host } {
+        let pixels: Vec<u8> = []
+        for _y in 0..1000 { for x in 0..3000 { pixels.push_bytes(if x < 1500 { [255u8, 0, 0, 255] } else { [0u8, 0, 255, 255] }) } }
+        let dir = std.r#test.TempDir.with_prefix("helm-heic")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (jpg, heic, bad) = (dir.join("src.jpg")?, dir.join("IMG_1.HEIC")?, dir.join("bad.heic")?)
+        std.sys.Fs.write(jpg, image.jpeg_encode(image.Image { w: 3000, h: 1000, pixels }, 90)?)?
+        let sips = std.sys.command("sips")
+        for a in ["-s", "format", "heic", jpg.clone(), "--out", heic.clone()] { std.sys.arg(mut sips, a) }
+        let _ = std.sys.Process.run(sips)?
+        let .Ok(converted) = helm.attach.convert_heic(heic) else { assert false; return }
+        let p = helm.image_load.decode(converted, 8192)?
+        assert p.w == 2048 && p.h is 682 | 683
+        let all = helm.attach.Attachments {}
+        assert all.add(helm.attach.converted_name(heic), converted)
+        // Not an image: the error, not a silent drop.
+        std.sys.Fs.write(bad, std.bytes.of_str("nope"))?
+        assert helm.attach.convert_heic(bad) is .Err(e) && e.starts_with("Could not convert bad.heic")
+    }
+}
+
+test "stored images stay in the store" {
+    let id = std.text.repeat("a", 64)
+    assert helm.attach.stored_path("/h/attachments", helm.protocol.ImageRef { id: id.clone(), mime_type: "image/jpeg" }) == .Some("/h/attachments/$id.jpg")
+    assert helm.attach.stored_path("/h/attachments", helm.protocol.ImageRef { id: "../../etc/passwd", mime_type: "image/png" }) is .None
+}
+
+test "describes an image" {
+    assert helm.attach.describe(.Some("a.png"), .Some((1280, 720))) == "a.png · 1280×720"
+    assert helm.attach.describe(.None, .None) == "image"
+}

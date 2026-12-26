@@ -1,0 +1,626 @@
+/// Costs: what the spend went to (`usage.summary`), opened from the cost counter at the foot of the
+/// sidebar. A range picker, the total, a bar per day (per hour for today), the split by role and by
+/// model, and the top agents and threads; a thread opens in the inspector, an agent opens its pane.
+///
+/// Spend is split by how it is paid for: calls on a subscription login (Claude Pro/Max) are priced
+/// at API rates ("API-equivalent", not a bill), calls on an API key are real spend. What Claude took
+/// past the plan's limits (extra usage, credits) has its own card and is never added in. A card per
+/// subscription login shows how much of its 5-hour and weekly allowance is left (`usage.limits`).
+///
+/// helmd reads the numbers out of every Pi session file (threads and Orchestrator) into its usage
+/// ledger, so archived threads and Orchestrator count; the router's classifier reports no cost.
+///
+/// Ported from `app/src/costs.rs`: the state, and what every card, bar and table says as plain
+/// values. Its pane (cards, chart, tables, pickers) is still to be drawn.
+namespace helm.costs
+
+/// The ranges `usage.summary` takes, with their labels.
+pub const RANGES: [(str, str); 4] = [("today", "Today"), ("7d", "7 days"), ("30d", "30 days"), ("all", "All time")]
+/// Threads the view asks for.
+const TOP_THREADS: u64 = 25
+
+// ---------------------------------------------------------------- state
+
+@derive(Eq, Show) pub struct Sort { pub column: str = "cost", pub descending: bool = true }
+
+/// What a load asked for: an answer to another range or profile than the picked one is dropped.
+@derive(Eq, Show) pub struct Asked { pub range: u64, pub profile: Option<str> }
+
+pub struct Costs {
+    /// Index into `RANGES`.
+    pub range: u64 = 1
+    /// The profile the view is narrowed to (`usage.summary`'s `profileId`); none for all.
+    pub profile: Option<str> = .None
+    pub profile_open: bool = false
+    pub result: Option<helm.protocol.UsageSummaryResult> = .None
+    pub error: Option<str> = .None
+    /// The load on its way.
+    pub asked: Option<Asked> = .None
+    /// Another load was asked for while one ran.
+    pub again: bool = false
+    pub threads: Sort = Sort {}
+    pub agents: Sort = Sort {}
+    /// Rows of `result.by_thread` and `by_agent` in the tables' order.
+    pub thread_order: Vec<u64> = []
+    pub agent_order: Vec<u64> = []
+}
+
+/// Ask for the picked range and profile, once at a time.
+pub fn Costs.load(mut c: Costs) -> Option<helm.request.Request> {
+    if c.asked.is_some() { c.again = true; return .None }
+    c.asked = .Some(Asked { range: c.range, profile: c.profile.clone() })
+    let params: Vec<(str, std.json.Value)> = [("range", .Str(RANGES[c.range].0)), ("topThreads", std.json.Value.from_u64(TOP_THREADS))]
+    if c.profile is .Some(p) { params.push(("profileId", .Str(p.clone()))) }
+    .Some(.new("usage.summary", params))
+}
+
+/// The load answered. Returns the next one, when the pick changed meanwhile.
+pub fn Costs.loaded(mut c: Costs, reply: Result<helm.protocol.UsageSummaryResult, helm.request.Failure>) -> Option<helm.request.Request> {
+    let current = c.asked == .Some(Asked { range: c.range, profile: c.profile.clone() })
+    c.asked = .None
+    match reply {
+        .Ok(r) => if current { c.apply(r) }
+        .Err(e) => c.error = keep_error(e)
+    }
+    let more = c.again || !current
+    c.again = false
+    if more { c.load() } else { .None }
+}
+
+/// Take a new summary and keep the tables' sorts.
+pub fn Costs.apply(mut c: Costs, r: helm.protocol.UsageSummaryResult) {
+    c.thread_order = sort_threads(r.by_thread, r.by_agent, c.threads)
+    c.agent_order = sort_agents(r.by_agent, c.agents)
+    c.result = .Some(r.clone())
+    c.error = .None
+}
+
+/// Narrow the view to one profile (none: all of them).
+pub fn Costs.pick_profile(mut c: Costs, profile: Option<str>) -> Option<helm.request.Request> {
+    c.profile_open = false
+    if profile == c.profile { return .None }
+    c.profile = profile.clone()
+    c.result = .None
+    c.load()
+}
+
+pub fn Costs.pick_range(mut c: Costs, i: u64) -> Option<helm.request.Request> {
+    if i >= 4 || i == c.range { return .None }
+    c.range = i
+    c.result = .None
+    c.load()
+}
+
+pub fn Costs.sort_threads(mut c: Costs, by: Sort) {
+    if c.result is .Some(r) { c.thread_order = sort_threads(r.by_thread, r.by_agent, by) }
+    c.threads = by.clone()
+}
+
+pub fn Costs.sort_agents(mut c: Costs, by: Sort) {
+    if c.result is .Some(r) { c.agent_order = sort_agents(r.by_agent, by) }
+    c.agents = by.clone()
+}
+
+fn cmp_f64(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+fn by_totals(a: helm.protocol.UsageTotals, b: helm.protocol.UsageTotals, column: str) -> Ordering {
+    match column {
+        "calls" => a.calls.cmp(b.calls)
+        "cache" => cmp_f64(cache_share(a), cache_share(b))
+        _ => cmp_f64(a.cost_usd, b.cost_usd)
+    }
+}
+
+/// The order of `n` rows under `cmp`; ties keep helmd's order.
+fn order(n: u64, descending: bool, cmp: (u64, u64) -> Ordering) -> Vec<u64> {
+    let out: Vec<u64> = [i for i in 0..n]
+    out.sort_by { a, b => if descending { cmp(b, a) } else { cmp(a, b) } }
+    out
+}
+
+/// Text columns sort as they read, whatever their case; `agents` names the captains.
+pub fn sort_threads(rows: Vec<helm.protocol.UsageByThread>, agents: Vec<helm.protocol.UsageByAgent>, by: Sort) -> Vec<u64> {
+    order(rows.len(), by.descending) { a, b =>
+        let x = rows[a]
+        let y = rows[b]
+        match by.column {
+            "cost" | "calls" | "cache" => by_totals(x.totals, y.totals, by.column)
+            column => std.text.cmp(std.text.lower(thread_cell(x, column, agents)), std.text.lower(thread_cell(y, column, agents)))
+        }
+    }
+}
+
+pub fn sort_agents(rows: Vec<helm.protocol.UsageByAgent>, by: Sort) -> Vec<u64> {
+    order(rows.len(), by.descending) { a, b =>
+        let x = rows[a]
+        let y = rows[b]
+        if by.column == "agent" { std.text.cmp(std.text.lower(agent_title(x)), std.text.lower(agent_title(y))) } else { by_totals(x.totals, y.totals, by.column) }
+    }
+}
+
+/// An error worth showing; being offline is not one (the view says "Connecting to helmd…").
+pub fn keep_error(e: helm.request.Failure) -> Option<str> {
+    if e.code == helm.request.OFFLINE { return .None }
+    if !e.unknown_method() { return .Some(e.message.clone()) }
+    .Some("this helmd is older than the app and has no cost analysis: it picks it up on its next restart (helm daemon restart --when-idle)")
+}
+
+/// The line above or in place of the numbers, if any: how the read is doing.
+pub fn Costs.status(c: Costs, connected: bool) -> Option<str> {
+    match (c.result.is_some(), connected) {
+        (true, true) => .None
+        (true, false) => .Some("Not connected to helmd.")
+        (false, true) => if c.error.is_some() { .None } else { .Some("Reading usage…") }
+        (false, false) => .Some("Connecting to helmd…")
+    }
+}
+
+/// The profiles to narrow to, as (id, name): the known ones, plus the picked one if it is gone.
+pub fn profile_options(known: Vec<helm.protocol.ProfileInfo>, picked: Option<str>) -> Vec<(str, str)> {
+    let out = [(p.id.clone(), p.name.clone()) for p in known]
+    if picked is .Some(id) && !known.any({ p => p.id == id }) { out.push((id.clone(), id.clone())) }
+    out
+}
+
+/// The dropdown's first option, which narrows to nothing.
+pub const ALL_PROFILES: str = "All profiles"
+
+/// The dropdown shows once there is more than one profile, or one is picked.
+pub fn offers_profiles(options: Vec<(str, str)>, picked: Option<str>) -> bool { options.len() > 1 || picked.is_some() }
+
+// ---------------------------------------------------------------- numbers
+
+/// "624k", "1.1M", "206M", "1.2B".
+pub fn tokens(n: u64) -> str {
+    let f = n.to_f64()
+    if n >= 1_000_000_000 { return "${helm.text.fixed(f / 1e9, 1)}B" }
+    if n >= 1_000_000 { return "${helm.text.fixed(f / 1e6, if n >= 100_000_000 { 0 } else { 1 })}M" }
+    if n >= 1_000 { "${helm.text.fixed(f / 1e3, 0)}k" } else { "$n" }
+}
+
+/// "79%", "<1%", "" for nothing.
+pub fn percent(part: f64, whole: f64) -> str {
+    if whole <= 0.0 || part <= 0.0 { return "" }
+    if part / whole < 0.01 { "<1%" } else { whole_percent(part / whole) }
+}
+
+fn whole_percent(share: f64) -> str { "${helm.text.fixed(share * 100.0, 0)}%" }
+
+fn calls(n: u64) -> str { "${helm.text.group_digits(n)} ${if n == 1 { "call" } else { "calls" }}" }
+
+/// Calls that report no tokens and no cost (the router classifier): show "—", not "$0".
+pub fn no_cost_data(t: helm.protocol.UsageTotals) -> bool {
+    t.calls > 0 && t.cost_usd == 0.0 && t.input_tokens + t.output_tokens + t.cache_read_tokens == 0
+}
+
+/// Share of prompt tokens read from the cache.
+pub fn cache_share(t: helm.protocol.UsageTotals) -> f64 {
+    let prompt = t.input_tokens + t.cache_read_tokens + t.cache_write_tokens
+    if prompt == 0 { 0.0 } else { t.cache_read_tokens.to_f64() / prompt.to_f64() }
+}
+
+/// "Nov 24" from "2026-11-24"; "14:00" from "2026-11-24T14".
+pub fn point_label(start: str) -> str {
+    let parts = start.split("T")
+    if parts.len() > 1 { "${parts[1]}:00" } else { helm.time.month_day(start) ?? start.clone() }
+}
+
+// ---------------------------------------------------------------- names
+
+/// What a billing mode is, in words: its name and what it means.
+pub fn billing_words(mode: str) -> (str, str) {
+    match mode {
+        "subscription" => ("subscription login", "API-equivalent, not a bill")
+        "api" => ("API key", "billed at API rates")
+        _ => ("other", "key from the environment or unknown")
+    }
+}
+
+/// "Claude · you@example.com" (or "ChatGPT") and "profile Main · pi-sub-anthropic".
+pub fn login_title(l: helm.protocol.SubscriptionLimits) -> (str, str) {
+    let name = helm.allowance.service_name(l)
+    let who = if l.account is .Some(a) { "$name · $a" } else { name }
+    (who, "profile ${l.profile_name ?? l.profile_id.clone()} · ${l.provider}")
+}
+
+/// "claude-opus-5-5" from "anthropic/claude-opus-5-5".
+pub fn short_model(model: str) -> str {
+    let parts = model.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// "opus-5-6" from "anthropic/claude-opus-5-6", for the narrow model column: nearly every model is a
+/// Claude, so the prefix goes; other models keep their short id ("gpt-5").
+pub fn model_column(model: str) -> str {
+    let short = short_model(model)
+    std.text.strip_prefix(short, "claude-") ?? short
+}
+
+/// A role's display name (the role id stays as helmd sends it; "bridge" is the Orchestrator's in a
+/// helmd from before the rename).
+pub fn role_name(role: str) -> str {
+    match role {
+        "dispatch" | "bridge" => "admiral"
+        "agent" => "captain"
+        "thread" => "crew"
+        _ => role.clone()
+    }
+}
+
+/// What a role means, in a few words.
+pub fn role_blurb(role: str) -> str {
+    match role {
+        "dispatch" | "bridge" => "orchestration agent"
+        "agent" => "captains' own turns"
+        "thread" => "crew threads"
+        "compaction" => "context summaries"
+        "summary" => "recent-work summaries"
+        "classifier" => "router classifier (no cost data)"
+        "activity" => "activity summaries"
+        _ => ""
+    }
+}
+
+/// A role's palette slot; none is faint.
+fn role_hue(role: str) -> Option<u64> {
+    match role {
+        "dispatch" | "bridge" => .Some(0)
+        "agent" => .Some(1)
+        "thread" => .Some(2)
+        "compaction" => .Some(3)
+        "summary" => .Some(4)
+        "activity" => .Some(5)
+        _ => .None
+    }
+}
+
+// ---------------------------------------------------------------- headline
+
+/// A figure with its name and, on hover, what it means.
+@derive(Eq, Show) pub struct Stat { pub name: str, pub value: str, pub help: str }
+
+pub struct Headline {
+    /// "$93.57"
+    pub total: str
+    /// "last 7 days", "today", "all time"
+    pub range: str
+    /// "1,480 model calls · since Nov 24"
+    pub sub: str
+    /// "$0.40 billed at API rates", "$4.87 on a subscription login (API-equivalent)"; empty when
+    /// helmd did not split them.
+    pub billing: Vec<Stat> = []
+    pub tokens: Vec<Stat>
+}
+
+pub fn headline(r: helm.protocol.UsageSummaryResult, range: u64, offset: i64) -> Headline {
+    let t = r.total
+    let label = RANGES[range].1
+    let sub = "${helm.text.group_digits(t.calls)} model ${if t.calls == 1 { "call" } else { "calls" }}"
+    if (if r.since.is_some() { r.since } else { r.first_at }) is .Some(at) {
+        sub.push(" · since ${point_label((helm.time.local(at, offset) ?? at).split("T")[0])}")
+    }
+    Headline {
+        total: helm.text.usd(t.cost_usd), sub, billing: billing_line(r)
+        range: if RANGES[range].0 is "today" | "all" { std.text.lower(label) } else { "last $label" }
+        tokens: [
+            Stat { name: "input", value: tokens(t.input_tokens), help: "Uncached input tokens" }
+            Stat { name: "output", value: tokens(t.output_tokens), help: "Output tokens" }
+            Stat { name: "cache read", value: tokens(t.cache_read_tokens), help: "Prompt tokens read from the cache (about a tenth of the input price)" }
+            Stat { name: "cache write", value: tokens(t.cache_write_tokens), help: "Prompt tokens written to the cache" }
+            Stat { name: "of the prompt from cache", value: whole_percent(r.cache_read_share), help: "Cache reads / (input + cache reads + cache writes): caching is what keeps long crew threads cheap" }
+        ]
+    }
+}
+
+fn billed(r: helm.protocol.UsageSummaryResult, mode: str) -> f64 { if r.billing(mode) is .Some(t) { t.cost_usd } else { 0.0 } }
+
+fn billing_line(r: helm.protocol.UsageSummaryResult) -> Vec<Stat> {
+    if r.by_billing.is_empty() || r.total.cost_usd <= 0.0 { return [] }
+    let out = [
+        Stat { name: "billed at API rates", value: helm.text.usd(billed(r, "api")), help: "Calls on an API key: real spend" }
+        Stat { name: "on a subscription login (API-equivalent)", value: helm.text.usd(billed(r, "subscription")), help: "Calls on a subscription login (Claude Pro/Max), priced at API rates. Not a bill: whether a call drew on the plan or on extra usage is not known" }
+    ]
+    if billed(r, "other") > 0.0 { out.push(Stat { name: "other", value: helm.text.usd(billed(r, "other")), help: "Calls whose credential Helm cannot tell (a key from the environment)" }) }
+    out
+}
+
+// ---------------------------------------------------------------- the trend
+
+/// One bar of the chart.
+@derive(Eq, Show) pub struct Bar {
+    /// The point's start, its key.
+    pub start: str
+    /// 0 to 1 of the chart's height.
+    pub height: f64
+    /// "Nov 24: $4.50 · 12 calls"
+    pub tip: str
+    /// Under the bar; "" for most of them.
+    pub label: str
+}
+
+pub struct Trend {
+    /// "By day", "By hour"
+    pub title: str
+    /// "peak $12.40 on Nov 24"
+    pub peak: Option<str> = .None
+    pub bars: Vec<Bar> = []
+}
+
+pub fn trend(r: helm.protocol.UsageSummaryResult) -> Trend {
+    let out = Trend { title: if r.trend_unit == "hour" { "By hour" } else { "By day" } }
+    let max = 0.0f64
+    for p in r.trend {
+        if p.cost_usd <= 0.0 || p.cost_usd < max { continue }
+        max = p.cost_usd
+        out.peak = .Some("peak ${helm.text.usd(max)} on ${point_label(p.start)}")
+    }
+    for i in 0..r.trend.len() {
+        let p = r.trend[i]
+        let sub = p.subscription_usd ?? 0.0
+        let paid = if sub > 0.0 { " (${helm.text.usd(sub)} on a subscription login)" } else { "" }
+        out.bars.push(Bar {
+            start: p.start.clone(), height: if max > 0.0 { p.cost_usd / max } else { 0.0 }
+            tip: "${point_label(p.start)}: ${helm.text.usd(p.cost_usd)}$paid · ${calls(p.calls)}"
+            label: if labelled(i, r.trend.len()) { point_label(p.start) } else { "" }
+        })
+    }
+    out
+}
+
+/// Which bars get a label under them: about six, always the first and the last.
+pub fn labelled(i: u64, n: u64) -> bool {
+    let left = n - 1 - i
+    // A label is wider than its bar: with few bars, every other one, ending on the last.
+    if n <= 8 { return left % 2 == 0 }
+    let step = (n + 5) / 6
+    left == 0 || (i % step == 0 && left >= step / 2)
+}
+
+// ---------------------------------------------------------------- shares
+
+/// One row of a breakdown: a colour, a name and what it means, a share bar, the cost and share.
+@derive(Eq, Show) pub struct Share {
+    pub key: str
+    /// Palette slot; none is faint.
+    pub hue: Option<u64>
+    pub name: str
+    pub blurb: str
+    pub calls: str
+    /// 0 to 1.
+    pub share: f64
+    pub percent: str
+    pub cost: str
+}
+
+fn share(move key: str, hue: Option<u64>, move name: str, move blurb: str, t: helm.protocol.UsageTotals, total: f64) -> Share {
+    Share {
+        key, hue, name, blurb, calls: calls(t.calls), share: if total > 0.0 { t.cost_usd / total } else { 0.0 }
+        percent: percent(t.cost_usd, total), cost: if no_cost_data(t) { "—" } else { helm.text.usd(t.cost_usd) }
+    }
+}
+
+fn nth_hue(i: u64) -> Option<u64> { .Some(i % helm.allowance.PALETTE_N) }
+
+/// "By billing": spend by how it is paid for. No rows, no card.
+pub fn billing_shares(r: helm.protocol.UsageSummaryResult) -> Vec<Share> {
+    let out: Vec<Share> = []
+    for b in r.by_billing {
+        if b.totals.calls == 0 { continue }
+        let (name, blurb) = billing_words(b.billing)
+        out.push(share("billing-${b.billing}", nth_hue(out.len() + 1), name, blurb, b.totals, r.total.cost_usd))
+    }
+    out
+}
+
+/// "By role", the dearest first.
+pub fn role_shares(r: helm.protocol.UsageSummaryResult) -> Vec<Share> {
+    let rows = r.by_role.filter { x => x.totals.calls > 0 }
+    rows.sort_by { a, b => cmp_f64(b.totals.cost_usd, a.totals.cost_usd).then(b.totals.calls.cmp(a.totals.calls)) }
+    [share("role-${x.role}", role_hue(x.role), role_name(x.role), role_blurb(x.role), x.totals, r.total.cost_usd) for x in rows]
+}
+
+/// "By model".
+pub fn model_shares(r: helm.protocol.UsageSummaryResult) -> Vec<Share> {
+    let out: Vec<Share> = []
+    for m in r.by_model {
+        let what = if no_cost_data(m.totals) { "no cost data" } else { "${whole_percent(cache_share(m.totals))} cached" }
+        let i = out.len()
+        out.push(share("model-$i", nth_hue(i), short_model(m.model), "${m.model.split("/")[0]} · $what", m.totals, r.total.cost_usd))
+    }
+    out
+}
+
+/// "By profile": each agent counts under the profile it uses now. Empty until more than main spent.
+pub fn profile_shares(r: helm.protocol.UsageSummaryResult) -> Vec<Share> {
+    let main = helm.allowance.MAIN_PROFILE
+    if r.by_profile.len() < 2 && !r.by_profile.any({ p => p.profile_id != main }) { return [] }
+    let out: Vec<Share> = []
+    for p in r.by_profile {
+        let blurb = if p.profile_id == main { "Pi's own login; Admiral and router too" } else { p.profile_id.clone() }
+        out.push(share("profile-${p.profile_id}", nth_hue(out.len()), p.name.clone() ?? p.profile_id.clone(), blurb, p.totals, r.total.cost_usd))
+    }
+    out
+}
+
+// ---------------------------------------------------------------- subscription allowance left
+
+/// One login of the "Subscription allowance left" card.
+pub struct Login {
+    pub who: str
+    pub whence: str
+    /// Palette slot, shared with the footer's bar; none while there is a single subscription.
+    pub hue: Option<u64>
+    /// Why there are no windows, or that the token expired.
+    pub note: Option<str> = .None
+    pub windows: Vec<Window> = []
+    /// "extra usage: $12.50 of $50.00 this month"
+    pub extra: Option<str> = .None
+}
+
+/// One limit window: "5-hour", "42% used · resets in 3h 20m", "58% left".
+@derive(Eq, Show) pub struct Window {
+    pub id: str
+    pub label: str
+    pub detail: str
+    pub left: str
+    /// 0 to 1 of the bar.
+    pub used: f64
+    /// Colours the bar of a single subscription; several have their own colours.
+    pub level: helm.allowance.Level
+}
+
+/// The logins of one profile (all of them for none). The colours and the numbers are the footer's.
+pub fn limits_card(logins: Vec<helm.protocol.SubscriptionLimits>, profile: Option<str>, now: i64) -> Vec<Login> {
+    let hue = helm.allowance.hues(logins)
+    let out: Vec<Login> = []
+    for i in 0..logins.len() {
+        let l = logins[i]
+        if profile is .Some(p) && p != l.profile_id { continue }
+        let (who, whence) = login_title(l)
+        let login = Login { who, whence, hue: hue[i] }
+        login.note = match l.status {
+            "expired" => .Some("login token expired; Pi refreshes it on the next call that uses it")
+            "error" => .Some("could not read limits: ${l.error ?? "unknown error"}")
+            _ => if l.windows.is_empty() { .Some("no active limit windows reported") } else { .None }
+        }
+        for w in l.windows {
+            let p = helm.allowance.pace(w, now)
+            let resets = if p.reset is .Some(at) { " · resets in ${helm.time.until(at, now)}" } else { "" }
+            login.windows.push(Window {
+                id: w.id.clone(), label: w.label.clone(), detail: "${helm.text.fixed(p.used_pct(), 0)}% used$resets"
+                left: "${helm.text.fixed(p.left_pct(), 0)}% left", used: p.used / 100.0, level: p.level(now)
+            })
+        }
+        if l.extra_usage is .Some(x) { login.extra = .Some("extra usage: ${extra_words(x)}") }
+        out.push(login)
+    }
+    out
+}
+
+// ---------------------------------------------------------------- Claude extra usage
+
+/// An extra-usage amount: "$12.50", or "12.50 EUR" for another currency.
+fn credits(v: f64, currency: Option<str>) -> str { if currency is .Some(c) { "${helm.text.fixed(v, 2)} $c" } else { helm.text.usd(v) } }
+
+/// "$117.22 this month, no monthly limit", "$12.50 of $50.00 this month", "off (out of credits)".
+pub fn extra_words(x: helm.protocol.ExtraUsage) -> str {
+    let used = if x.used_usd is .Some(v) { credits(v, x.currency) } else { "" }
+    if x.enabled == .Some(false) {
+        let off = if x.reason is .Some(r) { "off ($r)" } else { "off" }
+        return if (x.used_usd ?? 0.0) > 0.0 { "$off, $used used this month" } else { off }
+    }
+    if used.is_empty() { return "on, amount unknown" }
+    let .Some(limit) = x.limit_usd else { return "$used this month, no monthly limit" }
+    "$used of ${credits(limit, x.currency)} this month${if x.limit_reached { ", limit reached" } else { "" }}"
+}
+
+/// "Board ~$2.50 · unattributed ~$1.00": who drove the growth, an estimate.
+pub fn extra_estimate(h: helm.protocol.ExtraUsageHistory) -> str {
+    let parts = ["${a.name} ~${credits(a.estimated_usd, h.current.currency)}" for a in h.by_agent]
+    if h.unattributed_usd > 0.0 { parts.push("unattributed ~${credits(h.unattributed_usd, h.current.currency)}") }
+    std.text.join(parts, " · ")
+}
+
+/// "Nov 24 14:05", local time.
+pub fn local_time(iso: str, offset: i64) -> str {
+    let .Some(t) = helm.time.local(iso, offset) else { return iso.clone() }
+    "${point_label(t[..10].clone())} ${t[11..16].clone()}"
+}
+
+/// Days listed per login; earlier ones are summed in one line.
+const EXTRA_DAYS: u64 = 10
+
+pub const EXTRA_BLURB: str = "Credits Anthropic reports for the account, not part of the costs on this page"
+pub const EXTRA_ESTIMATE_HELP: str = "The growth split by API-equivalent cost of the calls on this login in the same hours. Unattributed: Helm made no such calls then, so the account was probably used elsewhere"
+
+/// One login of the "Claude extra usage" card. Credits, so it stands apart from the API-equivalent
+/// dollars.
+pub struct Extra {
+    /// "Main · you@example.com"
+    pub who: str
+    /// "Read Nov 24 14:05, recorded since Nov 1 09:00"
+    pub help: str
+    /// This month's total (`extra_words`).
+    pub total: str
+    /// Lines above the days: what was added in the range, and the earlier days' sum.
+    pub notes: Vec<str> = []
+    pub days: Vec<ExtraDay> = []
+    /// Growth across times helmd did not read it, so the day is unknown.
+    pub gaps: Vec<str> = []
+    /// "Estimate by agent: …"
+    pub estimate: Option<str> = .None
+}
+
+/// "Nov 24", a bar 0 to 1 long, "+$2.50".
+@derive(Eq, Show) pub struct ExtraDay { pub label: str, pub share: f64, pub added: str }
+
+pub fn extra_card(logins: Vec<helm.protocol.ExtraUsageHistory>, offset: i64) -> Vec<Extra> { [extra(h, offset) for h in logins] }
+
+fn extra(h: helm.protocol.ExtraUsageHistory, offset: i64) -> Extra {
+    let name = h.profile_name.clone() ?? h.profile_id.clone()
+    let currency = h.current.currency
+    let since = local_time(h.since, offset)
+    let out = Extra {
+        who: if h.account is .Some(a) { "$name · $a" } else { name }
+        help: "Read ${local_time(h.as_of, offset)}, recorded since $since", total: extra_words(h.current)
+    }
+    if h.added_usd <= 0.0 {
+        if h.current.enabled != .Some(false) { out.notes.push("nothing added in this range (recorded since $since)") }
+        return out
+    }
+    out.notes.push("${credits(h.added_usd, currency)} added in this range (recorded since $since)")
+    let first = if h.days.len() > EXTRA_DAYS { h.days.len() - EXTRA_DAYS } else { 0 }
+    let (max, earlier) = (0.0f64, 0.0f64)
+    for i in 0..h.days.len() {
+        if i < first { earlier += h.days[i].added_usd }
+        max = std.f64.max(max, h.days[i].added_usd)
+    }
+    if first > 0 { out.notes.push("${credits(earlier, currency)} on ${helm.text.count(first, "earlier day")}") }
+    for d in h.days[first..] {
+        out.days.push(ExtraDay { label: point_label(d.day), share: if max > 0.0 { d.added_usd / max } else { 0.0 }, added: "+${credits(d.added_usd, currency)}" })
+    }
+    out.gaps = ["+${credits(g.added_usd, currency)} between ${local_time(g.r#from, offset)} and ${local_time(g.to, offset)}: not read in between, so the day is unknown" for g in h.gaps]
+    out.estimate = .Some("Estimate by agent: ${extra_estimate(h)}")
+    out
+}
+
+// ---------------------------------------------------------------- tables
+
+/// A table's column: its id (what `Sort.column` names), its heading, and whether it holds numbers
+/// (right-aligned). "share" is the one that does not sort.
+pub const AGENT_COLUMNS: [(str, str, bool); 5] = [("agent", "Captain", false), ("calls", "Calls", true), ("cache", "Cached", true), ("share", "Share", true), ("cost", "Cost", true)]
+pub const THREAD_COLUMNS: [(str, str, bool); 8] = [
+    ("thread", "Crew thread", false), ("kind", "Kind", false), ("state", "State", false), ("agent", "Captain", false)
+    ("model", "Model", false), ("calls", "Calls", true), ("cache", "Cached", true), ("cost", "Cost", true)
+]
+
+pub fn agent_title(a: helm.protocol.UsageByAgent) -> str { a.name.clone() ?? a.agent_id.clone() }
+
+/// A cell of "Top captains"; an archived one's name is muted.
+pub fn agent_cell(a: helm.protocol.UsageByAgent, column: str, total: f64) -> str {
+    match column {
+        "agent" => if a.archived { "${agent_title(a)} (archived)" } else { agent_title(a) }
+        "calls" => helm.text.group_digits(a.totals.calls)
+        "cache" => whole_percent(cache_share(a.totals))
+        "share" => percent(a.totals.cost_usd, total)
+        _ => helm.text.usd(a.totals.cost_usd)
+    }
+}
+
+/// A cell of "Top crew". `agents` names the captains; a thread of one that is not among them shows its id.
+pub fn thread_cell(t: helm.protocol.UsageByThread, column: str, agents: Vec<helm.protocol.UsageByAgent>) -> str {
+    match column {
+        "thread" => t.name.clone() ?? t.thread_id.clone()
+        // An agent's own thread has no kind ("coding", "simple", "trivial") of its own.
+        "kind" => if t.role == "agent" { role_name("agent") } else { t.kind.clone() ?? "thread" }
+        "state" => if t.archived { "archived" } else { (t.state ?? "").replace("_", " ") }
+        "agent" => if agents.find({ a => a.agent_id == t.agent_id }) is .Some(a) { agent_title(a) } else { t.agent_id.clone() }
+        "model" => model_column(t.model ?? "")
+        "calls" => helm.text.group_digits(t.totals.calls)
+        "cache" => whole_percent(cache_share(t.totals))
+        _ => helm.text.usd(t.totals.cost_usd)
+    }
+}
+
+/// "Top crew (25 of 312)", "Crew (4)".
+pub fn threads_title(shown: u64, all: u64) -> str { if all > shown { "Top crew ($shown of $all)" } else { "Crew ($shown)" } }

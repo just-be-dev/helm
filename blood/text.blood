@@ -29,3 +29,53 @@ pub fn cost(usd: f64) -> str {
     if usd < 0.01 { return "<$$0.01" }
     "$$${fixed(usd, if usd >= 10.0 { 0 } else { 2 })}"
 }
+
+/// "$93.57", "$1,204", "<$0.01", "$0".
+pub fn usd(v: f64) -> str {
+    if !std.f64.is_finite(v) || v <= 0.0 { return "$$0" }
+    if v < 0.01 { return "<$$0.01" }
+    if v < 999.995 { "$$${fixed(v, 2)}" } else { "$$${group_digits(std.f64.round(v).to_u64())}" }
+}
+
+/// "1,480".
+pub fn group_digits(n: u64) -> str { if n < 1000 { "$n" } else { "${group_digits(n / 1000)},${pad(n % 1000, 3)}" } }
+
+/// "Weekly" for "weekly".
+pub fn capital(s: str) -> str {
+    for c in s.chars() {
+        let first = std.text.from_scalar(c)
+        return "${std.text.upper(first)}${s[first.len()..]}"
+    }
+    ""
+}
+
+/// The text of an option, when it says something.
+pub fn said(t: Option<str>) -> Option<str> { t.clone().filter { s => !s.trim().is_empty() } }
+
+/// One line: every run of whitespace a single space.
+pub fn words(t: str) -> str { std.text.join(t.split_whitespace(), " ") }
+
+/// At most `max` characters, the last an ellipsis when something was cut.
+pub fn clip(t: str, max: u64) -> str {
+    if t.char_count() <= max { return t.clone() }
+    "${t[0..char_at(t, std.num.max(max, 1) - 1)]}…"
+}
+
+/// `t` as one line of at most `max` characters.
+pub fn one_line(t: str, max: u64) -> str { clip(words(t), max) }
+
+/// The byte offset of the `n`th character, or the length.
+pub fn char_at(t: str, n: u64) -> u64 {
+    let left = n
+    for (i, _) in t.char_indices() {
+        if left == 0 { return i }
+        left -= 1
+    }
+    t.len()
+}
+
+/// The byte offset of the first character from `at` on that is not `ok`, or the length.
+pub fn skip(t: str, at: u64, ok: std.text.Char -> bool) -> u64 {
+    for (i, c) in t[at..t.len()].char_indices() { if !ok(c) { return at + i } }
+    t.len()
+}

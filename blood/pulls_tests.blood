@@ -1,0 +1,61 @@
+namespace helm.pulls_tests
+
+fn pr(number: u64, attention: str) -> helm.protocol.PullRequest {
+    helm.protocol.PullRequest {
+        repo: "Makisuo/bark", number, url: "https://github.com/Makisuo/bark/pull/$number", state: "open", attention: attention.clone()
+    }
+}
+
+test "labels match helmd" {
+    let p = pr(67, "draft")
+    p.checks = .Some("passing")
+    assert helm.pulls.label(p) == "draft · CI ✓"
+    p.attention = "changes"
+    assert helm.pulls.label(p) == "changes requested"
+    p.unresolved_threads = .Some(1)
+    assert helm.pulls.label(p) == "1 review comment"
+    p.unresolved_threads = .Some(3)
+    assert helm.pulls.label(p) == "3 review comments"
+    for (attention, label) in [("draft", "draft"), ("waiting", "in review"), ("merge", "ready to merge"), ("unknown", "not checked yet")] {
+        assert helm.pulls.label(pr(1, attention)) == label
+    }
+}
+
+test "a chip's tooltip" {
+    let p = helm.protocol.PullRequest { title: .Some("Debug Okta extension"), thread_id: .Some("bark-3"), note: .Some(""), error: .Some("HTTP 502"), ..pr(67, "draft") }
+    assert helm.pulls.describe(p) == "Makisuo/bark#67 · Debug Okta extension\ndraft\nthread bark-3\nnot refreshed: HTTP 502"
+    assert helm.pulls.describe(pr(1, "merge")) == "Makisuo/bark#1\nready to merge"
+    assert helm.pulls.short_ref(p) == "bark#67"
+}
+
+test "mentions by URL, full reference or unique number" {
+    let pulls = [pr(67, "draft"), pr(9069, "merge")].to_vec()
+    for (md, want) in [
+        ("Draft PR #67 open for the Okta fix.", [67u64].to_vec()), ("see https://github.com/makisuo/bark/pull/9069", [9069])
+        ("Makisuo/bark#67 and #9069", [67, 9069])
+        // A longer number is another PR, however it is named.
+        ("issue #678 and #90690, https://github.com/Makisuo/bark/pull/678, Makisuo/bark#670", [])
+        ("#678, then #67", [67])
+    ] {
+        assert [p.number for p in helm.pulls.mentioned(md, pulls)] == want
+    }
+    // A number two tracked PRs share names neither.
+    pulls.push(helm.protocol.PullRequest { repo: "o/r", url: "https://github.com/o/r/pull/67", ..pr(67, "draft") })
+    assert helm.pulls.mentioned("#67", pulls).is_empty() && helm.pulls.mentioned("o/r#67", pulls).len() == 1
+}
+
+test "only open pulls show on an agent, the most urgent leads" {
+    let closed = helm.protocol.PullRequest { state: "closed", ..pr(2, "closed") }
+    let merged = helm.protocol.PullRequest { state: "merged", ..pr(3, "merged") }
+    assert helm.pulls.badge([closed.clone(), merged.clone()]) is .None
+    assert helm.pulls.mark(merged) == .Some("✓") && helm.pulls.mark(pr(1, "draft")) is .None
+    assert helm.pulls.badge([pr(1, "draft"), closed, merged]) == .Some(helm.pulls.Badge {
+        count: 1, label: "1 pull request", tone: .Faint, help: "#1 Makisuo/bark: draft", url: .Some("https://github.com/Makisuo/bark/pull/1")
+    })
+    assert helm.pulls.badge([pr(1, "changes"), pr(2, "failing")]) is .Some(b) && b.tone is .Warning && b.url is .None && b.label == "2 pull requests"
+}
+
+test "an item's actions" {
+    assert helm.pulls.checks_url(helm.protocol.DigestPullRequest { url: "https://github.com/o/r/pull/7/" }) == "https://github.com/o/r/pull/7/checks"
+    assert helm.pulls.dismiss("board", "u").params == r#"{"agentId":"board","dismiss":"u"}"#
+}

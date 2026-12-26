@@ -1,0 +1,94 @@
+/// Find (⌘F) in the guided review: what it searches and where a match is.
+///
+/// It searches the whole review, not the section on screen: the overview (its rendered text, as the
+/// artifact panel's find does) and the diff lines of every hunk, in rail order (the overview, the
+/// groups, then the mechanical sections; a mechanical section's sample and the hunks "Show all"
+/// draws). Opening find loads the text of every hunk not loaded yet in one `review.get`. Sections
+/// hidden by "Hide reviewed" or "Hide mechanical" and collapsed reviewed files are searched too:
+/// going to a match there selects its section, opens the file's card (an opened file stays shown
+/// under "Hide reviewed") and "Show all" when the match is outside the sample. Lines past the
+/// `HUNK_LINES` a card draws are not searched.
+///
+/// Ported from `app/src/review/find.rs`. Left with the view: matches in the rendered overview, and
+/// going to a match (`App::review_find_go`), which needs the review's state (`review.rs`).
+namespace helm.review.find
+
+/// Hunks of a mechanical section drawn after "Show all" (the rest are counted, not drawn).
+pub const MECHANICAL_SHOWN: u64 = 40
+/// Lines of one hunk drawn; a longer hunk says how many more there are.
+pub const HUNK_LINES: u64 = 400
+
+/// Where the reader is: the overview, a group, or a mechanical section.
+@derive(Eq, Show) pub enum Step { Overview, Group(str), Mechanical(str) }
+
+/// Every section in rail order, hidden ones too, with the hunks find searches in it.
+pub fn sections(g: helm.protocol.ReviewGuide) -> Vec<(Step, Vec<str>)> {
+    let out: Vec<(Step, Vec<str>)> = [(.Overview, [])]
+    for x in g.groups { out.push((.Group(x.id.clone()), [h.id.clone() for h in x.hunks])) }
+    for m in g.mechanical {
+        out.push((.Mechanical(m.id.clone()), [m.hunks[i].clone() for i in 0..m.hunks.len() if i < MECHANICAL_SHOWN || m.sample.contains(m.hunks[i])]))
+    }
+    out
+}
+
+/// The rail index of `step` (0 when it is not in the guide).
+pub fn section_index(g: helm.protocol.ReviewGuide, step: Step) -> u64 { sections(g).find_index({ s => s.0 == step }) ?? 0 }
+
+/// The hunks find searches whose text is not here yet, once each: what opening find loads. `loading`:
+/// those on their way.
+pub fn missing(g: helm.protocol.ReviewGuide, hunks: Map<str, helm.protocol.ReviewHunkText>, loading: Set<str>) -> Vec<str> {
+    let (out, seen) = (Vec.new<str>(), loading.clone())
+    for (_, ids) in sections(g) {
+        for id in ids { if !hunks.contains(id) && seen.insert(id.clone()) { out.push(id.clone()) } }
+    }
+    out
+}
+
+/// A match in a diff: its section (by rail index), its hunk, the line's index in it, and the bytes of
+/// the line's text (without its mark).
+@derive(Eq, Show) pub struct Spot { pub section: u64, pub hunk: str, pub line: u64, pub at: helm.markdown.Span }
+
+/// Every match of `q` in the drawn lines of the loaded hunks, in rail order.
+pub fn search(g: helm.protocol.ReviewGuide, hunks: Map<str, helm.protocol.ReviewHunkText>, q: str, case: bool) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    let all = sections(g)
+    for section in 0..all.len() {
+        for id in all[section].1 {
+            let .Some(h) = hunks.lookup(id) else { continue }
+            for line in 0..std.num.min(h.lines.len(), HUNK_LINES) {
+                if h.lines[line].is_empty() { continue }
+                for at in find_in(h.lines[line][1..], q, case) { out.push(Spot { section, hunk: id.clone(), line, at }) }
+            }
+        }
+    }
+    out
+}
+
+/// Non-overlapping occurrences of `q` in `text`; case-insensitive unless `case`.
+pub fn find_in(text: str, q: str, case: bool) -> Vec<helm.markdown.Span> {
+    let (out, start): (Vec<helm.markdown.Span>, u64) = ([], 0)
+    let want = if case { q.clone() } else { std.text.lower(q) }
+    while !q.is_empty() && start < text.len() {
+        if ends(text, start, want, case) is .Some(end) {
+            out.push(helm.markdown.Span { start, end })
+            start = end
+        } else { start += std.text.decode_char(text, start).len }
+    }
+    out
+}
+
+/// Where the match of `want` at `start` ends, if it is one. Letters are lowered one by one, since a
+/// lowered letter can be longer than the letter.
+fn ends(text: str, start: u64, want: str, case: bool) -> Option<u64> {
+    let (at, k): (u64, u64) = (start, 0)
+    while k < want.len() {
+        if at == text.len() { return .None }
+        let d = std.text.decode_char(text, at)
+        let c = std.text.from_scalar(d.c)
+        let got = if case { c } else { std.text.lower(c) }
+        if !std.text.matches_at(want, k, got) { return .None }
+        k += got.len()
+        at += d.len
+    }
+    .Some(at)
+}

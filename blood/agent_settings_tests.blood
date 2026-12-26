@@ -1,0 +1,131 @@
+namespace helm.agent_settings_tests
+
+fn agent() -> helm.protocol.Agent fails { std.json.Bad } {
+    std.json.decode<helm.protocol.Agent>(r#"{"id":"board","name":"Board","alias":"brd","purpose":"The shop.","model":{"provider":"anthropic","id":"opus"},
+        "threadModels":{"coding":{"provider":"anthropic","id":"opus"},"simple":{"provider":"a","id":"b/c"}}}"#)?
+}
+
+fn page() -> helm.agent_settings.AgentSettings fails { std.json.Bad } { helm.agent_settings.open("board", .Some(agent()?)) }
+
+fn params(c: Option<helm.call.Change>) -> str { if c is .Some(change) { "${change.request.method} ${change.request.params}" } else { "none" } }
+
+test "the fields fill from the agent" {
+    let s = page()?
+    assert s.value("model") == "anthropic/opus" && s.value("simple") == "a/b/c" && s.value("trivial") == ""
+    assert s.name == "Board" && s.alias == "brd" && s.purpose == "The shop." && !s.renaming() && !s.purpose_changed()
+}
+
+test "picking a model saves it" {
+    let s = page()?
+    let _ = s.toggle("coding")
+    assert s.open == .Some("coding")
+    assert params(s.pick_model("coding", "cf/clef")) == r#"agent.update {"agentId":"board","patch":{"threadModels":{"coding":{"provider":"cf","id":"clef"}}}}"#
+    assert s.open is .None && s.value("coding") == "cf/clef"
+    assert params(s.pick_model("model", "a/b/c")) == r#"agent.update {"agentId":"board","patch":{"model":{"provider":"a","id":"b/c"}}}"#
+    assert params(s.pick_model("coding", "cf/clef")) == "none" && s.news.error == ""
+    for bad in ["opus", "/x", "x/"] { assert params(s.pick_model("model", bad)) == "none" && s.news.error == "$bad is not a provider/id model." }
+    s.changed(helm.call.Change { request: s.load_models(), saved: helm.agent_settings.SAVED }, .Some(helm.request.Failure { code: 1, message: "no such model" }))
+    assert s.news == helm.call.News { error: "no such model" }
+    // helmd's copy again.
+    s.fill(agent()?)
+    assert s.value("coding") == "anthropic/opus"
+}
+
+test "the lists of another agent's page are ignored, and a failed one is asked for again" {
+    let s = page()?
+    s.models_loaded("shop", .Ok(helm.protocol.ModelsListResult {}))
+    assert s.models is .None && s.toggle("model") is .None
+    s.open = .None
+    s.models_loaded("board", .Err("no login"))
+    assert s.toggle("model") == .Some(helm.request.Request { method: "models.list", params: r#"{"agentId":"board"}"# })
+    assert s.toggle("model") is .None && s.toggle("profile") is .None
+}
+
+test "thinking stops at the model's cap, and shows the saved level" {
+    let s = page()?
+    let a = agent()?
+    assert s.thinking(a) == (["off", "minimal", "low", "medium", "high", "xhigh", "max"], "medium")
+    s.models_loaded("board", .Ok(helm.protocol.ModelsListResult { models: [helm.protocol.AvailableModel { id: "anthropic/opus", thinking_cap: .Some("off") }] }))
+    a.thinking = .Some("high")
+    assert s.thinking(a) == (["off", "high"], "high")
+    assert s.pick_thinking("off").request.params == r#"{"agentId":"board","patch":{"thinking":"off"}}"#
+}
+
+test "the profile is a pick among several" {
+    let s = page()?
+    let p = helm.profiles.Profiles {}
+    p.apply(helm.protocol.ProfileListResult { profiles: [helm.protocol.ProfileInfo { id: "main", name: "Main" }] })
+    assert helm.agent_settings.profile_options(p, 0).is_empty()
+    p.apply(helm.protocol.ProfileListResult { profiles: [helm.protocol.ProfileInfo { id: "main", name: "Main" }, helm.protocol.ProfileInfo { id: "work", name: "Work" }] })
+    assert helm.agent_settings.profile_options(p, 0)[1] == ("Work", "no login", "work")
+    // Why it failed is said here, where it was picked.
+    let change = s.pick_profile("work")
+    s.changed(change, .Some(helm.request.Failure { code: 1, message: "no profile work" }))
+    assert change.request.params == r#"{"agentId":"board","patch":{"profile":"work"}}"# && s.news.error == "no profile work"
+}
+
+test "the name fields keep edits and are saved together" {
+    let s = page()?
+    s.name = "  Pin   board "
+    s.alias = "@pin"
+    s.fill(agent()?)
+    assert s.renaming() && s.name == "  Pin   board "
+    let .Some(change) = s.rename() else { assert false; return }
+    assert change.request.params == r#"{"agentId":"board","name":"Pin board","alias":"pin"}"#
+    s.changed(change, .None)
+    assert s.news.saved.starts_with("Renamed.") && !s.renaming()
+    // helmd's copy shows, also where helmd tidied it.
+    let a = agent()?
+    a.name = "Pin Board"
+    a.alias = .Some("pin")
+    s.fill(a)
+    assert s.name == "Pin Board" && s.alias == "pin"
+
+    s.alias = ""
+    assert params(s.rename()) == r#"agent.rename {"agentId":"board","name":"Pin Board","alias":null}"#
+    s.alias = " @pin"
+    s.name = "Pin  Board"
+    assert !s.renaming() && params(s.rename()) == "none" && s.news.error == ""
+    s.name = "  "
+    assert params(s.rename()) == "none" && s.news.error == "A captain needs a name."
+}
+
+test "the purpose field keeps edits and is saved" {
+    let s = page()?
+    s.purpose = " The shop and its docs. "
+    s.fill(agent()?)
+    assert s.purpose_changed() && params(s.save_purpose()) == r#"agent.update {"agentId":"board","patch":{"purpose":"The shop and its docs."}}"#
+    s.purpose = "  "
+    assert params(s.save_purpose()) == "none" && s.news.error == "A purpose can't be empty."
+    // Another agent's page starts afresh, before that agent is loaded too.
+    let s = helm.agent_settings.open("shop", .None)
+    assert s.purpose == "" && s.news == helm.call.News {} && !s.renaming()
+}
+
+test "an MCP server is set, inherited and reset" {
+    let s = page()?
+    assert s.load_mcp().request.params == r#"{"agentId":"board"}"#
+    assert s.set_mcp("x", "on").request.params == r#"{"agentId":"board","enable":["x"]}"#
+    assert s.set_mcp("x", "inherit").request.params == r#"{"agentId":"board","inherit":["x"]}"#
+    assert s.reset_mcp().request.params == r#"{"agentId":"board","reset":true}"#
+    let off = s.set_mcp("projects", "off")
+    assert off.request == helm.request.Request { method: "agent.mcp", params: r#"{"agentId":"board","disable":["projects"]}"# }
+    s.mcp_loaded("shop", off, .Ok(helm.protocol.AgentMcpResult {}))
+    assert s.mcp is .None
+    s.mcp_loaded("board", s.load_mcp(), .Err("offline"))
+    assert s.mcp == .Some(.Err("offline")) && s.news.error == ""
+    let list = helm.protocol.AgentMcpResult { servers: [helm.protocol.EffectiveMcpServer { name: "projects", agent: "off" }] }
+    s.mcp_loaded("board", off, .Ok(list.clone()))
+    assert s.mcp == .Some(.Ok(list.clone())) && s.news.saved.starts_with("Saved.")
+    s.mcp_loaded("board", off, .Err("no such server"))
+    assert s.mcp == .Some(.Ok(list)) && s.news.error == "no such server"
+}
+
+test "About lists what is known" {
+    let a = agent()?
+    assert [f.name.clone() for f in helm.agent_settings.facts(a, "")] == ["id", "alias"]
+    a.former_aliases = ["b", "bo"]
+    a.project_dir = .Some("~/Code/board")
+    let all = helm.agent_settings.facts(a, "~/.helm/agents/board/drive")
+    assert [f.value.clone() for f in all] == ["board", "@brd", "b, bo", "~/Code/board", "~/.helm/agents/board/drive"] && all[4].reveals
+}

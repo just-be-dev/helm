@@ -1,0 +1,111 @@
+/// The inspector's composer: the user writes straight to the thread shown.
+///
+/// - A worker thread gets `thread.send` as the user (helmd notes it for the thread's agent, with
+///   its next run). ↩ sends as the delivery menu says; ⌥↩ steers a running thread.
+/// - An agent's own conversation (`role == "agent"`) is the same as addressing that agent from
+///   Orchestrator: `dispatch.send` with `/to <agent> …`, so it shows in the feed as usual.
+/// - An archived thread cannot be written to: the field is disabled with a hint. A stopped or idle
+///   thread just starts a run with the message (helmd's `thread.send` does that).
+///
+/// Drafts are kept per thread. Esc with text in the field is the field's (it does not close the
+/// panel, helm-195); with an empty field it closes the panel as before.
+///
+/// Ported from `app/src/thread_compose.rs`; modes are `steer.rs`'s ids ("queue", "steer",
+/// "interrupt"). Still there: drawing what [Composer] says.
+namespace helm.thread_compose
+
+pub struct Compose {
+    /// Draft per thread id.
+    pub drafts: Map<str, str> = Map.new()
+    /// The thread a message is on its way to.
+    pub sending: Option<str> = .None
+    /// The last failure: thread id and message.
+    pub error: Option<(str, str)> = .None
+}
+
+@derive(std.Json) struct SendParams {
+    @std.Json(rename_all: "camelCase") thread_id: str
+    text: str
+    @std.Json(omit_empty: true) mode: Option<str>
+}
+@derive(std.Json) struct DispatchParams { text: str }
+@derive(std.Json) struct ThreadParams { @std.Json(rename_all: "camelCase") thread_id: str }
+
+/// What a message to `thread` is.
+pub fn request(thread: helm.protocol.Thread, typed: str, mode: str) -> helm.request.Request {
+    if thread.role == "agent" {
+        let directive = if mode == "queue" { "" } else { "!$mode " }
+        return helm.call.of("dispatch.send", DispatchParams { text: "/to ${thread.agent_id} $directive$typed" })
+    }
+    helm.call.of("thread.send", SendParams { thread_id: thread.id.clone(), text: typed.clone(), mode: if mode == "queue" { .None } else { .Some(mode.clone()) } })
+}
+
+/// Bring an archived thread back, then load it again so its composer works at once.
+pub fn unarchive(thread_id: str) -> helm.request.Request { helm.call.of("thread.unarchive", ThreadParams { thread_id: thread_id.clone() }) }
+
+/// Why the composer is disabled for `thread`, if it is.
+pub fn blocked(thread: helm.protocol.Thread, connected: bool) -> Option<str> {
+    if thread.state == "archived" { return .Some("Archived: unarchive it to write here") }
+    if connected { .None } else { .Some("Not connected to helmd") }
+}
+
+/// A message on its way: what to do should it fail ([Compose.failed]).
+pub struct Sent { pub call: helm.request.Request, pub typed: str, pub mode: str }
+
+/// Sends the thread's draft, delivered as its menu says (`picked`); `steer` for ⌥↩.
+pub fn Compose.send(mut c: Compose, thread: helm.protocol.Thread, picked: str, steer: bool, connected: bool) -> Option<Sent> {
+    let typed = (c.drafts.lookup(thread.id) ?? "").trim()
+    if typed.is_empty() || c.sending.is_some() || blocked(thread, connected).is_some() { return .None }
+    // A thread that is not running just starts with the message.
+    let mode = if thread.state != "running" { "queue" } else if steer { "steer" } else { picked.clone() }
+    c.drafts.remove(thread.id)
+    c.sending = .Some(thread.id.clone())
+    c.error = .None
+    .Some(Sent { call: request(thread, typed, mode), typed, mode })
+}
+
+pub fn Compose.arrived(mut c: Compose) { c.sending = .None }
+
+/// The message did not go: it is the draft again, unless another was begun. (Its mode goes back to
+/// the menu.)
+pub fn Compose.failed(mut c: Compose, thread_id: str, sent: Sent, why: str) {
+    c.sending = .None
+    if (c.drafts.lookup(thread_id) ?? "").is_empty() { c.drafts.insert(thread_id.clone(), sent.typed.clone()) }
+    c.error = .Some((thread_id.clone(), why.clone()))
+}
+
+/// Whether Esc is the field's: there is a draft in it.
+pub fn Compose.keeps_escape(c: Compose, thread_id: str) -> bool { !(c.drafts.lookup(thread_id) ?? "").is_empty() }
+
+/// The composer under the transcript, as drawn.
+@derive(Eq, Show) pub struct Composer {
+    pub placeholder: str
+    pub enabled: bool
+    pub hint: str
+    /// The hint is why the last message was not sent.
+    pub failed: bool
+    pub send: str
+    pub can_send: bool
+    /// Shows the delivery menu.
+    pub menu: bool
+    pub unarchive: bool
+}
+
+/// `mode` is the delivery menu's pick and `mode_hint` what it does ("after this run").
+pub fn Compose.composer(c: Compose, thread: helm.protocol.Thread, mode: str, mode_hint: str, connected: bool) -> Composer {
+    let why = blocked(thread, connected)
+    let (agent, running, sending) = (thread.role == "agent", thread.state == "running", c.sending == .Some(thread.id.clone()))
+    let failure = if c.error is .Some(e) && e.0 == thread.id { e.1.clone() } else { "" }
+    Composer {
+        placeholder: "Message ${if agent { thread.agent_id.clone() } else { thread.name.clone() }}"
+        enabled: why is .None
+        hint: if why is .Some(w) { w.clone() } else if !failure.is_empty() { failure.clone() }
+            else if running { if mode == "queue" { "$mode_hint · ⌥↩ steers" } else { mode_hint.clone() } }
+            else if agent { "sends /to ${thread.agent_id}" } else { "" }
+        failed: why is .None && !failure.is_empty()
+        send: if sending { "Sending…" } else { "Send" }
+        can_send: why is .None && !sending && !(c.drafts.lookup(thread.id) ?? "").trim().is_empty()
+        menu: running && why is .None
+        unarchive: thread.state == "archived" && !agent
+    }
+}

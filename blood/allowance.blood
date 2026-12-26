@@ -1,0 +1,525 @@
+/// The usage glance at the foot of the sidebar: the user's own (Main profile's) Claude allowance
+/// and money. It answers three things:
+///
+/// - Personal money spent: Main's spend billed at API rates over the last 7 days (`usage.summary`).
+///   Subscription usage is not money and never shows as dollars here.
+/// - Running low: Main's weekly allowance used ("38% used"), amber from `LOW_USED`, red from
+///   `CRITICAL_USED`; a nearly spent 5-hour window turns it amber too.
+/// - Lots unused late in the week: use against the time gone in the weekly window (`Pace.elapsed`);
+///   with at most `LATE_LEFT_MS` to the reset and much left, an accent nudges toward using it.
+///
+/// Other profiles stay out of the footer except when one is nearly spent (`Glance.others`); the
+/// hover card and the Costs view carry every profile. The allowance comes from `usage.limits`
+/// (cached 60 s in helmd), read on connect, after a turn finishes and every `POLL_MS`.
+///
+/// Ported from `app/src/allowance.rs`. Its bar, footer and hover card are drawn by the view, in
+/// the colours `Level` and the palette slots (`hue`) name.
+namespace helm.allowance
+
+/// The profile whose limits and spend the footer shows (`MAIN_PROFILE_ID` in src/protocol/profiles.ts).
+pub const MAIN_PROFILE: str = "main"
+
+/// How long a read of `usage.limits` counts as fresh (helmd caches it as long).
+pub const FRESH_MS: i64 = 60_000
+/// How often the app reads it with nothing happening (usage elsewhere, resets).
+pub const POLL_MS: i64 = 300_000
+
+/// The period of the personal spend (`usage.summary`'s range), also its label in the footer.
+pub const SPEND_RANGE: str = "7d"
+
+const HOUR_MS: i64 = 3_600_000
+const DAY_MS: i64 = 86_400_000
+pub const WEEK_MS: i64 = 604_800_000
+
+/// A window this much used is running low (amber)…
+pub const LOW_USED: f64 = 75.0
+/// …and this much, nearly gone (red). Another profile this much used gets a warning too.
+pub const CRITICAL_USED: f64 = 90.0
+/// "Lots unused late in the week": at most this long to the reset,
+pub const LATE_LEFT_MS: i64 = 172_800_000
+/// at least this much of the allowance left,
+pub const UNUSED_MIN: f64 = 40.0
+/// and the use at least this many points behind the share of the window gone.
+pub const BEHIND_BY: f64 = 20.0
+/// Points of use around the share of the window gone that still count as "on pace".
+const PACE_SLACK: f64 = 10.0
+
+// ---------------------------------------------------------------- what the app knows
+
+/// What helmd said of the limits and of Main's spend, and which reads are on their way.
+pub struct Limits {
+    /// The last good read; none until then, or from an older helmd.
+    pub logins: Option<Vec<helm.protocol.SubscriptionLimits>> = .None
+    /// The last read failed: the footer says so while there is no good one.
+    pub failed: bool = false
+    pub reading: bool = false
+    /// When `usage.limits` last answered.
+    pub read_at: Option<i64> = .None
+    /// Main's spend at API rates over `SPEND_RANGE`; none until read, or from an older helmd.
+    pub spend: Option<f64> = .None
+    /// The same per service family, largest first.
+    pub spend_by_family: Vec<(str, f64)> = []
+    pub reading_spend: bool = false
+}
+
+/// Read both now (on connect, and with the Costs view). A read already on its way is not repeated.
+pub fn Limits.load(mut l: Limits) -> Vec<helm.request.Request> {
+    let out: Vec<helm.request.Request> = []
+    if !l.reading_spend {
+        l.reading_spend = true
+        out.push(.new("usage.summary", [("range", .Str(SPEND_RANGE)), ("profileId", .Str(MAIN_PROFILE)), ("topThreads", std.json.Value.from_u64(1))]))
+    }
+    if !l.reading {
+        l.reading = true
+        out.push(.new("usage.limits", []))
+    }
+    out
+}
+
+/// Read them unless the last read is younger than `fresh` milliseconds.
+pub fn Limits.refresh(mut l: Limits, fresh: i64, now: i64) -> Vec<helm.request.Request> {
+    if l.read_at is .Some(at) && now - at < fresh { return [] }
+    l.load()
+}
+
+/// `usage.limits` answered; none when it failed (an older helmd has no such method).
+pub fn Limits.read(mut l: Limits, reply: Option<helm.protocol.UsageLimitsResult>, now: i64) {
+    l.reading = false
+    l.read_at = .Some(now)
+    l.failed = reply is .None
+    if reply is .Some(r) { l.logins = .Some(r.logins.clone()) }
+}
+
+/// Main's `usage.summary` answered; a failed read keeps the last figure.
+pub fn Limits.read_spend(mut l: Limits, reply: Option<helm.protocol.UsageSummaryResult>) {
+    l.reading_spend = false
+    if reply is .Some(r) {
+        l.spend = personal_api_usd(r)
+        l.spend_by_family = api_by_family(r)
+    }
+}
+
+// ---------------------------------------------------------------- pace
+
+/// How the allowance is doing, for the footer's colour and hint.
+@derive(Copy, Eq, Show) pub enum Level {
+    Normal
+    /// Much left with the reset near: an accent nudges toward using it.
+    Unused
+    /// Running low (amber).
+    Low
+    /// Nearly gone (red).
+    Critical
+}
+
+/// One window's use against the time gone in it.
+@derive(Eq, Show) pub struct Pace {
+    /// Used, 0 to 100 (0 once the window started over since helmd read it).
+    pub used: f64
+    /// Share of the window gone, 0 to 1; none without a reset time or a known window length.
+    pub elapsed: Option<f64>
+    /// The next reset (ms), rolled forward past now when the window started over.
+    pub reset: Option<i64>
+    /// The window's length (ms), from its id.
+    pub span: Option<i64>
+    /// "weekly", "5-hour".
+    pub label: str
+}
+
+/// Percent used as shown: rounded up, so "0% used" means nothing used.
+pub fn Pace.used_pct(p: Pace) -> f64 { std.f64.ceil(p.used) }
+
+/// Percent left as shown: rounded down, so "100% left" means nothing used.
+pub fn Pace.left_pct(p: Pace) -> f64 { 100.0 - p.used_pct() }
+
+/// The length of a window from the provider's id: `five_hour…`, `seven_day…` (Claude's
+/// `seven_day_opus`, ChatGPT's `five_hour_<limit>`).
+pub fn window_span(id: str) -> Option<i64> {
+    if id.starts_with("five_hour") { return .Some(5 * HOUR_MS) }
+    if id.starts_with("seven_day") { .Some(WEEK_MS) } else { .None }
+}
+
+fn weekly(w: helm.protocol.SubscriptionWindow) -> bool { window_span(w.id) == .Some(WEEK_MS) }
+
+/// The pace of `w`. A reset time in the past means the window started over since helmd read it: the
+/// reset moves on by whole windows and the old use no longer counts.
+pub fn pace(w: helm.protocol.SubscriptionWindow, now: i64) -> Pace {
+    let p = Pace { used: std.f64.clamp(w.utilization, 0.0, 100.0), elapsed: .None, reset: .None, span: window_span(w.id), label: w.label.clone() }
+    if w.resets_at is .Some(at) { p.reset = helm.time.parse_iso_ms(at) }
+    if p.reset is .Some(reset) && p.span is .Some(span) {
+        let next = reset
+        if reset <= now {
+            next = reset + ((now - reset) / span + 1) * span
+            p.used = 0.0
+        }
+        p.elapsed = .Some(std.f64.clamp(1.0 - (next - now).to_f64() / span.to_f64(), 0.0, 1.0))
+        p.reset = .Some(next)
+    }
+    p
+}
+
+pub fn Pace.level(p: Pace, now: i64) -> Level {
+    if p.used >= CRITICAL_USED { return .Critical }
+    if p.used >= LOW_USED { return .Low }
+    if p.elapsed is .Some(gone) && p.reset is .Some(reset) && p.span is .Some(span) {
+        let late = span > LATE_LEFT_MS && reset - now <= LATE_LEFT_MS
+        if late && p.left_pct() >= UNUSED_MIN && p.used <= gone * 100.0 - BEHIND_BY { return .Unused }
+    }
+    .Normal
+}
+
+/// How far the use is from an even spend of the window.
+pub fn Pace.hint(p: Pace) -> Option<str> {
+    let gone = p.elapsed? * 100.0
+    .Some(if p.used > gone + PACE_SLACK { "ahead of pace" } else if p.used < gone - PACE_SLACK { "under pace" } else { "on pace" })
+}
+
+// ---------------------------------------------------------------- services and their colours
+
+/// Whether a login has windows to draw.
+pub fn has_data(l: helm.protocol.SubscriptionLimits) -> bool { l.status == "ok" && !l.windows.is_empty() }
+
+/// The service family of a provider id: "claude" (anthropic, pi-sub-anthropic), "chatgpt" (openai,
+/// openai-codex), else the provider itself.
+pub fn family_of(provider: str) -> str {
+    let p = std.text.lower(provider)
+    if p.is_empty() || p.contains("anthropic") || p.contains("claude") { return "claude" }
+    if p.contains("openai") || p.contains("chatgpt") || p.contains("codex") { "chatgpt" } else { p }
+}
+
+/// The family of a model id ("anthropic/claude-opus-5-5", "gpt-5").
+pub fn model_family(model: str) -> str {
+    if model.contains("/") { return family_of(model.split("/")[0]) }
+    let m = std.text.lower(model)
+    if m.starts_with("claude") { return "claude" }
+    let o_series = m.len() > 1 && m.starts_with("o") && std.text.is_ascii_digit(m.byte(1))
+    if m.starts_with("gpt") || m.starts_with("codex") || o_series { "chatgpt" } else { "other" }
+}
+
+/// "Claude", "ChatGPT", else the family capitalised.
+pub fn family_name(family: str) -> str {
+    match family { "claude" => "Claude", "chatgpt" => "ChatGPT", _ => helm.text.capital(family) }
+}
+
+/// The name of a login's service: "Claude", "ChatGPT".
+pub fn service_name(l: helm.protocol.SubscriptionLimits) -> str {
+    if !l.r#service.is_empty() { return family_name(l.r#service) }
+    if l.provider.is_empty() { "Claude" } else { helm.text.capital(l.provider) }
+}
+
+/// Colours in the palette subscriptions and API spend take their slots from.
+pub const PALETTE_N: u64 = 6
+
+/// The colour key: service family and profile, shared by a subscription and its API spend.
+fn colour_key(family: str, profile: str) -> str { "$family|$profile" }
+
+fn login_key(l: helm.protocol.SubscriptionLimits) -> str {
+    colour_key(if l.r#service is "claude" | "chatgpt" { l.r#service.clone() } else { family_of(l.provider) }, l.profile_id)
+}
+
+/// The palette slot of a key: its hash, moved on to the next free one on a clash.
+fn slot(key: str, taken: Vec<u64>) -> u64 {
+    let first = std.hash.fnv1a(std.bytes.of_str(key)) % PALETTE_N
+    for i in 0..PALETTE_N {
+        let at = (first + i) % PALETTE_N
+        if !taken.contains(at) { return at }
+    }
+    first
+}
+
+/// The slot of each distinct colour key among the logins with data.
+fn slots(logins: Vec<helm.protocol.SubscriptionLimits>) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for l in logins {
+        let key = login_key(l)
+        if has_data(l) && !out.contains(key) {
+            let at = slot(key, out.values())
+            out.insert(key, at)
+        }
+    }
+    out
+}
+
+/// A palette slot per login, stable for a service family and profile. None for logins without data,
+/// and for all of them while at most one has data: a lone subscription keeps the accent colour.
+/// The footer and the Costs card both call this on all logins, so the colours agree.
+pub fn hues(logins: Vec<helm.protocol.SubscriptionLimits>) -> Vec<Option<u64>> {
+    let map = slots(logins)
+    let many = logins.count { l => has_data(l) } > 1
+    let out: Vec<Option<u64>> = []
+    for l in logins { out.push(if many && has_data(l) { map.lookup(login_key(l)) } else { .None }) }
+    out
+}
+
+/// The colour of a family's API spend on a profile: its subscription's, when there is one.
+pub fn spend_hue(logins: Vec<helm.protocol.SubscriptionLimits>, family: str, profile: str) -> Option<u64> {
+    let key = colour_key(family, profile)
+    let map = slots(logins)
+    if logins.count({ l => has_data(l) }) < 2 {
+        // A lone bar is in the accent colour: its own spend matches it, other spend gets a slot.
+        return if map.contains(key) { .None } else { .Some(slot(key, [])) }
+    }
+    .Some(map.lookup(key) ?? slot(key, map.values()))
+}
+
+// ---------------------------------------------------------------- the glance
+
+/// What the footer shows.
+pub struct Glance {
+    /// Main's weekly window (or its tightest one without a weekly); none: no bar.
+    pub pace: Option<Pace>
+    pub level: Level
+    /// "38% used · resets Sat", "Low: 8% left · resets Sat", "62% unused · 28h left",
+    /// "No Claude login", "Claude limits unavailable".
+    pub line: str
+    /// `line` for a narrow sidebar: "38% used", "Low: 8% left".
+    pub short: str
+    /// Main's API spend over `SPEND_RANGE` ("$31.92"); none until read.
+    pub spend: Option<str> = .None
+    /// Other profiles nearly spent: "Warp 4% left".
+    pub others: Option<str> = .None
+    /// One bar per subscription login with allowance data; the footer stacks them when there are
+    /// several (the line then speaks for the tightest).
+    pub bars: Vec<Bar> = []
+    /// Main's API spend per service family, only those above $0.
+    pub spends: Vec<Spend> = []
+    /// The hover card: Main first, then the other profiles.
+    pub sections: Vec<Section> = []
+}
+
+/// One subscription login's bar: its weekly window, else its most used one.
+pub struct Bar {
+    /// Palette slot; none while there is a single bar (the footer's own accent).
+    pub hue: Option<u64>
+    pub pace: Pace
+    pub level: Level
+    /// "Claude · me@example.com · profile Main · anthropic: 28% used (weekly) · resets Fri".
+    pub tip: str
+}
+
+/// One API-spend figure in the footer: a service family's spend on Main.
+pub struct Spend {
+    pub hue: Option<u64>
+    /// "$1.20"
+    pub text: str
+    /// "Claude API · Main: $1.20 (7d)"
+    pub tip: str
+}
+
+/// One profile on the hover card: "Main · Claude", a row per limit window, or why there are none.
+pub struct Section {
+    pub title: str
+    pub rows: Vec<Row> = []
+    /// "Login expired, sign in again".
+    pub note: Option<str> = .None
+}
+
+/// One limit window: "Weekly", 25% used, "resets Sat 22:59 · 5d 6h", "on pace".
+pub struct Row {
+    pub label: str
+    pub used: f64
+    pub level: Level
+    pub reset: Option<str>
+    pub pace: Option<str>
+    /// Palette slot of the profile's subscription: the footer bar's (`Bar.hue`).
+    pub hue: Option<u64>
+    /// Share of the window gone, 0 to 1: the footer bar's tick.
+    pub elapsed: Option<f64>
+}
+
+/// "Thu" of an instant, in local time.
+pub fn weekday(ms: i64, offset: i64) -> str {
+    let days: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    days[std.i64.rem_floor(helm.time.day(ms, offset) + 4, 7).to_u64()].clone()
+}
+
+/// " · resets Sat" for a reset a day or more away, " · resets in 5h" for one sooner.
+fn resets(p: Pace, now: i64, offset: i64) -> str {
+    let .Some(at) = p.reset else { return "" }
+    " · resets ${if at - now >= DAY_MS { weekday(at, offset) } else { "in ${helm.time.until(at, now)}" }}"
+}
+
+/// "resets Sat 22:59 · 5d 6h" (a day or more off) or "resets 19:29 · 3h 14m", in local time.
+fn reset_card(at: i64, now: i64, offset: i64) -> str {
+    let day = if at - now >= DAY_MS { "${weekday(at, offset)} " } else { "" }
+    "resets $day${helm.time.clock(helm.time.format_iso_ms(at), offset)} · ${helm.time.until(at, now)}"
+}
+
+/// The window a bar shows: the tightest weekly one, else the tightest.
+fn main_window(logins: Vec<helm.protocol.SubscriptionLimits>) -> Option<helm.protocol.SubscriptionWindow> {
+    let best: Option<helm.protocol.SubscriptionWindow> = .None
+    for l in logins {
+        if l.status != "ok" { continue }
+        for w in l.windows {
+            let better = if best is .Some(b) { if weekly(w) == weekly(b) { w.utilization >= b.utilization } else { weekly(w) } } else { true }
+            if better { best = .Some(w.clone()) }
+        }
+    }
+    best
+}
+
+fn percent(x: f64) -> str { "${helm.text.fixed(x, 0)}%" }
+
+fn bars(logins: Vec<helm.protocol.SubscriptionLimits>, now: i64, offset: i64) -> Vec<Bar> {
+    let hue = hues(logins)
+    let out: Vec<Bar> = []
+    for i in 0..logins.len() {
+        let l = logins[i]
+        if !has_data(l) { continue }
+        let .Some(w) = main_window([l.clone()]) else { continue }
+        let p = pace(w, now)
+        let (who, whence) = helm.costs.login_title(l)
+        let tip = "$who · $whence: ${percent(p.used_pct())} used (${p.label})${resets(p, now, offset)}"
+        out.push(Bar { hue: hue[i], level: p.level(now), pace: p, tip })
+    }
+    out
+}
+
+/// The card's section for one profile's logins of one subscription.
+fn section(group: Vec<helm.protocol.SubscriptionLimits>, hue: Option<u64>, now: i64, offset: i64) -> Section {
+    let out = Section { title: "${group[0].profile_name ?? group[0].profile_id.clone()} · ${service_name(group[0])}" }
+    let bad: Option<str> = .None
+    for l in group {
+        if l.status != "ok" {
+            let why = if l.status == "expired" { "Login expired, sign in again" } else { "Could not read limits (${l.error ?? "unknown error"})" }
+            bad = .Some(bad ?? why)
+            continue
+        }
+        for w in l.windows {
+            let p = pace(w, now)
+            out.rows.push(Row {
+                label: helm.text.capital(w.label), used: p.used_pct(), level: p.level(now), hue, elapsed: p.elapsed
+                reset: if p.reset is .Some(at) { .Some(reset_card(at, now, offset)) } else { .None }
+                pace: if weekly(w) { p.hint() } else { .None }
+            })
+        }
+    }
+    if out.rows.is_empty() { out.note = .Some(bad ?? "No active limit windows") }
+    out
+}
+
+/// A section per profile and subscription: "Main · Claude", "Main · ChatGPT", Main's first, the
+/// others in the order helmd lists them.
+fn sections(l: Limits, logins: Vec<helm.protocol.SubscriptionLimits>, now: i64, offset: i64) -> Vec<Section> {
+    let out: Vec<Section> = []
+    if !logins.any({ x => x.profile_id == MAIN_PROFILE }) {
+        let why = if l.logins.is_some() { "No Claude login" } else if l.failed { "helmd could not read the limits" } else { "Reading limits…" }
+        out.push(Section { title: "Main · Claude", note: .Some(why) })
+    }
+    let hue = hues(logins)
+    let seen: Vec<(str, str)> = []
+    for main in [true, false] {
+        for x in logins {
+            let id = (x.profile_id.clone(), x.r#service.clone())
+            if (x.profile_id == MAIN_PROFILE) != main || seen.contains(id) { continue }
+            let group: Vec<helm.protocol.SubscriptionLimits> = []
+            let tint: Option<u64> = .None
+            for i in 0..logins.len() {
+                if logins[i].profile_id != id.0 || logins[i].r#service != id.1 { continue }
+                group.push(logins[i].clone())
+                if tint is .None { tint = hue[i] }
+            }
+            out.push(section(group, tint, now, offset))
+            seen.push(id)
+        }
+    }
+    out
+}
+
+/// Other profiles nearly spent: "Warp 4% left · Lab 0% left".
+fn nearly_spent(logins: Vec<helm.protocol.SubscriptionLimits>, now: i64) -> Option<str> {
+    let worst: Map<str, (str, f64)> = Map.new()
+    for l in logins {
+        if l.profile_id == MAIN_PROFILE || l.status != "ok" { continue }
+        for w in l.windows {
+            let p = pace(w, now)
+            if p.used < CRITICAL_USED { continue }
+            if worst.lookup(l.profile_id) is .Some(seen) && seen.1 <= p.left_pct() { continue }
+            worst.insert(l.profile_id.clone(), (l.profile_name.clone() ?? l.profile_id.clone(), p.left_pct()))
+        }
+    }
+    if worst.is_empty() { return .None }
+    .Some(std.text.join([("${w.0} ${percent(w.1)} left") for w in worst.values()], " · "))
+}
+
+/// The footer's glance. `offset`: seconds east of UTC.
+pub fn glance(l: Limits, now: i64, offset: i64) -> Glance {
+    let logins = l.logins ?? []
+    let main = [x.clone() for x in logins if x.profile_id == MAIN_PROFILE]
+    let bars = bars(logins, now, offset)
+    let g = Glance { pace: .None, level: .Normal, line: "Claude limits unavailable", short: "Limits unavailable" }
+    // Several subscriptions: the line speaks for the tightest; one or none: Main's.
+    if bars.len() > 1 {
+        let top: u64 = 0
+        for i in 0..bars.len() { if bars[i].pace.used >= bars[top].pace.used { top = i } }
+        g.pace = .Some(bars[top].pace.clone())
+    } else if main_window(main) is .Some(w) {
+        g.pace = .Some(pace(w, now))
+    } else if l.logins.is_none() && !l.failed {
+        g.line = "Reading limits…"
+        g.short = "Reading…"
+    } else if l.logins.is_some() && main.is_empty() {
+        g.line = "No Claude login"
+        g.short = "No login"
+    }
+    if g.pace is .Some(p) {
+        let when = resets(p, now, offset)
+        g.level = p.level(now)
+        g.short = match g.level {
+            .Low | .Critical => "Low: ${percent(p.left_pct())} left"
+            .Unused => "${percent(p.left_pct())} unused"
+            .Normal => "${percent(p.used_pct())} used"
+        }
+        g.line = if g.level is .Unused { "${g.short} · ${helm.time.until(p.reset ?? now, now)} left" } else { "${g.short}$when" }
+    }
+    // A nearly spent 5-hour window blocks work now, whatever the week says.
+    if g.level is .Normal | .Unused {
+        for x in main {
+            for w in x.windows {
+                let p = pace(w, now)
+                if x.status != "ok" || p.span != .Some(5 * HOUR_MS) || p.used < CRITICAL_USED || g.level is .Low { continue }
+                g.level = .Low
+                g.short = "5-hour ${percent(p.used_pct())} used"
+                g.line = "${g.short}${resets(p, now, offset)}"
+            }
+        }
+    }
+    g.others = nearly_spent(logins, now)
+    if l.spend is .Some(v) { g.spend = .Some(helm.text.usd(v)) }
+    for (family, v) in l.spend_by_family {
+        if v < 0.005 { continue }
+        let text = helm.text.usd(v)
+        g.spends.push(Spend { hue: spend_hue(logins, family, MAIN_PROFILE), tip: "${family_name(family)} API · Main: $text ($SPEND_RANGE)", text })
+    }
+    g.sections = sections(l, logins, now, offset)
+    g.bars = bars
+    g
+}
+
+// ---------------------------------------------------------------- spend
+
+/// The part of a cost billed at API rates: what no subscription covered.
+fn api_part(t: helm.protocol.UsageTotals) -> f64 {
+    let cost = std.f64.max(t.cost_usd, 0.0)
+    cost - std.f64.clamp(t.subscription_usd ?? 0.0, 0.0, cost)
+}
+
+/// Main's API spend per service family from a `usage.summary` narrowed to Main (largest first).
+pub fn api_by_family(r: helm.protocol.UsageSummaryResult) -> Vec<(str, f64)> {
+    let sums: Map<str, f64> = Map.new()
+    for m in r.by_model {
+        let f = model_family(m.model)
+        let sum = sums.lookup(f) ?? 0.0
+        sums.insert(f, sum + api_part(m.totals))
+    }
+    let out = sums.into_entries()
+    out.sort_by { a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } }
+    out
+}
+
+/// Main's spend at API rates from a `usage.summary` for Main: its `byProfile` row, else the total of
+/// a summary narrowed to Main; none from an older helmd that knows no profiles.
+pub fn personal_api_usd(r: helm.protocol.UsageSummaryResult) -> Option<f64> {
+    for p in r.by_profile { if p.profile_id == MAIN_PROFILE { return .Some(api_part(p.totals)) } }
+    if r.profile_id == .Some(MAIN_PROFILE) { .Some(api_part(r.total)) } else { .None }
+}

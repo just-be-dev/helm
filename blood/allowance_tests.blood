@@ -1,0 +1,250 @@
+namespace helm.allowance_tests
+
+const HOUR: i64 = 3_600_000
+const DAY: i64 = 86_400_000
+const WEEK: i64 = 604_800_000
+
+/// A Thursday, 2027-01-14 08:00 UTC (tests run with a 0 offset).
+const NOW: i64 = 1_799_913_600_000
+
+fn window(id: str, label: str, used: f64, reset_in: Option<i64>) -> helm.protocol.SubscriptionWindow {
+    helm.protocol.SubscriptionWindow {
+        id: id.clone(), label: label.clone(), utilization: used
+        resets_at: if reset_in is .Some(ms) { .Some(helm.time.format_iso_ms(NOW + ms)) } else { .None }
+    }
+}
+
+fn weekly(used: f64, reset_in: i64) -> helm.protocol.SubscriptionWindow { window("seven_day", "weekly", used, .Some(reset_in)) }
+fn five_hour(used: f64, reset_in: i64) -> helm.protocol.SubscriptionWindow { window("five_hour", "5-hour", used, .Some(reset_in)) }
+
+fn login(profile: str, windows: Vec<helm.protocol.SubscriptionWindow>) -> helm.protocol.SubscriptionLimits {
+    helm.protocol.SubscriptionLimits {
+        profile_id: profile.clone(), profile_name: .Some(profile.clone()), provider: "anthropic", r#service: "claude"
+        status: "ok", account: .Some("$profile@example.com"), windows: windows.clone()
+    }
+}
+
+fn failed(profile: str, status: str, error: Option<str>) -> helm.protocol.SubscriptionLimits {
+    helm.protocol.SubscriptionLimits { status: status.clone(), error: error.clone(), ..login(profile, []) }
+}
+
+fn glance(logins: Vec<helm.protocol.SubscriptionLimits>) -> helm.allowance.Glance {
+    helm.allowance.glance(helm.allowance.Limits { logins: .Some(logins.clone()) }, NOW, 0)
+}
+
+fn week(used: f64, reset_in: i64) -> helm.allowance.Glance { glance([login("main", [five_hour(8.0, 2 * HOUR), weekly(used, reset_in)])]) }
+
+fn near(a: Option<f64>, b: f64) -> bool { std.f64.abs((a ?? -1.0) - b) < 0.000_000_001 }
+
+test "now is a Thursday" {
+    assert helm.allowance.weekday(NOW, 0) == "Thu"
+    assert helm.allowance.weekday(NOW + 2 * DAY, 0) == "Sat"
+    assert helm.allowance.weekday(NOW, -9 * 3600) == "Wed"
+}
+
+test "elapsed is the share of the window gone" {
+    let p = helm.allowance.pace(weekly(38.0, 3 * DAY + 12 * HOUR), NOW)
+    assert p.elapsed == .Some(0.5) && p.used == 38.0
+    assert helm.allowance.pace(weekly(0.0, WEEK), NOW).elapsed == .Some(0.0)
+    assert (helm.allowance.pace(weekly(0.0, 60_000), NOW).elapsed ?? 0.0) > 0.999
+    // A reset further off than the window is long (clock skew): clamped.
+    assert helm.allowance.pace(weekly(0.0, WEEK + DAY), NOW).elapsed == .Some(0.0)
+}
+
+test "a passed reset starts the window over" {
+    // Read before the reset, which passed a day ago: a new week, a day in, nothing used yet.
+    let p = helm.allowance.pace(weekly(97.0, -DAY), NOW)
+    assert p.used == 0.0 && p.reset == .Some(NOW + 6 * DAY)
+    assert near(p.elapsed, 1.0 / 7.0)
+    // Exactly at the reset: the new window just began.
+    let q = helm.allowance.pace(weekly(50.0, 0), NOW)
+    assert q.used == 0.0 && q.elapsed == .Some(0.0) && q.reset == .Some(NOW + WEEK)
+    // More than a whole window ago: rolled by whole weeks.
+    assert helm.allowance.pace(weekly(50.0, -(WEEK + 2 * DAY)), NOW).reset == .Some(NOW + 5 * DAY)
+    // Without a known window length there is nothing to roll by.
+    let odd = helm.allowance.pace(window("monthly", "monthly", 50.0, .Some(-DAY)), NOW)
+    assert odd.used == 50.0 && odd.elapsed is .None
+    assert helm.allowance.window_span("five_hour_gpt_6") == .Some(5 * HOUR)
+}
+
+test "levels follow the thresholds" {
+    for (used, reset_in, level) in [
+        (74.0f64, 3 * DAY, helm.allowance.Level.Normal), (75.0, 3 * DAY, .Low), (89.9, 3 * DAY, .Low), (90.0, 3 * DAY, .Critical)
+        // Late in the week (2 days left, 5/7 ≈ 71% gone) with much left and far behind the pace.
+        (38.0, 2 * DAY, .Unused)
+        // Not late yet; 40% left is enough, 39% is not; on pace (within BEHIND_BY) is not a nudge.
+        (38.0, 2 * DAY + HOUR, .Normal), (60.0, DAY, .Unused), (61.0, DAY, .Normal), (55.0, 2 * DAY, .Normal)
+    ] {
+        assert helm.allowance.pace(weekly(used, reset_in), NOW).level(NOW) == level
+    }
+    // A 5-hour window is never "unused late".
+    assert helm.allowance.pace(five_hour(0.0, HOUR), NOW).level(NOW) is .Normal
+}
+
+test "pace hints compare use with the window gone" {
+    for (used, hint) in [(50.0f64, "on pace"), (61.0, "ahead of pace"), (39.0, "under pace")] {
+        assert helm.allowance.pace(weekly(used, 3 * DAY + 12 * HOUR), NOW).hint() == .Some(hint.clone())
+    }
+}
+
+test "normal pace shows use and the reset day" {
+    let g = week(38.0, 2 * DAY + 6 * HOUR)
+    assert g.level is .Normal
+    assert g.line == "38% used · resets Sat"
+    assert g.short == "38% used"
+    assert g.sections.len() == 1
+    let main = g.sections[0]
+    assert main.title == "main · Claude" && main.note is .None && main.rows.len() == 2
+    let five = main.rows[0]
+    let wk = main.rows[1]
+    assert five.label == "5-hour" && five.used == 8.0 && five.pace is .None
+    assert five.reset == .Some("resets 10:00 · 2h")
+    assert wk.label == "Weekly" && wk.used == 38.0 && wk.pace == .Some("under pace")
+    assert wk.reset == .Some("resets Sat 14:00 · 2d 6h")
+    // Under a day to go: "in 5h" instead of the day.
+    assert week(70.0, 5 * HOUR).line == "70% used · resets in 5h"
+}
+
+test "running low and lots unused have their own lines" {
+    assert week(92.4, 3 * DAY).level is .Critical
+    assert week(92.4, 3 * DAY).line == "Low: 7% left · resets Sun"
+    assert week(80.0, 3 * DAY).level is .Low
+    let g = week(38.0, DAY + 4 * HOUR)
+    assert g.level is .Unused
+    assert g.line == "62% unused · 28h left"
+    assert g.short == "62% unused"
+}
+
+test "a nearly spent 5-hour window turns it amber, ChatGPT's too" {
+    let g = glance([login("main", [five_hour(95.0, 2 * HOUR), weekly(30.0, 4 * DAY)])])
+    assert g.level is .Low
+    assert g.line == "5-hour 95% used · resets in 2h"
+    // The bar still shows the week.
+    assert g.pace is .Some(p) && p.used == 30.0
+    assert glance([login("main", [window("five_hour_gpt", "5-hour", 95.0, .None), weekly(30.0, 4 * DAY)])]).line == "5-hour 95% used"
+}
+
+test "the line speaks for the tightest subscription, with a bar each" {
+    let g = glance([login("warp", [window("seven_day", "weekly", 60.0, .None)]), login("main", [weekly(10.0, 4 * DAY)])])
+    assert g.short == "60% used"
+    assert g.bars.len() == 2
+    assert g.bars[0].hue.is_some() && g.bars[1].hue.is_some() && g.bars[0].hue != g.bars[1].hue
+    // A lone subscription keeps the accent.
+    assert glance([login("main", [window("seven_day", "weekly", 10.0, .None)])]).bars[0].hue is .None
+}
+
+test "other profiles stay out unless nearly spent" {
+    let warp = helm.protocol.SubscriptionLimits { profile_name: .Some("Warp"), ..login("warp", [window("seven_day", "weekly", 60.0, .None)]) }
+    let main = login("main", [weekly(10.0, 4 * DAY)])
+    let g = glance([warp.clone(), main.clone()])
+    assert g.others is .None
+    // Two profiles: Main first, then Warp, each with its own header and rows.
+    assert g.sections.len() == 2 && g.sections[0].title == "main · Claude" && g.sections[1].title == "Warp · Claude"
+    let row = g.sections[1].rows[0]
+    assert row.label == "Weekly" && row.used == 60.0 && row.reset is .None && row.pace is .None
+    warp.windows[0].utilization = 96.5
+    assert glance([warp.clone(), main.clone()]).others == .Some("Warp 3% left")
+    // Its week started over since helmd read it: nothing to warn of.
+    warp.windows = [weekly(96.5, -HOUR)]
+    assert glance([warp, main]).others is .None
+}
+
+test "API spend shares its subscription's colour" {
+    let main = helm.protocol.SubscriptionLimits { provider: "pi-sub-anthropic", ..login("main", [weekly(5.0, DAY)]) }
+    let logins: Vec<helm.protocol.SubscriptionLimits> = [main, login("warp", [weekly(5.0, DAY)])]
+    let h = helm.allowance.hues(logins)
+    assert h[0] != h[1]
+    assert helm.allowance.spend_hue(logins, "claude", "main") == h[0]
+    assert helm.allowance.spend_hue(logins, "claude", "warp") == h[1]
+    for (model, family) in [
+        ("anthropic/claude-opus-5-5", "claude"), ("claude-sonnet-5-6", "claude"), ("openai-codex/gpt-5", "chatgpt"), ("o3", "chatgpt")
+        ("openrouter/glm-5", "openrouter"), ("clef", "other")
+    ] {
+        assert helm.allowance.model_family(model) == family
+    }
+    let l = helm.allowance.Limits { logins: .Some(logins), spend: .Some(1.2), spend_by_family: [("claude", 1.2), ("chatgpt", 0.0)] }
+    let g = helm.allowance.glance(l, NOW, 0)
+    assert g.spend == .Some("$$1.20")
+    assert g.spends.len() == 1 && g.spends[0].text == "$$1.20" && g.spends[0].tip == "Claude API · Main: $$1.20 (7d)"
+}
+
+test "several Main logins show the tightest week" {
+    let opus = window("seven_day_opus", "weekly (Opus)", 50.0, .Some(4 * DAY))
+    let g = glance([login("main", [weekly(20.0, 4 * DAY)]), login("main", [opus])])
+    assert g.pace is .Some(p) && p.used == 50.0
+    // Only a 5-hour window: it shows, with its own tick.
+    let h = glance([login("main", [five_hour(20.0, HOUR)])])
+    assert h.pace is .Some(p) && near(p.elapsed, 0.8)
+}
+
+fn known(l: helm.protocol.SubscriptionLimits) -> helm.allowance.Limits { helm.allowance.Limits { logins: .Some([l.clone()]) } }
+
+test "without Main's limits there is no bar, and the card says why" {
+    let odd = login("warp", [window("seven_day", "weekly", 10.0, .None)])
+    assert glance([odd]).line == "No Claude login"
+    let error = helm.protocol.SubscriptionLimits { profile_id: "main", status: "error", error: .Some("HTTP 500") }
+    for (l, line, why) in [
+        (known(failed("main", "expired", .None)), "Claude limits unavailable", "Login expired, sign in again")
+        (known(error), "Claude limits unavailable", "Could not read limits (HTTP 500)")
+        (known(login("main", [])), "Claude limits unavailable", "No active limit windows")
+        (helm.allowance.Limits {}, "Reading limits…", "Reading limits…")
+        (helm.allowance.Limits { failed: true }, "Claude limits unavailable", "helmd could not read the limits")
+        (helm.allowance.Limits { logins: .Some([]) }, "No Claude login", "No Claude login")
+    ] {
+        let g = helm.allowance.glance(l, NOW, 0)
+        assert g.pace is .None && g.line == line && g.spend is .None
+        assert g.sections.len() == 1 && g.sections[0].note == .Some(why.clone()) && g.sections[0].rows.is_empty()
+    }
+}
+
+test "an expired login is one note next to a working profile" {
+    let s = glance([failed("personal", "expired", .None), login("main", [weekly(25.0, 5 * DAY + 6 * HOUR)])]).sections
+    assert s.len() == 2
+    assert s[0].title == "main · Claude" && s[0].rows.len() == 1 && s[0].rows[0].reset == .Some("resets Tue 14:00 · 5d 6h")
+    assert s[1].title == "personal · Claude" && s[1].rows.is_empty() && s[1].note == .Some("Login expired, sign in again")
+}
+
+test "a ChatGPT login gets its own bar, colour and section" {
+    let chatgpt = helm.protocol.SubscriptionLimits {
+        profile_id: "main", profile_name: .Some("Main"), provider: "openai-codex", r#service: "chatgpt", status: "ok", windows: [weekly(3.0, 6 * DAY)]
+    }
+    let g = glance([login("main", [weekly(25.0, 5 * DAY)]), chatgpt])
+    assert g.bars.len() == 2 && g.bars[0].hue.is_some() && g.bars[1].hue.is_some() && g.bars[0].hue != g.bars[1].hue
+    assert g.bars[1].tip == "ChatGPT · profile Main · openai-codex: 3% used (weekly) · resets Wed"
+    assert g.sections.len() == 2 && g.sections[0].title == "main · Claude" && g.sections[1].title == "Main · ChatGPT"
+    // The card's rows carry their subscription's footer-bar colour and tick.
+    for i in 0..2 {
+        assert g.sections[i].rows.len() == 1 && g.sections[i].rows[0].hue == g.bars[i].hue
+        assert g.sections[i].rows[0].elapsed == g.bars[i].pace.elapsed
+    }
+}
+
+fn totals(cost: f64, sub: f64) -> helm.protocol.UsageTotals { helm.protocol.UsageTotals { cost_usd: cost, subscription_usd: .Some(sub) } }
+fn by_model(model: str, cost: f64) -> helm.protocol.UsageByModel { helm.protocol.UsageByModel { model: model.clone(), totals: totals(cost, 1.0) } }
+
+test "personal spend is Main's API part" {
+    let r = helm.protocol.UsageSummaryResult { profile_id: .Some("main"), total: totals(9.0, 5.0) }
+    // Main had no usage: an empty byProfile, the total of the narrowed summary.
+    assert helm.allowance.personal_api_usd(r) == .Some(4.0)
+    r.by_profile = [helm.protocol.UsageByProfile { profile_id: "main", totals: totals(40.0, 8.0) }]
+    assert helm.allowance.personal_api_usd(r) == .Some(32.0)
+    // An older helmd that ignores the filter and has no profiles: unknown, not everyone's spend.
+    assert helm.allowance.personal_api_usd(helm.protocol.UsageSummaryResult { total: totals(9.0, 5.0) }) is .None
+    r.by_model = [by_model("openai/gpt-5", 3.0), by_model("anthropic/opus", 2.0), by_model("anthropic/haiku", 4.0)]
+    assert helm.allowance.api_by_family(r) == [("claude", 4.0), ("chatgpt", 2.0)]
+}
+
+test "reads run once at a time and are kept until stale" {
+    let l = helm.allowance.Limits {}
+    let asked = l.refresh(helm.allowance.FRESH_MS, NOW)
+    assert asked.len() == 2 && asked[0].params == r#"{"range":"7d","profileId":"main","topThreads":1}"# && asked[1].method == "usage.limits"
+    assert l.load().is_empty()
+    l.read(.Some(helm.protocol.UsageLimitsResult { logins: [login("main", [])] }), NOW)
+    l.read_spend(.None)
+    assert l.spend is .None && !l.reading && !l.reading_spend
+    assert l.refresh(helm.allowance.FRESH_MS, NOW + 1000).is_empty()
+    assert l.refresh(helm.allowance.FRESH_MS, NOW + 60_000).len() == 2
+    // A failed read keeps the last good one.
+    l.read(.None, NOW + 60_000)
+    assert l.failed && l.logins.is_some()
+}

@@ -1,0 +1,128 @@
+/// Links in rendered markdown (Orchestrator messages, the agent view, the thread inspector): what a
+/// click opens, and the hover. A review or an artifact opens in the app, web and mail addresses in
+/// the system's own handler, and nothing else opens.
+///
+/// Ported from `app/src/links.rs`, with `parse_link` of `artifacts.rs` and `review.rs`. A view draws
+/// `autolink(src)`; an agent's own text goes through `commits::link` first (`commits.rs`).
+namespace helm.links
+
+@derive(Eq, Show) pub enum Link {
+    /// `helm://review/<threadId>`: the thread whose guided review it opens.
+    Review(str)
+    Artifact(Artifact)
+    /// An address to hand the system opener.
+    Web(str)
+}
+
+/// Where an artifact link points: `helm://artifact/<agentId>/<id>` with an optional `?v=<n>`
+/// (src/protocol/artifacts.ts `parseArtifactLink`).
+@derive(Eq, Show) pub struct Artifact { pub agent_id: str, pub id: str, pub version: Option<u32> = .None }
+
+/// What a click on `url` opens; none for a link that does not open.
+pub fn Link.of(url: str) -> Option<Link> {
+    if review(url) is .Some(thread) { return .Some(.Review(thread)) }
+    if artifact(url) is .Some(a) { return .Some(.Artifact(a)) }
+    if openable(url) { .Some(.Web(url.trim())) } else { .None }
+}
+
+/// The hover of a link.
+pub fn help(url: str) -> str {
+    match Link.of(url) {
+        .Some(.Review(_)) => "Open the review"
+        .Some(.Artifact(_)) => "Open the artifact"
+        .Some(.Web(address)) => address.clone()
+        .None => "$url (only web and mailto links open)"
+    }
+}
+
+pub fn review(url: str) -> Option<str> {
+    let id = url.trim().strip_prefix("helm://review/") catch { NotFound { .. } => return .None }
+    let ok = !id.is_empty() && id.len() <= 128 && id.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b is '-' | '_' | '.' }) == id.len()
+    if ok { .Some(id) } else { .None }
+}
+
+pub fn artifact(url: str) -> Option<Artifact> {
+    let rest = url.trim().strip_prefix("helm://artifact/") catch { NotFound { .. } => return .None }
+    let (path, query) = match (try rest.split_once("?")).ok() { .Some(p) => (p.before.clone(), p.after.clone()), .None => (rest, "") }
+    let parts = path.split("/")
+    if parts.len() != 2 || parts[0].is_empty() || !is_artifact_id(parts[1]) { return .None }
+    if query.is_empty() { return .Some(Artifact { agent_id: parts[0].clone(), id: parts[1].clone() }) }
+    let version = std.num.parse_u64(query.strip_prefix("v=") ?? "") ?? 0
+    if version == 0 || version > std.u32.MAX.to_u64() { return .None }
+    .Some(Artifact { agent_id: parts[0].clone(), id: parts[1].clone(), version: .Some(version.to_u32()) })
+}
+
+priv fn is_artifact_id(id: str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.byte(0) != '-'
+        && id.skip_bytes(0, { b => std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '-' }) == id.len()
+}
+
+/// Whether the system opener gets this address: only `http(s)` and `mailto:` ones do. Relative
+/// paths (`docs/plan.md`) have no base to resolve against, and `file:` links or other schemes could
+/// launch programs, so they stay inert rather than guessing.
+priv fn openable(url: str) -> bool {
+    let address = url.trim()
+    let clean = helm.text.skip(address, 0, { c => !std.text.is_whitespace(c) && c >= ' ' && c != 127 }) == address.len()
+    let parts = address.split_once(":") catch { NotFound { .. } => return false }
+    let web = std.text.lower(parts.before) is "http" | "https" && parts.after.starts_with("//") && parts.after.len() > 2
+    let mail = std.text.lower(parts.before) == "mailto" && !parts.after.is_empty()
+    clean && (web || mail)
+}
+
+/// `src` with its bare `helm://…` addresses as markdown links, so they click like `[x](url)` ones
+/// (`md` links bare web and mail addresses itself). Trailing punctuation stays outside the link;
+/// code, links and `<…>` are left alone.
+pub fn autolink(src: str) -> str {
+    if !src.contains("helm://") { return src.clone() }
+    let found: Vec<md.Span> = []
+    md.parse_events(src, .Gfm) { batch, mut inl =>
+        for i in 0..batch.events.len() {
+            for line in helm.markdown_places.inlines(batch, mut inl, i) {
+                let linked = false
+                for t in line {
+                    match t.kind {
+                        .Link(_) => linked = true
+                        .EndLink => linked = false
+                        .Text(_) => if !linked { bare_links(src, t.start, t.end, mut found) }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    let (out, at) = ("", 0u64)
+    for link in found {
+        let url = src[link.start..link.end].clone()
+        let label = url.clone()
+        for c in ["\\", "*", "_", "[", "]"] { label = label.replace(c, "\\$c") }
+        out.push(src[at..link.start])
+        out.push("[$label](<$url>)")
+        at = link.end
+    }
+    out.push(src[at..src.len()])
+    out
+}
+
+priv fn bare_links(src: str, from: u64, to: u64, mut out: Vec<md.Span>) {
+    let at = from
+    while (try src.find_from("helm://", at)).ok() is .Some(start) && start < to {
+        at = start + 7
+        let joined = start > 0 && (std.text.is_ascii_alnum(src.byte(start - 1)) || src.byte(start - 1) is '/' | '_')
+        if joined { continue }
+        let end = std.num.min(helm.text.skip(src, at, { c => !std.text.is_whitespace(c) && !(c is '<' | '>' | '`') }), to)
+        end = trimmed(src[start..end]) + start
+        if end > at { out.push(md.Span { start, end }); at = end }
+    }
+}
+
+/// The length of an address without the punctuation after it; a `)` that closes one of its own stays.
+priv fn trimmed(url: str) -> u64 {
+    let n = url.len()
+    while n > 0 {
+        let c = url.byte(n - 1)
+        let unopened = c == ')' && url[0..n].count(")") > url[0..n].count("(")
+        if !unopened && !(c is '.' | ',' | ':' | ';' | '!' | '?' | '\'' | '"' | '*' | ']') { break }
+        n -= 1
+    }
+    n
+}

@@ -1,0 +1,66 @@
+namespace helm.review.callstack_tests
+
+test "a row has its mark, text, comment and refs" {
+    let line = "+├── worktree = ensureWorktree(task) [[src/w.ts#ensureWorktree]] # new: one per thread"
+    assert helm.review.callstack.parse_row(line, true) == .Some(helm.review.callstack.Row {
+        mark: "+", text: "├── worktree = ensureWorktree(task)", comment: .Some("new: one per thread"), refs: ["src/w.ts#ensureWorktree"]
+    })
+    assert helm.review.callstack.parse_row(" thread = createThread(task)", true) == .Some(helm.review.callstack.Row { text: "thread = createThread(task)" })
+    // No marks outside a diff block; an unclosed ref is text.
+    assert helm.review.callstack.parse_row("-x() [[a", false) == .Some(helm.review.callstack.Row { text: "-x() [[a" })
+    assert helm.review.callstack.parse_row("└── x()", true) == .Some(helm.review.callstack.Row { text: "└── x()" })
+    assert helm.review.callstack.parse_row("   ", true) is .None
+}
+
+fn text(md: str, p: helm.review.callstack.Piece) -> str { if p is .Text(at) { at.of(md) } else { "" } }
+
+test "split cuts around callstack blocks only" {
+    let md = "Intro.\n\n```callstack diff [Pay]\n a()\n-└── b()\n```\nBetween.\n```ts\n```callstack\n```\n~~~callstack\nrun()"
+    let p = helm.review.callstack.split(md)
+    assert p.len() == 4
+    assert text(md, p[0]) == "Intro.\n\n"
+    assert p[1] is .Callstack(b) && b.title == .Some("Pay") && b.diff && b.rows.len() == 2 && b.rows[1].mark == "-"
+    // A fence inside another stays text.
+    assert text(md, p[2]) == "Between.\n```ts\n```callstack\n```\n"
+    // Unclosed: to the end.
+    assert p[3] is .Callstack(b) && b.title is .None && !b.diff && b.rows[0].text == "run()"
+    assert helm.review.callstack.split("No blocks.") == [.Text(helm.markdown.Span { start: 0, end: 10 })]
+    assert helm.review.callstack.split("").is_empty()
+}
+
+test "split hands on mermaid diffs, services and galleries" {
+    let md = "Before.\n````mermaid diff\n flowchart LR\n+A --> B\n````\nAfter.\n```mermaid\ngraph LR\n```\n```services [S]\nparticipant a\n```\n:::gallery side-by-side [The page]\n![Before](a.png)\n:::\nEnd."
+    let p = helm.review.callstack.split(md)
+    assert p.len() == 6
+    assert p[1] == .Diagram(" flowchart LR\n+A --> B")
+    // A plain mermaid fence stays text.
+    assert text(md, p[2]) == "After.\n```mermaid\ngraph LR\n```\n"
+    assert p[3] == .Services { title: .Some("S"), lines: ["participant a"] }
+    assert p[4] == .Gallery { title: .Some("The page"), lines: ["![Before](a.png)"] }
+    assert text(md, p[5]) == "End."
+}
+
+test "headers read diff and title" {
+    for (info, diff, title) in [("callstack diff [A b]", true, "A b"), (" callstack Plain", false, "Plain"), ("callstack", false, ""), ("callstack diff[x]", true, "x"), ("callstack diffs", false, "diffs")] {
+        assert helm.review.callstack.split("```$info\nx()\n```")[0] is .Callstack(b) && b.diff == diff && (b.title ?? "") == title
+    }
+    for info in ["callstacks", "ts", "servicesx", "mermaid", "diff"] { assert helm.review.callstack.split("```$info\nx()\n```")[0] is .Text(_) }
+}
+
+test "expand_doc draws callstack fences as diff fences" {
+    let md = "A.\n```callstack diff [Pay]\n a() [[x.ts#a]]\n+└── b() # new\n```\n```ts\nx\n```\n```callstack\nrun()\n```\n"
+    assert helm.review.callstack.expand_doc(md) == "A.\n**Pay**\n\n```diff\n a()\n+└── b()  # new\n```\n```ts\nx\n```\n```text\nrun()\n```\n"
+    assert helm.review.callstack.expand_doc("No blocks.\r\nx") == "No blocks.\r\nx"
+}
+
+test "a row with a resolved ref says where a click goes" {
+    let refs: Map<str, helm.protocol.ReviewSymbolRef> = Map.new()
+    refs.insert("e2e/checkout.ts#submit", helm.protocol.ReviewSymbolRef { hunk: "h", line: .Some(12) })
+    refs.insert("e2e/report.ts", helm.protocol.ReviewSymbolRef { hunk: "r" })
+    let row = helm.review.callstack.Row { text: "submit()", refs: ["e2e/gone.ts#x", "e2e/checkout.ts#submit"] }
+    assert row.target(refs) is .Some(t) && t.0.hunk == "h" && t.1 == "Go to e2e/checkout.ts:12"
+    row.refs = ["e2e/report.ts"]
+    assert row.target(refs) is .Some(t) && t.1 == "Go to e2e/report.ts"
+    row.refs = []
+    assert row.target(refs) is .None
+}

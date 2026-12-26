@@ -1,0 +1,101 @@
+/// Find in the artifact panel's document, or in the open guided review (⌘F).
+///
+/// ⌘F (Edit › Find) opens a bar at the top of the panel, with focus in its field, when the panel
+/// shows text: a rendered markdown document, or text shown as source (a text file, an HTML
+/// page's source, SVG or mermaid source). Typing highlights every match, case-insensitive
+/// unless "Aa" is on; the current one is emphasised and scrolled into view. ↩ or ⌘G goes to
+/// the next match, ⇧↩ or ⇧⌘G to the previous one, both wrapping around; Esc closes the bar and
+/// drops the highlights (the query stays for the next ⌘F, selected).
+///
+/// Matching runs over what is drawn, not the markdown source ([helm.markdown_places.find]), so `**load**
+/// event` is found by "load event" and a match never lands on `**` or a link's URL.
+///
+/// Ported from `app/src/find.rs`. Still there: the bar and the highlights' colours (blue, stronger
+/// and ringed on the current match; comments are yellow and a match draws over them), and the
+/// review's side of it, which waits for `review/find.rs`: its matches also say which section they
+/// are in, stepping goes there first, and typing starts at the first match from the section shown.
+namespace helm.find
+
+/// What find searches: the artifact panel's document, or the open review (it takes the panel's place).
+@derive(Copy, Eq, Show) pub enum Target { Document, Review }
+
+pub struct Find {
+    /// The bar is shown.
+    pub open: bool = false
+    pub query: str = ""
+    /// Match case ("Aa").
+    pub match_case: bool = false
+    /// The current match, an index into the matches (clamped to their count).
+    current: u64 = 0
+    /// The places of each match in the document, in order.
+    pub matches: Vec<Vec<md.Span>> = []
+    /// What `matches` were found with.
+    searched: Search = Search {}
+}
+
+@derive(Eq) struct Search { doc: str = "", query: str = "", match_case: bool = false }
+
+/// What a key does.
+@derive(Copy, Eq, Show) pub enum Act { Open, Next, Previous, Close }
+
+/// ⌘F, ⌘G / ⇧⌘G, and Esc while the bar is open (before the review or the panel takes Esc to
+/// close); in the field also ↩ and ⇧↩. `key` is "enter", "escape" or a letter.
+pub fn Find.act(f: Find, key: str, cmd: bool, shift: bool, alt: bool, in_field: bool) -> Option<Act> {
+    let step: Act = if shift { .Previous } else { .Next }
+    match key {
+        "f" if cmd && !shift && !alt => .Some(.Open)
+        "g" if cmd && !alt && f.open => .Some(step)
+        "enter" if in_field && !cmd && !alt => .Some(step)
+        "escape" if f.open => .Some(.Close)
+        _ => .None
+    }
+}
+
+/// Whether the panel shows text find can search (HTML pages, shown as a preview, and SVG
+/// drawings are not).
+pub fn searchable(kind: str, has_text: bool, show_source: bool) -> bool {
+    has_text && (kind is "markdown" | "text" || kind is "svg" | "mermaid" && show_source)
+}
+
+/// The query or "Aa" changed: back to the first match.
+pub fn Find.set(mut f: Find, move query: str, match_case: bool) {
+    f.query = query
+    f.match_case = match_case
+    f.current = 0
+}
+
+/// Finds the query in `doc`, the document as shown, unless that was the last search.
+pub fn Find.search(mut f: Find, doc: str) {
+    let search = Search { doc: doc.clone(), query: if f.open { f.query.clone() } else { "" }, match_case: f.match_case }
+    if f.searched == search { return }
+    f.matches = helm.markdown_places.find(doc, search.query, f.match_case)
+    f.searched = search
+}
+
+/// The current match, when there is one.
+pub fn Find.current(f: Find) -> Option<u64> {
+    if f.matches.is_empty() { .None } else { .Some(std.num.min(f.current, f.matches.len() - 1)) }
+}
+
+/// The next match (`forward`) or the previous one, wrapping around; false when there are none.
+pub fn Find.step(mut f: Find, forward: bool) -> bool {
+    let .Some(at) = f.current() else { return false }
+    let n = f.matches.len()
+    f.current = if forward { (at + 1) % n } else { (at + n - 1) % n }
+    true
+}
+
+/// "3 of 12", "3 of 17 · cart.ts" in a review (`place`: the match's file, or "Overview"),
+/// "No matches", or nothing before a query.
+pub fn Find.counter(f: Find, place: Option<str>) -> str {
+    if f.query.is_empty() { return "" }
+    let text = if f.current() is .Some(i) { "${i + 1} of ${f.matches.len()}" } else { "No matches" }
+    if place is .Some(p) { "$text · $p" } else { text }
+}
+
+pub fn field_label(target: Target) -> str { if target == .Review { "Find in review" } else { "Find in document" } }
+
+/// The hover of "Aa".
+pub fn Find.case_help(f: Find) -> str {
+    if f.match_case { "Matching case; press to ignore case" } else { "Ignoring case; press to match case" }
+}

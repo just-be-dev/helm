@@ -1,0 +1,37 @@
+namespace helm.doc_links_tests
+
+test "only plain relative paths count" {
+    for yes in ["landing-page-mockup.html", "./a.md", "landing-page/", "../README.md", "docs/a%20b.md#x", "a.md?raw", "a/b:c"] { assert helm.doc_links.is_relative(yes) }
+    for no in ["https://x.dev", "mailto:a@b.c", "file:///etc/passwd", "javascript:alert(1)", "helm://artifact/b/x", "/etc/passwd", "~/x", "#top", "", "a b.md", "C:x"] { assert !helm.doc_links.is_relative(no) }
+}
+
+test "finds relative destinations once" {
+    let src = "See [m](landing-page-mockup.html) and [shots](landing-page/ \"t\"), ![i](<shots/a b.png>), [web](https://x.dev), [again](landing-page-mockup.html), [top](#top), `[code](x.md)`.\n\n- [ref][r]\n\n[r]: notes.md\n"
+    assert helm.doc_links.relative_hrefs(src) == ["landing-page-mockup.html", "landing-page/", "notes.md"]
+}
+
+test "opens each kind safely" {
+    for (path, kind, want) in [
+        ("/w/docs/a b/mock#1.html", "file", helm.doc_links.Opens.Open("file:///w/docs/a%20b/mock%231.html"))
+        ("/w/docs/shots", "dir", .Open("/w/docs/shots"))
+        ("/w/docs/Tool.app", "dir", .Reveal("/w/docs/Tool.app"))
+        ("/w/docs/a.PNG", "file", .Open("/w/docs/a.PNG"))
+        ("/w/docs/run.command", "file", .Reveal("/w/docs/run.command"))
+        ("/w/docs/Makefile", "file", .Reveal("/w/docs/Makefile"))
+    ] {
+        assert helm.doc_links.Opens.of(helm.protocol.ArtifactResolveLinkResult { path: path.clone(), kind: kind.clone() }) == want
+    }
+}
+
+test "a relative link in an artifact resolves and opens" {
+    let doc = helm.links.Artifact { agent_id: "p", id: "design" }
+    assert helm.doc_links.resolve(doc, " landing-page-mockup.html ").params == r#"{"agentId":"p","id":"design","href":"landing-page-mockup.html"}"#
+    assert helm.doc_links.resolve(helm.links.Artifact { version: .Some(2), ..doc }, "a.md").params.ends_with(r#""version":2}"#)
+    let d = helm.doc_links.DocLinks {}
+    assert d.help("a.html") == "a.html (next to the document the publisher wrote)" && d.help("https://x.dev") == "https://x.dev"
+    d.looked_up("a.html", .Ok("/w/a.html"))
+    d.looked_up("gone.html", .Err("File not found"))
+    assert d.help("a.html") == "/w/a.html" && d.help("gone.html") == "gone.html: File not found"
+    assert d.clicked("gone.html", .Err("File not found: gone.html")) is .None && d.note == .Some("Cannot open gone.html: File not found: gone.html")
+    assert d.clicked("a.html", .Ok(helm.protocol.ArtifactResolveLinkResult { path: "/w/a.html", kind: "file" })) == .Some(.Open("file:///w/a.html")) && d.note is .None
+}

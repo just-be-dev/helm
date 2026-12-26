@@ -1,0 +1,83 @@
+namespace helm.commits_tests
+
+test "lines, fences and code spans" {
+    let src = "a\r\nb\n```ts\nc\n````\nd"
+    assert [l.text.clone() for l in helm.markdown.lines(src)] == ["a", "b", "```ts", "c", "````", "d"]
+    let outside = helm.markdown.unfenced(src)
+    assert [l.text.clone() for l in outside] == ["a", "b", "d"]
+    assert outside[1].at.of(src) == "b\n" && outside[2].at.of(src) == "d"
+    assert helm.markdown.fence("   ~~~~ x") is .Some(f) && f.len == 4 && f.info == " x"
+    for line in ["    ```", "``", "", "x```"] { assert helm.markdown.fence(line) is .None }
+    for (line, end) in [("`a` b", 3u64), ("``a`b`` c", 7), ("`a", 1), ("``a` b", 2)] { assert helm.markdown.skip_code(line, 0) == end }
+}
+
+test "remote URLs" {
+    for url in [
+        "git@github.com:just-be/helm.git", "git@github.com:just-be/helm", "https://github.com/just-be/helm.git", "https://github.com/just-be/helm/"
+        "ssh://git@github.com/just-be/helm.git", "https://user:tok@github.com/just-be/helm", "https://www.GitHub.com/just-be/helm\n"
+    ] {
+        assert helm.commits.github_base(url) == .Some("https://github.com/just-be/helm")
+    }
+    for url in ["git@gitlab.com:just-be/helm.git", "https://example.com/just-be/helm", "/local/path", "https://github.com/just-be", "https://github.com/a/b/c"] {
+        assert helm.commits.github_base(url) is .None
+    }
+}
+
+test "commit-like words" {
+    for w in ["1e40ed4", "5cddd76", "0123456789abcdef0123456789abcdef01234567"] { assert helm.commits.is_commit_like(w) }
+    for w in ["deadbeef", "1234567", "1e40ed", "1E40ED4", "facade1g", std.text.repeat("a1", 21)] { assert !helm.commits.is_commit_like(w) }
+    let md = "merged 1e40ed4. `5cddd76` and [x](https://x/abc1234) a/bcd1234 x-cde1234 <u:abc1234>\n```\nfff1234\n```\n    abc1234\n(9a8b7c6)"
+    assert [t.of(md) for t in helm.commits.tokens(md)] == ["1e40ed4", "9a8b7c6"]
+}
+
+const RECAP: str = "Shipped the classifier login (merged 1e40ed4). Fixed the app's overflow (merged 5cddd76); 7abc123 is local."
+
+test "links a recent work recap" {
+    assert helm.commits.link_with(RECAP, "https://github.com/o/r", { sha => sha != "7abc123" })
+        == "Shipped the classifier login (merged [1e40ed4](https://github.com/o/r/commit/1e40ed4)). Fixed the app's overflow (merged [5cddd76](https://github.com/o/r/commit/5cddd76)); 7abc123 is local."
+}
+
+test "what git said is asked for once and kept" {
+    let c = helm.commits.Commits {}
+    assert c.wanted(RECAP, "/p") == .Some(helm.commits.Lookup { dir: "/p", with_base: true, shas: ["1e40ed4", "5cddd76", "7abc123"] })
+    assert c.wanted("and 9a8b7c6", "/p") is .None
+    assert c.link(RECAP, "/p") == RECAP
+    c.learn(helm.commits.Answer { dir: "/p", base: .Some(.Some("https://github.com/o/r")), shas: [("1e40ed4", true), ("5cddd76", true), ("7abc123", false)] })
+    let linked = c.link(RECAP, "/p")
+    assert linked.contains("[1e40ed4](https://github.com/o/r/commit/1e40ed4)") && linked.contains("[5cddd76]") && !linked.contains("[7abc123]")
+    assert c.wanted(RECAP, "/p") is .None
+    assert c.wanted("and 9a8b7c6", "/p") == .Some(helm.commits.Lookup { dir: "/p", with_base: false, shas: ["9a8b7c6"] })
+    // A project without a GitHub remote is not asked about again, and no project has nothing to ask.
+    c.learn(helm.commits.Answer { dir: "/q", base: .Some(.None) })
+    assert c.wanted(RECAP, "/q") is .None && c.link(RECAP, "/q") == RECAP
+    assert c.wanted(RECAP, "") is .None && c.link(RECAP, "") == RECAP
+}
+
+fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, dir)
+    for a in ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"] { std.sys.arg(mut cmd, a) }
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.Process.run(cmd)?.stdout.trim()
+}
+
+test "git says which commits are pushed" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("helm-commits")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path().clone()
+        git(dir, ["init", "-q"])?
+        git(dir, ["remote", "add", "elsewhere", "https://example.com/o/r"])?
+        git(dir, ["remote", "add", "up", "https://github.com/o/r.git"])?
+        git(dir, ["commit", "-q", "--allow-empty", "-m", "a"])?
+        git(dir, ["update-ref", "refs/remotes/up/main", "HEAD"])?
+        let pushed = git(dir, ["rev-parse", "HEAD"])?
+        git(dir, ["commit", "-q", "--allow-empty", "-m", "b"])?
+        let local = git(dir, ["rev-parse", "HEAD"])?
+        let answer = helm.commits.Lookup { dir: dir.clone(), with_base: true, shas: [pushed.clone(), local.clone(), "deadbe1"] }.run()
+        assert answer.base == .Some(.Some("https://github.com/o/r"))
+        assert answer.shas == [(pushed, true), (local, false), ("deadbe1", false)]
+        // A folder that is no repository has no base.
+        assert helm.commits.Lookup { dir: "$dir/none", with_base: true, shas: ["deadbe1"] }.run().base == .Some(.None)
+    }
+}

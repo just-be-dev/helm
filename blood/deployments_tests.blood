@@ -1,0 +1,26 @@
+namespace helm.deployments_tests
+
+fn dep(url: str, label: Option<str>) -> helm.protocol.Deployment { helm.protocol.Deployment { url: url.clone(), label: label.clone() } }
+
+test "a host drops scheme, path, credentials and www" {
+    for (url, host) in [
+        ("https://podcast-studio-app-prod.devtools-fm.workers.dev", "podcast-studio-app-prod.devtools-fm.workers.dev")
+        ("https://www.example.com/docs?x=1", "example.com"), ("http://user@example.com:8080/a", "example.com:8080"), ("https://a.dev?x=b@c", "a.dev"), ("not a url", "not a url")
+    ] {
+        assert helm.deployments.host(url) == host
+    }
+}
+
+test "a chip's text and tooltip" {
+    assert helm.deployments.chip_text(dep("https://a.dev/x", .Some("prod"))) == "prod · a.dev"
+    assert helm.deployments.chip_text(dep("https://a.dev/x", .None)) == "a.dev"
+    assert helm.deployments.chip_text(dep("https://a.dev/x", .Some(""))) == "a.dev"
+    let d = dep("https://a.dev", .Some("prod"))
+    d.env = .Some("Cloudflare Workers")
+    d.note = .Some("from main")
+    assert helm.deployments.describe(d) == "https://a.dev\nCloudflare Workers\nfrom main"
+    assert helm.deployments.sidebar_help([]) is .None
+    assert helm.deployments.sidebar_help([d.clone(), dep("https://b.dev", .None)]) == .Some("Live at\nprod: https://a.dev\nhttps://b.dev")
+    assert helm.deployments.remove("board", d).params == r#"{"agentId":"board","remove":"prod"}"#
+    assert helm.deployments.remove("board", dep("https://b.dev", .None)).params == r#"{"agentId":"board","remove":"https://b.dev"}"#
+}

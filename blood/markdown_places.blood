@@ -1,0 +1,230 @@
+/// Where the drawn text of markdown is in its source, for what `md` alone doesn't say: styling a
+/// draft while it is typed (`helm.compose_markdown`) and finding text in a document (`helm.find`).
+///
+/// `md` reports each block's place in the source and its inline events in order, without their
+/// places. The events come in source order, so [tokens] walks the block's source beside them.
+/// It takes the place of Rune Kit's `markdown::find`.
+namespace helm.markdown_places
+
+/// A piece of inline markdown.
+@derive(Eq, Show) pub enum Kind {
+    /// Drawn text. Its place holds the same characters, or the one entity (`&amp;`) it stands for.
+    Text(str)
+    /// `code`: the place includes the ticks.
+    Code(str)
+    Html
+    /// `<https://x.dev>`, or a bare address.
+    Auto(str)
+    Open(md.Tag)
+    Close(md.Tag)
+    /// `[` or `![`, with where it leads.
+    Link(str)
+    Image(str)
+    /// `](https://x.dev)`, `][ref]` or `]`.
+    EndLink
+    EndImage
+    Break
+}
+
+/// Bytes `start..end` of the source are a `kind`.
+@derive(Eq, Show) pub struct Token { pub kind: Kind, pub start: u64, pub end: u64 }
+
+/// The inline tokens of block `i` of a batch: one list for a paragraph or heading, one per cell of
+/// a table, none for the rest.
+pub fn inlines(batch: md.Batch, mut inl: md.Inlines, i: u64) -> Vec<Vec<Token>> {
+    match batch.events[i] {
+        .Para { text, .. } | .Heading { text, .. } => [tokens(batch, mut inl, text, false)]
+        .Table { text, layout } => {
+            let out = [tokens(batch, mut inl, within(text, batch.columns[c].cell), true) for c in layout.start..layout.end]
+            let at = text.start + layout.body
+            while at < text.end {
+                let end = std.bytes.find_byte(batch.text, at, text.end, '\n')
+                let cells: Vec<md.Span> = []
+                md.split_table_row(batch.text[at..end], mut cells)
+                for cell in cells { out.push(tokens(batch, mut inl, within(md.Span { start: at, end }, cell), true)) }
+                at = end + 1
+            }
+            out
+        }
+        _ => []
+    }
+}
+
+priv fn within(outer: md.Span, inner: md.Span) -> md.Span { md.Span { start: outer.start + inner.start, end: outer.start + inner.end } }
+
+/// The tokens of `span` of the batch's text, placed in the original source.
+priv fn tokens(batch: md.Batch, mut inl: md.Inlines, span: md.Span, cell: bool) -> Vec<Token> {
+    let walk = Walk { src: std.text.from_utf8_lossy(span.slice(batch.text)) }
+    if cell { inl.parse_cell(span.slice(batch.text)) { ev => walk.step(ev) } } else { inl.parse(span.slice(batch.text)) { ev => walk.step(ev) } }
+    for t in mut walk.out {
+        let place = batch.source_span(md.Span { start: span.start + t.start, end: span.start + t.end })
+        t.start = place.start
+        t.end = place.end
+    }
+    move walk.out
+}
+
+/// A walk over a block's source beside its events.
+priv struct Walk { src: str, at: u64 = 0, out: Vec<Token> = [] }
+
+priv fn Walk.byte(w: Walk, i: u64) -> u8 { if i < w.src.len() { w.src.byte(i) } else { 0 } }
+
+/// The next `n` bytes are a `kind`.
+priv fn Walk.take(mut w: Walk, n: u64, move kind: Kind) {
+    let end = std.num.min(w.at + n, w.src.len())
+    w.out.push(Token { kind, start: w.at, end })
+    w.at = end
+}
+
+priv fn Walk.run(w: Walk, c: u8) -> u64 { w.src.skip_bytes(w.at, { b => b == c }) - w.at }
+
+priv fn Walk.step(mut w: Walk, ev: md.Inline) {
+    match ev {
+        .Text { text } => w.text(std.text.from_utf8_lossy(text))
+        .Code { text } => {
+            let ticks = std.text.repeat("`", w.run('`'))
+            let close = w.src.find_from(ticks, w.at + ticks.len()) ?? w.src.len()
+            // A longer run of ticks inside doesn't close it.
+            while close < w.src.len() && w.byte(close + ticks.len()) == '`' {
+                close = w.src.find_from(ticks, w.src.skip_bytes(close, { b => b == '`' })) ?? w.src.len()
+            }
+            w.take(close + ticks.len() - w.at, .Code(std.text.from_utf8_lossy(text)))
+        }
+        .Html { text } => w.take(text.len(), .Html)
+        .Autolink { text, .. } => {
+            let angled = w.byte(w.at) == '<'
+            let n = if angled { (w.src.find_from(">", w.at) ?? w.src.len()) + 1 - w.at } else { text.len() }
+            w.take(n, .Auto(std.text.from_utf8_lossy(text)))
+        }
+        .Open { tag } => w.take(w.mark(tag), .Open(tag))
+        .Close { tag } => w.take(w.mark(tag), .Close(tag))
+        .Link { dest, .. } => w.take(1, .Link(std.text.from_utf8_lossy(dest)))
+        .Image { dest, .. } => w.take(2, .Image(std.text.from_utf8_lossy(dest)))
+        .EndLink => w.take(w.target(), .EndLink)
+        .EndImage => w.take(w.target(), .EndImage)
+        .Break { .. } => {
+            let line = w.src.find_from("\n", w.at) ?? w.src.len()
+            w.take(w.src.skip_bytes(line + 1, { b => b == ' ' }) - w.at, .Break)
+        }
+    }
+}
+
+/// How long a tag's marker here is.
+priv fn Walk.mark(w: Walk, tag: md.Tag) -> u64 {
+    match tag { .Em => 1, .Strong => 2, .Del => std.num.min(w.run('~'), 2) }
+}
+
+/// Drawn text: the source's own characters, but for escapes (`\*`) and entities (`&amp;`).
+priv fn Walk.text(mut w: Walk, text: str) {
+    let run = ""
+    for c in text.chars() {
+        let here = w.at + run.len()
+        if here < w.src.len() && w.src.decode_char(here).c == c && !w.entity(here) { run.push_char(c); continue }
+        if !run.is_empty() { w.take(run.len(), .Text(run.clone())) }
+        run = ""
+        if w.byte(w.at) == '\\' {
+            w.at += 1
+            run.push_char(c)
+        } else {
+            let n = if w.byte(w.at) == '&' { (w.src.find_from(";", w.at) ?? w.at) + 1 - w.at } else { 0 }
+            w.take(n, .Text(std.text.from_scalar(c)))
+        }
+    }
+    if !run.is_empty() { w.take(run.len(), .Text(run)) }
+}
+
+/// Whether an entity for `&` itself starts here.
+priv fn Walk.entity(w: Walk, at: u64) -> bool {
+    w.byte(at) == '&' && ["&amp;", "&AMP;", "&#38;", "&#x26;", "&#X26;"].any { e => w.src.matches_at(at, e) }
+}
+
+/// How long the end of a link or image here is: `](target "title")`, `][ref]` or `]`.
+priv fn Walk.target(w: Walk) -> u64 {
+    let open = w.byte(w.at + 1)
+    if open == '[' { return (w.src.find_from("]", w.at + 2) ?? w.at) + 1 - w.at }
+    if open != '(' { return 1 }
+    let (i, depth, inside) = (w.at + 2, 1u64, 0u8)
+    while i < w.src.len() && depth > 0 {
+        let c = w.src.byte(i)
+        if c == '\\' { i += 1 }
+        else if inside != 0 { if c == inside { inside = 0 } }
+        else if c == '<' && w.src[w.at + 2..i].trim_view().is_empty() { inside = '>' }
+        else if c is '"' | '\'' && std.text.is_ascii_space(w.byte(i - 1)) { inside = c }
+        else if c == '(' { depth += 1 }
+        else if c == ')' { depth -= 1 }
+        i += 1
+    }
+    i - w.at
+}
+
+// ---------------------------------------------------------------- finding
+
+/// One drawn character and its place in the source.
+@derive(Copy) priv struct Glyph { c: u32, start: u64, end: u64 }
+
+/// The places in `src` of each match of `query` in the text it draws, in order: a match runs across
+/// `**` (so it can be several ranges), never across blocks or into a link's address.
+pub fn find(src: str, query: str, match_case: bool) -> Vec<Vec<md.Span>> {
+    let needle = [fold(c, match_case) for c in query.chars()]
+    let out: Vec<Vec<md.Span>> = []
+    if needle.is_empty() { return out }
+    md.parse_events(src, .Gfm) { batch, mut inl =>
+        for i in 0..batch.events.len() {
+            if batch.events[i] is .Code { text, .. } { search(code_glyphs(batch, text), needle, match_case, mut out) }
+            for line in inlines(batch, mut inl, i) { search(glyphs(line), needle, match_case, mut out) }
+        }
+    }
+    out
+}
+
+priv fn fold(c: u32, match_case: bool) -> u32 { if match_case { c } else { std.text.fold_char(std.text.Char(c)) } }
+
+/// The characters of `text`, which the source holds as they are from `at`.
+priv fn verbatim(text: str, at: u64, mut out: Vec<Glyph>) {
+    for (i, c) in text.char_indices() { out.push(Glyph { c, start: at + i, end: at + i + text.decode_char(i).len }) }
+}
+
+priv fn glyphs(tokens: Vec<Token>) -> Vec<Glyph> {
+    let out: Vec<Glyph> = []
+    for t in tokens {
+        match t.kind {
+            // An entity: one place for the character it stands for.
+            .Text(text) if text.len() != t.end - t.start => { for c in text.chars() { out.push(Glyph { c, start: t.start, end: t.end }) } }
+            // Without the ticks, the padding inside them, or the `<…>` around an address.
+            .Text(text) | .Code(text) | .Auto(text) => verbatim(text, t.start + (t.end - t.start - text.len()) / 2, mut out)
+            .Break => out.push(Glyph { c: ' ', start: t.start, end: t.end })
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn code_glyphs(batch: md.Batch, text: md.Span) -> Vec<Glyph> {
+    let out: Vec<Glyph> = []
+    let at = text.start
+    for line in std.text.from_utf8_lossy(text.slice(batch.text)).split("\n") {
+        let place = batch.source_span(md.Span { start: at, end: at + line.len() })
+        verbatim(line, place.start, mut out)
+        out.push(Glyph { c: '\n', start: place.end, end: place.end + 1 })
+        at += line.len() + 1
+    }
+    out
+}
+
+/// Every match of `needle` in `text`, none overlapping, as places that touch merged.
+priv fn search(text: Vec<Glyph>, needle: Vec<u32>, match_case: bool, mut out: Vec<Vec<md.Span>>) {
+    let at: u64 = 0
+    while at + needle.len() <= text.len() {
+        let n: u64 = 0
+        while n < needle.len() && fold(text[at + n].c, match_case) == needle[n] { n += 1 }
+        if n < needle.len() { at += 1; continue }
+        let places: Vec<md.Span> = []
+        for i in at..at + n {
+            let (g, last) = (text[i], places.len())
+            if last > 0 && g.start <= places[last - 1].end { places[last - 1].end = std.num.max(places[last - 1].end, g.end) }
+            else { places.push(md.Span { start: g.start, end: g.end }) }
+        }
+        out.push(places)
+        at += n
+    }
+}

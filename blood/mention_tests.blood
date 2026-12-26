@@ -1,0 +1,144 @@
+namespace helm.mention_tests
+
+fn agent(id: str, name: str, alias: Option<str>) -> helm.mention.MentionAgent {
+    helm.mention.MentionAgent { id: id.clone(), name: name.clone(), alias: alias.clone(), about: "$name purpose" }
+}
+
+fn agents() -> Vec<helm.mention.MentionAgent> {
+    [
+        helm.mention.MentionAgent { needs_you: 1, about: "Shipping the v2 board", ..agent("board", "Board", .Some("brd")) }
+        agent("clef", "Clef music app", .None)
+        agent("helm", "Helm", .None)
+        helm.mention.MentionAgent { archived: true, ..agent("old", "Oldie", .None) }
+    ]
+}
+
+fn ids(found: Vec<helm.mention.MentionAgent>) -> str { std.text.join([a.id.clone() for a in found], " ") }
+
+fn labels(rows: Vec<helm.mention.MentionRow>) -> str { std.text.join([r.label.clone() for r in rows], " ") }
+
+test "a former handle still resolves but a current one wins" {
+    let renamed = helm.mention.MentionAgent { former_aliases: ["Board", "zed"], ..agent("board", "Pinboard", .Some("pin")) }
+    assert ids(helm.mention.match_agents("zed", [renamed.clone(), agent("clef", "Clef music app", .None)], false)) == "board"
+    // Another agent that now has the old handle takes it.
+    assert ids(helm.mention.match_agents("zed", [renamed.clone(), agent("zed", "Zed", .None)], false)) == "zed"
+    // Typing the exact old handle lists the agent under its current handle; a prefix of it does not.
+    assert helm.mention.score("zed", renamed).is_some()
+    assert helm.mention.score("ze", renamed) is .None
+    assert renamed.handle() == "pin"
+}
+
+test "reads the token being typed, at the start of any word" {
+    for (text, caret, want) in [
+        ("@", 1u64, "")
+        ("  @bo", 5, "bo")
+        ("@board hi", 4, "boa")
+        ("hi @bo", 6, "bo")
+        ("ask @bo to fix", 7, "bo")
+        ("fix it @", 8, "")
+        ("fix it,@he", 10, "he")
+        ("(cc @he", 7, "he")
+        ("x\n@bo", 5, "bo")
+        ("x\nthen @cl", 10, "cl")
+        ("hé @bo", 7, "bo")
+        ("run `x` @bo", 11, "bo")
+        ("```\nx\n```\n@bo", 13, "bo")
+    ] {
+        assert helm.mention.query(text, caret) == .Some(want.clone())
+    }
+}
+
+test "ignores emails, paths and code" {
+    for (text, caret) in [("@src/x", 6u64), ("@board hi", 9), ("mail me@bo", 10), ("see x/@bo", 9), ("run `npm i @bo", 14), ("```\n@bo", 7), ("hé", 2)] {
+        assert helm.mention.query(text, caret) is .None
+    }
+}
+
+test "lists active agents and describes them" {
+    let rows = helm.mention.rows("", agents())
+    assert labels(rows) == "@brd @clef @helm"
+    assert rows[0].description == "Board · Shipping the v2 board (1 needs you)"
+    assert rows[2].description == "Helm purpose"
+}
+
+test "filters and offers to create" {
+    assert helm.mention.rows("music", agents())[0].handle == "clef"
+    assert helm.mention.rows("cl", agents()).len() == 1
+    let rows = helm.mention.rows("b", agents())
+    assert rows[0].handle == "brd"
+    assert rows[rows.len() - 1].kind == .Create("b")
+    assert rows[rows.len() - 1].label == "Create captain “b”"
+    let rows = helm.mention.rows("garden", agents())
+    assert rows.len() == 1 && rows[0].kind == .Create("garden")
+    assert helm.mention.rows("oldie", agents())[0].kind == .Archived(["old"])
+}
+
+test "lists every agent the router reaches" {
+    let all = agents()
+    for q in ["board", "brd", "bo", "clef", "music", "helm"] {
+        let found = helm.mention.match_agents(q, all, false)
+        assert found.len() == 1
+        assert (helm.mention.rows(q, all).any { r => r.kind == .Agent(found[0].id.clone()) })
+    }
+}
+
+test "completes with a trailing space, unless one follows" {
+    for (text, caret, query, handle, start, want) in [
+        ("@bo", 3u64, "bo", "brd", 0u64, "@brd ")
+        ("@bo hello", 3, "bo", "brd", 0, "@brd")
+        (" @", 2, "", "helm", 1, "@helm ")
+        ("ask @bo now", 7, "bo", "brd", 4, "@brd")
+        ("ask @", 5, "", "helm", 4, "@helm ")
+    ] {
+        assert helm.mention.completion(text, caret, query, handle) == helm.mention.Edit { start, end: caret, text: want.clone() }
+    }
+}
+
+test "says what a complete address does" {
+    let all = agents()
+    assert helm.mention.address("@brd fix it", all) == .Some(.Match("Board"))
+    assert helm.mention.address("@garden, plant", all) == .Some(.Create("garden"))
+    assert helm.mention.address("@oldie hi", all) == .Some(.Archived("oldie"))
+    // Still typing.
+    assert helm.mention.address("@bo", all) is .None
+    assert helm.mention.address("@types/node x", all) is .None
+    assert helm.mention.address("@brd ask @helm x", all) == .Some(.Match("Board"))
+    let twins: Vec<helm.mention.MentionAgent> = [agent("a", "Api server", .None), agent("b", "Api client", .None)]
+    assert helm.mention.address("@api x", twins) == .Some(.Ambiguous { name: "api", ids: ["a", "b"] })
+}
+
+test "an ambiguous name also offers to create" {
+    let twins: Vec<helm.mention.MentionAgent> = [agent("warp-permissions", "Warp Permissions", .None), agent("warp-shell", "Warp Shell", .None)]
+    let rows = helm.mention.rows("warp", twins)
+    assert rows.len() == 3
+    assert rows[2].kind == .CreateNew("warp")
+    assert rows[2].label == "Create agent “warp”"
+    // One match resolves, and so does an exact one: no create row.
+    assert helm.mention.rows("permissions", twins).len() == 1
+    twins.push(agent("warp", "Warp", .None))
+    assert !(helm.mention.rows("warp", twins).any { r => r.kind is .CreateNew(_) })
+}
+
+test "the message for a new agent drops its leading name" {
+    assert helm.mention.message_for_new("@warp", "warp") == ""
+    assert helm.mention.message_for_new("@warp, set up the repo", "warp") == "set up the repo"
+    assert helm.mention.message_for_new("ask @warp to x", "warp") == "ask @warp to x"
+    assert helm.mention.message_for_new("@other hi", "warp") == "@other hi"
+    assert helm.mention.new_purpose("warp", "hi\n there").contains("\"hi there\"")
+}
+
+test "says what mentions anywhere do" {
+    let all = agents()
+    for text in ["ask @helm to fix it", "fix it (cc @helm)", "fix it, @helm?", "ask @helm and @HELM", "see https://x.dev\n@helm x", "```\n@brd x\n```\n@helm ok"] {
+        assert helm.mention.address(text, all) == .Some(.Match("Helm"))
+    }
+    assert helm.mention.address("hi @brd x", all) == .Some(.Match("Board"))
+    assert helm.mention.address("tell @helm that @brd is done", all) == .Some(.Several(["Helm", "Board"]))
+    // Still typing, unknown names, and what is no mention at all.
+    for text in ["ask @hel", "ask @garden x", "mail me@helm.dev x", "see https://x.dev/@helm x", "run `@helm x` now", "```\n@helm x\n```\nok"] {
+        assert helm.mention.address(text, all) is .None
+    }
+    let twins: Vec<helm.mention.MentionAgent> = [agent("a", "Api server", .None), agent("b", "Api client", .None)]
+    assert helm.mention.address("ask @api x", twins) == .Some(.Ambiguous { name: "api", ids: ["a", "b"] })
+    assert helm.mention.address("ask @api about @server x", twins) == .Some(.Several(["Api server", "Api client"]))
+}

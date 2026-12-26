@@ -45,8 +45,8 @@ namespace helm.host
 }
 
 /// Where the host of the run in `result` listens: `pty.sock` there, or a short path in `/tmp` when that is too long for
-/// a Unix socket.
-pub fn socket_path(result: str) -> str { helm.unix_socket.path(result, "pty.sock") }
+/// a Unix socket. `listen_with_mode` binds it in a folder beside its place first (`.bsXXXXXXXX/s`), 5 bytes longer.
+pub fn socket_path(result: str) -> str { helm.unix_socket.path(result, "pty.sock", 5) }
 
 // Host to app.
 pub const OUTPUT: u8 = 'O'

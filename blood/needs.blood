@@ -1,0 +1,282 @@
+/// What agents need from the user (needs-you items) and the answer panel's state. The view
+/// draws the attention strip, the sidebar badge and the panel from these; answering goes to
+/// helmd as `needsYou.answer` (src/protocol/methods.ts), which delivers it to the agent.
+///
+/// Nothing here opens by itself: the panel opens when the user clicks an item.
+/// Ported from `app/src/needs.rs`.
+namespace helm.needs
+
+/// One needs-you item with its agent.
+@derive(Eq, Show) pub struct Need {
+    pub agent_id: str
+    pub agent_name: str
+    pub item: helm.protocol.DigestItem
+}
+
+/// The label of an answered elicitation item that is still open: the MCP server waits for the
+/// user's decision on the page the "Open approval" option opened.
+pub const WAITING_IN_BROWSER: str = "waiting for decision in browser"
+
+/// "parked 3h 05m" ("parked" when the time is unknown).
+pub fn parked_label(item: helm.protocol.DigestItem, now: i64) -> str {
+    match helm.time.elapsed(item.parked_at, now) { "" => "parked", "now" => "parked just now", age => "parked $age" }
+}
+
+/// "4m ago", "answered", or "" when the age is unknown.
+pub fn state_label(item: helm.protocol.DigestItem, now: i64) -> str {
+    if item.answer.is_some() { return if item.elicitation.is_some() { WAITING_IN_BROWSER } else { "answered" } }
+    match helm.time.elapsed(item.asked_at, now) { "" => "", "now" => "just now", age => "$age ago" }
+}
+
+/// Whether an item on an agent's needs-you list is the user's to deal with: a question, or a
+/// proposed command not run yet. Once Run is clicked the command is no longer a needs-you (it
+/// shows in the command dock while it runs); one that ended or was declined waits on
+/// nobody, though helmd may not have resolved it yet.
+pub fn listed(item: helm.protocol.DigestItem) -> bool {
+    if item.command is .Some(c) { c.run is .None && c.declined is .None } else { true }
+}
+
+/// Whether the user parked an item (`needsYou.park`): still open and answerable, but out of the
+/// tray and every count. An answered item is never parked (helmd unparks it on an answer).
+pub fn parked(item: helm.protocol.DigestItem) -> bool { item.parked_at.is_some() && item.answer is .None }
+
+/// Whether an item waits on the user: listed, not answered and not parked. What every
+/// needs-you count counts (the tray, the sidebar badges, the `@` popup, "Waiting on you").
+pub fn waits(item: helm.protocol.DigestItem) -> bool { item.answer is .None && listed(item) && !parked(item) }
+
+/// Every needs-you item of the active agents: open ones first (oldest question first), then the
+/// answered ones (newest answer first). The same order as Orchestrator's `/needs`. Commands that
+/// run or ran are left out ([listed]).
+pub fn entries(agents: Vec<helm.protocol.AgentDigest>) -> Vec<Need> {
+    let out: Vec<Need> = []
+    for a in agents {
+        if a.state == "archived" { continue }
+        for item in a.digest.needs_you { if listed(item) { out.push(Need { agent_id: a.agent_id.clone(), agent_name: a.name.clone(), item: item.clone() }) } }
+    }
+    out.sort_by { a, b => match (a.item.answer, b.item.answer) {
+        (.Some(x), .Some(y)) => y.answered_at.cmp(x.answered_at)
+        (.Some(_), .None) => .Greater
+        (.None, .Some(_)) => .Less
+        // Unknown ages sort last; ISO times sort as text.
+        (.None, .None) => (a.item.asked_at ?? "~").cmp(b.item.asked_at ?? "~")
+    } }
+    out
+}
+
+/// The open item each feed reply raised, by (agent id, reply seq): helmd stamps the `agent.reply`
+/// seq of the asking turn on the items it added (`NeedsYouSource.replySeq`), so the feed flags that
+/// exchange. Only waiting items with the stamp count; the oldest wins a shared reply.
+pub fn raised_by(agents: Vec<helm.protocol.AgentDigest>) -> Map<(str, i64), Need> {
+    let out: Map<(str, i64), Need> = Map.new()
+    for n in move entries(agents) {
+        if !waits(n.item) { continue }
+        let .Some(source) = n.item.source else { continue }
+        let .Some(seq) = source.reply_seq else { continue }
+        let key = (n.agent_id.clone(), seq.to_i64())
+        if !out.contains(key) { out.insert(key, n) }
+    }
+    out
+}
+
+/// How many items wait on the user (not answered, not parked).
+pub fn open_count(agents: Vec<helm.protocol.AgentDigest>) -> u64 { entries(agents).count { n => waits(n.item) } }
+
+/// "Blue/green — tonight", "Blue/green", or the text.
+pub fn answer_text(item: helm.protocol.DigestItem) -> str {
+    let .Some(a) = item.answer else { return "" }
+    let text = helm.text.words(a.text ?? "")
+    let .Some(option) = a.option else { return text }
+    if text.is_empty() { option.clone() } else { "$option — $text" }
+}
+
+// ---------------------------------------------------------------- cards in the transcript
+
+/// How needs-you items ended (`needsYou.history` plus each `digest.changed`'s `resolved`; the
+/// newest record of an item wins).
+pub struct History {
+    /// By agent id and item id.
+    records: Map<(str, str), helm.protocol.NeedsYouRecord> = Map.new()
+}
+
+pub fn History.remember(mut h: History, move records: Vec<helm.protocol.NeedsYouRecord>) {
+    for r in move records { h.records.insert((r.agent_id.clone(), r.item_id.clone()), r) }
+}
+
+/// Where a needs-you item stands now (src/protocol/needs-you.ts, `NeedsYouItemState`).
+@derive(Copy, Eq, Show) pub enum ItemState {
+    /// On the list, not answered.
+    Open
+    /// On the list with the user's answer, waiting for the agent.
+    Answered
+    /// The agent dealt with it.
+    Resolved
+    /// Taken off as no longer needed.
+    Dropped
+    /// Not on the list and no record of how it ended.
+    Closed
+}
+
+/// The agents (from `status`) and the history, once both are loaded.
+pub struct Live { pub agents: [helm.protocol.AgentDigest], pub history: view History }
+
+/// The state of an item a card shows, and the user's answer if any. Without `live` the card's
+/// snapshot is all there is (answered when it carries an answer).
+pub fn item_state(live: Option<Live>, agent_id: str, snapshot: helm.protocol.DigestItem) -> (ItemState, Option<helm.protocol.NeedsYouAnswer>) {
+    let .Some(now) = live else { return on_list(snapshot) }
+    let done: Option<helm.protocol.DigestItem> = .None
+    for a in now.agents {
+        if a.agent_id != agent_id { continue }
+        if (a.digest.needs_you.find { i => i.id == snapshot.id }) is .Some(open) { return on_list(open) }
+        done = a.digest.done.find { i => i.id == snapshot.id }
+    }
+    // Gone from the list: an answer the snapshot had still counts when the record has none.
+    if now.history.records.get_view((agent_id.clone(), snapshot.id.clone())) is .Some(r) {
+        return (if r.outcome == "dropped" { .Dropped } else { .Resolved }, if r.answer.is_some() { r.answer.clone() } else { snapshot.answer.clone() })
+    }
+    if done is .Some(d) { return (.Resolved, if d.answer.is_some() { d.answer.clone() } else { snapshot.answer.clone() }) }
+    (.Closed, snapshot.answer.clone())
+}
+
+priv fn on_list(item: helm.protocol.DigestItem) -> (ItemState, Option<helm.protocol.NeedsYouAnswer>) {
+    (if item.answer.is_some() { .Answered } else { .Open }, item.answer.clone())
+}
+
+/// The card's state from its items': open while any is open, answered while any waits for the
+/// agent, resolved once all ended and one was resolved, else dropped (or closed).
+pub fn card_state(states: Vec<ItemState>) -> ItemState {
+    let order: [ItemState; 4] = [.Open, .Answered, .Resolved, .Dropped]
+    for s in order { if states.contains(s) { return s } }
+    .Closed
+}
+
+/// A status line split around the chosen option (empty when there is none), so it can be bold.
+@derive(Eq, Show) pub struct Status { pub before: str, pub option: str = "", pub after: str = "" }
+
+pub fn Status.text(s: Status) -> str { "${s.before}${s.option}${s.after}" }
+
+/// "you chose Merge — after the release", or "you wrote “not yet”".
+priv fn chose(answer: Option<helm.protocol.NeedsYouAnswer>) -> Option<Status> {
+    let a = answer?
+    let (option, text) = (helm.text.words(a.option ?? ""), helm.text.words(a.text ?? ""))
+    if !option.is_empty() { return .Some(Status { before: "you chose ", option, after: if text.is_empty() { "" } else { " — $text" } }) }
+    if text.is_empty() { .None } else { .Some(Status { before: "you wrote “${helm.text.clip(text, 120)}”" }) }
+}
+
+/// "You chose Merge · waiting for Board", "✓ Resolved · you chose Merge", "No longer needed".
+pub fn status_line(state: ItemState, answer: Option<helm.protocol.NeedsYouAnswer>, agent: str) -> Option<Status> {
+    let said = chose(answer)
+    if state == .Answered {
+        let .Some(s) = said else { return .Some(Status { before: "Answered · waiting for $agent" }) }
+        return .Some(Status { before: "Y${s.before[1..s.before.len()]}", option: s.option.clone(), after: "${s.after} · waiting for $agent" })
+    }
+    let lead = match state { .Resolved => "✓ Resolved", .Dropped => "No longer needed", .Closed => "No longer open", _ => return .None }
+    let .Some(s) = said else { return .Some(Status { before: lead }) }
+    .Some(Status { before: "$lead · ${s.before}", ..s.clone() })
+}
+
+pub fn card_title(state: ItemState, agent: str) -> str {
+    match state {
+        .Open => "$agent needs you"
+        .Answered => "$agent: answered, waiting for the captain"
+        .Resolved => "$agent: resolved"
+        .Dropped => "$agent: no longer needed"
+        .Closed => "$agent: closed"
+    }
+}
+
+/// One item of a card as drawn.
+@derive(Eq, Show) pub struct CardItem {
+    pub id: str
+    pub text: str
+    pub state: ItemState
+    /// "new" / "updated" in this change, only while open.
+    pub fresh: Option<str>
+    /// How many options to pick from, only while open.
+    pub options: u64
+    /// The line under an item that is no longer open.
+    pub status: Option<Status>
+}
+
+@derive(Eq, Show) pub struct Card { pub state: ItemState, pub title: str, pub items: Vec<CardItem> }
+
+/// A `helm-needs-you` card with each item's state now; none for an emptied list.
+pub fn card(d: helm.protocol.NeedsYouDetails, live: Option<Live>) -> Option<Card> {
+    if d.items.is_empty() { return .None }
+    let items: Vec<CardItem> = []
+    for item in d.items {
+        let (state, answer) = item_state(live, d.agent_id, item)
+        let open = state == .Open
+        items.push(CardItem {
+            id: item.id.clone(), text: item.text.clone(), state
+            fresh: if !open { .None } else if d.added.contains(item.id) { .Some("new") } else if d.changed.contains(item.id) { .Some("updated") } else { .None }
+            options: if open { item.options.len() } else { 0 }
+            status: status_line(state, answer, d.agent_name)
+        })
+    }
+    let state = card_state([i.state for i in items])
+    .Some(Card { state, title: card_title(state, d.agent_name), items })
+}
+
+// ---------------------------------------------------------------- answering
+
+/// The answer panel: one item, the option picked so far, and what the user writes.
+@derive(Eq, Show) pub struct Panel {
+    pub agent_id: str
+    pub item_id: str
+    pub option: Option<str> = .None
+    pub text: str = ""
+    pub sending: bool = false
+    pub error: Option<str> = .None
+    /// Sent from the feed's pinned strip: no dialog; the strip shows its progress.
+    pub quiet: bool = false
+}
+
+/// Pick an option, or unpick it when it is the one picked.
+pub fn Panel.toggle(mut p: Panel, label: str) {
+    p.option = if p.option == .Some(label.clone()) { .None } else { .Some(label.clone()) }
+    p.error = .None
+}
+
+/// What the user wrote, when the item takes it.
+priv fn Panel.own_words(p: Panel, item: helm.protocol.DigestItem) -> Option<str> {
+    let text = p.text.trim()
+    if allows_text(item) && !text.is_empty() { .Some(text) } else { .None }
+}
+
+/// Whether Send may be pressed for `item`: an option picked, or (when allowed) some text.
+pub fn Panel.ready(p: Panel, item: helm.protocol.DigestItem) -> bool {
+    !p.sending && (p.option.is_some() || p.own_words(item).is_some())
+}
+
+@derive(std.Json) struct AnswerParams {
+    @std.Json(rename_all: "camelCase") agent_id: str
+    item_id: str
+    @std.Json(omit_empty: true) option: Option<str>
+    @std.Json(omit_empty: true) text: Option<str>
+}
+
+/// The answer to send, or none when there is nothing to send.
+pub fn Panel.send(p: Panel, item: helm.protocol.DigestItem) -> Option<helm.request.Request> {
+    let text = p.own_words(item)
+    if p.option is .None && text is .None { return .None }
+    .Some(helm.call.of("needsYou.answer", AnswerParams { agent_id: p.agent_id.clone(), item_id: p.item_id.clone(), option: p.option.clone(), text }))
+}
+
+/// The link to open before answering with `option`: the item's `link` when the option has
+/// `openLink` (an MCP URL elicitation's "Open approval").
+pub fn link_to_open(item: helm.protocol.DigestItem, option: Option<str>) -> Option<str> {
+    let label = option?
+    let picked = (item.options.find { o => o.label == label })?
+    if picked.open_link && item.link != .Some("") { item.link.clone() } else { .None }
+}
+
+/// Whether an item has more to show than its line: the agent's context or an option's description.
+pub fn has_details(item: helm.protocol.DigestItem) -> bool {
+    !(item.context ?? "").trim().is_empty() || item.options.any { o => o.description.is_some() }
+}
+
+/// The option the agent recommends, by index.
+pub fn recommended(item: helm.protocol.DigestItem) -> Option<u64> { item.options.find_index { o => o.recommended } }
+
+/// Whether the user may write their own answer (absent `allowText`, or no options, means yes).
+pub fn allows_text(item: helm.protocol.DigestItem) -> bool { item.allow_text != .Some(false) || item.options.is_empty() }

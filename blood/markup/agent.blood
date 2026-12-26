@@ -1,0 +1,101 @@
+/// Who gets the annotations and crash reports: the Helm agent, created first when there is none.
+///
+/// The Helm agent is an active agent whose id or alias is `helm`, else one whose project
+/// directory is a Helm checkout (a git remote on github.com/just-be-dev/helm). A user without one
+/// gets one through `agent.create`, named "Helm", in their local Helm checkout when the app can
+/// find it; otherwise it has no project directory and clones Helm itself.
+/// Ported from `app/src/markup/agent.rs` and `App::with_helm_agent` in `app/src/markup.rs`.
+namespace helm.markup.agent
+
+/// Where Helm's source lives.
+pub const UPSTREAM: str = "https://github.com/just-be-dev/helm"
+
+/// The created agent's purpose: what it owns and how it handles changes to Helm.
+pub const PURPOSE: str = "Owns this user's copy of Helm, the app and daemon that run their agents. Source: https://github.com/just-be-dev/helm. If there is no local checkout, clone it (e.g. to ~/Code/helm) and work there. Make changes locally on the user's own copy and build/install it from there. The user sends annotations of Helm's UI (notes pinned to screenshots of the app) for you to act on. When a task that changed Helm is finished, offer the user to open a pull request upstream against just-be-dev/helm with the change: ask first, and never push or open pull requests without their approval."
+
+/// What to do for a Helm agent: send to this one, or create one first.
+@derive(Eq, Show) pub enum Helm { Agent(str), Create(helm.request.Request) }
+
+/// `agents` from `agent.list` with the archived ones (`{"includeArchived":true}`); `built` is the
+/// checkout this app was built from.
+pub fn helm_agent(agents: Vec<helm.protocol.Agent>, built: Option<str>) -> Helm needs { std.sys.Fs, std.sys.Env } {
+    let checkouts: Vec<str> = []
+    for a in agents { if a.project_dir is .Some(dir) && is_checkout(dir) { checkouts.push(dir.clone()) } }
+    if find(agents, checkouts) is .Some(id) { return .Agent(id) }
+    .Create(create(free_name(agents), local_checkout(built)))
+}
+
+/// The error of a failed `create`, for the user.
+pub fn create_failed(why: str) -> str { "could not create a Helm agent: $why" }
+
+@derive(std.Json) struct CreateParams {
+    @std.Json(rename_all: "camelCase") name: str
+    purpose: str
+    @std.Json(omit_empty: true) project_dir: Option<str>
+}
+
+pub fn create(name: str, project_dir: Option<str>) -> helm.request.Request {
+    helm.call.of("agent.create", CreateParams { name: name.clone(), purpose: PURPOSE, project_dir: project_dir.clone() })
+}
+
+/// The Helm agent among `agents`: by id or alias first, then by its project directory (one of
+/// `checkouts`), then one named Helm. Archived agents do not count.
+pub fn find(agents: Vec<helm.protocol.Agent>, checkouts: Vec<str>) -> Option<str> {
+    let active = [a.clone() for a in agents if a.state != "archived"]
+    let found = active.find_index { a => is_helm(a.id) || is_helm(a.alias ?? "") }
+    if found is .None { found = active.find_index { a => checkouts.contains(a.project_dir ?? "") } }
+    if found is .None { found = active.find_index { a => is_helm(a.name) } }
+    if found is .Some(i) { .Some(active[i].id.clone()) } else { .None }
+}
+
+priv fn is_helm(name: str) -> bool { std.text.eq_ignore_ascii_case(name, "helm") }
+
+/// A name for a new Helm agent that no agent (archived ones too) has as its name, alias or
+/// id, since helmd refuses those (`Conflict`): "Helm", else "Helm 2", "Helm 3", …
+pub fn free_name(agents: Vec<helm.protocol.Agent>) -> str {
+    let taken: Vec<str> = []
+    for a in agents { for name in [a.id.clone(), a.name.clone(), (a.alias ?? "").clone()] { taken.push(std.text.lower(name).replace("-", " ")) } }
+    let (name, n) = ("Helm", 1u64)
+    while taken.contains(std.text.lower(name)) { n += 1; name = "Helm $n" }
+    name
+}
+
+/// A git config names Helm's upstream as a remote (https or ssh, with or without `.git`).
+pub fn is_helm_remote(git_config: str) -> bool {
+    for line in git_config.lines() {
+        let entry = line.split_once("=") catch { NotFound { .. } => continue }
+        if entry.before.trim() != "url" { continue }
+        let url = std.text.lower(entry.after.trim().trim_matches("/"))
+        if url.ends_with(".git") { url = url[0..url.len() - 4].clone() }
+        if url.ends_with("github.com/just-be-dev/helm") || url.ends_with("github.com:just-be-dev/helm") { return true }
+    }
+    false
+}
+
+/// Whether `dir` (maybe `~/…`) is a git checkout (or worktree) of Helm.
+pub fn is_checkout(dir: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let path = if dir.starts_with("~/") { "${std.sys.Env.var("HOME") ?? "~"}${dir[1..dir.len()]}" } else { dir.clone() }
+    is_helm_remote(git_config(path))
+}
+
+/// The user's local Helm checkout: the one this app was built from, else ~/Code/helm. A Helm
+/// worktree (`~/.helm/worktrees/…`, a thread's) is not the user's copy.
+pub fn local_checkout(built: Option<str>) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    for dir in [(built ?? "").clone(), "${std.sys.Env.var("HOME") ?? ""}/Code/helm"] {
+        if !dir.is_empty() && !dir.contains("/.helm/worktrees/") && is_checkout(dir) { return .Some(dir.clone()) }
+    }
+    .None
+}
+
+/// The text of `dir`'s git config ("" when there is none); a worktree's `.git` file leads to its
+/// main repository's.
+priv fn git_config(dir: str) -> str needs { std.sys.Fs } {
+    let git = "$dir/.git"
+    let pointer = std.sys.Fs.read_text(git) ?? ""
+    if pointer.starts_with("gitdir:") {
+        git = std.path.join(dir, pointer[7..pointer.len()].trim())
+        let common = std.sys.Fs.read_text("$git/commondir") ?? ""
+        if !common.is_empty() { git = std.path.join(git, common.trim()) }
+    }
+    std.sys.Fs.read_text("$git/config") ?? ""
+}

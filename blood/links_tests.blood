@@ -1,0 +1,60 @@
+namespace helm.links_tests
+
+test "bare helm addresses become links" {
+    for (src, want) in [
+        ("Ready at helm://review/warp-20. It covers", "Ready at [helm://review/warp-20](<helm://review/warp-20>). It covers")
+        ("see (helm://review/a_b), ok", "see ([helm://review/a\\_b](<helm://review/a_b>)), ok")
+        ("helm://artifact/helm/x?v=2:", "[helm://artifact/helm/x?v=2](<helm://artifact/helm/x?v=2>):")
+        ("- a **helm://review/b**\n", "- a **[helm://review/b](<helm://review/b>)**\n")
+        ("status · ribbon", "status · ribbon")
+    ] {
+        assert helm.links.autolink(src) == want
+    }
+}
+
+/// The Rust app once split a `·` that started 7 bytes on. Every offset, every width.
+test "text of any width around an address" {
+    for c in ["·", "→", "…", "é", "🚀"] {
+        for pad in 0..12 {
+            assert helm.links.autolink("${std.text.repeat("a", pad)}$c tail helm://review/x$c").contains("](<helm://review/x$c>)")
+        }
+    }
+}
+
+test "code and existing links stay" {
+    for src in [
+        "`helm://review/a-1` here"
+        "```\nhelm://review/a-1\n```\n"
+        "    helm://review/a-1\n"
+        "[Review](helm://review/a-1) and [helm://review/a](helm://review/a) <helm://review/a>"
+        "xhelm://review/a and helm://"
+    ] {
+        assert helm.links.autolink(src) == src
+    }
+}
+
+test "only web and mailto links open" {
+    for url in ["https://example.com/a?b=c", "HTTP://example.com", "mailto:me@example.com"] {
+        assert helm.links.Link.of(" $url ") == .Some(.Web(url.clone()))
+        assert helm.links.help(url) == url
+    }
+    for url in [
+        "docs/plan.md", "/Applications/Calculator.app", "file:///etc/passwd", "javascript:alert(1)", "helm:thread/board-3"
+        "https:", "https://", "mailto:", "https://exa mple.com", "https://example.com/\nx", ""
+    ] {
+        assert helm.links.Link.of(url) is .None
+    }
+    assert helm.links.help("docs/plan.md") == "docs/plan.md (only web and mailto links open)"
+}
+
+test "reviews and artifacts open in the app" {
+    assert helm.links.Link.of("helm://review/board-4") == .Some(.Review("board-4"))
+    assert helm.links.help("helm://review/board-4") == "Open the review"
+    for url in ["helm://review/", "helm://review/a b", "helm://review/../x"] { assert helm.links.review(url) is .None }
+    assert helm.links.artifact("helm://artifact/helm/plan") == .Some(helm.links.Artifact { agent_id: "helm", id: "plan" })
+    assert helm.links.artifact("helm://artifact/helm/plan?v=3") == .Some(helm.links.Artifact { agent_id: "helm", id: "plan", version: .Some(3) })
+    assert helm.links.help("helm://artifact/helm/plan") == "Open the artifact"
+    for url in ["helm://artifact/helm", "helm://artifact//x", "helm://artifact/helm/Plan", "helm://artifact/helm/-x", "helm://artifact/helm/x/y", "helm://artifact/helm/x?v=0", "helm://artifact/helm/x?w=1"] {
+        assert helm.links.artifact(url) is .None
+    }
+}

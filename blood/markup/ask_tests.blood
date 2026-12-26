@@ -1,0 +1,64 @@
+namespace helm.markup.ask_tests
+
+const HERE: helm.markup.draft.View = helm.markup.draft.View { kind: "agent", agent: .Some("board") }
+
+fn asked() -> helm.markup.ask.Ask {
+    helm.markup.ask.Ask { agent: "board", n: 2, rect: [300.0, 520.0, 120.0, 30.0], screen: .Some(HERE), open: true, turns: [helm.markup.ask.Turn { id: "m-ask-x", text: "why grey?" }] }
+}
+
+fn reply(in_reply_to: str, text: str, extra: str) -> helm.protocol.DispatchItem fails { std.json.Bad } {
+    std.json.decode<helm.protocol.DispatchItem>("{\"entryId\":\"e\",\"role\":\"helm\",\"customType\":\"helm-reply\",\"text\":\"\",\"details\":{\"agentId\":\"board\",\"agentName\":\"Board\",\"threadId\":\"board\",\"text\":\"$text\",\"inReplyTo\":\"$in_reply_to\"$extra}}")?
+}
+
+test "a question's answer shows at its pin" {
+    let a = asked()
+    // A reply to another message is not the answer; the one with its id is.
+    let items: Vec<helm.protocol.DispatchItem> = [reply("m-other", "unrelated", "")?]
+    assert a.waiting(items) && a.pin(HERE, items) == .Some(helm.markup.ask.Pin { mark: "…", label: "Question, waiting for the answer", help: "why grey? (waiting)" })
+    assert a.exchange(items, Map.new()) == [.Asked("why grey?"), .Waiting("Waiting for board…")]
+    items.push(reply("m-ask-x", "Because it is **disabled**.", "")?)
+    assert !a.waiting(items) && a.pin(HERE, items) is .Some(pin) && pin.mark == "?"
+    assert a.exchange(items, Map.new()) == [.Asked("why grey?"), .Answer { name: "Board", text: "Because it is **disabled**." }]
+}
+
+test "a reply that deferred to threads is not the answer yet" {
+    let a = asked()
+    let items: Vec<helm.protocol.DispatchItem> = [reply("m-ask-x", "Asking a thread.", r#","question":{"id":"q","messageId":"m-ask-x","status":"open"}"#)?]
+    assert a.waiting(items)
+    items.push(reply("m-later", "It is disabled.", r#","question":{"id":"q","messageId":"m-ask-x","status":"answered"}"#)?)
+    assert !a.waiting(items) && helm.markup.ask.replies(items, "m-ask-x").len() == 2
+}
+
+test "a follow-up is a reply to the question, under its own id" {
+    let a = asked()
+    a.follow_start()
+    assert a.follow_send("m-ask-y") is .None
+    a.follow = .Some(" and when enabled? ")
+    let .Some(call) = a.follow_send("m-ask-y") else { assert false; return }
+    assert call.method == "dispatch.send" && call.params == r#"{"text":"UI question follow-up from the Helm app (about question 2 at its pin): and when enabled?\n\nAnswer it; don't change code.","replyTo":{"agentId":"board","messageId":"m-ask-x"},"messageId":"m-ask-y"}"#
+    assert a.follow_send("m-ask-z") is .None
+    // A failed one keeps the text.
+    a.follow_failed("boom")
+    assert a.error == .Some("Not sent: boom") && a.turns.len() == 1 && a.follow == .Some(" and when enabled? ")
+    a.follow_sent("m-ask-y")
+    assert a.has("m-ask-y") && a.follow is .None && a.id() == "m-ask-x"
+    let items: Vec<helm.protocol.DispatchItem> = [reply("m-ask-x", "Off.", "")?]
+    assert a.waiting(items)
+    items.push(reply("m-ask-y", "Then it is blue.", "")?)
+    assert a.exchange(items, Map.new())[2..4] == [helm.markup.ask.Line.You("and when enabled?"), .Answer { name: "Board", text: "Then it is blue." }]
+}
+
+test "dismissing hides the pin until it is shown again, on its own view" {
+    let a = asked()
+    assert a.pin(helm.markup.draft.View { kind: "dispatch" }, []) is .None
+    a.dismiss()
+    assert a.pin(HERE, []) is .None
+    a.show()
+    assert a.pin(HERE, []).is_some() && a.open
+}
+
+test "ids differ, and a place stays in the window" {
+    assert helm.markup.ask.new_id(255, 0) == "m-ask-ff-0" && helm.markup.ask.new_id(255, 1) != helm.markup.ask.new_id(255, 0)
+    assert helm.markup.ask.fit([900.0, 20.0, 200.0, 30.0], 800.0, 600.0) == [592.0, 20.0, 200.0, 30.0]
+    assert helm.markup.ask.fit([-5.0, 700.0, 2000.0, 1.0], 800.0, 600.0) == [8.0, 588.0, 784.0, 4.0]
+}

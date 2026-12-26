@@ -1,0 +1,57 @@
+namespace helm.thread_models_tests
+
+test "an agent's kind thinking saves and returns to the default" {
+    let l = helm.thread_models.kind_levels(.Agent("board"), .Some("high"), "medium", .None)
+    assert l.options == ["Default (medium)", "off", "minimal", "low", "medium", "high", "xhigh", "max"] && l.picked == .Some(5)
+    let r = helm.thread_models.Scope.Agent("board").save(helm.thread_models.thinking_patch("coding", l.values[0]))
+    assert r.method == "agent.update" && r.params == r#"{"agentId":"board","patch":{"threadThinking":{"coding":null}}}"#
+    assert helm.thread_models.kind_levels(.Agent("board"), .None, "medium", .None).picked == .Some(0)
+}
+
+test "the defaults save through settings.setModels" {
+    // No option to follow: the levels alone, up to the model's cap, and the saved one above it.
+    let l = helm.thread_models.kind_levels(.Defaults, .None, "high", .Some("low"))
+    assert l.options == ["off", "minimal", "low", "high"] && l.picked == .Some(3)
+    let r = helm.thread_models.Scope.Defaults.save(helm.thread_models.thinking_patch("coding", l.values[0]))
+    assert r == helm.request.Request { method: "settings.setModels", params: r#"{"threadThinking":{"coding":"off"}}"# }
+    assert helm.thread_models.model_patch("simple", "anthropic/claude-haiku-4-5") is .Some(p)
+        && helm.request.object(p).encode() == r#"{"threadModels":{"simple":{"provider":"anthropic","id":"claude-haiku-4-5"}}}"#
+    assert helm.thread_models.model_patch("simple", "haiku") is .None
+}
+
+fn glm() -> helm.protocol.AllowedThreadModel fails { std.json.Bad } {
+    std.json.decode<helm.protocol.AllowedThreadModel>(r#"{
+        "model": { "provider": "openrouter", "id": "z/glm-5" }, "maxThinking": "low", "goodFor": "cheap bulk edits",
+        "price": { "input": 0.5, "output": 2.25, "cacheRead": 0.125 }, "allowedBy": { "agentId": "board", "name": "Board", "at": "t" }
+    }"#)?
+}
+
+fn json(patch: Vec<(str, std.json.Value)>) -> str { helm.request.object(patch).encode() }
+
+test "an allowlist entry is capped, removed and reset" {
+    let m = glm()?
+    let l = helm.thread_models.max_levels(m, .Some("minimal"))
+    assert l.options == ["any thinking", "no thinking", "up to minimal", "up to low"] && l.picked == .Some(3)
+    // Changing the cap keeps the entry's note, price and origin.
+    let kept = r#"{"threadAllowedAdd":[{"model":{"provider":"openrouter","id":"z/glm-5"},"goodFor":"cheap bulk edits","price":{"input":0.5,"output":2.25,"cacheRead":0.125},"allowedBy":{"agentId":"board","name":"Board","at":"t"}"#
+    assert json(helm.thread_models.max_patch(m, l.values[0])) == "$kept}]}"
+    assert json(helm.thread_models.max_patch(m, .Some("off"))) == "$kept,\"maxThinking\":\"off\"}]}"
+    assert json(helm.thread_models.remove_patch(m)) == r#"{"threadAllowedRemove":[{"provider":"openrouter","id":"z/glm-5"}]}"#
+    assert json(helm.thread_models.reset_patch()) == r#"{"threadAllowed":null}"#
+    assert json(helm.thread_models.add_patch("openrouter/z/glm-5") ?? []) == r#"{"threadAllowedAdd":[{"model":{"provider":"openrouter","id":"z/glm-5"}}]}"#
+}
+
+test "rows, and what can be added" {
+    let m = glm()?
+    assert helm.thread_models.row_text(m) == ("z/glm-5", "openrouter") && helm.thread_models.removable(m)
+    m.kinds = ["coding", "simple"]
+    assert helm.thread_models.row_text(m).1 == "openrouter · coding, simple" && !helm.thread_models.removable(m)
+    let list = helm.protocol.ModelsListResult { models: [helm.protocol.AvailableModel { id: "openrouter/z/glm-5", thinking_cap: .Some("low") }, helm.protocol.AvailableModel { id: "a/b" }] }
+    assert [x.id.clone() for x in helm.thread_models.addable(list, [m]).models] == ["a/b"]
+    assert helm.thread_models.cap_of(.Some(list.clone()), "openrouter/z/glm-5") == .Some("low")
+    assert helm.thread_models.cap_of(.Some(list), "gone") is .None
+    assert helm.thread_models.source(.Agent("b"), true) == ("this agent's list", .Some("Back to the default list"))
+    // The built-in list has nothing to reset.
+    assert helm.thread_models.source(.Defaults, false) == ("built-in list", .None)
+    assert helm.thread_models.level_of(.Some(helm.protocol.ThreadThinking { simple: .Some("low") }), "simple") == .Some("low")
+}

@@ -1,0 +1,202 @@
+/// `callstack` blocks in a guide's markdown (overview, a group's why): one scenario traced as nested
+/// calls, drawn as monospace tree rows. In a `callstack diff` block a `+` row is green, a `-` row
+/// red, an unchanged row grey. A row with a `[[path#symbol]]` ref helmd resolved
+/// (`ReviewGuide.refs`) goes to that function's hunk on a click.
+///
+/// ````md
+/// ```callstack diff [Create a thread from the app]
+///  thread = createThread(task) [[src/daemon/threads.ts#createThread]]
+/// -└── return spawnPi(task)
+/// +├── worktree = ensureWorktree(task) # new: one per thread
+/// +└── return spawnPi(task, worktree) [[src/pi-child/spawn.ts#spawnPi]]
+/// ```
+/// ````
+///
+/// The markdown is split around the blocks (`split`); the text between them is drawn as before.
+///
+/// Ported from `app/src/review/callstack.rs`. Still to be drawn: the rows, and a guide's text with
+/// its pieces in place. `split` finds the `mermaid diff`, `services` and `:::gallery` blocks too and
+/// hands on their lines; reading those is `mermaid_diff.rs`, `services.rs` and `review/gallery.rs`.
+namespace helm.review.callstack
+
+/// One row: its mark (`+`, `-` or a space), the tree glyphs and call, an optional `# comment`, and
+/// the `path#symbol` of each `[[ ]]` on it.
+@derive(Eq, Show) pub struct Row {
+    pub mark: str = " "
+    pub text: str
+    pub comment: Option<str> = .None
+    pub refs: Vec<str> = []
+}
+
+@derive(Eq, Show) pub struct Block {
+    pub title: Option<str> = .None
+    /// `callstack diff`: rows start with a `+`, `-` or space mark.
+    pub diff: bool = false
+    pub rows: Vec<Row> = []
+}
+
+/// A piece of a guide's markdown.
+@derive(Eq, Show) pub enum Piece {
+    /// Markdown, by its range in the source.
+    Text(helm.markdown.Span)
+    Callstack(Block)
+    /// The body of a `mermaid diff` block.
+    Diagram(str)
+    /// A `services` block: its title and lines.
+    Services { title: Option<str>, lines: Vec<str> }
+    /// A `:::gallery` of before/after images: its title and lines.
+    Gallery { title: Option<str>, lines: Vec<str> }
+}
+
+/// What follows `word` in an info string, when it is `word` and not a longer one.
+fn after_word(info: str, word: str) -> Option<str> {
+    let rest = (try std.text.strip_prefix(std.text.trim_start(info), word)).ok()?
+    for c in rest.chars() { if std.text.is_alphanumeric(c) || c == '_' { return .None } else { break } }
+    .Some(rest.trim())
+}
+
+/// "[Title]" or "Title" without its brackets; none when empty.
+fn title_of(text: str) -> Option<str> {
+    let inner = if text.starts_with("[") && text.ends_with("]") { text[1..text.len() - 1].trim() } else { text.trim() }
+    if inner.is_empty() { .None } else { .Some(inner) }
+}
+
+/// The info string as a callstack header (`callstack [diff] [Title]`) with no rows yet, or none for
+/// another fence.
+fn header(info: str) -> Option<Block> {
+    let rest = after_word(info, "callstack")?
+    let marks = after_word(rest, "diff")
+    .Some(Block { diff: marks.is_some(), title: title_of(marks ?? rest) })
+}
+
+/// `mermaid diff`, maybe with a `[Title]`.
+fn is_mermaid_diff(info: str) -> bool {
+    let words = helm.text.words(info).split(" ")
+    words.len() > 1 && std.text.eq_ignore_ascii_case(words[0], "mermaid") && (words[1] == "diff" || words[1].starts_with("diff["))
+}
+
+/// The title of a `:::gallery side-by-side [Title]` line; none for another line.
+fn gallery(line: str) -> Option<Option<str>> {
+    let start = std.text.skip_bytes(line, 0) { b => b == ' ' }
+    if start > 3 { return .None }
+    let rest = after_word((try std.text.strip_prefix(line[start..], ":::")).ok()?, "gallery")?
+    let open = std.text.find(rest, "[") ?? rest.len()
+    let close = std.text.rfind(rest, "]") ?? 0
+    .Some(if close > open { title_of(rest[open..close + 1]) } else { .None })
+}
+
+/// `text` without its `[[ref]]`s, and the refs.
+fn take_refs(text: str) -> (str, Vec<str>) {
+    let (plain, refs, at): (str, Vec<str>, u64) = ("", [], 0)
+    while (try std.text.find_from(text, "[[", at)).ok() is .Some(open) {
+        let .Some(close) = (try std.text.find_from(text, "]]", open + 2)).ok() else { break }
+        plain.push(text[at..open])
+        let r = text[open + 2..close].trim()
+        if !r.is_empty() { refs.push(r) }
+        at = close + 2
+    }
+    plain.push(text[at..])
+    (plain, refs)
+}
+
+/// One row of a block's source; none for a blank line.
+pub fn parse_row(line: str, diff: bool) -> Option<Row> {
+    if line.trim().is_empty() { return .None }
+    let mark = if diff && line.byte(0) is '+' | '-' | ' ' { line[..1].clone() } else { "" }
+    let (body, refs) = take_refs(line[mark.len()..])
+    let row = Row { mark: if mark.is_empty() { " " } else { mark }, text: std.text.trim_end(body), refs }
+    if (try std.text.split_once(row.text, " # ")).ok() is .Some(cut) {
+        row.text = std.text.trim_end(cut.before)
+        row.comment = .Some(cut.after.trim())
+    }
+    .Some(row)
+}
+
+fn rows(lines: Vec<str>, diff: bool) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for l in lines { if parse_row(l, diff) is .Some(r) { out.push(r) } }
+    out
+}
+
+/// The text of the lines after `i` up to the one `ends` accepts, and the index past it. An unclosed
+/// block runs to the end.
+fn body(lines: Vec<helm.markdown.Line>, i: u64, ends: str -> bool) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    for j in i + 1..lines.len() {
+        if ends(lines[j].text) { return (out, j + 1) }
+        out.push(lines[j].text.clone())
+    }
+    (out, lines.len())
+}
+
+/// `md` split around its callstack, `mermaid diff`, `services` and `:::gallery` blocks; fences of
+/// other languages stay text, whole.
+pub fn split(md: str) -> Vec<Piece> {
+    let lines = helm.markdown.lines(md)
+    let (out, from, i): (Vec<Piece>, u64, u64) = ([], 0, 0)
+    while i < lines.len() {
+        let at = lines[i].at.start
+        let piece: Option<Piece> = .None
+        if gallery(lines[i].text) is .Some(title) {
+            let (inner, next) = body(lines, i) { l => l.trim() == ":::" }
+            piece = .Some(.Gallery { title, lines: inner })
+            i = next
+        } else if helm.markdown.fence(lines[i].text) is .Some(open) {
+            let (inner, next) = body(lines, i) { l => open.closed_by(l) }
+            if header(open.info) is .Some(b) {
+                piece = .Some(.Callstack(Block { rows: rows(inner, b.diff), ..b }))
+            } else if is_mermaid_diff(open.info) {
+                piece = .Some(.Diagram(std.text.join(inner, "\n")))
+            } else if after_word(open.info, "services") is .Some(rest) {
+                piece = .Some(.Services { title: title_of(rest), lines: inner })
+            }
+            i = next
+        } else { i += 1 }
+        let .Some(p) = piece else { continue }
+        if !md[from..at].trim().is_empty() { out.push(.Text(helm.markdown.Span { start: from, end: at })) }
+        out.push(p)
+        from = lines[i - 1].at.end
+    }
+    if !md[from..].trim().is_empty() { out.push(.Text(helm.markdown.Span { start: from, end: md.len() })) }
+    out
+}
+
+/// `md` with each `callstack` fence as plain markdown, for a document that is drawn as text (an
+/// artifact): the title in bold, then the rows in a `diff` fence (so `+` rows are green and `-` rows
+/// red) or a plain one, refs as plain text.
+pub fn expand_doc(md: str) -> str {
+    let lines = helm.markdown.lines(md)
+    let (out, i): (str, u64) = ("", 0)
+    while i < lines.len() {
+        let start = i
+        i += 1
+        if helm.markdown.fence(lines[start].text) is .Some(open) {
+            let (inner, next) = body(lines, start) { l => open.closed_by(l) }
+            i = next
+            if header(open.info) is .Some(b) {
+                let marks = std.text.repeat(if open.mark == '`' { "`" } else { "~" }, open.len)
+                if b.title is .Some(t) { out.push("**$t**\n\n") }
+                out.push("$marks${if b.diff { "diff" } else { "text" }}\n")
+                for r in rows(inner, b.diff) { out.push("${if b.diff { r.mark } else { "" }}${r.line()}\n") }
+                out.push("$marks\n")
+                continue
+            }
+        }
+        out.push(md[lines[start].at.start..lines[i - 1].at.end])
+    }
+    out
+}
+
+/// The row as text: the call, then its comment.
+pub fn Row.line(r: Row) -> str { if r.comment is .Some(c) { "${r.text}  # $c" } else { r.text.clone() } }
+
+/// Where a row goes, and what it says on hover ("Go to path:line"): its first ref helmd resolved.
+pub fn Row.target(r: Row, refs: Map<str, helm.protocol.ReviewSymbolRef>) -> Option<(helm.protocol.ReviewSymbolRef, str)> {
+    for name in r.refs {
+        if refs.lookup(name) is .Some(to) {
+            let line = if to.line is .Some(n) { ":$n" } else { "" }
+            return .Some((to, "Go to ${name.split("#")[0]}$line"))
+        }
+    }
+    .None
+}

@@ -1,0 +1,53 @@
+/// Lookups over a review's skeleton and reviewed marks. The view asks for a hunk's path and whether
+/// files and sections are reviewed for every row it draws; walking the skeleton and the marks each
+/// time is quadratic, which a branch of thousands of hunks cannot afford per frame. Whoever holds the
+/// review keeps its index and makes it again when the skeleton, the guide or the marks changed.
+///
+/// Ported from `app/src/review/index.rs`, which guessed from list addresses when to make it again.
+namespace helm.review.index
+
+pub struct Index {
+    /// Where a hunk is in the skeleton: its file entry and its place in it.
+    at: Map<str, (u64, u64)> = Map.new()
+    /// Every path in the diff, in order, once each, with its hunks.
+    pub files: Map<str, Vec<str>> = Map.new()
+    /// Paths whose hunks are all marked reviewed.
+    pub reviewed: Set<str> = []
+    /// Groups and mechanical sections whose files are all reviewed.
+    done: Set<str> = []
+}
+
+pub fn Index.of(g: helm.protocol.ReviewGetResult) -> Index {
+    let x = Index {}
+    let paths: Map<str, str> = Map.new()
+    for i in 0..g.skeleton.files.len() {
+        for j in 0..g.skeleton.files[i].hunks.len() {
+            let h = g.skeleton.files[i].hunks[j]
+            if !x.at.contains(h.id) {
+                x.at.insert(h.id.clone(), (i, j))
+                paths.insert(h.id.clone(), h.path.clone())
+            }
+            x.files.push_entry(h.path.clone(), h.id.clone())
+        }
+    }
+    let marks: Set<str> = []
+    for h in g.state.reviewed_hunks { marks.insert(h.clone()) }
+    for (path, hunks) in x.files.entries() { if hunks.all({ h => marks.contains(h) }) { x.reviewed.insert(path.clone()) } }
+    // A section's hunks the skeleton does not know have no file, so they do not count.
+    for (id, hunks) in sections(g.guide) {
+        let known = hunks.filter { h => paths.contains(h) }
+        if !known.is_empty() && known.all({ h => x.reviewed.contains(paths.lookup(h) ?? "") }) { x.done.insert(id.clone()) }
+    }
+    x
+}
+
+fn sections(g: helm.protocol.ReviewGuide) -> Vec<(str, Vec<str>)> {
+    let out = [(m.id.clone(), m.hunks.clone()) for m in g.mechanical]
+    for x in g.groups { out.push((x.id.clone(), [h.id.clone() for h in x.hunks])) }
+    out
+}
+
+/// A hunk's file entry and its place in it.
+pub fn Index.place(x: Index, hunk: str) -> Option<(u64, u64)> { x.at.lookup(hunk) }
+pub fn Index.file_hunks(x: Index, path: str) -> Vec<str> { x.files.lookup(path) ?? [] }
+pub fn Index.section_done(x: Index, id: str) -> bool { x.done.contains(id) }

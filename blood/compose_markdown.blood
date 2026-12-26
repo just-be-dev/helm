@@ -1,0 +1,138 @@
+/// Live markdown styling in the message composers: the draft stays the plain markdown that is sent,
+/// only its look changes. The parser is the feed's (`md`), so what looks bold or like code
+/// while typing renders that way once sent. Markers stay visible, dimmed.
+///
+/// Ported from `app/src/compose_markdown.rs`. Still there: `styled`, which draws the looks (code
+/// and blocks in mono on a tint, bold, italic, quotes muted, struck text and markers faint).
+namespace helm.compose_markdown
+
+@derive(Copy, Eq, Show) pub enum Look {
+    /// `inline code`, its ticks included.
+    Code
+    /// A code block, its fence lines included; one still open runs to the end of the text.
+    Block
+    Bold
+    Italic
+    Strike
+    Heading
+    Quote
+    Link
+    /// The markdown characters themselves (`**`, a fence line, a list's `-`, a link's target).
+    Marker
+}
+
+@derive(Copy, Eq, Show) pub struct Run { pub start: u64, pub end: u64, pub look: Look }
+
+@derive(Eq, Show) pub struct Styled {
+    /// Bytes and their look. They overlap (bold in a quote); markers come last, so they win.
+    pub runs: Vec<Run> = []
+    /// Where Enter adds a line: from the end of a fence's opening line up to its closing line, or
+    /// to the end of the text while it is open.
+    pub fences: Vec<md.Span> = []
+    priv markers: Vec<Run> = []
+}
+
+priv fn Styled.look(mut s: Styled, start: u64, end: u64, look: Look) { if start < end { s.runs.push(Run { start, end, look }) } }
+priv fn Styled.mark(mut s: Styled, start: u64, end: u64) { if start < end { s.markers.push(Run { start, end, look: .Marker }) } }
+
+/// The styled ranges of the markdown in `src`.
+pub fn style(src: str) -> Styled {
+    let out = Styled {}
+    md.parse_events(src, .Gfm) { batch, mut inl =>
+        for i in 0..batch.events.len() {
+            let at = batch.sources[i]
+            match batch.events[i] {
+                // Only `#` headings: with underlined ones, a list begun under a paragraph ("text\n-")
+                // would flash as a heading.
+                .Heading { .. } => if src.byte(at.start) == '#' {
+                    out.mark(at.start, src.skip_bytes(at.start, { b => b == '#' }))
+                    out.look(at.start, at.end, .Heading)
+                }
+                .Quote { .. } => quotation(mut out, src, at)
+                .Item { task, .. } => {
+                    let end = src.skip_bytes(at.start, { b => !std.text.is_ascii_space(b) })
+                    out.mark(at.start, end)
+                    let box = src.skip_bytes(end, std.text.is_ascii_space)
+                    if task != .None { out.mark(box, box + 3) }
+                }
+                .Code { .. } => code_block(mut out, src, at)
+                _ => {}
+            }
+            for line in helm.markdown_places.inlines(batch, mut inl, i) { inline_looks(mut out, src, line) }
+        }
+    }
+    out.runs.append_copy(out.markers)
+    out.markers.clear()
+    out
+}
+
+priv fn quotation(mut out: Styled, src: str, at: md.Span) {
+    let line = at.start
+    while line < at.end {
+        let end = src.skip_bytes(line, { b => b is ' ' | '>' })
+        if src[line..end].contains(">") { out.mark(line, end) }
+        line = std.num.min(src.skip_bytes(line, { b => b != '\n' }), at.end) + 1
+    }
+    out.look(at.start, at.end, .Quote)
+}
+
+priv fn inline_looks(mut out: Styled, src: str, tokens: Vec<helm.markdown_places.Token>) {
+    // Where what is open began: emphasis at its marker, a link after its `[`.
+    let open: Vec<u64> = []
+    for t in tokens {
+        match t.kind {
+            .Open(_) => { out.mark(t.start, t.end); open.push(t.start) }
+            .Close(tag) => {
+                out.mark(t.start, t.end)
+                out.look(open.pop() ?? t.start, t.end, match tag { .Em => .Italic, .Strong => .Bold, .Del => .Strike })
+            }
+            .Link(_) => { out.mark(t.start, t.end); open.push(t.end) }
+            .EndLink => { out.mark(t.start, t.end); out.look(open.pop() ?? t.start, t.start, .Link) }
+            .Code(_) => {
+                let ticks = src.skip_bytes(t.start, { b => b == '`' }) - t.start
+                out.mark(t.start, t.start + ticks)
+                out.mark(t.end - ticks, t.end)
+                out.look(t.start, t.end, .Code)
+            }
+            .Auto(text) => {
+                let side = (t.end - t.start - text.len()) / 2
+                out.mark(t.start, t.start + side)
+                out.mark(t.end - side, t.end)
+                out.look(t.start + side, t.end - side, .Link)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A code block at `at`: its look, and for a fenced one its fence lines as markers and where Enter
+/// adds a line.
+priv fn code_block(mut out: Styled, src: str, at: md.Span) {
+    let sign_at = src.skip_bytes(at.start, { b => b == ' ' })
+    let sign = src.byte(sign_at)
+    let signs = src.skip_bytes(sign_at, { b => b == sign }) - sign_at
+    let fenced = sign_at - at.start < 4 && signs >= 3 && sign is '`' | '~'
+    if !fenced { out.look(at.start, at.end, .Block); return }
+    let block_end = at.start + src[at.start..at.end].trim_end_view().len()
+    let first_end = std.num.min(src.skip_bytes(at.start, { b => b != '\n' && b != '\r' }), at.end)
+    out.mark(at.start, first_end)
+    // The last line closes it when it holds only a fence at least as long (in a quote, after `>`).
+    let last = src.rskip_bytes(block_end, { b => b != '\n' })
+    let from = src.skip_bytes(last, { b => b is ' ' | '>' })
+    let closed = last > at.start && block_end >= from + signs && src.skip_bytes(from, { b => b == sign }) >= block_end
+    if closed {
+        out.mark(last, block_end)
+        out.fences.push(md.Span { start: first_end, end: last })
+        out.look(at.start, block_end, .Block)
+    } else {
+        let end = if src[at.end..src.len()].trim_view().is_empty() { src.len() } else { block_end }
+        out.fences.push(md.Span { start: first_end, end })
+        out.look(at.start, end, .Block)
+    }
+}
+
+/// Whether Enter at `caret` adds a line instead of sending: in a fenced block, up to its closing
+/// line. (With a modifier it always sends, and while an input method composes it is not Enter.)
+pub fn enter_adds_line(text: str, caret: u64) -> bool {
+    style(text).fences.any { f => f.start <= caret && caret <= f.end }
+}

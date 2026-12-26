@@ -11,7 +11,10 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
   `namespace helm.mention_tests`. A Rust folder is a folder here. Merge or split modules when that
   reads better; the doc comment at the top names the Rust files a module came from.
 - `helm.protocol`: helmd's types (`protocol/gen.blood` is generated, never edited) and helpers.
-- `helm.time`: ISO times, elapsed, waited. `helm.text`: `pad`, `count`, `fixed`, `cost`.
+- `helm.time`: ISO times, elapsed, waited, `until`, local days and clocks. `helm.text`: `pad`, `count`, `fixed`, `cost`,
+  `usd`, `one_line`, `said` (an option's text when it says something). `helm.markdown`: fences and code spans by line.
+- `helm.request`: a call to helmd as a value. State returns the ones it wants made and is told what came of them.
+- `helm.Tone`: the ink a state is drawn in; the view has the colour.
 - `helm.fixtures.text(path)`: a file by its path in the repository, for tests.
 - `view/`: `namespace helm.view`, everything that draws. Logic never lives there: a Rust module that
   mixes the two is split, and its logic is tested without a window.

@@ -1,0 +1,207 @@
+/// One agent's settings page (opened from its header): the profile it uses, its models
+/// and thinking level, and read-only facts. Everything here is what `helm agent set` changes,
+/// through `agent.update`; a change applies at once, and the page reloads from helmd's reply
+/// and `agent.changed` / `settings.changed` events. Its MCP servers (`helm agent mcp`) go
+/// through `agent.mcp`: each server inherits, or is set on or off for this agent and its threads.
+///
+/// Ported from `app/src/agent_settings.rs`; the profile's words are in `helm.profiles`, the thread models
+/// in `helm.thread_models`. Still there: drawing (and revealing a path in Finder: `open <path>`).
+namespace helm.agent_settings
+
+/// What a pick of a model or a thinking level says.
+pub const SAVED: str = "Saved. It applies from the next run."
+/// In the Profile block, for a profile that has none.
+pub const NO_CREDENTIALS: str = "No credentials yet: add them in Settings → Profiles."
+pub const PURPOSE_HINT: str = "What this agent owns and what it does not"
+/// Under the purpose while it is the placeholder ([helm.purpose.is_placeholder]).
+pub const PLACEHOLDER_NOTE: str = "This is a placeholder from when the agent was created on demand. Say what it owns; it can set this itself once you tell it."
+pub const MCP_BLURB: str = "Inherits your Pi servers and the all-agents settings. Changes apply from the next run."
+
+/// The page of one agent. Opening it starts afresh ([open]).
+pub struct AgentSettings {
+    /// Whose page it is.
+    pub id: str = ""
+    pub news: helm.call.News = helm.call.News {}
+    /// The "provider/id" of "model", "coding", "simple" and "trivial", as helmd has them.
+    pub models_set: Map<str, str> = Map.new()
+    /// The dropdown that is open: one of those, "profile" or "thinking".
+    pub open: Option<str> = .None
+    /// `models.list` (none while loading).
+    pub models: Option<helm.protocol.ModelsListResult> = .None
+    /// The name and alias fields, saved together, and the purpose field; each with helmd's copy.
+    pub name: str = ""
+    pub alias: str = ""
+    pub purpose: str = ""
+    pub saved_name: str = ""
+    pub saved_alias: str = ""
+    pub saved_purpose: str = ""
+    /// `agent.mcp` (none while loading).
+    pub mcp: Option<Result<helm.protocol.AgentMcpResult, str>> = .None
+}
+
+/// Opens an agent's page: nothing typed or said on another's shows on it. `agent`: when it is loaded.
+/// Ask for `agent.get` ([fill] takes it), [AgentSettings.load_models] and [AgentSettings.load_mcp].
+pub fn open(id: str, agent: Option<helm.protocol.Agent>) -> AgentSettings {
+    let s = AgentSettings { id: id.clone() }
+    if agent is .Some(a) { s.fill(a) }
+    s
+}
+
+/// helmd's copy of the agent. A name or purpose being typed stays; the models are always helmd's (a
+/// pick saves at once).
+pub fn AgentSettings.fill(mut s: AgentSettings, a: helm.protocol.Agent) {
+    let t = a.thread_models
+    for m in [("model", a.model.full()), ("coding", t.coding.full()), ("simple", t.simple.full()), ("trivial", t.trivial.full())] {
+        s.models_set.insert(m.0.clone(), m.1.clone())
+    }
+    let alias = a.alias ?? ""
+    if !s.renaming() { s.name = a.name.clone(); s.alias = alias.clone() }
+    if !s.purpose_changed() { s.purpose = a.purpose.clone() }
+    s.saved_name = a.name.clone()
+    s.saved_alias = alias.clone()
+    s.saved_purpose = a.purpose.clone()
+}
+
+pub fn AgentSettings.value(s: AgentSettings, key: str) -> str { s.models_set.lookup(key) ?? "" }
+
+/// Opens or closes a dropdown. A list of models that failed to load is asked for again.
+pub fn AgentSettings.toggle(mut s: AgentSettings, key: str) -> Option<helm.request.Request> {
+    s.open = if s.open == .Some(key.clone()) { .None } else { .Some(key.clone()) }
+    if s.open.is_some() && !(key is "profile" | "thinking") && s.models is .Some(m) && m.error.is_some() { .Some(s.load_models()) } else { .None }
+}
+
+// ------------------------------------------------------------------ what is saved
+
+priv fn AgentSettings.update(mut s: AgentSettings, field: str, value: std.json.Value, saved: str) -> helm.call.Change {
+    s.open = .None
+    s.news = helm.call.News {}
+    helm.call.Change {
+        request: .new("agent.update", [("agentId", .Str(s.id.clone())), ("patch", helm.request.object([(field.clone(), value.clone())]))])
+        saved: saved.clone()
+    }
+}
+
+/// helmd answered a change. Load the agent again either way: a pick shows at once and may not have held.
+pub fn AgentSettings.changed(mut s: AgentSettings, change: helm.call.Change, failure: Option<helm.request.Failure>) {
+    if failure is .Some(f) { s.news.error = f.message.clone(); return }
+    s.news.saved = change.saved.clone()
+    // helmd's copy, tidied as it likes, takes the fields over when it comes.
+    if change.request.method == "agent.rename" {
+        let (name, alias) = s.typed_name()
+        s.saved_name = name
+        s.saved_alias = alias
+    }
+}
+
+/// A model picked in a dropdown. None when it is the one set.
+pub fn AgentSettings.pick_model(mut s: AgentSettings, key: str, value: str) -> Option<helm.call.Change> {
+    s.open = .None
+    if s.value(key) == value { return .None }
+    let .Some(model) = helm.thread_models.parse_model(value) else { s.news.error = "$value is not a provider/id model."; return .None }
+    s.models_set.insert(key.clone(), value.clone())
+    .Some(if key == "model" { s.update("model", model, SAVED) } else { s.update("threadModels", helm.request.object([(key.clone(), model)]), SAVED) })
+}
+
+/// The thinking levels to pick from, and the agent's own: up to its model's cap, when the list knows it.
+pub fn AgentSettings.thinking(s: AgentSettings, a: helm.protocol.Agent) -> (Vec<str>, str) {
+    let current = a.thinking ?? "medium"
+    (helm.thread_models.thinking_levels(helm.thread_models.cap_of(s.models, s.value("model")), current), current.clone())
+}
+
+pub fn AgentSettings.pick_thinking(mut s: AgentSettings, level: str) -> helm.call.Change { s.update("thinking", .Str(level.clone()), SAVED) }
+
+/// Its threads switch on their next run. Load the profiles again too.
+pub fn AgentSettings.pick_profile(mut s: AgentSettings, profile: str) -> helm.call.Change { s.update("profile", .Str(profile.clone()), "") }
+
+/// The Profile dropdown (more than one to pick from): name, login and id of each.
+pub fn profile_options(profiles: helm.profiles.Profiles, now: i64) -> Vec<(str, str, str)> {
+    let all = profiles.all()
+    if all.len() < 2 { return [] }
+    [(p.name.clone(), helm.profiles.login_state(p, now), p.id.clone()) for p in all]
+}
+
+/// The name and alias as they would be saved: spaces tidied, no leading `@`.
+priv fn AgentSettings.typed_name(s: AgentSettings) -> (str, str) {
+    let alias = s.alias.trim()
+    (helm.text.words(s.name), alias[helm.text.skip(alias, 0, { c => c == '@' })..].clone())
+}
+
+/// Whether the name or alias field differs from what helmd has, so Rename shows.
+pub fn AgentSettings.renaming(s: AgentSettings) -> bool { s.typed_name() != (s.saved_name.clone(), s.saved_alias.clone()) }
+
+/// Saves the name and alias (helmd checks they are free). An emptied alias field removes the alias.
+pub fn AgentSettings.rename(mut s: AgentSettings) -> Option<helm.call.Change> {
+    let (name, alias) = s.typed_name()
+    if name.is_empty() { s.news.error = "A captain needs a name." }
+    if name.is_empty() || !s.renaming() { return .None }
+    s.news = helm.call.News {}
+    let params: Vec<(str, std.json.Value)> = [("agentId", .Str(s.id.clone())), ("name", .Str(name)), ("alias", if alias.is_empty() { .Null } else { .Str(alias) })]
+    .Some(helm.call.Change { request: .new("agent.rename", params), saved: "Renamed. Its id, Drive and crew stay; the old name still reaches it." })
+}
+
+/// Under the alias.
+pub fn rename_note(id: str) -> str { "Renaming keeps the id ($id), its Drive, crew and branches. Its old name and alias still reach it." }
+
+/// Whether the purpose field differs from what helmd has, so "Save purpose" shows.
+pub fn AgentSettings.purpose_changed(s: AgentSettings) -> bool { s.purpose.trim() != s.saved_purpose.trim() }
+
+pub fn AgentSettings.save_purpose(mut s: AgentSettings) -> Option<helm.call.Change> {
+    if s.purpose.trim().is_empty() { s.news.error = "A purpose can't be empty."; return .None }
+    let request = helm.purpose.save_request(s.id, s.purpose, s.saved_purpose)?
+    s.news = helm.call.News {}
+    .Some(helm.call.Change { request, saved: "Purpose saved. The router uses it from now on." })
+}
+
+// ------------------------------------------------------------------ what is read
+
+/// The models this agent's profile can use.
+pub fn AgentSettings.load_models(s: AgentSettings) -> helm.request.Request { .new("models.list", [("agentId", .Str(s.id.clone()))]) }
+
+/// `id`: whose list it is; the page may show another agent by now. A failed read is an empty list that says why.
+pub fn AgentSettings.models_loaded(mut s: AgentSettings, id: str, reply: Result<helm.protocol.ModelsListResult, str>) {
+    if s.id != id { return }
+    s.models = .Some(match reply { .Ok(list) => list.clone(), .Err(why) => helm.protocol.ModelsListResult { error: .Some(why.clone()) } })
+}
+
+pub fn AgentSettings.load_mcp(s: AgentSettings) -> helm.call.Change { s.mcp_call(helm.call.McpParams { agent_id: s.id.clone() }, "") }
+
+/// Sets one server to "inherit", "on" or "off" for this agent.
+pub fn AgentSettings.set_mcp(mut s: AgentSettings, server: str, setting: str) -> helm.call.Change {
+    s.news = helm.call.News {}
+    s.mcp_call(helm.call.mcp_change(s.id, server, setting), "Saved. Its crew get the servers from their next run.")
+}
+
+/// Clears the agent's own settings: every server inherits.
+pub fn AgentSettings.reset_mcp(mut s: AgentSettings) -> helm.call.Change {
+    s.news = helm.call.News {}
+    s.mcp_call(helm.call.McpParams { agent_id: s.id.clone(), reset: .Some(true) }, "Reset: every server inherits.")
+}
+
+priv fn AgentSettings.mcp_call(s: AgentSettings, params: helm.call.McpParams, saved: str) -> helm.call.Change {
+    helm.call.Change { request: helm.call.of("agent.mcp", params), saved: saved.clone() }
+}
+
+/// The new list, whether read or changed. A failed change leaves the list as it was.
+pub fn AgentSettings.mcp_loaded(mut s: AgentSettings, id: str, change: helm.call.Change, reply: Result<helm.protocol.AgentMcpResult, str>) {
+    if s.id != id { return }
+    match reply {
+        .Ok(r) => { s.mcp = .Some(.Ok(r.clone())); if !change.saved.is_empty() { s.news.saved = change.saved.clone() } }
+        .Err(why) => if change.saved.is_empty() { s.mcp = .Some(.Err(why.clone())) } else { s.news.error = why.clone() }
+    }
+}
+
+// ------------------------------------------------------------------ facts
+
+/// A line of About; `reveals`: it is a path with "Open in Finder".
+@derive(Eq, Show) pub struct Fact { pub name: str, pub value: str, pub reveals: bool = false }
+
+pub fn facts(a: helm.protocol.Agent, drive_path: str) -> Vec<Fact> {
+    let all = [
+        Fact { name: "id", value: a.id.clone() }
+        Fact { name: "alias", value: if a.alias is .Some(alias) { "@$alias" } else { "" } }
+        Fact { name: "was", value: std.text.join(a.former_aliases, ", ") }
+        Fact { name: "project", value: (a.project_dir ?? "").clone(), reveals: true }
+        Fact { name: "drive", value: drive_path.clone(), reveals: true }
+    ]
+    [f.clone() for f in all if !f.value.is_empty()]
+}

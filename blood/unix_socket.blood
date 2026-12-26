@@ -14,10 +14,10 @@ pub const MAX_BYTES: u64 = 103
 /// The short directory for sockets whose own place is too long.
 pub fn short_dir() -> str { "/tmp/helm-${std.os.current_euid() ?? 0}" }
 
-/// Where the socket `name` in `dir` lives. `ensure_dir` makes the short directory.
-pub fn path(dir: str, name: str) -> str {
+/// Where the socket `name` in `dir` lives. `ensure_dir` makes the short directory. `spare`: bytes that must fit besides.
+pub fn path(dir: str, name: str, spare: u64 = 0) -> str {
     let full = std.path.join(dir, name)
-    if full.len() <= MAX_BYTES { full } else { "${short_dir()}/${std.text.fmt_hex_u64(std.hash.fnv1a(std.bytes.of_str(full)), 16)}.sock" }
+    if full.len() + spare <= MAX_BYTES { full } else { "${short_dir()}/${std.text.fmt_hex_u64(std.hash.fnv1a(std.bytes.of_str(full)), 16)}.sock" }
 }
 
 /// Makes the directory a socket from `path` goes in, before binding it: the short one private (0700) and ours,
