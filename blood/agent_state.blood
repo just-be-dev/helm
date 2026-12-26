@@ -1,0 +1,52 @@
+/// What an agent is up to, as its row in the sidebar says it: whether it waits on you, works, has gone quiet with open
+/// work, or has nothing to do.
+///
+/// Ported from `app/src/view/sidebar.rs`.
+namespace helm.agent_state
+
+/// Quiet: open work and no activity this long, unless helmd says another time (`StatusResult.quiet_after_minutes`).
+pub const QUIET_AFTER_SECS: i64 = 2 * 3600
+
+@derive(Eq, Show) pub enum AgentState {
+    /// For this many seconds, when it is known.
+    Waiting(Option<i64>)
+    Working
+    Quiet(i64)
+    Idle
+}
+
+pub fn AgentState.of(a: helm.protocol.AgentDigest, now: i64, quiet_after: i64) -> AgentState {
+    let waiting = a.digest.needs_you.filter { i => helm.needs.waits(i) }
+    if !waiting.is_empty() {
+        let longest: Option<i64> = .None
+        for i in waiting { if helm.time.secs_since(i.asked_at, now) is .Some(secs) { longest = .Some(std.num.max(longest ?? secs, secs)) } }
+        return .Waiting(longest)
+    }
+    if a.running > 0 || a.agent_thread_state == "running" { return .Working }
+    let open_tasks = a.task_counts.entries().any { e => e.1 > 0 && e.0 is "running" | "ready" | "blocked" | "needs_input" }
+    if helm.time.secs_since(a.last_activity_at, now) is .Some(secs) && secs >= quiet_after && (open_tasks || !a.digest.in_progress.is_empty()) { return .Quiet(secs) }
+    .Idle
+}
+
+pub fn AgentState.label(s: AgentState) -> str {
+    match s {
+        .Waiting(.Some(secs)) => "Waiting on you ${helm.time.waited(secs)}"
+        .Waiting(.None) => "Waiting on you"
+        .Working => "Working"
+        .Quiet(secs) => "Quiet ${helm.time.waited(secs)}"
+        .Idle => "Idle"
+    }
+}
+
+/// "Waiting on you 5h 10m · 2 running · Fix the wrapping": its state, its open tasks, its headline.
+pub fn subtitle(a: helm.protocol.AgentDigest, s: AgentState) -> str {
+    let parts = [s.label()].to_vec()
+    if helm.tasks.counts_line(a.task_counts) is .Some(tasks) { parts.push(tasks) }
+    if !a.digest.headline.is_empty() { parts.push(a.digest.headline.clone()) } else if parts.len() == 1 { parts.push("no digest yet") }
+    std.text.join(parts, " · ")
+}
+
+/// How long open work may rest before it counts as quiet.
+pub fn quiet_after(a: helm.App) -> i64 {
+    if a.status is .Some(s) && s.quiet_after_minutes is .Some(m) && m > 0.0 { (m * 60.0).to_i64() } else { QUIET_AFTER_SECS }
+}

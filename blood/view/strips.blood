@@ -1,0 +1,132 @@
+/// What is pinned between the feed and the composer, besides what needs you (`view/needs.blood`): new activity below, a
+/// login that broke, a thread that drives the computer, quiet threads, and what runs.
+namespace helm.view
+
+/// A pinned strip `w` points wide at most, in the middle of the pane, with a gap over it.
+fn strip(mut v: ui.View<helm.Msg>, key: str, w: f32, body: |mut ui.View<helm.Msg>, f32| -> ()) {
+    v.col("$key-at", ui.Box { pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 } }) { mut v => centred(mut v, key, w, body) }
+}
+
+/// The feed's pill while the user reads further up.
+fn new_activity(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    if s.feed.scrolled_up && s.feed.unseen { pill(mut v, "new-activity", w, .Feed(.Jump)) }
+}
+
+/// The way back to the end. It lies over what scrolls, just above what is pinned.
+fn pill(mut v: ui.View<helm.Msg>, key: str, w: f32, move msg: helm.Msg) {
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(28.0), align: .Center, justify: .Center }) { mut v =>
+        button(mut v, "jump", helm.feed.NEW_ACTIVITY, Button { size: .Regular }, msg)
+    }
+}
+
+fn strips(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    // The last crash's report (`helm.crash`) goes here.
+    for p in helm.login_fix.problems(s.profiles.all()) { strip(mut v, "login-${p.profile.id}-${p.what.provider}", w) { mut v, inner => login_card(mut v, p, inner) } }
+    if s.computer.strip(|iso| helm.time.clock(iso, s.offset)) is .Some(c) {
+        strip(mut v, "computer", w) { mut v, inner =>
+            banner(mut v, WARN_BG, WARN_LINE, inner, 100.0) { mut v, room =>
+                v.col("words", ui.Box { w: .Fixed(room), gap: 1.0 }) { mut v =>
+                    line(mut v, "who", c.title, room, UI_MEDIUM, WARN)
+                    small(mut v, "what", helm.computer.STRIP_TEXT, BODY)
+                    if c.error is .Some(why) { small(mut v, "error", why, DANGER) }
+                }
+                v.space()
+                button(mut v, "stop", c.button, Button { kind: .Danger, disabled: c.stopping, help: helm.computer.STOP_HELP, help_side: .AboveEnd }, .StopComputer)
+            }
+        }
+    }
+}
+
+/// A coloured strip with words at the left, `side` points of buttons at the right.
+fn banner(mut v: ui.View<helm.Msg>, ground: Ink, edge: Ink, w: f32, side: f32, body: |mut ui.View<helm.Msg>, f32| -> ()) {
+    v.row("banner", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, ground)), border: .Some(ink(v, edge)), border_w: 1.0 }) }) { mut v => body(mut v, w - 24.0 - side) }
+}
+
+/// A provider's login that stopped working, with what fixes it.
+fn login_card(mut v: ui.View<helm.Msg>, p: helm.login_fix.Problem, w: f32) {
+    let (title, about) = p.card()
+    banner(mut v, DEL_BG, DANGER_LINE, w, 110.0) { mut v, room =>
+        v.col("words", ui.Box { w: .Fixed(room), gap: 1.0 }) { mut v =>
+            line(mut v, "title", title, room, UI_MEDIUM, DANGER)
+            small(mut v, "about", about, BODY)
+        }
+        v.space()
+        login_button(mut v, "fix", p, .Submit)
+    }
+}
+
+fn login_button(mut v: ui.View<helm.Msg>, key: str, p: helm.login_fix.Problem, kind: ButtonKind) { button(mut v, key, p.fix_label(), Button { kind }, .FixLogin { profile: p.profile.id.clone(), provider: p.what.provider.clone() }) }
+
+/// What is wrong with the logins of an agent's profile, first.
+fn login_problem(s: helm.App, agent: str) -> Option<helm.login_fix.Problem> { helm.login_fix.for_agent(s.profiles.all(), agent, .None).get_cloned(0) }
+
+/// "◌ Okta · Bark quiet 2h 10m", with Nudge and Open.
+fn quiet_line(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let all = helm.quiet.entries(s.digests)
+    let .Some(words) = helm.quiet.text(all, s.now) else { return }
+    let id = all[0].thread.thread_id.clone()
+    centred(mut v, "quiet", w) { mut v, inner =>
+        v.row("line", ui.Box { h: .Fixed(25.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+            let _ = tag(mut v, "mark", "◌", 16.0, SMALL, WARN)
+            line(mut v, "t", words, inner - 180.0, SMALL, BODY)
+            v.space()
+            button(mut v, "nudge", "Nudge", QUIET, .Thread { act: .Nudge, id: id.clone() })
+            button(mut v, "open", "Open", QUIET, .OpenThread(id.clone()))
+        }
+    }
+}
+
+/// Rows before the list of what runs scrolls.
+const RUNNING_ROWS: u64 = 10
+const RUNNING_H: f32 = 26.0
+
+fn running(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let commands = helm.dock.runs(s.commands, s.digests, s.now)
+    if s.activity.is_empty() && commands.is_empty() { return }
+    let title = [helm.activity.strip_title(s.activity), if commands.is_empty() { "" } else { helm.dock.count_label(commands.len()) }]
+    strip(mut v, "running", w) { mut v, inner =>
+        v.col("box", ui.Box { gap: 2.0, style: v.style(quiet_box(v, 10.0)), pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+            v.row("head", ui.Box { gap: 8.0, align: .Center, h: .Fixed(16.0) }) { mut v =>
+                spinner(mut v, "w", 10.0, BODY)
+                let _ = tag(mut v, "t", std.text.join([t.clone() for t in title if !t.is_empty()], " · "), inner - 60.0, SMALL_MEDIUM, BODY)
+            }
+            let n = s.activity.len()
+            if n > RUNNING_ROWS {
+                v.scroll("rows", ui.Box { h: .Fixed(RUNNING_H * RUNNING_ROWS.to_f32() + 10.0) }) { mut v => for a in s.activity { activity_row(s, mut v, a, inner - 24.0) } }
+            } else { v.col("rows", ui.Box {}) { mut v => for a in s.activity { activity_row(s, mut v, a, inner - 24.0) } } }
+            dock_rows(s, mut v, commands, inner - 24.0)
+        }
+    }
+}
+
+fn activity_row(s: helm.App, mut v: ui.View<helm.Msg>, a: helm.activity.ThreadActivity, w: f32) {
+    let on = s.thread is .Some(t) && t.id == a.thread_id
+    let ground = ui.Style { radius: 6.0, bg: if on { .Some(ink(v, RAISED_HOVER)) } else { .None }, hover_bg: .Some(ink(v, RAISED_HOVER)) }
+    v.row(a.thread_id, ui.Box { h: .Fixed(RUNNING_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ground) }) { mut v =>
+        v.on_click(.OpenThread(a.thread_id.clone()))
+        dot(mut v, "d", if a.queued() || a.paused() { MUTED } else { ACCENT })
+        line(mut v, "name", a.label(), 150.0, SMALL_MEDIUM, TEXT)
+        let left = w - 12.0 - 18.0 - 160.0 - 10.0
+        if a.paused() { badge(mut v, "paused", "paused", .Subtle); left -= 60.0 }
+        let info = a.info(s.now)
+        left -= std.num.min(text_width(mut v, info, CODE_SMALL), 120.0) + 10.0
+        let long = a.step_for(s.now) is .Some(step) && step.1
+        if long { left -= 110.0 }
+        match a.now_line(s.now) {
+            .Progress(t) => line(mut v, "doing", t, left, SMALL_MEDIUM, TEXT)
+            .Summary(t) => line(mut v, "doing", t, left, SMALL, TEXT)
+            .Step(t) => line(mut v, "doing", t, left, SMALL, if a.quiet() { MUTED } else { TEXT })
+        }
+        v.space()
+        let _ = tag(mut v, "info", info, 120.0, CODE_SMALL, MUTED)
+        if long { cancel_command(s, mut v, a) }
+    }
+}
+
+/// Ends the command a thread has run for too long; its run goes on.
+fn cancel_command(s: helm.App, mut v: ui.View<helm.Msg>, a: helm.activity.ThreadActivity) {
+    let .Some(step) = helm.steer.current_command(a) else { return }
+    let .Some(call) = step.tool_call_id else { return }
+    let busy = s.steer.cancelling.contains(call)
+    button(mut v, "cancel", helm.steer.cancel_label(busy), Button { kind: .Ghost, disabled: busy, help: helm.steer.CANCEL_HELP, help_side: .AboveEnd }, .Steer(.Cancel { thread: a.thread_id.clone(), call: call.clone() }))
+}

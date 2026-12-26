@@ -73,7 +73,7 @@ test "sending goes to the Helm agent, and the file is not offered again" {
         let c = loaded()
         assert c.send() && !c.send()
         let call = c.to_agent("helm")
-        assert call.method == "dispatch.send" && call.params.starts_with(r#"{"text":"/to helm Helm.app crashed (a Rust panic)."#)
+        assert call.method == "dispatch.send" && call.params.starts_with(r#"{"text":"/to helm Helm Blood.app crashed (a Blood trap)."#)
         let text = helm.crash.message(c.pending)
         for want in [
             "panicked at `src/links.rs:87:109` on thread `main`"

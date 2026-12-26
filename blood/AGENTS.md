@@ -16,6 +16,9 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
 - `helm.App` (`app.blood`, read it first): the app's state, its `Msg`s and `update`, which does no I/O: calls to helmd
   (`a.ask(tag, request)`) and effects (`a.effect(..)`) are queued. An area keeps its struct, `Msg`, `Tag`, `on` and
   `replied` in its own module, under "in the app". `helm.desk` carries out what is queued; `main.blood` runs the window.
+  What takes a while runs beside the window: `helm.client` (helmd), `helm.remote` (commands' hosts), `helm.work` (the rest).
+- `helm.terminal`: the screens of the commands the app runs itself; `view/terminal.blood` draws them. `helm.bundle`: where
+  the app's own files are. `helm.runs_gallery.main --page NAME` shows every state of a command.
 - `helm.request`: a call to helmd as a value. State returns the ones it wants made and is told what came of them.
 - `helm.Tone`: the ink a state is drawn in; the view has the colour.
 - `helm.fixtures.text(path)`: a file by its path in the repository, for tests.
@@ -28,7 +31,7 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
   `theme`, `icons`, `buttons`, `controls`, `popup`, `area` and `scroll` there; `gallery.blood` shows each in use
   (`blood build helm.gallery.main`; `--light`, `--dialog`, `--headless-render out.png`). Popups are drawn last in the window.
 - `mac/`: `namespace helm.mac`, what the Mac does that Blood's window doesn't: menu bar items, drops, pinches, system
-  questions, banners. Tests use the `Quiet` layers. `helm.mac.tryout.main` is a window for trying it by hand on a Mac.
+  questions, banners. `mac/bridge.blood` turns them into messages after each turn. Tests use the `Quiet` layers. `helm.mac.tryout.main` is a window for trying it by hand on a Mac.
 
 ## Porting
 

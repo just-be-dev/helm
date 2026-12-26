@@ -1,0 +1,145 @@
+/// The Orchestrator as a chat (`helm.transcript`): the toolbar's other view of the same session.
+namespace helm.view
+
+/// The widest a message of yours is.
+const BUBBLE_W: f32 = 560.0
+
+fn transcript(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let live = s.live()
+    let all = helm.transcript.timeline(s.session.items, s.session.host.notices)
+    v.scroll("items", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.xy(0.0, LIST_Y) }) { mut v =>
+        centred(mut v, "list", w) { mut v, inner =>
+            let room = inner - LIST_X * 2.0
+            v.col("rows", ui.Box { gap: 14.0, pad: ui.Insets.xy(LIST_X, 0.0) }) { mut v =>
+                if all.is_empty() && s.session.stream.is_none() { empty(s, mut v) }
+                for i in 0..all.len() {
+                    match all[i] {
+                        .Notice(n) => notice_row(s, mut v, s.session.host.notices[n], room)
+                        .Item(n) => {
+                            let item = s.session.items[n]
+                            if helm.transcript.show(item, live) is .Some(shown) { said_row(s, mut v, item, shown, room, all, i) }
+                        }
+                    }
+                }
+                writing(s, mut v, room, true)
+                picks(s, mut v, room)
+            }
+        }
+    }
+}
+
+/// The reply Admiral is writing, or what it does before it writes. `whole`: with its thinking.
+fn writing(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, whole: bool) {
+    let busy: str = helm.transcript.working(s.session.tool)
+    let .Some(st) = s.session.stream else {
+        if s.session.host.busy { busy_line(mut v, "working", busy, w) }
+        return
+    }
+    v.col("stream", ui.Box { gap: 6.0 }) { mut v =>
+        let _ = tag(mut v, "who", "Helm", 100.0, SMALL_MEDIUM, BODY)
+        if whole && !st.thinking.trim().is_empty() { thinking(s, mut v, "stream", helm.documents.STREAM_THINKING, w, true) }
+        if !st.text.is_empty() { text(s, mut v, "md", helm.documents.STREAM, w, helm.layout.Look {}) }
+        if !st.done && st.text.is_empty() { busy_line(mut v, "working", if whole { busy } else { st.hint() ?? busy }, w) }
+    }
+}
+
+fn busy_line(mut v: ui.View<helm.Msg>, key: str, words: str, w: f32) {
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        spinner(mut v, "w", 12.0, BODY)
+        line(mut v, "t", words, w - 20.0, SMALL, MUTED)
+    }
+}
+
+/// Admiral's thinking: closed until it is pressed, but open while it is being written.
+fn thinking(s: helm.App, mut v: ui.View<helm.Msg>, key: str, id: str, w: f32, live: bool) {
+    let toggle = "item-$key-think"
+    let open = live != s.session.toggled.contains(toggle)
+    v.col("think", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.on_click(.Session(.Toggle(toggle.clone())))
+            glyph(mut v, "tri", if open { .Down } else { .Right }, 12.0, MUTED)
+            let _ = tag(mut v, "t", if live { "Thinking…" } else { "Thinking" }, 100.0, SMALL, MUTED)
+            v.describe(if open { ui.EXPANDED } else { 0 }, "Thinking")
+        }
+        if open { v.col("body", ui.Box { pad: ui.Insets { left: 18.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => text(s, mut v, "md", id, w - 18.0, helm.layout.Look { shade: .Muted, ..helm.layout.COMPACT }) } }
+    }
+}
+
+fn notice_row(s: helm.App, mut v: ui.View<helm.Msg>, n: helm.protocol.DispatchNotice, w: f32) {
+    let fixed = helm.notice_actions.all_done(s.commands.runs, n)
+    v.row("notice-${n.id}", ui.Box { gap: 8.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, INSET)) }) }) { mut v =>
+        dot(mut v, "dot", if fixed { ADD } else { tone(helm.transcript.level_tone(n.level)) })
+        v.col("in", ui.Box { w: .Fixed(w - 48.0), gap: 6.0 }) { mut v =>
+            v.text_box("t", n.text, .Fill, .Hug, txt(mut v, Type { lh: 16.0, ..(if n.text.contains("\n") { CODE_SMALL } else { SMALL }) }, BODY))
+            notice_fixes(s, mut v, "fixes", n, w - 48.0)
+        }
+    }
+}
+
+fn said_row(s: helm.App, mut v: ui.View<helm.Msg>, item: helm.protocol.DispatchItem, shown: helm.transcript.Shown, w: f32, all: Vec<helm.transcript.Entry>, at: u64) {
+    let key = item.entry_id.clone()
+    match shown {
+        .You { text, images, route } => v.col(key, ui.Box { gap: 6.0, align: .End }) { mut v =>
+            pictures(s, mut v, "images", images, w, 120.0)
+            if !text.trim().is_empty() || images.is_empty() {
+                let room = std.num.min(w, BUBBLE_W) - 28.0
+                // As wide as its longest line, which wraps past the bubble's most.
+                let widest = text.lines().fold(0.0f32, { x, l => std.num.max(x, text_width(mut v, l, PROSE)) })
+                v.col("bubble", ui.Box { w: .Hug, pad: ui.Insets.xy(14.0, 9.0), style: v.style(ui.Style { radius: 14.0, ..raised(v, EDGE_SOFT) }) }) { mut v => v.text_box("t", text, .Fixed(std.num.min(widest + 2.0, room)), .Hug, txt(mut v, PROSE, STRONG)) }
+            }
+            if route is .Some(r) { route_line(mut v, r, w) }
+        }
+        .Route(r) => v.col(key, ui.Box { gap: 4.0, align: .End }) { mut v => route_line(mut v, r, w) }
+        .Helm { text: said, thinking: thought, note } => v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+            let _ = tag(mut v, "who", "Helm", 100.0, SMALL_MEDIUM, BODY)
+            if !thought.is_empty() { thinking(s, mut v, item.entry_id, helm.documents.thinking(item.entry_id), w, false) }
+            if !said.is_empty() {
+                said_by(s, mut v, "md", helm.documents.said(item.entry_id), w, "")
+                artifact_cards(s, mut v, said, w)
+            }
+            if note is .Some(n) { small(mut v, "note", n.text, tone(n.tone)) }
+        }
+        .Reply { said, tag: label, note } => v.col(key, ui.Box { gap: 8.0, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { radius: 12.0, ..raised(v, EDGE_SOFT) }) }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
+                avatar(mut v, "face", helm.avatar.Spec.find(s.digests, said.agent_name), 18.0)
+                let _ = agent_link(mut v, "who", said.agent_id, said.agent_name, 240.0, SMALL_MEDIUM, BODY)
+                if label is .Some(l) { badge(mut v, "tag", l, .Subtle) }
+            }
+            said_by(s, mut v, "md", helm.documents.said(item.entry_id), w - 32.0, said.agent_id)
+            artifact_cards(s, mut v, said.text, w - 32.0)
+            if note is .Some(n) { small(mut v, "note", n.text, tone(n.tone)) }
+        }
+        .Needs { details, card } => needs_card(s, mut v, key, details, card, .None, w)
+        .Answer(d) => answer_line(mut v, key, d, helm.transcript.question_of(s.session.items, all, at, d), w)
+        .Thread { mark, tone: t, text, thread } => v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.on_click(.OpenThread(thread.clone()))
+            v.describe(0, "Open crew thread $thread")
+            let _ = tag(mut v, "mark", mark, 16.0, SMALL_MEDIUM, tone(t))
+            line(mut v, "t", text, w - 30.0, SMALL, MUTED)
+        }
+        .Note { text, tone: t } => v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            dot(mut v, "dot", tone(t))
+            line(mut v, "t", text, w - 30.0, SMALL, BODY)
+        }
+        .Aside(text) => small(mut v, key, text, MUTED)
+    }
+}
+
+fn route_line(mut v: ui.View<helm.Msg>, r: helm.transcript.Route, w: f32) {
+    let _ = tag(mut v, "route", r.label, w, SMALL, MUTED)
+    if r.excerpt is .Some(e) { let _ = tag(mut v, "excerpt", e, std.num.min(w, BUBBLE_W), SMALL, BODY) }
+}
+
+/// "You answered Board: Merge it", with the way back to the question when that is further up. Right under its question
+/// it says nothing the card doesn't.
+fn answer_line(mut v: ui.View<helm.Msg>, key: str, d: helm.protocol.AnswerDetails, question: helm.transcript.Question, w: f32) {
+    if question is .Here { return }
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        if question is .Above(card) { v.on_click(.ShowEntry(card.clone())) }
+        let _ = tag(mut v, "mark", "↩", 16.0, SMALL_MEDIUM, ADD)
+        line(mut v, "t", helm.transcript.answered(d), w - 110.0, SMALL, MUTED)
+        v.space()
+        if question is .Above(_) { let _ = tag(mut v, "up", "⚑ above", 80.0, SMALL, ACCENT) }
+        v.describe(0, "⚑ ${helm.text.one_line(d.item_text, 120)}")
+    }
+}

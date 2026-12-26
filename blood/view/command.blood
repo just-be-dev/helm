@@ -1,0 +1,163 @@
+/// The card of a proposed command (`helm.command`), and the terminals that stand elsewhere: under a notice with one-click
+/// fixes (`helm.notice_actions`) and under a profile's login (`helm.profiles`). The dock has the running ones
+/// (`view/dock.blood`).
+///
+/// Ported from the drawing half of `app/src/command.rs`, `notice_actions.rs` and the login in `profiles.rs`.
+namespace helm.view
+
+priv const BUTTONS: Type = SMALL_MEDIUM
+
+/// A paragraph in `w` points.
+fn para<M>(mut v: ui.View<M>, key: str, s: str, w: f32, t: Type, role: Ink) { v.text_box(key, s, .Fixed(w), .Hug, txt(mut v, Type { lh: 16.0, ..t }, role)) }
+
+/// The command card: `title` (the item's text), why, the command verbatim, where it runs and who proposed it, how it
+/// went, and its buttons. `fold`: what the fold control in the feed does.
+pub fn command_card(s: helm.App, mut v: ui.View<helm.Msg>, key: str, agent: str, agent_name: str, item: str, title: str, c: helm.protocol.CommandProposal, fold: Option<helm.Msg>, w: f32) {
+    let id = (agent.clone(), item.clone())
+    let from = helm.command.proposer(agent, agent_name, c, s.thread_name(agent, c.proposed_by))
+    let card = s.commands.card(id, c, from, s.composer.home, s.now)
+    let run = s.commands.runs.lookup(id)
+    let ph = helm.command.phase(c)
+    let in_w = w - 24.0
+    let here = v.scope_id().child(key)
+    let box_ = ui.Style { bg: .Some(ink(v, RAISED)), border: .Some(ink(v, if card.open { WARN_EDGE } else { EDGE })), border_w: 1.0, radius: 10.0 }
+    v.col(key, ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.xy(12.0, 10.0), style: v.style(box_) }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            let _ = tag(mut v, "mark", "$$", 20.0, Type { size: 13.0, lh: 20.0, face: MONO_MEDIUM }, if card.open { WARN } else { MUTED })
+            line(mut v, "title", title, in_w - 250.0, UI_MEDIUM, if card.open { TEXT } else { BODY })
+            v.space()
+            if run is .Some(r) {
+                run_state(mut v, "state", r)
+                if helm.command.output_toggle(r) is .Some((label, help)) {
+                    icon_button(mut v, "lines", if r.expanded { .Up } else { .Down }, label, Button { kind: .GhostMuted, help, help_side: .BelowEnd }, .Commands(.Output { agent: id.0.clone(), item: id.1.clone() }))
+                }
+            }
+            badge(mut v, "shell", card.interpreter, .Neutral)
+            icons(mut v, "icons", here) { mut v =>
+                if fold is .Some(m) { icon_button(mut v, "fold", .Fold, "Fold", Button { help: "Fold back to one line", help_side: .BelowEnd, ..QUIET }, m.clone()) }
+                icon_button(mut v, "copy", .Copy, "Copy", Button { help: "Copy the command", help_side: .BelowEnd, ..QUIET }, .Copy(card.command.clone()))
+            }
+        }
+        if !card.why.is_empty() { text(s, mut v, "why", helm.documents.command(agent, item, "why"), in_w, helm.layout.Look { shade: .Body, size: 12.0, lh: 17.0 }) }
+        v.col("code", ui.Box { pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, INSET)), border: .Some(ink(v, EDGE)), border_w: 1.0 }) }) { mut v =>
+            v.describe(0, "The command")
+            text(s, mut v, "t", helm.documents.command(agent, item, "command"), in_w - 20.0, helm.layout.OUTPUT)
+        }
+        para(mut v, "facts", card.facts, in_w, SMALL, MUTED)
+        if !card.cwd_note.is_empty() { para(mut v, "note", card.cwd_note, in_w, SMALL, WARN) }
+        if card.outcome is .Some(o) {
+            v.row("outcome", ui.Box { gap: 6.0 }) { mut v =>
+                let _ = tag(mut v, "mark", o.mark, 20.0, Type { lh: 16.0, ..SMALL_MEDIUM }, tone(o.tone))
+                para(mut v, "words", o.text, in_w - 26.0, SMALL, tone(o.tone))
+            }
+        }
+        if card.tail.is_some() {
+            v.col("tail", ui.Box { pad: ui.Insets.xy(10.0, 6.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, INSET)) }) }) { mut v =>
+                text(s, mut v, "t", helm.documents.command(agent, item, "tail"), in_w - 20.0, helm.layout.Look { shade: .Body, ..helm.layout.OUTPUT })
+            }
+        }
+        // A running command's terminal is in the dock; an ended one's output shows here.
+        if ph != .Running { run_block(s, mut v, "run", id, in_w) }
+        if s.commands.error(id) is .Some(why) { para(mut v, "error", why, in_w, SMALL, DANGER) }
+        if helm.command.run_note(s.connected(), s.offline().is_some(), ph) is .Some(note) { para(mut v, "offline", note, in_w, SMALL, WARN) }
+        if ph.over() { return }
+        if card.share is .Some(on) {
+            let (label, about) = helm.command.SHARE
+            checkbox(mut v, "share", label, about, on, s.commands.pending(id), .Commands(.Share { agent: id.0.clone(), item: id.1.clone() }))
+        }
+        let all = s.commands.buttons(id, c, s.connected(), s.terminal)
+        v.row("buttons", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            for i in 0..all.len() {
+                if i + 1 == all.len() { v.space() }
+                command_button(mut v, id, all[i])
+            }
+        }
+    }
+}
+
+/// One of the buttons under a card or on a dock row.
+fn command_button(mut v: ui.View<helm.Msg>, key: (str, str), b: helm.command.Button) {
+    let (agent, item) = key.clone()
+    let (kind, icon): (ButtonKind, Option<Glyph>) = match b.act {
+        .Run => (.Submit, .Some(.Play)), .OpenInTerminal => (.Ghost, .None), .ShowInDock => (.Ghost, .Some(.Down)), .Stop | .Decline => (.GhostMuted, .None)
+    }
+    let msg: helm.Msg = match b.act {
+        .Run => .Commands(.Run { agent, item, inline: true })
+        .OpenInTerminal => .Commands(.Run { agent, item, inline: false })
+        .ShowInDock => .Commands(.ShowInDock { agent, item })
+        .Stop => .Terminal(.Stop { agent, item })
+        .Decline => .Commands(.Decline { agent, item })
+    }
+    button(mut v, "${b.act}", b.label, Button { kind, icon, help: b.help.clone(), help_side: if kind == .GhostMuted { .AboveEnd } else { .Above }, disabled: !b.on }, msg)
+}
+
+/// "running", or the exit: where the eye lands.
+fn run_state<M>(mut v: ui.View<M>, key: str, r: helm.command.InlineRun) {
+    let (words, t) = helm.command.run_state(r)
+    if r.running() { badge(mut v, key, words, .Accent) } else { let _ = tag(mut v, key, words, 80.0, CODE_SMALL_MEDIUM, tone(t)) }
+}
+
+/// A run's terminal, while it shows: under the note that typing is hidden when a prompt reads with echo off.
+pub fn run_block(s: helm.App, mut v: ui.View<helm.Msg>, key: str, run: (str, str), w: f32) {
+    let Option.Some(r) = s.commands.runs.lookup(run) else { return }
+    if !r.output_shown() { return }
+    v.col(key, ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+        if r.hidden {
+            let (label, about) = helm.command.HIDDEN
+            v.row("hidden", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                badge(mut v, "b", label, .Accent)
+                line(mut v, "t", about, w - 140.0, SMALL, MUTED)
+            }
+        }
+        if s.terminals.get(run) is .Some(t) { terminal(mut v, "terminal", t, w) }
+    }
+}
+
+/// A notice's one-click fixes: their buttons, and the terminal of one that runs or failed.
+pub fn notice_fixes(s: helm.App, mut v: ui.View<helm.Msg>, key: str, n: helm.protocol.DispatchNotice, w: f32) {
+    if n.actions.is_empty() { return }
+    v.col(key, ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
+        v.row("buttons", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            for i in 0..n.actions.len() {
+                let act = n.actions[i]
+                let run = helm.notice_actions.run_key(n.id, act)
+                let state = helm.notice_actions.state(s.commands.runs, n.id, act)
+                let b = helm.notice_actions.button(state, act, s.connected())
+                let icon: Option<Glyph> = match state { .Ready | .Failed(_) => .Some(.Play), .Done => .Some(.Check), .Running => .None }
+                let msg: helm.Msg = if state is .Running { .Terminal(.Stop { agent: run.0.clone(), item: run.1.clone() }) } else { .Fix { notice: n.id.clone(), action: act.clone() } }
+                button(mut v, "b$i", b.label, Button { kind: if state is .Ready { .Submit } else { .Ghost }, icon, help: b.help.clone(), disabled: !b.on }, msg)
+                if !b.exited.is_empty() { let _ = tag(mut v, "exit$i", b.exited, 100.0, SMALL, DANGER) }
+                if s.commands.error(run) is .Some(why) { let _ = tag(mut v, "error$i", why, w * 0.5, SMALL, DANGER) }
+            }
+        }
+        for i in 0..n.actions.len() {
+            let act = n.actions[i]
+            if helm.notice_actions.state(s.commands.runs, n.id, act) is .Done { continue }
+            if s.terminals.get(helm.notice_actions.run_key(n.id, act)) is .Some(t) { terminal(mut v, "terminal$i", t, w) }
+        }
+    }
+}
+
+/// The login a profile's card waits for, with its terminal when that is here.
+pub fn login_wait(s: helm.App, mut v: ui.View<helm.Msg>, key: str, c: helm.protocol.ProfileInfo, w: f32) {
+    let Option.Some(on) = s.profiles.waiting_for(c.id) else { return }
+    let run = helm.profiles.run_key(c.id)
+    let words = on.words(c.agent_dir, if s.commands.runs.lookup(run) is .Some(r) { r.exit } else { .None }, s.terminal)
+    v.col(key, ui.Box { w: .Fixed(w), gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            dot(mut v, "dot", WARN)
+            v.col("words", ui.Box { w: .Fixed(w - 100.0), gap: 1.0 }) { mut v =>
+                line(mut v, "name", helm.login_fix.provider_name(on.provider), w - 100.0, UI_MEDIUM, TEXT)
+                line(mut v, "status", words.status, w - 100.0, SMALL, WARN)
+            }
+            v.space()
+            button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Profiles(.CancelLogin))
+        }
+        v.row("note", ui.Box { pad: ui.Insets { left: 15.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => para(mut v, "t", words.note, w - 15.0, SMALL, MUTED) }
+        if !on.inline { return }
+        if s.terminals.get(run) is .Some(t) { terminal(mut v, "terminal", t, w) }
+        v.row("open", ui.Box { pad: ui.Insets { left: 15.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            button(mut v, "b", "Open in terminal", Button { kind: .Ghost }, .Profiles(.LoginInTerminal { profile: c.id.clone(), provider: on.provider.clone() }))
+        }
+    }
+}

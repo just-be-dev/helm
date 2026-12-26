@@ -1,8 +1,8 @@
 /// Computer use in the app (docs/DESIGN.md "Computer use"): while a thread holds helmd's screen lease
 /// (`computer.status`, kept fresh by `computer.changed`), a strip over the composer says who drives the computer and
 /// until when, with **Stop** (`computer.stop`: ends the lease and runs `cua-driver revoke --all`). The approval card
-/// itself is an ordinary needs-you card with `computer` set. Ported from `app/src/computer.rs`; the strip is still to
-/// be drawn from `Computer.strip`, in the frame of the pinned needs-you strip.
+/// itself is an ordinary needs-you card with `computer` set. Ported from `app/src/computer.rs`;
+/// `view/strips.blood` draws `Computer.strip`.
 namespace helm.computer
 
 pub struct Computer {

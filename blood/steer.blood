@@ -5,8 +5,8 @@
 /// - "Cancel command" on a running shell command (`thread.cancelTool`): only that command ends, the
 ///   run goes on. Other tools have no process helmd could end, so they get no button.
 ///
-/// Ported from `app/src/steer.rs` (and `App::outgoing` of `state.rs`). The menu and the two cancel
-/// buttons are still to be drawn.
+/// Ported from `app/src/steer.rs` (and `App::outgoing` of `state.rs`). The menu is in
+/// `helm.window`, the cancel buttons in `view/thread.blood` and `view/strips.blood`.
 namespace helm.steer
 
 /// How a message reaches a run (helmd's `DeliveryMode`).

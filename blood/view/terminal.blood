@@ -1,0 +1,101 @@
+/// A command's screen (`helm.terminal`) in its dark box, what a key, the wheel or the pointer means to it, and what the
+/// window's loop does for the terminals between its turns ([tend]).
+namespace helm.view
+
+/// Marks a terminal's node with its run, so that [tend] finds it wherever it is drawn. No key sends it.
+priv fn mark(key: (str, str)) -> ui.KeyIn { .Hotkey(std.hash.fnv1a(std.bytes.of_str(helm.terminal.wire_key(key))).to_u32()) }
+
+/// The terminal, `w` wide and as high as its rows.
+pub fn terminal(mut v: ui.View<helm.Msg>, key: str, t: helm.terminal.Terminal, w: f32) {
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(t.height()), style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v => ui.terminal.view_pane(t.pane, mut v) }
+    v.describe(0, if t.running { "Terminal: type here to answer the command" } else { "What the command left on its screen" })
+    v.on_input(|move e| if terminal_msg(t, e) is .Some(m) { .Send(.Terminal(m)) } else { .Pass })
+    v.on_key(mark(t.key), ui.Mods {}, .Woken)
+}
+
+/// What an event on the terminal is to it; none leaves it to the app.
+pub fn terminal_msg(t: helm.terminal.Terminal, e: ui.InputEvent) -> Option<helm.terminal.Msg> {
+    let (agent, item) = t.key.clone()
+    let size = t.pane.term.size()
+    let (col, row) = t.pane.metrics.hit_cell(e.x, e.y, size)
+    let mods = vt.KeyMods { shift: e.mods.shift, alt: e.mods.opt, ctrl: e.mods.ctrl }
+    let input: ui.terminal.PaneInput = match e.kind {
+        .Down { button, clicks } => .PointerDown { button: pressed(button), col, row, x_pt: e.x, y_pt: e.y, clicks: match clicks { 0 | 1 => .Single, 2 => .Double, _ => .Triple }, mods }
+        .Move => if t.at == .Some((col, row)) { return .None } else { .PointerMove { col, row, x_pt: e.x, y_pt: e.y, mods } }
+        .Leave => return .Some(.Leave { agent, item })
+        .Up { button } => .PointerUp { button: pressed(button), col, row, x_pt: e.x, y_pt: e.y, mods }
+        .Cancel => .PointerUp { button: .Left, col, row, x_pt: e.x, y_pt: e.y, mods }
+        .Wheel { dy, .. } => return if t.scrolls() { .Some(.Wheel { agent, item, dy, col, row }) } else { .None }
+        .Key { key: .Char { ch }, .. } if e.mods.cmd => match ch {
+            'c' if t.pane.selection is .Some(_) => .Copy
+            'v' if t.running => .Paste("")
+            _ => return .None
+        }
+        _ if !t.running => return .None
+        .Key { key, repeat } => {
+            if e.mods.cmd { return .None }
+            .Key(vt.KeyEvent { key: named(key, e.mods.ctrl)?, mods, action: if repeat { .Repeat } else { .Press }, text: if key is .Space && !e.mods.ctrl { " " } else { "" } })
+        }
+        // ⌥ types the layout's character, as in Terminal.
+        .Text { text } => .Commit { text: text.clone(), composed: false }
+        .Composing { text, caret } => .Preedit { text: text.clone(), cursor: caret }
+        .Focus => .Focus(true)
+        .Blur => .Focus(false)
+        _ => return .None
+    }
+    .Some(.Input { agent, item, input })
+}
+
+priv fn pressed(b: ui.Button) -> vt.MouseButton { match b { .Left => .Left, .Right => .Right, .Middle => .Middle } }
+
+/// A key that isn't text. A letter without Ctrl comes as text.
+priv fn named(key: ui.KeyIn, ctrl: bool) -> Option<vt.Key> {
+    match key {
+        .Tab => .Some(.Tab), .Enter => .Some(.Enter), .Escape => .Some(.Escape), .Backspace => .Some(.Backspace), .Space => .Some(.Char(32))
+        .Insert => .Some(.Insert), .Delete => .Some(.Delete), .Home => .Some(.Home), .End => .Some(.End), .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown), .Left => .Some(.Left), .Right => .Some(.Right), .Up => .Some(.Up), .Down => .Some(.Down)
+        .F { n } => .Some(.F(n))
+        .Char { ch } => if ctrl { .Some(.Char(ch)) } else { .None }
+        .Hotkey { .. } => .None
+    }
+}
+
+/// Where the terminal of a run was laid out: its node and its width.
+fn shown<M>(w: ui.Scene<M>, key: (str, str)) -> Option<(ui.Id, f32)> {
+    for k in w.slab.v.decl.keys { if k.key == mark(key) && w.rect_of(k.owner) is .Some(at) { return .Some((k.owner, at.w)) } }
+    .None
+}
+
+/// After each turn of the window's loop: tells every terminal on the window `win` how wide it was laid out, gives the
+/// keyboard to the one that wants it, and does the paste a key asked for.
+pub fn tend<W: std.Copy + std.Eq + std.Storable>(mut r: ui.app.Runner<W, helm.Msg>, win: W, mut a: helm.App) needs { ui.WindowHost } {
+    for key in a.terminals.keys() {
+        let Option.Some(ix) = r.find_slot(win) else { return }
+        let place: Option<(ui.Id, f32)> = .None
+        let slot = r.take_slot(ix)
+        if move slot is .Some(s) {
+            place = shown(s.session.scene, key)
+            r.restore_slot(ix, move s)
+        }
+        let Option.Some((id, w)) = place else { continue }
+        let cols = helm.terminal.cols_in(w)
+        if a.terminals.get(key) is .Some(t) && !t.fits(cols) {
+            helm.update(mut a, .Terminal(.Fit { agent: key.0.clone(), item: key.1.clone(), cols }), a.now)
+            r.invalidate(win)
+        }
+        if a.terminals.wanted == .Some(key.clone()) {
+            a.terminals.wanted = .None
+            let nothing: u64 = 0
+            let _ = r.send(mut nothing, win, .Woken, { mut _, move _, mut cmds => cmds.focus(id) })
+        }
+    }
+    if a.terminals.pasting.take() is .Some(key) && ui.engine.host_clipboard_read(r.window_handle(win)) is .Some(text) {
+        helm.update(mut a, .Terminal(.Paste { agent: key.0.clone(), item: key.1.clone(), text }), a.now)
+    }
+}
+
+/// The pointer the window shows now: a hand over a link, in text and in a terminal.
+pub fn pointer(a: helm.App) -> ui.PointerCursor {
+    for key in a.terminals.keys() { if a.terminals.get(key) is .Some(t) && t.pane.hover is .Some(_) { return .Pointer } }
+    a.selection.cursor()
+}

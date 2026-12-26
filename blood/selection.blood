@@ -47,6 +47,8 @@ impl std.Show for Selection {
     Mark(str)
     /// Text for the clipboard.
     Copy(str)
+    /// "Run" on a shell block (`With.runs`).
+    Run(helm.run.Command)
     /// The diagram that is block `block` was zoomed or panned.
     Zoom { block: u64, zoom: helm.diagram.Zoom }
 }

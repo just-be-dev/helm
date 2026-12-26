@@ -5,7 +5,7 @@
 /// both, the detail pane takes the main pane's place, and closing it brings the main pane back. The main pane keeps its
 /// width meanwhile, so scroll positions and half-typed text survive the switch either way.
 ///
-/// Ported from `app/src/view/fit.rs`. Still there: laying the panes out by it.
+/// Ported from `app/src/view/fit.rs`. `view/window.blood` lays the panes out by it.
 namespace helm.fit
 
 /// The narrowest the main pane is drawn beside a detail pane.

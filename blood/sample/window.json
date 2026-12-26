@@ -1,0 +1,4345 @@
+{
+ "reply": {
+  "more": [
+   {
+    "entryId": "e9",
+    "timestamp": "2026-11-24T17:39:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "m4",
+     "text": "what did the iframe race look like?",
+     "agentId": "board",
+     "agentName": "Board",
+     "step": "address",
+     "delivery": "queue",
+     "replyTo": {
+      "agentId": "board",
+      "messageId": "m1",
+      "replyId": "e2",
+      "quote": "Found it: the test raced the payment iframe."
+     }
+    }
+   }
+  ]
+ },
+ "stream": {
+  "more": [
+   {
+    "entryId": "e9",
+    "timestamp": "2026-11-24T17:42:00Z",
+    "role": "user",
+    "text": "set up a agent for the billing service in ~/code/billing"
+   }
+  ]
+ },
+ "dialog": {
+  "dialogs": [
+   {
+    "id": "d1",
+    "method": "confirm",
+    "title": "Run the migration?",
+    "message": "It rewrites Board's thread files."
+   }
+  ]
+ },
+ "pick-agent": {
+  "keep": [
+   "e1",
+   "e2",
+   "e3"
+  ],
+  "dialogs": [
+   {
+    "id": "p1",
+    "method": "select",
+    "time": "2026-11-24T17:44:00Z",
+    "title": "Which agent is this for?\n“@doc check the install guide”",
+    "options": [
+     "Docs (docs)",
+     "Docs Site (docs-site)",
+     "Create agent “doc”"
+    ]
+   }
+  ]
+ },
+ "mention": {},
+ "mention-ambiguous": {
+  "roster": [
+   {
+    "agent": {
+     "id": "board",
+     "name": "Board",
+     "purpose": "Board purpose",
+     "state": "active"
+    }
+   },
+   {
+    "agent": {
+     "id": "docs",
+     "name": "Docs",
+     "purpose": "Docs purpose",
+     "state": "active"
+    }
+   },
+   {
+    "agent": {
+     "id": "docs-site",
+     "name": "Docs Site",
+     "purpose": "Docs Site purpose",
+     "state": "active"
+    }
+   }
+  ]
+ },
+ "activity": {
+  "activity": [
+   {
+    "threadId": "board-agent",
+    "agentId": "board",
+    "role": "agent",
+    "name": "Board",
+    "state": "running",
+    "runStartedAt": "2026-12-02T17:38:25Z",
+    "doing": "checking on board-4",
+    "doingSince": "2026-12-02T17:39:57Z",
+    "toolCalls": 4,
+    "costUsd": 0.21,
+    "recent": []
+   },
+   {
+    "threadId": "board-4",
+    "agentId": "board",
+    "role": "thread",
+    "name": "Upgrade the date picker",
+    "state": "running",
+    "runStartedAt": "2026-12-02T17:27:46Z",
+    "doing": "running npm test -- date-picker",
+    "doingSince": "2026-12-02T17:39:39Z",
+    "toolCalls": 23,
+    "costUsd": 1.84,
+    "progress": {
+     "text": "build green, running the date picker tests",
+     "image": "/tmp/board-4/first-snap.png",
+     "at": "2026-12-02T17:39:00Z"
+    },
+    "recent": [
+     {
+      "at": "2026-12-02T17:37:20Z",
+      "text": "reading src/components/DatePicker.tsx",
+      "tool": "read",
+      "durationMs": 14
+     },
+     {
+      "at": "2026-12-02T17:38:00Z",
+      "text": "editing src/components/DatePicker.tsx",
+      "tool": "edit",
+      "durationMs": 31
+     },
+     {
+      "at": "2026-12-02T17:38:40Z",
+      "text": "running npx tsc --noEmit",
+      "tool": "bash",
+      "durationMs": 9200,
+      "error": true
+     },
+     {
+      "at": "2026-12-02T17:39:10Z",
+      "text": "editing src/components/DatePicker.tsx",
+      "tool": "edit",
+      "durationMs": 22
+     },
+     {
+      "at": "2026-12-02T17:39:39Z",
+      "text": "running npm test -- date-picker",
+      "tool": "bash"
+     }
+    ]
+   },
+   {
+    "threadId": "docs-agent",
+    "agentId": "docs",
+    "role": "agent",
+    "name": "Docs",
+    "state": "running",
+    "runStartedAt": "2026-12-02T17:39:19Z",
+    "doing": "writing",
+    "doingSince": "2026-12-02T17:39:54Z",
+    "toolCalls": 2,
+    "costUsd": 0.07,
+    "recent": []
+   },
+   {
+    "threadId": "docs-2",
+    "agentId": "docs",
+    "role": "thread",
+    "name": "Changelog for 0.2",
+    "state": "idle",
+    "doing": "waiting for a free slot",
+    "doingSince": "2026-12-02T17:38:50Z",
+    "toolCalls": 0,
+    "costUsd": 0,
+    "recent": []
+   }
+  ],
+  "thread": {
+   "thread": {
+    "id": "board-4",
+    "agentId": "board",
+    "role": "thread",
+    "name": "Upgrade the date picker",
+    "cwd": "",
+    "state": "running",
+    "worktree": {
+     "path": "~/.helm/worktrees/board/board-4",
+     "branch": "helm/board-4"
+    },
+    "model": {
+     "provider": "anthropic",
+     "id": "claude-sonnet-5-5"
+    },
+    "usage": {
+     "turns": 3,
+     "costUsd": 0.31
+    }
+   },
+   "transcript": {
+    "items": [
+     {
+      "entryId": "t1",
+      "timestamp": "",
+      "role": "user",
+      "text": "Upgrade react-day-picker to v9 and fix the breaking changes."
+     }
+    ]
+   }
+  },
+  "more": [
+   {
+    "entryId": "l1",
+    "timestamp": "2026-11-24T17:38:30Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "board-3 \"Fix flaky checkout test\" finished (14m, $0.94): Done: waits for the iframe's load event; CI green 3×.",
+    "details": {
+     "level": "info",
+     "text": "board-3 \"Fix flaky checkout test\" finished (14m, $0.94): Done: waits for the iframe's load event; CI green 3×.",
+     "agentId": "board",
+     "threadId": "board-3",
+     "lifecycle": "finished"
+    }
+   },
+   {
+    "entryId": "l2",
+    "timestamp": "2026-11-24T17:39:00Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "Board started board-4 \"Upgrade the date picker\"",
+    "details": {
+     "level": "info",
+     "text": "Board started board-4 \"Upgrade the date picker\"",
+     "agentId": "board",
+     "threadId": "board-4",
+     "lifecycle": "started"
+    }
+   }
+  ]
+ },
+ "agent": {
+  "agent": {
+   "agent": {
+    "id": "board",
+    "name": "Board",
+    "alias": "b",
+    "purpose": "The shop's storefront: checkout, cart and the e2e suite.",
+    "projectDir": "~/code/shop",
+    "model": {
+     "provider": "anthropic",
+     "id": "claude-opus-5-5"
+    },
+    "thinking": "high",
+    "threadModels": {
+     "coding": {
+      "provider": "anthropic",
+      "id": "claude-opus-5-5"
+     },
+     "simple": {
+      "provider": "anthropic",
+      "id": "claude-sonnet-5-5"
+     },
+     "trivial": {
+      "provider": "anthropic",
+      "id": "claude-haiku-4-5"
+     }
+    },
+    "threadId": "board-agent",
+    "state": "active",
+    "profile": "work",
+    "profileChoice": {
+     "by": "classifier",
+     "reason": "classifier: Work 0.88"
+    }
+   },
+   "thread": {
+    "id": "board-agent",
+    "agentId": "board",
+    "role": "agent",
+    "name": "Board",
+    "cwd": "",
+    "model": {
+     "provider": "anthropic",
+     "id": "claude-opus-5-5"
+    },
+    "state": "idle",
+    "lastReply": "Found it: the test raced the payment iframe.",
+    "usage": {
+     "turns": 9,
+     "costUsd": 1.12
+    }
+   },
+   "digest": {
+    "headline": "",
+    "needsYou": [],
+    "inProgress": [],
+    "done": []
+   },
+   "workThreads": [
+    {
+     "id": "board-3",
+     "agentId": "board",
+     "role": "thread",
+     "name": "Fix flaky checkout test",
+     "kind": "coding",
+     "cwd": "",
+     "worktree": {
+      "path": "~/.helm/worktrees/board/board-3",
+      "branch": "helm/board-3"
+     },
+     "model": {
+      "provider": "anthropic",
+      "id": "claude-opus-5-5"
+     },
+     "state": "idle",
+     "lastReply": "Done: waits for the iframe's load event; CI green 3×.",
+     "usage": {
+      "turns": 6,
+      "costUsd": 0.94
+     }
+    },
+    {
+     "id": "board-4",
+     "agentId": "board",
+     "role": "thread",
+     "name": "Upgrade the date picker",
+     "kind": "coding",
+     "cwd": "",
+     "worktree": {
+      "path": "~/.helm/worktrees/board/board-4",
+      "branch": "helm/board-4"
+     },
+     "model": {
+      "provider": "anthropic",
+      "id": "claude-sonnet-5-5"
+     },
+     "state": "running",
+     "task": "Upgrade react-day-picker to v9 and fix the breaking changes",
+     "usage": {
+      "turns": 3,
+      "costUsd": 0.31
+     }
+    }
+   ],
+   "drivePath": "~/.helm/agents/board/drive"
+  },
+  "thread": {
+   "thread": {
+    "id": "board-3",
+    "agentId": "board",
+    "role": "thread",
+    "name": "Fix flaky checkout test",
+    "cwd": "",
+    "state": "idle",
+    "worktree": {
+     "path": "~/.helm/worktrees/board/board-3",
+     "branch": "helm/board-3"
+    },
+    "model": {
+     "provider": "anthropic",
+     "id": "claude-opus-5-5"
+    },
+    "usage": {
+     "turns": 6,
+     "costUsd": 0.94
+    }
+   },
+   "transcript": {
+    "items": [
+     {
+      "entryId": "t1",
+      "timestamp": "",
+      "role": "user",
+      "text": "The checkout e2e test fails about one run in five on CI. Find out why and fix it on this branch."
+     },
+     {
+      "entryId": "t2",
+      "timestamp": "",
+      "role": "tool",
+      "toolName": "bash",
+      "text": "$ npx playwright test checkout --repeat-each 20\n  4 failed, 16 passed"
+     },
+     {
+      "entryId": "t3",
+      "timestamp": "",
+      "role": "assistant",
+      "text": "The submit click lands before the payment iframe has loaded. I made the test wait for its `load` event and retry the submit once; 20 of 20 runs pass now."
+     }
+    ]
+   }
+  },
+  "activity": []
+ },
+ "paused": {
+  "base": "agent",
+  "activity": [
+   {
+    "threadId": "board-agent",
+    "agentId": "board",
+    "role": "agent",
+    "name": "Board",
+    "state": "running",
+    "runStartedAt": "2026-12-02T17:38:25Z",
+    "doing": "checking on board-3",
+    "doingSince": "2026-12-02T17:39:57Z",
+    "toolCalls": 4,
+    "costUsd": 0.21,
+    "recent": []
+   },
+   {
+    "threadId": "board-4",
+    "agentId": "board",
+    "role": "thread",
+    "name": "Upgrade the date picker",
+    "state": "paused",
+    "runStartedAt": "2026-12-02T17:27:46Z",
+    "doing": "paused",
+    "doingSince": "2026-12-02T17:37:40Z",
+    "toolCalls": 23,
+    "costUsd": 1.84,
+    "recent": []
+   }
+  ],
+  "thread": {
+   "thread": {
+    "id": "board-4",
+    "agentId": "board",
+    "role": "thread",
+    "name": "Upgrade the date picker",
+    "cwd": "",
+    "state": "paused",
+    "pause": {
+     "reason": "user",
+     "since": "2026-12-02T17:37:40Z",
+     "midRun": true
+    },
+    "worktree": {
+     "path": "~/.helm/worktrees/board/board-4",
+     "branch": "helm/board-4"
+    },
+    "model": {
+     "provider": "anthropic",
+     "id": "claude-sonnet-5-5"
+    },
+    "usage": {
+     "turns": 3,
+     "costUsd": 1.84
+    }
+   },
+   "transcript": {
+    "items": [
+     {
+      "entryId": "p1",
+      "timestamp": "",
+      "role": "user",
+      "text": "Upgrade react-day-picker to v9 and fix the breaking changes"
+     },
+     {
+      "entryId": "p2",
+      "timestamp": "",
+      "role": "tool",
+      "toolName": "bash",
+      "text": "$ npm test -- date-picker\n  12 passed"
+     },
+     {
+      "entryId": "p3",
+      "timestamp": "",
+      "role": "assistant",
+      "text": "The picker tests pass on v9. Next: the range selection in the booking form."
+     }
+    ]
+   }
+  },
+  "agent": {
+   "agent": {
+    "id": "board",
+    "name": "Board",
+    "alias": "b",
+    "purpose": "The shop's storefront: checkout, cart and the e2e suite.",
+    "projectDir": "~/code/shop",
+    "model": {
+     "provider": "anthropic",
+     "id": "claude-opus-5-5"
+    },
+    "thinking": "high",
+    "threadModels": {
+     "coding": {
+      "provider": "anthropic",
+      "id": "claude-opus-5-5"
+     },
+     "simple": {
+      "provider": "anthropic",
+      "id": "claude-sonnet-5-5"
+     },
+     "trivial": {
+      "provider": "anthropic",
+      "id": "claude-haiku-4-5"
+     }
+    },
+    "threadId": "board-agent",
+    "state": "active",
+    "profile": "work",
+    "profileChoice": {
+     "by": "classifier",
+     "reason": "classifier: Work 0.88"
+    }
+   },
+   "thread": {
+    "id": "board-agent",
+    "agentId": "board",
+    "role": "agent",
+    "name": "Board",
+    "cwd": "",
+    "model": {
+     "provider": "anthropic",
+     "id": "claude-opus-5-5"
+    },
+    "state": "idle",
+    "lastReply": "Found it: the test raced the payment iframe.",
+    "usage": {
+     "turns": 9,
+     "costUsd": 1.12
+    }
+   },
+   "digest": {
+    "headline": "",
+    "needsYou": [],
+    "inProgress": [],
+    "done": []
+   },
+   "workThreads": [
+    {
+     "id": "board-3",
+     "agentId": "board",
+     "role": "thread",
+     "name": "Fix flaky checkout test",
+     "kind": "coding",
+     "cwd": "",
+     "worktree": {
+      "path": "~/.helm/worktrees/board/board-3",
+      "branch": "helm/board-3"
+     },
+     "model": {
+      "provider": "anthropic",
+      "id": "claude-opus-5-5"
+     },
+     "state": "idle",
+     "lastReply": "Done: waits for the iframe's load event; CI green 3×.",
+     "usage": {
+      "turns": 6,
+      "costUsd": 0.94
+     }
+    },
+    {
+     "id": "board-4",
+     "agentId": "board",
+     "role": "thread",
+     "name": "Upgrade the date picker",
+     "kind": "coding",
+     "cwd": "",
+     "worktree": {
+      "path": "~/.helm/worktrees/board/board-4",
+      "branch": "helm/board-4"
+     },
+     "model": {
+      "provider": "anthropic",
+      "id": "claude-sonnet-5-5"
+     },
+     "state": "paused",
+     "task": "Upgrade react-day-picker to v9 and fix the breaking changes",
+     "usage": {
+      "turns": 3,
+      "costUsd": 0.31
+     },
+     "pause": {
+      "reason": "user",
+      "since": "2026-12-02T17:37:40Z",
+      "midRun": true
+     }
+    }
+   ],
+   "drivePath": "~/.helm/agents/board/drive"
+  }
+ },
+ "restart": {
+  "base": "agent",
+  "daemon": {
+   "pid": 4242,
+   "version": "0.1.0",
+   "pendingRestart": {
+    "reason": "new code 3f2a1bc..9d04e77",
+    "since": "2026-11-24T17:30:00Z",
+    "waitingFor": [
+     "board-agent",
+     "board-4"
+    ],
+    "phase": "pausing",
+    "pausing": 2,
+    "changes": {
+     "from": "3f2a1bc",
+     "to": "9d04e77",
+     "commits": [
+      {
+       "hash": "9d04e77",
+       "subject": "Activity summaries via Haiku"
+      },
+      {
+       "hash": "b810d8e",
+       "subject": "Video spike"
+      }
+     ],
+     "files": [
+      "src/daemon/supervisor/index.ts"
+     ]
+    }
+   }
+  }
+ },
+ "restart-resuming": {
+  "base": "agent",
+  "daemon": {
+   "pid": 4242,
+   "version": "0.1.0",
+   "resuming": [
+    "board-4",
+    "docs-2"
+   ]
+  }
+ },
+ "no-network": {
+  "daemon": {
+   "pid": 4242,
+   "version": "0.1.0",
+   "network": {
+    "state": "offline",
+    "since": "2026-12-02T17:36:00Z",
+    "error": "OAuth refresh failed for pi-sub-anthropic: getaddrinfo ENOTFOUND api.anthropic.com",
+    "nextCheckAt": "2026-12-02T17:41:30Z"
+   }
+  },
+  "more": [
+   {
+    "entryId": "o1",
+    "timestamp": "2026-11-24T17:41:00Z",
+    "role": "user",
+    "text": "what did Board change in the checkout test?"
+   },
+   {
+    "entryId": "o2",
+    "timestamp": "2026-11-24T17:41:05Z",
+    "role": "assistant",
+    "text": "",
+    "stopReason": "error",
+    "errorMessage": "OAuth refresh failed for pi-sub-anthropic: getaddrinfo ENOTFOUND api.anthropic.com",
+    "network": true
+   },
+   {
+    "entryId": "o3",
+    "timestamp": "2026-11-24T17:41:40Z",
+    "role": "user",
+    "text": "and is it merged yet?"
+   }
+  ],
+  "route": "Offline: waiting for the network; your message will be sent when it's back. (1 message held)"
+ },
+ "needs": {
+  "needsYou": {
+   "board": [
+    {
+     "id": "n1",
+     "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+     "threadId": "board-3",
+     "askedAt": "2026-12-02T17:19:00Z",
+     "options": [
+      {
+       "label": "Merge it",
+       "description": "squash into main; board-3's worktree is archived"
+      },
+      {
+       "label": "Wait for the release",
+       "description": "keep the branch; merge on Monday"
+      },
+      {
+       "label": "Close it",
+       "description": "drop the branch; the flake stays quarantined"
+      }
+     ]
+    },
+    {
+     "id": "n2",
+     "text": "Approve $40 of CI minutes for the e2e matrix this week?",
+     "askedAt": "2026-12-02T16:50:00Z",
+     "answer": {
+      "text": "yes, but cap it at $40",
+      "answeredAt": "2026-12-02T17:36:00Z",
+      "messageId": "a-1",
+      "by": "helm-app"
+     }
+    }
+   ],
+   "docs": [
+    {
+     "id": "n3",
+     "text": "Which name for the CLI section: \"Commands\" or \"Reference\"?",
+     "askedAt": "2026-12-02T17:33:00Z"
+    }
+   ]
+  },
+  "more": [
+   {
+    "entryId": "e10",
+    "timestamp": "2026-11-24T17:39:30Z",
+    "role": "helm",
+    "customType": "helm-answer",
+    "text": "yes, but cap it at $40",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "itemId": "n2",
+     "itemText": "Approve $40 of CI minutes for the e2e matrix this week?",
+     "text": "yes, but cap it at $40",
+     "answeredAt": "2026-11-24T17:39:30Z",
+     "messageId": "a-1",
+     "by": "helm-app"
+    }
+   }
+  ]
+ },
+ "needs-context": {
+  "needsYou": {
+   "board": [
+    {
+     "id": "n-3",
+     "text": "Admin page: keep the old onSelect shim after the date picker upgrade?",
+     "threadId": "board-4",
+     "askedAt": "2026-12-02T17:26:00Z",
+     "link": "helm://review/board-4",
+     "context": "board-4 moved the booking flow to react-day-picker v9; `npm test -- date-picker` passes (34/34). The admin page still calls the picker through an `onSelect as any` shim that hides v9's `undefined` range.\n\nRemoving it means fixing two handlers in `AdminCalendar.tsx` (about 20 minutes for board-4). Keeping it ships today but leaves a type hole that the next upgrade will trip on. I recommend **Remove it**.",
+     "options": [
+      {
+       "label": "Remove it",
+       "description": "board-4 fixes the two admin handlers, then the branch is ready to merge (about 20 minutes).",
+       "recommended": true
+      },
+      {
+       "label": "Keep it",
+       "description": "Merge now; the shim stays and I file a task to remove it later."
+      },
+      {
+       "label": "Ask design",
+       "description": "Hold the merge until design says whether the admin calendar is going away anyway."
+      }
+     ],
+     "source": {
+      "threadId": "board-agent",
+      "entryId": "k6"
+     }
+    }
+   ],
+   "docs": [
+    {
+     "id": "n4",
+     "text": "CLI docs: call the section \"Commands\" or \"Reference\"?",
+     "askedAt": "2026-12-02T17:33:00Z",
+     "context": "The new install guide links to it from six places; renaming later breaks those links.",
+     "options": [
+      {
+       "label": "Commands",
+       "recommended": true
+      },
+      {
+       "label": "Reference"
+      }
+     ],
+     "source": {
+      "threadId": "docs-agent",
+      "entryId": "d3"
+     }
+    }
+   ]
+  }
+ },
+ "agent-need-review": {
+  "base": "agent",
+  "needsYou": {
+   "board": [
+    {
+     "id": "n1",
+     "text": "Merge the Telos CLI framework, shell runner and calculator example? CI is green and the diff is small.",
+     "threadId": "board-3",
+     "link": "helm://review/board-3",
+     "askedAt": "2026-11-24T17:00:00Z"
+    }
+   ]
+  }
+ },
+ "needs-elicitation": {
+  "needsYou": {
+   "board": [
+    {
+     "id": "n-elicit",
+     "text": "Linear asks you to approve access to your workspace",
+     "threadId": "board-3",
+     "link": "https://linear.app/oauth/authorize?client_id=demo",
+     "askedAt": "2026-11-24T17:40:00Z",
+     "elicitation": {
+      "threadId": "board-3",
+      "server": "linear",
+      "mode": "url"
+     },
+     "options": [
+      {
+       "label": "Open approval",
+       "openLink": true,
+       "recommended": true
+      },
+      {
+       "label": "Decline"
+      }
+     ],
+     "answer": {
+      "option": "Open approval",
+      "answeredAt": "2026-11-24T17:41:00Z",
+      "messageId": "e-1",
+      "by": "helm-app"
+     }
+    }
+   ]
+  }
+ },
+ "proposed": {
+  "needsYou": {
+   "board": [
+    {
+     "id": "n1",
+     "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+     "threadId": "board-3"
+    }
+   ],
+   "ops": [
+    {
+     "id": "n-7",
+     "text": "Run `mise run cloudflare:profile`",
+     "askedAt": "2026-12-02T17:38:00Z",
+     "command": {
+      "command": "mise run cloudflare:profile",
+      "why": "The podcast-studio Cloudflare OAuth tokens leaked into a thread session log. This logs in again in your browser and writes fresh tokens to the keychain; the old ones stop working.",
+      "shell": "zsh",
+      "cwd": "/Users/you/code/podcast-studio",
+      "shareOutput": true,
+      "proposedBy": "ops-agent",
+      "proposedAt": "2026-12-02T17:38:00Z"
+     }
+    },
+    {
+     "id": "n-6",
+     "text": "Run `set -e` …",
+     "threadId": "ops-1",
+     "askedAt": "2026-12-02T17:30:00Z",
+     "command": {
+      "command": "set -e\npnpm install --frozen-lockfile\npnpm db:migrate --env staging",
+      "why": "Apply the two pending migrations to staging so the e2e suite can run against them.",
+      "shell": "bash",
+      "cwd": "/Users/you/.helm/worktrees/ops/ops-1",
+      "shareOutput": true,
+      "proposedBy": "ops-1",
+      "proposedAt": "2026-12-02T17:30:00Z",
+      "run": {
+       "startedAt": "2026-12-02T17:39:15Z",
+       "by": "helm-app",
+       "cwd": "/Users/you/.helm/worktrees/ops/ops-1",
+       "resultDir": "/tmp/r1"
+      }
+     }
+    }
+   ]
+  },
+  "ended": [
+   {
+    "agentId": "ops",
+    "itemId": "n-3",
+    "text": "Refresh the GitHub token's scopes",
+    "outcome": "resolved",
+    "via": "needsYou",
+    "resolvedAt": "2026-12-02T16:50:00Z",
+    "command": {
+     "command": "gh auth refresh -s workflow",
+     "why": "The release job needs the workflow scope on your GitHub token.",
+     "shell": "zsh",
+     "cwd": "/Users/you/code/podcast-studio",
+     "shareOutput": true,
+     "proposedBy": "ops-agent",
+     "proposedAt": "2026-12-02T16:40:00Z",
+     "run": {
+      "startedAt": "2026-12-02T16:45:00Z",
+      "by": "helm-app",
+      "cwd": "/Users/you/code/podcast-studio",
+      "resultDir": "/tmp/r0",
+      "exitCode": 0,
+      "endedAt": "2026-12-02T16:46:00Z",
+      "outputTail": "! First copy your one-time code: 4F2A-91C3\nOpen this URL to continue in your web browser: https://github.com/login/device\n✓ Authentication complete."
+     }
+    }
+   },
+   {
+    "agentId": "docs",
+    "itemId": "n-2",
+    "text": "Run `rm -rf node_modules .turbo && pnpm install`",
+    "outcome": "dropped",
+    "via": "needsYou",
+    "resolvedAt": "2026-12-02T16:50:00Z",
+    "command": {
+     "command": "rm -rf node_modules .turbo && pnpm install",
+     "why": "A clean install might fix the stale build cache.",
+     "shell": "zsh",
+     "cwd": "/Users/you/code/site",
+     "cwdNote": "~/code/site-old does not exist; it runs in your home directory.",
+     "shareOutput": false,
+     "proposedBy": "docs-agent",
+     "proposedAt": "2026-12-02T16:10:00Z",
+     "declined": {
+      "at": "2026-12-02T16:16:40Z",
+      "by": "helm-app"
+     }
+    }
+   }
+  ],
+  "items": [
+   {
+    "entryId": "p1",
+    "timestamp": "2026-12-02T16:10:00Z",
+    "role": "helm",
+    "customType": "helm-needs-you",
+    "text": "Docs needs you",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "seq": 1,
+     "added": [
+      "n-2"
+     ],
+     "items": [
+      {
+       "id": "n-2",
+       "text": "Run `rm -rf node_modules .turbo && pnpm install`",
+       "command": {
+        "command": "rm -rf node_modules .turbo && pnpm install",
+        "why": "A clean install might fix the stale build cache.",
+        "shell": "zsh",
+        "cwd": "/Users/you/code/site",
+        "cwdNote": "~/code/site-old does not exist; it runs in your home directory.",
+        "shareOutput": false,
+        "proposedBy": "docs-agent",
+        "proposedAt": "2026-12-02T16:10:00Z",
+        "declined": {
+         "at": "2026-12-02T16:16:40Z",
+         "by": "helm-app"
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "entryId": "p2",
+    "timestamp": "2026-12-02T16:40:00Z",
+    "role": "helm",
+    "customType": "helm-needs-you",
+    "text": "Ops needs you",
+    "details": {
+     "agentId": "ops",
+     "agentName": "Ops",
+     "seq": 1,
+     "added": [
+      "n-3"
+     ],
+     "items": [
+      {
+       "id": "n-3",
+       "text": "Refresh the GitHub token's scopes",
+       "command": {
+        "command": "gh auth refresh -s workflow",
+        "why": "The release job needs the workflow scope on your GitHub token.",
+        "shell": "zsh",
+        "cwd": "/Users/you/code/podcast-studio",
+        "shareOutput": true,
+        "proposedBy": "ops-agent",
+        "proposedAt": "2026-12-02T16:40:00Z",
+        "run": {
+         "startedAt": "2026-12-02T16:45:00Z",
+         "by": "helm-app",
+         "cwd": "/Users/you/code/podcast-studio",
+         "resultDir": "/tmp/r0",
+         "exitCode": 0,
+         "endedAt": "2026-12-02T16:46:00Z",
+         "outputTail": "! First copy your one-time code: 4F2A-91C3\nOpen this URL to continue in your web browser: https://github.com/login/device\n✓ Authentication complete."
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "entryId": "p3",
+    "timestamp": "2026-12-02T17:30:00Z",
+    "role": "helm",
+    "customType": "helm-needs-you",
+    "text": "Ops needs you",
+    "details": {
+     "agentId": "ops",
+     "agentName": "Ops",
+     "seq": 1,
+     "added": [
+      "n-6"
+     ],
+     "items": [
+      {
+       "id": "n-6",
+       "text": "Run `set -e` …",
+       "threadId": "ops-1",
+       "command": {
+        "command": "set -e\npnpm install --frozen-lockfile\npnpm db:migrate --env staging",
+        "why": "Apply the two pending migrations to staging so the e2e suite can run against them.",
+        "shell": "bash",
+        "cwd": "/Users/you/.helm/worktrees/ops/ops-1",
+        "shareOutput": true,
+        "proposedBy": "ops-1",
+        "proposedAt": "2026-12-02T17:30:00Z",
+        "run": {
+         "startedAt": "2026-12-02T17:39:15Z",
+         "by": "helm-app",
+         "cwd": "/Users/you/.helm/worktrees/ops/ops-1",
+         "resultDir": "/tmp/r1"
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "entryId": "p4",
+    "timestamp": "2026-12-02T17:37:50Z",
+    "role": "user",
+    "text": "@ops the podcast-studio tokens leaked, rotate them"
+   },
+   {
+    "entryId": "p5",
+    "timestamp": "2026-12-02T17:38:00Z",
+    "role": "helm",
+    "customType": "helm-needs-you",
+    "text": "Ops needs you",
+    "details": {
+     "agentId": "ops",
+     "agentName": "Ops",
+     "seq": 1,
+     "added": [
+      "n-7"
+     ],
+     "items": [
+      {
+       "id": "n-7",
+       "text": "Run `mise run cloudflare:profile`",
+       "command": {
+        "command": "mise run cloudflare:profile",
+        "why": "The podcast-studio Cloudflare OAuth tokens leaked into a thread session log. This logs in again in your browser and writes fresh tokens to the keychain; the old ones stop working.",
+        "shell": "zsh",
+        "cwd": "/Users/you/code/podcast-studio",
+        "shareOutput": true,
+        "proposedBy": "ops-agent",
+        "proposedAt": "2026-12-02T17:38:00Z"
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "activity": []
+ },
+ "commands": {
+  "items": [
+   {
+    "entryId": "r1",
+    "timestamp": "2026-11-24T17:30:00Z",
+    "role": "user",
+    "text": "how do I deploy the infra?"
+   },
+   {
+    "entryId": "r2",
+    "timestamp": "2026-11-24T17:31:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Ops: …",
+    "details": {
+     "agentId": "ops",
+     "agentName": "Ops",
+     "threadId": "ops-agent",
+     "seq": 3,
+     "text": "Run this from the repo; it reads the token from your keychain:\n\n```sh\nCI=true CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=$(security find-generic-password -s cf-deploy -w) mise run infra:deploy\n```\n\nThen reinstall the app with `mise run app:install`. The config it writes:\n\n```ts\nexport default { name: \"helm\", compatibility_date: \"2026-11-01\" };\n```"
+    }
+   },
+   {
+    "entryId": "r3",
+    "timestamp": "2026-11-24T17:32:00Z",
+    "role": "assistant",
+    "text": "To check it worked:\n\n```console\n$ cd ~/code/infra\n$ mise run infra:status\nworker helm: deployed 2 minutes ago\n```\n\nA multi-line script runs as one:\n\n```bash\nset -e\nfor env in staging prod; do\n  mise run infra:deploy -- --env \"$env\"\ndone\n```\n\nAn untagged block gets no button:\n\n```\nworker helm: deployed\n```"
+   }
+  ],
+  "activity": []
+ },
+ "cards": {
+  "needsYou": {
+   "board": [
+    {
+     "id": "c5",
+     "text": "Ship the date picker behind a flag?",
+     "askedAt": "2026-11-24T17:44:00Z",
+     "options": [
+      {
+       "label": "Behind a flag"
+      },
+      {
+       "label": "To everyone"
+      }
+     ]
+    }
+   ],
+   "docs": [
+    {
+     "id": "c3",
+     "text": "Which name for the CLI section: \"Commands\" or \"Reference\"?",
+     "askedAt": "2026-11-24T17:36:00Z",
+     "answer": {
+      "option": "Reference",
+      "text": "matches the API docs",
+      "answeredAt": "2026-11-24T17:39:00Z",
+      "messageId": "a-3",
+      "by": "helm-app"
+     }
+    }
+   ]
+  },
+  "ended": [
+   {
+    "agentId": "board",
+    "itemId": "c1",
+    "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+    "outcome": "resolved",
+    "via": "needsYou",
+    "resolvedAt": "2026-11-24T17:40:00Z",
+    "answer": {
+     "option": "Merge it",
+     "answeredAt": "2026-11-24T17:31:00Z",
+     "messageId": "a-1",
+     "by": "helm-app"
+    }
+   },
+   {
+    "agentId": "board",
+    "itemId": "c2",
+    "text": "Rerun the nightly against staging?",
+    "outcome": "resolved",
+    "via": "needsYou",
+    "resolvedAt": "2026-11-24T17:40:00Z"
+   },
+   {
+    "agentId": "ops",
+    "itemId": "c4",
+    "text": "Rotate the staging keys now?",
+    "outcome": "dropped",
+    "via": "needsYou",
+    "resolvedAt": "2026-11-24T17:40:00Z"
+   }
+  ],
+  "items": [
+   {
+    "entryId": "k1",
+    "timestamp": "2026-11-24T17:30:00Z",
+    "role": "helm",
+    "customType": "helm-needs-you",
+    "text": "Board needs you",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "seq": 1,
+     "added": [
+      "c1",
+      "c2"
+     ],
+     "items": [
+      {
+       "id": "c1",
+       "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+       "options": [
+        {
+         "label": "Merge it"
+        },
+        {
+         "label": "Wait"
+        }
+       ]
+      },
+      {
+       "id": "c2",
+       "text": "Rerun the nightly against staging?"
+      }
+     ]
+    }
+   },
+   {
+    "entryId": "k1a",
+    "timestamp": "2026-11-24T17:31:00Z",
+    "role": "helm",
+    "customType": "helm-answer",
+    "text": "Merge it",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "itemId": "c1",
+     "itemText": "Merge board-3 (fix flaky checkout test)? CI is green.",
+     "option": "Merge it",
+     "answeredAt": "2026-11-24T17:31:00Z",
+     "messageId": "a-1",
+     "by": "helm-app"
+    }
+   },
+   {
+    "entryId": "k1r",
+    "timestamp": "2026-11-24T17:31:40Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: merged",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "threadId": "board-agent",
+     "seq": 2,
+     "text": "Merged board-3 into main and archived its worktree."
+    }
+   },
+   {
+    "entryId": "k3",
+    "timestamp": "2026-11-24T17:36:00Z",
+    "role": "helm",
+    "customType": "helm-needs-you",
+    "text": "Docs needs you",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "seq": 1,
+     "added": [
+      "c3"
+     ],
+     "items": [
+      {
+       "id": "c3",
+       "text": "Which name for the CLI section: \"Commands\" or \"Reference\"?",
+       "options": [
+        {
+         "label": "Commands"
+        },
+        {
+         "label": "Reference"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "entryId": "k4",
+    "timestamp": "2026-11-24T17:37:00Z",
+    "role": "helm",
+    "customType": "helm-needs-you",
+    "text": "Ops needs you",
+    "details": {
+     "agentId": "ops",
+     "agentName": "Ops",
+     "seq": 1,
+     "added": [
+      "c4"
+     ],
+     "items": [
+      {
+       "id": "c4",
+       "text": "Rotate the staging keys now?"
+      }
+     ]
+    }
+   },
+   {
+    "entryId": "k3a",
+    "timestamp": "2026-11-24T17:39:00Z",
+    "role": "helm",
+    "customType": "helm-answer",
+    "text": "Reference",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "itemId": "c3",
+     "itemText": "Which name for the CLI section: \"Commands\" or \"Reference\"?",
+     "option": "Reference",
+     "text": "matches the API docs",
+     "answeredAt": "2026-11-24T17:39:00Z",
+     "messageId": "a-3",
+     "by": "helm-app"
+    }
+   },
+   {
+    "entryId": "k5",
+    "timestamp": "2026-11-24T17:44:00Z",
+    "role": "helm",
+    "customType": "helm-needs-you",
+    "text": "Board needs you",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "seq": 1,
+     "added": [
+      "c5"
+     ],
+     "items": [
+      {
+       "id": "c5",
+       "text": "Ship the date picker behind a flag?",
+       "options": [
+        {
+         "label": "Behind a flag"
+        },
+        {
+         "label": "To everyone"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "activity": []
+ },
+ "feed": {
+  "base": "proposed",
+  "needsYou": {
+   "board": [
+    {
+     "id": "n1",
+     "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+     "threadId": "board-3",
+     "askedAt": "2026-12-02T17:19:00Z",
+     "link": "helm://artifact/board/checkout-flake",
+     "options": [
+      {
+       "label": "Merge it",
+       "description": "squash into main; board-3's worktree is archived"
+      },
+      {
+       "label": "Wait for the release",
+       "description": "keep the branch; merge on Monday"
+      }
+     ]
+    },
+    {
+     "id": "n2",
+     "text": "Approve $40 of CI minutes for the e2e matrix this week?",
+     "askedAt": "2026-12-02T16:50:00Z",
+     "link": "https://github.com/acme/shop/pull/12",
+     "answer": {
+      "text": "yes, but cap it at $40",
+      "answeredAt": "2026-12-02T17:36:00Z",
+      "messageId": "a-1",
+      "by": "helm-app"
+     }
+    }
+   ]
+  },
+  "artifacts": [
+   {
+    "id": "install-guide",
+    "agentId": "docs",
+    "title": "Install guide 0.2 (draft)",
+    "kind": "markdown",
+    "version": 3,
+    "versions": [
+     {
+      "version": 1,
+      "title": "Install guide 0.2 (draft)",
+      "kind": "markdown",
+      "threadId": "docs-2",
+      "publishedAt": "2026-12-02T14:40:00Z",
+      "file": "v1.md"
+     },
+     {
+      "version": 2,
+      "title": "Install guide 0.2 (draft)",
+      "kind": "markdown",
+      "threadId": "docs-2",
+      "publishedAt": "2026-12-02T15:40:00Z",
+      "file": "v2.md"
+     },
+     {
+      "version": 3,
+      "title": "Install guide 0.2 (draft)",
+      "kind": "markdown",
+      "threadId": "docs-2",
+      "publishedAt": "2026-12-02T16:40:00Z",
+      "file": "v3.md"
+     }
+    ],
+    "createdAt": "2026-12-02T14:40:00Z",
+    "updatedAt": "2026-12-02T16:40:00Z"
+   },
+   {
+    "id": "checkout-flake",
+    "agentId": "board",
+    "title": "Why checkout flakes",
+    "kind": "markdown",
+    "version": 3,
+    "versions": [
+     {
+      "version": 1,
+      "title": "Why checkout flakes",
+      "kind": "markdown",
+      "threadId": "board-3",
+      "publishedAt": "2026-12-02T14:40:00Z",
+      "file": "v1.md"
+     },
+     {
+      "version": 2,
+      "title": "Why checkout flakes",
+      "kind": "markdown",
+      "threadId": "board-3",
+      "publishedAt": "2026-12-02T15:40:00Z",
+      "file": "v2.md"
+     },
+     {
+      "version": 3,
+      "title": "Why checkout flakes",
+      "kind": "markdown",
+      "threadId": "board-3",
+      "publishedAt": "2026-12-02T16:40:00Z",
+      "file": "v3.md"
+     }
+    ],
+    "createdAt": "2026-12-02T14:40:00Z",
+    "updatedAt": "2026-12-02T16:40:00Z"
+   }
+  ],
+  "more": [
+   {
+    "entryId": "y1",
+    "timestamp": "2026-12-01T15:40:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Docs",
+    "details": {
+     "messageId": "my1",
+     "text": "@docs where do the guide screenshots live?",
+     "agentId": "docs",
+     "agentName": "Docs",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "y2",
+    "timestamp": "2026-12-01T15:43:20Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Docs: …",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "threadId": "docs-agent",
+     "inReplyTo": "my1",
+     "text": "In `site/assets/guide`, one folder per page. The build picks up any PNG there."
+    }
+   },
+   {
+    "entryId": "y3",
+    "timestamp": "2026-12-01T16:16:40Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "board-2 finished: checkout totals refactor merged",
+    "details": {
+     "level": "info",
+     "text": "board-2 finished: checkout totals refactor merged",
+     "agentId": "board",
+     "threadId": "board-2",
+     "lifecycle": "finished"
+    }
+   },
+   {
+    "entryId": "g1",
+    "timestamp": "2026-12-02T16:10:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Docs",
+    "details": {
+     "messageId": "mg1",
+     "text": "@docs write the changelog for 0.2, the release notes draft is in the screenshot",
+     "agentId": "docs",
+     "agentName": "Docs",
+     "step": "address",
+     "delivery": "queue",
+     "images": [
+      {
+       "id": "img-g1",
+       "mimeType": "image/png",
+       "bytes": 48000,
+       "name": "notes.png",
+       "width": 1200,
+       "height": 800
+      }
+     ]
+    }
+   },
+   {
+    "entryId": "g2",
+    "timestamp": "2026-12-02T16:11:40Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "docs-2 started: changelog for 0.2",
+    "details": {
+     "level": "info",
+     "text": "docs-2 started: changelog for 0.2",
+     "agentId": "docs",
+     "threadId": "docs-2",
+     "lifecycle": "started"
+    }
+   },
+   {
+    "entryId": "g3",
+    "timestamp": "2026-12-02T16:28:20Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "docs-2 finished",
+    "details": {
+     "level": "info",
+     "text": "docs-2 finished: changelog written",
+     "agentId": "docs",
+     "threadId": "docs-2",
+     "lifecycle": "finished"
+    }
+   },
+   {
+    "entryId": "g4",
+    "timestamp": "2026-12-02T16:29:10Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Docs: …",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "threadId": "docs-agent",
+     "inReplyTo": "mg1",
+     "text": "Written: docs-2 added the 0.2 changelog from your draft, grouped by feature, and linked it from the README."
+    }
+   },
+   {
+    "entryId": "f1",
+    "timestamp": "2026-12-02T16:50:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board (clef 0.93)",
+    "details": {
+     "messageId": "mf1",
+     "text": "the checkout e2e test keeps failing on CI, can you look?",
+     "agentId": "board",
+     "agentName": "Board",
+     "step": "classifier",
+     "classifier": "clef",
+     "confidence": 0.93,
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "f2",
+    "timestamp": "2026-12-02T16:51:40Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "board-3 started: fix the flaky checkout test",
+    "details": {
+     "level": "info",
+     "text": "board-3 started: fix the flaky checkout test",
+     "agentId": "board",
+     "threadId": "board-3",
+     "lifecycle": "started"
+    }
+   },
+   {
+    "entryId": "f3",
+    "timestamp": "2026-12-02T17:15:00Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "board-3 asked Board: retry the submit, or wait longer?",
+    "details": {
+     "level": "info",
+     "text": "board-3 asked Board: retry the submit, or wait longer?",
+     "agentId": "board",
+     "threadId": "board-3",
+     "lifecycle": "asking"
+    }
+   },
+   {
+    "entryId": "f4",
+    "timestamp": "2026-12-02T17:18:20Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "board-3 finished: fix pushed to helm/board-3",
+    "details": {
+     "level": "info",
+     "text": "board-3 finished: fix pushed to helm/board-3",
+     "agentId": "board",
+     "threadId": "board-3",
+     "lifecycle": "finished"
+    }
+   },
+   {
+    "entryId": "f4a",
+    "timestamp": "2026-12-02T17:18:30Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "board-4 failed: the date picker migration hit a type error in checkout.tsx",
+    "details": {
+     "level": "info",
+     "text": "board-4 failed: the date picker migration hit a type error in checkout.tsx",
+     "agentId": "board",
+     "threadId": "board-4",
+     "lifecycle": "failed"
+    }
+   },
+   {
+    "entryId": "f4b",
+    "timestamp": "2026-12-02T17:18:40Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "board-5 failed: pnpm install could not reach the registry",
+    "details": {
+     "level": "info",
+     "text": "board-5 failed: pnpm install could not reach the registry",
+     "agentId": "board",
+     "threadId": "board-5",
+     "lifecycle": "failed"
+    }
+   },
+   {
+    "entryId": "f5",
+    "timestamp": "2026-12-02T17:18:50Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "threadId": "board-agent",
+     "inReplyTo": "mf1",
+     "text": "Found it: the test raced the **payment iframe**. Thread `board-3` fixed it on `helm/board-3`:\n\n- waits for the iframe's `load` event\n- retries the submit once\n\nCI passed three times in a row. I wrote it up in [Why checkout flakes](helm://artifact/board/checkout-flake?v=2)."
+    }
+   },
+   {
+    "entryId": "f6",
+    "timestamp": "2026-12-02T17:19:00Z",
+    "role": "helm",
+    "customType": "helm-needs-you",
+    "text": "Board needs you",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "seq": 89,
+     "added": [
+      "n1"
+     ],
+     "items": [
+      {
+       "id": "n1",
+       "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+       "threadId": "board-3",
+       "link": "helm://artifact/board/checkout-flake"
+      }
+     ]
+    }
+   },
+   {
+    "entryId": "f7",
+    "timestamp": "2026-12-02T17:25:00Z",
+    "role": "user",
+    "text": "what's everyone working on?"
+   },
+   {
+    "entryId": "f8",
+    "timestamp": "2026-12-02T17:25:04Z",
+    "role": "assistant",
+    "text": "",
+    "toolCalls": [
+     "helm_status"
+    ]
+   },
+   {
+    "entryId": "f9",
+    "timestamp": "2026-12-02T17:25:05Z",
+    "role": "tool",
+    "toolName": "helm_status",
+    "text": "3 agents, 2 running"
+   },
+   {
+    "entryId": "f10",
+    "timestamp": "2026-12-02T17:25:09Z",
+    "role": "assistant",
+    "text": "Two agents are busy: Board is upgrading the date picker (board-4) and Docs is rewriting the install guide.\n\nOps is idle. **Board** is waiting on you to merge the e2e fix."
+   },
+   {
+    "entryId": "f10a",
+    "timestamp": "2026-12-02T17:30:00Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "The Helm app did not build",
+    "details": {
+     "level": "warning",
+     "text": "The Helm app did not build (21afb9fd..9d47ca39); the installed app is unchanged. Details: ~/.helm/logs/app-build.log"
+    }
+   },
+   {
+    "entryId": "f10b",
+    "timestamp": "2026-12-02T17:31:40Z",
+    "role": "helm",
+    "customType": "helm-handoff",
+    "text": "Board → Docs (handoff)",
+    "details": {
+     "fromAgentId": "board",
+     "fromName": "Board",
+     "toAgentId": "docs",
+     "toName": "Docs",
+     "seq": 95,
+     "title": "Checkout flake: what changed, for the release notes",
+     "path": "~/.helm/agents/docs/drive/handoffs/20261124-171000-board-checkout-flake.md"
+    }
+   },
+   {
+    "entryId": "f11",
+    "timestamp": "2026-12-02T17:33:20Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Docs",
+    "details": {
+     "messageId": "mf2",
+     "text": "@docs mention the new mise tasks too",
+     "agentId": "docs",
+     "agentName": "Docs",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "f12",
+    "timestamp": "2026-12-02T17:36:40Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Docs: …",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "threadId": "docs-agent",
+     "inReplyTo": "mf2",
+     "text": "Added a Tasks section after Install: `mise run check`, `test` and `app:run`, each with one line on when to use it. The draft is in [Install guide 0.2](helm://artifact/docs/install-guide)."
+    }
+   }
+  ],
+  "sort": true
+ },
+ "feed-failed": {
+  "base": "feed",
+  "more": [
+   {
+    "entryId": "q2",
+    "timestamp": "2026-12-02T17:38:01Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Docs",
+    "details": {
+     "messageId": "mq1",
+     "text": "which view is the UI question about?",
+     "agentId": "docs",
+     "agentName": "Docs",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "q3",
+    "timestamp": "2026-12-02T17:39:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Docs: …",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "threadId": "docs-agent",
+     "inReplyTo": "mq1",
+     "text": "Could not answer the UI question: the run stopped before it read the view.",
+     "error": "529 overloaded"
+    }
+   }
+  ],
+  "sort": true
+ },
+ "feed-quiet": {
+  "base": "feed",
+  "quiet": {
+   "board": [
+    {
+     "threadId": "board-9",
+     "name": "Okta login",
+     "since": "2026-12-02T13:28:00Z",
+     "graduated": true
+    }
+   ],
+   "docs": [
+    {
+     "threadId": "docs-4",
+     "name": "API reference",
+     "since": "2026-12-02T15:35:00Z"
+    }
+   ]
+  }
+ },
+ "feed-long": {
+  "base": "feed",
+  "more": [
+   {
+    "entryId": "l2-0u",
+    "timestamp": "2026-11-30T17:40:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml2-0",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l2-0r",
+    "timestamp": "2026-11-30T17:50:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml2-0",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l2-1u",
+    "timestamp": "2026-11-30T17:10:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml2-1",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l2-1r",
+    "timestamp": "2026-11-30T17:20:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml2-1",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l2-2u",
+    "timestamp": "2026-11-30T16:40:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml2-2",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l2-2r",
+    "timestamp": "2026-11-30T16:50:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml2-2",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l2-3u",
+    "timestamp": "2026-11-30T16:10:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml2-3",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l2-3r",
+    "timestamp": "2026-11-30T16:20:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml2-3",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l3-0u",
+    "timestamp": "2026-11-29T17:40:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml3-0",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l3-0r",
+    "timestamp": "2026-11-29T17:50:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml3-0",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l3-1u",
+    "timestamp": "2026-11-29T17:10:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml3-1",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l3-1r",
+    "timestamp": "2026-11-29T17:20:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml3-1",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l3-2u",
+    "timestamp": "2026-11-29T16:40:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml3-2",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l3-2r",
+    "timestamp": "2026-11-29T16:50:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml3-2",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l3-3u",
+    "timestamp": "2026-11-29T16:10:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml3-3",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l3-3r",
+    "timestamp": "2026-11-29T16:20:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml3-3",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l4-0u",
+    "timestamp": "2026-11-28T17:40:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml4-0",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l4-0r",
+    "timestamp": "2026-11-28T17:50:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml4-0",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l4-1u",
+    "timestamp": "2026-11-28T17:10:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml4-1",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l4-1r",
+    "timestamp": "2026-11-28T17:20:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml4-1",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l4-2u",
+    "timestamp": "2026-11-28T16:40:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml4-2",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l4-2r",
+    "timestamp": "2026-11-28T16:50:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml4-2",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l4-3u",
+    "timestamp": "2026-11-28T16:10:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml4-3",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l4-3r",
+    "timestamp": "2026-11-28T16:20:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml4-3",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l5-0u",
+    "timestamp": "2026-11-27T17:40:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml5-0",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l5-0r",
+    "timestamp": "2026-11-27T17:50:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml5-0",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l5-1u",
+    "timestamp": "2026-11-27T17:10:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml5-1",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l5-1r",
+    "timestamp": "2026-11-27T17:20:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml5-1",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l5-2u",
+    "timestamp": "2026-11-27T16:40:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml5-2",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l5-2r",
+    "timestamp": "2026-11-27T16:50:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml5-2",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   },
+   {
+    "entryId": "l5-3u",
+    "timestamp": "2026-11-27T16:10:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "ml5-3",
+     "text": "a very long question about the checkout totals refactor that needs a careful answer and wraps across several lines in the transcript, as long messages do",
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l5-3r",
+    "timestamp": "2026-11-27T16:20:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board the extremely long agent name",
+     "threadId": "board-agent",
+     "inReplyTo": "ml5-3",
+     "text": "Averyveryverylongwordwithoutanyspacesthatcannotbreakanywhereatallinthefeedrowsoitmustclip and then the rest of the sentence. More."
+    }
+   }
+  ],
+  "sort": true
+ },
+ "feed-days": {
+  "base": "feed",
+  "more": [
+   {
+    "entryId": "d2au",
+    "timestamp": "2026-11-30T15:10:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→",
+    "details": {
+     "messageId": "md2a",
+     "text": "bump node to 24 in CI",
+     "agentId": "ops",
+     "agentName": "Ops",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "d2ar",
+    "timestamp": "2026-11-30T15:12:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "…",
+    "details": {
+     "agentId": "ops",
+     "agentName": "Ops",
+     "threadId": "ops-agent",
+     "seq": 40,
+     "inReplyTo": "md2a",
+     "text": "Done: ops-3 opened acme/shop#41 and it merged green."
+    }
+   },
+   {
+    "entryId": "d2bu",
+    "timestamp": "2026-11-30T15:43:20Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→",
+    "details": {
+     "messageId": "md2b",
+     "text": "and the runner images?",
+     "agentId": "ops",
+     "agentName": "Ops",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "d2br",
+    "timestamp": "2026-11-30T15:45:20Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "…",
+    "details": {
+     "agentId": "ops",
+     "agentName": "Ops",
+     "threadId": "ops-agent",
+     "seq": 41,
+     "inReplyTo": "md2b",
+     "text": "Rebuilt; acme/shop#42 merged."
+    }
+   },
+   {
+    "entryId": "d2cu",
+    "timestamp": "2026-11-30T16:16:40Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→",
+    "details": {
+     "messageId": "md2c",
+     "text": "@docs draft the 0.2 install guide",
+     "agentId": "docs",
+     "agentName": "Docs",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "d2cr",
+    "timestamp": "2026-11-30T16:18:40Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "…",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "threadId": "docs-agent",
+     "seq": 30,
+     "inReplyTo": "md2c",
+     "text": "Started docs-2 on the install guide."
+    }
+   },
+   {
+    "entryId": "d3au",
+    "timestamp": "2026-11-29T15:26:40Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→",
+    "details": {
+     "messageId": "md3a",
+     "text": "can refunds skip the second approver?",
+     "agentId": "board",
+     "agentName": "Board",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "d3ar",
+    "timestamp": "2026-11-29T15:28:40Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "…",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "threadId": "board-agent",
+     "seq": 70,
+     "inReplyTo": "md3a",
+     "text": "Only with a policy change: refunds over $500 need two approvers today. Should I change it?"
+    }
+   },
+   {
+    "entryId": "d3bu",
+    "timestamp": "2026-11-29T16:00:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→",
+    "details": {
+     "messageId": "md3b",
+     "text": "what's the refund volume?",
+     "agentId": "board",
+     "agentName": "Board",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "d3br",
+    "timestamp": "2026-11-29T16:02:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "…",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "threadId": "board-agent",
+     "seq": 71,
+     "inReplyTo": "md3b",
+     "text": "About 40 a week, 3 over $500."
+    }
+   },
+   {
+    "entryId": "d4au",
+    "timestamp": "2026-11-28T15:26:40Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→",
+    "details": {
+     "messageId": "md4a",
+     "text": "@docs where's the style guide?",
+     "agentId": "docs",
+     "agentName": "Docs",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "d4ar",
+    "timestamp": "2026-11-28T15:28:40Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "…",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "threadId": "docs-agent",
+     "seq": 20,
+     "inReplyTo": "md4a",
+     "text": "`docs/style.md`; the voice section is new."
+    }
+   },
+   {
+    "entryId": "d4bu",
+    "timestamp": "2026-11-28T15:43:20Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→",
+    "details": {
+     "messageId": "md4b",
+     "text": "is staging up?",
+     "agentId": "ops",
+     "agentName": "Ops",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "d4br",
+    "timestamp": "2026-11-28T15:45:20Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "…",
+    "details": {
+     "agentId": "ops",
+     "agentName": "Ops",
+     "threadId": "ops-agent",
+     "seq": 30,
+     "inReplyTo": "md4b",
+     "text": "Yes, since 9:40."
+    }
+   }
+  ],
+  "sort": true,
+  "needsYou": {
+   "board": [
+    {
+     "id": "n1",
+     "text": "Merge board-3 (fix flaky checkout test)? CI is green.",
+     "threadId": "board-3",
+     "askedAt": "2026-12-02T17:19:00Z",
+     "link": "helm://artifact/board/checkout-flake",
+     "options": [
+      {
+       "label": "Merge it",
+       "description": "squash into main; board-3's worktree is archived"
+      },
+      {
+       "label": "Wait for the release",
+       "description": "keep the branch; merge on Monday"
+      }
+     ]
+    },
+    {
+     "id": "n2",
+     "text": "Approve $40 of CI minutes for the e2e matrix this week?",
+     "askedAt": "2026-12-02T16:50:00Z",
+     "link": "https://github.com/acme/shop/pull/12",
+     "answer": {
+      "text": "yes, but cap it at $40",
+      "answeredAt": "2026-12-02T17:36:00Z",
+      "messageId": "a-1",
+      "by": "helm-app"
+     }
+    },
+    {
+     "id": "n9",
+     "text": "Change the refund policy so one approver can sign off refunds over $500?",
+     "askedAt": "2026-11-29T15:28:40Z",
+     "source": {
+      "threadId": "board-agent",
+      "replySeq": 70
+     },
+     "options": [
+      {
+       "label": "Yes, one approver"
+      },
+      {
+       "label": "Keep two"
+      }
+     ]
+    }
+   ]
+  },
+  "seen": {
+   "until": "2026-12-02T16:29:10Z",
+   "at": "2026-12-02T16:30:00Z"
+  }
+ },
+ "feed-since": {
+  "base": "feed",
+  "seen": {
+   "until": "2026-12-02T16:29:10Z",
+   "at": "2026-12-02T16:30:00Z"
+  }
+ },
+ "feed-notice-actions": {
+  "base": "feed",
+  "notices": [
+   {
+    "id": "mcp",
+    "level": "warning",
+    "text": "MCP servers need attention:\n  platform: needs sign-in\n  linear: needs sign-in\nRun /mcp to fix.",
+    "time": "2026-12-02T17:39:40Z",
+    "actions": [
+     {
+      "kind": "mcp-login",
+      "label": "Sign in to platform",
+      "command": "pi mcp login platform",
+      "target": "platform"
+     },
+     {
+      "kind": "mcp-login",
+      "label": "Sign in to linear",
+      "command": "pi mcp login linear",
+      "target": "linear"
+     }
+    ]
+   }
+  ]
+ },
+ "images": {
+  "more": [
+   {
+    "entryId": "i1",
+    "timestamp": "2026-11-24T17:40:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "m9",
+     "text": "the cart drawer overlaps the header on mobile, see both",
+     "agentId": "board",
+     "agentName": "Board",
+     "step": "address",
+     "delivery": "queue",
+     "images": [
+      {
+       "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "mimeType": "image/png",
+       "bytes": 182000,
+       "name": "cart-drawer.png",
+       "width": 1280,
+       "height": 800
+      },
+      {
+       "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+       "mimeType": "image/png",
+       "bytes": 96000,
+       "name": "header.png",
+       "width": 900,
+       "height": 900
+      }
+     ]
+    }
+   },
+   {
+    "entryId": "i2",
+    "timestamp": "2026-11-24T17:41:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "threadId": "board-agent",
+     "seq": 95,
+     "text": "Got it: the drawer's `z-index` sits below the sticky header. Thread `board-5` is on it."
+    }
+   },
+   {
+    "entryId": "i3",
+    "timestamp": "2026-11-24T17:43:00Z",
+    "role": "user",
+    "text": "which of these logos reads better small?",
+    "images": [
+     {
+      "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "mimeType": "image/jpeg",
+      "bytes": 64000,
+      "name": "logos.jpg",
+      "width": 1500,
+      "height": 900
+     }
+    ]
+   },
+   {
+    "entryId": "i4",
+    "timestamp": "2026-11-24T17:43:06Z",
+    "role": "assistant",
+    "text": "The left one: its counters stay open at 16 px. Want me to send this to **Docs** for the favicon?"
+   }
+  ]
+ },
+ "split": {
+  "items": [
+   {
+    "entryId": "s1",
+    "timestamp": "2026-11-24T17:50:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board (part 1 of 2)",
+    "details": {
+     "messageId": "m20",
+     "text": "fix the modal wrap on narrow screens.",
+     "agentId": "board",
+     "agentName": "Board",
+     "step": "address",
+     "delivery": "queue",
+     "split": {
+      "index": 1,
+      "count": 2,
+      "message": "Before the release:\n@board fix the modal wrap on narrow screens. @docs add the wrap fix to the changelog."
+     }
+    }
+   },
+   {
+    "entryId": "s2",
+    "timestamp": "2026-11-24T17:50:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Docs (part 2 of 2)",
+    "details": {
+     "messageId": "m20",
+     "text": "add the wrap fix to the changelog.",
+     "agentId": "docs",
+     "agentName": "Docs",
+     "step": "address",
+     "delivery": "queue",
+     "split": {
+      "index": 2,
+      "count": 2
+     }
+    }
+   },
+   {
+    "entryId": "s3",
+    "timestamp": "2026-11-24T17:51:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Docs: …",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "threadId": "docs-agent",
+     "inReplyTo": "m20",
+     "text": "Added a line under **Fixed** in the 2.4 changelog; I will link Board's PR once it is up.",
+     "split": {
+      "index": 2,
+      "count": 2,
+      "replied": 1
+     }
+    }
+   },
+   {
+    "entryId": "s4",
+    "timestamp": "2026-11-24T17:53:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "threadId": "board-agent",
+     "inReplyTo": "m20",
+     "text": "The modal body had `white-space: nowrap`; thread `board-6` is fixing it with a test at 360 px.",
+     "split": {
+      "index": 1,
+      "count": 2,
+      "replied": 2
+     }
+    }
+   }
+  ],
+  "activity": []
+ },
+ "dispatch-thinking": {
+  "more": [
+   {
+    "entryId": "e9",
+    "timestamp": "2026-11-24T17:42:00Z",
+    "role": "user",
+    "text": "set up a agent for the billing service in ~/code/billing"
+   }
+  ]
+ },
+ "tasks": {
+  "base": "agent",
+  "noThread": true,
+  "tasks": {
+   "board": [
+    {
+     "phase": "reported",
+     "waitingOn": [],
+     "dependents": [
+      "board-6"
+     ],
+     "thread": {
+      "state": "idle",
+      "branch": "helm/board-3"
+     },
+     "task": {
+      "id": "board-3",
+      "agentId": "board",
+      "title": "Fix flaky checkout test",
+      "status": "active",
+      "kind": "coding",
+      "brief": "Fix flaky checkout test.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-24T15:10:00Z"
+     }
+    },
+    {
+     "phase": "running",
+     "waitingOn": [],
+     "dependents": [
+      "board-7"
+     ],
+     "thread": {
+      "state": "running",
+      "branch": "helm/board-4"
+     },
+     "task": {
+      "id": "board-4",
+      "agentId": "board",
+      "title": "Upgrade the date picker",
+      "status": "active",
+      "kind": "coding",
+      "brief": "Upgrade the date picker.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-24T16:00:00Z"
+     }
+    },
+    {
+     "phase": "ready",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-5",
+      "agentId": "board",
+      "title": "Checkout redesign",
+      "status": "pending",
+      "kind": "simple",
+      "brief": "Checkout redesign.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z"
+     }
+    },
+    {
+     "phase": "blocked",
+     "waitingOn": [
+      "board-3"
+     ],
+     "dependents": [
+      "board-8"
+     ],
+     "task": {
+      "id": "board-6",
+      "agentId": "board",
+      "title": "Move the payment step into its own page",
+      "status": "pending",
+      "kind": "coding",
+      "brief": "Move the payment step into its own page.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [
+       "board-3"
+      ],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "parent": "board-5"
+     }
+    },
+    {
+     "phase": "blocked",
+     "waitingOn": [
+      "board-4"
+     ],
+     "dependents": [],
+     "task": {
+      "id": "board-7",
+      "agentId": "board",
+      "title": "Restyle the delivery-date field",
+      "status": "pending",
+      "kind": "coding",
+      "brief": "Restyle the delivery-date field.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [
+       "board-4"
+      ],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "parent": "board-5"
+     }
+    },
+    {
+     "phase": "blocked",
+     "waitingOn": [
+      "board-6",
+      "board-7"
+     ],
+     "dependents": [],
+     "task": {
+      "id": "board-8",
+      "agentId": "board",
+      "title": "Run the e2e suite against the new checkout",
+      "status": "pending",
+      "kind": "simple",
+      "brief": "Run the e2e suite against the new checkout.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [
+       "board-6",
+       "board-7"
+      ],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "parent": "board-5"
+     }
+    },
+    {
+     "phase": "ready",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-9",
+      "agentId": "board",
+      "title": "Write the release notes",
+      "status": "pending",
+      "kind": "trivial",
+      "brief": "Write the release notes.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "model": {
+       "provider": "anthropic",
+       "id": "claude-sonnet-5-5"
+      },
+      "thinking": "low"
+     }
+    },
+    {
+     "phase": "done",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-2",
+      "agentId": "board",
+      "title": "Remove the unused feature flag",
+      "status": "done",
+      "kind": "simple",
+      "brief": "Remove the unused feature flag.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-23T10:00:00Z",
+      "endedAt": "2026-11-23T11:00:00Z",
+      "outcome": "Merged as #412.",
+      "run": {
+       "model": {
+        "provider": "anthropic",
+        "id": "claude-haiku-5-5"
+       },
+       "thinking": "low",
+       "turns": 3,
+       "costUsd": 0.21,
+       "status": "done",
+       "endedAt": "2026-11-23T11:00:00Z"
+      }
+     }
+    },
+    {
+     "phase": "done",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-10",
+      "agentId": "board",
+      "title": "Speed up the product page",
+      "status": "done",
+      "kind": "coding",
+      "brief": "Speed up the product page.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-24T09:00:00Z",
+      "endedAt": "2026-11-24T12:00:00Z",
+      "outcome": "LCP down from 3.1s to 1.4s; merged as #418 and deployed."
+     }
+    },
+    {
+     "phase": "cancelled",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-1",
+      "agentId": "board",
+      "title": "Move the e2e suite onto CI",
+      "status": "cancelled",
+      "kind": "coding",
+      "brief": "Move the e2e suite onto CI.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "endedAt": "2026-11-22T11:00:00Z",
+      "outcome": "Done by hand instead."
+     }
+    }
+   ]
+  },
+  "taskCounts": {
+   "board": {
+    "running": 1,
+    "reported": 1,
+    "ready": 2,
+    "blocked": 3
+   }
+  }
+ },
+ "task-delivered": {
+  "base": "tasks",
+  "tasks": {
+   "board": [
+    {
+     "phase": "reported",
+     "waitingOn": [],
+     "dependents": [
+      "board-6"
+     ],
+     "thread": {
+      "state": "idle",
+      "branch": "helm/board-3"
+     },
+     "task": {
+      "id": "board-3",
+      "agentId": "board",
+      "title": "Fix flaky checkout test",
+      "status": "active",
+      "kind": "coding",
+      "brief": "Fix flaky checkout test.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-24T15:10:00Z"
+     }
+    },
+    {
+     "phase": "running",
+     "waitingOn": [],
+     "dependents": [
+      "board-7"
+     ],
+     "thread": {
+      "state": "running",
+      "branch": "helm/board-4"
+     },
+     "task": {
+      "id": "board-4",
+      "agentId": "board",
+      "title": "Upgrade the date picker",
+      "status": "active",
+      "kind": "coding",
+      "brief": "Upgrade the date picker.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-24T16:00:00Z"
+     }
+    },
+    {
+     "phase": "ready",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-5",
+      "agentId": "board",
+      "title": "Checkout redesign",
+      "status": "pending",
+      "kind": "simple",
+      "brief": "Checkout redesign.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z"
+     }
+    },
+    {
+     "phase": "blocked",
+     "waitingOn": [
+      "board-3"
+     ],
+     "dependents": [
+      "board-8"
+     ],
+     "task": {
+      "id": "board-6",
+      "agentId": "board",
+      "title": "Move the payment step into its own page",
+      "status": "pending",
+      "kind": "coding",
+      "brief": "Move the payment step into its own page.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [
+       "board-3"
+      ],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "parent": "board-5"
+     }
+    },
+    {
+     "phase": "blocked",
+     "waitingOn": [
+      "board-4"
+     ],
+     "dependents": [],
+     "task": {
+      "id": "board-7",
+      "agentId": "board",
+      "title": "Restyle the delivery-date field",
+      "status": "pending",
+      "kind": "coding",
+      "brief": "Restyle the delivery-date field.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [
+       "board-4"
+      ],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "parent": "board-5"
+     }
+    },
+    {
+     "phase": "blocked",
+     "waitingOn": [
+      "board-6",
+      "board-7"
+     ],
+     "dependents": [],
+     "task": {
+      "id": "board-8",
+      "agentId": "board",
+      "title": "Run the e2e suite against the new checkout",
+      "status": "pending",
+      "kind": "simple",
+      "brief": "Run the e2e suite against the new checkout.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [
+       "board-6",
+       "board-7"
+      ],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "parent": "board-5"
+     }
+    },
+    {
+     "phase": "ready",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-9",
+      "agentId": "board",
+      "title": "Write the release notes",
+      "status": "pending",
+      "kind": "trivial",
+      "brief": "Write the release notes.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "model": {
+       "provider": "anthropic",
+       "id": "claude-sonnet-5-5"
+      },
+      "thinking": "low"
+     }
+    },
+    {
+     "phase": "done",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-2",
+      "agentId": "board",
+      "title": "Remove the unused feature flag",
+      "status": "done",
+      "kind": "simple",
+      "brief": "Remove the unused feature flag.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-23T10:00:00Z",
+      "endedAt": "2026-11-23T11:00:00Z",
+      "outcome": "Merged as #412.",
+      "run": {
+       "model": {
+        "provider": "anthropic",
+        "id": "claude-haiku-5-5"
+       },
+       "thinking": "low",
+       "turns": 3,
+       "costUsd": 0.21,
+       "status": "done",
+       "endedAt": "2026-11-23T11:00:00Z"
+      }
+     }
+    },
+    {
+     "phase": "done",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-10",
+      "agentId": "board",
+      "title": "Speed up the product page",
+      "status": "done",
+      "kind": "coding",
+      "brief": "Speed up the product page.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-24T09:00:00Z",
+      "endedAt": "2026-11-24T12:00:00Z",
+      "outcome": "LCP down from 3.1s to 1.4s; merged as #418 and deployed."
+     }
+    },
+    {
+     "phase": "cancelled",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-1",
+      "agentId": "board",
+      "title": "Move the e2e suite onto CI",
+      "status": "cancelled",
+      "kind": "coding",
+      "brief": "Move the e2e suite onto CI.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "endedAt": "2026-11-22T11:00:00Z",
+      "outcome": "Done by hand instead."
+     }
+    },
+    {
+     "phase": "delivered",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-9",
+      "agentId": "board",
+      "title": "Video: PR 7345 architecture walkthrough",
+      "status": "delivered",
+      "kind": "coding",
+      "brief": "Make a walkthrough video.",
+      "blockedBy": [],
+      "needsUserAck": true,
+      "outcome": "Four-minute walkthrough with narration, published as a video artifact.",
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-24T15:10:00Z"
+     },
+     "thread": {
+      "state": "idle",
+      "branch": "helm/board-9"
+     }
+    }
+   ]
+  },
+  "taskCounts": {
+   "board": {
+    "running": 1,
+    "reported": 1,
+    "ready": 2,
+    "blocked": 3,
+    "delivered": 1
+   }
+  },
+  "artifacts": [
+   {
+    "id": "pr-7345-walkthrough",
+    "agentId": "board",
+    "title": "PR 7345 architecture walkthrough",
+    "kind": "markdown",
+    "version": 1,
+    "versions": [
+     {
+      "version": 1,
+      "title": "PR 7345 architecture walkthrough",
+      "kind": "markdown",
+      "threadId": "board-9",
+      "publishedAt": "2026-12-02T16:40:00Z",
+      "file": "v1.md"
+     }
+    ],
+    "createdAt": "2026-12-02T16:40:00Z",
+    "updatedAt": "2026-12-02T16:40:00Z"
+   }
+  ]
+ },
+ "delivered-feed": {
+  "tasks": {
+   "board": [
+    {
+     "phase": "reported",
+     "waitingOn": [],
+     "dependents": [
+      "board-6"
+     ],
+     "thread": {
+      "state": "idle",
+      "branch": "helm/board-3"
+     },
+     "task": {
+      "id": "board-3",
+      "agentId": "board",
+      "title": "Fix flaky checkout test",
+      "status": "active",
+      "kind": "coding",
+      "brief": "Fix flaky checkout test.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-24T15:10:00Z"
+     }
+    },
+    {
+     "phase": "running",
+     "waitingOn": [],
+     "dependents": [
+      "board-7"
+     ],
+     "thread": {
+      "state": "running",
+      "branch": "helm/board-4"
+     },
+     "task": {
+      "id": "board-4",
+      "agentId": "board",
+      "title": "Upgrade the date picker",
+      "status": "active",
+      "kind": "coding",
+      "brief": "Upgrade the date picker.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-24T16:00:00Z"
+     }
+    },
+    {
+     "phase": "ready",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-5",
+      "agentId": "board",
+      "title": "Checkout redesign",
+      "status": "pending",
+      "kind": "simple",
+      "brief": "Checkout redesign.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z"
+     }
+    },
+    {
+     "phase": "blocked",
+     "waitingOn": [
+      "board-3"
+     ],
+     "dependents": [
+      "board-8"
+     ],
+     "task": {
+      "id": "board-6",
+      "agentId": "board",
+      "title": "Move the payment step into its own page",
+      "status": "pending",
+      "kind": "coding",
+      "brief": "Move the payment step into its own page.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [
+       "board-3"
+      ],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "parent": "board-5"
+     }
+    },
+    {
+     "phase": "blocked",
+     "waitingOn": [
+      "board-4"
+     ],
+     "dependents": [],
+     "task": {
+      "id": "board-7",
+      "agentId": "board",
+      "title": "Restyle the delivery-date field",
+      "status": "pending",
+      "kind": "coding",
+      "brief": "Restyle the delivery-date field.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [
+       "board-4"
+      ],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "parent": "board-5"
+     }
+    },
+    {
+     "phase": "blocked",
+     "waitingOn": [
+      "board-6",
+      "board-7"
+     ],
+     "dependents": [],
+     "task": {
+      "id": "board-8",
+      "agentId": "board",
+      "title": "Run the e2e suite against the new checkout",
+      "status": "pending",
+      "kind": "simple",
+      "brief": "Run the e2e suite against the new checkout.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [
+       "board-6",
+       "board-7"
+      ],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "parent": "board-5"
+     }
+    },
+    {
+     "phase": "ready",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-9",
+      "agentId": "board",
+      "title": "Write the release notes",
+      "status": "pending",
+      "kind": "trivial",
+      "brief": "Write the release notes.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "model": {
+       "provider": "anthropic",
+       "id": "claude-sonnet-5-5"
+      },
+      "thinking": "low"
+     }
+    },
+    {
+     "phase": "done",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-2",
+      "agentId": "board",
+      "title": "Remove the unused feature flag",
+      "status": "done",
+      "kind": "simple",
+      "brief": "Remove the unused feature flag.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-23T10:00:00Z",
+      "endedAt": "2026-11-23T11:00:00Z",
+      "outcome": "Merged as #412.",
+      "run": {
+       "model": {
+        "provider": "anthropic",
+        "id": "claude-haiku-5-5"
+       },
+       "thinking": "low",
+       "turns": 3,
+       "costUsd": 0.21,
+       "status": "done",
+       "endedAt": "2026-11-23T11:00:00Z"
+      }
+     }
+    },
+    {
+     "phase": "done",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-10",
+      "agentId": "board",
+      "title": "Speed up the product page",
+      "status": "done",
+      "kind": "coding",
+      "brief": "Speed up the product page.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-24T09:00:00Z",
+      "endedAt": "2026-11-24T12:00:00Z",
+      "outcome": "LCP down from 3.1s to 1.4s; merged as #418 and deployed."
+     }
+    },
+    {
+     "phase": "cancelled",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-1",
+      "agentId": "board",
+      "title": "Move the e2e suite onto CI",
+      "status": "cancelled",
+      "kind": "coding",
+      "brief": "Move the e2e suite onto CI.\n\nWork on a branch, keep CI green, and report what changed and how you verified it.",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "endedAt": "2026-11-22T11:00:00Z",
+      "outcome": "Done by hand instead."
+     }
+    },
+    {
+     "phase": "delivered",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-9",
+      "agentId": "board",
+      "title": "Video: PR 7345 architecture walkthrough",
+      "status": "delivered",
+      "kind": "coding",
+      "brief": "Make a walkthrough video.",
+      "blockedBy": [],
+      "needsUserAck": true,
+      "outcome": "Four-minute walkthrough with narration, published as a video artifact.",
+      "createdBy": "agent",
+      "createdAt": "2026-11-24T15:00:00Z",
+      "updatedAt": "2026-11-24T17:00:00Z",
+      "startedAt": "2026-11-24T15:10:00Z"
+     },
+     "thread": {
+      "state": "idle",
+      "branch": "helm/board-9"
+     }
+    }
+   ]
+  },
+  "taskCounts": {
+   "board": {
+    "delivered": 1
+   }
+  },
+  "artifacts": [
+   {
+    "id": "pr-7345-walkthrough",
+    "agentId": "board",
+    "title": "PR 7345 architecture walkthrough",
+    "kind": "markdown",
+    "version": 1,
+    "versions": [
+     {
+      "version": 1,
+      "title": "PR 7345 architecture walkthrough",
+      "kind": "markdown",
+      "threadId": "board-9",
+      "publishedAt": "2026-12-02T16:40:00Z",
+      "file": "v1.md"
+     }
+    ],
+    "createdAt": "2026-12-02T16:40:00Z",
+    "updatedAt": "2026-12-02T16:40:00Z"
+   }
+  ]
+ },
+ "recent": {
+  "base": "agent",
+  "noThread": true,
+  "recent": {
+   "board": {
+    "pending": 1,
+    "running": false,
+    "summary": {
+     "agentId": "board",
+     "updatedAt": "2026-11-24T17:45:00Z",
+     "recap": "The flaky checkout e2e test is fixed: the submit click no longer races the payment iframe, and CI passed three runs in a row (merged 1e40ed4). Before that the shop's e2e suite moved onto CI and the unused checkout feature flag was removed (merged 5cddd76; 9a8b7c6 is not pushed yet)."
+    }
+   }
+  }
+ },
+ "agent-held-elsewhere": {
+  "base": "agent",
+  "leases": {
+   "machine": "laptop",
+   "mode": "shared",
+   "leases": [
+    {
+     "agentId": "board",
+     "role": "viewer",
+     "expired": false,
+     "expiresAt": "2026-11-29T01:25:00.000Z",
+     "lease": {
+      "agentId": "board",
+      "holder": "retro",
+      "epoch": 4,
+      "since": "2026-11-28T18:02:00.000Z",
+      "heartbeat": "2026-11-29T01:10:00.000Z"
+     }
+    },
+    {
+     "agentId": "ops",
+     "role": "holder",
+     "expiresAt": "2026-11-29T01:25:00.000Z",
+     "lease": {
+      "agentId": "ops",
+      "holder": "laptop",
+      "epoch": 2,
+      "since": "2026-11-29T00:30:00.000Z",
+      "heartbeat": "2026-11-29T01:10:00.000Z"
+     }
+    },
+    {
+     "agentId": "docs",
+     "role": "free",
+     "lease": {
+      "agentId": "docs",
+      "holder": "laptop",
+      "epoch": 7,
+      "since": "2026-11-27T09:00:00.000Z",
+      "heartbeat": "2026-11-29T01:10:00.000Z",
+      "released": "2026-11-29T01:10:00.000Z"
+     }
+    }
+   ]
+  }
+ },
+ "thread-agent": {
+  "base": "agent",
+  "thread": {
+   "thread": {
+    "id": "board-agent",
+    "agentId": "board",
+    "role": "agent",
+    "name": "Board",
+    "cwd": "",
+    "state": "idle",
+    "model": {
+     "provider": "anthropic",
+     "id": "claude-opus-5-5"
+    },
+    "usage": {
+     "turns": 9,
+     "costUsd": 2.4
+    }
+   },
+   "transcript": {
+    "items": [
+     {
+      "entryId": "k1",
+      "timestamp": "",
+      "role": "user",
+      "text": "Move the booking flow to the new date picker and tell me when it's ready to merge."
+     },
+     {
+      "entryId": "k2",
+      "timestamp": "",
+      "role": "assistant",
+      "thinking": "Two pieces: library upgrade and the booking page. One thread is enough.",
+      "text": "Starting a thread for the upgrade.",
+      "model": "claude-opus-5-5",
+      "stopReason": "toolUse",
+      "usage": {
+       "input": 5200,
+       "output": 210,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "costUsd": 0.09
+      },
+      "toolCalls": [
+       {
+        "id": "k-c1",
+        "name": "thread_start",
+        "args": {
+         "name": "Upgrade the date picker",
+         "kind": "coding",
+         "task": "Upgrade react-day-picker to v9…"
+        }
+       }
+      ]
+     },
+     {
+      "entryId": "k3",
+      "timestamp": "",
+      "role": "tool",
+      "toolName": "thread_start",
+      "toolCallId": "k-c1",
+      "durationMs": 640,
+      "text": "Started board-4 \"Upgrade the date picker\" in ~/.helm/worktrees/board/board-4."
+     },
+     {
+      "entryId": "k4",
+      "timestamp": "",
+      "role": "assistant",
+      "text": "board-4 is on it. I will report when it finishes.",
+      "model": "claude-opus-5-5",
+      "stopReason": "stop",
+      "usage": {
+       "input": 5800,
+       "output": 60,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "costUsd": 0.04
+      }
+     },
+     {
+      "entryId": "k5",
+      "timestamp": "",
+      "role": "custom",
+      "customType": "helm-thread-report",
+      "text": "[helm] Thread report\n\n## Upgrade the date picker (`board-4`) finished its turn\n\nMigrated `DatePicker.tsx` and `Booking.tsx` to react-day-picker v9; `npm test -- date-picker` passes (34/34).\n\n**Open question:** keep the old `onSelect as any` shim for the admin page?"
+     },
+     {
+      "entryId": "k6",
+      "timestamp": "",
+      "role": "assistant",
+      "text": "I need the user's call on the admin page shim.",
+      "stopReason": "toolUse",
+      "usage": {
+       "input": 6900,
+       "output": 150,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "costUsd": 0.06
+      },
+      "model": "claude-opus-5-5",
+      "toolCalls": [
+       {
+        "id": "k-c2",
+        "name": "needs_you",
+        "args": {
+         "action": "add",
+         "text": "Keep the onSelect shim on the admin page?",
+         "threadId": "board-4",
+         "options": [
+          {
+           "label": "Remove it"
+          },
+          {
+           "label": "Keep it"
+          }
+         ]
+        }
+       },
+       {
+        "id": "k-c3",
+        "name": "digest_set",
+        "args": {
+         "headline": "Date picker migrated; one question for you",
+         "inProgress": []
+        }
+       }
+      ]
+     },
+     {
+      "entryId": "k7",
+      "timestamp": "",
+      "role": "tool",
+      "toolName": "needs_you",
+      "toolCallId": "k-c2",
+      "durationMs": 12,
+      "text": "Added needs-you item n-3."
+     },
+     {
+      "entryId": "k8",
+      "timestamp": "",
+      "role": "tool",
+      "toolName": "digest_set",
+      "toolCallId": "k-c3",
+      "durationMs": 9,
+      "text": "Digest updated."
+     },
+     {
+      "entryId": "k9",
+      "timestamp": "",
+      "role": "custom",
+      "customType": "helm-needs-you",
+      "text": "[helm] The user answered your needs-you item `n-3`: Remove it"
+     },
+     {
+      "entryId": "k10",
+      "timestamp": "",
+      "role": "assistant",
+      "text": "Understood: removing the shim. Telling board-4.",
+      "stopReason": "toolUse",
+      "model": "claude-opus-5-5",
+      "usage": {
+       "input": 7200,
+       "output": 90,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "costUsd": 0.05
+      },
+      "toolCalls": [
+       {
+        "id": "k-c4",
+        "name": "thread_send",
+        "args": {
+         "threadId": "board-4",
+         "message": "Remove the onSelect shim on the admin page too.",
+         "mode": "queue"
+        }
+       }
+      ]
+     },
+     {
+      "entryId": "k11",
+      "timestamp": "",
+      "role": "tool",
+      "toolName": "thread_send",
+      "toolCallId": "k-c4",
+      "durationMs": 30,
+      "text": "Queued for board-4."
+     },
+     {
+      "entryId": "k12",
+      "timestamp": "",
+      "role": "assistant",
+      "text": "Sent. I will report once it finishes.",
+      "stopReason": "stop",
+      "model": "claude-opus-5-5",
+      "usage": {
+       "input": 7400,
+       "output": 30,
+       "cacheRead": 0,
+       "cacheWrite": 0,
+       "costUsd": 0.04
+      }
+     }
+    ]
+   }
+  }
+ },
+ "thread-files": {
+  "base": "agent",
+  "outputs": {
+   "board": [
+    {
+     "path": "~/.helm/agents/board/drive/artifacts/checkout-flake/v3.md",
+     "threadId": "board-3",
+     "kind": "artifact",
+     "title": "Why checkout flakes",
+     "artifactId": "checkout-flake",
+     "version": 3,
+     "time": "2026-11-24T13:00:00Z"
+    },
+    {
+     "path": "~/.helm/worktrees/board/board-3/test-results/checkout-retry.png",
+     "threadId": "board-3",
+     "kind": "file",
+     "title": "Checkout after the retry",
+     "time": "2026-11-24T12:40:00Z",
+     "bytes": 182000
+    },
+    {
+     "path": "~/.helm/agents/board/drive/reports/2026-11-24-board-3-ci-runs.md",
+     "threadId": "board-3",
+     "kind": "report",
+     "title": "CI runs, 20 repeats",
+     "time": "2026-11-24T12:30:00Z"
+    },
+    {
+     "path": "~/.helm/agents/board/drive/artifacts/checkout-sequence/v1.mmd",
+     "threadId": "board-3",
+     "kind": "artifact",
+     "title": "Checkout sequence",
+     "artifactId": "checkout-sequence",
+     "version": 1,
+     "time": "2026-11-24T12:10:00Z"
+    },
+    {
+     "path": "~/.helm/worktrees/board/board-4/upgrade.log",
+     "threadId": "board-4",
+     "kind": "file",
+     "title": "Upgrade log",
+     "time": "2026-11-24T11:50:00Z",
+     "missing": true
+    }
+   ]
+  }
+ },
+ "pulls": {
+  "needsYou": {
+   "board": [
+    {
+     "id": "n-pr1",
+     "text": "PR #418 \"Fix flaky checkout test\": 3 review comments",
+     "link": "https://github.com/acme/shop/pull/418",
+     "threadId": "board-3",
+     "askedAt": "2026-12-02T17:30:00Z",
+     "pullRequest": {
+      "repo": "acme/shop",
+      "number": 418,
+      "url": "https://github.com/acme/shop/pull/418",
+      "attention": "changes",
+      "title": "Fix flaky checkout test",
+      "threadId": "board-3"
+     },
+     "options": [
+      {
+       "label": "Ask Board to address",
+       "description": "Sends the open review threads to the agent, which hands the fixes to its thread.",
+       "recommended": true
+      }
+     ],
+     "context": "- tests/e2e/checkout.spec.ts:42 @maya: Retrying the submit hides real failures; wait for the iframe instead?\n- tests/e2e/checkout.spec.ts:57 @maya: This timeout is 30s, the suite default is 10s.\n- playwright.config.ts:12 @sam: Why bump retries globally?"
+    },
+    {
+     "id": "n-pr2",
+     "text": "PR #421 \"Upgrade react-day-picker to v9\" is approved and ready to merge",
+     "link": "https://github.com/acme/shop/pull/421",
+     "threadId": "board-4",
+     "askedAt": "2026-12-02T17:30:00Z",
+     "pullRequest": {
+      "repo": "acme/shop",
+      "number": 421,
+      "url": "https://github.com/acme/shop/pull/421",
+      "attention": "merge",
+      "title": "Upgrade react-day-picker to v9",
+      "threadId": "board-4"
+     }
+    }
+   ]
+  },
+  "pulls": {
+   "board": [
+    {
+     "repo": "acme/shop",
+     "number": 418,
+     "url": "https://github.com/acme/shop/pull/418",
+     "title": "Fix flaky checkout test",
+     "threadId": "board-3",
+     "via": "tool",
+     "state": "open",
+     "draft": false,
+     "attention": "changes",
+     "registeredAt": "2026-12-01T17:40:00Z",
+     "polledAt": "2026-12-02T17:38:00Z",
+     "checks": "passing",
+     "review": "changes",
+     "unresolvedThreads": 3
+    },
+    {
+     "repo": "acme/shop",
+     "number": 421,
+     "url": "https://github.com/acme/shop/pull/421",
+     "title": "Upgrade react-day-picker to v9",
+     "threadId": "board-4",
+     "via": "tool",
+     "state": "open",
+     "draft": false,
+     "attention": "merge",
+     "registeredAt": "2026-12-01T17:40:00Z",
+     "polledAt": "2026-12-02T17:38:00Z",
+     "checks": "passing",
+     "review": "approved",
+     "mergeable": "clean"
+    },
+    {
+     "repo": "acme/shop",
+     "number": 412,
+     "url": "https://github.com/acme/shop/pull/412",
+     "title": "Remove the unused feature flag",
+     "threadId": "",
+     "via": "tool",
+     "state": "merged",
+     "draft": false,
+     "attention": "merged",
+     "registeredAt": "2026-12-01T17:40:00Z",
+     "polledAt": "2026-12-02T17:38:00Z",
+     "closedAt": "2026-12-02T15:40:00Z"
+    }
+   ],
+   "docs": [
+    {
+     "repo": "acme/site",
+     "number": 67,
+     "url": "https://github.com/acme/site/pull/67",
+     "title": "Install guide for 0.2",
+     "threadId": "docs-2",
+     "via": "detected",
+     "state": "open",
+     "draft": true,
+     "checks": "pending",
+     "attention": "draft",
+     "registeredAt": "2026-12-02T16:40:00Z"
+    }
+   ]
+  },
+  "items": [
+   {
+    "entryId": "q1",
+    "timestamp": "2026-12-02T17:25:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "threadId": "board-agent",
+     "seq": 88,
+     "text": "Thread `board-3` opened PR #418 for the flaky checkout test; CI is green. I'll watch it for review comments."
+    }
+   },
+   {
+    "entryId": "q2",
+    "timestamp": "2026-12-02T17:30:00Z",
+    "role": "helm",
+    "customType": "helm-needs-you",
+    "text": "Board needs you",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "seq": 89,
+     "added": [
+      "n-pr1",
+      "n-pr2"
+     ],
+     "items": [
+      {
+       "id": "n-pr1",
+       "text": "PR #418 \"Fix flaky checkout test\": 3 review comments",
+       "link": "https://github.com/acme/shop/pull/418",
+       "threadId": "board-3",
+       "askedAt": "2026-12-02T17:30:00Z",
+       "pullRequest": {
+        "repo": "acme/shop",
+        "number": 418,
+        "url": "https://github.com/acme/shop/pull/418",
+        "attention": "changes",
+        "title": "Fix flaky checkout test",
+        "threadId": "board-3"
+       },
+       "options": [
+        {
+         "label": "Ask Board to address",
+         "description": "Sends the open review threads to the agent, which hands the fixes to its thread.",
+         "recommended": true
+        }
+       ],
+       "context": "- tests/e2e/checkout.spec.ts:42 @maya: Retrying the submit hides real failures; wait for the iframe instead?\n- tests/e2e/checkout.spec.ts:57 @maya: This timeout is 30s, the suite default is 10s.\n- playwright.config.ts:12 @sam: Why bump retries globally?"
+      },
+      {
+       "id": "n-pr2",
+       "text": "PR #421 \"Upgrade react-day-picker to v9\" is approved and ready to merge",
+       "link": "https://github.com/acme/shop/pull/421",
+       "threadId": "board-4",
+       "askedAt": "2026-12-02T17:30:00Z",
+       "pullRequest": {
+        "repo": "acme/shop",
+        "number": 421,
+        "url": "https://github.com/acme/shop/pull/421",
+        "attention": "merge",
+        "title": "Upgrade react-day-picker to v9",
+        "threadId": "board-4"
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "activity": []
+ },
+ "sidebar-marks": {
+  "needsYou": {
+   "board": [
+    {
+     "id": "n3b",
+     "text": "Rotate the staging deploy key?",
+     "askedAt": "2026-12-02T12:00:00Z",
+     "parkedAt": "2026-12-02T15:35:00Z"
+    }
+   ],
+   "docs": [
+    {
+     "id": "n3",
+     "text": "Which name?",
+     "askedAt": "2026-12-02T17:33:00Z"
+    }
+   ]
+  }
+ },
+ "long": {
+  "items": [
+   {
+    "entryId": "l1",
+    "timestamp": "2026-11-24T17:30:00Z",
+    "role": "user",
+    "text": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Admiral's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?"
+   },
+   {
+    "entryId": "l2",
+    "timestamp": "2026-11-24T17:30:01Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Helm",
+    "details": {
+     "messageId": "m1",
+     "text": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Admiral's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?",
+     "agentId": "helm",
+     "agentName": "Helm",
+     "step": "escalation",
+     "reworded": true,
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l3",
+    "timestamp": "2026-11-24T17:31:00Z",
+    "role": "user",
+    "text": "see https://example.com/a/very/long/path/that/never/breaks/because/it/has/no/spaces/or/hyphens/at/all/index.html?utm_source=newsletter&utm_medium=email&utm_campaign=spring_sale_2026&session=0123456789abcdef0123456789abcdef0123456789abcdef"
+   },
+   {
+    "entryId": "l4",
+    "timestamp": "2026-11-24T17:31:01Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "m2",
+     "text": "look at https://example.com/a/very/long/path/that/never/breaks/because/it/has/no/spaces/or/hyphens/at/all/index.html?utm_source=newsletter&utm_medium=email&utm_campaign=spring_sale_2026&session=0123456789abcdef0123456789abcdef0123456789abcdef please",
+     "agentId": "board",
+     "agentName": "Board",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "l5",
+    "timestamp": "2026-11-24T17:32:00Z",
+    "role": "helm",
+    "customType": "helm-answer",
+    "text": "x",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "itemId": "n2",
+     "itemText": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Admiral's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?",
+     "text": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Admiral's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?",
+     "answeredAt": "2026-11-24T17:32:00Z",
+     "messageId": "a-1",
+     "by": "helm-app"
+    }
+   },
+   {
+    "entryId": "l6",
+    "timestamp": "2026-11-24T17:33:00Z",
+    "role": "assistant",
+    "text": "Short reply."
+   },
+   {
+    "entryId": "l7",
+    "timestamp": "2026-11-24T17:33:10Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "x",
+    "details": {
+     "level": "info",
+     "agentId": "helm",
+     "threadId": "helm-25",
+     "lifecycle": "finished",
+     "text": "helm-25 \"Fix wrapping in app modals\" finished (4m, $0.39): **Outcome: mostly done.** The needs-you modal now wraps; `helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef` and [the report](https://example.com/helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef) follow.\n\n- one\n- two"
+    }
+   },
+   {
+    "entryId": "l8",
+    "timestamp": "2026-11-24T17:33:20Z",
+    "role": "helm",
+    "customType": "helm-notice",
+    "text": "x",
+    "details": {
+     "level": "warning",
+     "text": "**Heads up:** I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Admiral's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?"
+    }
+   }
+  ],
+  "activity": []
+ },
+ "usage-low": {
+  "limits": {
+   "logins": [
+    {
+     "profileId": "main",
+     "profileName": "Main",
+     "provider": "anthropic",
+     "service": "claude",
+     "status": "ok",
+     "account": "me@example.com",
+     "fetchedAt": "2026-12-02T17:40:00Z",
+     "windows": [
+      {
+       "id": "five_hour",
+       "label": "5-hour",
+       "utilization": 8,
+       "resetsAt": "2026-12-02T19:40:00Z"
+      },
+      {
+       "id": "seven_day",
+       "label": "weekly",
+       "utilization": 92.6,
+       "resetsAt": "2026-12-05T02:40:00Z"
+      }
+     ]
+    },
+    {
+     "profileId": "warp",
+     "profileName": "Warp",
+     "provider": "anthropic",
+     "service": "claude",
+     "status": "ok",
+     "account": "me@example.com",
+     "fetchedAt": "2026-12-02T17:40:00Z",
+     "windows": [
+      {
+       "id": "five_hour",
+       "label": "5-hour",
+       "utilization": 8,
+       "resetsAt": "2026-12-02T19:40:00Z"
+      },
+      {
+       "id": "seven_day",
+       "label": "weekly",
+       "utilization": 96,
+       "resetsAt": "2026-12-05T02:40:00Z"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "usage-unavailable": {
+  "limits": {
+   "logins": [
+    {
+     "profileId": "main",
+     "profileName": "Main",
+     "provider": "anthropic",
+     "service": "claude",
+     "status": "expired",
+     "account": "me@example.com",
+     "fetchedAt": "2026-12-02T17:40:00Z",
+     "windows": []
+    }
+   ]
+  }
+ },
+ "usage-card": {
+  "limits": {
+   "logins": [
+    {
+     "profileId": "main",
+     "profileName": "Main",
+     "provider": "anthropic",
+     "service": "claude",
+     "status": "ok",
+     "account": "me@example.com",
+     "fetchedAt": "2026-12-02T17:40:00Z",
+     "windows": [
+      {
+       "id": "five_hour",
+       "label": "5-hour",
+       "utilization": 8,
+       "resetsAt": "2026-12-02T19:40:00Z"
+      },
+      {
+       "id": "seven_day",
+       "label": "weekly",
+       "utilization": 25,
+       "resetsAt": "2026-12-07T23:40:00Z"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "usage-card-two": {
+  "limits": {
+   "logins": [
+    {
+     "profileId": "main",
+     "profileName": "Main",
+     "provider": "anthropic",
+     "service": "claude",
+     "status": "ok",
+     "account": "me@example.com",
+     "fetchedAt": "2026-12-02T17:40:00Z",
+     "windows": [
+      {
+       "id": "five_hour",
+       "label": "5-hour",
+       "utilization": 41,
+       "resetsAt": "2026-12-02T19:40:00Z"
+      },
+      {
+       "id": "seven_day",
+       "label": "weekly",
+       "utilization": 82,
+       "resetsAt": "2026-12-07T23:40:00Z"
+      }
+     ]
+    },
+    {
+     "profileId": "personal",
+     "profileName": "Personal",
+     "provider": "openai-codex",
+     "service": "chatgpt",
+     "status": "ok",
+     "account": "me@example.com",
+     "fetchedAt": "2026-12-02T17:40:00Z",
+     "windows": [
+      {
+       "id": "five_hour",
+       "label": "5-hour",
+       "utilization": 34,
+       "resetsAt": "2026-12-02T19:40:00Z"
+      },
+      {
+       "id": "seven_day",
+       "label": "weekly",
+       "utilization": 82,
+       "resetsAt": "2026-12-07T23:40:00Z"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

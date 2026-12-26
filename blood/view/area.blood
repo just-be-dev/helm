@@ -23,9 +23,9 @@ pub struct Area {
     pub clip: Clip = .None
 }
 
-@derive(Eq) pub enum Clip { None, Paste, Copy(str) }
+@derive(Eq, Show) pub enum Clip { None, Paste, Copy(str) }
 
-@derive(Eq) pub enum Act {
+@derive(Eq, Show) pub enum Act {
     /// The caret goes to a byte; the selection stays where it began when kept.
     Caret { to: u64, keep: bool, goal: f32 = -1.0 }
     Span { from: u64, to: u64 }
@@ -49,6 +49,8 @@ pub struct Area {
 /// What was done, and the row and the place the box was at.
 @derive(Eq) pub struct AreaMsg { act: Act, first: u64, rect: ui.Rect }
 
+impl std.Show for AreaMsg { fn show(m: AreaMsg, mut s: str) { s.push("${m.act}") } }
+
 pub fn Area.of(text: str) -> Area {
     let a = Area {}
     a.set(text)
@@ -57,8 +59,21 @@ pub fn Area.of(text: str) -> Area {
 
 pub fn Area.text(a: Area) -> str { a.doc.to_str() }
 pub fn Area.is_empty(a: Area) -> bool { a.doc.len() == 0 && a.mark.is_empty() }
-/// The caret, as a byte in the text.
+/// The caret, and where the selection it ends began, as bytes in the text.
 pub fn Area.caret(a: Area) -> u64 { a.sel.caret }
+pub fn Area.anchor(a: Area) -> u64 { a.sel.anchor }
+
+pub fn Area.select(mut a: Area, anchor: u64, caret: u64) {
+    if a.sel.anchor != anchor || a.sel.caret != caret { a.sel = ui.doc.Selection { anchor: std.num.min(anchor, a.doc.len()), caret: std.num.min(caret, a.doc.len()) }; a.goal = -1.0 }
+}
+
+/// Another text, with nothing to undo.
+pub fn Area.begin(mut a: Area, text: str) {
+    a.doc = ui.doc.Document.new(text.clone(), ui.doc.HistoryLimit {})
+    a.sel = ui.doc.Selection { anchor: text.len(), caret: text.len() }
+    a.first = 0
+    a.goal = -1.0
+}
 
 pub fn Area.selected(a: Area) -> str { a.doc.text()[low(a.sel)..high(a.sel)].clone() }
 

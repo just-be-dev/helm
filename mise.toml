@@ -137,15 +137,26 @@ dir = "blood"
 run = "mkdir -p out && blood build helm.main -o out/helm && blood build helm.host.main -o out/helm-pty-host"
 
 [tasks."blood:run"]
-description = "Open the Blood app on its sample data"
+description = "Build the Blood app and open it on the helmd that runs, beside the Rust app; `-- --sample` shows made-up data instead"
 depends = ["blood:build"]
 dir = "blood"
 run = "./out/helm"
 
+[tasks."blood:bundle"]
+description = "macOS: pack the Blood app (release) as blood/out/Helm Blood.app, with its own name and id beside the Rust Helm.app"
+run = "sh scripts/blood-bundle.sh"
+
+[tasks."blood:open"]
+description = "macOS: pack the Blood app and open it (it never starts helmd by itself, nor touches the Rust app)"
+depends = ["blood:bundle"]
+run = "open 'blood/out/Helm Blood.app'"
+
 [tasks."blood:check"]
-description = "Check, lint and test the Blood app"
-dir = "blood"
-run = "blood check && blood lint && blood test"
+description = "Check the Blood app, and test it where BLOOD_SRC names a checkout of Blood (scripts/blood-linux.sh says why)"
+run = """
+(cd blood && blood check helm.main && blood check helm.host.main)
+if [ -n "${BLOOD_SRC:-}" ]; then sh scripts/blood-linux.sh test apps/helm; else echo "no tests run: BLOOD_SRC names no checkout of Blood"; fi
+"""
 
 [tasks."blood:drift"]
 description = "Which Rust files changed since they were ported to Blood, and which are still to port; `-- --mark <file>…` records a port"

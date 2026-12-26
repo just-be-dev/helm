@@ -1,7 +1,7 @@
 /// The annotation draft that survives a relaunch (live reload restarts the app on every merge).
 ///
-/// Everything a half-made annotation needs is written to `$HELM_HOME/run/app-markup.json` (0600)
-/// with the screenshots as PNGs in `app-markup-images/` beside it (0700; a file is named by a hash
+/// Everything a half-made annotation needs is written to `$HELM_HOME/run/blood-app/markup.json` (0600)
+/// with the screenshots as PNGs in `markup-images/` beside it (0700; a file is named by a hash
 /// of its bytes, so an edit rewrites the JSON and never the big images): every
 /// annotation (number = position, target, note, view), each screenshot, and the open note box
 /// with its half-typed text and cursor. The app saves [SAVE_DEBOUNCE] after the last edit ([Saver]), on

@@ -4,7 +4,7 @@
 /// `helm agent recent` read; the app shows only the paragraph. helmd pushes `work.changed` when a new
 /// summary lands.
 ///
-/// Ported from `app/src/recent.rs`: the section is still to be drawn.
+/// Ported from `app/src/recent.rs`; `view/agent.blood` draws it.
 namespace helm.recent
 
 pub struct Recent {

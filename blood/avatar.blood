@@ -32,10 +32,13 @@ pub fn Spec.named(name: str) -> Spec {
     Spec { name: name.clone(), traits }
 }
 
-/// An agent's avatar from its digest; traits helmd left out come from its name.
-pub fn Spec.of(a: helm.protocol.AgentDigest) -> Spec {
-    let spec = Spec { working: a.running > 0, ..Spec.named(a.name) }
-    if a.avatar is .Some(v) {
+/// An agent's avatar from its digest.
+pub fn Spec.of(a: helm.protocol.AgentDigest) -> Spec { Spec { working: a.running > 0, ..Spec.worn(a.name, a.avatar) } }
+
+/// The costume helmd keeps for `name`; traits it left out come from the name.
+pub fn Spec.worn(name: str, avatar: Option<helm.protocol.AgentAvatar>) -> Spec {
+    let spec = Spec.named(name)
+    if avatar is .Some(v) {
         spec.seed = std.f64.max(v.seed, 0.0).to_u64()
         if v.traits is .Some(t) { spec.traits = traits(t) }
     }

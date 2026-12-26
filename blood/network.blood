@@ -5,7 +5,7 @@
 /// While the call runs the ribbon says "No network · checking…". A check that finds the network still down leaves one
 /// faint line in the ribbon's details ("Checked: still offline"), shown while that same offline spell lasts. When it
 /// is back, `network.changed` (and the reply) clear the offline line, so there is nothing more to say.
-/// Ported from `app/src/network.rs`; its circular-arrow icon is still there.
+/// Ported from `app/src/network.rs`.
 namespace helm.network
 
 /// The retry in flight, and what the last one found.

@@ -334,6 +334,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
 pub fn open(mut a: helm.App, agent: str, item: str) {
     a.need = .Some(Panel { agent_id: agent.clone(), item_id: item.clone() })
     a.visitors.opened(helm.visitor.lineup.key(agent, item))
+    a.effect(.Focus(.Need))
     a.acted()
 }
 

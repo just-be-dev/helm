@@ -1,0 +1,26 @@
+/// Threads that have said nothing for a while: the line over the composer that offers to nudge the one quiet longest.
+///
+/// Ported from `app/src/view/dispatch/quiet.rs`.
+namespace helm.quiet
+
+/// A quiet thread with its agent's name.
+@derive(Eq, Show) pub struct Entry { pub agent: str, pub thread: helm.protocol.QuietThread }
+
+/// Every agent's quiet threads, quiet longest first.
+pub fn entries(agents: Vec<helm.protocol.AgentDigest>) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for a in agents { for t in a.quiet_threads { out.push(Entry { agent: a.name.clone(), thread: t.clone() }) } }
+    out.sort_by { x, y => x.thread.since.cmp(y.thread.since) }
+    out
+}
+
+/// "Okta · Bark quiet 2h 10m", "+2" when more are quiet, "· no answer" once a status check went unanswered (a needs-you
+/// item says so too).
+pub fn text(all: Vec<Entry>, now: i64) -> Option<str> {
+    let first = all.get_cloned(0)?
+    let age = if helm.time.secs_since(.Some(first.thread.since.clone()), now) is .Some(secs) { helm.time.waited(secs) } else { "" }
+    let out = "${first.thread.name} · ${first.agent} quiet $age"
+    if first.thread.graduated { out.push(" · no answer") }
+    if all.len() > 1 { out.push(" +${all.len() - 1}") }
+    .Some(out)
+}

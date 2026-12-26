@@ -7,7 +7,7 @@
 /// agent in chat.
 ///
 /// Ported from `app/src/tasks.rs`: the state, the grouping, and what each row, form and the sheet
-/// say and offer. The section, the sheet and their buttons are still to be drawn.
+/// say and offer. `view/agent.blood` draws the section, `view/sheets.blood` the sheet and the forms.
 namespace helm.tasks
 
 /// Phases that wait for the user to look.
@@ -296,8 +296,8 @@ pub fn sheet_text(t: helm.protocol.TaskInfo) -> SheetText {
 
 // ---------------------------------------------------------------- buttons
 
-/// How a button is drawn: the main thing to do, an ordinary one, a quiet one, or one that ends work.
-@derive(Copy, Eq, Show) pub enum Look { Main, Plain, Quiet, Danger }
+/// How a button is drawn: the main thing to do, an ordinary one, one without an edge, a quiet one, or one that ends work.
+@derive(Copy, Eq, Show) pub enum Look { Main, Plain, Bare, Quiet, Danger }
 
 /// `label` says so while its call is in flight.
 @derive(Eq, Show) pub struct Button { pub action: Action, pub look: Look, pub label: str, pub help: str }

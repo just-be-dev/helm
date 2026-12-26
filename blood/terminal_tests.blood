@@ -1,0 +1,249 @@
+namespace helm.terminal_tests
+
+const KEY: (str, str) = ("ops", "n1")
+
+/// A screen `cols` wide with `text` printed on it.
+fn screen(cols: u64, text: str) -> helm.terminal.Terminal {
+    let t = helm.terminal.Terminal.new(KEY, cols)
+    let _ = print(mut t, text)
+    t
+}
+
+fn print(mut t: helm.terminal.Terminal, text: str) -> str { sent(t.feed(std.bytes.of_str(text), 0), mut t) }
+
+/// What goes to the program.
+fn sent(actions: Vec<ui.terminal.PaneAction>, mut t: helm.terminal.Terminal) -> str {
+    let out = ""
+    for a in actions { if a is .SendBytes(b) { out.push(std.text.from_utf8_lossy(b)) } }
+    t.pane.flush_snapshot()
+    out
+}
+
+fn typed(mut t: helm.terminal.Terminal, e: ui.InputKind, mods: ui.Mods) -> str {
+    let Option.Some(.Input { input, .. }) = helm.view.terminal_msg(t, ui.InputEvent { kind: e.clone(), x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods, time_ns: 0 }) else { return "not mine" }
+    sent(t.input(input, 0), mut t)
+}
+
+fn key(mut t: helm.terminal.Terminal, k: ui.KeyIn) -> str { typed(mut t, .Key { key: k, repeat: false }, ui.Mods {}) }
+
+test "keys become the bytes a terminal sends" {
+    let t = screen(80, "")
+    assert typed(mut t, .Text("é"), ui.Mods {}) == "é"
+    assert typed(mut t, .Key { key: .Char(99), repeat: false }, ui.Mods { ctrl: true }) == "\x03"
+    for (k, want) in [(ui.KeyIn.Enter, "\r"), (.Up, "\x1b[A"), (.Backspace, "\x7f"), (.Space, " "), (.Escape, "\x1b"), (.F(5), "\x1b[15~"), (.PageUp, "\x1b[5~")] { std.test.assert_eq("$want", key(mut t, k), want) }
+    assert typed(mut t, .Key { key: .Tab, repeat: false }, ui.Mods { shift: true }) == "\x1b[Z"
+    let _ = print(mut t, "\x1b[?1h")
+    assert key(mut t, .Up) == "\x1bOA"
+    // The app's shortcuts stay the app's.
+    assert typed(mut t, .Key { key: .Char(107), repeat: false }, ui.Mods { cmd: true }) == "not mine"
+}
+
+test "an ended run is as high as its output, and takes no more keys" {
+    let t = screen(30, "one\r\ntwo\r\nthree\r\n")
+    assert t.rows() == helm.terminal.ROWS && t.last_line() == "three"
+    t.end(0)
+    assert t.rows() == 3 && key(mut t, .Enter) == "not mine"
+}
+
+test "the alternate screen grows the terminal, and a layout sets its columns" {
+    let t = screen(40, "")
+    let _ = t.feed(std.bytes.of_str("\x1b[?1049h"), 0)
+    assert t.rows() == helm.terminal.ALT_ROWS && t.cols() == 40
+    let _ = print(mut t, "\x1b[?1049l")
+    assert t.rows() == helm.terminal.ROWS
+    assert helm.terminal.cols_in(40.0) == 20 && helm.terminal.cols_in(16.0 + 7.2 * 84.0) == 84
+}
+
+/// Presses and lets go at a cell.
+fn click(mut t: helm.terminal.Terminal, col: u64, row: u64) -> Vec<ui.terminal.PaneAction> {
+    let (x, y) = (helm.terminal.PAD + (col.to_f32() + 0.5) * helm.terminal.CELL.0, helm.terminal.PAD + (row.to_f32() + 0.5) * helm.terminal.CELL.1)
+    let mods = vt.KeyMods.none()
+    let _ = t.input(.PointerMove { col, row, x_pt: x, y_pt: y, mods }, 0)
+    let _ = t.input(.PointerDown { button: .Left, col, row, x_pt: x, y_pt: y, clicks: .Single, mods }, 0)
+    t.input(.PointerUp { button: .Left, col, row, x_pt: x, y_pt: y, mods }, 0)
+}
+
+fn opened(actions: Vec<ui.terminal.PaneAction>) -> str {
+    for a in actions { if a is .OpenLink(link) { return helm.terminal.web(link) ?? "" } }
+    ""
+}
+
+test "a click opens the web address under it, across a soft wrap too" {
+    let t = screen(60, "visit: https://en.wikipedia.org/wiki/Rust_(language)). or /etc/hosts\r\n")
+    assert opened(click(mut t, 2, 0)).is_empty() && t.pane.hover is .None
+    assert opened(click(mut t, 12, 0)) == "https://en.wikipedia.org/wiki/Rust_(language)" && t.pane.hover is .Some(_)
+    // A path is no link here.
+    assert opened(click(mut t, 1, 1)).is_empty() && t.pane.hover is .None
+    let t = screen(20, "go: https://example.com/a/long/path\r\nhttps://b.dev/\r\nx")
+    assert opened(click(mut t, 3, 1)) == "https://example.com/a/long/path"
+    assert opened(click(mut t, 3, 2)) == "https://b.dev/"
+    let t = screen(40, "\x1b]8;;https://docs.dev/x\x1b\\the docs\x1b]8;;\x1b\\ \x1b]8;;file:///etc\x1b\\f\x1b]8;;\x1b\\")
+    assert opened(click(mut t, 1, 0)) == "https://docs.dev/x" && opened(click(mut t, 9, 0)).is_empty()
+}
+
+test "a drag selects, and copies on ⌘C" {
+    let t = screen(40, "hello world\r\n")
+    let mods = vt.KeyMods.none()
+    let _ = t.input(.PointerDown { button: .Left, col: 6, row: 0, x_pt: 52.0, y_pt: 12.0, clicks: .Single, mods }, 0)
+    let _ = t.input(.PointerMove { col: 10, row: 0, x_pt: 84.0, y_pt: 12.0, mods }, 0)
+    let _ = t.input(.PointerUp { button: .Left, col: 10, row: 0, x_pt: 84.0, y_pt: 12.0, mods }, 0)
+    let e = ui.InputEvent { kind: .Key { key: .Char(99), repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods: ui.Mods { cmd: true }, time_ns: 0 }
+    let Option.Some(.Input { input: copy, .. }) = helm.view.terminal_msg(t, e) else { assert false; return }
+    let out = t.input(copy, 0)
+    assert out.len() == 1 && out[0] is .CopyText(text) && text == "world"
+    // With nothing selected ⌘C is the app's.
+    assert helm.view.terminal_msg(screen(40, "x"), e) is .None
+}
+
+test "the wheel scrolls only while there is something above" {
+    let wheel = ui.InputEvent { kind: .Wheel { dx: 0.0, dy: -10.0, precise: true }, x: 20.0, y: 20.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+    let t = screen(30, "a\r\nb\r\nc")
+    assert helm.view.terminal_msg(t, wheel) is .None
+    for i in 0..20 { let _ = print(mut t, "\r\nline $i") }
+    assert helm.view.terminal_msg(t, wheel) is .Some(.Wheel { dy, .. }) && dy == -10.0
+    // Three small turns make one row; the last keeps the rest.
+    for _i in 0..4 { let _ = t.roll(-10.0, 0, 0, 0) }
+    assert t.pane.term.viewport_offset() == 2
+}
+
+// ---------------------------------------------------------------- in the app
+
+const RUN: str = r#""run":{"startedAt":"2026-11-24T17:31:00Z","cwd":"/tmp","resultDir":"/r","inline":true}"#
+
+/// Ops's proposal `n1`, with `more` in its command.
+fn status(more: str) -> helm.protocol.StatusResult fails { std.json.Bad } {
+    let all = r#"{"agents":[{"agentId":"ops","name":"Ops","state":"active","digest":{"needsYou":[{"id":"n1","text":"Run pnpm dev","command":{"command":"pnpm dev","shell":"sh","cwd":"/tmp"MORE}}]}}]}"#
+    std.json.decode<helm.protocol.StatusResult>(all.replace("MORE", if more.is_empty() { "" } else { ",$more" }))?
+}
+
+fn app(more: str) -> helm.App fails { std.json.Bad } {
+    let a = helm.App.new()
+    a.now = 1_000_000
+    a.link = .Connected { daemon: helm.protocol.DaemonInfo {} }
+    helm.helmd.apply_status(mut a, status(more)?)
+    a
+}
+
+fn hear(mut a: helm.App, move e: helm.remote.Event) { helm.update(mut a, .Terminal(.Heard(e)), a.now) }
+
+test "a run from before the relaunch has its screen again, and its old answers go nowhere" {
+    let a = app(RUN)?
+    assert a.commands.runs.contains(KEY) && a.terminals.get(KEY).is_some()
+    let wire = helm.terminal.wire_key(KEY)
+    // The program asked where its cursor is, long ago.
+    hear(mut a, .Output { key: wire.clone(), bytes: std.bytes.of_str("before\x1b[6n") })
+    assert a.terminals.get(KEY) is .Some(t) && t.last_line() == "before"
+    let row = helm.dock.row(a.commands, helm.dock.runs(a.commands, a.digests, a.now)[0], true, "Rex", true, a.now)
+    assert !row.shown && row.preview && row.toggle is .Some(_)
+    // Its host is gone: left to helmd, and not tried again.
+    hear(mut a, .Failed { key: wire, why: "gone" })
+    assert !a.commands.runs.contains(KEY) && a.terminals.get(KEY) is .None && a.commands.error(KEY) is .None
+    helm.terminal.attach_runs(mut a)
+    assert a.terminals.get(KEY) is .None
+}
+
+test "a run that doesn't start opens its item again" {
+    let a = app("")?
+    a.commands.runs.insert(KEY.clone(), helm.command.InlineRun { item: a.need_item("ops", "n1") })
+    a.terminals.launch(KEY, helm.host.Spec { script: "", interpreter: "sh", cwd: "/", result: "/r" })
+    a.calls.clear()
+    hear(mut a, .Failed { key: helm.terminal.wire_key(KEY), why: "no host" })
+    assert a.commands.error(KEY) == .Some("no host") && !a.commands.runs.contains(KEY)
+    assert a.calls.any { c => c.request.method == "command.cancel" && c.request.params.contains("no host") }
+}
+
+test "a notice's fix runs once, says why it didn't, and is done" {
+    let a = app("")?
+    let act = helm.protocol.DispatchNoticeAction { kind: "mcp-login", label: "Sign in to linear", command: "pi mcp login linear", target: "linear" }
+    let key = helm.notice_actions.run_key("x", act)
+    let press: helm.Msg = .Fix { notice: "x", action: act.clone() }
+    helm.update(mut a, press.clone(), a.now)
+    helm.update(mut a, press.clone(), a.now)
+    assert a.effects == [.Fix { key: key.clone(), command: "pi mcp login linear" }]
+    a.calls.clear()
+    hear(mut a, .Failed { key: helm.terminal.wire_key(key), why: "no room" })
+    assert helm.notice_actions.state(a.commands.runs, "x", act) == .Ready && a.commands.error(key) == .Some("no room")
+    // There is no proposer to tell.
+    assert !(a.calls.any { c => c.request.method == "command.cancel" })
+    helm.update(mut a, press, a.now)
+    assert a.commands.error(key) is .None
+    hear(mut a, .Exited { key: helm.terminal.wire_key(key), code: 0 })
+    assert helm.notice_actions.state(a.commands.runs, "x", act) == .Done
+}
+
+test "a login's terminal goes with the wait, and its fallback is the user's terminal" {
+    let a = app("")?
+    let key = helm.profiles.run_key("personal")
+    let login: helm.Msg = .Profiles(.Login { profile: "personal", provider: "anthropic" })
+    helm.update(mut a, login.clone(), a.now)
+    assert a.effects == [.Login { profile: "personal", provider: "anthropic", inline: true }] && a.profiles.waiting is .Some(w) && w.inline
+    a.effects.clear()
+    hear(mut a, .Failed { key: helm.terminal.wire_key(key), why: "no host" })
+    assert a.effects == [.Login { profile: "personal", provider: "anthropic", inline: false }]
+    helm.update(mut a, .Profiles(.LoginOpened { profile: "personal", provider: "anthropic", terminal: "Rex", opened: false }), a.now)
+    assert a.profiles.waiting is .None && a.profiles.news.error == "could not open Rex; run this in a terminal: helm profile login personal anthropic"
+    helm.update(mut a, login, a.now)
+    helm.update(mut a, .Helmd(.Reply { tag: .Profiles(.List), reply: .Ok(r#"{"profiles":[{"id":"personal","credentials":[{"provider":"anthropic","kind":"oauth"}]}]}"#) }), a.now)
+    assert a.profiles.waiting is .None && !a.commands.runs.contains(key)
+}
+
+// ---------------------------------------------------------------- with a real command
+
+/// Runs the host of the run in `dir` to its end, once the app asked for one.
+fn host(spec: helm.host.Spec) -> bool needs { helm.host.Machine, std.os.Libc, pty.PtySys } {
+    for _i in 0..2000 {
+        if std.sys.Fs.exists("${spec.result}/host.log") ?? false { break }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    let served: Option<()> = try helm.host.serve(spec, "/tmp")
+    served.is_some()
+}
+
+@timeout(ms: 60000)
+test "Run starts the command in the dock, answers it, and reports its exit" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("helm-inline")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let paths = helm.client.Paths { socket: dir.join("s")?, stopped: dir.join("stopped")?, pid: dir.join("pid")?, restore: dir.join("r.json")?, acked: dir.join("a.json")?, ..helm.client.Paths.from_env() }
+        let wires = helm.desk.Wires.open()?
+        defer helm.desk.Wires.close(move wires)
+        let (none, at, desk) = (helm.client.Launcher.new("false"), helm.work.Setting { shell: "/bin/sh", ..helm.work.Setting.from_env() }, helm.desk.Desk.new(paths))
+        let a = app("")?
+        a.now = helm.time.now_ms()
+        helm.update(mut a, .Commands(.Run { agent: "ops", item: "n1", inline: true }), a.now)
+        // helmd's answer; there is none here.
+        let script = "printf 'Go on? '; read x; echo got-$$x; exit 3"
+        let run = "{\"command\":{\"run\":{\"startedAt\":\"2026-11-24T17:31:00Z\",\"cwd\":\"${dir.path()}\",\"resultDir\":\"${dir.path()}\",\"inline\":true}}}"
+        for c in std.mem.take(mut a.calls) {
+            if c.tag is .Commands(.Run(s)) {
+                let tag: helm.Tag = .Commands(.Run(helm.command.Start { command: helm.run.Command { script: script.clone(), interpreter: "sh" }, ..s.clone() }))
+                helm.update(mut a, .Helmd(.Reply { tag, reply: .Ok(run.clone()) }), a.now)
+            }
+        }
+        let window: Vec<helm.desk.Ask> = []
+        scope {
+            let spec = helm.host.Spec { script, interpreter: "sh", cwd: dir.path(), result: dir.path() }
+            let serving = fork { host(spec) }
+            defer { assert serving.join_ok() }
+            // It stands in for `helm-pty-host`: the host is the task above.
+            let beside = fork { wires.run(paths, none, at, "/usr/bin/true") }
+            defer beside.cancel()
+            let answered = false
+            for _i in 0..4000 {
+                let _ = desk.settle(mut a, wires, mut window)
+                if !answered && a.terminals.get(KEY) is .Some(t) && t.last_line() == "Go on?" {
+                    answered = true
+                    assert a.terminals.wanted == .Some(KEY) && a.commands.runs.lookup(KEY) is .Some(r) && r.docked && r.running()
+                    helm.update(mut a, .Terminal(.Input { agent: "ops", item: "n1", input: .Commit { text: "yes", composed: false } }), a.now)
+                    helm.update(mut a, .Terminal(.Input { agent: "ops", item: "n1", input: .Key(vt.KeyEvent { key: .Enter }) }), a.now)
+                }
+                if a.commands.runs.lookup(KEY) is .Some(r) && !r.running() { break }
+                std.sys.Clock.sleep(std.time.millis(5))
+            }
+            assert answered
+        }
+        assert a.commands.runs.lookup(KEY) is .Some(r) && r.exit == .Some(3)
+        assert a.terminals.get(KEY) is .Some(t) && t.last_line() == "got-yes" && !t.running
+        assert helm.dock.runs(a.commands, a.digests, a.now).len() == 1 && helm.dock.runs(a.commands, a.digests, a.now + 5000).is_empty()
+    }
+}

@@ -16,8 +16,7 @@
 /// helmd made for the run, and, when its output is shared, records a transcript there with `script(1)`, which keeps the
 /// terminal interactive (prompts, browser logins and one-time codes all work).
 ///
-/// Ported from `app/src/run.rs`. Still there: asking macOS which app opens `.command` files (`NSWorkspace`), whose path
-/// `terminal_name` takes.
+/// Ported from `app/src/run.rs`. `helm.work` opens the files, and `helm.mac.System.app_for` says which app does.
 namespace helm.run
 
 /// What a Run click opens.
@@ -174,7 +173,8 @@ pub fn prepare(cmd: Command, project_dir: str, home: str, who: str, to: Option<R
     wrapper
 }
 
-fn write_private(path: str, mode: u32, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Writes a new file with this mode.
+pub fn write_private(path: str, mode: u32, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
     let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
     std.sys.Fs.close(move fd)?

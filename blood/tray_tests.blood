@@ -49,6 +49,8 @@ test "a proposed command shows its text and Run" {
     let a = board("{|id|:|n7|,|text|:|Deploy|,|command|:{|command|:|mise run deploy|,|why|:|ship|,|shell|:|zsh|,|cwd|:|/tmp|,|proposedBy|:|x|,|proposedAt|:|y|}}")
     let r = first(a)
     assert r.command == .Some("mise run deploy") && labels(r) == ["Run", "Open in terminal", "Decline", "Park"]
+    assert r.icons[0].msg == .Copy("mise run deploy")
+    assert helm.tray.shown_command("a\nb\n") == "a\nb" && helm.tray.shown_command("a\nb\nc\nd\ne") == "a\nb\nc\nd …"
     helm.update(mut a, r.buttons[0].msg.clone(), a.now)
     assert labels(first(a))[0] == "Starting…" && a.calls[a.calls.len() - 1].request.method == "command.run"
 }
@@ -60,6 +62,15 @@ test "a link is an icon named after what it opens; a review a button" {
     assert first(board("{|id|:|n1|,|text|:|?|,|link|:|https://x.dev/1|}")).icons[0].help == "Open link: https://x.dev/1"
     let review = first(board("{|id|:|n1|,|text|:|?|,|link|:|helm://review/board-3|}"))
     assert review.icons.is_empty() && review.buttons[0].msg == .OpenReview { thread: "board-3", item: .Some("n1") }
+}
+
+test "a pull request's item offers its review, its checks and Not now" {
+    let a = board("{|id|:|n1|,|text|:|2 comments on #67|,|pullRequest|:{|repo|:|acme/shop|,|number|:67,|url|:|https://github.com/acme/shop/pull/67|,|threadId|:|board-3|},|options|:[{|label|:|Ask Board to address|}]}")
+    let r = first(a)
+    assert labels(r) == ["Review", "Checks ↗", "Not now", "Ask Board to address", "Other…", "Park"]
+    assert r.buttons[1].msg == .Open("https://github.com/acme/shop/pull/67/checks")
+    helm.update(mut a, r.buttons[2].msg.clone(), a.now)
+    assert a.calls[a.calls.len() - 1].request.method == "digest.pullRequest"
 }
 
 test "a delivered task is a row to accept" {

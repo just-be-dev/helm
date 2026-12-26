@@ -11,7 +11,7 @@
 /// panel, helm-195); with an empty field it closes the panel as before.
 ///
 /// Ported from `app/src/thread_compose.rs`; modes are `steer.rs`'s ids ("queue", "steer",
-/// "interrupt"). Still there: drawing what [Composer] says.
+/// "interrupt"). `view/thread.blood` draws it.
 namespace helm.thread_compose
 
 pub struct Compose {

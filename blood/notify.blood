@@ -20,8 +20,8 @@
 /// A click brings the window forward and opens the [Target]. Settings keeps the kinds the user
 /// switched off in helmd's config (`app.notificationsOff`: kind keys, or `all` for the master).
 ///
-/// Ported from `app/src/notify.rs`. Still there: delivery. Banners only show in a bundled `.app`;
-/// the first one asks for permission and is posted once that is given (allowed or provisional).
+/// Ported from `app/src/notify.rs`. `helm.mac.post` delivers: only in a bundled `.app`, where the first one
+/// asks for permission and is posted once that is given.
 namespace helm.notify
 
 /// Banners that arrive within this long of the first one go out as one.

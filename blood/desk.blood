@@ -1,30 +1,69 @@
 /// The app's hands: carries out what `helm.App` queued (`calls` to helmd, `effects` on the world) and gives it what
-/// helmd says. Everything that touches files, programs or the connection is here and in `main.blood`.
+/// helmd and the commands it runs say. Everything that touches files, programs or the connection is here and in
+/// `main.blood`; what takes a while runs beside the window ([Wires]).
 namespace helm.desk
 
 pub struct Desk {
     pub paths: helm.client.Paths
+    priv at: helm.work.Setting
     pub client: helm.client.Client<helm.Tag>
     pub reload: helm.reload.Reload
     /// The executable this is, as it was at the start (`helm.reload.stamp`); none when nothing watches it.
     priv exe: Option<(str, helm.reload.Stamp)>
     priv ticked: i64 = 0
-    /// The dropped files, listings and so on that came back, for the next round.
+    /// What it has to say itself, for the next round.
     priv heard: Vec<helm.Msg> = []
+    /// The login shell's environment, once it is read, and the commands that wait for it.
+    priv env: Option<Vec<str>> = .None
+    priv waiting: Vec<((str, str), helm.host.Spec)> = []
+}
+
+/// What runs beside the window: the connection to helmd, the hosts of the app's own commands, and slow errands.
+pub struct Wires { pub helmd: helm.client.Wire, pub runs: helm.remote.Wire, pub work: helm.work.Wire }
+
+pub fn Wires.open() -> Wires needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let helmd = helm.client.Wire.open()?
+    errdefer helm.client.Wire.close(move helmd)
+    let runs = helm.remote.Wire.open()?
+    errdefer helm.remote.Wire.close(move runs)
+    let work = helm.work.Wire.open()?
+    Wires { helmd, runs, work }
+}
+
+pub fn Wires.close(move w: Wires) needs { std.sys.Net } {
+    let Wires { helmd, runs, work } = move w
+    helm.client.Wire.close(move helmd)
+    helm.remote.Wire.close(move runs)
+    helm.work.Wire.close(move work)
+}
+
+/// Each readable while there is something to take: the window's loop wakes on them.
+pub fn Wires.fds(w: Wires) -> [i32; 3] { [w.helmd.fd(), w.runs.fd(), w.work.fd()] }
+
+/// Runs until the scope it is in is cancelled. `host`: the program that hosts a command (`helm.remote.host_program`).
+pub fn Wires.run(w: Wires, paths: helm.client.Paths, launcher: helm.client.Launcher, at: helm.work.Setting, host: str)
+    needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } {
+    scope {
+        let helmd = fork { w.helmd.run(paths, launcher) }
+        defer helmd.cancel()
+        let work = fork { w.work.run(at) }
+        defer work.cancel()
+        w.runs.run(host)
+    }
 }
 
 /// What only the window can do, in the order it was asked for.
-@derive(Eq, Show) pub enum Ask { Focus(helm.Field), ScrollToEnd(helm.Pane), ScrollTo { pane: helm.Pane, key: str }, Copy(str), Quit }
+@derive(Eq, Show) pub enum Ask { Focus(helm.Field), ScrollToEnd(helm.Pane), ScrollTo { pane: helm.Pane, key: str }, KeepPlace, Copy(str), Banner(helm.notify.Banner), Quit }
 
 /// For a run on helmd: saves drafts, and watches for a new build of the app.
 pub fn Desk.new(paths: helm.client.Paths) -> Desk needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let exe = std.sys.Process.self_path() ?? ""
     let watch: Option<(str, helm.reload.Stamp)> = if helm.reload.enabled(exe, std.sys.Env.var("HELM_APP_RELOAD") ?? "") && helm.reload.stamp(exe) is .Some(at) { .Some((exe, at)) } else { .None }
-    Desk { paths: paths.clone(), client: helm.client.Client.new(), reload: helm.reload.Reload.new(paths.restore, helm.reload.busy_marker()), exe: watch }
+    Desk { paths: paths.clone(), at: helm.work.Setting.from_env(), client: helm.client.Client.new(), reload: helm.reload.Reload.new(paths.restore, helm.reload.busy_marker()), exe: watch }
 }
 
 /// For the sample: nothing is kept, and its calls answer "not connected".
-pub fn Desk.sample(paths: helm.client.Paths) -> Desk { Desk { paths: helm.client.Paths { acked: "/dev/null", ..paths.clone() }, client: helm.client.Client.new(), reload: helm.reload.Reload.new("", ""), exe: .None } }
+pub fn Desk.sample(paths: helm.client.Paths) -> Desk needs { std.sys.Fs, std.sys.Env, std.sys.Process } { Desk { paths: helm.client.Paths { acked: "/dev/null", ..paths.clone() }, at: helm.work.Setting.from_env(), client: helm.client.Client.new(), reload: helm.reload.Reload.new("", ""), exe: .None } }
 
 /// Every couple of seconds: saves drafts that settled, and looks for a new build. True to relaunch now.
 pub fn Desk.watch(mut d: Desk, a: helm.App) -> bool needs { std.sys.Fs, std.sys.Clock } {
@@ -52,17 +91,31 @@ pub fn Desk.restore(d: Desk, mut a: helm.App) needs { std.sys.Fs } {
     for key in keys { a.feed.acked.insert(key.clone()) }
 }
 
-/// One round after the window's events: takes what helmd said, and does what was asked until nothing is left. True
-/// when the app changed, so the window draws again; `window`: what is left for it.
-pub fn Desk.settle(mut d: Desk, mut a: helm.App, wire: helm.client.Wire, mut window: Vec<Ask>) -> bool needs { std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
-    let changed = false
-    loop {
+pub fn Desk.paths(d: Desk) -> helm.client.Paths { d.paths.clone() }
+
+/// How many messages one round takes at most: a chatty command leaves the window time to draw.
+const ROUND: u64 = 200
+
+/// One round after the window's events: takes what helmd, the commands and the errands said, and does what was asked
+/// until nothing is left. True when the app changed, so the window draws again; `window`: what is left for it.
+pub fn Desk.settle(mut d: Desk, mut a: helm.App, wires: Wires, mut window: Vec<Ask>) -> bool needs { std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let taken: u64 = 0
+    while taken < ROUND {
         for call in std.mem.take(mut a.calls) { d.client.call(call.tag.clone(), call.request.clone()) }
-        for e in std.mem.take(mut a.effects) { d.perform(e, mut window) }
-        for m in std.mem.take(mut d.heard) { helm.update(mut a, m.clone(), helm.time.now_ms()); changed = true }
-        if wire.next(mut d.client) is .Some(m) { helm.update(mut a, .Helmd(m), helm.time.now_ms()); changed = true }
-        else if a.calls.is_empty() && a.effects.is_empty() && d.heard.is_empty() { return changed }
+        for e in std.mem.take(mut a.effects) { d.perform(mut a, e, wires.work, mut window) }
+        let heard = std.mem.take(mut d.heard)
+        while wires.work.next() is .Some(done) { match done { .Said(m) => heard.push(m.clone()), .Env(vars) => d.env = .Some(vars.clone()) } }
+        if d.env is .Some(env) {
+            for (key, spec) in std.mem.take(mut d.waiting) { a.terminals.launch(key, helm.host.Spec { env: env.clone(), ..spec.clone() }) }
+        }
+        if wires.helmd.next(mut d.client) is .Some(m) { heard.push(.Helmd(m)) }
+        if wires.runs.next(mut a.terminals.remotes) is .Some(e) { heard.push(.Terminal(.Heard(e))) }
+        if heard.is_empty() && a.calls.is_empty() && a.effects.is_empty() { break }
+        taken += heard.len()
+        for m in move heard { helm.update(mut a, m, helm.time.now_ms()) }
     }
+    a.terminals.flush()
+    taken > 0
 }
 
 /// Runs a program and forgets it.
@@ -71,34 +124,59 @@ fn start(cmd: std.sys.Command) needs { std.sys.Process } {
     if (try std.sys.spawn_io(cmd, options)) is .Ok(child) { helm.client.disown(move child) }
 }
 
-/// Opens a command helmd recorded, in the user's terminal. The app's own terminals are still to come (`helm.remote`).
-priv fn Desk.begin(d: Desk, s: helm.command.Start) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
-    if s.inline { return .Err("this build has no terminal of its own yet: use Open in terminal") }
-    let terminal = helm.run.opener(std.sys.Env.var("HELM_TERMINAL") ?? "")
-    let report = helm.run.Report { result: s.run.result_dir.clone(), share_output: s.share_output }
-    let wrapper = helm.run.prepare(s.command, s.run.cwd, std.sys.Env.var("HOME") ?? "", s.r#from, .Some(report), std.sys.Env.var("TMPDIR") ?? "/tmp", "${helm.time.now_ms()}") catch { _ => return .Err(helm.run.not_written("no room or no permission")) }
-    start(std.sys.Command { args: helm.run.open_args(terminal, wrapper), ..std.sys.command("/usr/bin/open") })
-    .Ok(())
+/// Runs a script in a terminal of the app's own, once the login shell's environment is there. `result`: where its host
+/// keeps what the run leaves; `folder`: that is a new private folder.
+priv fn Desk.launch(mut d: Desk, key: (str, str), spec: helm.host.Spec, folder: bool) needs { std.sys.Fs } {
+    if folder {
+        let made = try {
+            std.sys.Fs.make_dir_all(std.path.parent(spec.result) ?? "/")?
+            std.sys.Fs.remove_tree(spec.result) ?? ()
+            std.sys.Fs.create_dir_mode(spec.result, 0o700)?
+        }
+        if made is .Err(std.sys.IoError { kind, .. }) {
+            d.heard.push(.Terminal(.Heard(.Failed { key: helm.terminal.wire_key(key), why: "could not make the run's directory: ${kind.message()}" })))
+            return
+        }
+    }
+    d.waiting.push((key.clone(), spec.clone()))
 }
 
-/// Banners need the installed app's own notification centre, and a login its terminal: neither is there yet.
-priv fn Desk.perform(mut d: Desk, e: helm.Effect, mut window: Vec<Ask>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn Desk.perform(mut d: Desk, mut a: helm.App, e: helm.Effect, work: helm.work.Wire, mut window: Vec<Ask>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let (home, temp) = (if d.at.home.is_empty() { "/" } else { d.at.home.clone() }, d.at.temp.clone())
     match e {
         .Open(url) => start(std.sys.Command { args: [url.clone()], ..std.sys.command("/usr/bin/open") })
         .Reveal(path) => start(std.sys.Command { args: ["-R", path.clone()], ..std.sys.command("/usr/bin/open") })
-        .Play { sound, volume } => start(helm.sound.player(sound, volume))
-        .List(dir) => d.heard.push(.Composer(.Listed { dir: dir.clone(), entries: helm.paths.read(dir) }))
-        .ReadDrop(path) => d.heard.push(.Composer(.Dropped(helm.attach.read_drop(path))))
-        .ReadOutput(path) => d.heard.push(.Artifacts(.Read { path: path.clone(), text: helm.artifacts.read_text(path) }))
-        .Start(start) => d.heard.push(.Commands(.Started { how: d.begin(start), start: start.clone() }))
-        .SaveAcked(keys) => std.sys.write_text(d.paths.acked, std.json.encode(keys)) ?? ()
+        .Preview(path) => start(std.sys.Command { args: ["-a", "Preview", path.clone()], ..std.sys.command("/usr/bin/open") })
+        .Play { sound, volume } => if a.sounds.allowed { start(helm.sound.player(sound, volume)) }
+        .List(dir) => work.ask(.List(dir.clone()))
+        .ReadDrop(path) => work.ask(.ReadDrop(path.clone()))
+        .ReadOutput(path) => work.ask(.ReadOutput(path.clone()))
+        .Start(s) => if s.inline {
+            d.launch(s.key, helm.host.Spec { script: s.command.script.clone(), interpreter: s.command.interpreter.clone(), cwd: s.run.cwd.clone(), result: s.run.result_dir.clone(), share_output: s.share_output }, false)
+            d.heard.push(.Commands(.Started { start: s.clone(), how: .Ok(()) }))
+        } else { work.ask(.Open { start: s.clone(), terminal: a.terminal.clone() }) }
+        .RunBlock { command, dir, who } => work.ask(.Block { command: command.clone(), dir: dir.clone(), who: who.clone(), terminal: a.terminal.clone() })
+        .Fix { key, command } => {
+            let result = "$temp/helm-notice-runs/${helm.notice_actions.dir_name(key, helm.time.now_ms())}"
+            d.launch(key, helm.host.Spec { script: command.clone(), interpreter: "zsh", cwd: home, result }, true)
+        }
+        .Login { profile, provider, inline } => if inline {
+            let script = helm.profiles.login_script(d.at.helm, profile, provider)
+            let result = "$temp/helm-profile-login-$profile-${std.sys.Process.pid()}"
+            d.launch(helm.profiles.run_key(profile), helm.host.Spec { script, interpreter: "sh", cwd: home, result }, true)
+        } else { work.ask(.Login { profile: profile.clone(), provider: provider.clone(), terminal: a.terminal.clone() }) }
+        .SaveAcked(keys) => {
+            std.sys.Fs.make_dir_all(std.path.parent(d.paths.acked) ?? "/") ?? ()
+            std.sys.write_text(d.paths.acked, std.json.encode(keys)) ?? ()
+        }
         .Reconnect => d.client.reconnect()
         .StartHelmd => d.client.retry()
-        .Banner(_) | .Login { .. } => {}
+        .Banner(b) => window.push(.Banner(b.clone()))
         .Copy(text) => window.push(.Copy(text.clone()))
         .Focus(field) => window.push(.Focus(field))
         .ScrollToEnd(pane) => window.push(.ScrollToEnd(pane))
         .ScrollTo { pane, key } => window.push(.ScrollTo { pane, key: key.clone() })
+        .KeepPlace => window.push(.KeepPlace)
         .Quit => window.push(.Quit)
     }
 }

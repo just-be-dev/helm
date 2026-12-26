@@ -17,6 +17,8 @@ pub struct With {
     pub pictures: Vec<Picture> = []
     /// The views of its diagrams, by their block. An unlisted one is fitted.
     pub zooms: Vec<(u64, helm.diagram.Zoom)> = []
+    /// Its shell blocks have a Run button.
+    pub runs: bool = false
 }
 
 /// A picture of a document, by its address there, `w` by `h` points.
@@ -49,11 +51,11 @@ pub fn document<M: std.Clone + std.Storable>(
 }
 
 /// What of the selection and the marks is in one block.
-struct Part { selected: (u64, u64), marks: Vec<helm.selection.Mark>, link: str, zoom: helm.diagram.Zoom, picture: Option<Picture> }
+struct Part { selected: (u64, u64), marks: Vec<helm.selection.Mark>, link: str, zoom: helm.diagram.Zoom, picture: Option<Picture>, runs: bool }
 
 fn Part.of(d: helm.doc.Doc, i: u64, sel: helm.selection.Selection, o: With) -> Part {
     let b = d.blocks[i]
-    let out = Part { selected: (0, 0), marks: [], link: "", zoom: o.zoom(i), picture: .None }
+    let out = Part { selected: (0, 0), marks: [], link: "", zoom: o.zoom(i), picture: .None, runs: o.runs }
     if b.kind is .Image { src, .. } { for p in o.pictures { if p.src == src { out.picture = .Some(p.clone()) } } }
     if b.paras.is_empty() { return out }
     let (from, to) = (b.paras[0].from, b.paras[b.paras.len() - 1].to)
@@ -304,7 +306,10 @@ fn inside<M: std.Clone + std.Storable>(mut v: ui.View<M>, d: helm.doc.Doc, b: he
     }
     match b.kind {
         .Code { .. } | .Broken { .. } => {
-            v.row("copy", ui.Box { justify: .End, pad: ui.Insets { left: f.x, top: f.y + 7.0, right: 7.0, bottom: 0.0 }, ..place }) { mut v =>
+            v.row("copy", ui.Box { justify: .End, gap: 2.0, pad: ui.Insets { left: f.x, top: f.y + 7.0, right: 7.0, bottom: 0.0 }, ..place }) { mut v =>
+                if part.runs && b.kind is .Code { lang } && helm.run.command_of(lang, d.text[b.paras[0].from..b.paras[0].to]) is .Some(cmd) {
+                    button(mut v, "run", "Run", Button { kind: .Neutral, icon: .Some(.Triangle), help: "Open in your terminal; it runs when you press Return there", help_side: .AboveEnd }, send(helm.selection.Event { act: .Run(cmd) }))
+                }
                 v.row("b", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ghost(v, ui.Style { radius: 4.0 })) }) { mut v =>
                     v.on_click(send(helm.selection.Event { act: .Copy(d.text[b.paras[0].from..b.paras[0].to].clone()) }))
                     v.describe(0, "Copy code")

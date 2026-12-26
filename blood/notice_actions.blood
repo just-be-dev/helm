@@ -6,7 +6,7 @@
 /// tell, so nothing goes through helmd: the run's result directory is a private temporary one. When the command exits 0
 /// the button turns into "Signed in to …" and, once every action of the notice is done, the notice is marked fixed.
 ///
-/// Ported from `app/src/notice_actions.rs`. Still there: drawing the buttons, starting the run and making its directory.
+/// Ported from `app/src/notice_actions.rs`; `view/command.blood` draws the buttons.
 namespace helm.notice_actions
 
 /// Where an action is.
@@ -52,4 +52,14 @@ fn done_label(a: helm.protocol.DispatchNoticeAction) -> str {
         "transfer" => if a.label == "Accept" { "Accepted" } else { "Dismissed" }
         _ => "${a.label}: done"
     }
+}
+
+/// The button: runs the action's command in a terminal under the notice. A second press while it runs does nothing.
+pub fn run(mut a: helm.App, notice_id: str, action: helm.protocol.DispatchNoticeAction) {
+    let key = run_key(notice_id, action)
+    if state(a.commands.runs, notice_id, action) is .Running | .Done { return }
+    a.terminals.remove(key)
+    a.commands.forget(key)
+    a.commands.runs.insert(key.clone(), helm.command.InlineRun {})
+    a.effect(.Fix { key, command: action.command.clone() })
 }

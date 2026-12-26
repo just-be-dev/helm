@@ -1,0 +1,189 @@
+/// The window: the sidebar, the main pane and the one beside it, with what opens over them last.
+namespace helm.view
+
+/// `cmd` and a letter, as `ui.KeyIn` has them.
+fn letter(c: u8) -> ui.KeyIn { .Char { ch: c.to_u32() } }
+
+pub fn window(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let vp = v.vp()
+    let f = helm.window.fit(s, vp.w)
+    let cmd = ui.Mods { cmd: true }
+    v.key(letter('q'), cmd, .Quit)
+    helm.mac.bind(mut v) { c => .Menu(c) }
+    v.key(letter('.'), cmd, .Session(.Abort))
+    v.key(letter(','), cmd, .Go(.Settings))
+    v.key(letter('b'), ui.Mods { cmd: true, shift: true }, .ToggleSidebar)
+    v.key(letter('s'), ui.Mods { cmd: true, ctrl: true }, .ToggleSidebar)
+    v.key(.Escape, ui.Mods {}, .Escape)
+    v.stack("window", ui.Box { h: .Fill, style: themed(mut v, s.light) }) { mut v =>
+        v.row("page", ui.Box { h: .Fill }) { mut v =>
+            if s.review is .Some(r) && r.full { later(mut v, "review-full", "Review", vp.w, .ClosePanel) }
+            else if s.artifacts.panel is .Some(p) && s.artifacts.full { later(mut v, "artifact-full", p.title(), vp.w, .ClosePanel) }
+            else { panes(s, mut v, vp.w, f) }
+        }
+        if !f.swapped { completions(s, mut v, f) }
+        over_all(s, mut v)
+    }
+}
+
+/// A gap between panes, which drags.
+const GAP_W: f32 = 8.0
+
+fn panes(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, f: helm.fit.Fit) {
+    let side = s.sidebar_open && f.sidebar
+    if side {
+        sidebar(s, mut v, f.left - GAP_W)
+        divider(mut v, "sidebar-edge", "Sidebar width", f.left - GAP_W, |x| .Window(.Sidebar(x + GAP_W)))
+    } else { v.spacer("edge", .Fixed(helm.fit.FRAME), .Fixed(1.0)) }
+    // A thread that fills the main pane keeps a pane beside it only for what was opened from it.
+    let full = s.thread is .Some(t) && t.full
+    let beside = s.review.is_some() || s.artifacts.panel.is_some() || (s.thread.is_some() && !full)
+    if !(beside && f.swapped) {
+        let mw = f.main - (if beside { f.pane - helm.fit.FRAME } else { 0.0 })
+        main_pane(s, mut v, mw, full)
+    }
+    if beside {
+        if f.swapped { detail(s, mut v, w - (if side { f.left } else { helm.fit.FRAME })) } else {
+            divider(mut v, "panel-edge", "Panel width", w - f.pane, |x| .Window(.Panel(w - x)))
+            detail(s, mut v, f.pane - GAP_W)
+        }
+    } else { v.spacer("end", .Fixed(helm.fit.FRAME), .Fixed(1.0)) }
+}
+
+fn detail(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    if s.review.is_some() { later(mut v, "review", "Review", w, .ClosePanel) }
+    else if s.artifacts.panel is .Some(p) { later(mut v, "artifact", p.title(), w, .ClosePanel) }
+    else if s.thread is .Some(t) { thread(s, mut v, t, w) }
+}
+
+/// The card in the middle: a toolbar, and the view under it.
+fn main_pane(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, full: bool) {
+    v.col("main", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.xy(0.0, helm.fit.FRAME) }) { mut v =>
+        let card = v.style(ui.Style { bg: .Some(ink(v, PANEL)), border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0, radius: 10.0, clip_children: true })
+        v.col("card", ui.Box { h: .Fill, style: card }) { mut v =>
+            toolbar(s, mut v, w, full)
+            if full && s.thread is .Some(t) { full_thread(s, mut v, t, w); return }
+            match s.view {
+                .Dispatch => dispatch_pane(s, mut v, w)
+                .Agent(id) => agent_pane(s, mut v, id, w)
+                .AgentSettings(id) => later(mut v, "agent-settings", "${s.agent_name(id)} settings", w, .Go(.Agent(id.clone())))
+                .Settings => later(mut v, "settings", "Settings", w, .Go(.Dispatch))
+                .Costs => later(mut v, "costs", "Costs", w, .Go(.Dispatch))
+                .Characters(id) => later(mut v, "characters", "Characters", w, .Go(.AgentSettings(id.clone())))
+            }
+        }
+    }
+}
+
+/// The toolbar's height: what is over the feed.
+const BAR: f32 = 44.0
+
+fn title(s: helm.App, full: bool) -> str {
+    if full && s.thread is .Some(t) && t.read is .Some(r) { return s.agent_name(r.thread.agent_id) }
+    match s.view {
+        .Dispatch => "Admiral"
+        .Agent(id) | .AgentSettings(id) => s.agent_name(id)
+        .Characters(id) => "${s.agent_name(id)} · Characters"
+        .Settings => "Settings"
+        .Costs => "Costs"
+    }
+}
+
+fn toolbar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, full: bool) {
+    let quiet = Button { kind: .GhostMuted, size: .Regular, help_side: .BelowEnd }
+    v.row("bar", ui.Box { h: .Fixed(BAR), align: .Center, pad: ui.Insets.xy(12.0, 0.0), gap: 4.0 }) { mut v =>
+        // Clear of the window's own buttons while there is no sidebar under them.
+        v.row("lead", ui.Box { w: .Fixed(100.0), justify: .End }) { mut v =>
+            if !s.sidebar_open { icon_button(mut v, "sidebar", .Panel, "Show sidebar", Button { help_side: .Below, ..quiet.clone() }, .ToggleSidebar) }
+        }
+        v.space()
+        let _ = tag(mut v, "title", title(s, full), w - 240.0, UI_STRONG, TEXT)
+        v.space()
+        v.row("trail", ui.Box { w: .Fixed(100.0), justify: .End, gap: 4.0 }) { mut v =>
+            if s.view == .Dispatch && !full {
+                if s.session.host.busy { icon_button(mut v, "stop", .Stop, "Stop the Admiral's run", quiet.clone(), .Session(.Abort)) }
+                let on = s.feed.transcript
+                icon_button(mut v, "view", .Conversation, if on { "Feed view" } else { "Transcript view" }, Button { kind: if on { .Ghost } else { .GhostMuted }, ..quiet.clone() }, .Feed(.Transcript(!on)))
+            }
+            // Annotate UI (`helm.annotate`) goes here.
+        }
+    }
+}
+
+/// Where a page goes that is still to be drawn: its name, and the way out.
+fn later(mut v: ui.View<helm.Msg>, key: str, name: str, w: f32, move close: helm.Msg) {
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v =>
+            let _ = tag(mut v, "title", name, w - 80.0, UI_STRONG, TEXT)
+            v.space()
+            icon_button(mut v, "close", .Close, "Close", Button { kind: .GhostMuted }, close)
+        }
+        let _ = tag(mut v, "t", "Not in this build yet.", w - 40.0, UI, BODY)
+    }
+}
+
+/// The Orchestrator, or an agent's page: what scrolls, then what is pinned over the composer.
+const DISPATCH_HINT: str = "Message Helm — @agent to address one, / for commands"
+
+fn dispatch_pane(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    if s.feed.transcript { transcript(s, mut v, w) } else { feed(s, mut v, w) }
+    v.col("pinned", ui.Box { w: .Fixed(w), pad: ui.Insets { left: 20.0, right: 20.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let inner = w - 40.0
+        new_activity(s, mut v, inner)
+        strips(s, mut v, inner)
+        needs(s, mut v, inner)
+        quiet_line(s, mut v, inner)
+        running(s, mut v, inner)
+    }
+    composer(s, mut v, w, DISPATCH_HINT)
+}
+
+/// Everything over the page. The last one drawn is on top.
+fn over_all(s: helm.App, mut v: ui.View<helm.Msg>) {
+    quote(s, mut v)
+    menus(s, mut v)
+    usage_card(s, mut v)
+    peek(s, mut v)
+    sheets(s, mut v)
+    lightbox(s, mut v)
+}
+
+/// The menu that is open, at what opened it.
+fn menus(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let .Some(open) = s.window.menu else { return }
+    let items = [i.0.clone() for i in helm.window.menu_items(s, open.menu)]
+    let which = open.menu.clone()
+    menu(mut v, "menu", open.popup, items, if which is .Delivery(_) { 300.0 } else { 220.0 }, |move m| .Window(.Menu { menu: which.clone(), msg: m }))
+}
+
+/// Where a field is, for `Cmds.focus`.
+pub fn field_id(s: helm.App, f: helm.Field) -> ui.Id {
+    match f {
+        .Composer => card_id().child("composer").child("box").child(DRAFT_KEY)
+        .Thread => thread_id(s).child("say").child("column").child("at").child("box").child(DRAFT_KEY)
+        .Purpose => agent_row_id().child("head").child("purpose").child("text")
+        .Need => popup_id("need").child("text")
+        .Dialog => popup_id("dialog").child("text")
+        .Reason => popup_id("plan").child("text")
+        .Note => popup_id("quote").child("in").child("text")
+        .Outcome => form_id(s, s.tasks.done)
+        .Changes => form_id(s, s.tasks.changes)
+    }
+}
+
+fn card_id() -> ui.Id { ui.key("window").child("page").child("main").child("card") }
+fn thread_id(s: helm.App) -> ui.Id { if s.thread is .Some(t) && t.full { card_id().child("thread") } else { ui.key("window").child("page").child("thread") } }
+fn agent_row_id() -> ui.Id { card_id().child("page").child("list").child("column").child("body") }
+
+/// The form of a task: in its sheet, or under its row on the agent's page.
+fn form_id(s: helm.App, place: Option<helm.tasks.Place>) -> ui.Id {
+    let .Some(p) = place else { return ui.key("nowhere") }
+    if s.tasks.sheet.is_some() { return popup_id("task").child("form").child("text") }
+    let group = agent_row_id().child("tasks")
+    for g in helm.tasks.groups(s.tasks.of(p.agent_id), true) { if g.rows.any({ r => r.info.task.id == p.task_id }) { group = group.child(g.name) } }
+    group.child(p.task_id).child("form").child("text")
+}
+
+/// What scrolls in a pane, for [Tail], and a row in it.
+pub fn scroll_id(s: helm.App, p: helm.Pane) -> ui.Id { match p { .Feed => card_id().child("items"), .Thread => thread_id(s).child("log") } }
+pub fn row_id(s: helm.App, p: helm.Pane, key: str) -> ui.Id { scroll_id(s, p).child("list").child("column").child("rows").child(key) }

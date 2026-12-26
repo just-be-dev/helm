@@ -1,0 +1,40 @@
+/// Where the app's own files are: in its bundle (`Helm Blood.app/Contents/Resources`, made by
+/// `scripts/blood-bundle.sh`), else in the checkout it was built in.
+namespace helm.bundle
+
+pub struct Files {
+    /// Holds `fonts/` and `sample/`.
+    pub root: str
+    /// The folder with the built-in sounds.
+    pub sounds: str
+    /// In a bundle, so nobody sees its error output (`helm.crash_log`).
+    pub bundled: bool
+    /// The commit it was built from, when the bundle says.
+    pub commit: str = ""
+}
+
+/// `Contents/Resources` of the bundle that `exe` runs from.
+fn resources(exe: str) -> Option<str> { if (try exe.split_once("/Contents/MacOS/")) is .Ok(p) { .Some("${p.before}/Contents/Resources") } else { .None } }
+
+pub fn Files.find() -> Files needs { std.sys.Fs, std.sys.Process } {
+    let exe = std.sys.Process.self_path() ?? ""
+    if resources(exe) is .Some(dir) { return Files { root: dir.clone(), sounds: "$dir/sounds", bundled: true, commit: (std.sys.Fs.read_text("$dir/commit") ?? "").trim() } }
+    // `blood/out/helm`, or a program built elsewhere and run in `blood/`.
+    let root = "."
+    if checkout() is .Some(dir) { root = "$dir/blood" }
+    Files { root, sounds: "$root/../app/assets/sounds", bundled: false }
+}
+
+/// The checkout of Helm this program was built in: the bundle keeps its path in `checkout`.
+pub fn checkout() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let dir = std.sys.Process.self_path() ?? ""
+    if resources(dir) is .Some(files) {
+        let kept = (std.sys.Fs.read_text("$files/checkout") ?? "").trim()
+        return if std.sys.Fs.exists("$kept/bin/helm") ?? false { .Some(kept) } else { .None }
+    }
+    while (try std.path.parent(dir)) is .Ok(up) {
+        dir = up
+        if (std.sys.Fs.exists("$dir/bin/helm") ?? false) && (std.sys.Fs.exists("$dir/src/daemon") ?? false) { return .Some(dir) }
+    }
+    .None
+}

@@ -547,7 +547,10 @@ priv fn said(d: Decisions, b: helm.protocol.DecisionBlock, a: helm.protocol.Deci
 
 pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
-        .Ask { agent, id, title, version } => a.cancel_plan = .Some(CancelPlan { agent_id: agent, id, title, version })
+        .Ask { agent, id, title, version } => {
+            a.cancel_plan = .Some(CancelPlan { agent_id: agent, id, title, version })
+            a.effect(.Focus(.Reason))
+        }
         .Reason(text) => helm.change(mut a.cancel_plan) { mut c => c.reason = text.clone() }
         .Send => {
             let .Some(c) = a.cancel_plan.take() else { return }

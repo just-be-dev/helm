@@ -1,6 +1,6 @@
 /// Crash reports: what a crash leaves behind, and offering it to the Helm agent on the next launch.
 ///
-/// **A crash file** (`$HELM_HOME/run/crashes/<time>-<pid>.json`, [CrashFile]) has the message and
+/// **A crash file** (`$HELM_HOME/run/blood-app/crashes/<time>-<pid>.json`, [CrashFile]) has the message and
 /// location, a backtrace, the app's commit, the view and window size, and the last
 /// [TRAIL_LEN] UI actions ([Trail]): a thread opened, every mouse press (named by its element once
 /// that is known), and each change of view.
@@ -14,9 +14,9 @@
 /// on their own once helmd is connected. One click is the default because a crash file holds UI
 /// text (labels of what was clicked) and the user may not want an agent spending on every crash.
 ///
-/// Ported from `app/src/crash.rs`. Still there: capture. The Rust app writes the file from a panic
-/// hook; a Blood program that traps ends without running any more of its own code, so this app needs
-/// another way to leave one ([write_new] writes it). The files read here are the Rust app's.
+/// Ported from `app/src/crash.rs`. Still there: the strip, which isn't drawn yet, and mouse presses in the trail. The
+/// Rust app writes the file from a panic hook; `helm.crash_log` says how this one leaves one. The message names this
+/// app: a trap of the Blood one, to fix in `blood/`.
 namespace helm.crash
 
 /// UI actions kept for the crash file.
@@ -155,8 +155,8 @@ pub fn app_frames(backtrace: str) -> str {
 /// The message to the Helm agent: what crashed, where, and what the user was doing.
 pub fn message(crashes: Vec<Report>) -> str {
     let n = crashes.len()
-    let out = if n == 1 { "Helm.app crashed (a Rust panic). Find the root cause and fix it in app/, with a regression test that reproduces it. The crash report, captured by the app:\n" }
-        else { "Helm.app crashed (Rust panics). Find the root cause of each and fix it in app/, with a regression test that reproduces it. The crash reports, captured by the app, newest first:\n" }
+    let out = if n == 1 { "Helm Blood.app crashed (a Blood trap). Find the root cause and fix it in blood/, with a regression test that reproduces it. The crash report, captured by the app:\n" }
+        else { "Helm Blood.app crashed (Blood traps). Find the root cause of each and fix it in blood/, with a regression test that reproduces it. The crash reports, captured by the app, newest first:\n" }
     for i in 0..n {
         let (path, f) = (crashes[i].path.clone(), crashes[i].file.clone())
         if n > 1 { out.push("\n## Crash ${i + 1} of $n\n") }
@@ -181,7 +181,7 @@ pub fn message(crashes: Vec<Report>) -> str {
 // ------------------------------------------------------------------ in the app
 
 pub struct Crashes {
-    /// `$HELM_HOME/run/crashes`.
+    /// `$HELM_HOME/run/blood-app/crashes`.
     pub dir: str = ""
     /// Not yet sent or dismissed, newest first.
     pub pending: Vec<Report> = []

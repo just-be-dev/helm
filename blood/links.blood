@@ -127,3 +127,13 @@ priv fn trimmed(url: str) -> u64 {
     }
     n
 }
+
+/// The address of an artifact in the app.
+pub fn artifact_url(t: Artifact) -> str { "helm://artifact/${t.agent_id}/${t.id}${if t.version is .Some(v) { "?v=$v" } else { "" }}" }
+
+/// "x.dev" of "https://x.dev/a?b": what a link's hint says.
+pub fn host(url: str) -> str {
+    let rest = if (try url.find("://")) is .Ok(at) { url[at + 3..].clone() } else { url.clone() }
+    for i in 0..rest.len() { if rest.byte(i) is '/' | '?' | '#' { return rest[0..i].clone() } }
+    rest
+}

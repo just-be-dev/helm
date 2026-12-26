@@ -34,6 +34,8 @@ pub fn Need.key(n: Need) -> str { key(n.agent_id, n.item_id) }
 pub struct Lineup {
     /// The "Visitors on screen" setting.
     pub on: bool = true
+    /// Made-up needs are shown (`stage.demo`), and helmd's are left out.
+    pub demo: bool = false
     primed: bool = false
     seen: Set<str> = []
     /// Arrived, waiting for the debounce or for Helm to leave the front: the item, when it arrived.

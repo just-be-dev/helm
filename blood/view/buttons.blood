@@ -136,10 +136,13 @@ priv const REST: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { d
 /// it, painted rather than laid out so that it moves nothing. Call it last in the stack.
 pub fn help<M>(mut v: ui.View<M>, text: str, side: Side) {
     if text.is_empty() { return }
-    let id = v.scope_id().child("action")
-    if !v.is_hovered(id) { return }
-    if v.spring("rest", 1.0, REST) < 0.95 { return }
-    help_box(mut v, text, side, 20.0)
+    if rested(mut v, v.scope_id().child("action")) { help_box(mut v, text, side, 20.0) }
+}
+
+/// Whether the pointer has rested on `id` for a while. Ask in every draw: a spring starts where it is first asked to be.
+pub fn rested<M>(mut v: ui.View<M>, id: ui.Id) -> bool {
+    let on = v.hover_within(id)
+    v.spring("rest", if on { 1.0 } else { 0.0 }, REST) >= 0.95 && on
 }
 
 /// The box itself, for a control `h` high.

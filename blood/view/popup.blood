@@ -4,7 +4,7 @@
 namespace helm.view
 
 /// Something open at a place in the window: the control it belongs to, or a point.
-pub struct Popup {
+@derive(Eq) pub struct Popup {
     at: ui.Rect
     /// The row the arrow keys are on.
     hi: u64 = 0
@@ -13,6 +13,11 @@ pub struct Popup {
 }
 
 @derive(Eq) pub enum PopupMsg { Open(ui.Rect), Hi(u64), Query(str), Pick(u64), Close }
+
+impl std.Show for Popup { fn show(p: Popup, mut s: str) { s.push("Popup ${p.hi} ${p.query}") } }
+impl std.Show for PopupMsg {
+    fn show(m: PopupMsg, mut s: str) { s.push(match m { .Open(_) => "Open", .Hi(i) => "Hi $i", .Query(q) => "Query $q", .Pick(i) => "Pick $i", .Close => "Close" }) }
+}
 
 /// What a popup does with a message; the row picked, if that was it. A list that can be searched wants
 /// the focus in its field after `.Open`: `cmds.focus(popup_id(key).child("search"))`, `key` as it is drawn.

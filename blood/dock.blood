@@ -11,7 +11,7 @@
 /// relaunch is listed again; helmd marks a run whose process died `lost` or gives it an exit, so a stale "running" does
 /// not stay. Inline runs the app holds whose item helmd already resolved stay for their beat.
 ///
-/// Ported from `app/src/dock.rs`. Still there: drawing the rows, and focus (a shown terminal takes the keyboard).
+/// Ported from `app/src/dock.rs`; `view/dock.blood` draws the rows.
 namespace helm.dock
 
 /// The tallest a shown terminal gets in the dock; a taller screen scrolls inside.

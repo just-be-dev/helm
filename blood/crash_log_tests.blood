@@ -1,0 +1,20 @@
+namespace helm.crash_log_tests
+
+const LOG: str = "helm run {\"version\":1,\"pid\":7,\"commit\":\"abc1234\",\"window\":[1440,900]}
+helm crumb {\"at\":\"2026-12-26T10:00:00.000Z\",\"what\":\"view Orchestrator (feed)\"}
+2026-12-26 10:00:01 Helm Blood[7] something AppKit says
+helm crumb {\"at\":\"2026-12-26T10:00:02.000Z\",\"what\":\"view agent ops · thread helm-76\"}
+"
+
+test "a log that ends in a trap becomes a crash file with its breadcrumbs" {
+    let Option.Some(f) = helm.crash_log.read("${LOG}blood trap: bounds_check in helm:helm.view.feed at view/feed.blood:12\nbacktrace:\n  #0 0x1\n", 1_798_279_203_000) else { assert false; return }
+    assert f.message == "bounds_check in helm:helm.view.feed" && f.location == .Some("view/feed.blood:12") && f.backtrace == "backtrace:\n  #0 0x1\n"
+    std.test.assert_eq("when", f.at, "2026-12-26T10:00:03.000Z")
+    assert f.pid == 7 && f.commit == "abc1234" && f.view == "agent ops · thread helm-76"
+    assert [c.what.clone() for c in f.trail] == ["view Orchestrator (feed)", "view agent ops · thread helm-76"]
+}
+
+test "a run that was killed, or whose log isn't there, is no crash" {
+    assert helm.crash_log.read(LOG, 0) is .None && helm.crash_log.read("", 0) is .None
+    assert helm.crash_log.read("blood trap: of another program", 0) is .None
+}

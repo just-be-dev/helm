@@ -12,7 +12,7 @@
 /// hover card and the Costs view carry every profile. The allowance comes from `usage.limits`
 /// (cached 60 s in helmd), read on connect, after a turn finishes and every `POLL_MS`.
 ///
-/// Ported from `app/src/allowance.rs`. Its bar, footer and hover card are drawn by the view, in
+/// Ported from `app/src/allowance.rs`. `view/usage.blood` draws its bar, footer and hover card, in
 /// the colours `Level` and the palette slots (`hue`) name.
 namespace helm.allowance
 

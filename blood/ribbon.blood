@@ -6,7 +6,7 @@
 /// Severity, most first: helmd older than the app (red), helmd offline (red), login expired (amber),
 /// restart pending (accent), update ready (accent).
 ///
-/// Ported from `app/src/ribbon.rs`: the tab is still to be drawn. "Open log" opens `log_path`.
+/// Ported from `app/src/ribbon.rs`; `view/sidebar.blood` draws it. "Open log" opens `log_path`.
 namespace helm.ribbon
 
 /// What the daemon is told when "Restart now" is pressed.
@@ -163,4 +163,27 @@ pub fn restart_now() -> helm.request.Request { .new("daemon.restart", [("reason"
 pub fn log_path(f: Facts, user_home: str) -> str {
     let home = if f.daemon is .Some(d) { d.home.clone() } else { "" }
     "${if home.is_empty() { "$user_home/.helm" } else { home }}/run/helmd.log"
+}
+
+// ---------------------------------------------------------------- in the app
+
+pub fn facts(a: helm.App) -> Facts {
+    let daemon: Option<helm.protocol.DaemonInfo> = if a.link is .Connected(d) { .Some(d.clone()) } else { .None }
+    if a.status is .Some(s) {
+        let d = s.daemon
+        daemon = .Some(helm.protocol.DaemonInfo {
+            pid: d.pid, version: d.version, started_at: d.started_at, home: d.home, socket: d.socket, pending_restart: d.pending_restart, resuming: d.resuming
+            live_reload: d.live_reload, network: d.network
+        })
+    }
+    Facts {
+        helmd_older: a.session.error == helm.HELMD_OLDER, daemon, checking: a.retry.checking, profiles: a.profiles.all()
+        link: match a.link {
+            .Connecting { detail } => .Connecting(detail.clone())
+            .Connected(_) => .Connected
+            .Stopped => .Stopped
+            .Failed { command, error } => .Failed { command: command.clone(), error: error.clone() }
+        }
+        network_note: if a.retry.current(a.offline()) is .Some(note) { .Some(note.text) } else { .None }
+    }
 }

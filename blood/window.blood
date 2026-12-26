@@ -1,0 +1,227 @@
+/// What the window keeps for itself, and helmd never hears of: its panes' widths, the caret and undo of its text areas,
+/// and the menu that is open.
+///
+/// A text being typed belongs to its area's module (`App.composer.draft`, `App.need`, …). An `Area` here is that text
+/// on screen: what is typed goes to the module (`typed`), and after every update `sync` puts what the module changed
+/// back into the area.
+///
+/// Ported from `app/src/menus.rs` and the pane states of `state.rs`.
+namespace helm.window
+
+/// How wide the side panes may be drawn.
+pub const SIDEBAR: (f32, f32) = (200.0, 420.0)
+pub const PANEL: (f32, f32) = (300.0, 720.0)
+
+pub struct Window {
+    pub sidebar: f32 = 272.0
+    pub panel: f32 = 420.0
+    /// By `at`.
+    areas: Vec<helm.view.Area> = areas()
+    /// The thread the thread composer's area is of: another one starts a new undo history.
+    thread: str = ""
+    /// The comment typed on a selected passage (`helm.quote`).
+    pub note: str = ""
+    pub menu: Option<Open> = .None
+    /// The sidebar's agent list is folded away.
+    pub agents_folded: bool = false
+    /// The usage meter, while the pointer is on it.
+    pub usage_over: Option<helm.view.Popup> = .None
+    pub ribbon_open: bool = false
+    /// The icon whose pictures `App.peek` shows.
+    pub peek_at: ui.Rect = ui.Rect.zero()
+    /// The picture open over the window.
+    pub viewing: Option<helm.media.Viewing> = .None
+}
+
+/// An open menu, and where.
+@derive(Eq, Show) pub struct Open { pub menu: Menu, pub popup: helm.view.Popup }
+
+@derive(Eq, Show) pub enum Menu {
+    /// Right clicks in the sidebar: on Admiral, an agent, and the agents' heading.
+    Admiral
+    Agent(str)
+    Agents
+    /// The sort button.
+    Sort
+    /// How a message reaches a run (`helm.steer`), by composer target.
+    Delivery(str)
+}
+
+@derive(Eq, Show) pub enum Msg {
+    /// A divider dragged: the pane's new width.
+    Sidebar(f32)
+    Panel(f32)
+    Area { field: helm.Field, msg: helm.view.AreaMsg }
+    Menu { menu: Menu, msg: helm.view.PopupMsg }
+    FoldAgents
+    Usage(Option<helm.view.Popup>)
+    /// The connection ribbon, opened or closed.
+    Ribbon
+    /// A picture, over the window; a double click shows it at its own size, or fits it again.
+    View(helm.media.Viewing)
+    Zoom
+    CloseView
+}
+
+const FIELDS: [helm.Field; 9] = [.Composer, .Thread, .Need, .Dialog, .Outcome, .Changes, .Purpose, .Note, .Reason]
+
+fn areas() -> Vec<helm.view.Area> { [helm.view.Area.of("") for _f in FIELDS] }
+
+fn at(f: helm.Field) -> u64 { FIELDS.find_index({ x => x == f }) ?? 0 }
+
+pub fn Window.area(w: Window, f: helm.Field) -> view helm.view.Area { w.areas[at(f)] }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Sidebar(w) => a.window.sidebar = std.num.clamp(w, SIDEBAR.0, SIDEBAR.1)
+        .Panel(w) => a.window.panel = std.num.clamp(w, PANEL.0, PANEL.1)
+        .Area { field, msg } => {
+            let sends = a.window.areas[at(field)].on(msg)
+            typed(mut a, field)
+            if sends { send(mut a, field) }
+        }
+        .Menu { menu, msg } => {
+            let slot: Option<helm.view.Popup> = if a.window.menu.take() is .Some(o) && o.menu == menu { .Some(o.popup) } else { .None }
+            let items = menu_items(a, menu)
+            let picked = helm.view.popup_on(mut slot, msg)
+            if slot is .Some(popup) && !items.is_empty() { a.window.menu = .Some(Open { menu: menu.clone(), popup }) }
+            if picked is .Some(i) && i < items.len() { helm.update(mut a, items[i].1.clone(), a.now) }
+        }
+        .FoldAgents => a.window.agents_folded = !a.window.agents_folded
+        .Usage(over) => a.window.usage_over = over
+        .Ribbon => a.window.ribbon_open = !a.window.ribbon_open
+        .View(x) => { a.peek.close(); a.window.viewing = .Some(x) }
+        .Zoom => helm.change(mut a.window.viewing) { mut x => x.full = !x.full }
+        .CloseView => a.window.viewing = .None
+    }
+}
+
+// ---------------------------------------------------------------- the panes
+
+/// A detail pane is drawn beside the main pane, or in its place: anything on the right but a thread that fills the main
+/// pane itself.
+fn beside(a: helm.App) -> bool { a.artifacts.panel.is_some() || a.review.is_some() || (a.thread is .Some(t) && !t.full) }
+
+pub fn fit(a: helm.App, w: f32) -> helm.fit.Fit { helm.fit.fit(w, if a.sidebar_open { .Some(a.window.sidebar) } else { .None }, a.window.panel, beside(a)) }
+
+// ---------------------------------------------------------------- the text areas
+
+/// The text a field is of; none while it isn't there.
+fn text_of(a: helm.App, f: helm.Field) -> Option<str> {
+    match f {
+        .Composer => .Some(a.composer.draft.text.clone())
+        .Thread => if a.thread is .Some(t) { .Some(a.compose.drafts.lookup(t.id) ?? "") } else { .None }
+        .Need => if a.need is .Some(p) && !p.quiet { .Some(p.text.clone()) } else { .None }
+        .Dialog => if a.session.host.dialogs.is_empty() { .None } else { .Some(a.session.dialog_text.clone()) }
+        .Outcome => if a.tasks.done.is_some() { .Some(a.tasks.outcome.clone()) } else { .None }
+        .Changes => if a.tasks.changes.is_some() { .Some(a.tasks.changes_text.clone()) } else { .None }
+        .Purpose => if a.purpose is .Some(e) { .Some(e.text.clone()) } else { .None }
+        .Note => if a.quote.note.is_some() { .Some(a.window.note.clone()) } else { .None }
+        .Reason => if a.cancel_plan is .Some(c) { .Some(c.reason.clone()) } else { .None }
+    }
+}
+
+/// Takes what is in a field's area as its text.
+fn typed(mut a: helm.App, f: helm.Field) {
+    let area = a.window.area(f)
+    let (text, anchor, focus) = (area.text(), area.anchor(), area.caret())
+    if f == .Composer {
+        let d = a.composer.draft
+        if d.text != text || d.anchor != anchor || d.focus != focus { helm.composer.on(mut a, .Edit(helm.composer.Draft { text, anchor, focus })) }
+        return
+    }
+    if text_of(a, f) == .Some(text.clone()) { return }
+    match f {
+        .Composer => {}
+        .Thread => helm.thread_compose.on(mut a, .Type(text))
+        .Need => helm.needs.on(mut a, .Type(text))
+        .Dialog => helm.session.on(mut a, .TypeDialog(text))
+        .Outcome => helm.tasks.on(mut a, .Outcome(text))
+        .Changes => helm.tasks.on(mut a, .ChangesText(text))
+        .Purpose => helm.purpose.on(mut a, .Type(text))
+        .Note => a.window.note = text
+        .Reason => helm.decide.on(mut a, .Reason(text))
+    }
+}
+
+/// Return, or ⌘Return, in a field.
+fn send(mut a: helm.App, f: helm.Field) {
+    match f {
+        .Composer => helm.composer.on(mut a, .Send)
+        .Thread => helm.thread_compose.on(mut a, .Send { steer: false })
+        .Need => helm.needs.on(mut a, .Send)
+        .Dialog => if a.session.host.dialogs.get_cloned(0) is .Some(d) { helm.session.on(mut a, .Answer { dialog: d.id.clone(), value: .Some(a.session.dialog_text.clone()) }) }
+        .Outcome => if a.tasks.done is .Some(p) { helm.tasks.on(mut a, .Act { agent: p.agent_id.clone(), task: p.task_id.clone(), action: .Done }) }
+        .Changes => if a.tasks.changes is .Some(p) { helm.tasks.on(mut a, .Act { agent: p.agent_id.clone(), task: p.task_id.clone(), action: .Changes }) }
+        .Purpose => helm.purpose.on(mut a, .Save)
+        .Note => helm.quote.on(mut a, .Add(a.window.note.clone()))
+        .Reason => helm.decide.on(mut a, .Send)
+    }
+}
+
+/// Shows in each area what its text is now, after an update that changed it from elsewhere.
+pub fn sync(mut a: helm.App) {
+    if a.quote.note.is_none() { a.window.note = "" }
+    let thread = if a.thread is .Some(t) { t.id.clone() } else { "" }
+    for i in 0..FIELDS.len {
+        let text = text_of(a, FIELDS[i]) ?? ""
+        let other = FIELDS[i] == .Thread && thread != a.window.thread
+        if other { a.window.areas[i].begin(text) } else if a.window.areas[i].text() != text { a.window.areas[i].set(text) }
+    }
+    a.window.thread = thread
+    let d = a.composer.draft.clone()
+    a.window.areas[0].select(d.anchor, d.focus)
+}
+
+/// Does the copies and pastes that keys asked for in the areas, on the window `host`. Files and pictures on the
+/// clipboard go to the composer as attachments.
+pub fn clipboard(mut a: helm.App, host: u64) -> bool needs { ui.WindowHost, ui.desktop.Host } {
+    let did = false
+    for f in FIELDS {
+        if a.window.area(f).clip == .None { continue }
+        did = true
+        if f == .Composer && a.window.area(f).clip == .Paste && attached(mut a, host) { a.window.areas[at(f)].clip = .None; continue }
+        a.window.areas[at(f)].clipboard(host)
+        typed(mut a, f)
+    }
+    did
+}
+
+/// Image files copied in Finder, or a picture with no text beside it.
+fn attached(mut a: helm.App, host: u64) -> bool needs { ui.WindowHost, ui.desktop.Host } {
+    let files = [f.clone() for f in ui.desktop.clipboard_read_files() ?? [] if helm.attach.is_image(f)]
+    if !files.is_empty() { helm.composer.on(mut a, .Drop(files)); return true }
+    if (ui.engine.host_clipboard_read(host) ?? "").trim().is_empty() && helm.mac.copied_picture() is .Some(png) { helm.composer.on(mut a, .PasteImage(png)); return true }
+    false
+}
+
+// ---------------------------------------------------------------- the menus
+
+/// A menu's rows, and what each one does. Empty when there is nothing to offer.
+pub fn menu_items(a: helm.App, menu: Menu) -> Vec<(helm.view.Item, helm.Msg)> {
+    let up = a.connected()
+    match menu {
+        .Admiral => [(row("Open"), .Go(.Dispatch)), (row("Message…"), .Message(.Dispatch)), (helm.view.Item { line: true, ..row("Costs") }, .Go(.Costs))]
+        .Agent(id) => {
+            if !(a.digest(id) is .Some(d) && d.state != "archived") { return [] }
+            [
+                (row("Open"), .Go(.Agent(id.clone()))), (row("Message…"), .Message(.Agent(id.clone()))), (row("Settings"), .Go(.AgentSettings(id.clone())))
+                (helm.view.Item { line: true, disabled: !up && drive(a, id).is_none(), ..row("Open Drive in Finder") }, .Drive(id.clone())), (row("Copy captain id"), .CopyId(id.clone()))
+                (helm.view.Item { line: true, disabled: !up, ..row("Archive captain…") }, .Archive(.Ask(id.clone())))
+            ]
+        }
+        .Agents => {
+            let out = [(helm.view.Item { disabled: !up, ..row("Restore ${c.name}") }, helm.Msg.Archive(.Restore(c.id.clone()))) for c in helm.archive.archived(a)]
+            if out.is_empty() { [(helm.view.Item { disabled: true, ..row("No archived captains") }, .Woken)] } else { out }
+        }
+        .Sort => [(helm.view.Item { checked: a.order.recent, ..row("Recent activity") }, .SortAgents { recent: true }), (helm.view.Item { checked: !a.order.recent, ..row("Name") }, .SortAgents { recent: false })]
+        .Delivery(target) => [
+            (helm.view.Item { detail: m.hint(), checked: a.steer.mode(target) == m, ..row(m.label()) }, helm.Msg.Steer(.Pick { target: target.clone(), mode: m })) for m in helm.steer.MODES
+        ]
+    }
+}
+
+fn row(label: str) -> helm.view.Item { helm.view.Item { label: label.clone() } }
+
+/// The agent's Drive, once `agent.get` was read.
+pub fn drive(a: helm.App, id: str) -> Option<str> { if a.agents.get_view(id) is .Some(got) { helm.text.said(.Some(got.drive_path.clone())) } else { .None } }

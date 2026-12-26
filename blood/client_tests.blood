@@ -13,10 +13,11 @@ test "when helmd is started" {
     let timed_out = helm.client.Down { started_ago: .Some(16_000), ..down }
     let later = helm.client.Down { ever_connected: true, ..down }
     let cases: Vec<(str, helm.client.Down, helm.client.Next)> = [
-        ("a launch without helmd starts it at once", down, .Start)
+        ("a launch without helmd says so, and leaves starting it to the user", down, .NotRunning)
         ("the stopped marker never starts", helm.client.Down { stopped: true, retry: true, ..down }, .Wait)
         ("a later disconnect waits", helm.client.Down { down_for: 3000, ..later }, .Wait)
-        ("then starts", helm.client.Down { down_for: 11_000, ..later }, .Start)
+        ("then says so", helm.client.Down { down_for: 11_000, ..later }, .NotRunning)
+        ("which Retry starts", helm.client.Down { failed: true, retry: true, ..down }, .Start)
         ("a live pid means wait", helm.client.Down { helmd_alive: true, down_for: 60_000, ..later }, .Wait)
         ("also at launch", helm.client.Down { helmd_alive: true, ..down }, .Wait)
         ("one start", started, .Wait)
@@ -30,6 +31,8 @@ test "when helmd is started" {
 test "helmd's paths follow HELM_HOME and HELM_SOCKET" {
     provide { std.sys.Env.Test } {
         std.sys.Env.Test.set("HOME", "/Users/me")
+        // The Rust app has `run/app-restore.json` and its like: two apps at once keep apart.
+        assert helm.client.Paths.from_env().restore == "/Users/me/.helm/run/blood-app/restore.json"
         assert helm.client.Paths.from_env().socket == "/Users/me/.helm/run/helm.sock"
         std.sys.Env.Test.set("HELM_HOME", "/h")
         let p = helm.client.Paths.from_env()
@@ -246,6 +249,9 @@ test "helmd stopped on purpose, a start that fails, and Retry" {
                 assert wait(wire, mut c) == .Link(.Stopped)
                 std.sys.Fs.remove(paths.stopped)?
                 let failed: helm.client.Message<str> = .Link(.Failed { command: "$bin daemon start", error: "exited with exit status: 3: no node" })
+                assert wait(wire, mut c) == .Link(.Failed { command: "$bin daemon start", error: "helmd is not running" })
+                assert !(std.sys.Fs.exists(dir.join("runs")?)?)
+                c.retry()
                 assert wait(wire, mut c) == connecting("Starting helmd…")
                 assert wait(wire, mut c) == failed
                 c.retry()

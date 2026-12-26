@@ -12,8 +12,7 @@
 /// More comments append (`append`). Comments for several agents each start with their own `@agent`
 /// line, which the router splits into one message per agent (`splitByMentions`).
 ///
-/// Ported from `app/src/quote.rs`: the button and the box, and placing them by the selection, are
-/// still to be drawn.
+/// Ported from `app/src/quote.rs`; `view/quote.blood` draws it.
 namespace helm.quote
 
 /// The feed card the next message replies to (`dispatch.send`'s `replyTo`).
@@ -205,7 +204,7 @@ pub fn Quote.add(mut q: Quote, comment: str, draft: Draft, handle: str -> str, r
 pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
         .Select { source, to, text, dragging } => a.quote.select(source, to, text, dragging)
-        .Start => { let _ = a.quote.start() }
+        .Start => if a.quote.start() { a.effect(.Focus(.Note)) }
         .Close => { let _ = a.quote.close() }
         .Add(comment) => add(mut a, comment)
     }
@@ -233,4 +232,43 @@ fn add(mut a: helm.App, comment: str) {
         a.composer.reply = new.reply.clone()
         a.effect(.Focus(.Composer))
     }
+}
+
+// ---------------------------------------------------------------- what is selected
+
+/// Whom a comment on a text on screen goes to, by its document (`helm.documents`); none for one that takes none.
+pub fn to_of(a: helm.App, doc: str) -> Option<To> {
+    if doc.starts_with("thread/") {
+        // An archived thread takes no message.
+        return if a.thread is .Some(t) && t.read is .Some(r) && r.thread.state != "archived" { .Some(.Thread(t.id.clone())) } else { .None }
+    }
+    if a.view is .Agent(id) { return if doc.starts_with("agent/") { .Some(.Agent(ReplyTarget { agent_id: id.clone(), agent_name: a.agent_name(id) })) } else { .None } }
+    if a.feed.transcript {
+        for i in a.session.items { if helm.documents.said(i.entry_id) == doc { return .Some(from_reply(i)) } }
+        return .None
+    }
+    for item in a.feed.items {
+        if item is .Talk(t) && doc.starts_with("${t.key}/") {
+            for i in 0..t.replies.len() { if doc[t.key.len() + 1..].starts_with(t.replies[i].id) { return .Some(.Agent(helm.feed.reply_target_at(t, i))) } }
+            return .Some(.Nobody)
+        }
+    }
+    .None
+}
+
+fn from_reply(i: helm.protocol.DispatchItem) -> To {
+    let .Some(d) = helm.protocol.details<helm.protocol.ReplyDetails>(i) else { return .Nobody }
+    if d.agent_id.is_empty() { return .Nobody }
+    let said = if d.text.is_empty() { i.text } else { d.text }
+    .Agent(ReplyTarget { agent_id: d.agent_id, agent_name: d.agent_name, message_id: d.in_reply_to, reply_id: .Some(i.entry_id.clone()), quote: helm.text.one_line(helm.feed.headline(said).0, 120) })
+}
+
+/// The selection on screen changed (`App.selection`).
+pub fn follow(mut a: helm.App) {
+    let sel = a.selection
+    if a.quote.note.is_some() { return }
+    let doc = sel.doc.clone()
+    let to = to_of(a, doc)
+    a.quote.selected = .None
+    if to is .Some(x) && a.selection.within(doc) is .Some((from, to)) { a.quote.select(doc, x, a.docs.of(doc).text[from..to].clone(), a.selection.dragging) }
 }

@@ -96,7 +96,7 @@ pub const BUSY: Ink = Ink { dark: 0x909090, light: 0x707070 }
 pub const BUSY_OFF: Ink = Ink { dark: 0x3c3c3c, light: 0xdddddd }
 
 pub fn tone(t: helm.Tone) -> Ink {
-    match t { .Warning => WARN, .Danger => DANGER, .Success => ADD, .Accent => ACCENT, .Muted => MUTED, .Faint => FAINT }
+    match t { .Warning => WARN, .Danger => DANGER, .Success => ADD, .Accent => ACCENT, .Muted => BODY, .Faint => MUTED }
 }
 
 /// Marks a frame's first style as the light theme's. An anchor does nothing on a style that isn't scaled.
@@ -109,6 +109,9 @@ pub fn themed<M>(mut v: ui.View<M>, light: bool) -> ui.StyleId {
     let ground = if light { WINDOW.light } else { WINDOW.dark }
     v.style(ui.Style { bg: .Some(ui.Color.from_rgb(ground, 1.0)), anchor_x: if light { LIGHT_MARK } else { 0.5 } })
 }
+
+/// The same for a window whose ground is clear.
+pub fn themed_clear<M>(mut v: ui.View<M>, light: bool, opacity: f32) -> ui.StyleId { v.style(ui.Style { opacity, anchor_x: if light { LIGHT_MARK } else { 0.5 } }) }
 
 pub fn is_light<M>(v: ui.View<M>) -> bool { v.decl.styles.len() > 1 && v.decl.styles[1].anchor_x == LIGHT_MARK }
 

@@ -60,6 +60,8 @@ pub struct App {
     pub light: bool = false
     /// The one line of news above the composer.
     pub notice: Option<helm.notice.Notice> = .None
+    pub window: helm.window.Window = helm.window.Window {}
+    pub media: helm.media.Media = helm.media.Media {}
 
     // What helmd told us.
     pub status: Option<helm.protocol.StatusResult> = .None
@@ -87,6 +89,8 @@ pub struct App {
     pub need: Option<helm.needs.Panel> = .None
     pub needs_open: Set<str> = []
     pub commands: helm.command.Commands = helm.command.Commands.new()
+    /// The screens of the commands the app runs itself.
+    pub terminals: helm.terminal.Terminals = helm.terminal.Terminals.new()
     /// Questions asked at a pin in the app.
     pub asks: Vec<helm.markup.ask.Ask> = []
 
@@ -101,6 +105,7 @@ pub struct App {
     pub purpose: Option<helm.purpose.Edit> = .None
     pub compose: helm.thread_compose.Compose = helm.thread_compose.Compose {}
     pub steer: helm.steer.Steer = helm.steer.Steer {}
+    pub archive: helm.archive.Archive = helm.archive.Archive {}
     /// The "Cancel plan" confirmation.
     pub cancel_plan: Option<helm.decide.CancelPlan> = .None
 
@@ -115,6 +120,8 @@ pub struct App {
     pub sounds: helm.sound.Sounds = helm.sound.Sounds {}
     pub notifier: helm.notify.Notifier = helm.notify.Notifier {}
     pub visitors: helm.visitor.lineup.Lineup = helm.visitor.lineup.Lineup {}
+    /// The visitors on the screen, and their windows.
+    pub stage: helm.visitor.stage.Stage = helm.visitor.stage.Stage {}
     pub refresh: helm.refresh.Refresh = helm.refresh.Refresh {}
     /// A restored view to check against the next `status`, and the panel to open once connected (`helm.reload`).
     pub restored: Option<helm.reload.Restore> = .None
@@ -157,30 +164,59 @@ pub fn App.new() -> App { App {} }
     /// A click on a banner.
     Banner(helm.notify.Target)
     DismissNotice
+    /// An item of the menu bar, or its key.
+    Menu(helm.mac.Command)
     /// ⌘R.
     Reload
     /// The footer's Retry: start helmd again.
     StartHelmd
+    /// The ribbon's "Restart now".
+    RestartHelmd
+    /// "Message…" in an agent's menu: its composer.
+    Message(View)
+    /// An agent's Drive, in Finder; its id, to the clipboard.
+    Drive(str)
+    CopyId(str)
     /// Pause, resume, stop, nudge.
     Thread { act: ThreadAct, id: str }
     /// The pointer is over the sidebar's agent list, or left it.
     HoverAgents(bool)
     SortAgents { recent: bool }
+    /// Takes a deployment off an agent's list.
+    /// "Not now" on a pull request's needs-you item.
+    DismissPull { agent: str, url: str }
+    RemoveDeployment { agent: str, deployment: helm.protocol.Deployment }
     Quit
     Copy(str)
+    /// Scrolls the transcript to an entry.
+    ShowEntry(str)
+    /// "Sign in again": Settings, on the profile's card, with its login started or its key field open.
+    FixLogin { profile: str, provider: str }
+    /// Opens a picture's file in Preview.
+    Preview(str)
     /// The pointer or a key on a text.
     Text(helm.selection.Event)
+    /// "Run" on a shell block that `from` wrote, an agent ("" for Helm): it opens in the user's terminal, where it waits
+    /// for Return.
+    RunBlock { command: helm.run.Command, r#from: str }
+    NotRun(str)
     /// The pointer over an image icon, or its card (`helm.peek`).
-    PeekEnter { anchor: str, images: Vec<helm.protocol.ImageRef> }
+    PeekEnter { anchor: str, at: helm.view.Popup, images: Vec<helm.protocol.ImageRef> }
     PeekLeave(str)
     PeekCard(bool)
 
+    Window(helm.window.Msg)
+    Archive(helm.archive.Msg)
     Session(helm.session.Msg)
     Feed(helm.feed.Msg)
     Composer(helm.composer.Msg)
     Inspector(helm.inspector.Msg)
     Needs(helm.needs.Msg)
     Commands(helm.command.Msg)
+    Terminal(helm.terminal.Msg)
+    Visitor(helm.visitor.stage.Msg)
+    /// A one-click fix on a notice (`helm.notice_actions`).
+    Fix { notice: str, action: helm.protocol.DispatchNoticeAction }
     Quote(helm.quote.Msg)
     Steer(helm.steer.Msg)
     Artifacts(helm.artifacts.Msg)
@@ -206,9 +242,13 @@ pub fn App.new() -> App { App {} }
     Done
     /// Something changed: read `status`, and this thread, again.
     Changed { thread: Option<str> }
+    PullDismissed
     /// A switch of the app's own settings: its answer is all of them.
     AppSetting
     Helmd(helm.helmd.Tag)
+    /// `agent.get`, to show the agent's Drive in Finder.
+    Drive(str)
+    Archive(helm.archive.Tag)
     Session(helm.session.Tag)
     Composer(helm.composer.Tag)
     Inspector(helm.inspector.Tag)
@@ -245,6 +285,8 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     Open(str)
     /// Shows a file in Finder.
     Reveal(str)
+    /// Opens a picture in Preview.
+    Preview(str)
     Copy(str)
     Play { sound: helm.sound.Sound, volume: helm.sound.Volume }
     Banner(helm.notify.Banner)
@@ -252,6 +294,8 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     ScrollToEnd(Pane)
     /// Scrolls a block of the pane to its middle.
     ScrollTo { pane: Pane, key: str }
+    /// Older messages come over the ones on screen, which stay where they are.
+    KeepPlace
     /// Lists a directory for the path popup: `composer.Msg.Listed`.
     List(str)
     /// Reads a dropped file: `composer.Msg.Dropped`.
@@ -260,23 +304,28 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     ReadOutput(str)
     /// Starts a command helmd recorded, here or in the user's terminal: `command.Msg.Started`.
     Start(helm.command.Start)
+    /// Runs a notice's command in a terminal here: `Msg.Terminal` tells the rest.
+    Fix { key: (str, str), command: str }
+    /// Opens a block of a message in the user's terminal, in `dir`: `Msg.NotRun` when it can't.
+    RunBlock { command: helm.run.Command, dir: str, who: str }
     /// Keeps the acknowledged talks in `Paths.acked`.
     SaveAcked(Vec<str>)
     /// `Client.reconnect` and `Client.retry`.
     Reconnect
     StartHelmd
     /// A profile's subscription login, in a terminal (`helm.profiles.login_script`).
-    Login { profile: str, provider: str }
+    /// `inline`: in a terminal here, else in the user's (`profiles.Msg.LoginOpened`).
+    Login { profile: str, provider: str, inline: bool }
     Quit
 }
 
-@derive(Copy, Eq, Show) pub enum Field { Composer, Thread, Need, Dialog, Outcome, Changes, Purpose }
+@derive(Copy, Eq, Show) pub enum Field { Composer, Thread, Need, Dialog, Outcome, Changes, Purpose, Note, Reason }
 @derive(Copy, Eq, Show) pub enum Pane { Feed, Thread }
 
 pub fn update(mut a: App, move msg: Msg, now: i64) {
     a.now = now
     // What changes no text but the one being typed.
-    let quiet = msg is .Tick | .Woken | .Text(_) | .Composer(.Type(_)) | .PeekEnter { .. } | .PeekLeave(_) | .PeekCard(_) | .HoverAgents(_)
+    let quiet = msg is .Tick | .Woken | .Text(_) | .Composer(.Type(_)) | .PeekEnter { .. } | .PeekLeave(_) | .PeekCard(_) | .HoverAgents(_) | .Terminal(_) | .Visitor(.Step) | .Visitor(.Over { .. })
     match move msg {
         .Helmd(.Link(link)) => helm.helmd.linked(mut a, link)
         .Helmd(.Event { method, params }) => helm.helmd.heard(mut a, method, params)
@@ -297,12 +346,23 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .GoTo { agent, thread } => a.go_to(agent, thread)
         .Banner(target) => a.open_banner(target)
         .DismissNotice => a.notice = .None
+        .Menu(command) => match command {
+            .Reload => update(mut a, .Reload, now)
+            .Expand => a.expand()
+            .Comment => helm.quote.on(mut a, .Start)
+            // Annotate UI, and find in a document (`helm.annotate`, `helm.find`), are drawn elsewhere.
+            .Annotate | .Find | .FindNext | .FindPrevious => {}
+        }
         .Reload => match a.refresh.press(a.link, a.composer.sending) {
             .Nothing => {}
             .Reconnect => a.effect(.Reconnect)
             .Retry => a.effect(.StartHelmd)
         }
         .StartHelmd => a.effect(.StartHelmd)
+        .RestartHelmd => a.ask(.Changed { thread: .None }, helm.ribbon.restart_now())
+        .Message(view) => { a.select(view); a.effect(.Focus(.Composer)) }
+        .Drive(id) => if helm.window.drive(a, id) is .Some(path) { a.effect(.Reveal(path)) } else { a.ask(.Drive(id.clone()), .new("agent.get", [("agentId", .Str(id))])) }
+        .CopyId(id) => { a.effect(.Copy(id.clone())); a.say("Copied “$id”.") }
         .Thread { act, id } => a.act_on_thread(act, id)
         .HoverAgents(on) => {
             a.order_held = on
@@ -312,19 +372,35 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
             let request = a.order.set(recent, a.digests)
             a.ask(.AppSetting, request)
         }
+        .DismissPull { agent, url } => a.ask(.PullDismissed, helm.pulls.dismiss(agent, url))
+        .RemoveDeployment { agent, deployment } => a.ask(.Changed { thread: .None }, helm.deployments.remove(agent, deployment))
         .Quit => a.effect(.Quit)
         .Copy(text) => a.effect(.Copy(text))
+        .ShowEntry(id) => a.effect(.ScrollTo { pane: .Feed, key: id })
+        .FixLogin { profile, provider } => a.fix_login(profile, provider)
+        .Preview(path) => a.effect(.Preview(path))
         .Text(e) => a.text(e)
-        .PeekEnter { anchor, images } => a.peek.enter(anchor, images, a.now)
+        .RunBlock { command, r#from } => {
+            a.session.error = ""
+            let (dir, who): (str, str) = if r#from.is_empty() { ("", "Helm") } else { (a.project_dir(r#from) ?? "", a.agent_name(r#from)) }
+            a.effect(.RunBlock { command, dir, who })
+        }
+        .NotRun(why) => a.session.error = why
+        .PeekEnter { anchor, at, images } => { a.window.peek_at = at.at; a.peek.enter(anchor, images, a.now) }
         .PeekLeave(anchor) => a.peek.leave(anchor, a.now)
         .PeekCard(over) => a.peek.card(over, a.now)
 
+        .Window(m) => helm.window.on(mut a, m)
+        .Archive(m) => helm.archive.on(mut a, m)
         .Session(m) => helm.session.on(mut a, m)
         .Feed(m) => helm.feed.on(mut a, m)
         .Composer(m) => helm.composer.on(mut a, m)
         .Inspector(m) => helm.inspector.on(mut a, m)
         .Needs(m) => helm.needs.on(mut a, m)
         .Commands(m) => helm.command.on(mut a, m)
+        .Terminal(m) => helm.terminal.on(mut a, m)
+        .Visitor(m) => helm.visitor.stage.on(mut a, m)
+        .Fix { notice, action } => helm.notice_actions.run(mut a, notice, action)
         .Quote(m) => helm.quote.on(mut a, m)
         .Steer(m) => helm.steer.on(mut a, m)
         .Artifacts(m) => helm.artifacts.on(mut a, m)
@@ -341,27 +417,40 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .RetryNetwork { thread } => helm.network.retry(mut a, thread)
     }
     if a.feed.stale { helm.feed.refresh(mut a) } else if !quiet { helm.documents.read(mut a) }
+    helm.window.sync(mut a)
 }
 
 /// Marks and diagrams belong to the panels that show them.
 priv fn App.text(mut a: App, e: helm.selection.Event) {
-    if e.selection is .Some(sel) { a.selection = sel.clone() }
+    if e.selection is .Some(sel) { a.selection = sel.clone(); helm.quote.follow(mut a) }
     match e.act {
         .Copy(text) => a.effect(.Copy(text.clone()))
         .Open(url) => a.open_link(url, false)
-        .Mark(_) | .Zoom { .. } | .None => {}
+        .Mark(_) | .Zoom { .. } | .Run(_) | .None => {}
     }
 }
 
 fn replied(mut a: App, move tag: Tag, reply: Reply) {
     match move tag {
         .Done => {}
+        .PullDismissed => {
+            if reply.failure() is .Some(e) { a.warn(helm.pulls.dismiss_failed(e)) }
+            helm.helmd.read_status(mut a)
+        }
         .Changed { thread } => {
             helm.helmd.read_status(mut a)
             if thread is .Some(id) { helm.inspector.load(mut a, id) }
         }
         .AppSetting => helm.settings.app_set(mut a, reply)
         .Helmd(t) => helm.helmd.replied(mut a, t, reply)
+        .Drive(id) => match reply.read<helm.protocol.AgentGetResult>() {
+            .Ok(got) => {
+                a.agents.insert(id.clone(), got.clone())
+                if helm.window.drive(a, id) is .Some(path) { a.effect(.Reveal(path)) } else { a.warn("helmd did not say where that captain's Drive is.") }
+            }
+            .Err(e) => a.warn("Could not find the Drive: ${e.message}")
+        }
+        .Archive(t) => helm.archive.replied(mut a, t, reply)
         .Session(t) => helm.session.replied(mut a, t, reply)
         .Composer(t) => helm.composer.replied(mut a, t, reply)
         .Inspector(t) => helm.inspector.replied(mut a, t, reply)
@@ -421,6 +510,16 @@ pub fn App.warn(mut a: App, text: str) { a.notice = .Some(helm.notice.Notice { t
 
 /// The user's next action: a note about the last one goes.
 pub fn App.acted(mut a: App) { helm.notice.clear_success(mut a.notice) }
+
+priv fn App.fix_login(mut a: App, profile: str, provider: str) {
+    let problem = helm.login_fix.problems(a.profiles.all()).find { p => p.profile.id == profile && p.what.provider == provider }
+    a.select(.Settings)
+    let .Some(p) = problem else { return }
+    match p.method() {
+        .Key => helm.profiles.on(mut a, .Step { profile: profile.clone(), step: .Key(provider.clone()) })
+        .Login => if a.profiles.waiting_for(profile).is_none() { helm.profiles.on(mut a, .Login { profile: profile.clone(), provider: provider.clone() }) }
+    }
+}
 
 /// Changes what is in `o`, if anything is.
 pub fn change<T: std.Storable>(mut o: Option<T>, f: (mut T) -> ()) {
@@ -537,8 +636,12 @@ pub fn App.close_panel(mut a: App) -> bool {
 
 /// The side panel first, then back to the Orchestrator, then the sidebar.
 priv fn App.escape(mut a: App) {
+    if a.window.viewing is .Some(x) {
+        if x.full { helm.window.on(mut a, .Zoom) } else { a.window.viewing = .None }
+        return
+    }
     // A dialog is answered or cancelled in its own card; the purpose editor closes before any panel.
-    if !a.session.host.dialogs.is_empty() { return }
+    if !a.session.host.dialogs.is_empty() || a.archive.confirm.is_some() || a.cancel_plan.is_some() || (a.need is .Some(p) && !p.quiet) || a.tasks.sheet.is_some() { return }
     if a.purpose.take().is_some() || a.quote.close() || a.close_panel() { return }
     if a.view is .Characters(id) { a.select(.AgentSettings(id.clone())) } else if a.view != .Dispatch { a.select(.Dispatch) } else { a.sidebar_open = false }
 }
@@ -614,6 +717,8 @@ pub fn App.forget(mut a: App) {
     a.terminal = old.terminal
     a.focused = old.focused
     a.light = old.light
+    a.window = old.window
+    a.media = old.media
     a.view = old.view
     a.sidebar_open = old.sidebar_open
     a.review = old.review
@@ -634,7 +739,11 @@ pub fn App.forget(mut a: App) {
     a.sounds = old.sounds
     a.notifier = old.notifier
     a.visitors = old.visitors
+    a.stage = old.stage
     a.asks = old.asks
+    // The commands go on, and so do their screens.
+    a.commands = old.commands
+    a.terminals = old.terminals
     a.calls = old.calls
     a.effects = old.effects
 }

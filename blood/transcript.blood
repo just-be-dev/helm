@@ -189,3 +189,26 @@ pub fn split_title(title: str) -> (str, Option<str>) {
 
 /// Whether the option is the "create" choice (drawn with a plus).
 pub fn is_create(option: str) -> bool { option.starts_with("Create agent") }
+
+// ---------------------------------------------------------------- an answer's line
+
+/// Where the question of an answer is: the entry right above it, one further up (its id), or not in what was read.
+@derive(Eq, Show) pub enum Question { Here, Above(str), Gone }
+
+/// The needs-you card that asked what `d` answers, before entry `at` of the timeline.
+pub fn question_of(items: Vec<helm.protocol.DispatchItem>, all: Vec<Entry>, at: u64, d: helm.protocol.AnswerDetails) -> Question {
+    for back in 1..=at {
+        let .Item(n) = all[at - back] else { continue }
+        if items[n].custom_type != .Some("helm-needs-you") { continue }
+        let asked = helm.protocol.details<helm.protocol.NeedsYouDetails>(items[n]) ?? helm.protocol.NeedsYouDetails {}
+        if asked.agent_id == d.agent_id && asked.items.any({ i => i.id == d.item_id }) { return if back == 1 { .Here } else { .Above(items[n].entry_id.clone()) } }
+    }
+    .Gone
+}
+
+/// "You answered Board with helm answer: Merge — after the release".
+pub fn answered(d: helm.protocol.AnswerDetails) -> str {
+    let said = [helm.text.one_line(t, 120) for t in [d.option.clone() ?? "", d.text.clone() ?? ""] if !t.is_empty()]
+    let how: str = match d.by ?? "" { "helm-dispatch" => " in the terminal", "helm-cli" => " with helm answer", _ => "" }
+    "You answered ${d.agent_name}$how${if said.is_empty() { "" } else { ": ${std.text.join(said, " — ")}" }}"
+}

@@ -1,0 +1,26 @@
+namespace helm.agent_state_tests
+
+fn digest(json: str) -> helm.protocol.AgentDigest fails { std.json.Bad } { std.json.decode<helm.protocol.AgentDigest>(json.replace("'", "\""))? }
+
+fn state(a: helm.protocol.AgentDigest) -> helm.agent_state.AgentState {
+    helm.agent_state.AgentState.of(a, helm.time.parse_iso_ms("2026-03-03T12:00:00.000Z") ?? 0, helm.agent_state.QUIET_AFTER_SECS)
+}
+
+fn says(a: helm.protocol.AgentDigest) -> str { helm.agent_state.subtitle(a, state(a)) }
+
+test "the state leads with what matters" {
+    let waiting = digest("{'agentId':'b','name':'B','running':1,'digest':{'headline':'Fix','needsYou':[{'id':'n','text':'Merge?','askedAt':'2026-03-03T06:50:00.000Z'}]}}")?
+    assert state(waiting) == .Waiting(.Some(5 * 3600 + 10 * 60))
+    assert says(waiting) == "Waiting on you 5h 10m · Fix"
+    let working = digest("{'agentId':'d','name':'D','running':1,'taskCounts':{'running':1},'digest':{'headline':'Guide'}}")?
+    assert says(working) == "Working · 1 running · Guide"
+}
+
+test "open work without activity goes quiet, anything else is idle" {
+    let quiet = digest("{'agentId':'m','name':'M','lastActivityAt':'2026-03-01T10:00:00.000Z','digest':{'headline':'Push','inProgress':[{'id':'p','text':'Push rework'}]}}")?
+    assert state(quiet).label() == "Quiet 2d 2h"
+    let recent = digest("{'agentId':'m','name':'M','lastActivityAt':'2026-03-03T10:30:00.000Z','digest':{'inProgress':[{'id':'p','text':'Push rework'}]}}")?
+    assert state(recent) == .Idle
+    let done = digest("{'agentId':'o','name':'O','lastActivityAt':'2026-03-01T10:00:00.000Z','digest':{}}")?
+    assert says(done) == "Idle · no digest yet"
+}

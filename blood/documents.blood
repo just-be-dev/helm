@@ -9,15 +9,38 @@ pub fn head(talk: str, p: helm.feed.Part) -> str { "$talk/${p.id}/head" }
 pub fn rest(talk: str, p: helm.feed.Part) -> str { "$talk/${p.id}/rest" }
 /// A paragraph of an opened needs-you row.
 pub fn need(row: str, i: u64) -> str { "$row/$i" }
+/// An entry of the transcript view, and its thinking; then the reply being written.
+pub fn said(entry: str) -> str { "said/$entry" }
+pub fn thinking(entry: str) -> str { "thought/$entry" }
+pub const STREAM: str = "stream"
+pub const STREAM_THINKING: str = "stream/thinking"
+/// What the open dialogs show: a needs-you item's context, a task's brief and outcome.
+pub const NEED: str = "sheet/need"
+pub const BRIEF: str = "sheet/brief"
+pub const OUTCOME: str = "sheet/outcome"
+/// An agent's page: its headline, and the paragraph on its recent work.
+pub fn recap(agent: str) -> str { "agent/$agent/recap" }
+pub fn headline(agent: str) -> str { "agent/$agent/headline" }
 /// A block of the open thread, and what one of its calls changed and printed.
 pub fn block(b: helm.thread.Block) -> str { "thread/${b.key}" }
 pub fn diff(c: helm.thread.Call) -> str { "thread/${c.key()}/diff" }
 pub fn output(c: helm.thread.Call, i: u64) -> str { "thread/${c.key()}/$i" }
 
+/// What a command's card says: why, the command, and the end of its output.
+pub fn command(agent: str, item: str, what: str) -> str { "run/$agent/$item/$what" }
+
+/// The texts of a command's card (`view/command.blood`).
+pub fn card(mut docs: helm.doc.Docs, agent: str, item: str, c: helm.protocol.CommandProposal) {
+    docs.plain(command(agent, item, "why"), c.why.trim())
+    docs.plain(command(agent, item, "command"), c.command)
+    if c.run is .Some(run) && run.output_tail is .Some(tail) { docs.plain(command(agent, item, "tail"), tail) }
+}
+
 /// The feed's cards and the strip under it.
 pub fn read(mut a: helm.App) {
     let docs = std.mem.replace(mut a.docs, helm.doc.Docs {})
     for row in a.feed.rows {
+        if row is .Item { at, card: true, .. } && a.feed.items[at] is .Ran(r) { card(mut docs, r.agent_id, r.item_id, r.command) }
         if row is .Item { at, card: true, .. } && a.feed.items[at] is .Talk(t) {
             for p in helm.feed.card(a, t).parts {
                 if p.whole { docs.markdown(part(t.key, p), p.text) } else {
@@ -30,23 +53,43 @@ pub fn read(mut a: helm.App) {
     if helm.tray.tray(a) is .Some(tray) {
         for r in tray.rows { for i in 0..r.body.len() { docs.markdown(need(r.key, i), r.body[i]) } }
     }
+    if a.view == .Dispatch && a.feed.transcript {
+        for i in a.session.items {
+            match helm.transcript.show(i, .None) ?? continue {
+                .Helm { text, thinking: thought, .. } => { docs.markdown(said(i.entry_id), text); docs.markdown(thinking(i.entry_id), thought) }
+                .Reply { said: r, .. } => docs.markdown(said(i.entry_id), r.text)
+                _ => {}
+            }
+        }
+    }
+    if a.session.stream is .Some(st) { docs.markdown(STREAM, st.text); docs.markdown(STREAM_THINKING, st.thinking) }
+    if a.need is .Some(p) && a.need_item(p.agent_id, p.item_id) is .Some(item) { docs.markdown(NEED, item.context ?? "") }
+    if a.tasks.sheet is .Some(p) && a.tasks.find(p.agent_id, p.task_id) is .Some(t) {
+        docs.plain(BRIEF, t.task.brief)
+        docs.markdown(OUTCOME, helm.tasks.sheet_text(t).outcome ?? "")
+    }
+    if a.view is .Agent(id) {
+        if a.recent.by_agent.lookup(id) is .Some(r) && helm.recent.section(r, a.offset) is .Some(.Recap { text, .. }) { docs.markdown(recap(id), text) }
+        if a.digest(id) is .Some(d) { docs.markdown(headline(id), d.digest.headline) }
+    }
     a.docs = docs
 }
 
 /// The open thread's transcript.
-pub fn thread(mut docs: helm.doc.Docs, blocks: Vec<helm.thread.Block>) {
+pub fn thread(mut docs: helm.doc.Docs, blocks: Vec<helm.thread.Block>, toggled: Set<str>) {
     for b in blocks {
         match b.kind {
             .User(text) | .Assistant(text) | .Thinking(text) => docs.markdown(block(b), text)
             .Card(c) => docs.markdown(block(b), c.body)
-            .Tools(calls) => for c in calls { call(mut docs, c) }
-            .Divider { .. } | .Notice { .. } | .Footer(_) => {}
+            .Tools(calls) => for c in calls { call(mut docs, c, toggled.contains(helm.thread.all_key(c))) }
+            .Divider { summary, .. } => docs.markdown(block(b), summary)
+            .Notice { .. } | .Footer(_) => {}
         }
     }
 }
 
-fn call(mut docs: helm.doc.Docs, c: helm.thread.Call) {
-    let d = helm.thread.details(c, false)
+fn call(mut docs: helm.doc.Docs, c: helm.thread.Call, all: bool) {
+    let d = helm.thread.details(c, all)
     if !d.diff.is_empty() {
         let lines = [if l.kind == .Hunk { l.text.clone() } else { "${l.kind.sign()}${l.text}" } for l in d.diff]
         docs.put(helm.doc.Doc.diff(diff(c), std.text.join(lines, "\n"), d.path, 0, 0))
