@@ -189,3 +189,48 @@ pub fn Quote.add(mut q: Quote, comment: str, draft: Draft, handle: str -> str, r
     let reply: Option<ReplyTarget> = if several { .None } else if draft.reply.is_some() && !elsewhere { draft.reply.clone() } else { .Some(target.clone()) }
     .Some(Draft { text, reply })
 }
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    /// The selection in `source` changed.
+    Select { source: str, to: To, text: str, dragging: bool }
+    /// "Comment" on it.
+    Start
+    Close
+    /// "Add", with the comment.
+    Add(str)
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Select { source, to, text, dragging } => a.quote.select(source, to, text, dragging)
+        .Start => { let _ = a.quote.start() }
+        .Close => { let _ = a.quote.close() }
+        .Add(comment) => add(mut a, comment)
+    }
+}
+
+/// The agent a typed `@name` reaches.
+fn named(agents: Vec<helm.mention.MentionAgent>, name: str) -> Option<str> {
+    let .Some(.Match(found)) = helm.mention.address("@$name ", agents) else { return .None }
+    let agent = (agents.find { m => m.name == found })?
+    .Some(agent.id)
+}
+
+/// The note goes into the thread's own field, else into the Orchestrator's.
+fn add(mut a: helm.App, comment: str) {
+    let .Some(note) = a.quote.note.clone() else { return }
+    let agents = helm.composer.mention_agents(a)
+    let thread: Option<str> = if note.to is .Thread(id) { .Some(id.clone()) } else { .None }
+    let draft = if thread is .Some(id) { Draft { text: a.compose.drafts.lookup(id) ?? "" } } else { Draft { text: a.composer.draft.text.clone(), reply: a.composer.reply.clone() } }
+    let .Some(new) = a.quote.add(comment, draft, { id => helm.composer.handle_of(agents, id) }, { name => named(agents, name) }) else { return }
+    if thread is .Some(id) {
+        a.compose.drafts.insert(id, new.text.clone())
+        a.effect(.Focus(.Thread))
+    } else {
+        a.composer.draft = helm.composer.Draft.of(new.text)
+        a.composer.reply = new.reply.clone()
+        a.effect(.Focus(.Composer))
+    }
+}

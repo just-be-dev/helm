@@ -1,0 +1,76 @@
+/// The app on a connection: `helm.desk` between `helm.update` and a made-up helmd on a real socket.
+namespace helm.desk_tests
+
+/// helmd's end: answers what it knows, and says one thing by itself.
+fn helmd(listener: std.os.Fd) needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Unix.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let input = std.bytes.Bytes.new()
+    loop {
+        let end = std.bytes.find_byte(input.view_of(), 0, input.len(), '\n')
+        if end == input.len() {
+            if std.sys.Net.recv(fd, mut input)? == 0 { return }
+            continue
+        }
+        let line = std.text.from_utf8_lossy(input.view_of()[0..end])
+        input.consume(end + 1)
+        std.sys.Net.send(fd, "${answer(line)}\n")?
+        if line.contains("\"method\":\"dispatch.read\"") {
+            std.sys.Net.send(fd, "{\"method\":\"dispatch.event\",\"params\":{\"event\":{\"type\":\"stream\",\"text\":\"Two agents\"}}}\n")?
+        }
+    }
+}
+
+@derive(std.Json) struct Call { id: u64 = 0, method: str = "" }
+
+fn answer(line: str) -> str {
+    let c = std.json.decode<Call>(line) ?? Call {}
+    let result: str = match c.method {
+        "hello" => r#"{"daemon":{"pid":7,"version":"9"}}"#
+        "status" => r#"{"agents":[{"agentId":"board","name":"Board","state":"active","digest":{"needsYou":[{"id":"n1","text":"Merge it?"}]}}]}"#
+        "dispatch.read" => r#"{"items":[{"entryId":"a","timestamp":"2026-11-24T17:36:00Z","role":"user","text":"what's up?"}],"lastEntryId":"a","sessionFile":"f"}"#
+        "dispatch.open" => r#"{"state":{"status":"ready"}}"#
+        _ => return "{\"id\":${c.id},\"error\":{\"code\":-32601,\"message\":\"no such method\"}}"
+    }
+    "{\"id\":${c.id},\"result\":$result}"
+}
+
+@timeout(ms: 30000)
+test "the app connects, reads, and follows what helmd says" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("helm-desk")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let paths = helm.client.Paths { socket: dir.join("s")?, stopped: dir.join("stopped")?, pid: dir.join("pid")?, restore: dir.join("restore.json")?, acked: dir.join("acked.json")?, ..helm.client.Paths.from_env() }
+        let listener = std.sys.Unix.listen(paths.socket, 4)?
+        defer std.sys.Net.close_quiet(move listener)
+        let wire = helm.client.Wire.open()?
+        defer helm.client.Wire.close(move wire)
+        let none = helm.client.Launcher.new("false")
+        let desk = helm.desk.Desk.new(paths)
+        let app = helm.App.new()
+        app.now = helm.time.now_ms()
+        desk.restore(mut app)
+        scope {
+            let server = fork { helmd(listener)? }
+            let run = fork { wire.run(paths, none) }
+            defer run.cancel()
+            defer server.cancel()
+            let window: Vec<helm.desk.Ask> = []
+            for _i in 0..2000 {
+                let _ = desk.settle(mut app, wire, mut window)
+                if app.session.stream.is_some() && !app.digests.is_empty() && app.history.is_some() { break }
+                std.sys.Clock.sleep(std.time.millis(5))
+            }
+            assert app.connected() && app.session.host.status == "ready"
+            assert app.digests[0].name == "Board" && app.feed.items.len() == 1
+            assert app.session.stream is .Some(s) && s.text == "Two agents"
+            assert window.contains(.ScrollToEnd(.Feed))
+            // What it queued for itself: the acknowledged talks are kept, and come back on the next start.
+            helm.update(mut app, .Feed(.Acknowledge("a")), app.now)
+            let _ = desk.settle(mut app, wire, mut window)
+        }
+        let again = helm.App.new()
+        desk.restore(mut again)
+        assert again.feed.acked.contains("a")
+    }
+}

@@ -106,3 +106,23 @@ pub const CANCEL_HELP: str = "End only this command; the run goes on"
 
 /// The hover of the × on a running command's row in the transcript, and on the live row.
 pub fn cancel_call_help(busy: bool) -> str { if busy { "Cancelling the command…" } else { "Cancel this command" } }
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    /// The delivery menu of a composer (`thread_target`, `agent_target`).
+    Menu(str)
+    Pick { target: str, mode: Mode }
+    /// "Cancel command" on a running thread.
+    Cancel { thread: str, call: str }
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Menu(target) => a.steer.toggle_menu(target)
+        .Pick { target, mode } => a.steer.pick(target, mode)
+        .Cancel { thread, call } => if a.steer.cancel(thread, call) is .Some(request) { a.ask(.CancelCommand(call), request) }
+    }
+}
+
+pub fn replied(mut a: helm.App, call: str, reply: helm.Reply) { if a.steer.cancelled(call, reply.failure()) is .Some(why) { a.warn(why) } }

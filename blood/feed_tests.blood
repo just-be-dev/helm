@@ -1,0 +1,258 @@
+/// Ported from the tests of `app/src/feed.rs` that are not about drawing.
+namespace helm.feed_tests
+
+/// 2026-11-24 at `clock` ("17:30:00").
+fn at(clock: str) -> str { "2026-11-24T${clock}Z" }
+
+fn helm_item(id: str, clock: str, kind: str, move details: std.json.Value) -> helm.protocol.DispatchItem {
+    helm.protocol.DispatchItem { entry_id: id.clone(), timestamp: at(clock), role: "helm", custom_type: .Some(kind.clone()), details: .Some(details) }
+}
+
+/// JSON with `|` for `"`.
+fn json(text: str) -> std.json.Value { std.json.decode<std.json.Value>(text.replace("|", "\"")) ?? .Null }
+
+fn user(id: str, clock: str, text: str) -> helm.protocol.DispatchItem { helm.protocol.DispatchItem { entry_id: id.clone(), timestamp: at(clock), role: "user", text: text.clone() } }
+
+fn routed(id: str, clock: str, msg: str, agent: str, text: str) -> helm.protocol.DispatchItem {
+    helm_item(id, clock, "helm-routed", json("{|messageId|:|$msg|,|text|:|$text|,|agentId|:|$agent|,|agentName|:|$agent|,|step|:|address|,|delivery|:|queue|}"))
+}
+
+/// `more`: further fields, as `,|stopped|:true`.
+fn reply(id: str, clock: str, agent: str, to: str, text: str, more: str) -> helm.protocol.DispatchItem {
+    let answers = if to.is_empty() { "" } else { ",|inReplyTo|:|$to|" }
+    helm_item(id, clock, "helm-reply", json("{|agentId|:|$agent|,|agentName|:|$agent|,|threadId|:|$agent-agent|,|text|:|$text|$answers$more}"))
+}
+
+fn notice(id: str, clock: str, lifecycle: str, agent: str, thread: str) -> helm.protocol.DispatchItem {
+    let l = if lifecycle.is_empty() { "" } else { ",|lifecycle|:|$lifecycle|" }
+    helm_item(id, clock, "helm-notice", json("{|level|:|info|,|text|:|$thread $lifecycle|,|agentId|:|$agent|,|threadId|:|$thread|$l}"))
+}
+
+fn warning(id: str, clock: str, text: str) -> helm.protocol.DispatchItem { helm_item(id, clock, "helm-notice", json("{|level|:|warning|,|text|:|$text|}")) }
+
+fn feed(items: Vec<helm.protocol.DispatchItem>) -> Vec<helm.feed.Item> { helm.feed.project(items, [], .None, []) }
+
+fn kinds(items: Vec<helm.feed.Item>) -> Vec<str> {
+    [match i {
+        .Talk(t) => "talk:${t.key}+${t.replies.len()}r+${t.helm.len()}h"
+        .Needs(n) => "needs:${n.id}"
+        .Lines(l) => "${if l.thread { "threads" } else { "notes" }}:${l.lines.len()}"
+        .Handoff { id, file, .. } => "handoff:$id:${file.from_agent_id}>${file.to_agent_id}"
+        .Ran(r) => r.key.clone()
+    } for i in items]
+}
+
+fn talk(items: Vec<helm.feed.Item>, i: u64) -> helm.feed.Talk { if items[i] is .Talk(t) { t.clone() } else { helm.feed.Talk { key: "none", last: "" } } }
+
+test "a message and its replies are one item" {
+    let f = feed([
+        routed("e1", "17:30:00", "m1", "board", "fix the test"), routed("e2", "17:31:00", "m2", "docs", "update the guide")
+        reply("e3", "17:34:00", "board", "m1", "Found it. The test raced.", ""), reply("e4", "17:35:00", "docs", "", "Done.", "")
+        reply("e5", "17:36:00", "ops", "m9", "Unrelated news.", "")
+    ])
+    // ops' reply answers nothing here.
+    assert kinds(f) == ["talk:e1+1r+0h", "talk:e2+1r+0h", "talk:e5+1r+0h"]
+    assert talk(f, 0).last == at("17:34:00") && talk(f, 0).waiting().is_empty()
+    assert talk(f, 1).newest && !talk(f, 0).newest
+}
+
+test "a late reply brings its talk down" {
+    let f = feed([
+        routed("e1", "17:30:00", "m1", "board", "a"), routed("e2", "17:31:00", "m2", "docs", "b")
+        reply("e3", "17:32:00", "docs", "m2", "Done.", ""), reply("e4", "17:33:00", "board", "m1", "Done.", "")
+    ])
+    assert kinds(f) == ["talk:e2+1r+0h", "talk:e1+1r+0h"]
+}
+
+test "a stopped run ends the wait" {
+    let items = [routed("e1", "17:30:00", "m1", "board", "try again"), reply("e2", "17:31:00", "board", "m1", "", ",|stopped|:true")].to_vec()
+    let t = talk(feed(items), 0)
+    assert t.waiting().is_empty() && t.stopped() && !t.failed() && !t.finished()
+    // A later message to the same agent waits as usual.
+    items.push(routed("e3", "17:32:00", "m2", "board", "again"))
+    assert talk(feed(items), 1).waiting() == [("board", "board")]
+}
+
+test "Orchestrator's answer joins the message, its tools don't" {
+    let tool = helm.protocol.DispatchItem { entry_id: "t", timestamp: at("17:36:05"), role: "tool", text: "3" }
+    let answer = helm.protocol.DispatchItem { entry_id: "a", timestamp: at("17:36:09"), role: "assistant", text: "Two agents are busy." }
+    let f = feed([user("u", "17:36:00", "what's up?"), tool, answer])
+    assert kinds(f) == ["talk:u+0r+1h"]
+    assert talk(f, 0).headline() == "Two agents are busy."
+}
+
+test "a split message is one item with both replies" {
+    let first = helm_item("r1", "17:30:00", "helm-routed", json("{|messageId|:|m1|,|text|:|fix it.|,|agentId|:|board|,|agentName|:|Board|,|split|:{|index|:1,|count|:2,|message|:|@board fix it. @docs note it.|}}"))
+    let second = helm_item("r2", "17:30:00", "helm-routed", json("{|messageId|:|m2|,|text|:|note it.|,|agentId|:|docs|,|agentName|:|Docs|,|split|:{|index|:2,|count|:2}}"))
+    let f = feed([first, second, reply("p1", "17:32:00", "docs", "m2", "Noted.", "")])
+    assert kinds(f) == ["talk:r1+1r+0h"]
+    assert talk(f, 0).message == .Some("@board fix it. @docs note it.")
+    assert talk(f, 0).waiting() == [("board", "Board")]
+}
+
+test "only what went wrong is a row, and it rolls up" {
+    assert !helm.feed.shows_note("info", .None) && !helm.feed.shows_note("", .None) && !helm.feed.shows_note("info", .Some("finished"))
+    assert helm.feed.shows_note("info", .Some("failed")) && helm.feed.shows_note("warning", .None) && helm.feed.shows_note("error", .None)
+    let f = feed([
+        notice("n1", "17:30:00", "started", "board", "board-4"), notice("n2", "17:31:00", "finished", "board", "board-4"), notice("n3", "17:32:00", "", "board", "board-4")
+        user("u", "17:34:00", "hi")
+        notice("n4", "17:35:00", "failed", "board", "board-5"), notice("n5", "17:35:30", "failed", "board", "board-6"), notice("n6", "17:36:00", "started", "board", "board-7")
+        warning("w1", "17:37:00", "The Helm app did not build."), warning("w2", "17:38:00", "Board stopped with an error.")
+    ])
+    // The started line between the failures does not split them.
+    assert kinds(f) == ["talk:u+0r+0h", "threads:2", "notes:2"]
+}
+
+test "helmd's notices show when they warn or have actions" {
+    let calm = helm.protocol.DispatchNotice { id: "reloaded", level: "info", text: "reloaded", time: at("17:30:00") }
+    let warns = helm.protocol.DispatchNotice { id: "offline", level: "warning", text: "offline", time: at("17:31:00") }
+    // An incoming transfer waits on the user.
+    let offer = helm.protocol.DispatchNotice { id: "t1", level: "info", text: "offer", time: at("17:32:00"), actions: [helm.protocol.DispatchNoticeAction { kind: "transfer", label: "Accept" }] }
+    let f = helm.feed.project([], [calm, warns, offer], .None, [])
+    assert [i.key() for i in f] == ["notice-offline", "notice-t1"]
+}
+
+fn card(id: str, items: str) -> helm.protocol.DispatchItem { helm_item(id, "17:30:00", "helm-needs-you", json("{|agentId|:|board|,|agentName|:|Board|,|items|:$items}")) }
+
+test "answered and resolved cards leave the feed" {
+    let f = feed([
+        card("c", "[{|id|:|m|,|text|:|Merge?|}]"), card("c1", "[{|id|:|a|,|text|:|Deploy?|,|answer|:{|option|:|Yes|,|answeredAt|:|2026-11-24T17:31:00Z|}}]"), card("c2", "[]")
+        helm_item("a1", "17:31:00", "helm-answer", json("{|agentId|:|board|,|itemId|:|gone|,|option|:|Merge|}"))
+    ])
+    assert kinds(f) == ["needs:c"]
+}
+
+fn command(id: str, clock: str, item: str, more: str) -> helm.protocol.DispatchItem {
+    let c = "{|command|:|mise run deploy|,|why|:|ship|,|shell|:|zsh|,|cwd|:|/tmp|,|proposedBy|:|ops-agent|,|proposedAt|:|x|$more}"
+    helm_item(id, clock, "helm-needs-you", json("{|agentId|:|ops|,|agentName|:|Ops|,|items|:[{|id|:|$item|,|text|:|Deploy|,|command|:$c}]}"))
+}
+
+fn ran(code: i64, ended: str) -> str { ",|run|:{|startedAt|:|x|,|cwd|:|/tmp|,|resultDir|:|/r|,|exitCode|:$code,|endedAt|:|${at(ended)}|,|outputTail|:|ok|}" }
+
+fn runs(items: Vec<helm.feed.Item>) -> Vec<helm.feed.Ran> {
+    let out: Vec<helm.feed.Ran> = []
+    for i in items { if i is .Ran(r) { out.push(r.clone()) } }
+    out
+}
+
+test "finished and declined commands are one row each, at their end" {
+    let f = feed([
+        command("c1", "17:00:00", "ok", ran(0, "17:40:00")), command("c2", "17:10:00", "ok", ran(0, "17:40:00")), command("c3", "17:20:00", "bad", ran(2, "17:25:00"))
+        command("c4", "17:30:00", "no", ",|declined|:{|at|:|${at("17:31:00")}|}"), command("c5", "17:35:00", "open", "")
+    ])
+    assert kinds(f) == ["ran-ops-bad", "ran-ops-no", "needs:c5", "ran-ops-ok"]
+    assert [helm.feed.ran_line(r, 0).mark.clone() for r in runs(f)] == ["exit 2", "declined", "→ exit 0"]
+}
+
+fn handoff(path: str) -> std.json.Value { json("{|fromAgentId|:|research|,|fromName|:|Research|,|toAgentId|:|board|,|toName|:|Board|,|title|:|Auth tools|,|path|:|$path|}") }
+
+test "a handoff is its own row and needs a file" {
+    let f = feed([helm_item("h1", "17:30:00", "helm-handoff", handoff("/d/x.md")), helm_item("h2", "17:31:00", "helm-handoff", handoff(""))])
+    assert kinds(f) == ["handoff:h1:research>board"]
+    assert f[0] is .Handoff { time, file, .. } && helm.feed.handoff_line(time, file, 0).what == "→ Board: Auth tools"
+}
+
+test "artifact links are distinct and in order" {
+    let md = "Deck: [Malleable software (talk slides)](helm://artifact/helm/deck) and helm://artifact/helm/notes?v=2.\nAgain [Deck](helm://artifact/helm/deck), [web](https://x.dev), [bad](helm://artifact/helm/BAD)"
+    assert helm.feed.artifact_links(md) == [("helm://artifact/helm/deck", .Some("Malleable software (talk slides)")), ("helm://artifact/helm/notes?v=2", .None)]
+}
+
+test "headlines are the first sentence, with link titles for links" {
+    assert helm.feed.headline("The fallback deck is ready: [Malleable software (talk slides)](helm://artifact/helm/deck)").0 == "The fallback deck is ready: Malleable software (talk slides)"
+    assert helm.feed.headline("Found it: the test raced the **payment iframe**. Thread `board-3` fixed it.\n\n- waits") == ("Found it: the test raced the payment iframe.", "Thread board-3 fixed it. waits")
+    assert helm.feed.headline("Run this:\n\n```sh\nmise run deploy\n```\n\nThen check.") == ("Run this: Then check.", "")
+    let (head, rest) = helm.feed.headline("word ".repeat(60))
+    assert head.ends_with("…") && head.char_count() <= 121 && !rest.is_empty()
+    assert helm.feed.headline("| a | b |\n| --- | --- |\n| c | d |").0 == "a · b c · d"
+}
+
+test "short replies show whole" {
+    assert helm.feed.is_short("Deployed to https://example.com. See [the PR](https://x/7).")
+    assert !helm.feed.is_short("Run this:\n\n```sh\nmise run deploy\n```")
+    assert !helm.feed.is_short("| a | b |\n| - | - |")
+    assert !helm.feed.is_short("word ".repeat(80))
+}
+
+test "days are named from today" {
+    assert [helm.time.parse_offset(z) for z in ["+0100", "-0530", "UTC"]] == [.Some(3600), .Some(-19800), .None]
+    let day = helm.time.day_of("2026-11-24T23:30:00Z", 0) ?? 0
+    assert helm.time.day_of("2026-11-24T23:30:00Z", 3600) == .Some(day + 1)
+    assert [helm.feed.day_label(day, day + n) for n in [0i64, 1, 3, 30]] == ["Today", "Yesterday", "Tuesday", "Tue 24 Nov"]
+}
+
+test "a talk's threads come from the notices and its replies" {
+    let f = feed([
+        routed("r1", "17:30:00", "m1", "board", "fix the test"), notice("n1", "17:31:00", "started", "board", "board-4")
+        routed("r2", "17:32:00", "m2", "docs", "update the guide"), notice("n2", "17:33:00", "started", "docs", "docs-2")
+        // Board's thread finishes after Docs' talk began: it stays with Board's.
+        notice("n3", "17:34:00", "finished", "board", "board-4")
+        reply("p1", "17:35:00", "board", "m1", "Fixed in board-4; board-40x is not an id, nor is `docs-2`, but board-5 is.", ""), notice("n4", "17:36:00", "started", "ops", "ops-1")
+    ])
+    assert talk(f, 0).key == "r2" && talk(f, 0).threads == ["docs-2"]
+    assert talk(f, 1).key == "r1" && talk(f, 1).threads == ["board-4", "board-5"]
+}
+
+test "thread ids stand alone in a text" {
+    assert helm.feed.mentioned_threads("see helm-19, helm-2x and helm-19. (helm-20)", ["helm"]) == ["helm-19", "helm-20"]
+    assert helm.feed.mentioned_threads("myhelm-3 /helm-3a helm-captain", ["helm"]).is_empty()
+    // A renamed agent's threads carry its old id or its new name.
+    assert helm.feed.mentioned_threads("telos-157 follows plato-156; telos-157 again", ["plato", "telos"]) == ["telos-157", "plato-156"]
+    assert !helm.feed.is_work_thread("board-agent") && !helm.feed.is_work_thread("board-captain") && helm.feed.is_work_thread("board-3")
+    assert helm.feed.is_own_thread("board-agent", "board") && !helm.feed.is_own_thread("board-3", "board")
+}
+
+fn set(one: str) -> Set<str> {
+    let s: Set<str> = []
+    s.insert(one.clone())
+    s
+}
+fn compact(items: Vec<helm.feed.Item>, work: helm.feed.Work) -> Vec<str> {
+    let keys = helm.feed.compact_talks(items, work, helm.time.day_of(at("17:39:00"), 0), 0).items_view().to_vec()
+    keys.sort()
+    keys
+}
+
+test "done talks are compact, and open work keeps a card" {
+    let f = feed([
+        routed("r1", "17:30:00", "m1", "board", "fix"), notice("n1", "17:31:00", "started", "board", "board-4"), reply("p1", "17:32:00", "board", "m1", "Started board-4.", "")
+        routed("r2", "17:33:00", "m2", "docs", "update"), reply("p2", "17:34:00", "docs", "m2", "Done.", "")
+        routed("r3", "17:35:00", "m3", "ops", "renew"), reply("p3", "17:36:00", "ops", "m3", "Renewed.", "")
+        routed("r4", "17:37:00", "m4", "docs", "and the changelog")
+        routed("r5", "17:38:00", "m5", "ops", "thanks"), reply("p5", "17:39:00", "ops", "m5", "You're welcome.", "")
+    ])
+    // Every answered talk but the newest is compact; the one still waiting is a card.
+    assert compact(f, helm.feed.Work {}) == ["r1", "r2", "r3"]
+    assert compact(f, helm.feed.Work { running: set("board-4") }) == ["r2", "r3"]
+    assert compact(f, helm.feed.Work { open_threads: set("board-4") }) == ["r2", "r3"]
+    // An open item without a thread holds its agent's latest talk only.
+    assert compact(f, helm.feed.Work { open_agents: set("ops") }) == ["r1", "r2", "r3"]
+    assert compact(f, helm.feed.Work { open_agents: set("docs") }) == ["r1", "r2", "r3"]
+    // A failed reply is no done talk; on an older day a talk without its reply is stale.
+    let failed = feed([routed("r1", "17:30:00", "m1", "board", "fix"), reply("p1", "17:31:00", "board", "m1", "", ",|error|:|boom|"), routed("r2", "17:32:00", "m2", "docs", "hi")])
+    assert talk(failed, 0).failed() && compact(failed, helm.feed.Work {}).is_empty()
+    let old = routed("r1", "17:30:00", "m1", "board", "fix")
+    old.timestamp = "2026-11-20T17:30:00Z"
+    assert compact(feed([old, routed("r2", "17:32:00", "m2", "docs", "hi")]), helm.feed.Work {}) == ["r1"]
+}
+
+test "an acknowledged failure is a row, even as the newest" {
+    let items = [routed("q2", "17:30:00", "m1", "board", "fix"), reply("p1", "17:31:00", "board", "m1", "", ",|error|:|boom|")].to_vec()
+    let f = helm.feed.project(items, [], .None, set("q2"))
+    assert !talk(f, 0).failed() && compact(f, helm.feed.Work {}) == ["q2"]
+}
+
+fn question(status: str) -> str { ",|question|:{|messageId|:|m1|,|status|:|$status|,|text|:|which provider?|,|askedAt|:|${at("17:30:00")}|,|threadIds|:[|board-7|]}" }
+
+test "a deferred answer joins its question" {
+    let items = [
+        routed("a", "17:30:00", "m1", "board", "which provider?"), reply("b", "17:31:00", "board", "m1", "Checking with its crew.", question("open"))
+        routed("c", "17:40:00", "m2", "docs", "changelog live?"), reply("d", "17:41:00", "docs", "m2", "Yes.", "")
+    ].to_vec()
+    let f = feed(items)
+    assert kinds(f) == ["talk:a+1r+0h", "talk:c+1r+0h"]
+    assert talk(f, 0).pending().is_some() && !talk(f, 0).finished() && !compact(f, helm.feed.Work {}).contains("a")
+    items.push(reply("e", "17:50:00", "board", "", "Stripe in test mode.", question("answered")))
+    f = feed(items)
+    assert kinds(f) == ["talk:c+1r+0h", "talk:a+2r+0h"]
+    assert talk(f, 1).pending().is_none() && talk(f, 1).finished() && talk(f, 1).headline() == "Stripe in test mode."
+}

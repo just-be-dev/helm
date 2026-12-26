@@ -47,17 +47,17 @@ pub struct Seen {
 pub fn Seen.new() -> Seen { Seen {} }
 
 /// Reads helmd's mark, on connecting; the answer goes to `loaded`.
-pub fn load() -> helm.client.Call { helm.client.Call { method: "dispatch.seen" } }
+pub fn load() -> helm.request.Request { helm.request.Request { method: "dispatch.seen" } }
 
 /// helmd's mark arrived. An older helmd has none: no line.
-pub fn Seen.loaded(mut s: Seen, reply: Result<str, helm.client.RpcError>) {
+pub fn Seen.loaded(mut s: Seen, reply: Result<str, helm.request.Failure>) {
     s.mark = (helm.client.parse<helm.protocol.DispatchSeenResult>(reply) ?? helm.protocol.DispatchSeenResult {}).seen
     s.loaded = true
 }
 
 /// Every few seconds, with whether the feed is in front of the user and its newest entry's time: what to tell helmd,
 /// if anything. The answer goes to `told`.
-pub fn Seen.tick(mut s: Seen, now: i64, looking: bool, newest: Option<str>) -> Option<helm.client.Call> {
+pub fn Seen.tick(mut s: Seen, now: i64, looking: bool, newest: Option<str>) -> Option<helm.request.Request> {
     if !looking || !s.loaded {
         s.looking_since = .None
         return .None
@@ -74,10 +74,10 @@ pub fn Seen.tick(mut s: Seen, now: i64, looking: bool, newest: Option<str>) -> O
     if now - since < DWELL { return .None }
     if s.sent is .Some(sent) && sent.0 == until && now - sent.1 < REFRESH { return .None }
     s.sent = .Some((until.clone(), now))
-    .Some(helm.client.Call.new("dispatch.seen") { mut w => w.field_str("until", until) })
+    .Some(helm.request.Request.with("dispatch.seen") { mut w => w.field_str("until", until) })
 }
 
-pub fn Seen.told(mut s: Seen, reply: Result<str, helm.client.RpcError>) {
+pub fn Seen.told(mut s: Seen, reply: Result<str, helm.request.Failure>) {
     if helm.client.parse<helm.protocol.DispatchSeenResult>(reply) is .Some(r) { s.mark = r.seen.clone() }
 }
 

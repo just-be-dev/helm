@@ -50,7 +50,7 @@ pub fn blocked(thread: helm.protocol.Thread, connected: bool) -> Option<str> {
 }
 
 /// A message on its way: what to do should it fail ([Compose.failed]).
-pub struct Sent { pub call: helm.request.Request, pub typed: str, pub mode: str }
+@derive(Eq, Show) pub struct Sent { pub call: helm.request.Request, pub typed: str, pub mode: str }
 
 /// Sends the thread's draft, delivered as its menu says (`picked`); `steer` for ⌥↩.
 pub fn Compose.send(mut c: Compose, thread: helm.protocol.Thread, picked: str, steer: bool, connected: bool) -> Option<Sent> {
@@ -108,4 +108,60 @@ pub fn Compose.composer(c: Compose, thread: helm.protocol.Thread, mode: str, mod
         menu: running && why is .None
         unarchive: thread.state == "archived" && !agent
     }
+}
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    Type(str)
+    /// ↩, or `steer` for ⌥↩.
+    Send { steer: bool }
+    Unarchive
+}
+
+@derive(Eq, Show) pub enum Tag { Sent { thread: str, sent: Sent }, Unarchived(str) }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    let .Some(open) = a.thread else { return }
+    let id = open.id.clone()
+    let thread: Option<helm.protocol.Thread> = if open.read is .Some(r) { .Some(r.thread.clone()) } else { .None }
+    match move msg {
+        .Type(text) => a.compose.drafts.insert(id, text)
+        .Send { steer } => {
+            let target = helm.steer.thread_target(id)
+            let .Some(sent) = a.compose.send(thread ?? return, a.steer.mode(target).id(), steer, a.connected()) else { return }
+            a.acted()
+            a.steer.sent(target)
+            a.cue(.Sent)
+            a.ask(.Compose(.Sent { thread: id, sent: sent.clone() }), sent.call.clone())
+            a.effect(.ScrollToEnd(.Thread))
+        }
+        .Unarchive => {
+            a.acted()
+            a.ask(.Compose(.Unarchived(id.clone())), unarchive(id))
+        }
+    }
+}
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    let failed = reply.failure()
+    let id = match move tag {
+        .Sent { thread, sent } => {
+            if failed is .Some(e) {
+                a.compose.failed(thread, sent, helm.error_text(e))
+                for mode in helm.steer.MODES { if mode.id() == sent.mode { a.steer.pick(helm.steer.thread_target(thread), mode) } }
+                return
+            }
+            a.compose.arrived()
+            if sent.call.method == "dispatch.send" { helm.session.read(mut a) }
+            thread
+        }
+        .Unarchived(thread) => {
+            if failed is .Some(e) { a.warn("Could not unarchive: ${e.message}"); return }
+            helm.helmd.read_status(mut a)
+            helm.helmd.read_roster(mut a)
+            thread
+        }
+    }
+    if a.thread is .Some(t) && t.id == id { helm.inspector.load(mut a, id) }
 }

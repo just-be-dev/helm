@@ -13,6 +13,9 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
 - `helm.protocol`: helmd's types (`protocol/gen.blood` is generated, never edited) and helpers.
 - `helm.time`: ISO times, elapsed, waited, `until`, local days and clocks. `helm.text`: `pad`, `count`, `fixed`, `cost`,
   `usd`, `one_line`, `said` (an option's text when it says something). `helm.markdown`: fences and code spans by line.
+- `helm.App` (`app.blood`, read it first): the app's state, its `Msg`s and `update`, which does no I/O: calls to helmd
+  (`a.ask(tag, request)`) and effects (`a.effect(..)`) are queued. An area keeps its struct, `Msg`, `Tag`, `on` and
+  `replied` in its own module, under "in the app". `helm.desk` carries out what is queued; `main.blood` runs the window.
 - `helm.request`: a call to helmd as a value. State returns the ones it wants made and is told what came of them.
 - `helm.Tone`: the ink a state is drawn in; the view has the colour.
 - `helm.fixtures.text(path)`: a file by its path in the repository, for tests.
@@ -44,6 +47,8 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
 - A literal `$` in a string is `$$`. JSON in tests is `r#"{..}"#`.
 - `needs { std.sys.Clock }` only at the edge: pass `now: i64` (ms) into logic. The same for files and environment.
 - Comprehensions clone what they keep: `[s.clone() for s in xs if !s.is_empty()]`.
+- `if x is .Some(v)` can't change `v`: `helm.change(mut x) { mut v => v.n += 1 }`. No `type` aliases.
+- A closure that captures can't be stored in a `let`; write a helper `fn`, or pass it straight to a call.
 - `opt?` returns `.None` from a function that returns an `Option`; `f() catch { std.Malformed { .. } => return .None }`.
 - An untyped number in a tuple or array needs a suffix on the first: `("a", 0i64)`.
 - Tests: `provide { std.sys.Host } { .. }` around anything that needs files. Local closures can't declare what they

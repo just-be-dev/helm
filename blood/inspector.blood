@@ -1,0 +1,145 @@
+/// The thread open in the side panel: reading its transcript page by page, opening it at one message, and following
+/// it or not as it grows. What the blocks show is `helm.thread`.
+///
+/// Ported from `app/src/state.rs` (`load_thread`, `open_thread_at`, `load_older`, `jump_to_latest`).
+namespace helm.inspector
+
+/// Transcript entries read at first, and with every "Load older messages".
+pub const THREAD_PAGE: u64 = 120
+/// How far back "Open conversation" looks for its message.
+pub const SEEK_LIMIT: u64 = 960
+
+pub struct OpenThread {
+    pub id: str
+    pub read: Option<helm.protocol.ThreadReadResult> = .None
+    /// `read`'s transcript as blocks.
+    pub blocks: Vec<helm.thread.Block> = []
+    pub error: Option<str> = .None
+    /// Blocks and calls flipped from their default (`helm.thread.open_by_default`).
+    pub toggled: Set<str> = []
+    pub scrolled_up: bool = false
+    /// Entries the user has seen; more than that while scrolled up shows the "New activity" pill.
+    pub seen: u64 = 0
+    pub limit: u64 = THREAD_PAGE
+    /// The entry to open at, until it is found; then `anchor` is its block, which is marked.
+    pub seek: Option<str> = .None
+    pub anchor: Option<str> = .None
+    /// It fills the window.
+    pub full: bool = false
+    /// Opened from the restore file, so it may be gone: an error closes it.
+    pub restored: bool = false
+}
+
+@derive(Eq, Show) pub enum Msg {
+    /// A block or a call.
+    Toggle(str)
+    LoadOlder
+    /// The user scrolled away from the bottom, or back to it.
+    ScrolledUp(bool)
+    /// The "New activity" pill.
+    Jump
+    /// Opens a thread at a message ("Open conversation").
+    OpenAt { thread: str, entry: Option<str> }
+}
+
+@derive(Eq, Show) pub enum Tag { Read(str) }
+
+pub fn OpenThread.entries(t: OpenThread) -> u64 { if t.read is .Some(r) && r.transcript is .Some(tr) { tr.items.len() } else { 0 } }
+
+/// Something came while the user read further up.
+pub fn OpenThread.pill(t: OpenThread) -> bool { t.scrolled_up && t.entries() > t.seen }
+
+/// A run that may still add to the transcript.
+pub fn OpenThread.live(t: OpenThread) -> bool { t.read is .Some(r) && r.thread.state == "running" }
+
+/// Opens a thread at its newest messages, or at `entry` with its block marked. Switching threads while one fills the
+/// window keeps that.
+pub fn open(mut a: helm.App, id: str, entry: Option<str>) {
+    a.acted()
+    let full = a.thread is .Some(t) && t.full
+    a.close_side()
+    a.thread = .Some(OpenThread { id: id.clone(), seek: entry.clone(), full })
+    load(mut a, id)
+}
+
+/// Reads the thread again, as many entries as it shows.
+pub fn load(mut a: helm.App, id: str) {
+    let limit = if a.thread is .Some(t) && t.id == id { std.num.max(t.limit, THREAD_PAGE) } else { THREAD_PAGE }
+    a.ask(.Inspector(.Read(id.clone())), .new("thread.read", [
+        ("threadId", .Str(id.clone())), ("transcript", .Bool(true)), ("limit", std.json.Value.from_u64(limit))
+        ("maxItemChars", std.json.Value.from_u64(helm.thread.ITEM_CHARS))
+    ]))
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Toggle(key) => helm.change(mut a.thread) { mut t => if !t.toggled.remove(key) { let _ = t.toggled.insert(key.clone()) } }
+        .LoadOlder => {
+            helm.change(mut a.thread) { mut t => t.limit += THREAD_PAGE }
+            if a.thread is .Some(t) { load(mut a, t.id.clone()) }
+        }
+        .ScrolledUp(up) => helm.change(mut a.thread) { mut t => {
+            t.scrolled_up = up
+            if !up { t.seen = t.entries() }
+        } }
+        .Jump => {
+            helm.change(mut a.thread) { mut t => { t.scrolled_up = false; t.seen = t.entries() } }
+            a.effect(.ScrollToEnd(.Thread))
+        }
+        .OpenAt { thread, entry } => open(mut a, thread, entry)
+    }
+}
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    let .Read(id) = tag
+    // Another thread was opened meanwhile.
+    if !(a.thread is .Some(t) && t.id == id) { return }
+    match reply.read<helm.protocol.ThreadReadResult>() {
+        .Ok(got) => show(mut a, got)
+        .Err(e) => {
+            let .Some(t) = a.thread.take() else { return }
+            if !t.restored { a.thread = .Some(OpenThread { error: .Some(helm.error_text(e)), ..t }) }
+        }
+    }
+}
+
+/// The open thread as `thread.read` gave it.
+pub fn show(mut a: helm.App, move got: helm.protocol.ThreadReadResult) {
+    let .Some(t) = a.thread.take() else { return }
+    let first = t.read.is_none()
+    let (id, agent) = (t.id.clone(), got.thread.agent_id.clone())
+    let (more, effect) = take(mut t, mut a.docs, got)
+    a.thread = .Some(t)
+    if effect is .Some(e) { a.effect(e) }
+    // The panel lists the thread's files, and its messages' cards want the agent's artifacts.
+    if first && !agent.is_empty() { helm.artifacts.load(mut a, agent) }
+    if more { load(mut a, id) }
+}
+
+/// Takes in what was read. Whether to read further back for the message it opens at, and where to scroll.
+fn take(mut t: OpenThread, mut docs: helm.doc.Docs, move got: helm.protocol.ThreadReadResult) -> (bool, Option<helm.Effect>) {
+    // Still looking for the message to open at: this read is a first view too.
+    let placing = t.read.is_none() || t.seek.is_some()
+    let items: Vec<helm.protocol.TranscriptItem> = if got.transcript is .Some(tr) { tr.items.clone() } else { [] }
+    let truncated = got.transcript is .Some(tr) && tr.truncated
+    t.read = .Some(got)
+    t.blocks = helm.thread.blocks(items, t.live())
+    helm.documents.thread(mut docs, t.blocks)
+    t.error = .None
+    t.restored = false
+    if t.seek.clone() is .Some(entry) {
+        t.anchor = helm.thread.anchor_key(items, entry)
+        // Not on this page: ask for older ones, up to a bound.
+        if t.anchor.is_none() && truncated && t.limit < SEEK_LIMIT {
+            t.limit = std.num.min(t.limit * 2, SEEK_LIMIT)
+            return (true, .None)
+        }
+        t.seek = .None
+        t.scrolled_up = t.anchor.is_some()
+        t.seen = items.len()
+        if t.anchor.clone() is .Some(key) { return (false, .Some(.ScrollTo { pane: .Thread, key })) }
+    }
+    // The view keeps to the bottom by itself while it is there; a reader who scrolled up stays put.
+    if !t.scrolled_up { t.seen = items.len() }
+    (false, if placing && !t.scrolled_up { .Some(.ScrollToEnd(.Thread)) } else { .None })
+}

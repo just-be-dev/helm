@@ -1,0 +1,81 @@
+/// Ported from the tests of `app/src/peek.rs`.
+namespace helm.peek_tests
+
+fn img(name: str) -> helm.protocol.ImageRef { helm.protocol.ImageRef { name: .Some(name.clone()) } }
+fn shown(p: helm.peek.Peek) -> Option<(str, u64)> { p.shown().map { move s => (s.0, s.1.len()) } }
+
+test "opens after the delay, and only while hovered" {
+    let p = helm.peek.Peek.new()
+    p.enter("a", [img("x")], 1000)
+    assert p.due() == .Some(1000 + helm.peek.OPEN_DELAY)
+    p.tick(1100)
+    assert shown(p) == .None
+    p.tick(1000 + helm.peek.OPEN_DELAY)
+    assert shown(p) == .Some(("a", 1))
+    // Leaving before the delay: it never opens.
+    let q = helm.peek.Peek.new()
+    q.enter("a", [img("x")], 0)
+    q.leave("a", 100)
+    assert q.due() == .None
+    q.tick(1000)
+    assert shown(q) == .None
+}
+
+test "stays while the pointer crosses to the card, and goes after both" {
+    let p = helm.peek.Peek.new()
+    p.enter("a", [img("x")], 0)
+    p.tick(helm.peek.OPEN_DELAY)
+    p.leave("a", 1000)
+    assert p.due() == .Some(1150)
+    p.card(true, 1050)
+    p.tick(1150)
+    assert shown(p) == .Some(("a", 1))
+    p.card(false, 2000)
+    p.tick(2150)
+    assert shown(p) == .None
+    // Back on the icon before the close is due: it stays.
+    p.enter("a", [img("x")], 3000)
+    p.tick(3250)
+    p.leave("a", 4000)
+    p.enter("a", [img("x")], 4050)
+    assert p.due() == .None
+    p.tick(5000)
+    assert shown(p) == .Some(("a", 1))
+}
+
+test "another icon replaces the card, and a stale leave is ignored" {
+    let p = helm.peek.Peek.new()
+    p.enter("a", [img("x")], 0)
+    p.tick(1000)
+    p.enter("b", [img("y"), img("z")], 1000)
+    assert shown(p) == .None
+    p.leave("a", 1100)
+    p.tick(1250)
+    assert shown(p) == .Some(("b", 2))
+}
+
+test "images fit, keeping their shape and never growing" {
+    let max = (helm.peek.MAX_W, helm.peek.MAX_H)
+    assert helm.peek.fit(.Some((1280, 800)), max) == (420.0, 263.0)
+    assert helm.peek.fit(.Some((800, 1600)), max) == (150.0, 300.0)
+    assert helm.peek.fit(.Some((100, 50)), max) == (100.0, 50.0)
+    assert helm.peek.fit(.None, (400.0, 400.0)) == (400.0, 300.0)
+    assert helm.peek.fit(.Some((0, 10)), (40.0, 40.0)) == (40.0, 30.0)
+}
+
+test "the room shrinks with the window" {
+    let max = (helm.peek.MAX_W, helm.peek.MAX_H)
+    assert helm.peek.room(0.0, 0.0) == max && helm.peek.room(1400.0, 900.0) == max
+    let (w, h) = helm.peek.room(300.0, 400.0)
+    assert w <= 300.0 - 2.0 * helm.peek.WINDOW_MARGIN - 2.0 * helm.peek.PAD && h < 200.0
+    assert helm.peek.room(10.0, 10.0) == (48.0, 32.0)
+}
+
+test "several images go two to a row" {
+    let max = (helm.peek.MAX_W, helm.peek.MAX_H)
+    let big: Option<(u32, u32)> = .Some((1600, 1200))
+    let cell: (f32, f32) = (207.0, 155.0)
+    assert helm.peek.grid([big, big], max) == (2, [cell, cell])
+    assert helm.peek.grid([big, big, big, big, big, big, big], max).1.len() == helm.peek.MAX_SHOWN
+    assert helm.peek.grid([], max).1.is_empty()
+}

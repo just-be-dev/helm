@@ -1,0 +1,213 @@
+/// The Orchestrator session as helmd hosts it: the transcript read so far, the reply being written, and the questions
+/// its host asks. The feed and the transcript are made of it (`helm.feed`, `helm.transcript`).
+///
+/// Ported from `app/src/state.rs` (`on_dispatch_event`, `read_dispatch`, `apply_read`, `answer`).
+namespace helm.session
+
+pub struct Session {
+    /// The host's state: whether a turn runs, open dialogs, notices.
+    pub host: helm.protocol.DispatchHostState = helm.protocol.DispatchHostState { status: "stopped" }
+    pub items: Vec<helm.protocol.DispatchItem> = []
+    /// The last entry read; none for a fresh read.
+    pub cursor: Option<str> = .None
+    pub file: Option<str> = .None
+    reading: helm.helmd.Once = helm.helmd.Once {}
+    pub stream: Option<helm.transcript.Stream> = .None
+    /// The tool Orchestrator's model runs now.
+    pub tool: Option<str> = .None
+    /// What was answered on the select cards since the last message (the card stays in the feed as a line).
+    pub picked: Vec<Picked> = []
+    /// What is typed into the dialog that asks for text.
+    pub dialog_text: str = ""
+    /// Thinking blocks of the transcript opened or closed against their default.
+    pub toggled: Set<str> = []
+    /// Why Orchestrator could not be opened or a message not sent (shown above the composer).
+    pub error: str = ""
+}
+
+@derive(Eq, Show) pub struct Picked { pub dialog: helm.protocol.DispatchDialog, pub choice: str }
+
+@derive(Eq, Show) pub enum Msg {
+    /// An option of a select card, or the text of a dialog; none cancels it.
+    Answer { dialog: str, value: Option<str> }
+    /// A dialog's yes or no.
+    Confirm { dialog: str, yes: bool }
+    TypeDialog(str)
+    /// ⌘. : stops the turn.
+    Abort
+    /// Opens the hosted Orchestrator again after it failed.
+    Retry
+    /// A thinking block.
+    Toggle(str)
+}
+
+@derive(Eq, Show) pub enum Tag { State, Open, Read { from_cursor: bool } }
+
+/// The state answers of `dispatch.open` and `dispatch.subscribe`.
+@derive(std.Json) struct StateResult { state: Option<helm.protocol.DispatchHostState> = .None }
+
+/// Subscribes to the host, opens it, and reads what is new.
+pub fn connect(mut a: helm.App) {
+    a.session.error = ""
+    a.ask(.Session(.State), .new("dispatch.subscribe", []))
+    a.ask(.Session(.Open), .new("dispatch.open", []))
+    read(mut a)
+}
+
+/// The connection is gone: nothing is being written or asked any more.
+pub fn Session.lost(mut s: Session) {
+    s.stream = .None
+    s.tool = .None
+    s.host.dialogs.clear()
+}
+
+/// Under "Admiral" in the sidebar: what it does, or where the last message went.
+pub fn Session.line(s: Session) -> str {
+    if s.host.busy { return "thinking…" }
+    if s.host.status_lines.lookup("helm-router") is .Some(route) { return route }
+    match s.host.status { "ready" => "ready", "starting" => "starting…", "error" => "stopped with an error", _ => "not running" }
+}
+
+/// Newest time of an item or a notice.
+pub fn Session.newest(s: Session) -> Option<str> {
+    let all = [i.timestamp.clone() for i in s.items]
+    for n in s.host.notices { all.push(n.time.clone()) }
+    all.sort()
+    all.try_pop()
+}
+
+/// Adds a notice, unless it is there.
+pub fn Session.note(mut s: Session, move n: helm.protocol.DispatchNotice) { if !s.host.notices.any({ x => x.id == n.id }) { s.host.notices.push(n) } }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Answer { dialog, value } => {
+            let answer: std.json.Value = if value is .Some(v) { helm.request.object([("value", .Str(v.clone()))]) } else { helm.request.object([("cancelled", .Bool(true))]) }
+            if value is .Some(v) && (a.session.host.dialogs.find { d => d.id == dialog && d.method == "select" }) is .Some(d) { a.session.picked.push(Picked { dialog: d, choice: v }) }
+            respond(mut a, dialog, answer)
+        }
+        .Confirm { dialog, yes } => respond(mut a, dialog, helm.request.object([("confirmed", .Bool(yes))]))
+        .TypeDialog(text) => a.session.dialog_text = text
+        .Abort => a.ask(.Done, .new("dispatch.abort", []))
+        .Retry => {
+            a.session.error = ""
+            a.ask(.Session(.Open), .new("dispatch.open", []))
+        }
+        .Toggle(key) => if !a.session.toggled.remove(key) { let _ = a.session.toggled.insert(key) }
+    }
+}
+
+fn respond(mut a: helm.App, dialog: str, answer: std.json.Value) {
+    a.session.host.dialogs.retain { d => d.id != dialog }
+    a.ask(.Done, .new("dispatch.respond", [("dialogId", .Str(dialog.clone())), ("answer", answer.clone())]))
+}
+
+/// Reads the entries after the last one read.
+pub fn read(mut a: helm.App) {
+    if !a.session.reading.start() { return }
+    let from = a.session.cursor.clone()
+    let params: Vec<(str, std.json.Value)> = if from is .Some(c) { [("sinceEntryId", .Str(c.clone()))] } else { [("limit", std.json.Value.from_u64(300))] }
+    a.ask(.Session(.Read { from_cursor: from.is_some() }), .new("dispatch.read", params))
+}
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    match move tag {
+        .State => if reply.read<StateResult>() is .Ok(r) && r.state is .Some(host) { a.session.host = host.clone(); a.feed.stale = true }
+        .Open => match reply.read<StateResult>() {
+            .Ok(r) => {
+                if r.state is .Some(host) { a.session.host = host.clone(); a.feed.stale = true }
+                read(mut a)
+            }
+            .Err(e) => a.session.error = helm.error_text(e)
+        }
+        .Read { from_cursor } => {
+            if reply.read<helm.protocol.DispatchReadResult>() is .Ok(r) && apply_read(mut a, r, from_cursor) && a.feed.follows() { a.effect(.ScrollToEnd(.Feed)) }
+            if a.session.reading.done() { read(mut a) }
+        }
+    }
+}
+
+/// Adds what was read; false when it brought nothing new. A read from the start, a reset or another session replaces
+/// the transcript.
+pub fn apply_read(mut a: helm.App, r: helm.protocol.DispatchReadResult, from_cursor: bool) -> bool {
+    let grew = false
+    let other = r.session_file.is_some() && a.session.file.is_some() && r.session_file != a.session.file
+    if !from_cursor || r.reset || other {
+        a.session.items = r.items.clone()
+        grew = true
+    } else {
+        let fresh = [i.clone() for i in r.items if !a.session.items.any({ x => x.entry_id == i.entry_id })]
+        // Orchestrator's answer to the user's message notifies.
+        a.notifier.transcript([entry(i) for i in fresh if notifies(i)], a.screen(), a.now)
+        for i in move fresh {
+            // Another network failure right after one: one note (helmd collapses them within a read).
+            let last = a.session.items.len()
+            if i.network_failure() && last > 0 && a.session.items[last - 1].network_failure() { a.session.items.truncate(last - 1) }
+            a.session.items.push(i)
+            grew = true
+        }
+    }
+    if r.session_file.is_some() { a.session.file = r.session_file.clone() }
+    if r.last_entry_id.is_some() { a.session.cursor = r.last_entry_id.clone() }
+    if a.session.stream is .Some(s) && s.done { a.session.stream = .None }
+    a.feed.stale = a.feed.stale || grew
+    grew
+}
+
+fn notifies(i: helm.protocol.DispatchItem) -> bool {
+    if i.role == "user" { return i.custom_type.is_none() }
+    i.role == "assistant" && !i.text.trim().is_empty() && (i.tool_calls ?? []).is_empty() && i.error_message.is_none()
+}
+
+fn entry(i: helm.protocol.DispatchItem) -> helm.notify.Entry { if i.role == "user" { .User } else { .Reply { id: i.entry_id.clone(), text: i.text.clone() } } }
+
+@derive(std.Json) struct EventParams { event: std.json.Value = .Null }
+
+/// A `dispatch.event` notification.
+pub fn heard(mut a: helm.App, params: str) {
+    try { on_event(mut a, helm.protocol.DispatchEvent.parse(std.json.decode<EventParams>(params)?.event.encode())?) } catch { std.json.Bad { .. } => {} }
+}
+
+pub fn on_event(mut a: helm.App, move event: helm.protocol.DispatchEvent) {
+    match move event {
+        .State(host) => {
+            // A new session is read from its start.
+            if a.session.file.is_some() && host.session_file.is_some() && host.session_file != a.session.file { a.session.cursor = .None }
+            if !host.busy { a.session.tool = .None }
+            a.session.host = host
+            a.feed.stale = true
+        }
+        .Changed => read(mut a)
+        .Stream { text, thinking, done } => {
+            let old = a.session.stream.take()
+            // A new reply: its live thinking starts at its default (open until the answer).
+            if old.is_none() { a.session.toggled.remove("stream-think") }
+            let before = if old is .Some(s) { s.thinking.clone() } else { "" }
+            a.session.stream = .Some(helm.transcript.Stream { text, thinking: thinking ?? before, done })
+            if done {
+                a.cue(.Reply)
+                read(mut a)
+            }
+            // Only at the bottom: a reader who scrolled up stays put and gets the pill.
+            if a.feed.follows() { a.effect(.ScrollToEnd(.Feed)) }
+        }
+        .Tool { name, phase } => a.session.tool = if phase == "start" { .Some(name) } else { .None }
+        .Notice(n) => if !a.session.host.notices.any({ x => x.id == n.id }) {
+            a.session.note(n)
+            a.feed.stale = true
+            if a.feed.follows() { a.effect(.ScrollToEnd(.Feed)) }
+        }
+        .Status { key, text } => if text is .Some(t) { a.session.host.status_lines.insert(key, t.clone()) } else { let _ = a.session.host.status_lines.remove(key) }
+        .Dialog(d) => {
+            if a.session.host.dialogs.any({ x => x.id == d.id }) { return }
+            a.session.dialog_text = d.prefill.clone() ?? ""
+            // A select's card is in the feed: show it. After that a card already on screen needs no banner.
+            if d.method == "select" { a.select(.Dispatch) }
+            a.notifier.dialog(d, a.screen(), a.now)
+            a.session.host.dialogs.push(d)
+            a.effect(.Focus(.Dialog))
+        }
+        .DialogClosed(id) => a.session.host.dialogs.retain { d => d.id != id }
+        .Unknown => {}
+    }
+}

@@ -23,6 +23,7 @@ fn acts(mut a: helm.artifacts.Artifacts, reply: str) -> Vec<str> {
             .Opens(.Open(path)) => out.push("open $path")
             .Opens(.Reveal(path)) => out.push("reveal $path")
             .CopyLink(url) => out.push("copy $url")
+            .Read(path) => out.push("read $path")
         }
     }
     out
@@ -133,6 +134,8 @@ test "output files open by kind and the rest is revealed" {
         let root = std.sys.Env.var("HELM_ROOT") ?? ".."
         let file = helm.protocol.OutputFile { path: "$root/README.md", thread_id: "b-3", kind: "report" }
         a.open_output("b", file)
+        assert acts(mut a, "x") == ["read ${file.path}"]
+        a.file_read(file.path, helm.artifacts.read_text(file.path))
         assert a.panel is .Some(p) && p.kind == "markdown" && p.text.is_some() && p.title() == "README.md"
         for path in ["/tmp/run.sh", "/tmp/page.html"] {
             a.close()
@@ -140,6 +143,7 @@ test "output files open by kind and the rest is revealed" {
             assert a.panel.is_none() && acts(mut a, "x") == ["reveal $path"]
         }
         a.open_output("b", helm.protocol.OutputFile { path: "/no/such.txt", kind: "file" })
+        a.file_read("/no/such.txt", helm.artifacts.read_text("/no/such.txt"))
         assert a.panel is .Some(p) && helm.artifacts.say.body(p) == .Error("Cannot read /no/such.txt: it is gone")
         a.open_output("b", helm.protocol.OutputFile { kind: "artifact", artifact_id: .Some("plan") })
         assert a.panel is .Some(p) && p.target == .Some(plan(.None))

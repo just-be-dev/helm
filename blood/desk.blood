@@ -1,0 +1,104 @@
+/// The app's hands: carries out what `helm.App` queued (`calls` to helmd, `effects` on the world) and gives it what
+/// helmd says. Everything that touches files, programs or the connection is here and in `main.blood`.
+namespace helm.desk
+
+pub struct Desk {
+    pub paths: helm.client.Paths
+    pub client: helm.client.Client<helm.Tag>
+    pub reload: helm.reload.Reload
+    /// The executable this is, as it was at the start (`helm.reload.stamp`); none when nothing watches it.
+    priv exe: Option<(str, helm.reload.Stamp)>
+    priv ticked: i64 = 0
+    /// The dropped files, listings and so on that came back, for the next round.
+    priv heard: Vec<helm.Msg> = []
+}
+
+/// What only the window can do, in the order it was asked for.
+@derive(Eq, Show) pub enum Ask { Focus(helm.Field), ScrollToEnd(helm.Pane), ScrollTo { pane: helm.Pane, key: str }, Copy(str), Quit }
+
+/// For a run on helmd: saves drafts, and watches for a new build of the app.
+pub fn Desk.new(paths: helm.client.Paths) -> Desk needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let exe = std.sys.Process.self_path() ?? ""
+    let watch: Option<(str, helm.reload.Stamp)> = if helm.reload.enabled(exe, std.sys.Env.var("HELM_APP_RELOAD") ?? "") && helm.reload.stamp(exe) is .Some(at) { .Some((exe, at)) } else { .None }
+    Desk { paths: paths.clone(), client: helm.client.Client.new(), reload: helm.reload.Reload.new(paths.restore, helm.reload.busy_marker()), exe: watch }
+}
+
+/// For the sample: nothing is kept, and its calls answer "not connected".
+pub fn Desk.sample(paths: helm.client.Paths) -> Desk { Desk { paths: helm.client.Paths { acked: "/dev/null", ..paths.clone() }, client: helm.client.Client.new(), reload: helm.reload.Reload.new("", ""), exe: .None } }
+
+/// Every couple of seconds: saves drafts that settled, and looks for a new build. True to relaunch now.
+pub fn Desk.watch(mut d: Desk, a: helm.App) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let now = helm.time.now_ms()
+    if now - d.ticked < helm.reload.TICK { return false }
+    d.ticked = now
+    let (drafts, busy) = (helm.reload.capture(a), helm.reload.busy(a))
+    d.reload.tick(drafts, busy, now, { img => helm.reload.image_bytes(a, img) }) ?? ()
+    let .Some(exe) = d.exe else { return false }
+    // While the installer replaces the bundle there is no file for a moment.
+    helm.reload.stamp(exe.0) is .Some(at) && at != exe.1 && d.reload.new_build(drafts, busy, now)
+}
+
+/// The app is closing: keeps the drafts and the view, and starts the new build when there is one to start.
+pub fn Desk.quit(mut d: Desk, a: helm.App, relaunch: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    d.reload.quit(helm.reload.capture(a), helm.time.now_ms(), { img => helm.reload.image_bytes(a, img) }) ?? ()
+    if relaunch && d.exe is .Some(exe) { helm.reload.start_new_build(exe.0, std.os.args()) ?? () }
+}
+
+/// Puts back what the last run left: the drafts, the view, and the failures the user acknowledged.
+pub fn Desk.restore(d: Desk, mut a: helm.App) needs { std.sys.Fs } {
+    if helm.reload.take(d.paths.restore, a.now) is .Some(taken) { helm.reload.restore(mut a, taken) }
+    let text = std.sys.Fs.read_text(d.paths.acked) ?? "[]"
+    let keys: Vec<str> = std.json.decode<Vec<str>>(text) ?? []
+    for key in keys { a.feed.acked.insert(key.clone()) }
+}
+
+/// One round after the window's events: takes what helmd said, and does what was asked until nothing is left. True
+/// when the app changed, so the window draws again; `window`: what is left for it.
+pub fn Desk.settle(mut d: Desk, mut a: helm.App, wire: helm.client.Wire, mut window: Vec<Ask>) -> bool needs { std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let changed = false
+    loop {
+        for call in std.mem.take(mut a.calls) { d.client.call(call.tag.clone(), call.request.clone()) }
+        for e in std.mem.take(mut a.effects) { d.perform(e, mut window) }
+        for m in std.mem.take(mut d.heard) { helm.update(mut a, m.clone(), helm.time.now_ms()); changed = true }
+        if wire.next(mut d.client) is .Some(m) { helm.update(mut a, .Helmd(m), helm.time.now_ms()); changed = true }
+        else if a.calls.is_empty() && a.effects.is_empty() && d.heard.is_empty() { return changed }
+    }
+}
+
+/// Runs a program and forgets it.
+fn start(cmd: std.sys.Command) needs { std.sys.Process } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+    if (try std.sys.spawn_io(cmd, options)) is .Ok(child) { helm.client.disown(move child) }
+}
+
+/// Opens a command helmd recorded, in the user's terminal. The app's own terminals are still to come (`helm.remote`).
+priv fn Desk.begin(d: Desk, s: helm.command.Start) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    if s.inline { return .Err("this build has no terminal of its own yet: use Open in terminal") }
+    let terminal = helm.run.opener(std.sys.Env.var("HELM_TERMINAL") ?? "")
+    let report = helm.run.Report { result: s.run.result_dir.clone(), share_output: s.share_output }
+    let wrapper = helm.run.prepare(s.command, s.run.cwd, std.sys.Env.var("HOME") ?? "", s.r#from, .Some(report), std.sys.Env.var("TMPDIR") ?? "/tmp", "${helm.time.now_ms()}") catch { _ => return .Err(helm.run.not_written("no room or no permission")) }
+    start(std.sys.Command { args: helm.run.open_args(terminal, wrapper), ..std.sys.command("/usr/bin/open") })
+    .Ok(())
+}
+
+/// Banners need the installed app's own notification centre, and a login its terminal: neither is there yet.
+priv fn Desk.perform(mut d: Desk, e: helm.Effect, mut window: Vec<Ask>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    match e {
+        .Open(url) => start(std.sys.Command { args: [url.clone()], ..std.sys.command("/usr/bin/open") })
+        .Reveal(path) => start(std.sys.Command { args: ["-R", path.clone()], ..std.sys.command("/usr/bin/open") })
+        .Play { sound, volume } => start(helm.sound.player(sound, volume))
+        .List(dir) => d.heard.push(.Composer(.Listed { dir: dir.clone(), entries: helm.paths.read(dir) }))
+        .ReadDrop(path) => d.heard.push(.Composer(.Dropped(helm.attach.read_drop(path))))
+        .ReadOutput(path) => d.heard.push(.Artifacts(.Read { path: path.clone(), text: helm.artifacts.read_text(path) }))
+        .Start(start) => d.heard.push(.Commands(.Started { how: d.begin(start), start: start.clone() }))
+        .SaveAcked(keys) => std.sys.write_text(d.paths.acked, std.json.encode(keys)) ?? ()
+        .Reconnect => d.client.reconnect()
+        .StartHelmd => d.client.retry()
+        .Banner(_) | .Login { .. } => {}
+        .Copy(text) => window.push(.Copy(text.clone()))
+        .Focus(field) => window.push(.Focus(field))
+        .ScrollToEnd(pane) => window.push(.ScrollToEnd(pane))
+        .ScrollTo { pane, key } => window.push(.ScrollTo { pane, key: key.clone() })
+        .Quit => window.push(.Quit)
+    }
+}

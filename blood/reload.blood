@@ -24,9 +24,8 @@
 /// The watch is on when the app runs from an app bundle; `HELM_APP_RELOAD=1` turns it on elsewhere, `HELM_APP_RELOAD=0`
 /// off. Saving drafts is always on.
 ///
-/// Ported from `app/src/reload.rs`. Still there, because they need the app's whole state: filling a `Restore` from it
-/// (`capture`), putting one back (`apply`: only into empty fields, the composer focused before the answer panel, the
-/// artifact panel once helmd is connected) and saving the annotation draft. The app shows no file's error; it logs it.
+/// Ported from `app/src/reload.rs`. Still there: saving the annotation draft, which waits for annotating
+/// (`Busy.markup`). `helm.desk` runs the watch; a file that can't be written is no error for the user.
 namespace helm.reload
 
 /// How often to look at the executable, in ms like every time here.
@@ -310,4 +309,68 @@ priv fn Reload.hold(mut r: Reload, on: bool) needs { std.sys.Fs } {
         if std.path.parent_view(r.marker) is .Some(dir) { std.sys.Fs.make_dir_all(dir) ?? () }
         std.sys.write_text(r.marker, "") ?? ()
     } else { std.sys.Fs.remove(r.marker) ?? () }
+}
+
+// ---------------------------------------------------------------- in the app
+
+/// The drafts and the view, as they are saved.
+pub fn capture(a: helm.App) -> Restore {
+    let (view, agent): (str, Option<str>) = match a.view {
+        .Dispatch => ("dispatch", .None)
+        .Agent(id) => ("agent", .Some(id.clone()))
+        .AgentSettings(id) => ("agent-settings", .Some(id.clone()))
+        .Characters(id) => ("characters", .Some(id.clone()))
+        .Settings => ("settings", .None)
+        .Costs => ("costs", .None)
+    }
+    let c = a.composer
+    Restore {
+        view, agent, thread: if a.thread is .Some(t) { .Some(t.id.clone()) } else { .None }
+        draft: c.draft.text.clone(), anchor: c.draft.anchor, focus: c.draft.focus, files: c.files.clone()
+        images: [SavedImage { name: i.name.clone(), file: image_file(i), size: if i.size is .Some(s) { .Some([s.0, s.1]) } else { .None } } for i in c.images.items]
+        need: if a.need is .Some(p) { .Some(NeedDraft { agent_id: p.agent_id.clone(), item_id: p.item_id.clone(), option: p.option.clone(), text: p.text.clone(), quiet: p.quiet }) } else { .None }
+        sidebar_open: a.sidebar_open, transcript: a.feed.transcript
+        artifact: if a.artifacts.panel is .Some(p) && p.target is .Some(t) {
+            .Some(SavedArtifact { agent_id: t.agent_id.clone(), id: t.id.clone(), version: t.version, expanded: a.artifacts.full, source: p.show_source })
+        } else { .None }
+    }
+}
+
+fn image_file(i: helm.attach.Attachment) -> str { "${i.key}.${i.mime.replace("image/", "").replace("jpeg", "jpg")}" }
+
+/// A composer image's bytes, by its name in the restore file.
+pub fn image_bytes(a: helm.App, saved: SavedImage) -> Vec<u8> { if (a.composer.images.items.find { i => image_file(i) == saved.file }) is .Some(i) { i.bytes.clone() } else { [] } }
+
+pub fn busy(a: helm.App) -> Busy {
+    Busy { sending: a.composer.sending, dialog_open: !a.session.host.dialogs.is_empty(), settings_dirty: a.settings.typed.values_view().any({ text => !text.is_empty() }) }
+}
+
+/// Puts the view and the drafts back. Drafts go into their fields, focused; nothing is sent. The panel is read once
+/// helmd is connected, and the view checked against what still exists once `status` is in.
+pub fn restore(mut a: helm.App, move t: Taken) {
+    let r = t.restore
+    let (view, agent) = r.place()
+    let id = agent ?? ""
+    a.view = match view { "settings" => .Settings, "costs" => .Costs, "agent" => .Agent(id), "agent-settings" => .AgentSettings(id), "characters" => .Characters(id), _ => .Dispatch }
+    if r.thread is .Some(thread) { a.thread = .Some(helm.inspector.OpenThread { id: thread.clone(), restored: true }) }
+    if r.artifact is .Some(p) {
+        let target = helm.links.Artifact { agent_id: p.agent_id.clone(), id: p.id.clone(), version: p.version }
+        a.artifacts.panel = .Some(helm.artifacts.Panel { target: .Some(target), show_source: p.source, restored: true })
+        a.artifacts.full = p.expanded
+    }
+    let drafted = !r.draft.is_empty() && a.composer.draft.text.is_empty()
+    if drafted {
+        a.composer.draft = helm.composer.Draft { text: r.draft.clone(), anchor: r.anchor, focus: r.focus }
+        a.effect(.Focus(.Composer))
+    }
+    for i in 0..std.num.min(r.images.len(), t.images.len()) { let _ = a.composer.images.add(r.images[i].name, t.images[i].clone()) }
+    for f in r.files { if !a.composer.files.contains(f) { a.composer.files.push(f.clone()) } }
+    if r.need is .Some(n) && a.need.is_none() {
+        a.need = .Some(helm.needs.Panel { agent_id: n.agent_id.clone(), item_id: n.item_id.clone(), option: n.option.clone(), text: n.text.clone(), quiet: n.quiet })
+        if !drafted { a.effect(.Focus(.Need)) }
+    }
+    a.sidebar_open = r.sidebar_open
+    a.feed.transcript = r.transcript
+    a.feed.stale = true
+    a.restored = .Some(r)
 }

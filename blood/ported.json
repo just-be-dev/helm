@@ -22,6 +22,7 @@
 	"app/src/protocol_gen.rs": "skip: generated for Blood too (scripts/protocol-blood)",
 	"app/src/protocol.rs": "e3ab9355ec1d8ccb491b150d4caca0ba8e0b8c6d",
 	"app/src/pty.rs": "skip: Blood's pty package, blood/host.blood and blood/login_env.blood",
+	"app/src/refresh.rs": "e6ab697db9a57b61eba1de3054ce3da0c1e1858f",
 	"app/src/review/index.rs": "7e24767d40d500c196ea16f38885dba26bdc6a7b",
 	"app/src/review/paint.rs": "cd47de1326306611d65cbb3744b2c1a0a3f66c03",
 	"app/src/review/prose.rs": "eb47f3d32004f7e931b96c4b97a7404620497a19",

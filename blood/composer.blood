@@ -1,0 +1,397 @@
+/// The Orchestrator's message field, also under an agent's pane: the draft with its images, files and reply target,
+/// the `@agent` and path popups over it, and sending it.
+///
+/// A message that could not be sent comes back into the field as it was. What was sent is kept in the call's `Tag`
+/// for that.
+///
+/// Ported from `app/src/state.rs` (`submit`, images, `mention_*`, `path_*`, `create_agent_named`) and `feed.rs`
+/// (`reply_to`, `move_last`).
+namespace helm.composer
+
+/// Text and its selection, in bytes; a caret when both ends are one.
+@derive(Eq, Show) pub struct Draft { pub text: str = "", pub anchor: u64 = 0, pub focus: u64 = 0 }
+
+/// The caret at the end.
+pub fn Draft.of(text: str) -> Draft { Draft { text: text.clone(), anchor: text.len(), focus: text.len() } }
+
+pub struct Composer {
+    pub draft: Draft = Draft {}
+    /// The card this message replies to: a chip above the field.
+    pub reply: Option<helm.quote.ReplyTarget> = .None
+    pub images: helm.attach.Attachments = helm.attach.Attachments {}
+    /// Dropped files that are no images, by absolute path: pills above the field, `[file]` lines in the message.
+    pub files: Vec<str> = []
+    /// A message is on its way.
+    pub sending: bool = false
+    /// Files are being dragged over the field.
+    pub drop_over: bool = false
+    /// The popup's highlighted row, which counts for this query only; another one starts at its first row.
+    active: u64 = 0
+    active_for: str = ""
+    /// Esc closed the popup, or a path was completed: no popup for this very text.
+    closed: Option<str> = .None
+    paths: helm.paths.Cache = helm.paths.Cache.new()
+    /// The user's home directory, for `~` in paths.
+    pub home: str = ""
+}
+
+pub fn Composer.new() -> Composer { Composer {} }
+
+/// The list over the field.
+@derive(Eq, Show) pub enum Popup {
+    Mentions { query: str, rows: Vec<helm.mention.MentionRow>, active: u64 }
+    Paths { query: str, rows: Vec<helm.paths.Entry>, active: u64 }
+}
+
+@derive(Eq, Show) pub enum Msg {
+    /// The field changed; the caret is at the end.
+    Type(str)
+    /// The field or its selection changed.
+    Edit(Draft)
+    Send
+    /// While the popup shows: ↑ ↓, Tab or ↩, Esc, a click on a row, the pointer over one.
+    Move { down: bool }
+    PickActive
+    ClosePopup
+    Pick(u64)
+    Hover(u64)
+    /// `Effect.List` read a directory.
+    Listed { dir: str, entries: Vec<helm.paths.Entry> }
+    DragOver(bool)
+    /// Files dropped on the field or pasted from Finder; `Effect.ReadDrop` reads each.
+    Drop(Vec<str>)
+    Dropped(helm.attach.Drop)
+    PasteImage(Vec<u8>)
+    RemoveImage(u64)
+    RemoveFile(str)
+    /// *Reply* on a card.
+    Reply(helm.quote.ReplyTarget)
+    /// The × of the reply chip: the next message is no reply (its @address stays).
+    ClearReply
+    /// *Move* on a guessed route.
+    MoveLast
+    /// "Create agent “name”", next to an ambiguous address.
+    Create(str)
+}
+
+@derive(Eq, Show) pub enum Tag {
+    Send(Sent)
+    /// `agent.create`; `bare`: nothing but its name was typed, so its pane opens.
+    Create { sent: Sent, bare: bool }
+}
+
+/// A message on its way: what goes back into the field if it fails.
+@derive(Eq, Show) pub struct Sent {
+    pub text: str
+    pub images: Vec<helm.attach.Attachment> = []
+    pub files: Vec<str> = []
+    pub reply: Option<helm.quote.ReplyTarget> = .None
+    /// The delivery picked in an agent's pane, and for whom.
+    pub mode: Option<(str, helm.steer.Mode)> = .None
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Type(text) => edit(mut a, Draft.of(text))
+        .Edit(draft) => edit(mut a, draft)
+        .Send => send(mut a)
+        .Move { down } => if popup(a) is .Some(p) {
+            let (n, at) = (p.len(), p.active())
+            a.composer.highlight(p.query(), if down { (at + 1) % n } else { (at + n - 1) % n })
+        }
+        .PickActive => if popup(a) is .Some(p) { pick(mut a, p.active()) }
+        .ClosePopup => a.composer.closed = .Some(a.composer.draft.text.clone())
+        .Pick(i) => pick(mut a, i)
+        .Hover(i) => if popup(a) is .Some(p) { a.composer.highlight(p.query(), i) }
+        .Listed { dir, entries } => a.composer.paths.landed(dir, entries, a.now)
+        .DragOver(over) => a.composer.drop_over = over
+        .Drop(paths) => {
+            a.composer.drop_over = false
+            for p in paths { a.effect(.ReadDrop(p.clone())) }
+        }
+        .Dropped(d) => match move d {
+            .Image { name, bytes } => { let _ = a.composer.images.add(name, bytes) }
+            .File(path) => if !a.composer.files.contains(path) { a.composer.files.push(path) }
+            .Refused(why) => a.composer.images.error = .Some(why)
+        }
+        .PasteImage(bytes) => {
+            let n = a.composer.images.items.len() + 1
+            let _ = a.composer.images.add(if n == 1 { "pasted image.png" } else { "pasted image $n.png" }, bytes)
+        }
+        .RemoveImage(key) => a.composer.images.remove(key)
+        .RemoveFile(path) => a.composer.files.retain { f => f != path }
+        .Reply(target) => reply_to(mut a, target)
+        .ClearReply => a.composer.reply = .None
+        .Create(name) => create(mut a, name)
+        .MoveLast => {
+            a.composer.draft = Draft.of("/reroute @")
+            a.effect(.Focus(.Composer))
+        }
+    }
+}
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    a.composer.sending = false
+    match move tag {
+        .Send(sent) => match reply.failure() {
+            .None => helm.session.read(mut a)
+            .Some(e) => { a.session.error = helm.error_text(e); restore(mut a, sent) }
+        }
+        .Create { sent, bare } => match reply.read<Created>() {
+            .Ok(made) => {
+                helm.helmd.read_roster(mut a)
+                helm.session.read(mut a)
+                if bare && !made.agent.id.is_empty() { a.select(.Agent(made.agent.id.clone())) }
+            }
+            .Err(e) => { a.session.error = "could not create agent: ${e.message}"; restore(mut a, sent) }
+        }
+    }
+}
+
+/// What failed to go is the draft again; what was typed or added meanwhile is kept.
+fn restore(mut a: helm.App, move s: Sent) {
+    if a.composer.draft.text.is_empty() { a.composer.draft = Draft.of(s.text) }
+    a.composer.images.restore(s.images.clone())
+    if a.composer.files.is_empty() { a.composer.files = s.files.clone() }
+    if a.composer.reply.is_none() { a.composer.reply = s.reply.clone() }
+    if s.mode is .Some(m) { a.steer.pick(m.0, m.1) }
+}
+
+// ---------------------------------------------------------------- the draft
+
+fn edit(mut a: helm.App, move draft: Draft) {
+    a.composer.draft = draft
+    // The directory of a path being typed; its popup shows once it is read.
+    if typed_path(a) is .Some(p) {
+        let (_, read) = a.composer.paths.list(p.1, a.now)
+        if read { a.effect(.List(p.1.clone())) }
+    }
+}
+
+/// Addresses the draft to the card's agent; what was typed is kept.
+fn reply_to(mut a: helm.App, move target: helm.quote.ReplyTarget) {
+    let typed = a.composer.draft.text.trim_start()
+    // An address already at the front is replaced.
+    let rest = if typed.starts_with("@") { typed[helm.text.skip(typed, 0, { c => !std.text.is_whitespace(c) })..].trim_start() } else { typed }
+    a.composer.draft = Draft.of("@${handle_of(mention_agents(a), target.agent_id)} $rest")
+    a.composer.reply = .Some(target)
+    a.effect(.Focus(.Composer))
+}
+
+/// What `@` inserts for an agent.
+pub fn handle_of(agents: Vec<helm.mention.MentionAgent>, id: str) -> str { if (agents.find { m => m.id == id }) is .Some(m) { m.handle() } else { id.clone() } }
+
+fn send(mut a: helm.App) {
+    let typed = a.composer.draft.text.trim()
+    if typed.is_empty() && a.composer.images.items.is_empty() && a.composer.files.is_empty() { return }
+    a.acted()
+    a.session.picked.clear()
+    if !a.connected() { a.session.error = "not connected to helmd"; return }
+
+    // In an agent's pane it goes to that agent, as the delivery menu says. A reply goes to its card's agent anyway.
+    let sent = Sent { text: typed, reply: a.composer.reply.take(), files: std.mem.take(mut a.composer.files), images: a.composer.images.take() }
+    let text = sent.text.clone()
+    if a.view is .Agent(id) {
+        if sent.reply.is_none() { text = a.steer.outgoing(id, text, a.activity).trim_end() }
+        sent.mode = .Some((helm.steer.agent_target(id), a.steer.agent_mode(id, a.activity)))
+    }
+    if sent.mode is .Some(m) { a.steer.sent(m.0) }
+    a.composer.draft = Draft {}
+    a.composer.sending = true
+    a.session.error = ""
+    a.cue(.Sent)
+    let request = helm.call.of("dispatch.send", SendParams {
+        text: with_files(text, sent.files), images: helm.attach.uploads(sent.images)
+        reply_to: if sent.reply is .Some(r) { .Some(ReplyTo { agent_id: r.agent_id.clone(), message_id: r.message_id.clone(), reply_id: r.reply_id.clone() }) } else { .None }
+    })
+    a.ask(.Composer(.Send(sent)), request)
+    // The user's own message: back to the bottom, following again.
+    helm.feed.jump_to_latest(mut a)
+}
+
+@derive(std.Json) struct SendParams {
+    @std.Json(rename_all: "camelCase") text: str
+    @std.Json(omit_empty: true) images: Vec<helm.attach.Upload> = []
+    @std.Json(omit_empty: true) reply_to: Option<ReplyTo> = .None
+}
+@derive(std.Json) struct ReplyTo {
+    @std.Json(rename_all: "camelCase") agent_id: str
+    @std.Json(omit_empty: true) message_id: Option<str>
+    @std.Json(omit_empty: true) reply_id: Option<str>
+}
+
+/// One `[file] <absolute path>` line per dropped file: the agent opens the file itself; nothing is uploaded.
+pub fn with_files(text: str, files: Vec<str>) -> str {
+    let lines: Vec<str> = if text.is_empty() { [] } else { [text.clone()] }
+    for f in files { lines.push("[file] $f") }
+    std.text.join(lines, "\n")
+}
+
+/// "Create agent “name”": a new agent with the draft, less its leading `@name`, and its images as the first message.
+fn create(mut a: helm.App, name: str) {
+    if a.composer.sending || !a.connected() { return }
+    a.acted()
+    let message = helm.mention.message_for_new(a.composer.draft.text, name)
+    let sent = Sent { text: a.composer.draft.text.clone(), images: a.composer.images.take() }
+    let n = sent.images.len()
+    let request = helm.call.of("agent.create", CreateParams {
+        name: name.clone(), purpose: helm.mention.new_purpose(name, message), images: helm.attach.uploads(sent.images)
+        first_message: if !message.is_empty() { message.clone() } else if n == 0 { "" } else if n == 1 { "(an image)" } else { "($n images)" }
+    })
+    a.composer.draft = Draft {}
+    a.composer.sending = true
+    a.session.error = ""
+    a.ask(.Composer(.Create { bare: message.is_empty() && n == 0, sent }), request)
+}
+
+/// `agent.create`'s answer, as far as it is read here.
+@derive(std.Json) struct Created { agent: helm.protocol.Agent = helm.protocol.Agent {} }
+
+@derive(std.Json) struct CreateParams {
+    @std.Json(rename_all: "camelCase") name: str
+    purpose: str
+    @std.Json(omit_empty: true) first_message: str
+    @std.Json(omit_empty: true) images: Vec<helm.attach.Upload>
+}
+
+// ---------------------------------------------------------------- the popup
+
+pub fn Popup.query(p: Popup) -> str { match p { .Mentions { query, .. } | .Paths { query, .. } => query.clone() } }
+pub fn Popup.active(p: Popup) -> u64 { match p { .Mentions { active, .. } | .Paths { active, .. } => active } }
+pub fn Popup.len(p: Popup) -> u64 { match p { .Mentions { rows, .. } => rows.len(), .Paths { rows, .. } => rows.len() } }
+
+/// The popup the draft asks for: agents after `@` (only in the Orchestrator; an agent's pane has its address), else
+/// the entries of a path being typed.
+pub fn popup(a: helm.App) -> Option<Popup> {
+    let c = a.composer
+    let d = c.draft
+    if d.anchor != d.focus || c.closed == .Some(d.text.clone()) { return .None }
+    if a.view == .Dispatch && helm.mention.query(d.text, d.focus) is .Some(query) {
+        let rows = helm.mention.rows(query, mention_agents(a))
+        if !rows.is_empty() { return .Some(.Mentions { active: c.active_row(query, rows.len()), rows, query }) }
+    }
+    let (token, dir) = typed_path(a)?
+    let rows = helm.paths.filter(c.paths.known(dir)?, token.split().1)
+    if rows.is_empty() { .None } else { .Some(.Paths { active: c.active_row(token.text, rows.len()), rows, query: token.text.clone() }) }
+}
+
+priv fn Composer.active_row(c: Composer, query: str, len: u64) -> u64 { if query == c.active_for { std.num.min(c.active, len - 1) } else { 0 } }
+
+priv fn Composer.highlight(mut c: Composer, query: str, row: u64) { c.active = row; c.active_for = query.clone() }
+
+/// The path being typed and the directory it is in. `./` is the agent's project in its pane, else the home directory.
+fn typed_path(a: helm.App) -> Option<(helm.paths.Token, str)> {
+    let c = a.composer
+    if c.draft.anchor != c.draft.focus { return .None }
+    let token = helm.paths.token(c.draft.text, c.draft.focus)?
+    let project: Option<str> = match a.view { .Agent(id) | .AgentSettings(id) => a.project_dir(id), _ => .None }
+    let base: Option<str> = if project is .Some(dir) { helm.paths.resolve(dir, c.home, "") } else { .None }
+    let dir = helm.paths.resolve(token.split().0, c.home, base ?? c.home)?
+    .Some((token, dir))
+}
+
+/// Puts row `i` into the draft: an agent as `@handle `, a directory as `name/` (the popup moves into it), a file as
+/// its name (the popup closes). "Create agent …" creates it.
+fn pick(mut a: helm.App, i: u64) {
+    let .Some(p) = popup(a) else { return }
+    if i >= p.len() { return }
+    let caret = a.composer.draft.focus
+    let done = false
+    match p {
+        .Mentions { query, rows, .. } => {
+            if rows[i].kind is .CreateNew { name } {
+                a.composer.closed = .Some(a.composer.draft.text.clone())
+                create(mut a, name)
+                return
+            }
+            let e = helm.mention.completion(a.composer.draft.text, caret, query, rows[i].handle)
+            put(mut a, e.start, e.end, e.text)
+        }
+        .Paths { rows, .. } => {
+            let .Some(token) = helm.paths.token(a.composer.draft.text, caret) else { return }
+            let (start, end, text) = helm.paths.completion(token, rows[i])
+            put(mut a, start, end, text)
+            done = !rows[i].dir
+        }
+    }
+    a.composer.highlight("", 0)
+    if done { a.composer.closed = .Some(a.composer.draft.text.clone()) }
+}
+
+/// Bytes `start..end` of the draft become `text`, with the caret after it.
+fn put(mut a: helm.App, start: u64, end: u64, text: str) {
+    let old = a.composer.draft.text.clone()
+    let at = start + text.len()
+    edit(mut a, Draft { text: "${old[0..start]}$text${old[end..]}", anchor: at, focus: at })
+}
+
+/// The agents `@` offers: the roster, with headlines and needs-you counts from `status`; only `status`'s agents, which
+/// have no purpose, until the roster is loaded.
+pub fn mention_agents(a: helm.App) -> Vec<helm.mention.MentionAgent> {
+    if a.roster.is_empty() {
+        return [helm.mention.MentionAgent { id: d.agent_id.clone(), name: d.name.clone(), alias: d.alias.clone(), about: d.digest.headline.clone(), needs_you: waiting(d.digest), archived: d.state == "archived" } for d in a.digests]
+    }
+    [mention_agent(info, a.digest(info.agent.id)) for info in a.roster]
+}
+
+fn mention_agent(info: helm.protocol.AgentInfo, now: Option<helm.protocol.AgentDigest>) -> helm.mention.MentionAgent {
+    let c = info.agent
+    let digest = if now is .Some(d) { d.digest.clone() } else { info.digest.clone() }
+    helm.mention.MentionAgent {
+        id: c.id.clone(), name: c.name.clone(), alias: c.alias.clone(), former_aliases: c.former_aliases.clone()
+        about: if digest.headline.is_empty() { c.purpose.clone() } else { digest.headline.clone() }, needs_you: waiting(digest), archived: c.state == "archived"
+    }
+}
+
+fn waiting(d: helm.protocol.Digest) -> u64 { d.needs_you.count { i => helm.needs.waits(i) } }
+
+/// What the `@name` the draft starts with does when sent (the hint under the Orchestrator's field).
+pub fn address(a: helm.App) -> Option<helm.mention.Address> {
+    if a.view == .Dispatch { helm.mention.address(a.composer.draft.text, mention_agents(a)) } else { .None }
+}
+
+/// The line under the field: why something failed, news, or where the message goes; in this order.
+@derive(Eq, Show) pub enum Hint {
+    /// `retry`: opening the Orchestrator again may help.
+    Failed { text: str, retry: bool }
+    /// An image was refused.
+    Refused(str)
+    Notice(helm.notice.Notice)
+    /// `create`: the name a button offers to make an agent of.
+    Address { text: str, tone: helm.Tone, create: Option<str> }
+    Plain(str)
+}
+
+pub fn hint(a: helm.App) -> Hint {
+    if a.composer.images.error is .Some(why) { return .Refused(why.clone()) }
+    // An old helmd is the status ribbon's news.
+    if !a.session.error.is_empty() && a.session.error != helm.HELMD_OLDER {
+        return .Failed { text: a.session.error.clone(), retry: a.connected() && a.session.host.status != "ready" }
+    }
+    if a.notice is .Some(n) && n.level == .Error { return .Notice(n.clone()) }
+    if address(a) is .Some(to) {
+        return match to {
+            .Match(name) => .Address { text: "→ $name", tone: .Accent, create: .None }
+            .Create(name) => .Address { text: "creates captain “$name”", tone: .Warning, create: .None }
+            .Archived(name) => .Address { text: "@$name is archived: /agent unarchive it first", tone: .Danger, create: .None }
+            .Ambiguous { name, ids } => .Address { text: "matches ${std.text.join(ids, ", ")}: Helm will ask which", tone: .Warning, create: .Some(name.clone()) }
+            .Several(names) => .Address { text: "mentions ${std.text.join(names, ", ")}: Admiral decides", tone: .Warning, create: .None }
+        }
+    }
+    if a.notice is .Some(n) { return .Notice(n.clone()) }
+    match a.view {
+        .Agent(id) if steers(a) => .Plain(a.steer.mode(helm.steer.agent_target(id)).hint())
+        .Agent(id) | .AgentSettings(id) | .Characters(id) => .Plain("sends /to $id")
+        .Dispatch => .Plain(a.session.host.status_lines.lookup("helm-router") ?? "")
+        .Settings | .Costs => .Plain("")
+    }
+}
+
+/// The delivery menu shows: the pane's agent runs. (A reply goes without the `/to` that carries the mode.)
+pub fn steers(a: helm.App) -> bool { a.view is .Agent(id) && a.composer.reply.is_none() && helm.steer.agent_runs(a.activity, id) }
+
+/// Whether Send does something now.
+pub fn can_send(a: helm.App) -> bool {
+    let c = a.composer
+    a.connected() && !c.sending && !(c.draft.text.trim().is_empty() && c.images.items.is_empty() && c.files.is_empty())
+}

@@ -1,0 +1,42 @@
+/// Markdown in one line, for banners, headlines and rows (`plain` of `app/src/ui.rs`).
+namespace helm
+
+/// Markdown as one line of plain text: the words, without marks, bullets, fences or table rules.
+pub fn plain(src: str) -> str {
+    let out = ""
+    md.parse_events(src, .Gfm) { batch, mut inl =>
+        for b in batch.events {
+            match b {
+                .Heading { text, .. } | .Para { text, .. } => {
+                    inl.parse(text.slice(batch.text)) { ev => plain_inline(mut out, ev) }
+                    out.push(" ")
+                }
+                .Table { text, layout } => {
+                    let body = text.slice(batch.text)
+                    for i in layout.start..layout.end {
+                        inl.parse_cell(batch.columns[i].cell.slice(body)) { ev => plain_inline(mut out, ev) }
+                        out.push(if i + 1 < layout.end { " · " } else { " " })
+                    }
+                    for line in (std.text.from_utf8_slice(body[layout.body..body.len]) ?? "").lines() {
+                        let cells = line.trim().split("|")
+                        for i in 0..cells.len() {
+                            if cells[i].trim().is_empty() { continue }
+                            inl.parse_cell(std.bytes.of_str(cells[i].trim()).view_of()) { ev => plain_inline(mut out, ev) }
+                            out.push(if i + 2 < cells.len() { " · " } else { " " })
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out.trim()
+}
+
+priv fn plain_inline(mut out: str, ev: md.Inline) {
+    match ev {
+        .Text { text } | .Code { text } | .Autolink { text, .. } => out.push(std.text.from_utf8_slice(text) ?? "")
+        .Break { .. } => out.push(" ")
+        _ => {}
+    }
+}

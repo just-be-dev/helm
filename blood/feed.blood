@@ -1,0 +1,1061 @@
+/// The Orchestrator as a feed (docs/proposals/dispatch-feed.md, v1): the session's entries as feed items instead of
+/// chat bubbles. Read from the top down it goes from general to specific: older days as one-line rows, the newest
+/// day as cards, then the open needs-you items pinned right above the composer.
+///
+/// - `project` turns the session's items and helmd's notices into `Item`s. Your message and the replies it drew are
+///   one `Talk`; thread failures and warnings in a row are one `Lines`; an answer folds into its card. Only what
+///   matters stays (`shows_note`, `shows_needs`): the in-between status is the transcript's.
+/// - `rows` lays them out for the pane: days, folds, "Since you left", what is a card and what one line.
+/// - `card`, `line`, `needs_line` … say what one of them shows. The pinned strip is `tray.blood`.
+///
+/// Ported from `app/src/feed.rs` with `view/dispatch/notices.rs`; everything that draws is still there.
+namespace helm.feed
+
+// ---------------------------------------------------------------- the projection
+
+/// One conversation: your message (absent when an agent or Orchestrator spoke first), where it went, and what came
+/// back.
+@derive(Eq, Show) pub struct Talk {
+    pub key: str
+    pub message: Option<str> = .None
+    pub images: Vec<helm.protocol.ImageRef> = []
+    /// The router's message ids of this message's parts (`helm-routed`), for `inReplyTo`.
+    pub message_ids: Vec<str> = []
+    pub routes: Vec<helm.protocol.RoutedDetails> = []
+    pub replies: Vec<Reply> = []
+    /// What Orchestrator itself said, and how its runs failed.
+    pub helm: Vec<Said> = []
+    /// The threads this exchange is about, first seen first.
+    pub threads: Vec<str> = []
+    /// Latest activity: the feed orders by it, so a late reply brings its talk down.
+    pub last: str
+    /// Your newest message: the one `/reroute` moves (the card's *Move* on a guessed route).
+    pub newest: bool = false
+    /// The user acknowledged its failure: it no longer counts as failed.
+    pub acked: bool = false
+}
+
+/// An agent's reply: its entry id and details, with `text` always filled.
+@derive(Eq, Show) pub struct Reply { pub id: str, pub said: helm.protocol.ReplyDetails }
+
+/// A message of Orchestrator's own model: text, a failure, or both.
+@derive(Eq, Show) pub struct Said {
+    pub id: str
+    pub text: str
+    pub stop_reason: Option<str>
+    pub error: Option<str>
+    /// It failed because the network was away: a note, not a failure.
+    pub network: bool
+}
+
+@derive(Eq, Show) pub enum Item {
+    Talk(Talk)
+    /// A needs-you card (its answers fold into it); open items also show in the pinned strip.
+    Needs(NeedsItem)
+    Lines(Lines)
+    /// One agent handed information to another: a line that opens the handoff file.
+    Handoff { id: str, time: str, file: helm.protocol.HandoffDetails }
+    /// A proposed command that ran or was declined, at the time it finished.
+    Ran(Ran)
+}
+
+@derive(Eq, Show) pub struct NeedsItem { pub id: str, pub time: str, pub details: helm.protocol.NeedsYouDetails, pub card: helm.needs.Card }
+
+/// Consecutive failed threads (`thread`), or Helm's own notes that warn.
+@derive(Eq, Show) pub struct Lines { pub thread: bool, pub lines: Vec<Line> }
+
+@derive(Eq, Show) pub struct Line {
+    pub key: str
+    pub text: str
+    pub level: str
+    pub lifecycle: Option<str> = .None
+    pub thread_id: Option<str> = .None
+    pub time: str
+    /// A helmd notice with one-click fixes; such a line stands alone.
+    pub notice: Option<helm.protocol.DispatchNotice> = .None
+}
+
+/// A finished (or declined) proposed command, from the item's latest state in helmd's data (the open item, its
+/// resolved record, or the entry's snapshot), so it survives a restart.
+@derive(Eq, Show) pub struct Ran {
+    pub key: str
+    pub agent_id: str
+    pub agent_name: str
+    pub item_id: str
+    /// The item's text ("Run `…`").
+    pub title: str
+    pub command: helm.protocol.CommandProposal
+    /// When it ended or was declined, else the entry's time.
+    pub time: str
+}
+
+pub fn Item.key(i: Item) -> str {
+    match i {
+        .Talk(t) => t.key.clone()
+        .Needs(n) => n.id.clone()
+        .Lines(l) => l.lines[0].key.clone()
+        .Handoff { id, .. } => id.clone()
+        .Ran(r) => r.key.clone()
+    }
+}
+
+/// When it last changed.
+pub fn Item.time(i: Item) -> str {
+    match i {
+        .Talk(t) => t.last.clone()
+        .Needs(n) => n.time.clone()
+        .Lines(l) => l.lines[l.lines.len() - 1].time.clone()
+        .Handoff { time, .. } => time.clone()
+        .Ran(r) => r.time.clone()
+    }
+}
+
+/// The talks found so far can still grow; the rest are done when placed. `at` is the place in the timeline, which
+/// breaks ties when the items are ordered by their latest activity.
+priv struct Placed { at: u64, item: Item }
+priv struct Growing { at: u64, talk: Talk }
+priv struct Projector { next: u64 = 0, talks: Vec<Growing> = [], rest: Vec<Placed> = [] }
+
+/// The session's items and the host's notices (`helm.transcript.timeline`) as feed items, oldest first by latest
+/// activity. `acked`: talks whose failure the user acknowledged.
+pub fn project(items: Vec<helm.protocol.DispatchItem>, notices: Vec<helm.protocol.DispatchNotice>, live: Option<helm.needs.Live>, acked: Set<str>) -> Vec<Item> {
+    let p = Projector {}
+    for entry in helm.transcript.timeline(items, notices) {
+        match entry {
+            .Item(i) => place(mut p, items[i], live)
+            .Notice(i) => {
+                let n = notices[i]
+                // A notice with actions (a transfer offer's Accept / Dismiss) waits on the user too.
+                if shows_note(n.level, .None) || !n.actions.is_empty() {
+                    let notice: Option<helm.protocol.DispatchNotice> = if n.actions.is_empty() { .None } else { .Some(n.clone()) }
+                    p.put_line(false, Line { key: "notice-${n.id}", text: n.text.clone(), level: n.level.clone(), time: n.time.clone(), notice })
+                }
+            }
+        }
+    }
+    for i in 0..p.talks.len() { if acked.contains(p.talks[i].talk.key) { p.talks[i].talk.acked = true } }
+    let newest: Option<u64> = .None
+    for i in 0..p.talks.len() { if p.talks[i].talk.message.is_some() { newest = .Some(i) } }
+    if newest is .Some(i) { p.talks[i].talk.newest = true }
+
+    let Projector { talks, rest, .. } = move p
+    let all = rest
+    for t in move talks { all.push(Placed { at: t.at, item: .Talk(t.talk) }) }
+    all.sort_by { a, b => match a.item.time().cmp(b.item.time()) { .Equal => a.at.cmp(b.at), other => other } }
+    merged(move all)
+}
+
+/// Lines of one kind that follow each other become one row, except those with buttons.
+fn merged(move all: Vec<Placed>) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let open: Option<Lines> = .None
+    for p in move all {
+        if p.item is .Lines(l) {
+            if open is .Some(o) && o.thread == l.thread && o.lines[0].notice.is_none() && l.lines[0].notice.is_none() {
+                let grown = o.clone()
+                grown.lines.push(l.lines[0].clone())
+                open = .Some(grown)
+            } else {
+                if open.take() is .Some(o) { out.push(.Lines(o)) }
+                open = .Some(l.clone())
+            }
+        } else {
+            if open.take() is .Some(o) { out.push(.Lines(o)) }
+            out.push(p.item)
+        }
+    }
+    if open.take() is .Some(o) { out.push(.Lines(o)) }
+    out
+}
+
+priv fn Projector.put(mut p: Projector, move item: Item) {
+    p.rest.push(Placed { at: p.next, item })
+    p.next += 1
+}
+
+priv fn Projector.put_line(mut p: Projector, thread: bool, move line: Line) { p.put(.Lines(Lines { thread, lines: [line] })) }
+
+/// Adds a talk; its index.
+priv fn Projector.talk(mut p: Projector, move t: Talk) -> u64 {
+    p.talks.push(Growing { at: p.next, talk: t })
+    p.next += 1
+    p.talks.len() - 1
+}
+
+/// The newest talk that `ok`.
+priv fn Projector.last(p: Projector, ok: Talk -> bool) -> Option<u64> {
+    for i in 0..p.talks.len() {
+        let at = p.talks.len() - 1 - i
+        if ok(p.talks[at].talk) { return .Some(at) }
+    }
+    .None
+}
+
+priv fn Talk.touch(mut t: Talk, time: str) { if time.cmp(t.last) is .Greater { t.last = time.clone() } }
+
+priv fn Talk.add_thread(mut t: Talk, id: str) { if is_work_thread(id) && !t.threads.contains(id) { t.threads.push(id.clone()) } }
+
+/// "Earlier conversation was summarized", tool calls and other extensions' messages are the transcript's.
+fn place(mut p: Projector, item: helm.protocol.DispatchItem, live: Option<helm.needs.Live>) {
+    match item.role {
+        "user" => { let _ = p.talk(Talk { key: item.entry_id.clone(), last: item.timestamp.clone(), message: .Some(item.text.clone()), images: item.images.clone() }) }
+        "assistant" if !item.text.is_empty() || item.stop_reason.is_some() => {
+            let at = p.last({ _ => true }) ?? p.talk(Talk { key: item.entry_id.clone(), last: item.timestamp.clone() })
+            p.talks[at].talk.helm.push(Said {
+                id: item.entry_id.clone(), text: item.text.clone(), stop_reason: item.stop_reason.clone(), error: item.error_message.clone(), network: item.network
+            })
+            p.talks[at].talk.touch(item.timestamp)
+        }
+        "helm" => match item.custom_type ?? "" {
+            "helm-routed" => place_routed(mut p, item)
+            "helm-reply" => place_reply(mut p, item, live)
+            "helm-needs-you" => place_needs(mut p, item, live)
+            "helm-handoff" => {
+                let d = helm.protocol.details<helm.protocol.HandoffDetails>(item) ?? helm.protocol.HandoffDetails {}
+                if !d.path.is_empty() { p.put(.Handoff { id: item.entry_id.clone(), time: item.timestamp.clone(), file: d }) }
+            }
+            "helm-notice" => place_notice(mut p, item)
+            // An answer shows on its conversation and its card leaves the pinned strip: no row.
+            _ => {}
+        }
+        _ => {}
+    }
+}
+
+fn place_routed(mut p: Projector, item: helm.protocol.DispatchItem) {
+    let d = helm.protocol.details<helm.protocol.RoutedDetails>(item) ?? helm.protocol.RoutedDetails {}
+    let id = d.message_id.clone()
+    if helm.transcript.message_of(d) is .Some(message) {
+        let _ = p.talk(Talk { key: item.entry_id.clone(), last: item.timestamp.clone(), message: .Some(message), images: d.images.clone(), message_ids: [id], routes: [d] })
+        return
+    }
+    // A part of a split message, or the message moved or reworded: it joins its talk.
+    let mine: Option<u64> = if id.is_empty() { .None } else { p.last({ t => t.message_ids.contains(id) }) }
+    let at = mine ?? p.last({ _ => true }) ?? p.talk(Talk { key: item.entry_id.clone(), last: item.timestamp.clone() })
+    if !id.is_empty() && !p.talks[at].talk.message_ids.contains(id) { p.talks[at].talk.message_ids.push(id) }
+    p.talks[at].talk.routes.push(d)
+}
+
+fn place_reply(mut p: Projector, item: helm.protocol.DispatchItem, live: Option<helm.needs.Live>) {
+    let d = helm.protocol.details<helm.protocol.ReplyDetails>(item) ?? helm.protocol.ReplyDetails {}
+    if d.text.is_empty() { d.text = item.text.clone() }
+    // A later answer to an open question joins the talk of the message it answers.
+    let answers: Option<str> = if d.question is .Some(q) && q.answered() && !q.message_id.is_empty() { .Some(q.message_id.clone()) } else { .None }
+    let found: Option<u64> = match if d.in_reply_to.is_some() { d.in_reply_to.clone() } else { answers } {
+        .Some(id) => p.last({ t => t.message_ids.contains(id) })
+        // An older session without `inReplyTo`: the latest message to this agent it has not answered yet.
+        .None => if d.catch_up { .None } else { p.last({ t => t.waiting().any({ w => w.0 == d.agent_id }) }) }
+    }
+    let at = found ?? p.talk(Talk { key: item.entry_id.clone(), last: item.timestamp.clone() })
+    p.talks[at].talk.touch(item.timestamp)
+    // Its thread ids carry its id, or after a rename its new name (`AgentDigest.id_prefixes`).
+    let prefixes: Vec<str> = [d.agent_id.clone()]
+    if live is .Some(l) { for a in l.agents { if a.agent_id == d.agent_id { prefixes.append_cloned(a.id_prefixes) } } }
+    for id in mentioned_threads(d.text, prefixes) { p.talks[at].talk.add_thread(id) }
+    p.talks[at].talk.replies.push(Reply { id: item.entry_id.clone(), said: d })
+}
+
+fn place_needs(mut p: Projector, item: helm.protocol.DispatchItem, live: Option<helm.needs.Live>) {
+    let d = helm.protocol.details<helm.protocol.NeedsYouDetails>(item) ?? helm.protocol.NeedsYouDetails {}
+    let .Some(card) = helm.needs.card(d, live) else { return }
+    // A command that ran or was declined: one row per item, once (the same item shows on every `helm-needs-you` entry
+    // of its agent while it is open).
+    for x in d.items {
+        let .Some(c) = command_now(live, d, x.id) else { continue }
+        let key = "ran-${d.agent_id}-${x.id}"
+        if !helm.command.phase(c).over() || p.rest.any({ r => r.item is .Ran(o) && o.key == key }) { continue }
+        let at: str = if c.declined is .Some(no) { no.at.clone() } else if c.run is .Some(run) { run.ended_at.clone() ?? "" } else { "" }
+        p.put(.Ran(Ran {
+            key, agent_id: d.agent_id.clone(), agent_name: d.agent_name.clone(), item_id: x.id.clone(), title: x.text.clone()
+            time: if at.is_empty() { item.timestamp.clone() } else { at }, command: c
+        }))
+    }
+    if shows_needs(d, card, live) { p.put(.Needs(NeedsItem { id: item.entry_id.clone(), time: item.timestamp.clone(), details: d, card })) }
+}
+
+fn place_notice(mut p: Projector, item: helm.protocol.DispatchItem) {
+    let d = helm.protocol.details<helm.protocol.NoticeDetails>(item) ?? helm.protocol.NoticeDetails {}
+    if d.lifecycle.is_some() && d.agent_id is .Some(agent) && d.thread_id is .Some(thread) { p.attach_thread(agent, thread) }
+    if !shows_note(d.level, d.lifecycle) { return }
+    p.put_line(d.lifecycle.is_some(), Line {
+        key: item.entry_id.clone(), text: if d.text.is_empty() { item.text.clone() } else { d.text.clone() }, level: d.level.clone()
+        lifecycle: d.lifecycle.clone(), thread_id: d.thread_id.clone(), time: item.timestamp.clone()
+    })
+}
+
+/// A thread's notice names its thread: it belongs to the latest talk with its agent at the time, unless an earlier
+/// talk already has it (a thread that started for one request and finished after the next one began stays with the
+/// first).
+priv fn Projector.attach_thread(mut p: Projector, agent_id: str, thread_id: str) {
+    if p.talks.any({ t => t.talk.threads.contains(thread_id) }) { return }
+    if p.last({ t => t.involves(agent_id) }) is .Some(at) { p.talks[at].talk.add_thread(thread_id) }
+}
+
+/// The command of an item on a card, as it stands now.
+fn command_now(live: Option<helm.needs.Live>, d: helm.protocol.NeedsYouDetails, item_id: str) -> Option<helm.protocol.CommandProposal> {
+    let item = (d.items.find { x => x.id == item_id })?
+    if item.command.is_none() { return .None }
+    helm.command.current(live, d.agent_id, item_id, item.command)
+}
+
+/// Whether a notice (helmd's, Orchestrator's, a thread's) is a feed row: only when something went wrong. The rest
+/// stays in the transcript. A thread failure is sent as "info", since its agent handles it.
+pub fn shows_note(level: str, lifecycle: Option<str>) -> bool {
+    level is "warning" | "warn" | "error" || (lifecycle is .Some(l) && l is "failed" | "error")
+}
+
+/// Whether a needs-you card is a feed row: while an item on it waits for the user (it also shows in the pinned
+/// strip), or its command is running. Answered and resolved items leave the feed: the answer shows on the
+/// conversation. Commands that ran or were declined become `Ran` rows.
+pub fn shows_needs(d: helm.protocol.NeedsYouDetails, card: helm.needs.Card, live: Option<helm.needs.Live>) -> bool {
+    card.items.any { i =>
+        match command_now(live, d, i.id) {
+            .Some(c) => match helm.command.phase(c) { .Proposed => i.state == .Open, .Running => true, _ => false }
+            .None => i.state == .Open
+        }
+    }
+}
+
+// ---------------------------------------------------------------- what a talk says of itself
+
+/// The agents it went to that have not replied yet: id and name.
+pub fn Talk.waiting(t: Talk) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for r in t.routes {
+        if r.agent_id.is_empty() || t.replies.any({ x => x.said.agent_id == r.agent_id }) || out.any({ o => o.0 == r.agent_id }) { continue }
+        out.push((r.agent_id.clone(), r.agent_name.clone()))
+    }
+    out
+}
+
+/// Whether it talked with this agent (addressed it, or the agent replied).
+priv fn Talk.involves(t: Talk, agent_id: str) -> bool {
+    t.routes.any({ r => r.agent_id == agent_id }) || t.replies.any({ r => r.said.agent_id == agent_id })
+}
+
+/// Its reply has come and nothing went wrong: no agent still to answer, no failed run.
+pub fn Talk.finished(t: Talk) -> bool {
+    (!t.replies.is_empty() || !t.helm.is_empty()) && t.waiting().is_empty() && !t.failed() && !t.stopped() && t.pending().is_none()
+}
+
+/// The reply that deferred to its agent's threads (an open question), while the answer has not come: its index.
+pub fn Talk.pending(t: Talk) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..t.replies.len() { if t.replies[i].said.question is .Some(q) && !q.answered() { found = .Some(i) } }
+    let open = found?
+    if t.replies.any({ r => r.said.agent_id == t.replies[open].said.agent_id && r.answers() }) { .None } else { .Some(open) }
+}
+
+/// It answers an open question of its talk.
+pub fn Reply.answers(r: Reply) -> bool { r.said.question is .Some(q) && q.answered() }
+
+/// An agent's run was stopped before it answered.
+pub fn Talk.stopped(t: Talk) -> bool { t.replies.any { r => r.said.stopped } }
+
+/// An agent's run failed, or the Orchestrator model did (not a lost network), and nobody acknowledged it.
+pub fn Talk.failed(t: Talk) -> bool {
+    !t.acked && (t.replies.any({ r => r.said.error.is_some() && !r.said.stopped }) || t.helm.any({ s => s.stop_reason.is_some() && !s.network }))
+}
+
+/// Who a talk is with (id and name): the agents that replied or were addressed; none for Helm (Orchestrator).
+pub fn Talk.people(t: Talk) -> Vec<(str, str)> {
+    let all = [(r.said.agent_id.clone(), r.said.agent_name.clone()) for r in t.replies]
+    for r in t.routes { all.push((r.agent_id.clone(), r.agent_name.clone())) }
+    let out: Vec<(str, str)> = []
+    for p in move all { if !p.0.is_empty() && !out.any({ o => o.0 == p.0 }) { out.push(p) } }
+    out
+}
+
+/// "Board, Docs", or "Helm".
+pub fn Talk.title(t: Talk) -> str {
+    let people = t.people()
+    if people.is_empty() { "Helm" } else { std.text.join([p.1.clone() for p in people], ", ") }
+}
+
+/// What came of it, in one line: the first reply's first sentence, else Orchestrator's, else your message.
+pub fn Talk.headline(t: Talk) -> str {
+    // An answered question: the answer, not the acknowledgement that deferred it.
+    let answer: Option<u64> = .None
+    for i in 0..t.replies.len() { if t.replies[i].answers() { answer = .Some(i) } }
+    if !t.replies.is_empty() { return headline(t.replies[answer ?? 0].said.text).0 }
+    for s in t.helm { if !s.text.is_empty() { return headline(s.text).0 } }
+    let waiting = t.waiting()
+    if !waiting.is_empty() { return "Waiting for ${waiting[0].1}…" }
+    helm.text.one_line(t.message ?? "", 120)
+}
+
+/// The waiting needs-you item one of its replies raised (helmd's `replySeq` stamp).
+pub fn Talk.raised(t: Talk, raised: Map<(str, i64), helm.needs.Need>) -> Option<helm.needs.Need> {
+    for r in t.replies { if r.said.seq is .Some(seq) && raised.lookup((r.said.agent_id.clone(), seq)) is .Some(n) { return .Some(n) } }
+    .None
+}
+
+// ---------------------------------------------------------------- thread ids
+
+/// A thread's id (`<agent>-<n>`), not an agent's own thread (`<agent>-agent`, or `<agent>-captain` in data from before
+/// the agents rename).
+pub fn is_work_thread(id: str) -> bool { !id.is_empty() && !id.ends_with("-agent") && !id.ends_with("-captain") }
+
+pub fn own_thread_id(agent_id: str) -> str { "$agent_id-agent" }
+
+/// Whether `id` is the agent's own thread, in either spelling.
+pub fn is_own_thread(id: str, agent_id: str) -> bool { id == "$agent_id-agent" || id == "$agent_id-captain" }
+
+/// The thread ids an agent's reply names: `<prefix>-<n>` for one of its id prefixes (its id, and the names it had
+/// when helmd allocated them), standing alone (not inside a longer word or path). In order, once each.
+pub fn mentioned_threads(md: str, prefixes: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    // A run of word characters and dashes is one candidate.
+    while at < md.len() {
+        let end = helm.text.skip(md, at, { c => std.text.is_alphanumeric(c) || c is '_' | '-' })
+        if end == at {
+            at += md.decode_char(at).len
+            continue
+        }
+        let token = md[at..end].clone()
+        for p in prefixes {
+            if p.is_empty() || !token.starts_with("$p-") { continue }
+            let digits = token.skip_bytes(p.len() + 1, { b => std.text.is_ascii_digit(b) })
+            let whole = digits > p.len() + 1 && (digits == token.len() || token.byte(digits) == '-')
+            let id: str = token[0..digits].clone()
+            if whole && !out.contains(id) { out.push(id) }
+        }
+        at = end
+    }
+    out
+}
+
+// ---------------------------------------------------------------- done or still going
+
+/// What is still going on, from live state.
+pub struct Work {
+    /// Threads running, queued or waiting on an answer.
+    pub running: Set<str> = []
+    /// Open items that name a thread.
+    pub open_threads: Set<str> = []
+    /// Agents with an open item that names no thread (it holds the agent's latest talk).
+    pub open_agents: Set<str> = []
+}
+
+pub fn Work.of(a: helm.App) -> Work {
+    let w = Work {}
+    // `activity` lists every thread that runs now (and queued ones), for all agents.
+    for t in a.activity { if t.role != "agent" { w.running.insert(t.thread_id.clone()) } }
+    // Thread lists of agents the app has loaded (the agent view): their states.
+    a.agents.for_each { _, got =>
+        for t in got.work_threads { if t.state is "running" | "needs_input" { w.running.insert(t.id.clone()) } }
+    }
+    for agent in a.digests {
+        if agent.state == "archived" { continue }
+        for item in agent.digest.needs_you {
+            // A command that ran, failed or was declined no longer waits on anyone.
+            if item.command is .Some(c) && helm.command.phase(c).over() { continue }
+            let thread = item.thread_id.clone() ?? ""
+            if is_work_thread(thread) { w.open_threads.insert(thread) } else { w.open_agents.insert(agent.agent_id.clone()) }
+        }
+    }
+    w
+}
+
+/// The talks that show as one compact row until opened, by key. A talk is *done* when its reply has come without a
+/// failure (`Talk.finished`) and nothing of it still goes on (`Work`); done talks are compact. The newest talk stays
+/// a full card. On older days a talk that never got its reply is compact too (it is stale, not in progress).
+pub fn compact_talks(items: Vec<Item>, work: Work, newest_day: Option<i64>, offset: i64) -> Set<str> {
+    let (out, latest_of): (Set<str>, Set<str>) = ([], [])
+    let newest = true
+    for i in 0..items.len() {
+        let .Talk(t) = items[items.len() - 1 - i] else { continue }
+        let busy = t.threads.any { id => work.running.contains(id) || work.open_threads.contains(id) }
+        // An open item without a thread holds its agent's latest talk.
+        for p in t.people() { if work.open_agents.contains(p.0) && latest_of.insert(p.0.clone()) { busy = true } }
+        let today = newest_day.is_none() || helm.time.day_of(t.last, offset) == newest_day
+        // An acknowledged failure folds even as the newest talk.
+        if t.acked || (!newest && !busy && (t.finished() || !today)) { out.insert(t.key.clone()) }
+        newest = false
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the pane's rows
+
+/// One row of the pane, top down. An item is named by its index in `Feed.items`.
+@derive(Eq, Show) pub enum Row {
+    /// "Today", "Tue 24 Nov".
+    Day(str)
+    /// An older day the user has seen, in one line (`helm.days`); a click on it opens the day.
+    OldDay { key: str, name: str, summary: helm.days.Summary, open: bool }
+    /// "Since you left, 2h 30m ago: …" (`helm.seen`).
+    Since(str)
+    /// Routine acknowledgements in one line (`helm.fold`), or, open, that line and each of the talks.
+    Quick { key: str, title: str, words: str, open: bool, talks: Vec<u64> }
+    /// `need`: the waiting item this exchange raised; it is flagged with it, and always a card.
+    Item { at: u64, card: bool, need: Option<helm.needs.Need> }
+}
+
+/// The feed's own state: what the user opened, and the rows made of the session (`refresh`).
+pub struct Feed {
+    /// Show the chat transcript instead of the feed (the toolbar toggle).
+    pub transcript: bool = false
+    /// Rows the user opened into cards (or cards closed), by item key.
+    pub open: Set<str> = []
+    /// Talks showing their full reply instead of headlines.
+    pub full: Set<str> = []
+    /// Talks whose failure the user acknowledged ("Got it"). Kept in `$HELM_HOME/run/app-feed-acked.json`.
+    pub acked: Set<str> = []
+    /// The user scrolled up to read, so new activity must not move the view (`follows`).
+    pub scrolled_up: bool = false
+    /// Something arrived below while scrolled up: the "↓ New activity" pill shows.
+    pub unseen: bool = false
+    pub items: Vec<Item> = []
+    pub rows: Vec<Row> = []
+    /// The day `rows` were made on: "Today" is another one after midnight.
+    pub day: i64 = 0
+    /// What `items` and `rows` are made of changed; `refresh` makes them again at the end of the update.
+    pub stale: bool = false
+}
+
+pub const NEW_ACTIVITY: str = "↓ New activity"
+/// How far above its bottom (points) the transcript still counts as at the bottom.
+pub const PIN_GAP: f32 = 24.0
+
+/// Whether new activity may scroll the view to the bottom: only while the user is there. When they scrolled up it
+/// marks the activity unseen instead (the pill).
+pub fn Feed.follows(mut f: Feed) -> bool {
+    if f.scrolled_up { f.unseen = true }
+    !f.scrolled_up
+}
+
+pub fn refresh(mut a: helm.App) {
+    a.feed.stale = false
+    a.feed.items = project(a.session.items, a.session.host.notices, a.live(), a.feed.acked)
+    a.feed.rows = rows(a)
+    a.feed.day = helm.time.day(a.now, a.offset)
+    helm.documents.read(mut a)
+}
+
+pub fn rows(a: helm.App) -> Vec<Row> {
+    let items = a.feed.items
+    let open = a.feed.open
+    let offset = a.offset
+    let newest_day: Option<i64> = if items.is_empty() { .None } else { helm.time.day_of(items[items.len() - 1].time(), offset) }
+    let compact = compact_talks(items, Work.of(a), newest_day, offset)
+    let raised = helm.needs.raised_by(a.digests)
+    let quick = helm.fold.foldable([exchange(t, compact, raised) for t in talks(items)])
+    let days = [helm.days.Item { time: i.time(), kind: day_kind(i, raised) } for i in items]
+    let old = helm.days.folds(days, helm.time.day(a.now, offset), offset, a.seen.visit_until())
+
+    let out: Vec<Row> = []
+    // The run of quick replies being gathered.
+    let run: Vec<u64> = []
+    let since = a.seen.line_after()
+    let (shown, folded): (Option<i64>, bool) = (.None, false)
+    for i in 0..items.len() {
+        let item = items[i]
+        // A run whose item is still open (helmd has not resolved it yet) folds in once it is.
+        if item is .Ran(r) && a.need_item(r.agent_id, r.item_id).is_some() { continue }
+        let day = helm.time.day_of(item.time(), offset)
+        if day is .Some(d) && shown != day {
+            flush(mut out, mut run, items, open)
+            shown = day
+            let name = day_label(d, helm.time.day(a.now, offset))
+            if old.contains(d) {
+                let key = "day-$d"
+                let of_day = [helm.days.Item { time: x.time(), kind: day_kind(x, raised) } for x in items if helm.time.day_of(x.time(), offset) == day]
+                out.push(.OldDay { key: key.clone(), name, summary: helm.days.Summary.of(d, of_day, a.digests, offset), open: open.contains(key) })
+                folded = !open.contains(key)
+            } else {
+                out.push(.Day(name))
+                folded = false
+            }
+        }
+        // The line goes above the first item newer than where this visit's catch-up starts.
+        if since is .Some(after) && ms(item.time()) > after {
+            flush(mut out, mut run, items, open)
+            out.push(.Since(since_line(a, after)))
+            since = .None
+        }
+        // A folded day: only what still needs the user shows under its line.
+        if folded && !days[i].kind.stays_out() { continue }
+        if quick.contains(item.key()) {
+            run.push(i)
+            continue
+        }
+        flush(mut out, mut run, items, open)
+        let need: Option<helm.needs.Need> = if item is .Talk(t) { t.raised(raised) } else { .None }
+        // Talks: done ones are compact rows, the rest cards. Other items: the newest day reads as cards, older days
+        // as one-line rows. A click flips one.
+        let card = match item { .Talk(t) => !compact.contains(t.key), .Ran(_) => false, _ => day.is_none() || day == newest_day }
+        out.push(.Item { at: i, card: need.is_some() || card != open.contains(item.key()), need })
+    }
+    flush(mut out, mut run, items, open)
+    out
+}
+
+fn flush(mut out: Vec<Row>, mut run: Vec<u64>, items: Vec<Item>, open: Set<str>) {
+    if run.is_empty() { return }
+    let talks = [exchange(t, [], Map.new()) for t in talks([items[i].clone() for i in run])]
+    let key = "quick-${talks[0].key}"
+    out.push(.Quick { key, title: helm.fold.count(talks), words: helm.fold.words(talks), open: open.contains(key), talks: run.clone() })
+    run.clear()
+}
+
+fn talks(items: Vec<Item>) -> Vec<Talk> {
+    let out: Vec<Talk> = []
+    for i in items { if i is .Talk(t) { out.push(t.clone()) } }
+    out
+}
+
+fn exchange(t: Talk, compact: Set<str>, raised: Map<(str, i64), helm.needs.Need>) -> helm.fold.Exchange {
+    helm.fold.Exchange {
+        key: t.key.clone(), ask: t.message.clone(), replies: [r.said.clone() for r in t.replies], people: t.people()
+        more: !t.threads.is_empty() || !t.images.is_empty() || !t.helm.is_empty()
+        settled: t.finished() && !t.acked && compact.contains(t.key), raised: t.raised(raised).is_some()
+    }
+}
+
+fn day_kind(i: Item, raised: Map<(str, i64), helm.needs.Need>) -> helm.days.Kind {
+    match i {
+        .Talk(t) => .Talk { agents: [p.1.clone() for p in t.people()], raised: t.raised(raised).is_some(), failed: t.failed() }
+        .Needs(_) => .Needs
+        .Lines(l) => .Lines(l.lines.any({ x => x.notice.is_some() }))
+        .Handoff { .. } | .Ran(_) => .Other
+    }
+}
+
+fn ms(iso: str) -> i64 { helm.time.parse_iso_ms(iso) ?? 0 }
+
+/// What came since `after` (ms), and how long ago the user last looked.
+fn since_line(a: helm.App, after: i64) -> str {
+    let exchanges = a.feed.items.count { i => i is .Talk(t) && ms(t.last) > after }
+    let need_you = helm.needs.entries(a.digests).count { n => helm.needs.waits(n.item) && ms(n.item.asked_at ?? "") > after }
+    let left = if a.seen.anchor is .Some(m) { helm.time.parse_iso_ms(m.at) ?? a.seen.visit_at } else { a.seen.visit_at }
+    helm.seen.line((a.seen.visit_at - left) / 1000, exchanges, need_you)
+}
+
+/// "Today", "Yesterday", a weekday within the week, else "Tue 24 Nov".
+pub fn day_label(d: i64, today: i64) -> str {
+    let names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    let weekday = names[std.i64.rem_floor(d + 4, 7).to_u64()]
+    match today - d {
+        0 => "Today"
+        1 => "Yesterday"
+        2 | 3 | 4 | 5 | 6 => weekday.clone()
+        _ => {
+            let month_day = helm.time.month_day(helm.time.format_iso_ms(d * 86_400_000)) ?? ""
+            let parts = month_day.split(" ")
+            if parts.len() == 2 { "${weekday[0..3].clone()} ${parts[1]} ${parts[0]}" } else { weekday.clone() }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- text
+
+/// A reply's headline (its first sentence, one line) and the rest, from its Markdown. Code blocks are left out; they
+/// show in the full reply.
+pub fn headline(md: str) -> (str, str) {
+    let flat = helm.text.words(helm.plain(md))
+    for i in 8..std.num.min(flat.len(), 160) {
+        let end = i + 1
+        if flat.byte(i) is '.' | '?' | '!' && (end == flat.len() || flat.byte(end) == ' ') { return (flat[0..end].clone(), flat[end..].trim()) }
+    }
+    if flat.char_count() <= 120 { return (flat, "") }
+    let cut = helm.text.char_at(flat, 120)
+    let space = flat[0..cut].rfind(" ") ?? cut
+    ("${flat[0..space].clone()}…", flat[space..].trim())
+}
+
+/// A reply short enough to show whole in its card (no Show full reply): a few lines of prose, no code block or table.
+pub fn is_short(md: str) -> bool {
+    md.char_count() <= 280 && md.trim().lines().len() <= 3 && !md.contains("```") && !md.lines().any({ l => l.trim_start_view().starts_with("|") })
+}
+
+/// The distinct `helm://artifact/…` links in `md`, first seen first, each with its Markdown label when it is the
+/// target of `[label](url)`.
+pub fn artifact_links(md: str) -> Vec<(str, Option<str>)> {
+    let out: Vec<(str, Option<str>)> = []
+    let from: u64 = 0
+    while (try md.find_from("helm://artifact/", from)) is .Ok(at) {
+        let end = helm.text.skip(md, at, { c => !std.text.is_whitespace(c) && !(c is ')' | ']' | '>' | '"' | '\'' | '`') })
+        let last = md.rskip_bytes(end, { b => b is '.' | ',' | ';' })
+        let url: str = md[at..last].clone()
+        from = end
+        if helm.links.artifact(url).is_none() { continue }
+        let label = label_before(md[0..at].clone())
+        if out.find_index({ o => o.0 == url }) is .Some(i) {
+            if out[i].1.is_none() { out[i] = (url, label) }
+        } else { out.push((url, label)) }
+    }
+    out
+}
+
+/// The label of a link whose address starts right after `head`: from the `](` back to its `[`.
+fn label_before(head: str) -> Option<str> {
+    if !head.ends_with("](") { return .None }
+    let (depth, i) = (0u64, head.len() - 2)
+    while i > 0 {
+        i -= 1
+        match head.byte(i) {
+            ']' => depth += 1
+            '[' if depth == 0 => { let label = head[i + 1..head.len() - 2].trim(); return if label.is_empty() { .None } else { .Some(label) } }
+            '[' => depth -= 1
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// The artifact links in all of a talk's replies, in order.
+pub fn Talk.artifacts(t: Talk) -> Vec<(str, Option<str>)> {
+    let out: Vec<(str, Option<str>)> = []
+    for r in t.replies { for l in artifact_links(r.said.text) { if !out.any({ o => o.0 == l.0 }) { out.push(l.clone()) } } }
+    out
+}
+
+/// An artifact link as a chip: its title and what it is ("" when the app does not know the artifact yet), and its
+/// hover.
+@derive(Eq, Show) pub struct Chip { pub url: str, pub title: str, pub kind: str, pub help: str }
+
+pub fn chip(a: helm.App, url: str, label: Option<str>) -> Chip {
+    let target = helm.links.artifact(url)
+    let (title, kind) = (label.clone() ?? url.clone(), "")
+    let version: Option<u32> = .None
+    if target is .Some(t) {
+        if label.is_none() { title = t.id.clone() }
+        version = t.version
+        if a.artifacts.known(t) is .Some(art) {
+            let v = helm.artifacts.linked_version(art, t)
+            title = if v is .Some(x) { x.title.clone() } else { art.title.clone() }
+            kind = if v is .Some(x) { x.kind.clone() } else { art.kind.clone() }
+            if version.is_none() { version = .Some(art.version) }
+        }
+    }
+    let help = if version is .Some(n) { "$title (version $n)" } else { title.clone() }
+    Chip { url: url.clone(), title, kind, help }
+}
+
+/// A row shows at most this many thread or artifact chips, then "+2".
+pub const CHIPS: u64 = 3
+
+// ---------------------------------------------------------------- a talk as a card, or as one line
+
+/// What a talk's card shows.
+@derive(Eq, Show) pub struct Card {
+    /// "replied", "working", "needs a look" …
+    pub state: str
+    pub tone: helm.Tone
+    pub people: Vec<(str, str)>
+    pub time: str
+    /// "↩ reply to “…”".
+    pub replying: Option<str>
+    /// Your message, in one line.
+    pub asked: Option<str>
+    /// "→ Board · addressed".
+    pub route: str
+    pub parts: Vec<Part>
+    pub waits: Vec<Wait>
+    /// The router guessed the agent: offer *Move…*, while `/reroute` can.
+    pub moves: bool
+    /// A part is longer than its headline: Show full reply (or less).
+    pub longer: bool
+    /// Open crew: the thread the agent answered in.
+    pub thread: Option<str>
+    /// The agents whose Reply is in the header (with several, each one's sits on its own name line), at most three.
+    pub reply_to: Vec<(str, str)>
+    /// Asked at a pin in the app (`helm.markup.ask`): Show at pin.
+    pub pin: Option<str>
+}
+
+/// One reply, or one message of Orchestrator's.
+@derive(Eq, Show) pub struct Part {
+    pub id: str
+    pub agent_id: str = ""
+    /// Its name line; "" when the header already says who.
+    pub name: str = ""
+    /// Its Reply sits on the name line.
+    pub reply: bool = false
+    /// The whole Markdown, when it shows whole; else the headline and the rest (two lines of it).
+    pub whole: bool
+    pub text: str
+    pub head: str = ""
+    pub rest: str = ""
+    pub tag: Option<str> = .None
+    /// The question it deferred to its threads.
+    pub wait: Option<Wait> = .None
+    /// It stopped or failed; `fix`: signing in again would help.
+    pub note: Option<Note> = .None
+}
+
+@derive(Eq, Show) pub struct Note { pub text: str, pub tone: helm.Tone, pub fix: bool = false }
+
+/// Someone still at work: a line, with a spinner while it runs.
+@derive(Eq, Show) pub struct Wait { pub agent_id: str, pub note: Note, pub running: bool = false }
+
+pub fn card(a: helm.App, t: Talk) -> Card {
+    let (people, waiting, pending) = (t.people(), t.waiting(), t.pending())
+    let whole = a.feed.full.contains(t.key)
+    let many = t.replies.len() + t.helm.len() > 1
+    let (parts, inline): (Vec<Part>, Vec<str>) = ([], [])
+    let longer = false
+    for i in 0..t.replies.len() {
+        let (id, d) = (t.replies[i].id.clone(), t.replies[i].said.clone())
+        let p = part(id, d.text, whole)
+        longer = longer || !is_short(d.text)
+        p.agent_id = d.agent_id.clone()
+        if many {
+            p.name = d.agent_name.clone()
+            p.reply = people.len() > 1 && !d.agent_id.is_empty() && !inline.contains(d.agent_id)
+            if p.reply { inline.push(d.agent_id.clone()) }
+        }
+        p.tag = helm.transcript.reply_tag(d)
+        if pending == .Some(i) && d.question is .Some(q) { p.wait = .Some(question_wait(a, d.agent_id, q)) }
+        p.note = reply_note(d)
+        parts.push(p)
+    }
+    for s in t.helm {
+        let p = part(s.id, s.text, whole)
+        longer = longer || !is_short(s.text)
+        if many || !people.is_empty() { p.name = "Helm" }
+        p.note = helm.transcript.failure(s.stop_reason, s.error, s.network)
+        parts.push(p)
+    }
+    let (state, tone) = talk_state(t)
+    let replying: Option<str> = .None
+    for r in t.routes {
+        if r.reply_to is .Some(to) && replying.is_none() {
+            replying = .Some("↩ reply to ${if to.quote.is_empty() { "an earlier message" } else { "“${helm.text.one_line(to.quote, 100)}”" }}")
+        }
+    }
+    let thread: Option<str> = .None
+    for r in t.replies { if thread.is_none() && !r.said.thread_id.is_empty() { thread = .Some(r.said.thread_id.clone()) } }
+    let head = [p.clone() for p in people if !inline.contains(p.0)]
+    head.truncate(3)
+    Card {
+        state, tone, time: helm.time.clock(t.last, a.offset), replying
+        asked: if t.message is .Some(m) { .Some(helm.text.one_line(m, 240)) } else { .None }
+        route: if t.message.is_none() { "" } else { std.text.join([route(t, r) for r in t.routes], "  ") }
+        parts, waits: [agent_wait(a, w) for w in waiting], moves: t.newest && t.routes.any({ r => r.guessed }), longer, thread, reply_to: head
+        pin: a.asks.find({ q => t.message_ids.any({ id => q.has(id) }) }).map({ move q => q.id() }), people
+    }
+}
+
+fn part(id: str, text: str, whole: bool) -> Part {
+    if whole || is_short(text) { return Part { id: id.clone(), text: text.clone(), whole: true } }
+    let (head, rest) = headline(text)
+    Part { id: id.clone(), text: text.clone(), whole: false, head, rest }
+}
+
+fn talk_state(t: Talk) -> (str, helm.Tone) {
+    if t.acked { return ("acknowledged", .Faint) }
+    if t.failed() { return ("needs a look", .Warning) }
+    if t.pending().is_some() { return ("waiting on crew", .Faint) }
+    if t.stopped() && t.replies.all({ r => r.said.stopped }) { return ("stopped", .Faint) }
+    if t.replies.any({ r => r.answers() }) { return ("answered", .Accent) }
+    if !t.replies.is_empty() { return ("replied", .Accent) }
+    if !t.waiting().is_empty() { return ("working", .Faint) }
+    if t.helm.is_empty() { ("sent", .Faint) } else { ("answered", .Accent) }
+}
+
+/// Once an agent replied or was stopped, "started" / "steer" no longer describes anything.
+fn route(t: Talk, r: helm.protocol.RoutedDetails) -> str {
+    let over = t.replies.any { x => x.said.agent_id == r.agent_id }
+    helm.transcript.route_label(if over { helm.protocol.RoutedDetails { delivery: "", ..r.clone() } } else { r.clone() })
+}
+
+pub fn reply_note(d: helm.protocol.ReplyDetails) -> Option<Note> {
+    if d.stopped { return .Some(Note { text: if d.error is .Some(e) { "Stopped: $e" } else { "Stopped by you" }, tone: .Faint }) }
+    let error = d.error.clone()?
+    .Some(Note { text: "Incomplete: the captain's run failed ($error).", tone: .Warning, fix: helm.login_fix.is_login_error(error) })
+}
+
+/// "Waiting on board-1 for the answer · 12m".
+fn question_wait(a: helm.App, agent_id: str, q: helm.protocol.ReplyQuestion) -> Wait {
+    let threads = if q.thread_ids.is_empty() { "thread" } else { std.text.join(q.thread_ids, ", ") }
+    let since = helm.time.elapsed(.Some(q.asked_at.clone()), a.now)
+    let running = q.thread_ids.any({ id => a.activity_of(id).is_some() }) || a.agent_state(agent_id) == "running"
+    let words = "Waiting on $threads for the answer"
+    Wait { agent_id: agent_id.clone(), running, note: Note { text: if since.is_empty() { words } else { "$words · $since" }, tone: .Faint } }
+}
+
+/// "Docs is working…", "Waiting for Docs", or why its run could not start (no login, Pi refused the message).
+fn agent_wait(a: helm.App, who: (str, str)) -> Wait {
+    let (id, name) = who
+    let state = a.agent_state(id)
+    if state == "error" && a.agent_error(id) is .Some(e) {
+        return Wait { agent_id: id.clone(), note: Note { text: "$name could not run: $e. The message is kept for its next run.", tone: .Danger, fix: helm.login_fix.is_login_error(e) } }
+    }
+    let running = state == "running"
+    Wait { agent_id: id.clone(), running, note: Note { text: if running { "$name is working…" } else { "Waiting for $name" }, tone: .Faint } }
+}
+
+/// What Reply to `agent_id` on a card addresses: its latest reply from that agent, and the message that agent got.
+pub fn reply_target(t: Talk, agent_id: str, agent_name: str) -> helm.quote.ReplyTarget {
+    let reply: Option<u64> = .None
+    for i in 0..t.replies.len() { if t.replies[i].said.agent_id == agent_id { reply = .Some(i) } }
+    if reply is .Some(i) { return reply_target_at(t, i) }
+    helm.quote.ReplyTarget { agent_id: agent_id.clone(), agent_name: agent_name.clone(), message_id: message_to(t, agent_id), quote: helm.text.one_line(t.message ?? "", 120) }
+}
+
+/// The same for one reply of the card: what a comment on text selected in it answers.
+pub fn reply_target_at(t: Talk, i: u64) -> helm.quote.ReplyTarget {
+    let (id, d) = (t.replies[i].id.clone(), t.replies[i].said.clone())
+    let to = message_to(t, d.agent_id)
+    let message_id = if to.is_some() { to } else if d.in_reply_to.is_some() { d.in_reply_to.clone() } else { t.message_ids.get_cloned(0) }
+    helm.quote.ReplyTarget { agent_id: d.agent_id.clone(), agent_name: d.agent_name.clone(), message_id, reply_id: .Some(id.clone()), quote: helm.text.one_line(headline(d.text).0, 120) }
+}
+
+/// The message this agent got of it.
+fn message_to(t: Talk, agent_id: str) -> Option<str> {
+    for r in t.routes { if r.agent_id == agent_id && !r.message_id.is_empty() { return .Some(r.message_id.clone()) } }
+    if t.replies.any({ r => r.said.agent_id == agent_id }) { .None } else { t.message_ids.get_cloned(0) }
+}
+
+/// Any item in one line: a mark, who, what, the threads it names and the time.
+@derive(Eq, Show) pub struct OneLine {
+    pub mark: str
+    pub tone: helm.Tone
+    pub who: str
+    /// The agent a click on `who` opens; "" for Helm and the crew.
+    pub who_id: str = ""
+    pub what: str
+    pub threads: Vec<str> = []
+    pub time: str
+}
+
+/// A done talk: "You: …" (the caller's) over "→ what came of it".
+pub fn talk_line(a: helm.App, t: Talk) -> OneLine {
+    let (mark, tone): (str, helm.Tone) = if t.failed() { ("!", .Warning) } else { ("→", .Accent) }
+    let people = t.people()
+    OneLine {
+        mark, tone, who: t.title(), who_id: if people.is_empty() { "" } else { people[0].0.clone() }, what: t.headline(), threads: t.threads.clone()
+        time: helm.time.clock(t.last, a.offset)
+    }
+}
+
+/// "Merge it? (+1 more) — pinned below".
+pub fn needs_line(a: helm.App, n: NeedsItem) -> OneLine {
+    let d = n.details
+    let card = n.card
+    let first = card.items[0]
+    let command = command_now(a.live(), d, first.id)
+    let outcome: Option<helm.command.Outcome> = if command is .Some(c) { helm.command.outcome(c, a.now) } else { .None }
+    let status = if outcome is .Some(o) { o.text.clone() } else if command.is_some() || card.state == .Open { "pinned below" } else if card.state == .Answered {
+        "answered, waiting for the captain"
+    } else if first.status is .Some(s) { s.text() } else { helm.needs.card_title(card.state, d.agent_name) }
+    let (mark, tone): (str, helm.Tone) = match command {
+        .Some(c) => match helm.command.phase(c) {
+            .Proposed => ("$$", .Warning)
+            .Running => ("▶", .Accent)
+            .Ended(0) => ("✓", .Success)
+            .Ended(_) | .Lost => ("✗", .Danger)
+            .Declined => ("–", .Faint)
+        }
+        .None => if card.state == .Open { ("⚑", .Warning) } else { helm.transcript.state_mark(card.state) }
+    }
+    let more = if card.items.len() > 1 { " (+${card.items.len() - 1} more)" } else { "" }
+    let threads: Vec<str> = []
+    for x in d.items {
+        let id = x.thread_id.clone() ?? ""
+        if is_work_thread(id) && !threads.contains(id) { threads.push(id) }
+    }
+    OneLine {
+        mark, tone, who: d.agent_name.clone(), who_id: d.agent_id.clone(), what: "${helm.text.one_line(first.text, 140)}$more — $status", threads
+        time: helm.time.clock(n.time, a.offset)
+    }
+}
+
+/// "→ Board: title".
+pub fn handoff_line(time: str, d: helm.protocol.HandoffDetails, offset: i64) -> OneLine {
+    OneLine { mark: "⇢", tone: .Accent, who: d.from_name.clone(), who_id: d.from_agent_id.clone(), what: "→ ${d.to_name}: ${helm.plain(d.title)}", time: helm.time.clock(time, offset) }
+}
+
+/// The handoff's file, as the panel opens it.
+pub fn handoff_file(time: str, d: helm.protocol.HandoffDetails) -> helm.protocol.OutputFile {
+    helm.protocol.OutputFile { path: d.path.clone(), kind: "file", title: .Some(d.title.clone()), time: time.clone() }
+}
+
+/// Failed threads or notes: the one there is, or "3 crew updates: board-4 failed · …".
+pub fn lines_line(l: Lines, offset: i64) -> OneLine {
+    let time = helm.time.clock(l.lines[l.lines.len() - 1].time, offset)
+    let who = if l.thread { "Crew" } else { "Helm" }
+    if l.lines.len() == 1 { return OneLine { who, time, ..one_of(l.lines[0], offset) } }
+    let recent: Vec<str> = []
+    for i in 0..std.num.min(l.lines.len(), 3) { recent.push(helm.text.one_line(helm.plain(l.lines[l.lines.len() - 1 - i].text), 60)) }
+    let failed = l.lines.any { x => x.lifecycle == .Some("failed") || x.level == "error" }
+    let what = "${l.lines.len()} ${if l.thread { "crew updates" } else { "notes" }}: ${std.text.join(recent, " · ")}"
+    let (mark, tone): (str, helm.Tone) = if failed { ("!", .Warning) } else { ("≡", .Faint) }
+    OneLine { mark, tone, who, what, time }
+}
+
+/// One line of an opened group.
+pub fn one_of(l: Line, offset: i64) -> OneLine {
+    let (mark, tone): (str, helm.Tone) = if l.lifecycle is .Some(x) { helm.transcript.lifecycle_mark(x) } else { ("·", helm.transcript.level_tone(l.level)) }
+    let id = l.thread_id.clone() ?? ""
+    let threads: Vec<str> = if is_work_thread(id) { [id] } else { [] }
+    OneLine { mark, tone, who: "", what: helm.plain(l.text), threads, time: helm.time.clock(l.time, offset) }
+}
+
+/// A finished or declined command: "$ title", and how it ended ("→ exit 0", "exit 2", "declined") in `mark`.
+pub fn ran_line(r: Ran, offset: i64) -> OneLine {
+    let (mark, tone): (str, helm.Tone) = match helm.command.phase(r.command) {
+        .Ended(0) => ("→ exit 0", .Success)
+        .Ended(code) => ("exit $code", .Danger)
+        .Lost => ("result lost", .Danger)
+        .Declined if r.command.run.is_some() => ("stopped waiting", .Faint)
+        _ => ("declined", .Faint)
+    }
+    let title = if r.title.trim().is_empty() { r.command.command.clone() } else { r.title.clone() }
+    OneLine { mark, tone, who: r.agent_name.clone(), who_id: r.agent_id.clone(), what: helm.text.one_line(title, 160), time: helm.time.clock(r.time, offset) }
+}
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    /// The toolbar's switch between the feed and the chat transcript.
+    Transcript(bool)
+    /// A row or a card, by its key: opens or closes it.
+    Open(str)
+    /// "Show full reply", or less.
+    Full(str)
+    /// "Got it" on a card that failed.
+    Acknowledge(str)
+    /// The user scrolled away from the bottom, or back to it.
+    ScrolledUp(bool)
+    /// The "New activity" pill.
+    Jump
+    /// A click on the "Since you left" line.
+    DismissSince
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Transcript(on) => {
+            a.feed.transcript = on
+            jump_to_latest(mut a)
+        }
+        .Open(key) => { flip(mut a.feed.open, key); a.feed.stale = true }
+        .Full(key) => flip(mut a.feed.full, key)
+        .Acknowledge(key) => {
+            flip(mut a.feed.acked, key)
+            a.feed.stale = true
+            let all = a.feed.acked.items_view().to_vec()
+            all.sort()
+            a.effect(.SaveAcked(all))
+        }
+        .ScrolledUp(up) => {
+            a.feed.scrolled_up = up
+            if !up { a.feed.unseen = false }
+        }
+        .Jump => jump_to_latest(mut a)
+        .DismissSince => { a.seen.dismissed = true; a.feed.stale = true }
+    }
+}
+
+fn flip(mut s: Set<str>, key: str) { if !s.remove(key) { let _ = s.insert(key.clone()) } }
+
+/// Back to the bottom, following again.
+pub fn jump_to_latest(mut a: helm.App) {
+    a.feed.scrolled_up = false
+    a.feed.unseen = false
+    a.effect(.ScrollToEnd(.Feed))
+}

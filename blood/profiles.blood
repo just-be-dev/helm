@@ -424,3 +424,77 @@ pub fn Profiles.cancel_login(mut p: Profiles) {
     p.waiting = .None
     p.news.saved = ""
 }
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    Name(str)
+    NewDescription(str)
+    Create
+    Description { profile: str, text: str }
+    SaveDescription(str)
+    MakeDefault(str)
+    Remove(str)
+    Policy { profile: str, policy: Option<helm.protocol.ProfileMachinePolicy> }
+    /// "Add credentials…" and its steps.
+    Step { profile: str, step: AddStep }
+    Pick { profile: str, option: AddOption }
+    Key { profile: str, text: str }
+    SaveKey(str)
+    Clear { profile: str, provider: str }
+    /// A subscription login, in a terminal of its own.
+    Login { profile: str, provider: str }
+    CancelLogin
+    /// "Restart them", after a login came back.
+    Retry(str)
+}
+
+@derive(Eq, Show) pub enum Tag { List, Changed(helm.call.Change), Retried }
+
+pub fn load(mut a: helm.App) {
+    let request = a.profiles.load()
+    a.ask_if(.Profiles(.List), request)
+}
+
+fn change(mut a: helm.App, move c: Option<helm.call.Change>) { if c is .Some(x) { a.ask(.Profiles(.Changed(x.clone())), x.request.clone()) } }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    let up = a.connected()
+    match move msg {
+        .Name(text) => a.profiles.new_name = text
+        .NewDescription(text) => a.profiles.new_description = text
+        .Create => { let c = a.profiles.create(up); change(mut a, c) }
+        .Description { profile, text } => a.profiles.descriptions.insert(profile, text)
+        .SaveDescription(id) => { let c = a.profiles.save_description(id, up); change(mut a, c) }
+        .MakeDefault(id) => { let c = a.profiles.make_default(id, up); change(mut a, c) }
+        .Remove(id) => { let c = a.profiles.remove(id, up); change(mut a, c) }
+        .Policy { profile, policy } => {
+            a.leases.policy_open = .None
+            let value: std.json.Value = std.json.decode<std.json.Value>(helm.lease.policy_json(policy)) ?? .Null
+            let c = a.profiles.set_machine_policy(profile, value, up)
+            change(mut a, c)
+        }
+        .Step { profile, step } => a.profiles.set_step(profile, step)
+        .Pick { profile, option } => if a.profiles.pick(profile, option) { a.effect(.Login { profile, provider: option.provider.clone() }) }
+        .Key { profile, text } => a.profiles.keys.insert(profile, text)
+        .SaveKey(id) => { let c = a.profiles.save_key(id, up); change(mut a, c) }
+        .Clear { profile, provider } => { let c = a.profiles.clear(profile, provider, up); change(mut a, c) }
+        .Login { profile, provider } => a.effect(.Login { profile, provider })
+        .CancelLogin => a.profiles.cancel_login()
+        .Retry(id) => { let request = a.profiles.retry(id); a.ask(.Profiles(.Retried), request) }
+    }
+}
+
+@derive(std.Json) struct RetryResult { resumed: Vec<std.json.Value> = [] }
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    match move tag {
+        .List => a.profiles.loaded(reply.read<helm.protocol.ProfileListResult>())
+        .Changed(c) => {
+            let failed = reply.failure()
+            a.profiles.changed(c, failed)
+            if failed.is_none() { load(mut a) }
+        }
+        .Retried => a.profiles.retried(match reply.read<RetryResult>() { .Ok(r) => .Ok(r.resumed.len()), .Err(e) => .Err(e) })
+    }
+}

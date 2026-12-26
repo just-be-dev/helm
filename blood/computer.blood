@@ -28,27 +28,27 @@ pub const STRIP_TEXT: str = "It sees your screen and acts in your apps through c
 pub const STOP_HELP: str = "End this thread's computer use now and revoke cua-driver's sessions"
 
 /// Who holds the screen: on connecting, on every `computer.changed` and after `stopped`. None while one is read.
-pub fn Computer.load(mut c: Computer) -> Option<helm.client.Call> {
+pub fn Computer.load(mut c: Computer) -> Option<helm.request.Request> {
     if c.loading { return .None }
     c.loading = true
-    .Some(helm.client.Call { method: "computer.status" })
+    .Some(helm.request.Request { method: "computer.status" })
 }
 
-pub fn Computer.loaded(mut c: Computer, reply: Result<str, helm.client.RpcError>) {
+pub fn Computer.loaded(mut c: Computer, reply: Result<str, helm.request.Failure>) {
     c.loading = false
     if reply is .Ok(_) { c.lease = (helm.client.parse<helm.protocol.ComputerStatusResult>(reply) ?? helm.protocol.ComputerStatusResult {}).lease }
 }
 
 /// The Stop button: ends the lease and revokes cua-driver's sessions. None while one runs.
-pub fn Computer.stop(mut c: Computer) -> Option<helm.client.Call> {
+pub fn Computer.stop(mut c: Computer) -> Option<helm.request.Request> {
     if c.stopping { return .None }
     c.stopping = true
     c.error = .None
-    .Some(helm.client.Call { method: "computer.stop" })
+    .Some(helm.request.Request { method: "computer.stop" })
 }
 
 /// `load` again after this.
-pub fn Computer.stopped(mut c: Computer, reply: Result<str, helm.client.RpcError>) {
+pub fn Computer.stopped(mut c: Computer, reply: Result<str, helm.request.Failure>) {
     c.stopping = false
     if reply is .Err(e) {
         c.error = .Some(e.message.clone())
@@ -69,4 +69,20 @@ pub fn Computer.strip(c: Computer, clock: str -> str) -> Option<Strip> {
         title: if until.is_empty() { "$who is using your computer" } else { "$who is using your computer until $until" }
         error: c.error.clone(), button: if c.stopping { "Stopping…" } else { "Stop" }, stopping: c.stopping
     })
+}
+
+// ---------------------------------------------------------------- in the app
+
+pub fn load(mut a: helm.App) {
+    let request = a.computer.load()
+    a.ask_if(.Computer { stop: false }, request)
+}
+
+pub fn stop(mut a: helm.App) {
+    let request = a.computer.stop()
+    a.ask_if(.Computer { stop: true }, request)
+}
+
+pub fn replied(mut a: helm.App, stop: bool, reply: helm.Reply) {
+    if stop { a.computer.stopped(reply.text); load(mut a) } else { a.computer.loaded(reply.text) }
 }

@@ -73,3 +73,12 @@ pub fn until(at: i64, now: i64) -> str {
     if hours < 48 { return if minutes % 60 == 0 { "${hours}h" } else { "${hours}h ${minutes % 60}m" } }
     if hours % 24 == 0 { "${hours / 24}d" } else { "${hours / 24}d ${hours % 24}h" }
 }
+
+/// Seconds east of UTC of `date +%z`'s "+0130".
+pub fn parse_offset(z: str) -> Option<i64> {
+    if z.len() != 5 || !(z.starts_with("+") || z.starts_with("-")) { return .None }
+    let h = std.num.parse_u64(z[1..3]) catch { _ => return .None }
+    let m = std.num.parse_u64(z[3..5]) catch { _ => return .None }
+    let seconds = (h * 3600 + m * 60).to_i64()
+    .Some(if z.starts_with("-") { -seconds } else { seconds })
+}

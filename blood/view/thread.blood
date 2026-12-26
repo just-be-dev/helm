@@ -1,9 +1,8 @@
 /// The inspector: one crew thread's transcript.
 namespace helm.view
 
-pub fn thread(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
-    let t = s.sample.thread
-    let info = t.thread
+pub fn thread(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.inspector.OpenThread, w: f32) {
+    let info: helm.protocol.Thread = if t.read is .Some(r) { r.thread.clone() } else { helm.protocol.Thread { id: t.id.clone(), name: t.id.clone() } }
     let inner = w - 24.0
     v.col("thread", ui.Box { w: .Fixed(w), h: .Fill, gap: 8.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 14.0, bottom: 12.0 } }) { mut v =>
         v.col("head", ui.Box { gap: 0.0 }) { mut v =>
@@ -13,37 +12,30 @@ pub fn thread(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
                 glyph(mut v, "pause", .Pause, 13.0, MUTED)
                 glyph(mut v, "stop", .Stop, 13.0, MUTED)
                 v.row("review", ui.Box { w: .Fixed(58.0), h: .Fixed(25.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 5.0, border: .Some(ink(v, EDGE)), border_w: 1.0 }) }) { mut v =>
+                    v.on_click(.OpenReview { thread: t.id.clone(), item: .None })
                     let _ = tag(mut v, "t", "Review", 60.0, SMALL_MEDIUM, TEXT)
                 }
                 glyph(mut v, "expand", .Expand, 14.0, MUTED)
                 v.row("close", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
-                    v.on_click(.Inspect(false))
+                    v.on_click(.ClosePanel)
                     glyph(mut v, "x", .Close, 13.0, MUTED)
                 }
             }
-            line(mut v, "meta", "${info.state} · ${info.model.id} · ${info.usage.turns} turns · $$${helm.money(info.usage.cost_usd)}", inner, SMALL, MUTED)
-            line(mut v, "tree", "${info.worktree.path}  (${info.worktree.branch})", inner, CODE_SMALL, MUTED)
+            line(mut v, "meta", "${info.state} · ${info.model.id} · ${info.usage.turns} turns · ${helm.thread.usage_money(info.usage)}", inner, SMALL, MUTED)
+            if info.worktree is .Some(tree) { line(mut v, "tree", "${tree.path}  (${tree.branch})", inner, CODE_SMALL, MUTED) }
         }
         v.scroll("log", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 4.0, right: 0.0, top: 0.0, bottom: 8.0 } }) { mut v =>
-            for i in 0..t.transcript.items.len() {
-                let e = t.transcript.items[i]
-                if e.role == "tool" { continue }
-                // An entry is redrawn only when it is opened or closed, or the panel's width changes. One with
-                // text in it goes by its documents' own blocks.
-                let stamp = (i * 2 + (if s.is_open(e.entry_id) { 1u64 } else { 0u64 })) * 10000 + inner.to_u64() * 2 + (if s.light { 1 } else { 0 })
-                if v.begin_memo_prefixed("e", i, stamp) is .Some(g) {
-                    entry(s, mut v, t.transcript.items, i, inner - 4.0)
-                    v.end_memo(move g)
-                }
-            }
+            if t.error is .Some(why) { line(mut v, "error", why, inner - 4.0, SMALL, DANGER) }
+            for i in 0..t.blocks.len() { block(s, mut v, t, i, inner - 4.0) }
         }
-        v.row("now", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-            working(mut v, "w", 11.0)
-            let doing = if s.sample.activity.is_empty() { "" } else { s.sample.activity[0].doing.replace("running ", "Running ") }
-            line(mut v, "t", doing, inner - 170.0, SMALL, BODY)
-            v.space()
-            let _ = tag(mut v, "for", "for 21s", 70.0, Type { face: MONO_MEDIUM, ..CODE_SMALL }, BODY)
-            let _ = tag(mut v, "c", "12m · $$1.84", 100.0, CODE_SMALL, MUTED)
+        if s.activity_of(t.id) is .Some(a) {
+            v.row("now", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                working(mut v, "w", 11.0)
+                line(mut v, "t", helm.text.capital(a.doing), inner - 170.0, SMALL, BODY)
+                v.space()
+                if a.step_for(s.now) is .Some(step) { let _ = tag(mut v, "for", "for ${step.0}", 70.0, CODE_SMALL_MEDIUM, BODY) }
+                let _ = tag(mut v, "c", a.info(s.now), 100.0, CODE_SMALL, MUTED)
+            }
         }
         v.col("say", ui.Box { gap: 6.0, style: v.style(raised(v, EDGE_STRONG)), pad: ui.Insets { left: 8.0, right: 8.0, top: 7.0, bottom: 6.0 } }) { mut v =>
             line(mut v, "hint", "Message ${info.name}", inner - 20.0, UI, FAINT)
@@ -59,76 +51,93 @@ pub fn thread(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
     }
 }
 
-fn result(items: Vec<helm.Entry>, id: str) -> Option<u64> { items.find_index { x => x.tool_call_id == id } }
-
 /// One of the app's documents, with its part of the window's selection.
-fn text(s: helm.State, mut v: ui.View<helm.Msg>, key: str, id: str, w: f32, look: helm.layout.Look) {
+fn text(s: helm.App, mut v: ui.View<helm.Msg>, key: str, id: str, w: f32, look: helm.layout.Look) {
     document(mut v, key, s.docs.of(id), w, look, s.selection, With {}, |move e| .Text(e))
 }
 
 /// A command, or what one printed.
-fn output(s: helm.State, mut v: ui.View<helm.Msg>, key: str, id: str, w: f32, shade: helm.layout.Shade) {
+fn output(s: helm.App, mut v: ui.View<helm.Msg>, key: str, id: str, w: f32, shade: helm.layout.Shade) {
     v.col(key, ui.Box { style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)) }), pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
         text(s, mut v, "t", id, w - 20.0, helm.layout.Look { shade, ..helm.layout.OUTPUT })
     }
 }
 
-fn entry(s: helm.State, mut v: ui.View<helm.Msg>, items: Vec<helm.Entry>, i: u64, w: f32) {
-    let e = items[i]
+fn block(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.inspector.OpenThread, i: u64, w: f32) {
+    let b = t.blocks[i]
+    let id = helm.documents.block(b)
+    let open = helm.thread.open_by_default(b) != t.toggled.contains(b.key)
+    let click: helm.Msg = .Inspector(.Toggle(b.key.clone()))
     v.col_ix(i, ui.Box { gap: 10.0 }) { mut v =>
-        match e.role {
-            "user" => {
-                v.col("you", ui.Box { gap: 4.0, style: v.style(ui.Style { radius: 12.0, bg: .Some(ink(v, RAISED)) }), pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
-                    let _ = tag(mut v, "who", "Agent", 100.0, SMALL, MUTED)
-                    text(s, mut v, "md", e.entry_id, w - 24.0, helm.layout.COMPACT)
+        match b.kind {
+            .User(_) => said(s, mut v, "Agent", id, w)
+            .Card(c) => {
+                v.row("card", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.on_click(click)
+                    glyph(mut v, "tri", if open { .Down } else { .Right }, 10.0, MUTED)
+                    line(mut v, "t", if c.sub.is_empty() { c.title.clone() } else { "${c.title} · ${c.sub}" }, w - 30.0, SMALL_MEDIUM, BODY)
                 }
+                if open { text(s, mut v, "md", id, w, helm.layout.COMPACT) }
             }
-            "assistant" => {
-                if !e.text.is_empty() { text(s, mut v, "md", e.entry_id, w, helm.layout.Look {}) }
-                for c in e.tool_calls { call(s, mut v, items, c, w) }
-                if e.stop_reason == "stop" {
-                    let u = helm.turn(items, i)
-                    line(mut v, "cost", "${e.model} · ${kilo(u.input)} in · ${kilo(u.output)} out · $$${helm.money(u.cost_usd)}", w, CODE_SMALL, MUTED)
+            .Assistant(_) => text(s, mut v, "md", id, w, helm.layout.Look {})
+            .Thinking(_) => {
+                v.row("think", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.on_click(click)
+                    glyph(mut v, "tri", if open { .Down } else { .Right }, 10.0, MUTED)
+                    let _ = tag(mut v, "t", "Thinking", 100.0, SMALL, MUTED)
                 }
+                if open { text(s, mut v, "md", id, w, helm.layout.Look { shade: .Muted, ..helm.layout.COMPACT }) }
             }
-            "summary" => {
-                v.row("cut", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    let rule = v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) })
-                    v.rect("a", ui.Box { h: .Fixed(1.0), style: rule })
-                    glyph(mut v, "tri", .Right, 10.0, MUTED)
-                    let _ = tag(mut v, "t", "Context compacted · ${kilo(e.tokens_before)} tokens summarised", 280.0, SMALL, MUTED)
-                    v.rect("b", ui.Box { h: .Fixed(1.0), style: rule })
+            .Tools(calls) => {
+                if calls.len() >= helm.thread.GROUP_FROM {
+                    let (title, what) = helm.thread.group_title(calls)
+                    v.row("group", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        v.on_click(click)
+                        glyph(mut v, "tri", if open { .Down } else { .Right }, 10.0, MUTED)
+                        line(mut v, "t", "$title · $what", w - 30.0, SMALL, MUTED)
+                    }
                 }
+                if open { for c in calls { call(s, mut v, t, c, w) } }
             }
-            _ => {}
+            .Divider { tokens_before, .. } => v.row("cut", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let rule = v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) })
+                v.rect("a", ui.Box { h: .Fixed(1.0), style: rule })
+                glyph(mut v, "tri", .Right, 10.0, MUTED)
+                let _ = tag(mut v, "t", helm.thread.compacted(tokens_before), 280.0, SMALL, MUTED)
+                v.rect("b", ui.Box { h: .Fixed(1.0), style: rule })
+            }
+            .Notice { text, error } => line(mut v, "note", text, w, SMALL, if error { DANGER } else { MUTED })
+            .Footer(text) => line(mut v, "cost", text, w, CODE_SMALL, MUTED)
         }
     }
 }
 
-fn kilo(n: u64) -> str { "${n / 1000}.${n % 1000 / 100}k" }
+fn said(s: helm.App, mut v: ui.View<helm.Msg>, who: str, id: str, w: f32) {
+    v.col("you", ui.Box { gap: 4.0, style: v.style(ui.Style { radius: 12.0, bg: .Some(ink(v, RAISED)) }), pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+        let _ = tag(mut v, "who", who, 100.0, SMALL, MUTED)
+        text(s, mut v, "md", id, w - 24.0, helm.layout.COMPACT)
+    }
+}
 
-/// A tool call: one line, and under it what it ran and what came back.
-fn call(s: helm.State, mut v: ui.View<helm.Msg>, items: Vec<helm.Entry>, c: helm.ToolCall, w: f32) {
-    let r = result(items, c.id)
-    let failed = r is .Some(ix) && items[ix].is_error
+/// A tool call: one line, and under it what it ran and what came back. A failure and a diff are open from the start.
+fn call(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.inspector.OpenThread, c: helm.thread.Call, w: f32) {
+    let failed = c.result is .Some(r) && r.is_error
     let rgb = if failed { DANGER } else { BODY }
-    let what = c.line()
-    v.col(c.id, ui.Box { gap: 6.0, pad: ui.Insets { left: 8.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+    let key = c.key()
+    let open = (failed || (c.name == "edit" && c.result.is_some())) != t.toggled.contains(key)
+    v.col(key, ui.Box { gap: 6.0, pad: ui.Insets { left: 8.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            v.on_click(.Open(c.id.clone()))
+            v.on_click(.Inspector(.Toggle(key.clone())))
             glyph(mut v, "p", .Prompt, 12.0, rgb)
-            line(mut v, "what", what, w - 110.0, Type { face: MONO_MEDIUM, ..CODE_SMALL }, rgb)
+            line(mut v, "what", helm.thread.summary(c), w - 110.0, CODE_SMALL_MEDIUM, rgb)
             v.space()
-            match r {
-                .Some(ix) => { let ms = items[ix].duration_ms; let _ = tag(mut v, "ms", if ms < 1000 { "${ms}ms" } else { "${ms / 1000}.${ms % 1000 / 100}s" }, 60.0, CODE_SMALL, MUTED) }
-                .None => working(mut v, "w", 11.0)
-            }
+            if c.running { working(mut v, "w", 11.0) } else if c.result is .Some(r) && r.duration_ms is .Some(ms) { let _ = tag(mut v, "ms", helm.thread.duration(ms), 60.0, CODE_SMALL, MUTED) }
             if failed { glyph(mut v, "x", .Fail, 12.0, DANGER) }
         }
-        if r is .Some(ix) && !s.is_open(c.id) {
-            let out = items[ix]
-            if !out.diff.is_empty() { text(s, mut v, "diff", "diff ${c.id}", w - 8.0, helm.layout.OUTPUT) }
-            else if failed { output(s, mut v, "cmd", "ran ${c.id}", w - 8.0, .Strong); output(s, mut v, "out", "out ${c.id}", w - 8.0, .Danger) }
+        if open {
+            let d = helm.thread.details(c, false)
+            if !d.diff.is_empty() { text(s, mut v, "diff", helm.documents.diff(c), w - 8.0, helm.layout.OUTPUT) }
+            for i in 0..d.boxes.len() { output(s, mut v, "box$i", helm.documents.output(c, i), w - 8.0, if d.boxes[i].error { .Danger } else { .Strong }) }
         }
     }
 }

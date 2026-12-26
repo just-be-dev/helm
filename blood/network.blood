@@ -37,16 +37,16 @@ pub struct Retry {
 @derive(std.Json) struct RetryResult { network: Option<helm.protocol.NetworkStatus> = .None, resumed: Vec<std.json.Value> = [] }
 
 /// The retry button (`thread`: the inspector's Retry now on one thread); none while a check runs.
-pub fn Retry.press(mut r: Retry, thread: Option<str>) -> Option<helm.client.Call> {
+pub fn Retry.press(mut r: Retry, thread: Option<str>) -> Option<helm.request.Request> {
     if r.checking { return .None }
     r.checking = true
     r.note = .None
-    .Some(helm.client.Call.new("network.retry") { mut w => w.field_opt("threadId", thread) })
+    .Some(helm.request.Request.with("network.retry") { mut w => w.field_opt("threadId", thread) })
 }
 
 /// The answer. `offline_since`: `since` of the offline status when the button was pressed, "" for none; `for_thread`:
 /// it was a thread's button.
-pub fn Retry.answered(mut r: Retry, reply: Result<str, helm.client.RpcError>, offline_since: str, for_thread: bool) -> Answer {
+pub fn Retry.answered(mut r: Retry, reply: Result<str, helm.request.Failure>, offline_since: str, for_thread: bool) -> Answer {
     r.checking = false
     let result = helm.client.parse<RetryResult>(reply) ?? RetryResult {}
     let .Some(network) = result.network else {
@@ -65,4 +65,20 @@ pub fn Retry.answered(mut r: Retry, reply: Result<str, helm.client.RpcError>, of
 /// The last retry's note, while the offline spell it ran in lasts.
 pub fn Retry.current(r: Retry, network: Option<helm.protocol.NetworkStatus>) -> Option<Note> {
     if r.note is .Some(note) && network is .Some(now) && now.offline() && note.since == now.since { .Some(note.clone()) } else { .None }
+}
+
+// ---------------------------------------------------------------- in the app
+
+pub fn retry(mut a: helm.App, thread: Option<str>) {
+    let since = if a.offline() is .Some(n) { n.since.clone() } else { "" }
+    let request = a.retry.press(thread)
+    a.ask_if(.Network { since, thread: thread.is_some() }, request)
+}
+
+pub fn replied(mut a: helm.App, since: str, thread: bool, reply: helm.Reply) {
+    let answer = a.retry.answered(reply.text, since, thread)
+    if answer.network.is_some() { helm.change(mut a.status) { mut s => s.daemon.network = answer.network.clone() } }
+    if !answer.refresh { return }
+    helm.helmd.read_status(mut a)
+    if thread && a.thread is .Some(t) { helm.inspector.load(mut a, t.id.clone()) }
 }

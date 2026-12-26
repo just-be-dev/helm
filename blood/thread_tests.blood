@@ -1,0 +1,191 @@
+/// Ported from the tests of `app/src/thread.rs`.
+namespace helm.thread_tests
+
+/// `thread.read` items from their JSON, `|` for `"`.
+fn items(json: str) -> Vec<helm.protocol.TranscriptItem> {
+    std.json.decode<Vec<helm.protocol.TranscriptItem>>(json.replace("|", "\"")) catch { std.json.Bad { .. } => [] }
+}
+
+fn args(json: str) -> std.json.Value {
+    std.json.decode<std.json.Value>(json.replace("|", "\"")) catch { std.json.Bad { .. } => .Null }
+}
+
+fn call(name: str, json: str) -> helm.thread.Call { helm.thread.Call { id: "c", name: name.clone(), args: args(json) } }
+fn keys(all: Vec<helm.thread.Block>) -> Vec<str> { [b.key.clone() for b in all] }
+fn groups(all: Vec<helm.thread.Block>) -> Vec<Vec<helm.thread.Call>> {
+    let out: Vec<Vec<helm.thread.Call>> = []
+    for b in all { if b.kind is .Tools(calls) { out.push(calls.clone()) } }
+    out
+}
+
+test "blocks keep the session's order, oldest first" {
+    let all = helm.thread.blocks(items("""
+        [{|entryId|:|a|,|role|:|user|,|text|:|brief|},
+         {|entryId|:|b|,|role|:|assistant|,|text|:|first|,|toolCalls|:[{|id|:|1|,|name|:|read|,|args|:{|path|:|x|}}]},
+         {|entryId|:|c|,|role|:|tool|,|toolName|:|read|,|toolCallId|:|1|,|text|:|body|},
+         {|entryId|:|d|,|role|:|assistant|,|text|:|last|}]
+        """), false)
+    assert keys(all) == ["t-a", "t-b-text", "t-b-tools", "t-d-text"]
+}
+
+test "a message helmd cut says so, and a whole table report is kept" {
+    let table = "| Paths | `Issue` tree |\n| --- | --- |\n\nDone."
+    let list = items("""
+        [{|entryId|:|a|,|role|:|assistant|,|text|:|Paths and Iss…|,|textChars|:7948},
+         {|entryId|:|b|,|role|:|user|,|text|:|long…|,|textChars|:1200},
+         {|entryId|:|c|,|role|:|assistant|,|text|:|x|}]
+        """)
+    list[2].text = table.clone()
+    let all = helm.thread.blocks(list, false)
+    assert keys(all) == ["t-a-text", "t-a-cut", "t-b", "t-b-cut", "t-c-text"]
+    assert all[1].kind is .Notice { text, error } && !error && text.contains("showing 13 of 7,948 characters")
+    assert all[4].kind == .Assistant(table.clone())
+}
+
+test "an entry anchors to its block, or to the group that holds its calls" {
+    let list = items("""
+        [{|entryId|:|a|,|role|:|user|,|text|:|brief|},
+         {|entryId|:|b|,|role|:|assistant|,|toolCalls|:[{|id|:|1|,|name|:|read|,|args|:{}}]},
+         {|entryId|:|c|,|role|:|tool|,|toolName|:|read|,|toolCallId|:|1|,|text|:|body|},
+         {|entryId|:|d|,|role|:|assistant|,|toolCalls|:[{|id|:|2|,|name|:|needs_you|,|args|:{}}]},
+         {|entryId|:|e|,|role|:|assistant|,|text|:|Asked.|,|toolCalls|:[{|id|:|3|,|name|:|read|,|args|:{}}]}]
+        """)
+    assert helm.thread.anchor_key(list, "a") == .Some("t-a")
+    assert helm.thread.anchor_key(list, "b") == .Some("t-b-tools")
+    // d's call joined b's group: the anchor is that group.
+    assert helm.thread.anchor_key(list, "d") == .Some("t-b-tools")
+    assert helm.thread.anchor_key(list, "e") == .Some("t-e-text")
+    assert helm.thread.anchor_key(list, "gone") == .None
+}
+
+test "results go to their call by id, and the last group runs while the thread does" {
+    let list = items("""
+        [{|entryId|:|b|,|role|:|assistant|,|toolCalls|:[{|id|:|1|,|name|:|bash|,|args|:{}},{|id|:|2|,|name|:|bash|,|args|:{}}]},
+         {|entryId|:|c|,|role|:|tool|,|toolName|:|bash|,|toolCallId|:|2|,|text|:|two|,|durationMs|:5,|isError|:true}]
+        """)
+    let calls = groups(helm.thread.blocks(list, true))[0]
+    assert calls[0].result.is_none() && calls[0].running
+    assert calls[1].result is .Some(r) && r.text == "two" && r.is_error && !calls[1].running
+    assert !groups(helm.thread.blocks(list, false))[0][0].running
+}
+
+test "tool calls of several messages group until text breaks them" {
+    let all = helm.thread.blocks(items("""
+        [{|entryId|:|1|,|role|:|assistant|,|toolCalls|:[{|id|:|1|,|name|:|read|,|args|:{}}]},
+         {|entryId|:|2|,|role|:|assistant|,|toolCalls|:[{|id|:|2|,|name|:|read|,|args|:{}}]},
+         {|entryId|:|3|,|role|:|assistant|,|text|:|hm|},
+         {|entryId|:|4|,|role|:|assistant|,|toolCalls|:[{|id|:|4|,|name|:|read|,|args|:{}}]}]
+        """), false)
+    assert [g.len() for g in groups(all)] == [2, 1]
+}
+
+test "a group's title, and whether it starts open" {
+    let calls = [call("read", "{}"), call("read", "{}"), call("bash", "{}")].to_vec()
+    assert helm.thread.group_title(calls) == ("Ran 3 tools", "read ×2 · bash")
+    assert !helm.thread.open_by_default(helm.thread.Block { key: "g", kind: .Tools(calls.clone()) })
+    calls[2].result = .Some(helm.thread.CallResult { is_error: true })
+    assert helm.thread.open_by_default(helm.thread.Block { key: "g", kind: .Tools(calls.clone()) })
+    calls[2].result = .None
+    calls[2].running = true
+    assert helm.thread.open_by_default(helm.thread.Block { key: "g", kind: .Tools(calls.clone()) })
+    assert helm.thread.group_title(calls).0 == "Running 3 tools"
+}
+
+fn line(name: str, json: str) -> str { helm.thread.summary(call(name, json)) }
+
+test "summaries read like the tool did it" {
+    assert line("read", "{|path|:|app/src/view.rs|,|offset|:120,|limit|:61}") == "Read app/src/view.rs:120-180"
+    assert line("read", "{|path|:|a.md|}") == "Read a.md"
+    assert line("bash", "{|command|:|mise run check\\n  && echo ok|}") == "$$ mise run check && echo ok"
+    assert line("edit", "{|path|:|src/x.ts|,|oldText|:|a\\nb|,|newText|:|c|}") == "Edit src/x.ts (+1 −2)"
+    assert line("write", "{|path|:|n.rs|,|content|:|a\\nb\\nc\\n|}") == "Write n.rs (3 lines)"
+    assert line("grep", "{|pattern|:|fn main|,|path|:|src|}") == "Grep \"fn main\" in src"
+    assert line("crew_start", "{|name|:|Fix wrapping|,|kind|:|simple|}") == "crew_start \"Fix wrapping\" (simple)"
+    assert line("crew_send", "{|threadId|:|helm-25|,|message|:|go on|}") == "crew_send helm-25 \"go on\""
+    assert line("needs_you", "{|action|:|add|,|text|:|Merge it?|}") == "needs_you add \"Merge it?\""
+    assert line("digest_set", "{|headline|:|All quiet|}") == "digest_set \"All quiet\""
+    assert line("web_search", "{|query|:|rune ui|}") == "Search \"rune ui\""
+    assert line("mystery", "{|n|:3}") == "mystery n=3"
+    assert line("mystery", "{}") == "mystery"
+}
+
+test "a diff comes from the patch, or from the arguments" {
+    let patch = "--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n keep\n-old\n+new\n+more\n\\ No newline at end of file\n"
+    let lines = helm.thread.parse_patch(patch)
+    assert [l.kind for l in lines] == [.Hunk, .Ctx, .Del, .Add, .Add]
+    assert helm.thread.diff_counts(lines) == (2, 1)
+    let c = call("edit", "{|path|:|x|,|oldText|:|old|,|newText|:|new\\nmore|}")
+    assert helm.thread.diff_counts(helm.thread.diff_lines(c)) == (2, 1)
+    c.result = .Some(helm.thread.CallResult { text: "ok", diff: .Some(patch) })
+    assert helm.thread.diff_lines(c) == lines
+    let multi = call("edit", "{|path|:|x|,|edits|:[{|oldText|:|a|,|newText|:|b|},{|oldText|:|c|,|newText|:|d|}]}")
+    assert helm.thread.diff_counts(helm.thread.diff_lines(multi)) == (2, 2)
+}
+
+// The Rust dropped these: it took them for the file's header.
+test "a changed line that starts with dashes or pluses is no header" {
+    let lines = helm.thread.parse_patch("--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- old rule\n+++ new\n")
+    assert helm.thread.diff_counts(lines) == (1, 1)
+    assert lines[1].text == "-- old rule"
+}
+
+test "long output is clipped to twenty lines" {
+    let long = std.text.join(["line $i" for i in 1..51], "\n")
+    let (shown, more) = helm.thread.clip_lines(long, helm.thread.OUTPUT_LINES)
+    assert (shown.lines().len(), more) == (20, 30)
+    assert helm.thread.clip_lines("a\nb\n", 20) == ("a\nb", 0)
+}
+
+fn head(text: str) -> (str, str) { if helm.thread.card_of(text) is .Some(c) { (c.title, c.sub) } else { ("", "") } }
+
+test "helm messages become labelled cards" {
+    let report = "[helm] Crew report\n\n## Fix wrapping (`helm-25`) finished its turn\n\nDone."
+    assert head(report) == ("Thread report", "helm-25")
+    assert helm.thread.card_of(report) is .Some(c) && c.body.starts_with("## Fix wrapping")
+    assert head("[helm] Crew reports (2, batched while you were busy)\n## A (`h-1`) failed\n## B (`h-2`) stopped") == ("Thread reports", "h-1, h-2")
+    assert head("[helm] You are the new captain \"Warp\" (id `warp`). First turn.") == ("Agent brief", "Warp")
+    assert head("[helm] You are the new agent \"Warp\" (id `warp`).") == ("Agent brief", "Warp")
+    assert head("[helm] Thread report\n\n## X (`h-9`) finished").0 == "Thread report"
+    assert head("[helm] The user answered your needs-you item `n-3`: yes") == ("Needs-you answer", "n-3")
+    assert helm.thread.card_of("plain message") == .None
+}
+
+test "a finished turn gets one footer that sums its model calls" {
+    let all = helm.thread.blocks(items("""
+        [{|entryId|:|a|,|role|:|assistant|,|model|:|m|,|usage|:{|input|:1000,|output|:100,|cacheRead|:0,|cacheWrite|:0,|costUsd|:0.01},
+          |stopReason|:|toolUse|,|toolCalls|:[{|id|:|1|,|name|:|bash|,|args|:{}}]},
+         {|entryId|:|b|,|role|:|tool|,|toolName|:|bash|,|toolCallId|:|1|,|text|:|x|},
+         {|entryId|:|c|,|role|:|assistant|,|text|:|done|,|model|:|m|,
+          |usage|:{|input|:1500,|output|:200,|cacheRead|:0,|cacheWrite|:0,|costUsd|:0.02},|stopReason|:|stop|}]
+        """), false)
+    assert [b.kind.clone() for b in all if b.kind is .Footer(_)] == [.Footer("m · 2.5k in · 300 out · $$0.03")]
+    assert all[all.len() - 1].kind is .Footer(_)
+}
+
+test "the footer shows cache reads and writes apart from input" {
+    let all = helm.thread.blocks(items("""
+        [{|entryId|:|a|,|role|:|assistant|,|model|:|m|,|usage|:{|input|:4,|output|:213,|cacheRead|:11169,|cacheWrite|:83411,|costUsd|:0},
+          |stopReason|:|toolUse|,|toolCalls|:[{|id|:|1|,|name|:|bash|,|args|:{}}]},
+         {|entryId|:|c|,|role|:|assistant|,|text|:|done|,|model|:|m|,
+          |usage|:{|input|:4,|output|:158,|cacheRead|:189382,|cacheWrite|:1074,|costUsd|:0},|stopReason|:|stop|}]
+        """), false)
+    assert all[all.len() - 1].kind == .Footer("m · 8 in · 200.6k cached · 84.5k cache write · 371 out")
+}
+
+test "failures and compaction show up" {
+    let all = helm.thread.blocks(items("""
+        [{|entryId|:|a|,|role|:|summary|,|text|:|sum|,|tokensBefore|:90000},
+         {|entryId|:|b|,|role|:|assistant|,|stopReason|:|error|,|errorMessage|:|overloaded|},
+         {|entryId|:|c|,|role|:|assistant|,|stopReason|:|aborted|}]
+        """), false)
+    assert all[0].kind == .Divider { summary: "sum", tokens_before: .Some(90000) }
+    assert all[1].kind == .Notice { text: "The model failed: overloaded", error: true }
+    assert all[2].kind is .Notice { text, .. } && text == "Stopped."
+}
+
+test "durations and what a running thread does" {
+    assert [helm.thread.duration(n) for n in [7u64, 2100, 65_000]] == ["7ms", "2.1s", "1m 5s"]
+    assert helm.thread.running_label("running npm test") == "Running `npm test`…"
+    assert helm.thread.running_label("thinking") == "Thinking…"
+    assert helm.thread.running_label("editing src/a.ts") == "Editing `src/a.ts`…"
+}

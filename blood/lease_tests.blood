@@ -15,7 +15,7 @@ fn leases() -> helm.lease.Leases {
 
 fn row(l: helm.lease.Leases, agent: str) -> Option<(helm.lease.Icon, str)> { l.row_holder(agent, helm.time.parse_iso_ms(NOW) ?? 0) }
 
-fn failed(code: i64, message: str) -> Result<str, helm.client.RpcError> { .Err(helm.client.RpcError { code, message: message.clone() }) }
+fn failed(code: i64, message: str) -> Result<str, helm.request.Failure> { .Err(helm.request.Failure { code, message: message.clone() }) }
 
 test "plain_line keeps one short sentence" {
     assert helm.lease.plain_line("retro has not answered, so it may be offline", "retro") == "retro has not answered, so it may be offline."
@@ -51,11 +51,11 @@ test "switch here, wait and take over" {
     assert l.banner("ops", true) == .Some(helm.lease.Banner { text: "Runs on retro. Messages you send here run there.", error: .None, button: "Switch here" })
     assert l.banner("ops", false) is .Some(b) && b.disabled
 
-    let call = l.acquire("ops", false) ?? helm.client.Call { method: "" }
+    let call = l.acquire("ops", false) ?? helm.request.Request { method: "" }
     assert call.method == "handover.acquire" && call.params == r#"{"agentId":"ops","force":true,"takeOver":false}"#
     assert l.acquire("ops", true) is .None
     assert l.banner("ops", true) == .Some(helm.lease.Banner { text: "Switching to this machine… waiting for retro to release it.", error: .None, button: "Switching…", disabled: true })
-    l.acquired(failed(helm.client.UNAVAILABLE, "retro did not release it in time; it may be busy"))
+    l.acquired(failed(helm.request.UNAVAILABLE, "retro did not release it in time; it may be busy"))
     assert l.banner("ops", true) == .Some(helm.lease.Banner { text: "Runs on retro. Messages you send here run there.", error: .Some("retro did not release it in time."), stalled: true })
 
     let _ = l.acquire("ops", true)

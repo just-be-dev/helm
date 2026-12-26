@@ -43,10 +43,10 @@ pub fn AgentOrder.listed(o: AgentOrder, agents: Vec<helm.protocol.AgentDigest>) 
 }
 
 /// Chooses the order; the call stores it. Its answer is the settings, as from every `settings.*` call.
-pub fn AgentOrder.set(mut o: AgentOrder, recent: bool, agents: Vec<helm.protocol.AgentDigest>) -> helm.client.Call {
+pub fn AgentOrder.set(mut o: AgentOrder, recent: bool, agents: Vec<helm.protocol.AgentDigest>) -> helm.request.Request {
     o.recent = recent
     o.reorder(agents, false)
-    helm.client.Call.new("settings.setApp") { mut w => w.field_str("agentSort", o.name()) }
+    helm.request.Request.with("settings.setApp") { mut w => w.field_str("agentSort", o.name()) }
 }
 
 /// As the setting has it.

@@ -1,0 +1,225 @@
+/// The strip pinned above the composer: what waits for the user, as rows. Open needs-you items (parked ones are in
+/// their agent's pane), then answered ones until their agent takes the answer, then delivered tasks.
+///
+/// `rows` says what each shows. Its buttons carry the message they send, so a view only draws them.
+///
+/// Ported from the tray of `app/src/feed.rs` (`pinned`, `tray_row`, `answered_row`, `delivered_row`, `pinned_row`).
+/// Still there: a pull request's own buttons (`helm.pulls`), what a narrow window leaves out, and drawing.
+namespace helm.tray
+
+@derive(Eq, Show) pub struct Tray {
+    /// "2 need your call · 1 answered, waiting for the captain".
+    pub title: str
+    /// Something waits for the user: the strip is amber.
+    pub open: bool
+    /// "oldest waiting 3h 20m".
+    pub oldest: Option<Waited> = .None
+    pub rows: Vec<Row> = []
+}
+
+/// How long something waits; amber when long.
+@derive(Eq, Show) pub struct Waited { pub text: str, pub tone: helm.Tone = .Faint }
+
+@derive(Eq, Show) pub struct Row {
+    /// `agent/item`.
+    pub key: str
+    /// "⚑", "✓", "$" for a command, "◆" for a delivered task.
+    pub mark: str
+    pub tone: helm.Tone
+    pub agent_id: str
+    pub agent_name: str
+    /// The question on one line; the whole of it is its tooltip.
+    pub text: str
+    /// A command's exact text, shown before Run.
+    pub command: Option<str> = .None
+    /// The answer that was given: "✓ Merge · waiting for Board".
+    pub answered: Option<str> = .None
+    /// The thread it is about, as a chip.
+    pub thread: Option<str> = .None
+    pub icons: Vec<Icon> = []
+    pub pull: Option<helm.protocol.DigestPullRequest> = .None
+    pub buttons: Vec<Button> = []
+    /// "Why?" shows `body`; its label turns to "Less".
+    pub toggle: Option<Button> = .None
+    /// Under an opened row: Markdown, and the buttons its header left out.
+    pub body: Vec<str> = []
+    pub footer: Vec<Button> = []
+    pub sending: bool = false
+    pub error: Option<str> = .None
+    pub waited: Waited
+}
+
+@derive(Eq, Show) pub struct Button { pub label: str, pub help: str = "", pub look: helm.tasks.Look = .Plain, pub enabled: bool = true, pub msg: helm.Msg }
+
+@derive(Copy, Eq, Show) pub enum Glyph { Document, External, Conversation }
+/// A quiet icon that opens something: what it is of, and its label.
+@derive(Eq, Show) pub struct Icon { pub glyph: Glyph, pub label: str, pub help: str, pub msg: helm.Msg }
+
+/// Past this, how long an item has waited reads amber (seconds).
+const LONG_WAIT: i64 = 4 * 3600
+/// Up to two options with this many characters of labels together are all buttons; else only the recommended one is.
+const OPTION_CHARS: u64 = 36
+/// Options shown at most when a row is open.
+const OPTIONS: u64 = 4
+
+fn waited(since: Option<str>, now: i64) -> Waited {
+    let .Some(secs) = helm.time.secs_since(since, now) else { return Waited { text: "" } }
+    Waited { text: helm.time.waited(secs), tone: if secs >= LONG_WAIT { .Warning } else { .Faint } }
+}
+
+/// None when nothing waits.
+pub fn tray(a: helm.App) -> Option<Tray> {
+    let items = helm.needs.entries(a.digests).filter { n => !helm.needs.parked(n.item) }
+    let delivered = a.tasks.delivered(a.digests, a.artifacts.all())
+    if items.is_empty() && delivered.is_empty() { return .None }
+    let answered = items.count { n => n.item.answer.is_some() }
+    let open = items.len() - answered + delivered.len()
+    let title: Vec<str> = []
+    if open > 0 { title.push(if open == 1 { "1 needs your call" } else { "$open need your call" }) }
+    if answered > 0 { title.push("$answered answered, waiting for the captain") }
+    // The open ones come first, the oldest at the top.
+    let oldest: Option<Waited> = .None
+    if (items.find { n => n.item.answer.is_none() }) is .Some(first) && first.item.asked_at.is_some() {
+        let w = waited(first.item.asked_at, a.now)
+        oldest = .Some(Waited { text: "oldest waiting ${w.text}", tone: w.tone })
+    }
+    let rows = [item_row(a, n) for n in items]
+    for d in delivered { rows.push(delivered_row(a, d)) }
+    .Some(Tray { title: std.text.join(title, " · "), open: open > 0, oldest, rows })
+}
+
+/// One needs-you item, as the strip and an agent's pane show it.
+pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
+    let (agent, item, up) = (n.agent_id.clone(), n.item.id.clone(), a.connected())
+    let parked = helm.needs.parked(n.item)
+    let icons: Vec<Icon> = []
+    if link_icon(a, n.item.link ?? "") is .Some(i) { icons.push(i) }
+    if n.item.source is .Some(source) {
+        icons.push(Icon { glyph: .Conversation, label: "Open conversation", help: "Open the conversation at the turn that asked this", msg: .Needs(.Source { agent: agent.clone(), source: source.clone() }) })
+    }
+    let thread: Option<str> = if n.item.thread_id is .Some(t) && helm.feed.is_work_thread(t) { .Some(t.clone()) } else { .None }
+    let row = Row {
+        key: "$agent/$item", mark: "⚑", tone: if parked { .Faint } else { .Warning }, agent_id: agent.clone(), agent_name: n.agent_name.clone(), text: n.item.text.clone()
+        thread, icons, pull: n.item.pull_request.clone(), waited: if parked { Waited { text: helm.needs.parked_label(n.item, a.now) } } else { waited(n.item.asked_at, a.now) }
+    }
+    let park = Button {
+        label: if parked { "Unpark" } else { "Park" }, look: .Quiet, enabled: up, msg: .Needs(.Park { agent: agent.clone(), item: item.clone(), park: !parked })
+        help: if parked { "Put it back in the tray" } else { "Set it aside for now: it stays open and you can still answer it, but it leaves the tray and the counts" }
+    }
+    if n.item.answer.is_some() {
+        let said = helm.needs.answer_text(n.item)
+        row.mark = "✓"
+        row.tone = .Success
+        row.answered = .Some(if n.item.elicitation.is_some() { "✓ $said · ${helm.needs.WAITING_IN_BROWSER}" } else { "✓ $said · waiting for ${n.agent_name}" })
+        row.waited = Waited { text: helm.needs.state_label(n.item, a.now) }
+        return row
+    }
+    if n.item.command is .Some(c) {
+        row.mark = "$$"
+        row.command = .Some(c.command.clone())
+        row.buttons = command_buttons(a, agent, item)
+        row.buttons.push(park)
+        row.error = a.commands.error((agent.clone(), item.clone()))
+        return row
+    }
+
+    // An answer on its way from here, or one that failed, shows under the row.
+    if a.need is .Some(p) && p.quiet && p.agent_id == agent && p.item_id == item { row.sending = p.sending; row.error = p.error.clone() }
+    if helm.links.review(n.item.link ?? "") is .Some(review) {
+        row.buttons.push(Button { label: "Review", help: "", msg: .OpenReview { thread: review, item: .Some(item.clone()) } })
+    }
+    let options = n.item.options
+    let first = helm.needs.recommended(n.item) ?? 0
+    let all = options.len() <= 2 && options.fold(0u64, { sum, o => sum + o.label.char_count() }) <= OPTION_CHARS
+    for i in 0..options.len() { if all || i == first { row.buttons.push(option(n, i, i == first, up && !row.sending)) } }
+    let more = if options.is_empty() { "Answer…" } else if !all { "More…" } else if helm.needs.allows_text(n.item) { "Other…" } else { "" }
+    if !more.is_empty() { row.buttons.push(Button { label: more, look: .Quiet, msg: .Needs(.Open { agent: agent.clone(), item: item.clone() }) }) }
+    row.buttons.push(park)
+    if helm.decide.item_artifact(item) is .Some(doc) {
+        row.buttons.push(Button {
+            label: "Cancel plan", help: "Drop the document's open decisions and tell the captain not to act on them", look: .Quiet, enabled: up
+            msg: .CancelPlan(.Ask { agent: agent.clone(), id: doc, title: helm.decide.item_title(n.item.text), version: .None })
+        })
+    }
+    if !helm.needs.has_details(n.item) { return row }
+
+    let expanded = a.needs_open.contains(row.key)
+    row.toggle = .Some(Button {
+        label: if expanded { "Less" } else { "Why?" }, help: if expanded { "Less" } else { "Why? The captain's context and what each option changes" }, look: .Quiet
+        msg: .Needs(.Expand { agent: agent.clone(), item: item.clone() })
+    })
+    if !expanded { return row }
+    if n.item.context is .Some(context) { row.body.push(context.clone()) }
+    let whys: Vec<str> = []
+    for i in 0..std.num.min(options.len(), OPTIONS) {
+        if options[i].description is .Some(d) { whys.push("- **${options[i].label}**${if options[i].recommended { " (recommended)" } else { "" }}: $d") }
+        if !all && i != first { row.footer.push(option(n, i, false, up && !row.sending)) }
+    }
+    if !whys.is_empty() { row.body.push(std.text.join(whys, "\n")) }
+    if n.item.source is .Some(source) {
+        row.footer.push(Button { label: "Open conversation", help: "The captain's conversation, at the turn that asked this", look: .Quiet, msg: .Needs(.Source { agent, source: source.clone() }) })
+    }
+    row
+}
+
+fn option(n: helm.needs.Need, i: u64, main: bool, enabled: bool) -> Button {
+    let o = n.item.options[i]
+    Button {
+        label: o.label.clone(), help: o.description.clone() ?? "", look: if main { .Main } else { .Plain }, enabled
+        msg: .Needs(.Quick { agent: n.agent_id.clone(), item: n.item.id.clone(), option: o.label.clone() })
+    }
+}
+
+/// Run, Open in terminal and Decline of a command not run yet; a running one is in the dock.
+fn command_buttons(a: helm.App, agent: str, item: str) -> Vec<Button> {
+    let busy = a.commands.pending((agent.clone(), item.clone()))
+    let enabled = a.connected() && !busy
+    let run: Button = Button {
+        label: if busy { "Starting…" } else { "Run" }, help: "Run it now here: its terminal opens in the running dock, where you can answer its prompts", look: .Main, enabled
+        msg: .Commands(.Run { agent: agent.clone(), item: item.clone(), inline: true })
+    }
+    let outside = Button {
+        label: "Open in terminal", help: "Run it in ${a.terminal} instead; the result still goes back", enabled, msg: .Commands(.Run { agent: agent.clone(), item: item.clone(), inline: false })
+    }
+    [run, outside, Button { label: "Decline", look: .Quiet, enabled, msg: .Commands(.Decline { agent: agent.clone(), item: item.clone() }) }]
+}
+
+/// The icon that opens a needs-you item's link: an artifact, which fills the window (or, for an HTML page, the
+/// browser), or a web page. None for a link that doesn't open; a review has its own button.
+pub fn link_icon(a: helm.App, link: str) -> Option<Icon> {
+    let url = link.trim()
+    let msg: helm.Msg = .OpenItem(url.clone())
+    if helm.links.artifact(url) is .Some(t) {
+        let .Some(art) = a.artifacts.known(t) else { return .Some(Icon { glyph: .Document, label: "Open link", help: "Open link", msg }) }
+        let page = helm.artifacts.is_page(art, t)
+        let label = if page { "Open ${(helm.artifacts.linked_version(art, t) ?? helm.protocol.ArtifactVersion { title: art.title.clone() }).title} in browser" } else { "Open design doc: ${art.title}" }
+        return .Some(Icon { glyph: if page { .External } else { .Document }, label: label.clone(), help: label, msg })
+    }
+    if url.starts_with("https://") || url.starts_with("http://") { .Some(Icon { glyph: .External, label: "Open link", help: "Open link: $url", msg }) } else { .None }
+}
+
+/// A delivered task: what it published, or its thread, one click away, then Accept and Request changes….
+fn delivered_row(a: helm.App, d: helm.tasks.Delivered) -> Row {
+    let t = d.info
+    let (agent, id) = (d.agent_id.clone(), t.task.id.clone())
+    let key = "$agent/$id"
+    let made = helm.tasks.task_artifacts(a.artifacts.all(), agent, id)
+    let open: Button = if made.is_empty() { Button { label: "↗ Open", help: "Open its thread", look: .Quiet, msg: .OpenThread(id.clone()) } } else {
+        Button { label: "↗ Open", help: "Open what it delivered", look: .Quiet, msg: .OpenItem(helm.tasks.artifact_url(made[0])) }
+    }
+    let busy = a.tasks.busy.contains(id)
+    let row = Row {
+        key: key.clone(), mark: "◆", tone: .Accent, agent_id: agent.clone(), agent_name: d.agent_name.clone(), text: t.task.title.clone(), thread: .Some(id.clone())
+        buttons: [open], waited: waited(.Some(t.task.updated_at.clone()), a.now), error: a.tasks.error_on(id)
+    }
+    for b in helm.tasks.delivery_buttons(busy) {
+        let msg: helm.Msg = if b.action is .Changes { .Tasks(.Changes(helm.tasks.Place { agent_id: agent.clone(), task_id: id.clone() })) } else { .Tasks(.Act { agent: agent.clone(), task: id.clone(), action: b.action }) }
+        row.buttons.push(Button { label: b.label.clone(), help: b.help.clone(), look: b.look, enabled: a.connected() && !busy, msg })
+    }
+    let outcome = (t.task.outcome ?? "").trim()
+    if outcome.is_empty() { return row }
+    let expanded = a.needs_open.contains(key)
+    row.toggle = .Some(Button { label: if expanded { "Less" } else { "Details" }, help: "The outcome", look: .Quiet, msg: .Needs(.Expand { agent, item: id }) })
+    if expanded { row.body.push(outcome) }
+    row
+}

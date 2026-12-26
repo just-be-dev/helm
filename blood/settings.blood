@@ -372,3 +372,154 @@ pub const VISITORS: (str, str, str) = (
 )
 /// Where this build can't post any.
 pub const NO_BANNERS: str = "Banners show only from the installed Helm.app (mise run app:install); this build cannot post them."
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    /// A credential field, by name; its group's Save ("cloudflare", "gateway"); Clear on a field.
+    Type { field: str, text: str }
+    SaveGroup(str)
+    ClearField(str)
+    ShowGateway(bool)
+    Root(str)
+    SaveRoot
+    Test
+    Mcp { server: str, setting: str }
+    ResetMcp
+    AutoUpdate(bool)
+    CheckUpdate
+    /// "pixel" or "letters".
+    Avatars(str)
+    Sounds(bool)
+    Volume(helm.sound.Volume)
+    /// One event's sound, on or off, and its loudness.
+    Sound { event: helm.sound.Event, sound: str }
+    SoundOn { event: helm.sound.Event, on: bool }
+    /// A row of Notifications: a kind's key, `helm.notify.ALL` or `VISITORS`.
+    Notification(str)
+    HelperOpen(helm.settings_models.Select)
+    Helper { which: helm.settings_models.Select, value: str }
+}
+
+@derive(Eq, Show) pub enum Tag {
+    Get
+    Credentials
+    Root
+    Test
+    Mcp(helm.call.Change)
+    Update
+    AutoUpdate(bool)
+    CheckUpdate
+    Models
+    HelperSaved
+}
+
+pub fn load(mut a: helm.App) {
+    let request = a.settings.load()
+    a.ask_if(.Settings(.Get), request)
+}
+
+/// Everything the page shows.
+pub fn open_page(mut a: helm.App) {
+    load(mut a)
+    mcp(mut a, load_mcp())
+    read_update(mut a)
+    helm.profiles.load(mut a)
+    let request = a.helper_models.load()
+    a.ask_if(.Settings(.Models), request)
+}
+
+pub fn read_update(mut a: helm.App) { a.ask(.Settings(.Update), load_update()) }
+
+fn mcp(mut a: helm.App, move change: helm.call.Change) { a.ask(.Settings(.Mcp(change.clone())), change.request.clone()) }
+
+/// Stores a switch of the app itself, which shows at once; offline it holds until the app quits.
+fn store(mut a: helm.App, field: str, value: str) { if a.connected() { a.ask(.AppSetting, set_app([(field.clone(), .Str(value.clone()))])) } }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    let up = a.connected()
+    match move msg {
+        .Type { field, text } => a.settings.typed.insert(field, text)
+        .SaveGroup(key) => {
+            let request = a.settings.save_group(if key == GATEWAY.key { GATEWAY } else { CLOUDFLARE }, up)
+            a.ask_if(.Settings(.Credentials), request)
+        }
+        .ClearField(field) => { let request = a.settings.clear_field(field, up); a.ask_if(.Settings(.Credentials), request) }
+        .ShowGateway(on) => a.settings.show_gateway = on
+        .Root(text) => a.settings.root = text
+        .SaveRoot => { let request = a.settings.save_root(up); a.ask_if(.Settings(.Root), request) }
+        .Test => { let request = a.settings.test(a.session.host.notices); a.ask(.Settings(.Test), request) }
+        .Mcp { server, setting } => { let c = a.settings.set_mcp(server, setting); mcp(mut a, c) }
+        .ResetMcp => { let c = a.settings.reset_mcp(); mcp(mut a, c) }
+        .AutoUpdate(on) => { let request = a.settings.set_auto_update(on); a.ask(.Settings(.AutoUpdate(on)), request) }
+        .CheckUpdate => { let request = a.settings.check_update(up); a.ask_if(.Settings(.CheckUpdate), request) }
+        .Avatars(style) => {
+            helm.change(mut a.settings.result) { mut r => r.avatars = .Some(style.clone()) }
+            store(mut a, "avatars", style)
+        }
+        // Turning them on, or another volume, plays one to hear it.
+        .Sounds(on) => { a.sounds.enabled = on; a.cue(.Answered); store(mut a, "sounds", if on { "on" } else { "off" }) }
+        .Volume(v) => { a.sounds.dropdown_open = false; a.sounds.volume = v; a.cue(.Answered); store(mut a, "soundVolume", v.setting()) }
+        .Sound { event, sound } => { edit_sound(mut a, event) { mut c => c.sound = .Some(sound.clone()) }; a.cue(event) }
+        .SoundOn { event, on } => edit_sound(mut a, event) { mut c => c.enabled = .Some(on) }
+        .Notification(entry) => {
+            let off = a.notifier.toggled(entry)
+            a.notifier.set_off(off.clone())
+            a.visitors.set_on(a.notifier.is_on(helm.notify.VISITORS))
+            if up { a.ask(.AppSetting, helm.call.of("settings.setApp", OffParams { notifications_off: off })) }
+        }
+        .HelperOpen(which) => a.helper_models.toggle(which)
+        .Helper { which, value } => { let request = a.helper_models.save(which, value); a.ask(.Settings(.HelperSaved), request) }
+    }
+}
+
+@derive(std.Json) struct OffParams { @std.Json(rename_all: "camelCase") notifications_off: Vec<str> }
+@derive(std.Json) struct SoundParams { @std.Json(rename_all: "camelCase") sound_map: Map<str, helm.protocol.SoundChoice> }
+
+fn edit_sound(mut a: helm.App, event: helm.sound.Event, edit: (mut helm.protocol.SoundChoice) -> ()) {
+    a.sounds.map = helm.sound.edited(a.sounds.map, event, edit)
+    if a.connected() { a.ask(.AppSetting, helm.call.of("settings.setApp", SoundParams { sound_map: a.sounds.map.clone() })) }
+}
+
+/// The parts of the app that follow a setting take it.
+fn applied(mut a: helm.App) {
+    let .Some(r) = a.settings.result.clone() else { return }
+    let recent = r.agent_sort != .Some("name")
+    if recent != a.order.recent {
+        a.order.recent = recent
+        a.order.reorder(a.digests, false)
+    }
+    a.notifier.set_off(r.notifications_off.clone())
+    a.visitors.set_on(a.notifier.is_on(helm.notify.VISITORS))
+    a.sounds.enabled = r.sounds != .Some("off")
+    a.sounds.volume = helm.sound.Volume.from_setting(r.sound_volume ?? "medium")
+    a.sounds.map = r.sound_map.clone()
+    a.sounds.library.user = r.user_sounds.clone()
+}
+
+/// `settings.setApp` answered.
+pub fn app_set(mut a: helm.App, reply: helm.Reply) {
+    a.settings.app_set(reply.read<helm.protocol.SettingsGetResult>())
+    applied(mut a)
+}
+
+@derive(std.Json) struct Changed { changed: Vec<str> = [] }
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    match move tag {
+        .Get => { a.settings.loaded(reply.read<helm.protocol.SettingsGetResult>()); applied(mut a) }
+        .Credentials => {
+            let n = if reply.read<Changed>() is .Ok(c) { c.changed.len() } else { 0 }
+            a.settings.credentials_saved(match reply.read<helm.protocol.SettingsGetResult>() { .Ok(r) => .Ok((r, n)), .Err(e) => .Err(e) })
+        }
+        .Root => a.settings.root_saved(reply.read<helm.protocol.SettingsGetResult>())
+        .Test => if reply.failure() is .Some(e) { a.settings.test_failed(helm.error_text(e)) }
+        .Mcp(change) => a.settings.mcp_loaded(change, reply.read<helm.protocol.SettingsMcpResult>())
+        // A helmd without auto-update: no section.
+        .Update => a.settings.update = reply.read<helm.protocol.UpdateStatus>().ok()
+        .AutoUpdate(on) => a.settings.auto_update_set(on, reply.read<helm.protocol.UpdateStatus>())
+        .CheckUpdate => a.settings.update_checked(reply.read<helm.protocol.UpdateStatus>())
+        .Models => a.helper_models.loaded(match reply.read<helm.protocol.ModelsListResult>() { .Ok(r) => .Ok(r), .Err(e) => .Err(helm.error_text(e)) })
+        .HelperSaved => { app_set(mut a, reply); if reply.failure().is_none() { a.settings.news.saved = helm.settings_models.SAVED } }
+    }
+}

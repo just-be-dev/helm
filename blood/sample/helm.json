@@ -1,5 +1,6 @@
 {
- "router": "→ Docs (addressed)",
+ "now": "2026-12-02T17:40:00Z",
+ "route": "→ Docs (addressed)",
  "status": {
   "daemon": {
    "pid": 4242,
@@ -459,10 +460,13 @@
  "activity": [
   {
    "threadId": "board-4",
+   "agentId": "board",
+   "role": "thread",
    "name": "Upgrade the date picker",
    "state": "running",
+   "runStartedAt": "2026-12-02T17:27:30Z",
+   "doingSince": "2026-12-02T17:39:39Z",
    "doing": "running npm test -- date-picker booking --reporter=verbose",
-   "elapsed": "12m",
    "costUsd": 1.84
   }
  ]

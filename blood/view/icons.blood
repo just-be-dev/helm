@@ -169,9 +169,8 @@ pub fn dot<M>(mut v: ui.View<M>, key: str, role: Ink) {
 }
 
 /// A character `size` points wide, one painted rectangle per run of a colour.
-pub fn avatar<M>(mut v: ui.View<M>, key: str, name: str, size: f32) {
+pub fn avatar<M>(mut v: ui.View<M>, key: str, spec: helm.avatar.Spec, size: f32) {
     let (side, inset) = helm.avatar.grid(size, 2.0)
-    let spec = helm.avatar.Spec.named(name)
     v.stack(key, ui.Box.fixed(size, size)) { mut v =>
         for r in spec.runs((.Rest, false)) {
             let at = ui.Rect.new(inset + r.x.to_f32() * side, inset + r.y.to_f32() * side, r.n.to_f32() * side, side)

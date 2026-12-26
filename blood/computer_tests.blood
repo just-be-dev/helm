@@ -18,6 +18,6 @@ test "who drives the computer, and Stop" {
     assert c.lease is .None && c.error == .Some("cua-driver did not confirm the stop: no such session")
     let _ = c.stop()
     assert c.error is .None
-    c.stopped(.Err(helm.client.RpcError { code: -1, message: "helmd connection lost" }))
+    c.stopped(.Err(helm.request.Failure { code: -1, message: "helmd connection lost" }))
     assert c.error == .Some("helmd connection lost") && !c.stopping
 }

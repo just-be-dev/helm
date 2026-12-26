@@ -1,0 +1,294 @@
+/// What helmd says, and what the app reads from it: everything on connecting, and again whenever an event says it
+/// changed. Counts, headlines and needs-you lists come from `status`; one read covers a burst of events.
+///
+/// Ported from `app/src/state.rs` (`on_link`, `on_notification`, `on_helm_event` and the reads).
+namespace helm.helmd
+
+/// What a read of the whole app was for.
+@derive(Eq, Show) pub enum Tag {
+    Status
+    Roster
+    /// How needs-you items ended.
+    History
+    Agent(str)
+    Activity
+    /// The feed's mark: loaded on connecting, then told.
+    SeenMark
+    Seen
+}
+
+/// A read that runs once at a time; asked for meanwhile, it runs once more.
+@derive(Copy) pub struct Once { running: bool = false, again: bool = false }
+
+/// Whether to read now.
+pub fn Once.start(mut o: Once) -> bool {
+    if o.running { o.again = true; return false }
+    o.running = true
+    true
+}
+
+/// It answered: whether to read again.
+pub fn Once.done(mut o: Once) -> bool {
+    let again = o.again
+    o = Once {}
+    again
+}
+
+/// The reads on their way.
+pub struct Reading { status: Once = Once {}, roster: Once = Once {} }
+
+// ---------------------------------------------------------------- the connection
+
+pub fn linked(mut a: helm.App, link: helm.client.Link) {
+    // ⌘R: back from the reconnect it asked for, drop all helmd told us first.
+    if a.refresh.on_link(link) { a.forget() }
+    a.link = link.clone()
+    a.feed.stale = true
+    if !a.connected() {
+        a.session.lost()
+        a.composer.sending = false
+        a.activity.clear()
+        a.activity_sub = ""
+        return
+    }
+    // Live events (the history is the transcript's job), then the hosted Orchestrator.
+    a.ask(.Done, .new("events.subscribe", []))
+    // A helmd older than `activity.*` answers with an error: no strip.
+    a.ask(.Helmd(.Activity), .new("activity.subscribe", []))
+    helm.session.connect(mut a)
+    read_status(mut a)
+    read_roster(mut a)
+    a.ask(.Helmd(.History), .new("needsYou.history", []))
+    a.ask(.Helmd(.SeenMark), helm.seen.load())
+    if a.view is .Agent(id) { read_agent(mut a, id); helm.tasks.load(mut a, id) }
+    if a.thread is .Some(t) { helm.inspector.load(mut a, t.id.clone()) }
+    helm.artifacts.restore_panel(mut a)
+    refetch_pages(mut a)
+}
+
+/// Drops what the pages learned while offline (a "not connected" that would stay) and reads again what is on screen.
+fn refetch_pages(mut a: helm.App) {
+    a.settings.news.error = ""
+    a.profiles.news.error = ""
+    a.costs.error = .None
+    // Always: the usage glance and the agents' profiles and machines show everywhere, the avatars' style is a setting.
+    helm.costs.read_limits(mut a, 0)
+    helm.profiles.load(mut a)
+    helm.lease.load(mut a, true)
+    helm.computer.load(mut a)
+    helm.settings.load(mut a)
+    if a.view == .Costs { helm.costs.load(mut a) }
+}
+
+// ---------------------------------------------------------------- notifications
+
+@derive(std.Json) struct EventParams { event: helm.protocol.HelmEvent = helm.protocol.HelmEvent {} }
+
+pub fn heard(mut a: helm.App, method: str, params: str) {
+    match method {
+        "event" => if (try std.json.decode<EventParams>(params)) is .Ok(p) { on_event(mut a, p.event) }
+        "activity" => if (try std.json.decode<helm.activity.ActivityPicture>(params)) is .Ok(p) { apply_activity(mut a, p) }
+        "dispatch.event" => helm.session.heard(mut a, params)
+        _ => {}
+    }
+}
+
+/// A pushed picture replaces the last one; pushes of an old subscription are ignored.
+pub fn apply_activity(mut a: helm.App, picture: helm.activity.ActivityPicture) {
+    if a.activity_sub != picture.subscription_id { return }
+    a.activity = picture.threads.clone()
+    a.feed.stale = true
+}
+
+/// The view shows this agent's pane.
+fn shows(a: helm.App, agent_id: Option<str>) -> bool { a.view is .Agent(id) && agent_id == .Some(id.clone()) }
+
+pub fn on_event(mut a: helm.App, e: helm.protocol.HelmEvent) {
+    let agent = e.agent_id ?? ""
+    let reply = e.kind is "thread.reply" | "agent.reply"
+    read_status(mut a)
+    a.feed.stale = true
+    let name: Option<str> = if a.digest(agent) is .Some(d) { .Some(d.name) } else { .None }
+    a.notifier.event(e, name, a.screen(), a.now)
+    if !e.resolved.is_empty() { helm.change(mut a.history) { mut h => h.remember(e.resolved.clone()) } }
+    match e.kind {
+        // helmd's connectivity check: the offline line follows at once, before `status`.
+        "network.changed" => if e.network.is_some() { helm.change(mut a.status) { mut s => s.daemon.network = e.network.clone() } }
+        "agent.changed" => {
+            read_roster(mut a)
+            helm.lease.load(mut a, false)
+            helm.profiles.load(mut a)
+            // Archived elsewhere (the terminal, Orchestrator): its views close here too.
+            if e.change == .Some("archived") { archived(mut a, agent) }
+        }
+        "settings.changed" => {
+            helm.profiles.load(mut a)
+            if a.view == .Settings { helm.settings.open_page(mut a) }
+        }
+        "lease.changed" => helm.lease.load(mut a, false)
+        "computer.changed" => helm.computer.load(mut a)
+        "dev.update" => {
+            note(mut a, e, "dev-update", if e.phase == .Some("failed") { "warning" } else { "info" }, "")
+            if a.view == .Settings { helm.settings.read_update(mut a) }
+        }
+        "dev.reload" => on_reload(mut a, e)
+        "usage.notice" => {
+            note(mut a, e, "usage", "warning", "")
+            if a.view == .Costs { helm.costs.load(mut a) }
+        }
+        "transfer.changed" => on_transfer(mut a, e)
+        "artifact.published" | "output.added" | "artifact.preview" => helm.artifacts.heard(mut a, e)
+        // A new progress line shows in the open thread's header, without a read.
+        "thread.progress" => helm.change(mut a.thread) { mut t =>
+            if e.thread_id == .Some(t.id.clone()) { helm.change(mut t.read) { mut r => r.thread.progress = e.progress.clone() } }
+        }
+        _ => {}
+    }
+    // A finished turn used some allowance and spent something. helmd caches the limits a minute, so a burst of
+    // replies costs one read.
+    if reply {
+        helm.costs.read_limits(mut a, helm.allowance.FRESH_MS)
+        if a.view == .Costs { helm.costs.load(mut a) }
+    }
+    if shows(a, e.agent_id) {
+        if e.kind is "work.changed" | "agent.reply" { helm.agent_settings.read_recent(mut a, agent) }
+        if e.kind is "task.changed" | "thread.created" | "thread.state" | "thread.archived" { helm.tasks.load(mut a, agent) }
+    }
+    if shows(a, e.agent_id) || (a.view is .AgentSettings(id) && id == agent) { read_agent(mut a, agent) }
+    if (reply || e.kind == "thread.state") && a.thread is .Some(t) && e.thread_id == .Some(t.id.clone()) { helm.inspector.load(mut a, t.id.clone()) }
+}
+
+/// The agent is gone from the active ones: anything of it on screen closes.
+pub fn archived(mut a: helm.App, id: str) {
+    let showing = a.view is .Agent(v) | .AgentSettings(v) | .Characters(v) && v == id
+    let thread = a.thread is .Some(t) && t.read is .Some(r) && r.thread.agent_id == id
+    if showing || thread {
+        a.select(.Dispatch)
+        a.close_side()
+    }
+}
+
+/// A note in the feed's timeline, once per event. `more`: under its text.
+fn note(mut a: helm.App, e: helm.protocol.HelmEvent, what: str, level: str, more: str) {
+    a.session.note(helm.protocol.DispatchNotice { id: "$what-${e.seq}", level: level.clone(), text: "${e.text ?? ""}$more", time: e.time.clone() })
+    a.feed.stale = true
+}
+
+/// Live reload in helmd: what failed, and the app's rebuild starting. The relaunch itself is `helm.reload`'s.
+fn on_reload(mut a: helm.App, e: helm.protocol.HelmEvent) {
+    match e.phase ?? "" {
+        "app_failed" | "deps_failed" => {
+            let error = e.error ?? ""
+            let tail = error[helm.text.char_at(error, std.num.max(error.char_count(), 600) - 600)..].clone()
+            note(mut a, e, "dev-reload", "warning", if tail.is_empty() { "" } else { "\n$tail" })
+        }
+        "app_building" | "app_installed" => note(mut a, e, "dev-reload", "info", "")
+        _ => {}
+    }
+}
+
+/// Machine-to-machine transfer (`helm send`): an offer to this machine is a notice with Accept and Dismiss, which run
+/// `helm accept` / `helm dismiss` like any notice action; every other change (fetched, landed, failed, the receiver's
+/// answer to an offer sent from here) is a plain note.
+fn on_transfer(mut a: helm.App, e: helm.protocol.HelmEvent) {
+    let offer = e.offer.clone() ?? .Null
+    let (id, status) = (field(offer, "id"), field(offer, "status"))
+    if id.is_empty() || (e.text ?? "").is_empty() { return }
+    let direction = e.direction ?? ""
+    let actions: Vec<helm.protocol.DispatchNoticeAction> = []
+    if direction == "in" && status == "offered" {
+        for (label, verb) in [("Accept", "accept"), ("Dismiss", "dismiss")] {
+            actions.push(helm.protocol.DispatchNoticeAction { kind: "transfer", label: label.clone(), command: "helm $verb $id", target: "$verb-$id" })
+        }
+    }
+    a.session.note(helm.protocol.DispatchNotice {
+        id: "transfer-$id-$status-$direction", level: if status == "failed" { "warning" } else { "info" }, text: e.text.clone() ?? "", time: e.time.clone(), actions
+    })
+    a.feed.stale = true
+}
+
+fn field(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+// ---------------------------------------------------------------- the reads
+
+pub fn read_status(mut a: helm.App) { if a.reading.status.start() { a.ask(.Helmd(.Status), .new("status", [])) } }
+
+/// The agents for the `@` popup (purposes, aliases, archived ones); headlines and needs-you counts come from the
+/// fresher `status`.
+pub fn read_roster(mut a: helm.App) {
+    if a.reading.roster.start() { a.ask(.Helmd(.Roster), .new("agent.list", [("includeArchived", .Bool(true))])) }
+}
+
+pub fn read_agent(mut a: helm.App, id: str) { a.ask(.Helmd(.Agent(id.clone())), .new("agent.get", [("agentId", .Str(id.clone()))])) }
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    match move tag {
+        .Status => {
+            if reply.read<helm.protocol.StatusResult>() is .Ok(s) { apply_status(mut a, s) }
+            if a.reading.status.done() { read_status(mut a) }
+        }
+        .Roster => {
+            if reply.read<helm.protocol.AgentListResult>() is .Ok(r) { a.roster = r.agents.clone() }
+            if a.reading.roster.done() { read_roster(mut a) }
+        }
+        // A helmd from before it answers with an error: then only items still open or in a digest's done list have a
+        // known state.
+        .History => {
+            let h = helm.needs.History {}
+            if reply.read<helm.protocol.NeedsYouHistoryResult>() is .Ok(r) { h.remember(r.records.clone()) }
+            a.history = .Some(h)
+            a.feed.stale = true
+        }
+        .Agent(id) => if reply.read<helm.protocol.AgentGetResult>() is .Ok(got) {
+            if a.view is .AgentSettings(v) && v == id { a.agent_page.fill(got.agent) }
+            a.agents.insert(id, got.clone())
+            a.feed.stale = true
+        }
+        .Activity => if reply.read<helm.activity.ActivityPicture>() is .Ok(p) {
+            a.activity_sub = p.subscription_id.clone()
+            apply_activity(mut a, p)
+        }
+        .SeenMark => { a.seen.loaded(reply.text); a.feed.stale = true }
+        .Seen => a.seen.told(reply.text)
+    }
+}
+
+pub fn apply_status(mut a: helm.App, move s: helm.protocol.StatusResult) {
+    a.digests = std.mem.take(mut s.agents)
+    a.status = .Some(s)
+    a.feed.stale = true
+    // A restored view whose agent is gone falls back to the Orchestrator, with what was open beside it.
+    if a.restored.take() is .Some(r) && r.stale(a.digests) { a.select(.Dispatch); a.close_side() }
+
+    let open: Set<str> = []
+    for n in helm.needs.entries(a.digests) { if n.item.answer.is_none() { open.insert("${n.agent_id}/${n.item.id}") } }
+    if a.sounds.new_needs(open) { a.cue(.NeedArrived) }
+    a.notifier.status(a.digests, a.screen(), a.now)
+    see_visitors(mut a)
+
+    // Delivered tasks show in the pinned strip: read the lists of the agents whose count changed.
+    for d in a.digests.clone() {
+        let shown = a.tasks.of(d.agent_id).count({ t => t.phase == "delivered" })
+        let delivered = (d.task_counts.lookup("delivered") ?? 0).to_u64()
+        if delivered > 0 && delivered != shown {
+            helm.tasks.load(mut a, d.agent_id)
+            helm.artifacts.load(mut a, d.agent_id)
+        }
+    }
+    a.order.reorder(a.digests, a.order_held)
+}
+
+/// Who needs the user now, for the visitors on the desktop.
+fn see_visitors(mut a: helm.App) {
+    let (open, parked): (Vec<helm.visitor.lineup.Need>, Vec<str>) = ([], [])
+    for d in a.digests {
+        for i in d.digest.needs_you {
+            if i.answer.is_some() { continue }
+            if i.parked_at.is_some() { parked.push(helm.visitor.lineup.key(d.agent_id, i.id)); continue }
+            open.push(helm.visitor.lineup.Need { agent_id: d.agent_id.clone(), item_id: i.id.clone(), agent: d.name.clone(), text: i.text.clone(), avatar: d.avatar.clone() })
+        }
+    }
+    a.visitors.status(open, parked, a.now)
+    if a.need is .Some(p) { a.visitors.opened(helm.visitor.lineup.key(p.agent_id, p.item_id)) }
+    let _ = a.visitors.admit(a.focused, a.now)
+}

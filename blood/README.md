@@ -1,14 +1,9 @@
 # Helm's main screen in Blood
 
-An experiment: Helm's sidebar, feed and thread panel drawn with Blood UI on the sample data of
-Helm's own `readme-hero` scene. It doesn't talk to helmd. `helm-in-blood.png` is this app,
-`helm-in-rune.png` is today's Rust app drawing the same scene on the same Linux machine.
-
-What works: selecting an agent, opening and closing rows and the thread, Answer (fills the message
-and moves the focus there), typing and Send (adds a row, sends nothing), Markdown, diffs, coloured code.
-
-What it leaves out: selecting text, right-click menus, the agent avatar generator (three are copied as
-pixels), the spinner's motion, the multi-line composer, live data.
+Helm's sidebar, feed and thread panel drawn with Blood UI, on helmd or on the sample data of Helm's own
+`readme-hero` scene (`--sample`, or `HELM_SAMPLE=1`). `helm-in-blood.png` is this app, `helm-in-rune.png` the Rust
+app drawing the same scene on the same Linux machine. The state behind it (`app.blood`) is the whole app's; many
+views are still to be drawn. `AGENTS.md` says how it is put together, `mise run blood:drift` what is left.
 
 ## Build
 

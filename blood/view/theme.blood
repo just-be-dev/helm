@@ -169,6 +169,7 @@ pub const PROSE_MEDIUM: Type = Type { size: 14.0, lh: 21.0, face: MEDIUM }
 pub const READING: Type = Type { size: 14.0, lh: 22.0 }
 pub const CODE: Type = Type { size: 12.0, lh: 18.0, face: MONO }
 pub const CODE_SMALL: Type = Type { size: 11.0, lh: 12.0, face: MONO }
+pub const CODE_SMALL_MEDIUM: Type = Type { size: 11.0, lh: 12.0, face: MONO_MEDIUM }
 
 pub fn Type.font(t: Type) -> ui.Font { ui.Font { letter_spacing: t.spacing, ..ui.Font.sized(t.size, t.face) } }
 

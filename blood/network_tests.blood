@@ -6,7 +6,7 @@ fn status(state: str, since: str) -> Option<helm.protocol.NetworkStatus> { .Some
 
 test "still offline leaves a note for this offline spell" {
     let r = helm.network.Retry {}
-    let call = r.press(.None) ?? helm.client.Call { method: "" }
+    let call = r.press(.None) ?? helm.request.Request { method: "" }
     assert call.method == "network.retry" && call.params == "{}"
     assert r.checking
     // One check at a time.
@@ -21,7 +21,7 @@ test "still offline leaves a note for this offline spell" {
 
 test "back online clears the offline line" {
     let r = helm.network.Retry {}
-    let call = r.press(.Some("board-3")) ?? helm.client.Call { method: "" }
+    let call = r.press(.Some("board-3")) ?? helm.request.Request { method: "" }
     assert call.params == r#"{"threadId":"board-3"}"#
     let answer = r.answered(.Ok(r#"{"network":{"state":"online","since":"2026-11-24T17:45:00Z"},"resumed":["board-3"]}"#), SINCE, true)
     assert answer.refresh
@@ -30,7 +30,7 @@ test "back online clears the offline line" {
 
 test "a failed call says so" {
     for (reply, help) in [
-        (Result<str, helm.client.RpcError>.Err(helm.client.RpcError { code: -1, message: "not connected to helmd" }), "not connected to helmd")
+        (Result<str, helm.request.Failure>.Err(helm.request.Failure { code: -1, message: "not connected to helmd" }), "not connected to helmd")
         (.Ok("{}"), "unexpected reply")
     ] {
         let r = helm.network.Retry {}

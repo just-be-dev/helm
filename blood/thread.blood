@@ -1,0 +1,488 @@
+/// The thread inspector's transcript, read like a chat product: oldest at the top, newest at the bottom; user and
+/// `[helm]` messages as labelled cards, assistant text as Markdown, thinking collapsed, tool calls as compact rows
+/// (icon, one-line summary, status, duration) that open to the command and output, a diff, or the arguments as JSON.
+///
+/// `blocks` turns `thread.read`'s items (in session order) into display blocks; `details` says what an opened call
+/// shows. What is open is kept in `helm.inspector.OpenThread.toggled` (the keys flipped from their default).
+///
+/// Ported from `app/src/thread.rs`; what is left there draws.
+namespace helm.thread
+
+/// Lines of a command's output shown before "show all".
+pub const OUTPUT_LINES: u64 = 20
+/// Lines of a diff shown before "show all".
+pub const DIFF_LINES: u64 = 60
+/// A run of this many tool calls or more starts collapsed as "Ran N tools".
+pub const GROUP_FROM: u64 = 3
+/// How much of each message the transcript asks helmd for (`thread.read` `maxItemChars`). helmd's default (4000) is
+/// sized for agents and cut long reports mid-table; the app shows whole messages.
+pub const ITEM_CHARS: u64 = 100_000
+
+// ---------------------------------------------------------------- blocks
+
+@derive(Eq, Show) pub struct CallResult {
+    pub text: str = ""
+    pub is_error: bool = false
+    pub duration_ms: Option<u64> = .None
+    pub diff: Option<str> = .None
+    /// Images the tool returned (stored by helmd), shown under the output when the call is open.
+    pub images: Vec<helm.protocol.ImageRef> = []
+}
+
+@derive(Eq, Show) pub struct Call {
+    pub id: str = ""
+    pub name: str
+    pub args: std.json.Value = .Null
+    pub result: Option<CallResult> = .None
+    /// In flight: no result yet, and the thread is still working on the last group.
+    pub running: bool = false
+}
+
+@derive(Eq, Show) pub struct Block { pub key: str, pub kind: Kind }
+
+@derive(Eq, Show) pub enum Kind {
+    /// What a person (or, in a thread, its agent) said.
+    User(str)
+    /// An injected `[helm]` message or custom message: a labelled, collapsible card.
+    Card(Card)
+    Assistant(str)
+    Thinking(str)
+    /// Consecutive tool calls.
+    Tools(Vec<Call>)
+    /// Context compacted.
+    Divider { summary: str, tokens_before: Option<u64> }
+    /// A failed or stopped run.
+    Notice { text: str, error: bool }
+    /// A finished turn's model, tokens and cost.
+    Footer(str)
+}
+
+@derive(Eq, Show) pub struct Card { pub title: str, pub sub: str = "", pub body: str }
+
+/// What the turn being read used so far; its footer once it ends.
+priv struct Turn { usage: helm.protocol.TranscriptUsage = helm.protocol.TranscriptUsage {}, model: Option<str> = .None, calls: u64 = 0 }
+
+priv fn Turn.end(mut t: Turn, mut out: Vec<Block>, key: str) {
+    if t.calls > 0 { out.push(Block { key: "$key-foot", kind: .Footer(footer(t.model, t.usage)) }) }
+    t = Turn {}
+}
+
+/// Items in session order become blocks in the same order. `live`: the thread is running, so calls without a result
+/// in the last tool group are in flight.
+pub fn blocks(items: Vec<helm.protocol.TranscriptItem>, live: bool) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let turn = Turn {}
+    // The calls of the group being gathered, and its key.
+    let (calls, group): (Vec<Call>, str) = ([], "")
+    for item in items {
+        let key = "t-${item.entry_id}"
+        if item.role == "tool" {
+            attach(mut calls, item)
+            continue
+        }
+        if item.role == "assistant" {
+            let said = prose(item.text)
+            let thought = item.thinking.clone() ?? ""
+            if !thought.trim().is_empty() || !said.is_empty() || item.text_chars.is_some() { close(mut out, mut calls, group) }
+            if !thought.trim().is_empty() { out.push(Block { key: "$key-think", kind: .Thinking(thought) }) }
+            if !said.is_empty() { out.push(Block { key: "$key-text", kind: .Assistant(said) }) }
+            if cut_note(item) is .Some(note) { out.push(Block { key: "$key-cut", kind: note }) }
+            for c in item.tool_calls {
+                if calls.is_empty() { group = "$key-tools" }
+                calls.push(Call { id: c.id.clone(), name: c.name.clone(), args: c.args.clone() })
+            }
+            if item.usage is .Some(u) { turn.add(u) }
+            if item.model.is_some() { turn.model = item.model.clone() }
+            let failed: Option<str> = match item.stop_reason ?? "" {
+                "error" => .Some("The model failed: ${item.error_message ?? "the model call failed"}")
+                "aborted" => .Some("Stopped.")
+                _ => .None
+            }
+            // The turn ends with the first assistant message that calls no tool.
+            let ends = item.tool_calls.is_empty() && item.stop_reason != .Some("toolUse")
+            if failed.is_some() || (ends && turn.calls > 0) { close(mut out, mut calls, group) }
+            if failed is .Some(text) { out.push(Block { key: "$key-err", kind: .Notice { text, error: true } }) }
+            if ends { turn.end(mut out, key) }
+            continue
+        }
+        close(mut out, mut calls, group)
+        if item.role is "user" | "summary" { turn.end(mut out, key) }
+        out.push(Block { key: key.clone(), kind: match item.role {
+            "summary" => .Divider { summary: item.text.clone(), tokens_before: item.tokens_before }
+            _ => if card_of(item.text) is .Some(card) { .Card(card) } else if item.role == "user" { .User(item.text.clone()) } else { .Card(custom_card(item)) }
+        } })
+        if item.role == "user" && cut_note(item) is .Some(note) { out.push(Block { key: "$key-cut", kind: note }) }
+    }
+    if live { for c in mut calls { c.running = c.result.is_none() } }
+    close(mut out, mut calls, group)
+    out
+}
+
+/// The group of calls gathered so far, if any, becomes a block.
+fn close(mut out: Vec<Block>, mut calls: Vec<Call>, key: str) {
+    if !calls.is_empty() { out.push(Block { key: key.clone(), kind: .Tools(std.mem.take(mut calls)) }) }
+}
+
+priv fn Turn.add(mut t: Turn, u: helm.protocol.TranscriptUsage) {
+    t.usage.input += u.input
+    t.usage.cache_read += u.cache_read
+    t.usage.cache_write += u.cache_write
+    t.usage.output += u.output
+    t.usage.cost_usd += u.cost_usd
+    t.calls += 1
+}
+
+/// An older helmd has tool calls only as "[tool: name]" lines in the text.
+fn prose(text: str) -> str { std.text.join([l.clone() for l in text.lines() if !(l.starts_with("[tool: ") && l.ends_with("]"))], "\n").trim() }
+
+/// The note under a message helmd cut: says how much is shown, so a long message never just stops.
+fn cut_note(item: helm.protocol.TranscriptItem) -> Option<Kind> {
+    let full = item.text_chars?
+    let shown = std.num.max(item.text.char_count(), 1) - 1
+    .Some(.Notice {
+        text: "Message cut: showing ${helm.text.group_digits(shown)} of ${helm.text.group_digits(full.to_u64())} characters. The full text is in the thread's session file."
+        error: false
+    })
+}
+
+/// A result goes to its call, by id (by name from an older helmd).
+fn attach(mut calls: Vec<Call>, item: helm.protocol.TranscriptItem) {
+    let id = item.tool_call_id ?? ""
+    let mine = calls.find_index { c => c.result.is_none() && (if id.is_empty() { item.tool_name == Option.Some(c.name.clone()) } else { c.id == id }) }
+    if mine is .Some(i) {
+        calls[i].result = .Some(CallResult { text: item.text.clone(), is_error: item.is_error, duration_ms: item.duration_ms, diff: item.diff.clone(), images: item.images.clone() })
+    }
+}
+
+/// The block that shows transcript entry `entry_id` (a needs-you item's `source.entryId`): its first block, or, when
+/// it drew none of its own (tool calls that joined the group before it, a tool result), the last block of the nearest
+/// entry before it that did. None when the entry is not among `items` (an older page, or another session).
+pub fn anchor_key(items: Vec<helm.protocol.TranscriptItem>, entry_id: str) -> Option<str> {
+    let at = (items.find_index { i => i.entry_id == entry_id })?
+    let all = blocks(items, false)
+    for back in 0..at + 1 {
+        let key = "t-${items[at - back].entry_id}"
+        let own = [b.key.clone() for b in all if (b.key == key || b.key.starts_with("$key-")) && !b.key.ends_with("-foot")]
+        if !own.is_empty() { return .Some(own[if back == 0 { 0 } else { own.len() - 1 }].clone()) }
+    }
+    .None
+}
+
+/// `[helm] …` messages as a card; none for an ordinary message.
+pub fn card_of(text: str) -> Option<Card> {
+    let rest = text.strip_prefix("[helm]") catch { NotFound { .. } => return .None }
+    rest = rest.trim_start()
+    let end = rest.find("\n") ?? rest.len()
+    let (first, body): (str, str) = (rest[0..end].clone(), rest[end..].trim())
+    // The old spelling ("Crew report") still arrives in sessions from before the agents rename.
+    if first.starts_with("Thread report") || first.starts_with("Crew report") {
+        // `## name (`id`) finished its turn` per report.
+        let ids = [backticked(l) for l in body.lines() if l.starts_with("## ") && !backticked(l).is_empty()]
+        let title = if first.starts_with("Thread reports") || first.starts_with("Crew reports") { "Thread reports" } else { "Thread report" }
+        return .Some(Card { title, sub: std.text.join(ids, ", "), body })
+    }
+    if first.starts_with("You are the new captain") || first.starts_with("You are the new agent") {
+        return .Some(Card { title: "Agent brief", sub: first.split("\"").get_cloned(1) ?? "", body: rest })
+    }
+    if first.starts_with("The user answered your needs-you item") { return .Some(Card { title: "Needs-you answer", sub: backticked(first), body: rest }) }
+    if first.starts_with("helmd restarted") { return .Some(Card { title: "Helm restarted", body: rest }) }
+    .Some(Card { title: "Helm message", body: rest })
+}
+
+/// The first thing in backticks.
+fn backticked(line: str) -> str { line.split("`").get_cloned(1) ?? "" }
+
+/// Another extension's message, titled by its type ("helm-model-change" is "Model change").
+fn custom_card(item: helm.protocol.TranscriptItem) -> Card {
+    let kind = item.custom_type ?? "Helm"
+    Card { title: helm.text.capital((kind.strip_prefix("helm-") ?? kind).replace("-", " ")), body: item.text.clone() }
+}
+
+// ---------------------------------------------------------------- a call in one line
+
+fn arg(args: std.json.Value, key: str) -> str { if args.get_view(key) is .Some(v) { v.as_str() ?? "" } else { "" } }
+fn number(args: std.json.Value, key: str) -> Option<u64> { if args.get_view(key) is .Some(v) { v.as_u64() } else { .None } }
+
+fn path_of(args: std.json.Value) -> str {
+    let path = arg(args, "path")
+    if path.is_empty() { arg(args, "file_path") } else { path }
+}
+
+/// The one line a tool call shows: `Read app/src/view.rs:120-180`, `$$ mise run check`, `Edit src/x.ts (+12 −3)`,
+/// `thread_start "Fix wrapping" (simple)`.
+pub fn summary(c: Call) -> str {
+    let a = c.args
+    let path = path_of(a)
+    // Tool names: the current ones and those from before the agents rename (old sessions).
+    match c.name {
+        "read" => {
+            let lines = match (number(a, "offset"), number(a, "limit")) {
+                (.Some(o), .Some(l)) => ":$o-${o + std.num.max(l, 1) - 1}"
+                (.Some(o), .None) => ":$o-"
+                (.None, .Some(l)) => ":1-$l"
+                _ => ""
+            }
+            "Read $path$lines"
+        }
+        "bash" => "$$ ${helm.text.one_line(arg(a, "command"), 240)}"
+        "edit" => {
+            let (add, del) = diff_counts(diff_lines(c))
+            "Edit $path (+$add −$del)"
+        }
+        "write" => "Write $path (${arg(a, "content").lines().len()} lines)"
+        "grep" => "Grep ${quoted(a, "pattern", 80)}${if path.is_empty() { "" } else { " in $path" }}"
+        "find" => "Find ${helm.text.one_line(arg(a, "pattern"), 80)}${if path.is_empty() { "" } else { " in $path" }}"
+        "ls" => "List ${if path.is_empty() { "." } else { path }}"
+        "thread_start" | "crew_start" => {
+            let kind = arg(a, "kind")
+            words([c.name.clone(), quoted(a, "name", 80), if kind.is_empty() { "" } else { "($kind)" }])
+        }
+        "thread_send" | "crew_send" => words([c.name.clone(), arg(a, "threadId"), quoted(a, "message", 80)])
+        "thread_read" | "thread_stop" | "thread_archive" | "crew_read" | "crew_stop" | "crew_archive" => words([c.name.clone(), arg(a, "threadId")])
+        "digest_set" => words(["digest_set", quoted(a, "headline", 90)])
+        "needs_you" => words(["needs_you", arg(a, "action"), if arg(a, "action") == "add" { quoted(a, "text", 90) } else { arg(a, "id") }])
+        "report" => words(["report", quoted(a, "title", 90)])
+        "agent_handoff" => words(["agent_handoff →", arg(a, "to"), quoted(a, "title", 80)])
+        "ask_agent" | "ask_captain" => words([c.name.clone(), quoted(a, "question", 90)])
+        _ => if c.name.contains("search") || c.name.contains("fetch") {
+            "${if c.name.contains("search") { "Search" } else { "Fetch" }} \"${helm.text.one_line(searched(a), 90)}\""
+        } else { words([c.name.clone(), first_argument(a)]) }
+    }
+}
+
+/// The parts that say something, with a space between.
+fn words(parts: Vec<str>) -> str { std.text.join([p.clone() for p in parts if !p.is_empty()], " ") }
+
+fn quoted(args: std.json.Value, key: str, max: u64) -> str {
+    let text = arg(args, key)
+    if text.is_empty() { "" } else { "\"${helm.text.one_line(text, max)}\"" }
+}
+
+fn searched(a: std.json.Value) -> str {
+    let query = arg(a, "query")
+    if !query.is_empty() { return query }
+    if a.get_view("queries") is .Some(all) && all.at_view(0) is .Some(first) && first.as_str() is .Some(q) { return q }
+    arg(a, "url")
+}
+
+/// The first plain argument, so an unknown tool is still recognisable.
+fn first_argument(args: std.json.Value) -> str {
+    let .Object { keys, values } = args else { return "" }
+    for i in 0..std.buf.len(keys) {
+        let key = std.buf.get(keys, i)
+        let v = std.buf.get(values, i)
+        if v.as_str() is .Some(s) { if !s.is_empty() { return "$key=\"${helm.text.one_line(s, 60)}\"" } }
+        if v.is_number() || v.is_bool() { return "$key=${v.encode()}" }
+    }
+    ""
+}
+
+/// Which icon a tool gets.
+@derive(Copy, Eq, Show) pub enum Icon { File, Terminal, Pencil, Code, Search, Thread, Send, Flag, Globe, Tool }
+
+pub fn icon_of(name: str) -> Icon {
+    match name {
+        "read" | "digest_set" | "agent_digest" | "captain_digest" | "schedule" | "report" => .File
+        "bash" => .Terminal
+        "edit" => .Pencil
+        "write" => .Code
+        "grep" | "find" | "ls" => .Search
+        "thread_start" | "thread_list" | "agent_list" | "crew_start" | "crew_list" | "captain_list" => .Thread
+        "agent_handoff" | "thread_send" | "thread_read" | "thread_stop" | "thread_archive" | "crew_send" | "crew_read" | "crew_stop" | "crew_archive" => .Send
+        "needs_you" | "ask_agent" | "ask_captain" => .Flag
+        _ => if name.contains("search") || name.contains("fetch") || name.contains("web") { .Globe } else { .Tool }
+    }
+}
+
+// ---------------------------------------------------------------- diffs
+
+@derive(Copy, Eq, Show) pub enum DiffKind { Add, Del, Ctx, Hunk }
+@derive(Eq, Show) pub struct DiffLine { pub kind: DiffKind, pub text: str }
+
+/// What stands before a line.
+pub fn DiffKind.sign(k: DiffKind) -> str { match k { .Add => "+", .Del => "-", .Ctx => " ", .Hunk => "" } }
+
+/// The lines of an edit's diff: Pi's unified patch from the result when there is one, else the call's old and new
+/// text (a running call, or an older helmd).
+pub fn diff_lines(c: Call) -> Vec<DiffLine> {
+    if c.result is .Some(r) && r.diff is .Some(patch) { return parse_patch(patch) }
+    let out: Vec<DiffLine> = []
+    replaced(mut out, first_of(c.args, "oldText", "old_string"), first_of(c.args, "newText", "new_string"))
+    if c.args.get_view("edits") is .Some(edits) {
+        for i in 0..edits.len() { if edits.at_view(i) is .Some(e) { replaced(mut out, arg(e, "oldText"), arg(e, "newText")) } }
+    }
+    out
+}
+
+fn first_of(args: std.json.Value, a: str, b: str) -> str {
+    let text = arg(args, a)
+    if text.is_empty() { arg(args, b) } else { text }
+}
+
+fn replaced(mut out: Vec<DiffLine>, old: str, new: str) {
+    for l in old.lines() { out.push(DiffLine { kind: .Del, text: l.clone() }) }
+    for l in new.lines() { out.push(DiffLine { kind: .Add, text: l.clone() }) }
+}
+
+pub fn parse_patch(patch: str) -> Vec<DiffLine> {
+    let out: Vec<DiffLine> = []
+    let header = true
+    for l in patch.lines() {
+        if l.starts_with("@@") {
+            header = false
+            out.push(DiffLine { kind: .Hunk, text: l.clone() })
+            continue
+        }
+        // Before the first hunk, `---` and `+++` name the files; in one, they are changed lines.
+        if header && (l.starts_with("---") || l.starts_with("+++")) { continue }
+        if l.starts_with("diff ") {
+            header = true
+            continue
+        }
+        let kind: DiffKind = match if l.is_empty() { '\n' } else { l.byte(0) } { '+' => .Add, '-' => .Del, ' ' => .Ctx, _ => continue }
+        out.push(DiffLine { kind, text: l[1..].clone() })
+    }
+    out
+}
+
+/// How many lines were added and removed.
+pub fn diff_counts(lines: Vec<DiffLine>) -> (u64, u64) { (lines.count({ l => l.kind == .Add }), lines.count({ l => l.kind == .Del })) }
+
+// ---------------------------------------------------------------- an opened call
+
+/// What an opened call shows, top down. `all`: "show all" was pressed.
+@derive(Eq, Show) pub struct Details {
+    /// A small heading and the text under it, in a box: "Arguments", "Result", the command.
+    pub boxes: Vec<TextBox> = []
+    pub diff: Vec<DiffLine> = []
+    /// The path a diff or a read is of.
+    pub path: str = ""
+    /// The link that shows or hides the rest: "show all · 30 more lines".
+    pub more: Option<str> = .None
+    pub images: Vec<helm.protocol.ImageRef> = []
+}
+
+@derive(Eq, Show) pub struct TextBox { pub title: str = "", pub text: str, pub error: bool = false }
+
+pub fn details(c: Call, all: bool) -> Details {
+    let r = c.result ?? CallResult {}
+    let d = Details { images: r.images }
+    match c.name {
+        "read" => {
+            d.path = summary(c)["Read ".len()..].clone()
+            // The content stays folded: a read is rarely what one looks at.
+            if !r.text.is_empty() {
+                if all { d.boxes.push(TextBox { text: r.text.trim_end() }) }
+                d.more = .Some(if all { "hide content" } else { "show content · ${r.text.lines().len()} lines" })
+            }
+        }
+        "edit" => {
+            d.path = path_of(c.args)
+            d.diff = diff_lines(c)
+            let n = d.diff.len()
+            if !all { d.diff.truncate(DIFF_LINES) }
+            d.more = show_all(n - d.diff.len(), all)
+            if r.is_error { d.boxes.push(TextBox { text: r.text, error: true }) }
+        }
+        _ => {
+            let bash = c.name == "bash"
+            d.boxes.push(if bash { TextBox { text: "$$ ${arg(c.args, "command")}" } } else { TextBox { title: "Arguments", text: pretty(c.args) } })
+            if !r.text.is_empty() {
+                let (shown, more) = if all { (r.text.trim_end(), 0u64) } else { clip_lines(r.text, OUTPUT_LINES) }
+                d.boxes.push(TextBox { title: if bash { "" } else { "Result" }, text: shown, error: r.is_error })
+                d.more = show_all(more, all)
+            }
+        }
+    }
+    d
+}
+
+fn show_all(more: u64, all: bool) -> Option<str> {
+    if all { .Some("show less") } else if more > 0 { .Some("show all · $more more lines") } else { .None }
+}
+
+fn pretty(v: std.json.Value) -> str { std.json.format_pretty(v.encode()) ?? "" }
+
+/// The first `max` lines, and how many more there are.
+pub fn clip_lines(t: str, max: u64) -> (str, u64) {
+    let lines = t.lines()
+    let n = lines.len()
+    if n <= max { return (t.trim_end(), 0) }
+    lines.truncate(max)
+    (std.text.join(lines, "\n"), n - max)
+}
+
+// ---------------------------------------------------------------- groups and labels
+
+/// "Ran 6 tools" and what they were: "read ×3 · bash ×2 · edit".
+pub fn group_title(calls: Vec<Call>) -> (str, str) {
+    let names: Map<str, u64> = Map.new()
+    for c in calls { names.insert(c.name.clone(), (names.lookup(c.name) ?? 0) + 1) }
+    let what = [if n > 1 { "$name ×$n" } else { name.clone() } for (name, n) in names.entries()]
+    ("${if calls.any({ c => c.running }) { "Running" } else { "Ran" }} ${calls.len()} tools", std.text.join(what, " · "))
+}
+
+/// How a group went: failures ("2 failed") and how long its calls took together, once none runs.
+pub fn group_result(calls: Vec<Call>) -> (Option<str>, Option<str>) {
+    let (failed, total): (u64, u64) = (0, 0)
+    for c in calls {
+        if c.result is .Some(r) {
+            if r.is_error { failed += 1 }
+            total += r.duration_ms ?? 0
+        }
+    }
+    (if failed > 0 { .Some("$failed failed") } else { .None }, if total > 0 && !calls.any({ c => c.running }) { .Some(duration(total)) } else { .None })
+}
+
+/// Whether a block is open before the user flips it: a group when it is short, still running or has a failure.
+pub fn open_by_default(b: Block) -> bool {
+    b.kind is .Tools(calls) && (calls.len() < GROUP_FROM || calls.any({ c => c.running || (c.result is .Some(r) && r.is_error) }))
+}
+
+/// A call's key among the blocks.
+pub fn Call.key(c: Call) -> str { "call-${if c.id.is_empty() { c.name } else { c.id }}" }
+
+/// `7ms`, `2.1s`, `1m 5s`.
+pub fn duration(ms: u64) -> str {
+    if ms < 1000 { "${ms}ms" } else if ms < 60_000 { "${helm.text.fixed(ms.to_f64() / 1000.0, 1)}s" } else { "${ms / 60_000}m ${ms % 60_000 / 1000}s" }
+}
+
+fn tokens(n: u64) -> str { if n >= 1000 { "${helm.text.fixed(n.to_f64() / 1000.0, 1)}k" } else { "$n" } }
+
+/// "Context compacted · 90.0k tokens summarised".
+pub fn compacted(tokens_before: Option<u64>) -> str { "Context compacted · ${if tokens_before is .Some(n) { "${tokens(n)} tokens summarised" } else { "summary" }}" }
+
+/// `claude-sonnet-5-5 · 12 in · 94.6k cached · 1.2k cache write · 820 out · $0.04`
+///
+/// "in" is uncached input only. Cache reads (a tenth of the input price) and cache writes (1.25x) are shown apart:
+/// summed into "in", a turn that read 280k from the cache looked like 280k of fresh input, and a turn that rewrote the
+/// cache looked the same as one that read it.
+pub fn footer(model: Option<str>, u: helm.protocol.TranscriptUsage) -> str {
+    let parts: Vec<str> = []
+    if model is .Some(m) { parts.push(m.clone()) }
+    parts.push("${tokens(u.input)} in")
+    if u.cache_read > 0 { parts.push("${tokens(u.cache_read)} cached") }
+    if u.cache_write > 0 { parts.push("${tokens(u.cache_write)} cache write") }
+    parts.push("${tokens(u.output)} out")
+    if u.cost_usd > 0.0 { parts.push(if u.cost_usd < 0.01 { "<$$0.01" } else { "$$${helm.text.fixed(u.cost_usd, 2)}" }) }
+    std.text.join(parts, " · ")
+}
+
+/// A thread's cost, saying how much a subscription covers: "$4.10", "$4.10 sub" (all on a subscription login,
+/// API-equivalent), "$0.20 API + $3.90 sub".
+pub fn usage_money(u: helm.protocol.ThreadUsage) -> str {
+    let sub = std.f64.clamp(u.subscription_usd ?? 0.0, 0.0, std.num.max(u.cost_usd, 0.0))
+    let api = u.cost_usd - sub
+    if sub < 0.005 { money(u.cost_usd) } else if api < 0.005 { "${money(sub)} sub" } else { "${money(api)} API + ${money(sub)} sub" }
+}
+
+fn money(usd: f64) -> str { if usd < 0.005 { "$$0" } else { "$$${helm.text.fixed(usd, 2)}" } }
+
+/// The activity view's `doing` ("running npm test", "thinking") as a current step: "Running `npm test`…".
+pub fn running_label(doing: str) -> str {
+    let space = doing.find(" ") ?? 0
+    if space > 0 && doing[0..space].clone() is "running" | "reading" | "editing" | "writing" | "searching" {
+        return "${helm.text.capital(doing[0..space].clone())} `${doing[space + 1..].clone()}`…"
+    }
+    if doing.ends_with("…") { doing.clone() } else { "${helm.text.capital(doing)}…" }
+}

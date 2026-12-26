@@ -10,8 +10,8 @@
 /// Safety: what still needs the user never hides inside a folded day (`Kind.stays_out`). It shows
 /// under the day's line as usual, and the line counts it ("1 needs you").
 ///
-/// Ported from `app/src/days.rs`. It reads feed items as `Item`, which the feed (`feed.rs`, not
-/// ported yet) makes of its own; the line is still to be drawn, with `feed::day_label` as its name.
+/// Ported from `app/src/days.rs`. `helm.feed.rows` makes its `Item`s and names the day; the line's own look (its
+/// caret and rule) is still to be drawn.
 namespace helm.days
 
 /// What a fold reads of one feed item.
