@@ -1,0 +1,377 @@
+/// A text area that grows with its text, and the password field, which is one row of it in dots. Blood
+/// UI's own multi-line editor needs the scene in hand for every key, and its fields are one line.
+///
+/// The app keeps an [Area] and hands it every [AreaMsg]. The view turns a raw key or press into one,
+/// because only the view can measure text; the caret's place comes out of the same measuring.
+namespace helm.view
+
+pub struct Area {
+    priv doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
+    priv sel: ui.doc.Selection = ui.doc.Selection {}
+    /// What an input method is composing at the caret; not in the text yet.
+    priv mark: str = ""
+    /// The first row shown, and whether the wheel took it away from the caret.
+    priv first: u64 = 0
+    priv loose: bool = false
+    /// The column Up and Down keep to, in points; negative for none.
+    priv goal: f32 = -1.0
+    priv held: bool = false
+    /// Where the box was in the window at the last event.
+    priv rect: ui.Rect = ui.Rect.zero()
+    pub focused: bool = false
+    /// What the clipboard is wanted for, until `Area.clip` does it.
+    pub clip: Clip = .None
+}
+
+@derive(Eq) pub enum Clip { None, Paste, Copy(str) }
+
+@derive(Eq) pub enum Act {
+    /// The caret goes to a byte; the selection stays where it began when kept.
+    Caret { to: u64, keep: bool, goal: f32 = -1.0 }
+    Span { from: u64, to: u64 }
+    Press { to: u64, keep: bool }
+    Drag(u64)
+    Drop
+    Type(str)
+    Erase { from: u64, to: u64 }
+    Undo
+    Redo
+    Copy
+    Cut
+    Paste
+    Mark(str)
+    Focus(bool)
+    /// The wheel: the rows start here.
+    Roll(u64)
+    Send
+}
+
+/// What was done, and the row and the place the box was at.
+@derive(Eq) pub struct AreaMsg { act: Act, first: u64, rect: ui.Rect }
+
+pub fn Area.of(text: str) -> Area {
+    let a = Area {}
+    a.set(text)
+    a
+}
+
+pub fn Area.text(a: Area) -> str { a.doc.to_str() }
+pub fn Area.is_empty(a: Area) -> bool { a.doc.len() == 0 && a.mark.is_empty() }
+/// The caret, as a byte in the text.
+pub fn Area.caret(a: Area) -> u64 { a.sel.caret }
+
+pub fn Area.selected(a: Area) -> str { a.doc.text()[low(a.sel)..high(a.sel)].clone() }
+
+/// Puts `text` in and the caret at its end. An undo brings the old text back.
+pub fn Area.set(mut a: Area, text: str) { a.replace(0, a.doc.len(), text) }
+
+/// Puts `text` over the bytes `from..to`: a name chosen for an @-mention.
+pub fn Area.replace(mut a: Area, from: u64, to: u64, text: str) {
+    a.sel = ui.doc.Selection { anchor: from, caret: to }
+    a.put(.Replace { selection: a.sel, text: text.clone() })
+}
+
+priv fn Area.put(mut a: Area, move edit: ui.doc.Edit) {
+    let rev = a.doc.rev()
+    // Nothing to undo, or the same text again, is no edit: the caret goes to the end of what was selected.
+    let end = if a.doc.apply(rev, edit) is .Some(d) { d.at + d.inserted_len } else { high(a.sel) }
+    a.sel = ui.doc.Selection { anchor: end, caret: end }
+    a.goal = -1.0
+}
+
+fn low(s: ui.doc.Selection) -> u64 { std.num.min(s.anchor, s.caret) }
+fn high(s: ui.doc.Selection) -> u64 { std.num.max(s.anchor, s.caret) }
+
+/// Does what a message says; true when the user asks to send. A `.clip` it leaves is for the window's owner.
+pub fn Area.on(mut a: Area, move m: AreaMsg) -> bool {
+    a.first = m.first
+    a.rect = m.rect
+    if !(m.act is .Roll(_) | .Drop | .Focus(_)) { a.loose = false }
+    let (from, to) = (low(a.sel), high(a.sel))
+    match m.act {
+        .Caret { to, keep, goal } => { a.sel = ui.doc.Selection { anchor: if keep { a.sel.anchor } else { to }, caret: to }; a.goal = goal }
+        .Press { to, keep } => { a.sel = ui.doc.Selection { anchor: if keep { a.sel.anchor } else { to }, caret: to }; a.goal = -1.0; a.held = true }
+        .Drag(to) => a.sel.caret = to
+        .Drop => a.held = false
+        .Span { from, to } => a.sel = ui.doc.Selection { anchor: from, caret: to }
+        .Type(text) => { a.mark = ""; a.put(.Replace { selection: a.sel, text }) }
+        .Erase { from, to } => a.replace(from, to, "")
+        .Undo => a.put(.Undo)
+        .Redo => a.put(.Redo)
+        .Copy => { if to > from { a.clip = .Copy(a.doc.text()[from..to].clone()) } }
+        .Cut => { if to > from { a.clip = .Copy(a.doc.text()[from..to].clone()); a.replace(from, to, "") } }
+        .Paste => a.clip = .Paste
+        .Mark(text) => a.mark = text.clone()
+        .Focus(on) => { a.focused = on; if !on { a.mark = ""; a.held = false } }
+        .Roll(_) => a.loose = true
+        .Send => return true
+    }
+    false
+}
+
+/// Does the copy or paste a key asked for, on the window `host` (`Runner.window_handle`).
+pub fn Area.clipboard(mut a: Area, host: u64) needs { ui.WindowHost } {
+    match a.clip {
+        .None => return
+        .Copy(text) => { let _ = ui.engine.host_clipboard_write(host, text) }
+        .Paste => { if ui.engine.host_clipboard_read(host) is .Some(text) { a.put(.Replace { selection: a.sel, text: text.replace("\r\n", "\n") }) } }
+    }
+    a.clip = .None
+}
+
+/// Which key sends: Return, with Shift for a new line; ⌘Return, where Return is a new line; or none.
+@derive(Copy, Eq) pub enum SendKey { Never, Return, CmdReturn }
+
+pub struct AreaLook {
+    /// Its name for VoiceOver, and what an empty one shows.
+    label: str
+    hint: str = ""
+    w: f32
+    /// How many rows it has at least, and at most before it scrolls.
+    min: u64 = 1
+    max: u64 = 6
+    pad: f32 = 8.0
+    send: SendKey = .Never
+    /// Dots for letters, on one row, and nothing of it to the clipboard.
+    secret: bool = false
+    disabled: bool = false
+    /// Without a box of its own: the composer has one round it.
+    bare: bool = false
+}
+
+/// A 13-point line in a text area, as Rune Kit sets it.
+const AREA: Type = Type { size: 13.0, lh: 17.5, spacing: -0.04 }
+
+/// Bytes `from..to` on one row; a line break is in none.
+@derive(Copy) struct Row { from: u64, to: u64 }
+
+/// `text` over rows `w` wide, broken at spaces, or inside a word that fills a row by itself.
+fn rows_of<M>(mut v: ui.View<M>, text: str, w: f32) -> Vec<Row> {
+    let font = AREA.font()
+    let out: Vec<Row> = []
+    let (from, x, i): (u64, f32, u64) = (0, 0.0, 0)
+    while i < text.len() {
+        if text.byte(i) == '\n' { out.push(Row { from, to: i }); i += 1; from = i; x = 0.0; continue }
+        let gap = i
+        while gap < text.len() && text.byte(gap) == ' ' { gap += 1 }
+        let end = gap
+        while end < text.len() && text.byte(end) != ' ' && text.byte(end) != '\n' { end += 1 }
+        let lead = (gap - i).to_f32() * v.measure_text(" ", font)
+        let word = letters(mut v, text[gap..end], font)
+        if x + lead + word <= w || end == gap { x += lead + word; i = end; continue }
+        if x > 0.0 { out.push(Row { from, to: gap }); from = gap; x = 0.0; i = gap; continue }
+        // A word wider than a row: as much of it as fits, and at least one letter.
+        x = lead
+        i = gap
+        while i < end {
+            let n = std.text.decode_char(text, i).len
+            let cw = v.measure_text(text[i..i + n], font)
+            if x + cw > w && i > from { break }
+            x += cw
+            i += n
+        }
+        if i < end { out.push(Row { from, to: i }); from = i; x = 0.0 }
+    }
+    out.push(Row { from, to: text.len() })
+    out
+}
+
+/// The byte on row `r` nearest `x`: letter by letter, stretched to the width the row was really set in.
+fn byte_at<M>(mut v: ui.View<M>, text: str, r: Row, x: f32) -> u64 {
+    let font = AREA.font()
+    let sum = letters(mut v, text[r.from..r.to], font)
+    if sum <= 0.0 { return r.from }
+    let k = v.measure_text(text[r.from..r.to], font) / sum
+    let (at, i): (f32, u64) = (0.0, r.from)
+    while i < r.to {
+        let n = std.text.decode_char(text, i).len
+        let w = v.measure_text(text[i..i + n], font) * k
+        if x < at + w * 0.5 { break }
+        at += w
+        i += n
+    }
+    i
+}
+
+/// The area as it is laid out: what is shown, its rows, and where the caret is in it.
+struct Shape { shown: str, rows: Vec<Row>, first: u64, seen: u64, row: u64, x: f32 }
+
+const DOT: str = "•"
+
+fn shape<M>(mut v: ui.View<M>, a: Area, k: AreaLook) -> Shape {
+    let text = a.doc.text()
+    let shown = if k.secret { DOT.repeat(text[0..a.sel.caret].char_count() + text[a.sel.caret..text.len()].char_count()) }
+        else if a.mark.is_empty() { a.text() } else { "${text[0..a.sel.caret]}${a.mark}${text[a.sel.caret..text.len()]}" }
+    let caret = k.shown_at(text, a.sel.caret) + (if k.secret { 0 } else { a.mark.len() })
+    let whole: Vec<Row> = [Row { from: 0, to: shown.len() }]
+    let rows = if k.secret { move whole } else { rows_of(mut v, shown, k.w - k.pad * 2.0 - 2.0) }
+    let row: u64 = 0
+    for i in 0..rows.len() { if rows[i].from <= caret { row = i } }
+    let seen = std.num.clamp(rows.len(), k.min, k.max)
+    let last = rows.len() - std.num.min(rows.len(), seen)
+    let first = if a.loose { std.num.min(a.first, last) } else { std.num.min(std.num.clamp(a.first, row + 1 - std.num.min(row + 1, seen), row), last) }
+    let x = v.measure_text(shown[rows[row].from..std.num.min(caret, rows[row].to)], AREA.font())
+    Shape { shown, rows, first, seen, row, x }
+}
+
+/// A byte of the text as a byte of what is shown for it, and back.
+priv fn AreaLook.shown_at(k: AreaLook, text: str, at: u64) -> u64 { if k.secret { text[0..at].char_count() * DOT.len() } else { at } }
+
+priv fn AreaLook.text_at(k: AreaLook, text: str, at: u64) -> u64 {
+    if !k.secret { return std.num.min(at, text.len()) }
+    let i: u64 = 0
+    for _n in 0..at / DOT.len() { if i < text.len() { i += std.text.decode_char(text, i).len } }
+    i
+}
+
+pub fn AreaLook.height(k: AreaLook, rows: u64) -> f32 { k.pad * 2.0 + std.num.clamp(rows, k.min, k.max).to_f32() * AREA.lh }
+
+/// Where the caret is in the window: what an @-mention's list hangs from. Good once the area has had an event.
+pub fn caret_rect<M>(mut v: ui.View<M>, a: Area, k: AreaLook) -> ui.Rect {
+    let s = shape(mut v, a, k)
+    ui.Rect.new(a.rect.x + k.pad + s.x, a.rect.y + k.pad + (s.row - std.num.min(s.first, s.row)).to_f32() * AREA.lh, 1.0, AREA.lh)
+}
+
+/// Draws `a`. Its focus is on `key` itself: `cmds.focus(..child(key))`. A key the app wants first
+/// (Escape, the arrows while a list is open) goes on it with `v.on_key`, right after.
+pub fn text_area<M>(mut v: ui.View<M>, key: str, a: Area, k: AreaLook, send: |move AreaMsg| -> M) {
+    let s = shape(mut v, a, k)
+    let id = v.scope_id().child(key)
+    let box_ = if k.bare { ui.Style { clip_children: true, pad: ui.Insets.zero() } } else { ui.Style {
+        clip_children: true, pad: ui.Insets.zero(), radius: 6.0, bg: .Some(ink(v, PANEL)), border: .Some(ink(v, if a.focused { FOCUS } else { FIELD_EDGE })), border_w: 1.0
+    } }
+    let h = k.height(s.rows.len())
+    v.stack(key, ui.Box { w: .Fixed(k.w), h: .Fixed(h), style: v.style(ui.Style { opacity: if k.disabled { 0.5 } else { 1.0 }, focus_for: id, ..box_ }) }) { mut v =>
+        v.describe(if k.disabled { ui.DISABLED } else { 0 }, if k.secret || a.is_empty() { k.label } else { "${k.label}: ${a.doc.text()}" })
+        paint(mut v, a, k, s)
+    }
+    if k.disabled { return }
+    // `View.on_input` written out: its closure can't use `v`, and only `v` can measure text.
+    if !ui.engine.mark_input_last(mut v) { return }
+    let .Some(e) = ui.engine.take_input_event(mut v) else { return }
+    let act = react(mut v, a, k, s, e)
+    if act is .None { v.input_reply = ui.engine.INPUT_REPLY_PASS; return }
+    let .Some(done) = move act else { return }
+    v.input_reply = ui.engine.INPUT_REPLY_SEND
+    let first = if done is .Roll(n) { n } else { s.first }
+    v.reply = .Some(send(AreaMsg { act: move done, first, rect: e.rect }))
+}
+
+/// The password field: 28 points high, like the others.
+pub fn password<M>(mut v: ui.View<M>, key: str, label: str, a: Area, w: f32, send: |move AreaMsg| -> M) {
+    text_area(mut v, key, a, AreaLook { label: label.clone(), hint: label.clone(), w, max: 1, pad: 5.25, send: .Return, secret: true }, send)
+}
+
+fn paint<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape) {
+    let font = AREA.font()
+    // One row can't wrap, so a long password slides left under the caret.
+    let slide = if k.secret { std.num.max(0.0, s.x - (k.w - k.pad * 2.0 - 2.0)) } else { 0.0 }
+    let (from, to) = (k.shown_at(a.doc.text(), low(a.sel)), k.shown_at(a.doc.text(), high(a.sel)))
+    if a.is_empty() && !k.hint.is_empty() {
+        let hint = fit(mut v, k.hint, k.w - k.pad * 2.0, font)
+        let _ = v.paint_text(hint, ui.PaintText { at: ui.Rect.new(k.pad, k.pad, k.w, AREA.lh), color: ink(v, MUTED), font })
+    }
+    for i in s.first..std.num.min(s.rows.len(), s.first + s.seen) {
+        let r = s.rows[i]
+        let y = k.pad + (i - s.first).to_f32() * AREA.lh
+        if to > from && a.mark.is_empty() && from <= r.to && to >= r.from {
+            let x0 = v.measure_text(s.shown[r.from..std.num.max(from, r.from)], font)
+            // A selected line break shows as a sliver past the end.
+            let x1 = v.measure_text(s.shown[r.from..std.num.min(to, r.to)], font) + (if to > r.to { 4.0 } else { 0.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(k.pad + x0 - slide, y, x1 - x0, AREA.lh), fill: ink(v, SELECTION), radius: 2.0 })
+        }
+        let _ = v.paint_text(s.shown[r.from..r.to], ui.PaintText { at: ui.Rect.new(k.pad - slide, y, k.w + slide, AREA.lh), color: ink(v, TEXT), font })
+    }
+    if !a.mark.is_empty() && s.row >= s.first {
+        let w = v.measure_text(a.mark, font)
+        let y = k.pad + (s.row - s.first + 1).to_f32() * AREA.lh - 1.5
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(k.pad + s.x - w, y, w, 1.0), fill: ink(v, BODY) })
+    }
+    if !a.focused || s.row < s.first || s.row >= s.first + s.seen { return }
+    let (x, y) = (k.pad + s.x - slide, k.pad + (s.row - s.first).to_f32() * AREA.lh)
+    let st = ui.canvas.StrokeStyle { width: 1.5, ink: ink(v, TEXT), drift: if still(v) { .Still } else { .Breathe { period_ns: 1_100_000_000, low: 0.1 } } }
+    v.canvas_static("caret", ui.Size { w: k.w, h: y + AREA.lh }) { mut c => c.line(ui.canvas.Pt.new(x, y + 1.5), ui.canvas.Pt.new(x, y + AREA.lh - 1.5), st) }
+    v.decorative()
+}
+
+/// What an event on the area does, if it is the area's.
+fn react<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape, e: ui.InputEvent) -> Option<Act> {
+    let text = a.doc.text()
+    let slide = if k.secret { std.num.max(0.0, s.x - (k.w - k.pad * 2.0 - 2.0)) } else { 0.0 }
+    match e.kind {
+        .Down { button: .Left, clicks } => {
+            let (at, row) = under(mut v, k, text, s, e, slide)
+            if clicks == 2 { let (from, to) = ui.edit_run(text, 0, text.len(), at); return .Some(.Span { from, to }) }
+            if clicks > 2 { return .Some(.Span { from: k.text_at(text, s.rows[row].from), to: k.text_at(text, s.rows[row].to) }) }
+            .Some(.Press { to: at, keep: e.mods.shift })
+        }
+        .Move => {
+            if !a.held { return .None }
+            let (at, _) = under(mut v, k, text, s, e, slide)
+            .Some(.Drag(at))
+        }
+        .Up { button: .Left } | .Cancel => .Some(.Drop)
+        .Wheel { dy, .. } => {
+            if s.rows.len() <= s.seen || dy == 0.0 { return .None }
+            let by = std.num.max(1, (std.f32.abs(dy) / AREA.lh).to_u64())
+            .Some(.Roll(if dy > 0.0 { std.num.min(s.first + by, s.rows.len() - s.seen) } else { s.first - std.num.min(by, s.first) }))
+        }
+        .Focus => .Some(.Focus(true))
+        .Blur => .Some(.Focus(false))
+        .Text { text } => .Some(.Type(text.clone()))
+        .Composing { text, .. } => .Some(.Mark(text.clone()))
+        .Key { key, .. } => react_key(mut v, a, k, s, key, e.mods)
+        _ => .None
+    }
+}
+
+/// The byte of the text, and the row, under the pointer.
+fn under<M>(mut v: ui.View<M>, k: AreaLook, text: str, s: Shape, e: ui.InputEvent, slide: f32) -> (u64, u64) {
+    let down = std.num.max(0.0, (e.y - k.pad) / AREA.lh).to_u64()
+    let row = std.num.min(s.first + down, s.rows.len() - 1)
+    (k.text_at(text, byte_at(mut v, s.shown, s.rows[row], e.x - k.pad + slide)), row)
+}
+
+fn react_key<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape, key: ui.KeyIn, mods: ui.Mods) -> Option<Act> {
+    let text = a.doc.text()
+    let caret = a.sel.caret
+    let row = s.rows[s.row]
+    match key {
+        .Enter => {
+            let sends = match k.send { .Never => false, .Return => !mods.shift && !mods.opt, .CmdReturn => mods.cmd }
+            return if sends { .Some(.Send) } else if k.secret { .None } else { .Some(.Type("\n")) }
+        }
+        .Space => return if mods.cmd || mods.ctrl { .None } else { .Some(.Type(" ")) }
+        .Up | .Down => {
+            if k.secret { return .None }
+            let up = key == .Up
+            if mods.cmd || (up && s.row == 0) || (!up && s.row + 1 == s.rows.len()) { return .Some(.Caret { to: if up { 0 } else { text.len() }, keep: mods.shift }) }
+            let goal = if a.goal >= 0.0 { a.goal } else { s.x }
+            let to = byte_at(mut v, s.shown, s.rows[if up { s.row - 1 } else { s.row + 1 }], goal)
+            return .Some(.Caret { to: std.num.min(to, text.len()), keep: mods.shift, goal })
+        }
+        _ => {}
+    }
+    let (home, end) = (k.text_at(text, row.from), k.text_at(text, row.to))
+    match ui.edit_key(key, mods) {
+        .Move { unit, right, extend } => {
+            // An arrow without Shift leaves a selection at the end it points to.
+            let to = if unit == .Line { if right { end } else { home } } else if a.sel.anchor != caret && !extend && unit == .Grapheme { if right { high(a.sel) } else { low(a.sel) } }
+                else { ui.edit_step(text, 0, text.len(), caret, right, unit) }
+            .Some(.Caret { to, keep: extend })
+        }
+        .Delete { unit, right } => {
+            if a.sel.anchor != caret { return .Some(.Erase { from: low(a.sel), to: high(a.sel) }) }
+            let edge = if right { end } else { home }
+            let to = if unit == .Line && edge != caret { edge } else { ui.edit_step(text, 0, text.len(), caret, right, if unit == .Line { .Grapheme } else { unit }) }
+            .Some(.Erase { from: std.num.min(caret, to), to: std.num.max(caret, to) })
+        }
+        .SelectAll => .Some(.Span { from: 0, to: text.len() })
+        .Copy => if k.secret { .None } else { .Some(.Copy) }
+        .Cut => if k.secret { .None } else { .Some(.Cut) }
+        .Paste => .Some(.Paste)
+        .Undo => .Some(.Undo)
+        .Redo => .Some(.Redo)
+        .Pass => .None
+    }
+}

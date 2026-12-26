@@ -1,0 +1,228 @@
+/// Every control in one window, to look at and to try: `blood run helm.gallery.main`, with `--light`
+/// for the light theme. `--headless-render out.png` draws a picture, with `--dialog` one of the dialog.
+namespace helm.gallery
+
+@derive(Eq) pub enum Msg {
+    Theme, Press(str), Segment(u64), Switch, Check, Name(str), Shut, Split(f32), Latest, More
+    Menu(helm.view.PopupMsg), Model(helm.view.PopupMsg)
+    Draft(helm.view.AreaMsg), Secret(helm.view.AreaMsg)
+}
+
+pub struct State {
+    light: bool = false
+    last: str = "nothing yet"
+    segment: u64 = 0
+    on: bool = true
+    checked: bool = true
+    name: str = ""
+    draft: helm.view.Area = helm.view.Area.of("")
+    secret: helm.view.Area = helm.view.Area.of("")
+    menu: Option<helm.view.Popup> = .None
+    models: Option<helm.view.Popup> = .None
+    model: u64 = 1
+    dialog: bool = false
+    side: f32 = 760.0
+    lines: u64 = 12
+    tail: helm.view.Tail = helm.view.Tail.of(LOG)
+    /// Show the help box, which otherwise waits for the pointer.
+    picture: bool = false
+}
+
+const LOG: ui.Id = ui.key("window").child("page").child("aside").child("log")
+
+pub fn models() -> Vec<helm.view.Item> {
+    let out: Vec<helm.view.Item> = []
+    for (label, detail) in [("Claude Opus 5.6", "anthropic"), ("Claude Sonnet 5.5", "anthropic"), ("GPT-6", "openai"), ("Gemini 4 Pro", "google"), ("Kimi K4", "moonshot")] {
+        out.push(helm.view.Item { label: label.clone(), detail: detail.clone() })
+    }
+    out
+}
+
+pub fn menu_items() -> Vec<helm.view.Item> {
+    [
+        helm.view.Item { label: "Open", icon: .Some(.Open), detail: "⌘O" }, helm.view.Item { label: "Copy its id", icon: .Some(.Copy) }
+        helm.view.Item { label: "Pause", icon: .Some(.Pause), disabled: true }, helm.view.Item { label: "Archive…", icon: .Some(.Archive), danger: true, line: true }
+    ]
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let ground = helm.view.themed(mut v, s.light)
+    v.stack("window", ui.Box { h: .Fill, style: ground }) { mut v =>
+        v.row("page", ui.Box { h: .Fill }) { mut v =>
+            v.col("main", ui.Box { w: .Fixed(s.side), h: .Fill, gap: 14.0, pad: ui.Insets.all(24.0) }) { mut v => controls(s, mut v) }
+            v.on_input(|move e| if e.kind is .Down { button: .Right, .. } { .Send(.Menu(.Open(ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 0.0, 0.0)))) } else { .Pass })
+            helm.view.divider(mut v, "split", "Width of the log", s.side, |x| .Split(x))
+            v.col("aside", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(24.0) }) { mut v =>
+                v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.text_box("t", "A log that follows its end", .Fill, .Hug, helm.view.txt(mut v, helm.view.UI_MEDIUM, helm.view.TEXT))
+                    helm.view.button(mut v, "more", "Add a line", helm.view.Button { kind: .Outline }, .More)
+                }
+                v.scroll("log", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+                    for i in 0..s.lines { v.item_styled(i, "Line ${i + 1}", helm.view.txt(mut v, helm.view.CODE, helm.view.BODY)) }
+                }
+                if !s.tail.following { helm.view.button(mut v, "latest", "Latest", helm.view.Button { icon: .Some(.Down) }, .Latest) }
+            }
+        }
+        if s.menu is .Some(p) { helm.view.menu(mut v, "menu", p, menu_items(), 220.0, |move m| .Menu(move m)) }
+        if s.models is .Some(p) { helm.view.select_list(mut v, "models", p, checked(s.model), 260.0, "Search models", |move m| .Model(move m)) }
+        if s.dialog {
+            helm.view.dialog(mut v, "dialog", "Archive Board?", "Its threads stop and its worktrees go. You can bring it back from the archive.", 440.0, .Shut) { mut v =>
+                v.row("feet", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+                    helm.view.button(mut v, "no", "Keep it", helm.view.Button { kind: .Ghost, size: .Regular }, .Shut)
+                    helm.view.button(mut v, "yes", "Archive", helm.view.Button { kind: .Danger, size: .Regular }, .Shut)
+                }
+            }
+        }
+    }
+}
+
+fn checked(model: u64) -> Vec<helm.view.Item> {
+    let all = models()
+    all[model].checked = true
+    all
+}
+
+fn row(mut v: ui.View<Msg>, key: str, name: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        v.text_box("name", name, .Fixed(90.0), .Hug, helm.view.txt(mut v, helm.view.SMALL, helm.view.MUTED))
+        body(mut v)
+    }
+}
+
+const KINDS: [(str, helm.view.ButtonKind); 8] = [
+    ("Neutral", .Neutral), ("Danger", .Danger), ("Warning", .Warning), ("Outline", .Outline), ("Contrast", .Contrast), ("Submit", .Submit), ("Ghost", .Ghost), ("Muted", .GhostMuted),
+]
+
+fn controls(s: State, mut v: ui.View<Msg>) {
+    row(mut v, "head", "Last press") { mut v =>
+        v.text_box("last", s.last, .Fixed(200.0), .Hug, helm.view.txt(mut v, helm.view.UI, helm.view.TEXT))
+        helm.view.button(mut v, "theme", if s.light { "Dark" } else { "Light" }, helm.view.Button { kind: .Outline }, .Theme)
+    }
+    row(mut v, "small", "Small") { mut v => for (name, kind) in KINDS { helm.view.button(mut v, name, name, helm.view.Button { kind }, .Press(name.clone())) } }
+    row(mut v, "large", "Regular") { mut v => for (name, kind) in KINDS { helm.view.button(mut v, name, name, helm.view.Button { kind, size: .Regular }, .Press(name.clone())) } }
+    row(mut v, "states", "States") { mut v =>
+        helm.view.button(mut v, "icon", "Copy", helm.view.Button { icon: .Some(.Copy), kind: .Outline }, .Press("Copy"))
+        helm.view.button(mut v, "busy", "Merging…", helm.view.Button { busy: true }, .Press("busy"))
+        helm.view.button(mut v, "off", "Disabled", helm.view.Button { disabled: true }, .Press("off"))
+        helm.view.button(mut v, "on", "Open", helm.view.Button { kind: .GhostMuted, on: true, after: .Some(.Down) }, .Press("on"))
+        helm.view.button(mut v, "large", "Large", helm.view.Button { size: .Large }, .Press("large"))
+        helm.view.button(mut v, "mini", "Mini", helm.view.Button { size: .Mini }, .Press("mini"))
+        helm.view.icon_button(mut v, "pencil", .Pencil, "Annotate", helm.view.Button { kind: .GhostMuted }, .Press("Annotate"))
+        helm.view.icon_button(mut v, "gear", .Gear, "Settings", helm.view.Button { kind: .Outline, size: .Regular }, .Press("Settings"))
+        helm.view.icon_opener(mut v, "more", .Down, "More", helm.view.Button { kind: .GhostMuted, on: s.menu is .Some(_) }, |at| .Menu(.Open(at)))
+        if s.picture {
+            v.stack("tip", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0) }) { mut v =>
+                helm.view.glyph(mut v, "g", .Wheel, 16.0, helm.view.MUTED)
+                helm.view.help_box(mut v, "Help, after a moment", .Below, 16.0)
+            }
+        }
+    }
+    row(mut v, "choices", "Choices") { mut v =>
+        helm.view.segmented(mut v, "seg", ["Comment", "Ask", "Source"], s.segment, |i| .Segment(i))
+        helm.view.switch(mut v, "switch", "Play sounds", s.on, false, .Switch)
+        helm.view.switch(mut v, "other", "The other way", !s.on, false, .Switch)
+        helm.view.switch(mut v, "off", "Disabled", true, true, .Switch)
+        helm.view.select(mut v, "model", "Model", models()[s.model].label, "Pick a model", 170.0, s.models is .Some(_), false, |at| .Model(.Open(at)))
+    }
+    row(mut v, "check", "Checkbox") { mut v => helm.view.checkbox(mut v, "c", "Activity summaries", "A few words on what each running thread is doing.", s.checked, false, .Check) }
+    row(mut v, "marks", "Marks") { mut v =>
+        let kinds: [(str, helm.view.BadgeKind); 6] = [("Neutral", .Neutral), ("Accent", .Accent), ("Subtle", .Subtle), ("Warning", .Warning), ("Danger", .Danger), ("Success", .Success)]
+        for (name, kind) in kinds { helm.view.badge(mut v, name, name, kind) }
+        helm.view.chip(mut v, "chip", "board-3")
+        helm.view.dot(mut v, "dot", helm.view.WARN)
+        helm.view.spinner(mut v, "spin", 14.0, helm.view.MUTED)
+        helm.view.working(mut v, "work", 12.0)
+    }
+    row(mut v, "note", "Notices") { mut v =>
+        helm.view.notice(mut v, "ok", helm.notice.Notice { text: "Sent to Board." }, 140.0, .Press("dismissed"))
+        helm.view.notice(mut v, "bad", helm.notice.Notice { text: "helmd did not answer. Try again in a moment, or restart it.", level: .Error }, 260.0, .Press("dismissed"))
+    }
+    row(mut v, "fields", "Fields") { mut v =>
+        v.col("a", ui.Box { w: .Fixed(200.0) }) { mut v => helm.view.field(mut v, "name", "Agent's name", s.name, |move t| .Name(move t)) }
+        helm.view.password(mut v, "key", "API key", s.secret, 200.0, |move m| .Secret(move m))
+    }
+    row(mut v, "area", "Text area") { mut v => helm.view.text_area(mut v, "draft", s.draft, DRAFT, |move m| .Draft(move m)) }
+    row(mut v, "icons", "Icons") { mut v =>
+        v.col("rows", ui.Box { gap: 8.0 }) { mut v =>
+            for r in 0..3u64 {
+                v.row_ix(r, ui.Box { gap: 10.0 }) { mut v =>
+                    for i in 0..19u64 { if r * 19 + i < helm.view.ALL_GLYPHS.len { helm.view.glyph(mut v, "i${i}", helm.view.ALL_GLYPHS[r * 19 + i], 16.0, helm.view.BODY) } }
+                }
+            }
+        }
+    }
+}
+
+pub const DRAFT: helm.view.AreaLook = helm.view.AreaLook { label: "Message", hint: "Message Helm — @agent to address one, / for commands", w: 420.0, min: 2, max: 5, send: .CmdReturn }
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Theme => s.light = !s.light
+        .Press(name) => s.last = move name
+        .Segment(i) => s.segment = i
+        .Switch => s.on = !s.on
+        .Check => s.checked = !s.checked
+        .Name(text) => s.name = move text
+        .Shut => s.dialog = false
+        .Split(x) => s.side = std.num.clamp(x, 560.0, 900.0)
+        .More => s.lines += 1
+        .Latest => s.tail.to_end()
+        .Menu(m) => {
+            if helm.view.popup_on(mut s.menu, m) is .Some(i) {
+                s.last = menu_items()[i].label.clone()
+                if i == 3 { s.dialog = true }
+            }
+        }
+        .Model(m) => {
+            if m is .Open(_) { cmds.focus(helm.view.popup_id("models").child("search")) }
+            if helm.view.popup_on(mut s.models, m) is .Some(i) { s.model = i }
+        }
+        .Draft(m) => { if s.draft.on(move m) { s.last = "Sent: ${s.draft.text()}"; s.draft.set("") } }
+        .Secret(m) => { let _ = s.secret.on(move m) }
+    }
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) { draw(s, mut v) }
+    fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) { on(mut s, msg.clone(), mut cmds) }
+}
+
+pub fn main() -> u8 { provide { ui.WindowHost, std.sys.Host } { run() } }
+
+fn run() -> u8 needs { ui.WindowHost, std.sys.Env } {
+    let args = std.os.args()
+    let app = State { light: args.contains("--light") }
+    // A picture takes a few turns: measured text settles, and Blood's host first plays a short script of keys.
+    let turns: u64 = if args.contains("--headless-render") { 40 } else { 0 }
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    for (face, file) in helm.view.FONTS { r.font(face, file) }
+    let theme = if app.light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
+    while r.next(mut app, |_s, mut sh| sh.window_with(ui.app.MAIN, "Helm's controls", ui.app.WindowSpec { theme, ..ui.app.WindowSpec.standard(1160.0, 700.0) }),
+        |_w, s, mut v| draw(s, mut v), |mut s, move m, mut cmds| on(mut s, move m, mut cmds)) {
+        if !r.is_open(ui.app.MAIN) { return 2 }
+        helm.view.follow(mut r, ui.app.MAIN, mut app.tail)
+        app.draft.clipboard(r.window_handle(ui.app.MAIN))
+        app.secret.clipboard(r.window_handle(ui.app.MAIN))
+        if turns > 0 {
+            turns -= 1
+            picture(mut app, args.contains("--dialog"))
+            r.invalidate(ui.app.MAIN)
+            if turns == 0 { r.request_quit() }
+        }
+    }
+    0
+}
+
+/// Something in every control, and the popups open.
+fn picture(mut s: State, dialog: bool) {
+    s.picture = true
+    s.secret.set("hunter2hunter")
+    s.draft.set("@board the checkout test keeps failing on CI. Can you look, and say what you changed?\nThen merge it.")
+    s.draft.focused = true
+    s.dialog = dialog
+    if !dialog {
+        s.menu = .Some(helm.view.Popup { at: ui.Rect.new(840.0, 420.0, 0.0, 0.0), hi: 1 })
+        s.models = .Some(helm.view.Popup { at: ui.Rect.new(520.0, 620.0, 170.0, 28.0) })
+    }
+}

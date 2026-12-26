@@ -1,0 +1,284 @@
+/// The controls driven as a person would, on the gallery: the pointer, the keyboard, VoiceOver's press.
+namespace helm.gallery_tests
+
+struct Rig { app: helm.gallery.State, w: ui.Scene<helm.gallery.Msg>, sh: ui.FakeShell }
+
+fn open() -> Rig {
+    let r = Rig { app: helm.gallery.State {}, w: ui.Scene.open<helm.gallery.Msg>(1024, 1160.0, 700.0), sh: ui.FakeShell {} }
+    r.w.prefer(.Instant)
+    r.draw()
+    r
+}
+
+fn Rig.draw(mut r: Rig) { let _ = r.w.step(r.app, mut r.sh, ui.OutlineText {}) }
+
+fn Rig.send(mut r: Rig, ev: ui.Input) {
+    r.w.input(mut r.app, ev)
+    r.draw()
+}
+
+fn at(path: str) -> ui.Id {
+    let id = ui.key("window")
+    for part in path.split("/") { id = id.child(part) }
+    id
+}
+
+fn Rig.middle(r: Rig, path: str) -> (f32, f32) {
+    let b = r.w.rect_of(at(path)) ?? ui.Rect.zero()
+    assert b.w > 0.0
+    (b.x + b.w * 0.5, b.y + b.h * 0.5)
+}
+
+fn Rig.click(mut r: Rig, path: str) {
+    let (x, y) = r.middle(path)
+    r.send(.Move { x, y })
+    r.send(.Down { x, y })
+    r.send(.Up { x, y })
+}
+
+fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods) { r.send(.Key { key, mods }) }
+fn Rig.word(mut r: Rig, text: str) { r.send(.Commit { text: text.clone() }) }
+
+fn Rig.height(r: Rig) -> f32 { (r.w.rect_of(at(DRAFT)) ?? ui.Rect.zero()).h }
+
+/// A right button's press, which `Input` has no word for.
+fn Rig.right_down(mut r: Rig, x: f32, y: f32) {
+    let (drv, pump) = ui.engine.InputDriver.begin_input_with_meta(mut r.w, .Down { x, y }, 1, ui.engine.InputMeta { button: .Right, time_ns: 1 })
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => { helm.gallery.draw(r.app, mut r.w.draft); pump = drv.after_draw(mut r.w) }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut r.w)
+                helm.gallery.on(mut r.app, move msg, mut sink)
+                ui.dispatch_commit(mut r.w, move sink)
+                pump = .Draw
+            }
+        }
+    }
+    r.draw()
+}
+
+const SHIFT: ui.Mods = ui.Mods { shift: true }
+const CMD: ui.Mods = ui.Mods { cmd: true }
+
+test "a button takes a press, and none while it is busy or disabled" {
+    let r = open()
+    r.click("page/main/small/Danger/action")
+    assert r.app.last == "Danger"
+    r.click("page/main/states/busy/action")
+    r.click("page/main/states/off/action")
+    assert r.app.last == "Danger"
+    r.send(.Activate { id: at("page/main/states/gear/action") })
+    assert r.app.last == "Settings"
+}
+
+test "segments, switches, checkboxes and dismissing a note" {
+    let r = open()
+    r.click("page/main/choices/seg/items/Source")
+    assert r.app.segment == 2
+    r.click("page/main/choices/switch/action")
+    assert !r.app.on
+    r.click("page/main/check/c/action")
+    assert !r.app.checked
+    r.click("page/main/note/ok/dismiss/action")
+    assert r.app.last == "dismissed"
+}
+
+test "a select opens under itself, looks for what is typed, and takes the arrow keys" {
+    let r = open()
+    r.click("page/main/choices/model/action")
+    assert r.app.models is .Some(p) && p.at.w == 170.0
+    assert r.w.focused() == at("models/room/panel/search")
+    r.word("claude")
+    r.key(.Down, ui.Mods {})
+    assert r.app.models is .Some(p) && p.query == "claude" && p.hi == 1
+    r.key(.Down, ui.Mods {})
+    assert r.app.models is .Some(p) && p.hi == 0
+    r.key(.Enter, ui.Mods {})
+    assert r.app.models is .None && r.app.model == 0
+}
+
+test "Escape, or a press outside, closes a popup and presses nothing under it" {
+    let r = open()
+    r.click("page/main/choices/model/action")
+    r.key(.Escape, ui.Mods {})
+    assert r.app.models is .None
+    r.click("page/main/choices/model/action")
+    let (x, y) = r.middle("page/main/small/Danger/action")
+    r.send(.Down { x, y })
+    r.send(.Up { x, y })
+    assert r.app.models is .None && r.app.last == "nothing yet"
+}
+
+test "a menu from the keyboard skips what is disabled, and leads to the dialog" {
+    let r = open()
+    r.w.input(mut r.app, .Focus { id: at("page/main/states/more/action") })
+    r.draw()
+    r.key(.Enter, ui.Mods {})
+    assert r.app.menu is .Some(p) && p.at.w > 0.0
+    r.key(.Down, ui.Mods {})
+    r.key(.Down, ui.Mods {})
+    assert r.app.menu is .Some(p) && p.hi == 3
+    r.key(.Enter, ui.Mods {})
+    assert r.app.last == "Archive…" && r.app.dialog
+    // The focus goes round inside the dialog. What is round it is a stop too, as in Blood UI's own: Return there closes it.
+    let inside = [at("dialog/out"), at("dialog/room/panel/head/close/action"), at("dialog/room/panel/feet/no/action"), at("dialog/room/panel/feet/yes/action")]
+    for _n in 0..6 {
+        r.key(.Tab, ui.Mods {})
+        assert [i for i in inside if i == r.w.focused()].len() == 1
+    }
+    r.key(.Escape, ui.Mods {})
+    assert !r.app.dialog
+}
+
+test "a right click opens the menu at the pointer" {
+    let r = open()
+    let (x, y) = r.middle("page/main/marks/chip")
+    r.w.input(mut r.app, .Move { x, y })
+    r.right_down(x, y)
+    assert r.app.menu is .Some(p) && p.at.x == x && p.at.y == y
+}
+
+const DRAFT: str = "page/main/area/draft"
+
+test "typing in the text area: words, lines, the caret, undo" {
+    let r = open()
+    r.click(DRAFT)
+    assert r.w.focused() == at(DRAFT) && r.app.draft.focused
+    r.word("look at this")
+    r.key(.Enter, ui.Mods {})
+    r.word("now")
+    assert r.app.draft.text() == "look at this\nnow"
+    r.key(.Up, ui.Mods {})
+    assert r.app.draft.caret() <= 12
+    r.key(.Home, ui.Mods {})
+    assert r.app.draft.caret() == 0
+    r.key(.End, SHIFT)
+    r.word("Look")
+    assert r.app.draft.text() == "Look\nnow"
+    r.key(.Backspace, ui.Mods { opt: true })
+    assert r.app.draft.text() == "\nnow"
+    r.key(.Char { ch: 'z' }, CMD)
+    assert r.app.draft.text() == "Look\nnow"
+    r.key(.Char { ch: 'a' }, CMD)
+    r.key(.Char { ch: 'x' }, CMD)
+    assert r.app.draft.is_empty() && r.app.draft.clip == .Copy("Look\nnow")
+}
+
+test "⌘Return sends, and empties the area" {
+    let r = open()
+    r.click(DRAFT)
+    r.word("ship it")
+    r.key(.Enter, CMD)
+    assert r.app.last == "Sent: ship it" && r.app.draft.is_empty()
+}
+
+test "a press puts the caret, a drag selects, and a double press takes the word" {
+    let r = open()
+    r.app.draft.set("one two three")
+    r.w.invalidate()
+    r.draw()
+    let b = r.w.rect_of(at(DRAFT)) ?? ui.Rect.zero()
+    r.send(.Down { x: b.x + 9.0, y: b.y + 14.0 })
+    assert r.app.draft.caret() == 0
+    r.send(.Move { x: b.x + 300.0, y: b.y + 14.0 })
+    r.send(.Up { x: b.x + 300.0, y: b.y + 14.0 })
+    r.word("x")
+    assert r.app.draft.text() == "x"
+    r.app.draft.set("one two")
+    r.app.draft.set("one two")
+    assert r.app.draft.selected() == ""
+    r.w.invalidate()
+    r.draw()
+    r.send(.Down { x: b.x + 12.0, y: b.y + 20.0 })
+    r.send(.Up { x: b.x + 12.0, y: b.y + 20.0 })
+    r.send(.Down { x: b.x + 12.0, y: b.y + 20.0 })
+    r.send(.Up { x: b.x + 12.0, y: b.y + 20.0 })
+    r.word("1")
+    assert r.app.draft.text() == "1 two"
+}
+
+test "what an input method composes shows, and is in the text once it is committed" {
+    let r = open()
+    r.click(DRAFT)
+    r.send(.Preedit { text: "ni", cursor_start: 2, cursor_end: 2 })
+    assert r.app.draft.text() == "" && !r.app.draft.is_empty()
+    r.send(.Commit { text: "你", composed: true })
+    assert r.app.draft.text() == "你" && r.app.draft.caret() == 3
+}
+
+test "the area grows with its text to the most it may, and then scrolls to the caret" {
+    let r = open()
+    let h = r.height()
+    r.app.draft.set("1\n2\n3\n4")
+    r.w.invalidate()
+    r.draw()
+    assert r.height() == h + 35.0
+    r.app.draft.set("1\n2\n3\n4\n5\n6\n7\n8")
+    r.w.invalidate()
+    r.draw()
+    assert r.height() == h + 52.5
+}
+
+test "a password keeps its letters to itself" {
+    let r = open()
+    r.click("page/main/fields/key")
+    r.word("hünter")
+    r.key(.Left, ui.Mods {})
+    r.key(.Backspace, ui.Mods {})
+    assert r.app.secret.text() == "hüntr"
+    r.key(.Char { ch: 'a' }, CMD)
+    r.key(.Char { ch: 'c' }, CMD)
+    assert r.app.secret.clip == .None
+}
+
+test "the divider moves with the pointer and with the arrows, as far as the panes allow" {
+    let r = open()
+    let (x, y) = r.middle("page/split")
+    r.send(.Down { x, y })
+    r.send(.Move { x: x - 60.0, y })
+    r.send(.Up { x: x - 60.0, y })
+    assert r.app.side == 700.0
+    r.w.input(mut r.app, .Focus { id: at("page/split") })
+    r.draw()
+    r.key(.Right, ui.Mods {})
+    assert r.app.side == 716.0
+    r.send(.Down { x: 720.0, y })
+    r.send(.Move { x: 10.0, y })
+    r.send(.Up { x: 10.0, y })
+    assert r.app.side == 560.0
+}
+
+fn Rig.turn(mut r: Rig) {
+    if r.app.tail.turn(mut r.w) { r.w.invalidate() }
+    r.draw()
+}
+
+test "the log follows its end until it is scrolled up, and again from the end or Latest" {
+    let r = open()
+    let log = at("page/aside/log")
+    r.app.lines = 100
+    r.w.invalidate()
+    r.turn()
+    let end = r.w.scroll_of(log)
+    assert end > 500.0 && r.app.tail.following
+    r.app.lines = 110
+    r.w.invalidate()
+    r.turn()
+    r.turn()
+    assert r.w.scroll_of(log) > end && r.app.tail.following
+    let (x, y) = r.middle("page/aside")
+    r.send(.Wheel { x, y, dy: -200.0 })
+    r.turn()
+    assert !r.app.tail.following
+    let held = r.w.scroll_of(log)
+    r.app.lines = 120
+    r.w.invalidate()
+    r.turn()
+    assert r.w.scroll_of(log) == held && !r.app.tail.following
+    r.click("page/aside/latest/action")
+    r.turn()
+    r.turn()
+    assert r.app.tail.following && r.w.scroll_of(log) > held + 200.0
+}

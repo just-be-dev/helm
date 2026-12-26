@@ -8,12 +8,12 @@ pub fn thread(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
     v.col("thread", ui.Box { w: .Fixed(w), h: .Fill, gap: 8.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 14.0, bottom: 12.0 } }) { mut v =>
         v.col("head", ui.Box { gap: 0.0 }) { mut v =>
             v.row("bar", ui.Box { h: .Fixed(27.0), align: .Center, gap: 13.0 }) { mut v =>
-                line(mut v, "name", info.name, 200.0, 13.0, MEDIUM, TEXT)
+                line(mut v, "name", info.name, 200.0, UI_MEDIUM, TEXT)
                 v.space()
                 glyph(mut v, "pause", .Pause, 13.0, MUTED)
                 glyph(mut v, "stop", .Stop, 13.0, MUTED)
-                v.row("review", ui.Box { w: .Fixed(58.0), h: .Fixed(25.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 5.0, border: .Some(ink(EDGE)), border_w: 1.0 }) }) { mut v =>
-                    let _ = tag(mut v, "t", "Review", 60.0, 11.2, MEDIUM, TEXT)
+                v.row("review", ui.Box { w: .Fixed(58.0), h: .Fixed(25.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 5.0, border: .Some(ink(v, EDGE)), border_w: 1.0 }) }) { mut v =>
+                    let _ = tag(mut v, "t", "Review", 60.0, SMALL_MEDIUM, TEXT)
                 }
                 glyph(mut v, "expand", .Expand, 14.0, MUTED)
                 v.row("close", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
@@ -21,8 +21,8 @@ pub fn thread(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
                     glyph(mut v, "x", .Close, 13.0, MUTED)
                 }
             }
-            line(mut v, "meta", "${info.state} · ${info.model.id} · ${info.usage.turns} turns · $$${helm.money(info.usage.cost_usd)}", inner, 11.2, REGULAR, MUTED)
-            line(mut v, "tree", "${info.worktree.path}  (${info.worktree.branch})", inner, 11.2, MONO, MUTED)
+            line(mut v, "meta", "${info.state} · ${info.model.id} · ${info.usage.turns} turns · $$${helm.money(info.usage.cost_usd)}", inner, SMALL, MUTED)
+            line(mut v, "tree", "${info.worktree.path}  (${info.worktree.branch})", inner, CODE_SMALL, MUTED)
         }
         v.scroll("log", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 4.0, right: 0.0, top: 0.0, bottom: 8.0 } }) { mut v =>
             for i in 0..t.transcript.items.len() {
@@ -39,19 +39,19 @@ pub fn thread(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
         v.row("now", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
             working(mut v, "w", 11.0)
             let doing = if s.sample.activity.is_empty() { "" } else { s.sample.activity[0].doing.replace("running ", "Running ") }
-            line(mut v, "t", doing, inner - 170.0, 11.2, REGULAR, BODY)
+            line(mut v, "t", doing, inner - 170.0, SMALL, BODY)
             v.space()
-            let _ = tag(mut v, "for", "for 21s", 70.0, 11.2, MONO_MEDIUM, BODY)
-            let _ = tag(mut v, "c", "12m · $$1.84", 100.0, 11.2, MONO, MUTED)
+            let _ = tag(mut v, "for", "for 21s", 70.0, Type { face: MONO_MEDIUM, ..CODE_SMALL }, BODY)
+            let _ = tag(mut v, "c", "12m · $$1.84", 100.0, CODE_SMALL, MUTED)
         }
-        v.col("say", ui.Box { gap: 6.0, style: v.style(raised(0x343434)), pad: ui.Insets { left: 8.0, right: 8.0, top: 7.0, bottom: 6.0 } }) { mut v =>
-            line(mut v, "hint", "Message ${info.name}", inner - 20.0, 13.0, REGULAR, FAINT)
+        v.col("say", ui.Box { gap: 6.0, style: v.style(raised(v, EDGE_STRONG)), pad: ui.Insets { left: 8.0, right: 8.0, top: 7.0, bottom: 6.0 } }) { mut v =>
+            line(mut v, "hint", "Message ${info.name}", inner - 20.0, UI, FAINT)
             v.row("foot", ui.Box { align: .Center, gap: 16.0 }) { mut v =>
-                let _ = tag(mut v, "k", "↩ queues · ⌥↩ steers", 180.0, 11.2, REGULAR, MUTED)
+                let _ = tag(mut v, "k", "↩ queues · ⌥↩ steers", 180.0, SMALL, MUTED)
                 v.space()
-                let _ = tag(mut v, "steer", "Steer", 60.0, 11.2, MEDIUM, MUTED)
-                v.row("send", ui.Box { w: .Fixed(48.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(0x6f6f6f)) }) }) { mut v =>
-                    let _ = tag(mut v, "t", "Send", 48.0, 11.2, MEDIUM, 0x1c1c1c)
+                let _ = tag(mut v, "steer", "Steer", 60.0, SMALL_MEDIUM, MUTED)
+                v.row("send", ui.Box { w: .Fixed(48.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(v, LAYER_4)) }) }) { mut v =>
+                    let _ = tag(mut v, "t", "Send", 48.0, SMALL_MEDIUM, INSET)
                 }
             }
         }
@@ -60,11 +60,11 @@ pub fn thread(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
 
 fn result(items: Vec<helm.Entry>, id: str) -> Option<u64> { items.find_index { x => x.tool_call_id == id } }
 
-fn block<M>(mut v: ui.View<M>, key: str, text: str, w: f32, bg: u32, rgb: u32, face: u8) {
-    v.col(key, ui.Box { style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(bg)) }), pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+fn block<M>(mut v: ui.View<M>, key: str, text: str, w: f32, bg: Ink, rgb: Ink, face: u8) {
+    v.col(key, ui.Box { style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, bg)) }), pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
         let p = Para {}
         p.push(text, .Plain)
-        rich(mut v, "t", p, w - 20.0, Look { size: 11.0, lh: 12.0, face, rgb })
+        rich(mut v, "t", p, w - 20.0, Look { ty: Type { face, ..SMALL }, rgb })
     }
 }
 
@@ -73,9 +73,9 @@ fn entry(s: helm.State, mut v: ui.View<helm.Msg>, items: Vec<helm.Entry>, i: u64
     v.col_ix(i, ui.Box { gap: 10.0 }) { mut v =>
         match e.role {
             "user" => {
-                v.col("you", ui.Box { gap: 4.0, style: v.style(ui.Style { radius: 12.0, bg: .Some(ink(RAISED)) }), pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
-                    let _ = tag(mut v, "who", "Agent", 100.0, 11.2, REGULAR, MUTED)
-                    markdown(mut v, "md", e.text, w - 24.0, Look { size: 13.0, lh: 20.0 })
+                v.col("you", ui.Box { gap: 4.0, style: v.style(ui.Style { radius: 12.0, bg: .Some(ink(v, RAISED)) }), pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+                    let _ = tag(mut v, "who", "Agent", 100.0, SMALL, MUTED)
+                    markdown(mut v, "md", e.text, w - 24.0, Look { ty: UI })
                 }
             }
             "assistant" => {
@@ -83,15 +83,15 @@ fn entry(s: helm.State, mut v: ui.View<helm.Msg>, items: Vec<helm.Entry>, i: u64
                 for c in e.tool_calls { call(s, mut v, items, c, w) }
                 if e.stop_reason == "stop" {
                     let u = helm.turn(items, i)
-                    line(mut v, "cost", "${e.model} · ${kilo(u.input)} in · ${kilo(u.output)} out · $$${helm.money(u.cost_usd)}", w, 11.5, MONO, MUTED)
+                    line(mut v, "cost", "${e.model} · ${kilo(u.input)} in · ${kilo(u.output)} out · $$${helm.money(u.cost_usd)}", w, CODE_SMALL, MUTED)
                 }
             }
             "summary" => {
                 v.row("cut", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    let rule = v.style(ui.Style { bg: .Some(ink(PANEL_EDGE)) })
+                    let rule = v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) })
                     v.rect("a", ui.Box { h: .Fixed(1.0), style: rule })
                     glyph(mut v, "tri", .Right, 10.0, MUTED)
-                    let _ = tag(mut v, "t", "Context compacted · ${kilo(e.tokens_before)} tokens summarised", 280.0, 11.2, REGULAR, MUTED)
+                    let _ = tag(mut v, "t", "Context compacted · ${kilo(e.tokens_before)} tokens summarised", 280.0, SMALL, MUTED)
                     v.rect("b", ui.Box { h: .Fixed(1.0), style: rule })
                 }
             }
@@ -112,10 +112,10 @@ fn call(s: helm.State, mut v: ui.View<helm.Msg>, items: Vec<helm.Entry>, c: helm
         v.row("line", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             v.on_click(.Open(c.id.clone()))
             glyph(mut v, "p", .Prompt, 12.0, rgb)
-            line(mut v, "what", what, w - 110.0, 10.8, MONO_MEDIUM, rgb)
+            line(mut v, "what", what, w - 110.0, Type { face: MONO_MEDIUM, ..CODE_SMALL }, rgb)
             v.space()
             match r {
-                .Some(ix) => { let ms = items[ix].duration_ms; let _ = tag(mut v, "ms", if ms < 1000 { "${ms}ms" } else { "${ms / 1000}.${ms % 1000 / 100}s" }, 60.0, 11.2, MONO, MUTED) }
+                .Some(ix) => { let ms = items[ix].duration_ms; let _ = tag(mut v, "ms", if ms < 1000 { "${ms}ms" } else { "${ms / 1000}.${ms % 1000 / 100}s" }, 60.0, CODE_SMALL, MUTED) }
                 .None => working(mut v, "w", 11.0)
             }
             if failed { glyph(mut v, "x", .Fail, 12.0, DANGER) }
@@ -123,22 +123,22 @@ fn call(s: helm.State, mut v: ui.View<helm.Msg>, items: Vec<helm.Entry>, c: helm
         if r is .Some(ix) && !s.is_open(c.id) {
             let out = items[ix]
             if !out.diff.is_empty() { diff_view(mut v, out.diff, w - 8.0) }
-            else if failed { block(mut v, "cmd", what, w - 8.0, 0x282727, TEXT, MONO_MEDIUM); block(mut v, "out", out.text, w - 8.0, 0x282727, DANGER, MONO_MEDIUM) }
+            else if failed { block(mut v, "cmd", what, w - 8.0, BAND, TEXT, MONO_MEDIUM); block(mut v, "out", out.text, w - 8.0, BAND, DANGER, MONO_MEDIUM) }
         }
     }
 }
 
 fn diff_view(mut v: ui.View<helm.Msg>, patch: str, w: f32) {
-    v.col("diff", ui.Box { style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(0x282727)), clip_children: true }), pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
+    v.col("diff", ui.Box { style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)), clip_children: true }), pad: ui.Insets.xy(0.0, 6.0) }) { mut v =>
         let lines = patch.lines()
         for i in 0..lines.len() {
             let l = lines[i]
             if l.starts_with("---") || l.starts_with("+++") || l.starts_with("@@") { continue }
-            let (bg, rgb) = if l.starts_with("+") { (ADD_BG, ADD) } else if l.starts_with("-") { (DEL_BG, DANGER) } else { (0x282727u32, MUTED) }
-            v.col_ix(i, ui.Box { style: v.style(ui.Style { bg: .Some(ink(bg)) }), pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            let (bg, rgb) = if l.starts_with("+") { (ADD_BG, ADD) } else if l.starts_with("-") { (DEL_BG, DANGER) } else { (BAND, MUTED) }
+            v.col_ix(i, ui.Box { style: v.style(ui.Style { bg: .Some(ink(v, bg)) }), pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
                 let p = Para {}
                 p.push(l, .Plain)
-                rich(mut v, "t", p, w - 20.0, Look { size: 11.0, lh: 12.0, face: MONO_MEDIUM, rgb })
+                rich(mut v, "t", p, w - 20.0, Look { ty: Type { face: MONO_MEDIUM, ..CODE_SMALL }, rgb })
             }
         }
     }
@@ -190,8 +190,8 @@ pub fn markdown<M>(mut v: ui.View<M>, key: str, src: str, w: f32, look: Look) {
             match bs[i] {
                 .Para { p, item: true } => {
                     v.row_ix(i, ui.Box { gap: 12.0, pad: ui.Insets { left: 13.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                        v.col("dot", ui.Box { w: .Fixed(5.0), h: .Fixed(look.lh), justify: .Center }) { mut v =>
-                            v.rect("d", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: v.style(ui.Style { radius: 2.5, bg: .Some(ink(BODY)) }) })
+                        v.col("dot", ui.Box { w: .Fixed(5.0), h: .Fixed(look.ty.lh), justify: .Center }) { mut v =>
+                            v.rect("d", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: v.style(ui.Style { radius: 2.5, bg: .Some(ink(v, BODY)) }) })
                         }
                         rich(mut v, "p", p, w - 30.0, look)
                     }
@@ -205,7 +205,7 @@ pub fn markdown<M>(mut v: ui.View<M>, key: str, src: str, w: f32, look: Look) {
 
 /// A code block, its words coloured by `syntax`.
 fn code<M>(mut v: ui.View<M>, n: u64, lang: str, src: str, w: f32) {
-    v.col_ix(n, ui.Box { style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(0x242424)), border: .Some(ink(EDGE)), border_w: 1.0 }), pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
+    v.col_ix(n, ui.Box { style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, LAYER)), border: .Some(ink(v, EDGE)), border_w: 1.0 }), pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
         let p = Para {}
         let lexer = syntax.start(lang.trim())
         for text in src.trim().lines() {
@@ -220,6 +220,6 @@ fn code<M>(mut v: ui.View<M>, n: u64, lang: str, src: str, w: f32) {
             }
             p.push(text[at..text.len()], .Plain)
         }
-        rich(mut v, "t", p, w - 24.0, Look { size: 13.0, lh: 20.0, face: MONO, rgb: STRONG })
+        rich(mut v, "t", p, w - 24.0, Look { ty: Type { size: 13.0, lh: 20.0, ..CODE }, rgb: STRONG })
     }
 }

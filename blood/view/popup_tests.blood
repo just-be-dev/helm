@@ -1,0 +1,41 @@
+namespace helm.view.popup_tests
+
+const WINDOW: ui.Size = ui.Size { w: 1000.0, h: 800.0 }
+
+test "a popup hangs under its control, or stands over it when it doesn't fit and there is more room" {
+    let under = helm.view.place(ui.Rect.new(100.0, 100.0, 80.0, 28.0), 200.0, 300.0, WINDOW)
+    assert under == helm.view.Placed { x: 100.0, top: 132.0, bottom: 792.0, up: false }
+    let over = helm.view.place(ui.Rect.new(100.0, 700.0, 80.0, 28.0), 200.0, 300.0, WINDOW)
+    assert over == helm.view.Placed { x: 100.0, top: 8.0, bottom: 696.0, up: true }
+    // Too high for either side: the one with more room.
+    assert !helm.view.place(ui.Rect.new(100.0, 300.0, 80.0, 28.0), 200.0, 900.0, WINDOW).up
+}
+
+test "a popup stays inside the window, and one without a place is in its middle" {
+    assert helm.view.place(ui.Rect.new(950.0, 10.0, 40.0, 20.0), 200.0, 100.0, WINDOW).x == 792.0
+    assert helm.view.place(ui.Rect.new(-30.0, 10.0, 40.0, 20.0), 200.0, 100.0, WINDOW).x == 8.0
+    let mid = helm.view.place(ui.Rect.zero(), 200.0, 100.0, WINDOW)
+    assert mid.x == 400.0 && mid.top == 350.0
+}
+
+test "a search needs every word, in the label or the detail" {
+    let items = helm.gallery.models()
+    assert helm.view.matching(items, "") == [0, 1, 2, 3, 4]
+    assert helm.view.matching(items, "ANTHROPIC opus") == [0]
+    assert helm.view.matching(items, "nothing like it").is_empty()
+}
+
+test "the arrows go round, past what is disabled" {
+    let items = helm.gallery.menu_items()
+    let rows: Vec<u64> = [0, 1, 2, 3]
+    assert helm.view.next_row(items, rows, 1, false) == 3
+    assert helm.view.next_row(items, rows, 3, false) == 0
+    assert helm.view.next_row(items, rows, 0, true) == 3
+}
+
+test "every icon has a path that can be read" {
+    for g in helm.view.ALL_GLYPHS {
+        let i = helm.view.icon(g)
+        assert helm.view.path("${i.d}${i.fill}").cmds.len() > 1
+    }
+}

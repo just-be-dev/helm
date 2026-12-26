@@ -1,5 +1,123 @@
-/// Helm's dark colours (rune-theme-opencode, read off the Rune picture) and its fonts.
+/// The look: every colour the app draws with, by role and in both themes, and its type scale. The
+/// values are rune-theme-opencode's (`themes/opencode/assets/theme.json` and Rune Kit's `Type`), so
+/// this app and the Rune one match. Translucent tokens are written out as they come out over PANEL.
+///
+/// `themed` starts a frame in one theme; `ink(v, ROLE)` reads it, so no view passes a theme along.
 namespace helm.view
+
+/// A colour by what it is for, as 0xrrggbb.
+@derive(Copy, Eq) pub struct Ink { dark: u32, light: u32 }
+
+/// The window, then what lies on it.
+pub const WINDOW: Ink = Ink { dark: 0x080808, light: 0xfafafa }
+pub const PANEL: Ink = Ink { dark: 0x161616, light: 0xffffff }
+pub const PANEL_EDGE: Ink = Ink { dark: 0x282828, light: 0xdbdbdb }
+/// Cards, and rows on the window.
+pub const RAISED: Ink = Ink { dark: 0x232323, light: 0xf3f3f3 }
+pub const RAISED_HOVER: Ink = Ink { dark: 0x282828, light: 0xededed }
+/// A quiet box: a chip, a code span.
+pub const INSET: Ink = Ink { dark: 0x1c1c1c, light: 0xf8f8f8 }
+/// The band across the top of a card, and the pinned strips.
+pub const BAND: Ink = Ink { dark: 0x282727, light: 0xe2e2e2 }
+/// Popups and dialogs, and the badges and tracks drawn on them.
+pub const LAYER: Ink = Ink { dark: 0x242424, light: 0xfafafa }
+pub const LAYER_2: Ink = Ink { dark: 0x2e2e2e, light: 0xf2f2f2 }
+pub const LAYER_3: Ink = Ink { dark: 0x3a3a3a, light: 0xeeeeee }
+pub const LAYER_4: Ink = Ink { dark: 0x5c5c5c, light: 0xdbdbdb }
+pub const EDGE: Ink = Ink { dark: 0x2d2d2d, light: 0xe6e6e6 }
+pub const EDGE_SOFT: Ink = Ink { dark: 0x282828, light: 0xebebeb }
+pub const EDGE_STRONG: Ink = Ink { dark: 0x454545, light: 0xcccccc }
+/// Around a text field or a select, and around a checkbox.
+pub const FIELD_EDGE: Ink = Ink { dark: 0x3b3b3b, light: 0xdbdbdb }
+pub const BOX_EDGE: Ink = Ink { dark: 0x4d4c4a, light: 0xc1c0c0 }
+pub const FOCUS: Ink = Ink { dark: 0xa2bcff, light: 0x7698fd }
+pub const SELECTED: Ink = Ink { dark: 0x232323, light: 0xededed }
+/// Text selected in a field.
+pub const SELECTION: Ink = Ink { dark: 0x34406b, light: 0xc3d4fd }
+
+/// Text, strongest first.
+pub const TEXT: Ink = Ink { dark: 0xfafafa, light: 0x161616 }
+pub const STRONG: Ink = Ink { dark: 0xededed, light: 0x171717 }
+pub const BODY: Ink = Ink { dark: 0xaeaeae, light: 0x5c5c5c }
+pub const MUTED: Ink = Ink { dark: 0x808080, light: 0x808080 }
+pub const FAINT: Ink = Ink { dark: 0x707070, light: 0x8f8f8f }
+
+pub const ACCENT: Ink = Ink { dark: 0xa2bcff, light: 0x3b5cf6 }
+/// The accent as a ground, and what is written on it.
+pub const ACCENT_FILL: Ink = Ink { dark: 0x3b5cf6, light: 0x3b5cf6 }
+pub const ON_ACCENT: Ink = Ink { dark: 0xffffff, light: 0xffffff }
+pub const LINK_LINE: Ink = Ink { dark: 0x5f6f96, light: 0x9daefa }
+/// The one button that sends: its ground and its label.
+pub const SUBMIT: Ink = Ink { dark: 0xdbdbdb, light: 0x242424 }
+pub const ON_SUBMIT: Ink = Ink { dark: 0x161616, light: 0xffffff }
+pub const CONTRAST: Ink = Ink { dark: 0x5c5c5c, light: 0x242424 }
+
+pub const WARN: Ink = Ink { dark: 0xffca76, light: 0x805711 }
+pub const WARN_TEXT: Ink = Ink { dark: 0xf2cf76, light: 0xcb9f34 }
+pub const WARN_BG: Ink = Ink { dark: 0x4b4025, light: 0xfefaec }
+pub const WARN_LINE: Ink = Ink { dark: 0xac8833, light: 0xf7e5b5 }
+/// Around a card that waits for you.
+pub const WARN_EDGE: Ink = Ink { dark: 0x8a7046, light: 0xbfab88 }
+pub const DANGER: Ink = Ink { dark: 0xf17471, light: 0xb82d35 }
+pub const DEL_BG: Ink = Ink { dark: 0x461516, light: 0xfceceb }
+pub const DANGER_LINE: Ink = Ink { dark: 0x97252b, light: 0xf2bbb7 }
+pub const ADD: Ink = Ink { dark: 0x6bd586, light: 0x198b43 }
+pub const ADD_BG: Ink = Ink { dark: 0x14361d, light: 0xe7f9ea }
+pub const ADD_LINE: Ink = Ink { dark: 0x1d783c, light: 0xb8e9c1 }
+
+/// Code, as Rune Kit's `SyntaxTheme::from_kit` works it out.
+pub const KEYWORD: Ink = Ink { dark: 0xd5b6fa, light: 0x734f9a }
+pub const STRING: Ink = Ink { dark: 0x9dd79e, light: 0x2f7534 }
+pub const NUMBER: Ink = Ink { dark: 0xf6b683, light: 0x934f00 }
+pub const TYPE: Ink = Ink { dark: 0x6edada, light: 0x007778 }
+pub const FUNC: Ink = Ink { dark: 0x9ac9ff, light: 0x2e64a6 }
+pub const PROPERTY: Ink = Ink { dark: 0xffabb1, light: 0x9c424d }
+
+/// The allowance meter's dots, and the working square's.
+pub const METER: Ink = Ink { dark: 0x7f98df, light: 0x5f7af7 }
+pub const METER_OFF: Ink = Ink { dark: 0x303030, light: 0xdcdcdc }
+pub const BUSY: Ink = Ink { dark: 0x909090, light: 0x707070 }
+pub const BUSY_OFF: Ink = Ink { dark: 0x3c3c3c, light: 0xdddddd }
+
+pub fn tone(t: helm.Tone) -> Ink {
+    match t { .Warning => WARN, .Danger => DANGER, .Success => ADD, .Accent => ACCENT, .Muted => MUTED, .Faint => FAINT }
+}
+
+/// Marks a frame's first style as the light theme's. An anchor does nothing on a style that isn't scaled.
+priv const LIGHT_MARK: f32 = 0.25
+
+/// Starts a frame in one theme; returns the window's own style, for the root of `draw`. The engine
+/// keeps nothing of the app's for a frame, so the theme travels as the first style the frame has.
+/// A `col_rev` inside must have the theme in its `rev`.
+pub fn themed<M>(mut v: ui.View<M>, light: bool) -> ui.StyleId {
+    let ground = if light { WINDOW.light } else { WINDOW.dark }
+    v.style(ui.Style { bg: .Some(ui.Color.from_rgb(ground, 1.0)), anchor_x: if light { LIGHT_MARK } else { 0.5 } })
+}
+
+pub fn is_light<M>(v: ui.View<M>) -> bool { v.decl.styles.len() > 1 && v.decl.styles[1].anchor_x == LIGHT_MARK }
+
+/// `role` in the theme this frame is drawn in.
+pub fn ink<M>(v: ui.View<M>, role: Ink) -> ui.Color { ui.Color.from_rgb(if is_light(v) { role.light } else { role.dark }, 1.0) }
+
+/// `role` under the pointer, or pressed: Rune Kit's overlay, white in the dark and black in the light.
+pub fn over<M>(v: ui.View<M>, role: Ink, pressed: bool) -> ui.Color {
+    let light = is_light(v)
+    let top = ui.Color.from_rgb(if light { 0x000000 } else { 0xffffff }, 1.0)
+    let a: f32 = match (light, pressed) { (false, false) => 0.06, (false, true) => 0.10, (true, false) => 0.04, (true, true) => 0.08 }
+    ui.Color.over_srgb(ink(v, role), top, a)
+}
+
+/// The same two for something with no ground of its own, over whatever is there.
+pub fn veil<M>(v: ui.View<M>, pressed: bool) -> ui.Color {
+    // Blended in linear light, where so little white shows more than it does in sRGB.
+    if is_light(v) { ui.Color.from_rgb(0x000000, if pressed { 0.12 } else { 0.06 }) }
+    else { ui.Color.from_rgb(0xffffff, if pressed { 0.032 } else { 0.018 }) }
+}
+
+/// A button's ground at rest, under the pointer, and pressed or reached with the keyboard.
+pub fn ghost<M>(v: ui.View<M>, base: ui.Style) -> ui.Style {
+    ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(veil(v, false)), pressed_bg: .Some(veil(v, true)), ..base }
+}
 
 pub const REGULAR: u8 = 16
 pub const MEDIUM: u8 = 17
@@ -12,40 +130,37 @@ pub const FONTS: [(u8, str); 5] = [
     (MONO, "fonts/IBMPlexMono-Regular.ttf"), (MONO_MEDIUM, "fonts/IBMPlexMono-Medium.ttf"),
 ]
 
-pub const WINDOW: u32 = 0x080808
-pub const PANEL: u32 = 0x161616
-pub const PANEL_EDGE: u32 = 0x282828
-pub const RAISED: u32 = 0x232323
-pub const RAISED_HOVER: u32 = 0x2b2b2b
-pub const EDGE: u32 = 0x2f2f2f
-pub const SELECTED: u32 = 0x212121
-pub const STRONG: u32 = 0xededed
-pub const TEXT: u32 = 0xfafafa
-pub const BODY: u32 = 0xaeaeae
-pub const MUTED: u32 = 0x808080
-pub const FAINT: u32 = 0x6a6a6a
-pub const ACCENT: u32 = 0xa2bcff
-pub const WARN: u32 = 0xffca76
-pub const WARN_EDGE: u32 = 0x89704b
-pub const DANGER: u32 = 0xf17471
-pub const ADD: u32 = 0x6bd586
-pub const ADD_BG: u32 = 0x14361d
-pub const DEL_BG: u32 = 0x461516
-pub const KEYWORD: u32 = 0xd5b6fa
-pub const TYPE: u32 = 0x6edada
-pub const FUNC: u32 = 0x9ac9ff
+/// A size of text with the line it sits on, in points.
+@derive(Copy, Eq) pub struct Type { size: f32, lh: f32, face: u8 = REGULAR, spacing: f32 = 0.0 }
 
-pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+/// Rune Kit's scale. Labels and metadata, then controls and names, then prose.
+pub const SMALL: Type = Type { size: 11.0, lh: 12.0, spacing: 0.05 }
+pub const SMALL_MEDIUM: Type = Type { size: 11.0, lh: 12.0, face: MEDIUM, spacing: 0.05 }
+pub const XSMALL: Type = Type { size: 12.0, lh: 18.0 }
+pub const XSMALL_MEDIUM: Type = Type { size: 12.0, lh: 18.0, face: MEDIUM }
+pub const UI: Type = Type { size: 13.0, lh: 20.0, spacing: -0.04 }
+pub const UI_MEDIUM: Type = Type { size: 13.0, lh: 20.0, face: MEDIUM, spacing: -0.04 }
+/// In a control's own box, where the line is closer.
+pub const UI_COMPACT: Type = Type { size: 13.0, lh: 16.0, spacing: -0.04 }
+pub const UI_STRONG: Type = Type { size: 13.0, lh: 20.0, face: SEMIBOLD, spacing: -0.04 }
+pub const PROSE: Type = Type { size: 14.0, lh: 21.0 }
+pub const PROSE_MEDIUM: Type = Type { size: 14.0, lh: 21.0, face: MEDIUM }
+/// Prose drawn as Markdown, with a little more air.
+pub const READING: Type = Type { size: 14.0, lh: 22.0 }
+pub const CODE: Type = Type { size: 12.0, lh: 18.0, face: MONO }
+pub const CODE_SMALL: Type = Type { size: 11.0, lh: 12.0, face: MONO }
 
-/// A text style: size, face, colour.
-pub fn txt<M>(mut v: ui.View<M>, size: f32, face: u8, rgb: u32) -> ui.StyleId {
-    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(ink(rgb)) })
+pub fn Type.font(t: Type) -> ui.Font { ui.Font { letter_spacing: t.spacing, ..ui.Font.sized(t.size, t.face) } }
+
+/// A text style.
+pub fn txt<M>(mut v: ui.View<M>, t: Type, role: Ink) -> ui.StyleId {
+    v.style(ui.Style { font: t.font(), color: .Some(ink(v, role)) })
 }
 
 /// Character widths added up. `View.measure_text` answers a new string with a guess and draws again
 /// once the host has measured it, three times at most, so nothing here may measure a string that
 /// depends on an earlier answer: every character and word is asked for in the first pass.
-fn letters<M>(mut v: ui.View<M>, s: str, font: ui.Font) -> f32 {
+pub fn letters<M>(mut v: ui.View<M>, s: str, font: ui.Font) -> f32 {
     let w: f32 = 0.0
     let i: u64 = 0
     while i < s.len() {
@@ -71,18 +186,17 @@ pub fn fit<M>(mut v: ui.View<M>, s: str, w: f32, font: ui.Font) -> str {
 }
 
 /// One line of text, cut to `w`.
-pub fn line<M>(mut v: ui.View<M>, key: str, s: str, w: f32, size: f32, face: u8, rgb: u32) {
-    let cut = fit(mut v, s, w, ui.Font.sized(size, face))
-    let st = txt(mut v, size, face, rgb)
+pub fn line<M>(mut v: ui.View<M>, key: str, s: str, w: f32, t: Type, role: Ink) {
+    let cut = fit(mut v, s, w, t.font())
+    let st = txt(mut v, t, role)
     v.text_box(key, cut, .Fixed(w), .Hug, st)
 }
 
 /// One line of text as wide as it is, up to `max`; returns its width.
-pub fn tag<M>(mut v: ui.View<M>, key: str, s: str, max: f32, size: f32, face: u8, rgb: u32) -> f32 {
-    let font = ui.Font.sized(size, face)
-    let cut = fit(mut v, s, max, font)
-    let w = std.f32.ceil(letters(mut v, cut, font)) + 1.0
-    let st = txt(mut v, size, face, rgb)
+pub fn tag<M>(mut v: ui.View<M>, key: str, s: str, max: f32, t: Type, role: Ink) -> f32 {
+    let cut = fit(mut v, s, max, t.font())
+    let w = std.f32.ceil(letters(mut v, cut, t.font())) + 1.0
+    let st = txt(mut v, t, role)
     v.text_box(key, cut, .Fixed(w), .Hug, st)
     w
 }

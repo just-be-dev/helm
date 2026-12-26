@@ -18,6 +18,7 @@ pub struct State {
     open: Vec<str> = []
     inspect: bool = true
     draft: str = ""
+    light: bool = false
     /// Rendering to a file: draw, settle, quit.
     snap: bool = false
 }
@@ -75,7 +76,7 @@ pub fn window(s: helm.State, mut v: ui.View<helm.Msg>) {
     if s.inspect { v.key(.Escape, ui.Mods {}, .Inspect(false)) }
     let side: f32 = 272.0
     let panel: f32 = if s.inspect { 420.0 } else { 8.0 }
-    v.row("window", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(WINDOW)) }) }) { mut v =>
+    v.row("window", ui.Box { h: .Fill, style: themed(mut v, s.light) }) { mut v =>
         sidebar(s, mut v, side)
         v.col("main", ui.Box { w: .Fixed(vp.w - side - panel), h: .Fill, pad: ui.Insets.xy(0.0, 8.0) }) { mut v => feed(s, mut v, vp.w - side - panel) }
         if s.inspect { thread(s, mut v, panel) }

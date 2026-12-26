@@ -1,0 +1,78 @@
+/// Scroll boxes that follow their end, and the divider between two panes. Blood UI has a command for
+/// neither, so [Tail] works on the scene itself, between turns of the app's loop.
+namespace helm.view
+
+/// A scroll box that stays at its end while its content grows, until the reader scrolls up; back at
+/// the end it follows again. The app's loop calls [follow] for each after every `Runner.next`.
+pub struct Tail {
+    id: ui.Id
+    /// Whether it follows. When this is false, offer a way back: `to_end`.
+    following: bool = true
+    /// How far it could scroll at the last turn.
+    priv most: f32 = 0.0
+    priv jump: bool = false
+}
+
+/// More than any content is high: the scene brings a scroll past the end back to the end once it has
+/// laid out, which is how a box goes to an end that isn't laid out yet.
+priv const FAR: f32 = 1.0e7
+
+pub fn Tail.of(id: ui.Id) -> Tail { Tail { id } }
+
+/// Goes to the end at the next turn, and follows it.
+pub fn Tail.to_end(mut t: Tail) { t.jump = true }
+
+/// Looks where the reader left the box, then sends it on. Returns whether `following` changed, for the
+/// app to draw again.
+pub fn Tail.turn<M>(mut t: Tail, mut w: ui.Scene<M>) -> bool {
+    let .Some(most) = end_of(w, t.id) else { return false }
+    let was = t.following
+    // Content that grew since the last look is no reason to say the reader left the end.
+    t.following = t.jump || w.scroll_of(t.id) + 1.0 >= std.num.min(t.most, most)
+    t.most = most
+    let relays = w.pending is .Rebuild { .. } | .Relayout
+    if t.following && (relays || w.scroll_of(t.id) + 0.5 < most) {
+        let _ = w.eph.scroll_by(t.id, FAR, if relays { FAR } else { most }, w.now_ns)
+        w.pending = w.pending.join(.Paint)
+    }
+    t.jump = false
+    t.following != was
+}
+
+/// [Tail.turn] on the window `win` of the app's loop.
+pub fn follow<W: std.Eq, M>(mut r: ui.app.Runner<W, M>, win: W, mut t: Tail) {
+    let .Some(ix) = r.find_slot(win) else { return }
+    let slot = r.take_slot(ix)
+    if move slot is .Some(s) {
+        let changed = t.turn(mut s.session.scene)
+        r.restore_slot(ix, move s)
+        if changed { r.invalidate(win) }
+    }
+}
+
+/// How far the scroll box `id` can scroll, as it was last laid out.
+fn end_of<M>(w: ui.Scene<M>, id: ui.Id) -> Option<f32> {
+    let i = w.slab.v.decl.find(id)?.to_u64()
+    if i >= w.slab.laid.target.len() { return .None }
+    let h = ui.engine.scroll_viewport_h(w.slab.v.decl, i, w.slab.laid.target[i])
+    .Some(std.num.max(0.0, ui.engine.content_h_laid(w.slab.v.decl, i, w.slab.laid.target) - h))
+}
+
+/// The line between two panes side by side. Dragging it, or the left and right arrows on it, sends
+/// where it should be in the window; the app keeps that within what the panes allow. `x` is where it is.
+pub fn divider<M>(mut v: ui.View<M>, key: str, name: str, x: f32, send: |f32| -> M) {
+    let id = v.scope_id().child(key)
+    let st = ui.Style { font: ui.Font.sized(0.0, REGULAR), pad: ui.Insets.zero(), bg: .Some(ui.Color.clear()), focus_for: id }
+    v.stack(key, ui.Box { w: .Fixed(8.0), h: .Fill, style: v.style(st) }) { mut v =>
+        let lit = v.is_hovered(id)
+        v.row("mark", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            v.rect("line", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(if lit { ink(v, EDGE_STRONG) } else { ui.Color.clear() }) }) })
+        }
+        v.decorative()
+    }
+    v.on_click(send(x))
+    v.describe(0, name)
+    v.on_drag(|e| if e.kind is .Start { .None } else { .Some(send(e.rect.x + e.dx)) })
+    v.on_key(.Left, ui.Mods {}, send(x - 16.0))
+    v.on_key(.Right, ui.Mods {}, send(x + 16.0))
+}

@@ -4,12 +4,35 @@ Package {
     entry: "helm.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.doc", source: .Blood }
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "md", source: .Blood }
         Dep { name: "syntax", source: .Blood }
         Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "svg", source: .Blood }
         Dep { name: "image", source: .Blood }
     ]
-    // No C of its own: for `std.os.Libc`.
-    ffi: Ffi {}
+    // No C of its own: for `std.os.Libc`, and the classes and selectors `mac/appkit.blood` sends to.
+    ffi: Ffi {
+        symbols: [
+            "NSApplication", "NSFilenamesPboardType", "NSMagnificationGestureRecognizer", "NSMenuItem",
+            "NSMutableArray", "NSString", "NSURL", "NSUserDefaults", "NSValue", "NSWorkspace",
+            "URLForApplicationToOpenURL:", "UTF8String", "accessibilityDisplayShouldReduceMotion",
+            "addGestureRecognizer:", "addItem:", "addObject:", "alloc", "array", "boolForKey:", "class",
+            "class_addMethod", "contentView", "count", "delegate", "draggingDestinationWindow", "draggingLocation",
+            "draggingPasteboard", "fileURLWithPath:", "frame", "helm_mac_drag_entered", "helm_mac_drop_wanted",
+            "helm_mac_dropped", "initWithTarget:action:", "initWithTitle:action:keyEquivalent:", "isActive",
+            "isEqualToString:", "isKindOfClass:", "itemArray", "itemWithTag:", "magnification", "mainMenu",
+            "objc_getAssociatedObject", "objc_setAssociatedObject", "objectAtIndex:", "objectForKey:", "openURL:",
+            "path", "pointValue", "propertyListForType:", "registerForDraggedTypes:", "removeObjectAtIndex:",
+            "separatorItem", "setAction:", "setCollectionBehavior:", "setDelegate:", "setKeyEquivalentModifierMask:",
+            "setMagnification:", "setTag:", "setTarget:", "sharedApplication", "sharedWorkspace",
+            "standardUserDefaults", "string", "stringWithUTF8String:", "submenu", "tag", "title", "valueWithPoint:",
+            "windows",
+        ]
+        macos: Link { frameworks: ["AppKit"] }
+    }
 }

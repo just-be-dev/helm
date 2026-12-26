@@ -1,0 +1,94 @@
+/// What Helm asks of the Mac that Blood's window doesn't do itself: its own menu bar items, files
+/// dropped on the window, pinches, and a handful of questions and errands. Two services, so the rest
+/// of the app never talks to AppKit:
+///
+/// - [Window]: what happens at the window. Call [Window.hook] once it is open, then take
+///   [Window.next] until it is empty after each turn of the app's loop; AppKit's own events wake it.
+/// - [System]: questions and errands, any time.
+///
+/// `mac/appkit.blood` has the layers that ask AppKit (`Window.AppKit`, `System.AppKit`); off the Mac
+/// they do nothing. `Window.Quiet` and `System.Quiet`, here, never ask, for tests and pictures.
+namespace helm.mac
+
+/// An item Helm adds to the menu bar.
+@derive(Copy, Eq, Show) pub enum Command { Reload, Expand, Annotate, Comment, Find, FindNext, FindPrevious }
+
+/// Where an item goes: one of the menus Blood puts up.
+@derive(Copy, Eq, Show) pub enum Menu { Edit, View }
+
+pub fn Menu.title(m: Menu) -> str { match m { .Edit => "Edit", .View => "View" } }
+
+/// One menu item. `ch` is its key in lower case; ⌘ always goes with it.
+pub struct Item { pub command: Command, pub menu: Menu, pub label: str, pub ch: str, pub shift: bool = false, pub option: bool = false }
+
+/// Helm's items, in their menus' order, with the words and keys of the Rust app (`app/src/main.rs`).
+pub const ITEMS: [Item; 7] = [
+    Item { command: .Reload, menu: .View, label: "Reload", ch: "r" }
+    Item { command: .Expand, menu: .View, label: "Expand", ch: "f", shift: true }
+    Item { command: .Annotate, menu: .View, label: "Annotate UI", ch: "a", shift: true }
+    Item { command: .Comment, menu: .Edit, label: "Comment", ch: "m", option: true }
+    Item { command: .Find, menu: .Edit, label: "Find…", ch: "f" }
+    Item { command: .FindNext, menu: .Edit, label: "Find Next", ch: "g" }
+    Item { command: .FindPrevious, menu: .Edit, label: "Find Previous", ch: "g", shift: true }
+]
+
+/// Binds every item's keys in the window too. Blood's host runs the View menu's keys itself but
+/// hands the Edit menu's to the app, and off the Mac there is no menu bar at all. A key the menu
+/// took never gets here, so nothing runs twice.
+pub fn bind<M: std.Clone>(mut v: ui.View<M>, send: |Command| -> M) {
+    for i in ITEMS { v.key(.Char { ch: i.ch.byte(0).to_u32() }, ui.Mods { cmd: true, shift: i.shift, opt: i.option }, send(i.command)) }
+}
+
+/// Something that happened at the window.
+@derive(Eq, Show) pub enum Event {
+    Menu(Command)
+    /// Files let go over the window: their paths, and where, in points from its top left.
+    Drop { paths: Vec<str>, x: f64, y: f64 }
+    /// Two fingers moved apart (above 0) or together since the last one: 0.1 is a tenth larger.
+    Pinch(f64)
+}
+
+pub service Window {
+    /// Adds the menu items and starts listening for drops and pinches on the window with this title.
+    /// False when there is no such window, or no Mac.
+    fn hook(title: str) -> bool
+    /// Greys a menu item out, or brings it back.
+    fn enable(command: Command, on: bool)
+    /// The oldest event not taken yet.
+    fn next() -> Option<Event>
+}
+
+pub service System {
+    /// Helm is the app in front.
+    fn active() -> bool
+    /// System Settings › Accessibility › Reduce motion. Blood doesn't ask: pass it on with
+    /// `scene.prefer(.Reduced)`.
+    fn reduce_motion() -> bool
+    /// System Settings › Sound › "Play user interface sound effects".
+    fn ui_sounds() -> bool
+    /// The app that opens this file by default ("/Applications/Rex.app"). The file has to exist: for
+    /// the terminal, ask with a `.command` file.
+    fn app_for(path: str) -> Option<str>
+    /// Opens a file or folder in its default app; true when macOS took it. For web addresses and
+    /// "show in Finder", `ui.desktop` has `open_url` and `reveal_file`.
+    fn open_file(path: str) -> bool
+    /// Puts the window with this title on every Space, still when the Spaces slide, out of the
+    /// window cycle, and not over another app's full screen: the needs-you visitors' window.
+    fn on_every_space(title: str) -> bool
+}
+
+pub layer Window.Quiet: Window {
+    fn hook(title: str) -> bool { false }
+    fn enable(command: Command, on: bool) {}
+    fn next() -> Option<Event> { .None }
+}
+
+/// The answers of a Mac on which nobody changed anything.
+pub layer System.Quiet: System {
+    fn active() -> bool { true }
+    fn reduce_motion() -> bool { false }
+    fn ui_sounds() -> bool { true }
+    fn app_for(path: str) -> Option<str> { .None }
+    fn open_file(path: str) -> bool { false }
+    fn on_every_space(title: str) -> bool { false }
+}

@@ -1,63 +1,171 @@
-/// The toolbar's icons as strokes on a 16-point canvas. Rune draws Helm's from SVG paths; Blood UI's
-/// `v.icon` names a system symbol or a file.
+/// Helm's icons: the paths its Rust modules and Rune Kit draw, as strokes on a canvas, so they look
+/// the same on every machine. (`v.icon` hands an SVG to the system, which only a Mac can draw.)
 namespace helm.view
 
-pub enum Glyph { Panel, Chat, Pencil, Reply, Down, Open, Fold, Close, Expand, Pause, Stop, Sort, Flag, Prompt, Fail, Right, Globe }
+@derive(Copy, Eq) pub enum Glyph {
+    Archive, ArrowRight, Branch, Chat, Check, CheckCircle, Close, Code, Collapse, Comment, Conversation, Copy, Dash, Doc, Down
+    Download, Expand, External, Fail, File, FileText, Flag, Fold, Folder, Free, Gear, Globe, Handover, Image, Left, Lock, Open
+    Panel, Pause, Pen, Pencil, Play, Plus, Prompt, Refresh, Remote, Reply, Right, Search, Send, Share, Sort, Sparkle, Star, Stop
+    Thread, Tool, Triangle, Up, Wheel
+}
 
-fn stroke(mut c: ui.canvas.Ctx, pts: [f32], k: f32, st: ui.canvas.StrokeStyle) {
-    let i: u64 = 0
-    while i + 3 < pts.len {
-        c.line(ui.canvas.Pt.new(pts[i] * k, pts[i + 1] * k), ui.canvas.Pt.new(pts[i + 2] * k, pts[i + 3] * k), st)
-        i += 2
+pub const ALL_GLYPHS: [Glyph; 55] = [
+    .Archive, .ArrowRight, .Branch, .Chat, .Check, .CheckCircle, .Close, .Code, .Collapse, .Comment, .Conversation, .Copy, .Dash, .Doc,
+    .Down, .Download, .Expand, .External, .Fail, .File, .FileText, .Flag, .Fold, .Folder, .Free, .Gear, .Globe, .Handover,
+    .Image, .Left, .Lock, .Open, .Panel, .Pause, .Pen, .Pencil, .Play, .Plus, .Prompt, .Refresh, .Remote, .Reply,
+    .Right, .Search, .Send, .Share, .Sort, .Sparkle, .Star, .Stop, .Thread, .Tool, .Triangle, .Up, .Wheel,
+]
+
+/// Paths on a square `view` points wide: `d` stroked `width` wide, `fill` filled.
+struct Icon { d: str = "", fill: str = "", width: f32 = 1.2, view: f32 = 16.0 }
+
+const PAGE: str = "M3.5 1.5H9.5L12.5 4.5V14.5H3.5V1.5ZM9.5 1.5V4.5H12.5"
+const LOCKED: str = "M5 7H11A1.5 1.5 0 0 1 12.5 8.5V12A1.5 1.5 0 0 1 11 13.5H5A1.5 1.5 0 0 1 3.5 12V8.5A1.5 1.5 0 0 1 5 7Z"
+const BUBBLE: str = "M3 4.5C3 3.67 3.67 3 4.5 3H11.5C12.33 3 13 3.67 13 4.5V9.5C13 10.33 12.33 11 11.5 11H7L4.5 13V11C3.67 11 3 10.33 3 9.5V4.5Z"
+
+fn icon(g: Glyph) -> Icon {
+    match g {
+        .Archive => Icon { d: "M2.5 5.5v8h11V5.5m-11 0H1.5V2.5h13v3h-1m-11 0h11m-7 2h3", width: 1.0 }
+        .ArrowRight => Icon { d: "M2.5 8H13.5M9 3.5L13.5 8L9 12.5", width: 1.0 }
+        .Branch => Icon { d: "M6.1 3.5A1.6 1.6 0 1 1 2.9 3.5A1.6 1.6 0 1 1 6.1 3.5M6.1 12.5A1.6 1.6 0 1 1 2.9 12.5A1.6 1.6 0 1 1 6.1 12.5M13.1 12.5A1.6 1.6 0 1 1 9.9 12.5A1.6 1.6 0 1 1 13.1 12.5M4.5 5.1V10.9M11.5 10.9V6.5C11.5 5.4 10.6 4.5 9.5 4.5H7.5M8.8 3.2L7.5 4.5L8.8 5.8" }
+        .Chat => Icon { d: BUBBLE }
+        .Check => Icon { d: "M3.53564 8.17857L6.39279 11.75L12.4642 4.25", width: 1.0 }
+        .CheckCircle => Icon { d: "M14.5 8A6.5 6.5 0 1 1 1.5 8A6.5 6.5 0 1 1 14.5 8M5.25 8.25L7.25 10.5L11 5.75", width: 1.0 }
+        .Close => Icon { d: "M4.5 11.5L11.5 4.5M4.5 4.5L11.5 11.5", width: 1.0 }
+        .Code => Icon { d: "${PAGE}M7 8L5.5 9.75L7 11.5M9 8L10.5 9.75L9 11.5", width: 1.0 }
+        .Collapse => Icon { d: "M12.5 6.5H9.5V3.5M9.5 6.5L13 3M3.5 9.5H6.5V12.5M6.5 9.5L3 13" }
+        .Comment => Icon { d: BUBBLE }
+        .Conversation => Icon { d: "${BUBBLE}M5.5 6H10.5M5.5 8.25H9" }
+        .Copy => Icon { d: "M9.5 3.5V1.5H1.5v9h3M6.5 14.5V5.5h8v9H6.5Z", width: 1.0 }
+        .Dash => Icon { d: "M4 8H12", width: 0.8 }
+        .Doc => Icon { d: "M9.5 2.5H4.5C4.22 2.5 4 2.72 4 3V13C4 13.28 4.22 13.5 4.5 13.5H11.5C11.78 13.5 12 13.28 12 13V5L9.5 2.5ZM9.5 2.5V5H12M6 8.5H10M6 11H10" }
+        .Down => Icon { d: "M5 6.5L8 9.5L11 6.5", width: 1.0 }
+        .Download => Icon { d: "M8 2.5V10M4.75 6.75L8 10L11.25 6.75M2.5 10.5V12.5C2.5 13.05 2.95 13.5 3.5 13.5H12.5C13.05 13.5 13.5 13.05 13.5 12.5V10.5" }
+        .Expand => Icon { d: "M9.5 3.5H12.5V6.5M12.5 3.5L9 7M6.5 12.5H3.5V9.5M3.5 12.5L7 9" }
+        .External => Icon { d: "M6.5 3H3.5C3.22 3 3 3.22 3 3.5V12.5C3 12.78 3.22 13 3.5 13H12.5C12.78 13 13 12.78 13 12.5V9.5M9.5 3H13V6.5M13 3L7.5 8.5" }
+        .Fail => Icon { d: "M14.5 8A6.5 6.5 0 1 1 1.5 8A6.5 6.5 0 1 1 14.5 8M6 6L10 10M10 6L6 10", width: 1.0 }
+        .File => Icon { d: PAGE, width: 1.0 }
+        .FileText => Icon { d: "${PAGE}M5.5 8.5H10.5M5.5 10.5H10.5M5.5 12.5H8.5", width: 1.0 }
+        .Flag => Icon { d: "M4 13.5V3M4 3.5H12L10.2 6.2L12 9H4" }
+        .Fold => Icon { d: "M5.5 2.5L8 5L10.5 2.5M5.5 13.5L8 11L10.5 13.5M3 8H13" }
+        .Folder => Icon { d: "M2.5 4.5C2.5 3.95 2.95 3.5 3.5 3.5H6.3L7.8 5H12.5C13.05 5 13.5 5.45 13.5 6V11.5C13.5 12.05 13.05 12.5 12.5 12.5H3.5C2.95 12.5 2.5 12.05 2.5 11.5Z" }
+        .Free => Icon { d: "${LOCKED}M5.5 7V5.5C5.5 4.12 6.62 3 8 3S10.5 4.12 10.5 5.5" }
+        .Gear => Icon { d: "M1.5 11V5L8 1 14.5 5V11L8 15 1.5 11ZM10.5 8A2.5 2.5 0 1 1 5.5 8A2.5 2.5 0 1 1 10.5 8", width: 1.0 }
+        .Globe => Icon { d: "M13.5 8A5.5 5.5 0 1 1 2.5 8A5.5 5.5 0 1 1 13.5 8M2.5 8H13.5M8 2.5C9.6 4 10.3 6 10.3 8S9.6 12 8 13.5C6.4 12 5.7 10 5.7 8S6.4 4 8 2.5Z" }
+        .Handover => Icon { d: "M2.5 5.5H12.5M10 3L12.5 5.5L10 8M13.5 10.5H3.5M6 8L3.5 10.5L6 13" }
+        .Image => Icon { d: "${PAGE}M3.5 12.5L6.5 9.5L8 11L9.5 9.5L12.5 12.5", fill: "M7.5 7.5A1 1 0 1 1 5.5 7.5A1 1 0 1 1 7.5 7.5Z", width: 1.0 }
+        .Left => Icon { d: "M8.5 5L5.5 8L8.5 11M11.5 5L8.5 8L11.5 11", width: 1.0 }
+        .Lock => Icon { d: "${LOCKED}M5.5 7V5.5C5.5 4.12 6.62 3 8 3S10.5 4.12 10.5 5.5V7" }
+        .Open => Icon { d: "M9 3H13V7M13 3L7.5 8.5M11.5 9.5V12C11.5 12.55 11.05 13 10.5 13H4C3.45 13 3 12.55 3 12V5.5C3 4.95 3.45 4.5 4 4.5H6.5" }
+        .Panel => Icon { d: "M2 2H18V18H2V2ZM7.86667 2V18", width: 1.0, view: 20.0 }
+        .Pause => Icon { d: "M5.75 5V11M10.25 5V11", width: 2.5 }
+        .Pen => Icon { d: "M10.5 3.5L12.5 5.5L6 12H4V10L10.5 3.5ZM9 13H12.5" }
+        .Pencil => Icon { d: "M10.8 2.7a1.5 1.5 0 0 1 2.1 2.1L5.4 12.3 2.5 13.1l.8-2.9zM9.6 3.9l2.5 2.5" }
+        .Play => Icon { fill: "M5 3.9v8.2c0 .6.65.95 1.15.63l6.3-4.1a.75.75 0 0 0 0-1.26l-6.3-4.1C5.65 2.95 5 3.3 5 3.9Z" }
+        .Plus => Icon { d: "M8 3.5V12.5M3.5 8H12.5" }
+        .Prompt => Icon { d: "M3.5 5L7 8L3.5 11M8.5 11.5H12.5", width: 1.3 }
+        .Refresh => Icon { d: "M12.46 9.62A4.75 4.75 0 1 1 11.36 4.64M11.9 2.3V5H9.2" }
+        .Remote => Icon { d: "M3.5 3H12.5A1.5 1.5 0 0 1 14 4.5V9.5A1.5 1.5 0 0 1 12.5 11H3.5A1.5 1.5 0 0 1 2 9.5V4.5A1.5 1.5 0 0 1 3.5 3ZM5.5 13.5H10.5M8 11V13.5" }
+        .Reply => Icon { d: "M6.5 4L3 7.5L6.5 11M3.5 7.5H9.5C11.43 7.5 13 9.07 13 11V12" }
+        .Right => Icon { fill: "M6 4L10 8L6 12V4Z" }
+        .Search => Icon { d: "M11.5 7A4.5 4.5 0 1 1 2.5 7A4.5 4.5 0 1 1 11.5 7M13.5 13.5L10.5 10.5", width: 1.0 }
+        .Send => Icon { d: "M13 3L7 9M13 3L9 13L7 9L3 7L13 3Z" }
+        .Share => Icon { d: "M5.5 6H4.5C3.95 6 3.5 6.45 3.5 7V12.5C3.5 13.05 3.95 13.5 4.5 13.5H11.5C12.05 13.5 12.5 13.05 12.5 12.5V7C12.5 6.45 12.05 6 11.5 6H10.5M8 9.5V2.5M5.75 4.5L8 2.25L10.25 4.5" }
+        .Sort => Icon { d: "M4 5H12M5.5 8H10.5M7 11H9", width: 1.3 }
+        .Sparkle => Icon { d: "M8 1.5Q10 6 14.5 8Q10 10 8 14.5Q6 10 1.5 8Q6 6 8 1.5Z", width: 1.0 }
+        .Star => Icon { fill: "M8 2.1L9.7 6.25L14.18 6.59L10.76 9.5L11.82 13.86L8 11.5L4.18 13.86L5.24 9.5L1.82 6.59L6.3 6.25Z" }
+        .Stop => Icon { fill: "M6 4.5H10A1.5 1.5 0 0 1 11.5 6V10A1.5 1.5 0 0 1 10 11.5H6A1.5 1.5 0 0 1 4.5 10V6A1.5 1.5 0 0 1 6 4.5Z" }
+        .Thread => Icon { d: "M8.2 6A2.2 2.2 0 1 1 3.8 6A2.2 2.2 0 1 1 8.2 6M2.5 12.5C2.8 10.6 4.2 9.5 6 9.5C7.8 9.5 9.2 10.6 9.5 12.5M10.5 4.2A2 2 0 0 1 10.5 8M11.5 9.6C12.6 10 13.3 10.9 13.5 12.5" }
+        .Tool => Icon { d: "M9.8 3.2A3 3 0 0 0 6 7L2.8 10.2A1.3 1.3 0 0 0 4.6 12L7.8 8.8A3 3 0 0 0 12.6 6.2L10.8 8L9.2 7.6L8.8 6L10.6 4.2A3 3 0 0 0 9.8 3.2Z", width: 1.1 }
+        .Triangle => Icon { fill: "M6.75 10.62C6.42 10.82 6 10.58 6 10.19V5.81C6 5.42 6.42 5.18 6.75 5.38L10.51 7.57C10.84 7.76 10.84 8.24 10.51 8.43L6.75 10.62Z" }
+        .Up => Icon { d: "M11 9.5L8 6.5L5 9.5", width: 1.0 }
+        .Wheel => Icon { d: "M12.5 8A4.5 4.5 0 1 1 3.5 8A4.5 4.5 0 1 1 12.5 8M8 1.5V3.5M8 12.5V14.5M1.5 8H3.5M12.5 8H14.5M3.4 3.4L4.8 4.8M11.2 11.2L12.6 12.6M3.4 12.6L4.8 11.2M11.2 4.8L12.6 3.4", fill: "M9.3 8A1.3 1.3 0 1 1 6.7 8A1.3 1.3 0 1 1 9.3 8Z" }
     }
 }
 
-pub fn glyph<M>(mut v: ui.View<M>, key: str, g: Glyph, size: f32, rgb: u32) {
-    let k = size / 16.0
-    let st = ui.canvas.StrokeStyle { width: 1.2 * k, ink: ink(rgb), caps: ui.CAP_ROUND }
-    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
-        match g {
-            .Panel => { stroke(mut c, [2.5, 3.0, 13.5, 3.0, 13.5, 13.0, 2.5, 13.0, 2.5, 3.0], k, st); stroke(mut c, [6.2, 3.0, 6.2, 13.0], k, st) }
-            .Chat => stroke(mut c, [3.0, 3.0, 13.0, 3.0, 13.0, 11.0, 7.0, 11.0, 4.5, 13.0, 4.5, 11.0, 3.0, 11.0, 3.0, 3.0], k, st)
-            .Pencil => stroke(mut c, [3.0, 13.0, 3.6, 10.2, 11.0, 2.8, 13.2, 5.0, 5.8, 12.4, 3.0, 13.0], k, st)
-            .Reply => { stroke(mut c, [6.0, 4.0, 2.5, 7.0, 6.0, 10.0], k, st); stroke(mut c, [2.5, 7.0, 10.0, 7.0, 13.0, 9.0, 13.0, 12.5], k, st) }
-            .Down => stroke(mut c, [4.5, 6.5, 8.0, 10.0, 11.5, 6.5], k, st)
-            .Right => stroke(mut c, [6.5, 4.5, 10.0, 8.0, 6.5, 11.5], k, st)
-            .Open => { stroke(mut c, [7.0, 4.0, 3.0, 4.0, 3.0, 13.0, 12.0, 13.0, 12.0, 9.0], k, st); stroke(mut c, [9.5, 2.5, 13.5, 2.5, 13.5, 6.5], k, st); stroke(mut c, [13.5, 2.5, 7.5, 8.5], k, st) }
-            .Fold => { stroke(mut c, [2.5, 8.0, 13.5, 8.0], k, st); stroke(mut c, [5.5, 2.5, 8.0, 5.0, 10.5, 2.5], k, st); stroke(mut c, [5.5, 13.5, 8.0, 11.0, 10.5, 13.5], k, st) }
-            .Close => { stroke(mut c, [3.5, 3.5, 12.5, 12.5], k, st); stroke(mut c, [12.5, 3.5, 3.5, 12.5], k, st) }
-            .Expand => { stroke(mut c, [9.5, 2.5, 13.5, 2.5, 13.5, 6.5], k, st); stroke(mut c, [13.5, 2.5, 9.5, 6.5], k, st); stroke(mut c, [2.5, 9.5, 2.5, 13.5, 6.5, 13.5], k, st); stroke(mut c, [2.5, 13.5, 6.5, 9.5], k, st) }
-            .Pause => { let b = ui.canvas.StrokeStyle { width: 2.2 * k, ..st }; stroke(mut c, [5.5, 4.0, 5.5, 12.0], k, b); stroke(mut c, [10.5, 4.0, 10.5, 12.0], k, b) }
-            .Stop => { let b = ui.canvas.StrokeStyle { width: 7.0 * k, caps: 0, ..st }; stroke(mut c, [4.5, 8.0, 11.5, 8.0], k, b) }
-            .Sort => { stroke(mut c, [3.0, 5.0, 13.0, 5.0], k, st); stroke(mut c, [5.0, 8.0, 11.0, 8.0], k, st); stroke(mut c, [7.0, 11.0, 9.0, 11.0], k, st) }
-            .Flag => { let b = ui.canvas.StrokeStyle { width: 6.0 * k, caps: 0, ..st }; stroke(mut c, [4.0, 6.0, 13.0, 6.0], k, b); stroke(mut c, [4.0, 3.0, 4.0, 13.5], k, st) }
-            .Prompt => { stroke(mut c, [2.5, 4.5, 6.0, 8.0, 2.5, 11.5], k, st); stroke(mut c, [8.0, 12.0, 13.5, 12.0], k, st) }
-            .Fail => { c.arc(ui.canvas.Pt.new(8.0 * k, 8.0 * k), 6.0 * k, 0.0, 6.283, st); stroke(mut c, [6.0, 6.0, 10.0, 10.0], k, st); stroke(mut c, [10.0, 6.0, 6.0, 10.0], k, st) }
-            .Globe => { c.arc(ui.canvas.Pt.new(8.0 * k, 8.0 * k), 5.5 * k, 0.0, 6.283, st); stroke(mut c, [2.5, 8.0, 13.5, 8.0], k, st); stroke(mut c, [8.0, 2.5, 8.0, 13.5], k, st) }
+fn path(d: str) -> svg.PathBuf {
+    let out = svg.path_buf_new(16)
+    svg.parse_path_d(d, svg.Span { start: 0, end: d.len() }, mut out)
+    out
+}
+
+fn at(x: f64, y: f64, k: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x.to_f32() * k, y.to_f32() * k) }
+
+fn strokes(mut c: ui.canvas.Ctx, d: str, k: f32, st: ui.canvas.StrokeStyle) {
+    let (from, pen) = (at(0.0, 0.0, k), at(0.0, 0.0, k))
+    for cmd in path(d).cmds {
+        let next = match cmd {
+            .Move { x, y } => { from = at(x, y, k); from }
+            .Line { x, y } => { let p = at(x, y, k); c.line(pen, p, st); p }
+            .Quad { cx, cy, x, y } => { let p = at(x, y, k); c.quad_bezier(pen, at(cx, cy, k), p, st); p }
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => { let p = at(x, y, k); c.cubic_bezier(pen, at(c1x, c1y, k), at(c2x, c2y, k), p, st); p }
+            .Close => { if pen != from { c.line(pen, from, st) }; from }
+        }
+        pen = next
+    }
+}
+
+/// One closed shape that its middle can see all of, as triangles round that middle. The thin stroke
+/// smooths the edge, which triangles on Linux don't do themselves.
+fn filled(mut c: ui.canvas.Ctx, d: str, k: f32, tint: ui.Color) {
+    let pts: Vec<ui.canvas.Pt> = []
+    for cmd in path(d).cmds {
+        match cmd {
+            .Move { x, y } | .Line { x, y } | .Quad { x, y, .. } => pts.push(at(x, y, k))
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => {
+                let a = pts[pts.len() - 1]
+                for i in 1..=4u64 {
+                    let t = i.to_f32() / 4.0
+                    let (u, p, q, b) = (1.0 - t, at(c1x, c1y, k), at(c2x, c2y, k), at(x, y, k))
+                    let (e, f, g, h) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+                    pts.push(ui.canvas.Pt.new(e * a.x + f * p.x + g * q.x + h * b.x, e * a.y + f * p.y + g * q.y + h * b.y))
+                }
+            }
+            .Close => {}
         }
     }
+    let n = pts.len()
+    if n < 3 { return }
+    let (x, y): (f32, f32) = (0.0, 0.0)
+    for p in pts { x += p.x; y += p.y }
+    let mid = ui.canvas.Pt.new(x / n.to_f32(), y / n.to_f32())
+    for i in 0..n { c.tri_solid(mid, pts[i], pts[(i + 1) % n], tint, 0) }
+    strokes(mut c, d, k, ui.canvas.StrokeStyle { width: 0.5, ink: tint, caps: ui.CAP_ROUND })
+}
+
+/// Draws `g` in a canvas, `size` points wide.
+fn draw_icon(mut c: ui.canvas.Ctx, g: Glyph, size: f32, tint: ui.Color) {
+    let i = icon(g)
+    let k = size / i.view
+    if !i.fill.is_empty() { filled(mut c, i.fill, k, tint) }
+    if !i.d.is_empty() { strokes(mut c, i.d, k, ui.canvas.StrokeStyle { width: i.width * k, ink: tint, caps: ui.CAP_ROUND }) }
+}
+
+pub fn glyph<M>(mut v: ui.View<M>, key: str, g: Glyph, size: f32, role: Ink) {
+    let tint = ink(v, role)
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c => draw_icon(mut c, g, size, tint) }
     v.decorative()
 }
 
-/// The dotted square Helm shows while something works.
+/// The dotted square Helm shows while something works, a light going over it. The host moves the
+/// light, so nothing is drawn again; it stands still with Reduce Motion.
 pub fn working<M>(mut v: ui.View<M>, key: str, size: f32) {
     let step = size / 5.0
-    v.canvas(key, ui.Size { w: size, h: size }) { mut c, t =>
-        let phase = (t.ns / 120000000) % 5
+    let (on, off, stay) = (ink(v, BUSY), ink(v, BUSY_OFF), still(v))
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
         for j in 0..5u64 {
-            for i in 0..5u64 {
-                let on = (i + j + 5 - phase) % 5 < 2
-                let y = (j.to_f32() + 0.5) * step
-                let x = i.to_f32() * step
-                c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + step * 0.5, y), ui.canvas.StrokeStyle { width: step * 0.5, ink: ink(if on { 0x909090 } else { 0x3c3c3c }) })
-            }
+            let y = (j.to_f32() + 0.5) * step
+            let (a, b) = (ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(size, y))
+            let dots = ui.canvas.StrokeStyle { width: step * 0.5, ink: off, dash_period: step, dash_duty: 0.5 }
+            c.line(a, b, dots)
+            c.line(a, b, ui.canvas.StrokeStyle { ink: on, s0: 0.2, s1: 0.6, drift: if stay { .Still } else { .Slide { period_ns: 900_000_000 } }, ..dots })
         }
     }
     v.decorative()
 }
 
-fn dot<M>(mut v: ui.View<M>, key: str, rgb: u32) {
-    v.rect(key, ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(ui.Style { radius: 3.5, bg: .Some(ink(rgb)) }) })
+pub fn dot<M>(mut v: ui.View<M>, key: str, role: Ink) {
+    v.rect(key, ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(ui.Style { radius: 3.5, bg: .Some(ink(v, role)) }) })
 }
 
 /// A 16x16 pixel avatar, one painted rectangle per run of a colour.
@@ -67,7 +175,7 @@ pub fn avatar<M>(mut v: ui.View<M>, key: str, name: str, size: f32) {
     v.stack(key, ui.Box.fixed(size, size)) { mut v =>
         for r in runs {
             let _ = v.paint_rect(ui.PaintRect {
-                at: ui.Rect.new(r.x.to_f32() * k, r.y.to_f32() * k, r.n.to_f32() * k, k), fill: ink(r.rgb)
+                at: ui.Rect.new(r.x.to_f32() * k, r.y.to_f32() * k, r.n.to_f32() * k, k), fill: ui.Color.from_rgb(r.rgb, 1.0)
             })
         }
         v.decorative()
