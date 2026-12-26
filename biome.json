@@ -9,8 +9,8 @@
 			"!node_modules",
 			"!**/*.md",
 			"!docs/protocol.schema.json",
-			"!**/thread-life.js",
-			"!**/restart.js"
+			"!**/*.telos.js",
+			"!**/*.telos.d.ts"
 		]
 	},
 	"formatter": { "enabled": true, "indentStyle": "tab", "lineWidth": 120 },

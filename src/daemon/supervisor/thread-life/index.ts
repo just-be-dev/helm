@@ -1,12 +1,20 @@
 /**
  * The rules for pausing, resuming and restarting threads (docs/DESIGN.md "Pause", "Restarts") are
- * written in Telos, in `thread-life.telos`. `thread-life.js` is that file compiled (`mise run
+ * written in Telos, in `thread-life.telos`. `thread-life.telos.js` is that file compiled (`mise run
  * rules:build`). This module turns a thread's record into the phase the rules work on and back, and
  * gives what they ask for to a `LifeHost`.
  */
 
 import type { PauseReason, Thread, ThreadPause, ThreadState } from "../../../protocol/model.ts";
-import program, { type Handlers, RecordValue, UNIT, Variant } from "./thread-life.js";
+import program, {
+	type Entries,
+	type Thread as Facts,
+	type Phase,
+	type Reason,
+	RecordValue,
+	UNIT,
+	Variant,
+} from "./thread-life.telos.js";
 
 export type ThreadPatch = Partial<Pick<Thread, "state" | "pause" | "pausedForRestart">>;
 
@@ -33,48 +41,52 @@ const REST = {
 };
 export type RestState = keyof typeof REST;
 
-function keyOf<T extends Record<string, Variant>>(table: T, value: unknown): keyof T {
-	const { tag } = value as Variant;
+type Handlers = Entries["pause"]["handlers"];
+type AnyHandlers = Record<string, Record<string, (...args: readonly unknown[]) => unknown>>;
+
+function keyOf<T extends Record<string, Variant>>(table: T, { tag }: T[keyof T]): keyof T {
 	for (const key in table) if (table[key]?.tag === tag) return key;
 	throw new Error(`thread-life: unknown ${tag}`);
 }
 
 const isRest = (state: ThreadState): state is RestState => Object.hasOwn(REST, state);
 
-function phaseOf(thread: Thread): Variant {
-	const phase = (tag: string, ...fields: unknown[]) => new Variant("Phase", tag, fields);
-	if (thread.state === "archived") return phase("Archived");
+function phaseOf(thread: Thread): Phase {
+	if (thread.state === "archived") return new Variant("Phase", "Archived");
 	if (thread.pause) {
 		const { reason, since, midRun } = thread.pause;
-		if (thread.state !== "paused") return phase("Pausing", REASON[reason], since);
-		return phase("Paused", REASON[reason], since, new Variant("Left", midRun ? "MidRun" : "AtRest"));
+		if (thread.state !== "paused") return new Variant("Phase", "Pausing", [REASON[reason], since]);
+		const left = midRun ? new Variant("Left", "MidRun") : new Variant("Left", "AtRest");
+		return new Variant("Phase", "Paused", [REASON[reason], since, left]);
 	}
-	if (thread.pausedForRestart) return phase("Drained");
-	if (thread.state === "running") return phase("Running");
-	return phase("Resting", REST[isRest(thread.state) ? thread.state : "idle"]);
+	if (thread.pausedForRestart) return new Variant("Phase", "Drained");
+	if (thread.state === "running") return new Variant("Phase", "Running");
+	return new Variant("Phase", "Resting", [REST[isRest(thread.state) ? thread.state : "idle"]]);
 }
 
-function patchOf(phase: Variant): ThreadPatch {
-	const [first, since, left] = phase.fields;
-	const pause = (): ThreadPause => ({ reason: keyOf(REASON, first), since: since as string });
+const pauseOf = (by: Reason, since: string): ThreadPause => ({ reason: keyOf(REASON, by), since });
+
+function patchOf(phase: Phase): ThreadPatch {
 	switch (phase.tag) {
 		case "Resting":
-			return { state: keyOf(REST, first), pause: undefined, pausedForRestart: undefined };
+			return { state: keyOf(REST, phase.fields[0]), pause: undefined, pausedForRestart: undefined };
 		case "Running":
 			return { pause: undefined };
 		case "Pausing":
-			return { pause: pause() };
-		case "Paused":
-			return {
-				state: "paused",
-				pause: (left as Variant).tag === "MidRun" ? { ...pause(), midRun: true } : pause(),
-			};
-		default:
+			return { pause: pauseOf(...phase.fields) };
+		case "Paused": {
+			const [by, since, left] = phase.fields;
+			const pause = pauseOf(by, since);
+			return { state: "paused", pause: left.tag === "MidRun" ? { ...pause, midRun: true } : pause };
+		}
+		case "Drained":
+		case "Archived":
 			throw new Error(`thread-life: helmd has no way to save ${phase.tag}`);
 	}
 }
 
-const factsOf = (thread: Thread) => new RecordValue({ held: Boolean(thread.heldBy), asked: Boolean(thread.needs) });
+const factsOf = (thread: Thread): Facts =>
+	new RecordValue({ held: Boolean(thread.heldBy), asked: Boolean(thread.needs) });
 
 /** Telos's `Unit` is a value of its own, which `undefined` isn't. */
 const unit = (answer: void | Promise<void>) => (answer instanceof Promise ? answer.then(() => UNIT) : UNIT);
@@ -85,13 +97,13 @@ function handlers(host: LifeHost): Handlers {
 		return f;
 	};
 	return {
-		Record: { Save: (phase: Variant) => unit(host.save(patchOf(phase))) },
+		Record: { Save: (phase) => unit(host.save(patchOf(phase))) },
 		Pi: {
 			TakeQueue: () => unit(need("takeQueue", host.takeQueue)()),
 			Abort: () => unit(need("abort", host.abort)()),
 			AbortAfterCompaction: () => unit(need("abortAfterCompaction", host.abortAfterCompaction)()),
 		},
-		Inbox: { Continue: (by: Variant) => unit(need("continueRun", host.continueRun)(keyOf(REASON, by))) },
+		Inbox: { Continue: (by) => unit(need("continueRun", host.continueRun)(keyOf(REASON, by))) },
 		Slots: { Leave: () => unit(need("leaveSlots", host.leaveSlots)()) },
 		Clock: { Now: () => host.now() },
 	};
@@ -101,17 +113,23 @@ function handlers(host: LifeHost): Handlers {
  * Run a rule. Everything up to the first promise from the host happens before this returns, so a
  * pause is saved at once, and a rule that asks for nothing slow answers right away.
  */
-function run(entry: string, args: unknown[], host: LifeHost): unknown {
+function run<Name extends "pause" | "resume" | "stop" | "stop_now" | "cut_short" | "finished" | "lost">(
+	entry: Name,
+	args: Entries[Name]["args"],
+	host: LifeHost,
+): Entries[Name]["result"] | Promise<Entries[Name]["result"]> {
+	type Result = Entries[Name]["result"];
 	const table = handlers(host);
 	const id = program.start(entry, args, { capabilities: Object.keys(table) });
 	const execution = program.execution(id);
 	const drop = () => program.request("drop_execution", { execution: id });
-	const go = (): unknown => {
+	const go = (): Result | Promise<Result> => {
 		for (;;) {
 			const step = execution.step();
 			if (step.status === "done") return step.value;
-			const { effect, op, args: given } = step.request;
-			const answer = table[effect]?.[op]?.(...(given as never[]));
+			if (step.status !== "suspended") throw new Error(`thread-life: the run is ${step.status}`);
+			const { effect, op, args: given } = step.request as { effect: string; op: string; args: readonly unknown[] };
+			const answer = (table as unknown as AnyHandlers)[effect]?.[op]?.(...given);
 			if (answer instanceof Promise)
 				return answer.then((value) => {
 					execution.complete(step.token, value);
@@ -120,7 +138,7 @@ function run(entry: string, args: unknown[], host: LifeHost): unknown {
 			execution.complete(step.token, answer);
 		}
 	};
-	let result: unknown;
+	let result: Result | Promise<Result>;
 	try {
 		result = go();
 	} catch (error) {
@@ -134,7 +152,7 @@ function run(entry: string, args: unknown[], host: LifeHost): unknown {
 
 /** Pause a thread. Resolves to whether it's paused now, or on its way there. */
 export async function pause(thread: Thread, by: PauseReason, host: LifeHost): Promise<boolean> {
-	return (await run("pause", [phaseOf(thread), factsOf(thread), REASON[by]], host)) as boolean;
+	return await run("pause", [phaseOf(thread), factsOf(thread), REASON[by]], host);
 }
 
 /** Resume a paused thread. A restart resumes only what it paused. Returns whether a pause was lifted. */
@@ -149,7 +167,7 @@ export function stop(thread: Thread, host: LifeHost): void {
 
 /** A restart is done waiting for the run's step boundary. Resolves to whether the run was aborted. */
 export async function stopNow(thread: Thread, compacting: boolean, host: LifeHost): Promise<boolean> {
-	return (await run("stop_now", [phaseOf(thread), factsOf(thread), compacting], host)) as boolean;
+	return await run("stop_now", [phaseOf(thread), factsOf(thread), compacting], host);
 }
 
 /** The run ended because of a pause. */
@@ -171,8 +189,8 @@ export type Recovery = { action: "tellAgent" } | { action: "wake" | "giveUp"; ti
 
 /** What to do about a thread that helmd lost: `times` starts in a row woke it already, and `most` are allowed. */
 export function recover(role: Thread["role"], times: number, most: number): Recovery {
-	const who = new Variant("Role", role === "agent" ? "Agent" : "Worker");
-	const { tag, fields } = program.call("recover", who, BigInt(times), BigInt(most)) as Variant;
-	if (tag === "TellAgent") return { action: "tellAgent" };
-	return { action: tag === "Wake" ? "wake" : "giveUp", times: Number(fields[0]) };
+	const who = role === "agent" ? new Variant("Role", "Agent") : new Variant("Role", "Worker");
+	const recovery = program.call("recover", who, BigInt(times), BigInt(most));
+	if (recovery.tag === "TellAgent") return { action: "tellAgent" };
+	return { action: recovery.tag === "Wake" ? "wake" : "giveUp", times: Number(recovery.fields[0]) };
 }

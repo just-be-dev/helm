@@ -114,7 +114,7 @@ description = "Typecheck the browser extension (DOM + chrome types) and build it
 run = ["tsc -p browser/tsconfig.json", "node scripts/browser-build.ts --out \"${TMPDIR:-/tmp}/helm-browser-check\""]
 
 [tasks."rules:build"]
-description = "Compile helmd's rules in Telos (thread-life.telos and restart.telos under src/daemon) to the JavaScript helmd runs; needs `telos` on PATH (or $TELOS)"
+description = "Compile helmd's rules in Telos (thread-life.telos and restart.telos under src/daemon) to the JavaScript helmd runs, with its types; needs `telos` on PATH (or $TELOS)"
 run = '''
 for rules in src/daemon/supervisor/thread-life/thread-life src/daemon/restart/restart; do
   (cd "$(dirname "$rules")" && "${TELOS:-telos}" compile --js "$(basename "$rules").telos") || exit 1
@@ -122,13 +122,17 @@ done
 '''
 
 [tasks."rules:check"]
-description = "Test helmd's rules in Telos, and fail when their compiled JavaScript is stale; needs `telos` on PATH (or $TELOS)"
+description = "Test helmd's rules in Telos, and fail when their compiled JavaScript or its types are stale; needs `telos` on PATH (or $TELOS)"
 run = '''
 telos="${TELOS:-telos}"
+fresh=$(mktemp -d) || exit 1
+trap 'rm -r "$fresh"' EXIT
 for rules in src/daemon/supervisor/thread-life/thread-life src/daemon/restart/restart; do
   "$telos" test "$(dirname "$rules")" || exit 1
   "$telos" fmt --check "$rules.telos" "${rules}_test.telos" || exit 1
-  (cd "$(dirname "$rules")" && "$telos" compile --js --out - "$(basename "$rules").telos") | cmp - "$rules.js" || exit 1
+  name=$(basename "$rules").telos
+  (cd "$(dirname "$rules")" && "$telos" compile --js --out "$fresh/$name.js" "$name") || exit 1
+  cmp "$fresh/$name.js" "$rules.telos.js" && cmp "$fresh/$name.d.ts" "$rules.telos.d.ts" || exit 1
 done
 '''
 
@@ -147,7 +151,7 @@ run = "node scripts/protocol-fixtures.ts"
 
 [tasks.build]
 description = "Emit dist/ (JS + .d.ts) for npm distribution; not needed to run from a checkout"
-run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/agent/templates dist/extension/agent/ && cp -R src/cli/templates dist/cli/ && cp src/daemon/supervisor/thread-life/thread-life.js dist/daemon/supervisor/thread-life/ && cp src/daemon/restart/restart.js dist/daemon/restart/"
+run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/agent/templates dist/extension/agent/ && cp -R src/cli/templates dist/cli/ && cp src/daemon/supervisor/thread-life/thread-life.telos.js src/daemon/supervisor/thread-life/thread-life.telos.d.ts dist/daemon/supervisor/thread-life/ && cp src/daemon/restart/restart.telos.js src/daemon/restart/restart.telos.d.ts dist/daemon/restart/"
 
 # ---------------------------------------------------------------- the Helm app in Blood (blood/), replacing app/ piece by piece
 

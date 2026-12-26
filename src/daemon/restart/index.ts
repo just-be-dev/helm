@@ -1,11 +1,20 @@
 /**
  * When helmd restarts itself (docs/DESIGN.md "Restarts") is written in Telos, in `restart.telos`;
- * `restart.js` is that file compiled (`mise run rules:build`). A `PendingRestartRun` runs it for one
+ * `restart.telos.js` is that file compiled (`mise run rules:build`). A `PendingRestartRun` runs it for one
  * restart, from when it's asked for until helmd restarts or it's cancelled. In between, the program
  * waits for the next event, and this module keeps the timer that wakes it.
  */
 
-import program, { type Handlers, RecordValue, UNIT, Variant } from "./restart.js";
+import program, {
+	type Asked,
+	type Entries,
+	type Event,
+	type Option,
+	RecordValue,
+	type Shown,
+	UNIT,
+	Variant,
+} from "./restart.telos.js";
 
 export interface RestartLimits {
 	quiet: number;
@@ -60,21 +69,24 @@ const does =
 
 const PHASES = { Scheduled: "scheduled", Waiting: "waiting", Pausing: "pausing" } as const;
 
-const some = (n: number | undefined) =>
-	n === undefined ? new Variant("Option", "None") : new Variant("Option", "Some", [BigInt(n)]);
-const numberOf = (option: unknown): number | undefined => {
-	const { tag, fields } = option as Variant;
-	return tag === "Some" ? Number(fields[0]) : undefined;
+/** `Next` is the one operation that waits, so `PendingRestartRun` answers it itself. */
+type Handlers = Omit<Entries["restart"]["handlers"], "Helmd"> & {
+	Helmd: Omit<Entries["restart"]["handlers"]["Helmd"], "Next">;
 };
-const askedOf = ({ reason, at, whenQuiet }: RestartAsked) =>
+type AnyHandlers = Record<string, Record<string, (...args: readonly unknown[]) => unknown>>;
+
+const some = (n: number | undefined): Option<bigint> =>
+	n === undefined ? new Variant("Option", "None") : new Variant("Option", "Some", [BigInt(n)]);
+const numberOf = (option: Option<bigint>) => (option.tag === "Some" ? Number(option.fields[0]) : undefined);
+const askedOf = ({ reason, at, whenQuiet }: RestartAsked): Asked =>
 	new RecordValue({ reason, at: some(at), when_quiet: Boolean(whenQuiet) });
 
-function shownOf({ fields }: RecordValue): RestartShown {
-	const { step, reason, asked } = fields as { step: Variant; reason: string; asked: bigint };
+function shownOf({ fields }: Shown): RestartShown {
+	const { step, reason, asked } = fields;
 	const at = numberOf(fields.at);
 	const deadline = numberOf(fields.deadline);
 	return {
-		phase: PHASES[step.tag as keyof typeof PHASES],
+		phase: PHASES[step.tag],
 		reason,
 		asked: Number(asked),
 		...(at !== undefined ? { at } : {}),
@@ -91,12 +103,12 @@ function steadyClock(): () => number {
 export class PendingRestartRun {
 	/** What status shows; undefined once it's over. */
 	shown: RestartShown | undefined;
-	private readonly id: number;
+	private readonly id: ReturnType<typeof program.start<"restart">>;
 	private readonly host: RestartHost;
 	private readonly handlers: Handlers;
 	private readonly now: () => number;
 	/** What happened while the program was still busy with the last event. */
-	private readonly events: Variant[] = [];
+	private readonly events: Event[] = [];
 	/** The program waits for an event, and this is what to answer. */
 	private waiting: string | undefined;
 	private tick = 0;
@@ -109,11 +121,10 @@ export class PendingRestartRun {
 		this.now = now;
 		this.handlers = this.handlersFor(host);
 		const { quiet, pause, stop, poll } = limits;
-		const args = [
-			new RecordValue({ quiet: BigInt(quiet), pause: BigInt(pause), stop: BigInt(stop), poll: BigInt(poll) }),
-			askedOf(asked),
-		];
-		this.id = program.start("restart", args, { capabilities: Object.keys(this.handlers) });
+		const most = { quiet: BigInt(quiet), pause: BigInt(pause), stop: BigInt(stop), poll: BigInt(poll) };
+		this.id = program.start("restart", [new RecordValue(most), askedOf(asked)], {
+			capabilities: Object.keys(this.handlers),
+		});
 	}
 
 	/** Go on until the program waits for an event or is over. All of it happens before this returns. */
@@ -126,15 +137,20 @@ export class PendingRestartRun {
 					this.dispose();
 					return;
 				}
+				if (step.status !== "suspended") throw new Error(`restart: the run is ${step.status}`);
 				const { effect, op, args } = step.request;
-				const answer = op === "Next" ? this.events.shift() : this.handlers[effect]?.[op]?.(...(args as never[]));
-				if (op === "Next" && !answer) {
+				if (op !== "Next") {
+					execution.complete(step.token, (this.handlers as unknown as AnyHandlers)[effect]?.[op]?.(...args));
+					continue;
+				}
+				const event = this.events.shift();
+				if (!event) {
 					this.waiting = step.token;
 					this.tick = Number(args[0]);
 					this.arm();
 					return;
 				}
-				execution.complete(step.token, answer);
+				execution.complete(step.token, event);
 			}
 		} catch (error) {
 			this.dispose();
@@ -166,7 +182,7 @@ export class PendingRestartRun {
 		program.request("drop_execution", { execution: this.id });
 	}
 
-	private happened(event: Variant): void {
+	private happened(event: Event): void {
 		this.events.push(event);
 		if (!this.waiting) return;
 		clearTimeout(this.timer);
@@ -196,7 +212,7 @@ export class PendingRestartRun {
 	private handlersFor(host: RestartHost): Handlers {
 		return {
 			Helmd: {
-				Show: does((shown: RecordValue) => {
+				Show: does((shown: Shown) => {
 					this.shown = shownOf(shown);
 				}),
 				Announce: does(host.announce),
