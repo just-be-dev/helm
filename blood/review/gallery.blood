@@ -1,0 +1,60 @@
+/// `:::gallery side-by-side` blocks in a guide's markdown (overview, a group's why): before/after
+/// screenshots in one row, each with its caption and the one sentence on what to look at. helmd copied
+/// the images into the review at submit (`src/daemon/review/gallery.ts`) and serves their paths in
+/// `ReviewGetResult.assets`. A click opens one in the lightbox. A `none` side (a scene new on the branch
+/// has no before) is a quiet box of the same shape, and so is a side the version has no asset for: a
+/// block is never drawn as raw Markdown.
+///
+/// ```md
+/// :::gallery side-by-side [The group page]
+/// ![Before: the why is text only](before/review-group-dark.png "No pictures under the why")
+/// ![After: the gallery under the why](after/review-group-dark.png "Both shots in one row")
+/// :::
+/// ```
+///
+/// `helm.review.callstack.split` finds the blocks. Ported from `app/src/review/gallery.rs`; reading the
+/// images (`helm.image_load`) and drawing them are the view's.
+namespace helm.review.gallery
+
+/// The `src` of a missing side.
+pub const NONE: str = "none"
+
+/// The widest an image is drawn in the row (a click shows it whole).
+pub const CELL_MAX_W: f32 = 520.0
+/// Width over height of the boxes when none has a picture. Else every box takes the first picture's
+/// shape, so the row lines up.
+pub const RATIO: f32 = 1.6
+
+@derive(Eq, Show) pub struct Item {
+    pub caption: str
+    pub src: str
+    /// What to look at (the image's title).
+    pub look: str = ""
+}
+
+/// The images among a block's lines.
+pub fn items(lines: Vec<str>) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for l in lines { if parse(l) is .Some(i) { out.push(i) } }
+    out
+}
+
+/// One image line: `![caption](src "what to look at")`; the src may be in `<…>`.
+pub fn parse(line: str) -> Option<Item> {
+    let rest = (try std.text.strip_prefix(line.trim(), "![")).ok()?
+    let cut = (try std.text.split_once(rest, "](")).ok()?
+    let inner = (try std.text.strip_suffix(cut.after, ")")).ok()?.trim()
+    let angled = inner.starts_with("<")
+    let end = if angled { (try std.text.find(inner, ">")).ok()? } else { std.text.find_byte_from(inner, 0) { b => std.text.is_ascii_space(b) } ?? inner.len() }
+    let start: u64 = if angled { 1 } else { 0 }
+    let after = inner[(if angled { end + 1 } else { end })..].trim()
+    if after.len() > 1 && after.starts_with("\"") && after.ends_with("\"") { after = after[1..after.len() - 1].trim() }
+    .Some(Item { caption: cut.before.trim(), src: inner[start..end].trim(), look: after })
+}
+
+/// What a box with no picture reads. `failed`: why its file could not be read.
+pub fn missing(item: Item, assets: Map<str, str>, failed: Option<str>) -> str {
+    if item.src == NONE { return "New on the branch" }
+    // No asset for it: a guide stored before helmd copied images.
+    failed.clone() ?? (if assets.contains(item.src) { "Loading…" } else { "Screenshot missing" })
+}

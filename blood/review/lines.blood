@@ -1,0 +1,107 @@
+/// The lines of a review's hunk: their numbers, what a pick of some of them points at, and which of
+/// them a comment, a note or a jump is about.
+///
+/// Ported from the line helpers of `app/src/review.rs` and `target` of `app/src/review/jump.rs`.
+namespace helm.review.lines
+
+/// A line of a hunk: its mark, text, and old/new line numbers.
+@derive(Eq, Show) pub struct DiffLine {
+    pub mark: u8 = ' '
+    pub text: str = ""
+    pub old: Option<u32> = .None
+    pub new: Option<u32> = .None
+}
+
+/// Lines of one hunk, `from` to `to` (included), as indices into its lines.
+@derive(Eq, Show) pub struct Range { pub hunk: str, pub from: u64, pub to: u64 }
+
+pub fn Range.holds(r: Range, hunk: str, line: u64) -> bool { r.hunk == hunk && r.from <= line && line <= r.to }
+
+/// A "\ No newline at end of file" line is git's word about the line above it, on neither side, so it
+/// has no number and the lines after it keep theirs.
+pub fn diff_lines(h: helm.protocol.ReviewHunkText) -> Vec<DiffLine> {
+    let (old, new, out) = (h.old_start, h.new_start, Vec.with_capacity<DiffLine>(h.lines.len()))
+    for l in h.lines {
+        let line = DiffLine {}
+        if !l.is_empty() {
+            line.mark = l.byte(0)
+            line.text = l[1..].clone()
+        }
+        if !(line.mark is '+' | '\\') { line.old = .Some(old); old += 1 }
+        if !(line.mark is '-' | '\\') { line.new = .Some(new); new += 1 }
+        out.push(move line)
+    }
+    out
+}
+
+/// The anchor of lines `from..=to`: new-side numbers, or old-side when only removed lines are picked.
+pub fn anchor(hunk: str, lines: [DiffLine], from: u64, to: u64) -> helm.protocol.ReviewAnchor {
+    let (news, olds): (Vec<u32>, Vec<u32>) = ([], [])
+    for i in from..std.num.min(to + 1, lines.len) {
+        if lines[i].new is .Some(n) { news.push(n) }
+        if lines[i].old is .Some(n) { olds.push(n) }
+    }
+    let side: Option<str> = if news.is_empty() && !olds.is_empty() { .Some("old") } else { .None }
+    let nums = if news.is_empty() { olds } else { news }
+    let out = helm.protocol.ReviewAnchor { hunk_id: .Some(hunk.clone()), side }
+    if !nums.is_empty() {
+        out.start_line = .Some(nums[0])
+        if nums[nums.len() - 1] != nums[0] { out.end_line = .Some(nums[nums.len() - 1]) }
+    }
+    out
+}
+
+fn on_old_side(a: helm.protocol.ReviewAnchor) -> bool { a.side is .Some(s) && s == "old" }
+
+/// Whether `line` is one of those `a` comments on.
+pub fn covers(a: helm.protocol.ReviewAnchor, line: DiffLine) -> bool {
+    let .Some(start) = a.start_line else { return false }
+    let n = if on_old_side(a) || line.new.is_none() { line.old } else { line.new }
+    n is .Some(at) && start <= at && at <= (a.end_line ?? start)
+}
+
+/// The index of the line a line comment ends on, to draw it under.
+pub fn end_index(a: helm.protocol.ReviewAnchor, lines: [DiffLine]) -> Option<u64> {
+    let end = a.end_line ?? a.start_line?
+    let old = on_old_side(a)
+    for i in 0..lines.len { if (if old { lines[i].old } else { lines[i].new }) == .Some(end) { return .Some(i) } }
+    .None
+}
+
+/// The index of the line a line note stands under: the drawn line with new-side number `line`; none
+/// when the hunk does not show it.
+pub fn note_index(lines: [DiffLine], line: u32) -> Option<u64> {
+    for i in 0..std.num.min(lines.len, helm.review.find.HUNK_LINES) { if lines[i].new == .Some(line) { return .Some(i) } }
+    .None
+}
+
+/// "lines 12–14", "line 3 (old)".
+pub fn label(a: helm.protocol.ReviewAnchor) -> Option<str> {
+    let start = a.start_line?
+    let what = if a.end_line is .Some(end) && end != start { "lines $start–$end" } else { "line $start" }
+    .Some(if on_old_side(a) { "$what (old)" } else { what })
+}
+
+/// The lines to land on for `to`: the added and removed lines inside its function (by new-side
+/// numbers, a removed line counted where it stood; old-side for a removed function), first to last;
+/// else the hunk's first changed line; else its first line.
+pub fn target(to: helm.protocol.ReviewSymbolRef, lines: [DiffLine]) -> (u64, u64) {
+    // A removed line stands where the next line with a new number is, else after the last one.
+    let stands: Vec<Option<u32>> = [l.new for l in lines]
+    let (next, last): (Option<u32>, Option<u32>) = (.None, .None)
+    for i in 0..lines.len {
+        let at = lines.len - 1 - i
+        if lines[at].new.is_some() { next = lines[at].new } else { stands[at] = next }
+    }
+    let (hit, changed): (Option<(u64, u64)>, Option<u64>) = (.None, .None)
+    for i in 0..lines.len {
+        if lines[i].new is .Some(n) { last = .Some(n + 1) }
+        if !(lines[i].mark is '+' | '-') { continue }
+        if changed.is_none() { changed = .Some(i) }
+        let .Some(start) = to.line else { break }
+        let end = std.num.max((to.end_line ?? 0.0).to_u32(), start)
+        let at = if to.removed { lines[i].old } else if stands[i].is_some() { stands[i] } else { last }
+        if at is .Some(n) && start <= n && n <= end { hit = .Some(if hit is .Some(h) { (h.0, i) } else { (i, i) }) }
+    }
+    hit ?? (changed ?? 0, changed ?? 0)
+}

@@ -29,3 +29,6 @@ pub const NOT_IMPLEMENTED: i64 = -32000
 
 /// This helmd is older than the app and does not know the method.
 pub fn Failure.unknown_method(f: Failure) -> bool { f.code == METHOD_NOT_FOUND || f.code == NOT_IMPLEMENTED }
+
+/// An id the app picks for something it makes and helmd keeps, a comment say: `n` counts those made.
+pub fn new_id(now: i64, n: u64) -> str { "c${std.text.fmt_hex_u64(now.to_u64(), 0)}${std.text.fmt_hex_u64(n, 0)}" }

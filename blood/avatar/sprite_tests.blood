@@ -1,0 +1,115 @@
+namespace helm.avatar.sprite_tests
+
+const POSES: [helm.avatar.walk.Pose; 4] = [.Rest, .LeftUp, .RightUp, .RightUpBlink]
+
+fn wearing(hat: str, item: str) -> helm.avatar.sprite.Traits { helm.avatar.sprite.Traits { hat: hat.clone(), item: item.clone(), hue: 215.0 } }
+
+fn draw(t: helm.avatar.sprite.Traits, pose: helm.avatar.walk.Pose) -> helm.avatar.walk.Pixels { helm.avatar.sprite.sprite("x", 1, t, pose) }
+
+/// `was` with a character's eight frames folded in: each a hash of its pixels, red, green, blue and whether there is one.
+fn fold(was: u64, name: str, seed: u64, t: helm.avatar.sprite.Traits) -> u64 {
+    let out = was
+    for pose in POSES {
+        for low in [false, true] {
+            let bytes: Vec<u8> = []
+            for p in helm.avatar.sprite.sprite(name, seed, t, pose, low).px {
+                let c = p ?? 0
+                for b in [c / 65536, c / 256 % 256, c % 256, if p.is_some() { 1 } else { 0 }] { bytes.push(b.to_u8()) }
+            }
+            out = ((out << 1) | (out >> 63)) ^ std.hash.fnv1a(bytes)
+        }
+    }
+    out
+}
+
+/// The Rust generator's own answers, printed by a program made of `app/src/avatar/sprite.rs`.
+test "it draws the Rust generator's pixels for 300 random characters" {
+    for (block, want) in [(0u64, 0xf545cbdbf92a985bu64), (1, 0xb7255846a80383fd), (2, 0x401d28ff9763fa5b)] {
+        let h = 0u64
+        for i in block * 100..block * 100 + 100 { h = fold(h, "Helm", i % 7, helm.avatar.sprite.Traits.random(i)) }
+        assert h == want
+    }
+}
+
+fn having(trait_: str, value: str) -> helm.avatar.sprite.Traits {
+    let t = wearing("hair", "none")
+    match trait_ {
+        "hat" => t.hat = value.clone()
+        "item" => t.item = value.clone()
+        "hair" => t.hair = value.clone()
+        "face" => t.face = value.clone()
+        "body" => t.body = value.clone()
+        _ => t.palette = value.clone()
+    }
+    t
+}
+
+test "it draws the Rust generator's pixels for every value of every trait" {
+    let sets: [(str, Vec<str>, u64); 6] = [
+        ("hat", helm.avatar.sprite.HATS.to_vec(), 0x9152471cd16212a), ("item", helm.avatar.sprite.ITEMS.to_vec(), 0x346e06ebceb1d519)
+        ("hair", helm.avatar.sprite.HAIRS.to_vec(), 0xb4031eb12ee053a5), ("face", helm.avatar.sprite.FACES.to_vec(), 0x40c65d4ec321557f)
+        ("body", helm.avatar.sprite.BODIES.to_vec(), 0xbef25f8a30ce1821), ("palette", helm.avatar.sprite.PALETTES.to_vec(), 0xf7499d209fa5f3a2)
+    ]
+    let base = draw(wearing("hair", "none"), .Rest)
+    for (name, values, want) in sets {
+        let h = 0u64
+        for v in values {
+            let t = having(name, v)
+            h = fold(h, "x", 1, t)
+            // Each draws something.
+            assert v is "" | "none" | "hair" || draw(t, .Rest) != base
+        }
+        assert h == want
+    }
+}
+
+test "a character is its name's, seed's and traits' own" {
+    let t = wearing("captain", "wheel")
+    let a = helm.avatar.sprite.sprite("Helm", 0, t, .Rest)
+    assert a == helm.avatar.sprite.sprite("Helm", 0, t, .Rest) && a != helm.avatar.sprite.sprite("Helm", 1, t, .Rest)
+    assert a != helm.avatar.sprite.sprite("Helm", 0, wearing("wizard", "star"), .Rest) && a != helm.avatar.sprite.sprite("Helm", 0, t, .LeftUp)
+    let want = helm.avatar.sprite.Traits { hat: "dogears", item: "wheel", hue: 86.0, hair: "black", face: "beard", body: "broad", palette: "neon" }
+    assert helm.avatar.sprite.Traits.random(7) == want && helm.avatar.sprite.Traits.random(8) != want
+    let rare = 0u64
+    for i in 0u64..400 {
+        let t = helm.avatar.sprite.Traits.random(i)
+        if helm.avatar.sprite.rare(t.hat) || helm.avatar.sprite.rare(t.body) { rare += 1 }
+    }
+    assert rare > 10 && rare < 120
+}
+
+test "the rest pose is mirrored and the low frame keeps the feet" {
+    let a = helm.avatar.sprite.sprite("bark", 3, wearing("dogears", "gem"), .Rest)
+    for y in 0i64..16 { for x in 0i64..16 { assert a.at(x, y).is_some() == a.at(15 - x, y).is_some() } }
+    let (rest, low) = (draw(wearing("dogears", "none"), .Rest), helm.avatar.sprite.sprite("x", 1, wearing("dogears", "none"), .Rest, true))
+    for x in 0i64..16 { assert low.at(x, 15) == rest.at(x, 15) && low.at(x, 1) == rest.at(x, 0) }
+}
+
+test "an item stays on the canvas above the legs and is drawn over them" {
+    for item in helm.avatar.sprite.ITEMS {
+        for body in helm.avatar.sprite.BODIES {
+            let t = helm.avatar.sprite.Traits { body: body.clone(), ..wearing("hair", item) }
+            let k = helm.avatar.sprite.Inks.of("x", 1, t)
+            for pose in POSES {
+                for low in [false, true] {
+                    let held = helm.avatar.sprite.item(t, k, pose, low)
+                    let whole = helm.avatar.sprite.sprite("x", 1, t, pose, low)
+                    assert held.clipped == 0
+                    for y in 0i64..16 { for x in 0i64..16 { assert held.at(x, y).is_none() || y <= 13 && held.at(x, y) == whole.at(x, y) } }
+                    // The low frame carries it down with the figure.
+                    if low { for x in 0i64..16 { assert held.at(x, 13) == helm.avatar.sprite.item(t, k, pose, false).at(x, 12) } }
+                }
+            }
+        }
+    }
+}
+
+test "the working frames animate the handhelds and the walk takes any character" {
+    for item in ["phone", "handheld"] {
+        let t = wearing("hair", item)
+        let k = helm.avatar.sprite.Inks.of("x", 1, t)
+        for i in 0u64..3 { assert helm.avatar.sprite.item(t, k, POSES[i], false) != helm.avatar.sprite.item(t, k, POSES[i + 1], false) }
+    }
+    let t = wearing("captain", "phone")
+    for i in 0u64..4 { assert helm.avatar.walk.walk({ pose, low => helm.avatar.sprite.sprite("Helm", 0, t, pose, low) }, i).clipped == 0 }
+}

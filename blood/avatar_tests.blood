@@ -1,0 +1,51 @@
+namespace helm.avatar_tests
+
+fn agent(name: str) -> helm.protocol.AgentDigest { helm.protocol.AgentDigest { agent_id: std.text.lower(name), name: name.clone(), running: 2 } }
+
+test "a digest's avatar, and a costume by name without one" {
+    assert helm.avatar.Spec.of(agent("Helm")) == helm.avatar.Spec { working: true, ..helm.avatar.Spec.named("Helm") }
+    let a = agent("Helm")
+    let worn = helm.protocol.AgentAvatarTraits { hat: "captain", item: "laptop", hue: 215.0, face: .Some("happy") }
+    a.avatar = .Some(helm.protocol.AgentAvatar { kind: "procedural", seed: 3.0, traits: .Some(worn) })
+    let s = helm.avatar.Spec.of(a)
+    // The laptop of an older saved choice is the phone.
+    assert s.seed == 3 && s.traits == helm.avatar.sprite.Traits { hat: "captain", item: "phone", hue: 215.0, face: "happy" }
+    a.alias = .Some("h")
+    let agents = [agent("Board"), a].to_vec()
+    for name in ["Helm", "helm", "h", "@h", "HELM"] { assert helm.avatar.Spec.find(agents, name) == s }
+    assert helm.avatar.Spec.find(agents, "Nobody") == helm.avatar.Spec.named("Nobody") && helm.avatar.Spec.named("Nobody").seed == 0
+}
+
+test "the letter avatar and the setting" {
+    assert helm.avatar.letter("écho").0 == "É" && helm.avatar.letter("").0 == "?" && helm.avatar.letter("ab").1 == 225.0
+    assert helm.avatar.Style.from_setting("letters") == .Letter && helm.avatar.Style.from_setting("dithered") == .Pixel
+}
+
+test "an agent bobs, and taps and blinks while it works" {
+    // "Helm" starts at a quarter of its two seconds times its hash's place in four.
+    let rest = helm.avatar.Spec.named("Helm")
+    let start = 2.0 - (helm.avatar.sprite.hash("Helm") % 4).to_f64() / 2.0
+    assert rest.frame(start + 0.1) == (.Rest, false) && rest.frame(start + 1.1) == (.Rest, true) && rest.step() == 1.0
+    let busy = helm.avatar.Spec { working: true, ..rest }
+    let poses: [helm.avatar.walk.Pose; 8] = [.LeftUp, .RightUp, .LeftUp, .RightUp, .LeftUp, .RightUp, .LeftUp, .RightUpBlink]
+    for i in 0u64..8 { assert busy.frame(start + i.to_f64() / 4.0 + 0.1) == (poses[i], false) }
+}
+
+test "a frame's runs draw its pixels on whole device pixels" {
+    let p = helm.avatar.walk.Pixels.blank(2)
+    for (x, y, c) in [(1i64, 0i64, 5u32), (2, 0, 5), (3, 0, 6), (15, 0, 6), (0, 1, 6)] { p.put(x, y, c) }
+    let want = [
+        helm.avatar.Run { x: 1, y: 0, n: 2, rgb: 5 }, helm.avatar.Run { x: 3, y: 0, n: 1, rgb: 6 }
+        helm.avatar.Run { x: 15, y: 0, n: 1, rgb: 6 }, helm.avatar.Run { x: 0, y: 1, n: 1, rgb: 6 }
+    ]
+    assert helm.avatar.runs(p) == want.to_vec() && !helm.avatar.Spec.named("Helm").runs((.Rest, false)).is_empty()
+    // 18 points at 2x: 2 device pixels a sprite pixel, a 16-point sprite one point in.
+    assert helm.avatar.grid(18.0, 2.0) == (1.0, 1.0) && helm.avatar.grid(24.0, 2.0) == (1.5, 0.0)
+}
+
+test "reroll saves the next seed and shows it at once" {
+    let a = agent("Helm")
+    let r = helm.avatar.reroll(mut a)
+    assert r.method == "agent.avatar.set" && r.params == r#"{"agentId":"helm","avatar":{"kind":"procedural","seed":1}}"#
+    assert a.avatar is .Some(v) && v.seed == 1.0 && helm.avatar.Spec.of(a).traits == helm.avatar.Spec.named("Helm").traits
+}

@@ -1,0 +1,413 @@
+/// ` ```mermaid diff ` fences: one diagram showing a change. A line starting with `+` is new, one starting with `-` is
+/// gone, any other line is in both (a leading space is the usual mark).
+///
+/// ````md
+/// ```mermaid diff
+///  flowchart LR
+///    Client --> Handler
+/// -  Handler --> Service
+/// +  Handler --> Validate
+/// +  Validate --> Service
+/// ```
+/// ````
+///
+/// `expand` turns the body into a plain diagram, drawn once so both versions share one layout: the marks are stripped,
+/// and `style` / `linkStyle` lines colour what changed. A node or edge only the new version has is green; one only the
+/// old version has is red, its edge dotted; a flowchart node whose label or shape changed is amber and shows the new
+/// one. State, class and ER diagrams get nodes only (`linkStyle` is a flowchart's); other diagrams are drawn with the
+/// marks stripped and no colours.
+///
+/// The app does this, not helmd, so guides and markdown artifacts share it and an artifact's Source view keeps what the
+/// author wrote (`expand_doc`; guides in `review/callstack.blood`). Ported from `app/src/mermaid_diff.rs`, all of it.
+namespace helm.mermaid_diff
+
+/// Which version a line, node or edge is in.
+@derive(Eq, Show, Copy) pub enum Mark { Both, Added, Removed }
+
+pub const ADDED_NODE: str = "fill:#dafbe1,stroke:#1a7f37,stroke-width:2px"
+pub const REMOVED_NODE: str = "fill:#ffebe9,stroke:#cf222e,stroke-width:1px"
+pub const CHANGED_NODE: str = "fill:#fff8c5,stroke:#9a6700,stroke-width:2px"
+pub const ADDED_EDGE: str = "stroke:#1a7f37,stroke-width:2px"
+pub const REMOVED_EDGE: str = "stroke:#cf222e,stroke-width:1px"
+
+/// A line of the diagram, without its mark.
+@derive(Eq, Show) pub struct Row { pub mark: Mark, pub text: str }
+
+pub fn Row.of(line: str) -> Row {
+    // Front matter's fence, not a removed `--`.
+    if std.text.trim_end(line) == "---" { return Row { mark: .Both, text: line.clone() } }
+    match at(line, 0) {
+        '+' => Row { mark: .Added, text: line[1..].clone() }
+        '-' => Row { mark: .Removed, text: line[1..].clone() }
+        ' ' => Row { mark: .Both, text: line[1..].clone() }
+        _ => Row { mark: .Both, text: line.clone() }
+    }
+}
+
+/// Whether a fence's info string opens a `mermaid diff` block (`mermaid diff`, maybe a `[Title]`).
+pub fn is_diff_info(info: str) -> bool {
+    let words = std.text.split_whitespace(info)
+    words.len() > 1 && std.text.lower(words[0]) == "mermaid" && (words[1] == "diff" || words[1].starts_with("diff["))
+}
+
+/// The diagram a `mermaid diff` body draws: every line once, marks stripped, then the styles.
+pub fn expand(body: str) -> str {
+    let rows = merged(body)
+    let first = header(rows)
+    let kind = if first < rows.len() { word(rows[first].text.trim()) } else { "" }
+    let lines = match kind {
+        "flowchart" | "graph" => flowchart(rows, first)
+        "stateDiagram" | "stateDiagram-v2" | "classDiagram" | "erDiagram" => boxes(rows, first, kind.starts_with("state"))
+        _ => texts(rows)
+    }
+    std.text.join(lines, "\n")
+}
+
+/// `md` with each ` ```mermaid diff ` fence a plain ` ```mermaid ` fence of its `expand`ed body.
+pub fn expand_doc(md: str) -> str {
+    let lines = helm.markdown.lines(md)
+    let (out, i): (str, u64) = ("", 0)
+    while i < lines.len() {
+        let start = i
+        i += 1
+        if helm.markdown.fence(lines[start].text) is .Some(open) {
+            let inner: Vec<str> = []
+            while i < lines.len() && !open.closed_by(lines[i].text) { inner.push(lines[i].text.clone()); i += 1 }
+            let closed = i < lines.len()
+            if is_diff_info(open.info) {
+                let opener = lines[start].text.clone()
+                let indent = opener[..opener.len() - std.text.trim_start(opener).len()]
+                let marks = std.text.repeat(if open.mark == '`' { "`" } else { "~" }, open.len)
+                while inner.len() > 0 && inner[inner.len() - 1].is_empty() { inner.truncate(inner.len() - 1) }
+                out.push("$indent${marks}mermaid\n${expand(std.text.join(inner, "\n"))}\n")
+                if closed { out.push(md[lines[i].at.start..lines[i].at.end]) } else { out.push("$indent$marks\n") }
+                i += 1
+                continue
+            }
+            if closed { i += 1 }
+        }
+        out.push(md[lines[start].at.start..lines[i - 1].at.end])
+    }
+    out
+}
+
+/// The lines in drawing order: within a run of changed lines the removed ones come first, so a node declared again on
+/// a `+` line ends with its new label (the last wins).
+fn merged(body: str) -> Vec<Row> {
+    let (out, added): (Vec<Row>, Vec<Row>) = ([], [])
+    for line in std.text.lines(body) {
+        let r = Row.of(line)
+        if r.mark == .Added { added.push(r); continue }
+        if r.mark == .Both { for a in std.mem.take(mut added) { out.push(a.clone()) } }
+        out.push(r)
+    }
+    for a in added { out.push(a.clone()) }
+    out
+}
+
+fn texts(rows: Vec<Row>) -> Vec<str> { rows.map { r => r.text.clone() } }
+
+/// Whether a line draws nothing.
+fn idle(text: str) -> bool { text.trim().is_empty() || std.text.trim_start(text).starts_with("%%") }
+
+/// Which line names the diagram's type: the first that is not blank, a comment, or front matter.
+fn header(rows: Vec<Row>) -> u64 {
+    let front = false
+    for i in 0..rows.len() {
+        if rows[i].text.trim() == "---" { front = !front } else if !front && !idle(rows[i].text) { return i }
+    }
+    rows.len()
+}
+
+/// What each version holds, by node id in the order of first use: its shape as written, if it has one.
+struct Sides { order: Vec<str> = [], old: Map<str, str> = Map.new(), new: Map<str, str> = Map.new() }
+
+fn Sides.add(mut s: Sides, mark: Mark, id: str, shape: str) {
+    if !s.old.contains(id) && !s.new.contains(id) { s.order.push(id.clone()) }
+    if mark != .Added && (!shape.is_empty() || !s.old.contains(id)) { s.old.insert(id.clone(), shape.clone()) }
+    if mark != .Removed && (!shape.is_empty() || !s.new.contains(id)) { s.new.insert(id.clone(), shape.clone()) }
+}
+
+/// A `style` line for each node one version lacks or relabels.
+fn Sides.styles(s: Sides, mut out: Vec<str>) {
+    for id in s.order {
+        let (old, new) = (s.old.lookup(id), s.new.lookup(id))
+        if old is .None { out.push("style $id $ADDED_NODE") } else if new is .None { out.push("style $id $REMOVED_NODE") } else if old != new {
+            out.push("style $id $CHANGED_NODE")
+        }
+    }
+}
+
+/// Flowchart lines, a removed line's links made dotted, and the styles: nodes by version, edges by the mark of their
+/// line (`linkStyle` counts edges in source order).
+fn flowchart(rows: Vec<Row>, first: u64) -> Vec<str> {
+    let sides = Sides {}
+    let out: Vec<str> = []
+    let (added, removed, edges): (Vec<str>, Vec<str>, u64) = ([], [], 0)
+    for i in 0..rows.len() {
+        let r = rows[i]
+        if i < first || idle(r.text) { out.push(r.text.clone()); continue }
+        // `flowchart LR A --> B`: what follows the direction is a statement too.
+        let start = if i == first { after_word(r.text, after_word(r.text, 0)) } else { 0 }
+        let (text, copied) = ("", 0u64)
+        for s in statements(r.text, start) {
+            let c = chain(r.text[s.start..s.end]) ?? continue
+            for g in c.groups { for n in g { sides.add(r.mark, n.id, n.shape) } }
+            for l in 0..c.links.len() {
+                for _ in 0..c.groups[l].len() * c.groups[l + 1].len() {
+                    if r.mark == .Added { added.push("$edges") }
+                    if r.mark == .Removed { removed.push("$edges") }
+                    edges += 1
+                }
+                if r.mark == .Removed && !c.links[l].dotted.is_empty() {
+                    text.push(r.text[copied..s.start + c.links[l].at.start])
+                    text.push(c.links[l].dotted)
+                    copied = s.start + c.links[l].at.end
+                }
+            }
+        }
+        text.push(r.text[copied..])
+        out.push(text)
+    }
+    sides.styles(mut out)
+    if !added.is_empty() { out.push("linkStyle ${std.text.join(added, ",")} $ADDED_EDGE") }
+    if !removed.is_empty() { out.push("linkStyle ${std.text.join(removed, ",")} $REMOVED_EDGE") }
+    out
+}
+
+/// The byte at `i`, 0 past the end.
+fn at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+
+fn space(s: str, i: u64) -> u64 { helm.text.skip(s, i) { c => std.text.is_whitespace(c) } }
+
+/// Past the word at `i` and the space after it.
+fn after_word(s: str, i: u64) -> u64 { space(s, helm.text.skip(s, space(s, i)) { c => !std.text.is_whitespace(c) }) }
+
+/// The word a line starts with.
+fn word(s: str) -> str { s[..helm.text.skip(s, 0, { c => !std.text.is_whitespace(c) && !(c is ':' | ';') })].clone() }
+
+/// Past the `"…"` that opens at `i`, or the end.
+fn past_quoted(s: str, i: u64) -> u64 {
+    let end = i + 1
+    while end < s.len() && s.byte(end) != '"' { end += if s.byte(end) == '\\' { 2 } else { 1 } }
+    std.num.min(end + 1, s.len())
+}
+
+/// Where `needle` starts, from `i` on and outside quotes.
+fn find_unquoted(s: str, i: u64, needle: str) -> Option<u64> {
+    let j = i
+    while j < s.len() {
+        if s.byte(j) == '"' { j = past_quoted(s, j) } else if std.text.matches_at(s, j, needle) { return .Some(j) } else { j += 1 }
+    }
+    .None
+}
+
+/// A flowchart line's statements from `i` on (split at `;` outside quotes and brackets), without those that declare no
+/// nodes or edges.
+fn statements(line: str, i: u64) -> Vec<md.Span> {
+    let out: Vec<md.Span> = []
+    let (start, j, depth) = (i, i, 0u64)
+    while j <= line.len() {
+        let c = at(line, j)
+        if c == '"' { j = past_quoted(line, j); continue }
+        if c is '[' | '(' | '{' { depth += 1 }
+        if c is ']' | ')' | '}' && depth > 0 { depth -= 1 }
+        if j == line.len() || c == ';' && depth == 0 {
+            let s = line[start..j].trim()
+            let skip = idle(s) || s == "end"
+                || word(s) is "subgraph" | "title" | "direction" | "classDef" | "class" | "style" | "linkStyle" | "click" | "accTitle" | "accDescr"
+            if !skip { out.push(md.Span { start, end: j }) }
+            start = j + 1
+        }
+        j += 1
+    }
+    out
+}
+
+/// A node, and the shape as written (`[Label]`, `((x))`), so a new label or shape reads as a change; "" for none.
+struct Node { id: str, shape: str }
+
+/// An arrow from its first character to its head (a `|label|` after it is not in it), and that arrow dotted, for a
+/// removed line; "" for an invisible `~~~` one.
+struct Link { at: md.Span, dotted: str }
+
+struct Chain { groups: Vec<Vec<Node>>, links: Vec<Link> = [] }
+
+/// `A --> B & C -.-> D`, read as mermaid reads it; none when it does not read whole, as the diagram then skips it.
+fn chain(s: str) -> Option<Chain> {
+    let i = space(s, 0)
+    let c = Chain { groups: [group(s, mut i)?] }
+    while i < s.len() {
+        c.links.push(link(s, mut i)?)
+        i = space(s, i)
+        c.groups.push(group(s, mut i)?)
+    }
+    .Some(c)
+}
+
+fn is_word(c: std.text.Char) -> bool { std.text.is_alphanumeric(c) || c == '_' }
+
+/// A name; a `-` between two word characters is part of it.
+fn ident(s: str, mut i: u64) -> Option<str> {
+    let start = i
+    i = helm.text.skip(s, i, is_word)
+    while i > start && at(s, i) == '-' && helm.text.skip(s, i + 1, is_word) > i + 1 { i = helm.text.skip(s, i + 1, is_word) }
+    if i > start { .Some(s[start..i].clone()) } else { .None }
+}
+
+/// `A & B`, up to what follows the space after it.
+fn group(s: str, mut i: u64) -> Option<Vec<Node>> {
+    let out: Vec<Node> = [node(s, mut i)?]
+    i = space(s, i)
+    while at(s, i) == '&' {
+        i = space(s, i + 1)
+        out.push(node(s, mut i)?)
+        i = space(s, i)
+    }
+    .Some(out)
+}
+
+fn node(s: str, mut i: u64) -> Option<Node> {
+    let id = ident(s, mut i)?
+    let start = i
+    shape(s, mut i)
+    let n = Node { id, shape: s[start..i].trim() }
+    if std.text.matches_at(s, i, ":::") {
+        i += 3
+        let _ = ident(s, mut i)?
+    }
+    .Some(n)
+}
+
+const SHAPES: [(str, str); 11] = [
+    ("(((", ")))"), ("([", "])"), ("[[", "]]"), ("[(", ")]"), ("((", "))"), ("{{", "}}"), ("@{", "}"), (">", "]"), ("[", "]"), ("(", ")"), ("{", "}"),
+]
+
+/// Moves past a node's bracketed shape, if it has one; an opener without its closer runs to the end of the statement.
+fn shape(s: str, mut i: u64) {
+    for (open, close) in SHAPES {
+        if !std.text.matches_at(s, i, open) { continue }
+        i += open.len()
+        let (nested, depth) = (open.len() == 1 && open != ">", 1u64)
+        while i < s.len() && depth > 0 {
+            if s.byte(i) == '"' { i = past_quoted(s, i) } else if std.text.matches_at(s, i, close) {
+                depth -= 1
+                i += close.len()
+            } else {
+                if nested && std.text.matches_at(s, i, open) { depth += 1 }
+                i += 1
+            }
+        }
+        return
+    }
+}
+
+/// An arrow's end: `>`, `o` or `x` (the last two only before a space or `|`), or nothing.
+fn head(s: str, mut i: u64) -> str {
+    let c = at(s, i)
+    let ends = c is 'o' | 'x' && (i + 1 >= s.len() || at(s, i + 1) == '|' || space(s, i + 1) > i + 1)
+    if c != '>' && !ends { return "" }
+    i += 1
+    s[i - 1..i].clone()
+}
+
+fn run(s: str, i: u64) -> u64 { s.skip_bytes(i, { b => b is '-' | '=' | '.' | '~' }) }
+
+fn link(s: str, mut i: u64) -> Option<Link> {
+    // A v11 edge id, `A e1@--> B`, stays as written.
+    let named = i
+    if ident(s, mut named) is .Some(_) && at(s, named) == '@' && at(s, named + 1) is '-' | '=' | '.' | '~' | '<' | 'o' | 'x' { i = named + 1 }
+    let first = i
+    let two_way = at(s, i) == '<' || at(s, i) is 'o' | 'x' && at(s, i + 1) is '-' | '='
+    if two_way { i += 1 }
+    let tail = s[first..i].clone()
+    let from = i
+    i = run(s, i)
+    if i < from + 2 { return .None }
+    let line = s[from..i].clone()
+    let end = head(s, mut i)
+    let label = ""
+    if end.is_empty() && line is "--" | "==" | "-." {
+        // `-- label -->`
+        let close = find_unquoted(s, i, if line == "-." { ".-" } else { line })?
+        label = s[i..close].trim()
+        if label.is_empty() { return .None }
+        i = run(s, close)
+        line = s[close..i].clone()
+        end = head(s, mut i)
+    }
+    let at_ = md.Span { start: first, end: i }
+    let after = space(s, i)
+    if at(s, after) == '|' { i = find_unquoted(s, after + 1, "|")? + 1 }
+    let dotted = if line.contains("~") { "" } else if label.is_empty() { "$tail-.-$end" } else { "$tail-. $label .-$end" }
+    .Some(Link { at: at_, dotted })
+}
+
+/// A state, class or ER diagram's lines and its node styles: the boxes each line names, by version.
+fn boxes(rows: Vec<Row>, first: u64, state: bool) -> Vec<str> {
+    let sides = Sides {}
+    // Class and entity bodies (`class A {`, `A {`) hold members, not boxes; state bodies hold states.
+    let (in_members, in_note) = (false, false)
+    for i in first + 1..rows.len() {
+        let s = rows[i].text.trim()
+        if idle(s) { continue }
+        if in_note { in_note = s != "end note"; continue }
+        if in_members { in_members = !s.starts_with("}"); continue }
+        match word(s) {
+            "note" => { in_note = !s.contains(":"); continue }
+            "direction" | "classDef" | "style" | "cssClass" | "click" | "link" | "callback" | "accTitle" | "accDescr" | "title" | "}" | "namespace" => continue
+            "class" => if state { continue }
+            _ => {}
+        }
+        in_members = !state && s.ends_with("{")
+        for id in names(s, state) { sides.add(rows[i].mark, id, "") }
+    }
+    let out = texts(rows)
+    sides.styles(mut out)
+    out
+}
+
+/// The boxes a state, class or ER line names.
+fn names(line: str, state: bool) -> Vec<str> {
+    let s = (try line.strip_suffix("{")).ok() ?? line.clone()
+    s = s.trim()
+    let parts: Vec<str> = []
+    if state && s.starts_with("state ") {
+        // `state "Label" as id`, `state id <<choice>>`, `state id`.
+        let named = std.text.split(s, " as ")
+        parts.push(if named.len() > 1 { named[named.len() - 1].clone() } else { std.text.split_whitespace(s)[1].clone() })
+    } else if state {
+        parts = std.text.split(before_colon(s), "-->").filter { p => p.trim() != "[*]" }
+    } else {
+        let said = std.text.split_whitespace(without_quotes(before_colon(s))).filter { t => !t.starts_with("<<") }
+        if said.len() > 1 && said[0] == "class" { parts.push(said[1].clone()) } else if said.len() > 0 {
+            parts.push(said[0].clone())
+            if said.len() > 1 { parts.push(said[said.len() - 1].clone()) }
+        }
+    }
+    let out: Vec<str> = []
+    for p in parts { if name(p) is .Some(id) { out.push(id) } }
+    out
+}
+
+fn before_colon(s: str) -> str { s[..find_unquoted(s, 0, ":") ?? s.len()].trim() }
+
+fn without_quotes(s: str) -> str {
+    let (out, i) = ("", 0u64)
+    while i < s.len() {
+        let open = find_quote(s, i)
+        out.push(s[i..open])
+        out.push(" ")
+        i = find_quote(s, open + 1) + 1
+    }
+    out
+}
+
+fn find_quote(s: str, i: u64) -> u64 { if i < s.len() { std.text.find_byte_in(s, i, s.len(), '"') } else { s.len() } }
+
+/// A box's id without a `["Alias"]`, `~Generic~` or `:::class` after it; none if it is not a name.
+fn name(t: str) -> Option<str> {
+    let t = t.trim()
+    let id = t[..t.skip_bytes(0, { b => !(b is '[' | '~' | ':' | '{' | '<' | '(') })].trim()
+    if !id.is_empty() && helm.text.skip(id, 0, { c => is_word(c) || c is '-' | '.' }) == id.len() { .Some(id) } else { .None }
+}

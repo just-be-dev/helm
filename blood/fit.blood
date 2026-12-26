@@ -1,0 +1,44 @@
+/// How the window's width is shared between the sidebar, the main pane (the feed, an agent's pane, an expanded
+/// conversation) and the detail pane beside it (a thread, an artifact, a review).
+///
+/// The main pane never drops under [MAIN_MIN]: the detail pane gives up width first, down to [PANE_MIN]. With no room for
+/// both, the detail pane takes the main pane's place, and closing it brings the main pane back. The main pane keeps its
+/// width meanwhile, so scroll positions and half-typed text survive the switch either way.
+///
+/// Ported from `app/src/view/fit.rs`. Still there: laying the panes out by it.
+namespace helm.fit
+
+/// The narrowest the main pane is drawn beside a detail pane.
+pub const MAIN_MIN: f32 = 480.0
+/// The narrowest a detail pane is squeezed to before it takes the main pane's place.
+pub const PANE_MIN: f32 = 360.0
+/// The shell's margin around the main pane's card.
+pub const FRAME: f32 = 8.0
+/// The card's border, left and right: what is left of it when a detail pane is in its place.
+pub const BORDER: f32 = 2.0
+
+@derive(Copy, Eq, Show) pub struct Fit {
+    /// The detail pane's width.
+    pub pane: f32
+    /// The detail pane is in the main pane's place.
+    pub swapped: bool
+    /// The sidebar is drawn (when it is open).
+    pub sidebar: bool
+    /// Where the main pane starts, and its width without a detail pane.
+    pub left: f32
+    pub main: f32
+}
+
+/// The widths in a window `win_w` wide (0: not known yet, everything at its own width). `sidebar`: its width; none while
+/// it is closed. `want`: the detail pane's own width; `shown`: whether there is one beside the main pane.
+pub fn fit(win_w: f32, sidebar: Option<f32>, want: f32, shown: bool) -> Fit {
+    let left = sidebar ?? FRAME
+    let main = win_w - left - FRAME
+    let room = win_w - left - MAIN_MIN
+    if win_w <= 0.0 || !shown { return Fit { pane: want, swapped: false, sidebar: true, left, main } }
+    if room >= PANE_MIN { return Fit { pane: std.f32.min(want, room), swapped: false, sidebar: true, left, main } }
+    // Too narrow even for the pane beside the sidebar: the sidebar goes too, until the pane closes.
+    let keeps = room >= 0.0
+    let start = if keeps { left } else { FRAME }
+    Fit { pane: win_w - start - BORDER, swapped: true, sidebar: keeps, left: start, main }
+}

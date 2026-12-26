@@ -1,0 +1,84 @@
+/// Images embedded in a markdown artifact (`![alt](src)`), drawn inline in the panel:
+///
+/// - `helm://artifact/<agentId>/<id>` (`?v=<n>` pins a version, else the latest): an image or SVG artifact, through
+///   `artifact.get`;
+/// - a relative path (`shots/x.png`) to an image next to the document the publisher wrote, through
+///   `artifact.resolveLink` (the same guard as relative links, `helm.doc_links`).
+///
+/// helmd gives the file's path (a Drive on another machine: its holder's copy, fetched first, which can take a few
+/// seconds). Each picture fits the column, keeping its aspect ratio, and opens in the lightbox on a click. An image that
+/// does not load shows a quiet box with an image icon and its alt text.
+///
+/// Ported from `app/src/doc_images.rs`. Still there: decoding the files and drawing them.
+namespace helm.doc_images
+
+/// Images looked up when a document opens, at most.
+const LOAD_MAX: u64 = 40
+/// Points an SVG is rasterized for: the widest a panel column gets.
+pub const SVG_PT: f32 = 960.0
+
+/// The images of the document a panel shows, by source as written.
+pub struct DocImages {
+    /// Those helmd found, and their files.
+    pub files: Map<str, str> = Map.new()
+    /// Those helmd is still looking up (or fetching from another machine).
+    pub loading: Set<str> = []
+}
+
+/// The image sources in a markdown text (`![alt](src)`, `![alt](<src> "title")`), in order, each once. Code spans and
+/// fences hold none.
+pub fn image_srcs(src: str) -> Vec<str> {
+    let out: Vec<str> = []
+    md.parse_events(src, .Gfm) { batch, mut inl =>
+        for i in 0..batch.events.len() {
+            for line in helm.markdown_places.inlines(batch, mut inl, i) {
+                for t in line {
+                    if t.kind is .Image(link) {
+                        let dest = link.trim()
+                        if !dest.is_empty() && !out.contains(dest) { out.push(dest) }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What to ask helmd about one source; none for a source that is neither an artifact nor a relative path, which never
+/// loads.
+fn lookup(doc: helm.links.Artifact, src: str) -> Option<helm.request.Request> {
+    if helm.links.artifact(src) is .Some(a) { return .Some(helm.artifacts.get(a)) }
+    if helm.doc_links.is_relative(src) { .Some(helm.doc_links.resolve(doc, src)) } else { .None }
+}
+
+/// Looks a document's images up as it opens: each source and its request.
+pub fn DocImages.load(mut d: DocImages, doc: helm.links.Artifact, src: str) -> Vec<(str, helm.request.Request)> {
+    let out: Vec<(str, helm.request.Request)> = []
+    for s in image_srcs(src) {
+        if out.len() >= LOAD_MAX { break }
+        if lookup(doc, s) is .Some(r) { let _ = d.loading.insert(s.clone()); out.push((s.clone(), r)) }
+    }
+    out
+}
+
+/// helmd's answer about `src`: no longer "Loading", and its file when it is a picture.
+pub fn DocImages.answered(mut d: DocImages, src: str, reply: Result<str, helm.request.Failure>) {
+    let _ = d.loading.remove(src)
+    let .Ok(json) = reply else { return }
+    if helm.links.artifact(src).is_some() {
+        let got = std.json.decode<helm.protocol.ArtifactGetResult>(json) ?? helm.protocol.ArtifactGetResult {}
+        if got.version.kind is "image" | "svg" { d.files.insert(src.clone(), got.path.clone()) }
+        return
+    }
+    let r = std.json.decode<helm.protocol.ArtifactResolveLinkResult>(json) ?? helm.protocol.ArtifactResolveLinkResult {}
+    if r.kind == "file" && helm.doc_links.file_kind(r.path) is .Image | .Svg { d.files.insert(src.clone(), r.path.clone()) }
+}
+
+/// The words in the box of an image that is not shown: "Loading …" while helmd looks it up, else its alt text and `why`
+/// its file does not decode.
+pub fn DocImages.missing(d: DocImages, src: str, alt: str, why: Option<str>) -> str {
+    let name = if alt.trim().is_empty() { "Image" } else { alt.clone() }
+    if d.loading.contains(src) { return "Loading $name…" }
+    let .Some(reason) = why else { return name }
+    if alt.trim().is_empty() { reason.clone() } else { "$alt: $reason" }
+}

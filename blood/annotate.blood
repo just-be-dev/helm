@@ -1,0 +1,596 @@
+/// Highlights and comments on an artifact (docs/DESIGN.md "Artifacts", Comments).
+///
+/// The user selects text in the rendered document, presses "Comment" (or ⌘⌥M), types and adds the
+/// comment; the passage gets a highlight. "Comment on document" makes a comment on the whole document.
+/// Drafts can be edited and deleted until "Send N comments" delivers them, as one user message, to the
+/// crew thread that published the artifact (helmd falls back to its agent when that thread is archived or
+/// gone); then they show greyed, with the time they were sent. helmd keeps them in
+/// `artifacts/<id>/comments.json` (`artifact.comments`, `saveComment`, `deleteComment`, `sendComments`).
+///
+/// A question ("Ask") is sent alone and at once; its answers come in under it (`artifact.comment`), and
+/// the user follows up there. An answer may propose a change to the document: accepted, it becomes a draft
+/// comment that goes with the next Send.
+///
+/// A video artifact takes the same comments, drafts and Send, pointed at a time instead of a passage, an
+/// image at a point or a region (`helm.picture`), a decision at its card (`helm.decide`), a diagram at one
+/// of its nodes (`helm.annotate.node`).
+///
+/// The calls to helmd wait in the notes (`take_calls`); `answered` takes each one's reply.
+///
+/// Ported from `app/src/annotate.rs`: the state here, what a comment points at in
+/// `helm.annotate.anchor`, what the cards and the bar say in `helm.annotate.say`. Still there: drawing them.
+namespace helm.annotate
+
+/// The artifact a panel shows, when it takes comments: a rendered markdown version, a video, an image,
+/// and an html page, SVG or diagram (those take general comments only). A plain file, a markdown source
+/// view or another kind takes none.
+pub struct On {
+    pub doc: helm.decide.Doc
+    pub kind: str
+    /// The text drawn, of a markdown version; "" for what has no passages.
+    pub src: str = ""
+}
+
+/// `text`: a markdown version's; none while its source is shown. `pixels`: an image's are there.
+pub fn on(doc: helm.decide.Doc, kind: str, text: Option<str>, pixels: bool) -> Option<On> {
+    let takes = match kind { "markdown" => text.is_some(), "image" => pixels, _ => kind is "video" | "html" | "svg" | "mermaid" }
+    if takes { .Some(On { doc: doc.clone(), kind: kind.clone(), src: if kind == "markdown" { text.clone() ?? "" } else { "" } }) } else { .None }
+}
+
+// ---------------------------------------------------------------- state
+
+/// A video comment's snapshot of its frame, as a PNG.
+@derive(Eq, Show) pub enum Snapshot {
+    /// None asked for: not a video comment, or an edited one, which keeps the stored one. Also when the
+    /// frame could not be read: the comment goes without one.
+    None
+    Pending
+    Ready(Vec<u8>)
+}
+
+/// A comment being written or edited.
+@derive(Eq, Show) pub struct Composer {
+    /// The draft being edited; none for a new comment.
+    pub editing: Option<str> = .None
+    pub version: u32 = 0
+    /// None: a note on the whole document.
+    pub anchor: Option<helm.protocol.ArtifactCommentAnchor> = .None
+    pub text: str = ""
+    /// A comment on a diagram node: the key its light is drawn under, which the popover is anchored to.
+    pub pin: Option<str> = .None
+    /// Ask (a question, answered inline) or Comment (a change, sent with the drafts), as the user picked
+    /// it; none until they do, and then a text ending in "?" asks.
+    pub ask: Option<bool> = .None
+    /// A video comment: where it points (a point, region or range at a time; `snapshot` unset).
+    pub video: Option<helm.protocol.ArtifactVideoMark> = .None
+    /// A comment on an image: the point or region, in image pixels (`crop` unset).
+    pub image: Option<helm.protocol.ArtifactImageMark> = .None
+    pub snapshot: Snapshot = .None
+    /// Add was pressed before the snapshot was there: it goes once that is in.
+    pub submit_waiting: bool = false
+    /// Written on a `::decision` card: the block's id. The card holds the field.
+    pub decision: Option<str> = .None
+}
+
+/// Whether the composer asks a question rather than leaves a comment.
+pub fn Composer.asks(c: Composer) -> bool { c.ask ?? std.text.trim_end(c.text).ends_with("?") }
+
+/// On the whole artifact (new, or editing such a draft): it floats under "Comment on the whole …".
+pub fn Composer.general(c: Composer) -> bool { c.anchor.is_none() && c.video.is_none() && c.image.is_none() }
+
+/// The user's follow-up on a sent question, written in its card.
+@derive(Eq, Show) pub struct FollowUp { pub id: str, pub text: str = "", pub sending: bool = false }
+
+/// A proposed change the user edits before accepting it: its text, prefilled, and a note.
+@derive(Eq, Show) pub struct ProposalEdit { pub comment_id: str, pub reply_id: str, pub text: str, pub note: str = "" }
+
+/// What a call was made for.
+@derive(Eq, Show) pub enum For {
+    Load
+    /// The composer's comment, by id: what it was before (none for a new one), and the composer to open
+    /// again if helmd refuses it.
+    Save { id: str, before: Option<helm.protocol.ArtifactComment>, composer: Composer }
+    Delete
+    Send
+    /// One question, sent alone.
+    Ask(str)
+    /// The follow-up on this question, as it was before.
+    FollowUp(helm.protocol.ArtifactComment)
+    Proposal { comment_id: str, reply_id: str }
+}
+
+pub struct Call { pub request: helm.request.Request, pub why: For }
+
+/// The comments of the artifact in the panel, and what the user is doing with them.
+pub struct Notes {
+    /// Every comment on the artifact (all versions), oldest first.
+    pub comments: Vec<helm.protocol.ArtifactComment> = []
+    pub loaded: bool = false
+    /// The text selected in the document, as an anchor in the shown version.
+    pub selection: Option<helm.protocol.ArtifactCommentAnchor> = .None
+    /// A press is still making the selection: the floating "Comment" waits.
+    pub selecting: bool = false
+    pub composer: Option<Composer> = .None
+    pub sending: bool = false
+    pub error: Option<str> = .None
+    /// What the last send did ("Sent 2 comments to …"), for a few seconds.
+    pub sent_note: Option<helm.notice.Notice> = .None
+    /// The comment last pressed (its card or its passage): its passage draws as the current highlight and
+    /// its card stands out.
+    pub current: Option<str> = .None
+    /// The sent comments' group is open.
+    pub show_earlier: bool = false
+    /// Questions being sent, by id.
+    pub asking: Set<str> = []
+    pub follow_up: Option<FollowUp> = .None
+    /// Questions with an answer the user has not looked at yet (their card not pressed since).
+    pub unread: Set<str> = []
+    pub proposal_edit: Option<ProposalEdit> = .None
+    /// Proposed changes being accepted or dismissed, by question and reply id.
+    pub resolving: Vec<(str, str)> = []
+    calls: Vec<Call> = []
+    /// Comments made here, for their ids.
+    made: u64 = 0
+}
+
+/// The calls made since the last time, to send in order.
+pub fn Notes.take_calls(mut n: Notes) -> Vec<Call> { std.mem.take(mut n.calls) }
+
+/// Comments not sent yet.
+pub fn Notes.drafts(n: Notes) -> Vec<helm.protocol.ArtifactComment> { n.comments.filter { c => c.sent_at is .None } }
+
+pub fn Notes.comment(n: Notes, id: str) -> Option<helm.protocol.ArtifactComment> { n.comments.find { c => c.id == id } }
+
+/// Pressed last, or being edited.
+pub fn Notes.is_current(n: Notes, id: str) -> bool { n.current == .Some(id.clone()) || n.edits(id) }
+pub fn Notes.edits(n: Notes, id: str) -> bool { n.composer is .Some(c) && c.editing is .Some(e) && e == id }
+
+/// Whether a question waits for an answer: nothing answered it yet, or the user followed up last.
+pub fn waiting(c: helm.protocol.ArtifactComment) -> bool {
+    c.is_question() && c.sent_at.is_some() && (c.replies.is_empty() || c.replies[c.replies.len() - 1].by_user())
+}
+
+/// Whether a comment is on the whole artifact, pinned to nothing.
+pub fn general(c: helm.protocol.ArtifactComment) -> bool { c.anchor.is_none() && c.video.is_none() && c.image.is_none() }
+
+fn Notes.upsert(mut n: Notes, c: helm.protocol.ArtifactComment) {
+    if n.comments.find_index({ x => x.id == c.id }) is .Some(i) { n.comments[i] = c.clone() } else { n.comments.push(c.clone()) }
+}
+
+fn Notes.typing(n: Notes) -> bool { n.composer is .Some(c) && !c.text.trim().is_empty() }
+
+fn Notes.write(mut n: Notes, move c: Composer) {
+    n.composer = .Some(c)
+    n.selection = .None
+    n.error = .None
+    n.sent_note = .None
+}
+
+// ---------------------------------------------------------------- calls
+
+@derive(std.Json) struct Params {
+    @std.Json(rename_all: "camelCase") agent_id: str
+    id: str
+    @std.Json(omit_empty: true) comment: Option<Out> = .None
+    @std.Json(omit_empty: true) comment_id: str = ""
+    @std.Json(omit_empty: true) comment_ids: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) include_decisions: Option<bool> = .None
+    @std.Json(omit_empty: true) reply_id: str = ""
+    @std.Json(omit_empty: true) action: str = ""
+    @std.Json(omit_empty: true) text: str = ""
+    @std.Json(omit_empty: true) note: str = ""
+}
+@derive(std.Json) struct Out {
+    id: str
+    version: u32
+    text: str
+    kind: str
+    @std.Json(omit_empty: true) anchor: Option<helm.protocol.ArtifactCommentAnchor> = .None
+    @std.Json(omit_empty: true) decision: Option<str> = .None
+    @std.Json(omit_empty: true) video: Option<helm.video.mark.Out> = .None
+    @std.Json(omit_empty: true) image: Option<helm.picture.Out> = .None
+}
+
+fn On.params(on: On) -> Params { Params { agent_id: on.doc.agent_id.clone(), id: on.doc.id.clone() } }
+
+fn Notes.call(mut n: Notes, method: str, params: Params, move why: For) { n.calls.push(Call { request: helm.call.of(method, params), why }) }
+
+fn read<T: std.Json>(json: str, move fallback: T) -> T { std.json.decode<T>(json) ?? fallback }
+
+/// The reply of a call. Returns the decisions helmd sent along (`helm.decide.Decisions.sent`). Replies for
+/// an artifact the panel no longer shows are the owner's to drop. `name`: a thread's, by agent and thread id.
+pub fn Notes.answered(mut n: Notes, on: On, why: For, reply: Result<str, helm.request.Failure>, name: (str, str) -> str) -> Vec<helm.protocol.DecisionAnswer> {
+    let json = match reply { .Ok(text) => text.clone(), .Err(e) => { n.failed(on, why, e); return [] } }
+    match why {
+        .Load => {
+            n.comments = read(json, helm.protocol.ArtifactCommentsResult {}).comments
+            n.loaded = true
+        }
+        .Save { id, .. } => {
+            let saved = read(json, helm.protocol.ArtifactSaveCommentResult {}).comment
+            if saved.id != id { return [] }
+            n.upsert(saved)
+            // A question goes at once, on its own; comments wait for "Send".
+            if saved.is_question() { n.ask(on, id) }
+        }
+        .Delete => {}
+        .Send => { n.sending = false; return n.sent(read(json, helm.protocol.ArtifactSendCommentsResult {}), name) }
+        .Ask(id) => { n.asking.remove(id); return n.sent(read(json, helm.protocol.ArtifactSendCommentsResult {}), name) }
+        .FollowUp(before) => {
+            let r = read(json, helm.protocol.ArtifactFollowUpResult {})
+            if r.comment.id == before.id { n.upsert(r.comment) }
+            if n.follow_up is .Some(f) && f.id == before.id { n.follow_up = .None }
+        }
+        .Proposal { comment_id, reply_id } => {
+            n.resolving.retain { k => k.0 != comment_id || k.1 != reply_id }
+            let r = read(json, helm.protocol.ArtifactResolveProposalResult {})
+            if r.comment.id == comment_id { n.upsert(r.comment) }
+            if r.draft is .Some(d) { n.upsert(d) }
+            if n.proposal_edit is .Some(e) && e.comment_id == comment_id && e.reply_id == reply_id { n.proposal_edit = .None }
+        }
+    }
+    []
+}
+
+fn Notes.failed(mut n: Notes, on: On, why: For, e: helm.request.Failure) {
+    match why {
+        // An older helmd has no comments: the panel works without them.
+        .Load => { if e.unknown_method() { return } }
+        // The list showed it at once: take it back, and open the composer again.
+        .Save { id, before, composer } => {
+            if before is .Some(old) { n.upsert(old) } else { n.comments.retain { c => c.id != id } }
+            if n.composer.is_none() { n.composer = .Some(composer.clone()) }
+        }
+        .Delete => n.load(on)
+        .Send => n.sending = false
+        .Ask(id) => n.asking.remove(id)
+        .FollowUp(before) => {
+            n.upsert(before)
+            if n.follow_up is .Some(f) && f.id == before.id { n.follow_up = .Some(FollowUp { sending: false, ..f.clone() }) }
+        }
+        .Proposal { comment_id, reply_id } => {
+            let (comment, reply) = (comment_id.clone(), reply_id.clone())
+            n.resolving.retain { k => k.0 != comment || k.1 != reply }
+        }
+    }
+    n.error = .Some(e.message.clone())
+}
+
+/// helmd sent them: they show as sent, with where they went.
+fn Notes.sent(mut n: Notes, r: helm.protocol.ArtifactSendCommentsResult, name: (str, str) -> str) -> Vec<helm.protocol.DecisionAnswer> {
+    for c in r.sent { n.upsert(c) }
+    n.sent_note = .Some(helm.notice.Notice { text: helm.annotate.say.sent_note(r, name) })
+    r.decisions.clone()
+}
+
+// ---------------------------------------------------------------- writing
+
+/// The artifact's comments, once its version is in the panel.
+pub fn Notes.load(mut n: Notes, on: On) { n.call("artifact.comments", on.params(), .Load) }
+
+/// The document's selection changed: `range` is what it covers of the text drawn (none: nothing), `shown`
+/// that as drawn. Kept as an anchor for "Comment".
+pub fn Notes.select(mut n: Notes, on: On, range: Option<md.Span>, shown: str, dragging: bool) {
+    n.selecting = dragging
+    n.selection = .None
+    if range is .Some(r) && r.start < r.end && r.end <= on.src.len() && !shown.trim().is_empty() {
+        n.selection = .Some(helm.annotate.anchor.at(on.src, helm.annotate.anchor.balanced(on.src, r), shown.trim()))
+    }
+}
+
+/// "Comment on the whole …" in the comment bar: a general comment, on the artifact as a whole (no
+/// passage, pin or time), whatever is selected.
+pub fn Notes.start_general(mut n: Notes, on: On) {
+    n.selection = .None
+    // One being written keeps its text.
+    if n.typing() && n.composer is .Some(c) && c.general() && c.editing.is_none() { return }
+    n.write(Composer { version: on.doc.version })
+}
+
+/// "Comment" (⌘⌥M): a comment on the selected passage, or on the whole document when nothing is
+/// selected. The view then drops the selection.
+pub fn Notes.start(mut n: Notes, on: On) {
+    if on.kind != "markdown" { return }
+    let .Some(a) = n.selection.clone() else {
+        if !n.typing() { n.write(Composer { version: on.doc.version }) }
+        return
+    }
+    if a.r#quote.char_count() > helm.annotate.anchor.MAX_QUOTE_CHARS {
+        n.selection = .None
+        n.error = .Some("Select a shorter passage: at most ${helm.annotate.anchor.MAX_QUOTE_CHARS} characters.")
+        return
+    }
+    n.write(Composer { version: on.doc.version, anchor: .Some(a) })
+}
+
+/// A click on node `id`, drawn as `label` under the key `pin`, of the diagram whose source is `code`: a
+/// composer for it, popped over the node. A node that has a draft opens it instead.
+pub fn Notes.start_node(mut n: Notes, on: On, code: str, id: str, label: str, pin: str) {
+    let .Some(a) = helm.annotate.node.anchor(on.src, code, id, label) else { return }
+    for c in n.drafts() { if c.version == on.doc.version && c.anchor is .Some(b) && b.start == a.start && b.text == a.text { n.edit(c.id); return } }
+    if !n.typing() { n.write(Composer { version: on.doc.version, anchor: .Some(a), pin: .Some(pin.clone()) }) }
+}
+
+/// A gesture on the image ended on `m`: the new comment's card opens on it. A composer with text in it
+/// keeps its text and is aimed again; one for something else must be finished first.
+pub fn Notes.start_mark(mut n: Notes, on: On, m: helm.protocol.ArtifactImageMark) {
+    if n.composer is .Some(c) && c.image.is_some() && c.editing.is_none() {
+        n.write(Composer { image: .Some(m.clone()), ..c.clone() })
+    } else if n.typing() {
+        n.error = .Some("Add or cancel the comment you are writing first.")
+        return
+    } else { n.write(Composer { version: on.doc.version, image: .Some(m.clone()) }) }
+    n.current = .None
+}
+
+/// "Ask" on a decision's card: a question to its author, sent alone; picks and notes stay as they are.
+pub fn Notes.start_decision(mut n: Notes, on: On, block_id: str) {
+    let .Some(b) = on.doc.block(block_id) else { return }
+    if n.typing() { n.error = .Some(helm.decide.FINISH_FIRST); return }
+    let anchor: Option<helm.protocol.ArtifactCommentAnchor> = if helm.decide.question_place(on.src, b) is .Some(at) {
+        .Some(helm.annotate.anchor.at(on.src, at, helm.plain(b.question)))
+    } else { .None }
+    n.write(Composer { version: on.doc.version, anchor, ask: .Some(true), decision: .Some(b.id.clone()) })
+}
+
+/// Edit a draft's text. A transcript edit is edited on its line instead (`helm.video.mark.is_line_edit`).
+pub fn Notes.edit(mut n: Notes, id: str) {
+    let .Some(c) = n.comment(id) else { return }
+    if c.sent_at.is_some() || helm.video.mark.is_line_edit(c) { return }
+    n.composer = .Some(Composer {
+        editing: .Some(c.id.clone()), version: c.version, anchor: c.anchor.clone(), text: c.text.clone(), ask: .Some(c.is_question())
+        video: c.video.clone(), image: c.image.clone(), decision: c.decision.clone()
+    })
+    n.current = .Some(id.clone())
+    n.error = .None
+}
+
+/// The frame of a new video comment was read, or (none) could not be. True when Add was waiting for it:
+/// submit then.
+pub fn Notes.snapshot_read(mut n: Notes, png: Option<Vec<u8>>) -> bool {
+    let .Some(c) = n.composer.clone() else { return false }
+    if c.snapshot != .Pending { return false }
+    n.composer = .Some(Composer { snapshot: if png is .Some(b) { .Ready(b.clone()) } else { .None }, ..c })
+    c.submit_waiting
+}
+
+/// Add the composer's comment, or save the draft it edits. The list shows it at once; a refusal takes it
+/// back and opens the composer again with the error. `crop`: what a new image comment points at, as a PNG
+/// (`helm.picture.crop`).
+pub fn Notes.submit(mut n: Notes, on: On, crop: Option<Vec<u8>>, now: i64) {
+    let .Some(c) = n.composer.clone() else { return }
+    let text = c.text.trim()
+    if text.is_empty() { return }
+    // A new video comment waits for its frame's snapshot (a moment at most).
+    if c.snapshot == .Pending { n.composer = .Some(Composer { submit_waiting: true, ..c }); return }
+    n.composer = .None
+    let (at, ask) = (helm.time.format_iso_ms(now), c.asks())
+    let kind = if ask { "question" } else { "comment" }
+    let before: Option<helm.protocol.ArtifactComment> = if c.editing is .Some(id) { n.comment(id) } else { .None }
+    n.made += 1
+    let made = helm.protocol.ArtifactComment {
+        id: helm.request.new_id(now, n.made), version: c.version, anchor: c.anchor.clone(), created_at: at.clone()
+        video: c.video.clone(), image: c.image.clone(), decision: c.decision.clone()
+    }
+    let comment = helm.protocol.ArtifactComment { text: text.clone(), updated_at: at, kind: .Some(kind.clone()), ..before.clone() ?? made }
+    n.current = .Some(comment.id.clone())
+    n.upsert(comment)
+    let out = Out { id: comment.id.clone(), version: comment.version, text, kind: kind.clone(), anchor: comment.anchor.clone(), decision: comment.decision.clone() }
+    // A draft being edited keeps its mark and picture; a new one sends both.
+    if before.is_none() {
+        let png: Option<Vec<u8>> = if c.snapshot is .Ready(b) { .Some(b.clone()) } else { .None }
+        if c.video is .Some(m) { out.video = .Some(helm.video.mark.wire(m, png)) }
+        if c.image is .Some(m) { out.image = .Some(helm.picture.wire(m, crop)) }
+    }
+    n.call("artifact.saveComment", Params { comment: .Some(out), ..on.params() }, .Save { id: comment.id.clone(), before, composer: c })
+}
+
+/// Delete a draft.
+pub fn Notes.delete(mut n: Notes, on: On, id: str) {
+    let .Some(c) = n.comment(id) else { return }
+    if c.sent_at.is_some() { return }
+    n.comments.retain { x => x.id != id }
+    // A draft made from a proposed change: the proposal is open again (helmd does the same).
+    if c.proposed_in is .Some(from) && n.comment(from.comment_id) is .Some(q) {
+        for i in 0..q.replies.len() {
+            let p = q.replies[i].proposal.clone()
+            if q.replies[i].id == from.reply_id && p is .Some(was) && was.comment_id == .Some(id.clone()) {
+                q.replies[i].proposal = .Some(helm.protocol.ArtifactReplyProposal { text: was.text.clone() })
+            }
+        }
+        n.upsert(q)
+    }
+    if n.edits(id) { n.composer = .None }
+    n.call("artifact.deleteComment", Params { comment_id: id.clone(), ..on.params() }, .Delete)
+}
+
+/// "Send N comments": every draft, as one message, with the user's `decisions` not sent yet. A question
+/// on its way by itself does not go twice.
+pub fn Notes.send(mut n: Notes, on: On, decisions: u64) {
+    let ids = [c.id.clone() for c in n.drafts() if !n.asking.contains(c.id)]
+    if n.sending || ids.is_empty() && decisions == 0 { return }
+    n.sending = true
+    n.error = .None
+    n.call("artifact.sendComments", Params { comment_ids: .Some(ids), include_decisions: .Some(decisions > 0), ..on.params() }, .Send)
+}
+
+/// Send one question now, apart from the drafts: once it is saved, or by "Ask" on one whose first send
+/// failed.
+pub fn Notes.ask(mut n: Notes, on: On, id: str) {
+    let .Some(c) = n.comment(id) else { return }
+    if c.sent_at.is_some() || n.asking.contains(id) { return }
+    n.asking.insert(id.clone())
+    n.error = .None
+    n.call("artifact.sendComments", Params { comment_ids: .Some([id.clone()]), ..on.params() }, .Ask(id.clone()))
+}
+
+// ---------------------------------------------------------------- answers
+
+/// A comment's card or its passage pressed: it becomes the current one, and its answer is read. Pressing
+/// the card goes to what it is on (`helm.annotate.say.Goto`), pressing the passage to the card.
+pub fn Notes.focus(mut n: Notes, id: str) {
+    n.current = .Some(id.clone())
+    let _ = n.unread.remove(id)
+}
+
+/// "Follow up" under a question: its field opens, focused.
+pub fn Notes.follow_up_start(mut n: Notes, id: str) {
+    n.focus(id)
+    if n.follow_up is .Some(f) && f.id == id { return }
+    n.follow_up = .Some(FollowUp { id: id.clone() })
+}
+
+/// The id of a follow-up helmd has not stored yet.
+pub const PENDING: str = "pending"
+
+/// Send the follow-up: it shows under the question at once, and the question waits for the answer.
+pub fn Notes.follow_up_send(mut n: Notes, on: On, now: i64) {
+    let .Some(f) = n.follow_up.clone() else { return }
+    let .Some(before) = n.comment(f.id) else { return }
+    let text = f.text.trim()
+    if text.is_empty() || f.sending { return }
+    n.follow_up = .Some(FollowUp { sending: true, ..f })
+    let q = before.clone()
+    q.replies.push(helm.protocol.ArtifactCommentReply { id: PENDING, author: helm.protocol.ARTIFACT_REPLY_USER, text: text.clone(), at: helm.time.format_iso_ms(now) })
+    n.upsert(q)
+    n.error = .None
+    n.call("artifact.followUp", Params { comment_id: before.id.clone(), text, ..on.params() }, .FollowUp(before))
+}
+
+/// `artifact.comment`: an agent answered a question (or the user followed one up from elsewhere). The
+/// comment is taken as stored; a new answer stays marked until its card is pressed.
+pub fn Notes.told(mut n: Notes, move c: helm.protocol.ArtifactComment) {
+    if !c.replies.is_empty() && !c.replies[c.replies.len() - 1].by_user() && n.current != .Some(c.id.clone()) { n.unread.insert(c.id.clone()) }
+    // Keep a follow-up still on its way (helmd has not stored it yet).
+    if n.comment(c.id) is .Some(old) {
+        for r in old.replies { if r.id == PENDING && !c.replies.any({ s => s.by_user() && s.text == r.text }) { c.replies.push(r.clone()) } }
+    }
+    n.upsert(c)
+}
+
+fn Notes.proposal(n: Notes, comment_id: str, reply_id: str) -> Option<helm.protocol.ArtifactReplyProposal> {
+    let q = n.comment(comment_id)?
+    (q.replies.find({ r => r.id == reply_id })?).proposal
+}
+
+/// "Edit" on a proposed change: its text opens in a field, prefilled, with a field for a note.
+pub fn Notes.proposal_edit_start(mut n: Notes, comment_id: str, reply_id: str) {
+    let .Some(p) = n.proposal(comment_id, reply_id) else { return }
+    n.proposal_edit = .Some(ProposalEdit { comment_id: comment_id.clone(), reply_id: reply_id.clone(), text: p.text.clone() })
+    n.focus(comment_id)
+}
+
+/// Accept or dismiss a reply's proposed change. Accepting adds a draft comment on the question's passage,
+/// written as the user's (the text as edited, and the note, when the edit is open), which goes with the
+/// next Send like any draft.
+pub fn Notes.resolve(mut n: Notes, on: On, comment_id: str, reply_id: str, accept: bool) {
+    let .Some(p) = n.proposal(comment_id, reply_id) else { return }
+    if !p.is_open() || n.resolving.contains((comment_id.clone(), reply_id.clone())) { return }
+    let params = Params { comment_id: comment_id.clone(), reply_id: reply_id.clone(), action: if accept { "accept" } else { "dismiss" }, ..on.params() }
+    if accept && n.proposal_edit is .Some(e) && e.comment_id == comment_id && e.reply_id == reply_id {
+        let text = e.text.trim()
+        if text.is_empty() { return }
+        if text != p.text.trim() { params.text = text }
+        params.note = e.note.trim()
+    }
+    n.resolving.push((comment_id.clone(), reply_id.clone()))
+    n.error = .None
+    n.call("artifact.resolveProposal", params, .Proposal { comment_id: comment_id.clone(), reply_id: reply_id.clone() })
+}
+
+// ---------------------------------------------------------------- where they are drawn
+
+@derive(Copy, Eq, Show) pub enum Look { Draft, Sent, Current }
+
+/// A passage's highlight; `id`: its comment, none for the one being written.
+@derive(Eq, Show) pub struct Highlight { pub at: md.Span, pub id: Option<str>, pub look: Look }
+
+/// The highlights the document draws: every draft's passage, sent comments' on their own version, and
+/// the passage being commented on. A comment on a diagram node lights the node, not text.
+pub fn Notes.highlights(n: Notes, on: On) -> Vec<Highlight> {
+    let out: Vec<Highlight> = []
+    for c in n.comments {
+        let sent = c.sent_at.is_some()
+        if sent && c.version != on.doc.version || helm.annotate.node.is_node(c) { continue }
+        let .Some(at) = helm.annotate.anchor.located(c, on.doc.version, on.src) else { continue }
+        out.push(Highlight { at, id: .Some(c.id.clone()), look: if n.is_current(c.id) { .Current } else if sent { .Sent } else { .Draft } })
+    }
+    if n.composer is .Some(c) && c.editing is .None && c.pin is .None && c.anchor is .Some(a) {
+        out.push(Highlight { at: md.Span { start: a.start, end: a.start + a.r#quote.len() }, id: .None, look: .Current })
+    }
+    out
+}
+
+/// The comments of a document in the three places they are listed, by id. Drafts, and questions asked on
+/// this version (their answers come in beside the passage), are level with their passage, in the
+/// document's order, or `top` when this version has none for them. The rest wait, folded, at the end.
+/// Those made on a decision draw in its card.
+@derive(Eq, Show) pub struct Places { pub top: Vec<str> = [], pub beside: Vec<str> = [], pub earlier: Vec<str> = [] }
+
+pub fn Notes.places(n: Notes, on: On) -> Places {
+    let (out, at): (Places, Vec<(u64, str)>) = (Places {}, [])
+    let comments = n.comments.clone()
+    // Of a page, a picture or a video, oldest first like a chat.
+    if on.kind != "markdown" { comments.sort_by { a, b => std.text.cmp(a.created_at, b.created_at) } }
+    for c in comments {
+        if helm.decide.in_card(on.doc, c) { continue }
+        if c.sent_at.is_some() && !(c.is_question() && c.version == on.doc.version) { out.earlier.push(c.id.clone()); continue }
+        if helm.annotate.anchor.located(c, on.doc.version, on.src) is .Some(r) { at.push((r.start, c.id.clone())) } else { out.top.push(c.id.clone()) }
+    }
+    at.sort_by { a, b => a.0.cmp(b.0) }
+    out.beside = [x.1.clone() for x in at]
+    out.earlier.reverse()
+    out
+}
+
+/// Panel width (of its scrolling body) from which the comments sit in a margin beside the document, each
+/// card level with its passage, as a word processor shows them. A narrower panel lists them under the
+/// document, in the document's order, and floats a new comment's composer under its passage.
+pub const MARGIN_MIN_W: f32 = 620.0
+/// The margin's width, and the widest it grows to with room to spare.
+pub const MARGIN_W: f32 = 232.0
+pub const MARGIN_MAX_W: f32 = 420.0
+/// What the margin adds to the document's width: its cards and the gap before them.
+pub const MARGIN_SPAN: f32 = 246.0
+const CARD_GAP: f32 = 8.0
+
+/// Card tops in the margin, for cards whose passages start at `desired` (in order) and that are `heights`
+/// tall: each level with its passage unless the card above pushes it down, none above `floor`. The `focus`
+/// card (the one being written, edited or pressed) stays level with its passage when the cards before it
+/// can move up to make room.
+pub fn stack(desired: Vec<f32>, heights: Vec<f32>, floor: f32, focus: Option<u64>) -> Vec<f32> {
+    let tops = Vec.filled(desired.len(), 0.0f32)
+    push_down(mut tops, desired, heights, 0, floor)
+    let .Some(f) = focus else { return tops }
+    if f >= tops.len() || tops[f] <= desired[f] + 0.5 { return tops }
+    let moved = tops.clone()
+    moved[f] = desired[f]
+    for k in 0..f {
+        let i = f - 1 - k
+        moved[i] = std.num.min(moved[i], moved[i + 1] - heights[i] - CARD_GAP)
+    }
+    if moved[0] < floor - 0.5 { return tops }
+    push_down(mut moved, desired, heights, f + 1, moved[f] + heights[f] + CARD_GAP)
+    moved
+}
+
+fn push_down(mut tops: Vec<f32>, desired: Vec<f32>, heights: Vec<f32>, start: u64, floor: f32) {
+    let y = floor
+    for i in start..desired.len() {
+        tops[i] = std.num.max(desired[i], y)
+        y = tops[i] + heights[i] + CARD_GAP
+    }
+}
+
+/// A box in the document's points.
+@derive(Copy, Eq, Show) pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+/// The comment whose passage's box holds `x`, `y`; the smallest when they nest.
+pub fn hit(boxes: Vec<(str, Rect)>, x: f32, y: f32) -> Option<str> {
+    let best: Option<(str, f32)> = .None
+    for (id, r) in boxes {
+        if x < r.x || x > r.x + r.w || y < r.y || y > r.y + r.h || best is .Some(b) && b.1 <= r.w * r.h { continue }
+        best = .Some((id.clone(), r.w * r.h))
+    }
+    if best is .Some(b) { .Some(b.0.clone()) } else { .None }
+}

@@ -1,0 +1,63 @@
+/// Which hunk cards of a section are near the viewport: only those are built, laid out and
+/// highlighted, so a section of hundreds of hunks opens and scrolls like a small one. A card not drawn
+/// yet is taken to measure the least it can (`helm.review.Review.card_height`).
+///
+/// Ported from `card_height` and `hunk_list` of `app/src/review.rs`, and the parts of Rune's virtual
+/// list and sticky elements they used.
+namespace helm.review.rows
+
+/// Between two cards.
+pub const GAP: f32 = 12.0
+
+/// Rows on top of each other, `GAP` between them.
+pub struct Rows {
+    /// The top of each row, and where a next one would start.
+    tops: Vec<f64>
+    heights: Vec<f32>
+}
+
+pub fn Rows.of(move heights: Vec<f32>) -> Rows {
+    let (tops, at) = (Vec.with_capacity<f64>(heights.len() + 1), 0.0f64)
+    for h in heights { tops.push(at); at += (h + GAP).to_f64() }
+    tops.push(at)
+    Rows { tops, heights }
+}
+
+pub fn Rows.len(r: Rows) -> u64 { r.heights.len() }
+pub fn Rows.top(r: Rows, i: u64) -> f64 { r.tops[i] }
+/// The height of all of them.
+pub fn Rows.height(r: Rows) -> f64 { if r.heights.is_empty() { 0.0 } else { r.tops[r.heights.len()] - GAP.to_f64() } }
+
+/// The first row that ends below `y`; the number of rows when none does.
+pub fn Rows.at(r: Rows, y: f64) -> u64 {
+    let (lo, hi): (u64, u64) = (0, r.heights.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if r.tops[mid] + r.heights[mid].to_f64() <= y { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// The rows to build for a viewport `view` tall at `scroll`: those in it, those a viewport ahead and
+/// those half a viewport back. From the first, up to (not including) the second.
+pub fn Rows.near(r: Rows, scroll: f64, view: f64) -> (u64, u64) {
+    let end = r.at(scroll + 2.0 * view)
+    (r.at(scroll - view / 2.0), if end < r.heights.len() && r.tops[end] < scroll + 2.0 * view { end + 1 } else { end })
+}
+
+/// How far below the viewport's top the head of row `i`, `head` tall, is drawn: with its card, held at
+/// the top while the card scrolls under it, and pushed out by the card's end.
+pub fn Rows.head_at(r: Rows, i: u64, scroll: f64, head: f32) -> f64 {
+    let top = r.tops[i] - scroll
+    if top >= 0.0 { return top }
+    std.num.min(0.0, top + (r.heights[i] - head).to_f64())
+}
+
+/// Where to scroll so that heights that changed (`now`, of the same rows) leave the row at the top of
+/// the viewport where it was.
+pub fn Rows.keep(was: Rows, now: Rows, scroll: f64) -> f64 {
+    let i = was.at(scroll)
+    if i >= was.len() || i >= now.len() { return scroll }
+    // Inside a row that shrank: its end at least stays in view.
+    now.tops[i] + std.num.min(scroll - was.tops[i], now.heights[i].to_f64())
+}

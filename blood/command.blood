@@ -1,0 +1,403 @@
+/// Proposed commands: an agent or thread proposes a shell command (`command.propose`), which arrives as a needs-you item
+/// with `command`. Its card shows why, the exact command, where it runs and who proposed it, with these buttons:
+///
+/// - **Run**: `command.run` with `inline` (helmd records the run and makes a private result directory), then the command
+///   runs in a terminal of the app's own (`helm.remote`). From then on it is no needs-you: it moves to the command dock
+///   above the composer (`helm.dock`), where its terminal takes the keyboard, so logins and password prompts work there.
+///   The click was the consent, so it starts at once. If the terminal does not start, `command.cancel` opens the item
+///   again.
+/// - **Open in terminal**: the same, but in the user's terminal app, where the wrapper writes the result (`helm.run`).
+/// - **Copy**: the command to the clipboard; the item stays open.
+/// - **Decline**: `command.decline`; the proposer is told it did not run. While a run is going in the user's terminal
+///   the same button reads **Stop waiting** (the proposer hears the result is unknown).
+///
+/// Nothing runs without a click on Run, and what runs is the text on the card: the app sends that text with
+/// `command.run` and helmd refuses it if it differs from the proposal.
+///
+/// Ported from `app/src/command.rs`, with what a run is besides its screen from `terminal_view.rs` ([InlineRun], [Runs]).
+/// Still there: drawing the card, and its sound (`Cue.Run` on a Run click).
+namespace helm.command
+
+/// Where a proposed command is.
+@derive(Eq, Show) pub enum Phase {
+    /// Waiting for the user: Run, Copy, Decline.
+    Proposed
+    /// Run was clicked: helmd recorded the run and a terminal has it; no exit status yet.
+    Running
+    /// It ended with this status.
+    Ended(i64)
+    /// It ran, but helmd lost its result directory (no status).
+    Lost
+    Declined
+}
+
+pub fn phase(c: helm.protocol.CommandProposal) -> Phase {
+    if c.declined.is_some() { return .Declined }
+    let .Some(run) = c.run else { return .Proposed }
+    if run.lost { return .Lost }
+    if run.exit_code is .Some(code) { .Ended(code) } else { .Running }
+}
+
+fn running(item: helm.protocol.DigestItem) -> bool { item.command is .Some(c) && phase(c) == .Running }
+
+// ---------------------------------------------------------------- the app's own runs
+
+/// How long a finished run's row stays in the command dock, so its exit badge is seen, in ms.
+pub const LEAVE_AFTER: i64 = 4000
+
+/// A command that runs, or ran, in a terminal of the app's own.
+pub struct InlineRun {
+    /// The item the run answers, as it was when it started: the card keeps showing the run after helmd resolves it.
+    pub item: Option<helm.protocol.DigestItem> = .None
+    pub exit: Option<i64> = .None
+    /// When it ended (or its output was last folded away), in ms: the dock lets its row go [LEAVE_AFTER] later.
+    pub settled: i64 = 0
+    /// An ended run's output shows in the card; hidden until asked for.
+    pub expanded: bool = false
+    /// The dock shows this run's terminal under its row. A run started here opens shown; one attached to again after a
+    /// relaunch opens hidden.
+    pub docked: bool = false
+    /// A password or one-time code prompt is reading with echo off.
+    pub hidden: bool = false
+    pub stopping: bool = false
+}
+
+pub fn InlineRun.running(r: InlineRun) -> bool { r.exit.is_none() }
+
+pub fn InlineRun.ended(mut r: InlineRun, code: i64, now: i64) {
+    r.exit = .Some(code)
+    r.settled = now
+    r.hidden = false
+}
+
+/// Whether the card shows the terminal: while it runs, and once it ended only when expanded.
+pub fn InlineRun.output_shown(r: InlineRun) -> bool { r.running() || r.expanded }
+
+/// Whether its row has left the dock by `now`. Its output stays on the feed's ran card.
+pub fn InlineRun.left_dock(r: InlineRun, now: i64) -> bool { !r.running() && now - r.settled >= LEAVE_AFTER }
+
+/// Show output / Hide output on an ended run. Hidden again, its beat in the dock starts over.
+pub fn InlineRun.toggle_output(mut r: InlineRun, now: i64) {
+    r.expanded = !r.expanded
+    if !r.expanded { r.settled = now }
+}
+
+/// The app's side of proposed commands: the runs it holds, and clicks in flight and their errors, each by its agent and
+/// item.
+pub struct Commands {
+    pub runs: Map<(str, str), InlineRun> = Map.new()
+    /// Runs whose host could not be attached to (not tried again).
+    pub unreachable: Set<(str, str)> = []
+    pending: Set<(str, str)> = []
+    errors: Map<(str, str), str> = Map.new()
+    /// Items whose output the user keeps to themselves for this run (the card's checkbox).
+    kept: Set<(str, str)> = []
+    calls: Vec<Call> = []
+}
+
+pub struct Call { pub request: helm.request.Request, pub why: For }
+
+pub enum For { Run(Start), Cancel, Decline((str, str)) }
+
+/// A run helmd is asked to record: what to start once it did.
+@derive(Eq, Show) pub struct Start {
+    pub key: (str, str)
+    /// The text the user saw on the card (helmd checks that it is the proposal).
+    pub command: helm.run.Command
+    pub item: helm.protocol.DigestItem
+    /// In the app's own terminal; else in the user's terminal app.
+    pub inline: bool
+    pub share_output: bool
+    /// Who proposed it, for the terminal's title.
+    pub r#from: str
+    /// helmd's record: where it runs, and its result directory.
+    pub run: helm.protocol.CommandRun = helm.protocol.CommandRun {}
+}
+
+pub fn Commands.take_calls(mut s: Commands) -> Vec<Call> { std.mem.take(mut s.calls) }
+
+pub fn Commands.pending(s: Commands, key: (str, str)) -> bool { s.pending.contains(key) }
+pub fn Commands.error(s: Commands, key: (str, str)) -> Option<str> { s.errors.lookup(key) }
+
+/// Whether this run's output goes back to the proposer: what the proposal asked, unless the user unticked "Share the
+/// output's last lines" (they can only turn sharing off).
+pub fn Commands.shares(s: Commands, key: (str, str), c: helm.protocol.CommandProposal) -> bool { c.share_output != .Some(false) && !s.kept.contains(key) }
+
+pub fn Commands.toggle_share(mut s: Commands, key: (str, str)) { if !s.kept.remove(key) { let _ = s.kept.insert(key.clone()) } }
+
+/// Whether a click may go to helmd now; it is in flight from here on. One that may not leaves its reason on the card.
+fn Commands.begin(mut s: Commands, key: (str, str), connected: bool) -> bool {
+    if !connected { s.errors.insert(key.clone(), OFFLINE.clone()); return false }
+    if s.pending.contains(key) { return false }
+    let _ = s.errors.remove(key)
+    let _ = s.pending.insert(key.clone())
+    true
+}
+
+fn Commands.finish(mut s: Commands, key: (str, str), error: Option<str>) {
+    let _ = s.pending.remove(key)
+    if error is .Some(e) { s.errors.insert(key.clone(), e.clone()) } else { let _ = s.errors.remove(key) }
+}
+
+const OFFLINE: str = "not connected to helmd"
+const HELMD_OLDER: str = "this helmd is older than the app and cannot host Admiral: restart it from a checkout that has the Admiral host (helm daemon stop, then helm daemon start)"
+
+fn error_text(f: helm.request.Failure) -> str { if f.code == helm.request.OFFLINE { OFFLINE } else if f.unknown_method() { HELMD_OLDER } else { f.message.clone() } }
+
+@derive(std.Json) struct RunParams {
+    @std.Json(rename_all: "camelCase") agent_id: str, item_id: str, command: str, share_output: bool, inline: bool
+}
+@derive(std.Json) struct ItemParams {
+    @std.Json(rename_all: "camelCase") agent_id: str, item_id: str
+    @std.Json(omit_empty: true) text: str = ""
+    @std.Json(omit_empty: true) error: str = ""
+}
+@derive(std.Json) struct RunReply { @std.Json(rename_all: "camelCase") command: helm.protocol.CommandProposal = helm.protocol.CommandProposal {} }
+
+/// Run on a card (`inline`), or "Open in terminal". `item`: the open one. A command that ran or was declined is not run
+/// again, nor is a second click while the first is on its way.
+pub fn Commands.run(mut s: Commands, agent_id: str, item: helm.protocol.DigestItem, inline: bool, r#from: str, connected: bool) {
+    let .Some(c) = item.command else { return }
+    let key = (agent_id.clone(), item.id.clone())
+    if phase(c) != .Proposed || !s.begin(key, connected) { return }
+    let share = s.shares(key, c)
+    let params = RunParams { agent_id: key.0.clone(), item_id: key.1.clone(), command: c.command.clone(), share_output: share, inline }
+    let command = helm.run.Command { script: c.command.clone(), interpreter: helm.run.interpreter(c.shell) }
+    let start = Start { key, command, item: item.clone(), inline, share_output: share, r#from: r#from.clone() }
+    s.calls.push(Call { request: helm.call.of("command.run", params), why: .Run(start) })
+}
+
+/// Decline (or, while it runs elsewhere, Stop waiting).
+pub fn Commands.decline(mut s: Commands, agent_id: str, item: helm.protocol.DigestItem, connected: bool) {
+    let .Some(c) = item.command else { return }
+    let key = (agent_id.clone(), item.id.clone())
+    if !s.begin(key, connected) { return }
+    let text = if phase(c) == .Running { "I stopped waiting for this run in the Helm app; it may still be running in my terminal." } else { "" }
+    s.calls.push(Call { request: helm.call.of("command.decline", ItemParams { agent_id: key.0.clone(), item_id: key.1.clone(), text }), why: .Decline(key) })
+}
+
+/// helmd's answer. A recorded run is returned to start: in the app's terminal (`helm.remote`, `inline`) or in the
+/// user's (`helm.run.prepare`), then `started`. After any answer the status is read again.
+pub fn Commands.answered(mut s: Commands, why: For, reply: Result<str, helm.request.Failure>) -> Option<Start> {
+    match why {
+        .Cancel => .None
+        .Decline(key) => {
+            s.finish(key, if reply is .Err(e) { .Some(error_text(e)) } else { .None })
+            .None
+        }
+        .Run(start) => {
+            if reply is .Err(e) { s.finish(start.key, .Some(error_text(e))); return .None }
+            let got = if reply is .Ok(json) { std.json.decode<RunReply>(json) ?? RunReply {} } else { RunReply {} }
+            let .Some(run) = got.command.run.clone() else {
+                s.finish(start.key, .Some("helmd did not start the run"))
+                return .None
+            }
+            let out = start.clone()
+            out.item.command = out.item.command.clone().map { move c => helm.protocol.CommandProposal { run: .Some(run.clone()), ..c } }
+            out.run = run.clone()
+            .Some(out)
+        }
+    }
+}
+
+/// Whether a terminal took the run. One that did shows in the dock at once (`agents` learns of the run now, not at the
+/// next `status`), and an inline one takes the keyboard there; one that did not makes the item open again.
+pub fn Commands.started(mut s: Commands, start: Start, how: Result<(), str>, mut agents: Vec<helm.protocol.AgentDigest>) {
+    if how is .Err(e) {
+        let params = ItemParams { agent_id: start.key.0.clone(), item_id: start.key.1.clone(), error: e.clone() }
+        s.calls.push(Call { request: helm.call.of("command.cancel", params), why: .Cancel })
+        s.finish(start.key, .Some(e.clone()))
+        return
+    }
+    s.finish(start.key, .None)
+    if start.inline { s.runs.insert(start.key.clone(), InlineRun { item: .Some(start.item.clone()), docked: true }) }
+    for i in 0..agents.len() {
+        if agents[i].agent_id != start.key.0 { continue }
+        for j in 0..agents[i].digest.needs_you.len() {
+            let item = agents[i].digest.needs_you[j].clone()
+            if item.id == start.key.1 && item.command is .Some(c) && c.run.is_none() {
+                agents[i].digest.needs_you[j].command = .Some(helm.protocol.CommandProposal { run: .Some(start.run.clone()), ..c.clone() })
+            }
+        }
+    }
+}
+
+/// Inline runs still going under their hosts that have no terminal here, as after a relaunch: each one's key and result
+/// directory, to attach to (`helm.remote`) when its socket is there. Read when `status` arrives.
+pub fn Commands.to_attach(s: Commands, agents: Vec<helm.protocol.AgentDigest>) -> Vec<((str, str), str)> {
+    let out: Vec<((str, str), str)> = []
+    for a in agents {
+        for item in a.digest.needs_you {
+            let key = (a.agent_id.clone(), item.id.clone())
+            if s.runs.contains(key) || s.unreachable.contains(key) || !running(item) { continue }
+            if item.command is .Some(c) && c.run is .Some(run) && run.inline { out.push((key, run.result_dir.clone())) }
+        }
+    }
+    out
+}
+
+/// A run attached to again: its terminal stays folded until asked for.
+pub fn Commands.attached(mut s: Commands, key: (str, str), item: helm.protocol.DigestItem) { s.runs.insert(key.clone(), InlineRun { item: .Some(item.clone()) }) }
+
+/// The item a card shows: the open one, else (once helmd resolved it) the copy its inline run kept, with the run's exit,
+/// so the card goes on showing the finished screen.
+pub fn Commands.item(s: Commands, agents: Vec<helm.protocol.AgentDigest>, key: (str, str)) -> Option<helm.protocol.DigestItem> {
+    if open_item(agents, key) is .Some(item) { return .Some(item) }
+    let held = s.runs.lookup(key)?
+    let item = held.item.clone()?
+    if held.exit is .Some(code) && item.command is .Some(c) && c.run is .Some(run) && run.exit_code.is_none() {
+        item.command = .Some(helm.protocol.CommandProposal { run: .Some(helm.protocol.CommandRun { exit_code: .Some(code), ..run.clone() }), ..c.clone() })
+    }
+    .Some(item)
+}
+
+pub fn open_item(agents: Vec<helm.protocol.AgentDigest>, key: (str, str)) -> Option<helm.protocol.DigestItem> {
+    let a = agents.find { a => a.agent_id == key.0 }
+    a?.digest.needs_you.find { i => i.id == key.1 }
+}
+
+/// The command's state now: the open item's, else the record of how it ended, else the item in the agent's done list,
+/// else `snapshot` (what a transcript card captured).
+pub fn current(
+    agents: Vec<helm.protocol.AgentDigest>, history: helm.needs.History, key: (str, str), snapshot: Option<helm.protocol.CommandProposal>
+) -> Option<helm.protocol.CommandProposal> {
+    if open_item(agents, key) is .Some(item) && item.command.is_some() { return item.command.clone() }
+    if history.records.lookup(key) is .Some(r) && r.command.is_some() { return r.command.clone() }
+    if agents.find({ a => a.agent_id == key.0 }) is .Some(a) {
+        if a.digest.done.find({ i => i.id == key.1 }) is .Some(item) && item.command.is_some() { return item.command.clone() }
+    }
+    snapshot.clone()
+}
+
+// ---------------------------------------------------------------- what the card says
+
+/// Who proposed it, for the card and the terminal's title. `thread`: the proposing thread's name (its id when unknown).
+pub fn proposer(agent_id: str, agent_name: str, c: helm.protocol.CommandProposal, thread: str) -> str {
+    if c.proposed_by is "" || c.proposed_by == "$agent_id-agent" || c.proposed_by == "$agent_id-captain" { return agent_name.clone() }
+    if thread == c.proposed_by { "$agent_name ($thread)" } else { "$agent_name's crew thread $thread" }
+}
+
+/// A short "ago" for an ISO time ("" when unknown, "just now" at first).
+fn ago(iso: str, now: i64) -> str {
+    match helm.time.elapsed(.Some(iso.clone()), now) { "" => "", "now" => "just now", a => "$a ago" }
+}
+
+/// The status line under the command once Run was clicked or it was declined.
+@derive(Eq, Show) pub struct Outcome { pub mark: str, pub text: str, pub tone: helm.Tone }
+
+pub fn outcome(c: helm.protocol.CommandProposal, now: i64) -> Option<Outcome> {
+    let run = c.run.clone() ?? helm.protocol.CommandRun {}
+    let (mark, text, at, tone): (str, str, str, helm.Tone) = match phase(c) {
+        .Proposed => return .None
+        .Running => ("▶", if run.inline { "Running in the dock" } else { "Running in your terminal" }, run.started_at.clone(), .Accent)
+        .Ended(0) => ("✓", "Ran · exit 0", run.ended_at.clone() ?? "", .Success)
+        .Ended(code) => {
+            let why = match code {
+                130 => " (interrupted)"
+                129 => if run.inline { " (Helm quit while it ran)" } else { " (terminal closed)" }
+                143 => " (stopped)"
+                _ => ""
+            }
+            ("✗", "Ran · exit $code$why", run.ended_at.clone() ?? "", .Danger)
+        }
+        .Lost => ("?", "Ran, but its result was lost (no exit status)", "", .Danger)
+        .Declined => {
+            let went = c.run.is_some() && run.exit_code.is_none()
+            let when = if c.declined is .Some(d) { d.at.clone() } else { "" }
+            ("–", if went { "Stopped waiting; result unknown" } else { "Declined; it did not run" }, when, .Faint)
+        }
+    }
+    let when = ago(at, now)
+    .Some(Outcome { mark, text: if when.is_empty() { text } else { "$text · $when" }, tone })
+}
+
+/// Why Run is off, or what to expect from it, while helmd or the network is away. helmd is local, so without the
+/// network Run still works (the command runs on this Mac); only the proposer's note waits for the network, and a
+/// command that needs it will likely fail.
+pub fn run_note(connected: bool, network_offline: bool, ph: Phase) -> Option<str> {
+    if ph == .Proposed && !connected { return .Some("Not connected to helmd: Run and Decline wait until the app reconnects (Copy works).") }
+    if !network_offline { return .None }
+    match ph {
+        .Proposed => .Some("Offline: Run still works here, but a command that needs the network (a login, a download) will likely fail.")
+        .Running => .Some("Offline: the result is recorded; the proposer hears it when the network is back.")
+        _ => .None
+    }
+}
+
+/// The run's state in a card's header or dock row, where the eye lands: running, or its exit.
+pub fn run_state(r: InlineRun) -> (str, helm.Tone) {
+    if r.exit is .Some(code) { ("exit $code", if code == 0 { .Success } else { .Danger }) } else { ("running", .Accent) }
+}
+
+/// An ended run's Show output / Hide output button: its label and hover.
+pub fn output_toggle(r: InlineRun) -> Option<(str, str)> {
+    if r.running() { return .None }
+    .Some(if r.expanded { ("Hide output", "Collapse the run to its header") } else { ("Show output", "Show every line the command left on its screen") })
+}
+
+/// Above a terminal that reads with echo off: a badge, and what it means.
+pub const HIDDEN: (str, str) = ("🔒 Typing is hidden", "What you type here is not shown and never goes to the proposer.")
+
+@derive(Copy, Eq, Show) pub enum Act { Run, OpenInTerminal, ShowInDock, Stop, Decline }
+
+@derive(Eq, Show) pub struct Button { pub act: Act, pub label: str, pub help: str, pub on: bool = true }
+
+pub const STOP_HELP: str = "Interrupt the command (Ctrl-C), then end it if it does not stop"
+pub const STOP_WAITING_HELP: str = "Stop waiting for this run; the proposer hears its result is unknown"
+
+pub fn stop_button(r: InlineRun) -> Button { Button { act: .Stop, label: if r.stopping { "Stopping…" } else { "Stop" }, help: STOP_HELP, on: !r.stopping } }
+
+/// The card's buttons, in order; the last one stands at the far end. `terminal`: the user's terminal app
+/// (`helm.run.terminal_name`).
+pub fn Commands.buttons(s: Commands, key: (str, str), c: helm.protocol.CommandProposal, connected: bool, terminal: str) -> Vec<Button> {
+    let (ph, busy) = (phase(c), s.pending.contains(key))
+    let on = connected && !busy
+    if ph == .Proposed {
+        let run_help = "Run it now here; its terminal opens in the running dock, where you can answer its prompts"
+        return [
+            Button { act: .Run, label: if busy { "Starting…" } else { "Run" }, help: run_help, on }
+            Button { act: .OpenInTerminal, label: "Open in terminal", help: "Run it in $terminal instead; the result still goes back", on }
+            Button { act: .Decline, label: "Decline", help: "Do not run it; the proposer is told", on }
+        ]
+    }
+    if ph != .Running { return [] }
+    // A run in the app: its terminal is in the dock; Stop signals it (the proposer gets its real exit status).
+    if s.runs.lookup(key) is .Some(r) && r.running() {
+        return [Button { act: .ShowInDock, label: "Show in dock", help: "Its terminal is in the running dock above the composer" }, stop_button(r)]
+    }
+    [Button { act: .Decline, label: "Stop waiting", help: STOP_WAITING_HELP, on }]
+}
+
+/// The checkbox over Run: its label and what unticking does.
+pub const SHARE: (str, str) = ("Share the output's last lines", "Unticked, only the exit status goes back.")
+
+/// The command card, but for its buttons, terminal and notes.
+@derive(Eq, Show) pub struct Card {
+    /// Proposed: it needs the user, so its border and `$` are warm.
+    pub open: bool
+    pub interpreter: str
+    pub why: str
+    pub command: str
+    /// "in ~/code · from Ops · 5m ago".
+    pub facts: str
+    pub cwd_note: str
+    pub outcome: Option<Outcome>
+    /// The end of the output helmd kept; none while the app has the run's screen.
+    pub tail: Option<str>
+    /// The share checkbox, ticked or not; none when there is nothing to choose.
+    pub share: Option<bool>
+}
+
+pub fn Commands.card(s: Commands, key: (str, str), c: helm.protocol.CommandProposal, r#from: str, home: str, now: i64) -> Card {
+    let run = c.run.clone() ?? helm.protocol.CommandRun {}
+    let open = phase(c) == .Proposed
+    let facts = ["in ${helm.run.tilde(if run.cwd.is_empty() { c.cwd } else { run.cwd }, home)}", "from ${r#from}"].to_vec()
+    let asked = ago(c.proposed_at, now)
+    if !asked.is_empty() { facts.push(asked) }
+    if c.share_output == .Some(false) { facts.push(if open { "only the exit status goes back" } else { "output not shared" }) }
+    Card {
+        open, interpreter: helm.run.interpreter(c.shell), why: c.why.trim(), command: c.command.clone(), facts: std.text.join(facts, " · ")
+        cwd_note: c.cwd_note.clone() ?? "", outcome: outcome(c, now), tail: if s.runs.contains(key) { .None } else { helm.text.said(run.output_tail) }
+        share: if open && c.share_output != .Some(false) { .Some(s.shares(key, c)) } else { .None }
+    }
+}

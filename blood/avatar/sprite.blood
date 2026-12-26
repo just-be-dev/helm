@@ -1,0 +1,385 @@
+/// The 16×16 pixel character generator: a front-view figure, mirrored, outlined, deterministic from
+/// `(name, seed, traits)`. The traits (hat, chest item, outfit hue) come from helmd (`src/store/avatar.ts`); the name
+/// and seed pick the skin and hair, and a seed above 0 also turns the outfit hue. The later traits (hair colour, face,
+/// body, palette) are empty unless the character creator set them, and empty draws what the generator drew before they
+/// existed. The same figure as `app/src/avatar/sprite.rs`, to the pixel; ported from it, all of it.
+namespace helm.avatar.sprite
+
+/// The hat, chest item and outfit hue (degrees), and the optional hair colour, face, body and palette ("" = the seed's
+/// hair, the plain face, the regular body, the classic palette). Unknown names draw nothing.
+@derive(Eq, Show) pub struct Traits {
+    pub hat: str = ""
+    pub item: str = ""
+    pub hue: f32 = 0.0
+    pub hair: str = ""
+    pub face: str = ""
+    pub body: str = ""
+    pub palette: str = ""
+}
+
+/// Every value of each trait, for the creator's dropdowns and Randomize (the first is the default).
+pub const HATS: [str; 26] = [
+    "none", "hair", "long", "bun", "curly", "spiky", "mohawk", "captain", "hardhat", "goggles", "wizard", "hood", "phones", "beanie", "cap"
+    "bandana", "tophat", "crown", "laurel", "halo", "horns", "antenna", "dogears", "catears", "blob", "monitor"
+]
+pub const HAIRS: [str; 10] = ["", "black", "brown", "chestnut", "blonde", "ginger", "silver", "pink", "blue", "green"]
+pub const FACES: [str; 9] = ["", "happy", "blush", "sleepy", "glasses", "shades", "eyepatch", "mustache", "beard"]
+pub const ITEMS: [str; 21] = [
+    "none", "tie", "gem", "star", "heart", "badge", "gear", "cube", "rune", "wheel", "scroll", "phone", "handheld", "wrench", "mic"
+    "coffee", "book", "flower", "lantern", "wand", "sword"
+]
+pub const BODIES: [str; 6] = ["", "slim", "broad", "robe", "cape", "robot"]
+pub const PALETTES: [str; 6] = ["", "pastel", "neon", "earth", "night", "mono"]
+
+/// The rare picks of Randomize (about one in eight each time).
+pub fn rare(value: str) -> bool { value is "robot" | "cape" | "catears" | "halo" }
+
+/// A whole costume from `seed`: every trait picked, the rare ones seldom.
+pub fn Traits.random(seed: u64) -> Traits {
+    let r = Rng { at: std.u64.wrapping_mul(seed, 0xd1b54a32d192ed03) ^ 0x5eed }
+    let t = Traits {
+        hat: r.common(HATS), item: r.pick(ITEMS), hue: (r.next() % 360).to_f32(), hair: r.pick(HAIRS), face: r.pick(FACES)
+        body: r.common(BODIES), palette: r.pick(PALETTES)
+    }
+    if r.next() % 8 == 0 {
+        match r.next() % 4 { 0 => t.body = "robot", 1 => t.body = "cape", 2 => t.hat = "catears", _ => t.hat = "halo" }
+    }
+    t
+}
+
+/// The item an older saved choice stands for: the laptop became the phone.
+pub fn canonical_item(item: str) -> str { if item == "laptop" { "phone" } else { item.clone() } }
+
+/// A name's hash (FNV-1a), which picks what a character has when nothing else says.
+pub fn hash(s: str) -> u64 { std.hash.fnv1a(std.bytes.of_str(s)) }
+
+/// splitmix64.
+struct Rng { at: u64 }
+
+fn Rng.next(mut r: Rng) -> u64 {
+    r.at = std.u64.wrapping_add(r.at, 0x9e3779b97f4a7c15)
+    let z = std.u64.wrapping_mul(r.at ^ (r.at >> 30), 0xbf58476d1ce4e5b9)
+    z = std.u64.wrapping_mul(z ^ (z >> 27), 0x94d049bb133111eb)
+    z ^ (z >> 31)
+}
+
+fn Rng.pick(mut r: Rng, xs: [str]) -> str { xs[r.next() % xs.len()].clone() }
+
+/// Any but the rare ones.
+fn Rng.common(mut r: Rng, xs: [str]) -> str {
+    let v = r.pick(xs)
+    while rare(v) { v = r.pick(xs) }
+    v
+}
+
+@derive(Copy) struct Hsl { h: f32, s: f32, l: f32 }
+
+/// 0xRRGGBB.
+fn Hsl.rgb(c: Hsl) -> u32 {
+    let h = std.f32.rem_euclid(c.h, 360.0) / 360.0
+    let q = if c.l < 0.5 { c.l * (1.0 + c.s) } else { c.l + c.s - c.l * c.s }
+    let p = 2.0 * c.l - q
+    let out = 0u32
+    for turn in [h + 1.0 / 3.0, h, h - 1.0 / 3.0] {
+        out = out * 256 + std.f32.round(channel(p, q, std.f32.rem_euclid(turn, 1.0)) * 255.0).to_u32()
+    }
+    out
+}
+
+fn channel(p: f32, q: f32, t: f32) -> f32 {
+    if t < 1.0 / 6.0 { return p + (q - p) * 6.0 * t }
+    if t < 0.5 { return q }
+    if t < 2.0 / 3.0 { p + (q - p) * (2.0 / 3.0 - t) * 6.0 } else { p }
+}
+
+const METAL: u32 = 0xbec4cd
+const METAL_DARK: u32 = 0x78808c
+const GOLD: u32 = 0xf5c846
+const WHITE: u32 = 0xf5f5f5
+const INK: u32 = 0x181428
+const PINK: u32 = 0xf08296
+const MOUTH: u32 = 0x963246
+const OUTLINE: u32 = 0x0e0a16
+/// A phone's or console's case, and its screen lit and dimmed.
+const CASE: u32 = 0x30364a
+const GLOW: u32 = 0x96ebff
+const DIM: u32 = 0x46a0cd
+
+/// The colours of one character: `main`, `dark` and `light` are the outfit's.
+@derive(Copy) struct Inks { skin: u32, hair: u32, main: u32, dark: u32, light: u32, eye: u32, hue: f32 }
+
+const SKINS: [Hsl; 5] = [
+    Hsl { h: 28.0, s: 0.55, l: 0.78 }, Hsl { h: 25.0, s: 0.5, l: 0.66 }, Hsl { h: 22.0, s: 0.45, l: 0.5 }, Hsl { h: 20.0, s: 0.4, l: 0.36 }
+    Hsl { h: 35.0, s: 0.6, l: 0.84 }
+]
+const HAIR: [Hsl; 6] = [
+    Hsl { h: 25.0, s: 0.5, l: 0.2 }, Hsl { h: 35.0, s: 0.6, l: 0.35 }, Hsl { h: 48.0, s: 0.7, l: 0.55 }, Hsl { h: 0.0, s: 0.0, l: 0.15 }
+    Hsl { h: 10.0, s: 0.6, l: 0.4 }, Hsl { h: 210.0, s: 0.1, l: 0.75 }
+]
+
+fn Inks.of(name: str, seed: u64, t: Traits) -> Inks {
+    let r = Rng { at: hash(name) ^ std.u64.wrapping_mul(seed, 0x9e3779b97f4a7c15) }
+    let skin = SKINS[r.next() % 5]
+    let own = HAIR[r.next() % 6]
+    let hair = match t.hair {
+        "black" => Hsl { h: 0.0, s: 0.0, l: 0.13 }
+        "brown" => Hsl { h: 25.0, s: 0.5, l: 0.24 }
+        "chestnut" => Hsl { h: 15.0, s: 0.55, l: 0.33 }
+        "blonde" => Hsl { h: 46.0, s: 0.75, l: 0.62 }
+        "ginger" => Hsl { h: 18.0, s: 0.7, l: 0.45 }
+        "silver" => Hsl { h: 210.0, s: 0.1, l: 0.78 }
+        "pink" => Hsl { h: 330.0, s: 0.7, l: 0.68 }
+        "blue" => Hsl { h: 205.0, s: 0.7, l: 0.5 }
+        "green" => Hsl { h: 140.0, s: 0.5, l: 0.42 }
+        _ => own
+    }
+    let h = if seed == 0 { t.hue } else { t.hue + 40.0 + (r.next() % 280).to_f32() }
+    // The saturation and lightness of the main, dark and light outfit colours.
+    let (main, dark, light): ((f32, f32), (f32, f32), (f32, f32)) = match t.palette {
+        "pastel" => ((0.55, 0.74), (0.5, 0.6), (0.6, 0.87))
+        "neon" => ((1.0, 0.55), (0.95, 0.4), (1.0, 0.72))
+        "earth" => ((0.35, 0.45), (0.32, 0.3), (0.38, 0.66))
+        "night" => ((0.45, 0.32), (0.4, 0.2), (0.5, 0.58))
+        "mono" => ((0.06, 0.55), (0.06, 0.34), (0.06, 0.8))
+        _ => ((0.65, 0.55), (0.6, 0.38), (0.7, 0.75))
+    }
+    let robot = t.body == "robot"
+    Inks {
+        skin: if robot { METAL } else { skin.rgb() }, hair: hair.rgb(), hue: h
+        main: Hsl { h, s: main.0, l: main.1 }.rgb(), dark: Hsl { h, s: dark.0, l: dark.1 }.rgb(), light: Hsl { h, s: light.0, l: light.1 }.rgb()
+        eye: if robot { Hsl { h: h + 180.0, s: 0.9, l: 0.6 }.rgb() } else { INK }
+    }
+}
+
+/// A layer of pixels; `dy` moves everything drawn into it down.
+struct Layer { p: helm.avatar.walk.Pixels = helm.avatar.walk.Pixels.blank(S), dy: i64 = 0 }
+
+const S: i64 = helm.avatar.walk.S
+
+fn Layer.one(mut g: Layer, x: i64, y: i64, c: u32) { g.p.put(x, y + g.dy, c) }
+
+/// An inclusive rectangle.
+fn Layer.block(mut g: Layer, x0: i64, y0: i64, x1: i64, y1: i64, c: u32) { for y in y0..y1 + 1 { for x in x0..x1 + 1 { g.one(x, y, c) } } }
+
+/// An inclusive rectangle given on the left half, mirrored onto the right.
+fn Layer.rect(mut g: Layer, x0: i64, y0: i64, x1: i64, y1: i64, c: u32) {
+    g.block(x0, y0, x1, y1, c)
+    g.block(S - 1 - x1, y0, S - 1 - x0, y1, c)
+}
+
+/// The character of `name` with `seed` and `traits`, in `pose`. `low`, the idle bob's low frame: the figure one pixel
+/// down, the feet (the last two rows) where they were, and the item carried down with the hand, on top of the legs.
+pub fn sprite(name: str, seed: u64, t: Traits, pose: helm.avatar.walk.Pose, low: bool = false) -> helm.avatar.walk.Pixels {
+    let k = Inks.of(name, seed, t)
+    let g = Layer {}
+    figure(mut g, t, k, pose)
+    let lid = face(mut g, t.face, k)
+    if hat(mut g, t.hat, k) is .Some(over) { lid = .Some(over) }
+    if pose == .RightUpBlink {
+        let y = if t.hat == "monitor" { 5 } else { 6 }
+        g.rect(5, y, 5, y, lid ?? k.skin)
+    }
+    let out = helm.avatar.walk.Pixels.blank(S)
+    for y in 0..S - 2 { for x in 0..S { if g.p.at(x, y) is .Some(c) { out.put(x, y + if low { 1 } else { 0 }, c) } } }
+    for y in S - 2..S { for x in 0..S { if g.p.at(x, y) is .Some(c) { out.put(x, y, c) } } }
+    let held = item(t, k, pose, low)
+    for y in 0..S { for x in 0..S { if held.at(x, y) is .Some(c) { out.put(x, y, c) } } }
+    outline(out)
+}
+
+/// Legs, torso, arms and head, with plain eyes and mouth (head rows 3-8, body 9-13, legs 14-15).
+fn figure(mut g: Layer, t: Traits, k: Inks, pose: helm.avatar.walk.Pose) {
+    let robot = t.body == "robot"
+    // The torso's left edge, and the arm's outside it.
+    let (torso, arm): (i64, i64) = match t.body { "slim" => (5, 3), "broad" => (3, 1), _ => (4, 2) }
+    if t.body == "cape" {
+        let (cape, hem) = (Hsl { h: k.hue + 160.0, s: 0.65, l: 0.45 }.rgb(), Hsl { h: k.hue + 160.0, s: 0.6, l: 0.32 }.rgb())
+        g.rect(2, 9, 3, 15, cape); g.rect(1, 11, 1, 15, cape); g.rect(1, 15, 3, 15, hem)
+    }
+    if t.body == "robe" {
+        g.rect(4, 9, 7, 15, k.main); g.rect(3, 14, 3, 15, k.main); g.rect(3, 15, 7, 15, k.dark); g.rect(7, 9, 7, 15, k.dark)
+    } else {
+        g.rect(torso, 14, 6, 15, if robot { METAL_DARK } else { k.dark })
+        g.rect(torso, 9, 7, 13, k.main)
+        g.rect(torso, 13, 7, 13, k.dark)
+    }
+    if robot { g.rect(6, 10, 7, 10, METAL_DARK); g.rect(2, 6, 2, 6, METAL_DARK) }
+    // A raised arm is one pixel higher (the "working" tick).
+    for (x, up) in [(arm, pose is .LeftUp), (S - 2 - arm, pose is .RightUp | .RightUpBlink)] {
+        let top = if up { 9 } else { 10 }
+        g.block(x, top, x + 1, top + 1, k.main)
+        g.block(x, top + 2, x + 1, top + 2, k.skin)
+    }
+    g.rect(4, 3, 7, 8, k.skin); g.rect(3, 4, 3, 7, k.skin); g.rect(5, 6, 5, 6, k.eye)
+    if robot { g.rect(6, 8, 7, 8, METAL_DARK) } else if t.hat != "monitor" { g.one(7, 8, shade(k.skin)) }
+}
+
+/// 50 darker in each channel.
+fn shade(c: u32) -> u32 {
+    let out = 0u32
+    for by in [65536u32, 256, 1] { out = out * 256 + std.u32.saturating_sub(c / by % 256, 50) }
+    out
+}
+
+/// What the eyes close to over a face that covers them; none for the skin.
+fn face(mut g: Layer, face: str, k: Inks) -> Option<u32> {
+    match face {
+        "happy" => { g.rect(6, 8, 7, 8, MOUTH); g.rect(5, 7, 5, 7, MOUTH) }
+        "blush" => { g.rect(4, 7, 4, 7, PINK); g.rect(7, 8, 7, 8, MOUTH) }
+        "sleepy" => { g.rect(4, 6, 5, 6, INK); g.one(13, 2, WHITE); g.one(14, 1, WHITE); return .Some(INK) }
+        "glasses" => {
+            let lens = 0xc8e6f5u32; g.rect(4, 5, 6, 6, lens); g.rect(7, 5, 7, 5, INK); g.one(5, 6, k.eye); g.one(10, 6, k.eye); return .Some(lens)
+        }
+        "shades" => { g.rect(4, 5, 6, 6, INK); g.rect(7, 5, 7, 5, INK); g.one(4, 5, WHITE); g.one(11, 5, 0x5a5a6e); return .Some(INK) }
+        "eyepatch" => { g.block(9, 5, 11, 6, INK); g.block(3, 4, 12, 4, INK) }
+        "mustache" => { g.rect(5, 8, 7, 8, k.hair); g.rect(4, 8, 4, 8, k.hair) }
+        "beard" => { g.rect(3, 6, 3, 8, k.hair); g.rect(4, 8, 7, 9, k.hair); g.rect(6, 8, 7, 8, MOUTH) }
+        _ => {}
+    }
+    .None
+}
+
+/// What the eyes close to under a hat that covers them.
+fn hat(mut g: Layer, hat: str, k: Inks) -> Option<u32> {
+    match hat {
+        "hair" => { g.rect(3, 2, 7, 4, k.hair); g.rect(3, 5, 3, 7, k.hair) }
+        "wizard" => {
+            g.rect(2, 4, 7, 4, k.dark); g.rect(4, 2, 7, 3, k.main); g.rect(6, 0, 7, 1, k.main); g.one(7, 3, GOLD); g.one(8, 2, GOLD)
+            g.rect(3, 7, 7, 8, WHITE)
+        }
+        "hardhat" => { g.rect(3, 2, 7, 4, GOLD); g.rect(2, 4, 7, 4, 0xe6aa28); g.rect(7, 1, 8, 1, GOLD) }
+        "captain" => {
+            g.rect(3, 2, 7, 3, WHITE); g.rect(3, 4, 7, 4, k.dark); g.rect(6, 2, 9, 2, k.dark); g.one(7, 3, GOLD); g.one(8, 3, GOLD)
+            g.rect(3, 5, 3, 6, k.hair)
+        }
+        "laurel" => {
+            g.rect(3, 3, 7, 3, k.hair); g.rect(3, 4, 3, 4, 0x5aa050); g.rect(4, 3, 6, 3, 0x5aa050); g.rect(3, 7, 7, 9, WHITE)
+            g.rect(5, 8, 7, 8, WHITE)
+        }
+        "antenna" => {
+            g.rect(3, 2, 7, 3, METAL); g.rect(4, 4, 7, 4, METAL_DARK); g.one(7, 0, k.light); g.one(8, 0, k.light)
+            g.rect(7, 1, 7, 1, METAL_DARK); g.rect(3, 5, 3, 7, METAL)
+        }
+        "dogears" => {
+            g.rect(2, 2, 3, 6, k.hair); g.rect(4, 3, 7, 4, k.hair); g.rect(5, 8, 7, 8, WHITE); g.one(7, 7, k.eye); g.one(8, 7, k.eye)
+        }
+        "goggles" => {
+            g.rect(3, 2, 7, 3, k.hair); g.rect(3, 4, 7, 4, k.dark); g.rect(4, 5, 6, 6, k.light); g.one(5, 6, k.eye); g.one(10, 6, k.eye)
+            g.rect(3, 4, 3, 7, k.hair); return .Some(k.light)
+        }
+        "monitor" => {
+            let (case, screen) = (0x3c4250u32, 0x141e1cu32); g.rect(2, 2, 7, 9, case); g.rect(3, 3, 7, 8, screen); g.one(5, 5, k.light)
+            g.one(10, 5, k.light); g.rect(6, 7, 7, 7, k.light); g.rect(5, 7, 5, 7, k.light); g.rect(6, 10, 7, 10, case); return .Some(screen)
+        }
+        "hood" => {
+            let shade = 0x14121eu32; g.rect(3, 2, 7, 3, k.dark); g.rect(2, 3, 3, 8, k.dark); g.rect(4, 4, 7, 4, k.dark)
+            g.rect(4, 5, 7, 8, shade); g.one(5, 6, k.light); g.one(10, 6, k.light); return .Some(shade)
+        }
+        "blob" => {
+            g.rect(2, 1, 7, 4, k.light); g.rect(3, 0, 6, 0, k.light); g.one(2, 5, k.light); g.one(2, 6, k.light); g.one(5, 2, WHITE)
+        }
+        "phones" => {
+            let band = 0x282832u32; g.rect(3, 2, 7, 3, k.hair); g.rect(2, 4, 2, 7, band); g.rect(1, 5, 2, 7, k.main)
+            g.rect(3, 2, 3, 2, band); g.rect(4, 1, 7, 1, band)
+        }
+        "mohawk" => { g.rect(7, 0, 8, 4, k.main); g.rect(3, 3, 6, 3, k.hair); g.rect(6, 1, 6, 2, k.main); g.rect(3, 4, 3, 5, k.hair) }
+        "spiky" => {
+            g.rect(3, 3, 7, 4, k.light); g.one(3, 1, k.light); g.one(5, 1, k.light); g.one(7, 0, k.light); g.one(8, 0, k.light)
+            g.rect(7, 1, 8, 2, k.light); g.one(4, 2, k.light); g.rect(3, 5, 3, 5, k.light)
+        }
+        "beanie" => { g.rect(3, 2, 7, 4, k.dark); g.rect(3, 4, 7, 4, k.light); g.rect(7, 1, 8, 1, WHITE) }
+        "long" => { g.rect(3, 2, 7, 4, k.hair); g.rect(2, 4, 3, 10, k.hair) }
+        "bun" => { g.rect(3, 2, 7, 4, k.hair); g.rect(6, 0, 7, 1, k.hair); g.rect(3, 5, 3, 6, k.hair) }
+        "curly" => {
+            g.rect(3, 2, 7, 3, k.hair); g.rect(4, 1, 4, 1, k.hair); g.rect(6, 1, 6, 1, k.hair); g.rect(2, 3, 3, 7, k.hair)
+            g.rect(5, 4, 5, 4, k.hair)
+        }
+        "cap" => { g.rect(3, 2, 7, 3, k.main); g.rect(2, 4, 7, 4, k.dark); g.rect(7, 1, 7, 1, k.light); g.rect(3, 5, 3, 5, k.hair) }
+        "bandana" => {
+            g.rect(3, 2, 7, 4, k.main); g.one(5, 3, WHITE); g.one(9, 2, WHITE); g.one(11, 4, WHITE); g.block(13, 3, 14, 4, k.dark)
+            g.rect(3, 5, 3, 6, k.hair)
+        }
+        "tophat" => {
+            let felt = 0x22202cu32; g.rect(4, 0, 7, 3, felt); g.rect(4, 2, 7, 2, k.main); g.rect(2, 4, 7, 4, felt)
+            g.rect(3, 5, 3, 5, k.hair)
+        }
+        "crown" => {
+            g.rect(3, 4, 7, 4, k.hair); g.rect(4, 2, 7, 3, GOLD); g.rect(4, 1, 4, 1, GOLD); g.rect(6, 1, 6, 1, GOLD)
+            g.one(7, 2, 0xdc3246); g.one(8, 2, 0xdc3246); g.rect(3, 5, 3, 6, k.hair)
+        }
+        "halo" => { g.rect(3, 3, 7, 4, k.hair); g.rect(4, 0, 7, 0, GOLD); g.rect(3, 5, 3, 5, k.hair) }
+        "horns" => {
+            let bone = 0xebe1c8u32; g.rect(3, 3, 7, 4, k.hair); g.rect(3, 2, 3, 2, bone); g.rect(2, 0, 2, 1, bone)
+            g.rect(3, 5, 3, 6, k.hair)
+        }
+        "catears" => {
+            g.rect(3, 3, 7, 4, k.hair); g.rect(3, 1, 3, 2, k.hair); g.rect(4, 2, 4, 2, k.hair); g.rect(3, 2, 3, 2, PINK)
+            g.rect(3, 5, 3, 6, k.hair)
+        }
+        _ => {}
+    }
+    .None
+}
+
+/// The item's pixels as drawn, before the outline. None may fall off the canvas, and it stays above the legs: its last
+/// row is 12, the low frame's one down.
+fn item(t: Traits, k: Inks, pose: helm.avatar.walk.Pose, low: bool) -> helm.avatar.walk.Pixels {
+    let g = Layer { dy: if low { 1 } else { 0 } }
+    match canonical_item(t.item) {
+        "tie" => {
+            if t.hat == "spiky" { g.rect(4, 9, 6, 12, WHITE) }
+            g.rect(7, 9, 7, 12, k.dark)
+        }
+        "gem" => { g.rect(7, 10, 7, 11, k.light); g.one(7, 10, WHITE) }
+        "wheel" => { g.rect(6, 10, 7, 11, GOLD); g.one(7, 10, k.dark); g.one(8, 10, k.dark) }
+        "rune" => { g.rect(7, 10, 7, 12, k.light); g.one(6, 11, k.light); g.one(9, 11, k.light) }
+        "star" => { g.rect(7, 10, 7, 11, GOLD); g.one(6, 10, GOLD); g.one(9, 10, GOLD) }
+        "cube" => { g.rect(6, 10, 7, 12, k.light); g.rect(6, 10, 7, 10, WHITE); g.one(9, 11, k.dark) }
+        "gear" => { g.rect(6, 10, 7, 12, METAL); g.one(7, 11, METAL_DARK); g.one(8, 11, METAL_DARK) }
+        "wrench" => { g.rect(0, 8, 1, 8, METAL); g.one(0, 8, METAL_DARK); g.one(15, 8, METAL_DARK); g.rect(1, 9, 1, 12, METAL_DARK) }
+        "scroll" => { g.rect(6, 10, 7, 12, 0xebd7a0); g.one(6, 10, 0xb4965a); g.one(9, 10, 0xb4965a) }
+        "mic" => {
+            g.rect(1, 9, 1, 12, 0x3c3c46); g.one(1, 8, k.light); g.one(14, 8, k.light); g.one(1, 7, k.light); g.one(14, 7, k.light)
+        }
+        "heart" => { let red = 0xe63c50u32; g.rect(6, 10, 6, 10, red); g.rect(6, 11, 7, 11, red); g.rect(7, 12, 7, 12, red) }
+        "badge" => { g.block(5, 10, 6, 11, GOLD); g.one(5, 12, k.light); g.one(6, 12, k.dark) }
+        "phone" => {
+            // Held up in front of the chest, the screen glowing; the working frames flicker it and tap the thumb.
+            g.block(9, 8, 12, 12, CASE); g.block(10, 9, 11, 11, if pose is .LeftUp | .RightUpBlink { DIM } else { GLOW })
+            if pose == .LeftUp { g.one(10, 10, WHITE) }
+            // The hand under the phone, and the thumb on the screen's edge.
+            g.block(9, 12, 10, 12, k.skin); g.one(if pose is .RightUp | .RightUpBlink { 10 } else { 9 }, 11, k.skin)
+        }
+        "handheld" => {
+            // A game console held in both hands; the working frames press the buttons and flicker the screen.
+            g.block(5, 9, 10, 12, CASE); g.block(7, 10, 8, 11, if pose == .RightUpBlink { DIM } else { GLOW })
+            if pose == .LeftUp { g.one(7, 10, WHITE) }
+            g.one(6, 10, if pose == .LeftUp { WHITE } else { METAL }); g.one(6, 11, METAL)
+            g.one(9, 10, if pose == .RightUp { WHITE } else { 0xf05a64 }); g.one(9, 11, if pose == .RightUpBlink { WHITE } else { GOLD })
+            g.block(4, 11, 4, 12, k.skin); g.block(11, 11, 11, 12, k.skin)
+        }
+        "coffee" => { g.block(14, 10, 15, 12, WHITE); g.block(14, 10, 15, 10, 0x6e4628) }
+        "book" => { g.block(0, 9, 1, 12, 0xaa3c32); g.block(1, 9, 1, 12, 0xf0e6d2) }
+        "flower" => {
+            let petal = 0xfa96beu32; g.block(14, 9, 14, 12, 0x50a050); g.block(13, 7, 15, 7, petal); g.block(14, 6, 14, 8, petal)
+            g.one(14, 7, GOLD)
+        }
+        "lantern" => { g.block(14, 9, 15, 11, 0xffd66e); g.block(14, 8, 15, 8, METAL_DARK); g.block(14, 12, 15, 12, METAL_DARK) }
+        "wand" => { g.block(14, 7, 14, 12, 0x5a3c28); g.block(13, 5, 15, 5, GOLD); g.block(14, 4, 14, 6, GOLD) }
+        "sword" => { g.block(14, 2, 14, 10, METAL); g.one(14, 2, WHITE); g.block(13, 11, 15, 11, GOLD); g.one(14, 12, 0x6e4628) }
+        _ => {}
+    }
+    g.p
+}
+
+/// The figure in a dark one-pixel outline.
+fn outline(p: helm.avatar.walk.Pixels) -> helm.avatar.walk.Pixels {
+    let out = p.clone()
+    for y in 0..S {
+        for x in 0..S {
+            let beside = p.at(x + 1, y).is_some() || p.at(x - 1, y).is_some() || p.at(x, y + 1).is_some() || p.at(x, y - 1).is_some()
+            if p.at(x, y).is_none() && beside { out.put(x, y, OUTLINE) }
+        }
+    }
+    out
+}

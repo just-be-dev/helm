@@ -1,0 +1,652 @@
+namespace helm.review_tests
+
+const NOW: i64 = 1_765_300_000_000
+
+fn no_agents() -> Vec<helm.protocol.AgentDigest> { [] }
+
+/// Two groups and a mechanical section, on version "b" of an author guide.
+const FIXTURE: str = r#"{
+    "agentId": "b", "threadId": "b-3", "baseRef": "main", "branch": "helm/b-3", "base": "aaaaaaa1", "head": "bbbbbbb2", "link": "helm://review/b-3",
+    "guide": { "version": 1, "threadId": "b-3", "base": "a", "head": "b", "source": "author", "title": "T", "overview": "O",
+        "groups": [
+            { "id": "g1", "title": "Core", "summary": "s", "attention": "judgment", "risk": "high", "why": "w", "hunks": [{ "id": "a.ts#1" }] },
+            { "id": "g2", "title": "Edge", "summary": "s", "attention": "skim", "risk": "low", "why": "w", "hunks": [{ "id": "b.ts#2" }] }
+        ],
+        "mechanical": [{ "id": "m1", "reason": "lockfile", "kind": "lockfile", "hunks": ["l#1", "l#2", "l#3"], "sample": ["l#2"] }],
+        "checks": [], "createdAt": "" },
+    "skeleton": { "version": 1, "baseRef": "main", "branch": "helm/b-3", "base": "a", "head": "b", "commits": 2, "files": [],
+        "totals": { "files": 3, "hunks": 5, "added": 10, "removed": 2, "mechanical": 3 } },
+    "state": { "version": 1, "threadId": "b-3", "head": "b", "reviewedGroups": [], "reviewedHunks": [], "comments": [], "updatedAt": "" }
+}"#
+
+fn guide() -> helm.protocol.ReviewGetResult fails { std.json.Bad } { std.json.decode<helm.protocol.ReviewGetResult>(FIXTURE)? }
+
+/// A review with `got` on screen and nothing in flight.
+fn showing(got: helm.protocol.ReviewGetResult) -> helm.review.Review {
+    let r = helm.review.open("b-3", .None, true)
+    for c in r.take_calls() { r.answered(c.why, .Ok(std.json.encode(got))) }
+    r.take_calls()
+    r
+}
+
+fn group(id: str, title: str, risk: str, hunks: Vec<str>) -> helm.protocol.ReviewGroup {
+    helm.protocol.ReviewGroup { id: id.clone(), title: title.clone(), risk: risk.clone(), attention: "judgment", hunks: [helm.protocol.ReviewHunkRef { id: h.clone() } for h in hunks] }
+}
+
+fn file(path: str, hunks: Vec<str>) -> helm.protocol.ReviewFile {
+    helm.protocol.ReviewFile { path: path.clone(), hunks: [helm.protocol.ReviewHunk { id: h.clone(), path: path.clone() } for h in hunks] }
+}
+
+/// Two groups sharing `a.ts`: g1 = a.ts#1 + b.ts#1, g2 = the second hunk of a.ts.
+fn files(reviewed: Vec<str>, second: str) -> helm.review.Review fails { std.json.Bad } {
+    let g = guide()?
+    g.guide.groups = [group("g1", "Core", "high", ["a.ts#1", "b.ts#1"]), group("g2", "Edge", "low", [second.clone()])]
+    g.guide.mechanical = []
+    g.skeleton.files = [file("a.ts", ["a.ts#1", second.clone()]), file("b.ts", ["b.ts#1"])]
+    g.state.reviewed_hunks = reviewed.clone()
+    showing(g)
+}
+
+/// The params of the only call waiting, by its method.
+fn only(mut r: helm.review.Review, method: str) -> (helm.review.For, str) {
+    let calls = r.take_calls()
+    assert calls.len() == 1 && calls[0].request.method == method
+    (calls[0].why.clone(), calls[0].request.params.clone())
+}
+
+fn refused(message: str) -> Result<str, helm.request.Failure> { .Err(helm.request.Failure { code: -32602, message: message.clone() }) }
+
+fn state_of(r: helm.review.Review) -> helm.protocol.ReviewState { if r.got is .Some(g) { g.state.clone() } else { helm.protocol.ReviewState {} } }
+
+/// Comments sent by the user, answered by the thread.
+fn answered_comment(id: str) -> helm.protocol.ReviewComment {
+    helm.protocol.ReviewComment { id: id.clone(), text: "Why?", sent_at: .Some("x"), replies: [helm.protocol.ReviewCommentReply { text: "Because." }] }
+}
+
+fn with_comments(comments: Vec<helm.protocol.ReviewComment>) -> helm.review.Review fails { std.json.Bad } {
+    let g = guide()?
+    g.state.comments = comments.clone()
+    showing(g)
+}
+
+test "review links" {
+    assert helm.review.parse_link("helm://review/board-3") == .Some("board-3") && helm.review.parse_link(" helm://review/helm-105 ") == .Some("helm-105")
+    for bad in ["helm://review/", "helm://review/a/b", "helm://artifact/b/x", "https://x", "helm://review/a?b"] { assert helm.review.parse_link(bad) is .None }
+}
+
+test "j steps through sections and r marks and advances" {
+    let r = showing(guide()?)
+    assert r.key("j", false, true) && r.step == .Group("g1")
+    // Entering a group loads its hunks.
+    assert only(mut r, "review.get").1 == r#"{"threadId":"b-3","head":"b","hunks":["a.ts#1"]}"#
+    assert r.key("r", false, true) && r.reviewed("g1") && r.step == .Group("g2")
+    assert r.take_calls()[0].request.params == r#"{"threadId":"b-3","head":"b","reviewed":{"groups":["g1"],"hunks":[]}}"#
+    assert r.key("R", true, true) && !r.reviewed("g2") && r.step == .Group("g2")
+    r.step_by(true)
+    assert r.step == .Mechanical("m1") && r.cards() == ["l#2"]
+    r.step_by(true)
+    assert r.step == .Mechanical("m1")
+    // Hidden: reviewed groups and mechanical sections leave the rail (the open one stays).
+    r.hide_reviewed = true
+    r.hide_mechanical = true
+    assert r.steps().len() == 3
+    r.step = .Overview
+    assert r.steps() == [.Overview, .Group("g2")]
+    // Letters are the composer's, and a menu shortcut is not a letter.
+    assert !r.key("j", false, false) && !r.key("x", false, true)
+    r.compose(helm.protocol.ReviewAnchor { group_id: .Some("g1") })
+    assert !r.key("j", false, true)
+}
+
+test "show all draws a mechanical section up to a limit" {
+    let g = guide()?
+    g.guide.mechanical = [helm.protocol.ReviewMechanicalGroup { id: "m1", hunks: ["l#$i" for i in 0u64..60], sample: ["l#50"], reason: "lock", kind: "lockfile" }]
+    let r = showing(g)
+    r.go(.Mechanical("m1"))
+    r.take_calls()
+    r.show_all_of("m1")
+    assert r.cards().len() == 40
+    // A sample past the limit is drawn with "Show all" off.
+    r.jump_to(helm.protocol.ReviewSymbolRef { hunk: "l#50" })
+    assert r.cards() == ["l#50"]
+    r.jump_to(helm.protocol.ReviewSymbolRef { hunk: "l#3" })
+    assert r.cards().contains("l#3")
+}
+
+test "a file mark applies in every group and groups follow their files" {
+    let r = files([], "a.ts#2")?
+    r.mark_file("a.ts", true)
+    // g2 touches only a.ts; g1 still has b.ts.
+    assert r.file_reviewed("a.ts") && !r.file_reviewed("b.ts") && r.reviewed("g2") && !r.reviewed("g1")
+    // helmd's gate learns the derived group.
+    assert only(mut r, "review.setState").1 == r#"{"threadId":"b-3","head":"b","reviewed":{"groups":["g2"],"hunks":["a.ts#1","a.ts#2"]}}"#
+    r.mark_file("b.ts", true)
+    assert r.reviewed("g1") && only(mut r, "review.setState").1.contains(r#""groups":["g1"]"#)
+    // Unmarking a shared file unmarks every group that touches it.
+    r.mark_file("a.ts", false)
+    assert !r.reviewed("g1") && !r.reviewed("g2") && r.file_reviewed("b.ts")
+    assert only(mut r, "review.setState").1.ends_with(r#""unreviewed":{"groups":["g2","g1"],"hunks":["a.ts#1","a.ts#2"]}}"#)
+    // Nothing changes, nothing is said.
+    r.mark_file("a.ts", false)
+    assert r.take_calls().is_empty()
+}
+
+test "a group mark marks its files and hide reviewed hides their cards" {
+    let r = files([], "a.ts#2")?
+    r.mark("g2", true)
+    // The whole file, also its hunk in g1.
+    assert r.file_reviewed("a.ts") && only(mut r, "review.setState").1.contains(r#""hunks":["a.ts#1","a.ts#2"]"#)
+    r.go(.Group("g1"))
+    assert r.cards() == ["a.ts#1", "b.ts#1"] && r.folded("a.ts#1") && helm.review.say.hidden_files(r) is .None
+    assert helm.review.say.rail(r)[1].sub == "judgment · 2 hunks · 1/2 files"
+    r.hide_reviewed = true
+    assert r.cards() == ["b.ts#1"] && helm.review.say.hidden_files(r) == .Some("1 hunk of reviewed files hidden.")
+    assert r.steps() == [.Overview, .Group("g1")]
+    // An opened one stays.
+    r.toggle_expanded("a.ts")
+    assert r.cards().len() == 2 && !r.folded("a.ts#1")
+    // `V` toggles the topmost card's file.
+    r.top_hunk = .Some("b.ts#1")
+    assert r.key("v", false, true) && r.file_reviewed("b.ts")
+    r.top_hunk = .None
+    assert r.key("v", false, true) && !r.file_reviewed("a.ts")
+}
+
+test "the rail menu marks and unmarks only its section's hunks" {
+    let r = files([], "a.ts#2")?
+    assert helm.review.say.progress(r) == "0 of 2 groups · 0 of 2 files reviewed"
+    r.mark_section_only("g2", true)
+    assert r.reviewed("g2") && !r.reviewed("g1") && !r.file_reviewed("a.ts") && r.step == .Overview
+    assert only(mut r, "review.setState").1.contains(r#""reviewed":{"groups":["g2"],"hunks":["a.ts#2"]}"#)
+    assert helm.review.say.progress(r) == "1 of 2 groups · 0 of 2 files reviewed"
+    // The other half of a.ts completes the file.
+    r.mark_section_only("g1", true)
+    r.take_calls()
+    assert helm.review.say.progress(r) == "2 of 2 groups · 2 of 2 files reviewed"
+    r.mark_section_only("g2", false)
+    assert r.reviewed("g1") && !r.reviewed("g2")
+    assert only(mut r, "review.setState").1.contains(r#""unreviewed":{"groups":["g2"],"hunks":["a.ts#2"]}"#)
+}
+
+test "a new version unmarks only the files it changed" {
+    let r = files(["a.ts#1", "a.ts#2", "b.ts#1"], "a.ts#9")?
+    assert !r.file_reviewed("a.ts") && r.file_reviewed("b.ts") && !r.reviewed("g1") && !r.reviewed("g2")
+}
+
+test "approve warns once about unreviewed high risk groups then overrides" {
+    let r = showing(guide()?)
+    r.approve(no_agents())
+    assert r.gate == .Some(["g1"]) && r.take_calls().is_empty()
+    let f = helm.review.say.footer(r, no_agents())
+    assert f.gate == .Some("1 high-risk group not reviewed: Core. Approve anyway, or review first.") && f.approve == "Approve anyway"
+    r.approve(no_agents())
+    let (why, params) = only(mut r, "review.setState")
+    assert params == r#"{"threadId":"b-3","head":"b","verdict":"approved","override":true}"#
+    // helmd holds it back too, for a group it learned of.
+    r.answered(why, .Ok(r#"{ "state": {}, "gate": { "unreviewedHighRisk": ["g1", "g2"] } }"#))
+    assert !r.busy && r.outcome is .None && r.gate == .Some(["g1", "g2"])
+    // Reviewing them goes straight through.
+    r.mark("g1", true)
+    assert r.gate is .None
+    r.take_calls()
+    r.approve(no_agents())
+    assert only(mut r, "review.setState").1 == r#"{"threadId":"b-3","head":"b","verdict":"approved"}"#
+}
+
+test "a verdict's outcome is shown and approve docks the review" {
+    let r = showing(guide()?)
+    r.gate = .Some([])
+    r.approve(no_agents())
+    let (why, _) = only(mut r, "review.setState")
+    // One at a time.
+    r.request_changes(no_agents())
+    assert r.busy && r.take_calls().is_empty()
+    r.answered(why, .Ok(r#"{ "state": { "verdict": { "kind": "approved", "at": "2025-12-09T10:00:00Z", "overrode": true } }, "notified": { "threadId": "b-3" } }"#))
+    assert !r.full && !r.busy && r.outcome == .Some(helm.review.Outcome { ok: true, text: "Approved. No open question from the agent, so the thread has it." })
+    let f = helm.review.say.footer(r, no_agents())
+    assert f.approved && f.about == "Approved anyway Dec 9" && !f.summary
+    let sent = helm.protocol.ReviewSetStateResult { sent: .Some(helm.protocol.ReviewSent { count: 1 }) }
+    assert helm.review.say.verdict("changes_requested", sent) == "Changes requested. 1 comment sent to the thread."
+    assert helm.review.say.verdict("approved", helm.protocol.ReviewSetStateResult {}) == "Approved. The verdict is recorded."
+}
+
+test "a verdict answers the open item it was opened from" {
+    let ask = helm.protocol.DigestItem { id: "i1", text: "Review **helm/b-3**", link: .Some("helm://review/b-3") }
+    let other = helm.protocol.DigestItem { id: "i0", thread_id: .Some("b-3"), options: [helm.protocol.NeedsYouOption { label: "Approve it" }] }
+    let agents: Vec<helm.protocol.AgentDigest> = [helm.protocol.AgentDigest { name: "Board", digest: helm.protocol.Digest { needs_you: [other.clone(), ask.clone()] } }]
+    let r = showing(guide()?)
+    assert r.verdict_item(agents) is .Some(i) && i.1.id == "i1"
+    assert helm.review.say.footer(r, agents).about == "Answers Board: Review helm/b-3"
+    r.item_id = .Some("i1")
+    r.request_changes(agents)
+    assert only(mut r, "review.setState").1.contains(r#""itemId":"i1""#)
+    r.busy = false
+    // Answered since: helmd sends the verdict to the thread.
+    agents[0].digest.needs_you = [helm.protocol.DigestItem { answer: .Some(helm.protocol.NeedsYouAnswer {}), ..ask }, other]
+    assert r.verdict_item(agents) is .Some(i) && i.1.id == "i0"
+    r.request_changes(agents)
+    assert !only(mut r, "review.setState").1.contains("itemId")
+}
+
+test "clicks and drags pick lines" {
+    let r = showing(guide()?)
+    r.hunks.insert("a.ts#1", helm.protocol.ReviewHunkText { path: "a.ts", old_start: 10, new_start: 10, lines: [" a", " b", "+c", "+d", " e"] })
+    r.pick_line("a.ts#1", 3)
+    assert helm.review.say.selection(r) == ("Comment on line 13", "Click another line to pick a range.")
+    r.pick_line("a.ts#1", 1)
+    assert r.selection == .Some(helm.review.lines.Range { hunk: "a.ts#1", from: 1, to: 3 })
+    r.pick_line("a.ts#1", 2)
+    r.pick_line("a.ts#1", 2)
+    assert r.selection is .None
+    // Upward: down on line 3, over 2, then 1, release.
+    r.line_down("a.ts#1", 3)
+    r.line_drag_to(3)
+    assert r.selection is .None
+    r.line_drag_to(2)
+    r.line_drag_to(1)
+    r.line_up()
+    assert r.drag is .None && r.composer is .Some(c) && helm.review.say.composer_place(c.anchor) == "On lines 11–13"
+    // A press and release on one line is a click: it picks without a composer.
+    r.composer = .None
+    r.selection = .None
+    r.line_down("a.ts#1", 4)
+    r.line_drag_to(4)
+    r.line_up()
+    assert r.selection == .Some(helm.review.lines.Range { hunk: "a.ts#1", from: 4, to: 4 }) && r.composer is .None
+}
+
+fn text_into_composer(mut r: helm.review.Review, text: str) { if r.composer.take() is .Some(c) { r.composer = .Some(helm.review.Composer { text: text.clone(), ..c }) } }
+
+test "drafts are saved through set state and sent in one call" {
+    let r = showing(guide()?)
+    r.compose(helm.protocol.ReviewAnchor { group_id: .Some("g1") })
+    r.compose_submit(NOW)
+    assert r.take_calls().is_empty() && r.composer.is_some()
+    text_into_composer(mut r, " why retry? ")
+    r.compose_submit(NOW)
+    let (_, saved) = only(mut r, "review.setState")
+    assert saved.contains(r#""anchor":{"groupId":"g1"},"text":"why retry?"}"#) && r.composer is .None
+    let d = r.drafts()
+    assert d.len() == 1 && d[0].guide_head == .Some("b") && d[0].created_at == "2025-12-09T17:06:40.000Z"
+    // Editing it changes the same one, and its composer takes the place of its card.
+    r.edit_comment(d[0].id)
+    assert !r.composer_on({ _ => true })
+    text_into_composer(mut r, "why?")
+    r.compose_submit(NOW)
+    assert r.drafts().len() == 1 && r.drafts()[0].text == "why?" && r.drafts()[0].id == d[0].id
+    r.take_calls()
+    assert helm.review.say.footer(r, no_agents()).send == .Some(("1 draft comment", "Send 1 comment"))
+    r.send_comments()
+    let (why, params) = only(mut r, "artifact.sendComments")
+    assert params == r#"{"agentId":"b","id":"b-3","review":true}"#
+    r.send_comments()
+    assert r.take_calls().is_empty()
+    r.answered(why, .Ok("{ \"reviewSent\": [{ \"id\": \"${d[0].id}\", \"sentAt\": \"x\" }] }"))
+    assert r.drafts().is_empty() && !r.busy && r.outcome is .Some(o) && o.text == "Sent 1 comment to the thread."
+    // A sent one is not deleted.
+    r.delete_comment(d[0].id)
+    assert state_of(r).comments.len() == 1
+}
+
+test "the general comment is a draft sent alone or with a verdict" {
+    let g = guide()?
+    g.state.summary = .Some("Saved overall")
+    let r = showing(g)
+    assert r.summary == "Saved overall" && r.send_count() == 1
+    r.set_summary("Overall: fine")
+    // Edited: Send saves it first, then sends; a second press waits.
+    r.send_comments()
+    r.send_comments()
+    let (why, params) = only(mut r, "review.setState")
+    assert params.contains(r#""summary":"Overall: fine""#)
+    r.answered(why, .Ok(r#"{ "state": { "summary": "Overall: fine" } }"#))
+    let (why, _) = only(mut r, "artifact.sendComments")
+    r.answered(why, .Ok(r#"{ "sent": [], "reviewSent": [] }"#))
+    assert r.summary.is_empty() && r.outcome is .Some(o) && o.text == "Sent 1 comment to the thread."
+    // Emptied, it is saved as nothing.
+    r.set_summary("")
+    r.save_summary()
+    assert only(mut r, "review.setState").1.contains(r#""summary":"""#)
+    // With a verdict it rides along; a refused one leaves it to be saved again.
+    r.set_summary("Summary body")
+    r.request_changes(no_agents())
+    let (why, params) = only(mut r, "review.setState")
+    assert params.contains(r#""summary":"Summary body","verdict":"changes_requested""#)
+    r.answered(why, refused("helmd is stopping"))
+    assert r.summary_dirty && !r.busy && r.outcome is .Some(o) && !o.ok
+    // Moving on and closing save it.
+    r.close()
+    assert only(mut r, "review.setState").1.contains("Summary body")
+}
+
+test "ask sends a line question now and waits for the answer" {
+    let r = showing(guide()?)
+    r.compose(helm.protocol.ReviewAnchor { hunk_id: .Some("a.ts#1"), start_line: .Some(94) })
+    text_into_composer(mut r, "What is the opaque type?")
+    r.compose_ask(.None, NOW)
+    let (why, params) = only(mut r, "review.ask")
+    assert params.contains(r#""anchor":{"hunkId":"a.ts#1","startLine":94},"text":"What is the opaque type?""#) && !params.contains("verdict")
+    assert r.composer is .Some(c) && c.asking
+    // No draft while asking.
+    r.compose_submit(NOW)
+    r.compose_ask(.None, NOW)
+    assert r.take_calls().is_empty()
+    let .Ask(id) = why else { return }
+    r.answered(why, .Ok("{ \"comment\": { \"id\": \"$id\", \"text\": \"What?\", \"sentAt\": \"x\", \"asked\": true } }"))
+    let c = state_of(r).comments[0].clone()
+    assert r.composer is .None && helm.review.awaiting_reply(c) && helm.review.say.foot(r, c) == .Waiting("Asked · waiting for an answer")
+    assert helm.review.say.comment_head(r, c).badge == "Asked"
+    c.replies.push(helm.protocol.ReviewCommentReply { author: .Some("b-3"), text: "A branded string." })
+    assert !helm.review.awaiting_reply(c) && helm.review.say.foot(r, c) == .FollowUp && helm.review.say.reply_head(r, c.replies[0]) == "b-3 replied"
+}
+
+test "a refused ask keeps the text and says why" {
+    let r = showing(guide()?)
+    r.compose(helm.protocol.ReviewAnchor { hunk_id: .Some("a.ts#1") })
+    text_into_composer(mut r, "Why?")
+    // Known to be archived: nothing is sent.
+    let why = "Thread b-3 is archived, so nobody would answer a follow-up."
+    r.compose_ask(.Some("archived"), NOW)
+    assert r.take_calls().is_empty() && r.composer is .Some(c) && c.error == .Some(why) && !c.asking && c.text == "Why?"
+    r.compose_ask(.Some("idle"), NOW)
+    let (call, _) = only(mut r, "review.ask")
+    r.answered(call, refused("thread b-3 is archived"))
+    assert r.composer is .Some(c) && c.error == .Some("thread b-3 is archived") && !c.asking && c.text == "Why?"
+    assert state_of(r).comments.is_empty() && r.thread_closed.is_some()
+}
+
+test "a follow up opens, sends and takes the answer" {
+    let r = with_comments([answered_comment("q1")])?
+    r.follow_up_start("q1", .Some("idle"))
+    assert helm.review.say.foot(r, state_of(r).comments[0]) == .Field
+    r.follow_up_send(NOW)
+    assert r.take_calls().is_empty()
+    r.follow_up = .Some(helm.review.FollowUp { id: "q1", text: "Which spec?" })
+    r.follow_up_send(NOW)
+    let (why, params) = only(mut r, "review.followUp")
+    // The version on screen goes along.
+    assert params == r#"{"threadId":"b-3","commentId":"q1","text":"Which spec?","guideHead":"b"}"#
+    // It shows at once, waiting for the thread.
+    let c = state_of(r).comments[0].clone()
+    assert c.replies.len() == 2 && helm.review.say.foot(r, c) == .Waiting("The thread is replying…") && helm.review.say.reply_head(r, c.replies[1]) == "You followed up"
+    r.answered(why, .Ok(r#"{ "comment": { "id": "q1", "text": "Why?", "sentAt": "x", "replies": [{ "id": "r1", "text": "Because." }, { "id": "r2", "author": "user", "text": "Which spec?" }] } }"#))
+    assert r.follow_up is .None && state_of(r).comments[0].replies[1].id == .Some("r2")
+}
+
+test "a refused follow up keeps the text and says why" {
+    let r = with_comments([answered_comment("q1")])?
+    r.follow_up = .Some(helm.review.FollowUp { id: "q1", text: "Still there?" })
+    r.follow_up_send(NOW)
+    let (why, _) = only(mut r, "review.followUp")
+    r.answered(why, refused("thread b-3 is archived"))
+    assert r.follow_up is .Some(f) && f.text == "Still there?" && !f.sending && f.error.is_some()
+    assert state_of(r).comments[0].replies.len() == 1
+    r.follow_up = .None
+    assert helm.review.say.foot(r, state_of(r).comments[0]) == .Closed("thread b-3 is archived")
+    r.follow_up_start("q1", .None)
+    assert r.follow_up is .None
+}
+
+test "a sent conversation folds to one line and helmd keeps it" {
+    let r = with_comments([helm.protocol.ReviewComment { text: "\n Why?\nMore detail", collapsed: true, anchor: helm.protocol.ReviewAnchor { start_line: .Some(3) }, ..answered_comment("q1") }])?
+    let head = helm.review.say.comment_head(r, state_of(r).comments[0])
+    assert head.folded == .Some(("Why?", "1 reply")) && head.place == ["line 3"]
+    r.collapse("q1", false)
+    assert only(mut r, "review.setState").1.contains(r#""collapse":{"commentId":"q1","collapsed":false}"#)
+    assert helm.review.say.comment_head(r, state_of(r).comments[0]).folded is .None
+}
+
+/// Version `head` ("b" is v1, "c" is v2): changes were requested on v1, and a draft written on v1 is still
+/// unsent.
+fn version(head: str) -> helm.protocol.ReviewGetResult fails { std.json.Bad } {
+    let g = guide()?
+    g.head = head.clone()
+    g.guide.head = head.clone()
+    g.guide.revision = .Some(if head == "b" { 1 } else { 2 })
+    g.guide.groups = [group("g1", "Core", "low", ["a.ts#1"])]
+    g.versions = [helm.protocol.ReviewVersion { revision: 1, head: "b", created_at: "2025-11-24T00:00:00Z" }, helm.protocol.ReviewVersion { revision: 2, head: "c" }]
+    g.state.verdict = .Some(helm.protocol.ReviewVerdict { kind: "changes_requested", at: "2025-12-09T10:00:00Z", guide_head: .Some("b") })
+    g.state.comments = [helm.protocol.ReviewComment { id: "stuck", anchor: helm.protocol.ReviewAnchor { hunk_id: .Some("a.ts#1") }, text: "Still wrong", guide_head: .Some("b") }]
+    g
+}
+
+test "an older version offers go to latest and no review actions" {
+    let r = showing(version("b")?)
+    assert r.older() == .Some((1, 2)) && helm.review.say.versions(r) == .Some(helm.review.say.Versions { text: "v1 of 2 · Nov 24", newer: .Some("c") })
+    let f = helm.review.say.footer(r, no_agents())
+    assert f.older == .Some(("Viewing v1 — comments and verdicts apply to the latest version. 1 draft comment to send there.", "Go to latest (v2)")) && !f.summary
+    // Nothing reaches helmd from v1: no verdict, no new comment, no general comment.
+    r.request_changes(no_agents())
+    r.compose(helm.protocol.ReviewAnchor { group_id: .Some("g1") })
+    r.edit_comment("stuck")
+    r.set_summary("late")
+    r.save_summary()
+    r.send_comments()
+    assert r.take_calls().is_empty() && r.composer is .None && !helm.review.say.comment_head(r, state_of(r).comments[0]).edit
+    r.go_latest()
+    assert only(mut r, "review.get").1 == r#"{"threadId":"b-3"}"#
+}
+
+test "on the latest version the stuck draft and verdicts go to the thread" {
+    let r = showing(version("c")?)
+    r.item_id = .Some("0c731778")
+    assert r.older() is .None && r.earlier_comments().len() == 1 && r.comments_on({ _ => true }).is_empty()
+    assert helm.review.say.comment_head(r, r.earlier_comments()[0]).place == ["on v1 · a.ts"]
+    assert helm.review.say.footer(r, no_agents()).about == "Changes requested Dec 9; more comments go to the thread."
+    r.send_comments()
+    assert only(mut r, "artifact.sendComments").1 == r#"{"agentId":"b","id":"b-3","review":true}"#
+    r.busy = false
+    // A verdict never names the closed item.
+    r.request_changes(no_agents())
+    assert only(mut r, "review.setState").1 == r#"{"threadId":"b-3","head":"c","verdict":"changes_requested"}"#
+}
+
+test "request changes keeps the review open and a new version is offered, not shown" {
+    let v1 = guide()?
+    v1.guide.revision = .Some(1)
+    v1.versions = [helm.protocol.ReviewVersion { revision: 1, head: "b" }]
+    let r = showing(v1)
+    r.step_by(true)
+    r.step_by(true)
+    r.take_calls()
+    r.request_changes(no_agents())
+    let (why, _) = only(mut r, "review.setState")
+    r.answered(why, .Ok(r#"{ "state": { "verdict": { "kind": "changes_requested", "guideHead": "b" } } }"#))
+    assert r.full && r.step == .Group("g2") && r.awaiting_changes()
+    assert helm.review.say.notice(r, .Some("running")) is .Some(n) && n.text == "Changes requested · b-3 working…"
+
+    // The thread publishes v2: offered, never shown by itself.
+    r.changed(.Some("guide"))
+    let (why, params) = only(mut r, "review.get")
+    assert params == r#"{"threadId":"b-3"}"#
+    let v2 = guide()?
+    v2.guide.head = "c"
+    v2.guide.revision = .Some(2)
+    v2.guide.groups = [group("x", "Edge v2", "low", ["b.ts#2"]), group("y", "Core v2", "high", ["a.ts#9"])]
+    v2.versions = [helm.protocol.ReviewVersion { revision: 1, head: "b" }, helm.protocol.ReviewVersion { revision: 2, head: "c" }]
+    r.answered(why, .Ok(std.json.encode(v2)))
+    assert r.guide().head == "b" && r.newer.is_some() && !r.awaiting_changes() && r.older() == .Some((1, 2))
+    assert helm.review.say.notice(r, .None) is .Some(n) && n.text == "New version available: v2 · T" && n.load == .Some("Load v2")
+
+    // Loading it keeps the place: the section holding the same hunk.
+    r.load_newer()
+    let (why, params) = only(mut r, "review.get")
+    assert params == r#"{"threadId":"b-3","head":"c"}"#
+    // One that fails says so and changes nothing.
+    r.answered(why, refused("gone"))
+    assert r.guide().head == "b" && r.outcome is .Some(o) && o.text == "gone"
+    r.answered(why, .Ok(std.json.encode(v2)))
+    assert r.guide().head == "c" && r.newer is .None && r.step == .Group("x") && r.head == .Some("c")
+    r.take_calls()
+
+    // ‹ Older goes back to v1.
+    r.open_version(.Some("b"))
+    let (why, _) = only(mut r, "review.get")
+    r.answered(why, .Ok(std.json.encode(v1)))
+    assert r.guide().head == "b" && r.step == .Group("g2")
+}
+
+test "a new version lands on the same file, else the same section, else the overview" {
+    for (hunk, want) in [("b.ts#7", "x"), ("z.ts#1", "g2")] {
+        let r = showing(guide()?)
+        r.go(.Group("g2"))
+        let g = guide()?
+        g.guide.head = "c"
+        g.guide.groups = [group("x", "", "", [hunk.clone()]), group("g2", "", "", [])]
+        r.show(g.clone(), .None)
+        assert r.step == .Group(want.clone())
+        g.guide.groups = []
+        g.guide.head = "d"
+        r.show(g, .None)
+        assert r.step == .Overview
+    }
+}
+
+test "a state read replaces the state unless a verdict is on its way" {
+    let r = showing(guide()?)
+    r.changed(.Some("state"))
+    let (why, _) = only(mut r, "review.state")
+    r.answered(why, .Ok(r#"{ "state": { "reviewedGroups": ["g1"], "summary": "S" } }"#))
+    assert r.reviewed("g1") && r.summary == "S"
+    r.busy = true
+    r.changed(.Some("state"))
+    assert r.take_calls().is_empty()
+}
+
+test "a stale or flat guide asks the thread for one" {
+    let g = guide()?
+    g.stale = .Some(helm.protocol.ReviewStale { guide_head: "bbbbbbbbbb", head: "cccccccccc" })
+    let r = showing(g)
+    // It follows the branch.
+    assert r.head is .None && helm.review.say.notice(r, .None) is .Some(n) && n.ask == .Some("Ask for an update")
+        && n.text == "This guide is for bbbbbbb; the branch is now ccccccc. Groups may miss newer hunks."
+    r.ask_guide()
+    let (why, params) = only(mut r, "thread.send")
+    assert params.contains("review_skeleton")
+    r.answered(why, .Ok("{}"))
+    assert r.outcome is .Some(o) && o.text == "Asked the thread for a review guide."
+    g.stale = .None
+    g.guide.source = "flat"
+    assert helm.review.say.notice(showing(g), .None) is .Some(n) && n.text == "No author guide: helmd grouped the diff by directory."
+}
+
+test "a jump waits for its hunk's text, lands on its lines and lights them a moment" {
+    let r = showing(guide()?)
+    let to = helm.protocol.ReviewSymbolRef { hunk: "b.ts#2", line: .Some(11), end_line: .Some(12.0) }
+    r.jump_to(to)
+    assert r.step == .Group("g2") && r.flash is .None && r.scroll_to == .Some(helm.review.ScrollTo { hunk: "b.ts#2" })
+    let (why, _) = only(mut r, "review.get")
+    r.answered(why, .Ok(r#"{ "hunks": [{ "id": "b.ts#2", "path": "b.ts", "oldStart": 10, "newStart": 10, "lines": [" a", "+b", "+c", " d"] }] }"#))
+    assert r.jump is .None && r.scroll_to == .Some(helm.review.ScrollTo { hunk: "b.ts#2", line: .Some(1) })
+    assert r.flash is .Some(f) && f.lines == helm.review.lines.Range { hunk: "b.ts#2", from: 1, to: 2 }
+    assert r.poll(1000) == .Some(2600) && r.poll(2599) == .Some(2600) && r.poll(2600) is .None && r.flash is .None
+    // A file reviewed since folds its card: the jump opens it.
+    let f = files(["b.ts#1"], "a.ts#2")?
+    f.jump_to(helm.protocol.ReviewSymbolRef { hunk: "b.ts#1" })
+    assert !f.folded("b.ts#1") && f.file_reviewed("b.ts")
+    // One no section holds goes nowhere.
+    r.step = .Overview
+    r.jump_to(helm.protocol.ReviewSymbolRef { hunk: "gone#1" })
+    assert r.step == .Overview
+}
+
+test "a card shows notes, comments and the composer under their lines" {
+    let g = guide()?
+    g.guide.groups[0].hunks[0].notes = [helm.protocol.ReviewLineNote { line: 11, text: "n" }, helm.protocol.ReviewLineNote { line: 99, text: "nowhere" }]
+    let on = on_lines(11, 12)
+    g.state.comments = [
+        helm.protocol.ReviewComment { id: "c1", anchor: on.clone() }, helm.protocol.ReviewComment { id: "lost", anchor: on_lines(70, 70) }
+        helm.protocol.ReviewComment { id: "hunk", anchor: helm.protocol.ReviewAnchor { hunk_id: .Some("a.ts#1") } }
+    ]
+    let r = showing(g)
+    r.go(.Group("g1"))
+    r.hunks.insert("a.ts#1", helm.protocol.ReviewHunkText { old_start: 10, new_start: 10, lines: [" a", "+b", "+c", " d"] })
+    r.paint(["a.ts#1", "not loaded"])
+    let lines = if r.painted.lookup("a.ts#1") is .Some(p) { p.lines.clone() } else { return }
+    assert r.painted.len() == 1
+    r.pick_line("a.ts#1", 3)
+    assert r.parts("a.ts#1", lines) == [
+        .Line { at: 0, mark: .None }, .Line { at: 1, mark: .Commented }, .Note(0), .Line { at: 2, mark: .Commented }, .Comment("c1")
+        .Line { at: 3, mark: .Picked }, .Selection, .Comment("lost")
+    ]
+    assert r.comments_on({ a => helm.review.on_hunk(a, "a.ts#1") }).len() == 1
+    r.compose_lines()
+    let parts = r.parts("a.ts#1", lines)
+    assert parts.contains(.Composer) && !parts.contains(.Selection)
+    // An edited draft's composer is in place of its card, not here.
+    r.edit_comment("c1")
+    assert !r.parts("a.ts#1", lines).contains(.Composer)
+}
+
+fn on_lines(from: u32, to: u32) -> helm.protocol.ReviewAnchor { helm.protocol.ReviewAnchor { hunk_id: .Some("a.ts#1"), start_line: .Some(from), end_line: .Some(to) } }
+
+test "a section of hundreds of hunks" {
+    let g = guide()?
+    let ids = ["f$i.rs#1" for i in 0u64..500]
+    g.guide.groups = [group("all", "All", "low", ids)]
+    g.skeleton.files = [file(helm.review.path_of(h), [h.clone()]) for h in ids]
+    let r = showing(g)
+    r.go(.Group("all"))
+    let (why, _) = only(mut r, "review.get")
+    assert r.card_height("f7.rs#1") == 36.0
+    let texts = [helm.protocol.ReviewHunkText { id: h.clone(), lines: ["+x" for _i in 0..1 + h.len() * 80] } for h in ids]
+    r.answered(why, .Ok(std.json.encode(helm.protocol.ReviewGetResult { hunks: texts })))
+    // A long hunk draws only some of its lines.
+    assert r.card_height("f200.rs#1") == 36.0 + 400.0 * 18.0
+    r.paint(["f200.rs#1"])
+    let parts = r.parts("f200.rs#1", if r.painted.lookup("f200.rs#1") is .Some(p) { p.lines } else { return })
+    assert parts.len() == 401 && parts[400] == .More(321)
+    r.top_hunk = .Some("f200.rs#1")
+    r.toggle_top_file()
+    assert state_of(r).reviewed_hunks == ["f200.rs#1"] && r.card_height("f200.rs#1") == 32.0
+    r.hide_reviewed = true
+    assert r.cards().len() == 499
+    let rows = helm.review.rows.Rows.of([r.card_height(h) for h in r.cards()])
+    let (from, to) = rows.near(20_000.0, 800.0)
+    assert to - from < 10
+}
+
+test "what the header and the sections say" {
+    let g = guide()?
+    assert helm.review.say.meta(g, "Retry the build") == "helm/b-3 → main · 3 files · +10 −2 · Retry the build"
+    assert helm.review.say.commits(g) == .Some("2 commits, aaaaaaa..bbbbbbb") && helm.review.say.badges(g.guide.groups[0]) == ("High risk", "Judgment")
+    assert helm.review.say.plan(g.guide) == [(.Danger, "Core — s"), (.Faint, "Edge — s")]
+    let r = showing(g)
+    assert helm.review.say.progress(r) == "0 of 2 groups · 0 of 0 files reviewed · 1 skim · 1 mechanical section" && helm.review.say.stepper(r) == "1 of 4 · Overview"
+    let rail = helm.review.say.rail(r)
+    assert [x.label.clone() for x in rail] == ["Overview", "Core", "Edge", "lockfile"] && rail[2].sub == "skim · 1 hunk"
+    assert rail[3].sub == "mechanical · lockfile · 3 hunks" && rail[1].risk == .Some(.Danger) && rail[0].selected
+    assert helm.review.say.mechanical(r, g.guide.mechanical[0]) == ("helmd's classifier tagged these 3 hunks lockfile. A sample to spot-check:", .Some("Show all 3 hunks"))
+    r.show_all_of("m1")
+    assert helm.review.say.mechanical(r, g.guide.mechanical[0]) == ("All 3 hunks.", .None)
+    assert helm.review.say.no_text(r, "x#1") == "This hunk is not in the branch any more."
+    let f = files(["b.ts#1"], "a.ts#2")?
+    let head = helm.review.say.hunk_head(f, "b.ts#1")
+    assert head.path == "b.ts" && head.added == "+0" && head.done && head.fold == .Some("Expand") && head.comment
+    assert helm.review.say.hunk_head(f, "gone.ts#1").path == "gone.ts"
+}
+
+test "a failed load says why" {
+    let r = helm.review.open("b-3", .None, false)
+    let (why, _) = only(mut r, "review.get")
+    r.answered(why, refused("no such thread"))
+    assert r.error == .Some("no such thread")
+    let shown = showing(guide()?)
+    shown.step_by(true)
+    let (why, _) = only(mut shown, "review.get")
+    assert helm.review.say.no_text(shown, "a.ts#1") == "Loading the hunk…"
+    shown.answered(why, refused("offline"))
+    assert shown.loading.is_empty() && shown.outcome is .Some(o) && o.text == "offline"
+}
+
+test "gallery images" {
+    let g = helm.review.gallery.items([
+        r#"![Before: text](before/a-dark.png "No pictures")"#, r#"![After](<after/a b.png> "Two")"#, "![x](none)", "not an image", "![y](a.png"
+    ])
+    assert [(i.caption.clone(), i.src.clone(), i.look.clone()) for i in g]
+        == [("Before: text", "before/a-dark.png", "No pictures"), ("After", "after/a b.png", "Two"), ("x", "none", "")]
+    let assets: Map<str, str> = Map.new()
+    assets.insert("after/a b.png", "/tmp/x.png")
+    assert helm.review.gallery.missing(g[0], assets, .None) == "Screenshot missing" && helm.review.gallery.missing(g[1], assets, .None) == "Loading…"
+    assert helm.review.gallery.missing(g[1], assets, .Some("Gone")) == "Gone" && helm.review.gallery.missing(g[2], assets, .None) == "New on the branch"
+}

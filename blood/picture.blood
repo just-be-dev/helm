@@ -1,0 +1,178 @@
+/// Comments on an image artifact (docs/DESIGN.md "Artifacts"; the same drafts, cards, questions and
+/// "Send N comments" as documents and video, `helm.annotate`).
+///
+/// On the image in the panel and expanded:
+///
+/// - **click:** drops a numbered pin (a point);
+/// - **drag:** draws a region;
+/// - either one opens the new comment's card under the image (beside it when expanded wide), with the
+///   pin's number and its place in image pixels, the Comment / Question switch and Add;
+/// - **Enlarge** is its own button in the image's corner: a click is a comment now, so it cannot also
+///   open the lightbox.
+///
+/// Every comment of the shown version stays drawn on the image with its number, sent ones too; a press
+/// on a pin lights its card and a press on a card lights its pin. Marks are kept in the image's own
+/// pixels (`ArtifactImageMark`), so they stay right at any size the image is shown. A new comment sends a
+/// crop of what it points at (the region, or the surroundings of the point with the point ringed), which
+/// helmd attaches to the message.
+///
+/// Ported from `app/src/picture.rs`: the marks, their pins and the crop. The image, its gesture and the
+/// cards' drawing are still there.
+namespace helm.picture
+
+/// The smallest box (a fraction of the image's width and height) that is a region; less is a click.
+const MIN_REGION: f64 = 0.015
+/// The side, in image pixels, of the crop around a point.
+const POINT_CROP: f64 = 240.0
+/// Longest side of a crop sent to the agent, in pixels.
+const CROP_MAX: u32 = 1280
+
+pub const HELP: str = "Click for a comment on a point; drag a box for a region"
+pub const HINT: str = "Click the image for a numbered pin, drag a box for a region. The corner button enlarges it."
+
+/// The comments pinned to the image of version `shown`, in the order they were made: a comment's place
+/// here, from 1, is its pin's number.
+pub fn pinned(comments: Vec<helm.protocol.ArtifactComment>, shown: u32) -> Vec<helm.protocol.ArtifactComment> {
+    let out = comments.filter { c => c.version == shown && c.image.is_some() }
+    out.sort_by { a, b => std.text.cmp(a.created_at, b.created_at) }
+    out
+}
+
+/// A comment's pin number; 0 when it is not on this version.
+pub fn number(comments: Vec<helm.protocol.ArtifactComment>, shown: u32, id: str) -> u64 {
+    if pinned(comments, shown).find_index({ c => c.id == id }) is .Some(i) { i + 1 } else { 0 }
+}
+
+/// `point 412, 96`, `region 300×180 at 40, 120`: where a mark is, in image pixels.
+pub fn place(m: helm.protocol.ArtifactImageMark) -> str {
+    if m.r#region is .Some(r) { return "region ${whole(r.w)}×${whole(r.h)} at ${whole(r.x)}, ${whole(r.y)}" }
+    if m.point is .Some(p) { "point ${whole(p.x)}, ${whole(p.y)}" } else { "whole image" }
+}
+
+fn whole(x: f64) -> str { helm.text.fixed(x, 0) }
+
+/// A box in fractions of the image, from its top left.
+@derive(Copy, Eq, Show) pub struct Box { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+/// Where the drag from one place to another (in fractions of the image) draws its box.
+pub fn dragged(from_x: f64, from_y: f64, to_x: f64, to_y: f64) -> Box {
+    let (x0, y0, x1, y1) = (unit(from_x), unit(from_y), unit(to_x), unit(to_y))
+    Box { x: std.num.min(x0, x1), y: std.num.min(y0, y1), w: std.f64.abs(x1 - x0), h: std.f64.abs(y1 - y0) }
+}
+
+fn unit(x: f64) -> f64 { std.num.clamp(x, 0.0, 1.0) }
+
+/// A fraction of `of` pixels, as a whole one.
+fn px(f: f64, of: u32) -> f64 { std.f64.round(unit(f) * of.to_f64()) }
+
+/// The mark a gesture made on an image of `w` × `h` pixels: its box, or the point it ended at (`x`, `y`
+/// in fractions) when that is no larger than a click.
+pub fn mark(w: u32, h: u32, x: f64, y: f64, b: Box) -> helm.protocol.ArtifactImageMark {
+    let out = helm.protocol.ArtifactImageMark { width: w, height: h }
+    if b.w > MIN_REGION && b.h > MIN_REGION {
+        let (x0, y0) = (px(b.x, w), px(b.y, h))
+        out.r#region = .Some(helm.protocol.ImageRegion { x: x0, y: y0, w: std.num.max(px(b.x + b.w, w) - x0, 1.0), h: std.num.max(px(b.y + b.h, h) - y0, 1.0) })
+    } else { out.point = .Some(helm.protocol.ImagePoint { x: px(x, w), y: px(y, h) }) }
+    out
+}
+
+/// A pin or a region as it is drawn on the image.
+@derive(Eq, Show) pub struct Pin {
+    /// Its comment; none for the one being written.
+    pub id: Option<str>
+    pub number: u64
+    /// In fractions of the image. A point has no size.
+    pub at: Box
+    pub is_region: bool
+    pub current: bool
+    /// Sent, and not a question that may still be answered.
+    pub muted: bool = false
+    pub question: bool = false
+}
+
+fn pin(m: helm.protocol.ArtifactImageMark, id: Option<str>, number: u64, current: bool) -> Option<Pin> {
+    let (w, h) = (std.num.max(m.width, 1).to_f64(), std.num.max(m.height, 1).to_f64())
+    if m.r#region is .Some(r) { return .Some(Pin { id: id.clone(), number, at: Box { x: r.x / w, y: r.y / h, w: r.w / w, h: r.h / h }, is_region: true, current }) }
+    if m.point is .Some(p) { .Some(Pin { id: id.clone(), number, at: Box { x: p.x / w, y: p.y / h, w: 0.0, h: 0.0 }, is_region: false, current }) } else { .None }
+}
+
+pub fn pins(n: helm.annotate.Notes, shown: u32) -> Vec<Pin> {
+    let out: Vec<Pin> = []
+    let comments = pinned(n.comments, shown)
+    for i in 0..comments.len() {
+        let c = comments[i].clone()
+        if c.image is .Some(m) && pin(m, .Some(c.id.clone()), i + 1, n.is_current(c.id)) is .Some(p) {
+            out.push(Pin { question: c.is_question(), muted: c.sent_at.is_some() && !c.is_question(), ..p })
+        }
+    }
+    if n.composer is .Some(c) && c.editing is .None && c.image is .Some(m) && pin(m, .None, comments.len() + 1, true) is .Some(p) { out.push(p) }
+    out
+}
+
+/// The mark as `artifact.saveComment` takes it, with the crop inline when there is one.
+@derive(std.Json) pub struct Out {
+    width: u32
+    height: u32
+    @std.Json(omit_empty: true) point: Option<helm.protocol.ImagePoint> = .None
+    @std.Json(omit_empty: true) r#region: Option<helm.protocol.ImageRegion> = .None
+    @std.Json(omit_empty: true) crop: Option<helm.attach.Upload> = .None
+}
+
+pub fn wire(m: helm.protocol.ArtifactImageMark, crop: Option<Vec<u8>>) -> Out {
+    let out = Out { width: m.width, height: m.height, point: m.point.clone(), r#region: m.r#region.clone() }
+    if crop is .Some(png) { out.crop = .Some(upload(png, if m.r#region.is_some() { "region.png" } else { "point.png" })) }
+    out
+}
+
+pub fn upload(png: Vec<u8>, name: str) -> helm.attach.Upload {
+    helm.attach.Upload { mime_type: "image/png", data: std.enc.base64_str(png, .Standard), name: name.clone() }
+}
+
+/// What a mark points at: the region, or a square around the point with the point ringed, at most
+/// `CROP_MAX` a side. `picture` may be smaller than the image the mark is on. None for a mark on neither.
+pub fn crop(picture: image.Image, m: helm.protocol.ArtifactImageMark) -> Option<image.Image> {
+    let (w, h) = (picture.w.to_f64(), picture.h.to_f64())
+    if picture.w == 0 || picture.h == 0 || m.width == 0 || m.height == 0 { return .None }
+    let (sx, sy) = (w / m.width.to_f64(), h / m.height.to_f64())
+    let (x0, y0, x1, y1): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+    if m.r#region is .Some(r) {
+        x0 = r.x * sx; y0 = r.y * sy; x1 = (r.x + r.w) * sx; y1 = (r.y + r.h) * sy
+    } else if m.point is .Some(p) {
+        let (bw, bh) = (std.num.min(POINT_CROP * sx, w), std.num.min(POINT_CROP * sy, h))
+        x0 = std.num.clamp(p.x * sx - bw / 2.0, 0.0, w - bw)
+        y0 = std.num.clamp(p.y * sy - bh / 2.0, 0.0, h - bh)
+        x1 = x0 + bw
+        y1 = y0 + bh
+    } else { return .None }
+    let (left, top) = (std.num.min(x0.to_u32(), picture.w - 1), std.num.min(y0.to_u32(), picture.h - 1))
+    let right = std.num.clamp(std.f64.ceil(x1).to_u32(), left + 1, picture.w)
+    let bottom = std.num.clamp(std.f64.ceil(y1).to_u32(), top + 1, picture.h)
+    let out = image.Image { w: right - left, h: bottom - top, pixels: [] }
+    for y in top..bottom {
+        let from = (y.to_u64() * picture.w.to_u64() + left.to_u64()) * 4
+        out.pixels.push_bytes(picture.pixels.view_of()[from..from + out.w.to_u64() * 4])
+    }
+    if m.r#region is .None && m.point is .Some(p) {
+        ring(mut out, p.x * sx - left.to_f64(), p.y * sy - top.to_f64(), 11.0 * (sx + sy) / 2.0)
+    }
+    let (fit_w, fit_h) = helm.image_load.fit(out.w, out.h, CROP_MAX)
+    if (fit_w, fit_h) == (out.w, out.h) { return .Some(out) }
+    (try image.resize(out, fit_w, fit_h)).ok()
+}
+
+/// A ring in the marks' orange, with a white edge for contrast on any ground.
+fn ring(mut to: image.Image, at_x: f64, at_y: f64, radius: f64) {
+    let reach = radius + 4.0
+    for y in std.num.max(at_y - reach, 0.0).to_u32()..std.num.min(std.f64.ceil(at_y + reach).to_u32(), to.h) {
+        for x in std.num.max(at_x - reach, 0.0).to_u32()..std.num.min(std.f64.ceil(at_x + reach).to_u32(), to.w) {
+            let off = std.f64.abs(std.f64.hypot(x.to_f64() + 0.5 - at_x, y.to_f64() + 0.5 - at_y) - radius)
+            if off > 3.0 { continue }
+            let i = (y.to_u64() * to.w.to_u64() + x.to_u64()) * 4
+            let (r, g, b): (u8, u8, u8) = if off <= 1.5 { (255, 122, 38) } else { (255, 255, 255) }
+            to.pixels[i] = r
+            to.pixels[i + 1] = g
+            to.pixels[i + 2] = b
+            to.pixels[i + 3] = 255
+        }
+    }
+}

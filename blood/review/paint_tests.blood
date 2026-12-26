@@ -1,0 +1,58 @@
+namespace helm.review.paint_tests
+
+fn painted(path: str, lines: Vec<str>) -> helm.review.paint.HunkPaint {
+    helm.review.paint.HunkPaint.of(helm.protocol.ReviewHunkText { id: "$path#1", path: path.clone(), old_start: 10, new_start: 10, lines: lines.clone() })
+}
+
+fn tone(p: helm.review.paint.HunkPaint, line: u64, word: str) -> str {
+    let text = p.lines[line].text
+    for s in p.paint[line].syntax { if text[s.start..s.end] == word { return "${s.tone}" } }
+    "nothing"
+}
+
+fn changed(p: helm.review.paint.HunkPaint, line: u64) -> str { if p.paint[line].words is .Some(w) { w.of(p.lines[line].text) } else { "" } }
+
+test "lines colour by their language on both sides" {
+    let p = painted("src/lib.rs", [" fn main() {", "-    let x = 1;", "+    let y = \"two\";", " }"])
+    assert tone(p, 0, "fn") == "Tone.Keyword" && tone(p, 1, "let") == "Tone.Keyword"
+    assert tone(p, 2, "\"two\"") == "Tone.StringLit"
+    assert painted("notes.unknownext", ["+let x = 1;"]).paint[0].syntax.is_empty()
+    assert tone(painted("a/main.go", ["+x := \"a\""]), 0, "\"a\"") == "Tone.StringLit"
+}
+
+test "a comment opened on an earlier line colours the next on its own side only" {
+    let p = painted("a.ts", [" /* start", "+still a comment */ const x = 1;", "-const y = 2; */"])
+    assert p.paint[1].syntax[0].tone == .Comment && tone(p, 1, "const") == "Tone.Keyword"
+    assert p.paint[2].syntax[0].tone == .Comment && tone(p, 2, "const") == "nothing"
+}
+
+test "paired lines mark their changed words" {
+    let p = painted("a.ts", [" a();", "-const MAX_RETRIES = 3;", "+const MAX_ATTEMPTS = 3;", "+extra();", " b();"])
+    assert [changed(p, i) for i in 0..5] == ["", "MAX_RETRIES", "MAX_ATTEMPTS", "", ""]
+    // The added line that is like the removed one is further down.
+    let q = painted("a.ts", ["-const limit = 3;", "+// How often we try.", "+const limit = 4;"])
+    assert changed(q, 0) == "3" && changed(q, 1) == "" && changed(q, 2) == "4"
+    assert helm.review.paint.words("let total = price * count;", "let total = price * amount + tax;").1 is .Some(w) && w.start == 20 && w.end == 32
+    assert helm.review.paint.words("same", "same") == (.None, .None)
+}
+
+test "pieces keep colours under a word change and cover the line" {
+    let p = painted("a.rs", ["-let a = 1;", "+let b = 1;"])
+    let pieces = p.paint[1].pieces(10)
+    assert [(x.start, x.end) for x in pieces if x.word] == [(4, 5)]
+    assert pieces[0].tone == .Keyword && pieces[0].end == 3 && !pieces[0].word
+    let at: u64 = 0
+    for x in pieces { assert x.start == at; at = x.end }
+    assert at == 10
+    assert helm.review.paint.LinePaint {}.pieces(3) == [helm.review.paint.Piece { start: 0, end: 3, tone: .Plain, word: false }]
+}
+
+test "a big hunk paints" {
+    let lines = [" mod big {"].to_vec()
+    for i in 0..2500u64 {
+        lines.push("-    let value_$i = compute(\"old $i\", $i); // was")
+        lines.push("+    let value_$i = compute(\"new $i\", $i); // is")
+    }
+    let p = painted("big.rs", lines)
+    assert p.paint.len() == 5001 && changed(p, 2) == "new 0\", 0); // is" && tone(p, 1, "let") == "Tone.Keyword"
+}

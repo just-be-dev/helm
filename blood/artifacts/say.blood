@@ -1,0 +1,228 @@
+/// What the artifact panel, the cards under a message and the file rows say and show (`app/src/artifacts.rs`).
+namespace helm.artifacts.say
+
+pub fn kind_label(kind: str) -> str {
+    match kind {
+        "markdown" => "document", "html" => "HTML page", "mermaid" => "diagram", "svg" => "SVG"
+        "image" | "video" | "report" | "file" | "artifact" => kind.clone()
+        _ => "text"
+    }
+}
+
+/// Characters of source shown for SVG, diagram and text sources; the file has the rest. Documents (markdown) are never
+/// shortened: their `::decision` blocks must all be drawn.
+pub const MAX_SHOWN_CHARS: u64 = 40_000
+pub const SHORTENED: str = "Shortened here; the file has the rest."
+
+/// `body` in a code fence that no line of it can close.
+pub fn fenced(lang: str, body: str) -> str {
+    let fence = "```"
+    while body.contains(fence) { fence.push("`") }
+    "$fence$lang\n$body\n$fence"
+}
+
+// ---------------------------------------------------------------- the panel
+
+/// What the panel's body draws.
+@derive(Eq, Show) pub enum Body {
+    Error(str)
+    /// A quiet line: "Loading…", or why there is nothing.
+    Note(str)
+    /// A source as markdown, in a fence; `cut` when it was shortened ([SHORTENED] stands under it).
+    Source { md: str, cut: bool }
+    Document(str)
+    /// A mermaid diagram, as markdown.
+    Diagram(str)
+    /// The page's preview; a click opens it in the browser.
+    Page(Preview)
+    /// The picture at the panel's path.
+    Picture
+    Video
+}
+
+/// What a page's preview shows now.
+@derive(Eq, Show) pub enum Preview {
+    /// helmd is rendering it: "Rendering preview…". Also while the PNG decodes.
+    Pending
+    Ready(str)
+    /// Rendering failed.
+    None
+}
+
+pub const RENDERING: str = "Rendering preview…"
+/// A preview's shape: the top of the page, as wide as it was laid out.
+pub const PREVIEW_RATIO: f32 = 1.6
+
+pub fn preview(v: helm.protocol.ArtifactVersion) -> Preview {
+    if v.kind != "html" || v.preview_failed { return .None }
+    if v.preview is .Some(path) { .Ready(path.clone()) } else { .Pending }
+}
+
+pub fn body(p: helm.artifacts.Panel) -> Body {
+    if p.error is .Some(e) { return .Error(e.clone()) }
+    if p.target.is_some() && p.got.is_none() { return .Note("Loading…") }
+    if p.kind == "html" {
+        let shown: Preview = if p.got is .Some(g) { preview(g.version) } else { .None }
+        return if shown == .None { .Note("No preview of this page. It opens in your browser, with no network access.") } else { .Page(shown) }
+    }
+    if p.kind == "video" { return .Video }
+    if p.text is .Some(t) {
+        match p.kind {
+            "markdown" => return if p.show_source { .Source { md: fenced("markdown", p.written ?? t), cut: false } } else { .Document(t.clone()) }
+            "mermaid" => return if p.show_source { source("", t) } else { .Diagram(fenced("mermaid", t)) }
+            "svg" => if p.show_source { return source("xml", t) }
+            "text" => return source("", t)
+            _ => {}
+        }
+    }
+    if !(p.kind is "image" | "svg") || p.path().is_empty() { return .Note("Nothing to show.") }
+    match p.picture { .Some(.Err(why)) => .Note(why.clone()), _ => .Picture }
+}
+
+fn source(lang: str, text: str) -> Body {
+    let end = helm.text.char_at(text, MAX_SHOWN_CHARS)
+    .Source { md: fenced(lang, text[..end]), cut: end < text.len() }
+}
+
+/// "Nov 24" where the user is; "" for no time. `offset`: seconds east of UTC.
+fn day(iso: str, offset: i64) -> str { helm.time.month_day(helm.time.local(iso, offset) ?? "") ?? "" }
+
+/// The line under the title: "v2 of 3 · Checkout · Nov 24", and in the full-screen bar, where the version stands by
+/// itself, without the first part. `name`: a thread's, by agent and thread id.
+pub fn meta(g: helm.protocol.ArtifactGetResult, with_version: bool, name: (str, str) -> str, offset: i64) -> str {
+    let parts: Vec<str> = if with_version { [version(g)] } else { [] }
+    if !g.version.thread_id.is_empty() { parts.push(name(g.artifact.agent_id, g.version.thread_id)) }
+    let on = day(g.version.created_at, offset)
+    if !on.is_empty() { parts.push(on) }
+    std.text.join(parts, " · ")
+}
+
+pub fn version(g: helm.protocol.ArtifactGetResult) -> str { "v${g.version.version} of ${g.artifact.version}" }
+
+/// Where ‹ ("Older version") and › ("Newer version") lead; none for one that is off.
+pub fn steps(g: helm.protocol.ArtifactGetResult) -> (Option<u32>, Option<u32>) {
+    let n = g.version.version
+    (if n > 1 { .Some(n - 1) } else { .None }, if n < g.artifact.version { .Some(n + 1) } else { .None })
+}
+
+/// Past this many characters or lines a version note folds to [NOTE_FOLD_H].
+const NOTE_FOLD_CHARS: u64 = 160
+pub const NOTE_FOLD_H: f32 = 72.0
+
+/// The publisher's note on this version: its markdown, whether it is folded, and its button ("Show more", "Show less").
+@derive(Eq, Show) pub struct Note { pub md: str, pub folded: bool = false, pub toggle: Option<str> = .None }
+
+pub fn note(p: helm.artifacts.Panel) -> Option<Note> {
+    let g = p.got.clone()?
+    let md = helm.text.said(g.version.note)?.trim()
+    if md.char_count() <= NOTE_FOLD_CHARS && std.text.lines(md).len() <= 3 { return .Some(Note { md }) }
+    .Some(Note { md, folded: !p.note_open, toggle: .Some(if p.note_open { "Show less" } else { "Show more" }) })
+}
+
+/// The path in the header, a button that copies it ("Click to copy path" and the path on hover).
+pub fn path(p: helm.artifacts.Panel) -> str { if p.path_copied.is_some() { "Copied" } else { p.path() } }
+
+/// Over the accept and ask-for-changes buttons of an artifact that a delivered task made.
+pub fn delivered(task: str) -> str { "Delivered: $task is waiting for you to accept it." }
+
+// ---------------------------------------------------------------- cards
+
+/// A card under a message, for an artifact its text links.
+@derive(Eq, Show) pub struct Card {
+    pub target: helm.links.Artifact
+    pub title: str
+    /// "document · v2 of 3".
+    pub sub: str
+    /// "Open", or "Open in browser" for a page; the whole card presses the same.
+    pub action: str = "Open"
+    pub label: str
+    /// A page's preview; none for anything else, and for a page without one.
+    pub preview: Preview = .None
+    pub is_page: bool = false
+    /// The thread that published it.
+    pub thread: str = ""
+    /// The panel shows it.
+    pub open: bool = false
+}
+
+pub const CARD_HELP: str = "Open full screen (⌘-click: open in the side panel)"
+
+/// `0:58` (a video card's duration; whole seconds).
+fn short_clock(t: f64) -> str {
+    let s = std.f64.round(std.f64.max(t, 0.0)).to_u64()
+    if s >= 3600 { "${s / 3600}:${helm.text.pad(s / 60 % 60, 2)}:${helm.text.pad(s % 60, 2)}" } else { "${s / 60}:${helm.text.pad(s % 60, 2)}" }
+}
+
+/// Whether an id is a thread's; an agent's own conversation is none.
+fn is_work_thread(id: str) -> bool { !id.is_empty() && !id.ends_with("-agent") && !id.ends_with("-captain") }
+
+pub fn cards(a: helm.artifacts.Artifacts, src: str) -> Vec<Card> { [card(a, label, t) for (label, t) in helm.artifacts.links_in(src)] }
+
+fn card(a: helm.artifacts.Artifacts, label: str, t: helm.links.Artifact) -> Card {
+    let .Some(x) = a.known(t) else {
+        let title = if label.is_empty() { t.id.clone() } else { label.clone() }
+        return Card { target: t.clone(), label: "Open artifact $title", title, sub: if t.version is .Some(v) { "v$v" } else { "" }, open: shows(a, t) }
+    }
+    let v = helm.artifacts.linked_version(x, t) ?? helm.protocol.ArtifactVersion {}
+    let is_page = helm.artifacts.is_page(x, t)
+    let parts = [kind_label(if is_page { "html" } else { x.kind })].to_vec()
+    if x.kind == "video" && v.video is .Some(film) && film.duration_seconds is .Some(secs) { parts.push(short_clock(secs)) }
+    let n = t.version ?? x.version
+    parts.push(if n < x.version { "v$n of ${x.version}" } else { "v$n" })
+    let thread = if is_work_thread(x.thread_id) { x.thread_id.clone() } else { "" }
+    let title = if is_page && !v.title.is_empty() { v.title.clone() } else { x.title.clone() }
+    if is_page {
+        if !thread.is_empty() { parts.push(thread) }
+        let action = "Open in browser"
+        return Card { target: t.clone(), label: "Open $title in browser", title, sub: std.text.join(parts, " · "), action, preview: preview(v), is_page }
+    }
+    Card { target: t.clone(), label: "Open artifact $title", title, sub: std.text.join(parts, " · "), thread, open: shows(a, t) }
+}
+
+fn shows(a: helm.artifacts.Artifacts, t: helm.links.Artifact) -> bool {
+    a.panel is .Some(p) && p.target is .Some(o) && o.agent_id == t.agent_id && o.id == t.id
+}
+
+/// A video card's poster, as a path in the agent's Drive; none when it has none.
+pub fn poster(v: helm.protocol.ArtifactVersion, drive: str, id: str) -> Option<str> {
+    let film = v.video.clone()?
+    .Some("$drive/artifacts/$id/${film.poster.clone()?}")
+}
+
+// ---------------------------------------------------------------- output files
+
+/// One output file: a click opens it ("Reveal …" when it only shows in Finder); its path on hover.
+@derive(Eq, Show) pub struct FileRow { pub name: str, pub sub: str, pub label: str, pub gone: bool }
+
+/// `thread`: its thread's name, where the list mixes threads; "" otherwise.
+pub fn file_row(f: helm.protocol.OutputFile, thread: str, offset: i64) -> FileRow {
+    let name = helm.text.said(f.title) ?? helm.artifacts.file_name(f.path)
+    let sub = [kind_label(f.kind), thread.clone(), day(f.time, offset), if f.missing { "gone" } else { "" }].to_vec().filter { s => !s.is_empty() }
+    let reveals = f.kind != "artifact" && helm.doc_links.file_kind(f.path) is .Other | .Html
+    FileRow { label: "${if reveals { "Reveal" } else { "Open" }} $name", name, sub: std.text.join(sub, " · "), gone: f.missing }
+}
+
+/// A list of files under its heading; the heading or a button at the end opens the rest.
+pub struct Files { pub heading: str, pub files: Vec<helm.protocol.OutputFile>, pub more: Option<str> = .None }
+
+/// The inspector's "▸ Files (3)" row for the open thread, opening to its list; none without files.
+pub fn thread_files(a: helm.artifacts.Artifacts, agent_id: str, thread_id: str) -> Option<Files> {
+    let files = (a.outputs.lookup(agent_id) ?? []).filter { f => f.thread_id == thread_id }
+    if files.is_empty() { return .None }
+    let open = a.files_open.contains(thread_id)
+    .Some(Files { heading: "${if open { "▾" } else { "▸" }} Files (${files.len()})", files: if open { files } else { [] } })
+}
+
+/// Output files an agent pane lists before "Show all".
+const AGENT_FILES: u64 = 8
+
+/// The agent pane's "Files" section: its threads' output files, newest first.
+pub fn agent_files(a: helm.artifacts.Artifacts, agent_id: str) -> Option<Files> {
+    let files = a.outputs.lookup(agent_id) ?? []
+    let n = files.len()
+    if n == 0 { return .None }
+    let all = a.show_all.contains(agent_id)
+    if !all { files.truncate(AGENT_FILES) }
+    let more: Option<str> = if n <= AGENT_FILES { .None } else { .Some(if all { "Show fewer" } else { "Show all $n" }) }
+    .Some(Files { heading: "Files ($n)", files, more })
+}

@@ -1,0 +1,62 @@
+namespace helm.run_tests
+
+test "only shell fences get a button and the tag picks the interpreter" {
+    for (lang, shell) in [("sh", "sh"), ("bash", "bash"), ("zsh", "zsh"), ("shell", "zsh"), ("console", "zsh"), ("Bash", "bash"), (" SH ", "sh")] {
+        assert helm.run.command_of(lang, "ls") == .Some(helm.run.Command { script: "ls", interpreter: shell.clone() })
+    }
+    for lang in ["", "ts", "rust", "diff", "fish", "text", "json"] { assert helm.run.command_of(lang, "ls").is_none() }
+    assert helm.run.command_of("sh", "  \n\n").is_none() && helm.run.command_of("console", "$$ \n").is_none()
+}
+
+test "prompts go, and a console block's output with them" {
+    let src = "$$ cd app\n$$ cargo test \\\n    --release\nrunning 3 tests\ntest ok\n$$ echo done"
+    // A `$` inside a script is not a prompt.
+    let script = "for f in *.md; do\n  echo $$f\ndone\n$$ not-a-prompt"
+    let cases = [
+        (src.clone(), true, "cd app\ncargo test \\\n    --release\necho done")
+        // No prompts at all: the whole block is the command.
+        ("mise run app:install", true, "mise run app:install"), ("  $$ ls -la", true, "ls -la")
+        ("$$ npm ci\n\n$$ npm test", false, "npm ci\nnpm test"), (script.clone(), false, script)
+    ]
+    for (source, console, want) in cases { assert helm.run.strip_prompts(source, console) == want }
+}
+
+test "quoting and home" {
+    assert helm.run.sh_quote("it's a dir") == "'it'\\''s a dir'" && helm.run.sh_quote("$$(x) `y` \"z\"") == "'$$(x) `y` \"z\"'"
+    let paths = [("/u/me/code/x", "~/code/x"), ("/u/me", "~"), ("/opt", "/opt"), ("/u/melon", "/u/melon")]
+    for (path, want) in paths { assert helm.run.tilde(path, "/u/me") == want }
+}
+
+fn setting() -> helm.run.Setting { helm.run.Setting { dir: "/p/it's here", shown: "~/it's here", scratch: "/t/s", r#from: "Ops's crew thread" } }
+
+test "a wrapper never inlines the command and quotes what it names" {
+    let w = helm.run.wrapper_script(setting(), "bash")
+    assert w.starts_with("#!/bin/sh\n") && w.ends_with("exec \"$${SHELL:-/bin/zsh}\" -l\n")
+    assert w.contains("cd '/p/it'\\''s here' || exit 1") && w.contains("'Helm: a command from Ops'\\''s crew thread, to run in ~/it'\\''s here:'")
+    // It runs only after Return.
+    assert (w.find("read -r _ || exit 1") ?? 9999) < (w.find("bash '/t/s/command.sh'") ?? 0)
+    let a = helm.run.accepted_wrapper_script(setting(), "bash", helm.run.Report { result: "/r/it's", share_output: true })
+    assert a.contains("result='/r/it'\\''s'") && a.contains("script -q \"$$result/output.log\" bash '/t/s/command.sh'\n") && !a.contains("\nread ")
+    let quiet = helm.run.accepted_wrapper_script(setting(), "sh", helm.run.Report { result: "/r", share_output: false })
+    assert quiet.contains("\nsh '/t/s/command.sh'\n") && !quiet.contains("script -q")
+}
+
+test "the terminal is HELM_TERMINAL's app or the default one" {
+    for unset in ["", "  "] { assert helm.run.opener(unset).is_none() }
+    assert helm.run.open_args(helm.run.opener(" iTerm "), "/t/run.command") == ["-a", "iTerm", "/t/run.command"]
+    assert helm.run.open_args(.None, "/t/run.command") == ["/t/run.command"]
+    let names = [
+        ("/Users/me/Applications/Rex Launcher.app", "Rex"), ("/System/Applications/Utilities/Terminal.app", "Terminal"), ("/", "your terminal")
+        ("/Applications/Launcher.app", "Launcher")
+    ]
+    for (path, want) in names { assert helm.run.terminal_name(.None, .Some(path.clone())) == want }
+    // HELM_TERMINAL wins, named as written.
+    assert helm.run.terminal_name(.Some("Ghostty"), .Some("/a/Rex.app")) == "Ghostty" && helm.run.terminal_name(.None, .None) == "your terminal"
+}
+
+test "a missing project directory falls back to home" {
+    provide { std.sys.Host } {
+        let cases = [("/usr", "/opt", "/usr"), ("", "/opt", "/opt"), ("/no/such/dir", "/opt", "/opt"), ("~/bin", "/usr", "/usr/bin"), ("", "", "/")]
+        for (dir, home, want) in cases { assert helm.run.working_dir(dir, home) == want }
+    }
+}

@@ -1,0 +1,37 @@
+namespace helm.review.rows_tests
+
+fn rows(n: u64, height: u64 -> f32) -> helm.review.rows.Rows { helm.review.rows.Rows.of([height(i) for i in 0..n]) }
+
+test "only the cards near the viewport are built, wherever it is" {
+    // As a section of 500 hunks of 4 to 43 lines.
+    let r = rows(500) { i => 36.0 + (4 + i % 40).to_f32() * 18.0 }
+    let end = r.height() - 700.0
+    for scroll in [0.0f64, 20_000.0, 100_000.0, end] {
+        let (from, to) = r.near(scroll, 700.0)
+        assert to - from >= 2 && to - from < 25
+        assert r.top(from) <= std.num.max(scroll, 0.0) && (to == 500 || r.top(to) >= scroll + 700.0)
+    }
+    assert r.near(end, 700.0).1 == 500 && r.near(0.0, 700.0).0 == 0
+    assert r.at(end + 700.0) == 500
+    assert rows(0) { _ => 1.0 }.near(0.0, 700.0) == (0, 0) && rows(0) { _ => 1.0 }.height() == 0.0
+}
+
+test "a card's head sticks while it scrolls under it and hands off at its end" {
+    let r = rows(2) { _ => 300.0 }
+    assert r.head_at(0, 0.0, 30.0) == 0.0 && r.head_at(1, 0.0, 30.0) == 312.0
+    assert r.head_at(0, 60.0, 30.0) == 0.0
+    // The card's end is 10 below the top: it pushes the head up.
+    assert r.head_at(0, 290.0, 30.0) == -20.0
+    assert r.head_at(1, 332.0, 30.0) == 0.0
+}
+
+test "heights that change above keep the reader's place" {
+    let was = rows(500) { _ => 54.0 }
+    let now = rows(500) { i => if i < 300 { 700.0 } else { 90.0 } }
+    let scroll = was.top(300) + 20.0
+    assert was.keep(now, scroll) - now.top(300) == 20.0
+    // The row at the top folded: what is after it stays below it.
+    let folded = rows(500) { i => if i == 300 { 8.0 } else { 54.0 } }
+    assert was.keep(folded, scroll) == folded.top(300) + 8.0
+    assert was.keep(rows(3) { _ => 54.0 }, scroll) == scroll
+}

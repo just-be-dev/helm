@@ -1,0 +1,16 @@
+namespace helm.fit_tests
+
+test "a detail pane swaps in when narrow and sits beside when wide" {
+    for w in [720.0f32, 760.0, 900.0, 1000.0, 1111.0] {
+        let f = helm.fit.fit(w, .Some(272.0), 420.0, true)
+        assert f.swapped && f.left + helm.fit.BORDER + f.pane == w && f.sidebar == (w >= 752.0) && f.main == w - 280.0
+        // Closed, the main pane is back.
+        assert !helm.fit.fit(w, .Some(272.0), 420.0, false).swapped
+    }
+    for (w, pane) in [(1112.0f32, 360.0f32), (1150.0, 398.0), (1180.0, 420.0), (1800.0, 420.0)] {
+        let f = helm.fit.fit(w, .Some(272.0), 420.0, true)
+        assert !f.swapped && f.sidebar && f.pane == pane && w - f.left - f.pane >= helm.fit.MAIN_MIN
+    }
+    // Without the sidebar there is room sooner; before the window's size is known everything has its own.
+    assert !helm.fit.fit(900.0, .None, 420.0, true).swapped && helm.fit.fit(0.0, .Some(272.0), 420.0, true).pane == 420.0
+}

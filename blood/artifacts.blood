@@ -1,0 +1,433 @@
+/// Artifacts and output files (docs/DESIGN.md "Artifacts", The app).
+///
+/// - The **panel** shows one artifact version, or one output file, in the detail pane: Markdown (with mermaid drawn),
+///   mermaid, SVG (no scripts, nothing outside the file), images and videos. HTML pages are never shown as source: a
+///   link, card or output entry of one opens the page in the browser (helmd stores pages with a no-network CSP). Cards,
+///   and a panel that follows an artifact's latest version onto a page, show the page's preview, a PNG helmd renders
+///   (`ArtifactVersion.preview`).
+/// - **Cards** under a message for every `helm://artifact/…` link in its text.
+/// - **Output files**: the inspector lists the open thread's, the agent pane its agent's (`output.list`). A click opens
+///   artifacts, Markdown, text and images in the panel and reveals anything else in Finder (a plain HTML file too: it
+///   has no CSP), so a declared script or app never runs on a click.
+///
+/// Ported from `app/src/artifacts.rs`; links are `helm.links`, a file's kind `helm.doc_links.file_kind`, and what the
+/// panel, cards and rows say `helm.artifacts.say`. Still there: drawing the panel, the cards and the rows, decoding pictures, and the video player (`video.rs`), so a video version
+/// has no more here than its kind.
+namespace helm.artifacts
+
+/// Text read from disk for the panel (an output file), as the design caps it.
+const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024
+
+/// The artifacts a markdown text links (`[label](helm://artifact/…)`), each once in the order of their first link: the
+/// label of the first link, the version of the last. Code holds no links.
+pub fn links_in(src: str) -> Vec<(str, helm.links.Artifact)> {
+    let out: Vec<(str, helm.links.Artifact)> = []
+    if !src.contains("helm://artifact/") { return out }
+    md.parse_events(src, .Gfm) { batch, mut inl =>
+        for i in 0..batch.events.len() {
+            for line in helm.markdown_places.inlines(batch, mut inl, i) {
+                let (dest, label) = ("", "")
+                for t in line {
+                    match t.kind {
+                        .Link(url) => { dest = url.clone(); label = "" }
+                        .Text(s) => label.push(s)
+                        .EndLink => {
+                            if helm.links.artifact(dest) is .Some(a) { link(mut out, label.trim(), a) }
+                            dest = ""
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn link(mut out: Vec<(str, helm.links.Artifact)>, label: str, a: helm.links.Artifact) {
+    for i in 0..out.len() { if same(out[i].1, a) { out[i].1.version = a.version; return } }
+    out.push((label.clone(), a.clone()))
+}
+
+fn same(a: helm.links.Artifact, b: helm.links.Artifact) -> bool { a.agent_id == b.agent_id && a.id == b.id }
+
+/// What the panel shows.
+pub struct Panel {
+    /// An artifact (with the version asked for; none is the latest), or none for a plain file.
+    pub target: Option<helm.links.Artifact> = .None
+    /// The artifact version, once `artifact.get` answered.
+    pub got: Option<helm.protocol.ArtifactGetResult> = .None
+    /// A plain output file.
+    pub file: Option<helm.protocol.OutputFile> = .None
+    /// `markdown`, `html`, `svg`, `mermaid`, `image`, `video` or `text`.
+    pub kind: str = ""
+    /// What the panel draws. A markdown document's ` ```mermaid diff `, ` ```services ` and ` ```callstack ` blocks are
+    /// already expanded here, so find, comments and decisions all count bytes in the text drawn.
+    pub text: Option<str> = .None
+    /// The document as written, when it differs from `text`: what the Source view shows.
+    pub written: Option<str> = .None
+    /// An image's own size once it is decoded, and why it cannot be: the view says.
+    pub picture: Option<Result<(u32, u32), str>> = .None
+    pub error: Option<str> = .None
+    /// Markdown, SVG and mermaid: the source instead of the rendered document or the drawing.
+    pub show_source: bool = false
+    /// Opened from the restore file: closes if the artifact is gone.
+    pub restored: bool = false
+    /// The version note shows whole, not folded.
+    pub note_open: bool = false
+    pub notes: helm.annotate.Notes = helm.annotate.Notes {}
+    pub decisions: helm.decide.Decisions = helm.decide.Decisions {}
+    pub links: helm.doc_links.DocLinks = helm.doc_links.DocLinks {}
+    pub images: helm.doc_images.DocImages = helm.doc_images.DocImages {}
+    /// What the last Download click saved, or why it failed.
+    pub saved: Option<helm.download.Saved> = .None
+    /// Until when (frame clock) the header's path reads "Copied", after a click copied it.
+    pub path_copied: Option<f64> = .None
+}
+
+/// A markdown document as it is drawn: with its `mermaid diff`, `services` and `callstack` blocks expanded.
+fn drawn(text: str) -> str { helm.review.callstack.expand_doc(helm.services.expand_doc(helm.mermaid_diff.expand_doc(text))) }
+
+fn Panel.set_text(mut p: Panel, text: Option<str>) {
+    p.text = text.clone()
+    p.written = .None
+    if p.kind != "markdown" { return }
+    if text is .Some(t) {
+        let d = drawn(t)
+        if d != t { p.written = .Some(t.clone()); p.text = .Some(d) }
+    }
+}
+
+pub fn Panel.title(p: Panel) -> str {
+    if p.got is .Some(g) { return g.version.title.clone() }
+    if p.file is .Some(f) { return f.title.clone() ?? file_name(f.path) }
+    if p.target is .Some(t) { t.id.clone() } else { "" }
+}
+
+pub fn Panel.path(p: Panel) -> str {
+    if p.got is .Some(g) { g.path.clone() } else if p.file is .Some(f) { f.path.clone() } else { "" }
+}
+
+/// The document as comments and decisions know it; none for a plain file, and until the version is there.
+pub fn Panel.doc(p: Panel) -> Option<helm.decide.Doc> {
+    let g = p.got.clone()?
+    let v = g.version
+    .Some(helm.decide.Doc {
+        agent_id: g.artifact.agent_id.clone(), id: g.artifact.id.clone(), version: v.version, latest: v.version == g.artifact.version
+        blocks: v.decisions.clone()
+    })
+}
+
+/// What the panel's comments are on; none when what it shows takes none.
+pub fn Panel.on(p: Panel) -> Option<helm.annotate.On> {
+    helm.annotate.on(p.doc()?, p.kind, if p.show_source { .None } else { p.text.clone() }, p.picture is .Some(.Ok(_)))
+}
+
+pub fn Panel.expandable(p: Panel) -> bool { helm.fullscreen.expandable(p.kind, p.got.is_some() && p.picture is .Some(.Ok(_))) }
+
+pub fn file_name(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+// ---------------------------------------------------------------- state
+
+pub struct Artifacts {
+    pub panel: Option<Panel> = .None
+    /// The panel's document was asked for in the whole window, and its place there (`helm.fullscreen`).
+    pub full: bool = false
+    pub place: helm.fullscreen.Place = helm.fullscreen.Place {}
+    /// Per agent: `output.list`, newest first.
+    pub outputs: Map<str, Vec<helm.protocol.OutputFile>> = Map.new()
+    /// Agents whose pane lists every output file, and threads whose "Files" row in the inspector is open.
+    pub show_all: Set<str> = []
+    pub files_open: Set<str> = []
+    /// Artifacts the app has seen, by agent and id, for the cards' kind and version.
+    known: Map<(str, str), helm.protocol.Artifact> = Map.new()
+    loading: Set<str> = []
+    acts: Vec<Act> = []
+}
+
+/// What the owner does for this state, in order.
+pub enum Act {
+    Ask(helm.request.Request, For)
+    /// Hands a file to the system.
+    Opens(helm.doc_links.Opens)
+    /// Puts a link on the clipboard, and says "Link copied.".
+    CopyLink(str)
+}
+
+pub enum For {
+    /// `follow`: the panel follows a new latest version, or steps to another one; no click asked for the page.
+    Show { target: helm.links.Artifact, follow: bool }
+    /// A page for the browser.
+    Page
+    PageLink
+    Outputs(str)
+    List
+    Decisions(helm.links.Artifact)
+    /// Where a link of the document leads, asked as it opens (for its hover) or by a click.
+    DocLink { of: helm.links.Artifact, href: str, clicked: bool }
+    Image { of: helm.links.Artifact, src: str }
+}
+
+pub fn Artifacts.take_acts(mut a: Artifacts) -> Vec<Act> { std.mem.take(mut a.acts) }
+
+fn Artifacts.ask(mut a: Artifacts, move r: helm.request.Request, move why: For) { a.acts.push(.Ask(r, why)) }
+
+@derive(std.Json) struct GetParams {
+    @std.Json(rename_all: "camelCase") agent_id: str, id: str
+    @std.Json(omit_empty: true) version: Option<u32> = .None
+}
+@derive(std.Json) struct AgentParams { @std.Json(rename_all: "camelCase") agent_id: str }
+
+/// Reads one version of an artifact, or its latest.
+pub fn get(t: helm.links.Artifact) -> helm.request.Request {
+    helm.call.of("artifact.get", GetParams { agent_id: t.agent_id.clone(), id: t.id.clone(), version: t.version })
+}
+
+pub fn Artifacts.known(a: Artifacts, t: helm.links.Artifact) -> Option<helm.protocol.Artifact> { a.known.lookup((t.agent_id.clone(), t.id.clone())) }
+pub fn Artifacts.remember(mut a: Artifacts, x: helm.protocol.Artifact) { a.known.insert((x.agent_id.clone(), x.id.clone()), x.clone()) }
+
+/// The version a link points at (the pinned one, or the latest).
+pub fn linked_version(a: helm.protocol.Artifact, t: helm.links.Artifact) -> Option<helm.protocol.ArtifactVersion> {
+    a.versions.find { v => v.version == (t.version ?? a.version) }
+}
+
+/// Whether a link points at an HTML page, as far as the app knows.
+pub fn is_page(a: helm.protocol.Artifact, t: helm.links.Artifact) -> bool {
+    if linked_version(a, t) is .Some(v) { v.kind == "html" } else { a.kind == "html" }
+}
+
+/// Opens an artifact (one version, or the latest): an HTML page in the browser, anything else in the panel. A page the
+/// app does not know yet as one finds out from `artifact.get` and then leaves the panel for the browser.
+pub fn Artifacts.open(mut a: Artifacts, t: helm.links.Artifact) {
+    if a.known(t) is .Some(x) && is_page(x, t) { a.open_page(t) } else { a.show(t, false) }
+}
+
+/// Opens it in the whole window: a card, and a needs-you item's link. A page still goes to the browser, and an image
+/// stays in the pane.
+pub fn Artifacts.open_expanded(mut a: Artifacts, t: helm.links.Artifact) {
+    a.open(t)
+    if a.panel.is_some() { a.full = true; a.place.top() }
+}
+
+pub fn Artifacts.open_page(mut a: Artifacts, t: helm.links.Artifact) { a.ask(get(t), .Page) }
+
+/// A page card's "Copy link".
+pub fn Artifacts.copy_page_link(mut a: Artifacts, t: helm.links.Artifact) { a.ask(get(t), .PageLink) }
+
+/// Opens what the restore file says was open; it closes again if the artifact is gone.
+pub fn Artifacts.restore(mut a: Artifacts, t: helm.links.Artifact) {
+    a.show(t, true)
+    let .Some(p) = a.panel.clone() else { return }
+    p.restored = true
+    a.panel = .Some(p)
+}
+
+/// Loads a version into the panel. A comment being written stays when it is the same artifact.
+fn Artifacts.show(mut a: Artifacts, t: helm.links.Artifact, follow: bool) {
+    let next = Panel { target: .Some(t.clone()) }
+    if a.panel is .Some(was) && was.target is .Some(o) && same(o, t) { next.notes.composer = was.notes.composer.clone() }
+    a.panel = .Some(next)
+    a.ask(get(t), .Show { target: t.clone(), follow })
+}
+
+/// Another version of the artifact in the panel.
+pub fn Artifacts.step(mut a: Artifacts, version: u32) {
+    let .Some(p) = a.panel.clone() else { return }
+    if p.target is .Some(t) { a.show(helm.links.Artifact { version: .Some(version), ..t.clone() }, true) }
+}
+
+pub fn Artifacts.close(mut a: Artifacts) { a.panel = .None; a.full = false }
+
+/// ⇧⌘F and the header's button, with a document that can take the window.
+pub fn Artifacts.toggle_full(mut a: Artifacts) {
+    a.place.keep()
+    a.full = !a.full
+}
+
+/// `artifact.get` answered for the panel.
+fn Artifacts.got(mut a: Artifacts, move got: helm.protocol.ArtifactGetResult, t: helm.links.Artifact, follow: bool) {
+    a.remember(got.artifact)
+    let kind = got.version.kind.clone()
+    if kind == "html" && !follow {
+        // A click asked for it: the page opens in the browser and the panel goes away.
+        a.acts.push(.Opens(.Open(got.path.clone())))
+        return a.close()
+    }
+    let .Some(p) = a.panel.clone() else { return }
+    p.kind = kind.clone()
+    p.restored = false
+    p.error = .None
+    // A page's source is never shown: the panel draws its preview.
+    p.set_text(if kind == "html" { .None } else { got.text.clone() })
+    if kind == "markdown" && got.text is .Some(text) {
+        let hrefs = helm.doc_links.relative_hrefs(text)
+        hrefs.truncate(helm.doc_links.PREFETCH_MAX)
+        for href in hrefs { a.ask(helm.doc_links.resolve(t, href), .DocLink { of: t.clone(), href: href.clone(), clicked: false }) }
+        for (src, r) in p.images.load(t, text) { a.ask(r.clone(), .Image { of: t.clone(), src: src.clone() }) }
+    }
+    if kind == "markdown" && !got.version.decisions.is_empty() {
+        a.ask(helm.decide.load(helm.decide.Doc { agent_id: t.agent_id.clone(), id: t.id.clone(), version: got.version.version }), .Decisions(t.clone()))
+    }
+    p.got = .Some(got)
+    if helm.annotate.on(p.doc() ?? NO_DOC, kind, p.text, true) is .Some(on) { p.notes.load(on) }
+    // An image asked for expanded stays in the pane; stepping through its versions keeps the window.
+    if kind == "html" || kind == "image" && !follow { a.full = false }
+    a.panel = .Some(p)
+}
+
+const NOTHING: helm.links.Artifact = helm.links.Artifact { agent_id: "", id: "" }
+const NO_DOC: helm.decide.Doc = helm.decide.Doc { agent_id: "", id: "", version: 0 }
+
+/// The panel, when it still shows `t`.
+fn Artifacts.showing(a: Artifacts, t: helm.links.Artifact) -> bool { a.panel is .Some(p) && p.target is .Some(o) && o == t }
+
+/// The view decoded the panel's picture, or could not.
+pub fn Artifacts.decoded(mut a: Artifacts, size: Result<(u32, u32), str>) {
+    let .Some(p) = a.panel.clone() else { return }
+    p.picture = .Some(size.clone())
+    if p.kind == "image" && !p.expandable() { a.full = false }
+    a.panel = .Some(p)
+}
+
+pub fn Artifacts.answered(mut a: Artifacts, why: For, reply: Result<str, helm.request.Failure>) {
+    let json = if reply is .Ok(text) { text.clone() } else { "" }
+    match why {
+        .Show { target, follow } => {
+            if !a.showing(target) { return }
+            if reply is .Ok(_) { return a.got(read(json, helm.protocol.ArtifactGetResult {}), target, follow) }
+            if a.panel is .Some(p) && p.restored { return a.close() }
+            let p = a.panel.clone() ?? Panel {}
+            if reply is .Err(e) { p.error = .Some(e.message.clone()) }
+            a.panel = .Some(p)
+        }
+        .Page | .PageLink => {
+            if reply is .Err(_) { return }
+            let got = read(json, helm.protocol.ArtifactGetResult {})
+            a.remember(got.artifact)
+            if got.version.kind != "html" { return }
+            a.acts.push(if why is .Page { .Opens(.Open(got.path.clone())) } else { .CopyLink(helm.doc_links.file_url(got.path)) })
+        }
+        .Outputs(agent) => {
+            let _ = a.loading.remove(agent)
+            if reply is .Ok(_) { a.outputs.insert(agent.clone(), read(json, helm.protocol.OutputListResult {}).files.clone()) }
+        }
+        .List => for x in read(json, helm.protocol.ArtifactListResult {}).artifacts { a.remember(x) }
+        .Decisions(t) => {
+            if !a.showing(t) || a.panel.is_none() { return }
+            let p = a.panel.clone() ?? Panel {}
+            match reply {
+                .Ok(_) => p.decisions.loaded(read(json, helm.protocol.ArtifactDecisionsResult {}))
+                .Err(e) => p.decisions.error = if e.unknown_method() { .None } else { .Some(e.message.clone()) }
+            }
+            a.panel = .Some(p)
+        }
+        .DocLink { of, href, clicked } => {
+            if !a.showing(of) || a.panel.is_none() { return }
+            let p = a.panel.clone() ?? Panel {}
+            let found: Result<helm.protocol.ArtifactResolveLinkResult, str> = match reply {
+                .Ok(_) => .Ok(read(json, helm.protocol.ArtifactResolveLinkResult {}))
+                .Err(e) => .Err(e.message.clone())
+            }
+            if clicked { if p.links.clicked(href, found) is .Some(opens) { a.acts.push(.Opens(opens)) } } else {
+                p.links.looked_up(href, match found { .Ok(r) => .Ok(r.path.clone()), .Err(e) => .Err(e.clone()) })
+            }
+            a.panel = .Some(p)
+        }
+        .Image { of, src } => {
+            if !a.showing(of) || a.panel.is_none() { return }
+            let p = a.panel.clone() ?? Panel {}
+            p.images.answered(src, reply)
+            a.panel = .Some(p)
+        }
+    }
+}
+
+fn read<T: std.Json>(json: str, move fallback: T) -> T { std.json.decode<T>(json) ?? fallback }
+
+/// A click on a relative link in the document.
+pub fn Artifacts.follow_link(mut a: Artifacts, href: str) {
+    let of: Option<helm.links.Artifact> = if a.panel is .Some(p) { p.target.clone() } else { .None }
+    if of is .Some(t) { a.ask(helm.doc_links.resolve(t, href), .DocLink { of: t.clone(), href: href.clone(), clicked: true }) }
+}
+
+/// A click on an output file (see the module notes).
+pub fn Artifacts.open_output(mut a: Artifacts, agent_id: str, f: helm.protocol.OutputFile) needs { std.sys.Fs } {
+    if f.kind == "artifact" && f.artifact_id is .Some(id) { return a.open(helm.links.Artifact { agent_id: agent_id.clone(), id: id.clone() }) }
+    let p = Panel { file: .Some(f.clone()) }
+    match helm.doc_links.file_kind(f.path) {
+        // A plain HTML file has no CSP: Finder, like anything that could run.
+        .Other | .Html => return a.acts.push(.Opens(.Reveal(f.path.clone())))
+        .Image => p.kind = "image"
+        .Svg => p.kind = "svg"
+        .Markdown => p.kind = "markdown"
+        .Text => p.kind = "text"
+    }
+    if p.kind is "markdown" | "text" { match read_text(f.path) { .Ok(t) => p.set_text(.Some(t.clone())), .Err(e) => p.error = .Some(e.clone()) } }
+    a.full = a.full && p.expandable()
+    a.panel = .Some(p)
+}
+
+fn read_text(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    try {
+        if std.sys.Fs.stat(path)?.len > MAX_FILE_BYTES { return .Err("${file_name(path)} is larger than 2 MB: open it from Finder.") }
+        .Ok(std.text.from_utf8_lossy(std.sys.Fs.read(path)?))
+    } catch { std.sys.IoError { kind, .. } => .Err("Cannot read $path: ${if kind == .NotFound { "it is gone" } else if kind == .Denied { "no permission" } else { "it did not open" }}") }
+}
+
+/// An agent's output files, for its pane and its threads' inspectors.
+pub fn Artifacts.load_outputs(mut a: Artifacts, agent_id: str) {
+    if a.loading.contains(agent_id) { return }
+    let _ = a.loading.insert(agent_id.clone())
+    a.ask(helm.call.of("output.list", AgentParams { agent_id: agent_id.clone() }), .Outputs(agent_id.clone()))
+}
+
+/// An agent's artifacts, for the cards.
+pub fn Artifacts.load_artifacts(mut a: Artifacts, agent_id: str) { a.ask(helm.call.of("artifact.list", AgentParams { agent_id: agent_id.clone() }), .List) }
+
+/// `artifact.published` and `output.added`: that agent's files are read again, and the panel follows a new version of
+/// the artifact it shows at its latest. `viewing`: the agent's pane is open.
+pub fn Artifacts.told(mut a: Artifacts, e: helm.protocol.HelmEvent, viewing: bool) {
+    let agent = e.agent_id.clone() ?? ""
+    if e.artifact is .Some(x) { a.remember(x) }
+    if viewing || a.outputs.contains(agent) { a.load_outputs(agent) }
+    if e.kind != "artifact.published" { return }
+    let shown: Option<helm.links.Artifact> = if a.panel is .Some(p) { p.target.clone() } else { .None }
+    if e.artifact is .Some(x) && shown == .Some(helm.links.Artifact { agent_id: agent, id: x.id.clone() }) { a.show(shown ?? NOTHING, true) }
+}
+
+/// `artifact.preview`: helmd rendered (or failed to render) a page's preview.
+pub fn Artifacts.previewed(mut a: Artifacts, e: helm.protocol.HelmEvent) {
+    let (agent, id) = (e.agent_id.clone() ?? "", e.artifact_id.clone() ?? "")
+    let .Some(json) = e.version else { return }
+    let version = std.num.parse_u64(json.encode()) ?? 0
+    if a.known(helm.links.Artifact { agent_id: agent.clone(), id: id.clone() }) is .Some(x) { a.remember(with_preview(x, e, version)) }
+    let .Some(p) = a.panel.clone() else { return }
+    if p.got.clone() is .Some(g) && g.artifact.agent_id == agent && g.artifact.id == id {
+        let x = with_preview(g.artifact, e, version)
+        let shown = x.versions.find { v => v.version == g.version.version }
+        p.got = .Some(helm.protocol.ArtifactGetResult { version: shown ?? g.version.clone(), artifact: x, ..g.clone() })
+        a.panel = .Some(p)
+    }
+}
+
+fn with_preview(a: helm.protocol.Artifact, e: helm.protocol.HelmEvent, version: u64) -> helm.protocol.Artifact {
+    let out = a.clone()
+    for i in 0..out.versions.len() {
+        if out.versions[i].version.to_u64() != version { continue }
+        out.versions[i].preview = e.preview.clone()
+        out.versions[i].preview_failed = e.failed || e.preview.is_none()
+    }
+    out
+}
+
+/// The path of the panel's file was copied at `now` (frame clock): it reads "Copied" for a moment. Returns until when.
+pub fn Panel.copied(mut p: Panel, now: f64) -> f64 { p.path_copied = .Some(now + COPIED_SECS); now + COPIED_SECS }
+
+const COPIED_SECS: f64 = 1.5
+
+/// Every frame: puts the path back once "Copied" has shown. True when it did.
+pub fn Panel.tick(mut p: Panel, now: f64) -> bool {
+    let over = p.path_copied is .Some(due) && now + 0.001 >= due
+    if over { p.path_copied = .None }
+    over
+}

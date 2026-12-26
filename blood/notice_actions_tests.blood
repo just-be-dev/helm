@@ -1,0 +1,27 @@
+namespace helm.notice_actions_tests
+
+test "an action's button follows its run" {
+    let a = helm.protocol.DispatchNoticeAction { kind: "mcp-login", label: "Sign in to platform", command: "pi mcp login platform", target: "platform" }
+    let n = helm.protocol.DispatchNotice { id: "n1", actions: [a.clone()] }
+    let runs: Map<(str, str), helm.command.InlineRun> = Map.new()
+    let first = helm.notice_actions.button(helm.notice_actions.state(runs, "n1", a), a, true)
+    assert first.label == "Sign in to platform" && first.on && first.help == "Runs `pi mcp login platform` here; Pi opens your browser to sign in"
+    assert !helm.notice_actions.button(.Ready, a, false).on && !helm.notice_actions.all_done(runs, n)
+    let cases: Vec<(Option<i64>, str, bool, str)> = [
+        (.None, "Stop: Sign in to platform", true, ""), (.Some(2), "Retry: Sign in to platform", true, "exited 2"), (.Some(0), "Signed in to platform", false, "")
+    ]
+    for (exit, label, on, exited) in cases {
+        runs.insert(helm.notice_actions.run_key("n1", a), helm.command.InlineRun { exit })
+        let b = helm.notice_actions.button(helm.notice_actions.state(runs, "n1", a), a, true)
+        assert b.label == label && b.on == on && b.exited == exited && helm.notice_actions.all_done(runs, n) == (exit == .Some(0))
+    }
+    assert !helm.notice_actions.all_done(runs, helm.protocol.DispatchNotice { id: "n2" })
+    assert helm.notice_actions.dir_name(helm.notice_actions.run_key("n1", a), 7) == "notice_n1-mcp-login_platform-7"
+}
+
+test "finished labels by kind" {
+    for (kind, label, want) in [("transfer", "Accept", "Accepted"), ("transfer", "Dismiss", "Dismissed"), ("other", "Fix", "Fix: done")] {
+        let a = helm.protocol.DispatchNoticeAction { kind: kind.clone(), label: label.clone() }
+        assert helm.notice_actions.button(.Done, a, true).label == want
+    }
+}

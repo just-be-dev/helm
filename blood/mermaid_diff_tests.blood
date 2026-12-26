@@ -1,0 +1,69 @@
+namespace helm.mermaid_diff_tests
+
+/// The `style` and `linkStyle` lines of an expanded diagram.
+fn styles(out: str) -> Vec<str> { std.text.lines(out).filter { l => l.starts_with("style ") || l.starts_with("linkStyle ") } }
+
+test "marks are stripped and a space means both" {
+    assert helm.mermaid_diff.Row.of("+  A --> B") == helm.mermaid_diff.Row { mark: .Added, text: "  A --> B" } && helm.mermaid_diff.Row.of("-x") == helm.mermaid_diff.Row { mark: .Removed, text: "x" }
+    assert helm.mermaid_diff.Row.of(" flowchart LR") == helm.mermaid_diff.Row.of("flowchart LR") && helm.mermaid_diff.Row.of("") == helm.mermaid_diff.Row { mark: .Both, text: "" }
+}
+
+test "a flowchart colours new and gone nodes and edges" {
+    let out = helm.mermaid_diff.expand(" flowchart LR\n   Client --> Handler\n-  Handler --> Service\n+  Handler --> Validate\n+  Validate --> Service")
+    let drawn = "flowchart LR\n  Client --> Handler\n  Handler -.-> Service\n  Handler --> Validate\n  Validate --> Service\n"
+    // Service stays: it is in both versions.
+    assert out == "${drawn}style Validate ${helm.mermaid_diff.ADDED_NODE}\nlinkStyle 2,3 ${helm.mermaid_diff.ADDED_EDGE}\nlinkStyle 1 ${helm.mermaid_diff.REMOVED_EDGE}"
+}
+
+test "removed lines come first so a relabel shows the new label" {
+    let out = helm.mermaid_diff.expand("flowchart TD\n+  B[New]\n-  B[Old]\n   A --> B\n-  C[Gone]")
+    assert out == "flowchart TD\n  B[Old]\n  B[New]\n  A --> B\n  C[Gone]\nstyle B ${helm.mermaid_diff.CHANGED_NODE}\nstyle C ${helm.mermaid_diff.REMOVED_NODE}"
+}
+
+test "chains groups and labels count edges as mermaid does" {
+    // `A & B --> C` is two edges, then `C -- yes --> D` one, then `D -->|no| E` one.
+    let out = helm.mermaid_diff.expand("graph LR\n A & B --> C\n-C -- yes --> D\n+D -->|no| E\n D ~~~ F")
+    assert out.contains("\nC -. yes .-> D\n")
+    // D stays: the unchanged ~~~ line still names it.
+    assert styles(out) == ["style E ${helm.mermaid_diff.ADDED_NODE}", "linkStyle 3 ${helm.mermaid_diff.ADDED_EDGE}", "linkStyle 2 ${helm.mermaid_diff.REMOVED_EDGE}"]
+    out = helm.mermaid_diff.expand("flowchart LR; A --> B\n-B <--> C;C --o D\n+B e1@==> C")
+    assert out.contains("B <-.-> C;C -.-o D") && out.contains("linkStyle 3 ${helm.mermaid_diff.ADDED_EDGE}") && out.contains("linkStyle 1,2 ${helm.mermaid_diff.REMOVED_EDGE}")
+    // An invisible link has no dotted form.
+    assert helm.mermaid_diff.expand("graph LR\n-A ~~~ B").contains("\nA ~~~ B\n")
+}
+
+test "statements that are not chains are left alone" {
+    let out = helm.mermaid_diff.expand("flowchart LR\n subgraph S [Group]\n+  A[\"a; b\"] --> B\n end\n classDef x fill:#fff\n-click A href\n %% A --> Z")
+    assert styles(out) == ["style A ${helm.mermaid_diff.ADDED_NODE}", "style B ${helm.mermaid_diff.ADDED_NODE}", "linkStyle 0 ${helm.mermaid_diff.ADDED_EDGE}"]
+    // Nested brackets and quotes stay in the shape; a statement that does not read whole counts nothing.
+    out = helm.mermaid_diff.expand("---\ntitle: x\n---\nflowchart LR\n+A[f(\"]\") [x]]:::hot --> my-node\n+A -->\n B --> C")
+    assert styles(out) == ["style A ${helm.mermaid_diff.ADDED_NODE}", "style my-node ${helm.mermaid_diff.ADDED_NODE}", "linkStyle 0 ${helm.mermaid_diff.ADDED_EDGE}"]
+}
+
+test "state class and er diagrams colour boxes only" {
+    let cases = [
+        (" stateDiagram-v2\n   [*] --> Idle\n-  Idle --> Done : finish\n+  Idle --> Review : finish\n+  state \"In review\" as Review\n+  Review --> Done",
+            "style Review ${helm.mermaid_diff.ADDED_NODE}"),
+        // Members inside braces are not boxes.
+        (" erDiagram\n   USER ||--o{ THREAD : starts\n-  THREAD ||--|| CALLGRAPH : has\n+  THREAD {\n+    string worktree\n+  }",
+            "style CALLGRAPH ${helm.mermaid_diff.REMOVED_NODE}"),
+        ("classDiagram\n+class Guide {\n+  +refs\n+}\n+Review <|-- Guide\n Review : +title\n-Review : +callGraph", "style Guide ${helm.mermaid_diff.ADDED_NODE}"),
+        (" stateDiagram\n note right of A\n+  B --> C\n end note\n+state Fork <<fork>>", "style Fork ${helm.mermaid_diff.ADDED_NODE}"),
+    ]
+    for (src, style) in cases { assert styles(helm.mermaid_diff.expand(src)) == [style.clone()] }
+}
+
+test "other diagrams are drawn without marks or styles" {
+    assert helm.mermaid_diff.expand(" sequenceDiagram\n-  A->>B: old\n+  A->>B: new") == "sequenceDiagram\n  A->>B: old\n  A->>B: new"
+    assert helm.mermaid_diff.expand("") == ""
+}
+
+test "docs expand only mermaid diff fences" {
+    let plain = "```mermaid\nflowchart LR\n-A --> B\n```\n"
+    let drawn = "flowchart LR\nA --> B\nstyle A ${helm.mermaid_diff.ADDED_NODE}\nstyle B ${helm.mermaid_diff.ADDED_NODE}\nlinkStyle 0 ${helm.mermaid_diff.ADDED_EDGE}"
+    assert helm.mermaid_diff.expand_doc("Intro\n\n```mermaid diff [Flow]\n flowchart LR\n+A --> B\n```\n\n$plain") == "Intro\n\n```mermaid\n$drawn\n```\n\n$plain"
+    assert helm.mermaid_diff.expand_doc("No diagrams.\n$plain") == "No diagrams.\n$plain"
+    // One nobody closed is closed.
+    assert helm.mermaid_diff.expand_doc("~~~~mermaid diff\ngraph LR\n+A") == "~~~~mermaid\ngraph LR\nA\nstyle A ${helm.mermaid_diff.ADDED_NODE}\n~~~~\n"
+    assert helm.mermaid_diff.is_diff_info("mermaid diff") && helm.mermaid_diff.is_diff_info(" Mermaid diff [A b]") && !helm.mermaid_diff.is_diff_info("mermaid") && !helm.mermaid_diff.is_diff_info("mermaid different")
+}

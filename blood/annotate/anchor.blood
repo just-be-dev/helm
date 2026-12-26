@@ -1,0 +1,92 @@
+/// What a comment on a markdown artifact points at. A comment is tied to the version it was made on and
+/// anchored by its passage's markdown source: the exact quote, about 50 characters before and after it,
+/// its byte offset, line and the headings it is under. `resolve` finds a passage again in another text (a
+/// later version): the quote where its context matches best, nearest its old offset, or none.
+///
+/// Ported from the anchors of `app/src/annotate.rs`. A selection arrives here as the source bytes it
+/// covers; reading those off the drawn text is the selectable text's.
+namespace helm.annotate.anchor
+
+/// Characters of source context kept before and after a passage.
+const CONTEXT_CHARS: u64 = 50
+/// helmd's limit on a quote (`ARTIFACT_COMMENT_LIMITS.maxQuoteChars`).
+pub const MAX_QUOTE_CHARS: u64 = 4000
+
+/// `range` grown over the emphasis and code marks it leaves open (`*submit* click` rather than
+/// `submit* click`), so the quote reads as markdown.
+pub fn balanced(src: str, range: md.Span) -> md.Span {
+    let r = md.Span { start: range.start, end: range.end }
+    for mark in ["`", "*", "~"] {
+        for _i in 0..4 {
+            if std.text.count(src[r.start..r.end], mark) % 2 == 0 { break }
+            if std.text.matches_at(src, r.end, mark) { r.end += 1 } else if r.start > 0 && std.text.matches_at(src, r.start - 1, mark) { r.start -= 1 } else { break }
+        }
+    }
+    r
+}
+
+/// The anchor of source bytes `range` of `src`: the quote, its context, line and headings, and `shown`,
+/// the passage as drawn.
+pub fn at(src: str, range: md.Span, shown: str) -> helm.protocol.ArtifactCommentAnchor {
+    let (from, to) = (range.start, range.end)
+    for _i in 0..CONTEXT_CHARS {
+        if from > 0 { from -= 1; while !src.is_char_boundary(from) { from -= 1 } }
+        if to < src.len() { to += std.text.decode_char(src, to).len }
+    }
+    let line: u32 = 1
+    for i in 0..range.start { if src.byte(i) == '\n' { line += 1 } }
+    helm.protocol.ArtifactCommentAnchor {
+        r#quote: src[range.start..range.end].clone(), prefix: src[from..range.start].clone(), suffix: src[range.end..to].clone(), start: range.start, line
+        headings: headings(src, range.start), text: .Some(shown[..helm.text.char_at(shown, MAX_QUOTE_CHARS)].clone())
+    }
+}
+
+/// The ATX headings byte `at` of `src` is under, outermost first (none inside code fences).
+pub fn headings(src: str, at: u64) -> Vec<str> {
+    let stack: Vec<(u64, str)> = []
+    for l in helm.markdown.unfenced(src) {
+        if l.at.start > at { break }
+        let start = std.text.skip_bytes(l.text, 0) { b => b == ' ' }
+        let end = std.text.skip_bytes(l.text, start) { b => b == '#' }
+        let level = end - start
+        if start > 3 || level < 1 || level > 6 || end < l.text.len() && !(l.text.byte(end) is ' ' | '\t') { continue }
+        stack.retain { h => h.0 < level }
+        stack.push((level, helm.plain(l.text[start..])))
+    }
+    [h.1.clone() for h in stack]
+}
+
+/// Where the passage is in `src`: of the places its quote is, the one whose context matches best, then
+/// the one nearest its old offset; none when the quote is not there.
+pub fn resolve(a: helm.protocol.ArtifactCommentAnchor, src: str) -> Option<md.Span> {
+    if a.r#quote.is_empty() { return .None }
+    let (best, from): (Option<(u64, u64, u64)>, u64) = (.None, 0)
+    while std.text.find_sub_in(src, from, src.len(), a.r#quote) is .Some(at) {
+        let end = at + a.r#quote.len()
+        let context = same_end(src[..at], a.prefix) + same_start(src[end..], a.suffix)
+        let far = if at > a.start { at - a.start } else { a.start - at }
+        if !(best is .Some(b) && (b.1 > context || b.1 == context && b.2 < far)) { best = .Some((at, context, far)) }
+        from = end
+    }
+    if best is .Some(b) { .Some(md.Span { start: b.0, end: b.0 + a.r#quote.len() }) } else { .None }
+}
+
+fn same_start(a: str, b: str) -> u64 {
+    let i: u64 = 0
+    while i < a.len() && i < b.len() && a.byte(i) == b.byte(i) { i += 1 }
+    i
+}
+
+fn same_end(a: str, b: str) -> u64 {
+    let i: u64 = 0
+    while i < a.len() && i < b.len() && a.byte(a.len() - 1 - i) == b.byte(b.len() - 1 - i) { i += 1 }
+    i
+}
+
+/// Where comment `c`'s passage is in `src`, the text of version `shown`: at its offset on its own
+/// version, else wherever `resolve` finds it.
+pub fn located(c: helm.protocol.ArtifactComment, shown: u32, src: str) -> Option<md.Span> {
+    let .Some(a) = c.anchor else { return .None }
+    if c.version == shown && !a.r#quote.is_empty() && std.text.matches_at(src, a.start, a.r#quote) { return .Some(md.Span { start: a.start, end: a.start + a.r#quote.len() }) }
+    resolve(a, src)
+}

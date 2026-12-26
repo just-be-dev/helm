@@ -1,0 +1,29 @@
+namespace helm.video.mark_tests
+
+test "a mark in words" {
+    let mark = helm.protocol.ArtifactVideoMark { t: 232.54, frame: 6976.0, scene: .Some("s2") }
+    let scenes = [helm.protocol.VideoScene { id: "s2", name: "Integration" }].to_vec()
+    assert helm.video.mark.clock(12.43) == "0:12.43" && helm.video.mark.clock(3723.5) == "1:02:03.50" && helm.video.mark.clock(-1.0) == "0:00.00" && helm.video.mark.clock(59.999) == "1:00.00"
+    assert helm.video.mark.label(mark, 30.0) == "3:52.54 · frame 6976 · s2 · frame" && helm.video.mark.chip(mark, scenes) == "at 3:52.54 · Integration"
+    mark.r#region = .Some(helm.protocol.VideoRegion {})
+    assert helm.video.mark.label(mark, 30.0).ends_with(" · region") && helm.video.mark.chip(mark, []) == "region at 3:52.54 · s2"
+    mark.range = .Some(helm.protocol.VideoRange { start: 20.0, end: 24.5 })
+    assert helm.video.mark.chip(mark, scenes) == "0:20.00–0:24.50 · Integration"
+}
+
+test "a frame saved as the player's ticks is made again from the time" {
+    let mark = helm.protocol.ArtifactVideoMark { t: 2.0, frame: 30720.0 }
+    assert helm.video.mark.frame(mark, 30.0) == 60 && helm.video.mark.frame(mark, 0.0) == 30720
+    mark.frame = 61.0
+    assert helm.video.mark.frame(mark, 30.0) == 61
+}
+
+test "transcript marks show their words" {
+    let t = helm.protocol.VideoTranscriptMark { segment: 2, r#quote: "so  it\nwaits" }
+    let mark = helm.protocol.ArtifactVideoMark { t: 4.0, transcript: .Some(t.clone()) }
+    assert helm.video.mark.label(mark, 30.0) == "0:04.00 · line 3 · transcript" && helm.video.mark.words(mark) == .Some(helm.video.mark.Words { old: "“so it waits”" })
+    mark.transcript = .Some(helm.protocol.VideoTranscriptMark { last: .Some(4), edit: .Some(""), ..t })
+    assert helm.video.mark.label(mark, 30.0) == "0:04.00 · lines 3–5 · edit" && helm.video.mark.words(mark) is .Some(w) && w.new == .Some("Remove this line")
+    assert helm.video.mark.is_line_edit(helm.protocol.ArtifactComment { video: .Some(mark.clone()) })
+    assert std.json.encode(helm.video.mark.wire(mark, .None)) == r#"{"t":4.0,"frame":0.0,"transcript":{"segment":2,"quote":"so  it\nwaits","last":4,"edit":""}}"#
+}

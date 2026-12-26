@@ -16,6 +16,10 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
 - `helm.request`: a call to helmd as a value. State returns the ones it wants made and is told what came of them.
 - `helm.Tone`: the ink a state is drawn in; the view has the colour.
 - `helm.fixtures.text(path)`: a file by its path in the repository, for tests.
+- `helm.doc`: markdown, a diff or plain text as one text with blocks and spans. `helm.layout` puts its words in place
+  from the fonts' own widths (`helm.advance`), `helm.selection` is what of it is selected, and `document(..)` in
+  `view/document.blood` draws it and answers the pointer. Text that is read, not typed, is drawn with these.
+  `helm.text_gallery.main` shows all of it.
 - `view/`: `namespace helm.view`, everything that draws. Logic never lives there: a Rust module that
   mixes the two is split, and its logic is tested without a window. Colours, sizes, icons and controls come from
   `theme`, `icons`, `buttons`, `controls`, `popup`, `area` and `scroll` there; `gallery.blood` shows each in use
