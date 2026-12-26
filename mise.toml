@@ -11,7 +11,8 @@ rust = "1.99.1"
 postinstall = "npm install"
 
 [env]
-_.path = "node_modules/.bin"
+# ~/.blood/bin: where Blood's installer puts `blood`, which a shell may have on its PATH but mise's tasks don't.
+_.path = ["node_modules/.bin", "~/.blood/bin"]
 # Each checkout (the main one and each thread worktree) builds the app into its own target,
 # app/target, so parallel worktrees never block on one shared target's lock. Run cargo through
 # scripts/cargo.sh (every app:* task does): it seeds a new target with an APFS clone of a warm one
