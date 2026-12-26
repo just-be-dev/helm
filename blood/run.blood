@@ -1,0 +1,186 @@
+/// Run buttons on the shell commands agents show in Orchestrator.
+///
+/// A fenced code block tagged `sh`, `bash`, `zsh`, `shell` or `console` gets Copy and Run above it (other languages,
+/// untagged fences and inline code get nothing). Run never runs anything in the background: it writes the block to a
+/// script in a private temp directory and opens a `.command` file in the user's terminal: whatever app macOS opens
+/// those with (`open <file>`, the default terminal), or the app named by `HELM_TERMINAL` (`open -a <app> <file>`). That
+/// window `cd`s to the agent's project directory (else `$HOME`), shows the command, and waits for Return before it runs
+/// it; Ctrl-C cancels. The whole block runs as one script with the interpreter its tag names, so multi-line blocks keep
+/// their state. Afterwards the window stays on an interactive login shell in that directory.
+///
+/// The command text is never put into AppleScript or a shell line: it is a file the interpreter reads, so it needs no
+/// escaping. Only paths and names are quoted (POSIX single quotes) in the wrapper.
+///
+/// A proposed command the user accepted on its card (`helm.command`) opens the same way, with a `Report`: the window
+/// shows the command and runs it at once (the click was the consent), writes its exit status into the result directory
+/// helmd made for the run, and, when its output is shared, records a transcript there with `script(1)`, which keeps the
+/// terminal interactive (prompts, browser logins and one-time codes all work).
+///
+/// Ported from `app/src/run.rs`. Still there: asking macOS which app opens `.command` files (`NSWorkspace`), whose path
+/// `terminal_name` takes.
+namespace helm.run
+
+/// What a Run click opens.
+@derive(Eq, Show) pub struct Command {
+    /// The script to run: the block, without `$ ` prompts (and a console block's output lines).
+    pub script: str
+    /// The interpreter that runs it: `sh`, `bash` or `zsh` (found on the terminal's PATH).
+    pub interpreter: str
+}
+
+/// The interpreter a fence's tag or a proposal's shell names: `zsh` unless it says `bash` or `sh`.
+pub fn interpreter(shell: str) -> str { if shell is "bash" | "sh" { shell.clone() } else { "zsh" } }
+
+/// The command a code block runs, when it gets a Run button: a shell-tagged fence with some command in it.
+pub fn command_of(language: str, source: str) -> Option<Command> {
+    let lang = std.text.lower(language.trim())
+    if !(lang is "sh" | "bash" | "zsh" | "shell" | "console") { return .None }
+    let script = strip_prompts(source, lang == "console")
+    if script.trim().is_empty() { .None } else { .Some(Command { script, interpreter: interpreter(lang) }) }
+}
+
+/// A line's command after its `$ `; none for a line without the prompt.
+fn prompted(line: str) -> Option<str> {
+    let t = std.text.trim_start(line)
+    if t == "$$" { .Some("") } else { (try t.strip_prefix("$$ ")).ok() }
+}
+
+/// Drops the `$ ` prompts. A console transcript keeps only its prompted lines (and the lines that continue one with a
+/// trailing `\`), so its output is not run; a console block with no prompts is all command. Other shell blocks lose
+/// their prompts only when every line has one.
+pub fn strip_prompts(source: str, console: bool) -> str {
+    let lines = std.text.lines(source)
+    let filled = lines.filter { l => !l.trim().is_empty() }
+    let prompts = filled.filter({ l => prompted(l).is_some() }).len()
+    if prompts == 0 || !console && prompts < filled.len() { return std.text.join(lines, "\n") }
+    let (out, continues): (Vec<str>, bool) = ([], false)
+    for line in lines {
+        let kept = prompted(line)
+        if kept.is_none() && continues { kept = .Some(line.clone()) }
+        let .Some(text) = kept else { continue }
+        continues = std.text.trim_end(text).ends_with("\\")
+        out.push(text)
+    }
+    std.text.join(out, "\n")
+}
+
+/// `s` in POSIX single quotes.
+pub fn sh_quote(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+
+/// `path` for display, with `home` as `~`.
+pub fn tilde(path: str, home: str) -> str {
+    if home.is_empty() || path != home && !path.starts_with("$home/") { return path.clone() }
+    "~${path[home.len()..]}"
+}
+
+/// Where an accepted proposed command reports: the result directory helmd made for the run, and whether a transcript
+/// goes there too.
+pub struct Report { pub result: str, pub share_output: bool }
+
+/// What a wrapper is told: the directory to run in (and as shown), the directory it and the script are in, and who the
+/// command is from.
+pub struct Setting { pub dir: str, pub shown: str, pub scratch: str, pub r#from: str }
+
+const SCRIPT: str = "command.sh"
+const WRAPPER: str = "run.command"
+
+/// The wrapper's own clean-up: the two files it was made of, then the empty directory they were in.
+fn clean_up(at: Setting) -> str {
+    let (script, wrapper) = (sh_quote("${at.scratch}/$SCRIPT"), sh_quote("${at.scratch}/$WRAPPER"))
+    "helm_clean() { unlink $script; unlink $wrapper; rmdir ${sh_quote(at.scratch)}; } 2>/dev/null"
+}
+
+/// The `.command` file the terminal opens for a Run button: in the directory, show the script, wait for Return, run it,
+/// report its status, clean up, then hand the window to an interactive login shell there.
+pub fn wrapper_script(at: Setting, interpreter: str) -> str {
+    let script = sh_quote("${at.scratch}/$SCRIPT")
+    let title = sh_quote("Helm: a command from ${at.r#from}, to run in ${at.shown}:")
+    script_of([
+        "# Written by the Helm app for a Run button in Orchestrator; removed when it ends.", clean_up(at)
+        "trap helm_clean EXIT", "trap 'helm_clean; exit 130' INT HUP TERM", "cd ${sh_quote(at.dir)} || exit 1", "clear 2>/dev/null"
+        "printf '\\033[1m%s\\033[0m\\n\\n' $title", "cat $script"
+        "printf '\\n\\n\\033[1mPress Return to run it, or Ctrl-C to cancel.\\033[0m '", "read -r _ || exit 1", "printf '\\n'"
+        "$interpreter $script", "rc=$$?", "printf '\\n\\033[2m[Helm: exited with status %s]\\033[0m\\n' \"$$rc\""
+    ])
+}
+
+/// The `.command` file for a proposed command the user accepted: it runs straight away (through `script -q
+/// <result>/output.log` when the output is shared, so the end of the transcript can go back), and writes its exit
+/// status to `<result>/exit` (atomically: `exit.tmp`, then a rename). An interrupted run or a closed window writes 130,
+/// 129 or 143.
+pub fn accepted_wrapper_script(at: Setting, interpreter: str, to: Report) -> str {
+    let script = sh_quote("${at.scratch}/$SCRIPT")
+    let title = sh_quote("Helm: running the command ${at.r#from} proposed, in ${at.shown}:")
+    let recorded = if to.share_output { "script -q \"$$result/output.log\" " } else { "" }
+    script_of([
+        "# Written by the Helm app for a proposed command you accepted; removed when it ends.", clean_up(at)
+        "result=${sh_quote(to.result)}"
+        "helm_exit() { printf '%s\\n' \"$$1\" > \"$$result/exit.tmp\" 2>/dev/null && mv -f \"$$result/exit.tmp\" \"$$result/exit\" 2>/dev/null; }"
+        "trap helm_clean EXIT", "trap 'helm_exit 130; helm_clean; exit 130' INT", "trap 'helm_exit 129; helm_clean; exit 129' HUP"
+        "trap 'helm_exit 143; helm_clean; exit 143' TERM", "cd ${sh_quote(at.dir)} || { helm_exit 1; exit 1; }", "clear 2>/dev/null"
+        "printf '\\033[1m%s\\033[0m\\n\\n' $title", "cat $script", "printf '\\n\\n'", "$recorded$interpreter $script", "rc=$$?"
+        "helm_exit \"$$rc\"", "printf '\\n\\033[2m[Helm: exited with status %s; %s gets the result]\\033[0m\\n' \"$$rc\" ${sh_quote(at.r#from)}"
+    ])
+}
+
+/// The wrapper: its lines, then an interactive login shell.
+fn script_of(lines: Vec<str>) -> str {
+    let rest = ["helm_clean", "trap - EXIT INT HUP TERM", "exec \"$${SHELL:-/bin/zsh}\" -l", ""]
+    "#!/bin/sh\n${std.text.join(lines, "\n")}\n${std.text.join(rest.to_vec(), "\n")}"
+}
+
+/// The app `HELM_TERMINAL` names; none for the system's default app for `.command` files, the user's own terminal.
+pub fn opener(helm_terminal: str) -> Option<str> { helm.text.said(.Some(helm_terminal.trim())) }
+
+/// The arguments of `/usr/bin/open` that open `path` with `opener`.
+pub fn open_args(opener: Option<str>, path: str) -> Vec<str> { if opener is .Some(app) { ["-a", app.clone(), path.clone()] } else { [path.clone()] } }
+
+/// The name to show for the app bundle at `path`: its file name without `.app`, and without a trailing " Launcher"
+/// ("Rex Launcher" is the applet that runs scripts in Rex, so "Rex").
+fn app_name(path: str) -> Option<str> {
+    let file = std.path.file_name(path) ?? ""
+    let stem = (file.strip_suffix(".app") ?? file.clone()).trim()
+    let short = (stem.strip_suffix(" Launcher") ?? "").trim()
+    helm.text.said(.Some(if short.is_empty() { stem } else { short }))
+}
+
+/// The terminal Run opens, for the UI: the `HELM_TERMINAL` app as written, else the default app's name ("Rex",
+/// "Terminal", "iTerm"), else "your terminal". `default_app`: the path of the app the system opens `.command` files with.
+pub fn terminal_name(opener: Option<str>, default_app: Option<str>) -> str {
+    if opener is .Some(app) { return app.clone() }
+    let known: Option<str> = if default_app is .Some(path) { app_name(path) } else { .None }
+    known ?? "your terminal"
+}
+
+/// The directory a command runs in: `project_dir` (`~` expanded) when it is a directory, else `home`, else `/`.
+pub fn working_dir(project_dir: str, home: str) -> str needs { std.sys.Fs } {
+    let dir = if home.is_empty() || project_dir != "~" && !project_dir.starts_with("~/") { project_dir.clone() } else { "$home${project_dir[1..]}" }
+    let there = !dir.is_empty() && (try std.sys.Fs.stat(dir)) is .Ok(st) && st.kind == .Dir
+    if there { dir } else if home.is_empty() { "/" } else { home.clone() }
+}
+
+/// Writes the script and its wrapper into a fresh private directory under `temp` and returns the wrapper's path, to
+/// open. `to`: an accepted proposed command's; none for a Run button, which waits for Return. `unique` keeps two runs'
+/// directories apart.
+pub fn prepare(cmd: Command, project_dir: str, home: str, who: str, to: Option<Report>, temp: str, unique: str) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = working_dir(project_dir, home)
+    let at = Setting { shown: tilde(dir, home), scratch: "$temp/helm-run-$unique", r#from: who.clone(), dir }
+    std.sys.Fs.create_dir_mode(at.scratch, 0o700)?
+    write_private("${at.scratch}/$SCRIPT", 0o600, if cmd.script.ends_with("\n") { cmd.script.clone() } else { "${cmd.script}\n" })?
+    let text = if to is .Some(report) { accepted_wrapper_script(at, cmd.interpreter, report) } else { wrapper_script(at, cmd.interpreter) }
+    let wrapper = "${at.scratch}/$WRAPPER"
+    write_private(wrapper, 0o700, text)?
+    wrapper
+}
+
+fn write_private(path: str, mode: u32, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
+    let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
+    std.sys.Fs.close(move fd)?
+    wrote?
+}
+
+/// What the user reads when the script could not be written, or the terminal did not open.
+pub fn not_written(why: str) -> str { "could not write the command's script: $why" }
+pub fn not_opened(terminal: str) -> str { "could not open $terminal; use Copy and run the command in a terminal" }

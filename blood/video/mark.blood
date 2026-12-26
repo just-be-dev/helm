@@ -1,0 +1,78 @@
+/// Where in a video a comment points: a moment, a point or region of its frame, a range of time, or
+/// lines of the transcript. In words, on the wire and drawn on the frame's snapshot.
+///
+/// Ported from the mark functions of `app/src/video.rs` and `video/transcript.rs`.
+namespace helm.video.mark
+
+/// `0:12.43`, or `1:02:03.50`.
+pub fn clock(t: f64) -> str {
+    let cs = std.f64.round(std.num.max(t, 0.0) * 100.0).to_u64()
+    let (h, m) = (cs / 360_000, cs / 6000 % 60)
+    let rest = "${helm.text.pad(cs / 100 % 60, 2)}.${helm.text.pad(cs % 100, 2)}"
+    if h > 0 { "$h:${helm.text.pad(m, 2)}:$rest" } else { "$m:$rest" }
+}
+
+/// The frame number a mark shows. Marks saved before a fix carry the player's timescale tick count
+/// (`t` × 15360, say) instead of a frame index; those are far off `t` × `fps`, so they are made again
+/// from the time, which was always right. A good number is kept as saved.
+pub fn frame(m: helm.protocol.ArtifactVideoMark, fps: f64) -> u64 {
+    let expect = std.num.max(m.t * fps, 0.0)
+    if fps > 0.0 && std.f64.abs(m.frame - expect) > std.num.max(fps, 1.0) { (expect + 0.000001).to_u64() } else { m.frame.to_u64() }
+}
+
+/// `0:12.43`, `0:20.00–0:24.50`.
+fn when(m: helm.protocol.ArtifactVideoMark) -> str { if m.range is .Some(r) { "${clock(r.start)}–${clock(r.end)}" } else { clock(m.t) } }
+
+/// On a card: `0:12.43 · frame 373 · region`, `0:20.00–0:24.50 · frame 600 · range`, `0:04.00 · line 3 · edit`.
+pub fn label(m: helm.protocol.ArtifactVideoMark, fps: f64) -> str {
+    let scene = if m.scene is .Some(s) { " · $s" } else { "" }
+    if m.transcript is .Some(t) {
+        let lines = if t.last is .Some(last) { "lines ${t.segment + 1}–${last + 1}" } else { "line ${t.segment + 1}" }
+        return "${when(m)} · $lines$scene · ${if t.edit.is_some() { "edit" } else { "transcript" }}"
+    }
+    let what = if m.range.is_some() { "range" } else if m.region.is_some() { "region" } else if m.point.is_some() { "point" } else { "frame" }
+    "${when(m)} · frame ${frame(m, fps)}$scene · $what"
+}
+
+/// Under a transcript comment's label: the words commented on, or an edit's old words (struck through)
+/// and new ones.
+@derive(Eq, Show) pub struct Words { pub old: str, pub new: Option<str> = .None }
+
+pub fn words(m: helm.protocol.ArtifactVideoMark) -> Option<Words> {
+    let .Some(t) = m.transcript else { return .None }
+    let out = Words { old: quoted(t.r#quote) }
+    if t.edit is .Some(new) { out.new = .Some(if new.is_empty() { "Remove this line" } else { quoted(new) }) }
+    .Some(out)
+}
+
+pub fn quoted(t: str) -> str { "“${helm.text.words(t)}”" }
+
+/// The chip over the composer: `at 3:52.54 · Integration`, `region at …`, `0:20.00–0:24.50 · …`.
+pub fn chip(m: helm.protocol.ArtifactVideoMark, scenes: Vec<helm.protocol.VideoScene>) -> str {
+    let out = if m.range.is_some() { when(m) } else { "${if m.region.is_some() { "region at " } else if m.point.is_some() { "point at " } else { "at " }}${when(m)}" }
+    let .Some(id) = m.scene else { return out }
+    "$out · ${if scenes.find({ s => s.id == id }) is .Some(s) && !s.name.is_empty() { s.name } else { id }}"
+}
+
+/// A comment that changes a line of the transcript: it is edited on that line, not in a composer.
+pub fn is_line_edit(c: helm.protocol.ArtifactComment) -> bool { c.video is .Some(v) && v.transcript is .Some(t) && t.edit.is_some() }
+
+/// The mark as `artifact.saveComment` takes it, with the frame's snapshot inline when there is one.
+@derive(std.Json) pub struct Out {
+    t: f64
+    frame: f64
+    @std.Json(omit_empty: true) point: Option<helm.protocol.VideoPoint> = .None
+    @std.Json(omit_empty: true) r#region: Option<helm.protocol.VideoRegion> = .None
+    @std.Json(omit_empty: true) range: Option<helm.protocol.VideoRange> = .None
+    @std.Json(omit_empty: true) scene: Option<str> = .None
+    @std.Json(omit_empty: true) transcript: Option<Transcript> = .None
+    @std.Json(omit_empty: true) snapshot: Option<helm.attach.Upload> = .None
+}
+@derive(std.Json) struct Transcript { segment: u64, r#quote: str, @std.Json(omit_empty: true) last: Option<u64> = .None, @std.Json(omit_empty: true) edit: Option<str> = .None }
+
+pub fn wire(m: helm.protocol.ArtifactVideoMark, png: Option<Vec<u8>>) -> Out {
+    let out = Out { t: m.t, frame: m.frame, point: m.point.clone(), r#region: m.r#region.clone(), range: m.range.clone(), scene: m.scene.clone() }
+    if m.transcript is .Some(t) { out.transcript = .Some(Transcript { segment: t.segment, r#quote: t.r#quote.clone(), last: t.last, edit: t.edit.clone() }) }
+    if png is .Some(bytes) { out.snapshot = .Some(helm.picture.upload(bytes, "frame-${m.frame.to_u64()}.png")) }
+    out
+}

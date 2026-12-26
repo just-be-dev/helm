@@ -1,0 +1,187 @@
+/// How a review hunk's lines are painted: syntax colours and word changes, the way Pierre's diffs
+/// (`@pierre/diffs`, diffs.com) paint a diff.
+///
+/// - **Syntax**: the file's language from its path. Each side of the hunk is read as one text: the
+///   old side (unchanged and removed lines) and the new side (unchanged and added lines), so a string
+///   or comment spanning lines colours right on both. Unchanged lines take the new side's colours.
+/// - **Word changes**: each removed line paired with the added line that replaced it gets one range
+///   from its first changed word to its last (Pierre's `word-line` mode).
+/// - **Cost**: a hunk is painted once; the review keeps it (`helm.review.Review.paint`) until its text
+///   is loaded again. Drawing a line only cuts its pieces.
+///
+/// Ported from `app/src/review/paint.rs`, and the pairing and word diff it took from rune-kit. The
+/// colours are the view's.
+namespace helm.review.paint
+
+/// One line's paint, byte ranges of its text.
+@derive(Eq, Show) pub struct LinePaint {
+    /// In order and not overlapping; empty for a language the lexer does not know.
+    pub syntax: Vec<syntax.Span> = []
+    /// What changed against the line it pairs with.
+    pub words: Option<helm.markdown.Span> = .None
+}
+
+/// A hunk's lines and their paint, index for index.
+pub struct HunkPaint { pub lines: Vec<helm.review.lines.DiffLine>, pub paint: Vec<LinePaint> }
+
+pub fn HunkPaint.of(h: helm.protocol.ReviewHunkText) -> HunkPaint {
+    let lines = helm.review.lines.diff_lines(h)
+    let p = HunkPaint { paint: Vec.filled(lines.len(), LinePaint {}), lines }
+    let language = language(h.path)
+    if !language.is_empty() {
+        let (old, new) = (syntax.start(language), syntax.start(language))
+        for i in 0..p.lines.len() {
+            let spans: Vec<syntax.Span> = []
+            if p.lines[i].old.is_some() { syntax.lex_line(mut old, p.lines[i].text, mut spans) }
+            if p.lines[i].new.is_some() {
+                spans.clear()
+                syntax.lex_line(mut new, p.lines[i].text, mut spans)
+            }
+            p.paint[i].syntax = spans
+        }
+    }
+    p.pair_words()
+    p
+}
+
+/// The language of a file by its extension, as the lexer names it; "" for one it does not know.
+pub fn language(path: str) -> str {
+    let ext = std.path.extension_view_in(.Posix, path) ?? ""
+    if !(syntax.lang_from_name(ext) is .Plain) { return ext.to_owned() }
+    // Languages with C's strings and comments the lexer has no mode of its own for.
+    if ext is "go" | "java" | "cs" | "dart" | "zig" | "scala" | "groovy" | "php" | "rb" | "lua" | "css" | "scss" | "glsl" | "hlsl" | "wgsl" | "metal" { "generic" } else { "" }
+}
+
+/// Finds the word changes of every run of changed lines. Lines never pair across an unchanged one.
+fn HunkPaint.pair_words(mut p: HunkPaint) {
+    let (removed, added): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 0..p.lines.len() {
+        match p.lines[i].mark {
+            '-' => removed.push(i)
+            '+' => added.push(i)
+            '\\' => {}
+            _ => {
+                p.pair_run(removed, added)
+                removed.clear()
+                added.clear()
+            }
+        }
+    }
+    p.pair_run(removed, added)
+}
+
+fn HunkPaint.pair_run(mut p: HunkPaint, removed: Vec<u64>, added: Vec<u64>) {
+    let shift = shift(p.lines, removed, added)
+    for k in 0..std.num.min(removed.len(), added.len()) {
+        let (i, j) = if removed.len() > added.len() { (removed[k + shift], added[k]) } else { (removed[k], added[k + shift]) }
+        let (old, new) = words(p.lines[i].text, p.lines[j].text)
+        p.paint[i].words = old
+        p.paint[j].words = new
+    }
+}
+
+/// A run needing more line comparisons than this pairs by position.
+const MAX_COMPARISONS: u64 = 4096
+/// How much more alike, per pair, a shifted pairing must be than pairing by position.
+const MIN_GAIN: f64 = 0.5
+
+/// How many of the longer side's first lines stay alone: none (lines pair in order), unless pairing
+/// further down matches better.
+fn shift(lines: Vec<helm.review.lines.DiffLine>, shorter: Vec<u64>, longer: Vec<u64>) -> u64 {
+    if shorter.len() > longer.len() { return shift(lines, longer, shorter) }
+    let surplus = longer.len() - shorter.len()
+    if shorter.is_empty() || surplus == 0 || shorter.len() * (surplus + 1) > MAX_COMPARISONS { return 0 }
+    let short = [solid(lines[i].text) for i in shorter]
+    let long = [solid(lines[i].text) for i in longer]
+    let (best, at): (f64, u64) = (0.0, 0)
+    for offset in 0..surplus + 1 {
+        let score = if offset == 0 { MIN_GAIN * shorter.len().to_f64() } else { 0.0 }
+        for k in 0..short.len() { score += similarity(short[k], long[k + offset]) }
+        if offset == 0 || score > best { best = score; at = offset }
+    }
+    at
+}
+
+/// A line's text without whitespace.
+fn solid(text: str) -> str { std.text.join(text.split_whitespace(), "") }
+
+/// How alike two lines are, 0 to 1: the share of the longer one their common start and end cover.
+fn similarity(a: str, b: str) -> f64 {
+    if a == b { return 1.0 }
+    let least = std.num.min(a.len(), b.len())
+    let (head, tail): (u64, u64) = (0, 0)
+    while head < least && a.byte(head) == b.byte(head) { head += 1 }
+    while tail < least - head && a.byte(a.len() - 1 - tail) == b.byte(b.len() - 1 - tail) { tail += 1 }
+    (head + tail).to_f64() / std.num.max(a.len(), b.len()).to_f64()
+}
+
+/// Lines longer than this get no word changes.
+const MAX_LINE: u64 = 1000
+
+/// The range of `old` and of `new` that differs, each from its first changed word to its last; none on
+/// a side where nothing was removed or added.
+pub fn words(old: str, new: str) -> (Option<helm.markdown.Span>, Option<helm.markdown.Span>) {
+    if old.char_count() > MAX_LINE || new.char_count() > MAX_LINE { return (.None, .None) }
+    let (a, b) = (tokens(old), tokens(new))
+    let (x, y): (Vec<str>, Vec<str>) = ([old[t.start..t.end].clone() for t in a], [new[t.start..t.end].clone() for t in b])
+    // `left[i, j]`: the longest run of tokens, in order, that `x` from `i` and `y` from `j` share.
+    let wide = y.len() + 1
+    let left: Vec<u32> = Vec.filled((x.len() + 1) * wide, 0)
+    for back_i in 0..x.len() {
+        let i = x.len() - 1 - back_i
+        for back_j in 0..y.len() {
+            let j = y.len() - 1 - back_j
+            left[i * wide + j] = if x[i] == y[j] { left[(i + 1) * wide + j + 1] + 1 } else { std.num.max(left[(i + 1) * wide + j], left[i * wide + j + 1]) }
+        }
+    }
+    let (was, now): (Option<helm.markdown.Span>, Option<helm.markdown.Span>) = (.None, .None)
+    let (i, j): (u64, u64) = (0, 0)
+    while i < x.len() || j < y.len() {
+        if i < x.len() && j < y.len() && x[i] == y[j] { i += 1; j += 1; continue }
+        if j == y.len() || i < x.len() && left[(i + 1) * wide + j] >= left[i * wide + j + 1] { was = cover(was, a[i]); i += 1 } else { now = cover(now, b[j]); j += 1 }
+    }
+    (was, now)
+}
+
+fn cover(so_far: Option<helm.markdown.Span>, token: helm.markdown.Span) -> Option<helm.markdown.Span> {
+    .Some(helm.markdown.Span { start: if so_far is .Some(s) { s.start } else { token.start }, end: token.end })
+}
+
+/// A run of word characters, a run of whitespace, or any other single character.
+fn tokens(text: str) -> Vec<helm.markdown.Span> {
+    let (out, before): (Vec<helm.markdown.Span>, u8) = ([], 0)
+    for (i, c) in text.char_indices() {
+        // Letters outside the Latin scripts stand alone: words there have no spaces between them.
+        let word = c == '_' || std.text.is_alphanumeric(c) && (c < 0x300 || c >= 0x1e00 && c < 0x1f00)
+        let kind: u8 = if word { 1 } else if std.text.is_whitespace(c) { 2 } else { 0 }
+        let end = i + std.text.decode_char(text, i).len
+        if kind != 0 && kind == before { out[out.len() - 1].end = end } else { out.push(helm.markdown.Span { start: i, end }) }
+        before = kind
+    }
+    out
+}
+
+/// A piece of a drawn line, one colour and one background.
+@derive(Copy, Eq, Show) pub struct Piece { pub start: u64, pub end: u64, pub tone: syntax.Tone, pub word: bool }
+
+/// The whole line cut wherever a syntax range or its word change starts or ends.
+pub fn LinePaint.pieces(p: LinePaint, len: u64) -> Vec<Piece> {
+    let (out, at, k): (Vec<Piece>, u64, u64) = ([], 0, 0)
+    while at < len {
+        while k < p.syntax.len() && p.syntax[k].end <= at { k += 1 }
+        let (tone, end): (syntax.Tone, u64) = (.Plain, len)
+        if k < p.syntax.len() {
+            let s = p.syntax[k]
+            if s.start <= at { tone = if s.tone is .Space { .Plain } else { s.tone }; end = s.end } else { end = s.start }
+        }
+        let word = false
+        if p.words is .Some(w) {
+            if at < w.start { end = std.num.min(end, w.start) } else if at < w.end { word = true; end = std.num.min(end, w.end) }
+        }
+        end = std.num.min(end, len)
+        let last = out.len()
+        if last > 0 && out[last - 1].tone == tone && out[last - 1].word == word { out[last - 1].end = end } else { out.push(Piece { start: at, end, tone, word }) }
+        at = end
+    }
+    out
+}

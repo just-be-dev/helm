@@ -1,0 +1,240 @@
+namespace helm.command_tests
+
+const NOW: i64 = 1_795_541_640_000
+const RUN: str = r#""startedAt":"2026-11-24T17:31:00Z","cwd":"/tmp","resultDir":"/r""#
+
+/// A proposal, with `extra` fields (`,"run":{..}`) in it.
+fn proposal(extra: str) -> helm.protocol.CommandProposal fails { std.json.Bad } {
+    let base = r#""command":"pnpm dev","why":"Start the app","shell":"zsh","cwd":"/tmp","shareOutput":true,"proposedBy":"ops-agent""#
+    std.json.decode<helm.protocol.CommandProposal>("{$base$extra}")?
+}
+
+/// Ops, with that proposal as its open item `n1`.
+fn agents(extra: str) -> Vec<helm.protocol.AgentDigest> fails { std.json.Bad } {
+    let item = helm.protocol.DigestItem { id: "n1", text: "Run `pnpm dev`", command: .Some(proposal(extra)?) }
+    [helm.protocol.AgentDigest { agent_id: "ops", name: "Ops", digest: helm.protocol.Digest { needs_you: [item] } }]
+}
+
+fn key() -> (str, str) { ("ops", "n1") }
+
+fn item(a: Vec<helm.protocol.AgentDigest>) -> helm.protocol.DigestItem { helm.command.open_item(a, key()) ?? helm.protocol.DigestItem {} }
+
+/// Clicks Run and has helmd record it; what it asked, and the run to start.
+fn start(mut s: helm.command.Commands, a: Vec<helm.protocol.AgentDigest>) -> (str, Option<helm.command.Start>) {
+    s.run("ops", item(a), true, "Ops", true)
+    let sent = ""
+    let out: Option<helm.command.Start> = .None
+    for c in s.take_calls() {
+        sent = "${c.request.method} ${c.request.params}"
+        out = s.answered(c.why, .Ok("{\"command\":{\"run\":{$RUN,\"inline\":true}}}"))
+    }
+    (sent, out)
+}
+
+test "phases follow the run and the decline" {
+    let cases: Vec<(str, helm.command.Phase)> = [
+        ("", .Proposed), (",\"run\":{$RUN}", .Running), (",\"run\":{$RUN,\"exitCode\":3}", .Ended(3)), (",\"run\":{$RUN,\"lost\":true}", .Lost)
+        (",\"declined\":{\"at\":\"z\"}", .Declined)
+    ]
+    for (extra, want) in cases { assert helm.command.phase(proposal(extra)?) == want }
+}
+
+test "outcomes say what happened" {
+    assert helm.command.outcome(proposal("")?, NOW).is_none()
+    let cases: Vec<(str, str, str, helm.Tone)> = [
+        (",\"run\":{$RUN}", "▶", "Running in your terminal · 3m ago", .Accent), (",\"run\":{$RUN,\"inline\":true}", "▶", "Running in the dock · 3m ago", .Accent)
+        (",\"run\":{$RUN,\"exitCode\":0,\"endedAt\":\"2026-11-24T17:33:58Z\"}", "✓", "Ran · exit 0 · just now", .Success)
+        (",\"run\":{$RUN,\"exitCode\":130}", "✗", "Ran · exit 130 (interrupted)", .Danger), (",\"run\":{$RUN,\"exitCode\":2}", "✗", "Ran · exit 2", .Danger)
+        (",\"run\":{$RUN,\"exitCode\":129}", "✗", "Ran · exit 129 (terminal closed)", .Danger)
+        (",\"run\":{$RUN,\"exitCode\":129,\"inline\":true}", "✗", "Ran · exit 129 (Helm quit while it ran)", .Danger)
+        (",\"declined\":{\"at\":\"\"}", "–", "Declined; it did not run", .Faint)
+        (",\"declined\":{\"at\":\"\"},\"run\":{$RUN}", "–", "Stopped waiting; result unknown", .Faint)
+    ]
+    for (extra, mark, text, tone) in cases {
+        assert helm.command.outcome(proposal(extra)?, NOW) == .Some(helm.command.Outcome { mark: mark.clone(), text: text.clone(), tone })
+    }
+}
+
+test "Run asks helmd once, then hands over what to start" {
+    let (s, a) = (helm.command.Commands {}, agents("")?)
+    s.run("ops", item(a), true, "Ops", false)
+    assert s.error(key()) == .Some("not connected to helmd") && !s.pending(key()) && s.take_calls().is_empty()
+    s.run("ops", item(a), true, "Ops", true)
+    assert s.pending(key()) && s.error(key()).is_none() && s.take_calls().len() == 1
+    // A second click while it is on its way does nothing.
+    s.run("ops", item(a), true, "Ops", true)
+    assert s.take_calls().is_empty()
+    // Nor does one on a command that ran or was declined, or on an item that is none.
+    let fresh = helm.command.Commands {}
+    for extra in [",\"run\":{$RUN}", ",\"declined\":{\"at\":\"x\"}"] { fresh.run("ops", item(agents(extra)?), true, "Ops", true) }
+    fresh.run("ops", helm.protocol.DigestItem { id: "x" }, true, "Ops", true)
+    assert fresh.take_calls().is_empty()
+    let (sent, run) = start(mut fresh, a)
+    assert sent == r#"command.run {"agentId":"ops","itemId":"n1","command":"pnpm dev","shareOutput":true,"inline":true}"#
+    let .Some(it) = run else { assert false; return }
+    assert it.command == helm.run.Command { script: "pnpm dev", interpreter: "zsh" } && it.run.result_dir == "/r" && it.inline
+    // Its terminal took it: out of Needs-you and into the dock now, open there.
+    fresh.started(it, .Ok(()), mut a)
+    assert !fresh.pending(key()) && helm.command.phase(item(a).command ?? proposal("")?) == .Running && helm.needs.open_count(a) == 0
+    assert fresh.runs.lookup(key()) is .Some(r) && r.docked && r.running()
+}
+
+test "a run that does not start opens the item again and says why" {
+    let (s, a) = (helm.command.Commands {}, agents("")?)
+    let (_, run) = start(mut s, a)
+    let .Some(it) = run else { assert false; return }
+    s.started(it, .Err("no terminal"), mut a)
+    let calls = s.take_calls()
+    assert calls.len() == 1 && calls[0].request.method == "command.cancel"
+    assert calls[0].request.params == r#"{"agentId":"ops","itemId":"n1","error":"no terminal"}"#
+    assert s.error(key()) == .Some("no terminal") && s.runs.lookup(key()).is_none() && helm.needs.open_count(a) == 1
+    for reply in [Result<str, helm.request.Failure>.Ok("{}"), .Err(helm.request.Failure { code: 1, message: "text differs" })] {
+        s.run("ops", item(a), false, "Ops", true)
+        for c in s.take_calls() { assert s.answered(c.why, reply).is_none() }
+        let want = if reply is .Ok(_) { "helmd did not start the run" } else { "text differs" }
+        assert s.error(key()) == .Some(want) && !s.pending(key())
+    }
+}
+
+test "decline tells the proposer, and says when a run may still be going" {
+    for (extra, more) in [("", ""), (",\"run\":{$RUN}", ",\"text\":\"I stopped waiting for this run in the Helm app; it may still be running in my terminal.\"")] {
+        let s = helm.command.Commands {}
+        s.decline("ops", item(agents(extra)?), true)
+        let calls = s.take_calls()
+        assert calls.len() == 1 && calls[0].request.method == "command.decline" && calls[0].request.params == "{\"agentId\":\"ops\",\"itemId\":\"n1\"$more}"
+        let _ = s.answered(calls[0].why, .Ok("{}"))
+        assert !s.pending(key())
+    }
+}
+
+test "the user can only turn sharing off" {
+    let (s, c) = (helm.command.Commands {}, proposal("")?)
+    let quiet = helm.protocol.CommandProposal { share_output: .Some(false), ..c.clone() }
+    assert s.shares(key(), c) && !s.shares(key(), quiet)
+    s.toggle_share(key())
+    assert !s.shares(key(), c) && s.card(key(), c, "Ops", "/u", NOW).share == .Some(false)
+    s.toggle_share(key())
+    assert s.shares(key(), c) && s.card(key(), quiet, "Ops", "/u", NOW).share.is_none()
+}
+
+test "the card says where, who and when, and shows the tail only without a screen" {
+    let s = helm.command.Commands {}
+    let c = helm.protocol.CommandProposal { cwd: "/u/code", proposed_at: "2026-11-24T17:29:00Z", ..proposal(",\"run\":{$RUN,\"exitCode\":0,\"outputTail\":\"done\"}")? }
+    let run = helm.protocol.CommandRun { cwd: "", output_tail: .Some("done"), exit_code: .Some(0) }
+    c.run = .Some(run)
+    let card = s.card(key(), c, "Ops", "/u", NOW)
+    assert card.facts == "in ~/code · from Ops · 5m ago" && card.tail == .Some("done") && !card.open && card.interpreter == "zsh"
+    s.runs.insert(key(), helm.command.InlineRun {})
+    assert s.card(key(), c, "Ops", "/u", NOW).tail.is_none()
+    let threads = [("ops-agent", "ops-agent", "Ops"), ("", "", "Ops"), ("ops-3", "ops-3", "Ops (ops-3)"), ("ops-3", "Deploy", "Ops's crew thread Deploy")]
+    for (id, name, want) in threads { assert helm.command.proposer("ops", "Ops", helm.protocol.CommandProposal { proposed_by: id.clone() }, name) == want }
+}
+
+fn labels(s: helm.command.Commands, c: helm.protocol.CommandProposal) -> str {
+    std.text.join([b.label.clone() for b in s.buttons(key(), c, true, "Rex")], ", ")
+}
+
+test "the buttons follow the run" {
+    let (s, a) = (helm.command.Commands {}, agents("")?)
+    assert labels(s, proposal("")?) == "Run, Open in terminal, Decline"
+    assert s.buttons(key(), proposal("")?, false, "Rex").any({ b => b.on }) == false
+    let running = proposal(",\"run\":{$RUN}")?
+    assert labels(s, running) == "Stop waiting" && s.buttons(key(), proposal(",\"declined\":{\"at\":\"\"}")?, true, "Rex").is_empty()
+    s.run("ops", item(a), true, "Ops", true)
+    assert labels(s, proposal("")?) == "Starting…, Open in terminal, Decline"
+    s.runs.insert(key(), helm.command.InlineRun {})
+    assert labels(s, running) == "Show in dock, Stop"
+    s.runs.insert(key(), helm.command.InlineRun { stopping: true })
+    assert labels(s, running) == "Show in dock, Stopping…"
+}
+
+test "an ended run folds until its output is asked for" {
+    let r = helm.command.InlineRun { hidden: true }
+    assert r.output_shown() && helm.command.output_toggle(r).is_none() && helm.command.run_state(r) == ("running", .Accent)
+    r.ended(1, NOW)
+    assert !r.output_shown() && !r.hidden && helm.command.run_state(r) == ("exit 1", .Danger) && !r.left_dock(NOW + 3999) && r.left_dock(NOW + 4000)
+    r.toggle_output(NOW + 9000)
+    assert r.output_shown() && helm.command.output_toggle(r) is .Some(t) && t.0 == "Hide output"
+    r.toggle_output(NOW + 9000)
+    assert !r.output_shown() && !r.left_dock(NOW + 9001)
+}
+
+test "run notes follow helmd and the network" {
+    let cases: Vec<(bool, bool, helm.command.Phase, str)> = [
+        (true, false, .Proposed, ""), (false, true, .Proposed, "Not connected to helmd"), (true, true, .Proposed, "Offline: Run still works")
+        (true, true, .Running, "Offline: the result is recorded"), (true, true, .Ended(0), "")
+    ]
+    for (connected, offline, ph, want) in cases {
+        let note = helm.command.run_note(connected, offline, ph) ?? ""
+        assert note.starts_with(want) && note.is_empty() == want.is_empty()
+    }
+}
+
+/// Where a card whose transcript copy was only proposed stands.
+fn now(h: helm.needs.History, a: Vec<helm.protocol.AgentDigest>) -> Option<helm.command.Phase> fails { std.json.Bad } {
+    let c = helm.command.current(a, h, key(), .Some(proposal("")?))
+    if c is .Some(x) { .Some(helm.command.phase(x)) } else { .None }
+}
+
+test "the open item wins, then the record, then the snapshot" {
+    let h = helm.needs.History {}
+    assert now(h, [])? == .Some(.Proposed)
+    h.remember([helm.protocol.NeedsYouRecord { agent_id: "ops", item_id: "n1", command: .Some(proposal(",\"run\":{$RUN,\"exitCode\":0}")?) }])
+    assert now(h, [])? == .Some(.Ended(0)) && now(h, agents(",\"run\":{$RUN}")?)? == .Some(.Running)
+    assert helm.command.current([], h, ("ops", "c2"), .None).is_none()
+}
+
+test "after a relaunch only inline runs still going are attached to" {
+    let s = helm.command.Commands {}
+    let going = agents(",\"run\":{$RUN,\"inline\":true}")?
+    assert s.to_attach(going) == [(key(), "/r")] && s.to_attach(agents(",\"run\":{$RUN}")?).is_empty()
+    assert s.to_attach(agents(",\"run\":{$RUN,\"inline\":true,\"exitCode\":0}")?).is_empty()
+    s.attached(key(), item(going))
+    assert s.to_attach(going).is_empty() && s.runs.lookup(key()) is .Some(r) && !r.docked
+    let failed = helm.command.Commands {}
+    let _ = failed.unreachable.insert(key())
+    assert failed.to_attach(going).is_empty()
+}
+
+// ---------------------------------------------------------------- the dock
+
+test "Run moves the item from Needs you to the dock" {
+    assert helm.dock.runs(helm.command.Commands {}, agents("")?, NOW).is_empty()
+    // A run in the user's terminal app is in the dock too (it has no terminal here).
+    for extra in [",\"run\":{$RUN,\"inline\":true}", ",\"run\":{$RUN}"] {
+        let a = agents(extra)?
+        let got = helm.dock.runs(helm.command.Commands {}, a, NOW)
+        assert got.len() == 1 && got[0].agent_name == "Ops" && got[0].item.id == "n1" && helm.needs.open_count(a) == 0
+        a[0].state = "archived"
+        assert helm.dock.runs(helm.command.Commands {}, a, NOW).is_empty()
+    }
+}
+
+test "an exit leaves the dock after a beat, and the ran card keeps the status" {
+    let (s, a) = (helm.command.Commands {}, agents(",\"run\":{$RUN,\"inline\":true}")?)
+    let r = helm.command.InlineRun { item: .Some(item(a)), docked: true }
+    r.ended(1, NOW)
+    s.runs.insert(key(), r)
+    // Not resolved yet but its beat is over: not listed either.
+    assert helm.dock.runs(s, a, NOW + 1).len() == 1 && helm.dock.runs(s, a, NOW + 4000).is_empty()
+    // helmd resolved the item: the run's own copy keeps the row for its beat, with the exit.
+    a[0].digest.needs_you = []
+    let kept = helm.dock.runs(s, a, NOW + 1)
+    assert kept.len() == 1 && kept[0].agent_name == "Ops" && helm.dock.row(s, kept[0], false, "Rex", true, NOW).state == "exit 1"
+    assert helm.dock.runs(s, a, NOW + 4000).is_empty()
+    assert s.item(a, key()) is .Some(it) && it.command is .Some(c) && helm.command.phase(c) == .Ended(1)
+}
+
+test "a dock row says how it goes, and folds its terminal" {
+    let (s, a) = (helm.command.Commands {}, agents(",\"run\":{$RUN}")?)
+    let run = helm.dock.runs(s, a, NOW)[0]
+    let row = helm.dock.row(s, run, true, "Rex", true, NOW)
+    assert row.state == "running in Rex 3m" && row.toggle.is_none() && row.stop is .Some(b) && b.label == "Stop waiting"
+    s.runs.insert(key(), helm.command.InlineRun { item: .Some(item(a)), hidden: true })
+    row = helm.dock.row(s, run, true, "Rex", true, NOW)
+    assert row.state == "running 3m" && row.preview && row.waiting && !row.shown && row.toggle is .Some(t) && t.0 == "Show"
+    helm.dock.toggle(mut s, key())
+    row = helm.dock.row(s, run, true, "Rex", true, NOW)
+    assert row.shown && !row.preview && !row.waiting && row.toggle is .Some(t) && t.0 == "Hide" && row.stop is .Some(b) && b.act == .Stop
+    assert helm.dock.count_label(1) == "1 command" && helm.dock.count_label(2) == "2 commands"
+}

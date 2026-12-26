@@ -1,0 +1,179 @@
+/// A document, a review or a conversation in the whole window: what ⇧⌘F and Esc do, where a scroll position lands in the
+/// other layout, and how wide everything gets.
+///
+/// ⇧⌘F and the header's button move what the detail pane shows between the pane and the window, at the same place in it;
+/// Esc closes it outright, once the find bar, an open composer and an image over it have had theirs. Everything typed or
+/// open is the same state in both layouts.
+///
+/// Ported from `app/src/fullscreen.rs`. Still there: drawing the page, its title bar and the media stages.
+namespace helm.fullscreen
+
+/// The reading column's width; tables and diagrams may use more ([doc_width]).
+pub const READ_W: f32 = 760.0
+/// The page's padding at each side.
+pub const PAD: f32 = 12.0
+
+pub const EXPAND: str = "Expand to the whole window"
+pub const COLLAPSE: str = "Back to the side panel"
+
+// ---------------------------------------------------------------- what is open
+
+/// What the detail pane holds, front first: a review over an artifact's panel over a thread.
+@derive(Copy, Eq, Show) pub enum Surface { Review, Artifact, Thread }
+
+pub struct Open {
+    /// Whether the review is expanded; none without one.
+    pub review: Option<bool> = .None
+    /// The review's composer is open.
+    pub review_writing: bool = false
+    /// Whether the panel's document can expand ([expandable]); none without a panel.
+    pub panel: Option<bool> = .None
+    /// The panel was asked for expanded.
+    pub full: bool = false
+    /// Whether the conversation is expanded; none without one.
+    pub thread: Option<bool> = .None
+    /// An image or a dialog lies over everything.
+    pub covered: bool = false
+}
+
+/// Whether a panel's document can take the window: a page has the browser, and a plain image file the lightbox.
+/// `takes_marks`: an artifact's image that takes comments.
+pub fn expandable(kind: str, takes_marks: bool) -> bool { kind != "html" && (kind != "image" || takes_marks) }
+
+/// What has the window now.
+pub fn Open.expanded(o: Open) -> Option<Surface> {
+    if o.review == .Some(true) { return .Some(.Review) }
+    if o.full && o.panel == .Some(true) { return .Some(.Artifact) }
+    if o.thread == .Some(true) { .Some(.Thread) } else { .None }
+}
+
+/// What ⇧⌘F moves between the pane and the window; none when nothing there can.
+pub fn Open.toggles(o: Open) -> Option<Surface> {
+    if o.review.is_some() { return .Some(.Review) }
+    if o.panel == .Some(true) { return .Some(.Artifact) }
+    if o.thread.is_some() { .Some(.Thread) } else { .None }
+}
+
+/// What Esc closes from the window, and whether the conversation under it goes too: one that was expanded itself comes
+/// back instead. None when Esc is someone else's.
+pub fn Open.escape(o: Open) -> Option<(Surface, bool)> {
+    if o.covered { return .None }
+    let full = o.expanded()?
+    let mine = match full { .Review => !o.review_writing, .Artifact => true, .Thread => o.panel.is_none() && o.review.is_none() }
+    if mine { .Some((full, full == .Thread || o.thread != .Some(true))) } else { .None }
+}
+
+// ---------------------------------------------------------------- the scroll position
+
+/// Where the document stands in its scroll view, as the view last said, and where to go once the other layout is up.
+pub struct Place {
+    /// What the view said: which layout it was, how far down, and how far it goes.
+    pub full: bool = false
+    pub offset: f32 = 0.0
+    pub max: f32 = 0.0
+    /// The share of the document to scroll to, once the view reports from the layout asked for.
+    restore: Option<f32> = .None
+}
+
+/// The layout changes: keeps the place. `at_end`: a transcript that follows its end goes on doing so.
+pub fn Place.keep(mut p: Place, at_end: bool = false) {
+    p.restore = .Some(if at_end { 1.0 } else if p.max > 0.5 { std.f32.clamp(p.offset / p.max, 0.0, 1.0) } else { 0.0 })
+}
+
+/// A document opened expanded starts at its top.
+pub fn Place.top(mut p: Place) { p.restore = .Some(0.0) }
+
+/// Each frame: where to scroll to, once the layout that is up (`full`) has reported in.
+pub fn Place.settle(mut p: Place, full: bool) -> Option<f32> {
+    let share = p.restore?
+    if p.full != full { return .None }
+    p.restore = .None
+    if share > 0.0 && p.max > 0.0 { .Some(std.f32.round(share * p.max)) } else { .None }
+}
+
+// ---------------------------------------------------------------- widths
+
+/// The two views of a document with a source; none for one without.
+pub fn source_labels(kind: str, has_text: bool) -> Option<(str, str)> {
+    if !has_text { return .None }
+    match kind { "markdown" => .Some(("Rendered", "Source")), "svg" | "mermaid" => .Some(("Drawing", "Source")), _ => .None }
+}
+
+/// The widest a table or diagram gets, and its share of the window.
+const TABLE_MAX_W: f32 = 1400.0
+const TABLE_SHARE: f32 = 0.9
+
+fn span(margin: bool) -> f32 { if margin { helm.annotate.MARGIN_SPAN } else { 0.0 } }
+
+/// The document's column in a window `win_w` wide, with the comments' margin beside it or not.
+fn doc_w(win_w: f32, margin: bool) -> f32 {
+    let room = std.f32.min(win_w - 2.0 * PAD - 2.0 * span(margin) - 48.0, win_w * TABLE_SHARE - 2.0 * PAD - span(margin))
+    std.f32.max(std.f32.min(room, TABLE_MAX_W), READ_W)
+}
+
+/// How wide the document is drawn; `prose` keeps its text to the reading width inside it.
+@derive(Copy, Eq, Show) pub struct DocWidth { pub width: f32, pub prose: Option<f32> = .None }
+
+/// `win_w`: the window's width (none while it is unknown); `pane`: the detail pane's; `comments`: the document takes
+/// them, so a wide enough page has their margin.
+pub fn doc_width(win_w: f32, pane: f32, expanded: bool, comments: bool) -> Option<DocWidth> {
+    if win_w <= 0.0 { return .None }
+    let margin = comments && (if expanded { win_w } else { pane }) >= helm.annotate.MARGIN_MIN_W
+    if !expanded { return .Some(DocWidth { width: std.f32.max(pane - 24.0 - span(margin), 120.0) }) }
+    let w = doc_w(win_w, margin)
+    .Some(if w > READ_W { DocWidth { width: w, prose: .Some(READ_W) } } else { DocWidth { width: std.f32.min(READ_W, win_w - 2.0 * PAD - span(margin)) } })
+}
+
+/// The expanded page's column: as wide as `max_w`, its content after `lead` points (so the text stays in the window's
+/// middle, not the text with its margin), and the `margin` for comments at its right.
+@derive(Copy, Eq, Show) pub struct Column { pub max_w: f32, pub lead: f32, pub margin: f32 }
+
+pub fn column(win_w: f32, margin: bool) -> Column {
+    let extra = extra_for(win_w, margin)
+    let side = span(margin) + extra
+    let w = doc_w(win_w, margin) + 2.0 * PAD + side
+    let lead = if margin && (extra > 0.0 || win_w >= w + side + 48.0) { side } else { 0.0 }
+    Column { max_w: w + lead, lead, margin: side }
+}
+
+/// The room a wide window leaves at its right edge past a widened margin.
+const EDGE: f32 = 24.0
+
+/// How much wider than usual the comments' margin is in a window with room to spare.
+pub fn extra_for(win_w: f32, margin: bool) -> f32 {
+    if !margin { return 0.0 }
+    let w = doc_w(win_w, true) + 2.0 * PAD + 2.0 * helm.annotate.MARGIN_SPAN
+    if win_w < w + 48.0 { return 0.0 }
+    std.f32.clamp((win_w - w) / 2.0 - EDGE, 0.0, helm.annotate.MARGIN_MAX_W - helm.annotate.MARGIN_W)
+}
+
+/// Around a picture or video.
+pub const MEDIA_EDGE: f32 = 16.0
+/// What stands over and under a video's frame until it was laid out, and under a picture.
+pub const VIDEO_CHROME: f32 = 104.0
+pub const PICTURE_CHROME: f32 = 40.0
+/// From this width on, media has its feedback in a column beside it, this wide.
+pub const SIDE_MIN_W: f32 = 860.0
+pub const SIDE_MIN: f32 = 300.0
+pub const SIDE_MAX: f32 = 360.0
+/// The room kept for feedback under it otherwise.
+pub const FEEDBACK_MIN_H: f32 = 180.0
+
+/// The width media of `ratio` gets so that it shows whole in a view, `chrome` points of its height and `side` of its
+/// width kept for others.
+pub fn fit_width(view_w: f32, view_h: f32, ratio: f32, chrome: f32, side: f32) -> f32 {
+    let (room_w, room_h) = (view_w - 2.0 * (PAD + MEDIA_EDGE) - side, view_h - 8.0 - MEDIA_EDGE - chrome)
+    std.f32.max(std.f32.min(room_w, room_h * ratio), 160.0)
+}
+
+/// Media and its feedback: `side` is the feedback column's width; none when it goes underneath.
+@derive(Copy, Eq, Show) pub struct Stage { pub frame_w: f32, pub side: Option<f32> }
+
+pub fn stage(view_w: f32, view_h: f32, ratio: f32, chrome: f32) -> Stage {
+    if view_w < SIDE_MIN_W { return Stage { frame_w: fit_width(view_w, view_h, ratio, chrome + FEEDBACK_MIN_H, 0.0), side: .None } }
+    let side = std.f32.clamp(view_w * 0.3, SIDE_MIN, SIDE_MAX)
+    Stage { frame_w: fit_width(view_w, view_h, ratio, chrome, side), side: .Some(side) }
+}
+
+/// In a picture's feedback column before the first comment.
+pub const NO_COMMENTS: str = "No comments yet. Click the image for a pin or drag a box."

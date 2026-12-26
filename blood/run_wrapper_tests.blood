@@ -1,0 +1,40 @@
+/// The wrappers of `helm.run`, run by a real `sh`.
+namespace helm.run_wrapper_tests
+
+/// Runs `script` through its wrapper with `input` on stdin: what it printed, and the result directory's `exit` and
+/// `output.log`, "" for one that is not there. The wrapper's directory has a space in its name, and is gone after.
+fn ran(script: str, input: str, share: Option<bool>) -> (str, str, str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("helm run")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let at = dir.path()
+    let report: Option<helm.run.Report> = if share is .Some(share_output) { .Some(helm.run.Report { result: at.clone(), share_output }) } else { .None }
+    let wrapper = helm.run.prepare(helm.run.Command { script: script.clone(), interpreter: "sh" }, "/", "/", "Ops", report, at, "1")?
+    assert std.sys.Fs.read_text("$at/helm-run-1/command.sh")? == "$script\n"
+    for (file, mode) in [("", 0o700u16), ("/command.sh", 0o600), ("/run.command", 0o700)] {
+        assert std.sys.Fs.stat("$at/helm-run-1$file")?.mode & 0o777 == mode
+    }
+    let cmd = std.sys.command("sh")
+    for a in ["-c", "printf \"$$2\" | SHELL=/usr/bin/true \"$$1\"", "sh", wrapper.clone(), input.clone()] { std.sys.arg(mut cmd, a) }
+    let out = std.sys.Process.run_status(cmd)?.stdout.clone()
+    assert !std.sys.Fs.exists("$at/helm-run-1")?
+    (out, std.sys.Fs.read_text("$at/exit") ?? "", std.sys.Fs.read_text("$at/output.log") ?? "")
+}
+
+test "the wrapper runs the block as one script after Return, and nothing without it" {
+    provide { std.sys.Host } {
+        let (out, exit, _) = ran("X='it'\\''s'\ncd /usr\necho \"x=$$X pwd=$$(pwd)\"\nexit 3", "\\n", .None)?
+        assert out.contains("Press Return to run it") && out.contains("x=it's pwd=/usr") && out.contains("exited with status 3") && exit == ""
+        // The command is shown, never run.
+        let (shown, _, _) = ran("echo RAN-IT", "", .None)?
+        assert std.text.count(shown, "RAN-IT") == 1 && !shown.contains("exited with status")
+    }
+}
+
+test "an accepted command runs at once and reports its status, and no transcript unless it is shared" {
+    provide { std.sys.Host } {
+        let (out, exit, log) = ran("echo \"in $$(pwd)\"\nexit 3", "", .Some(false))?
+        assert !out.contains("Press Return") && out.contains("in /\n") && out.contains("exited with status 3; Ops gets the result")
+        assert exit == "3\n" && log == ""
+    }
+}

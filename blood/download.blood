@@ -1,0 +1,137 @@
+/// The artifact panel's Download button: saves the version shown to `~/Downloads`, with no dialog.
+///
+/// - What it saves: the version's file as helmd stored it, byte for byte: a document's `.md` source with its
+///   `helm://artifact` image links unresolved, a diagram's `.mmd`, an SVG, a page's `.html`, an image or a video.
+/// - A markdown document whose embedded images loaded (`helm.doc_images`) also offers a self-contained copy, inline in
+///   the confirmation note: the same source with each loaded image as a `data:` URI, so it reads anywhere.
+/// - The name: the title slugified, then `-v<n>` and the file's extension (`why-checkout-flakes-v3.md`). An existing file
+///   is never overwritten: the next free ` (2)`, ` (3)`… is taken.
+/// - The confirmation: an inline note under the header, "Saved to ~/Downloads/<file> · Reveal".
+///
+/// Ported from `app/src/download.rs`. Still there: drawing the button and the note.
+namespace helm.download
+
+/// What the last Download click did, shown under the panel's header.
+@derive(Eq, Show) pub enum Saved {
+    /// Where to; `with_images` when it is the self-contained copy.
+    File { path: str, with_images: bool }
+    Failed(str)
+}
+
+pub const HELP: str = "Download to ~/Downloads"
+
+/// The note's text. Beside a saved file: "Reveal", and [WITH_IMAGES] for a document that `offers_images`.
+pub fn Saved.text(s: Saved, home: str) -> str {
+    match s { .File { path, .. } => "Saved to ${helm.run.tilde(path, home)}", .Failed(why) => "Could not save: $why" }
+}
+
+pub const WITH_IMAGES: str = "Save with images"
+
+/// Longest slug kept, in characters (the version and extension come on top).
+const SLUG_MAX: u64 = 80
+
+/// The title as a file name: lowercase letters and digits (any script), runs of anything else as one `-`, none at the
+/// ends; "artifact" when nothing is left.
+pub fn slug(title: str) -> str {
+    let (out, n) = ("", 0u64)
+    for c in std.text.lower(title).chars() {
+        if std.text.is_alphanumeric(c) {
+            if n >= SLUG_MAX { break }
+            out.push_char(c)
+            n += 1
+        } else if !out.is_empty() && !out.ends_with("-") { out.push("-"); n += 1 }
+    }
+    let kept = std.text.trim_matches(out, "-")
+    if kept.is_empty() { "artifact" } else { kept }
+}
+
+/// The extension a version's file is saved with: its own, else the kind's.
+pub fn extension(path: str, kind: str) -> str {
+    if std.path.extension_view(path) is .Some(ext) && !ext.is_empty() { return std.text.lower(ext) }
+    match kind { "markdown" => "md", "mermaid" => "mmd", "svg" => "svg", "html" => "html", "video" => "mp4", "image" => "png", _ => "txt" }
+}
+
+/// Whether a version of `kind` can be saved with its images: markdown with any loaded.
+pub fn offers_images(kind: str, images: Map<str, str>) -> bool { kind == "markdown" && images.len() > 0 }
+
+/// The version `got` into `dir` (`~/Downloads`; "" when this run may not write there). `images`: the document's loaded
+/// images, source as written to file, to save it with them; none for the file as it is.
+pub fn save(got: helm.protocol.ArtifactGetResult, images: Option<Map<str, str>>, dir: str) -> Saved needs { std.sys.Fs } {
+    if dir.is_empty() { return .Failed("Downloads are off in this run.") }
+    let stem = "${slug(got.version.title)}-v${got.version.version}"
+    let ext = extension(got.path, got.version.kind)
+    let saved: Result<str, std.sys.IoError> = if images is .Some(files) { try with_images(got, files, dir, "$stem-with-images", ext) } else {
+        try copy(got.path, dir, stem, ext)
+    }
+    match saved { .Ok(path) => .File { path: path.clone(), with_images: images.is_some() }, .Err(e) => .Failed(why(e)) }
+}
+
+fn why(e: std.sys.IoError) -> str {
+    match e.kind {
+        .NotFound => "${e.path} is not there", .Denied => "no permission for ${e.path}", .Exists => "no free file name", _ => "cannot write ${e.path}"
+    }
+}
+
+/// Copies `src` under a free name.
+fn copy(src: str, dir: str, stem: str, ext: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Fail before taking a name when the source is gone.
+    let _ = std.sys.Fs.stat(src)?
+    put(dir, stem, ext, .File(src.clone()))?
+}
+
+fn with_images(got: helm.protocol.ArtifactGetResult, images: Map<str, str>, dir: str, stem: str, ext: str) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let md = if got.text is .Some(t) { t.clone() } else { std.text.from_utf8_lossy(std.sys.Fs.read(got.path)?) }
+    put(dir, stem, ext, .Text(inline_images(md, images)))?
+}
+
+enum Content { File(str), Text(str) }
+
+/// Writes `c` to the first free name of `<stem>.<ext>`, `<stem> (2).<ext>`… in `dir`, never one that exists (even if
+/// another writer races us), and returns its path.
+fn put(dir: str, stem: str, ext: str, c: Content) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let (n, path) = (1u64, "$dir/$stem.$ext")
+    while true {
+        let wrote = match c {
+            .File(src) => try copy_new(src, path)
+            .Text(text) => try write_new(path, text)
+        }
+        if !(wrote is .Err(e) && e.kind == .Exists && n < 9999) { wrote?; break }
+        n += 1
+        path = "$dir/$stem ($n).$ext"
+    }
+    path
+}
+
+fn copy_new(src: str, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sys.Fs.copy_file_with(src, path, std.sys.CopyOptions { overwrite: .FailIfExists, mode: .Default })?
+}
+
+fn write_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
+    std.sys.Fs.close(move fd)?
+    wrote?
+}
+
+/// The MIME type of an embedded image, by its file's extension.
+fn image_mime(path: str) -> str {
+    match extension(path, "image") {
+        "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", "svg" => "image/svg+xml", "bmp" => "image/bmp", _ => "image/png"
+    }
+}
+
+/// The markdown with each image source in `images` (source as written, its file) replaced by a `data:` URI of the file;
+/// a file that cannot be read keeps its source.
+pub fn inline_images(md: str, images: Map<str, str>) -> str needs { std.sys.Fs } {
+    let out = md.clone()
+    for (src, file) in images.entries() {
+        let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => continue }
+        let uri = "data:${image_mime(file)};base64,${std.enc.base64_str(bytes, .Standard)}"
+        // `![alt](src)`, `![alt](src "title")` and `![alt](<src>)`.
+        for end in [")", " "] { out = out.replace("]($src$end", "]($uri$end") }
+        out = out.replace("](<$src>", "](<$uri>")
+    }
+    out
+}

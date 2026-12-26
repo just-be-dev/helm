@@ -1,0 +1,236 @@
+/// What the comment bar and the comments' cards say and offer.
+///
+/// Ported from the view of `app/src/annotate.rs`.
+namespace helm.annotate.say
+
+// ---------------------------------------------------------------- counts
+
+/// "2 comments", "1 question", "1 comment and 2 questions".
+pub fn counted(cs: Vec<helm.protocol.ArtifactComment>) -> str {
+    let questions = cs.count { c => c.is_question() }
+    let comments = cs.len() - questions
+    if questions == 0 { return helm.text.count(comments, "comment") }
+    let q = helm.text.count(questions, "question")
+    if comments == 0 { q } else { "${helm.text.count(comments, "comment")} and $q" }
+}
+
+/// "2 comments", "1 decision", "1 comment and 2 decisions".
+fn with_decisions(cs: Vec<helm.protocol.ArtifactComment>, decisions: u64) -> str {
+    if decisions == 0 { return counted(cs) }
+    let d = helm.text.count(decisions, "decision")
+    if cs.is_empty() { d } else { "${counted(cs)} and $d" }
+}
+
+/// "Sent 2 comments to …", with where they went and whether they wait. `name`: a thread's, by agent and
+/// thread id.
+pub fn sent_note(r: helm.protocol.ArtifactSendCommentsResult, name: (str, str) -> str) -> str {
+    let (what, to) = (with_decisions(r.sent, r.decisions.len()), name(r.to.agent_id, r.to.thread_id))
+    let out = if r.to.fallback_from is .Some(from) {
+        "Sent $what to the agent ($to): ${name(r.to.agent_id, from)}, which published it, is archived or gone."
+    } else { "Sent $what to $to." }
+    if r.delivery is "queued" | "waiting" { out.push(" It is busy; they wait in its queue.") }
+    out
+}
+
+// ---------------------------------------------------------------- the bar
+
+/// What a general comment is about, by the artifact's kind.
+fn whole(kind: str) -> str {
+    match kind { "markdown" => "document", "image" => "image", "video" => "video", "html" => "page", "svg" => "drawing", "mermaid" => "diagram", _ => "artifact" }
+}
+
+/// "Comment on the whole document", in the bar, with its hover.
+pub fn general_button(kind: str) -> (str, str) {
+    let how = match kind {
+        "markdown" => "; select text to comment on a passage"
+        "image" => "; click the image to pin one to a point"
+        "video" => "; the field under the video comments on a moment"
+        _ => ""
+    }
+    ("Comment on the whole ${whole(kind)}", "A general comment on the whole ${whole(kind)}, not tied to a point$how")
+}
+
+/// "3 drafts" and "Send 2 comments and 1 decision"; none without any. The button is disabled while
+/// sending or offline.
+pub fn drafts(n: helm.annotate.Notes, decisions: u64) -> Option<(str, str)> {
+    let cs = n.drafts()
+    let count = cs.len() + decisions
+    if count == 0 { return .None }
+    .Some((helm.text.count(count, "draft"), if n.sending { "Sending…" } else { "Send ${with_decisions(cs, decisions)}" }))
+}
+
+pub const SEND_HELP: str = "Send the comments and decisions to the crew thread that published this, as one message"
+
+// ---------------------------------------------------------------- the composer
+
+@derive(Eq, Show) pub struct ComposerText { pub placeholder: str, pub submit: str }
+
+pub fn composer(c: helm.annotate.Composer) -> ComposerText {
+    if c.asks() { return ComposerText { placeholder: "Your question, answered here (⌘↩ to ask)", submit: "Ask" } }
+    if c.editing.is_some() { return ComposerText { placeholder: "Your comment (⌘↩ to save, Esc to cancel)", submit: "Save" } }
+    ComposerText { placeholder: "Your comment (⌘↩ to add)", submit: "Add comment" }
+}
+
+/// The hovers of the "Comment" / "Ask" switch. On a decision's card the button pressed says which it is.
+pub const COMMENT_HELP: str = "A change to the document: sent with your other comments, for a new version"
+pub const ASK_HELP: str = "A question: sent now on its own, answered under it; the document does not change"
+
+/// The heading of a composer that floats: on a diagram's node, or on the whole artifact.
+pub fn popover(c: helm.annotate.Composer, kind: str) -> str {
+    if c.pin.is_some() && c.anchor is .Some(a) { return "Comment on ${if helm.annotate.node.label_of(a) is .Some(l) { "“$l”" } else { "the node" }}" }
+    if c.editing.is_some() { "Edit general comment" } else { "Comment on the whole ${whole(kind)}" }
+}
+
+// ---------------------------------------------------------------- a card
+
+/// The passage a card is about, on one line.
+pub fn passage(a: helm.protocol.ArtifactCommentAnchor) -> str {
+    if helm.annotate.node.label_of(a) is .Some(l) { return "diagram node ${helm.video.mark.quoted(l)}" }
+    helm.video.mark.quoted(if a.text is .Some(t) && !t.is_empty() { t } else { a.r#quote })
+}
+
+/// What pressing a card goes to.
+@derive(Eq, Show) pub enum Goto { Nothing, Passage, Decision(str), Moment(f64), Pin }
+
+/// What a card's button does.
+@derive(Copy, Eq, Show) pub enum Action { Edit, Delete, Ask, FollowUp }
+
+@derive(Eq, Show) pub struct Button { pub action: Action, pub label: str, pub disabled: bool = false }
+
+@derive(Eq, Show) pub struct Card {
+    /// "Question", "Proposed change, accepted"; "" for none.
+    pub tag: str = ""
+    /// "New answer" beside the tag.
+    pub unread: bool = false
+    /// The first line: the passage, "General", or where in an image (with the pin's `number`) or video;
+    /// none in its decision's card, whose question is right above.
+    pub head: Option<str> = .None
+    pub number: u64 = 0
+    /// A transcript comment's words.
+    pub words: Option<helm.video.mark.Words> = .None
+    /// The comment's text; "" for a transcript edit without a note. Pressing a draft's edits it.
+    pub text: str = ""
+    /// "on v2 · Summary · line 3 · not found in v3"
+    pub place: str = ""
+    /// "sent Nov 24 18:02", "asked …"
+    pub sent: str = ""
+    pub buttons: Vec<Button> = []
+    /// A sent comment greys; a sent question stays live.
+    pub muted: bool = false
+    pub current: bool = false
+    /// Its draft is being edited here: the composer takes the place of the rest.
+    pub editing: bool = false
+    pub goto: Goto = .Nothing
+    /// Its passage is in the version shown.
+    pub found: bool = true
+}
+
+/// `fps`: a video's frame rate. `offset`: seconds east of UTC. A card's buttons but Edit are disabled
+/// offline.
+pub fn card(n: helm.annotate.Notes, on: helm.annotate.On, c: helm.protocol.ArtifactComment, fps: f64, offset: i64, connected: bool) -> Card {
+    let (sent, question) = (c.sent_at.is_some(), c.is_question())
+    let in_card = helm.decide.in_card(on.doc, c)
+    let out = Card {
+        current: n.is_current(c.id), muted: sent && !question, text: c.text.trim(), unread: question && n.unread.contains(c.id)
+        found: c.video.is_some() || c.image.is_some() || helm.annotate.anchor.located(c, on.doc.version, on.src).is_some()
+    }
+    // A general one is edited under the button that makes it.
+    out.editing = n.edits(c.id) && !helm.annotate.general(c)
+    out.tag = if question { "Question" } else if c.proposed_in.is_some() { "Proposed change, accepted" } else { "" }
+    if c.anchor is .Some(a) && !in_card { out.head = .Some(passage(a)) }
+    if helm.annotate.general(c) { out.head = .Some("General") }
+    if c.image is .Some(m) { out.head = .Some(helm.picture.place(m)); out.number = helm.picture.number(n.comments, on.doc.version, c.id) }
+    if c.video is .Some(m) { out.head = .Some(helm.video.mark.label(m, fps)); out.words = helm.video.mark.words(m) }
+    if !in_card { out.place = place(c, on.doc.version, out.found) }
+    out.goto = if c.decision is .Some(id) { if in_card { .Nothing } else { .Decision(id.clone()) } } else if c.video is .Some(m) {
+        .Moment(if m.range is .Some(r) { r.start } else { m.t })
+    } else if c.image.is_some() { .Pin } else if out.found { .Passage } else { .Nothing }
+    if c.sent_at is .Some(at) {
+        out.sent = std.text.trim_end("${if question { "asked" } else { "sent" }} ${when(at, offset)}")
+    } else if question {
+        let asking = n.asking.contains(c.id)
+        out.buttons = [Button { action: .Ask, label: if asking { "Asking…" } else { "Ask" }, disabled: asking || !connected }, Button { action: .Delete, label: "Delete", disabled: asking }]
+    } else { out.buttons = [Button { action: .Edit, label: "Edit" }, Button { action: .Delete, label: "Delete" }] }
+    out
+}
+
+/// Where a comment is: its version, headings and line.
+pub fn place(c: helm.protocol.ArtifactComment, shown: u32, found: bool) -> str {
+    let out = "on v${c.version}"
+    // A video or image comment's place heads its card.
+    if c.video.is_some() || c.image.is_some() { return out }
+    let .Some(a) = c.anchor else { return out }
+    if !a.headings.is_empty() { out.push(" · ${std.text.join(a.headings, " › ")}") }
+    out.push(" · line ${a.line}")
+    if !found && c.version != shown { out.push(" · not found in v$shown") }
+    out
+}
+
+/// "Nov 24 18:02" in local time.
+pub fn when(at: str, offset: i64) -> str {
+    let local = helm.time.local(at, offset) ?? ""
+    "${helm.time.month_day(local) ?? ""} ${helm.time.clock(at, offset)}".trim()
+}
+
+/// "▸ Earlier · 3 sent"
+pub fn earlier(n: helm.annotate.Notes, count: u64) -> str { "${if n.show_earlier { "▾" } else { "▸" }} Earlier · $count sent" }
+
+// ---------------------------------------------------------------- a question's answers
+
+/// One turn under a question, oldest first. The thread's text is markdown.
+@derive(Eq, Show) pub struct Turn {
+    pub reply_id: str
+    pub by_user: bool
+    pub who: str
+    pub when: str
+    pub text: str
+    pub proposal: Option<Proposal> = .None
+}
+
+pub fn turns(n: helm.annotate.Notes, c: helm.protocol.ArtifactComment, offset: i64, name: (str, str) -> str) -> Vec<Turn> {
+    let agent = if c.sent_to is .Some(t) { t.agent_id.clone() } else { "" }
+    let out: Vec<Turn> = []
+    for r in c.replies {
+        let who = if r.by_user() { "You" } else { name(agent, r.author) }
+        let turn = Turn { reply_id: r.id.clone(), by_user: r.by_user(), who, when: if r.id == helm.annotate.PENDING { "sending…" } else { when(r.at, offset) }, text: r.text.clone() }
+        if r.proposal is .Some(p) && !turn.by_user { turn.proposal = .Some(proposal(n, c.id, r.id, p)) }
+        out.push(turn)
+    }
+    out
+}
+
+/// While the user spoke last.
+pub fn waiting(c: helm.protocol.ArtifactComment, name: (str, str) -> str) -> Option<str> {
+    if !helm.annotate.waiting(c) { return .None }
+    .Some("Waiting for ${if c.sent_to is .Some(t) { name(t.agent_id, t.thread_id) } else { "the crew thread" }}…")
+}
+
+pub const FOLLOW_UP_HELP: str = "Ask more about this; the answer comes here"
+pub const FOLLOW_UP_PLACEHOLDER: str = "Ask more (⌘↩ to send, Esc to cancel)"
+
+/// The change an answer proposes: open, with Accept (into the drafts), Edit and Dismiss; being edited,
+/// with its text, a note and "Add to drafts"; or what became of it.
+@derive(Eq, Show) pub struct Proposal {
+    pub text: str
+    /// "Accepted · in your drafts"; "" while it is open.
+    pub state: str = ""
+    pub accepted: bool = false
+    pub editing: bool = false
+    /// Its answer is on its way: "Accepting…".
+    pub busy: bool = false
+}
+
+fn proposal(n: helm.annotate.Notes, comment_id: str, reply_id: str, p: helm.protocol.ArtifactReplyProposal) -> Proposal {
+    let out = Proposal { text: p.text.clone(), busy: n.resolving.contains((comment_id.clone(), reply_id.clone())) }
+    out.editing = p.is_open() && n.proposal_edit is .Some(e) && e.comment_id == comment_id && e.reply_id == reply_id
+    let .Some(state) = p.state else { return out }
+    out.accepted = state == "accepted"
+    let gone = p.comment_id is .Some(id) && n.comment(id) is .Some(d) && d.sent_at.is_some()
+    out.state = if !out.accepted { "Dismissed" } else if gone { "Accepted · sent" } else { "Accepted · in your drafts" }
+    out
+}
+
+pub const ACCEPT_HELP: str = "Add it to your drafts as a comment on this passage; Send sends it"
+pub const PROPOSAL_EDIT_HELP: str = "Change it, or add a note, before accepting"
+pub const ADD_HELP: str = "Accept it as your comment on this passage; Send sends it"
+pub const NOTE_PLACEHOLDER: str = "Add a note (optional)"

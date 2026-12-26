@@ -1,0 +1,116 @@
+/// An agent's avatar: a 16×16 pixel character (`helm.avatar.sprite`, from the agent's name and the `avatar` helmd puts
+/// on its digest), or the letter on a coloured square, by the `app.avatars` setting.
+///
+/// The character bobs (two frames, a second each) and, while the agent has running threads, taps its arms and blinks.
+/// Agents step out of phase with each other so the sidebar does not march.
+///
+/// Ported from `app/src/avatar.rs`. Still there: drawing the letter, and the loop's clock in the view.
+namespace helm.avatar
+
+@derive(Copy, Eq, Show) pub enum Style { Pixel, Letter }
+
+/// The `app.avatars` setting's value ("pixel" or "letters"; the old "dithered" draws "pixel").
+pub fn Style.from_setting(v: str) -> Style { if v == "letters" { .Letter } else { .Pixel } }
+
+/// What one avatar draws.
+@derive(Eq, Show) pub struct Spec {
+    pub name: str
+    pub seed: u64 = 0
+    pub traits: helm.avatar.sprite.Traits
+    /// The agent has running threads: the working loop instead of the idle bob.
+    pub working: bool = false
+}
+
+/// What a costume picked by a name's hash can have on.
+const HATS: [str; 10] = ["hair", "captain", "hardhat", "goggles", "wizard", "hood", "phones", "beanie", "antenna", "spiky"]
+const ITEMS: [str; 7] = ["tie", "gem", "star", "gear", "cube", "rune", "none"]
+
+/// A name helmd knows nothing about: seed 0, a costume picked by its hash.
+pub fn Spec.named(name: str) -> Spec {
+    let h = helm.avatar.sprite.hash(std.text.lower(name))
+    let traits = helm.avatar.sprite.Traits { hat: HATS[h % 10].clone(), item: ITEMS[(h >> 8) % 7].clone(), hue: ((h >> 16) % 360).to_f32() }
+    Spec { name: name.clone(), traits }
+}
+
+/// An agent's avatar from its digest; traits helmd left out come from its name.
+pub fn Spec.of(a: helm.protocol.AgentDigest) -> Spec {
+    let spec = Spec { working: a.running > 0, ..Spec.named(a.name) }
+    if a.avatar is .Some(v) {
+        spec.seed = std.f64.max(v.seed, 0.0).to_u64()
+        if v.traits is .Some(t) { spec.traits = traits(t) }
+    }
+    spec
+}
+
+/// The traits as helmd keeps them: empty where the creator left one alone.
+pub fn traits(t: helm.protocol.AgentAvatarTraits) -> helm.avatar.sprite.Traits {
+    helm.avatar.sprite.Traits {
+        hat: t.hat.clone(), item: helm.avatar.sprite.canonical_item(t.item), hue: t.hue.to_f32()
+        hair: t.hair.clone() ?? "", face: t.face.clone() ?? "", body: t.body.clone() ?? "", palette: t.palette.clone() ?? ""
+    }
+}
+
+/// The avatar of the agent called, or aliased, or with the id, `name`; a costume of the name's own for one nobody knows.
+pub fn Spec.find(agents: Vec<helm.protocol.AgentDigest>, name: str) -> Spec {
+    let bare = name.strip_prefix("@") ?? name.clone()
+    let known = agents.find { a => a.agent_id == name || a.name == name || a.alias == .Some(bare.clone()) }
+    if known.is_none() { known = agents.find { a => std.text.eq_ignore_ascii_case(a.name, name) } }
+    if known is .Some(a) { Spec.of(a) } else { Spec.named(name) }
+}
+
+/// The letter avatar's letter, and its hue (degrees, at a lightness of 0.62 and a chroma of 0.12).
+pub fn letter(name: str) -> (str, f32) {
+    let hue = std.bytes.of_str(name).fold(0u32) { h, b => std.u32.wrapping_add(std.u32.wrapping_mul(h, 31), b.to_u32()) } % 360
+    (if name.is_empty() { "?" } else { std.text.upper(name[..helm.text.char_at(name, 1)]) }, hue.to_f32())
+}
+
+/// How often the loop's frame can change, in seconds: a second at rest, a quarter while working.
+pub fn Spec.step(s: Spec) -> f64 { if s.working { 0.25 } else { 1.0 } }
+
+/// The frame at `secs` on the clock: its pose, and whether the body is low. Reduced motion draws the first, `(.Rest, false)`.
+pub fn Spec.frame(s: Spec, secs: f64) -> (helm.avatar.walk.Pose, bool) {
+    let steps = if s.working { 8.0 } else { 2.0 }
+    let at = std.f64.rem_euclid(secs / 2.0 + (helm.avatar.sprite.hash(s.name) % 4).to_f64() / 4.0, 1.0) * steps
+    let i = at.to_u64()
+    // A tap of the arms every quarter second, a blink every two.
+    if s.working { (if i == 7 { .RightUpBlink } else if i % 2 == 0 { .LeftUp } else { .RightUp }, false) } else { (.Rest, i == 1) }
+}
+
+/// One row's stretch of a colour (0xRRGGBB), `n` pixels long.
+@derive(Copy, Eq, Show) pub struct Run { pub x: i64, pub y: i64, pub n: i64, pub rgb: u32 }
+
+/// A frame as runs, a rectangle each to draw.
+pub fn runs(p: helm.avatar.walk.Pixels) -> Vec<Run> {
+    let out: Vec<Run> = []
+    for i in 0..p.px.len() {
+        let .Some(rgb) = p.px[i] else { continue }
+        let (x, y) = (i.to_i64() % helm.avatar.walk.S, i.to_i64() / helm.avatar.walk.S)
+        let last = out.len()
+        let more = last > 0 && out[last - 1].y == y && out[last - 1].x + out[last - 1].n == x && out[last - 1].rgb == rgb
+        if more { out[last - 1].n += 1 } else { out.push(Run { x, y, n: 1, rgb }) }
+    }
+    out
+}
+
+pub fn Spec.runs(s: Spec, frame: (helm.avatar.walk.Pose, bool)) -> Vec<Run> { runs(helm.avatar.sprite.sprite(s.name, s.seed, s.traits, frame.0, frame.1)) }
+
+/// A pixel's side in points, and the first one's offset, in a square `size` points wide: a whole number of device
+/// pixels each, centred, so it stays crisp.
+pub fn grid(size: f32, scale: f32) -> (f32, f32) {
+    let side = std.f32.max(std.f32.floor(size * scale / 16.0), 1.0) / scale
+    (side, std.f32.round((size - side * 16.0) / 2.0 * scale) / scale)
+}
+
+@derive(std.Json) struct Reroll { @std.Json(rename_all: "camelCase") agent_id: str, avatar: Reseed }
+@derive(std.Json) struct Reseed { kind: str = "procedural", seed: u64 }
+
+/// The agent view's Reroll: the next seed, shown at once and saved by helmd. A failure is said as `reroll_failed`, and
+/// either way the status is read again.
+pub fn reroll(mut a: helm.protocol.AgentDigest) -> helm.request.Request {
+    let was = a.avatar.clone() ?? helm.protocol.AgentAvatar { kind: "procedural" }
+    let seed = std.f64.max(was.seed, 0.0).to_u64() + 1
+    a.avatar = .Some(helm.protocol.AgentAvatar { seed: seed.to_f64(), ..was })
+    helm.call.of("agent.avatar.set", Reroll { agent_id: a.agent_id.clone(), avatar: Reseed { seed } })
+}
+
+pub fn reroll_failed(why: str) -> str { "Could not save the avatar: $why" }

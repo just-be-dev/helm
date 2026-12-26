@@ -1,0 +1,55 @@
+/// One-click fixes on Orchestrator notices. helmd recognises notices it knows a fix for and lists them in
+/// `DispatchNotice.actions`: Pi's "MCP servers need attention: platform: needs sign-in" carries `pi mcp login platform`.
+///
+/// Each action is a button. A click is the consent: the command starts at once in a terminal of the app's own
+/// (`helm.remote`), drawn under the notice, so the browser sign-in and any prompt work there. There is no proposer to
+/// tell, so nothing goes through helmd: the run's result directory is a private temporary one. When the command exits 0
+/// the button turns into "Signed in to …" and, once every action of the notice is done, the notice is marked fixed.
+///
+/// Ported from `app/src/notice_actions.rs`. Still there: drawing the buttons, starting the run and making its directory.
+namespace helm.notice_actions
+
+/// Where an action is.
+@derive(Eq, Show) pub enum State { Ready, Running, Done, Failed(i64) }
+
+/// The run of a notice's action among the app's own ([helm.command.Commands.runs]): one per notice and target.
+pub fn run_key(notice_id: str, a: helm.protocol.DispatchNoticeAction) -> (str, str) { ("notice:$notice_id", "${a.kind}:${a.target}") }
+
+/// Its result directory's name, readable: a stamp keeps two runs apart.
+pub fn dir_name(key: (str, str), stamp: i64) -> str {
+    let out = ""
+    for c in "${key.0}-${key.1}".chars() { if c < 128 && std.text.is_ascii_alnum(c.to_u8()) || c == '-' { out.push_char(c) } else { out.push("_") } }
+    "$out-$stamp"
+}
+
+pub fn state(runs: Map<(str, str), helm.command.InlineRun>, notice_id: str, a: helm.protocol.DispatchNoticeAction) -> State {
+    let .Some(r) = runs.lookup(run_key(notice_id, a)) else { return .Ready }
+    match r.exit { .None => .Running, .Some(0) => .Done, .Some(code) => .Failed(code) }
+}
+
+/// Every action of the notice ran and succeeded.
+pub fn all_done(runs: Map<(str, str), helm.command.InlineRun>, n: helm.protocol.DispatchNotice) -> bool {
+    !n.actions.is_empty() && n.actions.all { a => state(runs, n.id, a) == .Done }
+}
+
+/// An action's button: Run, Stop while it runs, or a finished label that presses nothing. `exited 1` stands beside one
+/// that failed, and its terminal under the notice until it is done.
+@derive(Eq, Show) pub struct Button { pub label: str, pub help: str = "", pub on: bool = false, pub exited: str = "" }
+
+pub fn button(st: State, a: helm.protocol.DispatchNoticeAction, connected: bool) -> Button {
+    let help = if a.kind == "mcp-login" { "Runs `${a.command}` here; Pi opens your browser to sign in" } else { "Runs `${a.command}` here" }
+    match st {
+        .Ready => Button { label: a.label.clone(), help, on: connected }
+        .Failed(code) => Button { label: "Retry: ${a.label}", help, on: connected, exited: "exited $code" }
+        .Running => Button { label: "Stop: ${a.label}", help: "Interrupt the command", on: true }
+        .Done => Button { label: done_label(a) }
+    }
+}
+
+fn done_label(a: helm.protocol.DispatchNoticeAction) -> str {
+    match a.kind {
+        "mcp-login" => "Signed in to ${a.target}"
+        "transfer" => if a.label == "Accept" { "Accepted" } else { "Dismissed" }
+        _ => "${a.label}: done"
+    }
+}

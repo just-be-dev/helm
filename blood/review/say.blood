@@ -1,0 +1,364 @@
+/// What the guided review's panel says: the header, the rail, a section's head, the cards and the
+/// footer, as text with its ink, for the view to lay out.
+///
+/// Ported from the view of `app/src/review.rs`.
+namespace helm.review.say
+
+/// Below this panel width the rail gives way to a one-line stepper.
+pub const RAIL_MIN_PANEL: f32 = 600.0
+
+pub const COMPOSER_PLACEHOLDER: str = "Your comment for the thread (⌘↩ to save as a draft, ⇧⌘↩ to ask now, Esc to cancel)"
+pub const FOLLOW_UP_PLACEHOLDER: str = "Ask the thread more about this (⌘↩ to send, Esc to cancel)"
+pub const SUMMARY_PLACEHOLDER: str = "Leave a comment on the whole review… (⌘↩ to send)"
+pub const LOADING: str = "Loading the review…"
+pub const NO_OVERVIEW: str = "The guide has no overview."
+pub const SEND_HELP: str = "Send the drafts to the thread as one message, with the code they point at"
+
+/// "Review" on a needs-you item, a thread's row and its head.
+pub const OPEN_HELP: str = "Open the guided review of this branch"
+
+fn plural(n: u64) -> str { if n == 1 { "" } else { "s" } }
+fn short(sha: str) -> str { sha[..std.num.min(sha.len(), 7)].clone() }
+fn day(iso: str) -> str { helm.time.month_day(iso) ?? "" }
+
+// ---------------------------------------------------------------- the header
+
+pub fn title(r: helm.review.Review) -> str {
+    let t = r.guide().title
+    if t.is_empty() { "Review ${r.thread_id}" } else { t.clone() }
+}
+
+/// Branch, size and whose it is. `thread`: the thread's name.
+pub fn meta(g: helm.protocol.ReviewGetResult, thread: str) -> str {
+    let t = g.skeleton.totals
+    "${g.branch} → ${g.base_ref}${if g.merged { " (merged)" } else { "" }} · ${helm.text.count(t.files.to_u64(), "file")} · +${t.added} −${t.removed} · $thread"
+}
+
+/// "v1 of 2 · Nov 24" with "‹ Older" and "Newer ›" as the heads they go to.
+@derive(Eq, Show) pub struct Versions { pub text: str, pub older: Option<str> = .None, pub newer: Option<str> = .None }
+
+/// None before any version. The newest version, not loaded yet, is offered by `notice` instead.
+pub fn versions(r: helm.review.Review) -> Option<Versions> {
+    let .Some(g) = r.got else { return .None }
+    if g.guide.source != "author" { return .None }
+    let i = g.versions.find_index({ v => v.head == g.guide.head })?
+    let (v, on) = (g.versions[i].clone(), day(g.versions[i].created_at))
+    let out = Versions { text: "v${v.revision} of ${g.versions.len()}${if on.is_empty() { "" } else { " · $on" }}" }
+    if i > 0 { out.older = .Some(g.versions[i - 1].head.clone()) }
+    if r.newer.is_none() && i + 1 < g.versions.len() { out.newer = .Some(g.versions[i + 1].head.clone()) }
+    .Some(out)
+}
+
+/// The header's line of news, and the button on it: "Load v2", or one that asks the thread for a guide.
+@derive(Eq, Show) pub struct Notice { pub text: str, pub tone: helm.Tone, pub load: Option<str> = .None, pub ask: Option<str> = .None }
+
+pub const LOAD_HELP: str = "Show the new version here; your place and the marks on unchanged groups stay"
+
+/// `thread_state`: the thread's, when its agent's list is loaded.
+pub fn notice(r: helm.review.Review, thread_state: Option<str>) -> Option<Notice> {
+    let .Some(g) = r.got else { return .None }
+    if r.newer is .Some(n) {
+        let v = if n.guide.revision is .Some(v) { "v$v" } else { "the newest" }
+        return .Some(Notice { text: "New version available: $v · ${n.guide.title}", tone: .Accent, load: .Some("Load $v") })
+    }
+    if r.awaiting_changes() {
+        let who = g.thread_id
+        let what = match thread_state ?? "" { "running" => "$who working…", "needs_input" => "$who is waiting for an answer", _ => "waiting for $who's new version" }
+        return .Some(Notice { text: "Changes requested · $what", tone: .Muted })
+    }
+    if g.stale is .Some(st) {
+        let text = if r.head.is_some() {
+            "The branch moved on to ${short(st.head)} since this version; the next guide brings a new version."
+        } else {
+            "This guide is for ${short(st.guide_head)}; the branch is now ${short(st.head)}. Groups may miss newer hunks."
+        }
+        return .Some(Notice { text, tone: .Warning, ask: .Some("Ask for an update") })
+    }
+    if g.guide.source == "flat" {
+        return .Some(Notice { text: "No author guide: helmd grouped the diff by directory.", tone: .Muted, ask: .Some("Ask the thread to write one") })
+    }
+    .None
+}
+
+/// "1 of 2 groups · 3 of 5 files reviewed · 1 skim · 2 mechanical sections"
+pub fn progress(r: helm.review.Review) -> str {
+    let g = r.guide()
+    let out = "${g.groups.count { x => r.reviewed(x.id) }} of ${g.groups.len()} groups · ${r.index.reviewed.len()} of ${r.index.files.len()} files reviewed"
+    let skim = g.groups.count { x => x.attention == "skim" }
+    if skim > 0 { out.push(" · $skim skim") }
+    if !g.mechanical.is_empty() { out.push(" · ${helm.text.count(g.mechanical.len(), "mechanical section")}") }
+    out
+}
+
+/// "✓ Hide reviewed", "Hide mechanical".
+pub fn toggle(label: str, on: bool) -> str { if on { "✓ $label" } else { label.clone() } }
+
+// ---------------------------------------------------------------- the rail
+
+/// A dot's ink by a group's risk.
+pub fn risk_tone(risk: str) -> helm.Tone { match risk { "high" => .Danger, "medium" => .Warning, _ => .Faint } }
+
+@derive(Eq, Show) pub struct RailRow {
+    pub step: helm.review.find.Step
+    pub label: str
+    pub sub: str
+    /// A group's risk dot, unless it is `done` (a check).
+    pub risk: Option<helm.Tone> = .None
+    pub done: bool = false
+    pub selected: bool = false
+}
+
+pub fn rail(r: helm.review.Review) -> Vec<RailRow> {
+    let out: Vec<RailRow> = []
+    for step in r.steps() {
+        let row = RailRow { selected: r.step == step, label: section_title(r, step), sub: "the story first", step: step.clone() }
+        if helm.review.section_id(step) is .Some(id) { row.done = r.reviewed(id) }
+        if step is .Group(id) && r.group(id) is .Some(x) {
+            row.risk = .Some(risk_tone(x.risk))
+            row.sub = "${if x.attention == "skim" { "skim" } else { "judgment" }} · ${helm.text.count(x.hunks.len(), "hunk")}"
+            let files = r.section_files(id)
+            let done = files.count { p => r.file_reviewed(p) }
+            // A checked group (marked from the menu) may still share a file.
+            if done > 0 && done < files.len() && !row.done { row.sub.push(" · $done/${files.len()} files") }
+        }
+        if step is .Mechanical(id) && r.mechanical(id) is .Some(m) { row.sub = "mechanical · ${m.kind} · ${helm.text.count(m.hunks.len(), "hunk")}" }
+        out.push(row)
+    }
+    out
+}
+
+pub fn section_title(r: helm.review.Review, step: helm.review.find.Step) -> str {
+    match step {
+        .Overview => "Overview"
+        .Group(id) => if r.group(id) is .Some(x) { x.title.clone() } else { id.clone() }
+        .Mechanical(id) => if r.mechanical(id) is .Some(m) { m.reason.clone() } else { id.clone() }
+    }
+}
+
+/// Narrow panels: "‹ 2 of 6 · Store writes ›" instead of the rail.
+pub fn stepper(r: helm.review.Review) -> str {
+    let steps = r.steps()
+    "${(steps.find_index({ s => s == r.step }) ?? 0) + 1} of ${steps.len()} · ${section_title(r, r.step)}"
+}
+
+// ---------------------------------------------------------------- a section
+
+/// Under the overview: "2 commits, aaaaaaa..bbbbbbb".
+pub fn commits(g: helm.protocol.ReviewGetResult) -> Option<str> {
+    let n = g.skeleton.commits
+    if n == 0 { .None } else { .Some("${helm.text.count(n.to_u64(), "commit")}, ${short(g.base)}..${short(g.head)}") }
+}
+
+/// The overview's "In this review": one line per group, with its dot.
+pub fn plan(g: helm.protocol.ReviewGuide) -> Vec<(helm.Tone, str)> { [(risk_tone(x.risk), "${x.title} — ${x.summary}") for x in g.groups] }
+
+/// A group's badges: "High risk", "Skim".
+pub fn badges(x: helm.protocol.ReviewGroup) -> (str, str) {
+    (match x.risk { "high" => "High risk", "medium" => "Medium risk", _ => "Low risk" }, if x.attention == "skim" { "Skim" } else { "Judgment" })
+}
+
+/// Under a section with reviewed files hidden.
+pub fn hidden_files(r: helm.review.Review) -> Option<str> {
+    let n = r.section_shown(r.step).len() - r.cards().len()
+    if n == 0 { .None } else { .Some("${helm.text.count(n, "hunk")} of reviewed files hidden.") }
+}
+
+/// Over a mechanical section's hunks, and its "Show all n hunks" when there are more.
+pub fn mechanical(r: helm.review.Review, m: helm.protocol.ReviewMechanicalGroup) -> (str, Option<str>) {
+    let (n, shown) = (m.hunks.len(), r.section_shown(.Mechanical(m.id.clone())).len())
+    if r.show_all.contains(m.id) { return ("All $n hunks${if n > shown { " (the first $shown drawn)" } else { "" }}.", .None) }
+    ("helmd's classifier tagged these $n hunks ${m.kind}. A sample to spot-check:", if n > shown { .Some("Show all $n hunks") } else { .None })
+}
+
+/// The section's mark button and its hover. Marking one goes on to the next section.
+pub fn mark_button(r: helm.review.Review, id: str) -> (str, str) {
+    if r.reviewed(id) { ("✓ Reviewed", "Unmark (⇧R)") } else { ("Mark reviewed", "Mark reviewed and go on (R)") }
+}
+
+// ---------------------------------------------------------------- a hunk's card
+
+@derive(Eq, Show) pub struct HunkHead {
+    pub path: str
+    /// "+4" and "−2", when the skeleton has the hunk.
+    pub added: str = ""
+    pub removed: str = ""
+    /// Its `@@` line.
+    pub header: Option<str> = .None
+    /// An older version takes no comments.
+    pub comment: bool = false
+    /// "Expand" or "Collapse", on a reviewed file.
+    pub fold: Option<str> = .None
+    pub done: bool = false
+}
+
+pub fn hunk_head(r: helm.review.Review, id: str) -> HunkHead {
+    let sk = r.skeleton_hunk(id)
+    let path = r.hunk_path(id) ?? helm.review.path_of(id)
+    let out = HunkHead { done: r.file_reviewed(path), comment: r.older().is_none(), path: path.clone() }
+    if sk is .Some(h) { out.added = "+${h.added}"; out.removed = "−${h.removed}"; out.header = h.header.clone() }
+    if r.hunks.get_view(id) is .Some(h) && h.header.is_some() { out.header = h.header.clone() }
+    out.header = out.header.filter { h => !h.is_empty() }
+    if out.done { out.fold = .Some(if r.expanded.contains(path) { "Collapse" } else { "Expand" }) }
+    out
+}
+
+/// The button that marks a file, and its hover.
+pub fn file_button(done: bool) -> (str, str) {
+    if done { ("✓ Reviewed", "Mark this file unreviewed everywhere (V)") } else { ("Reviewed", "Mark this file reviewed everywhere (V)") }
+}
+
+/// Under the excerpt of a hunk whose text is not here.
+pub fn no_text(r: helm.review.Review, id: str) -> str { if r.loading.contains(id) { "Loading the hunk…" } else { "This hunk is not in the branch any more." } }
+
+/// `Part.More`
+pub fn more_lines(n: u64) -> str { "$n more lines not drawn." }
+
+/// Under picked lines: the button that comments on them, and a hint.
+pub fn selection(r: helm.review.Review) -> (str, str) {
+    let what = if r.picked_anchor() is .Some(a) { helm.review.lines.label(a) ?? "" } else { "" }
+    ("Comment on $what", if r.selection is .Some(s) && s.from == s.to { "Click another line to pick a range." } else { "" })
+}
+
+// ---------------------------------------------------------------- comments
+
+@derive(Eq, Show) pub struct CommentHead {
+    /// "Draft", "Sent" or "Asked".
+    pub badge: str
+    /// Where it is: "on v1 · a.ts", "lines 3–5".
+    pub place: Vec<str> = []
+    /// Drafts can be edited (on the latest version) and deleted; sent ones fold to one line.
+    pub edit: bool = false
+    pub delete: bool = false
+    /// Folded to one line: its first line, and "2 replies".
+    pub folded: Option<(str, str)> = .None
+}
+
+pub fn comment_head(r: helm.review.Review, c: helm.protocol.ReviewComment) -> CommentHead {
+    let sent = c.sent_at.is_some()
+    let out = CommentHead { badge: if c.asked { "Asked" } else if sent { "Sent" } else { "Draft" }, edit: !sent && r.older().is_none(), delete: !sent }
+    // A folded conversation is one line, unless its follow-up field is open.
+    let folded = sent && c.collapsed && !(r.follow_up is .Some(f) && f.id == c.id)
+    if r.earlier(c) {
+        let v = version(r, c.guide_head, "earlier version")
+        out.place.push(if folded { v } else if c.anchor.hunk_id is .Some(h) { "on $v · ${helm.review.path_of(h)}" } else { "on $v" })
+    }
+    if helm.review.lines.label(c.anchor) is .Some(l) { out.place.push(l) }
+    if folded {
+        let lines = [l.trim() for l in c.text.lines() if !l.trim().is_empty()]
+        let n = c.replies.len()
+        out.folded = .Some((lines.get_cloned(0) ?? "", if n == 0 && c.asked { "no answer yet" } else if n == 1 { "1 reply" } else { "$n replies" }))
+    }
+    out
+}
+
+fn version(r: helm.review.Review, head: Option<str>, unknown: str) -> str {
+    let label: Option<str> = if head is .Some(h) { r.version_label(h) } else { .None }
+    label ?? unknown.clone()
+}
+
+/// Who wrote a turn after a sent comment: "b-3 replied", "You followed up · on v1". The user's are plain
+/// text, the thread's markdown.
+pub fn reply_head(r: helm.review.Review, reply: helm.protocol.ReviewCommentReply) -> str {
+    let author = reply.author ?? ""
+    // The thread that answered, by id (older files have no author).
+    let who = if author == helm.review.REPLY_USER { "You followed up" } else if author.is_empty() { "Thread replied" } else { "$author replied" }
+    // A turn from another version than the one on screen says which.
+    if reply.guide_head is .Some(h) && r.guide().head != h { "$who · on ${version(r, reply.guide_head, "an earlier version")}" } else { who }
+}
+
+/// Under a sent comment's conversation.
+@derive(Eq, Show) pub enum Foot { None, Waiting(str), Field, Closed(str), FollowUp }
+
+pub fn foot(r: helm.review.Review, c: helm.protocol.ReviewComment) -> Foot {
+    if c.sent_at.is_none() || c.replies.is_empty() && !c.asked { return .None }
+    let (open, sending) = if r.follow_up is .Some(f) && f.id == c.id { (true, f.sending) } else { (false, false) }
+    if helm.review.awaiting_reply(c) && (!open || sending) {
+        return .Waiting(r.thread_closed.clone() ?? (if c.replies.is_empty() { "Asked · waiting for an answer" } else { "The thread is replying…" }))
+    }
+    if open { return .Field }
+    if r.thread_closed is .Some(why) { .Closed(why.clone()) } else { .FollowUp }
+}
+
+/// Where the comment being written points.
+pub fn composer_place(a: helm.protocol.ReviewAnchor) -> str {
+    if a.hunk_id.is_none() { return "On this group" }
+    if helm.review.lines.label(a) is .Some(l) { "On $l" } else { "On this hunk" }
+}
+
+// ---------------------------------------------------------------- the footer
+
+@derive(Eq, Show) pub struct Footer {
+    /// An older version is read-only: why, and its "Go to latest (v2)".
+    pub older: Option<(str, str)> = .None
+    /// The general comment's field shows.
+    pub summary: bool = false
+    /// "2 draft comments" and "Send 2 comments".
+    pub send: Option<(str, str)> = .None
+    /// The soft gate's warning.
+    pub gate: Option<str> = .None
+    /// What the verdict answers, or what it was.
+    pub about: str = ""
+    /// Decided: no more buttons.
+    pub approved: bool = false
+    /// "Approve"; `anyway` is a warning's.
+    pub approve: str = ""
+    pub anyway: bool = false
+    /// "Request changes (2)" and its hover.
+    pub changes: Option<(str, str)> = .None
+}
+
+pub fn footer(r: helm.review.Review, agents: Vec<helm.protocol.AgentDigest>) -> Footer {
+    let (drafts, sends) = (r.drafts().len(), r.send_count())
+    if r.older() is .Some(v) {
+        let text = "Viewing v${v.0} — comments and verdicts apply to the latest version."
+        if drafts > 0 { text.push(" ${helm.text.count(drafts, "draft comment")} to send there.") }
+        return Footer { older: .Some((text, "Go to latest (v${v.1})")) }
+    }
+    let verdict: Option<helm.protocol.ReviewVerdict> = if r.got is .Some(g) { g.state.verdict.clone() } else { .None }
+    // Approved is final; after Request changes the review goes on (more comments, more requests).
+    if verdict is .Some(v) && v.kind == "approved" {
+        return Footer { approved: true, about: "${if v.overrode { "Approved anyway" } else { "Approved" }} ${day(v.at)}".trim() }
+    }
+    let requested = verdict.filter { v => v.kind == "changes_requested" }
+    let item = r.verdict_item(agents)
+    let out = Footer { summary: true, anyway: r.gate.is_some() }
+    if sends > 0 {
+        out.send = .Some((helm.text.count(sends, "draft comment"), if drafts == 0 { "Send comment" } else { "Send ${helm.text.count(sends, "comment")}" }))
+    }
+    if r.gate is .Some(ids) {
+        let names = [section_title(r, .Group(id.clone())) for id in ids]
+        out.gate = .Some("${names.len()} high-risk group${plural(names.len())} not reviewed: ${std.text.join(names, ", ")}. Approve anyway, or review first.")
+    }
+    out.about = if item is .Some(i) {
+        "Answers ${i.0}: ${helm.plain(i.1.text)}"
+    } else if requested is .Some(v) {
+        "Changes requested ${day(v.at)}; more comments go to the thread.".replace(" ;", ";")
+    } else {
+        "No open question from the agent; the verdict goes to the thread."
+    }
+    out.approve = if r.busy { "Sending…" } else if out.anyway { "Approve anyway" } else { "Approve" }
+    // Changes already requested with no question open and nothing new to send: asking again would say
+    // nothing new; more comments go through "Send".
+    if item.is_some() || requested.is_none() || drafts > 0 {
+        let help = if item.is_some() {
+            "Send the drafts to the thread and answer the agent: changes requested"
+        } else {
+            "Send the drafts and the verdict to the thread (no open question from the agent)"
+        }
+        out.changes = .Some((if drafts > 0 { "Request changes ($drafts)" } else { "Request changes" }, help))
+    }
+    out
+}
+
+/// What a verdict did.
+pub fn verdict(kind: str, res: helm.protocol.ReviewSetStateResult) -> str {
+    let approved = kind == "approved"
+    let out = if approved { "Approved." } else { "Changes requested." }
+    if res.sent is .Some(s) { out.push(" ${helm.text.count(s.count.to_u64(), "comment")} sent to the thread.") }
+    if res.answered.is_some() {
+        out.push(if approved { " The agent has your answer and merges next." } else { " The agent has your answer." })
+    } else if res.notified.is_some() {
+        out.push(" No open question from the agent, so the thread has it.")
+    } else if res.sent.is_none() { out.push(" The verdict is recorded.") }
+    out
+}

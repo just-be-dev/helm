@@ -1,0 +1,21 @@
+namespace helm.doc_images_tests
+
+test "finds image sources once in order, none in code" {
+    let src = "![Before](helm://artifact/helm/before)\n\n[Open image](helm://artifact/helm/before)\n![a](shots/a.png \"A\") and ![b](<shots/b c.png>) ![Before again](helm://artifact/helm/before)\n[not ![an image]\n](x.png) ![](helm://artifact/helm/after?v=2) `![c](c.png)`"
+    assert helm.doc_images.image_srcs(src) == ["helm://artifact/helm/before", "shots/a.png", "shots/b c.png", "helm://artifact/helm/after?v=2"]
+    assert helm.doc_images.image_srcs("[link](helm://artifact/helm/x) and `![code]` text").is_empty()
+}
+
+test "only artifacts and relative paths are looked up, and only pictures shown" {
+    let (d, doc) = (helm.doc_images.DocImages {}, helm.links.Artifact { agent_id: "b", id: "plan" })
+    let asked = d.load(doc, "![w](https://x.dev/a.png) ![s](shots/a.png) ![p](helm://artifact/b/page) ![n](notes.md)")
+    assert [src.clone() for (src, _) in asked] == ["shots/a.png", "helm://artifact/b/page", "notes.md"]
+    assert asked[0].1.method == "artifact.resolveLink" && asked[1].1.method == "artifact.get"
+    assert d.missing("shots/a.png", "A shot", .None) == "Loading A shot…"
+    d.answered("shots/a.png", .Ok(r#"{"path":"/w/a.png","kind":"file"}"#))
+    d.answered("helm://artifact/b/page", .Ok(r#"{"version":{"kind":"html"},"path":"/d/p.html"}"#))
+    d.answered("notes.md", .Ok(r#"{"path":"/w/notes.md","kind":"file"}"#))
+    assert d.loading.is_empty() && d.files.len() == 1 && d.files.lookup("shots/a.png") == .Some("/w/a.png")
+    let cases: Vec<(str, Option<str>, str)> = [("A", .None, "A"), (" ", .None, "Image"), ("A", .Some("too large"), "A: too large"), ("", .Some("too large"), "too large")]
+    for (alt, why, want) in cases { assert d.missing("notes.md", alt, why) == want }
+}

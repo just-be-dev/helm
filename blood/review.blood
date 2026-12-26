@@ -1,0 +1,1072 @@
+/// Guided review: a thread's branch, step by step, in the artifact panel's place (the guided review
+/// design, "App UI").
+///
+/// helmd serves the guide (`review.get`): the author thread's groups in review order with risk and why,
+/// the mechanical sections, an overview, the checks it ran; or helmd's flat guide when the thread wrote
+/// none. The diff is never in the guide: the panel asks for the hunks of the group on screen
+/// (`review.get` with `hunks`), so a 300-file branch costs one group at a time.
+///
+/// - **Rail**: the overview first, then the groups (risk dot, hunk count, a check when reviewed), then
+///   the mechanical sections. "Hide mechanical" and "Hide reviewed" thin it.
+/// - **Stepping**: `J` (or Next) goes to the next section, `K` back, `R` marks the group reviewed (and
+///   all its files) and goes on, `Shift-R` unmarks it. Marks persist in helmd (`review.setState`).
+/// - **Files**: a file's "Reviewed" (or `V`, the topmost card's file) marks its hunks in every group and
+///   collapses its cards; a group whose files are all reviewed counts as reviewed. Hunk marks are
+///   content-addressed, so a file a new version changed comes back unreviewed.
+/// - **Mechanical** sections show their reason and the spot-check sample; "Show all N hunks" behind a
+///   click.
+/// - **Comments** on a group, a hunk, or a line range (click a line, then another to extend, or drag):
+///   drafts kept by helmd, "Send n comments" sends them to the crew thread as one message
+///   (`artifact.sendComments` with `review: true`).
+/// - **Verdict** (pinned): Approve and Request changes answer the agent's needs-you item
+///   (`review.setState` `verdict`); the agent merges after an Approve. Soft gate: while a high-risk group
+///   is unreviewed, Approve warns first and a second click approves anyway. Request changes leaves the
+///   review where it is: the header reads "Changes requested · <thread> working…" and the reader goes on.
+/// - **Versions**: every guide the thread publishes is a version (helmd keeps them all). The panel stays
+///   on the version it shows (`Review.head`, sent as `head` with every call) and, when a new one lands,
+///   says "New version available" instead of moving; loading it keeps the reader's place (the section
+///   sharing the most hunks) and the marks helmd carries over. Comments written on another version are
+///   listed on the overview, marked with their version. An older version is read-only (`Review.older`):
+///   no new comments or edits, no Send, no verdict. A draft written on an older version stays a draft and
+///   is sent from the latest (helmd quotes the code as that version had it).
+/// - **No open question** (the item was answered by an earlier verdict, or never existed): the verdict
+///   names no item and helmd sends it, with the drafts, to the crew thread.
+///
+/// The calls to helmd wait in the review (`take_calls`); `answered` takes each one's reply.
+///
+/// Ported from `app/src/review.rs`, `review/jump.rs` and `review/gallery.rs`: the state here, what the
+/// panel says in `helm.review.say`, which cards are built in `helm.review.rows`, a card's lines in
+/// `helm.review.lines` and their colours in `helm.review.paint`. Still there: drawing them, reading the
+/// gallery's images, and find's going to a match in the overview.
+namespace helm.review
+
+pub const LINK_PREFIX: str = "helm://review/"
+/// `ReviewCommentReply.author` of the user's follow-ups (helmd's `REVIEW_REPLY_USER`).
+pub const REPLY_USER: str = "user"
+/// How long the lines a jump landed on stay lit.
+pub const FLASH_MS: i64 = 1600
+
+/// `helm://review/<threadId>`: the thread whose review it opens.
+pub fn parse_link(link: str) -> Option<str> {
+    let id = (try std.text.strip_prefix(link.trim(), LINK_PREFIX)).ok()?
+    let odd = std.text.find_byte_from(id, 0) { b => !(std.text.is_ascii_alnum(b) || b is '-' | '_' | '.') }
+    if id.is_empty() || id.len() > 128 || odd.is_some() { .None } else { .Some(id) }
+}
+
+// ---------------------------------------------------------------- state
+
+/// A press on a diff line, followed while the button is held: where it started and whether the pointer
+/// has reached another line (then it is a range pick, else a click).
+@derive(Eq, Show) pub struct LineDrag { pub hunk: str, pub start: u64, pub moved: bool = false }
+
+/// The comment being written: where it points, and (editing a draft) which one.
+@derive(Eq, Show) pub struct Composer {
+    pub anchor: helm.protocol.ReviewAnchor
+    pub text: str = ""
+    pub editing: Option<str> = .None
+    /// "Ask" in flight (`review.ask`): the composer waits, then closes on success.
+    pub asking: bool = false
+    /// Why the last Ask failed (shown in the composer; the text stays).
+    pub error: Option<str> = .None
+}
+
+/// The user's follow-up on a sent comment the thread answered, written in its card.
+@derive(Eq, Show) pub struct FollowUp {
+    /// The comment's id.
+    pub id: str
+    pub text: str = ""
+    pub sending: bool = false
+    /// Why the last send failed (shown in the card; the text stays).
+    pub error: Option<str> = .None
+}
+
+/// What the last verdict or send did, shown above the verdict bar.
+@derive(Eq, Show) pub struct Outcome { pub ok: bool, pub text: str }
+
+/// Where the hunk list is asked to scroll: a hunk's card, or a line in it.
+@derive(Eq, Show) pub struct ScrollTo { pub hunk: str, pub line: Option<u64> = .None }
+
+/// The lines a jump landed on, lit until `due` (set by the first `poll` that sees them).
+@derive(Eq, Show) pub struct Flash { pub lines: helm.review.lines.Range, pub due: Option<i64> = .None }
+
+/// What a call was made for: what `answered` does with its reply.
+@derive(Eq, Show) pub enum For {
+    /// The version asked for (none: the newest) in place of the one on screen.
+    Show(Option<str>)
+    /// Whether there is a newer version, to offer it.
+    Newer
+    Hunks(Vec<str>)
+    State
+    SetState
+    /// The general comment, before the drafts are sent (`then_send`) or by itself.
+    Summary { then_send: bool }
+    /// The question of the comment with this id.
+    Ask(str)
+    /// The follow-up on this comment, as it was before.
+    FollowUp(helm.protocol.ReviewComment)
+    /// The drafts, with the general comment or without one.
+    Send { general: bool }
+    Verdict(str)
+    AskGuide
+}
+
+pub struct Call { pub request: helm.request.Request, pub why: For }
+
+pub struct Review {
+    pub thread_id: str
+    /// The needs-you item the verdict answers when opened from one (else helmd finds it).
+    pub item_id: Option<str> = .None
+    pub got: Option<helm.protocol.ReviewGetResult> = .None
+    /// Why nothing is shown.
+    pub error: Option<str> = .None
+    /// Hunk text by id, loaded per section.
+    pub hunks: Map<str, helm.protocol.ReviewHunkText> = Map.new()
+    pub loading: Set<str> = []
+    pub step: helm.review.find.Step = .Overview
+    pub hide_mechanical: bool = false
+    pub hide_reviewed: bool = false
+    /// Mechanical sections opened with "Show all".
+    pub show_all: Set<str> = []
+    /// Reviewed files opened again (their cards otherwise collapse to the file row).
+    pub expanded: Set<str> = []
+    pub selection: Option<helm.review.lines.Range> = .None
+    /// A line drag in progress.
+    pub drag: Option<LineDrag> = .None
+    pub composer: Option<Composer> = .None
+    /// The footer's general comment on the whole review (`ReviewState.summary`, a draft helmd keeps):
+    /// saved when it changed and the reader moves on, sends, gives a verdict or closes.
+    pub summary: str = ""
+    /// `summary` was edited since it was last saved.
+    pub summary_dirty: bool = false
+    /// The caret is in the general comment.
+    pub summary_focused: bool = false
+    pub follow_up: Option<FollowUp> = .None
+    /// The thread is archived or gone (from the agent's thread list, or helmd refused a follow-up): the
+    /// cards say so instead of offering "Follow up".
+    pub thread_closed: Option<str> = .None
+    /// Approve was held back: the unreviewed high-risk groups; the next Approve overrides.
+    pub gate: Option<Vec<str>> = .None
+    /// A verdict or send in flight.
+    pub busy: bool = false
+    pub outcome: Option<Outcome> = .None
+    /// Expanded to the whole window: how a review opens; ⇧⌘F or the header's button docks it in the side
+    /// panel and back.
+    pub full: bool = false
+    /// The version on screen (its guide's head), sent as `head` with every call; none until an author
+    /// guide is shown (helmd's flat guide, or a stale one, follows the branch).
+    pub head: Option<str> = .None
+    /// A newer version than the one on screen, offered and never shown by itself.
+    pub newer: Option<helm.protocol.ReviewGetResult> = .None
+    /// The topmost hunk on screen (`V` marks its file), as the hunk list reports it.
+    pub top_hunk: Option<str> = .None
+    /// A jump waiting for its hunk's text.
+    pub jump: Option<helm.protocol.ReviewSymbolRef> = .None
+    /// The lines a jump landed on, lit briefly.
+    pub flash: Option<Flash> = .None
+    /// Where the hunk list should scroll to; the view takes it.
+    pub scroll_to: Option<ScrollTo> = .None
+    /// Lookups over the skeleton and the reviewed marks, made again when either changes.
+    pub index: helm.review.index.Index = helm.review.index.Index {}
+    /// The hunks painted so far.
+    pub painted: Map<str, helm.review.paint.HunkPaint> = Map.new()
+    calls: Vec<Call> = []
+    /// Comments made here, for their ids.
+    made: u64 = 0
+}
+
+/// The calls made since the last time, to send in order. Also after `close`, before the review goes.
+pub fn Review.take_calls(mut r: Review) -> Vec<Call> { std.mem.take(mut r.calls) }
+
+pub fn Review.guide(r: Review) -> helm.protocol.ReviewGuide { if r.got is .Some(g) { g.guide.clone() } else { helm.protocol.ReviewGuide {} } }
+
+pub fn Review.group(r: Review, id: str) -> Option<helm.protocol.ReviewGroup> {
+    if r.got is .Some(g) { g.guide.groups.find { x => x.id == id } } else { .None }
+}
+
+pub fn Review.mechanical(r: Review, id: str) -> Option<helm.protocol.ReviewMechanicalGroup> {
+    if r.got is .Some(g) { g.guide.mechanical.find { x => x.id == id } } else { .None }
+}
+
+fn Review.reindex(mut r: Review) { r.index = if r.got is .Some(g) { helm.review.index.Index.of(g) } else { helm.review.index.Index {} } }
+
+// ---------------------------------------------------------------- sections and files
+
+/// The id of a group or mechanical section; none for the overview.
+pub fn section_id(step: helm.review.find.Step) -> Option<str> {
+    match step { .Overview => .None, .Group(id) | .Mechanical(id) => .Some(id.clone()) }
+}
+
+/// A group or mechanical section is reviewed when marked so, or when every file it touches is.
+pub fn Review.reviewed(r: Review, section: str) -> bool {
+    r.marked(section) || r.index.section_done(section)
+}
+
+/// Every hunk id of a group or mechanical section.
+pub fn Review.section_hunks(r: Review, id: str) -> Vec<str> {
+    if r.group(id) is .Some(x) { return [h.id.clone() for h in x.hunks] }
+    if r.mechanical(id) is .Some(m) { m.hunks.clone() } else { [] }
+}
+
+/// The file paths a group or mechanical section touches, in order, once each.
+pub fn Review.section_files(r: Review, id: str) -> Vec<str> {
+    let paths: Set<str> = []
+    for h in r.section_hunks(id) { if r.hunk_path(h) is .Some(p) { paths.insert(p.clone()) } }
+    paths.items()
+}
+
+/// A hunk's stats and excerpt from the skeleton.
+pub fn Review.skeleton_hunk(r: Review, id: str) -> Option<view helm.protocol.ReviewHunk> {
+    let (file, hunk) = r.index.place(id)?
+    if r.got is .Some(g) { .Some(g.skeleton.files[file].hunks[hunk]) } else { .None }
+}
+
+/// A hunk's file path.
+pub fn Review.hunk_path(r: Review, id: str) -> Option<str> {
+    if r.skeleton_hunk(id) is .Some(h) { return .Some(h.path.clone()) }
+    if r.hunks.get_view(id) is .Some(h) { .Some(h.path.clone()) } else { .None }
+}
+
+/// The path a hunk id names, for one the review does not know.
+pub fn path_of(id: str) -> str { id.split("#")[0].clone() }
+
+/// A file is reviewed when all its hunks are (hunk marks are content-addressed, so a file a newer version
+/// changed comes back unreviewed and an unchanged one stays reviewed).
+pub fn Review.file_reviewed(r: Review, path: str) -> bool { r.index.reviewed.contains(path) }
+
+/// Whether a hunk's card is folded to its head: its file is reviewed and was not opened again.
+pub fn Review.folded(r: Review, id: str) -> bool { r.hunk_path(id) is .Some(p) && r.file_reviewed(p) && !r.expanded.contains(p) }
+
+/// "Expand" or "Collapse" on a reviewed file.
+pub fn Review.toggle_expanded(mut r: Review, path: str) { if !r.expanded.remove(path) { let _ = r.expanded.insert(path.clone()) } }
+
+/// High-risk groups not marked reviewed: what the soft gate warns about.
+pub fn Review.unreviewed_high_risk(r: Review) -> Vec<str> {
+    if r.got is .Some(g) { [x.id.clone() for x in g.guide.groups if x.risk == "high" && !r.reviewed(x.id)] } else { [] }
+}
+
+/// The sections in rail order, without the hidden ones (the one on screen always stays).
+pub fn Review.steps(r: Review) -> Vec<helm.review.find.Step> {
+    let out: Vec<helm.review.find.Step> = [.Overview]
+    let .Some(g) = r.got else { return out }
+    for x in g.guide.groups {
+        let step: helm.review.find.Step = .Group(x.id.clone())
+        if r.step == step || !(r.hide_reviewed && r.reviewed(x.id)) { out.push(step) }
+    }
+    for m in g.guide.mechanical {
+        let step: helm.review.find.Step = .Mechanical(m.id.clone())
+        if r.step == step || !r.hide_mechanical && !(r.hide_reviewed && r.reviewed(m.id)) { out.push(step) }
+    }
+    out
+}
+
+/// The section after the one on screen (`forward`) or before it.
+pub fn Review.neighbour(r: Review, forward: bool) -> Option<helm.review.find.Step> {
+    let steps = r.steps()
+    let i = steps.find_index({ s => s == r.step }) ?? 0
+    if forward { steps.get_cloned(i + 1) } else if i > 0 { steps.get_cloned(i - 1) } else { .None }
+}
+
+/// Hunk ids a section draws: a group's, a mechanical section's sample (all, capped, after "Show all").
+pub fn Review.section_shown(r: Review, step: helm.review.find.Step) -> Vec<str> {
+    match step {
+        .Overview => []
+        .Group(id) => r.section_hunks(id)
+        .Mechanical(id) => {
+            let .Some(m) = r.mechanical(id) else { return [] }
+            if r.show_all.contains(id) { return [m.hunks[i].clone() for i in 0..std.num.min(m.hunks.len(), helm.review.find.MECHANICAL_SHOWN)] }
+            if m.sample.is_empty() { [m.hunks[i].clone() for i in 0..std.num.min(m.hunks.len(), 1)] } else { m.sample.clone() }
+        }
+    }
+}
+
+/// The hunk cards drawn: the section's, less those of reviewed files when "Hide reviewed" is on (a
+/// reviewed file opened again stays).
+pub fn Review.cards(r: Review) -> Vec<str> { [h.clone() for h in r.section_shown(r.step) if !(r.hide_reviewed && r.folded(h))] }
+
+// ---------------------------------------------------------------- versions
+
+/// Written on another version than the one on screen.
+pub fn Review.earlier(r: Review, c: helm.protocol.ReviewComment) -> bool { c.guide_head is .Some(h) && r.got is .Some(g) && g.guide.head != h }
+
+/// "v2" for a guide head, when it is a version.
+pub fn Review.version_label(r: Review, head: str) -> Option<str> {
+    let .Some(g) = r.got else { return .None }
+    for v in g.versions { if v.head == head { return .Some("v${v.revision}") } }
+    .None
+}
+
+/// The version on screen when it is not the latest: the revisions on screen and latest. An older version
+/// is read-only: no new comments or edits, no verdict (they apply to the latest).
+pub fn Review.older(r: Review) -> Option<(u32, u32)> {
+    let .Some(g) = r.got else { return .None }
+    if g.guide.source != "author" { return .None }
+    let i = g.versions.find_index({ v => v.head == g.guide.head })?
+    let on = g.versions[i].revision
+    if r.newer is .Some(n) {
+        let last = n.versions.len()
+        return .Some((on, std.num.max(n.guide.revision ?? (if last > 0 { n.versions[last - 1].revision } else { 0 }), on + 1)))
+    }
+    if i + 1 < g.versions.len() { .Some((on, g.versions[g.versions.len() - 1].revision)) } else { .None }
+}
+
+/// Changes were requested on the version on screen and no newer one is here yet.
+pub fn Review.awaiting_changes(r: Review) -> bool {
+    r.newer is .None && r.got is .Some(g) && g.state.verdict is .Some(v) && v.kind == "changes_requested" && (v.guide_head ?? g.guide.head) == g.guide.head
+}
+
+/// Where the reader lands in a newly loaded version: the section sharing the most of the hunks they were
+/// on, else one touching the same files, else the same id.
+fn Review.place_for(r: Review, old: helm.review.find.Step, hunks: Vec<str>) -> helm.review.find.Step {
+    if old is .Overview { return .Overview }
+    let g = r.guide()
+    let sections: Vec<(helm.review.find.Step, Vec<str>)> = [(.Group(x.id.clone()), [h.id.clone() for h in x.hunks]) for x in g.groups]
+    for m in g.mechanical { sections.push((.Mechanical(m.id.clone()), m.hunks.clone())) }
+    let (had, files): (Set<str>, Set<str>) = ([], [])
+    for h in hunks { had.insert(h.clone()); files.insert(path_of(h)) }
+    let (most, best, by_file): (u64, helm.review.find.Step, bool) = (0, old.clone(), false)
+    for (step, ids) in sections {
+        let shared = ids.count { h => had.contains(h) }
+        if shared > most { most = shared; best = step.clone() }
+        if most == 0 && !by_file && ids.any({ h => files.contains(path_of(h)) }) { by_file = true; best = step.clone() }
+    }
+    best
+}
+
+// ---------------------------------------------------------------- calls
+
+/// The params of every `review.*` call; what is empty is left out.
+@derive(std.Json) struct Params {
+    @std.Json(rename_all: "camelCase") thread_id: str
+    @std.Json(omit_empty: true) head: Option<str> = .None
+    @std.Json(omit_empty: true) hunks: Vec<str> = []
+    @std.Json(omit_empty: true) reviewed: Option<Marks> = .None
+    @std.Json(omit_empty: true) unreviewed: Option<Marks> = .None
+    @std.Json(omit_empty: true) summary: Option<str> = .None
+    @std.Json(omit_empty: true) comment: Option<CommentOut> = .None
+    @std.Json(omit_empty: true) comment_id: str = ""
+    @std.Json(omit_empty: true) text: str = ""
+    @std.Json(omit_empty: true) guide_head: Option<str> = .None
+    @std.Json(omit_empty: true) collapse: Option<Collapse> = .None
+    @std.Json(omit_empty: true) delete_comment: str = ""
+    @std.Json(omit_empty: true) verdict: str = ""
+    @std.Json(rename: "override", omit_empty: true) overrides: Option<bool> = .None
+    @std.Json(omit_empty: true) item_id: Option<str> = .None
+}
+@derive(std.Json) struct Marks { groups: Vec<str>, hunks: Vec<str> }
+@derive(std.Json) struct CommentOut { id: str, anchor: AnchorOut, text: str }
+@derive(std.Json) struct Collapse { @std.Json(rename: "commentId") id: str, collapsed: bool }
+@derive(std.Json) struct AnchorOut {
+    @std.Json(rename_all: "camelCase", omit_empty: true) group_id: Option<str> = .None
+    @std.Json(omit_empty: true) hunk_id: Option<str> = .None
+    @std.Json(omit_empty: true) start_line: Option<u32> = .None
+    @std.Json(omit_empty: true) end_line: Option<u32> = .None
+    @std.Json(omit_empty: true) side: Option<str> = .None
+}
+
+fn comment_out(id: str, a: helm.protocol.ReviewAnchor, text: str) -> CommentOut {
+    CommentOut {
+        id: id.clone(), text: text.clone()
+        anchor: AnchorOut { group_id: a.group_id.clone(), hunk_id: a.hunk_id.clone(), start_line: a.start_line, end_line: a.end_line, side: a.side.clone() }
+    }
+}
+
+/// Params about the version on screen.
+fn Review.params(r: Review) -> Params { Params { thread_id: r.thread_id.clone(), head: r.head.clone() } }
+
+fn Review.call(mut r: Review, method: str, params: Params, move why: For) { r.calls.push(Call { request: helm.call.of(method, params), why }) }
+
+/// The reply of a call, once. Replies for a review that was closed or replaced are the owner's to drop.
+pub fn Review.answered(mut r: Review, why: For, reply: Result<str, helm.request.Failure>) {
+    let json = match reply { .Ok(text) => text.clone(), .Err(e) => { r.failed(why, e.message); return } }
+    match why {
+        .Show(asked) => r.show(std.json.decode<helm.protocol.ReviewGetResult>(json) ?? helm.protocol.ReviewGetResult {}, asked)
+        .Newer => r.offer(std.json.decode<helm.protocol.ReviewGetResult>(json) ?? helm.protocol.ReviewGetResult {})
+        .Hunks(want) => {
+            for h in want { r.loading.remove(h) }
+            let got = std.json.decode<helm.protocol.ReviewGetResult>(json) ?? helm.protocol.ReviewGetResult {}
+            for h in move got.hunks {
+                r.painted.remove(h.id)
+                r.hunks.insert(h.id.clone(), h)
+            }
+            r.land()
+        }
+        .State => { if (try std.json.decode<helm.protocol.ReviewStateResult>(json)) is .Ok(x) { r.set_state(x.state) } }
+        .SetState => { let _ = r.state_set(json) }
+        .Summary { then_send } => {
+            r.busy = false
+            r.state_set(json)
+            if then_send { r.send_drafts() }
+        }
+        .Ask(id) => r.asked(id, json)
+        .FollowUp(before) => {
+            let res = std.json.decode<helm.protocol.ReviewFollowUpResult>(json) ?? helm.protocol.ReviewFollowUpResult {}
+            if res.comment.id == before.id { r.put_comment(res.comment, false) }
+            if r.follow_up is .Some(f) && f.id == before.id { r.follow_up = .None }
+        }
+        .Send { general } => r.sent(json, general)
+        .Verdict(kind) => {
+            r.busy = false
+            let res = r.state_set(json)
+            r.summary_focused = false
+            r.sync_summary()
+            if res.gate is .Some(gate) { r.gate = .Some(gate.unreviewed_high_risk.clone()); return }
+            r.gate = .None
+            r.outcome = .Some(Outcome { ok: true, text: helm.review.say.verdict(kind, res) })
+            // Approved: done, the outcome reads in the panel beside the feed. Changes requested: the work
+            // starts in the background and the reader stays put.
+            if kind == "approved" { r.full = false }
+        }
+        .AskGuide => r.outcome = .Some(Outcome { ok: true, text: "Asked the thread for a review guide." })
+    }
+}
+
+fn Review.failed(mut r: Review, why: For, message: str) {
+    match why {
+        .Show(_) => { if r.got.is_none() { r.error = .Some(message.clone()); return } }
+        .Newer | .State => return
+        .Hunks(want) => { for h in want { r.loading.remove(h) } }
+        .Summary { .. } | .Verdict(_) => {
+            // Its text was not saved.
+            r.busy = false
+            r.summary_dirty = r.got is .Some(g) && r.summary_text() != (g.state.summary ?? "").trim()
+        }
+        .Send { .. } => r.busy = false
+        .Ask(_) => {
+            r.closed_by(message)
+            if r.composer is .Some(c) && c.asking { r.composer = .Some(Composer { asking: false, error: .Some(message.clone()), ..c.clone() }) }
+            return
+        }
+        .FollowUp(before) => {
+            r.closed_by(message)
+            r.put_comment(before, false)
+            if r.follow_up is .Some(f) && f.id == before.id { r.follow_up = .Some(FollowUp { sending: false, error: .Some(message.clone()), ..f.clone() }) }
+            return
+        }
+        .SetState | .AskGuide => {}
+    }
+    r.outcome = .Some(Outcome { ok: false, text: message.clone() })
+}
+
+fn Review.closed_by(mut r: Review, message: str) { if message.contains("archived") { r.thread_closed = .Some(message.clone()) } }
+
+fn Review.set_state(mut r: Review, state: helm.protocol.ReviewState) {
+    let .Some(g) = std.mem.take(mut r.got) else { return }
+    r.got = .Some(helm.protocol.ReviewGetResult { state: state.clone(), ..g })
+    r.reindex()
+    r.sync_summary()
+}
+
+fn Review.state_set(mut r: Review, json: str) -> helm.protocol.ReviewSetStateResult {
+    let res = std.json.decode<helm.protocol.ReviewSetStateResult>(json) ?? helm.protocol.ReviewSetStateResult {}
+    r.set_state(res.state)
+    res
+}
+
+/// Changes the comments of the state on screen.
+fn Review.edit_comments(mut r: Review, edit: (mut Vec<helm.protocol.ReviewComment>) -> ()) {
+    let .Some(g) = std.mem.take(mut r.got) else { return }
+    edit(mut g.state.comments)
+    r.got = .Some(g)
+}
+
+/// Puts `c` in place of the comment with its id, or (`add`) after the others.
+fn Review.put_comment(mut r: Review, c: helm.protocol.ReviewComment, add: bool) {
+    r.edit_comments { mut all =>
+        if all.find_index({ x => x.id == c.id }) is .Some(i) { all[i] = c.clone() } else if add { all.push(c.clone()) }
+    }
+}
+
+// ---------------------------------------------------------------- opening, versions and loading
+
+/// Opens a thread's review. `item_id`: the needs-you item it was opened from, which the verdict answers.
+/// `full`: over the whole window (beside an expanded conversation it opens in the side panel).
+pub fn open(thread_id: str, item_id: Option<str>, full: bool) -> Review {
+    let r = Review { thread_id: thread_id.clone(), item_id: item_id.clone(), full }
+    r.open_version(.None)
+    r
+}
+
+/// The same review opened again.
+pub fn Review.reopen(mut r: Review, item_id: Option<str>, full: bool) {
+    if item_id.is_some() { r.item_id = item_id.clone() }
+    r.full = r.full || full
+}
+
+/// Before the review goes: its general comment is saved.
+pub fn Review.close(mut r: Review) { r.save_summary() }
+
+/// Load a version (`head`; none: the newest) in place of the one on screen.
+pub fn Review.open_version(mut r: Review, head: Option<str>) {
+    let params = Params { thread_id: r.thread_id.clone(), head: head.clone() }
+    r.call("review.get", params, .Show(head.clone()))
+}
+
+/// "Load v2": the newer version offered in the header.
+pub fn Review.load_newer(mut r: Review) {
+    let .Some(n) = r.newer else { return }
+    r.open_version(if n.guide.source == "author" { .Some(n.guide.head.clone()) } else { .None })
+}
+
+/// "Go to latest" from an older version: the newer one offered, else the newest.
+pub fn Review.go_latest(mut r: Review) { if r.newer.is_some() { r.load_newer() } else { r.open_version(.None) } }
+
+fn same_guide(a: helm.protocol.ReviewGetResult, b: helm.protocol.ReviewGetResult) -> bool {
+    a.guide.head == b.guide.head && a.guide.created_at == b.guide.created_at
+}
+
+/// Show a `review.get` result. Another version keeps the reader's place (`place_for`), the composer and
+/// the toggles; the loaded hunk text and a line pick go.
+pub fn Review.show(mut r: Review, move got: helm.protocol.ReviewGetResult, asked: Option<str>) {
+    let same = r.got is .Some(g) && g.head == got.head && same_guide(g, got)
+    let (step, hunks) = (r.step.clone(), r.section_shown(r.step))
+    if !same {
+        r.hunks.clear()
+        r.painted.clear()
+        r.loading.clear()
+        r.top_hunk = .None
+        r.selection = .None
+        r.gate = .None
+        r.jump = .None
+    }
+    r.head = if asked.is_none() && got.guide.source == "author" && got.stale.is_none() { .Some(got.guide.head.clone()) } else { asked.clone() }
+    if r.newer is .Some(n) && same_guide(n, got) { r.newer = .None }
+    r.got = .Some(got)
+    r.reindex()
+    r.error = .None
+    r.sync_summary()
+    if !same { r.step = r.place_for(step, hunks) }
+    // A section this version does not have.
+    if section_id(r.step) is .Some(id) && r.group(id).is_none() && r.mechanical(id).is_none() { r.step = .Overview }
+    r.load_hunks()
+}
+
+/// A guide was published: `got` is the newest version. It is offered, never shown by itself.
+fn Review.offer(mut r: Review, move got: helm.protocol.ReviewGetResult) {
+    let .Some(shown) = std.mem.take(mut r.got) else { r.show(got, .None); return }
+    shown.versions = got.versions.clone()
+    let other = !same_guide(shown, got)
+    r.got = .Some(shown)
+    if got.guide.source == "author" && other { r.newer = .Some(got) }
+}
+
+/// `review.changed`: a guide was published (a new version is offered) or the state changed (marks, drafts,
+/// replies; read for the version on screen).
+pub fn Review.changed(mut r: Review, change: Option<str>) {
+    if change != .Some("state") { r.call("review.get", Params { thread_id: r.thread_id.clone() }, .Newer); return }
+    if !r.busy { r.call("review.state", r.params(), .State) }
+}
+
+/// `review.get` with `hunks`: the text of `want`, kept in the review.
+pub fn Review.load(mut r: Review, want: Vec<str>) {
+    if want.is_empty() { return }
+    for h in want { r.loading.insert(h.clone()) }
+    r.call("review.get", Params { hunks: want.clone(), ..r.params() }, .Hunks(want.clone()))
+}
+
+/// The hunks of the section on screen that are not loaded yet.
+fn Review.load_hunks(mut r: Review) { r.load([h.clone() for h in r.section_shown(r.step) if !r.hunks.contains(h) && !r.loading.contains(h)]) }
+
+/// Opening find: the text of every hunk it searches.
+pub fn Review.load_for_find(mut r: Review) { r.load(helm.review.find.missing(r.guide(), r.hunks, r.loading)) }
+
+/// "Show all n hunks" of a mechanical section.
+pub fn Review.show_all_of(mut r: Review, id: str) {
+    r.show_all.insert(id.clone())
+    r.load_hunks()
+}
+
+/// Paints the loaded hunks among `ids` (those near the viewport) that are not yet.
+pub fn Review.paint(mut r: Review, ids: [str]) {
+    for id in ids {
+        if r.painted.contains(id) { continue }
+        if r.hunks.lookup(id) is .Some(h) { r.painted.insert(id.clone(), helm.review.paint.HunkPaint.of(h)) }
+    }
+}
+
+/// The flat guide's "Ask the thread to write one", and a stale guide's "Ask for an update".
+pub fn Review.ask_guide(mut r: Review) {
+    r.outcome = .None
+    let text = "Please write a review guide for your branch as it is now: call review_skeleton, then review_guide."
+    r.call("thread.send", Params { thread_id: r.thread_id.clone(), text }, .AskGuide)
+}
+
+// ---------------------------------------------------------------- moving
+
+pub fn Review.go(mut r: Review, step: helm.review.find.Step) {
+    r.save_summary()
+    if r.step != step {
+        r.selection = .None
+        if r.composer is .Some(c) && c.text.trim().is_empty() { r.composer = .None }
+    }
+    r.step = step.clone()
+    r.load_hunks()
+}
+
+/// `J` / Next, `K` / Previous.
+pub fn Review.step_by(mut r: Review, forward: bool) { if r.neighbour(forward) is .Some(next) { r.go(next) } }
+
+/// Shows a hunk in its section, wherever that is drawn: its file's card opened, and in a mechanical
+/// section "Show all" on or off, whichever draws it.
+fn Review.reveal(mut r: Review, step: helm.review.find.Step, hunk: str) {
+    if r.step != step { r.go(step) }
+    if r.folded(hunk) && r.hunk_path(hunk) is .Some(p) { r.expanded.insert(p.clone()) }
+    if step is .Mechanical(id) && !r.section_shown(step).contains(hunk) && !r.show_all.remove(id) { r.show_all.insert(id.clone()) }
+    // Its card is there before its text: go to it now, to the line once loaded.
+    r.scroll_to = .Some(ScrollTo { hunk: hunk.clone() })
+}
+
+/// Go to a match of find in a hunk.
+pub fn Review.go_to_match(mut r: Review, spot: helm.review.find.Spot) {
+    r.reveal(helm.review.find.sections(r.guide())[spot.section].0, spot.hunk)
+    r.scroll_to = .Some(ScrollTo { hunk: spot.hunk.clone(), line: .Some(spot.line) })
+}
+
+/// Go to `to` in the diff: its hunk's section, its file's card opened, then its lines, lit (once the
+/// hunk's text is loaded). Nothing when no section holds the hunk.
+pub fn Review.jump_to(mut r: Review, to: helm.protocol.ReviewSymbolRef) {
+    let g = r.guide()
+    let step: helm.review.find.Step = if g.groups.find({ x => x.hunks.any({ h => h.id == to.hunk }) }) is .Some(x) {
+        .Group(x.id.clone())
+    } else if g.mechanical.find({ m => m.hunks.contains(to.hunk) }) is .Some(m) { .Mechanical(m.id.clone()) } else { return }
+    r.reveal(step, to.hunk)
+    r.jump = .Some(to.clone())
+    if !r.hunks.contains(to.hunk) && !r.loading.contains(to.hunk) { r.load([to.hunk.clone()]) }
+    r.land()
+}
+
+/// Go to the hunk of a guide's `[[ref]]` (a link in its prose), when helmd resolved it.
+pub fn Review.jump_to_ref(mut r: Review, name: str) { if r.guide().refs.lookup(name) is .Some(to) { r.jump_to(to) } }
+
+/// Land a pending jump once its hunk's text is here: scroll to its lines and light them.
+fn Review.land(mut r: Review) {
+    let .Some(to) = r.jump.clone() else { return }
+    let .Some(h) = r.hunks.lookup(to.hunk) else { return }
+    let (from, last) = helm.review.lines.target(to, helm.review.lines.diff_lines(h))
+    r.jump = .None
+    r.scroll_to = .Some(ScrollTo { hunk: to.hunk.clone(), line: .Some(from) })
+    r.flash = .Some(Flash { lines: helm.review.lines.Range { hunk: to.hunk.clone(), from, to: last } })
+}
+
+/// The lit lines go out when due. When to look again, while some are lit. `now` in ms.
+pub fn Review.poll(mut r: Review, now: i64) -> Option<i64> {
+    let .Some(f) = r.flash.clone() else { return .None }
+    let due = f.due ?? now + FLASH_MS
+    if now >= due { r.flash = .None; return .None }
+    r.flash = .Some(Flash { due: .Some(due), ..f })
+    .Some(due)
+}
+
+/// `J`, `K`, `R`, `Shift-R` and `V`, when nothing else takes letters. False: the key goes on. `key` as
+/// typed; `plain`: no other modifier is held, no dialog is open and Annotate UI is off.
+pub fn Review.key(mut r: Review, key: str, shift: bool, plain: bool) -> bool {
+    if !plain || r.composer.is_some() || r.summary_focused { return false }
+    let section = section_id(r.step)
+    match std.text.lower(key) {
+        "j" => r.step_by(true)
+        "k" => r.step_by(false)
+        "r" => {
+            if section is .Some(id) { r.mark(id, !shift && key != "R") }
+            if !shift && key != "R" { r.step_by(true) }
+        }
+        "v" => r.toggle_top_file()
+        _ => return false
+    }
+    true
+}
+
+// ---------------------------------------------------------------- marks
+
+/// Mark a group or mechanical section reviewed (or not), with all its files; kept by helmd.
+pub fn Review.mark(mut r: Review, section: str, on: bool) {
+    let hunks: Vec<str> = []
+    for p in r.section_files(section) { hunks.append_move(move r.index.file_hunks(p)) }
+    r.mark_hunks(hunks, .Some(section.clone()), on, false)
+}
+
+/// The rail menu's mark: only the section's own hunks, so a file split with another section counts as
+/// reviewed once both are.
+pub fn Review.mark_section_only(mut r: Review, section: str, on: bool) { r.mark_hunks(r.section_hunks(section), .Some(section.clone()), on, true) }
+
+/// Mark one file reviewed (or not) in every card and group it shows in.
+pub fn Review.mark_file(mut r: Review, path: str, on: bool) { r.mark_hunks(r.index.file_hunks(path), .None, on, false) }
+
+/// `V`: toggle the file of the topmost card on screen.
+pub fn Review.toggle_top_file(mut r: Review) {
+    let shown = r.cards()
+    let id = if r.top_hunk is .Some(top) && shown.contains(top) { top.clone() } else if shown.is_empty() { return } else { shown[0].clone() }
+    if r.hunk_path(id) is .Some(path) { r.mark_file(path, !r.file_reviewed(path)) }
+}
+
+/// Mark hunks and maybe a section; the groups whose derived state changes go along, so helmd's high-risk
+/// gate sees what the rail shows. Unmarking with `section_only` leaves the marks of other sections that
+/// share a file.
+fn Review.mark_hunks(mut r: Review, hunks: Vec<str>, section: Option<str>, on: bool, section_only: bool) {
+    let .Some(g) = std.mem.take(mut r.got) else { return }
+    let named: Set<str> = []
+    for h in hunks { named.insert(h.clone()) }
+    let marked: Set<str> = []
+    for h in g.state.reviewed_hunks { marked.insert(h.clone()) }
+    let changed = if on { [h.clone() for h in named.items_view() if !marked.contains(h)] } else { g.state.reviewed_hunks.filter { h => named.contains(h) } }
+    let marks = Marks { groups: [], hunks: changed }
+    let sections = [x.id.clone() for x in g.guide.groups]
+    for m in g.guide.mechanical { sections.push(m.id.clone()) }
+    if on {
+        g.state.reviewed_hunks.append_cloned(marks.hunks)
+        r.got = .Some(g)
+        r.reindex()
+        // Groups follow their files: all reviewed marks the group.
+        for id in sections { if (section == .Some(id.clone()) || r.index.section_done(id)) && !r.marked(id) { marks.groups.push(id.clone()) } }
+    } else {
+        // One unmarked unmarks it.
+        g.state.reviewed_hunks.retain { h => !named.contains(h) }
+        r.got = .Some(g)
+        r.reindex()
+        for id in r.marked_groups() {
+            if section == .Some(id.clone()) || !section_only && r.section_hunks(id).any({ h => named.contains(h) }) { marks.groups.push(id.clone()) }
+        }
+    }
+    let .Some(g) = std.mem.take(mut r.got) else { return }
+    if on { g.state.reviewed_groups.append_cloned(marks.groups) } else { g.state.reviewed_groups.retain { id => !marks.groups.contains(id) } }
+    r.got = .Some(g)
+    if on && r.gate.is_some() {
+        let left = r.unreviewed_high_risk()
+        r.gate = if left.is_empty() { .None } else { .Some(left) }
+    }
+    if marks.hunks.is_empty() && marks.groups.is_empty() { return }
+    let params = r.params()
+    if on { params.reviewed = .Some(marks) } else { params.unreviewed = .Some(marks) }
+    r.call("review.setState", params, .SetState)
+}
+
+fn Review.marked_groups(r: Review) -> Vec<str> { if r.got is .Some(g) { g.state.reviewed_groups.clone() } else { [] } }
+fn Review.marked(r: Review, id: str) -> bool { r.got is .Some(g) && g.state.reviewed_groups.contains(id) }
+
+// ---------------------------------------------------------------- picking lines
+
+/// A click on a diff line: pick it, or extend a one-line pick in the same hunk to it, or (clicking the
+/// picked line again) drop the pick.
+pub fn Review.pick_line(mut r: Review, hunk: str, i: u64) {
+    r.selection = if r.selection is .Some(sel) && sel.hunk == hunk && sel.from == sel.to {
+        if sel.from == i { .None } else { .Some(helm.review.lines.Range { hunk: hunk.clone(), from: std.num.min(sel.from, i), to: std.num.max(sel.to, i) }) }
+    } else {
+        .Some(helm.review.lines.Range { hunk: hunk.clone(), from: i, to: i })
+    }
+}
+
+/// The pointer went down on a diff line.
+pub fn Review.line_down(mut r: Review, hunk: str, i: u64) { r.drag = .Some(LineDrag { hunk: hunk.clone(), start: i }) }
+
+/// The held pointer is over line `i` of the drag's hunk (the nearest one, outside it): the range from
+/// where it went down is picked.
+pub fn Review.line_drag_to(mut r: Review, i: u64) {
+    let .Some(d) = r.drag.clone() else { return }
+    if i == d.start && !d.moved { return }
+    r.selection = .Some(helm.review.lines.Range { hunk: d.hunk.clone(), from: std.num.min(d.start, i), to: std.num.max(d.start, i) })
+    r.drag = .Some(LineDrag { moved: true, ..d })
+}
+
+/// The pointer was released: a drag opens the composer on its range, a click picks.
+pub fn Review.line_up(mut r: Review) {
+    let .Some(d) = r.drag.take() else { return }
+    if d.moved { r.compose_lines() } else { r.pick_line(d.hunk, d.start) }
+}
+
+// ---------------------------------------------------------------- comments
+
+/// Comments not sent yet, oldest first.
+pub fn Review.drafts(r: Review) -> Vec<helm.protocol.ReviewComment> { if r.got is .Some(g) { g.state.comments.filter { c => c.sent_at is .None } } else { [] } }
+
+/// The comments of the version on screen (and those from before versions) that point where `at` says.
+pub fn Review.comments_on(r: Review, at: helm.protocol.ReviewAnchor -> bool) -> Vec<helm.protocol.ReviewComment> {
+    if r.got is .Some(g) { g.state.comments.filter { c => !r.earlier(c) && at(c.anchor) } } else { [] }
+}
+
+/// The comments listed on the overview: those of other versions.
+pub fn Review.earlier_comments(r: Review) -> Vec<helm.protocol.ReviewComment> { if r.got is .Some(g) { g.state.comments.filter { c => r.earlier(c) } } else { [] } }
+
+/// Whether an anchor is a group itself, or a hunk as a whole.
+pub fn on_group(a: helm.protocol.ReviewAnchor, id: str) -> bool { a.group_id is .Some(g) && g == id && a.hunk_id.is_none() }
+pub fn on_hunk(a: helm.protocol.ReviewAnchor, id: str) -> bool { in_hunk(a, id) && a.start_line.is_none() }
+fn in_hunk(a: helm.protocol.ReviewAnchor, id: str) -> bool { a.hunk_id is .Some(h) && h == id }
+
+/// The composer of a new comment, when it points where `at` says. One that edits a draft is drawn in
+/// place of its card.
+pub fn Review.composer_on(r: Review, at: helm.protocol.ReviewAnchor -> bool) -> bool { r.composer is .Some(c) && c.editing is .None && at(c.anchor) }
+
+/// Start a comment on `anchor` (a group, a hunk, or the picked lines).
+pub fn Review.compose(mut r: Review, anchor: helm.protocol.ReviewAnchor) { if r.older().is_none() { r.composer = .Some(Composer { anchor: anchor.clone() }) } }
+
+/// Comment on the picked lines.
+pub fn Review.compose_lines(mut r: Review) { if r.picked_anchor() is .Some(a) { r.compose(a) } }
+
+pub fn Review.picked_anchor(r: Review) -> Option<helm.protocol.ReviewAnchor> {
+    let .Some(sel) = r.selection else { return .None }
+    let h = r.hunks.lookup(sel.hunk)?
+    .Some(helm.review.lines.anchor(sel.hunk, helm.review.lines.diff_lines(h), sel.from, sel.to))
+}
+
+pub fn Review.comment(r: Review, id: str) -> Option<helm.protocol.ReviewComment> { if r.got is .Some(g) { g.state.comments.find { c => c.id == id } } else { .None } }
+
+pub fn Review.edit_comment(mut r: Review, id: str) {
+    let .Some(c) = r.comment(id) else { return }
+    if r.older().is_none() { r.composer = .Some(Composer { anchor: c.anchor.clone(), text: c.text.clone(), editing: .Some(c.id.clone()) }) }
+}
+
+/// The composer's comment, when it says something and is not on its way: its id, where and what.
+fn Review.composed(mut r: Review, now: i64) -> Option<(str, helm.protocol.ReviewAnchor, str)> {
+    let .Some(c) = r.composer.clone() else { return .None }
+    if c.text.trim().is_empty() || c.asking { return .None }
+    r.made += 1
+    .Some((c.editing ?? helm.request.new_id(now, r.made), c.anchor.clone(), c.text.trim()))
+}
+
+/// The version comments made now belong to.
+fn Review.guide_head(r: Review) -> Option<str> { if r.got is .Some(g) && g.guide.source == "author" { .Some(g.guide.head.clone()) } else { .None } }
+
+/// Save the composer as a draft (new, or the edited one's new text).
+pub fn Review.compose_submit(mut r: Review, now: i64) {
+    let .Some((id, anchor, text)) = r.composed(now) else { return }
+    r.composer = .None
+    r.selection = .None
+    let old = r.comment(id)
+    r.put_comment(if old is .Some(c) { helm.protocol.ReviewComment { text: text.clone(), ..c } } else {
+        helm.protocol.ReviewComment { id: id.clone(), anchor: anchor.clone(), text: text.clone(), created_at: helm.time.format_iso_ms(now), guide_head: r.guide_head() }
+    }, true)
+    r.call("review.setState", Params { comment: .Some(comment_out(id, anchor, text)), ..r.params() }, .SetState)
+}
+
+/// "Ask": send the composer's comment (new, or the draft being edited) to the thread now as a question
+/// (`review.ask`), without a verdict. The composer waits and closes once helmd has it; the card then
+/// shows "asked · waiting for an answer" until the thread replies. A refusal (the thread archived) keeps
+/// the text, with the reason. `thread_state`: the thread's, when its agent's list is loaded.
+pub fn Review.compose_ask(mut r: Review, thread_state: Option<str>, now: i64) {
+    let closed = r.closed(thread_state)
+    let .Some((id, anchor, text)) = r.composed(now) else { return }
+    let .Some(c) = r.composer.take() else { return }
+    r.composer = .Some(Composer { asking: closed.is_none(), error: closed.clone(), ..c })
+    if closed.is_none() { r.call("review.ask", Params { comment: .Some(comment_out(id, anchor, text)), ..r.params() }, .Ask(id)) }
+}
+
+@derive(std.Json) struct AskResult { comment: helm.protocol.ReviewComment = helm.protocol.ReviewComment {} }
+
+fn Review.asked(mut r: Review, id: str, json: str) {
+    let res = std.json.decode<AskResult>(json) ?? AskResult {}
+    if res.comment.id == id { r.put_comment(res.comment, true) }
+    if r.composer is .Some(c) && c.asking { r.composer = .None; r.selection = .None }
+}
+
+/// Whether the user spoke last on a sent comment: a question asked with Ask, or a follow-up, that the
+/// thread has not answered yet.
+pub fn awaiting_reply(c: helm.protocol.ReviewComment) -> bool {
+    if c.sent_at.is_none() { return false }
+    if c.replies.is_empty() { return c.asked }
+    c.replies[c.replies.len() - 1].author == .Some(REPLY_USER)
+}
+
+/// Why follow-ups cannot reach the review's thread, when the agent's thread list says so.
+fn Review.closed(r: Review, thread_state: Option<str>) -> Option<str> {
+    if r.thread_closed.is_some() { return r.thread_closed.clone() }
+    if thread_state == .Some("archived") { .Some("Thread ${r.thread_id} is archived, so nobody would answer a follow-up.") } else { .None }
+}
+
+/// "Follow up" on a comment the thread answered: its field opens in the card, focused.
+pub fn Review.follow_up_start(mut r: Review, id: str, thread_state: Option<str>) {
+    r.thread_closed = r.closed(thread_state)
+    if r.thread_closed.is_some() || r.follow_up is .Some(f) && f.id == id { return }
+    r.follow_up = .Some(FollowUp { id: id.clone() })
+}
+
+/// Send the follow-up (`review.followUp`): it shows in the card at once, the card waits for the thread's
+/// answer, and a refusal (the thread archived) puts the text back with the reason.
+pub fn Review.follow_up_send(mut r: Review, now: i64) {
+    let .Some(f) = r.follow_up.clone() else { return }
+    let .Some(before) = r.comment(f.id) else { return }
+    let (text, guide_head) = (f.text.trim(), r.guide_head())
+    if text.is_empty() || f.sending { return }
+    r.follow_up = .Some(FollowUp { sending: true, error: .None, ..f })
+    let c = before.clone()
+    c.replies.push(helm.protocol.ReviewCommentReply {
+        id: .Some("pending"), author: .Some(REPLY_USER), text: text.clone(), created_at: helm.time.format_iso_ms(now), guide_head: guide_head.clone()
+    })
+    r.put_comment(c, false)
+    r.call("review.followUp", Params { thread_id: r.thread_id.clone(), comment_id: before.id.clone(), text, guide_head }, .FollowUp(before))
+}
+
+/// Fold or unfold a sent comment's conversation; helmd keeps it (`collapse`), and a new reply unfolds it
+/// there.
+pub fn Review.collapse(mut r: Review, id: str, collapsed: bool) {
+    let .Some(c) = r.comment(id) else { return }
+    r.put_comment(helm.protocol.ReviewComment { collapsed, ..c }, false)
+    r.call("review.setState", Params { collapse: .Some(Collapse { id: id.clone(), collapsed }), ..r.params() }, .SetState)
+}
+
+pub fn Review.delete_comment(mut r: Review, id: str) {
+    r.edit_comments { mut all => all.retain { c => c.id != id || c.sent_at.is_some() } }
+    r.call("review.setState", Params { delete_comment: id.clone(), ..r.params() }, .SetState)
+}
+
+// ---------------------------------------------------------------- the general comment, sending, the verdict
+
+/// The general comment as it will be sent.
+pub fn Review.summary_text(r: Review) -> str { r.summary.trim() }
+
+pub fn Review.set_summary(mut r: Review, text: str) {
+    r.summary = text.clone()
+    r.summary_dirty = true
+}
+
+/// Take helmd's draft general comment into the field unless the reader is editing it.
+fn Review.sync_summary(mut r: Review) { if !r.summary_dirty && !r.summary_focused && r.got is .Some(g) { r.summary = g.state.summary.clone() ?? "" } }
+
+/// Save the general comment as a draft when it changed (not on an older version, which is read-only).
+pub fn Review.save_summary(mut r: Review) { let _ = r.save_summary_for(false) }
+
+fn Review.save_summary_for(mut r: Review, then_send: bool) -> bool {
+    if !r.summary_dirty || r.older().is_some() { return false }
+    r.summary_dirty = false
+    r.call("review.setState", Params { summary: .Some(r.summary_text()), ..r.params() }, .Summary { then_send })
+    true
+}
+
+/// What "Send" sends: the line drafts, plus one for a general comment.
+pub fn Review.send_count(r: Review) -> u64 { r.drafts().len() + (if r.summary_text().is_empty() { 0 } else { 1 }) }
+
+/// "Send n comments": the drafts and the general comment to the crew thread, as one message.
+pub fn Review.send_comments(mut r: Review) {
+    if r.busy || r.send_count() == 0 || r.older().is_some() { return }
+    if r.save_summary_for(true) { r.busy = true } else { r.send_drafts() }
+}
+
+@derive(std.Json) struct SendParams { @std.Json(rename: "agentId") agent_id: str, id: str, review: bool }
+@derive(std.Json) struct SendResult { @std.Json(rename: "reviewSent") sent: Vec<helm.protocol.ReviewComment> = [] }
+
+fn Review.send_drafts(mut r: Review) {
+    let .Some(g) = r.got else { return }
+    let general = helm.text.said(g.state.summary).is_some()
+    if r.drafts().is_empty() && !general { return }
+    let request = helm.call.of("artifact.sendComments", SendParams { agent_id: g.agent_id.clone(), id: r.thread_id.clone(), review: true })
+    r.busy = true
+    r.calls.push(Call { request, why: .Send { general } })
+}
+
+fn Review.sent(mut r: Review, json: str, general: bool) {
+    r.busy = false
+    let sent = (std.json.decode<SendResult>(json) ?? SendResult {}).sent
+    r.edit_comments { mut all =>
+        for i in 0..all.len() { if sent.find({ x => x.id == all[i].id }) is .Some(x) { all[i].sent_at = x.sent_at.clone() } }
+    }
+    if general {
+        let .Some(g) = std.mem.take(mut r.got) else { return }
+        g.state.summary = .None
+        r.got = .Some(g)
+        if !r.summary_dirty { r.summary = "" }
+    }
+    r.outcome = .Some(Outcome { ok: true, text: "Sent ${helm.text.count(sent.len() + (if general { 1 } else { 0 }), "comment")} to the thread." })
+}
+
+/// The open needs-you item a verdict on this thread answers, with its agent's name, as helmd picks it:
+/// linked to the review, else about the thread with an "Approve" option.
+pub fn Review.verdict_item(r: Review, agents: Vec<helm.protocol.AgentDigest>) -> Option<(str, helm.protocol.DigestItem)> {
+    let (link, linked, about): (str, Option<(str, helm.protocol.DigestItem)>, Option<(str, helm.protocol.DigestItem)>) = ("$LINK_PREFIX${r.thread_id}", .None, .None)
+    for a in agents {
+        for i in a.digest.needs_you {
+            if i.answer.is_some() || i.command.is_some() { continue }
+            // The item the review was opened from. Once an earlier verdict answered it, it names nothing.
+            if r.item_id is .Some(id) && i.id == id { return .Some((a.name.clone(), i.clone())) }
+            if linked.is_none() && i.link is .Some(l) && l.trim() == link { linked = .Some((a.name.clone(), i.clone())) }
+            if about.is_none() && i.thread_id == .Some(r.thread_id.clone()) && i.options.any({ o => std.text.lower(o.label.trim()).starts_with("approve") }) {
+                about = .Some((a.name.clone(), i.clone()))
+            }
+        }
+    }
+    if linked.is_some() { linked } else { about }
+}
+
+/// Approve: held back once while high-risk groups are unreviewed ("Approve anyway" then).
+pub fn Review.approve(mut r: Review, agents: Vec<helm.protocol.AgentDigest>) {
+    if r.busy { return }
+    let left = r.unreviewed_high_risk()
+    if !left.is_empty() && r.gate.is_none() { r.gate = .Some(left); return }
+    r.give("approved", r.gate.is_some(), agents)
+}
+
+pub fn Review.request_changes(mut r: Review, agents: Vec<helm.protocol.AgentDigest>) { if !r.busy { r.give("changes_requested", false, agents) } }
+
+fn Review.give(mut r: Review, kind: str, overrides: bool, agents: Vec<helm.protocol.AgentDigest>) {
+    if r.got.is_none() || r.older().is_some() { return }
+    r.busy = true
+    r.outcome = .None
+    let params = Params { verdict: kind.clone(), overrides: if overrides { .Some(true) } else { .None }, ..r.params() }
+    // The general comment goes with the verdict as its summary body.
+    if r.summary_dirty { params.summary = .Some(r.summary_text()); r.summary_dirty = false }
+    // Only the open item the footer shows is answered; a closed one is left out, and helmd sends the
+    // verdict to the thread instead.
+    if r.verdict_item(agents) is .Some(found) && r.item_id == .Some(found.1.id.clone()) { params.item_id = r.item_id.clone() }
+    r.call("review.setState", params, .Verdict(kind.clone()))
+}
+
+// ---------------------------------------------------------------- a hunk's card
+
+@derive(Copy, Eq, Show) pub enum Mark { None, Picked, Commented }
+
+/// What a hunk's open card shows between its head and its comments, in order.
+@derive(Eq, Show) pub enum Part {
+    /// A diff line, by its index.
+    Line { at: u64, mark: Mark }
+    /// The thread's note on the line above, by its index in `ReviewHunkRef.notes`.
+    Note(u64)
+    /// A line comment's card.
+    Comment(str)
+    /// The new comment being written on lines.
+    Composer
+    /// "Comment on line 3" under the lines picked.
+    Selection
+    /// Lines past those a card draws.
+    More(u64)
+}
+
+/// The guide's words on a hunk in the group on screen: its note and its line notes.
+pub fn Review.hunk_ref(r: Review, id: str) -> Option<helm.protocol.ReviewHunkRef> { r.group(section_id(r.step)?)?.hunks.find { h => h.id == id } }
+
+/// The parts of a loaded hunk. Comments on lines the card does not draw come after them.
+pub fn Review.parts(r: Review, id: str, lines: [helm.review.lines.DiffLine]) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let notes = if r.hunk_ref(id) is .Some(h) { h.notes.clone() } else { [] }
+    let comments = r.comments_on { a => in_hunk(a, id) && a.start_line.is_some() }
+    let placed: Vec<bool> = Vec.filled(comments.len(), false)
+    let ends = [helm.review.lines.end_index(c.anchor, lines) for c in comments]
+    let note_at = [helm.review.lines.note_index(lines, n.line) for n in notes]
+    let writing = r.composer_on { a => in_hunk(a, id) && a.start_line.is_some() }
+    let composer = if r.composer is .Some(c) { c.anchor.clone() } else { helm.protocol.ReviewAnchor {} }
+    let composer_at: Option<u64> = if writing { helm.review.lines.end_index(composer, lines) } else { .None }
+    let drawn = std.num.min(lines.len, helm.review.find.HUNK_LINES)
+    for i in 0..drawn {
+        let picked = r.selection is .Some(s) && s.holds(id, i) || r.flash is .Some(f) && f.lines.holds(id, i)
+        let commented = writing && helm.review.lines.covers(composer, lines[i]) || comments.any({ c => helm.review.lines.covers(c.anchor, lines[i]) })
+        out.push(.Line { at: i, mark: if picked { .Picked } else if commented { .Commented } else { .None } })
+        for j in 0..notes.len() { if note_at[j] == .Some(i) { out.push(.Note(j)) } }
+        for j in 0..comments.len() { if ends[j] == .Some(i) { placed[j] = true; out.push(.Comment(comments[j].id.clone())) } }
+        if composer_at == .Some(i) { out.push(.Composer) }
+        // An older version takes no comments, so a line pick offers nothing.
+        if r.selection is .Some(s) && s.hunk == id && s.to == i && !writing && r.older().is_none() { out.push(.Selection) }
+    }
+    if lines.len > drawn { out.push(.More(lines.len - drawn)) }
+    for j in 0..comments.len() { if !placed[j] { out.push(.Comment(comments[j].id.clone())) } }
+    if writing && !(composer_at is .Some(i) && i < drawn) { out.push(.Composer) }
+    out
+}
+
+/// Heights of a diff line, a folded hunk card and an open card without its lines.
+const LINE_H: f32 = 18.0
+const FOLDED_H: f32 = 32.0
+const CARD_H: f32 = 36.0
+
+/// The least a hunk's card measures (wrapped lines, notes and comments only add to it): what one not
+/// drawn yet is taken to (`helm.review.rows`).
+pub fn Review.card_height(r: Review, id: str) -> f32 {
+    if r.folded(id) { return FOLDED_H }
+    let lines: u64 = if r.hunks.get_view(id) is .Some(h) {
+        std.num.min(h.lines.len(), helm.review.find.HUNK_LINES)
+    } else if r.skeleton_hunk(id) is .Some(h) { h.excerpt.len() } else { 0 }
+    CARD_H + lines.to_f32() * LINE_H
+}

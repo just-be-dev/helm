@@ -1,0 +1,114 @@
+/// The command dock: proposed commands that run now, pinned above the composer with the running threads (an agent's pane
+/// shows its own commands' dock).
+///
+/// Once the user clicks Run, a command is no longer a needs-you: it leaves the Needs-you strip and every count, and gets
+/// a row here instead, `$ <title> · <agent> · running 4m`, with the last line it printed, **Show / Hide** (its live
+/// terminal under the row, remembered per run) and **Stop**. A run in the user's terminal app has no terminal here, only
+/// **Stop waiting**. The row stays while the process runs; once it ends it shows the exit for a beat
+/// ([helm.command.LEAVE_AFTER]) and leaves, and the feed's ran card keeps the outcome.
+///
+/// What runs comes from helmd (the item's `command.run` without an exit), so a run still going under its host after a
+/// relaunch is listed again; helmd marks a run whose process died `lost` or gives it an exit, so a stale "running" does
+/// not stay. Inline runs the app holds whose item helmd already resolved stay for their beat.
+///
+/// Ported from `app/src/dock.rs`. Still there: drawing the rows, and focus (a shown terminal takes the keyboard).
+namespace helm.dock
+
+/// The tallest a shown terminal gets in the dock; a taller screen scrolls inside.
+pub const MAX_TERMINAL_H: f32 = 260.0
+
+/// One command in the dock.
+pub struct DockRun {
+    pub agent_id: str
+    pub agent_name: str
+    /// The item as helmd has it (or the run's own copy, once helmd resolved it).
+    pub item: helm.protocol.DigestItem
+}
+
+fn DockRun.run(r: DockRun) -> helm.protocol.CommandRun {
+    let c = r.item.command.clone() ?? helm.protocol.CommandProposal {}
+    c.run.clone() ?? helm.protocol.CommandRun {}
+}
+
+/// Every command that runs now (oldest first), and inline runs that ended less than a beat ago.
+pub fn runs(s: helm.command.Commands, agents: Vec<helm.protocol.AgentDigest>, now: i64) -> Vec<DockRun> {
+    let out: Vec<DockRun> = []
+    for a in agents {
+        if a.state == "archived" { continue }
+        for item in a.digest.needs_you {
+            let key = (a.agent_id.clone(), item.id.clone())
+            // helmd may not have heard of the exit yet when the row had its beat.
+            let left = s.runs.lookup(key) is .Some(r) && r.left_dock(now)
+            if helm.command.running(item) && !left { out.push(DockRun { agent_id: key.0.clone(), agent_name: a.name.clone(), item: item.clone() }) }
+        }
+    }
+    for (key, r) in s.runs.entries() {
+        if r.item.is_none() || r.left_dock(now) || out.any({ d => d.agent_id == key.0 && d.item.id == key.1 }) { continue }
+        // Still proposed in helmd's list: not started here (a stale copy); the strip has it.
+        if helm.command.open_item(agents, key) is .Some(item) && helm.needs.listed(item) { continue }
+        let known = agents.find { a => a.agent_id == key.0 }
+        let name = if known is .Some(a) { a.name.clone() } else { key.0.clone() }
+        if s.item(agents, key) is .Some(item) { out.push(DockRun { agent_id: key.0.clone(), agent_name: name, item }) }
+    }
+    out.sort_by { a, b =>
+        let by = std.text.cmp(a.run().started_at, b.run().started_at)
+        if by != .Equal { by } else { std.text.cmp("${a.agent_id} ${a.item.id}", "${b.agent_id} ${b.item.id}") }
+    }
+    out
+}
+
+/// "1 command", "2 commands": the dock's part of the strip's title.
+pub fn count_label(n: u64) -> str { helm.text.count(n, "command") }
+
+/// Show / Hide on a dock row: the run's terminal under it.
+pub fn toggle(mut s: helm.command.Commands, key: (str, str)) { if s.runs.lookup(key) is .Some(r) { show(mut s, key, !r.docked) } }
+
+/// Run, and a running card's "Show in dock", show it.
+pub fn show(mut s: helm.command.Commands, key: (str, str), docked: bool) {
+    if s.runs.lookup(key) is .Some(r) { r.docked = docked; s.runs.insert(key.clone(), r) }
+}
+
+/// "running 4m", "running in Rex 4m", "just started".
+fn state_words(started: str, inline: bool, terminal: str, now: i64) -> str {
+    let lead = if inline { "running" } else { "running in $terminal" }
+    match helm.time.elapsed(.Some(started.clone()), now) { "" => lead, "now" => if inline { "just started" } else { lead }, a => "$lead $a" }
+}
+
+/// What a row says.
+@derive(Eq, Show) pub struct Row {
+    /// "running 4m", or the exit once it ended.
+    pub state: str
+    pub tone: helm.Tone = .Faint
+    /// Its terminal shows under it.
+    pub shown: bool = false
+    /// Its last line shows: enough to see it is alive while its terminal is folded away.
+    pub preview: bool = false
+    /// "🔒 waiting for input", while a prompt reads with echo off in a folded terminal.
+    pub waiting: bool = false
+    /// Show or Hide, and its hover.
+    pub toggle: Option<(str, str)> = .None
+    pub stop: Option<helm.command.Button> = .None
+}
+
+pub const WAITING: str = "🔒 waiting for input"
+
+/// `terminal`: the user's terminal app; `open`: whether helmd still has the item.
+pub fn row(s: helm.command.Commands, r: DockRun, open: bool, terminal: str, connected: bool, now: i64) -> Row {
+    let key = (r.agent_id.clone(), r.item.id.clone())
+    let run = r.run()
+    let held = s.runs.lookup(key)
+    let words = state_words(run.started_at, run.inline || held.is_some(), terminal, now)
+    let .Some(t) = held else {
+        // In the user's terminal app (or a run the app could not attach to again): only to stop waiting for it.
+        let wait = helm.command.Button { act: .Decline, label: "Stop waiting", help: helm.command.STOP_WAITING_HELP, on: connected && !s.pending(key) }
+        return Row { state: words, stop: if open { .Some(wait) } else { .None } }
+    }
+    if !t.running() {
+        let (state, tone) = helm.command.run_state(t)
+        return Row { state, tone, preview: true }
+    }
+    let toggle = if t.docked { ("Hide", "Fold the terminal away; the command keeps running") } else {
+        ("Show", "Show the command's terminal here, to read it or answer its prompts")
+    }
+    Row { state: words, shown: t.docked, preview: !t.docked, waiting: t.hidden && !t.docked, toggle: .Some(toggle), stop: .Some(helm.command.stop_button(t)) }
+}

@@ -1,0 +1,116 @@
+/// Comments on a diagram's node (a flowchart box, a state, a participant) in a markdown artifact. A
+/// click on a node in the rendered document opens the usual composer as a popover at the node; the draft
+/// is an ordinary anchored comment, with no new anchor shape:
+///
+/// - `quote` is the node's definition in the diagram's source inside the document (`D["packages/…
+///   defineFlag"]`, found by its id and, failing that, by its label), so helmd finds it in the version's
+///   text and the agent gets it with the heading and line, as for a selected passage;
+/// - `text`, what the card shows, is `diagram node "<label>"`, the label as drawn.
+///
+/// A draft finds its node again by that label, and the node is lit while the draft stands.
+///
+/// Ported from `app/src/annotate/node.rs`. Which node the pointer is on, and the ids and labels of the
+/// nodes of a laid out diagram, come from whoever draws it.
+namespace helm.annotate.node
+
+/// What a node draft's card shows before the label.
+const SHOWN: str = "diagram node \""
+
+/// The label of the node a comment is on, if it is a node comment.
+pub fn label_of(a: helm.protocol.ArtifactCommentAnchor) -> Option<str> {
+    let .Some(text) = a.text else { return .None }
+    let rest = (try std.text.strip_prefix(text, SHOWN)).ok()?
+    (try std.text.strip_suffix(rest, "\"")).ok()
+}
+
+pub fn is_node(c: helm.protocol.ArtifactComment) -> bool { c.anchor is .Some(a) && label_of(a).is_some() }
+
+fn is_id_char(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b >= 128 }
+
+/// Where `id` stands as a whole word in `code`.
+fn words(code: str, id: str) -> Vec<u64> {
+    let (out, from): (Vec<u64>, u64) = ([], 0)
+    while !id.is_empty() && std.text.find_sub_in(code, from, code.len(), id) is .Some(i) {
+        let end = i + id.len()
+        if !(i > 0 && is_id_char(code.byte(i - 1))) && !(end < code.len() && is_id_char(code.byte(end))) { out.push(i) }
+        from = end
+    }
+    out
+}
+
+/// The end of the bracketed text that opens at `from` (`[`, `(` or `{`): the matching close outside
+/// quotes, on the same line unless a quote spans lines.
+fn closing(code: str, from: u64) -> Option<u64> {
+    let (depth, quoted): (i64, bool) = (0, false)
+    for i in from..code.len() {
+        let b = code.byte(i)
+        if b == '"' { quoted = !quoted; continue }
+        if quoted { continue }
+        if b is '[' | '(' | '{' { depth += 1 }
+        if b is ']' | ')' | '}' { depth -= 1; if depth == 0 { return .Some(i + 1) } }
+        if b == '\n' { return .None }
+    }
+    .None
+}
+
+/// The trimmed line of `code` that holds byte `at`.
+fn line_at(code: str, at: u64) -> md.Span {
+    let start = at
+    while start > 0 && code.byte(start - 1) != '\n' { start -= 1 }
+    let end = std.text.find_from(code, "\n", at) ?? code.len()
+    start = std.text.skip_bytes(code[..end], start) { b => std.text.is_ascii_space(b) }
+    md.Span { start, end: start + std.text.trim_end(code[start..end]).len() }
+}
+
+/// The node's definition in the diagram's source: its id with its bracketed label (`D["packages/…"]`),
+/// else the line that holds its label, else the line that names it.
+fn definition(code: str, id: str, label: str) -> Option<md.Span> {
+    let named = words(code, id)
+    for i in named {
+        let end = i + id.len()
+        if end < code.len() && code.byte(end) is '[' | '(' | '{' && closing(code, end) is .Some(close) { return .Some(md.Span { start: i, end: close }) }
+    }
+    let first = label.split_whitespace().get_cloned(0) ?? ""
+    for text in [label.clone(), first] { if !text.is_empty() && (try std.text.find(code, text)).ok() is .Some(at) { return .Some(line_at(code, at)) } }
+    if named.is_empty() { .None } else { .Some(line_at(code, named[0])) }
+}
+
+/// The anchor of node `id`, drawn as `label`, of the diagram whose source is `code`, in the document
+/// `src`; none when the diagram or the node is not in the source or is too long to quote.
+pub fn anchor(src: str, code: str, id: str, label: str) -> Option<helm.protocol.ArtifactCommentAnchor> {
+    let source = code.trim()
+    let base = (try std.text.find(src, source)).ok()?
+    let r = definition(source, id, label)?
+    if source[r.start..r.end].char_count() > helm.annotate.anchor.MAX_QUOTE_CHARS { return .None }
+    .Some(helm.annotate.anchor.at(src, md.Span { start: base + r.start, end: base + r.end }, "$SHOWN$label\""))
+}
+
+/// A node to light: its id in the diagram, whose comment it is (none: the one being written), and
+/// whether that is the current one.
+@derive(Eq, Show) pub struct Light { pub id: str, pub comment: Option<str> = .None, pub current: bool = false }
+
+/// The nodes to light on the diagram whose source is `code` and whose nodes are `nodes` (id and label):
+/// those of the drafts, and of the questions asked on this version (sent, but their card still sits
+/// beside the passage). `diagram`: the key the diagram's nodes are drawn under, for the comment being
+/// written.
+pub fn lights(n: helm.annotate.Notes, on: helm.annotate.On, diagram: str, code: str, nodes: Vec<(str, str)>) -> Vec<Light> {
+    let source = code.trim()
+    let .Some(base) = (try std.text.find(on.src, source)).ok() else { return [] }
+    let out: Vec<Light> = []
+    for c in n.comments {
+        let .Some(a) = c.anchor else { continue }
+        if c.version != on.doc.version || c.sent_at.is_some() && !c.is_question() || a.start < base || a.start >= base + source.len() { continue }
+        if node_of(a, nodes) is .Some(id) { out.push(Light { id, comment: .Some(c.id.clone()), current: n.is_current(c.id) }) }
+    }
+    if n.composer is .Some(c) && c.editing is .None && c.pin is .Some(pin) && pin.starts_with(diagram) && c.anchor is .Some(a) && node_of(a, nodes) is .Some(id) {
+        out.push(Light { id, current: true })
+    }
+    out
+}
+
+fn node_of(a: helm.protocol.ArtifactCommentAnchor, nodes: Vec<(str, str)>) -> Option<str> {
+    let label = label_of(a)?
+    let exact = nodes.find { n => n.1 == label }
+    let found = if exact.is_some() { exact } else { nodes.find { n => n.1.starts_with(label) } }
+    .Some((found?).0)
+}

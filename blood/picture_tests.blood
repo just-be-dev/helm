@@ -1,0 +1,72 @@
+namespace helm.picture_tests
+
+const NONE: helm.picture.Box = helm.picture.Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+
+fn boxed(w: u32, h: u32, b: helm.picture.Box) -> helm.protocol.ArtifactImageMark { helm.picture.mark(w, h, 0.0, 0.0, b) }
+fn at(x: f64, y: f64, w: f64, h: f64) -> helm.picture.Box { helm.picture.Box { x, y, w, h } }
+
+test "a click is a point in image pixels and a drag a region" {
+    assert helm.picture.mark(1280, 800, 0.25, 0.5, NONE).point == .Some(helm.protocol.ImagePoint { x: 320.0, y: 400.0 })
+    let drag = helm.picture.dragged(0.75, 0.75, 0.5, 0.5)
+    assert boxed(1280, 800, drag).r#region == .Some(helm.protocol.ImageRegion { x: 640.0, y: 400.0, w: 320.0, h: 200.0 })
+    // A drag no longer than a shaky click.
+    assert helm.picture.mark(100, 100, 0.51, 0.51, helm.picture.dragged(0.5, 0.5, 0.51, 0.51)).point.is_some()
+    assert helm.picture.dragged(0.5, 0.5, 2.0, -1.0) == at(0.5, 0.0, 0.5, 0.5)
+}
+
+test "places read in pixels" {
+    assert helm.picture.place(helm.picture.mark(100, 100, 0.2, 0.3, NONE)) == "point 20, 30"
+    assert helm.picture.place(boxed(100, 100, at(0.1, 0.2, 0.3, 0.4))) == "region 30×40 at 10, 20"
+}
+
+fn picture(w: u32, h: u32) -> image.Image {
+    let out = image.Image { w, h, pixels: [] }
+    for y in 0..h { for x in 0..w { out.pixels.push_bytes([x.to_u8(), y.to_u8(), 0, 255]) } }
+    out
+}
+
+fn crop(w: u32, h: u32, m: helm.protocol.ArtifactImageMark) -> image.Image { helm.picture.crop(picture(w, h), m) ?? image.Image { w: 0, h: 0, pixels: [] } }
+
+test "a region's crop is the box and a point's is clamped to the image" {
+    let r = crop(100, 50, boxed(100, 50, at(0.1, 0.2, 0.3, 0.4)))
+    assert (r.w, r.h) == (30, 20) && r.pixels[0] == 10 && r.pixels[1] == 10
+    // The image is smaller than the point's surroundings, which have the point ringed.
+    let p = crop(100, 50, helm.picture.mark(100, 50, 0.5, 0.5, NONE))
+    let on_ring = (25 * 100 + 61) * 4u64
+    assert (p.w, p.h) == (100, 50) && p.pixels[on_ring] == 255 && p.pixels[on_ring + 1] == 122
+    assert helm.picture.crop(picture(9, 9), helm.protocol.ArtifactImageMark { width: 9, height: 9 }) is .None
+    // The shown pixels are half the image's size; the mark is in the image's pixels.
+    let half = crop(50, 25, boxed(100, 50, at(0.0, 0.0, 0.5, 0.5)))
+    assert (half.w, half.h) == (25, 13)
+    let wide = crop(2560, 4, boxed(2560, 4, at(0.0, 0.0, 1.0, 1.0)))
+    assert (wide.w, wide.h) == (1280, 2)
+}
+
+test "the wire mark carries the crop" {
+    let m = helm.picture.mark(10, 10, 0.5, 0.5, NONE)
+    assert std.json.encode(helm.picture.wire(m, .Some([1, 2, 3]))) == r#"{"width":10,"height":10,"point":{"x":5.0,"y":5.0},"crop":{"mimeType":"image/png","data":"AQID","name":"point.png"}}"#
+    assert !std.json.encode(helm.picture.wire(m, .None)).contains("crop")
+}
+
+fn made(id: str, at: str, version: u32) -> helm.protocol.ArtifactComment {
+    helm.protocol.ArtifactComment { id: id.clone(), created_at: at.clone(), version, image: .Some(helm.picture.mark(100, 50, 0.5, 0.5, NONE)) }
+}
+
+test "pins are numbered in the order they were made" {
+    let on = helm.annotate.On { doc: helm.decide.Doc { agent_id: "b", id: "shot", version: 2 }, kind: "image" }
+    let n = helm.annotate.Notes { comments: [made("b", "2", 2), made("a", "1", 2), made("old", "0", 1)] }
+    n.comments[0].sent_at = .Some("x")
+    n.start_mark(on, boxed(100, 50, at(0.1, 0.2, 0.3, 0.4)))
+    let pins = helm.picture.pins(n, 2)
+    assert [((p.id ?? "new").clone(), p.number, p.muted, p.current) for p in pins] == [("a", 1, false, false), ("b", 2, true, false), ("new", 3, false, true)]
+    assert pins[2].is_region && pins[0].at == at(0.5, 0.5, 0.0, 0.0)
+    assert helm.picture.number(n.comments, 2, "b") == 2 && helm.picture.number(n.comments, 2, "old") == 0
+    // Another gesture aims it again; a composer for something else is finished first.
+    n.start_mark(on, helm.picture.mark(100, 50, 0.1, 0.1, NONE))
+    assert helm.picture.pins(n, 2)[2].at.x == 0.1
+    n.composer = .Some(helm.annotate.Composer { text: "General words" })
+    n.start_mark(on, helm.picture.mark(100, 50, 0.1, 0.1, NONE))
+    assert n.error == .Some("Add or cancel the comment you are writing first.")
+    let c = helm.annotate.say.card(n, on, n.comments[1], 0.0, 0, true)
+    assert c.head == .Some("point 50, 25") && c.number == 1 && c.goto == .Pin
+}

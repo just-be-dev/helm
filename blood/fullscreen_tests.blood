@@ -1,0 +1,76 @@
+namespace helm.fullscreen_tests
+
+test "the shortcut moves the front surface and Esc closes the expanded one" {
+    let cases: Vec<(helm.fullscreen.Open, Option<helm.fullscreen.Surface>, Option<(helm.fullscreen.Surface, bool)>)> = [
+        (helm.fullscreen.Open {}, .None, .None)
+        // Docked: the shortcut expands, Esc is not ours.
+        (helm.fullscreen.Open { panel: .Some(true) }, .Some(.Artifact), .None)
+        (helm.fullscreen.Open { panel: .Some(true), full: true }, .Some(.Artifact), .Some((.Artifact, true)))
+        // A page or plain image cannot; the conversation under it does.
+        (helm.fullscreen.Open { panel: .Some(false), full: true }, .None, .None)
+        (helm.fullscreen.Open { panel: .Some(false), thread: .Some(false) }, .Some(.Thread), .None)
+        (helm.fullscreen.Open { thread: .Some(true) }, .Some(.Thread), .Some((.Thread, true)))
+        // Over a conversation that was expanded itself, only the front goes.
+        (helm.fullscreen.Open { panel: .Some(true), full: true, thread: .Some(true) }, .Some(.Artifact), .Some((.Artifact, false)))
+        (helm.fullscreen.Open { panel: .Some(true), thread: .Some(true) }, .Some(.Artifact), .None)
+        (helm.fullscreen.Open { review: .Some(true), thread: .Some(false) }, .Some(.Review), .Some((.Review, true)))
+        (helm.fullscreen.Open { review: .Some(true), review_writing: true }, .Some(.Review), .None)
+        // An image or dialog over it takes its own Esc.
+        (helm.fullscreen.Open { panel: .Some(true), full: true, covered: true }, .Some(.Artifact), .None)
+    ]
+    for (open, toggles, escape) in cases { assert open.toggles() == toggles && open.escape() == escape }
+    for (kind, marks, want) in [("markdown", false, true), ("video", false, true), ("image", true, true), ("image", false, false), ("html", false, false)] {
+        assert helm.fullscreen.expandable(kind, marks) == want
+    }
+}
+
+test "the place in the document carries over to the other layout" {
+    let p = helm.fullscreen.Place { offset: 300.0, max: 600.0 }
+    p.keep()
+    // The old layout still reports: wait.
+    assert p.settle(true).is_none()
+    p.full = true
+    p.max = 200.0
+    assert p.settle(true) == .Some(100.0) && p.settle(true).is_none()
+    // A transcript that follows its end goes on doing so; a new document starts at its top.
+    p.keep(true)
+    p.full = false
+    assert p.settle(false) == .Some(200.0)
+    p.top()
+    assert p.settle(false).is_none() && p.settle(false).is_none()
+    let short = helm.fullscreen.Place { offset: 0.2, max: 0.4 }
+    short.keep()
+    assert short.settle(false).is_none()
+}
+
+test "the document reads at its width and tables may use the window" {
+    let wide = helm.fullscreen.DocWidth { width: 1400.0, prose: .Some(760.0) }
+    assert helm.fullscreen.doc_width(2400.0, 400.0, true, false) == .Some(wide) && helm.fullscreen.doc_width(0.0, 400.0, true, false).is_none()
+    assert helm.fullscreen.doc_width(700.0, 400.0, true, false) == .Some(helm.fullscreen.DocWidth { width: 676.0 })
+    // In the pane: its width, less the comments' margin when it has room for one.
+    for (pane, comments, want) in [(400.0f32, true, 376.0f32), (700.0, true, 430.0), (700.0, false, 676.0), (100.0, false, 120.0)] {
+        assert helm.fullscreen.doc_width(1400.0, pane, false, comments) == .Some(helm.fullscreen.DocWidth { width: want })
+    }
+    for w in [900.0f32, 1180.0, 1400.0, 1920.0, 2560.0, 3440.0] {
+        for margin in [false, true] {
+            let c = helm.fullscreen.column(w, margin)
+            assert c.lead == 0.0 || c.max_w <= w && c.lead == c.margin
+            assert margin || c.margin == 0.0
+            assert c.margin <= helm.annotate.MARGIN_SPAN + helm.annotate.MARGIN_MAX_W - helm.annotate.MARGIN_W
+        }
+    }
+    assert helm.fullscreen.source_labels("markdown", true) == .Some(("Rendered", "Source")) && helm.fullscreen.source_labels("svg", true) == .Some(("Drawing", "Source"))
+    assert helm.fullscreen.source_labels("text", true).is_none() && helm.fullscreen.source_labels("markdown", false).is_none()
+}
+
+test "media fits whole beside its feedback, or above it" {
+    let ratio: f32 = 16.0 / 9.0
+    let a = helm.fullscreen.stage(1180.0, 700.0, ratio, 100.0)
+    assert a.side == .Some(354.0) && a.frame_w <= 1180.0 - 354.0 - 24.0 && a.frame_w / ratio + 100.0 <= 700.0
+    assert helm.fullscreen.stage(2400.0, 900.0, 1.0, 100.0).side == .Some(360.0) && helm.fullscreen.stage(900.0, 900.0, 1.0, 100.0).side == .Some(300.0)
+    // Narrow: stacked, with room for the feedback under the controls.
+    for h in [1000.0f32, 500.0] {
+        let c = helm.fullscreen.stage(640.0, h, ratio, 100.0)
+        assert c.side.is_none() && c.frame_w / ratio + 100.0 + 180.0 <= h
+    }
+}

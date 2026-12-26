@@ -1,0 +1,226 @@
+namespace helm.artifacts_tests
+
+fn plan(version: Option<u32>) -> helm.links.Artifact { helm.links.Artifact { agent_id: "b", id: "plan", version } }
+
+fn artifact(id: str, kind: str, versions: u32) -> helm.protocol.Artifact {
+    let all = [helm.protocol.ArtifactVersion { version: n, kind: kind.clone(), title: "Pricing" } for n in 1..versions + 1]
+    helm.protocol.Artifact { id: id.clone(), agent_id: "b", kind: kind.clone(), title: "Pricing", version: versions, versions: all, thread_id: "b-3" }
+}
+
+/// helmd's answer with version `n` of an artifact, `text` its content.
+fn got(id: str, kind: str, n: u32, text: str) -> str {
+    let a = artifact(id, kind, 2)
+    let v = a.versions[(n - 1).to_u64()].clone()
+    std.json.encode(helm.protocol.ArtifactGetResult { version: v, artifact: a, path: "/d/$id/v$n.x", text: .Some(text.clone()) })
+}
+
+/// What the state asked its owner to do, as text; requests are answered with `reply`.
+fn acts(mut a: helm.artifacts.Artifacts, reply: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for act in a.take_acts() {
+        match act {
+            .Ask(r, why) => { out.push("${r.method} ${r.params}"); a.answered(why, if reply.is_empty() { .Err(helm.request.Failure { code: 1, message: "gone" }) } else { .Ok(reply.clone()) }) }
+            .Opens(.Open(path)) => out.push("open $path")
+            .Opens(.Reveal(path)) => out.push("reveal $path")
+            .CopyLink(url) => out.push("copy $url")
+        }
+    }
+    out
+}
+
+test "finds each linked artifact once" {
+    let src = "See [Plan](helm://artifact/b/plan) and the [diagram](helm://artifact/b/flow?v=2), then [Plan v2](helm://artifact/b/plan?v=2). [web](https://x.dev) `[c](helm://artifact/b/c)`"
+    let links = helm.artifacts.links_in(src)
+    // The first link's label, the last one's version.
+    assert links == [("Plan", plan(.Some(2))), ("diagram", helm.links.Artifact { agent_id: "b", id: "flow", version: .Some(2) })]
+    assert helm.artifacts.links_in("no links here").is_empty()
+}
+
+test "an artifact loads into the panel and a page goes to the browser" {
+    let a = helm.artifacts.Artifacts {}
+    a.open(plan(.Some(1)))
+    assert a.panel is .Some(p) && helm.artifacts.say.body(p) == .Note("Loading…") && p.title() == "plan"
+    assert acts(mut a, got("plan", "markdown", 1, "# Plan"))[0] == r#"artifact.get {"agentId":"b","id":"plan","version":1}"#
+    assert a.panel is .Some(p) && helm.artifacts.say.body(p) == .Document("# Plan") && p.title() == "Pricing" && p.path() == "/d/plan/v1.x"
+    // An answer for something the panel no longer shows is dropped; a failure is said.
+    a.open(plan(.None))
+    let _ = acts(mut a, "")
+    assert a.panel is .Some(p) && helm.artifacts.say.body(p) == .Error("gone")
+    // A page nobody knew as one opens in the browser, and the panel goes.
+    a.open(helm.links.Artifact { agent_id: "b", id: "landing" })
+    let _ = acts(mut a, got("landing", "html", 2, "<p>"))
+    assert a.panel.is_none() && acts(mut a, "x") == ["open /d/landing/v2.x"]
+    // Known as a page now: no panel at all.
+    a.open(helm.links.Artifact { agent_id: "b", id: "landing", version: .Some(1) })
+    assert a.panel.is_none() && acts(mut a, got("landing", "html", 1, "")).len() == 1 && acts(mut a, "x") == ["open /d/landing/v1.x"]
+    a.copy_page_link(helm.links.Artifact { agent_id: "b", id: "landing" })
+    let _ = acts(mut a, got("landing", "html", 2, ""))
+    assert acts(mut a, "x") == ["copy file:///d/landing/v2.x"]
+    // Restored after a reload, it closes when it is gone.
+    a.restore(plan(.None))
+    let _ = acts(mut a, "")
+    assert a.panel.is_none()
+}
+
+test "a new version refreshes only a panel on the latest, and keeps a comment being written" {
+    let event = helm.protocol.HelmEvent { kind: "artifact.published", agent_id: .Some("b"), artifact: .Some(artifact("plan", "markdown", 2)) }
+    let a = helm.artifacts.Artifacts {}
+    a.open(plan(.Some(1)))
+    let _ = acts(mut a, got("plan", "markdown", 1, "Text"))
+    a.told(event, false)
+    assert acts(mut a, "x").is_empty() && a.known(plan(.None)) is .Some(x) && x.version == 2
+    a.open(plan(.None))
+    let _ = acts(mut a, got("plan", "markdown", 1, "Text"))
+    let p = a.panel.clone() ?? helm.artifacts.Panel {}
+    if p.on() is .Some(on) { p.notes.start_general(on) }
+    p.notes.composer = p.notes.composer.clone().map { move c => helm.annotate.Composer { text: "Half a thought", ..c } }
+    a.panel = .Some(p)
+    a.told(event, true)
+    let asked = acts(mut a, got("plan", "markdown", 2, "New"))
+    assert asked.len() == 2 && asked[0].starts_with("output.list") && asked[1].starts_with("artifact.get")
+    assert a.panel is .Some(p) && p.text == .Some("New") && p.notes.composer is .Some(c) && c.text == "Half a thought"
+    // Following onto a page: its preview stays in the panel, never the source.
+    a.open(helm.links.Artifact { agent_id: "b", id: "page" })
+    a.panel = .Some(helm.artifacts.Panel { target: .Some(helm.links.Artifact { agent_id: "b", id: "page" }) })
+    let _ = a.take_acts()
+    a.told(helm.protocol.HelmEvent { artifact: .Some(artifact("page", "html", 2)), ..event }, false)
+    let _ = acts(mut a, got("page", "html", 2, "<p>"))
+    assert a.panel is .Some(p) && p.text.is_none() && helm.artifacts.say.body(p) == .Page(.Pending) && !p.expandable()
+}
+
+test "a document's blocks are drawn expanded and its source stays as written" {
+    let a = helm.artifacts.Artifacts {}
+    a.open(plan(.None))
+    let src = "```mermaid diff\ngraph LR\n+A\n```\n"
+    let _ = acts(mut a, got("plan", "markdown", 2, src))
+    let .Some(p) = a.panel.clone() else { assert false; return }
+    assert helm.artifacts.say.body(p) is .Document(md) && md.starts_with("```mermaid\ngraph LR\nA\nstyle A") && p.written == .Some(src.clone())
+    p.show_source = true
+    assert helm.artifacts.say.body(p) == .Source { md: "````markdown\n$src\n````", cut: false }
+    p.kind = "svg"
+    p.text = .Some(std.text.repeat("x", 40_005))
+    assert helm.artifacts.say.body(p) is .Source { md, cut } && cut && md.len() == 40_000 + "```xml\n\n```".len()
+}
+
+test "a document looks its links, images and decisions up as it opens" {
+    let a = helm.artifacts.Artifacts {}
+    a.open(plan(.None))
+    let text = "[m](mock.html) ![s](shots/a.png) ![b](helm://artifact/b/shot) ![w](https://x.dev/a.png)"
+    let (asked, first) = (0u64, a.take_acts())
+    for act in first { if act is .Ask(_, why) { a.answered(why, .Ok(got("plan", "markdown", 2, text))) } }
+    for act in a.take_acts() {
+        let .Ask(r, why) = act else { continue }
+        asked += 1
+        let relative = r#"{"path":"/w/x.png","kind":"file"}"#
+        a.answered(why, .Ok(if r.method == "artifact.get" { got("shot", "image", 2, "") } else { relative }))
+    }
+    // The page, the picture (as a link and as an image) and the image artifact.
+    let .Some(p) = a.panel.clone() else { assert false; return }
+    assert asked == 4 && p.images.loading.is_empty() && p.images.files.len() == 2
+    assert p.images.files.lookup("shots/a.png") == .Some("/w/x.png") && p.links.help("mock.html") == "/w/x.png"
+    // A click opens what it leads to, or leaves a note.
+    a.follow_link("mock.html")
+    let _ = acts(mut a, r#"{"path":"/w/mock.html","kind":"file"}"#)
+    assert acts(mut a, "x") == ["open file:///w/mock.html"]
+    a.follow_link("gone.md")
+    let _ = acts(mut a, "")
+    assert a.panel is .Some(p) && p.links.note == .Some("Cannot open gone.md: gone")
+}
+
+test "output files open by kind and the rest is revealed" {
+    provide { std.sys.Host } {
+        let a = helm.artifacts.Artifacts {}
+        let root = std.sys.Env.var("HELM_ROOT") ?? ".."
+        let file = helm.protocol.OutputFile { path: "$root/README.md", thread_id: "b-3", kind: "report" }
+        a.open_output("b", file)
+        assert a.panel is .Some(p) && p.kind == "markdown" && p.text.is_some() && p.title() == "README.md"
+        for path in ["/tmp/run.sh", "/tmp/page.html"] {
+            a.close()
+            a.open_output("b", helm.protocol.OutputFile { path: path.clone(), kind: "file" })
+            assert a.panel.is_none() && acts(mut a, "x") == ["reveal $path"]
+        }
+        a.open_output("b", helm.protocol.OutputFile { path: "/no/such.txt", kind: "file" })
+        assert a.panel is .Some(p) && helm.artifacts.say.body(p) == .Error("Cannot read /no/such.txt: it is gone")
+        a.open_output("b", helm.protocol.OutputFile { kind: "artifact", artifact_id: .Some("plan") })
+        assert a.panel is .Some(p) && p.target == .Some(plan(.None))
+    }
+}
+
+test "a preview event updates the known version and the panel" {
+    let a = helm.artifacts.Artifacts {}
+    a.remember(artifact("pricing", "html", 2))
+    let base = r#""type":"artifact.preview","agentId":"b","artifactId":"pricing""#
+    a.previewed(std.json.decode<helm.protocol.HelmEvent>("{$base,\"version\":2,\"preview\":\"/d/v2.png\"}")?)
+    a.previewed(std.json.decode<helm.protocol.HelmEvent>("{$base,\"version\":1,\"failed\":true}")?)
+    let .Some(x) = a.known(helm.links.Artifact { agent_id: "b", id: "pricing" }) else { assert false; return }
+    assert helm.artifacts.say.preview(x.versions[1]) == .Ready("/d/v2.png") && helm.artifacts.say.preview(x.versions[0]) == .None
+}
+
+test "full screen follows what the panel holds" {
+    let a = helm.artifacts.Artifacts {}
+    a.open_expanded(plan(.None))
+    let _ = acts(mut a, got("plan", "markdown", 2, "T"))
+    assert a.full
+    a.toggle_full()
+    assert !a.full
+    a.open_expanded(helm.links.Artifact { agent_id: "b", id: "shot" })
+    let _ = acts(mut a, got("shot", "image", 2, ""))
+    a.decoded(.Ok((10, 20)))
+    assert !a.full && a.panel is .Some(p) && p.expandable() && helm.artifacts.say.body(p) == .Picture
+    a.toggle_full()
+    a.step(1)
+    let _ = acts(mut a, got("shot", "image", 1, ""))
+    assert a.full
+    // One that does not decode stays in the pane, and says why.
+    a.decoded(.Err("Not an image"))
+    assert !a.full && a.panel is .Some(p) && helm.artifacts.say.body(p) == .Note("Not an image")
+}
+
+test "cards say the kind and version" {
+    let a = helm.artifacts.Artifacts {}
+    let film = artifact("demo", "video", 2)
+    film.versions[1].video = .Some(helm.protocol.ArtifactVideoInfo { duration_seconds: .Some(58.4), poster: .Some("p.png") })
+    a.remember(film)
+    a.remember(artifact("plan", "markdown", 3))
+    a.remember(artifact("page", "html", 2))
+    let src = "[a](helm://artifact/b/plan?v=1) [b](helm://artifact/b/demo) [c](helm://artifact/b/page) [Other](helm://artifact/b/other?v=4)"
+    let cards = helm.artifacts.say.cards(a, src)
+    let subs = ["document · v1 of 3", "video · 0:58 · v2", "HTML page · v2 · b-3", "v4"]
+    for i in 0..cards.len() { assert cards[i].sub == subs[i] }
+    assert cards[0].label == "Open artifact Pricing" && cards[0].thread == "b-3" && cards[3].title == "Other"
+    assert cards[2].label == "Open Pricing in browser" && cards[2].action == "Open in browser" && cards[2].preview == .Pending
+    assert helm.artifacts.say.poster(film.versions[1], "/drive", "demo") == .Some("/drive/artifacts/demo/p.png")
+}
+
+test "the panel's lines" {
+    let g = std.json.decode<helm.protocol.ArtifactGetResult>(got("plan", "markdown", 1, ""))?
+    g.version.thread_id = "b-3"
+    // Late in the evening in New York is the next day in UTC.
+    g.version.created_at = "2026-11-25T02:00:00Z"
+    assert helm.artifacts.say.meta(g, true, { _, t => "Thread $t" }, -5 * 3600) == "v1 of 2 · Thread b-3 · Nov 24"
+    assert helm.artifacts.say.steps(g) == (.None, .Some(2))
+    let p = helm.artifacts.Panel { got: .Some(g.clone()) }
+    assert helm.artifacts.say.note(p).is_none()
+    for (text, folds) in [("Short", false), (std.text.repeat("long ", 40), true), ("a\nb\nc\nd", true)] {
+        g.version.note = .Some(text.clone())
+        p.got = .Some(g.clone())
+        assert helm.artifacts.say.note(p) is .Some(n) && n.folded == folds && n.toggle.is_some() == folds
+    }
+    assert helm.artifacts.say.fenced("html", "<p>") == "```html\n<p>\n```" && helm.artifacts.say.fenced("", "a\n```\nb").starts_with("````\n")
+    assert p.copied(10.0) == 11.5 && helm.artifacts.say.path(p) == "Copied" && !p.tick(11.0) && p.tick(11.5) && helm.artifacts.say.path(p) == "/d/plan/v1.x"
+}
+
+test "file lists fold" {
+    let a = helm.artifacts.Artifacts {}
+    let files = [helm.protocol.OutputFile { path: "/r/f$n.md", thread_id: if n < 2 { "b-1" } else { "b-2" }, kind: "report", time: "2026-11-24T10:00:00Z" } for n in 0u64..10]
+    a.outputs.insert("b", files)
+    assert helm.artifacts.say.agent_files(a, "b") is .Some(f) && f.heading == "Files (10)" && f.files.len() == 8 && f.more == .Some("Show all 10")
+    let _ = a.show_all.insert("b")
+    assert helm.artifacts.say.agent_files(a, "b") is .Some(f) && f.files.len() == 10 && f.more == .Some("Show fewer")
+    assert helm.artifacts.say.thread_files(a, "b", "b-1") is .Some(f) && f.heading == "▸ Files (2)" && f.files.is_empty()
+    let _ = a.files_open.insert("b-1")
+    assert helm.artifacts.say.thread_files(a, "b", "b-1") is .Some(f) && f.heading == "▾ Files (2)" && f.files.len() == 2
+    assert helm.artifacts.say.thread_files(a, "b", "b-9").is_none() && helm.artifacts.say.agent_files(a, "x").is_none()
+    let row = helm.artifacts.say.file_row(helm.protocol.OutputFile { path: "/r/run.sh", kind: "file", missing: true }, "Deploy", 0)
+    assert row == helm.artifacts.say.FileRow { name: "run.sh", sub: "file · Deploy · gone", label: "Reveal run.sh", gone: true }
+}

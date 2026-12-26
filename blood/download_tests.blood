@@ -1,0 +1,50 @@
+namespace helm.download_tests
+
+test "slugs titles" {
+    let cases = [
+        ("Why checkout flakes", "why-checkout-flakes"), ("  Plan: v2 / API (draft)!  ", "plan-v2-api-draft"), ("Café — Überblick", "café-überblick"), ("???", "artifact")
+    ]
+    for (title, want) in cases { assert helm.download.slug(title) == want }
+    assert helm.download.slug(std.text.repeat("a", 200)).len() == 80
+}
+
+test "extensions come from the file, then the kind" {
+    let cases = [("/d/x/v3.md", "markdown", "md"), ("/d/x/v1.MMD", "mermaid", "mmd"), ("/d/x/v2.mp4", "video", "mp4"), ("/d/x/v2", "mermaid", "mmd"), ("/d/x/v2", "html", "html")]
+    for (path, kind, want) in cases { assert helm.download.extension(path, kind) == want }
+}
+
+test "a version is saved under a free name, with its images when asked" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("helm-download")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (src, png, out) = (dir.join("v3.md")?, dir.join("x.png")?, dir.join("Downloads")?)
+        let md = "# Why\n\n![x](helm://artifact/b/x) ![x](helm://artifact/b/x \"t\") ![y](helm://artifact/b/y)\n"
+        std.sys.Fs.write_atomic(src, std.bytes.of_str(md))?
+        std.sys.Fs.write_atomic(png, std.bytes.of_str("abc"))?
+        let version = helm.protocol.ArtifactVersion { version: 3, title: "Why checkout flakes", kind: "markdown" }
+        let got = helm.protocol.ArtifactGetResult { version, path: src.clone() }
+        assert helm.download.save(got, .None, "") == .Failed("Downloads are off in this run.")
+        for name in ["why-checkout-flakes-v3.md", "why-checkout-flakes-v3 (2).md", "why-checkout-flakes-v3 (3).md"] {
+            assert helm.download.save(got, .None, out) == .File { path: "$out/$name", with_images: false }
+            // The source, its links unresolved.
+            assert std.sys.Fs.read_text("$out/$name")? == md
+        }
+        let images: Map<str, str> = Map.new()
+        assert !helm.download.offers_images("markdown", images)
+        images.insert("helm://artifact/b/x", png.clone())
+        images.insert("helm://artifact/b/y", "/nope.png")
+        assert helm.download.offers_images("markdown", images) && !helm.download.offers_images("svg", images)
+        assert helm.download.save(got, .Some(images), out) == .File { path: "$out/why-checkout-flakes-v3-with-images.md", with_images: true }
+        // An image that cannot be read keeps its link.
+        let inlined = "# Why\n\n![x](data:image/png;base64,YWJj) ![x](data:image/png;base64,YWJj \"t\") ![y](helm://artifact/b/y)\n"
+        assert std.sys.Fs.read_text("$out/why-checkout-flakes-v3-with-images.md")? == inlined
+        // A missing source takes no name.
+        let gone = helm.download.save(helm.protocol.ArtifactGetResult { path: "/no/such.md", ..got }, .None, out)
+        assert gone is .Failed(why) && why.contains("is not there") && !std.sys.Fs.exists("$out/why-checkout-flakes-v3 (4).md")?
+    }
+}
+
+test "the note says where it went" {
+    assert helm.download.Saved.File { path: "/u/me/Downloads/a.md", with_images: false }.text("/u/me") == "Saved to ~/Downloads/a.md"
+    assert helm.download.Saved.Failed("disk full").text("/u/me") == "Could not save: disk full"
+}

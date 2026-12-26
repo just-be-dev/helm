@@ -1,0 +1,399 @@
+namespace helm.annotate_tests
+
+const NOW: i64 = 1_764_007_320_000
+
+const PLAN: str = "## Summary\n\nThe *submit* click raced the `iframe` here.\n\n## Fix\n\n### Steps\n\n- Wait for the **load** event.\n- Retry once.\n"
+
+fn on() -> helm.annotate.On {
+    helm.annotate.On { doc: helm.decide.Doc { agent_id: "board", id: "checkout-flake", version: 3 }, kind: "markdown", src: PLAN }
+}
+
+fn name(_: str, thread: str) -> str { if thread == "board-3" { "Fix the flake" } else { thread.clone() } }
+
+fn find(src: str, what: str) -> md.Span {
+    let at = std.text.find(src, what) ?? src.len()
+    md.Span { start: at, end: std.num.min(at + what.len(), src.len()) }
+}
+
+fn anchor(src: str, what: str) -> helm.protocol.ArtifactCommentAnchor { helm.annotate.anchor.at(src, find(src, what), what) }
+
+fn only(mut n: helm.annotate.Notes, method: str) -> (helm.annotate.For, str) {
+    let calls = n.take_calls()
+    assert calls.len() == 1 && calls[0].request.method == method
+    (calls[0].why.clone(), calls[0].request.params.clone())
+}
+
+fn answer(mut n: helm.annotate.Notes, why: helm.annotate.For, json: str) { let _ = n.answered(on(), why, .Ok(json.clone()), { a, t => name(a, t) }) }
+fn refuse(mut n: helm.annotate.Notes, why: helm.annotate.For) {
+    let _ = n.answered(on(), why, .Err(helm.request.Failure { code: -1, message: "nope" }), { a, t => name(a, t) })
+}
+
+fn type_in(mut n: helm.annotate.Notes, text: str) { if n.composer.take() is .Some(c) { n.composer = .Some(helm.annotate.Composer { text: text.clone(), ..c }) } }
+
+fn card(n: helm.annotate.Notes, c: helm.protocol.ArtifactComment) -> helm.annotate.say.Card { helm.annotate.say.card(n, on(), c, 30.0, 0, true) }
+
+test "a selection's anchor quotes its source" {
+    let n = helm.annotate.Notes {}
+    // From inside the emphasis to after it: the source keeps both marks.
+    n.select(on(), .Some(find(PLAN, "submit* click")), " submit click ", true)
+    assert n.selecting && n.selection is .Some(a) && a.r#quote == "*submit* click" && a.line == 3 && a.headings == ["Summary"] && a.text == .Some("submit click")
+        && a.prefix.ends_with("The ") && a.suffix.starts_with(" raced")
+    n.select(on(), .Some(find(PLAN, "raced the `iframe")), "raced the iframe", false)
+    assert n.selection is .Some(a) && a.r#quote == "raced the `iframe`" && !n.selecting
+    n.select(on(), .None, "", false)
+    assert n.selection is .None
+}
+
+test "anchors survive unrelated edits" {
+    let v1 = "# Plan\n\nWe ship on Friday.\n\n## Risks\n\nThe cache may go stale.\n"
+    let a = anchor(v1, "cache may go stale")
+    assert a.headings == ["Plan", "Risks"]
+    let v2 = "# Plan\n\nA new intro paragraph that moves everything down.\n\nWe ship on Monday.\n\n## Risks\n\nThe cache may go stale.\n\n## More\n"
+    assert helm.annotate.anchor.resolve(a, v2) == .Some(find(v2, "cache may go stale"))
+    // A quote that is gone resolves to nothing: no highlight, and the card says so.
+    assert helm.annotate.anchor.resolve(a, "Everything changed.\n") is .None && helm.annotate.anchor.resolve(helm.protocol.ArtifactCommentAnchor {}, "x") is .None
+    let c = helm.protocol.ArtifactComment { id: "c1", version: 1, anchor: .Some(anchor("Keep the cache warm.\n", "cache warm")) }
+    let shown = card(helm.annotate.Notes {}, c)
+    assert !shown.found && shown.place == "on v1 · line 1 · not found in v3" && shown.goto == .Nothing
+}
+
+test "anchors pick the copy by context, then the nearest" {
+    let a = helm.protocol.ArtifactCommentAnchor { r#quote: "once", prefix: "- timeout: ", suffix: "\n", start: 24 }
+    let v2 = "intro\n- timeout: once\n- retry: once\n"
+    assert helm.annotate.anchor.resolve(a, v2) == .Some(md.Span { start: 17, end: 21 })
+    let same = "x\nonce\nonce\nonce\n"
+    assert helm.annotate.anchor.resolve(helm.protocol.ArtifactCommentAnchor { r#quote: "once", start: 8 }, same) == .Some(md.Span { start: 7, end: 11 })
+}
+
+test "headings skip code fences" {
+    let src = "intro\n# A `x`\n\n````\n# not a heading\n```\n# nor this\n````\n\n## B ##\n\n#hash\n\ntext\n"
+    assert helm.annotate.anchor.headings(src, find(src, "text").start) == ["A x", "B"]
+    assert helm.annotate.anchor.headings(src, find(src, "not").start) == ["A x"] && helm.annotate.anchor.headings(src, 0).is_empty()
+}
+
+test "context is about fifty characters" {
+    let src = "${std.text.repeat("é", 80)}QUOTE${std.text.repeat("b", 80)}"
+    let a = anchor(src, "QUOTE")
+    assert a.prefix.char_count() == 50 && a.suffix.len() == 50 && a.start == 160
+    // As helmd reads it: nothing for no headings.
+    assert !std.json.encode(a).contains("headings") && std.json.encode(anchor("# T\n\nhello world\n", "world")).contains(r#""start":11,"line":3,"headings":["T"]"#)
+}
+
+test "comments on a selection, a note, an edit, a delete and a send" {
+    let n = helm.annotate.Notes {}
+    n.load(on())
+    let (why, params) = only(mut n, "artifact.comments")
+    assert params == r#"{"agentId":"board","id":"checkout-flake"}"#
+    answer(mut n, why, r#"{ "comments": [] }"#)
+    assert n.loaded && helm.annotate.say.drafts(n, 0) is .None
+    n.select(on(), .Some(find(PLAN, "*submit* click")), "submit click", false)
+    n.start(on())
+    assert n.selection is .None && n.composer is .Some(c) && c.version == 3 && n.highlights(on()).len() == 1
+    // An empty one is not added.
+    n.submit(on(), .None, NOW)
+    assert n.composer.is_some() && n.comments.is_empty()
+    type_in(mut n, "Which click? Name the test.")
+    n.submit(on(), .None, NOW)
+    let (why, params) = only(mut n, "artifact.saveComment")
+    assert params.contains(r#""version":3,"text":"Which click? Name the test.","kind":"comment","anchor":{"quote":"*submit* click""#)
+    let c = n.comments[0].clone()
+    answer(mut n, why, "{ \"comment\": ${std.json.encode(c)} }")
+    assert n.composer is .None && n.highlights(on()) == [helm.annotate.Highlight { at: find(PLAN, "*submit* click"), id: .Some(c.id.clone()), look: .Current }]
+    assert n.take_calls().is_empty()
+
+    // Nothing selected: on the whole document. One being written keeps its text.
+    n.start(on())
+    type_in(mut n, "Add a reproduction section.")
+    n.start_general(on())
+    assert n.composer is .Some(x) && x.general() && x.text == "Add a reproduction section." && helm.annotate.say.popover(x, "markdown") == "Comment on the whole document"
+    n.submit(on(), .None, NOW)
+    n.take_calls()
+    assert helm.annotate.say.drafts(n, 1) == .Some(("3 drafts", "Send 2 comments and 1 decision")) && card(n, n.comments[1]).head == .Some("General")
+
+    // Editing the first keeps its id, passage and place.
+    n.edit(c.id)
+    assert n.composer is .Some(x) && x.text == c.text && !x.asks() && card(n, n.comments[0]).editing && helm.annotate.say.composer(x).submit == "Save"
+    type_in(mut n, "Which click?")
+    n.submit(on(), .None, NOW + 1000)
+    let (why, _) = only(mut n, "artifact.saveComment")
+    assert n.comments[0].id == c.id && n.comments[0].text == "Which click?" && n.comments[0].anchor == c.anchor && n.comments[0].created_at == c.created_at
+    // Refused: the old text is back, and the composer with the new one.
+    refuse(mut n, why)
+    assert n.comments[0].text == c.text && n.composer is .Some(x) && x.text == "Which click?" && n.error == .Some("nope")
+    n.composer = .None
+
+    let second = n.comments[1].id.clone()
+    n.delete(on(), second)
+    let (why, params) = only(mut n, "artifact.deleteComment")
+    assert n.comments.len() == 1 && params.contains("\"commentId\":\"c")
+    refuse(mut n, why)
+    assert n.take_calls()[0].why == .Load
+
+    n.send(on(), 0)
+    n.send(on(), 0)
+    let (why, params) = only(mut n, "artifact.sendComments")
+    assert params.ends_with("\"commentIds\":[\"${c.id}\"],\"includeDecisions\":false}")
+    c.sent_at = .Some("2026-11-24T18:02:00Z")
+    answer(mut n, why, "{ \"sent\": [${std.json.encode(c)}], \"to\": { \"threadId\": \"board-3\", \"agentId\": \"board\" }, \"delivery\": \"queued\" }")
+    assert !n.sending && n.drafts().is_empty() && n.sent_note is .Some(note) && note.text == "Sent 1 comment to Fix the flake. It is busy; they wait in its queue."
+    // Sent, they wait folded, grey, with the time, and can no longer change.
+    let shown = card(n, n.comments[0])
+    assert n.places(on()).earlier == [c.id.clone()] && shown.muted && shown.sent == "sent Nov 24 18:02" && shown.buttons.is_empty() && shown.place == "on v3 · Summary · line 3"
+    n.edit(c.id)
+    n.delete(on(), c.id)
+    assert n.composer is .None && n.take_calls().is_empty() && helm.annotate.say.earlier(n, 1) == "▸ Earlier · 1 sent"
+}
+
+test "an older helmd has no comments and an over long passage no comment" {
+    let n = helm.annotate.Notes {}
+    let _ = n.answered(on(), .Load, .Err(helm.request.Failure { code: helm.request.METHOD_NOT_FOUND, message: "x" }), { a, t => name(a, t) })
+    assert n.error is .None
+    n.selection = .Some(helm.protocol.ArtifactCommentAnchor { r#quote: std.text.repeat("x", 4001) })
+    n.start(on())
+    assert n.composer is .None && n.error == .Some("Select a shorter passage: at most 4000 characters.")
+}
+
+test "every kind takes a general comment" {
+    let doc = on().doc
+    assert helm.annotate.on(doc, "markdown", .None, false) is .None && helm.annotate.on(doc, "image", .None, false) is .None && helm.annotate.on(doc, "text", .Some("x"), true) is .None
+    for (kind, what) in [("image", "image"), ("video", "video"), ("html", "page"), ("svg", "drawing"), ("mermaid", "diagram")] {
+        let .Some(o) = helm.annotate.on(doc, kind, .Some("text"), true) else { return }
+        let n = helm.annotate.Notes {}
+        n.start_general(o)
+        type_in(mut n, "Too busy overall.")
+        n.submit(o, .None, NOW)
+        let c = n.comments[0].clone()
+        assert helm.annotate.general(c) && n.places(o) == helm.annotate.Places { top: [c.id.clone()] } && helm.annotate.say.general_button(kind).0 == "Comment on the whole $what"
+        // Edited under the button, not in its card.
+        n.edit(c.id)
+        assert !card(n, c).editing && n.composer is .Some(x) && helm.annotate.say.popover(x, kind) == "Edit general comment"
+        n.delete(o, c.id)
+        assert n.comments.is_empty() && n.composer is .None
+    }
+}
+
+test "the composer asks or comments" {
+    let c = helm.annotate.Composer { text: "Is this right?  " }
+    assert c.asks() && !helm.annotate.Composer { text: "Add a section." }.asks() && !helm.annotate.Composer { ask: .Some(false), ..c.clone() }.asks()
+    // A question goes at once, on its own, once it is saved.
+    let n = helm.annotate.Notes { composer: .Some(c) }
+    n.submit(on(), .None, NOW)
+    let (why, params) = only(mut n, "artifact.saveComment")
+    assert params.contains(r#""kind":"question""#)
+    let q = n.comments[0].clone()
+    answer(mut n, why, "{ \"comment\": ${std.json.encode(q)} }")
+    let (why, params) = only(mut n, "artifact.sendComments")
+    assert params.ends_with("\"commentIds\":[\"${q.id}\"]}") && card(n, q).buttons[0] == helm.annotate.say.Button { action: .Ask, label: "Asking…", disabled: true }
+    // It does not go again with the drafts.
+    n.send(on(), 0)
+    assert !n.sending
+    refuse(mut n, why)
+    assert card(n, q).buttons[0].label == "Ask" && helm.annotate.say.counted(n.drafts()) == "1 question"
+    n.ask(on(), q.id)
+    assert n.take_calls().len() == 1
+}
+
+/// A question asked on this version, answered with a proposed change by reply r3.
+fn reply(id: str, author: str, text: str) -> helm.protocol.ArtifactCommentReply {
+    helm.protocol.ArtifactCommentReply { id: id.clone(), author: author.clone(), text: text.clone(), at: "2026-11-24T18:30:00Z" }
+}
+
+fn questions() -> helm.annotate.Notes {
+    let q = helm.protocol.ArtifactComment {
+        id: "q1", version: 3, kind: .Some("question"), text: "Why the load event?", anchor: .Some(anchor(PLAN, "**load** event")), sent_at: .Some("2026-11-24T18:02:00Z")
+        sent_to: .Some(helm.protocol.ArtifactCommentTarget { thread_id: "board-3", agent_id: "board" }), replies: [reply("r1", "board-3", "Because."), reply("r2", "user", "Really?")]
+    }
+    let r3 = reply("r3", "board-3", "No.")
+    r3.proposal = .Some(helm.protocol.ArtifactReplyProposal { text: "Wait for data-ready." })
+    q.replies.push(r3)
+    let old = helm.protocol.ArtifactComment { id: "c1", version: 2, text: "Shorter", anchor: .Some(anchor(PLAN, "Retry once")), sent_at: .Some("2026-11-23T18:02:00Z") }
+    let draft = helm.protocol.ArtifactComment { id: "c2", version: 3, text: "How often?", anchor: .Some(anchor(PLAN, "submit")) }
+    helm.annotate.Notes { comments: [old, q, draft] }
+}
+
+test "drafts and questions sit by their passage, sent comments on their own version" {
+    let n = questions()
+    assert n.places(on()) == helm.annotate.Places { beside: ["c2", "q1"], earlier: ["c1"] }
+    assert [(h.id ?? "").clone() for h in n.highlights(on())] == ["q1", "c2"]
+    n.focus("c2")
+    assert n.highlights(on())[1].look == .Current && n.highlights(on())[0].look == .Sent
+    // A draft whose passage the version lost heads the list.
+    n.comments[2].anchor = .Some(anchor("gone", "gone"))
+    assert n.places(on()).top == ["c2"]
+    assert helm.annotate.say.counted(n.comments) == "2 comments and 1 question"
+}
+
+test "a question shows its answers and a follow up waits for the next" {
+    let n = questions()
+    let turns = helm.annotate.say.turns(n, n.comments[1], 3600, { a, t => name(a, t) })
+    assert [(t.who.clone(), t.when.clone()) for t in turns] == [("Fix the flake", "Nov 24 19:30"), ("You", "Nov 24 19:30"), ("Fix the flake", "Nov 24 19:30")]
+    assert !helm.annotate.waiting(n.comments[1]) && !helm.annotate.waiting(n.comments[0])
+    n.follow_up_start("q1")
+    n.follow_up_send(on(), NOW)
+    assert n.take_calls().is_empty()
+    n.follow_up = .Some(helm.annotate.FollowUp { id: "q1", text: "Who sets data-ready?" })
+    n.follow_up_send(on(), NOW)
+    let (why, params) = only(mut n, "artifact.followUp")
+    assert params.ends_with(r#""commentId":"q1","text":"Who sets data-ready?"}"#)
+    let q = n.comments[1].clone()
+    assert helm.annotate.say.waiting(q, { a, t => name(a, t) }) == .Some("Waiting for Fix the flake…")
+    assert helm.annotate.say.turns(n, q, 0, { a, t => name(a, t) })[3].when == "sending…"
+
+    // The agent says more before helmd stored it: the follow-up stays. Then it is stored, and answered.
+    let stored = questions().comments[1].clone()
+    n.current = .None
+    n.told(stored.clone())
+    assert n.comments[1].replies.len() == 4 && n.unread.contains("q1") && card(n, n.comments[1]).unread
+    stored.replies.push(helm.protocol.ArtifactCommentReply { id: "r4", author: "user", text: "Who sets data-ready?" })
+    stored.replies.push(helm.protocol.ArtifactCommentReply { id: "r5", author: "board-3", text: "The form." })
+    n.told(stored)
+    assert [r.id.clone() for r in n.comments[1].replies] == ["r1", "r2", "r3", "r4", "r5"]
+    n.focus("q1")
+    assert n.unread.is_empty()
+
+    // A refused one is taken back, and its text stays in the field.
+    let m = questions()
+    m.follow_up = .Some(helm.annotate.FollowUp { id: "q1", text: "Hello?" })
+    m.follow_up_send(on(), NOW)
+    refuse(mut m, why)
+    assert m.comments[1].replies.len() == 3 && m.follow_up is .Some(f) && f.text == "Hello?" && !f.sending
+}
+
+fn proposal(n: helm.annotate.Notes) -> helm.annotate.say.Proposal {
+    helm.annotate.say.turns(n, n.comments[1], 0, { a, t => name(a, t) })[2].proposal.clone() ?? helm.annotate.say.Proposal { text: "none" }
+}
+
+test "accepting a proposal adds a draft sent with the next send" {
+    let n = questions()
+    n.resolve(on(), "q1", "r1", true)
+    n.resolve(on(), "q1", "r3", true)
+    n.resolve(on(), "q1", "r3", true)
+    let (why, params) = only(mut n, "artifact.resolveProposal")
+    assert params.ends_with(r#""commentId":"q1","replyId":"r3","action":"accept"}"#) && proposal(n).busy
+    let q = n.comments[1].clone()
+    q.replies[2].proposal = .Some(helm.protocol.ArtifactReplyProposal { text: "Wait for data-ready.", state: .Some("accepted"), comment_id: .Some("q1-r3") })
+    let draft = helm.protocol.ArtifactComment {
+        id: "q1-r3", version: 3, text: "Wait for data-ready.", anchor: q.anchor.clone(), proposed_in: .Some(helm.protocol.ArtifactCommentSource { comment_id: "q1", reply_id: "r3" })
+    }
+    answer(mut n, why, "{ \"comment\": ${std.json.encode(q)}, \"draft\": ${std.json.encode(draft)} }")
+    assert proposal(n) == helm.annotate.say.Proposal { text: "Wait for data-ready.", state: "Accepted · in your drafts", accepted: true }
+    assert card(n, draft).tag == "Proposed change, accepted" && n.drafts().len() == 2
+    n.send(on(), 0)
+    assert only(mut n, "artifact.sendComments").1.contains("\"c2\",\"q1-r3\"")
+    // Deleting the draft opens the proposal again.
+    n.delete(on(), "q1-r3")
+    assert proposal(n).state == ""
+}
+
+test "a proposal is dismissed, or edited first" {
+    let n = questions()
+    n.proposal_edit_start("q1", "r3")
+    assert proposal(n).editing && n.proposal_edit is .Some(e) && e.text == "Wait for data-ready."
+    n.proposal_edit = .Some(helm.annotate.ProposalEdit { comment_id: "q1", reply_id: "r3", text: "Set data-ready.", note: "Keep the wait." })
+    n.resolve(on(), "q1", "r3", true)
+    let (why, params) = only(mut n, "artifact.resolveProposal")
+    assert params.ends_with(r#""action":"accept","text":"Set data-ready.","note":"Keep the wait."}"#)
+    // A refusal keeps the edit.
+    refuse(mut n, why)
+    assert proposal(n).editing && !proposal(n).busy && n.error.is_some()
+    n.resolve(on(), "q1", "r3", false)
+    let (why, params) = only(mut n, "artifact.resolveProposal")
+    assert params.ends_with(r#""action":"dismiss"}"#)
+    let q = n.comments[1].clone()
+    q.replies[2].proposal = .Some(helm.protocol.ArtifactReplyProposal { text: "x", state: .Some("dismissed") })
+    answer(mut n, why, "{ \"comment\": ${std.json.encode(q)} }")
+    assert proposal(n).state == "Dismissed" && n.drafts().len() == 1 && n.proposal_edit is .None
+}
+
+test "the sent note names the thread or the agent" {
+    let r = helm.protocol.ArtifactSendCommentsResult { sent: [helm.protocol.ArtifactComment {}, helm.protocol.ArtifactComment {}], to: helm.protocol.ArtifactCommentTarget { thread_id: "board-agent", agent_id: "board" } }
+    assert helm.annotate.say.sent_note(r, { a, t => name(a, t) }) == "Sent 2 comments to board-agent."
+    r.to.fallback_from = .Some("board-3")
+    r.decisions = [helm.protocol.DecisionAnswer {}]
+    assert helm.annotate.say.sent_note(r, { a, t => name(a, t) }) == "Sent 2 comments and 1 decision to the agent (board-agent): Fix the flake, which published it, is archived or gone."
+}
+
+test "margin cards stack" {
+    for (desired, heights, floor, focus, want) in [
+        ([10.0f32, 200.0], [50.0f32, 50.0], 0.0f32, 9u64, [10.0f32, 200.0])
+        ([10.0f32, 20.0], [50.0f32, 50.0], 0.0f32, 9u64, [10.0f32, 68.0])
+        ([100.0f32, 120.0], [50.0f32, 50.0], 0.0f32, 1u64, [62.0f32, 120.0])
+        // No room above.
+        ([10.0f32, 20.0], [50.0f32, 50.0], 0.0f32, 1u64, [10.0f32, 68.0])
+        // Under the notes.
+        ([0.0f32, 10.0], [50.0f32, 50.0], 40.0f32, 9u64, [40.0f32, 98.0])
+    ] {
+        assert helm.annotate.stack(desired.to_vec(), heights.to_vec(), floor, .Some(focus)) == want.to_vec()
+    }
+    let boxes = [("a", helm.annotate.Rect { x: 0.0, y: 0.0, w: 100.0, h: 20.0 }), ("b", helm.annotate.Rect { x: 10.0, y: 5.0, w: 20.0, h: 10.0 })].to_vec()
+    assert helm.annotate.hit(boxes, 12.0, 7.0) == .Some("b") && helm.annotate.hit(boxes, 50.0, 7.0) == .Some("a") && helm.annotate.hit(boxes, 50.0, 70.0) is .None
+}
+
+const CODE: str = "flowchart TD\n  A[Start] --> B{Ok?}\n  B -- no --> D[\"a (b) label\"]\n  D --> A\n"
+
+test "a node is found in the diagram's source" {
+    let src = "## Plan\n\n```mermaid\n$CODE```\n"
+    let .Some(a) = helm.annotate.node.anchor(src, CODE, "D", "a (b) label") else { return }
+    assert a.r#quote == "D[\"a (b) label\"]" && a.text == .Some("diagram node \"a (b) label\"") && a.headings == ["Plan"] && a.line == 6
+    assert helm.annotate.node.label_of(a) == .Some("a (b) label") && helm.annotate.say.passage(a) == "diagram node “a (b) label”"
+    // A participant's name is in the line that declares it: it has no bracketed definition.
+    let seq = "sequenceDiagram\n  participant A as Alice\n  A->>B: hi\n"
+    assert helm.annotate.node.anchor("```mermaid\n$seq```\n", seq, "p0", "Alice") is .Some(b) && b.r#quote == "participant A as Alice"
+    assert helm.annotate.node.anchor("no diagram", seq, "p0", "Alice") is .None
+}
+
+test "clicking a node comments on it, and again opens the draft" {
+    let o = on()
+    o.src = "## Plan\n\n```mermaid\n$CODE```\n"
+    let (n, nodes) = (helm.annotate.Notes {}, [("A", "Start"), ("D", "a (b) label")].to_vec())
+    n.start_node(o, CODE, "D", "a (b) label", "d1/n:D")
+    assert n.composer is .Some(c) && helm.annotate.say.popover(c, "markdown") == "Comment on “a (b) label”"
+    assert helm.annotate.node.lights(n, o, "d1/", CODE, nodes) == [helm.annotate.node.Light { id: "D", current: true }]
+    assert helm.annotate.node.lights(n, o, "d2/", CODE, nodes).is_empty()
+    type_in(mut n, "Name the owner?")
+    n.submit(o, .None, NOW)
+    let id = n.comments[0].id.clone()
+    // The node is lit, not its source.
+    assert n.highlights(o).is_empty() && helm.annotate.node.lights(n, o, "d1/", CODE, nodes) == [helm.annotate.node.Light { id: "D", comment: .Some(id.clone()), current: true }]
+    n.start_node(o, CODE, "D", "a (b) label", "d1/n:D")
+    assert n.edits(id)
+    // A sent question keeps its light: its card is level with it.
+    n.comments[0].sent_at = .Some("x")
+    n.composer = .None
+    assert helm.annotate.node.lights(n, o, "d1/", CODE, nodes).len() == 1
+    n.comments[0].kind = .None
+    assert helm.annotate.node.lights(n, o, "d1/", CODE, nodes).is_empty()
+}
+
+test "a new video comment waits for its frame" {
+    let o = on()
+    o.kind = "video"
+    let mark = helm.protocol.ArtifactVideoMark { t: 12.43, frame: 373.0, point: .Some(helm.protocol.VideoPoint { x: 0.5, y: 0.25 }) }
+    let n = helm.annotate.Notes { composer: .Some(helm.annotate.Composer { version: 3, text: "Blurry", video: .Some(mark), snapshot: .Pending }) }
+    n.submit(o, .None, NOW)
+    assert n.comments.is_empty() && n.snapshot_read(.Some([1, 2, 3]))
+    n.submit(o, .None, NOW)
+    assert only(mut n, "artifact.saveComment").1.contains(r#""video":{"t":12.43,"frame":373.0,"point":{"x":0.5,"y":0.25},"snapshot":{"mimeType":"image/png","data":"AQID","name":"frame-373.png"}}"#)
+    let shown = helm.annotate.say.card(n, o, n.comments[0], 30.0, 0, true)
+    assert shown.head == .Some("0:12.43 · frame 373 · point") && shown.goto == .Moment(12.43) && shown.place == "on v3"
+    // Edited, it keeps the stored frame.
+    n.edit(n.comments[0].id)
+    n.submit(o, .None, NOW)
+    assert !only(mut n, "artifact.saveComment").1.contains("video")
+}
+
+test "asking on a decision quotes its question" {
+    let o = on()
+    o.src = "Intro\n\n::decision{#db}\nWhich *store*?\n::\n"
+    o.doc.blocks = [helm.protocol.DecisionBlock { id: "db", question: "Which *store*?", start: 7, end: o.src.len() }]
+    let n = helm.annotate.Notes {}
+    n.start_decision(o, "db")
+    assert n.composer is .Some(c) && c.asks() && c.decision == .Some("db") && c.anchor is .Some(a) && a.r#quote == "Which *store*?" && a.text == .Some("Which store?")
+    type_in(mut n, "Why not both?")
+    n.start_decision(o, "db")
+    assert n.error == .Some("Finish or cancel the comment you are writing first.")
+    n.submit(o, .None, NOW)
+    // It is in the decision's card, not beside a passage.
+    let shown = helm.annotate.say.card(n, o, n.comments[0], 0.0, 0, true)
+    assert n.places(o) == helm.annotate.Places {} && shown.head is .None && shown.place.is_empty() && shown.goto == .Nothing
+}
