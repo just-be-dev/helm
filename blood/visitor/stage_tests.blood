@@ -70,9 +70,14 @@ test "without a screen nobody comes, and helmd's needs don't replace the demo's"
     a.stage.area = .None
     assert !sync(mut a, 0) && a.stage.here.is_empty() && a.stage.next(0) is .None
     let d = helm.App.new()
-    helm.visitor.stage.demo(mut d, 4)
+    helm.visitor.stage.demo(mut d, 4, .Some(2))
     helm.helmd.apply_status(mut d, helm.protocol.StatusResult {})
     assert d.visitors.shown().slots.len() == 3 && d.visitors.shown().more == 1
+    // The first is answered in time.
+    helm.update(mut d, .Tick, 1999)
+    assert d.visitors.shown().more == 1
+    helm.update(mut d, .Tick, 2000)
+    assert d.visitors.shown().slots.len() == 3 && d.visitors.shown().more == 0
 }
 
 fn at(x: f32, y: f32, kind: ui.InputKind) -> ui.InputEvent { ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 } }

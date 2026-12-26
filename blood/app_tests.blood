@@ -201,6 +201,37 @@ test "Admiral's question is answered in its dialog" {
 
 // ---------------------------------------------------------------- threads, agents, panes
 
+fn Rig.turn(mut r: Rig, mut tail: helm.view.Tail) {
+    for _i in 0..3 {
+        tail.at(helm.view.scroll_id(r.app, .Thread))
+        let _ = tail.turn(mut r.w)
+        r.draw()
+    }
+}
+
+test "a thread that fills the window shows what it showed beside, and back" {
+    provide { std.sys.Host } {
+        let r = open()?
+        let tail = helm.view.Tail.of(helm.view.scroll_id(r.app, .Thread))
+        r.turn(mut tail)
+        assert tail.following
+        let end = r.w.scroll_of(helm.view.scroll_id(r.app, .Thread))
+        assert end > 100.0
+        let at = r.w.rect_of(helm.view.scroll_id(r.app, .Thread)) ?? ui.Rect.zero()
+        r.send(.Wheel { x: at.x + 40.0, y: at.y + 40.0, dy: -(end / 2.0) })
+        r.turn(mut tail)
+        let held = r.w.scroll_of(helm.view.scroll_id(r.app, .Thread))
+        assert !tail.following && held > 20.0 && held < end
+        r.key(.Char { ch: 102 }, ui.Mods { cmd: true, shift: true })
+        r.turn(mut tail)
+        assert r.app.thread is .Some(t) && t.full && !tail.following
+        r.key(.Char { ch: 102 }, ui.Mods { cmd: true, shift: true })
+        r.turn(mut tail)
+        let back = r.w.scroll_of(helm.view.scroll_id(r.app, .Thread))
+        assert std.f32.abs(back - held) < 20.0
+    }
+}
+
 test "a running thread pauses, fills the window and goes back" {
     provide { std.sys.Host } {
         let r = open()?

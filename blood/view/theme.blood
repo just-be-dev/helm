@@ -43,6 +43,9 @@ pub const MUTED: Ink = Ink { dark: 0x808080, light: 0x808080 }
 pub const FAINT: Ink = Ink { dark: 0x707070, light: 0x8f8f8f }
 
 pub const ACCENT: Ink = Ink { dark: 0xa2bcff, light: 0x3b5cf6 }
+/// The ribbon's ground and edge when nothing is wrong.
+pub const ACCENT_BG: Ink = Ink { dark: 0x10162e, light: 0xdbe1f9 }
+pub const ACCENT_LINE: Ink = Ink { dark: 0x52618c, light: 0x93a5f8 }
 /// The accent as a ground, and what is written on it.
 pub const ACCENT_FILL: Ink = Ink { dark: 0x3b5cf6, light: 0x3b5cf6 }
 pub const ON_ACCENT: Ink = Ink { dark: 0xffffff, light: 0xffffff }
@@ -107,7 +110,7 @@ pub const BUSY: Ink = Ink { dark: 0x909090, light: 0x707070 }
 pub const BUSY_OFF: Ink = Ink { dark: 0x3c3c3c, light: 0xdddddd }
 
 pub fn tone(t: helm.Tone) -> Ink {
-    match t { .Warning => WARN, .Danger => DANGER, .Success => ADD, .Accent => ACCENT, .Muted => BODY, .Faint => MUTED }
+    match t { .Warning => WARN, .Danger => DANGER, .Success => GOOD, .Accent => ACCENT, .Muted => BODY, .Faint => MUTED }
 }
 
 /// Marks a frame's first style as the light theme's. An anchor does nothing on a style that isn't scaled.

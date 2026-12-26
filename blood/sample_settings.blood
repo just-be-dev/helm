@@ -18,6 +18,7 @@ namespace helm.sample_settings
     costs_profiles: helm.protocol.ProfileListResult
     limits: helm.protocol.UsageLimitsResult
     limits_extra: helm.protocol.UsageLimitsResult
+    limits_multi: helm.protocol.UsageLimitsResult
     extra: Vec<helm.protocol.ExtraUsageHistory>
     limits_card: helm.protocol.UsageLimitsResult
     board: helm.protocol.AgentGetResult
@@ -33,10 +34,12 @@ namespace helm.sample_settings
     user_sounds: Vec<helm.protocol.UserSound>
 }
 
-pub const PAGES: [str; 21] = [
+pub const PAGES: [str; 37] = [
     "settings", "settings-notifications", "settings-mcp", "settings-archived", "sounds", "profiles", "profiles-key", "profiles-empty", "profiles-waiting", "profiles-expired",
     "profiles-machines", "agent-settings", "agent-lease-settings", "agent-rename", "agent-model-picker", "agent-profile-picker", "agent-archive", "costs", "costs-extra",
     "characters", "usage-card"
+    "settings-helper-models", "settings-threads", "settings-appearance", "agent-mcp", "agent-mcp-many", "agent-threads", "agent-thinking-picker", "agent-settings-character", "agent-settings-character-phone"
+    "characters-creator", "profiles-sub", "costs-profile", "long-profiles", "long-costs", "usage-multi", "usage-multi-zero"
 ]
 
 /// The app at the page `name` of [PAGES]. `dir`: the folder of the samples.
@@ -47,7 +50,7 @@ pub fn open(name: str, dir: str) -> helm.App needs { std.sys.Fs } fails { std.sy
     a.limits.logins = .Some(p.limits.logins.clone())
     a.limits.spend = .Some(31.92)
     if name.starts_with("settings") || name == "sounds" { settings(mut a, p) }
-    if name.starts_with("profiles") { profiles(mut a, p) }
+    if name.starts_with("profiles") || name == "long-profiles" { profiles(mut a, p) }
     if name.starts_with("agent") { agent(mut a, p) }
     match name {
         "settings-notifications" => a.notifier.set_off(["choice", "failure"])
@@ -87,21 +90,93 @@ pub fn open(name: str, dir: str) -> helm.App needs { std.sys.Fs } fails { std.sy
         "agent-model-picker" => pick(mut a, .KindModel { scope: .Agent("board"), kind: "trivial" }, ui.Rect.new(532.0, 480.0, 326.0, 28.0))
         "agent-profile-picker" => pick(mut a, .Profile, ui.Rect.new(532.0, 480.0, 664.0, 28.0))
         "agent-archive" => { a.select(.Agent("board")); helm.archive.on(mut a, .Ask("board")) }
-        "costs" | "costs-extra" => {
+        "settings-threads" => pick(mut a, .KindThinking { scope: .Defaults, kind: "coding" }, ui.Rect.new(700.0, 480.0, 120.0, 28.0))
+        "agent-threads" => pick(mut a, .Max { scope: .Agent("board"), model: "openrouter/glm-5" }, ui.Rect.new(700.0, 480.0, 120.0, 28.0))
+        "agent-thinking-picker" => pick(mut a, .Thinking, ui.Rect.new(870.0, 480.0, 326.0, 28.0))
+        "agent-mcp-many" => {
+            let all = p.agent_mcp.clone()
+            let i: u64 = 0
+            for name in ["github", "slack", "notion", "figma", "postgres", "sentry", "cloudflare", "stripe", "vercel", "jira", "browser"] {
+                all.servers.push(helm.protocol.EffectiveMcpServer { name: name.clone(), transport: if i % 3 == 0 { "stdio" } else { "http" }, enabled: i % 4 != 1, r#from: "user", agent: if i == 2 { "off" } else { "inherit" } })
+                i += 1
+            }
+            a.agent_page.mcp = .Some(.Ok(all))
+        }
+        "agent-settings-character" | "agent-settings-character-phone" => {
+            helm.characters.draft(mut a, "board")
+            a.characters.traits.hat = "wizard"
+            if name == "agent-settings-character-phone" {
+                a.characters.seed = 26
+                a.characters.working = true
+                a.characters.traits = helm.avatar.sprite.Traits { hat: "hardhat", item: "phone", hue: 190.0, face: "shades", body: "slim" }
+            }
+        }
+        "profiles-sub" => first(mut a, "personal", [("anthropic", "oauth", .None)])
+        "long-profiles" => {
+            a.settings.news.error = "${helm.sample.states.LONG} ${helm.sample.states.TOKEN}"
+            a.link = .Failed { command: "/Users/you/${helm.sample.states.TOKEN}/bin/helm daemon start", error: helm.sample.states.LONG }
+        }
+        "costs-profile" | "long-costs" => {
+            a.view = .Costs
+            a.profiles.apply(p.costs_profiles.clone())
+            if name == "long-costs" { a.costs.apply(long_costs(p.costs.clone())) } else {
+                a.costs.profile = .Some("work")
+                a.costs.apply(of_work(p.costs.clone()))
+                pick(mut a, .Costs, ui.Rect.new(900.0, 60.0, 150.0, 28.0))
+            }
+        }
+        "costs" | "costs-extra" | "usage-multi" | "usage-multi-zero" => {
             a.view = .Costs
             let all = p.costs.clone()
             if name == "costs-extra" { all.extra_usage = p.extra.clone() }
             a.costs.apply(all)
             a.profiles.apply(p.costs_profiles.clone())
             if name == "costs-extra" { a.limits.logins = .Some(p.limits_extra.logins.clone()) }
+            if name.starts_with("usage") {
+                a.limits.logins = .Some(p.limits_multi.logins.clone())
+                a.limits.spend = .Some(if name == "usage-multi" { 1.6 } else { 0.0 })
+                a.limits.spend_by_family = if name == "usage-multi" { [("claude", 1.2), ("chatgpt", 0.4)] } else { [] }
+            }
         }
-        "characters" => { helm.characters.on(mut a, .Open("board")) }
+        "characters" | "characters-creator" => {
+            let _ = helm.sample.window.says(mut a, "avatars-pixel", helm.sample.Data.read(["$dir/states.json", "$dir/window.json"])?)?
+            helm.characters.on(mut a, .Open("helm"))
+            a.characters.traits = helm.avatar.sprite.Traits { face: "happy", hair: "silver", body: "cape", ..a.characters.traits.clone() }
+            if name == "characters-creator" { a.characters.working = true; pick(mut a, .Trait("hat"), ui.Rect.new(560.0, 200.0, 170.0, 28.0)) }
+        }
         "usage-card" => { a.limits.logins = .Some(p.limits_card.logins.clone()); a.window.usage_over = .Some(helm.view.Popup { at: ui.Rect.zero() }) }
         _ => {}
     }
     a.calls.clear()
     a.effects.clear()
     a
+}
+
+/// What Work's agent, Board, spent: its own turns and its threads'.
+fn of_work(move r: helm.protocol.UsageSummaryResult) -> helm.protocol.UsageSummaryResult {
+    r.profile_id = .Some("work")
+    r.by_profile.retain { x => x.profile_id == "work" }
+    r.by_agent.retain { x => x.agent_id == "board" }
+    r.by_thread.retain { x => x.agent_id == "board" }
+    r.by_billing.retain { x => x.billing == "subscription" }
+    r.by_role.retain { x => x.role is "thread" | "agent" }
+    r.by_model.truncate(1)
+    r.total = r.by_profile[0].totals.clone()
+    r.by_model[0].totals = r.total.clone()
+    r.by_role[0].totals.cost_usd = 16.83
+    r.by_role[1].totals.cost_usd = 53.65
+    r.total.subscription_usd = .Some(r.total.cost_usd)
+    r.thread_count = r.by_thread.len()
+    move r
+}
+
+fn long_costs(move r: helm.protocol.UsageSummaryResult) -> helm.protocol.UsageSummaryResult {
+    let long = "${helm.sample.states.LONG} ${helm.sample.states.TOKEN}"
+    r.by_agent[0].name = .Some(long.clone())
+    for i in 0..3 { r.by_thread[i].name = .Some(if i == 1 { helm.sample.states.TOKEN } else { long.clone() }) }
+    r.by_thread[3].name = .None
+    r.by_thread[3].thread_id = helm.sample.states.TOKEN
+    move r
 }
 
 fn settings(mut a: helm.App, p: Pages) {

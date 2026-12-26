@@ -45,12 +45,21 @@ pub fn Log.observe(mut l: Log, a: helm.App) needs { std.sys.Stdio } {
     let view = view_of(a)
     if !l.on || view == l.trail.view { return }
     l.trail.observe(view, a.now)
-    std.sys.Stdio.eprintln("$CRUMB${std.json.encode(l.trail.crumbs[l.trail.crumbs.len() - 1])}")
+    l.write()
 }
+
+/// Notes what the user did, by its message; what is typed or only moves is left out.
+pub fn Log.did(mut l: Log, msg: helm.Msg, now: i64) needs { std.sys.Stdio } {
+    if !l.on || msg.quiet() || msg is .Helmd(_) | .Window(.Area { .. }) { return }
+    l.trail.record(helm.text.clip("$msg", 80), now)
+    l.write()
+}
+
+priv fn Log.write(l: Log) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("$CRUMB${std.json.encode(l.trail.crumbs[l.trail.crumbs.len() - 1])}") }
 
 /// "agent ops · thread helm-76".
 fn view_of(a: helm.App) -> str {
-    let pane = match a.view { .Dispatch => "Orchestrator (feed)", .Agent(id) => "agent $id", .AgentSettings(id) => "agent $id settings", .Characters(id) => "agent $id characters", .Settings => "Settings", .Costs => "Costs" }
+    let pane = match a.view { .Dispatch => if a.feed.transcript { "Orchestrator (transcript)" } else { "Orchestrator (feed)" }, .Agent(id) => "agent $id", .AgentSettings(id) => "agent $id settings", .Characters(id) => "agent $id characters", .Settings => "Settings", .Costs => "Costs" }
     helm.crash.describe_view(pane, if a.thread is .Some(t) { .Some(t.id.clone()) } else { .None }, a.artifacts.panel is .Some(_), a.review is .Some(_))
 }
 
@@ -75,10 +84,7 @@ pub fn read(log: str, at: i64) -> Option<helm.crash.CrashFile> {
     }
     if !begun || !trapped { return .None }
     f.at = helm.time.format_iso_ms(at)
-    if !f.trail.is_empty() {
-        let c = f.trail[f.trail.len() - 1].clone()
-        f.view = std.text.strip_prefix(c.what, "view ") ?? c.what.clone()
-    }
+    for c in f.trail { if c.what.starts_with("view ") { f.view = c.what["view ".len()..].clone() } }
     if f.trail.len() > helm.crash.TRAIL_LEN { f.trail.drop_front(f.trail.len() - helm.crash.TRAIL_LEN) }
     .Some(f)
 }

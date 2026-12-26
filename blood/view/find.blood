@@ -11,8 +11,8 @@ fn find_bar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
         v.stack("box", ui.Box { w: .Fixed(fw), h: .Fixed(28.0) }) { mut v =>
             let key = field_key(.Find)
             let style = v.style(ui.Style {
-                font: UI.font(), radius: 6.0, focus_for: v.scope_id().child(key), pad: ui.Insets { left: 30.0, right: 10.0, top: 4.0, bottom: 4.0 }, caret_ink: .Some(ink(v, TEXT))
-                bg: .Some(ink(v, PANEL)), border: .Some(ink(v, FIELD_EDGE)), border_w: 1.0, color: .Some(ink(v, if s.find.query.is_empty() { MUTED } else { TEXT }))
+                font: UI.font(), radius: 6.0, pad: ui.Insets { left: 30.0, right: 10.0, top: 4.0, bottom: 4.0 }, caret_ink: .Some(ink(v, TEXT))
+                bg: .Some(ink(v, PANEL)), border: .Some(ink(v, FIELD_EDGE)), pressed_border: .Some(ink(v, FOCUS)), border_w: 1.0, color: .Some(ink(v, if s.find.query.is_empty() { MUTED } else { TEXT }))
             })
             v.field(key, "Find", s.find.query, ui.FieldSpec { w: .Fixed(fw), h: .Fixed(28.0), style }, |move text| .Find(.Query(move text)))
             v.on_key(.Enter, ui.Mods {}, .Find(.Step { forward: true }))

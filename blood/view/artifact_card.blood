@@ -26,11 +26,12 @@ fn artifact_card(s: helm.App, mut v: ui.View<helm.Msg>, i: u64, c: helm.artifact
         if c.is_page && c.preview != .None { page_preview(s, mut v, "preview", c.preview, c.title, c.target.clone(), w - pad * 2.0) }
         let inner = w - pad * 2.0 - (if c.is_page { 8.0 } else { 0.0 })
         v.row("foot", ui.Box { w: .Fixed(w - pad * 2.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(if c.is_page { 4.0 } else { 0.0 }, 0.0) }) { mut v =>
-            v.rect("mark", ui.Box { w: .Fixed(8.0), h: .Fixed(28.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, ACCENT)) }) })
+            if c.is_video { poster(s, mut v, helm.images.card_picture(s, c)) } else { v.rect("mark", ui.Box { w: .Fixed(8.0), h: .Fixed(28.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, ACCENT)) }) }) }
+            let mark: f32 = if c.is_video { 50.0 } else { 18.0 }
             let action = if c.is_page { 86.0 + 30.0 } else { 28.0 }
             let chipped = if c.thread.is_empty() { 0.0 } else { 80.0 }
-            v.col("words", ui.Box { w: .Fixed(std.f32.max(inner - 18.0 - action - chipped - 14.0, 60.0)), gap: 2.0 }) { mut v =>
-                let room = std.f32.max(inner - 18.0 - action - chipped - 14.0, 60.0)
+            v.col("words", ui.Box { w: .Fixed(std.f32.max(inner - mark - action - chipped - 14.0, 60.0)), gap: 2.0 }) { mut v =>
+                let room = std.f32.max(inner - mark - action - chipped - 14.0, 60.0)
                 line(mut v, "title", c.title, room, UI_MEDIUM, TEXT)
                 if !c.sub.is_empty() { line(mut v, "sub", c.sub, room, SMALL, MUTED) }
             }
@@ -38,6 +39,17 @@ fn artifact_card(s: helm.App, mut v: ui.View<helm.Msg>, i: u64, c: helm.artifact
             if !c.thread.is_empty() { chip(mut v, "thread", c.thread) }
             if c.is_page { icon_button(mut v, "copy", .Copy, "Copy link", Button { kind: .GhostMuted }, .Artifacts(.CopyPage(c.target.clone()))) }
             let _ = tag(mut v, "action", c.action, 100.0, SMALL_MEDIUM, ACCENT)
+        }
+    }
+}
+
+/// A video's poster in place of the mark: a dark frame until it is there.
+fn poster(s: helm.App, mut v: ui.View<helm.Msg>, file: Option<str>) {
+    v.stack("poster", ui.Box { w: .Fixed(40.0), h: .Fixed(24.0), style: v.style(ui.Style { radius: 3.0, clip_children: true, bg: .Some(ui.Color.from_rgb(0x111111, 1.0)) }) }) { mut v =>
+        v.describe(0, "Poster")
+        if file is .Some(f) && s.images.of(f) is .Some(i) {
+            let k = std.f32.max(40.0 / std.f32.max(i.w.to_f32(), 1.0), 24.0 / std.f32.max(i.h.to_f32(), 1.0))
+            v.image("i", ui.Size { w: i.w.to_f32() * k, h: i.h.to_f32() * k }, i.image)
         }
     }
 }

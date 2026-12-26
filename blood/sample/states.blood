@@ -1,0 +1,123 @@
+/// More states of the main window: agents of every kind, the ribbon, the sidebar's allowance, threads, and long texts,
+/// which must not break the layout. What helmd says in them is in `sample/states.json`, as for `helm.sample.window`.
+///
+/// Ported from `app/src/sample.rs`.
+namespace helm.sample.states
+
+pub const LONG: str = "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands."
+/// It has no place to break.
+pub const TOKEN: str = "helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef"
+
+/// The scene that `name` starts from; none for one of its own in `states.json`.
+fn base(name: str) -> Option<str> {
+    match name {
+        "pick-agent-done" => .Some("pick-agent")
+        "avatars-letters" => .Some("mention")
+        "usage-narrow" => .Some("usage-pace")
+        "needs-context-narrow" => .Some("needs-context")
+        "proposed-panel" | "proposed-agent" => .Some("proposed")
+        "delivered-feed-open" | "delivered-feed-changes" => .Some("delivered-feed")
+        "long-tasks" => .Some("tasks")
+        "ribbon-restart-open" => .Some("ribbon-restart")
+        "ribbon-mismatch" | "ribbon-mismatch-open" | "ribbon-offline" | "ribbon-offline-open" | "ribbon-update" | "ribbon-update-open" | "ribbon-login-open" => .Some("agent")
+        "ribbon-two-open" => .Some("ribbon-two")
+        "no-network-checking" => .Some("no-network-agent")
+        "agent-switch-stalled" => .Some("agent-held-elsewhere")
+        "viewer" => .Some("images")
+        "feed-acked" => .Some("feed-failed")
+        "thread-archived" | "thread-login-expired" | "readme-hero" => .Some("thread")
+        _ => .None
+    }
+}
+
+/// Turns the sample into the scene; false when there is none by that name here.
+pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { std.json.Bad } {
+    let of = base(name)
+    if of is .None && !data.first_has(name) { return false }
+    match name {
+        // Two that the other file's scenes set up with more than what helmd says.
+        "viewer" => { let _ = helm.sample.window.show(mut a, "images", data)? }
+        "feed-acked" => { let _ = helm.sample.window.show(mut a, "feed-failed", data)? }
+        "thread-archived" | "thread-login-expired" => { let _ = helm.sample.window.show(mut a, "thread", data)? }
+        _ => { a.close_side(); a.activity.clear(); let _ = helm.sample.window.says(mut a, of ?? name, data)? }
+    }
+    if name is "ribbon-login" | "ribbon-login-open" | "ribbon-two" | "ribbon-two-open" | "dispatch-login-expired" | "thread-login-expired" { let _ = helm.sample.window.says(mut a, "login-expired", data)? }
+    if name.ends_with("-open") && name.starts_with("ribbon") { a.window.ribbon_open = true }
+    match name {
+        "avatars-pixel" => a.view = .Agent("helm")
+        "pick-agent-done" => { a.session.picked.push(helm.session.Picked { dialog: a.session.host.dialogs[0].clone(), choice: "Create agent “doc”" }); a.session.host.dialogs.clear() }
+        "avatars-letters" => a.settings.result = .Some(helm.protocol.SettingsGetResult { avatars: .Some("letters") })
+        "agents-recent" => { a.order = helm.agent_order.AgentOrder { recent: true }; a.order.reorder(a.digests, false) }
+        "usage-narrow" => a.window.sidebar = 200.0
+        "needs-context-narrow" => { a.sidebar_open = false; a.needs_open.insert("board/n-3") }
+        "needs-context-agent" => helm.needs.open(mut a, "board", "n-3")
+        "needs-conversation" => helm.change(mut a.thread) { mut t => if t.read is .Some(r) && r.transcript is .Some(x) { t.anchor = helm.thread.anchor_key(x.items, "k6") } }
+        "sent" => a.notice = .Some(helm.notice.Notice { text: "Sent to podcast-studio.", level: .Success })
+        "proposed-panel" => helm.needs.open(mut a, "ops", "n-7")
+        "proposed-agent" => a.view = .Agent("ops")
+        "delivered-feed-open" => a.needs_open.insert("board/board-9")
+        "delivered-feed-changes" => { a.tasks.open_changes("board", "board-9"); a.tasks.changes_text = "The intro is too long; cut it to ten seconds." }
+        "ribbon-mismatch" | "ribbon-mismatch-open" => a.session.error = helm.HELMD_OLDER
+        "ribbon-offline" | "ribbon-offline-open" => a.link = .Connecting { detail: "helmd is not answering (No such file or directory)" }
+        "ribbon-update" | "ribbon-update-open" => a.update_waits = .Some("you are typing")
+        "ribbon-two" | "ribbon-two-open" => a.link = .Failed { error: "spawn helm ENOENT", command: "helm daemon start" }
+        "no-network-checking" => a.retry.checking = true
+        "no-network-retried" => a.retry.note = .Some(helm.network.Note { since: "2026-11-24T17:41:00Z", text: "Checked: still offline", help: "getaddrinfo ENOTFOUND api.anthropic.com" })
+        "agent-switch-stalled" => { a.leases.stalled = .Some("board"); a.leases.error = .Some("retro is busy with this agent and hands it over once the agent is idle.") }
+        "viewer" => if (a.session.items.find { i => !i.images.is_empty() }) is .Some(i) { a.images.open = .Some(helm.lightbox.Open { file: a.images.stored(i.images[0]), title: "cart-drawer.png · 1280×800" }) }
+        "thread-archived" => read(mut a) { mut r => { r.thread.state = "archived"; r.thread.archived_at = .Some("2026-05-01T10:00:00Z") } }
+        "thread-login-expired" => {
+            if a.agents.remove("board") is .Some(got) { let d = got.clone(); d.agent.profile = .None; a.agents.insert("board", d) }
+            failed(mut a, "OAuth refresh failed for anthropic: Anthropic token refresh request failed. status=400; invalid_grant: Refresh token expired")
+        }
+        "thread-image" => {
+            helm.sample.window.opened(mut a, ["t-k5", "call-k-c2", "call-k-c1", "call-img-c1"])
+            a.images.sample.insert(std.text.repeat("e", 64), helm.sample.window.picture(1280, 800, 0x284678, 0xf09650))
+        }
+        "readme-hero" => { a.view = .Dispatch; failed(mut a, "") }
+        "feed-acked" => helm.update(mut a, .Feed(.Acknowledge("q2")), a.now)
+        "long-modals" => {
+            helm.needs.open(mut a, "board", "n1")
+            helm.change(mut a.need) { mut p => { p.option = .Some("Close it"); p.error = .Some("could not send: $TOKEN") } }
+        }
+        "long-agent" => a.link = .Failed { command: "/Users/you/$TOKEN/bin/helm daemon start", error: LONG }
+        "long-inspector" => helm.change(mut a.thread) { mut t => t.error = .Some("$LONG $TOKEN") }
+        "long-tasks" => long_tasks(mut a)
+        _ => {}
+    }
+    true
+}
+
+/// Changes what was read of the open thread.
+fn read(mut a: helm.App, how: (mut helm.protocol.ThreadReadResult) -> ()) {
+    let r: Option<helm.protocol.ThreadReadResult> = if a.thread is .Some(t) { t.read.clone() } else { .None }
+    helm.change(mut r) { mut r => how(mut r) }
+    let docs = a.docs.clone()
+    if r is .Some(got) { helm.change(mut a.thread) { mut t => { let _ = helm.inspector.take(mut t, mut docs, got.clone()) } } }
+    a.docs = docs
+}
+
+/// The thread's last reply is this error; "" leaves it out.
+fn failed(mut a: helm.App, why: str) {
+    read(mut a) { mut r => if r.transcript is .Some(x) {
+        let t = x.clone()
+        t.items.retain { i => i.entry_id != "t15" }
+        if !why.is_empty() { t.items.push(helm.protocol.TranscriptItem { entry_id: "t15", role: "assistant", stop_reason: .Some("error"), error_message: .Some(why.clone()) }) }
+        r.transcript = .Some(t)
+    } }
+}
+
+fn long_tasks(mut a: helm.App) {
+    let all = a.tasks.by_agent.lookup("board") ?? []
+    for i in 0..all.len() {
+        let t = all[i].clone()
+        t.task.title = "${t.task.title} $LONG"
+        t.task.brief = "$LONG\n\n$TOKEN\n\n$LONG $LONG $LONG"
+        if t.task.outcome.is_some() { t.task.outcome = .Some("$LONG $TOKEN") }
+        if t.thread is .Some(th) { t.thread = .Some(helm.protocol.TaskThreadInfo { branch: .Some(TOKEN), error: .Some("$LONG $TOKEN"), ..th.clone() }) }
+        all[i] = t
+    }
+    a.tasks.by_agent.insert("board", all)
+    a.tasks.open_sheet("board", "board-8")
+    a.tasks.error = .Some(("board-8", "$LONG $TOKEN"))
+}

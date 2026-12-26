@@ -2,8 +2,7 @@
 /// only its look changes. The parser is the feed's (`md`), so what looks bold or like code
 /// while typing renders that way once sent. Markers stay visible, dimmed.
 ///
-/// Ported from `app/src/compose_markdown.rs`. Still there: `styled`, which draws the looks (code
-/// and blocks in mono on a tint, bold, italic, quotes muted, struck text and markers faint).
+/// `view/area.blood` draws the looks. Ported from `app/src/compose_markdown.rs`.
 namespace helm.compose_markdown
 
 @derive(Copy, Eq, Show) pub enum Look {

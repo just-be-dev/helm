@@ -60,30 +60,45 @@ pub fn base(dir: str) -> helm.App needs { std.sys.Fs } fails { std.sys.IoError, 
 }
 
 /// Turns the sample into the scene; false when there is none by that name.
-fn scene(mut a: helm.App, dir: str, name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+fn scene(mut a: helm.App, dir: str, name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, NoScene } {
     match name {
         "" => true
         // The side panel's readers: `artifact` and `artifact-NAME` for the names in `helm.sample_docs`, `review-…`, `video-…`.
         _ if name.starts_with("review") => if helm.sample_docs.PAGES.any({ p => p == name }) { helm.sample_review.show(mut a, std.sys.Fs.read_text("$dir/review.json")?, name)?; true } else { false }
+        _ if name.starts_with("inline-") => {
+            let page = match name { "inline-ended-expanded" => "expanded", _ => name["inline-".len()..].clone() }
+            if !helm.sample_runs.PAGES.any({ p => p == page }) { return false }
+            a = helm.sample_runs.open(dir, page)?
+            true
+        }
         _ if name.starts_with("artifact") || name.starts_with("video") => {
             let page = std.text.strip_prefix(name, "artifact-") ?? name.clone()
+            if page == "delivered" { let _ = helm.sample.window.show(mut a, "task-delivered", Data.read(["$dir/window.json"])?)? }
             if !helm.sample_docs.PAGES.any({ p => p == page }) { return false }
             helm.sample_docs.show(mut a, std.sys.Fs.read_text("$dir/docs.json")?, page)?
             true
         }
-        _ => if helm.sample_settings.PAGES.any({ p => p == name }) { a = helm.sample_settings.open(name, dir)?; true } else { helm.sample.window.show(mut a, name, Data.read("$dir/window.json")?)? }
+        _ => if helm.sample_settings.PAGES.any({ p => p == name }) { a = helm.sample_settings.open(name, dir)?; true } else {
+            let data = Data.read(["$dir/states.json", "$dir/window.json"])?
+            helm.sample.states.show(mut a, name, data)? || helm.sample.window.show(mut a, name, data)?
+        }
     }
 }
 
-/// A file of made-up answers by name.
-pub struct Data { priv all: std.json.Value }
+/// Files of made-up answers by name.
+pub struct Data { priv all: Vec<std.json.Value> }
 
-pub fn Data.read(path: str) -> Data needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    Data { all: std.json.decode<std.json.Value>(std.sys.Fs.read_text(path)?)? }
+pub fn Data.read(paths: Vec<str>) -> Data needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let d = Data { all: [] }
+    for path in paths { d.all.push(std.json.decode<std.json.Value>(std.sys.Fs.read_text(path)?)?) }
+    d
 }
 
-pub fn Data.has(d: Data, name: str) -> bool { d.all.get_view(name).is_some() }
+pub fn Data.has(d: Data, name: str) -> bool { d.all.any { file => file.get_view(name).is_some() } }
+/// Whether the first file has it.
+pub fn Data.first_has(d: Data, name: str) -> bool { d.all[0].get_view(name).is_some() }
 
 pub fn Data.get<T: std.Json>(d: Data, name: str) -> T fails { std.json.Bad } {
-    std.json.decode<T>(if d.all.get_view(name) is .Some(v) { v.encode() } else { "null" })?
+    for file in d.all { if file.get_view(name) is .Some(v) { return std.json.decode<T>(v.encode())? } }
+    std.json.decode<T>("null")?
 }

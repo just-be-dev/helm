@@ -53,18 +53,11 @@ fn need(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel) {
     }
     let ago = helm.time.elapsed(item.asked_at, s.now)
     let about = "${item.id}${if ago.is_empty() { "" } else if ago == "now" { " · asked just now" } else { " · asked $ago ago" }}"
-    let row = helm.tray.item_row(s, helm.needs.Need { agent_id: p.agent_id.clone(), agent_name: name.clone(), item: item.clone() })
     let home: helm.Msg = .GoTo { agent: p.agent_id.clone(), thread: .None }
     if item.command is .Some(c) {
         dialog(mut v, "need", "⚑ $name proposes a command", about, 560.0, .Needs(.Close)) { mut v =>
-            v.text_box("ask", item.text, .Fill, .Hug, txt(mut v, UI_MEDIUM, TEXT))
-            v.col("command", ui.Box { pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)) }) }) { mut v => v.text_box("t", c.command, .Fill, .Hug, txt(mut v, CODE, TEXT)) }
-            if row.error is .Some(why) { small(mut v, "error", why, DANGER) }
-            actions(mut v) { mut v =>
-                button(mut v, "agent", "Go to $name", QUIET, home.clone())
-                v.space()
-                for i in 0..row.buttons.len() { tray_button(mut v, "b$i", row.buttons[i]) }
-            }
+            command_card(s, mut v, "command", p.agent_id, name, item.id, item.text, c, .None, 528.0)
+            actions(mut v) { mut v => button(mut v, "agent", "Go to $name", QUIET, home.clone()) }
         }
         return
     }
@@ -79,7 +72,7 @@ fn need(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel) {
         if item.answer.is_some() {
             let said = helm.needs.answer_text(item)
             let then = if item.elicitation.is_some() { "Opened the link; ${helm.needs.WAITING_IN_BROWSER}" } else { "Waiting for $name to resolve it" }
-            small(mut v, "answered", "You answered: ${said.strip_suffix(".") catch { NotFound { .. } => said }}. $then; you can answer again.", ADD)
+            small(mut v, "answered", "You answered: ${said.strip_suffix(".") catch { NotFound { .. } => said }}. $then; you can answer again.", GOOD)
         }
         for i in 0..item.options.len() { option_row(mut v, i, item.options[i], p.option == .Some(item.options[i].label.clone()), w) }
         if helm.needs.allows_text(item) {
@@ -198,7 +191,8 @@ fn changes_form(s: helm.App, mut v: ui.View<helm.Msg>, place: helm.tasks.Place, 
 /// A task's id: its sheet opens on a click.
 fn task_chip(s: helm.App, mut v: ui.View<helm.Msg>, agent: str, id: str) {
     v.stack(id, ui.Box { w: .Hug, h: .Fixed(18.0) }) { mut v =>
-        v.row("chip", ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(quiet_box(v, 4.0)) }) { mut v =>
+        v.row("chip", ui.Box { w: .Hug, h: .Fixed(18.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(ui.Style { bg: .None, ..quiet_box(v, 4.0) }) }) { mut v =>
+            dot(mut v, "dot", tone(helm.tasks.phase_tone(if s.tasks.find(agent, id) is .Some(t) { t.phase } else { "" })))
             v.on_click(.Tasks(.Sheet(helm.tasks.Place { agent_id: agent.clone(), task_id: id.clone() })))
             let _ = tag(mut v, "id", id, 120.0, CODE_SMALL_MEDIUM, BODY)
             v.describe(0, helm.tasks.chip_help(id, s.tasks.find(agent, id)))

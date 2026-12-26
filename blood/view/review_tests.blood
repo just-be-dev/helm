@@ -53,6 +53,30 @@ test "a press picks one line and offers a comment on it; Escape closes only the 
     }
 }
 
+test "a line's draft is edited in place of its card, and a new comment on its lines is another" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("review-range")?
+        helm.update(mut r.app.a, .Review(.Cancel), r.app.a.now)
+        let all = r.review().comments_on { a => a.start_line.is_some() && a.hunk_id.is_some() }
+        let c = all.find({ c => c.sent_at.is_none() }) ?? helm.protocol.ReviewComment {}
+        assert !c.id.is_empty()
+        let (card, field) = ("talk-${c.id}", helm.view.field_key(.ReviewComment))
+        r.draw()
+        r.w.invalidate()
+        r.draw()
+        assert r.at(card).h > 0.0 && r.at(field).h == 0.0
+        helm.update(mut r.app.a, .Review(.Edit(c.id.clone())), r.app.a.now)
+        r.w.invalidate()
+        r.draw()
+        assert r.at(card).h == 0.0 && r.at(field).h > 0.0 && r.review().composer is .Some(x) && x.editing == .Some(c.id.clone())
+        r.key(.Escape, ui.Mods {})
+        helm.update(mut r.app.a, .Review(.Comment(c.anchor.clone())), r.app.a.now)
+        r.w.invalidate()
+        r.draw()
+        assert r.at(card).h > 0.0 && r.at(field).h > 0.0 && r.review().composer is .Some(x) && x.editing is .None
+    }
+}
+
 test "J, K, R and V move and mark, and the rail and Next do too" {
     provide { std.sys.Host } {
         let r = helm.view.rig.open("review")?
@@ -210,5 +234,18 @@ test "texts that arrive for the cards above leave the reader's place" {
         r.w.invalidate()
         for _n in 0..3 { r.draw() }
         assert std.f32.abs(top(r, 300) - was) < 1.0
+    }
+}
+
+test "letters typed in a field are not the open review's shortcuts" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("review-docked")?
+        let step = r.review().step.clone()
+        r.send(.Focus { id: helm.view.field_id(r.app.a, .Composer) })
+        for c in ["j", "k", "r", "v"] {
+            r.send(.Commit { text: c.clone() })
+            letter(mut r, c.byte(0).to_u32(), false)
+        }
+        assert r.app.a.composer.draft.text == "jkrv" && r.review().step == step && !r.review().marked("retry")
     }
 }

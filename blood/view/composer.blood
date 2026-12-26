@@ -14,7 +14,7 @@ const PILL: f32 = 26.0
 fn composer_look(s: helm.App, w: f32, hint: str) -> AreaLook {
     let d = s.composer.draft
     let lines = helm.compose_markdown.enter_adds_line(d.text, d.focus)
-    AreaLook { label: "Message", hint: hint.clone(), w, max: 8, pad: 10.0, send: if lines { .CmdReturn } else { .Return }, disabled: !s.connected(), bare: true }
+    AreaLook { label: "Message", hint: hint.clone(), w, max: 8, pad: 10.0, send: if lines { .CmdReturn } else { .Return }, disabled: !s.connected(), bare: true, markdown: true }
 }
 
 fn attached_width<M>(mut v: ui.View<M>, i: helm.attach.Attachment) -> f32 { std.num.min(text_width(mut v, i.name, SMALL_MEDIUM), 120.0) + THUMB + 44.0 }
@@ -72,7 +72,8 @@ fn foot(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
     }
     if s.session.host.busy && s.view == .Dispatch { buttons.push(("stop", "Stop Admiral", .Session(.Abort))) }
     let target: Option<str> = if s.view is .Agent(id) && helm.composer.steers(s) { .Some(helm.steer.agent_target(id)) } else { .None }
-    let room = w - button_width(mut v, send, small) - 8.0
+    // The space before the buttons has a gap of its own.
+    let room = w - button_width(mut v, send, small) - 16.0
     for b in buttons { room -= button_width(mut v, b.1, GHOST) + 8.0 }
     if target.is_some() { room -= 90.0 }
     match hint {
@@ -110,7 +111,7 @@ fn reply_chip(mut v: ui.View<helm.Msg>, r: helm.quote.ReplyTarget, w: f32) {
 }
 
 /// A quiet box's ground and edge.
-fn quiet_box<M>(v: ui.View<M>, radius: f32) -> ui.Style { ui.Style { radius, bg: .Some(ink(v, INSET)), border: .Some(ink(v, EDGE_SOFT)), border_w: 1.0 } }
+fn quiet_box<M>(v: ui.View<M>, radius: f32) -> ui.Style { ui.Style { radius, bg: .Some(ink(v, BAND)), border: .Some(ink(v, EDGE_SOFT)), border_w: 1.0 } }
 
 fn image_chip(s: helm.App, mut v: ui.View<helm.Msg>, i: helm.attach.Attachment, w: f32) {
     let what = helm.attach.describe(.Some(i.name.clone()), i.size)

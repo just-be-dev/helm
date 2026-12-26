@@ -133,6 +133,10 @@ pub struct App {
     /// The visitors on the screen, and their windows.
     pub stage: helm.visitor.stage.Stage = helm.visitor.stage.Stage {}
     pub refresh: helm.refresh.Refresh = helm.refresh.Refresh {}
+    /// Why a new build of the app that is there still waits to be started (`helm.reload`).
+    pub update_waits: Option<str> = .None
+    /// Crash reports from earlier runs, to send to the Helm agent.
+    pub crash: helm.crash.Crashes = helm.crash.Crashes {}
     /// A restored view to check against the next `status`, and the panel to open once connected (`helm.reload`).
     pub restored: Option<helm.reload.Restore> = .None
 }
@@ -226,6 +230,7 @@ pub fn App.new() -> App { App {} }
     Fix { notice: str, action: helm.protocol.DispatchNoticeAction }
     Quote(helm.quote.Msg)
     Steer(helm.steer.Msg)
+    Crash(helm.crash.Msg)
     Artifacts(helm.artifacts.Msg)
     /// Comments on the artifact in the panel, and its decisions.
     Notes(helm.annotate.Msg)
@@ -277,6 +282,7 @@ pub fn App.new() -> App { App {} }
     Commands(helm.command.For)
     /// `thread.cancelTool`, by the call's id.
     CancelCommand(str)
+    Crash(helm.crash.Tag)
     Artifacts(helm.artifacts.For)
     Notes(helm.annotate.Tag)
     Decided(helm.decide.Saved)
@@ -341,6 +347,11 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     RunBlock { command: helm.run.Command, dir: str, who: str }
     /// Keeps the acknowledged talks in `Paths.acked`.
     SaveAcked(Vec<str>)
+    /// Rewrites crash files, or keeps that they go without asking (`helm.crash`).
+    KeepCrashes(Vec<helm.crash.Report>)
+    AlwaysSendCrashes(str)
+    /// Which of these agents looks after Helm itself, or how to make one: `crash.Msg.To`.
+    FindHelmAgent(Vec<helm.protocol.Agent>)
     /// `Client.reconnect` and `Client.retry`.
     Reconnect
     StartHelmd
@@ -355,11 +366,15 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
 @derive(Copy, Eq, Show) pub enum Field { Composer, Thread, Need, Dialog, Outcome, Changes, Purpose, Note, Reason }
 @derive(Copy, Eq, Show) pub enum Pane { Feed, Thread }
 
+/// It changes no text but the one being typed.
+pub fn Msg.quiet(msg: Msg) -> bool {
+    msg is .Tick | .Woken | .Text(_) | .Composer(.Type(_)) | .PeekEnter { .. } | .PeekLeave(_) | .PeekCard(_) | .HoverAgents(_) | .Terminal(_) | .Visitor(.Step) | .Visitor(.Over { .. }) | .Typing { .. } | .Dropdown(_)
+        | .Reader(_) | .Review(.Line { .. })
+}
+
 pub fn update(mut a: App, move msg: Msg, now: i64) {
     a.now = now
-    // What changes no text but the one being typed.
-    let quiet = msg is .Tick | .Woken | .Text(_) | .Composer(.Type(_)) | .PeekEnter { .. } | .PeekLeave(_) | .PeekCard(_) | .HoverAgents(_) | .Terminal(_) | .Visitor(.Step) | .Visitor(.Over { .. }) | .Typing { .. } | .Dropdown(_)
-        | .Reader(_) | .Review(.Line { .. })
+    let quiet = msg.quiet()
     match move msg {
         .Helmd(.Link(link)) => helm.helmd.linked(mut a, link)
         .Helmd(.Event { method, params }) => helm.helmd.heard(mut a, method, params)
@@ -443,6 +458,7 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .Fix { notice, action } => helm.notice_actions.run(mut a, notice, action)
         .Quote(m) => helm.quote.on(mut a, m)
         .Steer(m) => helm.steer.on(mut a, m)
+        .Crash(m) => helm.crash.on(mut a, m)
         .Artifacts(m) => helm.artifacts.on(mut a, m)
         .Notes(m) => helm.annotate.act(mut a, m)
         .Decide(did) => helm.decide.act(mut a, did)
@@ -534,6 +550,7 @@ fn replied(mut a: App, move tag: Tag, reply: Reply) {
         .Needs(t) => helm.needs.replied(mut a, t, reply)
         .Commands(t) => helm.command.replied(mut a, t, reply)
         .CancelCommand(call) => helm.steer.replied(mut a, call, reply)
+        .Crash(t) => helm.crash.replied(mut a, t, reply)
         .Artifacts(t) => helm.artifacts.replied(mut a, t, reply)
         .Notes(t) => helm.annotate.replied(mut a, t, reply)
         .Decided(t) => helm.decide.decided(mut a, t, reply)
@@ -559,6 +576,7 @@ fn tick(mut a: App) {
     helm.notice.tick(mut a.notice, a.now.to_f64() / 1000.0)
     a.peek.tick(a.now)
     if a.notifier.due is .Some(due) && due <= a.now && a.notifier.flush(a.screen()) is .Some(b) { a.effect(.Banner(b)) }
+    helm.visitor.stage.demo_leaves(mut a)
     let _ = a.visitors.admit(a.focused, a.now)
     helm.costs.poll(mut a)
     // Whether the feed is in front of the user, for "Since you left".
@@ -731,19 +749,43 @@ priv fn App.escape(mut a: App) {
     // A dialog is answered or cancelled in its own card; the purpose editor closes before any panel.
     if a.images.escape() { return }
     if !a.session.host.dialogs.is_empty() || a.archive.confirm.is_some() || a.cancel_plan.is_some() || (a.need is .Some(p) && !p.quiet) || a.tasks.sheet.is_some() { return }
-    if a.purpose.take().is_some() || a.quote.close() || helm.find.close(mut a) || helm.reader.escape(mut a) || a.close_panel() { return }
+    if a.purpose.take().is_some() || a.quote.close() || helm.find.close(mut a) || helm.reader.escape(mut a) || a.leave_full() || a.close_panel() { return }
     if a.view is .Characters(_) { helm.characters.back(mut a) } else if a.view != .Dispatch { a.select(.Dispatch) } else { a.sidebar_open = false }
 }
 
-/// A review is drawn over an artifact, and that over the thread, so the top one switches.
-priv fn App.expand(mut a: App) {
-    if a.review.is_some() { change(mut a.review) { mut r => r.full = !r.full } }
-    else if a.artifacts.panel is .Some(p) {
-        // The field being typed in is drawn anew in the other layout.
-        if p.notes.composer.is_some() { a.reader.focus = .Some(.Comment) }
-        a.artifacts.toggle_full()
+/// What the right side holds, for the rules of [helm.fullscreen].
+priv fn App.filling(a: App) -> helm.fullscreen.Open {
+    helm.fullscreen.Open {
+        review: if a.review is .Some(r) { .Some(r.full) } else { .None }
+        review_writing: a.review is .Some(r) && r.composer.is_some()
+        panel: if a.artifacts.panel is .Some(p) { .Some(p.expandable()) } else { .None }
+        full: a.artifacts.full
+        thread: if a.thread is .Some(t) { .Some(t.full) } else { .None }
     }
-    else { change(mut a.thread) { mut t => t.full = !t.full } }
+}
+
+/// Escape from what fills the window: the thread it was opened from goes too, unless that fills the window itself.
+priv fn App.leave_full(mut a: App) -> bool {
+    // A comment being written goes first, wherever the focus is.
+    if a.review is .Some(r) && r.composer.is_some() { helm.review.on(mut a, .Cancel); return true }
+    let .Some((_, under)) = a.filling().escape() else { return false }
+    let _ = a.close_panel()
+    if under { a.thread = .None }
+    true
+}
+
+/// A review is drawn over an artifact, and that over the thread, so the top one that can switches.
+priv fn App.expand(mut a: App) {
+    match a.filling().toggles() {
+        .Some(.Review) => change(mut a.review) { mut r => r.full = !r.full }
+        .Some(.Artifact) => {
+            // The field being typed in is drawn anew in the other layout.
+            if a.artifacts.panel is .Some(p) && p.notes.composer.is_some() { a.reader.focus = .Some(.Comment) }
+            a.artifacts.toggle_full()
+        }
+        .Some(.Thread) => change(mut a.thread) { mut t => t.full = !t.full }
+        .None => {}
+    }
 }
 
 /// `expanded`: an artifact fills the window, as from a needs-you item.
@@ -834,6 +876,8 @@ pub fn App.forget(mut a: App) {
     a.typing = old.typing
     // This window's own.
     a.sounds = old.sounds
+    a.crash = old.crash
+    a.update_waits = old.update_waits
     a.notifier = old.notifier
     a.visitors = old.visitors
     a.stage = old.stage

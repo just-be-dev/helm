@@ -225,9 +225,8 @@ pub fn select_list<M: std.Clone>(mut v: ui.View<M>, key: str, p: Popup, items: [
     popover(mut v, key, p.at, w, std.num.min(head + height(items, found), 320.0), "list", send(.Close)) { mut v, room =>
         let hi = std.num.min(p.hi, std.num.max(found.len(), 1) - 1)
         if !search.is_empty() {
-            let id = v.scope_id().child("search")
             v.field("search", search, p.query, ui.FieldSpec { h: .Fixed(36.0), style: v.style(ui.Style {
-                font: UI.font(), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(10.0, 8.0), border_w: 0.0, focus_for: id, caret_ink: .Some(ink(v, TEXT))
+                font: UI.font(), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(10.0, 8.0), border_w: 0.0, caret_ink: .Some(ink(v, TEXT))
                 color: .Some(ink(v, if p.query.is_empty() { MUTED } else { TEXT }))
             }) }, |move q| send(.Query(q)))
             if !found.is_empty() {

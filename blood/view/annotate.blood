@@ -201,12 +201,12 @@ fn resolve(comment: str, reply: str, accept: bool) -> helm.Msg { .Notes(.Resolve
 fn proposal(s: helm.App, mut v: ui.View<helm.Msg>, n: helm.annotate.Notes, comment: str, reply: str, x: helm.annotate.say.Proposal, w: f32) {
     let open = x.state.is_empty()
     let off = x.busy || !s.connected()
-    let st = v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, if open { RAISED } else { INSET })), border: .Some(ink(v, if open { EDGE_STRONG } else { EDGE })), border_w: 1.0 })
+    let st = v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, if open { RAISED } else { BAND })), border: .Some(ink(v, if open { EDGE_STRONG } else { EDGE })), border_w: 1.0 })
     v.col("proposal", ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets.xy(8.0, 6.0), style: st }) { mut v =>
         let inner = w - 16.0
         v.col("head", ui.Box { gap: 2.0 }) { mut v =>
             let _ = tag(mut v, "t", "Proposed change", inner, SMALL_MEDIUM, if open { ACCENT } else { BODY })
-            if !open { para(mut v, "state", x.state, inner, SMALL_PARA, if x.accepted { ADD } else { MUTED }) }
+            if !open { para(mut v, "state", x.state, inner, SMALL_PARA, if x.accepted { GOOD } else { MUTED }) }
         }
         if x.editing && n.proposal_edit is .Some(e) {
             reader_area(s, mut v, .Proposal, e.text, AreaLook { label: "Proposed change", w: inner, min: 2, max: 10 })

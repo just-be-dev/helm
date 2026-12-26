@@ -154,6 +154,8 @@ pub struct AreaLook {
     disabled: bool = false
     /// Without a box of its own: the composer has one round it.
     bare: bool = false
+    /// Drawn as the markdown it is (`helm.compose_markdown`).
+    markdown: bool = false
 }
 
 /// A 13-point line in a text area, as Rune Kit sets it.
@@ -163,7 +165,7 @@ const AREA: Type = Type { size: 13.0, lh: 17.5, spacing: -0.04 }
 @derive(Copy) struct Row { from: u64, to: u64 }
 
 /// `text` over rows `w` wide, broken at spaces, or inside a word that fills a row by itself.
-fn rows_of<M>(mut v: ui.View<M>, text: str, w: f32, font: ui.Font) -> Vec<Row> {
+fn rows_of<M>(mut v: ui.View<M>, text: str, w: f32, font: ui.Font, looks: Vec<u8> = []) -> Vec<Row> {
     let out: Vec<Row> = []
     let (from, x, i): (u64, f32, u64) = (0, 0.0, 0)
     while i < text.len() {
@@ -172,8 +174,8 @@ fn rows_of<M>(mut v: ui.View<M>, text: str, w: f32, font: ui.Font) -> Vec<Row> {
         while gap < text.len() && text.byte(gap) == ' ' { gap += 1 }
         let end = gap
         while end < text.len() && text.byte(end) != ' ' && text.byte(end) != '\n' { end += 1 }
-        let lead = (gap - i).to_f32() * v.measure_text(" ", font)
-        let word = letters(mut v, text[gap..end], font)
+        let lead = (gap - i).to_f32() * v.measure_text(" ", face_of(font, look_at(looks, i)))
+        let word = set_width(mut v, text, gap, end, font, looks, true)
         if x + lead + word <= w || end == gap { x += lead + word; i = end; continue }
         if x > 0.0 { out.push(Row { from, to: gap }); from = gap; x = 0.0; i = gap; continue }
         // A word wider than a row: as much of it as fits, and at least one letter.
@@ -181,7 +183,7 @@ fn rows_of<M>(mut v: ui.View<M>, text: str, w: f32, font: ui.Font) -> Vec<Row> {
         i = gap
         while i < end {
             let n = std.text.decode_char(text, i).len
-            let cw = v.measure_text(text[i..i + n], font)
+            let cw = v.measure_text(text[i..i + n], face_of(font, look_at(looks, i)))
             if x + cw > w && i > from { break }
             x += cw
             i += n
@@ -193,15 +195,15 @@ fn rows_of<M>(mut v: ui.View<M>, text: str, w: f32, font: ui.Font) -> Vec<Row> {
 }
 
 /// The byte on row `r` nearest `x`: letter by letter, stretched to the width the row was really set in.
-fn byte_at<M>(mut v: ui.View<M>, text: str, r: Row, x: f32) -> u64 {
+fn byte_at<M>(mut v: ui.View<M>, text: str, looks: Vec<u8>, r: Row, x: f32) -> u64 {
     let font = AREA.font()
-    let sum = letters(mut v, text[r.from..r.to], font)
+    let sum = set_width(mut v, text, r.from, r.to, font, looks, true)
     if sum <= 0.0 { return r.from }
-    let k = v.measure_text(text[r.from..r.to], font) / sum
+    let k = set_width(mut v, text, r.from, r.to, font, looks, false) / sum
     let (at, i): (f32, u64) = (0.0, r.from)
     while i < r.to {
         let n = std.text.decode_char(text, i).len
-        let w = v.measure_text(text[i..i + n], font) * k
+        let w = v.measure_text(text[i..i + n], face_of(font, look_at(looks, i))) * k
         if x < at + w * 0.5 { break }
         at += w
         i += n
@@ -210,7 +212,7 @@ fn byte_at<M>(mut v: ui.View<M>, text: str, r: Row, x: f32) -> u64 {
 }
 
 /// The area as it is laid out: what is shown, its rows, and where the caret is in it.
-struct Shape { shown: str, rows: Vec<Row>, first: u64, seen: u64, row: u64, x: f32 }
+struct Shape { shown: str, looks: Vec<u8>, rows: Vec<Row>, first: u64, seen: u64, row: u64, x: f32 }
 
 const DOT: str = "•"
 
@@ -219,15 +221,16 @@ fn shape<M>(mut v: ui.View<M>, a: Area, k: AreaLook) -> Shape {
     let shown = if k.secret { DOT.repeat(text[0..a.sel.caret].char_count() + text[a.sel.caret..text.len()].char_count()) }
         else if a.mark.is_empty() { a.text() } else { "${text[0..a.sel.caret]}${a.mark}${text[a.sel.caret..text.len()]}" }
     let caret = k.shown_at(text, a.sel.caret) + (if k.secret { 0 } else { a.mark.len() })
+    let looks: Vec<u8> = if k.markdown { looks_of(shown) } else { [] }
     let whole: Vec<Row> = [Row { from: 0, to: shown.len() }]
-    let rows = if k.secret { move whole } else { rows_of(mut v, shown, k.w - k.left() * 2.0 - 2.0, AREA.font()) }
+    let rows = if k.secret { move whole } else { rows_of(mut v, shown, k.w - k.left() * 2.0 - 2.0, AREA.font(), looks) }
     let row: u64 = 0
     for i in 0..rows.len() { if rows[i].from <= caret { row = i } }
     let seen = std.num.clamp(rows.len(), k.min, k.max)
     let last = rows.len() - std.num.min(rows.len(), seen)
     let first = if a.loose { std.num.min(a.first, last) } else { std.num.min(std.num.clamp(a.first, row + 1 - std.num.min(row + 1, seen), row), last) }
-    let x = v.measure_text(shown[rows[row].from..std.num.min(caret, rows[row].to)], AREA.font())
-    Shape { shown, rows, first, seen, row, x }
+    let x = set_width(mut v, shown, rows[row].from, std.num.min(caret, rows[row].to), AREA.font(), looks, false)
+    Shape { shown, looks, rows, first, seen, row, x }
 }
 
 /// A byte of the text as a byte of what is shown for it, and back.
@@ -260,7 +263,7 @@ pub fn text_area<M>(mut v: ui.View<M>, key: str, a: Area, k: AreaLook, send: |mo
         clip_children: true, pad: ui.Insets.zero(), radius: 6.0, bg: .Some(ink(v, PANEL)), border: .Some(ink(v, if a.focused { FOCUS } else { FIELD_EDGE })), border_w: 1.0
     } }
     let h = k.height(s.rows.len())
-    v.stack(key, ui.Box { w: .Fixed(k.w), h: .Fixed(h), style: v.style(ui.Style { opacity: if k.disabled { 0.5 } else { 1.0 }, focus_for: id, ..box_ }) }) { mut v =>
+    v.stack(key, ui.Box { w: .Fixed(k.w), h: .Fixed(h), style: v.style(ui.Style { opacity: if k.disabled { 0.5 } else { 1.0 }, ..box_ }) }) { mut v =>
         v.describe(if k.disabled { ui.DISABLED } else { 0 }, if k.secret || a.is_empty() { k.label } else { "${k.label}: ${a.doc.text()}" })
         paint(mut v, a, k, s)
     }
@@ -269,7 +272,9 @@ pub fn text_area<M>(mut v: ui.View<M>, key: str, a: Area, k: AreaLook, send: |mo
     if !ui.engine.mark_input_last(mut v) { return }
     let .Some(e) = ui.engine.take_input_event(mut v) else { return }
     let act = react(mut v, a, k, s, e)
-    if act is .None { v.input_reply = ui.engine.INPUT_REPLY_PASS; return }
+    // A letter is this field's, never a shortcut of what is around it.
+    let letter = e.kind is .Key { key: .Char { .. }, .. } && !e.mods.cmd && !e.mods.ctrl
+    if act is .None { v.input_reply = if letter { ui.engine.INPUT_REPLY_TAKE } else { ui.engine.INPUT_REPLY_PASS }; return }
     let .Some(done) = move act else { return }
     v.input_reply = ui.engine.INPUT_REPLY_SEND
     let first = if done is .Roll(n) { n } else { s.first }
@@ -293,13 +298,25 @@ fn paint<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape) {
     for i in s.first..std.num.min(s.rows.len(), s.first + s.seen) {
         let r = s.rows[i]
         let y = k.pad + (i - s.first).to_f32() * AREA.lh
+        if look_at(s.looks, r.from) & CODE_BLOCK != 0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(k.left(), y, k.w - k.left() * 2.0, AREA.lh), fill: code_ground(v) }) }
         if to > from && a.mark.is_empty() && from <= r.to && to >= r.from {
-            let x0 = v.measure_text(s.shown[r.from..std.num.max(from, r.from)], font)
+            let x0 = set_width(mut v, s.shown, r.from, std.num.max(from, r.from), font, s.looks, false)
             // A selected line break shows as a sliver past the end.
-            let x1 = v.measure_text(s.shown[r.from..std.num.min(to, r.to)], font) + (if to > r.to { 4.0 } else { 0.0 })
+            let x1 = set_width(mut v, s.shown, r.from, std.num.min(to, r.to), font, s.looks, false) + (if to > r.to { 4.0 } else { 0.0 })
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(k.left() + x0 - slide, y, x1 - x0, AREA.lh), fill: ink(v, SELECTION), radius: 2.0 })
         }
-        let _ = v.paint_text(s.shown[r.from..r.to], ui.PaintText { at: ui.Rect.new(k.left() - slide, y, k.w + slide, AREA.lh), color: ink(v, TEXT), font })
+        let (x, at): (f32, u64) = (k.left() - slide, r.from)
+        while at < r.to {
+            let end = same_until(s.looks, at, r.to)
+            let mark = look_at(s.looks, at)
+            let role = match mark & INKS { QUOTED => BODY, LINKED => ACCENT, DIMMED => MUTED, _ => TEXT }
+            let f = face_of(font, mark)
+            let w = if s.looks.is_empty() { k.w + slide } else { v.measure_text(s.shown[at..end], f) }
+            if mark & INLINE_CODE != 0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y + 1.0, w, AREA.lh - 2.0), fill: code_ground(v), radius: 2.0 }) }
+            let _ = v.paint_text(s.shown[at..end], ui.PaintText { at: ui.Rect.new(x, y, w + 2.0, AREA.lh), color: ink(v, role), font: f })
+            x += w
+            at = end
+        }
     }
     if !a.mark.is_empty() && s.row >= s.first {
         let w = v.measure_text(a.mark, font)
@@ -348,7 +365,7 @@ fn react<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape, e: ui.InputEvent)
 fn under<M>(mut v: ui.View<M>, k: AreaLook, text: str, s: Shape, e: ui.InputEvent, slide: f32) -> (u64, u64) {
     let down = std.num.max(0.0, (e.y - k.pad) / AREA.lh).to_u64()
     let row = std.num.min(s.first + down, s.rows.len() - 1)
-    (k.text_at(text, byte_at(mut v, s.shown, s.rows[row], e.x - k.left() + slide)), row)
+    (k.text_at(text, byte_at(mut v, s.shown, s.looks, s.rows[row], e.x - k.left() + slide)), row)
 }
 
 fn react_key<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape, key: ui.KeyIn, mods: ui.Mods) -> Option<Act> {
@@ -366,7 +383,7 @@ fn react_key<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape, key: ui.KeyIn
             let up = key == .Up
             if mods.cmd || (up && s.row == 0) || (!up && s.row + 1 == s.rows.len()) { return .Some(.Caret { to: if up { 0 } else { text.len() }, keep: mods.shift }) }
             let goal = if a.goal >= 0.0 { a.goal } else { s.x }
-            let to = byte_at(mut v, s.shown, s.rows[if up { s.row - 1 } else { s.row + 1 }], goal)
+            let to = byte_at(mut v, s.shown, s.looks, s.rows[if up { s.row - 1 } else { s.row + 1 }], goal)
             return .Some(.Caret { to: std.num.min(to, text.len()), keep: mods.shift, goal })
         }
         _ => {}

@@ -193,7 +193,7 @@ test "cards say the kind and version" {
     for i in 0..cards.len() { assert cards[i].sub == subs[i] }
     assert cards[0].label == "Open artifact Pricing" && cards[0].thread == "b-3" && cards[3].title == "Other"
     assert cards[2].label == "Open Pricing in browser" && cards[2].action == "Open in browser" && cards[2].preview == .Pending
-    assert helm.artifacts.say.poster(film.versions[1], "/drive", "demo") == .Some("/drive/artifacts/demo/p.png")
+    assert cards[1].is_video && cards[1].poster == .Some("artifacts/demo/p.png") && !cards[0].is_video
 }
 
 test "the panel's lines" {

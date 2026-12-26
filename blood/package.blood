@@ -37,7 +37,7 @@ Package {
             "activateIgnoringOtherApps:",
             "addGestureRecognizer:", "addItem:", "addObject:", "alloc", "array", "boolForKey:", "class",
             "class_addMethod", "contentView", "count", "delegate", "dup2", "draggingDestinationWindow", "draggingLocation",
-            "draggingPasteboard", "fileURLWithPath:", "frame", "helm_mac_drag_entered", "helm_mac_drop_wanted",
+            "draggingPasteboard", "fileURLWithPath:", "frame", "helm_mac_drag_entered", "helm_mac_drag_left", "helm_mac_drop_wanted",
             "helm_mac_dropped", "initWithTarget:action:", "initWithTitle:action:keyEquivalent:", "isActive",
             "isEqualToString:", "isKindOfClass:", "itemArray", "itemWithTag:", "magnification", "mainMenu",
             "objc_getAssociatedObject", "objc_setAssociatedObject", "objectAtIndex:", "objectForKey:", "openURL:",

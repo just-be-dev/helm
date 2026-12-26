@@ -44,6 +44,8 @@ pub fn bind<M: std.Clone>(mut v: ui.View<M>, send: |Command| -> M) {
     Menu(Command)
     /// Files let go over the window: their paths, and where, in points from its top left.
     Drop { paths: Vec<str>, x: f64, y: f64 }
+    /// Files are held over the window, or left it.
+    Over(bool)
     /// Two fingers moved apart (above 0) or together since the last one: 0.1 is a tenth larger.
     Pinch(f64)
 }

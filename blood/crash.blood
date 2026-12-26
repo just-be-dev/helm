@@ -2,8 +2,7 @@
 ///
 /// **A crash file** (`$HELM_HOME/run/blood-app/crashes/<time>-<pid>.json`, [CrashFile]) has the message and
 /// location, a backtrace, the app's commit, the view and window size, and the last
-/// [TRAIL_LEN] UI actions ([Trail]): a thread opened, every mouse press (named by its element once
-/// that is known), and each change of view.
+/// [TRAIL_LEN] UI actions ([Trail]): what the user did, and each change of view.
 ///
 /// **The report.** On launch [Crashes.load] reads the files not yet sent or dismissed; the
 /// Orchestrator pane shows one inline strip over the pinned items, "Helm crashed last time",
@@ -14,8 +13,8 @@
 /// on their own once helmd is connected. One click is the default because a crash file holds UI
 /// text (labels of what was clicked) and the user may not want an agent spending on every crash.
 ///
-/// Ported from `app/src/crash.rs`. Still there: the strip, which isn't drawn yet, and mouse presses in the trail. The
-/// Rust app writes the file from a panic hook; `helm.crash_log` says how this one leaves one. The message names this
+/// Ported from `app/src/crash.rs`. The trail has what the user did as the app's messages, where the Rust app has presses. That
+/// app writes the file from a panic hook; `helm.crash_log` says how this one leaves one. The message names this
 /// app: a trap of the Blood one, to fix in `blood/`.
 namespace helm.crash
 
@@ -81,16 +80,6 @@ pub fn describe_view(pane: str, thread: Option<str>, artifact: bool, review: boo
     if artifact { out.push(" · artifact panel") }
     if review { out.push(" · review") }
     out
-}
-
-/// A mouse press at a point, on an element of `kind` ("button") with a key and a label, as far as
-/// they are known.
-pub fn press(x: f64, y: f64, kind: str, key: Option<str>, label: str) -> str {
-    let first = label.lines()
-    let line = if first.is_empty() { "" } else { cut(first[0], 60) }
-    let at = "at ${helm.text.fixed(x, 0)},${helm.text.fixed(y, 0)}"
-    if key is .Some(k) { return if line.is_empty() { "press $k ($kind)" } else { "press $k ($kind \"$line\")" } }
-    if line.is_empty() { "press $at" } else { "press $kind \"$line\" $at" }
 }
 
 /// At most `n` characters, then an ellipsis when cut.
@@ -189,80 +178,109 @@ pub struct Crashes {
     pub sending: bool = false
     /// The last send failed: why.
     pub error: Option<str> = .None
-    /// Send without asking (`always-send` in `dir`).
+    /// Send without asking ([ALWAYS_SEND] in `dir`).
     pub always: bool = false
     /// The automatic send ran once this launch.
     auto_sent: bool = false
 }
 
+/// The marker that turns on sending without asking.
+pub const ALWAYS_SEND: str = "always-send"
+
 pub fn Crashes.load(mut c: Crashes, dir: str) needs { std.sys.Fs } {
     c.dir = dir.clone()
     c.pending = pending(dir)
-    c.always = std.sys.Fs.exists("$dir/always-send") ?? false
+    c.always = std.sys.Fs.exists("$dir/$ALWAYS_SEND") ?? false
 }
 
-/// Starts sending the pending reports: true when there is something to send, once
-/// `helm.markup.agent` says to whom. Then [Crashes.sent] or [Crashes.failed].
-pub fn Crashes.send(mut c: Crashes) -> bool {
-    if c.pending.is_empty() || c.sending { return false }
-    c.sending = true
-    c.error = .None
-    true
+/// The strip's buttons, and who gets the reports, once `helm.desk` looked (`Effect.FindHelmAgent`).
+@derive(Eq, Show) pub enum Msg { Send, Always, Dismiss, To(helm.markup.agent.Helm) }
+
+@derive(Eq, Show) pub enum Tag { Agents, Created, Sent { agent: str, created: bool } }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Send => send(mut a)
+        .Always => {
+            a.effect(.AlwaysSendCrashes(a.crash.dir.clone()))
+            a.crash.always = true
+            send(mut a)
+        }
+        // The files are kept, marked, and not offered again.
+        .Dismiss => {
+            settle(mut a, CrashFile { dismissed_at: .Some(helm.time.format_iso_ms(a.now)) })
+            a.crash.error = .None
+        }
+        .To(.Agent(id)) => post(mut a, id, false)
+        .To(.Create(request)) => a.ask(.Crash(.Created), request)
+    }
+}
+
+fn send(mut a: helm.App) {
+    if a.crash.pending.is_empty() || a.crash.sending { return }
+    a.crash.sending = true
+    a.crash.error = .None
+    a.ask(.Crash(.Agents), .new("agent.list", [("includeArchived", .Bool(true))]))
+}
+
+/// Connected to helmd: with "always send" on, the pending reports go once per launch.
+pub fn on_connect(mut a: helm.App) {
+    if !a.crash.always || a.crash.auto_sent || a.crash.pending.is_empty() { return }
+    a.crash.auto_sent = true
+    send(mut a)
 }
 
 @derive(std.Json) struct SendParams { text: str }
 
-pub fn Crashes.to_agent(c: Crashes, agent: str) -> helm.request.Request {
-    helm.call.of("dispatch.send", SendParams { text: "/to $agent ${message(c.pending)}" })
+fn post(mut a: helm.App, agent: str, created: bool) {
+    a.ask(.Crash(.Sent { agent: agent.clone(), created }), helm.call.of("dispatch.send", SendParams { text: "/to $agent ${message(a.crash.pending)}" }))
 }
 
-/// They went to `agent` (`created` for this): marks the files. Returns the note to show.
-pub fn Crashes.sent(mut c: Crashes, agent: str, created: bool, now: i64) -> str needs { std.sys.Fs } {
-    c.settle(CrashFile { sent_at: .Some(helm.time.format_iso_ms(now)), sent_to: .Some(agent.clone()) })
-    c.sending = false
-    c.error = .None
-    let n = c.pending.len()
-    c.pending = []
-    let what = if n == 1 { "the crash report" } else { "$n crash reports" }
-    if created { "Created a Helm agent and sent $what" } else { "Sent $what to Helm" }
-}
-
-pub fn Crashes.failed(mut c: Crashes, why: str) {
-    c.sending = false
-    c.error = .Some("Not sent: $why")
-}
-
-/// Dismiss: the files are kept, marked, and not offered again.
-pub fn Crashes.dismiss(mut c: Crashes, now: i64) needs { std.sys.Fs } {
-    c.settle(CrashFile { dismissed_at: .Some(helm.time.format_iso_ms(now)) })
-    c.pending = []
-    c.error = .None
-}
-
-/// Writes how the pending files ended into each.
-priv fn Crashes.settle(c: Crashes, how: CrashFile) needs { std.sys.Fs } {
-    for r in c.pending {
-        let file = CrashFile { sent_at: how.sent_at.clone(), sent_to: how.sent_to.clone(), dismissed_at: how.dismissed_at.clone(), ..r.file.clone() }
-        // Not saved: it is offered again next time.
-        try { save(r.path, file)? } catch { std.sys.IoError { .. } => {} }
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    match move tag {
+        .Agents => match reply.read<helm.protocol.AgentListResult>() {
+            .Ok(list) => a.effect(.FindHelmAgent([i.agent.clone() for i in list.agents]))
+            .Err(e) => failed(mut a, helm.error_text(e))
+        }
+        .Created => match reply.read<helm.protocol.AgentGetResult>() {
+            .Ok(got) => {
+                helm.helmd.read_roster(mut a)
+                post(mut a, if got.agent.id.is_empty() { "helm" } else { got.agent.id.clone() }, true)
+            }
+            .Err(e) => failed(mut a, helm.markup.agent.create_failed(helm.error_text(e)))
+        }
+        .Sent { agent, created } => {
+            if reply.failure() is .Some(e) { failed(mut a, helm.error_text(e)); return }
+            let n = a.crash.pending.len()
+            settle(mut a, CrashFile { sent_at: .Some(helm.time.format_iso_ms(a.now)), sent_to: .Some(agent.clone()) })
+            a.crash.sending = false
+            let what = if n == 1 { "the crash report" } else { "$n crash reports" }
+            a.notice = .Some(helm.notice.Notice { text: if created { "Created a Helm agent and sent $what" } else { "Sent $what to Helm" }, level: .Success })
+        }
     }
 }
 
-/// "Always send": remembers it, and starts sending what is pending now.
-pub fn Crashes.always_send(mut c: Crashes) -> bool needs { std.sys.Fs } {
-    try {
-        std.sys.Fs.make_dir_all(c.dir)?
-        std.sys.write_text("${c.dir}/always-send", "1\n")?
-    } catch { std.sys.IoError { .. } => {} }
-    c.always = true
-    c.send()
+fn failed(mut a: helm.App, why: str) {
+    a.crash.sending = false
+    a.crash.error = .Some("Not sent: $why")
 }
 
-/// Connected to helmd: with "always send" on, the pending reports go once per launch.
-pub fn Crashes.on_connect(mut c: Crashes) -> bool {
-    if !c.always || c.auto_sent || c.pending.is_empty() { return false }
-    c.auto_sent = true
-    c.send()
+/// Writes how the pending files ended into each. One that can't be saved is offered again next time.
+fn settle(mut a: helm.App, how: CrashFile) {
+    a.effect(.KeepCrashes([Report { path: r.path.clone(), file: CrashFile { sent_at: how.sent_at.clone(), sent_to: how.sent_to.clone(), dismissed_at: how.dismissed_at.clone(), ..r.file.clone() } } for r in a.crash.pending]))
+    a.crash.pending = []
+}
+
+/// What `Effect.KeepCrashes` and `Effect.AlwaysSendCrashes` do.
+pub fn keep(reports: Vec<Report>) needs { std.sys.Fs } {
+    for r in reports { let _ = try { save(r.path, r.file)? } }
+}
+
+pub fn keep_always(dir: str) needs { std.sys.Fs } {
+    let _ = try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text("$dir/$ALWAYS_SEND", "1\n")?
+    }
 }
 
 /// "Helm crashed last time": what crashed, and Send / Always send / Dismiss, disabled while

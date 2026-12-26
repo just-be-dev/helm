@@ -26,6 +26,10 @@ pub struct Button {
 
 @derive(Copy) struct Skin { bg: Option<Ink>, edge: Option<Ink>, text: Ink, icon: Ink }
 
+/// The one that sends while it can't: half as strong over its ground, as [SUBMIT] itself doesn't come out in linear light.
+const SUBMIT_OFF: Ink = Ink { dark: 0x707070, light: 0x8c8c8c }
+const ON_SUBMIT_OFF: Ink = Ink { dark: 0x1c1c1c, light: 0xf9f9f9 }
+
 fn skin(k: ButtonKind) -> Skin {
     match k {
         .Neutral => Skin { bg: .Some(LAYER), edge: .Some(EDGE_STRONG), text: TEXT, icon: TEXT }
@@ -83,9 +87,11 @@ pub fn opener<M>(mut v: ui.View<M>, key: str, label: str, b: Button, send: |ui.R
 }
 
 fn button_with<M>(mut v: ui.View<M>, key: str, label: str, b: Button, move msg: M, wire: |mut ui.View<M>| -> ()) {
-    let (s, m) = (skin(b.kind), metrics(b.size, b.kind == .GhostMuted))
+    let off = b.disabled && b.kind == .Submit
+    let s = if off { Skin { bg: .Some(SUBMIT_OFF), edge: .None, text: ON_SUBMIT_OFF, icon: ON_SUBMIT_OFF } } else { skin(b.kind) }
+    let m = metrics(b.size, b.kind == .GhostMuted)
     let text = if b.on && b.kind == .GhostMuted { TEXT } else { s.text }
-    let st = v.style(ui.Style { opacity: if b.disabled { 0.5 } else { 1.0 } })
+    let st = v.style(ui.Style { opacity: if b.disabled && !off { 0.5 } else { 1.0 } })
     v.stack(key, ui.Box { w: b.w, h: .Fixed(m.h), style: st }) { mut v =>
         action(mut v, label, b.disabled || b.busy, s, b.on, m.radius, move msg, wire)
         v.row("face", ui.Box { w: b.w, h: .Fill, align: .Center, justify: .Center, gap: m.gap, pad: ui.Insets.xy(m.pad, 0.0) }) { mut v =>

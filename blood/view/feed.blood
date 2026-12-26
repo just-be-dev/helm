@@ -34,7 +34,7 @@ fn raised<M>(v: ui.View<M>, edge: Ink) -> ui.Style { ui.Style { bg: .Some(ink(v,
 
 /// A thread's id; a click opens it.
 fn thread_chip(mut v: ui.View<helm.Msg>, id: str) {
-    v.row(id, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(v, INSET)), hover_bg: .Some(ink(v, RAISED_HOVER)), border: .Some(ink(v, EDGE)), border_w: 1.0 }) }) { mut v =>
+    v.row(id, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(ui.Style { radius: 5.0, hover_bg: .Some(ink(v, RAISED_HOVER)), border: .Some(ink(v, EDGE_SOFT)), border_w: 1.0 }) }) { mut v =>
         v.on_click(.OpenThread(id.clone()))
         let _ = tag(mut v, "id", id, 120.0, CODE_SMALL_MEDIUM, BODY)
         v.describe(0, "Open crew thread $id")
@@ -82,7 +82,7 @@ fn feed_row(s: helm.App, mut v: ui.View<helm.Msg>, i: u64, row: helm.feed.Row, w
                 .Needs(n) => if s.feed.open.contains(item.key()) { needs_card(s, mut v, n.id, n.details, n.card, .Some(fold), w) } else { one_line(mut v, n.id, .Some(fold), helm.feed.needs_line(s, n), w) }
                 .Lines(l) => lines(s, mut v, l, s.feed.open.contains(item.key()), fold, w)
                 .Handoff { time, file, .. } => one_line(mut v, item.key(), .Some(.Artifacts(.File { agent: file.to_agent_id.clone(), file: helm.feed.handoff_file(time, file) })), helm.feed.handoff_line(time, file, s.offset), w)
-                .Ran(r) => if card { command_card(s, mut v, r.key, r.agent_id, r.agent_name, r.item_id, r.title, r.command, .Some(fold), w) } else { one_line(mut v, r.key, .Some(fold), helm.feed.ran_line(r, s.offset), w) }
+                .Ran(r) => if card { command_card(s, mut v, r.key, r.agent_id, r.agent_name, r.item_id, r.title, r.command, .Some(fold), w) } else { ran_row(mut v, r, fold, s.offset, w) }
             }
         }
     }
@@ -109,11 +109,31 @@ fn one_line(mut v: ui.View<helm.Msg>, key: str, move click: Option<helm.Msg>, l:
         left -= mark + 8.0
         if !l.who.is_empty() { left -= agent_link(mut v, "who", l.who_id, l.who, 160.0, SMALL_MEDIUM, BODY) + 8.0 }
         if !l.time.is_empty() { left -= text_width(mut v, l.time, SMALL) + 8.0 }
-        line(mut v, "what", l.what, left, SMALL, MUTED)
+        line(mut v, "what", l.what, left, SMALL, BODY)
         v.space()
         for id in threads { thread_chip(mut v, id) }
         if !more.is_empty() { let _ = tag(mut v, "more", more, 20.0, SMALL, MUTED) }
         if !l.time.is_empty() { let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED) }
+    }
+}
+
+/// A command that ended: what it was over how it went, whose it was and when.
+fn ran_row(mut v: ui.View<helm.Msg>, r: helm.feed.Ran, move fold: helm.Msg, offset: i64, w: f32) {
+    let l = helm.feed.ran_line(r, offset)
+    v.row(r.key, ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 6.0), style: v.style(ui.Style { radius: 8.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
+        v.on_click(fold)
+        v.describe(0, "Expand: ${helm.text.one_line(l.what, 80)}")
+        glyph(mut v, "open", .Right, 12.0, BODY)
+        let end = std.num.min(text_width(mut v, l.who, SMALL_MEDIUM), 140.0) + text_width(mut v, l.time, SMALL)
+        v.col("what", ui.Box { w: .Fixed(w - 28.0 - 12.0 - 24.0 - end), gap: 2.0 }) { mut v =>
+            v.row("title", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                let _ = tag(mut v, "mark", "$$", 12.0, CODE_SMALL_MEDIUM, MUTED)
+                line(mut v, "t", l.what, w - 28.0 - 12.0 - 24.0 - end - 20.0, SMALL, TEXT)
+            }
+            let _ = tag(mut v, "state", l.mark, 200.0, CODE_SMALL_MEDIUM, tone(l.tone))
+        }
+        let _ = agent_link(mut v, "who", l.who_id, l.who, 140.0, SMALL_MEDIUM, BODY)
+        let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED)
     }
 }
 
@@ -286,7 +306,7 @@ fn note_line(s: helm.App, mut v: ui.View<helm.Msg>, key: str, n: helm.feed.Note,
 fn wait_line(s: helm.App, mut v: ui.View<helm.Msg>, key: str, x: helm.feed.Wait, w: f32) {
     if x.note.fix || x.note.tone == .Danger { note_line(s, mut v, key, x.note, x.agent_id, w); return }
     v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        if x.running { spinner(mut v, "w", 12.0, BODY) }
+        if x.running { working(mut v, "w", 12.0) }
         line(mut v, "t", x.note.text, w - 20.0, SMALL, tone(x.note.tone))
     }
 }
@@ -298,7 +318,7 @@ fn picks(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
     for p in s.session.picked {
         let (head, _) = helm.transcript.split_title(p.dialog.title)
         v.row("picked-${p.dialog.id}", ui.Box { gap: 8.0, pad: ui.Insets.xy(16.0, 8.0), style: v.style(ui.Style { radius: 12.0, border: .Some(ink(v, EDGE_SOFT)), border_w: 1.0 }) }) { mut v =>
-            let _ = tag(mut v, "mark", "✓", 20.0, UI, ADD)
+            let _ = tag(mut v, "mark", "✓", 20.0, UI, GOOD)
             v.text_box("t", "$head ${p.choice}", .Fixed(w - 60.0), .Hug, txt(mut v, UI, BODY))
         }
     }

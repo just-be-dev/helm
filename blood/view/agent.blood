@@ -49,7 +49,7 @@ fn agent_body(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, w: f32)
         }
     }
     if s.leases.banner(id, s.connected()) is .Some(b) { lease_banner(mut v, id, b, w) }
-    for p in helm.login_fix.for_agent(s.profiles.all(), id, .None) { v.col("login-${p.profile.id}-${p.what.provider}", ui.Box {}) { mut v => login_card(mut v, p, w) } }
+    for p in helm.login_fix.of_agent(s, id) { v.col("login-${p.profile.id}-${p.what.provider}", ui.Box {}) { mut v => login_card(mut v, p, w) } }
     if got is .Some(g) { section(mut v, "own", "Captain thread") { mut v => thread_card(s, mut v, g.thread, w) } }
     if digest is .Some(d) {
         if !d.digest.headline.is_empty() { section(mut v, "headline", "Headline") { mut v => text(s, mut v, "md", helm.documents.headline(id), w, helm.layout.Look {}) } }
@@ -111,16 +111,17 @@ fn purpose(s: helm.App, mut v: ui.View<helm.Msg>, id: str, now: str, w: f32) {
 /// Where its work runs, as links.
 fn deployments(mut v: ui.View<helm.Msg>, id: str, all: Vec<helm.protocol.Deployment>, w: f32) {
     if all.is_empty() { return }
-    let sizes = [std.num.min(text_width(mut v, helm.deployments.chip_text(d), SMALL_MEDIUM), 260.0) + 52.0 for d in all]
-    flow(mut v, "live", w, 6.0, sizes) { mut v, i =>
-        let d = all[i]
-        v.row(d.url, ui.Box { w: .Fixed(sizes[i]), h: .Fixed(22.0), gap: 5.0, align: .Center, pad: ui.Insets { left: 7.0, right: 1.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { hover_bg: .Some(ink(v, RAISED_HOVER)), ..quiet_box(v, 6.0) }) }) { mut v =>
-            v.on_click(.Open(d.url.clone()))
-            v.describe(0, helm.deployments.describe(d))
-            glyph(mut v, "i", .Globe, 12.0, BODY)
-            line(mut v, "t", helm.deployments.chip_text(d), sizes[i] - 50.0, SMALL_MEDIUM, ACCENT)
-            v.space()
-            icon_button(mut v, "remove", .Close, "Remove the link ${helm.deployments.chip_text(d)}", Button { help: "Remove this link", help_side: .Above, ..QUIET }, .RemoveDeployment { agent: id.clone(), deployment: d.clone() })
+    let sizes = [std.num.min(text_width(mut v, helm.deployments.chip_text(d), SMALL_MEDIUM), 320.0) + 38.0 for d in all]
+    v.row("live", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        glyph(mut v, "i", .Globe, 14.0, MUTED)
+        flow(mut v, "links", w - 20.0, 6.0, sizes) { mut v, i =>
+            let d = all[i]
+            v.row(d.url, ui.Box { w: .Fixed(sizes[i]), h: .Fixed(22.0), gap: 2.0, align: .Center, pad: ui.Insets { left: 8.0, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { hover_bg: .Some(ink(v, RAISED_HOVER)), ..quiet_box(v, 6.0) }) }) { mut v =>
+                v.on_click(.Open(d.url.clone()))
+                v.describe(0, helm.deployments.describe(d))
+                line(mut v, "t", helm.deployments.chip_text(d), sizes[i] - 36.0, SMALL_MEDIUM, ACCENT)
+                icon_button(mut v, "remove", .Close, "Remove the link ${helm.deployments.chip_text(d)}", Button { help: "Remove this link", help_side: .Above, ..QUIET }, .RemoveDeployment { agent: id.clone(), deployment: d.clone() })
+            }
         }
     }
 }
@@ -135,7 +136,7 @@ fn pulls(mut v: ui.View<helm.Msg>, all: Vec<helm.protocol.PullRequest>, w: f32) 
             v.describe(0, helm.pulls.describe(p))
             glyph(mut v, "i", .Branch, 12.0, BODY)
             let _ = tag(mut v, "n", helm.pulls.short_ref(p), 160.0, SMALL_MEDIUM, ACCENT)
-            small_dot(mut v, "dot", tone(helm.pulls.tone(p.attention)), false)
+            dot(mut v, "dot", tone(helm.pulls.tone(p.attention)))
             let _ = tag(mut v, "t", helm.pulls.label(p), 200.0, SMALL, BODY)
         }
     }
@@ -183,10 +184,11 @@ fn agent_need(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, i: helm
     let said: str = if !answered { if parked { helm.needs.parked_label(i, s.now) } else { "" } } else if i.elicitation.is_some() { helm.needs.WAITING_IN_BROWSER } else { "answered: ${helm.text.one_line(helm.needs.answer_text(i), 40)}" }
     let link = helm.tray.link_icon(s, i.link ?? "")
     let review: Option<str> = if answered { .None } else { helm.links.review(i.link ?? "") }
+    let chip_w = if thread is .Some(t) { std.num.min(text_width(mut v, s.thread_name(id, t), SMALL) + 2.0, 172.0) } else { 0.0 }
     v.row(i.id, ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 4.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
-        dot(mut v, "dot", if answered { ADD } else if parked { MUTED } else { WARN })
+        dot(mut v, "dot", if answered { GOOD } else if parked { MUTED } else { WARN })
         let left = w - 12.0 - 14.0 - text_width(mut v, said, SMALL) - 6.0
-        if thread.is_some() { left -= 130.0 }
+        if thread.is_some() { left -= chip_w + 14.0 }
         if link.is_some() { left -= 26.0 }
         if review.is_some() { left -= 66.0 }
         if !answered { left -= 110.0 }
@@ -196,13 +198,13 @@ fn agent_need(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, i: helm
         if thread is .Some(t) {
             v.row("thread", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 2.0), style: v.style(ui.Style { radius: 4.0, hover_bg: .Some(ink(v, LAYER_2)) }) }) { mut v =>
                 v.on_click(.OpenThread(t.clone()))
-                let _ = tag(mut v, "t", s.thread_name(id, t), 116.0, SMALL, BODY)
+                let _ = tag(mut v, "t", s.thread_name(id, t), chip_w, SMALL, BODY)
                 v.describe(0, "Open crew thread $t")
             }
         }
         if link is .Some(x) { icon_button(mut v, "link", tray_glyph(x.glyph), x.label, Button { help: x.help, help_side: .AboveEnd, ..QUIET }, x.msg.clone()) }
         if review is .Some(t) { button(mut v, "review", "Review", Button { kind: .Outline }, .OpenReview { thread: t, item: .Some(i.id.clone()) }) }
-        if !said.is_empty() { let _ = tag(mut v, "said", said, 260.0, SMALL, if answered { ADD } else { MUTED }) }
+        if !said.is_empty() { let _ = tag(mut v, "said", said, 260.0, SMALL, if answered { GOOD } else { MUTED }) }
         if !answered {
             let _ = tag(mut v, "answer", "Answer", 60.0, SMALL_MEDIUM, ACCENT)
             v.on_click(.Needs(.Open { agent: id.clone(), item: i.id.clone() }))
@@ -259,7 +261,7 @@ fn task_row(s: helm.App, mut v: ui.View<helm.Msg>, id: str, r: helm.tasks.Row, w
         v.col("card", ui.Box { gap: 3.0, pad: ui.Insets.xy(10.0, 6.0), style: v.style(ui.Style { hover_bg: .Some(ink(v, RAISED_HOVER)), ..raised(v, EDGE_SOFT) }) }) { mut v =>
             v.row("line", ui.Box { h: .Fixed(22.0), gap: 8.0, align: .Center }) { mut v =>
                 dot(mut v, "dot", tone(helm.tasks.phase_tone(t.phase)))
-                let left = inner - 34.0
+                let left = inner - 44.0
                 for b in buttons { left -= button_width(mut v, b.label, Button {}) + 8.0 }
                 let phase = helm.tasks.phase_label(t.phase)
                 line(mut v, "title", t.task.title, left - text_width(mut v, phase, SMALL) - 8.0, UI_MEDIUM, if t.phase == "cancelled" { MUTED } else { TEXT })
@@ -289,7 +291,7 @@ fn task_row(s: helm.App, mut v: ui.View<helm.Msg>, id: str, r: helm.tasks.Row, w
 
 // ---------------------------------------------------------------- its threads
 
-fn state_ink(state: str) -> Ink { match state { "running" => ACCENT, "needs_input" | "interrupted" => WARN, "paused" => BODY, "error" => DANGER, "idle" => ADD, _ => MUTED } }
+fn state_ink(state: str) -> Ink { match state { "running" => ACCENT, "needs_input" | "interrupted" => WARN, "paused" => BODY, "error" => DANGER, "idle" => GOOD, _ => MUTED } }
 
 fn thread_card(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.protocol.Thread, w: f32) {
     let on = s.thread is .Some(o) && o.id == t.id

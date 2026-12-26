@@ -10,7 +10,7 @@ fn needs(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
     strip(mut v, "needs", w) { mut v, inner =>
         v.col("box", ui.Box { gap: 6.0, style: v.style(ui.Style { border: .Some(ink(v, if t.open { WARN_EDGE } else { EDGE_SOFT })), ..quiet_box(v, 10.0) }), pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
             v.row("head", ui.Box { h: .Fixed(16.0), gap: 8.0, align: .Center }) { mut v =>
-                let _ = tag(mut v, "f", "⚑", 16.0, SMALL_MEDIUM, if t.open { WARN } else { ADD })
+                let _ = tag(mut v, "f", "⚑", 16.0, SMALL_MEDIUM, if t.open { WARN } else { GOOD })
                 let _ = tag(mut v, "t", t.title, inner - 60.0 - (if t.oldest is .Some(o) { text_width(mut v, o.text, SMALL) } else { 0.0 }), SMALL_MEDIUM, BODY)
                 v.space()
                 if t.oldest is .Some(o) { let _ = tag(mut v, "oldest", o.text, 200.0, SMALL, tone(o.tone)) }
@@ -27,7 +27,7 @@ fn tray_look(b: helm.tray.Button) -> Button {
 
 fn tray_button(mut v: ui.View<helm.Msg>, key: str, b: helm.tray.Button) { button(mut v, key, b.label, tray_look(b), b.msg.clone()) }
 
-fn tray_glyph(g: helm.tray.Glyph) -> Glyph { match g { .Copy => .Copy, .Document => .FileText, .External => .External, .Conversation => .Conversation } }
+fn tray_glyph(g: helm.tray.Glyph) -> Glyph { match g { .Copy => .Copy, .Document => .FileText, .External => .External, .Conversation => .Open } }
 
 /// Narrower windows leave the thread's chip out of a row.
 const CHIP_FROM: f32 = 640.0
@@ -58,7 +58,9 @@ fn tray_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.tray.Row, w: f32) {
             left -= agent_link(mut v, "who", r.agent_id, r.agent_name, 110.0, SMALL_MEDIUM, TEXT) + 6.0
             let age = text_width(mut v, r.waited.text, SMALL)
             left -= age + 6.0 + chips_width(mut v, ids, 6.0) + r.icons.len().to_f32() * 26.0
-            if r.answered is .Some(said) { left -= std.num.min(text_width(mut v, said, SMALL), 300.0) + 6.0 }
+            // The answer gives way before the row runs over.
+            let told = std.num.min(std.num.min(if r.answered is .Some(said) { text_width(mut v, said, SMALL) } else { 0.0 }, 300.0), std.num.max(left - 46.0, 60.0))
+            if r.answered.is_some() { left -= told + 6.0 }
             if !under && !wraps { left -= answers }
             line(mut v, "text", r.text, std.num.max(left, 40.0), SMALL, if r.answered.is_some() { MUTED } else { TEXT })
             if click is .Some(msg) { v.on_click(msg.clone()) }
@@ -66,7 +68,7 @@ fn tray_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.tray.Row, w: f32) {
             v.space()
             for id in ids { thread_chip(mut v, id) }
             for i in 0..r.icons.len() { icon_button(mut v, "icon$i", tray_glyph(r.icons[i].glyph), r.icons[i].label, Button { help: r.icons[i].help.clone(), help_side: .AboveEnd, ..QUIET }, r.icons[i].msg.clone()) }
-            if r.answered is .Some(said) { let _ = tag(mut v, "answered", said, 300.0, SMALL, ADD) }
+            if r.answered is .Some(said) { let _ = tag(mut v, "answered", said, told, SMALL, GOOD) }
             if !under && !wraps { tray_answers(mut v, r) }
             let _ = tag(mut v, "age", r.waited.text, 160.0, SMALL, tone(r.waited.tone))
         }
@@ -77,13 +79,13 @@ fn tray_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.tray.Row, w: f32) {
         }
         if r.command is .Some(c) {
             v.col("command", ui.Box { pad: ui.Insets { left: 20.0, right: 0.0, top: 0.0, bottom: 0.0 }, gap: 5.0 }) { mut v =>
-                v.row("code", ui.Box { pad: ui.Insets.xy(10.0, 5.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)) }) }) { mut v => v.text_box("t", helm.tray.shown_command(c), .Fixed(w - 40.0), .Hug, txt(mut v, CODE_SMALL, STRONG)) }
+                v.row("code", ui.Box { pad: ui.Insets.xy(10.0, 5.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, RAISED)) }) }) { mut v => v.text_box("t", helm.tray.shown_command(c), .Fixed(w - 40.0), .Hug, txt(mut v, CODE_SMALL, STRONG)) }
                 v.row("buttons", ui.Box { gap: 6.0 }) { mut v => for i in 0..r.buttons.len() { tray_button(mut v, "b$i", r.buttons[i]) } }
             }
         }
         if !r.body.is_empty() || !r.footer.is_empty() || r.sending || r.error.is_some() {
             v.col("more", ui.Box { pad: ui.Insets { left: 20.0, right: 0.0, top: 0.0, bottom: 4.0 }, gap: 6.0 }) { mut v =>
-                for i in 0..r.body.len() { text(s, mut v, "body$i", helm.documents.need(r.key, i), w - 20.0, helm.layout.Look { shade: .Body, ..helm.layout.COMPACT }) }
+                for i in 0..r.body.len() { text(s, mut v, "body$i", helm.documents.need(r.key, i), w - 20.0, if r.mark == "◆" { helm.layout.Look { shade: .Body, size: 12.0, lh: 17.0 } } else { helm.layout.COMPACT }) }
                 if !r.footer.is_empty() {
                     let sizes = [button_width(mut v, b.label, tray_look(b)) for b in r.footer]
                     flow(mut v, "footer", w - 20.0, 6.0, sizes) { mut v, i => tray_button(mut v, "b$i", r.footer[i]) }
@@ -102,7 +104,7 @@ fn tray_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.tray.Row, w: f32) {
 fn needs_card(s: helm.App, mut v: ui.View<helm.Msg>, key: str, d: helm.protocol.NeedsYouDetails, c: helm.needs.Card, fold: Option<helm.Msg>, w: f32) {
     let open = c.state == .Open
     let commands = c.items.all { i => d.items.any { x => x.id == i.id && x.command.is_some() } }
-    let head: Ink = match c.state { .Open => WARN, .Resolved => ADD, .Answered => ACCENT, _ => MUTED }
+    let head: Ink = match c.state { .Open => WARN, .Resolved => GOOD, .Answered => ACCENT, _ => MUTED }
     let here = v.scope_id().child(key)
     v.col(key, ui.Box { gap: 6.0, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { radius: 12.0, border: .Some(ink(v, if open { WARN_EDGE } else { EDGE_SOFT })), border_w: 1.0 }) }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
@@ -139,7 +141,7 @@ fn needs_item(s: helm.App, mut v: ui.View<helm.Msg>, d: helm.protocol.NeedsYouDe
             if live.is_some() && item.state == .Open { button(mut v, "park", if parked { "Unpark" } else { "Park" }, Button { disabled: !s.connected(), ..QUIET }, .Needs(.Park { agent: d.agent_id.clone(), item: item.id.clone(), park: !parked })) }
         }
         if item.status is .Some(st) {
-            v.row("state", ui.Box { pad: ui.Insets { left: 28.0, right: 6.0, top: 0.0, bottom: 0.0 } }) { mut v => small(mut v, "t", st.text(), match item.state { .Resolved => ADD, .Answered => BODY, _ => MUTED }) }
+            v.row("state", ui.Box { pad: ui.Insets { left: 28.0, right: 6.0, top: 0.0, bottom: 0.0 } }) { mut v => small(mut v, "t", st.text(), match item.state { .Resolved => GOOD, .Answered => BODY, _ => MUTED }) }
         }
     }
 }

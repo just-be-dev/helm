@@ -800,6 +800,76 @@
    }
   ]
  },
+ "limits_multi": {
+  "logins": [
+   {
+    "account": "ai@just-be.dev",
+    "fetchedAt": "2026-12-02T17:40:00.000Z",
+    "profileId": "main",
+    "profileName": "Main",
+    "provider": "pi-sub-anthropic",
+    "service": "claude",
+    "status": "ok",
+    "windows": [
+     {
+      "id": "seven_day",
+      "label": "weekly",
+      "resetsAt": "2026-12-08T17:40:00.000Z",
+      "utilization": 5
+     }
+    ]
+   },
+   {
+    "fetchedAt": "2026-12-02T17:40:00.000Z",
+    "profileId": "main",
+    "profileName": "Main",
+    "provider": "openai-codex",
+    "service": "chatgpt",
+    "status": "ok",
+    "windows": [
+     {
+      "id": "seven_day",
+      "label": "weekly",
+      "resetsAt": "2026-12-08T17:40:00.000Z",
+      "utilization": 3
+     }
+    ]
+   },
+   {
+    "account": "ai@just-be.dev",
+    "fetchedAt": "2026-12-02T17:40:00.000Z",
+    "profileId": "warp",
+    "profileName": "Warp",
+    "provider": "anthropic",
+    "service": "claude",
+    "status": "ok",
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "resetsAt": "2026-12-02T19:40:00.000Z",
+      "utilization": 3
+     },
+     {
+      "id": "seven_day",
+      "label": "weekly",
+      "resetsAt": "2026-12-06T17:40:00.000Z",
+      "utilization": 28
+     }
+    ]
+   },
+   {
+    "account": "me@example.com",
+    "fetchedAt": "",
+    "profileId": "main",
+    "profileName": "Main",
+    "provider": "anthropic",
+    "service": "claude",
+    "status": "expired",
+    "windows": []
+   }
+  ]
+ },
  "limits_extra": {
   "logins": [
    {

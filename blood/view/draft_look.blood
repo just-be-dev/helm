@@ -1,0 +1,53 @@
+/// How a markdown draft looks while it is typed (`helm.compose_markdown`), byte by byte: `area.blood` sets and paints its
+/// rows with these.
+namespace helm.view
+
+/// How a byte of a markdown draft is drawn; struck text is only dimmed, as Blood UI paints no line through it.
+const PLAIN: u8 = 0
+const INLINE_CODE: u8 = 1
+const CODE_BLOCK: u8 = 2
+const BOLD: u8 = 4
+const SLANTED: u8 = 8
+const QUOTED: u8 = 16
+const LINKED: u8 = 32
+const DIMMED: u8 = 48
+const INKS: u8 = 48
+
+/// The look of every byte of `text`; none when it is plain.
+fn looks_of(text: str) -> Vec<u8> {
+    let runs = helm.compose_markdown.style(text).runs
+    if runs.is_empty() { return [] }
+    let looks = std.Vec.filled(text.len(), PLAIN)
+    for r in runs {
+        let (face, ink): (u8, u8) = match r.look { .Code => (INLINE_CODE, 0), .Block => (CODE_BLOCK, 0), .Bold | .Heading => (BOLD, 0), .Italic => (SLANTED, 0), .Quote => (0, QUOTED), .Link => (0, LINKED), .Strike | .Marker => (0, DIMMED) }
+        for i in r.start..std.num.min(r.end, looks.len()) { looks[i] = (if ink > 0 { looks[i] & ~INKS } else { looks[i] }) | face | ink }
+    }
+    looks
+}
+
+fn look_at(looks: Vec<u8>, i: u64) -> u8 { if i < looks.len() { looks[i] } else { PLAIN } }
+
+/// `font` as a byte with this look has it.
+fn face_of(font: ui.Font, mark: u8) -> ui.Font {
+    if mark & (INLINE_CODE | CODE_BLOCK) != 0 { CODE.font() } else if mark & BOLD != 0 { ui.Font { face: SEMIBOLD, ..font } } else if mark & SLANTED != 0 { ui.Font { face: ITALIC, ..font } } else { font }
+}
+
+/// The end of the bytes from `i` that look the same, `to` at most.
+fn same_until(looks: Vec<u8>, i: u64, to: u64) -> u64 {
+    if looks.is_empty() { return to }
+    let end = i
+    while end < to && looks[end] == looks[i] { end += 1 }
+    end
+}
+
+/// How wide `text[from..to]` is set, each part in its own font; `apart`: letter by letter, as [letters].
+fn set_width<M>(mut v: ui.View<M>, text: str, from: u64, to: u64, font: ui.Font, looks: Vec<u8>, apart: bool) -> f32 {
+    let (w, i): (f32, u64) = (0.0, from)
+    while i < to {
+        let end = same_until(looks, i, to)
+        let f = face_of(font, look_at(looks, i))
+        w += if apart { letters(mut v, text[i..end], f) } else { v.measure_text(text[i..end], f) }
+        i = end
+    }
+    w
+}
