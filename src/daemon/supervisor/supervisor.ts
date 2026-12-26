@@ -261,6 +261,8 @@ class ThreadRunner {
 	restartAfterRun = false;
 	/** Pi is compacting the session (between `compaction_start` and `compaction_end`): counts as busy. */
 	compacting = false;
+	/** A pause was lifted during this run, though Pi may have stopped for it already. */
+	pauseLifted = false;
 	/** A restart past its safety timeout wants to stop this run; it waits for the compaction to end. */
 	pauseAfterCompaction = false;
 	/** Tool calls running now (`tool_execution_start` without its `_end`), by tool call id. */
@@ -973,6 +975,7 @@ export class Supervisor {
 		const run = this.newRun(all, carriedIds);
 		if (thread.role === "agent") run.digestBefore = carry.digestBefore ?? this.ctx.store.getDigest(thread.agentId);
 		r.run = run;
+		r.pauseLifted = false;
 		this.setRunUserIds(r, run);
 		const resumed = all.some((d) => d.resume);
 		this.updateThread(r.id, {
@@ -1762,7 +1765,7 @@ export class Supervisor {
 		run.resolveEnded();
 		if (!thread || thread.state === "archived") return;
 		if (paused) {
-			if (!r.run) this.pausedLocked(r);
+			if (!r.run) await this.pausedLocked(r);
 			return;
 		}
 		if (this.closing) return; // stays `running`; the next start marks it interrupted
@@ -1773,7 +1776,9 @@ export class Supervisor {
 		}
 		if (r.run) return;
 		const message = run.abortReason === "timeout" ? this.timeoutMessage() : note;
-		const after = this.updateThread(r.id, { state: "error", error: message });
+		const patch: Partial<Thread> = { error: message };
+		life.finished(thread, "error", { ...this.lifeHost(r), save: (saved) => void Object.assign(patch, saved) });
+		const after = this.updateThread(r.id, patch);
 		if (after.role === "thread") {
 			const item: ReportItem = {
 				threadId: after.id,
@@ -1825,8 +1830,8 @@ export class Supervisor {
 		};
 		if (text) patch.lastReply = truncateText(text);
 		let thread = this.ctx.store.updateThread(r.id, patch);
-		// Helm's extension stopped the run at a step boundary because the thread is paused.
-		if (!run.abortReason && settled?.aborted && thread.pause) run.abortReason = "pause";
+		// Helm's extension stopped the run at a step boundary because the thread is paused, or was.
+		if (!run.abortReason && settled?.aborted && (thread.pause || r.pauseLifted)) run.abortReason = "pause";
 		const aborted = settled?.aborted === true || run.abortReason !== undefined;
 		this.ctx.publish({
 			type: "thread.reply",
@@ -1870,7 +1875,7 @@ export class Supervisor {
 				r.pending.inbox.unshift(...stranded);
 				if (run.reportFiles.length > 0) r.reportFiles.push(...run.reportFiles.splice(0));
 				this.persist(r);
-				if (this.ctx.store.getThread(r.id)?.state !== "archived") this.pausedLocked(r);
+				if (this.ctx.store.getThread(r.id)?.state !== "archived") await this.pausedLocked(r);
 			}
 			return;
 		}
@@ -2667,6 +2672,7 @@ export class Supervisor {
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread || !life.resume(thread, by, this.lifeHost(r, note))) return false;
 		if (thread.state === "paused") this.log.info(`${r.id}: resumed (${thread.pause?.reason} pause)`);
+		else r.pauseLifted = true;
 		return true;
 	}
 
@@ -2684,12 +2690,13 @@ export class Supervisor {
 		this.persist(r);
 	}
 
-	/** The run stopped at its pause: mark the thread `paused` (mid-run, so the resume continues it). Caller holds the lock. */
-	private pausedLocked(r: ThreadRunner): void {
+	/** The run stopped at its pause: the thread is `paused` mid-run, so that the resume continues it. Caller holds the lock. */
+	private async pausedLocked(r: ThreadRunner): Promise<void> {
 		const thread = this.ctx.store.getThread(r.id);
 		if (!thread || thread.state === "archived") return;
 		life.cutShort(thread, this.lifeHost(r));
 		this.persist(r);
+		if (this.thread(r.id).state !== "paused") await this.drainLocked(r); // resumed in the meantime
 		this.armIdleTimer(r);
 	}
 
