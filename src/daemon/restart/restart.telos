@@ -1,0 +1,319 @@
+// When helmd restarts itself (docs/DESIGN.md "Restarts"). One run of `restart` is one pending
+// restart: it begins when a restart is asked for, and it's over once helmd restarts or somebody
+// cancels it. helmd says what happens meanwhile, and does what this asks for.
+//
+// Times and lengths of time are in milliseconds.
+
+import std/int
+import std/string
+
+pub type Limits = {
+    quiet: Int, // the longest wait for a quiet moment
+    pause: Int, // how long the threads that run have to reach a step boundary
+    stop: Int, // how long they have to end once they're stopped
+    poll: Int, // how long until the next look at what runs
+}
+
+// `at` is a time to come. `when_quiet` waits until no agent turn or tool call runs.
+pub type Asked = { reason: String, at: Int?, when_quiet: Bool }
+
+pub type Event =
+    | Ask(asked: Asked) // another restart was asked for, and joins this one
+    | Cancel
+    | Tick // the time that `Next` gave has come, or something that runs may have ended
+
+pub type Step = Scheduled | Waiting | Pausing
+
+// What `helm daemon status` shows of it.
+pub type Shown = { step: Step, reason: String, asked: Int, at: Int?, deadline: Int? }
+
+pub effect Helmd =
+    | Next(tick: Int) -> Event
+    | Show(shown: Shown) -> Unit
+    | Announce -> Unit // an event, for whoever watches
+    | Cancelled(reason: String) -> Unit
+    | Restart(reason: String) -> Unit
+
+pub effect Runs =
+    | Turns -> List<String> // the agent turns and tool calls that run
+    | Busy -> List<String> // everything that runs
+
+pub effect Threads =
+    | Pause -> Unit // at the next step boundary
+    | Stop -> Unit
+    | Resume -> Unit
+
+// Kept on disk, for the next helmd if this one crashes.
+pub effect Schedule =
+    | Save(reason: String, at: Int) -> Unit
+    | Clear -> Unit
+
+pub effect Clock =
+    | Now -> Int
+    | Date(time: Int) -> String
+
+pub effect Log =
+    | Info(text: String) -> Unit
+    | Warn(text: String) -> Unit
+
+// `waited`: what it has waited for so far, for the log.
+type Plan = { reason: String, asked: Int, at: Int?, waited: List<String> }
+
+// `seen`: what ran at the last look. `look`: when to look again. `deadline` is what status shows,
+// which stays when the threads get longer because they're stopped.
+type Wait = { plan: Plan, since: Int, seen: List<String>, look: Int, until: Int, deadline: Int }
+
+fn wait_for(plan: Plan, most: Int) -> Wait requires Clock {
+    let now = Clock.Now
+    { plan, since: now, seen: [], look: now, until: now + most, deadline: now + most }
+}
+
+type Phase =
+    | ForTime(plan: Plan, at: Int)
+    | ForQuiet(wait: Wait)
+    | ForPauses(wait: Wait)
+    | ForStops(wait: Wait)
+    | Over
+
+error ItsOver
+
+machine Pending(asked: Asked, limits: Limits) {
+    effect =
+        | Ask(asked: Asked) -> Unit
+        | Cancel -> Unit
+        | Tick -> Unit
+        | Wake -> Result<Int, ItsOver> // when to look again
+
+    state = Phase
+
+    initial begin(asked, limits)
+
+    ForTime(plan, at), Ask(asked) => {
+        let joined = join(plan, asked)
+        match asked.at {
+            None => time_came(joined, at, limits)
+            Some(sooner) => match {
+                sooner < at => schedule(joined, sooner)
+                _ => keep_schedule(joined, at)
+            }
+        }
+    }
+    ForQuiet(wait), Ask(asked) => {
+        let joined = { ..wait, plan: join(wait.plan, asked) }
+        match {
+            asked.when_quiet || asked.at != None => shown(ForQuiet(joined))
+            _ => quiet_over(joined, " (cut short by a restart asked for now)", limits)
+        }
+    }
+    ForPauses(wait), Ask(asked) => shown(ForPauses({ ..wait, plan: join(wait.plan, asked) }))
+    ForStops(wait), Ask(asked) => shown(ForStops({ ..wait, plan: join(wait.plan, asked) }))
+    Over, Ask(_) => Over
+
+    ForTime(plan, at) as s, Tick => match {
+        Clock.Now < at => s
+        _ => time_came(plan, at, limits)
+    }
+    ForQuiet(wait), Tick => {
+        let now = Runs.Turns
+        now != wait.seen ? Helmd.Announce
+        match {
+            now == [] => quiet_over(wait, "", limits)
+            Clock.Now < wait.until => ForQuiet(looked(wait, now, limits))
+            _ => {
+                let (longest, names) = (span(limits.quiet), String.join(now, ", "))
+                Log.Warn("restart: no quiet moment in {longest} ({names}); pausing what runs now")
+                quiet_over(wait, " (none came; gave up)", limits)
+            }
+        }
+    }
+    ForPauses(wait), Tick => {
+        let now = still_busy(wait)
+        match {
+            now == [] => restart_now(wait, "all paused")
+            Clock.Now < wait.until => ForPauses(looked(wait, now, limits))
+            _ => {
+                let (time, names) = (span(limits.pause), String.join(now, ", "))
+                Log.Warn("restart: still busy {time} after pausing ({names}); stopping it")
+                Threads.Stop
+                let stopped = Clock.Now
+                ForStops({ ..wait, seen: now, look: stopped, until: stopped + limits.stop })
+            }
+        }
+    }
+    ForStops(wait), Tick => {
+        let now = still_busy(wait)
+        match {
+            now == [] => restart_now(wait, "all paused")
+            Clock.Now < wait.until => ForStops(looked(wait, now, limits))
+            _ => {
+                let (time, names) = (span(limits.stop), String.join(now, ", "))
+                Log.Warn("still busy {time} after stopping ({names}); restarting anyway")
+                restart_now(wait, "stop timeout")
+            }
+        }
+    }
+    Over, Tick => Over
+
+    ForTime(plan, _), Cancel => cancelled(plan)
+    ForQuiet(wait), Cancel => cancelled(wait.plan)
+    ForPauses(wait) | ForStops(wait), Cancel => {
+        Threads.Resume
+        cancelled(wait.plan)
+    }
+    Over, Cancel => Over
+
+    ForTime(_, at) as s, Wake => (s, at)
+    (ForQuiet(wait) | ForPauses(wait) | ForStops(wait)) as s, Wake => (s, int.min(wait.look, wait.until))
+    Over, Wake => ItsOver
+}
+
+// --- from one phase to the next -----------------------------------------------------
+
+fn begin(asked: Asked, limits: Limits) -> Phase {
+    let plan = { reason: asked.reason, asked: Clock.Now, at: None, waited: [] }
+    match asked {
+        { at: Some(at) } => schedule(plan, at)
+        { when_quiet: true } => wait_for_quiet(plan, limits)
+        _ => pause(plan, limits)
+    }
+}
+
+fn schedule(plan: Plan, at: Int) -> Phase {
+    let phase = keep_schedule(plan, at)
+    let date = Clock.Date(at)
+    Log.Info("restart scheduled for {date}: {plan.reason}")
+    Helmd.Announce
+    phase
+}
+
+fn keep_schedule(plan: Plan, at: Int) -> Phase {
+    Schedule.Save(plan.reason, at)
+    shown(ForTime(plan, at))
+}
+
+fn time_came(plan: Plan, at: Int, limits: Limits) -> Phase {
+    let date = Clock.Date(at)
+    pause({ ..plan, at: Some(at), waited: ["scheduled for {date}"] }, limits)
+}
+
+// Nothing is paused meanwhile, and new turns start as usual.
+fn wait_for_quiet(plan: Plan, limits: Limits) -> Phase {
+    let running = Runs.Turns
+    match {
+        running == [] => pause(plan, limits)
+        _ => {
+            let phase = shown(ForQuiet(wait_for(plan, limits.quiet)))
+            let (longest, names) = (span(limits.quiet), String.join(running, ", "))
+            Log.Info("restart waits for a quiet moment (at most {longest}; now: {names}): {plan.reason}")
+            Helmd.Announce
+            phase
+        }
+    }
+}
+
+fn quiet_over(wait: Wait, how: String, limits: Limits) -> Phase {
+    let took = span(Clock.Now - wait.since)
+    pause({ ..wait.plan, waited: [..wait.plan.waited, "{took} for a quiet moment{how}"] }, limits)
+}
+
+fn pause(plan: Plan, limits: Limits) -> Phase {
+    Schedule.Clear
+    let wait = wait_for(plan, limits.pause)
+    let phase = shown(ForPauses(wait))
+    Threads.Pause
+    let running = Runs.Busy
+    match {
+        running == [] => restart_now(wait, "nothing runs")
+        _ => {
+            let names = String.join(running, ", ")
+            Log.Info("restart pausing {names}: {plan.reason}")
+            Helmd.Announce
+            phase
+        }
+    }
+}
+
+fn restart_now(wait: Wait, why: String) -> Phase {
+    let now = Clock.Now
+    let (total, pausing) = (span(now - wait.plan.asked), span(now - wait.since))
+    let parts = String.join([..wait.plan.waited, "{pausing} pausing"], ", ")
+    Log.Info("{why}; restarting (waited {total}: {parts}): {wait.plan.reason}")
+    Helmd.Restart(wait.plan.reason)
+    Over
+}
+
+fn cancelled(plan: Plan) -> Phase {
+    Schedule.Clear
+    Log.Info("restart cancelled: {plan.reason}")
+    Helmd.Cancelled(plan.reason)
+    Over
+}
+
+// ------------------------------------------------------------------------------------
+
+fn join(plan: Plan, asked: Asked) -> Plan {
+    match string.contains(plan.reason, asked.reason) {
+        true => plan
+        false => { ..plan, reason: "{plan.reason}; {asked.reason}" }
+    }
+}
+
+fn still_busy(wait: Wait) -> List<String> {
+    let now = Runs.Busy
+    now != wait.seen ? {
+        let names = String.join(now, ", ")
+        now != [] ? Log.Info("restart waits for: {names}")
+        Helmd.Announce
+    }
+    now
+}
+
+fn looked(wait: Wait, seen: List<String>, limits: Limits) -> Wait {
+    { ..wait, seen, look: Clock.Now + limits.poll }
+}
+
+fn shown(phase: Phase) -> Phase {
+    match phase {
+        ForTime(plan, at) => show(Scheduled, plan, Some(at), None)
+        ForQuiet(wait) => show(Waiting, wait.plan, wait.plan.at, Some(wait.deadline))
+        ForPauses(wait) | ForStops(wait) => show(Pausing, wait.plan, wait.plan.at, Some(wait.deadline))
+        Over => ()
+    }
+    phase
+}
+
+fn show(step: Step, plan: Plan, at: Int?, deadline: Int?) {
+    Helmd.Show({ step, reason: plan.reason, asked: plan.asked, at, deadline })
+}
+
+// 45s, 3m 5s, 1h 2m
+pub fn span(ms: Int) -> String {
+    let s = (int.max(ms, 0) + 500) / 1000
+    match {
+        s < 60 => "{s}s"
+        s < 3600 => two(s / 60, "m", s % 60, "s")
+        _ => two(s / 3600, "h", s % 3600 / 60, "m")
+    }
+}
+
+fn two(big: Int, unit: String, small: Int, smaller: String) -> String {
+    match small {
+        0 => "{big}{unit}"
+        _ => "{big}{unit} {small}{smaller}"
+    }
+}
+
+pub fn restart(limits: Limits, asked: Asked) {
+    {
+        loop {
+            match Pending.Wake {
+                Err(ItsOver) => return
+                Ok(at) => match Helmd.Next(at) {
+                    Ask(more) => Pending.Ask(more)
+                    Cancel => Pending.Cancel
+                    Tick => Pending.Tick
+                }
+            }
+        }
+    } given Pending(asked, limits)
+}

@@ -6,59 +6,10 @@ import type { CliIO } from "../../src/cli/io.ts";
 import { ensureDaemon } from "../../src/client/ensure-daemon.ts";
 import { HelmClient } from "../../src/client/index.ts";
 import { createMemoryLogger, type RunningDaemon, startDaemon } from "../../src/daemon/index.ts";
-import { WhenIdle } from "../../src/daemon/lifecycle.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { helmPaths } from "../../src/store/index.ts";
 import { deferred, sleep, tempHome, testEnv, waitFor } from "../helpers.ts";
 import { boot, type Harness } from "../supervisor/harness.ts";
-
-describe("WhenIdle", () => {
-	it("fires once nothing has been busy for the quiet period, and a busy look restarts it", () => {
-		let now = 0;
-		let busy: string[] = ["thread-1"];
-		const seen: string[][] = [];
-		let fired = 0;
-		const gate = new WhenIdle({
-			busy: () => busy,
-			quietMs: () => 100,
-			now: () => now,
-			onWaiting: (w) => seen.push(w),
-			action: () => fired++,
-		});
-		gate.check();
-		assert.deepEqual(gate.waitingFor(), ["thread-1"]);
-		busy = [];
-		now = 10;
-		gate.check(); // quiet from 10
-		now = 90;
-		gate.check();
-		busy = ["agent"]; // an agent turn woken by the thread report
-		now = 100;
-		gate.check();
-		busy = [];
-		now = 150;
-		gate.check(); // quiet from 150
-		now = 240;
-		gate.check();
-		assert.equal(fired, 0);
-		now = 250;
-		gate.check();
-		assert.equal(fired, 1);
-		assert.equal(gate.finished, true);
-		now = 1000;
-		gate.check();
-		assert.equal(fired, 1, "once");
-		assert.deepEqual(seen, [["thread-1"], [], ["agent"], []]);
-	});
-
-	it("can be cancelled", () => {
-		let fired = 0;
-		const gate = new WhenIdle({ busy: () => [], quietMs: () => 0, action: () => fired++ });
-		gate.cancel();
-		gate.check();
-		assert.equal(fired, 0);
-	});
-});
 
 describe("daemon.restart", () => {
 	let home: string;

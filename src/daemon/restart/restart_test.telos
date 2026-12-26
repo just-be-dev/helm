@@ -1,0 +1,290 @@
+// Plays restarts against a helmd that only keeps notes, on a clock that jumps from one thing that
+// happens to the next. So ten minutes of waiting take no time.
+//
+//     mise run rules:check
+
+import restart {Asked, Event, Limits, restart, span}
+import restart as r
+import std/int
+import std/iterate
+import std/list
+import std/option
+import std/property {Draw, check, int_in, list_of, named, one_of}
+import std/string
+import std/test {Assert, Suite, TestsFailed, expect, expect_equal, run, suite, test}
+
+type Happens =
+    | Turns(List<String>) // these agent turns and tool calls run from now on
+    | Busy(List<String>) // and this is all that runs
+    | Asks(asked: Asked)
+    | Cancels
+
+type Script = List<(Int, Happens)> // seconds from the start
+
+effect World =
+    | Upcoming(tick: Int) -> Happens? // unless nothing happens before `tick`
+    | Now -> Int
+    | Turns -> List<String>
+    | Busy -> List<String>
+    | Did(what: String) -> Unit
+    | Saved(at: Int?) -> Unit
+    | All -> List<String>
+
+impl Playing(script: Script) for World {
+    mut now = 0
+    mut next = 0
+    mut turns: List<String> = []
+    mut busy: List<String> = []
+    mut did: List<String> = []
+    mut saved: Int? = None
+    Upcoming(tick) => {
+        let (at, happens) = list.get(script, next) |> option.unwrap_or((tick / 1000 + 1, Cancels))
+        match {
+            at * 1000 > tick => {
+                now = int.max(now, tick)
+                None
+            }
+            _ => {
+                now = at * 1000
+                next = next + 1
+                match happens {
+                    Turns(names) => {
+                        turns = names
+                    }
+                    Busy(names) => {
+                        busy = names
+                    }
+                    _ => ()
+                }
+                Some(happens)
+            }
+        }
+    }
+    Now => now
+    Turns => turns
+    Busy => busy
+    Did(what) => {
+        let time = span(now)
+        did = [..did, "{time}: {what}"]
+    }
+    Saved(at) => {
+        let time = span(now)
+        match (saved, at) {
+            (_, Some(until)) => {
+                let until = span(until)
+                did = [..did, "{time}: save {until}"]
+            }
+            (Some(_), None) => {
+                did = [..did, "{time}: clear"]
+            }
+            _ => ()
+        }
+        saved = at
+    }
+    All => did
+}
+
+fn next(tick: Int) -> Event requires World {
+    loop {
+        match World.Upcoming(tick) {
+            Some(Asks(asked)) => return .Ask(asked)
+            Some(Cancels) => return .Cancel
+            Some(_) => ()
+            None => return .Tick
+        }
+    }
+}
+
+fn limits() -> Limits {
+    { quiet: 600000, pause: 90000, stop: 30000, poll: 1000 }
+}
+
+fn now() -> Asked {
+    { reason: "now", at: None, when_quiet: false }
+}
+
+fn when_quiet() -> Asked {
+    { reason: "new code", at: None, when_quiet: true }
+}
+
+fn later(minutes: Int) -> Asked {
+    { reason: "later", at: Some(minutes * 60000), when_quiet: false }
+}
+
+// What helmd did, from the first thing that asks for a restart until the restart is over.
+fn play(script: Script) -> List<String> {
+    {
+        match next(0) {
+            .Ask(asked) => restart(limits(), asked) given {
+                impl r.Helmd {
+                    Next(tick) => next(tick)
+                    Show(_) => ()
+                    Announce => ()
+                    Cancelled(_) => World.Did("cancelled")
+                    Restart(reason) => World.Did("restart: {reason}")
+                },
+                impl r.Runs {
+                    Turns => World.Turns
+                    Busy => World.Busy
+                },
+                impl r.Threads {
+                    Pause => World.Did("pause")
+                    Stop => World.Did("stop")
+                    Resume => World.Did("resume")
+                },
+                impl r.Schedule {
+                    Save(_, at) => World.Saved(Some(at))
+                    Clear => World.Saved(None)
+                },
+                impl r.Clock {
+                    Now => World.Now
+                    Date(time) => span(time)
+                },
+                impl r.Log {
+                    Info(_) => ()
+                    Warn(_) => ()
+                },
+            }
+            _ => ()
+        }
+        World.All
+    } given Playing(script)
+}
+fn plays(script: Script, did: List<String>) requires Assert {
+    expect_equal(play(script), did)
+}
+
+fn any_names() -> List<String> requires Draw {
+    one_of([[], ["t1"], ["t1", "t2"]])
+}
+
+fn any_asked() -> Asked requires Draw {
+    match int_in(0, 2) {
+        0 => now()
+        1 => when_quiet()
+        _ => later(int_in(1, 2000))
+    }
+}
+
+fn any_script() -> Script requires Draw {
+    mut time = 0
+    let script = list_of(12) fn {
+        time = time + int_in(0, 200)
+        match int_in(0, 7) {
+            0 => (time, Asks(any_asked()))
+            1 => (time, Cancels)
+            2 | 3 | 4 => (time, Turns(any_names()))
+            _ => (time, Busy(any_names()))
+        }
+    }
+    [(0, Turns(any_names())), (0, Busy(any_names())), (0, Asks(any_asked())), ..script] |> named("script")
+}
+
+fn times(did: List<String>, what: String) -> Int {
+    iterate.count(iterate.filter(did, fn(line) { string.contains(line, ": {what}") }))
+}
+
+// Every restart is over at some point: helmd restarts once, or somebody cancelled it.
+fn is_over_once() requires { Draw, Assert } {
+    let did = play(any_script())
+    expect(times(did, "restart") + times(did, "cancelled") == 1, "it isn't over, or more than once")
+}
+
+// Nothing stays paused when helmd goes on, and no schedule outlives its restart.
+fn cleans_up() requires { Draw, Assert } {
+    let did = play(any_script())
+    match times(did, "cancelled") {
+        0 => expect_equal(times(did, "resume"), 0)
+        _ => expect_equal(times(did, "resume"), times(did, "pause"))
+    }
+    expect_equal(times(did, "clear"), int.min(times(did, "save"), 1))
+}
+
+pub fn tests() -> List<Suite> {
+    [
+        suite("a restart asked for now", [
+            test("goes ahead when nothing runs") {
+                plays([(0, Asks(now()))], ["0s: pause", "0s: restart: now"])
+            },
+            test("waits until what runs has paused") {
+                plays(
+                    [(0, Busy(["t1"])), (0, Asks(now())), (20, Busy([]))],
+                    ["0s: pause", "20s: restart: now"],
+                )
+            },
+            test("stops what still runs after 90 seconds, and restarts 30 seconds later anyway") {
+                plays(
+                    [(0, Busy(["t1"])), (0, Asks(now()))],
+                    ["0s: pause", "1m 30s: stop", "2m: restart: now"],
+                )
+                plays(
+                    [(0, Busy(["t1"])), (0, Asks(now())), (95, Busy([]))],
+                    ["0s: pause", "1m 30s: stop", "1m 35s: restart: now"],
+                )
+            },
+            test("resumes what it paused when it's cancelled") {
+                plays(
+                    [(0, Busy(["t1"])), (0, Asks(now())), (5, Cancels)],
+                    ["0s: pause", "5s: resume", "5s: cancelled"],
+                )
+            },
+        ]),
+        suite("a restart on new code", [
+            test("pauses nothing before the turns that run are over") {
+                plays(
+                    [(0, Turns(["t1"])), (0, Asks(when_quiet())), (200, Turns([]))],
+                    ["3m 20s: pause", "3m 20s: restart: new code"],
+                )
+            },
+            test("waits ten minutes at most") {
+                plays(
+                    [(0, Turns(["t1"])), (0, Asks(when_quiet()))],
+                    ["10m: pause", "10m: restart: new code"],
+                )
+            },
+            test("doesn't wait any longer once somebody asks for a restart now") {
+                plays(
+                    [(0, Turns(["t1"])), (0, Asks(when_quiet())), (7, Asks(now()))],
+                    ["7s: pause", "7s: restart: new code; now"],
+                )
+            },
+            test("has nothing to resume when it's cancelled before the pause") {
+                plays([(0, Turns(["t1"])), (0, Asks(when_quiet())), (7, Cancels)], ["7s: cancelled"])
+            },
+        ]),
+        suite("a scheduled restart", [
+            test("is kept until its time comes") {
+                plays([(0, Asks(later(60)))], ["0s: save 1h", "1h: clear", "1h: pause", "1h: restart: later"])
+            },
+            test("moves to the earlier time") {
+                plays(
+                    [(0, Asks(later(60))), (9, Asks(later(30))), (10, Asks(later(45)))],
+                    ["0s: save 1h", "9s: save 30m", "10s: save 30m", "30m: clear", "30m: pause", "30m: restart: later"],
+                )
+            },
+            test("is gone when it's cancelled") {
+                plays([(0, Asks(later(60))), (5, Cancels)], ["0s: save 1h", "5s: clear", "5s: cancelled"])
+            },
+        ]),
+        suite("whatever happens", [
+            test("a restart is over exactly once") {
+                check(1226, 300, is_over_once)
+            },
+            test("it leaves nothing paused and no schedule") {
+                check(1227, 300, cleans_up)
+            },
+        ]),
+        suite("a length of time", [
+            test("reads like a person would say it") {
+                expect_equal(
+                    list.map([0, 499, 45000, 60000, 185000, 3600000, 3720000], span),
+                    ["0s", "0s", "45s", "1m", "3m 5s", "1h", "1h 2m"],
+                )
+            },
+        ]),
+    ]
+}
+
+fn main() -> Result<String, TestsFailed> {
+    run(tests())
+}

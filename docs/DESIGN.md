@@ -1844,7 +1844,8 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
   (`src/daemon/supervisor/thread-life/thread-life.telos`). helmd runs them compiled to JavaScript
   (`mise run rules:build`; the output is committed, so helmd needs no build step), and
   `mise run rules:check` tests them.
-- **Restarts** (`src/daemon/lifecycle.ts`; the supervisor's `pauseForRestart`/`stopForRestart`/
+- **Restarts** (`src/daemon/lifecycle.ts`, with when to wait, pause, stop and restart in Telos in
+  `src/daemon/restart/restart.telos`; the supervisor's `pauseForRestart`/`stopForRestart`/
   `cancelRestartPause`). Every `daemon.restart` (`helm daemon restart`, live reload) works the same
   way: **pause all → restart → resume**. The timeline, as `status.daemon.pendingRestart.phase` and
   the `daemon.restart` event show it:

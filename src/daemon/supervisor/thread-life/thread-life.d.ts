@@ -9,6 +9,7 @@ export declare class Variant {
 
 export declare class RecordValue {
 	constructor(fields: Record<string, unknown>);
+	readonly fields: Readonly<Record<string, unknown>>;
 }
 
 export declare const UNIT: unique symbol;
