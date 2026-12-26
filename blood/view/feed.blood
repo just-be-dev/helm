@@ -2,13 +2,13 @@
 namespace helm.view
 
 pub fn feed(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
-    let panel = v.style(ui.Style { bg: .Some(ink(PANEL)), border: .Some(ink(PANEL_EDGE)), border_w: 1.0, radius: 10.0, clip_children: true })
+    let panel = v.style(ui.Style { bg: .Some(ink(v, PANEL)), border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0, radius: 10.0, clip_children: true })
     v.col("feed", ui.Box { w: .Fixed(w), h: .Fill, style: panel, pad: ui.Insets { left: 20.0, right: 20.0, top: 0.0, bottom: 15.0 } }) { mut v =>
         let title = if s.agent is .Some(i) { s.sample.status.agents[i].name.clone() } else { "Admiral" }
         v.row("bar", ui.Box { h: .Fixed(50.0), align: .Center, gap: 12.0 }) { mut v =>
             v.spacer("left", .Fixed(44.0), .Fixed(1.0))
             v.space()
-            let _ = tag(mut v, "title", title, 300.0, 13.0, SEMIBOLD, TEXT)
+            let _ = tag(mut v, "title", title, 300.0, UI_STRONG, TEXT)
             v.space()
             glyph(mut v, "view", .Chat, 15.0, BODY)
             glyph(mut v, "annotate", .Pencil, 15.0, BODY)
@@ -16,8 +16,8 @@ pub fn feed(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
         let inner = w - 40.0
         v.scroll("items", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets { left: 8.0, right: 8.0, top: 22.0, bottom: 14.0 } }) { mut v =>
             v.row("day", ui.Box { h: .Fixed(12.0), align: .Center, gap: 10.0 }) { mut v =>
-                let _ = tag(mut v, "d", "Tue 24 Nov", 100.0, 11.2, MEDIUM, MUTED)
-                v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(PANEL_EDGE)) }) })
+                let _ = tag(mut v, "d", "Tue 24 Nov", 100.0, SMALL_MEDIUM, MUTED)
+                v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) }) })
             }
             for i in 0..s.rows.len() {
                 match s.rows[i] {
@@ -36,28 +36,22 @@ pub fn feed(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
     }
 }
 
-fn raised(edge: u32) -> ui.Style {
-    ui.Style { bg: .Some(ink(RAISED)), border: .Some(ink(edge)), border_w: 1.0, radius: 10.0 }
-}
-
-fn chip(mut v: ui.View<helm.Msg>, key: str, id: str) {
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(0x1c1c1c)), border: .Some(ink(EDGE)), border_w: 1.0 }) }) { mut v =>
-        let _ = tag(mut v, "id", id, 120.0, 11.2, MONO_MEDIUM, BODY)
-    }
+fn raised<M>(v: ui.View<M>, edge: Ink) -> ui.Style {
+    ui.Style { bg: .Some(ink(v, RAISED)), border: .Some(ink(v, edge)), border_w: 1.0, radius: 10.0 }
 }
 
 /// Your message, where it went, and the reply: its headline, or all of its markdown once opened.
 fn talk_card(s: helm.State, mut v: ui.View<helm.Msg>, i: u64, t: helm.Talk, w: f32) {
     let open = s.is_open(t.key)
     let inner = w - 32.0
-    v.col_ix(i, ui.Box { gap: 5.0, style: v.style(raised(EDGE)), pad: ui.Insets { left: 16.0, right: 13.0, top: 11.0, bottom: 11.0 } }) { mut v =>
+    v.col_ix(i, ui.Box { gap: 5.0, style: v.style(raised(v, EDGE)), pad: ui.Insets { left: 16.0, right: 13.0, top: 11.0, bottom: 11.0 } }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(20.0), align: .Center, gap: 5.0 }) { mut v =>
             if !t.agent.is_empty() { avatar(mut v, "face", t.agent, 16.0) }
             v.spacer("g", .Fixed(1.0), .Fixed(1.0))
-            let _ = tag(mut v, "who", if t.agent.is_empty() { "Helm" } else { t.agent.clone() }, 200.0, 11.2, MEDIUM, TEXT)
-            let _ = tag(mut v, "sep", "·", 10.0, 11.2, REGULAR, FAINT)
+            let _ = tag(mut v, "who", if t.agent.is_empty() { "Helm" } else { t.agent.clone() }, 200.0, SMALL_MEDIUM, TEXT)
+            let _ = tag(mut v, "sep", "·", 10.0, SMALL, FAINT)
             let (kind, rgb) = if t.reply.is_empty() { ("working", MUTED) } else { ("replied", ACCENT) }
-            let _ = tag(mut v, "kind", kind, 100.0, 11.2, REGULAR, rgb)
+            let _ = tag(mut v, "kind", kind, 100.0, SMALL, rgb)
             v.space()
             glyph(mut v, "reply", .Reply, 14.0, MUTED)
             v.spacer("a", .Fixed(4.0), .Fixed(1.0))
@@ -72,18 +66,18 @@ fn talk_card(s: helm.State, mut v: ui.View<helm.Msg>, i: u64, t: helm.Talk, w: f
             }
             glyph(mut v, "fold", .Fold, 14.0, MUTED)
             v.spacer("c", .Fixed(3.0), .Fixed(1.0))
-            let _ = tag(mut v, "time", t.time, 60.0, 11.2, REGULAR, MUTED)
+            let _ = tag(mut v, "time", t.time, 60.0, SMALL, MUTED)
         }
         v.col("body", ui.Box { gap: 5.0, pad: ui.Insets { left: 24.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
             v.row("you", ui.Box { gap: 5.0, h: .Fixed(17.0), align: .Center }) { mut v =>
-                let _ = tag(mut v, "y", "You:", 40.0, 11.2, MEDIUM, FAINT)
-                line(mut v, "m", helm.plain(t.asked), inner - 60.0, 11.2, REGULAR, BODY)
+                let _ = tag(mut v, "y", "You:", 40.0, SMALL_MEDIUM, FAINT)
+                line(mut v, "m", helm.plain(t.asked), inner - 60.0, SMALL, BODY)
             }
-            if !t.route.is_empty() { line(mut v, "route", t.route, inner - 24.0, 11.2, REGULAR, FAINT) }
+            if !t.route.is_empty() { line(mut v, "route", t.route, inner - 24.0, SMALL, FAINT) }
             if t.reply.is_empty() {
                 v.row("busy", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     working(mut v, "w", 11.0)
-                    let _ = tag(mut v, "t", "${t.agent} is working…", 200.0, 11.2, REGULAR, FAINT)
+                    let _ = tag(mut v, "t", "${t.agent} is working…", 200.0, SMALL, FAINT)
                 }
             } else if open {
                 markdown(mut v, "md", t.reply, inner - 24.0, Look {})
@@ -91,11 +85,11 @@ fn talk_card(s: helm.State, mut v: ui.View<helm.Msg>, i: u64, t: helm.Talk, w: f
                 let (head, rest) = helm.headline(t.reply)
                 let hp = Para {}
                 hp.push(head, .Plain)
-                rich(mut v, "h", hp, inner - 24.0, Look { size: 14.0, lh: 24.0, face: MEDIUM })
+                rich(mut v, "h", hp, inner - 24.0, Look { ty: Type { lh: 24.0, ..PROSE_MEDIUM } })
                 if !rest.is_empty() {
                     let rp = Para {}
                     rp.push(rest, .Plain)
-                    rich(mut v, "r", rp, inner - 24.0, Look { size: 13.0, lh: 20.0, rgb: BODY })
+                    rich(mut v, "r", rp, inner - 24.0, Look { ty: UI, rgb: BODY })
                 }
                 let ids = threads(t.reply)
                 if !ids.is_empty() {
@@ -121,34 +115,34 @@ fn threads(src: str) -> Vec<str> {
 
 /// An answered question as one row.
 fn talk_line(mut v: ui.View<helm.Msg>, i: u64, t: helm.Talk, w: f32) {
-    v.row_ix(i, ui.Box { align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, right: 13.0, top: 3.0, bottom: 3.0 }, style: v.style(ui.Style { radius: 8.0, hover_bg: .Some(ink(0x1d1d1d)) }) }) { mut v =>
+    v.row_ix(i, ui.Box { align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, right: 13.0, top: 3.0, bottom: 3.0 }, style: v.style(ui.Style { radius: 8.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
         v.on_click(.Open(t.key.clone()))
         glyph(mut v, "tri", .Right, 11.0, MUTED)
         let room = w - 118.0
         v.col("lines", ui.Box { w: .Fixed(room), gap: 0.0 }) { mut v =>
             v.row("you", ui.Box { gap: 5.0 }) { mut v =>
-                let _ = tag(mut v, "y", "You:", 40.0, 11.2, MEDIUM, MUTED)
-                line(mut v, "m", t.asked, room - 40.0, 11.2, MEDIUM, TEXT)
+                let _ = tag(mut v, "y", "You:", 40.0, SMALL_MEDIUM, MUTED)
+                line(mut v, "m", t.asked, room - 40.0, SMALL_MEDIUM, TEXT)
             }
             v.row("said", ui.Box { gap: 5.0 }) { mut v =>
-                let _ = tag(mut v, "a", "→", 20.0, 11.2, MEDIUM, ACCENT)
-                line(mut v, "h", helm.plain(t.reply), room - 20.0, 11.2, REGULAR, MUTED)
+                let _ = tag(mut v, "a", "→", 20.0, SMALL_MEDIUM, ACCENT)
+                line(mut v, "h", helm.plain(t.reply), room - 20.0, SMALL, MUTED)
             }
         }
         v.space()
-        let _ = tag(mut v, "who", "Helm", 60.0, 11.2, REGULAR, BODY)
-        let _ = tag(mut v, "time", t.time, 60.0, 11.2, REGULAR, MUTED)
+        let _ = tag(mut v, "who", "Helm", 60.0, SMALL, BODY)
+        let _ = tag(mut v, "time", t.time, 60.0, SMALL, MUTED)
     }
 }
 
 fn need_line(mut v: ui.View<helm.Msg>, i: u64, agent: str, text: str, thread: str, time: str, w: f32) {
     v.row_ix(i, ui.Box { align: .Center, gap: 10.0, h: .Fixed(20.0), pad: ui.Insets { left: 13.0, right: 13.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         glyph(mut v, "flag", .Flag, 12.0, WARN)
-        let _ = tag(mut v, "who", agent, 100.0, 11.2, REGULAR, BODY)
-        line(mut v, "text", text, w - 210.0, 11.2, REGULAR, BODY)
+        let _ = tag(mut v, "who", agent, 100.0, SMALL, BODY)
+        line(mut v, "text", text, w - 210.0, SMALL, BODY)
         v.space()
         chip(mut v, "id", thread)
-        let _ = tag(mut v, "time", time, 60.0, 11.2, REGULAR, MUTED)
+        let _ = tag(mut v, "time", time, 60.0, SMALL, MUTED)
     }
 }
 
@@ -157,26 +151,26 @@ fn needs(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
     let n: u64 = 0
     for a in s.sample.status.agents { n += a.digest.needs_you.len() }
     if n == 0 { return }
-    v.col("needs", ui.Box { gap: 8.0, style: v.style(ui.Style { bg: .Some(ink(0x282727)), ..raised(WARN_EDGE) }), pad: ui.Insets { left: 16.0, right: 13.0, top: 5.0, bottom: 9.0 } }) { mut v =>
+    v.col("needs", ui.Box { gap: 8.0, style: v.style(ui.Style { bg: .Some(ink(v, BAND)), ..raised(v, WARN_EDGE) }), pad: ui.Insets { left: 16.0, right: 13.0, top: 5.0, bottom: 9.0 } }) { mut v =>
         v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             glyph(mut v, "f", .Flag, 11.0, WARN)
-            let _ = tag(mut v, "t", if n == 1 { "1 needs your call" } else { "${n} need your call" }, 200.0, 11.2, MEDIUM, BODY)
+            let _ = tag(mut v, "t", if n == 1 { "1 needs your call" } else { "${n} need your call" }, 200.0, SMALL_MEDIUM, BODY)
         }
         for a in s.sample.status.agents {
             for need in a.digest.needs_you {
                 v.col(need.id, ui.Box {}) { mut v =>
                     v.row("row", ui.Box { gap: 9.0, align: .Center }) { mut v =>
                         glyph(mut v, "f", .Flag, 11.0, WARN)
-                        let _ = tag(mut v, "who", a.name, 100.0, 11.2, MEDIUM, TEXT)
-                        line(mut v, "text", need.text, w - 390.0, 11.2, REGULAR, STRONG)
-                        let _ = tag(mut v, "id", need.thread_id, 100.0, 11.2, MONO, MUTED)
+                        let _ = tag(mut v, "who", a.name, 100.0, SMALL_MEDIUM, TEXT)
+                        line(mut v, "text", need.text, w - 390.0, SMALL, STRONG)
+                        let _ = tag(mut v, "id", need.thread_id, 100.0, CODE_SMALL, MUTED)
                         v.space()
                         v.row("answer", ui.Box { w: .Hug }) { mut v =>
                             v.on_click(.Answer(a.agent_id.clone()))
-                            let _ = tag(mut v, "t", "Answer…", 100.0, 11.2, MEDIUM, TEXT)
+                            let _ = tag(mut v, "t", "Answer…", 100.0, SMALL_MEDIUM, TEXT)
                         }
                         v.spacer("p", .Fixed(4.0), .Fixed(1.0))
-                        let _ = tag(mut v, "park", "Park", 60.0, 11.2, REGULAR, MUTED)
+                        let _ = tag(mut v, "park", "Park", 60.0, SMALL, MUTED)
                         v.spacer("q", .Fixed(100.0), .Fixed(1.0))
                     }
                 }
@@ -186,19 +180,19 @@ fn needs(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
 }
 
 fn running(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
-    v.col("running", ui.Box { gap: 3.0, style: v.style(ui.Style { bg: .Some(ink(0x282727)), ..raised(EDGE) }), pad: ui.Insets { left: 12.0, right: 17.0, top: 7.0, bottom: 8.0 } }) { mut v =>
+    v.col("running", ui.Box { gap: 3.0, style: v.style(ui.Style { bg: .Some(ink(v, BAND)), ..raised(v, EDGE) }), pad: ui.Insets { left: 12.0, right: 17.0, top: 7.0, bottom: 8.0 } }) { mut v =>
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             working(mut v, "w", 10.0)
-            let _ = tag(mut v, "t", "${s.sample.activity.len()} running", 200.0, 11.2, MEDIUM, BODY)
+            let _ = tag(mut v, "t", "${s.sample.activity.len()} running", 200.0, SMALL_MEDIUM, BODY)
         }
         for a in s.sample.activity {
             v.row(a.thread_id, ui.Box { gap: 9.0, align: .Center, pad: ui.Insets { left: 5.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
                 v.on_click(.Inspect(true))
                 dot(mut v, "d", ACCENT)
-                line(mut v, "name", "${a.thread_id} ${a.name}", 150.0, 11.2, MEDIUM, TEXT)
-                line(mut v, "doing", a.doing, w - 330.0, 11.2, REGULAR, STRONG)
+                line(mut v, "name", "${a.thread_id} ${a.name}", 150.0, SMALL_MEDIUM, TEXT)
+                line(mut v, "doing", a.doing, w - 330.0, SMALL, STRONG)
                 v.space()
-                let _ = tag(mut v, "info", "${a.elapsed} · $$${helm.money(a.cost_usd)}", 120.0, 11.2, MONO, MUTED)
+                let _ = tag(mut v, "info", "${a.elapsed} · $$${helm.money(a.cost_usd)}", 120.0, CODE_SMALL, MUTED)
             }
         }
     }
@@ -206,19 +200,19 @@ fn running(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
 
 /// The message field. Blood UI also has a multi-line editor over a shared document; this uses the one-line field.
 pub fn composer(s: helm.State, mut v: ui.View<helm.Msg>, w: f32) {
-    let font = ui.Font.sized(13.0, REGULAR)
-    let bare = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(ui.Color.clear()), border_w: 0.0, color: .Some(ink(if s.draft.is_empty() { FAINT } else { TEXT })), pad: ui.Insets.zero() })
-    v.col("composer", ui.Box { gap: 5.0, style: v.style(raised(0x343434)), pad: ui.Insets { left: 8.0, right: 9.0, top: 5.0, bottom: 6.0 } }) { mut v =>
+    let font = UI.font()
+    let bare = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(ui.Color.clear()), border_w: 0.0, color: .Some(ink(v, if s.draft.is_empty() { FAINT } else { TEXT })), pad: ui.Insets.zero() })
+    v.col("composer", ui.Box { gap: 5.0, style: v.style(raised(v, EDGE_STRONG)), pad: ui.Insets { left: 8.0, right: 9.0, top: 5.0, bottom: 6.0 } }) { mut v =>
         v.stack("in", ui.Box { h: .Fixed(24.0) }) { mut v =>
             v.field("draft", "Message Helm — @agent to address one, / for commands", s.draft, ui.FieldSpec { h: .Fixed(20.0), font: .Some(font), style: bare }, |move text| .Draft(move text))
         }
         v.row("foot", ui.Box { align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-            line(mut v, "to", if s.draft.is_empty() { s.sample.router.clone() } else { helm.address(s.sample.status.agents, s.draft) }, w - 120.0, 11.2, REGULAR, MUTED)
+            line(mut v, "to", if s.draft.is_empty() { s.sample.router.clone() } else { helm.address(s.sample.status.agents, s.draft) }, w - 120.0, SMALL, MUTED)
             v.space()
             let ready = !s.draft.trim().is_empty()
-            v.row("send", ui.Box { w: .Fixed(48.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(if ready { 0xededed } else { 0x6f6f6f })) }) }) { mut v =>
+            v.row("send", ui.Box { w: .Fixed(48.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(v, if ready { SUBMIT } else { LAYER_4 })) }) }) { mut v =>
                 v.on_click(.Send)
-                let _ = tag(mut v, "t", "Send", 48.0, 11.2, MEDIUM, 0x1c1c1c)
+                let _ = tag(mut v, "t", "Send", 48.0, SMALL_MEDIUM, INSET)
             }
         }
     }

@@ -1,0 +1,86 @@
+/// The parts of the Mac layer that can be tested without a Mac: the menu's table and keys, the
+/// layers' answers off the Mac, and what goes to and comes from `ui.desktop`.
+namespace helm.mac_tests
+
+@derive(Eq) enum Msg { Ran(helm.mac.Command) }
+struct Page { ran: Vec<helm.mac.Command> = [] }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v => helm.mac.bind(mut v) { c => .Ran(c) } }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { match msg { .Ran(c) => s.ran.push(c) } }
+}
+
+test "no two menu items share a key, and each runs from the keyboard in the window" {
+    let page = Page {}
+    let sc = ui.Scene.open<Msg>(256, 400.0, 300.0)
+    let sh = ui.FakeShell {}
+    let _ = sc.step(page, mut sh, ui.OutlineText {})
+    let want: Vec<helm.mac.Command> = []
+    for i in helm.mac.ITEMS {
+        let _ = sc.input(mut page, .Key { key: .Char { ch: i.ch.byte(0).to_u32() }, mods: ui.Mods { cmd: true, shift: i.shift, opt: i.option } })
+        want.push(i.command)
+    }
+    assert page.ran == want
+}
+
+test "off the Mac, the AppKit layers do nothing and give a plain Mac's answers" {
+    if std.os.macos() { return }
+    provide { helm.mac.AppKit, objc.Runtime, objc.DarwinAutoreleasePool, helm.mac.Window.AppKit, helm.mac.System.AppKit } { plain() }
+}
+
+test "the quiet layers give the same answers" {
+    provide { helm.mac.Window.Quiet, helm.mac.System.Quiet } { plain() }
+}
+
+fn plain() needs { helm.mac.Window, helm.mac.System } {
+    assert !helm.mac.Window.hook("Helm")
+    helm.mac.Window.enable(.Comment, false)
+    assert helm.mac.Window.next() is .None
+    assert helm.mac.System.active() && !helm.mac.System.reduce_motion() && helm.mac.System.ui_sounds()
+    assert helm.mac.System.app_for("/tmp/a.command") is .None && !helm.mac.System.open_file("/tmp") && !helm.mac.System.on_every_space("Helm")
+}
+
+fn banner(id: str, target: helm.notify.Target) -> helm.notify.Banner {
+    helm.notify.Banner { id: id.clone(), title: "Board", body: "Which column?", target: target.clone() }
+}
+
+test "a banner's click leads to its target, also when its id has quotes in it" {
+    let need = banner("need \"7\"", .Need { agent: "board", item: "7" })
+    provide { ui.desktop.Host.Memory } {
+        helm.mac.post(need)
+        let sent = ui.desktop.MemoryDesktopCtrl.notifications()
+        assert sent.len() == 1 && sent[0].title == "Board" && sent[0].body == "Which column?"
+        assert helm.mac.clicked() is .None
+        ui.desktop.MemoryDesktopCtrl.push_notification_click(sent[0].identifier ?? "")
+        ui.desktop.MemoryDesktopCtrl.push_notification_click("some other banner")
+        assert helm.mac.clicked() == .Some(need.target.clone())
+        assert helm.mac.clicked() == .Some(.Focus)
+        assert helm.mac.clicked() is .None
+        helm.mac.withdraw(need)
+        assert ui.desktop.MemoryDesktopCtrl.dismissed_notifications()[0] == (sent[0].identifier ?? "none")
+    }
+}
+
+test "two banners for the same place stay two" {
+    provide { ui.desktop.Host.Memory } {
+        helm.mac.post(banner("a", .Dispatch))
+        helm.mac.post(banner("b", .Dispatch))
+        let sent = ui.desktop.MemoryDesktopCtrl.notifications()
+        assert sent.len() == 2 && sent[0].identifier != sent[1].identifier
+    }
+}
+
+test "pictures and files come and go, and a cancelled or failed ask is empty" {
+    provide { ui.desktop.Host.Memory } {
+        assert helm.mac.copied_picture() is .None
+        assert helm.mac.copy_picture(b"png")
+        assert helm.mac.copied_picture() is .Some
+        assert !helm.mac.copy_picture(b"")
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/a.wav", "/b.wav"]))
+        assert helm.mac.pick_files("Import sounds", ["wav"]) == ["/a.wav", "/b.wav"]
+        assert helm.mac.pick_files("Import sounds", ["wav"]).is_empty()
+        assert ui.desktop.MemoryDesktopCtrl.open_calls()[0].allowed_extensions == ["wav"]
+    }
+}

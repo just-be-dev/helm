@@ -1,0 +1,48 @@
+/// Helm's side of `ui.desktop`: banners out and clicks back, pictures on the clipboard, and what the
+/// file dialogs say. What notifies, and when, is `notify.blood`'s; `ui.desktop.Host.Live` delivers it
+/// (only from a bundled `.app`, after asking for permission), `Host.Memory` keeps it for tests.
+namespace helm.mac
+
+/// Posts a banner. One that couldn't be delivered is no loss: what it says is in the app too.
+pub fn post(b: helm.notify.Banner) needs { ui.desktop.Host } {
+    try { ui.desktop.notify(ui.desktop.Notification { title: b.title.clone(), body: b.body.clone(), identifier: .Some(ticket(b)) })? } catch { _ => {} }
+}
+
+/// Takes a banner back, when what it told has been seen in the app.
+pub fn withdraw(b: helm.notify.Banner) needs { ui.desktop.Host } {
+    try { ui.desktop.dismiss_notification(ticket(b))? } catch { _ => {} }
+}
+
+/// Where the oldest banner clicked and not asked about yet goes. Ask after each turn of the loop.
+pub fn clicked() -> Option<helm.notify.Target> needs { ui.desktop.Host } {
+    let ticket = try { ui.desktop.poll_notification_click()? } catch { _ => return .None }
+    .Some(target_of(ticket?))
+}
+
+/// The system hands back only a banner's identifier, so its target travels in there. That way a
+/// banner of an app that has quit since still opens the right place.
+priv fn ticket(b: helm.notify.Banner) -> str {
+    let info = b.target.to_info()
+    info.insert("id", b.id.clone())
+    std.json.encode(info)
+}
+
+priv fn target_of(ticket: str) -> helm.notify.Target {
+    try { helm.notify.Target.from_info(std.json.decode<Map<str, str>>(ticket)?) } catch { _ => .Focus }
+}
+
+/// The picture on the clipboard, as PNG (macOS turns a TIFF into one).
+pub fn copied_picture() -> Option<Vec<u8>> needs { ui.desktop.Host } {
+    try { ui.desktop.clipboard_read_png()? } catch { _ => .None }
+}
+
+/// Copies a PNG. False when that failed.
+pub fn copy_picture(png: [u8]) -> bool needs { ui.desktop.Host } {
+    try { ui.desktop.clipboard_write_png(png)?; true } catch { _ => false }
+}
+
+/// Asks for files of these kinds (`["wav"]`; empty takes any). Empty when the user cancels.
+pub fn pick_files(title: str, extensions: Vec<str>) -> Vec<str> needs { ui.desktop.Host } {
+    let ask = ui.desktop.OpenFileOptions { title: .Some(title.clone()), allows_multiple: true, allowed_extensions: extensions.clone() }
+    try { ui.desktop.open_files(ask)? ?? [] } catch { _ => [] }
+}

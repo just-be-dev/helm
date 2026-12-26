@@ -1,0 +1,307 @@
+/// AppKit's side of `mac/mac.blood`. Everything here runs on the main thread, as AppKit asks.
+///
+/// Menu items, the pinch recognizer and drops all add themselves to one `NSMutableArray` that hangs
+/// off `NSApp`; [Window.next] takes them out. The array's own `addObject:` is the action of the menu
+/// items and the recognizer, so the only callbacks are the three a drop needs.
+namespace helm.mac
+
+/// Any Objective-C object, borrowed: whatever Helm makes here lives as long as the app.
+@derive(Copy) @repr(transparent) pub struct Obj { priv raw: u64 }
+
+@target(os: "macos")
+pub extern service AppKit {
+    @objc_class("NSApplication") priv fn app_class() -> objc.ObjcClass
+    @objc_class("NSString") priv fn string_class() -> objc.ObjcClass
+    @objc_class("NSMutableArray") priv fn array_class() -> objc.ObjcClass
+    @objc_class("NSValue") priv fn value_class() -> objc.ObjcClass
+    @objc_class("NSURL") priv fn url_class() -> objc.ObjcClass
+    @objc_class("NSMenuItem") priv fn menu_item_class() -> objc.ObjcClass
+    @objc_class("NSMagnificationGestureRecognizer") priv fn pinch_class() -> objc.ObjcClass
+    @objc_class("NSWorkspace") priv fn workspace_class() -> objc.ObjcClass
+    @objc_class("NSUserDefaults") priv fn defaults_class() -> objc.ObjcClass
+
+    @objc("alloc") priv fn alloc(c: objc.ObjcClass) -> Obj
+    @objc("class") priv fn class(o: Obj) -> objc.ObjcClass
+    @objc("isKindOfClass:") priv fn is_a(o: Obj, c: objc.ObjcClass) -> bool
+    fn associate(o: Obj, key: objc.ObjcSel, value: Obj, policy: u64) = "objc_setAssociatedObject"
+    fn associated(o: Obj, key: objc.ObjcSel) -> Option<Obj> = "objc_getAssociatedObject"
+    fn add_method(c: objc.ObjcClass, name: objc.ObjcSel, body: objc.Imp, types: std.ffi.CStr) -> bool = "class_addMethod"
+
+    @objc("stringWithUTF8String:") priv fn string(c: objc.ObjcClass, s: std.ffi.CStr) -> Option<Obj>
+    @objc("string") priv fn no_string(c: objc.ObjcClass) -> Obj
+    @objc("UTF8String") priv fn utf8(s: Obj) -> Option<str>
+    @objc("isEqualToString:") priv fn same_string(a: Obj, b: Obj) -> bool
+
+    @objc("array") priv fn array(c: objc.ObjcClass) -> Obj
+    @objc("count") priv fn count(a: Obj) -> u64
+    @objc("objectAtIndex:") priv fn at(a: Obj, i: u64) -> Obj
+    @objc("addObject:") priv fn add(a: Obj, o: Obj)
+    @objc("removeObjectAtIndex:") priv fn remove(a: Obj, i: u64)
+
+    @objc("sharedApplication") priv fn app(c: objc.ObjcClass) -> Obj
+    @objc("isActive") priv fn is_active(app: Obj) -> bool
+    @objc("windows") priv fn windows(app: Obj) -> Obj
+    @objc("title") priv fn title(o: Obj) -> Obj
+    @objc("contentView") priv fn content(window: Obj) -> Option<Obj>
+    @objc("setCollectionBehavior:") priv fn set_spaces(window: Obj, behavior: u64)
+
+    @objc("mainMenu") priv fn main_menu(app: Obj) -> Option<Obj>
+    @objc("itemArray") priv fn items(menu: Obj) -> Obj
+    @objc("submenu") priv fn submenu(item: Obj) -> Option<Obj>
+    @objc("itemWithTag:") priv fn tagged(menu: Obj, tag: i64) -> Option<Obj>
+    @objc("addItem:") priv fn add_item(menu: Obj, item: Obj)
+    @objc("separatorItem") priv fn separator(c: objc.ObjcClass) -> Obj
+    @objc("initWithTitle:action:keyEquivalent:") priv fn init_item(item: Obj, title: Obj, action: Option<objc.ObjcSel>, key: Obj) -> Obj
+    @objc("setKeyEquivalentModifierMask:") priv fn set_mods(item: Obj, mask: u64)
+    @objc("setTag:") priv fn set_tag(item: Obj, tag: i64)
+    @objc("tag") priv fn tag(item: Obj) -> i64
+    @objc("setTarget:") priv fn set_target(item: Obj, target: Obj)
+    @objc("setAction:") priv fn set_action(item: Obj, action: Option<objc.ObjcSel>)
+
+    @objc("initWithTarget:action:") priv fn init_pinch(r: Obj, target: Obj, action: objc.ObjcSel) -> Obj
+    @objc("addGestureRecognizer:") priv fn add_recognizer(view: Obj, r: Obj)
+    @objc("magnification") priv fn magnification(r: Obj) -> f64
+    @objc("setMagnification:") priv fn set_magnification(r: Obj, by: f64)
+
+    @objc("delegate") priv fn delegate(window: Obj) -> Option<Obj>
+    @objc("setDelegate:") priv fn set_delegate(window: Obj, d: Option<Obj>)
+    @objc("registerForDraggedTypes:") priv fn accept(window: Obj, types: Obj)
+    @objc("draggingPasteboard") priv fn pasteboard(drag: Obj) -> Obj
+    @objc("propertyListForType:") priv fn read(pasteboard: Obj, kind: Obj) -> Option<Obj>
+    @objc("draggingLocation") priv fn location(drag: Obj) -> objc.CgPoint
+    @objc("draggingDestinationWindow") priv fn destination(drag: Obj) -> Option<Obj>
+    @objc("frame") priv fn frame(view: Obj) -> objc.CgRect
+    @objc("valueWithPoint:") priv fn point_value(c: objc.ObjcClass, move p: objc.CgPoint) -> Obj
+    @objc("pointValue") priv fn point(value: Obj) -> objc.CgPoint
+    @c_symbol("helm_mac_drag_entered") priv fn entered_fn() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> u64>
+    @c_symbol("helm_mac_drop_wanted") priv fn wanted_fn() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> bool>
+    @c_symbol("helm_mac_dropped") priv fn dropped_fn() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> bool>
+
+    @objc("sharedWorkspace") priv fn workspace(c: objc.ObjcClass) -> Obj
+    @objc("accessibilityDisplayShouldReduceMotion") priv fn reduces_motion(workspace: Obj) -> bool
+    @objc("fileURLWithPath:") priv fn file_url(c: objc.ObjcClass, path: Obj) -> Obj
+    @objc("path") priv fn path(url: Obj) -> Option<Obj>
+    @objc("URLForApplicationToOpenURL:") priv fn app_url(workspace: Obj, url: Obj) -> Option<Obj>
+    @objc("openURL:") priv fn open_url(workspace: Obj, url: Obj) -> bool
+    @objc("standardUserDefaults") priv fn defaults(c: objc.ObjcClass) -> Obj
+    @objc("objectForKey:") priv fn setting(defaults: Obj, key: Obj) -> Option<Obj>
+    @objc("boolForKey:") priv fn flag(defaults: Obj, key: Obj) -> bool
+}
+
+/// The type `[pasteboard propertyListForType:]` gives a drop's paths for. Old, but what the Rust app
+/// (winit) reads, and it holds every file of the drop.
+priv const FILES: str = "NSFilenamesPboardType"
+/// A menu item's tag is this plus its place in [ITEMS]; Blood's own items have no tag.
+priv const TAG: i64 = 4000
+/// `NSEventModifierFlag…`
+priv const SHIFT: u64 = 1 << 17
+priv const OPTION: u64 = 1 << 19
+priv const COMMAND: u64 = 1 << 20
+/// `NSWindowCollectionBehavior`: CanJoinAllSpaces, Stationary, IgnoresCycle.
+priv const EVERY_SPACE: u64 = 1 | 16 | 64
+/// `OBJC_ASSOCIATION_RETAIN_NONATOMIC`
+priv const RETAIN: u64 = 1
+
+priv fn sel(name: std.ffi.CStr) -> objc.ObjcSel needs { objc.Runtime } { objc.Runtime.sel_register(name) }
+
+priv fn the_app() -> Obj needs { AppKit } { AppKit.app(AppKit.app_class()) }
+
+/// `s` as an `NSString`; empty when it can't be one (a NUL inside).
+priv fn string(s: str) -> Obj needs { AppKit } {
+    provide { std.mem.Arena } {
+        let text = try { std.ffi.CStr.from_str(s)? } catch { std.Malformed { .. } => c"" }
+        AppKit.string(AppKit.string_class(), text) ?? AppKit.no_string(AppKit.string_class())
+    }
+}
+
+priv fn text(s: Option<Obj>) -> Option<str> needs { AppKit } { AppKit.utf8(s?) }
+
+/// What happened and nobody took yet: menu items, the pinch recognizer, and per drop a list of its
+/// paths and its place.
+priv fn events() -> Obj needs { AppKit, objc.Runtime } {
+    let key = sel(c"helmEvents")
+    if AppKit.associated(the_app(), key) is .Some(found) { return found }
+    let made = AppKit.array(AppKit.array_class())
+    AppKit.associate(the_app(), key, made, RETAIN)
+    made
+}
+
+priv fn window_titled(title: str) -> Option<Obj> needs { AppKit } {
+    let all = AppKit.windows(the_app())
+    let want = string(title)
+    for i in 0..AppKit.count(all) {
+        let w = AppKit.at(all, i)
+        if AppKit.same_string(AppKit.title(w), want) { return .Some(w) }
+    }
+    .None
+}
+
+/// One of Blood's menus. Only the menus have titles, not the items of the bar that hold them.
+priv fn menu_titled(title: str) -> Option<Obj> needs { AppKit } {
+    let bar = AppKit.items(AppKit.main_menu(the_app())?)
+    let want = string(title)
+    for i in 0..AppKit.count(bar) {
+        if AppKit.submenu(AppKit.at(bar, i)) is .Some(m) && AppKit.same_string(AppKit.title(m), want) { return .Some(m) }
+    }
+    .None
+}
+
+/// Every item whose menu is there, after a line at that menu's end. Once: a second window hooked
+/// adds none.
+priv fn add_items() needs { AppKit, objc.Runtime } {
+    for m in [Menu.View, Menu.Edit] {
+        let Option.Some(menu) = menu_titled(m.title()) else { continue }
+        for n in 0..ITEMS.len() {
+            let i = ITEMS[n]
+            let tag = TAG + n.to_i64()
+            if i.menu != m || AppKit.tagged(menu, tag) is .Some { continue }
+            if n == 0 || ITEMS[n - 1].menu != m { AppKit.add_item(menu, AppKit.separator(AppKit.menu_item_class())) }
+            let item = AppKit.init_item(AppKit.alloc(AppKit.menu_item_class()), string(i.label), .Some(sel(c"addObject:")), string(i.ch))
+            AppKit.set_mods(item, COMMAND | (if i.shift { SHIFT } else { 0 }) | (if i.option { OPTION } else { 0 }))
+            AppKit.set_tag(item, tag)
+            AppKit.set_target(item, events())
+            AppKit.add_item(menu, item)
+        }
+    }
+}
+
+/// AppKit sends a drag over a window to the window's delegate when that has the methods for it.
+/// Blood's has none, so they are added to its class. No view of ours goes over Blood's: its host
+/// treats a view above its own as one that takes the mouse and the keys.
+priv fn accept_drops(window: Obj) needs { AppKit, objc.Runtime } {
+    let Option.Some(d) = AppKit.delegate(window) else { return }
+    let class = AppKit.class(d)
+    if objc.Imp.from_c_fn(AppKit.entered_fn()) is .Some(f) { AppKit.add_method(class, sel(c"draggingEntered:"), f, c"Q@:@") }
+    if objc.Imp.from_c_fn(AppKit.wanted_fn()) is .Some(f) { AppKit.add_method(class, sel(c"prepareForDragOperation:"), f, c"B@:@") }
+    if objc.Imp.from_c_fn(AppKit.dropped_fn()) is .Some(f) { AppKit.add_method(class, sel(c"performDragOperation:"), f, c"B@:@") }
+    // Set it again: a window may remember which methods its delegate had.
+    AppKit.set_delegate(window, .None)
+    AppKit.set_delegate(window, .Some(d))
+    let kinds = AppKit.array(AppKit.array_class())
+    AppKit.add(kinds, string(FILES))
+    AppKit.accept(window, kinds)
+}
+
+/// `NSDragOperationCopy`: the pointer shows the plus.
+@c_fn("helm_mac_drag_entered") pub fn drag_entered(this: Obj, name: objc.ObjcSel, drag: Obj) -> u64 { 1 }
+
+@c_fn("helm_mac_drop_wanted") pub fn drop_wanted(this: Obj, name: objc.ObjcSel, drag: Obj) -> bool { true }
+
+@c_fn("helm_mac_dropped") pub fn dropped(this: Obj, name: objc.ObjcSel, drag: Obj) -> bool {
+    provide { AppKit, objc.Runtime } {
+        if !(std.os.target() is .MacOs) { return false }
+        let Option.Some(paths) = AppKit.read(AppKit.pasteboard(drag), string(FILES)) else { return false }
+        let drop = AppKit.array(AppKit.array_class())
+        AppKit.add(drop, paths)
+        AppKit.add(drop, AppKit.point_value(AppKit.value_class(), from_top(drag)))
+        AppKit.add(events(), drop)
+        true
+    }
+}
+
+/// Where the drag is, from the top left: AppKit counts up from the bottom.
+priv fn from_top(drag: Obj) -> objc.CgPoint needs { AppKit } {
+    let p = AppKit.location(drag)
+    let Option.Some(window) = AppKit.destination(drag) else { return p }
+    let Option.Some(content) = AppKit.content(window) else { return p }
+    objc.CgPoint { x: p.x, y: AppKit.frame(content).size.height - p.y }
+}
+
+/// What one entry of [events] says; none for a pinch that an earlier entry already told in full.
+priv fn read_event(o: Obj) -> Option<Event> needs { AppKit } {
+    if AppKit.is_a(o, AppKit.menu_item_class()) { return .Some(.Menu(ITEMS[(AppKit.tag(o) - TAG).to_u64()].command)) }
+    if AppKit.is_a(o, AppKit.pinch_class()) {
+        let by = AppKit.magnification(o)
+        // From 0 again, so each event tells only what came since the last.
+        AppKit.set_magnification(o, 0.0)
+        return if by == 0.0 { .None } else { .Some(.Pinch(by)) }
+    }
+    let (files, p) = (AppKit.at(o, 0), AppKit.point(AppKit.at(o, 1)))
+    let paths: Vec<str> = []
+    for i in 0..AppKit.count(files) { if AppKit.utf8(AppKit.at(files, i)) is .Some(path) { paths.push(path) } }
+    .Some(.Drop { paths, x: p.x, y: p.y })
+}
+
+pub layer Window.AppKit: Window needs { AppKit, objc.Runtime, objc.AutoreleasePool } {
+    fn hook(title: str) -> bool {
+        if !(std.os.target() is .MacOs) { return false }
+        objc.with_autorelease_pool() {
+            let Option.Some(window) = window_titled(title) else { return false }
+            add_items()
+            accept_drops(window)
+            if AppKit.content(window) is .Some(view) {
+                AppKit.add_recognizer(view, AppKit.init_pinch(AppKit.alloc(AppKit.pinch_class()), events(), sel(c"addObject:")))
+            }
+            true
+        }
+    }
+
+    fn enable(command: Command, on: bool) {
+        if !(std.os.target() is .MacOs) { return }
+        objc.with_autorelease_pool() {
+            for n in 0..ITEMS.len() {
+                if ITEMS[n].command != command { continue }
+                let Option.Some(menu) = menu_titled(ITEMS[n].menu.title()) else { continue }
+                // A menu greys out an item without an action by itself.
+                if AppKit.tagged(menu, TAG + n.to_i64()) is .Some(item) { AppKit.set_action(item, if on { .Some(sel(c"addObject:")) } else { .None }) }
+            }
+        }
+    }
+
+    fn next() -> Option<Event> {
+        if !(std.os.target() is .MacOs) { return .None }
+        objc.with_autorelease_pool() {
+            let all = events()
+            while AppKit.count(all) > 0 {
+                let e = read_event(AppKit.at(all, 0))
+                AppKit.remove(all, 0)
+                if e is .Some { return e }
+            }
+            .None
+        }
+    }
+}
+
+pub layer System.AppKit: System needs { AppKit, objc.AutoreleasePool } {
+    fn active() -> bool {
+        if !(std.os.target() is .MacOs) { return true }
+        AppKit.is_active(the_app())
+    }
+
+    fn reduce_motion() -> bool {
+        if !(std.os.target() is .MacOs) { return false }
+        AppKit.reduces_motion(AppKit.workspace(AppKit.workspace_class()))
+    }
+
+    fn ui_sounds() -> bool {
+        if !(std.os.target() is .MacOs) { return true }
+        objc.with_autorelease_pool() {
+            let (all, key) = (AppKit.defaults(AppKit.defaults_class()), string("com.apple.sound.uiaudio.enabled"))
+            AppKit.setting(all, key) is .None || AppKit.flag(all, key)
+        }
+    }
+
+    fn app_for(path: str) -> Option<str> {
+        if !(std.os.target() is .MacOs) { return .None }
+        objc.with_autorelease_pool() {
+            let app = AppKit.app_url(AppKit.workspace(AppKit.workspace_class()), AppKit.file_url(AppKit.url_class(), string(path)))
+            text(AppKit.path(app?))
+        }
+    }
+
+    fn open_file(path: str) -> bool {
+        if !(std.os.target() is .MacOs) { return false }
+        objc.with_autorelease_pool() {
+            AppKit.open_url(AppKit.workspace(AppKit.workspace_class()), AppKit.file_url(AppKit.url_class(), string(path)))
+        }
+    }
+
+    fn on_every_space(title: str) -> bool {
+        if !(std.os.target() is .MacOs) { return false }
+        objc.with_autorelease_pool() {
+            let Option.Some(window) = window_titled(title) else { return false }
+            AppKit.set_spaces(window, EVERY_SPACE)
+            true
+        }
+    }
+}

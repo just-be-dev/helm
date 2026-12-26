@@ -17,7 +17,11 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
 - `helm.Tone`: the ink a state is drawn in; the view has the colour.
 - `helm.fixtures.text(path)`: a file by its path in the repository, for tests.
 - `view/`: `namespace helm.view`, everything that draws. Logic never lives there: a Rust module that
-  mixes the two is split, and its logic is tested without a window.
+  mixes the two is split, and its logic is tested without a window. Colours, sizes, icons and controls come from
+  `theme`, `icons`, `buttons`, `controls`, `popup`, `area` and `scroll` there; `gallery.blood` shows each in use
+  (`blood build helm.gallery.main`; `--light`, `--dialog`, `--headless-render out.png`). Popups are drawn last in the window.
+- `mac/`: `namespace helm.mac`, what the Mac does that Blood's window doesn't: menu bar items, drops, pinches, system
+  questions, banners. Tests use the `Quiet` layers. `helm.mac.tryout.main` is a window for trying it by hand on a Mac.
 
 ## Porting
 

@@ -1,0 +1,260 @@
+/// What opens over the window: popovers, menus, a select's list, and dialogs. A view can't know where
+/// its controls were laid out, so a trigger sends its place with the press (`opens`), the app keeps it
+/// in a [Popup], and the window draws what is open last, in its root stack.
+namespace helm.view
+
+/// Something open at a place in the window: the control it belongs to, or a point.
+pub struct Popup {
+    at: ui.Rect
+    /// The row the arrow keys are on.
+    hi: u64 = 0
+    /// What is typed into a searchable list.
+    query: str = ""
+}
+
+@derive(Eq) pub enum PopupMsg { Open(ui.Rect), Hi(u64), Query(str), Pick(u64), Close }
+
+/// What a popup does with a message; the row picked, if that was it. A list that can be searched wants
+/// the focus in its field after `.Open`: `cmds.focus(popup_id(key).child("search"))`, `key` as it is drawn.
+pub fn popup_on(mut slot: Option<Popup>, msg: PopupMsg) -> Option<u64> {
+    match msg {
+        .Open(at) => slot = .Some(Popup { at })
+        .Hi(i) => { if slot is .Some(p) { slot = .Some(Popup { hi: i, ..p.clone() }) } }
+        .Query(q) => { if slot is .Some(p) { slot = .Some(Popup { query: q.clone(), hi: 0, at: p.at }) } }
+        .Pick(i) => { slot = .None; return .Some(i) }
+        .Close => slot = .None
+    }
+    .None
+}
+
+/// Makes the hit box just drawn send where it is, on a press, Return or Space. VoiceOver's press sends
+/// the box's own message instead, which can't know the place: give it `ui.Rect.zero()`, and the popup
+/// opens in the middle of the window.
+fn opens<M>(mut v: ui.View<M>, send: |ui.Rect| -> M) {
+    v.on_input(|move e| match e.kind {
+        .Down { button: .Left, .. } => .Send(send(e.rect))
+        .Key { key: .Enter, .. } | .Key { key: .Space, .. } => .Send(send(e.rect))
+        _ => .Pass
+    })
+}
+
+/// Sends the point of a right click on the container just closed.
+pub fn right_click<M>(mut v: ui.View<M>, send: |ui.Rect| -> M) {
+    v.on_input(|move e| match e.kind {
+        .Down { button: .Right, .. } => .Send(send(ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 0.0, 0.0)))
+        _ => .Pass
+    })
+}
+
+/// Where a popup goes: `x`, and the room from `top` to `bottom` it hangs in, from its top or (`up`) its bottom.
+@derive(Copy, Eq, Show) pub struct Placed { x: f32, top: f32, bottom: f32, up: bool }
+
+const GAP: f32 = 4.0
+const MARGIN: f32 = 8.0
+
+/// Under `at` with left edges in line; over it when `h` doesn't fit below and there is more room above;
+/// never past the window's edge.
+pub fn place(at: ui.Rect, w: f32, h: f32, window: ui.Size) -> Placed {
+    if at == ui.Rect.zero() {
+        let top = std.num.max(MARGIN, (window.h - h) * 0.5)
+        return Placed { x: std.num.max(MARGIN, (window.w - w) * 0.5), top, bottom: window.h - MARGIN, up: false }
+    }
+    let x = std.num.max(MARGIN, std.num.min(at.x, window.w - w - MARGIN))
+    let (below, above) = (window.h - MARGIN - at.bottom() - GAP, at.y - GAP - MARGIN)
+    if h > below && above > below { Placed { x, top: MARGIN, bottom: at.y - GAP, up: true } }
+    else { Placed { x, top: at.bottom() + GAP, bottom: window.h - MARGIN, up: false } }
+}
+
+pub fn popup_id(key: str) -> ui.Id { ui.key("window").child(key).child("room").child("panel") }
+
+fn panel<M>(v: ui.View<M>, radius: f32) -> ui.Style {
+    ui.Style {
+        overlay: true, blocks_input: true, radius, clip_children: true, bg: .Some(ink(v, LAYER)), border: .Some(ink(v, EDGE_STRONG)), border_w: 1.0
+        shadow_blur: 16.0, shadow_dy: 8.0, shadow_alpha: if is_light(v) { 0.12 } else { 0.4 }
+    }
+}
+
+/// A box over the window at `at`, `w` wide and as high as what is in it, about `h`. A press outside
+/// or Escape sends `close`; the focus can't leave it. For the end of the window's root stack.
+@inline
+pub fn popover<M: std.Clone>(mut v: ui.View<M>, key: str, at: ui.Rect, w: f32, h: f32, name: str, move close: M, body: |mut ui.View<M>, f32| -> ()) {
+    let p = place(at, w, h, v.vp())
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack(key, ui.Box { h: .Fill, style: cover }) { mut v =>
+        v.key(.Escape, ui.Mods {}, close.clone())
+        v.rect("out", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_click(close.clone())
+        v.decorative()
+        let room = ui.Box { w: .Fixed(p.x + w), h: .Fixed(p.bottom), justify: if p.up { .End } else { .Start }, pad: ui.Insets { left: p.x, top: p.top, right: 0.0, bottom: 0.0 } }
+        v.col("room", room) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(w), max_h: p.bottom - p.top, style: v.style(panel(v, 6.0)) }) { mut v =>
+                v.describe(ui.EXPANDED, name)
+                body(mut v, p.bottom - p.top)
+            }
+        }
+    }
+}
+
+pub struct Item {
+    label: str = ""
+    icon: Option<Glyph> = .None
+    /// At the end of the row: a shortcut, or what the choice means.
+    detail: str = ""
+    checked: bool = false
+    danger: bool = false
+    disabled: bool = false
+    /// A line over this row.
+    line: bool = false
+}
+
+const ROW: f32 = 28.0
+
+fn height(items: [Item], rows: [u64]) -> f32 {
+    let h: f32 = 4.0
+    for i in rows { h += if items[i].line { ROW + 5.0 } else { ROW } }
+    h
+}
+
+/// The row `by` further on that can be picked, round the end; `hi` when none can.
+pub fn next_row(items: [Item], rows: [u64], hi: u64, back: bool) -> u64 {
+    let n = rows.len
+    for k in 1..=n {
+        let i = if back { (hi + n * 2 - k) % n } else { (hi + k) % n }
+        if !items[rows[i]].disabled { return i }
+    }
+    hi
+}
+
+/// The options with every word of `query` in them, in order.
+pub fn matching(items: [Item], query: str) -> Vec<u64> {
+    let words = query.lower().split_whitespace()
+    [i for i in 0..items.len if words.all { w => items[i].label.lower().contains(w) || items[i].detail.lower().contains(w) }]
+}
+
+fn every(items: [Item]) -> Vec<u64> { [i for i in 0..items.len] }
+
+/// The rows of a menu or a list, with the arrow keys and Return. Each is at `rows/<index>/action`.
+fn rows<M>(mut v: ui.View<M>, items: [Item], shown: [u64], hi: u64, w: f32, room: f32, send: |move PopupMsg| -> M) {
+    v.scroll("rows", ui.Box { h: .Fixed(std.num.min(height(items, shown), room)), pad: ui.Insets.all(2.0) }) { mut v =>
+        for n in 0..shown.len {
+            let it = items[shown[n]]
+            if it.line {
+                v.row_at("line", n, ui.Box { h: .Fixed(5.0), align: .Center }) { mut v => v.rect("l", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, EDGE)) }) }) }
+            }
+            v.stack_ix(shown[n], ui.Box { h: .Fixed(ROW), style: v.style(ui.Style { opacity: if it.disabled { 0.5 } else { 1.0 } }) }) { mut v =>
+                if it.disabled {
+                    v.rect("action", ui.Box { h: .Fill })
+                    v.describe(ui.DISABLED, it.label)
+                } else {
+                    let base = ghost(v, ui.Style { font: ui.Font.sized(0.0, REGULAR), pad: ui.Insets.zero(), radius: 4.0 })
+                    v.button_box("action", it.label, .Fill, .Fill, v.style(if n == hi { ui.Style { bg: .Some(over(v, LAYER, true)), ..base } } else { base }), send(.Pick(shown[n])))
+                    v.describe(if it.checked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, it.detail)
+                }
+                v.row("face", ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                    v.decorative()
+                    if it.icon is .Some(g) { glyph(mut v, "icon", g, 16.0, if it.danger { DANGER } else { MUTED }) }
+                    let left = w - 24.0 - (if it.icon is .Some(_) { 24.0 } else { 0.0 }) - (if it.checked { 24.0 } else { 0.0 })
+                    let label = tag(mut v, "label", it.label, left, UI, if it.danger { DANGER } else { TEXT })
+                    v.space()
+                    if !it.detail.is_empty() { let _ = tag(mut v, "detail", it.detail, left - label - 8.0, SMALL, MUTED) }
+                    if it.checked { glyph(mut v, "on", .Check, 16.0, STRONG) }
+                }
+            }
+        }
+    }
+}
+
+/// A menu at a control or a point. Pick an item with the pointer, or the arrow keys and Return.
+pub fn menu<M: std.Clone>(mut v: ui.View<M>, key: str, p: Popup, items: [Item], w: f32, send: |move PopupMsg| -> M) {
+    popover(mut v, key, p.at, w, height(items, every(items)), "menu", send(.Close)) { mut v, room =>
+        let all = every(items)
+        if !all.is_empty() {
+            v.key(.Down, ui.Mods {}, send(.Hi(next_row(items, all, p.hi, false))))
+            v.key(.Up, ui.Mods {}, send(.Hi(next_row(items, all, p.hi, true))))
+            if !items[p.hi].disabled { v.key(.Enter, ui.Mods {}, send(.Pick(p.hi))) }
+        }
+        rows(mut v, items, all, p.hi, w, room, send)
+    }
+}
+
+/// A select's closed face: what is chosen, or `hint`, and a chevron. `send` gets where it is.
+pub fn select<M>(mut v: ui.View<M>, key: str, label: str, current: str, hint: str, w: f32, open: bool, disabled: bool, send: |ui.Rect| -> M) {
+    let st = v.style(ui.Style { opacity: if disabled { 0.5 } else { 1.0 } })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(28.0), style: st }) { mut v =>
+        let base = ui.Style { font: ui.Font.sized(0.0, REGULAR), focus_for: v.scope_id().child("action"), pad: ui.Insets.zero(), radius: 6.0, border: .Some(ink(v, if open { FOCUS } else { FIELD_EDGE })), border_w: 1.0, bg: .Some(ink(v, PANEL)), hover_bg: .Some(over(v, PANEL, false)) }
+        if disabled {
+            v.rect("action", ui.Box { h: .Fill, style: v.style(ui.Style { hover_bg: .None, ..base }) })
+            v.describe(ui.DISABLED, label)
+        } else {
+            v.button_box("action", label, .Fill, .Fill, v.style(base), send(ui.Rect.zero()))
+            v.describe(if open { ui.EXPANDED } else { 0 }, current)
+            opens(mut v, send)
+        }
+        v.row("face", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 8.0, right: 6.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            line(mut v, "value", if current.is_empty() { hint } else { current }, w - 34.0, UI_COMPACT, if current.is_empty() { MUTED } else { TEXT })
+            v.space()
+            glyph(mut v, "chevron", .Down, 16.0, MUTED)
+        }
+    }
+}
+
+/// The open list of a select, with a search field over it when `search` says what to look for.
+pub fn select_list<M: std.Clone>(mut v: ui.View<M>, key: str, p: Popup, items: [Item], w: f32, search: str, send: |move PopupMsg| -> M) {
+    let found = matching(items, p.query)
+    let head: f32 = if search.is_empty() { 0.0 } else { 37.0 }
+    popover(mut v, key, p.at, w, std.num.min(head + height(items, found), 320.0), "list", send(.Close)) { mut v, room =>
+        let hi = std.num.min(p.hi, std.num.max(found.len(), 1) - 1)
+        if !search.is_empty() {
+            let id = v.scope_id().child("search")
+            v.field("search", search, p.query, ui.FieldSpec { h: .Fixed(36.0), style: v.style(ui.Style {
+                font: UI.font(), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(10.0, 8.0), border_w: 0.0, focus_for: id, caret_ink: .Some(ink(v, TEXT))
+                color: .Some(ink(v, if p.query.is_empty() { MUTED } else { TEXT }))
+            }) }, |move q| send(.Query(q)))
+            if !found.is_empty() {
+                // The field's own Up and Down go to its ends, so these have to be the field's.
+                v.on_key(.Down, ui.Mods {}, send(.Hi(next_row(items, found, hi, false))))
+                v.on_key(.Up, ui.Mods {}, send(.Hi(next_row(items, found, hi, true))))
+                v.on_key(.Enter, ui.Mods {}, send(.Pick(found[hi])))
+            }
+            v.rect("line", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, EDGE)) }) })
+        } else if !found.is_empty() {
+            v.key(.Down, ui.Mods {}, send(.Hi(next_row(items, found, hi, false))))
+            v.key(.Up, ui.Mods {}, send(.Hi(next_row(items, found, hi, true))))
+            v.key(.Enter, ui.Mods {}, send(.Pick(found[hi])))
+        }
+        if found.is_empty() {
+            v.row("none", ui.Box { h: .Fixed(ROW), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => let _ = tag(mut v, "t", "No matches", w, UI, MUTED) }
+        }
+        rows(mut v, items, found, hi, w, std.num.min(room - head, 320.0), send)
+    }
+}
+
+/// A dialog in the middle of the window. The focus stays inside; Escape, a press outside and × close
+/// it. Focus its first field when it opens: `cmds.focus(dialog_id(key).child(..))`.
+@inline
+pub fn dialog<M: std.Clone>(mut v: ui.View<M>, key: str, title: str, about: str, w: f32, move close: M, body: |mut ui.View<M>| -> ()) {
+    let scrim = ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, if is_light(v) { 0.4 } else { 0.6 })), fade_enter: true, fade_exit: true }
+    v.stack(key, ui.Box { h: .Fill, style: v.style(scrim) }) { mut v =>
+        v.rect("out", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_click(close.clone())
+        v.decorative()
+        v.col("room", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(24.0) }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(w), max_h: v.vp().h - 48.0, gap: 14.0, pad: ui.Insets.all(16.0), style: v.style(panel(v, 8.0)) }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, close.clone())
+                v.row("head", ui.Box { gap: 8.0 }) { mut v =>
+                    v.col("words", ui.Box { w: .Fixed(w - 60.0), gap: 4.0 }) { mut v =>
+                        v.text_box("title", title, .Fill, .Hug, txt(mut v, UI_STRONG, TEXT))
+                        v.describe_heading()
+                        if !about.is_empty() { v.text_box("about", about, .Fill, .Hug, txt(mut v, UI, BODY)) }
+                    }
+                    icon_button(mut v, "close", .Close, "Close", Button { kind: .GhostMuted, help: "Close (esc)", help_side: .BelowEnd }, close.clone())
+                }
+                body(mut v)
+            }
+        }
+    }
+}
+
+pub fn dialog_id(key: str) -> ui.Id { popup_id(key) }

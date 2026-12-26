@@ -1,0 +1,97 @@
+/// A window for trying the Mac layer by hand on a Mac: `blood build helm.mac.tryout.main -o tryout`,
+/// then run it from `blood/`. Everything that happens at the window, and every answer, is a new line.
+/// Banners need a bundled `.app` around the program; the rest works without one.
+namespace helm.mac.tryout
+
+@derive(Copy, Eq) pub enum Ask { Look, ToggleComment, Banner, Open, Pick, Picture, EverySpace }
+
+const ASKS: [(Ask, str); 7] = [
+    (.Look, "What does the system say?"), (.ToggleComment, "Grey out Edit › Comment, or bring it back"), (.Banner, "Post a banner")
+    (.Open, "Open /tmp"), (.Pick, "Pick files"), (.Picture, "Is a picture on the clipboard?"), (.EverySpace, "Put this window on every Space")
+]
+
+@derive(Eq) pub enum Msg { Asked(Ask), Ran(helm.mac.Command) }
+
+const TITLE: str = "Helm's Mac layer"
+
+struct State { lines: Vec<str> = [], ask: Option<Ask> = .None, comment: bool = true }
+
+fn State.say(mut s: State, line: str) {
+    s.lines.push("${s.lines.len() + 1}. $line")
+    if s.lines.len() > 20 { s.lines.drop_front(1) }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    v.stack("window", ui.Box { w: .Fill, h: .Fill, style: helm.view.themed(mut v, false) }) { mut v =>
+        helm.mac.bind(mut v) { c => .Ran(c) }
+        v.row("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(24.0), gap: 24.0 }) { mut v =>
+            v.col("asks", ui.Box { w: .Fixed(320.0), gap: 8.0 }) { mut v =>
+                for n in 0..ASKS.len() { helm.view.button(mut v, "ask-$n", ASKS[n].1, helm.view.Button {}, .Asked(ASKS[n].0)) }
+            }
+            v.col("lines", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                for n in 0..s.lines.len() { v.text_box("line-$n", s.lines[n], .Fill, .Hug, helm.view.txt(mut v, helm.view.UI, helm.view.TEXT)) }
+            }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg) {
+    match msg {
+        .Asked(a) => s.ask = .Some(a)
+        .Ran(c) => s.say("Key in the window: ${helm.mac.ITEMS[at(c)].label}")
+    }
+}
+
+fn at(c: helm.mac.Command) -> u64 {
+    for n in 0..helm.mac.ITEMS.len() { if helm.mac.ITEMS[n].command == c { return n } }
+    0
+}
+
+fn answer(mut s: State, a: Ask) needs { helm.mac.Window, helm.mac.System, ui.desktop.Host } {
+    match a {
+        .Look => {
+            s.say("Active: ${helm.mac.System.active()}. Reduce Motion: ${helm.mac.System.reduce_motion()}. UI sounds: ${helm.mac.System.ui_sounds()}.")
+            s.say("Opens .command files: ${helm.mac.System.app_for("sample/tryout.command") ?? "nothing"}")
+        }
+        .ToggleComment => {
+            s.comment = !s.comment
+            helm.mac.Window.enable(.Comment, s.comment)
+            s.say("Edit › Comment is ${if s.comment { "on" } else { "grey" }}")
+        }
+        .Banner => { helm.mac.post(helm.notify.Banner { id: "tryout", title: "Helm", body: "Click me", target: .Review("tryout") }); s.say("Banner posted") }
+        .Open => s.say("Opened /tmp: ${helm.mac.System.open_file("/tmp")}")
+        .Pick => s.say("Picked: ${std.text.join(helm.mac.pick_files("Import sounds", ["wav", "aiff", "mp3"]), ", ")}")
+        .Picture => s.say(if helm.mac.copied_picture() is .Some(png) { "A picture of ${png.len()} bytes" } else { "No picture" })
+        .EverySpace => s.say("On every Space: ${helm.mac.System.on_every_space(TITLE)}")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host, ui.desktop.DesktopSys, ui.desktop.Host.Live, helm.mac.AppKit, objc.Runtime, objc.DarwinAutoreleasePool } {
+        provide { helm.mac.Window.AppKit, helm.mac.System.AppKit } { run() }
+    }
+}
+
+fn run() -> u8 needs { ui.WindowHost, helm.mac.Window, helm.mac.System, ui.desktop.Host } {
+    let app = State {}
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    for (face, file) in helm.view.FONTS { r.font(face, file) }
+    let hooked = false
+    while r.next(mut app, |_s, mut sh| sh.window_with(ui.app.MAIN, TITLE, ui.app.WindowSpec.standard(1000.0, 560.0)),
+        |_w, s, mut v| draw(s, mut v), |mut s, move m, mut _cmds| on(mut s, move m)) {
+        if !r.is_open(ui.app.MAIN) { return 2 }
+        if !hooked { hooked = true; app.say("Listening at the window: ${helm.mac.Window.hook(TITLE)}") }
+        while helm.mac.Window.next() is .Some(e) {
+            match e {
+                .Menu(c) => app.say("Menu: ${helm.mac.ITEMS[at(c)].label}")
+                .Drop { paths, x, y } => app.say("Dropped at $x, $y: ${std.text.join(paths, ", ")}")
+                .Pinch(by) => app.say("Pinch $by")
+            }
+            r.invalidate(ui.app.MAIN)
+        }
+        if helm.mac.clicked() is .Some(t) { app.say("Banner clicked: ${t}"); r.invalidate(ui.app.MAIN) }
+        if app.ask.take() is .Some(a) { answer(mut app, a); r.invalidate(ui.app.MAIN) }
+    }
+    0
+}
