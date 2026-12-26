@@ -141,7 +141,8 @@ test("helmd maps every model role's child through config.local.json; config.json
 	}
 	assert.equal(readFileSync(paths.config, "utf8"), configText);
 	// The CLI's Orchestrator launch maps too, from the cached list.
-	const launch = dispatchLaunch(captureIO(testEnv(home)), paths);
+	// It only needs a pi to name, not to run, so a machine without Pi passes too.
+	const launch = dispatchLaunch(captureIO({ ...testEnv(home), HELM_PI_BIN: process.execPath }), paths);
 	assert.ok(launch.args.includes("pi-sub-anthropic/claude-sonnet-5-5"));
 	cleanup();
 });
