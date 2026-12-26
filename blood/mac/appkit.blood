@@ -40,6 +40,7 @@ pub extern service AppKit {
 
     @objc("sharedApplication") priv fn app(c: objc.ObjcClass) -> Obj
     @objc("isActive") priv fn is_active(app: Obj) -> bool
+    @objc("activateIgnoringOtherApps:") priv fn activate(app: Obj, over: bool)
     @objc("windows") priv fn windows(app: Obj) -> Obj
     @objc("title") priv fn title(o: Obj) -> Obj
     @objc("contentView") priv fn content(window: Obj) -> Option<Obj>
@@ -263,6 +264,11 @@ pub layer Window.AppKit: Window needs { AppKit, objc.Runtime, objc.AutoreleasePo
 }
 
 pub layer System.AppKit: System needs { AppKit, objc.AutoreleasePool } {
+    fn come_forward() {
+        if !(std.os.target() is .MacOs) { return }
+        AppKit.activate(the_app(), true)
+    }
+
     fn active() -> bool {
         if !(std.os.target() is .MacOs) { return true }
         AppKit.is_active(the_app())

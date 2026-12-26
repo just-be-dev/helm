@@ -3,7 +3,7 @@
 /// view, and the actions of a needs-you item a PR raised (`DigestItem.pullRequest`: review comments
 /// or ready to merge).
 ///
-/// Ported from `app/src/pulls.rs`: the chips and the item's buttons are still to be drawn. A press
+/// Ported from `app/src/pulls.rs`; the item's buttons are in `helm.tray`, the chips in `view/agent.blood`. A press
 /// opens the PR on GitHub, when `links::openable` takes its URL.
 namespace helm.pulls
 

@@ -1,0 +1,114 @@
+/// Slow errands, off the window's thread: a folder on a sleeping disk, a dropped photo to convert, the login shell's
+/// environment. `Wire.run` is the background task that runs them one after another; what comes of each is a `helm.Msg`.
+namespace helm.work
+
+pub enum Job {
+    /// `composer.Msg.Listed`
+    List(str)
+    /// `composer.Msg.Dropped`
+    ReadDrop(str)
+    /// `artifacts.Msg.Read`
+    ReadOutput(str)
+    /// A command helmd recorded, in the user's terminal: `command.Msg.Started`. `terminal`: its name, for people.
+    Open { start: helm.command.Start, terminal: str }
+    /// A profile's login, in the user's terminal: `profiles.Msg.LoginOpened`.
+    Login { profile: str, provider: str, terminal: str }
+    /// A block of a message, run from its Run button. In the user's terminal it waits for Return.
+    Block { command: helm.run.Command, dir: str, who: str, terminal: str }
+}
+
+pub enum Done {
+    Said(helm.Msg)
+    /// `helm.login_env.read`, once, soon after the start.
+    Env(Vec<str>)
+}
+
+/// What an errand needs of the environment, which a background task can't read. `shell`: `helm.client.login_shell`.
+pub struct Setting {
+    pub shell: str
+    pub home: str
+    pub temp: str
+    /// `helm.client.helm_bin`
+    pub helm: str
+    /// The app `HELM_TERMINAL` names (`helm.run.opener`).
+    pub opener: Option<str>
+}
+
+pub fn Setting.from_env() -> Setting needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    Setting {
+        shell: helm.client.login_shell(), home: std.sys.Env.var("HOME") ?? "", temp: std.sys.temp_dir(), helm: helm.client.helm_bin()
+        opener: helm.run.opener(std.sys.Env.var("HELM_TERMINAL") ?? "")
+    }
+}
+
+pub struct Wire {
+    priv jobs: std.sync.Channel<Job>
+    priv done: helm.mailbox.Mailbox<Done>
+}
+
+pub fn Wire.open() -> Wire needs { std.sys.Unix } fails { std.sys.IoError } {
+    let done = helm.mailbox.Mailbox.open<Done>()?
+    Wire { jobs: std.sync.Channel.unbounded(), done }
+}
+
+pub fn Wire.close(move w: Wire) needs { std.sys.Net } {
+    let Wire { jobs, done } = move w
+    std.sync.Channel.release(move jobs)
+    helm.mailbox.Mailbox.close(move done)
+}
+
+/// Readable while something is done: for `ui.app.Shell.fd`.
+pub fn Wire.fd(w: Wire) -> i32 { w.done.fd() }
+
+pub fn Wire.ask(w: Wire, move job: Job) { let _ = w.jobs.try_send(move job) }
+
+/// The next thing done; never waits.
+pub fn Wire.next(w: Wire) -> Option<Done> needs { std.sys.Net } { w.done.next() }
+
+/// Runs until the scope it is in is cancelled.
+pub fn Wire.run(w: Wire, at: Setting) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    scope {
+        let env = fork { w.done.put(.Env(helm.login_env.read(at.shell, at.home))) }
+        defer env.cancel()
+        while (try w.jobs.recv()) is .Ok(job) { w.done.put(.Said(perform(job, at))) }
+    }
+}
+
+fn perform(job: Job, at: Setting) -> helm.Msg needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    match job {
+        .List(dir) => .Composer(.Listed { dir: dir.clone(), entries: helm.paths.read(dir) })
+        .ReadDrop(path) => .Composer(.Dropped(helm.attach.read_drop(path, at.temp)))
+        .ReadOutput(path) => .Artifacts(.Read { path: path.clone(), text: helm.artifacts.read_text(path) })
+        .Open { start, terminal } => {
+            let report = helm.run.Report { result: start.run.result_dir.clone(), share_output: start.share_output }
+            .Commands(.Started { start: start.clone(), how: open_command(start.command, start.run.cwd, start.r#from, .Some(report), terminal, at) })
+        }
+        .Block { command, dir, who, terminal } => if open_command(command, dir, who, .None, terminal, at) is .Err(why) { .NotRun(why) } else { .Woken }
+        .Login { profile, provider, terminal } => {
+            let opened = open_login(profile, provider, at)
+            .Profiles(.LoginOpened { profile: profile.clone(), provider: provider.clone(), terminal: terminal.clone(), opened })
+        }
+    }
+}
+
+fn open_command(command: helm.run.Command, dir: str, who: str, report: Option<helm.run.Report>, terminal: str, at: Setting) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let wrapper = helm.run.prepare(command, dir, at.home, who, report, at.temp, "${std.sys.Clock.now()}") catch {
+        std.sys.IoError { kind, .. } => return .Err(helm.run.not_written(kind.message()))
+    }
+    if open(at.opener, wrapper) { return .Ok(()) }
+    std.sys.Fs.remove_tree(std.path.parent(wrapper) ?? wrapper) ?? ()
+    .Err(helm.run.not_opened(terminal))
+}
+
+fn open_login(profile: str, provider: str, at: Setting) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let path = "${at.temp}/helm-profile-login-$profile.command"
+    std.sys.Fs.remove(path) ?? ()
+    let wrote = try helm.run.write_private(path, 0o700, helm.profiles.login_script(at.helm, profile, provider))
+    wrote is .Ok(_) && open(at.opener, path)
+}
+
+/// Opens a script in the user's terminal; whether it did.
+fn open(opener: Option<str>, path: str) -> bool needs { std.sys.Process } {
+    let ran: Option<std.sys.Output> = try std.sys.Process.run_status(std.sys.Command { args: helm.run.open_args(opener, path), ..std.sys.command("/usr/bin/open") })
+    ran is .Some(out) && out.status == .Code(0)
+}

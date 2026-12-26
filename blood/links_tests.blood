@@ -58,3 +58,7 @@ test "reviews and artifacts open in the app" {
         assert helm.links.artifact(url) is .None
     }
 }
+
+test "a link's hint is its host" {
+    assert helm.links.host("https://github.com/acme/pull/1") == "github.com" && helm.links.host("http://x.dev?q=1") == "x.dev" && helm.links.host("x.dev") == "x.dev"
+}

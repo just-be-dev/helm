@@ -3,7 +3,7 @@
 /// `MAX_H` and the window. The card stays while the pointer is on the icon or the card, and goes `CLOSE_DELAY` after
 /// it leaves both. A click on the icon (or on an image in the card) opens the image in the lightbox.
 ///
-/// Ported from `app/src/peek.rs`: the icon, the card and decoding the images when the hover starts are still there.
+/// Ported from `app/src/peek.rs`; `view/picture.blood` draws them, `helm.media` has the pictures.
 namespace helm.peek
 
 /// How long the pointer rests on the icon before the card opens (ms, as every time here).

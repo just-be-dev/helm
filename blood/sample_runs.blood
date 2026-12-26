@@ -1,0 +1,145 @@
+/// The sample (`helm.sample`) in the states of commands, for `helm.runs_gallery` and tests: from the scenes `proposed`,
+/// `inline-*`, `feed-notice-actions` and `profiles-waiting` of `app/src/sample.rs`.
+namespace helm.sample_runs
+
+pub const PAGES: [str; 9] = ["proposed", "running", "password", "link", "fullscreen", "ended", "expanded", "notice", "login"]
+
+const RUN: (str, str) = ("ops", "n-6")
+
+const PNPM: str = "\x1b[1m$$ pnpm install --frozen-lockfile\x1b[0m\r\n\x1b[90mLockfile is up to date, resolution step is skipped\x1b[0m\r\nPackages: \x1b[32m+1184\x1b[0m\r\n\x1b[32m++++++++++++++++++++++++++++++++++++++++\x1b[0m\r\nProgress: resolved 1184, reused 1184, downloaded 0, added 1184, \x1b[1mdone\x1b[0m\r\n\r\n\x1b[36mdependencies:\x1b[0m\r\n+ \x1b[1mdrizzle-orm\x1b[0m 0.44.2\r\n+ \x1b[1mhono\x1b[0m 4.9.1 \x1b[90m(4.9.4 is available)\x1b[0m\r\n\r\nDone in 3.1s · 日本語 ✓ 🚀\r\n\x1b[1m$$ pnpm db:migrate --env staging\x1b[0m\r\n\x1b[33m⚠\x1b[0m 2 pending migrations: \x1b[1m0041_add_episodes\x1b[0m, \x1b[1m0042_backfill_slugs\x1b[0m\r\nApply them to \x1b[41;97m staging \x1b[0m? (y/N) "
+const DONE: str = "y\r\n\x1b[32m✓\x1b[0m 0041_add_episodes \x1b[90m(212 ms)\x1b[0m\r\n"
+const NANO: str = "\x1b[?1049h\x1b[H\x1b[44;97m  GNU nano 8.4          staging.env                          Modified  \x1b[0m\r\n\r\nDATABASE_URL=postgres://deploy@db.staging:5432/app\r\nPGSSLMODE=require\r\nMIGRATIONS_DIR=./drizzle\r\n# 0042 needs the slug index\r\nSLUG_BACKFILL_BATCH=500\r\n\x1b[28;1H\x1b[7m^G\x1b[0m Help    \x1b[7m^O\x1b[0m Write Out  \x1b[7m^W\x1b[0m Where Is  \x1b[7m^K\x1b[0m Cut    \x1b[7m^X\x1b[0m Exit\x1b[4;27H"
+
+/// `page` of [PAGES] on the sample in the folder `dir`.
+pub fn open(dir: str, page: str) -> helm.App needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } {
+    let a = helm.sample.open(dir, "")?
+    a.composer.home = "/Users/you"
+    a.thread = .None
+    match page {
+        "notice" => notice(mut a)
+        "login" => login(mut a)
+        _ => {
+            proposed(mut a)?
+            match page {
+                "running" => inline(mut a, PNPM)
+                "password" => {
+                    inline(mut a, "\x1b[1m$$ pnpm db:migrate --env staging\x1b[0m\r\nConnecting to staging as \x1b[1mdeploy\x1b[0m\r\nPassword for deploy@db.staging: ")
+                    if a.commands.runs.lookup(RUN) is .Some(r) { r.hidden = true; a.commands.runs.insert(RUN.clone(), r) }
+                }
+                "link" => inline(mut a, "\x1b[1m$$ sudo tailscale up\x1b[0m\r\n\r\nTo authenticate, visit:\r\n\r\n\thttps://login.tailscale.com/a/gb529ffb215cb4ead\r\n\r\n")
+                "fullscreen" => inline(mut a, NANO)
+                "ended" => { inline(mut a, "$PNPM$DONE\x1b[32m✓\x1b[0m 0042_backfill_slugs \x1b[90m(1.8 s)\x1b[0m\r\n"); end(mut a, 0) }
+                "expanded" => {
+                    inline(mut a, "$PNPM$DONE\x1b[31m✗\x1b[0m 0042_backfill_slugs: duplicate key value violates unique constraint \"episodes_slug_key\"\r\n")
+                    end(mut a, 1)
+                    helm.update(mut a, .Commands(.Output { agent: RUN.0.clone(), item: RUN.1.clone() }), a.now)
+                }
+                _ => {}
+            }
+        }
+    }
+    a.calls.clear()
+    a.feed.stale = true
+    helm.update(mut a, .Tick, a.now)
+    a.terminals.flush()
+    a.effects = [.ScrollToEnd(.Feed)]
+    a
+}
+
+/// `{-N}` in `json` as the time N seconds before the sample's.
+fn timed(a: helm.App, json: str) -> str {
+    let out = ""
+    for part in std.text.split(json, "{-") {
+        let ends = part.find("}") ?? { out.push(part); continue }
+        let secs = std.num.parse_i64(part[..ends]) ?? { out.push(part); continue }
+        out.push("${helm.time.format_iso_ms(a.now - secs * 1000)}${part[ends + 1..]}")
+    }
+    out
+}
+
+const ROTATE: str = r#"{"command":"mise run cloudflare:profile","why":"The podcast-studio Cloudflare OAuth tokens leaked into a thread session log. This logs in again in your browser and writes fresh tokens to the keychain; the old ones stop working.","shell":"zsh","cwd":"/Users/you/code/podcast-studio","shareOutput":true,"proposedBy":"ops-agent","proposedAt":"{-120}"}"#
+const MIGRATE: str = r#"{"command":"set -e\npnpm install --frozen-lockfile\npnpm db:migrate --env staging","why":"Apply the two pending migrations to staging so the e2e suite can run against them.","shell":"bash","cwd":"/Users/you/.helm/worktrees/ops/ops-1","shareOutput":true,"proposedBy":"ops-1","proposedAt":"{-600}","run":{"startedAt":"{-45}","by":"helm-app","cwd":"/Users/you/.helm/worktrees/ops/ops-1","resultDir":"/tmp/r1"}}"#
+const LOGIN: str = r#"{"command":"gh auth refresh -s workflow","why":"The release job needs the workflow scope on your GitHub token.","shell":"zsh","cwd":"/Users/you/code/podcast-studio","shareOutput":true,"proposedBy":"ops-agent","proposedAt":"{-3600}","run":{"startedAt":"{-3300}","by":"helm-app","cwd":"/Users/you/code/podcast-studio","resultDir":"/tmp/r0","exitCode":0,"endedAt":"{-3240}","outputTail":"! First copy your one-time code: 4F2A-91C3\nOpen this URL to continue in your web browser: https://github.com/login/device\n✓ Authentication complete."}}"#
+const WIPE: str = r#"{"command":"rm -rf node_modules .turbo && pnpm install","why":"A clean install might fix the stale build cache.","shell":"zsh","cwd":"/Users/you/code/site","cwdNote":"~/code/site-old does not exist; it runs in your home directory.","shareOutput":false,"proposedBy":"docs-agent","proposedAt":"{-5400}","declined":{"at":"{-5000}","by":"helm-app"}}"#
+
+/// Ops proposes rotating leaked tokens, one of its threads has a command running in the user's terminal, an earlier one
+/// ran and sent its last lines back, and one was declined.
+fn proposed(mut a: helm.App) fails { std.json.Bad } {
+    let needs = r#"[{"id":"n-7","text":"Run `mise run cloudflare:profile`","askedAt":"{-120}","command":ROTATE},{"id":"n-6","text":"Run `set -e` …","threadId":"ops-1","askedAt":"{-600}","command":MIGRATE}]"#
+    let open = std.json.decode<Vec<helm.protocol.DigestItem>>(timed(a, needs.replace("ROTATE", ROTATE).replace("MIGRATE", MIGRATE)))?
+    for d in mut a.digests { if d.agent_id == "ops" { d.digest.needs_you = open.clone(); d.needs_input = 1 } else { d.digest.needs_you = [] } }
+    let done = r#"[{"agentId":"ops","itemId":"n-3","text":"Refresh the GitHub token's scopes","outcome":"resolved","via":"needsYou","command":LOGIN,"resolvedAt":"{-3000}"},{"agentId":"docs","itemId":"n-2","text":"Run `rm -rf node_modules .turbo && pnpm install`","outcome":"dropped","via":"needsYou","command":WIPE,"resolvedAt":"{-3000}"}]"#
+    let records = std.json.decode<Vec<helm.protocol.NeedsYouRecord>>(timed(a, done.replace("LOGIN", LOGIN).replace("WIPE", WIPE)))?
+    helm.change(mut a.history) { mut h => h.remember(records.clone()) }
+    let cards = r#"[
+        {"entryId":"p1","timestamp":"{-5400}","role":"helm","customType":"helm-needs-you","text":"Docs needs you","details":{"agentId":"docs","agentName":"Docs","seq":1,"added":["n-2"],"items":[{"id":"n-2","text":"Run `rm -rf node_modules .turbo && pnpm install`","command":WIPE}]}},
+        {"entryId":"p2","timestamp":"{-3600}","role":"helm","customType":"helm-needs-you","text":"Ops needs you","details":{"agentId":"ops","agentName":"Ops","seq":1,"added":["n-3"],"items":[{"id":"n-3","text":"Refresh the GitHub token's scopes","command":LOGIN}]}},
+        {"entryId":"p4","timestamp":"{-130}","role":"user","text":"@ops the podcast-studio tokens leaked, rotate them"}]"#
+    a.session.items = std.json.decode<Vec<helm.protocol.DispatchItem>>(timed(a, cards.replace("LOGIN", LOGIN).replace("WIPE", WIPE)))?
+    helm.feed.refresh(mut a)
+    // The two that are over, opened.
+    for item in a.feed.items.clone() { if item is .Ran(r) { helm.update(mut a, .Feed(.Open(r.key.clone())), a.now) } }
+}
+
+/// The running command `n-6` in a terminal here, with `screen` on it and no command behind it.
+fn inline(mut a: helm.App, screen: str) {
+    for d in mut a.digests {
+        for i in mut d.digest.needs_you {
+            if i.id == RUN.1 { helm.change(mut i.command) { mut c => helm.change(mut c.run) { mut r => r.inline = true } } }
+        }
+    }
+    a.commands.runs.insert(RUN.clone(), helm.command.InlineRun { item: a.need_item(RUN.0, RUN.1), docked: true })
+    a.terminals.put(helm.terminal.Terminal.new(RUN, 84))
+    print(mut a, RUN, screen)
+}
+
+fn print(mut a: helm.App, key: (str, str), text: str) {
+    helm.update(mut a, .Terminal(.Heard(.Output { key: helm.terminal.wire_key(key), bytes: std.bytes.of_str(text) })), a.now)
+}
+
+/// It ended, and helmd resolved its item: its row stands in the dock for a beat, and its card in the feed.
+fn end(mut a: helm.App, code: i64) {
+    let item = a.need_item(RUN.0, RUN.1) ?? helm.protocol.DigestItem {}
+    helm.update(mut a, .Terminal(.Heard(.Exited { key: helm.terminal.wire_key(RUN), code })), a.now)
+    helm.change(mut item.command) { mut c => helm.change(mut c.run) { mut r => r.exit_code = .Some(code); r.ended_at = .Some(helm.time.format_iso_ms(a.now)) } }
+    for d in mut a.digests { d.digest.needs_you.retain { i => i.id != RUN.1 } }
+    let details = helm.protocol.NeedsYouDetails { agent_id: "ops", agent_name: "Ops", added: [RUN.1.clone()], items: [item] }
+    a.session.items.push(helm.protocol.DispatchItem {
+        entry_id: "p3", timestamp: helm.time.format_iso_ms(a.now - 1000), role: "helm", custom_type: .Some("helm-needs-you"), text: "Ops needs you"
+        details: (try std.json.decode<std.json.Value>(std.json.encode(details))).ok()
+    })
+    helm.feed.refresh(mut a)
+    for item in a.feed.items.clone() { if item is .Ran(r) && r.item_id == RUN.1 { helm.update(mut a, .Feed(.Open(r.key.clone())), a.now) } }
+}
+
+fn fix(name: str) -> helm.protocol.DispatchNoticeAction {
+    helm.protocol.DispatchNoticeAction { kind: "mcp-login", label: "Sign in to $name", command: "pi mcp login $name", target: name.clone() }
+}
+
+/// Pi's MCP notice with its fixes: one waits, one ran into a problem.
+fn notice(mut a: helm.App) {
+    let n = helm.protocol.DispatchNotice {
+        id: "mcp", level: "warning", text: "MCP servers need attention:\n  platform: needs sign-in\n  linear: needs sign-in\n  figma: needs sign-in\nRun /mcp to fix."
+        time: helm.time.format_iso_ms(a.now - 20_000), actions: [fix("platform"), fix("linear"), fix("figma")]
+    }
+    for (i, code, said) in [(1u64, 0i64, "Signed in to linear.\r\n"), (2, 1, "Opening https://figma.com/oauth/authorize?client_id=pi\r\nThe browser sign-in timed out.\r\n")] {
+        let key = helm.notice_actions.run_key(n.id, n.actions[i])
+        a.commands.runs.insert(key.clone(), helm.command.InlineRun {})
+        a.terminals.put(helm.terminal.Terminal.new(key, 80))
+        print(mut a, key, said)
+        helm.update(mut a, .Terminal(.Heard(.Exited { key: helm.terminal.wire_key(key), code })), a.now)
+    }
+    a.session.host.notices.push(n)
+    helm.feed.refresh(mut a)
+}
+
+pub fn personal() -> helm.protocol.ProfileInfo { helm.protocol.ProfileInfo { id: "personal", name: "Personal", agent_dir: "~/.helm/profiles/personal" } }
+
+/// Personal waiting for a ChatGPT login in the terminal under its card.
+fn login(mut a: helm.App) {
+    let key = helm.profiles.run_key("personal")
+    a.commands.runs.insert(key.clone(), helm.command.InlineRun {})
+    a.profiles.login_started(helm.profiles.Waiting { profile: "personal", provider: "openai-codex", inline: true })
+    a.terminals.put(helm.terminal.Terminal.new(key, 72))
+    print(mut a, key, "Logging in to openai-codex\r\nOpen this URL in your browser:\r\nhttps://auth.openai.com/oauth/authorize?client_id=app_...\r\nWaiting for the browser…")
+}

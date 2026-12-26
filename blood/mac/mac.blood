@@ -59,6 +59,8 @@ pub service Window {
 }
 
 pub service System {
+    /// Brings Helm in front of the other apps.
+    fn come_forward()
     /// Helm is the app in front.
     fn active() -> bool
     /// System Settings › Accessibility › Reduce motion. Blood doesn't ask: pass it on with
@@ -85,6 +87,7 @@ pub layer Window.Quiet: Window {
 
 /// The answers of a Mac on which nobody changed anything.
 pub layer System.Quiet: System {
+    fn come_forward() {}
     fn active() -> bool { true }
     fn reduce_motion() -> bool { false }
     fn ui_sounds() -> bool { true }

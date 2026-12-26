@@ -1,0 +1,114 @@
+/// The visitors' windows (`helm.visitor.stage`): the character walking or sitting, its hover bubble and ×, and the +N
+/// pill. Each is a small window without a frame that floats over other apps and never takes the keyboard.
+///
+/// Ported from the drawing half of `app/src/visitor/stage.rs`.
+namespace helm.view
+
+/// A visitor's window by its title, which is how `helm.mac.System.on_every_space` finds it.
+fn visitor_title(id: u64) -> str { "Helm visitor $id" }
+const PILL_TITLE: str = "Helm visitors"
+
+fn overlay(at: helm.visitor.stage.Area) -> ui.app.WindowSpec {
+    ui.app.WindowSpec { kind: .OverlayHud { size: ui.app.Size { w: at.w, h: at.h }, origin: .Some(ui.app.Point { x: at.x, y: at.y }), level: .Floating }, capacity: 512 }
+}
+
+/// Declares the windows of those who are here, and the timer for their next frame.
+pub fn visitor_windows(a: helm.App, mut sh: ui.app.Shell<helm.visitor.stage.Win, helm.Msg>) {
+    if a.stage.area.is_none() { return }
+    for v in a.stage.here { sh.window_with(.Visitor(v.id), visitor_title(v.id), overlay(a.stage.place(v, a.now))) }
+    if a.stage.pill() is .Some(at) { sh.window_with(.Pill, PILL_TITLE, overlay(at)) }
+    if a.stage.next(a.now) is .Some(ms) { sh.every("visitors", std.time.millis(ms), .Visitor(.Step)) }
+}
+
+/// After each turn of the window's loop: who comes and goes, and what a click asked for. True when the windows have to
+/// follow.
+pub fn tend_visitors(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, mut a: helm.App) -> bool needs { ui.WindowHost, helm.mac.System } {
+    if std.mem.take(mut a.stage.front) { helm.mac.System.come_forward() }
+    let shown = a.visitors.shown()
+    if a.stage.here.is_empty() && !shown.slots.is_empty() {
+        // Nobody on screen: the Dock or the displays may have changed since.
+        let area: Option<helm.visitor.stage.Area> = .None
+        let _ = r.with_window(.Main) { mut sh =>
+            if sh.window_display() is .Some(d) {
+                let at = std.simd.f32x4.to_array(d.visible)
+                area = .Some(helm.visitor.stage.Area { x: at[0], y: at[1], w: at[2], h: at[3] })
+            }
+        }
+        a.stage.area = area
+        a.stage.still = helm.mac.System.reduce_motion()
+    }
+    let changed = a.stage.sync(shown, a.now)
+    for v in a.stage.here { settle_window(mut r, .Visitor(v.id), visitor_title(v.id)) }
+    if a.stage.more > 0 { settle_window(mut r, .Pill, PILL_TITLE) }
+    changed
+}
+
+/// On every Space, and the hand over all of it.
+fn settle_window(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, win: helm.visitor.stage.Win, title: str) needs { ui.WindowHost, helm.mac.System } {
+    if !r.is_open(win) { return }
+    let _ = helm.mac.System.on_every_space(title)
+    let _ = r.with_window(win) { mut sh => let _ = sh.set_cursor(.Pointer) }
+}
+
+/// What is in the window of the visitor `id`.
+pub fn visitor(a: helm.App, mut v: ui.View<helm.Msg>, id: u64) {
+    let Option.Some(who) = a.stage.here.find { x => x.id == id } else { return }
+    let (key, over) = (who.need.key(), who.over)
+    v.col("visitor", ui.Box { h: .Fill, style: themed_clear(mut v, a.light, a.stage.opacity(who, a.now)) }) { mut v =>
+        v.on_input(|move e| if visitor_msg(key, over, e) is .Some(m) { .Send(.Visitor(m)) } else { .Pass })
+        v.describe(0, "${who.need.agent} needs you: ${helm.plain(who.need.text)}")
+        if over { v.col("said", ui.Box.fixed(helm.visitor.stage.BUBBLE_W, helm.visitor.stage.BUBBLE_H)) { mut v => bubble(mut v, who.need) } }
+        v.row("figure", ui.Box { justify: .End }) { mut v =>
+            v.stack("sprite", ui.Box.fixed(helm.visitor.stage.SPRITE_W, helm.visitor.stage.SPRITE_H)) { mut v =>
+                for r in helm.avatar.runs(a.stage.pixels(who, a.now)) {
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x.to_f32() * helm.visitor.stage.P, r.y.to_f32() * helm.visitor.stage.P, r.n.to_f32() * helm.visitor.stage.P, helm.visitor.stage.P), fill: ui.Color.from_rgb(r.rgb, 1.0) })
+                }
+                if over {
+                    v.row("dismiss", ui.Box { pad: ui.Insets { left: helm.visitor.stage.SPRITE_W - 20.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        v.row("x", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.0, bg: .Some(ink(v, LAYER)), border: .Some(ink(v, EDGE_STRONG)), border_w: 1.0 }) }) { mut v => let _ = tag(mut v, "t", "×", 18.0, SMALL_MEDIUM, TEXT) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A click opens it, a right click or one on the × sends it off, and the pointer over it, or over the bubble, brings the
+/// bubble. The rest of a window grown for the bubble is empty.
+pub fn visitor_msg(key: str, over: bool, e: ui.InputEvent) -> Option<helm.visitor.stage.Msg> {
+    let (w, top): (f32, f32) = if over { (helm.visitor.stage.BUBBLE_W, helm.visitor.stage.BUBBLE_H) } else { (helm.visitor.stage.SPRITE_W, 0.0) }
+    let (x, y) = (e.x - (w - helm.visitor.stage.SPRITE_W), e.y - top)
+    let inside = e.x >= 0.0 && e.x < w && e.y >= 0.0 && y < helm.visitor.stage.SPRITE_H && (y < 0.0 || x >= 0.0)
+    match e.kind {
+        .Leave if over => .Some(.Over { key: key.clone(), over: false })
+        .Move if inside != over => .Some(.Over { key: key.clone(), over: inside })
+        .Down { button, .. } if inside => .Some(if button == .Right || (over && x >= helm.visitor.stage.SPRITE_W - 20.0 && y >= 0.0 && y < 22.0) { .Dismiss(key.clone()) } else { .Open(key.clone()) })
+        _ => .None
+    }
+}
+
+/// The speech bubble: the agent's name and the item, its tail towards the character.
+fn bubble(mut v: ui.View<helm.Msg>, n: helm.visitor.lineup.Need) {
+    let ground = ink(v, LAYER)
+    v.space()
+    v.col("card", ui.Box { gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { radius: 10.0, bg: .Some(ground), border: .Some(ink(v, BODY)), border_w: 1.0 }) }) { mut v =>
+        line(mut v, "who", n.agent, helm.visitor.stage.BUBBLE_W - 20.0, SMALL_MEDIUM, STRONG)
+        let words = Type { lh: 15.0, ..SMALL }
+        let said = helm.plain(n.text)
+        let lines = std.num.min(std.f32.ceil(text_width(mut v, said, words) / (helm.visitor.stage.BUBBLE_W - 30.0)), 3.0)
+        v.col("t-at", ui.Box { h: .Fixed(std.num.max(lines, 1.0) * 15.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text_box("t", said, .Fixed(helm.visitor.stage.BUBBLE_W - 20.0), .Hug, txt(mut v, words, TEXT)) }
+        line(mut v, "how", "Click to open · right-click to dismiss", helm.visitor.stage.BUBBLE_W - 20.0, SMALL, MUTED)
+    }
+    v.row("tail", ui.Box { justify: .End, h: .Fixed(8.0), pad: ui.Insets { left: 0.0, right: helm.visitor.stage.SPRITE_W / 2.0 - 5.0, top: 0.0, bottom: 0.0 } }) { mut v => v.rect("t", ui.Box { w: .Fixed(10.0), h: .Fixed(6.0), style: v.style(ui.Style { bg: .Some(ground) }) }) }
+}
+
+/// "+N": more visitors than places; a click opens the oldest of them.
+pub fn visitor_pill(a: helm.App, mut v: ui.View<helm.Msg>) {
+    v.col("pill-at", ui.Box { h: .Fill, style: themed_clear(mut v, a.light, 1.0) }) { mut v =>
+        v.row("pill", ui.Box { w: .Fixed(helm.visitor.stage.PILL_W), h: .Fixed(helm.visitor.stage.PILL_H), align: .Center, justify: .Center, style: v.style(ui.Style { radius: helm.visitor.stage.PILL_H / 2.0, bg: .Some(ink(v, LAYER)), border: .Some(ink(v, EDGE_STRONG)), border_w: 1.0 }) }) { mut v =>
+            v.on_click(.Visitor(.OpenMore))
+            v.describe(0, "${a.stage.more} more need you")
+            let _ = tag(mut v, "t", "+${a.stage.more}", helm.visitor.stage.PILL_W, SMALL_MEDIUM, STRONG)
+        }
+    }
+}

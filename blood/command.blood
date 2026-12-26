@@ -14,8 +14,8 @@
 /// Nothing runs without a click on Run, and what runs is the text on the card: the app sends that text with
 /// `command.run` and helmd refuses it if it differs from the proposal.
 ///
-/// Ported from `app/src/command.rs`, with what a run is besides its screen from `terminal_view.rs` ([InlineRun], [Runs]).
-/// Still there: drawing the card, and its sound (`Cue.Run` on a Run click).
+/// Ported from `app/src/command.rs`, with what a run is besides its screen (`helm.terminal`) from `terminal_view.rs`;
+/// `view/command.blood` draws the card.
 namespace helm.command
 
 /// Where a proposed command is.
@@ -139,6 +139,12 @@ fn Commands.begin(mut s: Commands, key: (str, str), connected: bool) -> bool {
     true
 }
 
+/// Before it runs again: what the last run was, and why it failed.
+pub fn Commands.forget(mut s: Commands, key: (str, str)) {
+    let _ = s.runs.remove(key)
+    let _ = s.errors.remove(key)
+}
+
 fn Commands.finish(mut s: Commands, key: (str, str), error: Option<str>) {
     let _ = s.pending.remove(key)
     if error is .Some(e) { s.errors.insert(key.clone(), e.clone()) } else { let _ = s.errors.remove(key) }
@@ -204,8 +210,7 @@ pub fn Commands.answered(mut s: Commands, why: For, reply: Result<str, helm.requ
 /// next `status`), and an inline one takes the keyboard there; one that did not makes the item open again.
 pub fn Commands.started(mut s: Commands, start: Start, how: Result<(), str>, mut agents: Vec<helm.protocol.AgentDigest>) {
     if how is .Err(e) {
-        let params = ItemParams { agent_id: start.key.0.clone(), item_id: start.key.1.clone(), error: e.clone() }
-        s.calls.push(Call { request: helm.call.of("command.cancel", params), why: .Cancel })
+        s.reopen(start.key, e)
         s.finish(start.key, .Some(e.clone()))
         return
     }
@@ -418,6 +423,8 @@ pub fn Commands.card(s: Commands, key: (str, str), c: helm.protocol.CommandPropo
     /// Show or Hide on a dock row, and Show output on an ended run.
     Dock { agent: str, item: str, shown: bool }
     Output { agent: str, item: str }
+    /// "Show in dock" on a running card.
+    ShowInDock { agent: str, item: str }
 }
 
 pub fn on(mut a: helm.App, move msg: Msg) {
@@ -432,15 +439,42 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Share { agent, item } => a.commands.toggle_share((agent, item))
         .Started { start, how } => {
             a.commands.started(start, how, mut a.digests)
+            if start.inline && how is .Ok(_) { show_in_dock(mut a, start.key) }
             a.feed.stale = true
         }
-        .Dock { agent, item, shown } => helm.dock.show(mut a.commands, (agent, item), shown)
+        .Dock { agent, item, shown } => {
+            helm.dock.show(mut a.commands, (agent.clone(), item.clone()), shown)
+            if shown { a.terminals.wanted = .Some((agent, item)) }
+        }
+        .ShowInDock { agent, item } => show_in_dock(mut a, (agent, item))
         .Output { agent, item } => if a.commands.runs.lookup((agent.clone(), item.clone())) is .Some(r) {
             r.toggle_output(a.now)
             a.commands.runs.insert((agent, item), r)
         }
     }
     settle(mut a)
+}
+
+/// Shows a run's terminal in the dock and gives it the keyboard. The dock is in the Orchestrator and in the agent's pane:
+/// from anywhere else this goes to the Orchestrator. A panel about the item closes, as the terminal is in the dock.
+fn show_in_dock(mut a: helm.App, key: (str, str)) {
+    helm.dock.show(mut a.commands, key, true)
+    if a.need is .Some(p) && p.agent_id == key.0 && p.item_id == key.1 { a.need = .None }
+    if !(a.view is .Dispatch | .Agent(_)) || a.view is .Agent(id) && id != key.0 { a.select(.Dispatch) }
+    a.terminals.wanted = .Some(key.clone())
+}
+
+/// A run's terminal didn't start: its button is there again, with why. `proposed`: helmd has it as started, and is told.
+pub fn not_started(mut a: helm.App, key: (str, str), why: str, proposed: bool) {
+    a.commands.errors.insert(key.clone(), why.clone())
+    if proposed { a.commands.reopen(key, why) }
+    settle(mut a)
+    a.feed.stale = true
+}
+
+/// The item opens again (helmd's `status`, read after the answer, says so).
+priv fn Commands.reopen(mut s: Commands, key: (str, str), why: str) {
+    s.calls.push(Call { request: helm.call.of("command.cancel", ItemParams { agent_id: key.0.clone(), item_id: key.1.clone(), error: why.clone() }), why: .Cancel })
 }
 
 fn settle(mut a: helm.App) { for c in a.commands.take_calls() { a.ask(.Commands(c.why.clone()), c.request.clone()) } }

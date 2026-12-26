@@ -5,7 +5,7 @@
 /// `blocks` turns `thread.read`'s items (in session order) into display blocks; `details` says what an opened call
 /// shows. What is open is kept in `helm.inspector.OpenThread.toggled` (the keys flipped from their default).
 ///
-/// Ported from `app/src/thread.rs`; what is left there draws.
+/// Ported from `app/src/thread.rs`; `view/thread.blood` draws it.
 namespace helm.thread
 
 /// Lines of a command's output shown before "show all".
@@ -438,6 +438,9 @@ pub fn group_result(calls: Vec<Call>) -> (Option<str>, Option<str>) {
 pub fn open_by_default(b: Block) -> bool {
     b.kind is .Tools(calls) && (calls.len() < GROUP_FROM || calls.any({ c => c.running || (c.result is .Some(r) && r.is_error) }))
 }
+
+/// What is flipped to show all of a call's output.
+pub fn all_key(c: Call) -> str { "${c.key()}-all" }
 
 /// A call's key among the blocks.
 pub fn Call.key(c: Call) -> str { "call-${if c.id.is_empty() { c.name } else { c.id }}" }

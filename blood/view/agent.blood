@@ -1,0 +1,324 @@
+/// An agent's page: who it is, what it says it does, what waits on you, its tasks, its threads and their files. Its
+/// composer is the Orchestrator's, addressed to it.
+namespace helm.view
+
+fn agent_pane(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
+    let name = s.agent_name(id)
+    v.scroll("page", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.xy(0.0, LIST_Y) }) { mut v =>
+        centred(mut v, "list", w) { mut v, inner =>
+            v.col("body", ui.Box { gap: 16.0, pad: ui.Insets.xy(LIST_X, 0.0) }) { mut v => agent_body(s, mut v, id, name, inner - LIST_X * 2.0) }
+        }
+    }
+    if !docked(s, .Some(id.clone())).is_empty() { strip(mut v, "commands", w) { mut v, inner => agent_dock(s, mut v, id, inner) } }
+    composer(s, mut v, w, "Message $name")
+}
+
+/// A heading over what belongs to it.
+fn section(mut v: ui.View<helm.Msg>, key: str, title: str, body: |mut ui.View<helm.Msg>| -> ()) {
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        let _ = tag(mut v, "title", title, 400.0, SMALL_MEDIUM, MUTED)
+        v.describe_heading()
+        body(mut v)
+    }
+}
+
+fn quiet_words(mut v: ui.View<helm.Msg>, key: str, words: str) { v.text_box(key, words, .Fill, .Hug, txt(mut v, UI, MUTED)) }
+
+fn agent_body(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, w: f32) {
+    let digest = s.digest(id)
+    let got = s.agents.get_view(id)
+    v.col("head", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("name", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center }) { mut v =>
+            avatar(mut v, "face", helm.avatar.Spec.find(s.digests, name), 32.0)
+            let _ = tag(mut v, "t", name, w - 260.0, Type { size: 14.0, lh: 20.0, face: MEDIUM }, STRONG)
+            if got is .Some(g) && g.agent.alias is .Some(alias) { badge(mut v, "alias", "@$alias", .Subtle) }
+            v.space()
+            button(mut v, "settings", "Settings", Button { kind: .Ghost }, .Go(.AgentSettings(id.clone())))
+        }
+        if got is .Some(g) {
+            purpose(s, mut v, id, g.agent.purpose, w)
+            let facts = [g.agent.model.id.clone()].to_vec()
+            if s.profiles.all().len() > 1 || g.agent.profile.is_some() { facts.push(s.profiles.name_of(g.agent)) }
+            if g.agent.project_dir is .Some(dir) { facts.push(dir.clone()) }
+            facts.push("agent ${g.thread.state_label()}")
+            small(mut v, "facts", std.text.join(facts, " · "), MUTED)
+        }
+        if digest is .Some(d) {
+            deployments(mut v, id, d.digest.deployments, w)
+            pulls(mut v, helm.pulls.open(d.digest.pull_requests), w)
+        }
+    }
+    if s.leases.banner(id, s.connected()) is .Some(b) { lease_banner(mut v, id, b, w) }
+    for p in helm.login_fix.for_agent(s.profiles.all(), id, .None) { v.col("login-${p.profile.id}-${p.what.provider}", ui.Box {}) { mut v => login_card(mut v, p, w) } }
+    if got is .Some(g) { section(mut v, "own", "Captain thread") { mut v => thread_card(s, mut v, g.thread, w) } }
+    if digest is .Some(d) {
+        if !d.digest.headline.is_empty() { section(mut v, "headline", "Headline") { mut v => text(s, mut v, "md", helm.documents.headline(id), w, helm.layout.Look {}) } }
+        recent(s, mut v, id, w)
+        let listed = d.digest.needs_you.filter { i => helm.needs.listed(i) }
+        section(mut v, "needs", "Needs you") { mut v =>
+            let mine = listed.filter { i => !helm.needs.parked(i) }
+            if mine.is_empty() { quiet_words(mut v, "none", "Nothing waits on you.") }
+            for i in mine { agent_need(s, mut v, id, name, i, w) }
+        }
+        let parked = listed.filter { i => helm.needs.parked(i) }
+        if !parked.is_empty() { section(mut v, "parked", "Parked") { mut v => for i in parked { agent_need(s, mut v, id, name, i, w) } } }
+        if s.tasks.by_agent.contains(id) { tasks(s, mut v, id, w) } else {
+            section(mut v, "progress", "In progress") { mut v =>
+                if d.digest.in_progress.is_empty() { quiet_words(mut v, "none", "Nothing in progress.") }
+                for i in d.digest.in_progress { digest_row(s, mut v, id, i, w) }
+            }
+        }
+    } else if !s.connected() { quiet_words(mut v, "offline", "Not connected to helmd.") }
+    if helm.artifacts.say.agent_files(s.artifacts, id) is .Some(f) {
+        section(mut v, "files", f.heading) { mut v =>
+            for i in 0..f.files.len() { file_row(s, mut v, i, id, f.files[i], if f.files[i].thread_id.is_empty() { "" } else { s.thread_name(id, f.files[i].thread_id) }, w) }
+            if f.more is .Some(more) { button(mut v, "more", more, QUIET, .Artifacts(.ShowAll(id.clone()))) }
+        }
+    }
+    if got is .Some(g) {
+        // A thread with a task is shown by its task.
+        let mine = s.tasks.of(id)
+        let crew = g.work_threads.filter { t => !mine.any({ x => x.task.id == t.id }) }
+        if !crew.is_empty() { section(mut v, "crew", "Crew (${crew.len()})") { mut v => for t in crew { thread_card(s, mut v, t, w) } } }
+    }
+}
+
+// ---------------------------------------------------------------- who it is
+
+/// Its purpose; a click or the pencil edits it.
+fn purpose(s: helm.App, mut v: ui.View<helm.Msg>, id: str, now: str, w: f32) {
+    v.col("purpose", ui.Box { gap: 6.0 }) { mut v =>
+        let .Some(edit) = s.purpose else {
+            v.row("line", ui.Box { gap: 6.0 }) { mut v =>
+                let hint = now.is_empty() || helm.purpose.is_placeholder(now)
+                v.text_box("t", if hint { helm.purpose.HINT } else { now }, .Fixed(w - 26.0), .Hug, txt(mut v, UI, if hint { MUTED } else { BODY }))
+                v.on_click(.Purpose(.Edit(id.clone())))
+                icon_button(mut v, "edit", .Pencil, "Edit purpose", Button { help_side: .BelowEnd, ..QUIET }, .Purpose(.Edit(id.clone())))
+            }
+            return
+        }
+        area(s, mut v, .Purpose, AreaLook { label: "Purpose", hint: helm.purpose.FIELD_HINT, w, min: 2, max: 8, send: .CmdReturn, disabled: !s.connected() })
+        v.on_key(.Escape, ui.Mods {}, .Purpose(.Cancel))
+        v.row("buttons", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            if edit.error is .Some(why) { line(mut v, "error", why, w - 140.0, SMALL, DANGER) }
+            v.space()
+            button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Purpose(.Cancel))
+            button(mut v, "save", if edit.saving { "Saving…" } else { "Save" }, Button { kind: .Submit, disabled: edit.saving || edit.text.trim().is_empty() }, .Purpose(.Save))
+        }
+    }
+}
+
+/// Where its work runs, as links.
+fn deployments(mut v: ui.View<helm.Msg>, id: str, all: Vec<helm.protocol.Deployment>, w: f32) {
+    if all.is_empty() { return }
+    let sizes = [std.num.min(text_width(mut v, helm.deployments.chip_text(d), SMALL_MEDIUM), 260.0) + 52.0 for d in all]
+    flow(mut v, "live", w, 6.0, sizes) { mut v, i =>
+        let d = all[i]
+        v.row(d.url, ui.Box { w: .Fixed(sizes[i]), h: .Fixed(22.0), gap: 5.0, align: .Center, pad: ui.Insets { left: 7.0, right: 1.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { hover_bg: .Some(ink(v, RAISED_HOVER)), ..quiet_box(v, 6.0) }) }) { mut v =>
+            v.on_click(.Open(d.url.clone()))
+            v.describe(0, helm.deployments.describe(d))
+            glyph(mut v, "i", .Globe, 12.0, BODY)
+            line(mut v, "t", helm.deployments.chip_text(d), sizes[i] - 50.0, SMALL_MEDIUM, ACCENT)
+            v.space()
+            icon_button(mut v, "remove", .Close, "Remove the link ${helm.deployments.chip_text(d)}", Button { help: "Remove this link", help_side: .Above, ..QUIET }, .RemoveDeployment { agent: id.clone(), deployment: d.clone() })
+        }
+    }
+}
+
+fn pulls(mut v: ui.View<helm.Msg>, all: Vec<helm.protocol.PullRequest>, w: f32) {
+    if all.is_empty() { return }
+    let sizes = [text_width(mut v, helm.pulls.short_ref(p), SMALL_MEDIUM) + text_width(mut v, helm.pulls.label(p), SMALL) + 42.0 for p in all]
+    flow(mut v, "pulls", w, 6.0, sizes) { mut v, i =>
+        let p = all[i]
+        v.row(p.url, ui.Box { w: .Hug, h: .Fixed(22.0), gap: 5.0, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { hover_bg: .Some(ink(v, RAISED_HOVER)), ..quiet_box(v, 6.0) }) }) { mut v =>
+            v.on_click(.Open(p.url.clone()))
+            v.describe(0, helm.pulls.describe(p))
+            glyph(mut v, "i", .Branch, 12.0, BODY)
+            let _ = tag(mut v, "n", helm.pulls.short_ref(p), 160.0, SMALL_MEDIUM, ACCENT)
+            small_dot(mut v, "dot", tone(helm.pulls.tone(p.attention)), false)
+            let _ = tag(mut v, "t", helm.pulls.label(p), 200.0, SMALL, BODY)
+        }
+    }
+}
+
+/// It runs on another machine: switch it here, or take it over from one that went quiet.
+fn lease_banner(mut v: ui.View<helm.Msg>, id: str, b: helm.lease.Banner, w: f32) {
+    v.col("lease", ui.Box {}) { mut v =>
+        banner(mut v, INSET, WARN, w, if b.stalled { 184.0 } else { 134.0 }) { mut v, room =>
+            glyph(mut v, "lock", .Lock, 14.0, WARN)
+            v.col("words", ui.Box { w: .Fixed(room), gap: 2.0 }) { mut v =>
+                v.text_box("t", b.text, .Fill, .Hug, txt(mut v, UI, TEXT))
+                if b.error is .Some(why) { small(mut v, "error", why, DANGER) }
+            }
+            v.space()
+            let look = Button { kind: .Outline, disabled: b.disabled }
+            if b.stalled {
+                button(mut v, "wait", "Wait", look.clone(), .Leases(.Acquire { agent: id.clone(), take_over: false }))
+                button(mut v, "take", "Take over", look, .Leases(.Acquire { agent: id.clone(), take_over: true }))
+            } else { button(mut v, "switch", b.button, look, .Leases(.Acquire { agent: id.clone(), take_over: false })) }
+        }
+    }
+}
+
+fn recent(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
+    let .Some(r) = s.recent.by_agent.lookup(id) else { return }
+    let .Some(x) = helm.recent.section(r, s.offset) else { return }
+    section(mut v, "recent", "Recent work") { mut v =>
+        match x {
+            .Recap { foot, .. } => {
+                text(s, mut v, "md", helm.documents.recap(id), w, helm.layout.Look {})
+                if !foot.is_empty() { small(mut v, "foot", foot, MUTED) }
+            }
+            .Note(words) => quiet_words(mut v, "note", words)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- what it waits for
+
+fn agent_need(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, i: helm.protocol.DigestItem, w: f32) {
+    if i.command is .Some(c) { command_card(s, mut v, i.id, id, name, i.id, i.text, c, .None, w); return }
+    let (answered, parked) = (i.answer.is_some(), helm.needs.parked(i))
+    let thread: Option<str> = helm.text.said(i.thread_id)
+    let said: str = if !answered { if parked { helm.needs.parked_label(i, s.now) } else { "" } } else if i.elicitation.is_some() { helm.needs.WAITING_IN_BROWSER } else { "answered: ${helm.text.one_line(helm.needs.answer_text(i), 40)}" }
+    let link = helm.tray.link_icon(s, i.link ?? "")
+    let review: Option<str> = if answered { .None } else { helm.links.review(i.link ?? "") }
+    v.row(i.id, ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 4.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
+        dot(mut v, "dot", if answered { ADD } else if parked { MUTED } else { WARN })
+        let left = w - 12.0 - 14.0 - text_width(mut v, said, SMALL) - 6.0
+        if thread.is_some() { left -= 130.0 }
+        if link.is_some() { left -= 26.0 }
+        if review.is_some() { left -= 66.0 }
+        if !answered { left -= 110.0 }
+        v.text_box("text", i.text, .Fixed(left), .Hug, txt(mut v, UI, if parked { BODY } else { TEXT }))
+        v.on_click(.Needs(.Open { agent: id.clone(), item: i.id.clone() }))
+        v.space()
+        if thread is .Some(t) {
+            v.row("thread", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 2.0), style: v.style(ui.Style { radius: 4.0, hover_bg: .Some(ink(v, LAYER_2)) }) }) { mut v =>
+                v.on_click(.OpenThread(t.clone()))
+                let _ = tag(mut v, "t", s.thread_name(id, t), 116.0, SMALL, BODY)
+                v.describe(0, "Open crew thread $t")
+            }
+        }
+        if link is .Some(x) { icon_button(mut v, "link", tray_glyph(x.glyph), x.label, Button { help: x.help, help_side: .AboveEnd, ..QUIET }, x.msg.clone()) }
+        if review is .Some(t) { button(mut v, "review", "Review", Button { kind: .Outline }, .OpenReview { thread: t, item: .Some(i.id.clone()) }) }
+        if !said.is_empty() { let _ = tag(mut v, "said", said, 260.0, SMALL, if answered { ADD } else { MUTED }) }
+        if !answered {
+            let _ = tag(mut v, "answer", "Answer", 60.0, SMALL_MEDIUM, ACCENT)
+            v.on_click(.Needs(.Open { agent: id.clone(), item: i.id.clone() }))
+            button(mut v, "park", if parked { "Unpark" } else { "Park" }, Button { disabled: !s.connected(), ..QUIET }, .Needs(.Park { agent: id.clone(), item: i.id.clone(), park: !parked }))
+        }
+    }
+}
+
+/// Something in progress: a click opens what it points at.
+fn digest_row(s: helm.App, mut v: ui.View<helm.Msg>, id: str, i: helm.protocol.DigestItem, w: f32) {
+    let target = helm.digest_target(i)
+    let hint: str = match target {
+        .Some(.OpenThread(t)) => s.thread_name(id, t)
+        .Some(.Open(url)) => if helm.links.review(url).is_some() { "review" } else if helm.links.artifact(url).is_some() { "artifact" } else { "${helm.links.host(url)} ↗" }
+        _ => ""
+    }
+    v.row(i.id, ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 3.0), style: v.style(ui.Style { radius: 6.0, hover_bg: if target.is_some() { .Some(ink(v, RAISED_HOVER)) } else { .None } }) }) { mut v =>
+        if target is .Some(msg) { v.on_click(msg.clone()) }
+        dot(mut v, "dot", ACCENT)
+        let end = std.num.min(text_width(mut v, hint, SMALL), 180.0)
+        v.text_box("t", i.text, .Fixed(w - 40.0 - end), .Hug, txt(mut v, UI, TEXT))
+        v.space()
+        if !hint.is_empty() { let _ = tag(mut v, "hint", hint, 180.0, SMALL, BODY) }
+    }
+}
+
+// ---------------------------------------------------------------- its tasks
+
+fn tasks(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
+    let all = s.tasks.of(id)
+    section(mut v, "tasks", helm.tasks.title(all)) { mut v =>
+        if all.is_empty() { quiet_words(mut v, "none", helm.tasks.NO_TASKS) }
+        for g in helm.tasks.groups(all, s.tasks.show_done.contains(id)) {
+            v.col(g.name, ui.Box { gap: 4.0 }) { mut v =>
+                let _ = tag(mut v, "title", g.title, 200.0, SMALL, BODY)
+                for r in g.rows { task_row(s, mut v, id, r, w) }
+                if g.toggle is .Some(t) { button(mut v, "toggle", t, QUIET, .Tasks(.ShowDone(id.clone()))) }
+            }
+        }
+    }
+}
+
+fn task_row(s: helm.App, mut v: ui.View<helm.Msg>, id: str, r: helm.tasks.Row, w: f32) {
+    let t = r.info
+    let words = helm.tasks.row_text(t)
+    let busy = s.tasks.busy.contains(t.task.id)
+    let form = helm.tasks.at(s.tasks.done, t.task.id) && s.tasks.sheet.is_none()
+    let asks = helm.tasks.at(s.tasks.changes, t.task.id)
+    let buttons = helm.tasks.row_buttons(t, busy, form)
+    let inset = 16.0 * std.num.min(r.depth, 3).to_f32()
+    let inner = w - inset
+    let sheet: helm.Msg = .Tasks(.Sheet(helm.tasks.Place { agent_id: id.clone(), task_id: t.task.id.clone() }))
+    v.col(t.task.id, ui.Box { gap: 4.0, pad: ui.Insets { left: inset, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("card", ui.Box { gap: 3.0, pad: ui.Insets.xy(10.0, 6.0), style: v.style(ui.Style { hover_bg: .Some(ink(v, RAISED_HOVER)), ..raised(v, EDGE_SOFT) }) }) { mut v =>
+            v.row("line", ui.Box { h: .Fixed(22.0), gap: 8.0, align: .Center }) { mut v =>
+                dot(mut v, "dot", tone(helm.tasks.phase_tone(t.phase)))
+                let left = inner - 34.0
+                for b in buttons { left -= button_width(mut v, b.label, Button {}) + 8.0 }
+                let phase = helm.tasks.phase_label(t.phase)
+                line(mut v, "title", t.task.title, left - text_width(mut v, phase, SMALL) - 8.0, UI_MEDIUM, if t.phase == "cancelled" { MUTED } else { TEXT })
+                v.on_click(if helm.tasks.started(t) { .OpenThread(t.task.id.clone()) } else { sheet })
+                v.space()
+                let _ = tag(mut v, "phase", phase, 200.0, SMALL, tone(helm.tasks.phase_tone(t.phase)))
+                for b in buttons { task_button(s, mut v, id, t, b, busy) }
+            }
+            v.row("facts", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { left: 15.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                task_chip(s, mut v, id, t.task.id)
+                for n in words.notes { let _ = tag(mut v, "note-$n", n, 200.0, SMALL, MUTED) }
+                if !words.after.is_empty() {
+                    let _ = tag(mut v, "after", "after", 40.0, SMALL, MUTED)
+                    for x in words.after { task_chip(s, mut v, id, x) }
+                }
+                if words.branch is .Some(b) { let _ = tag(mut v, "branch", b, 180.0, CODE_SMALL, MUTED) }
+                if words.dependents is .Some(d) { let _ = tag(mut v, "waits", d, 140.0, SMALL, MUTED) }
+            }
+            if words.line is .Some(l) { v.row("said", ui.Box { pad: ui.Insets { left: 15.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => line(mut v, "t", l, inner - 40.0, SMALL, BODY) } }
+            artifact_chips(s, mut v, "made", [(helm.tasks.artifact_url(a), Option<str>.None) for a in helm.tasks.task_artifacts(s.artifacts.all(), id, t.task.id)], inner - 24.0)
+        }
+        if s.tasks.sheet.is_none() && s.tasks.error_on(t.task.id) is .Some(why) { small(mut v, "error", why, DANGER) }
+        if form { done_form(s, mut v, t, inner) }
+        if asks { changes_form(s, mut v, helm.tasks.Place { agent_id: id.clone(), task_id: t.task.id.clone() }, inner) }
+    }
+}
+
+// ---------------------------------------------------------------- its threads
+
+fn state_ink(state: str) -> Ink { match state { "running" => ACCENT, "needs_input" | "interrupted" => WARN, "paused" => BODY, "error" => DANGER, "idle" => ADD, _ => MUTED } }
+
+fn thread_card(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.protocol.Thread, w: f32) {
+    let on = s.thread is .Some(o) && o.id == t.id
+    let review = t.worktree.is_some() && t.role == "thread" && t.state != "running"
+    let held = t.state == "interrupted" && (t.paused_for_restart.is_some() || t.waiting_for_network.is_some())
+    let sub = ""
+    for x in [t.r#needs.clone(), t.error.clone(), t.last_reply.clone(), t.task.clone()] { if sub.is_empty() { sub = x ?? "" } }
+    let facts = [t.id.clone(), t.model.id.clone()].to_vec()
+    if t.worktree is .Some(tree) { facts.push(tree.branch.clone()) }
+    if t.kind is .Some(kind) { facts.push(kind.clone()) }
+    let inner = w - 26.0
+    let ground = ui.Style { bg: .Some(ink(v, if on { RAISED_HOVER } else { RAISED })), hover_bg: .Some(ink(v, RAISED_HOVER)), ..raised(v, EDGE_SOFT) }
+    v.col(t.id, ui.Box { gap: 3.0, pad: ui.Insets.xy(12.0, 9.0), style: v.style(ground) }) { mut v =>
+        v.on_click(.OpenThread(t.id.clone()))
+        v.describe(0, "Open crew thread ${t.name}")
+        v.row("title", ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
+            dot(mut v, "dot", if held { MUTED } else { state_ink(t.state) })
+            let end = "${t.state_label()} · ${helm.thread.usage_money(t.usage)}"
+            let _ = tag(mut v, "name", t.name, inner - text_width(mut v, end, SMALL) - 130.0, UI_MEDIUM, TEXT)
+            if t.role == "agent" { badge(mut v, "agent", "agent", .Subtle) }
+            if t.state == "paused" { badge(mut v, "paused", "paused", .Subtle) }
+            v.space()
+            let _ = tag(mut v, "end", end, 300.0, SMALL, MUTED)
+        }
+        if !sub.is_empty() { line(mut v, "sub", helm.text.one_line(sub, 200), inner, SMALL, BODY) }
+        v.row("facts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            line(mut v, "t", std.text.join(facts, " · "), inner - (if review { 66.0 } else { 0.0 }), CODE_SMALL, MUTED)
+            v.space()
+            if review { button(mut v, "review", "Review", Button { kind: .Outline }, .OpenReview { thread: t.id.clone(), item: .None }) }
+        }
+    }
+}

@@ -737,6 +737,13 @@ pub fn chip(a: helm.App, url: str, label: Option<str>) -> Chip {
 /// A row shows at most this many thread or artifact chips, then "+2".
 pub const CHIPS: u64 = 3
 
+/// The threads a row has room for, and "+2" for the rest.
+pub fn shown(threads: Vec<str>) -> (Vec<str>, str) {
+    let out = threads.clone()
+    out.truncate(CHIPS)
+    (out, if threads.len() > CHIPS { "+${threads.len() - CHIPS}" } else { "" })
+}
+
 // ---------------------------------------------------------------- a talk as a card, or as one line
 
 /// What a talk's card shows.

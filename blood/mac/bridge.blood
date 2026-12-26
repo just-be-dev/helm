@@ -1,0 +1,76 @@
+/// The Mac's part of the window's loop: `main.blood` calls [Bridge.turn] after each turn, and what happened outside
+/// Blood's own window becomes the app's messages. Off the Mac it does nothing.
+///
+/// - The menu bar: Helm's items (`mac/mac.blood`) run their messages, and those with nothing to do are grey.
+/// - Files dropped on the window go to the composer. A pinch is taken and dropped: zooming diagrams isn't drawn yet.
+/// - Whether Helm is the app in front, which decides what makes a sound and what notifies (`Msg.Focused`).
+/// - A click on a banner opens what it told of (`Msg.Banner`).
+/// - Reduce Motion, and "Play user interface sound effects", as they are switched.
+namespace helm.mac
+
+pub struct Bridge {
+    /// Its items and drops are at the window.
+    hooked: bool = false
+    /// Whether each of [ITEMS] can be chosen, as the menu bar shows it.
+    shown: Vec<bool> = []
+    still: bool = false
+}
+
+pub fn Bridge.new() -> Bridge { Bridge {} }
+
+/// The terminal Run opens, for the UI. `root`: the folder with `sample/`.
+pub fn terminal(root: str) -> str needs { System, std.sys.Env } {
+    helm.run.terminal_name(helm.run.opener(std.sys.Env.var("HELM_TERMINAL") ?? ""), System.app_for("$root/sample/tryout.command"))
+}
+
+/// After each turn of the loop. True when something happened, so the window draws again.
+pub fn Bridge.turn<W: std.Copy + std.Eq + std.Storable>(mut b: Bridge, mut r: ui.app.Runner<W, helm.Msg>, win: W, title: str, mut a: helm.App, now: i64) -> bool needs { Window, System, ui.desktop.Host } {
+    b.show_items(title, a)
+    if System.reduce_motion() != b.still {
+        b.still = !b.still
+        helm.view.prefer(mut r, win, if b.still { .Reduced } else { .Full })
+    }
+    a.sounds.allowed = System.ui_sounds()
+    let heard = b.heard(a)
+    let some = !heard.is_empty()
+    for m in move heard { helm.update(mut a, m, now) }
+    some
+}
+
+/// Puts the items in the menu bar once the window is there, and greys out what has nothing to do.
+fn Bridge.show_items(mut b: Bridge, title: str, a: helm.App) needs { Window } {
+    if !b.hooked { b.hooked = Window.hook(title) }
+    if !b.hooked { return }
+    for n in 0..ITEMS.len() {
+        let on = offers(a, ITEMS[n].command)
+        if n < b.shown.len() && b.shown[n] == on { continue }
+        Window.enable(ITEMS[n].command, on)
+        if n < b.shown.len() { b.shown[n] = on } else { b.shown.push(on) }
+    }
+}
+
+/// What happened since the last turn, as messages.
+fn Bridge.heard(b: Bridge, a: helm.App) -> Vec<helm.Msg> needs { Window, System, ui.desktop.Host } {
+    let out: Vec<helm.Msg> = []
+    let active = System.active()
+    if active != a.focused { out.push(.Focused(active)) }
+    while clicked() is .Some(target) { out.push(.Banner(target)) }
+    while Window.next() is .Some(e) {
+        match e {
+            .Menu(command) => out.push(.Menu(command))
+            .Drop { paths, .. } => out.push(.Composer(.Drop(paths.clone())))
+            .Pinch(_) => {}
+        }
+    }
+    out
+}
+
+/// Whether a menu item has something to do now. Find and Annotate UI have no views in this app yet.
+pub fn offers(a: helm.App, command: Command) -> bool {
+    match command {
+        .Reload => true
+        .Expand => a.artifacts.panel.is_some() || a.thread.is_some() || a.review.is_some()
+        .Comment => a.quote.offers()
+        .Annotate | .Find | .FindNext | .FindPrevious => false
+    }
+}

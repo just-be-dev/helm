@@ -1,0 +1,239 @@
+/// The needs-you visitor (design "The agent walks onto the screen", v2): while Helm is not in front, an agent whose
+/// needs-you item is new walks in from the right edge of the screen, sits near the bottom-right corner and idles
+/// (`avatar/walk.blood`) until the item is answered, parked or dismissed, then stands and walks off.
+///
+/// - **Who**: `lineup.blood`.
+/// - **Where and when** (here): each character has a small window of its own, so nothing covers other apps' clicks. It
+///   moves along the bottom of the work area (above the Dock), and grows for the bubble while the pointer is on it.
+///   With nobody here there is no window and no timer.
+/// - **What**: `view/visitor.blood`.
+///
+/// With Reduce Motion it fades in place instead of walking. The Mac's Focus is not read: that needs a permission.
+///
+/// Ported from `app/src/visitor.rs` and `visitor/stage.rs`, whose windows were strips to walk in; here the window
+/// itself walks. The display is the one Helm's window is on: Blood names no other.
+namespace helm.visitor.stage
+
+/// Points per sprite pixel: a 72-point character.
+pub const P: f32 = 4.0
+pub const SPRITE_W: f32 = 64.0
+pub const SPRITE_H: f32 = 72.0
+/// The hover bubble above a sitting character.
+pub const BUBBLE_W: f32 = 260.0
+pub const BUBBLE_H: f32 = 104.0
+pub const PILL_W: f32 = 44.0
+pub const PILL_H: f32 = 28.0
+/// Walking speed, points per second, and the walk cycle's step rate.
+const SPEED: f64 = 150.0
+const STEP_FPS: f64 = 8.0
+/// The time between a walk's or a fade's frames, and the fade that replaces the walk (ms).
+const FRAME: i64 = 33
+const FADE: i64 = 300
+/// From the work area's right edge to the first character, and between characters.
+const MARGIN: f32 = 12.0
+const GAP: f32 = 4.0
+
+/// The app's windows.
+@derive(Copy, Eq, Show) pub enum Win { Main, Visitor(u64), Pill }
+
+/// A place on the screen, in points. As AppKit has it, `y` counts up, to the bottom edge.
+@derive(Copy, Eq, Show) pub struct Area { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+fn Area.right(a: Area) -> f32 { a.x + a.w }
+
+/// The left edge of slot `i` (0 is nearest the corner).
+fn Area.slot_x(a: Area, i: u64) -> f32 { a.right() - MARGIN - (i.to_f32() + 1.0) * SPRITE_W - i.to_f32() * GAP }
+
+/// The window of a character at `x`; with room for the bubble above it, it grows up and left.
+fn Area.at(a: Area, x: f32, bubble: bool) -> Area {
+    if bubble { Area { x: x + SPRITE_W - BUBBLE_W, y: a.y, w: BUBBLE_W, h: SPRITE_H + BUBBLE_H } } else { Area { x, y: a.y, w: SPRITE_W, h: SPRITE_H } }
+}
+
+/// The +N pill, left of the last slot.
+fn Area.pill(a: Area) -> Area { Area { x: a.slot_x(helm.visitor.lineup.SLOTS - 1) - GAP - PILL_W, y: a.y + 8.0, w: PILL_W, h: PILL_H } }
+
+@derive(Copy, Eq, Show) pub enum Doing { Coming, Sitting, Leaving }
+
+pub struct Visitor {
+    /// Its window.
+    pub id: u64
+    pub need: helm.visitor.lineup.Need
+    slot: u64
+    pub doing: Doing
+    /// When it began that, and where it set out from.
+    since: i64
+    from: f32
+    /// The pointer is on it, or on its bubble.
+    pub over: bool = false
+}
+
+fn Visitor.begin(mut v: Visitor, doing: Doing, from: f32, now: i64) {
+    v.doing = doing
+    v.from = from
+    v.since = now
+    v.over = false
+}
+
+pub struct Stage {
+    /// The work area; none while nobody asked for it, so where there is no Mac nobody comes.
+    pub area: Option<Area> = .None
+    /// Reduce Motion.
+    pub still: bool = false
+    pub here: Vec<Visitor> = []
+    /// Characters behind the pill.
+    pub more: u64 = 0
+    /// A click wants Helm in front.
+    pub front: bool = false
+    next_id: u64 = 1
+}
+
+@derive(Eq, Show) pub enum Msg {
+    /// The next frame.
+    Step
+    /// The pointer is on a character, or left it; by its key (`lineup.key`).
+    Over { key: str, over: bool }
+    /// A click on it or its bubble: Helm comes to the front on its item. It stays until the item is answered, so the
+    /// click cannot lose the reminder.
+    Open(str)
+    /// The pill: the oldest of those behind it.
+    OpenMore
+    /// × or a right click: it walks off and does not come back for this item.
+    Dismiss(str)
+}
+
+/// The item a message is about to open.
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Step => {}
+        .Over { key, over } => for v in mut a.stage.here { if v.doing == .Sitting && v.need.key() == key { v.over = over } }
+        .Open(key) => open(mut a, a.visitors.find(key))
+        .OpenMore => open(mut a, a.visitors.shown().oldest_more)
+        .Dismiss(key) => a.visitors.dismiss(key)
+    }
+}
+
+fn open(mut a: helm.App, need: Option<helm.visitor.lineup.Need>) {
+    let Option.Some(n) = need else { return }
+    a.stage.front = true
+    helm.update(mut a, .Banner(.Need { agent: n.agent_id.clone(), item: n.item_id.clone() }), a.now)
+}
+
+/// Who should be here now: newcomers set out, those whose item is done leave, the others close up to the corner.
+/// True when anything began or ended.
+pub fn Stage.sync(mut s: Stage, shown: helm.visitor.lineup.Shown, now: i64) -> bool {
+    let Option.Some(area) = s.area else { return false }
+    let changed = s.more != shown.more
+    s.more = shown.more
+    let still = s.still
+    for i in 0..s.here.len() {
+        let (x, done) = (s.x(s.here[i], now), s.done(s.here[i], now))
+        if s.here[i].doing == .Coming && done { s.here[i].begin(.Sitting, x, now); changed = true }
+        if s.here[i].doing == .Leaving { continue }
+        let key = s.here[i].need.key()
+        let slot = shown.slots.find_index { n => n.key() == key }
+        if slot is .Some(to) {
+            s.here[i].need = shown.slots[to].clone()
+            if to != s.here[i].slot {
+                s.here[i].slot = to
+                s.here[i].begin(if still { .Sitting } else { .Coming }, x, now)
+                changed = true
+            }
+        } else {
+            s.here[i].begin(.Leaving, x, now)
+            changed = true
+        }
+    }
+    let gone = [v.id for v in s.here if v.doing == .Leaving && s.done(v, now)]
+    if !gone.is_empty() { changed = true }
+    s.here.retain { v => !gone.contains(v.id) }
+    for i in 0..shown.slots.len() {
+        let n = shown.slots[i]
+        if s.here.any({ v => v.doing != .Leaving && v.need.key() == n.key() }) { continue }
+        s.here.push(Visitor { id: s.next_id, need: n.clone(), slot: i, doing: .Coming, since: now, from: area.right() })
+        s.next_id += 1
+        changed = true
+    }
+    changed
+}
+
+/// How far a walk, or a fade, is: 0 to 1.
+fn Stage.progress(s: Stage, v: Visitor, now: i64) -> f64 {
+    let ms = if s.still { FADE.to_f64() } else { std.num.max((s.target(v) - v.from).abs().to_f64() / SPEED * 1000.0, 50.0) }
+    std.num.clamp((now - v.since).to_f64() / ms, 0.0, 1.0)
+}
+
+fn Stage.done(s: Stage, v: Visitor, now: i64) -> bool { v.doing != .Sitting && s.progress(v, now) >= 1.0 }
+
+/// Where it goes: its slot, or off the screen.
+fn Stage.target(s: Stage, v: Visitor) -> f32 {
+    let Option.Some(a) = s.area else { return 0.0 }
+    if v.doing == .Leaving && !s.still { a.right() } else { a.slot_x(v.slot) }
+}
+
+fn Stage.x(s: Stage, v: Visitor, now: i64) -> f32 {
+    let to = s.target(v)
+    if v.doing == .Sitting || s.still { to } else { v.from + (to - v.from) * s.progress(v, now).to_f32() }
+}
+
+/// Its window now.
+pub fn Stage.place(s: Stage, v: Visitor, now: i64) -> Area { (s.area ?? Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }).at(s.x(v, now), v.over) }
+
+pub fn Stage.pill(s: Stage) -> Option<Area> { if s.more > 0 { .Some(s.area?.pill()) } else { .None } }
+
+/// 1, but while it fades.
+pub fn Stage.opacity(s: Stage, v: Visitor, now: i64) -> f32 {
+    if !s.still || v.doing == .Sitting { return 1.0 }
+    let p = s.progress(v, now).to_f32()
+    if v.doing == .Coming { p } else { 1.0 - p }
+}
+
+/// How it sits at a time: the idle's intro once, then its loop.
+fn sits(idle: helm.avatar.walk.Idle, ms: i64) -> helm.avatar.walk.Sit {
+    let step = std.num.max((ms.to_f64() / 1000.0 * idle.fps).to_i64(), 0).to_u64()
+    let n = idle.intro.len()
+    idle.frames[if step < n { idle.intro[step] } else { idle.steps[(step - n) % idle.steps.len()] }]
+}
+
+/// What it looks like now.
+pub fn Stage.pixels(s: Stage, v: Visitor, now: i64) -> helm.avatar.walk.Pixels {
+    let spec = helm.avatar.Spec.worn(v.need.agent, v.need.avatar)
+    // Facing front both ways (mirrored, what it carries would change hands).
+    if v.doing != .Sitting && !s.still {
+        let step = ((now - v.since).to_f64() / 1000.0 * STEP_FPS).to_u64()
+        return helm.avatar.walk.walk({ pose, low => helm.avatar.sprite.sprite(spec.name, spec.seed, spec.traits, pose, low) }, step)
+    }
+    let idle = helm.avatar.walk.idle("")
+    helm.avatar.walk.sit({ pose, low => helm.avatar.sprite.sprite(spec.name, spec.seed, spec.traits, pose, low) }, if s.still { idle.frames[0] } else { sits(idle, now - v.since) })
+}
+
+/// How long until something here looks different (ms); none while nobody moves.
+pub fn Stage.next(s: Stage, now: i64) -> Option<i64> {
+    if s.here.any({ v => v.doing != .Sitting }) { return .Some(FRAME) }
+    let idle = helm.avatar.walk.idle("")
+    if s.still || s.here.is_empty() || idle.steps.len() < 2 { return .None }
+    let step = (1000.0 / idle.fps).to_i64()
+    let soonest = step * idle.steps.len().to_i64()
+    for v in s.here {
+        let ms = now - v.since
+        let wait = step - ms % step
+        while wait < soonest && sits(idle, ms + wait) == sits(idle, ms) { wait += step }
+        soonest = std.num.min(soonest, wait)
+    }
+    .Some(std.num.max(soonest, 1))
+}
+
+/// `HELM_APP_VISITORS_DEMO=<n>`, to try it by hand without agents: `n` made-up agents need the user, whether or not
+/// Helm is in front, and helmd's own are left out.
+pub fn demo(mut a: helm.App, n: u64) {
+    let names = ["warp", "scout", "bark", "nova", "bolt", "helm"]
+    let texts = [
+        "Merge the overlay spike into main? CI is green and the review guide is up.", "Which display should the visitors use when the laptop lid is closed?"
+        "Approve: npm publish --tag next", "Pick a name for the new agent.", "The deploy needs a 2FA code.", "Review ready: needs-you visitor v1"
+    ]
+    let needs: Vec<helm.visitor.lineup.Need> = []
+    for i in 0..n { needs.push(helm.visitor.lineup.Need { agent_id: names[i % 6].clone(), item_id: "demo-$i", agent: names[i % 6].clone(), text: texts[i % 6].clone() }) }
+    a.visitors.status([], [], 0)
+    a.visitors.status(needs, [], 0)
+    let _ = a.visitors.admit(false, helm.visitor.lineup.DEBOUNCE_MS)
+    a.visitors.demo = true
+}

@@ -43,21 +43,22 @@ test "the app connects, reads, and follows what helmd says" {
         let paths = helm.client.Paths { socket: dir.join("s")?, stopped: dir.join("stopped")?, pid: dir.join("pid")?, restore: dir.join("restore.json")?, acked: dir.join("acked.json")?, ..helm.client.Paths.from_env() }
         let listener = std.sys.Unix.listen(paths.socket, 4)?
         defer std.sys.Net.close_quiet(move listener)
-        let wire = helm.client.Wire.open()?
-        defer helm.client.Wire.close(move wire)
+        let wires = helm.desk.Wires.open()?
+        defer helm.desk.Wires.close(move wires)
         let none = helm.client.Launcher.new("false")
+        let at = helm.work.Setting.from_env()
         let desk = helm.desk.Desk.new(paths)
         let app = helm.App.new()
         app.now = helm.time.now_ms()
         desk.restore(mut app)
         scope {
             let server = fork { helmd(listener)? }
-            let run = fork { wire.run(paths, none) }
+            let run = fork { wires.run(paths, none, at, "false") }
             defer run.cancel()
             defer server.cancel()
             let window: Vec<helm.desk.Ask> = []
             for _i in 0..2000 {
-                let _ = desk.settle(mut app, wire, mut window)
+                let _ = desk.settle(mut app, wires, mut window)
                 if app.session.stream.is_some() && !app.digests.is_empty() && app.history.is_some() { break }
                 std.sys.Clock.sleep(std.time.millis(5))
             }
@@ -67,7 +68,7 @@ test "the app connects, reads, and follows what helmd says" {
             assert window.contains(.ScrollToEnd(.Feed))
             // What it queued for itself: the acknowledged talks are kept, and come back on the next start.
             helm.update(mut app, .Feed(.Acknowledge("a")), app.now)
-            let _ = desk.settle(mut app, wire, mut window)
+            let _ = desk.settle(mut app, wires, mut window)
         }
         let again = helm.App.new()
         desk.restore(mut again)

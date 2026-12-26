@@ -1,0 +1,33 @@
+/// Commenting on a selected passage (`helm.quote`): the button at the end of the selection, and the note box.
+namespace helm.view
+
+const NOTE_W: f32 = 320.0
+
+fn quote(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let at = s.selection.at
+    if s.quote.note is .Some(n) {
+        popover(mut v, "quote", at, NOTE_W, 130.0, "Comment on the selected text", .Quote(.Close)) { mut v, _room =>
+            v.col("in", ui.Box { gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
+                v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    let thread: Option<str> = if s.thread is .Some(t) && t.read is .Some(r) { .Some(r.thread.name.clone()) } else { .None }
+                    let x = tag(mut v, "who", helm.quote.heading(n.to, thread), 140.0, SMALL_MEDIUM, TEXT)
+                    line(mut v, "passage", "“${helm.text.one_line(n.text, 80)}”", NOTE_W - x - 30.0, SMALL, BODY)
+                }
+                area(s, mut v, .Note, AreaLook { label: "Comment on the selected text", hint: "What about it?", w: NOTE_W - 22.0, min: 2, max: 6, send: .Return })
+                v.row("foot", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    let _ = tag(mut v, "keys", "↩ add to message · Esc", 200.0, SMALL, MUTED)
+                    v.space()
+                    button(mut v, "add", "Add", Button { kind: .Submit, disabled: s.window.note.trim().is_empty() }, .Quote(.Add(s.window.note.clone())))
+                }
+            }
+        }
+        return
+    }
+    if !s.quote.offers() || at == ui.Rect.zero() { return }
+    let vp = v.vp()
+    let (x, y) = (std.num.clamp(at.right() - 40.0, 8.0, vp.w - 96.0), at.bottom() + 4.0)
+    if y > vp.h - 30.0 { return }
+    v.col("comment", ui.Box { w: .Fixed(x + 80.0), h: .Fixed(y + 20.0), pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        button(mut v, "start", "Comment", Button { kind: .Submit, help: "Comment on the selected text (⌥⌘M)" }, .Quote(.Start))
+    }
+}

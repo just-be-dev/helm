@@ -3,7 +3,7 @@
 /// on demand starts with a placeholder purpose ("Created on demand …"); the pane shows it muted with a
 /// "Set a purpose" hint so the user knows to fill it in.
 ///
-/// Ported from `app/src/purpose.rs`: the block and its editor are still to be drawn.
+/// Ported from `app/src/purpose.rs`; `view/agent.blood` draws it.
 namespace helm.purpose
 
 /// How the placeholder purpose of an agent created on demand starts (`autoAgentPurpose`).

@@ -76,14 +76,14 @@ test "a HEIC photo converts to a scaled JPEG" {
         let sips = std.sys.command("sips")
         for a in ["-s", "format", "heic", jpg.clone(), "--out", heic.clone()] { std.sys.arg(mut sips, a) }
         let _ = std.sys.Process.run(sips)?
-        let .Ok(converted) = helm.attach.convert_heic(heic) else { assert false; return }
+        let .Ok(converted) = helm.attach.convert_heic(heic, std.sys.temp_dir()) else { assert false; return }
         let p = helm.image_load.decode(converted, 8192)?
         assert p.w == 2048 && p.h is 682 | 683
         let all = helm.attach.Attachments {}
         assert all.add(helm.attach.converted_name(heic), converted)
         // Not an image: the error, not a silent drop.
         std.sys.Fs.write(bad, std.bytes.of_str("nope"))?
-        assert helm.attach.convert_heic(bad) is .Err(e) && e.starts_with("Could not convert bad.heic")
+        assert helm.attach.convert_heic(bad, std.sys.temp_dir()) is .Err(e) && e.starts_with("Could not convert bad.heic")
     }
 }
 

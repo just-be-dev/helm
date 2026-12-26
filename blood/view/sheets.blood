@@ -1,0 +1,233 @@
+/// The dialogs: what Admiral asks, a needs-you item's answer, a task, and the ones that ask before ending something.
+/// One shows at a time, the first of `sheets` that is open.
+namespace helm.view
+
+const QUIET: Button = Button { kind: .GhostMuted }
+
+fn sheets(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let asked = s.session.host.dialogs.filter { d => d.method != "select" }
+    if asked.get_cloned(0) is .Some(d) { question(s, mut v, d); return }
+    if s.cancel_plan is .Some(c) { cancel_plan(s, mut v, c); return }
+    if s.archive.confirm is .Some(c) { archive(s, mut v, c); return }
+    if s.need is .Some(p) && !p.quiet { need(s, mut v, p); return }
+    if s.tasks.sheet is .Some(place) { task(s, mut v, place) }
+}
+
+/// The buttons at the foot of a dialog.
+fn actions(mut v: ui.View<helm.Msg>, body: |mut ui.View<helm.Msg>| -> ()) { v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v => body(mut v) } }
+
+/// A few lines of small words.
+fn small(mut v: ui.View<helm.Msg>, key: str, text: str, role: Ink) { v.text_box(key, text, .Fill, .Hug, txt(mut v, Type { lh: 16.0, ..SMALL }, role)) }
+
+fn area(s: helm.App, mut v: ui.View<helm.Msg>, f: helm.Field, look: AreaLook) { text_area(mut v, "text", s.window.area(f), look, |move m| .Window(.Area { field: f, msg: m })) }
+
+/// A dialog Admiral opened: yes or no, or a text.
+fn question(s: helm.App, mut v: ui.View<helm.Msg>, d: helm.protocol.DispatchDialog) {
+    let id = d.id.clone()
+    dialog(mut v, "dialog", d.title, d.message ?? "", 420.0, .Session(.Answer { dialog: id.clone(), value: .None })) { mut v =>
+        if d.method == "confirm" {
+            actions(mut v) { mut v =>
+                v.space()
+                button(mut v, "no", "Cancel", Button { kind: .Ghost, size: .Regular }, .Session(.Confirm { dialog: id.clone(), yes: false }))
+                button(mut v, "yes", "Confirm", Button { kind: .Contrast, size: .Regular }, .Session(.Confirm { dialog: id.clone(), yes: true }))
+            }
+            return
+        }
+        let long = d.method == "editor"
+        area(s, mut v, .Dialog, AreaLook { label: d.title.clone(), hint: d.placeholder.clone() ?? "", w: 388.0, min: if long { 3 } else { 1 }, max: if long { 12 } else { 4 }, send: if long { .CmdReturn } else { .Return } })
+        actions(mut v) { mut v =>
+            v.space()
+            button(mut v, "ok", "OK", Button { kind: .Contrast, size: .Regular }, .Session(.Answer { dialog: id.clone(), value: .Some(s.session.dialog_text.clone()) }))
+        }
+    }
+}
+
+const NEED_W: f32 = 520.0
+
+/// A needs-you item: its question in full, its options, and the user's own words.
+fn need(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel) {
+    let name = s.agent_name(p.agent_id)
+    let .Some(item) = s.need_item(p.agent_id, p.item_id) else {
+        dialog(mut v, "need", "Resolved", "The captain resolved this item meanwhile.", 440.0, .Needs(.Close)) { mut _v => }
+        return
+    }
+    let ago = helm.time.elapsed(item.asked_at, s.now)
+    let about = "${item.id}${if ago.is_empty() { "" } else if ago == "now" { " · asked just now" } else { " · asked $ago ago" }}"
+    let row = helm.tray.item_row(s, helm.needs.Need { agent_id: p.agent_id.clone(), agent_name: name.clone(), item: item.clone() })
+    let home: helm.Msg = .GoTo { agent: p.agent_id.clone(), thread: .None }
+    if item.command is .Some(c) {
+        dialog(mut v, "need", "⚑ $name proposes a command", about, 560.0, .Needs(.Close)) { mut v =>
+            v.text_box("ask", item.text, .Fill, .Hug, txt(mut v, UI_MEDIUM, TEXT))
+            v.col("command", ui.Box { pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)) }) }) { mut v => v.text_box("t", c.command, .Fill, .Hug, txt(mut v, CODE, TEXT)) }
+            if row.error is .Some(why) { small(mut v, "error", why, DANGER) }
+            actions(mut v) { mut v =>
+                button(mut v, "agent", "Go to $name", QUIET, home.clone())
+                v.space()
+                for i in 0..row.buttons.len() { tray_button(mut v, "b$i", row.buttons[i]) }
+            }
+        }
+        return
+    }
+    dialog(mut v, "need", "⚑ $name needs you", about, NEED_W, .Needs(.Close)) { mut v =>
+        let w = NEED_W - 32.0
+        v.text_box("ask", item.text, .Fill, .Hug, txt(mut v, PROSE_MEDIUM, STRONG))
+        if !(item.context ?? "").trim().is_empty() { text(s, mut v, "context", helm.documents.NEED, w, helm.layout.COMPACT) }
+        let refs: Vec<str> = []
+        if item.thread_id is .Some(t) { refs.push("crew thread $t") }
+        if helm.text.said(item.link) is .Some(l) { refs.push(l) }
+        if !refs.is_empty() { v.text_box("refs", std.text.join(refs, " · "), .Fill, .Hug, txt(mut v, Type { lh: 16.0, ..CODE_SMALL }, MUTED)) }
+        if item.answer.is_some() {
+            let said = helm.needs.answer_text(item)
+            let then = if item.elicitation.is_some() { "Opened the link; ${helm.needs.WAITING_IN_BROWSER}" } else { "Waiting for $name to resolve it" }
+            small(mut v, "answered", "You answered: ${said.strip_suffix(".") catch { NotFound { .. } => said }}. $then; you can answer again.", ADD)
+        }
+        for i in 0..item.options.len() { option_row(mut v, i, item.options[i], p.option == .Some(item.options[i].label.clone()), w) }
+        if helm.needs.allows_text(item) {
+            area(s, mut v, .Need, AreaLook { label: "Answer", hint: if item.options.is_empty() { "Your answer" } else { "Add a note, or answer in your own words" }, w, min: 2, max: 8, send: .Return })
+        }
+        if p.error is .Some(why) { small(mut v, "error", why, DANGER) }
+        actions(mut v) { mut v =>
+            button(mut v, "agent", "Go to $name", QUIET, home.clone())
+            if helm.links.review(item.link ?? "") is .Some(thread) { button(mut v, "review", "Review", Button { kind: .Outline }, .OpenReview { thread, item: .Some(item.id.clone()) }) }
+            if item.source is .Some(source) { button(mut v, "source", "Open conversation", Button { help: "The captain's conversation, at the turn that asked this", help_side: .Above, icon: .Some(.Open), ..QUIET }, .Needs(.Source { agent: p.agent_id.clone(), source: source.clone() })) }
+            if item.thread_id is .Some(t) && !(item.source is .Some(from) && from.thread_id == t) { button(mut v, "crew", "Open crew", QUIET, .GoTo { agent: p.agent_id.clone(), thread: .Some(t.clone()) }) }
+            v.space()
+            button(mut v, "send", if p.sending { "Sending…" } else { "Send answer" }, Button { kind: .Submit, disabled: !p.ready(item) || !s.connected() }, .Needs(.Send))
+        }
+    }
+}
+
+/// One option: a radio mark, its words, and what it means.
+fn option_row(mut v: ui.View<helm.Msg>, i: u64, o: helm.protocol.NeedsYouOption, on: bool, w: f32) {
+    let ground = ui.Style { radius: 8.0, border_w: 1.0, border: .Some(ink(v, if on { ACCENT } else { EDGE_SOFT })), bg: .Some(ink(v, if on { RAISED_HOVER } else { RAISED })), hover_bg: .Some(ink(v, RAISED_HOVER)) }
+    v.row_at("option", i, ui.Box { gap: 10.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ground) }) { mut v =>
+        v.on_click(.Needs(.Pick(o.label.clone())))
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), "Pick ${o.label}")
+        let _ = tag(mut v, "mark", if on { "●" } else { "○" }, 16.0, UI, if on { ACCENT } else { MUTED })
+        v.col("words", ui.Box { w: .Fixed(w - 50.0), gap: 2.0 }) { mut v =>
+            v.row("label", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let room = w - 60.0 - (if o.recommended { 100.0 } else { 0.0 })
+                v.text_box("t", o.label, .Fixed(std.num.min(text_width(mut v, o.label, UI_MEDIUM), room)), .Hug, txt(mut v, UI_MEDIUM, TEXT))
+                if o.recommended { badge(mut v, "recommended", "Recommended", .Accent) }
+            }
+            if o.description is .Some(d) { small(mut v, "about", d, BODY) }
+        }
+    }
+}
+
+const TASK_W: f32 = 560.0
+
+fn task(s: helm.App, mut v: ui.View<helm.Msg>, place: helm.tasks.Place) {
+    let agent = place.agent_id.clone()
+    let .Some(t) = s.tasks.find(agent, place.task_id) else {
+        dialog(mut v, "task", place.task_id, helm.tasks.SHEET_GONE, 440.0, .Tasks(.CloseSheet)) { mut _v => }
+        return
+    }
+    let words = helm.tasks.sheet_text(t)
+    let w = TASK_W - 32.0
+    dialog(mut v, "task", words.heading, words.facts, TASK_W, .Tasks(.CloseSheet)) { mut v =>
+        if words.title is .Some(whole) { v.text_box("whole", whole, .Fill, .Hug, txt(mut v, PROSE_MEDIUM, STRONG)) }
+        if !t.task.brief.trim().is_empty() {
+            v.scroll("brief", ui.Box { h: .Hug, max_h: 320.0, pad: ui.Insets.all(10.0), style: v.style(raised(v, EDGE_SOFT)) }) { mut v => text(s, mut v, "t", helm.documents.BRIEF, w - 22.0, helm.layout.COMPACT) }
+        }
+        for l in words.links {
+            let sizes = [text_width(mut v, id, CODE_SMALL_MEDIUM) + 12.0 for id in l.1]
+            v.row(l.0, ui.Box { gap: 6.0 }) { mut v =>
+                let x = tag(mut v, "t", l.0, 100.0, SMALL, MUTED)
+                flow(mut v, "ids", w - x - 6.0, 6.0, sizes) { mut v, i => task_chip(s, mut v, agent, l.1[i]) }
+            }
+        }
+        if words.outcome.is_some() { text(s, mut v, "outcome", helm.documents.OUTCOME, w, helm.layout.COMPACT) }
+        if words.waiting is .Some(why) { small(mut v, "waiting", why, BODY) }
+        if s.tasks.error_on(place.task_id) is .Some(why) { small(mut v, "error", why, DANGER) }
+        let busy = s.tasks.busy.contains(place.task_id)
+        let form = helm.tasks.at(s.tasks.done, place.task_id)
+        if form { done_form(s, mut v, t, w) }
+        actions(mut v) { mut v =>
+            let gone = false
+            for b in helm.tasks.sheet_buttons(t, busy, form, s.tasks.confirm_cancel) {
+                if !gone && !(b.action is .Open | .Cancel) { v.space(); gone = true }
+                task_button(s, mut v, agent, t, b, busy)
+            }
+        }
+    }
+}
+
+fn look(l: helm.tasks.Look) -> ButtonKind { match l { .Main => .Submit, .Plain => .Outline, .Bare => .Ghost, .Quiet => .GhostMuted, .Danger => .Danger } }
+
+fn task_button(s: helm.App, mut v: ui.View<helm.Msg>, agent: str, t: helm.protocol.TaskInfo, b: helm.tasks.Button, busy: bool) {
+    let here = helm.tasks.Place { agent_id: agent.clone(), task_id: t.task.id.clone() }
+    let msg: helm.tasks.Msg = match b.action {
+        .Done => .Done(here)
+        .Changes => .Changes(here)
+        .Cancel if !s.tasks.confirm_cancel => .ConfirmCancel(true)
+        _ => .Act { agent: agent.clone(), task: t.task.id.clone(), action: b.action }
+    }
+    button(mut v, b.label, b.label, Button { kind: look(b.look), disabled: b.action != .Open && (busy || !s.connected()), help: b.help.clone(), help_side: .AboveEnd }, .Tasks(msg))
+}
+
+/// "Mark done": what came of it, and the button that says so.
+fn done_form(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.protocol.TaskInfo, w: f32) {
+    let busy = s.tasks.busy.contains(t.task.id)
+    let off = busy || !s.connected()
+    v.col("form", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { radius: 8.0, border: .Some(ink(v, EDGE_SOFT)), border_w: 1.0 }) }) { mut v =>
+        area(s, mut v, .Outcome, AreaLook { label: "Outcome of ${t.task.id}", hint: helm.tasks.OUTCOME_PLACEHOLDER, w: w - 22.0, max: 3, pad: 5.25, send: .Return, disabled: off })
+        if t.phase == "running" { small(mut v, "running", helm.tasks.STILL_RUNNING, WARN) }
+        actions(mut v) { mut v =>
+            v.space()
+            button(mut v, "cancel", "Cancel", QUIET, .Tasks(.CloseDone))
+            let b = helm.tasks.done_button(t, busy)
+            button(mut v, "done", b.label, Button { kind: look(b.look), disabled: off, help: b.help, help_side: .AboveEnd }, .Tasks(.Act { agent: t.task.agent_id.clone(), task: t.task.id.clone(), action: .Done }))
+        }
+    }
+}
+
+/// "Request changes…": what to change.
+fn changes_form(s: helm.App, mut v: ui.View<helm.Msg>, place: helm.tasks.Place, w: f32) {
+    let busy = s.tasks.busy.contains(place.task_id)
+    v.col("form", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { radius: 8.0, border: .Some(ink(v, EDGE_SOFT)), border_w: 1.0 }) }) { mut v =>
+        area(s, mut v, .Changes, AreaLook { label: "Changes to ${place.task_id}", hint: helm.tasks.CHANGES_PLACEHOLDER, w: w - 22.0, min: 2, max: 6, send: .CmdReturn, disabled: busy || !s.connected() })
+        actions(mut v) { mut v =>
+            v.space()
+            button(mut v, "cancel", "Cancel", QUIET, .Tasks(.CloseChanges))
+            button(mut v, "send", if busy { "Sending…" } else { "Send" }, Button { kind: .Submit, disabled: busy || !s.connected() || s.tasks.changes_text.trim().is_empty() }, .Tasks(.Act { agent: place.agent_id.clone(), task: place.task_id.clone(), action: .Changes }))
+        }
+    }
+}
+
+/// A task's id: its sheet opens on a click.
+fn task_chip(s: helm.App, mut v: ui.View<helm.Msg>, agent: str, id: str) {
+    v.stack(id, ui.Box { w: .Hug, h: .Fixed(18.0) }) { mut v =>
+        v.row("chip", ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(quiet_box(v, 4.0)) }) { mut v =>
+            v.on_click(.Tasks(.Sheet(helm.tasks.Place { agent_id: agent.clone(), task_id: id.clone() })))
+            let _ = tag(mut v, "id", id, 120.0, CODE_SMALL_MEDIUM, BODY)
+            v.describe(0, helm.tasks.chip_help(id, s.tasks.find(agent, id)))
+        }
+    }
+}
+
+fn cancel_plan(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.decide.CancelPlan) {
+    let title = if c.title.is_empty() { "Cancel this plan?" } else { "Cancel the plan in “${c.title}”?" }
+    dialog(mut v, "plan", helm.text.one_line(title, 60), "", 480.0, .CancelPlan(.Close)) { mut v =>
+        small(mut v, "about", "Its open decisions are cancelled and their unsent picks discarded. The agent that published it is told once not to act on them. You can reopen the plan from the document.", BODY)
+        area(s, mut v, .Reason, AreaLook { label: "Reason (optional)", hint: "Why, for the captain (⌘↩ to cancel the plan)", w: 448.0, min: 2, max: 6, send: .CmdReturn, disabled: c.sending })
+        if c.error is .Some(why) { small(mut v, "error", why, DANGER) }
+        actions(mut v) { mut v =>
+            v.space()
+            button(mut v, "keep", "Keep plan", Button { disabled: c.sending, ..QUIET }, .CancelPlan(.Close))
+            button(mut v, "cancel", if c.sending { "Cancelling…" } else { "Cancel plan" }, Button { kind: .Danger, disabled: c.sending || !s.connected() }, .CancelPlan(.Send))
+        }
+    }
+}
+
+fn archive(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.archive.Confirm) {
+    dialog(mut v, "archive", "Archive ${c.name}?", helm.archive.consequences(c.name), 440.0, .Archive(.Close)) { mut v =>
+        v.key(.Enter, ui.Mods { cmd: true }, .Archive(.Confirm))
+        if c.error is .Some(why) { small(mut v, "error", why, DANGER) }
+        actions(mut v) { mut v =>
+            v.space()
+            button(mut v, "cancel", "Cancel", Button { disabled: c.sending, ..QUIET }, .Archive(.Close))
+            button(mut v, "archive", if c.sending { "Archiving…" } else { "Archive" }, Button { kind: .Danger, disabled: c.sending || !s.connected() }, .Archive(.Confirm))
+        }
+    }
+}

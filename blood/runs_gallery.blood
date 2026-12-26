@@ -1,0 +1,63 @@
+/// The commands' cards, dock and terminals in the app's window: `blood run helm.runs_gallery.main -- --page running`
+/// (`helm.sample_runs.PAGES`), with `--light`; `--headless-render out.png` draws a picture. `visitors` is the bottom of a
+/// desktop with the needs-you visitors on it.
+namespace helm.runs_gallery
+
+pub fn main() -> u8 { provide { ui.WindowHost, std.sys.Host } { run() ?? 1 } }
+
+const DESK: (f32, f32) = (1440.0, 900.0)
+const DOCK: f32 = 18.0
+
+/// What each visitor's window holds, where that window would be.
+fn desktop(a: helm.App, mut v: ui.View<helm.Msg>) {
+    v.stack("window", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2b3a4e, 1.0)) }) }) { mut v =>
+        for who in a.stage.here { spot(mut v, "v${who.id}", a.stage.place(who, a.now)) { mut v => helm.view.visitor(a, mut v, who.id) } }
+        if a.stage.pill() is .Some(at) { spot(mut v, "pill", at) { mut v => helm.view.visitor_pill(a, mut v) } }
+    }
+}
+
+fn spot(mut v: ui.View<helm.Msg>, key: str, at: helm.visitor.stage.Area, body: |mut ui.View<helm.Msg>| -> ()) {
+    v.row(key, ui.Box { pad: ui.Insets { left: at.x, top: DESK.1 - at.y - at.h, right: 0.0, bottom: 0.0 } }) { mut v => v.stack("in", ui.Box.fixed(at.w, at.h)) { mut v => body(mut v) } }
+}
+
+/// Five need the user, three have sat down, and the pointer is on the first.
+fn visitors(mut a: helm.App) {
+    helm.visitor.stage.demo(mut a, 5)
+    a.stage.area = .Some(helm.visitor.stage.Area { x: 0.0, y: DOCK, w: DESK.0, h: DESK.1 - DOCK })
+    let _ = a.stage.sync(a.visitors.shown(), a.now - 60_000)
+    let _ = a.stage.sync(a.visitors.shown(), a.now)
+    helm.update(mut a, .Visitor(.Over { key: a.stage.here[0].need.key(), over: true }), a.now)
+}
+
+fn draw(a: helm.App, mut v: ui.View<helm.Msg>, page: str) {
+    if page == "visitors" { desktop(a, mut v); return }
+    if page != "login" { helm.view.window(a, mut v); return }
+    v.col("window", ui.Box { h: .Fill, pad: ui.Insets.all(40.0), style: helm.view.themed(mut v, a.light) }) { mut v => helm.view.login_wait(a, mut v, "wait", helm.sample_runs.personal(), 640.0) }
+}
+
+fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } {
+    let args = std.os.args()
+    let page = args.get((args.index_of("--page") ?? args.len()) + 1) ?? "running"
+    let root = helm.bundle.Files.find().root
+    let app = helm.sample_runs.open("$root/sample", page)?
+    if page == "visitors" { visitors(mut app) }
+    app.light = args.contains("--light")
+    let turns: u64 = if args.contains("--headless-render") { 40 } else { 0 }
+    let r = ui.app.Runner.open<ui.app.Main, helm.Msg>()
+    defer r.close()
+    for (face, file) in helm.view.FONTS { r.font(face, "$root/$file") }
+    if turns > 0 { helm.view.prefer(mut r, ui.app.MAIN, .Reduced) }
+    // A picture answers nothing: Blood's host plays a few keys at the start of one.
+    while r.next(mut app, |_a, mut sh| sh.window(ui.app.MAIN, "Commands", DESK.0, DESK.1), |_w, a, mut v| draw(a, mut v, page), |mut a, move m, mut _cmds| if turns == 0 { helm.update(mut a, m, a.now) }) {
+        app.effects.clear()
+        app.calls.clear()
+        app.terminals.flush()
+        helm.view.tend(mut r, ui.app.MAIN, mut app)
+        if turns > 0 {
+            turns -= 1
+            r.invalidate(ui.app.MAIN)
+            if turns == 0 { r.request_quit() }
+        }
+    }
+    0
+}

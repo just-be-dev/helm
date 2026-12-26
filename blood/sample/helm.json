@@ -469,5 +469,32 @@
    "doing": "running npm test -- date-picker booking --reporter=verbose",
    "costUsd": 1.84
   }
- ]
+ ],
+ "limits": {
+  "logins": [
+   {
+    "profileId": "main",
+    "profileName": "Main",
+    "provider": "anthropic",
+    "service": "claude",
+    "status": "ok",
+    "account": "me@example.com",
+    "fetchedAt": "2026-12-02T17:40:00Z",
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "utilization": 8,
+      "resetsAt": "2026-12-02T19:40:00Z"
+     },
+     {
+      "id": "seven_day",
+      "label": "weekly",
+      "utilization": 45,
+      "resetsAt": "2026-12-05T17:40:00Z"
+     }
+    ]
+   }
+  ]
+ }
 }

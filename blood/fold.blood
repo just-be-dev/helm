@@ -15,8 +15,7 @@
 /// - Raised no need: none of its replies is the one a waiting needs-you item came from (helmd's
 ///   `NeedsYouSource.replySeq` stamp); that exchange is flagged in the feed instead.
 ///
-/// Ported from `app/src/fold.rs`. `helm.feed.rows` makes its `Exchange`s; the line and the open group are still to
-/// be drawn as there.
+/// Ported from `app/src/fold.rs`. `helm.feed.rows` makes its `Exchange`s; `view/feed.blood` draws them.
 namespace helm.fold
 
 /// Your message: at most this many characters.

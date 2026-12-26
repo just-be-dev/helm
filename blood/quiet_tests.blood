@@ -1,0 +1,20 @@
+namespace helm.quiet_tests
+
+fn quiet(agent: str, id: str, name: str, since: str, graduated: bool) -> helm.quiet.Entry {
+    helm.quiet.Entry { agent: agent.clone(), thread: helm.protocol.QuietThread { thread_id: id.clone(), name: name.clone(), since: since.clone(), graduated } }
+}
+
+test "the line names the longest quiet thread" {
+    let now = helm.time.parse_iso_ms("2026-12-17T12:00:00Z") ?? 0
+    assert helm.quiet.text([], now) == .None
+    let okta = quiet("Bark", "bark-1", "Okta", "2026-12-17T09:50:00Z", false)
+    let docs = quiet("Site", "site-2", "Docs", "2026-12-17T07:00:00Z", true)
+    assert helm.quiet.text([okta.clone()], now) == .Some("Okta · Bark quiet 2h 10m")
+    assert helm.quiet.text([docs, okta], now) == .Some("Docs · Site quiet 5h 00m · no answer +1")
+}
+
+fn agent(name: str, since: str) -> helm.protocol.AgentDigest { helm.protocol.AgentDigest { name: name.clone(), quiet_threads: [helm.protocol.QuietThread { since: since.clone() }] } }
+
+test "every agent's quiet threads, the longest first" {
+    assert [e.agent.clone() for e in helm.quiet.entries([agent("A", "2026-12-17T09:00:00Z"), agent("B", "2026-12-17T08:00:00Z")])] == ["B", "A"]
+}

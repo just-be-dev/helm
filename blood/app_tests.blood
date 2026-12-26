@@ -7,13 +7,15 @@ impl ui.App<helm.Msg> for helm.App {
     fn draw(s: helm.App, mut v: ui.View<helm.Msg>) { helm.view.window(s, mut v) }
     fn on(mut s: helm.App, msg: helm.Msg, mut cmds: ui.Cmds<helm.Msg>) {
         helm.update(mut s, msg.clone(), s.now)
-        for e in s.effects { if e is .Focus(field) { cmds.focus(helm.view.field_id(field)) } }
+        for e in s.effects { if e is .Focus(field) { cmds.focus(helm.view.field_id(s, field)) } }
         s.effects.clear()
     }
 }
 
-fn open() -> Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let rig = Rig { app: helm.sample.open(helm.fixtures.text("blood/sample/helm.json")?)?, w: ui.Scene.open<helm.Msg>(1024, 1440.0, 900.0), sh: ui.FakeShell {} }
+fn open() -> Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } { scene("")? }
+
+fn scene(name: str) -> Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } {
+    let rig = Rig { app: helm.sample.open(helm.fixtures.path("blood/sample"), name)?, w: ui.Scene.open<helm.Msg>(1024, 1440.0, 900.0), sh: ui.FakeShell {} }
     rig.w.prefer(.Instant)
     rig.draw()
     rig
@@ -46,9 +48,9 @@ test "the sample's feed: a card, a line for the item below, a done talk and one 
 test "an agent in the sidebar opens its pane" {
     provide { std.sys.Host } {
         let r = open()?
-        r.send(.Activate { id: at("sidebar/docs") })
+        r.send(.Activate { id: at("page/sidebar/list/docs") })
         assert r.app.view == .Agent("docs") && r.app.thread is .None
-        r.send(.Activate { id: at("sidebar/admiral") })
+        r.send(.Activate { id: at("page/sidebar/admiral") })
         assert r.app.view == .Dispatch
     }
 }
@@ -56,12 +58,12 @@ test "an agent in the sidebar opens its pane" {
 test "Reply on a card starts a message to its agent, and Send queues it" {
     provide { std.sys.Host } {
         let r = open()?
-        r.send(.Activate { id: at("main/feed/items").index(1).child("head").child("reply-board") })
+        r.send(.Activate { id: at("page/main/card/items/list/column/rows").child(r.app.feed.items[0].key()).child("head").child("icons").child("reply-board").child("action") })
         assert r.app.composer.draft.text == "@b "
-        assert r.w.focused() == helm.view.field_id(.Composer)
+        assert r.w.focused() == helm.view.field_id(r.app, .Composer)
         r.send(.Commit { text: "merge it" })
         assert r.app.composer.draft.text == "@b merge it"
-        r.send(.Activate { id: at("main/feed/pinned/composer/foot/send") })
+        r.send(.Activate { id: at("page/main/card/composer/box/foot/send/action") })
         assert r.app.composer.draft.text.is_empty() && r.app.composer.sending
         assert r.app.calls[0].request.params == "{\"text\":\"@b merge it\",\"replyTo\":{\"agentId\":\"board\",\"messageId\":\"m1\",\"replyId\":\"e2\"}}"
     }
@@ -73,7 +75,7 @@ test "Escape closes the thread, and a running one opens from the strip" {
         assert r.app.thread is .Some(_)
         r.send(.Key { key: .Escape })
         assert r.app.thread is .None
-        r.send(.Activate { id: at("main/feed/pinned/running/board-4") })
+        r.send(.Activate { id: at("page/main/card/pinned/running-at/running/column/box/rows/board-4") })
         assert r.app.thread is .Some(t) && t.id == "board-4"
     }
 }
@@ -81,4 +83,307 @@ test "Escape closes the thread, and a running one opens from the strip" {
 test "Markdown in one line" {
     assert helm.plain("See [a](https://x.dev) and [b] (c)") == "See a and [b] (c)"
     assert helm.plain("**Bold** `code`\n\n- one\n- two") == "Bold code one two"
+}
+
+// ---------------------------------------------------------------- the composer
+
+fn Rig.focus(mut r: Rig, field: helm.Field) { r.send(.Focus { id: helm.view.field_id(r.app, field) }) }
+fn Rig.word(mut r: Rig, text: str) { r.send(.Commit { text: text.clone() }) }
+fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods) { r.send(.Key { key, mods }) }
+fn Rig.press(mut r: Rig, path: str) { r.send(.Activate { id: at(path) }) }
+fn Rig.shows(r: Rig, path: str) -> bool { r.w.rect_of(at(path)).is_some() }
+
+/// The last call the app made, by its method.
+fn Rig.asked(r: Rig) -> str { if r.app.calls.is_empty() { "" } else { r.app.calls[r.app.calls.len() - 1].request.method.clone() } }
+
+test "Return sends, Shift-Return adds a line, and an open code fence keeps Return for itself" {
+    provide { std.sys.Host } {
+        let r = open()?
+        r.focus(.Composer)
+        r.word("one")
+        r.key(.Enter, ui.Mods { shift: true })
+        r.word("two")
+        assert r.app.composer.draft.text == "one\ntwo"
+        r.key(.Enter, ui.Mods {})
+        assert r.app.composer.sending && r.app.composer.draft.text.is_empty()
+        r.app.composer.sending = false
+        r.word("```")
+        r.key(.Enter, ui.Mods {})
+        assert !r.app.composer.sending && r.app.composer.draft.text == "```\n"
+        r.key(.Enter, ui.Mods { cmd: true })
+        assert r.app.composer.sending
+    }
+}
+
+test "the @ list takes the arrows, Tab and Escape while the field keeps the focus" {
+    provide { std.sys.Host } {
+        let r = scene("mention")?
+        r.focus(.Composer)
+        assert r.shows("complete/list") && helm.composer.popup(r.app) is .Some(p) && p.active() == 0
+        r.key(.Down, ui.Mods {})
+        assert helm.composer.popup(r.app) is .Some(p) && p.active() == 1
+        r.key(.Tab, ui.Mods {})
+        assert r.app.composer.draft.text == "@b " && !r.shows("complete/list")
+        assert r.w.focused() == helm.view.field_id(r.app, .Composer)
+        r.key(.Backspace, ui.Mods {})
+        assert r.shows("complete/list")
+        r.key(.Escape, ui.Mods {})
+        assert !r.shows("complete/list") && r.app.composer.draft.text == "@b" && r.app.sidebar_open
+    }
+}
+
+test "the reply chip goes with its cross and leaves the address" {
+    provide { std.sys.Host } {
+        let r = scene("reply")?
+        r.press("page/main/card/composer/box/reply/chip/clear/action")
+        assert r.app.composer.reply is .None && r.app.composer.draft.text == "@b merge it"
+    }
+}
+
+test "a thread's message queues with Return and steers with Option-Return, and Escape spares its draft" {
+    provide { std.sys.Host } {
+        let r = open()?
+        r.focus(.Thread)
+        r.word("use the new handler")
+        r.key(.Escape, ui.Mods {})
+        assert r.app.thread is .Some(_)
+        r.key(.Enter, ui.Mods { opt: true })
+        let sent = r.app.calls[r.app.calls.len() - 1].request.clone()
+        assert sent.method == "thread.send" && sent.params.contains("\"mode\":\"steer\"")
+        assert r.app.window.area(.Thread).is_empty()
+    }
+}
+
+test "the delivery menu picks how a message reaches a run" {
+    provide { std.sys.Host } {
+        let r = open()?
+        r.press("page/thread/say/column/at/box/foot/delivery/action")
+        assert r.app.window.menu is .Some(_)
+        r.key(.Down, ui.Mods {})
+        r.key(.Enter, ui.Mods {})
+        assert r.app.window.menu is .None && r.app.steer.mode("thread-board-4") == .Steer
+    }
+}
+
+// ---------------------------------------------------------------- what needs you
+
+test "a needs-you item is answered in its panel, by an option or in words" {
+    provide { std.sys.Host } {
+        let r = scene("needs-context")?
+        r.app.needs_open.clear()
+        r.send(.Activate { id: at("page/main/card/pinned/needs-at/needs/column/box/rows/in").child("board/n-3").child("row").child("b2").child("action") })
+        assert r.app.need is .Some(p) && !p.quiet
+        assert r.shows("need/room/panel/actions/send") && r.w.focused() == helm.view.field_id(r.app, .Need)
+        r.send(.Activate { id: at("need/room/panel").child("option").index(1) })
+        assert r.app.need is .Some(p) && p.option == .Some("Keep it")
+        r.focus(.Need)
+        r.word("but only after the release")
+        r.key(.Enter, ui.Mods {})
+        assert r.asked() == "needsYou.answer" && r.app.calls[r.app.calls.len() - 1].request.params.contains("after the release")
+    }
+}
+
+test "Escape closes a panel before anything under it" {
+    provide { std.sys.Host } {
+        let r = scene("needs-panel-context")?
+        r.key(.Escape, ui.Mods {})
+        assert r.app.need is .None && r.app.sidebar_open
+    }
+}
+
+test "Admiral's question is answered in its dialog" {
+    provide { std.sys.Host } {
+        let r = scene("dialog")?
+        r.press("dialog/room/panel/actions/yes/action")
+        assert r.app.session.host.dialogs.is_empty() && r.asked() == "dispatch.respond"
+    }
+}
+
+// ---------------------------------------------------------------- threads, agents, panes
+
+test "a running thread pauses, fills the window and goes back" {
+    provide { std.sys.Host } {
+        let r = open()?
+        r.press("page/thread/top/column/head/bar/pause/action")
+        assert r.app.calls.any { c => c.request.method == "thread.pause" }
+        r.press("page/thread/top/column/head/bar/expand/action")
+        assert r.app.thread is .Some(t) && t.full && r.shows("page/main/card/thread/log")
+        r.key(.Char { ch: 102 }, ui.Mods { cmd: true, shift: true })
+        assert r.app.thread is .Some(t) && !t.full && r.shows("page/thread/log")
+    }
+}
+
+test "the panel's edge drags, within its limits" {
+    provide { std.sys.Host } {
+        let r = open()?
+        let Option.Some(edge) = r.w.rect_of(at("page/panel-edge")) else { assert false; return }
+        r.send(.Down { x: edge.x + 4.0, y: 300.0 })
+        r.send(.Move { x: edge.x - 96.0, y: 300.0 })
+        r.send(.Up { x: edge.x - 96.0, y: 300.0 })
+        assert r.app.window.panel == 520.0
+        let Option.Some(now) = r.w.rect_of(at("page/panel-edge")) else { assert false; return }
+        assert now.x == edge.x - 100.0
+    }
+}
+
+test "a task's sheet opens from its id, and asks before it cancels" {
+    provide { std.sys.Host } {
+        let r = scene("task-sheet")?
+        assert r.shows("task/room/panel/brief")
+        r.press("task/room/panel/actions/Cancel task/action")
+        assert r.app.tasks.confirm_cancel && r.app.calls.is_empty()
+        r.key(.Escape, ui.Mods {})
+        assert r.app.tasks.sheet is .None
+    }
+}
+
+test "an agent's purpose is edited in place" {
+    provide { std.sys.Host } {
+        let r = scene("agent")?
+        r.press("page/main/card/page/list/column/body/head/purpose/line/edit/action")
+        assert r.w.focused() == helm.view.field_id(r.app, .Purpose)
+        r.word("New. ")
+        r.key(.Enter, ui.Mods { cmd: true })
+        assert r.asked() == "agent.update" && r.app.purpose is .Some(e) && e.text.contains("New. ")
+    }
+}
+
+test "the sort menu, the folded list and the ribbon" {
+    provide { std.sys.Host } {
+        let r = scene("restart")?
+        r.press("page/sidebar/agents/head/sort/action")
+        r.press("menu/room/panel/rows")
+        r.key(.Down, ui.Mods {})
+        r.key(.Enter, ui.Mods {})
+        assert !r.app.order.recent
+        r.press("page/sidebar/agents/head/fold")
+        assert !r.shows("page/sidebar/list/board")
+        r.press("page/sidebar/foot/ribbon/buttons/Restart now/action")
+        assert r.asked() == "daemon.restart"
+    }
+}
+
+test "a needs-you row in the feed opens into its card, and folds again" {
+    provide { std.sys.Host } {
+        let r = open()?
+        let key = r.app.feed.items[1].key()
+        let row = at("page/main/card/items/list/column/rows").child(key)
+        r.send(.Activate { id: row })
+        assert r.app.feed.open.contains(key)
+        r.send(.Activate { id: row.child("head").child("icons").child("fold").child("action") })
+        assert !r.app.feed.open.contains(key)
+    }
+}
+
+// ---------------------------------------------------------------- comments, pictures
+
+test "text selected in a thread is commented on into the thread's own message" {
+    provide { std.sys.Host } {
+        let r = open()?
+        let Option.Some(t) = r.app.thread else { assert false; return }
+        let Option.Some(b) = t.blocks.find({ b => b.kind is .Assistant(_) }) else { assert false; return }
+        let Option.Some(said) = r.w.rect_of(helm.view.row_id(r.app, .Thread, b.key).child("said").child("md")) else { assert false; return }
+        r.send(.Down { x: said.x + 1.0, y: said.y + 8.0 })
+        r.send(.Move { x: said.x + 200.0, y: said.y + 8.0 })
+        assert !r.app.quote.offers()
+        r.send(.Up { x: said.x + 200.0, y: said.y + 8.0 })
+        assert r.app.quote.offers()
+        r.press("comment/start/action")
+        assert r.w.focused() == helm.view.field_id(r.app, .Note)
+        r.word("why?")
+        r.key(.Enter, ui.Mods {})
+        let text = r.app.window.area(.Thread).text().clone()
+        assert r.app.quote.note is .None && text.starts_with("> ") && text.trim_end().ends_with("why?")
+    }
+}
+
+test "a comment on a reply goes to the composer, as a reply to its agent" {
+    provide { std.sys.Host } {
+        let r = scene("quote")?
+        r.focus(.Note)
+        r.key(.Enter, ui.Mods {})
+        assert r.app.quote.note is .None && r.app.composer.reply is .Some(x) && x.agent_id == "docs"
+        assert r.app.composer.draft.text.contains("> The install guide is drafted") && r.app.composer.draft.text.contains("Does it cover upgrades from 0.1?")
+    }
+}
+
+test "attached images open over the window and leave the message" {
+    provide { std.sys.Host } {
+        let r = scene("images")?
+        assert r.app.composer.images.items.len() == 2 && helm.media.wants(r.app, "/none").len() == 2
+        let row = at("page/main/card/composer/box/images/rows").index(0)
+        r.send(.Activate { id: row.child("image-1").child("thumb").child("action") })
+        assert r.app.window.viewing is .Some(x) && x.title == "checkout-error.png · 144×90" && r.shows("lightbox")
+        r.key(.Escape, ui.Mods {})
+        assert r.app.window.viewing is .None && r.app.thread is .None
+        r.send(.Activate { id: row.child("image-1").child("remove").child("action") })
+        assert r.app.composer.images.items.len() == 1
+    }
+}
+
+test "an agent's menu goes by keys, and asks before it archives" {
+    provide { std.sys.Host } {
+        let r = scene("agent-menu")?
+        r.key(.Up, ui.Mods {})
+        r.key(.Enter, ui.Mods {})
+        assert r.app.window.menu is .None && r.app.archive.confirm is .Some(c) && c.agent_id == "board" && r.app.calls.is_empty()
+        r.key(.Escape, ui.Mods {})
+        assert r.app.archive.confirm is .None
+    }
+}
+
+test "Run on a shell block opens it in the terminal, where its agent works" {
+    provide { std.sys.Host } {
+        let r = scene("commands")?
+        r.app.feed.transcript = true
+        r.app.session.error = "not connected to helmd"
+        helm.documents.read(mut r.app)
+        helm.documents.read(mut r.app)
+        r.draw()
+        let Option.Some(i) = r.app.session.items.find({ i => i.custom_type == .Some("helm-reply") }) else { assert false; return }
+        let Option.Some(card) = r.w.rect_of(helm.view.row_id(r.app, .Feed, i.entry_id)) else { assert false; return }
+        // The button is in the corner of the reply's second block.
+        for y in 0..12 {
+            r.send(.Down { x: card.right() - 66.0, y: card.y + 40.0 + y.to_f32() * 6.0 })
+            r.send(.Up { x: card.right() - 66.0, y: card.y + 40.0 + y.to_f32() * 6.0 })
+        }
+        assert r.app.session.error.is_empty()
+        helm.update(mut r.app, .RunBlock { command: helm.run.Command { script: "ls", interpreter: "zsh" }, r#from: "board" }, r.app.now)
+        assert r.app.effects.any { e => e is .RunBlock { dir, who, .. } && dir == (r.app.project_dir("board") ?? "") && who == "Board" }
+    }
+}
+
+test "help shows for the marks of a row the pointer rests on" {
+    provide { std.sys.Host } {
+        let r = open()?
+        let toggle = at("page/sidebar/lights/toggle")
+        for id in [toggle, at("page/sidebar/list/board/live")] {
+            let Option.Some(on) = r.w.rect_of(id) else { assert false; return }
+            r.send(.Move { x: on.x + 6.0, y: on.y + 6.0 })
+            for i in 1..90 { r.send(.Tick { now_ns: 10_000_000_000 + i * 16_000_000 }) }
+            assert r.w.rect_of(id.child("help")).is_some()
+        }
+        r.send(.Down { x: 200.0, y: 163.0 })
+        r.send(.Up { x: 200.0, y: 163.0 })
+        assert r.app.view == .Agent("board")
+    }
+}
+
+test "a thread takes the pane's place in a narrow window, and Escape brings the pane back" {
+    provide { std.sys.Host } {
+        let r = open()?
+        r.focus(.Composer)
+        r.word("half a thought")
+        r.w = ui.Scene.open<helm.Msg>(1024, 760.0, 800.0)
+        r.w.prefer(.Instant)
+        r.draw()
+        assert r.shows("page/thread/log") && r.shows("page/sidebar")
+        assert !r.shows("page/main")
+        // A menu closes before the thread.
+        r.press("page/thread/say/column/at/box/foot/delivery/action")
+        r.key(.Escape, ui.Mods {})
+        assert r.app.window.menu is .None && r.app.thread is .Some(_)
+        r.key(.Escape, ui.Mods {})
+        assert r.app.thread is .None && r.shows("page/main") && r.app.composer.draft.text == "half a thought"
+    }
 }

@@ -8,9 +8,8 @@
 /// first seconds after launch, while the app reads its state back) and the focus rule (only a new
 /// needs-you item while the app is inactive).
 ///
-/// Ported from `app/src/sound.rs`. Two macOS questions are left to the window's side: whether this
-/// app is the active one, and "Play user interface sound effects" (the user default
-/// `com.apple.sound.uiaudio.enabled`, on when unset), without which nothing plays.
+/// Ported from `app/src/sound.rs`. The window's side answers two macOS questions (`helm.mac.Bridge`): whether this
+/// app is the active one, and "Play user interface sound effects", without which nothing plays.
 namespace helm.sound
 
 /// A sound that ships with the app: `<id>.wav` in its sounds folder.
@@ -186,6 +185,8 @@ pub const QUIET_START: i64 = 4000
 
 pub struct Sounds {
     pub enabled: bool = true
+    /// macOS's "Play user interface sound effects".
+    pub allowed: bool = true
     pub volume: Volume = .Medium
     pub dropdown_open: bool = false
     /// `app.soundMap`: the user's per-event choices.

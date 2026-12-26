@@ -1,0 +1,65 @@
+/// The command dock (`helm.dock`): a row for every proposed command that runs, with its terminal under it while that is
+/// shown. In the running strip above the Orchestrator's composer, and in a box of its own in an agent's pane.
+///
+/// Ported from the drawing half of `app/src/dock.rs`.
+namespace helm.view
+
+/// What runs for the strip: all agents', or one's.
+pub fn docked(s: helm.App, agent: Option<str>) -> Vec<helm.dock.DockRun> {
+    helm.dock.runs(s.commands, s.digests, s.now).filter { r => if agent is .Some(id) { r.agent_id == id } else { true } }
+}
+
+/// The rows, in `w` points.
+pub fn dock_rows(s: helm.App, mut v: ui.View<helm.Msg>, runs: Vec<helm.dock.DockRun>, w: f32) {
+    if runs.is_empty() { return }
+    v.col("dock", ui.Box { w: .Fixed(w), gap: 2.0 }) { mut v =>
+        v.describe(0, "Running commands")
+        for r in runs { dock_row(s, mut v, r, w) }
+    }
+}
+
+/// How wide a small muted button comes out.
+priv fn button_w<M>(mut v: ui.View<M>, label: str, icon: bool) -> f32 { std.f32.ceil(letters(mut v, label, SMALL.font())) + 21.0 + (if icon { 20.0 } else { 0.0 }) }
+
+priv fn dock_row(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.dock.DockRun, w: f32) {
+    let key = (r.agent_id.clone(), r.item.id.clone())
+    let row = helm.dock.row(s.commands, r, s.need_item(key.0, key.1).is_some(), s.terminal, s.connected(), s.now)
+    let term = s.terminals.get(key)
+    v.col("${key.0}/${key.1}", ui.Box { w: .Fixed(w), gap: 4.0 }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 3.0) }) { mut v =>
+            // What stands after the preview, which gets the room that is left.
+            let right = std.f32.ceil(letters(mut v, row.state, CODE_SMALL.font())) + 1.0
+                + (if row.waiting { 130.0 } else { 0.0 })
+                + (if row.toggle is .Some((label, _)) { button_w(mut v, label, true) + 8.0 } else { 0.0 })
+                + (if row.stop is .Some(b) { button_w(mut v, b.label, false) + 8.0 } else { 0.0 })
+            let used = tag(mut v, "mark", "$$", 20.0, CODE_SMALL_MEDIUM, if row.tone == .Faint { ACCENT } else { MUTED })
+                + tag(mut v, "title", r.item.text, if w < 440.0 { 120.0 } else { 300.0 }, SMALL_MEDIUM, TEXT) + tag(mut v, "agent", "· ${r.agent_name}", 140.0, SMALL, MUTED)
+            let left = w - 12.0 - used - right - 4.0 * 8.0
+            if row.preview && term is .Some(t) && left > 40.0 { line(mut v, "preview", t.last_line(), left, CODE_SMALL, MUTED) }
+            v.space()
+            if row.waiting { badge(mut v, "input", helm.dock.WAITING, .Accent) }
+            let _ = tag(mut v, "state", row.state, 260.0, CODE_SMALL, tone(row.tone))
+            if row.toggle is .Some((label, help)) {
+                button(mut v, "toggle", label, Button { kind: .GhostMuted, icon: .Some(if row.shown { .Up } else { .Down }), help, help_side: .AboveEnd }, .Commands(.Dock { agent: key.0.clone(), item: key.1.clone(), shown: !row.shown }))
+            }
+            if row.stop is .Some(b) { command_button(mut v, key, b) }
+        }
+        if !row.shown { return }
+        let Option.Some(t) = term else { return }
+        let hidden: f32 = if s.commands.runs.lookup(key) is .Some(run) && run.hidden { 24.0 } else { 0.0 }
+        // The tallest it gets; a taller screen scrolls inside.
+        v.scroll("scroll", ui.Box { w: .Fixed(w), h: .Fixed(std.num.min(t.height() + hidden, helm.dock.MAX_TERMINAL_H)), pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            run_block(s, mut v, "run", key, w - 12.0)
+        }
+    }
+}
+
+/// An agent's own dock, for its pane. Nothing when none of its commands runs.
+pub fn agent_dock(s: helm.App, mut v: ui.View<helm.Msg>, agent: str, w: f32) {
+    let mine = docked(s, .Some(agent.clone()))
+    if mine.is_empty() { return }
+    v.col("agent-dock", ui.Box { w: .Fixed(w), gap: 2.0, style: v.style(ui.Style { bg: .Some(ink(v, BAND)), ..raised(v, EDGE) }), pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+        let _ = tag(mut v, "t", helm.dock.count_label(mine.len()), 200.0, SMALL_MEDIUM, BODY)
+        dock_rows(s, mut v, mine, w - 24.0)
+    }
+}

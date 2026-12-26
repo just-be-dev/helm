@@ -1,291 +1,330 @@
-/// The Orchestrator pane: the feed, what needs you, what runs, and the composer.
+/// The Orchestrator as a feed (`helm.feed`): days, one line for what is done, and a card for what isn't.
 namespace helm.view
 
+/// What the feed's list keeps free at its sides and ends.
+const LIST_X: f32 = 28.0
+const LIST_Y: f32 = 20.0
+
 pub fn feed(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
-    let panel = v.style(ui.Style { bg: .Some(ink(v, PANEL)), border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0, radius: 10.0, clip_children: true })
-    v.col("feed", ui.Box { w: .Fixed(w), h: .Fill, style: panel, pad: ui.Insets { left: 20.0, right: 20.0, top: 0.0, bottom: 15.0 } }) { mut v =>
-        let title: str = match s.view {
-            .Dispatch => "Admiral"
-            .Agent(id) | .AgentSettings(id) | .Characters(id) => s.agent_name(id)
-            .Settings => "Settings"
-            .Costs => "Costs"
-        }
-        v.row("bar", ui.Box { h: .Fixed(50.0), align: .Center, gap: 12.0 }) { mut v =>
-            v.spacer("left", .Fixed(44.0), .Fixed(1.0))
-            v.space()
-            let _ = tag(mut v, "title", title, 300.0, UI_STRONG, TEXT)
-            v.space()
-            glyph(mut v, "view", .Chat, 15.0, BODY)
-            glyph(mut v, "annotate", .Pencil, 15.0, BODY)
-        }
-        let inner = w - 40.0
-        v.scroll("items", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets { left: 8.0, right: 8.0, top: 22.0, bottom: 14.0 } }) { mut v =>
-            for i in 0..s.feed.rows.len() { feed_row(s, mut v, i, s.feed.rows[i], inner - 16.0) }
-        }
-        v.col("pinned", ui.Box { gap: 7.0 }) { mut v =>
-            needs(s, mut v, inner)
-            running(s, mut v, inner)
-            composer(s, mut v, inner)
+    v.scroll("items", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.xy(0.0, LIST_Y) }) { mut v =>
+        centred(mut v, "list", w) { mut v, inner =>
+            v.col("rows", ui.Box { gap: 10.0, pad: ui.Insets.xy(LIST_X, 0.0) }) { mut v =>
+                let room = inner - LIST_X * 2.0
+                if s.feed.rows.is_empty() { empty(s, mut v) }
+                for i in 0..s.feed.rows.len() { feed_row(s, mut v, i, s.feed.rows[i], room) }
+                picks(s, mut v, room)
+                writing(s, mut v, room, false)
+            }
         }
     }
 }
 
-fn raised<M>(v: ui.View<M>, edge: Ink) -> ui.Style {
-    ui.Style { bg: .Some(ink(v, RAISED)), border: .Some(ink(v, edge)), border_w: 1.0, radius: 10.0 }
+/// Before anything was said.
+fn empty(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let lead: str = if !s.digests.is_empty() { "Say what you need. Helm sends it to the captain it belongs to, or asks." }
+        else { "No captains yet. Tell Helm what you want to work on, for example: \"Set up a captain for the docs in ~/code/site\"." }
+    v.col("empty", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 64.0) }) { mut v =>
+        glyph(mut v, "wheel", .Wheel, 28.0, MUTED)
+        let _ = tag(mut v, "title", "One thread for many captains", 400.0, PROSE_MEDIUM, TEXT)
+        v.text_box("lead", lead, .Fixed(460.0), .Hug, txt(mut v, UI, BODY))
+    }
 }
+
+fn raised<M>(v: ui.View<M>, edge: Ink) -> ui.Style { ui.Style { bg: .Some(ink(v, RAISED)), border: .Some(ink(v, edge)), border_w: 1.0, radius: 10.0 } }
 
 /// A thread's id; a click opens it.
 fn thread_chip(mut v: ui.View<helm.Msg>, id: str) {
-    v.row(id, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(v, INSET)), border: .Some(ink(v, EDGE)), border_w: 1.0 }) }) { mut v =>
+    v.row(id, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(v, INSET)), hover_bg: .Some(ink(v, RAISED_HOVER)), border: .Some(ink(v, EDGE)), border_w: 1.0 }) }) { mut v =>
         v.on_click(.OpenThread(id.clone()))
         let _ = tag(mut v, "id", id, 120.0, CODE_SMALL_MEDIUM, BODY)
+        v.describe(0, "Open crew thread $id")
     }
+}
+
+/// How wide `thread_chip`s for `ids` are side by side, with a gap after each.
+fn chips_width<M>(mut v: ui.View<M>, ids: Vec<str>, gap: f32) -> f32 {
+    let w: f32 = 0.0
+    for id in ids { w += std.num.min(text_width(mut v, id, CODE_SMALL_MEDIUM), 120.0) + 12.0 + gap }
+    w
+}
+
+/// Words that open an agent's page.
+fn agent_link(mut v: ui.View<helm.Msg>, key: str, id: str, name: str, max: f32, t: Type, role: Ink) -> f32 {
+    let w: f32 = 0.0
+    v.row(key, ui.Box { w: .Hug, style: v.style(ui.Style { radius: 3.0, hover_bg: if id.is_empty() { .None } else { .Some(ink(v, RAISED_HOVER)) } }) }) { mut v =>
+        if !id.is_empty() { v.on_click(.Go(.Agent(id.clone()))) }
+        w = tag(mut v, "t", name, max, t, role)
+        if !id.is_empty() { v.describe(0, "Open $name") }
+    }
+    w
 }
 
 fn feed_row(s: helm.App, mut v: ui.View<helm.Msg>, i: u64, row: helm.feed.Row, w: f32) {
     match row {
-        .Day(name) => v.row_ix(i, ui.Box { h: .Fixed(12.0), align: .Center, gap: 10.0 }) { mut v =>
+        .Day(name) => v.row_at("day", i, ui.Box { h: .Fixed(20.0), align: .Center, gap: 10.0 }) { mut v =>
             let _ = tag(mut v, "d", name, 100.0, SMALL_MEDIUM, MUTED)
             v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) }) })
         }
-        .OldDay { key, name, summary, .. } => one_line(mut v, i, .Feed(.Open(key.clone())), helm.feed.OneLine { mark: "›", tone: .Faint, who: name.clone(), what: if summary.needs() is .Some(n) { "${summary.counts()} · $n" } else { summary.counts() }, time: "" }, w)
-        .Since(text) => one_line(mut v, i, .Feed(.DismissSince), helm.feed.OneLine { mark: "·", tone: .Accent, who: "", what: text.clone(), time: "" }, w)
-        .Quick { key, title, words, open, talks } => v.col_ix(i, ui.Box { gap: 6.0 }) { mut v =>
-            one_line(mut v, 0, .Feed(.Open(key.clone())), helm.feed.OneLine { mark: "›", tone: .Faint, who: title.clone(), what: words.clone(), time: "" }, w)
-            if open { for at in talks { if s.feed.items[at] is .Talk(t) { talk_row(s, mut v, at + 1, t, w) } } }
+        .OldDay { key, name, summary, open } => {
+            let what = if summary.needs() is .Some(n) { "${summary.counts()} · $n" } else { summary.counts() }
+            one_line(mut v, key, .Some(.Feed(.Open(key.clone()))), helm.feed.OneLine { mark: if open { "⌄" } else { "›" }, tone: .Faint, who: name.clone(), what, time: "" }, w)
         }
-        .Item { at, card, .. } => {
+        .Since(text) => since_line(mut v, text, w)
+        .Quick { key, title, words, open, talks } => v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+            one_line(mut v, "head", .Some(.Feed(.Open(key.clone()))), helm.feed.OneLine { mark: if open { "⌄" } else { "›" }, tone: .Faint, who: title.clone(), what: words.clone(), time: "" }, w)
+            if open { for at in talks { if s.feed.items[at] is .Talk(t) { talk_row(s, mut v, t, w) } } }
+        }
+        .Item { at, card, need } => {
             let item = s.feed.items[at]
-            let open: helm.Msg = .Feed(.Open(item.key()))
+            let fold: helm.Msg = .Feed(.Open(item.key()))
             match item {
-                .Talk(t) => if card { talk_card(s, mut v, i, t, w) } else { talk_row(s, mut v, i, t, w) }
-                .Needs(n) => need_line(mut v, i, helm.feed.needs_line(s, n), w)
-                .Lines(l) => one_line(mut v, i, open, helm.feed.lines_line(l, s.offset), w)
-                .Handoff { time, file, .. } => one_line(mut v, i, .Artifacts(.File { agent: file.from_agent_id.clone(), file: helm.feed.handoff_file(time, file) }), helm.feed.handoff_line(time, file, s.offset), w)
-                .Ran(r) => one_line(mut v, i, open, helm.feed.ran_line(r, s.offset), w)
+                .Talk(t) => if need is .Some(n) { flagged(s, mut v, n, t, w) } else if card { talk_card(s, mut v, t, w) } else { talk_row(s, mut v, t, w) }
+                .Needs(n) => if s.feed.open.contains(item.key()) { needs_card(s, mut v, n.id, n.details, n.card, .Some(fold), w) } else { one_line(mut v, n.id, .Some(fold), helm.feed.needs_line(s, n), w) }
+                .Lines(l) => lines(s, mut v, l, s.feed.open.contains(item.key()), fold, w)
+                .Handoff { time, file, .. } => one_line(mut v, item.key(), .Some(.Artifacts(.File { agent: file.to_agent_id.clone(), file: helm.feed.handoff_file(time, file) })), helm.feed.handoff_line(time, file, s.offset), w)
+                .Ran(r) => if card { command_card(s, mut v, r.key, r.agent_id, r.agent_name, r.item_id, r.title, r.command, .Some(fold), w) } else { one_line(mut v, r.key, .Some(fold), helm.feed.ran_line(r, s.offset), w) }
             }
+        }
+    }
+}
+
+/// "Since you left, 2h 30m ago": a click takes it away.
+fn since_line(mut v: ui.View<helm.Msg>, text: str, w: f32) {
+    v.row("since", ui.Box { h: .Fixed(20.0), align: .Center, gap: 10.0 }) { mut v =>
+        v.on_click(.Feed(.DismissSince))
+        let x = std.num.min(text_width(mut v, text, SMALL_MEDIUM), w - 60.0)
+        tip(mut v, "t", helm.seen.LINE_HELP, .Below, .Some(.Feed(.DismissSince))) { mut v => let _ = tag(mut v, "words", text, w - 60.0, SMALL_MEDIUM, ACCENT) }
+        v.rect("rule", ui.Box { w: .Fixed(std.num.max(w - x - 10.0, 0.0)), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, LINK_LINE)) }) })
+    }
+}
+
+/// Anything that is one line: a mark, whose it is, what it is, its threads and when.
+fn one_line(mut v: ui.View<helm.Msg>, key: str, move click: Option<helm.Msg>, l: helm.feed.OneLine, w: f32) {
+    let (threads, more) = helm.feed.shown(l.threads)
+    v.row(key, ui.Box { align: .Center, gap: 8.0, h: .Fixed(24.0), pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { radius: 8.0, hover_bg: if click.is_some() { .Some(ink(v, RAISED_HOVER)) } else { .None } }) }) { mut v =>
+        if move click is .Some(msg) { v.on_click(msg) }
+        // The space that pushes the end to the right has a gap of its own.
+        let left = w - 36.0 - chips_width(mut v, threads, 8.0) - (if more.is_empty() { 0.0 } else { 28.0 })
+        let mark = tag(mut v, "mark", l.mark, 80.0, SMALL_MEDIUM, tone(l.tone))
+        left -= mark + 8.0
+        if !l.who.is_empty() { left -= agent_link(mut v, "who", l.who_id, l.who, 160.0, SMALL_MEDIUM, BODY) + 8.0 }
+        if !l.time.is_empty() { left -= text_width(mut v, l.time, SMALL) + 8.0 }
+        line(mut v, "what", l.what, left, SMALL, MUTED)
+        v.space()
+        for id in threads { thread_chip(mut v, id) }
+        if !more.is_empty() { let _ = tag(mut v, "more", more, 20.0, SMALL, MUTED) }
+        if !l.time.is_empty() { let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED) }
+    }
+}
+
+/// Failed threads, or Helm's own notes: one line, or how many with each under it once opened.
+fn lines(s: helm.App, mut v: ui.View<helm.Msg>, l: helm.feed.Lines, open: bool, move fold: helm.Msg, w: f32) {
+    if l.lines.len() == 1 {
+        let x = l.lines[0]
+        let click: Option<helm.Msg> = if x.thread_id is .Some(id) { .Some(.OpenThread(id.clone())) } else { .None }
+        let one = helm.feed.lines_line(l, s.offset)
+        let .Some(n) = x.notice else { one_line(mut v, x.key, click, one, w); return }
+        if helm.notice_actions.all_done(s.commands.runs, n) { one.mark = "✓"; one.tone = .Success; one.what = "${one.what} (fixed)" }
+        v.col(x.key, ui.Box { gap: 4.0 }) { mut v =>
+            one_line(mut v, "head", click, one, w)
+            if !n.actions.is_empty() { v.row("fixes", ui.Box { pad: ui.Insets { left: 34.0, right: 14.0, top: 0.0, bottom: 4.0 } }) { mut v => notice_fixes(s, mut v, "n", n, w - 48.0) } }
+        }
+        return
+    }
+    v.col(l.lines[0].key, ui.Box {}) { mut v =>
+        one_line(mut v, "head", .Some(fold), helm.feed.lines_line(l, s.offset), w)
+        if open {
+            v.col("each", ui.Box { pad: ui.Insets { left: 20.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                for x in l.lines {
+                    let click: Option<helm.Msg> = if x.thread_id is .Some(id) { .Some(.OpenThread(id.clone())) } else { .None }
+                    one_line(mut v, x.key, click, helm.feed.one_of(x, s.offset), w - 20.0)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- your messages
+
+/// A done talk as one row: your message over what came of it.
+fn talk_row(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, w: f32) {
+    let l = helm.feed.talk_line(s, t)
+    v.row(t.key, ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 6.0), style: v.style(ui.Style { radius: 8.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
+        v.on_click(.Feed(.Open(t.key.clone())))
+        glyph(mut v, "tri", .Triangle, 12.0, BODY)
+        let room = w - 28.0 - 20.0 - std.num.min(text_width(mut v, l.who, SMALL_MEDIUM), 140.0) - text_width(mut v, l.time, SMALL) - 16.0
+        v.col("lines", ui.Box { w: .Fixed(room), gap: 3.0 }) { mut v =>
+            v.row("you", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+                let y = tag(mut v, "y", "You:", 40.0, SMALL_MEDIUM, MUTED)
+                let icon: f32 = if t.images.is_empty() { 0.0 } else { 30.0 }
+                line(mut v, "m", helm.text.one_line(t.message ?? "", 240), room - y - 5.0 - icon, SMALL_MEDIUM, TEXT)
+                if !t.images.is_empty() { image_icon(mut v, "images", "${t.key}-images", t.images, BODY) }
+            }
+            let (threads, more) = helm.feed.shown(l.threads)
+            let links = [helm.feed.chip(s, x.0, x.1) for x in t.artifacts()]
+            links.truncate(helm.feed.CHIPS)
+            v.row("said", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                let left = room - tag(mut v, "a", l.mark, 20.0, SMALL_MEDIUM, tone(l.tone)) - 12.0 - chips_width(mut v, threads, 6.0) - (if more.is_empty() { 0.0 } else { 26.0 })
+                for c in links { left -= artifact_chip_width(mut v, c) + 6.0 }
+                line(mut v, "h", l.what, left, SMALL, BODY)
+                v.space()
+                for c in links { artifact_chip(mut v, c) }
+                for id in threads { thread_chip(mut v, id) }
+                if !more.is_empty() { let _ = tag(mut v, "more", more, 20.0, SMALL, MUTED) }
+            }
+        }
+        let _ = agent_link(mut v, "who", l.who_id, l.who, 140.0, SMALL_MEDIUM, BODY)
+        let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED)
+    }
+}
+
+/// The card of a talk that raised an item still waiting: the item over it, on an amber ground with a rail.
+fn flagged(s: helm.App, mut v: ui.View<helm.Msg>, n: helm.needs.Need, t: helm.feed.Talk, w: f32) {
+    let age = helm.time.elapsed(n.item.asked_at, s.now)
+    let waits = if age.is_empty() { "" } else if age == "now" { "waiting just now" } else { "waiting $age" }
+    v.row("flag-${t.key}", ui.Box { gap: 5.0 }) { mut v =>
+        v.rect("rail", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { radius: 1.5, bg: .Some(ink(v, WARN)) }) })
+        v.col("in", ui.Box { w: .Fixed(w - 8.0), style: v.style(ui.Style { radius: 12.0, bg: .Some(ink(v, INSET)) }) }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                let used = tag(mut v, "mark", "⚑ Needs you", 100.0, SMALL_MEDIUM, WARN) + text_width(mut v, waits, SMALL) + 90.0
+                line(mut v, "what", "· ${n.agent_name} · ${n.item.text}", w - used - 36.0, SMALL, BODY)
+                v.space()
+                if !waits.is_empty() { let _ = tag(mut v, "age", waits, 160.0, SMALL, WARN) }
+                button(mut v, "answer", "Answer", Button { kind: .Outline, help: "Answer this needs-you item", help_side: .BelowEnd }, .Needs(.Open { agent: n.agent_id.clone(), item: n.item.id.clone() }))
+            }
+            talk_card(s, mut v, t, w - 8.0)
         }
     }
 }
 
 /// Your message, where it went, and the replies: each its headline, or all of its Markdown once opened.
-fn talk_card(s: helm.App, mut v: ui.View<helm.Msg>, i: u64, t: helm.feed.Talk, w: f32) {
+fn talk_card(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, w: f32) {
     let c = helm.feed.card(s, t)
-    let inner = w - 32.0
-    v.col_ix(i, ui.Box { gap: 5.0, style: v.style(raised(v, EDGE)), pad: ui.Insets { left: 16.0, right: 13.0, top: 11.0, bottom: 11.0 } }) { mut v =>
-        v.row("head", ui.Box { h: .Fixed(20.0), align: .Center, gap: 5.0 }) { mut v =>
-            if !c.people.is_empty() { avatar(mut v, "face", helm.avatar.Spec.find(s.digests, c.people[0].1), 16.0) }
-            v.spacer("g", .Fixed(1.0), .Fixed(1.0))
-            let _ = tag(mut v, "who", t.title(), 200.0, SMALL_MEDIUM, TEXT)
-            let _ = tag(mut v, "sep", "·", 10.0, SMALL, FAINT)
-            let _ = tag(mut v, "kind", c.state, 100.0, SMALL, if c.tone == .Faint { MUTED } else { tone(c.tone) })
+    let failed = t.failed()
+    let inner = w - 28.0
+    let style = v.style(ui.Style { radius: 12.0, ..raised(v, if failed { WARN_EDGE } else { EDGE }) })
+    let here = v.scope_id().child(t.key)
+    v.col(t.key, ui.Box { gap: 8.0, style, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(20.0), align: .Center, gap: 6.0 }) { mut v =>
+            if c.people.is_empty() { avatar(mut v, "face", helm.avatar.Spec.find(s.digests, t.title()), 18.0) }
+            for i in 0..std.num.min(c.people.len(), 3) { avatar(mut v, "face$i", helm.avatar.Spec.find(s.digests, c.people[i].1), 18.0) }
+            let _ = agent_link(mut v, "who", if c.people.len() == 1 { c.people[0].0 } else { "" }, t.title(), 260.0, SMALL_MEDIUM, TEXT)
+            let _ = tag(mut v, "kind", "· ${c.state}", 140.0, SMALL, if c.tone == .Faint { MUTED } else { tone(c.tone) })
             v.space()
-            for r in c.reply_to {
-                v.row("reply-${r.0}", ui.Box { w: .Hug }) { mut v =>
-                    v.on_click(.Composer(.Reply(helm.feed.reply_target(t, r.0, r.1))))
-                    glyph(mut v, "i", .Reply, 14.0, MUTED)
-                    v.describe(0, "Reply to ${r.1}")
+            icons(mut v, "icons", here) { mut v =>
+                if failed { icon_button(mut v, "ack", .Check, "Got it", Button { help: "Acknowledge: it stops needing a look and folds to one line", help_side: .BelowEnd, ..QUIET }, .Feed(.Acknowledge(t.key.clone()))) }
+                for r in c.reply_to { icon_button(mut v, "reply-${r.0}", .Reply, "Reply to ${r.1}", Button { help_side: .BelowEnd, ..QUIET }, .Composer(.Reply(helm.feed.reply_target(t, r.0, r.1)))) }
+                if c.longer {
+                    let full = s.feed.full.contains(t.key)
+                    icon_button(mut v, "full", if full { .Up } else { .Down }, if full { "Show less" } else { "Show full reply" }, Button { help_side: .BelowEnd, ..QUIET }, .Feed(.Full(t.key.clone())))
                 }
+                if c.thread is .Some(id) { icon_button(mut v, "open", .Open, "Open crew", Button { help: "Open crew thread $id", help_side: .BelowEnd, ..QUIET }, .OpenThread(id.clone())) }
+                icon_button(mut v, "fold", .Fold, "Fold", Button { help: "Fold back to one line", help_side: .BelowEnd, ..QUIET }, .Feed(.Open(t.key.clone())))
             }
-            v.spacer("a", .Fixed(4.0), .Fixed(1.0))
-            if c.longer {
-                v.row("full", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
-                    v.on_click(.Feed(.Full(t.key.clone())))
-                    glyph(mut v, "down", .Down, 14.0, MUTED)
-                    v.describe(0, if s.feed.full.contains(t.key) { "Show the headline" } else { "Show full reply" })
-                }
-            }
-            if c.thread is .Some(id) {
-                v.row("open", ui.Box { w: .Hug }) { mut v =>
-                    v.on_click(.OpenThread(id.clone()))
-                    glyph(mut v, "i", .Open, 14.0, MUTED)
-                    v.describe(0, "Open crew")
-                }
-                v.spacer("b", .Fixed(4.0), .Fixed(1.0))
-            }
-            v.row("fold", ui.Box { w: .Hug }) { mut v =>
-                v.on_click(.Feed(.Open(t.key.clone())))
-                glyph(mut v, "i", .Fold, 14.0, MUTED)
-            }
-            v.spacer("c", .Fixed(3.0), .Fixed(1.0))
             let _ = tag(mut v, "time", c.time, 60.0, SMALL, MUTED)
         }
-        v.col("body", ui.Box { gap: 5.0, pad: ui.Insets { left: 24.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-            if c.asked is .Some(asked) {
-                v.row("you", ui.Box { gap: 5.0, h: .Fixed(17.0), align: .Center }) { mut v =>
-                    let _ = tag(mut v, "y", "You:", 40.0, SMALL_MEDIUM, FAINT)
-                    line(mut v, "m", helm.plain(asked), inner - 60.0, SMALL, BODY)
-                }
-            }
-            if !c.route.is_empty() { line(mut v, "route", c.route, inner - 24.0, SMALL, FAINT) }
-            for p in c.parts { talk_part(s, mut v, t.key, p, inner - 24.0) }
-            for x in c.waits { wait_line(mut v, "wait-${x.agent_id}", x, inner - 24.0) }
-            if !t.threads.is_empty() {
-                v.row("chips", ui.Box { gap: 6.0, pad: ui.Insets { top: 4.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => for id in t.threads { thread_chip(mut v, id) } }
-            }
-        }
+        v.col("body", ui.Box { gap: 8.0, pad: ui.Insets { left: 26.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => talk_body(s, mut v, t, c, inner - 26.0) }
     }
 }
 
-fn talk_part(s: helm.App, mut v: ui.View<helm.Msg>, talk: str, p: helm.feed.Part, w: f32) {
-    v.col(p.id, ui.Box { gap: 5.0 }) { mut v =>
-        if !p.name.is_empty() { let _ = tag(mut v, "name", if p.tag is .Some(t) { "${p.name} · $t" } else { p.name.clone() }, w, SMALL_MEDIUM, BODY) }
-        if p.whole { text(s, mut v, "md", helm.documents.part(talk, p), w, helm.layout.Look {}) } else {
-            text(s, mut v, "h", helm.documents.head(talk, p), w, helm.layout.Look { lh: 24.0, face: MEDIUM, ..helm.layout.Look {} })
-            if !p.rest.is_empty() { text(s, mut v, "r", helm.documents.rest(talk, p), w, helm.layout.Look { shade: .Body, ..helm.layout.COMPACT }) }
+fn talk_body(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, c: helm.feed.Card, w: f32) {
+    if c.replying is .Some(what) { line(mut v, "replying", what, w, SMALL, MUTED) }
+    if c.asked is .Some(asked) {
+        v.row("you", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+            let y = tag(mut v, "y", "You:", 40.0, SMALL_MEDIUM, MUTED)
+            let icon: f32 = if t.images.is_empty() { 0.0 } else { 30.0 }
+            line(mut v, "m", helm.plain(asked), w - y - 5.0 - icon, SMALL, BODY)
+            if !t.images.is_empty() { image_icon(mut v, "images", "${t.key}-images", t.images, BODY) }
         }
-        if p.wait is .Some(x) { wait_line(mut v, "wait", x, w) }
-        if p.note is .Some(n) { line(mut v, "note", n.text, w, SMALL, tone(n.tone)) }
+    }
+    if !c.route.is_empty() { line(mut v, "route", c.route, w, SMALL, MUTED) }
+    for p in c.parts { talk_part(s, mut v, t, p, w) }
+    for x in c.waits { wait_line(s, mut v, "wait-${x.agent_id}", x, w) }
+    if c.moves || !t.threads.is_empty() {
+        let sizes = [chips_width(mut v, [id.clone()], 0.0) for id in t.threads]
+        v.row("extras", ui.Box { gap: 6.0 }) { mut v =>
+            if c.moves { button(mut v, "move", "Move…", Button { kind: .Outline, help: "The router guessed this captain: send the message to another one (/reroute)" }, .Composer(.MoveLast)) }
+            flow(mut v, "threads", w - (if c.moves { 80.0 } else { 0.0 }), 6.0, sizes) { mut v, i => thread_chip(mut v, t.threads[i]) }
+        }
+    }
+    // "Show at pin" (`c.pin`) comes with Annotate UI (`helm.annotate`).
+}
+
+fn talk_part(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, p: helm.feed.Part, w: f32) {
+    v.col(p.id, ui.Box { gap: 6.0 }) { mut v =>
+        if !p.name.is_empty() || p.tag.is_some() {
+            v.row("name", ui.Box { h: .Fixed(20.0), gap: 6.0, align: .Center }) { mut v =>
+                if !p.name.is_empty() { let _ = agent_link(mut v, "n", p.agent_id, p.name, 200.0, SMALL_MEDIUM, BODY) }
+                if p.tag is .Some(x) { let _ = tag(mut v, "tag", "· $x", w - 260.0, SMALL, MUTED) }
+                v.space()
+                if p.reply { icon_button(mut v, "reply", .Reply, "Reply to ${p.name}", Button { help_side: .BelowEnd, ..QUIET }, .Composer(.Reply(helm.feed.reply_target(t, p.agent_id, p.name)))) }
+            }
+        }
+        if p.whole { said_by(s, mut v, "md", helm.documents.part(t.key, p), w, if p.agent_id == "helm" { "" } else { p.agent_id }) } else {
+            text(s, mut v, "h", helm.documents.head(t.key, p), w, helm.layout.Look { face: MEDIUM, ..helm.layout.Look {} })
+            if !p.rest.is_empty() {
+                // Two lines of it.
+                v.col("rest", ui.Box { max_h: helm.layout.COMPACT.lh * 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => text(s, mut v, "r", helm.documents.rest(t.key, p), w, helm.layout.Look { shade: .Body, ..helm.layout.COMPACT }) }
+            }
+        }
+        artifact_cards(s, mut v, p.text, w)
+        if s.digest(p.agent_id) is .Some(d) { pulls(mut v, helm.pulls.mentioned(p.text, d.digest.pull_requests), w) }
+        if p.wait is .Some(x) { wait_line(s, mut v, "wait", x, w) }
+        if p.note is .Some(n) { note_line(s, mut v, "note", n, p.agent_id, w) }
     }
 }
 
-fn wait_line(mut v: ui.View<helm.Msg>, key: str, x: helm.feed.Wait, w: f32) {
+/// Why something stopped, with a button when signing in again would help.
+fn note_line(s: helm.App, mut v: ui.View<helm.Msg>, key: str, n: helm.feed.Note, agent: str, w: f32) {
+    let fix: Option<helm.login_fix.Problem> = if n.fix { login_problem(s, agent) } else { .None }
     v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        if x.running { working(mut v, "w", 11.0) }
+        v.text_box("t", n.text, .Fixed(w - (if fix.is_some() { 120.0 } else { 0.0 })), .Hug, txt(mut v, Type { lh: 16.0, ..SMALL }, tone(n.tone)))
+        if fix is .Some(p) { login_button(mut v, "fix", p, .Outline) }
+    }
+}
+
+fn wait_line(s: helm.App, mut v: ui.View<helm.Msg>, key: str, x: helm.feed.Wait, w: f32) {
+    if x.note.fix || x.note.tone == .Danger { note_line(s, mut v, key, x.note, x.agent_id, w); return }
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        if x.running { spinner(mut v, "w", 12.0, BODY) }
         line(mut v, "t", x.note.text, w - 20.0, SMALL, tone(x.note.tone))
     }
 }
 
-/// A done talk as one row: your message over what came of it.
-fn talk_row(s: helm.App, mut v: ui.View<helm.Msg>, i: u64, t: helm.feed.Talk, w: f32) {
-    let l = helm.feed.talk_line(s, t)
-    v.row_ix(i, ui.Box { align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, right: 13.0, top: 3.0, bottom: 3.0 }, style: v.style(ui.Style { radius: 8.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
-        v.on_click(.Feed(.Open(t.key.clone())))
-        glyph(mut v, "tri", .Right, 11.0, MUTED)
-        let room = w - 118.0
-        v.col("lines", ui.Box { w: .Fixed(room), gap: 0.0 }) { mut v =>
-            v.row("you", ui.Box { gap: 5.0 }) { mut v =>
-                let _ = tag(mut v, "y", "You:", 40.0, SMALL_MEDIUM, MUTED)
-                line(mut v, "m", helm.text.one_line(t.message ?? "", 240), room - 40.0, SMALL_MEDIUM, TEXT)
-            }
-            v.row("said", ui.Box { gap: 5.0 }) { mut v =>
-                let _ = tag(mut v, "a", l.mark, 20.0, SMALL_MEDIUM, tone(l.tone))
-                line(mut v, "h", l.what, room - 20.0, SMALL, MUTED)
-            }
-        }
-        v.space()
-        let _ = tag(mut v, "who", l.who, 60.0, SMALL, BODY)
-        let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED)
-    }
-}
+// ---------------------------------------------------------------- what the router asks
 
-fn need_line(mut v: ui.View<helm.Msg>, i: u64, l: helm.feed.OneLine, w: f32) {
-    v.row_ix(i, ui.Box { align: .Center, gap: 10.0, h: .Fixed(20.0), pad: ui.Insets { left: 13.0, right: 13.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-        glyph(mut v, "flag", .Flag, 12.0, tone(l.tone))
-        let _ = tag(mut v, "who", l.who, 100.0, SMALL, BODY)
-        line(mut v, "text", l.what, w - 210.0, SMALL, BODY)
-        v.space()
-        for id in l.threads { thread_chip(mut v, id) }
-        let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED)
-    }
-}
-
-/// Anything else that is one line.
-fn one_line(mut v: ui.View<helm.Msg>, i: u64, move click: helm.Msg, l: helm.feed.OneLine, w: f32) {
-    v.row_ix(i, ui.Box { align: .Center, gap: 8.0, h: .Fixed(20.0), pad: ui.Insets { left: 14.0, right: 13.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
-        v.on_click(click)
-        let _ = tag(mut v, "mark", l.mark, 80.0, SMALL_MEDIUM, tone(l.tone))
-        if !l.who.is_empty() { let _ = tag(mut v, "who", l.who, 160.0, SMALL, BODY) }
-        line(mut v, "what", l.what, w - 330.0, SMALL, MUTED)
-        v.space()
-        for id in l.threads { thread_chip(mut v, id) }
-        let _ = tag(mut v, "time", l.time, 60.0, SMALL, MUTED)
-    }
-}
-
-/// What waits for the user, pinned over the composer (`helm.tray`).
-fn needs(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
-    let .Some(t) = helm.tray.tray(s) else { return }
-    v.col("needs", ui.Box { gap: 8.0, style: v.style(ui.Style { bg: .Some(ink(v, BAND)), ..raised(v, if t.open { WARN_EDGE } else { EDGE }) }), pad: ui.Insets { left: 16.0, right: 13.0, top: 5.0, bottom: 9.0 } }) { mut v =>
-        v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            glyph(mut v, "f", .Flag, 11.0, if t.open { WARN } else { ADD })
-            let _ = tag(mut v, "t", t.title, 400.0, SMALL_MEDIUM, BODY)
-            v.space()
-            if t.oldest is .Some(o) { let _ = tag(mut v, "oldest", o.text, 200.0, SMALL, tone(o.tone)) }
-        }
-        for r in t.rows {
-            v.col(r.key, ui.Box { gap: 5.0 }) { mut v =>
-                v.row("row", ui.Box { gap: 9.0, align: .Center }) { mut v =>
-                    if r.mark == "⚑" { glyph(mut v, "f", .Flag, 11.0, tone(r.tone)) } else { let _ = tag(mut v, "f", r.mark, 12.0, SMALL_MEDIUM, tone(r.tone)) }
-                    let _ = tag(mut v, "who", r.agent_name, 100.0, SMALL_MEDIUM, TEXT)
-                    line(mut v, "text", r.text, w - 390.0 - 60.0 * (std.num.max(r.buttons.len(), 2) - 2).to_f32(), SMALL, if r.answered.is_some() { FAINT } else { STRONG })
-                    let _ = tag(mut v, "id", r.thread ?? "", 100.0, CODE_SMALL, MUTED)
-                    v.space()
-                    if r.answered is .Some(said) { let _ = tag(mut v, "answered", said, 260.0, SMALL, ADD) }
-                    for i in 0..r.buttons.len() { tray_button(mut v, "b$i", r.buttons[i]) }
-                    if r.toggle is .Some(b) { tray_button(mut v, "toggle", b) }
-                    v.row("age", ui.Box { w: .Fixed(if r.toggle.is_some() { 56.0 } else { 100.0 }), justify: .End }) { mut v => let _ = tag(mut v, "t", r.waited.text, 100.0, SMALL, tone(r.waited.tone)) }
-                }
-                if r.command is .Some(c) { line(mut v, "command", c, w - 60.0, CODE_SMALL, STRONG) }
-                for i in 0..r.body.len() { text(s, mut v, "body$i", helm.documents.need(r.key, i), w - 60.0, helm.layout.Look { size: 12.0, lh: 18.0, shade: .Body, ..helm.layout.Look {} }) }
-                if !r.footer.is_empty() { v.row("footer", ui.Box { gap: 14.0 }) { mut v => for i in 0..r.footer.len() { tray_button(mut v, "b$i", r.footer[i]) } } }
-                if r.sending { line(mut v, "sending", "Sending…", w - 60.0, SMALL, FAINT) }
-                if r.error is .Some(why) { line(mut v, "error", why, w - 60.0, SMALL, DANGER) }
-            }
+/// "Which captain?": a card with a button for each choice, then a line that says which.
+fn picks(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    for p in s.session.picked {
+        let (head, _) = helm.transcript.split_title(p.dialog.title)
+        v.row("picked-${p.dialog.id}", ui.Box { gap: 8.0, pad: ui.Insets.xy(16.0, 8.0), style: v.style(ui.Style { radius: 12.0, border: .Some(ink(v, EDGE_SOFT)), border_w: 1.0 }) }) { mut v =>
+            let _ = tag(mut v, "mark", "✓", 20.0, UI, ADD)
+            v.text_box("t", "$head ${p.choice}", .Fixed(w - 60.0), .Hug, txt(mut v, UI, BODY))
         }
     }
+    for d in s.session.host.dialogs { if d.method == "select" { pick_card(s, mut v, d, w) } }
 }
 
-fn tray_button(mut v: ui.View<helm.Msg>, key: str, b: helm.tray.Button) {
-    v.row(key, ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, right: 4.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-        if b.enabled { v.on_click(b.msg.clone()) }
-        let _ = tag(mut v, "t", b.label, 160.0, if b.label == "Park" { SMALL } else { SMALL_MEDIUM }, if !b.enabled { FAINT } else if b.label is "Park" | "Unpark" | "Decline" { MUTED } else { TEXT })
-        if !b.help.is_empty() { v.describe(0, b.help) }
-    }
+fn pick_look(option: str, cancel: bool, up: bool) -> Button {
+    let create = helm.transcript.is_create(option)
+    Button { kind: if create || cancel { .Ghost } else { .Outline }, icon: if create { .Some(.Plus) } else { .None }, disabled: !up }
 }
 
-fn running(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
-    if s.activity.is_empty() { return }
-    v.col("running", ui.Box { gap: 3.0, style: v.style(ui.Style { bg: .Some(ink(v, BAND)), ..raised(v, EDGE) }), pad: ui.Insets { left: 12.0, right: 17.0, top: 7.0, bottom: 8.0 } }) { mut v =>
+fn pick_card(s: helm.App, mut v: ui.View<helm.Msg>, d: helm.protocol.DispatchDialog, w: f32) {
+    let (head, quote) = helm.transcript.split_title(d.title)
+    v.col("pick-${d.id}", ui.Box { gap: 8.0, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { radius: 12.0, border: .Some(ink(v, WARN_EDGE)), border_w: 1.0 }) }) { mut v =>
         v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            working(mut v, "w", 10.0)
-            let _ = tag(mut v, "t", helm.activity.strip_title(s.activity), 200.0, SMALL_MEDIUM, BODY)
+            dot(mut v, "dot", WARN)
+            line(mut v, "t", head, w - 60.0, UI_MEDIUM, TEXT)
         }
-        for a in s.activity {
-            let now = match a.now_line(s.now) { .Progress(t) | .Summary(t) | .Step(t) => t.clone() }
-            v.row(a.thread_id, ui.Box { gap: 9.0, align: .Center, pad: ui.Insets { left: 5.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
-                v.on_click(.OpenThread(a.thread_id.clone()))
-                dot(mut v, "d", ACCENT)
-                line(mut v, "name", a.label(), 150.0, SMALL_MEDIUM, TEXT)
-                line(mut v, "doing", now, w - 330.0, SMALL, STRONG)
-                v.space()
-                let _ = tag(mut v, "info", a.info(s.now), 120.0, CODE_SMALL, MUTED)
-            }
+        if quote is .Some(q) { small(mut v, "quote", q, BODY) }
+        let options = d.options ?? []
+        options.push("Cancel")
+        let last = options.len() - 1
+        let looks = [pick_look(o, o == "Cancel", s.connected()) for o in options]
+        let sizes = [button_width(mut v, options[i], looks[i]) for i in 0..options.len()]
+        flow(mut v, "options", w - 32.0, 8.0, sizes) { mut v, i =>
+            button(mut v, options[i], options[i], looks[i], .Session(.Answer { dialog: d.id.clone(), value: if i == last { .None } else { .Some(options[i].clone()) } }))
         }
-    }
-}
-
-/// The message field. Blood UI also has a multi-line editor over a shared document; this uses the one-line field.
-pub fn composer(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
-    let font = UI.font()
-    let text = s.composer.draft.text
-    let bare = v.style(ui.Style { bg: .Some(ui.Color.clear()), border: .Some(ui.Color.clear()), border_w: 0.0, color: .Some(ink(v, if text.is_empty() { FAINT } else { TEXT })), pad: ui.Insets.zero() })
-    let (hint, rgb): (str, Ink) = match helm.composer.hint(s) {
-        .Failed { text, .. } => (text.clone(), DANGER)
-        .Refused(why) => (why.clone(), WARN)
-        .Notice(n) => ("${n.mark()} ${n.text}", if n.level == .Error { DANGER } else { MUTED })
-        .Address { text, tone: t, .. } => (text.clone(), tone(t))
-        .Plain(text) => (text.clone(), MUTED)
-    }
-    v.col("composer", ui.Box { gap: 5.0, style: v.style(raised(v, EDGE_STRONG)), pad: ui.Insets { left: 8.0, right: 9.0, top: 5.0, bottom: 6.0 } }) { mut v =>
-        v.stack("in", ui.Box { h: .Fixed(24.0) }) { mut v =>
-            v.field("draft", "Message Helm — @agent to address one, / for commands", text, ui.FieldSpec { h: .Fixed(20.0), font: .Some(font), style: bare }, |move text| .Composer(.Type(move text)))
-        }
-        v.row("foot", ui.Box { align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-            line(mut v, "to", hint, w - 120.0, SMALL, rgb)
-            v.space()
-            v.row("send", ui.Box { w: .Fixed(48.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(v, if helm.composer.can_send(s) { SUBMIT } else { LAYER_4 })) }) }) { mut v =>
-                v.on_click(.Composer(.Send))
-                let _ = tag(mut v, "t", "Send", 48.0, SMALL_MEDIUM, INSET)
-            }
-        }
-    }
-}
-
-/// Where a field is, for `Cmds.focus`. The others are not drawn yet.
-pub fn field_id(f: helm.Field) -> ui.Id {
-    match f {
-        .Composer => ui.key("window").child("main").child("feed").child("pinned").child("composer").child("in").child("draft")
-        _ => ui.key("not-drawn")
     }
 }

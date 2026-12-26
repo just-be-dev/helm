@@ -1,48 +1,36 @@
 /// Helm's main window. It talks to helmd over its socket; `--sample` (or `HELM_SAMPLE=1`) shows made-up data instead
-/// (`helm.sample`), and so does `--headless-render file.png`, unless `HELM_SAMPLE=0`.
+/// (`helm.sample`), and so do `--scene NAME`, one state of it, and `--headless-render file.png`, unless `HELM_SAMPLE=0`.
+/// `--size 900x700` is how large the window opens.
 ///
 /// The loop: the window turns what the user does into a `helm.Msg`, `helm.update` changes the `helm.App`, and
 /// `helm.desk` carries out what that queued and brings what helmd says.
-namespace helm.view
-
-pub fn window(s: helm.App, mut v: ui.View<helm.Msg>) {
-    let vp = v.vp()
-    v.key(.Char { ch: 113 }, ui.Mods { cmd: true }, .Quit)
-    v.key(.Char { ch: 114 }, ui.Mods { cmd: true }, .Reload)
-    v.key(.Char { ch: 46 }, ui.Mods { cmd: true }, .Session(.Abort))
-    v.key(.Char { ch: 44 }, ui.Mods { cmd: true }, .Go(.Settings))
-    v.key(.Char { ch: 102 }, ui.Mods { cmd: true, shift: true }, .Expand)
-    v.key(.Escape, ui.Mods {}, .Escape)
-    let side: f32 = if s.sidebar_open { 272.0 } else { 8.0 }
-    let panel: f32 = if s.thread.is_some() { 420.0 } else { 8.0 }
-    v.row("window", ui.Box { h: .Fill, style: themed(mut v, s.light) }) { mut v =>
-        if s.sidebar_open { sidebar(s, mut v, side) } else { v.spacer("side", .Fixed(side), .Fixed(1.0)) }
-        v.col("main", ui.Box { w: .Fixed(vp.w - side - panel), h: .Fill, pad: ui.Insets.xy(0.0, 8.0) }) { mut v => feed(s, mut v, vp.w - side - panel) }
-        if s.thread is .Some(t) { thread(s, mut v, t, panel) }
-    }
-}
-
 namespace helm
 
 const WIDTH: f32 = 1440.0
 const HEIGHT: f32 = 900.0
-/// Turns a picture takes to settle.
-const SNAP_TURNS: u64 = 12
+/// Turns a picture takes to settle: text is measured, and what opens fades in.
+const SNAP_TURNS: u64 = 40
 
-pub fn main() -> u8 { provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks } { run() ?? 1 } }
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, ui.desktop.DesktopSys, ui.desktop.Host.Live, helm.crash_log.Stderr, helm.mac.AppKit, objc.Runtime, objc.DarwinAutoreleasePool } {
+        provide { helm.mac.Window.AppKit, helm.mac.System.AppKit } { run() ?? 1 }
+    }
+}
 
-fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.crash_log.Stderr, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let args = std.os.args()
     let snap = args.contains("--headless-render")
-    let sample = match std.sys.Env.var("HELM_SAMPLE") ?? "" { "1" => true, "0" => false, _ => snap || args.contains("--sample") }
-    let wire = helm.client.Wire.open()?
-    defer helm.client.Wire.close(move wire)
+    let scene = after(args, "--scene") ?? ""
+    let sample = match std.sys.Env.var("HELM_SAMPLE") ?? "" { "1" => true, "0" => false, _ => snap || !scene.is_empty() || args.contains("--sample") }
+    let wires = helm.desk.Wires.open()?
+    defer helm.desk.Wires.close(move wires)
+    let files = helm.bundle.Files.find()
     let paths = helm.client.Paths.from_env()
     let light = args.contains("--light")
     if sample {
-        let app = helm.sample.open(std.sys.Fs.read_text("sample/helm.json")?)?
+        let app = helm.sample.open("${files.root}/sample", scene) catch { helm.sample.NoScene { name } => { std.sys.Stdio.eprintln("no scene $name"); return 2 }, _ => ? }
         app.light = light
-        show(mut app, helm.desk.Desk.sample(paths), wire, true, snap)
+        show(mut app, helm.desk.Desk.sample(paths), wires, files.root, helm.crash_log.Log {}, true, snap)
         return 0
     }
     let app = App.new()
@@ -51,15 +39,31 @@ fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, 
     app.offset = zone()
     app.composer.home = std.sys.Env.var("HOME") ?? ""
     app.sounds.started = app.now
+    app.sounds.library.assets = files.sounds.clone()
+    app.sounds.library.system = helm.sound.system_sounds()
+    app.terminal = helm.mac.terminal(files.root)
+    if std.sys.Env.var("HELM_APP_VISITORS_DEMO") is .Some(n) { helm.visitor.stage.demo(mut app, std.num.parse_u64(n) ?? 1) }
     let desk = helm.desk.Desk.new(paths)
     desk.restore(mut app)
-    let launcher = helm.client.Launcher.from_env()
+    let log = helm.crash_log.Log {}
+    if files.bundled { log = helm.crash_log.start(paths.crashes, helm.crash.CrashFile { pid: std.sys.Process.pid(), commit: files.commit.clone(), app_version: "0.1.0", window: [WIDTH.to_f64(), HEIGHT.to_f64()] }) }
+    let (launcher, at, host) = (helm.client.Launcher.from_env(), helm.work.Setting.from_env(), helm.remote.host_program())
     scope {
-        let helmd = fork { wire.run(paths, launcher) }
-        defer helmd.cancel()
-        show(mut app, move desk, wire, false, snap)
+        let beside = fork { wires.run(paths, launcher, at, host) }
+        defer beside.cancel()
+        show(mut app, move desk, wires, files.root, move log, false, snap)
     }
     0
+}
+
+/// What follows `flag` on the command line.
+fn after(args: Vec<str>, flag: str) -> Option<str> { args.get_cloned(args.find_index({ a => a == flag })? + 1) }
+
+/// "900x700", else the usual size.
+fn window_size(s: str) -> (f32, f32) {
+    let parts = s.split("x")
+    if parts.len() != 2 { return (WIDTH, HEIGHT) }
+    ((std.num.parse_u64(parts[0]) ?? 1440).to_f32(), (std.num.parse_u64(parts[1]) ?? 900).to_f32())
 }
 
 /// Seconds east of UTC, now.
@@ -69,49 +73,90 @@ fn zone() -> i64 needs { std.sys.Process } {
 }
 
 /// Runs the window until it closes. `still`: the clock is the sample's.
-fn show(mut app: App, move desk: helm.desk.Desk, wire: helm.client.Wire, still: bool, snap: bool) needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
-    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, root: str, move log: helm.crash_log.Log, still: bool, snap: bool) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
+    let r = ui.app.Runner.open<helm.visitor.stage.Win, Msg>()
     defer r.close()
-    for (face, file) in helm.view.FONTS { r.font(face, file, 0) }
+    for (face, file) in helm.view.FONTS { r.font(face, "$root/$file", 0) }
     let (turns, window, relaunch): (u64, Vec<helm.desk.Ask>, bool) = (0, [], false)
-    let start = app.now
+    // The feed and the thread stay at their end until the reader scrolls up.
+    let (feed, thread) = (helm.view.Tail.of(helm.view.scroll_id(app, .Feed)), helm.view.Tail.of(helm.view.scroll_id(app, .Thread)))
+    let store = desk.paths.attachments.clone()
+    let (start, size) = (app.now, window_size(after(std.os.args(), "--size") ?? ""))
+    let mac = helm.mac.Bridge.new()
     while r.next(mut app, { a, mut sh =>
-        sh.window(ui.app.MAIN, "Helm", WIDTH, HEIGHT)
-        sh.fd(wire.fd(), .Woken)
+        sh.window(.Main, "Helm", size.0, size.1)
+        for fd in wires.fds() { sh.fd(fd, .Woken) }
+        helm.view.visitor_windows(a, mut sh)
         if !still { sh.every("tick", if a.hurried() { std.time.millis(50) } else { std.time.millis(1000) }, .Tick) }
-    }, { _, a, mut v => helm.view.window(a, mut v) }, { mut a, move msg, mut cmds =>
+    }, { win, a, mut v => match win { .Main => helm.view.window(a, mut v), .Visitor(id) => helm.view.visitor(a, mut v, id), .Pill => helm.view.visitor_pill(a, mut v) } }, { mut a, move msg, mut cmds =>
+        // Blood's host plays a short script of keys at a picture.
+        if snap { return }
         update(mut a, msg, if still { start } else { helm.time.now_ms() })
         if a.effects.contains(.Quit) { cmds.quit() }
     }) {
-        if desk.settle(mut app, wire, mut window) { r.invalidate_all(); r.wake_now() }
-        for ask in std.mem.take(mut window) { obey(mut r, ask) }
+        if snap && turns == 0 { helm.view.prefer(mut r, .Main, .Reduced) }
+        let outside = !snap && mac.turn(mut r, .Main, "Helm", mut app, if still { start } else { helm.time.now_ms() })
+        log.observe(app)
+        if desk.settle(mut app, wires, mut window) || outside { r.invalidate_all(); r.wake_now() }
+        for ask in std.mem.take(mut window) { obey(mut r, app, ask, mut feed, mut thread) }
+        thread.at(helm.view.scroll_id(app, .Thread))
+        helm.view.follow(mut r, .Main, mut feed)
+        helm.view.follow(mut r, .Main, mut thread)
+        if follows(mut app, feed.following, thread.following) { r.invalidate_all(); r.wake_now() }
         if desk.watch(app) {
             relaunch = true
             r.request_quit()
         }
-        let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_cursor(app.selection.cursor()) }
+        if !snap && helm.view.tend_visitors(mut r, mut app) { r.invalidate_all(); r.wake_now() }
+        helm.view.tend(mut r, .Main, mut app)
+        let changed = false
+        let _ = r.with_window(.Main) { mut sh =>
+            let _ = sh.set_cursor(helm.view.pointer(app))
+            changed = helm.window.clipboard(mut app, sh.host_handle())
+            if pictures(mut app, mut sh, store) { changed = true }
+        }
+        if changed { r.invalidate_all(); r.wake_now() }
         turns += 1
-        if snap { if turns == SNAP_TURNS { r.request_quit() } else { r.wake_now() } }
+        if snap { r.invalidate_all(); if turns == SNAP_TURNS { r.request_quit() } else { r.wake_now() } }
     }
     desk.quit(app, relaunch)
 }
 
-/// What only the window can do. Blood UI has no "scroll to": to reach the end of a pane, the wheel turns over it.
-fn obey(mut r: ui.app.Runner<ui.app.Main, Msg>, ask: helm.desk.Ask) needs { ui.WindowHost } {
+/// Tells the app whether the reader is at the end of the feed and of the thread. True when that is news.
+fn follows(mut a: App, feed: bool, thread: bool) -> bool {
+    let news = false
+    if a.view == .Dispatch && a.feed.scrolled_up == feed { helm.feed.on(mut a, .ScrolledUp(!feed)); news = true }
+    if a.thread is .Some(t) && t.scrolled_up == thread { helm.inspector.on(mut a, .ScrolledUp(!thread)); news = true }
+    news
+}
+
+/// Hands the window the pictures that are on screen and not there yet. True when there were any.
+fn pictures(mut a: App, mut sh: ui.Window, store: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    let all = helm.media.wants(a, store)
+    for (key, source) in all {
+        let got: Option<helm.image_load.Picture> = match source {
+            .File(path) => match helm.image_load.file(path) { .Ok(p) => .Some(p), .Err(_) => .None }
+            .Sample(id) => if a.media.sample.lookup(id) is .Some(png) { try helm.image_load.decode(png, helm.media.SIDE) } else { .None }
+            .Attached(id) => if (a.composer.images.items.find { i => i.key == id }) is .Some(i) { try helm.image_load.decode(i.bytes, helm.media.SIDE) } else { .None }
+        }
+        let shown: Option<helm.media.Picture> = if got is .Some(p) { .Some(helm.media.Picture { image: sh.upload_image(p.pixels.pixels, p.pixels.w.to_u64(), p.pixels.h.to_u64()), w: p.w, h: p.h }) } else { .None }
+        a.media.put(key, shown)
+    }
+    !all.is_empty()
+}
+
+/// What only the window can do.
+fn obey(mut r: ui.app.Runner<helm.visitor.stage.Win, Msg>, a: App, ask: helm.desk.Ask, mut feed: helm.view.Tail, mut thread: helm.view.Tail) needs { ui.WindowHost, ui.desktop.Host } {
     match ask {
         .Focus(field) => {
             let nothing: u64 = 0
-            let _ = r.send(mut nothing, ui.app.MAIN, .Woken, { mut _, move _, mut cmds => cmds.focus(helm.view.field_id(field)) })
+            let _ = r.send(mut nothing, .Main, .Woken, { mut _, move _, mut cmds => cmds.focus(helm.view.field_id(a, field)) })
         }
-        .ScrollToEnd(pane) => {
-            let x = if pane == .Thread { WIDTH - 200.0 } else { WIDTH / 2.0 - 60.0 }
-            let _ = r.with_window(ui.app.MAIN) { mut sh =>
-                let _ = sh.post_event(ui.engine.EV_MOVE, 0, (x * 16.0).to_i32(), 400 * 16)
-                let _ = sh.post_event(ui.engine.EV_SCROLL, 0, 0, -20000 * 16)
-            }
-        }
-        .Copy(text) => { let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = ui.WindowHost.clipboard_write(sh.host_handle(), std.bytes.of_str(text)) } }
-        .ScrollTo { .. } => {}
+        .ScrollToEnd(pane) => if pane == .Feed { feed.to_end() } else { thread.to_end() }
+        .ScrollTo { pane, key } => if pane == .Feed { feed.to(helm.view.row_id(a, .Feed, key)) } else { thread.to(helm.view.row_id(a, .Thread, key)) }
+        .KeepPlace => thread.hold()
+        .Copy(text) => { let _ = r.with_window(.Main) { mut sh => let _ = ui.WindowHost.clipboard_write(sh.host_handle(), std.bytes.of_str(text)) } }
+        .Banner(b) => helm.mac.post(b)
         .Quit => r.request_quit()
     }
 }

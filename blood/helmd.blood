@@ -265,6 +265,7 @@ pub fn apply_status(mut a: helm.App, move s: helm.protocol.StatusResult) {
     if a.sounds.new_needs(open) { a.cue(.NeedArrived) }
     a.notifier.status(a.digests, a.screen(), a.now)
     see_visitors(mut a)
+    helm.terminal.attach_runs(mut a)
 
     // Delivered tasks show in the pinned strip: read the lists of the agents whose count changed.
     for d in a.digests.clone() {
@@ -280,6 +281,7 @@ pub fn apply_status(mut a: helm.App, move s: helm.protocol.StatusResult) {
 
 /// Who needs the user now, for the visitors on the desktop.
 fn see_visitors(mut a: helm.App) {
+    if a.visitors.demo { return }
     let (open, parked): (Vec<helm.visitor.lineup.Need>, Vec<str>) = ([], [])
     for d in a.digests {
         for i in d.digest.needs_you {

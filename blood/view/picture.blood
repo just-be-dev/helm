@@ -1,0 +1,118 @@
+/// Pictures: one in a message or a chip, the card an image icon shows under the pointer (`helm.peek`), and one open over
+/// the whole window.
+namespace helm.view
+
+/// A picture in a box of `size`, which opens it over the window. Until it is decoded the box is a quiet ground.
+fn picture_button(s: helm.App, mut v: ui.View<helm.Msg>, key: str, x: helm.media.Viewing, size: ui.Size, help_text: str) {
+    v.stack(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(ui.Style { radius: 6.0, clip_children: true, bg: .Some(ink(v, BAND)) }) }) { mut v =>
+        if s.media.of(x.key) is .Some(p) {
+            let fits = p.fit(size.w, size.h)
+            v.row("in", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.image("image", fits, p.image) }
+        } else {
+            v.row("in", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                if s.media.gone(x.key) && size.w > 120.0 { let _ = tag(mut v, "gone", helm.peek.NOT_FOUND, size.w, SMALL, MUTED) } else { glyph(mut v, "icon", .Image, 16.0, MUTED) }
+            }
+        }
+        let base = ui.Style { font: ui.Font.sized(0.0, REGULAR), pad: ui.Insets.zero(), radius: 6.0, focus_for: v.scope_id().child("action") }
+        v.button_box("action", "Open image ${x.title}", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), ..base }), .Window(.View(x.clone())))
+        help(mut v, help_text, .Above)
+    }
+}
+
+/// A transcript image's own size in points, in at most `w` by `h`.
+fn room_for(r: helm.protocol.ImageRef, w: f32, h: f32) -> ui.Size {
+    let (iw, ih) = ((r.width ?? helm.peek.MISSING.0).to_f32(), (r.height ?? helm.peek.MISSING.1).to_f32())
+    let k = std.num.min(1.0, std.num.min(w / std.num.max(iw, 1.0), h / std.num.max(ih, 1.0)))
+    ui.Size { w: std.num.max(iw * k, 24.0), h: std.num.max(ih * k, 24.0) }
+}
+
+fn viewing(r: helm.protocol.ImageRef) -> helm.media.Viewing {
+    let size: Option<(u32, u32)> = if r.width is .Some(w) && r.height is .Some(h) { .Some((w, h)) } else { .None }
+    helm.media.Viewing { key: helm.media.key_of(r), title: helm.attach.describe(r.name, size) }
+}
+
+/// A message's images in a row that wraps.
+fn pictures(s: helm.App, mut v: ui.View<helm.Msg>, key: str, images: Vec<helm.protocol.ImageRef>, w: f32, side: f32) {
+    if images.is_empty() { return }
+    let sizes = [room_for(i, std.num.min(w, side), side) for i in images]
+    flow(mut v, key, w, 8.0, [z.w for z in sizes]) { mut v, i => picture_button(s, mut v, "i$i", viewing(images[i]), sizes[i], "Click to enlarge") }
+}
+
+/// The icon and count that stand for a message's images; the pointer resting on it shows them.
+fn image_icon(mut v: ui.View<helm.Msg>, key: str, anchor: str, images: Vec<helm.protocol.ImageRef>, role: Ink) {
+    let n = images.len()
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(14.0), gap: 2.0, align: .Center }) { mut v =>
+        glyph(mut v, "i", .Image, 12.0, role)
+        if n > 1 { let _ = tag(mut v, "n", "$n", 30.0, SMALL, role) }
+    }
+    v.on_click(.Window(.View(viewing(images[0]))))
+    v.describe(0, helm.peek.label(n))
+    v.on_input(|move e| match e.kind {
+        .Move => .Send(.PeekEnter { anchor: anchor.clone(), at: Popup { at: e.rect }, images: images.clone() })
+        .Leave => .Send(.PeekLeave(anchor.clone()))
+        _ => .Pass
+    })
+}
+
+/// The card of the icon the pointer rests on.
+fn peek(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let .Some((_, images)) = s.peek.shown() else { return }
+    let shown = std.num.min(images.len(), helm.peek.MAX_SHOWN)
+    let each = (helm.peek.MAX_W - helm.peek.GAP * (shown - 1).to_f32()) / shown.to_f32()
+    let sizes = [room_for(images[i], each, helm.peek.MAX_H) for i in 0..shown]
+    let (w, h): (f32, f32) = (helm.peek.PAD * 2.0 - helm.peek.GAP, 0.0)
+    for z in sizes { w += z.w + helm.peek.GAP; h = std.num.max(h, z.h) }
+    w = std.num.max(w, 120.0)
+    let full = h + helm.peek.PAD * 2.0 + helm.peek.CAPTION
+    let p = place(s.window.peek_at, w, full, v.vp())
+    let y = if p.up { p.bottom - full } else { p.top }
+    v.col("peek", ui.Box { w: .Fixed(p.x + w), h: .Fixed(y + full), pad: ui.Insets { left: p.x, top: y, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(w), h: .Fixed(full), pad: ui.Insets.all(helm.peek.PAD), style: v.style(panel(v, 8.0)) }) { mut v =>
+            v.row("images", ui.Box { gap: helm.peek.GAP, align: .Center, h: .Fixed(h) }) { mut v => for i in 0..shown { picture_button(s, mut v, "i$i", viewing(images[i]), sizes[i], "") } }
+            v.row("caption", ui.Box { h: .Fixed(helm.peek.CAPTION), align: .End, gap: 8.0 }) { mut v =>
+                line(mut v, "t", if images.len() > shown { "+${images.len() - shown} more" } else { viewing(images[0]).title }, w - 100.0, SMALL, BODY)
+                v.space()
+                let _ = tag(mut v, "hint", helm.peek.HINT, 90.0, SMALL, MUTED)
+            }
+        }
+        v.on_input(|move e| match e.kind { .Move => .Send(.PeekCard(true)), .Leave => .Send(.PeekCard(false)), _ => .Pass })
+    }
+}
+
+/// A picture over the whole window: as large as fits, or (`full`) a pixel a point. A click beside it, × or Escape closes it.
+fn lightbox(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let .Some(x) = s.window.viewing else { return }
+    let vp = v.vp()
+    let scrim = ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x050505, 0.92)), fade_enter: true, fade_exit: true }
+    v.stack("lightbox", ui.Box { h: .Fill, style: v.style(scrim) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Escape)
+        v.rect("out", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_click(.Window(.CloseView))
+        v.decorative()
+        v.col("page", ui.Box { h: .Fill, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            v.row("band", ui.Box { h: .Fixed(44.0), align: .Center, gap: 12.0, pad: ui.Insets { left: 80.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                v.col("words", ui.Box { w: .Fixed(vp.w - 320.0) }) { mut v =>
+                    white(mut v, "title", x.title, vp.w - 320.0, UI_MEDIUM, 1.0)
+                    white(mut v, "how", if x.full { "Click to fit" } else { "Click for 100%" }, vp.w - 320.0, SMALL, 0.6)
+                }
+                v.space()
+                if x.path is .Some(path) { button(mut v, "open", "Open in Preview", Button { kind: .Ghost }, .Preview(path.clone())) }
+                icon_button(mut v, "close", .Close, "Close", Button { size: .Regular, help: "Close (esc)", help_side: .BelowEnd }, .Window(.CloseView))
+            }
+            v.scroll("room", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                if s.media.of(x.key) is .Some(p) {
+                    let size = if x.full { ui.Size { w: p.w.to_f32(), h: p.h.to_f32() } } else { p.fit(vp.w - 32.0, vp.h - 76.0) }
+                    v.image("image", size, p.image)
+                    v.on_click(.Window(.Zoom))
+                    v.describe(0, x.title)
+                } else { white(mut v, "gone", helm.peek.NOT_FOUND, 200.0, UI, 0.6) }
+            }
+        }
+    }
+}
+
+/// Light text on the scrim, in either theme.
+fn white(mut v: ui.View<helm.Msg>, key: str, s: str, w: f32, t: Type, a: f32) {
+    let cut = fit(mut v, s, w, t.font())
+    v.text_box(key, cut, .Fixed(w), .Hug, v.style(ui.Style { font: t.font(), color: .Some(ui.Color.from_rgb(0xf0f0f0, a)) }))
+}

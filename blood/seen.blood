@@ -1,6 +1,5 @@
 /// "Since you left" in the Orchestrator feed: an accent line where the user's catch-up starts, "Since you left,
-/// 2h 30m ago: 7 exchanges · 3 need you". Ported from `app/src/seen.rs`; the line is still to be drawn: a rule on
-/// both sides in the accent ink, a click sets `dismissed`, hover `LINE_HELP`.
+/// 2h 30m ago: 7 exchanges · 3 need you". Ported from `app/src/seen.rs`; `view/feed.blood` draws the line.
 ///
 /// **Where it is kept.** helmd keeps the mark (`dispatch.seen`, `dispatch/seen.json`): the newest feed entry the user
 /// had in front of them, and when. It outlives the app (a relaunch on a new build, a crash) and is the same for every

@@ -1,90 +1,198 @@
+/// The sidebar: Admiral, the agents with what each is up to, and helmd's own foot: Settings, the allowance, and the
+/// ribbon that says what is wrong with the connection.
 namespace helm.view
 
 pub fn sidebar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
-    let row = ui.Style { radius: 6.0, hover_bg: .Some(ink(v, RAISED)) }
-    let on = v.style(ui.Style { bg: .Some(ink(v, SELECTED)), ..row })
-    let off = v.style(row)
     let inner = w - 20.0
-    v.col("sidebar", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets { left: 18.0, right: 10.0, top: 0.0, bottom: 12.0 } }) { mut v =>
-        v.row("lights", ui.Box { h: .Fixed(56.0), justify: .End, pad: ui.Insets { top: 24.0, right: 6.0, left: 0.0, bottom: 0.0 } }) { mut v =>
-            v.on_click(.ToggleSidebar)
-            glyph(mut v, "toggle", .Panel, 16.0, MUTED)
-        }
-        let waits = helm.needs.open_count(s.digests)
-        v.row("admiral", ui.Box { h: .Fixed(44.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: if s.view == .Dispatch { on } else { off } }) { mut v =>
-            v.on_click(.Go(.Dispatch))
-            v.col("ic", ui.Box { w: .Fixed(16.0), h: .Fixed(30.0) }) { mut v => glyph(mut v, "chat", .Chat, 15.0, BODY) }
-            two_lines(mut v, "Admiral", s.session.line(), inner - 118.0)
-            v.space()
-            if waits > 0 {
-                v.row("badge", ui.Box { w: .Hug, h: .Fixed(19.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { radius: 9.5, bg: .Some(ink(v, LAYER_3)) }) }) { mut v =>
-                    glyph(mut v, "flag", .Flag, 11.0, BODY)
-                    let _ = tag(mut v, "n", "${waits}", 30.0, SMALL_MEDIUM, BODY)
+    v.col("sidebar", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets { left: 12.0, right: 8.0, top: 0.0, bottom: 8.0 } }) { mut v =>
+        // Beside the window's own buttons.
+        v.row("lights", ui.Box { h: .Fixed(56.0), justify: .End, align: .Center }) { mut v => icon_button(mut v, "toggle", .Panel, "Hide sidebar", Button { size: .Regular, help_side: .BelowEnd, ..QUIET }, .ToggleSidebar) }
+        admiral(s, mut v, inner)
+        let shown = s.order.listed(s.digests)
+        v.stack("agents", ui.Box { h: .Fixed(40.0) }) { mut v =>
+            v.row("head", ui.Box { h: .Fill, align: .Center, gap: 5.0, pad: ui.Insets { left: 8.0, right: 4.0, top: 8.0, bottom: 0.0 } }) { mut v =>
+                v.row("fold", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    v.on_click(.Window(.FoldAgents))
+                    let _ = tag(mut v, "t", "Agents", 100.0, UI_MEDIUM, BODY)
+                    let _ = tag(mut v, "n", "${shown.len()}", 30.0, UI, MUTED)
+                    glyph(mut v, "down", if s.window.agents_folded { .Right } else { .Down }, 12.0, MUTED)
+                    v.describe(if s.window.agents_folded { 0 } else { ui.EXPANDED }, "Agents")
                 }
-                dot(mut v, "attention", WARN)
-                v.spacer("pad", .Fixed(4.0), .Fixed(1.0))
-            }
-        }
-        v.row("agents", ui.Box { h: .Fixed(41.0), align: .End, gap: 5.0, pad: ui.Insets { left: 8.0, right: 12.0, top: 0.0, bottom: 2.0 } }) { mut v =>
-            let _ = tag(mut v, "t", "Agents", 100.0, UI_MEDIUM, MUTED)
-            let _ = tag(mut v, "n", "${s.order.listed(s.digests).len()}", 30.0, UI, FAINT)
-            glyph(mut v, "down", .Down, 11.0, FAINT)
-            v.space()
-            glyph(mut v, "sort", .Sort, 15.0, MUTED)
-        }
-        for i in s.order.listed(s.digests) {
-            let a = s.digests[i]
-            let open = a.digest.needs_you.count { n => helm.needs.waits(n) }
-            v.row(a.agent_id, ui.Box { h: .Fixed(48.0), align: .Center, gap: 2.0, pad: ui.Insets { left: 4.0, right: 12.0, top: 0.0, bottom: 0.0 }, style: if s.view == .Agent(a.agent_id.clone()) { on } else { off } }) { mut v =>
-                v.on_click(.Go(.Agent(a.agent_id.clone())))
-                v.col("up", ui.Box { w: .Fixed(24.0), h: .Fixed(40.0) }) { mut v => avatar(mut v, "face", helm.avatar.Spec.of(a), 24.0) }
-                let room: f32 = if open > 0 { 68.0 } else { 26.0 }
-                two_lines(mut v, a.name, subtitle(a), inner - 38.0 - room)
                 v.space()
-                if open > 0 {
-                    v.row("badge", ui.Box { w: .Fixed(14.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 7.0, bg: .Some(ink(v, LAYER_3)) }) }) { mut v =>
-                        let _ = tag(mut v, "n", "${open}", 30.0, SMALL_MEDIUM, BODY)
-                    }
-                }
-                if !a.digest.deployments.is_empty() { glyph(mut v, "live", .Globe, 12.0, MUTED) }
-                if open > 0 { dot(mut v, "attention", WARN) } else if a.running > 0 { working(mut v, "busy", 11.0) }
+                let on = s.window.menu is .Some(o) && o.menu == .Sort
+                icon_opener(mut v, "sort", .Sort, "Sort agents", Button { on, help: if s.order.recent { "Sorted by recent activity" } else { "Sorted by name" }, help_side: .BelowEnd, ..QUIET }, |at| .Window(.Menu { menu: .Sort, msg: .Open(at) }))
             }
         }
-        v.spacer("fill", .Fill, .Fill)
-        v.row("foot", ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
-            v.on_click(.Go(.Settings))
-            let _ = tag(mut v, "settings", "Settings", 120.0, SMALL_MEDIUM, MUTED)
-        }
-        usage(mut v, 45, 57)
+        right_click(mut v, |at| .Window(.Menu { menu: .Agents, msg: .Open(at) }))
+        v.scroll("list", ui.Box { h: .Fill, gap: 2.0 }) { mut v => if !s.window.agents_folded { for i in shown { agent_row(s, mut v, s.digests[i], inner) } } }
+        foot_of_sidebar(s, mut v, inner)
+    }
+    // While the pointer is over it nothing moves under it.
+    v.on_input(|move e| match e.kind { .Move if !s.order_held => .Send(.HoverAgents(true)), .Leave => .Send(.HoverAgents(false)), _ => .Pass })
+}
+
+/// A row's hit box and ground, with what it says over it.
+fn side_row(mut v: ui.View<helm.Msg>, key: str, h: f32, on: bool, name: str, move msg: helm.Msg, body: |mut ui.View<helm.Msg>| -> ()) {
+    v.row(key, ui.Box { h: .Fixed(h), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 6.0, bg: if on { .Some(ink(v, SELECTED)) } else { .None }, hover_bg: .Some(ink(v, RAISED)) }) }) { mut v =>
+        v.on_click(msg)
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), name)
+        body(mut v)
     }
 }
 
-/// A row's second line: the agent's state, then its headline.
-fn subtitle(a: helm.protocol.AgentDigest) -> str {
-    let state = if !a.digest.needs_you.is_empty() { "Waiting on you" } else if a.running > 0 { "Working" } else { "Idle" }
-    if a.digest.headline.is_empty() { "$state · no digest yet" } else { "$state · ${a.digest.headline}" }
+fn admiral(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let waits = helm.needs.open_count(s.digests)
+    side_row(mut v, "admiral", 44.0, s.view == .Dispatch, "Admiral", .Go(.Dispatch)) { mut v =>
+        v.row("ic", ui.Box { w: .Fixed(24.0), justify: .Center }) { mut v => glyph(mut v, "chat", .Chat, 16.0, BODY) }
+        two_lines(mut v, "Admiral", s.session.line(), w - 120.0)
+        v.space()
+        if waits > 0 { count(mut v, "badge", "⚑ $waits") }
+        if s.session.host.busy { spinner(mut v, "busy", 12.0, BODY) } else if waits > 0 || !s.session.host.dialogs.is_empty() { dot(mut v, "attention", WARN) }
+    }
+    right_click(mut v, |at| .Window(.Menu { menu: .Admiral, msg: .Open(at) }))
+}
+
+/// A number in a small box.
+fn count(mut v: ui.View<helm.Msg>, key: str, label: str) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { radius: 9.0, bg: .Some(ink(v, LAYER_3)) }) }) { mut v => let _ = tag(mut v, "n", label, 60.0, SMALL_MEDIUM, BODY) }
 }
 
 /// A name over one muted line, as wide as `w`.
 fn two_lines(mut v: ui.View<helm.Msg>, name: str, sub: str, w: f32) {
-    v.col("lines", ui.Box { w: .Fixed(w), gap: 1.0 }) { mut v =>
-        line(mut v, "name", name, w, UI_MEDIUM, TEXT)
-        line(mut v, "sub", sub, w, SMALL, MUTED)
+    v.col("lines", ui.Box { w: .Fixed(w), gap: 2.0 }) { mut v =>
+        line(mut v, "name", name, w, Type { lh: 16.0, ..UI_MEDIUM }, TEXT)
+        line(mut v, "sub", sub, w, SMALL, BODY)
     }
 }
 
-/// The week's allowance: four rows of dots, lit up to `used` percent, and a tick at the time gone.
-fn usage(mut v: ui.View<helm.Msg>, used: u64, gone: u64) {
-    v.col("usage", ui.Box { h: .Fixed(12.0) }) { mut v =>
-        for j in 0..4u64 {
-            for i in 0..71u64 {
-                let lit = i * 100 < used * 71
-                let _ = v.paint_rect(ui.PaintRect {
-                    at: ui.Rect.new(15.0 + i.to_f32() * 3.0, 2.0 + j.to_f32() * 2.4, 1.4, 1.4), fill: ink(v, if lit { METER } else { METER_OFF })
-                })
+fn agent_row(s: helm.App, mut v: ui.View<helm.Msg>, a: helm.protocol.AgentDigest, w: f32) {
+    let state = helm.agent_state.AgentState.of(a, s.now, helm.agent_state.quiet_after(s))
+    let open = a.digest.needs_you.count({ n => helm.needs.waits(n) }) + s.tasks.delivered_shown(a, s.artifacts.all())
+    let parked = a.digest.needs_you.count { n => helm.needs.listed(n) && helm.needs.parked(n) }
+    let pulls = helm.pulls.badge(a.digest.pull_requests)
+    let live = !a.digest.deployments.is_empty()
+    let holder = s.leases.row_holder(a.agent_id, s.now)
+    let quiet = state is .Quiet(_)
+    let front = open > 0 || a.running > 0 || a.agent_thread_state == "error"
+    // What stands at the row's end, each with the gap before it.
+    let end: f32 = (if holder.is_some() { 20.0 } else { 0.0 }) + (if live { 20.0 } else { 0.0 }) + (if pulls.is_some() { 44.0 } else { 0.0 }) + (if open > 0 { 32.0 } else { 0.0 })
+        + (if front { 20.0 } else { 0.0 }) + (if quiet { 14.0 } else { 0.0 }) + (if parked > 0 { 14.0 } else { 0.0 })
+    let go: helm.Msg = .Go(.Agent(a.agent_id.clone()))
+    side_row(mut v, a.agent_id, 46.0, s.view == .Agent(a.agent_id.clone()), a.name, go.clone()) { mut v =>
+        avatar(mut v, "face", helm.avatar.Spec.of(a), 24.0)
+        two_lines(mut v, a.name, helm.agent_state.subtitle(a, state), w - 48.0 - end)
+        v.space()
+        if holder is .Some((icon, why)) {
+            tip(mut v, "holder", why, .BelowEnd, .Some(go.clone())) { mut v => glyph(mut v, "g", match icon { .Handover => .Handover, .Free => .Free, .Remote => .Remote }, 12.0, MUTED) }
+        }
+        if pulls is .Some(p) {
+            tip(mut v, "pulls", p.help, .BelowEnd, .Some(if p.url is .Some(url) { .Open(url.clone()) } else { go.clone() })) { mut v =>
+                v.row("in", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                    glyph(mut v, "i", .Branch, 12.0, MUTED)
+                    let _ = tag(mut v, "n", "${p.count}", 20.0, SMALL, BODY)
+                    small_dot(mut v, "mark", tone(p.tone), false)
+                }
             }
         }
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(15.0 + gone.to_f32() * 2.13, 0.0, 1.5, 12.0), fill: ink(v, MUTED) })
-        v.describe(0, "${used}% of this week's allowance used")
+        if helm.deployments.sidebar_help(a.digest.deployments) is .Some(sites) { tip(mut v, "live", sites, .BelowEnd, .Some(go.clone())) { mut v => glyph(mut v, "g", .Globe, 12.0, MUTED) } }
+        if open > 0 { count(mut v, "badge", "$open") }
+        if quiet { tip(mut v, "quiet", "Quiet: open work, no activity for a while", .BelowEnd, .Some(go.clone())) { mut v => small_dot(mut v, "d", MUTED, false) } }
+        if parked > 0 { tip(mut v, "parked", "$parked parked", .BelowEnd, .Some(go.clone())) { mut v => small_dot(mut v, "d", BODY, true) } }
+        if open > 0 { dot(mut v, "attention", WARN) } else if a.running > 0 { spinner(mut v, "busy", 12.0, BODY) } else if a.agent_thread_state == "error" { dot(mut v, "error", ACCENT) }
+    }
+    right_click(mut v, |at| .Window(.Menu { menu: .Agent(a.agent_id.clone()), msg: .Open(at) }))
+}
+
+/// A dot, or a ring.
+fn small_dot(mut v: ui.View<helm.Msg>, key: str, role: Ink, ring: bool) {
+    let st = if ring { ui.Style { radius: 3.5, border: .Some(ink(v, role)), border_w: 1.5 } } else { ui.Style { radius: 3.5, bg: .Some(ink(v, role)) } }
+    v.rect(key, ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(st) })
+}
+
+// ---------------------------------------------------------------- its foot
+
+/// What helmd is and does, behind the Settings button.
+fn daemon_help(s: helm.App) -> str {
+    let out: str = match s.link {
+        .Connected { daemon } => "helmd ${daemon.version}"
+        .Connecting { detail } => if detail.is_empty() { "connecting to helmd…" } else { detail.clone() }
+        .Stopped => "helmd is stopped (helm daemon start)"
+        .Failed { error, .. } => "Could not start helmd: $error"
+    }
+    if s.status is .Some(st) {
+        out.push(" · ${st.counts.running} running")
+        if st.counts.waiting > 0 { out.push(" · ${st.counts.waiting} waiting") }
+        if st.counts.needs_input > 0 { out.push(" · ${st.counts.needs_input} need input") }
+    }
+    out
+}
+
+fn foot_of_sidebar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    v.col("foot", ui.Box { gap: 6.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 } }) { mut v =>
+        v.row("line", ui.Box { h: .Fixed(20.0), gap: 6.0, align: .Center }) { mut v =>
+            button(mut v, "settings", "Settings", Button { kind: if s.view == .Settings { .Outline } else { .GhostMuted }, help: daemon_help(s), help_side: .Above }, .Go(.Settings))
+            v.space()
+            if s.connected() {
+                if helm.allowance.glance(s.limits, s.now, s.offset).others is .Some(o) { tip(mut v, "others", "Another profile's subscription allowance is nearly spent; the hover on the usage below has every profile", .Above, .None) { mut v => let _ = tag(mut v, "t", "⚠ $o", w - 90.0, SMALL, WARN) } }
+            } else if s.link is .Connecting { detail } && detail.is_empty() {
+                dot(mut v, "dot", WARN)
+                let _ = tag(mut v, "helmd", "connecting…", w - 100.0, SMALL, BODY)
+            }
+        }
+        if s.status is .Some(st) && !st.daemon.resuming.is_empty() {
+            tip(mut v, "resuming", "The restart paused these crew at a step boundary; they continue where they stopped", .Above, .None) { mut v => line(mut v, "t", "Restarting helmd: resuming ${st.daemon.resuming.len()} crew", w, SMALL, MUTED) }
+        }
+        if s.refresh.footer_note(s.connected(), s.composer.sending) is .Some((note, bad)) { small(mut v, "refresh", note, if bad { DANGER } else { BODY }) }
+        if s.status.is_some() { usage_glance(s, mut v, w) }
+        ribbon(s, mut v, w)
+    }
+}
+
+/// The worst thing about the connection now, "+N" for the rest; a press opens it upward.
+fn ribbon(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let f = helm.ribbon.facts(s)
+    let all = helm.ribbon.items(f, s.now)
+    let .Some(top) = all.get_cloned(0) else { return }
+    let t = top.kind.tone()
+    let (ground, edge): (Ink, Ink) = match t { .Danger => (DEL_BG, DANGER_LINE), .Warning => (WARN_BG, WARN_LINE), _ => (INSET, LINK_LINE) }
+    let open = s.window.ribbon_open
+    let inner = w - 22.0
+    v.col("ribbon", ui.Box { gap: 6.0, pad: ui.Insets.xy(10.0, 5.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, ground)), border: .Some(ink(v, edge)), border_w: 1.0 }) }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(16.0), gap: 8.0, align: .Center }) { mut v =>
+            v.on_click(.Window(.Ribbon))
+            v.describe(if open { ui.EXPANDED } else { 0 }, top.line)
+            dot(mut v, "dot", tone(t))
+            line(mut v, "t", top.line, inner - 60.0, SMALL, tone(t))
+            v.space()
+            if all.len() > 1 { let _ = tag(mut v, "more", "+${all.len() - 1}", 30.0, SMALL, tone(t)) }
+            glyph(mut v, "chevron", if open { .Down } else { .Up }, 12.0, MUTED)
+        }
+        if open {
+            v.col("body", ui.Box { gap: 4.0 }) { mut v =>
+                if !top.waiting.is_empty() {
+                    small(mut v, "waiting", "Waiting for", BODY)
+                    for x in top.waiting { small(mut v, "w-$x", x, tone(t)) }
+                }
+                if top.range is .Some(r) {
+                    small(mut v, "code", "New code", BODY)
+                    small(mut v, "range", r, tone(t))
+                }
+                for i in 0..top.notes.len() { small(mut v, "note$i", top.notes[i], BODY) }
+                for i in 1..all.len() {
+                    v.row_at("other", i, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                        dot(mut v, "dot", tone(all[i].kind.tone()))
+                        line(mut v, "t", all[i].line, inner - 20.0, SMALL, BODY)
+                    }
+                }
+                small(mut v, "versions", helm.ribbon.versions(f), MUTED)
+            }
+            v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
+                for a in helm.ribbon.actions(f, top) {
+                    let msg: helm.Msg = match a { .Restart => .RestartHelmd, .Log => .Open(helm.ribbon.log_path(f, s.composer.home)), .RetryHelmd => .StartHelmd, .RetryNetwork { .. } => .RetryNetwork { thread: .None } }
+                    button(mut v, a.label(), a.label(), Button { kind: .Outline, disabled: a == .RetryNetwork { checking: true } }, msg)
+                }
+                if top.kind == .Login && helm.login_fix.problems(s.profiles.all()).get_cloned(0) is .Some(p) { login_button(mut v, "fix", p, .Outline) }
+            }
+        }
     }
 }

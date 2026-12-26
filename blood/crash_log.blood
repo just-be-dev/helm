@@ -1,0 +1,84 @@
+/// Where the Blood app's crash files come from. A Blood program that traps runs no more code of its own, it only says
+/// so on its error output ("blood trap: bounds_check in … at view/feed.blood:12", then a backtrace). So while the app
+/// runs from its bundle, that output goes to `last-run.log` in the app's own folder, after the breadcrumbs
+/// (`helm.crash.Trail`), and the next start turns a log that ends in a trap into a crash file. A run that was killed,
+/// or ended by a restart of the Mac, leaves no trap and so no report.
+///
+/// Not from a terminal: there a trap is better seen at once.
+namespace helm.crash_log
+
+pub extern service Stderr {
+    fn dup2(from: i32, to: i32) -> i32 fails { std.os.Errno } = "dup2"
+}
+
+/// What each line of the log starts with that the app wrote itself: first the run, then the breadcrumbs.
+const RUN: str = "helm run "
+const CRUMB: str = "helm crumb "
+/// How Blood's runtime starts to tell of a trap.
+const TRAP: str = "blood trap: "
+
+pub struct Log {
+    /// The error output goes to the log.
+    on: bool = false
+    pub trail: helm.crash.Trail = helm.crash.Trail {}
+}
+
+/// Makes a crash file of what the last run left, when it trapped, and starts this run's log. `paths.crashes` and the
+/// log are in the same folder.
+pub fn start(crashes: str, this: helm.crash.CrashFile) -> Log needs { Stderr, std.sys.Fs, std.sys.Stdio } {
+    let path = "${std.path.parent(crashes) ?? "."}/last-run.log"
+    let on: Option<i32> = try {
+        if (try std.sys.Fs.stat(path)) is .Ok(st) && read(std.text.from_utf8_lossy(std.sys.Fs.read(path)?), st.modified.ns / 1_000_000) is .Some(file) { helm.crash.write_new(crashes, file)? }
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.write_atomic(path, [])?
+        let file = std.sys.Fs.open(path, .Append)?
+        defer std.sys.Fs.close(move file) ?? ()
+        Stderr.dup2(file.borrow().raw_fd(), 2)?
+    }
+    if on is .None { return Log {} }
+    std.sys.Stdio.eprintln("$RUN${std.json.encode(this)}")
+    Log { on: true }
+}
+
+/// Notes what is on screen when that changed. Once a turn of the window's loop.
+pub fn Log.observe(mut l: Log, a: helm.App) needs { std.sys.Stdio } {
+    let view = view_of(a)
+    if !l.on || view == l.trail.view { return }
+    l.trail.observe(view, a.now)
+    std.sys.Stdio.eprintln("$CRUMB${std.json.encode(l.trail.crumbs[l.trail.crumbs.len() - 1])}")
+}
+
+/// "agent ops · thread helm-76".
+fn view_of(a: helm.App) -> str {
+    let pane = match a.view { .Dispatch => "Orchestrator (feed)", .Agent(id) => "agent $id", .AgentSettings(id) => "agent $id settings", .Characters(id) => "agent $id characters", .Settings => "Settings", .Costs => "Costs" }
+    helm.crash.describe_view(pane, if a.thread is .Some(t) { .Some(t.id.clone()) } else { .None }, a.artifacts.panel is .Some(_), a.review is .Some(_))
+}
+
+/// The crash a log ends in, written last at `at`; none when that run did not trap.
+pub fn read(log: str, at: i64) -> Option<helm.crash.CrashFile> {
+    let (f, begun, trapped) = (helm.crash.CrashFile {}, false, false)
+    for line in log.lines() {
+        if trapped {
+            f.backtrace.push("$line\n")
+        } else if line.starts_with(RUN) && (try std.json.decode<helm.crash.CrashFile>(line[RUN.len()..])) is .Ok(run) {
+            f = run.clone()
+            begun = true
+        } else if line.starts_with(CRUMB) && (try std.json.decode<helm.crash.Crumb>(line[CRUMB.len()..])) is .Ok(c) {
+            f.trail.push(c.clone())
+        } else if line.starts_with(TRAP) {
+            trapped = true
+            // "bounds_check in helm:helm.view.feed at view/feed.blood:12"
+            let said = line[TRAP.len()..].trim()
+            f.message = said.clone()
+            if (try std.text.rsplit_once(said, " at ")) is .Ok(p) { f.message = p.before.trim(); f.location = .Some(p.after.trim()) }
+        }
+    }
+    if !begun || !trapped { return .None }
+    f.at = helm.time.format_iso_ms(at)
+    if !f.trail.is_empty() {
+        let c = f.trail[f.trail.len() - 1].clone()
+        f.view = std.text.strip_prefix(c.what, "view ") ?? c.what.clone()
+    }
+    if f.trail.len() > helm.crash.TRAIL_LEN { f.trail.drop_front(f.trail.len() - helm.crash.TRAIL_LEN) }
+    .Some(f)
+}

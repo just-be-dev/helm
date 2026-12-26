@@ -15,8 +15,8 @@
 /// too.
 ///
 /// The drafts are saved regardless, so even a relaunch that goes ahead loses nothing: the Orchestrator composer (text,
-/// caret and selection, pasted images) and the needs-you answer panel. They go to `$HELM_HOME/run/app-restore.json`
-/// (0600, images beside it in `app-restore-images/`, 0700) with the view, on quit (the installer's, ⌘Q), before a
+/// caret and selection, pasted images) and the needs-you answer panel. They go to `$HELM_HOME/run/blood-app/restore.json`
+/// (0600, images beside it in `restore-images/`, 0700) with the view, on quit (the installer's, ⌘Q), before a
 /// relaunch, and `SAVE_DEBOUNCE` after they last changed (so a crash keeps them too). The next start reads and deletes
 /// the file and puts the drafts back in their fields, focused, **never sent**; the view only when the file is fresh,
 /// the drafts whatever its age.
@@ -162,7 +162,7 @@ pub fn Restore.has_draft(r: Restore) -> bool {
 /// Changes whenever a draft, the view or a panel does.
 fn Restore.signature(r: Restore) -> u64 { std.hash.fnv1a(std.bytes.of_str(std.json.encode(Restore { written: 0, ..r.clone() }))) }
 
-/// `/run/app-restore.json`'s images are in `/run/app-restore-images`.
+/// `/run/restore.json`'s images are in `/run/restore-images`.
 fn images_dir(path: str) -> str { "${std.text.strip_suffix(path, ".json") ?? path}-images" }
 
 /// Writes the restore file (0600) and its images (in a 0700 directory beside it). `image` gives an image's bytes; it is

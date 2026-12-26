@@ -2,6 +2,7 @@ Package {
     name: "helm"
     version: "0.1.0"
     entry: "helm.main"
+    toolchain: "0.0.23"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
@@ -11,12 +12,21 @@ Package {
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "md", source: .Blood }
         Dep { name: "syntax", source: .Blood }
-        Dep { name: "diff", source: .Blood }
+        Dep { name: "diff", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_diff_abi_version", "blood_diff_lines", "blood_diff_patch", "blood_diff_unified", "blood_differ_free", "blood_differ_lines", "blood_differ_new", "blood_differ_unified", "blood_edit_find", "blood_edit_replace"] }
         Dep { name: "mermaid", source: .Blood }
         Dep { name: "color", source: .Blood }
         Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "vt", source: .Blood }
+        Dep { name: "ui.terminal", source: .Blood, allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "svg", source: .Blood }
         Dep { name: "image", source: .Blood }
+    ]
+    // `ui.terminal` brings Blood's HTTP client along.
+    grants: [
+        Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["ui.terminal", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["ui.terminal", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
     // No C of its own: for `std.os.Libc`, and the classes and selectors `mac/appkit.blood` sends to.
     ffi: Ffi {
@@ -24,8 +34,9 @@ Package {
             "NSApplication", "NSFilenamesPboardType", "NSMagnificationGestureRecognizer", "NSMenuItem",
             "NSMutableArray", "NSString", "NSURL", "NSUserDefaults", "NSValue", "NSWorkspace",
             "URLForApplicationToOpenURL:", "UTF8String", "accessibilityDisplayShouldReduceMotion",
+            "activateIgnoringOtherApps:",
             "addGestureRecognizer:", "addItem:", "addObject:", "alloc", "array", "boolForKey:", "class",
-            "class_addMethod", "contentView", "count", "delegate", "draggingDestinationWindow", "draggingLocation",
+            "class_addMethod", "contentView", "count", "delegate", "dup2", "draggingDestinationWindow", "draggingLocation",
             "draggingPasteboard", "fileURLWithPath:", "frame", "helm_mac_drag_entered", "helm_mac_drop_wanted",
             "helm_mac_dropped", "initWithTarget:action:", "initWithTitle:action:keyEquivalent:", "isActive",
             "isEqualToString:", "isKindOfClass:", "itemArray", "itemWithTag:", "magnification", "mainMenu",

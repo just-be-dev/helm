@@ -11,6 +11,11 @@ pub struct Tail {
     /// How far it could scroll at the last turn.
     priv most: f32 = 0.0
     priv jump: bool = false
+    /// The row to bring to the middle, once it is laid out.
+    priv row: Option<ui.Id> = .None
+    /// How far from the end it was, while older content is on its way: that grows over what the reader looks at.
+    priv held: Option<f32> = .None
+    priv hold: bool = false
 }
 
 /// More than any content is high: the scene brings a scroll past the end back to the end once it has
@@ -22,11 +27,36 @@ pub fn Tail.of(id: ui.Id) -> Tail { Tail { id } }
 /// Goes to the end at the next turn, and follows it.
 pub fn Tail.to_end(mut t: Tail) { t.jump = true }
 
+/// Brings the row `id` to the middle, and stops following.
+pub fn Tail.to(mut t: Tail, id: ui.Id) { t.row = .Some(id); t.following = false }
+
+/// Older content will be put over what is shown: keeps the reader's place when it grows.
+pub fn Tail.hold(mut t: Tail) { t.hold = true }
+
+/// Another box is this pane's now, as when the thread fills the window: it starts at its end.
+pub fn Tail.at(mut t: Tail, id: ui.Id) { if t.id != id { t = Tail { id, following: true, jump: true } } }
+
 /// Looks where the reader left the box, then sends it on. Returns whether `following` changed, for the
 /// app to draw again.
 pub fn Tail.turn<M>(mut t: Tail, mut w: ui.Scene<M>) -> bool {
     let .Some(most) = end_of(w, t.id) else { return false }
     let was = t.following
+    if t.hold { t.hold = false; t.held = .Some(most - w.scroll_of(t.id)); t.most = most }
+    if t.held is .Some(below) && most > t.most + 1.0 {
+        t.held = .None
+        t.most = most
+        w.pending = w.pending.join(.Paint)
+        let _ = w.eph.scroll_by(t.id, most - below - w.scroll_of(t.id), most, w.now_ns)
+        return false
+    }
+    if t.row is .Some(id) && !(w.pending is .Rebuild { .. } | .Relayout) && w.rect_of(id) is .Some(row) && w.rect_of(t.id) is .Some(view) {
+        t.row = .None
+        t.most = most
+        w.pending = w.pending.join(.Paint)
+        let _ = w.eph.scroll_by(t.id, row.y + std.num.min(row.h, view.h) * 0.5 - view.y - view.h * 0.5, most, w.now_ns)
+        t.following = false
+        return was
+    }
     // Content that grew since the last look is no reason to say the reader left the end.
     t.following = t.jump || w.scroll_of(t.id) + 1.0 >= std.num.min(t.most, most)
     t.most = most
@@ -47,6 +77,16 @@ pub fn follow<W: std.Eq, M>(mut r: ui.app.Runner<W, M>, win: W, mut t: Tail) {
         let changed = t.turn(mut s.session.scene)
         r.restore_slot(ix, move s)
         if changed { r.invalidate(win) }
+    }
+}
+
+/// How the window `win` moves: with springs, reduced, or not at all.
+pub fn prefer<W: std.Eq, M>(mut r: ui.app.Runner<W, M>, win: W, pref: ui.MotionPref) {
+    let .Some(ix) = r.find_slot(win) else { return }
+    let slot = r.take_slot(ix)
+    if move slot is .Some(s) {
+        s.session.scene.prefer(pref)
+        r.restore_slot(ix, move s)
     }
 }
 

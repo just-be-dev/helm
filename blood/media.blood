@@ -1,0 +1,65 @@
+/// The pictures on screen: those of transcript messages, from helmd's attachment store, thumbnails of the composer's
+/// images, and image files. The window's loop decodes what `wants` lists and hands each to the window, which gives an
+/// `ImageId`; a view draws the ones that are there.
+///
+/// Ported from `Media` of `app/src/attach.rs`.
+namespace helm.media
+
+/// A picture the window has, and its own size in pixels.
+@derive(Eq) pub struct Picture { pub image: ui.ImageId, pub w: u32, pub h: u32 }
+
+/// Where one comes from: a file, an image of the composer by its key, or the sample.
+@derive(Eq, Show) pub enum Source { File(str), Attached(u64), Sample(str) }
+
+pub struct Media {
+    /// By `key_of` a transcript image, `thumb_of` a composer's, or a file's path.
+    shown: Map<str, Picture> = Map.new()
+    missing: Set<str> = []
+    /// The sample's pictures by image id, as PNG: it has no files.
+    pub sample: Map<str, Vec<u8>> = Map.new()
+}
+
+/// The most a picture is drawn at, in pixels: larger ones are decoded smaller.
+pub const SIDE: u32 = 1600
+
+pub fn key_of(r: helm.protocol.ImageRef) -> str { "image/${r.id}" }
+pub fn thumb_of(key: u64) -> str { "attached/$key" }
+
+pub fn Media.of(m: Media, key: str) -> Option<Picture> { m.shown.lookup(key) }
+pub fn Media.gone(m: Media, key: str) -> bool { m.missing.contains(key) }
+
+pub fn Media.put(mut m: Media, key: str, picture: Option<Picture>) { if picture is .Some(p) { m.shown.insert(key.clone(), p.clone()) } else { let _ = m.missing.insert(key.clone()) } }
+
+/// A picture opened over the whole window (`helm.view.lightbox`).
+@derive(Eq, Show) pub struct Viewing { pub key: str, pub title: str, pub path: Option<str> = .None, pub full: bool = false }
+
+/// What is on screen and not there yet, by key. `dir`: helmd's attachment store.
+pub fn wants(a: helm.App, dir: str) -> Vec<(str, Source)> {
+    let out: Vec<(str, Source)> = []
+    for i in a.composer.images.items { ask(a.media, mut out, thumb_of(i.key), .Attached(i.key)) }
+    let refs: Vec<helm.protocol.ImageRef> = if a.peek.shown() is .Some((_, images)) { images } else { [] }
+    if a.feed.transcript && a.view == .Dispatch {
+        for i in a.session.items { refs.append_cloned(i.images) }
+    }
+    if a.thread is .Some(t) { for b in t.blocks { if b.kind is .Tools(calls) { for c in calls { if c.result is .Some(r) { refs.append_cloned(r.images) } } } } }
+    for r in refs {
+        if a.media.sample.contains(r.id) { ask(a.media, mut out, key_of(r), .Sample(r.id.clone())) }
+        else if helm.attach.stored_path(dir, r) is .Some(path) { ask(a.media, mut out, key_of(r), .File(path)) }
+    }
+    if a.thread is .Some(t) && progress(t) is .Some(p) && p.image is .Some(path) { ask(a.media, mut out, path, .File(path.clone())) }
+    out
+}
+
+/// The thread's own line on how far it is (`thread.progress`), maybe with a picture.
+pub fn progress(t: helm.inspector.OpenThread) -> Option<helm.protocol.ThreadProgress> { if t.read is .Some(r) { r.thread.progress.clone() } else { .None } }
+
+/// A picture's own size as it fits in `w` by `h` points, never larger than it is.
+pub fn Picture.fit(p: Picture, w: f32, h: f32) -> ui.Size {
+    let (pw, ph) = (std.num.max(p.w, 1).to_f32(), std.num.max(p.h, 1).to_f32())
+    let k = std.num.min(1.0, std.num.min(w / pw, h / ph))
+    ui.Size { w: pw * k, h: ph * k }
+}
+
+fn ask(m: Media, mut out: Vec<(str, Source)>, key: str, move source: Source) {
+    if !m.shown.contains(key) && !m.missing.contains(key) && !out.any({ x => x.0 == key }) { out.push((key.clone(), source)) }
+}

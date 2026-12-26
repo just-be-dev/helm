@@ -4,8 +4,7 @@
 ///
 /// helmd checks the images again (type by content, `attachments` limits in config.json); the
 /// limits here are its defaults, so the composer refuses what helmd would.
-/// Ported from `app/src/attach.rs`. Still there: `Media`, the decoded images by id, which wants the
-/// drawing side's image handles ([stored_path] and `helm.image_load.file` are its two halves).
+/// Ported from `app/src/attach.rs`. `Media` is `helm.media`.
 namespace helm.attach
 
 /// Images per message (helmd's `attachments.maxImages` default).
@@ -100,11 +99,15 @@ pub fn Attachments.add_file(mut a: Attachments, path: str) -> bool needs { std.s
     Refused(str)
 }
 
+/// Whether a file's name says it is an image the composer takes.
+pub fn is_image(path: str) -> bool { extension_of(path) is "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" }
+
 /// Reads a dropped file: images as attachments (iPhone photos as JPEG), anything else as its path.
-pub fn read_drop(path: str) -> Drop needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+/// `temp`: the folder for temporary files.
+pub fn read_drop(path: str, temp: str) -> Drop needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let folder = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(st) && st.kind is .Dir
     if !folder && needs_conversion(path) {
-        return match convert_heic(path) { .Ok(bytes) => .Image { name: converted_name(path), bytes: bytes.clone() }, .Err(why) => .Refused(why.clone()) }
+        return match convert_heic(path, temp) { .Ok(bytes) => .Image { name: converted_name(path), bytes: bytes.clone() }, .Err(why) => .Refused(why.clone()) }
     }
     if folder || !(extension_of(path) is "png" | "jpg" | "jpeg" | "gif" | "webp") { return .File(path.clone()) }
     let one = Attachments {}
@@ -149,9 +152,9 @@ pub fn converted_name(path: str) -> str {
 
 /// A HEIC/HEIF photo as an upright JPEG of at most [MAX_CONVERTED_SIDE] pixels a side, or why not.
 /// macOS decodes it (`sips`). Slow (a few hundred ms): call it off the UI thread.
-pub fn convert_heic(path: str) -> Result<Vec<u8>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+pub fn convert_heic(path: str, temp: str) -> Result<Vec<u8>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let name = file_name(path)
-    let jpeg = std.path.join(std.sys.temp_dir(), "helm-heic-${std.sys.Clock.now()}.jpg")
+    let jpeg = std.path.join(temp, "helm-heic-${std.sys.Clock.now()}.jpg")
     let sips = std.sys.command("sips")
     for a in ["-s", "format", "jpeg", "-Z", "$MAX_CONVERTED_SIDE", path.clone(), "--out", jpeg.clone()] { std.sys.arg(mut sips, a) }
     try {

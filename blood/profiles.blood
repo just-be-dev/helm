@@ -9,8 +9,7 @@
 /// ([Waiting]) for the credential to show up in the profile's auth.json (helmd's `profile.changed`).
 ///
 /// Ported from `app/src/profiles.rs`; the providers and what broke a login are in `helm.login_fix`, the
-/// machine policy in `helm.lease`. Still there: starting the login's terminal (inline, or the script
-/// opened in the user's; the inline one is thrown away once [Profiles.waiting] is over), and drawing.
+/// machine policy in `helm.lease`. Still there: drawing, but for the login's row (`view/command.blood`).
 namespace helm.profiles
 
 /// Pi's own login (`MAIN_PROFILE_ID` in src/protocol/profiles.ts): agents without a profile, Orchestrator and the router.
@@ -444,6 +443,10 @@ pub fn Profiles.cancel_login(mut p: Profiles) {
     Clear { profile: str, provider: str }
     /// A subscription login, in a terminal of its own.
     Login { profile: str, provider: str }
+    /// "Open in terminal" on a login under way: in the user's terminal app instead.
+    LoginInTerminal { profile: str, provider: str }
+    /// Whether the user's terminal app took it.
+    LoginOpened { profile: str, provider: str, terminal: str, opened: bool }
     CancelLogin
     /// "Restart them", after a login came back.
     Retry(str)
@@ -454,6 +457,32 @@ pub fn Profiles.cancel_login(mut p: Profiles) {
 pub fn load(mut a: helm.App) {
     let request = a.profiles.load()
     a.ask_if(.Profiles(.List), request)
+}
+
+/// The run of a profile's login among the app's own (`helm.command.Commands.runs`).
+pub fn run_key(profile: str) -> (str, str) { ("profile-login", profile.clone()) }
+
+/// Runs the login in a terminal under the profile's card, in place of an earlier one.
+priv fn login(mut a: helm.App, profile: str, provider: str) {
+    let key = run_key(profile)
+    helm.terminal.discard(mut a, key)
+    a.commands.runs.insert(key, helm.command.InlineRun {})
+    a.profiles.login_started(Waiting { profile: profile.clone(), provider: provider.clone(), inline: true })
+    a.effect(.Login { profile: profile.clone(), provider: provider.clone(), inline: true })
+}
+
+/// A login on its card: how it goes, and what to do there.
+@derive(Eq, Show) pub struct Login { pub status: str, pub note: str }
+
+/// `exit`: of the login's terminal here, once it ended; `terminal`: the user's terminal app.
+pub fn Waiting.words(w: Waiting, agent_dir: str, exit: Option<i64>, terminal: str) -> Login {
+    if !w.inline {
+        return Login { status: "Waiting for login in $terminal…", note: "${helm.text.capital(terminal)} is running Pi's login, which stores it in $agent_dir/auth.json. This updates when it finishes." }
+    }
+    Login {
+        status: if exit is .Some(code) { "The login ended (exit $code) without a credential." } else { "Logging in below…" }
+        note: "Pi's login stores it in $agent_dir/auth.json; this updates when it finishes. Answer its prompts in the terminal below."
+    }
 }
 
 fn change(mut a: helm.App, move c: Option<helm.call.Change>) { if c is .Some(x) { a.ask(.Profiles(.Changed(x.clone())), x.request.clone()) } }
@@ -475,12 +504,23 @@ pub fn on(mut a: helm.App, move msg: Msg) {
             change(mut a, c)
         }
         .Step { profile, step } => a.profiles.set_step(profile, step)
-        .Pick { profile, option } => if a.profiles.pick(profile, option) { a.effect(.Login { profile, provider: option.provider.clone() }) }
+        .Pick { profile, option } => if a.profiles.pick(profile, option) { login(mut a, profile, option.provider) }
         .Key { profile, text } => a.profiles.keys.insert(profile, text)
         .SaveKey(id) => { let c = a.profiles.save_key(id, up); change(mut a, c) }
         .Clear { profile, provider } => { let c = a.profiles.clear(profile, provider, up); change(mut a, c) }
-        .Login { profile, provider } => a.effect(.Login { profile, provider })
-        .CancelLogin => a.profiles.cancel_login()
+        .Login { profile, provider } => login(mut a, profile, provider)
+        .LoginInTerminal { profile, provider } => {
+            helm.terminal.discard(mut a, run_key(profile))
+            a.effect(.Login { profile, provider, inline: false })
+        }
+        .LoginOpened { profile, provider, terminal, opened } => if opened { a.profiles.login_started(Waiting { profile, provider, inline: false }) } else {
+            a.profiles.waiting = .None
+            a.profiles.login_failed(profile, provider, terminal)
+        }
+        .CancelLogin => {
+            if a.profiles.waiting is .Some(w) { helm.terminal.discard(mut a, run_key(w.profile)) }
+            a.profiles.cancel_login()
+        }
         .Retry(id) => { let request = a.profiles.retry(id); a.ask(.Profiles(.Retried), request) }
     }
 }
@@ -489,7 +529,12 @@ pub fn on(mut a: helm.App, move msg: Msg) {
 
 pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
     match move tag {
-        .List => a.profiles.loaded(reply.read<helm.protocol.ProfileListResult>())
+        .List => {
+            let was = a.profiles.waiting.clone()
+            a.profiles.loaded(reply.read<helm.protocol.ProfileListResult>())
+            // Signed in: the login's terminal goes with the wait.
+            if was is .Some(w) && a.profiles.waiting is .None { helm.terminal.discard(mut a, run_key(w.profile)) }
+        }
         .Changed(c) => {
             let failed = reply.failure()
             a.profiles.changed(c, failed)

@@ -2,7 +2,7 @@
 /// chips in the agent view's header, which open in the browser and can be removed, and a small globe
 /// in the agent's sidebar row whose tooltip lists the links.
 ///
-/// Ported from `app/src/deployments.rs`: the chips and the globe are still to be drawn.
+/// Ported from `app/src/deployments.rs`; `view/agent.blood` and `view/sidebar.blood` draw them.
 namespace helm.deployments
 
 /// The host of a web URL, without `www.` ("podcast-studio.workers.dev"); the URL itself when it has

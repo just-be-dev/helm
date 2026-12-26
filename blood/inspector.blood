@@ -73,9 +73,13 @@ pub fn load(mut a: helm.App, id: str) {
 
 pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
-        .Toggle(key) => helm.change(mut a.thread) { mut t => if !t.toggled.remove(key) { let _ = t.toggled.insert(key.clone()) } }
+        .Toggle(key) => {
+            helm.change(mut a.thread) { mut t => if !t.toggled.remove(key) { let _ = t.toggled.insert(key.clone()) } }
+            if a.thread is .Some(t) { helm.documents.thread(mut a.docs, t.blocks, t.toggled) }
+        }
         .LoadOlder => {
             helm.change(mut a.thread) { mut t => t.limit += THREAD_PAGE }
+            a.effect(.KeepPlace)
             if a.thread is .Some(t) { load(mut a, t.id.clone()) }
         }
         .ScrolledUp(up) => helm.change(mut a.thread) { mut t => {
@@ -124,7 +128,7 @@ fn take(mut t: OpenThread, mut docs: helm.doc.Docs, move got: helm.protocol.Thre
     let truncated = got.transcript is .Some(tr) && tr.truncated
     t.read = .Some(got)
     t.blocks = helm.thread.blocks(items, t.live())
-    helm.documents.thread(mut docs, t.blocks)
+    helm.documents.thread(mut docs, t.blocks, t.toggled)
     t.error = .None
     t.restored = false
     if t.seek.clone() is .Some(entry) {

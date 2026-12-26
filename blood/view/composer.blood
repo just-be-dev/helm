@@ -1,0 +1,186 @@
+/// The message field under the Orchestrator and an agent's pane (`helm.composer`): the card it replies to, its images
+/// and files, the text, where it goes, and Send. The list for `@` and paths hangs over it.
+namespace helm.view
+
+const GHOST: Button = Button { kind: .Ghost }
+const DRAFT_KEY: str = "draft"
+/// Between the composer's box and the pane under and over it.
+const BOX_TOP: f32 = 8.0
+const BOX_BOTTOM: f32 = 16.0
+const THUMB: f32 = 40.0
+const ATTACHED: f32 = THUMB + 10.0
+const PILL: f32 = 26.0
+
+fn composer_look(s: helm.App, w: f32, hint: str) -> AreaLook {
+    let d = s.composer.draft
+    let lines = helm.compose_markdown.enter_adds_line(d.text, d.focus)
+    AreaLook { label: "Message", hint: hint.clone(), w, max: 8, pad: 10.0, send: if lines { .CmdReturn } else { .Return }, disabled: !s.connected(), bare: true }
+}
+
+fn attached_width<M>(mut v: ui.View<M>, i: helm.attach.Attachment) -> f32 { std.num.min(text_width(mut v, i.name, SMALL_MEDIUM), 120.0) + THUMB + 44.0 }
+
+fn file_name(path: str) -> str { path[(path.rfind("/") ?? return path.clone()) + 1..].clone() }
+
+fn pill_width<M>(mut v: ui.View<M>, path: str) -> f32 { std.num.min(text_width(mut v, file_name(path), SMALL_MEDIUM), 200.0) + 52.0 }
+
+/// The rows of images and of files, as they wrap in a box `w` wide.
+fn attached_rows(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) -> (Vec<f32>, Vec<f32>) {
+    ([attached_width(mut v, i) for i in s.composer.images.items], [pill_width(mut v, f) for f in s.composer.files])
+}
+
+pub fn composer(s: helm.App, mut v: ui.View<helm.Msg>, pane: f32, hint: str) {
+    let w = std.num.min(pane - 40.0, COLUMN)
+    let c = s.composer
+    let up = s.connected()
+    v.row("composer", ui.Box { w: .Fixed(pane), justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: BOX_TOP, bottom: BOX_BOTTOM } }) { mut v =>
+        v.col("box", ui.Box { w: .Fixed(w), style: v.style(raised(v, if c.drop_over { FOCUS } else { EDGE })) }) { mut v =>
+            let (images, files) = attached_rows(s, mut v, w)
+            if c.reply is .Some(r) { reply_chip(mut v, r, w) }
+            if !images.is_empty() {
+                v.col("images", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top: 10.0, bottom: 0.0 } }) { mut v =>
+                    flow(mut v, "rows", w - 20.0, 8.0, images) { mut v, i => image_chip(s, mut v, c.images.items[i], images[i]) }
+                }
+            }
+            if !files.is_empty() {
+                v.col("files", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top: 10.0, bottom: 0.0 } }) { mut v =>
+                    flow(mut v, "rows", w - 20.0, 6.0, files) { mut v, i => file_pill(mut v, c.files[i], files[i]) }
+                }
+            }
+            text_area(mut v, DRAFT_KEY, s.window.area(.Composer), composer_look(s, w - 2.0, hint), |move m| .Window(.Area { field: .Composer, msg: m }))
+            if up && helm.composer.popup(s).is_some() {
+                v.on_key(.Down, ui.Mods {}, .Composer(.Move { down: true }))
+                v.on_key(.Up, ui.Mods {}, .Composer(.Move { down: false }))
+                v.on_key(.Tab, ui.Mods {}, .Composer(.PickActive))
+                v.on_key(.Enter, ui.Mods {}, .Composer(.PickActive))
+                v.on_key(.Escape, ui.Mods {}, .Composer(.ClosePopup))
+            }
+            v.row("foot", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets { left: 10.0, right: 10.0, top: 0.0, bottom: 8.0 } }) { mut v => foot(s, mut v, w - 22.0) }
+        }
+    }
+}
+
+/// Where the message goes or why it can't, and the buttons.
+fn foot(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let small = Button {}
+    let send: str = if s.composer.sending { "Sending…" } else { "Send" }
+    let buttons: Vec<(str, str, helm.Msg)> = []
+    let hint = helm.composer.hint(s)
+    match hint {
+        .Failed { retry: true, .. } => buttons.push(("retry", "Retry", .Session(.Retry)))
+        .Address { create: .Some(name), .. } => buttons.push(("create", "Create agent “$name”", .Composer(.Create(name.clone()))))
+        _ => {}
+    }
+    if s.session.host.busy && s.view == .Dispatch { buttons.push(("stop", "Stop Admiral", .Session(.Abort))) }
+    let target: Option<str> = if s.view is .Agent(id) && helm.composer.steers(s) { .Some(helm.steer.agent_target(id)) } else { .None }
+    let room = w - button_width(mut v, send, small) - 8.0
+    for b in buttons { room -= button_width(mut v, b.1, GHOST) + 8.0 }
+    if target.is_some() { room -= 90.0 }
+    match hint {
+        .Failed { text, .. } => line(mut v, "error", text, room, SMALL, DANGER)
+        .Refused(why) => line(mut v, "refused", why, room, SMALL, WARN)
+        .Notice(n) => notice(mut v, "notice", n, room, .DismissNotice)
+        .Address { text, tone: t, .. } => line(mut v, "address", text, room, SMALL, tone(t))
+        .Plain(text) => line(mut v, "to", text, room, SMALL, MUTED)
+    }
+    v.space()
+    for b in buttons { button(mut v, b.0, b.1, Button { disabled: b.0 == "create" && s.composer.sending, ..GHOST }, b.2.clone()) }
+    if target is .Some(t) { delivery(s, mut v, t) }
+    button(mut v, "send", send, Button { kind: .Submit, disabled: !helm.composer.can_send(s) }, .Composer(.Send))
+}
+
+/// How a message reaches an agent or thread that is running: the menu's button.
+fn delivery(s: helm.App, mut v: ui.View<helm.Msg>, target: str) {
+    let which = helm.window.Menu.Delivery(target.clone())
+    let on = s.window.menu is .Some(o) && o.menu == which
+    opener(mut v, "delivery", s.steer.mode(target).label(), Button { kind: .Ghost, after: .Some(.Down), on, help: "Delivery", help_side: .AboveEnd }, |at| .Window(.Menu { menu: which.clone(), msg: .Open(at) }))
+}
+
+/// "↩ Replying to Board: “quote”", with × to clear it.
+fn reply_chip(mut v: ui.View<helm.Msg>, r: helm.quote.ReplyTarget, w: f32) {
+    let name = if r.agent_name.is_empty() { r.agent_id.clone() } else { r.agent_name.clone() }
+    let quote = if r.quote.is_empty() { "" } else { ": “${helm.text.one_line(r.quote, 120)}”" }
+    v.col("reply", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top: 10.0, bottom: 0.0 } }) { mut v =>
+        v.row("chip", ui.Box { h: .Fixed(24.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 10.0, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(quiet_box(v, 8.0)) }) { mut v =>
+            let _ = tag(mut v, "mark", "↩", 20.0, SMALL, ACCENT)
+            line(mut v, "to", "Replying to $name$quote", w - 90.0, SMALL, BODY)
+            v.space()
+            icon_button(mut v, "clear", .Close, "Stop replying to this message", Button { kind: .GhostMuted, help: "Not a reply (keeps the @address)", help_side: .AboveEnd }, .Composer(.ClearReply))
+        }
+    }
+}
+
+/// A quiet box's ground and edge.
+fn quiet_box<M>(v: ui.View<M>, radius: f32) -> ui.Style { ui.Style { radius, bg: .Some(ink(v, INSET)), border: .Some(ink(v, EDGE_SOFT)), border_w: 1.0 } }
+
+fn image_chip(s: helm.App, mut v: ui.View<helm.Msg>, i: helm.attach.Attachment, w: f32) {
+    let what = helm.attach.describe(.Some(i.name.clone()), i.size)
+    let key = helm.media.thumb_of(i.key)
+    v.row("image-${i.key}", ui.Box { w: .Fixed(w), h: .Fixed(ATTACHED), align: .Center, gap: 6.0, pad: ui.Insets { left: 4.0, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(quiet_box(v, 10.0)) }) { mut v =>
+        picture_button(s, mut v, "thumb", helm.media.Viewing { key, title: what.clone() }, ui.Size { w: THUMB, h: THUMB }, "$what · ${helm.attach.size_label(i.bytes.len())} · Click to enlarge")
+        v.col("words", ui.Box { w: .Fixed(w - THUMB - 42.0), gap: 2.0 }) { mut v =>
+            line(mut v, "name", i.name, w - THUMB - 42.0, SMALL_MEDIUM, TEXT)
+            line(mut v, "size", helm.attach.size_label(i.bytes.len()), w - THUMB - 42.0, SMALL, MUTED)
+        }
+        icon_button(mut v, "remove", .Close, "Remove ${i.name}", Button { kind: .GhostMuted, help: "Remove", help_side: .Above }, .Composer(.RemoveImage(i.key)))
+    }
+}
+
+fn file_pill(mut v: ui.View<helm.Msg>, path: str, w: f32) {
+    let name = file_name(path)
+    v.row(path, ui.Box { w: .Fixed(w), h: .Fixed(PILL), align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(quiet_box(v, 10.0)) }) { mut v =>
+        glyph(mut v, "icon", .File, 12.0, BODY)
+        line(mut v, "name", name, w - 48.0, SMALL_MEDIUM, TEXT)
+        icon_button(mut v, "remove", .Close, "Remove $name", Button { kind: .GhostMuted, help: path.clone(), help_side: .Above }, .Composer(.RemoveFile(path.clone())))
+    }
+}
+
+/// How high the composer is with its box's own gaps: the list hangs over it, and only the page knows where that is.
+fn composer_height(s: helm.App, mut v: ui.View<helm.Msg>, pane: f32) -> f32 {
+    let w = std.num.min(pane - 40.0, COLUMN)
+    let look = composer_look(s, w - 2.0, "")
+    let h = BOX_BOTTOM + 28.0 + look.height(shape(mut v, s.window.area(.Composer), look).rows.len())
+    if s.composer.reply.is_some() { h += 34.0 }
+    let (images, files) = attached_rows(s, mut v, w)
+    let (a, b) = (wrap(images, w - 20.0, 8.0).len().to_f32(), wrap(files, w - 20.0, 6.0).len().to_f32())
+    if a > 0.0 { h += 2.0 + a * (ATTACHED + 8.0) }
+    if b > 0.0 { h += 4.0 + b * (PILL + 6.0) }
+    h
+}
+
+const LIST_W: f32 = 460.0
+/// Rows of the list before it scrolls.
+const LIST_ROWS: u64 = 8
+
+/// The agents or files the draft asks for, over the composer's left corner. The field keeps the focus, and has the keys.
+fn completions(s: helm.App, mut v: ui.View<helm.Msg>, f: helm.fit.Fit) {
+    if !(s.view is .Dispatch | .Agent(_)) || !s.connected() { return }
+    let .Some(p) = helm.composer.popup(s) else { return }
+    let vp = v.vp()
+    let beside = s.side_open()
+    let pane = f.main - (if beside { f.pane - helm.fit.FRAME } else { 0.0 })
+    let left = f.left + (pane - std.num.min(pane - 40.0, COLUMN)) * 0.5
+    let bottom = vp.h - helm.fit.FRAME - composer_height(s, mut v, pane) - 6.0
+    let n = std.num.min(p.len(), LIST_ROWS)
+    // The active row stays in sight.
+    let first = std.num.max(p.active(), n - 1) - (n - 1)
+    v.col("complete", ui.Box { w: .Fixed(left + LIST_W), h: .Fixed(bottom), justify: .End, pad: ui.Insets { left, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.col("list", ui.Box { w: .Fixed(LIST_W), pad: ui.Insets.all(3.0), style: v.style(panel(v, 8.0)) }) { mut v =>
+            v.describe(0, if p is .Mentions { .. } { "Captains" } else { "Files" })
+            for i in first..first + n { completion(mut v, p, i) }
+        }
+    }
+}
+
+fn completion(mut v: ui.View<helm.Msg>, p: helm.composer.Popup, i: u64) {
+    let (label, about, icon, role): (str, str, Option<Glyph>, Ink) = match p {
+        .Mentions { rows, .. } => (rows[i].label.clone(), rows[i].description.clone(), match rows[i].kind { .Create { .. } | .CreateNew { .. } => .Some(.Plus), .Archived { .. } => .Some(.Archive), .Agent { .. } => .None }, if rows[i].kind is .Archived { .. } { DANGER } else { WARN })
+        .Paths { rows, .. } => (if rows[i].dir { "${rows[i].name}/" } else { rows[i].name.clone() }, "", if rows[i].dir { .Some(.Folder) } else { .None }, MUTED)
+    }
+    let st = ui.Style { radius: 4.0, bg: if i == p.active() { .Some(over(v, LAYER, true)) } else { .None }, hover_bg: .Some(over(v, LAYER, false)) }
+    v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(st) }) { mut v =>
+        v.on_click(.Composer(.Pick(i)))
+        if icon is .Some(g) { glyph(mut v, "icon", g, 14.0, role) }
+        let x = tag(mut v, "label", label, 240.0, UI, TEXT)
+        if !about.is_empty() { line(mut v, "about", helm.text.one_line(about, 120), LIST_W - x - 62.0, SMALL, BODY) }
+    }
+}

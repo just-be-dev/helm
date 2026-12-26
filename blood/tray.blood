@@ -4,7 +4,7 @@
 /// `rows` says what each shows. Its buttons carry the message they send, so a view only draws them.
 ///
 /// Ported from the tray of `app/src/feed.rs` (`pinned`, `tray_row`, `answered_row`, `delivered_row`, `pinned_row`).
-/// Still there: a pull request's own buttons (`helm.pulls`), what a narrow window leaves out, and drawing.
+/// `view/needs.blood` draws it.
 namespace helm.tray
 
 @derive(Eq, Show) pub struct Tray {
@@ -37,7 +37,6 @@ namespace helm.tray
     /// The thread it is about, as a chip.
     pub thread: Option<str> = .None
     pub icons: Vec<Icon> = []
-    pub pull: Option<helm.protocol.DigestPullRequest> = .None
     pub buttons: Vec<Button> = []
     /// "Why?" shows `body`; its label turns to "Less".
     pub toggle: Option<Button> = .None
@@ -51,7 +50,7 @@ namespace helm.tray
 
 @derive(Eq, Show) pub struct Button { pub label: str, pub help: str = "", pub look: helm.tasks.Look = .Plain, pub enabled: bool = true, pub msg: helm.Msg }
 
-@derive(Copy, Eq, Show) pub enum Glyph { Document, External, Conversation }
+@derive(Copy, Eq, Show) pub enum Glyph { Document, External, Copy, Conversation }
 /// A quiet icon that opens something: what it is of, and its label.
 @derive(Eq, Show) pub struct Icon { pub glyph: Glyph, pub label: str, pub help: str, pub msg: helm.Msg }
 
@@ -61,6 +60,14 @@ const LONG_WAIT: i64 = 4 * 3600
 const OPTION_CHARS: u64 = 36
 /// Options shown at most when a row is open.
 const OPTIONS: u64 = 4
+
+/// What a row shows of a command: its first four lines. All of it is what "Copy" copies.
+pub fn shown_command(c: str) -> str {
+    let lines = c.trim_end().split("\n")
+    if lines.len() <= 4 { return c.trim_end().clone() }
+    lines.truncate(4)
+    "${std.text.join(lines, "\n")} …"
+}
 
 fn waited(since: Option<str>, now: i64) -> Waited {
     let .Some(secs) = helm.time.secs_since(since, now) else { return Waited { text: "" } }
@@ -94,13 +101,14 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
     let parked = helm.needs.parked(n.item)
     let icons: Vec<Icon> = []
     if link_icon(a, n.item.link ?? "") is .Some(i) { icons.push(i) }
+    if n.item.command is .Some(c) && n.item.answer.is_none() { icons.push(Icon { glyph: .Copy, label: "Copy", help: "Copy the command", msg: .Copy(c.command.clone()) }) }
     if n.item.source is .Some(source) {
         icons.push(Icon { glyph: .Conversation, label: "Open conversation", help: "Open the conversation at the turn that asked this", msg: .Needs(.Source { agent: agent.clone(), source: source.clone() }) })
     }
     let thread: Option<str> = if n.item.thread_id is .Some(t) && helm.feed.is_work_thread(t) { .Some(t.clone()) } else { .None }
     let row = Row {
         key: "$agent/$item", mark: "⚑", tone: if parked { .Faint } else { .Warning }, agent_id: agent.clone(), agent_name: n.agent_name.clone(), text: n.item.text.clone()
-        thread, icons, pull: n.item.pull_request.clone(), waited: if parked { Waited { text: helm.needs.parked_label(n.item, a.now) } } else { waited(n.item.asked_at, a.now) }
+        thread, icons, waited: if parked { Waited { text: helm.needs.parked_label(n.item, a.now) } } else { waited(n.item.asked_at, a.now) }
     }
     let park = Button {
         label: if parked { "Unpark" } else { "Park" }, look: .Quiet, enabled: up, msg: .Needs(.Park { agent: agent.clone(), item: item.clone(), park: !parked })
@@ -128,12 +136,13 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
     if helm.links.review(n.item.link ?? "") is .Some(review) {
         row.buttons.push(Button { label: "Review", help: "", msg: .OpenReview { thread: review, item: .Some(item.clone()) } })
     }
+    if n.item.pull_request is .Some(p) { for b in pull_buttons(a, agent, p) { row.buttons.push(b.clone()) } }
     let options = n.item.options
     let first = helm.needs.recommended(n.item) ?? 0
     let all = options.len() <= 2 && options.fold(0u64, { sum, o => sum + o.label.char_count() }) <= OPTION_CHARS
     for i in 0..options.len() { if all || i == first { row.buttons.push(option(n, i, i == first, up && !row.sending)) } }
     let more = if options.is_empty() { "Answer…" } else if !all { "More…" } else if helm.needs.allows_text(n.item) { "Other…" } else { "" }
-    if !more.is_empty() { row.buttons.push(Button { label: more, look: .Quiet, msg: .Needs(.Open { agent: agent.clone(), item: item.clone() }) }) }
+    if !more.is_empty() { row.buttons.push(Button { label: more, look: .Bare, msg: .Needs(.Open { agent: agent.clone(), item: item.clone() }) }) }
     row.buttons.push(park)
     if helm.decide.item_artifact(item) is .Some(doc) {
         row.buttons.push(Button {
@@ -182,6 +191,16 @@ fn command_buttons(a: helm.App, agent: str, item: str) -> Vec<Button> {
         label: "Open in terminal", help: "Run it in ${a.terminal} instead; the result still goes back", enabled, msg: .Commands(.Run { agent: agent.clone(), item: item.clone(), inline: false })
     }
     [run, outside, Button { label: "Decline", look: .Quiet, enabled, msg: .Commands(.Decline { agent: agent.clone(), item: item.clone() }) }]
+}
+
+/// What a pull request's item offers besides its options. The header's link icon already opens the pull request.
+fn pull_buttons(a: helm.App, agent: str, p: helm.protocol.DigestPullRequest) -> Vec<Button> {
+    let out: Vec<Button> = []
+    if helm.text.said(p.thread_id) is .Some(thread) { out.push(Button { label: "Review", msg: .OpenReview { thread, item: .None } }) }
+    let checks = helm.pulls.checks_url(p)
+    out.push(Button { label: "Checks ↗", help: checks.clone(), look: .Quiet, msg: .Open(checks) })
+    out.push(Button { label: "Not now", help: helm.pulls.NOT_NOW_HELP, look: .Quiet, enabled: a.connected(), msg: .DismissPull { agent: agent.clone(), url: p.url.clone() } })
+    out
 }
 
 /// The icon that opens a needs-you item's link: an artifact, which fills the window (or, for an HTML page, the

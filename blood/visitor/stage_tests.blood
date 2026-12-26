@@ -1,0 +1,97 @@
+/// The visitors' places, walks and clicks, without a screen.
+namespace helm.visitor.stage_tests
+
+/// A 1512×982 display with a menu bar of 33 points and a 70-point Dock, as AppKit measures it: up from the bottom.
+fn area() -> helm.visitor.stage.Area { helm.visitor.stage.Area { x: 0.0, y: 70.0, w: 1512.0, h: 879.0 } }
+
+fn needs(names: Vec<str>) -> Vec<helm.visitor.lineup.Need> {
+    [helm.visitor.lineup.Need { agent_id: n.clone(), item_id: "1", agent: n.clone(), text: "Merge **it**?" } for n in names]
+}
+
+/// An app whose visitors are these agents, in front of no one.
+fn app(names: Vec<str>) -> helm.App {
+    let a = helm.App.new()
+    a.visitors.status([], [], 0)
+    a.visitors.status(needs(names), [], 0)
+    let _ = a.visitors.admit(false, 10_000)
+    a.stage.area = .Some(area())
+    a
+}
+
+fn sync(mut a: helm.App, now: i64) -> bool {
+    a.now = now
+    a.stage.sync(a.visitors.shown(), now)
+}
+
+fn place(a: helm.App, i: u64) -> helm.visitor.stage.Area { a.stage.place(a.stage.here[i], a.now) }
+
+test "a visitor walks in from the edge at walking speed, sits in the corner, and walks off when it is answered" {
+    let a = app(["warp"])
+    assert sync(mut a, 0) && a.stage.here.len() == 1 && place(a, 0).x == 1512.0 && a.stage.next(0) == .Some(33)
+    // 76 points at 150 a second.
+    assert !sync(mut a, 250) && place(a, 0).x > 1436.0 && place(a, 0).x < 1512.0
+    assert sync(mut a, 510) && a.stage.here[0].doing == .Sitting
+    assert place(a, 0) == helm.visitor.stage.Area { x: 1436.0, y: 70.0, w: 64.0, h: 72.0 }
+    // It breathes, so the next frame is a while off, not the next one.
+    assert a.stage.next(510) == .Some(750)
+    a.visitors.status([], [], 0)
+    assert sync(mut a, 1000) && a.stage.here[0].doing == .Leaving
+    assert sync(mut a, 1600) && a.stage.here.is_empty() && a.stage.next(1600) is .None
+}
+
+test "three have places from the corner, the rest are behind the pill, and they close up" {
+    let a = app(["a", "b", "c", "d", "e"])
+    let _ = sync(mut a, 0)
+    let _ = sync(mut a, 60_000)
+    assert a.stage.here.len() == 3 && a.stage.more == 2
+    assert place(a, 1).x + 64.0 + 4.0 == place(a, 0).x
+    let Option.Some(pill) = a.stage.pill() else { assert false; return }
+    assert pill.x + pill.w < place(a, 2).x && pill.y == 78.0
+    helm.visitor.stage.on(mut a, .Dismiss(a.stage.here[0].need.key()))
+    let _ = sync(mut a, 61_000)
+    // The first leaves, the next two walk right, and the fourth comes from behind the pill.
+    assert [v.need.agent.clone() for v in a.stage.here if v.doing != .Leaving] == ["b", "c", "d"] && a.stage.more == 1
+    let _ = sync(mut a, 70_000)
+    let _ = sync(mut a, 80_000)
+    assert place(a, 0).x == 1436.0 && a.stage.here.len() == 3
+}
+
+test "with Reduce Motion it fades where it sits" {
+    let a = app(["warp"])
+    a.stage.still = true
+    let _ = sync(mut a, 0)
+    assert place(a, 0).x == 1436.0 && a.stage.opacity(a.stage.here[0], 0) == 0.0 && a.stage.opacity(a.stage.here[0], 150) == 0.5
+    let _ = sync(mut a, 300)
+    assert a.stage.here[0].doing == .Sitting && a.stage.next(300) is .None
+}
+
+test "without a screen nobody comes, and helmd's needs don't replace the demo's" {
+    let a = app(["warp"])
+    a.stage.area = .None
+    assert !sync(mut a, 0) && a.stage.here.is_empty() && a.stage.next(0) is .None
+    let d = helm.App.new()
+    helm.visitor.stage.demo(mut d, 4)
+    helm.helmd.apply_status(mut d, helm.protocol.StatusResult {})
+    assert d.visitors.shown().slots.len() == 3 && d.visitors.shown().more == 1
+}
+
+fn at(x: f32, y: f32, kind: ui.InputKind) -> ui.InputEvent { ui.InputEvent { kind: kind.clone(), x, y, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 } }
+
+test "the pointer brings the bubble, clicks open or dismiss, and the empty part of the window is nothing" {
+    let press: ui.InputKind = .Down { button: .Left, clicks: 1 }
+    assert helm.view.visitor_msg("k", false, at(30.0, 30.0, .Move)) == .Some(.Over { key: "k", over: true })
+    assert helm.view.visitor_msg("k", false, at(30.0, 30.0, press)) == .Some(.Open("k"))
+    assert helm.view.visitor_msg("k", false, at(30.0, 30.0, .Down { button: .Right, clicks: 1 })) == .Some(.Dismiss("k"))
+    // Grown: the character is at the bottom right, under the bubble, its × in the corner.
+    assert helm.view.visitor_msg("k", true, at(20.0, 20.0, .Move)) is .None && helm.view.visitor_msg("k", true, at(20.0, 20.0, press)) == .Some(.Open("k"))
+    assert helm.view.visitor_msg("k", true, at(250.0, 112.0, press)) == .Some(.Dismiss("k"))
+    assert helm.view.visitor_msg("k", true, at(20.0, 150.0, .Move)) == .Some(.Over { key: "k", over: false }) && helm.view.visitor_msg("k", true, at(20.0, 150.0, press)) is .None
+    assert helm.view.visitor_msg("k", true, at(0.0, 0.0, .Leave)) == .Some(.Over { key: "k", over: false })
+}
+
+test "a click opens Helm on the item, and the visitor stays" {
+    let a = app(["warp"])
+    let _ = sync(mut a, 0)
+    helm.update(mut a, .Visitor(.Open(a.stage.here[0].need.key())), 1000)
+    assert a.stage.front && a.view == .Agent("warp") && a.visitors.shown().slots.len() == 1
+}
