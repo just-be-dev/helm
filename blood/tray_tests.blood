@@ -1,0 +1,75 @@
+/// Ported from the tray's tests of `app/src/feed.rs`.
+namespace helm.tray_tests
+
+/// An app whose Board has these needs-you items (`|` for `"`), at 2026-11-24T18:00Z.
+fn board(items: str) -> helm.App {
+    let a = helm.App.new()
+    a.now = helm.time.parse_iso_ms("2026-11-24T18:00:00Z") ?? 0
+    a.link = .Connected { daemon: helm.protocol.DaemonInfo {} }
+    let json = "{|agents|:[{|agentId|:|board|,|name|:|Board|,|state|:|active|,|digest|:{|needsYou|:[$items]}}]}".replace("|", "\"")
+    helm.helmd.apply_status(mut a, std.json.decode<helm.protocol.StatusResult>(json) ?? helm.protocol.StatusResult {})
+    a
+}
+
+fn labels(r: helm.tray.Row) -> Vec<str> { [b.label.clone() for b in r.buttons] }
+fn first(a: helm.App) -> helm.tray.Row { if helm.tray.tray(a) is .Some(t) { t.rows[0].clone() } else { helm.tray.item_row(a, helm.needs.Need { agent_id: "", agent_name: "", item: helm.protocol.DigestItem {} }) } }
+
+const MERGE: str = "{|id|:|n1|,|text|:|Merge it?|,|threadId|:|board-3|,|askedAt|:|2026-11-24T13:00:00Z|,|options|:[{|label|:|Merge|,|recommended|:true,|description|:|CI is green|},{|label|:|Wait|}]}"
+
+test "an item with two short options has them as buttons, and answers at once" {
+    let a = board(MERGE)
+    let r = first(a)
+    assert labels(r) == ["Merge", "Wait", "Other…", "Park"] && r.buttons[0].look == .Main && r.thread == .Some("board-3")
+    assert r.waited == helm.tray.Waited { text: "5h 00m", tone: .Warning }
+    assert helm.tray.tray(a) is .Some(t) && t.title == "1 needs your call" && t.oldest is .Some(o) && o.text == "oldest waiting 5h 00m"
+    helm.update(mut a, r.buttons[0].msg.clone(), a.now)
+    assert first(a).sending && !first(a).buttons[0].enabled
+}
+
+test "many or long options leave the recommended one, and the rest under Why?" {
+    let a = board("{|id|:|n1|,|text|:|Which?|,|context|:|Because.|,|options|:[{|label|:|One|},{|label|:|Two|,|recommended|:true,|description|:|safer|},{|label|:|Three|}]}")
+    let r = first(a)
+    assert labels(r) == ["Two", "More…", "Park"] && r.body.is_empty()
+    assert r.toggle is .Some(b) && b.label == "Why?"
+    helm.update(mut a, if r.toggle is .Some(b) { b.msg.clone() } else { .Woken }, a.now)
+    r = first(a)
+    // The header stays as it was.
+    assert labels(r) == ["Two", "More…", "Park"] && r.body == ["Because.", "- **Two** (recommended): safer"]
+    assert [b.label.clone() for b in r.footer] == ["One", "Three"]
+}
+
+test "an answered item says what was answered, and parked ones leave the strip" {
+    let a = board("{|id|:|n1|,|text|:|Merge it?|,|answer|:{|option|:|Merge|,|answeredAt|:|2026-11-24T17:00:00Z|}}")
+    assert first(a).answered == .Some("✓ Merge · waiting for Board") && first(a).buttons.is_empty()
+    assert helm.tray.tray(a) is .Some(t) && t.title == "1 answered, waiting for the captain" && !t.open
+    assert helm.tray.tray(board("{|id|:|n1|,|text|:|?|,|parkedAt|:|2026-11-24T17:00:00Z|}")).is_none()
+}
+
+test "a proposed command shows its text and Run" {
+    let a = board("{|id|:|n7|,|text|:|Deploy|,|command|:{|command|:|mise run deploy|,|why|:|ship|,|shell|:|zsh|,|cwd|:|/tmp|,|proposedBy|:|x|,|proposedAt|:|y|}}")
+    let r = first(a)
+    assert r.command == .Some("mise run deploy") && labels(r) == ["Run", "Open in terminal", "Decline", "Park"]
+    helm.update(mut a, r.buttons[0].msg.clone(), a.now)
+    assert labels(first(a))[0] == "Starting…" && a.calls[a.calls.len() - 1].request.method == "command.run"
+}
+
+test "a link is an icon named after what it opens; a review a button" {
+    let a = board("{|id|:|n1|,|text|:|?|,|link|:|helm://artifact/board/checkout-flake|}")
+    a.artifacts.remember(helm.protocol.Artifact { agent_id: "board", id: "checkout-flake", title: "Why checkout flakes", version: 1, kind: "markdown" })
+    assert first(a).icons[0].label == "Open design doc: Why checkout flakes" && first(a).icons[0].msg == .OpenItem("helm://artifact/board/checkout-flake")
+    assert first(board("{|id|:|n1|,|text|:|?|,|link|:|https://x.dev/1|}")).icons[0].help == "Open link: https://x.dev/1"
+    let review = first(board("{|id|:|n1|,|text|:|?|,|link|:|helm://review/board-3|}"))
+    assert review.icons.is_empty() && review.buttons[0].msg == .OpenReview { thread: "board-3", item: .Some("n1") }
+}
+
+test "a delivered task is a row to accept" {
+    let a = board("")
+    let json = "{|tasks|:[{|task|:{|id|:|board-9|,|agentId|:|board|,|title|:|Docs|,|status|:|active|,|outcome|:|Wrote them|,|updatedAt|:|2026-11-24T17:00:00Z|},|phase|:|delivered|}]}".replace("|", "\"")
+    let list = std.json.decode<helm.protocol.TaskListResult>(json) ?? helm.protocol.TaskListResult {}
+    a.tasks.by_agent.insert("board", list.tasks)
+    a.digests[0].task_counts.insert("delivered", 1)
+    let r = first(a)
+    assert r.mark == "◆" && labels(r) == ["↗ Open", "Accept", "Request changes…"] && r.buttons[0].msg == .OpenThread("board-9")
+    helm.update(mut a, r.buttons[1].msg.clone(), a.now)
+    assert labels(first(a))[1] == "Accepting…"
+}

@@ -1,0 +1,35 @@
+/// The app on made-up data, for `--sample`, pictures and tests: `sample/helm.json` holds what helmd would have said.
+/// Ported from `app/src/sample.rs`, its first scene.
+namespace helm.sample
+
+@derive(std.Json) struct Sample {
+    /// When it plays (ISO); its clock stands still.
+    now: str
+    /// The line the router shows after a message: "→ Docs (addressed)".
+    route: str
+    status: helm.protocol.StatusResult
+    items: Vec<helm.protocol.DispatchItem>
+    /// The thread open beside the feed.
+    thread: helm.protocol.ThreadReadResult
+    activity: Vec<helm.activity.ThreadActivity>
+}
+
+pub fn open(json: str) -> helm.App fails { std.json.Bad } {
+    let s = std.json.decode<Sample>(json)?
+    let a = helm.App.new()
+    a.now = helm.time.parse_iso_ms(s.now) ?? 0
+    a.link = .Connected { daemon: helm.protocol.DaemonInfo {} }
+    a.history = .Some(helm.needs.History {})
+    a.session.host = helm.protocol.DispatchHostState { status: "ready" }
+    a.session.host.status_lines.insert("helm-router", s.route.clone())
+    a.session.items = s.items.clone()
+    a.activity = s.activity.clone()
+    helm.helmd.apply_status(mut a, s.status.clone())
+    let id = s.thread.thread.id.clone()
+    helm.inspector.open(mut a, id, .None)
+    helm.inspector.show(mut a, s.thread.clone())
+    helm.feed.refresh(mut a)
+    a.calls.clear()
+    a.effects = [.ScrollToEnd(.Thread)]
+    a
+}

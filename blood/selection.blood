@@ -31,11 +31,15 @@ namespace helm.selection
     pub link_at: ui.Rect = ui.Rect.zero()
 }
 
+impl std.Show for Selection {
+    fn show(x: Self, mut s: str) { s.push("${x.doc} ${x.from}..${x.to} to ${x.head}") }
+}
+
 /// What a document asks its app for. The app puts `selection`, when there is one, where it keeps the
 /// window's, then does `act`.
-@derive(Eq) pub struct Event { pub selection: Option<Selection> = .None, pub act: Act = .None }
+@derive(Eq, Show) pub struct Event { pub selection: Option<Selection> = .None, pub act: Act = .None }
 
-@derive(Eq) pub enum Act {
+@derive(Eq, Show) pub enum Act {
     None
     /// A link was pressed: its address.
     Open(str)

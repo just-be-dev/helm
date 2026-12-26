@@ -60,22 +60,22 @@ fn holder(v: helm.protocol.LeaseView) -> str { if v.lease is .Some(l) { l.holder
 // ---------------------------------------------------------------- calls
 
 /// Reads this machine's identity, until it is known; the answer goes to `machine_read`.
-pub fn Leases.read_machine(l: Leases) -> Option<helm.client.Call> {
-    if l.machine is .None { .Some(helm.client.Call { method: "machine.get" }) } else { .None }
+pub fn Leases.read_machine(l: Leases) -> Option<helm.request.Request> {
+    if l.machine is .None { .Some(helm.request.Request { method: "machine.get" }) } else { .None }
 }
 
-pub fn Leases.machine_read(mut l: Leases, reply: Result<str, helm.client.RpcError>) {
+pub fn Leases.machine_read(mut l: Leases, reply: Result<str, helm.request.Failure>) {
     if helm.client.parse<helm.protocol.MachineGetResult>(reply) is .Some(r) { l.machine = .Some(r.machine.clone()) }
 }
 
 /// Reads every lease (cached by helmd unless `fetch`); the answer goes to `loaded`. None while one is read.
-pub fn Leases.load(mut l: Leases, fetch: bool) -> Option<helm.client.Call> {
+pub fn Leases.load(mut l: Leases, fetch: bool) -> Option<helm.request.Request> {
     if l.loading { return .None }
     l.loading = true
-    .Some(helm.client.Call.new("lease.status") { mut w => if !fetch { w.field_bool("fetch", false) } })
+    .Some(helm.request.Request.with("lease.status") { mut w => if !fetch { w.field_bool("fetch", false) } })
 }
 
-pub fn Leases.loaded(mut l: Leases, reply: Result<str, helm.client.RpcError>) {
+pub fn Leases.loaded(mut l: Leases, reply: Result<str, helm.request.Failure>) {
     l.loading = false
     if reply is .Err(_) { return }
     let r = helm.client.parse<helm.protocol.LeaseStatusResult>(reply) ?? helm.protocol.LeaseStatusResult {}
@@ -87,13 +87,13 @@ pub fn Leases.loaded(mut l: Leases, reply: Result<str, helm.client.RpcError>) {
 /// (up to a minute); an expired lease is taken over at once (`force` only ever takes an expired lease). `take_over`:
 /// waits until the holder's lease expires instead, then takes it. Not the bare `lease.acquire`: that takes only the
 /// lease and leaves the threads paused on the old paths. The answer goes to `acquired`; none while one runs.
-pub fn Leases.acquire(mut l: Leases, agent: str, take_over: bool) -> Option<helm.client.Call> {
+pub fn Leases.acquire(mut l: Leases, agent: str, take_over: bool) -> Option<helm.request.Request> {
     if l.busy.is_some() { return .None }
     l.busy = .Some(agent.clone())
     l.taking_over = take_over
     l.error = .None
     l.stalled = .None
-    .Some(helm.client.Call.new("handover.acquire") { mut w =>
+    .Some(helm.request.Request.with("handover.acquire") { mut w =>
         w.field_str("agentId", agent)
         w.field_bool("force", true)
         w.field_bool("takeOver", take_over)
@@ -101,12 +101,12 @@ pub fn Leases.acquire(mut l: Leases, agent: str, take_over: bool) -> Option<helm
 }
 
 /// `load(false)` after this.
-pub fn Leases.acquired(mut l: Leases, reply: Result<str, helm.client.RpcError>) {
+pub fn Leases.acquired(mut l: Leases, reply: Result<str, helm.request.Failure>) {
     let agent = std.mem.take(mut l.busy) ?? ""
     l.taking_over = false
     let .Err(e) = reply else { return }
     // Unavailable: the holder did not hand it over in time (or the remote was out of reach).
-    if e.code == helm.client.UNAVAILABLE { l.stalled = .Some(agent.clone()) }
+    if e.code == helm.request.UNAVAILABLE { l.stalled = .Some(agent.clone()) }
     l.error = .Some(plain_line(e.message, if l.of(agent) is .Some(v) { holder(v) } else { "" }))
 }
 
@@ -242,4 +242,40 @@ pub fn Leases.machine_label(l: Leases, id: str) -> str { if id == l.here() { "${
 /// Under a `local-only` policy: "Only Laptop may run it."
 pub fn Leases.only(l: Leases, policy: helm.protocol.ProfileMachinePolicy) -> str {
     "Only ${if policy.machines.is_empty() { "this machine" } else { l.machine_name(policy.machines[0]) }} may run it."
+}
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    /// "Switch here", or `take_over` once the holder's lease expires.
+    Acquire { agent: str, take_over: bool }
+    /// The machine policy of a profile, opened or closed.
+    Policy(str)
+}
+
+@derive(Eq, Show) pub enum Tag { Machine, List, Acquire }
+
+/// `fetch`: ask the shared remote instead of helmd's cache.
+pub fn load(mut a: helm.App, fetch: bool) {
+    a.ask_if(.Leases(.Machine), a.leases.read_machine())
+    let list = a.leases.load(fetch)
+    a.ask_if(.Leases(.List), list)
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Acquire { agent, take_over } => {
+            let request = a.leases.acquire(agent, take_over)
+            a.ask_if(.Leases(.Acquire), request)
+        }
+        .Policy(profile) => a.leases.policy_open = if a.leases.policy_open == .Some(profile.clone()) { .None } else { .Some(profile) }
+    }
+}
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    match tag {
+        .Machine => a.leases.machine_read(reply.text)
+        .List => a.leases.loaded(reply.text)
+        .Acquire => { a.leases.acquired(reply.text); load(mut a, false) }
+    }
 }

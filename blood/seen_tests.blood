@@ -2,7 +2,7 @@ namespace helm.seen_tests
 
 fn mark(until: str) -> Option<helm.protocol.DispatchSeen> { .Some(helm.protocol.DispatchSeen { until: until.clone(), at: "2026-03-01T09:00:00.000Z" }) }
 
-fn reply(until: str) -> Result<str, helm.client.RpcError> { .Ok("{\"seen\":{\"until\":\"$until\",\"at\":\"2026-03-01T09:00:00.000Z\"}}") }
+fn reply(until: str) -> Result<str, helm.request.Failure> { .Ok("{\"seen\":{\"until\":\"$until\",\"at\":\"2026-03-01T09:00:00.000Z\"}}") }
 
 /// The time `tick` tells helmd, "" for none.
 fn told(mut s: helm.seen.Seen, now: i64, looking: bool, newest: str) -> str {
@@ -56,7 +56,7 @@ test "dismissing hides the line but keeps the days open" {
 
 test "a helmd without dispatch.seen has no line" {
     let s = helm.seen.Seen.new()
-    s.loaded(.Err(helm.client.RpcError { code: helm.client.METHOD_NOT_FOUND, message: "" }))
+    s.loaded(.Err(helm.request.Failure { code: helm.request.METHOD_NOT_FOUND, message: "" }))
     let _ = told(mut s, T0, true, "b")
     assert s.anchor is .None && s.line_after() is .None
 }

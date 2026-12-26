@@ -1,9 +1,10 @@
 # Porting the Helm app to Bun + Effect + effect/ui on effect-rune
 
-Status: decided (helm-49 explored, helm-50 revised). Step 1, the protocol as Effect Schemas, is
-done; the app port waits for the effect-rune gaps below. The proof of concept (`app-effect/`) is
-on branch `helm/helm/explore-porting-helm-to-bun-effect-effect-rune-port-exploration`, not on
-`main`.
+Status: superseded on Dec 25 for the app. Justin decided the Rust goes to Blood instead of
+TypeScript on effect-rune: see [blood-port.md](blood-port.md). Step 1 below, the protocol as
+Effect Schemas, is done and stays: the Blood app's types are generated from it. Steps 2 to 4
+won't happen. The rest is kept for what it says about the protocol and for its survey of what
+the app needs from a UI library.
 
 ## Decisions
 

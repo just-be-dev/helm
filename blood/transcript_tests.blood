@@ -1,0 +1,19 @@
+/// Ported from the tests of `app/src/view/dispatch/transcript.rs`.
+namespace helm.transcript_tests
+
+test "a card with nothing on it shows nothing" {
+    let item = helm.protocol.DispatchItem { entry_id: "e1", role: "helm", custom_type: .Some("helm-needs-you"), text: "Board needs nothing from you now" }
+    assert helm.transcript.show(item, .None) == .None
+}
+
+test "the parts of a split message label their lines and replies" {
+    let first = helm.protocol.RoutedDetails { agent_name: "Board", step: "address", delivery: "queue", split: .Some(helm.protocol.RoutedSplit { index: 1, count: 2 }) }
+    assert helm.transcript.route_label(first) == "→ Board · part 1 of 2 · addressed"
+    let moved = helm.protocol.RoutedDetails { agent_name: "Ops", step: "command", delivery: "steer", rerouted: true, rerouted_from: .Some("Docs"), split: .Some(helm.protocol.RoutedSplit { index: 2, count: 2 }) }
+    assert helm.transcript.route_label(moved) == "→ Ops · part 2 of 2 · /to · steer · moved from Docs"
+    let single = helm.protocol.RoutedDetails { agent_name: "Board", step: "address", delivery: "queue" }
+    assert helm.transcript.route_label(single) == "→ Board · addressed"
+    assert helm.transcript.reply_tag(helm.protocol.ReplyDetails { split: .Some(helm.protocol.ReplySplit { index: 2, count: 2, replied: 1 }) }) == .Some("part 2 of 2 · 1 of 2 replied")
+    assert helm.transcript.reply_tag(helm.protocol.ReplyDetails { catch_up: true }) == .Some("while you were away")
+    assert helm.transcript.reply_tag(helm.protocol.ReplyDetails {}) == .None
+}

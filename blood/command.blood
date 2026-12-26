@@ -19,7 +19,7 @@
 namespace helm.command
 
 /// Where a proposed command is.
-@derive(Eq, Show) pub enum Phase {
+@derive(Copy, Eq, Show) pub enum Phase {
     /// Waiting for the user: Run, Copy, Decline.
     Proposed
     /// Run was clicked: helmd recorded the run and a terminal has it; no exit status yet.
@@ -30,6 +30,9 @@ namespace helm.command
     Lost
     Declined
 }
+
+/// Run, declined or lost: it waits on nobody any more.
+pub fn Phase.over(p: Phase) -> bool { !(p is .Proposed | .Running) }
 
 pub fn phase(c: helm.protocol.CommandProposal) -> Phase {
     if c.declined.is_some() { return .Declined }
@@ -97,7 +100,7 @@ pub struct Commands {
 
 pub struct Call { pub request: helm.request.Request, pub why: For }
 
-pub enum For { Run(Start), Cancel, Decline((str, str)) }
+@derive(Eq, Show) pub enum For { Run(Start), Cancel, Decline((str, str)) }
 
 /// A run helmd is asked to record: what to start once it did.
 @derive(Eq, Show) pub struct Start {
@@ -114,6 +117,8 @@ pub enum For { Run(Start), Cancel, Decline((str, str)) }
     pub run: helm.protocol.CommandRun = helm.protocol.CommandRun {}
 }
 
+pub fn Commands.new() -> Commands { Commands {} }
+
 pub fn Commands.take_calls(mut s: Commands) -> Vec<Call> { std.mem.take(mut s.calls) }
 
 pub fn Commands.pending(s: Commands, key: (str, str)) -> bool { s.pending.contains(key) }
@@ -127,7 +132,7 @@ pub fn Commands.toggle_share(mut s: Commands, key: (str, str)) { if !s.kept.remo
 
 /// Whether a click may go to helmd now; it is in flight from here on. One that may not leaves its reason on the card.
 fn Commands.begin(mut s: Commands, key: (str, str), connected: bool) -> bool {
-    if !connected { s.errors.insert(key.clone(), OFFLINE.clone()); return false }
+    if !connected { s.errors.insert(key.clone(), "not connected to helmd"); return false }
     if s.pending.contains(key) { return false }
     let _ = s.errors.remove(key)
     let _ = s.pending.insert(key.clone())
@@ -138,11 +143,6 @@ fn Commands.finish(mut s: Commands, key: (str, str), error: Option<str>) {
     let _ = s.pending.remove(key)
     if error is .Some(e) { s.errors.insert(key.clone(), e.clone()) } else { let _ = s.errors.remove(key) }
 }
-
-const OFFLINE: str = "not connected to helmd"
-const HELMD_OLDER: str = "this helmd is older than the app and cannot host Admiral: restart it from a checkout that has the Admiral host (helm daemon stop, then helm daemon start)"
-
-fn error_text(f: helm.request.Failure) -> str { if f.code == helm.request.OFFLINE { OFFLINE } else if f.unknown_method() { HELMD_OLDER } else { f.message.clone() } }
 
 @derive(std.Json) struct RunParams {
     @std.Json(rename_all: "camelCase") agent_id: str, item_id: str, command: str, share_output: bool, inline: bool
@@ -182,11 +182,11 @@ pub fn Commands.answered(mut s: Commands, why: For, reply: Result<str, helm.requ
     match why {
         .Cancel => .None
         .Decline(key) => {
-            s.finish(key, if reply is .Err(e) { .Some(error_text(e)) } else { .None })
+            s.finish(key, if reply is .Err(e) { .Some(helm.error_text(e)) } else { .None })
             .None
         }
         .Run(start) => {
-            if reply is .Err(e) { s.finish(start.key, .Some(error_text(e))); return .None }
+            if reply is .Err(e) { s.finish(start.key, .Some(helm.error_text(e))); return .None }
             let got = if reply is .Ok(json) { std.json.decode<RunReply>(json) ?? RunReply {} } else { RunReply {} }
             let .Some(run) = got.command.run.clone() else {
                 s.finish(start.key, .Some("helmd did not start the run"))
@@ -256,17 +256,18 @@ pub fn open_item(agents: Vec<helm.protocol.AgentDigest>, key: (str, str)) -> Opt
     a?.digest.needs_you.find { i => i.id == key.1 }
 }
 
-/// The command's state now: the open item's, else the record of how it ended, else the item in the agent's done list,
-/// else `snapshot` (what a transcript card captured).
-pub fn current(
-    agents: Vec<helm.protocol.AgentDigest>, history: helm.needs.History, key: (str, str), snapshot: Option<helm.protocol.CommandProposal>
-) -> Option<helm.protocol.CommandProposal> {
-    if open_item(agents, key) is .Some(item) && item.command.is_some() { return item.command.clone() }
-    if history.records.lookup(key) is .Some(r) && r.command.is_some() { return r.command.clone() }
-    if agents.find({ a => a.agent_id == key.0 }) is .Some(a) {
-        if a.digest.done.find({ i => i.id == key.1 }) is .Some(item) && item.command.is_some() { return item.command.clone() }
+/// The command's state now: the open item's, else the record of how it ended, else the item in the agent's done
+/// list, else `snapshot` (what a transcript card captured).
+pub fn current(live: Option<helm.needs.Live>, agent_id: str, item_id: str, snapshot: Option<helm.protocol.CommandProposal>) -> Option<helm.protocol.CommandProposal> {
+    let .Some(now) = live else { return snapshot.clone() }
+    let done: Option<helm.protocol.CommandProposal> = .None
+    for a in now.agents {
+        if a.agent_id != agent_id { continue }
+        for i in a.digest.needs_you { if i.id == item_id && i.command.is_some() { return i.command.clone() } }
+        for i in a.digest.done { if i.id == item_id && i.command.is_some() { done = i.command.clone() } }
     }
-    snapshot.clone()
+    if now.history.records.get_view((agent_id.clone(), item_id.clone())) is .Some(r) && r.command.is_some() { return r.command.clone() }
+    if done.is_some() { done } else { snapshot.clone() }
 }
 
 // ---------------------------------------------------------------- what the card says
@@ -400,4 +401,52 @@ pub fn Commands.card(s: Commands, key: (str, str), c: helm.protocol.CommandPropo
         cwd_note: c.cwd_note.clone() ?? "", outcome: outcome(c, now), tail: if s.runs.contains(key) { .None } else { helm.text.said(run.output_tail) }
         share: if open && c.share_output != .Some(false) { .Some(s.shares(key, c)) } else { .None }
     }
+}
+
+// ---------------------------------------------------------------- in the app
+
+/// The buttons of a command card, a dock row and a finished run.
+@derive(Eq, Show) pub enum Msg {
+    /// Here, in a terminal of the app's own (`inline`), or in the user's.
+    Run { agent: str, item: str, inline: bool }
+    /// Decline or Stop waiting.
+    Decline { agent: str, item: str }
+    /// The "Share the output's last lines" box.
+    Share { agent: str, item: str }
+    /// A terminal took the run, or why none did.
+    Started { start: Start, how: Result<(), str> }
+    /// Show or Hide on a dock row, and Show output on an ended run.
+    Dock { agent: str, item: str, shown: bool }
+    Output { agent: str, item: str }
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Run { agent, item, inline } => if a.need_item(agent, item) is .Some(i) {
+            let c = i.command.clone() ?? helm.protocol.CommandProposal {}
+            let who = proposer(agent, a.agent_name(agent), c, a.thread_name(agent, c.proposed_by))
+            a.commands.run(agent, i, inline, who, a.connected())
+            if !a.commands.calls.is_empty() { a.cue(.Run) }
+        }
+        .Decline { agent, item } => if a.need_item(agent, item) is .Some(i) { a.commands.decline(agent, i, a.connected()) }
+        .Share { agent, item } => a.commands.toggle_share((agent, item))
+        .Started { start, how } => {
+            a.commands.started(start, how, mut a.digests)
+            a.feed.stale = true
+        }
+        .Dock { agent, item, shown } => helm.dock.show(mut a.commands, (agent, item), shown)
+        .Output { agent, item } => if a.commands.runs.lookup((agent.clone(), item.clone())) is .Some(r) {
+            r.toggle_output(a.now)
+            a.commands.runs.insert((agent, item), r)
+        }
+    }
+    settle(mut a)
+}
+
+fn settle(mut a: helm.App) { for c in a.commands.take_calls() { a.ask(.Commands(c.why.clone()), c.request.clone()) } }
+
+pub fn replied(mut a: helm.App, move tag: For, reply: helm.Reply) {
+    if a.commands.answered(tag, reply.text) is .Some(start) { a.effect(.Start(start)) }
+    settle(mut a)
+    helm.helmd.read_status(mut a)
 }

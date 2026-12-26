@@ -102,14 +102,42 @@ pub fn main() -> u8 {
 
 fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
     let s = Gallery.new(std.sys.Fs.read_text("sample/text.md") catch { _ => return 1 })
-    let sh = helm.open("Helm's text")
+    let sh = open("Helm's text")
     if !sh.is_open() { return 2 }
     s.light = std.os.args().contains("--light")
     // A picture shows a selection too.
     let snap = std.os.args().contains("--headless-render")
     let (from, to) = (s.words.text.find("before the click") ?? 0, s.words.text.find("already have") ?? 0)
     if snap { s.selection = s.selection.press(s.words, from, 1, false).drag(s.words, to).release() }
-    helm.show(mut sh, mut s, snap, { mut g => helm.Wants { copied: std.mem.take(mut g.copied), cursor: g.selection.cursor() } })
+    show(mut sh, mut s, snap, { mut g => Wants { copied: std.mem.take(mut g.copied), cursor: g.selection.cursor() } })
     sh.close()
     0
+}
+
+/// A window with Helm's fonts.
+fn open(title: str) -> ui.Window needs { ui.WindowHost } {
+    let sh = ui.Window.open(1440.0, 900.0, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if sh.is_open() { for (face, file) in helm.view.FONTS { let _ = sh.font(face, file, 0) } }
+    sh
+}
+
+/// What an app wants from its window after a message, which its `on` can't reach.
+struct Wants { copied: Option<str>, cursor: ui.PointerCursor }
+
+/// Runs `app` in the window until it closes, or for a picture until it has settled.
+fn show<A: ui.App<M>, M: std.Clone>(mut sh: ui.Window, mut app: A, snap: bool, wants: |mut A| -> Wants) needs { ui.WindowHost } {
+    let w = ui.Scene.open<M>(1024, 1440.0, 900.0)
+    if snap { w.prefer(.Instant) }
+    let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let turns: u64 = 0
+    while !w.quit && !(snap && turns > 8) {
+        let kind = w.step_host(app, mut sh)
+        if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+        if !sh.poll_inputs(if snap { 1 } else { 16 }, mut into, mut w, mut app, ui.OutlineText {}) { break }
+        let want = wants(mut app)
+        if want.copied is .Some(text) { let _ = sh.clipboard_write(text) }
+        let _ = sh.set_cursor(want.cursor)
+        turns += 1
+    }
 }

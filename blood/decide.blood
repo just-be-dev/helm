@@ -538,3 +538,29 @@ priv fn said(d: Decisions, b: helm.protocol.DecisionBlock, a: helm.protocol.Deci
         _ => ""
     }
 }
+
+// ---------------------------------------------------------------- in the app
+
+/// The "Cancel plan" confirmation, from a needs-you item or the document. The decisions in the document are the
+/// artifact panel's.
+@derive(Eq, Show) pub enum Msg { Ask { agent: str, id: str, title: str, version: Option<u32> }, Reason(str), Send, Close }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Ask { agent, id, title, version } => a.cancel_plan = .Some(CancelPlan { agent_id: agent, id, title, version })
+        .Reason(text) => helm.change(mut a.cancel_plan) { mut c => c.reason = text.clone() }
+        .Send => {
+            let .Some(c) = a.cancel_plan.take() else { return }
+            let request = c.send()
+            a.cancel_plan = .Some(c)
+            a.ask_if(.CancelPlan, request)
+        }
+        .Close => a.cancel_plan = .None
+    }
+}
+
+pub fn replied(mut a: helm.App, reply: helm.Reply) {
+    if reply.failure() is .Some(e) { helm.change(mut a.cancel_plan) { mut c => { c.sending = false; c.error = .Some(helm.error_text(e)) } }; return }
+    a.cancel_plan = .None
+    helm.helmd.read_status(mut a)
+}

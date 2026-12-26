@@ -624,3 +624,55 @@ pub fn thread_cell(t: helm.protocol.UsageByThread, column: str, agents: Vec<helm
 
 /// "Top crew (25 of 312)", "Crew (4)".
 pub fn threads_title(shown: u64, all: u64) -> str { if all > shown { "Top crew ($shown of $all)" } else { "Crew ($shown)" } }
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    Range(u64)
+    Profiles(bool)
+    Profile(Option<str>)
+    SortThreads(Sort)
+    SortAgents(Sort)
+}
+
+@derive(Eq, Show) pub enum Tag { Summary, Limits, Spend }
+
+pub fn load(mut a: helm.App) {
+    let request = a.costs.load()
+    a.ask_if(.Costs(.Summary), request)
+}
+
+pub fn open_page(mut a: helm.App) {
+    load(mut a)
+    read_limits(mut a, 0)
+    if a.profiles.list.is_none() { helm.profiles.load(mut a) }
+}
+
+/// The allowance and the main profile's spend, unless they are younger than `fresh` ms.
+pub fn read_limits(mut a: helm.App, fresh: i64) {
+    for r in a.limits.refresh(fresh, a.now) { a.ask(.Costs(if r.method == "usage.limits" { .Limits } else { .Spend }), r.clone()) }
+}
+
+/// They change while others use the same login too.
+pub fn poll(mut a: helm.App) { if a.connected() && a.limits.read_at.is_some() { read_limits(mut a, helm.allowance.POLL_MS) } }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Range(i) => { let request = a.costs.pick_range(i); a.ask_if(.Costs(.Summary), request) }
+        .Profiles(open) => a.costs.profile_open = open
+        .Profile(id) => { let request = a.costs.pick_profile(id); a.ask_if(.Costs(.Summary), request) }
+        .SortThreads(by) => a.costs.sort_threads(by)
+        .SortAgents(by) => a.costs.sort_agents(by)
+    }
+}
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    match tag {
+        .Summary => {
+            let again = a.costs.loaded(reply.read<helm.protocol.UsageSummaryResult>())
+            a.ask_if(.Costs(.Summary), again)
+        }
+        .Limits => a.limits.read(reply.read<helm.protocol.UsageLimitsResult>().ok(), a.now)
+        .Spend => a.limits.read_spend(reply.read<helm.protocol.UsageSummaryResult>().ok())
+    }
+}

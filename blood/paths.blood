@@ -93,6 +93,9 @@ pub fn Cache.list(mut c: Cache, dir: str, now: i64) -> (Option<Vec<Entry>>, bool
     (slot.entries, read)
 }
 
+/// The listing of `dir`, once one has landed.
+pub fn Cache.known(c: Cache, dir: str) -> Option<Vec<Entry>> { c.dirs.lookup(dir)?.entries }
+
 pub fn Cache.landed(mut c: Cache, dir: str, move entries: Vec<Entry>, now: i64) {
     c.dirs.insert(dir.clone(), Slot { entries: .Some(entries), read_at: now })
 }

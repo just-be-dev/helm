@@ -6,11 +6,18 @@ namespace helm.request
 @derive(Eq, Show) pub struct Request {
     pub method: str
     /// The params as JSON.
-    pub params: str
+    pub params: str = "{}"
 }
 
 pub fn Request.new(method: str, params: Vec<(str, std.json.Value)>) -> Request {
     Request { method: method.clone(), params: object(params).encode() }
+}
+
+/// `Request.with("thread.stop") { mut w => w.field_str("threadId", id) }`
+pub fn Request.with(method: str, params: (mut std.json.Writer) -> ()) -> Request {
+    let w = std.json.Writer.new()
+    w.object { mut w => params(mut w) }
+    Request { method: method.clone(), params: w.finish() }
 }
 
 pub fn object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
@@ -22,7 +29,9 @@ pub fn object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
 /// Why a call failed (`src/protocol/errors.ts`).
 @derive(Eq, Show) pub struct Failure { pub code: i64, pub message: str }
 
+/// The app's own: the call never reached helmd, or its answer was lost.
 pub const OFFLINE: i64 = -1
+pub const UNAVAILABLE: i64 = -32030
 pub const METHOD_NOT_FOUND: i64 = -32601
 /// A method this helmd declares but has no handler for.
 pub const NOT_IMPLEMENTED: i64 = -32000

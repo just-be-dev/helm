@@ -21,14 +21,6 @@ namespace helm.client
 /// What this app calls itself in `hello`.
 pub const VERSION: str = "0.1.0"
 
-/// Codes from `src/protocol/errors.ts` that the app reacts to.
-pub const METHOD_NOT_FOUND: i64 = -32601
-pub const UNAVAILABLE: i64 = -32030
-/// The app's own: the call never reached helmd, or its answer was lost.
-pub const OFFLINE: i64 = -1
-
-@derive(Eq, Show) pub struct RpcError { pub code: i64, pub message: str }
-
 /// The state of the connection, for the footer.
 @derive(Eq, Show) pub enum Link {
     /// Trying to connect (`detail` says why the last try failed, or that helmd is starting).
@@ -44,25 +36,24 @@ pub const OFFLINE: i64 = -1
 @derive(Eq, Show) pub enum Message<Tag> {
     Link(Link)
     /// The answer to `call(tag, ..)`: helmd's result as JSON (`parse` reads it).
-    Reply { tag: Tag, reply: Result<str, RpcError> }
+    Reply { tag: Tag, reply: Result<str, helm.request.Failure> }
     /// A notification, its params as JSON.
     Event { method: str, params: str }
 }
 
-/// A method and its params as JSON.
-@derive(Eq, Show) pub struct Call { pub method: str, pub params: str = "{}" }
-
-/// `Call.new("thread.stop") { mut w => w.field_str("threadId", id) }`
-pub fn Call.new(method: str, params: (mut std.json.Writer) -> ()) -> Call {
-    let w = std.json.Writer.new()
-    w.object { mut w => params(mut w) }
-    Call { method: method.clone(), params: w.finish() }
-}
-
 /// A reply or an event as its type; none when helmd answered with an error or something else.
-pub fn parse<T: std.Json>(reply: Result<str, RpcError>) -> Option<T> {
-    if reply is .Ok(text) { try { .Some(std.json.decode<T>(text)?) } catch { std.json.Bad { .. } => .None } } else { .None }
+pub fn parse<T: std.Json>(reply: Result<str, helm.request.Failure>) -> Option<T> { read<T>(reply).ok() }
+
+/// The same, keeping why there is none.
+pub fn read<T: std.Json>(reply: Result<str, helm.request.Failure>) -> Result<T, helm.request.Failure> {
+    match reply {
+        .Ok(text) => try { .Ok(std.json.decode<T>(text)?) } catch { std.json.Bad { .. } => .Err(helm.request.Failure { code: 0, message: "helmd's answer could not be read" }) }
+        .Err(e) => .Err(e.clone())
+    }
 }
+
+/// Only why it failed, if it did.
+pub fn failure(reply: Result<str, helm.request.Failure>) -> Option<helm.request.Failure> { if reply is .Err(e) { .Some(e.clone()) } else { .None } }
 
 // ---------------------------------------------------------------- where helmd lives
 
@@ -150,7 +141,7 @@ pub struct Client<Tag: Discard> {
 
 pub fn Client.new<Tag: std.Storable>() -> Client<Tag> { Client {} }
 
-priv struct Pending<Tag: Discard> { id: u64, tag: Tag, call: Call }
+priv struct Pending<Tag: Discard> { id: u64, tag: Tag, call: helm.request.Request }
 
 /// What the window asks of the background task. A line names the connection it is for: one still queued when that
 /// connection drops is not sent on the next, because its call has failed by then.
@@ -164,16 +155,16 @@ priv enum Order {
 @derive(Eq, Show) pub enum Heard {
     Connected { session: u64, daemon: helm.protocol.DaemonInfo }
     Down(Link)
-    Reply { id: u64, reply: Result<str, RpcError> }
+    Reply { id: u64, reply: Result<str, helm.request.Failure> }
     Event { method: str, params: str }
 }
 
 pub fn Client.connected<Tag: std.Storable>(c: Client<Tag>) -> bool { c.link is .Connected(_) }
 
 /// Calls a helmd method; the answer comes as `Message.Reply` with `tag`, an error when offline.
-pub fn Client.call<Tag: std.Storable>(mut c: Client<Tag>, move tag: Tag, move call: Call) {
+pub fn Client.call<Tag: std.Storable>(mut c: Client<Tag>, move tag: Tag, move call: helm.request.Request) {
     let .Some(session) = c.session else {
-        c.ready.push(.Reply { tag, reply: .Err(RpcError { code: OFFLINE, message: "not connected to helmd" }) })
+        c.ready.push(.Reply { tag, reply: .Err(helm.request.Failure { code: helm.request.OFFLINE, message: "not connected to helmd" }) })
         return
     }
     c.orders.push(.Send { session, line: request(c.next_id, call) })
@@ -202,7 +193,7 @@ pub fn Client.hear<Tag: std.Storable>(mut c: Client<Tag>, move heard: Heard) {
             c.session = .None
             let lost = std.mem.take(mut c.pending)
             for p in move lost {
-                c.ready.push(.Reply { tag: p.tag, reply: .Err(RpcError { code: OFFLINE, message: "helmd connection lost" }) })
+                c.ready.push(.Reply { tag: p.tag, reply: .Err(helm.request.Failure { code: helm.request.OFFLINE, message: "helmd connection lost" }) })
             }
             c.set_link(move link)
         }
@@ -211,8 +202,8 @@ pub fn Client.hear<Tag: std.Storable>(mut c: Client<Tag>, move heard: Heard) {
             let .Some(at) = c.pending.find_index({ p => p.id == id }) else { return }
             let p = c.pending.remove(at) ?? return
             // A helmd from before Orchestrator was renamed knows its methods by their old names only.
-            if reply is .Err(e) && e.code == METHOD_NOT_FOUND && renamed(p.call.method, NEW, OLD) is .Some(old) {
-                c.call(p.tag, Call { method: old, params: p.call.params })
+            if reply is .Err(e) && e.code == helm.request.METHOD_NOT_FOUND && renamed(p.call.method, NEW, OLD) is .Some(old) {
+                c.call(p.tag, helm.request.Request { method: old, params: p.call.params })
             } else {
                 c.ready.push(.Reply { tag: p.tag, reply })
             }
@@ -234,7 +225,7 @@ pub fn renamed(method: str, from: str, to: str) -> Option<str> {
     if method.starts_with(from) { .Some("$to${method[from.len()..method.len()]}") } else { .None }
 }
 
-fn request(id: u64, call: Call) -> str {
+fn request(id: u64, call: helm.request.Request) -> str {
     "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${std.json.encode(call.method)},\"params\":${call.params}}\n"
 }
 
@@ -247,7 +238,7 @@ pub fn read_line(line: [u8]) -> Option<Heard> {
             let .Some(error) = message.opt_field("error")? else {
                 return .Some(.Reply { id, reply: .Ok(raw(message, "result", "null")?) })
             }
-            return .Some(.Reply { id, reply: .Err(RpcError { code: error.i64_or("code", 0)?, message: error.str_or("message", "helmd error")? }) })
+            return .Some(.Reply { id, reply: .Err(helm.request.Failure { code: error.i64_or("code", 0)?, message: error.str_or("message", "helmd error")? }) })
         }
         let .Some(method) = message.opt_str("method")? else { return .None }
         .Some(.Event { method, params: raw(message, "params", "null")? })
@@ -477,7 +468,7 @@ priv fn Wire.converse(w: Wire, fd: std.os.Fd, session: u64) -> Ended needs { std
 }
 
 fn hello(fd: std.os.Fd, mut lines: Lines) -> Result<helm.protocol.DaemonInfo, str> needs { std.sys.Net, std.sys.Process } {
-    let call = Call.new("hello") { mut w =>
+    let call = helm.request.Request.with("hello") { mut w =>
         w.field_str("role", "cli")
         w.field_u64("protocolVersion", helm.protocol.PROTOCOL_VERSION.to_u64())
         w.field_object("client") { mut w =>

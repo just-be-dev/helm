@@ -1,0 +1,191 @@
+/// The Orchestrator pane as a chat transcript: what each entry of the session shows. The feed (`feed.blood`) reads
+/// the same entries as conversations; the words both use are here.
+///
+/// Ported from `app/src/view/dispatch/transcript.rs`, `notices.rs`, `pick_card.rs` and `pick.rs`; what is left there
+/// draws.
+namespace helm.transcript
+
+/// Where a timeline entry is: in the session's items, or in the host's notices.
+@derive(Copy, Eq, Show) pub enum Entry { Item(u64), Notice(u64) }
+
+/// The session's items and host notices in time order (ISO timestamps sort as text). A notice older than the items
+/// belongs to a time that is not shown.
+pub fn timeline(items: Vec<helm.protocol.DispatchItem>, notices: Vec<helm.protocol.DispatchNotice>) -> Vec<Entry> {
+    let first = if items.is_empty() { "" } else { items[0].timestamp.clone() }
+    let all: Vec<(str, Entry)> = []
+    for i in 0..items.len() { all.push((items[i].timestamp.clone(), .Item(i))) }
+    for i in 0..notices.len() { if !(notices[i].time.cmp(first) is .Less) { all.push((notices[i].time.clone(), .Notice(i))) } }
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    [e.1 for e in all]
+}
+
+/// What an entry shows.
+@derive(Eq, Show) pub enum Shown {
+    /// Your message, and where the router sent it.
+    You { text: str, images: Vec<helm.protocol.ImageRef>, route: Option<Route> }
+    /// Where the router sent a later part of a split message, or moved or reworded one.
+    Route(Route)
+    /// Orchestrator's own words.
+    Helm { text: str, thinking: str, note: Option<helm.feed.Note> }
+    /// An agent's reply, with `text` always filled.
+    Reply { said: helm.protocol.ReplyDetails, tag: Option<str>, note: Option<helm.feed.Note> }
+    Needs { details: helm.protocol.NeedsYouDetails, card: helm.needs.Card }
+    /// When you answered an item; a click scrolls to its card.
+    Answer(helm.protocol.AnswerDetails)
+    /// A thread started, finished …; a click opens it.
+    Thread { mark: str, tone: helm.Tone, text: str, thread: str }
+    /// Helm's own note.
+    Note { text: str, tone: helm.Tone }
+    /// "Earlier conversation was summarized.", or another extension's message.
+    Aside(str)
+}
+
+/// "→ Board · addressed", and the part of the message that went there when it isn't the whole one.
+@derive(Eq, Show) pub struct Route { pub label: str, pub excerpt: Option<str> = .None }
+
+/// None for what stays hidden: Orchestrator's tool calls, and entries with nothing in them.
+pub fn show(item: helm.protocol.DispatchItem, live: Option<helm.needs.Live>) -> Option<Shown> {
+    match item.role {
+        "user" => .Some(.You { text: item.text.clone(), images: item.images.clone(), route: .None })
+        "assistant" => {
+            let thinking = (item.thinking ?? "").trim()
+            let note = failure(item.stop_reason, item.error_message, item.network)
+            if item.text.is_empty() && thinking.is_empty() && note.is_none() { .None } else { .Some(.Helm { text: item.text.clone(), thinking, note }) }
+        }
+        "helm" => show_helm(item, live)
+        "summary" => .Some(.Aside("Earlier conversation was summarized."))
+        "custom" => .Some(.Aside(item.text.clone()))
+        _ => .None
+    }
+}
+
+fn show_helm(item: helm.protocol.DispatchItem, live: Option<helm.needs.Live>) -> Option<Shown> {
+    match item.custom_type ?? "" {
+        "helm-routed" => {
+            let d = helm.protocol.details<helm.protocol.RoutedDetails>(item) ?? helm.protocol.RoutedDetails {}
+            // A part always shows its excerpt: that is how the user sees who got what.
+            let part = d.split.is_some() || d.rerouted || (d.step == "escalation" && d.reworded)
+            let route = Route { label: route_label(d), excerpt: if part { .Some("“${helm.text.one_line(d.text, 160)}”") } else { .None } }
+            .Some(if message_of(d) is .Some(text) { .You { text, images: d.images.clone(), route: .Some(route) } } else { .Route(route) })
+        }
+        "helm-reply" => {
+            let d = helm.protocol.details<helm.protocol.ReplyDetails>(item) ?? helm.protocol.ReplyDetails {}
+            if d.text.is_empty() { d.text = item.text.clone() }
+            .Some(.Reply { tag: reply_tag(d), note: helm.feed.reply_note(d), said: d })
+        }
+        "helm-needs-you" => {
+            let d = helm.protocol.details<helm.protocol.NeedsYouDetails>(item) ?? helm.protocol.NeedsYouDetails {}
+            .Some(.Needs { card: helm.needs.card(d, live)?, details: d })
+        }
+        "helm-answer" => .Some(.Answer(helm.protocol.details<helm.protocol.AnswerDetails>(item) ?? helm.protocol.AnswerDetails {}))
+        "helm-notice" => {
+            let d = helm.protocol.details<helm.protocol.NoticeDetails>(item) ?? helm.protocol.NoticeDetails {}
+            let text = helm.plain(if d.text.is_empty() { item.text.clone() } else { d.text.clone() })
+            if d.lifecycle is .Some(l) && d.thread_id is .Some(thread) {
+                let (mark, tone) = lifecycle_mark(l)
+                return .Some(.Thread { mark, tone, text, thread: thread.clone() })
+            }
+            .Some(.Note { text, tone: level_tone(d.level) })
+        }
+        _ => .None
+    }
+}
+
+/// The user's message a routing entry carries. One the router consumed is only on this entry. A split message is on
+/// its first part's; the entry of a message only moved or reworded has none.
+pub fn message_of(d: helm.protocol.RoutedDetails) -> Option<str> {
+    if d.split is .Some(s) { return s.message.clone() }
+    if d.step == "escalation" || d.rerouted { .None } else { .Some(d.text.clone()) }
+}
+
+/// "→ Board · part 1 of 2 · addressed · moved from Docs".
+pub fn route_label(d: helm.protocol.RoutedDetails) -> str {
+    let how = match d.step {
+        "classifier" => if d.confidence is .Some(p) { "${d.classifier ?? "classifier"} ${helm.text.fixed(p, 2)}" } else { "classifier" }
+        "escalation" => "Admiral model"
+        "command" => "/to"
+        "address" => "addressed"
+        "router" if d.guessed => "guessed"
+        _ => d.step.clone()
+    }
+    let parts = ["→ ${d.agent_name}"].to_vec()
+    if d.split is .Some(s) { parts.push("part ${s.index} of ${s.count}") }
+    parts.push(how)
+    if !(d.delivery is "queue" | "") { parts.push(d.delivery.clone()) }
+    if d.rerouted_from is .Some(from) { parts.push("moved from $from") }
+    if !d.images.is_empty() { parts.push(helm.text.count(d.images.len(), "image")) }
+    std.text.join(parts, " · ")
+}
+
+/// Next to a reply's agent: which part it answers and how many have answered, or that you were away.
+pub fn reply_tag(d: helm.protocol.ReplyDetails) -> Option<str> {
+    let tags: Vec<str> = []
+    if d.split is .Some(s) { tags.push("part ${s.index} of ${s.count} · ${s.replied} of ${s.count} replied") }
+    if d.catch_up { tags.push("while you were away") }
+    if tags.is_empty() { .None } else { .Some(std.text.join(tags, " · ")) }
+}
+
+/// Why a message of Orchestrator's model ended early, if it did.
+pub fn failure(stop_reason: Option<str>, error: Option<str>, network: bool) -> Option<helm.feed.Note> {
+    let why = stop_reason?
+    // Orchestrator answers again once the network is back: a note, not a failure.
+    if network { return .Some(helm.feed.Note { text: "No network: Admiral answers when it is back.", tone: .Faint }) }
+    if why == "aborted" { return .Some(helm.feed.Note { text: "Stopped.", tone: .Faint }) }
+    .Some(helm.feed.Note { text: "The Admiral model failed: ${error ?? why}", tone: .Danger })
+}
+
+// ---------------------------------------------------------------- marks
+
+/// Of a thread's lifecycle notice (Orchestrator's own renderer uses the same).
+pub fn lifecycle_mark(lifecycle: str) -> (str, helm.Tone) {
+    match lifecycle {
+        "started" => ("▸", .Accent)
+        "finished" => ("✓", .Success)
+        "failed" => ("✗", .Warning)
+        "asking" => ("?", .Warning)
+        _ => ("·", .Faint)
+    }
+}
+
+pub fn level_tone(level: str) -> helm.Tone { match level { "error" => .Danger, "warning" => .Warning, _ => .Faint } }
+
+/// Of an item on a needs-you card.
+pub fn state_mark(state: helm.needs.ItemState) -> (str, helm.Tone) {
+    match state {
+        .Open => ("•", .Faint)
+        .Answered => ("✓", .Accent)
+        .Resolved => ("✓", .Success)
+        .Dropped => ("–", .Faint)
+        .Closed => ("·", .Faint)
+    }
+}
+
+// ---------------------------------------------------------------- the reply being written
+
+/// The assistant message the Orchestrator model is writing right now.
+@derive(Eq, Show) pub struct Stream {
+    pub text: str = ""
+    pub thinking: str = ""
+    /// It ended; it stays until the transcript read that has it lands.
+    pub done: bool = false
+}
+
+/// Next to the spinner, until it writes.
+pub fn working(tool: Option<str>) -> str { if tool is .Some(t) { "running $t…" } else { "thinking…" } }
+
+/// The feed shows only the last line of the thinking, until the answer starts.
+pub fn Stream.hint(s: Stream) -> Option<str> {
+    let lines = s.thinking.lines()
+    if !s.text.is_empty() || lines.is_empty() { .None } else { .Some(helm.text.one_line(lines[lines.len() - 1], 120)) }
+}
+
+// ---------------------------------------------------------------- the select card
+
+/// The heading and the quoted message of a select's title: `Which agent is this for?\n“excerpt”`.
+pub fn split_title(title: str) -> (str, Option<str>) {
+    let end = title.find("\n") ?? title.len()
+    (title[0..end].trim(), helm.text.said(.Some(title[end..].trim())))
+}
+
+/// Whether the option is the "create" choice (drawn with a plus).
+pub fn is_create(option: str) -> bool { option.starts_with("Create agent") }

@@ -1,10 +1,19 @@
 /// The window driven as a person would: press, type, close. No window or GPU behind it.
 namespace helm.app_tests
 
-struct Rig { app: helm.State, w: ui.Scene<helm.Msg>, sh: ui.FakeShell }
+struct Rig { app: helm.App, w: ui.Scene<helm.Msg>, sh: ui.FakeShell }
+
+impl ui.App<helm.Msg> for helm.App {
+    fn draw(s: helm.App, mut v: ui.View<helm.Msg>) { helm.view.window(s, mut v) }
+    fn on(mut s: helm.App, msg: helm.Msg, mut cmds: ui.Cmds<helm.Msg>) {
+        helm.update(mut s, msg.clone(), s.now)
+        for e in s.effects { if e is .Focus(field) { cmds.focus(helm.view.field_id(field)) } }
+        s.effects.clear()
+    }
+}
 
 fn open() -> Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let rig = Rig { app: helm.State.new(helm.model_tests.load()?), w: ui.Scene.open<helm.Msg>(1024, 1440.0, 900.0), sh: ui.FakeShell {} }
+    let rig = Rig { app: helm.sample.open(helm.fixtures.text("blood/sample/helm.json")?)?, w: ui.Scene.open<helm.Msg>(1024, 1440.0, 900.0), sh: ui.FakeShell {} }
     rig.w.prefer(.Instant)
     rig.draw()
     rig
@@ -23,41 +32,53 @@ fn at(path: str) -> ui.Id {
     id
 }
 
-const DRAFT: str = "main/feed/pinned/composer/in/draft"
+test "the sample's feed: a card, a line for the item below, a done talk and one at work" {
+    provide { std.sys.Host } {
+        let a = open()?.app
+        let rows = a.feed.rows
+        assert rows[0] == .Day("Tue 24 Nov") && rows.len() == 5
+        assert [r is .Item { card: true, .. } for r in rows] == [false, true, true, false, true]
+        assert a.feed.items[0] is .Talk(t) && helm.feed.card(a, t).route == "→ Board · clef 0.93" && t.threads == ["board-3"]
+        assert a.feed.items[3] is .Talk(t) && helm.feed.card(a, t).state == "working"
+    }
+}
 
-test "an agent in the sidebar opens its own feed" {
+test "an agent in the sidebar opens its pane" {
     provide { std.sys.Host } {
         let r = open()?
-        r.send(.Activate { id: at("sidebar").index(1) })
-        assert r.app.agent == .Some(1)
+        r.send(.Activate { id: at("sidebar/docs") })
+        assert r.app.view == .Agent("docs") && r.app.thread is .None
         r.send(.Activate { id: at("sidebar/admiral") })
-        assert r.app.agent is .None
+        assert r.app.view == .Dispatch
     }
 }
 
-test "Answer starts a message to that agent, and Send adds it to the feed" {
+test "Reply on a card starts a message to its agent, and Send queues it" {
     provide { std.sys.Host } {
         let r = open()?
-        let before = r.app.rows.len()
-        let need = r.app.sample.status.agents[0].digest.needs_you[0].id.clone()
-        r.send(.Activate { id: at("main/feed/pinned/needs").child(need).child("row").child("answer") })
-        assert r.app.draft == "@board "
-        assert r.w.focused() == at(DRAFT)
+        r.send(.Activate { id: at("main/feed/items").index(1).child("head").child("reply-board") })
+        assert r.app.composer.draft.text == "@b "
+        assert r.w.focused() == helm.view.field_id(.Composer)
         r.send(.Commit { text: "merge it" })
-        assert r.app.draft == "@board merge it"
+        assert r.app.composer.draft.text == "@b merge it"
         r.send(.Activate { id: at("main/feed/pinned/composer/foot/send") })
-        assert r.app.draft.is_empty() && r.app.rows.len() == before + 1
-        assert r.app.rows[before] is .Talk(t) && t.agent == "Board" && t.asked == "@board merge it"
+        assert r.app.composer.draft.text.is_empty() && r.app.composer.sending
+        assert r.app.calls[0].request.params == "{\"text\":\"@b merge it\",\"replyTo\":{\"agentId\":\"board\",\"messageId\":\"m1\",\"replyId\":\"e2\"}}"
     }
 }
 
-test "Escape closes the thread" {
+test "Escape closes the thread, and a running one opens from the strip" {
     provide { std.sys.Host } {
         let r = open()?
-        assert r.app.inspect
+        assert r.app.thread is .Some(_)
         r.send(.Key { key: .Escape })
-        assert !r.app.inspect
+        assert r.app.thread is .None
         r.send(.Activate { id: at("main/feed/pinned/running/board-4") })
-        assert r.app.inspect
+        assert r.app.thread is .Some(t) && t.id == "board-4"
     }
+}
+
+test "Markdown in one line" {
+    assert helm.plain("See [a](https://x.dev) and [b] (c)") == "See a and [b] (c)"
+    assert helm.plain("**Bold** `code`\n\n- one\n- two") == "Bold code one two"
 }

@@ -1,0 +1,127 @@
+/// Hover previews of a message's images: the feed's "You:" lines mark a message's images with an image icon and their
+/// count; resting the pointer on it for `OPEN_DELAY` shows the images in a card beside it, scaled to fit `MAX_W` ×
+/// `MAX_H` and the window. The card stays while the pointer is on the icon or the card, and goes `CLOSE_DELAY` after
+/// it leaves both. A click on the icon (or on an image in the card) opens the image in the lightbox.
+///
+/// Ported from `app/src/peek.rs`: the icon, the card and decoding the images when the hover starts are still there.
+namespace helm.peek
+
+/// How long the pointer rests on the icon before the card opens (ms, as every time here).
+pub const OPEN_DELAY: i64 = 250
+/// How long the card stays after the pointer left the icon and the card (time to cross the gap).
+pub const CLOSE_DELAY: i64 = 150
+/// The largest the images take together, in points.
+pub const MAX_W: f32 = 420.0
+pub const MAX_H: f32 = 300.0
+/// Images the card shows at most; the last shows "+N" for the rest.
+pub const MAX_SHOWN: u64 = 4
+/// Padding inside the card, and between its images.
+pub const PAD: f32 = 6.0
+pub const GAP: f32 = 6.0
+/// The caption line under the images (its text and the gap above it).
+pub const CAPTION: f32 = 22.0
+/// Between the icon and the card.
+pub const TRIGGER_GAP: f32 = 6.0
+/// The card stays this far inside the window.
+pub const WINDOW_MARGIN: f32 = 8.0
+/// What a missing image's placeholder takes, in points.
+pub const MISSING: (u32, u32) = (180, 100)
+
+pub const HINT: str = "Click to open"
+pub const NOT_FOUND: str = "Image not found"
+
+/// The hovered icon, if any.
+pub struct Peek { priv hover: Option<Hover> = .None }
+
+pub fn Peek.new() -> Peek { Peek {} }
+
+priv struct Hover {
+    /// The icon's key: the card anchors to it.
+    anchor: str
+    images: Vec<helm.protocol.ImageRef>
+    open: bool = false
+    over_icon: bool = true
+    over_card: bool = false
+    /// When the card opens (closed) or goes (open).
+    due: Option<i64>
+}
+
+/// The pointer entered an icon: the card opens `OPEN_DELAY` later.
+pub fn Peek.enter(mut p: Peek, anchor: str, images: Vec<helm.protocol.ImageRef>, now: i64) {
+    if p.hover.take() is .Some(h) && h.anchor == anchor {
+        p.hover = .Some(Hover { over_icon: true, due: if h.open { .None } else { h.due }, ..h })
+        return
+    }
+    p.hover = .Some(Hover { anchor: anchor.clone(), images: images.clone(), due: .Some(now + OPEN_DELAY) })
+}
+
+/// The pointer left an icon: a card not yet open never opens; an open one goes unless the pointer reaches it.
+pub fn Peek.leave(mut p: Peek, anchor: str, now: i64) {
+    let .Some(h) = p.hover.take() else { return }
+    // Another icon's leave can come after this one's enter.
+    if h.anchor != anchor { p.hover = .Some(h); return }
+    if h.open { p.hover = .Some(Hover { over_icon: false, due: if h.over_card { .None } else { .Some(now + CLOSE_DELAY) }, ..h }) }
+}
+
+/// The pointer entered (`over`) or left the open card.
+pub fn Peek.card(mut p: Peek, over: bool, now: i64) {
+    let .Some(h) = p.hover.take() else { return }
+    p.hover = .Some(if h.open { Hover { over_card: over, due: if over || h.over_icon { .None } else { .Some(now + CLOSE_DELAY) }, ..h } } else { h })
+}
+
+/// When to call `tick` next.
+pub fn Peek.due(p: Peek) -> Option<i64> { if p.hover is .Some(h) { h.due } else { .None } }
+
+/// Opens or closes what is due.
+pub fn Peek.tick(mut p: Peek, now: i64) {
+    if !(p.due() is .Some(due) && due <= now) { return }
+    let .Some(h) = p.hover.take() else { return }
+    if !h.open || h.over_icon || h.over_card { p.hover = .Some(Hover { open: true, due: .None, ..h }) }
+}
+
+pub fn Peek.close(mut p: Peek) { p.hover = .None }
+
+/// The open card: its icon's key and the images.
+pub fn Peek.shown(p: Peek) -> Option<(str, Vec<helm.protocol.ImageRef>)> {
+    if p.hover is .Some(h) && h.open { .Some((h.anchor.clone(), h.images.clone())) } else { .None }
+}
+
+/// The icon, read aloud.
+pub fn label(n: u64) -> str { "${helm.text.count(n, "image")}: preview on hover, click to open" }
+
+/// The line under the images.
+pub fn caption(images: Vec<helm.protocol.ImageRef>) -> str {
+    if images.len() == 1 { helm.attach.describe(images[0].name, images[0].size()) } else { helm.text.count(images.len(), "image") }
+}
+
+// ---------------------------------------------------------------- layout
+
+/// The room for the images: at most `MAX_W` × `MAX_H`, inside the window less its margin and the card's padding,
+/// border and caption. Its height is at most half the window's, so the card fits on the side of the icon with more
+/// room. The window is 0×0 before the first frame.
+pub fn room(window_w: f32, window_h: f32) -> (f32, f32) {
+    let chrome = 2.0 * (PAD + 1.0)
+    let w = if window_w > 0.0 { std.num.min(MAX_W, window_w - 2.0 * WINDOW_MARGIN - chrome) } else { MAX_W }
+    let h = if window_h > 0.0 { std.num.min(MAX_H, window_h / 2.0 - TRIGGER_GAP - WINDOW_MARGIN - chrome - CAPTION - 12.0) } else { MAX_H }
+    (std.num.max(w, 48.0), std.num.max(h, 32.0))
+}
+
+/// An image of `size` pixels (4:3 when unknown) scaled to fit `room`, keeping its aspect ratio and never larger than
+/// its pixels.
+pub fn fit(size: Option<(u32, u32)>, room: (f32, f32)) -> (f32, f32) {
+    let (w, h) = if size is .Some(s) && s.0 > 0 && s.1 > 0 { (s.0.to_f32(), s.1.to_f32()) } else { (room.0, room.0 * 0.75) }
+    let k = std.num.min(std.num.min(room.0 / w, room.1 / h), 1.0)
+    (round(w * k), round(h * k))
+}
+
+fn round(x: f32) -> f32 { std.num.max((x + 0.5).to_u64().to_f32(), 1.0) }
+
+/// The images' sizes in the card, and in how many columns: one image fills the room; more go two to a row (at most
+/// `MAX_SHOWN`), each fit to its cell.
+pub fn grid(sizes: Vec<Option<(u32, u32)>>, room: (f32, f32)) -> (u64, Vec<(f32, f32)>) {
+    let shown = std.num.min(sizes.len(), MAX_SHOWN)
+    if shown <= 1 { return (1, [fit(s, room) for s in sizes]) }
+    let rows = (shown + 1) / 2
+    let cell = ((room.0 - GAP) / 2.0, (room.1 - GAP * (rows - 1).to_f32()) / rows.to_f32())
+    (2, [fit(sizes[i], cell) for i in 0..shown])
+}

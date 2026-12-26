@@ -280,3 +280,98 @@ pub fn recommended(item: helm.protocol.DigestItem) -> Option<u64> { item.options
 
 /// Whether the user may write their own answer (absent `allowText`, or no options, means yes).
 pub fn allows_text(item: helm.protocol.DigestItem) -> bool { item.allow_text != .Some(false) || item.options.is_empty() }
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    /// The answer panel on one item.
+    Open { agent: str, item: str }
+    Close
+    /// An option of the panel; its text; Send.
+    Pick(str)
+    Type(str)
+    Send
+    /// An option button of the strip: answers at once, without the panel.
+    Quick { agent: str, item: str, option: str }
+    /// Sets an item aside without answering, or takes it back.
+    Park { agent: str, item: str, park: bool }
+    /// "Why?" and "Less".
+    Expand { agent: str, item: str }
+    /// "Open conversation": the turn that asked.
+    Source { agent: str, source: helm.protocol.NeedsYouSource }
+}
+
+@derive(Eq, Show) pub enum Tag { Answer { agent: str, item: str, name: str }, Park }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Open { agent, item } => open(mut a, agent, item)
+        .Close => a.need = .None
+        .Pick(label) => helm.change(mut a.need) { mut p => p.toggle(label) }
+        .Type(text) => helm.change(mut a.need) { mut p => p.text = text.clone() }
+        .Send => send(mut a)
+        .Quick { agent, item, option } => {
+            a.need = .Some(Panel { agent_id: agent, item_id: item, option: .Some(option), quiet: true })
+            send(mut a)
+        }
+        .Park { agent, item, park } => {
+            if !a.connected() { a.warn("Not connected to helmd."); return }
+            // It moves to "Parked" when the `status` that follows arrives; the agent gets no message.
+            a.ask(.Needs(.Park), .new(if park { "needsYou.park" } else { "needsYou.unpark" }, [("agentId", .Str(agent)), ("itemId", .Str(item))]))
+        }
+        .Expand { agent, item } => {
+            let key = "$agent/$item"
+            if !a.needs_open.remove(key) { let _ = a.needs_open.insert(key) }
+        }
+        .Source { agent, source } => {
+            a.need = .None
+            a.select(.Agent(agent))
+            helm.inspector.open(mut a, source.thread_id, source.entry_id)
+        }
+    }
+}
+
+pub fn open(mut a: helm.App, agent: str, item: str) {
+    a.need = .Some(Panel { agent_id: agent.clone(), item_id: item.clone() })
+    a.visitors.opened(helm.visitor.lineup.key(agent, item))
+    a.acted()
+}
+
+/// Sends the panel's answer. The panel closes when helmd took it; the item then shows as answered until its agent
+/// resolves it.
+fn send(mut a: helm.App) {
+    let .Some(p) = a.need.clone() else { return }
+    let .Some(item) = a.need_item(p.agent_id, p.item_id) else {
+        a.need = .None
+        a.warn("That item was resolved by its agent.")
+        return
+    }
+    let .Some(request) = p.send(item) else { return }
+    if !a.connected() { a.need = .Some(Panel { error: .Some("not connected to helmd"), ..p }); return }
+    // An option like "Open approval" opens the item's link first.
+    if link_to_open(item, p.option) is .Some(url) { a.effect(.Open(url)) }
+    a.cue(.Answered)
+    a.ask(.Needs(.Answer { agent: p.agent_id.clone(), item: p.item_id.clone(), name: a.agent_name(p.agent_id) }), request)
+    a.need = .Some(Panel { sending: true, error: .None, ..p })
+}
+
+@derive(std.Json) struct Delivery { delivery: str = "" }
+@derive(std.Json) struct AnswerResult { send: Option<Delivery> = .None }
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    let failed = reply.failure()
+    let .Answer { agent, item, name } = tag else {
+        if failed is .Some(e) { a.warn(helm.error_text(e)) } else { helm.helmd.read_status(mut a) }
+        return
+    }
+    let same = a.need is .Some(p) && p.agent_id == agent && p.item_id == item
+    if failed is .Some(e) {
+        if same { helm.change(mut a.need) { mut p => { p.sending = false; p.error = .Some(helm.error_text(e)) } } }
+        return
+    }
+    let kept = reply.read<AnswerResult>() is .Ok(r) && r.send is .Some(s) && s.delivery == "waiting"
+    a.say("Sent to $name${if kept { " (kept for its next run)" } else { "" }}.")
+    if same { a.need = .None }
+    helm.helmd.read_status(mut a)
+    helm.session.read(mut a)
+}

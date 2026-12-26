@@ -1,0 +1,455 @@
+/// What messages do to the app: ported from the tests of `app/src/state.rs`, `refresh.rs` and `feed.rs` (Reply).
+namespace helm.update_tests
+
+const NOW: i64 = 1_795_540_000_000
+
+fn tell(mut a: helm.App, move msg: helm.Msg) { helm.update(mut a, msg, NOW) }
+
+fn connected() -> helm.Msg { .Helmd(.Link(.Connected { daemon: helm.protocol.DaemonInfo {} })) }
+
+/// An app that is connected, with nothing left to do.
+fn online() -> helm.App {
+    let a = helm.App.new()
+    tell(mut a, connected())
+    a.calls.clear()
+    a.effects.clear()
+    a
+}
+
+fn methods(a: helm.App) -> Vec<str> { [c.request.method.clone() for c in a.calls] }
+
+/// The params of the last call of `method`; "" when it wasn't made.
+fn sent(a: helm.App, method: str) -> str {
+    let found = ""
+    for c in a.calls { if c.request.method == method { found = c.request.params.clone() } }
+    found
+}
+
+/// Answers the last call of `method` with `json` (`|` for `"`).
+fn answer(mut a: helm.App, method: str, json: str) { reply(mut a, method, .Ok(json.replace("|", "\""))) }
+fn refuse(mut a: helm.App, method: str, message: str) { reply(mut a, method, .Err(helm.request.Failure { code: 5, message: message.clone() })) }
+
+fn reply(mut a: helm.App, method: str, move result: Result<str, helm.request.Failure>) {
+    let tag = helm.Tag.Done
+    for c in a.calls { if c.request.method == method { tag = c.tag.clone() } }
+    tell(mut a, .Helmd(.Reply { tag, reply: result }))
+}
+
+fn event(mut a: helm.App, json: str) { tell(mut a, .Helmd(.Event { method: "event", params: "{|event|:$json}".replace("|", "\"") })) }
+fn dispatch_event(mut a: helm.App, json: str) { tell(mut a, .Helmd(.Event { method: "dispatch.event", params: "{|event|:$json}".replace("|", "\"") })) }
+
+fn agent(id: str, name: str, alias: Option<str>, state: str) -> helm.protocol.AgentInfo {
+    helm.protocol.AgentInfo { agent: helm.protocol.Agent { id: id.clone(), name: name.clone(), alias: alias.clone(), purpose: "$name purpose", state: state.clone() } }
+}
+
+fn with_agents() -> helm.App {
+    let a = online()
+    a.roster = [agent("board", "Board", .Some("brd"), "active"), agent("docs", "Docs", .None, "active"), agent("old", "Oldie", .None, "archived")]
+    a
+}
+
+fn compose(mut a: helm.App, move msg: helm.composer.Msg) { tell(mut a, .Composer(msg)) }
+fn draft(a: helm.App) -> str { a.composer.draft.text.clone() }
+fn labels(a: helm.App) -> Vec<str> { if helm.composer.popup(a) is .Some(.Mentions { rows, .. }) { [r.label.clone() for r in rows] } else { [] } }
+
+// ---------------------------------------------------------------- connecting
+
+test "connecting reads everything and opens the Orchestrator" {
+    let a = helm.App.new()
+    tell(mut a, connected())
+    for m in ["events.subscribe", "activity.subscribe", "dispatch.subscribe", "dispatch.open", "dispatch.read", "status", "agent.list", "needsYou.history", "dispatch.seen", "settings.get", "profile.list"] {
+        assert methods(a).contains(m)
+    }
+}
+
+test "a burst of events reads the status once more" {
+    let a = online()
+    event(mut a, "{|type|:|digest.changed|,|seq|:1}")
+    event(mut a, "{|type|:|digest.changed|,|seq|:2}")
+    // The first read, from connecting, is still on its way.
+    assert !methods(a).contains("status")
+    tell(mut a, .Helmd(.Reply { tag: .Helmd(.Status), reply: .Ok("{}") }))
+    assert methods(a).count({ m => m == "status" }) == 1
+}
+
+test "losing the connection ends what was going on" {
+    let a = online()
+    a.composer.sending = true
+    dispatch_event(mut a, "{|type|:|stream|,|text|:|half|}")
+    assert a.session.stream.is_some()
+    tell(mut a, .Helmd(.Link(.Connecting { detail: "gone" })))
+    assert a.session.stream.is_none() && !a.composer.sending && !a.connected()
+}
+
+test "an old helmd is named as such" {
+    let a = online()
+    tell(mut a, .Helmd(.Reply { tag: .Session(.Open), reply: .Err(helm.request.Failure { code: helm.request.METHOD_NOT_FOUND, message: "unknown method dispatch.open" }) }))
+    assert a.session.error.contains("older than the app")
+}
+
+fn push(sub: str, threads: str) -> helm.Msg { .Helmd(.Event { method: "activity", params: "{|subscriptionId|:|$sub|,|threads|:[$threads]}".replace("|", "\"") }) }
+
+test "activity pushes replace the picture of the current subscription only" {
+    let a = online()
+    tell(mut a, .Helmd(.Reply { tag: .Helmd(.Activity), reply: .Ok("{\"subscriptionId\":\"act-1\",\"threads\":[]}") }))
+    tell(mut a, push("act-1", "{|threadId|:|board-3|,|doing|:|thinking|}"))
+    assert a.activity_of("board-3").is_some()
+    tell(mut a, push("act-0", ""))
+    assert a.activity.len() == 1
+    tell(mut a, push("act-1", ""))
+    assert a.activity.is_empty()
+}
+
+// ---------------------------------------------------------------- the session
+
+fn read(mut a: helm.App, cursor: bool, json: str) { tell(mut a, .Helmd(.Reply { tag: .Session(.Read { from_cursor: cursor }), reply: .Ok(json.replace("|", "\"")) })) }
+fn entries(a: helm.App) -> Vec<str> { [i.entry_id.clone() for i in a.session.items] }
+
+test "reads append after the cursor, and another session replaces the transcript" {
+    let a = online()
+    read(mut a, false, "{|items|:[{|entryId|:|a|,|timestamp|:|1|,|role|:|user|},{|entryId|:|b|,|timestamp|:|2|,|role|:|user|}],|lastEntryId|:|b|,|sessionFile|:|f|}")
+    read(mut a, true, "{|items|:[{|entryId|:|b|,|timestamp|:|2|,|role|:|user|},{|entryId|:|c|,|timestamp|:|3|,|role|:|user|}],|lastEntryId|:|c|,|sessionFile|:|f|}")
+    assert entries(a) == ["a", "b", "c"] && a.session.cursor == .Some("c")
+    read(mut a, true, "{|items|:[{|entryId|:|x|,|timestamp|:|9|,|role|:|user|}],|lastEntryId|:|x|,|sessionFile|:|g|}")
+    assert entries(a) == ["x"]
+}
+
+test "new activity scrolls the feed only while the user is at its bottom" {
+    let a = online()
+    dispatch_event(mut a, "{|type|:|stream|,|text|:|a|}")
+    assert a.effects.contains(.ScrollToEnd(.Feed))
+    a.effects.clear()
+    tell(mut a, .Feed(.ScrolledUp(true)))
+    dispatch_event(mut a, "{|type|:|stream|,|text|:|a b|}")
+    assert a.effects.is_empty() && a.feed.unseen
+    tell(mut a, .Feed(.Jump))
+    assert !a.feed.unseen && a.effects == [.ScrollToEnd(.Feed)]
+}
+
+test "a select is a card in the feed and resolves in place" {
+    let a = online()
+    tell(mut a, .Go(.Agent("board")))
+    dispatch_event(mut a, "{|type|:|dialog|,|dialog|:{|id|:|p1|,|method|:|select|,|time|:|t|,|title|:|Which agent is this for?|,|options|:[|Docs (docs)|]}}")
+    // The card is in the Orchestrator's feed, so it opens there.
+    assert a.view == .Dispatch && a.session.host.dialogs.len() == 1
+    tell(mut a, .Session(.Answer { dialog: "p1", value: .Some("Docs (docs)") }))
+    assert a.session.host.dialogs.is_empty() && a.session.picked[0].choice == "Docs (docs)"
+    assert sent(a, "dispatch.respond") == "{\"dialogId\":\"p1\",\"answer\":{\"value\":\"Docs (docs)\"}}"
+}
+
+test "a transfer offer is a notice with its two actions" {
+    let a = online()
+    event(mut a, "{|type|:|transfer.changed|,|seq|:1,|time|:|2026-11-24T17:00:00Z|,|direction|:|in|,|text|:|Mini offers a branch|,|offer|:{|id|:|t1|,|status|:|offered|}}")
+    let n = a.session.host.notices[0]
+    assert n.id == "transfer-t1-offered-in" && [x.command.clone() for x in n.actions] == ["helm accept t1", "helm dismiss t1"]
+    assert a.feed.items.len() == 1
+}
+
+// ---------------------------------------------------------------- the composer
+
+test "@ opens the agent popup, and Tab inserts" {
+    let a = with_agents()
+    compose(mut a, .Type("@"))
+    assert labels(a) == ["@brd", "@docs"]
+    compose(mut a, .Move { down: true })
+    compose(mut a, .PickActive)
+    assert draft(a) == "@docs " && helm.composer.popup(a).is_none()
+    compose(mut a, .Type("@docs fix the typo"))
+    assert helm.composer.address(a) == .Some(.Match("Docs"))
+}
+
+test "@ in the middle of a message inserts there" {
+    let a = with_agents()
+    compose(mut a, .Type("can you ask @do"))
+    assert labels(a)[0] == "@docs"
+    compose(mut a, .PickActive)
+    assert draft(a) == "can you ask @docs "
+    // An e-mail address is no mention.
+    compose(mut a, .Type("mail me@do"))
+    assert helm.composer.popup(a).is_none()
+}
+
+test "Esc closes the popup until the text changes; an agent's pane has none" {
+    let a = with_agents()
+    compose(mut a, .Type("@bo"))
+    compose(mut a, .ClosePopup)
+    assert helm.composer.popup(a).is_none()
+    compose(mut a, .Type("@boa"))
+    assert helm.composer.popup(a).is_some()
+    a.view = .Agent("board")
+    assert helm.composer.popup(a).is_none()
+}
+
+test "an ambiguous name offers to create the agent" {
+    let a = with_agents()
+    a.roster.push(agent("docs-site", "Docs Site", .None, "active"))
+    compose(mut a, .Type("@doc"))
+    let rows = labels(a)
+    compose(mut a, .Pick(rows.len() - 1))
+    assert draft(a).is_empty() && a.composer.sending
+    assert sent(a, "agent.create").starts_with("{\"name\":\"doc\",\"purpose\":") && !sent(a, "agent.create").contains("firstMessage")
+    // Only its name was typed: its pane opens.
+    answer(mut a, "agent.create", "{|agent|:{|id|:|doc|}}")
+    assert a.view == .Agent("doc") && !a.composer.sending
+}
+
+test "a path completes from the directory being typed" {
+    let a = online()
+    a.composer.home = "/Users/me"
+    compose(mut a, .Type("see ~/Co"))
+    assert a.effects == [.List("/Users/me/")] && helm.composer.popup(a).is_none()
+    compose(mut a, .Listed { dir: "/Users/me/", entries: [helm.paths.Entry { name: "Code", dir: true }, helm.paths.Entry { name: "Music", dir: true }] })
+    compose(mut a, .PickActive)
+    assert draft(a) == "see ~/Code/"
+    assert a.effects.contains(.List("/Users/me/Code/"))
+}
+
+test "a message goes as typed, or to the agent whose pane shows" {
+    let a = online()
+    compose(mut a, .Type(" hello "))
+    compose(mut a, .Send)
+    assert sent(a, "dispatch.send") == "{\"text\":\"hello\"}" && draft(a).is_empty() && a.composer.sending
+    tell(mut a, .Go(.Agent("board")))
+    compose(mut a, .Type("fix the test"))
+    compose(mut a, .Send)
+    assert sent(a, "dispatch.send") == "{\"text\":\"/to board fix the test\"}"
+    compose(mut a, .Type("/digest"))
+    compose(mut a, .Send)
+    assert sent(a, "dispatch.send") == "{\"text\":\"/digest\"}"
+}
+
+test "what could not be sent comes back" {
+    let a = with_agents()
+    tell(mut a, .Composer(.Reply(helm.quote.ReplyTarget { agent_id: "docs", message_id: .Some("m1") })))
+    compose(mut a, .Type("@docs look"))
+    compose(mut a, .Dropped(.File("/tmp/x.pdf")))
+    compose(mut a, .Send)
+    assert sent(a, "dispatch.send") == "{\"text\":\"@docs look\\n[file] /tmp/x.pdf\",\"replyTo\":{\"agentId\":\"docs\",\"messageId\":\"m1\"}}"
+    assert a.composer.files.is_empty() && a.composer.reply.is_none()
+    refuse(mut a, "dispatch.send", "busy")
+    assert draft(a) == "@docs look" && a.composer.files == ["/tmp/x.pdf"] && a.composer.reply.is_some()
+    assert a.session.error == "busy" && !a.composer.sending
+}
+
+test "offline, nothing is taken from the composer" {
+    let a = helm.App.new()
+    compose(mut a, .Dropped(.File("/tmp/x.pdf")))
+    compose(mut a, .Dropped(.File("/tmp/x.pdf")))
+    compose(mut a, .Send)
+    assert a.session.error == "not connected to helmd" && a.composer.files == ["/tmp/x.pdf"] && a.calls.is_empty()
+}
+
+fn to(id: str) -> helm.composer.Msg { .Reply(helm.quote.ReplyTarget { agent_id: id.clone() }) }
+
+test "Reply puts the address in front and keeps the draft" {
+    let a = with_agents()
+    compose(mut a, to("board"))
+    assert draft(a) == "@brd " && a.effects.contains(.Focus(.Composer))
+    compose(mut a, .Type("@docs also the changelog"))
+    compose(mut a, to("ops"))
+    assert draft(a) == "@ops also the changelog"
+    compose(mut a, .Type("thanks"))
+    compose(mut a, to("docs"))
+    assert draft(a) == "@docs thanks"
+    // The next message is no reply then; its address stays.
+    compose(mut a, .ClearReply)
+    assert a.composer.reply.is_none() && draft(a) == "@docs thanks"
+}
+
+test "a comment on a passage goes into the composer it is for" {
+    let a = with_agents()
+    let docs = helm.quote.ReplyTarget { agent_id: "docs", message_id: .Some("m1") }
+    tell(mut a, .Quote(.Select { source: "p", to: .Agent(docs.clone()), text: "the guide", dragging: false }))
+    tell(mut a, .Quote(.Start))
+    tell(mut a, .Quote(.Add("which one?")))
+    assert draft(a) == "@docs\n\n> the guide\n\nwhich one?" && a.composer.reply == .Some(docs)
+    tell(mut a, .Quote(.Select { source: "t", to: .Thread("board-3"), text: "x", dragging: false }))
+    tell(mut a, .Quote(.Start))
+    tell(mut a, .Quote(.Add("why?")))
+    assert a.compose.drafts.lookup("board-3") == .Some("> x\n\nwhy?")
+}
+
+// ---------------------------------------------------------------- needs you
+
+fn status(items: str) -> str { "{|agents|:[{|agentId|:|board|,|name|:|Board|,|state|:|active|,|digest|:{|needsYou|:[$items]}}]}" }
+fn tell_status(mut a: helm.App, items: str) { tell(mut a, .Helmd(.Reply { tag: .Helmd(.Status), reply: .Ok(status(items).replace("|", "\"")) })) }
+const DB: str = "{|id|:|db|,|text|:|Which migration?|,|options|:[{|label|:|Blue/green|}]}"
+
+test "an answer is sent from the panel, which closes once helmd took it" {
+    let a = online()
+    tell_status(mut a, DB)
+    tell(mut a, .Needs(.Open { agent: "board", item: "db" }))
+    tell(mut a, .Needs(.Pick("Blue/green")))
+    tell(mut a, .Needs(.Send))
+    assert a.need is .Some(p) && p.sending && sent(a, "needsYou.answer").contains("Blue/green")
+    answer(mut a, "needsYou.answer", "{|send|:{|delivery|:|waiting|}}")
+    assert a.need.is_none() && a.notice is .Some(n) && n.text == "Sent to Board (kept for its next run)."
+}
+
+test "an option of the strip answers at once" {
+    let a = online()
+    tell_status(mut a, DB)
+    tell(mut a, .Needs(.Quick { agent: "board", item: "db", option: "Blue/green" }))
+    assert a.need is .Some(p) && p.quiet && p.sending && methods(a).contains("needsYou.answer")
+    refuse(mut a, "needsYou.answer", "no such item")
+    assert a.need is .Some(p) && !p.sending && p.error == .Some("no such item")
+}
+
+test "an item its agent resolved meanwhile says so" {
+    let a = online()
+    tell_status(mut a, DB)
+    tell(mut a, .Needs(.Open { agent: "board", item: "db" }))
+    tell_status(mut a, "")
+    tell(mut a, .Needs(.Pick("Blue/green")))
+    tell(mut a, .Needs(.Send))
+    assert a.need.is_none() && a.notice is .Some(n) && n.text == "That item was resolved by its agent."
+}
+
+test "Open conversation opens the asking thread at its entry" {
+    let a = online()
+    tell(mut a, .Needs(.Expand { agent: "board", item: "n-3" }))
+    assert a.needs_open.contains("board/n-3") && !a.needs_open.contains("docs/n-3")
+    tell(mut a, .Needs(.Source { agent: "board", source: helm.protocol.NeedsYouSource { thread_id: "board-agent", entry_id: .Some("k6") } }))
+    assert a.view == .Agent("board") && a.thread is .Some(t) && t.id == "board-agent" && t.seek == .Some("k6")
+    // Not on the first page: it asks for older ones, twice as many each time.
+    let page = "{|thread|:{|id|:|board-agent|,|agentId|:|board|},|transcript|:{|items|:[{|entryId|:|k9|,|role|:|user|,|text|:|x|}],|truncated|:true}}"
+    answer(mut a, "thread.read", page)
+    assert sent(a, "thread.read").contains("\"limit\":240")
+    answer(mut a, "thread.read", page.replace("k9", "k6"))
+    assert a.effects.contains(.ScrollTo { pane: .Thread, key: "t-k6" }) && a.thread is .Some(t) && t.scrolled_up && t.anchor == .Some("t-k6")
+}
+
+test "resolved items update the history, once it is loaded" {
+    let a = online()
+    let resolved = "{|type|:|digest.changed|,|seq|:5,|agentId|:|board|,|resolved|:[{|agentId|:|board|,|itemId|:|db|,|text|:|?|,|outcome|:|resolved|,|via|:|needsYou|,|resolvedAt|:|2026-11-24T17:40:00Z|}]}"
+    event(mut a, resolved)
+    assert a.history.is_none()
+    tell(mut a, .Helmd(.Reply { tag: .Helmd(.History), reply: .Ok("{\"records\":[]}") }))
+    tell_status(mut a, "")
+    event(mut a, resolved)
+    assert helm.needs.item_state(a.live(), "board", helm.protocol.DigestItem { id: "db" }).0 == .Resolved
+}
+
+// ---------------------------------------------------------------- getting around
+
+test "Esc closes the side panel, then leaves the view, then the sidebar" {
+    let a = online()
+    tell(mut a, .Go(.Agent("board")))
+    tell(mut a, .OpenThread("t-1"))
+    tell(mut a, .Escape)
+    assert a.thread.is_none() && a.view == .Agent("board")
+    tell(mut a, .Escape)
+    assert a.view == .Dispatch && a.sidebar_open
+    tell(mut a, .Escape)
+    assert !a.sidebar_open
+}
+
+test "leaving a view closes the panel beside it; a second click brings the view back" {
+    let a = online()
+    tell(mut a, .Go(.Agent("board")))
+    tell(mut a, .OpenThread("board-3"))
+    tell(mut a, .Expand)
+    assert a.side_fills()
+    tell(mut a, .Go(.Agent("board")))
+    assert !a.side_open()
+    tell(mut a, .OpenThread("board-3"))
+    tell(mut a, .Go(.Settings))
+    assert !a.side_open()
+}
+
+/// What a click on such a digest item does.
+fn of(json: str) -> Option<helm.Msg> { helm.digest_target(std.json.decode<helm.protocol.DigestItem>(json.replace("|", "\"")) ?? helm.protocol.DigestItem {}) }
+
+test "an item of a digest opens its document, else its thread, else its web page" {
+    assert of("{|id|:|a|,|threadId|:|board-3|,|link|:|https://example.com/pr/1|}") == .Some(.OpenThread("board-3"))
+    assert of("{|id|:|b|,|link|:| https://example.com/pr/1 |}") == .Some(.Open("https://example.com/pr/1"))
+    assert of("{|id|:|c|,|threadId|:|board-3|,|link|:|helm://review/board-3|}") == .Some(.Open("helm://review/board-3"))
+    assert of("{|id|:|d|,|threadId|:| |}") == .None && of("{|id|:|e|,|link|:|docs/plan.md|}") == .None
+}
+
+test "links open where they belong" {
+    let a = online()
+    tell(mut a, .Open("https://example.com"))
+    assert a.effects == [.Open("https://example.com")]
+    tell(mut a, .Open("helm://review/board-3"))
+    assert a.review is .Some(r) && r.thread_id == "board-3"
+    tell(mut a, .OpenItem("helm://artifact/board/plan"))
+    assert a.review.is_none() && a.artifacts.panel.is_some() && a.artifacts.full
+    // It turns out to be a page: the browser's.
+    answer(mut a, "artifact.get", "{|artifact|:{|agentId|:|board|,|id|:|plan|,|version|:1},|version|:{|version|:1,|kind|:|html|},|path|:|/a/plan.html|}")
+    assert a.artifacts.panel.is_none() && a.effects.contains(.Open("/a/plan.html"))
+}
+
+test "an archived agent's views close" {
+    let a = online()
+    tell(mut a, .Go(.Agent("board")))
+    tell(mut a, .OpenThread("board-3"))
+    event(mut a, "{|type|:|agent.changed|,|seq|:3,|agentId|:|board|,|change|:|archived|}")
+    assert a.view == .Dispatch && !a.side_open()
+}
+
+test "a message to the open thread is its draft again when it fails" {
+    let a = online()
+    tell(mut a, .OpenThread("board-3"))
+    answer(mut a, "thread.read", "{|thread|:{|id|:|board-3|,|agentId|:|board|,|role|:|thread|,|state|:|running|},|transcript|:{|items|:[]}}")
+    tell(mut a, .Compose(.Type("go on")))
+    tell(mut a, .Compose(.Send { steer: true }))
+    assert sent(a, "thread.send") == "{\"threadId\":\"board-3\",\"text\":\"go on\",\"mode\":\"steer\"}" && a.compose.drafts.lookup("board-3") == .None
+    refuse(mut a, "thread.send", "gone")
+    assert a.compose.drafts.lookup("board-3") == .Some("go on") && a.compose.error == .Some(("board-3", "gone"))
+}
+
+fn page(items: str) -> str { "{|thread|:{|id|:|board-3|,|agentId|:|board|},|transcript|:{|items|:[$items]}}" }
+
+test "a message arriving in the open thread shows a pill while the user reads further up" {
+    let a = online()
+    tell(mut a, .OpenThread("board-3"))
+    answer(mut a, "thread.read", page("{|entryId|:|a|,|role|:|user|}"))
+    assert a.effects.contains(.ScrollToEnd(.Thread))
+    tell(mut a, .Inspector(.ScrolledUp(true)))
+    answer(mut a, "thread.read", page("{|entryId|:|a|,|role|:|user|},{|entryId|:|b|,|role|:|user|}"))
+    assert a.thread is .Some(t) && t.pill()
+    tell(mut a, .Inspector(.Jump))
+    assert a.thread is .Some(t) && !t.pill() && !t.scrolled_up
+}
+
+// ---------------------------------------------------------------- ⌘R
+
+test "⌘R drops what helmd said and keeps the view, the drafts and the toggles" {
+    let a = online()
+    tell(mut a, .Go(.Agent("board")))
+    tell(mut a, .OpenThread("helm-7"))
+    tell(mut a, .Feed(.Transcript(true)))
+    compose(mut a, .Edit(helm.composer.Draft { text: "half a thought", anchor: 2, focus: 6 }))
+    a.need = .Some(helm.needs.Panel { agent_id: "board", item_id: "n1" })
+    a.agents.insert("board", helm.protocol.AgentGetResult {})
+    a.say("Sent to Board.")
+    tell(mut a, .Reload)
+    assert a.effects.contains(.Reconnect) && a.refresh.footer_note(true, false) == .Some(("Reloading…", false))
+    tell(mut a, .Helmd(.Link(.Connecting { detail: "helmd closed the connection" })))
+    tell(mut a, connected())
+    assert !a.refresh.pending && a.refresh.footer_note(true, false) == .None
+    assert a.view == .Agent("board") && a.thread is .Some(t) && t.id == "helm-7" && a.feed.transcript
+    assert a.composer.draft == helm.composer.Draft { text: "half a thought", anchor: 2, focus: 6 } && a.need.is_some()
+    assert a.agents.is_empty() && a.notice.is_none()
+}
+
+// ---------------------------------------------------------------- a relaunch
+
+test "a relaunch puts the view and the drafts back, and drops an agent that is gone" {
+    let a = online()
+    tell(mut a, .Go(.Agent("board")))
+    tell(mut a, .OpenThread("board-3"))
+    compose(mut a, .Type("half a thought"))
+    let saved = helm.reload.capture(a)
+    let b = helm.App.new()
+    helm.reload.restore(mut b, helm.reload.Taken { restore: saved })
+    assert b.view == .Agent("board") && b.thread is .Some(t) && t.id == "board-3" && draft(b) == "half a thought"
+    assert b.effects == [.Focus(.Composer)]
+    tell(mut b, connected())
+    // The thread is gone: it closes instead of showing the error.
+    refuse(mut b, "thread.read", "no thread board-3")
+    assert b.thread.is_none() && b.view == .Agent("board")
+    tell(mut b, .Helmd(.Reply { tag: .Helmd(.Status), reply: .Ok("{\"agents\":[]}") }))
+    assert b.view == .Dispatch && draft(b) == "half a thought"
+}

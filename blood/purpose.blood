@@ -55,3 +55,28 @@ pub fn saved(mut edit: Option<Edit>, agent_id: str, failure: Option<helm.request
     let .Some(f) = failure else { edit = .None; return }
     edit = .Some(Edit { saving: false, error: .Some(f.message.clone()), ..e })
 }
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg { Edit(str), Type(str), Save, Cancel }
+
+fn stored(a: helm.App, agent: str) -> str { if a.agents.get_view(agent) is .Some(got) { got.agent.purpose.clone() } else { "" } }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Edit(agent) => { a.purpose = .Some(start(agent, stored(a, agent))); a.effect(.Focus(.Purpose)) }
+        .Type(text) => helm.change(mut a.purpose) { mut e => e.text = text.clone() }
+        .Save => if a.purpose is .Some(e) {
+            let agent = e.agent_id.clone()
+            let current = stored(a, agent)
+            let request = save(mut a.purpose, current)
+            a.ask_if(.Purpose { agent }, request)
+        }
+        .Cancel => a.purpose = .None
+    }
+}
+
+pub fn replied(mut a: helm.App, agent: str, reply: helm.Reply) {
+    saved(mut a.purpose, agent, reply.failure())
+    helm.helmd.read_agent(mut a, agent)
+}

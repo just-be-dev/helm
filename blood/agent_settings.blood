@@ -205,3 +205,86 @@ pub fn facts(a: helm.protocol.Agent, drive_path: str) -> Vec<Fact> {
     ]
     [f.clone() for f in all if !f.value.is_empty()]
 }
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    /// A dropdown: "model", "coding", "simple", "trivial", "thinking" or "profile".
+    Toggle(str)
+    Model { key: str, value: str }
+    Thinking(str)
+    Profile(str)
+    Name(str)
+    Alias(str)
+    Rename
+    Purpose(str)
+    SavePurpose
+    Mcp { server: str, setting: str }
+    ResetMcp
+}
+
+@derive(Eq, Show) pub enum Tag { Models(str), Mcp { agent: str, change: helm.call.Change }, Changed(helm.call.Change), Recent(str) }
+
+/// What an agent's pane shows.
+pub fn read_pane(mut a: helm.App, id: str) {
+    read_recent(mut a, id)
+    helm.tasks.load(mut a, id)
+    helm.artifacts.load(mut a, id)
+    if a.profiles.list.is_none() { helm.profiles.load(mut a) }
+}
+
+pub fn read_recent(mut a: helm.App, id: str) {
+    let request = a.recent.load(id)
+    a.ask_if(.AgentPage(.Recent(id.clone())), request)
+}
+
+pub fn open_page(mut a: helm.App, id: str) {
+    let known: Option<helm.protocol.Agent> = if a.agents.get_view(id) is .Some(got) { .Some(got.agent.clone()) } else { .None }
+    a.agent_page = open(id, known)
+    helm.helmd.read_agent(mut a, id)
+    a.ask(.AgentPage(.Models(id.clone())), a.agent_page.load_models())
+    change(mut a, .Some(a.agent_page.load_mcp()), true)
+    if a.profiles.list.is_none() { helm.profiles.load(mut a) }
+}
+
+/// Sends a change of the page; `mcp`: its answer is the list of servers.
+fn change(mut a: helm.App, move c: Option<helm.call.Change>, mcp: bool) {
+    let .Some(x) = c else { return }
+    let request = x.request.clone()
+    a.ask(.AgentPage(if mcp { .Mcp { agent: a.agent_page.id.clone(), change: x } } else { .Changed(x) }), request)
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Toggle(key) => {
+            let request = a.agent_page.toggle(key)
+            a.ask_if(.AgentPage(.Models(a.agent_page.id.clone())), request)
+        }
+        .Model { key, value } => { let c = a.agent_page.pick_model(key, value); change(mut a, c, false) }
+        .Thinking(level) => { let c = a.agent_page.pick_thinking(level); change(mut a, .Some(c), false) }
+        .Profile(id) => { let c = a.agent_page.pick_profile(id); change(mut a, .Some(c), false) }
+        .Name(text) => a.agent_page.name = text
+        .Alias(text) => a.agent_page.alias = text
+        .Rename => { let c = a.agent_page.rename(); change(mut a, c, false) }
+        .Purpose(text) => a.agent_page.purpose = text
+        .SavePurpose => { let c = a.agent_page.save_purpose(); change(mut a, c, false) }
+        .Mcp { server, setting } => { let c = a.agent_page.set_mcp(server, setting); change(mut a, .Some(c), true) }
+        .ResetMcp => { let c = a.agent_page.reset_mcp(); change(mut a, .Some(c), true) }
+    }
+}
+
+/// A list, or in words why there is none.
+fn in_words<T: std.Json>(reply: helm.Reply) -> Result<T, str> { match reply.read<T>() { .Ok(v) => .Ok(v), .Err(e) => .Err(helm.error_text(e)) } }
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    match move tag {
+        .Models(id) => a.agent_page.models_loaded(id, in_words<helm.protocol.ModelsListResult>(reply))
+        .Mcp { agent, change } => a.agent_page.mcp_loaded(agent, change, in_words<helm.protocol.AgentMcpResult>(reply))
+        .Changed(c) => {
+            a.agent_page.changed(c, reply.failure())
+            helm.helmd.read_agent(mut a, a.agent_page.id.clone())
+            helm.profiles.load(mut a)
+        }
+        .Recent(id) => a.recent.loaded(id, reply.read<helm.protocol.WorkRecentResult>().ok())
+    }
+}

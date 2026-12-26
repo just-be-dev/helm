@@ -497,3 +497,66 @@ pub fn Tasks.delivered_shown(s: Tasks, a: helm.protocol.AgentDigest, artifacts: 
     if counted == 0 || !s.by_agent.contains(a.agent_id) { return counted }
     s.of(a.agent_id).count { t => t.phase == "delivered" && !covered(t, a.digest.needs_you, artifacts) }
 }
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    Act { agent: str, task: str, action: Action }
+    Sheet(Place)
+    CloseSheet
+    /// The sheet's Cancel asks first.
+    ConfirmCancel(bool)
+    /// The "Mark done" form and its outcome; the "Request changes" form and its text.
+    Done(Place)
+    CloseDone
+    Outcome(str)
+    Changes(Place)
+    CloseChanges
+    ChangesText(str)
+    ShowDone(str)
+}
+
+@derive(Eq, Show) pub enum Tag { List(str), Act { agent: str, task: str, action: Action } }
+
+pub fn load(mut a: helm.App, agent: str) { if a.tasks.load(agent) is .Some(request) { a.ask(.Tasks(.List(agent.clone())), request) } }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Act { agent, task, action } => {
+            let .Some(t) = a.tasks.find(agent, task) else { return }
+            // A task's thread has its id.
+            if action is .Open {
+                if t.thread.is_some() { helm.inspector.open(mut a, task, .None) }
+                return
+            }
+            if a.tasks.act(action, t, a.connected()) is .Some(request) { a.ask(.Tasks(.Act { agent, task, action }), request) }
+        }
+        .Sheet(p) => a.tasks.open_sheet(p.agent_id, p.task_id)
+        .CloseSheet => a.tasks.close_sheet()
+        .ConfirmCancel(on) => a.tasks.confirm_cancel = on
+        .Done(p) => {
+            let last: Option<str> = if a.agents.get_view(p.agent_id) is .Some(got) && (got.work_threads.find { t => t.id == p.task_id }) is .Some(t) { t.last_reply.clone() } else { .None }
+            a.tasks.open_done(p.agent_id, p.task_id, last)
+            a.effect(.Focus(.Outcome))
+        }
+        .CloseDone => a.tasks.close_done()
+        .Outcome(text) => a.tasks.outcome = text
+        .Changes(p) => { a.tasks.open_changes(p.agent_id, p.task_id); a.effect(.Focus(.Changes)) }
+        .CloseChanges => a.tasks.close_changes()
+        .ChangesText(text) => a.tasks.changes_text = text
+        .ShowDone(agent) => a.tasks.toggle_show_done(agent)
+    }
+}
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    match move tag {
+        .List(agent) => if a.tasks.loaded(agent, reply.read<helm.protocol.TaskListResult>()) is .Some(again) { a.ask(.Tasks(.List(agent)), again) }
+        .Act { agent, task, action } => {
+            let failed = reply.failure()
+            a.tasks.answered(action, task, failed)
+            if action is .Start && failed.is_none() { helm.inspector.open(mut a, task, .None) }
+            load(mut a, agent)
+            helm.helmd.read_status(mut a)
+        }
+    }
+}

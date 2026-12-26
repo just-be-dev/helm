@@ -152,9 +152,11 @@ pub enum Act {
     Opens(helm.doc_links.Opens)
     /// Puts a link on the clipboard, and says "Link copied.".
     CopyLink(str)
+    /// Reads an output file ([read_text]) for [Artifacts.file_read].
+    Read(str)
 }
 
-pub enum For {
+@derive(Eq, Show) pub enum For {
     /// `follow`: the panel follows a new latest version, or steps to another one; no click asked for the page.
     Show { target: helm.links.Artifact, follow: bool }
     /// A page for the browser.
@@ -167,6 +169,11 @@ pub enum For {
     DocLink { of: helm.links.Artifact, href: str, clicked: bool }
     Image { of: helm.links.Artifact, src: str }
 }
+
+pub fn Artifacts.new() -> Artifacts { Artifacts {} }
+
+/// Every artifact the app has seen.
+pub fn Artifacts.all(a: Artifacts) -> Vec<helm.protocol.Artifact> { a.known.values_view().to_vec() }
 
 pub fn Artifacts.take_acts(mut a: Artifacts) -> Vec<Act> { std.mem.take(mut a.acts) }
 
@@ -351,7 +358,7 @@ pub fn Artifacts.follow_link(mut a: Artifacts, href: str) {
 }
 
 /// A click on an output file (see the module notes).
-pub fn Artifacts.open_output(mut a: Artifacts, agent_id: str, f: helm.protocol.OutputFile) needs { std.sys.Fs } {
+pub fn Artifacts.open_output(mut a: Artifacts, agent_id: str, f: helm.protocol.OutputFile) {
     if f.kind == "artifact" && f.artifact_id is .Some(id) { return a.open(helm.links.Artifact { agent_id: agent_id.clone(), id: id.clone() }) }
     let p = Panel { file: .Some(f.clone()) }
     match helm.doc_links.file_kind(f.path) {
@@ -362,12 +369,20 @@ pub fn Artifacts.open_output(mut a: Artifacts, agent_id: str, f: helm.protocol.O
         .Markdown => p.kind = "markdown"
         .Text => p.kind = "text"
     }
-    if p.kind is "markdown" | "text" { match read_text(f.path) { .Ok(t) => p.set_text(.Some(t.clone())), .Err(e) => p.error = .Some(e.clone()) } }
+    if p.kind is "markdown" | "text" { a.acts.push(.Read(f.path.clone())) }
     a.full = a.full && p.expandable()
     a.panel = .Some(p)
 }
 
-fn read_text(path: str) -> Result<str, str> needs { std.sys.Fs } {
+/// What an output file holds, if the panel still shows it.
+pub fn Artifacts.file_read(mut a: Artifacts, path: str, text: Result<str, str>) {
+    let .Some(p) = a.panel.clone() else { return }
+    if !(p.file is .Some(f) && f.path == path) { return }
+    match text { .Ok(t) => p.set_text(.Some(t.clone())), .Err(e) => p.error = .Some(e.clone()) }
+    a.panel = .Some(p)
+}
+
+pub fn read_text(path: str) -> Result<str, str> needs { std.sys.Fs } {
     try {
         if std.sys.Fs.stat(path)?.len > MAX_FILE_BYTES { return .Err("${file_name(path)} is larger than 2 MB: open it from Finder.") }
         .Ok(std.text.from_utf8_lossy(std.sys.Fs.read(path)?))
@@ -430,4 +445,105 @@ pub fn Panel.tick(mut p: Panel, now: f64) -> bool {
     let over = p.path_copied is .Some(due) && now + 0.001 >= due
     if over { p.path_copied = .None }
     over
+}
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    /// Another version of the one in the panel.
+    Version(u32)
+    /// The Source tab instead of Rendered.
+    Source(bool)
+    /// An output file: its artifact, a text or an image in the panel, anything else in Finder.
+    File { agent: str, file: helm.protocol.OutputFile }
+    /// What an output file holds, or why it can't be read.
+    Read { path: str, text: Result<str, str> }
+    /// The panel's picture was decoded, or could not be.
+    Decoded(Result<(u32, u32), str>)
+    /// A page card's "Copy link".
+    CopyPage(helm.links.Artifact)
+    /// A relative link in the document.
+    Follow(str)
+    /// The version note, whole or folded.
+    Note(bool)
+    /// "Show all" files in an agent's pane; a thread's "Files" row.
+    ShowAll(str)
+    Files(str)
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Version(n) => a.artifacts.step(n)
+        .Source(on) => helm.change(mut a.artifacts.panel) { mut p => p.show_source = on }
+        .File { agent, file } => {
+            a.acted()
+            a.review = .None
+            a.artifacts.open_output(agent, file)
+        }
+        .Read { path, text } => a.artifacts.file_read(path, text)
+        .Decoded(size) => a.artifacts.decoded(size)
+        .CopyPage(target) => a.artifacts.copy_page_link(target)
+        .Follow(href) => a.artifacts.follow_link(href)
+        .Note(open) => helm.change(mut a.artifacts.panel) { mut p => p.note_open = open }
+        .ShowAll(agent) => flip(mut a.artifacts.show_all, agent)
+        .Files(thread) => flip(mut a.artifacts.files_open, thread)
+    }
+    settle(mut a)
+}
+
+fn flip(mut s: Set<str>, key: str) { if !s.remove(key) { let _ = s.insert(key.clone()) } }
+
+/// Queues what the state asked its owner for.
+fn settle(mut a: helm.App) {
+    for act in a.artifacts.take_acts() {
+        match act {
+            .Ask(request, why) => a.ask(.Artifacts(why.clone()), request.clone())
+            .Opens(.Open(what)) => a.effect(.Open(what.clone()))
+            .Opens(.Reveal(path)) => a.effect(.Reveal(path.clone()))
+            .CopyLink(url) => {
+                a.effect(.Copy(url.clone()))
+                a.say("Link copied.")
+            }
+            .Read(path) => a.effect(.ReadOutput(path.clone()))
+        }
+    }
+}
+
+/// Opens an artifact over whatever the side panel shows; `full`: in the whole window.
+pub fn open(mut a: helm.App, target: helm.links.Artifact, full: bool) {
+    a.acted()
+    a.review = .None
+    if full { a.artifacts.open_expanded(target) } else { a.artifacts.open(target) }
+    settle(mut a)
+}
+
+/// The agent's artifacts and output files.
+pub fn load(mut a: helm.App, agent: str) {
+    a.artifacts.load_artifacts(agent)
+    a.artifacts.load_outputs(agent)
+    settle(mut a)
+}
+
+/// `artifact.published`, `output.added` and `artifact.preview`.
+pub fn heard(mut a: helm.App, e: helm.protocol.HelmEvent) {
+    if e.kind == "artifact.preview" { a.artifacts.previewed(e) } else {
+        a.artifacts.told(e, a.view == .Agent(e.agent_id.clone() ?? ""))
+    }
+    settle(mut a)
+}
+
+/// After a reconnect: what the panel shows is read again.
+pub fn restore_panel(mut a: helm.App) {
+    if a.artifacts.panel is .Some(p) && p.target is .Some(t) { a.ask(.Artifacts(.Show { target: t.clone(), follow: true }), get(t)) }
+}
+
+/// What ⌘R keeps: the panel, to be read again, and the rows that are open.
+pub fn Artifacts.reopened(a: Artifacts) -> Artifacts {
+    let panel: Option<Panel> = if a.panel is .Some(p) { .Some(Panel { got: .None, error: .None, ..p.clone() }) } else { .None }
+    Artifacts { panel, full: a.full, place: a.place.clone(), show_all: a.show_all.clone(), files_open: a.files_open.clone() }
+}
+
+pub fn replied(mut a: helm.App, move tag: For, reply: helm.Reply) {
+    a.artifacts.answered(tag, reply.text)
+    settle(mut a)
 }

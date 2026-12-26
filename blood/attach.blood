@@ -37,7 +37,7 @@ pub fn size_label(bytes: u64) -> str {
 }
 
 /// One image waiting in the composer.
-pub struct Attachment {
+@derive(Eq, Show) pub struct Attachment {
     /// Stable key for the view (thumbnails, the remove button).
     pub key: u64
     pub name: str
@@ -89,6 +89,26 @@ pub fn Attachments.add_file(mut a: Attachments, path: str) -> bool needs { std.s
         a.error = .Some("Could not read $name: ${why(kind)}")
         false
     } }
+}
+
+/// A file dropped on the composer, or pasted from Finder, once read.
+@derive(Eq, Show) pub enum Drop {
+    Image { name: str, bytes: Vec<u8> }
+    /// No image: its absolute path.
+    File(str)
+    /// Why it can't be attached.
+    Refused(str)
+}
+
+/// Reads a dropped file: images as attachments (iPhone photos as JPEG), anything else as its path.
+pub fn read_drop(path: str) -> Drop needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let folder = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(st) && st.kind is .Dir
+    if !folder && needs_conversion(path) {
+        return match convert_heic(path) { .Ok(bytes) => .Image { name: converted_name(path), bytes: bytes.clone() }, .Err(why) => .Refused(why.clone()) }
+    }
+    if folder || !(extension_of(path) is "png" | "jpg" | "jpeg" | "gif" | "webp") { return .File(path.clone()) }
+    let one = Attachments {}
+    if one.add_file(path) { .Image { name: one.items[0].name.clone(), bytes: one.items[0].bytes.clone() } } else { .Refused(one.error ?? "") }
 }
 
 pub fn Attachments.remove(mut a: Attachments, key: u64) {

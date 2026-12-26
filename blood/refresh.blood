@@ -14,8 +14,8 @@
 ///
 /// It refuses while a message is being sent (a short note says why) and when helmd is not connected (the note says
 /// helmd isn't reachable; the client keeps trying as always). The footer shows "Reloading…" until the client is back,
-/// and an error note if helmd went away meanwhile. Ported from `app/src/refresh.rs`; `App::reset_for_reload`, the
-/// list of what is kept, is still there: it needs the app's whole state.
+/// and an error note if helmd went away meanwhile. Ported from `app/src/refresh.rs`; the list of what is kept is
+/// `helm.App.forget`.
 namespace helm.refresh
 
 /// The reload in progress, and the last note about one.

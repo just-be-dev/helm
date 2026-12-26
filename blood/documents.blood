@@ -1,0 +1,55 @@
+/// The texts on screen as documents (`helm.doc`), which is what makes them selectable. They are made when their text
+/// arrives and not while drawing: `update` calls `read` once something changed, and the inspector `thread` for its
+/// transcript. A view finds one by the id made here.
+namespace helm.documents
+
+/// A part of a talk's card, and its headline and the rest while it shows only those.
+pub fn part(talk: str, p: helm.feed.Part) -> str { "$talk/${p.id}" }
+pub fn head(talk: str, p: helm.feed.Part) -> str { "$talk/${p.id}/head" }
+pub fn rest(talk: str, p: helm.feed.Part) -> str { "$talk/${p.id}/rest" }
+/// A paragraph of an opened needs-you row.
+pub fn need(row: str, i: u64) -> str { "$row/$i" }
+/// A block of the open thread, and what one of its calls changed and printed.
+pub fn block(b: helm.thread.Block) -> str { "thread/${b.key}" }
+pub fn diff(c: helm.thread.Call) -> str { "thread/${c.key()}/diff" }
+pub fn output(c: helm.thread.Call, i: u64) -> str { "thread/${c.key()}/$i" }
+
+/// The feed's cards and the strip under it.
+pub fn read(mut a: helm.App) {
+    let docs = std.mem.replace(mut a.docs, helm.doc.Docs {})
+    for row in a.feed.rows {
+        if row is .Item { at, card: true, .. } && a.feed.items[at] is .Talk(t) {
+            for p in helm.feed.card(a, t).parts {
+                if p.whole { docs.markdown(part(t.key, p), p.text) } else {
+                    docs.plain(head(t.key, p), p.head)
+                    docs.plain(rest(t.key, p), p.rest)
+                }
+            }
+        }
+    }
+    if helm.tray.tray(a) is .Some(tray) {
+        for r in tray.rows { for i in 0..r.body.len() { docs.markdown(need(r.key, i), r.body[i]) } }
+    }
+    a.docs = docs
+}
+
+/// The open thread's transcript.
+pub fn thread(mut docs: helm.doc.Docs, blocks: Vec<helm.thread.Block>) {
+    for b in blocks {
+        match b.kind {
+            .User(text) | .Assistant(text) | .Thinking(text) => docs.markdown(block(b), text)
+            .Card(c) => docs.markdown(block(b), c.body)
+            .Tools(calls) => for c in calls { call(mut docs, c) }
+            .Divider { .. } | .Notice { .. } | .Footer(_) => {}
+        }
+    }
+}
+
+fn call(mut docs: helm.doc.Docs, c: helm.thread.Call) {
+    let d = helm.thread.details(c, false)
+    if !d.diff.is_empty() {
+        let lines = [if l.kind == .Hunk { l.text.clone() } else { "${l.kind.sign()}${l.text}" } for l in d.diff]
+        docs.put(helm.doc.Doc.diff(diff(c), std.text.join(lines, "\n"), d.path, 0, 0))
+    }
+    for i in 0..d.boxes.len() { docs.plain(output(c, i), d.boxes[i].text) }
+}

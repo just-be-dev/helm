@@ -149,6 +149,9 @@ pub fn Docs.of(d: Docs, id: str) -> view Doc { if d.all.get_view_str(id) is .Som
 
 pub fn Docs.put(mut d: Docs, move doc: Doc) { d.all.insert(doc.id.clone(), doc) }
 
+/// `id` is the text `src` now, without Markdown.
+pub fn Docs.plain(mut d: Docs, id: str, src: str) { if d.of(id).src != src { d.put(Doc.plain(id, src)) } }
+
 /// `id` is the markdown `src` now, which may have grown since.
 pub fn Docs.markdown(mut d: Docs, id: str, src: str) {
     let _ = d.all.update_or_insert_str(id, { => Doc.markdown(id, src) }, { mut doc => doc.grow(src) })
