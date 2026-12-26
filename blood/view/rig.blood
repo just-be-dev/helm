@@ -54,5 +54,37 @@ pub fn Rig.click(mut r: Rig, x: f32, y: f32) {
     r.send(.Up { x, y })
 }
 
+/// A right button's press, which `Input` has no word for.
+pub fn Rig.right_click(mut r: Rig, x: f32, y: f32) {
+    let (drv, pump) = ui.engine.InputDriver.begin_input_with_meta(mut r.w, .Down { x, y }, 1, ui.engine.InputMeta { button: .Right, time_ns: 1 })
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => { helm.view.window(r.app.a, mut r.w.draft); pump = drv.after_draw(mut r.w) }
+            .On { msg } => {
+                let sink = ui.dispatch_prepare(mut r.w)
+                helm.update(mut r.app.a, move msg, r.app.a.now)
+                ui.dispatch_commit(mut r.w, move sink)
+                pump = .Draw
+            }
+        }
+    }
+    r.draw()
+}
+
+/// Rests the pointer at a place until help shows.
+pub fn Rig.rest(mut r: Rig, x: f32, y: f32) {
+    r.send(.Move { x, y })
+    for i in 1..90 { r.send(.Tick { now_ns: 10_000_000_000 + i * 16_000_000 }) }
+}
+
+/// The picture `name` was read, and is `w` by `h`.
+pub fn Rig.load(mut r: Rig, name: str, w: u32, h: u32, drawing: bool = false) {
+    r.app.a.images.came(name, .Ok(helm.image_load.Picture { w, h, pixels: image.Image { w: 1, h: 1, pixels: [0, 0, 0, 0] }, drawing }), ui.ImageId.none())
+    helm.images.look(mut r.app.a)
+    r.w.invalidate()
+    r.draw()
+}
+
 /// The review that is open; an empty one without.
 pub fn Rig.review(r: Rig) -> view helm.review.Review { if r.app.a.review is .Some(x) { x } else { r.none } }

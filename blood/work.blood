@@ -43,17 +43,20 @@ pub fn Setting.from_env() -> Setting needs { std.sys.Env, std.sys.Fs, std.sys.Pr
 
 pub struct Wire {
     priv jobs: std.sync.Channel<Job>
+    /// git's have a line of their own: a large repository keeps nothing else waiting.
+    priv lookups: std.sync.Channel<helm.commits.Lookup>
     priv done: helm.mailbox.Mailbox<Done>
 }
 
 pub fn Wire.open() -> Wire needs { std.sys.Unix } fails { std.sys.IoError } {
     let done = helm.mailbox.Mailbox.open<Done>()?
-    Wire { jobs: std.sync.Channel.unbounded(), done }
+    Wire { jobs: std.sync.Channel.unbounded(), lookups: std.sync.Channel.unbounded(), done }
 }
 
 pub fn Wire.close(move w: Wire) needs { std.sys.Net } {
-    let Wire { jobs, done } = move w
+    let Wire { jobs, lookups, done } = move w
     std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move lookups)
     helm.mailbox.Mailbox.close(move done)
 }
 
@@ -61,6 +64,9 @@ pub fn Wire.close(move w: Wire) needs { std.sys.Net } {
 pub fn Wire.fd(w: Wire) -> i32 { w.done.fd() }
 
 pub fn Wire.ask(w: Wire, move job: Job) { let _ = w.jobs.try_send(move job) }
+
+/// What git says of some commits: `Msg.Commits`.
+pub fn Wire.look_up(w: Wire, move l: helm.commits.Lookup) { let _ = w.lookups.try_send(move l) }
 
 /// The next thing done; never waits.
 pub fn Wire.next(w: Wire) -> Option<Done> needs { std.sys.Net } { w.done.next() }
@@ -70,6 +76,8 @@ pub fn Wire.run(w: Wire, at: Setting) needs { std.sys.Fs, std.sys.Process, std.s
     scope {
         let env = fork { w.done.put(.Env(helm.login_env.read(at.shell, at.home))) }
         defer env.cancel()
+        let git = fork { while (try w.lookups.recv()) is .Ok(l) { w.done.put(.Said(.Commits(l.run(at.home)))) } }
+        defer git.cancel()
         while (try w.jobs.recv()) is .Ok(job) { w.done.put(.Said(perform(job, at))) }
     }
 }

@@ -3,7 +3,7 @@
 ///
 /// - The menu bar: Helm's items (`mac/mac.blood`) run their messages, and those with nothing to do are grey.
 /// - Files dropped on the window go to the composer, or to the Sounds page; its edge is lit while they are held there.
-///   A pinch is taken and dropped: zooming diagrams isn't drawn yet.
+/// - A pinch zooms the diagram or the image under it.
 /// - Whether Helm is the app in front, which decides what makes a sound and what notifies (`Msg.Focused`).
 /// - A click on a banner opens what it told of (`Msg.Banner`).
 /// - Reduce Motion, and "Play user interface sound effects", as they are switched.
@@ -61,7 +61,7 @@ fn Bridge.heard(b: Bridge, a: helm.App) -> Vec<helm.Msg> needs { Window, System,
             .Menu(command) => out.push(.Menu(command))
             .Drop { paths, .. } => out.push(if a.view == .Settings && a.sounds_page.open { .Sounds(.Import(paths.clone())) } else { .Composer(.Drop(paths.clone())) })
             .Over(on) => out.push(if a.view == .Settings && a.sounds_page.open { .Sounds(.Over(on)) } else { .Composer(.DragOver(on)) })
-            .Pinch(_) => {}
+            .Pinch { by, x, y } => out.push(.Reader(.Pinch { by, x, y }))
         }
     }
     out

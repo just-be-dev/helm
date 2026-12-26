@@ -29,6 +29,10 @@ namespace helm.selection
     /// The address of the link under the pointer, "" over none, and its word in the window.
     pub link: str = ""
     pub link_at: ui.Rect = ui.Rect.zero()
+    /// The pointer is over a picture; `link_at` is where it came on it.
+    pub picture: bool = false
+    /// `link_at` in the document.
+    pub link_in: ui.Rect = ui.Rect.zero()
 }
 
 impl std.Show for Selection {
@@ -55,8 +59,9 @@ impl std.Show for Selection {
     Pan { doc: str, block: u64, to: f32 }
     /// The diagram was asked for on its own, over the window.
     Alone { doc: str, block: u64 }
-    /// A picture was pressed: its address.
-    Picture(str)
+    /// A picture was pressed: its address and its words. Or its menu was asked for.
+    Picture { src: str, alt: str }
+    PictureMenu { src: str, at: helm.view.Popup }
     /// The diagram's node `node` was pressed.
     Node { doc: str, block: u64, node: str }
 }
@@ -104,10 +109,10 @@ pub fn Selection.all(s: Selection, d: helm.doc.Doc) -> Selection {
 }
 
 /// Nothing selected; what the pointer is over stays.
-pub fn Selection.none(s: Selection) -> Selection { Selection { over: s.over.clone(), link: s.link.clone(), link_at: s.link_at } }
+pub fn Selection.none(s: Selection) -> Selection { Selection { over: s.over.clone(), link: s.link.clone(), link_at: s.link_at, link_in: s.link_in, picture: s.picture } }
 
 /// The pointer's shape. Blood UI has one per window, which the app sets.
-pub fn Selection.cursor(s: Selection) -> ui.PointerCursor { if !s.link.is_empty() && !s.dragging { .Pointer } else if !s.over.is_empty() { .Text } else { .Default } }
+pub fn Selection.cursor(s: Selection) -> ui.PointerCursor { if (s.picture || !s.link.is_empty()) && !s.dragging { .Pointer } else if !s.over.is_empty() { .Text } else { .Default } }
 
 /// The place, word or paragraph at `at`.
 priv fn around(d: helm.doc.Doc, at: u64, grain: Grain) -> (u64, u64) {

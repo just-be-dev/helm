@@ -53,7 +53,7 @@ pub fn Wires.run(w: Wires, paths: helm.client.Paths, launcher: helm.client.Launc
 }
 
 /// What only the window can do, in the order it was asked for.
-@derive(Eq, Show) pub enum Ask { Focus(helm.Field), ScrollToEnd(helm.Pane), ScrollTo { pane: helm.Pane, key: str }, KeepPlace, Copy(str), Banner(helm.notify.Banner), PickSounds, Quit }
+@derive(Eq, Show) pub enum Ask { Focus(helm.Field), ScrollToEnd(helm.Pane), ScrollTo { pane: helm.Pane, key: str }, KeepPlace, Copy(str), CopyPicture(Vec<u8>), Share { file: str, at: helm.view.Popup }, Banner(helm.notify.Banner), PickSounds, Quit }
 
 /// For a run on helmd: saves drafts, and watches for a new build of the app.
 pub fn Desk.new(paths: helm.client.Paths) -> Desk needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
@@ -166,6 +166,9 @@ priv fn Desk.perform(mut d: Desk, mut a: helm.App, e: helm.Effect, work: helm.wo
         .Download { got, images } => d.heard.push(.Artifacts(.Saved(helm.download.save(got, images, "$home/Downloads"))))
         // As a file and, being one, as its picture: what pastes into Finder and into a message.
         .CopyImage(path) => start(std.sys.Command { args: ["-l", "JavaScript", "-e", COPY_IMAGE, path.clone()], ..std.sys.command("/usr/bin/osascript") })
+        .CopyPicture(bytes) => window.push(.CopyPicture(bytes.clone()))
+        .Share { file, at } => window.push(.Share { file: file.clone(), at: at.clone() })
+        .LookUp(l) => work.look_up(l.clone())
         .Start(s) => if s.inline {
             d.launch(s.key, helm.host.Spec { script: s.command.script.clone(), interpreter: s.command.interpreter.clone(), cwd: s.run.cwd.clone(), result: s.run.result_dir.clone(), share_output: s.share_output }, false)
             d.heard.push(.Commands(.Started { start: s.clone(), how: .Ok(()) }))

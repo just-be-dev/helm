@@ -480,3 +480,37 @@ test "a relaunch puts the view and the drafts back, and drops an agent that is g
     tell(mut b, .Helmd(.Reply { tag: .Helmd(.Status), reply: .Ok("{\"agents\":[]}") }))
     assert b.view == .Dispatch && draft(b) == "half a thought"
 }
+
+test "a commit hash in an agent's words links to GitHub once git says it is pushed" {
+    let a = with_agents()
+    a.roster[0].agent.project_dir = .Some("/code/shop")
+    a.digests = [helm.protocol.AgentDigest { agent_id: "board", name: "Board", state: "active", digest: helm.protocol.Digest { headline: "Merged 1e40ed4" } }]
+    tell(mut a, .Go(.Agent("board")))
+    let ask = helm.commits.Lookup { dir: "/code/shop", with_base: true, shas: ["1e40ed4"] }
+    assert a.effects == [.LookUp(ask)]
+    a.effects.clear()
+    tell(mut a, .Go(.Agent("board")))
+    assert a.effects.is_empty()
+    tell(mut a, .Commits(helm.commits.Answer { dir: "/code/shop", base: .Some(.Some("https://github.com/o/r")), shas: [("1e40ed4", true)] }))
+    let d = a.docs.of(helm.documents.headline("board"))
+    assert d.text == "Merged 1e40ed4" && d.link(1) == "https://github.com/o/r/commit/1e40ed4"
+    // The open thread's own words, too; yours stay as they are.
+    a.thread = .Some(helm.inspector.OpenThread { id: "t" })
+    let items: Vec<helm.protocol.TranscriptItem> = [helm.protocol.TranscriptItem { entry_id: "u", role: "user", text: "Is 1e40ed4 in?" }, helm.protocol.TranscriptItem { entry_id: "a", role: "assistant", text: "Yes, 1e40ed4." }]
+    helm.inspector.show(mut a, helm.protocol.ThreadReadResult { thread: helm.protocol.Thread { id: "t", agent_id: "board" }, transcript: .Some(helm.protocol.Transcript { items }) })
+    let Option.Some(t) = a.thread else { assert false; return }
+    let links = [a.docs.of(helm.documents.block(b)).links.len() for b in t.blocks if b.kind is .User(_) | .Assistant(_)]
+    assert links == [0, 1]
+}
+
+test "a cancelled plan's question stays until helmd has answered, and an answer to a decision is heard" {
+    let a = online()
+    tell(mut a, .CancelPlan(.Ask { agent: "board", id: "plan", title: "Plan", version: .None }))
+    tell(mut a, .CancelPlan(.Send))
+    tell(mut a, .CancelPlan(.Close))
+    assert a.cancel_plan is .Some(c) && c.sending
+    refuse(mut a, "artifact.cancelDecisions", "no")
+    assert a.cancel_plan is .Some(c) && c.error == .Some("no")
+    tell(mut a, .CancelPlan(.Close))
+    assert a.cancel_plan.is_none()
+}

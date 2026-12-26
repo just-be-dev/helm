@@ -167,3 +167,168 @@ test "a diagram opens on its own over the window, zooms, and closes" {
         assert r.app.a.images.open.is_none() && r.app.a.artifacts.panel.is_some()
     }
 }
+
+fn svg_zoom(a: helm.App) -> helm.diagram.Zoom { a.reader.zooms.lookup(helm.reader.SVG) ?? helm.diagram.Zoom {} }
+/// Presses the button `key` of the zoom bar of the card `card`.
+fn bar(mut r: helm.view.rig.Rig, card: ui.Id, key: str) {
+    let at = r.w.rect_of(card.child("corner").child("bar").child(key)) ?? ui.Rect.zero()
+    assert at.w > 0.0
+    r.click(at.x + at.w / 2.0, at.y + at.h / 2.0)
+}
+fn open_zoom(r: helm.view.rig.Rig) -> f32 { if r.app.a.images.open is .Some(o) { o.zoom.scale } else { 0.0 } }
+
+test "the image opens larger: a double-click shows it at 100%, Escape fits it, then closes it" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("image")?
+        r.load("sample/shot.svg", 2560, 1600)
+        let at = r.at("picture")
+        r.rest(at.x + 40.0, at.y + 40.0)
+        assert r.at("help").x > 0.0
+        r.click(at.x + 40.0, at.y + 40.0)
+        assert r.app.a.images.open is .Some(o) && o.title == "Checkout after the retry · 2560×1600" && o.file == "sample/shot.svg"
+        let fitted = r.at("enlarged")
+        assert (fitted.w, fitted.h) == (1440.0, 900.0)
+        r.send(.Tick { now_ns: 20_000_000_000 })
+        for _n in 0..2 { r.send(.Down { x: 720.0, y: 450.0 }); r.send(.Up { x: 720.0, y: 450.0 }) }
+        let fit = helm.lightbox.fit(2560.0, 1600.0, ui.Size { w: 1440.0, h: 900.0 })
+        assert fit < 1.0 && (open_zoom(r) * fit - 1.0).abs() < 0.001
+        r.key(.Escape, ui.Mods {})
+        assert open_zoom(r) == 1.0
+        // Its menu is over it.
+        r.right_click(720.0, 450.0)
+        assert r.app.a.window.menu is .Some(m) && m.menu is .Image { file, .. } && file == "sample/shot.svg"
+        r.key(.Escape, ui.Mods {})
+        assert r.app.a.window.menu.is_none() && r.app.a.images.open.is_some()
+        r.key(.Escape, ui.Mods {})
+        assert r.app.a.images.open.is_none() && r.app.a.artifacts.panel.is_some()
+    }
+}
+
+test "the close button and a press beside the image close it, one on it does not" {
+    provide { std.sys.Host } {
+        for (x, y, stays) in [(720.0f32, 450.0f32, true), (4.0, 20.0, false), (4.0, 450.0, false)] {
+            let r = helm.view.rig.open("zoom")?
+            r.load("sample/shot.svg", 1000, 600)
+            r.click(x, y)
+            assert r.app.a.images.open.is_some() == stays
+        }
+        let r = helm.view.rig.open("zoom")?
+        r.load("sample/shot.svg", 1000, 600)
+        r.app.a.images.open = .Some(helm.lightbox.Open { title: "a", file: "/p/a.png" })
+        r.load("/p/a.png", 1000, 600)
+        r.app.a.artifacts.panel = .None
+        r.draw()
+        let share = r.w.rect_of(ui.key("window").child("enlarged").child("band").child("share")) ?? ui.Rect.zero()
+        r.click(share.x + 14.0, share.y + 14.0)
+        assert r.app.a.effects.any({ e => e is .Share { file, at } && file == "/p/a.png" && at.at.w == 28.0 })
+        let foot = r.w.rect_of(ui.key("window").child("enlarged").child("foot").child("bar").child("close")) ?? ui.Rect.zero()
+        r.click(foot.x + 14.0, foot.y + 14.0)
+        assert r.app.a.images.open.is_none()
+    }
+}
+
+test "an SVG zooms in its place, by its bar and by keys, and opens on its own" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("image")?
+        helm.change(mut r.app.a.artifacts.panel) { mut p => p.kind = "svg" }
+        r.load("sample/shot.svg", 300, 200, true)
+        let at = r.at(helm.reader.SVG)
+        assert (at.w, at.h) == (300.0, 200.0)
+        r.send(.Move { x: at.x + 20.0, y: at.y + 20.0 })
+        assert r.app.a.reader.hovered == helm.reader.SVG
+        bar(mut r, helm.view.drawn_as(r.w, helm.reader.SVG) ?? ui.Id.none(), "in")
+        assert svg_zoom(r.app.a).level() == 141 && helm.images.wanted(r.app.a).contains("sample/shot.svg#zoom=2")
+        r.key(.Char { ch: 61 }, ui.Mods { cmd: true })
+        assert svg_zoom(r.app.a).level() == 200
+        r.key(.Escape, ui.Mods {})
+        assert !svg_zoom(r.app.a).zoomed() && r.app.a.artifacts.panel.is_some()
+        r.send(.Move { x: at.x + 20.0, y: at.y + 20.0 })
+        bar(mut r, helm.view.drawn_as(r.w, helm.reader.SVG) ?? ui.Id.none(), "expand")
+        assert r.app.a.images.open is .Some(o) && o.what == .Svg
+        bar(mut r, ui.key("window").child("enlarged").child("room").child("card").child("d"), "in")
+        assert open_zoom(r) > 1.0
+    }
+}
+
+test "keys and a pinch act on the diagram under the pointer, and another document starts fitted" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("diagram")?
+        helm.update(mut r.app.a, .Artifacts(.DismissLink), 0)
+        let card = (helm.view.drawn_as(r.w, helm.documents.PANEL) ?? ui.Id.none()).index(0).child("diagram").child("d")
+        let at = r.w.rect_of(card) ?? ui.Rect.zero()
+        assert at.w > 100.0
+        r.key(.Char { ch: 61 }, ui.Mods { cmd: true })
+        assert r.app.a.reader.zooms.is_empty()
+        r.send(.Move { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+        let key = r.app.a.reader.hovered.clone()
+        assert key == "${helm.documents.PANEL}/0"
+        r.key(.Char { ch: 61 }, ui.Mods { cmd: true })
+        assert r.app.a.reader.zooms.lookup(key) is .Some(z) && z.level() == 141
+        // Two of them came before the window took them.
+        for _i in 0..2 { helm.update(mut r.app.a, .Reader(.Pinch { by: 0.1, x: (at.x + at.w / 2.0 + 50.0).to_f64(), y: (at.y + at.h / 2.0).to_f64() }), 0) }
+        r.draw()
+        assert r.app.a.reader.zooms.lookup(key) is .Some(z) && z.level() == 171 && z.x < 0.0
+        r.key(.Char { ch: 48 }, ui.Mods { cmd: true })
+        assert r.app.a.reader.zooms.is_empty()
+        r.key(.Char { ch: 61 }, ui.Mods { cmd: true })
+        helm.change(mut r.app.a.artifacts.panel) { mut p => helm.change(mut p.got) { mut g => g.version.version = 9 } }
+        helm.update(mut r.app.a, .Artifacts(.DismissLink), 0)
+        assert r.app.a.reader.zooms.is_empty()
+    }
+}
+
+test "a pinch over the window zooms the image that is open there" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("zoom")?
+        r.load("sample/shot.svg", 1000, 600)
+        helm.update(mut r.app.a, .Reader(.Pinch { by: 0.5, x: 720.0, y: 450.0 }), 0)
+        r.draw()
+        assert open_zoom(r) == 1.5
+    }
+}
+
+test "a picture in a document says what a press does, opens with its words, and has a menu" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("images")?
+        r.load("sample/feed.svg", 800, 500)
+        let at = r.at("picture")
+        r.rest(at.x + 30.0, at.y + 30.0)
+        assert r.app.a.selection.picture && r.app.a.selection.cursor() == .Pointer && r.at("help").w > 0.0
+        r.right_click(at.x + 30.0, at.y + 30.0)
+        assert r.app.a.window.menu is .Some(m) && m.menu is .Image { file, .. } && file == "sample/feed.svg"
+        r.key(.Escape, ui.Mods {})
+        r.click(at.x + 30.0, at.y + 30.0)
+        assert r.app.a.images.open is .Some(o) && o.title.ends_with(" · 800×500") && !o.title.contains("feed.svg")
+    }
+}
+
+test "a link says where it goes once the pointer rests on it, without moving the words" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("artifact")?
+        let d = r.app.a.docs.of(helm.documents.PANEL)
+        assert !d.links.is_empty()
+        let at = r.at(helm.documents.PANEL)
+        let stood = helm.layout.stack(d, at.w, helm.layout.Look {}, 100000.0, { _s => .None })
+        let (from, to): (u64, u64) = (0, 0)
+        for s in stood { for w in s.laid.words { if w.ink.link > 0 && to == 0 { from = w.from; to = w.to } } }
+        let word = helm.layout.cover(d, stood, from, to)[0].offset(at.x, at.y)
+        let (x, y) = (word.x + 3.0, word.y + 8.0)
+        r.rest(x, y)
+        assert !r.app.a.selection.link.is_empty()
+        assert r.at("help").w > 0.0 && r.at(helm.documents.PANEL) == at
+        r.rest(at.x + 2.0, at.y + 2.0)
+        assert r.at("help") == ui.Rect.zero()
+    }
+}
+
+test "Ask and Add note bring their field into view" {
+    provide { std.sys.Host } {
+        for (msg, field) in [(helm.Msg.Notes(.Decision("retention")), helm.reader.Field.Comment), (.Decide(.Note("notify")), .Decision)] {
+            let r = helm.view.rig.open("decisions")?
+            helm.update(mut r.app.a, msg.clone(), 0)
+            r.draw()
+            let at = r.at(helm.view.field_key(field))
+            assert at.h > 0.0 && at.y > 0.0 && at.bottom() < 900.0
+        }
+    }
+}

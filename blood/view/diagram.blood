@@ -49,12 +49,7 @@ pub fn diagram<M: std.Storable>(mut v: ui.View<M>, key: str, scene: mermaid.Scen
             }
         }
         if look.bar || zoom.zoomed() {
-            v.row("corner", ui.Box { w: .Fixed(w), justify: .End, pad: ui.Insets.all(6.0) }) { mut v => zoom_bar(mut v, "bar", zoom.level(), look.expand, |press| match press {
-                .Out => send(.Zoom(zoom.at(zoom.scale / helm.diagram.STEP, 0.0, 0.0, w, h)))
-                .In => send(.Zoom(zoom.at(zoom.scale * helm.diagram.STEP, 0.0, 0.0, w, h)))
-                .Fit => send(.Zoom(helm.diagram.Zoom {}))
-                .Expand => send(.Alone)
-            }) }
+            zoom_corner(mut v, w, h, zoom, look.expand, send)
         }
     }
     v.on_input(|move e| {
@@ -73,6 +68,16 @@ fn node_at(scene: mermaid.Scene, x: f32, y: f32) -> Option<str> {
 }
 
 @derive(Copy, Eq, Show) pub enum ZoomPress { Out, In, Fit, Expand }
+
+/// The bar in the corner of a card of `w` by `h`.
+fn zoom_corner<M: std.Storable>(mut v: ui.View<M>, w: f32, h: f32, zoom: helm.diagram.Zoom, expand: bool, send: |move DiagramDid| -> M) {
+    v.row("corner", ui.Box { w: .Fixed(w), justify: .End, pad: ui.Insets.all(6.0) }) { mut v => zoom_bar(mut v, "bar", zoom.level(), expand, |press| match press {
+        .Out => send(.Zoom(zoom.at(zoom.scale / helm.diagram.STEP, 0.0, 0.0, w, h)))
+        .In => send(.Zoom(zoom.at(zoom.scale * helm.diagram.STEP, 0.0, 0.0, w, h)))
+        .Fit => send(.Zoom(helm.diagram.Zoom {}))
+        .Expand => send(.Alone)
+    }) }
+}
 
 /// −, the level, +, Fit, and what opens it on its own.
 pub fn zoom_bar<M>(mut v: ui.View<M>, key: str, level: u64, expand: bool, send: |ZoomPress| -> M) {

@@ -43,6 +43,10 @@ pub struct Window {
     Sort
     /// How a message reaches a run (`helm.steer`), by composer target.
     Delivery(str)
+    /// A group or a mechanical section in the review's rail.
+    Section(str)
+    /// A picture, by its name in `helm.images`; `at` is where it was pressed.
+    Image { file: str, at: helm.view.Popup }
 }
 
 @derive(Eq, Show) pub enum Msg {
@@ -212,6 +216,17 @@ pub fn menu_items(a: helm.App, menu: Menu) -> Vec<(helm.view.Item, helm.Msg)> {
         .Delivery(target) => [
             (helm.view.Item { detail: m.hint(), checked: a.steer.mode(target) == m, ..row(m.label()) }, helm.Msg.Steer(.Pick { target: target.clone(), mode: m })) for m in helm.steer.MODES
         ]
+        .Section(id) => {
+            let .Some(r) = a.review else { return [] }
+            if r.got.is_none() || r.section_hunks(id).is_empty() { return [] }
+            let on = !r.reviewed(id)
+            [(row(if on { "Mark reviewed" } else { "Mark unreviewed" }), .Review(.MarkOnly { section: id.clone(), on }))]
+        }
+        .Image { file, at } => {
+            let out = [(row("Copy Image"), helm.Msg.Images(.CopyFile(file.clone())))]
+            if file.starts_with("/") { out.push((row("Share…"), .Images(.Share { file: file.clone(), at: at.clone() }))) }
+            out
+        }
     }
 }
 

@@ -3,11 +3,11 @@
 /// Banners need a bundled `.app` around the program; the rest works without one.
 namespace helm.mac.tryout
 
-@derive(Copy, Eq) pub enum Ask { Look, ToggleComment, Banner, Open, Pick, Picture, EverySpace }
+@derive(Copy, Eq) pub enum Ask { Look, ToggleComment, Banner, Open, Pick, Picture, EverySpace, Share }
 
-const ASKS: [(Ask, str); 7] = [
+const ASKS: [(Ask, str); 8] = [
     (.Look, "What does the system say?"), (.ToggleComment, "Grey out Edit › Comment, or bring it back"), (.Banner, "Post a banner")
-    (.Open, "Open /tmp"), (.Pick, "Pick files"), (.Picture, "Is a picture on the clipboard?"), (.EverySpace, "Put this window on every Space")
+    (.Open, "Open /tmp"), (.Pick, "Pick files"), (.Picture, "Is a picture on the clipboard?"), (.EverySpace, "Put this window on every Space"), (.Share, "Share /etc/hosts")
 ]
 
 @derive(Eq) pub enum Msg { Asked(Ask), Ran(helm.mac.Command) }
@@ -63,6 +63,7 @@ fn answer(mut s: State, a: Ask) needs { helm.mac.Window, helm.mac.System, ui.des
         .Pick => s.say("Picked: ${std.text.join(helm.mac.pick_files("Import sounds", ["wav", "aiff", "mp3"]), ", ")}")
         .Picture => s.say(if helm.mac.copied_picture() is .Some(png) { "A picture of ${png.len()} bytes" } else { "No picture" })
         .EverySpace => s.say("On every Space: ${helm.mac.System.on_every_space(TITLE)}")
+        .Share => s.say("Share sheet: ${helm.mac.System.share(TITLE, "/etc/hosts", ui.Rect.new(24.0, 200.0, 320.0, 20.0))}")
     }
 }
 
@@ -87,7 +88,7 @@ fn run() -> u8 needs { ui.WindowHost, helm.mac.Window, helm.mac.System, ui.deskt
                 .Menu(c) => app.say("Menu: ${helm.mac.ITEMS[at(c)].label}")
                 .Drop { paths, x, y } => app.say("Dropped at $x, $y: ${std.text.join(paths, ", ")}")
                 .Over(on) => app.say(if on { "Files are held over the window" } else { "The files left the window" })
-                .Pinch(by) => app.say("Pinch $by")
+                .Pinch { by, x, y } => app.say("Pinch $by at $x, $y")
             }
             r.invalidate(ui.app.MAIN)
         }

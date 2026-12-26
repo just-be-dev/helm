@@ -201,9 +201,8 @@ fn task_chip(s: helm.App, mut v: ui.View<helm.Msg>, agent: str, id: str) {
 }
 
 fn cancel_plan(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.decide.CancelPlan) {
-    let title = if c.title.is_empty() { "Cancel this plan?" } else { "Cancel the plan in “${c.title}”?" }
-    dialog(mut v, "plan", helm.text.one_line(title, 60), "", 480.0, .CancelPlan(.Close)) { mut v =>
-        small(mut v, "about", "Its open decisions are cancelled and their unsent picks discarded. The agent that published it is told once not to act on them. You can reopen the plan from the document.", BODY)
+    dialog(mut v, "plan", c.heading(), "", 480.0, .CancelPlan(.Close)) { mut v =>
+        small(mut v, "about", helm.decide.CANCEL_TEXT, BODY)
         area(s, mut v, .Reason, AreaLook { label: "Reason (optional)", hint: "Why, for the captain (⌘↩ to cancel the plan)", w: 448.0, min: 2, max: 6, send: .CmdReturn, disabled: c.sending })
         if c.error is .Some(why) { small(mut v, "error", why, DANGER) }
         actions(mut v) { mut v =>

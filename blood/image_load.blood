@@ -19,6 +19,8 @@ pub struct Picture {
     /// The file's own size, turned like the pixels.
     pub w: u32
     pub h: u32
+    /// An SVG: `w` and `h` are points, where a raster has two pixels to one.
+    pub drawing: bool = false
 }
 
 /// The pixel size a raster's header gives (before turning it); none for an SVG or anything else that isn't one.
@@ -49,17 +51,24 @@ pub fn decode(bytes: [u8], side: u32) -> Picture fails { image.Error } {
 /// Points an SVG is drawn for, at two pixels each: the widest a panel's column gets.
 const SVG_PT: f64 = 960.0
 
-/// An image file, whole.
-pub fn file(path: str) -> Result<Picture, str> needs { std.sys.Fs } {
+/// An image file, whole. An SVG is drawn `zoom` times as fine as it is for its own size.
+pub fn file(path: str, zoom: u32 = 1) -> Result<Picture, str> needs { std.sys.Fs } {
     let data = std.sys.Fs.read(path) catch {
         std.sys.IoError { kind, .. } => return .Err(if kind == .NotFound { "The image file is missing." } else { "This image can't be shown: the file can't be read." })
     }
-    bytes(data)
+    bytes(data, zoom)
+}
+
+/// An image as PNG, for the clipboard: as it is when it is one.
+pub fn png(data: [u8]) -> Option<Vec<u8>> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") { return .Some(data.to_vec()) }
+    let .Ok(p) = bytes(data) else { return .None }
+    (try image.png_encode(p.pixels)).ok()
 }
 
 /// An image the app has.
-pub fn bytes(data: [u8]) -> Result<Picture, str> {
-    if is_svg(data) { return drawing(data) }
+pub fn bytes(data: [u8], zoom: u32 = 1) -> Result<Picture, str> {
+    if is_svg(data) { return drawing(data, zoom) }
     try { .Ok(decode(data, TEXTURE_SIDE)?) } catch {
         image.Error.Malformed => .Err("This image can't be shown: the file is damaged.")
         image.Error.Unsupported => .Err("This image can't be shown: its format isn't supported.")
@@ -75,14 +84,14 @@ pub fn is_svg(data: [u8]) -> bool {
 
 /// An SVG as pixels, two for each point of its size. No scripts, nothing outside the file, and no text: Blood's `svg`
 /// has no fonts.
-fn drawing(data: [u8]) -> Result<Picture, str> {
+fn drawing(data: [u8], zoom: u32) -> Result<Picture, str> {
     try {
         let own = svg.probe_svg_viewport(data, 0, 0)?
         let (w, h) = (std.num.max(own.width, 1), std.num.max(own.height, 1))
-        let k = std.num.min(2.0, SVG_PT * 2.0 / w.to_f64())
+        let k = std.num.min(2.0, SVG_PT * 2.0 / w.to_f64()) * zoom.to_f64()
         let (fit_w, fit_h) = fit((w.to_f64() * k).to_u32(), (h.to_f64() * k).to_u32(), TEXTURE_SIDE)
         let drawn = svg.render(data, fit_w.to_u64(), fit_h.to_u64())?
-        .Ok(Picture { pixels: image.Image { w: drawn.width.to_u32(), h: drawn.height.to_u32(), pixels: drawn.pixels }, w: w.to_u32(), h: h.to_u32() })
+        .Ok(Picture { pixels: image.Image { w: drawn.width.to_u32(), h: drawn.height.to_u32(), pixels: drawn.pixels }, w: w.to_u32(), h: h.to_u32(), drawing: true })
     } catch { _ => .Err("This image can't be shown: the file is damaged.") }
 }
 

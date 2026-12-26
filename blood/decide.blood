@@ -18,7 +18,7 @@
 /// "Plan cancelled" and take no answers until "Reopen plan" (`artifact.reopenDecisions`) or a new
 /// version with open decisions.
 ///
-/// Ported from `app/src/decide.rs`. Drawn by `view/decide.blood`. Still there: drawing what [CancelPlan] says.
+/// Ported from `app/src/decide.rs`. Drawn by `view/decide.blood`.
 namespace helm.decide
 
 /// The document a panel shows.
@@ -71,43 +71,6 @@ pub fn segments(src: str, len: u64, blocks: Vec<helm.protocol.DecisionBlock>) ->
 
 priv fn text_segment(src: str, start: u64, end: u64, mut out: Vec<Segment>) {
     if !src[start..end].trim_view().is_empty() { out.push(Segment { range: md.Span { start, end }, block: .None }) }
-}
-
-/// `src` with the blocks' bytes blanked (spaces, newlines kept), so find matches only what is
-/// drawn as text and its offsets stay the source's.
-pub fn masked(src: str, segments: Vec<Segment>) -> str {
-    let (out, at) = ("", 0u64)
-    for s in segments {
-        if s.block is .None { continue }
-        out.push(src[at..s.range.start])
-        for i in s.range.start..s.range.end { out.push(if src.byte(i) == '\n' { "\n" } else { " " }) }
-        at = s.range.end
-    }
-    out.push(src[at..src.len()])
-    out
-}
-
-/// The parts of a highlight's `places` in the document that fall in `r`, clipped and moved to its own offsets.
-pub fn shifted(places: Vec<md.Span>, r: md.Span) -> Vec<md.Span> {
-    let out: Vec<md.Span> = []
-    for p in places {
-        if p.start < r.end && p.end > r.start {
-            out.push(md.Span { start: std.num.max(p.start, r.start) - r.start, end: std.num.min(p.end, r.end) - r.start })
-        }
-    }
-    out
-}
-
-/// The segment key under the document (`s3`).
-pub fn segment_key(i: u64) -> str { "s$i" }
-
-/// A selection path under the document that starts in a text segment (`s3/b0/#0`): the
-/// segment and the path under it.
-pub fn split_segment(path: str) -> Option<(u64, str)> {
-    if !path.starts_with("s") { return .None }
-    let parts = path[1..path.len()].split_once("/") catch { NotFound { .. } => return .None }
-    let n = std.num.parse_u64(parts.before) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
-    .Some((n, parts.after.clone()))
 }
 
 /// Where block `b`'s question is in the document: what a question on the card quotes, beside the
@@ -557,7 +520,8 @@ pub fn on(mut a: helm.App, move msg: Msg) {
             a.cancel_plan = .Some(c)
             a.ask_if(.CancelPlan, request)
         }
-        .Close => a.cancel_plan = .None
+        // One on its way stays until helmd has answered.
+        .Close => if a.cancel_plan is .Some(c) && !c.sending { a.cancel_plan = .None }
     }
 }
 
@@ -594,7 +558,7 @@ pub fn act(mut a: helm.App, move did: Did) {
     let (request, block, plan): (Option<helm.request.Request>, Option<str>, bool) = (.None, .None, false)
     match move did {
         .Pick { block: b, key } => { if doc.latest { request = p.decisions.pick(doc, b, key, a.now) }; block = .Some(b) }
-        .Note(b) => { p.decisions.note_start(doc, b); a.reader.focus = .Some(.Decision) }
+        .Note(b) => { p.decisions.note_start(doc, b); a.reader.focus = .Some(.Decision); a.reader.go.push(.Field(.Decision)) }
         .SaveNote => {
             block = if p.decisions.editing is .Some(n) { .Some(n.block_id.clone()) } else { .None }
             request = p.decisions.note_save(doc, a.now)
@@ -608,6 +572,7 @@ pub fn act(mut a: helm.App, move did: Did) {
     }
     let title = p.title()
     a.artifacts.panel = .Some(p)
+    if request.is_some() && block.is_some() { a.cue(.Answered) }
     a.ask_if(.Decided(Saved { agent: doc.agent_id.clone(), id: doc.id.clone(), block }), request)
     if plan { on(mut a, .Ask { agent: doc.agent_id.clone(), id: doc.id.clone(), title, version: .Some(doc.version) }) }
 }

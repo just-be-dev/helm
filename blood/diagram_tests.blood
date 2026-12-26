@@ -31,3 +31,9 @@ test "a label fits its box in Helm's font" {
         assert helm.advance.width(s.labels[0].text, helm.diagram.font_face(s.labels[0].font), s.labels[0].font.size_pt) <= s.labels[0].w
     }
 }
+
+test "a pinch zooms about the fingers, between the fit and the most" {
+    let z = helm.diagram.Zoom {}.pinch(1.0, 100.0, 0.0, 600.0, 400.0)
+    assert (z.scale, z.x) == (2.0, -100.0)
+    assert z.pinch(-0.9, 0.0, 0.0, 600.0, 400.0).scale == 1.0 && z.pinch(9.0, 0.0, 0.0, 600.0, 400.0).scale == helm.diagram.MAX_SCALE
+}

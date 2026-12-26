@@ -5,8 +5,8 @@
 /// Ported from `app/src/lightbox.rs`, and the overlay of `app/src/diagram_zoom.rs`; drawn by `view/lightbox.blood`.
 namespace helm.lightbox
 
-/// What it shows: the image at `file`, or a diagram by its document and block.
-@derive(Eq, Show) pub enum What { Image, Diagram { doc: str, block: u64 } }
+/// What it shows: the image at `file`, the SVG there, or a diagram by its document and block.
+@derive(Eq, Show) pub enum What { Image, Svg, Diagram { doc: str, block: u64 } }
 
 @derive(Eq, Show) pub struct Open {
     pub title: str

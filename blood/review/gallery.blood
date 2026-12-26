@@ -13,7 +13,7 @@
 /// ```
 ///
 /// `helm.review.callstack.split` finds the blocks. Ported from `app/src/review/gallery.rs`; `helm.images`
-/// reads the images and `view/review/guide.blood` draws them. Still there: their right-click menu.
+/// reads the images and `view/review/guide.blood` draws them.
 namespace helm.review.gallery
 
 /// The `src` of a missing side.
@@ -59,14 +59,15 @@ pub fn missing(item: Item, assets: Map<str, str>, failed: Option<str>) -> str {
     failed.clone() ?? (if assets.contains(item.src) { "Loading…" } else { "Screenshot missing" })
 }
 
-/// The files of the screenshots in the section on screen.
+/// The files of the screenshots in the section on screen, and of the plain images among its words.
 pub fn shown(r: helm.review.Review) -> Vec<str> {
     let .Some(g) = r.got else { return [] }
     let text = match r.step { .Overview => g.guide.overview.clone(), .Group(id) => if r.group(id) is .Some(x) { x.why.clone() } else { "" }, .Mechanical(_) => "" }
-    if !text.contains(":::gallery") { return [] }
+    if !text.contains("![") { return [] }
     let out: Vec<str> = []
     for piece in helm.review.callstack.split(text) {
-        if piece is .Gallery { lines, .. } { for i in items(lines) { if g.assets.lookup(i.src) is .Some(file) { out.push(file) } } }
+        let srcs: Vec<str> = match piece { .Gallery { lines, .. } => [i.src.clone() for i in items(lines)], .Text(at) => helm.doc_images.image_srcs(at.of(text)), _ => [] }
+        for src in srcs { if g.assets.lookup(src) is .Some(file) { out.push(file) } }
     }
     out
 }

@@ -46,8 +46,8 @@ pub fn bind<M: std.Clone>(mut v: ui.View<M>, send: |Command| -> M) {
     Drop { paths: Vec<str>, x: f64, y: f64 }
     /// Files are held over the window, or left it.
     Over(bool)
-    /// Two fingers moved apart (above 0) or together since the last one: 0.1 is a tenth larger.
-    Pinch(f64)
+    /// Two fingers moved apart (above 0) or together since the last one: 0.1 is a tenth larger. Where, as for a drop.
+    Pinch { by: f64, x: f64, y: f64 }
 }
 
 pub service Window {
@@ -79,6 +79,9 @@ pub service System {
     /// Puts the window with this title on every Space, still when the Spaces slide, out of the
     /// window cycle, and not over another app's full screen: the needs-you visitors' window.
     fn on_every_space(title: str) -> bool
+    /// The share sheet for the file at `path`, beside `at` of the window with this title (in points
+    /// from its top left). False when it can't be shown.
+    fn share(title: str, path: str, at: ui.Rect) -> bool
 }
 
 pub layer Window.Quiet: Window {
@@ -96,4 +99,5 @@ pub layer System.Quiet: System {
     fn app_for(path: str) -> Option<str> { .None }
     fn open_file(path: str) -> bool { false }
     fn on_every_space(title: str) -> bool { false }
+    fn share(title: str, path: str, at: ui.Rect) -> bool { false }
 }

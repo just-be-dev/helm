@@ -4,21 +4,50 @@
 /// Ported from the view of `app/src/picture.rs` and `picture` of `app/src/artifacts.rs`.
 namespace helm.view
 
-/// A plain file's image, or an SVG: at half its pixels at most in the panel, up to the width.
+/// A plain file's image at its own size at most in the panel, up to the width; an SVG zooms in place.
 fn file_picture(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, g: Page) {
-    let .Some(i) = s.images.of(p.path()) else { para(mut v, "said", "Loading…", g.doc, SMALL_PARA, MUTED); return }
-    let (iw, ih) = (i.w.to_f32(), std.f32.max(i.h.to_f32(), 1.0))
-    let most = if g.full { iw } else { std.f32.max(iw / 2.0, 64.0) }
-    let w = std.f32.min(g.doc, most)
-    let size: Option<(u32, u32)> = .Some((i.w, i.h))
-    let title = helm.attach.describe(.Some(p.title()), size)
-    v.stack("picture", ui.Box { w: .Fixed(w), h: .Fixed(w * ih / iw), style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v =>
+    let .Some(i) = s.images.of(p.path()) else {
+        para(mut v, "said", s.images.failed(p.path()) ?? "Loading…", g.doc, SMALL_PARA, MUTED)
+        return
+    }
+    let w = std.f32.min(g.doc, if g.full { i.w.to_f32() } else { std.f32.max(i.points().w, 64.0) })
+    let size = ui.Size { w, h: w * i.h.to_f32() / std.f32.max(i.w.to_f32(), 1.0) }
+    if p.kind == "svg" {
+        let z = s.reader.zooms.lookup(helm.reader.SVG) ?? helm.diagram.Zoom {}
+        let alone = helm.lightbox.Open { title: p.title(), what: .Svg, file: p.path() }
+        zoomed_picture(mut v, helm.reader.SVG, p.title(), s.images.drawn(p.path(), z.scale) ?? i, size, size, z, true, |move did| match move did {
+            .Zoom(zoom) => .Reader(.Zoom { key: helm.reader.SVG, zoom })
+            _ => .Images(.Enlarge(alone.clone()))
+        })
+        return
+    }
+    let title = helm.attach.describe(.Some(p.title()), .Some((i.w, i.h)))
+    v.stack("picture", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v =>
         v.on_click(.Images(.Enlarge(helm.lightbox.Open { title: title.clone(), file: p.path() })))
         v.describe(0, "Enlarge image $title")
-        v.image("i", ui.Size { w, h: w * ih / iw }, i.image)
-        help(mut v, helm.lightbox.ENLARGE, .Below)
+        v.image("i", size, i.image)
+        if rested(mut v, v.scope_id()) { help_box(mut v, helm.lightbox.ENLARGE, .Below, size.h) }
     }
+    image_menu(mut v, p.path())
 }
+
+/// A picture drawn `size` large in the middle of a card of `room`, which zooms and pans it as [diagram] does its scene.
+/// `expand`: its bar comes with the pointer, and has the button that opens it on its own.
+fn zoomed_picture<M: std.Storable>(mut v: ui.View<M>, key: str, name: str, i: helm.images.Shown, size: ui.Size, room: ui.Size, zoom: helm.diagram.Zoom, expand: bool, send: |move DiagramDid| -> M) {
+    v.stack(key, ui.Box { w: .Fixed(room.w), h: .Fixed(room.h), style: v.style(ui.Style { clip_children: true, radius: 6.0 }) }) { mut v =>
+        v.row("at", ui.Box { w: .Fixed(room.w), h: .Fixed(room.h), align: .Center, justify: .Center }) { mut v => enlarged_by(mut v, name, i, size, zoom, 0.0) }
+        if !expand || zoom.zoomed() || v.hover_within(v.scope_id()) { zoom_corner(mut v, room.w, room.h, zoom, expand, send) }
+    }
+    v.on_input(|move e| if zoom.on(e) is .Some(z) { .Send(send(.Zoom(z))) } else { .Pass })
+}
+
+/// The fitted picture, enlarged about the point that puts its middle where the zoom moved it.
+fn enlarged_by<M>(mut v: ui.View<M>, name: str, i: helm.images.Shown, size: ui.Size, z: helm.diagram.Zoom, radius: f32) {
+    let st = ui.Style { scale: z.scale, anchor_x: about(z, z.x, size.w), anchor_y: about(z, z.y, size.h), radius, clip_children: true }
+    v.image_styled("i", size, i.image, v.style(st))
+    v.describe(0, name)
+}
+fn about(z: helm.diagram.Zoom, moved: f32, side: f32) -> f32 { if z.zoomed() { 0.5 - moved / (side * (z.scale - 1.0)) } else { 0.5 } }
 
 /// An artifact's image with its pins, and the hint under it.
 fn image_figure(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, room: f32) {
@@ -55,6 +84,7 @@ fn image_surface(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel,
             .Move => if from is .Some((x0, y0, _, _)) { .Send(.Reader(.Drag(.Some((x0, y0, x, y))))) } else { .Pass }
             .Up { .. } => if from is .Some((x0, y0, _, _)) { .Send(.Notes(.Mark(helm.picture.mark(i.w, i.h, x, y, helm.picture.dragged(x0, y0, x, y))))) } else { .Pass }
             .Cancel => .Send(.Reader(.Drag(.None)))
+            .Down { button: .Right, .. } => .Send(ask_image(p.path(), ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 0.0, 0.0)))
             _ => .Pass
         }
     })

@@ -249,3 +249,35 @@ test "letters typed in a field are not the open review's shortcuts" {
         assert r.app.a.composer.draft.text == "jkrv" && r.review().step == step && !r.review().marked("retry")
     }
 }
+
+test "a right click in the rail marks only that section, and goes nowhere" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("review")?
+        let step = r.review().step.clone()
+        for want in [true, false] {
+            let at = r.at("g-retry")
+            r.right_click(at.x + 20.0, at.y + 10.0)
+            assert r.app.a.window.menu is .Some(m) && m.menu == .Section("retry")
+            assert helm.window.menu_items(r.app.a, .Section("retry"))[0].0.label == (if want { "Mark reviewed" } else { "Mark unreviewed" })
+            r.key(.Enter, ui.Mods {})
+            assert r.app.a.window.menu.is_none() && r.review().reviewed("retry") == want && r.review().step == step
+        }
+        // The overview has nothing to mark.
+        assert helm.window.menu_items(r.app.a, .Section("nothing")).is_empty()
+    }
+}
+
+test "the guide's screenshots open over the window, and have a menu" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("review-gallery")?
+        r.load("sample/shot.svg", 1280, 800)
+        assert helm.images.wanted(r.app.a).contains("sample/shot.svg")
+        let at = r.at("shot")
+        assert at.w > 100.0
+        r.right_click(at.x + 20.0, at.y + 20.0)
+        assert r.app.a.window.menu is .Some(m) && m.menu is .Image { file, .. } && file == "sample/shot.svg"
+        r.key(.Escape, ui.Mods {})
+        r.click(at.x + 20.0, at.y + 20.0)
+        assert r.app.a.images.open is .Some(o) && o.title.ends_with(" · 1280×800")
+    }
+}

@@ -100,15 +100,18 @@ fn panel_head(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, w:
 fn header_room(p: helm.artifacts.Panel) -> f32 {
     let n: f32 = 0.0
     if p.got.is_some() { n += 30.0 }
-    if p.kind == "image" { n += 30.0 }
+    if p.kind == "image" { n += 60.0 }
     if !p.path().is_empty() { n += 30.0 }
     n
 }
 
-/// Download, "Copy image" and "Reveal in Finder".
+/// Download, "Copy image", "Share image" and "Reveal in Finder".
 fn header_icons(mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel) {
     if p.got.is_some() { icon_button(mut v, "download", .Download, helm.download.HELP, quiet_icon(), .Artifacts(.Download { images: false })) }
-    if p.kind == "image" && p.picture is .Some(.Ok(_)) { icon_button(mut v, "copy", .Copy, "Copy image", quiet_icon(), .Images(.CopyFile(p.path()))) }
+    if p.kind == "image" && p.picture is .Some(.Ok(_)) {
+        icon_button(mut v, "copy", .Copy, "Copy image", quiet_icon(), .Images(.CopyFile(p.path())))
+        icon_opener(mut v, "share", .Share, "Share image", Button { help: "Share…", ..quiet_icon() }, |at| .Images(.Share { file: p.path(), at: Popup { at } }))
+    }
     if !p.path().is_empty() { icon_button(mut v, "reveal", .Folder, "Reveal in Finder", quiet_icon(), .Artifacts(.Reveal)) }
 }
 
@@ -244,9 +247,9 @@ fn reading(s: helm.App, doc: str) -> helm.layout.Look {
 /// What the app knows of the panel's document `doc`: its pictures, comments, matches, and its diagrams' views.
 fn known(s: helm.App, p: helm.artifacts.Panel, doc: str) -> With {
     let d = s.docs.of(doc)
-    let out = With { nodes: p.got.is_some() && p.kind == "markdown" }
+    let out = With { nodes: p.got.is_some() && p.kind == "markdown", hint: p.links.help(s.selection.link) }
     for (src, file) in p.images.files.entries() {
-        if s.images.of(file) is .Some(i) { out.pictures.push(Picture { src: src.clone(), image: i.image, w: i.w.to_f32() / 2.0, h: i.h.to_f32() / 2.0 }) }
+        if s.images.of(file) is .Some(i) { out.pictures.push(Picture { src: src.clone(), image: i.image, w: i.points().w, h: i.points().h }) }
     }
     for b in d.blocks {
         if b.kind is .Image { src, alt } {
