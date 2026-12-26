@@ -1,0 +1,48 @@
+/// Short notes about what the user just did ("Sent to Board."), and failures they should see.
+///
+/// A [Notice] is one line of small text with a × to dismiss it, never a card. A success note
+/// is transient: it goes after [SHOW_SECS] on the frame clock, or at the user's next action
+/// (sending a message, opening an item, switching views). An error stays until dismissed. A
+/// place holds at most one (`Option<Notice>`), so a new note replaces the last instead of
+/// stacking.
+///
+/// Places: the line above the composer (needs-you answers) and the artifact panel's comment bar
+/// (comments sent).
+/// Ported from `app/src/notice.rs`. Still there: `line`, which draws one (✓ or ! in its colour, the
+/// text cut to the line, a × called "Dismiss").
+namespace helm.notice
+
+/// How long a success note shows.
+pub const SHOW_SECS: f64 = 4.5
+
+@derive(Copy, Eq, Show) pub enum Level {
+    /// Something worked: transient.
+    Success
+    /// Something did not: stays until dismissed.
+    Error
+}
+
+@derive(Eq, Show) pub struct Notice {
+    pub text: str
+    pub level: Level = .Success
+    /// When a success note goes, on the frame clock (set by the first frame that shows it).
+    pub due: Option<f64> = .None
+}
+
+pub fn Notice.mark(n: Notice) -> str { match n.level { .Success => "✓", .Error => "!" } }
+
+/// A frame at `now` seconds: starts a success note's timer, and drops the note once it is over.
+/// Returns when to look again.
+pub fn tick(mut slot: Option<Notice>, now: f64) -> Option<f64> {
+    let .Some(n) = slot else { return .None }
+    if n.level == .Error { return .None }
+    let due = n.due ?? now + SHOW_SECS
+    if now + 0.001 >= due { slot = .None; return .None }
+    slot = .Some(Notice { due: .Some(due), ..n.clone() })
+    .Some(due)
+}
+
+/// The user did something else: a success note has done its job. Errors stay.
+pub fn clear_success(mut slot: Option<Notice>) {
+    if slot is .Some(n) && n.level == .Success { slot = .None }
+}

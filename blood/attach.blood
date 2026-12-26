@@ -1,0 +1,180 @@
+/// Images in the Orchestrator chat (docs/DESIGN.md "Images"): what the composer holds before sending
+/// (pasted with ⌘V or dropped files, shown as removable thumbnails above the field)
+/// and where helmd keeps the images of transcript messages.
+///
+/// helmd checks the images again (type by content, `attachments` limits in config.json); the
+/// limits here are its defaults, so the composer refuses what helmd would.
+/// Ported from `app/src/attach.rs`. Still there: `Media`, the decoded images by id, which wants the
+/// drawing side's image handles ([stored_path] and `helm.image_load.file` are its two halves).
+namespace helm.attach
+
+/// Images per message (helmd's `attachments.maxImages` default).
+pub const MAX_IMAGES: u64 = 8
+/// Bytes of one image (`attachments.maxImageBytes`).
+pub const MAX_IMAGE_BYTES: u64 = 10_485_760
+/// Bytes of all images of a message (`attachments.maxTotalBytes`).
+pub const MAX_TOTAL_BYTES: u64 = 25_165_824
+/// Long side of a converted photo, in pixels.
+pub const MAX_CONVERTED_SIDE: u32 = 2048
+
+/// The image type by its first bytes (PNG, JPEG, GIF, WebP), as helmd decides it.
+pub fn sniff(bytes: [u8]) -> Option<str> {
+    if bytes.starts_with([0x89u8, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n']) { return .Some("image/png") }
+    if bytes.starts_with([0xffu8, 0xd8, 0xff]) { return .Some("image/jpeg") }
+    if bytes.starts_with(std.bytes.of_str("GIF87a")) || bytes.starts_with(std.bytes.of_str("GIF89a")) { return .Some("image/gif") }
+    if bytes.len() >= 12 && bytes.starts_with(std.bytes.of_str("RIFF")) && bytes[8..12].starts_with(std.bytes.of_str("WEBP")) { return .Some("image/webp") }
+    .None
+}
+
+/// The stored file's extension for a type (helmd's `IMAGE_EXTENSIONS`).
+priv fn extension(mime: str) -> str {
+    match mime { "image/png" => "png", "image/jpeg" => "jpg", "image/gif" => "gif", "image/webp" => "webp", _ => "bin" }
+}
+
+/// "1.2 MB", "340 KB".
+pub fn size_label(bytes: u64) -> str {
+    if bytes >= 1_048_576 { "${helm.text.fixed(bytes.to_f64() / 1_048_576.0, 1)} MB" } else { "${(bytes + 1023) / 1024} KB" }
+}
+
+/// One image waiting in the composer.
+pub struct Attachment {
+    /// Stable key for the view (thumbnails, the remove button).
+    pub key: u64
+    pub name: str
+    pub mime: str
+    pub bytes: Vec<u8>
+    /// Pixel size, when the header gives one.
+    pub size: Option<(u32, u32)>
+}
+
+/// The images the composer holds until they are sent.
+pub struct Attachments {
+    pub items: Vec<Attachment> = []
+    next: u64 = 1
+    /// Why the last image was not added (too many, too large, not an image), shown above the field.
+    pub error: Option<str> = .None
+}
+
+/// Adds an image. Refused, with the reason in `error`, when it is no PNG, JPEG,
+/// GIF or WebP, or it would pass a limit.
+pub fn Attachments.add(mut a: Attachments, name: str, move bytes: Vec<u8>) -> bool {
+    let mime = sniff(bytes)
+    a.error = if mime is .None { .Some("$name is not a PNG, JPEG, GIF or WebP image") }
+        else if a.items.len() >= MAX_IMAGES { .Some("A message can carry $MAX_IMAGES images at most") }
+        else if bytes.len() > MAX_IMAGE_BYTES { .Some(too_large(name, bytes.len())) }
+        else if a.items.fold(bytes.len(), { n, item => n + item.bytes.len() }) > MAX_TOTAL_BYTES { .Some("The images would pass ${MAX_TOTAL_BYTES / 1_048_576} MB together") }
+        else { .None }
+    if a.error.is_some() { return false }
+    let size = helm.image_load.size(bytes)
+    a.items.push(Attachment { key: a.next, name: name.clone(), mime: mime ?? "", bytes, size })
+    a.next += 1
+    true
+}
+
+priv fn too_large(name: str, bytes: u64) -> str { "$name is ${size_label(bytes)}; an image can have ${MAX_IMAGE_BYTES / 1_048_576} MB at most" }
+
+/// Adds an image file (a drop, or files pasted from Finder). Files that are no image are refused,
+/// large ones without reading them.
+pub fn Attachments.add_file(mut a: Attachments, path: str) -> bool needs { std.sys.Fs } {
+    let name = file_name(path)
+    if !(extension_of(path) is "png" | "jpg" | "jpeg" | "gif" | "webp") {
+        a.error = .Some("$name is not a PNG, JPEG, GIF or WebP image")
+        return false
+    }
+    try {
+        let len = std.sys.Fs.stat(path)?.len
+        if len > MAX_IMAGE_BYTES { a.error = .Some(too_large(name, len)); return false }
+        a.add(name, std.sys.Fs.read(path)?)
+    } catch { std.sys.IoError { kind, .. } => {
+        a.error = .Some("Could not read $name: ${why(kind)}")
+        false
+    } }
+}
+
+pub fn Attachments.remove(mut a: Attachments, key: u64) {
+    a.items.retain { item => item.key != key }
+    a.error = .None
+}
+
+/// Takes the images for sending (the composer is empty after).
+pub fn Attachments.take(mut a: Attachments) -> Vec<Attachment> {
+    a.error = .None
+    std.mem.replace(mut a.items, [])
+}
+
+/// Puts images back (a send failed), before any added meanwhile.
+pub fn Attachments.restore(mut a: Attachments, move items: Vec<Attachment>) {
+    items.append_move(std.mem.replace(mut a.items, []))
+    a.items = items
+}
+
+/// `dispatch.send`'s `images`.
+@derive(std.Json, Eq, Show) pub struct Upload { @std.Json(rename_all: "camelCase") pub mime_type: str, pub data: str, pub name: str }
+
+pub fn uploads(items: Vec<Attachment>) -> Vec<Upload> {
+    [Upload { mime_type: a.mime.clone(), data: std.enc.base64_str(a.bytes, .Standard), name: a.name.clone() } for a in items]
+}
+
+// ---------------------------------------------------------------- iPhone photos
+
+/// Whether a file is a HEIC/HEIF photo to convert ([convert_heic]) instead of attaching as is: the
+/// models take no HEIC.
+pub fn needs_conversion(path: str) -> bool { extension_of(path) is "heic" | "heif" }
+
+/// The attachment name of a converted photo: `IMG_1.HEIC` → `IMG_1.jpg`.
+pub fn converted_name(path: str) -> str {
+    let name = file_name(path)
+    "${name[0..name.rfind(".") ?? name.len()]}.jpg"
+}
+
+/// A HEIC/HEIF photo as an upright JPEG of at most [MAX_CONVERTED_SIDE] pixels a side, or why not.
+/// macOS decodes it (`sips`). Slow (a few hundred ms): call it off the UI thread.
+pub fn convert_heic(path: str) -> Result<Vec<u8>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let name = file_name(path)
+    let jpeg = std.path.join(std.sys.temp_dir(), "helm-heic-${std.sys.Clock.now()}.jpg")
+    let sips = std.sys.command("sips")
+    for a in ["-s", "format", "jpeg", "-Z", "$MAX_CONVERTED_SIDE", path.clone(), "--out", jpeg.clone()] { std.sys.arg(mut sips, a) }
+    try {
+        let ran = std.sys.Process.run_status(sips)?
+        let bytes = if ran.status == .Code(0) { std.sys.Fs.read(jpeg)? } else { [] }
+        try { std.sys.Fs.remove(jpeg)? } catch { std.sys.IoError { .. } => {} }
+        if ran.status != .Code(0) {
+            let said = ran.stderr.trim()
+            return .Err("Could not convert $name: ${if said.is_empty() { "not a readable image" } else { said }}")
+        }
+        .Ok(image.jpeg_encode(helm.image_load.decode(bytes, MAX_CONVERTED_SIDE)?.pixels, 85)?)
+    } catch {
+        std.sys.IoError { kind, .. } => .Err("Could not convert $name: ${why(kind)}")
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .Err("Could not convert $name: not a readable image")
+    }
+}
+
+priv fn file_name(path: str) -> str { std.path.file_name(path) ?? "image" }
+priv fn extension_of(path: str) -> str { std.text.lower(std.path.extension(path) ?? "").replace(".", "") }
+
+/// A file error for people.
+priv fn why(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "there is no such file"
+        .Denied => "you may not read it"
+        .IsDir => "it is a folder"
+        _ => "the file could not be read"
+    }
+}
+
+// ---------------------------------------------------------------- transcript images
+
+/// Where helmd stored a transcript image; `dir` is `<HELM_HOME>/attachments`. None for an id that
+/// isn't one of helmd's (64 hex digits): never a path out of the store.
+pub fn stored_path(dir: str, r: helm.protocol.ImageRef) -> Option<str> {
+    if r.id.len() != 64 || r.id.skip_bytes(0, std.text.is_ascii_hexdigit) != 64 { return .None }
+    .Some("$dir/${r.id}.${extension(r.mime_type)}")
+}
+
+/// One line about an image: "shot.png · 1280×720".
+pub fn describe(name: Option<str>, size: Option<(u32, u32)>) -> str {
+    let parts: Vec<str> = []
+    if name is .Some(n) && !n.is_empty() { parts.push(n.clone()) }
+    if size is .Some(s) { parts.push("${s.0}×${s.1}") }
+    if parts.is_empty() { "image" } else { std.text.join(parts, " · ") }
+}

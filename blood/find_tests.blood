@@ -1,0 +1,90 @@
+namespace helm.find_tests
+
+/// A document whose words are split by inline formatting, code and a link.
+const DOC: str = "# Notes\n\nWait for the **load** event, then *retry* `once`.\n\nSee [the load docs](https://x.dev/load) and LOAD again.\n"
+
+fn searched(query: str, doc: str, match_case: bool) -> helm.find.Find {
+    let f = helm.find.Find { open: true }
+    f.set(query.clone(), match_case)
+    f.search(doc)
+    move f
+}
+
+/// Each match's source text, its pieces joined by `|`.
+fn found(query: str, doc: str, match_case: bool) -> Vec<str> {
+    [std.text.join([doc[p.start..p.end].clone() for p in m], "|") for m in searched(query, doc, match_case).matches]
+}
+
+test "matches the drawn text" {
+    // "load event" spans the bold: the places skip the `**`.
+    assert found("load event", DOC, false) == ["load| event"]
+    assert found("retry once", DOC, false) == ["retry| |once"]
+    // The URL's "load" is not drawn; the link's label is.
+    assert found("load", DOC, false) == ["load", "load", "LOAD"]
+    assert found("load", DOC, true) == ["load", "load"]
+    assert found("x.dev", DOC, false).is_empty()
+    assert found("", DOC, false).is_empty()
+}
+
+test "finds text in blocks that are not paragraphs" {
+    let doc = "> quoted\n> text\n\n- an item\n\n| Name | Size |\n|---|---|\n| cart | **big** one |\n\n```\nlet total = 1\n  let next = 2\n```\n\nfish &amp; chips \\*now\\*, É\n"
+    for (query, want) in [
+        ("quoted text", "quoted\n|text")
+        ("an item", "an item")
+        ("name", "Name")
+        ("big one", "big| one")
+        ("let next", "let next")
+        ("1\n  let", "1\n  let")
+        ("fish & chips", "fish &amp; chips")
+        ("*now*", "*now|*")
+        ("é", "É")
+    ] {
+        std.test.assert_eq(query, std.text.join(found(query, doc, false), "; "), want)
+    }
+    // Never across blocks.
+    assert found("text an", doc, false).is_empty()
+}
+
+test "steps, wraps and counts" {
+    let f = searched("load", DOC, false)
+    assert f.counter(.None) == "1 of 3"
+    assert f.step(true) && f.counter(.None) == "2 of 3"
+    assert f.step(true) && f.step(true) && f.current() == .Some(0)
+    assert f.step(false) && f.current() == .Some(2)
+    assert f.counter(.Some("cart.ts")) == "3 of 3 · cart.ts"
+    // Matching case: two left, the counter starts over.
+    f.set("load", true)
+    f.search(DOC)
+    assert f.counter(.None) == "1 of 2"
+    f.set("zzz", true)
+    f.search(DOC)
+    assert f.counter(.None) == "No matches" && !f.step(true)
+    f.set("", true)
+    assert f.counter(.None) == ""
+    // Closed: no highlights, the query kept.
+    f.set("load", false)
+    f.open = false
+    f.search(DOC)
+    assert f.matches.is_empty() && f.query == "load"
+    f.open = true
+    f.search(DOC)
+    assert f.matches.len() == 3
+}
+
+test "keys" {
+    let f = helm.find.Find {}
+    assert f.act("f", true, false, false, false) == .Some(.Open)
+    assert f.act("g", true, false, false, false) is .None
+    assert f.act("escape", false, false, false, false) is .None
+    f.open = true
+    assert f.act("g", true, true, false, false) == .Some(.Previous)
+    assert f.act("enter", false, false, false, true) == .Some(.Next)
+    assert f.act("enter", false, false, false, false) is .None
+    assert f.act("escape", false, false, false, true) == .Some(.Close)
+}
+
+test "covers text, not pictures" {
+    assert helm.find.searchable("markdown", true, false) && helm.find.searchable("text", true, false)
+    assert !helm.find.searchable("markdown", false, false) && !helm.find.searchable("html", true, true)
+    assert !helm.find.searchable("svg", true, false) && helm.find.searchable("svg", true, true)
+}

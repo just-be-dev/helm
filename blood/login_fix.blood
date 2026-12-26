@@ -1,0 +1,107 @@
+/// Broken provider logins, and the one fix for them. helmd records a profile's failed logins
+/// (`ProfileInfo.auth_problems`: a model call failed with `invalid_grant`, a 401, "no working login";
+/// cleared when a later call works or auth.json gets a new login). The Settings row of the provider
+/// shows it in plain words and is where the fix lives; everywhere else it fails (a thread's error, an
+/// agent's pane and feed, the Admiral feed, the footer) an inline "Sign in again" goes to that row and
+/// starts the login: Pi's `helm profile login <profile> <provider>` in the app's inline terminal. No
+/// modals: each is a card or a button in place.
+///
+/// One card per profile and provider, never one per failing thread: the Admiral feed takes
+/// `problems`, an agent's pane `for_agent`.
+///
+/// Ported from `app/src/login_fix.rs`, with what it takes from `profiles.rs` (the providers). The
+/// cards are still to be drawn, and starting the login goes with `profiles.rs`.
+namespace helm.login_fix
+
+/// How a credential is obtained: Pi's own login in the terminal, or a pasted API key.
+@derive(Copy, Eq, Show) pub enum Method { Login, Key }
+
+/// What a provider offers: Pi's id, the shown name, its subscription's name ("" for none), and
+/// whether a key works.
+pub struct Provider { pub id: str, pub name: str, pub plan: str, pub key: bool }
+
+/// Pi has a subscription login for Anthropic and OpenAI (provider `openai-codex`); Gemini and
+/// OpenRouter take keys.
+pub const PROVIDERS: [Provider; 5] = [
+    Provider { id: "anthropic", name: "Anthropic", plan: "Claude Pro/Max", key: true }
+    Provider { id: "openai-codex", name: "OpenAI", plan: "ChatGPT Plus/Pro", key: false }
+    Provider { id: "openai", name: "OpenAI", plan: "", key: true }
+    Provider { id: "google", name: "Gemini", plan: "", key: true }
+    Provider { id: "openrouter", name: "OpenRouter", plan: "", key: true }
+]
+
+/// Whether the provider has a subscription login in Pi. Pi's subscription extensions
+/// (`pi-sub-anthropic`) register providers with a login and no key.
+pub fn has_login(provider: str) -> bool {
+    for p in PROVIDERS { if p.id == provider { return !p.plan.is_empty() } }
+    provider.starts_with("pi-sub-")
+}
+
+/// "Anthropic", "OpenAI"; an unknown provider shows its id.
+pub fn provider_name(provider: str) -> str {
+    for p in PROVIDERS { if p.id == provider { return p.name.clone() } }
+    provider.clone()
+}
+
+/// A profile and one of its broken logins.
+@derive(Eq, Show) pub struct Problem { pub profile: helm.protocol.ProfileInfo, pub what: helm.protocol.ProfileAuthProblem }
+
+/// Every profile's broken logins, in list order.
+pub fn problems(profiles: Vec<helm.protocol.ProfileInfo>) -> Vec<Problem> {
+    let out: Vec<Problem> = []
+    for profile in profiles { for what in profile.auth_problems { out.push(Problem { profile: profile.clone(), what: what.clone() }) } }
+    out
+}
+
+/// The broken logins of an agent: those of its profile, or (`profile` none: the agent is not loaded) of
+/// a profile one of its threads failed on.
+pub fn for_agent(profiles: Vec<helm.protocol.ProfileInfo>, agent_id: str, profile: Option<str>) -> Vec<Problem> {
+    problems(profiles).filter { p => if profile is .Some(id) { p.profile.id == id } else { p.what.threads.any({ t => agent_of(t) == agent_id }) } }
+}
+
+/// The agent of a thread id: "warp" for "warp-20" and "warp-agent".
+fn agent_of(thread_id: str) -> str { thread_id[..std.text.rfind(thread_id, "-") ?? thread_id.len()].clone() }
+
+/// What fixes it: a login for a subscription provider (or an oauth credential), a key otherwise.
+pub fn Problem.method(p: Problem) -> Method {
+    for k in p.profile.credentials { if k.provider == p.what.provider { return if k.kind == "oauth" { .Login } else { .Key } } }
+    if has_login(p.what.provider) { .Login } else { .Key }
+}
+
+/// The problem in plain words, for the provider's row and the cards.
+pub fn Problem.words(p: Problem) -> str {
+    match (p.method(), p.what.kind) {
+        (.Login, "expired") => "Login expired, sign in again"
+        (.Login, "missing") => "Not signed in, sign in"
+        (.Login, _) => "Login rejected, sign in again"
+        (.Key, "missing") => "No API key, add one"
+        (.Key, _) => "API key rejected, replace it"
+    }
+}
+
+/// The button's label.
+pub fn Problem.fix_label(p: Problem) -> str {
+    let missing = p.what.kind == "missing"
+    match p.method() {
+        .Login => if missing { "Sign in" } else { "Sign in again" }
+        .Key => if missing { "Add key" } else { "Replace key" }
+    }
+}
+
+/// The inline card's two lines: what is wrong, then which profile and what helmd saw.
+pub fn Problem.card(p: Problem) -> (str, str) {
+    let words = p.words()
+    let (first, rest) = (words[..1].clone(), words[1..].clone())
+    // "Anthropic: login expired…", but "OpenAI: API key rejected…".
+    let title = if words.starts_with("API") { words } else { "${std.text.ascii_lower_str(first)}$rest" }
+    ("${provider_name(p.what.provider)}: $title", "Profile ${p.profile.name}. ${p.what.message}")
+}
+
+/// Whether an error text is about a login (so a notice that shows it can carry the fix).
+pub fn is_login_error(text: str) -> bool {
+    let t = std.text.lower(text)
+    for w in ["oauth", "invalid_grant", "refresh token", "refresh failed", "unauthorized", "401", "no working login", "has no login", "api key", "not logged in"] {
+        if t.contains(w) { return true }
+    }
+    false
+}

@@ -1,0 +1,176 @@
+/// Commit hashes in agent text as links to GitHub's commit view.
+///
+/// An agent's project may have a GitHub remote (`origin`, else the first github.com remote). Then a
+/// bare commit-like token in its prose (7 to 40 lowercase hex, at least one digit and one letter)
+/// becomes a link to `https://github.com/owner/repo/commit/<sha>`, but only once git says the sha is
+/// a commit of that repository and a remote-tracking branch contains it: unpushed commits (GitHub
+/// would show a 404) and random hex stay plain text. Tokens inside code spans, code blocks and
+/// existing links are left alone.
+///
+/// git never runs on the window's thread: `Commits.wanted` says what is not known yet, a task runs
+/// it (`Lookup.run`) and hands the answer to `Commits.learn`, and the token stays plain until then.
+/// Answers are kept for the app's lifetime, per project directory and per sha within it.
+///
+/// Ported from `app/src/commits.rs`.
+namespace helm.commits
+
+/// The GitHub web base (`https://github.com/owner/repo`) of a remote URL in the ssh
+/// (`git@github.com:owner/repo.git`, `ssh://git@github.com/owner/repo`) or https form.
+pub fn github_base(remote: str) -> Option<str> {
+    let r = remote.trim()
+    let path = std.text.strip_prefix(r, "git@github.com:") ?? ""
+    if path.is_empty() {
+        let url = (try std.text.split_once(r, "://")).ok()?
+        let at = (try std.text.split_once(url.after, "/")).ok()?
+        let user = at.before.split("@")
+        if !(std.text.lower(user[user.len() - 1]) is "github.com" | "www.github.com") { return .None }
+        path = at.after
+    }
+    path = std.text.trim_matches(path, "/")
+    let parts = (std.text.strip_suffix(path, ".git") ?? path).split("/")
+    if parts.len() != 2 || !is_name(parts[0]) || !is_name(parts[1]) { return .None }
+    .Some("https://github.com/${parts[0]}/${parts[1]}")
+}
+
+/// An owner's or repository's name.
+fn is_name(s: str) -> bool {
+    !s.is_empty() && std.text.skip_bytes(s, 0, { b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' }) == s.len()
+}
+
+/// Whether `w` looks like a commit hash: 7 to 40 lowercase hex with a digit and a letter.
+pub fn is_commit_like(w: str) -> bool {
+    let (digits, letters): (u64, u64) = (0, 0)
+    for b in std.bytes.of_str(w) {
+        if std.text.is_ascii_digit(b) { digits += 1 } else if b >= 'a' && b <= 'f' { letters += 1 } else { return false }
+    }
+    digits > 0 && letters > 0 && w.len() >= 7 && w.len() <= 40
+}
+
+/// The commit-like tokens of `md` outside code and links.
+pub fn tokens(md: str) -> Vec<helm.markdown.Span> {
+    let out: Vec<helm.markdown.Span> = []
+    for l in helm.markdown.unfenced(md) {
+        // An indented code block.
+        if !l.text.starts_with("    ") && !l.text.starts_with("\t") { scan(l.text, l.at.start, mut out) }
+    }
+    out
+}
+
+fn is_word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }
+
+/// Past the next `end` at or after `i`, else `otherwise`.
+fn past(line: str, end: str, i: u64, otherwise: u64) -> u64 { if (try std.text.find_from(line, end, i)).ok() is .Some(e) { e + 1 } else { otherwise } }
+
+fn scan(line: str, base: u64, mut out: Vec<helm.markdown.Span>) {
+    let i: u64 = 0
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == '`' { i = helm.markdown.skip_code(line, i); continue }
+        // A link's destination.
+        if std.text.matches_at(line, i, "](") { i = past(line, ")", i, line.len()); continue }
+        // An autolink or HTML.
+        if b == '<' { i = past(line, ">", i, i + 1); continue }
+        if !is_word(b) { i += 1; continue }
+        let start = i
+        i = std.text.skip_bytes(line, i) { c => is_word(c) || c == '/' || c == ':' || c == '-' }
+        // A word joined to a path, URL or name (`a/1e40ed4`, `x-1e40ed4`) is not a hash.
+        let joined = start > 0 && line.byte(start - 1) is '/' | '#' | '-' | '.' | '@' | '['
+        if !joined && is_commit_like(line[start..i]) { out.push(helm.markdown.Span { start: base + start, end: base + i }) }
+    }
+}
+
+/// `md` with the commit tokens `linkable` accepts as links into `base` (`https://github.com/owner/repo`).
+pub fn link_with(md: str, base: str, linkable: str -> bool) -> str {
+    let (out, last): (str, u64) = ("", 0)
+    for t in tokens(md) {
+        let sha = t.of(md)
+        if !linkable(sha) { continue }
+        out.push("${md[last..t.start]}[$sha]($base/commit/$sha)")
+        last = t.end
+    }
+    out.push(md[last..])
+    out
+}
+
+// ---------------------------------------------------------------- what git said
+
+/// What is known of one project.
+struct Repo {
+    /// The GitHub base, none for a project without a GitHub remote; outer none while not known.
+    base: Option<Option<str>> = .None
+    /// Whether each sha asked for can be linked.
+    shas: Map<str, bool> = Map.new()
+    /// Shas on their way; the base's lookup is "".
+    asked: Set<str> = []
+}
+
+pub struct Commits { repos: Map<str, Repo> = Map.new() }
+
+/// What to ask git about a project.
+@derive(Eq, Show) pub struct Lookup { pub dir: str, pub with_base: bool, pub shas: Vec<str> }
+
+/// What git said: the shas that can be linked among those asked for.
+@derive(Eq, Show) pub struct Answer { pub dir: str, pub base: Option<Option<str>> = .None, pub shas: Vec<(str, bool)> = [] }
+
+/// `md` with the commit hashes of the project at `dir` linked, as far as they are known.
+pub fn Commits.link(c: Commits, md: str, dir: str) -> str {
+    let .Some(repo) = c.repos.lookup(dir) else { return md.clone() }
+    let .Some(.Some(base)) = repo.base else { return md.clone() }
+    link_with(md, base) { sha => repo.shas.lookup(sha) == .Some(true) }
+}
+
+/// The lookup `md` still needs, once: what is returned counts as on its way.
+pub fn Commits.wanted(mut c: Commits, md: str, dir: str) -> Option<Lookup> {
+    let repo = c.repos.lookup(dir) ?? Repo {}
+    let with_base = repo.base is .None
+    if dir.is_empty() || repo.base is .Some(.None) || (with_base && repo.asked.contains("")) { return .None }
+    let shas: Vec<str> = []
+    for t in tokens(md) {
+        let sha = t.of(md)
+        if !repo.shas.contains(sha) && repo.asked.insert(sha.clone()) { shas.push(sha) }
+    }
+    if shas.is_empty() { return .None }
+    if with_base { repo.asked.insert("") }
+    c.repos.insert(dir.clone(), repo)
+    .Some(Lookup { dir: dir.clone(), with_base, shas })
+}
+
+pub fn Commits.learn(mut c: Commits, a: Answer) {
+    let repo = c.repos.lookup(a.dir) ?? Repo {}
+    if a.base.is_some() { repo.base = a.base.clone() }
+    for (sha, ok) in a.shas {
+        repo.asked.remove(sha)
+        repo.shas.insert(sha.clone(), ok)
+    }
+    c.repos.insert(a.dir.clone(), repo)
+}
+
+/// Ask git. Blocks for as long as git takes: run it off the window's thread.
+pub fn Lookup.run(l: Lookup) -> Answer needs { std.sys.Process } {
+    let out = Answer { dir: l.dir.clone() }
+    if l.with_base { out.base = .Some(remote_base(l.dir)) }
+    for sha in l.shas { out.shas.push((sha.clone(), !(out.base is .Some(.None)) && pushed(l.dir, sha))) }
+    out
+}
+
+fn git(dir: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, dir)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let out = std.sys.Process.run(cmd) catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => return .None }
+    .Some(out.stdout)
+}
+
+fn remote_base(dir: str) -> Option<str> needs { std.sys.Process } {
+    let names = ["origin"].to_vec()
+    names.append_move(move (git(dir, ["remote"]) ?? "").lines())
+    for name in names {
+        if git(dir, ["remote", "get-url", name.trim()]) is .Some(url) && github_base(url) is .Some(base) { return .Some(base) }
+    }
+    .None
+}
+
+/// The sha is a commit here and some remote-tracking branch contains it.
+fn pushed(dir: str, sha: str) -> bool needs { std.sys.Process } {
+    git(dir, ["cat-file", "-e", "$sha^{commit}"]).is_some() && !(git(dir, ["branch", "-r", "--contains", sha.clone()]) ?? "").trim().is_empty()
+}

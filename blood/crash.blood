@@ -1,0 +1,293 @@
+/// Crash reports: what a crash leaves behind, and offering it to the Helm agent on the next launch.
+///
+/// **A crash file** (`$HELM_HOME/run/crashes/<time>-<pid>.json`, [CrashFile]) has the message and
+/// location, a backtrace, the app's commit, the view and window size, and the last
+/// [TRAIL_LEN] UI actions ([Trail]): a thread opened, every mouse press (named by its element once
+/// that is known), and each change of view.
+///
+/// **The report.** On launch [Crashes.load] reads the files not yet sent or dismissed; the
+/// Orchestrator pane shows one inline strip over the pinned items, "Helm crashed last time",
+/// with Send to Helm agent, Always send and Dismiss ([Crashes.strip]). Send goes to the Helm agent
+/// (`helm.markup.agent`; created when there is none) as one `dispatch.send` written for the agent to act on
+/// ([message]). A sent file gets `sentAt`/`sentTo`, a dismissed one `dismissedAt`, so neither
+/// is offered again. "Always send" leaves `always-send` in the crashes directory: later crashes go
+/// on their own once helmd is connected. One click is the default because a crash file holds UI
+/// text (labels of what was clicked) and the user may not want an agent spending on every crash.
+///
+/// Ported from `app/src/crash.rs`. Still there: capture. The Rust app writes the file from a panic
+/// hook; a Blood program that traps ends without running any more of its own code, so this app needs
+/// another way to leave one ([write_new] writes it). The files read here are the Rust app's.
+namespace helm.crash
+
+/// UI actions kept for the crash file.
+pub const TRAIL_LEN: u64 = 50
+
+/// One UI action.
+@derive(std.Json, Eq, Show) pub struct Crumb {
+    /// ISO time.
+    pub at: str = ""
+    pub what: str = ""
+}
+
+/// What a crash leaves behind.
+@derive(std.Json, Eq, Show) pub struct CrashFile {
+    @std.Json(rename_all: "camelCase") pub version: u32 = 1
+    /// ISO time of the crash.
+    pub at: str = ""
+    pub message: str = ""
+    /// `src/links.rs:87:109`.
+    pub location: Option<str> = .None
+    /// The crashing thread's name (`main`).
+    pub thread: Option<str> = .None
+    pub backtrace: str = ""
+    pub commit: str = ""
+    pub app_version: str = ""
+    pub pid: u32 = 0
+    /// "Orchestrator (feed) · thread helm-76".
+    pub view: str = ""
+    /// Width and height in points.
+    pub window: Vec<f64> = []
+    /// The last UI actions, oldest first.
+    pub trail: Vec<Crumb> = []
+    @std.Json(omit_empty: true) pub sent_at: Option<str> = .None
+    /// The agent it went to.
+    @std.Json(omit_empty: true) pub sent_to: Option<str> = .None
+    @std.Json(omit_empty: true) pub dismissed_at: Option<str> = .None
+}
+
+// ------------------------------------------------------------------ the trail
+
+/// The last UI actions, oldest first, and the view.
+@derive(Eq, Show) pub struct Trail { pub crumbs: Vec<Crumb> = [], pub view: str = "" }
+
+/// Adds a UI action ("open thread helm-76").
+pub fn Trail.record(mut t: Trail, what: str, now: i64) {
+    t.crumbs.push(Crumb { at: helm.time.format_iso_ms(now), what: what.clone() })
+    if t.crumbs.len() > TRAIL_LEN { t.crumbs.drop_front(1) }
+}
+
+/// The view, once a frame; only a change is recorded.
+pub fn Trail.observe(mut t: Trail, view: str, now: i64) {
+    if t.view == view { return }
+    t.view = view.clone()
+    t.record("view $view", now)
+}
+
+/// "Orchestrator (feed) · thread helm-76 · artifact panel". `pane` is "Orchestrator (feed)" or
+/// "(transcript)", "agent x", "agent x settings", "agent x characters", "Settings" or "Costs".
+pub fn describe_view(pane: str, thread: Option<str>, artifact: bool, review: bool) -> str {
+    let out = pane.clone()
+    if thread is .Some(id) { out.push(" · thread $id") }
+    if artifact { out.push(" · artifact panel") }
+    if review { out.push(" · review") }
+    out
+}
+
+/// A mouse press at a point, on an element of `kind` ("button") with a key and a label, as far as
+/// they are known.
+pub fn press(x: f64, y: f64, kind: str, key: Option<str>, label: str) -> str {
+    let first = label.lines()
+    let line = if first.is_empty() { "" } else { cut(first[0], 60) }
+    let at = "at ${helm.text.fixed(x, 0)},${helm.text.fixed(y, 0)}"
+    if key is .Some(k) { return if line.is_empty() { "press $k ($kind)" } else { "press $k ($kind \"$line\")" } }
+    if line.is_empty() { "press $at" } else { "press $kind \"$line\" $at" }
+}
+
+/// At most `n` characters, then an ellipsis when cut.
+priv fn cut(s: str, n: u64) -> str { helm.text.clip(s, n + 1) }
+
+// ------------------------------------------------------------------ the files
+
+/// A crash file and where it is.
+@derive(Eq, Show) pub struct Report { pub path: str, pub file: CrashFile }
+
+/// Writes a new crash file in `dir`; its path.
+pub fn write_new(dir: str, file: CrashFile) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let path = "$dir/${file.at.replace(":", "-")}-${file.pid}.json"
+    save(path, file)?
+    path
+}
+
+priv fn save(path: str, file: CrashFile) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.format_pretty(std.json.encode(file)) ?? ""))?
+}
+
+/// The crash files neither sent nor dismissed, newest first.
+pub fn pending(dir: str) -> Vec<Report> needs { std.sys.Fs } {
+    let out: Vec<Report> = []
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        if !e.name.ends_with(".json") { continue }
+        let path = "$dir/${e.name}"
+        if read(path) is .Some(file) && file.sent_at is .None && file.dismissed_at is .None { out.push(Report { path, file: file.clone() }) }
+    }
+    out.sort_by { a, b => b.file.at.cmp(a.file.at) }
+    out
+}
+
+pub fn read(path: str) -> Option<CrashFile> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    try { .Some(std.json.decode<CrashFile>(text)?) } catch { std.json.Bad { .. } => .None }
+}
+
+// ------------------------------------------------------------------ the message
+
+/// The backtrace's frames in the app's own code (`helm_app::…`, not the hook's), each with its
+/// source line; the start of it when none is (a stripped build).
+pub fn app_frames(backtrace: str) -> str {
+    let (ours, frames, keep) = ("", 0u64, false)
+    for line in backtrace.lines() {
+        // A frame starts with its number: "   3: helm_app::links::autolink".
+        let digits = line.trim_start_view().skip_bytes(0, std.text.is_ascii_digit)
+        if digits > 0 && line.trim_start_view().matches_at(digits, ": ") {
+            keep = frames < 30 && line.contains("helm_app::") && !line.contains("helm_app::crash::")
+            if keep { frames += 1 }
+        }
+        if keep { ours.push("${line.trim_end()}\n") }
+    }
+    if !ours.is_empty() { return ours.trim_end() }
+    let start = backtrace.lines()
+    start.truncate(40)
+    std.text.join(start, "\n")
+}
+
+/// The message to the Helm agent: what crashed, where, and what the user was doing.
+pub fn message(crashes: Vec<Report>) -> str {
+    let n = crashes.len()
+    let out = if n == 1 { "Helm.app crashed (a Rust panic). Find the root cause and fix it in app/, with a regression test that reproduces it. The crash report, captured by the app:\n" }
+        else { "Helm.app crashed (Rust panics). Find the root cause of each and fix it in app/, with a regression test that reproduces it. The crash reports, captured by the app, newest first:\n" }
+    for i in 0..n {
+        let (path, f) = (crashes[i].path.clone(), crashes[i].file.clone())
+        if n > 1 { out.push("\n## Crash ${i + 1} of $n\n") }
+        // The first three in full.
+        if i >= 3 {
+            out.push("\n- ${f.at} at ${f.location ?? "?"}: ${f.message}\n- File: $path\n")
+            continue
+        }
+        let thread = if f.thread is .Some(t) { " on thread `$t`" } else { "" }
+        out.push("\n- What: panicked at `${f.location ?? "an unknown location"}`$thread\n")
+        out.push("- Message: ${f.message}\n- When: ${f.at}\n- App commit: `${f.commit}` (version ${f.app_version})\n")
+        let window = std.text.join([helm.text.fixed(side, 0) for side in f.window], "×")
+        out.push("- View: ${if f.view.is_empty() { "unknown" } else { f.view.clone() }}; window $window points\n- Crash file: $path\n")
+        out.push("\nBacktrace (app frames):\n```\n${app_frames(f.backtrace)}\n```\n")
+        if f.trail.is_empty() { out.push("\nNo UI actions were recorded before it.\n"); continue }
+        out.push("\nThe last ${f.trail.len()} UI actions, oldest first (UTC):\n")
+        for c in f.trail { out.push("- ${if c.at.len() >= 19 { c.at[11..19] } else { c.at[0..c.at.len()] }} ${c.what}\n") }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ in the app
+
+pub struct Crashes {
+    /// `$HELM_HOME/run/crashes`.
+    pub dir: str = ""
+    /// Not yet sent or dismissed, newest first.
+    pub pending: Vec<Report> = []
+    /// The send is under way.
+    pub sending: bool = false
+    /// The last send failed: why.
+    pub error: Option<str> = .None
+    /// Send without asking (`always-send` in `dir`).
+    pub always: bool = false
+    /// The automatic send ran once this launch.
+    auto_sent: bool = false
+}
+
+pub fn Crashes.load(mut c: Crashes, dir: str) needs { std.sys.Fs } {
+    c.dir = dir.clone()
+    c.pending = pending(dir)
+    c.always = std.sys.Fs.exists("$dir/always-send") ?? false
+}
+
+/// Starts sending the pending reports: true when there is something to send, once
+/// `helm.markup.agent` says to whom. Then [Crashes.sent] or [Crashes.failed].
+pub fn Crashes.send(mut c: Crashes) -> bool {
+    if c.pending.is_empty() || c.sending { return false }
+    c.sending = true
+    c.error = .None
+    true
+}
+
+@derive(std.Json) struct SendParams { text: str }
+
+pub fn Crashes.to_agent(c: Crashes, agent: str) -> helm.request.Request {
+    helm.call.of("dispatch.send", SendParams { text: "/to $agent ${message(c.pending)}" })
+}
+
+/// They went to `agent` (`created` for this): marks the files. Returns the note to show.
+pub fn Crashes.sent(mut c: Crashes, agent: str, created: bool, now: i64) -> str needs { std.sys.Fs } {
+    c.settle(CrashFile { sent_at: .Some(helm.time.format_iso_ms(now)), sent_to: .Some(agent.clone()) })
+    c.sending = false
+    c.error = .None
+    let n = c.pending.len()
+    c.pending = []
+    let what = if n == 1 { "the crash report" } else { "$n crash reports" }
+    if created { "Created a Helm agent and sent $what" } else { "Sent $what to Helm" }
+}
+
+pub fn Crashes.failed(mut c: Crashes, why: str) {
+    c.sending = false
+    c.error = .Some("Not sent: $why")
+}
+
+/// Dismiss: the files are kept, marked, and not offered again.
+pub fn Crashes.dismiss(mut c: Crashes, now: i64) needs { std.sys.Fs } {
+    c.settle(CrashFile { dismissed_at: .Some(helm.time.format_iso_ms(now)) })
+    c.pending = []
+    c.error = .None
+}
+
+/// Writes how the pending files ended into each.
+priv fn Crashes.settle(c: Crashes, how: CrashFile) needs { std.sys.Fs } {
+    for r in c.pending {
+        let file = CrashFile { sent_at: how.sent_at.clone(), sent_to: how.sent_to.clone(), dismissed_at: how.dismissed_at.clone(), ..r.file.clone() }
+        // Not saved: it is offered again next time.
+        try { save(r.path, file)? } catch { std.sys.IoError { .. } => {} }
+    }
+}
+
+/// "Always send": remembers it, and starts sending what is pending now.
+pub fn Crashes.always_send(mut c: Crashes) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(c.dir)?
+        std.sys.write_text("${c.dir}/always-send", "1\n")?
+    } catch { std.sys.IoError { .. } => {} }
+    c.always = true
+    c.send()
+}
+
+/// Connected to helmd: with "always send" on, the pending reports go once per launch.
+pub fn Crashes.on_connect(mut c: Crashes) -> bool {
+    if !c.always || c.auto_sent || c.pending.is_empty() { return false }
+    c.auto_sent = true
+    c.send()
+}
+
+/// "Helm crashed last time": what crashed, and Send / Always send / Dismiss, disabled while
+/// sending. None without a pending crash file.
+@derive(Eq, Show) pub struct Strip {
+    pub title: str
+    pub what: str
+    pub error: Option<str>
+    pub send: str
+    pub send_help: str = "Send the crash report to the Helm agent to fix"
+    /// Offered until it is on.
+    pub always: bool
+    pub always_help: str = "Send this one, and later crash reports without asking"
+    pub dismiss_help: str = "Don't send it; it is not offered again"
+}
+
+pub fn Crashes.strip(c: Crashes) -> Option<Strip> {
+    let n = c.pending.len()
+    if n == 0 { return .None }
+    let newest = c.pending[0].file.clone()
+    let place = if newest.location is .Some(at) { " at $at" } else { "" }
+    let said = newest.message.lines()
+    .Some(Strip {
+        title: if n == 1 { "Helm crashed last time" } else { "Helm crashed $n times since the last report" }
+        what: "Panicked$place: ${if said.is_empty() { "" } else { cut(said[0], 160) }}"
+        error: c.error.clone(), send: if c.sending { "Sending…" } else { "Send to Helm agent" }, always: !c.always
+    })
+}

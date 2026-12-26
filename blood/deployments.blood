@@ -1,0 +1,40 @@
+/// Where an agent's project is live (`Digest.deployments`, set with helmd's `digest.deployment`): link
+/// chips in the agent view's header, which open in the browser and can be removed, and a small globe
+/// in the agent's sidebar row whose tooltip lists the links.
+///
+/// Ported from `app/src/deployments.rs`: the chips and the globe are still to be drawn.
+namespace helm.deployments
+
+/// The host of a web URL, without `www.` ("podcast-studio.workers.dev"); the URL itself when it has
+/// none.
+pub fn host(url: str) -> str {
+    let rest = if url.contains("://") { url[(url.find("://") ?? 0) + 3..].clone() } else { url.clone() }
+    let end = std.text.find_byte_from(rest, 0, { b => b == '/' || b == '?' || b == '#' }) ?? rest.len()
+    let parts = rest[..end].clone().split("@")
+    let host = parts[parts.len() - 1]
+    std.text.strip_prefix(host, "www.") ?? host.clone()
+}
+
+/// "prod · podcast-studio.workers.dev", or just the host without a label.
+pub fn chip_text(d: helm.protocol.Deployment) -> str {
+    if helm.text.said(d.label) is .Some(label) { "$label · ${host(d.url)}" } else { host(d.url) }
+}
+
+/// The URL, then where it runs and the note, one per line (a chip's tooltip).
+pub fn describe(d: helm.protocol.Deployment) -> str {
+    let lines = [d.url.clone()].to_vec()
+    for more in [d.env.clone(), d.note.clone()] { if helm.text.said(more) is .Some(text) { lines.push(text) } }
+    std.text.join(lines, "\n")
+}
+
+/// The globe's tooltip; none without deployments.
+pub fn sidebar_help(all: Vec<helm.protocol.Deployment>) -> Option<str> {
+    if all.is_empty() { return .None }
+    .Some("Live at\n${std.text.join([if helm.text.said(d.label) is .Some(l) { "$l: ${d.url}" } else { d.url.clone() } for d in all], "\n")}")
+}
+
+/// Asks helmd to drop a deployment, named by its label, else its URL; the `digest.changed` that
+/// follows refreshes the view.
+pub fn remove(agent_id: str, d: helm.protocol.Deployment) -> helm.request.Request {
+    .new("digest.deployment", [("agentId", .Str(agent_id.clone())), ("remove", .Str(helm.text.said(d.label) ?? d.url.clone()))])
+}

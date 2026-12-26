@@ -1,0 +1,24 @@
+namespace helm.request_tests
+
+test "params keep their order and types" {
+    let r = helm.request.Request.new("a.b", [("id", .Str("x\"y")), ("n", std.json.Value.from_u64(2)), ("on", .Bool(true)), ("gone", .Null)])
+    assert r == helm.request.Request { method: "a.b", params: r#"{"id":"x\"y","n":2,"on":true,"gone":null}"# }
+}
+
+test "helpers on text and time" {
+    assert helm.text.one_line("short  text", 20) == "short text"
+    let long = helm.text.one_line(std.text.repeat("a  b\n\nc ", 100), 20)
+    assert long.ends_with("…") && !long.contains("  ") && !long.contains("\n")
+    let n: u64 = 0
+    for _c in long.chars() { n += 1 }
+    assert n == 20
+    assert helm.text.one_line("añb", 3) == "añb"
+    assert helm.text.one_line("añbc", 3) == "añ…"
+    assert helm.text.capital("weekly") == "Weekly"
+    assert helm.text.capital("élan") == "Élan"
+    assert helm.text.capital("") == ""
+    assert helm.time.month_day("2026-11-27T02:46:00Z") == .Some("Nov 27")
+    assert helm.time.month_day("nope") is .None
+    assert helm.time.clock("2026-11-24T23:30:00.000Z", 3600) == "00:30"
+    assert helm.time.day_of("2026-03-01T23:30:00.000Z", 3600) == .Some(20514)
+}

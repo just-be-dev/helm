@@ -1,0 +1,172 @@
+/// Questions about Helm's own UI, answered at their pin.
+///
+/// The note box's Ask mode makes an annotation a question: Ask (or ↩) sends the draft at once,
+/// framed as a question to answer without changing code. The message goes
+/// with a `messageId` the app picks ([new_id]), so the agent's
+/// normal reply, which Orchestrator records as `helm-reply` with `inReplyTo` that id, is the answer:
+/// no new tool. Each question becomes an [Ask] that outlives the annotation mode: a "?" pin at
+/// the place it was asked about, on the view it was asked on, with a card that shows "Waiting
+/// for …" until the reply is in the Orchestrator transcript, then the answer (markdown), a Follow up
+/// field (sent as a Reply to the question's card, with its own id) and Dismiss. The feed card of
+/// the message has "Show at pin", which reopens the view and the card.
+///
+/// Ported from `app/src/markup/ask.rs`. Still there: drawing the pin and the card (placed by
+/// `place_popover` of `markup.rs`), whose words are [Pin], [Ask.exchange] and the constants here.
+namespace helm.markup.ask
+
+/// One question asked at a pin, and its follow-ups.
+@derive(Eq, Show) pub struct Ask {
+    /// The agent it went to.
+    pub agent: str = ""
+    /// Its number in the message (the pin's number in the screenshot).
+    pub n: u64 = 0
+    /// Window points: x, y, width, height.
+    pub rect: Vec<f64> = []
+    /// The view it was asked on: the pin and card show there only.
+    pub screen: Option<helm.markup.draft.View> = .None
+    /// The question, then each follow-up.
+    pub turns: Vec<Turn> = []
+    /// The card is open (else only the pin shows).
+    pub open: bool = false
+    /// Dismissed: neither pin nor card shows until "Show at pin" in Orchestrator.
+    pub dismissed: bool = false
+    /// The follow-up field, while it is open.
+    pub follow: Option<str> = .None
+    pub sending: bool = false
+    pub error: Option<str> = .None
+}
+
+/// What was asked, and the message id its answer replies to.
+@derive(Eq, Show) pub struct Turn { pub id: str, pub text: str }
+
+/// The first message's id: the question's key.
+pub fn Ask.id(a: Ask) -> str { if a.turns.is_empty() { "" } else { a.turns[0].id.clone() } }
+
+pub fn Ask.has(a: Ask, message_id: str) -> bool { a.turns.any { t => t.id == message_id } }
+
+/// A message id for a question: unique in this app run (`n`, counted up) and across runs (the clock).
+pub fn new_id(now: i64, n: u64) -> str { "m-ask-${std.text.fmt_hex_u64(now.to_u64(), 0)}-$n" }
+
+/// The replies to `message_id` in the Orchestrator transcript, oldest first: replies with that
+/// `inReplyTo`, and a later answer to it when the first reply deferred to threads.
+pub fn replies(items: Vec<helm.protocol.DispatchItem>, message_id: str) -> Vec<helm.protocol.ReplyDetails> {
+    let out: Vec<helm.protocol.ReplyDetails> = []
+    for i in items {
+        if i.role != "helm" || i.custom_type != .Some("helm-reply") { continue }
+        let .Some(d) = helm.protocol.details<helm.protocol.ReplyDetails>(i) else { continue }
+        let answers = d.question is .Some(q) && q.answered() && q.message_id == message_id
+        if d.in_reply_to == .Some(message_id.clone()) || answers { out.push(d.clone()) }
+    }
+    out
+}
+
+/// Whether the latest turn still waits for its answer (none yet, or only a reply that deferred).
+pub fn Ask.waiting(a: Ask, items: Vec<helm.protocol.DispatchItem>) -> bool {
+    if a.turns.is_empty() { return false }
+    !(replies(items, a.turns[a.turns.len() - 1].id).any { d => !(d.question is .Some(q) && q.status == "open") })
+}
+
+/// "Show at pin" (the question's feed card): opens the card; the view to go to is its `screen`.
+pub fn Ask.show(mut a: Ask) {
+    a.dismissed = false
+    a.open = true
+}
+
+pub fn Ask.dismiss(mut a: Ask) {
+    a.dismissed = true
+    a.follow = .None
+}
+
+pub fn Ask.follow_start(mut a: Ask) {
+    a.follow = .Some("")
+    a.error = .None
+}
+
+@derive(std.Json) struct FollowParams {
+    @std.Json(rename_all: "camelCase") text: str
+    reply_to: ReplyTo
+    message_id: str
+}
+@derive(std.Json) struct ReplyTo { @std.Json(rename_all: "camelCase") agent_id: str, message_id: str }
+
+/// Sends the follow-up: a Reply to the question's card (straight to its agent, with a
+/// reference to the exchange), under a new `id` the answer comes back with.
+pub fn Ask.follow_send(mut a: Ask, id: str) -> Option<helm.request.Request> {
+    let text = (a.follow ?? "").trim()
+    if text.is_empty() || a.sending { return .None }
+    a.sending = true
+    a.error = .None
+    .Some(helm.call.of("dispatch.send", FollowParams {
+        text: "UI question follow-up from the Helm app (about question ${a.n} at its pin): $text\n\nAnswer it; don't change code."
+        reply_to: ReplyTo { agent_id: a.agent.clone(), message_id: a.id() }, message_id: id.clone()
+    }))
+}
+
+/// The follow-up went out under `id`.
+pub fn Ask.follow_sent(mut a: Ask, id: str) {
+    a.sending = false
+    a.turns.push(Turn { id: id.clone(), text: (a.follow ?? "").trim() })
+    a.follow = .None
+}
+
+/// It did not: the field keeps its text.
+pub fn Ask.follow_failed(mut a: Ask, why: str) {
+    a.sending = false
+    a.error = .Some("Not sent: $why")
+}
+
+// ------------------------------------------------------------------ what is drawn
+
+/// The pin at the place asked about.
+@derive(Eq, Show) pub struct Pin { pub mark: str, pub label: str, pub help: str }
+
+/// The pin, when the question shows on `screen`.
+pub fn Ask.pin(a: Ask, screen: helm.markup.draft.View, items: Vec<helm.protocol.DispatchItem>) -> Option<Pin> {
+    if a.dismissed || a.screen != .Some(screen.clone()) { return .None }
+    let asked = helm.text.clip(if a.turns.is_empty() { "" } else { a.turns[0].text.clone() }, 121)
+    .Some(if a.waiting(items) { Pin { mark: "…", label: "Question, waiting for the answer", help: "$asked (waiting)" } }
+        else { Pin { mark: "?", label: "Question, answered", help: "$asked (answered)" } })
+}
+
+/// The card's conversation, in order.
+@derive(Eq, Show) pub enum Line {
+    /// The question.
+    Asked(str)
+    /// A follow-up, under "You".
+    You(str)
+    /// An answer, as markdown.
+    Answer { name: str, text: str }
+    /// "Waiting for Board…"
+    Waiting(str)
+}
+
+/// `names`: the agents' names by id.
+pub fn Ask.exchange(a: Ask, items: Vec<helm.protocol.DispatchItem>, names: Map<str, str>) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for t in a.turns {
+        out.push(if out.is_empty() { .Asked(t.text.clone()) } else { .You(t.text.clone()) })
+        for d in replies(items, t.id) {
+            out.push(.Answer { name: if d.agent_name.is_empty() { agent_name(names, d.agent_id) } else { d.agent_name.clone() }, text: d.text.clone() })
+        }
+    }
+    if a.waiting(items) { out.push(.Waiting("Waiting for ${agent_name(names, a.agent)}…")) }
+    out
+}
+
+/// The agent's name, else its id.
+priv fn agent_name(names: Map<str, str>, id: str) -> str {
+    let name = names.lookup(id) ?? ""
+    if !name.is_empty() { name } else if id.is_empty() { "Helm" } else { id.clone() }
+}
+
+pub const HIDE_HELP: str = "Keep only the pin"
+pub const DISMISS_HELP: str = "Remove the pin; the answer stays in Orchestrator"
+pub const FOLLOW_HELP: str = "Ask more about this; the answer comes here"
+pub const FOLLOW_PLACEHOLDER: str = "Ask more (↩ to send)"
+
+/// The place asked about, kept in a window of `w` × `h`: it may have shrunk since.
+pub fn fit(rect: Vec<f64>, w: f64, h: f64) -> Vec<f64> {
+    if rect.len() != 4 { return [8.0, 8.0, 4.0, 4.0] }
+    let (rw, rh) = (std.num.max(std.num.min(rect[2], w - 16.0), 4.0), std.num.max(std.num.min(rect[3], h - 16.0), 4.0))
+    [std.num.max(std.num.min(rect[0], w - rw - 8.0), 8.0), std.num.max(std.num.min(rect[1], h - rh - 8.0), 8.0), rw, rh]
+}

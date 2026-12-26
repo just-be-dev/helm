@@ -1,0 +1,4 @@
+/// The inks a state is drawn in: the logic names one, the view has the colour in both themes.
+namespace helm
+
+@derive(Copy, Eq, Show) pub enum Tone { Warning, Danger, Success, Accent, Muted, Faint }

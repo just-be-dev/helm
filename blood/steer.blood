@@ -1,0 +1,108 @@
+/// Steering a run and cancelling one of its commands.
+///
+/// - The delivery menu beside Send while the addressed thread or agent runs: queue behind the run
+///   (helmd's default), steer into it at its next step, or interrupt it.
+/// - "Cancel command" on a running shell command (`thread.cancelTool`): only that command ends, the
+///   run goes on. Other tools have no process helmd could end, so they get no button.
+///
+/// Ported from `app/src/steer.rs` (and `App::outgoing` of `state.rs`). The menu and the two cancel
+/// buttons are still to be drawn.
+namespace helm.steer
+
+/// How a message reaches a run (helmd's `DeliveryMode`).
+@derive(Copy, Eq, Show) pub enum Mode { Queue, Steer, Interrupt }
+
+pub const MODES: [Mode; 3] = [.Queue, .Steer, .Interrupt]
+
+/// The menu's word.
+pub fn Mode.label(m: Mode) -> str { match m { .Queue => "Queue", .Steer => "Steer", .Interrupt => "Interrupt" } }
+
+/// The protocol's name.
+pub fn Mode.id(m: Mode) -> str { match m { .Queue => "queue", .Steer => "steer", .Interrupt => "interrupt" } }
+
+/// What Send does in this mode, for the composer's hint.
+pub fn Mode.hint(m: Mode) -> str {
+    match m { .Queue => "after this run", .Steer => "into this run, at its next step", .Interrupt => "stops this run first" }
+}
+
+/// The directive `/to <agent>` takes; none for the default.
+fn directive(m: Mode) -> str { match m { .Queue => "", .Steer => "!steer ", .Interrupt => "!interrupt " } }
+
+pub struct Steer {
+    /// The picked mode by composer target (`thread_target`, `agent_target`), until its message is sent.
+    modes: Map<str, Mode> = Map.new()
+    /// The target whose menu is open.
+    pub open: Option<str> = .None
+    /// Tool calls whose cancel is on its way.
+    pub cancelling: Set<str> = []
+}
+
+pub fn thread_target(id: str) -> str { "thread-$id" }
+pub fn agent_target(id: str) -> str { "agent-$id" }
+
+pub fn Steer.mode(s: Steer, target: str) -> Mode { s.modes.lookup(target) ?? .Queue }
+
+/// Back to the default after a message went out.
+pub fn Steer.sent(mut s: Steer, target: str) {
+    s.modes.remove(target)
+    s.open = .None
+}
+
+/// A pick closes the menu.
+pub fn Steer.pick(mut s: Steer, target: str, mode: Mode) {
+    s.modes.insert(target.clone(), mode)
+    s.open = .None
+}
+
+pub fn Steer.toggle_menu(mut s: Steer, target: str) { s.open = if s.open == .Some(target.clone()) { .None } else { .Some(target.clone()) } }
+
+/// Whether the open menu shows. `swapped`: a detail pane has the main pane's place, so the menu of
+/// the agent composer, out of sight with it, is not drawn.
+pub fn Steer.menu_shows(s: Steer, swapped: bool) -> bool { s.open is .Some(target) && !(swapped && target.starts_with("agent-")) }
+
+/// The agent's own conversation is in a run now.
+pub fn agent_runs(activity: Vec<helm.activity.ThreadActivity>, agent_id: str) -> bool {
+    activity.any { a => a.agent_id == agent_id && a.role == "agent" && a.run_ended_at.is_none() && !a.paused() }
+}
+
+/// The delivery picked in an agent's pane; the default once its run is over.
+pub fn Steer.agent_mode(s: Steer, agent_id: str, activity: Vec<helm.activity.ThreadActivity>) -> Mode {
+    if agent_runs(activity, agent_id) { s.mode(agent_target(agent_id)) } else { .Queue }
+}
+
+/// What the composer of an agent's pane sends: `/to <agent> …`; slash commands go as typed. Images
+/// alone and a typed `!steer` keep their own form.
+pub fn Steer.outgoing(s: Steer, agent_id: str, typed: str, activity: Vec<helm.activity.ThreadActivity>) -> str {
+    if typed.starts_with("/") { return typed.clone() }
+    let how = if typed.is_empty() || typed.starts_with("!") { "" } else { directive(s.agent_mode(agent_id, activity)) }
+    "/to $agent_id $how$typed"
+}
+
+/// The shell command `a` is on now, if it can be cancelled on its own.
+pub fn current_command(a: helm.activity.ThreadActivity) -> Option<helm.activity.ActivityStep> {
+    if a.quiet() || a.run_ended_at.is_some() { return .None }
+    let found: Option<helm.activity.ActivityStep> = .None
+    for r in a.recent {
+        if r.text == a.doing && r.duration_ms.is_none() && r.tool == .Some("bash") && r.tool_call_id.is_some() { found = .Some(r.clone()) }
+    }
+    found
+}
+
+/// End one running shell command; the thread's run goes on. None while that is on its way already.
+pub fn Steer.cancel(mut s: Steer, thread_id: str, call_id: str) -> Option<helm.request.Request> {
+    if !s.cancelling.insert(call_id.clone()) { return .None }
+    .Some(.new("thread.cancelTool", [("threadId", .Str(thread_id.clone())), ("toolCallId", .Str(call_id.clone()))]))
+}
+
+/// The cancel was answered (or could not be sent). Returns the notice of a failure.
+pub fn Steer.cancelled(mut s: Steer, call_id: str, failure: Option<helm.request.Failure>) -> Option<str> {
+    s.cancelling.remove(call_id)
+    if failure is .Some(e) { .Some("Could not cancel the command: ${e.message}") } else { .None }
+}
+
+/// "Cancel command" on the activity strip, and its hover.
+pub fn cancel_label(busy: bool) -> str { if busy { "Cancelling…" } else { "Cancel command" } }
+pub const CANCEL_HELP: str = "End only this command; the run goes on"
+
+/// The hover of the × on a running command's row in the transcript, and on the live row.
+pub fn cancel_call_help(busy: bool) -> str { if busy { "Cancelling the command…" } else { "Cancel this command" } }

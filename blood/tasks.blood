@@ -1,0 +1,499 @@
+/// Tasks (docs/design/tasks.md): the "Tasks" section of an agent's pane, the task sheet, and the
+/// sidebar's task counts. helmd stores the tasks; the app reads `task.list` and, for what the user
+/// does here, calls `thread.start { taskId }` (Start), `task.accept`, `task.requestChanges`,
+/// `task.reopen`, and `task.update` with `status` "cancelled" (Cancel), "done" and an optional
+/// outcome (Mark done) or "pending" (Reopen of a task that never ran: helmd refuses it for one with
+/// a thread). helmd tells the agent about each. Planning, editing and reordering go through the
+/// agent in chat.
+///
+/// Ported from `app/src/tasks.rs`: the state, the grouping, and what each row, form and the sheet
+/// say and offer. The section, the sheet and their buttons are still to be drawn.
+namespace helm.tasks
+
+/// Phases that wait for the user to look.
+const TO_CHECK: [str; 5] = ["needs_input", "failed", "delivered", "reported", "stopped"]
+
+/// The groups of the section, in order (`TASK_GROUPS` in src/protocol/tasks.ts).
+const GROUPS: [str; 5] = ["Needs attention", "Running", "Ready", "Blocked", "Done"]
+
+/// The group that lists a phase. One this app does not know asks for a look.
+fn group_of(phase: str) -> str {
+    match phase { "running" => "Running", "ready" => "Ready", "blocked" => "Blocked", "done" | "cancelled" => "Done", _ => "Needs attention" }
+}
+
+/// Done and cancelled tasks shown before "Show all".
+pub const DONE_SHOWN: u64 = 10
+/// The longest title the sheet's heading shows before cutting it.
+const SHEET_TITLE_MAX: u64 = 48
+/// The longest outcome "Mark done" suggests from the thread's last reply (helmd takes `OUTCOME_MAX`).
+const OUTCOME_SUGGEST_MAX: u64 = 200
+const OUTCOME_MAX: u64 = 300
+
+// ---------------------------------------------------------------- state
+
+/// A task on screen: its sheet, or a form under its row.
+@derive(Eq, Show) pub struct Place { pub agent_id: str, pub task_id: str }
+
+pub struct Tasks {
+    /// Per agent, the last answer of `task.list` (done tasks included). Absent: not loaded yet, or a
+    /// helmd from before tasks (the pane then shows the digest's "In progress").
+    pub by_agent: Map<str, Vec<helm.protocol.TaskInfo>> = Map.new()
+    /// Agents whose list is on its way, and those to read again once it came.
+    loading: Set<str> = []
+    again: Set<str> = []
+    /// Agents whose Done group shows every task, not the last ten.
+    pub show_done: Set<str> = []
+    pub sheet: Option<Place> = .None
+    /// Cancel was pressed once in the sheet; the second press cancels.
+    pub confirm_cancel: bool = false
+    /// Tasks with a call in flight.
+    pub busy: Set<str> = []
+    /// The last call that failed: task id and why.
+    pub error: Option<(str, str)> = .None
+    /// The open "Mark done" form, and its outcome line (optional).
+    pub done: Option<Place> = .None
+    pub outcome: str = ""
+    /// The open "Request changes" field of a delivered task, and what the user asks to change.
+    pub changes: Option<Place> = .None
+    pub changes_text: str = ""
+}
+
+/// What the user can do with a task.
+@derive(Copy, Eq, Show) pub enum Action { Open, Start, Accept, Changes, Done, Reopen, Cancel }
+
+/// Ask helmd for an agent's tasks (a burst of events costs one more read).
+pub fn Tasks.load(mut s: Tasks, agent_id: str) -> Option<helm.request.Request> {
+    if !s.loading.insert(agent_id.clone()) { s.again.insert(agent_id.clone()); return .None }
+    .Some(.new("task.list", [("agentId", .Str(agent_id.clone())), ("includeDone", .Bool(true))]))
+}
+
+/// `task.list` answered. Returns the next read, when one was asked for meanwhile.
+pub fn Tasks.loaded(mut s: Tasks, agent_id: str, reply: Result<helm.protocol.TaskListResult, helm.request.Failure>) -> Option<helm.request.Request> {
+    s.loading.remove(agent_id)
+    match reply {
+        .Ok(got) => { s.by_agent.insert(agent_id.clone(), got.tasks.clone()) }
+        // A helmd from before tasks: the section stays hidden. Any other failure keeps the last list.
+        .Err(e) => { if e.unknown_method() { s.by_agent.remove(agent_id) } }
+    }
+    if s.again.remove(agent_id) { s.load(agent_id) } else { .None }
+}
+
+pub fn Tasks.of(s: Tasks, agent_id: str) -> Vec<helm.protocol.TaskInfo> { s.by_agent.lookup(agent_id) ?? [] }
+
+pub fn Tasks.find(s: Tasks, agent_id: str, task_id: str) -> Option<helm.protocol.TaskInfo> {
+    s.of(agent_id).find { t => t.task.id == task_id }
+}
+
+/// Whether `place` is about this task.
+pub fn at(place: Option<Place>, task_id: str) -> bool { place is .Some(p) && p.task_id == task_id }
+
+pub fn Tasks.open_sheet(mut s: Tasks, agent_id: str, task_id: str) {
+    s.error = .None
+    s.confirm_cancel = false
+    s.sheet = .Some(Place { agent_id: agent_id.clone(), task_id: task_id.clone() })
+}
+
+/// Closes the sheet, and the "Mark done" form when it is the sheet's.
+pub fn Tasks.close_sheet(mut s: Tasks) {
+    if s.sheet is .Some(p) && at(s.done, p.task_id) { s.close_done() }
+    s.sheet = .None
+    s.error = .None
+}
+
+/// Open the "Mark done" form. The view selects and focuses the outcome, so Return accepts it and
+/// typing replaces it. `last_reply`: the last reply of the task's thread.
+pub fn Tasks.open_done(mut s: Tasks, agent_id: str, task_id: str, last_reply: Option<str>) {
+    s.error = .None
+    s.done = .Some(Place { agent_id: agent_id.clone(), task_id: task_id.clone() })
+    s.outcome = suggested_outcome(last_reply)
+}
+
+pub fn Tasks.close_done(mut s: Tasks) { s.done = .None; s.outcome = "" }
+
+/// Open the inline "Request changes" field under a delivered task.
+pub fn Tasks.open_changes(mut s: Tasks, agent_id: str, task_id: str) {
+    s.error = .None
+    s.changes = .Some(Place { agent_id: agent_id.clone(), task_id: task_id.clone() })
+    s.changes_text = ""
+}
+
+pub fn Tasks.close_changes(mut s: Tasks) { s.changes = .None; s.changes_text = "" }
+
+pub fn Tasks.toggle_show_done(mut s: Tasks, agent_id: str) {
+    if !s.show_done.remove(agent_id) { let _ = s.show_done.insert(agent_id.clone()) }
+}
+
+/// The call for `action` on a task; none while another is in flight for it, when there is nothing to
+/// send, or offline (`error` then says so). `Done` and `Changes` send their form.
+pub fn Tasks.act(mut s: Tasks, action: Action, t: helm.protocol.TaskInfo, connected: bool) -> Option<helm.request.Request> {
+    let id: (str, std.json.Value) = ("taskId", .Str(t.task.id.clone()))
+    let request: helm.request.Request = match action {
+        // Open shows the thread: nothing to ask helmd.
+        .Open => return .None
+        // Starting a blocked task is "Start anyway".
+        .Start => .new("thread.start", [("agentId", .Str(t.task.agent_id.clone())), id, ("force", .Bool(t.phase == "blocked"))])
+        .Accept => .new("task.accept", [id])
+        .Changes => {
+            let text = s.changes_text.trim()
+            if text.is_empty() { return .None }
+            helm.request.Request.new("task.requestChanges", [id, ("text", .Str(text))])
+        }
+        .Done => {
+            // helmd archives its thread (keeping the worktree) and unblocks what waited on it.
+            let params: Vec<(str, std.json.Value)> = [id, ("status", .Str("done"))]
+            let outcome = helm.text.one_line(s.outcome, OUTCOME_MAX)
+            if !outcome.is_empty() { params.push(("outcome", .Str(outcome))) }
+            helm.request.Request.new("task.update", params)
+        }
+        // A done one is active again; a cancelled one that never ran goes back to pending.
+        .Reopen => if t.task.status == "done" { .new("task.reopen", [id]) } else { .new("task.update", [id, ("status", .Str("pending"))]) }
+        // One that runs has its thread stopped and archived by helmd.
+        .Cancel => .new("task.update", [id, ("status", .Str("cancelled"))])
+    }
+    if s.busy.contains(t.task.id) { return .None }
+    s.error = .None
+    if !connected { s.error = .Some((t.task.id.clone(), "not connected to helmd")); return .None }
+    s.busy.insert(t.task.id.clone())
+    .Some(request)
+}
+
+/// The call of `action` answered: what was open for it closes, or stays with the error shown.
+/// Afterwards read the agent's tasks and the status again; a started task's thread opens.
+pub fn Tasks.answered(mut s: Tasks, action: Action, task_id: str, failure: Option<helm.request.Failure>) {
+    s.busy.remove(task_id)
+    if failure is .Some(e) { s.error = .Some((task_id.clone(), e.message.clone())); return }
+    if action is .Done && at(s.done, task_id) { s.close_done() }
+    if action is .Changes && at(s.changes, task_id) { s.close_changes() }
+    if action is .Start | .Done | .Cancel && at(s.sheet, task_id) { s.sheet = .None }
+}
+
+/// The error to show on a task, if its last call failed.
+pub fn Tasks.error_on(s: Tasks, task_id: str) -> Option<str> {
+    if s.error is .Some(e) && e.0 == task_id { .Some(e.1.clone()) } else { .None }
+}
+
+// ---------------------------------------------------------------- one task
+
+/// The number in `helm-34` (tasks sort by it: the order they were made in); the last for an odd id.
+pub fn number(id: str) -> u64 {
+    let parts = id.split("-")
+    std.num.parse_u64(parts[parts.len() - 1]) ?? std.u64.MAX
+}
+
+/// The phase for people: "needs input".
+pub fn phase_label(phase: str) -> str { if phase == "delivered" { "waiting for you to accept" } else { phase.replace("_", " ") } }
+
+/// The ink of a phase's dot and label.
+pub fn phase_tone(phase: str) -> helm.Tone {
+    match phase {
+        "needs_input" | "delivered" => .Warning
+        "failed" => .Danger
+        "reported" | "done" => .Success
+        "running" => .Accent
+        "ready" => .Muted
+        _ => .Faint
+    }
+}
+
+/// Whether a task has a thread to open (it started). A row then opens the thread, else the sheet.
+pub fn started(t: helm.protocol.TaskInfo) -> bool { t.task.status == "active" || t.task.started_at.is_some() || t.thread.is_some() }
+
+/// Whether "Mark done" is offered: an open task (pending ones only in the sheet).
+pub fn can_mark_done(t: helm.protocol.TaskInfo) -> bool { t.task.status is "pending" | "active" }
+
+/// Whether "Reopen" is offered: any done task, or a cancelled one that never ran (helmd refuses to
+/// put one with a thread back to pending; a follow-up task is planned instead).
+pub fn can_reopen(t: helm.protocol.TaskInfo) -> bool { t.task.status == "done" || (t.task.status == "cancelled" && !started(t)) }
+
+/// Over, one way or the other.
+pub fn ended(t: helm.protocol.TaskInfo) -> bool { t.phase is "done" | "cancelled" }
+
+/// The outcome "Mark done" suggests: the first line of the task's thread's last reply, without its
+/// markdown marks.
+pub fn suggested_outcome(last_reply: Option<str>) -> str {
+    let .Some(reply) = last_reply else { return "" }
+    for line in reply.lines() {
+        let at = std.text.skip_bytes(line, 0) { b => std.text.is_ascii_space(b) || b == '#' || b == '*' || b == '-' || b == '>' }
+        if at < line.len() { return helm.text.one_line(line[at..], OUTCOME_SUGGEST_MAX) }
+    }
+    ""
+}
+
+/// What a row says under its title, beside the id chip.
+pub struct RowText {
+    /// "coding", "claude-sonnet-5-5 · thinking low", in this order.
+    pub notes: Vec<str> = []
+    /// Tasks it comes after, as chips behind "after".
+    pub after: Vec<str> = []
+    pub branch: Option<str> = .None
+    /// "3 waiting on it"
+    pub dependents: Option<str> = .None
+    /// The last line: a finished task's outcome; an open one's, what its thread waits for or why it failed.
+    pub line: Option<str> = .None
+}
+
+pub fn row_text(t: helm.protocol.TaskInfo) -> RowText {
+    let out = RowText { after: t.waiting_on.clone() }
+    if t.task.kind is .Some(kind) { out.notes.push(kind.clone()) }
+    if t.task.effort() is .Some(effort) { out.notes.push(effort) }
+    let live: Option<str> = .None
+    if t.thread is .Some(th) {
+        out.branch = th.branch.clone()
+        live = helm.text.said(if th.r#needs.is_some() { th.r#needs.clone() } else { th.error.clone() })
+    }
+    if !t.dependents.is_empty() && !ended(t) { out.dependents = .Some("${t.dependents.len()} waiting on it") }
+    let outcome = helm.text.said(t.task.outcome)
+    let line = if ended(t) { if outcome.is_some() { outcome } else { live } } else { if live.is_some() { live } else { outcome } }
+    if line is .Some(text) { out.line = .Some(helm.text.one_line(text, 200)) }
+    out
+}
+
+/// A task id chip's hover: "board-3 · running · Fix the flake". A chip of a task that is not in the
+/// list opens the sheet, which says so.
+pub fn chip_help(id: str, t: Option<helm.protocol.TaskInfo>) -> str {
+    let .Some(info) = t else { return id.clone() }
+    std.text.join([s.clone() for s in [id.clone(), phase_label(info.phase), info.task.title.clone()] if !s.is_empty()], " · ")
+}
+
+/// What the sheet says around the brief.
+pub struct SheetText {
+    /// The title, cut: a dialog's title does not wrap.
+    pub heading: str
+    /// The whole title, when the heading cut it.
+    pub title: Option<str> = .None
+    /// "board-3 · running · coding · ran on claude-opus-5-5, 12 turns, $1.84 · added by you"
+    pub facts: str
+    /// Task ids behind "Blocked by", "Blocks" and "Part of"; only those it has.
+    pub links: Vec<(str, Vec<str>)> = []
+    /// "Outcome: …", markdown.
+    pub outcome: Option<str> = .None
+    /// Why a blocked task does not start.
+    pub waiting: Option<str> = .None
+}
+
+/// The sheet of a task that is gone.
+pub const SHEET_GONE: str = "This task is not in the list any more."
+
+pub fn sheet_text(t: helm.protocol.TaskInfo) -> SheetText {
+    let task = t.task
+    let facts = [task.id.clone(), phase_label(t.phase)].to_vec()
+    facts.append_move(move row_text(t).notes)
+    if task.run is .Some(run) {
+        let what = if run.model.id.is_empty() { "ran" } else { "ran on ${run.model.id}" }
+        facts.push("$what, ${helm.text.count(run.turns, "turn")}, $$${helm.text.fixed(run.cost_usd, 2)}")
+    }
+    if task.created_by == "user" { facts.push("added by you") }
+    if task.created_by == "migration" { facts.push("from a crew thread before tasks") }
+    let out = SheetText { heading: helm.text.one_line(task.title, SHEET_TITLE_MAX), facts: std.text.join(facts, " · ") }
+    if out.heading != task.title { out.title = .Some(task.title.clone()) }
+    if !task.blocked_by.is_empty() { out.links.push(("Blocked by", task.blocked_by.clone())) }
+    if !t.dependents.is_empty() { out.links.push(("Blocks", t.dependents.clone())) }
+    if task.parent is .Some(parent) { out.links.push(("Part of", [parent.clone()])) }
+    if helm.text.said(task.outcome) is .Some(outcome) { out.outcome = .Some("Outcome: $outcome") }
+    if t.phase == "blocked" { out.waiting = .Some("Waiting on ${std.text.join(t.waiting_on, ", ")}. It becomes ready when they are done.") }
+    out
+}
+
+// ---------------------------------------------------------------- buttons
+
+/// How a button is drawn: the main thing to do, an ordinary one, a quiet one, or one that ends work.
+@derive(Copy, Eq, Show) pub enum Look { Main, Plain, Quiet, Danger }
+
+/// `label` says so while its call is in flight.
+@derive(Eq, Show) pub struct Button { pub action: Action, pub look: Look, pub label: str, pub help: str }
+
+fn button(action: Action, look: Look, label: str, help: str) -> Button { Button { action, look, label: label.clone(), help: help.clone() } }
+
+/// Accept and "Request changes…" for a delivered task: on its row, on its Admiral card and in the
+/// artifact panel.
+pub fn delivery_buttons(busy: bool) -> Vec<Button> {
+    [
+        button(.Accept, .Main, if busy { "Accepting…" } else { "Accept" }, "Accept the work: the task is done and the agent is told")
+        button(.Changes, .Plain, "Request changes…", "Tell the agent what to change; the task goes back to active")
+    ]
+}
+
+/// The buttons on a task's row. All are disabled while `busy` or offline.
+pub fn row_buttons(t: helm.protocol.TaskInfo, busy: bool, form_open: bool) -> Vec<Button> {
+    let (id, out) = (t.task.id.clone(), Vec.new<Button>())
+    if t.phase == "ready" { out.push(button(.Start, .Plain, if busy { "Starting…" } else { "Start" }, "Start $id as a crew thread")) }
+    if t.phase == "delivered" { out.append_move(move delivery_buttons(busy)) }
+    if t.task.status == "active" && !form_open {
+        out.push(button(.Done, if t.phase == "running" { .Quiet } else { .Plain }, "Mark done", "Accept $id as done; the agent is told"))
+    }
+    if can_reopen(t) { out.push(button(.Reopen, .Quiet, if busy { "Reopening…" } else { "Reopen" }, "Put $id back in the plan; the agent is told")) }
+    out
+}
+
+/// The buttons at the foot of the sheet: `Open` and `Cancel` at the left, the rest at the right.
+/// Cancel asks once more (`confirming`) before it cancels.
+pub fn sheet_buttons(t: helm.protocol.TaskInfo, busy: bool, form_open: bool, confirming: bool) -> Vec<Button> {
+    let (id, active, out) = (t.task.id.clone(), t.task.status == "active", Vec.new<Button>())
+    if started(t) { out.push(button(.Open, .Quiet, "Open crew", "")) }
+    if t.task.status is "pending" | "active" {
+        let label = if !confirming { "Cancel task" } else if active { "Cancel $id and stop its crew thread?" } else { "Cancel $id?" }
+        out.push(button(.Cancel, if confirming { .Danger } else { .Quiet }, label, "The captain is told."))
+    }
+    if can_reopen(t) { out.push(button(.Reopen, .Plain, if busy { "Reopening…" } else { "Reopen" }, "Put it back in the plan; the agent is told.")) }
+    if can_mark_done(t) && !form_open {
+        out.push(button(.Done, if active && t.phase != "running" { .Main } else { .Plain }, "Mark done", "Accept it as done; the agent is told."))
+    }
+    if t.task.status == "pending" {
+        out.push(if t.phase == "blocked" {
+            button(.Start, .Plain, if busy { "Starting…" } else { "Start anyway" }, "Start before its blockers are done; the captain is told.")
+        } else {
+            button(.Start, .Main, if busy { "Starting…" } else { "Start" }, "Start it as a crew thread; the captain is told.")
+        })
+    }
+    out
+}
+
+/// The "Mark done" form's placeholder and, over a running task, its warning.
+pub const OUTCOME_PLACEHOLDER: str = "Optional: one line for the done list"
+pub const STILL_RUNNING: str = "It is still running: its thread is stopped and archived (the worktree stays)."
+/// The "Request changes" field's placeholder.
+pub const CHANGES_PLACEHOLDER: str = "What should the agent change?"
+
+/// The button that sends the "Mark done" form.
+pub fn done_button(t: helm.protocol.TaskInfo, busy: bool) -> Button {
+    let running = t.phase == "running"
+    button(
+        .Done, if running { .Danger } else { .Main }
+        if busy { "Marking done…" } else if running { "Stop and mark done" } else { "Mark done" }
+        "Archives its thread, keeps its worktree, unblocks what waits on it. The agent is told."
+    )
+}
+
+// ---------------------------------------------------------------- the section
+
+/// One group of the section: its title with the count, its rows, and "Show all 34" or "Show fewer".
+pub struct Group {
+    pub name: str
+    /// "Ready (3)"
+    pub title: str
+    pub rows: Vec<Row>
+    pub toggle: Option<str> = .None
+}
+
+/// A task with its depth under a `parent` in the same group.
+pub struct Row { pub info: helm.protocol.TaskInfo, pub depth: u64 }
+
+/// "Tasks (3 open)"
+pub fn title(tasks: Vec<helm.protocol.TaskInfo>) -> str { "Tasks (${tasks.count { t => !ended(t) }} open)" }
+
+/// The section of an agent whose list is empty.
+pub const NO_TASKS: str = "No tasks yet. Ask the captain to plan larger work as tasks; they show here before they start."
+
+pub fn groups(tasks: Vec<helm.protocol.TaskInfo>, show_all_done: bool) -> Vec<Group> {
+    let out: Vec<Group> = []
+    for name in GROUPS {
+        let rows = if name == "Done" { newest(tasks) } else { ordered(tasks.filter { t => group_of(t.phase) == name }) }
+        if rows.is_empty() { continue }
+        let g = Group { name: name.clone(), title: "$name (${rows.len()})", rows }
+        if name == "Done" && g.rows.len() > DONE_SHOWN {
+            g.toggle = .Some(if show_all_done { "Show fewer" } else { "Show all ${g.rows.len()}" })
+            if !show_all_done { g.rows.truncate(DONE_SHOWN) }
+        }
+        out.push(g)
+    }
+    out
+}
+
+/// Done tasks, the newest first.
+fn newest(tasks: Vec<helm.protocol.TaskInfo>) -> Vec<Row> {
+    let done = tasks.filter { t => ended(t) }
+    done.sort_by { a, b => std.text.cmp(b.task.ended_at ?? "", a.task.ended_at ?? "").then(number(b.task.id).cmp(number(a.task.id))) }
+    [Row { info: t.clone(), depth: 0 } for t in done]
+}
+
+/// Tasks in the order they were made, each under its parent when that is here too.
+pub fn ordered(move tasks: Vec<helm.protocol.TaskInfo>) -> Vec<Row> {
+    tasks.sort_by { a, b => number(a.task.id).cmp(number(b.task.id)) }
+    let (out, seen): (Vec<Row>, Set<str>) = ([], [])
+    for t in tasks {
+        if t.task.parent is .Some(p) && tasks.any({ x => x.task.id == p }) { continue }
+        place(t, 0, tasks, mut seen, mut out)
+    }
+    // A parent loop (helmd refuses them; belt and braces): the rest at the top level.
+    for t in tasks { place(t, 0, tasks, mut seen, mut out) }
+    out
+}
+
+fn place(t: helm.protocol.TaskInfo, depth: u64, tasks: Vec<helm.protocol.TaskInfo>, mut seen: Set<str>, mut out: Vec<Row>) {
+    if !seen.insert(t.task.id.clone()) { return }
+    out.push(Row { info: t.clone(), depth })
+    for child in tasks { if child.task.parent == .Some(t.task.id.clone()) { place(child, depth + 1, tasks, mut seen, mut out) } }
+}
+
+/// The sidebar's count line: "2 running · 1 to check · 3 ready · 4 blocked" (none without open tasks).
+pub fn counts_line(counts: Map<str, u32>) -> Option<str> {
+    let check: u32 = 0
+    for p in TO_CHECK { check += counts.lookup(p) ?? 0 }
+    let parts: Vec<str> = []
+    for (n, what) in [(counts.lookup("running") ?? 0, "running"), (check, "to check"), (counts.lookup("ready") ?? 0, "ready"), (counts.lookup("blocked") ?? 0, "blocked")] {
+        if n > 0 { parts.push("$n $what") }
+    }
+    if parts.is_empty() { .None } else { .Some(std.text.join(parts, " · ")) }
+}
+
+// ---------------------------------------------------------------- delivered tasks
+
+/// The artifacts a task's thread published (the task shares its thread's id), by id.
+pub fn task_artifacts(all: Vec<helm.protocol.Artifact>, agent_id: str, task_id: str) -> Vec<helm.protocol.Artifact> {
+    let out = all.filter { a => a.agent_id == agent_id && a.versions.any({ v => v.thread_id == task_id }) }
+    out.sort_by { a, b => std.text.cmp(a.id, b.id) }
+    out
+}
+
+pub fn artifact_url(a: helm.protocol.Artifact) -> str { "helm://artifact/${a.agent_id}/${a.id}" }
+
+/// The delivered task an artifact is the work of.
+pub fn Tasks.delivered_by(s: Tasks, a: helm.protocol.Artifact) -> Option<helm.protocol.TaskInfo> {
+    s.of(a.agent_id).find { t => t.phase == "delivered" && a.versions.any({ v => v.thread_id == t.task.id }) }
+}
+
+/// Whether the user was asked about a delivered task elsewhere, so it has no row of its own: helmd
+/// marked the task (`coveredByNeedsYou`, kept after the item resolved and across restarts), or a
+/// needs-you item of the agent asks about it now: one on the same thread, or one linking to an
+/// artifact the task published (a design doc's open-decisions item). Parked and
+/// answered-but-unresolved items count: the user has been asked, or has answered and the agent is
+/// acting.
+pub fn covered(t: helm.protocol.TaskInfo, items: Vec<helm.protocol.DigestItem>, artifacts: Vec<helm.protocol.Artifact>) -> bool {
+    if t.task.covered_by_needs_you { return true }
+    let id = t.task.id
+    let links = [artifact_url(a) for a in task_artifacts(artifacts, t.task.agent_id, id)]
+    items.any { i =>
+        asks(i) && (i.thread_id == .Some(id.clone()) || i.source is .Some(src) && src.thread_id == id || i.link is .Some(l) && links.contains(bare(l)))
+    }
+}
+
+/// An item with a command asks until the command runs or is declined (as `needs::listed`).
+fn asks(i: helm.protocol.DigestItem) -> bool { if i.command is .Some(c) { c.declined is .None && c.run is .None } else { true } }
+
+fn bare(link: str) -> str { link.split("?")[0].split("#")[0].clone() }
+
+/// A delivered task with the agent that delivered it.
+pub struct Delivered { pub agent_id: str, pub agent_name: str, pub info: helm.protocol.TaskInfo }
+
+/// The delivered tasks of every live agent that wait for the user, oldest first: rows of the tray,
+/// like needs-you items.
+pub fn Tasks.delivered(s: Tasks, agents: Vec<helm.protocol.AgentDigest>, artifacts: Vec<helm.protocol.Artifact>) -> Vec<Delivered> {
+    let out: Vec<Delivered> = []
+    for a in agents {
+        if a.state == "archived" || (a.task_counts.lookup("delivered") ?? 0) == 0 { continue }
+        for t in s.of(a.agent_id) {
+            if t.phase != "delivered" || covered(t, a.digest.needs_you, artifacts) { continue }
+            out.push(Delivered { agent_id: a.agent_id.clone(), agent_name: a.name.clone(), info: t.clone() })
+        }
+    }
+    out.sort_by { x, y => std.text.cmp(x.info.task.updated_at, y.info.task.updated_at) }
+    out
+}
+
+/// How many delivered tasks of an agent get their own row (`delivered`): the digest's raw count
+/// while its tasks are not loaded yet.
+pub fn Tasks.delivered_shown(s: Tasks, a: helm.protocol.AgentDigest, artifacts: Vec<helm.protocol.Artifact>) -> u64 {
+    let counted = (a.task_counts.lookup("delivered") ?? 0).to_u64()
+    if counted == 0 || !s.by_agent.contains(a.agent_id) { return counted }
+    s.of(a.agent_id).count { t => t.phase == "delivered" && !covered(t, a.digest.needs_you, artifacts) }
+}

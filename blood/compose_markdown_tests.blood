@@ -1,0 +1,77 @@
+namespace helm.compose_markdown_tests
+
+/// The texts with `look` in `src`.
+fn all(src: str, look: helm.compose_markdown.Look) -> Vec<str> {
+    [src[r.start..r.end].clone() for r in helm.compose_markdown.style(src).runs if r.look == look]
+}
+
+/// Presses Enter with the caret at `|`.
+fn press(marked: str) -> bool {
+    helm.compose_markdown.enter_adds_line(marked.replace("|", ""), marked.find("|") ?? 0)
+}
+
+test "inline looks keep their markers" {
+    let src = "a **b** *c* _d_ ~~e~~ `f` ``g`h``"
+    assert all(src, .Bold) == ["**b**"]
+    assert all(src, .Italic) == ["*c*", "_d_"]
+    assert all(src, .Strike) == ["~~e~~"]
+    assert all(src, .Code) == ["`f`", "``g`h``"]
+    assert all(src, .Marker) == ["**", "**", "*", "*", "_", "_", "~~", "~~", "`", "`", "``", "``"]
+    assert all("***x***", .Bold) == ["**x**"] && all("***x***", .Italic) == ["***x***"]
+}
+
+test "unfinished markers and plain text stay plain" {
+    for src in ["", "hello @board /to x", "**bold", "a `tick", "2 * 3 * 4", "snake_case_name", "~", "text\n-"] {
+        assert helm.compose_markdown.style(src).runs.is_empty()
+    }
+}
+
+test "headings, quotes, lists and links" {
+    assert all("## Title\ntext", .Heading) == ["## Title"]
+    assert all("## Title", .Marker) == ["##"]
+    assert all("> a\n> b", .Marker) == ["> ", "> "]
+    assert all("- a\n- [ ] b\n1. c", .Marker) == ["-", "-", "[ ]", "1."]
+    let link = "see [the **docs**](https://x.dev) now"
+    assert all(link, .Link) == ["the **docs**"]
+    assert all(link, .Marker).contains("](https://x.dev)")
+    assert all("[](x)", .Marker) == ["[", "](x)"]
+    assert all("<https://x.dev> or https://y.dev", .Link) == ["https://x.dev", "https://y.dev"]
+    assert all("| a |\n|---|\n| **b** |", .Bold) == ["**b**"]
+    assert all("&amp; \\* **a**", .Bold) == ["**a**"]
+}
+
+test "a fence works closed and open" {
+    let closed = "hi\n```rust\nlet **a** = `b`;\n```\nbye **now**"
+    assert all(closed, .Block) == ["```rust\nlet **a** = `b`;\n```"]
+    assert all(closed, .Marker) == ["```rust", "```", "**", "**"]
+    // Ticks in a fence are code, not markdown.
+    assert all(closed, .Code).is_empty()
+    assert all(closed, .Bold) == ["**now**"]
+    // An open one runs to the end and has only its opening line.
+    for open in ["```", "```rust", "```\n", "```\na `b` **c**\n\n", "~~~\n```\n", "````\n```\nx"] {
+        assert all(open, .Block) == [open.clone()]
+        assert all(open, .Marker).len() == 1
+    }
+}
+
+test "ranges are on character boundaries" {
+    let src = "é **ü** `日本`\n> ñ\n\n```\n🎉\n"
+    assert all(src, .Bold) == ["**ü**"]
+    assert all(src, .Code) == ["`日本`"]
+    assert all(src, .Block) == ["```\n🎉\n"]
+}
+
+test "any prefix or cut of a draft styles without a trap" {
+    let src = "# H\n> **q** `c`\n> ```\n> x\n\n- [ ] *a* [l](u) <https://x.dev>\n  ```js\n  y\n  ```\n~~s~~ ![i](j) [![k](l)](m)\r\n```\r\nz\r\n```\r\n"
+    for a in 0..src.len() {
+        for b in a..=src.len() {
+            let cut = src[a..b].clone()
+            for r in helm.compose_markdown.style(cut).runs { assert cut[r.start..r.end].len() > 0 }
+        }
+    }
+}
+
+test "Enter adds a line only inside a fence" {
+    for inside in ["```rust|", "```\na|", "```\na\n|", "```\na|\n```"] { assert press(inside) }
+    for outside in ["```\na\n```|", "|```\na\n```", "```\na\n```\nb|", "run `x`|"] { assert !press(outside) }
+}

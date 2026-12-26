@@ -1,0 +1,540 @@
+/// Live decisions in a markdown artifact (docs/DESIGN.md "Artifacts", Decisions).
+///
+/// helmd parses the version's `::decision{#id}` blocks at publish and keeps them, with their
+/// byte ranges, on the version. The panel cuts the document at those ranges: the text between
+/// them draws as markdown (selectable, commentable, searchable, each part keyed `s<n>` under
+/// the document so a selection maps back to source bytes), each block as a card with its
+/// question, its options (radio rows for `choose`, checkboxes for `multi`, a field for `text`),
+/// the author's recommendation, the user's note and where the answer is: open, draft, sent,
+/// changed, stale (the latest version no longer fits it) or settled (the author wrote the
+/// answer down). A pick saves a draft at once (`artifact.decide`); drafts go with the comments'
+/// Send, in one message. Older versions show their cards read-only.
+///
+/// "Ask" on a card asks the author about the decision before answering it: a question like those on
+/// a passage, sent alone, with its answers and follow-ups drawn in the card.
+///
+/// "Cancel plan" (here, in the panel's bar, and on the doc's needs-you item in Orchestrator) asks for
+/// a confirmation and an optional reason, then `artifact.cancelDecisions`: the open cards read
+/// "Plan cancelled" and take no answers until "Reopen plan" (`artifact.reopenDecisions`) or a new
+/// version with open decisions.
+///
+/// Ported from `app/src/decide.rs`. Still there: drawing what [Card], [PlanBar], [ListRow] and
+/// [CancelPlan] say, and opening the question field of "Ask", which is `annotate.rs`'s composer.
+namespace helm.decide
+
+/// The document a panel shows.
+pub struct Doc {
+    pub agent_id: str
+    pub id: str
+    pub version: u32
+    /// Whether that is the latest version: an older one takes no answers.
+    pub latest: bool = true
+    pub blocks: Vec<helm.protocol.DecisionBlock> = []
+}
+
+pub fn Doc.block(d: Doc, id: str) -> Option<helm.protocol.DecisionBlock> { d.blocks.find { b => b.id == id } }
+
+/// The artifact id of a doc's decisions needs-you item (`artifact:<id>`, helmd's).
+pub fn item_artifact(item_id: str) -> Option<str> {
+    if item_id.starts_with("artifact:") && item_id.len() > 9 { .Some(item_id[9..item_id.len()].clone()) } else { .None }
+}
+
+/// The document's title in a decisions item's text ("Guest booking: 2 of 9 decisions open").
+pub fn item_title(text: str) -> str {
+    let parts = text.rsplit_once(": ") catch { NotFound { .. } => return text.clone() }
+    if parts.after.ends_with(" open") { parts.before.clone() } else { text.clone() }
+}
+
+// ---------------------------------------------------------------- cutting the document
+
+/// One part of the shown document: text (drawn as markdown) or a block (drawn as a card).
+@derive(Copy, Eq, Show) pub struct Segment {
+    pub range: md.Span
+    /// Index into the version's blocks; none for text.
+    pub block: Option<u64>
+}
+
+/// The parts of the first `len` bytes of a document, cut at `blocks` (in document order); blocks
+/// past the shown part are left out, and so are text parts with nothing but blank lines.
+pub fn segments(src: str, len: u64, blocks: Vec<helm.protocol.DecisionBlock>) -> Vec<Segment> {
+    let out: Vec<Segment> = []
+    let at: u64 = 0
+    for i in 0..blocks.len() {
+        let (start, end) = (blocks[i].start, blocks[i].end)
+        if start < at || end > len || start >= end || !src.is_char_boundary(start) || !src.is_char_boundary(end) { continue }
+        text_segment(src, at, start, mut out)
+        out.push(Segment { range: md.Span { start, end }, block: .Some(i) })
+        at = end
+    }
+    text_segment(src, at, len, mut out)
+    out
+}
+
+priv fn text_segment(src: str, start: u64, end: u64, mut out: Vec<Segment>) {
+    if !src[start..end].trim_view().is_empty() { out.push(Segment { range: md.Span { start, end }, block: .None }) }
+}
+
+/// `src` with the blocks' bytes blanked (spaces, newlines kept), so find matches only what is
+/// drawn as text and its offsets stay the source's.
+pub fn masked(src: str, segments: Vec<Segment>) -> str {
+    let (out, at) = ("", 0u64)
+    for s in segments {
+        if s.block is .None { continue }
+        out.push(src[at..s.range.start])
+        for i in s.range.start..s.range.end { out.push(if src.byte(i) == '\n' { "\n" } else { " " }) }
+        at = s.range.end
+    }
+    out.push(src[at..src.len()])
+    out
+}
+
+/// The parts of a highlight's `places` in the document that fall in `r`, clipped and moved to its own offsets.
+pub fn shifted(places: Vec<md.Span>, r: md.Span) -> Vec<md.Span> {
+    let out: Vec<md.Span> = []
+    for p in places {
+        if p.start < r.end && p.end > r.start {
+            out.push(md.Span { start: std.num.max(p.start, r.start) - r.start, end: std.num.min(p.end, r.end) - r.start })
+        }
+    }
+    out
+}
+
+/// The segment key under the document (`s3`).
+pub fn segment_key(i: u64) -> str { "s$i" }
+
+/// A selection path under the document that starts in a text segment (`s3/b0/#0`): the
+/// segment and the path under it.
+pub fn split_segment(path: str) -> Option<(u64, str)> {
+    if !path.starts_with("s") { return .None }
+    let parts = path[1..path.len()].split_once("/") catch { NotFound { .. } => return .None }
+    let n = std.num.parse_u64(parts.before) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    .Some((n, parts.after.clone()))
+}
+
+/// Where block `b`'s question is in the document: what a question on the card quotes, beside the
+/// question as plain text.
+pub fn question_place(src: str, b: helm.protocol.DecisionBlock) -> Option<md.Span> {
+    let block = src.get_view(b.start, b.end)?
+    let (start, len) = (0u64, block.skip_bytes(0, { c => c != '\n' }))
+    if !b.question.is_empty() && (try block.find(b.question)).ok() is .Some(at) { start = at; len = b.question.len() }
+    if block.is_empty() { .None } else { .Some(md.Span { start: b.start + start, end: b.start + start + len }) }
+}
+
+/// Whether comment `c` was made on a decision of the version shown and draws in that card: drafts, and
+/// questions with their answers. The rest are in the margin or under "Earlier", like any comment.
+pub fn in_card(doc: Doc, c: helm.protocol.ArtifactComment) -> bool {
+    let .Some(id) = c.decision else { return false }
+    c.version == doc.version && (c.sent_at is .None || c.is_question()) && doc.block(id).is_some()
+}
+
+// ---------------------------------------------------------------- card state
+
+/// Where a block's answer is, as its card says.
+@derive(Copy, Eq, Show) pub enum CardState {
+    /// Nothing answered yet.
+    Open
+    /// Answered, not sent.
+    Draft
+    /// Sent, then changed: the change is a draft.
+    Changed
+    Sent
+    /// Answered on an earlier version that no longer fits: confirm again.
+    Stale
+    /// The author wrote the answer down.
+    Settled
+    /// The user cancelled the plan before answering.
+    Cancelled
+}
+
+pub fn CardState.label(s: CardState) -> str {
+    match s {
+        .Open => "Open"
+        .Draft => "Draft"
+        .Changed => "Changed"
+        .Sent => "Sent"
+        .Stale => "Confirm again"
+        .Settled => "Settled"
+        .Cancelled => "Plan cancelled"
+    }
+}
+
+/// Whether there is an answer that is not sent yet.
+pub fn CardState.unsent(s: CardState) -> bool { s is .Draft | .Changed }
+
+/// A card's state once the plan is cancelled: what was not sent or settled reads cancelled.
+pub fn with_cancel(state: CardState, cancelled: bool) -> CardState { if cancelled && !(state is .Sent | .Settled) { .Cancelled } else { state } }
+
+priv fn is_option(b: helm.protocol.DecisionBlock, key: str) -> bool { b.options.any { o => o.key == key } }
+
+/// Whether `a` answers `b` as it is (a known type, picks that are its options).
+pub fn fits(b: helm.protocol.DecisionBlock, a: helm.protocol.DecisionAnswer) -> bool {
+    match b.kind {
+        "text" => a.picks.is_empty()
+        "choose" => a.picks.len() <= 1 && a.picks.all { k => is_option(b, k) }
+        _ => a.picks.all { k => is_option(b, k) }
+    }
+}
+
+/// The state of block `b`'s card with answer `a`; `latest` when the shown version is the latest
+/// (helmd's `stale` is against the latest; an older version checks the answer itself).
+pub fn card_state(b: helm.protocol.DecisionBlock, a: Option<helm.protocol.DecisionAnswer>, latest: bool) -> CardState {
+    if !b.settled.is_empty() { return .Settled }
+    let .Some(answer) = a else { return .Open }
+    if latest && answer.stale || !fits(b, answer) { return if latest { .Stale } else { .Open } }
+    if answer.state != "draft" { .Sent } else if answer.previous.is_some() { .Changed } else { .Draft }
+}
+
+/// The picks after pressing option `key`: `choose` takes it, `multi` toggles it. Picks that are
+/// no longer options (a stale answer) fall away; the rest are in the order the options are listed.
+pub fn picked(b: helm.protocol.DecisionBlock, current: Vec<str>, key: str) -> Vec<str> {
+    if b.kind == "choose" { return [key.clone()] }
+    [o.key.clone() for o in b.options if current.contains(o.key) != (o.key == key)]
+}
+
+/// "1 of 2 decisions open".
+pub fn open_text(open: u64, total: u64) -> str { "$open of ${helm.text.count(total, "decision")} open" }
+
+// ---------------------------------------------------------------- the answers
+
+/// The panel's decisions: the user's answers and what they are doing with them.
+pub struct Decisions {
+    /// One per block id (`artifact.decisions`), `stale` against the latest version.
+    pub answers: Vec<helm.protocol.DecisionAnswer> = []
+    /// Ids of the latest version's open blocks.
+    pub open: Vec<str> = []
+    /// How many blocks the latest version has.
+    pub total: u64 = 0
+    pub loaded: bool = false
+    /// The note (or `text` answer) being written.
+    pub editing: Option<Note> = .None
+    pub error: Option<str> = .None
+    /// The user cancelled the latest version's decisions.
+    pub cancelled: Option<helm.protocol.DecisionsCancelled> = .None
+    /// "Reopen plan" in flight.
+    pub reopening: bool = false
+    /// The decision list under "N of M decisions open" is showing.
+    pub list_open: bool = false
+    /// The decision the list last jumped to: its card keeps the focus border until another
+    /// jump or a pick.
+    pub jumped: Option<str> = .None
+}
+
+@derive(Eq, Show) pub struct Note { pub block_id: str, pub text: str }
+
+pub fn Decisions.answer(d: Decisions, block_id: str) -> Option<helm.protocol.DecisionAnswer> { d.answers.find { a => a.block_id == block_id } }
+
+/// Drafts that go with the next Send (a stale one waits to be confirmed).
+pub fn Decisions.drafts(d: Decisions) -> u64 { d.answers.count { a => a.state == "draft" && !a.stale } }
+
+priv fn Decisions.upsert(mut d: Decisions, move a: helm.protocol.DecisionAnswer) {
+    if (d.answers.find_index { x => x.block_id == a.block_id }) is .Some(i) { d.answers[i] = a } else { d.answers.push(a) }
+}
+
+@derive(std.Json) struct Ref { @std.Json(rename_all: "camelCase") agent_id: str, id: str }
+
+/// Reads the answers: once a version with blocks is in the panel, and again after every change
+/// (here, or an `artifact.decision` event from another window); the open count is helmd's.
+pub fn load(doc: Doc) -> helm.request.Request { helm.call.of("artifact.decisions", Ref { agent_id: doc.agent_id.clone(), id: doc.id.clone() }) }
+
+pub fn Decisions.loaded(mut d: Decisions, move r: helm.protocol.ArtifactDecisionsResult) {
+    d.total = r.blocks.len()
+    d.answers = r.answers
+    d.open = r.open
+    d.cancelled = r.cancelled
+    if d.cancelled.is_some() { d.editing = .None }
+    d.loaded = true
+}
+
+@derive(std.Json) struct DecideParams {
+    @std.Json(rename_all: "camelCase") agent_id: str
+    id: str
+    version: u32
+    block_id: str
+    picks: Vec<str>
+    @std.Json(omit_empty: true) text: Option<str> = .None
+    @std.Json(omit_empty: true) clear: Option<bool> = .None
+}
+
+/// Saves block `block_id`'s answer as a draft. The card shows it at once; then load again, also
+/// after a refusal.
+pub fn Decisions.decide(mut d: Decisions, doc: Doc, block_id: str, picks: Vec<str>, text: Option<str>, now: i64) -> helm.request.Request {
+    let previous: Option<helm.protocol.DecisionPrevious> = .None
+    if d.answer(block_id) is .Some(old) {
+        previous = if old.state == "sent" { .Some(helm.protocol.DecisionPrevious { picks: old.picks.clone(), text: old.text.clone() }) } else { old.previous.clone() }
+    }
+    d.upsert(helm.protocol.DecisionAnswer {
+        block_id: block_id.clone(), version: doc.version, picks: picks.clone(), text: text.clone()
+        state: "draft", answered_at: helm.time.format_iso_ms(now), previous
+    })
+    d.error = .None
+    d.jumped = .None
+    params(doc, block_id, picks, text, .None)
+}
+
+/// "Clear" or "Undo change": takes the draft back. helmd answers with what is left (`decided`).
+pub fn Decisions.clear(mut d: Decisions, doc: Doc, block_id: str) -> helm.request.Request {
+    d.error = .None
+    params(doc, block_id, [], .None, .Some(true))
+}
+
+priv fn params(doc: Doc, block_id: str, picks: Vec<str>, text: Option<str>, clear: Option<bool>) -> helm.request.Request {
+    helm.call.of("artifact.decide", DecideParams {
+        agent_id: doc.agent_id.clone(), id: doc.id.clone(), version: doc.version, block_id: block_id.clone(), picks: picks.clone(), text: text.clone(), clear
+    })
+}
+
+/// helmd's word on block `block_id`'s answer.
+pub fn Decisions.decided(mut d: Decisions, block_id: str, move r: helm.protocol.ArtifactDecideResult) {
+    if move r.answer is .Some(a) { d.upsert(a) } else { d.answers.retain { a => a.block_id != block_id } }
+}
+
+/// helmd sent drafts with the comments: they show as sent.
+pub fn Decisions.sent(mut d: Decisions, move sent: Vec<helm.protocol.DecisionAnswer>) { for a in move sent { d.upsert(a) } }
+
+/// An option row pressed.
+pub fn Decisions.pick(mut d: Decisions, doc: Doc, block_id: str, key: str, now: i64) -> Option<helm.request.Request> {
+    let b = doc.block(block_id)?
+    let a = d.answer(block_id) ?? helm.protocol.DecisionAnswer {}
+    let picks = picked(b, a.picks, key)
+    if b.kind == "choose" && a.picks == picks && !a.stale { return .None }
+    .Some(d.decide(doc, block_id, picks, a.text, now))
+}
+
+/// "Add note" / "Answer": opens the block's field, prefilled.
+pub fn Decisions.note_start(mut d: Decisions, doc: Doc, block_id: str) {
+    let text: Option<str> = .None
+    if doc.block(block_id) is .Some(b) { text = b.r#default.clone() }
+    if d.answer(block_id) is .Some(a) && a.text.is_some() { text = a.text.clone() }
+    d.editing = .Some(Note { block_id: block_id.clone(), text: text ?? "" })
+}
+
+/// Closes the field and saves it: the note (or the `text` answer) with the block's picks.
+pub fn Decisions.note_save(mut d: Decisions, doc: Doc, now: i64) -> Option<helm.request.Request> {
+    let note = d.editing.take()?
+    let text = note.text.trim()
+    let is_text = doc.block(note.block_id) is .Some(b) && b.kind == "text"
+    let picks: Vec<str> = []
+    if !is_text && d.answer(note.block_id) is .Some(a) && !a.stale { picks = a.picks.clone() }
+    if text.is_empty() && picks.is_empty() { return .None }
+    .Some(d.decide(doc, note.block_id, picks, if text.is_empty() { .None } else { .Some(text) }, now))
+}
+
+/// Why "Ask" does nothing while another comment is being written.
+pub const FINISH_FIRST: str = "Finish or cancel the comment you are writing first."
+
+// ---------------------------------------------------------------- cancelling the plan
+
+/// The "Cancel plan" confirmation: which document, and the user's reason.
+pub struct CancelPlan {
+    pub agent_id: str
+    pub id: str
+    pub title: str
+    /// The version shown in the panel; none from the needs-you item (helmd takes the latest).
+    pub version: Option<u32> = .None
+    pub reason: str = ""
+    pub sending: bool = false
+    pub error: Option<str> = .None
+}
+
+pub fn CancelPlan.heading(c: CancelPlan) -> str { if c.title.is_empty() { "Cancel this plan?" } else { helm.text.one_line("Cancel the plan in “${c.title}”?", 60) } }
+
+pub const CANCEL_TEXT: str = "Its open decisions are cancelled and their unsent picks discarded. The agent that published it is told once not to act on them. You can reopen the plan from the document."
+
+@derive(std.Json) struct CancelParams {
+    @std.Json(rename_all: "camelCase") agent_id: str
+    id: str
+    @std.Json(omit_empty: true) version: Option<u32>
+    @std.Json(omit_empty: true) reason: Option<str>
+}
+
+/// Confirmed. None while the last one is on its way.
+pub fn CancelPlan.send(mut c: CancelPlan) -> Option<helm.request.Request> {
+    if c.sending { return .None }
+    c.sending = true
+    c.error = .None
+    let reason = c.reason.trim()
+    .Some(helm.call.of("artifact.cancelDecisions", CancelParams {
+        agent_id: c.agent_id.clone(), id: c.id.clone(), version: c.version, reason: if reason.is_empty() { .None } else { .Some(reason) }
+    }))
+}
+
+/// The plan is cancelled: drafts never sent are gone and nothing is open.
+pub fn Decisions.plan_cancelled(mut d: Decisions, move r: helm.protocol.ArtifactCancelDecisionsResult) {
+    d.cancelled = .Some(r.cancelled)
+    d.editing = .None
+    d.answers.retain { a => a.state != "draft" || a.previous.is_some() }
+    d.open.clear()
+}
+
+/// "Reopen plan": undoes the cancel. None while the last one is on its way.
+pub fn Decisions.reopen(mut d: Decisions, doc: Doc) -> Option<helm.request.Request> {
+    if d.reopening || !doc.latest { return .None }
+    d.reopening = true
+    d.error = .None
+    .Some(helm.call.of("artifact.reopenDecisions", Ref { agent_id: doc.agent_id.clone(), id: doc.id.clone() }))
+}
+
+/// The answer to `reopen`: an error, or none when the plan is open again.
+pub fn Decisions.reopened(mut d: Decisions, error: Option<str>) {
+    d.reopening = false
+    if error.is_some() { d.error = error.clone() } else { d.cancelled = .None }
+}
+
+// ---------------------------------------------------------------- what is drawn
+
+@derive(Eq, Show) pub struct Action { pub label: str, pub help: str = "", pub enabled: bool = true }
+
+/// The plan part of the panel's bar: "N of M open" and "Cancel plan", or "Plan cancelled" and
+/// "Reopen plan" (latest version only; an older one shows the count alone).
+@derive(Eq, Show) pub struct PlanBar {
+    pub label: str
+    pub help: str
+    /// The label opens the decision list.
+    pub lists: bool
+    pub action: Option<Action>
+}
+
+pub fn plan_bar(d: Decisions, doc: Doc, connected: bool) -> PlanBar {
+    if d.cancelled is .Some(c) && doc.latest {
+        let reason = helm.plain(c.reason ?? "")
+        return PlanBar {
+            label: "Plan cancelled", help: if reason.is_empty() { "" } else { "Your reason: $reason" }, lists: false
+            action: .Some(Action { label: if d.reopening { "Reopening…" } else { "Reopen plan" }, help: "Open the decisions again; the captain is told", enabled: connected && !d.reopening })
+        }
+    }
+    let cancel = Action { label: "Cancel plan", help: "Drop the open decisions and tell the captain not to act on them", enabled: connected }
+    PlanBar {
+        label: open_text(d.open.len(), d.total), help: "Show all the decisions; press one to jump to it", lists: true
+        action: if doc.latest && !d.open.is_empty() { .Some(cancel) } else { .None }
+    }
+}
+
+/// A row of the popover under "N of M decisions open": pressing it jumps to the decision's card.
+@derive(Eq, Show) pub struct ListRow {
+    pub id: str
+    pub question: str
+    /// The nearest heading above it.
+    pub heading: str
+    /// Open, Optional, the picked options' labels, or the state.
+    pub state: str
+}
+
+pub fn list_rows(d: Decisions, doc: Doc, src: str) -> Vec<ListRow> {
+    [ListRow { id: b.id.clone(), question: helm.text.one_line(helm.plain(b.question), 140), heading: heading_before(src, b.start), state: list_state(d, doc, b) } for b in doc.blocks]
+}
+
+/// A row pressed: the list closes and the decision's card is scrolled to and marked.
+pub fn Decisions.jump(mut d: Decisions, id: str) {
+    d.list_open = false
+    d.jumped = .Some(id.clone())
+}
+
+priv fn heading_before(src: str, at: u64) -> str {
+    let out = ""
+    md.parse_events(src[0..src.floor_char_boundary(std.num.min(at, src.len()))], .Gfm) { batch, _ =>
+        for i in 0..batch.events.len() {
+            if batch.events[i] is .Heading { .. } { out = helm.plain(src[batch.sources[i].start..batch.sources[i].end]) }
+        }
+    }
+    out
+}
+
+priv fn labels(b: helm.protocol.DecisionBlock, picks: Vec<str>) -> str {
+    std.text.join([if (b.options.find { o => o.key == k }) is .Some(o) { o.label.clone() } else { k.clone() } for k in picks], ", ")
+}
+
+/// An answer in words: the labels of its picks (the key of one that is no option any more), else its text.
+priv fn in_words(b: helm.protocol.DecisionBlock, picks: Vec<str>, text: Option<str>) -> str {
+    if text is .Some(t) && picks.is_empty() { t.clone() } else { labels(b, picks) }
+}
+
+priv fn list_state(d: Decisions, doc: Doc, b: helm.protocol.DecisionBlock) -> str {
+    let a = d.answer(b.id)
+    let state = with_cancel(card_state(b, a, doc.latest), doc.latest && d.cancelled.is_some())
+    if state == .Settled { return labels(b, b.settled) }
+    if state == .Open && b.optional { return "Optional" }
+    if !(state is .Draft | .Changed | .Sent) { return state.label() }
+    let picks = labels(b, if a is .Some(answer) { answer.picks.clone() } else { [] })
+    if picks.is_empty() { "Answered" } else { picks }
+}
+
+@derive(Eq, Show) pub struct OptionRow {
+    pub key: str
+    pub label: str
+    pub why: str
+    /// Carries a "Recommended" badge.
+    pub recommended: bool
+    pub on: bool
+}
+
+/// Block's card in the document.
+@derive(Eq, Show) pub struct Card {
+    pub state: CardState
+    /// Its options may be pressed and its note written.
+    pub can: bool
+    /// Outlined as the one to look at: open on the latest version, or jumped to.
+    pub marked: bool
+    pub optional: bool
+    /// Markdown.
+    pub question: str
+    /// "The options changed since you answered (x). Pick again."
+    pub warning: str
+    /// Checkboxes, not radio rows.
+    pub multi: bool
+    pub options: Vec<OptionRow>
+    /// The field being written, and its label and placeholder.
+    pub field: Option<(str, str, str)>
+    /// The text answer, "Note: …", or "Suggested: …".
+    pub note: str
+    /// The last line: "Sent Nov 24", "Was: x", why it takes no answer.
+    pub said: str
+    /// "Add note", "Edit answer", …: none when it takes none.
+    pub write: Option<str>
+    /// "Clear" or "Undo change", while there is a draft.
+    pub undo: Option<str>
+}
+
+/// The hover of "Ask", which every card has while no question on it is being written.
+pub const ASK_HELP: str = "Ask the author; your picks stay as they are"
+
+pub fn card(d: Decisions, doc: Doc, b: helm.protocol.DecisionBlock, connected: bool) -> Card {
+    let answer = d.answer(b.id)
+    let cancelled = doc.latest && d.cancelled.is_some()
+    let state = with_cancel(card_state(b, answer, doc.latest), cancelled)
+    let can = doc.latest && state != .Settled && !cancelled && connected
+    let a = answer ?? helm.protocol.DecisionAnswer {}
+    let is_text = b.kind == "text"
+    // What the card shows as chosen and written: the author's, else the answer when it fits.
+    let (chosen, written): (Vec<str>, str) = if state == .Settled { (b.settled.clone(), if is_text { b.settled[0].clone() } else { "" }) }
+        else if fits(b, a) { (a.picks.clone(), (a.text ?? "").clone()) }
+        else { ([], "") }
+    let writing: Option<(str, str, str)> = .None
+    if d.editing is .Some(note) && note.block_id == b.id {
+        writing = .Some(if is_text { (note.text.clone(), "Answer", "Your answer (⌘↩ to save)") } else { (note.text.clone(), "Note", "A note for the author (⌘↩ to save)") })
+    }
+    Card {
+        state, can, optional: b.optional, question: b.question.clone(), multi: b.kind == "multi"
+        marked: doc.latest && state is .Open | .Stale || d.jumped == .Some(b.id.clone())
+        warning: if state == .Stale { "The options changed since you answered (${in_words(b, a.picks, a.text)}). Pick again." } else { "" }
+        options: [OptionRow { key: o.key.clone(), label: o.label.clone(), why: helm.plain(o.why ?? ""), recommended: o.recommended, on: chosen.contains(o.key) } for o in b.options]
+        note: if writing.is_some() { "" } else if !written.is_empty() { if is_text { written } else { "Note: $written" } }
+            else if is_text && b.r#default is .Some(suggested) { "Suggested: $suggested" } else { "" }
+        said: if doc.latest { said(d, b, a, state) } else { "An older version: answer on the latest" }
+        write: if !can || writing.is_some() { .None } else { .Some(match (is_text, (a.text ?? "").is_empty()) { (true, true) => "Answer", (true, false) => "Edit answer", (false, true) => "Add note", (false, false) => "Edit note" }) }
+        undo: if !can || writing.is_some() { .None } else { match state { .Changed => .Some("Undo change"), .Draft => .Some("Clear"), _ => .None } }
+        field: writing
+    }
+}
+
+priv fn said(d: Decisions, b: helm.protocol.DecisionBlock, a: helm.protocol.DecisionAnswer, state: CardState) -> str {
+    match state {
+        .Sent => if a.sent_at is .Some(at) { "Sent ${helm.time.month_day(at) ?? ""}" } else { "" }
+        .Changed => if a.previous is .Some(p) { "Was: ${in_words(b, p.picks, p.text)}" } else { "" }
+        .Settled => "Decided in the document"
+        .Cancelled => {
+            let reason = if d.cancelled is .Some(c) { helm.plain(c.reason ?? "") } else { "" }
+            if reason.is_empty() { "You cancelled the plan" } else { "You cancelled the plan: $reason" }
+        }
+        _ => ""
+    }
+}

@@ -32,9 +32,12 @@ fn host(s: helm.host.Spec) -> bool needs { helm.host.Machine, std.os.Libc, pty.P
     served.is_some()
 }
 
-/// Waits for the host of the run in `dir`.
+/// Waits for the host of the run in `dir`; not for ever, as one that failed never listens.
 fn listening(dir: str) needs { std.sys.Fs, std.sys.Clock } {
-    while !(std.sys.Fs.exists(helm.host.socket_path(dir)) ?? false) { std.sys.Clock.sleep(std.time.millis(5)) }
+    for _i in 0..2000 {
+        if std.sys.Fs.exists(helm.host.socket_path(dir)) ?? false { return }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
 }
 
 fn file(dir: str, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$dir/$name") ?? "" }
@@ -162,5 +165,20 @@ test "a command that can't start, and hosts that aren't there" {
             assert r.get("c") is .None
         }
         assert file(dir.path(), "exit") == "127\n"
+    }
+}
+
+test "a host listens whatever the length of its run's folder" {
+    provide { std.sys.Host, std.os.Libc } {
+        let base = std.r#test.TempDir.with_prefix("h")?
+        defer std.r#test.TempDir.close_quiet(move base)
+        for n in base.path().len() + 2..helm.unix_socket.MAX_BYTES + 3 {
+            let dir = "${base.path()}/${std.text.repeat("d", n - base.path().len() - 1)}"
+            std.sys.Fs.make_dir_all(dir)?
+            let sock = helm.host.socket_path(dir)
+            helm.unix_socket.ensure_dir(sock)?
+            std.sys.Net.close_quiet(std.sys.Unix.listen_with_mode(sock, 8, 0o600)?)
+            std.sys.Fs.remove(sock)?
+        }
     }
 }

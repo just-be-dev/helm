@@ -1,0 +1,39 @@
+namespace helm.review.prose_tests
+
+fn resolved(names: Vec<str>) -> Map<str, helm.protocol.ReviewSymbolRef> {
+    let out: Map<str, helm.protocol.ReviewSymbolRef> = Map.new()
+    for n in names { out.insert(n.clone(), helm.protocol.ReviewSymbolRef { hunk: "a#1" }) }
+    out
+}
+
+test "refs outside code are found" {
+    let md = "Seé [[src/a.ts#f]], `[[src/code.ts#x]]` and [[ src/b.rs ]].\n```ts\n[[src/fenced.ts#y]]\n```\nAfter [[src/c.ts#g]] [[]] [[a [[b]]"
+    assert [(r.at.of(md), r.name.clone()) for r in helm.review.prose.find(md)] == [
+        ("[[src/a.ts#f]]", "src/a.ts#f"), ("[[ src/b.rs ]]", "src/b.rs"), ("[[src/c.ts#g]]", "src/c.ts#g"), ("[[b]]", "b")
+    ]
+}
+
+test "labels name the symbol or the file" {
+    for (name, label) in [("src/a.ts#Review::jump", "Review::jump"), ("app/src/review/jump.rs", "jump.rs"), ("app/src/", "src"), ("README.md#", "README.md#")] {
+        assert helm.review.prose.label(name) == label
+    }
+}
+
+test "resolved refs become links and the rest code" {
+    let (out, map) = helm.review.prose.linkify("Calls [[src/a.ts#f]] from [[src/b.ts#gone]].", resolved(["src/a.ts#f"]))
+    assert out == "Calls [`f`](<helm-ref:src/a.ts#f>) from `gone`."
+    assert map.len() == 2 && map[0].out.of(out) == "[`f`](<helm-ref:src/a.ts#f>)"
+    assert helm.review.prose.linkify("No refs.", resolved([])).0 == "No refs."
+    assert helm.review.prose.linkify("[[a#x`y]]", resolved([])).0 == "`` x`y ``"
+    assert helm.review.prose.help("helm-ref:src/a.ts#f") == .Some("Go to src/a.ts#f")
+    assert helm.review.prose.help("https://a.dev") is .None
+}
+
+test "find ranges follow the rewrite" {
+    let md = "Calls [[src/a.ts#f]] from [[b]] here."
+    let (out, map) = helm.review.prose.linkify(md, resolved(["src/a.ts#f"]))
+    for (word, want) in [("Calls", "Calls"), ("from", "from"), ("here.", "here."), ("a.ts", "[`f`](<helm-ref:src/a.ts#f>)"), ("Calls ", "Calls "), (" from ", " from ")] {
+        let start = md.find(word)?
+        assert helm.review.prose.remap(map, helm.markdown.Span { start, end: start + word.len() }).of(out) == want
+    }
+}

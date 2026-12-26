@@ -8,6 +8,7 @@ Package {
         Dep { name: "md", source: .Blood }
         Dep { name: "syntax", source: .Blood }
         Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "image", source: .Blood }
     ]
     // No C of its own: for `std.os.Libc`.
     ffi: Ffi {}

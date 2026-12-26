@@ -1,0 +1,119 @@
+/// Who is on screen: the needs-you visitor's trigger and line-up rules, without windows or time
+/// sources, so they are tested directly.
+///
+/// An open needs-you item (no answer, not parked) that was not seen yet is held when it arrives. It is
+/// admitted (it gets a character, or a place behind the +N pill) once Helm.app is not frontmost, the
+/// setting is on, and it has been open for `DEBOUNCE_MS` (an item answered at once never shows).
+/// Admitted items keep their arrival order: the first `SLOTS` have characters, the rest are counted by
+/// the pill. An item leaves the line when it is answered or parked anywhere, or dismissed; dismissed
+/// and opened items count as seen and never come back. The first status of the process only learns the
+/// open items (as the banners do), so a relaunch does not march every old item in again.
+///
+/// Ported from `app/src/visitor/lineup.rs`.
+namespace helm.visitor.lineup
+
+/// Characters on screen at most; more show as a +N pill.
+pub const SLOTS: u64 = 3
+/// An item waits this long before it brings a character.
+pub const DEBOUNCE_MS: i64 = 2_000
+
+/// One open needs-you item, as a visitor shows it.
+@derive(Eq, Show) pub struct Need {
+    pub agent_id: str
+    pub item_id: str
+    /// The agent's display name, for the bubble.
+    pub agent: str
+    pub text: str
+    /// The agent's costume; none: the one its name gives.
+    pub avatar: Option<helm.protocol.AgentAvatar> = .None
+}
+
+pub fn key(agent_id: str, item_id: str) -> str { "$agent_id\0$item_id" }
+pub fn Need.key(n: Need) -> str { key(n.agent_id, n.item_id) }
+
+pub struct Lineup {
+    /// The "Visitors on screen" setting.
+    pub on: bool = true
+    primed: bool = false
+    seen: Set<str> = []
+    /// Arrived, waiting for the debounce or for Helm to leave the front: the item, when it arrived.
+    held: Vec<(Need, i64)> = []
+    /// On screen or behind the pill, in arrival order.
+    admitted: Vec<Need> = []
+}
+
+/// What the screen should show.
+@derive(Eq, Show) pub struct Shown {
+    pub slots: Vec<Need>
+    /// Admitted items beyond the slots, and the oldest of them (the pill opens it).
+    pub more: u64
+    pub oldest_more: Option<Need>
+}
+
+/// A new status: `open` lists every open, unparked item, `parked` the keys of parked ones (seen: they
+/// never come, not on unpark either, as with the banners). The first call only learns the open items.
+pub fn Lineup.status(mut l: Lineup, open: Vec<Need>, parked: Vec<str>, now: i64) {
+    for k in parked { l.seen.insert(k.clone()) }
+    let keys: Set<str> = []
+    for n in open { keys.insert(n.key()) }
+    l.held.retain { h => keys.contains(h.0.key()) }
+    l.admitted.retain { n => keys.contains(n.key()) }
+    if !l.primed {
+        l.primed = true
+        l.seen.append(keys)
+        return
+    }
+    for n in open {
+        let k = n.key()
+        if l.seen.contains(k) { continue }
+        // A known item takes the newest text and costume.
+        if l.admitted.find_index({ x => x.key() == k }) is .Some(i) { l.admitted[i] = n.clone() }
+        else if l.held.find_index({ h => h.0.key() == k }) is .Some(i) { l.held[i].0 = n.clone() }
+        else { l.held.push((n.clone(), now)) }
+    }
+}
+
+/// Admit the held items that may show now. Returns when the next held item is due, if one waits only
+/// for the debounce.
+pub fn Lineup.admit(mut l: Lineup, frontmost: bool, now: i64) -> Option<i64> {
+    if !l.on || frontmost { return .None }
+    let next: Option<i64> = .None
+    for h in l.held {
+        let due = h.1 + DEBOUNCE_MS
+        if due <= now { l.admitted.push(h.0.clone()) } else { next = .Some(std.num.min(due, next ?? due)) }
+    }
+    l.held.retain { h => h.1 + DEBOUNCE_MS > now }
+    next
+}
+
+/// The user opened the item in Helm: a held one never comes; one on screen stays (it leaves when
+/// answered or dismissed, so a click cannot lose the reminder).
+pub fn Lineup.opened(mut l: Lineup, key: str) {
+    if !l.held.any({ h => h.0.key() == key }) { return }
+    l.seen.insert(key.clone())
+    l.held.retain { h => h.0.key() != key }
+}
+
+/// The user dismissed its character (or the pill's oldest): it leaves and never comes back.
+pub fn Lineup.dismiss(mut l: Lineup, key: str) {
+    l.seen.insert(key.clone())
+    l.held.retain { h => h.0.key() != key }
+    l.admitted.retain { n => n.key() != key }
+}
+
+/// The setting changed. Off: everyone leaves and counts as seen.
+pub fn Lineup.set_on(mut l: Lineup, on: bool) {
+    l.on = on
+    if on { return }
+    for h in l.held { l.seen.insert(h.0.key()) }
+    for n in l.admitted { l.seen.insert(n.key()) }
+    l.held.clear()
+    l.admitted.clear()
+}
+
+pub fn Lineup.shown(l: Lineup) -> Shown {
+    let shown = std.num.min(l.admitted.len(), SLOTS)
+    Shown { slots: l.admitted.slice(0, shown), more: l.admitted.len() - shown, oldest_more: l.admitted.get_cloned(shown) }
+}
+
+pub fn Lineup.find(l: Lineup, key: str) -> Option<Need> { l.admitted.find { n => n.key() == key } }

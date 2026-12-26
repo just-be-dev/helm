@@ -1,0 +1,217 @@
+namespace helm.decide_tests
+
+const NOW: i64 = 1_795_543_800_000
+
+const SOURCE: str = "# Guest booking\n\nGuests book a slot on a show.\n\n## Links\n\n::decision{#booking-link}\nWhich **booking link** model for v1?\n\n```yaml [props]\n# a comment\ntype: choose\n```\n::\n\n## Emails\n\nEvery booking sends at most one email per person.\n\n::decision{#notify}\nWho gets an email when a guest books?\n\n```yaml [props]\ntype: multi\n```\n::\n\n## Retention\n\n::decision{#retention}\nHow long do we keep guest data?\n\n```yaml [props]\nsettled: 90 days\n```\n::\n\nThe end.\n"
+
+fn block(id: str, question: str, kind: str, options: Vec<helm.protocol.DecisionOption>) -> helm.protocol.DecisionBlock {
+    let start = SOURCE.find("::decision{#$id}") ?? 0
+    helm.protocol.DecisionBlock { id: id.clone(), question: question.clone(), kind: kind.clone(), options: options.clone(), start, end: (SOURCE.find_from("\n::\n", start) ?? 0) + 4 }
+}
+
+fn choice(key: str, label: str, recommended: bool) -> helm.protocol.DecisionOption { helm.protocol.DecisionOption { key: key.clone(), label: label.clone(), recommended } }
+
+fn doc() -> helm.decide.Doc {
+    helm.decide.Doc { agent_id: "board", id: "guest-booking", version: 3, blocks: [
+        block("booking-link", "Which **booking link** model for v1?", "choose", [choice("a", "One reusable link per show", true), choice("b", "One link per invited guest", false)])
+        block("notify", "Who gets an email when a guest books?", "multi", [choice("host", "The host", true), choice("guest", "The guest", true), choice("team", "The whole team", false)])
+        helm.protocol.DecisionBlock { settled: ["90 days"], ..block("retention", "How long do we keep guest data?", "text", []) }
+    ] }
+}
+
+fn answer(id: str, picks: Vec<str>, state: str) -> helm.protocol.DecisionAnswer {
+    helm.protocol.DecisionAnswer { block_id: id.clone(), picks: picks.clone(), state: state.clone() }
+}
+
+fn decisions() -> helm.decide.Decisions {
+    helm.decide.Decisions { answers: [answer("booking-link", ["b"], "draft")], open: ["booking-link", "notify"], total: 3, loaded: true }
+}
+
+fn params(c: Option<helm.request.Request>) -> str { if c is .Some(call) { call.params.clone() } else { "none" } }
+
+test "decision items name their artifact and title" {
+    assert helm.decide.item_artifact("artifact:guest-booking") == .Some("guest-booking")
+    assert helm.decide.item_artifact("n1") is .None && helm.decide.item_artifact("artifact:") is .None
+    assert helm.decide.item_title("Guest booking: plan: 2 of 9 decisions open") == "Guest booking: plan"
+    assert helm.decide.item_title("Something else") == "Something else"
+}
+
+test "cuts the document at its blocks" {
+    let blocks = doc().blocks
+    let segments = helm.decide.segments(SOURCE, SOURCE.len(), blocks)
+    assert [s.block ?? 9 for s in segments] == [9, 0, 9, 1, 9, 2, 9]
+    assert SOURCE[segments[0].range.start..segments[0].range.end].ends_with("## Links\n\n")
+    let first = SOURCE[segments[1].range.start..segments[1].range.end].clone()
+    assert first.starts_with("::decision{#booking-link}") && first.ends_with("```\n::\n")
+    // A block past what is shown is left out, and the text runs to the end of what is shown.
+    let short = helm.decide.segments(SOURCE, blocks[1].start + 3, blocks)
+    assert [s.block ?? 9 for s in short] == [9, 0, 9]
+    assert short[2].range.end == blocks[1].start + 3
+}
+
+test "masks blocks for find, keeping offsets" {
+    let segments = helm.decide.segments(SOURCE, SOURCE.len(), doc().blocks)
+    let masked = helm.decide.masked(SOURCE, segments)
+    assert masked.len() == SOURCE.len()
+    assert !masked.contains("decision") && !masked.contains("Which")
+    assert masked.find("Every")? == SOURCE.find("Every")?
+    assert masked.count("\n") == SOURCE.count("\n")
+}
+
+test "moves highlights into a segment" {
+    let r = md.Span { start: 10, end: 25 }
+    assert helm.decide.shifted([md.Span { start: 2, end: 5 }, md.Span { start: 20, end: 30 }], r) == [md.Span { start: 10, end: 15 }]
+    assert helm.decide.shifted([md.Span { start: 40, end: 45 }], r).is_empty()
+}
+
+test "reads segment paths" {
+    assert helm.decide.split_segment("s3/b0/#0") == .Some((3, "b0/#0"))
+    assert helm.decide.split_segment("b3/#0") is .None && helm.decide.split_segment("sx/b0") is .None
+}
+
+test "card states" {
+    let b = doc().blocks[0].clone()
+    let sent = answer("a", ["a"], "sent")
+    let gone = answer("a", ["gone"], "sent")
+    for (a, latest, want) in [
+        (Option<helm.protocol.DecisionAnswer>.None, true, helm.decide.CardState.Open)
+        (.Some(answer("a", ["b"], "draft")), true, .Draft)
+        (.Some(sent.clone()), true, .Sent)
+        (.Some(helm.protocol.DecisionAnswer { previous: .Some(helm.protocol.DecisionPrevious { picks: ["a"] }), ..answer("a", ["b"], "draft") }), true, .Changed)
+        (.Some(helm.protocol.DecisionAnswer { stale: true, ..sent.clone() }), true, .Stale)
+        // A key that is no option; an older version shows it open.
+        (.Some(gone.clone()), true, .Stale)
+        (.Some(gone.clone()), false, .Open)
+    ] {
+        assert helm.decide.card_state(b, a, latest) == want
+    }
+    assert helm.decide.card_state(helm.protocol.DecisionBlock { settled: ["a"], ..b.clone() }, .Some(sent), true) == .Settled
+    assert helm.decide.with_cancel(.Draft, true) == .Cancelled && helm.decide.with_cancel(.Open, false) == .Open
+    assert helm.decide.with_cancel(.Sent, true) == .Sent && helm.decide.with_cancel(.Settled, true) == .Settled
+}
+
+test "choose takes one pick, multi toggles in option order" {
+    let blocks = doc().blocks
+    assert helm.decide.picked(blocks[0], ["a"], "b") == ["b"]
+    assert helm.decide.picked(blocks[1], ["team"], "host") == ["host", "team"]
+    assert helm.decide.picked(blocks[1], ["host", "team"], "team") == ["host"]
+    // Stale keys fall away.
+    assert helm.decide.picked(blocks[1], ["gone"], "guest") == ["guest"]
+}
+
+test "counts open and drafts" {
+    assert helm.decide.open_text(1, 2) == "1 of 2 decisions open"
+    assert helm.decide.open_text(1, 1) == "1 of 1 decision open"
+    let d = helm.decide.Decisions { answers: [answer("a", ["x"], "draft"), answer("b", ["x"], "sent"), helm.protocol.DecisionAnswer { stale: true, ..answer("c", [], "draft") }] }
+    assert d.drafts() == 1
+}
+
+test "a pick saves a draft at once" {
+    let (d, doc) = (decisions(), doc())
+    assert params(d.pick(doc, "notify", "team", NOW)) == r#"{"agentId":"board","id":"guest-booking","version":3,"blockId":"notify","picks":["team"]}"#
+    assert d.drafts() == 2
+    assert helm.decide.card(d, doc, doc.blocks[1], true).state == .Draft
+    // The same choice again sends nothing.
+    assert d.pick(doc, "booking-link", "b", NOW) is .None
+    // Changing what was sent remembers it.
+    d.sent([answer("notify", ["team"], "sent")])
+    let _ = d.pick(doc, "notify", "host", NOW)
+    let card = helm.decide.card(d, doc, doc.blocks[1], true)
+    assert card.state == .Changed && card.said == "Was: The whole team" && card.undo == .Some("Undo change")
+    assert d.clear(doc, "notify").params == r#"{"agentId":"board","id":"guest-booking","version":3,"blockId":"notify","picks":[],"clear":true}"#
+    d.decided("notify", helm.protocol.ArtifactDecideResult {})
+    assert d.answer("notify") is .None
+}
+
+test "a note goes with the picks" {
+    let (d, doc) = (decisions(), doc())
+    d.note_start(doc, "booking-link")
+    let card = helm.decide.card(d, doc, doc.blocks[0], true)
+    assert card.field == .Some(("", "Note", "A note for the author (⌘↩ to save)")) && card.write is .None
+    d.editing = .Some(helm.decide.Note { block_id: "booking-link", text: " later " })
+    assert params(d.note_save(doc, NOW)) == r#"{"agentId":"board","id":"guest-booking","version":3,"blockId":"booking-link","picks":["b"],"text":"later"}"#
+    assert d.editing is .None
+    let card = helm.decide.card(d, doc, doc.blocks[0], true)
+    assert card.note == "Note: later" && card.write == .Some("Edit note")
+    // Nothing written and nothing picked: nothing to save.
+    d.note_start(doc, "notify")
+    assert d.note_save(doc, NOW) is .None
+}
+
+test "cards say what they are" {
+    let (d, doc) = (decisions(), doc())
+    let open = helm.decide.card(d, doc, doc.blocks[1], true)
+    assert open.state.label() == "Open" && open.marked && open.multi && open.can && open.write == .Some("Add note")
+    assert open.options[0].recommended && !(open.options.any { o => o.on })
+    let settled = helm.decide.card(d, doc, doc.blocks[2], true)
+    assert !settled.can && settled.note == "90 days" && settled.said == "Decided in the document"
+    // An older version shows its cards read-only.
+    let old = helm.decide.Doc { latest: false, ..doc.clone() }
+    let card = helm.decide.card(d, old, old.blocks[0], true)
+    assert !card.can && card.said == "An older version: answer on the latest" && !card.marked
+    let sent = helm.decide.Decisions { answers: [helm.protocol.DecisionAnswer { sent_at: .Some("2026-11-24T18:00:00Z"), ..answer("booking-link", ["a"], "sent") }] }
+    assert helm.decide.card(sent, doc, doc.blocks[0], true).said == "Sent Nov 24"
+    let stale = helm.decide.Decisions { answers: [answer("booking-link", ["x", "y"], "sent")] }
+    let card = helm.decide.card(stale, doc, doc.blocks[0], true)
+    assert card.warning == "The options changed since you answered (x, y). Pick again." && !(card.options.any { o => o.on })
+    let text = helm.protocol.DecisionBlock { kind: "text", r#default: .Some("30 days"), ..doc.blocks[1].clone() }
+    assert helm.decide.card(d, doc, text, true).note == "Suggested: 30 days"
+}
+
+test "cancelling the plan asks, then cancels the open cards" {
+    let (d, doc) = (decisions(), doc())
+    let c = helm.decide.CancelPlan { agent_id: "board", id: "guest-booking", title: "Guest booking plan", version: .Some(3), reason: "  Went with the agency.  " }
+    assert c.heading() == "Cancel the plan in “Guest booking plan”?"
+    assert params(c.send()) == r#"{"agentId":"board","id":"guest-booking","version":3,"reason":"Went with the agency."}"#
+    assert c.send() is .None
+    // From the needs-you item: no version, helmd takes the latest.
+    let item = helm.decide.CancelPlan { agent_id: "board", id: "guest-booking", title: "" }
+    assert item.heading() == "Cancel this plan?" && params(item.send()) == r#"{"agentId":"board","id":"guest-booking"}"#
+
+    d.plan_cancelled(std.json.decode<helm.protocol.ArtifactCancelDecisionsResult>(r#"{"cancelled":{"version":3,"at":"2026-11-24T18:00:00Z","reason":"Went with the agency.","blockIds":["booking-link","notify"]},"discarded":["booking-link"]}"#)?)
+    assert d.answer("booking-link") is .None
+    for b in doc.blocks[0..2] {
+        let card = helm.decide.card(d, doc, b, true)
+        assert card.state.label() == "Plan cancelled" && !card.can && card.said == "You cancelled the plan: Went with the agency."
+    }
+    assert helm.decide.card(d, doc, doc.blocks[2], true).state == .Settled
+    let bar = helm.decide.plan_bar(d, doc, true)
+    assert bar.label == "Plan cancelled" && bar.help == "Your reason: Went with the agency."
+    assert bar.action is .Some(a) && a.label == "Reopen plan" && a.enabled
+
+    assert params(d.reopen(doc)) == r#"{"agentId":"board","id":"guest-booking"}"#
+    assert d.reopen(doc) is .None && helm.decide.plan_bar(d, doc, true).action is .Some(a) && a.label == "Reopening…" && !a.enabled
+    d.reopened(.None)
+    assert helm.decide.card(d, doc, doc.blocks[1], true).state == .Open
+}
+
+test "the bar counts, and its list jumps" {
+    let (d, doc) = (decisions(), doc())
+    let bar = helm.decide.plan_bar(d, doc, true)
+    assert bar.label == "2 of 3 decisions open" && bar.lists
+    assert bar.action is .Some(a) && a.label == "Cancel plan"
+    assert helm.decide.plan_bar(d, helm.decide.Doc { latest: false, ..doc.clone() }, true).action is .None
+    d.list_open = true
+    // A comment in a block's yaml is no heading.
+    assert ["${r.question} | ${r.heading} | ${r.state}" for r in helm.decide.list_rows(d, doc, SOURCE)] == [
+        "Which booking link model for v1? | Links | One link per invited guest"
+        "Who gets an email when a guest books? | Emails | Open"
+        "How long do we keep guest data? | Retention | 90 days"
+    ]
+    d.jump("retention")
+    assert !d.list_open && helm.decide.card(d, doc, doc.blocks[2], true).marked
+}
+
+test "a question on a card quotes the block's question" {
+    let (d, doc) = (decisions(), doc())
+    let place = helm.decide.question_place(SOURCE, doc.blocks[1]) ?? md.Span { start: 0, end: 0 }
+    assert SOURCE[place.start..place.end] == "Who gets an email when a guest books?"
+    let c = helm.protocol.ArtifactComment { version: 3, decision: .Some("notify") }
+    assert helm.decide.in_card(doc, c)
+    c.sent_at = .Some("2026-11-24T18:00:00Z")
+    assert !helm.decide.in_card(doc, c)
+    c.kind = .Some("question")
+    assert helm.decide.in_card(doc, c)
+    c.version = 2
+    assert !helm.decide.in_card(doc, c) && d.loaded
+}

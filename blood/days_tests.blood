@@ -1,0 +1,54 @@
+namespace helm.days_tests
+
+/// 2026-03-01; 20515 is today.
+const DAY1: i64 = 20513
+const TODAY: i64 = 20515
+
+fn talk(time: str, agent: str, raised: bool) -> helm.days.Item {
+    helm.days.Item { time: time.clone(), kind: .Talk { agents: [agent.clone()], raised, failed: false } }
+}
+
+fn feed() -> Vec<helm.days.Item> {
+    [
+        talk("2026-03-01T10:01:00.000Z", "OPS", true), talk("2026-03-01T11:01:00.000Z", "DOCS", false)
+        talk("2026-03-02T09:01:00.000Z", "OPS", false), talk("2026-03-03T09:01:00.000Z", "OPS", false)
+    ]
+}
+
+fn folds(items: Vec<helm.days.Item>, today: i64, seen: Option<str>) -> Vec<i64> {
+    let until: Option<i64> = if seen is .Some(iso) { helm.time.parse_iso_ms(iso) } else { .None }
+    helm.days.folds(items, today, 0, until).items()
+}
+
+test "older days fold unless something in them is new" {
+    // Never looked: every day before today folds; today never does.
+    assert folds(feed(), TODAY, .None) == [DAY1, DAY1 + 1]
+    // Nothing yet today: the newest day stays open too.
+    assert folds(feed(), TODAY + 1, .None) == [DAY1, DAY1 + 1]
+    let early = feed()
+    early.truncate(3)
+    assert folds(early, TODAY, .None) == [DAY1]
+    // Left after day 1's last reply: day 2 holds what is new and stays open.
+    assert folds(feed(), TODAY, .Some("2026-03-01T11:01:00.000Z")) == [DAY1]
+    // Left in the middle of day 1: both stay open.
+    assert folds(feed(), TODAY, .Some("2026-03-01T10:30:00.000Z")).is_empty()
+}
+
+test "what still needs the user stays out and is counted" {
+    let agents = std.json.decode<Vec<helm.protocol.AgentDigest>>(r#"[{ "agentId": "ops", "name": "Ops", "digest": { "pullRequests": [
+        { "number": 1, "state": "merged", "closedAt": "2026-03-01T15:00:00.000Z" }, { "number": 2, "state": "merged", "closedAt": "2026-03-02T15:00:00.000Z" }
+        , { "number": 3, "state": "open" }
+    ] } }]"#)?
+    let day = feed()
+    day.truncate(2)
+    let s = helm.days.Summary.of(DAY1, day, agents, 0)
+    assert s == helm.days.Summary { day: DAY1, exchanges: 2, merged: 1, needs_you: 1, agents: ["OPS", "DOCS"] }
+    assert s.counts() == "2 exchanges · 1 merged" && s.needs() == .Some("1 needs you")
+    assert helm.days.Summary { day: 0, exchanges: 1 }.counts() == "1 exchange"
+    for (kind, out) in [
+        (helm.days.Kind.Needs, true), (.Other, false), (.Lines { fixable: true }, true), (.Lines { fixable: false }, false)
+        (.Talk { agents: [], raised: false, failed: true }, true)
+    ] {
+        assert kind.stays_out() == out
+    }
+}

@@ -1,0 +1,53 @@
+namespace helm.markup.agent_tests
+
+fn agent(id: str, alias: Option<str>, dir: Option<str>, state: str) -> helm.protocol.Agent {
+    helm.protocol.Agent { id: id.clone(), name: id.clone(), alias: alias.clone(), project_dir: dir.clone(), state: state.clone() }
+}
+
+test "the Helm agent is found by handle, checkout or name" {
+    let checkouts: Vec<str> = ["~/Code/helm"]
+    let ops = agent("ops", .None, .Some("~/Code/helm"), "active")
+    assert helm.markup.agent.find([ops.clone(), agent("tools", .Some("Helm"), .None, "active")], checkouts) == .Some("tools")
+    assert helm.markup.agent.find([ops], checkouts) == .Some("ops")
+    // Archived ones and other projects do not count.
+    let archived: Vec<helm.protocol.Agent> = [agent("helm", .None, .None, "archived"), agent("docs", .None, .Some("~/Code/docs"), "active")]
+    assert helm.markup.agent.find(archived, checkouts) is .None
+    assert helm.markup.agent.find([helm.protocol.Agent { name: "helm", ..agent("helm-2", .None, .None, "active") }], checkouts) == .Some("helm-2")
+    // helmd refuses a name another agent (archived too) has as its name, alias or id.
+    assert helm.markup.agent.free_name([]) == "Helm" && helm.markup.agent.free_name(archived) == "Helm 2"
+    assert helm.markup.agent.free_name([agent("helm", .None, .None, "archived"), agent("x", .Some("helm-2"), .None, "active")]) == "Helm 3"
+}
+
+test "Helm's remotes" {
+    for url in ["https://github.com/just-be-dev/helm.git", "git@github.com:just-be-dev/helm.git", "https://github.com/Just-Be-Dev/helm/"] {
+        assert helm.markup.agent.is_helm_remote("[remote \"origin\"]\n\turl = $url\n")
+    }
+    assert !helm.markup.agent.is_helm_remote("[remote \"origin\"]\n\turl = https://github.com/just-be-dev/helmet\n")
+}
+
+test "a new Helm agent works in the user's checkout, else clones it" {
+    let call = helm.markup.agent.create("Helm", .Some("/Users/me/Code/helm"))
+    assert call.method == "agent.create" && call.params.starts_with(r#"{"name":"Helm","purpose":"Owns this"#) && call.params.ends_with(r#""projectDir":"/Users/me/Code/helm"}"#)
+    for part in [helm.markup.agent.UPSTREAM, "clone it", "~/Code/helm", "pull request upstream", "never push"] { assert helm.markup.agent.PURPOSE.contains(part) }
+    assert !helm.markup.agent.create("Helm", .None).params.contains("projectDir")
+}
+
+fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+test "a checkout is known by its git config, a worktree by its repository's" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        put("/code/helm/.git/config", "[remote \"origin\"]\n\turl = https://github.com/just-be-dev/helm\n")?
+        put("/code/helm/.git/worktrees/w/commondir", "../..\n")?
+        put("/work/w/.git", "gitdir: /code/helm/.git/worktrees/w\n")?
+        put("/code/docs/.git/config", "[remote \"origin\"]\n\turl = https://github.com/me/docs\n")?
+        assert helm.markup.agent.is_checkout("/code/helm") && helm.markup.agent.is_checkout("/work/w")
+        assert !helm.markup.agent.is_checkout("/code/docs") && !helm.markup.agent.is_checkout("/nowhere")
+        assert helm.markup.agent.local_checkout(.Some("/code/helm")) == .Some("/code/helm")
+        assert helm.markup.agent.local_checkout(.Some("/x/.helm/worktrees/a")) is .None
+        assert helm.markup.agent.helm_agent([agent("site", .None, .Some("/work/w"), "active")], .None) == .Agent("site")
+        assert helm.markup.agent.helm_agent([], .Some("/code/helm")) == .Create(helm.markup.agent.create("Helm", .Some("/code/helm")))
+    }
+}

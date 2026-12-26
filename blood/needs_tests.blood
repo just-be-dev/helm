@@ -1,0 +1,171 @@
+namespace helm.needs_tests
+
+const NOW: i64 = 1_772_366_400_000
+
+fn ago(secs: i64) -> Option<str> { .Some(helm.time.format_iso_ms(NOW - secs * 1000)) }
+
+fn item(id: str, asked_secs_ago: i64) -> helm.protocol.DigestItem {
+    helm.protocol.DigestItem { id: id.clone(), text: "question $id", asked_at: ago(asked_secs_ago) }
+}
+
+fn agent(id: str, move items: Vec<helm.protocol.DigestItem>) -> helm.protocol.AgentDigest {
+    helm.protocol.AgentDigest { agent_id: id.clone(), name: std.text.upper(id), state: "active", digest: helm.protocol.Digest { needs_you: items } }
+}
+
+fn answer(option: Option<str>, text: Option<str>) -> Option<helm.protocol.NeedsYouAnswer> {
+    .Some(helm.protocol.NeedsYouAnswer { option: option.clone(), text: text.clone() })
+}
+
+fn text_of(s: Option<helm.needs.Status>) -> str { if s is .Some(status) { status.text() } else { "none" } }
+
+fn params(c: Option<helm.request.Request>) -> str { if c is .Some(call) { call.params.clone() } else { "none" } }
+
+test "open items come first, oldest first, then answered ones" {
+    let answered = item("a", 900)
+    answered.answer = .Some(helm.protocol.NeedsYouAnswer { text: .Some("yes"), answered_at: ago(60) ?? "" })
+    let agents: Vec<helm.protocol.AgentDigest> = [agent("board", [item("b", 60), answered]), agent("docs", [item("c", 600), helm.protocol.DigestItem { id: "d" }])]
+    let list = helm.needs.entries(agents)
+    assert std.text.join([n.item.id.clone() for n in list], " ") == "c b d a"
+    assert list[0].agent_name == "DOCS"
+    assert helm.needs.state_label(list[0].item, NOW) == "10m ago"
+    assert helm.needs.state_label(list[2].item, NOW) == ""
+    assert helm.needs.state_label(list[3].item, NOW) == "answered"
+    assert helm.needs.open_count(agents) == 3
+    assert helm.needs.open_count([helm.protocol.AgentDigest { state: "archived", ..agent("old", [item("z", 5)]) }]) == 0
+}
+
+test "a command waits only until it runs" {
+    let it = item("n", 5)
+    it.command = .Some(helm.protocol.CommandProposal { command: "ls" })
+    assert helm.needs.waits(it)
+    it.command = .Some(helm.protocol.CommandProposal { command: "ls", run: .Some(helm.protocol.CommandRun {}) })
+    assert !helm.needs.listed(it) && !helm.needs.waits(it)
+    assert helm.needs.entries([agent("board", [it])]).is_empty()
+}
+
+test "parked items stay open but do not count" {
+    let parked = item("p", 600)
+    parked.parked_at = ago(3600)
+    let agents: Vec<helm.protocol.AgentDigest> = [agent("board", [item("b", 60), parked.clone()])]
+    // Still on the list, so still answerable.
+    assert helm.needs.entries(agents).len() == 2
+    assert helm.needs.open_count(agents) == 1
+    assert !helm.needs.waits(parked) && helm.needs.parked(parked)
+    assert helm.needs.parked_label(parked, NOW) == "parked 1h 00m"
+    parked.answer = answer(.None, .None)
+    assert !helm.needs.parked(parked)
+}
+
+test "a reply is flagged by the open item it raised" {
+    let digest = std.json.decode<helm.protocol.AgentDigest>(r#"{"agentId":"board","name":"Board","state":"active","digest":{"headline":"","needsYou":[
+        {"id":"a","text":"Merge?","askedAt":"2026-01-01T00:00:00Z","source":{"threadId":"board-agent","replySeq":15}},
+        {"id":"b","text":"No stamp","source":{"threadId":"board-agent"}},
+        {"id":"c","text":"Answered","source":{"threadId":"board-agent","replySeq":20},"answer":{"text":"yes","answeredAt":"2026-01-01T00:00:00Z","messageId":"m"}}
+    ],"inProgress":[],"done":[],"updatedAt":""}}"#)?
+    let agents: Vec<helm.protocol.AgentDigest> = [digest]
+    let raised = helm.needs.raised_by(agents)
+    assert raised.len() == 1
+    assert raised.get_view(("board", 15)) is .Some(n) && n.item.id == "a"
+}
+
+test "an option can open the item's link first" {
+    let it = std.json.decode<helm.protocol.DigestItem>(r#"{"id":"e","text":"Approve","link":"https://example.com/approve","elicitation":{"threadId":"t","server":"s","mode":"url"},"options":[{"label":"Open approval","openLink":true},{"label":"Decline"}]}"#)?
+    assert helm.needs.link_to_open(it, .Some("Open approval")) == .Some("https://example.com/approve")
+    assert helm.needs.link_to_open(it, .Some("Decline")) is .None
+    assert helm.needs.link_to_open(it, .None) is .None
+    it.answer = answer(.Some("Open approval"), .None)
+    assert helm.needs.state_label(it, NOW) == "waiting for decision in browser"
+    it.link = .None
+    assert helm.needs.link_to_open(it, .Some("Open approval")) is .None
+}
+
+test "the panel sends an option, text or both, and respects allowText" {
+    let it = item("db", 10)
+    it.options = [helm.protocol.NeedsYouOption { label: "Blue/green" }, helm.protocol.NeedsYouOption { label: "In place" }]
+    let p = helm.needs.Panel { agent_id: "board", item_id: "db" }
+    assert !p.ready(it) && p.send(it) is .None
+    p.toggle("In place")
+    assert p.ready(it)
+    assert p.send(it) == .Some(helm.request.Request { method: "needsYou.answer", params: r#"{"agentId":"board","itemId":"db","option":"In place"}"# })
+    p.text = "  tonight "
+    assert params(p.send(it)) == r#"{"agentId":"board","itemId":"db","option":"In place","text":"tonight"}"#
+    p.toggle("In place")
+    assert params(p.send(it)) == r#"{"agentId":"board","itemId":"db","text":"tonight"}"#
+    // Options only: text alone is not an answer, and is left out beside one.
+    it.allow_text = .Some(false)
+    assert !p.ready(it) && p.send(it) is .None
+    p.toggle("Blue/green")
+    assert params(p.send(it)) == r#"{"agentId":"board","itemId":"db","option":"Blue/green"}"#
+    p.sending = true
+    assert !p.ready(it)
+}
+
+test "answers read as one line" {
+    let it = item("x", 1)
+    assert helm.needs.answer_text(it) == ""
+    it.answer = answer(.Some("Merge"), .Some("after\nthe release"))
+    assert helm.needs.answer_text(it) == "Merge — after the release"
+    it.answer = answer(.None, .Some("no"))
+    assert helm.needs.answer_text(it) == "no"
+}
+
+fn record(outcome: str, option: Option<str>) -> helm.protocol.NeedsYouRecord {
+    helm.protocol.NeedsYouRecord { agent_id: "helm", item_id: "merge", outcome: outcome.clone(), answer: if option.is_some() { answer(option, .None) } else { .None } }
+}
+
+/// The card as text: title, then each item and its status line.
+fn draw(card: Option<helm.needs.Card>) -> str {
+    let .Some(c) = card else { return "none" }
+    let out = c.title.clone()
+    for i in c.items {
+        out.push("\n${i.text}")
+        if i.fresh is .Some(f) { out.push(" [$f]") }
+        if i.options > 0 { out.push(" [${i.options} options]") }
+        if i.status is .Some(s) { out.push("\n  ${s.text()}") }
+    }
+    out
+}
+
+test "cards show each item as it stands now" {
+    let d = std.json.decode<helm.protocol.NeedsYouDetails>(r#"{"agentId":"helm","agentName":"Helm","items":[{"id":"merge","text":"Merge it?","options":[{"label":"Merge"},{"label":"Wait"}]}],"added":["merge"]}"#)?
+    let open = helm.protocol.DigestItem { id: "merge", text: "Merge it?" }
+    let answered = helm.protocol.DigestItem { answer: answer(.Some("Merge"), .Some("squash\nit")), ..open.clone() }
+    let history = helm.needs.History {}
+
+    // Open: as asked, with its badges.
+    let agents: Vec<helm.protocol.AgentDigest> = [agent("helm", [open.clone()])]
+    assert draw(helm.needs.card(d, .Some(helm.needs.Live { agents, history }))) == "Helm needs you\nMerge it? [new] [2 options]"
+    // Answered: the choice inside the card, apart so it can be bold, the badges gone.
+    let agents: Vec<helm.protocol.AgentDigest> = [agent("helm", [answered.clone()])]
+    let card = helm.needs.card(d, .Some(helm.needs.Live { agents, history }))
+    assert draw(card) == "Helm: answered, waiting for the captain\nMerge it?\n  You chose Merge — squash it · waiting for Helm"
+    assert card is .Some(c) && c.items[0].status is .Some(s) && s.option == "Merge"
+    // Gone with no record: the done list (resolved before the record existed), else closed.
+    let agents: Vec<helm.protocol.AgentDigest> = [helm.protocol.AgentDigest { agent_id: "helm", digest: helm.protocol.Digest { done: [answered] } }]
+    assert helm.needs.item_state(.Some(helm.needs.Live { agents, history }), "helm", open).0 == .Resolved
+    let agents: Vec<helm.protocol.AgentDigest> = [agent("helm", [])]
+    assert draw(helm.needs.card(d, .Some(helm.needs.Live { agents, history }))) == "Helm: closed\nMerge it?\n  No longer open"
+    // Resolved after an answer and without one, then dropped: the newest record wins.
+    for (outcome, option, want) in [
+        ("resolved", "Merge", "Helm: resolved\nMerge it?\n  ✓ Resolved · you chose Merge")
+        ("resolved", "", "Helm: resolved\nMerge it?\n  ✓ Resolved")
+        ("dropped", "", "Helm: no longer needed\nMerge it?\n  No longer needed")
+    ] {
+        history.remember([record(outcome, if option.is_empty() { .None } else { .Some(option.clone()) })])
+        assert draw(helm.needs.card(d, .Some(helm.needs.Live { agents, history }))) == want
+    }
+    // Not loaded yet: the snapshot. An emptied list draws nothing.
+    assert helm.needs.card(d, .None) is .Some(c) && c.state == .Open
+    assert helm.needs.card(helm.protocol.NeedsYouDetails {}, .None) is .None
+}
+
+test "a card is open while any item is, then answered, then resolved" {
+    assert helm.needs.card_state([.Resolved, .Open]) == .Open
+    assert helm.needs.card_state([.Resolved, .Answered, .Dropped]) == .Answered
+    assert helm.needs.card_state([.Dropped, .Resolved]) == .Resolved
+    assert helm.needs.card_state([.Closed, .Dropped]) == .Dropped
+    assert helm.needs.card_state([.Closed]) == .Closed
+    // A written answer reads as words.
+    assert text_of(helm.needs.status_line(.Resolved, answer(.None, .Some("not yet")), "Helm")) == "✓ Resolved · you wrote “not yet”"
+    assert text_of(helm.needs.status_line(.Answered, .None, "Helm")) == "Answered · waiting for Helm"
+}

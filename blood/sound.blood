@@ -1,0 +1,221 @@
+/// Sound effects: the Helm demo video's Foley (corte's `click`, `pop`, `chime`, rendered at the
+/// film's gains by `scripts/render-sounds.ts` into `app/assets/sounds/`), a few more Foley variants,
+/// macOS's system sounds and the user's own (imported through helmd into `~/.helm/sounds/`).
+///
+/// What plays when: a moment in the app is one of eight `Event`s; `resolve` looks it up in the
+/// user's map (`app.soundMap`, Settings › Sound › Customize) and falls back to the event's default.
+/// `Limiter` keeps a burst to one sound; `Sounds` adds the settings, the quiet start (nothing for the
+/// first seconds after launch, while the app reads its state back) and the focus rule (only a new
+/// needs-you item while the app is inactive).
+///
+/// Ported from `app/src/sound.rs`. Two macOS questions are left to the window's side: whether this
+/// app is the active one, and "Play user interface sound effects" (the user default
+/// `com.apple.sound.uiaudio.enabled`, on when unset), without which nothing plays.
+namespace helm.sound
+
+/// A sound that ships with the app: `<id>.wav` in its sounds folder.
+pub struct Builtin { pub id: str, pub label: str }
+
+/// The film's sounds first, then the variants `render-sounds.ts` adds.
+pub const BUILTINS: [Builtin; 13] = [
+    Builtin { id: "click", label: "Click" }, Builtin { id: "click-soft", label: "Soft click" }, Builtin { id: "click-high", label: "High click" }
+    Builtin { id: "snip", label: "Snip" }, Builtin { id: "tap", label: "Tap" }
+    Builtin { id: "pop", label: "Pop" }, Builtin { id: "pop-high", label: "High pop" }, Builtin { id: "pop-low", label: "Low pop" }
+    Builtin { id: "chime", label: "Chime" }, Builtin { id: "chime-low", label: "Low chime" }, Builtin { id: "chime-two", label: "Two-note chime" }
+    Builtin { id: "bell", label: "Bell" }, Builtin { id: "whoosh", label: "Whoosh" }
+]
+
+/// The id that means "no sound".
+pub const NONE: str = "none"
+
+/// A moment in the app that may make a sound: one row of the Sounds view.
+@derive(Copy, Eq, Show) pub enum Event { Sent, Answered, Run, Reply, NeedArrived, CommandOk, CommandFailed, PanelOpened }
+
+pub const EVENTS: [Event; 8] = [.Sent, .Answered, .Run, .Reply, .NeedArrived, .CommandOk, .CommandFailed, .PanelOpened]
+
+pub struct EventInfo {
+    /// Its key in `app.soundMap`.
+    pub key: str
+    pub label: str
+    pub detail: str
+    /// What it plays when the user has not picked anything.
+    pub sound: str
+    /// Whether it plays when the user has not switched it: all but the panel (often is too much).
+    pub enabled: bool = true
+    /// The least time between two sounds of this event (ms).
+    pub spacing: i64
+}
+
+pub fn Event.info(e: Event) -> EventInfo {
+    match e {
+        .Sent => EventInfo { key: "sent", label: "Message sent", detail: "You send a message from a composer.", sound: "click", spacing: 80 }
+        .Answered => EventInfo { key: "answered", label: "Answered a needs-you item", detail: "You answer a needs-you item or pick an option.", sound: "click", spacing: 80 }
+        .Run => EventInfo { key: "run", label: "Pressed Run", detail: "You run a proposed command.", sound: "click", spacing: 80 }
+        .Reply => EventInfo { key: "reply", label: "Admiral replied", detail: "Admiral's reply finishes in the feed.", sound: "pop", spacing: 600 }
+        .NeedArrived => EventInfo {
+            key: "needsYou", label: "New needs-you item", detail: "A captain needs you. Plays while Helm is in the background too.", sound: "chime", spacing: 2000
+        }
+        .CommandOk => EventInfo { key: "commandOk", label: "Command succeeded", detail: "A command you ran here exits 0.", sound: "chime", spacing: 2000 }
+        .CommandFailed => EventInfo { key: "commandFailed", label: "Command failed", detail: "A command you ran here fails.", sound: "chime-low", spacing: 2000 }
+        .PanelOpened => EventInfo {
+            key: "panel", label: "Side panel opened", detail: "An artifact, review or thread opens beside the feed.", sound: "whoosh", enabled: false, spacing: 600
+        }
+    }
+}
+
+/// The event of a command run the user started here that exited with this code.
+pub fn exited(code: i32) -> Event { if code == 0 { .CommandOk } else { .CommandFailed } }
+
+/// While the app is not the active one, only a new needs-you item makes a sound.
+pub fn audible(e: Event, focused: bool) -> bool { focused || e is .NeedArrived }
+
+// ---------------------------------------------------------------- the sounds there are
+
+/// The sounds there are to pick: the built-ins, macOS's and the user's.
+pub struct Library {
+    /// The folder with the built-ins' files.
+    pub assets: str = ""
+    /// Imported sounds, from `settings.get`'s `userSounds`.
+    pub user: Vec<helm.protocol.UserSound> = []
+    /// macOS's sound names (Basso, Glass, Tink, …), read once at launch (`system_sounds`).
+    pub system: Vec<str> = []
+}
+
+const SYSTEM_SOUNDS: str = "/System/Library/Sounds"
+
+/// macOS's sound names; empty where there are none.
+pub fn system_sounds() -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(SYSTEM_SOUNDS) catch { std.sys.IoError { .. } => return [] }
+    let names = [e.name[..e.name.len() - 5].clone() for e in entries if e.name.ends_with(".aiff")]
+    names.sort()
+    names
+}
+
+/// Where the audio of `id` is, if it names a sound there is. `none` is not one.
+pub fn Library.path(l: Library, id: str) -> Option<str> {
+    if id.starts_with("system:") {
+        let name = id[7..].clone()
+        return if l.system.contains(name) { .Some("$SYSTEM_SOUNDS/$name.aiff") } else { .None }
+    }
+    for u in l.user { if u.id == id { return .Some(u.path.clone()) } }
+    for b in BUILTINS { if b.id == id { return .Some("${l.assets}/$id.wav") } }
+    .None
+}
+
+/// A sound's name in the pickers.
+pub fn Library.label(l: Library, id: str) -> str {
+    if id == NONE { return "None" }
+    if id.starts_with("system:") { return id[7..].clone() }
+    for u in l.user { if u.id == id { return u.name.clone() } }
+    for b in BUILTINS { if b.id == id { return b.label.clone() } }
+    id.clone()
+}
+
+// ---------------------------------------------------------------- which sound for what
+
+/// The user's choice for an event with the defaults filled in: the sound's id, whether it is on, and
+/// its volume trim (0 to 2).
+@derive(Eq, Show) pub struct Choice { pub sound: str, pub enabled: bool, pub trim: f64 }
+
+/// A sound that is gone (a deleted import, an unknown name) is the default again.
+pub fn choice(e: Event, map: Map<str, helm.protocol.SoundChoice>, l: Library) -> Choice {
+    let info = e.info()
+    let c = map.lookup(info.key) ?? helm.protocol.SoundChoice {}
+    let picked = c.sound ?? ""
+    Choice {
+        sound: if picked == NONE || l.path(picked).is_some() { picked } else { info.sound }
+        enabled: c.enabled ?? info.enabled, trim: std.f64.clamp(c.volume ?? 1.0, 0.0, 2.0)
+    }
+}
+
+/// A sound to play: its id, its file, and the event's volume trim.
+@derive(Eq, Show) pub struct Sound { pub id: str, pub path: str, pub trim: f64 }
+
+/// What an event plays; none when it is switched off, or set to "None".
+pub fn resolve(e: Event, map: Map<str, helm.protocol.SoundChoice>, l: Library) -> Option<Sound> {
+    let c = choice(e, map, l)
+    if !c.enabled { return .None }
+    .Some(Sound { path: l.path(c.sound)?, id: c.sound, trim: c.trim })
+}
+
+/// The map with an event's entry changed by `edit`; an entry left at the defaults is dropped.
+pub fn edited(map: Map<str, helm.protocol.SoundChoice>, e: Event, edit: (mut helm.protocol.SoundChoice) -> ()) -> Map<str, helm.protocol.SoundChoice> {
+    let (out, info) = (map.clone(), e.info())
+    let c = out.lookup(info.key) ?? helm.protocol.SoundChoice {}
+    edit(mut c)
+    if c.sound == .Some(info.sound.clone()) { c.sound = .None }
+    if c.enabled == .Some(info.enabled) { c.enabled = .None }
+    if c.volume is .Some(v) && std.f64.abs(v - 1.0) < 0.005 { c.volume = .None }
+    if c == (helm.protocol.SoundChoice {}) { out.shift_remove(info.key) } else { out.insert(info.key, c) }
+    out
+}
+
+/// One sound per burst: the same sound waits its event's spacing, any two at least 60 ms.
+pub struct Limiter { last: Map<str, i64> = Map.new(), any: Option<i64> = .None }
+
+pub fn Limiter.allow(mut l: Limiter, sound: str, spacing: i64, now: i64) -> bool {
+    if l.any is .Some(at) && now - at < 60 { return false }
+    if l.last.lookup(sound) is .Some(at) && now - at < spacing { return false }
+    l.last.insert(sound.clone(), now)
+    l.any = .Some(now)
+    true
+}
+
+/// How loud: Settings › Sound's dropdown (`app.soundVolume`).
+@derive(Copy, Eq, Show) pub enum Volume { Low, Medium, High }
+
+pub const VOLUMES: [Volume; 3] = [.Low, .Medium, .High]
+
+pub fn Volume.label(v: Volume) -> str { match v { .Low => "Low", .Medium => "Medium", .High => "High" } }
+
+/// Its value in the settings: "low", "medium", "high".
+pub fn Volume.setting(v: Volume) -> str { std.text.lower(v.label()) }
+
+pub fn Volume.from_setting(setting: str) -> Volume {
+    for v in VOLUMES { if v.setting() == setting { return v } }
+    .Medium
+}
+
+/// The files are at the film's gains, so High plays them as the film did.
+pub fn Volume.gain(v: Volume) -> f64 { match v { .Low => 0.35, .Medium => 0.65, .High => 1.0 } }
+
+// ---------------------------------------------------------------- the app's sounds
+
+/// After launch nothing plays this long (ms): the app reads back its feed, needs-you items and runs.
+pub const QUIET_START: i64 = 4000
+
+pub struct Sounds {
+    pub enabled: bool = true
+    pub volume: Volume = .Medium
+    pub dropdown_open: bool = false
+    /// `app.soundMap`: the user's per-event choices.
+    pub map: Map<str, helm.protocol.SoundChoice> = Map.new()
+    pub library: Library = Library {}
+    /// When the app started (ms).
+    pub started: i64 = 0
+    pub limiter: Limiter = Limiter {}
+    /// Open needs-you ids in the last `status`; none before the first.
+    pub needs_seen: Option<Set<str>> = .None
+}
+
+/// The sound `e` plays now, if any. `focused`: this app is the active one.
+pub fn Sounds.decide(mut s: Sounds, e: Event, focused: bool, now: i64) -> Option<Sound> {
+    if !s.enabled || now - s.started < QUIET_START || !audible(e, focused) { return .None }
+    let sound = resolve(e, s.map, s.library)?
+    if s.limiter.allow(sound.id, e.info().spacing, now) { .Some(sound) } else { .None }
+}
+
+/// Whether an open needs-you id is new since the last `status`; the first one is the baseline.
+pub fn Sounds.new_needs(mut s: Sounds, open: Set<str>) -> bool {
+    let fresh = if s.needs_seen is .Some(seen) { !open.is_subset(seen) } else { false }
+    s.needs_seen = .Some(open.clone())
+    fresh
+}
+
+/// The process that plays `sound` (macOS's `afplay`); it ends with the sound, so run it off the
+/// window's thread.
+pub fn player(sound: Sound, volume: Volume) -> std.sys.Command {
+    let cmd = std.sys.command("/usr/bin/afplay")
+    for a in ["-v", helm.text.fixed(volume.gain() * sound.trim, 2), sound.path.clone()] { std.sys.arg(mut cmd, a) }
+    cmd
+}

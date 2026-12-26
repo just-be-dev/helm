@@ -1,0 +1,48 @@
+namespace helm.fold_tests
+
+fn talk(ask: str, agent: str, reply: str) -> helm.fold.Exchange {
+    helm.fold.Exchange {
+        key: ask.clone(), ask: .Some(ask.clone()), people: [(agent.clone(), std.text.upper(agent))], settled: true
+        replies: [helm.protocol.ReplyDetails { agent_id: agent.clone(), text: reply.clone() }]
+    }
+}
+
+fn folded(talks: Vec<helm.fold.Exchange>) -> Vec<str> {
+    let keys = helm.fold.foldable(talks)
+    [t.key.clone() for t in talks if keys.contains(t.key)]
+}
+
+test "short acknowledgements fold but content does not" {
+    assert folded([
+        talk("thanks", "docs", "Anytime."), talk("done?", "docs", "Not yet: the install guide still needs the mise section.")
+        talk("pushed?", "ops", "Yes, see https://github.com/a/b/pull/1"), talk("ok", "ops", "👍")
+        // The latest of each agent stays.
+        talk("thx", "docs", "👍"), talk("ok then", "ops", "No.")
+    ]) == ["thanks", "ok"]
+}
+
+test "an exchange that raised a need never folds" {
+    let feed = [talk("roll it?", "ops", "Proposed; needs your OK."), talk("thanks", "ops", "Anytime."), talk("ok", "ops", "👍")].to_vec()
+    assert folded(feed) == ["roll it?", "thanks"]
+    feed[0].raised = true
+    assert folded(feed) == ["thanks"]
+}
+
+test "the heuristic" {
+    for (ask, reply) in [("look at #12", "On it."), ("a much longer message than that", "Ok."), ("status", "Running `mise run check`."), ("a\nb", "Ok."), (" ", "Ok.")] {
+        assert !helm.fold.routine(talk(ask, "ops", reply))
+    }
+    let t = talk("thanks", "ops", " Anytime. ")
+    assert helm.fold.routine(t)
+    assert !helm.fold.routine(helm.fold.Exchange { settled: false, ..t.clone() })
+    assert !helm.fold.routine(helm.fold.Exchange { more: true, ..t.clone() })
+    assert !helm.fold.routine(helm.fold.Exchange { ask: .None, ..t.clone() })
+    t.replies[0].error = .Some("x")
+    assert !helm.fold.routine(t)
+}
+
+test "the line keeps the words" {
+    let talks = [talk("pushed?", "ops", "Yes.\n"), talk("thanks", "docs", "Anytime.")].to_vec()
+    assert helm.fold.count(talks) == "2 quick replies"
+    assert helm.fold.words(talks) == "OPS “pushed?” → Yes. · DOCS “thanks” → Anytime."
+}

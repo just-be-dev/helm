@@ -1,0 +1,263 @@
+namespace helm.costs_tests
+
+fn summary() -> helm.protocol.UsageSummaryResult fails { std.json.Bad } {
+    std.json.decode<helm.protocol.UsageSummaryResult>(r#"{
+        "range": "7d", "until": "2026-11-25T17:00:00Z", "since": "2026-11-18T23:30:00.000Z",
+        "total": { "calls": 10, "inputTokens": 10, "outputTokens": 5, "cacheReadTokens": 80, "cacheWriteTokens": 10, "costUsd": 4.5 },
+        "cacheReadShare": 0.8, "byRole": [], "byModel": [], "trendUnit": "day", "trend": [], "notes": [], "threadCount": 3,
+        "byAgent": [
+            { "agentId": "a", "name": "Zed", "calls": 1, "costUsd": 1.0 },
+            { "agentId": "b", "name": "Amy", "calls": 9, "costUsd": 3.5 }
+        ],
+        "byThread": [
+            { "threadId": "a-1", "agentId": "a", "role": "thread", "name": "beta", "calls": 2, "costUsd": 2.0, "archived": true, "model": "a/zeta" },
+            { "threadId": "b-1", "agentId": "b", "role": "thread", "name": "Alpha", "calls": 7, "costUsd": 0.5, "model": "z/claude-eta", "state": "needs_input" },
+            { "threadId": "b-agent", "agentId": "b", "role": "agent", "calls": 1, "costUsd": 2.0, "inputTokens": 5, "cacheReadTokens": 95 }
+        ]
+    }"#)?
+}
+
+fn sort(column: str, descending: bool) -> helm.costs.Sort { helm.costs.Sort { column: column.clone(), descending } }
+
+test "rows sort by cost first and by any sortable column" {
+    let s = summary()?
+    for (by, want) in [
+        // Cost, highest first; ties keep helmd's order.
+        (helm.costs.Sort {}, [0u64, 2, 1]), (sort("calls", true), [1, 0, 2])
+        // Case-insensitive; a nameless thread by id (b-agent < beta).
+        (sort("thread", false), [1, 2, 0]), (sort("cache", true), [2, 0, 1])
+        // As the column reads: the captain's name, not its id; the model without its provider.
+        (sort("agent", false), [1, 2, 0]), (sort("model", false), [2, 1, 0])
+    ] {
+        assert helm.costs.sort_threads(s.by_thread, s.by_agent, by) == want
+    }
+    assert helm.costs.sort_agents(s.by_agent, helm.costs.Sort {}) == [1, 0]
+    assert helm.costs.sort_agents(s.by_agent, sort("agent", false)) == [1, 0]
+}
+
+test "a new summary keeps the chosen sort" {
+    let c = helm.costs.Costs {}
+    c.apply(summary()?)
+    assert c.thread_order == [0, 2, 1] && c.agent_order == [1, 0]
+    c.sort_threads(sort("calls", true))
+    c.apply(summary()?)
+    assert c.thread_order == [1, 0, 2]
+}
+
+test "a pick drops the old numbers and an answer to the old pick" {
+    let c = helm.costs.Costs {}
+    assert c.load() is .Some(r) && r.method == "usage.summary" && r.params == r#"{"range":"7d","topThreads":25}"#
+    c.apply(summary()?)
+    assert c.pick_range(3) is .None
+    assert c.result is .None && c.pick_range(9) is .None && c.range == 3
+    // The 7-day answer comes late: no stale numbers under the all-time label, and the right read goes out.
+    assert c.loaded(.Ok(summary()?)) is .Some(r) && r.params == r#"{"range":"all","topThreads":25}"#
+    assert c.result is .None
+    assert c.loaded(.Ok(summary()?)) is .None
+    assert c.result.is_some() && c.asked is .None
+    c.profile_open = true
+    assert c.pick_profile(.Some("warp")) is .Some(r) && r.params == r#"{"range":"all","topThreads":25,"profileId":"warp"}"#
+    assert !c.profile_open && c.result is .None
+    assert c.loaded(.Err(helm.request.Failure { code: 5, message: "bad" })) is .None
+    assert c.error == .Some("bad")
+}
+
+fn kept(code: i64) -> Option<str> { helm.costs.keep_error(helm.request.Failure { code, message: "bad" }) }
+
+test "errors and what stands in for the numbers" {
+    assert kept(helm.request.OFFLINE) is .None
+    assert kept(5) == .Some("bad")
+    assert kept(helm.request.METHOD_NOT_FOUND) is .Some(e) && e.starts_with("this helmd is older than the app")
+    let c = helm.costs.Costs {}
+    assert c.status(true) == .Some("Reading usage…")
+    assert c.status(false) == .Some("Connecting to helmd…")
+    c.apply(summary()?)
+    assert c.status(true) is .None
+    assert c.status(false) == .Some("Not connected to helmd.")
+}
+
+test "numbers read plainly" {
+    for (v, text) in [(0.0f64, "$$0"), (0.004, "<$$0.01"), (93.567, "$$93.57"), (999.996, "$$1,000"), (1204.4, "$$1,204"), (1_234_567.0, "$$1,234,567")] {
+        assert helm.text.usd(v) == text
+    }
+    for (n, text) in [(999u64, "999"), (624_214, "624k"), (1_091_456, "1.1M"), (206_071_914, "206M"), (1_200_000_000, "1.2B")] {
+        assert helm.costs.tokens(n) == text
+    }
+    assert helm.text.group_digits(1480) == "1,480" && helm.text.group_digits(999) == "999"
+    assert helm.costs.percent(0.1, 93.0) == "<1%"
+    assert helm.costs.percent(73.6, 93.6) == "79%"
+    assert helm.costs.percent(0.0, 1.0) == ""
+    assert helm.costs.short_model("cloudflare-workers-ai/@cf/cloudflare/clef-flash") == "clef-flash"
+    assert helm.costs.model_column("anthropic/claude-opus-5-6") == "opus-5-6"
+    assert helm.costs.model_column("openai-codex/gpt-5") == "gpt-5"
+    let t = helm.protocol.UsageTotals { input_tokens: 10, cache_read_tokens: 80, cache_write_tokens: 10 }
+    assert std.f64.abs(helm.costs.cache_share(t) - 0.8) < 0.000_000_001
+}
+
+fn shown(n: u64) -> Vec<u64> { [i for i in 0..n if helm.costs.labelled(i, n)] }
+
+test "bars are labelled by day or hour, about six times" {
+    assert helm.costs.point_label("2026-11-24") == "Nov 24"
+    assert helm.costs.point_label("2026-11-24T09") == "09:00"
+    assert shown(7) == [0, 2, 4, 6]
+    let month = shown(30)
+    assert month.contains(0) && month.contains(29) && month.len() <= 7
+}
+
+test "the trend peaks and splits off subscription spend" {
+    let r = summary()?
+    r.trend = [
+        helm.protocol.UsageTrendPoint { start: "2026-11-24", cost_usd: 2.0, subscription_usd: .Some(1.5), calls: 1 }
+        helm.protocol.UsageTrendPoint { start: "2026-11-25", cost_usd: 4.0, calls: 1200 }
+        helm.protocol.UsageTrendPoint { start: "2026-11-26" }
+    ]
+    let t = helm.costs.trend(r)
+    assert t.title == "By day" && t.peak == .Some("peak $$4.00 on Nov 25")
+    assert t.bars[0].tip == "Nov 24: $$2.00 ($$1.50 on a subscription login) · 1 call"
+    assert t.bars[1].tip == "Nov 25: $$4.00 · 1,200 calls"
+    assert t.bars[0].height == 0.5 && t.bars[1].height == 1.0 && t.bars[2].height == 0.0
+}
+
+test "the headline, in local days" {
+    let r = summary()?
+    let h = helm.costs.headline(r, 1, 3600)
+    assert h.total == "$$4.50" && h.range == "last 7 days"
+    // 23:30 UTC on the 18th is the 19th an hour east.
+    assert h.sub == "10 model calls · since Nov 19"
+    assert h.tokens[4].value == "80%" && h.billing.is_empty()
+    assert helm.costs.headline(r, 0, 0).range == "today" && helm.costs.headline(r, 3, 0).range == "all time"
+}
+
+test "spend splits by billing" {
+    let s = std.json.decode<helm.protocol.UsageSummaryResult>(r#"{
+        "range": "7d", "total": { "calls": 3, "costUsd": 5.0, "subscriptionUsd": 4.6, "apiUsd": 0.4 },
+        "byBilling": [
+            { "billing": "subscription", "calls": 2, "costUsd": 4.6, "subscriptionUsd": 4.6 },
+            { "billing": "api", "calls": 1, "costUsd": 0.4, "apiUsd": 0.4 },
+            { "billing": "other", "calls": 0, "costUsd": 0.0 }
+        ]
+    }"#)?
+    let line = helm.costs.headline(s, 1, 0).billing
+    assert line.len() == 2 && line[0].value == "$$0.40" && line[1].value == "$$4.60"
+    let rows = helm.costs.billing_shares(s)
+    assert rows.len() == 2
+    assert rows[0] == helm.costs.Share {
+        key: "billing-subscription", hue: .Some(1), name: "subscription login", blurb: "API-equivalent, not a bill"
+        calls: "2 calls", share: 4.6 / 5.0, percent: "92%", cost: "$$4.60"
+    }
+    // An older helmd has no split.
+    let old = std.json.decode<helm.protocol.UsageSummaryResult>(r#"{ "range": "7d", "total": { "costUsd": 1.0 } }"#)?
+    assert helm.costs.headline(old, 1, 0).billing.is_empty() && helm.costs.billing_shares(old).is_empty()
+}
+
+test "roles, models and profiles" {
+    let s = std.json.decode<helm.protocol.UsageSummaryResult>(r#"{
+        "total": { "calls": 9, "costUsd": 4.0 },
+        "byRole": [{ "role": "classifier", "calls": 5 }, { "role": "agent", "calls": 1, "costUsd": 1.0 }, { "role": "bridge", "calls": 3, "costUsd": 3.0 }, { "role": "summary", "calls": 0 }],
+        "byModel": [{ "model": "anthropic/claude-opus-5-6", "calls": 4, "costUsd": 4.0, "inputTokens": 1, "cacheReadTokens": 3 }, { "model": "cf/clef", "calls": 5 }],
+        "byProfile": [{ "profileId": "main", "name": "Main", "calls": 9, "costUsd": 4.0 }]
+    }"#)?
+    let roles = helm.costs.role_shares(s)
+    assert roles.len() == 3
+    assert roles[0].name == "admiral" && roles[0].blurb == "orchestration agent" && roles[0].percent == "75%"
+    assert roles[1].name == "captain" && roles[1].blurb == "captains' own turns" && roles[1].calls == "1 call"
+    assert roles[2].cost == "—" && roles[2].hue is .None
+    assert helm.costs.role_name("thread") == "crew" && helm.costs.role_name("compaction") == "compaction"
+    let models = helm.costs.model_shares(s)
+    assert models[0].name == "claude-opus-5-6" && models[0].blurb == "anthropic · 75% cached"
+    assert models[1].blurb == "cf · no cost data"
+    // Only main has spent: no card.
+    assert helm.costs.profile_shares(s).is_empty()
+    s.by_profile.push(helm.protocol.UsageByProfile { profile_id: "warp", totals: helm.protocol.UsageTotals {} })
+    let profiles = helm.costs.profile_shares(s)
+    assert profiles[0].blurb == "Pi's own login; Admiral and router too" && profiles[1].name == "warp"
+}
+
+test "the limits card, with a passed reset and one profile picked" {
+    let limits = std.json.decode<helm.protocol.UsageLimitsResult>(r#"{ "logins": [
+        { "profileId": "main", "provider": "pi-sub-anthropic", "service": "claude", "status": "ok", "windows": [
+            { "id": "five_hour", "label": "5-hour", "utilization": 42, "resetsAt": "2026-11-25T20:20:00.000Z" },
+            { "id": "seven_day", "label": "weekly", "utilization": 97, "resetsAt": "2026-11-25T16:00:00.000Z" }
+        ], "extraUsage": { "enabled": true } },
+        { "profileId": "warp", "status": "expired", "windows": [] },
+        { "profileId": "lab", "status": "error", "windows": [] }
+    ] }"#)?.logins
+    let now = helm.time.parse_iso_ms("2026-11-25T17:00:00.000Z") ?? 0
+    let card = helm.costs.limits_card(limits, .None, now)
+    assert card.len() == 3
+    assert card[0].who == "Claude" && card[0].whence == "profile main · pi-sub-anthropic" && card[0].hue is .None
+    assert card[0].windows[0].detail == "42% used · resets in 3h 20m" && card[0].windows[0].left == "58% left"
+    // The week started over since helmd read it.
+    assert card[0].windows[1].detail == "0% used · resets in 6d 23h"
+    assert card[0].extra == .Some("extra usage: on, amount unknown")
+    assert card[1].note == .Some("login token expired; Pi refreshes it on the next call that uses it")
+    assert card[2].note == .Some("could not read limits: unknown error")
+    let warp = helm.costs.limits_card(limits, .Some("warp"), now)
+    assert warp.len() == 1 && warp[0].whence.starts_with("profile warp")
+}
+
+test "time until a reset" {
+    let now = helm.time.parse_iso_ms("2026-11-25T17:00:00.000Z") ?? 0
+    for (at, text) in [("2026-11-25T20:20:00.000Z", "3h 20m"), ("2026-11-25T16:00:00.000Z", "now"), ("2026-11-25T17:45:00.000Z", "45m"), ("2026-11-28T21:00:00.000Z", "3d 4h")] {
+        assert helm.time.until(helm.time.parse_iso_ms(at) ?? 0, now) == text
+    }
+}
+
+test "extra usage says no limit and off, and labels the estimate" {
+    for (json, words) in [
+        (r#"{ "enabled": true, "usedUsd": 117.22 }"#, "$$117.22 this month, no monthly limit")
+        (r#"{ "enabled": true, "usedUsd": 50, "limitUsd": 50, "limitReached": true }"#, "$$50.00 of $$50.00 this month, limit reached")
+        (r#"{ "enabled": true, "usedUsd": 1, "limitUsd": 0 }"#, "$$1.00 of $$0 this month")
+        (r#"{ "enabled": false, "usedUsd": 0, "limitUsd": 100, "reason": "out of credits" }"#, "off (out of credits)")
+        (r#"{ "enabled": false, "usedUsd": 3 }"#, "off, $$3.00 used this month")
+        (r#"{ "enabled": true }"#, "on, amount unknown")
+        // An older helmd: on.
+        (r#"{ "usedUsd": 2.0, "limitUsd": 5.0 }"#, "$$2.00 of $$5.00 this month")
+        (r#"{ "usedUsd": 2.0, "currency": "EUR" }"#, "2.00 EUR this month, no monthly limit")
+    ] {
+        assert helm.costs.extra_words(std.json.decode<helm.protocol.ExtraUsage>(json)?) == words
+    }
+    assert helm.costs.local_time("2026-11-24T23:30:00.000Z", 3600) == "Nov 25 00:30"
+}
+
+test "extra usage per day, the oldest summed" {
+    let h = std.json.decode<helm.protocol.ExtraUsageHistory>(r#"{
+        "profileId": "main", "profileName": "Main", "account": "me@x.dev", "current": { "enabled": true, "usedUsd": 9 }, "addedUsd": 0,
+        "asOf": "2026-11-24T14:05:00.000Z", "since": "2026-11-01T09:00:00.000Z",
+        "gaps": [{ "from": "2026-11-02T01:00:00.000Z", "to": "2026-11-03T02:00:00.000Z", "addedUsd": 3 }],
+        "byAgent": [{ "agentId": "b", "name": "Board", "estimatedUsd": 2.5 }], "unattributedUsd": 1.0
+    }"#)?
+    let quiet = helm.costs.extra_card([h.clone()], 0)[0].clone()
+    assert quiet.who == "Main · me@x.dev" && quiet.help == "Read Nov 24 14:05, recorded since Nov 1 09:00"
+    assert quiet.notes == ["nothing added in this range (recorded since Nov 1 09:00)"] && quiet.estimate is .None
+    h.added_usd = 13.0
+    for i in 1u64..=11 { h.days.push(helm.protocol.ExtraUsageDay { day: "2026-11-${helm.text.pad(i, 2)}", added_usd: if i == 11 { 4.0 } else { 1.0 } }) }
+    let card = helm.costs.extra_card([h], 0)[0].clone()
+    assert card.notes == ["$$13.00 added in this range (recorded since Nov 1 09:00)", "$$1.00 on 1 earlier day"]
+    assert card.days.len() == 10 && card.days[0] == helm.costs.ExtraDay { label: "Nov 2", share: 0.25, added: "+$$1.00" }
+    assert card.gaps == ["+$$3.00 between Nov 2 01:00 and Nov 3 02:00: not read in between, so the day is unknown"]
+    assert card.estimate == .Some("Estimate by agent: Board ~$$2.50 · unattributed ~$$1.00")
+}
+
+fn cells(s: helm.protocol.UsageSummaryResult, row: u64) -> Vec<str> {
+    [helm.costs.thread_cell(s.by_thread[row], c.0, s.by_agent) for c in helm.costs.THREAD_COLUMNS]
+}
+
+test "tables" {
+    let s = summary()?
+    assert cells(s, 1) == ["Alpha", "thread", "needs input", "Amy", "eta", "7", "0%", "$$0.50"]
+    assert cells(s, 2) == ["b-agent", "captain", "", "Amy", "", "1", "95%", "$$2.00"]
+    assert helm.costs.thread_cell(s.by_thread[0], "state", []) == "archived"
+    s.by_agent[0].archived = true
+    assert [helm.costs.agent_cell(s.by_agent[0], c.0, s.total.cost_usd) for c in helm.costs.AGENT_COLUMNS] == ["Zed (archived)", "1", "0%", "22%", "$$1.00"]
+    assert helm.costs.threads_title(25, 312) == "Top crew (25 of 312)" && helm.costs.threads_title(4, 4) == "Crew (4)"
+}
+
+test "the profile dropdown keeps a deleted pick" {
+    let known: Vec<helm.protocol.ProfileInfo> = [helm.protocol.ProfileInfo { id: "main", name: "Main" }]
+    assert !helm.costs.offers_profiles(helm.costs.profile_options(known, .None), .None)
+    known.push(helm.protocol.ProfileInfo { id: "warp", name: "Warp" })
+    assert helm.costs.profile_options(known, .Some("warp")) == [("main", "Main"), ("warp", "Warp")]
+    assert helm.costs.profile_options(known, .Some("gone")).len() == 3
+    assert helm.costs.offers_profiles([], .Some("gone"))
+}

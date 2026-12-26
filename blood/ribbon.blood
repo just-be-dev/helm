@@ -1,0 +1,166 @@
+/// The status ribbon (a tinted tab and a quiet status line): the last item of the sidebar footer,
+/// below the usage glance. One tab shows the most severe status with a "+N" for the rest; a press
+/// grows it upward (the agent list gives way) to what it waits for, the new code, the versions and
+/// the actions. No modal. Each status is read from what the app already has; helmd adds nothing.
+///
+/// Severity, most first: helmd older than the app (red), helmd offline (red), login expired (amber),
+/// restart pending (accent), update ready (accent).
+///
+/// Ported from `app/src/ribbon.rs`: the tab is still to be drawn. "Open log" opens `log_path`.
+namespace helm.ribbon
+
+/// What the daemon is told when "Restart now" is pressed.
+const RESTART_REASON: str = "restart now (Helm.app status ribbon)"
+
+/// The connection to helmd, as the client tells it (`client.rs`, `Link`).
+@derive(Eq, Show) pub enum Link {
+    /// Trying to connect; `detail` says why the last try failed, "" on the first.
+    Connecting(str)
+    Connected
+    /// Stopped on purpose (`helm daemon stop`); the client keeps watching for it.
+    Stopped
+    Failed { command: str, error: str }
+}
+
+/// Everything the ribbon reads.
+pub struct Facts {
+    /// A `dispatch.*` call showed that helmd is older than the app.
+    pub helmd_older: bool = false
+    pub link: Link = .Connected
+    /// From the last `status`; none before it.
+    pub daemon: Option<helm.protocol.DaemonInfo> = .None
+    /// A `network.retry` is out, and what the last one left to say for this offline spell.
+    pub checking: bool = false
+    pub network_note: Option<str> = .None
+    pub profiles: Vec<helm.protocol.ProfileInfo> = []
+    /// A new build of the app is installed, and why it does not relaunch yet.
+    pub update: Option<str> = .None
+    /// The commit this app was built from.
+    pub app_version: str = ""
+}
+
+@derive(Copy, Eq, Show) pub enum Kind { Mismatch, Offline, Login, Restart, Update }
+
+/// Red, amber or the accent.
+pub fn Kind.tone(k: Kind) -> helm.Tone { match k { .Mismatch | .Offline => .Danger, .Login => .Warning, .Restart | .Update => .Accent } }
+
+/// One status: the short collapsed line and what the expanded tab shows.
+@derive(Eq, Show) pub struct Item {
+    pub kind: Kind
+    /// "Restart pending · 2 threads".
+    pub line: str
+    /// What it waits for: "cantrip-2 (tool call)", "helm-agent (turn running)".
+    pub waiting: Vec<str> = []
+    /// The new code: "3a0d4a1 → f9f83b8 · 4 commits".
+    pub range: Option<str> = .None
+    /// Plain sentences under the facts.
+    pub notes: Vec<str> = []
+    /// The hover on the collapsed line.
+    pub help: str = ""
+}
+
+fn short(id: str) -> str { if id.len() > 7 && id.is_char_boundary(7) { id[..7].clone() } else { id.clone() } }
+
+/// "helmd abc1234 · app def5678": the commit helmd runs when it says (live reload), else its version.
+pub fn versions(f: Facts) -> str {
+    let d = f.daemon ?? helm.protocol.DaemonInfo {}
+    let helmd = (d.live_reload ?? helm.protocol.LiveReloadInfo {}).commit ?? d.version
+    "helmd ${if helmd.is_empty() { "not connected" } else { short(helmd) }} · app ${short(f.app_version)}"
+}
+
+/// Every status that holds now, most severe first. `now`: epoch ms.
+pub fn items(f: Facts, now: i64) -> Vec<Item> {
+    let out: Vec<Item> = []
+    if f.helmd_older {
+        out.push(Item {
+            kind: .Mismatch, line: "helmd older than the app"
+            notes: ["Some features need the newer helmd. Restart it to load matching code; running threads pause and resume."]
+        })
+    }
+    if offline(f) is .Some(item) { out.push(item) }
+    if login(f.profiles) is .Some(item) { out.push(item) }
+    if f.daemon is .Some(d) && d.pending_restart is .Some(p) { out.push(restart(p, now)) }
+    if f.update is .Some(why) { out.push(Item { kind: .Update, line: "Update ready", notes: ["New build installed; relaunches when idle ($why)"] }) }
+    out
+}
+
+fn network(f: Facts) -> Option<helm.protocol.NetworkStatus> {
+    let n = f.daemon.clone()?.network?
+    if f.link is .Connected && n.offline() { .Some(n) } else { .None }
+}
+
+fn offline(f: Facts) -> Option<Item> {
+    match f.link {
+        .Failed { command, error } => .Some(Item { kind: .Offline, line: "helmd offline", notes: ["Could not start helmd: $error", "Ran: $command"] })
+        .Stopped => .Some(Item { kind: .Offline, line: "helmd stopped", notes: ["helm daemon start starts it again."] })
+        .Connecting(detail) => {
+            if detail.is_empty() { return .None }
+            .Some(Item { kind: .Offline, line: "helmd offline · reconnecting", notes: [detail.clone(), "Threads keep running; the app reconnects by itself."] })
+        }
+        .Connected => {
+            let n = network(f)?
+            let notes: Vec<str> = []
+            if n.error is .Some(e) { notes.push(e.clone()) }
+            notes.push("Helm checks again with backoff; held messages and stopped runs go on when the network is back.")
+            if f.network_note is .Some(note) { notes.push(note.clone()) }
+            .Some(Item { kind: .Offline, line: if f.checking { "No network · checking…" } else { "No network" }, notes })
+        }
+    }
+}
+
+fn login(profiles: Vec<helm.protocol.ProfileInfo>) -> Option<Item> {
+    let problems = helm.login_fix.problems(profiles)
+    if problems.is_empty() { return .None }
+    let one = if problems[0].what.kind == "expired" { "Login expired" } else { "Login problem" }
+    .Some(Item {
+        kind: .Login, line: if problems.len() == 1 { one } else { "${problems.len()} login problems" }
+        notes: ["${p.profile.name} · ${helm.login_fix.provider_name(p.what.provider)}: ${p.words()}" for p in problems]
+    })
+}
+
+fn restart(p: helm.protocol.PendingRestart, now: i64) -> Item {
+    let n = p.waiting_for.len()
+    let out = Item { kind: .Restart, line: "Restart pending", waiting: p.waiting_for.clone(), help: p.help() }
+    if p.phase == .Some("scheduled") {
+        // "helmd restart scheduled in 10m"
+        out.line = helm.text.capital(std.text.strip_prefix(p.line(now), "helmd ") ?? p.line(now))
+    } else if n > 0 { out.line = "Restart pending · ${helm.text.count(n, "thread")}" }
+    if p.changes is .Some(c) {
+        out.range = .Some("${short(c.r#from)} → ${short(c.to)} · ${helm.text.count(c.commits.len() + (c.more_commits ?? 0.0).to_u64(), "commit")}")
+    } else if !p.reason.is_empty() { out.notes.push(p.reason.clone()) }
+    if n > 0 { out.notes.push("It restarts by itself once these reach a step boundary.") }
+    out
+}
+
+/// What the expanded tab offers for the leading status. A login problem offers its own fix
+/// (`helm.login_fix`).
+@derive(Copy, Eq, Show) pub enum Action {
+    Restart
+    Log
+    /// Start helmd again.
+    RetryHelmd
+    /// Check the network now (`network.retry`); disabled while a check runs.
+    RetryNetwork { checking: bool }
+}
+
+pub fn Action.label(a: Action) -> str {
+    match a { .Restart => "Restart now", .Log => "Open log", .RetryNetwork(true) => "Checking…", .RetryHelmd | .RetryNetwork(false) => "Retry now" }
+}
+
+pub fn actions(f: Facts, top: Item) -> Vec<Action> {
+    match top.kind {
+        .Mismatch | .Restart => [.Restart, .Log]
+        .Offline => if f.link is .Failed { .. } { [.RetryHelmd, .Log] } else if network(f).is_some() { [.RetryNetwork(f.checking)] } else { [.Log] }
+        .Login | .Update => []
+    }
+}
+
+/// "Restart now": `daemon.restart` with no `at`, the call `helm daemon restart` makes. helmd pauses
+/// the running threads at a step boundary, restarts and resumes them.
+pub fn restart_now() -> helm.request.Request { .new("daemon.restart", [("reason", .Str(RESTART_REASON))]) }
+
+/// helmd's log. `user_home`: the user's home folder, for a helmd that never answered.
+pub fn log_path(f: Facts, user_home: str) -> str {
+    let home = if f.daemon is .Some(d) { d.home.clone() } else { "" }
+    "${if home.is_empty() { "$user_home/.helm" } else { home }}/run/helmd.log"
+}

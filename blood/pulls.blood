@@ -1,0 +1,126 @@
+/// Pull requests an agent's work opened (`Digest.pullRequests`, tracked by helmd's `src/daemon/pulls`):
+/// state chips in the agent's sidebar row, on its reply cards that mention them and in the agent
+/// view, and the actions of a needs-you item a PR raised (`DigestItem.pullRequest`: review comments
+/// or ready to merge).
+///
+/// Ported from `app/src/pulls.rs`: the chips and the item's buttons are still to be drawn. A press
+/// opens the PR on GitHub, when `links::openable` takes its URL.
+namespace helm.pulls
+
+/// The short word of a PR's state, as helmd's `attentionLabel` (`src/protocol/pull-requests.ts`).
+pub fn label(p: helm.protocol.PullRequest) -> str {
+    let ci = match p.checks ?? "" { "passing" => " · CI ✓", "failing" => " · CI ✕", "pending" => " · CI …", _ => "" }
+    match p.attention {
+        "changes" => {
+            let n = (p.unresolved_threads ?? 0).to_u64()
+            if n == 0 { "changes requested" } else { helm.text.count(n, "review comment") }
+        }
+        "merge" => "ready to merge"
+        "draft" => "draft$ci"
+        "failing" => "CI failing"
+        "conflict" => "conflict"
+        "waiting" => "in review$ci"
+        "merged" => "merged"
+        "closed" => "closed"
+        _ => "not checked yet"
+    }
+}
+
+/// The dot's ink: orange for review comments, green ready to merge, red failing or conflict, faint
+/// otherwise.
+pub fn tone(attention: str) -> helm.Tone {
+    match attention {
+        "changes" => .Warning
+        "merge" | "merged" => .Success
+        "failing" | "conflict" => .Danger
+        _ => .Faint
+    }
+}
+
+/// The mark before a chip's number: "✓" merged (green), "✕" closed (faint), else none: a dot in `tone`.
+pub fn mark(p: helm.protocol.PullRequest) -> Option<str> { match p.state { "merged" => .Some("✓"), "closed" => .Some("✕"), _ => .None } }
+
+/// "Makisuo/bark#67 · Debug Okta extension\ndraft · CI ✓\nthread bark-3", a chip's tooltip.
+pub fn describe(p: helm.protocol.PullRequest) -> str {
+    let first = "${p.repo}#${p.number}"
+    let lines = [if helm.text.said(p.title) is .Some(t) { "$first · $t" } else { first }, label(p)].to_vec()
+    if helm.text.said(p.thread_id) is .Some(t) { lines.push("thread $t") }
+    if helm.text.said(p.note) is .Some(n) { lines.push(n) }
+    if helm.text.said(p.error) is .Some(e) { lines.push("not refreshed: $e") }
+    std.text.join(lines, "\n")
+}
+
+/// "bark#67": the chip keeps the repo's name, the tooltip the owner.
+pub fn short_ref(p: helm.protocol.PullRequest) -> str {
+    let parts = p.repo.split("/")
+    "${parts[parts.len() - 1]}#${p.number}"
+}
+
+/// The PRs that show on an agent (pane chips, sidebar badge): only open ones, drafts included. Merged
+/// and closed PRs stay in the digest for the done list but need nothing from the user.
+pub fn open(pulls: Vec<helm.protocol.PullRequest>) -> Vec<helm.protocol.PullRequest> { pulls.filter { p => p.state == "open" } }
+
+/// How much a PR's state asks for, for the sidebar's one dot: review comments first.
+fn urgency(p: helm.protocol.PullRequest) -> u64 {
+    match p.attention { "changes" => 5, "merge" => 4, "failing" | "conflict" => 3, "merged" => 1, "closed" => 0, _ => 2 }
+}
+
+/// The sidebar row's PR summary: "⎇ 3 ●".
+@derive(Eq, Show) pub struct Badge {
+    pub count: u64
+    /// "3 pull requests"
+    pub label: str
+    /// The most urgent state's.
+    pub tone: helm.Tone
+    /// Every PR, one per line: "#67 Debug Okta extension: draft".
+    pub help: str
+    /// What a press opens, when there is only one.
+    pub url: Option<str>
+}
+
+/// None with no open PR.
+pub fn badge(pulls: Vec<helm.protocol.PullRequest>) -> Option<Badge> {
+    let shown = open(pulls)
+    if shown.is_empty() { return .None }
+    let top: u64 = 0
+    for i in 0..shown.len() { if urgency(shown[i]) >= urgency(shown[top]) { top = i } }
+    .Some(Badge {
+        count: shown.len(), label: helm.text.count(shown.len(), "pull request"), tone: tone(shown[top].attention)
+        help: std.text.join(["#${p.number} ${p.title ?? p.repo}: ${label(p)}" for p in shown], "\n")
+        url: if shown.len() == 1 { .Some(shown[0].url.clone()) } else { .None }
+    })
+}
+
+/// The tracked PRs `md` mentions: by URL, `owner/name#n`, or "PR #n" / "#n" for a number tracked once.
+pub fn mentioned(md: str, pulls: Vec<helm.protocol.PullRequest>) -> Vec<helm.protocol.PullRequest> {
+    let text = std.text.lower(md)
+    pulls.filter { p =>
+        let once = pulls.count({ o => o.number == p.number }) == 1
+        names(text, std.text.lower(p.url)) || names(text, "${std.text.lower(p.repo)}#${p.number}") || (once && names(text, "#${p.number}"))
+    }
+}
+
+/// Whether `text` has `needle` not followed by another digit (so "#67" is not in "#678").
+fn names(text: str, needle: str) -> bool {
+    let at: u64 = 0
+    while !needle.is_empty() && (try std.text.find_from(text, needle, at)).ok() is .Some(found) {
+        at = found + needle.len()
+        if at == text.len() || !std.text.is_ascii_digit(text.byte(at)) { return true }
+    }
+    false
+}
+
+/// The extra buttons of a PR's open needs-you item, after its options and before "Answer…": Review
+/// (the guided review of the PR's thread, when known), "Checks ↗" and "Not now". The header's link
+/// icon already opens the PR itself.
+pub fn checks_url(p: helm.protocol.DigestPullRequest) -> str { "${std.text.trim_bytes(p.url, { b => b == '/' })}/checks" }
+
+pub const NOT_NOW_HELP: str = "Drops this item without telling the agent; it comes back on the PR's next review activity"
+
+/// "Not now": helmd drops the PR's open item, telling nobody. Read the status again after it.
+pub fn dismiss(agent_id: str, url: str) -> helm.request.Request {
+    .new("digest.pullRequest", [("agentId", .Str(agent_id.clone())), ("dismiss", .Str(url.clone()))])
+}
+
+/// The notice when that fails.
+pub fn dismiss_failed(e: helm.request.Failure) -> str { "Could not dismiss: ${e.message}" }

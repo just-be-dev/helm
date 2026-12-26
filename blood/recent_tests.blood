@@ -1,0 +1,31 @@
+namespace helm.recent_tests
+
+fn section(json: str) -> Option<helm.recent.Section> fails { std.json.Bad } {
+    helm.recent.section(std.json.decode<helm.protocol.WorkRecentResult>(json)?, -5 * 3600)
+}
+
+test "the paragraph, dated in local time" {
+    let json = r#"{ "pending": 2, "running": true, "lastError": "no credit",
+        "summary": { "agentId": "helm", "recap": "Shipped text wrapping.", "earlier": "", "updatedAt": "2026-11-27T02:46:00Z",
+            "throughSeq": 9, "entries": [{ "id": "w-1", "title": "Text wrapping", "summary": "s", "status": "done" }] } }"#
+    assert section(json)? == .Some(.Recap { text: "Shipped text wrapping.", foot: "as of Nov 26 · updating… · last update failed: no credit" })
+    assert section(r#"{ "summary": { "recap": "x", "updatedAt": "nope" } }"#)? == .Some(.Recap { text: "x", foot: "" })
+}
+
+test "without a recap there is a note, or nothing" {
+    assert section(r#"{ "pending": 0, "running": false }"#)? is .None
+    // A summary from before recaps, being rewritten: a note, not the old list.
+    assert section(r#"{ "pending": 0, "running": true, "summary": { "agentId": "helm", "updatedAt": "2026-11-27T02:46:00Z" } }"#)? == .Some(.Note("Summarising the recent work…"))
+    assert section(r#"{ "pending": 1, "running": false }"#)? == .Some(.Note("The summary is written after the captain's next turn."))
+    assert section(r#"{ "lastError": "no credit" }"#)? == .Some(.Note("The summary could not be written: no credit"))
+}
+
+test "one read at a time" {
+    let r = helm.recent.Recent {}
+    assert r.load("helm") is .Some(q) && q.method == "work.recent" && q.params == r#"{"agentId":"helm"}"#
+    assert r.load("helm") is .None
+    r.loaded("helm", .None)
+    assert r.by_agent.is_empty() && r.load("helm").is_some()
+    r.loaded("helm", .Some(helm.protocol.WorkRecentResult { pending: 1 }))
+    assert r.by_agent.contains("helm")
+}

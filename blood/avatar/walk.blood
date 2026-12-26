@@ -1,0 +1,161 @@
+/// The needs-you visitor's frames, made from the avatar generator's own front renders, so every hat,
+/// face, item, body and palette it draws survives. The character faces the person the whole time (no
+/// side view): it walks with its arms swinging and its legs stepping, and sits with its feet pointing
+/// out of the screen, idling in one of the `Idle`s.
+///
+/// Ported from `app/src/avatar/walk.rs`. The generator (`avatar/sprite.rs`) is not ported yet, so a
+/// character is the function that renders it.
+namespace helm.avatar.walk
+
+/// A render's side, and the canvas: the figure with two rows above it for the hop.
+pub const S: i64 = 16
+pub const H: i64 = 18
+/// The standing figure's top on the canvas.
+const STAND: i64 = 2
+/// The sitting figure's top: a row lower, its feet on the bottom row.
+const SEAT: i64 = 3
+
+/// Frames in one walk cycle.
+pub const WALK_FRAMES: u64 = 4
+
+/// 0xRRGGBB.
+const OUTLINE: u32 = 0x0e0a16
+/// The soles, lighter than the outline so the feet read.
+const SHOE: u32 = 0x786a96
+
+/// Rows of `S` pixels, none transparent.
+@derive(Eq, Show) pub struct Pixels {
+    pub px: Vec<Option<u32>>
+    /// Pixels that fell outside (the tests want none).
+    pub clipped: u64 = 0
+}
+
+pub fn Pixels.blank(rows: i64) -> Pixels { Pixels { px: Vec.filled((rows * S).to_u64(), .None) } }
+
+fn index(p: Pixels, x: i64, y: i64) -> Option<u64> {
+    let at = y * S + x
+    if x < 0 || x >= S || y < 0 || at >= p.px.len().to_i64() { .None } else { .Some(at.to_u64()) }
+}
+
+pub fn Pixels.at(p: Pixels, x: i64, y: i64) -> Option<u32> { p.px[index(p, x, y)?] }
+
+pub fn Pixels.put(mut p: Pixels, x: i64, y: i64, colour: u32) {
+    if index(p, x, y) is .Some(i) { p.px[i] = .Some(colour) } else { p.clipped += 1 }
+}
+
+/// Arms and eyes of one render (the generator's poses; it only blinks with an arm up).
+@derive(Copy, Eq, Show) pub enum Pose { Rest, LeftUp, RightUp, RightUpBlink }
+
+/// The first `rows` of the render, `dy` lower.
+fn copy(mut to: Pixels, f: Pixels, rows: i64, dy: i64) {
+    for y in 0..rows { for x in 0..S { if f.at(x, y) is .Some(c) { to.put(x, y + dy, c) } } }
+}
+
+/// The leg pixels of the render's bottom row (not the outline, the cape or a robe's hem): the columns
+/// that step.
+fn legs(f: Pixels) -> Vec<i64> {
+    let leg = if f.at(6, S - 1).is_some() { f.at(6, S - 1) } else { f.at(5, S - 1) }
+    [x for x in 0..S if leg.is_some() && f.at(x, S - 1) == leg]
+}
+
+/// Walk frame `i` of `WALK_FRAMES`: one arm up and the leg on that side lifted, the body bobbing down
+/// between steps. `render`'s second argument: the body a pixel lower on its legs.
+pub fn walk(render: (Pose, bool) -> Pixels, i: u64) -> Pixels {
+    let step = i % WALK_FRAMES
+    let f = if step == 0 { render(.LeftUp, false) } else if step == 2 { render(.RightUp, false) } else { render(.Rest, true) }
+    if step % 2 == 0 {
+        // The lifted leg is a row shorter: its bottom pixels become the outline under it.
+        for x in legs(f) { if (x < S / 2) == (step == 0) { f.put(x, S - 1, OUTLINE) } }
+    }
+    let out = Pixels.blank(H)
+    copy(mut out, f, S, STAND)
+    out
+}
+
+/// One sitting frame: feet out in front, arms down. The idles below are made of these.
+@derive(Copy, Eq, Show) pub enum Sit {
+    Rest
+    /// Breathing in: the body a pixel lower.
+    Breathe
+    /// The eyes closed (the generator's own lids).
+    Blink
+    /// The eyes a pixel to one side.
+    LookLeft
+    LookRight
+    /// One foot up: a tap.
+    Tap
+    /// Crouched for a hop, and in the air.
+    Crouch
+    Air
+}
+
+/// Closes the eyes of `f`, and opens them again a pixel aside for a look. The eyes are the head
+/// pixels that differ between the two raised-arm renders: none for shades, screens and the like.
+fn move_eyes(mut f: Pixels, render: (Pose, bool) -> Pixels, look: Option<i64>) {
+    let open = render(.RightUp, false)
+    let shut = render(.RightUpBlink, false)
+    let eyes: Vec<(i64, i64, u32)> = []
+    for y in 0i64..9 {
+        for x in 0..S {
+            if open.at(x, y) is .Some(o) && shut.at(x, y) is .Some(lid) && o != lid {
+                eyes.push((x, y, o))
+                if f.at(x, y) == .Some(o) { f.put(x, y, lid) }
+            }
+        }
+    }
+    let .Some(dx) = look else { return }
+    for (x, y, o) in eyes { if x + dx >= 0 && x + dx < S { f.put(x + dx, y, o) } }
+}
+
+pub fn sit(render: (Pose, bool) -> Pixels, pose: Sit) -> Pixels {
+    let f = render(.Rest, false)
+    if pose is .Blink | .LookLeft | .LookRight {
+        move_eyes(mut f, render, if pose is .LookLeft { .Some(-1) } else if pose is .LookRight { .Some(1) } else { .None })
+    }
+    let bob: i64 = if pose is .Breathe | .Crouch { 1 } else { 0 }
+    let lift: i64 = if pose is .Air { 2 } else { 0 }
+    let out = Pixels.blank(H)
+    // Sitting is a row shorter: the body down to the first leg row, one row lower than standing, so
+    // the bottom row is left for the feet.
+    copy(mut out, f, S - 1 - bob, SEAT + bob - lift)
+    // The feet point at the person: a shoe under each leg, a pixel wider on the outside, with the
+    // outline between them when the legs leave room.
+    let on = legs(f)
+    if on.is_empty() { return out }
+    let ground = H - 1 - lift
+    let (a, b) = (on[0], on[on.len() - 1])
+    let left = if pose is .Tap { ground - 1 } else { ground }
+    let shoes = [(a - 1, left), (a, left), (b, ground), (b + 1, ground)]
+    for (x, y) in shoes { out.put(x, y, SHOE) }
+    for (x, y) in shoes {
+        for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+            if index(out, nx, ny).is_some() && out.at(nx, ny) is .None { out.put(nx, ny, OUTLINE) }
+        }
+    }
+    out
+}
+
+/// A sitting idle: its frames, an intro played once on arrival, then a loop (indices into `frames`,
+/// one per step at `fps`). A loop of one frame is still; the first frame is the rest (reduced motion).
+pub struct Idle { pub name: str, pub frames: Vec<Sit>, pub intro: Vec<u64>, pub steps: Vec<u64>, pub fps: f64 }
+
+/// The visitors' idles; the first is the one they use.
+pub fn idles() -> Vec<Idle> {
+    [
+        // Breathing, now and then a look to each side and a blink: calm.
+        Idle {
+            name: "breathe", frames: [.Rest, .Breathe, .LookLeft, .LookRight, .Blink], intro: [], fps: 4.0
+            steps: [0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 0, 2, 2, 2, 0, 3, 3, 3, 0, 1, 1, 0, 4]
+        }
+        // A small hop on arrival, then still.
+        Idle { name: "hop", frames: [.Rest, .Crouch, .Air], intro: [1, 2, 2, 1, 0, 1, 2, 1, 0], steps: [0], fps: 8.0 }
+        // Impatient: tapping a foot, looking from side to side.
+        Idle { name: "fidget", frames: [.Rest, .Tap, .LookLeft, .LookRight], intro: [], steps: [0, 1, 0, 1, 0, 1, 0, 0, 2, 2, 2, 0, 3, 3, 3, 0], fps: 4.0 }
+    ]
+}
+
+/// The idle of this name (`HELM_APP_VISITOR_IDLE`, to try them), else the one they use.
+pub fn idle(name: str) -> Idle {
+    let all = idles()
+    all.find({ i => i.name == name }) ?? all[0].clone()
+}

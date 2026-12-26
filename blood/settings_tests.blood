@@ -1,0 +1,156 @@
+namespace helm.settings_tests
+
+fn status(field: str, stored: bool, environment: bool) -> helm.protocol.CredentialStatus {
+    helm.protocol.CredentialStatus { field: field.clone(), label: "Label", env: "ENV", stored, environment }
+}
+
+fn sent(r: Option<helm.request.Request>) -> str { if r is .Some(request) { "${request.method} ${request.params}" } else { "none" } }
+
+const FAILED: helm.request.Failure = helm.request.Failure { code: 1, message: "no space left" }
+const GONE: helm.request.Failure = helm.request.Failure { code: helm.request.OFFLINE, message: "" }
+
+test "typed values are sent trimmed, once, and dropped when stored" {
+    let s = helm.settings.Settings {}
+    assert sent(s.save_group(helm.settings.CLOUDFLARE, true)) == "none"
+    s.typed.insert("cloudflareApiKey", "  key-FAKE  ")
+    s.typed.insert("cloudflareAccountId", "   ")
+    assert !s.has_typed(helm.settings.GATEWAY) && sent(s.save_group(helm.settings.CLOUDFLARE, false)) == "none" && s.news.error == "not connected to helmd"
+    assert sent(s.save_group(helm.settings.CLOUDFLARE, true)) == r#"settings.setCredentials {"set":{"cloudflareApiKey":"key-FAKE"}}"#
+    assert s.saving == .Some("cloudflare") && sent(s.save_group(helm.settings.CLOUDFLARE, true)) == "none"
+    // Kept to try again when it failed.
+    s.credentials_saved(.Err(FAILED))
+    assert s.news.error == "no space left" && s.has_typed(helm.settings.CLOUDFLARE)
+    let _ = s.save_group(helm.settings.CLOUDFLARE, true)
+    s.credentials_saved(.Ok((helm.protocol.SettingsGetResult {}, 1)))
+    assert s.news.saved.starts_with("Saved.") && s.typed.lookup("cloudflareApiKey") == .Some("") && s.saving is .None
+    assert sent(s.clear_field("cloudflareApiKey", true)) == r#"settings.setCredentials {"clear":["cloudflareApiKey"]}"#
+    s.credentials_saved(.Ok((helm.protocol.SettingsGetResult {}, 0)))
+    assert s.news.saved == "Nothing changed."
+}
+
+test "secrets are never shown" {
+    assert helm.settings.is_secret("cloudflareApiKey") && helm.settings.is_secret("cloudflareGatewayToken") && !helm.settings.is_secret("cloudflareAccountId")
+}
+
+test "field states say where a value comes from" {
+    assert helm.settings.field_state(status("cloudflareApiKey", false, false)) == "not set (ENV)"
+    assert helm.settings.field_state(status("cloudflareApiKey", false, true)) == "from helmd's environment (ENV)"
+    assert helm.settings.field_state(status("cloudflareApiKey", true, true)) == "set (overrides ENV in helmd's environment)"
+    assert helm.settings.field_state(status("cloudflareGatewayId", true, true)) == "set; helmd's environment (ENV) wins for this one"
+    let id = status("cloudflareAccountId", true, false)
+    id.value = .Some("acc")
+    assert helm.settings.field_state(id) == "set: acc"
+}
+
+test "a field's row" {
+    let s = helm.settings.Settings {}
+    let key = s.field("cloudflareApiKey")
+    assert key.title == "cloudflareApiKey" && key.state == "" && key.hint == "paste the key" && key.editable && !key.clears
+    let oauth = status("cloudflareApiKey", true, false)
+    oauth.stored_kind = .Some("oauth")
+    s.apply(helm.protocol.SettingsGetResult { credentials: [oauth, status("cloudflareAccountId", true, false)] })
+    assert !s.show_gateway && s.gateway_toggle() == "Use Cloudflare AI Gateway…"
+    let key = s.field("cloudflareApiKey")
+    assert key.title == "Label" && key.state == "signed in with /login" && key.ok && !key.editable && !key.clears
+    let account = s.field("cloudflareAccountId")
+    assert account.hint == "stored; type a new value to replace it" && account.clears && !account.secret
+    assert s.field("cloudflareGatewayId").hint == "the gateway's name"
+    // One set opens the gateway's group.
+    s.apply(helm.protocol.SettingsGetResult { credentials: [status("cloudflareGatewayId", false, true)] })
+    assert s.show_gateway
+}
+
+test "settings parse without secret values" {
+    let r = std.json.decode<helm.protocol.SettingsGetResult>(r#"{
+        "credentials":[{"field":"cloudflareApiKey","label":"Cloudflare API key","env":"CLOUDFLARE_API_KEY","secret":true,"stored":true,"environment":false}],
+        "classifiers":[{"model":"cloudflare-workers-ai/@cf/cloudflare/clef","provider":"cloudflare-workers-ai","status":"no-credentials","missing":["Cloudflare API key"]}],
+        "authFile":"/tmp/auth.json","changed":["cloudflareApiKey"]}"#)?
+    assert r.credentials[0].stored && r.credentials[0].value is .None
+    assert helm.settings.candidate_text(r.classifiers[0]) == ("no credentials: Cloudflare API key missing", false)
+    assert helm.settings.candidate_text(helm.protocol.ClassifierCandidateStatus { status: "ready", source: .Some("login") }) == ("credentials set (/login)", true)
+    let s = helm.settings.Settings {}
+    s.loaded(.Ok(r))
+    assert s.credentials_blurb().contains("stored in /tmp/auth.json (mode 0600)")
+}
+
+test "a failed read is said, but not being offline" {
+    let s = helm.settings.Settings {}
+    assert s.load().is_some() && s.load() is .None
+    s.loaded(.Err(GONE))
+    assert s.news.error == "" && s.load().is_some()
+    s.loaded(.Err(helm.request.Failure { code: helm.request.METHOD_NOT_FOUND, message: "x" }))
+    assert s.news.error.starts_with("this helmd is older than the app and has no Settings")
+}
+
+test "the projects root follows helmd until one is typed" {
+    let s = helm.settings.Settings {}
+    s.apply(helm.protocol.SettingsGetResult { projects_root: .Some("~/Code") })
+    s.apply(helm.protocol.SettingsGetResult { projects_root: .Some("~/Work"), projects_root_effective: .Some("/u/Work") })
+    assert s.root == "~/Work" && s.root_in_use() == "In use: /u/Work"
+    s.root = " ~/Play "
+    s.apply(helm.protocol.SettingsGetResult { projects_root: .Some("~/Work") })
+    assert s.root == " ~/Play " && s.root_in_use().starts_with("No projects root in use")
+    assert sent(s.save_root(true)) == r#"settings.setProjectsRoot {"root":"~/Play"}"#
+    s.root_saved(.Ok(helm.protocol.SettingsGetResult { projects_root: .Some("/u/Play") }))
+    assert s.root == "/u/Play" && s.news.saved == "Saved. New captains use it from now on." && s.saving is .None
+}
+
+test "the update line says how long ago it checked" {
+    let at = helm.time.parse_iso_ms("2030-01-01T09:00:00Z") ?? 0
+    let u = helm.protocol.UpdateStatus { text: "Up to date" }
+    assert helm.settings.update_line(u, at) == "Up to date"
+    u.checked_at = .Some("2030-01-01T09:00:00Z")
+    for c in [(-5i64, "just now"), (20, "just now"), (3 * 60, "3 min ago"), (3 * 3600, "3 h ago"), (72 * 3600, "3 d ago")] {
+        assert helm.settings.update_line(u, at + c.0 * 1000) == "Up to date · checked ${c.1}"
+    }
+}
+
+test "auto-update is switched and checked" {
+    let s = helm.settings.Settings {}
+    assert s.updates(0) is .None
+    s.auto_update_set(true, .Ok(helm.protocol.UpdateStatus { text: "Up to date", enabled: true, interval_minutes: 15.0 }))
+    assert s.updates(0) is .Some(u) && u.managed && u.line == "Up to date" && u.blurb.starts_with("Every 15 min Helm fetches origin and fast-forwards main when")
+    assert s.set_auto_update(false).params == r#"{"enabled":false}"# && s.update is .Some(u) && !u.enabled
+    // It goes back when helmd did not take it.
+    s.auto_update_set(false, .Err(FAILED))
+    assert s.update is .Some(u) && u.enabled && s.news.error == "no space left"
+    assert sent(s.check_update(true)) == "update.run {}" && s.check_update(true) is .None
+    assert s.updates(0) is .Some(u) && u.line == "Checking…"
+    s.update_checked(.Ok(helm.protocol.UpdateStatus { mode: "release", text: "Updated by Homebrew" }))
+    assert s.updates(0) is .Some(u) && !u.managed && u.line == "Updated by Homebrew"
+}
+
+fn notice(id: str, text: str) -> helm.protocol.DispatchNotice { helm.protocol.DispatchNotice { id: id.clone(), text: text.clone() } }
+
+test "the test's answer is the first new doctor notice" {
+    let notices: Vec<helm.protocol.DispatchNotice> = [notice("a", "Helm doctor\nold")]
+    let s = helm.settings.Settings {}
+    assert s.test_answer(notices) is .None && !s.testing(notices)
+    assert s.test(notices).params == r#"{"text":"/helm-doctor --live"}"#
+    notices.push(notice("b", "something else"))
+    assert s.testing(notices)
+    notices.push(notice("c", "Helm doctor\nlive call: ok"))
+    assert s.test_answer(notices) == .Some("Helm doctor\nlive call: ok") && !s.testing(notices)
+    s.test_failed("not connected to helmd")
+    assert s.test_error == "not connected to helmd" && !s.testing([])
+}
+
+test "the MCP servers of every agent" {
+    let s = helm.settings.Settings {}
+    assert helm.settings.load_mcp().request == helm.request.Request { method: "settings.mcp", params: "{}" }
+    let off = s.set_mcp("sesh", "off")
+    assert off.request.params == r#"{"disable":["sesh"]}"# && s.reset_mcp().request.params == r#"{"reset":true}"#
+    s.mcp_loaded(off, .Err(FAILED))
+    assert s.mcp is .None && s.news.error == "no space left"
+    s.mcp_loaded(helm.settings.load_mcp(), .Err(FAILED))
+    assert s.mcp == .Some(.Err("no space left"))
+    s.mcp_loaded(off, .Ok(helm.protocol.SettingsMcpResult {}))
+    assert s.mcp is .Some(.Ok(_)) && s.news.saved.starts_with("Saved.")
+}
+
+test "a switch of the app is stored" {
+    assert helm.settings.set_app([("avatars", .Str(helm.settings.AVATARS[1].1.clone()))]).params == r#"{"avatars":"letters"}"#
+    let s = helm.settings.Settings {}
+    s.app_set(.Err(FAILED))
+    assert s.news.error == "no space left"
+}

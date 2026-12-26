@@ -1,0 +1,81 @@
+/// The model dropdown: every "provider/id" setting in the app picks from the models helmd lists
+/// (`models.list`: Pi's registry, filtered by the profile's logged-in providers) instead of
+/// taking typed text. Options are grouped by provider; a current value that is not in the list
+/// stays shown, first, under "Unavailable".
+///
+/// Ported from `app/src/model_picker.rs`; the thinking levels are in `helm.thread_models`.
+/// Still there: the listbox (440 points wide; Escape or a press outside closes it, Up and Down open
+/// a closed one).
+namespace helm.model_picker
+
+/// The group a current value not in the list is shown under.
+pub const UNAVAILABLE: str = "Unavailable"
+
+/// One option: its provider group, what the list shows, the "provider/id" it sets, and a hint.
+@derive(Eq, Show) pub struct ModelOption {
+    pub group: str
+    /// The model's id within its provider (the group says the provider). Unique in the list: a
+    /// name two providers serve gets its provider after it.
+    pub label: str
+    pub id: str
+    pub detail: str = ""
+}
+
+/// "1M ctx", "200K ctx", "32K ctx".
+priv fn context_hint(tokens: f64) -> str {
+    if tokens < 1_000_000.0 { return "${helm.text.fixed(tokens / 1000.0, 0)}K ctx" }
+    "${helm.text.fixed(tokens / 1_000_000.0, 1).replace(".0", "")}M ctx"
+}
+
+priv fn hint(m: helm.protocol.AvailableModel) -> str {
+    let parts: Vec<str> = []
+    if m.context_window is .Some(c) && c > 0.0 { parts.push(context_hint(c)) }
+    if m.thinking_cap == .Some("off") { parts.push("no thinking") }
+    std.text.join(parts, " · ")
+}
+
+/// The options for `current`: an unavailable current value first (shown whole), then the listed
+/// models in helmd's order (by provider).
+pub fn options(models: Vec<helm.protocol.AvailableModel>, current: str) -> Vec<ModelOption> {
+    let out: Vec<ModelOption> = []
+    if !current.is_empty() && !(models.any { m => m.id == current }) {
+        out.push(ModelOption { group: UNAVAILABLE, label: current.clone(), id: current.clone(), detail: "unavailable" })
+    }
+    for m in models {
+        // Two providers often serve a model of the same name (`anthropic/…`, `pi-sub-anthropic/…`).
+        let shared = models.count({ o => o.name == m.name }) > 1
+        out.push(ModelOption { group: m.provider.clone(), label: if shared { "${m.name} · ${m.provider}" } else { m.name.clone() }, id: m.id.clone(), detail: hint(m) })
+    }
+    out
+}
+
+/// Whether `current` is set but not among the models (only known once the list has loaded).
+pub fn unavailable(list: Option<helm.protocol.ModelsListResult>, current: str) -> bool {
+    list is .Some(l) && l.error is .None && !current.is_empty() && !(l.models.any { m => m.id == current })
+}
+
+/// What the closed field says, and the lines under it.
+@derive(Eq, Show) pub struct Field {
+    /// The current option's label; "" shows the placeholder.
+    pub current: str
+    pub placeholder: str
+    /// The whole "provider/id" and the hint, which the list shows only by group.
+    pub caption: str
+    /// Why the current value can't be used.
+    pub warning: str
+    pub error: str
+}
+
+/// `placeholder`: what an empty field says once the list has loaded.
+pub fn field(list: Option<helm.protocol.ModelsListResult>, current: str, placeholder: str) -> Field {
+    let l = list ?? helm.protocol.ModelsListResult {}
+    let shown = options(l.models, current).find { o => o.id == current }
+    let listed = shown is .Some(o) && o.group != UNAVAILABLE
+    Field {
+        current: if shown is .Some(o) { o.label.clone() } else { "" }
+        placeholder: if list is .None { "Loading models…" } else { placeholder.clone() }
+        caption: if shown is .Some(o) && listed { if o.detail.is_empty() { o.id.clone() } else { "${o.id} · ${o.detail}" } } else { "" }
+        warning: if unavailable(list, current) { "$current is unavailable: this profile has no login for it. Pick another." } else { "" }
+        error: if l.error is .Some(e) { "Could not list models: $e" } else { "" }
+    }
+}

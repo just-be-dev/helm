@@ -1,0 +1,57 @@
+/// An agent's purpose, edited in place under its name in the agent pane (and as a field on its
+/// settings page). Saved through `agent.update`, as `helm agent set --purpose` does. An agent created
+/// on demand starts with a placeholder purpose ("Created on demand …"); the pane shows it muted with a
+/// "Set a purpose" hint so the user knows to fill it in.
+///
+/// Ported from `app/src/purpose.rs`: the block and its editor are still to be drawn.
+namespace helm.purpose
+
+/// How the placeholder purpose of an agent created on demand starts (`autoAgentPurpose`).
+const PLACEHOLDER_PREFIX: str = "Created on demand"
+
+/// In place of a missing or placeholder purpose, which is a note to the agent, not for the user.
+pub const HINT: str = "Set a purpose: what does this agent own?"
+/// The editor's placeholder.
+pub const FIELD_HINT: str = "What this agent owns and what it does not (⌘↩ to save, Esc to cancel)"
+
+/// Whether the purpose is the placeholder of an agent created on demand, not one the user set.
+pub fn is_placeholder(purpose: str) -> bool { std.text.trim_start(purpose).starts_with(PLACEHOLDER_PREFIX) }
+
+/// The purpose being edited in the agent pane (none: no editor is open). Esc and Cancel drop it.
+@derive(Eq, Show) pub struct Edit {
+    pub agent_id: str
+    pub text: str
+    pub error: Option<str> = .None
+    pub saving: bool = false
+}
+
+/// The editor under the agent's name. A placeholder purpose starts an empty field.
+pub fn start(agent_id: str, current: str) -> Edit { Edit { agent_id: agent_id.clone(), text: if is_placeholder(current) { "" } else { current.clone() } } }
+
+/// The `agent.update` that saves `text` as the purpose; none when it is blank or unchanged.
+pub fn save_request(agent_id: str, text: str, current: str) -> Option<helm.request.Request> {
+    let purpose = text.trim()
+    if purpose.is_empty() || purpose == current.trim() { return .None }
+    .Some(.new("agent.update", [("agentId", .Str(agent_id.clone())), ("patch", helm.request.object([("purpose", .Str(purpose))]))]))
+}
+
+/// Save the edit. An unchanged purpose closes the editor; a blank one is refused in it.
+pub fn save(mut edit: Option<Edit>, current: str) -> Option<helm.request.Request> {
+    let .Some(e) = edit.clone() else { return .None }
+    if e.saving { return .None }
+    e.error = .None
+    if e.text.trim().is_empty() { e.error = .Some("A purpose can't be empty.") }
+    let request = save_request(e.agent_id, e.text, current)
+    e.saving = request.is_some()
+    edit = if e.saving || e.error.is_some() { .Some(e) } else { .None }
+    request
+}
+
+/// The save answered: the editor closes, or shows why not. An editor opened on another agent
+/// meanwhile stays as it is.
+pub fn saved(mut edit: Option<Edit>, agent_id: str, failure: Option<helm.request.Failure>) {
+    let .Some(e) = edit.clone() else { return }
+    if e.agent_id != agent_id { return }
+    let .Some(f) = failure else { edit = .None; return }
+    edit = .Some(Edit { saving: false, error: .Some(f.message.clone()), ..e })
+}

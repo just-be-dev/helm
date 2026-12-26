@@ -1,0 +1,31 @@
+namespace helm.model_picker_tests
+
+fn model(id: str, context: Option<f64>, cap: Option<str>) -> helm.protocol.AvailableModel {
+    let at = id.find("/") ?? 0
+    helm.protocol.AvailableModel { id: id.clone(), provider: id[0..at].clone(), name: id[at + 1..id.len()].clone(), thinking_cap: cap.clone(), context_window: context }
+}
+
+test "options are grouped by provider, with hints" {
+    let models: Vec<helm.protocol.AvailableModel> = [model("anthropic/haiku", .Some(200_000.0), .None), model("cf/@cf/clef", .Some(32_768.0), .Some("off")), model("x/big", .Some(1_000_000.0), .None)]
+    let o = helm.model_picker.options(models, "anthropic/haiku")
+    assert o.len() == 3 && o[0] == helm.model_picker.ModelOption { group: "anthropic", label: "haiku", id: "anthropic/haiku", detail: "200K ctx" }
+    assert o[1].detail == "33K ctx · no thinking" && o[2].detail == "1M ctx"
+    // A name two providers serve says its provider.
+    let both = helm.model_picker.options([model("anthropic/opus", .None, .None), model("pi-sub/opus", .None, .None)], "")
+    assert [m.label.clone() for m in both] == ["opus · anthropic", "opus · pi-sub"]
+}
+
+test "an unavailable current value is listed first and marked" {
+    let list = Option.Some(helm.protocol.ModelsListResult { models: [model("anthropic/haiku", .Some(200_000.0), .None)] })
+    let o = helm.model_picker.options([model("anthropic/haiku", .None, .None)], "openai/gpt-9")
+    assert o[0] == helm.model_picker.ModelOption { group: "Unavailable", label: "openai/gpt-9", id: "openai/gpt-9", detail: "unavailable" }
+    assert helm.model_picker.unavailable(list, "openai/gpt-9") && !helm.model_picker.unavailable(list, "anthropic/haiku") && !helm.model_picker.unavailable(list, "")
+    // Not known before the list loads.
+    assert !helm.model_picker.unavailable(.None, "openai/gpt-9")
+    let f = helm.model_picker.field(list, "openai/gpt-9", "Pick one")
+    assert f.current == "openai/gpt-9" && f.caption == "" && f.warning.starts_with("openai/gpt-9 is unavailable: ")
+    let f = helm.model_picker.field(list, "anthropic/haiku", "Pick one")
+    assert f.current == "haiku" && f.caption == "anthropic/haiku · 200K ctx" && f.warning == ""
+    assert helm.model_picker.field(.None, "a/b", "Pick one").placeholder == "Loading models…"
+    assert helm.model_picker.field(.Some(helm.protocol.ModelsListResult { error: .Some("no") }), "", "Pick one").error == "Could not list models: no"
+}

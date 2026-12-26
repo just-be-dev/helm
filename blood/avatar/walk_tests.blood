@@ -1,0 +1,84 @@
+namespace helm.avatar.walk_tests
+
+const FIGURE: [str; 16] = [
+    "................"
+    "....oooooooo...."
+    "...ohhhhhhhho..."
+    "...ohhhhhhhho..."
+    "...osssssssso..."
+    "...osesssseso..."
+    "...osssssssso..."
+    "...osssssssso..."
+    "....osssssso...."
+    "....obbbbbbo...."
+    "..obbbbbbbbbbo.."
+    "..obbbbbbbbbbo.."
+    "....obbbbbbo...."
+    "....obbbbbbo...."
+    "....olloollo...."
+    "....olloollo...."
+]
+
+/// The generator's stand-in: raises an arm, blinks, and lowers the body a row.
+fn render(pose: helm.avatar.walk.Pose, low: bool) -> helm.avatar.walk.Pixels {
+    let p = helm.avatar.walk.Pixels.blank(16)
+    for y in 0i64..16 {
+        let row = FIGURE[(if low && y > 0 && y < 14 { y - 1 } else { y }).to_u64()]
+        for x in 0i64..16 {
+            let c = row.byte(x.to_u64())
+            if c != '.' { p.put(x, y, if c == 'e' && pose is .RightUpBlink { 1 } else { c.to_u32() }) }
+        }
+    }
+    if pose is .LeftUp { p.put(1, 8, 2) } else if pose is .RightUp | .RightUpBlink { p.put(14, 8, 2) }
+    p
+}
+
+fn walk(i: u64) -> helm.avatar.walk.Pixels { helm.avatar.walk.walk({ pose, low => render(pose, low) }, i) }
+fn sit(pose: helm.avatar.walk.Sit) -> helm.avatar.walk.Pixels { helm.avatar.walk.sit({ p, low => render(p, low) }, pose) }
+
+test "every frame fits the canvas" {
+    for i in 0u64..4 { assert walk(i).clipped == 0 && walk(i).px.count({ p => p.is_some() }) > 80 }
+    for pose in [helm.avatar.walk.Sit.Rest, .Breathe, .Blink, .LookLeft, .LookRight, .Tap, .Crouch, .Air] {
+        assert sit(pose).clipped == 0 && sit(pose).px.count({ p => p.is_some() }) > 80
+    }
+}
+
+test "the walk steps and each sitting pose shows" {
+    for i in 0u64..3 { assert walk(i) != walk(i + 1) }
+    assert walk(0) != walk(2) && walk(1) == walk(5)
+    for pose in [helm.avatar.walk.Sit.Breathe, .Blink, .LookLeft, .LookRight, .Tap, .Crouch, .Air] { assert sit(pose) != sit(.Rest) }
+}
+
+test "the figure faces front and keeps its costume" {
+    // The walk's head and torso are the front render itself, pixel for pixel; the left leg is lifted.
+    let (front, step) = (render(.LeftUp, false), walk(0))
+    for y in 0i64..14 { for x in 0i64..16 { assert step.at(x, y + 2) == front.at(x, y) } }
+    assert step.at(5, 17) == .Some(0x0e0a16) && step.at(9, 17) == front.at(9, 15)
+}
+
+test "a look moves the eyes, a blink shuts them" {
+    let e: u8 = 'e'
+    let eye: Option<u32> = .Some(e.to_u32())
+    assert sit(.Rest).at(5, 8) == eye && sit(.Rest).at(10, 8) == eye
+    assert sit(.LookLeft).at(4, 8) == eye && sit(.LookLeft).at(5, 8) == .Some(1)
+    assert sit(.LookRight).at(6, 8) == eye
+    assert sit(.Blink).at(5, 8) == .Some(1) && sit(.Blink).at(10, 8) == .Some(1)
+}
+
+test "the feet point at the person" {
+    let shoe: Option<u32> = .Some(0x786a96)
+    for x in [4i64, 5, 10, 11] { assert sit(.Rest).at(x, 17) == shoe }
+    assert sit(.Tap).at(5, 16) == shoe && sit(.Tap).at(10, 17) == shoe
+    assert sit(.Air).at(5, 15) == shoe
+}
+
+test "the idles are well formed" {
+    for idle in helm.avatar.walk.idles() {
+        assert idle.steps.all({ i => i < idle.frames.len() }) && idle.intro.all({ i => i < idle.frames.len() })
+        // The loop is drawn as one layer per frame with opacity stops (a bit mask).
+        assert !idle.steps.is_empty() && idle.steps.len() <= 32
+        // The still frame (reduced motion) is the rest, and the intro ends at it.
+        assert idle.frames[0] is .Rest && (idle.intro.is_empty() || idle.intro[idle.intro.len() - 1] == 0)
+    }
+    assert helm.avatar.walk.idle("").name == "breathe" && helm.avatar.walk.idle("hop").name == "hop"
+}

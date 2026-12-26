@@ -1,0 +1,114 @@
+namespace helm.visitor.lineup_tests
+
+fn needs(items: Vec<str>) -> Vec<helm.visitor.lineup.Need> {
+    [helm.visitor.lineup.Need { agent_id: "warp", item_id: i.clone(), agent: "warp", text: "$i?" } for i in items]
+}
+
+fn key(item: str) -> str { helm.visitor.lineup.key("warp", item) }
+
+fn shown(l: helm.visitor.lineup.Lineup) -> Vec<str> { [n.item_id.clone() for n in l.shown().slots] }
+
+/// A line-up past its first status.
+fn primed() -> helm.visitor.lineup.Lineup {
+    let l = helm.visitor.lineup.Lineup {}
+    l.status([], [], 0)
+    l
+}
+
+/// The same with `items` arrived at 0 and the debounce over.
+fn started(items: Vec<str>) -> helm.visitor.lineup.Lineup {
+    let l = primed()
+    l.status(needs(items), [], 0)
+    l.admit(false, 2_000)
+    l
+}
+
+test "the first status only learns the open items" {
+    let l = helm.visitor.lineup.Lineup {}
+    l.status(needs(["a"]), [], 0)
+    assert l.admit(false, 10_000) is .None
+    assert shown(l).is_empty()
+    l.status(needs(["a", "b"]), [], 10_000)
+    l.admit(false, 20_000)
+    assert shown(l) == ["b"]
+}
+
+test "a new item waits for the debounce" {
+    let l = primed()
+    l.status(needs(["a"]), [], 1_000)
+    assert l.admit(false, 1_500) == .Some(3_000)
+    assert shown(l).is_empty()
+    // Answered within the debounce: it never shows.
+    l.status([], [], 2_000)
+    assert l.admit(false, 5_000) is .None
+    assert shown(l).is_empty()
+}
+
+test "parked items never come" {
+    // Parked while on screen: it leaves.
+    let l = started(["a", "b"])
+    assert shown(l) == ["a", "b"]
+    l.status(needs(["b"]), [key("a")], 9_000)
+    assert shown(l) == ["b"]
+    // Unparked later: not again.
+    l.status(needs(["a", "b"]), [], 10_000)
+    l.admit(false, 20_000)
+    assert shown(l) == ["b"]
+    // Parked as it arrives: never.
+    l.status(needs(["b"]), [key("c")], 11_000)
+    l.status(needs(["b", "c"]), [], 12_000)
+    l.admit(false, 20_000)
+    assert shown(l) == ["b"]
+}
+
+test "held while Helm is frontmost, and seen when opened there" {
+    let l = primed()
+    l.status(needs(["a", "b"]), [], 0)
+    assert l.admit(true, 9_000) is .None
+    assert shown(l).is_empty()
+    // Opened in Helm while in front: seen, it never walks in. Helm goes to the back: the other one does.
+    l.opened(key("a"))
+    l.admit(false, 9_500)
+    assert shown(l) == ["b"]
+    // Opening one on screen keeps it there.
+    l.opened(key("b"))
+    assert shown(l) == ["b"]
+}
+
+test "the setting off shows nobody and clears the line" {
+    let off = primed()
+    off.on = false
+    off.status(needs(["a"]), [], 0)
+    assert off.admit(false, 9_000) is .None
+    assert shown(off).is_empty()
+    let l = started(["a", "b"])
+    l.set_on(false)
+    assert shown(l).is_empty()
+    // Back on: those stay seen; a new one comes.
+    l.set_on(true)
+    l.status(needs(["a", "b", "c"]), [], 9_000)
+    l.admit(false, 20_000)
+    assert shown(l) == ["c"]
+}
+
+test "three in line, then a pill" {
+    let l = started(["a", "b", "c", "d", "e"])
+    assert shown(l) == ["a", "b", "c"]
+    let s = l.shown()
+    assert s.more == 2 && s.oldest_more is .Some(n) && n.item_id == "d"
+    assert l.find(key("e")).is_some() && l.find(key("z")) is .None
+}
+
+test "leaving moves the line up, and a known item takes the newest text" {
+    let l = started(["a", "b", "c", "d"])
+    // "a" is answered: "b" and "c" move towards the corner and "d" gets a character.
+    let next = needs(["b", "c", "d"])
+    next[0].text = "new?"
+    l.status(next, [], 9_000)
+    assert shown(l) == ["b", "c", "d"] && l.shown().more == 0 && l.shown().slots[0].text == "new?"
+    // "c" is dismissed: it never comes back, though still open.
+    l.dismiss(key("c"))
+    l.status(needs(["b", "c", "d"]), [], 10_000)
+    l.admit(false, 20_000)
+    assert shown(l) == ["b", "d"]
+}

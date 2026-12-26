@@ -1,0 +1,67 @@
+/// Reading markdown source line by line: what is in a fenced block, what in a code span. For the
+/// passes that rewrite a source before it is drawn (`helm.commits`, `helm.review.prose`) or cut
+/// blocks out of it (`helm.review.callstack`).
+/// Ported from `app/src/commits.rs`, `review/callstack.rs` and `review/prose.rs`, which each had it.
+namespace helm.markdown
+
+/// A byte range of a text.
+@derive(Copy, Eq, Show) pub struct Span { pub start: u64, pub end: u64 }
+
+pub fn Span.of(s: Span, text: str) -> str { text[s.start..s.end].clone() }
+
+/// A line without its end, and its range with it.
+pub struct Line { pub text: str, pub at: Span }
+
+pub fn lines(src: str) -> Vec<Line> {
+    let (out, start): (Vec<Line>, u64) = ([], 0)
+    while start < src.len() {
+        let end = std.text.find_from(src, "\n", start) ?? src.len()
+        let next = std.num.min(end + 1, src.len())
+        out.push(Line { text: std.text.strip_suffix(src[start..end], "\r") ?? src[start..end].clone(), at: Span { start, end: next } })
+        start = next
+    }
+    out
+}
+
+/// The line that opens a fenced block: its mark, how many of them, and the info string.
+pub struct Fence { pub mark: u8, pub len: u64, pub info: str }
+
+pub fn fence(line: str) -> Option<Fence> {
+    let start = std.text.skip_bytes(line, 0) { b => b == ' ' }
+    if start > 3 || start == line.len() || !(line.byte(start) is '`' | '~') { return .None }
+    let mark = line.byte(start)
+    let end = std.text.skip_bytes(line, start) { b => b == mark }
+    if end - start < 3 { .None } else { .Some(Fence { mark, len: end - start, info: line[end..].clone() }) }
+}
+
+/// Whether `line` ends the block `open` started.
+pub fn Fence.closed_by(open: Fence, line: str) -> bool {
+    fence(line) is .Some(f) && f.mark == open.mark && f.len >= open.len && f.info.trim().is_empty()
+}
+
+/// Past the code span that starts with the backtick at `i`. An unclosed run is text: past the run.
+pub fn skip_code(line: str, i: u64) -> u64 {
+    let end = std.text.skip_bytes(line, i) { b => b == '`' }
+    let run = line[i..end].clone()
+    let at = end
+    while at < line.len() {
+        let found = std.text.find_from(line, run, at) ?? line.len()
+        at = std.text.skip_bytes(line, found) { b => b == '`' }
+        if found < line.len() && at - found == run.len() { return at }
+    }
+    end
+}
+
+/// The lines of `src` outside fenced blocks.
+pub fn unfenced(src: str) -> Vec<Line> {
+    let (out, open): (Vec<Line>, Option<Fence>) = ([], .None)
+    for l in move lines(src) {
+        if open is .Some(f) {
+            if f.closed_by(l.text) { open = .None }
+        } else {
+            open = fence(l.text)
+            if open.is_none() { out.push(move l) }
+        }
+    }
+    out
+}

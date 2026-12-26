@@ -1,0 +1,113 @@
+/// Every image file the app shows loads through here: artifacts, output files, document embeds,
+/// review galleries, transcript images and composer images.
+///
+/// The format comes from the bytes, not the name. An image over [TEXTURE_SIDE] pixels a side (a GPU
+/// texture's limit) is scaled down to fit: a full-page screenshot is often taller. [Picture] keeps
+/// the file's own size beside the smaller pixels, since image comments are in the file's pixels.
+///
+/// helmd refuses to publish what this cannot show (`src/daemon/image-check.ts`).
+/// Ported from `app/src/image_load.rs`. Blood's `image` takes at most 67 million pixels, where
+/// helmd and the Rust app take 268, and leaves turning a photo as its EXIF data says to us.
+namespace helm.image_load
+
+pub const TEXTURE_SIDE: u32 = 8192
+
+const CAPS: image.Caps = image.Caps { max_pixels: image.MAX_RASTER_PIXELS }
+
+pub struct Picture {
+    pub pixels: image.Image
+    /// The file's own size, turned like the pixels.
+    pub w: u32
+    pub h: u32
+}
+
+/// The pixel size a raster's header gives (before turning it); none for an SVG or anything else that isn't one.
+pub fn size(bytes: [u8]) -> Option<(u32, u32)> {
+    let header = image.probe(bytes, CAPS)?
+    .Some((header.w, header.h))
+}
+
+/// `w` × `h` scaled down, if need be, to at most `side` pixels a side.
+pub fn fit(w: u32, h: u32, side: u32) -> (u32, u32) {
+    let long = std.num.max(w, h)
+    if long <= side { (w, h) } else { (scaled(w, side, long), scaled(h, side, long)) }
+}
+
+priv fn scaled(x: u32, side: u32, long: u32) -> u32 {
+    std.num.max((x.to_u64() * side.to_u64() + long.to_u64() / 2) / long.to_u64(), 1).to_u32()
+}
+
+/// The image as pixels of at most `side` a side: [TEXTURE_SIDE] for a whole one, less for a still.
+pub fn decode(bytes: [u8], side: u32) -> Picture fails { image.Error } {
+    let whole = upright(image.decode(bytes, CAPS)?, orientation(bytes))
+    let (w, h) = (whole.w, whole.h)
+    let (fit_w, fit_h) = fit(w, h, side)
+    if (fit_w, fit_h) == (w, h) { return Picture { pixels: whole, w, h } }
+    Picture { pixels: image.resize(whole, fit_w, fit_h)?, w, h }
+}
+
+/// An image file, whole.
+pub fn file(path: str) -> Result<Picture, str> needs { std.sys.Fs } {
+    try { .Ok(decode(std.sys.Fs.read(path)?, TEXTURE_SIDE)?) } catch {
+        std.sys.IoError { kind, .. } => .Err(if kind == .NotFound { "The image file is missing." } else { "This image can't be shown: the file can't be read." })
+        image.Error.Malformed => .Err("This image can't be shown: the file is damaged.")
+        image.Error.Unsupported => .Err("This image can't be shown: its format isn't supported.")
+        image.Error.PixelLimit { w, h } => .Err("This image can't be shown: it is too large ($w × $h pixels).")
+    }
+}
+
+/// How a JPEG's EXIF data says to turn it: 1 (as it is) to 8.
+pub fn orientation(jpeg: [u8]) -> u8 {
+    let n = jpeg.len()
+    if n < 4 || jpeg[0] != 0xff || jpeg[1] != 0xd8 { return 1 }
+    let at: u64 = 2
+    // Segments, up to the pixels: the marker, then a length that counts itself.
+    while at + 4 <= n && jpeg[at] == 0xff && jpeg[at + 1] != 0xda {
+        let end = at + 2 + u16_at(jpeg, at + 2, false)
+        if jpeg[at + 1] == 0xe1 && end <= n && at + 18 <= end && jpeg[at + 4..at + 10] == std.bytes.of_str("Exif\0\0").view_of() { return exif_orientation(jpeg[at + 10..end]) }
+        at = end
+    }
+    1
+}
+
+/// The orientation tag in the first directory of a TIFF header.
+priv fn exif_orientation(tiff: [u8]) -> u8 {
+    let little = tiff[0] == 'I'
+    let dir = if little { u16_at(tiff, 4, true) } else { u16_at(tiff, 6, false) }
+    if dir + 2 > tiff.len() { return 1 }
+    for i in 0..u16_at(tiff, dir, little) {
+        let entry = dir + 2 + i * 12
+        if entry + 12 > tiff.len() { return 1 }
+        if u16_at(tiff, entry, little) == 0x0112 { return std.num.clamp(u16_at(tiff, entry + 8, little), 1, 8).to_u8() }
+    }
+    1
+}
+
+priv fn u16_at(b: [u8], at: u64, little: bool) -> u64 {
+    if at + 2 > b.len() { return 0 }
+    let (x, y) = (b[at].to_u64(), b[at + 1].to_u64())
+    if little { y * 256 + x } else { x * 256 + y }
+}
+
+priv fn upright(move source: image.Image, orientation: u8) -> image.Image {
+    if orientation <= 1 { return source }
+    let (w, h) = (source.w, source.h)
+    let (out_w, out_h) = if orientation >= 5 { (h, w) } else { (w, h) }
+    let pixels: Vec<u8> = Vec.with_capacity(source.pixels.len())
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let (sx, sy) = match orientation {
+                2 => (w - 1 - x, y)
+                3 => (w - 1 - x, h - 1 - y)
+                4 => (x, h - 1 - y)
+                5 => (y, x)
+                6 => (y, h - 1 - x)
+                7 => (w - 1 - y, h - 1 - x)
+                _ => (w - 1 - y, x)
+            }
+            let from = (sy.to_u64() * w.to_u64() + sx.to_u64()) * 4
+            pixels.push_bytes(source.pixels.view_of()[from..from + 4])
+        }
+    }
+    image.Image { w: out_w, h: out_h, pixels }
+}

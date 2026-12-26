@@ -1,0 +1,89 @@
+namespace helm.ribbon_tests
+
+fn daemon(json: str) -> Option<helm.protocol.DaemonInfo> fails { std.json.Bad } { .Some(std.json.decode<helm.protocol.DaemonInfo>(json)?) }
+
+fn restarting() -> Option<helm.protocol.DaemonInfo> fails { std.json.Bad } {
+    daemon(r#"{ "version": "0.9.0", "pendingRestart": {
+        "reason": "new code 3a0d4a1..f9f83b8", "since": "2026-11-24T17:30:00Z",
+        "waitingFor": ["cantrip-2 (tool call)", "helm-agent (turn running)"], "phase": "pausing", "pausing": 0,
+        "changes": { "from": "3a0d4a1c9e", "to": "f9f83b8d21", "moreCommits": 2, "commits": [
+            { "hash": "f9f83b8", "subject": "Activity summaries via Haiku" }, { "hash": "b810d8e", "subject": "Video spike" }
+        ], "files": ["src/daemon/supervisor/index.ts"] }
+    } }"#)?
+}
+
+fn expired() -> Vec<helm.protocol.ProfileInfo> {
+    let problem = helm.protocol.ProfileAuthProblem { provider: "anthropic", kind: "expired" }
+    [helm.protocol.ProfileInfo { id: "main", name: "Main", auth_problems: [problem] }]
+}
+
+const NO_NETWORK: str = r#"{ "network": { "state": "offline", "since": "t", "error": "ENOTFOUND" } }"#
+
+fn only(f: helm.ribbon.Facts) -> helm.ribbon.Item {
+    let items = helm.ribbon.items(f, 0)
+    assert items.len() == 1
+    items[0].clone()
+}
+
+test "each status has its tint and text" {
+    let gone = helm.ribbon.Facts { link: .Connecting("helmd is not answering (No such file or directory)") }
+    let failed = helm.ribbon.Facts { link: .Failed { command: "helmd run", error: "exit 1" } }
+    for (f, kind, tone, line) in [
+        (helm.ribbon.Facts { daemon: restarting()? }, helm.ribbon.Kind.Restart, helm.Tone.Accent, "Restart pending · 2 threads")
+        (helm.ribbon.Facts { helmd_older: true }, .Mismatch, .Danger, "helmd older than the app")
+        (gone, .Offline, .Danger, "helmd offline · reconnecting"), (failed, .Offline, .Danger, "helmd offline")
+        (helm.ribbon.Facts { link: .Stopped }, .Offline, .Danger, "helmd stopped")
+        (helm.ribbon.Facts { profiles: expired() }, .Login, .Warning, "Login expired")
+        (helm.ribbon.Facts { update: .Some("relaunching") }, .Update, .Accent, "Update ready")
+        (helm.ribbon.Facts { daemon: daemon(NO_NETWORK)? }, .Offline, .Danger, "No network")
+    ] {
+        let i = only(f)
+        assert i.kind == kind && i.kind.tone() == tone && i.line == line
+    }
+    assert helm.ribbon.items(helm.ribbon.Facts {}, 0).is_empty()
+    // The first try to connect says nothing.
+    assert helm.ribbon.items(helm.ribbon.Facts { link: .Connecting("") }, 0).is_empty()
+}
+
+test "a pending restart says what it waits for and what is new" {
+    let i = only(helm.ribbon.Facts { daemon: restarting()? })
+    assert i.waiting == ["cantrip-2 (tool call)", "helm-agent (turn running)"]
+    assert i.range == .Some("3a0d4a1 → f9f83b8 · 4 commits")
+    assert i.notes == ["It restarts by itself once these reach a step boundary."]
+    // Scheduled, with nothing to wait for.
+    let at = helm.time.format_iso_ms(600_000)
+    let scheduled = only(helm.ribbon.Facts { daemon: daemon(r#"{ "pendingRestart": { "reason": "nightly", "phase": "scheduled", "at": "AT" } }"#.replace("AT", at))? })
+    assert scheduled.line == "Restart scheduled in 10m"
+    assert scheduled.notes == ["nightly"]
+}
+
+test "the most severe leads" {
+    let f = helm.ribbon.Facts { daemon: restarting()?, link: .Failed { command: "c", error: "e" }, profiles: expired(), update: .Some("a thread runs"), helmd_older: true }
+    let kinds: Vec<helm.ribbon.Kind> = [.Mismatch, .Offline, .Login, .Restart, .Update]
+    assert [i.kind for i in helm.ribbon.items(f, 0)] == kinds
+}
+
+test "the actions of the leading status" {
+    let net = helm.ribbon.Facts { daemon: daemon(NO_NETWORK)?, checking: true, network_note: .Some("Checked: still offline") }
+    assert only(net).line == "No network · checking…" && only(net).notes.len() == 3 && only(net).notes[0] == "ENOTFOUND"
+    assert labels(net) == ["Checking…"]
+    net.checking = false
+    assert labels(net) == ["Retry now"]
+    assert labels(helm.ribbon.Facts { helmd_older: true }) == ["Restart now", "Open log"]
+    assert labels(helm.ribbon.Facts { link: .Failed { command: "c", error: "e" } }) == ["Retry now", "Open log"]
+    assert labels(helm.ribbon.Facts { link: .Stopped }) == ["Open log"]
+    assert labels(helm.ribbon.Facts { profiles: expired() }).is_empty()
+    assert helm.ribbon.restart_now().params == r#"{"reason":"restart now (Helm.app status ribbon)"}"#
+}
+
+fn labels(f: helm.ribbon.Facts) -> Vec<str> { [a.label() for a in helm.ribbon.actions(f, only(f))] }
+
+test "versions and the log" {
+    let f = helm.ribbon.Facts { app_version: "def56789" }
+    assert helm.ribbon.versions(f) == "helmd not connected · app def5678"
+    assert helm.ribbon.log_path(f, "/Users/me") == "/Users/me/.helm/run/helmd.log"
+    f.daemon = daemon(r#"{ "version": "0.9.0", "home": "/h" }"#)?
+    assert helm.ribbon.versions(f) == "helmd 0.9.0 · app def5678" && helm.ribbon.log_path(f, "/Users/me") == "/h/run/helmd.log"
+    f.daemon = daemon(r#"{ "version": "0.9.0", "liveReload": { "commit": "abc1234567" } }"#)?
+    assert helm.ribbon.versions(f) == "helmd abc1234 · app def5678"
+}

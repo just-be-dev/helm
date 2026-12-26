@@ -1,0 +1,47 @@
+namespace helm.login_fix_tests
+
+fn profile(provider: str, kind: str, credential: str) -> helm.protocol.ProfileInfo {
+    let credentials: Vec<helm.protocol.ProfileCredentialStatus> = []
+    if !credential.is_empty() { credentials.push(helm.protocol.ProfileCredentialStatus { provider: provider.clone(), kind: credential.clone() }) }
+    helm.protocol.ProfileInfo {
+        id: "main", name: "Main", credentials
+        auth_problems: [helm.protocol.ProfileAuthProblem { provider: provider.clone(), kind: kind.clone(), message: "Refresh token expired", threads: ["warp-20"] }]
+    }
+}
+
+test "says plainly what is wrong and what fixes it" {
+    for (provider, kind, credential, words, button) in [
+        ("anthropic", "expired", "oauth", "Login expired, sign in again", "Sign in again")
+        ("anthropic", "rejected", "api_key", "API key rejected, replace it", "Replace key")
+        ("openai-codex", "missing", "", "Not signed in, sign in", "Sign in"), ("google", "missing", "", "No API key, add one", "Add key")
+        // A subscription extension's provider: a login, never a key.
+        ("pi-sub-anthropic", "missing", "", "Not signed in, sign in", "Sign in")
+    ] {
+        let p = helm.login_fix.problems([profile(provider, kind, credential)])[0]
+        assert p.words() == words && p.fix_label() == button
+    }
+}
+
+test "the card names the provider, the profile and what helmd saw" {
+    let card = helm.login_fix.problems([profile("anthropic", "expired", "oauth")])[0].card()
+    assert card == ("Anthropic: login expired, sign in again", "Profile Main. Refresh token expired")
+    assert helm.login_fix.problems([profile("openai", "rejected", "api_key")])[0].card().0 == "OpenAI: API key rejected, replace it"
+}
+
+test "a broken login is one problem per profile and provider" {
+    let all = [profile("anthropic", "expired", "oauth")].to_vec()
+    assert helm.login_fix.problems(all).len() == 1
+    assert helm.login_fix.for_agent(all, "warp", .Some("main")).len() == 1
+    assert helm.login_fix.for_agent(all, "warp", .Some("other")).is_empty()
+    // By its threads' ids when the agent is not loaded; "warp-2" is another agent.
+    assert helm.login_fix.for_agent(all, "warp", .None).len() == 1
+    assert helm.login_fix.for_agent(all, "other", .None).is_empty()
+    all[0].auth_problems[0].threads = ["warp-2-20"]
+    assert helm.login_fix.for_agent(all, "warp", .None).is_empty() && helm.login_fix.for_agent(all, "warp-2", .None).len() == 1
+}
+
+test "only login errors carry the action" {
+    assert helm.login_fix.is_login_error("The model failed: OAuth refresh failed for anthropic")
+    assert helm.login_fix.is_login_error("401 Unauthorized")
+    assert !helm.login_fix.is_login_error("529 overloaded, retrying")
+}

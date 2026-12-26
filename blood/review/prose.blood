@@ -1,0 +1,78 @@
+/// `[[path#symbol]]` and `[[path]]` refs in a guide's prose (the overview, a group's why, a hunk's
+/// note and line notes). helmd resolves them when the guide is submitted (`ReviewGuide.refs`);
+/// `linkify` turns a resolved ref into a link named by its symbol (or its file), drawn monospace,
+/// that goes to its hunk and lights the function's lines there. A ref helmd could not resolve is the
+/// same name, monospace, not a link. Refs inside code (a fenced block, a code span) stay as written.
+///
+/// Ported from `app/src/review/prose.rs`.
+namespace helm.review.prose
+
+/// The scheme of a ref's link: `helm-ref:<path#symbol>`.
+pub const SCHEME: str = "helm-ref:"
+
+/// A `[[ref]]` in a text.
+@derive(Eq, Show) pub struct Ref { pub at: helm.markdown.Span, pub name: str }
+
+/// The refs in `md` outside fenced blocks and code spans.
+pub fn find(md: str) -> Vec<Ref> {
+    let out: Vec<Ref> = []
+    for l in helm.markdown.unfenced(md) {
+        let (line, i): (str, u64) = (l.text.clone(), 0)
+        while i < line.len() {
+            if line.byte(i) == '`' { i = helm.markdown.skip_code(line, i); continue }
+            if std.text.matches_at(line, i, "[[") && (try std.text.find_from(line, "]]", i + 2)).ok() is .Some(close) {
+                let name = line[i + 2..close].trim()
+                if !name.is_empty() && !name.contains("[") {
+                    out.push(Ref { at: helm.markdown.Span { start: l.at.start + i, end: l.at.start + close + 2 }, name })
+                    i = close + 2
+                    continue
+                }
+            }
+            i += 1
+        }
+    }
+    out
+}
+
+/// What a ref is called in the prose: its symbol, or a bare path's file name.
+pub fn label(name: str) -> str {
+    if (try std.text.split_once(name, "#")).ok() is .Some(cut) && !cut.after.trim().is_empty() { return cut.after.trim() }
+    let parts = std.text.trim_matches(name, "/").split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// A source range, and what it became in `linkify`'s output.
+@derive(Copy, Eq, Show) pub struct Rewrite { pub source: helm.markdown.Span, pub out: helm.markdown.Span }
+
+/// `md` with its refs as markdown: a resolved one a `[`name`](<helm-ref:…>)` link, the others
+/// `` `name` ``; with what moved where (for `remap`).
+pub fn linkify(md: str, refs: Map<str, helm.protocol.ReviewSymbolRef>) -> (str, Vec<Rewrite>) {
+    let (out, map, last): (str, Vec<Rewrite>, u64) = ("", [], 0)
+    for r in find(md) {
+        out.push(md[last..r.at.start])
+        let start = out.len()
+        let name = label(r.name)
+        let code = if name.contains("`") { "`` $name ``" } else { "`$name`" }
+        let link = refs.contains(r.name) && !r.name.contains("<") && !r.name.contains(">")
+        out.push(if link { "[$code](<$SCHEME${r.name}>)" } else { code })
+        map.push(Rewrite { source: r.at, out: helm.markdown.Span { start, end: out.len() } })
+        last = r.at.end
+    }
+    out.push(md[last..])
+    (out, map)
+}
+
+/// A source range in the `linkify` output: shifted past the refs before it; one inside a ref covers
+/// the whole of its replacement.
+pub fn remap(map: Vec<Rewrite>, r: helm.markdown.Span) -> helm.markdown.Span {
+    let out = r
+    for m in map {
+        // An end where a ref starts stays before it.
+        if r.start >= m.source.end { out.start = r.start - m.source.end + m.out.end } else if r.start >= m.source.start { out.start = m.out.start }
+        if r.end > m.source.end { out.end = r.end - m.source.end + m.out.end } else if r.end > m.source.start { out.end = m.out.end }
+    }
+    out
+}
+
+/// The tooltip of a ref's link: where it goes.
+pub fn help(url: str) -> Option<str> { .Some("Go to ${(try std.text.strip_prefix(url, SCHEME)).ok()?}") }

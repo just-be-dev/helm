@@ -1,0 +1,91 @@
+/// Older days in the Orchestrator feed fold into one line each (design "Admiral feed: attention
+/// recommendations", #7): "Tue · 14 exchanges · 3 merged · 1 needs you". A click opens the day as
+/// before (its header, its items); the choice holds while the app runs.
+///
+/// Which days fold (`folds`): days before today, and before the feed's newest day (the latest
+/// conversation stays readable when nothing happened today yet), whose every item the user has seen
+/// (helmd's `dispatch.seen` mark as it stood when this visit began). A day with something new since
+/// you left stays open, so the "Since you left" divider never hides in a fold.
+///
+/// Safety: what still needs the user never hides inside a folded day (`Kind.stays_out`). It shows
+/// under the day's line as usual, and the line counts it ("1 needs you").
+///
+/// Ported from `app/src/days.rs`. It reads feed items as `Item`, which the feed (`feed.rs`, not
+/// ported yet) makes of its own; the line is still to be drawn, with `feed::day_label` as its name.
+namespace helm.days
+
+/// What a fold reads of one feed item.
+pub struct Item { pub time: str, pub kind: Kind }
+
+pub enum Kind {
+    /// An exchange with these agents (names, first seen first). `raised`: one of its replies raised an
+    /// item that waits for the user. `failed`: a failure not acknowledged yet.
+    Talk { agents: Vec<str>, raised: bool, failed: bool }
+    /// A needs-you card: in the feed only while an item on it waits for the user or its command runs.
+    Needs
+    /// Rolled-up notices. `fixable`: one of them has one-click fixes.
+    Lines { fixable: bool }
+    /// A handoff, a command that ran.
+    Other
+}
+
+/// Whether an item stays visible when its day folds: something of it still needs the user.
+pub fn Kind.stays_out(k: Kind) -> bool {
+    match k { .Talk { raised, failed, .. } => raised || failed, .Needs => true, .Lines(fixable) => fixable, .Other => false }
+}
+
+/// The days that fold. `seen_until` (ms): none when the user has never looked, so nothing counts as
+/// new. `offset`: seconds east of UTC.
+pub fn folds(items: Vec<Item>, today: i64, offset: i64, seen_until: Option<i64>) -> Set<i64> {
+    let newest: Option<i64> = .None
+    for i in items { if helm.time.day_of(i.time, offset) is .Some(d) { newest = .Some(std.num.max(d, newest ?? d)) } }
+    let open = std.num.min(today, newest ?? today)
+    let (out, unseen): (Set<i64>, Set<i64>) = ([], [])
+    for i in items {
+        let .Some(ms) = helm.time.parse_iso_ms(i.time) else { continue }
+        let d = helm.time.day(ms, offset)
+        if d >= open { continue }
+        out.insert(d)
+        if seen_until is .Some(until) && ms > until { unseen.insert(d) }
+    }
+    out.difference(unseen)
+}
+
+/// One day's line: what happened, and what of it still needs the user.
+@derive(Eq, Show) pub struct Summary {
+    pub day: i64
+    /// Talks: your message and the replies it drew.
+    pub exchanges: u64 = 0
+    /// Pull requests merged that day (helmd's PR tracking, `closedAt`).
+    pub merged: u64 = 0
+    /// Items that stay out of the fold.
+    pub needs_you: u64 = 0
+    /// The agents that took part, first seen first.
+    pub agents: Vec<str> = []
+}
+
+/// `items`: the day's.
+pub fn Summary.of(day: i64, items: Vec<Item>, agents: Vec<helm.protocol.AgentDigest>, offset: i64) -> Summary {
+    let s = Summary { day }
+    for i in items {
+        if i.kind.stays_out() { s.needs_you += 1 }
+        if i.kind is .Talk { agents: names, .. } {
+            s.exchanges += 1
+            for n in names { if !n.is_empty() && !s.agents.contains(n) { s.agents.push(n.clone()) } }
+        }
+    }
+    for a in agents {
+        s.merged += a.digest.pull_requests.count { p => p.state == "merged" && helm.time.day_of(p.closed_at ?? "", offset) == .Some(day) }
+    }
+    s
+}
+
+/// "14 exchanges · 3 merged" (what follows the day's name).
+pub fn Summary.counts(s: Summary) -> str {
+    let talks = helm.text.count(s.exchanges, "exchange")
+    if s.merged > 0 { "$talks · ${s.merged} merged" } else { talks }
+}
+
+/// "1 needs you", in amber right after the day's name: on a narrow window the counts and agents are
+/// cut, never it.
+pub fn Summary.needs(s: Summary) -> Option<str> { if s.needs_you == 0 { .None } else { .Some("${s.needs_you} needs you") } }

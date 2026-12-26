@@ -1,0 +1,57 @@
+namespace helm.steer_tests
+
+fn step(tool: str) -> helm.activity.ActivityStep { helm.activity.ActivityStep { text: "x", tool: .Some(tool.clone()), tool_call_id: .Some("c") } }
+
+test "a command is cancelled once, and the run is not stopped" {
+    let s = helm.steer.Steer {}
+    assert s.cancel("board-4", "c7") == .Some(helm.request.Request { method: "thread.cancelTool", params: r#"{"threadId":"board-4","toolCallId":"c7"}"# })
+    // While it is on its way, neither place sends it again.
+    assert s.cancel("board-4", "c7") is .None
+    assert s.cancelled("c7", .Some(helm.request.Failure { code: 1, message: "gone" })) == .Some("Could not cancel the command: gone")
+    assert s.cancel("board-4", "c7").is_some()
+    assert s.cancelled("c7", .None) is .None
+}
+
+test "only a running shell command can be cancelled" {
+    let a = helm.activity.ThreadActivity { doing: "x", recent: [step("bash")] }
+    assert helm.steer.current_command(a).is_some()
+    // It finished; a tool with no process to end; an older helmd.
+    a.recent[0].duration_ms = .Some(5)
+    assert helm.steer.current_command(a) is .None
+    a.recent = [step("web_search")]
+    assert helm.steer.current_command(a) is .None
+    a.recent = [helm.activity.ActivityStep { tool_call_id: .None, ..step("bash") }]
+    assert helm.steer.current_command(a) is .None
+}
+
+test "the menu picks how the next message is delivered, once" {
+    let s = helm.steer.Steer {}
+    let target = helm.steer.thread_target("board-4")
+    s.toggle_menu(target)
+    assert s.menu_shows(true)
+    s.pick(target, .Interrupt)
+    assert s.mode(target) is .Interrupt && s.open is .None
+    s.sent(target)
+    assert s.mode(target) is .Queue
+    // The agent composer's menu is not drawn over a pane that took its place.
+    s.toggle_menu(helm.steer.agent_target("helm"))
+    assert s.menu_shows(false) && !s.menu_shows(true)
+    s.toggle_menu(helm.steer.agent_target("helm"))
+    assert !s.menu_shows(false)
+    assert [m.id() for m in helm.steer.MODES] == ["queue", "steer", "interrupt"]
+}
+
+test "an agent's pane steers through the /to command" {
+    let s = helm.steer.Steer {}
+    s.pick("agent-board", .Steer)
+    // Idle: a plain message.
+    assert s.outgoing("board", "stop", []) == "/to board stop"
+    let runs = [helm.activity.ThreadActivity { thread_id: "board-agent", agent_id: "board", role: "agent" }].to_vec()
+    assert s.outgoing("board", "stop", runs) == "/to board !steer stop"
+    // A typed directive wins.
+    assert s.outgoing("board", "!queue later", runs) == "/to board !queue later"
+    assert s.outgoing("board", "/agents", runs) == "/agents"
+    assert s.outgoing("board", "", runs) == "/to board "
+    runs[0].state = "paused"
+    assert !helm.steer.agent_runs(runs, "board")
+}

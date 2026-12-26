@@ -1,0 +1,38 @@
+namespace helm.settings_models_tests
+
+fn status(status: str, source: Option<str>) -> (str, bool) {
+    helm.settings_models.status_text(helm.protocol.SideModelStatus {
+        setting: "question", model: "pi-sub-anthropic/claude-sonnet-5-5", provider: .Some("pi-sub-anthropic"), status: status.clone(), source: source.clone()
+    })
+}
+
+test "a model without credentials is marked and says what happens" {
+    let (line, ok) = status("no-credentials", .None)
+    assert !ok && line.contains("pi-sub-anthropic") && line.contains("another model")
+    assert status("ready", .Some("login")) == ("Credentials found (a login).", true)
+    assert status("ready", .Some("environment")).0 == "Credentials found (helmd's environment)."
+    assert status("off", .None).0.starts_with("Off")
+    assert status("invalid", .None) == ("Not \"provider/id\".", false)
+}
+
+test "picks save through settings.setModels and close the dropdown" {
+    let h = helm.settings_models.HelperModels {}
+    h.toggle(.Thinking)
+    assert h.open == .Some(.Thinking)
+    assert h.save(.Thinking, "off") == helm.request.Request { method: "settings.setModels", params: r#"{"questionThinking":"off"}"# }
+    assert h.open is .None
+    // The checkbox switches the summaries off ("" is off), and on again with the default model.
+    let m = helm.protocol.SideModelStatus { setting: "activity", default_model: "a/haiku", status: "ready" }
+    assert h.toggle_activity(m).params == r#"{"activity":""}"#
+    m.status = "off"
+    assert h.toggle_activity(m).params == r#"{"activity":"a/haiku"}"#
+    assert helm.settings_models.entry([m.clone()], "activity").is_some() && helm.settings_models.entry([m], "question") is .None
+}
+
+test "the pickers' list loads once at a time, and a failure says why" {
+    let h = helm.settings_models.HelperModels {}
+    assert h.load() is .Some(r) && r.method == "models.list" && r.params == "{}"
+    assert h.load() is .None
+    h.loaded(.Err("no such method"))
+    assert h.models is .Some(l) && l.error == .Some("no such method") && !h.loading
+}

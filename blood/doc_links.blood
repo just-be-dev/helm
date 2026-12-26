@@ -1,0 +1,136 @@
+/// Relative links in a markdown artifact (`[mockup](landing-page-mockup.html)`,
+/// `[shots](landing-page/)`): they name files next to the document the publisher wrote, in its
+/// worktree. helmd resolves them (`artifact.resolveLink`: relative paths only, never outside the
+/// publisher's worktree, and the target must exist); the app opens the result ([Opens.of]).
+///
+/// A link that does not resolve leaves a note above the document. Only artifact documents get
+/// this: chat and feed Markdown have no base, so `helm.links` keeps their relative links inert.
+/// Ported from `app/src/doc_links.rs`, with `file_kind` of `artifacts.rs`. Still there: the note
+/// (with a "Dismiss" button), and wiring a document's links to `click`.
+namespace helm.doc_links
+
+/// Links looked up when a document opens, at most (for their tooltips).
+pub const PREFETCH_MAX: u64 = 20
+
+/// Whether `url` is a relative path a document may link to: no scheme, not absolute or under
+/// `~`, not just an in-page `#anchor`, no whitespace or control characters.
+pub fn is_relative(url: str) -> bool {
+    let path = url.trim()
+    if path.is_empty() || path.byte(0) is '/' | '\\' | '~' | '#' | '?' { return false }
+    if helm.text.skip(path, 0, { c => !std.text.is_whitespace(c) && c >= ' ' && c != 127 }) < path.len() { return false }
+    // A scheme: letters, digits, `+ . -` before the first `:` (and before any `/`).
+    let end = path.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b is '+' | '.' | '-' })
+    !(std.text.is_ascii_alpha(path.byte(0)) && end < path.len() && path.byte(end) == ':')
+}
+
+/// The relative link destinations in a markdown text, in order, each once: links and images.
+pub fn relative_hrefs(src: str) -> Vec<str> {
+    let out: Vec<str> = []
+    md.parse_events(src, .Gfm) { batch, mut inl =>
+        for i in 0..batch.events.len() {
+            for line in helm.markdown_places.inlines(batch, mut inl, i) {
+                for t in line {
+                    if t.kind is .Link(dest) | .Image(dest) && is_relative(dest) && !out.contains(dest) { out.push(dest.clone()) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `file://` URL of an absolute path, percent-encoding all but unreserved characters and `/`.
+pub fn file_url(path: str) -> str {
+    let url = "file:/"
+    for part in path.split("/") {
+        url.push("/")
+        std.url.encode_component(mut url, part)
+    }
+    url
+}
+
+@derive(std.Json) struct ResolveParams {
+    @std.Json(rename_all: "camelCase") agent_id: str
+    id: str
+    href: str
+    @std.Json(omit_empty: true) version: Option<u32>
+}
+
+/// Asks helmd where a relative link leads: for each of a document's ([relative_hrefs], up to
+/// [PREFETCH_MAX]) as it opens, and again on a click.
+pub fn resolve(doc: helm.links.Artifact, href: str) -> helm.request.Request {
+    helm.call.of("artifact.resolveLink", ResolveParams { agent_id: doc.agent_id.clone(), id: doc.id.clone(), href: href.trim(), version: doc.version })
+}
+
+/// How the system opens what a link leads to.
+@derive(Eq, Show) pub enum Opens {
+    /// With its default app: a folder in Finder, an HTML file (as a `file://` URL) in the browser,
+    /// where a mockup's relative fonts and images load.
+    Open(str)
+    /// Shown in Finder, so nothing launches.
+    Reveal(str)
+}
+
+pub fn Opens.of(r: helm.protocol.ArtifactResolveLinkResult) -> Opens {
+    if r.kind == "dir" {
+        // A bundle (`X.app`, `Y.pkg`) is a folder that opening would launch.
+        return if std.path.extension_view(r.path) is .Some(_) { .Reveal(r.path.clone()) } else { .Open(r.path.clone()) }
+    }
+    match file_kind(r.path) { .Html => .Open(file_url(r.path)), .Other => .Reveal(r.path.clone()), _ => .Open(r.path.clone()) }
+}
+
+/// How the panel draws a file it reads from disk, by its extension.
+@derive(Copy, Eq, Show) pub enum FileKind {
+    Markdown
+    Text
+    Image
+    Svg
+    Html
+    /// Anything else: revealed in Finder, never opened.
+    Other
+}
+
+pub fn file_kind(path: str) -> FileKind {
+    let name = std.text.lower(std.path.file_name(path) ?? "")
+    match name[(name.rfind(".") ?? name.len())..name.len()] {
+        ".md" | ".markdown" => .Markdown
+        ".txt" | ".log" | ".json" | ".jsonl" | ".csv" | ".tsv" | ".yaml" | ".yml" | ".toml" | ".xml" | ".diff" | ".patch" | ".mmd" => .Text
+        ".png" | ".jpg" | ".jpeg" | ".gif" | ".webp" | ".bmp" => .Image
+        ".svg" => .Svg
+        ".html" | ".htm" => .Html
+        _ => .Other
+    }
+}
+
+/// The links of the document a panel shows.
+pub struct DocLinks {
+    /// Where each leads, or why nowhere, by destination.
+    pub known: Map<str, str> = Map.new()
+    /// The note a link that did not open leaves above the document.
+    pub note: Option<str> = .None
+}
+
+/// The hover of a link in a document.
+pub fn DocLinks.help(d: DocLinks, url: str) -> str {
+    if !is_relative(url) { return helm.links.help(url) }
+    (d.known.lookup(url) ?? "$url (next to the document the publisher wrote)").clone()
+}
+
+/// A lookup as the document opened: a path, or why there is none.
+pub fn DocLinks.looked_up(mut d: DocLinks, href: str, found: Result<str, str>) {
+    d.known.insert(href.clone(), match found { .Ok(path) => path.clone(), .Err(why) => "$href: $why" })
+}
+
+/// The answer to a click: what to open, or a note.
+pub fn DocLinks.clicked(mut d: DocLinks, href: str, found: Result<helm.protocol.ArtifactResolveLinkResult, str>) -> Option<Opens> {
+    match found {
+        .Ok(r) => {
+            d.note = .None
+            d.known.insert(href.clone(), r.path.clone())
+            .Some(Opens.of(r))
+        }
+        .Err(why) => {
+            d.note = .Some("Cannot open $href: $why")
+            .None
+        }
+    }
+}

@@ -1,0 +1,263 @@
+/// Desktop notifications: macOS banners for what finishes or needs the user, so the app need not
+/// be watched. This module decides *what* notifies and *when*; it hands out a [Banner] to deliver
+/// and never talks to the system.
+///
+/// What notifies (one banner each, deduped by a key):
+///
+/// - **Needs you**: a new open needs-you item of any agent. Title: the agent's name; body: the
+///   item's text. Two sub-kinds read differently: a **review** (the item links `helm://review/…`,
+///   "Review ready") and a **command** to approve (the item carries a proposed command).
+/// - **Reply**: Orchestrator's answer to a message the user sent it.
+/// - **Choice**: a select card waiting in Orchestrator ("Which agent is this for?").
+/// - **Failure**: a thread (or an agent's own thread) entering `error`.
+///
+/// Not progress, not the user's own messages, and nothing the user is looking at: a notification
+/// is dropped when the app window is in front **and** its view shows the place the banner would
+/// open ([Screen.shows]); in the background everything notifies. Items seen before the first
+/// `status` of this process, or already notified, never notify again (reconnects, helmd's live
+/// reload, a `status` refetch). Several banners within [BATCH_MS] become one, "3 things need you".
+///
+/// A click brings the window forward and opens the [Target]. Settings keeps the kinds the user
+/// switched off in helmd's config (`app.notificationsOff`: kind keys, or `all` for the master).
+///
+/// Ported from `app/src/notify.rs`. Still there: delivery. Banners only show in a bundled `.app`;
+/// the first one asks for permission and is posted once that is given (allowed or provisional).
+namespace helm.notify
+
+/// Banners that arrive within this long of the first one go out as one.
+pub const BATCH_MS: i64 = 3000
+/// The longest body a banner carries (macOS cuts it anyway).
+pub const BODY_MAX: u64 = 180
+/// The `all` entry of `app.notificationsOff`: the master switch.
+pub const ALL: str = "all"
+/// The `visitors` entry: the needs-you visitors on the desktop are off ("Visitors on screen"),
+/// apart from the banners' master switch.
+pub const VISITORS: str = "visitors"
+
+@derive(Copy, Eq, Show) pub enum Kind { NeedsYou, Review, Command, Reply, Choice, Failure }
+
+/// As Settings lists them.
+pub const KINDS: [Kind; 6] = [.NeedsYou, .Review, .Command, .Reply, .Choice, .Failure]
+
+/// The name in `app.notificationsOff`.
+pub fn Kind.key(k: Kind) -> str {
+    match k { .NeedsYou => "needs-you", .Review => "review", .Command => "command", .Reply => "reply", .Choice => "choice", .Failure => "failure" }
+}
+
+pub fn Kind.label(k: Kind) -> str {
+    match k {
+        .NeedsYou => "Needs you"
+        .Review => "Review ready"
+        .Command => "Command to approve"
+        .Reply => "Orchestrator's answers"
+        .Choice => "Choices in Orchestrator"
+        .Failure => "Failures"
+    }
+}
+
+pub fn Kind.blurb(k: Kind) -> str {
+    match k {
+        .NeedsYou => "A new item an agent needs you for."
+        .Review => "A merge review is ready to read."
+        .Command => "A proposed command is waiting for your Run."
+        .Reply => "The reply to a message you sent Orchestrator."
+        .Choice => "A card asking you to choose, such as which agent a message is for."
+        .Failure => "A thread or agent failed."
+    }
+}
+
+/// Where a click on a banner goes.
+@derive(Eq, Show) pub enum Target {
+    /// Only bring the app forward (a batch of banners for different places).
+    Focus
+    /// Orchestrator's feed.
+    Dispatch
+    /// One agent's pane.
+    Agent(str)
+    /// A needs-you item's answer panel, in its agent's pane.
+    Need { agent: str, item: str }
+    /// A merge review (its thread).
+    Review(str)
+    /// A thread, in its agent's pane.
+    Thread { agent: str, thread: str }
+}
+
+/// The user info a banner carries (strings only, as the system keeps them).
+pub fn Target.to_info(t: Target) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    match t {
+        .Focus => out.insert("to", "focus")
+        .Dispatch => out.insert("to", "dispatch")
+        .Agent(agent) => { out.insert("to", "agent"); out.insert("agent", agent.clone()) }
+        .Need { agent, item } => { out.insert("to", "need"); out.insert("agent", agent.clone()); out.insert("item", item.clone()) }
+        .Review(thread) => { out.insert("to", "review"); out.insert("thread", thread.clone()) }
+        .Thread { agent, thread } => { out.insert("to", "thread"); out.insert("agent", agent.clone()); out.insert("thread", thread.clone()) }
+    }
+    out
+}
+
+/// What is missing makes it a wider place: the agent, or only the app.
+pub fn Target.from_info(info: Map<str, str>) -> Target {
+    let (agent, item, thread) = (info.lookup("agent") ?? "", info.lookup("item") ?? "", info.lookup("thread") ?? "")
+    let place: Target = if agent.is_empty() { .Focus } else { .Agent(agent.clone()) }
+    match info.lookup("to") ?? "" {
+        "dispatch" => .Dispatch
+        "agent" => place
+        "need" => if agent.is_empty() || item.is_empty() { place } else { .Need { agent, item } }
+        "review" => if thread.is_empty() { .Focus } else { .Review(thread) }
+        "thread" => if agent.is_empty() || thread.is_empty() { place } else { .Thread { agent, thread } }
+        _ => .Focus
+    }
+}
+
+/// One banner to deliver.
+@derive(Eq, Show) pub struct Banner { pub id: str, pub title: str, pub body: str, pub target: Target }
+
+/// What the user sees now: the part of the app's state that decides suppression.
+@derive(Eq, Show) pub struct Screen {
+    /// One of the app's windows is in front.
+    pub focused: bool = false
+    /// The view is Orchestrator's feed.
+    pub feed: bool = false
+    /// The view is this agent's pane.
+    pub agent: Option<str> = .None
+    /// The answer panel's agent and item.
+    pub need: Option<(str, str)> = .None
+    /// The open review's thread.
+    pub review: Option<str> = .None
+}
+
+/// Whether the screen already shows what a banner for `t` would open.
+pub fn Screen.shows(s: Screen, t: Target) -> bool {
+    match t {
+        .Focus => false
+        .Dispatch => s.feed
+        .Agent(agent) | .Thread { agent, .. } => s.agent == .Some(agent.clone())
+        .Need { agent, item } => s.agent == .Some(agent.clone()) || s.need == .Some((agent.clone(), item.clone()))
+        .Review(thread) => s.review == .Some(thread.clone())
+    }
+}
+
+pub struct Notifier {
+    off: Vec<str> = []
+    seen: Set<str> = Set.new()
+    /// The first `status` of this process filled `seen` (silently).
+    primed: bool = false
+    last_seq: u64 = 0
+    /// A message of the user's is waiting for Orchestrator's answer.
+    awaiting_reply: bool = false
+    pending: Vec<Banner> = []
+    /// When to call [Notifier.flush] next (epoch ms); none while nothing waits.
+    pub due: Option<i64> = .None
+    batches: u64 = 0
+}
+
+priv fn body(text: str) -> str {
+    let t = helm.plain(text)
+    if t.char_count() <= BODY_MAX { return t }
+    "${t[0..helm.text.char_at(t, BODY_MAX - 1)].trim_end_view()}…"
+}
+
+/// The `app.notificationsOff` list as helmd has it.
+pub fn Notifier.set_off(mut n: Notifier, move off: Vec<str>) { n.off = off }
+pub fn Notifier.is_on(n: Notifier, entry: str) -> bool { !n.off.contains(entry) }
+pub fn Notifier.enabled(n: Notifier, kind: Kind) -> bool { n.is_on(ALL) && n.is_on(kind.key()) }
+
+/// The `app.notificationsOff` list after switching `entry` (a kind key, `all` or `visitors`).
+pub fn Notifier.toggled(n: Notifier, entry: str) -> Vec<str> {
+    let off = [e.clone() for e in n.off if e != entry]
+    if n.is_on(entry) { off.push(entry.clone()) }
+    off.sort()
+    off
+}
+
+/// Queues a banner once per id, unless its kind is off or the user is looking at its place.
+priv fn Notifier.offer(mut n: Notifier, kind: Kind, move banner: Banner, screen: Screen, now: i64) {
+    let new = n.seen.insert(banner.id.clone())
+    if !new || !n.enabled(kind) || screen.focused && screen.shows(banner.target) { return }
+    n.pending.push(banner)
+    if n.due is .None { n.due = .Some(now + BATCH_MS) }
+}
+
+/// A new `status`: every open needs-you item not seen yet. The first one only learns them.
+pub fn Notifier.status(mut n: Notifier, agents: Vec<helm.protocol.AgentDigest>, screen: Screen, now: i64) {
+    let first = !n.primed
+    n.primed = true
+    for a in agents {
+        for item in a.digest.needs_you {
+            if item.answer.is_some() { continue }
+            let id = "need:${a.agent_id}:${item.id}"
+            // Parked: never a banner, and not one on unpark either.
+            if first || item.parked_at.is_some() { n.seen.insert(id); continue }
+            let text = body(item.text)
+            let need: Target = .Need { agent: a.agent_id.clone(), item: item.id.clone() }
+            let (kind, target, said): (Kind, Target, str) =
+                if helm.links.review(item.link ?? "") is .Some(thread) { (.Review, .Review(thread.clone()), "Review ready: $text") }
+                else if item.command.is_some() { (.Command, need, "Command to approve: $text") }
+                else { (.NeedsYou, need, text) }
+            n.offer(kind, Banner { id, title: a.name.clone(), body: said, target }, screen, now)
+        }
+    }
+}
+
+/// A helmd event: a thread entering `error`.
+pub fn Notifier.event(mut n: Notifier, event: helm.protocol.HelmEvent, agent_name: Option<str>, screen: Screen, now: i64) {
+    if event.seq != 0 {
+        // Replayed after a reconnect.
+        if event.seq <= n.last_seq { return }
+        n.last_seq = event.seq
+    }
+    if event.kind != "thread.state" || event.state != .Some("error") { return }
+    let .Some(agent) = event.agent_id else { return }
+    let .Some(thread) = event.thread_id else { return }
+    // The agent's own thread (old events spell it `-captain`).
+    let own = thread == "$agent-agent" || thread == "$agent-captain"
+    let what = if own { "The agent failed" } else { "A thread failed" }
+    let error = body(event.error ?? "")
+    n.offer(.Failure, Banner {
+        id: "fail:$thread:${event.seq}", title: (agent_name ?? agent).clone(), body: if error.is_empty() { what } else { "$what: $error" }
+        target: if own { .Agent(agent.clone()) } else { .Thread { agent: agent.clone(), thread: thread.clone() } }
+    }, screen, now)
+}
+
+/// A transcript entry, as far as notifying cares.
+@derive(Eq, Show) pub enum Entry { User, Reply { id: str, text: str } }
+
+/// The transcript grew. `entries` say what the new ones were, in order: a message
+/// of the user's, then the answer to it. (An answer with no message of the user's before it,
+/// such as Orchestrator reacting to a report, does not notify.)
+pub fn Notifier.transcript(mut n: Notifier, entries: Vec<Entry>, screen: Screen, now: i64) {
+    for e in entries {
+        match e {
+            .User => n.awaiting_reply = true
+            .Reply { id, text } => if n.awaiting_reply {
+                n.awaiting_reply = false
+                n.offer(.Reply, Banner { id: "reply:$id", title: "Orchestrator", body: body(text), target: .Dispatch }, screen, now)
+            }
+        }
+    }
+}
+
+/// A select card.
+pub fn Notifier.dialog(mut n: Notifier, d: helm.protocol.DispatchDialog, screen: Screen, now: i64) {
+    if d.method != "select" { return }
+    let message = body(d.message ?? "")
+    n.offer(.Choice, Banner { id: "dialog:${d.id}", title: body(d.title), body: if message.is_empty() { body(d.title) } else { message }, target: .Dispatch }, screen, now)
+}
+
+/// The batch window ended ([Notifier.due]): what is still worth delivering, as one banner when several.
+pub fn Notifier.flush(mut n: Notifier, screen: Screen) -> Option<Banner> {
+    n.due = .None
+    let live = [b.clone() for b in n.pending if !(screen.focused && screen.shows(b.target))]
+    n.pending = []
+    if live.is_empty() { return .None }
+    if live.len() == 1 { return .Some(live[0].clone()) }
+    n.batches += 1
+    let names: Vec<str> = []
+    for b in live { if !names.contains(b.title) { names.push(b.title.clone()) } }
+    let one_place = live.all { b => b.target == live[0].target }
+    .Some(Banner {
+        id: "batch-${n.batches}", title: "${live.len()} things need you", body: body(std.text.join(names, ", "))
+        target: if one_place { live[0].target.clone() } else { .Focus }
+    })
+}

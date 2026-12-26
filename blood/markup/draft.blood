@@ -1,0 +1,214 @@
+/// The annotation draft that survives a relaunch (live reload restarts the app on every merge).
+///
+/// Everything a half-made annotation needs is written to `$HELM_HOME/run/app-markup.json` (0600)
+/// with the screenshots as PNGs in `app-markup-images/` beside it (0700; a file is named by a hash
+/// of its bytes, so an edit rewrites the JSON and never the big images): every
+/// annotation (number = position, target, note, view), each screenshot, and the open note box
+/// with its half-typed text and cursor. The app saves [SAVE_DEBOUNCE] after the last edit ([Saver]), on
+/// quit, and deletes the files once the draft is gone (sent, discarded, cancelled). The next launch
+/// reads them ([load]) and reopens the mode on the restored view.
+///
+/// Bounds that no longer match the layout are kept as drawn: the note box's target is followed
+/// by key as always, and when it is not found it stays where it was with the "changed" hint. A
+/// screenshot that is missing or unreadable becomes "could not be restored" (the message says so);
+/// the note box's own screenshot is taken again. A corrupt or unknown file is ignored.
+///
+/// Ported from `app/src/markup/draft.rs`. The Rust app copies its state into these shapes and
+/// back; here [Draft] is the state itself, so there is nothing to copy. The file is the same one.
+namespace helm.markup.draft
+
+/// Edits settle this long (seconds) before the draft is written.
+pub const SAVE_DEBOUNCE: f64 = 0.3
+const VERSION: u32 = 1
+
+/// A view of the app, by the name `reload.rs` saves it under ("dispatch", "agent", "settings", …).
+@derive(std.Json, Eq, Show) pub struct View { pub kind: str = "", pub agent: Option<str> = .None }
+
+/// What one annotation points at.
+@derive(std.Json, Eq, Show) pub struct Target {
+    /// "button", "Orchestrator feed item", "free rectangle", …
+    pub kind: str = ""
+    /// Its visible text (or label), cut to a few hundred characters.
+    pub text: str = ""
+    /// The key of the picked element, when it has one.
+    pub key: Option<str> = .None
+    /// The meaningful keys from the window down to it (`dispatch-pane › feed-e1 › feed-e1-e2`).
+    pub chain: Vec<str> = []
+    /// Sidebar, main pane, inspector, artifact panel, …
+    pub area: str = ""
+    /// "agent board", "thread board-3": ids the keys mention that the app knows.
+    pub ids: Vec<str> = []
+    /// Window points: x, y, width, height.
+    pub rect: Vec<f64> = []
+}
+
+@derive(std.Json, Eq, Show) pub struct Mark {
+    pub note: str = ""
+    /// A question to answer (the note box's Ask), not a change to make.
+    pub ask: bool = false
+    /// The view it was made on, for its question's pin.
+    pub screen: Option<View> = .None
+    pub target: Target = Target {}
+    /// The view it was made on, in words.
+    pub view: str = ""
+    /// Its screenshot: an index into the draft's shots.
+    pub shot: u64 = 0
+}
+
+/// A screenshot: its PNG's file name ([Draft.keep] gives it one), or why there is none.
+@derive(std.Json, Eq, Show) pub struct Image { pub file: Option<str> = .None, pub error: Option<str> = .None }
+
+/// One screenshot and the pins on it (the marks whose `shot` is its index).
+@derive(std.Json, Eq, Show) pub struct Shot {
+    pub view: str = ""
+    pub image: Image = Image {}
+    /// More pins may join it: still picking on the same view, nothing scrolled since.
+    pub open: bool = false
+}
+
+/// The note box. All of it but `live`, `gone` and the note is frozen when the box opens, from the
+/// UI as it was then: what the user marked is what is sent.
+@derive(std.Json, Eq, Show) pub struct Editing {
+    @std.Json(rename_all: "camelCase") pub target: Target = Target {}
+    pub view: str = ""
+    pub screen: Option<View> = .None
+    /// None: not taken yet; a draft that ends that way takes it again.
+    pub image: Option<Image> = .None
+    /// How the outline finds its target again: "key", "region" (a free rectangle, which moves as
+    /// the element at `region_path` does, that was at `region_at`) or "fixed" (it stays).
+    pub follow: str = "fixed"
+    pub region_path: str = ""
+    pub region_at: Vec<f64> = []
+    /// Where the target is now: the outline, pin and note box are drawn here. Its last place
+    /// when it is `gone`.
+    pub live: Vec<f64> = []
+    /// The target is no longer found (a keyed element that left, or scrolled out of view).
+    pub gone: bool = false
+    /// The note box's text and selection (byte offsets; equal for a caret).
+    pub note: str = ""
+    pub anchor: u64 = 0
+    pub focus: u64 = 0
+}
+
+@derive(std.Json, Eq, Show) pub struct Draft {
+    pub version: u32 = 0
+    /// The catcher takes clicks and drags (else the app is used as usual).
+    pub picking: bool = false
+    /// The window's width and height in points.
+    pub window: Vec<f64> = []
+    pub marks: Vec<Mark> = []
+    pub shots: Vec<Shot> = []
+    pub editing: Option<Editing> = .None
+    /// The note box is in Ask mode.
+    pub ask: bool = false
+}
+
+/// Something worth keeping: an annotation, or a note box open.
+pub fn Draft.is_live(d: Draft) -> bool { !d.marks.is_empty() || d.editing.is_some() }
+
+/// The PNGs of a draft's screenshots, by file name.
+pub struct Pngs { pub files: Map<str, Vec<u8>> = Map.new() }
+
+/// A screenshot as a draft refers to it, its bytes kept here.
+pub fn Pngs.keep(mut p: Pngs, move png: Vec<u8>) -> Image {
+    let file = "${std.text.fmt_hex_u64(std.slice.hash(png.view_of()), 16)}-${png.len()}.png"
+    p.files.insert(file.clone(), png)
+    Image { file: .Some(file) }
+}
+
+priv fn Draft.images(d: Draft) -> Vec<Image> {
+    let out = [s.image.clone() for s in d.shots]
+    if d.editing is .Some(e) && e.image is .Some(image) { out.push(image.clone()) }
+    out
+}
+
+// ------------------------------------------------------------------ the files
+
+/// The directory beside the draft file that holds its screenshots.
+priv fn images_dir(path: str) -> str { "${path.strip_suffix(".json") ?? path}-images" }
+
+/// Writes `bytes` readable by the user only, replacing the file whole.
+priv fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.AtomicFile.create(path, 0o600)?
+    if (try f.write_all(bytes)) is .Err(e) {
+        std.sys.AtomicFile.abort(move f)
+        fail e.clone()
+    }
+    std.sys.AtomicFile.commit(move f)?
+}
+
+/// Writes the draft (JSON and PNGs), or deletes both when there is nothing to keep.
+pub fn save(d: Draft, pngs: Pngs, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !d.is_live() { clear(path); return }
+    let dir = images_dir(path)
+    if !std.sys.Fs.exists(dir)? {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.create_dir_mode(dir, 0o700)?
+    }
+    let used = [(image.file ?? "").clone() for image in d.images()]
+    for file in used {
+        if pngs.files.get_view(file) is .Some(png) && !std.sys.Fs.exists("$dir/$file")? { write_private("$dir/$file", png.view_of())? }
+    }
+    for e in std.sys.Fs.list(dir)? { if !used.contains(e.name) { std.sys.Fs.remove("$dir/${e.name}")? } }
+    write_private(path, std.bytes.of_str(std.json.encode(Draft { version: VERSION, ..d.clone() })))?
+}
+
+/// Deletes the draft's files.
+pub fn clear(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove_tree(images_dir(path))? } catch { std.sys.IoError { .. } => {} }
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Reads the draft at `path` with its screenshots, to reopen the mode with. None when there is none
+/// or it is corrupt (then it is deleted so it is not read again). The files stay otherwise: they
+/// are the draft until it ends. Marks whose shot is out of range are dropped.
+pub fn load(path: str) -> Option<(Draft, Pngs)> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    let d = try { std.json.decode<Draft>(text)? } catch { std.json.Bad { .. } => Draft {} }
+    if d.version != VERSION || !d.is_live() { clear(path); return .None }
+    let pngs = Pngs {}
+    for s in mut d.shots { s.image = restored(s.image, images_dir(path), mut pngs) }
+    let shots = d.shots.len()
+    d.marks.retain { m => m.shot < shots }
+    if d.editing.clone() is .Some(e) {
+        if e.image is .Some(image) { e.image = .Some(restored(image, images_dir(path), mut pngs)) }
+        // The mode is on with a box open: the catcher is up as when it was made.
+        d.picking = true
+        if e.note.get_view(e.anchor, e.focus) is .None && e.note.get_view(e.focus, e.anchor) is .None { e.anchor = e.note.len(); e.focus = e.note.len() }
+        d.editing = .Some(e)
+    }
+    if d.is_live() { .Some((d, pngs)) } else { .None }
+}
+
+/// The saved image, its bytes read; its error when they can't be.
+priv fn restored(image: Image, dir: str, mut pngs: Pngs) -> Image needs { std.sys.Fs } {
+    if image.error.is_some() { return image.clone() }
+    let file = image.file ?? ""
+    // Only a plain file name: the draft names nothing outside its directory.
+    if !file.is_empty() && !file.contains("/") && file != ".." {
+        try {
+            pngs.files.insert(file.clone(), std.sys.Fs.read("$dir/$file")?)
+            return image.clone()
+        } catch { std.sys.IoError { .. } => {} }
+    }
+    Image { error: .Some("the screenshot could not be restored") }
+}
+
+/// When to write the draft: [SAVE_DEBOUNCE] after the last edit, and only when it changed.
+pub struct Saver {
+    /// The draft as last written, and as last seen.
+    saved: Draft = Draft {}
+    seen: Draft = Draft {}
+    changed_at: f64 = 0.0
+}
+
+/// Each frame at `now` seconds: true to [save] it now. (On quit, save it regardless.)
+pub fn Saver.due(mut s: Saver, d: Draft, now: f64) -> bool {
+    if s.seen != d { s.seen = d.clone(); s.changed_at = now }
+    if s.saved == d || now + 0.001 < s.changed_at + SAVE_DEBOUNCE { return false }
+    s.saved = d.clone()
+    true
+}
+
+/// When to look again, while an edit waits.
+pub fn Saver.wake_at(s: Saver) -> Option<f64> { if s.saved == s.seen { .None } else { .Some(s.changed_at + SAVE_DEBOUNCE) } }

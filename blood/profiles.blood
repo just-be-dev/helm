@@ -1,0 +1,426 @@
+/// Settings → Profiles: named sets of Pi credentials an agent uses ("cantrip uses
+/// the Personal profile"). helmd keeps them (`profile.*`, src/protocol/profiles.ts) and answers
+/// only which providers hold a credential and of what kind; an API key typed here is sent once and
+/// then dropped from its field.
+///
+/// A subscription login (Claude Pro/Max, ChatGPT Plus/Pro) is Pi's own `pi auth login`, which needs
+/// a terminal: `helm profile login <id> <provider>` ([login_script]) runs in an inline terminal under
+/// the profile's card, or in the user's terminal ("Open in terminal"). Either way the card waits
+/// ([Waiting]) for the credential to show up in the profile's auth.json (helmd's `profile.changed`).
+///
+/// Ported from `app/src/profiles.rs`; the providers and what broke a login are in `helm.login_fix`, the
+/// machine policy in `helm.lease`. Still there: starting the login's terminal (inline, or the script
+/// opened in the user's; the inline one is thrown away once [Profiles.waiting] is over), and drawing.
+namespace helm.profiles
+
+/// Pi's own login (`MAIN_PROFILE_ID` in src/protocol/profiles.ts): agents without a profile, Orchestrator and the router.
+pub const MAIN: str = "main"
+
+pub const BLURB: str = "A profile is the account a captain uses: its API keys and subscription logins. A captain, its crew, their summaries and side calls all use their profile's credentials; Admiral uses main. New captains get the profile whose description fits them best (when two or more have one), else the default. Keys are stored in the profile's own auth.json (mode 0600) and never shown again."
+pub const NAME_HINT: str = "e.g. Personal"
+pub const NEW_DESCRIPTION_HINT: str = "what it is for, e.g. \"my personal side projects\""
+pub const DESCRIPTION_HINT: str = "What it is for, e.g. \"my personal projects\": new captains are matched against it"
+pub const KEY_HINT: str = "paste the key"
+/// The Credentials and Agents blocks with nothing in them.
+pub const NO_CREDENTIALS: str = "Nothing yet: add a subscription login or an API key."
+pub const NO_AGENTS: str = "No captain uses it."
+/// The lock's hover help, on a profile whose machine policy isn't "any".
+pub const LOCK_HELP: str = "Only some machines may run this profile"
+
+/// Where a profile's "Add credentials…" control is.
+@derive(Eq, Show) pub enum AddStep {
+    Closed
+    /// Choosing what to add.
+    Choose
+    /// Typing a key for this provider (a new one, or replacing one that is set).
+    Key(str)
+}
+
+/// A login in a terminal that the card waits for.
+@derive(Eq, Show) pub struct Waiting {
+    pub profile: str
+    pub provider: str
+    /// It runs in the app's inline terminal, not the user's terminal app.
+    pub inline: bool
+}
+
+/// After signing in again: the threads that stopped on the login, to restart on a click.
+@derive(Eq, Show) pub struct RetryOffer { pub profile: str, pub provider: str, pub threads: Vec<str> }
+
+pub struct Profiles {
+    pub list: Option<helm.protocol.ProfileListResult> = .None
+    pub loading: bool = false
+    pub news: helm.call.News = helm.call.News {}
+    /// A change is being saved: one at a time.
+    pub busy: bool = false
+    pub new_name: str = ""
+    pub new_description: str = ""
+    /// Description fields by profile id, filled from the list.
+    pub descriptions: Map<str, str> = Map.new()
+    /// API key fields by profile id. Never shown: a password field.
+    pub keys: Map<str, str> = Map.new()
+    /// The "Add credentials…" step by profile id.
+    pub add: Map<str, AddStep> = Map.new()
+    pub waiting: Option<Waiting> = .None
+    /// A profile whose Remove was pressed once.
+    pub confirm_remove: Option<str> = .None
+    pub retry_offer: Option<RetryOffer> = .None
+}
+
+/// The profiles an agent can be moved to, in list order.
+pub fn Profiles.all(p: Profiles) -> Vec<helm.protocol.ProfileInfo> { if p.list is .Some(l) { l.profiles.clone() } else { [] } }
+pub fn Profiles.profile(p: Profiles, id: str) -> Option<helm.protocol.ProfileInfo> { p.all().find { c => c.id == id } }
+pub fn Profiles.step(p: Profiles, id: str) -> AddStep { p.add.lookup(id) ?? .Closed }
+/// The login this profile waits for.
+pub fn Profiles.waiting_for(p: Profiles, id: str) -> Option<Waiting> { if p.waiting is .Some(w) && w.profile == id { .Some(w.clone()) } else { .None } }
+
+// ------------------------------------------------------------------ an agent's profile
+
+/// The name of the agent's profile ("Personal").
+pub fn Profiles.name_of(p: Profiles, agent: helm.protocol.Agent) -> str {
+    let id = agent.profile ?? MAIN
+    if p.profile(id) is .Some(c) { c.name.clone() } else { id.clone() }
+}
+
+/// Where an agent's profile came from, in words.
+pub fn source(agent: helm.protocol.Agent) -> str {
+    let .Some(choice) = agent.profile_choice.clone() else { return "the default" }
+    let how = match choice.by { "user" => "set by you", "classifier" => "chosen by the classifier", "default" => "the default", _ => choice.by.clone() }
+    let reason = choice.reason.strip_prefix("classifier: ") ?? choice.reason
+    if reason.is_empty() || choice.by == "user" { how } else { "$how ($reason)" }
+}
+
+/// A profile's login state for its dropdown option: "no login", "login expired" (a subscription
+/// token past its expiry; Pi refreshes it on the next run) or "logged in".
+pub fn login_state(p: helm.protocol.ProfileInfo, now: i64) -> str {
+    if p.credentials.is_empty() { return "no login" }
+    if (p.credentials.any { c => helm.time.parse_iso_ms(c.expires_at ?? "") is .Some(t) && t < now }) { "login expired" } else { "logged in" }
+}
+
+/// Moves an agent to another profile; its threads switch on their next run.
+pub fn move_agent(agent: str, profile: str) -> helm.request.Request {
+    .new("agent.update", [("agentId", .Str(agent.clone())), ("patch", helm.request.object([("profile", .Str(profile.clone()))]))])
+}
+
+// ------------------------------------------------------------------ the Credentials block
+
+/// One provider of a profile: how it is signed in, and what is wrong with it.
+@derive(Eq, Show) pub struct Row {
+    pub provider: str
+    pub name: str
+    /// "Claude Pro/Max subscription", "API key ••••1234", "API key", "Stored by Pi" or "No credential".
+    pub how: str
+    pub method: helm.login_fix.Method
+    /// Set, in a shape Helm knows (another is shown, with no action).
+    pub known: bool
+    pub problem: Option<helm.login_fix.Problem> = .None
+}
+
+/// A profile's credentials, then the logins that failed with none left (never set, or signed out).
+pub fn rows(c: helm.protocol.ProfileInfo) -> Vec<Row> {
+    let problems = helm.login_fix.problems([c.clone()])
+    let out = [row(k, problems.find { p => p.what.provider == k.provider }) for k in c.credentials]
+    for p in problems {
+        if (out.any { r => r.provider == p.what.provider }) { continue }
+        out.push(Row {
+            provider: p.what.provider.clone(), name: helm.login_fix.provider_name(p.what.provider), how: "No credential"
+            method: p.method(), known: false, problem: .Some(p.clone())
+        })
+    }
+    out
+}
+
+priv fn row(k: helm.protocol.ProfileCredentialStatus, problem: Option<helm.login_fix.Problem>) -> Row {
+    let plan = ""
+    for p in helm.login_fix.PROVIDERS { if p.id == k.provider { plan = p.plan.clone() } }
+    let hint = k.key_hint ?? ""
+    let how = match k.kind {
+        "api_key" => if hint.is_empty() { "API key" } else { "API key ••••$hint" }
+        "oauth" => if plan.is_empty() { "Subscription login" } else { "$plan subscription" }
+        _ => "Stored by Pi"
+    }
+    Row {
+        provider: k.provider.clone(), name: helm.login_fix.provider_name(k.provider), how
+        method: if k.kind == "oauth" { .Login } else { .Key }, known: k.kind is "api_key" | "oauth", problem: problem.clone()
+    }
+}
+
+/// Who a broken login stops: "Used by board, cantrip-3" ("" for nobody).
+pub fn Row.users(r: Row) -> str { if r.problem is .Some(p) && !p.what.users.is_empty() { "Used by ${std.text.join(p.what.users, ", ")}" } else { "" } }
+
+/// The buttons under a row Helm may edit.
+@derive(Eq, Show) pub struct RowActions {
+    /// Takes the credential away: "Sign out" or "Remove".
+    pub clear: str
+    /// Opens the key field; "" when it is open already, or the provider takes no key.
+    pub key: str
+}
+
+/// What can be done with a row; none for Pi's own login and what Helm does not know.
+pub fn Row.actions(r: Row, c: helm.protocol.ProfileInfo, step: AddStep) -> Option<RowActions> {
+    if c.builtin || !r.known { return .None }
+    let open = step == .Key(r.provider.clone())
+    .Some(match r.method {
+        .Login => RowActions { clear: "Sign out", key: if open || !takes_key(r.provider) { "" } else { "Use a key instead" } }
+        .Key => RowActions { clear: "Remove", key: if open { "" } else { "Replace…" } }
+    })
+}
+
+priv fn takes_key(provider: str) -> bool {
+    for p in helm.login_fix.PROVIDERS { if p.id == provider { return p.key } }
+    false
+}
+
+/// The fix button of a row's problem shows until its login is under way.
+pub fn Profiles.offers_fix(p: Profiles, c: helm.protocol.ProfileInfo, r: Row) -> bool {
+    r.problem.is_some() && !(p.waiting_for(c.id) is .Some(w) && w.provider == r.provider)
+}
+
+/// One entry of "Add credentials…".
+@derive(Eq, Show) pub struct AddOption { pub provider: str, pub method: helm.login_fix.Method, pub label: str }
+
+/// What can be added to a profile: each provider not yet set, by its valid methods.
+pub fn add_options(c: helm.protocol.ProfileInfo) -> Vec<AddOption> {
+    let out: Vec<AddOption> = []
+    for p in helm.login_fix.PROVIDERS {
+        if (c.credentials.any { k => k.provider == p.id }) { continue }
+        if !p.plan.is_empty() { out.push(AddOption { provider: p.id.clone(), method: .Login, label: "${p.plan} login" }) }
+        if p.key { out.push(AddOption { provider: p.id.clone(), method: .Key, label: "${p.name} API key" }) }
+    }
+    out
+}
+
+/// Whether the block shows "Add credentials…": something is left to add, and no login runs.
+pub fn Profiles.offers_add(p: Profiles, c: helm.protocol.ProfileInfo) -> bool {
+    !c.builtin && p.step(c.id) is .Closed && p.waiting_for(c.id) is .None && !add_options(c).is_empty()
+}
+
+/// "Signed in to Anthropic. 2 threads stopped on the login.", beside "Restart them" and "Not now".
+pub fn RetryOffer.text(o: RetryOffer) -> str {
+    "Signed in to ${helm.login_fix.provider_name(o.provider)}. ${helm.text.count(o.threads.len(), "thread")} stopped on the login."
+}
+
+/// The two lines of a login under way. `exit`: how its inline terminal ended. `terminal`: the name of
+/// the user's terminal ("Ghostty", or "your terminal").
+pub fn Waiting.text(w: Waiting, c: helm.protocol.ProfileInfo, exit: Option<i32>, terminal: str) -> (str, str) {
+    if w.inline {
+        let status = if exit is .Some(code) { "The login ended (exit $code) without a credential." } else { "Logging in below…" }
+        return (status, "Pi's login stores it in ${c.agent_dir}/auth.json; this updates when it finishes. Answer its prompts in the terminal below.")
+    }
+    let first = terminal[..helm.text.char_at(terminal, 1)].clone()
+    let name = "${std.text.upper(first)}${terminal[first.len()..]}"
+    ("Waiting for login in $terminal…", "$name is running Pi's login, which stores it in ${c.agent_dir}/auth.json. This updates when it finishes.")
+}
+
+// ------------------------------------------------------------------ the rest of a card
+
+/// An agent as a button of a card.
+@derive(Eq, Show) pub struct AgentButton { pub id: str, pub name: str }
+
+/// The agents on the profile (each opens its settings page), and those that could move to it.
+pub fn agents(c: helm.protocol.ProfileInfo, roster: Vec<helm.protocol.Agent>) -> (Vec<AgentButton>, Vec<AgentButton>) {
+    let on = [button(id, roster) for id in c.agents]
+    let free = [button(a.id, roster) for a in roster if !c.agents.contains(a.id)]
+    (on, free)
+}
+
+priv fn button(id: str, roster: Vec<helm.protocol.Agent>) -> AgentButton {
+    let known = roster.find { a => a.id == id && !a.name.is_empty() }
+    AgentButton { id: id.clone(), name: if known is .Some(a) { a.name.clone() } else { id.clone() } }
+}
+
+/// The line under Pi's own login; "" for the others.
+pub fn builtin_note(c: helm.protocol.ProfileInfo) -> str {
+    if c.builtin { "Pi's own captain directory, ${c.agent_dir}: change its credentials with pi auth login, or /login in Pi." } else { "" }
+}
+
+/// The badges beside the name.
+pub fn badges(c: helm.protocol.ProfileInfo) -> Vec<str> {
+    let out: Vec<str> = []
+    if c.default { out.push("default") }
+    if c.builtin { out.push("Pi's own login") }
+    out
+}
+
+pub fn restricted(c: helm.protocol.ProfileInfo) -> bool { c.machine_policy is .Some(p) && p.mode != "any" }
+
+/// The Remove button (none: this one stays), and whether it can be pressed: not while agents use it.
+pub fn Profiles.remove_button(p: Profiles, c: helm.protocol.ProfileInfo) -> Option<(str, bool)> {
+    if c.builtin || c.default { return .None }
+    .Some((if p.confirm_remove == .Some(c.id.clone()) { "Remove, with its credentials?" } else { "Remove" }, c.agents.is_empty()))
+}
+
+/// Whether the description field differs from what helmd has, so Save shows.
+pub fn Profiles.description_changed(p: Profiles, c: helm.protocol.ProfileInfo) -> bool {
+    p.descriptions.get_view(c.id) is .Some(text) && text.trim() != (c.description ?? "").trim()
+}
+
+// ------------------------------------------------------------------ reading them
+
+pub fn error_text(f: helm.request.Failure) -> str {
+    if f.code == helm.request.OFFLINE { return OFFLINE }
+    if f.unknown_method() { "this helmd is older than the app and has no profiles: restart it (helm daemon stop, then helm daemon start)" } else { f.message.clone() }
+}
+
+const OFFLINE: str = "not connected to helmd"
+
+pub fn Profiles.load(mut p: Profiles) -> Option<helm.request.Request> {
+    if p.loading { return .None }
+    p.loading = true
+    .Some(.new("profile.list", []))
+}
+
+/// Being offline is no news: the page says so, and the reconnect asks again.
+pub fn Profiles.loaded(mut p: Profiles, reply: Result<helm.protocol.ProfileListResult, helm.request.Failure>) {
+    p.loading = false
+    match reply {
+        .Ok(list) => { p.news.error = ""; p.apply(list) }
+        .Err(f) => if f.code != helm.request.OFFLINE { p.news.error = error_text(f) }
+    }
+}
+
+pub fn Profiles.apply(mut p: Profiles, list: helm.protocol.ProfileListResult) {
+    for c in list.profiles {
+        // A field being typed in keeps its text; one that still shows the stored text follows it.
+        if p.profile(c.id) is .Some(old) && p.description_changed(old) { continue }
+        p.descriptions.insert(c.id.clone(), (c.description ?? "").clone())
+    }
+    if p.waiting.clone() is .Some(w) && signed_in(list, w) { p.login_landed(w) }
+    p.list = .Some(list.clone())
+}
+
+/// The login the card waited for is there (and helmd no longer calls it broken).
+priv fn signed_in(list: helm.protocol.ProfileListResult, w: Waiting) -> bool {
+    let .Some(c) = list.profiles.find({ c => c.id == w.profile }) else { return false }
+    (c.credentials.any { k => k.provider == w.provider && k.kind == "oauth" }) && !(c.auth_problems.any { a => a.provider == w.provider })
+}
+
+priv fn Profiles.login_landed(mut p: Profiles, w: Waiting) {
+    // What stopped on the broken login, to offer a restart: the list before this one still says it.
+    let problems = if p.profile(w.profile) is .Some(c) { c.auth_problems.clone() } else { [] }
+    let threads = if problems.find({ a => a.provider == w.provider }) is .Some(a) { a.threads.clone() } else { [] }
+    p.retry_offer = if threads.is_empty() { .None } else { .Some(RetryOffer { profile: w.profile.clone(), provider: w.provider.clone(), threads }) }
+    p.waiting = .None
+    p.news = helm.call.News { saved: "Signed in to ${helm.login_fix.provider_name(w.provider)}. Its captains use it from their next run." }
+}
+
+// ------------------------------------------------------------------ changing them
+
+/// A `profile.*` change, once at a time; none while offline (the page says it) or while another is saved.
+priv fn Profiles.change(mut p: Profiles, connected: bool, request: helm.request.Request, saved: str) -> Option<helm.call.Change> {
+    if p.busy { return .None }
+    if !connected { p.news.error = OFFLINE; return .None }
+    p.busy = true
+    p.confirm_remove = .None
+    p.news = helm.call.News {}
+    .Some(helm.call.Change { request: request.clone(), saved: saved.clone() })
+}
+
+/// helmd answered a change. Load the list again when it worked.
+pub fn Profiles.changed(mut p: Profiles, change: helm.call.Change, failure: Option<helm.request.Failure>) {
+    p.busy = false
+    if failure is .Some(f) { p.news.error = error_text(f); return }
+    p.news.saved = change.saved.clone()
+    if change.request.method == "profile.create" { p.new_name = ""; p.new_description = "" }
+}
+
+/// "Add profile" with what the form says; its fields empty once helmd has it. None without a name.
+pub fn Profiles.create(mut p: Profiles, connected: bool) -> Option<helm.call.Change> {
+    let (name, description) = (p.new_name.trim(), p.new_description.trim())
+    if name.is_empty() { return .None }
+    let params: Vec<(str, std.json.Value)> = [("name", .Str(name))]
+    if !description.is_empty() { params.push(("description", .Str(description))) }
+    p.change(connected, .new("profile.create", params), "Profile added. Give it credentials: an API key, or a subscription login.")
+}
+
+pub fn Profiles.save_description(mut p: Profiles, id: str, connected: bool) -> Option<helm.call.Change> {
+    let text = (p.descriptions.lookup(id) ?? "").trim()
+    p.change(connected, update(id, "description", if text.is_empty() { .Null } else { .Str(text) }), "Saved. New captains are matched against the descriptions.")
+}
+
+/// Replaces a profile's machine policy (`Null`: any machine).
+pub fn Profiles.set_machine_policy(mut p: Profiles, id: str, policy: std.json.Value, connected: bool) -> Option<helm.call.Change> {
+    p.change(connected, update(id, "machinePolicy", policy), "Machine policy saved.")
+}
+
+priv fn update(id: str, field: str, value: std.json.Value) -> helm.request.Request {
+    .new("profile.update", [("profileId", .Str(id.clone())), ("patch", helm.request.object([(field.clone(), value.clone())]))])
+}
+
+pub fn Profiles.make_default(mut p: Profiles, id: str, connected: bool) -> Option<helm.call.Change> {
+    p.change(connected, .new("profile.setDefault", [("profileId", .Str(id.clone()))]), "Default profile changed. Existing captains keep theirs.")
+}
+
+/// The first press asks, the second removes.
+pub fn Profiles.remove(mut p: Profiles, id: str, connected: bool) -> Option<helm.call.Change> {
+    if p.confirm_remove != .Some(id.clone()) { p.confirm_remove = .Some(id.clone()); return .None }
+    p.change(connected, .new("profile.delete", [("profileId", .Str(id.clone()))]), "Profile and its credentials removed.")
+}
+
+/// Opens or closes the "Add credentials…" step; its key field starts empty.
+pub fn Profiles.set_step(mut p: Profiles, id: str, step: AddStep) {
+    p.keys.insert(id.clone(), "")
+    p.add.insert(id.clone(), step.clone())
+}
+
+/// Picks an entry of "Add credentials…": a key opens its field; a login is the caller's to start (true).
+pub fn Profiles.pick(mut p: Profiles, id: str, option: AddOption) -> bool {
+    p.set_step(id, if option.method is .Key { .Key(option.provider.clone()) } else { .Closed })
+    option.method is .Login
+}
+
+/// Sends the typed key, once: the field forgets it now, whatever comes of it.
+pub fn Profiles.save_key(mut p: Profiles, id: str, connected: bool) -> Option<helm.call.Change> {
+    let key = (p.keys.lookup(id) ?? "").trim()
+    let .Key(provider) = p.step(id) else { return .None }
+    if key.is_empty() || p.busy { return .None }
+    p.set_step(id, .Closed)
+    let set = helm.request.object([(provider, .Str(key))])
+    p.change(connected, .new("profile.setCredentials", [("profileId", .Str(id.clone())), ("set", set)]), "Key stored. Its captains use it from their next run.")
+}
+
+/// "Sign out" or "Remove" on a provider's row.
+pub fn Profiles.clear(mut p: Profiles, id: str, provider: str, connected: bool) -> Option<helm.call.Change> {
+    p.change(connected, helm.call.of("profile.setCredentials", ClearParams { profile_id: id.clone(), clear: [provider.clone()] }), "Signed out or removed.")
+}
+
+@derive(std.Json) priv struct ClearParams { @std.Json(rename_all: "camelCase") profile_id: str = "", clear: Vec<str> = [] }
+
+/// "Restart them": the threads of the profile that stopped on its login go on.
+pub fn Profiles.retry(mut p: Profiles, id: str) -> helm.request.Request {
+    p.retry_offer = .None
+    helm.request.Request.new("profile.retry", [("profileId", .Str(id.clone()))])
+}
+
+/// `resumed`: how many went on.
+pub fn Profiles.retried(mut p: Profiles, reply: Result<u64, helm.request.Failure>) {
+    match reply {
+        .Ok(resumed) => p.news.saved = "Restarted ${helm.text.count(resumed, "thread")}."
+        .Err(f) => p.news.error = error_text(f)
+    }
+}
+
+// ------------------------------------------------------------------ the login's terminal
+
+/// The script the terminal runs for a login: `helm profile login <id> <provider>`, quoted for sh.
+pub fn login_script(helm: str, profile: str, provider: str) -> str {
+    let quoted = [std.text.join(["'", arg.replace("'", "'\\''"), "'"], "") for arg in [helm.clone(), profile.clone(), provider.clone()]]
+    "#!/bin/sh\n# Opened by Helm.app: log the profile into a subscription with Pi's own login.\nexec ${quoted[0]} profile login ${quoted[1]} ${quoted[2]}\n"
+}
+
+/// The login's terminal is up: the card waits for its credential.
+pub fn Profiles.login_started(mut p: Profiles, w: Waiting) {
+    p.news = helm.call.News {}
+    p.waiting = .Some(w.clone())
+}
+
+/// Neither terminal could be started.
+pub fn Profiles.login_failed(mut p: Profiles, id: str, provider: str, terminal: str) {
+    p.news.error = "could not open $terminal; run this in a terminal: helm profile login $id $provider"
+}
+
+/// "Cancel" on a login under way.
+pub fn Profiles.cancel_login(mut p: Profiles) {
+    p.waiting = .None
+    p.news.saved = ""
+}

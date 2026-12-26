@@ -1,0 +1,191 @@
+/// Commenting on text selected in a conversation (docs/DESIGN.md "Comments on selected text").
+///
+/// Selecting text in the Orchestrator feed or transcript, an agent's pane or an open thread shows a
+/// "Comment" button at the end of the selection; it (or ⌥⌘M) opens a note box like Annotate UI's.
+/// Adding the note sends nothing: it puts the passage as a markdown quote with the comment under it
+/// into the composer, addressed to whoever wrote the passage (`To`):
+///
+/// - an agent's answer: `@agent`, with the answer as the reply target (as its card's Reply);
+/// - the user's or Orchestrator's own text: no address;
+/// - a thread's transcript: that thread's own composer.
+///
+/// More comments append (`append`). Comments for several agents each start with their own `@agent`
+/// line, which the router splits into one message per agent (`splitByMentions`).
+///
+/// Ported from `app/src/quote.rs`: the button and the box, and placing them by the selection, are
+/// still to be drawn.
+namespace helm.quote
+
+/// The feed card the next message replies to (`dispatch.send`'s `replyTo`).
+@derive(Eq, Show) pub struct ReplyTarget {
+    pub agent_id: str
+    pub agent_name: str = ""
+    /// The card's user message (`helm-routed` `messageId`).
+    pub message_id: Option<str> = .None
+    /// The Orchestrator entry id of the agent's reply on the card.
+    pub reply_id: Option<str> = .None
+    /// What the chip quotes: the answer's headline, else your question.
+    pub quote: str = ""
+}
+
+/// Where a comment on a text goes.
+@derive(Eq, Show) pub enum To {
+    /// The composer, addressed to this agent, as a reply to the card when there is one.
+    Agent(ReplyTarget)
+    /// The composer, with no address: the user's own text, or Orchestrator's.
+    Nobody
+    /// The composer of this open thread.
+    Thread(str)
+}
+
+/// The passage selected in a source, or being commented on.
+@derive(Eq, Show) pub struct Passage {
+    /// The key of the element it is in.
+    pub source: str
+    pub to: To
+    pub text: str
+}
+
+pub struct Quote {
+    pub selected: Option<Passage> = .None
+    /// A press is still making the selection: the button waits.
+    pub selecting: bool = false
+    /// What the open note box is about. The view owns its field.
+    pub note: Option<Passage> = .None
+}
+
+/// The selection changed. `text`: what of it begins in `source`. A selection over several sources is
+/// reported by each, so one that has none of it only clears its own.
+pub fn Quote.select(mut q: Quote, source: str, to: To, text: str, dragging: bool) {
+    let mine = q.selected is .Some(p) && p.source == source
+    if !text.trim().is_empty() {
+        q.selected = .Some(Passage { source: source.clone(), to: to.clone(), text: std.text.trim_matches(text, "\n") })
+    } else if mine { q.selected = .None } else { return }
+    q.selecting = dragging
+}
+
+/// Whether the "Comment" button shows.
+pub fn Quote.offers(q: Quote) -> bool { q.selected.is_some() && !q.selecting && q.note.is_none() }
+
+/// "Comment" on the selection: opens the note box. False when there is nothing to comment on (⌥⌘M
+/// then belongs to the artifact panel).
+pub fn Quote.start(mut q: Quote) -> bool {
+    if q.selected.is_none() { return false }
+    q.note = q.selected.clone()
+    true
+}
+
+/// Esc or a press outside: the box goes, with what was typed. Whether one was open.
+pub fn Quote.close(mut q: Quote) -> bool {
+    q.selected = .None
+    q.note.take().is_some()
+}
+
+/// The note box's heading: "To Docs", "Comment". `thread`: the open thread's name, when known.
+pub fn heading(to: To, thread: Option<str>) -> str {
+    match to {
+        .Agent(t) => "To ${if t.agent_name.is_empty() { t.agent_id } else { t.agent_name }}"
+        .Nobody => "Comment"
+        .Thread(id) => "To ${thread ?? id}"
+    }
+}
+
+/// `text` as a markdown blockquote.
+fn blockquote(text: str) -> str { std.text.join([if l.trim().is_empty() { ">" } else { "> $l" } for l in text.lines()], "\n") }
+
+/// The passage quoted, with the comment under it.
+pub fn block(passage: str, comment: str) -> str { "${blockquote(passage)}\n\n${comment.trim()}" }
+
+/// `@names` in backticks, where neither the app nor the router reads them as a mention: a quoted
+/// "ask @docs" must not send the comment to Docs.
+pub fn unmention(text: str) -> str {
+    let (out, at): (str, u64) = ("", 0)
+    let prev: std.text.Char = ' '
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        if d.c != '@' || prev == '`' || std.text.is_alphanumeric(prev) {
+            std.text.push_scalar(mut out, d.c)
+            prev = d.c
+            at += d.len
+            continue
+        }
+        let name = name_at(text, at + 1)
+        out.push(if name.is_empty() { "@" } else { "`@$name`" })
+        prev = if name.is_empty() { '@' } else { '`' }
+        at += 1 + name.len()
+    }
+    out
+}
+
+/// The name that starts at `from`: letters, digits, `_`, `-` and inner dots.
+fn name_at(text: str, from: u64) -> str {
+    let end = from
+    while end < text.len() {
+        let d = std.text.decode_char(text, end)
+        if !std.text.is_alphanumeric(d.c) && d.c != '_' && d.c != '.' && d.c != '-' { break }
+        end += d.len
+    }
+    while end > from && text.byte(end - 1) == '.' { end -= 1 }
+    text[from..end].clone()
+}
+
+/// The `@name` a line starts with.
+fn address(line: str) -> Option<str> {
+    let l = line.trim()
+    if !l.starts_with("@") { return .None }
+    let end = std.text.find_byte_from(l, 1) { b => std.text.is_ascii_space(b) || b == ',' || b == ':' || b == ';' }
+    .Some(l[1..end ?? l.len()].clone())
+}
+
+/// The last `@name` that starts a line of the draft: who its end is addressed to.
+fn last_address(draft: str) -> Option<str> {
+    let last: Option<str> = .None
+    for l in draft.lines() { if address(l) is .Some(name) { last = .Some(name) } }
+    last
+}
+
+/// `draft` with `block` after what is there, for the agent `handle` (none: no address). `same` says
+/// whether an `@name` already in the draft is that agent. Also whether the draft then addresses
+/// several agents (each its own part, so it replies to no single card).
+pub fn append(draft: str, block: str, handle: Option<str>, same: str -> bool) -> (str, bool) {
+    let typed = draft.trim()
+    let joined = if typed.is_empty() { block.clone() } else { "$typed\n\n$block" }
+    let .Some(name) = handle else { return (joined, false) }
+    let last = last_address(typed)
+    let .Some(to) = last else {
+        return (if typed.is_empty() { "@$name\n\n$block" } else { "@$name $joined" }, false)
+    }
+    if !same(to) { return ("$typed\n\n@$name\n\n$block", true) }
+    let several = typed.lines().any { l => address(l) is .Some(other) && !same(other) }
+    (joined, several)
+}
+
+/// What the composer holds: its text and the card it replies to.
+@derive(Eq, Show) pub struct Draft { pub text: str = "", pub reply: Option<ReplyTarget> = .None }
+
+/// The note goes into the composer it is for (`to` is the thread's own, else the main one), which is
+/// then focused with the caret at the end, ready to edit and send. The box closes. None with no box
+/// or nothing typed in it.
+/// `handle` is what `@` inserts for an agent id; `resolve` the agent id a typed `@name` reaches
+/// (`helm.mention`).
+pub fn Quote.add(mut q: Quote, comment: str, draft: Draft, handle: str -> str, resolve: str -> Option<str>) -> Option<Draft> {
+    if comment.trim().is_empty() { return .None }
+    let .Some(note) = q.note.clone() else { return .None }
+    q.close()
+    let target = match note.to {
+        .Thread(_) => return .Some(Draft { text: append(draft.text, block(note.text, comment), .None, { _ => false }).0, reply: draft.reply.clone() })
+        .Nobody => return .Some(Draft { text: append(draft.text, block(unmention(note.text), comment), .None, { _ => false }).0, reply: draft.reply.clone() })
+        .Agent(t) => t.clone()
+    }
+    let name = handle(target.agent_id)
+    let typed = draft.text.trim()
+    let elsewhere = draft.reply is .Some(r) && r.agent_id != target.agent_id
+    // What is typed so far is a reply to another agent's card: say so in the text, or it would go to
+    // this agent too.
+    if draft.reply is .Some(r) && elsewhere && !typed.is_empty() && last_address(typed) is .None { typed = "@${handle(r.agent_id)} $typed" }
+    let (text, several) = append(typed, block(unmention(note.text), comment), .Some(name.clone())) { n =>
+        std.text.eq_ignore_ascii_case(n, name) || resolve(n) == .Some(target.agent_id.clone())
+    }
+    let reply: Option<ReplyTarget> = if several { .None } else if draft.reply.is_some() && !elsewhere { draft.reply.clone() } else { .Some(target.clone()) }
+    .Some(Draft { text, reply })
+}

@@ -146,6 +146,9 @@ pub fn Wire.next(w: Wire, mut r: Remotes) -> Option<Event> needs { std.sys.Net }
 /// How long (ns) a new run waits for its host's socket.
 const CONNECT: u64 = 5_000_000_000
 
+/// How long (ns) an attach waits: a host that is there answers at once, but its socket's file is there just before it does.
+const REACH: u64 = 250_000_000
+
 /// The host program beside this one.
 pub fn host_program() -> str needs { std.sys.Process } { "${std.path.parent(std.sys.Process.self_path() ?? "") ?? "."}/helm-pty-host" }
 
@@ -203,8 +206,7 @@ priv fn Wire.obey(w: Wire, mut runs: Vec<Run>, move order: Order, program: str) 
             }
             .Err(e) => w.heard.put(.Failed { key, why: "could not start the command's host: ${e.kind.message()}" })
         }
-        // A host that is there answers at once.
-        .Attach { key, result } => runs.push_linear(Run { key, result, until: .Some(0) })
+        .Attach { key, result } => runs.push_linear(Run { key, result, until: .Some(std.sys.Clock.now() + REACH) })
         .Send { key, kind, payload } => for run in mut runs {
             if run.key != key { continue }
             if run.host.is_empty() { run.early.push((kind, payload.clone())) }
