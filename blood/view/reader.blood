@@ -1,0 +1,246 @@
+/// What the side panel's readers ask of the window's loop after every turn: where things were laid out, for what stands
+/// beside or under them in the next frame, and the scrolling Blood UI has no command for (`helm.reader`).
+///
+/// A view gives what it wants measured, scrolled or typed in a key of its own, and nothing here depends on where in the
+/// window it draws it.
+namespace helm.view
+
+/// The keys: a comment's card, the one of the comment being written, a decision's, a hunk's, and a field's.
+pub fn card_key(id: str) -> str { "comment-$id" }
+pub const NEW_CARD: str = "comment-new"
+pub fn decision_key(id: str) -> str { "decision-$id" }
+pub fn hunk_key(id: str) -> str { "hunk-$id" }
+pub fn field_key(f: helm.reader.Field) -> str { "field-$f" }
+/// The scroll box of a pane, and what is in it.
+pub fn pane_key(p: helm.reader.Pane) -> str { "scroll-$p" }
+pub const NOTE_BUTTON: str = "comment-note"
+pub const DECISION_COUNT: str = "decision-count"
+
+/// The first node a view drew with the key `key`.
+pub fn drawn_as<M>(w: ui.Scene<M>, key: str) -> Option<ui.Id> {
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        let p = d.parent[i].to_u64()
+        if p < i && d.id[i] == d.id[p].child(key) { return .Some(d.id[i]) }
+    }
+    .None
+}
+
+fn rect_as<M>(w: ui.Scene<M>, key: str) -> Option<ui.Rect> { w.rect_of(drawn_as(w, key)?) }
+
+/// The words from `from` on of document `doc`, in the window: their first line.
+fn words_at<M>(w: ui.Scene<M>, a: helm.App, doc: str, from: u64, to: u64) -> Option<ui.Rect> {
+    let node = drawn_as(w, doc)?
+    let d = a.docs.of(doc)
+    for i in 0..d.blocks.len() {
+        let b = d.blocks[i]
+        if b.paras.is_empty() || b.paras[b.paras.len() - 1].to < from { continue }
+        let at = w.rect_of(node.index(i))?
+        let l = helm.layout.block(d, b, at.w, reading(a, doc), .None)
+        let lines = l.rects(d.text, from, std.num.max(to, from + 1))
+        let first = if lines.is_empty() { ui.Rect.new(0.0, 0.0, at.w, 20.0) } else { lines[0] }
+        return .Some(first.offset(at.x, at.y + helm.layout.gap(d, i)))
+    }
+    .None
+}
+
+/// Looks at what was laid out, and scrolls. True when the next frame differs for it.
+pub fn look_back<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
+    if a.artifacts.panel.is_none() && a.review.is_none() { return false }
+    // Not laid out yet: the next turn.
+    if w.pending is .Rebuild { .. } | .Relayout { return false }
+    let changed = false
+    if a.review.is_some() { changed = look_review(mut w, mut a) } else { changed = look_artifact(mut w, mut a) }
+    let went = goals(mut w, mut a)
+    changed || went
+}
+
+fn port<M>(w: ui.Scene<M>, p: helm.reader.Pane) -> Option<helm.reader.Port> {
+    let id = drawn_as(w, pane_key(p))?
+    let r = w.rect_of(id)?
+    .Some(helm.reader.Port { w: r.w, h: r.h, y: w.scroll_of(id), most: end_of(w, id) ?? 0.0 })
+}
+
+fn look_artifact<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
+    let .Some(p) = a.artifacts.panel else { return false }
+    let changed = false
+    let tall: Map<str, f32> = Map.new()
+    let spots: Map<str, ui.Rect> = Map.new()
+    let full = a.artifacts.full && p.expandable()
+    if port(w, .Artifact) is .Some(at) {
+        changed = at.w != a.reader.artifact.w || at.h != a.reader.artifact.h
+        a.reader.artifact = at
+        a.artifacts.place.full = full
+        a.artifacts.place.offset = at.y
+        a.artifacts.place.max = at.most
+        if a.artifacts.place.settle(full) is .Some(y) { let _ = scroll_to(mut w, .Artifact, y) }
+    }
+    // The cards beside the document, and where their passages are in it.
+    if p.on() is .Some(on) && p.kind == "markdown" && rect_as(w, "margin") is .Some(top) {
+        for (id, range) in passages(p, on) {
+            if rect_as(w, card_key(id)) is .Some(r) { tall.insert(id.clone(), std.f32.ceil(r.h)) }
+            // One on a diagram's node is level with the node.
+            if rect_as(w, "light-$id") is .Some(r) { tall.insert("y/$id", std.f32.round(r.y - top.y)); continue }
+            let drawn = helm.documents.drawn(helm.documents.pieces(p), a.docs, range)
+            if !drawn.is_empty() && words_at(w, a, drawn[0].0, drawn[0].1, drawn[0].2) is .Some(r) { tall.insert("y/$id", std.f32.round(r.y - top.y)) }
+        }
+        if rect_as(w, "margin-top") is .Some(r) { tall.insert("margin-top", std.f32.ceil(r.h)) }
+    }
+    // What a button or a box hangs from.
+    let view = rect_as(w, pane_key(.Artifact)) ?? ui.Rect.zero()
+    if p.notes.selection.is_some() && !p.notes.selecting && a.selection.within(a.selection.doc) is .Some((from, to)) {
+        if last_words(w, a, a.selection.doc, from, to) is .Some(r) && r.bottom() + 4.0 >= view.y && r.bottom() + 28.0 <= view.bottom() { spots.insert("selection", r) }
+    }
+    if p.notes.composer is .Some(c) {
+        if c.pin is .Some(_) { if rect_as(w, "light-new") is .Some(r) { spots.insert("light", r) } }
+        else if c.general() { if rect_as(w, NOTE_BUTTON) is .Some(r) { spots.insert("comment-note", r) } }
+        else if rect_as(w, "margin").is_none() && c.anchor is .Some(at) && rect_as(w, "body") is .Some(body) {
+            // Without a margin the composer floats under its passage.
+            let drawn = helm.documents.drawn(helm.documents.pieces(p), a.docs, md.Span { start: at.start, end: at.start + at.r#quote.len() })
+            let n = drawn.len()
+            if n > 0 && last_words(w, a, drawn[n - 1].0, drawn[n - 1].1, drawn[n - 1].2) is .Some(r) { tall.insert("y/new", std.f32.round(r.bottom() - body.y)) }
+        }
+    }
+    if p.decisions.list_open && rect_as(w, DECISION_COUNT) is .Some(r) { spots.insert("decision-count", r) }
+    if same(tall, a.reader.tall) && same_spots(spots, a.reader.spots) { return changed }
+    a.reader.tall = tall
+    a.reader.spots = spots
+    true
+}
+
+fn same(a: Map<str, f32>, b: Map<str, f32>) -> bool {
+    if a.len() != b.len() { return false }
+    for (k, v) in a.entries() { if b.lookup(k) != .Some(v) { return false } }
+    true
+}
+
+fn same_spots(a: Map<str, ui.Rect>, b: Map<str, ui.Rect>) -> bool {
+    if a.len() != b.len() { return false }
+    for (k, v) in a.entries() { if b.lookup(k) != .Some(v) { return false } }
+    true
+}
+
+/// The comments that stand beside the document, with their passages in it: the one being written is `new`.
+fn passages(p: helm.artifacts.Panel, on: helm.annotate.On) -> Vec<(str, md.Span)> {
+    let out: Vec<(str, md.Span)> = []
+    for id in p.notes.places(on).beside {
+        if p.notes.comment(id) is .Some(c) && helm.annotate.anchor.located(c, on.doc.version, on.src) is .Some(at) { out.push((id.clone(), at)) }
+    }
+    if new_beside(p) is .Some(c) && c.anchor is .Some(at) { out.push(("new", md.Span { start: at.start, end: at.start + at.r#quote.len() })) }
+    out
+}
+
+/// The new comment being written on a passage; not one on a node, a decision or the whole document.
+fn new_beside(p: helm.artifacts.Panel) -> Option<helm.annotate.Composer> {
+    let c = p.notes.composer.clone()?
+    if c.editing.is_none() && !c.general() && c.pin.is_none() && c.decision.is_none() { .Some(c) } else { .None }
+}
+
+/// The last line of `from..to` of a document, in the window.
+fn last_words<M>(w: ui.Scene<M>, a: helm.App, doc: str, from: u64, to: u64) -> Option<ui.Rect> {
+    let d = a.docs.of(doc)
+    let start = from
+    for b in d.blocks { if !b.paras.is_empty() && b.paras[0].from < to { start = std.num.max(from, b.paras[0].from) } }
+    // The end of its last block that it is in, then the last line there.
+    let node = drawn_as(w, doc)?
+    for i in 0..d.blocks.len() {
+        let b = d.blocks[i]
+        if b.paras.is_empty() || b.paras[0].from > start || b.paras[b.paras.len() - 1].to < start { continue }
+        let at = w.rect_of(node.index(i))?
+        let lines = helm.layout.block(d, b, at.w, reading(a, doc), .None).rects(d.text, start, to)
+        if !lines.is_empty() { return .Some(lines[lines.len() - 1].offset(at.x, at.y + helm.layout.gap(d, i))) }
+    }
+    .None
+}
+
+// ---------------------------------------------------------------- scrolling
+
+fn scroll_to<M>(mut w: ui.Scene<M>, p: helm.reader.Pane, y: f32) -> bool {
+    let .Some(id) = drawn_as(w, pane_key(p)) else { return false }
+    let most = end_of(w, id) ?? 0.0
+    let to = std.f32.clamp(y, 0.0, most)
+    if std.f32.abs(to - w.scroll_of(id)) < 0.5 { return false }
+    let _ = w.eph.scroll_by(id, to - w.scroll_of(id), most, w.now_ns)
+    w.pending = w.pending.join(.Paint)
+    true
+}
+
+/// Scrolls pane `p` so that `r` (in the window) is in it: not at all when it is, else to a third of its height.
+fn show_in<M>(mut w: ui.Scene<M>, p: helm.reader.Pane, r: ui.Rect) {
+    let .Some(box_) = rect_as(w, pane_key(p)) else { return }
+    // A hunk's head stays over the top of the review.
+    let head: f32 = if p == .Review { HUNK_HEAD + HUNK_AT } else { 8.0 }
+    if r.y >= box_.y + head && std.f32.min(r.bottom(), r.y + 80.0) <= box_.bottom() - 8.0 { return }
+    let .Some(id) = drawn_as(w, pane_key(p)) else { return }
+    let _ = scroll_to(mut w, p, w.scroll_of(id) + r.y - box_.y - box_.h / 3.0)
+}
+
+/// Scrolls a wide table sideways when words of it are out of sight there.
+fn into_sight<M>(w: ui.Scene<M>, mut a: helm.App, doc: str, from: u64, to: u64) {
+    let .Some(node) = rect_as(w, doc) else { return }
+    let .Some(at) = words_at(w, a, doc, from, to) else { return }
+    if at.x >= node.x && at.right() <= node.right() { return }
+    let d = a.docs.of(doc)
+    let .Some(i) = d.blocks.find_index({ b => !b.paras.is_empty() && b.paras[b.paras.len() - 1].to >= from }) else { return }
+    let pan = d.blocks[i].pan + at.x - node.x - node.w / 3.0
+    a.docs.pan(doc, i, pan)
+}
+
+/// Goes where the app asked. What isn't drawn yet is tried again at the next turn, a few times.
+fn goals<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
+    let asked = std.mem.take(mut a.reader.go)
+    if asked.is_empty() { a.reader.tries = 0; return false }
+    let pane: helm.reader.Pane = if a.review.is_some() { .Review } else { .Artifact }
+    for g in asked {
+        let at: Option<ui.Rect> = match g {
+            .To { pane: p, y } => { let _ = scroll_to(mut w, p, y); continue }
+            .Words { doc, at } => if a.docs.of(doc).drawn(at.start, at.end) is .Some((from, to)) { into_sight(w, mut a, doc, from, to); words_at(w, a, doc, from, to) } else { .None }
+            .Card(id) => rect_as(w, card_key(id))
+            .Decision(id) => rect_as(w, decision_key(id))
+            .Hunk { id, line } => {
+                let found = hunk_at(w, a, id, line)
+                if found is .Some((r, false)) && a.reader.tries < 8 { show_in(mut w, pane, r); .None } else if found is .Some((r, _)) { .Some(r) } else { .None }
+            }
+        }
+        if at is .Some(r) { show_in(mut w, pane, r) } else if a.reader.tries < 8 { a.reader.go.push(g.clone()) }
+    }
+    if a.reader.go.is_empty() { a.reader.tries = 0 } else { a.reader.tries += 1 }
+    true
+}
+
+/// [look_back] in the app's loop, and the focus and the clipboard of the readers' fields.
+pub fn follow_reader(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, mut a: helm.App) needs { ui.WindowHost } {
+    if a.artifacts.panel.is_none() && a.review.is_none() { return }
+    let .Some(ix) = r.find_slot(.Main) else { return }
+    let slot = r.take_slot(ix)
+    let (again, soon, focus): (bool, bool, Option<ui.Id>) = (false, false, .None)
+    if move slot is .Some(s) {
+        // What changed is drawn when the loop waits again: another turn looks at it then.
+        soon = s.session.scene.pending is .Rebuild { .. } | .Relayout
+        again = look_back(mut s.session.scene, mut a)
+        if a.reader.focus is .Some(f) && drawn_as(s.session.scene, field_key(f)) is .Some(id) {
+            focus = .Some(id)
+            a.reader.focus = .None
+        }
+        r.restore_slot(ix, move s)
+    }
+    if focus is .Some(id) {
+        let nothing: u64 = 0
+        let _ = r.send(mut nothing, .Main, .Woken, { mut _, move _, mut cmds => cmds.focus(id) })
+    }
+    let pasted: Vec<(helm.reader.Field, str)> = []
+    let _ = r.with_window(.Main) { mut sh => pasted = a.reader.clipboard(sh.host_handle()) }
+    for (field, text) in pasted { helm.reader.put(mut a, field, text); again = true }
+    if again { r.invalidate(.Main) }
+    if again || soon { r.wake_now() }
+}
+
+/// Hands a picture that was read to the window, and gives back those that went.
+pub fn upload(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, mut a: helm.App, move done: helm.images.Done) needs { ui.WindowHost } {
+    let texture = ui.ImageId.none()
+    if done.got is .Ok(p) { let _ = r.with_window(.Main) { mut sh => texture = sh.upload_image(p.pixels.pixels, p.pixels.w.to_u64(), p.pixels.h.to_u64()) } }
+    a.images.came(done.name, move done.got, texture)
+    helm.images.look(mut a)
+    for gone in std.mem.take(mut a.images.dropped) { let _ = r.with_window(.Main) { mut sh => sh.release_image(gone) } }
+    r.invalidate(.Main)
+}

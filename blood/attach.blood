@@ -4,7 +4,7 @@
 ///
 /// helmd checks the images again (type by content, `attachments` limits in config.json); the
 /// limits here are its defaults, so the composer refuses what helmd would.
-/// Ported from `app/src/attach.rs`. `Media` is `helm.media`.
+/// Ported from `app/src/attach.rs`. `Media` is `helm.images`.
 namespace helm.attach
 
 /// Images per message (helmd's `attachments.maxImages` default).

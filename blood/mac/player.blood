@@ -1,0 +1,30 @@
+/// Playing videos, which Helm can't do yet: nothing in Blood binds AVFoundation. [Player] says what the video panel
+/// (`helm.video`) would ask, and [Player.Nothing], the only answer there is, does nothing: the panel shows the poster
+/// and moves its own time. Once a player exists it goes in a layer beside this one, and the window's loop hands its
+/// time and frames to `helm.video`.
+namespace helm.mac
+
+pub service Player {
+    /// Loads the video at `path`, paused. False: it can't be played here.
+    fn open(path: str) -> bool
+    fn play(on: bool)
+    fn seek(seconds: f64)
+    fn speed(rate: f64)
+    fn mute(on: bool)
+    /// Where it is, in seconds; none without a video.
+    fn time() -> Option<f64>
+    /// The exact frame at a time, as a PNG: what a comment points at.
+    fn frame(seconds: f64) -> Option<Vec<u8>>
+    fn close()
+}
+
+pub layer Player.Nothing: Player {
+    fn open(path: str) -> bool { false }
+    fn play(on: bool) {}
+    fn seek(seconds: f64) {}
+    fn speed(rate: f64) {}
+    fn mute(on: bool) {}
+    fn time() -> Option<f64> { .None }
+    fn frame(seconds: f64) -> Option<Vec<u8>> { .None }
+    fn close() {}
+}

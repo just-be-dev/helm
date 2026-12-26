@@ -88,8 +88,8 @@ impl ui.App<Msg> for Gallery {
                 match e.act {
                     .Copy(text) => s.copied = .Some(text.clone())
                     .Open(url) | .Mark(url) => s.opened = url.clone()
-                    .Zoom { block, zoom } => { s.zooms.retain { z => z.0 != block }; s.zooms.push((block, zoom)) }
-                    .Run(_) | .None => {}
+                    .Zoom { block, zoom, .. } => { s.zooms.retain { z => z.0 != block }; s.zooms.push((block, zoom)) }
+                    .Picture(_) | .Node { .. } | .Alone { .. } | .Pan { .. } | .Run(_) | .None => {}
                 }
             }
         }

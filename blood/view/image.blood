@@ -1,0 +1,121 @@
+/// The image in the panel: an artifact's, which takes comments (a click is a numbered pin, a drag a region), and a plain
+/// file's or an SVG's, which a click enlarges.
+///
+/// Ported from the view of `app/src/picture.rs` and `picture` of `app/src/artifacts.rs`.
+namespace helm.view
+
+/// A plain file's image, or an SVG: at half its pixels at most in the panel, up to the width.
+fn file_picture(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, g: Page) {
+    let .Some(i) = s.images.of(p.path()) else { para(mut v, "said", "Loading…", g.doc, SMALL_PARA, MUTED); return }
+    let (iw, ih) = (i.w.to_f32(), std.f32.max(i.h.to_f32(), 1.0))
+    let most = if g.full { iw } else { std.f32.max(iw / 2.0, 64.0) }
+    let w = std.f32.min(g.doc, most)
+    let size: Option<(u32, u32)> = .Some((i.w, i.h))
+    let title = helm.attach.describe(.Some(p.title()), size)
+    v.stack("picture", ui.Box { w: .Fixed(w), h: .Fixed(w * ih / iw), style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v =>
+        v.on_click(.Images(.Enlarge(helm.lightbox.Open { title: title.clone(), file: p.path() })))
+        v.describe(0, "Enlarge image $title")
+        v.image("i", ui.Size { w, h: w * ih / iw }, i.image)
+        help(mut v, helm.lightbox.ENLARGE, .Below)
+    }
+}
+
+/// An artifact's image with its pins, and the hint under it.
+fn image_figure(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, room: f32) {
+    let .Some(i) = s.images.of(p.path()) else { return }
+    let w = std.f32.min(room, if s.artifacts.full { i.w.to_f32() } else { std.f32.max(i.w.to_f32() / 2.0, 64.0) })
+    v.col("figure", ui.Box { w: .Fixed(room), gap: 8.0 }) { mut v =>
+        image_surface(s, mut v, p, i, w, w * i.h.to_f32() / std.f32.max(i.w.to_f32(), 1.0))
+        para(mut v, "hint", helm.picture.HINT, room, XSMALL, MUTED)
+    }
+}
+
+fn image_surface(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, i: helm.images.Shown, w: f32, h: f32) {
+    let shown = if p.got is .Some(g) { g.version.version } else { 0 }
+    let pins = helm.picture.pins(p.notes, shown)
+    let title = helm.attach.describe(.Some(p.title()), .Some((i.w, i.h)))
+    v.stack("surface", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v =>
+        v.image("i", ui.Size { w, h }, i.image)
+        v.describe(0, p.title())
+        for pin in pins { image_pin(mut v, pin, w, h) }
+        if s.reader.drag is .Some((x0, y0, x1, y1)) {
+            image_pin(mut v, helm.picture.Pin { id: .None, number: pins.len() + 1, at: helm.picture.dragged(x0, y0, x1, y1), is_region: true, current: true }, w, h)
+        }
+        v.row("corner", ui.Box { w: .Fixed(w), justify: .End, pad: ui.Insets.all(8.0) }) { mut v =>
+            v.row("in", ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, RAISED).with_alpha(0.92)), border: .Some(ink(v, EDGE)), border_w: 1.0, blocks_input: true }) }) { mut v =>
+                icon_button(mut v, "enlarge", .Expand, "Enlarge image $title", Button { kind: .Ghost, size: .Large, help: helm.lightbox.ENLARGE, help_side: .BelowEnd }, .Images(.Enlarge(helm.lightbox.Open { title: title.clone(), file: p.path() })))
+            }
+        }
+    }
+    let from = s.reader.drag
+    v.on_input(|move e| {
+        let (x, y) = ((e.x / w).to_f64(), (e.y / h).to_f64())
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(.Reader(.Drag(.Some((x, y, x, y)))))
+            .Move => if from is .Some((x0, y0, _, _)) { .Send(.Reader(.Drag(.Some((x0, y0, x, y))))) } else { .Pass }
+            .Up { .. } => if from is .Some((x0, y0, _, _)) { .Send(.Notes(.Mark(helm.picture.mark(i.w, i.h, x, y, helm.picture.dragged(x0, y0, x, y))))) } else { .Pass }
+            .Cancel => .Send(.Reader(.Drag(.None)))
+            _ => .Pass
+        }
+    })
+}
+
+/// A box of `w` by `h` at a place in a stack.
+fn placed(x: f32, y: f32, w: f32, h: f32) -> ui.Box { ui.Box { w: .Fixed(x + w), h: .Fixed(y + h), pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } } }
+
+/// A numbered pin at a point, or a box with its number. A press on one goes to its comment.
+fn image_pin(mut v: ui.View<helm.Msg>, p: helm.picture.Pin, w: f32, h: f32) {
+    let (x, y) = (p.at.x.to_f32() * w, p.at.y.to_f32() * h)
+    let mark = if p.question { PIN_QUESTION } else { PIN }
+    let key = if p.id is .Some(id) { "pin-$id" } else { "pin-new" }
+    if !p.is_region {
+        let ring: f32 = if p.current { 1.0 } else { 0.85 }
+        let st = ui.Style { radius: 11.0, bg: .Some(ink(v, mark).with_alpha(if p.muted { 0.6 } else { 1.0 })), border: .Some(ui.Color.from_rgb(0xffffff, ring)), border_w: if p.current { 3.0 } else { 2.0 } }
+        v.row(key, placed(std.f32.max(x - 11.0, 0.0), std.f32.max(y - 11.0, 0.0), 22.0, 22.0)) { mut v =>
+            v.row("dot", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(st) }) { mut v =>
+                if p.id is .Some(id) { v.on_click(.Notes(.Focus(id.clone()))); v.describe(0, "Comment ${p.number}") }
+                let _ = tag(mut v, "n", "${p.number}", 20.0, XSMALL, ON_PIN)
+            }
+        }
+        return
+    }
+    let (rw, rh) = (p.at.w.to_f32() * w, p.at.h.to_f32() * h)
+    let st = ui.Style { radius: 3.0, bg: .Some(ink(v, PIN).with_alpha(if p.current { 0.08 } else { 0.03 })), border: .Some(ink(v, mark)), border_w: if p.current { 3.0 } else { 2.0 } }
+    v.row(key, placed(x, y, rw, rh)) { mut v =>
+        v.row("box", ui.Box { w: .Fixed(rw), h: .Fixed(rh), style: v.style(st) }) { mut v =>
+            if p.id is .Some(id) { v.on_click(.Notes(.Focus(id.clone()))); v.describe(0, "Comment ${p.number}") }
+            v.row("n", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, mark)) }) }) { mut v => { let _ = tag(mut v, "t", "${p.number}", 18.0, XSMALL, ON_PIN) } }
+        }
+    }
+}
+
+/// The comments of an image, oldest first like a chat: the sent ones folded, then drafts and open questions, then the
+/// one being written.
+fn image_notes(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, on: helm.annotate.On, w: f32) {
+    earlier_cards(s, mut v, p, on, p.notes.places(on).earlier, w)
+    note_cards(s, mut v, "open", p, on, open_notes(p, on), w)
+    if p.notes.composer is .Some(c) && c.editing.is_none() && c.image.is_some() { new_card(s, mut v, c, helm.picture.pinned(p.notes.comments, on.doc.version).len() + 1, w) }
+}
+
+/// An image with the whole window: fitted, with its comments in a column beside it, or under it in a narrow window.
+fn picture_stage(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, g: Page) {
+    let (.Some(i), .Some(on)) = (s.images.of(p.path()), p.on()) else { return }
+    let ratio = i.w.to_f32() / std.f32.max(i.h.to_f32(), 1.0)
+    let st = helm.fullscreen.stage(g.w, g.h - 52.0, ratio, helm.fullscreen.PICTURE_CHROME)
+    let w = std.f32.min(st.frame_w, i.w.to_f32())
+    let side = st.side ?? 0.0
+    v.row("stage", ui.Box { w: .Fixed(g.w), h: .Fill }) { mut v =>
+        v.scroll(pane_key(.Artifact), ui.Box { w: .Fixed(g.w - side), h: .Fill, pad: ui.Insets { left: (g.w - side - w) / 2.0, right: 0.0, top: 8.0, bottom: helm.fullscreen.MEDIA_EDGE } }) { mut v =>
+            v.col("body", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+                image_figure(s, mut v, p, w)
+                if st.side.is_none() { image_notes(s, mut v, p, on, w) }
+            }
+        }
+        if side > 0.0 {
+            v.scroll(pane_key(.Feedback), ui.Box { w: .Fixed(side), h: .Fill, gap: 8.0, pad: ui.Insets { left: 4.0, right: helm.fullscreen.PAD, top: 8.0, bottom: helm.fullscreen.MEDIA_EDGE } }) { mut v =>
+                let inner = side - 4.0 - helm.fullscreen.PAD
+                if p.notes.comments.is_empty() && p.notes.composer.is_none() { para(mut v, "none", helm.fullscreen.NO_COMMENTS, inner, SMALL_PARA, MUTED) } else { image_notes(s, mut v, p, on, inner) }
+            }
+        }
+    }
+}

@@ -1,0 +1,230 @@
+/// What the side panel's readers (the artifact panel and the guided review) know of the window: how far each is
+/// scrolled, how tall what they drew came out, and where they want to be. A view can't ask any of that, so the window's
+/// loop hands it over after every turn (`helm.view.settle_reader`), and the next frame is drawn with it.
+///
+/// Here too: the text areas of their fields, which the logic keeps as plain text (`Artifacts`, `Review`), and the image
+/// or diagram over the whole window.
+namespace helm.reader
+
+/// The panes that scroll by themselves.
+@derive(Copy, Eq, Show) pub enum Pane { Artifact, Review, Feedback }
+
+/// A scroll box as it was last laid out: its size, how far down it is, and how far it goes.
+@derive(Copy, Eq, Show) pub struct Port { pub w: f32 = 0.0, pub h: f32 = 0.0, pub y: f32 = 0.0, pub most: f32 = 0.0 }
+
+/// Where a pane goes, once: the loop knows where things were laid out.
+@derive(Eq, Show) pub enum Goal {
+    To { pane: Pane, y: f32 }
+    /// The words drawn from a place of a document's markdown.
+    Words { doc: str, at: md.Span }
+    /// A comment's card, a decision's, or a field.
+    Card(str)
+    Decision(str)
+    /// A hunk's card, or a line of it.
+    Hunk { id: str, line: Option<u64> }
+}
+
+/// A text area of the readers, by what it edits.
+@derive(Copy, Eq, Show) pub enum Field {
+    /// The comment being written on an artifact, a follow-up to a question, a proposed change and the note on it.
+    Comment, FollowUp, Proposal, ProposalNote
+    /// A decision's note or text answer.
+    Decision
+    /// A video's: the comment under the comments, and new words for a line of its transcript.
+    VideoComment, VideoLine
+    /// The review's: a comment, a follow-up, and the general comment.
+    ReviewComment, ReviewFollowUp, ReviewSummary
+    /// Find's one line.
+    Find
+}
+
+pub struct Reader {
+    pub artifact: Port = Port {}
+    pub review: Port = Port {}
+    /// Heights of what was drawn, by a name the view gave it.
+    pub tall: Map<str, f32> = Map.new()
+    /// Where a pane should scroll to, once: the loop takes it.
+    pub go: Vec<Goal> = []
+    /// How often it was tried already.
+    pub tries: u64 = 0
+    /// The field to type in, once it is drawn.
+    pub focus: Option<Field> = .None
+    /// Where what a box hangs from is in the window, by its name.
+    pub spots: Map<str, ui.Rect> = Map.new()
+    /// The box being dragged on the image, in fractions of it: where it began, and where the pointer is.
+    pub drag: Option<(f64, f64, f64, f64)> = .None
+    /// The review's hunk cards, and where the pointer is in the window while it drags over their lines.
+    pub cards: helm.view.Cards = helm.view.Cards {}
+    pub over: Option<f32> = .None
+    /// The video comments that are drawn beside it: their list goes to its end when there are others.
+    pub chat: str = ""
+    areas: Vec<(Field, helm.view.Area)> = []
+    /// The views of the diagrams, by their document and block.
+    pub zooms: Map<str, helm.diagram.Zoom> = Map.new()
+    /// The one zoomed last.
+    pub zoomed: str = ""
+}
+
+@derive(Eq, Show) pub enum Msg {
+    /// Typing, or anything else in a field.
+    Typed(Field, helm.view.AreaMsg)
+    /// Escape in a field.
+    Cancel(Field)
+    /// Return, or ⌘Return, in a field.
+    Enter(Field)
+    Drag(Option<(f64, f64, f64, f64)>)
+    /// The pointer, dragging over a hunk's lines, is at this height of the window.
+    Over(f32)
+    /// ⌘+, ⌘− and ⌘0 on the diagram that was zoomed last, or the document's first.
+    Larger
+    Smaller
+    FitAll
+}
+
+/// Fits every zoomed diagram. False when none was zoomed.
+pub fn Reader.fit(mut r: Reader) -> bool {
+    let any = r.zooms.values_view().to_vec().any { z => z.zoomed() }
+    r.zooms.clear()
+    any
+}
+
+fn step(mut a: helm.App, by: f32) {
+    if a.images.open is .Some(_) { helm.images.on(mut a, if by > 1.0 { .In } else { .Out }); return }
+    let key = a.reader.zoomed.clone()
+    if key.is_empty() { return }
+    let z = a.reader.zooms.lookup(key) ?? helm.diagram.Zoom {}
+    let scale = std.f32.clamp(z.scale * by, 1.0, helm.diagram.MAX_SCALE)
+    let k = scale / z.scale
+    a.reader.zooms.insert(key, if scale > 1.001 { helm.diagram.Zoom { scale, x: z.x * k, y: z.y * k } } else { helm.diagram.Zoom {} })
+}
+
+/// Escape in the panel, before it closes: a list or a comment being written goes, or its diagrams fit again.
+pub fn escape(mut a: helm.App) -> bool {
+    if a.review.is_none() && a.artifacts.panel is .Some(p) {
+        let (list, writing) = (p.decisions.list_open, p.notes.composer.is_some())
+        if list { helm.decide.act(mut a, .List(false)); return true }
+        if writing { helm.annotate.act(mut a, .Cancel); return true }
+    }
+    a.reader.fit()
+}
+
+pub fn Reader.height(r: Reader, key: str) -> Option<f32> { r.tall.lookup(key) }
+
+/// The text area of `field`, which the app says holds `text`.
+pub fn Reader.area(r: Reader, field: Field, text: str) -> helm.view.Area {
+    for (f, a) in r.areas { if f == field && a.text() == text { return a.clone() } }
+    helm.view.Area.of(text)
+}
+
+fn Reader.keep(mut r: Reader, field: Field, move a: helm.view.Area) {
+    r.areas.retain { x => x.0 != field }
+    r.areas.push((field, a))
+}
+
+/// The copy or paste a field asked for, on the window `host`. The fields whose text it changed.
+pub fn Reader.clipboard(mut r: Reader, host: u64) -> Vec<(Field, str)> needs { ui.WindowHost } {
+    let out: Vec<(Field, str)> = []
+    for i in 0..r.areas.len() {
+        if r.areas[i].1.clip == .None { continue }
+        let pastes = r.areas[i].1.clip == .Paste
+        r.areas[i].1.clipboard(host)
+        if pastes { out.push((r.areas[i].0, r.areas[i].1.text())) }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- in the app
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Typed(field, m) => {
+            let area = a.reader.area(field, text_of(a, field))
+            let was = area.focused
+            let sends = area.on(m)
+            let (text, focused) = (area.text(), area.focused)
+            a.reader.keep(field, area)
+            put(mut a, field, text)
+            if field == .ReviewSummary && focused != was { helm.review.on(mut a, .Summary { focused }) }
+            if sends { enter(mut a, field) }
+        }
+        .Cancel(field) => cancel(mut a, field)
+        .Enter(field) => enter(mut a, field)
+        .Drag(at) => a.reader.drag = at
+        .Over(y) => a.reader.over = .Some(y)
+        .Larger => step(mut a, helm.diagram.STEP)
+        .Smaller => step(mut a, 1.0 / helm.diagram.STEP)
+        .FitAll => { let _ = a.reader.fit() }
+    }
+}
+
+fn text_of(a: helm.App, field: Field) -> str {
+    if a.review is .Some(r) {
+        match field {
+            .ReviewComment => return if r.composer is .Some(c) { c.text.clone() } else { "" }
+            .ReviewFollowUp => return if r.follow_up is .Some(f) { f.text.clone() } else { "" }
+            .ReviewSummary => return r.summary.clone()
+            _ => {}
+        }
+    }
+    let .Some(p) = a.artifacts.panel else { return "" }
+    match field {
+        .Comment => if p.notes.composer is .Some(c) { c.text.clone() } else { "" }
+        .FollowUp => if p.notes.follow_up is .Some(f) { f.text.clone() } else { "" }
+        .Proposal => if p.notes.proposal_edit is .Some(e) { e.text.clone() } else { "" }
+        .ProposalNote => if p.notes.proposal_edit is .Some(e) { e.note.clone() } else { "" }
+        .Decision => if p.decisions.editing is .Some(n) { n.text.clone() } else { "" }
+        .VideoComment => if p.video is .Some(v) { v.text.clone() } else { "" }
+        .VideoLine => if p.video is .Some(v) && v.edit is .Some(e) { e.text.clone() } else { "" }
+        _ => ""
+    }
+}
+
+/// `field` holds `text` now.
+pub fn put(mut a: helm.App, field: Field, text: str) {
+    match field {
+        .ReviewComment => helm.change(mut a.review) { mut r => helm.change(mut r.composer) { mut c => c.text = text.clone() } }
+        .ReviewFollowUp => helm.change(mut a.review) { mut r => helm.change(mut r.follow_up) { mut f => f.text = text.clone() } }
+        .ReviewSummary => helm.change(mut a.review) { mut r => if r.summary != text { r.set_summary(text) } }
+        .Comment => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.notes.composer) { mut c => c.text = text.clone() } }
+        .FollowUp => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.notes.follow_up) { mut f => f.text = text.clone() } }
+        .Proposal => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.notes.proposal_edit) { mut e => e.text = text.clone() } }
+        .ProposalNote => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.notes.proposal_edit) { mut e => e.note = text.clone() } }
+        .VideoComment => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.video) { mut v => v.text = text.clone() } }
+        .VideoLine => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.video) { mut v => helm.change(mut v.edit) { mut e => e.text = text.clone() } } }
+        .Decision => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.decisions.editing) { mut n => n.text = text.clone() } }
+        .Find => {}
+    }
+}
+
+fn enter(mut a: helm.App, field: Field) {
+    match field {
+        .Comment => helm.annotate.act(mut a, .Submit)
+        .FollowUp => helm.annotate.act(mut a, .SendFollowUp)
+        .Proposal | .ProposalNote => {
+            let edit: Option<helm.annotate.ProposalEdit> = if a.artifacts.panel is .Some(p) { p.notes.proposal_edit.clone() } else { .None }
+            if edit is .Some(e) { helm.annotate.act(mut a, .Resolve { comment: e.comment_id.clone(), reply: e.reply_id.clone(), accept: true }) }
+        }
+        .Decision => helm.decide.act(mut a, .SaveNote)
+        .VideoComment => helm.video.on(mut a, .Add)
+        .VideoLine => helm.video.on(mut a, .QueueEdit)
+        .ReviewComment => helm.review.on(mut a, .Save)
+        .ReviewFollowUp => helm.review.on(mut a, .SendFollowUp)
+        .ReviewSummary => helm.review.on(mut a, .Send)
+        .Find => {}
+    }
+}
+
+fn cancel(mut a: helm.App, field: Field) {
+    match field {
+        .Comment => helm.annotate.act(mut a, .Cancel)
+        .FollowUp => helm.annotate.act(mut a, .CancelFollowUp)
+        .Proposal | .ProposalNote => helm.annotate.act(mut a, .CancelProposal)
+        .Decision => helm.decide.act(mut a, .CancelNote)
+        .VideoComment => {}
+        .VideoLine => helm.video.on(mut a, .CancelEdit)
+        .ReviewComment => helm.review.on(mut a, .Cancel)
+        .ReviewFollowUp => helm.review.on(mut a, .CancelFollowUp)
+        .ReviewSummary => {}
+        .Find => {}
+    }
+}

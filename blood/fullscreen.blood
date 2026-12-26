@@ -5,7 +5,7 @@
 /// Esc closes it outright, once the find bar, an open composer and an image over it have had theirs. Everything typed or
 /// open is the same state in both layouts.
 ///
-/// Ported from `app/src/fullscreen.rs`. Still there: drawing the page, its title bar and the media stages.
+/// Ported from `app/src/fullscreen.rs`. Drawn by `view/artifact.blood`, `view/image.blood` and `view/video.blood`.
 namespace helm.fullscreen
 
 /// The reading column's width; tables and diagrams may use more ([doc_width]).

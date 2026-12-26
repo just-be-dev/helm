@@ -1,0 +1,322 @@
+/// A video artifact in the panel or the window: the frame with the marks on it, the timeline with its scenes and the
+/// comments' places, and under or beside them the transcript and the comments with the next one's field. What it knows
+/// and does is `helm.video`'s.
+///
+/// Ported from the views of `app/src/video.rs` and `video/transcript.rs`, and `video_stage` of `app/src/fullscreen.rs`.
+namespace helm.view
+
+const TIMELINE_H: f32 = 22.0
+/// The transcript's height under a video: the frame stays in view over it.
+const TRANSCRIPT_H: f32 = 340.0
+/// The card over the timeline: its picture, and all of it.
+const PEEK_W: f32 = 160.0
+/// Behind the frame.
+const NO_FRAME: u32 = 0x060606
+
+fn video_page(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, g: Page) {
+    let .Some(x) = p.video else { return }
+    let .Some(on) = p.on() else { return }
+    if !g.full {
+        v.scroll(pane_key(.Artifact), ui.Box { w: .Fixed(g.w), h: .Fill, gap: 8.0, pad: ui.Insets { left: helm.fullscreen.PAD, right: helm.fullscreen.PAD, top: 12.0, bottom: 16.0 } }) { mut v =>
+            let w = g.w - helm.fullscreen.PAD * 2.0
+            video_player(s, mut v, p, x, w)
+            video_side(s, mut v, p, x, on, w, false)
+        }
+        return
+    }
+    let st = helm.fullscreen.stage(g.w, g.h - 52.0, x.ratio(), helm.fullscreen.VIDEO_CHROME)
+    let side = st.side ?? 0.0
+    v.row("stage", ui.Box { w: .Fixed(g.w), h: .Fill }) { mut v =>
+        v.scroll(pane_key(.Artifact), ui.Box { w: .Fixed(g.w - side), h: .Fill, gap: 8.0, pad: ui.Insets { left: (g.w - side - st.frame_w) / 2.0, right: 0.0, top: 12.0, bottom: helm.fullscreen.MEDIA_EDGE } }) { mut v =>
+            video_player(s, mut v, p, x, st.frame_w)
+            if st.side.is_none() { video_side(s, mut v, p, x, on, st.frame_w, false) }
+        }
+        if side > 0.0 {
+            v.col("side", ui.Box { w: .Fixed(side), h: .Fill, gap: 8.0, pad: ui.Insets { left: 4.0, right: helm.fullscreen.PAD, top: 12.0, bottom: helm.fullscreen.MEDIA_EDGE } }) { mut v => video_side(s, mut v, p, x, on, side - 4.0 - helm.fullscreen.PAD, true) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the player
+
+/// The comments of the version shown that point at a time of the video.
+fn marks_of(p: helm.artifacts.Panel) -> Vec<(helm.protocol.ArtifactComment, helm.protocol.ArtifactVideoMark)> {
+    let shown: u32 = if p.got is .Some(g) { g.version.version } else { 0 }
+    let out: Vec<(helm.protocol.ArtifactComment, helm.protocol.ArtifactVideoMark)> = []
+    for c in p.notes.comments { if c.version == shown && c.video is .Some(m) { out.push((c.clone(), m.clone())) } }
+    out
+}
+
+fn video_player(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, w: f32) {
+    let h = std.f32.round(w / x.ratio())
+    let marks = marks_of(p)
+    let poster: Option<helm.images.Shown> = if x.poster is .Some(file) { s.images.of(file) } else { .None }
+    v.col("player", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+        v.stack("video", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => video_frame(mut v, p, x, marks, poster, w, h) }
+        video_times(mut v, p, x, marks, w)
+        v.row("controls", ui.Box { w: .Fixed(w), align: .Center, gap: 4.0 }) { mut v =>
+            button(mut v, "play", "Play", Button { kind: .Ghost, disabled: true }, .Video(.Cancel))
+            button(mut v, "back", "‹", Button { kind: .Ghost, help: "Previous frame (←)" }, .Video(.Step(-1)))
+            button(mut v, "on", "›", Button { kind: .Ghost, help: "Next frame (→)" }, .Video(.Step(1)))
+            line(mut v, "readout", x.readout(), w - 130.0, CODE_SMALL_MEDIUM, BODY)
+        }
+        para(mut v, "hint", helm.video.HINT, w, XSMALL, MUTED)
+        para(mut v, "still", helm.video.NO_PLAYER, w, XSMALL, MUTED)
+    }
+    // A field being typed in takes these first.
+    if x.edit.is_some() || p.notes.composer.is_some() || !x.text.is_empty() { return }
+    for (key, by) in [(ui.KeyIn.Left, -1i64), (ui.KeyIn.Right, 1)] {
+        v.key(key, ui.Mods {}, .Video(.Step(by)))
+        v.key(key, ui.Mods { shift: true }, .Video(.Step(by * 10)))
+    }
+}
+
+fn video_frame(mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, marks: Vec<(helm.protocol.ArtifactComment, helm.protocol.ArtifactVideoMark)>, poster: Option<helm.images.Shown>, w: f32, h: f32) {
+    v.rect("action", ui.Box { w: .Fixed(w), h: .Fixed(h) })
+    v.stack("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { radius: 6.0, clip_children: true, bg: .Some(ui.Color.from_rgb(NO_FRAME, 1.0)) }) }) { mut v =>
+        if poster is .Some(i) { v.image("poster", ui.Size { w, h }, i.image) }
+        for (c, m) in marks { if m.range.is_none() && x.on_frame(m) { frame_mark(mut v, "mark-${c.id}", m, .Some(c.id.clone()), p.notes.is_current(c.id), w, h) } }
+        if x.mark is .Some(m) && m.range.is_none() && x.on_frame(m) { frame_mark(mut v, "mark-new", m, .None, true, w, h) }
+        if x.held is .Frame { x0, y0, x: x1, y: y1 } { let m = x.frame_mark(x0, y0, x1, y1); if m.r#region.is_some() { frame_mark(mut v, "mark-drag", m, .None, true, w, h) } }
+    }
+    let held = x.held is .Frame { .. }
+    v.on_input(|move e| {
+        let (fx, fy) = ((e.x / w).to_f64(), (e.y / h).to_f64())
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(.Video(.Press { x: fx, y: fy }))
+            .Move if held => .Send(.Video(.Drag { x: fx, y: fy }))
+            .Up { .. } if held => .Send(.Video(.Drop))
+            .Cancel if held => .Send(.Video(.Cancel))
+            _ => .Pass
+        }
+    })
+    v.describe(0, "Video")
+    if x.held is .Nothing { help(mut v, helm.video.FRAME_HELP, .Above) }
+    if x.hover is .Some(t) && x.held is .Nothing { time_card(mut v, x, t, poster, w, h) }
+}
+
+/// A ring at a point of the frame, or a box. A press goes to its comment.
+fn frame_mark(mut v: ui.View<helm.Msg>, key: str, m: helm.protocol.ArtifactVideoMark, id: Option<str>, current: bool, w: f32, h: f32) {
+    let ring = ui.Color.from_rgb(0xffffff, if current { 1.0 } else { 0.85 })
+    if m.r#region is .Some(r) {
+        let (bw, bh) = (std.f32.max(r.w.to_f32() * w, 2.0), std.f32.max(r.h.to_f32() * h, 2.0))
+        v.row(key, placed(r.x.to_f32() * w, r.y.to_f32() * h, bw, bh)) { mut v =>
+            v.row("box", ui.Box { w: .Fixed(bw), h: .Fixed(bh), style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, PIN).with_alpha(if current { 0.08 } else { 0.04 })), border: .Some(ink(v, PIN)), border_w: if current { 3.0 } else { 2.0 } }) }) { mut v => pressed_mark(mut v, id) }
+        }
+    } else if m.point is .Some(at) {
+        v.row(key, placed(std.f32.max(at.x.to_f32() * w - 11.0, 0.0), std.f32.max(at.y.to_f32() * h - 11.0, 0.0), 22.0, 22.0)) { mut v =>
+            v.row("pin", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 11.0, border: .Some(ink(v, PIN)), border_w: 3.0 }) }) { mut v =>
+                pressed_mark(mut v, id)
+                v.row("ring", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 8.0, border: .Some(ring), border_w: 1.5 }) }) { mut v =>
+                    v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, PIN)) }) })
+                }
+            }
+        }
+    }
+}
+
+fn pressed_mark(mut v: ui.View<helm.Msg>, id: Option<str>) {
+    let .Some(c) = id else { return }
+    v.on_click(.Notes(.Focus(c.clone())))
+    v.describe(0, "Comment")
+}
+
+/// The timeline: the scenes, the comments' ticks and bands, and where the video is. A drag scrubs, with ⇧ it marks a
+/// range.
+fn video_times(mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, marks: Vec<(helm.protocol.ArtifactComment, helm.protocol.ArtifactVideoMark)>, w: f32) {
+    let over: Option<u64> = if x.hover is .Some(t) { x.scene_at(t) } else { .None }
+    v.stack("timeline", ui.Box { w: .Fixed(w), h: .Fixed(TIMELINE_H), style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
+        v.describe(0, "Timeline")
+        for (i, from, to) in x.scene_spans(w) {
+            // A hair between two scenes.
+            let (a, b) = (if from > 0.0 { from + 0.75 } else { from }, if to < w - 0.5 { to - 0.75 } else { to })
+            let shade: f32 = (if over == .Some(i) { 0.16 } else if i % 2 == 0 { 0.05 } else { 0.09 }) * (if is_light(v) { 2.2 } else { 1.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(a, 0.0, std.f32.max(b - a, 1.0), TIMELINE_H), fill: ui.Color.from_rgb(SCENES[i % 5], shade), radius: 2.0 })
+        }
+        for (c, m) in marks {
+            let current = p.notes.is_current(c.id)
+            if m.range is .Some(r) { time_band(mut v, x, r.start, r.end, current, w) } else {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x.x_of(m.t, w) - 1.5, 3.0, 3.0, TIMELINE_H - 6.0), fill: if current { ui.Color.from_rgb(0xf8f8f8, 1.0) } else { ink(v, PIN) }, radius: 1.5 })
+            }
+        }
+        if x.mark is .Some(m) && m.range is .Some(r) { time_band(mut v, x, r.start, r.end, true, w) }
+        if x.held is .Range { from, to } { time_band(mut v, x, std.num.min(from, to), std.num.max(from, to), true, w) }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x.x_of(x.at, w) - 1.0, -3.0, 2.0, TIMELINE_H + 6.0), fill: ink(v, TEXT), radius: 1.0 })
+        // What is a child of the timeline comes after all that is painted on it.
+        v.rect("action", ui.Box { w: .Fixed(w), h: .Fixed(TIMELINE_H) })
+        // Over the ground, so that a press on one goes to its comment.
+        for (c, m) in marks {
+            let from = if m.range is .Some(r) { x.x_of(r.start, w) } else { x.x_of(m.t, w) - 4.0 }
+            let wide = if m.range is .Some(r) { std.f32.max(x.x_of(r.end, w) - from, 3.0) } else { 9.0 }
+            v.col("at-${c.id}", placed(std.f32.max(from, 0.0), 0.0, wide, TIMELINE_H)) { mut v =>
+                v.stack("tick", ui.Box { w: .Fixed(wide), h: .Fixed(TIMELINE_H) }) { mut v => {
+                    v.rect("action", ui.Box { w: .Fixed(wide), h: .Fixed(TIMELINE_H) })
+                    v.on_click(.Notes(.Show(c.id.clone())))
+                    v.describe(0, "Comment at ${helm.video.mark.clock(m.t)}")
+                    help(mut v, "${helm.video.mark.label(m, x.fps)}: ${c.text}", .Above)
+                } }
+            }
+        }
+        if x.held is .Nothing { help(mut v, helm.video.TIMELINE_HELP, .Below) }
+    }
+    let (held, length) = (x.held is .Scrub | .Range { .. }, x.duration)
+    v.on_input(|move e| {
+        let t = std.f64.clamp((e.x / w).to_f64(), 0.0, 1.0) * length
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(.Video(.Down { t, range: e.mods.shift }))
+            .Move => .Send(if held { .Video(.To(t)) } else { .Video(.Hover(.Some(t))) })
+            .Up { .. } if held => .Send(.Video(.Drop))
+            .Cancel if held => .Send(.Video(.Cancel))
+            .Leave => .Send(.Video(.Hover(.None)))
+            _ => .Pass
+        }
+    })
+}
+
+/// A tint for each scene in turn.
+const SCENES: [u32; 5] = [0x7d96b4, 0xa68ba0, 0xa9907c, 0x8b9b78, 0x77a09a]
+
+/// A range on the timeline.
+fn time_band(mut v: ui.View<helm.Msg>, x: helm.video.Video, from: f64, to: f64, current: bool, w: f32) {
+    let left = x.x_of(from, w)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, 0.0, std.f32.max(x.x_of(to, w) - left, 3.0), TIMELINE_H), fill: ink(v, PIN).with_alpha((if current { 0.35 } else { 0.16 }) * (if is_light(v) { 2.0 } else { 1.0 })), radius: 3.0 })
+}
+
+/// Over the pointer on the timeline, at the foot of the frame: the frame there (the poster, for now), the scene and the
+/// time.
+fn time_card(mut v: ui.View<helm.Msg>, x: helm.video.Video, t: f64, poster: Option<helm.images.Shown>, w: f32, h: f32) {
+    let pic = std.f32.round(PEEK_W / std.f32.max(x.ratio(), 0.1))
+    let (cw, ch) = (PEEK_W + 12.0, pic + 46.0)
+    let left = std.f32.clamp(x.x_of(t, w) - cw / 2.0, 0.0, std.f32.max(w - cw, 0.0))
+    v.col("card", placed(left, std.f32.max(h - ch, 0.0), cw, ch)) { mut v =>
+        v.decorative()
+        v.col("inside", ui.Box { w: .Fixed(cw), h: .Fixed(ch), gap: 4.0, pad: ui.Insets.all(6.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, LAYER_2)), border: .Some(ink(v, EDGE_STRONG)), border_w: 1.0 }) }) { mut v =>
+            v.stack("shot", ui.Box { w: .Fixed(PEEK_W), h: .Fixed(pic), style: v.style(ui.Style { radius: 4.0, clip_children: true, bg: .Some(ui.Color.from_rgb(NO_FRAME, 1.0)) }) }) { mut v => if poster is .Some(i) { v.image("poster", ui.Size { w: PEEK_W, h: pic }, i.image) } }
+            line(mut v, "scene", x.scene_title(t) ?? "", PEEK_W, SMALL_MEDIUM, TEXT)
+            line(mut v, "time", helm.video.mark.clock(t), PEEK_W, CODE_SMALL, BODY)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- beside it
+
+/// The transcript or the comments. `beside`: in a column of their own, where each scrolls and the field stays.
+fn video_side(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, on: helm.annotate.On, w: f32, beside: bool) {
+    let has = !x.lines.is_empty()
+    if has {
+        let drafts = p.notes.drafts().len()
+        v.row("pick", ui.Box { w: .Fixed(w), pad: ui.Insets { left: 0.0, right: 0.0, top: 4.0, bottom: 0.0 } }) { mut v =>
+            segmented(mut v, "show", ["Transcript", if drafts > 0 { "Comments ($drafts)" } else { "Comments" }], if x.tab == .Comments { 1 } else { 0 }, |i| .Video(.Tab(if i == 1 { .Comments } else { .Transcript })))
+        }
+    }
+    if has && x.tab == .Transcript {
+        let size = if beside { ui.Box { w: .Fixed(w), h: .Fill, gap: 2.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 8.0 } } } else { ui.Box { w: .Fixed(w), max_h: TRANSCRIPT_H, gap: 2.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 8.0 } } }
+        v.scroll("transcript", size) { mut v => video_transcript(s, mut v, p, x, w) }
+        return
+    }
+    let none = if has { "Comment below, or mark a point, region or range, or a transcript line." } else { "Comment below, or mark a point, region or range." }
+    if beside {
+        v.scroll(pane_key(.Feedback), ui.Box { w: .Fixed(w), h: .Fill, gap: 8.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 8.0 } }) { mut v => video_notes(s, mut v, p, on, none, w) }
+    } else { v.col("notes", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v => video_notes(s, mut v, p, on, none, w) } }
+    video_composer(s, mut v, p, x, w)
+}
+
+/// The comments oldest first like a chat: the sent ones folded, then drafts and open questions, then one being written.
+fn video_notes(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, on: helm.annotate.On, none: str, w: f32) {
+    let (earlier, open) = (p.notes.places(on).earlier, open_notes(p, on))
+    let writing = p.notes.composer is .Some(c) && c.editing.is_none() && !c.general()
+    if earlier.is_empty() && open.is_empty() && !writing { para(mut v, "none", none, w, SMALL_PARA, MUTED); return }
+    earlier_cards(s, mut v, p, on, earlier, w)
+    note_cards(s, mut v, "open", p, on, open, w)
+    if writing && p.notes.composer is .Some(c) { new_card(s, mut v, c, 0, w) }
+}
+
+/// What the next comment is about, whether it asks, and its field.
+fn video_composer(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, w: f32) {
+    let ask = x.asks()
+    v.col("next", ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 6.0, bottom: 0.0 } }) { mut v =>
+        if p.notes.error is .Some(e) { para(mut v, "error", e, w, SMALL_PARA, DANGER) }
+        v.row("about", ui.Box { w: .Fixed(w), align: .Center, gap: 6.0 }) { mut v =>
+            if x.target() is .Some(m) {
+                v.row("chip", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 11.0, bg: .Some(ink(v, BAND)), border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0 }) }) { mut v =>
+                    v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(v, PIN)) }) })
+                    let _ = tag(mut v, "t", helm.video.mark.chip(m, x.scenes), w - 190.0, SMALL_MEDIUM, BODY)
+                    button(mut v, "clear", "×", Button { kind: .Ghost, help: "Comment on the whole video instead", help_side: .AboveEnd }, .Video(.Whole(true)))
+                }
+            } else {
+                let _ = tag(mut v, "whole", "Whole video", 90.0, SMALL_MEDIUM, BODY)
+                button(mut v, "frame", "Use this frame", Button { kind: .GhostMuted }, .Video(.Whole(false)))
+            }
+            v.space()
+            segmented(mut v, "kind", ["Comment", "Ask"], if ask { 1 } else { 0 }, |i| .Video(.Ask(i == 1)))
+        }
+        let hint = if ask { "Ask about this moment… (⌘↩ to ask)" } else { "Comment on this moment… (⌘↩ to add)" }
+        text_area(mut v, field_key(.VideoComment), s.reader.area(.VideoComment, x.text), AreaLook { label: if ask { "Question" } else { "Comment" }, hint, w, send: .CmdReturn }, |move m| .Reader(.Typed(.VideoComment, m)))
+    }
+}
+
+// ---------------------------------------------------------------- the transcript
+
+fn video_transcript(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, w: f32) {
+    let now = x.line_at(x.at)
+    for i in 0..x.lines.len() {
+        if x.heading(i) is .Some((name, at, from)) {
+            v.row("scene-$i", ui.Box { w: .Fixed(w), align: .Center, gap: 8.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 10.0, bottom: 2.0 } }) { mut v =>
+                let _ = tag(mut v, "name", name, w * 0.5, SMALL_MEDIUM, TEXT)
+                let _ = tag(mut v, "at", at, 80.0, CODE_SMALL, MUTED)
+                v.space()
+                if !from.is_empty() { let _ = tag(mut v, "from", from, w * 0.4, CODE_SMALL, MUTED) }
+            }
+        }
+        said_line(s, mut v, p, x, i, now == .Some(i), w)
+    }
+    para(mut v, "hint", helm.video.TRANSCRIPT_HINT, w, XSMALL, MUTED)
+}
+
+/// A line of the transcript: its time and words, and what can be done with it once it is pressed.
+fn said_line(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, i: u64, current: bool, w: f32) {
+    let l = x.lines[i]
+    let shown: u32 = if p.got is .Some(g) { g.version.version } else { 0 }
+    let (queued, notes) = helm.video.line_notes(p.notes, i, shown)
+    let edit: Option<helm.video.LineEdit> = if x.edit is .Some(e) && e.segment == i { .Some(e.clone()) } else { .None }
+    let room = w - 12.0 - 58.0 - (if queued.is_some() { 74.0 } else if notes > 0 { 24.0 } else { 0.0 })
+    let st = v.style(ui.Style { radius: 5.0, bg: if current { .Some(ink(v, BAND)) } else { .None }, hover_bg: .Some(ink(v, RAISED_HOVER)) })
+    v.col("said-$i", ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets.xy(6.0, 4.0), style: st }) { mut v =>
+        v.on_click(.Video(.Line(i)))
+        v.describe(0, "Go to ${helm.video.mark.clock(l.start)}")
+        v.row("line", ui.Box { w: .Fixed(w - 12.0), gap: 6.0 }) { mut v =>
+            v.col("at", ui.Box { w: .Fixed(52.0), pad: ui.Insets { left: 0.0, right: 0.0, top: 3.0, bottom: 0.0 } }) { mut v => { let _ = tag(mut v, "t", helm.video.mark.clock(l.start), 52.0, CODE_SMALL, if current { ACCENT } else { MUTED }) } }
+            v.col("words", ui.Box { w: .Fixed(room), gap: 2.0 }) { mut v =>
+                if helm.video.tag(l) is .Some(t) { line(mut v, "tag", t, room, SMALL, MUTED) }
+                let new: Option<str> = if edit.is_none() && queued is .Some(c) && c.video is .Some(m) && m.transcript is .Some(t) { t.edit.clone() } else { .None }
+                text(s, mut v, "text", helm.documents.line(i), room, helm.layout.Look { struck: new.is_some(), shade: if new.is_some() { .Faint } else if l.kind == .Some("on-screen") { .Body } else { .Strong }, ..helm.layout.COMPACT })
+                if new is .Some(words) { para(mut v, "new", if words.is_empty() { "(remove this line)" } else { words }, room, UI, ACCENT) }
+            }
+            if queued.is_some() { let _ = tag(mut v, "queued", "Edit queued", 70.0, SMALL, ACCENT) } else if notes > 0 {
+                v.row("notes", ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, gap: 4.0 }) { mut v =>
+                    v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, PIN)) }) })
+                    let _ = tag(mut v, "n", "$notes", 20.0, SMALL, MUTED)
+                }
+            }
+        }
+        if edit is .Some(e) { line_fields(s, mut v, x, e, w - 12.0); return }
+        if p.notes.composer is .Some(c) && c.editing.is_none() && c.video is .Some(m) && m.transcript is .Some(t) && (t.last ?? t.segment) == i { new_card(s, mut v, c, 0, w - 12.0); return }
+        let selected = s.selection.within(helm.documents.line(i)).is_some() && !s.selection.dragging
+        if !selected && x.picked != .Some(i) { return }
+        v.row("acts", ui.Box { w: .Fixed(w - 12.0), gap: 4.0, pad: ui.Insets { left: 58.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            button(mut v, "comment", if selected { "Comment on selection" } else { "Comment" }, Button { kind: .Outline, help: "A comment on these words, sent with your other comments" }, .Video(.CommentLine(i)))
+            if !selected { button(mut v, "edit", if queued.is_some() { "Change edit" } else { "Edit" }, Button { kind: .Ghost, disabled: !s.connected(), help: "New words for this line, queued for the next version" }, .Video(.EditLine(i))) }
+        }
+    }
+}
+
+/// New words for a line, with Cancel and "Queue edit".
+fn line_fields(s: helm.App, mut v: ui.View<helm.Msg>, x: helm.video.Video, e: helm.video.LineEdit, w: f32) {
+    reader_area(s, mut v, .VideoLine, e.text, AreaLook { label: "New words", hint: "The line's new words (empty: remove it)", w, min: 2, max: 6 })
+    para(mut v, "note", helm.video.EDIT_NOTE, w, SMALL_PARA, MUTED)
+    v.row("foot", ui.Box { w: .Fixed(w), align: .Center, gap: 6.0 }) { mut v =>
+        v.space()
+        button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Video(.CancelEdit))
+        button(mut v, "queue", if e.draft.is_some() { "Save edit" } else { "Queue edit" }, Button { kind: .Submit, disabled: !x.changed(), help: "⌘↩", help_side: .AboveEnd }, .Video(.QueueEdit))
+    }
+}

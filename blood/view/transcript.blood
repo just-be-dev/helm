@@ -95,7 +95,7 @@ fn said_row(s: helm.App, mut v: ui.View<helm.Msg>, item: helm.protocol.DispatchI
             if !thought.is_empty() { thinking(s, mut v, item.entry_id, helm.documents.thinking(item.entry_id), w, false) }
             if !said.is_empty() {
                 said_by(s, mut v, "md", helm.documents.said(item.entry_id), w, "")
-                artifact_cards(s, mut v, said, w)
+                artifact_cards(s, mut v, "artifacts", said, w)
             }
             if note is .Some(n) { small(mut v, "note", n.text, tone(n.tone)) }
         }
@@ -106,7 +106,7 @@ fn said_row(s: helm.App, mut v: ui.View<helm.Msg>, item: helm.protocol.DispatchI
                 if label is .Some(l) { badge(mut v, "tag", l, .Subtle) }
             }
             said_by(s, mut v, "md", helm.documents.said(item.entry_id), w - 32.0, said.agent_id)
-            artifact_cards(s, mut v, said.text, w - 32.0)
+            artifact_cards(s, mut v, "artifacts", said.text, w - 32.0)
             if note is .Some(n) { small(mut v, "note", n.text, tone(n.tone)) }
         }
         .Needs { details, card } => needs_card(s, mut v, key, details, card, .None, w)

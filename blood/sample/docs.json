@@ -1,0 +1,456 @@
+{
+ "docs": {
+  "flake": "## Summary\n\nThe submit click raced the payment iframe: on a slow CI runner the click landed before the iframe's `load` event, so the form posted without a token.\n\n## The sequence\n\n```mermaid\nsequenceDiagram\n    Test->>Page: click Pay\n    Page->>Iframe: request token\n    Iframe-->>Page: token\n    Page->>API: POST /checkout\n```\n\n## Fix\n\n- Wait for the iframe's `load` event before the click.\n- Retry the submit once when the token is missing.\n\nCI: 20 of 20 runs pass. See the [sequence diagram](helm://artifact/board/checkout-sequence).",
+  "images": "## Before\n\nThe feed on a busy day: every reply is a full card, so the one question waiting for you is below the fold.\n\n![Before: busy day](helm://artifact/board/feed-before)\n\n## After\n\nNeeds-you items collect in one tray above the feed.\n\n![After: needs-you tray](helm://artifact/board/feed-after)\n\n[Open image](helm://artifact/board/feed-before)",
+  "decisions": "# Guest booking\n\nGuests book a slot on a show; today the host shares one link by hand.\n\n## Links\n\n::decision{#booking-link}\nWhich **booking link** model for v1?\n\n```yaml [props]\ntype: choose\noptions:\n  - key: a\n    label: One reusable link per show\n    recommended: true\n  - key: b\n    label: One link per invited guest\n```\n::\n\n## Emails\n\nEvery booking sends at most one email per person.\n\n::decision{#notify}\nWho gets an email when a guest books?\n\n```yaml [props]\ntype: multi\noptions:\n  - key: host\n    label: The host\n  - key: guest\n    label: The guest\n  - key: team\n    label: The whole team\n```\n::\n\n## Retention\n\n::decision{#retention}\nHow long do we keep guest data?\n\n```yaml [props]\ntype: text\nsettled: 90 days\n```\n::\n\nThe end.\n",
+  "table": "# Document processing options\n\nWe compared six ways to process sensitive documents in-house, against what each costs to run and what it leaves out.\n\n| Option | Where it runs | Accuracy on scans | Handles tables | Operating cost | Main risk |\n| --- | --- | --- | --- | --- | --- |\n| Open-source OCR with a layout model | Our own GPU hosts in the secure enclave | Good on clean prints, weaker on faded or skewed pages | Yes, with a separate table-structure model | One GPU host plus an engineer a quarter | Accuracy drift that nobody notices until review |\n| Vision-language model on-premises | Rented dedicated hardware in our region | Best of the six on mixed layouts and handwriting | Yes, returns structured cells directly | Highest: dedicated accelerators, always on | Hardware lead time and model upgrades |\n| Commercial SDK under licence | Inside our own VPC | Very good on forms, fixed templates | Yes, with templates per document family | Per-page licence plus support contract | Vendor lock-in and licence audits |\n\nAfter the comparison, the cost column decides most of it.\n\n| Option | Cost |\n| --- | --- |\n| OCR | Low |\n| VLM | High |\n\nThat is the short version.\n",
+  "change": "# Sessions move to Postgres\n\nThe in-memory cache goes; sessions are read and written through one store.\n\n```mermaid diff\n flowchart TD\n   App[Web app] --> Auth[Auth middleware]\n-  Auth --> Cache[(Session cache)]\n-  Cache -.->|miss| DB[(Postgres)]\n+  Auth --> Store[Session store]\n+  Store --> DB[(Postgres)]\n   Auth --> API[API handlers]\n```\n\nThe store keeps a session for 30 days.\n",
+  "services": "# Threads get a worktree\n\nCreating a thread now makes its worktree before Pi starts.\n\n```services [Create a thread from the app]\nparticipant app \"Helm app\"\nparticipant helmd\nparticipant pi \"pi child\"\nparticipant store\napp -> helmd: thread.create(task)\n  store.tasks: +helm-12\nhelmd -> helmd: ensureWorktree(helm-12)\n  helmd.worktrees: +helm-12\nhelmd -> pi: spawn(task, worktree)\npi --> helmd: ready\n  store.threads: helm-12 running\nhelmd --> app: event thread.changed\n```\n\nA worktree that fails to build stops the thread before Pi starts.\n",
+  "callstack": "# Threads get a worktree (proposed)\n\nCreating a thread would make its worktree before Pi starts.\n\n```callstack diff [Create a thread from the app (proposed)]\n thread = createThread(task) [[src/daemon/threads.ts#createThread]]\n-└── return spawnPi(task)\n+├── worktree = ensureWorktree(task) # new: one per thread\n+└── return spawnPi(task, worktree) [[src/pi-child/spawn.ts#spawnPi]]\n```\n\nA worktree that fails to build stops the thread before Pi starts.\n",
+  "nodes": "# Flag rollout plan\n\nThe flags live in one package; each flag is declared once and read through the client.\n\n## Layout\n\n```mermaid\nflowchart TD\n  A[Product code] --> B{Flag declared?}\n  B -- yes --> C[client.isOn]\n  B -- no --> D[\"packages/flags/feature-flags/key.ts defineFlag: key, owner, default\"]\n  D --> C\n```\n\nOwners review each flag before it ships.\n",
+  "wide": "# Layers\n\n```mermaid\nflowchart TD\n  Harness[Agent harness] --> Evals[Evals] & Planner[Planner] & Tools[Tool router] & Sandbox[Sandbox] & Store[State store] & Review[Review queue] & Deploy[Deploy gate] & Metrics[Metrics] & Report[Weekly report] & Logs[Trace logs]\n```\n",
+  "flow": "flowchart TD\n  cart[Cart] --> pay{Payment iframe ready?}\n  pay -- yes --> submit[Submit order]\n  pay -- no --> wait[Wait for iframe load event]\n  wait --> pay\n  submit --> done[Order confirmed]\n"
+ },
+ "longNote": "v2, per comment (all v1 times):\n- 0:02.1 (roll-up): removed the stray title card and re-timed the logo so it lands on the beat\n- 0:04.0 (logo): eased the logo in over six frames instead of popping it\n- 0:08.0 (outro): cut the outro from four seconds to about one\n- 0:10.5 (tagline): enlarged the tagline so it reads on a phone",
+ "comments": [
+  {
+   "id": "c1",
+   "version": 2,
+   "text": "Say how we know: link the failing run's trace.",
+   "createdAt": "2026-11-24T17:50:00Z",
+   "updatedAt": "2026-11-24T17:50:00Z",
+   "anchor": {
+    "quote": "so the form posted without a token",
+    "prefix": "he click landed before the iframe's `load` event, ",
+    "suffix": ".\n\n## The sequence\n\n```mermaid\nsequenceDiagram\n   ",
+    "start": 126,
+    "line": 3,
+    "headings": [
+     "Summary"
+    ],
+    "text": "so the form posted without a token"
+   },
+   "sentAt": "2026-11-24T18:02:00Z",
+   "sentTo": {
+    "threadId": "board-3",
+    "agentId": "board"
+   }
+  },
+  {
+   "id": "c2",
+   "version": 3,
+   "text": "Is a retry safe here? A second POST could charge twice.",
+   "createdAt": "2026-11-24T17:50:00Z",
+   "updatedAt": "2026-11-24T17:50:00Z",
+   "anchor": {
+    "quote": "Retry the submit once when the token is missing.",
+    "prefix": "for the iframe's `load` event before the click.\n- ",
+    "suffix": "\n\nCI: 20 of 20 runs pass. See the [sequence diagra",
+    "start": 394,
+    "line": 18,
+    "headings": [
+     "Fix"
+    ],
+    "text": "Retry the submit once when the token is missing."
+   }
+  },
+  {
+   "id": "c3",
+   "version": 3,
+   "text": "Add a short \"How to reproduce\" section at the end.",
+   "createdAt": "2026-11-24T17:50:00Z",
+   "updatedAt": "2026-11-24T17:50:00Z"
+  }
+ ],
+ "questions": [
+  {
+   "id": "c1",
+   "version": 2,
+   "text": "Say how we know: link the failing run's trace.",
+   "createdAt": "2026-11-24T17:50:00Z",
+   "updatedAt": "2026-11-24T17:50:00Z",
+   "anchor": {
+    "quote": "so the form posted without a token",
+    "prefix": "he click landed before the iframe's `load` event, ",
+    "suffix": ".\n\n## The sequence\n\n```mermaid\nsequenceDiagram\n   ",
+    "start": 126,
+    "line": 3,
+    "headings": [
+     "Summary"
+    ],
+    "text": "so the form posted without a token"
+   },
+   "sentAt": "2026-11-24T18:02:00Z",
+   "sentTo": {
+    "threadId": "board-3",
+    "agentId": "board"
+   }
+  },
+  {
+   "id": "c3",
+   "version": 3,
+   "text": "Add a short \"How to reproduce\" section at the end.",
+   "createdAt": "2026-11-24T17:50:00Z",
+   "updatedAt": "2026-11-24T17:50:00Z"
+  },
+  {
+   "id": "q1",
+   "version": 3,
+   "text": "Why the load event and not a token check?",
+   "createdAt": "2026-11-24T18:10:00Z",
+   "updatedAt": "2026-11-24T18:10:00Z",
+   "kind": "question",
+   "replies": [
+    {
+     "id": "r1",
+     "author": "board-3",
+     "text": "The token arrives by `postMessage` **after** `load`; polling for it adds a second timer to the test.",
+     "at": "2026-11-24T18:14:00Z"
+    },
+    {
+     "id": "r2",
+     "author": "user",
+     "text": "Could the page expose a ready flag instead?",
+     "at": "2026-11-24T18:25:00Z"
+    },
+    {
+     "id": "r3",
+     "author": "board-3",
+     "text": "Yes: `data-ready` on the form. That is a change to the page; I put it below.",
+     "at": "2026-11-24T18:31:00Z",
+     "proposal": {
+      "text": "- Set `data-ready` on the form once the token is in\n- Wait for `[data-ready]` instead of the iframe's `load` event"
+     }
+    }
+   ],
+   "anchor": {
+    "quote": "before the iframe's `load` event",
+    "prefix": "ment iframe: on a slow CI runner the click landed ",
+    "suffix": ", so the form posted without a token.\n\n## The sequ",
+    "start": 92,
+    "line": 3,
+    "headings": [
+     "Summary"
+    ],
+    "text": "before the iframe's load event"
+   },
+   "sentAt": "2026-11-24T18:10:00Z",
+   "sentTo": {
+    "threadId": "board-3",
+    "agentId": "board"
+   }
+  },
+  {
+   "id": "q2",
+   "version": 3,
+   "text": "On which runner size?",
+   "createdAt": "2026-11-24T18:33:00Z",
+   "updatedAt": "2026-11-24T18:33:00Z",
+   "kind": "question",
+   "replies": [],
+   "anchor": {
+    "quote": "CI: 20 of 20 runs pass.",
+    "prefix": "Retry the submit once when the token is missing.\n\n",
+    "suffix": " See the [sequence diagram](helm://artifact/board/",
+    "start": 444,
+    "line": 20,
+    "headings": [
+     "Fix"
+    ],
+    "text": "CI: 20 of 20 runs pass."
+   },
+   "sentAt": "2026-11-24T18:33:00Z",
+   "sentTo": {
+    "threadId": "board-3",
+    "agentId": "board"
+   }
+  }
+ ],
+ "tables": [
+  {
+   "id": "c1",
+   "version": 3,
+   "text": "How long is the lead time, really?",
+   "createdAt": "2026-11-24T17:50:00Z",
+   "updatedAt": "2026-11-24T17:50:00Z",
+   "anchor": {
+    "quote": "Hardware lead time and model upgrades",
+    "prefix": "ly | Highest: dedicated accelerators, always on | ",
+    "suffix": " |\n| Commercial SDK under licence | Inside our own",
+    "start": 772,
+    "line": 8,
+    "headings": [
+     "Document processing options"
+    ],
+    "text": "Hardware lead time and model upgrades"
+   }
+  },
+  {
+   "id": "c2",
+   "version": 3,
+   "text": "Add the numbers.",
+   "createdAt": "2026-11-24T17:50:00Z",
+   "updatedAt": "2026-11-24T17:50:00Z",
+   "anchor": {
+    "quote": "the cost column decides most of it",
+    "prefix": "ck-in and licence audits |\n\nAfter the comparison, ",
+    "suffix": ".\n\n| Option | Cost |\n| --- | --- |\n| OCR | Low |\n|",
+    "start": 1046,
+    "line": 11,
+    "headings": [
+     "Document processing options"
+    ],
+    "text": "the cost column decides most of it"
+   }
+  }
+ ],
+ "decisions": [
+  {
+   "id": "booking-link",
+   "question": "Which **booking link** model for v1?",
+   "type": "choose",
+   "options": [
+    {
+     "key": "a",
+     "label": "One reusable link per show",
+     "recommended": true,
+     "why": "What was asked for, and what Calendly does."
+    },
+    {
+     "key": "b",
+     "label": "One link per invited guest",
+     "recommended": false,
+     "why": "Tracks who booked; one more step for the host."
+    }
+   ],
+   "start": 98,
+   "end": 327
+  },
+  {
+   "id": "notify",
+   "question": "Who gets an email when a guest books?",
+   "type": "multi",
+   "options": [
+    {
+     "key": "host",
+     "label": "The host",
+     "recommended": true
+    },
+    {
+     "key": "guest",
+     "label": "The guest",
+     "recommended": true,
+     "why": "A confirmation with the call link."
+    },
+    {
+     "key": "team",
+     "label": "The whole team",
+     "recommended": false
+    }
+   ],
+   "start": 390,
+   "end": 603
+  },
+  {
+   "id": "retention",
+   "question": "How long do we keep guest data?",
+   "type": "text",
+   "options": [],
+   "settled": [
+    "90 days"
+   ],
+   "start": 618,
+   "end": 725
+  }
+ ],
+ "booking": [
+  {
+   "id": "c1",
+   "version": 3,
+   "text": "Mention the calendar invite too.",
+   "createdAt": "2026-11-24T17:50:00Z",
+   "updatedAt": "2026-11-24T17:50:00Z",
+   "anchor": {
+    "quote": "the host shares one link",
+    "prefix": "uest booking\n\nGuests book a slot on a show; today ",
+    "suffix": " by hand.\n\n## Links\n\n::decision{#booking-link}\nWhi",
+    "start": 53,
+    "line": 3,
+    "headings": [
+     "Guest booking"
+    ],
+    "text": "the host shares one link"
+   }
+  }
+ ],
+ "answers": {
+  "answers": [
+   {
+    "blockId": "booking-link",
+    "version": 3,
+    "picks": [
+     "b"
+    ],
+    "text": "Guests need their own slots; we can add reusable links later.",
+    "state": "draft",
+    "answeredAt": "2026-11-24T17:50:00Z"
+   }
+  ],
+  "open": [
+   "booking-link",
+   "notify"
+  ],
+  "blocks": [
+   {
+    "id": "booking-link",
+    "question": "Which **booking link** model for v1?",
+    "type": "choose",
+    "options": [
+     {
+      "key": "a",
+      "label": "One reusable link per show",
+      "recommended": true,
+      "why": "What was asked for, and what Calendly does."
+     },
+     {
+      "key": "b",
+      "label": "One link per invited guest",
+      "recommended": false,
+      "why": "Tracks who booked; one more step for the host."
+     }
+    ],
+    "start": 98,
+    "end": 327
+   },
+   {
+    "id": "notify",
+    "question": "Who gets an email when a guest books?",
+    "type": "multi",
+    "options": [
+     {
+      "key": "host",
+      "label": "The host",
+      "recommended": true
+     },
+     {
+      "key": "guest",
+      "label": "The guest",
+      "recommended": true,
+      "why": "A confirmation with the call link."
+     },
+     {
+      "key": "team",
+      "label": "The whole team",
+      "recommended": false
+     }
+    ],
+    "start": 390,
+    "end": 603
+   },
+   {
+    "id": "retention",
+    "question": "How long do we keep guest data?",
+    "type": "text",
+    "options": [],
+    "settled": [
+     "90 days"
+    ],
+    "start": 618,
+    "end": 725
+   }
+  ]
+ },
+ "image": [
+  {
+   "id": "i1",
+   "version": 2,
+   "text": "This corner looks clipped.",
+   "createdAt": "2026-11-24T17:50:00Z",
+   "updatedAt": "2026-11-24T17:50:00Z",
+   "image": {
+    "width": 1280,
+    "height": 800,
+    "point": {
+     "x": 320.0,
+     "y": 240.0
+    }
+   }
+  },
+  {
+   "id": "i2",
+   "version": 2,
+   "text": "The two buttons are too close together.",
+   "createdAt": "2026-11-24T17:51:00Z",
+   "updatedAt": "2026-11-24T17:51:00Z",
+   "image": {
+    "width": 1280,
+    "height": 800,
+    "region": {
+     "x": 640.0,
+     "y": 400.0,
+     "w": 384.0,
+     "h": 240.0
+    }
+   }
+  },
+  {
+   "id": "i3",
+   "version": 2,
+   "text": "Is this the right shade of blue?",
+   "createdAt": "2026-11-24T17:52:00Z",
+   "updatedAt": "2026-11-24T17:52:00Z",
+   "image": {
+    "width": 1280,
+    "height": 800,
+    "point": {
+     "x": 1000.0,
+     "y": 120.0
+    }
+   },
+   "sentAt": "2026-11-24T18:02:00Z"
+  }
+ ],
+ "outputs": [
+  {
+   "path": "~/.helm/agents/board/drive/artifacts/checkout-flake/v3.md",
+   "threadId": "board-3",
+   "kind": "artifact",
+   "title": "Why checkout flakes",
+   "artifactId": "checkout-flake",
+   "version": 3,
+   "time": "2026-11-24T13:00:00Z"
+  },
+  {
+   "path": "~/.helm/worktrees/board/board-3/test-results/checkout-retry.png",
+   "threadId": "board-3",
+   "kind": "file",
+   "title": "Checkout after the retry",
+   "time": "2026-11-24T12:40:00Z",
+   "bytes": 182000
+  },
+  {
+   "path": "~/.helm/agents/board/drive/reports/2026-11-24-board-3-ci-runs.md",
+   "threadId": "board-3",
+   "kind": "report",
+   "title": "CI runs, 20 repeats",
+   "time": "2026-11-24T12:30:00Z"
+  },
+  {
+   "path": "~/.helm/agents/board/drive/artifacts/checkout-sequence/v1.mmd",
+   "threadId": "board-3",
+   "kind": "artifact",
+   "title": "Checkout sequence",
+   "artifactId": "checkout-sequence",
+   "version": 1,
+   "time": "2026-11-24T12:10:00Z"
+  },
+  {
+   "path": "~/.helm/worktrees/board/board-4/upgrade.log",
+   "threadId": "board-4",
+   "kind": "file",
+   "title": "Upgrade log",
+   "time": "2026-11-24T11:50:00Z",
+   "missing": true
+  }
+ ]
+}

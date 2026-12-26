@@ -1,0 +1,94 @@
+/// A video artifact driven as a person would: its frame, timeline, transcript and comments. No window or GPU behind it.
+namespace helm.view.video_tests
+
+fn video(r: helm.view.rig.Rig) -> helm.video.Video { (r.app.a.artifacts.panel.clone() ?? helm.artifacts.Panel {}).video ?? helm.video.Video {} }
+fn notes(r: helm.view.rig.Rig) -> helm.annotate.Notes { (r.app.a.artifacts.panel.clone() ?? helm.artifacts.Panel {}).notes }
+
+/// Presses at one place of what was drawn as `key` and lets go at another, both in fractions of it.
+fn drag(mut r: helm.view.rig.Rig, key: str, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let at = r.at(key)
+    r.send(.Down { x: at.x + at.w * x0, y: at.y + at.h * y0 })
+    r.send(.Move { x: at.x + at.w * (x0 + x1) / 2.0, y: at.y + at.h * (y0 + y1) / 2.0 })
+    r.send(.Move { x: at.x + at.w * x1, y: at.y + at.h * y1 })
+    r.send(.Up { x: at.x + at.w * x1, y: at.y + at.h * y1 })
+}
+
+test "a click on the frame marks a point, a drag a box, and what is typed becomes a draft on it" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("video-transcript-comments")?
+        drag(mut r, "frame", 0.2, 0.2, 0.2, 0.2)
+        assert video(r).target() is .Some(m) && m.point is .Some(p) && std.f64.abs(p.x - 0.2) < 0.01
+        drag(mut r, "frame", 0.5, 0.6, 0.1, 0.2)
+        assert video(r).target() is .Some(m) && m.r#region is .Some(b) && std.f64.abs(b.x - 0.1) < 0.01 && std.f64.abs(b.w - 0.4) < 0.01
+        r.send(.Commit { text: "Crop this" })
+        r.key(.Enter, ui.Mods { cmd: true })
+        let drafts = notes(r).drafts()
+        assert drafts[drafts.len() - 1].text == "Crop this" && drafts[drafts.len() - 1].video is .Some(m) && m.r#region.is_some()
+        // The next one is about the frame shown.
+        assert video(r).text == "" && video(r).target() is .Some(m) && m.r#region.is_none() && m.t == 4.0
+        r.press("clear")
+        assert video(r).target().is_none()
+        r.press("frame")
+        assert video(r).target().is_some()
+    }
+}
+
+test "a drag on the timeline scrubs, with shift it marks a range, and a comment's band goes to its time" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("video-full")?
+        drag(mut r, "timeline", 0.1, 0.5, 0.5, 0.5)
+        assert std.f64.abs(video(r).at - 6.0) < 0.1 && video(r).held == .Nothing
+        // The fake window's pointer holds no keys, so this is what a press with shift sends.
+        let moves: [helm.video.Msg; 3] = [.Down { t: 5.4, range: true }, .To(3.0), .Drop]
+        for m in moves { helm.update(mut r.app.a, .Video(m.clone()), 0) }
+        r.draw()
+        assert video(r).target() is .Some(m) && m.range is .Some(x) && std.f64.abs(x.start - 3.0) < 0.1 && std.f64.abs(x.end - 5.4) < 0.1
+        assert std.f64.abs(video(r).at - 3.0) < 0.1
+        // Its band is at the end of what is drawn as it.
+        drag(mut r, "at-v3", 0.95, 0.5, 0.95, 0.5)
+        assert video(r).at == 8.0 && notes(r).is_current("v3")
+        r.press("on")
+        assert video(r).frame_at(video(r).at) == 241
+    }
+}
+
+test "a line of the transcript is gone to, commented on, and given new words" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("video-transcript-full")?
+        r.press("said-4")
+        assert video(r).at == 7.6 && video(r).picked == .Some(4)
+        r.press("comment")
+        r.send(.Commit { text: "Every Friday" })
+        r.press("add")
+        assert notes(r).comments.any { c => c.text == "Every Friday" && c.video is .Some(m) && m.transcript is .Some(t) && t.segment == 4 && t.edit.is_none() }
+        r.press("said-3")
+        r.press("edit")
+        assert !video(r).changed()
+        r.send(.Commit { text: " Ready?" })
+        r.press("queue")
+        let queued = helm.video.line_notes(notes(r), 3, 2).0
+        assert queued is .Some(c) && c.video is .Some(m) && m.transcript is .Some(t) && t.edit == .Some("Say we're onboarding new hires. We ask: Ready?")
+        // Editing it again changes that one.
+        r.press("said-3")
+        r.press("edit")
+        assert video(r).edit is .Some(e) && e.draft.is_some() && e.text.ends_with("Ready?")
+        r.press("cancel")
+        assert video(r).edit.is_none()
+    }
+}
+
+test "times, scenes and frames" {
+    provide { std.sys.Host } {
+        let v = video(helm.view.rig.open("video")?)
+        assert v.readout() == "0:04.00 / 0:12.00 · frame 120 · Logo reveal"
+        assert v.scene_title(5.0) == .Some("2 · Logo reveal") && v.scene_title(12.5).is_none()
+        assert v.scene_spans(120.0).len() == 3 && v.x_of(6.0, 120.0) == 60.0 && v.x_of(99.0, 120.0) == 120.0
+        v.step(-1)
+        assert v.frame_at(v.at) == 119
+        v.seek(100.0)
+        assert v.at == 12.0
+        // A small drag is a click; a range may be dragged backwards, and not to before the start.
+        assert v.frame_mark(0.5, 0.5, 0.505, 0.505).point.is_some()
+        assert v.range_mark(2.0, -1.0).range is .Some(r) && r.start == 0.0 && r.end == 2.0
+    }
+}

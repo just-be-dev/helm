@@ -17,9 +17,7 @@ pub fn window(s: helm.App, mut v: ui.View<helm.Msg>) {
     v.key(.Escape, ui.Mods {}, .Escape)
     v.stack("window", ui.Box { h: .Fill, style: themed(mut v, s.light) }) { mut v =>
         v.row("page", ui.Box { h: .Fill }) { mut v =>
-            if s.review is .Some(r) && r.full { later(mut v, "review-full", "Review", vp.w, .ClosePanel) }
-            else if s.artifacts.panel is .Some(p) && s.artifacts.full { later(mut v, "artifact-full", p.title(), vp.w, .ClosePanel) }
-            else { panes(s, mut v, vp.w, f) }
+            if !reader(s, mut v, vp.w, true) { panes(s, mut v, vp.w, f) }
         }
         if !f.swapped { completions(s, mut v, f) }
         over_all(s, mut v)
@@ -51,9 +49,7 @@ fn panes(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, f: helm.fit.Fit) {
 }
 
 fn detail(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
-    if s.review.is_some() { later(mut v, "review", "Review", w, .ClosePanel) }
-    else if s.artifacts.panel is .Some(p) { later(mut v, "artifact", p.title(), w, .ClosePanel) }
-    else if s.thread is .Some(t) { thread(s, mut v, t, w) }
+    if !reader(s, mut v, w, false) && s.thread is .Some(t) { thread(s, mut v, t, w) }
 }
 
 /// The card in the middle: a toolbar, and the view under it.
@@ -107,18 +103,6 @@ fn toolbar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, full: bool) {
     }
 }
 
-/// Where a page goes that is still to be drawn: its name, and the way out.
-fn later(mut v: ui.View<helm.Msg>, key: str, name: str, w: f32, move close: helm.Msg) {
-    v.col(key, ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
-        v.row("head", ui.Box { align: .Center }) { mut v =>
-            let _ = tag(mut v, "title", name, w - 80.0, UI_STRONG, TEXT)
-            v.space()
-            icon_button(mut v, "close", .Close, "Close", Button { kind: .GhostMuted }, close)
-        }
-        let _ = tag(mut v, "t", "Not in this build yet.", w - 40.0, UI, BODY)
-    }
-}
-
 /// The Orchestrator, or an agent's page: what scrolls, then what is pinned over the composer.
 const DISPATCH_HINT: str = "Message Helm — @agent to address one, / for commands"
 
@@ -137,13 +121,14 @@ fn dispatch_pane(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
 
 /// Everything over the page. The last one drawn is on top.
 fn over_all(s: helm.App, mut v: ui.View<helm.Msg>) {
+    reader_layers(s, mut v)
     quote(s, mut v)
     menus(s, mut v)
     dropdown_list(s, mut v)
     usage_card(s, mut v)
     peek(s, mut v)
     sheets(s, mut v)
-    lightbox(s, mut v)
+    if s.images.open is .Some(o) { enlarged(s, mut v, o) }
 }
 
 /// The menu that is open, at what opened it.

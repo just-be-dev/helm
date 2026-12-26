@@ -72,8 +72,134 @@ pub fn read(mut a: helm.App) {
         if a.recent.by_agent.lookup(id) is .Some(r) && helm.recent.section(r, a.offset) is .Some(.Recap { text, .. }) { docs.markdown(recap(id), text) }
         if a.digest(id) is .Some(d) { docs.markdown(headline(id), d.digest.headline) }
     }
+    if a.artifacts.panel is .Some(p) { panel(mut docs, p) }
+    if a.review is .Some(r) { review(mut docs, r) }
     a.docs = docs
 }
+
+// ---------------------------------------------------------------- the artifact panel
+
+/// The document of the artifact panel, or its first piece's id without the number.
+pub const PANEL: str = "artifact"
+pub const NOTE: str = "artifact/note"
+/// A decision's question, a turn under a question on the document, and the change it proposes.
+pub fn question(block: str) -> str { "artifact/q/$block" }
+pub fn turn(comment: str, reply: str) -> str { "artifact/r/$comment/$reply" }
+pub fn change(comment: str, reply: str) -> str { "artifact/p/$comment/$reply" }
+
+/// The text of the panel's document that comments and find are about; not a note's or an answer's.
+pub fn in_panel(id: str) -> bool { id == PANEL || id.starts_with("artifact/s") }
+
+/// A piece of the panel's document: text drawn as the document `id`, or a decision's card.
+@derive(Eq, Show) pub struct Piece { pub id: str, pub at: md.Span, pub block: Option<u64> = .None }
+
+/// The document cut at its decisions; one piece of a document without any. None when it is not drawn as text.
+pub fn pieces(p: helm.artifacts.Panel) -> Vec<Piece> {
+    let .Some(text) = p.text else { return [] }
+    if p.kind != "markdown" || p.show_source { return [] }
+    let blocks: Vec<helm.protocol.DecisionBlock> = if p.got is .Some(g) { g.version.decisions.clone() } else { [] }
+    if blocks.is_empty() { return [Piece { id: PANEL, at: md.Span { start: 0, end: text.len() } }] }
+    let cut = helm.decide.segments(text, text.len(), blocks)
+    [Piece { id: "artifact/s$i", at: cut[i].range, block: cut[i].block } for i in 0..cut.len()]
+}
+
+/// Line `i` of a video's transcript, and the line a document is.
+pub fn line(i: u64) -> str { "artifact/l/$i" }
+pub fn line_of(id: str) -> Option<u64> { if id.starts_with("artifact/l/") { (try std.num.parse_u64(id["artifact/l/".len()..])).ok() } else { .None } }
+
+fn panel(mut docs: helm.doc.Docs, p: helm.artifacts.Panel) {
+    if p.video is .Some(v) { for i in 0..v.lines.len() { docs.plain(line(i), v.lines[i].text) } }
+    match helm.artifacts.say.body(p) {
+        .Document(text) => for x in pieces(p) { if x.block is .None { docs.markdown(x.id, text[x.at.start..x.at.end].clone()) } }
+        .Source { md, .. } | .Diagram(md) => docs.markdown(PANEL, md)
+        _ => {}
+    }
+    if helm.artifacts.say.note(p) is .Some(n) { docs.markdown(NOTE, n.md) }
+    let .Some(g) = p.got else { return }
+    for b in g.version.decisions { docs.markdown(question(b.id), b.question) }
+    for c in p.notes.comments {
+        for r in c.replies {
+            if !r.by_user() { docs.markdown(turn(c.id, r.id), r.text) }
+            if r.proposal is .Some(x) { docs.markdown(change(c.id, r.id), x.text) }
+        }
+    }
+}
+
+/// The panel's documents that find searches.
+pub fn texts(p: helm.artifacts.Panel) -> Vec<str> {
+    let cut = pieces(p)
+    if cut.is_empty() { [PANEL] } else { [x.id.clone() for x in cut if x.block.is_none()] }
+}
+
+/// What of the panel's document is selected: its place in the text drawn, and the words.
+pub fn picked(p: helm.artifacts.Panel, docs: helm.doc.Docs, sel: helm.selection.Selection) -> Option<(md.Span, str)> {
+    let (from, to) = sel.within(sel.doc)?
+    let piece = pieces(p).find({ x => x.id == sel.doc })?
+    let d = docs.of(sel.doc)
+    let at = d.source(from, to)?
+    .Some((md.Span { start: piece.at.start + at.start, end: piece.at.start + at.end }, d.copied(from, to)))
+}
+
+/// Where `at` of the panel's text is drawn: the document and the range of its words, in each piece it goes over.
+pub fn drawn(pieces: Vec<Piece>, docs: helm.doc.Docs, at: md.Span) -> Vec<(str, u64, u64)> {
+    let out: Vec<(str, u64, u64)> = []
+    for x in pieces {
+        if x.block.is_some() || at.end <= x.at.start || at.start >= x.at.end { continue }
+        let (start, end) = (std.num.max(at.start, x.at.start) - x.at.start, std.num.min(at.end, x.at.end) - x.at.start)
+        if docs.of(x.id).drawn(start, end) is .Some((from, to)) { out.push((x.id.clone(), from, to)) }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the review
+
+/// Piece `i` (`helm.review.callstack.split`) of some of the guide's words: a section's by its id, a hunk's note, or the
+/// note on one of its lines. Then a turn under a comment.
+pub fn guide(words: str, i: u64) -> str { "review/g/$words/$i" }
+pub fn hunk_note(hunk: str) -> str { "h/$hunk" }
+pub fn line_note(hunk: str, i: u64) -> str { "l/$hunk/$i" }
+pub fn review_turn(comment: str, i: u64) -> str { "review/r/$comment/$i" }
+
+/// The words of the section on screen, and what follows them, with the guide's `[[refs]]` as links.
+fn review(mut docs: helm.doc.Docs, r: helm.review.Review) {
+    let .Some(g) = r.got else { return }
+    match r.step {
+        .Overview => words(mut docs, "overview", g.guide.overview, g.guide)
+        .Group(id) => if r.group(id) is .Some(x) {
+            words(mut docs, id, x.why, g.guide)
+            for h in x.hunks {
+                if h.note is .Some(n) { words(mut docs, hunk_note(h.id), n, g.guide) }
+                for i in 0..h.notes.len() { words(mut docs, line_note(h.id, i), h.notes[i].text, g.guide) }
+            }
+        }
+        .Mechanical(_) => {}
+    }
+    for c in g.state.comments {
+        for i in 0..c.replies.len() { if c.replies[i].author != .Some(helm.review.REPLY_USER) { docs.markdown(review_turn(c.id, i), c.replies[i].text) } }
+    }
+}
+
+/// The texts of the overview, for find, which looks there from any section.
+pub fn overview(r: helm.review.Review) -> Vec<helm.find.Text> {
+    let docs = helm.doc.Docs {}
+    let g = r.guide()
+    words(mut docs, "overview", g.overview, g)
+    let n = helm.review.callstack.split(g.overview).len()
+    [helm.find.Text { doc: guide("overview", i), src: docs.of(guide("overview", i)).src.clone() } for i in 0..n if !docs.of(guide("overview", i)).src.is_empty()]
+}
+
+fn words(mut docs: helm.doc.Docs, section: str, text: str, g: helm.protocol.ReviewGuide) {
+    let parts = helm.review.callstack.split(text)
+    for i in 0..parts.len() {
+        match parts[i] {
+            .Text(at) => docs.markdown(guide(section, i), helm.review.prose.linkify(at.of(text), g.refs).0)
+            .Diagram(body) => docs.markdown(guide(section, i), helm.mermaid_diff.expand_doc(helm.artifacts.say.fenced("mermaid diff", body)))
+            .Callstack(_) | .Services { .. } | .Gallery { .. } => {}
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the thread
 
 /// The open thread's transcript.
 pub fn thread(mut docs: helm.doc.Docs, blocks: Vec<helm.thread.Block>, toggled: Set<str>) {

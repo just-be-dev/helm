@@ -146,6 +146,9 @@ priv fn Desk.launch(mut d: Desk, key: (str, str), spec: helm.host.Spec, folder: 
     d.waiting.push((key.clone(), spec.clone()))
 }
 
+/// Puts the picture in a file (PNG or anything NSImage reads) on the clipboard, and the file with it.
+const COPY_IMAGE: str = "ObjC.import('AppKit'); function run(args) { const board = $$.NSPasteboard.generalPasteboard; board.clearContents; board.writeObjects($$([$$.NSImage.alloc.initWithContentsOfFile(args[0]), $$.NSURL.fileURLWithPath(args[0])])) }"
+
 priv fn Desk.perform(mut d: Desk, mut a: helm.App, e: helm.Effect, work: helm.work.Wire, mut window: Vec<Ask>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let (home, temp) = (if d.at.home.is_empty() { "/" } else { d.at.home.clone() }, d.at.temp.clone())
     match e {
@@ -156,6 +159,9 @@ priv fn Desk.perform(mut d: Desk, mut a: helm.App, e: helm.Effect, work: helm.wo
         .List(dir) => work.ask(.List(dir.clone()))
         .ReadDrop(path) => work.ask(.ReadDrop(path.clone()))
         .ReadOutput(path) => work.ask(.ReadOutput(path.clone()))
+        .Download { got, images } => d.heard.push(.Artifacts(.Saved(helm.download.save(got, images, "$home/Downloads"))))
+        // As a file and, being one, as its picture: what pastes into Finder and into a message.
+        .CopyImage(path) => start(std.sys.Command { args: ["-l", "JavaScript", "-e", COPY_IMAGE, path.clone()], ..std.sys.command("/usr/bin/osascript") })
         .Start(s) => if s.inline {
             d.launch(s.key, helm.host.Spec { script: s.command.script.clone(), interpreter: s.command.interpreter.clone(), cwd: s.run.cwd.clone(), result: s.run.result_dir.clone(), share_output: s.share_output }, false)
             d.heard.push(.Commands(.Started { start: s.clone(), how: .Ok(()) }))

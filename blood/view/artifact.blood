@@ -1,0 +1,366 @@
+/// One artifact version, or an output file: in the side panel, or in the whole window (⇧⌘F).
+///
+/// Ported from the drawing of `app/src/artifacts.rs` and `app/src/fullscreen.rs`.
+namespace helm.view
+
+/// Room for the window's own buttons, over a page that has the whole window.
+const TRAFFIC: f32 = 78.0
+
+/// How wide everything on the page gets.
+@derive(Copy) struct Page {
+    full: bool
+    /// The pane, and the document in it, which starts at `x`.
+    w: f32, h: f32, doc: f32, x: f32
+    /// A reading line's width in a wider document; 0 for the document's own.
+    prose: f32
+    /// The width of the comments' margin; 0 without one.
+    margin: f32
+}
+
+/// Between the document and its margin.
+const MARGIN_GAP: f32 = 14.0
+
+fn page_of(p: helm.artifacts.Panel, w: f32, h: f32, full: bool) -> Page {
+    let noted = p.got.is_some() && p.kind == "markdown" && !p.show_source
+    let d = helm.fullscreen.doc_width(w, w, full, noted) ?? helm.fullscreen.DocWidth { width: w - 24.0 }
+    let wide = noted && w >= helm.annotate.MARGIN_MIN_W
+    if !full { return Page { full, w, h, doc: d.width, x: helm.fullscreen.PAD, prose: 0.0, margin: if wide { helm.annotate.MARGIN_W } else { 0.0 } } }
+    let c = helm.fullscreen.column(w, wide)
+    Page {
+        full, w, h, doc: d.width, x: std.f32.max((w - c.max_w) / 2.0, 0.0) + c.lead + helm.fullscreen.PAD, prose: d.prose ?? 0.0
+        margin: if wide { helm.annotate.MARGIN_W + helm.fullscreen.extra_for(w, true) } else { 0.0 }
+    }
+}
+
+/// The review or the artifact that is open, in `w` points: with `full`, only one that has the whole window. False when
+/// there is none, and nothing is drawn.
+pub fn reader(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, full: bool) -> bool {
+    if s.review is .Some(r) {
+        if r.full != full { return false }
+        review(s, mut v, r, w, full)
+        return true
+    }
+    let .Some(p) = s.artifacts.panel else { return false }
+    if (s.artifacts.full && p.expandable()) != full { return false }
+    artifact(s, mut v, p, w, full)
+    true
+}
+
+/// The panel in `w` points, or, `full`, the whole window. What it shows over the window is [reader_layers].
+pub fn artifact(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, w: f32, full: bool) {
+    let g = page_of(p, w, v.vp().h, full)
+    let inner = w - helm.fullscreen.PAD * 2.0
+    v.col("reader", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets { top: if full { 0.0 } else { helm.fit.FRAME }, left: 0.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: if full { .Some(ink(v, INSET)) } else { .None } }) }) { mut v =>
+        reader_keys(mut v)
+        if full { full_bar(s, mut v, p, w) } else { panel_head(s, mut v, p, w) }
+        let bars = if full { ui.Insets { left: g.x, right: 0.0, top: 10.0, bottom: 0.0 } } else { ui.Insets { left: helm.fullscreen.PAD, right: 0.0, top: 0.0, bottom: 0.0 } }
+        let bars_w = if full { g.doc } else { inner }
+        v.col("bars", ui.Box { w: .Fixed(w), gap: 8.0, pad: bars }) { mut v =>
+            if s.find.open { find_bar(s, mut v, bars_w) }
+            if !full { panel_meta(s, mut v, p, bars_w) }
+            if p.saved is .Some(saved) { saved_note(s, mut v, p, saved, bars_w) }
+            if !full { delivered(s, mut v, p, bars_w) }
+            comment_bar(s, mut v, p, bars_w)
+        }
+        page_body(s, mut v, p, g)
+    }
+}
+
+/// The keys of both readers: the zoom of a diagram. Find and Comment are menu items (`helm.mac.ITEMS`).
+fn reader_keys(mut v: ui.View<helm.Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: 61 }, cmd, .Reader(.Larger))
+    v.key(.Char { ch: 45 }, cmd, .Reader(.Smaller))
+    v.key(.Char { ch: 48 }, cmd, .Reader(.FitAll))
+}
+
+/// What the panel or the review shows over the window. For the end of its root stack.
+pub fn reader_layers(s: helm.App, mut v: ui.View<helm.Msg>) {
+    if s.review is .Some(r) { review_layers(s, mut v, r) } else if s.artifacts.panel is .Some(p) { comment_layers(s, mut v, p) }
+}
+
+// ---------------------------------------------------------------- the header
+
+fn quiet_icon() -> Button { Button { kind: .GhostMuted, size: .Regular, help_side: .BelowEnd } }
+
+fn panel_head(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, w: f32) {
+    v.row("head", ui.Box { w: .Fixed(w), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+        let icons = 24.0 * 2.0 + header_room(p) + (if p.expandable() { 30.0 } else { 0.0 })
+        let kind = helm.artifacts.say.kind_label(p.kind)
+        line(mut v, "title", p.title(), std.f32.max(w - 24.0 - icons - 70.0, 60.0), UI_MEDIUM, TEXT)
+        v.space()
+        if !p.kind.is_empty() { badge(mut v, "kind", kind, .Subtle) }
+        header_icons(mut v, p)
+        if p.expandable() { icon_button(mut v, "expand", .Expand, helm.fullscreen.EXPAND, Button { help: "${helm.fullscreen.EXPAND} (⇧⌘F)", ..quiet_icon() }, .Expand) }
+        icon_button(mut v, "close", .Close, if s.thread.is_some() { "Back to the crew thread" } else { "Close" }, quiet_icon(), .ClosePanel)
+    }
+}
+
+/// The width of [header_icons], with their gaps.
+fn header_room(p: helm.artifacts.Panel) -> f32 {
+    let n: f32 = 0.0
+    if p.got.is_some() { n += 30.0 }
+    if p.kind == "image" { n += 30.0 }
+    if !p.path().is_empty() { n += 30.0 }
+    n
+}
+
+/// Download, "Copy image" and "Reveal in Finder".
+fn header_icons(mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel) {
+    if p.got.is_some() { icon_button(mut v, "download", .Download, helm.download.HELP, quiet_icon(), .Artifacts(.Download { images: false })) }
+    if p.kind == "image" && p.picture is .Some(.Ok(_)) { icon_button(mut v, "copy", .Copy, "Copy image", quiet_icon(), .Images(.CopyFile(p.path()))) }
+    if !p.path().is_empty() { icon_button(mut v, "reveal", .Folder, "Reveal in Finder", quiet_icon(), .Artifacts(.Reveal)) }
+}
+
+/// ‹ and ›: "Older version" and "Newer version".
+fn step_button(mut v: ui.View<helm.Msg>, key: str, label: str, move about: str, to: Option<u32>) {
+    button(mut v, key, label, Button { kind: .Ghost, disabled: to.is_none(), help: about, help_side: .BelowEnd }, .Artifacts(.Version(to ?? 0)))
+}
+
+/// The path of a file: a press copies it.
+fn path_button(mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, w: f32, t: Type) {
+    v.row("path", ui.Box { w: .Hug, h: .Hug, style: v.style(ghost(v, ui.Style { radius: 3.0 })) }) { mut v =>
+        v.on_click(.Artifacts(.CopyPath))
+        v.describe(0, "Copy path")
+        let _ = tag(mut v, "t", helm.artifacts.say.path(p), w, t, MUTED)
+        help(mut v, "Click to copy path\n${p.path()}", .Below)
+    }
+}
+
+/// Under the title: the version, its thread and day with ‹ ›, the publisher's note, and where else it opens.
+fn panel_meta(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, w: f32) {
+    if p.got is .Some(got) {
+        v.row("meta", row_box(2.0)) { mut v =>
+            let steps = got.artifact.version > 1
+            line(mut v, "t", helm.artifacts.say.meta(got, true, { a, t => s.thread_name(a, t) }, s.offset), w - (if steps { 64.0 } else { 0.0 }), SMALL, MUTED)
+            if steps {
+                v.space()
+                let (older, newer) = helm.artifacts.say.steps(got)
+                step_button(mut v, "older", "‹", "Older version", older)
+                step_button(mut v, "newer", "›", "Newer version", newer)
+            }
+        }
+        if helm.artifacts.say.note(p) is .Some(n) { version_note(s, mut v, n, w) }
+    } else if p.file is .Some(_) { path_button(mut v, p, w, CODE_SMALL) }
+    if p.kind == "html" && !p.path().is_empty() {
+        v.row("open", row_box(4.0)) { mut v =>
+            icon_button(mut v, "copy", .Copy, "Copy link", Button { kind: .GhostMuted }, .Artifacts(.CopyLink))
+            button(mut v, "browser", "Open in browser", Button { kind: .Ghost }, .Artifacts(.OpenFile))
+        }
+    }
+    if p.kind == "image" && !p.path().is_empty() { button(mut v, "preview", "Open in Preview", Button { kind: .Ghost }, .Artifacts(.OpenFile)) }
+}
+
+/// The publisher's note on this version, on a ground with a rule at its left; a long one is folded.
+fn version_note(s: helm.App, mut v: ui.View<helm.Msg>, n: helm.artifacts.say.Note, w: f32) {
+    v.row("note", ui.Box { w: .Fixed(w), style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(v, BAND)), clip_children: true }) }) { mut v =>
+        v.rect("rule", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(v, EDGE_STRONG)) }) })
+        v.col("in", ui.Box { w: .Fixed(w - 2.0), gap: 2.0, pad: ui.Insets.xy(10.0, 6.0) }) { mut v =>
+            let fold = v.style(ui.Style { clip_children: true })
+            v.col("text", if n.folded { ui.Box { w: .Fixed(w - 22.0), h: .Fixed(helm.artifacts.say.NOTE_FOLD_H), style: fold } } else { ui.Box { w: .Fixed(w - 22.0) } }) { mut v =>
+                text(s, mut v, "md", helm.documents.NOTE, w - 22.0, helm.layout.COMPACT)
+            }
+            if n.toggle is .Some(label) { button(mut v, "toggle", label, Button { kind: .Ghost }, .Artifacts(.Note(n.folded))) }
+        }
+    }
+}
+
+/// "Saved to …", with "Reveal", and "Save with images" for a document that has some.
+fn saved_note(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, saved: helm.download.Saved, w: f32) {
+    v.row("saved", row_box(6.0)) { mut v =>
+        let failed = saved is .Failed(_)
+        let _ = tag(mut v, "t", saved.text(s.composer.home), w - 170.0, SMALL, if failed { DANGER } else { MUTED })
+        if saved is .File { with_images, .. } {
+            dotted_link(mut v, "reveal", "Reveal", .Artifacts(.RevealSaved))
+            if !with_images && helm.download.offers_images(p.kind, p.images.files) { dotted_link(mut v, "images", helm.download.WITH_IMAGES, .Artifacts(.Download { images: true })) }
+        }
+    }
+}
+
+/// "· Reveal": words that are a button, at the end of a line.
+fn dotted_link(mut v: ui.View<helm.Msg>, key: str, label: str, move msg: helm.Msg) {
+    let _ = tag(mut v, "$key-dot", "·", 6.0, SMALL, MUTED)
+    v.row(key, ui.Box { w: .Hug, h: .Hug, style: v.style(ghost(v, ui.Style { radius: 3.0 })) }) { mut v =>
+        v.on_click(msg)
+        let _ = tag(mut v, "t", label, 100.0, SMALL_MEDIUM, BODY)
+    }
+}
+
+/// The artifact of a delivered task: the user accepts it, or asks for changes, right here.
+fn delivered(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, w: f32) {
+    let .Some(got) = p.got else { return }
+    let .Some(t) = s.tasks.delivered_by(got.artifact) else { return }
+    let (agent, task) = (got.artifact.agent_id.clone(), t.task.id.clone())
+    v.col("delivered", ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
+        para(mut v, "t", helm.artifacts.say.delivered(t.task.title), w, Type { lh: 14.0, ..SMALL_MEDIUM }, WARN)
+        v.row("buttons", row_box(6.0)) { mut v =>
+            for b in helm.tasks.delivery_buttons(s.tasks.busy.contains(task)) {
+                let msg: helm.tasks.Msg = if b.action == .Changes { .Changes(helm.tasks.Place { agent_id: agent.clone(), task_id: task.clone() }) } else { .Act { agent: agent.clone(), task: task.clone(), action: b.action } }
+                button(mut v, "b-${b.label}", b.label, Button { kind: if b.action == .Accept { .Submit } else { .Outline }, disabled: !s.connected() || s.tasks.busy.contains(task), help: b.help }, .Tasks(msg))
+            }
+        }
+    }
+}
+
+/// The title bar of a page that has the window: it is clear of the window's own buttons.
+fn full_bar(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, w: f32) {
+    v.col("bar", ui.Box { w: .Fixed(w), h: .Fixed(52.0) }) { mut v =>
+        v.row("line", ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: TRAFFIC + 14.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("words", ui.Box { w: .Fixed(std.f32.max(w - 560.0, 120.0)), gap: 0.0 }) { mut v =>
+                let room = std.f32.max(w - 560.0, 120.0)
+                line(mut v, "title", p.title(), room, UI_MEDIUM, TEXT)
+                if p.got is .Some(got) {
+                    let sub = helm.artifacts.say.meta(got, false, { a, t => s.thread_name(a, t) }, s.offset)
+                    if !sub.is_empty() { line(mut v, "sub", sub, room, SMALL, MUTED) }
+                } else if p.file is .Some(_) { path_button(mut v, p, room, SMALL) }
+            }
+            v.space()
+            if p.got is .Some(got) {
+                let (older, newer) = helm.artifacts.say.steps(got)
+                v.row("version", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+                    step_button(mut v, "older", "‹", "Older version", older)
+                    let _ = tag(mut v, "t", helm.artifacts.say.version(got), 80.0, SMALL, BODY)
+                    step_button(mut v, "newer", "›", "Newer version", newer)
+                }
+            }
+            if helm.fullscreen.source_labels(p.kind, p.text.is_some()) is .Some((drawn, source)) {
+                segmented(mut v, "show", [drawn, source], if p.show_source { 1 } else { 0 }, |i| .Artifacts(.Source(i == 1)))
+            }
+            header_icons(mut v, p)
+            icon_button(mut v, "exit", .Collapse, helm.fullscreen.COLLAPSE, Button { help: "${helm.fullscreen.COLLAPSE} (⇧⌘F)", ..quiet_icon() }, .Expand)
+        }
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, EDGE)) }) })
+    }
+}
+
+// ---------------------------------------------------------------- the page
+
+/// The document's look, by its id: only the artifact's own text keeps to a reading line.
+fn reading(s: helm.App, doc: str) -> helm.layout.Look {
+    let full = s.artifacts.full && s.review.is_none()
+    if full && helm.documents.in_panel(doc) { helm.layout.Look { prose: helm.fullscreen.READ_W } } else { helm.layout.Look {} }
+}
+
+/// What the app knows of the panel's document `doc`: its pictures, comments, matches, and its diagrams' views.
+fn known(s: helm.App, p: helm.artifacts.Panel, doc: str) -> With {
+    let d = s.docs.of(doc)
+    let out = With { nodes: p.got.is_some() && p.kind == "markdown" }
+    for (src, file) in p.images.files.entries() {
+        if s.images.of(file) is .Some(i) { out.pictures.push(Picture { src: src.clone(), image: i.image, w: i.w.to_f32() / 2.0, h: i.h.to_f32() / 2.0 }) }
+    }
+    for b in d.blocks {
+        if b.kind is .Image { src, alt } {
+            let why: Option<str> = if p.images.files.lookup(src) is .Some(file) { s.images.failed(file) } else { .None }
+            out.missing.push((src.clone(), p.images.missing(src, alt.clone(), why)))
+        }
+    }
+    for i in 0..d.blocks.len() { if d.blocks[i].kind is .Diagram { .. } && s.reader.zooms.lookup("$doc/$i") is .Some(z) { out.zooms.push((i, z)) } }
+    if p.on() is .Some(on) && p.kind == "markdown" {
+        let pieces = helm.documents.pieces(p)
+        for h in p.notes.highlights(on) {
+            for (id, from, to) in helm.documents.drawn(pieces, s.docs, h.at) {
+                if id == doc { out.marks.push(helm.selection.Mark { id: (h.id ?? "").clone(), from, to, look: match h.look { .Draft => .Comment, .Sent => .Sent, .Current => .CurrentComment } }) }
+            }
+        }
+        for i in 0..d.blocks.len() {
+            if d.blocks[i].kind is .Diagram { src, scene } {
+                let names = [(n.key.clone(), std.text.join(n.lines, " ")) for n in scene.nodes]
+                for l in helm.annotate.node.lights(p.notes, on, "$doc/$i/", src, names) { out.lights.push((i, l.clone())) }
+            }
+        }
+    }
+    for m in s.find.marks(d) { out.marks.push(m.clone()) }
+    out
+}
+
+/// A document of the panel.
+fn panel_doc(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, id: str, w: f32) {
+    document(mut v, id, s.docs.of(id), w, reading(s, id), s.selection, known(s, p, id), |move e| .Text(e))
+}
+
+/// What scrolls: the document with its comments, or the picture, page or video.
+fn page_body(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, g: Page) {
+    if p.kind == "video" && p.got.is_some() { video_page(s, mut v, p, g); return }
+    let picture = p.kind == "image" && p.got.is_some() && p.picture is .Some(.Ok(_))
+    if picture && g.full { picture_stage(s, mut v, p, g); return }
+    let on = p.on()
+    v.scroll(pane_key(.Artifact), ui.Box { w: .Fixed(g.w), h: .Fill, pad: ui.Insets { left: g.x, right: 0.0, top: 8.0, bottom: if g.full { 48.0 } else { 16.0 } } }) { mut v =>
+        v.stack("body", ui.Box { w: .Fixed(g.w - g.x) }) { mut v =>
+            v.col("flow", ui.Box { w: .Fixed(g.doc), gap: 10.0 }) { mut v =>
+                if p.links.note is .Some(why) {
+                    v.row("link-note", row_box(6.0)) { mut v =>
+                        para(mut v, "t", why, g.doc - 70.0, SMALL_PARA, DANGER)
+                        button(mut v, "dismiss", "Dismiss", Button { kind: .Ghost }, .Artifacts(.DismissLink))
+                    }
+                }
+                let places = if on is .Some(at) { p.notes.places(at) } else { helm.annotate.Places {} }
+                if picture { image_figure(s, mut v, p, g.doc); if on is .Some(at) { image_notes(s, mut v, p, at, g.doc) }; return }
+                let text = p.kind == "markdown"
+                if on is .Some(at) && g.margin == 0.0 { note_cards(s, mut v, "top", p, at, if text { places.top } else { open_notes(p, at) }, g.doc) }
+                shown_body(s, mut v, p, g)
+                if on is .Some(at) {
+                    if text && g.margin == 0.0 { note_cards(s, mut v, "beside", p, at, places.beside, g.doc) }
+                    earlier_cards(s, mut v, p, at, places.earlier, g.doc)
+                }
+            }
+            if on is .Some(at) && p.kind == "markdown" {
+                if g.margin > 0.0 { margin_cards(s, mut v, p, at, g.doc + MARGIN_GAP, g.margin) }
+                else if new_beside(p) is .Some(c) && s.reader.height("y/new") is .Some(y) {
+                    // It floats over the document, just under its passage.
+                    v.col("float", ui.Box { w: .Fixed(g.doc), pad: ui.Insets { top: y + 6.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => new_card(s, mut v, c, 0, g.doc) }
+                }
+            }
+        }
+    }
+}
+
+/// The comments of a page, a drawing or a diagram that aren't folded, oldest first.
+fn open_notes(p: helm.artifacts.Panel, on: helm.annotate.On) -> Vec<str> {
+    let places = p.notes.places(on)
+    let open = p.notes.comments.filter { c => places.top.contains(c.id) || places.beside.contains(c.id) }
+    open.sort_by { a, b => std.text.cmp(a.created_at, b.created_at) }
+    [c.id.clone() for c in open]
+}
+
+/// What the panel shows of its artifact or file.
+fn shown_body(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, g: Page) {
+    match helm.artifacts.say.body(p) {
+        .Error(why) => para(mut v, "failed", why, g.doc, UI, DANGER)
+        .Note(t) => para(mut v, "said", t, g.doc, SMALL_PARA, MUTED)
+        .Source { cut, .. } => {
+            panel_doc(s, mut v, p, helm.documents.PANEL, g.doc)
+            if cut { para(mut v, "cut", helm.artifacts.say.SHORTENED, g.doc, SMALL_PARA, MUTED) }
+        }
+        .Diagram(_) => panel_doc(s, mut v, p, helm.documents.PANEL, g.doc)
+        .Document(_) => {
+            let doc = p.doc()
+            v.col("pieces", ui.Box { w: .Fixed(g.doc), gap: 14.0 }) { mut v =>
+                for x in helm.documents.pieces(p) {
+                    if x.block is .None { panel_doc(s, mut v, p, x.id, g.doc); continue }
+                    if doc is .Some(d) && x.block is .Some(i) && i < d.blocks.len() {
+                        let w = if g.full { std.f32.min(g.doc, helm.fullscreen.READ_W) } else { g.doc }
+                        v.row("card-$i", ui.Box { w: .Fixed(g.doc), justify: .Center }) { mut v => decision_card(s, mut v, p, p.on(), d, d.blocks[i], w) }
+                    }
+                }
+            }
+        }
+        .Page(preview) => if p.target is .Some(t) { page_preview(s, mut v, "page", preview, p.title(), t.clone(), g.doc) }
+        .Picture => file_picture(s, mut v, p, g)
+        .Video => {}
+    }
+}
+
+/// The top of a page, as wide as the column; a press opens it in the browser.
+fn page_preview(s: helm.App, mut v: ui.View<helm.Msg>, key: str, preview: helm.artifacts.say.Preview, title: str, move t: helm.links.Artifact, w: f32) {
+    let h = std.f32.round(w / helm.artifacts.say.PREVIEW_RATIO)
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { radius: 6.0, clip_children: true, bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
+        v.on_click(.Artifacts(.OpenPage(t)))
+        v.describe(0, "Open $title in browser")
+        let shown: Option<helm.images.Shown> = if preview is .Ready(png) { s.images.of(png) } else { .None }
+        if shown is .Some(i) { v.image("i", ui.Size { w, h: w * i.h.to_f32() / std.f32.max(i.w.to_f32(), 1.0) }, i.image) } else {
+            v.row("pending", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }) { mut v => { let _ = tag(mut v, "t", helm.artifacts.say.RENDERING, w, SMALL, MUTED) } }
+        }
+        v.rect("edge", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { radius: 6.0, border: .Some(ink(v, EDGE)), border_w: 1.0 }) })
+        v.decorative()
+    }
+}

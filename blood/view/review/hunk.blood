@@ -1,0 +1,175 @@
+/// A hunk's card in the review: its head, which stays at the top while the card scrolls under it, the thread's notes,
+/// and its lines with their syntax and word changes, with the comments under the lines they are on. Lines are picked by
+/// a press, or a drag over several.
+///
+/// Ported from `hunk`, `file_head`, `diff_row` and `selection_bar` of `app/src/review.rs`.
+namespace helm.view
+
+fn anchor_hunk(id: str) -> helm.protocol.ReviewAnchor { helm.protocol.ReviewAnchor { hunk_id: .Some(id.clone()) } }
+
+/// Path, stats and buttons, and the `@@` line.
+fn hunk_head(mut v: ui.View<helm.Msg>, key: str, r: helm.review.Review, id: str, w: f32) {
+    let k = helm.review.say.hunk_head(r, id)
+    let quiet = Button { kind: .GhostMuted }
+    v.col(key, ui.Box { w: .Fixed(w), style: v.style(ui.Style { bg: .Some(ink(v, RAISED)) }) }) { mut v =>
+        v.row("line", ui.Box { w: .Fixed(w), h: .Fixed(HUNK_HEAD - 1.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            line(mut v, "path", k.path, std.f32.max(w - 20.0 - (if k.fold.is_some() { 300.0 } else { 230.0 }), 80.0), CODE_SMALL_MEDIUM, TEXT)
+            v.space()
+            if !k.added.is_empty() {
+                let _ = tag(mut v, "added", k.added, 60.0, CODE_SMALL_MEDIUM, PLUS)
+                let _ = tag(mut v, "removed", k.removed, 60.0, CODE_SMALL_MEDIUM, DANGER)
+            }
+            if k.comment { button(mut v, "comment", "Comment", quiet, .Review(.Comment(anchor_hunk(id)))) }
+            if k.fold is .Some(label) { button(mut v, "fold", label, quiet, .Review(.Fold(k.path.clone()))) }
+            let (label, about) = helm.review.say.file_button(k.done)
+            button(mut v, "file", label, Button { kind: if k.done { .Outline } else { .GhostMuted }, help: about, help_side: .BelowEnd }, .Review(.MarkFile { path: k.path.clone(), on: !k.done }))
+        }
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) }) })
+        if k.header is .Some(at) {
+            v.row("at", ui.Box { w: .Fixed(w), h: .Fixed(HUNK_AT), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(ink(v, BAND)) }) }) { mut v => line(mut v, "t", at, w - 20.0, CODE_SMALL_MEDIUM, MUTED) }
+        }
+    }
+}
+
+fn hunk_card(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, id: str, w: f32) {
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, RAISED)), border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0, clip_children: true })
+    v.col(hunk_key(id), ui.Box { w: .Fixed(w), style: st }) { mut v =>
+        hunk_head(mut v, "head", r, id, w)
+        if r.folded(id) { return }
+        let of = r.hunk_ref(id)
+        if of is .Some(h) && h.note is .Some(n) && !n.trim().is_empty() {
+            v.col("note", ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 6.0) }) { mut v => guide_words(s, mut v, "md", r, helm.documents.hunk_note(id), n, w - 20.0, helm.layout.COMPACT) }
+        }
+        if r.painted.get_view(id) is .Some(p) { hunk_lines(s, mut v, r, id, p, if of is .Some(h) { h.notes.clone() } else { [] }, w) } else {
+            v.col("excerpt", ui.Box { w: .Fixed(w), gap: 2.0, pad: ui.Insets.xy(10.0, 6.0) }) { mut v =>
+                if r.skeleton_hunk(id) is .Some(h) { for i in 0..h.excerpt.len() { line(mut v, "l$i", h.excerpt[i], w - 20.0, CODE, MUTED) } }
+                line(mut v, "said", if r.hunks.contains(id) { "Loading the hunk…" } else { helm.review.say.no_text(r, id) }, w - 20.0, SMALL, MUTED)
+            }
+        }
+        let on = r.comments_on { a => helm.review.on_hunk(a, id) }
+        let writing = r.composer_on { a => helm.review.on_hunk(a, id) }
+        if on.is_empty() && !writing { return }
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) }) })
+        v.col("comments", ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+            for c in on { review_comment(s, mut v, r, c, w - 20.0) }
+            if writing { review_composer(s, mut v, r, w - 20.0) }
+        }
+    }
+}
+
+/// What stands between a hunk's lines, inset.
+fn between<M>(mut v: ui.View<M>, key: str, w: f32, body: |mut ui.View<M>, f32| -> ()) { v.col(key, ui.Box { w: .Fixed(w), pad: ui.Insets.xy(10.0, 4.0) }) { mut v => body(mut v, w - 20.0) } }
+
+fn hunk_lines(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, id: str, p: helm.review.paint.HunkPaint, notes: Vec<helm.protocol.ReviewLineNote>, w: f32) {
+    let found = if s.find.open { s.find.in_hunk(helm.review.find.section_index(r.guide(), r.step), id) } else { [] }
+    let dragged = r.drag is .Some(d) && d.hunk == id
+    // The text of a hunk never changes under its id, but its line numbers do from one version to the next.
+    let text = std.hash.fnv1a_from(std.hash.mix64(p.lines.len()), std.bytes.of_str(id).view_of())
+    v.col("lines", ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>
+        for part in r.parts(id, p.lines) {
+            match part {
+                .Line { at, mark } => {
+                    let l = Drawn { id, at, mark, dragged, w, found: [(f.1.start, f.1.end, f.2) for f in found if f.0 == at] }
+                    if v.begin_memo_prefixed("m", at, l.stamp(text, p.lines[at], is_light(v))) is .Some(g) {
+                        code_line(mut v, l, p.lines[at], p.paint[at])
+                        v.end_memo(move g)
+                    }
+                }
+                .Note(i) => line_note(s, mut v, r, id, i, notes[i].text, w)
+                .Comment(c) => if r.comment(c) is .Some(x) { between(mut v, "on-$c", w) { mut v, w => review_comment(s, mut v, r, x, w) } }
+                .Composer => between(mut v, "writing", w) { mut v, w => review_composer(s, mut v, r, w) }
+                .Selection => selection_bar(mut v, r, w)
+                .More(n) => between(mut v, "more", w) { mut v, w => line(mut v, "t", helm.review.say.more_lines(n), w, SMALL, MUTED) }
+            }
+        }
+    }
+}
+
+/// A line as it is drawn now.
+struct Drawn { id: view str, at: u64, mark: helm.review.Mark, dragged: bool, w: f32, found: Vec<(u64, u64, bool)> }
+
+fn Drawn.stamp(l: Drawn, text: u64, d: helm.review.lines.DiffLine, light: bool) -> u64 {
+    let h = std.hash.mix64(text ^ l.w.to_bits().to_u64())
+    let flags = (match l.mark { .None => 0u64, .Picked => 1, .Commented => 2 }) * 4 + (if l.dragged { 2 } else { 0 }) + (if light { 1 } else { 0 })
+    for n in [flags, (d.old ?? 0).to_u64(), (d.new ?? 0).to_u64()] { h = std.hash.mix64(h ^ n) }
+    for (from, to, now) in l.found { h = std.hash.mix64(h ^ (from * 4096 + to * 2 + (if now { 1 } else { 0 }))) }
+    h
+}
+
+/// Line numbers, the sign and the code, broken over as many rows as it needs.
+fn code_line(mut v: ui.View<helm.Msg>, l: Drawn, d: helm.review.lines.DiffLine, p: helm.review.paint.LinePaint) {
+    let rows = code_rows(d.text, l.w - CODE_X - 6.0)
+    let (ground, words, sign): (Option<Ink>, Option<Ink>, Ink) = match d.mark { '+' => (.Some(ADD_BG), .Some(ADD_WORD), PLUS), '-' => (.Some(DEL_BG), .Some(DEL_WORD), DANGER), _ => (.None, .None, MUTED) }
+    let bg: Option<Ink> = match l.mark { .Picked => .Some(PICKED_BG), .Commented => .Some(ground ?? BAND), .None => ground }
+    let st = v.style(ui.Style { bg: if bg is .Some(i) { .Some(ink(v, i)) } else { .None }, hover_bg: .Some(ink(v, RAISED_HOVER)) })
+    v.stack_ix(l.at, ui.Box { w: .Fixed(l.w), h: .Fixed(rows.len().to_f32() * CODE_LH), style: st }) { mut v =>
+        v.describe(0, "Pick line ${d.new ?? d.old ?? 0}")
+        // One point of it is under the card's edge.
+        if l.mark != .None { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 3.0, rows.len().to_f32() * CODE_LH), fill: ink(v, if l.mark == .Picked { PICKED } else { WARN }) }) }
+        let font = CODE.font()
+        let muted = ink(v, MUTED)
+        if d.old is .Some(n) { let _ = v.paint_text("$n", ui.PaintText { at: ui.Rect.new(6.0, 0.0, 44.0, CODE_LH), color: muted, font }) }
+        if d.new is .Some(n) { let _ = v.paint_text("$n", ui.PaintText { at: ui.Rect.new(44.0, 0.0, 44.0, CODE_LH), color: muted, font }) }
+        if d.mark != ' ' { let _ = v.paint_text(if d.mark == '+' { "+" } else if d.mark == '-' { "-" } else { "\\" }, ui.PaintText { at: ui.Rect.new(82.0, 0.0, 14.0, CODE_LH), color: ink(v, sign), font }) }
+        let pieces = p.pieces(d.text.len())
+        for i in 0..rows.len() {
+            let (from, to) = rows[i]
+            let y = i.to_f32() * CODE_LH
+            if words is .Some(role) && p.words is .Some(x) { mark_code(mut v, d.text, from, to, x.start, x.end, y, ink(v, role), .None) }
+            for (a, z, now) in l.found { mark_code(mut v, d.text, from, to, a, z, y, ink(v, FOUND_NOW_EDGE).with_alpha(if now { 0.45 } else { 0.22 }), if now { .Some(FOUND_NOW_EDGE) } else { .None }) }
+            let (x, at) = (CODE_X, from)
+            for k in pieces {
+                if k.end <= from || k.start >= to { continue }
+                let shown = d.text[at..std.num.min(k.end, to)].clone()
+                let wide = code_width(shown)
+                let spaced = shown.replace("\t", "    ")
+                let _ = v.paint_text(spaced, ui.PaintText { at: ui.Rect.new(x, y, wide + 12.0, CODE_LH), color: ink(v, word_ink(helm.doc.Ink { tone: helm.doc.tone_of(k.tone) }, .Strong)), font })
+                x += wide
+                at = std.num.min(k.end, to)
+            }
+        }
+    }
+    let (id, at, dragged): (str, u64, bool) = (l.id.to_owned(), l.at, l.dragged)
+    v.on_input(|move e| match e.kind {
+        .Down { button: .Left, .. } => .Send(.Review(.Line { hunk: id.clone(), at, press: .Down }))
+        .Move if dragged => .Send(.Reader(.Over(e.rect.y + e.y)))
+        .Up { .. } if dragged => .Send(.Review(.Line { hunk: id.clone(), at, press: .Up }))
+        .Cancel if dragged => .Send(.Review(.Line { hunk: id.clone(), at, press: .Up }))
+        _ => .Pass
+    })
+}
+
+/// A ground under `a..z` of a line, on its row `from..to`.
+fn mark_code<M>(mut v: ui.View<M>, text: str, from: u64, to: u64, a: u64, z: u64, y: f32, fill: ui.Color, edge: Option<Ink>) {
+    let (a, z) = (std.num.max(a, from), std.num.min(z, to))
+    if a >= z { return }
+    let x = CODE_X + code_width(text[from..a])
+    let at = ui.Rect.new(x, y + 1.0, code_width(text[a..z]), CODE_LH - 2.0)
+    let _ = v.paint_rect(ui.PaintRect { at, fill, radius: 3.0, border_w: if edge.is_some() { 1.0 } else { 0.0 }, border_color: if edge is .Some(e) { ink(v, e) } else { fill } })
+}
+
+/// The thread's note on one line, under it: its words stand under the code, with a rule in the gutter.
+fn line_note(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, id: str, i: u64, text: str, w: f32) {
+    let edge = v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) })
+    v.col("note-$i", ui.Box { w: .Fixed(w), style: v.style(ui.Style { bg: .Some(ink(v, BAND)) }) }) { mut v =>
+        v.rect("top", ui.Box { h: .Fixed(1.0), style: edge })
+        v.row("in", ui.Box { w: .Fixed(w) }) { mut v =>
+            v.rect("bar", ui.Box { w: .Fixed(2.0), h: .Fill, style: edge })
+            v.col("words", ui.Box { w: .Fixed(w - 2.0), pad: ui.Insets { left: CODE_X - 2.0, right: 10.0, top: 5.0, bottom: 5.0 } }) { mut v =>
+                guide_words(s, mut v, "md", r, helm.documents.line_note(id, i), text, w - CODE_X - 10.0, helm.layout.COMPACT)
+            }
+        }
+        v.rect("bottom", ui.Box { h: .Fixed(1.0), style: edge })
+    }
+}
+
+/// Under the lines picked: comment on them, or drop the pick.
+fn selection_bar(mut v: ui.View<helm.Msg>, r: helm.review.Review, w: f32) {
+    let (label, hint) = helm.review.say.selection(r)
+    v.row("picked", ui.Box { w: .Fixed(w), align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 4.0), style: v.style(ui.Style { bg: .Some(ink(v, BAND)) }) }) { mut v =>
+        button(mut v, "comment-lines", label, Button { kind: .Outline }, .Review(.CommentLines))
+        if !hint.is_empty() { let _ = tag(mut v, "hint", hint, std.f32.max(w - 260.0, 40.0), SMALL, MUTED) }
+        v.space()
+        button(mut v, "clear", "Clear", Button { kind: .GhostMuted }, .Review(.ClearLines))
+    }
+}

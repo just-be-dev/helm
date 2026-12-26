@@ -1,0 +1,81 @@
+/// What stands for an artifact outside its panel: a card for each one a message links, and the rows of a thread's and an
+/// agent's output files. What they say is `helm.artifacts.say`'s.
+///
+/// Ported from the cards and rows of `app/src/artifacts.rs`.
+namespace helm.view
+
+/// The widest a card gets.
+const CARD_W: f32 = 420.0
+
+/// A card for each artifact that `md` links; nothing when it links none.
+pub fn artifact_cards(s: helm.App, mut v: ui.View<helm.Msg>, key: str, md: str, w: f32) {
+    let cards = helm.artifacts.say.cards(s.artifacts, md)
+    if cards.is_empty() { return }
+    v.col(key, ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v => for i in 0..cards.len() { artifact_card(s, mut v, i, cards[i], std.f32.min(w, CARD_W)) } }
+}
+
+fn artifact_card(s: helm.App, mut v: ui.View<helm.Msg>, i: u64, c: helm.artifacts.say.Card, w: f32) {
+    let link = if c.target.version is .Some(n) { "helm://artifact/${c.target.agent_id}/${c.target.id}?v=$n" } else { "helm://artifact/${c.target.agent_id}/${c.target.id}" }
+    let st = ui.Style { radius: 10.0, bg: .Some(ink(v, if c.open { RAISED_HOVER } else { RAISED })), hover_bg: .Some(ink(v, RAISED_HOVER)), border: .Some(ink(v, EDGE)), border_w: 1.0 }
+    let press: helm.Msg = if c.is_page { .Artifacts(.OpenPage(c.target.clone())) } else { .OpenItem(link.clone()) }
+    let pad: f32 = if c.is_page { 8.0 } else { 12.0 }
+    v.col_ix(i, ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.xy(pad, 8.0), style: v.style(st) }) { mut v =>
+        v.on_click(press)
+        v.describe(0, c.label)
+        if !c.is_page { v.on_input(|move e| if e.kind is .Down { button: .Left, .. } && (e.mods.cmd || e.mods.opt) { .Send(.Open(link.clone())) } else { .Pass }) }
+        if c.is_page && c.preview != .None { page_preview(s, mut v, "preview", c.preview, c.title, c.target.clone(), w - pad * 2.0) }
+        let inner = w - pad * 2.0 - (if c.is_page { 8.0 } else { 0.0 })
+        v.row("foot", ui.Box { w: .Fixed(w - pad * 2.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(if c.is_page { 4.0 } else { 0.0 }, 0.0) }) { mut v =>
+            v.rect("mark", ui.Box { w: .Fixed(8.0), h: .Fixed(28.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, ACCENT)) }) })
+            let action = if c.is_page { 86.0 + 30.0 } else { 28.0 }
+            let chipped = if c.thread.is_empty() { 0.0 } else { 80.0 }
+            v.col("words", ui.Box { w: .Fixed(std.f32.max(inner - 18.0 - action - chipped - 14.0, 60.0)), gap: 2.0 }) { mut v =>
+                let room = std.f32.max(inner - 18.0 - action - chipped - 14.0, 60.0)
+                line(mut v, "title", c.title, room, UI_MEDIUM, TEXT)
+                if !c.sub.is_empty() { line(mut v, "sub", c.sub, room, SMALL, MUTED) }
+            }
+            v.space()
+            if !c.thread.is_empty() { chip(mut v, "thread", c.thread) }
+            if c.is_page { icon_button(mut v, "copy", .Copy, "Copy link", Button { kind: .GhostMuted }, .Artifacts(.CopyPage(c.target.clone()))) }
+            let _ = tag(mut v, "action", c.action, 100.0, SMALL_MEDIUM, ACCENT)
+        }
+    }
+}
+
+/// One output file: a click opens it, or shows it in Finder.
+fn output_row(mut v: ui.View<helm.Msg>, i: u64, agent: str, f: helm.protocol.OutputFile, r: helm.artifacts.say.FileRow, w: f32) {
+    v.row_ix(i, ui.Box { w: .Fixed(w), align: .Center, gap: 8.0, pad: ui.Insets.xy(6.0, 3.0), style: v.style(ghost(v, ui.Style { radius: 6.0 })) }) { mut v =>
+        v.on_click(.Artifacts(.File { agent: agent.clone(), file: f.clone() }))
+        v.describe(0, r.label)
+        let sub = std.f32.min(std.f32.ceil(letters(mut v, r.sub, SMALL.font())) + 1.0, 200.0)
+        line(mut v, "name", r.name, w - 20.0 - sub, UI, if r.gone { MUTED } else { TEXT })
+        line(mut v, "sub", r.sub, sub, SMALL, MUTED)
+        help(mut v, f.path, .Below)
+    }
+}
+
+/// The inspector's "▸ Files (3)", opening to the thread's output files; nothing without any.
+pub fn thread_file_rows(s: helm.App, mut v: ui.View<helm.Msg>, agent: str, thread: str, w: f32) {
+    let .Some(files) = helm.artifacts.say.thread_files(s.artifacts, agent, thread) else { return }
+    v.col("files", ui.Box { w: .Fixed(w), gap: 2.0 }) { mut v =>
+        v.row("toggle", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            v.on_click(.Artifacts(.Files(thread.clone())))
+            v.describe(0, if s.artifacts.files_open.contains(thread) { "Hide files" } else { "Show files" })
+            let _ = tag(mut v, "t", files.heading, 200.0, SMALL_MEDIUM, BODY)
+        }
+        for i in 0..files.files.len() { output_row(mut v, i, agent, files.files[i], helm.artifacts.say.file_row(files.files[i], "", s.offset), w) }
+    }
+}
+
+/// The agent pane's "Files" section, newest first; nothing without any.
+pub fn agent_file_rows(s: helm.App, mut v: ui.View<helm.Msg>, agent: str, w: f32) {
+    let .Some(files) = helm.artifacts.say.agent_files(s.artifacts, agent) else { return }
+    v.col("files", ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
+        let _ = tag(mut v, "t", files.heading, 200.0, SMALL_MEDIUM, MUTED)
+        for i in 0..files.files.len() {
+            let f = files.files[i]
+            output_row(mut v, i, agent, f, helm.artifacts.say.file_row(f, s.thread_name(agent, f.thread_id), s.offset), w)
+        }
+        if files.more is .Some(label) { button(mut v, "all", label, Button { kind: .Ghost }, .Artifacts(.ShowAll(agent.clone()))) }
+    }
+}

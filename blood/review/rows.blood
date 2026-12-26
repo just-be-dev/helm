@@ -25,6 +25,7 @@ pub fn Rows.of(move heights: Vec<f32>) -> Rows {
 
 pub fn Rows.len(r: Rows) -> u64 { r.heights.len() }
 pub fn Rows.top(r: Rows, i: u64) -> f64 { r.tops[i] }
+pub fn Rows.tall(r: Rows, i: u64) -> f32 { r.heights[i] }
 /// The height of all of them.
 pub fn Rows.height(r: Rows) -> f64 { if r.heights.is_empty() { 0.0 } else { r.tops[r.heights.len()] - GAP.to_f64() } }
 

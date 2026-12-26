@@ -310,12 +310,12 @@ test "a comment on a reply goes to the composer, as a reply to its agent" {
 test "attached images open over the window and leave the message" {
     provide { std.sys.Host } {
         let r = scene("images")?
-        assert r.app.composer.images.items.len() == 2 && helm.media.wants(r.app, "/none").len() == 2
+        assert r.app.composer.images.items.len() == 2 && r.app.images.take_orders().len() == 5
         let row = at("page/main/card/composer/box/images/rows").index(0)
         r.send(.Activate { id: row.child("image-1").child("thumb").child("action") })
-        assert r.app.window.viewing is .Some(x) && x.title == "checkout-error.png · 144×90" && r.shows("lightbox")
+        assert r.app.images.open is .Some(x) && x.title == "checkout-error.png · 144×90" && r.shows("enlarged")
         r.key(.Escape, ui.Mods {})
-        assert r.app.window.viewing is .None && r.app.thread is .None
+        assert r.app.images.open is .None && r.app.thread is .None
         r.send(.Activate { id: row.child("image-1").child("remove").child("action") })
         assert r.app.composer.images.items.len() == 1
     }

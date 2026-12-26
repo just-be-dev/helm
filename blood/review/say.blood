@@ -116,10 +116,9 @@ pub fn rail(r: helm.review.Review) -> Vec<RailRow> {
         if step is .Group(id) && r.group(id) is .Some(x) {
             row.risk = .Some(risk_tone(x.risk))
             row.sub = "${if x.attention == "skim" { "skim" } else { "judgment" }} · ${helm.text.count(x.hunks.len(), "hunk")}"
-            let files = r.section_files(id)
-            let done = files.count { p => r.file_reviewed(p) }
+            let (files, done) = r.index.files_of(id)
             // A checked group (marked from the menu) may still share a file.
-            if done > 0 && done < files.len() && !row.done { row.sub.push(" · $done/${files.len()} files") }
+            if done > 0 && done < files && !row.done { row.sub.push(" · $done/$files files") }
         }
         if step is .Mechanical(id) && r.mechanical(id) is .Some(m) { row.sub = "mechanical · ${m.kind} · ${helm.text.count(m.hunks.len(), "hunk")}" }
         out.push(row)

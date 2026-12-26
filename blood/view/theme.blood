@@ -77,8 +77,17 @@ pub const PROPERTY: Ink = Ink { dark: 0xffabb1, light: 0x9c424d }
 pub const COMMENT: Ink = Ink { dark: 0x9e9e9e, light: 0x8a8a8a }
 pub const OPERATOR: Ink = Ink { dark: 0xd8d8d8, light: 0x3d3d3d }
 /// A diff's changed words, on their line's ground.
-pub const ADD_WORD: Ink = Ink { dark: 0x2a5827, light: 0xb8e9c1 }
-pub const DEL_WORD: Ink = Ink { dark: 0x6b2a2b, light: 0xf2bbb7 }
+pub const ADD_WORD: Ink = Ink { dark: 0x2a5827, light: 0xc3d9c0 }
+pub const DEL_WORD: Ink = Ink { dark: 0x553331, light: 0xf2c9c6 }
+/// A check, a diff's + and what it added.
+pub const PLUS: Ink = Ink { dark: 0x25ff18, light: 0x197414 }
+/// Lines picked in a diff, and the bar beside them.
+pub const PICKED_BG: Ink = Ink { dark: 0x021945, light: 0xecf1fe }
+pub const PICKED: Ink = Ink { dark: 0xfabbff, light: 0x912a9a }
+/// A comment's pin on an image, a question's, and the number in either.
+pub const PIN: Ink = Ink { dark: 0xff7527, light: 0xff7527 }
+pub const PIN_QUESTION: Ink = Ink { dark: 0x60aaf3, light: 0x60aaf3 }
+pub const ON_PIN: Ink = Ink { dark: 0x0b0b0b, light: 0x0b0b0b }
 
 /// A diagram's lines and arrowheads.
 pub const LINE: Ink = Ink { dark: 0x888888, light: 0x8a8a8a }

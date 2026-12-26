@@ -11,8 +11,8 @@
 ///   has no CSP), so a declared script or app never runs on a click.
 ///
 /// Ported from `app/src/artifacts.rs`; links are `helm.links`, a file's kind `helm.doc_links.file_kind`, and what the
-/// panel, cards and rows say `helm.artifacts.say`. Still there: drawing the panel, the cards and the rows, decoding pictures, and the video player (`video.rs`), so a video version
-/// has no more here than its kind.
+/// panel, cards and rows say `helm.artifacts.say`. Drawn by `view/artifact.blood` and
+/// `view/artifact_card.blood`. Still there: Share, and the images' right-click menu.
 namespace helm.artifacts
 
 /// Text read from disk for the panel (an output file), as the design caps it.
@@ -83,6 +83,8 @@ pub struct Panel {
     pub saved: Option<helm.download.Saved> = .None
     /// Until when (frame clock) the header's path reads "Copied", after a click copied it.
     pub path_copied: Option<f64> = .None
+    /// A video's time, transcript and marks.
+    pub video: Option<helm.video.Video> = .None
 }
 
 /// A markdown document as it is drawn: with its `mermaid diff`, `services` and `callstack` blocks expanded.
@@ -466,6 +468,18 @@ pub fn Panel.tick(mut p: Panel, now: f64) -> bool {
     Follow(str)
     /// The version note, whole or folded.
     Note(bool)
+    /// A click on the path in the header.
+    CopyPath
+    /// The header's Download, with the images inline or without.
+    Download { images: bool }
+    Saved(helm.download.Saved)
+    DismissLink
+    Reveal
+    RevealSaved
+    /// "Open in browser" of a page, "Open in Preview" of an image, and the page's own link.
+    OpenFile
+    OpenPage(helm.links.Artifact)
+    CopyLink
     /// "Show all" files in an agent's pane; a thread's "Files" row.
     ShowAll(str)
     Files(str)
@@ -477,7 +491,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Source(on) => helm.change(mut a.artifacts.panel) { mut p => p.show_source = on }
         .File { agent, file } => {
             a.acted()
-            a.review = .None
+            helm.review.close(mut a)
             a.artifacts.open_output(agent, file)
         }
         .Read { path, text } => a.artifacts.file_read(path, text)
@@ -485,6 +499,24 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .CopyPage(target) => a.artifacts.copy_page_link(target)
         .Follow(href) => a.artifacts.follow_link(href)
         .Note(open) => helm.change(mut a.artifacts.panel) { mut p => p.note_open = open }
+        .CopyPath => {
+            let (path, now) = (if a.artifacts.panel is .Some(p) { p.path() } else { "" }, a.now.to_f64() / 1000.0)
+            helm.change(mut a.artifacts.panel) { mut p => { let _ = p.copied(now) } }
+            a.effect(.Copy(path))
+        }
+        .Download { images } => if a.artifacts.panel is .Some(p) && p.got is .Some(g) {
+            a.effect(.Download { got: g.clone(), images: if images { .Some(p.images.files.clone()) } else { .None } })
+        }
+        .Saved(saved) => helm.change(mut a.artifacts.panel) { mut p => p.saved = .Some(saved.clone()) }
+        .DismissLink => helm.change(mut a.artifacts.panel) { mut p => p.links.note = .None }
+        .RevealSaved => if a.artifacts.panel is .Some(p) && p.saved is .Some(.File { path, .. }) { a.effect(.Reveal(path.clone())) }
+        .Reveal => if a.artifacts.panel is .Some(p) { a.effect(.Reveal(p.path())) }
+        .OpenFile => if a.artifacts.panel is .Some(p) { a.effect(if p.kind == "image" { .Preview(p.path()) } else { .Open(p.path()) }) }
+        .OpenPage(target) => a.artifacts.open_page(target)
+        .CopyLink => if a.artifacts.panel is .Some(p) {
+            a.effect(.Copy(helm.doc_links.file_url(p.path())))
+            a.say("Link copied.")
+        }
         .ShowAll(agent) => flip(mut a.artifacts.show_all, agent)
         .Files(thread) => flip(mut a.artifacts.files_open, thread)
     }
@@ -507,12 +539,13 @@ fn settle(mut a: helm.App) {
             .Read(path) => a.effect(.ReadOutput(path.clone()))
         }
     }
+    helm.annotate.settle(mut a)
 }
 
 /// Opens an artifact over whatever the side panel shows; `full`: in the whole window.
 pub fn open(mut a: helm.App, target: helm.links.Artifact, full: bool) {
     a.acted()
-    a.review = .None
+    helm.review.close(mut a)
     if full { a.artifacts.open_expanded(target) } else { a.artifacts.open(target) }
     settle(mut a)
 }

@@ -2,7 +2,7 @@
 ///
 /// Ported from `app/src/diagram_zoom.rs`, with the parts of Rune Kit's `image_zoom::math` it used:
 /// a scale over the fitted size and an offset from the centre, held so a zoomed drawing always
-/// covers its card. Still there: the bar on hover, the overlay a diagram opens in, and the keys.
+/// covers its card. Drawn by `view/diagram.blood`, over the window by `view/lightbox.blood`. Still there: the pinch.
 namespace helm.diagram
 
 /// The most a diagram zooms over its fit.

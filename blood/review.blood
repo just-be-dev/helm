@@ -36,8 +36,8 @@
 ///
 /// Ported from `app/src/review.rs`, `review/jump.rs` and `review/gallery.rs`: the state here, what the
 /// panel says in `helm.review.say`, which cards are built in `helm.review.rows`, a card's lines in
-/// `helm.review.lines` and their colours in `helm.review.paint`. Still there: drawing them, reading the
-/// gallery's images, and find's going to a match in the overview.
+/// `helm.review.lines` and their colours in `helm.review.paint`. Drawn by `view/review.blood` and
+/// `view/review/`. Still there: the right-click menu of a group in the rail.
 namespace helm.review
 
 pub const LINK_PREFIX: str = "helm://review/"
@@ -170,6 +170,7 @@ pub struct Review {
     /// The hunks painted so far.
     pub painted: Map<str, helm.review.paint.HunkPaint> = Map.new()
     calls: Vec<Call> = []
+    empty: helm.protocol.ReviewGuide = helm.protocol.ReviewGuide {}
     /// Comments made here, for their ids.
     made: u64 = 0
 }
@@ -177,14 +178,17 @@ pub struct Review {
 /// The calls made since the last time, to send in order. Also after `close`, before the review goes.
 pub fn Review.take_calls(mut r: Review) -> Vec<Call> { std.mem.take(mut r.calls) }
 
-pub fn Review.guide(r: Review) -> helm.protocol.ReviewGuide { if r.got is .Some(g) { g.guide.clone() } else { helm.protocol.ReviewGuide {} } }
+/// Its guide; an empty one before any.
+pub fn Review.guide(r: Review) -> view helm.protocol.ReviewGuide { if r.got is .Some(g) { g.guide } else { r.empty } }
 
-pub fn Review.group(r: Review, id: str) -> Option<helm.protocol.ReviewGroup> {
-    if r.got is .Some(g) { g.guide.groups.find { x => x.id == id } } else { .None }
+pub fn Review.group(r: Review, id: str) -> Option<view helm.protocol.ReviewGroup> {
+    if r.got is .Some(g) { for i in 0..g.guide.groups.len() { if g.guide.groups[i].id == id { return .Some(g.guide.groups[i]) } } }
+    .None
 }
 
-pub fn Review.mechanical(r: Review, id: str) -> Option<helm.protocol.ReviewMechanicalGroup> {
-    if r.got is .Some(g) { g.guide.mechanical.find { x => x.id == id } } else { .None }
+pub fn Review.mechanical(r: Review, id: str) -> Option<view helm.protocol.ReviewMechanicalGroup> {
+    if r.got is .Some(g) { for i in 0..g.guide.mechanical.len() { if g.guide.mechanical[i].id == id { return .Some(g.guide.mechanical[i]) } } }
+    .None
 }
 
 fn Review.reindex(mut r: Review) { r.index = if r.got is .Some(g) { helm.review.index.Index.of(g) } else { helm.review.index.Index {} } }
@@ -659,7 +663,7 @@ pub fn Review.poll(mut r: Review, now: i64) -> Option<i64> {
 /// `J`, `K`, `R`, `Shift-R` and `V`, when nothing else takes letters. False: the key goes on. `key` as
 /// typed; `plain`: no other modifier is held, no dialog is open and Annotate UI is off.
 pub fn Review.key(mut r: Review, key: str, shift: bool, plain: bool) -> bool {
-    if !plain || r.composer.is_some() || r.summary_focused { return false }
+    if !plain || r.composer.is_some() || r.follow_up.is_some() || r.summary_focused { return false }
     let section = section_id(r.step)
     match std.text.lower(key) {
         "j" => r.step_by(true)
@@ -1069,4 +1073,170 @@ pub fn Review.card_height(r: Review, id: str) -> f32 {
         std.num.min(h.lines.len(), helm.review.find.HUNK_LINES)
     } else if r.skeleton_hunk(id) is .Some(h) { h.excerpt.len() } else { 0 }
     CARD_H + lines.to_f32() * LINE_H
+}
+
+// ---------------------------------------------------------------- in the app
+
+/// A line under the pointer.
+@derive(Copy, Eq, Show) pub enum Press { Down, Over, Up }
+
+@derive(Eq, Show) pub enum Msg {
+    Go(helm.review.find.Step)
+    /// J and K, "Next", the stepper's arrows.
+    Step { forward: bool }
+    /// A letter: J, K, R, V.
+    Key { key: str, shift: bool }
+    /// "Mark reviewed" on a section, and the rail menu's, which leaves files it shares alone.
+    Mark { section: str, on: bool }
+    MarkOnly { section: str, on: bool }
+    MarkFile { path: str, on: bool }
+    /// "Expand" and "Collapse" on a reviewed file.
+    Fold(str)
+    ShowAll(str)
+    HideMechanical
+    HideReviewed
+    /// The pointer on a diff line.
+    Line { hunk: str, at: u64, press: Press }
+    ClearLines
+    /// "Comment on lines 3–5".
+    CommentLines
+    /// "Comment" on a group or a hunk.
+    Comment(helm.protocol.ReviewAnchor)
+    Edit(str)
+    Delete(str)
+    /// Folds or unfolds a sent comment.
+    Collapse { id: str, on: bool }
+    FollowUp(str)
+    SendFollowUp
+    CancelFollowUp
+    /// "Add draft", "Ask" and "Cancel" of the comment being written.
+    Save
+    Ask
+    Cancel
+    Send
+    Approve
+    RequestChanges
+    /// A version by its head; "Load v2"; "Go to latest".
+    Version(str)
+    LoadNewer
+    Latest
+    AskGuide
+    /// A `[[path#symbol]]` in the guide's words, or a row of a call stack.
+    Ref(str)
+    Jump(helm.protocol.ReviewSymbolRef)
+    /// Find opened: every hunk is loaded. A match of it.
+    Search
+    Match(helm.review.find.Spot)
+    DismissOutcome
+    /// The caret came into the general comment, or left it.
+    Summary { focused: bool }
+}
+
+/// A call of the review of `thread`.
+@derive(Eq, Show) pub struct Tag { pub thread: str, pub why: For }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    let .Some(r) = a.review.take() else { return }
+    let state = thread_state(a, r)
+    let writes = false
+    match move msg {
+        .Go(step) => r.go(step)
+        .Step { forward } => r.step_by(forward)
+        .Key { key, shift } => { let _ = r.key(key, shift, true) }
+        .Mark { section, on } => { r.mark(section, on); if on { r.step_by(true) } }
+        .MarkOnly { section, on } => r.mark_section_only(section, on)
+        .MarkFile { path, on } => r.mark_file(path, on)
+        .Fold(path) => r.toggle_expanded(path)
+        .ShowAll(id) => r.show_all_of(id)
+        .HideMechanical => r.hide_mechanical = !r.hide_mechanical
+        .HideReviewed => r.hide_reviewed = !r.hide_reviewed
+        .Line { hunk, at, press } => match press {
+            .Down => r.line_down(hunk, at)
+            .Over => r.line_drag_to(at)
+            .Up => { r.line_up(); writes = r.composer.is_some() }
+        }
+        .ClearLines => r.selection = .None
+        .CommentLines => { r.compose_lines(); writes = true }
+        .Comment(anchor) => { r.compose(anchor); writes = true }
+        .Edit(id) => { r.edit_comment(id); writes = true }
+        .Delete(id) => r.delete_comment(id)
+        .Collapse { id, on } => r.collapse(id, on)
+        .FollowUp(id) => { r.follow_up_start(id, state); if r.follow_up.is_some() { a.reader.focus = .Some(.ReviewFollowUp) } }
+        .SendFollowUp => r.follow_up_send(a.now)
+        .CancelFollowUp => r.follow_up = .None
+        .Save => r.compose_submit(a.now)
+        .Ask => r.compose_ask(state, a.now)
+        .Cancel => r.composer = .None
+        .Send => r.send_comments()
+        .Approve => r.approve(a.digests)
+        .RequestChanges => r.request_changes(a.digests)
+        .Version(head) => r.open_version(.Some(head))
+        .LoadNewer => r.load_newer()
+        .Latest => r.go_latest()
+        .AskGuide => r.ask_guide()
+        .Ref(name) => r.jump_to_ref(name)
+        .Jump(to) => r.jump_to(to)
+        .Search => r.load_for_find()
+        .Match(spot) => r.go_to_match(spot)
+        .DismissOutcome => r.outcome = .None
+        .Summary { focused } => { r.summary_focused = focused; if !focused { r.save_summary() } }
+    }
+    if writes && r.composer.is_some() { a.reader.focus = .Some(.ReviewComment) }
+    a.review = .Some(r)
+    settle(mut a)
+}
+
+/// The state of the review's thread, when its agent's list is loaded.
+pub fn thread_state(a: helm.App, r: Review) -> Option<str> {
+    let agent = r.got?.agent_id.clone()
+    let got = a.agents.get_view(agent)?
+    .Some((got.work_threads.find { t => t.id == r.thread_id })?.state)
+}
+
+/// Queues the calls the review made.
+fn settle(mut a: helm.App) {
+    let (calls, goal): (Vec<(str, Call)>, Option<ScrollTo>) = ([], .None)
+    helm.change(mut a.review) { mut r => goal = r.scroll_to.take(); for c in r.take_calls() { calls.push((r.thread_id.clone(), c.clone())) } }
+    if move goal is .Some(to) { a.reader.go.push(.Hunk { id: to.hunk.clone(), line: to.line }) }
+    for (thread, c) in calls { a.ask(.Review(Tag { thread: thread.clone(), why: c.why.clone() }), c.request.clone()) }
+}
+
+/// Opens a thread's review over what the side panel shows; the one that is open stays as it is.
+pub fn show(mut a: helm.App, thread: str, item: Option<str>) {
+    if a.review is .Some(r) && r.thread_id == thread { helm.change(mut a.review) { mut r => r.reopen(item, true) } } else {
+        close(mut a)
+        a.review = .Some(open(thread, item, true))
+    }
+    settle(mut a)
+}
+
+/// Closes it, with its general comment kept.
+pub fn close(mut a: helm.App) {
+    helm.change(mut a.review) { mut r => r.close() }
+    settle(mut a)
+    a.review = .None
+}
+
+/// After a reconnect: the version on screen is read again.
+pub fn again(mut a: helm.App) {
+    helm.change(mut a.review) { mut r => r.open_version(r.head.clone()) }
+    settle(mut a)
+}
+
+/// `review.changed`
+pub fn heard(mut a: helm.App, e: helm.protocol.HelmEvent) {
+    helm.change(mut a.review) { mut r => if e.thread_id == .Some(r.thread_id.clone()) { r.changed(e.change) } }
+    settle(mut a)
+}
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    helm.change(mut a.review) { mut r => if r.thread_id == tag.thread { r.answered(tag.why, reply.text) } }
+    settle(mut a)
+}
+
+/// The lines a jump lit go out; true while some are lit.
+pub fn tick(mut a: helm.App) -> bool {
+    let (lit, now) = (false, a.now)
+    helm.change(mut a.review) { mut r => lit = r.poll(now).is_some() }
+    lit
 }

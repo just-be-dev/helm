@@ -1,0 +1,58 @@
+/// The window on a sample page (`helm.sample_docs`, `helm.sample_review`), for the tests of the side panel's readers: they
+/// press and type as a person would, and [Rig.draw] plays the window's loop. No window or GPU behind it.
+namespace helm.view.rig
+
+pub struct Rig { pub app: Held, pub w: ui.Scene<helm.Msg>, sh: ui.FakeShell, none: helm.review.Review = helm.review.open("", .None, false) }
+pub struct Held { pub a: helm.App }
+
+impl ui.App<helm.Msg> for Held {
+    fn draw(s: Held, mut v: ui.View<helm.Msg>) { helm.view.window(s.a, mut v) }
+    fn on(mut s: Held, msg: helm.Msg, mut cmds: ui.Cmds<helm.Msg>) { helm.update(mut s.a, msg.clone(), s.a.now) }
+}
+
+pub fn open(page: str) -> Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let a = helm.sample.base(helm.fixtures.path("blood/sample"))?
+    if page.starts_with("review") { helm.sample_review.show(mut a, helm.fixtures.text("blood/sample/review.json")?, page)? } else { helm.sample_docs.show(mut a, helm.fixtures.text("blood/sample/docs.json")?, page)? }
+    Rig.of(a)
+}
+
+/// A window on `a`.
+pub fn Rig.of(move a: helm.App) -> Rig {
+    let rig = Rig { app: Held { a }, w: ui.Scene.open<helm.Msg>(16384, 1440.0, 900.0), sh: ui.FakeShell {} }
+    rig.w.prefer(.Instant)
+    rig.draw()
+    rig
+}
+
+pub fn Rig.draw(mut r: Rig) {
+    for _i in 0..6 {
+        let _ = r.w.step(r.app, mut r.sh, ui.OutlineText {})
+        // One more turn is due when something is still to be laid out.
+        let due = r.w.pending is .Rebuild { .. } | .Relayout
+        if helm.view.look_back(mut r.w, mut r.app.a) { r.w.invalidate() } else if !due { break }
+    }
+    let _ = r.w.step(r.app, mut r.sh, ui.OutlineText {})
+    if r.app.a.reader.focus is .Some(f) && helm.view.drawn_as(r.w, helm.view.field_key(f)) is .Some(id) {
+        r.app.a.reader.focus = .None
+        r.w.input(mut r.app, .Focus { id })
+        let _ = r.w.step(r.app, mut r.sh, ui.OutlineText {})
+    }
+}
+
+pub fn Rig.send(mut r: Rig, ev: ui.Input) { r.w.input(mut r.app, ev); r.draw() }
+pub fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods) { r.send(.Key { key, mods }) }
+
+/// The middle of the node keyed `key`.
+pub fn Rig.at(r: Rig, key: str) -> ui.Rect { r.w.rect_of(helm.view.drawn_as(r.w, key) ?? ui.Id.none()) ?? ui.Rect.zero() }
+pub fn Rig.press(mut r: Rig, key: str) {
+    let at = r.at(key)
+    r.click(at.x + at.w / 2.0, at.y + at.h / 2.0)
+}
+pub fn Rig.click(mut r: Rig, x: f32, y: f32) {
+    r.send(.Move { x, y })
+    r.send(.Down { x, y })
+    r.send(.Up { x, y })
+}
+
+/// The review that is open; an empty one without.
+pub fn Rig.review(r: Rig) -> view helm.review.Review { if r.app.a.review is .Some(x) { x } else { r.none } }

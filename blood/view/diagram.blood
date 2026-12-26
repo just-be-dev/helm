@@ -4,10 +4,25 @@ namespace helm.view
 /// Around a fitted diagram.
 priv const ROOM: f32 = helm.layout.BLOCK_PAD
 
+/// What a diagram's card takes and shows besides.
+pub struct DiagramLook {
+    /// The zoom bar; it also shows while it is zoomed.
+    bar: bool = false
+    /// The bar's button that opens the diagram on its own.
+    expand: bool = false
+    /// A press on a node is one.
+    nodes: bool = false
+    lights: Vec<helm.annotate.node.Light> = []
+    /// Larger than its own size, where there is room.
+    grow: bool = false
+}
+
+@derive(Eq, Show) pub enum DiagramDid { Zoom(helm.diagram.Zoom), Node(str), Alone }
+
 /// Draws `scene` in a card of `w` by `h`, seen through `zoom`. ⌘ and the wheel zoom about the pointer,
 /// a zoomed one pans with the wheel or a drag, a double-click goes to 2× there or back to fit.
-pub fn diagram<M: std.Storable>(mut v: ui.View<M>, key: str, scene: mermaid.Scene, w: f32, h: f32, zoom: helm.diagram.Zoom, send: |helm.diagram.Zoom| -> M) {
-    let fit = std.f32.min(1.0, std.f32.min((w - ROOM * 2.0) / std.f32.max(scene.width, 1.0), (h - ROOM * 2.0) / std.f32.max(scene.height, 1.0)))
+pub fn diagram<M: std.Storable>(mut v: ui.View<M>, key: str, scene: mermaid.Scene, w: f32, h: f32, zoom: helm.diagram.Zoom, look: DiagramLook, send: |move DiagramDid| -> M) {
+    let fit = std.f32.min(if look.grow { 2.0 } else { 1.0 }, std.f32.min((w - ROOM * 2.0) / std.f32.max(scene.width, 1.0), (h - ROOM * 2.0) / std.f32.max(scene.height, 1.0)))
     let k = fit * zoom.scale
     // Where the scene's top left is in the card.
     let (x, y) = (w / 2.0 + zoom.x - scene.width * k / 2.0, h / 2.0 + zoom.y - scene.height * k / 2.0)
@@ -25,8 +40,50 @@ pub fn diagram<M: std.Storable>(mut v: ui.View<M>, key: str, scene: mermaid.Scen
         }
         // Triangles cover the text of their own box.
         v.stack("labels", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => for l in scene.labels { paint_label(mut v, l, x, y, k) } }
+        for l in look.lights {
+            let .Some(n) = scene.nodes.find({ n => n.key == l.id }) else { continue }
+            let at = ui.Rect.new(x + n.rect.x * k, y + n.rect.y * k, n.rect.w * k, n.rect.h * k)
+            let (fill, edge): (f32, f32) = if l.current { (0.07, 0.8) } else { (0.035, 0.35) }
+            v.stack("at-${l.id}", ui.Box { w: .Fixed(at.right()), h: .Fixed(at.bottom()), pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.rect("light-${l.comment ?? "new"}", ui.Box { h: .Fill, style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, WARN).with_alpha(fill)), border: .Some(ink(v, WARN).with_alpha(edge)), border_w: 1.0 }) })
+            }
+        }
+        if look.bar || zoom.zoomed() {
+            v.row("corner", ui.Box { w: .Fixed(w), justify: .End, pad: ui.Insets.all(6.0) }) { mut v => zoom_bar(mut v, "bar", zoom.level(), look.expand, |press| match press {
+                .Out => send(.Zoom(zoom.at(zoom.scale / helm.diagram.STEP, 0.0, 0.0, w, h)))
+                .In => send(.Zoom(zoom.at(zoom.scale * helm.diagram.STEP, 0.0, 0.0, w, h)))
+                .Fit => send(.Zoom(helm.diagram.Zoom {}))
+                .Expand => send(.Alone)
+            }) }
+        }
     }
-    v.on_input(|move e| if zoom.on(e) is .Some(z) { .Send(send(z)) } else { .Pass })
+    v.on_input(|move e| {
+        // A click, not a drag nor half of a double-click, on a node.
+        if look.nodes && e.kind is .Up { button: .Left } && !(zoom.grab is .Some(g) && (std.f32.abs(e.x - w / 2.0 - g.x - zoom.x) > 3.0)) {
+            if node_at(scene, (e.x - x) / k, (e.y - y) / k) is .Some(id) { return .Send(send(.Node(id))) }
+        }
+        if zoom.on(e) is .Some(z) { return .Send(send(.Zoom(z))) }
+        if look.nodes && e.kind is .Down { button: .Left, .. } && node_at(scene, (e.x - x) / k, (e.y - y) / k).is_some() { .Take } else { .Pass }
+    })
+}
+
+fn node_at(scene: mermaid.Scene, x: f32, y: f32) -> Option<str> {
+    let n = scene.nodes.find({ n => x >= n.rect.x && y >= n.rect.y && x < n.rect.x + n.rect.w && y < n.rect.y + n.rect.h })?
+    .Some(n.key.clone())
+}
+
+@derive(Copy, Eq, Show) pub enum ZoomPress { Out, In, Fit, Expand }
+
+/// −, the level, +, Fit, and what opens it on its own.
+pub fn zoom_bar<M>(mut v: ui.View<M>, key: str, level: u64, expand: bool, send: |ZoomPress| -> M) {
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, LAYER)), border: .Some(ink(v, EDGE_STRONG)), border_w: 1.0, blocks_input: true })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: st }) { mut v =>
+        icon_button(mut v, "out", .Dash, "Zoom out", Button { kind: .Ghost, size: .Regular }, send(.Out))
+        v.row("level", ui.Box { w: .Fixed(44.0), justify: .Center }) { mut v => { let _ = tag(mut v, "t", "$level%", 44.0, SMALL, BODY) } }
+        icon_button(mut v, "in", .Plus, "Zoom in", Button { kind: .Ghost, size: .Regular }, send(.In))
+        button(mut v, "fit", "Fit", Button { kind: .Ghost, help: "Zoom to fit (⌘0)" }, send(.Fit))
+        if expand { icon_button(mut v, "expand", .Expand, "Open the diagram on its own", Button { kind: .Ghost, size: .Regular }, send(.Expand)) }
+    }
 }
 
 /// The filled shapes of one layer. Under all strokes and labels, which `mermaid` cuts around them.
@@ -79,8 +136,19 @@ fn paint_label<M>(mut v: ui.View<M>, l: mermaid.Label, x: f32, y: f32, k: f32) {
 /// A part's colour, or the one the diagram's source gave.
 fn part_color(light: bool, c: color.Rgba) -> ui.Color {
     let role = match helm.diagram.part(c) {
-        .None => return ui.Color { r: c.r, g: c.g, b: c.b, a: c.a }
+        .None => return if light { ui.Color { r: c.r, g: c.g, b: c.b, a: c.a } } else { at_night(c) }
         .Some(p) => match p { .Text => TEXT, .Muted => BODY, .Ground => PANEL, .Edge => EDGE_STRONG, .Node => LAYER_2, .NodeEdge => EDGE_STRONG, .Line => LINE, .Group => INSET }
     }
     ui.Color.from_rgb(if light { role.light } else { role.dark }, 1.0)
+}
+
+/// What a `mermaid diff` marks its boxes with (`helm.mermaid_diff`) is made for a light ground; the dark theme has its
+/// own. Any other colour stays the source's.
+fn at_night(c: color.Rgba) -> ui.Color {
+    let known: [(u32, Ink); 6] = [(0xdafbe1, ADD_BG), (0x1a7f37, ADD), (0xffebe9, DEL_BG), (0xcf222e, DANGER), (0xfff8c5, WARN_BG), (0x9a6700, WARN)]
+    for (rgb, role) in known {
+        let k = ui.Color.from_rgb(rgb, 1.0)
+        if std.f32.abs(k.r - c.r) + std.f32.abs(k.g - c.g) + std.f32.abs(k.b - c.b) < 0.02 { return ui.Color.from_rgb(role.dark, 1.0) }
+    }
+    ui.Color { r: c.r, g: c.g, b: c.b, a: c.a }
 }

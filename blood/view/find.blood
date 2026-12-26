@@ -1,0 +1,35 @@
+/// The find bar (⌘F) over a document or a review.
+///
+/// Ported from the bar of `app/src/find.rs`.
+namespace helm.view
+
+fn find_bar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let count = helm.find.count(s)
+    let none = s.find.current().is_none()
+    let fw = w - 20.0 * 4.0 - 24.0
+    v.row("find", ui.Box { w: .Fixed(w), align: .Center, gap: 2.0 }) { mut v =>
+        v.stack("box", ui.Box { w: .Fixed(fw), h: .Fixed(28.0) }) { mut v =>
+            let key = field_key(.Find)
+            let style = v.style(ui.Style {
+                font: UI.font(), radius: 6.0, focus_for: v.scope_id().child(key), pad: ui.Insets { left: 30.0, right: 10.0, top: 4.0, bottom: 4.0 }, caret_ink: .Some(ink(v, TEXT))
+                bg: .Some(ink(v, PANEL)), border: .Some(ink(v, FIELD_EDGE)), border_w: 1.0, color: .Some(ink(v, if s.find.query.is_empty() { MUTED } else { TEXT }))
+            })
+            v.field(key, "Find", s.find.query, ui.FieldSpec { w: .Fixed(fw), h: .Fixed(28.0), style }, |move text| .Find(.Query(move text)))
+            v.on_key(.Enter, ui.Mods {}, .Find(.Step { forward: true }))
+            v.on_key(.Enter, ui.Mods { shift: true }, .Find(.Step { forward: false }))
+            v.on_key(.Escape, ui.Mods {}, .Find(.Close))
+            v.row("over", ui.Box { w: .Fixed(fw), h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                v.decorative()
+                glyph(mut v, "g", .Search, 16.0, MUTED)
+                v.space()
+                if !count.is_empty() { let _ = tag(mut v, "count", count, fw / 2.0, SMALL, if none && !s.find.query.is_empty() { DANGER } else { MUTED }) }
+            }
+        }
+        let quiet = Button { kind: .GhostMuted, disabled: none, help_side: .BelowEnd }
+        icon_button(mut v, "previous", .Up, "Previous match", Button { help: "Previous match (⇧↩)", ..quiet }, .Find(.Step { forward: false }))
+        icon_button(mut v, "next", .Down, "Next match", Button { help: "Next match (↩)", ..quiet }, .Find(.Step { forward: true }))
+        let case = s.find.match_case
+        button(mut v, "case", "Aa", Button { kind: if case { .Outline } else { .Ghost }, help: if case { "Matching case; press to ignore case" } else { "Ignoring case; press to match case" }, help_side: .BelowEnd }, .Find(.Case))
+        icon_button(mut v, "close", .Close, "Close find", Button { kind: .GhostMuted, help_side: .BelowEnd }, .Find(.Close))
+    }
+}

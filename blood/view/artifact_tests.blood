@@ -1,0 +1,169 @@
+/// The artifact panel driven as a person would: press, drag over words, type, ask. No window or GPU behind it.
+namespace helm.view.artifact_tests
+
+fn panel(r: helm.view.rig.Rig) -> helm.artifacts.Panel { r.app.a.artifacts.panel.clone() ?? helm.artifacts.Panel {} }
+
+fn asked(r: helm.view.rig.Rig, method: str) -> str {
+    for c in r.app.a.calls { if c.request.method == method { return c.request.params.clone() } }
+    ""
+}
+
+/// Drags over `words` of the panel's document.
+fn drag(mut r: helm.view.rig.Rig, words: str) {
+    let d = r.app.a.docs.of(helm.documents.PANEL)
+    let from = d.text.find(words) ?? 0
+    let at = r.at(helm.documents.PANEL)
+    let look = helm.layout.Look { prose: if at.w > helm.fullscreen.READ_W { helm.fullscreen.READ_W } else { 0.0 } }
+    let lines = helm.layout.cover(d, helm.layout.stack(d, at.w, look, 100000.0, { _s => .None }), from, from + words.len())
+    let (a, b) = (lines[0].offset(at.x, at.y), lines[lines.len() - 1].offset(at.x, at.y))
+    r.send(.Down { x: a.x + 0.5, y: a.y + 10.0 })
+    r.send(.Move { x: a.x + 30.0, y: a.y + 10.0 })
+    r.send(.Move { x: b.right() - 0.5, y: b.y + 10.0 })
+    r.send(.Up { x: b.right() - 0.5, y: b.y + 10.0 })
+}
+
+test "selected words get a Comment button; what is typed becomes a draft beside them, and Send sends it" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("artifact")?
+        r.key(.Char { ch: 102 }, ui.Mods { cmd: true, shift: true })
+        assert r.app.a.artifacts.full
+        drag(mut r, "on a slow CI runner")
+        assert panel(r).notes.selection is .Some(x) && x.r#quote == "on a slow CI runner"
+        r.press("comment-start")
+        assert panel(r).notes.composer.is_some()
+        r.send(.Commit { text: "Which one?" })
+        // A question by its last letter; the switch makes it a comment.
+        assert panel(r).notes.composer is .Some(c) && c.asks()
+        r.press("Comment")
+        assert panel(r).notes.composer is .Some(c) && !c.asks()
+        r.press("add")
+        assert panel(r).notes.composer.is_none() && panel(r).notes.drafts()[0].text == "Which one?"
+        assert asked(r, "artifact.saveComment").contains("on a slow CI runner")
+        // Its card is level with the words.
+        let card = r.at(helm.view.card_key(panel(r).notes.comments[0].id))
+        let words = r.at(helm.documents.PANEL)
+        assert card.x > words.right() && card.y > words.y && card.y < words.y + 60.0
+    }
+}
+
+test "without a margin the new comment floats under its passage, and Escape drops it" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("artifact")?
+        drag(mut r, "submit click")
+        r.key(.Char { ch: 109 }, ui.Mods { cmd: true, opt: true })
+        let card = r.at(helm.view.NEW_CARD)
+        assert card.w == 388.0 && card.y > r.at(helm.documents.PANEL).y + 40.0
+        r.key(.Escape, ui.Mods {})
+        assert panel(r).notes.composer.is_none() && r.app.a.artifacts.panel.is_some()
+        r.key(.Escape, ui.Mods {})
+        assert r.app.a.artifacts.panel.is_none()
+    }
+}
+
+test "the header: versions, the source, the path of a file, the comment on it all" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("full")?
+        r.press("Source")
+        assert panel(r).show_source
+        r.press("older")
+        assert asked(r, "artifact.get").contains("\"version\":2")
+        let i = helm.view.rig.open("image")?
+        i.press("path")
+        assert i.app.a.effects.contains(.Copy("sample/shot.svg")) && helm.artifacts.say.path(panel(i)) == "Copied"
+        let g = helm.view.rig.open("artifact")?
+        g.press(helm.view.NOTE_BUTTON)
+        assert panel(g).notes.composer is .Some(c) && c.general()
+        assert g.at("comment-popover").w > 0.0
+        g.send(.Commit { text: "Shorter." })
+        g.key(.Enter, ui.Mods { cmd: true })
+        assert panel(g).notes.drafts()[0].text == "Shorter."
+    }
+}
+
+test "a decision is picked and noted in its card, and the list goes to one" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("decisions")?
+        r.press("o-a")
+        assert panel(r).decisions.answer("booking-link") is .Some(x) && x.picks == ["a"]
+        assert asked(r, "artifact.decide").contains("booking-link")
+        r.press(helm.view.DECISION_COUNT)
+        assert panel(r).decisions.list_open
+        r.press("d-retention")
+        assert !panel(r).decisions.list_open && panel(r).decisions.jumped == .Some("retention")
+        // Its card was under the fold.
+        let card = r.at(helm.view.decision_key("retention"))
+        assert card.y > 0.0 && card.y < 900.0
+    }
+}
+
+test "a click on the image drops a pin, a drag a region" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("image-comments")?
+        r.app.a.images.came("sample/shot.svg", .Ok(helm.image_load.Picture { w: 1280, h: 800, pixels: image.Image { w: 1, h: 1, pixels: [0, 0, 0, 0] } }), ui.ImageId.none())
+        helm.annotate.act(mut r.app.a, .Cancel)
+        r.w.invalidate()
+        r.draw()
+        let at = r.at("surface")
+        r.click(at.x + at.w / 4.0, at.y + at.h / 4.0)
+        assert panel(r).notes.composer is .Some(c) && c.image is .Some(m) && m.point == .Some(helm.protocol.ImagePoint { x: 320.0, y: 200.0 })
+        r.key(.Escape, ui.Mods {})
+        r.send(.Down { x: at.x + 10.0, y: at.y + 10.0 })
+        r.send(.Move { x: at.x + 110.0, y: at.y + 60.0 })
+        assert r.app.a.reader.drag.is_some()
+        r.send(.Up { x: at.x + 110.0, y: at.y + 60.0 })
+        assert panel(r).notes.composer is .Some(c) && c.image is .Some(m) && m.r#region.is_some() && r.app.a.reader.drag.is_none()
+    }
+}
+
+test "a table wider than the panel scrolls sideways, and a comment in it comes into sight" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("tables")?
+        let at = r.at(helm.documents.PANEL)
+        let d = r.app.a.docs.of(helm.documents.PANEL)
+        let i = d.blocks.find_index { b => b.kind is .Table { .. } } ?? 0
+        assert d.blocks[i].pan == 0.0
+        // Down over its rows is the panel's, sideways the table's.
+        r.send(.Wheel { x: at.x + 60.0, y: at.y + 240.0, dx: 80.0, dy: 0.0 })
+        assert r.app.a.docs.of(helm.documents.PANEL).blocks[i].pan == 80.0
+        r.send(.Wheel { x: at.x + 60.0, y: at.y + 240.0, dx: -500.0, dy: 0.0 })
+        assert r.app.a.docs.of(helm.documents.PANEL).blocks[i].pan == 0.0
+        let far = ""
+        for c in panel(r).notes.comments { if c.anchor is .Some(a) && a.r#quote.starts_with("Hardware") { far = c.id.clone() } }
+        assert !far.is_empty()
+        helm.update(mut r.app.a, .Notes(.Show(far)), 0)
+        r.draw()
+        assert r.app.a.docs.of(helm.documents.PANEL).blocks[i].pan > 0.0
+    }
+}
+
+test "Command-F finds in the document: typing goes to a match, Return to the next, Escape closes" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("artifact")?
+        r.key(.Char { ch: 102 }, ui.Mods { cmd: true })
+        assert r.app.a.find.open
+        r.send(.Commit { text: "the" })
+        let all = r.app.a.find.found.len()
+        assert all > 5 && helm.find.count(r.app.a) == "1 of $all"
+        r.key(.Enter, ui.Mods {})
+        assert helm.find.count(r.app.a) == "2 of $all"
+        r.press("previous")
+        assert helm.find.count(r.app.a) == "1 of $all"
+        r.press("case")
+        assert r.app.a.find.found.len() < all
+        r.key(.Escape, ui.Mods {})
+        assert !r.app.a.find.open && r.app.a.artifacts.panel.is_some()
+    }
+}
+
+test "a diagram opens on its own over the window, zooms, and closes" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("alone")?
+        assert r.app.a.images.open is .Some(o) && !o.zoom.zoomed()
+        r.press("in")
+        assert r.app.a.images.open is .Some(o) && o.zoom.zoomed()
+        r.press("fit")
+        assert r.app.a.images.open is .Some(o) && !o.zoom.zoomed()
+        r.key(.Escape, ui.Mods {})
+        assert r.app.a.images.open.is_none() && r.app.a.artifacts.panel.is_some()
+    }
+}

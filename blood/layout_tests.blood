@@ -91,6 +91,21 @@ test "a table shares its room by what its cells need" {
     assert t.nearest(long.text, 12.0, t.h - 3.0) is .Some(at) && at >= long.blocks[0].paras[2].from && at <= long.blocks[0].paras[2].to
 }
 
+test "a table whose words don't fit is wider than the document, and scrolls" {
+    let d = md("| Accuracy on scans | Handles tables | Operating cost |\n| - | - | - |\n| comprehensive | straightforward | proportionately |")
+    let l = helm.layout.block(d, d.blocks[0], 200.0, LOOK, .None)
+    assert l.over > 50.0 && l.frame.w == 200.0
+    // No word is broken.
+    for a in l.areas { assert a.at.w >= 40.0 }
+    assert l.areas[3].end - l.areas[3].first == 1
+    let before = l.words[0].x
+    d.blocks[0].pan = 1000.0
+    let end = helm.layout.block(d, d.blocks[0], 200.0, LOOK, .None)
+    assert (before - end.words[0].x - l.over).abs() < 0.01
+    let last = end.areas[end.areas.len() - 1].at
+    assert (last.x + last.w - 200.0).abs() < 1.0
+}
+
 test "a diff's code stands past its numbers, and wraps under itself" {
     let d = helm.doc.Doc.diff("d", " let a = 1;\n-let b = 2; // and a comment too long for its line\n", "x.rs", 1, 1)
     let l = helm.layout.block(d, d.blocks[0], 330.0, LOOK, .None)

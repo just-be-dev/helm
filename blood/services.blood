@@ -17,7 +17,7 @@
 /// participant a message names but nobody declared becomes a column; a line it cannot read is skipped); helmd tells a
 /// guide's author what it skipped (`src/daemon/review/services.ts`).
 ///
-/// Ported from `app/src/services.rs`. Still to draw (`view`): the block in a review guide. A header row of participant
+/// Ported from `app/src/services.rs`. Drawn by `view/review/guide.blood`: a header row of participant
 /// columns (and "State" when `has_state`), then a row per message: its number, an arrow between the columns `arrow`
 /// gives with the label above the columns `label_columns` gives, and its deltas in a column beside it. A message with
 /// a ref helmd resolved goes to its hunk on a click (`go_to`).

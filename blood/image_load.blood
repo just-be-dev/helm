@@ -46,14 +46,44 @@ pub fn decode(bytes: [u8], side: u32) -> Picture fails { image.Error } {
     Picture { pixels: image.resize(whole, fit_w, fit_h)?, w, h }
 }
 
+/// Points an SVG is drawn for, at two pixels each: the widest a panel's column gets.
+const SVG_PT: f64 = 960.0
+
 /// An image file, whole.
 pub fn file(path: str) -> Result<Picture, str> needs { std.sys.Fs } {
-    try { .Ok(decode(std.sys.Fs.read(path)?, TEXTURE_SIDE)?) } catch {
-        std.sys.IoError { kind, .. } => .Err(if kind == .NotFound { "The image file is missing." } else { "This image can't be shown: the file can't be read." })
+    let data = std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, .. } => return .Err(if kind == .NotFound { "The image file is missing." } else { "This image can't be shown: the file can't be read." })
+    }
+    bytes(data)
+}
+
+/// An image the app has.
+pub fn bytes(data: [u8]) -> Result<Picture, str> {
+    if is_svg(data) { return drawing(data) }
+    try { .Ok(decode(data, TEXTURE_SIDE)?) } catch {
         image.Error.Malformed => .Err("This image can't be shown: the file is damaged.")
         image.Error.Unsupported => .Err("This image can't be shown: its format isn't supported.")
         image.Error.PixelLimit { w, h } => .Err("This image can't be shown: it is too large ($w × $h pixels).")
     }
+}
+
+/// An SVG file: markup, whose first element is one.
+pub fn is_svg(data: [u8]) -> bool {
+    let head = std.text.lower(std.text.from_utf8_lossy(data[..std.num.min(data.len(), 1024)]))
+    head.trim_view().starts_with("<") && head.contains("<svg")
+}
+
+/// An SVG as pixels, two for each point of its size. No scripts, nothing outside the file, and no text: Blood's `svg`
+/// has no fonts.
+fn drawing(data: [u8]) -> Result<Picture, str> {
+    try {
+        let own = svg.probe_svg_viewport(data, 0, 0)?
+        let (w, h) = (std.num.max(own.width, 1), std.num.max(own.height, 1))
+        let k = std.num.min(2.0, SVG_PT * 2.0 / w.to_f64())
+        let (fit_w, fit_h) = fit((w.to_f64() * k).to_u32(), (h.to_f64() * k).to_u32(), TEXTURE_SIDE)
+        let drawn = svg.render(data, fit_w.to_u64(), fit_h.to_u64())?
+        .Ok(Picture { pixels: image.Image { w: drawn.width.to_u32(), h: drawn.height.to_u32(), pixels: drawn.pixels }, w: w.to_u32(), h: h.to_u32() })
+    } catch { _ => .Err("This image can't be shown: the file is damaged.") }
 }
 
 /// How a JPEG's EXIF data says to turn it: 1 (as it is) to 8.

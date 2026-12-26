@@ -27,10 +27,12 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
     let files = helm.bundle.Files.find()
     let paths = helm.client.Paths.from_env()
     let light = args.contains("--light")
+    let images = helm.images.Loader.open()?
+    defer helm.images.Loader.close(move images)
     if sample {
         let app = helm.sample.open("${files.root}/sample", scene) catch { helm.sample.NoScene { name } => { std.sys.Stdio.eprintln("no scene $name"); return 2 }, _ => ? }
         app.light = light
-        show(mut app, helm.desk.Desk.sample(paths), wires, files.root, helm.crash_log.Log {}, true, snap)
+        show(mut app, helm.desk.Desk.sample(paths), wires, images, files.root, helm.crash_log.Log {}, true, snap)
         return 0
     }
     let app = App.new()
@@ -53,7 +55,9 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
     scope {
         let beside = fork { wires.run(paths, launcher, at, host) }
         defer beside.cancel()
-        show(mut app, move desk, wires, files.root, move log, false, snap)
+        let pictures = fork { images.run() }
+        defer pictures.cancel()
+        show(mut app, move desk, wires, images, files.root, move log, false, snap)
     }
     0
 }
@@ -74,20 +78,24 @@ fn zone() -> i64 needs { std.sys.Process } {
     if out is .Some(o) { helm.time.parse_offset(o.stdout.trim()) ?? 0 } else { 0 }
 }
 
-/// Runs the window until it closes. `still`: the clock is the sample's.
-fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, root: str, move log: helm.crash_log.Log, still: bool, snap: bool) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
+/// Runs the window until it closes. `still`: the clock is the sample's, and pictures are read at once.
+fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images: helm.images.Loader, root: str, move log: helm.crash_log.Log, still: bool, snap: bool) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
     let r = ui.app.Runner.open<helm.visitor.stage.Win, Msg>()
     defer r.close()
     for (face, file) in helm.view.FONTS { r.font(face, "$root/$file", 0) }
     let (turns, window, relaunch): (u64, Vec<helm.desk.Ask>, bool) = (0, [], false)
     // The feed and the thread stay at their end until the reader scrolls up.
     let (feed, thread) = (helm.view.Tail.of(helm.view.scroll_id(app, .Feed)), helm.view.Tail.of(helm.view.scroll_id(app, .Thread)))
-    let store = desk.paths.attachments.clone()
+    app.images.store = desk.paths.attachments.clone()
     let (start, size) = (app.now, window_size(after(std.os.args(), "--size") ?? ""))
     let mac = helm.mac.Bridge.new()
     while r.next(mut app, { a, mut sh =>
         sh.window(.Main, "Helm", size.0, size.1)
-        for fd in wires.fds() { sh.fd(fd, .Woken) }
+        // A picture's window calls every descriptor ready each turn, and never comes to rest.
+        if !snap {
+            for fd in wires.fds() { sh.fd(fd, .Woken) }
+            sh.fd(images.fd(), .Woken)
+        }
         helm.view.visitor_windows(a, mut sh)
         if !still { sh.every("tick", std.time.millis(a.beat()), .Tick) }
     }, { win, a, mut v => match win { .Main => helm.view.window(a, mut v), .Visitor(id) => helm.view.visitor(a, mut v, id), .Pill => helm.view.visitor_pill(a, mut v) } }, { mut a, move msg, mut cmds =>
@@ -110,6 +118,9 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, root: s
         helm.view.follow(mut r, .Main, mut feed)
         helm.view.follow(mut r, .Main, mut thread)
         if follows(mut app, feed.following, thread.following) { r.invalidate_all(); r.wake_now() }
+        for o in app.images.take_orders() { if still { helm.view.upload(mut r, mut app, helm.images.load(o.clone())) } else { images.order(o.clone()) } }
+        while images.next() is .Some(done) { helm.view.upload(mut r, mut app, done) }
+        helm.view.follow_reader(mut r, mut app)
         if desk.watch(app) {
             relaunch = true
             r.request_quit()
@@ -121,11 +132,10 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, root: s
             let _ = sh.set_cursor(helm.view.pointer(app))
             changed = helm.window.clipboard(mut app, sh.host_handle())
             helm.typing.clipboard(mut app, sh.host_handle())
-            if pictures(mut app, mut sh, store) { changed = true }
         }
         if changed { r.invalidate_all(); r.wake_now() }
         turns += 1
-        if snap { r.invalidate_all(); if turns == SNAP_TURNS { r.request_quit() } else { r.wake_now() } }
+        if snap { if turns % 2 == 0 { r.invalidate_all() }; if turns == SNAP_TURNS { r.request_quit() } else { r.wake_now() } }
     }
     desk.quit(app, relaunch)
 }
@@ -136,21 +146,6 @@ fn follows(mut a: App, feed: bool, thread: bool) -> bool {
     if a.view == .Dispatch && a.feed.scrolled_up == feed { helm.feed.on(mut a, .ScrolledUp(!feed)); news = true }
     if a.thread is .Some(t) && t.scrolled_up == thread { helm.inspector.on(mut a, .ScrolledUp(!thread)); news = true }
     news
-}
-
-/// Hands the window the pictures that are on screen and not there yet. True when there were any.
-fn pictures(mut a: App, mut sh: ui.Window, store: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
-    let all = helm.media.wants(a, store)
-    for (key, source) in all {
-        let got: Option<helm.image_load.Picture> = match source {
-            .File(path) => match helm.image_load.file(path) { .Ok(p) => .Some(p), .Err(_) => .None }
-            .Sample(id) => if a.media.sample.lookup(id) is .Some(png) { try helm.image_load.decode(png, helm.media.SIDE) } else { .None }
-            .Attached(id) => if (a.composer.images.items.find { i => i.key == id }) is .Some(i) { try helm.image_load.decode(i.bytes, helm.media.SIDE) } else { .None }
-        }
-        let shown: Option<helm.media.Picture> = if got is .Some(p) { .Some(helm.media.Picture { image: sh.upload_image(p.pixels.pixels, p.pixels.w.to_u64(), p.pixels.h.to_u64()), w: p.w, h: p.h }) } else { .None }
-        a.media.put(key, shown)
-    }
-    !all.is_empty()
 }
 
 /// What only the window can do.

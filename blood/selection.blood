@@ -49,8 +49,16 @@ impl std.Show for Selection {
     Copy(str)
     /// "Run" on a shell block (`With.runs`).
     Run(helm.run.Command)
-    /// The diagram that is block `block` was zoomed or panned.
-    Zoom { block: u64, zoom: helm.diagram.Zoom }
+    /// The diagram that is block `block` of document `doc` was zoomed or panned.
+    Zoom { doc: str, block: u64, zoom: helm.diagram.Zoom }
+    /// The table that is block `block` of document `doc` was scrolled sideways.
+    Pan { doc: str, block: u64, to: f32 }
+    /// The diagram was asked for on its own, over the window.
+    Alone { doc: str, block: u64 }
+    /// A picture was pressed: its address.
+    Picture(str)
+    /// The diagram's node `node` was pressed.
+    Node { doc: str, block: u64, node: str }
 }
 
 /// A range of a document shown in a colour of its own: a comment's passage, a match.

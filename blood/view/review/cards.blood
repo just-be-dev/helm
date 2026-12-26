@@ -1,0 +1,208 @@
+/// Where the hunk cards of the review's section stand. Only those near the viewport are drawn (`helm.review.rows`), so
+/// a section of hundreds of hunks opens and scrolls like a small one: a card is as tall as its lines are, and once
+/// drawn, as tall as it came out, with its comments and notes.
+///
+/// Laid out again after every change of the app ([lay_cards]) and measured after every frame ([look_review]), which also
+/// keeps the reader's place when cards above it grow or shrink.
+///
+/// Ported from `card_height` and `hunk_list` of `app/src/review.rs`.
+namespace helm.view
+
+pub struct Cards {
+    /// The section they are of.
+    pub section: str = ""
+    pub ids: Vec<str> = []
+    pub rows: helm.review.rows.Rows = helm.review.rows.Rows.of([])
+    /// How wide they are, and where the first starts in what scrolls.
+    w: f32 = 1000.0
+    pub top: f32 = 0.0
+    /// The height of each card seen, by [state_of].
+    tall: Map<str, f32> = Map.new()
+    /// What was at the top of the viewport, how far under its top, and how far the pane was scrolled.
+    held: Option<(str, f64, f32)> = .None
+}
+
+/// Below the head's line, and the `@@` line under it.
+const HUNK_HEAD: f32 = 33.0
+const HUNK_AT: f32 = 18.0
+/// From one line of a hunk to the next.
+const CODE_LH: f32 = 18.0
+/// Where its code starts: two line numbers and the sign, with their gaps.
+const CODE_X: f32 = 96.0
+
+/// A section, as a name.
+pub fn step_name(step: helm.review.find.Step) -> str { match step { .Overview => "overview", .Group(id) => "g-$id", .Mechanical(id) => "m-$id" } }
+
+/// A card's name, with what makes it taller or shorter by much.
+fn state_of(r: helm.review.Review, id: str) -> str { if r.folded(id) { "folded $id" } else if r.hunks.contains(id) { "open $id" } else { "loading $id" } }
+
+fn head_height(r: helm.review.Review, id: str) -> f32 {
+    let header = if r.hunks.get_view(id) is .Some(h) && h.header is .Some(at) { !at.is_empty() } else { r.skeleton_hunk(id) is .Some(sk) && sk.header is .Some(at) && !at.is_empty() }
+    HUNK_HEAD + (if header { HUNK_AT } else { 0.0 })
+}
+
+/// A card's height before it was drawn: exact but for its notes and comments.
+fn guess(r: helm.review.Review, id: str, w: f32) -> f32 {
+    let head = head_height(r, id)
+    if r.folded(id) { return head }
+    if r.hunks.get_view(id) is .Some(h) {
+        let (n, rows) = (std.num.min(h.lines.len(), helm.review.find.HUNK_LINES), 0u64)
+        for i in 0..n { rows += if h.lines[i].len() < 40 { 1 } else { code_rows(h.lines[i][1..], w - CODE_X - 6.0).len() } }
+        return head + 4.0 + rows.to_f32() * CODE_LH
+    }
+    let excerpt = if r.skeleton_hunk(id) is .Some(h) { h.excerpt.len() } else { 0 }
+    head + 24.0 + excerpt.to_f32() * (CODE_LH + 2.0)
+}
+
+/// How wide some code is. A tab is four spaces.
+fn code_width(text: str) -> f32 {
+    let tabs: u64 = 0
+    for i in 0..text.len() { if text.byte(i) == '\t' { tabs += 1 } }
+    helm.advance.width(text, MONO, CODE.size) + tabs.to_f32() * CODE.size * 1.8
+}
+
+/// The rows a line of code takes in `room` points: broken after a space, or inside a word that is longer than a row.
+pub fn code_rows(text: str, room: f32) -> Vec<(u64, u64)> {
+    let cell = CODE.size * 0.6
+    if text.len().to_f32() * cell <= room && !text.contains("\t") { return [(0, text.len())] }
+    let (out, from, at, x, after): (Vec<(u64, u64)>, u64, u64, f32, u64) = ([], 0, 0, 0.0, 0)
+    while at < text.len() {
+        let end = helm.advance.next(text, at)
+        let blank = text.byte(at) is ' ' | '\t'
+        let w = code_width(text[at..end])
+        if x + w > room && at > from && !blank {
+            let cut = if after > from { after } else { at }
+            out.push((from, cut))
+            from = cut
+            at = cut
+            x = 0.0
+            continue
+        }
+        x += w
+        if blank { after = end }
+        at = end
+    }
+    out.push((from, text.len()))
+    out
+}
+
+/// Works out the cards again. After every change of the app.
+pub fn lay_cards(mut a: helm.App) {
+    let .Some(r) = a.review.take() else { return }
+    lay(mut a.reader, r)
+    paint_near(a.reader, mut r)
+    a.review = .Some(r)
+}
+
+fn lay(mut s: helm.reader.Reader, r: helm.review.Review) {
+    let section = "${step_name(r.step)} ${r.guide().head}"
+    if s.cards.section != section {
+        s.cards.section = section
+        s.cards.held = .None
+        // The next section's pane starts at its top.
+        s.review.y = 0.0
+        s.cards.top = 0.0
+    }
+    s.cards.ids = r.cards()
+    let heights: Vec<f32> = Vec.with_capacity(s.cards.ids.len())
+    for id in s.cards.ids {
+        let name = state_of(r, id)
+        let h = s.cards.tall.lookup(name) ?? 0.0
+        if h == 0.0 { h = guess(r, id, s.cards.w); s.cards.tall.insert(name, h) }
+        heights.push(h)
+    }
+    s.cards.rows = helm.review.rows.Rows.of(heights)
+}
+
+/// The cards to draw, from the first up to the second.
+fn near(s: helm.reader.Reader) -> (u64, u64) { s.cards.rows.near((s.review.y - s.cards.top).to_f64(), if s.review.h > 0.0 { s.review.h.to_f64() } else { 700.0 }) }
+
+fn paint_near(s: helm.reader.Reader, mut r: helm.review.Review) {
+    let (from, to) = near(s)
+    r.paint(s.cards.ids[from..to])
+}
+
+/// Looks at how the review was laid out: true when the next frame differs for it.
+fn look_review<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
+    let .Some(at) = port(w, .Review) else { return false }
+    let .Some(r) = a.review.take() else { return false }
+    let (from, to) = near(a.reader)
+    let changed = at != a.reader.review
+    a.reader.review = at
+    if std.f32.abs(at.w - 24.0 - a.reader.cards.w) > 0.5 {
+        // Lines break elsewhere.
+        a.reader.cards.w = at.w - 24.0
+        a.reader.cards.tall.clear()
+        changed = true
+    }
+    let cards = drawn_as(w, "cards")
+    if cards is .Some(list) && w.rect_of(list) is .Some(all) && rect_as(w, pane_key(.Review)) is .Some(pane) {
+        let top = all.y - pane.y + at.y
+        if std.f32.abs(top - a.reader.cards.top) > 0.5 { a.reader.cards.top = top; changed = true }
+        for i in from..std.num.min(to, a.reader.cards.ids.len()) {
+            let id = a.reader.cards.ids[i].clone()
+            if w.rect_of(list.child(hunk_key(id))) is .Some(is) && std.f32.abs(is.h - a.reader.cards.rows.tall(i)) > 0.5 {
+                a.reader.cards.tall.insert(state_of(r, id), is.h)
+                changed = true
+            }
+        }
+    }
+    if changed { lay(mut a.reader, r) }
+    if hold(mut w, mut a.reader) { changed = true }
+    let first = a.reader.cards.rows.at((a.reader.review.y - a.reader.cards.top).to_f64())
+    r.top_hunk = a.reader.cards.ids.get_cloned(first)
+    paint_near(a.reader, mut r)
+    // A drag over the lines: which one the pointer is on now.
+    let over: Option<u64> = .None
+    if a.reader.over is .Some(y) && r.drag is .Some(d) { over = line_under(w, r, d.hunk, y) }
+    a.reader.over = .None
+    a.review = .Some(r)
+    if over is .Some(i) { helm.review.on(mut a, .Line { hunk: "", at: i, press: .Over }); changed = true }
+    changed
+}
+
+/// Scrolls so that what was at the top of the viewport is there still, though cards above it changed height. True when
+/// it had to.
+fn hold<M>(mut w: ui.Scene<M>, mut s: helm.reader.Reader) -> bool {
+    let c = s.cards
+    let moved = false
+    if c.held is .Some((id, under, was)) {
+        let i = if c.ids.get_cloned(c.rows.at((s.review.y - c.top).to_f64())) == .Some(id.clone()) { c.rows.at((s.review.y - c.top).to_f64()) } else { c.ids.find_index({ x => x == id }) ?? c.ids.len() }
+        if i < c.ids.len() {
+            let y = (c.rows.top(i) + std.num.min(under, c.rows.tall(i).to_f64())).to_f32() + c.top + s.review.y - was
+            if std.f32.abs(y - s.review.y) > 0.5 && scroll_to(mut w, .Review, y) {
+                moved = true
+                if port(w, .Review) is .Some(at) { s.review = at }
+            }
+        }
+    }
+    let y = (s.review.y - s.cards.top).to_f64()
+    let i = s.cards.rows.at(y)
+    // Above the cards nothing is held: what is there stands still.
+    s.cards.held = if y > 0.0 && i < s.cards.ids.len() { .Some((s.cards.ids[i].clone(), y - s.cards.rows.top(i), s.review.y)) } else { .None }
+    moved
+}
+
+fn lines_of<M>(w: ui.Scene<M>, hunk: str) -> Option<ui.Id> { .Some(drawn_as(w, "cards")?.child(hunk_key(hunk)).child("lines")) }
+
+/// Where line `i` of a hunk is in the window, when it is drawn.
+pub fn line_at<M>(w: ui.Scene<M>, hunk: str, i: u64) -> Option<ui.Rect> { w.rect_of(lines_of(w, hunk)?.index(i)) }
+
+/// The line of `hunk` at `y` in the window, or the nearest one above.
+fn line_under<M>(w: ui.Scene<M>, r: helm.review.Review, hunk: str, y: f32) -> Option<u64> {
+    let lines = lines_of(w, hunk)?
+    let n = std.num.min(r.hunks.get_view(hunk)?.lines.len(), helm.review.find.HUNK_LINES)
+    let out: u64 = 0
+    for i in 0..n { if w.rect_of(lines.index(i)) is .Some(at) && at.y <= y { out = i } }
+    .Some(out)
+}
+
+/// Where a hunk's card, or a line of it, is in the window, and whether that is certain: a card that isn't drawn is
+/// about there.
+fn hunk_at<M>(w: ui.Scene<M>, a: helm.App, id: str, line: Option<u64>) -> Option<(ui.Rect, bool)> {
+    let list = drawn_as(w, "cards")?
+    if line is .Some(i) && line_at(w, id, i) is .Some(r) { return .Some((r, true)) }
+    if w.rect_of(list.child(hunk_key(id))) is .Some(r) { return .Some((r, line.is_none() || !(a.review is .Some(on) && on.hunks.contains(id)))) }
+    let (all, i) = (w.rect_of(list)?, a.reader.cards.ids.find_index({ x => x == id })?)
+    .Some((ui.Rect.new(all.x, all.y + a.reader.cards.rows.top(i).to_f32(), all.w, 60.0), false))
+}

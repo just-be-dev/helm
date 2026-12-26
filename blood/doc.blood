@@ -70,6 +70,8 @@ pub struct Block {
     /// In a list whose items stand close together.
     pub tight: bool = false
     pub paras: Vec<Para> = []
+    /// How far a table wider than the document is scrolled to the right.
+    pub pan: f32 = 0.0
     /// Changes when anything it draws does: what a view remembers it by.
     pub hash: u64 = 0
 }
@@ -148,6 +150,11 @@ pub struct Docs { all: Map<str, Doc> = Map.new(), empty: Doc = Doc { id: "" } }
 pub fn Docs.of(d: Docs, id: str) -> view Doc { if d.all.get_view_str(id) is .Some(doc) { doc } else { d.empty } }
 
 pub fn Docs.put(mut d: Docs, move doc: Doc) { d.all.insert(doc.id.clone(), doc) }
+
+/// Scrolls the table that is block `block` of `id`.
+pub fn Docs.pan(mut d: Docs, id: str, block: u64, to: f32) {
+    if block < d.of(id).blocks.len() { let _ = d.all.update_or_insert_str(id, { => Doc { id: id.clone() } }, { mut doc => doc.blocks[block].pan = std.f32.max(to, 0.0) }) }
+}
 
 /// `id` is the text `src` now, without Markdown.
 pub fn Docs.plain(mut d: Docs, id: str, src: str) { if d.of(id).src != src { d.put(Doc.plain(id, src)) } }
@@ -520,7 +527,7 @@ pub fn paint(mut out: Vec<Run>, line: str, at: u64, mut lexer: syntax.Lexer) {
     let last: u64 = 0
     for s in spans {
         if s.start > last { put(mut out, at + s.start, .Plain) }
-        put(mut out, at + s.end, tone(s.tone))
+        put(mut out, at + s.end, tone_of(s.tone))
         last = s.end
     }
     if last < line.len() { put(mut out, at + line.len(), .Plain) }
@@ -533,7 +540,8 @@ pub fn put(mut out: Vec<Run>, end: u64, tone: Tone) {
     if n > 0 && out[n - 1].ink.tone == tone { out[n - 1].end = end } else { out.push(Run { end, ink: Ink { tone } }) }
 }
 
-priv fn tone(t: syntax.Tone) -> Tone {
+/// A lexer's tone as a document's.
+pub fn tone_of(t: syntax.Tone) -> Tone {
     match t {
         .Plain | .Space | .Variable | .Parameter => .Plain
         .Keyword => .Keyword, .StringLit => .Str, .Comment => .Comment, .Number => .Number, .Type => .Type, .Function => .Func

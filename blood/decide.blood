@@ -18,8 +18,7 @@
 /// "Plan cancelled" and take no answers until "Reopen plan" (`artifact.reopenDecisions`) or a new
 /// version with open decisions.
 ///
-/// Ported from `app/src/decide.rs`. Still there: drawing what [Card], [PlanBar], [ListRow] and
-/// [CancelPlan] say, and opening the question field of "Ask", which is `annotate.rs`'s composer.
+/// Ported from `app/src/decide.rs`. Drawn by `view/decide.blood`. Still there: drawing what [CancelPlan] says.
 namespace helm.decide
 
 /// The document a panel shows.
@@ -564,6 +563,73 @@ pub fn on(mut a: helm.App, move msg: Msg) {
 
 pub fn replied(mut a: helm.App, reply: helm.Reply) {
     if reply.failure() is .Some(e) { helm.change(mut a.cancel_plan) { mut c => { c.sending = false; c.error = .Some(helm.error_text(e)) } }; return }
-    a.cancel_plan = .None
+    let was = a.cancel_plan.take()
+    if was is .Some(c) && reply.read<helm.protocol.ArtifactCancelDecisionsResult>() is .Ok(r) {
+        helm.change(mut a.artifacts.panel) { mut p => if p.doc() is .Some(d) && d.agent_id == c.agent_id && d.id == c.id { p.decisions.plan_cancelled(r.clone()) } }
+    }
     helm.helmd.read_status(mut a)
+}
+
+/// What the user did with the decisions of the document in the panel.
+@derive(Eq, Show) pub enum Did {
+    Pick { block: str, key: str }
+    /// "Add note", "Edit answer"; its field; "Clear" or "Undo change".
+    Note(str)
+    SaveNote
+    CancelNote
+    Clear(str)
+    /// "N of M decisions open", and a row of the list it opens.
+    List(bool)
+    Jump(str)
+    CancelPlan
+    Reopen
+}
+
+/// Whose answer is being saved; none for "Reopen plan".
+@derive(Eq, Show) pub struct Saved { pub agent: str, pub id: str, pub block: Option<str> = .None }
+
+pub fn act(mut a: helm.App, move did: Did) {
+    let .Some(p) = a.artifacts.panel.take() else { return }
+    let .Some(doc) = p.doc() else { a.artifacts.panel = .Some(p); return }
+    let (request, block, plan): (Option<helm.request.Request>, Option<str>, bool) = (.None, .None, false)
+    match move did {
+        .Pick { block: b, key } => { if doc.latest { request = p.decisions.pick(doc, b, key, a.now) }; block = .Some(b) }
+        .Note(b) => { p.decisions.note_start(doc, b); a.reader.focus = .Some(.Decision) }
+        .SaveNote => {
+            block = if p.decisions.editing is .Some(n) { .Some(n.block_id.clone()) } else { .None }
+            request = p.decisions.note_save(doc, a.now)
+        }
+        .CancelNote => p.decisions.editing = .None
+        .Clear(b) => { request = .Some(p.decisions.clear(doc, b)); block = .Some(b) }
+        .List(open) => p.decisions.list_open = open
+        .Jump(id) => { p.decisions.jump(id); a.reader.go.push(.Decision(id)) }
+        .CancelPlan => plan = true
+        .Reopen => request = p.decisions.reopen(doc)
+    }
+    let title = p.title()
+    a.artifacts.panel = .Some(p)
+    a.ask_if(.Decided(Saved { agent: doc.agent_id.clone(), id: doc.id.clone(), block }), request)
+    if plan { on(mut a, .Ask { agent: doc.agent_id.clone(), id: doc.id.clone(), title, version: .Some(doc.version) }) }
+}
+
+/// helmd saved an answer, or opened the plan again: what it has is read again, also after a refusal.
+pub fn decided(mut a: helm.App, move saved: Saved, reply: helm.Reply) {
+    let shown: Option<helm.links.Artifact> = .None
+    helm.change(mut a.artifacts.panel) { mut p =>
+        if p.doc() is .Some(d) && d.agent_id == saved.agent && d.id == saved.id {
+            shown = p.target.clone()
+            let failed: Option<str> = if reply.failure() is .Some(e) { .Some(e.message.clone()) } else { .None }
+            if saved.block is .Some(block) {
+                if reply.read<helm.protocol.ArtifactDecideResult>() is .Ok(r) { p.decisions.decided(block, r) } else { p.decisions.error = failed }
+            } else { p.decisions.reopened(failed) }
+        }
+    }
+    if shown is .Some(t) { a.ask(.Artifacts(.Decisions(t)), load(Doc { agent_id: saved.agent.clone(), id: saved.id.clone(), version: 0 })) }
+}
+
+/// `artifact.decision` and `artifact.plan`: answered in another window.
+pub fn heard(mut a: helm.App, e: helm.protocol.HelmEvent) {
+    let .Some(p) = a.artifacts.panel else { return }
+    let (doc, target) = (p.doc(), p.target.clone())
+    if doc is .Some(d) && target is .Some(t) && d.agent_id == (e.agent_id ?? "") && d.id == (e.artifact_id ?? "") { a.ask(.Artifacts(.Decisions(t.clone())), load(d)) }
 }

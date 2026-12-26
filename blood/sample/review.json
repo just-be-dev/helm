@@ -1,0 +1,516 @@
+{
+ "got": {
+  "agentId": "board",
+  "threadId": "board-3",
+  "baseRef": "main",
+  "branch": "helm/board-3",
+  "base": "4be1c09a7d",
+  "head": "9d04e77c21",
+  "link": "helm://review/board-3",
+  "guide": {
+   "version": 1,
+   "threadId": "board-3",
+   "base": "4be1c09a7d",
+   "head": "9d04e77c21",
+   "source": "author",
+   "title": "Fix the flaky checkout e2e test",
+   "overview": "The checkout test clicked **Pay** before the payment iframe had loaded, so about one run in five submitted an empty form.\n\n- The page object now waits for the iframe's `load` event before it returns.\n- The submit retries once when the iframe reloads mid-click.\n- A new helper, `waitForFrame`, is shared with the cart test.\n\nStart with the retry: it is the only change that could hide a real failure.",
+   "groups": [
+    {
+     "id": "retry",
+     "title": "Retry the submit once",
+     "summary": "One retry when the iframe reloads during the click.",
+     "attention": "judgment",
+     "risk": "high",
+     "why": "A retry can **mask a real failure**. It only fires on `frame detached`, and the second failure still fails the test.",
+     "hunks": [
+      {
+       "id": "e2e/pages/checkout.ts#1a2b3c4d",
+       "note": "The retry: only on frame detach, once."
+      }
+     ]
+    },
+    {
+     "id": "wait",
+     "title": "Wait for the payment iframe",
+     "summary": "The page object waits for `load` before it returns.",
+     "attention": "judgment",
+     "risk": "medium",
+     "why": "Changes when every checkout test starts; a slow sandbox now waits instead of racing.",
+     "hunks": [
+      {
+       "id": "e2e/helpers/frames.ts#5e6f7a8b"
+      },
+      {
+       "id": "e2e/pages/checkout.ts#9c0d1e2f"
+      }
+     ]
+    },
+    {
+     "id": "cart",
+     "title": "Cart test uses the helper",
+     "summary": "Same wait, shared.",
+     "attention": "skim",
+     "risk": "low",
+     "why": "A straight swap of the inline wait for the helper.",
+     "hunks": [
+      {
+       "id": "e2e/cart.spec.ts#3a4b5c6d"
+      }
+     ]
+    }
+   ],
+   "mechanical": [
+    {
+     "id": "lockfile",
+     "reason": "Lockfile: @playwright/test 1.48 → 1.49",
+     "kind": "lockfile",
+     "hunks": [
+      "package-lock.json#00000001",
+      "package-lock.json#00000002",
+      "package-lock.json#00000003",
+      "package-lock.json#00000004",
+      "package-lock.json#00000005",
+      "package-lock.json#00000006",
+      "package-lock.json#00000007",
+      "package-lock.json#00000008",
+      "package-lock.json#00000009",
+      "package-lock.json#0000000a",
+      "package-lock.json#0000000b",
+      "package-lock.json#0000000c",
+      "package-lock.json#0000000d",
+      "package-lock.json#0000000e"
+     ],
+     "sample": [
+      "package-lock.json#00000001",
+      "package-lock.json#00000008"
+     ]
+    }
+   ],
+   "checks": [
+    "npx playwright test checkout --repeat-each 20: 20 passed",
+    "npm test: 214 passed"
+   ],
+   "createdAt": "2026-11-24T17:20:00Z"
+  },
+  "skeleton": {
+   "version": 1,
+   "baseRef": "main",
+   "branch": "helm/board-3",
+   "base": "4be1c09a7d",
+   "head": "9d04e77c21",
+   "commits": 3,
+   "files": [
+    {
+     "path": "e2e/pages/checkout.ts",
+     "status": "modified",
+     "binary": false,
+     "added": 14,
+     "removed": 3,
+     "hunks": [
+      {
+       "id": "e2e/pages/checkout.ts#1a2b3c4d",
+       "path": "e2e/pages/checkout.ts",
+       "header": "async submit(page: Page) {",
+       "oldStart": 40,
+       "oldLines": 6,
+       "newStart": 41,
+       "newLines": 8,
+       "added": 9,
+       "removed": 2,
+       "excerpt": [
+        "+  for (let attempt = 0; attempt < 2; attempt++) {"
+       ]
+      },
+      {
+       "id": "e2e/pages/checkout.ts#9c0d1e2f",
+       "path": "e2e/pages/checkout.ts",
+       "header": "async open(page: Page) {",
+       "oldStart": 12,
+       "oldLines": 6,
+       "newStart": 12,
+       "newLines": 8,
+       "added": 5,
+       "removed": 1,
+       "excerpt": [
+        "+  await waitForFrame(page, \"payment\");"
+       ]
+      }
+     ]
+    },
+    {
+     "path": "e2e/helpers/frames.ts",
+     "status": "added",
+     "binary": false,
+     "added": 11,
+     "removed": 0,
+     "hunks": [
+      {
+       "id": "e2e/helpers/frames.ts#5e6f7a8b",
+       "path": "e2e/helpers/frames.ts",
+       "header": "",
+       "oldStart": 0,
+       "oldLines": 6,
+       "newStart": 1,
+       "newLines": 8,
+       "added": 11,
+       "removed": 0,
+       "excerpt": [
+        "+export async function waitForFrame("
+       ]
+      }
+     ]
+    },
+    {
+     "path": "e2e/cart.spec.ts",
+     "status": "modified",
+     "binary": false,
+     "added": 1,
+     "removed": 4,
+     "hunks": [
+      {
+       "id": "e2e/cart.spec.ts#3a4b5c6d",
+       "path": "e2e/cart.spec.ts",
+       "header": "test(\"cart total\", async ({ page }) => {",
+       "oldStart": 18,
+       "oldLines": 6,
+       "newStart": 18,
+       "newLines": 8,
+       "added": 1,
+       "removed": 4,
+       "excerpt": [
+        "-  await page.waitForTimeout(500);"
+       ]
+      }
+     ]
+    }
+   ],
+   "totals": {
+    "files": 4,
+    "hunks": 18,
+    "added": 112,
+    "removed": 61,
+    "mechanical": 14
+   }
+  },
+  "state": {
+   "version": 1,
+   "threadId": "board-3",
+   "head": "9d04e77c21",
+   "reviewedGroups": [
+    "cart"
+   ],
+   "reviewedHunks": [],
+   "comments": [
+    {
+     "id": "c1",
+     "anchor": {
+      "hunkId": "e2e/pages/checkout.ts#1a2b3c4d",
+      "startLine": 45,
+      "endLine": 46
+     },
+     "text": "Log the first failure before retrying, so a flake still shows in the report.",
+     "createdAt": "2026-11-24T17:42:00Z"
+    },
+    {
+     "id": "c0",
+     "anchor": {
+      "groupId": "wait"
+     },
+     "text": "Is 10s enough on the CI sandbox?",
+     "createdAt": "2026-11-24T17:30:00Z",
+     "sentAt": "2026-11-24T17:31:00Z",
+     "replies": [
+      {
+       "text": "It waits up to 10s but returns as soon as `load` fires; CI sandbox p99 is about 3s.",
+       "createdAt": "2026-11-24T17:36:00Z"
+      }
+     ]
+    }
+   ],
+   "updatedAt": "2026-11-24T17:42:00Z"
+  },
+  "hunks": [],
+  "stale": null
+ },
+ "hunks": [
+  {
+   "id": "e2e/pages/checkout.ts#1a2b3c4d",
+   "path": "e2e/pages/checkout.ts",
+   "header": "async submit(page: Page) {",
+   "oldStart": 40,
+   "newStart": 41,
+   "lines": [
+    "   async submit(page: Page) {",
+    "-    await this.payButton(page).click();",
+    "-    await page.waitForURL(/\\/confirmation/);",
+    "+    for (let attempt = 0; attempt < 2; attempt++) {",
+    "+      try {",
+    "+        await this.payButton(page).click();",
+    "+        await page.waitForURL(/\\/confirmation/, { timeout: 15_000 });",
+    "+        return;",
+    "+      } catch (err) {",
+    "+        if (attempt === 1 || !String(err).includes(\"frame was detached\")) throw err;",
+    "+      }",
+    "+    }",
+    "   }"
+   ]
+  },
+  {
+   "id": "e2e/pages/checkout.ts#9c0d1e2f",
+   "path": "e2e/pages/checkout.ts",
+   "header": "async open(page: Page) {",
+   "oldStart": 12,
+   "newStart": 12,
+   "lines": [
+    "   async open(page: Page) {",
+    "     await page.goto(\"/checkout\");",
+    "-    await page.waitForTimeout(1000);",
+    "+    await waitForFrame(page, \"payment\");",
+    "   }"
+   ]
+  },
+  {
+   "id": "e2e/helpers/frames.ts#5e6f7a8b",
+   "path": "e2e/helpers/frames.ts",
+   "oldStart": 0,
+   "newStart": 1,
+   "lines": [
+    "+import type { Page } from \"@playwright/test\";",
+    "+",
+    "+/** Wait until the named iframe has fired `load`. */",
+    "+export async function waitForFrame(page: Page, name: string, timeout = 10_000) {",
+    "+  const handle = await page.waitForSelector(`iframe[name=${name}]`, { timeout });",
+    "+  const frame = await handle.contentFrame();",
+    "+  await frame?.waitForLoadState(\"load\", { timeout });",
+    "+}"
+   ]
+  },
+  {
+   "id": "package-lock.json#00000001",
+   "path": "package-lock.json",
+   "oldStart": 1204,
+   "newStart": 1204,
+   "lines": [
+    "     \"node_modules/@playwright/test\": {",
+    "-      \"version\": \"1.48.2\",",
+    "+      \"version\": \"1.49.0\","
+   ]
+  },
+  {
+   "id": "package-lock.json#00000008",
+   "path": "package-lock.json",
+   "oldStart": 3310,
+   "newStart": 3310,
+   "lines": [
+    "     \"node_modules/playwright-core\": {",
+    "-      \"integrity\": \"sha512-Yx…Q==\",",
+    "+      \"integrity\": \"sha512-Kb…w==\","
+   ]
+  }
+ ],
+ "rust": {
+  "id": "app/src/retry.rs#7d8e9f00",
+  "path": "app/src/retry.rs",
+  "header": "impl Retry {",
+  "oldStart": 30,
+  "newStart": 30,
+  "lines": [
+   "     /* How long to wait before the next attempt,",
+   "        doubling each time. */",
+   "     pub fn delay(&self, attempt: u32) -> Duration {",
+   "-        let base = Duration::from_millis(250);",
+   "-        base * 2u32.pow(attempt)",
+   "+        let base = Duration::from_millis(self.base_ms);",
+   "+        // Cap it, so a long outage doesn't wait for minutes.",
+   "+        (base * 2u32.pow(attempt.min(6))).min(MAX_DELAY)",
+   "     }",
+   " ",
+   "     #[must_use]",
+   "     pub const fn attempts(&self) -> u8 { self.max }"
+  ]
+ },
+ "need": {
+  "id": "n-review",
+  "text": "Review board-3 (fix flaky checkout test) before I merge it?",
+  "threadId": "board-3",
+  "link": "helm://review/board-3",
+  "askedAt": "2026-11-24T17:40:00Z",
+  "options": [
+   {
+    "label": "Approve",
+    "description": "I merge it into main"
+   },
+   {
+    "label": "Request changes"
+   }
+  ]
+ },
+ "overviews": {
+  "callstack": "Before: the checkout test clicked **Pay** before the payment iframe had loaded, so about one run in five submitted an empty form. After: the page waits for the iframe, and a click the iframe reload swallows is retried once.\n\n```callstack diff [Pay on the checkout page]\n test(\"checkout pays\")\n ├── CheckoutPage.open(page) [[e2e/pages/checkout.ts#CheckoutPage.open]]\n │   ├── page.goto(\"/checkout\")\n-│   └── page.waitForTimeout(1000) # raced the iframe\n+│   └── waitForFrame(page, \"payment\") [[e2e/helpers/frames.ts#waitForFrame]] # until load, at most 10s\n └── CheckoutPage.submit(page) [[e2e/pages/checkout.ts#CheckoutPage.submit]]\n     ├── payButton(page).click()\n+    └── on \"frame was detached\": click once more # the only retry\n```\n\nDecided: retry only on `frame was detached`, because any other failure is real. Start with the retry.",
+  "services": "Before: the app created a thread and helmd started Pi in the main checkout. After: helmd makes the thread's worktree first, and Pi starts inside it.\n\n```services [Create a thread from the app]\nparticipant app \"Helm app\"\nparticipant helmd\nparticipant pi \"pi child\"\nparticipant store \"state repo\"\napp -> helmd: thread.create(task) [[src/daemon/threads.ts#createThread]]\n  store.tasks: +helm-12\nhelmd -> helmd: ensureWorktree(helm-12) [[src/daemon/worktree.ts#ensureWorktree]]\n  helmd.worktrees: +helm-12 (branch helm/helm-12)\nhelmd -> pi: spawn(task, worktree)\npi --> helmd: ready\n  store.threads: helm-12 running\nhelmd --> app: event thread.changed\n```\n\nDecided: a worktree that fails stops the thread before Pi starts, because Pi in the main checkout would edit the user's files.",
+  "diagram": "Checkout retries a declined payment once before it shows the error.\n\n```mermaid\nflowchart LR\n  pay[Pay button] --> api[POST /charge]\n  api -->|declined| retry{Retry left?}\n  retry -->|yes| api\n  retry -->|no| err[Error banner]\n  api -->|ok| done[Receipt]\n```\n\nCheck the retry only fires on a decline, not a timeout.",
+  "diff": "Checkout retries a declined payment once before it shows the error.\n\n```mermaid diff\n flowchart LR\n   pay[Pay button] --> api[POST /charge]\n-  api -->|declined| err[Error banner]\n+  api -->|declined| retry{Retry left?}\n+  retry -->|yes| api\n+  retry -->|no| err[Error banner]\n   api -->|ok| done[Receipt]\n```\n\nCheck the retry only fires on a decline, not a timeout."
+ },
+ "whys": {
+  "refs": "A retry can **mask a real failure**. [[e2e/pages/checkout.ts#CheckoutPage.submit]] retries only on `frame detached`, and only after [[e2e/helpers/frames.ts#waitForFrame]] saw the iframe load; the second failure still fails the test (see [[e2e/report.ts#logFlake]]).",
+  "gallery": "The checkout page shows the retry: a notice under **Pay** while the click is retried.\n\n:::gallery side-by-side [Checkout, the payment iframe reloading]\n![Before: Pay stays pressed](before/checkout-dark.png \"Nothing says the click is being retried\")\n![After: a notice under Pay](after/checkout-dark.png \"The amber notice under Pay, gone once the retry lands\")\n:::\n\n:::gallery side-by-side [The retry log, new on this branch]\n![Before: no log](none \"The view is new\")\n![After: one row per retry](after/retries-dark.png \"The reason column: only frame detached\")\n:::",
+  "diagram": "The page now waits for the second attempt before it reads the banner:\n\n```mermaid\nsequenceDiagram\n  participant P as Page\n  participant A as API\n  P->>A: charge\n  A-->>P: declined\n  P->>A: charge (retry)\n  A-->>P: ok\n```",
+  "diff": "The payment state gains a retrying state:\n\n```mermaid diff\n stateDiagram-v2\n   [*] --> Charging\n-  Charging --> Failed : declined\n+  Charging --> Retrying : declined\n+  Retrying --> Charging : retry\n+  Retrying --> Failed : no retry left\n   Charging --> Paid : ok\n```"
+ },
+ "refs": {
+  "callstack": {
+   "e2e/pages/checkout.ts#CheckoutPage.open": {
+    "hunk": "e2e/pages/checkout.ts#9c0d1e2f",
+    "line": 12,
+    "endLine": 15
+   },
+   "e2e/pages/checkout.ts#CheckoutPage.submit": {
+    "hunk": "e2e/pages/checkout.ts#1a2b3c4d",
+    "line": 41,
+    "endLine": 52
+   },
+   "e2e/helpers/frames.ts#waitForFrame": {
+    "hunk": "e2e/helpers/frames.ts#5e6f7a8b",
+    "line": 4,
+    "endLine": 8
+   }
+  },
+  "services": {
+   "src/daemon/threads.ts#createThread": {
+    "hunk": "src/daemon/threads.ts#9c0d1e2f",
+    "line": 40,
+    "endLine": 71
+   }
+  }
+ },
+ "notes": [
+  {
+   "line": 48,
+   "text": "Only a detached frame is retried; any other error, or a second detach, is thrown as before. Same wait as [[e2e/helpers/frames.ts#waitForFrame]]."
+  }
+ ],
+ "followUps": [
+  {
+   "id": "r2",
+   "author": "user",
+   "text": "And on a cold runner, where the first page load also compiles the bundle?",
+   "createdAt": "2026-11-24T17:38:00Z"
+  },
+  {
+   "id": "r3",
+   "author": "board-3",
+   "text": "Cold runners take about 7s for the first `load`, still under 10s. I added a CI log line with the wait time so we see it if it creeps up.",
+   "createdAt": "2026-11-24T17:41:00Z"
+  }
+ ],
+ "ask": [
+  {
+   "id": "q-two",
+   "anchor": {
+    "hunkId": "e2e/pages/checkout.ts#1a2b3c4d",
+    "startLine": 42
+   },
+   "text": "Why two attempts, not three?",
+   "createdAt": "2026-11-24T18:20:00Z",
+   "sentAt": "2026-11-24T18:20:00Z",
+   "asked": true,
+   "replies": [
+    {
+     "id": "r1",
+     "author": "board-3",
+     "text": "One retry covers the detached-frame race we saw in CI; a third attempt never helped in 50 runs and only slows a real failure down.",
+     "createdAt": "2026-11-24T18:22:00Z"
+    }
+   ],
+   "collapsed": false
+  },
+  {
+   "id": "q-timeout",
+   "anchor": {
+    "hunkId": "e2e/pages/checkout.ts#1a2b3c4d",
+    "startLine": 45
+   },
+   "text": "Is 15s the right timeout on a cold runner?",
+   "createdAt": "2026-11-24T18:20:00Z",
+   "sentAt": "2026-11-24T18:20:00Z",
+   "asked": true,
+   "replies": [],
+   "collapsed": false
+  }
+ ],
+ "collapsed": [
+  {
+   "id": "q-two",
+   "anchor": {
+    "hunkId": "e2e/pages/checkout.ts#1a2b3c4d",
+    "startLine": 42
+   },
+   "text": "Why two attempts, not three? A flaky frame could need more.",
+   "createdAt": "2026-11-24T18:20:00Z",
+   "sentAt": "2026-11-24T18:20:00Z",
+   "asked": true,
+   "replies": [
+    {
+     "id": "r1",
+     "author": "board-3",
+     "text": "One retry covers the detached-frame race we saw in CI; a third attempt never helped in 50 runs.",
+     "createdAt": "2026-11-24T18:22:00Z"
+    },
+    {
+     "id": "r2",
+     "author": "user",
+     "text": "Fine, thanks.",
+     "createdAt": "2026-11-24T18:22:00Z"
+    }
+   ],
+   "collapsed": true
+  },
+  {
+   "id": "q-timeout",
+   "anchor": {
+    "hunkId": "e2e/pages/checkout.ts#1a2b3c4d",
+    "startLine": 45
+   },
+   "text": "Is 15s the right timeout on a cold runner?",
+   "createdAt": "2026-11-24T18:20:00Z",
+   "sentAt": "2026-11-24T18:20:00Z",
+   "asked": true,
+   "replies": [
+    {
+     "id": "r1",
+     "author": "board-3",
+     "text": "15s holds on a cold runner: the first `load` takes about 7s there, including the bundle compile.",
+     "createdAt": "2026-11-24T18:22:00Z"
+    },
+    {
+     "id": "r2",
+     "author": "user",
+     "text": "And if the runner is under load from parallel jobs?",
+     "createdAt": "2026-11-24T18:22:00Z"
+    },
+    {
+     "id": "r3",
+     "author": "board-3",
+     "text": "Then about 9s. I added a CI log line with the wait time so we see it if it creeps up.",
+     "createdAt": "2026-11-24T18:22:00Z"
+    }
+   ],
+   "collapsed": false
+  }
+ ],
+ "versions": [
+  {
+   "revision": 1,
+   "head": "9d04e77c21",
+   "title": "Fix the flaky checkout e2e test",
+   "createdAt": "2026-11-24T17:20:00Z"
+  },
+  {
+   "revision": 2,
+   "head": "e7f8a9b0c1",
+   "title": "Fix the flaky checkout e2e test",
+   "createdAt": "2026-11-25T09:10:00Z"
+  }
+ ]
+}

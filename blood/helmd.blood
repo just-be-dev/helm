@@ -63,6 +63,7 @@ pub fn linked(mut a: helm.App, link: helm.client.Link) {
     if a.view is .Agent(id) { read_agent(mut a, id); helm.tasks.load(mut a, id) }
     if a.thread is .Some(t) { helm.inspector.load(mut a, t.id.clone()) }
     helm.artifacts.restore_panel(mut a)
+    helm.review.again(mut a)
     refetch_pages(mut a)
 }
 
@@ -138,6 +139,9 @@ pub fn on_event(mut a: helm.App, e: helm.protocol.HelmEvent) {
         }
         "transfer.changed" => on_transfer(mut a, e)
         "artifact.published" | "output.added" | "artifact.preview" => helm.artifacts.heard(mut a, e)
+        "artifact.comment" => helm.annotate.heard(mut a, e)
+        "artifact.decision" | "artifact.plan" => helm.decide.heard(mut a, e)
+        "review.changed" => helm.review.heard(mut a, e)
         // A new progress line shows in the open thread's header, without a read.
         "thread.progress" => helm.change(mut a.thread) { mut t =>
             if e.thread_id == .Some(t.id.clone()) { helm.change(mut t.read) { mut r => r.thread.progress = e.progress.clone() } }

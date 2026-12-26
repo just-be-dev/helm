@@ -1,0 +1,52 @@
+/// An image or a diagram over the whole window: fitted between a band with its name and the zoom bar, and seen through
+/// the same zoom as a diagram in its card.
+///
+/// An image is never drawn past its own size when it fits; a double-click shows it at 100%, or fits it again.
+/// Ported from `app/src/lightbox.rs`, and the overlay of `app/src/diagram_zoom.rs`; drawn by `view/lightbox.blood`.
+namespace helm.lightbox
+
+/// What it shows: the image at `file`, or a diagram by its document and block.
+@derive(Eq, Show) pub enum What { Image, Diagram { doc: str, block: u64 } }
+
+@derive(Eq, Show) pub struct Open {
+    pub title: str
+    pub what: What = .Image
+    /// An image's name in `helm.images`, which is its file.
+    pub file: str = ""
+    pub zoom: helm.diagram.Zoom = helm.diagram.Zoom {}
+}
+
+/// The hover of every image that opens here, and the line under its name.
+pub const ENLARGE: str = "Click to enlarge"
+pub const HINT: str = "Double-click for 100%, again to fit"
+
+/// The band over it, and the room kept around it.
+pub const BAND_H: f32 = 44.0
+pub const EDGE: f32 = 24.0
+/// Under it: the zoom bar.
+pub const FOOT_H: f32 = 56.0
+
+/// How much of its size an image of `w` by `h` is fitted at in a window.
+pub fn fit(w: f32, h: f32, window: ui.Size) -> f32 {
+    let (room_w, room_h) = (window.w - EDGE * 2.0, window.h - BAND_H - FOOT_H)
+    std.f32.max(std.f32.min(1.0, std.f32.min(room_w / std.f32.max(w, 1.0), room_h / std.f32.max(h, 1.0))), 0.01)
+}
+
+/// False for an image that has no file: one just pasted.
+pub fn Open.is_file(o: Open) -> bool { o.file.starts_with("/") }
+
+/// The bar's level: of the image's own size, or of the diagram's fit.
+pub fn Open.level(o: Open, fit: f32) -> u64 { std.f32.round(o.zoom.scale * (if o.what == .Image { fit } else { 1.0 }) * 100.0).to_u64() }
+
+/// ⌘ + and ⌘ −, about the middle.
+pub fn Open.step(mut o: Open, larger: bool) {
+    let scale = if larger { o.zoom.scale * helm.diagram.STEP } else { o.zoom.scale / helm.diagram.STEP }
+    // The room is only what the offset is held in, which the next event of the pointer does again.
+    o.zoom = helm.diagram.Zoom { scale: std.f32.clamp(scale, 1.0, helm.diagram.MAX_SCALE), x: if larger { o.zoom.x * helm.diagram.STEP } else { o.zoom.x / helm.diagram.STEP }, y: if larger { o.zoom.y * helm.diagram.STEP } else { o.zoom.y / helm.diagram.STEP }, ..o.zoom }
+    if !o.zoom.zoomed() { o.zoom = helm.diagram.Zoom {} }
+}
+
+/// The zoom after `z`, which a double-click made: an image goes to its own size, not to twice its fit.
+pub fn actual(was: helm.diagram.Zoom, fit: f32, x: f32, y: f32, w: f32, h: f32) -> helm.diagram.Zoom {
+    if was.zoomed() || fit >= 1.0 { helm.diagram.Zoom {} } else { was.at(1.0 / fit, x, y, w, h) }
+}

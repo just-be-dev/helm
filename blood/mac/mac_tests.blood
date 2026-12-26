@@ -114,8 +114,8 @@ test "menu items, drops, the app in front and banner clicks become messages" {
         // Only what has something to do is on, and only a change goes to the menu bar.
         b.show_items("Helm", a)
         assert helm.mac.Window.next() == .Some(.Menu(.Reload)) && helm.mac.Window.next() is .None
-        a.review = .Some(helm.Review { thread_id: "t" })
+        a.review = .Some(helm.review.Review { thread_id: "t" })
         b.show_items("Helm", a)
-        assert helm.mac.Window.next() == .Some(.Menu(.Expand)) && helm.mac.Window.next() is .None
+        assert helm.mac.Window.next() == .Some(.Menu(.Find)) && helm.mac.Window.next() == .Some(.Menu(.Expand)) && helm.mac.Window.next() is .None
     }
 }
