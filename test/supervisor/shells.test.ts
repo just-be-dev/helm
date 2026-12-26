@@ -168,7 +168,7 @@ test("ShellReaper on real processes: a nohup'd job outlives its shell and is rea
 	const env = { ...process.env, ...reaper.childEnv("helm-9") };
 	const marker = `helm-reap-test-${process.pid}`;
 	await new Promise<void>((resolve, reject) => {
-		const c = spawn("/bin/bash", ["-c", `nohup sh -c 'exec -a ${marker} sleep 60' >/dev/null 2>&1 & disown`], {
+		const c = spawn("/bin/bash", ["-c", `nohup bash -c 'exec -a ${marker} sleep 60' >/dev/null 2>&1 & disown`], {
 			detached: true,
 			env,
 			stdio: "ignore",
