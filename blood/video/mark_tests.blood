@@ -27,3 +27,18 @@ test "transcript marks show their words" {
     assert helm.video.mark.is_line_edit(helm.protocol.ArtifactComment { video: .Some(mark.clone()) })
     assert std.json.encode(helm.video.mark.wire(mark, .None)) == r#"{"t":4.0,"frame":0.0,"transcript":{"segment":2,"quote":"so  it\nwaits","last":4,"edit":""}}"#
 }
+
+fn at(i: image.Image, x: u64, y: u64) -> u8 { i.pixels[(y * 100 + x) * 4] }
+
+test "a mark is drawn on its frame: a box's edge, a point's ring and dot" {
+    let frame = image.Image { w: 100, h: 100, pixels: Vec.filled<u8>(40000, 0) }
+    let boxed = frame.clone()
+    // It may reach past the frame.
+    for r in [helm.protocol.VideoRegion { x: 0.2, y: 0.2, w: 0.5, h: 0.5 }, helm.protocol.VideoRegion { x: 0.9, y: 0.9, w: 0.5, h: 0.5 }] { helm.video.mark.draw(mut boxed, helm.protocol.ArtifactVideoMark { r#region: .Some(r) }) }
+    assert at(boxed, 20, 20) == 255 && at(boxed, 70, 70) == 255 && at(boxed, 45, 45) == 0 && at(boxed, 22, 22) == 0 && at(boxed, 90, 99) == 255
+    let ring = frame.clone()
+    helm.video.mark.draw(mut ring, helm.protocol.ArtifactVideoMark { point: .Some(helm.protocol.VideoPoint { x: 0.5, y: 0.5 }) })
+    assert at(ring, 50, 50) == 255 && at(ring, 58, 50) == 255 && at(ring, 54, 50) == 0 && at(ring, 60, 50) == 0
+    helm.video.mark.draw(mut ring, helm.protocol.ArtifactVideoMark { point: .Some(helm.protocol.VideoPoint { x: 0.0, y: 0.0 }) })
+    assert at(ring, 0, 0) == 255 && at(ring, 8, 0) == 255
+}

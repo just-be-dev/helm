@@ -27,7 +27,7 @@ pub extern service AppKit {
     @objc("alloc") priv fn alloc(c: objc.ObjcClass) -> Obj
     @objc("class") priv fn class(o: Obj) -> objc.ObjcClass
     @objc("isKindOfClass:") priv fn is_a(o: Obj, c: objc.ObjcClass) -> bool
-    fn associate(o: Obj, key: objc.ObjcSel, value: Obj, policy: u64) = "objc_setAssociatedObject"
+    fn associate(o: Obj, key: objc.ObjcSel, value: Option<Obj>, policy: u64) = "objc_setAssociatedObject"
     fn associated(o: Obj, key: objc.ObjcSel) -> Option<Obj> = "objc_getAssociatedObject"
     fn add_method(c: objc.ObjcClass, name: objc.ObjcSel, body: objc.Imp, types: std.ffi.CStr) -> bool = "class_addMethod"
 
@@ -136,7 +136,7 @@ priv fn events() -> Obj needs { AppKit, objc.Runtime } {
     let key = sel(c"helmEvents")
     if AppKit.associated(the_app(), key) is .Some(found) { return found }
     let made = AppKit.array(AppKit.array_class())
-    AppKit.associate(the_app(), key, made, RETAIN)
+    AppKit.associate(the_app(), key, .Some(made), RETAIN)
     made
 }
 
@@ -357,7 +357,7 @@ pub layer System.AppKit: System needs { AppKit, objc.Runtime, objc.AutoreleasePo
             AppKit.add(files, AppKit.file_url(AppKit.url_class(), string(path)))
             let picker = AppKit.init_share(AppKit.alloc(AppKit.share_class()), files)
             // It has to live for as long as it shows: until the next one.
-            AppKit.associate(the_app(), sel(c"helmShare"), picker, RETAIN)
+            AppKit.associate(the_app(), sel(c"helmShare"), .Some(picker), RETAIN)
             let (x, y, w, h) = (at.x.to_f64(), at.y.to_f64(), std.f64.max(at.w.to_f64(), 1.0), std.f64.max(at.h.to_f64(), 1.0))
             let top = if AppKit.is_flipped(view) { y } else { AppKit.frame(view).size.height - y - h }
             AppKit.show_share(picker, objc.CgRect { origin: objc.CgPoint { x, y: top }, size: objc.CgSize { width: w, height: h } }, view, BELOW)

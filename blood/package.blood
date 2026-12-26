@@ -28,7 +28,7 @@ Package {
         Grant { via: ["ui.terminal", "http", "tls"], caps: [.Fs] }
         Grant { via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
-    // No C of its own: for `std.os.Libc`, and the classes and selectors `mac/appkit.blood` sends to.
+    // No C of its own: for `std.os.Libc`, and the classes and selectors the files in `mac/` send to.
     ffi: Ffi {
         symbols: [
             "NSApplication", "NSEvent", "NSFilenamesPboardType", "NSMagnificationGestureRecognizer", "NSMenuItem",
@@ -47,7 +47,20 @@ Package {
             "showRelativeToRect:ofView:preferredEdge:",
             "standardUserDefaults", "string", "stringWithUTF8String:", "submenu", "tag", "title", "valueWithPoint:",
             "view", "windows",
+            // Videos (`mac/avfoundation.blood`).
+            "AVAssetImageGenerator", "AVPlayer", "AVPlayerItem", "AVPlayerItemVideoOutput", "AVURLAsset",
+            "CACurrentMediaTime", "CGImageRelease", "CVPixelBufferRelease", "NSBitmapImageRep", "NSDictionary",
+            "NSMutableDictionary", "NSNumber", "addOutput:", "assetTrack", "autorelease",
+            "copyCGImageAtTime:actualTime:error:", "copyPixelBufferForItemTime:itemTimeForDisplay:", "currentItem",
+            "dictionary", "duration", "error", "getBytes:length:", "hasNewPixelBufferForItemTime:", "initWithAsset:",
+            "initWithCGImage:", "initWithPixelBufferAttributes:", "initWithPlayerItem:", "initWithURL:",
+            "initWithURL:options:", "itemTimeForHostTime:", "length", "localizedDescription", "mediaType",
+            "nominalFrameRate", "numberWithUnsignedInt:", "objc_autoreleasePoolPop", "objc_autoreleasePoolPush",
+            "outputs", "presentationSize", "rate", "representationUsingType:properties:",
+            "seekToTime:toleranceBefore:toleranceAfter:", "setAppliesPreferredTrackTransform:", "setMaximumSize:",
+            "setMuted:", "setObject:forKey:", "setRate:", "setRequestedTimeToleranceAfter:",
+            "setRequestedTimeToleranceBefore:", "status", "tracks",
         ]
-        macos: Link { frameworks: ["AppKit"] }
+        macos: Link { frameworks: ["AppKit", "AVFoundation", "CoreGraphics", "CoreVideo", "QuartzCore"] }
     }
 }

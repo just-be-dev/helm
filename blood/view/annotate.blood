@@ -115,6 +115,7 @@ fn new_card(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.annotate.Composer, n:
         else if c.image is .Some(m) { head_line(mut v, helm.picture.place(m), .Pin(n), false, inner) }
         else if c.video is .Some(m) { head_line(mut v, helm.video.mark.label(m, 0.0), .Video, false, inner); if helm.video.mark.words(m) is .Some(x) { transcript_words(mut v, x, inner) } }
         comment_fields(s, mut v, c, inner)
+        snapshot_note(mut v, c, inner)
     }
 }
 

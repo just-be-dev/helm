@@ -86,7 +86,7 @@ test "J, K, R and V move and mark, and the rail and Next do too" {
         assert r.review().reviewed("retry") && r.review().step == .Group("wait")
         letter(mut r, 107, false)
         assert r.review().step == .Group("retry")
-        letter(mut r, 114, true)
+        letter(mut r, 82, true)
         assert !r.review().marked("retry")
         r.press("g-cart")
         assert r.review().step == .Group("cart")

@@ -9,6 +9,8 @@ pub enum Job {
     ReadDrop(str)
     /// `artifacts.Msg.Read`
     ReadOutput(str)
+    /// `video.Msg.Snapped`
+    Snapshot { path: str, at: f64, mark: helm.protocol.ArtifactVideoMark }
     /// A command helmd recorded, in the user's terminal: `command.Msg.Started`. `terminal`: its name, for people.
     Open { start: helm.command.Start, terminal: str }
     /// A profile's login, in the user's terminal: `profiles.Msg.LoginOpened`.
@@ -72,7 +74,7 @@ pub fn Wire.look_up(w: Wire, move l: helm.commits.Lookup) { let _ = w.lookups.tr
 pub fn Wire.next(w: Wire) -> Option<Done> needs { std.sys.Net } { w.done.next() }
 
 /// Runs until the scope it is in is cancelled.
-pub fn Wire.run(w: Wire, at: Setting) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+pub fn Wire.run(w: Wire, at: Setting) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.tasks.Tasks, helm.mac.Frames } {
     scope {
         let env = fork { w.done.put(.Env(helm.login_env.read(at.shell, at.home))) }
         defer env.cancel()
@@ -82,11 +84,12 @@ pub fn Wire.run(w: Wire, at: Setting) needs { std.sys.Fs, std.sys.Process, std.s
     }
 }
 
-fn perform(job: Job, at: Setting) -> helm.Msg needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn perform(job: Job, at: Setting) -> helm.Msg needs { std.sys.Fs, std.sys.Process, std.sys.Clock, helm.mac.Frames } {
     match job {
         .List(dir) => .Composer(.Listed { dir: dir.clone(), entries: helm.paths.read(dir) })
         .ReadDrop(path) => .Composer(.Dropped(helm.attach.read_drop(path, at.temp)))
         .ReadOutput(path) => .Artifacts(.Read { path: path.clone(), text: helm.artifacts.read_text(path) })
+        .Snapshot { path, at, mark } => .Video(.Snapped { mark: mark.clone(), png: helm.video.snapshot(path, at, mark) })
         .Open { start, terminal } => {
             let report = helm.run.Report { result: start.run.result_dir.clone(), share_output: start.share_output }
             .Commands(.Started { start: start.clone(), how: open_command(start.command, start.run.cwd, start.r#from, .Some(report), terminal, at) })

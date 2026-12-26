@@ -53,7 +53,7 @@ test "the one open over the window is loaded, and an SVG as fine as its zoom" {
     }
     assert i.drawn("/p/b.svg", 1.0) is .Some(s) && s.w == 10 && s.points().w == 10.0
     assert i.drawn("/p/b.svg", 3.0) is .Some(s) && s.w == 20
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, helm.mac.Frames.Nothing } {
         std.sys.Fs.write("/b.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\"/></svg>")?
         for (name, w) in [("/b.svg", 80u32), ("/b.svg#zoom=2", 160), ("/b.svg#zoom=4", 320)] {
             assert helm.images.load(.File(name.clone())).got is .Ok(p) && p.pixels.w == w && (p.w, p.h, p.drawing) == (40, 20, true)

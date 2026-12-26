@@ -37,7 +37,7 @@ fn answer(line: str) -> str {
 
 @timeout(ms: 30000)
 test "the app connects, reads, and follows what helmd says" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, helm.mac.Frames.Nothing } {
         let dir = std.r#test.TempDir.with_prefix("helm-desk")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let paths = helm.client.Paths { socket: dir.join("s")?, stopped: dir.join("stopped")?, pid: dir.join("pid")?, restore: dir.join("restore.json")?, acked: dir.join("acked.json")?, ..helm.client.Paths.from_env() }

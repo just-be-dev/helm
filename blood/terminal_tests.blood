@@ -201,7 +201,7 @@ fn host(spec: helm.host.Spec) -> bool needs { helm.host.Machine, std.os.Libc, pt
 
 @timeout(ms: 60000)
 test "Run starts the command in the dock, answers it, and reports its exit" {
-    provide { std.sys.Host, std.os.Libc, pty.PtySys, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys, std.tasks.PoolTasks, helm.mac.Frames.Nothing } {
         let dir = std.r#test.TempDir.with_prefix("helm-inline")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let paths = helm.client.Paths { socket: dir.join("s")?, stopped: dir.join("stopped")?, pid: dir.join("pid")?, restore: dir.join("r.json")?, acked: dir.join("a.json")?, ..helm.client.Paths.from_env() }

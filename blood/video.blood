@@ -1,9 +1,10 @@
-/// A video artifact in the panel: its poster, the time shown on a timeline with the video's scenes, its transcript,
+/// A video artifact in the panel: its frame, the time shown on a timeline with the video's scenes, its transcript,
 /// and comments that point at a moment, a point or a box of the frame, a range of time, or a line's words.
 ///
-/// Helm can't play videos yet (`helm.mac.Player`), so the poster stands for every frame, a comment goes without a
-/// snapshot of its own, and the time moves only by the timeline, the steps, a comment or a line. What a player adds is
-/// still in the Rust app: play and pause, sound, speed, the frames under the pointer, and following the line spoken.
+/// The Mac plays it (`helm.mac.Player`): what is wanted of the player stands in [Play], which `helm.mac.Screen` passes on,
+/// and the time shown follows its frames while it plays. Without one (elsewhere, in tests and pictures) the poster
+/// stands for every frame, a comment goes without a snapshot of its frame, and the time moves only by the timeline, the
+/// steps, a comment or a line.
 ///
 /// The comments are the panel's (`helm.annotate`). What a mark says is `helm.video.mark`'s.
 ///
@@ -12,9 +13,15 @@ namespace helm.video
 
 /// Said where the video would play.
 pub const NO_PLAYER: str = "Helm can't play videos here yet: this is the poster."
+pub const TROUBLE: str = "Helm can't play this video: "
 pub const HINT: str = "Click the frame for a point, drag a box for a region, ⇧-drag the timeline for a range."
 pub const FRAME_HELP: str = "Click for a comment on a point; drag a box for a region"
 pub const TIMELINE_HELP: str = "Drag to scrub; ⇧-drag for a comment on a range"
+pub const SPEED_HELP: str = "Playback speed: click to cycle 1× 1.25× 1.5× 2× 0.75× (< slower, > faster)"
+/// Under a new comment, while its frame is read and after.
+pub const SNAPSHOT: str = "Taking a snapshot of the frame…"
+pub const SNAPSHOT_WAITS: str = "Adding once the snapshot is ready…"
+pub const SNAPSHOT_TAKEN: str = "Snapshot of the frame attached"
 pub const TRANSCRIPT_HINT: str = "Press a line to go to it. Select words to comment; Edit queues new words for the next version."
 pub const EDIT_NOTE: str = "Queued with your comments; the agent re-records the line and publishes a new version."
 
@@ -27,11 +34,29 @@ pub const EDIT_NOTE: str = "Queued with your comments; the agent re-records the 
 /// seconds.
 @derive(Copy, Eq, Show) pub enum Held { Nothing, Frame { x0: f64, y0: f64, x: f64, y: f64 }, Scrub, Range { from: f64, to: f64 } }
 
+/// Where to go. Not `exact`: near it will do, while the timeline is dragged.
+@derive(Copy, Eq, Show) pub struct Goal { pub t: f64, pub exact: bool }
+
+/// What the player is to do.
+@derive(Copy, Eq, Show) pub struct Play {
+    pub on: bool = false
+    pub muted: bool = false
+    /// Where to seek, until the player was told.
+    pub to: Option<Goal> = .None
+    /// The time shown is that of the player's frames: since it played, until the next seek.
+    pub follows: bool = false
+    /// A frame of it is there to draw.
+    pub live: bool = false
+    pub sound: bool = true
+}
+
 pub struct Video {
     /// The version's file.
     pub path: str = ""
     pub poster: Option<str> = .None
     pub fps: f64 = 30.0
+    /// helmd told it (from ffprobe).
+    pub fps_known: bool = false
     pub duration: f64 = 0.0
     pub w: u32 = 1920
     pub h: u32 = 1080
@@ -39,6 +64,9 @@ pub struct Video {
     pub lines: Vec<helm.protocol.VideoSegment> = []
     /// The time shown, in seconds.
     pub at: f64 = 0.0
+    /// None where nothing plays it; `trouble`: why, when it is the file's fault.
+    pub play: Option<Play> = .None
+    pub trouble: str = ""
     pub held: Held = Held.Nothing
     /// The time under the pointer on the timeline.
     pub hover: Option<f64> = .None
@@ -46,19 +74,24 @@ pub struct Video {
     /// The line pressed last: it shows its Comment and Edit.
     pub picked: Option<u64> = .None
     pub edit: Option<LineEdit> = .None
+    /// The line the transcript went to last while it plays, and when the reader last scrolled the transcript (ms).
+    pub followed: Option<u64> = .None
+    pub scrolled: i64 = 0
     /// The comment being written under the comments: its text, what was marked for it, and Comment or Ask as picked.
     pub text: str = ""
     pub mark: Option<helm.protocol.ArtifactVideoMark> = .None
     /// It is about the whole video.
     pub whole: bool = false
     pub ask: Option<bool> = .None
+    /// The time shown when it was begun: the video may play on.
+    pub typed_at: Option<f64> = .None
 }
 
 /// The video of a version helmd sent.
 pub fn Video.of(got: helm.protocol.ArtifactGetResult) -> Video {
     let info = got.version.video.clone() ?? helm.protocol.ArtifactVideoInfo {}
     let out = Video { path: got.path.clone(), scenes: info.scenes, lines: info.transcript, duration: info.duration_seconds ?? 0.0, w: std.num.max(info.width ?? 1920, 1), h: std.num.max(info.height ?? 1080, 1) }
-    if info.fps is .Some(f) && f > 0.0 { out.fps = f }
+    if info.fps is .Some(f) && f > 0.0 { out.fps = f; out.fps_known = true }
     // It is beside the video.
     if info.poster is .Some(file) { out.poster = .Some("${got.path[..got.path.len() - helm.artifacts.file_name(got.path).len()]}$file") }
     if !out.lines.is_empty() { out.tab = .Transcript }
@@ -74,9 +107,146 @@ pub fn Video.scene_at(v: Video, t: f64) -> Option<u64> { v.scenes.find_index { s
 fn scene_name(s: helm.protocol.VideoScene) -> str { if s.name.is_empty() { s.id.clone() } else { s.name.clone() } }
 
 /// Goes to `t`. The comment being written is about the time shown again.
-pub fn Video.seek(mut v: Video, t: f64) {
+pub fn Video.seek(mut v: Video, t: f64) { v.go(t, true) }
+
+fn Video.go(mut v: Video, t: f64, exact: bool) {
     v.at = std.f64.clamp(t, 0.0, std.num.max(v.duration, 0.0))
     v.mark = .None
+    v.typed_at = .None
+    let at = v.at
+    helm.change(mut v.play) { mut p => { p.on = false; p.follows = false; p.to = .Some(Goal { t: at, exact }) } }
+}
+
+// ---------------------------------------------------------------- playing
+
+/// The speed button goes through these in turn, `<` and `>` up and down those.
+const SPEED_CYCLE: [f64; 5] = [1.0, 1.25, 1.5, 2.0, 0.75]
+const SPEED_LADDER: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+
+pub fn next_speed(now: f64) -> f64 {
+    for i in 0..SPEED_CYCLE.len() { if SPEED_CYCLE[i] == now { return SPEED_CYCLE[(i + 1) % SPEED_CYCLE.len()] } }
+    1.0
+}
+
+/// One rung up or down; it stays at the ends.
+pub fn step_speed(now: f64, up: bool) -> f64 {
+    let out = now
+    for s in SPEED_LADDER { if up && s > now { return s } else if !up && s < now { out = s } }
+    out
+}
+
+/// `1×`, `1.25×`, `0.75×`.
+pub fn speed_label(speed: f64) -> str {
+    let n = helm.text.fixed(speed, 2)
+    while n.ends_with("0") { n = n[..n.len() - 1].clone() }
+    "${if n.ends_with(".") { n[..n.len() - 1].clone() } else { n }}×"
+}
+
+pub fn Video.playing(v: Video) -> bool { v.play is .Some(p) && p.on }
+
+pub fn Video.pause(mut v: Video) { helm.change(mut v.play) { mut p => p.on = false } }
+
+/// Plays from the time shown, at the end from the start, or pauses.
+pub fn Video.toggle(mut v: Video) {
+    if v.playing() { v.pause(); return }
+    if v.at > 0.0 && v.at >= v.duration - 1.5 / v.fps { v.seek(0.0) }
+    helm.change(mut v.play) { mut p => { p.on = true; p.follows = true } }
+}
+
+/// The middle of the frame shown at `t`: the player finds that frame however its times are rounded.
+pub fn Video.inside(v: Video, t: f64) -> f64 {
+    let last = std.num.max(v.duration - 0.5 / v.fps, 0.0)
+    std.num.min((v.frame_at(t).to_f64() + 0.5) / v.fps, last)
+}
+
+/// What the player read of the file. True when that is news.
+///
+/// The rate helmd gives wins, and one that can't be is a clock's tick, not a frame's.
+pub fn Video.learn(mut v: Video, k: helm.mac.About) -> bool {
+    let was = v.read()
+    if k.duration is .Some(d) && d > 0.0 { v.duration = d }
+    if !v.fps_known && k.fps is .Some(f) && f > 0.0 && f <= 240.0 { v.fps = f }
+    if k.size is .Some((w, h)) { v.w = std.num.max(std.f64.round(w).to_u32(), 1); v.h = std.num.max(std.f64.round(h).to_u32(), 1) }
+    if k.ready { helm.change(mut v.play) { mut p => p.sound = k.sound } }
+    was != v.read()
+}
+
+fn Video.read(v: Video) -> ((f64, f64), (u32, u32), bool) { ((v.duration, v.fps), (v.w, v.h), v.play is .Some(p) && p.sound) }
+
+/// How long the transcript stays where the reader scrolled it (ms).
+const HANDS_OFF: i64 = 4000
+
+/// The player's frame of time `t` is in the window. While it plays that is the time shown, and the line said comes into
+/// view.
+pub fn shown(mut a: helm.App, t: f64, now: i64) {
+    let line: Option<u64> = .None
+    helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.video) { mut v => { v.show(t); line = v.follow(now) } } }
+    if line is .Some(i) { a.reader.go.push(.Line(i)) }
+}
+
+fn Video.show(mut v: Video, t: f64) {
+    helm.change(mut v.play) { mut p => p.live = true }
+    if !(v.play is .Some(p) && p.follows) { return }
+    // The file's clock may be coarser than its frames: the time a frame has here is that of its number.
+    let n = std.f64.round(t * v.fps)
+    v.at = if std.f64.abs(n - t * v.fps) < 0.1 { n / v.fps } else { t }
+}
+
+/// The line the transcript goes to now, while it plays and the reader leaves it alone.
+fn Video.follow(mut v: Video, now: i64) -> Option<u64> {
+    if !v.playing() || v.tab != .Transcript || now - v.scrolled < HANDS_OFF { return .None }
+    let i = v.line_at(v.at)?
+    if v.followed == .Some(i) { return .None }
+    v.followed = .Some(i)
+    .Some(i)
+}
+
+/// The reader scrolled the transcript.
+pub fn scrolled(mut a: helm.App) { let now = a.now; helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.video) { mut v => v.scrolled = now } } }
+
+// ---------------------------------------------------------------- its frames as pictures
+
+/// The time one picture over the timeline stands for, and its longest side in pixels: twice its points.
+const STILL_STEP: f64 = 2.0
+const STILL_PX: u32 = 320
+/// The longest side of a comment's snapshot, in pixels.
+const SNAPSHOT_PX: u32 = 1280
+const STILL: str = "frame/"
+
+/// The time the picture for `t` is taken at: the middle of its step, inside the video.
+pub fn Video.still_time(v: Video, t: f64) -> f64 {
+    let n = std.f64.floor(std.f64.clamp(t, 0.0, std.num.max(v.duration, 0.0)) / STILL_STEP)
+    std.num.min((n + 0.5) * STILL_STEP, std.num.max(v.duration - 0.05, 0.0))
+}
+
+/// The name in `helm.images` of the picture for `t`; none without a player to read it.
+pub fn Video.still(v: Video, t: f64) -> Option<str> { if v.play.is_some() { .Some("$STILL${(v.still_time(t) * 1000.0).to_i64()}/${v.path}") } else { .None } }
+
+pub fn is_still(name: str) -> bool { name.starts_with(STILL) }
+
+/// Reads the picture called `name`.
+pub fn read_still(name: str) -> Result<helm.image_load.Picture, str> needs { helm.mac.Frames } {
+    let gone: Result<helm.image_load.Picture, str> = .Err("no such frame")
+    let rest = name[STILL.len()..].clone()
+    let cut = rest.find("/") catch { _ => return gone }
+    let ms = std.num.parse_u64(rest[..cut]) ?? 0
+    if helm.mac.Frames.frame(rest[cut + 1..].clone(), ms.to_f64() / 1000.0, STILL_PX) is .Some(png) { helm.image_load.bytes(png) } else { gone }
+}
+
+/// The frame a comment is about with its mark drawn on, as a PNG; none when it can't be read. `at`: [Video.inside].
+pub fn snapshot(path: str, at: f64, m: helm.protocol.ArtifactVideoMark) -> Option<Vec<u8>> needs { helm.mac.Frames } {
+    let png = helm.mac.Frames.frame(path, at, SNAPSHOT_PX)?
+    let .Ok(p) = helm.image_load.bytes(png) else { return .None }
+    let pixels = p.pixels.clone()
+    helm.video.mark.draw(mut pixels, m)
+    (try image.png_encode(pixels)).ok()
+}
+
+/// Asks for the snapshot of a new comment on `m`. False where nothing can read it.
+fn take_snapshot(mut a: helm.App, v: Video, m: helm.protocol.ArtifactVideoMark) -> bool {
+    if v.play.is_none() { return false }
+    a.effect(.Snapshot { path: v.path.clone(), at: v.inside(m.t), mark: m.clone() })
+    true
 }
 
 pub fn Video.step(mut v: Video, frames: i64) { v.seek((v.frame_at(v.at).to_f64() + frames.to_f64()) / v.fps) }
@@ -134,7 +304,16 @@ pub fn Video.line_mark(v: Video, i: u64, words: str, move edit: Option<str>) -> 
 }
 
 /// What the comment under the comments points at; none for the whole video.
-pub fn Video.target(v: Video) -> Option<helm.protocol.ArtifactVideoMark> { if v.whole { .None } else { .Some(v.mark.clone() ?? v.moment(v.at)) } }
+pub fn Video.target(v: Video) -> Option<helm.protocol.ArtifactVideoMark> { if v.whole { .None } else { .Some(v.mark.clone() ?? v.moment(v.typed_at ?? v.at)) } }
+
+/// The field under the comments holds `text`: what is written is about the frame shown when it was begun, and the video
+/// pauses for it.
+pub fn Video.write(mut v: Video, text: str) {
+    if v.text.is_empty() && !text.is_empty() && v.mark.is_none() { v.typed_at = .Some(v.at) }
+    if text.is_empty() { v.typed_at = .None }
+    if text != v.text { v.pause() }
+    v.text = text.clone()
+}
 
 pub fn Video.asks(v: Video) -> bool { v.ask ?? std.text.trim_end(v.text).ends_with("?") }
 
@@ -204,6 +383,11 @@ pub fn Video.changed(v: Video) -> bool { v.edit is .Some(e) && e.segment < v.lin
     Hover(Option<f64>)
     Cancel
     Step(i64)
+    Toggle
+    /// The speed button, and `<` and `>`.
+    NextSpeed
+    Speed { up: bool }
+    Mute
     Tab(Tab)
     Line(u64)
     CommentLine(u64)
@@ -214,6 +398,8 @@ pub fn Video.changed(v: Video) -> bool { v.edit is .Some(e) && e.segment < v.lin
     Ask(bool)
     /// "Add" of the comment under the comments.
     Add
+    /// The frame of a new comment on `mark` was read.
+    Snapped { mark: helm.protocol.ArtifactVideoMark, png: Option<Vec<u8>> }
 }
 
 /// After every change: the panel's video is that of the version it shows.
@@ -238,7 +424,8 @@ pub fn on(mut a: helm.App, move msg: Msg) {
     let .Some(v) = p.video.take() else { a.artifacts.panel = .Some(p); return }
     let selected = a.selection.clone()
     match move msg {
-        .Press { x, y } => v.held = .Frame { x0: x, y0: y, x, y }
+        // A press on a playing video only pauses it.
+        .Press { x, y } => if v.playing() { v.pause() } else { v.held = .Frame { x0: x, y0: y, x, y } }
         .Drag { x, y } => if v.held is .Frame { x0, y0, .. } { v.held = .Frame { x0, y0, x, y } }
         .Drop => {
             let held = v.held
@@ -250,16 +437,21 @@ pub fn on(mut a: helm.App, move msg: Msg) {
                     v.seek(m.t)
                     anchor(mut a, mut v, mut p, m)
                 }
-                _ => {}
+                .Scrub => v.seek(v.at)
+                .Nothing => {}
             }
         }
-        .Down { t, range } => { v.hover = .None; if range { v.held = .Range { from: t, to: t } } else { v.held = .Scrub; v.seek(t) } }
-        .To(t) => match v.held { .Range { from, .. } => v.held = .Range { from, to: t }, .Scrub => v.seek(t), _ => {} }
+        .Down { t, range } => { v.hover = .None; if range { v.pause(); v.held = .Range { from: t, to: t } } else { v.held = .Scrub; v.go(t, false) } }
+        .To(t) => match v.held { .Range { from, .. } => v.held = .Range { from, to: t }, .Scrub => v.go(t, false), _ => {} }
         .Hover(t) => v.hover = t
-        .Cancel => v.held = .Nothing
+        .Cancel => { if v.held == .Scrub { v.seek(v.at) }; v.held = .Nothing }
         .Step(n) => v.step(n)
+        .Toggle => v.toggle()
+        .NextSpeed => a.artifacts.speed = next_speed(a.artifacts.speed)
+        .Speed { up } => a.artifacts.speed = step_speed(a.artifacts.speed, up)
+        .Mute => helm.change(mut v.play) { mut p => p.muted = !p.muted }
         .Tab(tab) => v.tab = tab
-        .Line(i) => if i < v.lines.len() { v.picked = .Some(i); v.seek(v.lines[i].start) }
+        .Line(i) => if i < v.lines.len() { v.picked = .Some(i); v.followed = .Some(i); v.seek(v.lines[i].start) }
         .CommentLine(i) => if i < v.lines.len() {
             // On the words selected in it, or all of them.
             let (doc, words) = (a.docs.of(helm.documents.line(i)), v.lines[i].text.clone())
@@ -268,7 +460,11 @@ pub fn on(mut a: helm.App, move msg: Msg) {
             v.edit = .None
             v.seek(v.lines[i].start)
             a.selection = selected.none()
-            if v.line_mark(i, words, .None) is .Some(m) && p.on() is .Some(on) { p.notes.start_video(on, m); a.reader.focus = .Some(.Comment) }
+            if v.line_mark(i, words, .None) is .Some(m) && p.on() is .Some(on) {
+                p.notes.start_video(on, m.clone())
+                if p.notes.composer is .Some(c) && c.video == .Some(m.clone()) && c.text.is_empty() && take_snapshot(mut a, v, m) { p.notes.composer = .Some(helm.annotate.Composer { snapshot: .Pending, ..c }) }
+                a.reader.focus = .Some(.Comment)
+            }
         }
         .EditLine(i) => if i < v.lines.len() {
             let shown: u32 = if p.got is .Some(g) { g.version.version } else { 0 }
@@ -287,19 +483,26 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .QueueEdit => if v.changed() && v.edit.take() is .Some(e) {
             if v.line_mark(e.segment, v.lines[e.segment].text, .Some(helm.text.words(e.text))) is .Some(m) && p.on() is .Some(on) { p.notes.queue_line(on, m, e.draft, a.now) }
         }
-        .Whole(on) => { v.whole = on; v.mark = .None }
+        .Whole(on) => { v.whole = on; v.mark = .None; v.typed_at = .None }
         .Ask(on) => v.ask = .Some(on)
         .Add => if !v.text.trim().is_empty() {
             if p.notes.composer.is_some() { p.notes.error = .Some("Finish or cancel the comment you are editing first.") } else if p.on() is .Some(on) {
-                p.notes.composer = .Some(helm.annotate.Composer { version: on.doc.version, text: v.text.clone(), video: v.target(), ask: .Some(v.asks()) })
+                let mark = v.target()
+                let snapshot: helm.annotate.Snapshot = if mark is .Some(m) && take_snapshot(mut a, v, m) { .Pending } else { .None }
+                p.notes.composer = .Some(helm.annotate.Composer { version: on.doc.version, text: v.text.clone(), video: mark, ask: .Some(v.asks()), snapshot })
                 p.notes.submit(on, .None, a.now)
                 // The next one starts clean.
                 v.text = ""
                 v.mark = .None
                 v.whole = false
                 v.ask = .None
+                v.typed_at = .None
                 a.reader.focus = .Some(.VideoComment)
             }
+        }
+        .Snapped { mark, png } => {
+            let mine = p.notes.composer is .Some(c) && c.video == .Some(mark)
+            if mine && p.notes.snapshot_read(png) && p.on() is .Some(on) { p.notes.submit(on, .None, a.now) }
         }
     }
     p.video = .Some(v)
@@ -309,6 +512,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
 
 /// The comment under the comments is about `m`, and is typed next.
 fn anchor(mut a: helm.App, mut v: Video, mut p: helm.artifacts.Panel, move m: helm.protocol.ArtifactVideoMark) {
+    v.pause()
     v.tab = .Comments
     v.edit = .None
     v.mark = .Some(m)

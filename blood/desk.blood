@@ -44,7 +44,7 @@ pub fn Wires.fds(w: Wires) -> [i32; 3] { [w.helmd.fd(), w.runs.fd(), w.work.fd()
 
 /// Runs until the scope it is in is cancelled. `host`: the program that hosts a command (`helm.remote.host_program`).
 pub fn Wires.run(w: Wires, paths: helm.client.Paths, launcher: helm.client.Launcher, at: helm.work.Setting, host: str)
-    needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } {
+    needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Poll, std.tasks.Tasks, helm.mac.Frames } {
     scope {
         let helmd = fork { w.helmd.run(paths, launcher) }
         defer helmd.cancel()
@@ -168,6 +168,7 @@ priv fn Desk.perform(mut d: Desk, mut a: helm.App, e: helm.Effect, work: helm.wo
         .List(dir) => work.ask(.List(dir.clone()))
         .ReadDrop(path) => work.ask(.ReadDrop(path.clone()))
         .ReadOutput(path) => work.ask(.ReadOutput(path.clone()))
+        .Snapshot { path, at, mark } => work.ask(.Snapshot { path: path.clone(), at, mark: mark.clone() })
         .Download { got, images } => d.heard.push(.Artifacts(.Saved(helm.download.save(got, images, "$home/Downloads"))))
         // As a file and, being one, as its picture: what pastes into Finder and into a message.
         .CopyImage(path) => start(std.sys.Command { args: ["-l", "JavaScript", "-e", COPY_IMAGE, path.clone()], ..std.sys.command("/usr/bin/osascript") })

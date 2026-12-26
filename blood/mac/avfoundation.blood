@@ -1,0 +1,232 @@
+/// AVFoundation's side of `mac/player.blood`. The player hangs off `NSApp`, its item and that one's video output off the
+/// player, so nothing is kept here.
+namespace helm.mac
+
+/// `CMTime`: `value / scale` seconds. `flags`: 1 for a time, with others for infinities and "not known".
+@derive(Copy, Eq, Show) @repr(C) pub struct CmTime { priv value: i64, priv scale: i32, priv flags: u32, priv epoch: i64 }
+
+const ZERO: CmTime = CmTime { value: 0, scale: 1, flags: 1, epoch: 0 }
+/// `kCMTimePositiveInfinity`, a seek's tolerance that takes any frame.
+const ANY: CmTime = CmTime { value: 0, scale: 0, flags: 5, epoch: 0 }
+/// Parts of a second: what most video counts in.
+const SCALE: i32 = 90000
+
+pub fn CmTime.of(seconds: f64) -> CmTime { CmTime { value: std.f64.round(std.num.max(seconds, 0.0) * SCALE.to_f64()).to_i64(), scale: SCALE, flags: 1, epoch: 0 } }
+/// None for infinity, and what isn't known. The flag 2, "was rounded", is a time all the same.
+pub fn CmTime.seconds(t: CmTime) -> Option<f64> { if (t.flags & 29) == 1 && t.scale > 0 { .Some(t.value.to_f64() / t.scale.to_f64()) } else { .None } }
+
+@target(os: "macos")
+pub extern service AVFoundation {
+    @objc_class("AVPlayer") priv fn player_class() -> objc.ObjcClass
+    @objc_class("AVPlayerItem") priv fn item_class() -> objc.ObjcClass
+    @objc_class("AVPlayerItemVideoOutput") priv fn output_class() -> objc.ObjcClass
+    @objc_class("NSMutableDictionary") priv fn dictionary_class() -> objc.ObjcClass
+    @objc_class("NSNumber") priv fn number_class() -> objc.ObjcClass
+
+    @objc("autorelease") priv fn autorelease(o: Obj) -> Obj
+    @objc("dictionary") priv fn dictionary(c: objc.ObjcClass) -> Obj
+    @objc("setObject:forKey:") priv fn put(d: Obj, value: Obj, key: Obj)
+    @objc("numberWithUnsignedInt:") priv fn number(c: objc.ObjcClass, n: u32) -> Obj
+
+    @objc("initWithURL:") priv fn init_item(item: Obj, url: Obj) -> Obj
+    @objc("initWithPlayerItem:") priv fn init_player(player: Obj, item: Obj) -> Obj
+    @objc("currentItem") priv fn current(player: Obj) -> Option<Obj>
+    @objc("rate") priv fn rate(player: Obj) -> f32
+    @objc("setRate:") priv fn set_rate(player: Obj, rate: f32)
+    @objc("setMuted:") priv fn set_muted(player: Obj, on: bool)
+    @objc("seekToTime:toleranceBefore:toleranceAfter:") priv fn seek(player: Obj, move to: CmTime, move before: CmTime, move after: CmTime)
+
+    @objc("status") priv fn status(item: Obj) -> i64
+    @objc("error") priv fn error(item: Obj) -> Option<Obj>
+    @objc("localizedDescription") priv fn described(error: Obj) -> Option<Obj>
+    @objc("duration") priv fn duration(item: Obj) -> CmTime
+    @objc("presentationSize") priv fn size(item: Obj) -> objc.CgSize
+    @objc("tracks") priv fn tracks(item: Obj) -> Obj
+    @objc("assetTrack") priv fn asset_track(track: Obj) -> Option<Obj>
+    @objc("mediaType") priv fn media(track: Obj) -> Obj
+    @objc("nominalFrameRate") priv fn frame_rate(track: Obj) -> f32
+
+    @objc("initWithPixelBufferAttributes:") priv fn init_output(o: Obj, attributes: Obj) -> Obj
+    @objc("addOutput:") priv fn add_output(item: Obj, output: Obj)
+    @objc("outputs") priv fn outputs(item: Obj) -> Obj
+    @objc("itemTimeForHostTime:") priv fn item_time(output: Obj, host: f64) -> CmTime
+    @objc("hasNewPixelBufferForItemTime:") priv fn has_new(output: Obj, move at: CmTime) -> bool
+    @objc("copyPixelBufferForItemTime:itemTimeForDisplay:") priv fn copy_buffer(output: Obj, move at: CmTime, mut shown: CmTime) -> Option<Obj>
+    priv fn host_time() -> f64 = "CACurrentMediaTime"
+    priv fn release_buffer(b: Obj) = "CVPixelBufferRelease"
+}
+
+/// The values of `kCVPixelBufferPixelFormatTypeKey` and `kCVPixelBufferIOSurfacePropertiesKey`.
+const FORMAT: str = "PixelFormatType"
+const SURFACE: str = "IOSurfaceProperties"
+/// `kCVPixelFormatType_32BGRA`, the one kind the window takes without a copy, and it must lie in an IOSurface.
+const BGRA: u32 = 0x42475241
+/// `AVPlayerItemStatus`
+const READY: i64 = 1
+const FAILED: i64 = 2
+
+/// Something new, for as long as the pool around it.
+fn kept(o: Obj) -> Obj needs { AVFoundation } { AVFoundation.autorelease(o) }
+
+fn film() -> Option<Obj> needs { AppKit, objc.Runtime } { AppKit.associated(the_app(), sel(c"helmPlayer")) }
+fn film_item() -> Option<Obj> needs { AppKit, AVFoundation, objc.Runtime } { AVFoundation.current(film()?) }
+
+/// Where the item's frames are taken from. It keeps them ready while it plays, and after a seek.
+fn new_output() -> Obj needs { AppKit, AVFoundation } {
+    let like = AVFoundation.dictionary(AVFoundation.dictionary_class())
+    AVFoundation.put(like, AVFoundation.number(AVFoundation.number_class(), BGRA), string(FORMAT))
+    AVFoundation.put(like, AVFoundation.dictionary(AVFoundation.dictionary_class()), string(SURFACE))
+    kept(AVFoundation.init_output(AppKit.alloc(AVFoundation.output_class()), like))
+}
+
+/// What the tracks say: the frames a second, and whether there is sound.
+fn tell_tracks(item: Obj, mut to: About) needs { AppKit, AVFoundation } {
+    let all = AVFoundation.tracks(item)
+    to.sound = false
+    for i in 0..AppKit.count(all) {
+        let Option.Some(t) = AVFoundation.asset_track(AppKit.at(all, i)) else { continue }
+        match AppKit.utf8(AVFoundation.media(t)) ?? "" {
+            // `AVMediaTypeVideo` and `AVMediaTypeAudio`.
+            "vide" => if to.fps.is_none() { to.fps = .Some(AVFoundation.frame_rate(t).to_f64()) }
+            "soun" => to.sound = true
+            _ => {}
+        }
+    }
+}
+
+pub layer Player.AVFoundation: Player needs { AppKit, AVFoundation, objc.Runtime, objc.AutoreleasePool, ui.WindowHost, ui.MacUnsafeHost } {
+    fn open(path: str) -> bool {
+        if !(std.os.target() is .MacOs) { return false }
+        objc.with_autorelease_pool() {
+            let item = kept(AVFoundation.init_item(AppKit.alloc(AVFoundation.item_class()), AppKit.file_url(AppKit.url_class(), string(path))))
+            AVFoundation.add_output(item, new_output())
+            AppKit.associate(the_app(), sel(c"helmPlayer"), .Some(kept(AVFoundation.init_player(AppKit.alloc(AVFoundation.player_class()), item))), RETAIN)
+            true
+        }
+    }
+
+    fn close() {
+        if !(std.os.target() is .MacOs) { return }
+        objc.with_autorelease_pool() {
+            // Something may still hold it for a moment, and it would be heard.
+            if film() is .Some(p) { AVFoundation.set_rate(p, 0.0) }
+            AppKit.associate(the_app(), sel(c"helmPlayer"), .None, RETAIN)
+        }
+    }
+
+    fn rate(rate: f64) {
+        if !(std.os.target() is .MacOs) { return }
+        objc.with_autorelease_pool() { if film() is .Some(p) { AVFoundation.set_rate(p, rate.to_f32()) } }
+    }
+
+    fn mute(on: bool) {
+        if !(std.os.target() is .MacOs) { return }
+        objc.with_autorelease_pool() { if film() is .Some(p) { AVFoundation.set_muted(p, on) } }
+    }
+
+    fn seek(seconds: f64, exact: bool) {
+        if !(std.os.target() is .MacOs) { return }
+        let slack = if exact { ZERO } else { ANY }
+        objc.with_autorelease_pool() { if film() is .Some(p) { AVFoundation.seek(p, CmTime.of(seconds), slack, slack) } }
+    }
+
+    fn about() -> About {
+        if !(std.os.target() is .MacOs) { return About {} }
+        objc.with_autorelease_pool() {
+            let Option.Some(p) = film() else { return About {} }
+            let Option.Some(item) = AVFoundation.current(p) else { return About {} }
+            let status = AVFoundation.status(item)
+            if status == FAILED {
+                let why: Option<Obj> = if AVFoundation.error(item) is .Some(e) { AVFoundation.described(e) } else { .None }
+                return About { failed: .Some(text(why) ?? "macOS can't read the file.") }
+            }
+            if status != READY { return About {} }
+            let out = About { ready: true, playing: AVFoundation.rate(p) != 0.0, duration: AVFoundation.duration(item).seconds() }
+            let size = AVFoundation.size(item)
+            if size.width >= 1.0 && size.height >= 1.0 { out.size = .Some((size.width, size.height)) }
+            tell_tracks(item, mut out)
+            out
+        }
+    }
+
+    fn show(mut sh: ui.Window, slot: ui.ExternalSlot) -> Option<f64> {
+        if !(std.os.target() is .MacOs) { return .None }
+        objc.with_autorelease_pool() {
+            let Option.Some(item) = film_item() else { return .None }
+            let all = AVFoundation.outputs(item)
+            if AppKit.count(all) == 0 { return .None }
+            let output = AppKit.at(all, 0)
+            let now = AVFoundation.item_time(output, AVFoundation.host_time())
+            if now.seconds().is_none() || !AVFoundation.has_new(output, now) { return .None }
+            let shown = now
+            let Option.Some(buffer) = AVFoundation.copy_buffer(output, now, mut shown) else { return .None }
+            // The texture made of it keeps the buffer for as long as it is drawn.
+            let bound = sh.bind_external(slot, .PixelBuffer, buffer.raw, false)
+            AVFoundation.release_buffer(buffer)
+            if bound { .Some(shown.seconds() ?? now.seconds() ?? 0.0) } else { .None }
+        }
+    }
+}
+
+/// What reading single frames needs. All of it works on any thread, each object on the one that made it.
+@target(os: "macos")
+pub shareable extern service AVStills {
+    @objc_class("NSString") priv fn string_class() -> objc.ObjcClass
+    @objc_class("NSURL") priv fn url_class() -> objc.ObjcClass
+    @objc_class("AVURLAsset") priv fn asset_class() -> objc.ObjcClass
+    @objc_class("AVAssetImageGenerator") priv fn generator_class() -> objc.ObjcClass
+    @objc_class("NSBitmapImageRep") priv fn bitmap_class() -> objc.ObjcClass
+    @objc_class("NSDictionary") priv fn dictionary_class() -> objc.ObjcClass
+    /// A pool of its own: `objc.with_autorelease_pool` is for the window's thread.
+    priv fn push() -> Obj = "objc_autoreleasePoolPush"
+    priv fn pop(pool: Obj) = "objc_autoreleasePoolPop"
+    @objc("alloc") priv fn alloc(c: objc.ObjcClass) -> Obj
+    @objc("autorelease") priv fn autorelease(o: Obj) -> Obj
+    @objc("stringWithUTF8String:") priv fn string(c: objc.ObjcClass, s: std.ffi.CStr) -> Option<Obj>
+    @objc("fileURLWithPath:") priv fn file_url(c: objc.ObjcClass, path: Obj) -> Obj
+    @objc("dictionary") priv fn dictionary(c: objc.ObjcClass) -> Obj
+    @objc("initWithURL:options:") priv fn init_asset(asset: Obj, url: Obj, options: Option<Obj>) -> Obj
+    @objc("initWithAsset:") priv fn init_generator(g: Obj, asset: Obj) -> Obj
+    @objc("setAppliesPreferredTrackTransform:") priv fn set_upright(g: Obj, on: bool)
+    @objc("setMaximumSize:") priv fn set_most(g: Obj, move size: objc.CgSize)
+    @objc("setRequestedTimeToleranceBefore:") priv fn set_before(g: Obj, move by: CmTime)
+    @objc("setRequestedTimeToleranceAfter:") priv fn set_after(g: Obj, move by: CmTime)
+    @objc("copyCGImageAtTime:actualTime:error:") priv fn copy_image(g: Obj, move at: CmTime, mut actual: CmTime, error: Option<Obj>) -> Option<Obj>
+    priv fn release_image(i: Obj) = "CGImageRelease"
+    @objc("initWithCGImage:") priv fn init_bitmap(b: Obj, i: Obj) -> Obj
+    @objc("representationUsingType:properties:") priv fn encoded(b: Obj, kind: u64, properties: Obj) -> Option<Obj>
+    @objc("length") priv fn length(data: Obj) -> u64
+    @objc("getBytes:length:") priv fn bytes(data: Obj, @ptr mut to: [u8], n: u64)
+}
+
+/// `NSBitmapImageFileTypePNG`
+const PNG: u64 = 4
+
+pub layer Frames.AVFoundation: Frames needs { AVStills } {
+    fn frame(path: str, seconds: f64, side: u32) -> Option<Vec<u8>> {
+        if !(std.os.target() is .MacOs) { return .None }
+        let pool = AVStills.push()
+        defer AVStills.pop(pool)
+        read_frame(path, seconds, side)
+    }
+}
+
+fn read_frame(path: str, seconds: f64, side: u32) -> Option<Vec<u8>> needs { AVStills } {
+    let file = provide { std.mem.Arena } { AVStills.string(AVStills.string_class(), try { std.ffi.CStr.from_str(path)? } catch { std.Malformed { .. } => return .None }) }
+    let url = AVStills.file_url(AVStills.url_class(), file?)
+    let asset = AVStills.autorelease(AVStills.init_asset(AVStills.alloc(AVStills.asset_class()), url, .None))
+    let g = AVStills.autorelease(AVStills.init_generator(AVStills.alloc(AVStills.generator_class()), asset))
+    AVStills.set_upright(g, true)
+    AVStills.set_most(g, objc.CgSize.new(side.to_f64(), side.to_f64()))
+    AVStills.set_before(g, ZERO)
+    AVStills.set_after(g, ZERO)
+    let actual = ZERO
+    let picture = AVStills.copy_image(g, CmTime.of(seconds), mut actual, .None)?
+    let bitmap = AVStills.autorelease(AVStills.init_bitmap(AVStills.alloc(AVStills.bitmap_class()), picture))
+    AVStills.release_image(picture)
+    let data = AVStills.encoded(bitmap, PNG, AVStills.dictionary(AVStills.dictionary_class()))?
+    let n = AVStills.length(data)
+    let out = Vec.filled<u8>(n, 0)
+    AVStills.bytes(data, mut out, n)
+    .Some(out)
+}
