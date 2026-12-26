@@ -1,0 +1,54 @@
+/// The thread models of an agent or of the defaults (`helm.thread_models`): what each kind starts with,
+/// and the models that may be picked for threads.
+namespace helm.view
+
+fn thread_models(s: helm.App, mut v: ui.View<helm.Msg>, scope: helm.thread_models.Scope, w: f32) {
+    let off = !s.connected()
+    v.col("kinds", ui.Box { w: .Fixed(w), gap: 16.0 }) { mut v =>
+        for (kind, name, hint) in helm.thread_models.KINDS {
+            v.col(kind, ui.Box { gap: 6.0 }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed(12.0), gap: 8.0, align: .Center }) { mut v =>
+                    let _ = tag(mut v, "name", name, 100.0, SMALL_MEDIUM, BODY)
+                    short(mut v, "hint", hint, w - 120.0, SMALL, FAINT)
+                }
+                v.row("picks", ui.Box { gap: 8.0 }) { mut v =>
+                    model_picker(s, mut v, "model", .KindModel { scope: scope.clone(), kind: kind.clone() }, name, "Choose a model", w - 168.0)
+                    dropdown(s, mut v, "thinking", .KindThinking { scope: scope.clone(), kind: kind.clone() }, "Thinking", 160.0, off)
+                }
+            }
+        }
+        allowlist(s, mut v, scope, w)
+    }
+}
+
+/// A row per model, a picker that adds one, and Reset when the list is its own.
+fn allowlist(s: helm.App, mut v: ui.View<helm.Msg>, scope: helm.thread_models.Scope, w: f32) {
+    let off = !s.connected()
+    let (allowed, own) = helm.thread_models.allowed(s, scope)
+    let (whose, reset) = helm.thread_models.source(scope, own)
+    v.col("allowed", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(14.0), gap: 8.0, align: .Center }) { mut v =>
+            let _ = tag(mut v, "name", "Allowed models", 120.0, SMALL_MEDIUM, BODY)
+            let _ = tag(mut v, "source", whose, 160.0, SMALL, FAINT)
+            v.space()
+            if reset is .Some(about) { word(mut v, "reset", "Reset", about, .Threads(.Reset(scope.clone()))) }
+        }
+        for m in allowed {
+            let id = m.model.full()
+            let (name, note) = helm.thread_models.row_text(m)
+            v.row(id, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let used = tag(mut v, "name", name, w * 0.4, SMALL_MEDIUM, TEXT)
+                short(mut v, "note", note, w - used - 200.0, SMALL, FAINT)
+                v.space()
+                dropdown(s, mut v, "max", .Max { scope: scope.clone(), model: id.clone() }, "Highest thinking", 140.0, off)
+                // A kind's model stays allowed whatever the list says: its empty place keeps the columns in line.
+                v.row("slot", ui.Box { w: .Fixed(28.0), justify: .Center }) { mut v =>
+                    if helm.thread_models.removable(m) {
+                        icon_button(mut v, "remove", .Close, "Remove $name", Button { kind: .GhostMuted, disabled: off, help_side: .BelowEnd }, .Threads(.Remove { scope: scope.clone(), model: id.clone() }))
+                    }
+                }
+            }
+        }
+        model_picker(s, mut v, "add", .Add(scope.clone()), "Add a model", "Add a model…", w)
+    }
+}

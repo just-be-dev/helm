@@ -1,0 +1,1322 @@
+{
+ "settings": {
+  "credentials": [
+   {
+    "field": "cloudflareApiKey",
+    "label": "Cloudflare API key",
+    "env": "CLOUDFLARE_API_KEY",
+    "secret": true,
+    "stored": true,
+    "environment": false
+   },
+   {
+    "field": "cloudflareAccountId",
+    "label": "Cloudflare account ID",
+    "env": "CLOUDFLARE_ACCOUNT_ID",
+    "secret": false,
+    "stored": true,
+    "value": "0123456789abcdef0123456789abcdef",
+    "environment": false
+   },
+   {
+    "field": "cloudflareGatewayId",
+    "label": "AI Gateway ID",
+    "env": "CLOUDFLARE_GATEWAY_ID",
+    "secret": false,
+    "stored": false,
+    "environment": true
+   },
+   {
+    "field": "cloudflareGatewayToken",
+    "label": "AI Gateway token",
+    "env": "CLOUDFLARE_GATEWAY_TOKEN",
+    "secret": true,
+    "stored": false,
+    "environment": false
+   }
+  ],
+  "classifiers": [
+   {
+    "model": "cloudflare-workers-ai/@cf/cloudflare/clef-flash",
+    "provider": "cloudflare-workers-ai",
+    "status": "ready",
+    "source": "settings"
+   },
+   {
+    "model": "cloudflare-workers-ai/@cf/cloudflare/clef",
+    "provider": "cloudflare-workers-ai",
+    "status": "ready",
+    "source": "settings"
+   }
+  ],
+  "sideModels": [
+   {
+    "setting": "question",
+    "model": "pi-sub-anthropic/claude-sonnet-5-5",
+    "defaultModel": "anthropic/claude-sonnet-5-5",
+    "thinking": "low",
+    "provider": "pi-sub-anthropic",
+    "status": "no-credentials",
+    "missing": [
+     "a login for pi-sub-anthropic"
+    ]
+   },
+   {
+    "setting": "activity",
+    "model": "anthropic/claude-haiku-5-5",
+    "defaultModel": "anthropic/claude-haiku-5-5",
+    "provider": "anthropic",
+    "status": "ready",
+    "source": "login"
+   }
+  ],
+  "threadDefaults": {
+   "models": {
+    "coding": {
+     "provider": "anthropic",
+     "id": "claude-opus-5-5"
+    },
+    "simple": {
+     "provider": "anthropic",
+     "id": "claude-sonnet-5-5"
+    },
+    "trivial": {
+     "provider": "anthropic",
+     "id": "claude-haiku-4-5"
+    }
+   },
+   "thinking": {
+    "coding": "medium",
+    "simple": "low",
+    "trivial": "off"
+   },
+   "allowed": [
+    {
+     "model": {
+      "provider": "anthropic",
+      "id": "claude-opus-5-5"
+     }
+    },
+    {
+     "model": {
+      "provider": "anthropic",
+      "id": "claude-sonnet-5-5"
+     },
+     "maxThinking": "high"
+    },
+    {
+     "model": {
+      "provider": "anthropic",
+      "id": "claude-haiku-4-5"
+     },
+     "maxThinking": "low"
+    }
+   ],
+   "allowedSet": false
+  },
+  "authFile": "/Users/you/.pi/agent/auth.json",
+  "projectsRoot": "",
+  "projectsRootEffective": "/Users/you/Code"
+ },
+ "helper_models": {
+  "profileId": "work",
+  "models": [
+   {
+    "id": "anthropic/claude-opus-5-5",
+    "provider": "anthropic",
+    "name": "claude-opus-5-5",
+    "contextWindow": 1000000
+   },
+   {
+    "id": "anthropic/claude-sonnet-5-5",
+    "provider": "anthropic",
+    "name": "claude-sonnet-5-5",
+    "contextWindow": 1000000
+   },
+   {
+    "id": "cloudflare-workers-ai/@cf/cloudflare/clef",
+    "provider": "cloudflare-workers-ai",
+    "name": "@cf/cloudflare/clef",
+    "contextWindow": 131072,
+    "thinkingCap": "off"
+   },
+   {
+    "id": "pi-sub-anthropic/claude-opus-5-5",
+    "provider": "pi-sub-anthropic",
+    "name": "claude-opus-5-5",
+    "contextWindow": 1000000
+   },
+   {
+    "id": "pi-sub-anthropic/claude-sonnet-5-5",
+    "provider": "pi-sub-anthropic",
+    "name": "claude-sonnet-5-5",
+    "contextWindow": 1000000
+   },
+   {
+    "id": "anthropic/claude-haiku-5-5",
+    "provider": "anthropic",
+    "name": "claude-haiku-5-5",
+    "contextWindow": 200000
+   }
+  ]
+ },
+ "doctor": {
+  "id": "doc",
+  "level": "info",
+  "text": "Helm doctor\nclassifier: cloudflare-workers-ai/@cf/cloudflare/clef-flash via Workers AI direct\nlive call: cloudflare-workers-ai/@cf/cloudflare/clef-flash answered in 412 ms: board 0.94, docs 0.03",
+  "time": "2026-11-24T17:45:00Z"
+ },
+ "settings_mcp": {
+  "mcp": {
+   "disable": [
+    "sesh"
+   ],
+   "enable": [
+    "linear"
+   ]
+  },
+  "servers": [
+   {
+    "name": "sesh",
+    "transport": "stdio",
+    "enabled": false,
+    "from": "user",
+    "changedBy": "helm",
+    "agent": "off",
+    "overriddenBy": [
+     "Board"
+    ]
+   },
+   {
+    "name": "linear",
+    "transport": "http",
+    "enabled": true,
+    "from": "user",
+    "changedBy": "helm",
+    "agent": "on"
+   },
+   {
+    "name": "projects",
+    "transport": "http",
+    "enabled": true,
+    "from": "user",
+    "agent": "inherit",
+    "overriddenBy": [
+     "Board",
+     "Shell"
+    ]
+   },
+   {
+    "name": "solidcraft",
+    "transport": "stdio",
+    "enabled": true,
+    "from": "user",
+    "agent": "inherit"
+   },
+   {
+    "name": "platform",
+    "transport": "http",
+    "enabled": false,
+    "from": "user",
+    "agent": "inherit"
+   }
+  ],
+  "baseDir": "~/.pi/agent",
+  "warnings": []
+ },
+ "sounds": {
+  "soundMap": {
+   "sent": {
+    "sound": "tap"
+   },
+   "reply": {
+    "sound": "system:Glass",
+    "volume": 0.6
+   },
+   "needsYou": {
+    "sound": "user:Ship bell.wav"
+   },
+   "commandFailed": {
+    "enabled": false
+   }
+  },
+  "userSounds": [
+   {
+    "id": "user:Ship bell.wav",
+    "name": "Ship bell",
+    "path": "/Users/you/.helm/sounds/Ship bell.wav"
+   },
+   {
+    "id": "user:Typewriter.wav",
+    "name": "Typewriter",
+    "path": "/Users/you/.helm/sounds/Typewriter.wav"
+   }
+  ]
+ },
+ "profiles": {
+  "profiles": [
+   {
+    "id": "main",
+    "name": "Main",
+    "default": false,
+    "builtin": true,
+    "agentDir": "/Users/you/.pi/agent",
+    "credentials": [
+     {
+      "provider": "anthropic",
+      "kind": "oauth"
+     },
+     {
+      "provider": "cloudflare-workers-ai",
+      "kind": "api_key"
+     }
+    ],
+    "agents": [
+     "docs"
+    ]
+   },
+   {
+    "id": "personal",
+    "name": "Personal",
+    "description": "My own side projects: cantrip, the blog, home automation.",
+    "default": false,
+    "builtin": false,
+    "agentDir": "/Users/you/.helm/profiles/personal",
+    "credentials": [
+     {
+      "provider": "anthropic",
+      "kind": "oauth"
+     }
+    ],
+    "agents": [
+     "cantrip"
+    ]
+   },
+   {
+    "id": "work",
+    "name": "Work",
+    "description": "Acme: the shop, its storefront and backend.",
+    "default": true,
+    "builtin": false,
+    "agentDir": "/Users/you/.helm/profiles/work",
+    "credentials": [
+     {
+      "provider": "anthropic",
+      "kind": "api_key",
+      "keyHint": "9f3a"
+     }
+    ],
+    "agents": [
+     "board",
+     "ops"
+    ]
+   }
+  ],
+  "defaultId": "work"
+ },
+ "problems": [
+  {
+   "provider": "anthropic",
+   "kind": "expired",
+   "since": "2026-12-15T09:00:00Z",
+   "threads": [
+    "docs-agent",
+    "docs-2"
+   ],
+   "users": [
+    "docs",
+    "docs thread defaults (coding, simple)"
+   ],
+   "message": "OAuth refresh failed for anthropic: Anthropic token refresh request failed. status=400; body={\"error\":\"invalid_grant\",\"error_description\":\"Refresh token expired\"}"
+  }
+ ],
+ "costs": {
+  "range": "7d",
+  "since": "2026-11-19T05:00:00.000Z",
+  "until": "2026-11-25T17:20:00.000Z",
+  "total": {
+   "calls": 1480,
+   "inputTokens": 624214,
+   "outputTokens": 1091456,
+   "cacheReadTokens": 206071914,
+   "cacheWriteTokens": 6254463,
+   "costUsd": 93.57,
+   "subscriptionUsd": 70.48,
+   "apiUsd": 22.41
+  },
+  "cacheReadShare": 0.968,
+  "byBilling": [
+   {
+    "billing": "subscription",
+    "subscriptionUsd": 70.48,
+    "calls": 1192,
+    "inputTokens": 610192,
+    "outputTokens": 852776,
+    "cacheReadTokens": 158889791,
+    "cacheWriteTokens": 4597428,
+    "costUsd": 70.48
+   },
+   {
+    "billing": "api",
+    "apiUsd": 22.41,
+    "calls": 271,
+    "inputTokens": 9022,
+    "outputTokens": 238680,
+    "cacheReadTokens": 47182123,
+    "cacheWriteTokens": 1657035,
+    "costUsd": 22.41
+   },
+   {
+    "billing": "other",
+    "calls": 17,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "cacheReadTokens": 0,
+    "cacheWriteTokens": 0,
+    "costUsd": 0.68
+   }
+  ],
+  "byRole": [
+   {
+    "role": "dispatch",
+    "calls": 19,
+    "inputTokens": 72,
+    "outputTokens": 5365,
+    "cacheReadTokens": 87819,
+    "cacheWriteTokens": 245202,
+    "costUsd": 0.68
+   },
+   {
+    "role": "agent",
+    "calls": 178,
+    "inputTokens": 621246,
+    "outputTokens": 88569,
+    "cacheReadTokens": 19555431,
+    "cacheWriteTokens": 2210443,
+    "costUsd": 19.22
+   },
+   {
+    "role": "thread",
+    "calls": 1264,
+    "inputTokens": 2884,
+    "outputTokens": 980395,
+    "cacheReadTokens": 186402595,
+    "cacheWriteTokens": 3642533,
+    "costUsd": 73.57
+   },
+   {
+    "role": "compaction",
+    "calls": 2,
+    "inputTokens": 12,
+    "outputTokens": 17127,
+    "cacheReadTokens": 26069,
+    "cacheWriteTokens": 156285,
+    "costUsd": 0.1
+   },
+   {
+    "role": "classifier",
+    "calls": 17,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "cacheReadTokens": 0,
+    "cacheWriteTokens": 0,
+    "costUsd": 0.0
+   }
+  ],
+  "byModel": [
+   {
+    "model": "anthropic/claude-opus-5-5",
+    "calls": 1373,
+    "inputTokens": 623956,
+    "outputTokens": 1034281,
+    "cacheReadTokens": 204126042,
+    "cacheWriteTokens": 5477945,
+    "costUsd": 91.4
+   },
+   {
+    "model": "anthropic/claude-sonnet-5-5",
+    "calls": 84,
+    "inputTokens": 236,
+    "outputTokens": 39238,
+    "cacheReadTokens": 1852292,
+    "cacheWriteTokens": 596629,
+    "costUsd": 2.07
+   },
+   {
+    "model": "anthropic/claude-haiku-5-5",
+    "calls": 6,
+    "inputTokens": 22,
+    "outputTokens": 17937,
+    "cacheReadTokens": 93580,
+    "cacheWriteTokens": 179889,
+    "costUsd": 0.1
+   },
+   {
+    "model": "cloudflare-workers-ai/@cf/cloudflare/clef-flash",
+    "calls": 17,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "cacheReadTokens": 0,
+    "cacheWriteTokens": 0,
+    "costUsd": 0.0
+   }
+  ],
+  "byAgent": [
+   {
+    "agentId": "board",
+    "name": "Board",
+    "archived": false,
+    "calls": 1102,
+    "inputTokens": 610000,
+    "outputTokens": 790000,
+    "cacheReadTokens": 150000000,
+    "cacheWriteTokens": 4300000,
+    "costUsd": 66.12
+   },
+   {
+    "agentId": "docs",
+    "name": "Docs",
+    "archived": false,
+    "calls": 262,
+    "inputTokens": 9000,
+    "outputTokens": 210000,
+    "cacheReadTokens": 47000000,
+    "cacheWriteTokens": 1400000,
+    "costUsd": 22.41
+   },
+   {
+    "agentId": "ops",
+    "name": "Ops",
+    "archived": false,
+    "calls": 90,
+    "inputTokens": 192,
+    "outputTokens": 62776,
+    "cacheReadTokens": 8889791,
+    "cacheWriteTokens": 297428,
+    "costUsd": 4.36
+   }
+  ],
+  "byProfile": [
+   {
+    "profileId": "work",
+    "name": "Work",
+    "calls": 1192,
+    "inputTokens": 610192,
+    "outputTokens": 852776,
+    "cacheReadTokens": 158889791,
+    "cacheWriteTokens": 4597428,
+    "costUsd": 70.48
+   },
+   {
+    "profileId": "main",
+    "name": "Main",
+    "calls": 288,
+    "inputTokens": 9022,
+    "outputTokens": 238680,
+    "cacheReadTokens": 47182123,
+    "cacheWriteTokens": 1657035,
+    "costUsd": 23.09
+   }
+  ],
+  "byThread": [
+   {
+    "threadId": "board-agent",
+    "agentId": "board",
+    "role": "agent",
+    "name": "Board",
+    "model": "anthropic/claude-opus-5-5",
+    "state": "idle",
+    "archived": false,
+    "compactionUsd": 0.0,
+    "calls": 168,
+    "inputTokens": 621222,
+    "outputTokens": 86110,
+    "cacheReadTokens": 19270877,
+    "cacheWriteTokens": 2275436,
+    "costUsd": 18.83
+   },
+   {
+    "threadId": "board-12",
+    "agentId": "board",
+    "role": "thread",
+    "name": "Images in the checkout flow",
+    "model": "anthropic/claude-opus-5-5",
+    "state": "archived",
+    "archived": true,
+    "compactionUsd": 0.0,
+    "kind": "coding",
+    "calls": 176,
+    "inputTokens": 354,
+    "outputTokens": 139028,
+    "cacheReadTokens": 41320204,
+    "cacheWriteTokens": 300000,
+    "costUsd": 13.09
+   },
+   {
+    "threadId": "docs-4",
+    "agentId": "docs",
+    "role": "thread",
+    "name": "Rewrite the install guide for 0.2",
+    "model": "anthropic/claude-opus-5-5",
+    "state": "running",
+    "archived": false,
+    "compactionUsd": 0.0,
+    "kind": "coding",
+    "calls": 150,
+    "inputTokens": 300,
+    "outputTokens": 120000,
+    "cacheReadTokens": 30000000,
+    "cacheWriteTokens": 280000,
+    "costUsd": 10.39
+   },
+   {
+    "threadId": "board-8",
+    "agentId": "board",
+    "role": "thread",
+    "name": "Live progress on the inspector",
+    "model": "anthropic/claude-opus-5-5",
+    "state": "archived",
+    "archived": true,
+    "compactionUsd": 0.0,
+    "kind": "coding",
+    "calls": 130,
+    "inputTokens": 250,
+    "outputTokens": 98000,
+    "cacheReadTokens": 26000000,
+    "cacheWriteTokens": 240000,
+    "costUsd": 8.55
+   },
+   {
+    "threadId": "board-17",
+    "agentId": "board",
+    "role": "thread",
+    "name": "Async date picker",
+    "model": "anthropic/claude-opus-5-5",
+    "state": "idle",
+    "archived": false,
+    "compactionUsd": 0.0,
+    "kind": "coding",
+    "calls": 110,
+    "inputTokens": 230,
+    "outputTokens": 90000,
+    "cacheReadTokens": 23000000,
+    "cacheWriteTokens": 220000,
+    "costUsd": 7.5
+   },
+   {
+    "threadId": "docs-7",
+    "agentId": "docs",
+    "role": "thread",
+    "name": "Changelog for 0.2",
+    "model": "anthropic/claude-sonnet-5-5",
+    "state": "archived",
+    "archived": true,
+    "compactionUsd": 0.0,
+    "kind": "simple",
+    "calls": 60,
+    "inputTokens": 120,
+    "outputTokens": 21000,
+    "cacheReadTokens": 1200000,
+    "cacheWriteTokens": 300000,
+    "costUsd": 1.3
+   },
+   {
+    "threadId": "ops-1",
+    "agentId": "ops",
+    "role": "thread",
+    "name": "Rotate the staging keys",
+    "model": "anthropic/claude-opus-5-5",
+    "state": "needs_input",
+    "archived": false,
+    "compactionUsd": 0.0,
+    "kind": "coding",
+    "calls": 70,
+    "inputTokens": 160,
+    "outputTokens": 50000,
+    "cacheReadTokens": 7000000,
+    "cacheWriteTokens": 200000,
+    "costUsd": 3.74
+   },
+   {
+    "threadId": "board-3",
+    "agentId": "board",
+    "role": "thread",
+    "name": "Fix the flaky checkout test",
+    "model": "anthropic/claude-opus-5-5",
+    "state": "archived",
+    "archived": true,
+    "compactionUsd": 0.0,
+    "kind": "coding",
+    "calls": 80,
+    "inputTokens": 170,
+    "outputTokens": 60000,
+    "cacheReadTokens": 9000000,
+    "cacheWriteTokens": 180000,
+    "costUsd": 3.76
+   },
+   {
+    "threadId": "docs-agent",
+    "agentId": "docs",
+    "role": "agent",
+    "name": "Docs",
+    "model": "anthropic/claude-sonnet-5-5",
+    "state": "idle",
+    "archived": false,
+    "compactionUsd": 0.0,
+    "calls": 24,
+    "inputTokens": 116,
+    "outputTokens": 18238,
+    "cacheReadTokens": 652292,
+    "cacheWriteTokens": 296629,
+    "costUsd": 0.77
+   },
+   {
+    "threadId": "ops-2",
+    "agentId": "ops",
+    "role": "thread",
+    "name": "Label the nightly alerts",
+    "model": "anthropic/claude-haiku-5-5",
+    "state": "archived",
+    "archived": true,
+    "compactionUsd": 0.0,
+    "kind": "trivial",
+    "calls": 6,
+    "inputTokens": 22,
+    "outputTokens": 3937,
+    "cacheReadTokens": 93580,
+    "cacheWriteTokens": 29889,
+    "costUsd": 0.04
+   }
+  ],
+  "threadCount": 22,
+  "trendUnit": "day",
+  "trend": [
+   {
+    "start": "2026-11-19",
+    "costUsd": 0.0,
+    "calls": 0
+   },
+   {
+    "start": "2026-11-20",
+    "costUsd": 1.92,
+    "calls": 31
+   },
+   {
+    "start": "2026-11-21",
+    "costUsd": 0.0,
+    "calls": 0
+   },
+   {
+    "start": "2026-11-22",
+    "costUsd": 4.11,
+    "calls": 70
+   },
+   {
+    "start": "2026-11-23",
+    "costUsd": 7.97,
+    "calls": 192
+   },
+   {
+    "start": "2026-11-24",
+    "costUsd": 56.92,
+    "calls": 812
+   },
+   {
+    "start": "2026-11-25",
+    "costUsd": 22.65,
+    "calls": 375
+   }
+  ],
+  "firstAt": "2026-11-20T14:00:00.000Z",
+  "notes": [
+   "The router classifier reports no cost: its 17 calls count as $0.",
+   "Background summaries discarded before they were saved (a session switch or stop mid-summary) are not counted."
+  ]
+ },
+ "costs_profiles": {
+  "profiles": [
+   {
+    "id": "main",
+    "name": "Main",
+    "default": true,
+    "builtin": true,
+    "credentials": [],
+    "agents": [
+     "docs",
+     "ops"
+    ]
+   },
+   {
+    "id": "work",
+    "name": "Work",
+    "credentials": [],
+    "agents": [
+     "board"
+    ]
+   }
+  ]
+ },
+ "limits": {
+  "logins": [
+   {
+    "profileId": "work",
+    "profileName": "Work",
+    "provider": "pi-sub-anthropic",
+    "service": "claude",
+    "status": "ok",
+    "account": "me@example.com",
+    "fetchedAt": "2026-11-25T17:20:00.000Z",
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "utilization": 42,
+      "resetsAt": "2026-12-02T21:00:00.000Z"
+     },
+     {
+      "id": "seven_day",
+      "label": "weekly",
+      "utilization": 81,
+      "resetsAt": "2026-12-06T23:40:00.000Z"
+     }
+    ]
+   },
+   {
+    "profileId": "main",
+    "profileName": "Main",
+    "provider": "anthropic",
+    "service": "claude",
+    "status": "ok",
+    "account": "home@example.com",
+    "fetchedAt": "2026-11-25T17:20:00.000Z",
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "utilization": 8,
+      "resetsAt": "2026-12-02T19:40:00.000Z"
+     }
+    ]
+   }
+  ]
+ },
+ "limits_extra": {
+  "logins": [
+   {
+    "profileId": "work",
+    "profileName": "Work",
+    "provider": "pi-sub-anthropic",
+    "service": "claude",
+    "status": "ok",
+    "account": "me@example.com",
+    "fetchedAt": "2026-11-25T17:20:00.000Z",
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "utilization": 42,
+      "resetsAt": "2026-12-02T21:00:00.000Z"
+     },
+     {
+      "id": "seven_day",
+      "label": "weekly",
+      "utilization": 81,
+      "resetsAt": "2026-12-06T23:40:00.000Z"
+     }
+    ],
+    "extraUsage": {
+     "enabled": true,
+     "usedUsd": 12.5,
+     "limitUsd": 50.0,
+     "utilization": 25.0
+    }
+   },
+   {
+    "profileId": "main",
+    "profileName": "Main",
+    "provider": "anthropic",
+    "service": "claude",
+    "status": "ok",
+    "account": "home@example.com",
+    "fetchedAt": "2026-11-25T17:20:00.000Z",
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "utilization": 8,
+      "resetsAt": "2026-12-02T19:40:00.000Z"
+     }
+    ],
+    "extraUsage": {
+     "enabled": true,
+     "usedUsd": 117.22
+    }
+   },
+   {
+    "profileId": "personal",
+    "profileName": "Personal",
+    "provider": "anthropic",
+    "service": "claude",
+    "status": "ok",
+    "account": "me@personal.example",
+    "fetchedAt": "2026-11-25T17:20:00.000Z",
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "utilization": 8,
+      "resetsAt": "2026-12-02T19:40:00.000Z"
+     }
+    ],
+    "extraUsage": {
+     "enabled": false,
+     "usedUsd": 0.0,
+     "limitUsd": 100.0,
+     "reason": "out of credits"
+    }
+   }
+  ]
+ },
+ "extra": [
+  {
+   "profileId": "main",
+   "profileName": "Main",
+   "provider": "pi-sub-anthropic",
+   "account": "me@example.com",
+   "current": {
+    "enabled": true,
+    "usedUsd": 117.22
+   },
+   "asOf": "2026-12-02T17:40:00.000Z",
+   "since": "2026-11-26T21:40:00.000Z",
+   "addedUsd": 9.6,
+   "days": [
+    {
+     "day": "2026-11-28",
+     "addedUsd": 1.1
+    },
+    {
+     "day": "2026-12-01",
+     "addedUsd": 4.25
+    },
+    {
+     "day": "2026-12-02",
+     "addedUsd": 2.25
+    }
+   ],
+   "gaps": [
+    {
+     "from": "2026-11-28T23:40:00.000Z",
+     "to": "2026-11-30T10:40:00.000Z",
+     "addedUsd": 2.0
+    }
+   ],
+   "byAgent": [
+    {
+     "agentId": "board",
+     "name": "Board",
+     "estimatedUsd": 5.4
+    },
+    {
+     "agentId": "docs",
+     "name": "Docs",
+     "estimatedUsd": 1.95
+    },
+    {
+     "name": "Orchestrator",
+     "estimatedUsd": 0.25
+    }
+   ],
+   "unattributedUsd": 2.0
+  },
+  {
+   "profileId": "work",
+   "profileName": "Work",
+   "provider": "anthropic",
+   "current": {
+    "enabled": true,
+    "usedUsd": 12.5,
+    "limitUsd": 50.0,
+    "utilization": 25.0
+   },
+   "asOf": "2026-12-02T17:40:00.000Z",
+   "since": "2026-11-26T21:40:00.000Z",
+   "addedUsd": 0.0,
+   "days": [],
+   "gaps": [],
+   "byAgent": [],
+   "unattributedUsd": 0.0
+  },
+  {
+   "profileId": "personal",
+   "profileName": "Personal",
+   "provider": "anthropic",
+   "current": {
+    "enabled": false,
+    "usedUsd": 0.0,
+    "limitUsd": 100.0,
+    "reason": "out of credits"
+   },
+   "asOf": "2026-12-02T16:40:00.000Z",
+   "since": "2026-11-26T21:40:00.000Z",
+   "addedUsd": 0.0,
+   "days": [],
+   "gaps": [],
+   "byAgent": [],
+   "unattributedUsd": 0.0
+  }
+ ],
+ "limits_card": {
+  "logins": [
+   {
+    "profileId": "main",
+    "profileName": "Main",
+    "provider": "anthropic",
+    "service": "claude",
+    "status": "ok",
+    "account": "me@example.com",
+    "fetchedAt": "2026-12-02T17:40:00.000Z",
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "utilization": 41.0,
+      "resetsAt": "2026-12-02T19:40:00.000Z"
+     },
+     {
+      "id": "seven_day",
+      "label": "weekly",
+      "utilization": 82.0,
+      "resetsAt": "2026-12-07T23:40:00.000Z"
+     }
+    ]
+   },
+   {
+    "profileId": "personal",
+    "profileName": "Personal",
+    "provider": "openai-codex",
+    "service": "chatgpt",
+    "status": "ok",
+    "account": "me@example.com",
+    "fetchedAt": "2026-12-02T17:40:00.000Z",
+    "windows": [
+     {
+      "id": "five_hour",
+      "label": "5-hour",
+      "utilization": 34.0,
+      "resetsAt": "2026-12-02T19:40:00.000Z"
+     },
+     {
+      "id": "seven_day",
+      "label": "weekly",
+      "utilization": 82.0,
+      "resetsAt": "2026-12-07T23:40:00.000Z"
+     }
+    ]
+   }
+  ]
+ },
+ "board": {
+  "agent": {
+   "id": "board",
+   "name": "Board",
+   "alias": "b",
+   "purpose": "The shop's storefront: checkout, cart and the e2e suite.",
+   "projectDir": "~/code/shop",
+   "model": {
+    "provider": "anthropic",
+    "id": "claude-opus-5-5"
+   },
+   "thinking": "high",
+   "threadModels": {
+    "coding": {
+     "provider": "anthropic",
+     "id": "claude-opus-5-5"
+    },
+    "simple": {
+     "provider": "anthropic",
+     "id": "claude-sonnet-5-5"
+    },
+    "trivial": {
+     "provider": "anthropic",
+     "id": "claude-haiku-4-5"
+    }
+   },
+   "threadId": "board-agent",
+   "state": "active",
+   "profile": "work",
+   "profileChoice": {
+    "by": "classifier",
+    "reason": "classifier: Work 0.88"
+   }
+  },
+  "thread": {
+   "id": "board-agent",
+   "agentId": "board",
+   "role": "agent",
+   "name": "Board",
+   "cwd": "",
+   "model": {
+    "provider": "anthropic",
+    "id": "claude-opus-5-5"
+   },
+   "state": "idle",
+   "lastReply": "Found it: the test raced the payment iframe.",
+   "usage": {
+    "turns": 9,
+    "costUsd": 1.12
+   }
+  },
+  "digest": {
+   "headline": "",
+   "needsYou": [],
+   "inProgress": [],
+   "done": []
+  },
+  "workThreads": [
+   {
+    "id": "board-3",
+    "agentId": "board",
+    "role": "thread",
+    "name": "Fix flaky checkout test",
+    "kind": "coding",
+    "cwd": "",
+    "worktree": {
+     "path": "~/.helm/worktrees/board/board-3",
+     "branch": "helm/board-3"
+    },
+    "model": {
+     "provider": "anthropic",
+     "id": "claude-opus-5-5"
+    },
+    "state": "idle",
+    "lastReply": "Done: waits for the iframe's load event; CI green 3×.",
+    "usage": {
+     "turns": 6,
+     "costUsd": 0.94
+    }
+   },
+   {
+    "id": "board-4",
+    "agentId": "board",
+    "role": "thread",
+    "name": "Upgrade the date picker",
+    "kind": "coding",
+    "cwd": "",
+    "worktree": {
+     "path": "~/.helm/worktrees/board/board-4",
+     "branch": "helm/board-4"
+    },
+    "model": {
+     "provider": "anthropic",
+     "id": "claude-sonnet-5-5"
+    },
+    "state": "running",
+    "task": "Upgrade react-day-picker to v9 and fix the breaking changes",
+    "usage": {
+     "turns": 3,
+     "costUsd": 0.31
+    }
+   }
+  ],
+  "drivePath": "~/.helm/agents/board/drive"
+ },
+ "choices": [
+  {
+   "model": {
+    "provider": "openrouter",
+    "id": "glm-5"
+   },
+   "maxThinking": "medium",
+   "goodFor": "cheap bulk edits"
+  },
+  {
+   "model": {
+    "provider": "anthropic",
+    "id": "claude-opus-5-5"
+   },
+   "kinds": [
+    "coding"
+   ]
+  },
+  {
+   "model": {
+    "provider": "anthropic",
+    "id": "claude-sonnet-5-5"
+   },
+   "maxThinking": "high",
+   "kinds": [
+    "simple"
+   ]
+  },
+  {
+   "model": {
+    "provider": "anthropic",
+    "id": "claude-haiku-4-5"
+   },
+   "kinds": [
+    "trivial"
+   ]
+  }
+ ],
+ "models": {
+  "profileId": "work",
+  "models": [
+   {
+    "id": "anthropic/claude-opus-5-5",
+    "provider": "anthropic",
+    "name": "claude-opus-5-5",
+    "contextWindow": 1000000
+   },
+   {
+    "id": "anthropic/claude-sonnet-5-5",
+    "provider": "anthropic",
+    "name": "claude-sonnet-5-5",
+    "contextWindow": 1000000
+   },
+   {
+    "id": "cloudflare-workers-ai/@cf/cloudflare/clef",
+    "provider": "cloudflare-workers-ai",
+    "name": "@cf/cloudflare/clef",
+    "contextWindow": 131072,
+    "thinkingCap": "off"
+   },
+   {
+    "id": "pi-sub-anthropic/claude-opus-5-5",
+    "provider": "pi-sub-anthropic",
+    "name": "claude-opus-5-5",
+    "contextWindow": 1000000
+   },
+   {
+    "id": "pi-sub-anthropic/claude-sonnet-5-5",
+    "provider": "pi-sub-anthropic",
+    "name": "claude-sonnet-5-5",
+    "contextWindow": 1000000
+   }
+  ]
+ },
+ "agent_mcp": {
+  "servers": [
+   {
+    "name": "sesh",
+    "transport": "stdio",
+    "enabled": false,
+    "exposure": "direct",
+    "from": "user",
+    "changedBy": "helm",
+    "agent": "inherit"
+   },
+   {
+    "name": "linear",
+    "transport": "http",
+    "enabled": false,
+    "from": "user",
+    "changedBy": "agent",
+    "agent": "off"
+   },
+   {
+    "name": "projects",
+    "transport": "http",
+    "enabled": true,
+    "from": "user",
+    "agent": "inherit"
+   },
+   {
+    "name": "solidcraft",
+    "transport": "stdio",
+    "enabled": true,
+    "from": "user",
+    "agent": "on"
+   }
+  ],
+  "baseDir": "~/.pi/agent",
+  "agentDir": "~/.helm/pi-dirs/3f9a1c0e5b7d2a41",
+  "warnings": [],
+  "agent": {
+   "id": "board",
+   "name": "Board",
+   "alias": "b",
+   "purpose": "The shop's storefront: checkout, cart and the e2e suite.",
+   "projectDir": "~/code/shop",
+   "model": {
+    "provider": "anthropic",
+    "id": "claude-opus-5-5"
+   },
+   "thinking": "high",
+   "threadModels": {
+    "coding": {
+     "provider": "anthropic",
+     "id": "claude-opus-5-5"
+    },
+    "simple": {
+     "provider": "anthropic",
+     "id": "claude-sonnet-5-5"
+    },
+    "trivial": {
+     "provider": "anthropic",
+     "id": "claude-haiku-4-5"
+    }
+   },
+   "threadId": "board-agent",
+   "state": "active",
+   "profile": "work",
+   "profileChoice": {
+    "by": "classifier",
+    "reason": "classifier: Work 0.88"
+   },
+   "pi": {
+    "mcp": {
+     "disable": [
+      "linear"
+     ],
+     "enable": [
+      "solidcraft"
+     ]
+    }
+   }
+  }
+ },
+ "leases": {
+  "machine": "laptop",
+  "mode": "shared",
+  "leases": [
+   {
+    "agentId": "board",
+    "role": "viewer",
+    "expired": false,
+    "expiresAt": "2026-11-29T01:25:00.000Z",
+    "lease": {
+     "agentId": "board",
+     "holder": "retro",
+     "epoch": 4,
+     "since": "2026-11-28T18:02:00.000Z",
+     "heartbeat": "2026-11-29T01:10:00.000Z"
+    }
+   },
+   {
+    "agentId": "ops",
+    "role": "holder",
+    "expiresAt": "2026-11-29T01:25:00.000Z",
+    "lease": {
+     "agentId": "ops",
+     "holder": "laptop",
+     "epoch": 2,
+     "since": "2026-11-29T00:30:00.000Z",
+     "heartbeat": "2026-11-29T01:10:00.000Z"
+    }
+   },
+   {
+    "agentId": "docs",
+    "role": "free",
+    "lease": {
+     "agentId": "docs",
+     "holder": "laptop",
+     "epoch": 7,
+     "since": "2026-11-27T09:00:00.000Z",
+     "heartbeat": "2026-11-29T01:10:00.000Z",
+     "released": "2026-11-29T01:10:00.000Z"
+    }
+   }
+  ]
+ }
+}

@@ -1,0 +1,87 @@
+/// The usage glance at the foot of the sidebar, and the card over it (`helm.allowance`).
+namespace helm.view
+
+fn level(l: helm.allowance.Level) -> Ink { match l { .Low => WARN, .Critical => DANGER, .Normal | .Unused => BODY } }
+
+/// Bars only, one per subscription; with none (no login, still reading) a short line. A press opens Costs. `w` is the
+/// room it has; the card hangs from the glance, at `usage`.
+pub fn allowance_glance(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let g = helm.allowance.glance(s.limits, s.now, s.offset)
+    let line_ = if w < 200.0 { g.short } else { g.line }
+    let spend = if g.spend is .Some(sum) { "; $sum API, last 7 days" } else { "" }
+    v.stack("usage", ui.Box { w: .Fixed(w), h: .Hug }) { mut v =>
+        let base = ui.Style { font: ui.Font.sized(0.0, REGULAR), pad: ui.Insets.zero(), radius: 5.0, bg: .Some(if s.view == .Costs { ink(v, RAISED_HOVER) } else { ui.Color.clear() }), hover_bg: .Some(ink(v, RAISED_HOVER)) }
+        v.button_box("action", "Cost analysis ($line_$spend)", .Fill, .Fill, v.style(base), .Go(.Costs))
+        v.col("face", ui.Box { gap: 3.0, pad: ui.Insets.xy(5.0, 4.0) }) { mut v =>
+            let inner = w - 10.0
+            if g.bars.len() > 1 {
+                v.col("bars", ui.Box { gap: 1.0 }) { mut v =>
+                    for i in 0..g.bars.len() { let b = g.bars[i]; pace_bar(mut v, "bar$i", inner, true, b.pace.used, b.pace.elapsed, palette(b.hue, ACCENT), level(b.level)) }
+                }
+            } else if g.pace is .Some(p) {
+                pace_bar(mut v, "bar", inner, false, p.used, p.elapsed, if g.level is .Low | .Critical { level(g.level) } else { ACCENT }, if g.level == .Unused { ACCENT } else { level(g.level) })
+            } else { line(mut v, "line", line_, inner, SMALL_MEDIUM, level(g.level)) }
+            // Main's API spend, an amount per service.
+            if !g.spends.is_empty() {
+                v.row("spend", ui.Box { gap: 8.0, justify: .End }) { mut v => for i in 0..g.spends.len() { let _ = tag(mut v, "s$i", g.spends[i].text, 80.0, CODE_SMALL, palette(g.spends[i].hue, ACCENT)) } }
+            }
+        }
+    }
+}
+
+const CARD: f32 = 272.0
+const CARD_BAR: f32 = 96.0
+
+/// Each profile's limit windows, then Main's API spend: 272 points wide, for a box over the glance.
+pub fn allowance_card(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let g = helm.allowance.glance(s.limits, s.now, s.offset)
+    let w = CARD - 24.0
+    v.col("usage-card", ui.Box { w: .Fixed(CARD), gap: 10.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.describe(0, "Usage details")
+        for x in g.sections {
+            v.col(x.title, ui.Box { gap: 6.0 }) { mut v =>
+                short(mut v, "title", x.title, w, SMALL_MEDIUM, TEXT)
+                if x.note is .Some(why) { paragraph(mut v, "note", why, w, SMALL, BODY) }
+                for r in x.rows { usage_window(mut v, r, w) }
+            }
+        }
+        v.col("foot", ui.Box { gap: 2.0 }) { mut v =>
+            v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, EDGE_STRONG)) }) })
+            v.spacer("gap", .Fixed(1.0), .Fixed(4.0))
+            if g.spend is .Some(spend) {
+                v.row("spend", ui.Box { h: .Fixed(12.0), gap: 8.0, align: .Center }) { mut v =>
+                    let _ = tag(mut v, "name", "API spend 7d", 120.0, SMALL, BODY)
+                    v.space()
+                    let _ = tag(mut v, "sum", spend, 100.0, SMALL_MEDIUM, TEXT)
+                }
+                paragraph(mut v, "not-counted", "Subscription use not counted", w, SMALL, FAINT)
+            }
+            paragraph(mut v, "more", "Click for cost analysis", w, SMALL, FAINT)
+        }
+    }
+}
+
+/// "Weekly ▬▬▬▬ 25%" over "resets Sat 22:59 · 5d 6h" and "on pace".
+fn usage_window(mut v: ui.View<helm.Msg>, r: helm.allowance.Row, w: f32) {
+    v.col(r.label, ui.Box { gap: 1.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(12.0), gap: 8.0, align: .Center }) { mut v =>
+            let _ = tag(mut v, "label", r.label, w - 150.0, SMALL, BODY)
+            v.space()
+            pace_bar(mut v, "bar", CARD_BAR, true, r.used, r.elapsed, palette(r.hue, ACCENT), level(r.level))
+            v.row("used", ui.Box { w: .Fixed(34.0) }) { mut v => let _ = tag(mut v, "t", "${helm.text.fixed(r.used, 0)}%", 40.0, SMALL_MEDIUM, TEXT) }
+        }
+        v.row("sub", ui.Box { h: .Fixed(12.0), gap: 8.0, align: .Center }) { mut v =>
+            if r.reset is .Some(at) { let _ = tag(mut v, "reset", at, w - 80.0, SMALL, FAINT) }
+            v.space()
+            if r.pace is .Some(p) { let _ = tag(mut v, "pace", p, 80.0, SMALL, FAINT) }
+        }
+    }
+}
+
+/// The card in its box, over the glance, whose bottom left corner is at (`x`, `y`): for the end of the window's root stack.
+pub fn allowance_popover(s: helm.App, mut v: ui.View<helm.Msg>, x: f32, y: f32) {
+    let st = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("usage-over", ui.Box { w: .Fixed(x + CARD), h: .Fixed(y), justify: .End, style: st, pad: ui.Insets { left: x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("box", ui.Box { style: v.style(ui.Style { overlay: false, ..panel(v, 10.0) }) }) { mut v => allowance_card(s, mut v) }
+    }
+}

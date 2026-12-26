@@ -40,9 +40,11 @@ fn side_row(mut v: ui.View<helm.Msg>, key: str, h: f32, on: bool, name: str, mov
     }
 }
 
+fn go_to(s: helm.App, mut v: ui.View<helm.Msg>, view: helm.View) -> helm.Msg { if helm.window.fit(s, v.vp().w).swapped { .Window(.Back(view.clone())) } else { .Go(view.clone()) } }
+
 fn admiral(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
     let waits = helm.needs.open_count(s.digests)
-    side_row(mut v, "admiral", 44.0, s.view == .Dispatch, "Admiral", .Go(.Dispatch)) { mut v =>
+    side_row(mut v, "admiral", 44.0, s.view == .Dispatch, "Admiral", go_to(s, mut v, .Dispatch)) { mut v =>
         v.row("ic", ui.Box { w: .Fixed(24.0), justify: .Center }) { mut v => glyph(mut v, "chat", .Chat, 16.0, BODY) }
         two_lines(mut v, "Admiral", s.session.line(), w - 120.0)
         v.space()
@@ -77,9 +79,9 @@ fn agent_row(s: helm.App, mut v: ui.View<helm.Msg>, a: helm.protocol.AgentDigest
     // What stands at the row's end, each with the gap before it.
     let end: f32 = (if holder.is_some() { 20.0 } else { 0.0 }) + (if live { 20.0 } else { 0.0 }) + (if pulls.is_some() { 44.0 } else { 0.0 }) + (if open > 0 { 32.0 } else { 0.0 })
         + (if front { 20.0 } else { 0.0 }) + (if quiet { 14.0 } else { 0.0 }) + (if parked > 0 { 14.0 } else { 0.0 })
-    let go: helm.Msg = .Go(.Agent(a.agent_id.clone()))
+    let go = go_to(s, mut v, .Agent(a.agent_id.clone()))
     side_row(mut v, a.agent_id, 46.0, s.view == .Agent(a.agent_id.clone()), a.name, go.clone()) { mut v =>
-        avatar(mut v, "face", helm.avatar.Spec.of(a), 24.0)
+        agent_avatar(s, mut v, "face", helm.avatar.Spec.of(a), 24.0)
         two_lines(mut v, a.name, helm.agent_state.subtitle(a, state), w - 48.0 - end)
         v.space()
         if holder is .Some((icon, why)) {

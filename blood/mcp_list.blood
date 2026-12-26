@@ -1,0 +1,67 @@
+/// The MCP server list shared by an agent's settings (`agent.mcp`) and the Helm-wide Settings
+/// section (`settings.mcp`): a summary that expands ("6 servers · 2 on · 1 overridden"), then one row
+/// per server (dot, name, transport, an on/off switch). A server this layer does not set follows the
+/// layers below it; flipping the switch sets it here ("set here", and a button that drops the setting
+/// again). Where the value comes from is in the row's hover help. Enabled ones come first, then by
+/// name; a filter field appears past [FILTER_FROM] servers.
+///
+/// Ported from `app/src/mcp_list.rs`; `view/mcp_list.blood` draws it.
+namespace helm.mcp_list
+
+/// More servers than this get a filter field.
+pub const FILTER_FROM: u64 = 8
+
+/// Which layer the list edits: one agent's (its threads too), or Helm's for every agent.
+@derive(Copy, Eq, Show) pub enum Scope { Agent, AllAgents }
+
+/// The list's own state on its page.
+pub struct List { pub open: bool = false, pub filter: str = "" }
+
+/// This layer sets the server (its `agent` holds the layer's own setting).
+pub fn overridden(s: helm.protocol.EffectiveMcpServer) -> bool { s.agent != "inherit" }
+
+/// Where the server's current state comes from, in a word or two.
+pub fn source_word(s: helm.protocol.EffectiveMcpServer, scope: Scope) -> str {
+    if overridden(s) { return if scope == .Agent { "this captain" } else { "all captains" } }
+    match s.changed_by ?? s.r#from { "helm" => "all captains", "agent" => "this agent", _ => "yours" }
+}
+
+/// The hover help of a row: transport, where it is defined, who set its state, agents that differ.
+pub fn row_help(s: helm.protocol.EffectiveMcpServer, scope: Scope) -> str {
+    let defined = match s.r#from { "helm" => "defined in config.json (all captains)", "agent" => "defined by this agent", _ => "defined in your ~/.pi/agent/mcp.json" }
+    let out = "${s.transport} · $defined · ${if s.enabled { "on" } else { "off" }} from ${source_word(s, scope)}"
+    if s.exposure is .Some(e) { out.push(" · exposure $e") }
+    if !s.overridden_by.is_empty() { out.push(" · overridden by ${std.text.join(s.overridden_by, ", ")}") }
+    out
+}
+
+/// "2 captains differ", with who they are; none when none does.
+pub fn differ(s: helm.protocol.EffectiveMcpServer) -> Option<(str, str)> {
+    let n = s.overridden_by.len()
+    if n == 0 { return .None }
+    .Some((if n == 1 { "1 captain differs" } else { "$n captains differ" }, "Set differently by ${std.text.join(s.overridden_by, ", ")}"))
+}
+
+/// The tag of a server this layer sets.
+pub fn tag(scope: Scope) -> str { if scope == .Agent { "set here" } else { "set for all captains" } }
+
+/// "6 servers · 2 on · 1 overridden".
+pub fn summary(servers: Vec<helm.protocol.EffectiveMcpServer>) -> str {
+    let set = servers.count { s => overridden(s) }
+    let out = "${helm.text.count(servers.len(), "server")} · ${servers.count { s => s.enabled }} on"
+    if set > 0 { out.push(" · $set overridden") }
+    out
+}
+
+/// The servers to show: their places in the list.
+pub fn visible(servers: Vec<helm.protocol.EffectiveMcpServer>, filter: str) -> Vec<u64> {
+    let f = std.text.lower(filter.trim())
+    let out: Vec<u64> = [i for i in 0..servers.len() if std.text.lower(servers[i].name).contains(f)]
+    out.sort_by { a, b =>
+        let x = servers[a]
+        let y = servers[b]
+        if x.enabled != y.enabled { return if x.enabled { .Less } else { .Greater } }
+        std.text.cmp(std.text.lower(x.name), std.text.lower(y.name))
+    }
+    out
+}

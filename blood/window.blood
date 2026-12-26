@@ -48,6 +48,8 @@ pub struct Window {
 }
 
 @derive(Eq, Show) pub enum Msg {
+    /// A row of the sidebar while a side pane has the main pane's place: that pane goes, even for the view already chosen.
+    Back(helm.View)
     /// A divider dragged: the pane's new width.
     Sidebar(f32)
     Panel(f32)
@@ -92,6 +94,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .Ribbon => a.window.ribbon_open = !a.window.ribbon_open
         .View(x) => { a.peek.close(); a.window.viewing = .Some(x) }
         .Zoom => helm.change(mut a.window.viewing) { mut x => x.full = !x.full }
+        .Back(view) => { a.close_side(); a.select(view) }
         .CloseView => a.window.viewing = .None
     }
 }

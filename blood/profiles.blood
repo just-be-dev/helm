@@ -9,7 +9,7 @@
 /// ([Waiting]) for the credential to show up in the profile's auth.json (helmd's `profile.changed`).
 ///
 /// Ported from `app/src/profiles.rs`; the providers and what broke a login are in `helm.login_fix`, the
-/// machine policy in `helm.lease`. Still there: drawing, but for the login's row (`view/command.blood`).
+/// machine policy in `helm.lease`. `view/profiles.blood` draws the section.
 namespace helm.profiles
 
 /// Pi's own login (`MAIN_PROFILE_ID` in src/protocol/profiles.ts): agents without a profile, Orchestrator and the router.
@@ -201,7 +201,7 @@ pub fn RetryOffer.text(o: RetryOffer) -> str {
 
 /// The two lines of a login under way. `exit`: how its inline terminal ended. `terminal`: the name of
 /// the user's terminal ("Ghostty", or "your terminal").
-pub fn Waiting.text(w: Waiting, c: helm.protocol.ProfileInfo, exit: Option<i32>, terminal: str) -> (str, str) {
+pub fn Waiting.text(w: Waiting, c: helm.protocol.ProfileInfo, exit: Option<i64>, terminal: str) -> (str, str) {
     if w.inline {
         let status = if exit is .Some(code) { "The login ended (exit $code) without a credential." } else { "Logging in below…" }
         return (status, "Pi's login stores it in ${c.agent_dir}/auth.json; this updates when it finishes. Answer its prompts in the terminal below.")
@@ -435,6 +435,10 @@ pub fn Profiles.cancel_login(mut p: Profiles) {
     MakeDefault(str)
     Remove(str)
     Policy { profile: str, policy: Option<helm.protocol.ProfileMachinePolicy> }
+    /// Ticks or unticks a machine of "Selected machines".
+    Machine { profile: str, machine: str }
+    /// "Move here": another agent uses this profile from its next run.
+    Move { agent: str, profile: str }
     /// "Add credentials…" and its steps.
     Step { profile: str, step: AddStep }
     Pick { profile: str, option: AddOption }
@@ -448,11 +452,12 @@ pub fn Profiles.cancel_login(mut p: Profiles) {
     /// Whether the user's terminal app took it.
     LoginOpened { profile: str, provider: str, terminal: str, opened: bool }
     CancelLogin
-    /// "Restart them", after a login came back.
+    /// "Restart them", after a login came back, or "Not now".
     Retry(str)
+    SkipRetry
 }
 
-@derive(Eq, Show) pub enum Tag { List, Changed(helm.call.Change), Retried }
+@derive(Eq, Show) pub enum Tag { List, Changed(helm.call.Change), Moved(str), Retried }
 
 pub fn load(mut a: helm.App) {
     let request = a.profiles.load()
@@ -471,20 +476,6 @@ priv fn login(mut a: helm.App, profile: str, provider: str) {
     a.effect(.Login { profile: profile.clone(), provider: provider.clone(), inline: true })
 }
 
-/// A login on its card: how it goes, and what to do there.
-@derive(Eq, Show) pub struct Login { pub status: str, pub note: str }
-
-/// `exit`: of the login's terminal here, once it ended; `terminal`: the user's terminal app.
-pub fn Waiting.words(w: Waiting, agent_dir: str, exit: Option<i64>, terminal: str) -> Login {
-    if !w.inline {
-        return Login { status: "Waiting for login in $terminal…", note: "${helm.text.capital(terminal)} is running Pi's login, which stores it in $agent_dir/auth.json. This updates when it finishes." }
-    }
-    Login {
-        status: if exit is .Some(code) { "The login ended (exit $code) without a credential." } else { "Logging in below…" }
-        note: "Pi's login stores it in $agent_dir/auth.json; this updates when it finishes. Answer its prompts in the terminal below."
-    }
-}
-
 fn change(mut a: helm.App, move c: Option<helm.call.Change>) { if c is .Some(x) { a.ask(.Profiles(.Changed(x.clone())), x.request.clone()) } }
 
 pub fn on(mut a: helm.App, move msg: Msg) {
@@ -498,11 +489,16 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .MakeDefault(id) => { let c = a.profiles.make_default(id, up); change(mut a, c) }
         .Remove(id) => { let c = a.profiles.remove(id, up); change(mut a, c) }
         .Policy { profile, policy } => {
-            a.leases.policy_open = .None
             let value: std.json.Value = std.json.decode<std.json.Value>(helm.lease.policy_json(policy)) ?? .Null
             let c = a.profiles.set_machine_policy(profile, value, up)
             change(mut a, c)
         }
+        .Machine { profile, machine } => {
+            if a.profiles.profile(profile) is .Some(p) && p.machine_policy is .Some(policy) {
+                if helm.lease.toggled(policy, machine) is .Some(next) { on(mut a, .Policy { profile, policy: .Some(next) }) } else { a.profiles.news = helm.call.News { error: helm.lease.KEEP_ONE } }
+            }
+        }
+        .Move { agent, profile } => a.ask(.Profiles(.Moved(agent.clone())), move_agent(agent, profile))
         .Step { profile, step } => a.profiles.set_step(profile, step)
         .Pick { profile, option } => if a.profiles.pick(profile, option) { login(mut a, profile, option.provider) }
         .Key { profile, text } => a.profiles.keys.insert(profile, text)
@@ -522,6 +518,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
             a.profiles.cancel_login()
         }
         .Retry(id) => { let request = a.profiles.retry(id); a.ask(.Profiles(.Retried), request) }
+        .SkipRetry => a.profiles.retry_offer = .None
     }
 }
 
@@ -539,6 +536,11 @@ pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
             let failed = reply.failure()
             a.profiles.changed(c, failed)
             if failed.is_none() { load(mut a) }
+        }
+        .Moved(agent) => {
+            if reply.failure() is .Some(f) { a.profiles.news = helm.call.News { error: error_text(f) }; return }
+            helm.helmd.read_agent(mut a, agent)
+            load(mut a)
         }
         .Retried => a.profiles.retried(match reply.read<RetryResult>() { .Ok(r) => .Ok(r.resumed.len()), .Err(e) => .Err(e) })
     }

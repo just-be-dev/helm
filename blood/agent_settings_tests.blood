@@ -17,10 +17,8 @@ test "the fields fill from the agent" {
 
 test "picking a model saves it" {
     let s = page()?
-    let _ = s.toggle("coding")
-    assert s.open == .Some("coding")
     assert params(s.pick_model("coding", "cf/clef")) == r#"agent.update {"agentId":"board","patch":{"threadModels":{"coding":{"provider":"cf","id":"clef"}}}}"#
-    assert s.open is .None && s.value("coding") == "cf/clef"
+    assert s.value("coding") == "cf/clef"
     assert params(s.pick_model("model", "a/b/c")) == r#"agent.update {"agentId":"board","patch":{"model":{"provider":"a","id":"b/c"}}}"#
     assert params(s.pick_model("coding", "cf/clef")) == "none" && s.news.error == ""
     for bad in ["opus", "/x", "x/"] { assert params(s.pick_model("model", bad)) == "none" && s.news.error == "$bad is not a provider/id model." }
@@ -34,11 +32,11 @@ test "picking a model saves it" {
 test "the lists of another agent's page are ignored, and a failed one is asked for again" {
     let s = page()?
     s.models_loaded("shop", .Ok(helm.protocol.ModelsListResult {}))
-    assert s.models is .None && s.toggle("model") is .None
-    s.open = .None
+    assert s.models is .None && s.retry_models() is .None
     s.models_loaded("board", .Err("no login"))
-    assert s.toggle("model") == .Some(helm.request.Request { method: "models.list", params: r#"{"agentId":"board"}"# })
-    assert s.toggle("model") is .None && s.toggle("profile") is .None
+    assert s.retry_models() == .Some(helm.request.Request { method: "models.list", params: r#"{"agentId":"board"}"# })
+    s.models_loaded("board", .Ok(helm.protocol.ModelsListResult {}))
+    assert s.retry_models() is .None
 }
 
 test "thinking stops at the model's cap, and shows the saved level" {

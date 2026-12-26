@@ -5,7 +5,7 @@
 /// through `agent.mcp`: each server inherits, or is set on or off for this agent and its threads.
 ///
 /// Ported from `app/src/agent_settings.rs`; the profile's words are in `helm.profiles`, the thread models
-/// in `helm.thread_models`. Still there: drawing (and revealing a path in Finder: `open <path>`).
+/// in `helm.thread_models`. `view/agent_settings.blood` draws it.
 namespace helm.agent_settings
 
 /// What a pick of a model or a thinking level says.
@@ -24,8 +24,6 @@ pub struct AgentSettings {
     pub news: helm.call.News = helm.call.News {}
     /// The "provider/id" of "model", "coding", "simple" and "trivial", as helmd has them.
     pub models_set: Map<str, str> = Map.new()
-    /// The dropdown that is open: one of those, "profile" or "thinking".
-    pub open: Option<str> = .None
     /// `models.list` (none while loading).
     pub models: Option<helm.protocol.ModelsListResult> = .None
     /// The name and alias fields, saved together, and the purpose field; each with helmd's copy.
@@ -37,6 +35,7 @@ pub struct AgentSettings {
     pub saved_purpose: str = ""
     /// `agent.mcp` (none while loading).
     pub mcp: Option<Result<helm.protocol.AgentMcpResult, str>> = .None
+    pub mcp_list: helm.mcp_list.List = helm.mcp_list.List {}
 }
 
 /// Opens an agent's page: nothing typed or said on another's shows on it. `agent`: when it is loaded.
@@ -64,16 +63,12 @@ pub fn AgentSettings.fill(mut s: AgentSettings, a: helm.protocol.Agent) {
 
 pub fn AgentSettings.value(s: AgentSettings, key: str) -> str { s.models_set.lookup(key) ?? "" }
 
-/// Opens or closes a dropdown. A list of models that failed to load is asked for again.
-pub fn AgentSettings.toggle(mut s: AgentSettings, key: str) -> Option<helm.request.Request> {
-    s.open = if s.open == .Some(key.clone()) { .None } else { .Some(key.clone()) }
-    if s.open.is_some() && !(key is "profile" | "thinking") && s.models is .Some(m) && m.error.is_some() { .Some(s.load_models()) } else { .None }
-}
+/// A dropdown of models was opened: a list that failed to load is asked for again.
+pub fn AgentSettings.retry_models(s: AgentSettings) -> Option<helm.request.Request> { if s.models is .Some(m) && m.error.is_some() { .Some(s.load_models()) } else { .None } }
 
 // ------------------------------------------------------------------ what is saved
 
 priv fn AgentSettings.update(mut s: AgentSettings, field: str, value: std.json.Value, saved: str) -> helm.call.Change {
-    s.open = .None
     s.news = helm.call.News {}
     helm.call.Change {
         request: .new("agent.update", [("agentId", .Str(s.id.clone())), ("patch", helm.request.object([(field.clone(), value.clone())]))])
@@ -95,7 +90,6 @@ pub fn AgentSettings.changed(mut s: AgentSettings, change: helm.call.Change, fai
 
 /// A model picked in a dropdown. None when it is the one set.
 pub fn AgentSettings.pick_model(mut s: AgentSettings, key: str, value: str) -> Option<helm.call.Change> {
-    s.open = .None
     if s.value(key) == value { return .None }
     let .Some(model) = helm.thread_models.parse_model(value) else { s.news.error = "$value is not a provider/id model."; return .None }
     s.models_set.insert(key.clone(), value.clone())
@@ -209,8 +203,7 @@ pub fn facts(a: helm.protocol.Agent, drive_path: str) -> Vec<Fact> {
 // ---------------------------------------------------------------- in the app
 
 @derive(Eq, Show) pub enum Msg {
-    /// A dropdown: "model", "coding", "simple", "trivial", "thinking" or "profile".
-    Toggle(str)
+    /// A model of the agent: "model", "coding", "simple" or "trivial".
     Model { key: str, value: str }
     Thinking(str)
     Profile(str)
@@ -221,6 +214,10 @@ pub fn facts(a: helm.protocol.Agent, drive_path: str) -> Vec<Fact> {
     SavePurpose
     Mcp { server: str, setting: str }
     ResetMcp
+    McpOpen(bool)
+    McpFilter(str)
+    /// "Open in Finder" on a folder of About.
+    Open(str)
 }
 
 @derive(Eq, Show) pub enum Tag { Models(str), Mcp { agent: str, change: helm.call.Change }, Changed(helm.call.Change), Recent(str) }
@@ -256,10 +253,6 @@ fn change(mut a: helm.App, move c: Option<helm.call.Change>, mcp: bool) {
 
 pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
-        .Toggle(key) => {
-            let request = a.agent_page.toggle(key)
-            a.ask_if(.AgentPage(.Models(a.agent_page.id.clone())), request)
-        }
         .Model { key, value } => { let c = a.agent_page.pick_model(key, value); change(mut a, c, false) }
         .Thinking(level) => { let c = a.agent_page.pick_thinking(level); change(mut a, .Some(c), false) }
         .Profile(id) => { let c = a.agent_page.pick_profile(id); change(mut a, .Some(c), false) }
@@ -270,6 +263,9 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .SavePurpose => { let c = a.agent_page.save_purpose(); change(mut a, c, false) }
         .Mcp { server, setting } => { let c = a.agent_page.set_mcp(server, setting); change(mut a, .Some(c), true) }
         .ResetMcp => { let c = a.agent_page.reset_mcp(); change(mut a, .Some(c), true) }
+        .McpOpen(open) => a.agent_page.mcp_list.open = open
+        .McpFilter(text) => a.agent_page.mcp_list.filter = text
+        .Open(path) => a.effect(.Open(path))
     }
 }
 

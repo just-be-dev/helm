@@ -66,10 +66,7 @@ fn main_pane(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, full: bool) {
             match s.view {
                 .Dispatch => dispatch_pane(s, mut v, w)
                 .Agent(id) => agent_pane(s, mut v, id, w)
-                .AgentSettings(id) => later(mut v, "agent-settings", "${s.agent_name(id)} settings", w, .Go(.Agent(id.clone())))
-                .Settings => later(mut v, "settings", "Settings", w, .Go(.Dispatch))
-                .Costs => later(mut v, "costs", "Costs", w, .Go(.Dispatch))
-                .Characters(id) => later(mut v, "characters", "Characters", w, .Go(.AgentSettings(id.clone())))
+                _ => pane(s, mut v, w)
             }
         }
     }
@@ -142,6 +139,7 @@ fn dispatch_pane(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
 fn over_all(s: helm.App, mut v: ui.View<helm.Msg>) {
     quote(s, mut v)
     menus(s, mut v)
+    dropdown_list(s, mut v)
     usage_card(s, mut v)
     peek(s, mut v)
     sheets(s, mut v)

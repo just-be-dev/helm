@@ -146,6 +146,8 @@ pub struct AreaLook {
     min: u64 = 1
     max: u64 = 6
     pad: f32 = 8.0
+    /// More room before and after the text.
+    side: f32 = 0.0
     send: SendKey = .Never
     /// Dots for letters, on one row, and nothing of it to the clipboard.
     secret: bool = false
@@ -161,8 +163,7 @@ const AREA: Type = Type { size: 13.0, lh: 17.5, spacing: -0.04 }
 @derive(Copy) struct Row { from: u64, to: u64 }
 
 /// `text` over rows `w` wide, broken at spaces, or inside a word that fills a row by itself.
-fn rows_of<M>(mut v: ui.View<M>, text: str, w: f32) -> Vec<Row> {
-    let font = AREA.font()
+fn rows_of<M>(mut v: ui.View<M>, text: str, w: f32, font: ui.Font) -> Vec<Row> {
     let out: Vec<Row> = []
     let (from, x, i): (u64, f32, u64) = (0, 0.0, 0)
     while i < text.len() {
@@ -219,7 +220,7 @@ fn shape<M>(mut v: ui.View<M>, a: Area, k: AreaLook) -> Shape {
         else if a.mark.is_empty() { a.text() } else { "${text[0..a.sel.caret]}${a.mark}${text[a.sel.caret..text.len()]}" }
     let caret = k.shown_at(text, a.sel.caret) + (if k.secret { 0 } else { a.mark.len() })
     let whole: Vec<Row> = [Row { from: 0, to: shown.len() }]
-    let rows = if k.secret { move whole } else { rows_of(mut v, shown, k.w - k.pad * 2.0 - 2.0) }
+    let rows = if k.secret { move whole } else { rows_of(mut v, shown, k.w - k.left() * 2.0 - 2.0, AREA.font()) }
     let row: u64 = 0
     for i in 0..rows.len() { if rows[i].from <= caret { row = i } }
     let seen = std.num.clamp(rows.len(), k.min, k.max)
@@ -239,12 +240,15 @@ priv fn AreaLook.text_at(k: AreaLook, text: str, at: u64) -> u64 {
     i
 }
 
+/// Where its text starts.
+fn AreaLook.left(k: AreaLook) -> f32 { k.pad + k.side }
+
 pub fn AreaLook.height(k: AreaLook, rows: u64) -> f32 { k.pad * 2.0 + std.num.clamp(rows, k.min, k.max).to_f32() * AREA.lh }
 
 /// Where the caret is in the window: what an @-mention's list hangs from. Good once the area has had an event.
 pub fn caret_rect<M>(mut v: ui.View<M>, a: Area, k: AreaLook) -> ui.Rect {
     let s = shape(mut v, a, k)
-    ui.Rect.new(a.rect.x + k.pad + s.x, a.rect.y + k.pad + (s.row - std.num.min(s.first, s.row)).to_f32() * AREA.lh, 1.0, AREA.lh)
+    ui.Rect.new(a.rect.x + k.left() + s.x, a.rect.y + k.pad + (s.row - std.num.min(s.first, s.row)).to_f32() * AREA.lh, 1.0, AREA.lh)
 }
 
 /// Draws `a`. Its focus is on `key` itself: `cmds.focus(..child(key))`. A key the app wants first
@@ -274,17 +278,17 @@ pub fn text_area<M>(mut v: ui.View<M>, key: str, a: Area, k: AreaLook, send: |mo
 
 /// The password field: 28 points high, like the others.
 pub fn password<M>(mut v: ui.View<M>, key: str, label: str, a: Area, w: f32, send: |move AreaMsg| -> M) {
-    text_area(mut v, key, a, AreaLook { label: label.clone(), hint: label.clone(), w, max: 1, pad: 5.25, send: .Return, secret: true }, send)
+    text_area(mut v, key, a, AreaLook { label: label.clone(), hint: label.clone(), w, max: 1, pad: 5.25, side: 2.75, send: .Return, secret: true }, send)
 }
 
 fn paint<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape) {
     let font = AREA.font()
     // One row can't wrap, so a long password slides left under the caret.
-    let slide = if k.secret { std.num.max(0.0, s.x - (k.w - k.pad * 2.0 - 2.0)) } else { 0.0 }
+    let slide = if k.secret { std.num.max(0.0, s.x - (k.w - k.left() * 2.0 - 2.0)) } else { 0.0 }
     let (from, to) = (k.shown_at(a.doc.text(), low(a.sel)), k.shown_at(a.doc.text(), high(a.sel)))
     if a.is_empty() && !k.hint.is_empty() {
-        let hint = fit(mut v, k.hint, k.w - k.pad * 2.0, font)
-        let _ = v.paint_text(hint, ui.PaintText { at: ui.Rect.new(k.pad, k.pad, k.w, AREA.lh), color: ink(v, MUTED), font })
+        let hint = fit(mut v, k.hint, k.w - k.left() * 2.0, font)
+        let _ = v.paint_text(hint, ui.PaintText { at: ui.Rect.new(k.left(), k.pad, k.w, AREA.lh), color: ink(v, MUTED), font })
     }
     for i in s.first..std.num.min(s.rows.len(), s.first + s.seen) {
         let r = s.rows[i]
@@ -293,17 +297,17 @@ fn paint<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape) {
             let x0 = v.measure_text(s.shown[r.from..std.num.max(from, r.from)], font)
             // A selected line break shows as a sliver past the end.
             let x1 = v.measure_text(s.shown[r.from..std.num.min(to, r.to)], font) + (if to > r.to { 4.0 } else { 0.0 })
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(k.pad + x0 - slide, y, x1 - x0, AREA.lh), fill: ink(v, SELECTION), radius: 2.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(k.left() + x0 - slide, y, x1 - x0, AREA.lh), fill: ink(v, SELECTION), radius: 2.0 })
         }
-        let _ = v.paint_text(s.shown[r.from..r.to], ui.PaintText { at: ui.Rect.new(k.pad - slide, y, k.w + slide, AREA.lh), color: ink(v, TEXT), font })
+        let _ = v.paint_text(s.shown[r.from..r.to], ui.PaintText { at: ui.Rect.new(k.left() - slide, y, k.w + slide, AREA.lh), color: ink(v, TEXT), font })
     }
     if !a.mark.is_empty() && s.row >= s.first {
         let w = v.measure_text(a.mark, font)
         let y = k.pad + (s.row - s.first + 1).to_f32() * AREA.lh - 1.5
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(k.pad + s.x - w, y, w, 1.0), fill: ink(v, BODY) })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(k.left() + s.x - w, y, w, 1.0), fill: ink(v, BODY) })
     }
     if !a.focused || s.row < s.first || s.row >= s.first + s.seen { return }
-    let (x, y) = (k.pad + s.x - slide, k.pad + (s.row - s.first).to_f32() * AREA.lh)
+    let (x, y) = (k.left() + s.x - slide, k.pad + (s.row - s.first).to_f32() * AREA.lh)
     let st = ui.canvas.StrokeStyle { width: 1.5, ink: ink(v, TEXT), drift: if still(v) { .Still } else { .Breathe { period_ns: 1_100_000_000, low: 0.1 } } }
     v.canvas_static("caret", ui.Size { w: k.w, h: y + AREA.lh }) { mut c => c.line(ui.canvas.Pt.new(x, y + 1.5), ui.canvas.Pt.new(x, y + AREA.lh - 1.5), st) }
     v.decorative()
@@ -312,7 +316,7 @@ fn paint<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape) {
 /// What an event on the area does, if it is the area's.
 fn react<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape, e: ui.InputEvent) -> Option<Act> {
     let text = a.doc.text()
-    let slide = if k.secret { std.num.max(0.0, s.x - (k.w - k.pad * 2.0 - 2.0)) } else { 0.0 }
+    let slide = if k.secret { std.num.max(0.0, s.x - (k.w - k.left() * 2.0 - 2.0)) } else { 0.0 }
     match e.kind {
         .Down { button: .Left, clicks } => {
             let (at, row) = under(mut v, k, text, s, e, slide)
@@ -344,7 +348,7 @@ fn react<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape, e: ui.InputEvent)
 fn under<M>(mut v: ui.View<M>, k: AreaLook, text: str, s: Shape, e: ui.InputEvent, slide: f32) -> (u64, u64) {
     let down = std.num.max(0.0, (e.y - k.pad) / AREA.lh).to_u64()
     let row = std.num.min(s.first + down, s.rows.len() - 1)
-    (k.text_at(text, byte_at(mut v, s.shown, s.rows[row], e.x - k.pad + slide)), row)
+    (k.text_at(text, byte_at(mut v, s.shown, s.rows[row], e.x - k.left() + slide)), row)
 }
 
 fn react_key<M>(mut v: ui.View<M>, a: Area, k: AreaLook, s: Shape, key: ui.KeyIn, mods: ui.Mods) -> Option<Act> {

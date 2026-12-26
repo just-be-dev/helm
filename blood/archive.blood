@@ -1,64 +1,74 @@
-/// Archiving and restoring agents: "Archive captain…" (an agent's menu in the sidebar, its settings) asks first, then
-/// `agent.archive`; `agent.unarchive` brings one back, from the menu of the agents' heading or Settings.
+/// Archiving and restoring agents: "Archive agent…" (the sidebar row's context menu, the agent's
+/// settings) asks first, then `agent.archive`; archived agents come back with `agent.unarchive`, from
+/// the Agents header's context menu or Settings.
 ///
-/// Archiving stops the agent's running threads and hides it from the sidebar; helmd keeps its Drive, threads and
-/// worktrees, and restoring brings it back as it was.
+/// Archiving stops the agent's running threads and hides it from the sidebar; helmd keeps its Drive,
+/// threads and worktrees, and restoring brings it back as it was.
 ///
-/// Ported from `app/src/archive.rs`. Still there: the button and the list of the settings pages.
+/// Ported from `app/src/archive.rs`; `view/archive.blood` draws it.
 namespace helm.archive
 
-/// The "Archive agent?" confirmation.
-@derive(Eq, Show) pub struct Confirm {
-    pub agent_id: str
-    pub name: str
-    pub sending: bool = false
-    pub error: Option<str> = .None
-}
-
 pub struct Archive {
+    /// The "Archive agent?" confirmation, while open.
     pub confirm: Option<Confirm> = .None
-    /// The agents an `agent.unarchive` is running for.
+    /// The agents `agent.unarchive` is running for.
     pub restoring: Set<str> = []
 }
 
-@derive(Eq, Show) pub enum Msg { Ask(str), Close, Confirm, Restore(str) }
-@derive(Eq, Show) pub enum Tag { Archived { agent: str, name: str }, Restored { agent: str, name: str } }
+@derive(Eq, Show) pub struct Confirm { pub agent_id: str, pub name: str, pub sending: bool = false, pub error: Option<str> = .None }
 
 /// What the confirmation says happens.
 pub fn consequences(name: str) -> str {
     "$name's running threads stop and it leaves the sidebar. Its Drive, threads and worktrees are kept. Restore it any time: right-click the Agents header, use Settings → Archived captains, or /agent unarchive."
 }
 
+/// Over the button in an agent's settings.
+pub const BLURB: str = "Stops its crew and hides it from the sidebar; everything is kept and it can be restored."
+
 /// Archived agents, by name.
 pub fn archived(a: helm.App) -> Vec<helm.protocol.Agent> {
     let out = [i.agent.clone() for i in a.roster if i.agent.state == "archived"]
-    out.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
+    out.sort_by { x, y => std.text.cmp(std.text.lower(x.name), std.text.lower(y.name)) }
     out
 }
 
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg { Ask(str), Close, Confirm, Restore(str) }
+
+@derive(Eq, Show) pub enum Tag { Archived { agent: str, name: str }, Restored { agent: str, name: str } }
+
 fn name_of(a: helm.App, id: str) -> str {
-    if a.digest(id).is_none() && (a.roster.find { i => i.agent.id == id }) is .Some(i) { i.agent.name.clone() } else { a.agent_name(id) }
+    if a.digest(id) is .Some(d) { return d.name.clone() }
+    if a.roster.find({ i => i.agent.id == id }) is .Some(i) { i.agent.name.clone() } else { id.clone() }
 }
 
-/// The agent's state in all the app holds, so the lists follow at once; helmd's `agent.changed` reads them again.
+fn call(method: str, id: str) -> helm.request.Request { .new(method, [("agentId", .Str(id.clone()))]) }
+
+/// The agent's state in what the app holds, so the sidebar and lists follow at once; helmd's event reads them again.
 fn set_state(mut a: helm.App, id: str, state: str) {
     for d in mut a.digests { if d.agent_id == id { d.state = state.clone() } }
     for i in mut a.roster { if i.agent.id == id { i.agent.state = state.clone() } }
+    if a.agents.lookup(id) is .Some(got) { got.agent.state = state.clone(); a.agents.insert(id.clone(), got) }
+    a.order.reorder(a.digests, false)
 }
 
 pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
         .Ask(id) => { a.acted(); a.archive.confirm = .Some(Confirm { name: name_of(a, id), agent_id: id }) }
-        .Close => if !(a.archive.confirm is .Some(c) && c.sending) { a.archive.confirm = .None }
-        .Confirm => if a.archive.confirm is .Some(c) && !c.sending {
-            let (agent, name) = (c.agent_id.clone(), c.name.clone())
+        // Not while it is on its way.
+        .Close => if a.archive.confirm is .Some(c) && !c.sending { a.archive.confirm = .None }
+        .Confirm => {
+            let .Some(c) = a.archive.confirm.clone() else { return }
+            if c.sending || !a.connected() { return }
             a.archive.confirm = .Some(Confirm { sending: true, error: .None, ..c.clone() })
-            a.ask(.Archive(.Archived { agent: agent.clone(), name }), .new("agent.archive", [("agentId", .Str(agent))]))
+            a.ask(.Archive(.Archived { agent: c.agent_id.clone(), name: c.name.clone() }), call("agent.archive", c.agent_id))
         }
         .Restore(id) => {
             a.acted()
-            let _ = a.archive.restoring.insert(id.clone())
-            a.ask(.Archive(.Restored { agent: id.clone(), name: name_of(a, id) }), .new("agent.unarchive", [("agentId", .Str(id))]))
+            let name = name_of(a, id)
+            a.archive.restoring.insert(id.clone())
+            a.ask(.Archive(.Restored { agent: id.clone(), name }), call("agent.unarchive", id))
         }
     }
 }
@@ -67,7 +77,7 @@ pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
     let failed = reply.failure()
     match move tag {
         .Archived { agent, name } => {
-            if failed is .Some(e) { helm.change(mut a.archive.confirm) { mut c => { c.sending = false; c.error = .Some(e.message.clone()) } }; return }
+            if failed is .Some(f) { helm.change(mut a.archive.confirm) { mut c => c.sending = false; c.error = .Some(helm.error_text(f)) }; return }
             a.archive.confirm = .None
             set_state(mut a, agent, "archived")
             helm.helmd.archived(mut a, agent)
@@ -75,7 +85,7 @@ pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
         }
         .Restored { agent, name } => {
             a.archive.restoring.remove(agent)
-            if failed is .Some(e) { a.warn("Could not restore $name: ${e.message}"); return }
+            if failed is .Some(f) { a.warn("Could not restore $name: ${helm.error_text(f)}"); return }
             set_state(mut a, agent, "active")
             a.say("Restored $name.")
         }

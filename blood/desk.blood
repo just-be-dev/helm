@@ -53,7 +53,7 @@ pub fn Wires.run(w: Wires, paths: helm.client.Paths, launcher: helm.client.Launc
 }
 
 /// What only the window can do, in the order it was asked for.
-@derive(Eq, Show) pub enum Ask { Focus(helm.Field), ScrollToEnd(helm.Pane), ScrollTo { pane: helm.Pane, key: str }, KeepPlace, Copy(str), Banner(helm.notify.Banner), Quit }
+@derive(Eq, Show) pub enum Ask { Focus(helm.Field), ScrollToEnd(helm.Pane), ScrollTo { pane: helm.Pane, key: str }, KeepPlace, Copy(str), Banner(helm.notify.Banner), PickSounds, Quit }
 
 /// For a run on helmd: saves drafts, and watches for a new build of the app.
 pub fn Desk.new(paths: helm.client.Paths) -> Desk needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
@@ -83,8 +83,13 @@ pub fn Desk.quit(mut d: Desk, a: helm.App, relaunch: bool) needs { std.sys.Fs, s
     if relaunch && d.exe is .Some(exe) { helm.reload.start_new_build(exe.0, std.os.args()) ?? () }
 }
 
+/// The built-in sounds, beside the fonts the window loads from its folder.
+const SOUNDS: str = "../app/assets/sounds"
+
 /// Puts back what the last run left: the drafts, the view, and the failures the user acknowledged.
 pub fn Desk.restore(d: Desk, mut a: helm.App) needs { std.sys.Fs } {
+    a.sounds.library.assets = SOUNDS
+    a.sounds.library.system = helm.sound.system_sounds()
     if helm.reload.take(d.paths.restore, a.now) is .Some(taken) { helm.reload.restore(mut a, taken) }
     let text = std.sys.Fs.read_text(d.paths.acked) ?? "[]"
     let keys: Vec<str> = std.json.decode<Vec<str>>(text) ?? []
@@ -172,6 +177,7 @@ priv fn Desk.perform(mut d: Desk, mut a: helm.App, e: helm.Effect, work: helm.wo
         .Reconnect => d.client.reconnect()
         .StartHelmd => d.client.retry()
         .Banner(b) => window.push(.Banner(b.clone()))
+        .PickSounds => window.push(.PickSounds)
         .Copy(text) => window.push(.Copy(text.clone()))
         .Focus(field) => window.push(.Focus(field))
         .ScrollToEnd(pane) => window.push(.ScrollToEnd(pane))

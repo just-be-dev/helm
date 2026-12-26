@@ -188,7 +188,6 @@ pub struct Sounds {
     /// macOS's "Play user interface sound effects".
     pub allowed: bool = true
     pub volume: Volume = .Medium
-    pub dropdown_open: bool = false
     /// `app.soundMap`: the user's per-event choices.
     pub map: Map<str, helm.protocol.SoundChoice> = Map.new()
     pub library: Library = Library {}

@@ -133,10 +133,12 @@ fn notice(mut a: helm.App) {
     helm.feed.refresh(mut a)
 }
 
-pub fn personal() -> helm.protocol.ProfileInfo { helm.protocol.ProfileInfo { id: "personal", name: "Personal", agent_dir: "~/.helm/profiles/personal" } }
+fn personal() -> helm.protocol.ProfileInfo { helm.protocol.ProfileInfo { id: "personal", name: "Personal", agent_dir: "~/.helm/profiles/personal" } }
 
 /// Personal waiting for a ChatGPT login in the terminal under its card.
 fn login(mut a: helm.App) {
+    a.view = .Settings
+    a.profiles.apply(helm.protocol.ProfileListResult { profiles: [personal()] })
     let key = helm.profiles.run_key("personal")
     a.commands.runs.insert(key.clone(), helm.command.InlineRun {})
     a.profiles.login_started(helm.profiles.Waiting { profile: "personal", provider: "openai-codex", inline: true })

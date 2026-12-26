@@ -4,7 +4,7 @@
 /// Every pick saves at once.
 ///
 /// Ported from `app/src/thread_models.rs`, with the thinking levels and "provider/id" of
-/// `agent_settings.rs` and `model_picker.rs`. The sections and their dropdowns are still to be drawn.
+/// `agent_settings.rs` and `model_picker.rs`. `view/thread_models.blood` draws them.
 namespace helm.thread_models
 
 /// Pi's thinking levels, lowest first.
@@ -175,3 +175,48 @@ pub fn remove_patch(m: helm.protocol.AllowedThreadModel) -> Vec<(str, std.json.V
 
 /// Back to the list it would have without its own.
 pub fn reset_patch() -> Vec<(str, std.json.Value)> { [("threadAllowed", .Null)] }
+
+// ---------------------------------------------------------------- in the app
+
+/// Each saves at once.
+@derive(Eq, Show) pub enum Msg {
+    /// The model new agents start a kind with (`Scope.Defaults`: an agent's is `agent_settings.Msg.Model`).
+    Model { kind: str, model: str }
+    /// A kind's thinking level; none returns an agent to the default.
+    Thinking { scope: Scope, kind: str, level: Option<str> }
+    /// How high an allowed model may think; none is any.
+    Max { scope: Scope, model: str, max: Option<str> }
+    Add { scope: Scope, model: str }
+    Remove { scope: Scope, model: str }
+    /// Back to the list it would have without its own.
+    Reset(Scope)
+}
+
+/// The allowed models a section shows, and whether the list is its own.
+pub fn allowed(a: helm.App, scope: Scope) -> (Vec<helm.protocol.AllowedThreadModel>, bool) {
+    match scope {
+        .Agent(id) => if a.agents.get_view(id) is .Some(got) { (got.thread_choices.clone(), got.thread_allowed_own) } else { ([], false) }
+        .Defaults => if a.settings.result is .Some(r) && r.thread_defaults is .Some(d) { (allowed_of(d), d.allowed_set) } else { ([], false) }
+    }
+}
+
+/// The models a section can pick from; none while loading.
+pub fn models(a: helm.App, scope: Scope) -> Option<helm.protocol.ModelsListResult> { if scope is .Agent(_) { a.agent_page.models.clone() } else { a.helper_models.models.clone() } }
+
+fn save(mut a: helm.App, scope: Scope, move patch: Option<Vec<(str, std.json.Value)>>) {
+    let .Some(fields) = patch else { return }
+    if !a.connected() { return }
+    let request = scope.save(fields)
+    a.ask(if scope is .Agent(_) { .AgentPage(.Changed(helm.call.Change { request: request.clone(), saved: SAVED })) } else { .Settings(.ThreadsSaved) }, request)
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Model { kind, model } => save(mut a, .Defaults, model_patch(kind, model))
+        .Thinking { scope, kind, level } => save(mut a, scope, .Some(thinking_patch(kind, level)))
+        .Max { scope, model, max } => if allowed(a, scope).0.find({ m => m.model.full() == model }) is .Some(m) { save(mut a, scope, .Some(max_patch(m, max))) }
+        .Add { scope, model } => save(mut a, scope, add_patch(model))
+        .Remove { scope, model } => if allowed(a, scope).0.find({ m => m.model.full() == model }) is .Some(m) { save(mut a, scope, .Some(remove_patch(m))) }
+        .Reset(scope) => save(mut a, scope, .Some(reset_patch()))
+    }
+}

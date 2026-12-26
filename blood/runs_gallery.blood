@@ -31,8 +31,7 @@ fn visitors(mut a: helm.App) {
 
 fn draw(a: helm.App, mut v: ui.View<helm.Msg>, page: str) {
     if page == "visitors" { desktop(a, mut v); return }
-    if page != "login" { helm.view.window(a, mut v); return }
-    v.col("window", ui.Box { h: .Fill, pad: ui.Insets.all(40.0), style: helm.view.themed(mut v, a.light) }) { mut v => helm.view.login_wait(a, mut v, "wait", helm.sample_runs.personal(), 640.0) }
+    helm.view.window(a, mut v)
 }
 
 fn run() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } {

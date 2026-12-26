@@ -11,7 +11,7 @@
 /// ledger, so archived threads and Orchestrator count; the router's classifier reports no cost.
 ///
 /// Ported from `app/src/costs.rs`: the state, and what every card, bar and table says as plain
-/// values. Its pane (cards, chart, tables, pickers) is still to be drawn.
+/// values. `view/costs.blood` draws them.
 namespace helm.costs
 
 /// The ranges `usage.summary` takes, with their labels.
@@ -31,7 +31,6 @@ pub struct Costs {
     pub range: u64 = 1
     /// The profile the view is narrowed to (`usage.summary`'s `profileId`); none for all.
     pub profile: Option<str> = .None
-    pub profile_open: bool = false
     pub result: Option<helm.protocol.UsageSummaryResult> = .None
     pub error: Option<str> = .None
     /// The load on its way.
@@ -77,7 +76,6 @@ pub fn Costs.apply(mut c: Costs, r: helm.protocol.UsageSummaryResult) {
 
 /// Narrow the view to one profile (none: all of them).
 pub fn Costs.pick_profile(mut c: Costs, profile: Option<str>) -> Option<helm.request.Request> {
-    c.profile_open = false
     if profile == c.profile { return .None }
     c.profile = profile.clone()
     c.result = .None
@@ -629,7 +627,6 @@ pub fn threads_title(shown: u64, all: u64) -> str { if all > shown { "Top crew (
 
 @derive(Eq, Show) pub enum Msg {
     Range(u64)
-    Profiles(bool)
     Profile(Option<str>)
     SortThreads(Sort)
     SortAgents(Sort)
@@ -659,7 +656,6 @@ pub fn poll(mut a: helm.App) { if a.connected() && a.limits.read_at.is_some() { 
 pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
         .Range(i) => { let request = a.costs.pick_range(i); a.ask_if(.Costs(.Summary), request) }
-        .Profiles(open) => a.costs.profile_open = open
         .Profile(id) => { let request = a.costs.pick_profile(id); a.ask_if(.Costs(.Summary), request) }
         .SortThreads(by) => a.costs.sort_threads(by)
         .SortAgents(by) => a.costs.sort_agents(by)

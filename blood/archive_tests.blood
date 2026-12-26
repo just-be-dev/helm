@@ -1,0 +1,54 @@
+namespace helm.archive_tests
+
+fn app() -> helm.App needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let a = helm.sample.base(helm.fixtures.path("blood/sample"))?
+    a.select(.Agent("board"))
+    a.calls.clear()
+    a
+}
+
+fn send(mut a: helm.App, move m: helm.Msg) { helm.update(mut a, move m, a.now) }
+
+/// helmd answers the call `method`.
+fn answer(mut a: helm.App, method: str, reply: Result<str, helm.request.Failure>) {
+    let i = a.calls.find_index({ c => c.request.method == method }) ?? 0
+    let ask = a.calls[i]
+    let tag = ask.tag.clone()
+    a.calls.clear()
+    send(mut a, .Helmd(.Reply { tag, reply: reply.clone() }))
+}
+
+test "Archive asks, then the agent leaves the sidebar and its pane closes" {
+    provide { std.sys.Host } {
+        let a = app()?
+        send(mut a, .Archive(.Ask("board")))
+        assert a.archive.confirm is .Some(c) && c.name == "Board" && a.calls.is_empty()
+        send(mut a, .Archive(.Close))
+        assert a.archive.confirm is .None
+        send(mut a, .Archive(.Ask("board")))
+        send(mut a, .Archive(.Confirm))
+        // On its way: it can be neither closed nor sent twice.
+        send(mut a, .Archive(.Close))
+        send(mut a, .Archive(.Confirm))
+        assert a.archive.confirm is .Some(c) && c.sending && a.calls.len() == 1
+        answer(mut a, "agent.archive", .Ok("{}"))
+        assert a.archive.confirm is .None && a.view == .Dispatch
+        assert a.digest("board") is .Some(d) && d.state == "archived"
+        assert a.notice is .Some(n) && n.text.starts_with("Archived Board.")
+    }
+}
+
+test "archived agents are listed by name, and Restore brings one back" {
+    provide { std.sys.Host } {
+        let a = app()?
+        a.roster.clear()
+        for (id, state) in [("ops", "archived"), ("Docs", "archived"), ("board", "active")] {
+            a.roster.push(helm.protocol.AgentInfo { agent: helm.protocol.Agent { id: id.clone(), name: id.clone(), state: state.clone() } })
+        }
+        assert [x.id.clone() for x in helm.archive.archived(a)] == ["Docs", "ops"]
+        send(mut a, .Archive(.Restore("ops")))
+        assert a.archive.restoring.contains("ops")
+        answer(mut a, "agent.unarchive", .Ok("{}"))
+        assert a.archive.restoring.is_empty() && [x.id.clone() for x in helm.archive.archived(a)] == ["Docs"]
+    }
+}

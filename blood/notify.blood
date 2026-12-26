@@ -139,6 +139,8 @@ pub fn Screen.shows(s: Screen, t: Target) -> bool {
 }
 
 pub struct Notifier {
+    /// This build can post banners: macOS takes them only from an installed app bundle.
+    pub can_post: bool = false
     off: Vec<str> = []
     seen: Set<str> = Set.new()
     /// The first `status` of this process filled `seen` (silently).

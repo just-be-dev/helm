@@ -1,0 +1,25 @@
+namespace helm.mcp_list_tests
+
+fn server(name: str, enabled: bool, agent: str) -> helm.protocol.EffectiveMcpServer {
+    helm.protocol.EffectiveMcpServer { name: name.clone(), transport: "stdio", enabled, r#from: "user", agent: agent.clone() }
+}
+
+test "enabled first, then by name, and filtered" {
+    let all = [server("b", false, "inherit"), server("c", true, "inherit"), server("A", true, "on")].to_vec()
+    assert [all[i].name.clone() for i in helm.mcp_list.visible(all, "")] == ["A", "c", "b"]
+    assert helm.mcp_list.visible(all, " B ") == [0] && helm.mcp_list.visible(all, "x").is_empty()
+    assert helm.mcp_list.summary(all) == "3 servers · 2 on · 1 overridden" && helm.mcp_list.summary([all[0].clone()]) == "1 server · 0 on"
+}
+
+test "sources are short words" {
+    let s = server("x", false, "inherit")
+    assert helm.mcp_list.source_word(s, .Agent) == "yours" && helm.mcp_list.differ(s) is .None
+    s.changed_by = .Some("helm")
+    assert helm.mcp_list.source_word(s, .Agent) == "all captains"
+    s.agent = "off"
+    assert helm.mcp_list.source_word(s, .Agent) == "this captain" && helm.mcp_list.source_word(s, .AllAgents) == "all captains"
+    s.overridden_by = ["Board"]
+    s.exposure = .Some("direct")
+    assert helm.mcp_list.row_help(s, .AllAgents) == "stdio · defined in your ~/.pi/agent/mcp.json · off from all captains · exposure direct · overridden by Board"
+    assert helm.mcp_list.differ(s) == .Some(("1 captain differs", "Set differently by Board"))
+}

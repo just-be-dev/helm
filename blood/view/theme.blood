@@ -61,6 +61,8 @@ pub const WARN_EDGE: Ink = Ink { dark: 0x8a7046, light: 0xbfab88 }
 pub const DANGER: Ink = Ink { dark: 0xf17471, light: 0xb82d35 }
 pub const DEL_BG: Ink = Ink { dark: 0x461516, light: 0xfceceb }
 pub const DANGER_LINE: Ink = Ink { dark: 0x97252b, light: 0xf2bbb7 }
+/// All is well: signed in, saved, on.
+pub const GOOD: Ink = Ink { dark: 0x25ff18, light: 0x197414 }
 pub const ADD: Ink = Ink { dark: 0x6bd586, light: 0x198b43 }
 pub const ADD_BG: Ink = Ink { dark: 0x14361d, light: 0xe7f9ea }
 pub const ADD_LINE: Ink = Ink { dark: 0x1d783c, light: 0xb8e9c1 }

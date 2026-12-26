@@ -1,0 +1,198 @@
+/// The dropdowns of the pages (Settings, profiles, an agent's settings, costs, characters). One can be
+/// open at a time. What each offers, which one is picked, and what picking another does is here, in
+/// [choices]; the open list itself is a `helm.view.Popup`, which the window draws last.
+namespace helm.dropdown
+
+@derive(Eq, Show) pub enum Which {
+    Avatars
+    Volume
+    /// The sound of an event.
+    Sound(helm.sound.Event)
+    Helper(helm.settings_models.Select)
+    /// The thread models of an agent or of the defaults: a kind's model and its thinking, how high an
+    /// allowed model may think, and one to allow.
+    KindModel { scope: helm.thread_models.Scope, kind: str }
+    KindThinking { scope: helm.thread_models.Scope, kind: str }
+    Max { scope: helm.thread_models.Scope, model: str }
+    Add(helm.thread_models.Scope)
+    /// An agent's own model, thinking and profile.
+    Model
+    Thinking
+    Profile
+    /// A profile's machines.
+    Policy(str)
+    /// What Costs is narrowed to.
+    Costs
+    /// A trait of a character, and the agent whose characters show.
+    Trait(str)
+    Character
+}
+
+/// The one that is open.
+pub struct Open { pub which: Which, pub popup: helm.view.Popup }
+
+pub struct Choice {
+    pub label: str
+    pub detail: str = ""
+    /// The heading it is listed under.
+    pub group: str = ""
+    pub picked: bool = false
+    /// What picking it does.
+    pub msg: helm.Msg
+}
+
+/// `Open`: from the control at `at`.
+@derive(Eq) pub enum Msg { Open { which: Which, at: ui.Rect }, Popup(helm.view.PopupMsg) }
+
+impl std.Show for Msg {
+    fn show(m: Self, mut s: str) { s.push(match m { .Open { which, .. } => "Open($which)", .Popup(p) => "Popup($p)" }) }
+}
+
+/// The models of a picker; none while they load.
+pub fn models(a: helm.App, w: Which) -> Option<helm.protocol.ModelsListResult> {
+    match w {
+        .Helper(_) => a.helper_models.models.clone()
+        .Model => a.agent_page.models.clone()
+        .KindModel { scope, .. } => helm.thread_models.models(a, scope)
+        .Add(scope) => .Some(helm.thread_models.addable(helm.thread_models.models(a, scope)?, helm.thread_models.allowed(a, scope).0))
+        _ => .None
+    }
+}
+
+/// The "provider/id" a picker of models has now.
+pub fn model(a: helm.App, w: Which) -> str {
+    match w {
+        .Helper(select) => if side(a, select) is .Some(m) { m.model.clone() } else { "" }
+        .Model => a.agent_page.value("model")
+        .KindModel { scope: .Agent(_), kind } => a.agent_page.value(kind)
+        .KindModel { scope: .Defaults, kind } => if a.settings.result is .Some(r) && r.thread_defaults is .Some(d) {
+            match kind { "coding" => d.models.coding.full(), "simple" => d.models.simple.full(), _ => d.models.trivial.full() }
+        } else { "" }
+        _ => ""
+    }
+}
+
+/// What helmd says of a helper model.
+pub fn side(a: helm.App, s: helm.settings_models.Select) -> Option<helm.protocol.SideModelStatus> {
+    helm.settings_models.entry(a.settings.result.clone()?.side_models, if s == .Activity { "activity" } else { "question" })
+}
+
+fn listed(l: helm.thread_models.Levels, msg: |Option<str>| -> helm.Msg) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    for i in 0..l.options.len() { out.push(Choice { label: l.options[i].clone(), picked: l.picked == .Some(i), msg: msg(l.values[i]) }) }
+    out
+}
+
+fn model_choices(a: helm.App, w: Which, msg: |str| -> helm.Msg) -> Vec<Choice> {
+    let current = model(a, w)
+    let list = models(a, w) ?? helm.protocol.ModelsListResult {}
+    let out: Vec<Choice> = []
+    for o in helm.model_picker.options(list.models, current) {
+        out.push(Choice { label: o.label.clone(), detail: o.detail.clone(), group: o.group.clone(), picked: o.id == current, msg: msg(o.id) })
+    }
+    out
+}
+
+/// What the dropdown offers, in order.
+pub fn choices(a: helm.App, w: Which) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    match w {
+        .Avatars => for (label, value) in helm.settings.AVATARS {
+            out.push(Choice { label: label.clone(), picked: helm.avatar.Style.from_setting(value) == helm.avatar.Style.of(a), msg: .Settings(.Avatars(value.clone())) })
+        }
+        .Volume => for v in helm.sound.VOLUMES { out.push(Choice { label: v.label(), picked: a.sounds.volume == v, msg: .Settings(.Volume(v)) }) }
+        .Sound(event) => {
+            let now = helm.sound.choice(event, a.sounds.map, a.sounds.library).sound
+            for o in helm.sounds_page.options(a.sounds.library) { out.push(Choice { label: o.label.clone(), group: o.group.clone(), picked: o.id == now, msg: .Sounds(.Pick { event, sound: o.id.clone() }) }) }
+        }
+        .Helper(.Thinking) => {
+            let question = side(a, .Question) ?? helm.protocol.SideModelStatus {}
+            let now = question.thinking ?? "low"
+            for level in helm.thread_models.THINKING {
+                out.push(Choice { label: level.clone(), picked: level == now, msg: .Settings(.Helper { which: .Thinking, value: level.clone() }) })
+            }
+        }
+        .Helper(which) => return model_choices(a, w, |id| .Settings(.Helper { which, value: id.clone() }))
+        .KindModel { scope: .Agent(_), kind } => return model_choices(a, w, |id| .AgentPage(.Model { key: kind.clone(), value: id.clone() }))
+        .KindModel { scope: .Defaults, kind } => return model_choices(a, w, |id| .Threads(.Model { kind: kind.clone(), model: id.clone() }))
+        .Add(scope) => return model_choices(a, w, |id| .Threads(.Add { scope: scope.clone(), model: id.clone() }))
+        .Model => return model_choices(a, w, |id| .AgentPage(.Model { key: "model", value: id.clone() }))
+        .KindThinking { scope, kind } => {
+            let cap = helm.thread_models.cap_of(helm.thread_models.models(a, scope), model(a, .KindModel { scope: scope.clone(), kind: kind.clone() }))
+            return listed(helm.thread_models.kind_levels(scope, own_level(a, scope, kind), default_level(a, scope, kind), cap), |level| .Threads(.Thinking { scope: scope.clone(), kind: kind.clone(), level: level.clone() }))
+        }
+        .Max { scope, model } => if helm.thread_models.allowed(a, scope).0.find({ m => m.model.full() == model }) is .Some(m) {
+            return listed(helm.thread_models.max_levels(m, helm.thread_models.cap_of(helm.thread_models.models(a, scope), model)), |max| .Threads(.Max { scope: scope.clone(), model: model.clone(), max: max.clone() }))
+        }
+        .Thinking => if a.agents.get_view(a.agent_page.id) is .Some(got) {
+            let (levels, now) = a.agent_page.thinking(got.agent)
+            for level in levels { out.push(Choice { label: level.clone(), picked: level == now, msg: .AgentPage(.Thinking(level.clone())) }) }
+        }
+        .Profile => if a.agents.get_view(a.agent_page.id) is .Some(got) {
+            let now = got.agent.profile ?? helm.profiles.MAIN
+            for (name, login, id) in helm.agent_settings.profile_options(a.profiles, a.now) { out.push(Choice { label: name.clone(), detail: login.clone(), picked: id == now, msg: .AgentPage(.Profile(id.clone())) }) }
+        }
+        .Policy(profile) => if a.profiles.profile(profile) is .Some(p) {
+            let now = if p.machine_policy is .Some(m) { m.mode.clone() } else { "any" }
+            for (mode, name, about) in helm.lease.MODES {
+                out.push(Choice { label: name.clone(), detail: about.clone(), picked: mode == now, msg: .Profiles(.Policy { profile: profile.clone(), policy: a.leases.with_mode(p.machine_policy, mode) }) })
+            }
+        }
+        .Costs => {
+            out.push(Choice { label: helm.costs.ALL_PROFILES, picked: a.costs.profile.is_none(), msg: .Costs(.Profile(.None)) })
+            for (id, name) in helm.costs.profile_options(a.profiles.all(), a.costs.profile) { out.push(Choice { label: name.clone(), picked: a.costs.profile == .Some(id.clone()), msg: .Costs(.Profile(.Some(id.clone()))) }) }
+        }
+        .Trait(key) => {
+            let now = helm.characters.value(helm.characters.shown_draft(a).traits, key)
+            for v in helm.characters.pick(key).values { out.push(Choice { label: helm.characters.label(key, v), picked: v == now, msg: .Characters(.Pick { key: key.clone(), value: v.clone() }) }) }
+        }
+        .Character => for d in a.digests { out.push(Choice { label: d.name.clone(), picked: a.view == .Characters(d.agent_id.clone()), msg: .Characters(.Show(d.agent_id.clone())) }) }
+    }
+    out
+}
+
+/// The level set for a kind here; none on an agent that follows the default.
+fn own_level(a: helm.App, scope: helm.thread_models.Scope, kind: str) -> Option<str> {
+    match scope {
+        .Agent(id) => if a.agents.get_view(id) is .Some(got) { helm.thread_models.level_of(got.agent.thread_thinking, kind) } else { .None }
+        .Defaults => .Some(default_level(a, scope, kind))
+    }
+}
+
+fn default_level(a: helm.App, scope: helm.thread_models.Scope, kind: str) -> str {
+    match scope {
+        .Agent(id) => {
+            let said: Option<str> = if a.agents.get_view(id) is .Some(got) { helm.thread_models.level_of(got.thread_thinking_defaults, kind) } else { .None }
+            said ?? helm.thread_models.builtin_level(kind)
+        }
+        .Defaults => {
+            let said: Option<str> = if a.settings.result is .Some(r) && r.thread_defaults is .Some(d) { helm.thread_models.level_of(.Some(d.thinking.clone()), kind) } else { .None }
+            said ?? "off"
+        }
+    }
+}
+
+/// What the closed dropdown shows; "" when nothing is picked.
+pub fn picked(a: helm.App, w: Which) -> str { if choices(a, w).find({ c => c.picked }) is .Some(c) { c.label.clone() } else { "" } }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Open { which, at } => {
+            // An agent's models that failed to load are asked for again.
+            let of_agent = which is .Model | .KindModel { scope: .Agent(_), .. } | .Add(.Agent(_))
+            if of_agent { let request = a.agent_page.retry_models(); a.ask_if(.AgentPage(.Models(a.agent_page.id.clone())), request) }
+            let hi = choices(a, which).find_index({ c => c.picked }) ?? 0
+            a.dropdown = .Some(Open { which, popup: helm.view.Popup { at, hi } })
+        }
+        .Popup(m) => {
+            let .Some(open) = a.dropdown.take() else { return }
+            let slot: Option<helm.view.Popup> = .Some(open.popup.clone())
+            let row = helm.view.popup_on(mut slot, m)
+            if slot is .Some(popup) { a.dropdown = .Some(Open { which: open.which.clone(), popup: popup.clone() }) }
+            let .Some(i) = row else { return }
+            let all = choices(a, open.which)
+            // Picking what is picked changes nothing.
+            if i < all.len() && !all[i].picked { helm.update(mut a, all[i].msg.clone(), a.now) }
+        }
+    }
+}

@@ -15,17 +15,13 @@ test "a model without credentials is marked and says what happens" {
     assert status("invalid", .None) == ("Not \"provider/id\".", false)
 }
 
-test "picks save through settings.setModels and close the dropdown" {
-    let h = helm.settings_models.HelperModels {}
-    h.toggle(.Thinking)
-    assert h.open == .Some(.Thinking)
-    assert h.save(.Thinking, "off") == helm.request.Request { method: "settings.setModels", params: r#"{"questionThinking":"off"}"# }
-    assert h.open is .None
+test "picks save through settings.setModels" {
+    assert helm.settings_models.save(.Thinking, "off") == helm.request.Request { method: "settings.setModels", params: r#"{"questionThinking":"off"}"# }
     // The checkbox switches the summaries off ("" is off), and on again with the default model.
     let m = helm.protocol.SideModelStatus { setting: "activity", default_model: "a/haiku", status: "ready" }
-    assert h.toggle_activity(m).params == r#"{"activity":""}"#
+    assert helm.settings_models.activity_switched(m) == ""
     m.status = "off"
-    assert h.toggle_activity(m).params == r#"{"activity":"a/haiku"}"#
+    assert helm.settings_models.activity_switched(m) == "a/haiku"
     assert helm.settings_models.entry([m.clone()], "activity").is_some() && helm.settings_models.entry([m], "question") is .None
 }
 

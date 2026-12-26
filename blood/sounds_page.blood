@@ -1,0 +1,149 @@
+/// Settings › Sound › Customize: one row per sound [helm.sound.Event] with a small animation of the
+/// moment, a sound picker (None, Helm's sounds, macOS's, the user's), a preview, a volume and an on/off
+/// switch. Sounds are imported with Import… (a file dialog) or by dropping files on the page; helmd
+/// copies and tidies them (`settings.importSound`). Choices are saved whole as `app.soundMap`.
+///
+/// Ported from `app/src/sounds_view.rs`; `view/sounds.blood` draws it.
+namespace helm.sounds_page
+
+/// The audio files `settings.importSound` takes.
+pub const EXTENSIONS: [str; 6] = ["wav", "aiff", "aif", "caf", "mp3", "m4a"]
+
+pub struct Page {
+    pub open: bool = false
+    /// How often each event was previewed, by its key: a press starts its animation again.
+    pub played: Map<str, u64> = Map.new()
+    /// Files on their way to helmd.
+    pub importing: u64 = 0
+    /// Files are held over the page.
+    pub over: bool = false
+    pub error: str = ""
+}
+
+pub const BLURB: str = "Pick what each moment sounds like. Hover a row to see its moment, ▶ to hear it. Without focus, only a new needs-you item plays."
+pub const OFF: str = "Sound effects are off in Settings: nothing plays until they are on again. ▶ still plays here."
+pub const YOURS: str = "Import a wav, aiff, caf, mp3 or m4a, or drop files on this page. Helm trims the silence, keeps the first 6 seconds and evens out the level."
+
+fn name_of(path: str) -> str { let parts = path.split("/"); parts[parts.len() - 1].clone() }
+
+pub fn accepts(path: str) -> bool {
+    let name = name_of(path)
+    let dot = std.text.rfind(name, ".") catch { _ => return false }
+    let end = std.text.lower(name[dot + 1..])
+    for e in EXTENSIONS { if e == end { return true } }
+    false
+}
+
+/// A sound to pick, and the group it is listed under ("" for None).
+@derive(Eq, Show) pub struct Item { pub id: str, pub label: str, pub group: str }
+
+pub fn options(l: helm.sound.Library) -> Vec<Item> {
+    let out: Vec<Item> = [Item { id: helm.sound.NONE, label: "None", group: "" }]
+    for b in helm.sound.BUILTINS { out.push(Item { id: b.id.clone(), label: b.label.clone(), group: "Helm" }) }
+    for n in l.system { out.push(Item { id: "system:$n", label: n.clone(), group: "macOS" }) }
+    for u in l.user { out.push(Item { id: u.id.clone(), label: u.name.clone(), group: "Yours" }) }
+    out
+}
+
+/// How an event's icon moves when it plays: out to a pose and back, `swings` times ever smaller.
+@derive(Copy) pub struct Motion { pub dx: f32 = 0.0, pub dy: f32 = 0.0, pub scale: f32 = 1.0, pub turn: f32 = 0.0, pub swings: f32 = 1.0 }
+
+pub fn motion(e: helm.sound.Event) -> Motion {
+    match e {
+        .Sent => Motion { dx: 12.0, dy: -3.0 }
+        .Answered => Motion { scale: 1.25 }
+        .Run => Motion { scale: 0.75 }
+        .Reply => Motion { scale: 1.3 }
+        .NeedArrived => Motion { turn: 22.0, scale: 1.08, swings: 5.0 }
+        .CommandOk => Motion { dy: -5.0, scale: 1.1 }
+        .CommandFailed => Motion { dx: 5.0, swings: 5.0 }
+        .PanelOpened => Motion { dx: -10.0 }
+    }
+}
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    Open
+    Close
+    Pick { event: helm.sound.Event, sound: str }
+    On { event: helm.sound.Event, on: bool }
+    /// The volume, 0 to 2, while its slider is dragged; `done` saves and plays it.
+    Volume { event: helm.sound.Event, volume: f64, done: bool }
+    /// ▶ on an event: its sound, even while it or all sounds are off.
+    Play(helm.sound.Event)
+    /// ▶ and × on one of the user's.
+    PlaySound(str)
+    Delete(str)
+    /// Import…: asks for files.
+    Choose
+    Import(Vec<str>)
+    /// Files are held over the page, or no longer.
+    Over(bool)
+    Reset
+}
+
+@derive(Eq, Show) pub enum Tag { Imported(str), Deleted }
+
+@derive(std.Json) struct MapParams { @std.Json(rename_all: "camelCase") sound_map: Map<str, helm.protocol.SoundChoice> }
+
+fn save(mut a: helm.App) {
+    if a.connected() { a.ask(.AppSetting, helm.call.of("settings.setApp", MapParams { sound_map: a.sounds.map.clone() })) }
+}
+
+/// Changes one event's choice, without saving it.
+fn edit(mut a: helm.App, e: helm.sound.Event, how: (mut helm.protocol.SoundChoice) -> ()) { a.sounds.map = helm.sound.edited(a.sounds.map, e, how) }
+
+fn play(mut a: helm.App, e: helm.sound.Event) {
+    let key = e.info().key
+    let n = a.sounds_page.played.lookup(key) ?? 0
+    a.sounds_page.played.insert(key, n + 1)
+    let c = helm.sound.choice(e, a.sounds.map, a.sounds.library)
+    play_sound(mut a, c.sound, c.trim)
+}
+
+fn play_sound(mut a: helm.App, id: str, trim: f64) {
+    if a.sounds.library.path(id) is .Some(path) { a.effect(.Play { sound: helm.sound.Sound { id: id.clone(), path, trim }, volume: a.sounds.volume }) }
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Open => a.sounds_page = Page { open: true, importing: a.sounds_page.importing }
+        .Close => a.sounds_page = Page { importing: a.sounds_page.importing }
+        // Picking a sound means wanting to hear it.
+        .Pick { event, sound } => { edit(mut a, event) { mut c => c.sound = .Some(sound.clone()); c.enabled = .Some(true) }; save(mut a); play(mut a, event) }
+        .On { event, on } => { edit(mut a, event) { mut c => c.enabled = .Some(on) }; save(mut a) }
+        .Volume { event, volume, done } => {
+            edit(mut a, event) { mut c => c.volume = .Some(volume) }
+            if done { save(mut a); play(mut a, event) }
+        }
+        .Play(event) => play(mut a, event)
+        .PlaySound(id) => play_sound(mut a, id, 1.0)
+        .Delete(id) => a.ask(.Sounds(.Deleted), .new("settings.deleteSound", [("id", .Str(id))]))
+        .Choose => a.effect(.PickSounds)
+        .Import(paths) => import(mut a, paths)
+        .Over(on) => a.sounds_page.over = on
+        .Reset => { a.sounds.map = Map.new(); save(mut a) }
+    }
+}
+
+fn import(mut a: helm.App, paths: Vec<str>) {
+    a.sounds_page.over = false
+    let skipped = [name_of(p) for p in paths if !accepts(p)]
+    a.sounds_page.error = if skipped.is_empty() { "" } else { "Not a sound Helm can import (wav, aiff, caf, mp3, m4a): ${std.text.join(skipped, ", ")}" }
+    if !a.connected() { return }
+    for p in paths {
+        if !accepts(p) { continue }
+        a.sounds_page.importing += 1
+        a.ask(.Sounds(.Imported(name_of(p))), .new("settings.importSound", [("path", .Str(p.clone()))]))
+    }
+}
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    if tag is .Imported(_) { a.sounds_page.importing -= std.num.min(a.sounds_page.importing, 1) }
+    if reply.failure() is .Some(f) {
+        a.sounds_page.error = if tag is .Imported(name) { "Could not import $name: ${f.message}" } else { f.message.clone() }
+        return
+    }
+    helm.settings.app_set(mut a, reply)
+}

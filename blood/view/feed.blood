@@ -206,8 +206,8 @@ fn talk_card(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, w: f32) {
     let here = v.scope_id().child(t.key)
     v.col(t.key, ui.Box { gap: 8.0, style, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(20.0), align: .Center, gap: 6.0 }) { mut v =>
-            if c.people.is_empty() { avatar(mut v, "face", helm.avatar.Spec.find(s.digests, t.title()), 18.0) }
-            for i in 0..std.num.min(c.people.len(), 3) { avatar(mut v, "face$i", helm.avatar.Spec.find(s.digests, c.people[i].1), 18.0) }
+            if c.people.is_empty() { agent_avatar(s, mut v, "face", helm.avatar.Spec.find(s.digests, t.title()), 18.0) }
+            for i in 0..std.num.min(c.people.len(), 3) { agent_avatar(s, mut v, "face$i", helm.avatar.Spec.find(s.digests, c.people[i].1), 18.0) }
             let _ = agent_link(mut v, "who", if c.people.len() == 1 { c.people[0].0 } else { "" }, t.title(), 260.0, SMALL_MEDIUM, TEXT)
             let _ = tag(mut v, "kind", "· ${c.state}", 140.0, SMALL, if c.tone == .Faint { MUTED } else { tone(c.tone) })
             v.space()

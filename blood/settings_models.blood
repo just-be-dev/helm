@@ -5,7 +5,7 @@
 /// `sideModels`); a model without any is marked, since a call on it falls back to another model (and
 /// logs a warning). The dropdowns are the shared model picker.
 ///
-/// Ported from `app/src/settings_models.rs`: the section is still to be drawn.
+/// Ported from `app/src/settings_models.rs`; `view/settings.blood` draws the section.
 namespace helm.settings_models
 
 pub const BLURB: str = "Small side calls Helm makes in the background. They run on the main profile's logins; a model without credentials is marked, and the call falls back to another model rather than fail."
@@ -20,8 +20,6 @@ pub struct HelperModels {
     /// `models.list` for the profile `main` (none while loading).
     pub models: Option<helm.protocol.ModelsListResult> = .None
     pub loading: bool = false
-    /// The dropdown that is open.
-    pub open: Option<Select> = .None
 }
 
 /// `models.list` for `main` (no agent id), for the pickers.
@@ -37,19 +35,14 @@ pub fn HelperModels.loaded(mut h: HelperModels, reply: Result<helm.protocol.Mode
     h.models = .Some(match reply { .Ok(list) => list.clone(), .Err(why) => helm.protocol.ModelsListResult { error: .Some(why.clone()) } })
 }
 
-pub fn HelperModels.toggle(mut h: HelperModels, s: Select) { h.open = if h.open == .Some(s) { .None } else { .Some(s) } }
-
 /// Save what a dropdown picked; for the activity model, "" switches the summaries off.
-pub fn HelperModels.save(mut h: HelperModels, s: Select, value: str) -> helm.request.Request {
-    h.open = .None
+pub fn save(s: Select, value: str) -> helm.request.Request {
     let key = match s { .Question => "question", .Thinking => "questionThinking", .Activity => "activity" }
     helm.request.Request.new("settings.setModels", [(key, .Str(value.clone()))])
 }
 
-/// The checkbox: off, or on with the default model again.
-pub fn HelperModels.toggle_activity(mut h: HelperModels, m: helm.protocol.SideModelStatus) -> helm.request.Request {
-    h.save(.Activity, if m.status == "off" { m.default_model } else { "" })
-}
+/// What the checkbox saves for the activity model: off, or on with the default model again.
+pub fn activity_switched(m: helm.protocol.SideModelStatus) -> str { if m.status == "off" { m.default_model.clone() } else { "" } }
 
 /// What helmd says of a side model ("question", "activity").
 pub fn entry(all: Vec<helm.protocol.SideModelStatus>, setting: str) -> Option<helm.protocol.SideModelStatus> { all.find { m => m.setting == setting } }

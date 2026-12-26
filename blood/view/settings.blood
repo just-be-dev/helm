@@ -1,0 +1,172 @@
+/// The Settings page (`helm.settings`): projects, updates, appearance, sound, MCP servers, archived
+/// agents, profiles, notifications, the models threads and side calls start with, and the credentials of
+/// the router's classifier.
+namespace helm.view
+
+fn settings(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    page(mut v, w, 720.0, 18.0) { mut v, w =>
+        if !s.connected() { paragraph(mut v, "connecting", "Connecting to helmd…", w, UI, WARN) }
+        page_section(mut v, "projects", "Projects", w, 12.0) { mut v => projects_root(s, mut v, w) }
+        if s.settings.updates(s.now) is .Some(u) { page_section(mut v, "updates", "Updates", w, 12.0) { mut v => updates(s, mut v, u, w) } }
+        page_section(mut v, "appearance", "Appearance", w, 12.0) { mut v =>
+            v.row("row", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                dropdown(s, mut v, "avatars", .Avatars, "Avatars", 180.0, false)
+                // The creator opens on the agent last edited, else the first; it has its own dropdown.
+                let agent = (s.digests.find { d => d.agent_id == s.characters.agent }) ?? s.digests.get(0) ?? helm.protocol.AgentDigest {}
+                button(mut v, "characters", "Characters…", Button { kind: .Outline, disabled: agent.agent_id.is_empty() }, .Characters(.Open(agent.agent_id)))
+            }
+        }
+        page_section(mut v, "sound", "Sound", w, 12.0) { mut v =>
+            labelled(mut v, "effects", "Sound effects") { mut v => mini_switch(mut v, "switch", "Sound effects", s.sounds.enabled, false, .Settings(.Sounds(!s.sounds.enabled))) }
+            v.row("row", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                dropdown(s, mut v, "volume", .Volume, "Volume", 180.0, false)
+                button(mut v, "customize", "Customize…", Button { kind: .Outline }, .Sounds(.Open))
+            }
+        }
+        page_section(mut v, "mcp", "MCP servers (all agents)", w, 10.0) { mut v =>
+            mcp_card(mut v, w) { mut v, w => match s.settings.mcp {
+                .None => paragraph(mut v, "loading", "Loading…", w, SMALL, BODY)
+                .Some(.Err(why)) => paragraph(mut v, "error", why, w, SMALL, DANGER)
+                .Some(.Ok(r)) => {
+                    let l = Servers { scope: .AllAgents, blurb: helm.settings.MCP_BLURB, list: s.settings.mcp_list.clone(), servers: r.servers.clone(), warnings: r.warnings.clone(), enabled: s.connected() }
+                    server_list(mut v, "servers", l, w, |move m| .Settings(match move m {
+                        .Open(on) => .McpOpen(on), .Filter(text) => .McpFilter(text), .Set { server, setting } => .Mcp { server, setting }, .Reset => .ResetMcp
+                    }))
+                }
+            } }
+        }
+        archived_list(s, mut v, w)
+        profiles(s, mut v, w)
+        page_section(mut v, "notifications", "Notifications", w, 12.0) { mut v => notifications(s, mut v, w) }
+        page_section(mut v, "threads", "Thread models", w, 4.0) { mut v =>
+            paragraph(mut v, "blurb", helm.thread_models.DEFAULTS_BLURB, w, SMALL, FAINT)
+            v.spacer("gap", .Fixed(1.0), .Fixed(8.0))
+            if s.settings.result is .Some(r) && r.thread_defaults.is_some() { thread_models(s, mut v, .Defaults, w) } else { paragraph(mut v, "none", helm.thread_models.NO_DEFAULTS, w, SMALL, BODY) }
+        }
+        page_section(mut v, "helpers", "Helper models", w, 12.0) { mut v => helper_models(s, mut v, w) }
+        page_section(mut v, "credentials", "Classifier credentials", w, 6.0) { mut v => paragraph(mut v, "blurb", s.settings.credentials_blurb(), w, UI, BODY) }
+        news(mut v, s.settings.news, w)
+        candidates(s, mut v, w)
+        credentials(s, mut v, helm.settings.CLOUDFLARE, w)
+        v.row("gateway-toggle", ui.Box {}) { mut v => button(mut v, "toggle", s.settings.gateway_toggle(), Button { kind: .Ghost }, .Settings(.ShowGateway(!s.settings.show_gateway))) }
+        if s.settings.show_gateway { credentials(s, mut v, helm.settings.GATEWAY, w) }
+    }
+}
+
+/// A card with less air, for a list.
+fn mcp_card(mut v: ui.View<helm.Msg>, w: f32, body: |mut ui.View<helm.Msg>, f32| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(ink(v, RAISED)), border: .Some(ink(v, EDGE)), border_w: 1.0, radius: 10.0 })
+    v.col("card", ui.Box { w: .Fixed(w), gap: 4.0, style: st, pad: ui.Insets.xy(16.0, 10.0) }) { mut v => body(mut v, w - 32.0) }
+}
+
+/// A control with its name before it.
+fn labelled(mut v: ui.View<helm.Msg>, key: str, name: str, control: |mut ui.View<helm.Msg>| -> ()) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(16.0), gap: 8.0, align: .Center }) { mut v =>
+        let _ = tag(mut v, "name", name, 300.0, SMALL, MUTED)
+        control(mut v)
+    }
+}
+
+fn projects_root(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let saving = s.settings.saving == .Some("projects-root")
+    boxed(mut v, "root", w, 10.0, EDGE) { mut v, w =>
+        paragraph(mut v, "title", "Projects root", w, PROSE_MEDIUM, STRONG)
+        paragraph(mut v, "blurb", helm.settings.ROOT_BLURB, w, SMALL, BODY)
+        paragraph(mut v, "in-use", s.settings.root_in_use(), w, SMALL, BODY)
+        input(mut v, "field", "Projects root", "~/Code", s.settings.root, w, !s.connected(), .Settings(.SaveRoot), |move t| .Settings(.Root(move t)))
+        ending(mut v, "end") { mut v => button(mut v, "save", if saving { "Saving…" } else { "Save" }, Button { kind: .Submit, disabled: s.settings.saving.is_some() || !s.connected() }, .Settings(.SaveRoot)) }
+    }
+}
+
+fn updates(s: helm.App, mut v: ui.View<helm.Msg>, u: helm.settings.Updates, w: f32) {
+    if !u.managed { paragraph(mut v, "line", u.line, w, SMALL, BODY); return }
+    let on = s.settings.update is .Some(x) && x.enabled
+    labelled(mut v, "auto", "Update automatically") { mut v => mini_switch(mut v, "switch", "Update automatically", on, !s.connected(), .Settings(.AutoUpdate(!on))) }
+    paragraph(mut v, "blurb", u.blurb, w, SMALL, BODY)
+    v.row("status", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        paragraph(mut v, "line", u.line, w - 100.0, SMALL, if u.failed { DANGER } else { BODY })
+        v.space()
+        button(mut v, "check", "Check now", Button { kind: .Outline, disabled: u.checking || !s.connected() }, .Settings(.CheckUpdate))
+    }
+}
+
+fn notifications(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let all = s.notifier.is_on(helm.notify.ALL)
+    let (entry, name, about) = helm.settings.NOTIFICATIONS
+    tick(mut v, "all", name, about, w, all, false, .Settings(.Notification(entry.clone())))
+    if !s.notifier.can_post { paragraph(mut v, "unavailable", helm.settings.NO_BANNERS, w, SMALL, BODY) }
+    v.col("kinds", ui.Box { gap: 8.0, pad: ui.Insets { left: 24.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        for k in helm.notify.KINDS { tick(mut v, k.key(), k.label(), k.blurb(), w - 24.0, s.notifier.enabled(k), !all, .Settings(.Notification(k.key()))) }
+    }
+    let (entry, name, about) = helm.settings.VISITORS
+    tick(mut v, "visitors", name, about, w, s.notifier.is_on(helm.notify.VISITORS), false, .Settings(.Notification(entry.clone())))
+}
+
+fn helper_models(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let (question, activity) = (helm.dropdown.side(s, .Question), helm.dropdown.side(s, .Activity))
+    paragraph(mut v, "blurb", helm.settings_models.BLURB, w, UI, BODY)
+    paragraph(mut v, "questions", "UI questions", w, SMALL_MEDIUM, FAINT)
+    model_picker(s, mut v, "question", .Helper(.Question), "Model for the app's Ask mode", "Choose a model", w)
+    side_status(mut v, "question-status", question, w)
+    dropdown(s, mut v, "thinking", .Helper(.Thinking), "Thinking", 180.0, !s.connected())
+    let m = activity ?? helm.protocol.SideModelStatus { status: "off" }
+    let on = m.status != "off"
+    tick(mut v, "activity", "Activity summaries", helm.settings_models.ACTIVITY_BLURB, w, on, !s.connected() || activity.is_none(), .Settings(.Helper { which: .Activity, value: helm.settings_models.activity_switched(m) }))
+    if on { model_picker(s, mut v, "activity-model", .Helper(.Activity), "Model for activity summaries", "Choose a model", w) }
+    side_status(mut v, "activity-status", activity, w)
+}
+
+fn side_status(mut v: ui.View<helm.Msg>, key: str, m: Option<helm.protocol.SideModelStatus>, w: f32) {
+    if m is .Some(x) { let (words, ok) = helm.settings_models.status_text(x); paragraph(mut v, key, words, w, SMALL, if ok { FAINT } else { WARN }) }
+}
+
+/// The classifier candidates, and Test with its answer.
+fn candidates(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    let notices = s.session.host.notices
+    part(mut v, "candidates", helm.settings.CANDIDATES_TITLE, w, 8.0) { mut v =>
+        if s.settings.result is .Some(r) {
+            for i in 0..r.classifiers.len() {
+                let (words, ok) = helm.settings.candidate_text(r.classifiers[i])
+                v.row_ix(i, ui.Box { h: .Fixed(12.0), gap: 8.0, align: .Center }) { mut v =>
+                    dot(mut v, "dot", if ok { GOOD } else { WARN })
+                    let model = tag(mut v, "model", r.classifiers[i].model, w * 0.6, CODE_SMALL_MEDIUM, TEXT)
+                    short(mut v, "words", words, w - model - 23.0, SMALL, BODY)
+                }
+            }
+        }
+        let testing = s.settings.testing(notices)
+        v.row("test", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            paragraph(mut v, "blurb", helm.settings.TEST_BLURB, w - 80.0, SMALL, FAINT)
+            v.space()
+            button(mut v, "go", if testing { "Testing…" } else { "Test" }, Button { kind: .Outline, disabled: testing || !s.connected() }, .Settings(.Test))
+        }
+        if !s.settings.test_error.is_empty() { paragraph(mut v, "error", s.settings.test_error, w, SMALL, DANGER) }
+        if s.settings.test_answer(notices) is .Some(answer) {
+            v.row("answer", ui.Box { style: v.style(ui.Style { bg: .Some(ink(v, RAISED)), radius: 6.0 }), pad: ui.Insets.xy(10.0, 8.0) }) { mut v => paragraph(mut v, "t", answer, w - 20.0, CODE_SMALL_MEDIUM, BODY) }
+        }
+    }
+}
+
+fn credentials(s: helm.App, mut v: ui.View<helm.Msg>, g: helm.settings.Group, w: f32) {
+    let saving = s.settings.saving == .Some(g.key.clone())
+    let busy = s.settings.saving.is_some()
+    boxed(mut v, "group-${g.key}", w, 10.0, EDGE) { mut v, w =>
+        paragraph(mut v, "title", g.title, w, PROSE_MEDIUM, STRONG)
+        paragraph(mut v, "blurb", g.blurb, w, SMALL, BODY)
+        for field in g.fields {
+            let f = s.settings.field(field)
+            v.col(field, ui.Box { gap: 6.0 }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
+                    let name = tag(mut v, "name", f.title, w * 0.5, UI_MEDIUM, TEXT)
+                    short(mut v, "state", f.state, w - name - 80.0, SMALL, if f.ok { GOOD } else { FAINT })
+                    v.space()
+                    if f.clears { button(mut v, "clear", "Clear", Button { kind: .Ghost, disabled: busy }, .Settings(.ClearField(field.clone()))) }
+                }
+                let off = !s.connected() || !f.editable
+                if f.secret { secret(s, mut v, "input", .Credential(field.clone()), f.title, f.hint, w, off) }
+                else { input(mut v, "input", f.title, f.hint, s.settings.typed.lookup(field) ?? "", w, off, .Settings(.SaveGroup(g.key.clone())), |move text| .Settings(.Type { field: field.clone(), text })) }
+            }
+        }
+        ending(mut v, "end") { mut v => button(mut v, "save", if saving { "Saving…" } else { "Save" }, Button { kind: .Submit, disabled: busy || !s.connected() || !s.settings.has_typed(g) }, .Settings(.SaveGroup(g.key.clone()))) }
+    }
+}

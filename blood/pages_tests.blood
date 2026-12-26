@@ -1,0 +1,246 @@
+/// The pages of the main pane driven as a person would: press, type, pick. No window or GPU behind them.
+namespace helm.pages_tests
+
+struct State { app: helm.App }
+
+impl ui.App<helm.Msg> for State {
+    fn draw(s: State, mut v: ui.View<helm.Msg>) { helm.view.window(s.app, mut v) }
+    fn on(mut s: State, msg: helm.Msg, mut _cmds: ui.Cmds<helm.Msg>) { helm.update(mut s.app, msg.clone(), s.app.now) }
+}
+
+struct Rig { s: State, w: ui.Scene<helm.Msg>, sh: ui.FakeShell }
+
+fn open(page: str) -> Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let app = helm.sample_settings.open(page, helm.fixtures.path("blood/sample"))?
+    // Tall enough for a whole page, so that all of it is drawn.
+    let rig = Rig { s: State { app }, w: ui.Scene.open<helm.Msg>(4096, 1440.0, 4000.0), sh: ui.FakeShell {} }
+    rig.w.prefer(.Instant)
+    rig.draw()
+    rig
+}
+
+fn Rig.draw(mut r: Rig) { let _ = r.w.step(r.s, mut r.sh, ui.OutlineText {}) }
+
+fn Rig.send(mut r: Rig, ev: ui.Input) {
+    r.w.input(mut r.s, ev)
+    r.draw()
+}
+
+/// A thing on the page, by its path in the page's body; a number is a place in a list.
+fn on_page(path: str) -> ui.Id {
+    let id = ui.key("window")
+    for word in "page/main/card/page/middle/body/$path".split("/") {
+        // A model's own "/" is written ":".
+        let part = std.text.replace(word, ":", "/")
+        let place: Option<u64> = try std.num.parse_u64(part)
+        id = if place is .Some(i) { id.index(i) } else { id.child(part) }
+    }
+    id
+}
+
+fn Rig.press(mut r: Rig, path: str) { r.send(.Activate { id: on_page("$path/action") }) }
+
+/// Picks row `i` of the open dropdown.
+fn Rig.pick(mut r: Rig, i: u64) { r.send(.Activate { id: helm.view.popup_id("dropdown").child("rows").index(i).child("action") }) }
+
+fn Rig.type_in(mut r: Rig, path: str, text: str) {
+    r.send(.Focus { id: on_page(path) })
+    r.send(.Commit { text: text.clone() })
+}
+
+/// The last call to helmd: "method params".
+fn Rig.asked(r: Rig) -> str {
+    let n = r.s.app.calls.len()
+    if n == 0 { "" } else { "${r.s.app.calls[n - 1].request.method} ${r.s.app.calls[n - 1].request.params}" }
+}
+
+test "every page draws, in both themes" {
+    provide { std.sys.Host } {
+        for page in helm.sample_settings.PAGES {
+            let r = open(page)?
+            r.s.app.light = true
+            r.draw()
+            assert r.w.rect_of(ui.key("window").child("page").child("main")) is .Some(at) && at.h == 4000.0
+        }
+    }
+}
+
+test "Settings: the projects root, the avatars, and a sound's switch" {
+    provide { std.sys.Host } {
+        let r = open("settings")?
+        r.type_in("projects/root/field/field", "~/Work")
+        r.press("projects/root/end/save")
+        assert r.asked() == "settings.setProjectsRoot {\"root\":\"~/Work\"}"
+        r.press("appearance/row/avatars")
+        assert r.s.app.dropdown is .Some(o) && o.which == .Avatars
+        r.pick(1)
+        assert r.asked() == "settings.setApp {\"avatars\":\"letters\"}" && r.s.app.dropdown is .None
+        r.press("sound/effects/switch")
+        assert !r.s.app.sounds.enabled && r.asked() == "settings.setApp {\"sounds\":\"off\"}"
+    }
+}
+
+test "Settings: a secret is typed as dots and saved with its group" {
+    provide { std.sys.Host } {
+        let r = open("settings")?
+        r.type_in("group-cloudflare/cloudflareApiKey/input", "k3y")
+        assert r.s.app.settings.typed.lookup("cloudflareApiKey") == .Some("k3y")
+        r.send(.Key { key: .Enter })
+        assert r.asked().contains("k3y") && r.s.app.settings.saving.is_some()
+    }
+}
+
+test "Settings: an MCP server off for everyone, and the list filtered" {
+    provide { std.sys.Host } {
+        let r = open("settings-mcp")?
+        r.press("mcp/card/servers/rows/projects/switch")
+        assert r.asked() == "settings.mcp {\"disable\":[\"projects\"]}"
+        r.press("mcp/card/servers/rows/linear/inherit")
+        assert r.asked() == "settings.mcp {\"inherit\":[\"linear\"]}"
+        r.press("mcp/card/servers/head/reset")
+        assert r.asked() == "settings.mcp {\"reset\":true}"
+    }
+}
+
+test "Settings: Restore brings an archived agent back" {
+    provide { std.sys.Host } {
+        let r = open("settings-archived")?
+        r.press("archived/old-shop/restore")
+        assert r.asked() == "agent.unarchive {\"agentId\":\"old-shop\"}"
+        // Once: it is on its way.
+        let n = r.s.app.calls.len()
+        r.press("archived/old-shop/restore")
+        assert r.s.app.calls.len() == n
+    }
+}
+
+test "Profiles: a key is added, a login started, and a machine ticked" {
+    provide { std.sys.Host } {
+        let r = open("profiles-empty")?
+        r.press("profiles/profile-personal/credentials/options/0/add0")
+        assert r.s.app.effects.any({ e => e is .Login { profile: "personal", provider: "anthropic", .. } })
+        let r = open("profiles")?
+        r.type_in("profiles/profile-work/credentials/cred-anthropic/key-form/key", "sk-1")
+        r.press("profiles/profile-work/credentials/cred-anthropic/key-form/end/save")
+        assert r.asked().starts_with("profile.setCredentials ") && r.asked().contains("sk-1")
+        let r = open("profiles-machines")?
+        r.press("profiles/profile-work/machines/list/retro")
+        assert r.asked().contains("\"machines\":[\"laptop\"]")
+    }
+}
+
+test "An agent's settings: its name, purpose, models and archive" {
+    provide { std.sys.Host } {
+        let r = open("agent-rename")?
+        r.press("names/alias/rename")
+        assert r.asked() == "agent.rename {\"agentId\":\"board\",\"name\":\"Pinboard\",\"alias\":\"pin\"}"
+        r.type_in("purpose/field", "!")
+        r.send(.Key { key: .Enter, mods: ui.Mods { cmd: true } })
+        assert r.asked().starts_with("agent.update {\"agentId\":\"board\",\"patch\":{\"purpose\":")
+        r.press("threads/kinds/trivial/picks/model/pick")
+        // The first is the unavailable one it has.
+        r.pick(1)
+        assert r.asked().contains("\"threadModels\":{\"trivial\":")
+        r.press("threads/kinds/coding/picks/thinking")
+        assert r.s.app.dropdown is .Some(_)
+        r.send(.Key { key: .Escape })
+        assert r.s.app.dropdown is .None && r.s.app.view == .AgentSettings("board")
+        r.press("archive/row/ask")
+        let foot = helm.view.dialog_id("archive").child("feet")
+        r.send(.Activate { id: foot.child("cancel").child("action") })
+        assert r.s.app.archive.confirm is .None
+        r.press("archive/row/ask")
+        r.send(.Activate { id: helm.view.dialog_id("archive").child("feet").child("archive").child("action") })
+        assert r.asked() == "agent.archive {\"agentId\":\"board\"}"
+    }
+}
+
+test "Costs: sorted by a heading, narrowed to a profile, a row opens its thread" {
+    provide { std.sys.Host } {
+        let r = open("costs")?
+        r.press("agents/table/head/agent")
+        assert r.s.app.costs.agents == helm.costs.Sort { column: "agent", descending: false }
+        r.press("agents/table/head/agent")
+        assert r.s.app.costs.agents.descending
+        r.press("threads/table/docs-4")
+        assert r.s.app.thread is .Some(t) && t.id == "docs-4"
+        r.press("top/profile")
+        assert r.s.app.dropdown is .Some(o) && o.which == .Costs
+        r.pick(2)
+        assert r.s.app.costs.profile == .Some("work") && r.asked().contains("\"profileId\":\"work\"")
+        r = open("costs")?
+        r.press("agents/table/docs")
+        assert r.s.app.view == .Agent("docs")
+    }
+}
+
+test "Characters: a trait is tried, saved, and Escape goes back" {
+    provide { std.sys.Host } {
+        let r = open("characters")?
+        r.press("creator/right/traits/0/hat/pick")
+        r.pick(1)
+        let hat = r.s.app.characters.traits.hat.clone()
+        assert hat == helm.avatar.sprite.HATS[1]
+        r.press("creator/right/buttons/save")
+        assert r.asked().starts_with("agent.avatar.set {\"agentId\":\"board\"") && r.asked().contains("\"hat\":\"$hat\"")
+        r.press("gallery/Seeds/cells/0/seed-3")
+        assert r.s.app.characters.seed == 3
+        r.press("head/agent")
+        r.pick(1)
+        assert r.s.app.view == .Characters("docs")
+        r.send(.Activate { id: on_page("head/back/action") })
+        assert r.s.app.view == .Dispatch
+    }
+}
+
+test "Sounds: one is turned off, made louder with the arrows, and heard" {
+    provide { std.sys.Host } {
+        let r = open("sounds")?
+        r.press("events/sent/head/on")
+        assert r.s.app.sounds.map.lookup("sent") is .Some(c) && c.enabled == .Some(false)
+        r.send(.Focus { id: on_page("events/reply/head/controls/volume") })
+        r.send(.Key { key: .Right })
+        assert r.s.app.sounds.map.lookup("reply") is .Some(c) && c.volume is .Some(at) && helm.text.fixed(at, 2) == "0.65"
+        r.press("events/reply/head/controls/sound")
+        r.pick(0)
+        assert r.s.app.sounds.map.lookup("reply") is .Some(c) && c.sound == .Some("none")
+        r.press("top/reset")
+        assert r.s.app.sounds.map.is_empty()
+    }
+}
+
+test "Thread models: an agent's and the defaults, capped, removed and reset" {
+    provide { std.sys.Host } {
+        let r = open("agent-settings")?
+        r.press("threads/kinds/allowed/openrouter:glm-5/max")
+        r.pick(0)
+        assert r.asked().contains("\"threadAllowedAdd\":[{") && r.asked().contains("cheap bulk edits")
+        r.press("threads/kinds/allowed/openrouter:glm-5/slot/remove")
+        assert r.asked().contains("\"threadAllowedRemove\":[{\"provider\":\"openrouter\",\"id\":\"glm-5\"}]")
+        r.press("threads/kinds/allowed/head/reset")
+        assert r.asked().contains("\"threadAllowed\":null")
+        let r = open("settings")?
+        r.press("threads/kinds/coding/picks/thinking")
+        r.pick(0)
+        assert r.asked() == "settings.setModels {\"threadThinking\":{\"coding\":\"off\"}}"
+    }
+}
+
+test "a dropdown opens with the arrows, moves, and Return picks" {
+    provide { std.sys.Host } {
+        let r = open("settings")?
+        r.send(.Focus { id: on_page("sound/row/volume/action") })
+        r.send(.Key { key: .Down })
+        assert r.s.app.dropdown is .Some(o) && o.which == .Volume && o.popup.hi == 1
+        r.send(.Key { key: .Down })
+        r.send(.Key { key: .Enter })
+        assert r.s.app.dropdown is .None && r.asked() == "settings.setApp {\"soundVolume\":\"high\"}"
+    }
+}
+
+test "the usage card says each window" {
+    provide { std.sys.Host } {
+        let r = open("usage-card")?
+        assert r.w.rect_of(ui.key("window").child("usage-over").child("box").child("usage-card")) is .Some(at) && at.w == 272.0
+    }
+}

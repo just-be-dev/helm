@@ -1,0 +1,214 @@
+/// What the pages of the main pane are made of (Settings, an agent's settings, Costs, Characters): the
+/// pane with its title, one scrolled column in its middle, sections, cards, rows and dropdowns. Widths
+/// are handed down in points, because text is cut and wrapped by them.
+namespace helm.view
+
+/// The page of `s.view`, in the main pane, `w` wide.
+pub fn pane(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    match s.view {
+        .Settings => if s.sounds_page.open { sounds(s, mut v, w) } else { settings(s, mut v, w) }
+        .AgentSettings(id) => agent_settings(s, mut v, id, w)
+        .Costs => costs(s, mut v, w)
+        .Characters(id) => characters(s, mut v, id, w)
+        .Dispatch | .Agent(_) => {}
+    }
+}
+
+/// A page: a scrolled column at most `most` points wide, under the window's toolbar. `body` gets the width inside.
+fn page(mut v: ui.View<helm.Msg>, w: f32, most: f32, gap: f32, body: |mut ui.View<helm.Msg>, f32| -> ()) {
+    let wide = std.num.min(w - 2.0, most)
+    v.scroll("page", ui.Box { h: .Fill }) { mut v =>
+        v.row("middle", ui.Box { justify: .Center }) { mut v =>
+            v.col("body", ui.Box { w: .Fixed(wide), gap, pad: ui.Insets { left: 28.0, right: 28.0, top: 18.0, bottom: 28.0 } }) { mut v => body(mut v, wide - 56.0) }
+        }
+    }
+}
+
+/// Text that wraps in `w` points. Blood UI's own wrapping takes the face's line height, so each line is drawn by itself.
+pub fn paragraph<M>(mut v: ui.View<M>, key: str, s: str, w: f32, t: Type, role: Ink) {
+    let rows = rows_of(mut v, s, w, t.font())
+    if rows.len() == 1 { v.text_box(key, s, .Fixed(w), .Fixed(t.lh), txt(mut v, t, role)); return }
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(rows.len().to_f32() * t.lh) }) { mut v =>
+        v.describe(0, s)
+        for i in 0..rows.len() {
+            let at = ui.Rect.new(0.0, i.to_f32() * t.lh, w + 2.0, t.lh)
+            let _ = v.paint_text(s[rows[i].from..rows[i].to], ui.PaintText { at, color: ink(v, role), font: t.font() })
+        }
+    }
+}
+
+/// One line cut to `w`, in a box as high as its type says: `line` takes the face's own, a little more.
+fn short<M>(mut v: ui.View<M>, key: str, s: str, w: f32, t: Type, role: Ink) { v.text_box(key, fit(mut v, s, w, t.font()), .Fixed(w), .Fixed(t.lh), txt(mut v, t, role)) }
+
+/// A part of the page under a title.
+fn page_section(mut v: ui.View<helm.Msg>, key: str, title: str, w: f32, gap: f32, body: |mut ui.View<helm.Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed(w), gap }) { mut v =>
+        paragraph(mut v, "title", title, w, PROSE_MEDIUM, STRONG)
+        v.describe_heading()
+        body(mut v)
+    }
+}
+
+/// A smaller part under a faint name.
+fn part(mut v: ui.View<helm.Msg>, key: str, name: str, w: f32, gap: f32, body: |mut ui.View<helm.Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed(w), gap }) { mut v =>
+        paragraph(mut v, "name", name, w, SMALL_MEDIUM, FAINT)
+        body(mut v)
+    }
+}
+
+/// A raised box; `body` gets the width inside.
+fn boxed(mut v: ui.View<helm.Msg>, key: str, w: f32, gap: f32, edge: Ink, body: |mut ui.View<helm.Msg>, f32| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(ink(v, RAISED)), border: .Some(ink(v, edge)), border_w: 1.0, radius: 10.0 })
+    v.col(key, ui.Box { w: .Fixed(w), gap, style: st, pad: ui.Insets.xy(16.0, 14.0) }) { mut v => body(mut v, w - 32.0) }
+}
+
+/// Buttons and such at the end of a line.
+fn ending(mut v: ui.View<helm.Msg>, key: str, body: |mut ui.View<helm.Msg>| -> ()) { v.row(key, ui.Box { gap: 8.0, align: .Center, justify: .End }) { mut v => body(mut v) } }
+
+/// A page's news: why a change failed, else what was saved.
+fn news(mut v: ui.View<helm.Msg>, n: helm.call.News, w: f32) {
+    if !n.error.is_empty() { paragraph(mut v, "error", n.error, w, SMALL, DANGER) } else if !n.saved.is_empty() { paragraph(mut v, "saved", n.saved, w, SMALL, GOOD) }
+}
+
+/// A name and a value: "epoch  4".
+fn fact(mut v: ui.View<helm.Msg>, name: str, value: str, w: f32) {
+    v.row(name, ui.Box { gap: 8.0 }) { mut v =>
+        paragraph(mut v, "name", name, 64.0, SMALL, FAINT)
+        paragraph(mut v, "value", value, w - 72.0, CODE_SMALL_MEDIUM, BODY)
+    }
+}
+
+/// How wide a button with this label is.
+fn label_width<M>(mut v: ui.View<M>, label: str, size: ButtonSize) -> f32 {
+    let m = metrics(size, false)
+    std.f32.ceil(letters(mut v, label, m.ty.font())) + 1.0 + m.pad * 2.0
+}
+
+/// Things of these widths side by side, on as many lines as they take in `w`. `draw` is called for each in order.
+fn spread<M>(mut v: ui.View<M>, key: str, w: f32, gap: f32, line_gap: f32, widths: Vec<f32>, draw: |mut ui.View<M>, u64| -> ()) {
+    let lines: Vec<(u64, u64)> = []
+    let (from, x): (u64, f32) = (0, 0.0)
+    for i in 0..widths.len() {
+        if i > from && x + widths[i] > w { lines.push((from, i)); from = i; x = 0.0 }
+        x += widths[i] + gap
+    }
+    if from < widths.len() { lines.push((from, widths.len())) }
+    v.col(key, ui.Box { w: .Fixed(w), gap: line_gap }) { mut v =>
+        for n in 0..lines.len() {
+            // The items keep their own names, whichever line they are on.
+            v.row_ix(n, ui.Box { gap, align: .Center }) { mut v => for i in lines[n].0..lines[n].1 { draw(mut v, i) } }
+        }
+    }
+}
+
+/// A field with nothing to say to Return. `label` is its name for VoiceOver.
+fn input(mut v: ui.View<helm.Msg>, key: str, label: str, hint: str, value: str, w: f32, disabled: bool, submit: helm.Msg, send: |move str| -> helm.Msg) {
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(28.0), style: v.style(ui.Style { opacity: if disabled { 0.5 } else { 1.0 } }) }) { mut v =>
+        if disabled {
+            let st = v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, PANEL)), border: .Some(ink(v, FIELD_EDGE)), border_w: 1.0 })
+            v.row("field", ui.Box { h: .Fill, align: .Center, style: st, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                v.describe(ui.DISABLED, label)
+                line(mut v, "value", if value.is_empty() { hint } else { value }, w - 16.0, UI, if value.is_empty() { MUTED } else { TEXT })
+            }
+        } else {
+            let st = field_style(mut v, v.scope_id().child("field"), value.is_empty())
+            v.field("field", hint, value, ui.FieldSpec { h: .Fixed(28.0), style: st }, |move text| send(move text))
+            v.on_key(.Enter, ui.Mods {}, submit.clone())
+        }
+    }
+}
+
+/// One of the pages' text areas and password fields (`helm.typing`).
+fn typed(s: helm.App, mut v: ui.View<helm.Msg>, key: str, place: helm.typing.Place, look: AreaLook) {
+    text_area(mut v, key, helm.typing.area(s, place), look, |move m| .Typing { place: place.clone(), msg: move m })
+}
+
+fn secret(s: helm.App, mut v: ui.View<helm.Msg>, key: str, place: helm.typing.Place, label: str, hint: str, w: f32, disabled: bool) {
+    typed(s, mut v, key, place, AreaLook { label: label.clone(), hint: hint.clone(), w, max: 1, pad: 5.25, side: 2.75, send: .Return, secret: true, disabled })
+}
+
+/// A checkbox whose words wrap in `w`: its label and, under it, what it does. The whole row is the control.
+fn tick(mut v: ui.View<helm.Msg>, key: str, label: str, about: str, w: f32, on: bool, disabled: bool, move msg: helm.Msg) {
+    v.stack(key, ui.Box { w: .Fixed(w), style: v.style(ui.Style { opacity: if disabled { 0.5 } else { 1.0 } }) }) { mut v =>
+        let id = v.scope_id().child("action")
+        if disabled {
+            v.rect("action", ui.Box { h: .Fill })
+            v.describe(ui.DISABLED | (if on { ui.CHECKED } else { 0 }), label)
+        } else {
+            v.button_box("action", label, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, REGULAR), pad: ui.Insets.zero(), bg: .Some(ui.Color.clear()) }), move msg)
+            v.describe_switch(on)
+        }
+        v.row("face", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            v.decorative()
+            let st = v.style(ui.Style { radius: 4.0, bg: .Some(if on { ink(v, BAND) } else { ui.Color.clear() }), border: .Some(ink(v, BOX_EDGE)), border_w: 1.0, focus_for: id })
+            v.row("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: st }) { mut v => if on { glyph(mut v, "mark", .Check, 12.0, TEXT) } }
+            v.col("words", ui.Box {}) { mut v =>
+                paragraph(mut v, "label", label, w - 28.0, Type { lh: 24.0, ..UI }, BODY)
+                if !about.is_empty() { paragraph(mut v, "about", about, w - 28.0, Type { lh: 15.6, ..XSMALL }, BODY) }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- dropdowns
+
+/// One of `helm.dropdown`, closed. `label` is its name for VoiceOver.
+fn dropdown(s: helm.App, mut v: ui.View<helm.Msg>, key: str, which: helm.dropdown.Which, label: str, w: f32, disabled: bool) {
+    dropdown_of(s, mut v, key, which, label, helm.dropdown.picked(s, which), "", w, disabled, false)
+}
+
+fn dropdown_of(s: helm.App, mut v: ui.View<helm.Msg>, key: str, which: helm.dropdown.Which, label: str, current: str, hint: str, w: f32, disabled: bool, bad: bool) {
+    let open = s.dropdown is .Some(o) && o.which == which
+    select_marked(mut v, key, label, current, hint, w, open, disabled, bad, |at| .Dropdown(.Open { which: which.clone(), at }))
+}
+
+/// A dropdown of models, with the whole "provider/id" under it, and what is wrong with it.
+fn model_picker(s: helm.App, mut v: ui.View<helm.Msg>, key: str, which: helm.dropdown.Which, label: str, hint: str, w: f32) {
+    let f = helm.model_picker.field(helm.dropdown.models(s, which), helm.dropdown.model(s, which), hint)
+    v.col(key, ui.Box { w: .Fixed(w), gap: 4.0 }) { mut v =>
+        dropdown_of(s, mut v, "pick", which, label, f.current, f.placeholder, w, !s.connected(), !f.warning.is_empty())
+        if !f.caption.is_empty() { short(mut v, "caption", f.caption, w, SMALL, FAINT) }
+        if !f.warning.is_empty() { paragraph(mut v, "warning", f.warning, w, SMALL, WARN) }
+        if !f.error.is_empty() { paragraph(mut v, "error", f.error, w, SMALL, DANGER) }
+    }
+}
+
+/// The open dropdown.
+fn dropdown_list(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let .Some(open) = s.dropdown else { return }
+    let items: Vec<Item> = []
+    let wide: f32 = 160.0
+    for c in helm.dropdown.choices(s, open.which) {
+        let detail = if c.detail.is_empty() { 0.0 } else { letters(mut v, c.detail, SMALL.font()) + 16.0 }
+        wide = std.num.max(wide, std.f32.ceil(letters(mut v, c.label, UI.font()) + detail) + 52.0)
+        items.push(Item { label: c.label.clone(), detail: c.detail.clone(), checked: c.picked, group: c.group.clone() })
+    }
+    let of_models = open.which is .Model | .Add(_) | .KindModel { .. } | .Helper(.Question) | .Helper(.Activity)
+    let w = if of_models { 440.0 } else { std.num.clamp(wide, std.num.min(open.popup.at.w, 368.0), 368.0) }
+    select_list(mut v, "dropdown", open.popup, items, w, "", |move m| .Dropdown(.Popup(move m)))
+}
+
+// ---------------------------------------------------------------- small things
+
+/// A word to press, like "Reset".
+fn word(mut v: ui.View<helm.Msg>, key: str, label: str, about: str, move msg: helm.Msg) {
+    v.stack(key, ui.Box { w: .Hug, h: .Fixed(14.0) }) { mut v =>
+        v.button_box("action", label, .Fill, .Fill, v.style(ghost(v, ui.Style { font: ui.Font.sized(0.0, REGULAR), pad: ui.Insets.zero(), radius: 4.0 })), move msg)
+        v.row("face", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+            v.decorative()
+            let _ = tag(mut v, "t", label, 200.0, SMALL, ACCENT)
+        }
+        help(mut v, about, .BelowEnd)
+    }
+}
+
+/// Something with help once the pointer rests on it. The help is about it, so VoiceOver reads it too.
+fn helped<M>(mut v: ui.View<M>, key: str, about: str, body: |mut ui.View<M>| -> ()) {
+    v.stack(key, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+        v.rect("action", ui.Box { h: .Fill })
+        v.describe(0, about)
+        body(mut v)
+        help(mut v, about, .Below)
+    }
+}

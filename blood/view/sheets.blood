@@ -8,7 +8,7 @@ fn sheets(s: helm.App, mut v: ui.View<helm.Msg>) {
     let asked = s.session.host.dialogs.filter { d => d.method != "select" }
     if asked.get_cloned(0) is .Some(d) { question(s, mut v, d); return }
     if s.cancel_plan is .Some(c) { cancel_plan(s, mut v, c); return }
-    if s.archive.confirm is .Some(c) { archive(s, mut v, c); return }
+    if s.archive.confirm.is_some() { archive_dialog(s, mut v); return }
     if s.need is .Some(p) && !p.quiet { need(s, mut v, p); return }
     if s.tasks.sheet is .Some(place) { task(s, mut v, place) }
 }
@@ -216,18 +216,6 @@ fn cancel_plan(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.decide.CancelPlan)
             v.space()
             button(mut v, "keep", "Keep plan", Button { disabled: c.sending, ..QUIET }, .CancelPlan(.Close))
             button(mut v, "cancel", if c.sending { "Cancelling…" } else { "Cancel plan" }, Button { kind: .Danger, disabled: c.sending || !s.connected() }, .CancelPlan(.Send))
-        }
-    }
-}
-
-fn archive(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.archive.Confirm) {
-    dialog(mut v, "archive", "Archive ${c.name}?", helm.archive.consequences(c.name), 440.0, .Archive(.Close)) { mut v =>
-        v.key(.Enter, ui.Mods { cmd: true }, .Archive(.Confirm))
-        if c.error is .Some(why) { small(mut v, "error", why, DANGER) }
-        actions(mut v) { mut v =>
-            v.space()
-            button(mut v, "cancel", "Cancel", Button { disabled: c.sending, ..QUIET }, .Archive(.Close))
-            button(mut v, "archive", if c.sending { "Archiving…" } else { "Archive" }, Button { kind: .Danger, disabled: c.sending || !s.connected() }, .Archive(.Confirm))
         }
     }
 }
