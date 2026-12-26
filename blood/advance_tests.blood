@@ -1,0 +1,51 @@
+/// The tables of `advance.blood` against the font files themselves.
+namespace helm.advance_tests
+
+fn u16_at(b: Vec<u8>, at: u64) -> u64 { b[at].to_u64() * 256 + b[at + 1].to_u64() }
+fn u32_at(b: Vec<u8>, at: u64) -> u64 { u16_at(b, at) * 65536 + u16_at(b, at + 2) }
+
+fn table(b: Vec<u8>, tag: str) -> u64 {
+    for i in 0..u16_at(b, 4) {
+        let at = 12 + i * 16
+        if b[at] == tag.byte(0) && b[at + 1] == tag.byte(1) && b[at + 2] == tag.byte(2) && b[at + 3] == tag.byte(3) { return u32_at(b, at + 8) }
+    }
+    0
+}
+
+/// The glyph of an ASCII character, by the `cmap`'s segments (format 4).
+fn glyph(b: Vec<u8>, c: u64) -> u64 {
+    let cmap = table(b, "cmap")
+    for i in 0..u16_at(b, cmap + 2) {
+        let s = cmap + u32_at(b, cmap + 8 + i * 8)
+        if u16_at(b, s) != 4 { continue }
+        let n = u16_at(b, s + 6) / 2
+        for k in 0..n {
+            let (end, start) = (u16_at(b, s + 14 + k * 2), u16_at(b, s + 16 + n * 2 + k * 2))
+            if c < start || c > end { continue }
+            let (delta, at) = (u16_at(b, s + 16 + n * 4 + k * 2), s + 16 + n * 6 + k * 2)
+            let far = u16_at(b, at)
+            return if far == 0 { (c + delta) % 65536 } else { (u16_at(b, at + far + (c - start) * 2) + delta) % 65536 }
+        }
+    }
+    0
+}
+
+test "the tables are the fonts'" {
+    provide { std.sys.Host } {
+        for (face, file) in helm.view.FONTS {
+            let b = std.sys.Fs.read("${std.sys.Env.var("HELM_ROOT") ?? ".."}/blood/$file")?
+            let (units, metrics, wide) = (u16_at(b, table(b, "head") + 18), table(b, "hmtx"), u16_at(b, table(b, "hhea") + 34))
+            for c in 32u64..127 {
+                let w = u16_at(b, metrics + std.num.min(glyph(b, c), wide - 1) * 4)
+                assert (helm.advance.of(c.to_u32(), face) - w.to_f32() / units.to_f32()).abs() < 0.001
+            }
+        }
+    }
+}
+
+test "what a font lacks has a width too, and an accent has none of its own" {
+    assert helm.advance.width("é", helm.view.REGULAR, 10.0) == helm.advance.width("e", helm.view.REGULAR, 10.0)
+    assert helm.advance.width("世", helm.view.REGULAR, 10.0) == 10.0
+    assert helm.advance.width("👩‍💻", helm.view.REGULAR, 10.0) == 12.5
+    assert helm.advance.width("→", helm.view.MONO, 10.0) == 6.0
+}

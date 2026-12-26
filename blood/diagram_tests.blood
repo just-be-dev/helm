@@ -1,0 +1,33 @@
+namespace helm.diagram_tests
+
+test "zooming keeps the point under the pointer, and the drawing over its card" {
+    let z = helm.diagram.Zoom {}.at(2.0, 50.0, -20.0, 400.0, 200.0)
+    // 50 right of the centre was 50 along the drawing; at 2x that is 100 from its centre.
+    assert z.scale == 2.0 && z.x == -50.0 && z.y == 20.0 && z.level() == 200
+    assert z.at(0.5, 0.0, 0.0, 400.0, 200.0) == helm.diagram.Zoom {}
+    assert z.at(99.0, 0.0, 0.0, 400.0, 200.0).scale == helm.diagram.MAX_SCALE
+    let far = z.pan(9999.0, 9999.0, 400.0, 200.0)
+    assert far.x == 200.0 && far.y == 100.0
+    assert z.toggle(0.0, 0.0, 400.0, 200.0) == helm.diagram.Zoom {} && helm.diagram.Zoom {}.toggle(10.0, 0.0, 400.0, 200.0).x == -10.0
+}
+
+fn event(kind: ui.InputKind, mods: ui.Mods) -> ui.InputEvent {
+    ui.InputEvent { kind: kind.clone(), x: 200.0, y: 100.0, rect: ui.Rect.new(0.0, 0.0, 400.0, 200.0), mods, time_ns: 0 }
+}
+
+test "the wheel zooms with Command, pans a zoomed diagram, and scrolls past a fitted one" {
+    let z = helm.diagram.Zoom {}
+    assert z.on(event(.Wheel { dx: 0.0, dy: 10.0, precise: true }, ui.Mods {})) is .None
+    assert z.on(event(.Wheel { dx: 0.0, dy: -50.0, precise: true }, ui.Mods { cmd: true })) is .Some(near) && near.scale > 1.5
+        && near.on(event(.Wheel { dx: 0.0, dy: 10.0, precise: true }, ui.Mods {})) is .Some(down) && down.y == -10.0
+}
+
+test "what can't be drawn says why" {
+    for (src, why) in [("", "The diagram is empty"), ("gantt\n  x", "Helm doesn't draw \"gantt\" diagrams")] { assert helm.diagram.scene(src) is .Err(w) && w == why }
+}
+
+test "a label fits its box in Helm's font" {
+    if helm.diagram.scene("flowchart LR\n  a[Hello there]") is .Ok(s) {
+        assert helm.advance.width(s.labels[0].text, helm.diagram.font_face(s.labels[0].font), s.labels[0].font.size_pt) <= s.labels[0].w
+    }
+}

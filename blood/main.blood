@@ -7,6 +7,8 @@ namespace helm
     Inspect(bool)
     Answer(str)
     Draft(str)
+    /// Something done to one of the documents: `State.docs`.
+    Text(helm.selection.Event)
     Send
     Quit
 }
@@ -18,14 +20,38 @@ pub struct State {
     open: Vec<str> = []
     inspect: bool = true
     draft: str = ""
+    docs: helm.doc.Docs = helm.doc.Docs {}
+    /// The one selection of the window's documents.
+    selection: helm.selection.Selection = helm.selection.Selection {}
+    /// Text on its way to the clipboard, which only the loop in `run` can reach.
+    copied: Option<str> = .None
     light: bool = false
-    /// Rendering to a file: draw, settle, quit.
-    snap: bool = false
 }
 
 pub fn State.new(move sample: Sample) -> State {
     let rows = project(sample.items, 0)
-    State { sample: move sample, rows: move rows }
+    let s = State { sample: move sample, rows: move rows }
+    s.read()
+    s
+}
+
+/// Makes the documents of what the feed and the thread say.
+fn State.read(mut s: State) {
+    for r in s.rows {
+        if r is .Talk(t) && !t.reply.is_empty() {
+            let (head, rest) = headline(t.reply)
+            s.docs.markdown(t.key, t.reply)
+            s.docs.put(helm.doc.Doc.plain("head ${t.key}", head))
+            s.docs.put(helm.doc.Doc.plain("rest ${t.key}", rest))
+        }
+    }
+    for e in s.sample.thread.transcript.items {
+        if e.role == "tool" {
+            if !e.diff.is_empty() { s.docs.put(helm.doc.Doc.diff("diff ${e.tool_call_id}", helm.diff_rows.body(e.diff), "", 0, 0)) }
+            if e.is_error { s.docs.put(helm.doc.Doc.plain("out ${e.tool_call_id}", e.text)) }
+        } else if !e.text.is_empty() { s.docs.markdown(e.entry_id, e.text) }
+        for c in e.tool_calls { s.docs.put(helm.doc.Doc.plain("ran ${c.id}", c.line())) }
+    }
 }
 
 pub fn State.is_open(s: State, key: str) -> bool { s.open.contains(key) }
@@ -56,6 +82,14 @@ fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             cmds.focus(ui.key("window").child("main").child("feed").child("pinned").child("composer").child("in").child("draft"))
         }
         .Draft(text) => s.draft = move text
+        .Text(e) => {
+            if e.selection is .Some(sel) { s.selection = sel.clone() }
+            match e.act {
+                .Copy(text) => s.copied = .Some(text.clone())
+                // What links, marks and diagrams do belongs to the panels that show them.
+                _ => {}
+            }
+        }
         .Send => {
             let text = s.draft.trim()
             if text.is_empty() { return }
@@ -72,7 +106,6 @@ namespace helm.view
 
 pub fn window(s: helm.State, mut v: ui.View<helm.Msg>) {
     let vp = v.vp()
-    if s.snap { v.key(.Char { ch: 113 }, ui.Mods { cmd: true }, .Quit) }
     if s.inspect { v.key(.Escape, ui.Mods {}, .Inspect(false)) }
     let side: f32 = 272.0
     let panel: f32 = if s.inspect { 420.0 } else { 8.0 }
@@ -91,25 +124,43 @@ pub fn main() -> u8 {
 
 fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
     let sample = try { std.json.decode<Sample>(std.sys.Fs.read_text("sample/helm.json")?)? } catch { _ => return 1 }
-    let sh = ui.Window.open(1440.0, 900.0, "Helm", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    let sh = open("Helm")
     if !sh.is_open() { return 2 }
-    for (face, file) in helm.view.FONTS { let _ = sh.font(face, file, 0) }
     let app = State.new(move sample)
-    app.snap = std.os.args().contains("--headless-render")
-    let w = ui.Scene.open<Msg>(1024, 1440.0, 900.0)
+    app.light = std.os.args().contains("--light")
+    let snap = std.os.args().contains("--headless-render")
     // A transcript opens at its end. A scroll box has no "keep to the end", so turn the wheel over it.
     let _ = sh.post_event(ui.engine.EV_MOVE, 0, 1240 * 16, 400 * 16)
     let _ = sh.post_event(ui.engine.EV_SCROLL, 0, 0, -20000 * 16)
-    if app.snap {
-        w.prefer(.Instant)
-        // A picture: run a few times over the same scene, quitting each time, so the last frame has settled.
-        for _n in 0..6 {
-            let _ = sh.post_event(ui.engine.EV_KEY, 1, 113, 0)
-            sh.run_app(mut w, mut app, 16)
-        }
-        let _ = sh.post_event(ui.engine.EV_KEY, 1, 113, 0)
-    }
-    sh.run_app(mut w, mut app, 16)
+    show(mut sh, mut app, snap, { mut s => Wants { copied: std.mem.take(mut s.copied), cursor: s.selection.cursor() } })
     sh.close()
     0
+}
+
+/// A window with Helm's fonts.
+pub fn open(title: str) -> ui.Window needs { ui.WindowHost } {
+    let sh = ui.Window.open(1440.0, 900.0, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if sh.is_open() { for (face, file) in helm.view.FONTS { let _ = sh.font(face, file, 0) } }
+    sh
+}
+
+/// What an app wants from its window after a message, which its `on` can't reach.
+pub struct Wants { copied: Option<str>, cursor: ui.PointerCursor }
+
+/// Runs `app` in the window until it closes, or for a picture until it has settled.
+pub fn show<A: ui.App<M>, M: std.Clone>(mut sh: ui.Window, mut app: A, snap: bool, wants: |mut A| -> Wants) needs { ui.WindowHost } {
+    let w = ui.Scene.open<M>(1024, 1440.0, 900.0)
+    if snap { w.prefer(.Instant) }
+    let ev = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let turns: u64 = 0
+    while !w.quit && !(snap && turns > 8) {
+        let kind = w.step_host(app, mut sh)
+        if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+        if !sh.poll_inputs(if snap { 1 } else { 16 }, mut into, mut w, mut app, ui.OutlineText {}) { break }
+        let want = wants(mut app)
+        if want.copied is .Some(text) { let _ = sh.clipboard_write(text) }
+        let _ = sh.set_cursor(want.cursor)
+        turns += 1
+    }
 }

@@ -1,0 +1,130 @@
+/// Text selected in one of the window's documents (`helm.doc`), and what the pointer is over in it.
+///
+/// The app owns one [Selection] for the window and puts there what a document's messages carry;
+/// a document that isn't `sel.doc` shows none. Offsets are into the document's text.
+///
+/// Drag selects by characters, after a double-click by words and after a triple-click by
+/// paragraphs; Shift extends what is there; ⌘A takes the document. It takes the place of Rune's
+/// `selectable` texts.
+namespace helm.selection
+
+/// What a drag selects by.
+@derive(Copy, Eq, Show) pub enum Grain { Char, Word, Para }
+
+@derive(Eq) pub struct Selection {
+    /// The document it is in; "" for none.
+    pub doc: str = ""
+    /// Where it began: a place, or the word or paragraph first pressed.
+    from: u64 = 0
+    to: u64 = 0
+    /// The other end.
+    head: u64 = 0
+    grain: Grain = .Char
+    /// The button is still down: what hangs from the selection waits.
+    pub dragging: bool = false
+    /// Its last line in the window when it was made, for a popover to hang from.
+    pub at: ui.Rect = ui.Rect.zero()
+    /// The document under the pointer; "" over none.
+    pub over: str = ""
+    /// The address of the link under the pointer, "" over none, and its word in the window.
+    pub link: str = ""
+    pub link_at: ui.Rect = ui.Rect.zero()
+}
+
+/// What a document asks its app for. The app puts `selection`, when there is one, where it keeps the
+/// window's, then does `act`.
+@derive(Eq) pub struct Event { pub selection: Option<Selection> = .None, pub act: Act = .None }
+
+@derive(Eq) pub enum Act {
+    None
+    /// A link was pressed: its address.
+    Open(str)
+    /// A highlight was pressed: its id.
+    Mark(str)
+    /// Text for the clipboard.
+    Copy(str)
+    /// The diagram that is block `block` was zoomed or panned.
+    Zoom { block: u64, zoom: helm.diagram.Zoom }
+}
+
+/// A range of a document shown in a colour of its own: a comment's passage, a match.
+@derive(Eq, Show) pub struct Mark { pub id: str = "", pub from: u64, pub to: u64, pub look: MarkLook = .Comment }
+
+@derive(Copy, Eq, Show) pub enum MarkLook {
+    Comment, CurrentComment
+    /// A comment that was sent.
+    Sent
+    Match, CurrentMatch
+}
+
+/// Its ends, in order.
+pub fn Selection.range(s: Selection) -> (u64, u64) { (std.num.min(s.from, s.head), std.num.max(s.to, s.head)) }
+
+/// The part of document `doc` that is selected, if any of it is.
+pub fn Selection.within(s: Selection, doc: str) -> Option<(u64, u64)> {
+    let (from, to) = s.range()
+    if s.doc == doc && from < to { .Some((from, to)) } else { .None }
+}
+
+pub fn Selection.is_empty(s: Selection) -> bool { s.within(s.doc).is_none() }
+
+/// A press at `at` of `d`, the `clicks`th in a row.
+pub fn Selection.press(s: Selection, d: helm.doc.Doc, at: u64, clicks: u64, shift: bool) -> Selection {
+    if shift && s.doc == d.id { return Selection { dragging: true, ..s.clone() }.drag(d, at) }
+    // A fourth press starts over.
+    let grain: Grain = match clicks % 3 { 1 => .Char, 2 => .Word, _ => .Para }
+    let (from, to) = around(d, at, grain)
+    Selection { doc: d.id.clone(), from, to, head: to, grain, dragging: true, ..s.none() }
+}
+
+/// The pointer at `at` with the button down.
+pub fn Selection.drag(s: Selection, d: helm.doc.Doc, at: u64) -> Selection {
+    let (from, to) = around(d, at, s.grain)
+    Selection { head: if from < s.from { from } else { to }, ..s.clone() }
+}
+
+pub fn Selection.release(s: Selection) -> Selection { Selection { dragging: false, ..s.clone() } }
+
+pub fn Selection.all(s: Selection, d: helm.doc.Doc) -> Selection {
+    Selection { doc: d.id.clone(), from: 0, to: 0, head: d.text.len(), ..s.none() }
+}
+
+/// Nothing selected; what the pointer is over stays.
+pub fn Selection.none(s: Selection) -> Selection { Selection { over: s.over.clone(), link: s.link.clone(), link_at: s.link_at } }
+
+/// The pointer's shape. Blood UI has one per window, which the app sets.
+pub fn Selection.cursor(s: Selection) -> ui.PointerCursor { if !s.link.is_empty() && !s.dragging { .Pointer } else if !s.over.is_empty() { .Text } else { .Default } }
+
+/// The place, word or paragraph at `at`.
+priv fn around(d: helm.doc.Doc, at: u64, grain: Grain) -> (u64, u64) {
+    if grain == .Char { return (at, at) }
+    let .Some(p) = d.para(at) else { return (at, at) }
+    if grain == .Para || p.from == p.to { return (p.from, p.to) }
+    word(d.text, p.from, p.to, at)
+}
+
+/// The word at `at` in `text[from..to]`: a run of letters and digits, of spaces, or one other character.
+pub fn word(text: str, from: u64, to: u64, at: u64) -> (u64, u64) {
+    let start = if at < to { at } else { std.text.prev_grapheme(text, at) }
+    let c = text.decode_char(start).c
+    if !letter(c) && !std.text.is_whitespace(c) { return (start, std.text.next_grapheme(text, start)) }
+    let same = letter(c)
+    let end = start
+    while end < to {
+        let next = text.decode_char(end)
+        // An apostrophe between letters is in the word.
+        let inside = same && next.c is '\'' | '’' && end + next.len < to && letter(text.decode_char(end + next.len).c)
+        if !inside && (letter(next.c) != same || !same && !std.text.is_whitespace(next.c)) { break }
+        end += next.len
+    }
+    while start > from {
+        let prev = std.text.prev_grapheme(text, start)
+        let p = text.decode_char(prev).c
+        let inside = same && p is '\'' | '’' && prev > from && letter(text.decode_char(std.text.prev_grapheme(text, prev)).c)
+        if !inside && (letter(p) != same || !same && !std.text.is_whitespace(p)) { break }
+        start = prev
+    }
+    (start, end)
+}
+
+priv fn letter(c: std.text.Char) -> bool { std.text.is_alphanumeric(c) || c == '_' }

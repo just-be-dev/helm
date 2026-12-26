@@ -1,0 +1,540 @@
+/// A text as the app draws it: blocks of styled paragraphs over one plain text. A message, a
+/// document, a diff and a tool's output are all a [Doc], so selecting, copying, find's matches and
+/// comments' highlights work the same in each.
+///
+/// [Doc.text] is what copying the whole gives: the drawn words, with what separates them on
+/// paper (blank lines, `- ` before an item, tabs between cells). A paragraph is a range of it, and
+/// a selection is another, so copying is a slice. [Doc.source] and [Doc.drawn] go between a range
+/// of it and the markdown it was drawn from, for quoting and for comments on a passage.
+///
+/// `helm.view.document` draws one; `helm.selection` selects in it. It takes the place of Rune
+/// Kit's `Markdown`, with the copying of its `markdown/plain.rs` and `render.rs`.
+namespace helm.doc
+
+/// What a run of text is, for its colour. The code ones are `syntax`'s.
+@derive(Copy, Eq, Show) pub enum Tone {
+    Plain, Code, Comment, Keyword, Str, Number, Type, Func, Property, Constant, Operator, Punct, Added, Removed, Info
+}
+
+@derive(Copy, Eq, Show) pub struct Ink {
+    pub tone: Tone = .Plain
+    pub strong: bool = false
+    pub em: bool = false
+    pub strike: bool = false
+    /// Which of the document's links it is part of, from 1; 0 for none.
+    pub link: u64 = 0
+}
+
+/// Text up to `end`, from the run before.
+@derive(Copy, Eq, Show) pub struct Run { pub end: u64, pub ink: Ink }
+
+/// A paragraph, a table's cell or a code block's text: a range of the document's text.
+pub struct Para {
+    pub from: u64
+    pub to: u64
+    pub runs: Vec<Run> = []
+    /// How much text before `from` is its item's marker, which copying the whole of it takes along.
+    pub marker: u64 = 0
+}
+
+/// What a block stands in, outermost first: each moves it to the right.
+@derive(Copy, Eq, Show) pub enum Frame { List, Quote }
+
+/// What stands before the first block of a list's item.
+@derive(Copy, Eq, Show) pub enum Marker { None, Bullet, Number(u64), Task(bool) }
+
+pub enum Kind {
+    /// One paragraph.
+    Text
+    Heading(u64)
+    /// One paragraph, its lines broken by "\n".
+    Code { lang: str }
+    /// One paragraph per cell, row by row, the header first.
+    Table { aligns: Vec<md.Align> }
+    /// No paragraphs, as for the next two.
+    Rule
+    Image { src: str, alt: str }
+    Diagram { src: str, scene: mermaid.Scene }
+    /// A diagram that doesn't parse: why, and its source as one paragraph.
+    Broken { why: str }
+    /// One paragraph, a line per row.
+    Diff { rows: Vec<helm.diff_rows.Row> }
+}
+
+pub struct Block {
+    pub kind: Kind
+    pub frames: Vec<Frame> = []
+    /// How many of them, the innermost ones, start with it.
+    pub begins: u64 = 0
+    pub marker: Marker = .None
+    /// In a list whose items stand close together.
+    pub tight: bool = false
+    pub paras: Vec<Para> = []
+    /// Changes when anything it draws does: what a view remembers it by.
+    pub hash: u64 = 0
+}
+
+/// `text[at..at + len]` is drawn from `start..end` of the source: the same characters when that
+/// is as long, else all of it at once (an entity, a line break).
+@derive(Copy, Eq, Show) pub struct Place { pub at: u64, pub len: u64, pub start: u64, pub end: u64 }
+
+/// Where a top-level block starts in everything a document holds.
+@derive(Copy) struct Top { src: u64, text: u64, blocks: u64, places: u64, links: u64, after: u64 }
+
+pub struct Doc {
+    /// Tells it from the window's other documents, for the selection.
+    pub id: str
+    pub src: str = ""
+    pub text: str = ""
+    pub blocks: Vec<Block> = []
+    pub links: Vec<str> = []
+    places: Vec<Place> = []
+    tops: Vec<Top> = []
+    /// How many line breaks the last block wants after it.
+    after: u64 = 0
+}
+
+/// A text as it is, its line breaks kept: a message's words, a command's output.
+pub fn Doc.plain(id: str, text: str) -> Doc {
+    let d = Doc { id: id.clone(), src: text.clone() }
+    d.start(0)
+    let p = Para { from: 0, to: 0 }
+    d.add(mut p, text, Ink {}, 0, text.len())
+    d.push(.Text, [move p])
+    d
+}
+
+/// A unified diff, or a review hunk's lines, whose first ones are `old` and `new` (0: the patch says,
+/// or they have no numbers). `path` says its language.
+pub fn Doc.diff(id: str, patch: str, path: str, old: u64, new: u64) -> Doc {
+    let d = Doc { id: id.clone(), src: patch.clone() }
+    let p = Para { from: 0, to: 0 }
+    d.add(mut p, std.text.strip_suffix(patch, "\n") ?? patch.clone(), Ink {}, 0, patch.len())
+    let rows = helm.diff_rows.rows(d.text, 0, p.to, old, new)
+    p.runs = helm.diff_rows.coloured(d.text, p.to, rows, helm.diff_rows.lang(path))
+    d.push(.Diff { rows }, [move p])
+    d
+}
+
+pub fn Doc.markdown(id: str, src: str) -> Doc {
+    let d = Doc { id: id.clone() }
+    d.read(src, 0)
+    d
+}
+
+/// Makes it the document of `src`. While a message streams in, `src` is what it was and more: only
+/// the last top-level block is read again, and the blocks before it stay the same.
+pub fn Doc.grow(mut d: Doc, src: str) {
+    if src == d.src { return }
+    // A link's address can be defined below it.
+    let defines = src.contains("]:")
+    if !src.starts_with(d.src) || defines || d.tops.is_empty() {
+        d = Doc.markdown(d.id, src)
+        return
+    }
+    let last = d.tops[d.tops.len() - 1]
+    d.text = d.text[0..last.text].clone()
+    d.blocks.truncate(last.blocks)
+    d.places.truncate(last.places)
+    d.links.truncate(last.links)
+    d.after = last.after
+    d.tops.truncate(d.tops.len() - 1)
+    d.read(src, last.src)
+}
+
+/// The documents a window draws, by their ids: made when their text arrives, not while drawing.
+pub struct Docs { all: Map<str, Doc> = Map.new(), empty: Doc = Doc { id: "" } }
+
+pub fn Docs.of(d: Docs, id: str) -> view Doc { if d.all.get_view_str(id) is .Some(doc) { doc } else { d.empty } }
+
+pub fn Docs.put(mut d: Docs, move doc: Doc) { d.all.insert(doc.id.clone(), doc) }
+
+/// `id` is the markdown `src` now, which may have grown since.
+pub fn Docs.markdown(mut d: Docs, id: str, src: str) {
+    let _ = d.all.update_or_insert_str(id, { => Doc.markdown(id, src) }, { mut doc => doc.grow(src) })
+}
+
+// ---------------------------------------------------------------- ranges
+
+/// The paragraph that `at` is in, or the last one before it.
+pub fn Doc.para(d: Doc, at: u64) -> Option<Para> {
+    let found: Option<Para> = .None
+    for b in d.blocks {
+        for p in b.paras {
+            if p.from > at { return found }
+            found = .Some(p.clone())
+        }
+    }
+    found
+}
+
+/// The text a selection copies. A whole list item keeps its marker, a part of one doesn't.
+pub fn Doc.copied(d: Doc, from: u64, to: u64) -> str {
+    let start = if d.para(from) is .Some(p) && p.from == from && p.to <= to { from - p.marker } else { from }
+    d.text[start..to].clone()
+}
+
+/// The place in the source of what is drawn at `from..to`, from its first character to its last.
+pub fn Doc.source(d: Doc, from: u64, to: u64) -> Option<md.Span> {
+    let out: Option<md.Span> = .None
+    for p in d.places {
+        if p.at + p.len <= from { continue }
+        if p.at >= to { break }
+        let same = p.len == p.end - p.start
+        let start = if same && from > p.at { p.start + (from - p.at) } else { p.start }
+        let end = if same && to < p.at + p.len { p.start + (to - p.at) } else { p.end }
+        out = .Some(md.Span { start: if out is .Some(o) { o.start } else { start }, end })
+    }
+    out
+}
+
+/// Where the source's `start..end` is drawn; none when nothing of it is.
+pub fn Doc.drawn(d: Doc, start: u64, end: u64) -> Option<(u64, u64)> {
+    let out: Option<(u64, u64)> = .None
+    for p in d.places {
+        if p.end <= start || p.start >= end { continue }
+        let same = p.len == p.end - p.start
+        let from = if same && start > p.start { p.at + (start - p.start) } else { p.at }
+        let to = if same && end < p.end { p.at + (end - p.start) } else { p.at + p.len }
+        out = .Some((if out is .Some((first, _)) { first } else { from }, to))
+    }
+    out
+}
+
+/// The address of link `n` of an [Ink].
+pub fn Doc.link(d: Doc, n: u64) -> str { if n == 0 { "" } else { d.links[n - 1].clone() } }
+
+// ---------------------------------------------------------------- building
+
+/// Adds `s` to the end of the text and of `p`, drawn from `start..end` of the source.
+fn Doc.add(mut d: Doc, mut p: Para, s: str, ink: Ink, start: u64, end: u64) {
+    if s.is_empty() { return }
+    d.places.push(Place { at: d.text.len(), len: s.len(), start, end })
+    d.text.push(s)
+    p.to = d.text.len()
+    if p.runs.len() > 0 && p.runs[p.runs.len() - 1].ink == ink { p.runs[p.runs.len() - 1].end = p.to } else { p.runs.push(Run { end: p.to, ink }) }
+}
+
+/// Starts a block's text `before` line breaks below the last one's.
+fn Doc.start(mut d: Doc, before: u64) {
+    if !d.text.is_empty() { d.text.push(std.text.repeat("\n", std.num.max(std.num.max(d.after, before), 1))) }
+}
+
+/// The next paragraph, which starts here.
+fn Doc.here(d: Doc) -> Para { Para { from: d.text.len(), to: d.text.len() } }
+
+fn Doc.push(mut d: Doc, move kind: Kind, move paras: Vec<Para>) { d.seal(Block { kind, paras }) }
+
+/// Adds a finished block.
+fn Doc.seal(mut d: Doc, move b: Block) {
+    b.hash = d.hash(b)
+    d.blocks.push(b)
+}
+
+priv fn Doc.hash(d: Doc, b: Block) -> u64 {
+    let look = "${b.marker}${b.frames}${b.begins}${b.tight}"
+    match b.kind {
+        .Text => look.push("t")
+        .Heading(n) => look.push("h$n")
+        .Code { lang } => look.push("c$lang")
+        .Table { aligns } => { look.push("table"); for a in aligns { look.push(match a { .None => "n", .Left => "l", .Right => "r", .Center => "c" }) } }
+        .Rule => look.push("r")
+        .Image { src, alt } => look.push("i$src $alt")
+        .Diagram { src, .. } => look.push("d$src")
+        .Broken { why } => look.push("b$why")
+        .Diff { rows } => { for r in rows { look.push("${r.mark}${r.old} ${r.new} ${r.word_from - r.from} ${r.word_to - r.from}") } }
+    }
+    let h = std.hash.fnv1a_from(std.hash.FNV_BASIS, std.bytes.of_str(look).view_of())
+    for p in b.paras {
+        h = std.hash.fnv1a_from(h, std.bytes.of_str(d.text[p.from..p.to]).view_of())
+        for r in p.runs {
+            let ink = r.ink
+            let bits = ink.tone.tag() * 8 + (if ink.strong { 1u64 } else { 0 }) + (if ink.em { 2u64 } else { 0 }) + (if ink.strike { 4u64 } else { 0 })
+            h = std.hash.mix64(h ^ (bits + (r.end - p.from) * 1024))
+            if ink.link > 0 { h = std.hash.fnv1a_from(h, std.bytes.of_str(d.links[ink.link - 1]).view_of()) }
+        }
+    }
+    h
+}
+
+priv fn Tone.tag(t: Tone) -> u64 {
+    match t {
+        .Plain => 0, .Code => 1, .Comment => 2, .Keyword => 3, .Str => 4, .Number => 5, .Type => 6, .Func => 7
+        .Property => 8, .Constant => 9, .Operator => 10, .Punct => 11, .Added => 12, .Removed => 13, .Info => 14
+    }
+}
+
+// ---------------------------------------------------------------- reading markdown
+
+/// What the reader is inside of.
+struct Inside {
+    frames: Vec<Frame> = []
+    begins: u64 = 0
+    /// The lists it is in: each one's next number (0 for bullets), whether its items stand close,
+    /// and how wide its item's marker is as text.
+    lists: Vec<List> = []
+    /// The item just begun, until its first block takes its marker.
+    marker: Marker = .None
+    /// That marker as text, and the line breaks before it.
+    lead: str = ""
+    before: u64 = 0
+}
+
+@derive(Copy) struct List { next: u64, tight: bool, width: u64 }
+
+/// Reads `src` from byte `at` on, which starts a top-level block.
+fn Doc.read(mut d: Doc, src: str, at: u64) {
+    d.src = src.clone()
+    let inside = Inside {}
+    md.parse_events(src[at..], .Gfm) { batch, mut inl =>
+        for i in 0..batch.events.len() { d.event(mut inside, batch, mut inl, i, at) }
+    }
+}
+
+fn Doc.event(mut d: Doc, mut inside: Inside, batch: md.Batch, mut inl: md.Inlines, i: u64, at: u64) {
+    let ev = batch.events[i]
+    let opens = !(ev is .EndQuote { .. } | .EndList { .. } | .EndItem)
+    if opens && inside.frames.is_empty() {
+        // From the start of its line, so an indented block reads the same again.
+        let start = batch.sources[i].start + at
+        while start > at && d.src.byte(start - 1) != '\n' { start -= 1 }
+        d.tops.push(Top { src: start, text: d.text.len(), blocks: d.blocks.len(), places: d.places.len(), links: d.links.len(), after: d.after })
+    }
+    match ev {
+        .Quote { count } => { for _n in 0..count { inside.frames.push(.Quote) }; inside.begins += count }
+        .EndQuote { count } | .EndList { count, .. } => {
+            for _n in 0..count {
+                let last = inside.frames.len()
+                if last == 0 { break }
+                if inside.frames[last - 1] == .List { inside.lists.truncate(inside.lists.len() - 1) }
+                inside.frames.truncate(last - 1)
+                inside.begins = std.num.min(inside.begins, last - 1)
+            }
+        }
+        .Item { kind, position, task } => inside.item(kind, position, task)
+        // An item with nothing in it.
+        .EndItem => if inside.marker != .None { let p = d.open(mut inside); d.close(mut inside, .Text, [move p]) }
+        .Heading { level, .. } => d.words(mut inside, helm.markdown_places.inlines(batch, mut inl, i), .Heading(level), at)
+        .Para { .. } => d.words(mut inside, helm.markdown_places.inlines(batch, mut inl, i), .Text, at)
+        .Rule => d.close(mut inside, .Rule, [])
+        .Code { info, text } => d.code(mut inside, batch, info, text, at)
+        .Table { text, layout } => d.table(mut inside, batch, mut inl, text, layout, at)
+        .Raw { .. } => {}
+    }
+}
+
+fn Inside.item(mut s: Inside, kind: md.ListKind, position: md.ItemPosition, task: md.TaskState) {
+    if position is .First { fit } {
+        s.frames.push(.List)
+        s.begins += 1
+        s.lists.push(List { next: if kind is .Ordered { start } { start } else { 0 }, tight: fit is .Tight, width: 0 })
+    }
+    let n = s.lists.len() - 1
+    s.marker = match task {
+        .None => if kind is .Ordered { .. } { .Number(s.lists[n].next) } else { .Bullet }
+        .Checked => .Task(true)
+        .Unchecked => .Task(false)
+    }
+    let text = match s.marker { .Number(i) => "$i. ", .Task(done) => if done { "- [x] " } else { "- [ ] " }, _ => "- " }
+    let left: u64 = 0
+    for l in 0..n { left += s.lists[l].width }
+    s.lead = "${std.text.repeat(" ", left)}$text"
+    s.before = if position is .First { .. } && n == 0 { 2 } else { 1 }
+    s.lists[n].width = if s.marker is .Number(_) { text.len() } else { 2 }
+    s.lists[n].next += 1
+}
+
+/// Starts a paragraph of words: after its item's marker, or a blank line down.
+fn Doc.open(mut d: Doc, mut inside: Inside) -> Para {
+    if inside.lead.is_empty() {
+        d.start(2)
+        d.after = 2
+        return d.here()
+    }
+    d.start(inside.before)
+    d.text.push(inside.lead)
+    let p = Para { marker: inside.lead.len(), ..d.here() }
+    inside.lead = ""
+    d.after = 1
+    p
+}
+
+fn Doc.close(mut d: Doc, mut inside: Inside, move kind: Kind, move paras: Vec<Para>) {
+    let tight = inside.lists.len() > 0 && inside.lists[inside.lists.len() - 1].tight
+    d.seal(Block { kind, frames: inside.frames.clone(), begins: inside.begins, marker: inside.marker, tight, paras })
+    inside.begins = 0
+    inside.marker = .None
+    inside.lead = ""
+}
+
+fn Doc.words(mut d: Doc, mut inside: Inside, tokens: Vec<Vec<helm.markdown_places.Token>>, move kind: Kind, at: u64) {
+    if picture(tokens[0]) is .Some((src, alt)) { d.close(mut inside, .Image { src, alt }, []); return }
+    let p = d.open(mut inside)
+    d.inline(mut p, tokens[0], at)
+    d.close(mut inside, kind, [move p])
+}
+
+/// The one image a paragraph is, if it is one: its address and its words.
+priv fn picture(tokens: Vec<helm.markdown_places.Token>) -> Option<(str, str)> {
+    if tokens.is_empty() { return .None }
+    let .Image(src) = tokens[0].kind else { return .None }
+    let alt = ""
+    for i in 1..tokens.len() {
+        match tokens[i].kind {
+            .EndImage => return if i + 1 == tokens.len() { .Some((src.clone(), alt)) } else { .None }
+            .Text(s) | .Code(s) => alt.push(s)
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// Adds a paragraph's inline tokens, its bare `helm://` addresses linked too.
+fn Doc.inline(mut d: Doc, mut p: Para, tokens: Vec<helm.markdown_places.Token>, at: u64) {
+    let (ink, strong, em) = (Ink {}, 0u64, 0u64)
+    for t in tokens {
+        let (start, end) = (t.start + at, t.end + at)
+        match t.kind {
+            .Text(s) => d.add(mut p, s, ink, start, end)
+            // Without the ticks, or the padding inside them.
+            .Code(s) => { let skip = (end - start - s.len()) / 2; d.add(mut p, s, Ink { tone: .Code, ..ink }, start + skip, start + skip + s.len()) }
+            .Auto(s) => {
+                let skip = (end - start - s.len()) / 2
+                d.links.push(address(s))
+                d.add(mut p, s, Ink { link: d.links.len(), ..ink }, start + skip, start + skip + s.len())
+            }
+            .Break => {
+                let hard = d.src[start..end].starts_with("\\") || d.src[start..end].starts_with("  ")
+                d.add(mut p, if hard { "\n" } else { " " }, ink, start, end)
+            }
+            .Html => if std.text.lower(d.src[start..end]).starts_with("<br") { d.add(mut p, "\n", ink, start, end) }
+            .Open(tag) => match tag { .Strong => { strong += 1; ink.strong = true }, .Em => { em += 1; ink.em = true }, .Del => ink.strike = true }
+            .Close(tag) => match tag { .Strong => { strong -= 1; ink.strong = strong > 0 }, .Em => { em -= 1; ink.em = em > 0 }, .Del => ink.strike = false }
+            .Link(dest) => { d.links.push(dest.clone()); ink.link = d.links.len() }
+            .EndLink => ink.link = 0
+            // A picture among words is its words.
+            .Image(_) | .EndImage => {}
+        }
+    }
+    let text = d.text[p.from..p.to].clone()
+    if !text.contains("helm://") { return }
+    let found: Vec<md.Span> = []
+    helm.links.bare_links(text, 0, text.len(), mut found)
+    for f in found {
+        d.links.push(text[f.start..f.end].clone())
+        p.link(p.from + f.start, p.from + f.end, d.links.len())
+    }
+}
+
+/// Where a bare address leads.
+priv fn address(s: str) -> str {
+    if s.contains(":") { s.clone() } else if s.contains("@") { "mailto:$s" } else { "http://$s" }
+}
+
+/// Makes `from..to` link `n`, but for code and what is a link already.
+fn Para.link(mut p: Para, from: u64, to: u64, n: u64) {
+    let (runs, at): (Vec<Run>, u64) = ([], p.from)
+    for r in p.runs {
+        let (a, b) = (std.num.clamp(from, at, r.end), std.num.clamp(to, at, r.end))
+        if a < b && r.ink.link == 0 && r.ink.tone != .Code {
+            if a > at { runs.push(Run { end: a, ink: r.ink }) }
+            runs.push(Run { end: b, ink: Ink { link: n, ..r.ink } })
+            if b < r.end { runs.push(r) }
+        } else { runs.push(r) }
+        at = r.end
+    }
+    p.runs = runs
+}
+
+fn Doc.table(mut d: Doc, mut inside: Inside, batch: md.Batch, mut inl: md.Inlines, text: md.Span, layout: md.TableLayout, at: u64) {
+    d.start(1)
+    d.after = 1
+    let columns = layout.end - layout.start
+    let paras: Vec<Para> = []
+    let rows = helm.markdown_places.rows(batch, mut inl, text, layout)
+    for r in 0..rows.len() {
+        for c in 0..columns {
+            if c > 0 { d.text.push("\t") } else if r > 0 { d.text.push("\n") }
+            let p = d.here()
+            if c < rows[r].len() { d.inline(mut p, rows[r][c], at) }
+            if r == 0 { for run in mut p.runs { run.ink.strong = true } }
+            paras.push(p)
+        }
+    }
+    d.close(mut inside, .Table { aligns: [batch.columns[c].align for c in layout.start..layout.end] }, move paras)
+}
+
+fn Doc.code(mut d: Doc, mut inside: Inside, batch: md.Batch, info: md.Span, text: md.Span, at: u64) {
+    d.start(2)
+    d.after = 2
+    let words = std.text.from_utf8_lossy(info.slice(batch.text)).trim().split_whitespace()
+    let lang = if words.is_empty() { "" } else { std.text.lower(words[0]) }
+    let body = std.text.from_utf8_lossy(text.slice(batch.text))
+    while body.ends_with("\n") { body = body[0..body.len() - 1].clone() }
+    let p = d.here()
+    let (start, last) = (text.start, 0u64)
+    for line in body.split("\n") {
+        if start > text.start { d.add(mut p, "\n", Ink {}, last, last + 1) }
+        let place = batch.source_span(md.Span { start, end: start + line.len() })
+        d.add(mut p, line, Ink {}, place.start + at, place.end + at)
+        start += line.len() + 1
+        last = place.end + at
+    }
+    if lang == "mermaid" { d.diagram(mut inside, body, move p); return }
+    if lang is "diff" | "patch" {
+        let rows = helm.diff_rows.rows(d.text, p.from, p.to, 0, 0)
+        p.runs = helm.diff_rows.coloured(d.text, p.to, rows, "")
+        d.close(mut inside, .Diff { rows }, [move p])
+        return
+    }
+    p.runs = coloured(d.text, p.from, p.to, lang)
+    d.close(mut inside, .Code { lang }, [move p])
+}
+
+fn Doc.diagram(mut d: Doc, mut inside: Inside, src: str, move p: Para) {
+    match helm.diagram.scene(src) {
+        .Ok(scene) => d.close(mut inside, .Diagram { src: src.clone(), scene }, [])
+        .Err(why) => d.close(mut inside, .Broken { why }, [move p])
+    }
+}
+
+/// The runs of the code at `text[from..to]`, in `lang`'s colours.
+pub fn coloured(text: str, from: u64, to: u64, lang: str) -> Vec<Run> {
+    let (out, at): (Vec<Run>, u64) = ([], from)
+    let lexer = syntax.start(lang)
+    for line in text[from..to].clone().split("\n") {
+        paint(mut out, line, at, mut lexer)
+        at += line.len() + 1
+        if at <= to { put(mut out, at, .Plain) }
+    }
+    out
+}
+
+/// Adds the runs of one line that starts at `at`.
+pub fn paint(mut out: Vec<Run>, line: str, at: u64, mut lexer: syntax.Lexer) {
+    let spans: Vec<syntax.Span> = []
+    syntax.lex_line(mut lexer, line, mut spans)
+    let last: u64 = 0
+    for s in spans {
+        if s.start > last { put(mut out, at + s.start, .Plain) }
+        put(mut out, at + s.end, tone(s.tone))
+        last = s.end
+    }
+    if last < line.len() { put(mut out, at + line.len(), .Plain) }
+}
+
+/// Text up to `end` is a `tone`.
+pub fn put(mut out: Vec<Run>, end: u64, tone: Tone) {
+    let n = out.len()
+    if n > 0 && out[n - 1].end >= end { return }
+    if n > 0 && out[n - 1].ink.tone == tone { out[n - 1].end = end } else { out.push(Run { end, ink: Ink { tone } }) }
+}
+
+priv fn tone(t: syntax.Tone) -> Tone {
+    match t {
+        .Plain | .Space | .Variable | .Parameter => .Plain
+        .Keyword => .Keyword, .StringLit => .Str, .Comment => .Comment, .Number => .Number, .Type => .Type, .Function => .Func
+        .Property => .Property, .Constant => .Constant, .Operator => .Operator, .Punctuation => .Punct
+        .Addition => .Added, .Deletion => .Removed, .Info => .Info
+    }
+}

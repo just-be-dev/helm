@@ -1,0 +1,49 @@
+namespace helm.diff_rows_tests
+
+fn tone(d: helm.doc.Doc, word: str) -> helm.doc.Tone {
+    let at = d.text.find(word) ?? 0
+    for r in d.blocks[0].paras[0].runs { if r.end > at { return r.ink.tone } }
+    .Plain
+}
+
+fn rows(d: helm.doc.Doc) -> Vec<helm.diff_rows.Row> { if d.blocks[0].kind is .Diff { rows } { rows.clone() } else { [] } }
+
+test "a patch's lines are numbered from its headers" {
+    let d = helm.doc.Doc.diff("d", "--- a/x.rs\n+++ b/x.rs\n@@ -10,3 +10,3 @@ fn a\n one\n-two\n+2\n three\n--- not a header\n", "x.rs", 0, 0)
+    let r = rows(d)
+    assert [x.mark for x in r] == [.Meta, .Meta, .Hunk, .Same, .Removed, .Added, .Same, .Removed]
+    assert [x.old for x in r] == [0u64, 0, 0, 10, 11, 0, 12, 13]
+    assert [x.new for x in r] == [0u64, 0, 0, 10, 0, 11, 12, 0]
+    assert d.text[r[3].from..r[3].to] == " one"
+}
+
+test "a hunk's lines are numbered from where it starts, a bare one's not at all" {
+    let r = rows(helm.doc.Doc.diff("d", " a\n+b\n c", "", 5, 7))
+    assert r[0].old == 5 && r[0].new == 7 && r[1].new == 8 && r[2].old == 6 && r[2].new == 9
+    for x in rows(helm.doc.Doc.diff("d", " a\n+b\n c", "", 0, 0)) { assert x.old == 0 && x.new == 0 }
+}
+
+test "lines colour by their file's language on both sides" {
+    let d = helm.doc.Doc.diff("d", " fn main() {\n-    let x = 1;\n+    let y = \"two\";\n }", "src/lib.rs", 10, 10)
+    assert tone(d, "fn") == .Keyword && tone(d, "let x") == .Keyword && tone(d, "\"two\"") == .Str
+    assert tone(d, "-") == .Removed && tone(d, "+") == .Added
+    // A comment opened on an earlier line colours the next.
+    assert tone(helm.doc.Doc.diff("d", " /* start\n+still a comment */ const x = 1;", "a.ts", 1, 1), "still") == .Comment
+    assert tone(helm.doc.Doc.diff("d", "+let x = 1;", "notes.unknownext", 1, 1), "let") == .Plain
+}
+
+test "paired lines mark their changed words" {
+    let d = helm.doc.Doc.diff("d", " a();\n-const MAX_RETRIES = 3;\n+const MAX_ATTEMPTS = 3;\n+extra();\n b();", "a.ts", 10, 10)
+    let words = [d.text[r.word_from..r.word_to].clone() for r in rows(d)]
+    assert words == ["", "MAX_RETRIES", "MAX_ATTEMPTS", "", ""]
+}
+
+test "the changed range runs from the first changed word to the last" {
+    let cases = [
+        ("a = 3 ok", "b = 5 ok", "a = 3", "b = 5"), ("same", "same", "", ""), ("one two", "one two three", "", " three"), ("", "new", "", "new"),
+    ]
+    for (old, new, gone, came) in cases {
+        let (x, y) = helm.diff_rows.changed(old, new)
+        assert old[x.start..x.end] == gone && new[y.start..y.end] == came
+    }
+}

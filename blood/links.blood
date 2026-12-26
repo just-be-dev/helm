@@ -103,7 +103,8 @@ pub fn autolink(src: str) -> str {
     out
 }
 
-priv fn bare_links(src: str, from: u64, to: u64, mut out: Vec<md.Span>) {
+/// The bare `helm://…` addresses in `src[from..to]`, without the punctuation after them.
+pub fn bare_links(src: str, from: u64, to: u64, mut out: Vec<md.Span>) {
     let at = from
     while (try src.find_from("helm://", at)).ok() is .Some(start) && start < to {
         at = start + 7
