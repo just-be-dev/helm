@@ -1,0 +1,218 @@
+/// The parts of helmd's protocol this screen reads, with the names helmd puts on the wire, and the
+/// pure functions that turn them into what the feed and the sidebar show.
+namespace helm
+
+@derive(std.Json) pub struct Need {
+    @std.Json(rename_all: "camelCase") id: str
+    text: str
+    thread_id: str = ""
+}
+@derive(std.Json) pub struct Deployment { url: str }
+@derive(std.Json) pub struct Digest {
+    @std.Json(rename_all: "camelCase") headline: str
+    needs_you: Vec<Need>
+    deployments: Vec<Deployment> = []
+}
+@derive(std.Json) pub struct Agent {
+    @std.Json(rename_all: "camelCase") agent_id: str
+    name: str
+    running: u64 = 0
+    digest: Digest
+}
+@derive(std.Json) pub struct Status { agents: Vec<Agent> }
+
+/// `details` differs per `customType`; every field any of them has, each with a default.
+@derive(std.Json) pub struct Details {
+    @std.Json(rename_all: "camelCase") message_id: str = ""
+    text: str = ""
+    agent_id: str = ""
+    agent_name: str = ""
+    step: str = ""
+    classifier: str = ""
+    confidence: f64 = 0.0
+    items: Vec<Need> = []
+}
+@derive(std.Json) pub struct Item {
+    @std.Json(rename_all: "camelCase") entry_id: str
+    timestamp: str
+    role: str
+    custom_type: str = ""
+    text: str = ""
+    details: Details = Details {}
+}
+
+@derive(std.Json) pub struct Args { command: str = "", path: str = "", pattern: str = "" }
+@derive(std.Json) pub struct ToolCall { id: str, name: str, args: Args }
+@derive(std.Json) pub struct Usage { input: u64 = 0, output: u64 = 0, @std.Json(rename: "costUsd") cost_usd: f64 = 0.0 }
+@derive(std.Json) pub struct Entry {
+    @std.Json(rename_all: "camelCase") entry_id: str
+    role: str
+    text: str = ""
+    model: str = ""
+    usage: Option<Usage> = .None
+    tool_calls: Vec<ToolCall> = []
+    tool_call_id: str = ""
+    duration_ms: u64 = 0
+    is_error: bool = false
+    diff: str = ""
+    tokens_before: u64 = 0
+    stop_reason: str = ""
+}
+@derive(std.Json) pub struct Transcript { items: Vec<Entry> }
+@derive(std.Json) pub struct Worktree { path: str, branch: str }
+@derive(std.Json) pub struct Model { id: str }
+@derive(std.Json) pub struct ThreadUsage { turns: u64, @std.Json(rename: "costUsd") cost_usd: f64 }
+@derive(std.Json) pub struct ThreadInfo { id: str, name: str, state: str, worktree: Worktree, model: Model, usage: ThreadUsage }
+@derive(std.Json) pub struct Thread { thread: ThreadInfo, transcript: Transcript }
+@derive(std.Json) pub struct Activity {
+    @std.Json(rename_all: "camelCase") thread_id: str
+    name: str
+    doing: str
+    elapsed: str
+    cost_usd: f64
+}
+@derive(std.Json) pub struct Sample { router: str, status: Status, items: Vec<Item>, thread: Thread, activity: Vec<Activity> }
+
+/// One card or row of the feed: your message, who it went to, and the reply it drew.
+pub struct Talk {
+    key: str
+    agent: str = ""
+    asked: str
+    route: str = ""
+    reply: str = ""
+    time: str
+}
+pub enum Row {
+    Talk(Talk)
+    Need { agent: str, text: str, thread: str, time: str }
+}
+
+/// "→ Board · clef 0.93", "→ Docs · addressed": the routing line's label.
+pub fn route_label(d: Details) -> str {
+    let how = match d.step {
+        "classifier" => "${d.classifier} ${money(d.confidence)}"
+        "address" => "addressed"
+        _ => d.step.clone()
+    }
+    "→ ${d.agent_name} · ${how}"
+}
+
+/// Two decimals: `0.93`, `1.84`.
+pub fn money(x: f64) -> str {
+    let c = (x * 100.0 + 0.5).to_u64()
+    let pad = if c % 100 < 10 { "0" } else { "" }
+    "${c / 100}.${pad}${c % 100}"
+}
+
+/// "17:34" of an ISO time, moved by `offset_min`.
+pub fn clock(iso: str, offset_min: i64) -> str {
+    if iso.len() < 16 { return "" }
+    let h = std.num.parse_i64(iso[11..13]) ?? 0
+    let m = std.num.parse_i64(iso[14..16]) ?? 0
+    let t = (h * 60 + m + offset_min + 2880) % 1440
+    let (hh, mm) = (t / 60, t % 60)
+    let pad = if mm < 10 { "0" } else { "" }
+    let lead = if hh < 10 { "0" } else { "" }
+    "${lead}${hh}:${pad}${mm}"
+}
+
+/// The feed's rows: a message and its reply are one talk; the Orchestrator's tool calls stay hidden.
+pub fn project(items: Vec<Item>, offset_min: i64) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let last: Option<Talk> = .None
+    for it in items {
+        let time = clock(it.timestamp, offset_min)
+        if it.role == "user" || it.custom_type == "helm-routed" {
+            if move last is .Some(t) { out.push(.Talk(move t)) }
+            let asked = if it.role == "user" { it.text.clone() } else { it.details.text.clone() }
+            let route = if it.role == "user" { "" } else { route_label(it.details) }
+            last = .Some(Talk { key: it.entry_id.clone(), agent: it.details.agent_name.clone(), asked, route, time })
+        } else if it.custom_type == "helm-reply" || (it.role == "assistant" && !it.text.is_empty()) {
+            let reply = if it.role == "assistant" { it.text.clone() } else { it.details.text.clone() }
+            if move last is .Some(t) {
+                t.reply = reply
+                t.time = time
+                last = .Some(move t)
+            } else { last = .None }
+        } else if it.custom_type == "helm-needs-you" {
+            if move last is .Some(t) { out.push(.Talk(move t)) }
+            last = .None
+            for n in it.details.items {
+                out.push(.Need { agent: it.details.agent_name.clone(), text: n.text.clone(), thread: n.thread_id.clone(), time: time.clone() })
+            }
+        }
+    }
+    if move last is .Some(t) { out.push(.Talk(move t)) }
+    out
+}
+
+/// Markdown as one line of plain text: the words, without marks, bullets, fences or table rules.
+pub fn plain(src: str) -> str {
+    let out = ""
+    md.parse_events(src, .Gfm) { batch, mut inl =>
+        for b in batch.events {
+            match b {
+                .Heading { text, .. } | .Para { text, .. } => {
+                    inl.parse(text.slice(batch.text)) { ev => plain_inline(mut out, ev) }
+                    out.push(" ")
+                }
+                .Table { text, layout } => {
+                    let body = text.slice(batch.text)
+                    for i in layout.start..layout.end {
+                        inl.parse_cell(batch.columns[i].cell.slice(body)) { ev => plain_inline(mut out, ev) }
+                        out.push(if i + 1 < layout.end { " · " } else { " " })
+                    }
+                    for line in (std.text.from_utf8_slice(body[layout.body..body.len]) ?? "").lines() {
+                        let cells = line.trim().split("|")
+                        for i in 0..cells.len() {
+                            if cells[i].trim().is_empty() { continue }
+                            inl.parse_cell(std.bytes.of_str(cells[i].trim()).view_of()) { ev => plain_inline(mut out, ev) }
+                            out.push(if i + 2 < cells.len() { " · " } else { " " })
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out.trim()
+}
+
+priv fn plain_inline(mut out: str, ev: md.Inline) {
+    match ev {
+        .Text { text } | .Code { text } | .Autolink { text, .. } => out.push(std.text.from_utf8_slice(text) ?? "")
+        .Break { .. } => out.push(" ")
+        _ => {}
+    }
+}
+
+/// A reply's headline (its first sentence) and the rest.
+pub fn headline(src: str) -> (str, str) {
+    let flat = plain(src)
+    let i: u64 = 8
+    while i < flat.len() && i < 160 {
+        let c = flat.byte(i)
+        if (c == '.' || c == '?' || c == '!') && (i + 1 == flat.len() || flat.byte(i + 1) == ' ') {
+            let head: str = "${flat[0..i + 1]}"
+            return (head, flat[i + 1..flat.len()].trim())
+        }
+        i += 1
+    }
+    (flat, "")
+}
+
+/// A sidebar row's second line: the agent's state, then its headline.
+pub fn subtitle(a: Agent) -> str {
+    let state = if !a.digest.needs_you.is_empty() { "Waiting on you" } else if a.running > 0 { "Working" } else { "Idle" }
+    if a.digest.headline.is_empty() { "${state} · no digest yet" } else { "${state} · ${a.digest.headline}" }
+}
+
+/// What the turn ending at `at` read, wrote and cost: every entry since your last message.
+pub fn turn(items: Vec<Entry>, at: u64) -> Usage {
+    let sum = Usage {}
+    for i in 0..at + 1 {
+        if items[i].role == "user" { sum = Usage {} }
+        if items[i].usage is .Some(u) { sum.input += u.input; sum.output += u.output; sum.cost_usd += u.cost_usd }
+    }
+    sum
+}

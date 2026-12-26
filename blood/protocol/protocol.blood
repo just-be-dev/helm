@@ -1,0 +1,315 @@
+/// The app's helpers on helmd's protocol (`src/protocol/*.ts`), and the few shapes no schema has:
+/// the event unions, read loosely, and the details of Helm items in the Orchestrator thread
+/// (`src/extension/shared/messages.ts`). The structs that mirror a schema are in `gen.blood`.
+/// Ported from `app/src/protocol.rs`.
+namespace helm.protocol
+
+pub const PROTOCOL_VERSION: u32 = 2
+
+/// "provider/id" (what `pi --model` takes); empty when unset.
+pub fn ModelRef.full(m: ModelRef) -> str { if m.id.is_empty() { "" } else { "${m.provider}/${m.id}" } }
+
+pub fn NetworkStatus.offline(n: NetworkStatus) -> bool { n.state == "offline" }
+
+
+/// One short line, as the terminal Orchestrator's footer has it (`src/extension/dispatch/restart.ts`):
+/// "Restarting helmd: pausing 2 threads". `now` is epoch ms (a scheduled restart counts down).
+pub fn PendingRestart.line(p: PendingRestart, now: i64) -> str {
+    let n = p.waiting_for.len()
+    match p.phase ?? "" {
+        "scheduled" => "helmd restart scheduled ${until(p.at, now)}"
+        "pausing" => if n > 0 { "Restarting helmd: pausing ${helm.text.count(n, "thread")}" } else { "Restarting helmd" }
+        // A helmd from before first-class pauses (`waiting`, `draining`).
+        _ => if n > 0 { "helmd restarts once idle (waiting for ${helm.text.count(n, "thread")})" } else { "helmd restarts once idle" }
+    }
+}
+
+/// The footer row's hover: the commits and helmd files the restart waits to load (live reload's
+/// `changes`), and what it waits for.
+pub fn PendingRestart.help(p: PendingRestart) -> str {
+    let out: Vec<str> = []
+    if p.changes is .Some(c) {
+        let more = (c.more_commits ?? 0.0).to_u64()
+        let s = "Waiting to load: ${helm.text.count(c.commits.len() + more, "commit")}"
+        for commit in c.commits { s.push("\n- ${commit.hash} ${commit.subject}") }
+        if more > 0 { s.push("\n+$more more") }
+        out.push(s)
+        if !c.files.is_empty() {
+            let files = "helmd files changed: ${std.text.join(c.files, ", ")}"
+            let rest = (c.more_files ?? 0.0).to_u64()
+            if rest > 0 { files.push(", +$rest more") }
+            out.push(files)
+        }
+    } else {
+        out.push(p.reason.clone())
+    }
+    if !p.waiting_for.is_empty() {
+        let who = [w.replace(" (tool call)", " (in a tool call)") for w in p.waiting_for]
+        out.push("Waiting for: ${std.text.join(who, ", ")}")
+    }
+    out.push("helm daemon restart --cancel cancels it")
+    std.text.join(out, "\n\n")
+}
+
+/// "in 3m", "in 1h 5m", "in 40s", "now" until an ISO time.
+fn until(iso: Option<str>, now: i64) -> str {
+    let .Some(text) = iso else { return "soon" }
+    let .Some(at) = helm.time.parse_iso_ms(text) else { return "soon" }
+    let ms = at - now
+    if ms <= 0 { return "now" }
+    if ms < 60_000 { return "in ${std.num.max((ms + 500) / 1000, 1)}s" }
+    let minutes = (ms + 30_000) / 60_000
+    if minutes < 60 { return "in ${minutes}m" }
+    if minutes % 60 == 0 { "in ${minutes / 60}h" } else { "in ${minutes / 60}h ${minutes % 60}m" }
+}
+
+/// "claude-sonnet-5-5 · thinking low" when the agent chose a model or thinking level.
+pub fn Task.effort(t: Task) -> Option<str> {
+    let bits: Vec<str> = []
+    if t.model is .Some(m) && !m.id.is_empty() { bits.push(m.id.clone()) }
+    if t.thinking is .Some(level) { bits.push("thinking $level") }
+    if bits.is_empty() { .None } else { .Some(std.text.join(bits, " · ")) }
+}
+
+/// The state for people: "needs input", "paused for restart", "running (resumed after restart)", …
+pub fn Thread.state_label(t: Thread) -> str {
+    match t.state {
+        "paused" if t.pause is .Some(p) && p.reason == "restart" => "paused for restart"
+        "interrupted" if t.paused_for_restart.is_some() => "paused for restart"
+        "interrupted" if t.waiting_for_network.is_some() => "waiting for network"
+        "running" if t.resumed_after_restart.is_some() => "running (resumed after restart)"
+        _ => t.state.replace("_", " ")
+    }
+}
+
+// ---------------------------------------------------------------- Orchestrator host (src/protocol/dispatch.ts)
+
+/// An assistant message that only failed on the network (no words, no tool calls).
+pub fn DispatchItem.network_failure(i: DispatchItem) -> bool {
+    i.role == "assistant" && i.network && i.text.is_empty() && !(i.tool_calls is .Some(t) && !t.is_empty())
+}
+
+pub fn ImageRef.size(i: ImageRef) -> Option<(u32, u32)> { .Some((i.width?, i.height?)) }
+
+@derive(Eq, Show) pub enum DispatchEvent {
+    State { state: DispatchHostState }
+    Changed
+    Stream { text: str, thinking: Option<str>, done: bool }
+    Tool { name: str, phase: str }
+    Notice { notice: DispatchNotice }
+    Status { key: str, text: Option<str> }
+    Dialog { dialog: DispatchDialog }
+    DialogClosed { id: str }
+    Unknown
+}
+
+/// Every field any event has.
+@derive(std.Json) struct LooseEvent {
+    @std.Json(rename: "type") kind: str = ""
+    state: DispatchHostState = DispatchHostState {}
+    text: Option<str> = .None
+    thinking: Option<str> = .None
+    done: bool = false
+    name: str = ""
+    phase: str = ""
+    notice: DispatchNotice = DispatchNotice {}
+    key: str = ""
+    dialog: DispatchDialog = DispatchDialog {}
+    id: str = ""
+}
+
+/// An event of a type this app doesn't know is `Unknown`, not an error.
+pub fn DispatchEvent.parse(text: str) -> DispatchEvent fails { std.json.Bad } {
+    let kind = std.json.decode<EventKind>(text)?
+    if !(kind.kind is "state" | "changed" | "stream" | "tool" | "notice" | "status" | "dialog" | "dialogClosed") { return .Unknown }
+    let e = std.json.decode<LooseEvent>(text)?
+    match e.kind {
+        "state" => .State(e.state)
+        "changed" => .Changed
+        "stream" => .Stream { text: e.text ?? "", thinking: e.thinking, done: e.done }
+        "tool" => .Tool { name: e.name, phase: e.phase }
+        "notice" => .Notice(e.notice)
+        "status" => .Status { key: e.key, text: e.text }
+        "dialog" => .Dialog(e.dialog)
+        _ => .DialogClosed(e.id)
+    }
+}
+
+@derive(std.Json) struct EventKind { @std.Json(rename: "type") kind: str = "" }
+
+/// A helmd event (`src/protocol/events.ts`); the app only looks at its type and agent, and at the
+/// live-reload fields of `dev.reload`.
+@derive(std.Json, Eq, Show) pub struct HelmEvent {
+    @std.Json(rename_all: "camelCase", rename: "type") pub kind: str = ""
+    pub seq: u64 = 0
+    pub time: str = ""
+    pub agent_id: Option<str> = .None
+    pub thread_id: Option<str> = .None
+    /// `agent.changed`: created, updated, archived, unarchived or deleted.
+    pub change: Option<str> = .None
+    /// `dev.reload`: how far applying new code got.
+    pub phase: Option<str> = .None
+    /// `dev.reload`: one line for people.
+    pub text: Option<str> = .None
+    /// `dev.reload`, `thread.state`: what failed (the end of the command's output).
+    pub error: Option<str> = .None
+    /// `thread.state`: the thread's new state.
+    pub state: Option<str> = .None
+    /// `digest.changed`: needs-you items that left the open list, as helmd recorded them.
+    pub resolved: Vec<NeedsYouRecord> = []
+    /// `network.changed`: helmd's connectivity check.
+    pub network: Option<NetworkStatus> = .None
+    /// `artifact.published`: the artifact, at its new version.
+    pub artifact: Option<Artifact> = .None
+    /// `artifact.preview`: whose preview is ready (or failed).
+    pub artifact_id: Option<str> = .None
+    /// `artifact.preview`: the version number (`artifact.published` has the version object).
+    pub version: Option<std.json.Value> = .None
+    /// `artifact.preview`: the PNG's path.
+    pub preview: Option<str> = .None
+    /// `artifact.preview`: rendering failed.
+    pub failed: bool = false
+    /// `artifact.comment`: a question on `artifact_id`, as stored, with its replies.
+    pub comment: Option<ArtifactComment> = .None
+    /// `thread.progress`: the thread's new progress line.
+    pub progress: Option<ThreadProgress> = .None
+    /// `transfer.changed`: `in` (an offer to this machine) or `out`.
+    pub direction: Option<str> = .None
+    /// `transfer.changed`: the offer (`TransferOffer`); the app reads its id and status.
+    pub offer: Option<std.json.Value> = .None
+}
+
+// ---------------------------------------------------------------- artifacts (src/protocol/artifacts.ts)
+
+pub fn ArtifactComment.is_question(c: ArtifactComment) -> bool { c.kind == .Some("question") }
+
+/// The user's author id on a reply (`ARTIFACT_REPLY_USER`); otherwise the answering thread's id.
+pub const ARTIFACT_REPLY_USER: str = "user"
+
+pub fn ArtifactCommentReply.by_user(r: ArtifactCommentReply) -> bool { r.author == ARTIFACT_REPLY_USER }
+
+pub fn ArtifactReplyProposal.is_open(p: ArtifactReplyProposal) -> bool { p.state is .None }
+
+// ---------------------------------------------------------------- Helm items in the Orchestrator thread
+// (src/extension/shared/messages.ts)
+
+@derive(std.Json, Eq, Show) pub struct RoutedDetails {
+    @std.Json(rename_all: "camelCase") pub message_id: str = ""
+    /// Images that went with the message.
+    pub images: Vec<ImageRef> = []
+    pub text: str = ""
+    pub agent_id: str = ""
+    pub agent_name: str = ""
+    pub step: str = ""
+    pub classifier: Option<str> = .None
+    pub confidence: Option<f64> = .None
+    pub delivery: str = ""
+    pub rerouted_from: Option<str> = .None
+    pub rerouted: bool = false
+    pub reworded: bool = false
+    /// Step "router": no model answer, so it went to the agent you last wrote to.
+    pub guessed: bool = false
+    /// One part of a message split across agents; `text` is then that part.
+    pub split: Option<RoutedSplit> = .None
+    /// The message replies to an earlier feed card (Reply): "↩ reply to …" on its card.
+    pub reply_to: Option<RoutedReplyTo> = .None
+}
+
+/// The card a message replied to (`HelmRoutedDetails.replyTo`).
+@derive(std.Json, Eq, Show) pub struct RoutedReplyTo {
+    @std.Json(rename_all: "camelCase") pub agent_id: str = ""
+    pub message_id: Option<str> = .None
+    pub reply_id: Option<str> = .None
+    pub quote: str = ""
+}
+
+/// `HelmRoutedDetails.split`: which part of a split message this routing line is, from 1.
+@derive(std.Json, Eq, Show) pub struct RoutedSplit {
+    pub index: u32 = 0
+    pub count: u32 = 0
+    /// The whole message, on the first part's item only (the thread shows it once).
+    pub message: Option<str> = .None
+}
+
+/// `HelmReplyDetails.split`: a reply to one part of a split message.
+@derive(std.Json, Eq, Show) pub struct ReplySplit {
+    pub index: u32 = 0
+    pub count: u32 = 0
+    /// How many agents of the split have replied, this one included.
+    pub replied: u32 = 0
+}
+
+@derive(std.Json, Eq, Show) pub struct ReplyDetails {
+    @std.Json(rename_all: "camelCase") pub agent_id: str = ""
+    pub agent_name: str = ""
+    pub thread_id: str = ""
+    pub text: str = ""
+    /// The `helm-routed` message id this reply answers (absent in older sessions).
+    pub in_reply_to: Option<str> = .None
+    /// Event seq of the `agent.reply` (what `NeedsYouSource.reply_seq` names).
+    pub seq: Option<i64> = .None
+    pub catch_up: bool = false
+    pub error: Option<str> = .None
+    /// The agent's run was stopped (or timed out) before it answered: the wait is over.
+    pub stopped: bool = false
+    pub split: Option<ReplySplit> = .None
+    /// An open question (`agent.reply.question`): `open` on the reply that deferred to its threads,
+    /// `answered` on the later reply that answers the message `message_id`.
+    pub question: Option<ReplyQuestion> = .None
+}
+
+pub fn ReplyQuestion.answered(q: ReplyQuestion) -> bool { q.status == "answered" }
+
+@derive(std.Json, Eq, Show) pub struct NeedsYouDetails {
+    @std.Json(rename_all: "camelCase") pub agent_id: str = ""
+    pub agent_name: str = ""
+    pub items: Vec<DigestItem> = []
+    pub added: Vec<str> = []
+    pub changed: Vec<str> = []
+}
+
+/// `helm-answer`: the user answered a needs-you item (here, in the terminal Orchestrator, or with
+/// `helm answer`).
+@derive(std.Json, Eq, Show) pub struct AnswerDetails {
+    @std.Json(rename_all: "camelCase") pub agent_id: str = ""
+    pub agent_name: str = ""
+    pub item_id: str = ""
+    pub item_text: str = ""
+    pub option: Option<str> = .None
+    pub text: Option<str> = .None
+    pub by: Option<str> = .None
+}
+
+@derive(std.Json, Eq, Show) pub struct NoticeDetails {
+    @std.Json(rename_all: "camelCase") pub level: str = ""
+    pub text: str = ""
+    pub agent_id: Option<str> = .None
+    pub thread_id: Option<str> = .None
+    /// A thread's lifecycle notice: "started", "finished", "failed" or "asking".
+    pub lifecycle: Option<str> = .None
+}
+
+/// `helm-handoff`: one agent handed information to another (DESIGN.md "Handoffs").
+@derive(std.Json, Eq, Show) pub struct HandoffDetails {
+    @std.Json(rename_all: "camelCase") pub from_agent_id: str = ""
+    pub from_name: str = ""
+    pub to_agent_id: str = ""
+    pub to_name: str = ""
+    pub title: str = ""
+    /// The handoff file in the receiving agent's Drive.
+    pub path: str = ""
+}
+
+/// An item's details as their type, if it has them.
+pub fn details<T: std.Json>(item: DispatchItem) -> Option<T> {
+    let .Some(v) = item.details else { return .None }
+    try { .Some(std.json.decode<T>(v.encode())?) } catch { std.json.Bad { .. } => .None }
+}
+
+// ---------------------------------------------------------------- usage.summary (src/protocol/usage.ts)
+
+/// The totals of one billing mode, when helmd split them.
+pub fn UsageSummaryResult.billing(u: UsageSummaryResult, mode: str) -> Option<UsageTotals> {
+    for b in u.by_billing { if b.billing == mode { return .Some(b.totals.clone()) } }
+    .None
+}

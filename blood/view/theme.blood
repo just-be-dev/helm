@@ -1,0 +1,88 @@
+/// Helm's dark colours (rune-theme-opencode, read off the Rune picture) and its fonts.
+namespace helm.view
+
+pub const REGULAR: u8 = 16
+pub const MEDIUM: u8 = 17
+pub const SEMIBOLD: u8 = 18
+pub const MONO: u8 = 19
+pub const MONO_MEDIUM: u8 = 20
+
+pub const FONTS: [(u8, str); 5] = [
+    (REGULAR, "fonts/Inter-Regular.ttf"), (MEDIUM, "fonts/Inter-Medium.ttf"), (SEMIBOLD, "fonts/Inter-SemiBold.ttf"),
+    (MONO, "fonts/IBMPlexMono-Regular.ttf"), (MONO_MEDIUM, "fonts/IBMPlexMono-Medium.ttf"),
+]
+
+pub const WINDOW: u32 = 0x080808
+pub const PANEL: u32 = 0x161616
+pub const PANEL_EDGE: u32 = 0x282828
+pub const RAISED: u32 = 0x232323
+pub const RAISED_HOVER: u32 = 0x2b2b2b
+pub const EDGE: u32 = 0x2f2f2f
+pub const SELECTED: u32 = 0x212121
+pub const STRONG: u32 = 0xededed
+pub const TEXT: u32 = 0xfafafa
+pub const BODY: u32 = 0xaeaeae
+pub const MUTED: u32 = 0x808080
+pub const FAINT: u32 = 0x6a6a6a
+pub const ACCENT: u32 = 0xa2bcff
+pub const WARN: u32 = 0xffca76
+pub const WARN_EDGE: u32 = 0x89704b
+pub const DANGER: u32 = 0xf17471
+pub const ADD: u32 = 0x6bd586
+pub const ADD_BG: u32 = 0x14361d
+pub const DEL_BG: u32 = 0x461516
+pub const KEYWORD: u32 = 0xd5b6fa
+pub const TYPE: u32 = 0x6edada
+pub const FUNC: u32 = 0x9ac9ff
+
+pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+/// A text style: size, face, colour.
+pub fn txt<M>(mut v: ui.View<M>, size: f32, face: u8, rgb: u32) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(ink(rgb)) })
+}
+
+/// Character widths added up. `View.measure_text` answers a new string with a guess and draws again
+/// once the host has measured it, three times at most, so nothing here may measure a string that
+/// depends on an earlier answer: every character and word is asked for in the first pass.
+fn letters<M>(mut v: ui.View<M>, s: str, font: ui.Font) -> f32 {
+    let w: f32 = 0.0
+    let i: u64 = 0
+    while i < s.len() {
+        let n = std.text.decode_char(s, i).len
+        w += v.measure_text(s[i..i + n], font)
+        i += n
+    }
+    w
+}
+
+/// `s` cut with "…" to fit `w` points. Blood UI's text does not cut itself.
+pub fn fit<M>(mut v: ui.View<M>, s: str, w: f32, font: ui.Font) -> str {
+    let dots = v.measure_text("…", font)
+    let (x, i, cut): (f32, u64, u64) = (0.0, 0, 0)
+    while i < s.len() {
+        let n = std.text.decode_char(s, i).len
+        x += v.measure_text(s[i..i + n], font)
+        i += n
+        if x + dots <= w { cut = i }
+    }
+    if x <= w { return s.clone() }
+    "${s[0..cut].trim()}…"
+}
+
+/// One line of text, cut to `w`.
+pub fn line<M>(mut v: ui.View<M>, key: str, s: str, w: f32, size: f32, face: u8, rgb: u32) {
+    let cut = fit(mut v, s, w, ui.Font.sized(size, face))
+    let st = txt(mut v, size, face, rgb)
+    v.text_box(key, cut, .Fixed(w), .Hug, st)
+}
+
+/// One line of text as wide as it is, up to `max`; returns its width.
+pub fn tag<M>(mut v: ui.View<M>, key: str, s: str, max: f32, size: f32, face: u8, rgb: u32) -> f32 {
+    let font = ui.Font.sized(size, face)
+    let cut = fit(mut v, s, max, font)
+    let w = std.f32.ceil(letters(mut v, cut, font)) + 1.0
+    let st = txt(mut v, size, face, rgb)
+    v.text_box(key, cut, .Fixed(w), .Hug, st)
+    w
+}

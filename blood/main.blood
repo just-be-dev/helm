@@ -1,0 +1,114 @@
+/// Helm's main window on its sample data: the sidebar, the Orchestrator feed and an open thread.
+namespace helm
+
+@derive(Eq) pub enum Msg {
+    Select(Option<u64>)
+    Open(str)
+    Inspect(bool)
+    Answer(str)
+    Draft(str)
+    Send
+    Quit
+}
+
+pub struct State {
+    sample: Sample
+    rows: Vec<Row>
+    agent: Option<u64> = .None
+    open: Vec<str> = []
+    inspect: bool = true
+    draft: str = ""
+    /// Rendering to a file: draw, settle, quit.
+    snap: bool = false
+}
+
+pub fn State.new(move sample: Sample) -> State {
+    let rows = project(sample.items, 0)
+    State { sample: move sample, rows: move rows }
+}
+
+pub fn State.is_open(s: State, key: str) -> bool { s.open.contains(key) }
+
+/// Whom a draft goes to: "→ Board (addressed)" for `@board …`, else the router decides.
+pub fn address(agents: Vec<Agent>, draft: str) -> str {
+    if !draft.starts_with("@") { return "→ the router decides" }
+    let name = draft[1..draft.find(" ") ?? draft.len()]
+    for a in agents { if a.agent_id == name { return "→ ${a.name} (addressed)" } }
+    "→ no agent \"${name}\""
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) { helm.view.window(s, mut v) }
+    fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) { update(mut s, msg.clone(), mut cmds) }
+}
+
+fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Select(a) => s.agent = a
+        .Open(key) => {
+            if s.open.contains(key) { s.open.retain { k => k != key } } else { s.open.push(move key) }
+        }
+        .Inspect(on) => s.inspect = on
+        .Quit => cmds.quit()
+        .Answer(name) => {
+            s.draft = "@${name} "
+            cmds.focus(ui.key("window").child("main").child("feed").child("pinned").child("composer").child("in").child("draft"))
+        }
+        .Draft(text) => s.draft = move text
+        .Send => {
+            let text = s.draft.trim()
+            if text.is_empty() { return }
+            let to = address(s.sample.status.agents, text)
+            let agent = ""
+            for a in s.sample.status.agents { if text.starts_with("@${a.agent_id}") { agent = a.name.clone() } }
+            s.rows.push(.Talk(Talk { key: "sent-${s.rows.len()}", agent, asked: text, route: to.replace(" (", " · ").replace(")", ""), time: "now" }))
+            s.draft = ""
+        }
+    }
+}
+
+namespace helm.view
+
+pub fn window(s: helm.State, mut v: ui.View<helm.Msg>) {
+    let vp = v.vp()
+    if s.snap { v.key(.Char { ch: 113 }, ui.Mods { cmd: true }, .Quit) }
+    if s.inspect { v.key(.Escape, ui.Mods {}, .Inspect(false)) }
+    let side: f32 = 272.0
+    let panel: f32 = if s.inspect { 420.0 } else { 8.0 }
+    v.row("window", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(WINDOW)) }) }) { mut v =>
+        sidebar(s, mut v, side)
+        v.col("main", ui.Box { w: .Fixed(vp.w - side - panel), h: .Fill, pad: ui.Insets.xy(0.0, 8.0) }) { mut v => feed(s, mut v, vp.w - side - panel) }
+        if s.inspect { thread(s, mut v, panel) }
+    }
+}
+
+namespace helm
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } { run() }
+}
+
+fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
+    let sample = try { std.json.decode<Sample>(std.sys.Fs.read_text("sample/helm.json")?)? } catch { _ => return 1 }
+    let sh = ui.Window.open(1440.0, 900.0, "Helm", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2 }
+    for (face, file) in helm.view.FONTS { let _ = sh.font(face, file, 0) }
+    let app = State.new(move sample)
+    app.snap = std.os.args().contains("--headless-render")
+    let w = ui.Scene.open<Msg>(1024, 1440.0, 900.0)
+    // A transcript opens at its end. A scroll box has no "keep to the end", so turn the wheel over it.
+    let _ = sh.post_event(ui.engine.EV_MOVE, 0, 1240 * 16, 400 * 16)
+    let _ = sh.post_event(ui.engine.EV_SCROLL, 0, 0, -20000 * 16)
+    if app.snap {
+        w.prefer(.Instant)
+        // A picture: run a few times over the same scene, quitting each time, so the last frame has settled.
+        for _n in 0..6 {
+            let _ = sh.post_event(ui.engine.EV_KEY, 1, 113, 0)
+            sh.run_app(mut w, mut app, 16)
+        }
+        let _ = sh.post_event(ui.engine.EV_KEY, 1, 113, 0)
+    }
+    sh.run_app(mut w, mut app, 16)
+    sh.close()
+    0
+}

@@ -1,0 +1,75 @@
+/// The toolbar's icons as strokes on a 16-point canvas. Rune draws Helm's from SVG paths; Blood UI's
+/// `v.icon` names a system symbol or a file.
+namespace helm.view
+
+pub enum Glyph { Panel, Chat, Pencil, Reply, Down, Open, Fold, Close, Expand, Pause, Stop, Sort, Flag, Prompt, Fail, Right, Globe }
+
+fn stroke(mut c: ui.canvas.Ctx, pts: [f32], k: f32, st: ui.canvas.StrokeStyle) {
+    let i: u64 = 0
+    while i + 3 < pts.len {
+        c.line(ui.canvas.Pt.new(pts[i] * k, pts[i + 1] * k), ui.canvas.Pt.new(pts[i + 2] * k, pts[i + 3] * k), st)
+        i += 2
+    }
+}
+
+pub fn glyph<M>(mut v: ui.View<M>, key: str, g: Glyph, size: f32, rgb: u32) {
+    let k = size / 16.0
+    let st = ui.canvas.StrokeStyle { width: 1.2 * k, ink: ink(rgb), caps: ui.CAP_ROUND }
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        match g {
+            .Panel => { stroke(mut c, [2.5, 3.0, 13.5, 3.0, 13.5, 13.0, 2.5, 13.0, 2.5, 3.0], k, st); stroke(mut c, [6.2, 3.0, 6.2, 13.0], k, st) }
+            .Chat => stroke(mut c, [3.0, 3.0, 13.0, 3.0, 13.0, 11.0, 7.0, 11.0, 4.5, 13.0, 4.5, 11.0, 3.0, 11.0, 3.0, 3.0], k, st)
+            .Pencil => stroke(mut c, [3.0, 13.0, 3.6, 10.2, 11.0, 2.8, 13.2, 5.0, 5.8, 12.4, 3.0, 13.0], k, st)
+            .Reply => { stroke(mut c, [6.0, 4.0, 2.5, 7.0, 6.0, 10.0], k, st); stroke(mut c, [2.5, 7.0, 10.0, 7.0, 13.0, 9.0, 13.0, 12.5], k, st) }
+            .Down => stroke(mut c, [4.5, 6.5, 8.0, 10.0, 11.5, 6.5], k, st)
+            .Right => stroke(mut c, [6.5, 4.5, 10.0, 8.0, 6.5, 11.5], k, st)
+            .Open => { stroke(mut c, [7.0, 4.0, 3.0, 4.0, 3.0, 13.0, 12.0, 13.0, 12.0, 9.0], k, st); stroke(mut c, [9.5, 2.5, 13.5, 2.5, 13.5, 6.5], k, st); stroke(mut c, [13.5, 2.5, 7.5, 8.5], k, st) }
+            .Fold => { stroke(mut c, [2.5, 8.0, 13.5, 8.0], k, st); stroke(mut c, [5.5, 2.5, 8.0, 5.0, 10.5, 2.5], k, st); stroke(mut c, [5.5, 13.5, 8.0, 11.0, 10.5, 13.5], k, st) }
+            .Close => { stroke(mut c, [3.5, 3.5, 12.5, 12.5], k, st); stroke(mut c, [12.5, 3.5, 3.5, 12.5], k, st) }
+            .Expand => { stroke(mut c, [9.5, 2.5, 13.5, 2.5, 13.5, 6.5], k, st); stroke(mut c, [13.5, 2.5, 9.5, 6.5], k, st); stroke(mut c, [2.5, 9.5, 2.5, 13.5, 6.5, 13.5], k, st); stroke(mut c, [2.5, 13.5, 6.5, 9.5], k, st) }
+            .Pause => { let b = ui.canvas.StrokeStyle { width: 2.2 * k, ..st }; stroke(mut c, [5.5, 4.0, 5.5, 12.0], k, b); stroke(mut c, [10.5, 4.0, 10.5, 12.0], k, b) }
+            .Stop => { let b = ui.canvas.StrokeStyle { width: 7.0 * k, caps: 0, ..st }; stroke(mut c, [4.5, 8.0, 11.5, 8.0], k, b) }
+            .Sort => { stroke(mut c, [3.0, 5.0, 13.0, 5.0], k, st); stroke(mut c, [5.0, 8.0, 11.0, 8.0], k, st); stroke(mut c, [7.0, 11.0, 9.0, 11.0], k, st) }
+            .Flag => { let b = ui.canvas.StrokeStyle { width: 6.0 * k, caps: 0, ..st }; stroke(mut c, [4.0, 6.0, 13.0, 6.0], k, b); stroke(mut c, [4.0, 3.0, 4.0, 13.5], k, st) }
+            .Prompt => { stroke(mut c, [2.5, 4.5, 6.0, 8.0, 2.5, 11.5], k, st); stroke(mut c, [8.0, 12.0, 13.5, 12.0], k, st) }
+            .Fail => { c.arc(ui.canvas.Pt.new(8.0 * k, 8.0 * k), 6.0 * k, 0.0, 6.283, st); stroke(mut c, [6.0, 6.0, 10.0, 10.0], k, st); stroke(mut c, [10.0, 6.0, 6.0, 10.0], k, st) }
+            .Globe => { c.arc(ui.canvas.Pt.new(8.0 * k, 8.0 * k), 5.5 * k, 0.0, 6.283, st); stroke(mut c, [2.5, 8.0, 13.5, 8.0], k, st); stroke(mut c, [8.0, 2.5, 8.0, 13.5], k, st) }
+        }
+    }
+    v.decorative()
+}
+
+/// The dotted square Helm shows while something works.
+pub fn working<M>(mut v: ui.View<M>, key: str, size: f32) {
+    let step = size / 5.0
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, t =>
+        let phase = (t.ns / 120000000) % 5
+        for j in 0..5u64 {
+            for i in 0..5u64 {
+                let on = (i + j + 5 - phase) % 5 < 2
+                let y = (j.to_f32() + 0.5) * step
+                let x = i.to_f32() * step
+                c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + step * 0.5, y), ui.canvas.StrokeStyle { width: step * 0.5, ink: ink(if on { 0x909090 } else { 0x3c3c3c }) })
+            }
+        }
+    }
+    v.decorative()
+}
+
+fn dot<M>(mut v: ui.View<M>, key: str, rgb: u32) {
+    v.rect(key, ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(ui.Style { radius: 3.5, bg: .Some(ink(rgb)) }) })
+}
+
+/// A 16x16 pixel avatar, one painted rectangle per run of a colour.
+pub fn avatar<M>(mut v: ui.View<M>, key: str, name: str, size: f32) {
+    let k = size / 16.0
+    let runs: [Run] = match name { "Board" => BOARD, "Docs" => DOCS, _ => OPS }
+    v.stack(key, ui.Box.fixed(size, size)) { mut v =>
+        for r in runs {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(r.x.to_f32() * k, r.y.to_f32() * k, r.n.to_f32() * k, k), fill: ink(r.rgb)
+            })
+        }
+        v.decorative()
+    }
+}

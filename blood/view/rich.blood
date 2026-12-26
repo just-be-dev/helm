@@ -1,0 +1,98 @@
+/// Paragraphs that mix styles. A Blood UI text node has one style, and `ui.tokens.layout_rich` cannot
+/// call the view's own text measurement (its measurer is a read borrow, `View.measure_text` needs
+/// `mut`), so this wraps the words itself and paints each run on one node.
+namespace helm.view
+
+@derive(Copy, Eq) pub enum Kind { Plain, Strong, Code, Link, Keyword, Type, Func, Quiet }
+
+pub struct Para {
+    text: str = ""
+    spans: Vec<(u64, Kind)> = []
+}
+
+pub fn Para.push(mut p: Para, s: str, kind: Kind) {
+    if s.is_empty() { return }
+    p.text.push(s)
+    p.spans.push((p.text.len(), kind))
+}
+
+/// How a paragraph looks: size, line height, and the ink of plain and strong text.
+@derive(Copy) pub struct Look { size: f32 = 14.0, lh: f32 = 22.0, face: u8 = REGULAR, rgb: u32 = STRONG }
+
+@derive(Copy) struct Frag { x: f32, w: f32, line: u64, from: u64, to: u64, kind: Kind }
+
+fn face_of(look: Look, k: Kind) -> ui.Font {
+    match k {
+        .Strong => ui.Font.sized(look.size, SEMIBOLD)
+        .Code => ui.Font.sized(look.size - 1.0, MONO)
+        _ => ui.Font.sized(look.size, look.face)
+    }
+}
+
+/// Words onto lines: neighbours of one kind on one line are one fragment, so they are shaped whole.
+fn wrap<M>(mut v: ui.View<M>, p: Para, w: f32, look: Look) -> (Vec<Frag>, u64) {
+    let out: Vec<Frag> = []
+    let (line, x, at): (u64, f32, u64) = (0, 0.0, 0)
+    for (end, kind) in p.spans {
+        let font = face_of(look, kind)
+        let space = v.measure_text(" ", font)
+        let pad: f32 = if kind == .Code { 4.0 } else { 0.0 }
+        x += pad
+        let (start, from): (u64, f32) = (at, x)
+        while at < end {
+            // One word, or the spaces before it.
+            if p.text.byte(at) == '\n' {
+                if at > start { out.push(Frag { x: from, w: x - from, line, from: start, to: at, kind }) }
+                line += 1
+                x = pad
+                from = pad
+                at += 1
+                start = at
+                continue
+            }
+            let gap = at
+            while gap < end && p.text.byte(gap) == ' ' { gap += 1 }
+            let stop = gap
+            while stop < end && p.text.byte(stop) != ' ' && p.text.byte(stop) != '\n' { stop += 1 }
+            let blank = (gap - at).to_f32() * space
+            let ww = if stop > gap { v.measure_text(p.text[gap..stop], font) } else { 0.0 }
+            if x + blank + ww + pad > w && x > pad && stop > gap {
+                if at > start { out.push(Frag { x: from, w: x - from, line, from: start, to: at, kind }) }
+                line += 1
+                x = pad
+                from = pad
+                start = gap
+                blank = 0.0
+            }
+            x += blank + ww
+            at = stop
+        }
+        if at > start { out.push(Frag { x: from, w: x - from, line, from: start, to: at, kind }) }
+        x += pad
+    }
+    (out, line + 1)
+}
+
+/// Draws `p` wrapped at `w`; code spans get their own ground.
+pub fn rich<M>(mut v: ui.View<M>, key: str, p: Para, w: f32, look: Look) {
+    let (frags, lines) = wrap(mut v, p, w, look)
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(lines.to_f32() * look.lh) }) { mut v =>
+        for f in frags {
+            let y = f.line.to_f32() * look.lh
+            if f.kind == .Code {
+                let _ = v.paint_rect(ui.PaintRect {
+                    at: ui.Rect.new(f.x - 4.0, y + 2.5, f.w + 8.0, look.lh - 5.0), fill: ink(0x262626), radius: 4.0
+                    border_w: 1.0, border_color: ink(0x303030)
+                })
+            }
+            let rgb = match f.kind { .Link => ACCENT, .Code => STRONG, .Keyword => KEYWORD, .Type => TYPE, .Func => FUNC, .Quiet => BODY, _ => look.rgb }
+            let _ = v.paint_text(p.text[f.from..f.to], ui.PaintText {
+                at: ui.Rect.new(f.x, y, f.w + 6.0, look.lh), color: ink(rgb), font: face_of(look, f.kind)
+            })
+            if f.kind == .Link {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(f.x, y + look.lh - 3.5, f.w, 1.0), fill: ink(0x5f6f96) })
+            }
+        }
+        v.describe(0, p.text)
+    }
+}
