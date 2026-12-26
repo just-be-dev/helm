@@ -1,0 +1,313 @@
+/// Live reload of the app itself (docs/guide.md "Live reload"), and the drafts that survive it.
+///
+/// Two things replace a running app with a new build:
+///
+/// - **The installer** (`mise run app:install`, which helmd's live reload runs): it asks the running app to quit (a
+///   Cocoa quit, as ⌘Q), swaps the bundle, and opens the new one. It waits first while the app holds a *busy marker*
+///   (`~/Library/Caches/mac-app/busy/<pid>`, the `mac-app` protocol), for up to 15 minutes.
+/// - **The app's own watch** (any other replacement of the executable, or a development build with
+///   `HELM_APP_RELOAD=1`): it looks at the executable every `POLL` and, once it changed, relaunches itself (`open -n`
+///   for a bundle) when `waits_for` has nothing to say.
+///
+/// Both follow one rule (`waits_for`): not while a message is being sent, a dialog is open or Settings has unsaved
+/// fields, and **not while the user is typing**: a draft holds the relaunch until nothing in it changed for
+/// `TYPING_PAUSE`. The app keeps the busy marker exactly while there is something to wait for, so the installer waits
+/// too.
+///
+/// The drafts are saved regardless, so even a relaunch that goes ahead loses nothing: the Orchestrator composer (text,
+/// caret and selection, pasted images) and the needs-you answer panel. They go to `$HELM_HOME/run/app-restore.json`
+/// (0600, images beside it in `app-restore-images/`, 0700) with the view, on quit (the installer's, ⌘Q), before a
+/// relaunch, and `SAVE_DEBOUNCE` after they last changed (so a crash keeps them too). The next start reads and deletes
+/// the file and puts the drafts back in their fields, focused, **never sent**; the view only when the file is fresh,
+/// the drafts whatever its age.
+///
+/// The watch is on when the app runs from an app bundle; `HELM_APP_RELOAD=1` turns it on elsewhere, `HELM_APP_RELOAD=0`
+/// off. Saving drafts is always on.
+///
+/// Ported from `app/src/reload.rs`. Still there, because they need the app's whole state: filling a `Restore` from it
+/// (`capture`), putting one back (`apply`: only into empty fields, the composer focused before the answer panel, the
+/// artifact panel once helmd is connected) and saving the annotation draft. The app shows no file's error; it logs it.
+namespace helm.reload
+
+/// How often to look at the executable, in ms like every time here.
+pub const POLL: i64 = 3000
+/// How often to call `tick`.
+pub const TICK: i64 = 2000
+/// A draft unchanged for this long no longer holds a relaunch (it is carried over instead).
+pub const TYPING_PAUSE: i64 = 30_000
+/// Drafts unchanged for this long are written to disk.
+pub const SAVE_DEBOUNCE: i64 = 1000
+/// A restore file older than this restores the drafts but not the view (a crash long ago).
+const RESTORE_MAX_AGE: i64 = 300_000
+
+// ---------------------------------------------------------------- the executable
+
+/// Identifies one build of the executable: replacing the file changes its inode or time.
+@derive(Eq, Show) pub struct Stamp { inode: u64, modified: i64, len: u64 }
+
+/// None for a missing file: an install in progress, so look again next time.
+pub fn stamp(path: str) -> Option<Stamp> needs { std.sys.Fs } {
+    let .Ok(st) = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) else { return .None }
+    .Some(Stamp { inode: st.inode, modified: st.modified.ns, len: st.len })
+}
+
+/// The `.app` bundle an executable is in (`/…/Helm.app/Contents/MacOS/helm` is in `/…/Helm.app`).
+pub fn bundle_of(exe: str) -> Option<str> {
+    let dir = std.path.parent(exe) ?? ""
+    let bundle = std.text.strip_suffix(dir, "/Contents/MacOS") ?? return .None
+    if bundle.ends_with(".app") { .Some(bundle) } else { .None }
+}
+
+/// Whether to watch for new builds: in a bundle by default; `HELM_APP_RELOAD` (`env`) overrides.
+pub fn enabled(exe: str, env: str) -> bool { env == "1" || (env != "0" && bundle_of(exe).is_some()) }
+
+/// Where the installer looks for this process's busy marker, on macOS; "" elsewhere.
+pub fn busy_marker() -> str needs { std.sys.Env, std.sys.Process } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() || !(std.os.target() is .MacOs) { "" } else { "$home/Library/Caches/mac-app/busy/${std.sys.Process.pid()}" }
+}
+
+/// Starts the new build; exit once it did. An error means: keep running the old build rather than leave the user
+/// without an app.
+pub fn start_new_build(exe: str, args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    if bundle_of(exe) is .Some(bundle) {
+        std.sys.Process.run(std.sys.Command { args: ["-n", bundle], ..std.sys.command("/usr/bin/open") })?
+        return
+    }
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true }
+    helm.client.disown(std.sys.spawn_io(std.sys.Command { args: args.clone(), ..std.sys.command(exe) }, options)?)
+}
+
+// ---------------------------------------------------------------- the restore file
+
+/// What the new process restores.
+@derive(std.Json, Eq, Show) pub struct Restore {
+    /// "dispatch", "agent", "agent-settings", "settings", "costs" or "characters"; see `place`.
+    @std.Json(rename_all: "camelCase") pub view: str = "dispatch"
+    pub agent: Option<str> = .None
+    pub thread: Option<str> = .None
+    /// The Orchestrator composer's text, and its selection (byte offsets; equal for a caret).
+    pub draft: str = ""
+    pub anchor: u64 = 0
+    pub focus: u64 = 0
+    /// Images pasted or dropped into the composer.
+    pub images: Vec<SavedImage> = []
+    /// Dropped files' path pills (absolute paths).
+    pub files: Vec<str> = []
+    /// The needs-you answer panel, when one was open.
+    pub need: Option<NeedDraft> = .None
+    pub sidebar_open: bool = true
+    /// Orchestrator shows the chat transcript instead of the feed.
+    pub transcript: bool = false
+    /// The artifact panel, when one was open.
+    pub artifact: Option<SavedArtifact> = .None
+    /// Unix seconds when it was written.
+    pub written: i64 = 0
+}
+
+/// A composer image: its bytes are `file` in the images directory.
+@derive(std.Json, Eq, Show) pub struct SavedImage {
+    pub name: str = ""
+    /// Stays the same while the image is in the composer: "<key>.png".
+    pub file: str = ""
+    /// Width and height.
+    pub size: Option<Vec<u32>> = .None
+}
+
+/// The needs-you answer panel's draft.
+@derive(std.Json, Eq, Show) pub struct NeedDraft {
+    @std.Json(rename_all: "camelCase") pub agent_id: str = ""
+    pub item_id: str = ""
+    pub option: Option<str> = .None
+    pub text: str = ""
+    pub quiet: bool = false
+}
+
+/// The open artifact panel.
+@derive(std.Json, Eq, Show) pub struct SavedArtifact {
+    @std.Json(rename_all: "camelCase") pub agent_id: str = ""
+    pub id: str = ""
+    pub version: Option<u32> = .None
+    /// Expanded to the whole window.
+    pub expanded: bool = false
+    /// The Source tab instead of Rendered.
+    pub source: bool = false
+}
+
+/// A restore file as read, with its images' bytes, in `restore.images`' order.
+@derive(Eq, Show) pub struct Taken { pub restore: Restore, pub images: Vec<Vec<u8>> = [] }
+
+/// The view and its agent; the Orchestrator for anything unknown ("bridge" is its name in a file from before the
+/// rename).
+pub fn Restore.place(r: Restore) -> (str, Option<str>) {
+    match r.view {
+        "settings" | "costs" => (r.view.clone(), .None)
+        "agent" | "agent-settings" | "characters" if r.agent.is_some() => (r.view.clone(), r.agent.clone())
+        _ => ("dispatch", .None)
+    }
+}
+
+/// `status` is in: true when the restored view's agent is gone. The app falls back to the Orchestrator then, with the
+/// thread and panel closed, which belonged to it.
+pub fn Restore.stale(r: Restore, agents: Vec<helm.protocol.AgentDigest>) -> bool {
+    let (_, agent) = r.place()
+    let .Some(id) = agent else { return false }
+    !agents.any({ a => a.agent_id == id && a.state != "archived" })
+}
+
+/// Whether the drafts hold anything worth keeping.
+pub fn Restore.has_draft(r: Restore) -> bool {
+    !r.draft.trim().is_empty() || !r.images.is_empty() || !r.files.is_empty() || (r.need is .Some(n) && !n.text.trim().is_empty())
+}
+
+/// Changes whenever a draft, the view or a panel does.
+fn Restore.signature(r: Restore) -> u64 { std.hash.fnv1a(std.bytes.of_str(std.json.encode(Restore { written: 0, ..r.clone() }))) }
+
+/// `/run/app-restore.json`'s images are in `/run/app-restore-images`.
+fn images_dir(path: str) -> str { "${std.text.strip_suffix(path, ".json") ?? path}-images" }
+
+/// Writes the restore file (0600) and its images (in a 0700 directory beside it). `image` gives an image's bytes; it is
+/// asked only for the ones not written yet.
+pub fn Restore.save(r: Restore, path: str, now: i64, image: SavedImage -> Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.path.parent_view(path) is .Some(dir) { std.sys.Fs.make_dir_all(dir)? }
+    let dir = images_dir(path)
+    if r.images.is_empty() || !((try std.sys.Fs.lstat(dir)) is .Ok(st) && st.kind is .Dir && st.mode & 0o777 == 0o700) {
+        std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { kind, .. } if kind is .NotFound => {}, _ => ? }
+    }
+    if !r.images.is_empty() {
+        std.sys.Fs.create_dir_mode(dir, 0o700) catch { std.sys.IoError { kind, .. } if kind is .Exists => {}, _ => ? }
+        let there = [e.name.clone() for e in std.sys.Fs.list(dir)?]
+        for img in r.images { if !there.contains(img.file) { write_private("$dir/${img.file}", image(img))? } }
+        for name in there { if !r.images.any({ i => i.file == name }) { std.sys.Fs.remove("$dir/$name") ?? () } }
+    }
+    write_private(path, std.bytes.of_str(std.json.encode(Restore { written: now / 1000, ..r.clone() })))?
+}
+
+/// Replaces `path` with `bytes`, readable by the user only.
+fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, 0o600)?
+    if (try file.write_all(bytes)) is .Err(e) {
+        std.sys.AtomicFile.abort(move file)
+        fail e.clone()
+    }
+    std.sys.AtomicFile.commit(move file)?
+}
+
+/// Reads and deletes the restore file and its images. The view comes back only from a fresh file; the drafts from any.
+pub fn take(path: str, now: i64) -> Option<Taken> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    std.sys.Fs.remove(path) ?? ()
+    let dir = images_dir(path)
+    defer { std.sys.Fs.remove_tree(dir) ?? () }
+    let r = std.json.decode<Restore>(text) ?? return .None
+    let (kept, images): (Vec<SavedImage>, Vec<Vec<u8>>) = ([], [])
+    for img in r.images {
+        // Only a plain file name: the restore file names nothing outside its directory.
+        if img.file.is_empty() || img.file.contains("/") || img.file is "." | ".." { continue }
+        if (try std.sys.Fs.read("$dir/${img.file}")) is .Ok(bytes) {
+            kept.push(img.clone())
+            images.push(bytes.clone())
+        }
+    }
+    r.images = kept
+    if now / 1000 - r.written > RESTORE_MAX_AGE / 1000 {
+        r = Restore { draft: r.draft, anchor: r.anchor, focus: r.focus, images: r.images, files: r.files, need: r.need }
+    }
+    .Some(Taken { restore: r, images })
+}
+
+// ---------------------------------------------------------------- when
+
+/// What of the app, besides its drafts, a relaunch waits for.
+@derive(Copy, Eq, Show) pub struct Busy {
+    pub sending: bool = false
+    pub dialog_open: bool = false
+    pub settings_dirty: bool = false
+    /// The annotation draft holds something.
+    pub markup: bool = false
+}
+
+/// Why not to relaunch now, if there is a reason. `typing_idle`: since a draft last changed.
+pub fn waits_for(busy: Busy, has_draft: bool, typing_idle: i64) -> Option<str> {
+    if busy.sending { return .Some("a message is being sent") }
+    if busy.dialog_open { return .Some("a dialog is open") }
+    if busy.settings_dirty { return .Some("Settings has unsaved fields") }
+    if (has_draft || busy.markup) && typing_idle < TYPING_PAUSE { return .Some("you are typing") }
+    .None
+}
+
+/// The app's side of live reload. `drafts` in its functions is the app's state as it would be saved now.
+pub struct Reload {
+    /// Where the drafts and the view are saved (`helm.client.Paths.restore`); "" in a test, then nothing here acts.
+    priv path: str = ""
+    /// `busy_marker`; "" when no installer looks for one.
+    priv marker: str = ""
+    /// A new build is there; relaunch when nothing holds it.
+    pub ready: bool = false
+    /// Why it still waits (shown in the sidebar footer).
+    pub waiting: Option<str> = .None
+    /// The busy marker is there.
+    priv held: bool = false
+    /// The drafts as last seen, when they changed to that, and as last written to `path`.
+    priv seen: Option<u64> = .None
+    priv changed: Option<i64> = .None
+    priv saved: Option<u64> = .None
+}
+
+pub fn Reload.new(path: str, marker: str) -> Reload { Reload { path: path.clone(), marker: marker.clone() } }
+
+/// On every change of the app's state: notices a draft changing at once, so the busy marker is up before the installer
+/// looks.
+pub fn Reload.note(mut r: Reload, drafts: Restore, busy: Busy, now: i64) needs { std.sys.Fs } {
+    if r.path.is_empty() { return }
+    r.see(drafts.signature(), now)
+    r.hold(r.reason(drafts, busy, now).is_some())
+}
+
+/// Every `TICK`: saves drafts that settled, and lets the busy marker go after the typing pause.
+pub fn Reload.tick(mut r: Reload, drafts: Restore, busy: Busy, now: i64, image: SavedImage -> Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if r.path.is_empty() { return }
+    r.note(drafts, busy, now)
+    // Nothing typed since the start (or since the restore file was taken): nothing to write.
+    if r.saved is .None && !drafts.has_draft() && !busy.markup { r.saved = r.seen }
+    if r.saved != r.seen && r.typing_idle(now) >= SAVE_DEBOUNCE {
+        drafts.save(r.path, now, image)?
+        r.saved = r.seen
+    }
+}
+
+/// The executable changed (every `POLL` from then on): true to relaunch now, after `quit`.
+pub fn Reload.new_build(mut r: Reload, drafts: Restore, busy: Busy, now: i64) -> bool {
+    r.ready = true
+    r.see(drafts.signature(), now)
+    r.waiting = r.reason(drafts, busy, now)
+    r.waiting is .None
+}
+
+/// The app is quitting (⌘Q, the Dock, the installer) or relaunching: saves the drafts and the view.
+pub fn Reload.quit(mut r: Reload, drafts: Restore, now: i64, image: SavedImage -> Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    defer r.hold(false)
+    if !r.path.is_empty() { drafts.save(r.path, now, image)? }
+}
+
+priv fn Reload.see(mut r: Reload, signature: u64, now: i64) {
+    if r.seen != .Some(signature) {
+        r.seen = .Some(signature)
+        r.changed = .Some(now)
+    }
+}
+
+/// Since the drafts last changed (long ago when they never did).
+priv fn Reload.typing_idle(r: Reload, now: i64) -> i64 { if r.changed is .Some(at) { now - at } else { std.i64.MAX } }
+
+priv fn Reload.reason(r: Reload, drafts: Restore, busy: Busy, now: i64) -> Option<str> { waits_for(busy, drafts.has_draft(), r.typing_idle(now)) }
+
+/// Puts up or takes down the busy marker.
+priv fn Reload.hold(mut r: Reload, on: bool) needs { std.sys.Fs } {
+    if r.held == on || r.marker.is_empty() { return }
+    r.held = on
+    if on {
+        if std.path.parent_view(r.marker) is .Some(dir) { std.sys.Fs.make_dir_all(dir) ?? () }
+        std.sys.write_text(r.marker, "") ?? ()
+    } else { std.sys.Fs.remove(r.marker) ?? () }
+}

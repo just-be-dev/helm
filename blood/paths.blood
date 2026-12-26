@@ -1,0 +1,98 @@
+/// File path completion in the composer: when the word under the caret looks like a path (`/…`, `~/…`, `./…`, `../…`),
+/// the popup lists the entries of its directory that start with the typed leaf (case-insensitive), directories first.
+/// A bare `/word` at the very start of the message is a slash command, not a path. Ported from `app/src/paths.rs`.
+///
+/// Directories are read in the background into a small cache: a miss asks for a read and shows nothing until it
+/// lands; a stale hit is shown and read again. An unreadable directory lists nothing.
+namespace helm.paths
+
+/// At most this many rows.
+pub const LIMIT: u64 = 50
+/// A cached listing older than this (ms) is read again (still shown meanwhile).
+const FRESH: i64 = 3000
+
+@derive(Eq, Show) pub struct Entry { pub name: str, pub dir: bool = false }
+
+/// The path being typed: the word before the caret (back to whitespace), and where it starts, in bytes.
+@derive(Eq, Show) pub struct Token { pub start: u64, pub text: str }
+
+/// What is typed up to and including the last `/` (the directory), and the leaf after it.
+pub fn Token.split(t: Token) -> (str, str) {
+    let cut = std.bytes.rfind_byte(t.text, '/')
+    let at = if cut is .Some(i) { i + 1 } else { 0 }
+    (t.text[0..at].clone(), t.text[at..t.text.len()].clone())
+}
+
+/// The path token under the caret (a byte offset), if the word there looks like a path.
+pub fn token(text: str, caret: u64) -> Option<Token> {
+    if caret > text.len() || !text.is_char_boundary(caret) { return .None }
+    let start: u64 = 0
+    for i in 0..caret { if text.byte(i) is ' ' | '\n' | '\t' | '\r' { start = i + 1 } }
+    let word = text[start..caret].clone()
+    if !(word.starts_with("/") || word.starts_with("~/") || word.starts_with("./") || word.starts_with("../")) { return .None }
+    // `/word` opening the message is a slash command; a second `/` makes it a path again.
+    if start == 0 && word.starts_with("/") && std.text.count(word, "/") == 1 { return .None }
+    .Some(Token { start, text: word })
+}
+
+/// The directory to list for `typed` (the part up to the last `/`): `~` is the home directory, `./` and `../` are
+/// relative to `base`; "" for a home or base that isn't known.
+pub fn resolve(typed: str, home: str, base: str) -> Option<str> {
+    if typed.starts_with("/") { return .Some(typed.clone()) }
+    if typed.starts_with("~/") { return if home.is_empty() { .None } else { .Some("$home/${typed[2..typed.len()]}") } }
+    if base.is_empty() { .None } else { .Some("$base/$typed") }
+}
+
+/// Reads `dir`, sorted (directories first, then by name, case-insensitive). Unreadable: empty. For a background task.
+pub fn read(dir: str) -> Vec<Entry> needs { std.sys.Fs } {
+    let rows: Vec<(str, Entry)> = []
+    for e in std.sys.Fs.list(dir) ?? [] {
+        // Follows a link, so one to a folder completes like a folder.
+        let is_dir = e.kind is .Dir || (e.kind is .Symlink && (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("$dir/${e.name}"))) is .Ok(st) && st.kind is .Dir)
+        rows.push(("${if is_dir { "a" } else { "b" }}${std.text.lower(e.name)}\0${e.name}", Entry { name: e.name.clone(), dir: is_dir }))
+    }
+    rows.sort_by { a, b => a.0.cmp(b.0) }
+    [r.1.clone() for r in rows]
+}
+
+/// The entries matching `leaf`: a case-insensitive prefix; dotfiles only when `leaf` starts with `.`; at most `LIMIT`.
+/// Keeps `entries`' order.
+pub fn filter(entries: Vec<Entry>, leaf: str) -> Vec<Entry> {
+    let (low, dots) = (std.text.lower(leaf), leaf.starts_with("."))
+    let out: Vec<Entry> = []
+    for e in entries {
+        if out.len() == LIMIT { break }
+        if (dots || !e.name.starts_with(".")) && std.text.lower(e.name).starts_with(low) && (e.dir || e.name != leaf) { out.push(e.clone()) }
+    }
+    out
+}
+
+/// What accepting `entry` for `t` does: the byte range of the leaf to replace and its text (`name/` for a directory,
+/// which keeps the popup open on its children).
+pub fn completion(t: Token, entry: Entry) -> (u64, u64, str) {
+    let (dir, _) = t.split()
+    (t.start + dir.len(), t.start + t.text.len(), if entry.dir { "${entry.name}/" } else { entry.name.clone() })
+}
+
+// ---------------------------------------------------------------- cache
+
+/// Listings by directory. `list` says which directory to read; a background task runs `read` on it and the window
+/// hands the result to `landed`.
+pub struct Cache { priv dirs: Map<str, Slot> = Map.new() }
+
+priv struct Slot { entries: Option<Vec<Entry>> = .None, read_at: i64, reading: bool = false }
+
+pub fn Cache.new() -> Cache { Cache {} }
+
+/// The listing of `dir`, none until the first one lands, and whether to read it now.
+pub fn Cache.list(mut c: Cache, dir: str, now: i64) -> (Option<Vec<Entry>>, bool) {
+    if c.dirs.len() > 64 { c.dirs.retain { _, s => now - s.read_at < FRESH * 10 } }
+    let slot = c.dirs.get(dir) ?? Slot { read_at: now }
+    let read = !slot.reading && (slot.entries is .None || now - slot.read_at > FRESH)
+    if read { c.dirs.insert(dir.clone(), Slot { reading: true, ..slot.clone() }) }
+    (slot.entries, read)
+}
+
+pub fn Cache.landed(mut c: Cache, dir: str, move entries: Vec<Entry>, now: i64) {
+    c.dirs.insert(dir.clone(), Slot { entries: .Some(entries), read_at: now })
+}

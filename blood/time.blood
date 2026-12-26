@@ -16,7 +16,7 @@ pub fn format_iso_ms(ms: i64) -> str {
     "${whole[0..19]}.${helm.text.pad(milli, 3)}Z"
 }
 
-pub fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+pub fn now_ms() -> i64 needs { std.sys.Clock } { std.i64.div_floor(std.sys.Clock.wall().ns, 1_000_000) }
 
 /// "now", "42s", "4m", "1h 05m": how long since `from`. "" when unknown.
 pub fn elapsed(from: Option<str>, now: i64) -> str {

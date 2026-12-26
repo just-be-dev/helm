@@ -1,0 +1,283 @@
+/// The app's side of inline runs: each command runs under its own `helm-pty-host` (`helm.host`), and the app is
+/// connected to it. Ported from the second half of `app/src/host.rs`, in the shape of `helm.client`: `Wire.run` is the
+/// background task that starts hosts, connects and reads, `Remotes` is the window's half, a plain value in the app's
+/// state, and `Wire.next` connects the two. A run has the app's own key.
+namespace helm.remote
+
+/// A run as the window sees it.
+@derive(Eq, Show) pub struct Remote {
+    pub key: str
+    /// The program reads a line with echo off (a password prompt), as the host last saw.
+    pub typing_hidden: bool = false
+    /// Stop was pressed.
+    pub stopping: bool = false
+}
+
+/// What the window hears of a run.
+@derive(Eq, Show) pub enum Event {
+    /// The terminal's bytes. The first after `attach` are what the command printed so far.
+    Output { key: str, bytes: Vec<u8> }
+    /// `typing_hidden` changed.
+    Hidden { key: str }
+    /// The command ended with this status; the run is forgotten.
+    Exited { key: str, code: i64 }
+    /// No host answers, so the run is forgotten; `why` is for the user.
+    Failed { key: str, why: str }
+}
+
+pub struct Remotes {
+    priv runs: Vec<Remote> = []
+    priv orders: Vec<Order> = []
+}
+
+priv enum Order {
+    Launch { key: str, spec: helm.host.Spec }
+    Attach { key: str, result: str }
+    Send { key: str, kind: u8, payload: Vec<u8> }
+}
+
+priv enum Heard { Frame { key: str, frame: helm.host.Frame }, Failed { key: str, why: str } }
+
+pub fn Remotes.new() -> Remotes { Remotes {} }
+
+/// The run, while its command goes on.
+pub fn Remotes.get(r: Remotes, key: str) -> Option<Remote> { .Some(r.runs[r.runs.find_index({ x => x.key == key })?].clone()) }
+
+/// Starts `spec` under a new host and attaches to it.
+pub fn Remotes.launch(mut r: Remotes, key: str, move spec: helm.host.Spec) {
+    r.runs.push(Remote { key: key.clone() })
+    r.orders.push(.Launch { key: key.clone(), spec })
+}
+
+/// Attaches to the host of the run whose result directory is `result`, after the app relaunched.
+pub fn Remotes.attach(mut r: Remotes, key: str, result: str) {
+    r.runs.push(Remote { key: key.clone() })
+    r.orders.push(.Attach { key: key.clone(), result: result.clone() })
+}
+
+/// Keys and the terminal's replies.
+pub fn Remotes.write(mut r: Remotes, key: str, bytes: [u8]) { if !bytes.is_empty() { r.send(key, helm.host.INPUT, bytes) } }
+
+pub fn Remotes.resize(mut r: Remotes, key: str, cols: u16, rows: u16) {
+    let size = std.bytes.Bytes.new()
+    size.push_u16_be(std.num.max(cols, 2))
+    size.push_u16_be(std.num.max(rows, 2))
+    r.send(key, helm.host.RESIZE, size)
+}
+
+/// Stops the command: the host sends SIGINT, SIGTERM after 2 s and SIGKILL after 4. A second Stop does nothing more.
+pub fn Remotes.stop(mut r: Remotes, key: str) {
+    for run in mut r.runs {
+        if run.key == key && !run.stopping {
+            run.stopping = true
+            r.orders.push(.Send { key: key.clone(), kind: helm.host.STOP, payload: [] })
+        }
+    }
+}
+
+priv fn Remotes.send(mut r: Remotes, key: str, kind: u8, payload: [u8]) {
+    if r.get(key).is_some() { r.orders.push(.Send { key: key.clone(), kind, payload: payload.to_vec() }) }
+}
+
+priv fn Remotes.hear(mut r: Remotes, move heard: Heard) -> Option<Event> {
+    match move heard {
+        .Failed { key, why } => {
+            r.runs.retain { run => run.key != key }
+            .Some(.Failed { key, why })
+        }
+        .Frame { key, frame } => match frame.kind {
+            helm.host.OUTPUT => if frame.payload.is_empty() { .None } else { .Some(.Output { key, bytes: frame.payload }) }
+            helm.host.HIDDEN => {
+                let (hidden, changed) = (frame.payload == [1], false)
+                for run in mut r.runs {
+                    if run.key == key && run.typing_hidden != hidden {
+                        run.typing_hidden = hidden
+                        changed = true
+                    }
+                }
+                if changed { .Some(.Hidden(key)) } else { .None }
+            }
+            helm.host.EXIT => {
+                r.runs.retain { run => run.key != key }
+                .Some(.Exited { key, code: status(std.text.from_utf8_lossy(frame.payload)) })
+            }
+            _ => .None
+        }
+    }
+}
+
+/// A status as the host writes it; 1 for one that can't be read.
+fn status(text: str) -> i64 { std.num.parse_i64(text.trim()) ?? 1 }
+
+// ---------------------------------------------------------------- between the two
+
+/// The background task and the window share this; `close` it once the task has ended.
+pub struct Wire {
+    priv orders: helm.mailbox.Mailbox<Order>
+    priv heard: helm.mailbox.Mailbox<Heard>
+}
+
+pub fn Wire.open() -> Wire needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let orders = helm.mailbox.Mailbox.open<Order>()?
+    errdefer helm.mailbox.Mailbox.close(move orders)
+    let heard = helm.mailbox.Mailbox.open<Heard>()?
+    Wire { orders, heard }
+}
+
+pub fn Wire.close(move w: Wire) needs { std.sys.Net } {
+    let Wire { orders, heard } = move w
+    helm.mailbox.Mailbox.close(move orders)
+    helm.mailbox.Mailbox.close(move heard)
+}
+
+/// Readable while there is something to hear: for `ui.Window.watch_fd` or `ui.app.Shell.fd`.
+pub fn Wire.fd(w: Wire) -> i32 { w.heard.fd() }
+
+/// Hands over what `r` has to send, and gives the next event for the window. Never waits.
+pub fn Wire.next(w: Wire, mut r: Remotes) -> Option<Event> needs { std.sys.Net } {
+    let orders = std.mem.take(mut r.orders)
+    for order in move orders { w.orders.put(move order) }
+    while w.heard.next() is .Some(heard) { if r.hear(move heard) is .Some(event) { return .Some(event) } }
+    .None
+}
+
+// ---------------------------------------------------------------- the background task
+
+/// How long (ns) a new run waits for its host's socket.
+const CONNECT: u64 = 5_000_000_000
+
+/// The host program beside this one.
+pub fn host_program() -> str needs { std.sys.Process } { "${std.path.parent(std.sys.Process.self_path() ?? "") ?? "."}/helm-pty-host" }
+
+priv struct Run {
+    key: str
+    result: str
+    /// The connection: none before the host answered, and after it went away. (An `Option` of these can't be changed in
+    /// place.)
+    host: Vec<helm.host.Peer> = Vec.new_linear()
+    /// The host's process, when this app started it: to be waited for when it ends.
+    child: Vec<std.sys.IoChild> = Vec.new_linear()
+    /// Sent before the host answered.
+    early: Vec<(u8, Vec<u8>)> = []
+    /// Until when to try to connect; none once connected or given up.
+    until: Option<u64>
+}
+
+/// Runs until the scope it is in is cancelled; the hosts go on after that. `program` starts a host (`host_program`).
+pub fn Wire.run(w: Wire, program: str) needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process } {
+    let poller = std.sys.Poll.open() ?? return
+    defer std.sys.Poll.close(mut poller) ?? ()
+    watch(mut poller, w.orders.fd())
+    let runs = Vec.new_linear<Run>()
+    while !std.tasks.scope_cancelled() {
+        let events: Vec<std.sys.PollEvent> = []
+        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(patience(runs))) ?? 0
+        while w.orders.next() is .Some(order) { w.obey(mut runs, move order, program) }
+        let i: u64 = 0
+        while i < runs.len() {
+            w.connect(mut runs[i], mut poller)
+            w.follow(mut runs[i], mut poller)
+            if runs[i].over() && (try runs.remove(i)) is .Ok(run) { run.forget() } else { i += 1 }
+        }
+    }
+    runs.drain_with { move run => run.forget() }
+}
+
+/// How long to wait for the next event: less while there is something to try again.
+fn patience(runs: Vec<Run>) -> u64 {
+    if runs.any({ r => r.until.is_some() || r.host.any({ h => h.waiting() > 0 }) }) { return 20_000_000 }
+    if runs.any({ r => r.host.is_empty() }) { 200_000_000 } else { 1_000_000_000 }
+}
+
+fn watch(mut poller: std.sys.Poller, fd: i32) needs { std.sys.Poll } {
+    std.sys.Poll.register(mut poller, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) ?? ()
+}
+
+priv fn Wire.obey(w: Wire, mut runs: Vec<Run>, move order: Order, program: str) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    match move order {
+        .Launch { key, spec } => match try start_host(program, spec) {
+            .Ok(child) => {
+                let run = Run { key, result: spec.result, until: .Some(std.sys.Clock.now() + CONNECT) }
+                run.child.push_linear(move child)
+                runs.push_linear(move run)
+            }
+            .Err(e) => w.heard.put(.Failed { key, why: "could not start the command's host: ${e.kind.message()}" })
+        }
+        // A host that is there answers at once.
+        .Attach { key, result } => runs.push_linear(Run { key, result, until: .Some(0) })
+        .Send { key, kind, payload } => for run in mut runs {
+            if run.key != key { continue }
+            if run.host.is_empty() { run.early.push((kind, payload.clone())) }
+            for host in mut run.host { host.send(kind, payload) }
+        }
+    }
+}
+
+/// Starts a host and gives it the run on its stdin. It is in a session of its own, so a signal to the app's group (a
+/// terminal's Ctrl-C on a development build) does not reach it.
+fn start_host(program: str, spec: helm.host.Spec) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // One left by a host that crashed would refuse the connection until the new one is there.
+    std.sys.Fs.remove(helm.host.socket_path(spec.result)) ?? ()
+    let command = std.sys.Command { cwd: spec.cwd.clone(), ..std.sys.command(program) }
+    let log = std.sys.Stream.File { path: "${spec.result}/host.log", append: true }
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: log, own_group: false, reset_sigpipe: true, detached: true })?
+    errdefer std.sys.IoChild.abort(move child)
+    child.write_all(std.bytes.of_str(std.json.encode(spec)))?
+    child.close_stdin()
+    child
+}
+
+/// Tries to reach a host that hasn't answered yet.
+priv fn Wire.connect(w: Wire, mut run: Run, mut poller: std.sys.Poller) needs { std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    let .Some(until) = run.until else { return }
+    match try std.sys.Unix.connect(helm.host.socket_path(run.result)) {
+        .Ok(fd) => {
+            let host = helm.host.Peer.new(move fd)
+            watch(mut poller, host.fd())
+            for (kind, payload) in run.early { host.send(kind, payload) }
+            run.host.push_linear(move host)
+            run.until = .None
+        }
+        .Err(e) => if std.sys.Clock.now() >= until {
+            run.until = .None
+            w.heard.put(.Failed { key: run.key.clone(), why: "the command's host did not answer: ${e.kind.message()}" })
+        }
+    }
+}
+
+/// Both ways on a connection, as far as that goes without waiting.
+priv fn Wire.follow(w: Wire, mut run: Run, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll } {
+    let ended = false
+    for host in mut run.host {
+        host.flush()
+        host.receive()
+        while host.next() is .Some(frame) {
+            ended = ended || frame.kind == helm.host.EXIT
+            w.heard.put(.Frame { key: run.key.clone(), frame })
+        }
+    }
+    if !run.host.any({ h => ended || !h.open }) { return }
+    if !ended {
+        // The host went away without saying: its `exit` file, if it wrote one.
+        let code = "${status(std.sys.Fs.read_text("${run.result}/exit") ?? "")}"
+        w.heard.put(.Frame { key: run.key.clone(), frame: helm.host.Frame { kind: helm.host.EXIT, payload: std.bytes.of_str(code) } })
+    }
+    while (try run.host.pop_linear()) is .Ok(gone) {
+        std.sys.Poll.deregister(mut poller, gone.fd()) ?? ()
+        helm.host.Peer.close(move gone)
+    }
+}
+
+/// Nothing more to do: the host is gone, and waited for if it was this app's.
+priv fn Run.over(mut run: Run) -> bool {
+    if run.until.is_some() || !run.host.is_empty() { return false }
+    for child in mut run.child { return (try child.try_wait()) is .Ok(.Some(_)) }
+    true
+}
+
+priv fn Run.forget(move run: Run) needs { std.sys.Net, std.sys.Process } {
+    let Run { host, child, .. } = move run
+    host.drain_with { move peer => helm.host.Peer.close(move peer) }
+    // One that ended has been waited for; one that goes on outlives the app.
+    child.drain_with { move program => helm.client.disown(move program) }
+}

@@ -1,0 +1,166 @@
+namespace helm.remote_tests
+
+/// Events until `want`: the output so far, or a run that ended.
+struct Seen { text: str = "", code: Option<i64> = .None, failed: str = "" }
+
+fn until(w: helm.remote.Wire, mut r: helm.remote.Remotes, want: str) -> Seen needs { std.sys.Net, std.sys.Clock } {
+    let (seen, bytes) = (Seen {}, std.bytes.Bytes.new())
+    for _i in 0..2000 {
+        while w.next(mut r) is .Some(event) {
+            match event {
+                .Output { bytes: b, .. } => bytes.push_bytes(b)
+                .Exited { code, .. } => seen.code = .Some(code)
+                .Failed { why, .. } => seen.failed = why.clone()
+                .Hidden(key) => bytes.push_str(if r.get(key) is .Some(run) && run.typing_hidden { "<hidden>" } else { "<shown>" })
+            }
+            seen.text = std.text.from_utf8_lossy(bytes)
+            if seen.code.is_some() || !seen.failed.is_empty() || (!want.is_empty() && seen.text.contains(want)) { return seen }
+        }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    seen.text.push("<timed out>")
+    seen
+}
+
+fn spec(dir: str, script: str, share: bool) -> helm.host.Spec {
+    helm.host.Spec { script: script.clone(), interpreter: "sh", cwd: dir.clone(), result: dir.clone(), share_output: share, env: ["GREETING=hi=there"] }
+}
+
+/// Runs a host to its end.
+fn host(s: helm.host.Spec) -> bool needs { helm.host.Machine, std.os.Libc, pty.PtySys } {
+    let served: Option<()> = try helm.host.serve(s, "/tmp")
+    served.is_some()
+}
+
+/// Waits for the host of the run in `dir`.
+fn listening(dir: str) needs { std.sys.Fs, std.sys.Clock } {
+    while !(std.sys.Fs.exists(helm.host.socket_path(dir)) ?? false) { std.sys.Clock.sleep(std.time.millis(5)) }
+}
+
+fn file(dir: str, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$dir/$name") ?? "" }
+
+/// A program that stands in for `helm-pty-host`: the tests run the host in a task of their own.
+const NO_HOST: str = "/usr/bin/true"
+
+@timeout(ms: 60000)
+test "a run streams its output and writes the result files" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("helm-run")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // Too long for a socket in it, as a notice run's under macOS's `$$TMPDIR`: the socket moves, and attach finds it.
+        let long = "${dir.path()}/helm-notice-runs/notice-${std.text.repeat("x", 80)}"
+        std.sys.Fs.make_dir_all(long)?
+        let wire = helm.remote.Wire.open()?
+        defer helm.remote.Wire.close(move wire)
+        let r = helm.remote.Remotes.new()
+        scope {
+            let greeting = spec(long, "echo $$GREETING $$TERM_PROGRAM; exit 4", true)
+            let serving = fork { host(greeting) }
+            defer { assert serving.join_ok() }
+            let run = fork { wire.run(NO_HOST) }
+            defer run.cancel()
+            listening(long)
+            r.attach("a", long)
+            let seen = until(wire, mut r, "")
+            assert seen.code == .Some(4) && seen.text == "hi=there Helm\r\n"
+            assert r.get("a") is .None
+        }
+        assert file(long, "exit") == "4\n" && file(long, "output.log") == "hi=there Helm\r\n"
+        assert (std.num.parse_u64(file(long, "pid").trim()) ?? 0) > 1
+        assert !std.sys.Fs.exists(helm.host.socket_path(long))?
+    }
+}
+
+@timeout(ms: 60000)
+test "the command outlives the app, and a new app attaches again" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("helm-again")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        scope {
+            let asking = spec(dir.path(), "echo before; read line; echo got-$$line", false)
+            let serving = fork { host(asking) }
+            defer { assert serving.join_ok() }
+            listening(dir.path())
+            for last in [false, true] {
+                let wire = helm.remote.Wire.open()?
+                defer helm.remote.Wire.close(move wire)
+                let r = helm.remote.Remotes.new()
+                scope {
+                    let run = fork { wire.run(NO_HOST) }
+                    defer run.cancel()
+                    r.attach("a", dir.path())
+                    assert until(wire, mut r, "before").text.contains("before")
+                    if last {
+                        r.write("a", std.bytes.of_str("yes\r"))
+                        let seen = until(wire, mut r, "")
+                        assert seen.code == .Some(0) && seen.text.contains("got-yes")
+                    }
+                }
+            }
+        }
+        assert file(dir.path(), "exit") == "0\n"
+        // Unshared output never reaches the disk.
+        assert !std.sys.Fs.exists(dir.join("output.log")?)?
+    }
+}
+
+@timeout(ms: 60000)
+test "stop, resize and hidden typing go through the host" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("helm-ctl")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // Ignores SIGINT, so Stop needs its second step.
+        let script = "trap '' INT; trap 'stty size' WINCH; stty -echo; printf 'Password: '; read pw; stty echo; echo len=$${#pw}; while :; do sleep 0.1; done"
+        let wire = helm.remote.Wire.open()?
+        defer helm.remote.Wire.close(move wire)
+        let r = helm.remote.Remotes.new()
+        scope {
+            let asking = spec(dir.path(), script, true)
+            let serving = fork { host(asking) }
+            defer { assert serving.join_ok() }
+            let run = fork { wire.run(NO_HOST) }
+            defer run.cancel()
+            listening(dir.path())
+            r.attach("a", dir.path())
+            assert until(wire, mut r, "<hidden>").text.contains("Password: ")
+            r.write("a", std.bytes.of_str("hunter2\r"))
+            let seen = until(wire, mut r, "len=7")
+            assert seen.text.contains("len=7") && !seen.text.contains("hunter2")
+            r.resize("a", 90, 20)
+            assert until(wire, mut r, "20 90").text.contains("20 90")
+            r.stop("a")
+            r.stop("a")
+            assert r.get("a") is .Some(run) && run.stopping
+            assert until(wire, mut r, "").code == .Some(143)
+        }
+        assert file(dir.path(), "exit") == "143\n" && !file(dir.path(), "output.log").contains("hunter2")
+    }
+}
+
+@timeout(ms: 60000)
+test "a command that can't start, and hosts that aren't there" {
+    provide { std.sys.Host, std.os.Libc, pty.PtySys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("helm-none")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let wire = helm.remote.Wire.open()?
+        defer helm.remote.Wire.close(move wire)
+        let r = helm.remote.Remotes.new()
+        scope {
+            let nowhere = helm.host.Spec { cwd: "/no/such/dir", ..spec(dir.path(), "true", false) }
+            let serving = fork { host(nowhere) }
+            defer { assert serving.join_ok() }
+            let run = fork { wire.run("/no/such/program") }
+            defer run.cancel()
+            listening(dir.path())
+            r.attach("a", dir.path())
+            let seen = until(wire, mut r, "")
+            assert seen.code == .Some(127) && seen.text.starts_with("could not start the command: ")
+            r.attach("b", "/no/such/run")
+            assert until(wire, mut r, "").failed.starts_with("the command's host did not answer: ")
+            r.launch("c", spec(dir.path(), "true", false))
+            assert until(wire, mut r, "").failed.starts_with("could not start the command's host: ")
+            assert r.get("c") is .None
+        }
+        assert file(dir.path(), "exit") == "127\n"
+    }
+}

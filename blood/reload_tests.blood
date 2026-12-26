@@ -1,0 +1,153 @@
+namespace helm.reload_tests
+
+const PNG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
+const NOW: i64 = 1_800_000_000_000
+
+fn png(_img: helm.reload.SavedImage) -> Vec<u8> { PNG.to_vec() }
+
+fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+test "relaunches when nothing would be lost" {
+    let idle = helm.reload.Busy {}
+    let pause = helm.reload.TYPING_PAUSE
+    let cases: Vec<(str, Option<str>, str)> = [
+        ("an empty composer, even just typed in", helm.reload.waits_for(idle, false, 0), "")
+        ("long idle", helm.reload.waits_for(idle, false, std.i64.MAX), "")
+        ("typing", helm.reload.waits_for(idle, true, 0), "you are typing")
+        ("until the pause", helm.reload.waits_for(idle, true, pause - 1), "you are typing")
+        ("a paused draft is carried over", helm.reload.waits_for(idle, true, pause), "")
+        ("an annotation draft", helm.reload.waits_for(helm.reload.Busy { markup: true }, false, 0), "you are typing")
+        ("sending", helm.reload.waits_for(helm.reload.Busy { sending: true }, false, 0), "a message is being sent")
+        ("a dialog", helm.reload.waits_for(helm.reload.Busy { dialog_open: true }, false, 0), "a dialog is open")
+        ("Settings", helm.reload.waits_for(helm.reload.Busy { settings_dirty: true }, false, 0), "Settings has unsaved fields")
+    ]
+    for (what, got, want) in cases { std.test.assert_eq(what, got ?? "", want) }
+}
+
+test "finds the bundle and gates on it" {
+    let exe = "/Users/me/Applications/Helm.app/Contents/MacOS/helm"
+    assert helm.reload.bundle_of(exe) == .Some("/Users/me/Applications/Helm.app")
+    assert helm.reload.enabled(exe, "") && !helm.reload.enabled(exe, "0")
+    let dev = "/src/helm/blood/out/helm"
+    assert helm.reload.bundle_of(dev) is .None
+    assert !helm.reload.enabled(dev, "") && helm.reload.enabled(dev, "1")
+}
+
+test "a replaced file has a new stamp" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("helm-stamp")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let file = dir.join("bin")?
+        assert helm.reload.stamp(file) is .None
+        std.sys.write_text(file, "old")?
+        let before = helm.reload.stamp(file)
+        assert before.is_some() && before == helm.reload.stamp(file)
+        std.sys.write_text("$file.new", "new build")?
+        std.sys.Fs.rename("$file.new", file)?
+        assert before != helm.reload.stamp(file)
+    }
+}
+
+fn drafts() -> helm.reload.Restore {
+    helm.reload.Restore {
+        view: "agent", agent: .Some("board"), thread: .Some("board-3"), draft: "half typed", anchor: 2, focus: 6
+        images: [helm.reload.SavedImage { name: "shot.png", file: "k1.png", size: .Some([4, 3]) }], files: ["/tmp/a.txt"]
+        need: .Some(helm.reload.NeedDraft { agent_id: "board", item_id: "db", option: .Some("Yes"), text: "after the deploy" })
+        sidebar_open: false, artifact: .Some(helm.reload.SavedArtifact { agent_id: "board", id: "plan", version: .Some(3), expanded: true, source: true })
+    }
+}
+
+test "the view and drafts survive a relaunch" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("helm-restore")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("run/app-restore.json")?
+        let images = dir.join("run/app-restore-images")?
+        drafts().save(path, NOW, png)?
+        assert std.sys.Fs.lstat(path)?.mode & 0o777 == 0o600 && std.sys.Fs.lstat(images)?.mode & 0o777 == 0o700
+        // An image that stays isn't written again; one that left the composer goes.
+        std.sys.write_text("$images/old.png", "")?
+        drafts().save(path, NOW, { _ => [] })?
+        assert !exists("$images/old.png")
+
+        let .Some(taken) = helm.reload.take(path, NOW + 1000) else { assert false; return }
+        assert taken.restore == helm.reload.Restore { written: NOW / 1000, ..drafts() } && taken.images == [PNG.to_vec()]
+        assert !exists(path) && !exists(images)
+        assert helm.reload.take(path, NOW) is .None
+    }
+}
+
+test "an old restore file brings back the drafts but not the view" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("helm-old")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("app-restore.json")?
+        drafts().save(path, NOW - 301_000, png)?
+        let .Some(taken) = helm.reload.take(path, NOW) else { assert false; return }
+        assert taken.restore.place() == ("dispatch", .None) && taken.restore.thread is .None && taken.restore.sidebar_open
+        assert taken.restore.draft == "half typed" && taken.restore.need.is_some() && taken.images.len() == 1
+    }
+}
+
+test "the Rust app's file loads, and a broken one is ignored" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("helm-files")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("app-restore.json")?
+        std.sys.Fs.make_dir_all(dir.join("app-restore-images")?)?
+        std.sys.write_text(dir.join("app-restore-images/k.png")?, "x")?
+        std.sys.write_text(dir.join("secret")?, "x")?
+        let rust = r#"{"view":"bridge","agent":null,"thread":null,"draft":"d","anchor":1,"focus":1,"images":[{"name":"a","file":"k.png","size":[4,3]},{"name":"x","file":"../secret","size":null}],"files":[],"need":null,"showTools":true,"sidebarOpen":true,"transcript":true,"artifact":null,"written":1800000000}"#
+        std.sys.write_text(path, rust)?
+        let .Some(taken) = helm.reload.take(path, NOW) else { assert false; return }
+        // Only the image inside the directory.
+        assert taken.restore.transcript && taken.restore.place().0 == "dispatch" && [i.name.clone() for i in taken.restore.images] == ["a"]
+        for bad in ["{ not json", r#"{"view":"agent","agent":7,"thread":[]}"#] {
+            std.sys.write_text(path, bad)?
+            assert helm.reload.take(path, NOW) is .None && !exists(path)
+        }
+    }
+}
+
+fn agent(id: str) -> helm.protocol.AgentDigest { helm.protocol.AgentDigest { agent_id: id.clone(), state: "active" } }
+
+test "a restored view whose agent is gone falls back" {
+    assert drafts().stale([agent("docs")])
+    assert !drafts().stale([agent("docs"), agent("board")])
+    assert drafts().stale([helm.protocol.AgentDigest { agent_id: "board", state: "archived" }])
+    assert !helm.reload.Restore { view: "costs", agent: .Some("board") }.stale([])
+}
+
+fn typed(text: str) -> helm.reload.Restore { helm.reload.Restore { draft: text.clone() } }
+
+test "drafts are saved once they settle, and the marker follows the typing pause" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("helm-tick")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (path, marker) = (dir.join("app-restore.json")?, dir.join("busy/123")?)
+        let r = helm.reload.Reload.new(path, marker)
+        let idle = helm.reload.Busy {}
+        r.tick(typed(""), idle, NOW, png)?
+        assert !exists(path) && !exists(marker)
+
+        // Typing holds the installer at once, and nothing is written while the keys still move.
+        r.note(typed("hel"), idle, NOW + 1)
+        assert exists(marker)
+        r.tick(typed("hel"), idle, NOW + 2, png)?
+        assert !exists(path)
+        assert !r.new_build(typed("hel"), idle, NOW + 3) && r.waiting == .Some("you are typing")
+        let later = NOW + 1 + helm.reload.SAVE_DEBOUNCE
+        r.tick(typed("hel"), idle, later, png)?
+        assert exists(path) && exists(marker)
+        // A paused draft no longer holds the installer.
+        r.tick(typed("hel"), idle, later + helm.reload.TYPING_PAUSE, png)?
+        assert !exists(marker) && r.new_build(typed("hel"), idle, later + helm.reload.TYPING_PAUSE) && r.waiting is .None
+
+        r.note(typed(""), idle, later + 60_000)
+        assert !exists(marker)
+        r.note(typed("hello"), idle, later + 60_001)
+        r.quit(typed("hello"), later + 60_002, png)?
+        assert !exists(marker)
+        assert helm.reload.take(path, later + 60_003) is .Some(t) && t.restore.draft == "hello"
+    }
+}

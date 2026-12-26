@@ -1,0 +1,32 @@
+/// The user's login-shell environment, as a terminal has it, for the commands the app runs: an app opened from the
+/// Dock gets launchd's bare PATH, without mise or Homebrew. Read once, in the background, so that the first Run does
+/// not wait for it. Ported from `app/src/pty.rs`, whose other parts are Blood's `pty` package and `helm.host`.
+namespace helm.login_env
+
+const MARK: str = "__HELM_ENV__"
+
+/// Those that belong to the shell instance or the app's own session, and every `HELM_*`.
+const LEFT_OUT: [str; 9] = ["PWD", "OLDPWD", "SHLVL", "_", "TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TERM_SESSION_ID", "COLORTERM"]
+
+/// Asks `shell` (`helm.client.login_shell`), started in `home`: KEY=VALUE for `helm.host.Spec.env`. Waits at most 5 s;
+/// empty when it fails, then the app's own environment applies.
+pub fn read(shell: str, home: str) -> Vec<str> needs { std.sys.Process } {
+    // The mark, because an interactive shell's startup may print.
+    let args = ["-l", "-i", "-c", "printf '\\0$MARK\\0'; env -0"].to_vec()
+    let command = std.sys.Command { args, cwd: if home.is_empty() { "/" } else { home.clone() }, timeout_ns: 5_000_000_000, ..std.sys.command(shell) }
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    try { parse(std.sys.IoChild.close(std.sys.spawn_io(command, options)?)?.stdout) } catch { std.sys.IoError { .. } => [] }
+}
+
+/// The variables after the mark in `env -0`'s output.
+pub fn parse(out: str) -> Vec<str> {
+    let mark = "\0$MARK\0"
+    let at = out.find(mark) ?? return []
+    let entries = out[at + mark.len()..out.len()].clone()
+    let vars: Vec<str> = []
+    for entry in std.text.split(entries, "\0") {
+        let name = std.text.split_once(entry, "=") ?? continue
+        if !name.before.is_empty() && !LEFT_OUT.to_vec().contains(name.before) && !name.before.starts_with("HELM_") { vars.push(entry.clone()) }
+    }
+    vars
+}

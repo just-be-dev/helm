@@ -1,0 +1,75 @@
+namespace helm.paths_tests
+
+test "detects path tokens" {
+    let cases: Vec<(str, str)> = [
+        ("/agent", ""), ("/Users/just-be/", "/Users/just-be/"), ("match /Users/just-be/Do", "/Users/just-be/Do")
+        ("see /tmp", "/tmp"), ("~/Co", "~/Co"), ("in ./src/ma", "./src/ma"), ("../x", "../x"), ("and/or", ""), ("~foo", "")
+        ("hello", ""), ("path /tmp/x then", ""), ("é\n/tmp/é", "/tmp/é")
+    ]
+    for (text, want) in cases {
+        let found = if helm.paths.token(text, text.len()) is .Some(t) { t.text.clone() } else { "" }
+        std.test.assert_eq(text, found, want)
+    }
+    let .Some(t) = helm.paths.token("@cad match /Users/just-be/Do", 28) else { assert false; return }
+    assert t.split() == ("/Users/just-be/", "Do") && t.start == 11
+}
+
+test "resolves home and relative" {
+    assert helm.paths.resolve("~/a/", "/h", "") == .Some("/h/a/")
+    assert helm.paths.resolve("/x/", "", "") == .Some("/x/")
+    assert helm.paths.resolve("./s/", "", "/p") == .Some("/p/./s/")
+    assert helm.paths.resolve("./s/", "", "") is .None
+}
+
+/// Documents/a.md, downloads, Desktop, .config, linked (to Documents); doc.txt, .hidden, Zeta.md.
+fn fill(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for d in ["Documents", "downloads", "Desktop", ".config"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+    for f in ["doc.txt", ".hidden", "Zeta.md", "Documents/a.md"] { std.sys.write_text("$dir/$f", "")? }
+    std.sys.Fs.symlink("Documents", "$dir/linked")?
+}
+
+fn names(entries: Vec<helm.paths.Entry>) -> Vec<str> { [e.name.clone() for e in entries] }
+
+test "filters and orders" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("helm-paths")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        fill(dir.path())?
+        let all = helm.paths.read(dir.path())
+        assert names(helm.paths.filter(all, "do")) == ["Documents", "downloads", "doc.txt"]
+        assert names(helm.paths.filter(all, "")) == ["Desktop", "Documents", "downloads", "linked", "doc.txt", "Zeta.md"]
+        assert names(helm.paths.filter(all, ".")) == [".config", ".hidden"]
+        assert helm.paths.read(dir.join("missing")?).is_empty()
+    }
+}
+
+/// `text` with the first completion of its last word accepted.
+fn accept(text: str) -> str needs { std.sys.Fs } {
+    let t = helm.paths.token(text, text.len()) ?? return "no token"
+    let (dir, leaf) = t.split()
+    let hits = helm.paths.filter(helm.paths.read(helm.paths.resolve(dir, "", "") ?? ""), leaf)
+    if hits.is_empty() { return "nothing" }
+    let (from, to, insert) = helm.paths.completion(t, hits[0])
+    "${text[0..from]}$insert${text[to..text.len()]}"
+}
+
+test "accepting a directory chains" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("helm-paths")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        fill(dir.path())?
+        assert accept("see ${dir.path()}/Docu") == "see ${dir.path()}/Documents/"
+        assert accept("see ${dir.path()}/Documents/") == "see ${dir.path()}/Documents/a.md"
+    }
+}
+
+test "the cache shows a stale listing while it is read again" {
+    let c = helm.paths.Cache.new()
+    let entries: Vec<helm.paths.Entry> = [helm.paths.Entry { name: "a" }]
+    assert c.list("/x", 0) == (.None, true)
+    assert c.list("/x", 10) == (.None, false)
+    c.landed("/x", entries.clone(), 20)
+    assert c.list("/x", 3000) == (.Some(entries.clone()), false)
+    assert c.list("/x", 4000) == (.Some(entries.clone()), true)
+    assert c.list("/x", 4001) == (.Some(entries.clone()), false)
+}

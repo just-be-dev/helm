@@ -1,0 +1,43 @@
+/// Where background tasks leave results for the window: a queue the window's loop drains without waiting, and a
+/// file descriptor that becomes readable when something is in it (`ui.Window.watch_fd`, `ui.app.Shell.fd`).
+/// In the Rust app this was `AppHandle::update` (`ToUi` in `app/src/client.rs`).
+namespace helm.mailbox
+
+pub struct Mailbox<T> {
+    priv items: std.sync.Channel<T>
+    /// A byte written to `bell` makes `heard` readable. Both are non-blocking.
+    priv bell: std.os.Fd
+    priv heard: std.os.Fd
+}
+
+pub fn Mailbox.open<T: std.Portable>() -> Mailbox<T> needs { std.sys.Unix } fails { std.sys.IoError } {
+    let (bell, heard) = std.sys.Unix.pair_nonblocking()?
+    Mailbox { items: std.sync.Channel.unbounded(), bell, heard }
+}
+
+pub fn Mailbox.close<T: std.Portable>(move m: Mailbox<T>) needs { std.sys.Net } {
+    let Mailbox { items, bell, heard } = move m
+    std.sync.Channel.release(move items)
+    std.sys.Net.close_quiet(move bell)
+    std.sys.Net.close_quiet(move heard)
+}
+
+/// Readable while something waits. Drain with `next` until it says none, then watch again.
+pub fn Mailbox.fd<T: std.Portable>(m: Mailbox<T>) -> i32 { m.heard.borrow().raw_fd() }
+
+/// From any task; never waits.
+pub fn Mailbox.put<T: std.Portable>(m: Mailbox<T>, move item: T) needs { std.sys.Net } {
+    let _ = m.items.try_send(move item)
+    // A full socket already says there is something.
+    let _ = try std.sys.Net.send(m.bell, [1])
+}
+
+/// The oldest item, or none; never waits.
+pub fn Mailbox.next<T: std.Portable>(m: Mailbox<T>) -> Option<T> needs { std.sys.Net } {
+    // The bell is quieted before the queue counts as empty, so an item put in between rings it again.
+    loop {
+        if m.items.try_recv() is .Ok(item) { return .Some(item) }
+        let rings = std.bytes.Bytes.new()
+        if (std.sys.Net.recv(m.heard, mut rings) ?? 0) == 0 { return .None }
+    }
+}

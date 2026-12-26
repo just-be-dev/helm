@@ -1,0 +1,44 @@
+/// Unix socket paths that fit. macOS keeps a socket's path in 104 bytes (`sun_path`, with the closing NUL), Linux
+/// in 108, so a socket under a long directory (a long `$TMPDIR`, a long `HELM_HOME`) can't be bound. `path` keeps
+/// `dir/name` when it fits and otherwise moves the socket to `/tmp/helm-<uid>/<hash>.sock`, the hash taken from the
+/// path it replaces, so every process asking for the same `dir/name` gets the same socket. `src/store/paths.ts`
+/// (`socketPath`) does the same for helmd's socket; keep the two in step. Ported from `app/src/unix_socket.rs`.
+namespace helm.unix_socket
+
+/// The longest socket path, in bytes, that binds on macOS (103, plus the NUL) and Linux.
+pub const MAX_BYTES: u64 = 103
+
+/// `ensure_dir` could not make a safe directory; `why` is for people.
+@derive(Eq, Show) pub struct Unusable { pub why: str }
+
+/// The short directory for sockets whose own place is too long.
+pub fn short_dir() -> str { "/tmp/helm-${std.os.current_euid() ?? 0}" }
+
+/// Where the socket `name` in `dir` lives. `ensure_dir` makes the short directory.
+pub fn path(dir: str, name: str) -> str {
+    let full = std.path.join(dir, name)
+    if full.len() <= MAX_BYTES { full } else { "${short_dir()}/${std.text.fmt_hex_u64(std.hash.fnv1a(std.bytes.of_str(full)), 16)}.sock" }
+}
+
+/// Makes the directory a socket from `path` goes in, before binding it: the short one private (0700) and ours,
+/// refusing one that another user or a symlink holds.
+pub fn ensure_dir(sock: str) needs { std.sys.Fs, std.os.Libc } fails { Unusable } {
+    let dir = short_dir()
+    if (std.path.parent(sock) ?? "") != dir { return }
+    try { std.sys.Fs.create_dir_mode(dir, 0o700)? } catch {
+        std.sys.IoError { kind, .. } if kind is .Exists => {}
+        std.sys.IoError { kind, .. } => fail Unusable { why: "could not make $dir: ${kind.message()}" }
+    }
+    // Held open without following a symlink, so what is checked is what is changed.
+    try {
+        let held = std.os.DirFd.open_dir_nofollow(dir)?
+        defer std.os.DirFd.close_quiet(move held)
+        let st = held.borrow().fstat()?
+        if std.os.current_euid() != .Some(std.sys.stat_uid(st)) { fail Unusable { why: "$dir is not a directory of this user's" } }
+        if std.sys.stat_mode(st).to_u32() & 0o777 != 0o700 { std.os.fchmod(held.raw_fd(), 0o700)? }
+    } catch {
+        std.os.Errno { code } if code == std.os.ENOTDIR || code == std.os.ELOOP => fail Unusable { why: "$dir is not a directory of this user's" }
+        std.os.Errno { code } => fail Unusable { why: "could not make $dir private: ${std.sys.io_of(code, dir).kind.message()}" }
+        _ => ?
+    }
+}

@@ -4,8 +4,12 @@
 	"app/crates/helm-vt/src/ffi.rs": "skip: Blood's vt package",
 	"app/crates/helm-vt/src/lib.rs": "skip: Blood's vt and ui.terminal packages",
 	"app/src/activity.rs": "ec8e68fa861eab43e406853a5f1bb643afc28465",
+	"app/src/agent_order.rs": "78998c1ef1a15b2704b9e924dceae2e1ad354ff6",
+	"app/src/client.rs": "5fa0625990c2b2e4a68f95adb575d5fbdb62cca9",
+	"app/src/host.rs": "f36bd2451758431e1dc461fddee41e35122d2fcf",
+	"app/src/paths.rs": "13302495aac33e274c0f561c0f9084b819f6c89e",
 	"app/src/protocol_gen.rs": "skip: generated for Blood too (scripts/protocol-blood)",
 	"app/src/protocol.rs": "e3ab9355ec1d8ccb491b150d4caca0ba8e0b8c6d",
-	"app/src/pty.rs": "skip: Blood's pty package",
-	"app/src/unix_socket.rs": "skip: std.net"
+	"app/src/pty.rs": "skip: Blood's pty package, blood/host.blood and blood/login_env.blood",
+	"app/src/unix_socket.rs": "81c05c115d9876e11dd2cf43be178eadda9c50ec"
 }

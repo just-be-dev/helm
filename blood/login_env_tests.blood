@@ -1,0 +1,15 @@
+namespace helm.login_env_tests
+
+test "the login env skips startup noise and shell variables" {
+    let out = "welcome!\n\0__HELM_ENV__\0PATH=/opt/homebrew/bin:/usr/bin\0SHLVL=2\0HELM_TOKEN=x\0EDITOR=vim\0A=b=c\0"
+    assert helm.login_env.parse(out) == ["PATH=/opt/homebrew/bin:/usr/bin", "EDITOR=vim", "A=b=c"]
+    assert helm.login_env.parse("no mark").is_empty()
+}
+
+test "a shell tells its environment" {
+    provide { std.sys.Host } {
+        let vars = helm.login_env.read("/bin/bash", "/")
+        assert vars.any({ v => v.starts_with("PATH=/") }) && !vars.any({ v => v.starts_with("SHLVL=") })
+        assert helm.login_env.read("/no/such/shell", "").is_empty()
+    }
+}

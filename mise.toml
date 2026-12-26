@@ -134,7 +134,7 @@ run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/agent/te
 [tasks."blood:build"]
 description = "Build the Blood app to blood/out/helm (macOS; on Linux see scripts/blood-linux.sh)"
 dir = "blood"
-run = "mkdir -p out && blood build helm.main -o out/helm"
+run = "mkdir -p out && blood build helm.main -o out/helm && blood build helm.host.main -o out/helm-pty-host"
 
 [tasks."blood:run"]
 description = "Open the Blood app on its sample data"

@@ -1,0 +1,31 @@
+namespace helm.agent_order_tests
+
+fn agent(id: str, at: str, state: str) -> helm.protocol.AgentDigest {
+    helm.protocol.AgentDigest {
+        agent_id: id.clone(), name: std.text.upper(id), state: state.clone(), last_activity_at: if at.is_empty() { .None } else { .Some(at.clone()) }
+    }
+}
+
+fn agents() -> Vec<helm.protocol.AgentDigest> {
+    [agent("a", "2026-01-01T10:00:00Z", "active"), agent("b", "2026-01-01T12:00:00Z", "active"), agent("c", "", "active"), agent("d", "2026-01-02T12:00:00Z", "archived")]
+}
+
+test "recent first, then name, and archived left out" {
+    assert helm.agent_order.sorted_ids(agents(), true) == ["b", "a", "c"]
+    assert helm.agent_order.sorted_ids(agents(), false) == ["a", "b", "c"]
+}
+
+test "the order waits for the pointer to leave, and new agents show meanwhile" {
+    let o = helm.agent_order.AgentOrder {}
+    o.reorder(agents()[0..2].to_vec(), false)
+    assert o.ids == ["b", "a"]
+    let all = agents()
+    all[0].last_activity_at = .Some("2026-01-05T10:00:00Z")
+    o.reorder(all, true)
+    assert o.listed(all) == [2, 1, 0]
+    let call = o.set(false, all)
+    assert call.method == "settings.setApp" && call.params == r#"{"agentSort":"name"}"#
+    assert o.listed(all) == [0, 1, 2]
+    all.push(agent("e", "", "active"))
+    assert o.listed(all) == [0, 1, 2, 4]
+}

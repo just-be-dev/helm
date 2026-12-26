@@ -1,0 +1,68 @@
+/// "Retry now" while helmd is offline (docs/DESIGN.md "Offline"): the status ribbon's Retry now ("No network"), and
+/// the inspector's Retry now on a thread that waits for the network. Both call `network.retry`: helmd checks at once
+/// instead of on its backoff and, when the network answers, resumes the waiting threads without their resume backoff.
+///
+/// While the call runs the ribbon says "No network · checking…". A check that finds the network still down leaves one
+/// faint line in the ribbon's details ("Checked: still offline"), shown while that same offline spell lasts. When it
+/// is back, `network.changed` (and the reply) clear the offline line, so there is nothing more to say.
+/// Ported from `app/src/network.rs`; its circular-arrow icon is still there.
+namespace helm.network
+
+/// The retry in flight, and what the last one found.
+pub struct Retry {
+    /// A `network.retry` call is out.
+    pub checking: bool = false
+    /// The last retry's outcome; `current` says whether it still holds.
+    pub note: Option<Note> = .None
+}
+
+@derive(Eq, Show) pub struct Note {
+    /// `since` of the offline status the check ran against: the note shows only while it lasts.
+    pub since: str = ""
+    pub text: str = ""
+    /// The details (the probe's error), for the tooltip.
+    pub help: str = ""
+    /// helmd could not run the check (not a "still offline").
+    pub error: bool = false
+}
+
+/// What a reply changes besides the note.
+@derive(Eq, Show) pub struct Answer {
+    /// The network as helmd now sees it, for `status.daemon.network`.
+    pub network: Option<helm.protocol.NetworkStatus> = .None
+    /// Threads run again: read `status` anew.
+    pub refresh: bool = false
+}
+
+@derive(std.Json) struct RetryResult { network: Option<helm.protocol.NetworkStatus> = .None, resumed: Vec<std.json.Value> = [] }
+
+/// The retry button (`thread`: the inspector's Retry now on one thread); none while a check runs.
+pub fn Retry.press(mut r: Retry, thread: Option<str>) -> Option<helm.client.Call> {
+    if r.checking { return .None }
+    r.checking = true
+    r.note = .None
+    .Some(helm.client.Call.new("network.retry") { mut w => w.field_opt("threadId", thread) })
+}
+
+/// The answer. `offline_since`: `since` of the offline status when the button was pressed, "" for none; `for_thread`:
+/// it was a thread's button.
+pub fn Retry.answered(mut r: Retry, reply: Result<str, helm.client.RpcError>, offline_since: str, for_thread: bool) -> Answer {
+    r.checking = false
+    let result = helm.client.parse<RetryResult>(reply) ?? RetryResult {}
+    let .Some(network) = result.network else {
+        let help = if reply is .Err(e) { e.message.clone() } else { "unexpected reply" }
+        r.note = .Some(Note { since: offline_since.clone(), text: "Could not check the network", help, error: true })
+        return Answer {}
+    }
+    if network.offline() {
+        let help = network.error.clone() ?? "The network did not answer."
+        r.note = .Some(Note { since: network.since.clone(), text: "Checked: still offline", help })
+        return Answer { network: .Some(network.clone()) }
+    }
+    Answer { network: .Some(network.clone()), refresh: for_thread || !result.resumed.is_empty() }
+}
+
+/// The last retry's note, while the offline spell it ran in lasts.
+pub fn Retry.current(r: Retry, network: Option<helm.protocol.NetworkStatus>) -> Option<Note> {
+    if r.note is .Some(note) && network is .Some(now) && now.offline() && note.since == now.since { .Some(note.clone()) } else { .None }
+}

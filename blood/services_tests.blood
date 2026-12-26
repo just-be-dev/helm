@@ -1,0 +1,71 @@
+namespace helm.services_tests
+
+const BODY: str = "participant app \"Helm app\"\nparticipant helmd\nservice pi \"pi child\" [[src/pi.ts]]\n%% a comment\n\n1. app -> helmd: thread.create(task) [[src/t.ts#create]]\n  store.tasks: +helm-12\nhelmd->pi: spawn\npi --> helmd: ready\n  helmd.threads = helm-12 running\n  not a delta\nhelmd -> helmd: think"
+
+fn body() -> helm.services.Block { helm.services.parse("Create", BODY.lines()) }
+
+test "headers read the title" {
+    let cases: Vec<(str, Option<str>)> = [
+        ("services [A b]", .Some("A b")), (" services Plain", .Some("Plain")), ("services", .Some("")), ("services[T]", .Some("T"))
+        ("servicesx", .None), ("mermaid", .None), ("", .None)
+    ]
+    for (info, want) in cases { std.test.assert_eq(info, helm.services.header(info), want) }
+}
+
+test "parse reads participants, messages and deltas" {
+    let b = body()
+    assert [(p.id.clone(), p.label.clone()) for p in b.participants] == [("app", "Helm app"), ("helmd", "helmd"), ("pi", "pi child")]
+    assert b.messages == [
+        helm.services.Message { from: 0, to: 1, label: "thread.create(task)", refs: ["src/t.ts#create"], deltas: [("store.tasks", "+helm-12")] }
+        helm.services.Message { from: 1, to: 2, label: "spawn" }
+        // A line it cannot read is skipped.
+        helm.services.Message { from: 2, to: 1, label: "ready", reply: true, deltas: [("helmd.threads", "helm-12 running")] }
+        helm.services.Message { from: 1, to: 1, label: "think" }
+    ]
+}
+
+test "an undeclared participant becomes a column" {
+    let b = helm.services.parse("", ["participant a", "a -> b: hi", "b.x: 1"])
+    assert b.title is .None && [p.id.clone() for p in b.participants] == ["a", "b"]
+    assert b.messages[0].from == 0 && b.messages[0].to == 1
+    assert helm.services.parse("", ["a.x: before any message", "a -> b: hi"]).messages[0].deltas.is_empty()
+}
+
+test "expand draws a numbered sequence diagram and a state table" {
+    assert body().expand("```") == "**Create**\n\n```mermaid\nsequenceDiagram\n  participant P0 as Helm app\n  participant P1 as helmd\n  participant P2 as pi child\n  P0->>P1: 1. thread.create(task)\n  P1->>P2: 2. spawn\n  P2-->>P1: 3. ready\n  P1->>P1: 4. think\n```\n\n| # | Message | State change |\n|---|---|---|\n| 1 | Helm app → helmd: thread.create(task) | `store.tasks` +helm-12 |\n| 3 | pi child → helmd: ready | `helmd.threads` helm-12 running |\n"
+    let plain = helm.services.parse("", ["a -> b: x; y | z"]).expand("~~~")
+    assert plain.contains("  P0->>P1: 1. x, y | z\n~~~\n") && !plain.contains("| # |")
+}
+
+test "expand_doc replaces only services fences" {
+    let out = helm.services.expand_doc("Intro.\n\n````services [T]\na -> b: hi\n````\nAfter.\n```ts\n```services\n```\n")
+    assert out.starts_with("Intro.\n\n**T**\n\n````mermaid\nsequenceDiagram\n")
+    // A fence inside another stays.
+    assert out.ends_with("````\nAfter.\n```ts\n```services\n```\n")
+    for md in ["No blocks.\n```services-x\n```\n", "", "é", "```\n"] { assert helm.services.expand_doc(md) == md }
+}
+
+test "blocks find ranges, and one nobody closes runs to the end" {
+    let md = "x\n```services\na -> b: 1\n```\ny\r\n~~~services [Open]\r\nb -> a: 2"
+    let found = helm.services.blocks(md)
+    assert found.len() == 2
+    assert md[found[0].start..found[0].end] == "```services\na -> b: 1\n```\n"
+    assert found[1].block.title == .Some("Open") && found[1].end == md.len()
+}
+
+test "where the arrow and its label go" {
+    let b = body()
+    assert [b.messages[0].lane(c) for c in 0..3] == [
+        helm.services.Lane { right: true }, helm.services.Lane { left: true, head: .Right }, helm.services.Lane {}
+    ]
+    assert [b.messages[2].lane(c) for c in 0..3] == [
+        helm.services.Lane {}, helm.services.Lane { right: true, head: .Left }, helm.services.Lane { left: true }
+    ]
+    assert b.messages[3].lane(1) == helm.services.Lane { head: .Loop }
+    assert b.messages[0].label_columns(3) == (0, 1) && b.messages[3].label_columns(3) == (1, 2)
+    assert b.messages[3].label_columns(2) == (0, 1)
+    let refs = Map.new<str, helm.protocol.ReviewSymbolRef>()
+    assert b.messages[0].go_to(refs) is .None
+    refs.insert("src/t.ts#create", helm.protocol.ReviewSymbolRef { line: .Some(12) })
+    assert b.messages[0].go_to(refs) is .Some(go) && go.1 == "Go to src/t.ts:12"
+}
