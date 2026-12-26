@@ -1875,7 +1875,8 @@ WP2's part of helmd (`src/daemon/supervisor/`), as built:
      untouched.
   `daemon.restart { cancel }` while pausing tells the pausers to `resume`: the threads the restart
   paused resume at once (with `RESUME_AFTER_CANCELLED_RESTART_NOTE`) and waiting messages go out.
-  A second request joins a pending one (the reasons add up and the earlier `at` wins). `drain`,
+  A second request joins a pending one (the reasons add up and the earlier `at` wins). New code that
+  joins a scheduled restart doesn't wait for `at`, only for a quiet moment. `drain`,
   `whenIdle` and `graceMinutes` in `daemon.restart`, `helm daemon restart --drain|--when-idle`, and
   the config keys `daemon.restartGraceMinutes` and `dev.restartMode` are accepted and ignored. The
   CLI still sends `drain`/`whenIdle`, so a helmd from before first-class pauses does a draining

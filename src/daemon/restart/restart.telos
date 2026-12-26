@@ -90,12 +90,14 @@ machine Pending(asked: Asked, limits: Limits) {
 
     ForTime(plan, at), Ask(asked) => {
         let joined = join(plan, asked)
-        match asked.at {
-            None => time_came(joined, at, limits)
-            Some(sooner) => match {
+        match asked {
+            { at: Some(sooner) } => match {
                 sooner < at => schedule(joined, sooner)
                 _ => keep_schedule(joined, at)
             }
+            // New code can go in before the time that somebody set, but it doesn't interrupt anybody.
+            { when_quiet: true } => wait_for_quiet(scheduled(joined, at), limits)
+            _ => pause(scheduled(joined, at), limits)
         }
     }
     ForQuiet(wait), Ask(asked) => {
@@ -111,7 +113,7 @@ machine Pending(asked: Asked, limits: Limits) {
 
     ForTime(plan, at) as s, Tick => match {
         Clock.Now < at => s
-        _ => time_came(plan, at, limits)
+        _ => pause(scheduled(plan, at), limits)
     }
     ForQuiet(wait), Tick => {
         let now = Runs.Turns
@@ -120,7 +122,7 @@ machine Pending(asked: Asked, limits: Limits) {
             now == [] => quiet_over(wait, "", limits)
             Clock.Now < wait.until => ForQuiet(looked(wait, now, limits))
             _ => {
-                let (longest, names) = (span(limits.quiet), String.join(now, ", "))
+                let (longest, names) = (span(wait.until - wait.since), String.join(now, ", "))
                 Log.Warn("restart: no quiet moment in {longest} ({names}); pausing what runs now")
                 quiet_over(wait, " (none came; gave up)", limits)
             }
@@ -191,19 +193,24 @@ fn keep_schedule(plan: Plan, at: Int) -> Phase {
     shown(ForTime(plan, at))
 }
 
-fn time_came(plan: Plan, at: Int, limits: Limits) -> Phase {
+// `plan`, no longer waiting for its time.
+fn scheduled(plan: Plan, at: Int) -> Plan requires Clock {
     let date = Clock.Date(at)
-    pause({ ..plan, at: Some(at), waited: ["scheduled for {date}"] }, limits)
+    { ..plan, at: Some(at), waited: ["scheduled for {date}"] }
 }
 
 // Nothing is paused meanwhile, and new turns start as usual.
 fn wait_for_quiet(plan: Plan, limits: Limits) -> Phase {
     let running = Runs.Turns
+    let most = match plan.at {
+        Some(at) => int.min(limits.quiet, at - Clock.Now)
+        None => limits.quiet
+    }
     match {
         running == [] => pause(plan, limits)
         _ => {
-            let phase = shown(ForQuiet(wait_for(plan, limits.quiet)))
-            let (longest, names) = (span(limits.quiet), String.join(running, ", "))
+            let phase = shown(ForQuiet(wait_for(plan, most)))
+            let (longest, names) = (span(most), String.join(running, ", "))
             Log.Info("restart waits for a quiet moment (at most {longest}; now: {names}): {plan.reason}")
             Helmd.Announce
             phase

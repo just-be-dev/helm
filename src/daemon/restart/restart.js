@@ -2737,7 +2737,7 @@ const wait_for$53f = new $Fn(wait_for$53, 2, "wait_for", null, null, null, null)
 const begin$54f = new $Fn(begin$54, 2, "begin", null, null, null, null);
 const schedule$55f = new $Fn(schedule$55, 2, "schedule", null, null, null, null);
 const keep_schedule$56f = new $Fn(keep_schedule$56, 2, "keep_schedule", null, null, null, null);
-const time_came$57f = new $Fn(time_came$57, 3, "time_came", null, null, null, null);
+const scheduled$57f = new $Fn(scheduled$57, 2, "scheduled", null, null, null, null);
 const wait_for_quiet$58f = new $Fn(wait_for_quiet$58, 2, "wait_for_quiet", null, null, null, null);
 const quiet_over$59f = new $Fn(quiet_over$59, 3, "quiet_over", null, null, null, null);
 const pause$60f = new $Fn(pause$60, 2, "pause", null, null, null, null);
@@ -2752,8 +2752,8 @@ const span$68f = new $Fn(span$68, 1, "span", null, null, null, null);
 const two$69f = new $Fn(two$69, 4, "two", null, null, null, null);
 const restart$70f = new $Fn(restart$70, 2, "restart", null, null, null, null);
 const C$10 = $ctor(3, "Phase", "ForTime", 2);
-const C$3 = $ctor(1, "Option", "None", 0);
 const C$11 = $ctor(3, "Phase", "ForQuiet", 1);
+const C$3 = $ctor(1, "Option", "None", 0);
 const C$12 = $ctor(3, "Phase", "ForPauses", 1);
 const C$13 = $ctor(3, "Phase", "ForStops", 1);
 const C$14 = $ctor(3, "Phase", "Over", 0);
@@ -2816,42 +2816,45 @@ if (typeof plan === "object" && $isErr(plan)) return $fail(plan, null);
 if (typeof asked === "object" && $isErr(asked)) return $fail(asked, null);
 if (($1 = join$63($d + 1, null, plan, asked)) === $S) { $pc = 1; break $L; }
 joined = $1;
-$2 = (($1 = asked.$at) !== undefined ? $1 : $select(0, asked, "at", 0));
-if ($2 === C$3.none) {
-if (typeof at === "object" && $isErr(at)) return $fail(at, null);
-if (typeof limits === "object" && $isErr(limits)) return $fail(limits, null);
-return ($3 = time_came$57($d + 1, null, joined, at, limits)) === $S ? $tailBody() : $3;
-}
-if ($2.k === $SOME) {
-sooner = $2._0;
+if (asked.$at !== undefined && asked.$at.k === $SOME) {
+sooner = asked.$at._0;
 if (typeof sooner === "number" && typeof at === "number") {
-$3 = sooner < at;
+$1 = sooner < at;
 } else {
 if (typeof sooner === "object" && $isErr(sooner)) return $fail(sooner, null);
 if (typeof at === "object" && $isErr(at)) return $fail(at, null);
-$3 = $.lt(sooner, at, 1);
+$1 = $.lt(sooner, at, 0);
 }
-if ($3) {
-return ($4 = schedule$55($d + 1, null, joined, sooner)) === $S ? $tailBody() : $4;
+if ($1) {
+return ($2 = schedule$55($d + 1, null, joined, sooner)) === $S ? $tailBody() : $2;
 }
-return ($4 = keep_schedule$56($d + 1, null, joined, at)) === $S ? $tailBody() : $4;
+return ($2 = keep_schedule$56($d + 1, null, joined, at)) === $S ? $tailBody() : $2;
 }
-throw $noMatch($2, "match", 2);
+if (asked.$when_quiet !== undefined && asked.$when_quiet === true) {
+if (typeof at === "object" && $isErr(at)) return $fail(at, null);
+if (($1 = scheduled$57($d + 1, null, joined, at)) === $S) { $pc = 2; break $L; }
+if (typeof limits === "object" && $isErr(limits)) return $fail(limits, null);
+return ($2 = wait_for_quiet$58($d + 1, null, $1, limits)) === $S ? $tailBody() : $2;
+}
+if (typeof at === "object" && $isErr(at)) return $fail(at, null);
+if (($1 = scheduled$57($d + 1, null, joined, at)) === $S) { $pc = 3; break $L; }
+if (typeof limits === "object" && $isErr(limits)) return $fail(limits, null);
+return ($2 = pause$60($d + 1, null, $1, limits)) === $S ? $tailBody() : $2;
 }
 if (state.k === C$11) {
 wait = state._0;
 asked_2 = a0;
 limits_2 = $s.env[0];
 if (typeof wait === "object" && $isErr(wait)) return $fail(wait, null);
-$2 = (($1 = wait.$plan) !== undefined ? $1 : $select(0, wait, "plan", 3));
+$2 = (($1 = wait.$plan) !== undefined ? $1 : $select(0, wait, "plan", 1));
 if (typeof asked_2 === "object" && $isErr(asked_2)) return $fail(asked_2, null);
-if (($3 = join$63($d + 1, null, $2, asked_2)) === $S) { $pc = 2; break $L; }
-joined_2 = $spread([[null, wait, 4], ["plan", $3]]);
-$5 = ($2 = (($1 = asked_2.$when_quiet) !== undefined ? $1 : $select(0, asked_2, "when_quiet", 5)), $2 === true || $2 !== false && $notBool($2, "||", 6));
+if (($3 = join$63($d + 1, null, $2, asked_2)) === $S) { $pc = 4; break $L; }
+joined_2 = $spread([[null, wait, 2], ["plan", $3]]);
+$5 = ($2 = (($1 = asked_2.$when_quiet) !== undefined ? $1 : $select(0, asked_2, "when_quiet", 3)), $2 === true || $2 !== false && $notBool($2, "||", 4));
 if (!$5) {
-$4 = (($3 = asked_2.$at) !== undefined ? $3 : $select(0, asked_2, "at", 7));
+$4 = (($3 = asked_2.$at) !== undefined ? $3 : $select(0, asked_2, "at", 5));
 if (typeof $4 === "object" && $isErr($4)) return $fail($4, null);
-$5 = (typeof $4 !== "object" ? $4 !== C$3.none : $.ne($4, C$3.none, 8));
+$5 = (typeof $4 !== "object" ? $4 !== C$3.none : $.ne($4, C$3.none, 6));
 }
 if ($5) {
 return ($6 = shown$66($d + 1, null, new $V1(C$11, joined_2))) === $S ? $tailBody() : $6;
@@ -2863,19 +2866,19 @@ if (state.k === C$12) {
 wait_2 = state._0;
 asked_3 = a0;
 if (typeof wait_2 === "object" && $isErr(wait_2)) return $fail(wait_2, null);
-$2 = (($1 = wait_2.$plan) !== undefined ? $1 : $select(0, wait_2, "plan", 9));
+$2 = (($1 = wait_2.$plan) !== undefined ? $1 : $select(0, wait_2, "plan", 7));
 if (typeof asked_3 === "object" && $isErr(asked_3)) return $fail(asked_3, null);
-if (($3 = join$63($d + 1, null, $2, asked_3)) === $S) { $pc = 3; break $L; }
-return ($4 = shown$66($d + 1, null, new $V1(C$12, $spread([[null, wait_2, 10], ["plan", $3]])))) === $S ? $tailBody() : $4;
+if (($3 = join$63($d + 1, null, $2, asked_3)) === $S) { $pc = 5; break $L; }
+return ($4 = shown$66($d + 1, null, new $V1(C$12, $spread([[null, wait_2, 8], ["plan", $3]])))) === $S ? $tailBody() : $4;
 }
 if (state.k === C$13) {
 wait_3 = state._0;
 asked_4 = a0;
 if (typeof wait_3 === "object" && $isErr(wait_3)) return $fail(wait_3, null);
-$2 = (($1 = wait_3.$plan) !== undefined ? $1 : $select(0, wait_3, "plan", 11));
+$2 = (($1 = wait_3.$plan) !== undefined ? $1 : $select(0, wait_3, "plan", 9));
 if (typeof asked_4 === "object" && $isErr(asked_4)) return $fail(asked_4, null);
-if (($3 = join$63($d + 1, null, $2, asked_4)) === $S) { $pc = 4; break $L; }
-return ($4 = shown$66($d + 1, null, new $V1(C$13, $spread([[null, wait_3, 12], ["plan", $3]])))) === $S ? $tailBody() : $4;
+if (($3 = join$63($d + 1, null, $2, asked_4)) === $S) { $pc = 6; break $L; }
+return ($4 = shown$66($d + 1, null, new $V1(C$13, $spread([[null, wait_3, 10], ["plan", $3]])))) === $S ? $tailBody() : $4;
 }
 if (state === C$14.none) {
 return C$14.none;
@@ -2891,7 +2894,7 @@ $L: {
 if ($pc === 0) {
 state = $s.state;
 }
-if ($pc <= 1) {
+if ($pc <= 3) {
 if ($pc !== 0 || state.k === C$10) {
 if ($pc === 0) {
 plan = state._0;
@@ -2901,48 +2904,61 @@ limits = $s.env[0];
 if (typeof plan === "object" && $isErr(plan)) return $fail(plan, null);
 if (typeof asked === "object" && $isErr(asked)) return $fail(asked, null);
 }
+if ($pc <= 1) {
 if (($1 = $pc === 0 ? join$63(1, null, plan, asked) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
-joined = $1;
-$2 = (($1 = asked.$at) !== undefined ? $1 : $select(0, asked, "at", 0));
-if ($2 === C$3.none) {
-if (typeof at === "object" && $isErr(at)) return $fail(at, null);
-if (typeof limits === "object" && $isErr(limits)) return $fail(limits, null);
-return ($3 = time_came$57(1, null, joined, at, limits)) === $S ? $tailBody() : $3;
 }
-if ($2.k === $SOME) {
-sooner = $2._0;
+if ($pc === 0) {
+joined = $1;
+if (asked.$at !== undefined && asked.$at.k === $SOME) {
+sooner = asked.$at._0;
 if (typeof sooner === "number" && typeof at === "number") {
-$3 = sooner < at;
+$1 = sooner < at;
 } else {
 if (typeof sooner === "object" && $isErr(sooner)) return $fail(sooner, null);
 if (typeof at === "object" && $isErr(at)) return $fail(at, null);
-$3 = $.lt(sooner, at, 1);
+$1 = $.lt(sooner, at, 0);
 }
-if ($3) {
-return ($4 = schedule$55(1, null, joined, sooner)) === $S ? $tailBody() : $4;
+if ($1) {
+return ($2 = schedule$55(1, null, joined, sooner)) === $S ? $tailBody() : $2;
 }
-return ($4 = keep_schedule$56(1, null, joined, at)) === $S ? $tailBody() : $4;
-}
-throw $noMatch($2, "match", 2);
+return ($2 = keep_schedule$56(1, null, joined, at)) === $S ? $tailBody() : $2;
 }
 }
 if ($pc <= 2) {
+if ($pc !== 0 || asked.$when_quiet !== undefined && asked.$when_quiet === true) {
+if ($pc === 0) {
+if (typeof at === "object" && $isErr(at)) return $fail(at, null);
+}
+if (($1 = $pc === 0 ? scheduled$57(1, null, joined, at) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
+if (typeof limits === "object" && $isErr(limits)) return $fail(limits, null);
+return ($2 = wait_for_quiet$58(1, null, $1, limits)) === $S ? $tailBody() : $2;
+}
+}
+if ($pc === 0) {
+if (typeof at === "object" && $isErr(at)) return $fail(at, null);
+}
+if (($1 = $pc === 0 ? scheduled$57(1, null, joined, at) : ($pc = 0, $v)) === $S) { $pc = 3; break $L; }
+if (typeof limits === "object" && $isErr(limits)) return $fail(limits, null);
+return ($2 = pause$60(1, null, $1, limits)) === $S ? $tailBody() : $2;
+}
+}
+if ($pc <= 4) {
 if ($pc !== 0 || state.k === C$11) {
 if ($pc === 0) {
 wait = state._0;
 asked_2 = a0;
 limits_2 = $s.env[0];
 if (typeof wait === "object" && $isErr(wait)) return $fail(wait, null);
-$2 = (($1 = wait.$plan) !== undefined ? $1 : $select(0, wait, "plan", 3));
+$2 = (($1 = wait.$plan) !== undefined ? $1 : $select(0, wait, "plan", 1));
 if (typeof asked_2 === "object" && $isErr(asked_2)) return $fail(asked_2, null);
 }
-if (($3 = $pc === 0 ? join$63(1, null, $2, asked_2) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
-joined_2 = $spread([[null, wait, 4], ["plan", $3]]);
-$5 = ($2 = (($1 = asked_2.$when_quiet) !== undefined ? $1 : $select(0, asked_2, "when_quiet", 5)), $2 === true || $2 !== false && $notBool($2, "||", 6));
+if (($3 = $pc === 0 ? join$63(1, null, $2, asked_2) : ($pc = 0, $v)) === $S) { $pc = 4; break $L; }
+joined_2 = $spread([[null, wait, 2], ["plan", $3]]);
+$5 = ($2 = (($1 = asked_2.$when_quiet) !== undefined ? $1 : $select(0, asked_2, "when_quiet", 3)), $2 === true || $2 !== false && $notBool($2, "||", 4));
 if (!$5) {
-$4 = (($3 = asked_2.$at) !== undefined ? $3 : $select(0, asked_2, "at", 7));
+$4 = (($3 = asked_2.$at) !== undefined ? $3 : $select(0, asked_2, "at", 5));
 if (typeof $4 === "object" && $isErr($4)) return $fail($4, null);
-$5 = (typeof $4 !== "object" ? $4 !== C$3.none : $.ne($4, C$3.none, 8));
+$5 = (typeof $4 !== "object" ? $4 !== C$3.none : $.ne($4, C$3.none, 6));
 }
 if ($5) {
 return ($6 = shown$66(1, null, new $V1(C$11, joined_2))) === $S ? $tailBody() : $6;
@@ -2951,17 +2967,17 @@ if (typeof limits_2 === "object" && $isErr(limits_2)) return $fail(limits_2, nul
 return ($6 = quiet_over$59(1, null, joined_2, " (cut short by a restart asked for now)", limits_2)) === $S ? $tailBody() : $6;
 }
 }
-if ($pc <= 3) {
+if ($pc <= 5) {
 if ($pc !== 0 || state.k === C$12) {
 if ($pc === 0) {
 wait_2 = state._0;
 asked_3 = a0;
 if (typeof wait_2 === "object" && $isErr(wait_2)) return $fail(wait_2, null);
-$2 = (($1 = wait_2.$plan) !== undefined ? $1 : $select(0, wait_2, "plan", 9));
+$2 = (($1 = wait_2.$plan) !== undefined ? $1 : $select(0, wait_2, "plan", 7));
 if (typeof asked_3 === "object" && $isErr(asked_3)) return $fail(asked_3, null);
 }
-if (($3 = $pc === 0 ? join$63(1, null, $2, asked_3) : ($pc = 0, $v)) === $S) { $pc = 3; break $L; }
-return ($4 = shown$66(1, null, new $V1(C$12, $spread([[null, wait_2, 10], ["plan", $3]])))) === $S ? $tailBody() : $4;
+if (($3 = $pc === 0 ? join$63(1, null, $2, asked_3) : ($pc = 0, $v)) === $S) { $pc = 5; break $L; }
+return ($4 = shown$66(1, null, new $V1(C$12, $spread([[null, wait_2, 8], ["plan", $3]])))) === $S ? $tailBody() : $4;
 }
 }
 if ($pc !== 0 || state.k === C$13) {
@@ -2969,11 +2985,11 @@ if ($pc === 0) {
 wait_3 = state._0;
 asked_4 = a0;
 if (typeof wait_3 === "object" && $isErr(wait_3)) return $fail(wait_3, null);
-$2 = (($1 = wait_3.$plan) !== undefined ? $1 : $select(0, wait_3, "plan", 11));
+$2 = (($1 = wait_3.$plan) !== undefined ? $1 : $select(0, wait_3, "plan", 9));
 if (typeof asked_4 === "object" && $isErr(asked_4)) return $fail(asked_4, null);
 }
-if (($3 = $pc === 0 ? join$63(1, null, $2, asked_4) : ($pc = 0, $v)) === $S) { $pc = 4; break $L; }
-return ($4 = shown$66(1, null, new $V1(C$13, $spread([[null, wait_3, 12], ["plan", $3]])))) === $S ? $tailBody() : $4;
+if (($3 = $pc === 0 ? join$63(1, null, $2, asked_4) : ($pc = 0, $v)) === $S) { $pc = 6; break $L; }
+return ($4 = shown$66(1, null, new $V1(C$13, $spread([[null, wait_3, 10], ["plan", $3]])))) === $S ? $tailBody() : $4;
 }
 if (state === C$14.none) {
 return C$14.none;
@@ -2996,16 +3012,16 @@ if (state.k === C$11) {
 wait = state._0;
 if (!(($1 = wait.$plan) !== undefined)) {
 if (typeof wait === "object" && $isErr(wait)) return $fail(wait, null);
-$1 = (($2 = wait.$plan) !== undefined ? $2 : $select(0, wait, "plan", 13));
+$1 = (($2 = wait.$plan) !== undefined ? $2 : $select(0, wait, "plan", 11));
 }
 return ($3 = cancelled$62($d + 1, null, $1)) === $S ? $tailBody() : $3;
 }
 if (((state.k === C$12 && (wait_2 = state._0, true)) || (state.k === C$13 && (wait_2 = state._0, true)))) {
 wait_3 = wait_2;
-if (($1 = $perform($d + 1, E$2, 2, [], 14, true)) === $S) { $pc = 2; break $L; }
+if (($1 = $perform($d + 1, E$2, 2, [], 12, true)) === $S) { $pc = 2; break $L; }
 if (!(($1 = wait_3.$plan) !== undefined)) {
 if (typeof wait_3 === "object" && $isErr(wait_3)) return $fail(wait_3, null);
-$1 = (($2 = wait_3.$plan) !== undefined ? $2 : $select(0, wait_3, "plan", 15));
+$1 = (($2 = wait_3.$plan) !== undefined ? $2 : $select(0, wait_3, "plan", 13));
 }
 return ($3 = cancelled$62($d + 1, null, $1)) === $S ? $tailBody() : $3;
 }
@@ -3031,7 +3047,7 @@ if (state.k === C$11) {
 wait = state._0;
 if (!(($1 = wait.$plan) !== undefined)) {
 if (typeof wait === "object" && $isErr(wait)) return $fail(wait, null);
-$1 = (($2 = wait.$plan) !== undefined ? $2 : $select(0, wait, "plan", 13));
+$1 = (($2 = wait.$plan) !== undefined ? $2 : $select(0, wait, "plan", 11));
 }
 return ($3 = cancelled$62(1, null, $1)) === $S ? $tailBody() : $3;
 }
@@ -3040,10 +3056,10 @@ if ($pc !== 0 || ((state.k === C$12 && (wait_2 = state._0, true)) || (state.k ==
 if ($pc === 0) {
 wait_3 = wait_2;
 }
-if (($1 = $pc === 0 ? $perform(1, E$2, 2, [], 14, true) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
+if (($1 = $pc === 0 ? $perform(1, E$2, 2, [], 12, true) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
 if (!(($1 = wait_3.$plan) !== undefined)) {
 if (typeof wait_3 === "object" && $isErr(wait_3)) return $fail(wait_3, null);
-$1 = (($2 = wait_3.$plan) !== undefined ? $2 : $select(0, wait_3, "plan", 15));
+$1 = (($2 = wait_3.$plan) !== undefined ? $2 : $select(0, wait_3, "plan", 13));
 }
 return ($3 = cancelled$62(1, null, $1)) === $S ? $tailBody() : $3;
 }
@@ -3056,7 +3072,7 @@ return $keep(2, machine_Pending$0_Cancel$r, $pc, [$s, $c, state, plan, wait, wai
 }
 function machine_Pending$0_Tick$($d, $s, $c) {
 if ($d > $D) return $deep(2, machine_Pending$0_Tick$r, [$s, $c]);
-let state, s, plan, at, limits, wait, limits_2, now, longest, names, wait_2, limits_3, now_2, time, names_2, stopped, wait_3, limits_4, now_3, time_2, names_3, $1, $2, $3, $4, $5, $6, $7, $8, $9, $pc = 0;
+let state, s, plan, at, limits, wait, limits_2, now, longest, names, wait_2, limits_3, now_2, time, names_2, stopped, wait_3, limits_4, now_3, time_2, names_3, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $pc = 0;
 $L: {
 state = $s.state;
 if (state.k === C$10) {
@@ -3064,88 +3080,95 @@ s = state;
 plan = state._0;
 at = state._1;
 limits = $s.env[0];
-if (($1 = $perform($d + 1, E$4, 0, [], 16, true)) === $S) { $pc = 1; break $L; }
+if (($1 = $perform($d + 1, E$4, 0, [], 14, true)) === $S) { $pc = 1; break $L; }
 if (typeof at === "object" && $isErr(at)) return $fail(at, null);
-if ((typeof $1 === "number" && typeof at === "number" ? $1 < at : $.lt($1, at, 17))) {
+if ((typeof $1 === "number" && typeof at === "number" ? $1 < at : $.lt($1, at, 15))) {
 if (typeof s === "object" && $isErr(s)) return $fail(s, null);
 return s;
 }
 if (typeof plan === "object" && $isErr(plan)) return $fail(plan, null);
+if (($2 = scheduled$57($d + 1, null, plan, at)) === $S) { $pc = 2; break $L; }
 if (typeof limits === "object" && $isErr(limits)) return $fail(limits, null);
-return ($2 = time_came$57($d + 1, null, plan, at, limits)) === $S ? $tailBody() : $2;
+return ($3 = pause$60($d + 1, null, $2, limits)) === $S ? $tailBody() : $3;
 }
 if (state.k === C$11) {
 wait = state._0;
 limits_2 = $s.env[0];
-if (($1 = $perform($d + 1, E$1, 0, [], 18, true)) === $S) { $pc = 2; break $L; }
+if (($1 = $perform($d + 1, E$1, 0, [], 16, true)) === $S) { $pc = 3; break $L; }
 now = $1;
 if (!(($1 = wait.$seen) !== undefined)) {
 if (typeof wait === "object" && $isErr(wait)) return $fail(wait, null);
-$1 = (($2 = wait.$seen) !== undefined ? $2 : $select(0, wait, "seen", 19));
+$1 = (($2 = wait.$seen) !== undefined ? $2 : $select(0, wait, "seen", 17));
 }
 if (typeof $1 === "object" && $isErr($1)) return $fail($1, null);
-if ((typeof now !== "object" ? now !== $1 : $.ne(now, $1, 20))) {
-if (($3 = $perform($d + 1, E$0, 2, [], 21, true)) === $S) { $pc = 3; break $L; }
+if ((typeof now !== "object" ? now !== $1 : $.ne(now, $1, 18))) {
+if (($3 = $perform($d + 1, E$0, 2, [], 19, true)) === $S) { $pc = 4; break $L; }
 }
-if (($1 = new $List([], 0), typeof now !== "object" ? now === $1 : $.eq(now, $1, 22))) {
+if (($1 = new $List([], 0), typeof now !== "object" ? now === $1 : $.eq(now, $1, 20))) {
 if (typeof limits_2 === "object" && $isErr(limits_2)) return $fail(limits_2, null);
 return ($2 = quiet_over$59($d + 1, null, wait, "", limits_2)) === $S ? $tailBody() : $2;
 }
-if (($2 = $perform($d + 1, E$4, 0, [], 23, true)) === $S) { $pc = 4; break $L; }
-$4 = (($3 = wait.$until) !== undefined ? $3 : $select(0, wait, "until", 24));
+if (($2 = $perform($d + 1, E$4, 0, [], 21, true)) === $S) { $pc = 5; break $L; }
+$4 = (($3 = wait.$until) !== undefined ? $3 : $select(0, wait, "until", 22));
 if (typeof $4 === "object" && $isErr($4)) return $fail($4, null);
-if ((typeof $2 === "number" && typeof $4 === "number" ? $2 < $4 : $.lt($2, $4, 25))) {
+if ((typeof $2 === "number" && typeof $4 === "number" ? $2 < $4 : $.lt($2, $4, 23))) {
 if (typeof limits_2 === "object" && $isErr(limits_2)) return $fail(limits_2, null);
-if (($5 = looked$65($d + 1, null, wait, now, limits_2)) === $S) { $pc = 5; break $L; }
+if (($5 = looked$65($d + 1, null, wait, now, limits_2)) === $S) { $pc = 6; break $L; }
 return new $V1(C$11, $5);
 }
-if (!(($5 = limits_2.$quiet) !== undefined)) {
-if (typeof limits_2 === "object" && $isErr(limits_2)) return $fail(limits_2, null);
-$5 = (($6 = limits_2.$quiet) !== undefined ? $6 : $select(0, limits_2, "quiet", 26));
+if (typeof ($6 = wait.$until) === "number" && typeof ($7 = wait.$since) === "number" && ($8 = $6 - $7) <= 9007199254740991 && $8 >= -9007199254740991) {
+$5 = $8;
+} else {
+$11 = (($9 = wait.$until) !== undefined ? $9 : $select(0, wait, "until", 24));
+$12 = (($10 = wait.$since) !== undefined ? $10 : $select(0, wait, "since", 25));
+if (typeof $11 === "object" && $isErr($11)) return $fail($11, null);
+if (typeof $12 === "object" && $isErr($12)) return $fail($12, null);
+$5 = $.sub($11, $12, 26);
 }
-if (($7 = span$68($d + 1, null, $5)) === $S) { $pc = 6; break $L; }
-if (($8 = $call($d + 1, $b.str_join, [now, ", "], 27, false)) === $S) { $pc = 7; break $L; }
-$9 = new $T2($7, $8);
-if (!($9 instanceof $T2)) throw $noMatch($9, "let", 28);
-longest = $9._0;
-names = $9._1;
+if (($13 = span$68($d + 1, null, $5)) === $S) { $pc = 7; break $L; }
+if (($14 = $call($d + 1, $b.str_join, [now, ", "], 27, false)) === $S) { $pc = 8; break $L; }
+$15 = new $T2($13, $14);
+if (!($15 instanceof $T2)) throw $noMatch($15, "let", 28);
+longest = $15._0;
+names = $15._1;
 if (typeof longest === "object" && $isErr(longest)) return $fail(longest, null);
 if (typeof names === "object" && $isErr(names)) return $fail(names, null);
-if (($5 = $perform($d + 1, E$5, 1, [("" + "restart: no quiet moment in " + $text(longest) + " (" + $text(names) + "); pausing what runs now")], 29, false)) === $S) { $pc = 8; break $L; }
+if (($5 = $perform($d + 1, E$5, 1, [("" + "restart: no quiet moment in " + $text(longest) + " (" + $text(names) + "); pausing what runs now")], 29, false)) === $S) { $pc = 9; break $L; }
+if (typeof limits_2 === "object" && $isErr(limits_2)) return $fail(limits_2, null);
 return ($5 = quiet_over$59($d + 1, null, wait, " (none came; gave up)", limits_2)) === $S ? $tailBody() : $5;
 }
 if (state.k === C$12) {
 wait_2 = state._0;
 limits_3 = $s.env[0];
 if (typeof wait_2 === "object" && $isErr(wait_2)) return $fail(wait_2, null);
-if (($1 = still_busy$64($d + 1, null, wait_2)) === $S) { $pc = 9; break $L; }
+if (($1 = still_busy$64($d + 1, null, wait_2)) === $S) { $pc = 10; break $L; }
 now_2 = $1;
 if (($1 = new $List([], 0), typeof now_2 !== "object" ? now_2 === $1 : $.eq(now_2, $1, 30))) {
 return ($2 = restart_now$61($d + 1, null, wait_2, "all paused")) === $S ? $tailBody() : $2;
 }
-if (($2 = $perform($d + 1, E$4, 0, [], 31, true)) === $S) { $pc = 10; break $L; }
+if (($2 = $perform($d + 1, E$4, 0, [], 31, true)) === $S) { $pc = 11; break $L; }
 $4 = (($3 = wait_2.$until) !== undefined ? $3 : $select(0, wait_2, "until", 32));
 if (typeof $4 === "object" && $isErr($4)) return $fail($4, null);
 if ((typeof $2 === "number" && typeof $4 === "number" ? $2 < $4 : $.lt($2, $4, 33))) {
 if (typeof limits_3 === "object" && $isErr(limits_3)) return $fail(limits_3, null);
-if (($5 = looked$65($d + 1, null, wait_2, now_2, limits_3)) === $S) { $pc = 11; break $L; }
+if (($5 = looked$65($d + 1, null, wait_2, now_2, limits_3)) === $S) { $pc = 12; break $L; }
 return new $V1(C$12, $5);
 }
 if (!(($5 = limits_3.$pause) !== undefined)) {
 if (typeof limits_3 === "object" && $isErr(limits_3)) return $fail(limits_3, null);
 $5 = (($6 = limits_3.$pause) !== undefined ? $6 : $select(0, limits_3, "pause", 34));
 }
-if (($7 = span$68($d + 1, null, $5)) === $S) { $pc = 12; break $L; }
-if (($8 = $call($d + 1, $b.str_join, [now_2, ", "], 35, false)) === $S) { $pc = 13; break $L; }
+if (($7 = span$68($d + 1, null, $5)) === $S) { $pc = 13; break $L; }
+if (($8 = $call($d + 1, $b.str_join, [now_2, ", "], 35, false)) === $S) { $pc = 14; break $L; }
 $9 = new $T2($7, $8);
 if (!($9 instanceof $T2)) throw $noMatch($9, "let", 36);
 time = $9._0;
 names_2 = $9._1;
 if (typeof time === "object" && $isErr(time)) return $fail(time, null);
 if (typeof names_2 === "object" && $isErr(names_2)) return $fail(names_2, null);
-if (($5 = $perform($d + 1, E$5, 1, [("" + "restart: still busy " + $text(time) + " after pausing (" + $text(names_2) + "); stopping it")], 37, false)) === $S) { $pc = 14; break $L; }
-if (($5 = $perform($d + 1, E$2, 1, [], 38, true)) === $S) { $pc = 15; break $L; }
-if (($5 = $perform($d + 1, E$4, 0, [], 39, true)) === $S) { $pc = 16; break $L; }
+if (($5 = $perform($d + 1, E$5, 1, [("" + "restart: still busy " + $text(time) + " after pausing (" + $text(names_2) + "); stopping it")], 37, false)) === $S) { $pc = 15; break $L; }
+if (($5 = $perform($d + 1, E$2, 1, [], 38, true)) === $S) { $pc = 16; break $L; }
+if (($5 = $perform($d + 1, E$4, 0, [], 39, true)) === $S) { $pc = 17; break $L; }
 stopped = $5;
 if (typeof stopped === "number" && typeof ($6 = limits_3.$stop) === "number" && ($7 = stopped + $6) <= 9007199254740991 && $7 >= -9007199254740991) {
 $5 = $7;
@@ -3160,32 +3183,32 @@ if (state.k === C$13) {
 wait_3 = state._0;
 limits_4 = $s.env[0];
 if (typeof wait_3 === "object" && $isErr(wait_3)) return $fail(wait_3, null);
-if (($1 = still_busy$64($d + 1, null, wait_3)) === $S) { $pc = 17; break $L; }
+if (($1 = still_busy$64($d + 1, null, wait_3)) === $S) { $pc = 18; break $L; }
 now_3 = $1;
 if (($1 = new $List([], 0), typeof now_3 !== "object" ? now_3 === $1 : $.eq(now_3, $1, 43))) {
 return ($2 = restart_now$61($d + 1, null, wait_3, "all paused")) === $S ? $tailBody() : $2;
 }
-if (($2 = $perform($d + 1, E$4, 0, [], 44, true)) === $S) { $pc = 18; break $L; }
+if (($2 = $perform($d + 1, E$4, 0, [], 44, true)) === $S) { $pc = 19; break $L; }
 $4 = (($3 = wait_3.$until) !== undefined ? $3 : $select(0, wait_3, "until", 45));
 if (typeof $4 === "object" && $isErr($4)) return $fail($4, null);
 if ((typeof $2 === "number" && typeof $4 === "number" ? $2 < $4 : $.lt($2, $4, 46))) {
 if (typeof limits_4 === "object" && $isErr(limits_4)) return $fail(limits_4, null);
-if (($5 = looked$65($d + 1, null, wait_3, now_3, limits_4)) === $S) { $pc = 19; break $L; }
+if (($5 = looked$65($d + 1, null, wait_3, now_3, limits_4)) === $S) { $pc = 20; break $L; }
 return new $V1(C$13, $5);
 }
 if (!(($5 = limits_4.$stop) !== undefined)) {
 if (typeof limits_4 === "object" && $isErr(limits_4)) return $fail(limits_4, null);
 $5 = (($6 = limits_4.$stop) !== undefined ? $6 : $select(0, limits_4, "stop", 47));
 }
-if (($7 = span$68($d + 1, null, $5)) === $S) { $pc = 20; break $L; }
-if (($8 = $call($d + 1, $b.str_join, [now_3, ", "], 48, false)) === $S) { $pc = 21; break $L; }
+if (($7 = span$68($d + 1, null, $5)) === $S) { $pc = 21; break $L; }
+if (($8 = $call($d + 1, $b.str_join, [now_3, ", "], 48, false)) === $S) { $pc = 22; break $L; }
 $9 = new $T2($7, $8);
 if (!($9 instanceof $T2)) throw $noMatch($9, "let", 49);
 time_2 = $9._0;
 names_3 = $9._1;
 if (typeof time_2 === "object" && $isErr(time_2)) return $fail(time_2, null);
 if (typeof names_3 === "object" && $isErr(names_3)) return $fail(names_3, null);
-if (($5 = $perform($d + 1, E$5, 1, [("" + "still busy " + $text(time_2) + " after stopping (" + $text(names_3) + "); restarting anyway")], 50, false)) === $S) { $pc = 22; break $L; }
+if (($5 = $perform($d + 1, E$5, 1, [("" + "still busy " + $text(time_2) + " after stopping (" + $text(names_3) + "); restarting anyway")], 50, false)) === $S) { $pc = 23; break $L; }
 return ($5 = restart_now$61($d + 1, null, wait_3, "stop timeout")) === $S ? $tailBody() : $5;
 }
 if (state === C$14.none) {
@@ -3193,16 +3216,16 @@ return C$14.none;
 }
 throw $noClause($c, []);
 }
-return $keep(2, machine_Pending$0_Tick$r, $pc, [$s, $c, state, s, plan, at, limits, wait, limits_2, now, longest, names, wait_2, limits_3, now_2, time, names_2, stopped, wait_3, limits_4, now_3, time_2, names_3, $1, $2, $3, $4, $5, $6, $7, $8, $9], null);
+return $keep(2, machine_Pending$0_Tick$r, $pc, [$s, $c, state, s, plan, at, limits, wait, limits_2, now, longest, names, wait_2, limits_3, now_2, time, names_2, stopped, wait_3, limits_4, now_3, time_2, names_3, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15], null);
 }
 function machine_Pending$0_Tick$r($f, $v) {
 const $x = $f.v;
-let $pc = $f.pc, $s = $x[0], $c = $x[1], state = $x[2], s = $x[3], plan = $x[4], at = $x[5], limits = $x[6], wait = $x[7], limits_2 = $x[8], now = $x[9], longest = $x[10], names = $x[11], wait_2 = $x[12], limits_3 = $x[13], now_2 = $x[14], time = $x[15], names_2 = $x[16], stopped = $x[17], wait_3 = $x[18], limits_4 = $x[19], now_3 = $x[20], time_2 = $x[21], names_3 = $x[22], $1 = $x[23], $2 = $x[24], $3 = $x[25], $4 = $x[26], $5 = $x[27], $6 = $x[28], $7 = $x[29], $8 = $x[30], $9 = $x[31];
+let $pc = $f.pc, $s = $x[0], $c = $x[1], state = $x[2], s = $x[3], plan = $x[4], at = $x[5], limits = $x[6], wait = $x[7], limits_2 = $x[8], now = $x[9], longest = $x[10], names = $x[11], wait_2 = $x[12], limits_3 = $x[13], now_2 = $x[14], time = $x[15], names_2 = $x[16], stopped = $x[17], wait_3 = $x[18], limits_4 = $x[19], now_3 = $x[20], time_2 = $x[21], names_3 = $x[22], $1 = $x[23], $2 = $x[24], $3 = $x[25], $4 = $x[26], $5 = $x[27], $6 = $x[28], $7 = $x[29], $8 = $x[30], $9 = $x[31], $10 = $x[32], $11 = $x[33], $12 = $x[34], $13 = $x[35], $14 = $x[36], $15 = $x[37];
 $L: {
 if ($pc === 0) {
 state = $s.state;
 }
-if ($pc <= 1) {
+if ($pc <= 2) {
 if ($pc !== 0 || state.k === C$10) {
 if ($pc === 0) {
 s = state;
@@ -3210,94 +3233,105 @@ plan = state._0;
 at = state._1;
 limits = $s.env[0];
 }
-if (($1 = $pc === 0 ? $perform(1, E$4, 0, [], 16, true) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
+if ($pc <= 1) {
+if (($1 = $pc === 0 ? $perform(1, E$4, 0, [], 14, true) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
+}
+if ($pc === 0) {
 if (typeof at === "object" && $isErr(at)) return $fail(at, null);
-if ((typeof $1 === "number" && typeof at === "number" ? $1 < at : $.lt($1, at, 17))) {
+if ((typeof $1 === "number" && typeof at === "number" ? $1 < at : $.lt($1, at, 15))) {
 if (typeof s === "object" && $isErr(s)) return $fail(s, null);
 return s;
 }
 if (typeof plan === "object" && $isErr(plan)) return $fail(plan, null);
+}
+if (($2 = $pc === 0 ? scheduled$57(1, null, plan, at) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
 if (typeof limits === "object" && $isErr(limits)) return $fail(limits, null);
-return ($2 = time_came$57(1, null, plan, at, limits)) === $S ? $tailBody() : $2;
+return ($3 = pause$60(1, null, $2, limits)) === $S ? $tailBody() : $3;
 }
 }
-if ($pc <= 8) {
+if ($pc <= 9) {
 if ($pc !== 0 || state.k === C$11) {
 if ($pc === 0) {
 wait = state._0;
 limits_2 = $s.env[0];
 }
-if ($pc <= 2) {
-if (($1 = $pc === 0 ? $perform(1, E$1, 0, [], 18, true) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
+if ($pc <= 3) {
+if (($1 = $pc === 0 ? $perform(1, E$1, 0, [], 16, true) : ($pc = 0, $v)) === $S) { $pc = 3; break $L; }
 }
 if ($pc === 0) {
 now = $1;
 if (!(($1 = wait.$seen) !== undefined)) {
 if (typeof wait === "object" && $isErr(wait)) return $fail(wait, null);
-$1 = (($2 = wait.$seen) !== undefined ? $2 : $select(0, wait, "seen", 19));
+$1 = (($2 = wait.$seen) !== undefined ? $2 : $select(0, wait, "seen", 17));
 }
 if (typeof $1 === "object" && $isErr($1)) return $fail($1, null);
 }
-if ($pc <= 3) {
-if ($pc !== 0 || (typeof now !== "object" ? now !== $1 : $.ne(now, $1, 20))) {
-if (($3 = $pc === 0 ? $perform(1, E$0, 2, [], 21, true) : ($pc = 0, $v)) === $S) { $pc = 3; break $L; }
+if ($pc <= 4) {
+if ($pc !== 0 || (typeof now !== "object" ? now !== $1 : $.ne(now, $1, 18))) {
+if (($3 = $pc === 0 ? $perform(1, E$0, 2, [], 19, true) : ($pc = 0, $v)) === $S) { $pc = 4; break $L; }
 }
 }
 if ($pc === 0) {
-if (($1 = new $List([], 0), typeof now !== "object" ? now === $1 : $.eq(now, $1, 22))) {
+if (($1 = new $List([], 0), typeof now !== "object" ? now === $1 : $.eq(now, $1, 20))) {
 if (typeof limits_2 === "object" && $isErr(limits_2)) return $fail(limits_2, null);
 return ($2 = quiet_over$59(1, null, wait, "", limits_2)) === $S ? $tailBody() : $2;
 }
 }
-if ($pc <= 4) {
-if (($2 = $pc === 0 ? $perform(1, E$4, 0, [], 23, true) : ($pc = 0, $v)) === $S) { $pc = 4; break $L; }
+if ($pc <= 5) {
+if (($2 = $pc === 0 ? $perform(1, E$4, 0, [], 21, true) : ($pc = 0, $v)) === $S) { $pc = 5; break $L; }
 }
 if ($pc === 0) {
-$4 = (($3 = wait.$until) !== undefined ? $3 : $select(0, wait, "until", 24));
+$4 = (($3 = wait.$until) !== undefined ? $3 : $select(0, wait, "until", 22));
 if (typeof $4 === "object" && $isErr($4)) return $fail($4, null);
 }
-if ($pc <= 5) {
-if ($pc !== 0 || (typeof $2 === "number" && typeof $4 === "number" ? $2 < $4 : $.lt($2, $4, 25))) {
+if ($pc <= 6) {
+if ($pc !== 0 || (typeof $2 === "number" && typeof $4 === "number" ? $2 < $4 : $.lt($2, $4, 23))) {
 if ($pc === 0) {
 if (typeof limits_2 === "object" && $isErr(limits_2)) return $fail(limits_2, null);
 }
-if (($5 = $pc === 0 ? looked$65(1, null, wait, now, limits_2) : ($pc = 0, $v)) === $S) { $pc = 5; break $L; }
+if (($5 = $pc === 0 ? looked$65(1, null, wait, now, limits_2) : ($pc = 0, $v)) === $S) { $pc = 6; break $L; }
 return new $V1(C$11, $5);
 }
 }
 if ($pc === 0) {
-if (!(($5 = limits_2.$quiet) !== undefined)) {
-if (typeof limits_2 === "object" && $isErr(limits_2)) return $fail(limits_2, null);
-$5 = (($6 = limits_2.$quiet) !== undefined ? $6 : $select(0, limits_2, "quiet", 26));
+if (typeof ($6 = wait.$until) === "number" && typeof ($7 = wait.$since) === "number" && ($8 = $6 - $7) <= 9007199254740991 && $8 >= -9007199254740991) {
+$5 = $8;
+} else {
+$11 = (($9 = wait.$until) !== undefined ? $9 : $select(0, wait, "until", 24));
+$12 = (($10 = wait.$since) !== undefined ? $10 : $select(0, wait, "since", 25));
+if (typeof $11 === "object" && $isErr($11)) return $fail($11, null);
+if (typeof $12 === "object" && $isErr($12)) return $fail($12, null);
+$5 = $.sub($11, $12, 26);
 }
-}
-if ($pc <= 6) {
-if (($7 = $pc === 0 ? span$68(1, null, $5) : ($pc = 0, $v)) === $S) { $pc = 6; break $L; }
 }
 if ($pc <= 7) {
-if (($8 = $pc === 0 ? $call(1, $b.str_join, [now, ", "], 27, false) : ($pc = 0, $v)) === $S) { $pc = 7; break $L; }
+if (($13 = $pc === 0 ? span$68(1, null, $5) : ($pc = 0, $v)) === $S) { $pc = 7; break $L; }
+}
+if ($pc <= 8) {
+if (($14 = $pc === 0 ? $call(1, $b.str_join, [now, ", "], 27, false) : ($pc = 0, $v)) === $S) { $pc = 8; break $L; }
 }
 if ($pc === 0) {
-$9 = new $T2($7, $8);
-if (!($9 instanceof $T2)) throw $noMatch($9, "let", 28);
-longest = $9._0;
-names = $9._1;
+$15 = new $T2($13, $14);
+if (!($15 instanceof $T2)) throw $noMatch($15, "let", 28);
+longest = $15._0;
+names = $15._1;
 if (typeof longest === "object" && $isErr(longest)) return $fail(longest, null);
 if (typeof names === "object" && $isErr(names)) return $fail(names, null);
 }
-if (($5 = $pc === 0 ? $perform(1, E$5, 1, [("" + "restart: no quiet moment in " + $text(longest) + " (" + $text(names) + "); pausing what runs now")], 29, false) : ($pc = 0, $v)) === $S) { $pc = 8; break $L; }
+if (($5 = $pc === 0 ? $perform(1, E$5, 1, [("" + "restart: no quiet moment in " + $text(longest) + " (" + $text(names) + "); pausing what runs now")], 29, false) : ($pc = 0, $v)) === $S) { $pc = 9; break $L; }
+if (typeof limits_2 === "object" && $isErr(limits_2)) return $fail(limits_2, null);
 return ($5 = quiet_over$59(1, null, wait, " (none came; gave up)", limits_2)) === $S ? $tailBody() : $5;
 }
 }
-if ($pc <= 16) {
+if ($pc <= 17) {
 if ($pc !== 0 || state.k === C$12) {
 if ($pc === 0) {
 wait_2 = state._0;
 limits_3 = $s.env[0];
 if (typeof wait_2 === "object" && $isErr(wait_2)) return $fail(wait_2, null);
 }
-if ($pc <= 9) {
-if (($1 = $pc === 0 ? still_busy$64(1, null, wait_2) : ($pc = 0, $v)) === $S) { $pc = 9; break $L; }
+if ($pc <= 10) {
+if (($1 = $pc === 0 ? still_busy$64(1, null, wait_2) : ($pc = 0, $v)) === $S) { $pc = 10; break $L; }
 }
 if ($pc === 0) {
 now_2 = $1;
@@ -3305,19 +3339,19 @@ if (($1 = new $List([], 0), typeof now_2 !== "object" ? now_2 === $1 : $.eq(now_
 return ($2 = restart_now$61(1, null, wait_2, "all paused")) === $S ? $tailBody() : $2;
 }
 }
-if ($pc <= 10) {
-if (($2 = $pc === 0 ? $perform(1, E$4, 0, [], 31, true) : ($pc = 0, $v)) === $S) { $pc = 10; break $L; }
+if ($pc <= 11) {
+if (($2 = $pc === 0 ? $perform(1, E$4, 0, [], 31, true) : ($pc = 0, $v)) === $S) { $pc = 11; break $L; }
 }
 if ($pc === 0) {
 $4 = (($3 = wait_2.$until) !== undefined ? $3 : $select(0, wait_2, "until", 32));
 if (typeof $4 === "object" && $isErr($4)) return $fail($4, null);
 }
-if ($pc <= 11) {
+if ($pc <= 12) {
 if ($pc !== 0 || (typeof $2 === "number" && typeof $4 === "number" ? $2 < $4 : $.lt($2, $4, 33))) {
 if ($pc === 0) {
 if (typeof limits_3 === "object" && $isErr(limits_3)) return $fail(limits_3, null);
 }
-if (($5 = $pc === 0 ? looked$65(1, null, wait_2, now_2, limits_3) : ($pc = 0, $v)) === $S) { $pc = 11; break $L; }
+if (($5 = $pc === 0 ? looked$65(1, null, wait_2, now_2, limits_3) : ($pc = 0, $v)) === $S) { $pc = 12; break $L; }
 return new $V1(C$12, $5);
 }
 }
@@ -3327,11 +3361,11 @@ if (typeof limits_3 === "object" && $isErr(limits_3)) return $fail(limits_3, nul
 $5 = (($6 = limits_3.$pause) !== undefined ? $6 : $select(0, limits_3, "pause", 34));
 }
 }
-if ($pc <= 12) {
-if (($7 = $pc === 0 ? span$68(1, null, $5) : ($pc = 0, $v)) === $S) { $pc = 12; break $L; }
-}
 if ($pc <= 13) {
-if (($8 = $pc === 0 ? $call(1, $b.str_join, [now_2, ", "], 35, false) : ($pc = 0, $v)) === $S) { $pc = 13; break $L; }
+if (($7 = $pc === 0 ? span$68(1, null, $5) : ($pc = 0, $v)) === $S) { $pc = 13; break $L; }
+}
+if ($pc <= 14) {
+if (($8 = $pc === 0 ? $call(1, $b.str_join, [now_2, ", "], 35, false) : ($pc = 0, $v)) === $S) { $pc = 14; break $L; }
 }
 if ($pc === 0) {
 $9 = new $T2($7, $8);
@@ -3341,13 +3375,13 @@ names_2 = $9._1;
 if (typeof time === "object" && $isErr(time)) return $fail(time, null);
 if (typeof names_2 === "object" && $isErr(names_2)) return $fail(names_2, null);
 }
-if ($pc <= 14) {
-if (($5 = $pc === 0 ? $perform(1, E$5, 1, [("" + "restart: still busy " + $text(time) + " after pausing (" + $text(names_2) + "); stopping it")], 37, false) : ($pc = 0, $v)) === $S) { $pc = 14; break $L; }
-}
 if ($pc <= 15) {
-if (($5 = $pc === 0 ? $perform(1, E$2, 1, [], 38, true) : ($pc = 0, $v)) === $S) { $pc = 15; break $L; }
+if (($5 = $pc === 0 ? $perform(1, E$5, 1, [("" + "restart: still busy " + $text(time) + " after pausing (" + $text(names_2) + "); stopping it")], 37, false) : ($pc = 0, $v)) === $S) { $pc = 15; break $L; }
 }
-if (($5 = $pc === 0 ? $perform(1, E$4, 0, [], 39, true) : ($pc = 0, $v)) === $S) { $pc = 16; break $L; }
+if ($pc <= 16) {
+if (($5 = $pc === 0 ? $perform(1, E$2, 1, [], 38, true) : ($pc = 0, $v)) === $S) { $pc = 16; break $L; }
+}
+if (($5 = $pc === 0 ? $perform(1, E$4, 0, [], 39, true) : ($pc = 0, $v)) === $S) { $pc = 17; break $L; }
 stopped = $5;
 if (typeof stopped === "number" && typeof ($6 = limits_3.$stop) === "number" && ($7 = stopped + $6) <= 9007199254740991 && $7 >= -9007199254740991) {
 $5 = $7;
@@ -3365,8 +3399,8 @@ wait_3 = state._0;
 limits_4 = $s.env[0];
 if (typeof wait_3 === "object" && $isErr(wait_3)) return $fail(wait_3, null);
 }
-if ($pc <= 17) {
-if (($1 = $pc === 0 ? still_busy$64(1, null, wait_3) : ($pc = 0, $v)) === $S) { $pc = 17; break $L; }
+if ($pc <= 18) {
+if (($1 = $pc === 0 ? still_busy$64(1, null, wait_3) : ($pc = 0, $v)) === $S) { $pc = 18; break $L; }
 }
 if ($pc === 0) {
 now_3 = $1;
@@ -3374,19 +3408,19 @@ if (($1 = new $List([], 0), typeof now_3 !== "object" ? now_3 === $1 : $.eq(now_
 return ($2 = restart_now$61(1, null, wait_3, "all paused")) === $S ? $tailBody() : $2;
 }
 }
-if ($pc <= 18) {
-if (($2 = $pc === 0 ? $perform(1, E$4, 0, [], 44, true) : ($pc = 0, $v)) === $S) { $pc = 18; break $L; }
+if ($pc <= 19) {
+if (($2 = $pc === 0 ? $perform(1, E$4, 0, [], 44, true) : ($pc = 0, $v)) === $S) { $pc = 19; break $L; }
 }
 if ($pc === 0) {
 $4 = (($3 = wait_3.$until) !== undefined ? $3 : $select(0, wait_3, "until", 45));
 if (typeof $4 === "object" && $isErr($4)) return $fail($4, null);
 }
-if ($pc <= 19) {
+if ($pc <= 20) {
 if ($pc !== 0 || (typeof $2 === "number" && typeof $4 === "number" ? $2 < $4 : $.lt($2, $4, 46))) {
 if ($pc === 0) {
 if (typeof limits_4 === "object" && $isErr(limits_4)) return $fail(limits_4, null);
 }
-if (($5 = $pc === 0 ? looked$65(1, null, wait_3, now_3, limits_4) : ($pc = 0, $v)) === $S) { $pc = 19; break $L; }
+if (($5 = $pc === 0 ? looked$65(1, null, wait_3, now_3, limits_4) : ($pc = 0, $v)) === $S) { $pc = 20; break $L; }
 return new $V1(C$13, $5);
 }
 }
@@ -3396,11 +3430,11 @@ if (typeof limits_4 === "object" && $isErr(limits_4)) return $fail(limits_4, nul
 $5 = (($6 = limits_4.$stop) !== undefined ? $6 : $select(0, limits_4, "stop", 47));
 }
 }
-if ($pc <= 20) {
-if (($7 = $pc === 0 ? span$68(1, null, $5) : ($pc = 0, $v)) === $S) { $pc = 20; break $L; }
-}
 if ($pc <= 21) {
-if (($8 = $pc === 0 ? $call(1, $b.str_join, [now_3, ", "], 48, false) : ($pc = 0, $v)) === $S) { $pc = 21; break $L; }
+if (($7 = $pc === 0 ? span$68(1, null, $5) : ($pc = 0, $v)) === $S) { $pc = 21; break $L; }
+}
+if ($pc <= 22) {
+if (($8 = $pc === 0 ? $call(1, $b.str_join, [now_3, ", "], 48, false) : ($pc = 0, $v)) === $S) { $pc = 22; break $L; }
 }
 if ($pc === 0) {
 $9 = new $T2($7, $8);
@@ -3410,7 +3444,7 @@ names_3 = $9._1;
 if (typeof time_2 === "object" && $isErr(time_2)) return $fail(time_2, null);
 if (typeof names_3 === "object" && $isErr(names_3)) return $fail(names_3, null);
 }
-if (($5 = $pc === 0 ? $perform(1, E$5, 1, [("" + "still busy " + $text(time_2) + " after stopping (" + $text(names_3) + "); restarting anyway")], 50, false) : ($pc = 0, $v)) === $S) { $pc = 22; break $L; }
+if (($5 = $pc === 0 ? $perform(1, E$5, 1, [("" + "still busy " + $text(time_2) + " after stopping (" + $text(names_3) + "); restarting anyway")], 50, false) : ($pc = 0, $v)) === $S) { $pc = 23; break $L; }
 return ($5 = restart_now$61(1, null, wait_3, "stop timeout")) === $S ? $tailBody() : $5;
 }
 if (state === C$14.none) {
@@ -3418,7 +3452,7 @@ return C$14.none;
 }
 throw $noClause($c, []);
 }
-return $keep(2, machine_Pending$0_Tick$r, $pc, [$s, $c, state, s, plan, at, limits, wait, limits_2, now, longest, names, wait_2, limits_3, now_2, time, names_2, stopped, wait_3, limits_4, now_3, time_2, names_3, $1, $2, $3, $4, $5, $6, $7, $8, $9], null);
+return $keep(2, machine_Pending$0_Tick$r, $pc, [$s, $c, state, s, plan, at, limits, wait, limits_2, now, longest, names, wait_2, limits_3, now_2, time, names_2, stopped, wait_3, limits_4, now_3, time_2, names_3, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15], null);
 }
 function machine_Pending$0_Wake$($d, $s, $c) {
 if ($d > $D) return $deep(2, machine_Pending$0_Wake$r, [$s, $c]);
@@ -3486,8 +3520,8 @@ throw $noClause($c, []);
 }
 return $keep(2, machine_Pending$0_Wake$r, $pc, [$s, $c, state, s, at, wait, s_2, wait_2, $1, $2, $3, $4], null);
 }
-function given$9169($d, $s) {
-if ($d > $D) return $deep(2, given$9169r, [$s]);
+function given$9309($d, $s) {
+if ($d > $D) return $deep(2, given$9309r, [$s]);
 let at, more, $1, $2, $3, $4, $pc = 0;
 $L: {
 $B1: for (;;) {
@@ -3525,9 +3559,9 @@ throw $noMatch($2, "match", 62);
 }
 return $1;
 }
-return $keep(2, given$9169r, $pc, [$s, at, more, $1, $2, $3, $4], null, $s[0]);
+return $keep(2, given$9309r, $pc, [$s, at, more, $1, $2, $3, $4], null, $s[0]);
 }
-function given$9169r($f, $v) {
+function given$9309r($f, $v) {
 const $x = $f.v;
 let $pc = $f.pc, $s = $x[0], at = $x[1], more = $x[2], $1 = $x[3], $2 = $x[4], $3 = $x[5], $4 = $x[6];
 $L: {
@@ -3580,7 +3614,7 @@ throw $noMatch($2, "match", 62);
 }
 return $1;
 }
-return $keep(2, given$9169r, $pc, [$s, at, more, $1, $2, $3, $4], null, $s[0]);
+return $keep(2, given$9309r, $pc, [$s, at, more, $1, $2, $3, $4], null, $s[0]);
 }
 function restart$70($d, $s, limits, asked) {
 if ($d > $D) return $deep(1, restart$70r, [limits, asked]);
@@ -3589,7 +3623,7 @@ $L: {
 if (typeof asked === "object" && $isErr(asked)) return $Err(asked);
 if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
 if (($2 = $call($d + 1, D$0, [asked, limits], 55, false)) === $S) { $pc = 1; break $L; }
-if (($1 = $given($d + 1, $2, given$9169, [$an ??= {}], null, null, 63)) === $S) { $pc = 2; break $L; }
+if (($1 = $given($d + 1, $2, given$9309, [$an ??= {}], null, null, 63)) === $S) { $pc = 2; break $L; }
 return $ret($1);
 }
 return $keep(1, restart$70r, $pc, [limits, asked, $1, $2], $an);
@@ -3605,7 +3639,7 @@ if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
 if ($pc <= 1) {
 if (($2 = $pc === 0 ? $call(1, D$0, [asked, limits], 55, false) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
 }
-if (($1 = $pc === 0 ? $given(1, $2, given$9169, [$an ??= {}], null, null, 63) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
+if (($1 = $pc === 0 ? $given(1, $2, given$9309, [$an ??= {}], null, null, 63) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
 return $ret($1);
 }
 return $keep(1, restart$70r, $pc, [limits, asked, $1, $2], $an);
@@ -4298,117 +4332,167 @@ return $keep(1, quiet_over$59r, $pc, [wait, how, limits, took, $1, $2, $3, $4, $
 }
 function wait_for_quiet$58($d, $s, plan, limits) {
 if ($d > $D) return $deep(1, wait_for_quiet$58r, [plan, limits]);
-let running, phase, longest, names, $1, $2, $3, $4, $5, $6, $pc = 0;
+let running, most, at, phase, longest, names, $1, $2, $3, $4, $5, $6, $7, $8, $9, $pc = 0;
 $L: {
 if (($1 = $perform($d + 1, E$1, 0, [], 144, true)) === $S) { $pc = 1; break $L; }
 running = $1;
-if (($1 = new $List([], 0), typeof running !== "object" ? running === $1 : $.eq(running, $1, 145))) {
+if (!(($1 = plan.$at) !== undefined)) {
 if (typeof plan === "object" && $isErr(plan)) return $Err(plan);
+$1 = (($2 = plan.$at) !== undefined ? $2 : $select(0, plan, "at", 145));
+}
+$M1: {
+if ($1.k === $SOME) {
+at = $1._0;
+if (!(($3 = limits.$quiet) !== undefined)) {
+if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
+$3 = (($4 = limits.$quiet) !== undefined ? $4 : $select(0, limits, "quiet", 146));
+}
+$8 = ($5 = $3, typeof $5 === "object" && $keeps($5) && ($loans = $tokens), $5);
+if (typeof at === "object" && $isErr(at)) return $Err(at);
+if (($6 = $perform($d + 1, E$4, 0, [], 147, true)) === $S) { $pc = 2; break $L; }
+if (($9 = min$2($d + 1, null, $8, (typeof at === "number" && typeof $6 === "number" && ($7 = at - $6) <= 9007199254740991 && $7 >= -9007199254740991 ? $7 : $.sub(at, $6, 148)))) === $S) { $pc = 3; break $L; }
+most = $9;
+break $M1;
+}
+if ($1 === C$3.none) {
+if (!(($3 = limits.$quiet) !== undefined)) {
+if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
+$3 = (($4 = limits.$quiet) !== undefined ? $4 : $select(0, limits, "quiet", 149));
+}
+most = ($5 = $3, typeof $5 === "object" && $keeps($5) && ($loans = $tokens), $5);
+break $M1;
+}
+throw $noMatch($1, "match", 150);
+}
+if (($1 = new $List([], 0), typeof running !== "object" ? running === $1 : $.eq(running, $1, 151))) {
 if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
 return ($2 = pause$60($d + 1, null, plan, limits)) === $S ? $tail() : $2;
 }
-if (typeof plan === "object" && $isErr(plan)) return $Err(plan);
-if (!(($2 = limits.$quiet) !== undefined)) {
-if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
-$2 = (($3 = limits.$quiet) !== undefined ? $3 : $select(0, limits, "quiet", 146));
-}
-if (($5 = wait_for$53($d + 1, null, plan, ($4 = $2, typeof $4 === "object" && $keeps($4) && ($loans = $tokens), $4))) === $S) { $pc = 2; break $L; }
-if (($6 = shown$66($d + 1, null, new $V1(C$11, $5))) === $S) { $pc = 3; break $L; }
-phase = $6;
-if (($4 = span$68($d + 1, null, ($3 = (($2 = limits.$quiet) !== undefined ? $2 : $select(0, limits, "quiet", 147)), typeof $3 === "object" && $keeps($3) && ($loans = $tokens), $3))) === $S) { $pc = 4; break $L; }
-if (($5 = $call($d + 1, $b.str_join, [running, ", "], 148, false)) === $S) { $pc = 5; break $L; }
-$6 = new $T2($4, $5);
-if (!($6 instanceof $T2)) throw $noMatch($6, "let", 149);
-longest = $6._0;
-names = $6._1;
+if (typeof most === "object" && $isErr(most)) return $Err(most);
+if (($2 = wait_for$53($d + 1, null, plan, most)) === $S) { $pc = 4; break $L; }
+if (($3 = shown$66($d + 1, null, new $V1(C$11, $2))) === $S) { $pc = 5; break $L; }
+phase = $3;
+if (($2 = span$68($d + 1, null, most)) === $S) { $pc = 6; break $L; }
+if (($3 = $call($d + 1, $b.str_join, [running, ", "], 152, false)) === $S) { $pc = 7; break $L; }
+$4 = new $T2($2, $3);
+if (!($4 instanceof $T2)) throw $noMatch($4, "let", 153);
+longest = $4._0;
+names = $4._1;
 if (typeof longest === "object" && $isErr(longest)) return $Err(longest);
 if (typeof names === "object" && $isErr(names)) return $Err(names);
-if (($3 = $perform($d + 1, E$5, 0, [("" + "restart waits for a quiet moment (at most " + $text(longest) + "; now: " + $text(names) + "): " + $text((($2 = plan.$reason) !== undefined ? $2 : $select(0, plan, "reason", 150))))], 151, false)) === $S) { $pc = 6; break $L; }
-if (($2 = $perform($d + 1, E$0, 2, [], 152, true)) === $S) { $pc = 7; break $L; }
+if (($3 = $perform($d + 1, E$5, 0, [("" + "restart waits for a quiet moment (at most " + $text(longest) + "; now: " + $text(names) + "): " + $text((($2 = plan.$reason) !== undefined ? $2 : $select(0, plan, "reason", 154))))], 155, false)) === $S) { $pc = 8; break $L; }
+if (($2 = $perform($d + 1, E$0, 2, [], 156, true)) === $S) { $pc = 9; break $L; }
 return phase;
 }
-return $keep(1, wait_for_quiet$58r, $pc, [plan, limits, running, phase, longest, names, $1, $2, $3, $4, $5, $6], null);
+return $keep(1, wait_for_quiet$58r, $pc, [plan, limits, running, most, at, phase, longest, names, $1, $2, $3, $4, $5, $6, $7, $8, $9], null);
 }
 function wait_for_quiet$58r($f, $v) {
 const $x = $f.v;
-let $pc = $f.pc, plan = $x[0], limits = $x[1], running = $x[2], phase = $x[3], longest = $x[4], names = $x[5], $1 = $x[6], $2 = $x[7], $3 = $x[8], $4 = $x[9], $5 = $x[10], $6 = $x[11];
+let $pc = $f.pc, plan = $x[0], limits = $x[1], running = $x[2], most = $x[3], at = $x[4], phase = $x[5], longest = $x[6], names = $x[7], $1 = $x[8], $2 = $x[9], $3 = $x[10], $4 = $x[11], $5 = $x[12], $6 = $x[13], $7 = $x[14], $8 = $x[15], $9 = $x[16];
 $L: {
 if ($pc <= 1) {
 if (($1 = $pc === 0 ? $perform(1, E$1, 0, [], 144, true) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
 }
 if ($pc === 0) {
 running = $1;
-if (($1 = new $List([], 0), typeof running !== "object" ? running === $1 : $.eq(running, $1, 145))) {
+if (!(($1 = plan.$at) !== undefined)) {
 if (typeof plan === "object" && $isErr(plan)) return $Err(plan);
+$1 = (($2 = plan.$at) !== undefined ? $2 : $select(0, plan, "at", 145));
+}
+}
+if ($pc <= 3) {
+$M1: {
+if ($pc !== 0 || $1.k === $SOME) {
+if ($pc === 0) {
+at = $1._0;
+if (!(($3 = limits.$quiet) !== undefined)) {
+if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
+$3 = (($4 = limits.$quiet) !== undefined ? $4 : $select(0, limits, "quiet", 146));
+}
+$8 = ($5 = $3, typeof $5 === "object" && $keeps($5) && ($loans = $tokens), $5);
+if (typeof at === "object" && $isErr(at)) return $Err(at);
+}
+if ($pc <= 2) {
+if (($6 = $pc === 0 ? $perform(1, E$4, 0, [], 147, true) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
+}
+if (($9 = $pc === 0 ? min$2(1, null, $8, (typeof at === "number" && typeof $6 === "number" && ($7 = at - $6) <= 9007199254740991 && $7 >= -9007199254740991 ? $7 : $.sub(at, $6, 148))) : ($pc = 0, $v)) === $S) { $pc = 3; break $L; }
+most = $9;
+break $M1;
+}
+if ($1 === C$3.none) {
+if (!(($3 = limits.$quiet) !== undefined)) {
+if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
+$3 = (($4 = limits.$quiet) !== undefined ? $4 : $select(0, limits, "quiet", 149));
+}
+most = ($5 = $3, typeof $5 === "object" && $keeps($5) && ($loans = $tokens), $5);
+break $M1;
+}
+throw $noMatch($1, "match", 150);
+}
+}
+if ($pc === 0) {
+if (($1 = new $List([], 0), typeof running !== "object" ? running === $1 : $.eq(running, $1, 151))) {
 if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
 return ($2 = pause$60(1, null, plan, limits)) === $S ? $tail() : $2;
 }
-if (typeof plan === "object" && $isErr(plan)) return $Err(plan);
-if (!(($2 = limits.$quiet) !== undefined)) {
-if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
-$2 = (($3 = limits.$quiet) !== undefined ? $3 : $select(0, limits, "quiet", 146));
-}
-}
-if ($pc <= 2) {
-if (($5 = $pc === 0 ? wait_for$53(1, null, plan, ($4 = $2, typeof $4 === "object" && $keeps($4) && ($loans = $tokens), $4)) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
-}
-if ($pc <= 3) {
-if (($6 = $pc === 0 ? shown$66(1, null, new $V1(C$11, $5)) : ($pc = 0, $v)) === $S) { $pc = 3; break $L; }
-}
-if ($pc === 0) {
-phase = $6;
+if (typeof most === "object" && $isErr(most)) return $Err(most);
 }
 if ($pc <= 4) {
-if (($4 = $pc === 0 ? span$68(1, null, ($3 = (($2 = limits.$quiet) !== undefined ? $2 : $select(0, limits, "quiet", 147)), typeof $3 === "object" && $keeps($3) && ($loans = $tokens), $3)) : ($pc = 0, $v)) === $S) { $pc = 4; break $L; }
+if (($2 = $pc === 0 ? wait_for$53(1, null, plan, most) : ($pc = 0, $v)) === $S) { $pc = 4; break $L; }
 }
 if ($pc <= 5) {
-if (($5 = $pc === 0 ? $call(1, $b.str_join, [running, ", "], 148, false) : ($pc = 0, $v)) === $S) { $pc = 5; break $L; }
+if (($3 = $pc === 0 ? shown$66(1, null, new $V1(C$11, $2)) : ($pc = 0, $v)) === $S) { $pc = 5; break $L; }
 }
 if ($pc === 0) {
-$6 = new $T2($4, $5);
-if (!($6 instanceof $T2)) throw $noMatch($6, "let", 149);
-longest = $6._0;
-names = $6._1;
+phase = $3;
+}
+if ($pc <= 6) {
+if (($2 = $pc === 0 ? span$68(1, null, most) : ($pc = 0, $v)) === $S) { $pc = 6; break $L; }
+}
+if ($pc <= 7) {
+if (($3 = $pc === 0 ? $call(1, $b.str_join, [running, ", "], 152, false) : ($pc = 0, $v)) === $S) { $pc = 7; break $L; }
+}
+if ($pc === 0) {
+$4 = new $T2($2, $3);
+if (!($4 instanceof $T2)) throw $noMatch($4, "let", 153);
+longest = $4._0;
+names = $4._1;
 if (typeof longest === "object" && $isErr(longest)) return $Err(longest);
 if (typeof names === "object" && $isErr(names)) return $Err(names);
 }
-if ($pc <= 6) {
-if (($3 = $pc === 0 ? $perform(1, E$5, 0, [("" + "restart waits for a quiet moment (at most " + $text(longest) + "; now: " + $text(names) + "): " + $text((($2 = plan.$reason) !== undefined ? $2 : $select(0, plan, "reason", 150))))], 151, false) : ($pc = 0, $v)) === $S) { $pc = 6; break $L; }
+if ($pc <= 8) {
+if (($3 = $pc === 0 ? $perform(1, E$5, 0, [("" + "restart waits for a quiet moment (at most " + $text(longest) + "; now: " + $text(names) + "): " + $text((($2 = plan.$reason) !== undefined ? $2 : $select(0, plan, "reason", 154))))], 155, false) : ($pc = 0, $v)) === $S) { $pc = 8; break $L; }
 }
-if (($2 = $pc === 0 ? $perform(1, E$0, 2, [], 152, true) : ($pc = 0, $v)) === $S) { $pc = 7; break $L; }
+if (($2 = $pc === 0 ? $perform(1, E$0, 2, [], 156, true) : ($pc = 0, $v)) === $S) { $pc = 9; break $L; }
 return phase;
 }
-return $keep(1, wait_for_quiet$58r, $pc, [plan, limits, running, phase, longest, names, $1, $2, $3, $4, $5, $6], null);
+return $keep(1, wait_for_quiet$58r, $pc, [plan, limits, running, most, at, phase, longest, names, $1, $2, $3, $4, $5, $6, $7, $8, $9], null);
 }
-function time_came$57($d, $s, plan, at, limits) {
-if ($d > $D) return $deep(1, time_came$57r, [plan, at, limits]);
-let date, $1, $2, $pc = 0;
+function scheduled$57($d, $s, plan, at) {
+if ($d > $D) return $deep(1, scheduled$57r, [plan, at]);
+let date, $1, $pc = 0;
 $L: {
 if (typeof at === "object" && $isErr(at)) return $Err(at);
-if (($1 = $perform($d + 1, E$4, 1, [at], 153, false)) === $S) { $pc = 1; break $L; }
+if (($1 = $perform($d + 1, E$4, 1, [at], 157, false)) === $S) { $pc = 1; break $L; }
 date = $1;
 if (typeof plan === "object" && $isErr(plan)) return $Err(plan);
-$1 = $spread([[null, plan, 154], ["at", new $V1($SOME, at)], ["waited", new $List([("" + "scheduled for " + $text(date))], 0)]]);
-if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
-return ($2 = pause$60($d + 1, null, $1, limits)) === $S ? $tail() : $2;
+return $spread([[null, plan, 158], ["at", new $V1($SOME, at)], ["waited", new $List([("" + "scheduled for " + $text(date))], 0)]]);
 }
-return $keep(1, time_came$57r, $pc, [plan, at, limits, date, $1, $2], null);
+return $keep(1, scheduled$57r, $pc, [plan, at, date, $1], null);
 }
-function time_came$57r($f, $v) {
+function scheduled$57r($f, $v) {
 const $x = $f.v;
-let $pc = $f.pc, plan = $x[0], at = $x[1], limits = $x[2], date = $x[3], $1 = $x[4], $2 = $x[5];
+let $pc = $f.pc, plan = $x[0], at = $x[1], date = $x[2], $1 = $x[3];
 $L: {
 if ($pc === 0) {
 if (typeof at === "object" && $isErr(at)) return $Err(at);
 }
-if (($1 = $pc === 0 ? $perform(1, E$4, 1, [at], 153, false) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
+if (($1 = $pc === 0 ? $perform(1, E$4, 1, [at], 157, false) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
 date = $1;
 if (typeof plan === "object" && $isErr(plan)) return $Err(plan);
-$1 = $spread([[null, plan, 154], ["at", new $V1($SOME, at)], ["waited", new $List([("" + "scheduled for " + $text(date))], 0)]]);
-if (typeof limits === "object" && $isErr(limits)) return $Err(limits);
-return ($2 = pause$60(1, null, $1, limits)) === $S ? $tail() : $2;
+return $spread([[null, plan, 158], ["at", new $V1($SOME, at)], ["waited", new $List([("" + "scheduled for " + $text(date))], 0)]]);
 }
-return $keep(1, time_came$57r, $pc, [plan, at, limits, date, $1, $2], null);
+return $keep(1, scheduled$57r, $pc, [plan, at, date, $1], null);
 }
 function keep_schedule$56($d, $s, plan, at) {
 if ($d > $D) return $deep(1, keep_schedule$56r, [plan, at]);
@@ -4416,10 +4500,10 @@ let $1, $2, $3, $pc = 0;
 $L: {
 if (!(($1 = plan.$reason) !== undefined)) {
 if (typeof plan === "object" && $isErr(plan)) return $Err(plan);
-$1 = (($2 = plan.$reason) !== undefined ? $2 : $select(0, plan, "reason", 155));
+$1 = (($2 = plan.$reason) !== undefined ? $2 : $select(0, plan, "reason", 159));
 }
 if (typeof at === "object" && $isErr(at)) return $Err(at);
-if (($3 = $perform($d + 1, E$3, 0, [$1, at], 156, false)) === $S) { $pc = 1; break $L; }
+if (($3 = $perform($d + 1, E$3, 0, [$1, at], 160, false)) === $S) { $pc = 1; break $L; }
 return ($1 = shown$66($d + 1, null, new $V2(C$10, plan, at))) === $S ? $tail() : $1;
 }
 return $keep(1, keep_schedule$56r, $pc, [plan, at, $1, $2, $3], null);
@@ -4431,11 +4515,11 @@ $L: {
 if ($pc === 0) {
 if (!(($1 = plan.$reason) !== undefined)) {
 if (typeof plan === "object" && $isErr(plan)) return $Err(plan);
-$1 = (($2 = plan.$reason) !== undefined ? $2 : $select(0, plan, "reason", 155));
+$1 = (($2 = plan.$reason) !== undefined ? $2 : $select(0, plan, "reason", 159));
 }
 if (typeof at === "object" && $isErr(at)) return $Err(at);
 }
-if (($3 = $pc === 0 ? $perform(1, E$3, 0, [$1, at], 156, false) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
+if (($3 = $pc === 0 ? $perform(1, E$3, 0, [$1, at], 160, false) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
 return ($1 = shown$66(1, null, new $V2(C$10, plan, at))) === $S ? $tail() : $1;
 }
 return $keep(1, keep_schedule$56r, $pc, [plan, at, $1, $2, $3], null);
@@ -4448,10 +4532,10 @@ if (typeof plan === "object" && $isErr(plan)) return $Err(plan);
 if (typeof at === "object" && $isErr(at)) return $Err(at);
 if (($1 = keep_schedule$56($d + 1, null, plan, at)) === $S) { $pc = 1; break $L; }
 phase = $1;
-if (($1 = $perform($d + 1, E$4, 1, [at], 157, false)) === $S) { $pc = 2; break $L; }
+if (($1 = $perform($d + 1, E$4, 1, [at], 161, false)) === $S) { $pc = 2; break $L; }
 date = $1;
-if (($2 = $perform($d + 1, E$5, 0, [("" + "restart scheduled for " + $text(date) + ": " + $text((($1 = plan.$reason) !== undefined ? $1 : $select(0, plan, "reason", 158))))], 159, false)) === $S) { $pc = 3; break $L; }
-if (($1 = $perform($d + 1, E$0, 2, [], 160, true)) === $S) { $pc = 4; break $L; }
+if (($2 = $perform($d + 1, E$5, 0, [("" + "restart scheduled for " + $text(date) + ": " + $text((($1 = plan.$reason) !== undefined ? $1 : $select(0, plan, "reason", 162))))], 163, false)) === $S) { $pc = 3; break $L; }
+if (($1 = $perform($d + 1, E$0, 2, [], 164, true)) === $S) { $pc = 4; break $L; }
 return phase;
 }
 return $keep(1, schedule$55r, $pc, [plan, at, phase, date, $1, $2], null);
@@ -4471,15 +4555,15 @@ if ($pc === 0) {
 phase = $1;
 }
 if ($pc <= 2) {
-if (($1 = $pc === 0 ? $perform(1, E$4, 1, [at], 157, false) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
+if (($1 = $pc === 0 ? $perform(1, E$4, 1, [at], 161, false) : ($pc = 0, $v)) === $S) { $pc = 2; break $L; }
 }
 if ($pc === 0) {
 date = $1;
 }
 if ($pc <= 3) {
-if (($2 = $pc === 0 ? $perform(1, E$5, 0, [("" + "restart scheduled for " + $text(date) + ": " + $text((($1 = plan.$reason) !== undefined ? $1 : $select(0, plan, "reason", 158))))], 159, false) : ($pc = 0, $v)) === $S) { $pc = 3; break $L; }
+if (($2 = $pc === 0 ? $perform(1, E$5, 0, [("" + "restart scheduled for " + $text(date) + ": " + $text((($1 = plan.$reason) !== undefined ? $1 : $select(0, plan, "reason", 162))))], 163, false) : ($pc = 0, $v)) === $S) { $pc = 3; break $L; }
 }
-if (($1 = $pc === 0 ? $perform(1, E$0, 2, [], 160, true) : ($pc = 0, $v)) === $S) { $pc = 4; break $L; }
+if (($1 = $pc === 0 ? $perform(1, E$0, 2, [], 164, true) : ($pc = 0, $v)) === $S) { $pc = 4; break $L; }
 return phase;
 }
 return $keep(1, schedule$55r, $pc, [plan, at, phase, date, $1, $2], null);
@@ -4490,9 +4574,9 @@ let plan, at, $1, $2, $3, $4, $pc = 0;
 $L: {
 if (!(($1 = asked.$reason) !== undefined)) {
 if (typeof asked === "object" && $isErr(asked)) return $Err(asked);
-$1 = (($2 = asked.$reason) !== undefined ? $2 : $select(0, asked, "reason", 161));
+$1 = (($2 = asked.$reason) !== undefined ? $2 : $select(0, asked, "reason", 165));
 }
-if (($3 = $perform($d + 1, E$4, 0, [], 162, true)) === $S) { $pc = 1; break $L; }
+if (($3 = $perform($d + 1, E$4, 0, [], 166, true)) === $S) { $pc = 1; break $L; }
 $4 = new $List([], 0);
 plan = new R$1($3, C$3.none, $1, $4, 0);
 if (asked.$at !== undefined && asked.$at.k === $SOME) {
@@ -4516,10 +4600,10 @@ $L: {
 if ($pc === 0) {
 if (!(($1 = asked.$reason) !== undefined)) {
 if (typeof asked === "object" && $isErr(asked)) return $Err(asked);
-$1 = (($2 = asked.$reason) !== undefined ? $2 : $select(0, asked, "reason", 161));
+$1 = (($2 = asked.$reason) !== undefined ? $2 : $select(0, asked, "reason", 165));
 }
 }
-if (($3 = $pc === 0 ? $perform(1, E$4, 0, [], 162, true) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
+if (($3 = $pc === 0 ? $perform(1, E$4, 0, [], 166, true) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
 $4 = new $List([], 0);
 plan = new R$1($3, C$3.none, $1, $4, 0);
 if (asked.$at !== undefined && asked.$at.k === $SOME) {
@@ -4540,7 +4624,7 @@ function wait_for$53($d, $s, plan, most) {
 if ($d > $D) return $deep(1, wait_for$53r, [plan, most]);
 let now, $1, $2, $3, $4, $5, $pc = 0;
 $L: {
-if (($1 = $perform($d + 1, E$4, 0, [], 163, true)) === $S) { $pc = 1; break $L; }
+if (($1 = $perform($d + 1, E$4, 0, [], 167, true)) === $S) { $pc = 1; break $L; }
 now = $1;
 if (typeof plan === "object" && $isErr(plan)) return $Err(plan);
 $3 = new $List([], 0);
@@ -4548,9 +4632,9 @@ if (typeof now === "number" && typeof most === "number" && ($2 = now + most) <= 
 $1 = $2;
 } else {
 if (typeof most === "object" && $isErr(most)) return $Err(most);
-$1 = $.add(now, most, 164);
+$1 = $.add(now, most, 168);
 }
-$5 = (typeof now === "number" && typeof most === "number" && ($4 = now + most) <= 9007199254740991 && $4 >= -9007199254740991 ? $4 : $.add(now, most, 165));
+$5 = (typeof now === "number" && typeof most === "number" && ($4 = now + most) <= 9007199254740991 && $4 >= -9007199254740991 ? $4 : $.add(now, most, 169));
 return new R$2($5, now, plan, $3, now, $1, 0);
 }
 return $keep(1, wait_for$53r, $pc, [plan, most, now, $1, $2, $3, $4, $5], null);
@@ -4559,7 +4643,7 @@ function wait_for$53r($f, $v) {
 const $x = $f.v;
 let $pc = $f.pc, plan = $x[0], most = $x[1], now = $x[2], $1 = $x[3], $2 = $x[4], $3 = $x[5], $4 = $x[6], $5 = $x[7];
 $L: {
-if (($1 = $pc === 0 ? $perform(1, E$4, 0, [], 163, true) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
+if (($1 = $pc === 0 ? $perform(1, E$4, 0, [], 167, true) : ($pc = 0, $v)) === $S) { $pc = 1; break $L; }
 now = $1;
 if (typeof plan === "object" && $isErr(plan)) return $Err(plan);
 $3 = new $List([], 0);
@@ -4567,23 +4651,23 @@ if (typeof now === "number" && typeof most === "number" && ($2 = now + most) <= 
 $1 = $2;
 } else {
 if (typeof most === "object" && $isErr(most)) return $Err(most);
-$1 = $.add(now, most, 164);
+$1 = $.add(now, most, 168);
 }
-$5 = (typeof now === "number" && typeof most === "number" && ($4 = now + most) <= 9007199254740991 && $4 >= -9007199254740991 ? $4 : $.add(now, most, 165));
+$5 = (typeof now === "number" && typeof most === "number" && ($4 = now + most) <= 9007199254740991 && $4 >= -9007199254740991 ? $4 : $.add(now, most, 169));
 return new R$2($5, now, plan, $3, now, $1, 0);
 }
 return $keep(1, wait_for$53r, $pc, [plan, most, now, $1, $2, $3, $4, $5], null);
 }
 P = {
 metered: false,
-artifact: "ef221b66e306e4fdce43db16ab40a500f0628171d00dc944aad7023572d0cb1c",
+artifact: "018c55cd0fa3247df2f22e8dfcb6d8b03d48d10c3e45b8bfc94f8528e9e7313d",
 effects: ["Clock", "Helmd", "Log", "Pending", "Runs", "Schedule", "Threads", "Wait"],
 entries: {
 "wait_for": { f: wait_for$53f, params: [["plan", "Plan"], ["most", "Int"]], needs: ["Clock"] },
 "begin": { f: begin$54f, params: [["asked", "Asked"], ["limits", "Limits"]], needs: ["Clock", "Helmd", "Log", "Runs", "Schedule", "Threads"] },
 "schedule": { f: schedule$55f, params: [["plan", "Plan"], ["at", "Int"]], needs: ["Clock", "Helmd", "Log", "Schedule"] },
 "keep_schedule": { f: keep_schedule$56f, params: [["plan", "Plan"], ["at", "Int"]], needs: ["Helmd", "Schedule"] },
-"time_came": { f: time_came$57f, params: [["plan", "Plan"], ["at", "Int"], ["limits", "Limits"]], needs: ["Clock", "Helmd", "Log", "Runs", "Schedule", "Threads"] },
+"scheduled": { f: scheduled$57f, params: [["plan", "Plan"], ["at", "Int"]], needs: ["Clock"] },
 "wait_for_quiet": { f: wait_for_quiet$58f, params: [["plan", "Plan"], ["limits", "Limits"]], needs: ["Clock", "Helmd", "Log", "Runs", "Schedule", "Threads"] },
 "quiet_over": { f: quiet_over$59f, params: [["wait", "Wait"], ["how", "String"], ["limits", "Limits"]], needs: ["Clock", "Helmd", "Log", "Runs", "Schedule", "Threads"] },
 "pause": { f: pause$60f, params: [["plan", "Plan"], ["limits", "Limits"]], needs: ["Clock", "Helmd", "Log", "Runs", "Schedule", "Threads"] },
@@ -4613,7 +4697,7 @@ errors: {
 sets: {
 },
 declared: ["Helmd", "Runs", "Threads", "Schedule", "Clock", "Log", "Pending"],
-sites: $sites([0,3017,3019,93,21,0,3131,3132,96,24,0,3005,3234,93,9,0,3324,3328,102,48,0,3302,3306,102,26,0,3373,3383,104,19,0,3384,3386,104,30,0,3393,3395,104,39,0,3396,3398,104,42,0,3611,3615,108,78,0,3589,3593,108,56,0,3703,3707,109,76,0,3681,3685,109,54,0,5604,5608,158,46,0,5676,5682,160,17,0,5706,5710,161,24,0,3804,3807,113,15,0,3808,3809,113,19,0,3918,3923,117,24,0,3944,3948,118,21,0,3936,3938,118,13,0,3957,3965,118,34,0,3998,4000,120,17,0,4054,4057,121,19,0,4065,4070,121,30,0,4058,4059,121,23,0,4181,4186,123,53,0,4200,4201,123,72,0,4145,4212,123,17,0,4237,4238,124,25,0,4506,4508,132,17,0,4565,4568,133,19,0,4576,4581,133,30,0,4569,4570,133,23,0,4690,4695,135,50,0,4709,4710,135,69,0,4657,4721,135,17,0,4746,4747,136,25,0,4838,4842,137,25,0,4879,4882,138,37,0,4968,4972,139,86,0,4959,4960,139,77,0,4912,4916,139,30,0,5103,5105,146,17,0,5162,5165,147,19,0,5173,5178,147,30,0,5166,5167,147,23,0,5286,5290,149,50,0,5304,5305,149,68,0,5253,5316,149,17,0,5341,5342,150,25,0,5777,5784,165,34,0,5872,5876,166,88,0,5883,5888,166,99,0,5855,5890,166,71,0,10462,10463,318,20,0,10169,10173,309,27,0,10257,10258,311,43,0,10308,10309,312,45,0,10353,10359,313,39,0,10396,10400,314,37,0,10241,10418,311,27,0,10155,10432,309,13,0,10449,10454,318,7,1,803,804,33,7,0,9743,9744,291,29,0,9750,9751,291,36,0,9779,9780,293,11,0,9804,9805,294,11,0,9820,9821,294,27,0,9833,9834,294,40,0,9863,9864,295,20,0,9878,9879,295,35,0,9885,9886,295,42,1,923,924,42,7,0,9615,9621,286,37,0,9635,9640,286,57,0,9593,9594,286,15,0,9336,9340,278,46,0,9347,9351,278,57,0,9352,9354,278,62,0,9366,9374,278,76,0,9440,9444,279,64,0,9451,9455,279,75,0,9456,9458,279,80,0,9470,9478,279,94,0,9210,9505,276,5,0,9149,9152,272,33,0,9162,9166,272,46,0,9153,9154,272,37,0,9125,9129,272,9,0,8877,8881,262,20,0,8898,8902,263,17,0,8890,8892,263,9,0,8938,8939,264,32,0,8962,8964,265,13,0,8978,8979,265,29,0,9023,9031,266,15,0,8691,8697,255,32,0,8705,8711,255,46,0,8778,8784,257,43,0,8794,8800,257,59,0,8757,8761,257,22,0,8664,8810,255,5,2,1648,1650,52,19,2,1812,1813,57,16,0,8427,8432,246,14,0,8472,8478,247,40,0,8445,8446,247,13,0,8507,8513,248,26,0,8501,8502,248,20,0,8088,8091,237,21,0,8136,8140,238,45,0,8141,8146,238,50,0,8129,8130,238,38,0,8165,8170,238,74,0,8158,8159,238,67,0,8096,8172,238,5,0,8209,8213,239,37,0,8214,8220,239,42,0,8201,8242,239,29,0,8200,8201,239,28,0,8315,8319,240,66,0,8320,8326,240,71,0,8262,8263,240,13,0,8353,8357,241,24,0,8358,8364,241,29,0,8347,8348,241,18,0,7618,7623,220,14,0,7661,7666,221,38,0,7719,7724,223,13,0,7748,7752,224,24,0,7781,7783,226,17,0,7874,7875,228,36,0,7943,7949,229,54,0,7910,7911,229,21,0,7971,7979,230,19,0,7437,7440,215,27,0,7448,7453,215,38,0,7441,7442,215,31,0,7474,7478,216,20,0,7496,7500,216,42,0,7501,7507,216,47,0,7488,7542,216,34,0,6943,6948,201,24,0,6977,6979,203,17,0,7082,7087,205,62,0,7139,7144,206,49,0,7158,7159,206,68,0,7103,7174,206,13,0,7271,7277,207,97,0,7195,7196,207,21,0,7299,7307,208,19,0,6715,6716,195,26,0,6734,6738,196,15,0,6585,6591,190,24,0,6579,6580,190,18,0,6416,6417,183,26,0,6471,6477,184,51,0,6433,6434,184,13,0,6491,6499,185,11,0,6090,6096,173,32,0,6111,6114,173,53,0,2408,2411,67,21,0,2468,2469,68,57,0,2490,2491,68,79], ["restart.telos", "std/int.telos", "std/string.telos", "std/list.telos"]),
+sites: $sites([0,3086,3087,95,24,0,3518,3522,104,48,0,3496,3500,104,26,0,3567,3577,106,19,0,3578,3580,106,30,0,3587,3589,106,39,0,3590,3592,106,42,0,3805,3809,110,78,0,3783,3787,110,56,0,3897,3901,111,76,0,3875,3879,111,54,0,5816,5820,160,46,0,5888,5894,162,17,0,5918,5922,163,24,0,3998,4001,115,15,0,4002,4003,115,19,0,4119,4124,119,24,0,4145,4149,120,21,0,4137,4139,120,13,0,4158,4166,120,34,0,4199,4201,122,17,0,4255,4258,123,19,0,4266,4271,123,30,0,4259,4260,123,23,0,4380,4385,125,51,0,4393,4398,125,64,0,4386,4387,125,57,0,4412,4413,125,83,0,4346,4424,125,17,0,4449,4450,126,25,0,4718,4720,134,17,0,4777,4780,135,19,0,4788,4793,135,30,0,4781,4782,135,23,0,4902,4907,137,50,0,4921,4922,137,69,0,4869,4933,137,17,0,4958,4959,138,25,0,5050,5054,139,25,0,5091,5094,140,37,0,5180,5184,141,86,0,5171,5172,141,77,0,5124,5128,141,30,0,5315,5317,148,17,0,5374,5377,149,19,0,5385,5390,149,30,0,5378,5379,149,23,0,5498,5502,151,50,0,5516,5517,151,68,0,5465,5528,151,17,0,5553,5554,152,25,0,5989,5996,167,34,0,6084,6088,168,88,0,6095,6100,168,99,0,6067,6102,168,71,0,10808,10809,325,20,0,10515,10519,316,27,0,10603,10604,318,43,0,10654,10655,319,45,0,10699,10705,320,39,0,10742,10746,321,37,0,10587,10764,318,27,0,10501,10778,316,13,0,10795,10800,325,7,1,803,804,33,7,0,10089,10090,298,29,0,10096,10097,298,36,0,10125,10126,300,11,0,10150,10151,301,11,0,10166,10167,301,27,0,10179,10180,301,40,0,10209,10210,302,20,0,10224,10225,302,35,0,10231,10232,302,42,1,923,924,42,7,0,9961,9967,293,37,0,9981,9986,293,57,0,9939,9940,293,15,0,9682,9686,285,46,0,9693,9697,285,57,0,9698,9700,285,62,0,9712,9720,285,76,0,9786,9790,286,64,0,9797,9801,286,75,0,9802,9804,286,80,0,9816,9824,286,94,0,9556,9851,283,5,0,9495,9498,279,33,0,9508,9512,279,46,0,9499,9500,279,37,0,9471,9475,279,9,0,9223,9227,269,20,0,9244,9248,270,17,0,9236,9238,270,9,0,9284,9285,271,32,0,9308,9310,272,13,0,9324,9325,272,29,0,9369,9377,273,15,0,9037,9043,262,32,0,9051,9057,262,46,0,9124,9130,264,43,0,9140,9146,264,59,0,9103,9107,264,22,0,9010,9156,262,5,2,1648,1650,52,19,2,1812,1813,57,16,0,8773,8778,253,14,0,8818,8824,254,40,0,8791,8792,254,13,0,8853,8859,255,26,0,8847,8848,255,20,0,8434,8437,244,21,0,8482,8486,245,45,0,8487,8492,245,50,0,8475,8476,245,38,0,8511,8516,245,74,0,8504,8505,245,67,0,8442,8518,245,5,0,8555,8559,246,37,0,8560,8566,246,42,0,8547,8588,246,29,0,8546,8547,246,28,0,8661,8665,247,66,0,8666,8672,247,71,0,8608,8609,247,13,0,8699,8703,248,24,0,8704,8710,248,29,0,8693,8694,248,18,0,7964,7969,227,14,0,8007,8012,228,38,0,8065,8070,230,13,0,8094,8098,231,24,0,8127,8129,233,17,0,8220,8221,235,36,0,8289,8295,236,54,0,8256,8257,236,21,0,8317,8325,237,19,0,7783,7786,222,27,0,7794,7799,222,38,0,7787,7788,222,31,0,7820,7824,223,20,0,7842,7846,223,42,0,7847,7853,223,47,0,7834,7888,223,34,0,7181,7186,204,24,0,7213,7215,205,27,0,7253,7258,206,36,0,7271,7274,206,54,0,7263,7264,206,46,0,7299,7304,207,24,0,7202,7310,205,16,0,7339,7341,210,17,0,7504,7505,213,60,0,7457,7520,213,13,0,7617,7623,214,97,0,7541,7542,214,21,0,7645,7653,215,19,0,6968,6969,198,26,0,6981,6985,199,9,0,6797,6803,192,24,0,6791,6792,192,18,0,6628,6629,185,26,0,6683,6689,186,51,0,6645,6646,186,13,0,6703,6711,187,11,0,6302,6308,175,32,0,6323,6326,175,53,0,2408,2411,67,21,0,2468,2469,68,57,0,2490,2491,68,79], ["restart.telos", "std/int.telos", "std/string.telos", "std/list.telos"]),
 };
 }
 const $program = new Program();
@@ -4628,8 +4712,8 @@ const $x2 = (...args) => $program.call("schedule", ...args);
 export { $x2 as schedule };
 const $x3 = (...args) => $program.call("keep_schedule", ...args);
 export { $x3 as keep_schedule };
-const $x4 = (...args) => $program.call("time_came", ...args);
-export { $x4 as time_came };
+const $x4 = (...args) => $program.call("scheduled", ...args);
+export { $x4 as scheduled };
 const $x5 = (...args) => $program.call("wait_for_quiet", ...args);
 export { $x5 as wait_for_quiet };
 const $x6 = (...args) => $program.call("quiet_over", ...args);

@@ -441,6 +441,23 @@ describe("scheduled restarts (daemon.restart at)", () => {
 		daemon = undefined;
 	});
 
+	it("waits for a quiet moment when new code joins it", async () => {
+		const d = await start();
+		let running = ["board-agent"];
+		d.ctx.lifecycle.addQuietCheck("test", () => running);
+		d.ctx.lifecycle.addBusyCheck("test", () => running);
+		const told: string[] = [];
+		d.ctx.lifecycle.addPauser({ pause: () => told.push("pause"), stop() {}, resume() {} });
+		await client!.request("daemon.restart", { at: new Date(Date.now() + 3_600_000).toISOString() });
+		const { pending } = d.ctx.lifecycle.restart("new code", { whenQuiet: true });
+		assert.equal(pending?.phase, "waiting");
+		assert.deepEqual(told, [], "the agent's turn goes on");
+		running = [];
+		await d.closed;
+		assert.equal(d.restartRequested, true);
+		daemon = undefined;
+	});
+
 	it("drops a saved schedule whose time has passed", async () => {
 		const first = await start();
 		await client!.request("daemon.restart", { at: new Date(Date.now() + 60_000).toISOString() });

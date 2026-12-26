@@ -248,6 +248,12 @@ pub fn tests() -> List<Suite> {
                     ["7s: pause", "7s: restart: new code; now"],
                 )
             },
+            test("goes on waiting when more new code comes in") {
+                plays(
+                    [(0, Turns(["t1"])), (0, Asks(when_quiet())), (7, Asks(when_quiet())), (20, Turns([]))],
+                    ["20s: pause", "20s: restart: new code"],
+                )
+            },
             test("has nothing to resume when it's cancelled before the pause") {
                 plays([(0, Turns(["t1"])), (0, Asks(when_quiet())), (7, Cancels)], ["7s: cancelled"])
             },
@@ -260,6 +266,18 @@ pub fn tests() -> List<Suite> {
                 plays(
                     [(0, Asks(later(60))), (9, Asks(later(30))), (10, Asks(later(45)))],
                     ["0s: save 1h", "9s: save 30m", "10s: save 30m", "30m: clear", "30m: pause", "30m: restart: later"],
+                )
+            },
+            test("happens early on new code, but only once it's quiet") {
+                plays(
+                    [(0, Turns(["t1"])), (0, Asks(later(60))), (9, Asks(when_quiet())), (69, Turns([]))],
+                    ["0s: save 1h", "1m 9s: clear", "1m 9s: pause", "1m 9s: restart: later; new code"],
+                )
+            },
+            test("isn't late because new code waits for a quiet moment") {
+                plays(
+                    [(0, Turns(["t1"])), (0, Asks(later(5))), (9, Asks(when_quiet()))],
+                    ["0s: save 5m", "5m: clear", "5m: pause", "5m: restart: later; new code"],
                 )
             },
             test("is gone when it's cancelled") {
