@@ -76,7 +76,7 @@ fn sound_tile(mut v: ui.View<helm.Msg>, e: helm.sound.Event, on: bool, over: boo
     let m = helm.sounds_page.motion(e)
     let t = if over { v.spring("play$played", 1.0, PLAYED) } else { v.spring("play$played", 0.0, PLAYED) }
     let wave = std.f32.sin(t * 3.14159265 * m.swings) * (if m.swings > 1.0 { 1.0 - t } else { 1.0 })
-    let st = v.style(ui.Style { radius: 10.0, bg: .Some(ink(v, INSET)), border: .Some(ink(v, EDGE)), border_w: 1.0 })
+    let st = v.style(ui.Style { radius: 10.0, bg: .Some(ink(v, BAND)), border: .Some(ink(v, EDGE)), border_w: 1.0 })
     v.stack("tile", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), style: st }) { mut v =>
         v.decorative()
         let moved = ui.Style { scale: 1.0 + (m.scale - 1.0) * wave, rotation: m.turn * wave }

@@ -16,6 +16,10 @@ pub struct Tail {
     /// How far from the end it was, while older content is on its way: that grows over what the reader looks at.
     priv held: Option<f32> = .None
     priv hold: bool = false
+    /// Where it was at the last turn.
+    priv offset: f32 = 0.0
+    /// How far down its box to go once that is laid out, as a share.
+    priv share: Option<f32> = .None
 }
 
 /// More than any content is high: the scene brings a scroll past the end back to the end once it has
@@ -33,14 +37,30 @@ pub fn Tail.to(mut t: Tail, id: ui.Id) { t.row = .Some(id); t.following = false 
 /// Older content will be put over what is shown: keeps the reader's place when it grows.
 pub fn Tail.hold(mut t: Tail) { t.hold = true }
 
-/// Another box is this pane's now, as when the thread fills the window: it starts at its end.
-pub fn Tail.at(mut t: Tail, id: ui.Id) { if t.id != id { t = Tail { id, following: true, jump: true } } }
+/// Another box is this pane's now, as when the thread fills the window: it follows its end as before, or goes as far
+/// down as the reader was.
+pub fn Tail.at(mut t: Tail, id: ui.Id) {
+    if t.id == id { return }
+    let share: Option<f32> = if t.following || t.most < 0.5 { .None } else { .Some(t.offset / t.most) }
+    t = Tail { id, following: share.is_none(), jump: share.is_none(), share }
+}
 
 /// Looks where the reader left the box, then sends it on. Returns whether `following` changed, for the
 /// app to draw again.
 pub fn Tail.turn<M>(mut t: Tail, mut w: ui.Scene<M>) -> bool {
     let .Some(most) = end_of(w, t.id) else { return false }
     let was = t.following
+    t.offset = w.scroll_of(t.id)
+    if t.jump { t.share = .None }
+    if t.share is .Some(share) {
+        if w.pending is .Rebuild { .. } | .Relayout { return false }
+        t.share = .None
+        t.most = most
+        t.offset = std.f32.round(share * most)
+        w.pending = w.pending.join(.Paint)
+        let _ = w.eph.scroll_by(t.id, t.offset - w.scroll_of(t.id), most, w.now_ns)
+        return false
+    }
     if t.hold { t.hold = false; t.held = .Some(most - w.scroll_of(t.id)); t.most = most }
     if t.held is .Some(below) && most > t.most + 1.0 {
         t.held = .None

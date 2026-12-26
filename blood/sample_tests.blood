@@ -1,0 +1,86 @@
+/// The sample's scenes: every name the Rust app has, and what must be there for them to draw.
+namespace helm.sample_tests
+
+const SCENES: [str; 252] = [
+    "dispatch", "mention", "composer-markdown", "pick-agent", "pick-agent-done", "mention-ambiguous", "reply", "stream", "dispatch-thinking"
+    "avatars-pixel", "avatars-letters", "characters", "characters-creator", "agent-settings-character", "agent-settings-character-phone"
+    "settings-appearance", "agents-recent", "usage-pace", "usage-low", "usage-unused", "usage-unavailable", "usage-no-login", "usage-multi"
+    "usage-multi-zero", "usage-narrow", "usage-card", "usage-card-two", "activity", "needs", "needs-plan", "needs-context", "needs-context-narrow"
+    "needs-context-agent", "needs-conversation", "pulls", "sent", "cards", "commands", "proposed", "proposed-panel", "proposed-agent", "inline-running"
+    "inline-link", "inline-password", "inline-fullscreen", "inline-ended", "inline-ended-expanded", "agent", "agent-purpose-edit"
+    "agent-purpose-placeholder", "restart", "restart-resuming", "paused", "recent", "tasks", "task-sheet", "task-mark-done", "task-delivered"
+    "task-delivered-changes", "delivered-feed", "delivered-feed-deduped", "delivered-feed-open", "delivered-feed-changes", "artifact-delivered"
+    "long-tasks", "dialog", "offline", "ribbon-restart", "ribbon-restart-open", "ribbon-mismatch", "ribbon-mismatch-open", "ribbon-offline"
+    "ribbon-offline-open", "ribbon-login", "ribbon-login-open", "ribbon-update", "ribbon-update-open", "ribbon-two", "ribbon-two-open", "no-network"
+    "no-network-agent", "no-network-checking", "no-network-retried", "settings", "settings-mcp", "settings-helper-models", "settings-notifications"
+    "sounds", "agent-mcp-many", "profiles", "agent-held-elsewhere", "agent-switch-stalled", "agent-lease-settings", "profiles-machines", "agent-settings"
+    "agent-threads", "settings-threads", "agent-mcp", "agent-model-picker", "agent-profile-picker", "agent-thinking-picker", "agent-rename"
+    "agent-archive", "settings-archived", "profiles-sub", "profiles-key", "profiles-expired", "thread-login-expired", "dispatch-login-expired"
+    "profiles-empty", "profiles-waiting", "costs", "costs-extra", "feed-usage-notice", "costs-profile", "images", "split", "viewer", "thread"
+    "readme-hero", "admiral-busy", "admiral-parked", "sidebar-marks", "agent-parked", "agent-need-review", "thread-full", "thread-archived"
+    "thread-agent", "thread-image", "thread-table", "long", "long-modals", "long-agent", "long-recent", "long-profiles", "long-costs", "long-inspector"
+    "artifact", "review", "review-callstack", "review-services", "review-refs", "review-gallery", "review-group", "review-diagram", "review-diagram-group"
+    "review-mermaid-diff", "review-mermaid-diff-group", "review-find", "review-full", "review-docked", "review-range", "review-comment"
+    "review-follow-up", "review-ask", "review-collapsed", "review-mechanical", "review-gate", "review-flat", "review-sticky", "review-syntax"
+    "review-done", "review-working", "review-newer", "review-v2", "needs-review", "needs-elicitation", "needs-computer", "computer-lease"
+    "artifact-comments", "artifact-video", "artifact-video-full", "artifact-video-hover", "artifact-video-full-wide", "artifact-video-full-tall"
+    "artifact-video-chat", "artifact-video-full-notes", "artifact-video-transcript", "artifact-video-transcript-full", "artifact-video-transcript-tall"
+    "artifact-video-transcript-comments", "artifact-video-transcript-comments-short", "artifact-video-transcript-comment"
+    "artifact-video-transcript-edit", "artifact-video-transcript-drafts", "artifact-link-missing", "artifact-images", "artifact-images-loading"
+    "artifact-saved", "artifact-saved-images", "artifact-saved-full", "artifact-doc-comment", "artifact-margin", "artifact-node-comment"
+    "artifact-mermaid-diff", "artifact-services", "artifact-callstack", "artifact-edit", "artifact-decisions", "artifact-decision-ask"
+    "artifact-decision-ask-narrow", "artifact-decision-long-option", "artifact-decision-list", "artifact-long-decisions", "artifact-plan-cancel"
+    "artifact-plan-cancelled", "artifact-question", "artifact-accepted", "artifact-full-accepted", "artifact-note-scrolled", "artifact-find"
+    "artifact-find-margin", "artifact-cards", "artifact-image", "artifact-image-comments", "artifact-image-comments-full", "artifact-image-general"
+    "artifact-diagram-general", "artifact-full-path-copied", "artifact-zoom", "artifact-zoom-full", "artifact-diagram-zoom", "artifact-diagram-zoom-full"
+    "artifact-diagram-wide", "artifact-diagram-wide-full", "artifact-diagram-alone", "artifact-html", "artifact-page-cards", "artifact-full"
+    "artifact-tables", "artifact-tables-full", "artifact-full-find", "thread-files", "feed", "feed-long", "feed-new-activity", "feed-notice-actions"
+    "feed-transfer-offer", "feed-cards", "feed-flagged", "feed-quiet", "feed-days", "feed-since", "feed-question", "feed-question-answered", "feed-failed"
+    "crash-report", "crash-report-narrow", "feed-acked", "quote", "feed-transcript", "feed-peek"
+]
+
+fn scene(name: str) -> helm.App needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } { helm.sample.open(helm.fixtures.path("blood/sample"), name)? }
+
+test "every scene of the Rust app opens" {
+    provide { std.sys.Host } {
+        let bad: Vec<str> = []
+        for name in SCENES {
+            let got: Option<helm.App> = try scene(name)
+            if got is .None { bad.push(name.clone()) }
+        }
+        assert bad == []
+    }
+}
+
+test "a proposed command is written out wherever its card is" {
+    provide { std.sys.Host } {
+        for name in ["proposed-agent", "proposed-panel"] {
+            let a = scene(name)?
+            assert a.docs.of(helm.documents.command("ops", "n-7", "command")).text == "mise run cloudflare:profile"
+            assert !a.docs.of(helm.documents.command("ops", "n-7", "why")).text.is_empty()
+        }
+    }
+}
+
+test "the cards in the feed load their previews and posters" {
+    provide { std.sys.Host } {
+        assert helm.images.wanted(scene("artifact-page-cards")?).contains("sample/page.svg")
+        let film = scene("artifact-cards")?
+        assert helm.images.wanted(film).any { f => f.ends_with("/.helm/agents/board/drive/artifacts/launch-teaser/v2.poster.png") }
+        film.images.store = "/h/attachments"
+        assert helm.images.wanted(film).contains("/h/agents/board/drive/artifacts/launch-teaser/v2.poster.png")
+    }
+}
+
+test "an agent's broken login is its profile's, whichever thread failed" {
+    provide { std.sys.Host } {
+        let a = scene("thread-login-expired")?
+        assert helm.login_fix.of_agent(a, "board").len() == 1
+        helm.change(mut a.profiles.list) { mut l => for i in 0..l.profiles.len() { for k in 0..l.profiles[i].auth_problems.len() { l.profiles[i].auth_problems[k].threads = ["docs-2"] } } }
+        assert helm.login_fix.of_agent(a, "board").len() == 1
+        let d = a.agents.lookup("board") ?? helm.protocol.AgentGetResult {}
+        d.agent.profile = .Some("other")
+        a.agents.insert("board", d)
+        assert helm.login_fix.of_agent(a, "board").is_empty()
+    }
+}

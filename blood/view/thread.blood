@@ -49,7 +49,8 @@ fn thread_bar(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.protocol.Thread, fu
     let id = t.id.clone()
     let review = t.worktree.is_some() && t.role == "thread"
     let archived = t.state == "archived" && t.role == "thread"
-    let left = w - 140.0 - (if review { 64.0 } else { 0.0 }) - (if archived { 76.0 } else { 0.0 }) - (if t.state == "paused" { 58.0 } else { 0.0 })
+    let icons: f32 = match t.state { "running" => 4.0, "paused" | "idle" => 3.0, "interrupted" => if t.waiting_for_network.is_some() { 3.0 } else { 2.0 }, _ => 2.0 }
+    let left = w - 28.0 * icons - 12.0 - (if review { 64.0 } else { 0.0 }) - (if archived { 80.0 } else { 0.0 }) - (if t.state == "paused" { 58.0 } else { 0.0 })
     line(mut v, "name", t.name, left, UI_MEDIUM, TEXT)
     v.space()
     if t.state == "paused" {
@@ -113,7 +114,7 @@ fn file_row(s: helm.App, mut v: ui.View<helm.Msg>, i: u64, agent: str, f: helm.p
 /// What it does right now, for how long, and the end of a command that takes too long.
 fn now(s: helm.App, mut v: ui.View<helm.Msg>, live: Option<helm.activity.ThreadActivity>, w: f32) {
     v.row("now", ui.Box { gap: 8.0, align: .Center, h: .Fixed(20.0) }) { mut v =>
-        spinner(mut v, "w", 12.0, BODY)
+        working(mut v, "w", 12.0)
         let .Some(a) = live else { let _ = tag(mut v, "t", "Working…", 100.0, SMALL, BODY); return }
         let info = a.info(s.now)
         let step = a.step_for(s.now)
@@ -149,14 +150,15 @@ fn say_box(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.protocol.Thread, c: he
     let area = s.window.area(.Thread)
     v.col("box", ui.Box { style: v.style(raised(v, EDGE)) }) { mut v =>
         let send: SendKey = if helm.compose_markdown.enter_adds_line(area.text(), area.caret()) { .CmdReturn } else { .Return }
-        text_area(mut v, DRAFT_KEY, area, AreaLook { label: "Message", hint: c.placeholder.clone(), w: w - 2.0, max: 6, pad: 10.0, send, disabled: !c.enabled, bare: true }, |move m| .Window(.Area { field: .Thread, msg: m }))
+        text_area(mut v, DRAFT_KEY, area, AreaLook { label: "Message", hint: c.placeholder.clone(), w: w - 2.0, max: 6, pad: 10.0, send, disabled: !c.enabled, bare: true, markdown: true }, |move m| .Window(.Area { field: .Thread, msg: m }))
         if c.enabled {
             v.on_key(.Enter, ui.Mods { opt: true }, .Compose(.Send { steer: true }))
             if s.compose.keeps_escape(t.id) { v.on_key(.Escape, ui.Mods {}, .Woken) }
         }
         v.row("foot", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets { left: 10.0, right: 10.0, top: 0.0, bottom: 8.0 } }) { mut v =>
-            line(mut v, "hint", c.hint, w - 90.0 - (if c.menu { 90.0 } else { 0.0 }), SMALL, if c.failed { DANGER } else { MUTED })
+            line(mut v, "hint", c.hint, w - 90.0 - (if c.menu { 90.0 } else { 0.0 }) - (if c.unarchive { 90.0 } else { 0.0 }), SMALL, if c.failed { DANGER } else { MUTED })
             v.space()
+            if c.unarchive { button(mut v, "unarchive", "Unarchive", Button { kind: .Outline }, .Compose(.Unarchive)) }
             if c.menu { delivery(s, mut v, target) }
             button(mut v, "send", c.send, Button { kind: .Submit, disabled: !c.can_send }, .Compose(.Send { steer: false }))
         }
@@ -232,7 +234,7 @@ fn block(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.inspector.OpenThread, i:
                     v.space()
                     if failed is .Some(f) { let _ = tag(mut v, "failed", f, 70.0, SMALL, DANGER) }
                     if took is .Some(d) { let _ = tag(mut v, "took", d, 60.0, CODE_SMALL, MUTED) }
-                    if calls.any({ c => c.running }) { spinner(mut v, "w", 10.0, MUTED) }
+                    if calls.any({ c => c.running }) { working(mut v, "w", 10.0) }
                 }
             }
             if open { v.col("calls", ui.Box { gap: 4.0, pad: ui.Insets { left: inset, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v => for c in calls { call(s, mut v, t, c, w - inset) } } }
@@ -248,7 +250,13 @@ fn block(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.inspector.OpenThread, i:
             }
             if open && !summary.is_empty() { text(s, mut v, "md", id, w, helm.layout.COMPACT) }
         }
-        .Notice { text, error } => small(mut v, "note", text, if error { DANGER } else { BODY })
+        .Notice { text, error } => {
+            let ground = ui.Style { radius: 8.0, bg: .Some(ink(v, if error { DEL_BG } else { BAND })), border: .Some(ink(v, if error { DANGER_LINE } else { EDGE_SOFT })), border_w: 1.0 }
+            v.col("note", ui.Box { gap: 6.0, pad: ui.Insets.xy(10.0, 6.0), style: v.style(ground) }) { mut v =>
+                small(mut v, "t", text, if error { DANGER } else { BODY })
+                if error && helm.login_fix.is_login_error(text) && t.read is .Some(r) && login_problem(s, r.thread.agent_id) is .Some(p) { login_button(mut v, "fix", p, .Outline) }
+            }
+        }
         .Footer(text) => line(mut v, "cost", text, w, CODE_SMALL, MUTED)
     }
 }
@@ -267,13 +275,15 @@ fn call(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.inspector.OpenThread, c: 
         v.row("line", ui.Box { gap: 8.0, align: .Center, h: .Fixed(20.0), style: v.style(ui.Style { radius: 4.0, hover_bg: .Some(ink(v, INSET)) }) }) { mut v =>
             v.on_click(.Inspector(.Toggle(key.clone())))
             glyph(mut v, "icon", call_glyph(helm.thread.icon_of(c.name)), 13.0, if failed { DANGER } else { BODY })
-            line(mut v, "what", helm.thread.summary(c), w - 120.0, CODE_SMALL_MEDIUM, role)
+            let took = if !c.running && c.result is .Some(r) && r.duration_ms is .Some(ms) { helm.thread.duration(ms) } else { "" }
+            let rest: f32 = if c.running { 56.0 } else if took.is_empty() { 22.0 } else { text_width(mut v, took, CODE_SMALL) + 32.0 }
+            line(mut v, "what", helm.thread.summary(c), w - 36.0 - rest, CODE_SMALL_MEDIUM, role)
             v.space()
             if c.running {
-                spinner(mut v, "w", 11.0, BODY)
+                working(mut v, "w", 11.0)
                 if !c.id.is_empty() { cancel_call(s, mut v, t.id, c.id) }
-            } else if c.result is .Some(r) && r.duration_ms is .Some(ms) { let _ = tag(mut v, "ms", helm.thread.duration(ms), 60.0, CODE_SMALL, MUTED) }
-            if failed { glyph(mut v, "x", .Fail, 12.0, DANGER) } else if c.result.is_some() { glyph(mut v, "ok", .Check, 12.0, ADD) }
+            } else if !took.is_empty() { let _ = tag(mut v, "ms", took, 60.0, CODE_SMALL, MUTED) }
+            if failed { glyph(mut v, "x", .Fail, 12.0, DANGER) } else if c.result.is_some() { glyph(mut v, "ok", .Check, 12.0, GOOD) }
         }
         if open {
             let all = t.toggled.contains(helm.thread.all_key(c))
@@ -282,7 +292,7 @@ fn call(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.inspector.OpenThread, c: 
             if !d.diff.is_empty() { text(s, mut v, "diff", helm.documents.diff(c), w - 8.0, helm.layout.OUTPUT) }
             for i in 0..d.boxes.len() { output(s, mut v, "box$i", helm.documents.output(c, i), d.boxes[i].title, w - 8.0, if d.boxes[i].error { .Danger } else { .Strong }) }
             if d.more is .Some(more) { button(mut v, "all", more, QUIET, .Inspector(.Toggle(helm.thread.all_key(c)))) }
-            pictures(s, mut v, "images", d.images, w - 8.0, 240.0)
+            for i in 0..d.images.len() { picture_button(s, mut v, "image$i", viewing(s, d.images[i]), room_for(d.images[i], w - 8.0, 320.0), "Click to enlarge") }
         }
     }
 }

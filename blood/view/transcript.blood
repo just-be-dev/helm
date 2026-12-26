@@ -45,7 +45,7 @@ fn writing(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, whole: bool) {
 
 fn busy_line(mut v: ui.View<helm.Msg>, key: str, words: str, w: f32) {
     v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        spinner(mut v, "w", 12.0, BODY)
+        working(mut v, "w", 12.0)
         line(mut v, "t", words, w - 20.0, SMALL, MUTED)
     }
 }
@@ -67,8 +67,8 @@ fn thinking(s: helm.App, mut v: ui.View<helm.Msg>, key: str, id: str, w: f32, li
 
 fn notice_row(s: helm.App, mut v: ui.View<helm.Msg>, n: helm.protocol.DispatchNotice, w: f32) {
     let fixed = helm.notice_actions.all_done(s.commands.runs, n)
-    v.row("notice-${n.id}", ui.Box { gap: 8.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, INSET)) }) }) { mut v =>
-        dot(mut v, "dot", if fixed { ADD } else { tone(helm.transcript.level_tone(n.level)) })
+    v.row("notice-${n.id}", ui.Box { gap: 8.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, BAND)) }) }) { mut v =>
+        dot(mut v, "dot", if fixed { GOOD } else { tone(helm.transcript.level_tone(n.level)) })
         v.col("in", ui.Box { w: .Fixed(w - 48.0), gap: 6.0 }) { mut v =>
             v.text_box("t", n.text, .Fill, .Hug, txt(mut v, Type { lh: 16.0, ..(if n.text.contains("\n") { CODE_SMALL } else { SMALL }) }, BODY))
             notice_fixes(s, mut v, "fixes", n, w - 48.0)
@@ -136,7 +136,7 @@ fn answer_line(mut v: ui.View<helm.Msg>, key: str, d: helm.protocol.AnswerDetail
     if question is .Here { return }
     v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
         if question is .Above(card) { v.on_click(.ShowEntry(card.clone())) }
-        let _ = tag(mut v, "mark", "↩", 16.0, SMALL_MEDIUM, ADD)
+        let _ = tag(mut v, "mark", "↩", 16.0, SMALL_MEDIUM, GOOD)
         line(mut v, "t", helm.transcript.answered(d), w - 110.0, SMALL, MUTED)
         v.space()
         if question is .Above(_) { let _ = tag(mut v, "up", "⚑ above", 80.0, SMALL, ACCENT) }

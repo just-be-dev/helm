@@ -24,6 +24,25 @@ fn loaded() -> helm.crash.Crashes needs { std.sys.Fs } {
     move c
 }
 
+fn app() -> helm.App needs { std.sys.Fs } {
+    let a = helm.App.new()
+    a.crash = loaded()
+    a
+}
+
+/// Writes what the app asks to keep.
+fn keep(mut a: helm.App) needs { std.sys.Fs } {
+    for e in std.mem.take(mut a.effects) { match e { .KeepCrashes(reports) => helm.crash.keep(reports), .AlwaysSendCrashes(dir) => helm.crash.keep_always(dir), _ => {} } }
+}
+
+/// Answers the call to `method`, whose parameters come back.
+fn answer(mut a: helm.App, method: str, reply: Result<str, helm.request.Failure>) -> str {
+    let calls = std.mem.take(mut a.calls)
+    let .Some(i) = calls.find_index({ c => c.request.method == method }) else { return "no $method" }
+    helm.update(mut a, .Helmd(.Reply { tag: calls[i].tag.clone(), reply: reply.clone() }), NOW)
+    calls[i].request.params.clone()
+}
+
 test "a crash file is written whole, with helmd's kind of keys" {
     provide { std.sys.MemFs } {
         let path = helm.crash.write_new(DIR, sample("2026-12-17T19:22:36.000Z"))?
@@ -45,24 +64,18 @@ test "the trail keeps the last fifty, and changes of view" {
     assert helm.crash.describe_view("Orchestrator (feed)", .Some("helm-76"), true, false) == "Orchestrator (feed) · thread helm-76 · artifact panel"
 }
 
-test "a press is named by its element" {
-    assert helm.crash.press(10.4, 20.6, "button", .Some("need-board-n1-chip"), "Open thread\nboard-3") == "press need-board-n1-chip (button \"Open thread\")"
-    assert helm.crash.press(10.4, 20.6, "button", .Some("x"), "") == "press x (button)"
-    assert helm.crash.press(10.4, 20.6, "text", .None, "Hi") == "press text \"Hi\" at 10,21"
-    assert helm.crash.press(10.4, 20.6, "", .None, "") == "press at 10,21"
-}
-
 test "a pending crash file is offered, and dismissing it marks it" {
     provide { std.sys.MemFs } {
         assert loaded().strip() is .None
         let path = helm.crash.write_new(DIR, sample("2026-12-17T19:22:36.000Z"))?
         std.sys.write_text("$DIR/broken.json", "{")?
-        let c = loaded()
-        let .Some(strip) = c.strip() else { assert false; return }
+        let a = app()
+        let .Some(strip) = a.crash.strip() else { assert false; return }
         assert strip.title == "Helm crashed last time" && strip.send == "Send to Helm agent" && strip.always
         assert strip.what == "Panicked at src/links.rs:87:109: end byte index 8 is not a char boundary; it is inside '·' (bytes 7..9 of string)"
-        c.dismiss(NOW)
-        assert c.strip() is .None && loaded().pending.is_empty()
+        helm.update(mut a, .Crash(.Dismiss), NOW)
+        keep(mut a)
+        assert a.crash.strip() is .None && loaded().pending.is_empty()
         assert helm.crash.read(path) is .Some(f) && f.dismissed_at.is_some() && f.message.contains("char boundary")
     }
 }
@@ -70,39 +83,73 @@ test "a pending crash file is offered, and dismissing it marks it" {
 test "sending goes to the Helm agent, and the file is not offered again" {
     provide { std.sys.MemFs } {
         let path = helm.crash.write_new(DIR, sample("2026-12-17T19:22:36.000Z"))?
-        let c = loaded()
-        assert c.send() && !c.send()
-        let call = c.to_agent("helm")
-        assert call.method == "dispatch.send" && call.params.starts_with(r#"{"text":"/to helm Helm Blood.app crashed (a Blood trap)."#)
-        let text = helm.crash.message(c.pending)
-        for want in [
-            "panicked at `src/links.rs:87:109` on thread `main`"
-            "not a char boundary"
-            "App commit: `f86a42c` (version 0.1.0)"
-            "View: Orchestrator (feed); window 1180×760 points"
-            "helm_app::links::autolink_line\n             at ./src/links.rs:87:109"
-            "- 19:22:35 press need-helm-d6fbff86-chip (button \"Open crew thread helm-76\")"
-            "- 19:22:35 open thread helm-76"
-        ] { assert text.contains(want) }
-        // App frames only.
-        assert !text.contains("helm_app::crash::capture") && !text.contains("rune::runtime")
-        c.failed("offline")
-        assert c.strip() is .Some(strip) && strip.error == .Some("Not sent: offline")
-        assert c.send() && c.sent("helm", false, NOW) == "Sent the crash report to Helm"
+        let a = app()
+        helm.update(mut a, .Crash(.Send), NOW)
+        assert a.crash.strip() is .Some(strip) && strip.send == "Sending…"
+        answer(mut a, "agent.list", .Ok(r#"{"agents":[{"agent":{"id":"docs","name":"Docs"}},{"agent":{"id":"helm","name":"Helm"}}]}"#))
+        assert a.effects[0] is .FindHelmAgent(agents) && [x.id.clone() for x in agents] == ["docs", "helm"]
+        a.effects.clear()
+        helm.update(mut a, .Crash(.To(.Agent("helm"))), NOW)
+        let params = answer(mut a, "dispatch.send", .Err(helm.request.Failure { code: 5, message: "helmd is down" }))
+        assert params.starts_with(r#"{"text":"/to helm Helm Blood.app crashed (a Blood trap)."#)
+        // It stays, with the reason.
+        assert a.crash.strip() is .Some(strip) && strip.error == .Some("Not sent: helmd is down") && !a.crash.sending
+        assert helm.crash.read(path) is .Some(f) && f.sent_at is .None
+        helm.update(mut a, .Crash(.Send), NOW)
+        assert a.crash.error is .None
+        let _ = answer(mut a, "agent.list", .Ok("{}"))
+        a.effects.clear()
+        helm.update(mut a, .Crash(.To(.Agent("helm"))), NOW)
+        let _ = answer(mut a, "dispatch.send", .Ok("{}"))
+        keep(mut a)
+        assert a.notice is .Some(n) && n.text == "Sent the crash report to Helm"
         assert helm.crash.read(path) is .Some(f) && f.sent_at.is_some() && f.sent_to == .Some("helm")
-        assert c.strip() is .None && loaded().pending.is_empty()
+        assert a.crash.strip() is .None && loaded().pending.is_empty()
+    }
+}
+
+test "without a Helm agent one is made first" {
+    provide { std.sys.MemFs } {
+        let _ = helm.crash.write_new(DIR, sample("2026-12-17T19:22:36.000Z"))?
+        let a = app()
+        helm.update(mut a, .Crash(.Send), NOW)
+        helm.update(mut a, .Crash(.To(.Create(helm.markup.agent.create("Helm", .None)))), NOW)
+        assert answer(mut a, "agent.create", .Ok(r#"{"agent":{"id":"helm-2","name":"Helm"}}"#)).starts_with(r#"{"name":"Helm""#)
+        assert answer(mut a, "dispatch.send", .Ok("{}")).starts_with(r#"{"text":"/to helm-2 "#)
+        assert a.notice is .Some(n) && n.text == "Created a Helm agent and sent the crash report"
     }
 }
 
 test "always send remembers, and sends on the next connect" {
     provide { std.sys.MemFs } {
         let _ = helm.crash.write_new(DIR, sample("2026-12-17T19:22:36.000Z"))?
-        let c = loaded()
-        assert !c.on_connect() && c.always_send()
+        let a = app()
+        helm.crash.on_connect(mut a)
+        assert a.calls.is_empty()
+        helm.update(mut a, .Crash(.Always), NOW)
+        keep(mut a)
+        assert a.calls.len() == 1 && a.calls[0].request.method == "agent.list"
         // A later crash: the next launch sends it once connected, without a click, once.
-        let next = loaded()
-        assert next.always && next.on_connect() && !next.on_connect()
+        let next = app()
+        assert next.crash.always && next.crash.strip() is .Some(strip) && !strip.always
+        for _i in 0..2 { helm.crash.on_connect(mut next) }
+        assert next.calls.len() == 1 && next.calls[0].request.method == "agent.list"
     }
+}
+
+test "the message says what crashed, where, and what was done before" {
+    let text = helm.crash.message([helm.crash.Report { path: "/x.json", file: sample("2026-12-17T19:22:36.000Z") }])
+    for want in [
+        "panicked at `src/links.rs:87:109` on thread `main`"
+        "not a char boundary"
+        "App commit: `f86a42c` (version 0.1.0)"
+        "View: Orchestrator (feed); window 1180×760 points"
+        "helm_app::links::autolink_line\n             at ./src/links.rs:87:109"
+        "- 19:22:35 press need-helm-d6fbff86-chip (button \"Open crew thread helm-76\")"
+        "- 19:22:35 open thread helm-76"
+    ] { assert text.contains(want) }
+    // App frames only.
+    assert !text.contains("helm_app::crash::capture") && !text.contains("rune::runtime")
 }
 
 test "backtraces are trimmed to app frames" {

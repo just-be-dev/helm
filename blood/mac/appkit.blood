@@ -2,7 +2,7 @@
 ///
 /// Menu items, the pinch recognizer and drops all add themselves to one `NSMutableArray` that hangs
 /// off `NSApp`; [Window.next] takes them out. The array's own `addObject:` is the action of the menu
-/// items and the recognizer, so the only callbacks are the three a drop needs.
+/// items and the recognizer, so the only callbacks are the four a drop needs.
 namespace helm.mac
 
 /// Any Objective-C object, borrowed: whatever Helm makes here lives as long as the app.
@@ -75,6 +75,7 @@ pub extern service AppKit {
     @objc("valueWithPoint:") priv fn point_value(c: objc.ObjcClass, move p: objc.CgPoint) -> Obj
     @objc("pointValue") priv fn point(value: Obj) -> objc.CgPoint
     @c_symbol("helm_mac_drag_entered") priv fn entered_fn() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> u64>
+    @c_symbol("helm_mac_drag_left") priv fn left_fn() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> ()>
     @c_symbol("helm_mac_drop_wanted") priv fn wanted_fn() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> bool>
     @c_symbol("helm_mac_dropped") priv fn dropped_fn() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> bool>
 
@@ -173,6 +174,7 @@ priv fn accept_drops(window: Obj) needs { AppKit, objc.Runtime } {
     let Option.Some(d) = AppKit.delegate(window) else { return }
     let class = AppKit.class(d)
     if objc.Imp.from_c_fn(AppKit.entered_fn()) is .Some(f) { AppKit.add_method(class, sel(c"draggingEntered:"), f, c"Q@:@") }
+    if objc.Imp.from_c_fn(AppKit.left_fn()) is .Some(f) { AppKit.add_method(class, sel(c"draggingExited:"), f, c"v@:@") }
     if objc.Imp.from_c_fn(AppKit.wanted_fn()) is .Some(f) { AppKit.add_method(class, sel(c"prepareForDragOperation:"), f, c"B@:@") }
     if objc.Imp.from_c_fn(AppKit.dropped_fn()) is .Some(f) { AppKit.add_method(class, sel(c"performDragOperation:"), f, c"B@:@") }
     // Set it again: a window may remember which methods its delegate had.
@@ -184,7 +186,22 @@ priv fn accept_drops(window: Obj) needs { AppKit, objc.Runtime } {
 }
 
 /// `NSDragOperationCopy`: the pointer shows the plus.
-@c_fn("helm_mac_drag_entered") pub fn drag_entered(this: Obj, name: objc.ObjcSel, drag: Obj) -> u64 { 1 }
+@c_fn("helm_mac_drag_entered") pub fn drag_entered(this: Obj, name: objc.ObjcSel, drag: Obj) -> u64 {
+    provide { AppKit, objc.Runtime } { tell_over(OVER) }
+    1
+}
+
+@c_fn("helm_mac_drag_left") pub fn drag_left(this: Obj, name: objc.ObjcSel, drag: Obj) { provide { AppKit, objc.Runtime } { tell_over("left") } }
+
+/// A list of one word is files held over the window ([OVER]) or gone again.
+priv fn tell_over(word: str) needs { AppKit, objc.Runtime } {
+    if !(std.os.target() is .MacOs) { return }
+    let said = AppKit.array(AppKit.array_class())
+    AppKit.add(said, string(word))
+    AppKit.add(events(), said)
+}
+
+priv const OVER: str = "over"
 
 @c_fn("helm_mac_drop_wanted") pub fn drop_wanted(this: Obj, name: objc.ObjcSel, drag: Obj) -> bool { true }
 
@@ -217,6 +234,7 @@ priv fn read_event(o: Obj) -> Option<Event> needs { AppKit } {
         AppKit.set_magnification(o, 0.0)
         return if by == 0.0 { .None } else { .Some(.Pinch(by)) }
     }
+    if AppKit.count(o) == 1 { return .Some(.Over(AppKit.utf8(AppKit.at(o, 0)) == .Some(OVER))) }
     let (files, p) = (AppKit.at(o, 0), AppKit.point(AppKit.at(o, 1)))
     let paths: Vec<str> = []
     for i in 0..AppKit.count(files) { if AppKit.utf8(AppKit.at(files, i)) is .Some(path) { paths.push(path) } }

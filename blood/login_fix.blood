@@ -59,6 +59,13 @@ pub fn for_agent(profiles: Vec<helm.protocol.ProfileInfo>, agent_id: str, profil
     problems(profiles).filter { p => if profile is .Some(id) { p.profile.id == id } else { p.what.threads.any({ t => agent_of(t) == agent_id }) } }
 }
 
+/// `for_agent`, with its profile when the agent is loaded.
+pub fn of_agent(a: helm.App, id: str) -> Vec<Problem> {
+    let profile: Option<str> = .None
+    if a.agents.get_view(id) is .Some(d) { profile = .Some((d.agent.profile ?? helm.profiles.MAIN).clone()) }
+    for_agent(a.profiles.all(), id, profile)
+}
+
 /// The agent of a thread id: "warp" for "warp-20" and "warp-agent".
 fn agent_of(thread_id: str) -> str { thread_id[..std.text.rfind(thread_id, "-") ?? thread_id.len()].clone() }
 

@@ -177,7 +177,7 @@ pub fn facts(a: helm.App) -> Facts {
         })
     }
     Facts {
-        helmd_older: a.session.error == helm.HELMD_OLDER, daemon, checking: a.retry.checking, profiles: a.profiles.all()
+        helmd_older: a.session.error == helm.HELMD_OLDER, daemon, checking: a.retry.checking, update: a.update_waits.clone(), profiles: a.profiles.all()
         link: match a.link {
             .Connecting { detail } => .Connecting(detail.clone())
             .Connected(_) => .Connected

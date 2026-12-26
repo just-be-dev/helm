@@ -22,7 +22,7 @@ fn spot(mut v: ui.View<helm.Msg>, key: str, at: helm.visitor.stage.Area, body: |
 
 /// Five need the user, three have sat down, and the pointer is on the first.
 fn visitors(mut a: helm.App) {
-    helm.visitor.stage.demo(mut a, 5)
+    helm.visitor.stage.demo(mut a, 5, .None)
     a.stage.area = .Some(helm.visitor.stage.Area { x: 0.0, y: DOCK, w: DESK.0, h: DESK.1 - DOCK })
     let _ = a.stage.sync(a.visitors.shown(), a.now - 60_000)
     let _ = a.stage.sync(a.visitors.shown(), a.now)

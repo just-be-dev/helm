@@ -344,6 +344,33 @@ test "Esc closes the side panel, then leaves the view, then the sidebar" {
     assert !a.sidebar_open
 }
 
+fn review_full(a: helm.App) -> Option<bool> { if a.review is .Some(r) { .Some(r.full) } else { .None } }
+
+test "a review opens over the window, or beside a thread that fills it; Esc from the window closes what is under it too" {
+    let a = online()
+    tell(mut a, .OpenThread("b-3"))
+    tell(mut a, .Open("helm://review/b-3"))
+    assert review_full(a) == .Some(true) && sent(a, "review.get").contains("b-3")
+    // ⇧⌘F docks it, where Esc closes it alone.
+    tell(mut a, .Expand)
+    assert review_full(a) == .Some(false)
+    tell(mut a, .Escape)
+    assert a.review.is_none() && a.thread.is_some()
+    tell(mut a, .OpenReview { thread: "b-3", item: .None })
+    tell(mut a, .Escape)
+    assert !a.side_open() && a.sidebar_open
+    // A thread that fills the window stays until its own Esc.
+    tell(mut a, .OpenThread("b-3"))
+    tell(mut a, .Expand)
+    tell(mut a, .OpenReview { thread: "b-3", item: .None })
+    assert review_full(a) == .Some(false) && a.thread is .Some(t) && t.full
+    tell(mut a, .Expand)
+    tell(mut a, .Escape)
+    assert a.review.is_none() && a.thread.is_some()
+    tell(mut a, .Escape)
+    assert !a.side_open()
+}
+
 test "leaving a view closes the panel beside it; a second click brings the view back" {
     let a = online()
     tell(mut a, .Go(.Agent("board")))

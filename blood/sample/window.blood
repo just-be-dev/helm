@@ -36,6 +36,12 @@ namespace helm.sample.window
     leases: Option<helm.protocol.LeaseStatusResult> = .None
     limits: Option<helm.protocol.UsageLimitsResult> = .None
     seen: Option<helm.protocol.DispatchSeen> = .None
+    /// Every agent, in place of the sample's, and the records of the ones opened.
+    status: Option<helm.protocol.StatusResult> = .None
+    agents: Vec<helm.protocol.AgentGetResult> = []
+    profiles: Option<helm.protocol.ProfileListResult> = .None
+    spend: Option<f64> = .None
+    computer: Option<helm.protocol.ScreenLease> = .None
 }
 
 /// Turns the sample into the scene; false when there is none by that name.
@@ -46,17 +52,20 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         "needs-panel" | "needs-panel-context" => if name == "needs-panel" { "needs" } else { "needs-context" }
         "task-sheet" | "task-mark-done" => "tasks"
         "task-delivered-changes" => "task-delivered"
-        "agent-purpose-edit" | "agent-menu" | "thread-full" => "agent"
-        "offline" | "dispatch" | "composer" => "mention"
-        "usage-multi" => "usage-card-two"
+        "agent-purpose-edit" | "agent-menu" => "agent"
+        "thread-full" => "thread"
+        "crash-report" | "crash-report-narrow" => "feed"
+        "offline" | "dispatch" | "composer" | "composer-markdown" => "mention"
         _ => name
     }
     a.close_side()
+    a.activity.clear()
     if !says(mut a, of, data)? { return false }
     match name {
         "mention" => typed(mut a, "@o")
         "mention-ambiguous" => typed(mut a, "@doc check the install guide")
         "composer" => typed(mut a, "Run `mise run check`, then maybe skip it, see https://x.dev and write down what you find for the release notes.\n- first\n- second")
+        "composer-markdown" => typed(mut a, "Run `mise run check`, **then** *maybe* ~~skip~~ see [docs](https://x.dev)\n- first\n> quoted\n```rust\nlet a = \"**not bold**\"; // `b`\n")
         "reply" => {
             helm.update(mut a, .Composer(.Reply(helm.quote.ReplyTarget { agent_id: "board", agent_name: "Board", message_id: .Some("m1"), reply_id: .Some("e2"), quote: "Found it: the test raced the payment iframe." })), a.now)
             typed(mut a, "@b merge it")
@@ -84,10 +93,16 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         "agent-purpose-edit" => helm.update(mut a, .Purpose(.Edit("board")), a.now)
         "task-sheet" => a.tasks.open_sheet("board", "board-8")
         "task-mark-done" => a.tasks.open_done("board", "board-3", .Some("Done: waits for the iframe's load event; CI green 3×."))
+        "crash-report" | "crash-report-narrow" => {
+            let file = helm.crash.CrashFile { message: "end byte index 8 is not a char boundary; it is inside '·' (bytes 7..9 of string)", location: .Some("src/links.rs:87:109") }
+            a.crash.pending = [helm.crash.Report { path: "/tmp/crashes/1.json", file }]
+            if name == "crash-report-narrow" { a.crash.error = .Some("Not sent: not connected to helmd") }
+        }
         "task-delivered-changes" => { a.tasks.open_changes("board", "board-9"); a.tasks.changes_text = "The intro is too long; cut it to ten seconds." }
-        "thread-agent" => for key in ["t-k5", "call-k-c2", "call-k-c1"] { helm.change(mut a.thread) { mut t => { let _ = t.toggled.insert(key.clone()) } } }
-        "thread-full" => helm.change(mut a.thread) { mut t => t.full = true }
-        "usage-card" | "usage-card-two" | "usage-multi" => a.window.usage_over = .Some(helm.view.Popup { at: ui.Rect.zero() })
+        "thread-agent" => opened(mut a, ["t-k5", "call-k-c2", "call-k-c1"])
+        "thread" => opened(mut a, THREAD_OPEN)
+        "thread-full" => { opened(mut a, THREAD_OPEN); helm.change(mut a.thread) { mut t => t.full = true } }
+        "usage-card" | "usage-card-two" => a.window.usage_over = .Some(helm.view.Popup { at: ui.Rect.zero() })
         "agent-menu" => a.window.menu = .Some(helm.window.Open { menu: .Agent("board"), popup: helm.view.Popup { at: ui.Rect.new(140.0, 176.0, 0.0, 0.0) } })
         "restart" => a.window.ribbon_open = true
         "thread-files" => a.artifacts.files_open.insert("board-3")
@@ -110,6 +125,12 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
     true
 }
 
+/// What the scene of a thread shows open.
+pub const THREAD_OPEN: [str; 5] = ["t-t2-think", "call-c2", "call-c4", "call-c5", "call-c6"]
+
+/// Flips blocks and calls of the open thread.
+fn opened(mut a: helm.App, keys: [str]) { for key in keys { helm.update(mut a, .Inspector(.Toggle(key.clone())), a.now) } }
+
 /// A PNG that fades from one colour to another, with lighter bars so that it reads as a screenshot.
 fn picture(w: u32, h: u32, from: u32, to: u32) -> Vec<u8> {
     let pixels: Vec<u8> = []
@@ -126,12 +147,14 @@ fn picture(w: u32, h: u32, from: u32, to: u32) -> Vec<u8> {
     try { image.png_encode(image.Image { w, h, pixels })? } catch { _ => [] }
 }
 
-fn typed(mut a: helm.App, text: str) { a.composer.draft = helm.composer.Draft.of(text) }
+pub fn typed(mut a: helm.App, text: str) { a.composer.draft = helm.composer.Draft.of(text) }
 
-fn says(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { std.json.Bad } {
+/// Tells the app what the scene `name` of `data` has helmd say.
+pub fn says(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { std.json.Bad } {
     if !data.has(name) { return false }
     let s = data.get<Scene>(name)?
     if !s.base.is_empty() { let _ = says(mut a, s.base, data)? }
+    if s.status is .Some(status) { helm.helmd.apply_status(mut a, status.clone()) }
     if !s.keep.is_empty() { a.session.items.retain { i => s.keep.contains(i.entry_id) } }
     if s.items is .Some(items) { a.session.items = items.clone() }
     a.session.items.append_cloned(s.more)
@@ -158,6 +181,7 @@ fn says(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { std.
         a.view = .Agent(got.agent.id.clone())
         a.agents.insert(got.agent.id.clone(), got.clone())
     }
+    for got in s.agents { a.agents.insert(got.agent.id.clone(), got.clone()) }
     if s.no_thread { a.thread = .None }
     if s.thread is .Some(read) {
         helm.inspector.open(mut a, read.thread.id, .None)
@@ -168,6 +192,9 @@ fn says(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { std.
         a.leases.mode = l.mode.clone()
         a.leases.views = l.leases.clone()
     }
+    if s.profiles is .Some(p) { a.profiles.apply(p.clone()) }
+    if s.spend is .Some(usd) { a.limits.spend = .Some(usd) }
+    if s.computer is .Some(lease) { a.computer.lease = .Some(lease.clone()) }
     if s.limits is .Some(l) { a.limits.logins = .Some(l.logins.clone()) }
     if s.seen is .Some(mark) { a.seen.anchor = .Some(mark.clone()); a.seen.visit_at = a.now }
     true

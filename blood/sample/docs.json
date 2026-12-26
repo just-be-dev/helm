@@ -9,7 +9,10 @@
   "callstack": "# Threads get a worktree (proposed)\n\nCreating a thread would make its worktree before Pi starts.\n\n```callstack diff [Create a thread from the app (proposed)]\n thread = createThread(task) [[src/daemon/threads.ts#createThread]]\n-└── return spawnPi(task)\n+├── worktree = ensureWorktree(task) # new: one per thread\n+└── return spawnPi(task, worktree) [[src/pi-child/spawn.ts#spawnPi]]\n```\n\nA worktree that fails to build stops the thread before Pi starts.\n",
   "nodes": "# Flag rollout plan\n\nThe flags live in one package; each flag is declared once and read through the client.\n\n## Layout\n\n```mermaid\nflowchart TD\n  A[Product code] --> B{Flag declared?}\n  B -- yes --> C[client.isOn]\n  B -- no --> D[\"packages/flags/feature-flags/key.ts defineFlag: key, owner, default\"]\n  D --> C\n```\n\nOwners review each flag before it ships.\n",
   "wide": "# Layers\n\n```mermaid\nflowchart TD\n  Harness[Agent harness] --> Evals[Evals] & Planner[Planner] & Tools[Tool router] & Sandbox[Sandbox] & Store[State store] & Review[Review queue] & Deploy[Deploy gate] & Metrics[Metrics] & Report[Weekly report] & Logs[Trace logs]\n```\n",
-  "flow": "flowchart TD\n  cart[Cart] --> pay{Payment iframe ready?}\n  pay -- yes --> submit[Submit order]\n  pay -- no --> wait[Wait for iframe load event]\n  wait --> pay\n  submit --> done[Order confirmed]\n"
+  "flow": "flowchart TD\n  cart[Cart] --> pay{Payment iframe ready?}\n  pay -- yes --> submit[Submit order]\n  pay -- no --> wait[Wait for iframe load event]\n  wait --> pay\n  submit --> done[Order confirmed]\n",
+  "diff": "# Sessions move to Postgres\n\nThe in-memory cache goes; sessions are read and written through one store.\n\n```mermaid diff\n flowchart TD\n   App[Web app] --> Auth[Auth middleware]\n-  Auth --> Cache[(Session cache)]\n-  Cache -.->|miss| DB[(Postgres)]\n+  Auth --> Store[Session store]\n+  Store --> DB[(Postgres)]\n   Auth --> API[API handlers]\n```\n\nThe store keeps a session for 30 days.\n",
+  "report": "# Checkout flake\n\nThe submit click raced the payment iframe.\n",
+  "filler": "The booking flow keeps every guest's slot, time zone and call link in one record; the host sees them in the show's calendar and can move or cancel a slot until the day before.\n\n"
  },
  "longNote": "v2, per comment (all v1 times):\n- 0:02.1 (roll-up): removed the stray title card and re-timed the logo so it lands on the beat\n- 0:04.0 (logo): eased the logo in over six frames instead of popping it\n- 0:08.0 (outro): cut the outro from four seconds to about one\n- 0:10.5 (tagline): enlarged the tagline so it reads on a phone",
  "comments": [
@@ -451,6 +454,82 @@
    "title": "Upgrade log",
    "time": "2026-11-24T11:50:00Z",
    "missing": true
+  }
+ ],
+ "imageGeneral": [
+  {
+   "id": "g1",
+   "version": 2,
+   "text": "Overall it feels cramped: give the whole banner more room to breathe.",
+   "createdAt": "2026-11-24T17:53:00Z",
+   "updatedAt": "2026-11-24T17:53:00Z"
+  }
+ ],
+ "flowGeneral": [
+  {
+   "id": "g1",
+   "version": 1,
+   "text": "Show the retry path too.",
+   "createdAt": "2026-11-24T17:53:00Z",
+   "updatedAt": "2026-11-24T17:53:00Z"
+  }
+ ],
+ "longOption": [
+  {
+   "key": "a",
+   "label": "No: flags for server-evaluated state live in `apps/server` or a workspace package the server depends on (my recommendation)",
+   "recommended": true,
+   "why": "Keeps the flag next to the code that reads it, so a change to the flag and to its reader ship in one commit and one review."
+  },
+  {
+   "key": "b",
+   "label": "One link per invited guest",
+   "recommended": false,
+   "why": "Tracks who booked; one more step for the host, and every invite needs its own link to be sent and tracked."
+  }
+ ],
+ "cards": [
+  {
+   "entryId": "p1",
+   "timestamp": "2026-11-24T17:40:00Z",
+   "role": "user",
+   "text": "@b why did checkout flake?"
+  },
+  {
+   "entryId": "p2",
+   "timestamp": "2026-11-24T17:41:00Z",
+   "role": "helm",
+   "customType": "helm-reply",
+   "text": "Board: …",
+   "details": {
+    "agentId": "board",
+    "agentName": "Board",
+    "threadId": "board-agent",
+    "seq": 97,
+    "text": "I wrote it up in [Why checkout flakes](helm://artifact/board/checkout-flake?v=2), with the [sequence](helm://artifact/board/checkout-sequence) and a [Launch teaser](helm://artifact/board/launch-teaser) cut."
+   }
+  }
+ ],
+ "pages": [
+  {
+   "entryId": "p1",
+   "timestamp": "2026-11-24T17:40:00Z",
+   "role": "user",
+   "text": "@b show me the pricing page"
+  },
+  {
+   "entryId": "p2",
+   "timestamp": "2026-11-24T17:41:00Z",
+   "role": "helm",
+   "customType": "helm-reply",
+   "text": "Board: …",
+   "details": {
+    "agentId": "board",
+    "agentName": "Board",
+    "threadId": "board-agent",
+    "seq": 97,
+    "text": "Here is the [pricing page](helm://artifact/board/pricing-table), the [onboarding prototype](helm://artifact/board/onboarding-flow) and the [launch checklist](helm://artifact/board/launch-checklist)."
+   }
   }
  ]
 }

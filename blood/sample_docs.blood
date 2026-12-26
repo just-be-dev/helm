@@ -13,17 +13,26 @@ namespace helm.sample_docs
     answers: helm.protocol.ArtifactDecisionsResult
     image: Vec<helm.protocol.ArtifactComment>
     outputs: Vec<helm.protocol.OutputFile>
+    cards: Vec<helm.protocol.DispatchItem>
+    pages: Vec<helm.protocol.DispatchItem>
+    @std.Json(rename: "imageGeneral") image_general: Vec<helm.protocol.ArtifactComment>
+    @std.Json(rename: "flowGeneral") flow_general: Vec<helm.protocol.ArtifactComment>
+    @std.Json(rename: "longOption") long_option: Vec<helm.protocol.DecisionOption>
 }
 
 fn Samples.doc(s: Samples, id: str) -> str { s.docs.lookup(id) ?? "" }
 
 /// Every page there is.
-pub const PAGES: [str; 68] = [
+pub const PAGES: [str; 102] = [
     "artifact", "saved", "link-missing", "comments", "full", "general", "edit", "question", "accepted", "decisions", "decision-ask", "decision-list", "cancelled"
     "find", "find-full", "tables", "nodes", "diagram", "diagram-full", "wide", "alone", "images", "image", "zoom", "image-comments", "image-full", "page", "cards", "services", "callstack"
     "review", "review-callstack", "review-services", "review-refs", "review-gallery", "review-group", "review-diagram", "review-diagram-group", "review-mermaid-diff", "review-mermaid-diff-group"
     "review-find", "review-full", "review-docked", "review-range", "review-comment", "review-follow-up", "review-ask", "review-collapsed", "review-mechanical", "review-gate", "review-flat"
     "review-sticky", "review-syntax", "review-done", "review-working", "review-newer", "review-v2",
+    "images-loading", "saved-images", "saved-full", "doc-comment", "margin", "node-comment", "mermaid-diff", "decision-ask-narrow", "decision-long-option", "long-decisions", "plan-cancel"
+    "plan-cancelled", "full-accepted", "note-scrolled", "find-margin", "image-comments-full", "image-general", "diagram-general", "full-path-copied", "zoom-full", "diagram-zoom"
+    "diagram-zoom-full", "diagram-wide", "diagram-wide-full", "diagram-alone", "html", "page-cards", "tables-full", "full-find", "delivered"
+    "video-full-wide", "video-full-tall", "video-transcript-tall", "video-transcript-comments-short"
     "video", "video-full", "video-hover", "video-chat", "video-full-notes"
     "video-transcript", "video-transcript-full", "video-transcript-comments", "video-transcript-comment", "video-transcript-edit", "video-transcript-drafts"
 ]
@@ -31,8 +40,38 @@ pub const PAGES: [str; 68] = [
 const AGENT: str = "board"
 const FLAKE: helm.links.Artifact = helm.links.Artifact { agent_id: "board", id: "checkout-flake" }
 
+/// The page that `name` starts from; `more` has what it changes.
+fn base(name: str) -> str {
+    match name {
+        "images-loading" | "saved-images" => "images"
+        "saved-full" => "saved"
+        "doc-comment" => "general"
+        "margin" => "comments"
+        "node-comment" => "nodes"
+        "decision-ask-narrow" => "decision-ask"
+        "decision-long-option" | "long-decisions" | "plan-cancel" => "decisions"
+        "plan-cancelled" => "cancelled"
+        "full-accepted" | "note-scrolled" => "accepted"
+        "find-margin" => "find"
+        "image-comments-full" | "image-general" => "image-full"
+        "diagram-general" | "diagram-zoom" => "diagram"
+        "diagram-zoom-full" => "diagram-full"
+        "diagram-wide" | "diagram-wide-full" => "wide"
+        "diagram-alone" => "alone"
+        "html" => "page"
+        "tables-full" => "tables"
+        "full-find" => "find-full"
+        "zoom-full" => "full"
+        "video-full-wide" | "video-full-tall" => "video-full"
+        "video-transcript-tall" => "video-transcript-full"
+        "video-transcript-comments-short" => "video-transcript-comments"
+        _ => name.clone()
+    }
+}
+
 /// The app with page `name` open. `json`: `sample/docs.json`.
-pub fn show(mut a: helm.App, json: str, name: str) fails { std.json.Bad } {
+pub fn show(mut a: helm.App, json: str, scene: str) fails { std.json.Bad } {
+    let name = base(scene)
     let s = std.json.decode<Samples>(json)?
     a.thread = .None
     a.composer.home = "/Users/me"
@@ -52,6 +91,12 @@ pub fn show(mut a: helm.App, json: str, name: str) fails { std.json.Bad } {
             helm.annotate.act(mut a, .Submit)
             helm.annotate.node(mut a, helm.documents.PANEL, 3, "D")
             write(mut a, "Say where the owner list comes from.")
+        }
+        "mermaid-diff" => open(mut a, helm.protocol.Artifact { kind: "markdown", ..sequence.clone() }, s.doc("diff"), [])
+        "full-path-copied" => {
+            let file = helm.protocol.OutputFile { path: "/Users/me/.helm/agents/board/drive/reports/2026-12-08T21-14-checkout-flake.md", title: .Some("Checkout flake: root cause"), ..s.outputs[1].clone() }
+            a.artifacts.panel = .Some(helm.artifacts.Panel { kind: "markdown", text: .Some(s.doc("report")), file: .Some(file), path_copied: .Some(1.0e12) })
+            a.artifacts.full = true
         }
         "diagram" | "diagram-full" => { open(mut a, sequence, s.doc("flow"), []); a.artifacts.full = name == "diagram-full" }
         "wide" | "alone" => { open(mut a, helm.protocol.Artifact { kind: "markdown", ..sequence.clone() }, s.doc("wide"), []); a.artifacts.full = true }
@@ -83,11 +128,14 @@ pub fn show(mut a: helm.App, json: str, name: str) fails { std.json.Bad } {
             page.versions[1].preview = .Some("sample/page.svg")
             open(mut a, page, "", [])
         }
-        "cards" => cards(mut a, s)
+        "cards" => cards(mut a, s, s.cards)
+        "page-cards" => cards(mut a, s, s.pages)
+        "delivered" => if (a.artifacts.all().find { x => x.id == "pr-7345-walkthrough" }) is .Some(x) { open(mut a, helm.protocol.Artifact { kind: "markdown", ..x.clone() }, s.doc("flake"), []) }
         _ if name.starts_with("video") => open(mut a, helm.sample_video.teaser(made("launch-teaser", "Launch teaser", "video", 2, s), name.starts_with("video-transcript")), "", helm.sample_video.comments())
         _ => open(mut a, flake, s.doc("flake"), [])
     }
     then(mut a, name, s)
+    more(mut a, scene, s)
     let _ = a.artifacts.take_acts()
     a.calls.clear()
     a.effects.clear()
@@ -151,6 +199,60 @@ fn then(mut a: helm.App, name: str, s: Samples) {
     }
 }
 
+/// What a scene changes of the page it starts from.
+fn more(mut a: helm.App, name: str, s: Samples) {
+    match name {
+        "images-loading" => helm.change(mut a.artifacts.panel) { mut p => { let _ = p.images.loading.insert("helm://artifact/board/feed-after") } }
+        "saved-images" => helm.change(mut a.artifacts.panel) { mut p => p.saved = .Some(.File { path: "/Users/me/Downloads/why-checkout-flakes-v3 (2).md", with_images: false }) }
+        "saved-full" | "tables-full" | "diagram-wide-full" => a.artifacts.full = true
+        "margin" | "find-margin" => {
+            a.window.panel = 720.0
+            if name == "find-margin" { helm.change(mut a.artifacts.panel) { mut p => p.notes.comments = s.comments.clone() } }
+        }
+        "decision-ask-narrow" => { a.window.panel = 420.0; helm.change(mut a.artifacts.panel) { mut p => p.notes.comments.retain(|c| c.id != "c1") } }
+        "decision-long-option" => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.got) { mut g => g.version.decisions[0].options = s.long_option.clone() } }
+        "long-decisions" => long_decisions(mut a, s)
+        "plan-cancel" => a.cancel_plan = .Some(helm.decide.CancelPlan { agent_id: AGENT, id: "checkout-flake", title: "Guest booking plan", version: .Some(3), reason: "We went with the agency's booking tool instead." })
+        "note-scrolled" => helm.change(mut a.artifacts.panel) { mut p => p.notes.composer = .None }
+        "image-general" => helm.change(mut a.artifacts.panel) { mut p => { p.notes.composer = .None; p.notes.current = .None; for c in s.image_general { p.notes.comments.push(c.clone()) } } }
+        "diagram-general" => {
+            helm.change(mut a.artifacts.panel) { mut p => p.notes.comments = s.flow_general.clone() }
+            helm.annotate.act(mut a, .General)
+            write(mut a, "Label the arrows with what they carry.")
+        }
+        "diagram-zoom" | "diagram-zoom-full" => a.reader.zooms.insert("${helm.documents.PANEL}/0", helm.diagram.Zoom { scale: 3.0 })
+        "diagram-wide" => a.artifacts.full = false
+        "zoom-full" => {
+            let r = helm.protocol.ImageRef { id: std.text.repeat("f", 64), mime_type: "image/png", width: .Some(1600), height: .Some(1000) }
+            a.images.sample.insert(r.id.clone(), helm.sample.window.picture(1600, 1000, 0x284678, 0xb45a8c))
+            a.images.open = .Some(helm.lightbox.Open { title: "checkout-retry.png · 1600×1000", file: a.images.stored(r) })
+        }
+        _ => {}
+    }
+}
+
+/// The plan with so much before "Emails" that the later decisions come after what a panel once showed.
+fn long_decisions(mut a: helm.App, s: Samples) {
+    let doc = s.doc("decisions")
+    let at = (try std.text.find(doc, "## Emails")).ok() ?? 0
+    let body = ""
+    let n: u32 = 0
+    while body.len() < 45_000 { n += 1; body = "$body### Detail $n\n\n${s.doc("filler")}" }
+    let text = "${doc[..at]}$body${doc[at..]}"
+    helm.change(mut a.artifacts.panel) { mut p => {
+        p.text = .Some(text.clone())
+        p.notes.comments.clear()
+        helm.change(mut p.got) { mut g => {
+            g.text = .Some(text.clone())
+            for i in 0..g.version.decisions.len() {
+                let from = (try std.text.find(text, "::decision{#${g.version.decisions[i].id}}")).ok() ?? 0
+                g.version.decisions[i].end = from + (g.version.decisions[i].end - g.version.decisions[i].start)
+                g.version.decisions[i].start = from
+            }
+        } }
+    } }
+}
+
 /// An artifact of `versions` versions, as `artifact.publish` leaves it.
 fn made(id: str, title: str, kind: str, versions: u32, s: Samples) -> helm.protocol.Artifact {
     let all = [helm.protocol.ArtifactVersion {
@@ -182,13 +284,17 @@ fn select(mut a: helm.App, words: str) {
     }
 }
 
-/// A reply that links three artifacts, one of them a page.
-const LINKS: str = "I wrote it up in [Why checkout flakes](helm://artifact/board/checkout-flake?v=2), with the [sequence](helm://artifact/board/checkout-sequence) and a [Pricing table mock](helm://artifact/board/pricing-table)."
-
-fn cards(mut a: helm.App, s: Samples) {
+/// Messages in the feed that link artifacts, and those artifacts.
+fn cards(mut a: helm.App, s: Samples, items: Vec<helm.protocol.DispatchItem>) {
     let page = made("pricing-table", "Pricing table mock", "html", 2, s)
     page.versions[1].preview = .Some("sample/page.svg")
     a.artifacts.remember(page)
-    for i in 0..a.session.items.len() { if a.session.items[i].role == "assistant" && !a.session.items[i].text.is_empty() { a.session.items[i].text = LINKS } }
+    a.artifacts.remember(helm.sample_video.teaser(made("launch-teaser", "Launch teaser", "video", 2, s), false))
+    // One whose preview is still being made, and one that helmd could not draw.
+    a.artifacts.remember(made("onboarding-flow", "Onboarding flow prototype", "html", 1, s))
+    let none = made("launch-checklist", "Launch checklist", "html", 1, s)
+    none.versions[0].preview_failed = true
+    a.artifacts.remember(none)
+    for i in items { a.session.items.push(i.clone()) }
     a.feed.stale = true
 }

@@ -6,8 +6,10 @@
 /// `helm.desk` carries out what that queued and brings what helmd says.
 namespace helm
 
-const WIDTH: f32 = 1440.0
-const HEIGHT: f32 = 900.0
+const WIDTH: f32 = 1180.0
+const HEIGHT: f32 = 760.0
+/// How small the window gets.
+const LEAST: ui.app.Size = ui.app.Size { w: 720.0, h: 480.0 }
 /// Turns a picture takes to settle: text is measured, and what opens fades in.
 const SNAP_TURNS: u64 = 40
 
@@ -46,7 +48,7 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
     app.terminal = helm.mac.terminal(files.root)
     // macOS shows banners of an installed app only.
     app.notifier.can_post = files.bundled
-    if std.sys.Env.var("HELM_APP_VISITORS_DEMO") is .Some(n) { helm.visitor.stage.demo(mut app, std.num.parse_u64(n) ?? 1) }
+    if std.sys.Env.var("HELM_APP_VISITORS_DEMO") is .Some(n) { helm.visitor.stage.demo(mut app, std.num.parse_u64(n) ?? 1, (try std.num.parse_i64(std.sys.Env.var("HELM_APP_VISITORS_DEMO_LEAVE") ?? "")).ok()) }
     let desk = helm.desk.Desk.new(paths)
     desk.restore(mut app)
     let log = helm.crash_log.Log {}
@@ -69,7 +71,7 @@ fn after(args: Vec<str>, flag: str) -> Option<str> { args.get_cloned(args.find_i
 fn window_size(s: str) -> (f32, f32) {
     let parts = s.split("x")
     if parts.len() != 2 { return (WIDTH, HEIGHT) }
-    ((std.num.parse_u64(parts[0]) ?? 1440).to_f32(), (std.num.parse_u64(parts[1]) ?? 900).to_f32())
+    ((std.num.parse_u64(parts[0]) ?? 1180).to_f32(), (std.num.parse_u64(parts[1]) ?? 760).to_f32())
 }
 
 /// Seconds east of UTC, now.
@@ -90,7 +92,8 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
     let (start, size) = (app.now, window_size(after(std.os.args(), "--size") ?? ""))
     let mac = helm.mac.Bridge.new()
     while r.next(mut app, { a, mut sh =>
-        sh.window(.Main, "Helm", size.0, size.1)
+        let least: Option<ui.app.Size> = if snap { .None } else { .Some(LEAST) }
+        sh.window_with(.Main, "Helm", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: size.0, h: size.1 }, min: least } })
         // A picture's window calls every descriptor ready each turn, and never comes to rest.
         if !snap {
             for fd in wires.fds() { sh.fd(fd, .Woken) }
@@ -101,6 +104,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
     }, { win, a, mut v => match win { .Main => helm.view.window(a, mut v), .Visitor(id) => helm.view.visitor(a, mut v, id), .Pill => helm.view.visitor_pill(a, mut v) } }, { mut a, move msg, mut cmds =>
         // Blood's host plays a short script of keys at a picture.
         if snap { return }
+        log.did(msg, if still { start } else { helm.time.now_ms() })
         update(mut a, msg, if still { start } else { helm.time.now_ms() })
         if a.effects.contains(.Quit) { cmds.quit() }
     }) {
@@ -121,7 +125,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
         for o in app.images.take_orders() { if still { helm.view.upload(mut r, mut app, helm.images.load(o.clone())) } else { images.order(o.clone()) } }
         while images.next() is .Some(done) { helm.view.upload(mut r, mut app, done) }
         helm.view.follow_reader(mut r, mut app)
-        if desk.watch(app) {
+        if desk.watch(mut app) {
             relaunch = true
             r.request_quit()
         }

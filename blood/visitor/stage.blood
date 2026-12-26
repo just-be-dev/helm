@@ -223,8 +223,24 @@ pub fn Stage.next(s: Stage, now: i64) -> Option<i64> {
 }
 
 /// `HELM_APP_VISITORS_DEMO=<n>`, to try it by hand without agents: `n` made-up agents need the user, whether or not
-/// Helm is in front, and helmd's own are left out.
-pub fn demo(mut a: helm.App, n: u64) {
+/// Helm is in front, and helmd's own are left out. `HELM_APP_VISITORS_DEMO_LEAVE=<s>` answers the first one after `s` seconds.
+pub fn demo(mut a: helm.App, n: u64, leave: Option<i64>) {
+    a.visitors.status([], [], 0)
+    a.visitors.status(made_up(n), [], 0)
+    let _ = a.visitors.admit(false, helm.visitor.lineup.DEBOUNCE_MS)
+    a.visitors.demo = true
+    if n > 0 && leave is .Some(s) { a.visitors.demo_ends = .Some((n, a.now + s * 1000)) }
+}
+
+/// Answers the demo's first one when its time has come.
+pub fn demo_leaves(mut a: helm.App) {
+    if a.visitors.demo_ends is .Some((n, at)) && a.now >= at {
+        a.visitors.demo_ends = .None
+        a.visitors.status(made_up(n)[1..].to_vec(), [], a.now)
+    }
+}
+
+fn made_up(n: u64) -> Vec<helm.visitor.lineup.Need> {
     let names = ["warp", "scout", "bark", "nova", "bolt", "helm"]
     let texts = [
         "Merge the overlay spike into main? CI is green and the review guide is up.", "Which display should the visitors use when the laptop lid is closed?"
@@ -232,8 +248,5 @@ pub fn demo(mut a: helm.App, n: u64) {
     ]
     let needs: Vec<helm.visitor.lineup.Need> = []
     for i in 0..n { needs.push(helm.visitor.lineup.Need { agent_id: names[i % 6].clone(), item_id: "demo-$i", agent: names[i % 6].clone(), text: texts[i % 6].clone() }) }
-    a.visitors.status([], [], 0)
-    a.visitors.status(needs, [], 0)
-    let _ = a.visitors.admit(false, helm.visitor.lineup.DEBOUNCE_MS)
-    a.visitors.demo = true
+    needs
 }

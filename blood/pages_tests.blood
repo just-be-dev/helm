@@ -182,12 +182,12 @@ test "Characters: a trait is tried, saved, and Escape goes back" {
         let hat = r.s.app.characters.traits.hat.clone()
         assert hat == helm.avatar.sprite.HATS[1]
         r.press("creator/right/buttons/save")
-        assert r.asked().starts_with("agent.avatar.set {\"agentId\":\"board\"") && r.asked().contains("\"hat\":\"$hat\"")
+        assert r.asked().starts_with("agent.avatar.set {\"agentId\":\"helm\"") && r.asked().contains("\"hat\":\"$hat\"")
         r.press("gallery/Seeds/cells/0/seed-3")
         assert r.s.app.characters.seed == 3
         r.press("head/agent")
         r.pick(1)
-        assert r.s.app.view == .Characters("docs")
+        assert r.s.app.view == .Characters("assistant")
         r.send(.Activate { id: on_page("head/back/action") })
         assert r.s.app.view == .Dispatch
     }

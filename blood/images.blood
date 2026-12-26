@@ -193,7 +193,31 @@ fn said(a: helm.App) -> Vec<str> {
         if progress(t) is .Some(p) && p.image is .Some(path) { out.push(path.clone()) }
     }
     for r in refs { if !a.images.sample.contains(r.id) { out.push(a.images.stored(r)) } }
+    for c in helm.artifacts.say.cards(a.artifacts, linked(a)) { if card_picture(a, c) is .Some(file) { out.push(file) } }
     out
+}
+
+/// What is said where artifacts have cards: the feed's cards, or the transcript, and the open thread.
+fn linked(a: helm.App) -> str {
+    let out: Vec<str> = []
+    if a.view == .Dispatch {
+        if a.feed.transcript { for i in a.session.items { out.push(i.text.clone()) } }
+        else { for row in a.feed.rows { if row is .Item { at, card: true, .. } && a.feed.items[at] is .Talk(t) { for p in helm.feed.card(a, t).parts { out.push(p.text.clone()) } } } }
+    }
+    if a.thread is .Some(t) { for b in t.blocks { if b.kind is .Assistant(said) { out.push(said.clone()) } } }
+    std.text.join(out, "\n\n")
+}
+
+/// The picture on an artifact's card: a page's preview or a video's poster.
+pub fn card_picture(a: helm.App, c: helm.artifacts.say.Card) -> Option<str> {
+    if c.preview is .Ready(png) { return .Some(png.clone()) }
+    let id = c.target.agent_id
+    let drive = if a.agents.get_view(id) is .Some(d) { d.drive_path.clone() } else { "" }
+    if drive.is_empty() {
+        let home = std.text.strip_suffix(a.images.store, "/attachments") ?? "${a.composer.home}/.helm"
+        drive = "$home/agents/$id/drive"
+    }
+    .Some("$drive/${c.poster.clone()?}")
 }
 
 /// After every change: loads what is shown and is not there yet.

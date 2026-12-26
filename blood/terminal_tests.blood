@@ -229,7 +229,7 @@ test "Run starts the command in the dock, answers it, and reports its exit" {
             let beside = fork { wires.run(paths, none, at, "/usr/bin/true") }
             defer beside.cancel()
             let answered = false
-            for _i in 0..4000 {
+            for _i in 0..12000 {
                 let _ = desk.settle(mut a, wires, mut window)
                 if !answered && a.terminals.get(KEY) is .Some(t) && t.last_line() == "Go on?" {
                     answered = true

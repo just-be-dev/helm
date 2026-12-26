@@ -1203,9 +1203,10 @@ fn settle(mut a: helm.App) {
 
 /// Opens a thread's review over what the side panel shows; the one that is open stays as it is.
 pub fn show(mut a: helm.App, thread: str, item: Option<str>) {
-    if a.review is .Some(r) && r.thread_id == thread { helm.change(mut a.review) { mut r => r.reopen(item, true) } } else {
+    let full = !(a.thread is .Some(t) && t.full)
+    if a.review is .Some(r) && r.thread_id == thread { helm.change(mut a.review) { mut r => r.reopen(item, full) } } else {
         close(mut a)
-        a.review = .Some(open(thread, item, true))
+        a.review = .Some(open(thread, item, full))
     }
     settle(mut a)
 }

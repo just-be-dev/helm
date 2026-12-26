@@ -37,7 +37,7 @@ pub fn command_card(s: helm.App, mut v: ui.View<helm.Msg>, key: str, agent: str,
             }
         }
         if !card.why.is_empty() { text(s, mut v, "why", helm.documents.command(agent, item, "why"), in_w, helm.layout.Look { shade: .Body, size: 12.0, lh: 17.0 }) }
-        v.col("code", ui.Box { pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, INSET)), border: .Some(ink(v, EDGE)), border_w: 1.0 }) }) { mut v =>
+        v.col("code", ui.Box { pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)), border: .Some(ink(v, EDGE)), border_w: 1.0 }) }) { mut v =>
             v.describe(0, "The command")
             text(s, mut v, "t", helm.documents.command(agent, item, "command"), in_w - 20.0, helm.layout.OUTPUT)
         }
@@ -50,7 +50,7 @@ pub fn command_card(s: helm.App, mut v: ui.View<helm.Msg>, key: str, agent: str,
             }
         }
         if card.tail.is_some() {
-            v.col("tail", ui.Box { pad: ui.Insets.xy(10.0, 6.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, INSET)) }) }) { mut v =>
+            v.col("tail", ui.Box { pad: ui.Insets.xy(10.0, 6.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)) }) }) { mut v =>
                 text(s, mut v, "t", helm.documents.command(agent, item, "tail"), in_w - 20.0, helm.layout.Look { shade: .Body, ..helm.layout.OUTPUT })
             }
         }

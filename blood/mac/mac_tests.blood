@@ -87,7 +87,7 @@ test "pictures and files come and go, and a cancelled or failed ask is empty" {
 
 /// A Mac on which somebody chose View › Reload and Edit › Find, and dropped a file, while another app is in front.
 layer Window.Busy: helm.mac.Window {
-    let events: std.sync.Shared<std.sync.Mutex<Vec<helm.mac.Event>>> = std.sync.Shared.new_mutex<Vec<helm.mac.Event>>([.Drop { paths: ["/a.png"], x: 1.0, y: 2.0 }, .Pinch(0.5), .Menu(.Find), .Menu(.Reload)])
+    let events: std.sync.Shared<std.sync.Mutex<Vec<helm.mac.Event>>> = std.sync.Shared.new_mutex<Vec<helm.mac.Event>>([.Drop { paths: ["/a.png"], x: 1.0, y: 2.0 }, .Over(true), .Pinch(0.5), .Menu(.Find), .Menu(.Reload)])
 
     fn hook(title: str) -> bool { title == "Helm" }
     fn enable(command: helm.mac.Command, on: bool) { std.sync.Shared.with_mutex<Vec<helm.mac.Event>, ()>(events, |mut e: Vec<helm.mac.Event>| { if on { e.push(.Menu(command)) } }) }
@@ -109,7 +109,7 @@ test "menu items, drops, the app in front and banner clicks become messages" {
         helm.mac.post(banner("a", .Dispatch))
         ui.desktop.MemoryDesktopCtrl.push_notification_click(ui.desktop.MemoryDesktopCtrl.notifications()[0].identifier ?? "")
         let (b, a) = (helm.mac.Bridge.new(), helm.App.new())
-        assert b.heard(a) == [helm.Msg.Focused(false), .Banner(.Dispatch), .Menu(.Reload), .Menu(.Find), .Composer(.Drop(["/a.png"]))]
+        assert b.heard(a) == [helm.Msg.Focused(false), .Banner(.Dispatch), .Menu(.Reload), .Menu(.Find), .Composer(.DragOver(true)), .Composer(.Drop(["/a.png"]))]
         assert helm.mac.terminal("/tmp") is "Rex" || std.sys.Env.var("HELM_TERMINAL") is .Some(_)
         // Only what has something to do is on, and only a change goes to the menu bar.
         b.show_items("Helm", a)

@@ -139,6 +139,9 @@ pub fn delivered(task: str) -> str { "Delivered: $task is waiting for you to acc
     /// A page's preview; none for anything else, and for a page without one.
     pub preview: Preview = .None
     pub is_page: bool = false
+    pub is_video: bool = false
+    /// A video's poster, in its agent's Drive.
+    pub poster: Option<str> = .None
     /// The thread that published it.
     pub thread: str = ""
     /// The panel shows it.
@@ -176,17 +179,17 @@ fn card(a: helm.artifacts.Artifacts, label: str, t: helm.links.Artifact) -> Card
         let action = "Open in browser"
         return Card { target: t.clone(), label: "Open $title in browser", title, sub: std.text.join(parts, " · "), action, preview: preview(v), is_page }
     }
-    Card { target: t.clone(), label: "Open artifact $title", title, sub: std.text.join(parts, " · "), thread, open: shows(a, t) }
+    Card { target: t.clone(), label: "Open artifact $title", title, sub: std.text.join(parts, " · "), is_video: x.kind == "video", poster: poster(v, x.id), thread, open: shows(a, t) }
 }
 
 fn shows(a: helm.artifacts.Artifacts, t: helm.links.Artifact) -> bool {
     a.panel is .Some(p) && p.target is .Some(o) && o.agent_id == t.agent_id && o.id == t.id
 }
 
-/// A video card's poster, as a path in the agent's Drive; none when it has none.
-pub fn poster(v: helm.protocol.ArtifactVersion, drive: str, id: str) -> Option<str> {
+/// A video's poster, as a path in the agent's Drive; none when it has none.
+fn poster(v: helm.protocol.ArtifactVersion, id: str) -> Option<str> {
     let film = v.video.clone()?
-    .Some("$drive/artifacts/$id/${film.poster.clone()?}")
+    .Some("artifacts/$id/${film.poster.clone()?}")
 }
 
 // ---------------------------------------------------------------- output files

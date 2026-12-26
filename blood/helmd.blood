@@ -64,6 +64,7 @@ pub fn linked(mut a: helm.App, link: helm.client.Link) {
     if a.thread is .Some(t) { helm.inspector.load(mut a, t.id.clone()) }
     helm.artifacts.restore_panel(mut a)
     helm.review.again(mut a)
+    helm.crash.on_connect(mut a)
     refetch_pages(mut a)
 }
 

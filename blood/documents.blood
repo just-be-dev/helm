@@ -36,11 +36,17 @@ pub fn card(mut docs: helm.doc.Docs, agent: str, item: str, c: helm.protocol.Com
     if c.run is .Some(run) && run.output_tail is .Some(tail) { docs.plain(command(agent, item, "tail"), tail) }
 }
 
+/// The card of a needs-you item that proposes a command, as it is now.
+priv fn command_of(mut docs: helm.doc.Docs, a: helm.App, agent: str, item: str, c: Option<helm.protocol.CommandProposal>) {
+    if c.is_some() && helm.command.current(a.live(), agent, item, c) is .Some(now) { card(mut docs, agent, item, now) }
+}
+
 /// The feed's cards and the strip under it.
 pub fn read(mut a: helm.App) {
     let docs = std.mem.replace(mut a.docs, helm.doc.Docs {})
     for row in a.feed.rows {
         if row is .Item { at, card: true, .. } && a.feed.items[at] is .Ran(r) { card(mut docs, r.agent_id, r.item_id, r.command) }
+        if row is .Item { at, .. } && a.feed.items[at] is .Needs(n) && a.feed.open.contains(n.id) { for i in n.details.items { command_of(mut docs, a, n.details.agent_id, i.id, i.command) } }
         if row is .Item { at, card: true, .. } && a.feed.items[at] is .Talk(t) {
             for p in helm.feed.card(a, t).parts {
                 if p.whole { docs.markdown(part(t.key, p), p.text) } else {
@@ -63,14 +69,20 @@ pub fn read(mut a: helm.App) {
         }
     }
     if a.session.stream is .Some(st) { docs.markdown(STREAM, st.text); docs.markdown(STREAM_THINKING, st.thinking) }
-    if a.need is .Some(p) && a.need_item(p.agent_id, p.item_id) is .Some(item) { docs.markdown(NEED, item.context ?? "") }
+    if a.need is .Some(p) && a.need_item(p.agent_id, p.item_id) is .Some(item) {
+        docs.markdown(NEED, item.context ?? "")
+        command_of(mut docs, a, p.agent_id, item.id, item.command)
+    }
     if a.tasks.sheet is .Some(p) && a.tasks.find(p.agent_id, p.task_id) is .Some(t) {
         docs.plain(BRIEF, t.task.brief)
         docs.markdown(OUTCOME, helm.tasks.sheet_text(t).outcome ?? "")
     }
     if a.view is .Agent(id) {
         if a.recent.by_agent.lookup(id) is .Some(r) && helm.recent.section(r, a.offset) is .Some(.Recap { text, .. }) { docs.markdown(recap(id), text) }
-        if a.digest(id) is .Some(d) { docs.markdown(headline(id), d.digest.headline) }
+        if a.digest(id) is .Some(d) {
+            docs.markdown(headline(id), d.digest.headline)
+            for i in d.digest.needs_you { command_of(mut docs, a, id, i.id, i.command) }
+        }
     }
     if a.artifacts.panel is .Some(p) { panel(mut docs, p) }
     if a.review is .Some(r) { review(mut docs, r) }

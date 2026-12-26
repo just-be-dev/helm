@@ -20,7 +20,7 @@ fn pill(mut v: ui.View<helm.Msg>, key: str, w: f32, move msg: helm.Msg) {
 }
 
 fn strips(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
-    // The last crash's report (`helm.crash`) goes here.
+    if s.crash.strip() is .Some(c) { strip(mut v, "crash", w) { mut v, inner => crash_card(mut v, c, s.crash.sending, inner) } }
     for p in helm.login_fix.problems(s.profiles.all()) { strip(mut v, "login-${p.profile.id}-${p.what.provider}", w) { mut v, inner => login_card(mut v, p, inner) } }
     if s.computer.strip(|iso| helm.time.clock(iso, s.offset)) is .Some(c) {
         strip(mut v, "computer", w) { mut v, inner =>
@@ -42,6 +42,25 @@ fn banner(mut v: ui.View<helm.Msg>, ground: Ink, edge: Ink, w: f32, side: f32, b
     v.row("banner", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, ground)), border: .Some(ink(v, edge)), border_w: 1.0 }) }) { mut v => body(mut v, w - 24.0 - side) }
 }
 
+/// The app crashed last time: offers its report to the Helm agent.
+fn crash_card(mut v: ui.View<helm.Msg>, c: helm.crash.Strip, busy: bool, w: f32) {
+    let send = Button { kind: .Submit, disabled: busy, help: c.send_help.clone(), help_side: .Above }
+    let always = Button { kind: .Outline, disabled: busy, help: c.always_help.clone(), help_side: .Above }
+    let dismiss = Button { kind: .GhostMuted, disabled: busy, help: c.dismiss_help.clone(), help_side: .Above }
+    let ground = ui.Style { radius: 8.0, bg: .Some(ink(v, WARN_BG)), border: .Some(ink(v, WARN_LINE)), border_w: 1.0 }
+    v.col("card", ui.Box { gap: 6.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ground) }) { mut v =>
+        v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+            line(mut v, "title", c.title, w - 24.0, UI_MEDIUM, WARN)
+            small(mut v, "what", c.what, BODY)
+            if c.error is .Some(why) { small(mut v, "error", why, DANGER) }
+        }
+        let buttons: Vec<(str, Button, helm.crash.Msg)> = [(c.send.clone(), send, .Send)]
+        if c.always { buttons.push(("Always send", always, .Always)) }
+        buttons.push(("Dismiss", dismiss, .Dismiss))
+        flow(mut v, "buttons", w - 24.0, 6.0, [button_width(mut v, b.0, b.1) for b in buttons]) { mut v, i => button(mut v, "${buttons[i].2}", buttons[i].0, buttons[i].1, .Crash(buttons[i].2.clone())) }
+    }
+}
+
 /// A provider's login that stopped working, with what fixes it.
 fn login_card(mut v: ui.View<helm.Msg>, p: helm.login_fix.Problem, w: f32) {
     let (title, about) = p.card()
@@ -58,7 +77,7 @@ fn login_card(mut v: ui.View<helm.Msg>, p: helm.login_fix.Problem, w: f32) {
 fn login_button(mut v: ui.View<helm.Msg>, key: str, p: helm.login_fix.Problem, kind: ButtonKind) { button(mut v, key, p.fix_label(), Button { kind }, .FixLogin { profile: p.profile.id.clone(), provider: p.what.provider.clone() }) }
 
 /// What is wrong with the logins of an agent's profile, first.
-fn login_problem(s: helm.App, agent: str) -> Option<helm.login_fix.Problem> { helm.login_fix.for_agent(s.profiles.all(), agent, .None).get_cloned(0) }
+fn login_problem(s: helm.App, agent: str) -> Option<helm.login_fix.Problem> { helm.login_fix.of_agent(s, agent).get_cloned(0) }
 
 /// "◌ Okta · Bark quiet 2h 10m", with Nudge and Open.
 fn quiet_line(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
@@ -87,7 +106,7 @@ fn running(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
     strip(mut v, "running", w) { mut v, inner =>
         v.col("box", ui.Box { gap: 2.0, style: v.style(quiet_box(v, 10.0)), pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
             v.row("head", ui.Box { gap: 8.0, align: .Center, h: .Fixed(16.0) }) { mut v =>
-                spinner(mut v, "w", 10.0, BODY)
+                working(mut v, "w", 10.0)
                 let _ = tag(mut v, "t", std.text.join([t.clone() for t in title if !t.is_empty()], " · "), inner - 60.0, SMALL_MEDIUM, BODY)
             }
             let n = s.activity.len()

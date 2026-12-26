@@ -6,14 +6,14 @@ namespace helm.view
     Archive, ArrowRight, Branch, Chat, Check, CheckCircle, Close, Code, Collapse, Comment, Conversation, Copy, Dash, Doc, Down
     Download, Expand, External, Fail, File, FileText, Flag, Fold, Folder, Free, Gear, Globe, Handover, Image, Left, Lock, Open
     Panel, Pause, Pen, Pencil, Play, Plus, Prompt, Refresh, Remote, Reply, Right, Search, Send, Share, Sort, Sparkle, Star, Stop
-    Thread, Tool, Triangle, Up, Wheel
+    Thread, Tool, Triangle, TriangleDown, Up, Wheel
 }
 
-pub const ALL_GLYPHS: [Glyph; 55] = [
+pub const ALL_GLYPHS: [Glyph; 56] = [
     .Archive, .ArrowRight, .Branch, .Chat, .Check, .CheckCircle, .Close, .Code, .Collapse, .Comment, .Conversation, .Copy, .Dash, .Doc,
     .Down, .Download, .Expand, .External, .Fail, .File, .FileText, .Flag, .Fold, .Folder, .Free, .Gear, .Globe, .Handover,
     .Image, .Left, .Lock, .Open, .Panel, .Pause, .Pen, .Pencil, .Play, .Plus, .Prompt, .Refresh, .Remote, .Reply,
-    .Right, .Search, .Send, .Share, .Sort, .Sparkle, .Star, .Stop, .Thread, .Tool, .Triangle, .Up, .Wheel,
+    .Right, .Search, .Send, .Share, .Sort, .Sparkle, .Star, .Stop, .Thread, .Tool, .Triangle, .TriangleDown, .Up, .Wheel,
 ]
 
 /// Paths on a square `view` points wide: `d` stroked `width` wide, `fill` filled.
@@ -36,7 +36,7 @@ fn icon(g: Glyph) -> Icon {
         .Collapse => Icon { d: "M12.5 6.5H9.5V3.5M9.5 6.5L13 3M3.5 9.5H6.5V12.5M6.5 9.5L3 13" }
         .Comment => Icon { d: BUBBLE }
         .Conversation => Icon { d: "${BUBBLE}M5.5 6H10.5M5.5 8.25H9" }
-        .Copy => Icon { d: "M9.5 3.5V1.5H1.5v9h3M6.5 14.5V5.5h8v9H6.5Z", width: 1.0 }
+        .Copy => Icon { d: "M4.5 4.5V2.5H13.5V11.5H11.5M2.5 4.5H11.5V13.5H2.5V4.5Z", width: 1.0 }
         .Dash => Icon { d: "M4 8H12", width: 0.8 }
         .Doc => Icon { d: "M9.5 2.5H4.5C4.22 2.5 4 2.72 4 3V13C4 13.28 4.22 13.5 4.5 13.5H11.5C11.78 13.5 12 13.28 12 13V5L9.5 2.5ZM9.5 2.5V5H12M6 8.5H10M6 11H10" }
         .Down => Icon { d: "M5 6.5L8 9.5L11 6.5", width: 1.0 }
@@ -57,7 +57,7 @@ fn icon(g: Glyph) -> Icon {
         .Left => Icon { d: "M8.5 5L5.5 8L8.5 11M11.5 5L8.5 8L11.5 11", width: 1.0 }
         .Lock => Icon { d: "${LOCKED}M5.5 7V5.5C5.5 4.12 6.62 3 8 3S10.5 4.12 10.5 5.5V7" }
         .Open => Icon { d: "M9 3H13V7M13 3L7.5 8.5M11.5 9.5V12C11.5 12.55 11.05 13 10.5 13H4C3.45 13 3 12.55 3 12V5.5C3 4.95 3.45 4.5 4 4.5H6.5" }
-        .Panel => Icon { d: "M2 2H18V18H2V2ZM7.86667 2V18", width: 1.0, view: 20.0 }
+        .Panel => Icon { d: "M4 3H12C13.1 3 14 3.9 14 5V11C14 12.1 13.1 13 12 13H4C2.9 13 2 12.1 2 11V5C2 3.9 2.9 3 4 3ZM6 3V13", width: 1.0 }
         .Pause => Icon { d: "M5.75 5V11M10.25 5V11", width: 2.5 }
         .Pen => Icon { d: "M10.5 3.5L12.5 5.5L6 12H4V10L10.5 3.5ZM9 13H12.5" }
         .Pencil => Icon { d: "M10.8 2.7a1.5 1.5 0 0 1 2.1 2.1L5.4 12.3 2.5 13.1l.8-2.9zM9.6 3.9l2.5 2.5" }
@@ -77,6 +77,7 @@ fn icon(g: Glyph) -> Icon {
         .Stop => Icon { fill: "M6 4.5H10A1.5 1.5 0 0 1 11.5 6V10A1.5 1.5 0 0 1 10 11.5H6A1.5 1.5 0 0 1 4.5 10V6A1.5 1.5 0 0 1 6 4.5Z" }
         .Thread => Icon { d: "M8.2 6A2.2 2.2 0 1 1 3.8 6A2.2 2.2 0 1 1 8.2 6M2.5 12.5C2.8 10.6 4.2 9.5 6 9.5C7.8 9.5 9.2 10.6 9.5 12.5M10.5 4.2A2 2 0 0 1 10.5 8M11.5 9.6C12.6 10 13.3 10.9 13.5 12.5" }
         .Tool => Icon { d: "M9.8 3.2A3 3 0 0 0 6 7L2.8 10.2A1.3 1.3 0 0 0 4.6 12L7.8 8.8A3 3 0 0 0 12.6 6.2L10.8 8L9.2 7.6L8.8 6L10.6 4.2A3 3 0 0 0 9.8 3.2Z", width: 1.1 }
+        .TriangleDown => Icon { fill: "M5.37624 6.75194C5.18184 6.41861 5.42224 6 5.80814 6H10.1921C10.578 6 10.8184 6.41861 10.624 6.75194L8.43203 10.5096C8.23909 10.8404 7.76119 10.8404 7.56825 10.5096L5.37624 6.75194Z" }
         .Triangle => Icon { fill: "M6.75 10.62C6.42 10.82 6 10.58 6 10.19V5.81C6 5.42 6.42 5.18 6.75 5.38L10.51 7.57C10.84 7.76 10.84 8.24 10.51 8.43L6.75 10.62Z" }
         .Up => Icon { d: "M11 9.5L8 6.5L5 9.5", width: 1.0 }
         .Wheel => Icon { d: "M12.5 8A4.5 4.5 0 1 1 3.5 8A4.5 4.5 0 1 1 12.5 8M8 1.5V3.5M8 12.5V14.5M1.5 8H3.5M12.5 8H14.5M3.4 3.4L4.8 4.8M11.2 11.2L12.6 12.6M3.4 12.6L4.8 11.2M11.2 4.8L12.6 3.4", fill: "M9.3 8A1.3 1.3 0 1 1 6.7 8A1.3 1.3 0 1 1 9.3 8Z" }
@@ -156,7 +157,7 @@ pub fn working<M>(mut v: ui.View<M>, key: str, size: f32) {
         for j in 0..5u64 {
             let y = (j.to_f32() + 0.5) * step
             let (a, b) = (ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(size, y))
-            let dots = ui.canvas.StrokeStyle { width: step * 0.5, ink: off, dash_period: step, dash_duty: 0.5 }
+            let dots = ui.canvas.StrokeStyle { width: step * 0.5, ink: off, dash_period: step, dash_duty: 0.5, caps: ui.CAP_DASH }
             c.line(a, b, dots)
             c.line(a, b, ui.canvas.StrokeStyle { ink: on, s0: 0.2, s1: 0.6, drift: if stay { .Still } else { .Slide { period_ns: 900_000_000 } }, ..dots })
         }
