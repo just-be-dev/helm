@@ -52,16 +52,22 @@ fn video_player(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, 
     let marks = marks_of(p)
     let poster: Option<helm.images.Shown> = if x.poster is .Some(file) { s.images.of(file) } else { .None }
     v.col("player", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
-        v.stack("video", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => video_frame(mut v, p, x, marks, poster, w, h) }
+        v.stack("video", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v => video_frame(s, mut v, p, x, marks, poster, w, h) }
         video_times(mut v, p, x, marks, w)
         v.row("controls", ui.Box { w: .Fixed(w), align: .Center, gap: 4.0 }) { mut v =>
-            button(mut v, "play", "Play", Button { kind: .Ghost, disabled: true }, .Video(.Cancel))
-            button(mut v, "back", "‹", Button { kind: .Ghost, help: "Previous frame (←)" }, .Video(.Step(-1)))
-            button(mut v, "on", "›", Button { kind: .Ghost, help: "Next frame (→)" }, .Video(.Step(1)))
-            line(mut v, "readout", x.readout(), w - 130.0, CODE_SMALL_MEDIUM, BODY)
+            let quiet = Button { kind: .Ghost }
+            button(mut v, "play", if x.playing() { "Pause" } else { "Play" }, Button { disabled: x.play.is_none(), help: if x.play.is_some() { "Play or pause (space)" } else { "" }, ..quiet.clone() }, .Video(.Toggle))
+            if x.play.is_some() { button(mut v, "speed", helm.video.speed_label(s.artifacts.speed), Button { help: helm.video.SPEED_HELP, ..quiet.clone() }, .Video(.NextSpeed)) }
+            button(mut v, "back", "‹", Button { help: "Previous frame (←)", ..quiet.clone() }, .Video(.Step(-1)))
+            button(mut v, "on", "›", Button { help: "Next frame (→)", ..quiet.clone() }, .Video(.Step(1)))
+            line(mut v, "readout", x.readout(), w - (if x.play.is_some() { 256.0 } else { 130.0 }), CODE_SMALL_MEDIUM, BODY)
+            if x.play is .Some(p) {
+                v.space()
+                if p.sound { button(mut v, "mute", if p.muted { "Unmute" } else { "Mute" }, Button { help: "Mute or unmute (M)", help_side: .AboveEnd, ..quiet.clone() }, .Video(.Mute)) } else { let _ = tag(mut v, "silent", "No audio", 60.0, SMALL, MUTED) }
+            }
         }
         para(mut v, "hint", helm.video.HINT, w, XSMALL, MUTED)
-        para(mut v, "still", helm.video.NO_PLAYER, w, XSMALL, MUTED)
+        if x.play.is_none() { para(mut v, "still", if x.trouble.is_empty() { helm.video.NO_PLAYER } else { "${helm.video.TROUBLE}${x.trouble}" }, w, XSMALL, MUTED) }
     }
     // A field being typed in takes these first.
     if s.markup.on || x.edit.is_some() || p.notes.composer.is_some() || !x.text.is_empty() { return }
@@ -69,12 +75,25 @@ fn video_player(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, 
         v.key(key, ui.Mods {}, .Video(.Step(by)))
         v.key(key, ui.Mods { shift: true }, .Video(.Step(by * 10)))
     }
+    v.key(letter(','), ui.Mods {}, .Video(.Step(-1)))
+    v.key(letter('.'), ui.Mods {}, .Video(.Step(1)))
+    if x.play.is_none() { return }
+    v.key(.Space, ui.Mods {}, .Video(.Toggle))
+    // A key comes as the character typed, with its shift; on some keyboards `<` has none.
+    v.key(letter('m'), ui.Mods {}, .Video(.Mute))
+    v.key(letter('M'), ui.Mods { shift: true }, .Video(.Mute))
+    for shift in [true, false] {
+        v.key(letter('<'), ui.Mods { shift }, .Video(.Speed { up: false }))
+        v.key(letter('>'), ui.Mods { shift }, .Video(.Speed { up: true }))
+    }
 }
 
-fn video_frame(mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, marks: Vec<(helm.protocol.ArtifactComment, helm.protocol.ArtifactVideoMark)>, poster: Option<helm.images.Shown>, w: f32, h: f32) {
+fn video_frame(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, marks: Vec<(helm.protocol.ArtifactComment, helm.protocol.ArtifactVideoMark)>, poster: Option<helm.images.Shown>, w: f32, h: f32) {
     v.rect("action", ui.Box { w: .Fixed(w), h: .Fixed(h) })
     v.stack("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { radius: 6.0, clip_children: true, bg: .Some(ui.Color.from_rgb(NO_FRAME, 1.0)) }) }) { mut v =>
-        if poster is .Some(i) { v.image("poster", ui.Size { w, h }, i.image) }
+        // The poster stands there until the player has a frame.
+        if x.play is .Some(p) && p.live && ui.ExternalSlot.new(helm.mac.SLOT) is .Some(slot) { v.image("live", ui.Size { w, h }, ui.ImageId.external(slot)) }
+        else if poster is .Some(i) { v.image("poster", ui.Size { w, h }, i.image) }
         for (c, m) in marks { if m.range.is_none() && x.on_frame(m) { frame_mark(mut v, "mark-${c.id}", m, .Some(c.id.clone()), p.notes.is_current(c.id), w, h) } }
         if x.mark is .Some(m) && m.range.is_none() && x.on_frame(m) { frame_mark(mut v, "mark-new", m, .None, true, w, h) }
         if x.held is .Frame { x0, y0, x: x1, y: y1 } { let m = x.frame_mark(x0, y0, x1, y1); if m.r#region.is_some() { frame_mark(mut v, "mark-drag", m, .None, true, w, h) } }
@@ -92,7 +111,7 @@ fn video_frame(mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.
     })
     v.describe(0, "Video")
     if x.held is .Nothing { help(mut v, helm.video.FRAME_HELP, .Above) }
-    if x.hover is .Some(t) && x.held is .Nothing { time_card(mut v, x, t, poster, w, h) }
+    if x.hover is .Some(t) && x.held is .Nothing { time_card(mut v, x, t, if x.still(t) is .Some(name) { s.images.of(name) } else { poster }, w, h) }
 }
 
 /// A ring at a point of the frame, or a box. A press goes to its comment.
@@ -182,16 +201,16 @@ fn time_band(mut v: ui.View<helm.Msg>, x: helm.video.Video, from: f64, to: f64, 
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, 0.0, std.f32.max(x.x_of(to, w) - left, 3.0), TIMELINE_H), fill: ink(v, PIN).with_alpha((if current { 0.35 } else { 0.16 }) * (if is_light(v) { 2.0 } else { 1.0 })), radius: 3.0 })
 }
 
-/// Over the pointer on the timeline, at the foot of the frame: the frame there (the poster, for now), the scene and the
-/// time.
-fn time_card(mut v: ui.View<helm.Msg>, x: helm.video.Video, t: f64, poster: Option<helm.images.Shown>, w: f32, h: f32) {
+/// Over the pointer on the timeline, at the foot of the frame: the frame there once it is read (the poster, without a
+/// player), the scene and the time.
+fn time_card(mut v: ui.View<helm.Msg>, x: helm.video.Video, t: f64, shot: Option<helm.images.Shown>, w: f32, h: f32) {
     let pic = std.f32.round(PEEK_W / std.f32.max(x.ratio(), 0.1))
     let (cw, ch) = (PEEK_W + 12.0, pic + 46.0)
     let left = std.f32.clamp(x.x_of(t, w) - cw / 2.0, 0.0, std.f32.max(w - cw, 0.0))
     v.col("card", placed(left, std.f32.max(h - ch, 0.0), cw, ch)) { mut v =>
         v.decorative()
         v.col("inside", ui.Box { w: .Fixed(cw), h: .Fixed(ch), gap: 4.0, pad: ui.Insets.all(6.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, LAYER_2)), border: .Some(ink(v, EDGE_STRONG)), border_w: 1.0 }) }) { mut v =>
-            v.stack("shot", ui.Box { w: .Fixed(PEEK_W), h: .Fixed(pic), style: v.style(ui.Style { radius: 4.0, clip_children: true, bg: .Some(ui.Color.from_rgb(NO_FRAME, 1.0)) }) }) { mut v => if poster is .Some(i) { v.image("poster", ui.Size { w: PEEK_W, h: pic }, i.image) } }
+            v.stack("shot", ui.Box { w: .Fixed(PEEK_W), h: .Fixed(pic), style: v.style(ui.Style { radius: 4.0, clip_children: true, bg: .Some(ui.Color.from_rgb(NO_FRAME, 1.0)) }) }) { mut v => if shot is .Some(i) { v.image("poster", ui.Size { w: PEEK_W, h: pic }, i.image) } }
             line(mut v, "scene", x.scene_title(t) ?? "", PEEK_W, SMALL_MEDIUM, TEXT)
             line(mut v, "time", helm.video.mark.clock(t), PEEK_W, CODE_SMALL, BODY)
         }
@@ -211,7 +230,7 @@ fn video_side(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x:
     }
     if has && x.tab == .Transcript {
         let size = if beside { ui.Box { w: .Fixed(w), h: .Fill, gap: 2.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 8.0 } } } else { ui.Box { w: .Fixed(w), max_h: TRANSCRIPT_H, gap: 2.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 8.0 } } }
-        v.scroll("transcript", size) { mut v => video_transcript(s, mut v, p, x, w) }
+        v.scroll(pane_key(.Transcript), size) { mut v => video_transcript(s, mut v, p, x, w) }
         return
     }
     let none = if has { "Comment below, or mark a point, region or range, or a transcript line." } else { "Comment below, or mark a point, region or range." }
@@ -228,7 +247,13 @@ fn video_notes(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, o
     if earlier.is_empty() && open.is_empty() && !writing { para(mut v, "none", none, w, SMALL_PARA, MUTED); return }
     earlier_cards(s, mut v, p, on, earlier, w)
     note_cards(s, mut v, "open", p, on, open, w)
-    if writing && p.notes.composer is .Some(c) { new_card(s, mut v, c, 0, w) }
+    if writing && p.notes.composer is .Some(c) { if c.submit_waiting { snapshot_note(mut v, c, w) } else { new_card(s, mut v, c, 0, w) } }
+}
+
+/// Under a new comment: whether its frame's snapshot is there.
+fn snapshot_note(mut v: ui.View<helm.Msg>, c: helm.annotate.Composer, w: f32) {
+    let said: str = match c.snapshot { .Pending => if c.submit_waiting { helm.video.SNAPSHOT_WAITS } else { helm.video.SNAPSHOT }, .Ready(_) => helm.video.SNAPSHOT_TAKEN, .None => return }
+    line(mut v, "snapshot", said, w, SMALL, MUTED)
 }
 
 /// What the next comment is about, whether it asks, and its field.

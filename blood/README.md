@@ -2,8 +2,7 @@
 
 Helm's desktop window drawn with Blood UI, on helmd or on made-up data (`--sample`, or `--scene NAME` for one state of it):
 the feed, agents, threads, commands in their terminals, artifacts and reviews with their comments, settings and costs,
-and Annotate UI. `AGENTS.md` says how it is put together, `mise run blood:drift` what is left. Not here yet: playing videos, and
-the menus of images.
+and Annotate UI. `AGENTS.md` says how it is put together, `mise run blood:drift` what is left.
 
 ## Run it on a Mac
 

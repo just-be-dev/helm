@@ -7,7 +7,7 @@
 namespace helm.reader
 
 /// The panes that scroll by themselves.
-@derive(Copy, Eq, Show) pub enum Pane { Artifact, Review, Feedback }
+@derive(Copy, Eq, Show) pub enum Pane { Artifact, Review, Feedback, Transcript }
 
 /// A scroll box as it was last laid out: its size, how far down it is, and how far it goes.
 @derive(Copy, Eq, Show) pub struct Port { pub w: f32 = 0.0, pub h: f32 = 0.0, pub y: f32 = 0.0, pub most: f32 = 0.0 }
@@ -21,6 +21,8 @@ namespace helm.reader
     Card(str)
     Decision(str)
     Field(Field)
+    /// A line of a video's transcript.
+    Line(u64)
     /// A hunk's card, or a line of it.
     Hunk { id: str, line: Option<u64> }
 }
@@ -59,6 +61,8 @@ pub struct Reader {
     pub over: Option<f32> = .None
     /// The video comments that are drawn beside it: their list goes to its end when there are others.
     pub chat: str = ""
+    /// How far down a video's transcript was, as the loop left it: elsewhere, the reader scrolled it.
+    pub transcript: Option<f32> = .None
     areas: Vec<(Field, helm.view.Area)> = []
     /// The views of the diagrams, by their document and block.
     pub zooms: Map<str, helm.diagram.Zoom> = Map.new()
@@ -222,7 +226,7 @@ pub fn put(mut a: helm.App, field: Field, text: str) {
         .FollowUp => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.notes.follow_up) { mut f => f.text = text.clone() } }
         .Proposal => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.notes.proposal_edit) { mut e => e.text = text.clone() } }
         .ProposalNote => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.notes.proposal_edit) { mut e => e.note = text.clone() } }
-        .VideoComment => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.video) { mut v => v.text = text.clone() } }
+        .VideoComment => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.video) { mut v => v.write(text) } }
         .VideoLine => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.video) { mut v => helm.change(mut v.edit) { mut e => e.text = text.clone() } } }
         .Decision => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.decisions.editing) { mut n => n.text = text.clone() } }
         .Find => {}

@@ -56,7 +56,10 @@ pub fn look_back<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
     if w.pending is .Rebuild { .. } | .Relayout { return false }
     let changed = false
     if a.review.is_some() { changed = look_review(mut w, mut a) } else { changed = look_artifact(mut w, mut a) }
+    let list = drawn_as(w, pane_key(.Transcript))
+    if list is .Some(id) && a.reader.transcript is .Some(y) && w.scroll_of(id) != y { helm.video.scrolled(mut a) }
     let went = goals(mut w, mut a)
+    a.reader.transcript = if list is .Some(id) { .Some(w.scroll_of(id)) } else { .None }
     changed || went || pinched
 }
 
@@ -242,6 +245,7 @@ fn goals<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
         let at: Option<ui.Rect> = match g {
             .To { pane: p, y } => { let _ = scroll_to(mut w, p, y); continue }
             .Words { doc, at } => if a.docs.of(doc).drawn(at.start, at.end) is .Some((from, to)) { into_sight(w, mut a, doc, from, to); words_at(w, a, doc, from, to) } else { .None }
+            .Line(i) => { if rect_as(w, "said-$i") is .Some(r) { show_in(mut w, .Transcript, r) }; continue }
             .Card(id) => rect_as(w, card_key(id))
             .Decision(id) => rect_as(w, decision_key(id))
             .Field(f) => rect_as(w, field_key(f))

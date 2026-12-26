@@ -14,12 +14,12 @@ const LEAST: ui.app.Size = ui.app.Size { w: 720.0, h: 480.0 }
 const SNAP_TURNS: u64 = 40
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, ui.desktop.DesktopSys, ui.desktop.Host.Live, helm.crash_log.Stderr, helm.mac.AppKit, objc.Runtime, objc.DarwinAutoreleasePool } {
-        provide { helm.mac.Window.AppKit, helm.mac.System.AppKit } { run() ?? 1 }
+    provide { ui.WindowHost, std.sys.Host, std.tasks.PoolTasks, ui.desktop.DesktopSys, ui.desktop.Host.Live, helm.crash_log.Stderr, helm.mac.AppKit, helm.mac.AVFoundation, helm.mac.AVStills, ui.MacUnsafeHost, objc.Runtime, objc.DarwinAutoreleasePool } {
+        provide { helm.mac.Window.AppKit, helm.mac.System.AppKit, helm.mac.Player.AVFoundation, helm.mac.Frames.AVFoundation } { run() ?? 1 }
     }
 }
 
-fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.crash_log.Stderr, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, helm.crash_log.Stderr, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let args = std.os.args()
     let snap = args.contains("--headless-render")
     let scene = after(args, "--scene") ?? ""
@@ -81,7 +81,7 @@ fn zone() -> i64 needs { std.sys.Process } {
 }
 
 /// Runs the window until it closes. `still`: the clock is the sample's, and pictures are read at once.
-fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images: helm.images.Loader, root: str, move log: helm.crash_log.Log, still: bool, snap: bool) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
+fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images: helm.images.Loader, root: str, move log: helm.crash_log.Log, still: bool, snap: bool) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
     let r = ui.app.Runner.open<helm.visitor.stage.Win, Msg>()
     defer r.close()
     for (face, file) in helm.view.FONTS { r.font(face, "$root/$file", 0) }
@@ -91,6 +91,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
     app.images.store = desk.paths.attachments.clone()
     let (start, size) = (app.now, window_size(after(std.os.args(), "--size") ?? ""))
     let mac = helm.mac.Bridge.new()
+    let screen = helm.mac.Screen {}
     while r.next(mut app, { a, mut sh =>
         let least: Option<ui.app.Size> = if snap { .None } else { .Some(LEAST) }
         sh.window_with(.Main, "Helm", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: size.0, h: size.1 }, min: least } })
@@ -100,6 +101,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
             sh.fd(images.fd(), .Woken)
         }
         helm.view.visitor_windows(a, mut sh)
+        if screen.lively { sh.every("video", std.time.millis(16), .Woken) }
         if !still { sh.every("tick", std.time.millis(a.beat()), .Tick) }
     }, { win, a, mut v => match win { .Main => helm.view.window(a, mut v), .Visitor(id) => helm.view.visitor(a, mut v, id), .Pill => helm.view.visitor_pill(a, mut v) } }, { mut a, move msg, mut cmds =>
         // Blood's host plays a short script of keys at a picture.
@@ -136,6 +138,12 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
         }
         if !snap && helm.view.tend_visitors(mut r, mut app) { r.invalidate_all(); r.wake_now() }
         helm.view.tend(mut r, .Main, mut app)
+        if !still {
+            let now = helm.time.now_ms()
+            let news = screen.turn(mut app, now)
+            let _ = r.with_window(.Main) { mut sh => if screen.show(mut app, mut sh, now) { news = true } }
+            if news { r.invalidate(.Main) }
+        }
         let changed = false
         let _ = r.with_window(.Main) { mut sh =>
             let _ = sh.set_cursor(helm.view.pointer(app))

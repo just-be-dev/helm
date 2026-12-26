@@ -113,6 +113,8 @@
 	"app/src/thread_models.rs": "4235bd73df08c98703692f45ed455c4a1f4f3323",
 	"app/src/ui.rs": "8b2122df8b827a608f6767bd2fb4dfef4d94af35",
 	"app/src/unix_socket.rs": "81c05c115d9876e11dd2cf43be178eadda9c50ec",
+	"app/src/video.rs": "f31c23f188d6a18e4fa8eae54370229fa99c60f4",
+	"app/src/video/tests.rs": "533ae28e9cc7e7068e26976b48ee2aa12276cfe1",
 	"app/src/view/agent.rs": "a6ee27a8a96f572390b531241a59e78bf0d69d52",
 	"app/src/view/dialogs.rs": "0a0c07922534be0a4dde359734a78f176f35b3e1",
 	"app/src/view/dispatch/composer.rs": "77729c47ac2ad79d34d2bf0604f35eca9abcd6d7",

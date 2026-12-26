@@ -37,7 +37,8 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
   `helm.main --scene NAME` shows one of `helm.sample_settings.PAGES`. Their open dropdown is `App.dropdown`
   (`helm.dropdown`), their text areas `App.typing` (`helm.typing`).
 - `mac/`: `namespace helm.mac`, what the Mac does that Blood's window doesn't: menu bar items, drops, pinches, system
-  questions, banners. `mac/bridge.blood` turns them into messages after each turn. Tests use the `Quiet` layers. `helm.mac.tryout.main` is a window for trying it by hand on a Mac.
+  questions, banners, playing videos. `mac/bridge.blood` turns them into messages after each turn; `mac/player.blood`
+  hands the player what `helm.video` wants and takes its frames as textures. Tests use the `Quiet` layers. `helm.mac.tryout.main` is a window for trying it by hand on a Mac.
 
 ## Porting
 

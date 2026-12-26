@@ -1,0 +1,65 @@
+/// What a video's times, frames, scenes and transcript come to, without a window or a player.
+namespace helm.video_tests
+
+fn video() -> helm.video.Video { helm.video.Video { duration: 10.0 } }
+fn scene(id: str, name: str, start: f64, end: f64) -> helm.protocol.VideoScene { helm.protocol.VideoScene { id: id.clone(), name: name.clone(), start, end } }
+
+test "frames, steps, and marks that stay inside the video and its frame" {
+    let v = video()
+    v.scenes = [scene("intro", "", 0.0, 2.0)]
+    v.step(3)
+    assert v.frame_at(v.at) == 3 && v.frame_at(177.71) == 5331 && v.frame_at(47.93) == 1437
+    v.step(-10)
+    assert v.at == 0.0
+    v.seek(1.0)
+    let p = v.frame_mark(0.25, 1.5, 0.25, 1.5)
+    assert (p.t, p.frame) == (1.0, 30.0) && p.scene == .Some("intro") && p.point is .Some(at) && (at.x, at.y) == (0.25, 1.0)
+    assert v.frame_mark(0.75, 0.5, 1.5, 0.75).r#region is .Some(r) && (r.x, r.y, r.w, r.h) == (0.75, 0.5, 0.25, 0.25)
+    let g = v.range_mark(4.0, 2.5)
+    assert g.t == 2.5 && g.scene.is_none() && g.range is .Some(r) && (r.start, r.end) == (2.5, 4.0)
+    // A mark is on its frame, a range while it runs.
+    v.at = 1.0
+    for (at, on) in [(1.0f64, true), (1.0 + 1.0 / 30.0, false), (0.95, false)] { v.at = at; assert v.on_frame(p) == on }
+    for (at, on) in [(3.0f64, true), (5.0, false), (2.49, true), (2.4, false)] { v.at = at; assert v.on_frame(g) == on }
+}
+
+test "scenes on the timeline and under the pointer" {
+    let v = video()
+    v.scenes = [scene("intro", "Intro", 0.0, 2.0), scene("sec", "Security boundaries", 2.0, 6.0), scene("bad", "Backwards", 8.0, 7.0), scene("late", "", 9.0, 40.0)]
+    // Backwards ones make none, and the last is cut at the end.
+    assert [(i, std.f32.round(x0), std.f32.round(x1)) for (i, x0, x1) in v.scene_spans(200.0)] == [(0u64, 0.0f32, 40.0f32), (1, 40.0, 120.0), (3, 180.0, 200.0)]
+    assert v.scene_spans(0.0).is_empty()
+    // A boundary belongs to the scene that starts there; without a name a scene has its id.
+    assert v.scene_at(0.0) == .Some(0) && v.scene_at(2.0) == .Some(1) && v.scene_at(6.5).is_none()
+    assert v.scene_title(3.0) == .Some("2 · Security boundaries") && v.scene_title(9.5) == .Some("4 · late") && v.scene_title(6.5).is_none()
+    v.duration = 0.0
+    assert v.scene_spans(200.0).is_empty()
+}
+
+test "speeds" {
+    let (speed, order): (f64, Vec<str>) = (1.0, [])
+    for _i in 0..5 { speed = helm.video.next_speed(speed); order.push(helm.video.speed_label(speed)) }
+    assert order == ["1.25×", "1.5×", "2×", "0.75×", "1×"] && helm.video.next_speed(1.1) == 1.0
+    for (now, up, to) in [(1.0f64, true, 1.25f64), (1.0, false, 0.75), (2.0, true, 2.0), (0.5, false, 0.5), (1.5, false, 1.25)] { assert helm.video.step_speed(now, up) == to }
+}
+
+test "the frame rate is helmd's, else the file's when it is one" {
+    let v = video()
+    v.play = .Some(helm.video.Play {})
+    // One tick of a 15360 clock is not a frame.
+    assert !v.learn(helm.mac.About { ready: true, fps: .Some(15360.0) }) && v.fps == 30.0
+    assert v.learn(helm.mac.About { ready: true, fps: .Some(25.0), size: .Some((720.0, 1280.0)), duration: .Some(9.5), sound: false })
+    assert v.fps == 25.0 && (v.w, v.h) == (720, 1280) && v.duration == 9.5 && v.play is .Some(p) && !p.sound
+    v.fps_known = true
+    assert !v.learn(helm.mac.About { ready: true, fps: .Some(50.0), sound: false }) && v.fps == 25.0
+}
+
+test "the line said: the voice before the text on screen, and none between lines" {
+    let info = helm.sample_video.teaser(helm.protocol.Artifact { versions: [helm.protocol.ArtifactVersion {}] }, true).versions[0].video ?? helm.protocol.ArtifactVideoInfo {}
+    let v = helm.video.Video { lines: info.transcript.clone(), scenes: info.scenes.clone() }
+    for (t, line) in [(1.0f64, Option<u64>.Some(0)), (2.85, .Some(1)), (3.0, .None), (4.0, .Some(2))] { assert v.line_at(t) == line }
+    assert v.line_mark(3, "x", .Some("y")) is .Some(m) && helm.video.mark.label(m, 30.0) == "0:05.60–0:07.30 · line 4 · logo-reveal · edit"
+    // Without a transcript the comments are all there is.
+    let got = helm.protocol.ArtifactGetResult { path: "/d/v1.mp4", version: helm.protocol.ArtifactVersion { video: .Some(info.clone()) } }
+    assert helm.video.Video.of(got).tab == .Transcript && helm.video.Video.of(helm.protocol.ArtifactGetResult { path: "/d/v1.mp4" }).tab == .Comments
+}

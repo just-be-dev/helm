@@ -74,6 +74,134 @@ test "a line of the transcript is gone to, commented on, and given new words" {
         assert video(r).edit is .Some(e) && e.draft.is_some() && e.text.ends_with("Ready?")
         r.press("cancel")
         assert video(r).edit.is_none()
+        // Without words it takes the line out, in the same draft.
+        let n = notes(r).comments.len()
+        r.press("said-3")
+        r.press("edit")
+        helm.reader.put(mut r.app.a, .VideoLine, "")
+        r.w.invalidate()
+        r.draw()
+        r.press("queue")
+        assert notes(r).comments.len() == n && helm.video.line_notes(notes(r), 3, 2).0 is .Some(c) && c.video is .Some(m) && m.transcript is .Some(t) && t.edit == .Some("")
+    }
+}
+
+/// What was asked of helmd since the last time: each comment saved.
+fn saved(mut r: helm.view.rig.Rig) -> Vec<str> { [c.request.params.clone() for c in std.mem.take(mut r.app.a.calls) if c.request.method == "artifact.saveComment"] }
+
+fn key(c: u8) -> ui.KeyIn { .Char { ch: c.to_u32() } }
+
+/// The video has a player, as far as the panel knows.
+fn with_player(mut r: helm.view.rig.Rig) {
+    helm.change(mut r.app.a.artifacts.panel) { mut p => helm.change(mut p.video) { mut v => v.play = .Some(helm.video.Play {}) } }
+    r.w.invalidate()
+    r.draw()
+}
+
+test "Return adds what is typed as a comment on the moment, or as a question with Ask, or on the whole video" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("video-transcript-comments")?
+        let area = helm.view.field_key(.VideoComment)
+        let _ = saved(mut r)
+        r.press(area)
+        r.send(.Commit { text: "logo is late" })
+        r.key(.Enter, ui.Mods { cmd: true })
+        let asked = saved(mut r)
+        assert asked.len() == 1 && asked[0].contains(r#""text":"logo is late","kind":"comment""#) && asked[0].contains(r#""video":{"t":4.0,"frame":120.0,"scene":"logo-reveal"}"#)
+        // The right half of "Comment | Ask".
+        let at = r.at("kind")
+        r.click(at.x + at.w * 0.75, at.y + at.h / 2.0)
+        assert video(r).ask == .Some(true)
+        r.press(area)
+        r.send(.Commit { text: "why this font" })
+        r.key(.Enter, ui.Mods { cmd: true })
+        assert saved(mut r)[0].contains(r#""text":"why this font","kind":"question""#)
+        r.press("clear")
+        r.press(area)
+        r.send(.Commit { text: "good pace" })
+        r.key(.Enter, ui.Mods { cmd: true })
+        let whole = saved(mut r)
+        assert whole[0].contains("good pace") && !whole[0].contains("\"video\"")
+    }
+}
+
+test "the keys play, step, mute and change the speed, also with a comment's card pressed; a field takes them first" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("video-full")?
+        helm.reader.put(mut r.app.a, .VideoComment, "")
+        with_player(mut r)
+        // By its first line: its words would edit it.
+        let card = r.at(helm.view.card_key("v3"))
+        r.click(card.x + 40.0, card.y + 14.0)
+        assert video(r).at == 8.0
+        r.key(.Space, ui.Mods {})
+        assert video(r).playing() && notes(r).composer.is_none()
+        r.key(.Space, ui.Mods {})
+        assert !video(r).playing()
+        r.key(key('m'), ui.Mods {})
+        assert video(r).play is .Some(p) && p.muted
+        r.key(key('M'), ui.Mods { shift: true })
+        assert video(r).play is .Some(p) && !p.muted
+        r.key(key('>'), ui.Mods { shift: true })
+        assert r.app.a.artifacts.speed == 1.25
+        r.key(key('<'), ui.Mods { shift: true })
+        r.press("speed")
+        assert r.app.a.artifacts.speed == 1.25
+        r.key(key('.'), ui.Mods {})
+        r.key(.Right, ui.Mods { shift: true })
+        r.key(key(','), ui.Mods {})
+        assert video(r).frame_at(video(r).at) == 250
+        r.press("play")
+        r.press("mute")
+        assert video(r).play is .Some(p) && p.on && p.muted
+        r.press("play")
+        r.press(helm.view.field_key(.VideoComment))
+        r.send(.Commit { text: "a" })
+        r.key(.Space, ui.Mods {})
+        r.send(.Commit { text: "." })
+        assert !video(r).playing() && video(r).text == "a ." && video(r).frame_at(video(r).at) == 250
+    }
+}
+
+test "comments read oldest first over the field, and a line's words wait for one being written" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("video-full")?
+        helm.change(mut r.app.a.artifacts.panel) { mut p => {
+            p.notes.comments = []
+            // Written in another order than their times in the video.
+            for (id, at, t) in [("c", "2026-11-24T17:53:00Z", 1.0f64), ("a", "2026-11-24T17:51:00Z", 9.0), ("b", "2026-11-24T17:52:00Z", 1.0)] {
+                p.notes.comments.push(helm.protocol.ArtifactComment { id: id.clone(), version: 2, text: id.clone(), created_at: at.clone(), video: .Some(helm.protocol.ArtifactVideoMark { t }) })
+            }
+        } }
+        r.w.invalidate()
+        r.draw()
+        let y = [r.at(helm.view.card_key("a")).y, r.at(helm.view.card_key("b")).y, r.at(helm.view.card_key("c")).y, r.at("next").y]
+        assert 0.0 < y[0] && y[0] < y[1] && y[1] < y[2] && y[2] < y[3]
+        let t = helm.view.rig.open("video-transcript-full")?
+        for (line, words) in [(4u64, "half written"), (3, "")] { t.press("said-$line"); t.press("comment"); if !words.is_empty() { t.send(.Commit { text: words.clone() }) } }
+        assert notes(t).composer is .Some(c) && c.text == "half written" && c.video is .Some(m) && m.transcript is .Some(x) && x.segment == 4 && notes(t).error.is_some()
+        // A mark on the frame shows in the comments.
+        drag(mut t, "frame", 0.5, 0.5, 0.5, 0.5)
+        assert video(t).tab == .Comments
+    }
+}
+
+test "the transcript is beside a wide window's video, under a narrow one's, and the player stays in view" {
+    provide { std.sys.Host } {
+        for (page, w, h) in [("video-transcript-full", 1400.0f32, 860.0f32), ("video-transcript-full", 760.0, 1100.0), ("video-transcript", 1180.0, 1000.0)] {
+            let r = helm.view.rig.open(page)?
+            r.send(.Resize { width: w, height: h })
+            let (frame, hint, list) = (r.at("frame"), r.at("hint"), r.at(helm.view.pane_key(.Transcript)))
+            assert frame.w > 0.0 && hint.bottom() <= h + 1.0 && r.at("said-0").h > 0.0 && r.at("scene-0").h > 0.0
+            if w == 1400.0 { assert list.x >= frame.right() && list.y < frame.bottom() } else { assert list.y >= hint.bottom() && list.h <= 341.0 }
+        }
+        let r = helm.view.rig.open("video-full")?
+        assert r.at("show").h == 0.0 && r.at(helm.view.pane_key(.Transcript)).h == 0.0
+        // New words for a line have no empty note under them.
+        let q = helm.view.rig.open("video-transcript-drafts")?
+        let .Some(edit) = notes(q).comments.find { c => helm.video.mark.is_line_edit(c) } else { assert false; return }
+        let .Some(on) = (q.app.a.artifacts.panel.clone() ?? helm.artifacts.Panel {}).on() else { assert false; return }
+        assert q.at(helm.view.card_key(edit.id)).h > 0.0 && helm.annotate.say.card(notes(q), on, edit, 0.0, 0, true).text.is_empty()
     }
 }
 

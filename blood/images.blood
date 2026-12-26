@@ -25,7 +25,8 @@ pub enum State {
 }
 
 /// Something to load.
-pub enum Order { File(str), Bytes { name: str, bytes: Vec<u8> } }
+/// `Still`: a frame of a video, by the name `helm.video` gave it.
+pub enum Order { File(str), Still(str), Bytes { name: str, bytes: Vec<u8> } }
 
 pub struct Images {
     all: Map<str, State> = Map.new()
@@ -94,7 +95,15 @@ pub fn Images.want(mut i: Images, path: str) {
     i.used.push(path.clone())
     if i.all.contains(path) { return }
     i.all.insert(path.clone(), .Loading)
-    i.orders.push(.File(path.clone()))
+    i.orders.push(if helm.video.is_still(path) { .Still(path.clone()) } else { .File(path.clone()) })
+}
+
+/// Whether `name` can be asked for now: frames of videos are read one after another, so that those the pointer only
+/// passed are never read.
+fn Images.ready_for(i: Images, name: str) -> bool {
+    if i.all.contains(name) { return true }
+    for (n, s) in i.all.entries() { if s is .Loading && helm.video.is_still(n) { return false } }
+    true
 }
 
 /// Shows an image the app has the bytes of, under a name of its own.
@@ -173,19 +182,20 @@ pub fn Loader.order(l: Loader, move o: Order) { let _ = l.orders.try_send(move o
 pub fn Loader.next(l: Loader) -> Option<Done> needs { std.sys.Net } { l.done.next() }
 
 /// Loads what is ordered, until the scope it runs in is cancelled.
-pub fn Loader.run(l: Loader) needs { std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
+pub fn Loader.run(l: Loader) needs { std.sys.Net, std.sys.Fs, std.tasks.Tasks, helm.mac.Frames } {
     while !std.tasks.scope_cancelled() {
         if l.orders.recv_timeout(std.time.millis(250).ns.to_u64()) is .Ok(o) { l.done.put(load(move o)) }
     }
 }
 
 /// Reads and decodes one.
-pub fn load(move o: Order) -> Done needs { std.sys.Fs } {
+pub fn load(move o: Order) -> Done needs { std.sys.Fs, helm.mac.Frames } {
     match move o {
         .File(name) => {
             let (path, zoom) = zoomed(name)
             Done { got: helm.image_load.file(path, zoom), name }
         }
+        .Still(name) => Done { got: helm.video.read_still(name), name }
         .Bytes { name, bytes } => Done { got: helm.image_load.bytes(bytes), name }
     }
 }
@@ -207,7 +217,10 @@ pub fn wanted(a: helm.App) -> Vec<str> {
             out.push(p.path())
             if p.kind == "svg" && a.reader.zooms.lookup(helm.reader.SVG) is .Some(z) { out.push(sharp(p.path(), z.scale)) }
         }
-        .Video => if p.video is .Some(v) && v.poster is .Some(file) { out.push(file.clone()) }
+        .Video => if p.video is .Some(v) {
+            if v.poster is .Some(file) { out.push(file.clone()) }
+            if v.hover is .Some(t) && v.still(t) is .Some(name) && a.images.ready_for(name) { out.push(name) }
+        }
         .Page(.Ready(png)) => out.push(png.clone())
         .Document(_) => for file in p.images.files.values_view() { out.push(file.clone()) }
         _ => {}

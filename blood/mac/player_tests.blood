@@ -1,0 +1,261 @@
+/// A video played by a player that a test directs: what it is told, and what the panel makes of what it says.
+namespace helm.mac.player_tests
+
+struct Script { said: Vec<str> = [], about: helm.mac.About = helm.mac.About { ready: true, duration: .Some(12.0) } }
+
+/// The test's side of [Player.Scripted].
+service Stage {
+    /// What the player was told since the last time.
+    fn told() -> str
+    fn becomes(move about: helm.mac.About)
+}
+
+layer Player.Scripted: helm.mac.Player, helm.mac.Frames, Stage {
+    let script: std.sync.Shared<std.sync.Mutex<Script>> = std.sync.Shared.new_mutex<Script>(Script {})
+
+    fn told() -> str { std.sync.Shared.with_mutex<Script, str>(script, |mut s: Script| std.text.join(std.mem.take(mut s.said), ", ")) }
+    fn becomes(move about: helm.mac.About) { std.sync.Shared.with_mutex<Script, ()>(script, |mut s: Script| { s.about = about.clone() }) }
+
+    fn open(path: str) -> bool { std.sync.Shared.with_mutex<Script, bool>(script, |mut s: Script| { s.said.push("open $path"); true }) }
+    fn close() { std.sync.Shared.with_mutex<Script, ()>(script, |mut s: Script| { s.said.push("close") }) }
+    fn rate(rate: f64) { std.sync.Shared.with_mutex<Script, ()>(script, |mut s: Script| { s.said.push("rate ${helm.video.speed_label(rate)}"); s.about.playing = rate > 0.0 }) }
+    fn mute(on: bool) { std.sync.Shared.with_mutex<Script, ()>(script, |mut s: Script| { s.said.push(if on { "mute" } else { "unmute" }) }) }
+    fn seek(seconds: f64, exact: bool) { std.sync.Shared.with_mutex<Script, ()>(script, |mut s: Script| { s.said.push("${if exact { "seek" } else { "near" }} ${helm.text.fixed(seconds, 3)}") }) }
+    fn about() -> helm.mac.About { std.sync.Shared.with_mutex<Script, helm.mac.About>(script, |mut s: Script| s.about.clone()) }
+    fn show(mut sh: ui.Window, slot: ui.ExternalSlot) -> Option<f64> { .None }
+    fn frame(path: str, seconds: f64, side: u32) -> Option<Vec<u8>> {
+        std.sync.Shared.with_mutex<Script, ()>(script, |mut s: Script| { s.said.push("frame ${helm.text.fixed(seconds, 3)} of $path, $side") })
+        (try image.png_encode(image.Image { w: 100, h: 60, pixels: Vec.filled<u8>(100 * 60 * 4, 9) })).ok()
+    }
+}
+
+fn video(a: helm.App) -> helm.video.Video { (a.artifacts.panel.clone() ?? helm.artifacts.Panel {}).video ?? helm.video.Video {} }
+fn notes(a: helm.App) -> helm.annotate.Notes { (a.artifacts.panel.clone() ?? helm.artifacts.Panel {}).notes }
+fn does(mut a: helm.App, move m: helm.video.Msg) { helm.update(mut a, .Video(m), a.now) }
+
+fn sample(page: str) -> helm.App needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let a = helm.sample.base(helm.fixtures.path("blood/sample"))?
+    helm.sample_docs.show(mut a, helm.fixtures.text("blood/sample/docs.json")?, page)?
+    a
+}
+
+/// The sample's video, open in a window whose player just got it; its comments are gone.
+fn begin(page: str) -> (helm.App, helm.mac.Screen) needs { helm.mac.Player, Stage, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let (a, s) = (sample(page)?, helm.mac.Screen {})
+    helm.change(mut a.artifacts.panel) { mut p => { p.notes = helm.annotate.Notes { loaded: true }; helm.change(mut p.video) { mut v => { v.write(""); v.mark = .None } } } }
+    a.calls = []
+    a.effects = []
+    let _ = s.turn(mut a, 0)
+    (a, s)
+}
+
+test "the player gets the panel's video, plays it with sound, and lets go of it" {
+    provide { std.sys.Host, Player.Scripted } {
+        let (a, s) = begin("video")?
+        assert Stage.told() == "open ${video(a).path}, seek 4.017"
+        assert video(a).play is .Some(p) && !p.on && !p.muted && !p.live
+        // Its frame is on its way: the loop looks for it, then rests.
+        assert s.lively
+        s.shown(mut a, 4.0, 10)
+        let _ = s.turn(mut a, 10)
+        assert !s.lively && video(a).play is .Some(p) && p.live
+        for (msg, told) in [(helm.video.Msg.Toggle, "rate 1×"), (.Mute, "mute"), (.Mute, "unmute"), (.NextSpeed, "rate 1.25×"), (.Speed { up: true }, "rate 1.5×"), (.Toggle, "rate 0×"), (.Speed { up: false }, ""), (.Toggle, "rate 1.25×")] {
+            does(mut a, msg.clone())
+            let _ = s.turn(mut a, 20)
+            assert Stage.told() == told
+        }
+        assert s.lively
+        // Nothing plays behind a review.
+        a.review = .Some(helm.review.Review { thread_id: "t" })
+        let _ = s.turn(mut a, 30)
+        assert Stage.told() == "rate 0×" && !video(a).playing()
+        a.review = .None
+        // The next version is another file; the speed stays.
+        helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.got) { mut g => g.path = "/d/v3.mp4" } }
+        helm.video.look(mut a)
+        does(mut a, .Toggle)
+        let _ = s.turn(mut a, 40)
+        assert Stage.told() == "close, open /d/v3.mp4, seek 0.017"
+        does(mut a, .Toggle)
+        let _ = s.turn(mut a, 50)
+        assert Stage.told() == "rate 1.25×"
+        a.artifacts.panel = .None
+        let _ = s.turn(mut a, 60)
+        assert Stage.told() == "close" && !s.lively
+        let _ = s.turn(mut a, 70)
+        assert Stage.told() == ""
+    }
+}
+
+test "the time shown follows the frames while it plays, and a seek until it plays again" {
+    provide { std.sys.Host, Player.Scripted } {
+        let (a, s) = begin("video")?
+        let _ = Stage.told()
+        // A late frame of before a seek changes nothing.
+        s.shown(mut a, 0.0, 0)
+        assert video(a).at == 4.0
+        does(mut a, .Toggle)
+        let _ = s.turn(mut a, 0)
+        // The file's clock is a little off a frame's time.
+        s.shown(mut a, 4.4997, 0)
+        assert video(a).at == 4.5 && video(a).readout().contains("frame 135")
+        // Pausing, the frame it stops at still counts.
+        does(mut a, .Toggle)
+        let _ = s.turn(mut a, 0)
+        s.shown(mut a, 4.533333, 0)
+        assert video(a).frame_at(video(a).at) == 136
+        does(mut a, .Step(-1))
+        assert video(a).frame_at(video(a).at) == 135
+        let _ = s.turn(mut a, 0)
+        assert Stage.told() == "rate 1×, rate 0×, seek 4.517"
+        // Scrubbing goes near, letting go to the very frame.
+        for m in [helm.video.Msg.Down { t: 6.0, range: false }, .To(7.0), .Drop] { does(mut a, m.clone()); let _ = s.turn(mut a, 0) }
+        assert Stage.told() == "near 6.017, near 7.017, seek 7.017"
+    }
+}
+
+test "it stops at the end, and plays again from the start" {
+    provide { std.sys.Host, Player.Scripted } {
+        let (a, s) = begin("video")?
+        does(mut a, .Down { t: 12.0, range: false })
+        does(mut a, .Drop)
+        let _ = s.turn(mut a, 0)
+        // Past the last frame there is none to seek to.
+        assert Stage.told().ends_with("seek 11.983")
+        does(mut a, .Toggle)
+        let _ = s.turn(mut a, 0)
+        assert video(a).at == 0.0 && Stage.told() == "seek 0.017, rate 1×"
+        s.shown(mut a, 11.966667, 0)
+        Stage.becomes(helm.mac.About { ready: true })
+        assert s.turn(mut a, 0) && !video(a).playing()
+        does(mut a, .Toggle)
+        let _ = s.turn(mut a, 0)
+        assert Stage.told() == "seek 0.017, rate 1×"
+    }
+}
+
+test "a file that is slow to open is waited for, one that can't be played says why" {
+    provide { std.sys.Host, Player.Scripted } {
+        Stage.becomes(helm.mac.About {})
+        let (a, s) = begin("video")?
+        does(mut a, .Toggle)
+        let _ = s.turn(mut a, 4999)
+        assert s.lively && !Stage.told().contains("rate")
+        let _ = s.turn(mut a, 5000)
+        assert !s.lively
+        Stage.becomes(helm.mac.About { failed: .Some("The file is damaged.") })
+        assert s.turn(mut a, 6000) && Stage.told() == "close"
+        assert video(a).play.is_none() && video(a).trouble == "The file is damaged."
+        // It isn't tried over and over.
+        assert !s.turn(mut a, 7000) && Stage.told() == "" && !s.lively
+    }
+}
+
+test "a press on a playing video only pauses it, and so does typing a comment, which keeps its time" {
+    provide { std.sys.Host, Player.Scripted } {
+        let (a, s) = begin("video")?
+        does(mut a, .Toggle)
+        for m in [helm.video.Msg.Press { x: 0.5, y: 0.5 }, .Drag { x: 0.9, y: 0.9 }, .Drop] { does(mut a, m.clone()) }
+        assert !video(a).playing() && video(a).mark.is_none()
+        does(mut a, .Toggle)
+        helm.reader.put(mut a, .VideoComment, "l")
+        assert !video(a).playing()
+        does(mut a, .Toggle)
+        let _ = s.turn(mut a, 0)
+        s.shown(mut a, 6.0, 0)
+        assert video(a).at == 6.0 && video(a).target() is .Some(m) && m.t == 4.0
+        does(mut a, .Whole(true))
+        does(mut a, .Whole(false))
+        assert video(a).target() is .Some(m) && m.t == 6.0
+    }
+}
+
+test "a comment waits for the exact frame it is about, with its mark drawn on" {
+    provide { std.sys.Host, Player.Scripted } {
+        let (a, _s) = begin("video")?
+        for m in [helm.video.Msg.Press { x: 0.2, y: 0.2 }, .Drag { x: 0.7, y: 0.7 }, .Drop] { does(mut a, m.clone()) }
+        helm.reader.put(mut a, .VideoComment, "Crop this")
+        does(mut a, .Add)
+        assert notes(a).comments.is_empty() && a.calls.is_empty() && notes(a).composer is .Some(c) && c.submit_waiting
+        let .Snapshot { path, at, mark } = a.effects[0].clone() else { assert false; return }
+        let _ = Stage.told()
+        let png = helm.video.snapshot(path, at, mark)
+        assert Stage.told() == "frame 4.017 of $path, 1280"
+        // Another comment's frame is not this one's.
+        does(mut a, .Snapped { mark: helm.protocol.ArtifactVideoMark { t: 9.0, ..mark.clone() }, png: png.clone() })
+        assert notes(a).comments.is_empty()
+        does(mut a, .Snapped { mark: mark.clone(), png: png.clone() })
+        assert notes(a).comments[0].text == "Crop this" && notes(a).composer.is_none()
+        assert a.calls.len() == 1 && a.calls[0].request.params.contains("\"snapshot\":{\"mimeType\":\"image/png\"") && a.calls[0].request.params.contains("\"name\":\"frame-120.png\"")
+        let .Ok(p) = helm.image_load.bytes(png ?? []) else { assert false; return }
+        assert p.pixels.pixels[(12 * 100 + 20) * 4] == 255 && p.pixels.pixels[(25 * 100 + 45) * 4] == 9
+        // One that can't be read goes without.
+        helm.reader.put(mut a, .VideoComment, "And this")
+        does(mut a, .Add)
+        let .Snapshot { mark: other, .. } = a.effects[1].clone() else { assert false; return }
+        does(mut a, .Snapped { mark: other.clone(), png: .None })
+        assert notes(a).comments.len() == 2 && !a.calls[1].request.params.contains("snapshot")
+    }
+}
+
+test "the frame under the pointer on the timeline is read once, one at a time" {
+    provide { std.sys.Host, Player.Scripted } {
+        let (a, _s) = begin("video")?
+        let (v, _) = (video(a), a.images.take_orders())
+        // One stands for two seconds.
+        assert v.still_time(0.0) == 1.0 && v.still_time(1.99) == 1.0 && v.still_time(2.0) == 3.0 && v.still_time(99.0) < 12.0
+        assert v.still(0.5) == v.still(1.5) && v.still(0.5) != v.still(2.5)
+        for t in [0.5f64, 1.5, 5.0, 9.0] { does(mut a, .Hover(.Some(t))) }
+        let orders = a.images.take_orders()
+        let .Some(name) = v.still(0.5) else { assert false; return }
+        assert orders.len() == 1 && orders[0] is .Still(x) && x == name
+        let _ = Stage.told()
+        let done = helm.images.load(.Still(name.clone()))
+        assert Stage.told() == "frame 1.000 of ${v.path}, 320" && done.got is .Ok(_)
+        a.images.came(name, move done.got, ui.ImageId.none())
+        // Those passed meanwhile are left out.
+        helm.images.look(mut a)
+        let next = a.images.take_orders()
+        assert next.len() == 1 && next[0] is .Still(x) && x == (v.still(9.0) ?? "")
+        does(mut a, .Hover(.Some(1.0)))
+        assert a.images.take_orders().is_empty()
+    }
+}
+
+test "the transcript follows what is said, but not a reader who scrolled it" {
+    provide { std.sys.Host, Player.Scripted } {
+        let (a, s) = begin("video-transcript-full")?
+        does(mut a, .Tab(.Transcript))
+        does(mut a, .Down { t: 0.0, range: false })
+        does(mut a, .Drop)
+        a.reader.go = []
+        s.shown(mut a, 1.0, 10_000)
+        assert a.reader.go.is_empty()
+        does(mut a, .Toggle)
+        for (t, now, went) in [(1.0f64, 10_000i64, 0u64), (2.0, 11_000, 0), (4.0, 13_000, 2)] {
+            s.shown(mut a, t, now)
+            assert a.reader.go == (if t == 2.0 { [] } else { [helm.reader.Goal.Line(went)] })
+            a.reader.go = []
+        }
+        a.now = 14_000
+        helm.video.scrolled(mut a)
+        s.shown(mut a, 6.0, 17_999)
+        assert a.reader.go.is_empty()
+        s.shown(mut a, 6.1, 18_000)
+        assert a.reader.go == [.Line(3)]
+    }
+}
+
+test "without a player the poster stands, and off the Mac AVFoundation reads no frame" {
+    provide { std.sys.Host, helm.mac.Player.Nothing } {
+        let (a, s) = (sample("video")?, helm.mac.Screen {})
+        assert !s.turn(mut a, 0) && !s.lively && video(a).play.is_none() && video(a).still(1.0).is_none()
+    }
+    if std.os.macos() { return }
+    provide { helm.mac.AVStills, helm.mac.Frames.AVFoundation } { assert helm.mac.Frames.frame("/tmp/v.mp4", 1.0, 320).is_none() }
+}
+
+test "seconds and AVFoundation's times" {
+    for t in [0.0f64, 4.016667, 177.71] { assert helm.mac.CmTime.of(t).seconds() is .Some(s) && std.f64.abs(s - t) < 0.0001 }
+    assert helm.mac.CmTime.of(-1.0).seconds() == .Some(0.0) && helm.mac.ANY.seconds().is_none()
+}

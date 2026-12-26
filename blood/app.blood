@@ -352,6 +352,8 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     Share { file: str, at: helm.view.Popup }
     /// Asks git about commit hashes: `Msg.Commits`.
     LookUp(helm.commits.Lookup)
+    /// Reads the frame of a new comment on a video: `video.Msg.Snapped`.
+    Snapshot { path: str, at: f64, mark: helm.protocol.ArtifactVideoMark }
     /// Starts a command helmd recorded, here or in the user's terminal: `command.Msg.Started`.
     Start(helm.command.Start)
     /// Runs a notice's command in a terminal here: `Msg.Terminal` tells the rest.

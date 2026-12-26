@@ -136,6 +136,8 @@ pub struct Artifacts {
     /// The panel's document was asked for in the whole window, and its place there (`helm.fullscreen`).
     pub full: bool = false
     pub place: helm.fullscreen.Place = helm.fullscreen.Place {}
+    /// What videos play at, until the app quits.
+    pub speed: f64 = 1.0
     /// Per agent: `output.list`, newest first.
     pub outputs: Map<str, Vec<helm.protocol.OutputFile>> = Map.new()
     /// Agents whose pane lists every output file, and threads whose "Files" row in the inspector is open.

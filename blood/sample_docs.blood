@@ -23,7 +23,7 @@ namespace helm.sample_docs
 fn Samples.doc(s: Samples, id: str) -> str { s.docs.lookup(id) ?? "" }
 
 /// Every page there is.
-pub const PAGES: [str; 102] = [
+pub const PAGES: [str; 103] = [
     "artifact", "saved", "link-missing", "comments", "full", "general", "edit", "question", "accepted", "decisions", "decision-ask", "decision-list", "cancelled"
     "find", "find-full", "tables", "nodes", "diagram", "diagram-full", "wide", "alone", "images", "image", "zoom", "image-comments", "image-full", "page", "cards", "services", "callstack"
     "review", "review-callstack", "review-services", "review-refs", "review-gallery", "review-group", "review-diagram", "review-diagram-group", "review-mermaid-diff", "review-mermaid-diff-group"
@@ -33,7 +33,7 @@ pub const PAGES: [str; 102] = [
     "plan-cancelled", "full-accepted", "note-scrolled", "find-margin", "image-comments-full", "image-general", "diagram-general", "full-path-copied", "zoom-full", "diagram-zoom"
     "diagram-zoom-full", "diagram-wide", "diagram-wide-full", "diagram-alone", "html", "page-cards", "tables-full", "full-find", "delivered"
     "video-full-wide", "video-full-tall", "video-transcript-tall", "video-transcript-comments-short"
-    "video", "video-full", "video-hover", "video-chat", "video-full-notes"
+    "video", "video-full", "video-hover", "video-chat", "video-full-notes", "video-playing"
     "video-transcript", "video-transcript-full", "video-transcript-comments", "video-transcript-comment", "video-transcript-edit", "video-transcript-drafts"
 ]
 

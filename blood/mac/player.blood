@@ -1,30 +1,163 @@
-/// Playing videos, which Helm can't do yet: nothing in Blood binds AVFoundation. [Player] says what the video panel
-/// (`helm.video`) would ask, and [Player.Nothing], the only answer there is, does nothing: the panel shows the poster
-/// and moves its own time. Once a player exists it goes in a layer beside this one, and the window's loop hands its
-/// time and frames to `helm.video`.
+/// Playing videos in the window. [Player] and [Frames] are the Mac's side, with their `AVFoundation` layers in
+/// `mac/avfoundation.blood`. The `Nothing` layers, for tests and pictures, play none, and so do the others off the Mac:
+/// the panel then shows the poster and moves its own time.
+///
+/// The frames come as textures: the player hands each decoded one to a slot of the window ([SLOT]) that the panel draws
+/// as an image. So the marks, the card over the timeline, rounded corners, scrolling and Helm's popups treat it like
+/// any other image, and nothing is copied. A layer of AVKit's own would have to follow the panel by hand, would lie over
+/// all that Helm draws, and Blood's window takes a view above its own for one that has the mouse and the keys.
+///
+/// [Screen] is the window's loop's part: it tells the player what `helm.video` wants, and that what the player shows.
 namespace helm.mac
 
+/// One video at a time, on the window's thread.
 pub service Player {
-    /// Loads the video at `path`, paused. False: it can't be played here.
+    /// Loads the video at `path`, paused at its start, in place of the one before. False: none is played here.
     fn open(path: str) -> bool
-    fn play(on: bool)
-    fn seek(seconds: f64)
-    fn speed(rate: f64)
-    fn mute(on: bool)
-    /// Where it is, in seconds; none without a video.
-    fn time() -> Option<f64>
-    /// The exact frame at a time, as a PNG: what a comment points at.
-    fn frame(seconds: f64) -> Option<Vec<u8>>
     fn close()
+    /// Plays at this speed, 1 being the video's own; 0 pauses.
+    fn rate(rate: f64)
+    fn mute(on: bool)
+    /// Shows the frame at a time. Not `exact`: one near it that is quicker to get, while the timeline is dragged.
+    fn seek(seconds: f64, exact: bool)
+    fn about() -> About
+    /// Puts the frame to be seen now in a slot of the window, unless it is there already: its time.
+    fn show(mut sh: ui.Window, slot: ui.ExternalSlot) -> Option<f64>
+}
+
+/// Single frames of any video. Decoding one takes a while, so this is for any thread but the window's.
+pub service Frames {
+    /// The exact frame at a time of the video at `path`, as a PNG of at most `side` pixels a side.
+    fn frame(path: str, seconds: f64, side: u32) -> Option<Vec<u8>>
+}
+
+/// What the player knows of its video by now.
+@derive(Eq, Show) pub struct About {
+    /// It can seek and play.
+    pub ready: bool = false
+    /// Why it never will, for people.
+    pub failed: Option<str> = .None
+    /// It runs. It stops by itself at the end.
+    pub playing: bool = false
+    pub duration: Option<f64> = .None
+    pub fps: Option<f64> = .None
+    /// In points, as it is meant to be seen.
+    pub size: Option<(f64, f64)> = .None
+    pub sound: bool = true
 }
 
 pub layer Player.Nothing: Player {
     fn open(path: str) -> bool { false }
-    fn play(on: bool) {}
-    fn seek(seconds: f64) {}
-    fn speed(rate: f64) {}
-    fn mute(on: bool) {}
-    fn time() -> Option<f64> { .None }
-    fn frame(seconds: f64) -> Option<Vec<u8>> { .None }
     fn close() {}
+    fn rate(rate: f64) {}
+    fn mute(on: bool) {}
+    fn seek(seconds: f64, exact: bool) {}
+    fn about() -> About { About {} }
+    fn show(mut sh: ui.Window, slot: ui.ExternalSlot) -> Option<f64> { .None }
+}
+pub layer Frames.Nothing: Frames { fn frame(path: str, seconds: f64, side: u32) -> Option<Vec<u8>> { .None } }
+
+/// The window's slot for the video's frame.
+pub const SLOT: u32 = 1
+
+/// How long the loop looks for the frame of a seek, or for a file to open (ms), before it goes back to its own pace.
+const SEEKING: i64 = 1000
+const OPENING: i64 = 5000
+
+/// What the player has, and was told last.
+pub struct Screen {
+    path: str = ""
+    /// It has the file at `path`.
+    there: bool = false
+    rate: f64 = 0.0
+    muted: bool = false
+    /// Where the last seek goes, and until when its frame is waited for.
+    goal: f64 = 0.0
+    due: i64 = 0
+    /// A frame is in the slot.
+    bound: bool = false
+    /// Frames come: the loop turns as often as the screen draws.
+    pub lively: bool = false
+}
+
+/// After each turn of the loop: does what the panel's video wants, and tells it what the player knows. True when that is
+/// news.
+pub fn Screen.turn(mut s: Screen, mut a: helm.App, now: i64) -> bool needs { Player } {
+    // Nothing plays behind a review.
+    let (speed, hidden) = (a.artifacts.speed, a.review.is_some())
+    let news = false
+    let any = false
+    helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.video) { mut v => { any = true; news = s.follow(mut v, speed, hidden, now) } } }
+    if !any && !s.path.is_empty() { s.leave() }
+    news
+}
+
+fn Screen.follow(mut s: Screen, mut v: helm.video.Video, speed: f64, hidden: bool, now: i64) -> bool needs { Player } {
+    if v.path != s.path {
+        s.leave()
+        s.path = v.path.clone()
+        s.there = Player.open(v.path)
+        s.due = now + OPENING
+    }
+    if !s.there { return false }
+    let news = v.play.is_none()
+    if news { v.play = .Some(helm.video.Play { to: .Some(helm.video.Goal { t: v.at, exact: true }) }) }
+    let k = Player.about()
+    if k.failed is .Some(why) {
+        v.play = .None
+        v.trouble = why.clone()
+        let path = s.path.clone()
+        s.leave()
+        // Not again until another is shown.
+        s.path = path
+        return true
+    }
+    if v.learn(k) { news = true }
+    if !k.ready { s.lively = now < s.due; return news }
+    if hidden { v.pause() }
+    if v.play.take() is .Some(was) {
+        let p = was
+        // It came to the end.
+        if p.on && s.rate > 0.0 && !k.playing { p.on = false; s.rate = 0.0; news = true }
+        if p.muted != s.muted { s.muted = p.muted; Player.mute(p.muted) }
+        if p.to.take() is .Some(goal) {
+            s.goal = goal.t
+            s.due = now + SEEKING
+            Player.seek(v.inside(goal.t), goal.exact)
+        }
+        let want = if p.on { speed } else { 0.0 }
+        if want != s.rate {
+            // The frame it stops at may still come.
+            if want == 0.0 { s.due = std.num.max(s.due, now + 100) }
+            s.rate = want
+            Player.rate(want)
+        }
+        v.play = .Some(p)
+    }
+    s.lively = s.rate > 0.0 || now < s.due
+    news
+}
+
+fn Screen.leave(mut s: Screen) needs { Player } {
+    if s.there { Player.close() }
+    s = Screen { bound: s.bound }
+}
+
+/// After [Screen.turn]: the frame to be seen now goes to the window. True when there is one, so the window draws again.
+pub fn Screen.show(mut s: Screen, mut a: helm.App, mut sh: ui.Window, now: i64) -> bool needs { Player, ui.WindowHost } {
+    let .Some(slot) = ui.ExternalSlot.new(SLOT) else { return false }
+    if !s.there {
+        if s.bound { sh.clear_external(slot); s.bound = false }
+        return false
+    }
+    let .Some(t) = Player.show(mut sh, slot) else { return false }
+    s.bound = true
+    s.shown(mut a, t, now)
+    true
+}
+
+/// The frame of time `t` is in the window.
+pub fn Screen.shown(mut s: Screen, mut a: helm.App, t: f64, now: i64) {
+    if std.f64.abs(t - s.goal) < 0.1 { s.due = 0 }
+    helm.video.shown(mut a, t, now)
 }
