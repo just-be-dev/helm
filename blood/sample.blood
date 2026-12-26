@@ -29,6 +29,7 @@ pub fn open(dir: str, name: str) -> helm.App needs { std.sys.Fs } fails { std.sy
     if !scene(mut a, dir, name)? { fail NoScene { name: name.clone() } }
     helm.feed.refresh(mut a)
     helm.documents.read(mut a)
+    helm.images.look(mut a)
     helm.window.sync(mut a)
     a.calls.clear()
     a.effects = [.ScrollToEnd(.Feed), .ScrollToEnd(.Thread)]
@@ -62,6 +63,14 @@ pub fn base(dir: str) -> helm.App needs { std.sys.Fs } fails { std.sys.IoError, 
 fn scene(mut a: helm.App, dir: str, name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     match name {
         "" => true
+        // The side panel's readers: `artifact` and `artifact-NAME` for the names in `helm.sample_docs`, `review-…`, `video-…`.
+        _ if name.starts_with("review") => if helm.sample_docs.PAGES.any({ p => p == name }) { helm.sample_review.show(mut a, std.sys.Fs.read_text("$dir/review.json")?, name)?; true } else { false }
+        _ if name.starts_with("artifact") || name.starts_with("video") => {
+            let page = std.text.strip_prefix(name, "artifact-") ?? name.clone()
+            if !helm.sample_docs.PAGES.any({ p => p == page }) { return false }
+            helm.sample_docs.show(mut a, std.sys.Fs.read_text("$dir/docs.json")?, page)?
+            true
+        }
         _ => if helm.sample_settings.PAGES.any({ p => p == name }) { a = helm.sample_settings.open(name, dir)?; true } else { helm.sample.window.show(mut a, name, Data.read("$dir/window.json")?)? }
     }
 }

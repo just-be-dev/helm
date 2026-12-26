@@ -18,7 +18,7 @@
 /// The calls to helmd wait in the notes (`take_calls`); `answered` takes each one's reply.
 ///
 /// Ported from `app/src/annotate.rs`: the state here, what a comment points at in
-/// `helm.annotate.anchor`, what the cards and the bar say in `helm.annotate.say`. Still there: drawing them.
+/// `helm.annotate.anchor`, what the cards and the bar say in `helm.annotate.say`. Drawn by `view/annotate.blood`.
 namespace helm.annotate
 
 /// The artifact a panel shows, when it takes comments: a rendered markdown version, a video, an image,
@@ -131,6 +131,8 @@ pub struct Notes {
     calls: Vec<Call> = []
     /// Comments made here, for their ids.
     made: u64 = 0
+    /// New words for a transcript's line that helmd refused: the line takes them back.
+    pub refused: Option<helm.protocol.ArtifactVideoMark> = .None
 }
 
 /// The calls made since the last time, to send in order.
@@ -239,7 +241,7 @@ fn Notes.failed(mut n: Notes, on: On, why: For, e: helm.request.Failure) {
         // The list showed it at once: take it back, and open the composer again.
         .Save { id, before, composer } => {
             if before is .Some(old) { n.upsert(old) } else { n.comments.retain { c => c.id != id } }
-            if n.composer.is_none() { n.composer = .Some(composer.clone()) }
+            if composer.video is .Some(m) && m.transcript is .Some(t) && t.edit.is_some() { n.refused = .Some(m.clone()) } else if n.composer.is_none() { n.composer = .Some(composer.clone()) }
         }
         .Delete => n.load(on)
         .Send => n.sending = false
@@ -383,6 +385,26 @@ pub fn Notes.submit(mut n: Notes, on: On, crop: Option<Vec<u8>>, now: i64) {
         if c.image is .Some(m) { out.image = .Some(helm.picture.wire(m, crop)) }
     }
     n.call("artifact.saveComment", Params { comment: .Some(out), ..on.params() }, .Save { id: comment.id.clone(), before, composer: c })
+}
+
+/// A comment on the words `m` of a video's transcript.
+pub fn Notes.start_video(mut n: Notes, on: On, move m: helm.protocol.ArtifactVideoMark) {
+    if n.typing() { n.error = .Some("Add or cancel the comment you are writing first."); return }
+    n.write(Composer { version: on.doc.version, video: .Some(m) })
+}
+
+/// Keeps new words for a line of a video's transcript as a draft, which goes with the other comments: nothing is sent
+/// now. `draft`: the one it changes again.
+pub fn Notes.queue_line(mut n: Notes, on: On, m: helm.protocol.ArtifactVideoMark, draft: Option<str>, now: i64) {
+    let (at, before): (str, Option<helm.protocol.ArtifactComment>) = (helm.time.format_iso_ms(now), if draft is .Some(id) { n.comment(id) } else { .None })
+    n.made += 1
+    let made = helm.protocol.ArtifactComment { id: helm.request.new_id(now, n.made), version: on.doc.version, created_at: at.clone() }
+    let comment = helm.protocol.ArtifactComment { updated_at: at, video: .Some(m.clone()), ..before.clone() ?? made }
+    n.current = .Some(comment.id.clone())
+    n.upsert(comment)
+    n.error = .None
+    let out = Out { id: comment.id.clone(), version: comment.version, text: comment.text.clone(), kind: "comment", video: .Some(helm.video.mark.wire(m, .None)) }
+    n.call("artifact.saveComment", Params { comment: .Some(out), ..on.params() }, .Save { id: comment.id.clone(), before, composer: Composer { version: comment.version, video: .Some(m.clone()) } })
 }
 
 /// Delete a draft.
@@ -593,4 +615,144 @@ pub fn hit(boxes: Vec<(str, Rect)>, x: f32, y: f32) -> Option<str> {
         best = .Some((id.clone(), r.w * r.h))
     }
     if best is .Some(b) { .Some(b.0.clone()) } else { .None }
+}
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg {
+    /// "Comment on the whole …".
+    General
+    /// "Comment" at a selection (⌘⌥M).
+    Start
+    /// The "Comment" / "Ask" switch of the one being written.
+    Kind { ask: bool }
+    Submit
+    Cancel
+    Edit(str)
+    Delete(str)
+    /// A card pressed: its passage, pin or decision comes into view.
+    Show(str)
+    /// A passage or a pin pressed: its card does.
+    Focus(str)
+    /// "Ask" on a question whose first send failed.
+    Ask(str)
+    FollowUp(str)
+    SendFollowUp
+    CancelFollowUp
+    EditProposal { comment: str, reply: str }
+    CancelProposal
+    Resolve { comment: str, reply: str, accept: bool }
+    Send
+    /// "▸ Earlier · 3 sent"
+    Earlier
+    DismissSent
+    /// A click on a node of a diagram in the document.
+    Node { code: str, id: str, label: str, pin: str }
+    /// A click or a drag on the image.
+    Mark(helm.protocol.ArtifactImageMark)
+    /// "Ask" on a decision's card.
+    Decision(str)
+    /// The document's selection was made, or went.
+    Selected
+}
+
+@derive(Eq, Show) pub struct Tag { pub agent: str, pub id: str, pub why: For }
+
+/// Does `msg` on the comments of the artifact in the panel.
+pub fn act(mut a: helm.App, move msg: Msg) {
+    let .Some(p) = a.artifacts.panel.take() else { return }
+    let .Some(on) = p.on() else { a.artifacts.panel = .Some(p); return }
+    match move msg {
+        .General => { p.notes.start_general(on); a.reader.focus = .Some(.Comment) }
+        .Start => {
+            p.notes.start(on)
+            if p.notes.composer.is_some() { a.selection = a.selection.none(); a.reader.focus = .Some(.Comment) }
+        }
+        .Kind { ask } => helm.change(mut p.notes.composer) { mut c => c.ask = .Some(ask) }
+        .Submit => {
+            let crop: Option<Vec<u8>> = if p.notes.composer is .Some(c) && c.editing.is_none() && c.image is .Some(m) { a.images.crop(p.path(), m) } else { .None }
+            p.notes.submit(on, crop, a.now)
+        }
+        .Cancel => p.notes.composer = .None
+        .Edit(id) => {
+            // New words for a line of a transcript are changed on the line.
+            if p.notes.comment(id) is .Some(c) && helm.video.mark.is_line_edit(c) && c.video is .Some(m) && m.transcript is .Some(t) { a.artifacts.panel = .Some(p); helm.video.on(mut a, .EditLine(t.segment)); return }
+            p.notes.edit(id)
+            a.reader.focus = .Some(.Comment)
+        }
+        .Delete(id) => p.notes.delete(on, id)
+        // The card goes to its passage, the passage to its card.
+        .Show(id) => { p.notes.focus(id); helm.video.show(mut p, id); if p.notes.comment(id) is .Some(c) { show(mut a, p, on, c) } }
+        .Focus(id) => { p.notes.focus(id); a.reader.go.push(.Card(id)) }
+        .Ask(id) => p.notes.ask(on, id)
+        .FollowUp(id) => { p.notes.follow_up_start(id); a.reader.focus = .Some(.FollowUp) }
+        .SendFollowUp => p.notes.follow_up_send(on, a.now)
+        .CancelFollowUp => p.notes.follow_up = .None
+        .EditProposal { comment, reply } => { p.notes.proposal_edit_start(comment, reply); a.reader.focus = .Some(.Proposal) }
+        .CancelProposal => p.notes.proposal_edit = .None
+        .Resolve { comment, reply, accept } => p.notes.resolve(on, comment, reply, accept)
+        .Send => p.notes.send(on, p.decisions.drafts())
+        .Earlier => p.notes.show_earlier = !p.notes.show_earlier
+        .DismissSent => p.notes.sent_note = .None
+        .Node { code, id, label, pin } => { p.notes.start_node(on, code, id, label, pin); a.reader.focus = .Some(.Comment) }
+        .Mark(m) => { a.reader.drag = .None; p.notes.start_mark(on, m); a.reader.focus = .Some(.Comment) }
+        .Decision(id) => { p.notes.start_decision(on, id); a.reader.focus = .Some(.Comment) }
+        .Selected => {
+            let sel = a.selection.clone()
+            let picked = helm.documents.picked(p, a.docs, sel)
+            p.notes.select(on, if picked is .Some(x) { .Some(x.0) } else { .None }, if picked is .Some(x) { x.1.clone() } else { "" }, sel.dragging)
+        }
+    }
+    a.artifacts.panel = .Some(p)
+    settle(mut a)
+}
+
+/// Brings what a comment is on into view.
+fn show(mut a: helm.App, p: helm.artifacts.Panel, on: On, c: helm.protocol.ArtifactComment) {
+    if c.decision is .Some(id) { a.reader.go.push(.Decision(id.clone())); return }
+    let .Some(at) = helm.annotate.anchor.located(c, on.doc.version, on.src) else { return }
+    for x in helm.documents.pieces(p) {
+        if x.block.is_none() && at.start >= x.at.start && at.start < x.at.end {
+            a.reader.go.push(.Words { doc: x.id.clone(), at: md.Span { start: at.start - x.at.start, end: std.num.min(at.end, x.at.end) - x.at.start } })
+            return
+        }
+    }
+}
+
+/// Queues the calls the comments made.
+pub fn settle(mut a: helm.App) {
+    let .Some(p) = a.artifacts.panel.take() else { return }
+    let calls = p.notes.take_calls()
+    let of: (str, str) = if p.got is .Some(g) { (g.artifact.agent_id.clone(), g.artifact.id.clone()) } else { ("", "") }
+    a.artifacts.panel = .Some(p)
+    for c in calls { a.ask(.Notes(Tag { agent: of.0.clone(), id: of.1.clone(), why: c.why.clone() }), c.request.clone()) }
+}
+
+/// The panel shows artifact `id` of `agent`.
+fn shows(p: helm.artifacts.Panel, agent: str, id: str) -> bool { p.got is .Some(g) && g.artifact.agent_id == agent && g.artifact.id == id }
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    let .Some(p) = a.artifacts.panel.take() else { return }
+    if shows(p, tag.agent, tag.id) && p.on() is .Some(on) {
+        p.decisions.sent(p.notes.answered(on, tag.why, reply.text, { agent, thread => a.thread_name(agent, thread) }))
+    }
+    a.artifacts.panel = .Some(p)
+    settle(mut a)
+}
+
+/// `artifact.comment`: an answer, for the panel's comments when it shows that artifact.
+pub fn heard(mut a: helm.App, e: helm.protocol.HelmEvent) {
+    let .Some(c) = e.comment else { return }
+    helm.change(mut a.artifacts.panel) { mut p => if shows(p, e.agent_id ?? "", e.artifact_id ?? "") { p.notes.told(c.clone()) } }
+}
+
+/// A press on node `id` of the diagram that is block `block` of the panel's document `doc`.
+pub fn node(mut a: helm.App, doc: str, block: u64, id: str) {
+    if !helm.documents.in_panel(doc) { return }
+    let press: Option<Msg> = .None
+    let d = a.docs.of(doc)
+    if d.blocks[block].kind is .Diagram { src, scene } && scene.nodes.find({ n => n.key == id }) is .Some(n) {
+        press = .Some(.Node { code: src.clone(), id: id.clone(), label: std.text.join(n.lines, " "), pin: "$doc/$block/$id" })
+    }
+    if move press is .Some(m) { act(mut a, m) }
 }

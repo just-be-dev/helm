@@ -8,8 +8,6 @@ namespace helm.view
 priv const BUTTONS: Type = SMALL_MEDIUM
 
 /// A paragraph in `w` points.
-fn para<M>(mut v: ui.View<M>, key: str, s: str, w: f32, t: Type, role: Ink) { v.text_box(key, s, .Fixed(w), .Hug, txt(mut v, Type { lh: 16.0, ..t }, role)) }
-
 /// The command card: `title` (the item's text), why, the command verbatim, where it runs and who proposed it, how it
 /// went, and its buttons. `fold`: what the fold control in the feed does.
 pub fn command_card(s: helm.App, mut v: ui.View<helm.Msg>, key: str, agent: str, agent_name: str, item: str, title: str, c: helm.protocol.CommandProposal, fold: Option<helm.Msg>, w: f32) {
@@ -43,12 +41,12 @@ pub fn command_card(s: helm.App, mut v: ui.View<helm.Msg>, key: str, agent: str,
             v.describe(0, "The command")
             text(s, mut v, "t", helm.documents.command(agent, item, "command"), in_w - 20.0, helm.layout.OUTPUT)
         }
-        para(mut v, "facts", card.facts, in_w, SMALL, MUTED)
-        if !card.cwd_note.is_empty() { para(mut v, "note", card.cwd_note, in_w, SMALL, WARN) }
+        para(mut v, "facts", card.facts, in_w, SMALL_PARA, MUTED)
+        if !card.cwd_note.is_empty() { para(mut v, "note", card.cwd_note, in_w, SMALL_PARA, WARN) }
         if card.outcome is .Some(o) {
             v.row("outcome", ui.Box { gap: 6.0 }) { mut v =>
                 let _ = tag(mut v, "mark", o.mark, 20.0, Type { lh: 16.0, ..SMALL_MEDIUM }, tone(o.tone))
-                para(mut v, "words", o.text, in_w - 26.0, SMALL, tone(o.tone))
+                para(mut v, "words", o.text, in_w - 26.0, SMALL_PARA, tone(o.tone))
             }
         }
         if card.tail.is_some() {
@@ -58,8 +56,8 @@ pub fn command_card(s: helm.App, mut v: ui.View<helm.Msg>, key: str, agent: str,
         }
         // A running command's terminal is in the dock; an ended one's output shows here.
         if ph != .Running { run_block(s, mut v, "run", id, in_w) }
-        if s.commands.error(id) is .Some(why) { para(mut v, "error", why, in_w, SMALL, DANGER) }
-        if helm.command.run_note(s.connected(), s.offline().is_some(), ph) is .Some(note) { para(mut v, "offline", note, in_w, SMALL, WARN) }
+        if s.commands.error(id) is .Some(why) { para(mut v, "error", why, in_w, SMALL_PARA, DANGER) }
+        if helm.command.run_note(s.connected(), s.offline().is_some(), ph) is .Some(note) { para(mut v, "offline", note, in_w, SMALL_PARA, WARN) }
         if ph.over() { return }
         if card.share is .Some(on) {
             let (label, about) = helm.command.SHARE

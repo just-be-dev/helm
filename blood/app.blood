@@ -52,7 +52,12 @@ pub struct App {
     /// The side panel: a thread, over it an artifact, over that a review.
     pub thread: Option<helm.inspector.OpenThread> = .None
     pub artifacts: helm.artifacts.Artifacts = helm.artifacts.Artifacts.new()
-    pub review: Option<Review> = .None
+    pub review: Option<helm.review.Review> = .None
+    pub find: helm.find.Find = helm.find.Find {}
+    /// How the two readers above stand in the window, and their fields' text areas.
+    pub reader: helm.reader.Reader = helm.reader.Reader {}
+    /// Every image file on screen, and the one open over the window.
+    pub images: helm.images.Images = helm.images.Images {}
     /// The texts on screen (`helm.documents`), and what of them is selected.
     pub docs: helm.doc.Docs = helm.doc.Docs {}
     pub selection: helm.selection.Selection = helm.selection.Selection {}
@@ -61,7 +66,6 @@ pub struct App {
     /// The one line of news above the composer.
     pub notice: Option<helm.notice.Notice> = .None
     pub window: helm.window.Window = helm.window.Window {}
-    pub media: helm.media.Media = helm.media.Media {}
 
     // What helmd told us.
     pub status: Option<helm.protocol.StatusResult> = .None
@@ -132,9 +136,6 @@ pub struct App {
     /// A restored view to check against the next `status`, and the panel to open once connected (`helm.reload`).
     pub restored: Option<helm.reload.Restore> = .None
 }
-
-/// A thread's guided review, in the panel's place; `item`: the needs-you item it was opened from.
-@derive(Eq, Show) pub struct Review { pub thread_id: str, pub item_id: Option<str> = .None, pub full: bool = true }
 
 pub fn App.new() -> App { App {} }
 
@@ -226,6 +227,14 @@ pub fn App.new() -> App { App {} }
     Quote(helm.quote.Msg)
     Steer(helm.steer.Msg)
     Artifacts(helm.artifacts.Msg)
+    /// Comments on the artifact in the panel, and its decisions.
+    Notes(helm.annotate.Msg)
+    Decide(helm.decide.Did)
+    Review(helm.review.Msg)
+    Find(helm.find.Msg)
+    Reader(helm.reader.Msg)
+    Images(helm.images.Msg)
+    Video(helm.video.Msg)
     Compose(helm.thread_compose.Msg)
     Tasks(helm.tasks.Msg)
     Leases(helm.lease.Msg)
@@ -269,6 +278,9 @@ pub fn App.new() -> App { App {} }
     /// `thread.cancelTool`, by the call's id.
     CancelCommand(str)
     Artifacts(helm.artifacts.For)
+    Notes(helm.annotate.Tag)
+    Decided(helm.decide.Saved)
+    Review(helm.review.Tag)
     Compose(helm.thread_compose.Tag)
     Tasks(helm.tasks.Tag)
     Leases(helm.lease.Tag)
@@ -300,8 +312,6 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     Open(str)
     /// Shows a file in Finder.
     Reveal(str)
-    /// Opens a picture in Preview.
-    Preview(str)
     Copy(str)
     Play { sound: helm.sound.Sound, volume: helm.sound.Volume }
     Banner(helm.notify.Banner)
@@ -317,6 +327,12 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     ReadDrop(str)
     /// Reads an output file for the panel: `artifacts.Msg.Read`.
     ReadOutput(str)
+    /// Saves the version in the panel to ~/Downloads, with its images or as it is: `artifacts.Msg.Saved`.
+    Download { got: helm.protocol.ArtifactGetResult, images: Option<Map<str, str>> }
+    /// Opens a file in Preview.
+    Preview(str)
+    /// Puts the picture in a file on the clipboard.
+    CopyImage(str)
     /// Starts a command helmd recorded, here or in the user's terminal: `command.Msg.Started`.
     Start(helm.command.Start)
     /// Runs a notice's command in a terminal here: `Msg.Terminal` tells the rest.
@@ -343,6 +359,7 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
     a.now = now
     // What changes no text but the one being typed.
     let quiet = msg is .Tick | .Woken | .Text(_) | .Composer(.Type(_)) | .PeekEnter { .. } | .PeekLeave(_) | .PeekCard(_) | .HoverAgents(_) | .Terminal(_) | .Visitor(.Step) | .Visitor(.Over { .. }) | .Typing { .. } | .Dropdown(_)
+        | .Reader(_) | .Review(.Line { .. })
     match move msg {
         .Helmd(.Link(link)) => helm.helmd.linked(mut a, link)
         .Helmd(.Event { method, params }) => helm.helmd.heard(mut a, method, params)
@@ -366,9 +383,15 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .Menu(command) => match command {
             .Reload => update(mut a, .Reload, now)
             .Expand => a.expand()
-            .Comment => helm.quote.on(mut a, .Start)
-            // Annotate UI, and find in a document (`helm.annotate`, `helm.find`), are drawn elsewhere.
-            .Annotate | .Find | .FindNext | .FindPrevious => {}
+            // On the passage selected in a message, else on what is in the panel.
+            .Comment => if a.quote.offers() { helm.quote.on(mut a, .Start) } else if a.review.is_none() && a.artifacts.panel is .Some(p) {
+                helm.annotate.act(mut a, if p.notes.selection.is_some() { .Start } else { .General })
+            }
+            .Find => helm.find.on(mut a, .Open)
+            .FindNext => helm.find.on(mut a, .Step { forward: true })
+            .FindPrevious => helm.find.on(mut a, .Step { forward: false })
+            // Annotate UI (`app/src/markup.rs`) isn't in this app yet.
+            .Annotate => {}
         }
         .Reload => match a.refresh.press(a.link, a.composer.sending) {
             .Nothing => {}
@@ -421,6 +444,13 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .Quote(m) => helm.quote.on(mut a, m)
         .Steer(m) => helm.steer.on(mut a, m)
         .Artifacts(m) => helm.artifacts.on(mut a, m)
+        .Notes(m) => helm.annotate.act(mut a, m)
+        .Decide(did) => helm.decide.act(mut a, did)
+        .Review(m) => helm.review.on(mut a, m)
+        .Find(m) => helm.find.on(mut a, m)
+        .Reader(m) => helm.reader.on(mut a, m)
+        .Images(m) => helm.images.on(mut a, m)
+        .Video(m) => helm.video.on(mut a, m)
         .Compose(m) => helm.thread_compose.on(mut a, m)
         .Tasks(m) => helm.tasks.on(mut a, m)
         .Leases(m) => helm.lease.on(mut a, m)
@@ -439,18 +469,42 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .RetryNetwork { thread } => helm.network.retry(mut a, thread)
     }
     helm.typing.follow(mut a)
+    if !quiet { helm.video.look(mut a) }
     if a.feed.stale { helm.feed.refresh(mut a) } else if !quiet { helm.documents.read(mut a) }
+    if !quiet { helm.images.look(mut a) }
+    helm.find.look(mut a)
+    if !quiet { helm.view.lay_cards(mut a) }
     helm.window.sync(mut a)
 }
 
-/// Marks and diagrams belong to the panels that show them.
+/// A mark is a comment's, on the artifact in the panel.
 priv fn App.text(mut a: App, e: helm.selection.Event) {
-    if e.selection is .Some(sel) { a.selection = sel.clone(); helm.quote.follow(mut a) }
+    if e.selection is .Some(sel) {
+        let was = a.selection.doc.clone()
+        a.selection = sel.clone()
+        helm.quote.follow(mut a)
+        // A press on a transcript's words, not a drag over them, goes to the line.
+        if helm.documents.line_of(sel.doc) is .Some(i) && !sel.dragging && sel.is_empty() && e.act == .None { helm.video.on(mut a, .Line(i)) }
+        if helm.documents.in_panel(sel.doc) || helm.documents.in_panel(was) { helm.annotate.act(mut a, .Selected) }
+    }
     match e.act {
         .Copy(text) => a.effect(.Copy(text.clone()))
-        .Open(url) => a.open_link(url, false)
-        .Mark(_) | .Zoom { .. } | .Run(_) | .None => {}
+        .Open(url) => a.follow(url, a.selection.doc)
+        .Mark(id) => if !id.is_empty() { helm.annotate.act(mut a, .Focus(id.clone())) }
+        .Zoom { doc, block, zoom } => { a.reader.zoomed = "$doc/$block"; a.reader.zooms.insert("$doc/$block", zoom) }
+        .Pan { doc, block, to } => a.docs.pan(doc, block, to)
+        .Alone { doc, block } => a.images.open = .Some(helm.lightbox.Open { title: if a.artifacts.panel is .Some(p) { p.title() } else { "Diagram" }, what: .Diagram { doc: doc.clone(), block } })
+        .Picture(src) => helm.images.press(mut a, src)
+        .Node { doc, block, node } => helm.annotate.node(mut a, doc, block, node)
+        .Run(_) | .None => {}
     }
+}
+
+/// A link in document `doc`: one next to the artifact's file, a function in the review's diff, or anything else.
+fn App.follow(mut a: App, url: str, doc: str) {
+    if a.review.is_some() && url.starts_with(helm.review.prose.SCHEME) { helm.review.on(mut a, .Ref(url[helm.review.prose.SCHEME.len()..].clone())) }
+    else if helm.documents.in_panel(doc) && helm.doc_links.is_relative(url) { helm.artifacts.on(mut a, .Follow(url.clone())) }
+    else { a.open_link(url, false) }
 }
 
 fn replied(mut a: App, move tag: Tag, reply: Reply) {
@@ -481,6 +535,9 @@ fn replied(mut a: App, move tag: Tag, reply: Reply) {
         .Commands(t) => helm.command.replied(mut a, t, reply)
         .CancelCommand(call) => helm.steer.replied(mut a, call, reply)
         .Artifacts(t) => helm.artifacts.replied(mut a, t, reply)
+        .Notes(t) => helm.annotate.replied(mut a, t, reply)
+        .Decided(t) => helm.decide.decided(mut a, t, reply)
+        .Review(t) => helm.review.replied(mut a, t, reply)
         .Compose(t) => helm.thread_compose.replied(mut a, t, reply)
         .Tasks(t) => helm.tasks.replied(mut a, t, reply)
         .Leases(t) => helm.lease.replied(mut a, t, reply)
@@ -508,11 +565,12 @@ fn tick(mut a: App) {
     let looking = a.connected() && a.view == .Dispatch && a.focused
     let line = a.seen.line_after()
     if a.seen.tick(a.now, looking, a.session.newest()) is .Some(request) { a.ask(.Helmd(.Seen), request) }
+    let _ = helm.review.tick(mut a)
     if a.seen.line_after() != line || a.feed.day != helm.time.day(a.now, a.offset) { a.feed.stale = true }
 }
 
 /// Something is due in less than a second: tick more often.
-pub fn App.hurried(a: App) -> bool { a.peek.due().is_some() }
+pub fn App.hurried(a: App) -> bool { a.peek.due().is_some() || a.review is .Some(r) && r.flash.is_some() }
 
 /// Until the next tick (ms): characters step every second, and those of agents at work every quarter.
 pub fn App.beat(a: App) -> i64 {
@@ -658,32 +716,33 @@ pub fn App.side_open(a: App) -> bool { a.thread.is_some() || a.artifacts.panel.i
 pub fn App.close_side(mut a: App) {
     a.thread = .None
     a.artifacts.close()
-    a.review = .None
+    helm.review.close(mut a)
 }
 
 /// Closes the top of what is on the right: the review, else the artifact, else the thread. False when nothing is.
 pub fn App.close_panel(mut a: App) -> bool {
     let open = a.side_open()
-    if a.review.is_some() { a.review = .None } else if a.artifacts.panel.is_some() { a.artifacts.close() } else { a.thread = .None }
+    if a.review.is_some() { helm.review.close(mut a) } else if a.artifacts.panel.is_some() { a.artifacts.close() } else { a.thread = .None }
     open
 }
 
 /// The side panel first, then back to the Orchestrator, then the sidebar.
 priv fn App.escape(mut a: App) {
-    if a.window.viewing is .Some(x) {
-        if x.full { helm.window.on(mut a, .Zoom) } else { a.window.viewing = .None }
-        return
-    }
     // A dialog is answered or cancelled in its own card; the purpose editor closes before any panel.
+    if a.images.escape() { return }
     if !a.session.host.dialogs.is_empty() || a.archive.confirm.is_some() || a.cancel_plan.is_some() || (a.need is .Some(p) && !p.quiet) || a.tasks.sheet.is_some() { return }
-    if a.purpose.take().is_some() || a.quote.close() || a.close_panel() { return }
+    if a.purpose.take().is_some() || a.quote.close() || helm.find.close(mut a) || helm.reader.escape(mut a) || a.close_panel() { return }
     if a.view is .Characters(_) { helm.characters.back(mut a) } else if a.view != .Dispatch { a.select(.Dispatch) } else { a.sidebar_open = false }
 }
 
 /// A review is drawn over an artifact, and that over the thread, so the top one switches.
 priv fn App.expand(mut a: App) {
     if a.review.is_some() { change(mut a.review) { mut r => r.full = !r.full } }
-    else if a.artifacts.panel.is_some() { a.artifacts.toggle_full() }
+    else if a.artifacts.panel is .Some(p) {
+        // The field being typed in is drawn anew in the other layout.
+        if p.notes.composer.is_some() { a.reader.focus = .Some(.Comment) }
+        a.artifacts.toggle_full()
+    }
     else { change(mut a.thread) { mut t => t.full = !t.full } }
 }
 
@@ -700,7 +759,7 @@ pub fn App.open_link(mut a: App, url: str, expanded: bool) {
 pub fn App.open_review(mut a: App, thread: str, item: Option<str>) {
     a.acted()
     a.artifacts.close()
-    a.review = .Some(Review { thread_id: thread.clone(), item_id: item.clone() })
+    helm.review.show(mut a, thread, item)
 }
 
 /// "Go to" on a needs-you item: its agent's pane, with the linked thread, or the agent's own, beside it.
@@ -752,10 +811,12 @@ pub fn App.forget(mut a: App) {
     a.focused = old.focused
     a.light = old.light
     a.window = old.window
-    a.media = old.media
     a.view = old.view
     a.sidebar_open = old.sidebar_open
     a.review = old.review
+    a.find = old.find
+    a.reader = old.reader
+    a.images = old.images
     if old.thread is .Some(t) { a.thread = .Some(helm.inspector.OpenThread { id: t.id.clone(), limit: t.limit, toggled: t.toggled.clone(), full: t.full }) }
     a.artifacts = old.artifacts.reopened()
     a.order = helm.agent_order.AgentOrder { recent: old.order.recent }

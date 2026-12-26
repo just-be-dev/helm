@@ -158,7 +158,7 @@ fn talk_row(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, w: f32) {
                 let y = tag(mut v, "y", "You:", 40.0, SMALL_MEDIUM, MUTED)
                 let icon: f32 = if t.images.is_empty() { 0.0 } else { 30.0 }
                 line(mut v, "m", helm.text.one_line(t.message ?? "", 240), room - y - 5.0 - icon, SMALL_MEDIUM, TEXT)
-                if !t.images.is_empty() { image_icon(mut v, "images", "${t.key}-images", t.images, BODY) }
+                if !t.images.is_empty() { image_icon(s, mut v, "images", "${t.key}-images", t.images, BODY) }
             }
             let (threads, more) = helm.feed.shown(l.threads)
             let links = [helm.feed.chip(s, x.0, x.1) for x in t.artifacts()]
@@ -234,7 +234,7 @@ fn talk_body(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, c: helm.f
             let y = tag(mut v, "y", "You:", 40.0, SMALL_MEDIUM, MUTED)
             let icon: f32 = if t.images.is_empty() { 0.0 } else { 30.0 }
             line(mut v, "m", helm.plain(asked), w - y - 5.0 - icon, SMALL, BODY)
-            if !t.images.is_empty() { image_icon(mut v, "images", "${t.key}-images", t.images, BODY) }
+            if !t.images.is_empty() { image_icon(s, mut v, "images", "${t.key}-images", t.images, BODY) }
         }
     }
     if !c.route.is_empty() { line(mut v, "route", c.route, w, SMALL, MUTED) }
@@ -267,7 +267,7 @@ fn talk_part(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, p: helm.f
                 v.col("rest", ui.Box { max_h: helm.layout.COMPACT.lh * 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => text(s, mut v, "r", helm.documents.rest(t.key, p), w, helm.layout.Look { shade: .Body, ..helm.layout.COMPACT }) }
             }
         }
-        artifact_cards(s, mut v, p.text, w)
+        artifact_cards(s, mut v, "artifacts", p.text, w)
         if s.digest(p.agent_id) is .Some(d) { pulls(mut v, helm.pulls.mentioned(p.text, d.digest.pull_requests), w) }
         if p.wait is .Some(x) { wait_line(s, mut v, "wait", x, w) }
         if p.note is .Some(n) { note_line(s, mut v, "note", n, p.agent_id, w) }

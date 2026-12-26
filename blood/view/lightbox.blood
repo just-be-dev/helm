@@ -1,0 +1,109 @@
+/// An image or a diagram over the whole window (`helm.lightbox`): fitted, with ⌘ and the wheel, + and −, a drag and a
+/// double-click to look closer.
+///
+/// Ported from the view of `app/src/lightbox.rs`, and the overlay of `app/src/diagram_zoom.rs`.
+namespace helm.view
+
+/// Around a diagram that is open on its own.
+const ALONE_PAD: f32 = 24.0
+
+/// Over an image the window is dark in either theme, and so is what stands on it.
+const ON_SCRIM: Ink = Ink { dark: 0xf2f2f2, light: 0xf2f2f2 }
+const ON_SCRIM_SOFT: Ink = Ink { dark: 0x9b9b9b, light: 0x9b9b9b }
+const SCRIM_BAR: Ink = Ink { dark: 0x242424, light: 0x242424 }
+
+fn enlarged(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open) {
+    let vp = v.vp()
+    let ground = if o.what == .Image { ui.Color.from_rgb(0x030303, 0.92) } else { ink(v, INSET) }
+    v.stack("enlarged", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ground) }) }) { mut v =>
+        v.describe_dialog()
+        v.key(.Escape, ui.Mods {}, .Escape)
+        v.key(.Char { ch: 61 }, ui.Mods { cmd: true }, .Images(.In))
+        v.key(.Char { ch: 45 }, ui.Mods { cmd: true }, .Images(.Out))
+        v.key(.Char { ch: 48 }, ui.Mods { cmd: true }, .Images(.Fit))
+        match o.what {
+            .Image => enlarged_image(s, mut v, o, vp)
+            .Diagram { doc, block } => enlarged_diagram(s, mut v, doc, block, o, vp)
+        }
+    }
+}
+
+fn about(z: helm.diagram.Zoom, moved: f32, side: f32) -> f32 { if z.zoomed() { 0.5 - moved / (side * (z.scale - 1.0)) } else { 0.5 } }
+
+fn enlarged_image(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, vp: ui.Size) {
+    v.key(.Char { ch: 99 }, ui.Mods { cmd: true }, .Images(.Copy))
+    let .Some(i) = s.images.of(o.file) else {
+        v.on_click(.Images(.Close))
+        v.row("gone", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .Center, justify: .Center }) { mut v => let _ = tag(mut v, "t", helm.peek.NOT_FOUND, 200.0, UI, ON_SCRIM_SOFT) }
+        return
+    }
+    let fit = helm.lightbox.fit(i.w.to_f32(), i.h.to_f32(), vp)
+    let (w, h) = (i.w.to_f32() * fit, i.h.to_f32() * fit)
+    let z = o.zoom
+    // The fitted image, enlarged about the point that puts its middle where the zoom moved it.
+    let st = v.style(ui.Style { scale: z.scale, anchor_x: about(z, z.x, w), anchor_y: about(z, z.y, h), radius: 6.0, clip_children: true })
+    v.row("room", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .Center, justify: .Center }) { mut v =>
+        v.image_styled("i", ui.Size { w, h }, i.image, st)
+        v.describe(0, o.title)
+    }
+    v.on_input(|move e| {
+        // A double-click goes to the image's own size, not to twice its fit.
+        if e.kind is .Down { button: .Left, clicks } && clicks % 2 == 0 {
+            return .Send(.Images(.Zoom(helm.lightbox.actual(z, fit, e.x - vp.w / 2.0, e.y - vp.h / 2.0, vp.w, vp.h))))
+        }
+        if z.on(e) is .Some(to) { .Send(.Images(.Zoom(to))) } else { .Pass }
+    })
+    v.row("band", ui.Box { w: .Fixed(vp.w), h: .Fixed(helm.lightbox.BAND_H), align: .Center, gap: 10.0, pad: ui.Insets { left: TRAFFIC + 14.0, right: 16.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("words", ui.Box { w: .Fixed(vp.w - 360.0) }) { mut v =>
+            line(mut v, "title", o.title, vp.w - 360.0, Type { lh: 17.0, ..UI_MEDIUM }, ON_SCRIM)
+            line(mut v, "hint", helm.lightbox.HINT, vp.w - 360.0, SMALL, ON_SCRIM_SOFT)
+        }
+        v.space()
+        if o.is_file() {
+            scrim_icon(mut v, "copy", .Copy, "Copy image", .Images(.Copy))
+            v.row("preview", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
+                v.on_click(.Images(.Preview))
+                let _ = tag(mut v, "t", "Open in Preview", 110.0, SMALL_MEDIUM, ON_SCRIM)
+            }
+        }
+    }
+    v.row("foot", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), align: .End, justify: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 12.0 } }) { mut v =>
+        v.row("bar", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, SCRIM_BAR)), blocks_input: true }) }) { mut v =>
+            scrim_icon(mut v, "out", .Dash, "Zoom out", .Images(.Out))
+            v.row("level", ui.Box { w: .Fixed(68.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(.Images(.Fit))
+                v.describe(0, "Zoom to fit")
+                let _ = tag(mut v, "t", "${o.level(fit)}%", 68.0, UI, ON_SCRIM_SOFT)
+            }
+            scrim_icon(mut v, "in", .Plus, "Zoom in", .Images(.In))
+            v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 0.14)) }) })
+            scrim_icon(mut v, "close", .Close, "Close", .Images(.Close))
+        }
+    }
+}
+
+fn scrim_icon(mut v: ui.View<helm.Msg>, key: str, g: Glyph, label: str, move msg: helm.Msg) {
+    v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(ui.Color.from_rgb(0xffffff, 0.1)) }) }) { mut v =>
+        v.on_click(msg)
+        v.describe(0, label)
+        glyph(mut v, "g", g, 16.0, ON_SCRIM)
+    }
+}
+
+fn enlarged_diagram(s: helm.App, mut v: ui.View<helm.Msg>, doc: str, block: u64, o: helm.lightbox.Open, vp: ui.Size) {
+    v.row("band", ui.Box { w: .Fixed(vp.w), h: .Fixed(52.0), align: .Center, pad: ui.Insets { left: TRAFFIC + 14.0, right: 12.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+        let _ = tag(mut v, "title", if o.title.is_empty() { "Diagram" } else { o.title.clone() }, vp.w - 200.0, UI_MEDIUM, TEXT)
+        v.space()
+        icon_button(mut v, "close", .Close, "Close", Button { help: "Close (esc)", ..quiet_icon() }, .Images(.Close))
+    }
+    let d = s.docs.of(doc)
+    if block >= d.blocks.len() { return }
+    if d.blocks[block].kind is .Diagram { scene, .. } {
+        let (w, h) = (vp.w - ALONE_PAD * 2.0, vp.h - 52.0 - ALONE_PAD * 2.0)
+        v.col("room", ui.Box { w: .Fixed(vp.w), h: .Fixed(vp.h), pad: ui.Insets { left: ALONE_PAD, top: 52.0 + ALONE_PAD, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("card", ui.Box { w: .Fixed(w), h: .Fixed(h), }) { mut v =>
+                diagram(mut v, "d", scene, w, h, o.zoom, DiagramLook { bar: true, grow: true }, |move did| if did is .Zoom(z) { .Images(.Zoom(z)) } else { .Images(.Nothing) })
+            }
+        }
+    }
+}

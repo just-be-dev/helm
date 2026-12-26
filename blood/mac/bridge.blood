@@ -65,12 +65,14 @@ fn Bridge.heard(b: Bridge, a: helm.App) -> Vec<helm.Msg> needs { Window, System,
     out
 }
 
-/// Whether a menu item has something to do now. Find and Annotate UI have no views in this app yet.
+/// Whether a menu item has something to do now. Annotate UI isn't in this app yet.
 pub fn offers(a: helm.App, command: Command) -> bool {
     match command {
         .Reload => true
         .Expand => a.artifacts.panel.is_some() || a.thread.is_some() || a.review.is_some()
-        .Comment => a.quote.offers()
-        .Annotate | .Find | .FindNext | .FindPrevious => false
+        .Comment => a.quote.offers() || a.review.is_none() && a.artifacts.panel is .Some(p) && p.on().is_some()
+        .Find => helm.find.target(a).is_some()
+        .FindNext | .FindPrevious => a.find.open
+        .Annotate => false
     }
 }

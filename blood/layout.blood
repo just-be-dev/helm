@@ -16,6 +16,11 @@ namespace helm.layout
     pub lh: f32 = 22.4
     pub face: u8 = helm.view.REGULAR
     pub shade: Shade = .Strong
+    /// With a line through it: words that are to go.
+    pub struck: bool = false
+    /// The width of a reading line: in a wider document everything keeps to a column this wide in its middle, but for
+    /// a table that needs more. 0: the document's own width.
+    pub prose: f32 = 0.0
 }
 
 /// Markdown at the size of the rest of the app: a note, a comment, a card's context.
@@ -65,8 +70,12 @@ pub struct Laid {
     pub frame: ui.Rect = ui.Rect.zero()
     /// A table's rows, by their bottoms.
     pub rows: Vec<f32> = []
+    /// How much of a table that is wider than its room is out of sight, and so how far it scrolls.
+    pub over: f32 = 0.0
     /// Whether a diff has its lines' numbers.
     pub numbered: bool = false
+    /// Where the block's column starts: what all of the above is moved by.
+    pub x: f32 = 0.0
 }
 
 /// The size of a picture that has arrived, in points.
@@ -89,6 +98,24 @@ pub fn look_of(b: helm.doc.Block, base: Look) -> Look {
 
 /// Lays `b` out in `w` points. `picture`: the size of the image it shows, once that has arrived.
 pub fn block(d: helm.doc.Doc, b: helm.doc.Block, w: f32, base: Look, picture: Option<Size>) -> Laid {
+    if base.prose <= 0.0 || base.prose >= w { return block_in(d, b, w, base, picture) }
+    let room = base.prose
+    if b.kind is .Table { aligns } { room = std.f32.clamp(natural(d.text, b.paras, aligns.len(), look_of(b, base)), room, w) }
+    let out = block_in(d, b, room, base, picture)
+    out.shift((w - room) / 2.0)
+    out
+}
+
+/// Moves it all right.
+fn Laid.shift(mut l: Laid, dx: f32) {
+    l.x = dx
+    l.frame = l.frame.offset(dx, 0.0)
+    for i in 0..l.areas.len() { l.areas[i].at = l.areas[i].at.offset(dx, 0.0) }
+    for i in 0..l.lines.len() { l.lines[i].x += dx }
+    for i in 0..l.words.len() { l.words[i].x += dx }
+}
+
+fn block_in(d: helm.doc.Doc, b: helm.doc.Block, w: f32, base: Look, picture: Option<Size>) -> Laid {
     let out = Laid {}
     let left: f32 = 0.0
     for f in b.frames { left += if f == .List { LIST } else { QUOTE } }
@@ -105,10 +132,10 @@ pub fn block(d: helm.doc.Doc, b: helm.doc.Block, w: f32, base: Look, picture: Op
             // The sign stands apart from the code, whose further lines start under its first.
             out.h = out.paragraph(d.text, b.paras[0], x, 4.0, left + room - x - 6.0, look, if out.numbered { 14.0 } else { look.size * 0.6 }) + 4.0
         }
-        .Table { aligns } => out.table(d.text, b.paras, aligns, left, room, look)
+        .Table { aligns } => out.table(d.text, b.paras, aligns, left, room, look, b.pan)
         .Rule => out.h = 1.0
         .Image { .. } => {
-            let (iw, ih) = if picture is .Some(p) { (p.w, p.h) } else { (room, 120.0f32) }
+            let (iw, ih) = if picture is .Some(p) { (p.w, p.h) } else { (room, 34.0f32) }
             let k = std.f32.min(1.0, room / std.f32.max(iw, 1.0))
             out.frame = ui.Rect.new(left, 0.0, iw * k, ih * k)
             out.h = ih * k
@@ -151,27 +178,31 @@ priv fn around(b: helm.doc.Block, shared: u64) -> (f32, f32) {
 
 // ---------------------------------------------------------------- tables
 
+/// A word wider than this is broken in a narrow column.
+const LONGEST: f32 = 120.0
+
 /// Its columns are as wide as their widest cell where that fits, sharing what is left; else each
-/// gives up space in proportion to what it has over its longest word.
-fn Laid.table(mut l: Laid, text: str, cells: Vec<helm.doc.Para>, aligns: Vec<md.Align>, left: f32, w: f32, look: Look) {
+/// gives up space in proportion to what it has over its longest word. A table that is still wider scrolls: `pan`.
+fn Laid.table(mut l: Laid, text: str, cells: Vec<helm.doc.Para>, aligns: Vec<md.Align>, left: f32, w: f32, look: Look, pan: f32) {
     let n = aligns.len()
     let (natural, least): (Vec<f32>, Vec<f32>) = ([CELL_X * 2.0 for _a in aligns], [CELL_X * 2.0 for _a in aligns])
     for i in 0..cells.len() {
         let (whole, word) = extent(text, cells[i], look)
         natural[i % n] = std.f32.max(natural[i % n], std.f32.ceil(whole) + 1.0 + CELL_X * 2.0)
-        least[i % n] = std.f32.max(least[i % n], std.f32.ceil(std.f32.min(word, 240.0)) + 1.0 + CELL_X * 2.0)
+        least[i % n] = std.f32.max(least[i % n], std.f32.ceil(std.f32.min(word, LONGEST)) + 1.0 + CELL_X * 2.0)
     }
     let (all, low): (f32, f32) = (0.0, 0.0)
     for i in 0..n { all += natural[i]; low += least[i] }
     let widths = [0.0f32 for _a in aligns]
     for i in 0..n {
         widths[i] = if all <= w { natural[i] * w / all }
-            else if low >= w { least[i] * w / low }
+            else if low >= w { least[i] }
             else { least[i] + (natural[i] - least[i]) * (w - low) / (all - low) }
     }
-    let y: f32 = 0.0
+    l.over = if all > w { std.f32.max(low - w, 0.0) } else { 0.0 }
+    let (y, start) = (0.0f32, left - std.f32.clamp(pan, 0.0, l.over))
     for r in 0..cells.len() / n {
-        let (x, bottom, first) = (left, y, l.areas.len())
+        let (x, bottom, first) = (start, y, l.areas.len())
         for c in 0..n {
             let p = cells[r * n + c]
             let from = l.lines.len()
@@ -180,7 +211,7 @@ fn Laid.table(mut l: Laid, text: str, cells: Vec<helm.doc.Para>, aligns: Vec<md.
             x += widths[c]
         }
         // A press beside a short cell is on it.
-        x = left
+        x = start
         for c in 0..n {
             l.areas[first + c].at = ui.Rect.new(x, y, widths[c], bottom - y)
             x += widths[c]
@@ -190,6 +221,15 @@ fn Laid.table(mut l: Laid, text: str, cells: Vec<helm.doc.Para>, aligns: Vec<md.
     }
     l.frame = ui.Rect.new(left, 0.0, w, y)
     l.h = y
+}
+
+/// How wide a table with every cell on one line is.
+fn natural(text: str, cells: Vec<helm.doc.Para>, columns: u64, look: Look) -> f32 {
+    let widest = [0.0f32 for _c in 0..columns]
+    for i in 0..cells.len() { widest[i % columns] = std.f32.max(widest[i % columns], std.f32.ceil(extent(text, cells[i], look).0) + 1.0 + CELL_X * 2.0) }
+    let all: f32 = 0.0
+    for w in widest { all += w }
+    all
 }
 
 /// How wide a cell is on one line, and its longest word.

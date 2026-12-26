@@ -29,8 +29,6 @@ pub struct Window {
     pub ribbon_open: bool = false
     /// The icon whose pictures `App.peek` shows.
     pub peek_at: ui.Rect = ui.Rect.zero()
-    /// The picture open over the window.
-    pub viewing: Option<helm.media.Viewing> = .None
 }
 
 /// An open menu, and where.
@@ -59,10 +57,6 @@ pub struct Window {
     Usage(Option<helm.view.Popup>)
     /// The connection ribbon, opened or closed.
     Ribbon
-    /// A picture, over the window; a double click shows it at its own size, or fits it again.
-    View(helm.media.Viewing)
-    Zoom
-    CloseView
 }
 
 const FIELDS: [helm.Field; 9] = [.Composer, .Thread, .Need, .Dialog, .Outcome, .Changes, .Purpose, .Note, .Reason]
@@ -92,10 +86,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         .FoldAgents => a.window.agents_folded = !a.window.agents_folded
         .Usage(over) => a.window.usage_over = over
         .Ribbon => a.window.ribbon_open = !a.window.ribbon_open
-        .View(x) => { a.peek.close(); a.window.viewing = .Some(x) }
-        .Zoom => helm.change(mut a.window.viewing) { mut x => x.full = !x.full }
         .Back(view) => { a.close_side(); a.select(view) }
-        .CloseView => a.window.viewing = .None
     }
 }
 

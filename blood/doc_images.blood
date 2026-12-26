@@ -9,7 +9,7 @@
 /// seconds). Each picture fits the column, keeping its aspect ratio, and opens in the lightbox on a click. An image that
 /// does not load shows a quiet box with an image icon and its alt text.
 ///
-/// Ported from `app/src/doc_images.rs`. Still there: decoding the files and drawing them.
+/// Ported from `app/src/doc_images.rs`. `helm.images` reads the files. Still there: the images' right-click menu.
 namespace helm.doc_images
 
 /// Images looked up when a document opens, at most.

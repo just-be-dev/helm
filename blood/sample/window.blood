@@ -94,7 +94,7 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         "images" => {
             let looks: Vec<(str, u32, u32, u32, u32)> = [("a", 320, 200, 0x284678, 0xb45a8c), ("b", 240, 240, 0x1e6e5a, 0xdcc878), ("c", 300, 180, 0x5a3c28, 0x3c78c8)]
             for (id, w, h, from, to) in looks {
-                a.media.sample.insert(std.text.repeat(id, 64), picture(w, h, from, to))
+                a.images.sample.insert(std.text.repeat(id, 64), picture(w, h, from, to))
             }
             let _ = a.composer.images.add("checkout-error.png", picture(144, 90, 0x963228, 0xf0a050))
             let _ = a.composer.images.add("pasted image.png", picture(80, 80, 0x32328c, 0x78c8e6))

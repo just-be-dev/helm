@@ -1,0 +1,96 @@
+/// The conversations of a review: a comment's card with its turns, the follow-up under it, and the comment being
+/// written.
+///
+/// Ported from `comment_card`, `collapsed_card`, `reply`, `conversation_foot` and `composer` of `app/src/review.rs`.
+namespace helm.view
+
+/// The key of a comment's card.
+fn talk_key(id: str) -> str { "talk-$id" }
+
+fn review_comments(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, list: Vec<helm.protocol.ReviewComment>, w: f32) { for c in list { review_comment(s, mut v, r, c, w) } }
+
+fn review_comment(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, c: helm.protocol.ReviewComment, w: f32) {
+    // A draft being edited gives its place to the field.
+    if r.composer is .Some(edit) && edit.editing == .Some(c.id.clone()) { review_composer(s, mut v, r, w); return }
+    let k = helm.review.say.comment_head(r, c)
+    let sent = c.sent_at.is_some()
+    let inner = w - 20.0
+    if k.folded is .Some((first, count)) {
+        let st = v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, RAISED)), hover_bg: .Some(ink(v, RAISED_HOVER)), border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0 })
+        v.row(talk_key(c.id), ui.Box { w: .Fixed(w), align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 4.0), style: st }) { mut v =>
+            v.on_click(.Review(.Collapse { id: c.id.clone(), on: false }))
+            badge(mut v, "badge", k.badge, .Subtle)
+            if !k.place.is_empty() { let _ = tag(mut v, "place", std.text.join(k.place, " · "), 200.0, SMALL, MUTED) }
+            line(mut v, "first", first, std.f32.max(inner - 330.0, 60.0), SMALL, BODY)
+            v.space()
+            let _ = tag(mut v, "count", count, 90.0, SMALL, MUTED)
+            icon_button(mut v, "open", .Down, "Expand this conversation", Button { kind: .GhostMuted }, .Review(.Collapse { id: c.id.clone(), on: false }))
+        }
+        return
+    }
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(ink(v, RAISED)), border: .Some(ink(v, if sent { PANEL_EDGE } else { ACCENT })), border_w: 1.0 })
+    v.col(talk_key(c.id), ui.Box { w: .Fixed(w), gap: 4.0, pad: ui.Insets.xy(10.0, 6.0), style: st }) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(inner), h: .Fixed(20.0), align: .Center, gap: 6.0 }) { mut v =>
+            badge(mut v, "badge", k.badge, if sent { .Subtle } else { .Accent })
+            for i in 0..k.place.len() { let _ = tag(mut v, "place$i", k.place[i], 240.0, SMALL, MUTED) }
+            v.space()
+            if sent { button(mut v, "fold", "Collapse", Button { kind: .GhostMuted, icon: .Some(.Up), help: "Fold this conversation to one line" }, .Review(.Collapse { id: c.id.clone(), on: true })) }
+            if k.edit { button(mut v, "edit", "Edit", Button { kind: .GhostMuted }, .Review(.Edit(c.id.clone()))) }
+            if k.delete { button(mut v, "delete", "Delete", Button { kind: .GhostMuted }, .Review(.Delete(c.id.clone()))) }
+        }
+        para(mut v, "text", c.text, inner, UI, if sent { BODY } else { TEXT })
+        for i in 0..c.replies.len() { review_turn(s, mut v, r, c, i, inner) }
+        talk_foot(s, mut v, r, c, inner)
+    }
+}
+
+/// One turn after a sent comment: the thread's answer, or the user's follow-up.
+fn review_turn(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, c: helm.protocol.ReviewComment, i: u64, w: f32) {
+    let mine = c.replies[i].author == .Some(helm.review.REPLY_USER)
+    v.row("turn-$i", ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+        v.rect("bar", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(v, if mine { ACCENT } else { PANEL_EDGE })) }) })
+        v.col("said", ui.Box { w: .Fixed(w - 10.0), gap: 2.0 }) { mut v =>
+            line(mut v, "who", helm.review.say.reply_head(r, c.replies[i]), w - 10.0, SMALL, MUTED)
+            if mine { para(mut v, "text", c.replies[i].text, w - 10.0, UI, BODY) } else { text(s, mut v, "text", helm.documents.review_turn(c.id, i), w - 10.0, helm.layout.Look {}) }
+        }
+    }
+}
+
+/// Under a sent comment: that the thread is at it, the field for the next question, or the button that opens it.
+fn talk_foot(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, c: helm.protocol.ReviewComment, w: f32) {
+    match helm.review.say.foot(r, c) {
+        .None => {}
+        .Waiting(t) => para(mut v, "waiting", t, w, SMALL_PARA, MUTED)
+        .Closed(why) => para(mut v, "closed", why, w, SMALL_PARA, MUTED)
+        .FollowUp => button(mut v, "follow", "Follow up", Button { kind: .GhostMuted }, .Review(.FollowUp(c.id.clone())))
+        .Field => {
+            let .Some(f) = r.follow_up else { return }
+            v.col("next", ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 2.0, bottom: 0.0 } }) { mut v =>
+                reader_area(s, mut v, .ReviewFollowUp, f.text, AreaLook { label: "Follow-up", hint: helm.review.say.FOLLOW_UP_PLACEHOLDER, w, min: 2, max: 8 })
+                v.row("foot", ui.Box { w: .Fixed(w), align: .Center, gap: 6.0 }) { mut v =>
+                    if f.error is .Some(e) { line(mut v, "error", e, w - 140.0, SMALL, DANGER) }
+                    v.space()
+                    button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Review(.CancelFollowUp))
+                    button(mut v, "send", if f.sending { "Sending…" } else { "Send" }, Button { kind: .Submit, disabled: f.text.trim().is_empty() || f.sending, help: "⌘↩", help_side: .AboveEnd }, .Review(.SendFollowUp))
+                }
+            }
+        }
+    }
+}
+
+/// The comment being written: the field, what it is on or what went wrong, and its buttons.
+fn review_composer(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, w: f32) {
+    let .Some(c) = r.composer else { return }
+    let off = c.text.trim().is_empty() || c.asking
+    v.col("writing", ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
+        reader_area(s, mut v, .ReviewComment, c.text, AreaLook { label: "Review comment", hint: helm.review.say.COMPOSER_PLACEHOLDER, w, min: 2, max: 8 })
+        v.on_key(.Enter, ui.Mods { cmd: true, shift: true }, .Review(.Ask))
+        v.row("foot", ui.Box { w: .Fixed(w), align: .Center, gap: 6.0 }) { mut v =>
+            line(mut v, "on", c.error ?? helm.review.say.composer_place(c.anchor), w - 230.0, SMALL, if c.error.is_some() { DANGER } else { MUTED })
+            v.space()
+            button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Review(.Cancel))
+            button(mut v, "ask", if c.asking { "Asking…" } else { "Ask" }, Button { kind: .Outline, disabled: off, help: "⇧⌘↩", help_side: .AboveEnd }, .Review(.Ask))
+            button(mut v, "add", if c.editing.is_some() { "Save" } else { "Add draft" }, Button { kind: .Submit, disabled: off, help: "⌘↩", help_side: .AboveEnd }, .Review(.Save))
+        }
+    }
+}

@@ -1,9 +1,9 @@
-# Helm's main screen in Blood
+# Helm's window in Blood
 
-Helm's sidebar, feed and thread panel drawn with Blood UI, on helmd or on the sample data of Helm's own
-`readme-hero` scene (`--sample`, or `HELM_SAMPLE=1`). `helm-in-blood.png` is this app, `helm-in-rune.png` the Rust
-app drawing the same scene on the same Linux machine. The state behind it (`app.blood`) is the whole app's; many
-views are still to be drawn. `AGENTS.md` says how it is put together, `mise run blood:drift` what is left.
+Helm's desktop window drawn with Blood UI, on helmd or on made-up data (`--sample`, or `--scene NAME` for one state of it):
+the feed, agents, threads, commands in their terminals, artifacts and reviews with their comments, settings and costs.
+`AGENTS.md` says how it is put together, `mise run blood:drift` what is left. Not here yet: Annotate UI, playing videos, and
+the menus of images.
 
 ## Run it on a Mac
 
@@ -11,7 +11,8 @@ views are still to be drawn. `AGENTS.md` says how it is put together, `mise run 
 `mise run blood:open` packs `blood/out/Helm Blood.app` (`blood:bundle` only packs it): its own name and id, signed for this Mac only.
 Both sit beside the Rust Helm.app. They never start helmd by themselves ("Start helmd" in the window does), nor stop it or the other app.
 Their own files (what was open, drafts, crash reports) are in `~/.helm/run/blood-app/`; settings and what is read are helmd's, so shared.
-It needs Blood 0.0.23, which `blood` offers to download. Nobody has run this on a Mac yet.
+It needs Blood 0.0.23, which `blood` offers to download. Nobody has run this on a Mac yet; its Mac code does compile, on Linux:
+`blood build helm.main --dev --target aarch64-apple-darwin --emit ir -o /tmp/mac`, then `clang -target arm64-apple-macosx15.0.0 -c` on each file.
 
 ## Tests and Linux
 

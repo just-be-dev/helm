@@ -15,6 +15,8 @@ pub struct Index {
     pub reviewed: Set<str> = []
     /// Groups and mechanical sections whose files are all reviewed.
     done: Set<str> = []
+    /// How many files each section touches, and how many of them are reviewed.
+    progress: Map<str, (u64, u64)> = Map.new()
 }
 
 pub fn Index.of(g: helm.protocol.ReviewGetResult) -> Index {
@@ -36,7 +38,11 @@ pub fn Index.of(g: helm.protocol.ReviewGetResult) -> Index {
     // A section's hunks the skeleton does not know have no file, so they do not count.
     for (id, hunks) in sections(g.guide) {
         let known = hunks.filter { h => paths.contains(h) }
-        if !known.is_empty() && known.all({ h => x.reviewed.contains(paths.lookup(h) ?? "") }) { x.done.insert(id.clone()) }
+        let files: Set<str> = []
+        for h in known { files.insert(paths.lookup(h) ?? "") }
+        let done = files.items().count { p => x.reviewed.contains(p) }
+        x.progress.insert(id.clone(), (files.len(), done))
+        if !known.is_empty() && done == files.len() { x.done.insert(id.clone()) }
     }
     x
 }
@@ -51,3 +57,6 @@ fn sections(g: helm.protocol.ReviewGuide) -> Vec<(str, Vec<str>)> {
 pub fn Index.place(x: Index, hunk: str) -> Option<(u64, u64)> { x.at.lookup(hunk) }
 pub fn Index.file_hunks(x: Index, path: str) -> Vec<str> { x.files.lookup(path) ?? [] }
 pub fn Index.section_done(x: Index, id: str) -> bool { x.done.contains(id) }
+
+/// How many files section `id` touches, and how many of them are reviewed.
+pub fn Index.files_of(x: Index, id: str) -> (u64, u64) { x.progress.lookup(id) ?? (0, 0) }

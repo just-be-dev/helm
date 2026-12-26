@@ -8,7 +8,7 @@
 ///   is never overwritten: the next free ` (2)`, ` (3)`… is taken.
 /// - The confirmation: an inline note under the header, "Saved to ~/Downloads/<file> · Reveal".
 ///
-/// Ported from `app/src/download.rs`. Still there: drawing the button and the note.
+/// Ported from `app/src/download.rs`. Drawn by `view/artifact.blood`.
 namespace helm.download
 
 /// What the last Download click did, shown under the panel's header.

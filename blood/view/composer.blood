@@ -114,9 +114,9 @@ fn quiet_box<M>(v: ui.View<M>, radius: f32) -> ui.Style { ui.Style { radius, bg:
 
 fn image_chip(s: helm.App, mut v: ui.View<helm.Msg>, i: helm.attach.Attachment, w: f32) {
     let what = helm.attach.describe(.Some(i.name.clone()), i.size)
-    let key = helm.media.thumb_of(i.key)
+    let file = helm.images.attached(i.key)
     v.row("image-${i.key}", ui.Box { w: .Fixed(w), h: .Fixed(ATTACHED), align: .Center, gap: 6.0, pad: ui.Insets { left: 4.0, right: 2.0, top: 0.0, bottom: 0.0 }, style: v.style(quiet_box(v, 10.0)) }) { mut v =>
-        picture_button(s, mut v, "thumb", helm.media.Viewing { key, title: what.clone() }, ui.Size { w: THUMB, h: THUMB }, "$what · ${helm.attach.size_label(i.bytes.len())} · Click to enlarge")
+        picture_button(s, mut v, "thumb", helm.lightbox.Open { file, title: what.clone() }, ui.Size { w: THUMB, h: THUMB }, "$what · ${helm.attach.size_label(i.bytes.len())} · Click to enlarge")
         v.col("words", ui.Box { w: .Fixed(w - THUMB - 42.0), gap: 2.0 }) { mut v =>
             line(mut v, "name", i.name, w - THUMB - 42.0, SMALL_MEDIUM, TEXT)
             line(mut v, "size", helm.attach.size_label(i.bytes.len()), w - THUMB - 42.0, SMALL, MUTED)

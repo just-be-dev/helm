@@ -1,0 +1,272 @@
+/// The pictures on screen, the messages' and the composer's too: each is loaded, kept and let go of here, and asked for by its file
+/// (or by a name of the app's own, for bytes it already has).
+///
+/// A view draws `s.images.of(path)`, which is there once the file was read. What to read is worked out in `update`
+/// ([look]), never while drawing: an area whose view shows a file adds it to [wanted]. A [Loader] reads and decodes in
+/// the background, and hands the window the pixels (`helm.view.upload`), which makes the texture.
+///
+/// The image open over the whole window (`helm.lightbox`) is here too.
+namespace helm.images
+
+/// An image, once it can be drawn: its texture, and the size of the file, which is the one comments are in.
+@derive(Copy, Eq, Show) pub struct Shown { pub image: ui.ImageId, pub w: u32, pub h: u32 }
+
+pub enum State {
+    Loading
+    Ready { shown: Shown, bytes: u64 }
+    /// Why it can't be shown, for the user.
+    Failed(str)
+}
+
+/// Something to load.
+pub enum Order { File(str), Bytes { name: str, bytes: Vec<u8> } }
+
+pub struct Images {
+    all: Map<str, State> = Map.new()
+    /// The pixels of the picture that takes comments, to cut what they point at from.
+    kept: Option<(str, image.Image)> = .None
+    keep: str = ""
+    orders: Vec<Order> = []
+    /// In the order they were last wanted; the first ones go when there are too many.
+    used: Vec<str> = []
+    /// Textures to give back to the window.
+    pub dropped: Vec<ui.ImageId> = []
+    /// helmd's attachment store, where the pictures of messages are.
+    pub store: str = ""
+    /// The sample's pictures by image id, as PNG: it has no files.
+    pub sample: Map<str, Vec<u8>> = Map.new()
+    /// What fills the window over everything.
+    pub open: Option<helm.lightbox.Open> = .None
+}
+
+/// Pixels kept as textures, at most; what is on screen always stays.
+const MOST_BYTES: u64 = 384 * 1024 * 1024
+
+pub fn Images.of(i: Images, name: str) -> Option<Shown> { if i.all.get_view(name) is .Some(s) && s is .Ready { shown, .. } { .Some(shown) } else { .None } }
+
+/// The name of a message's picture: its file in helmd's store. Empty when it can't have one.
+pub fn Images.stored(i: Images, r: helm.protocol.ImageRef) -> str {
+    if i.sample.contains(r.id) { return "image/${r.id}" }
+    helm.attach.stored_path(i.store, r) ?? ""
+}
+
+/// The name of the composer's image `key`.
+pub fn attached(key: u64) -> str { "attached/$key" }
+
+/// How far a thread is by its own line, maybe with a picture (`thread.progress`).
+pub fn progress(t: helm.inspector.OpenThread) -> Option<helm.protocol.ThreadProgress> { if t.read is .Some(r) { r.thread.progress.clone() } else { .None } }
+
+/// The size of a picture as it fits in `w` by `h` points, never larger than it is.
+pub fn Shown.fit(s: Shown, w: f32, h: f32) -> ui.Size {
+    let (pw, ph) = (std.num.max(s.w, 1).to_f32(), std.num.max(s.h, 1).to_f32())
+    let k = std.num.min(1.0, std.num.min(w / pw, h / ph))
+    ui.Size { w: pw * k, h: ph * k }
+}
+
+/// Why `name` can't be shown; none while it can or is on its way.
+pub fn Images.failed(i: Images, name: str) -> Option<str> { if i.all.get_view(name) is .Some(s) && s is .Failed(why) { .Some(why.clone()) } else { .None } }
+
+/// Loads `path`, unless it is here or on its way.
+pub fn Images.want(mut i: Images, path: str) {
+    if path.is_empty() { return }
+    i.used.retain { u => u != path }
+    i.used.push(path.clone())
+    if i.all.contains(path) { return }
+    i.all.insert(path.clone(), .Loading)
+    i.orders.push(.File(path.clone()))
+}
+
+/// Shows an image the app has the bytes of, under a name of its own.
+pub fn Images.put(mut i: Images, name: str, move bytes: Vec<u8>) {
+    if i.all.contains(name) { return }
+    i.used.push(name.clone())
+    i.all.insert(name.clone(), .Loading)
+    i.orders.push(.Bytes { name: name.clone(), bytes })
+}
+
+/// The file changed, or the name is over: it is read again when next wanted.
+pub fn Images.forget(mut i: Images, name: str) {
+    if i.all.remove(name) is .Some(s) && s is .Ready { shown, .. } { i.dropped.push(shown.image) }
+    i.used.retain { u => u != name }
+}
+
+pub fn Images.take_orders(mut i: Images) -> Vec<Order> { std.mem.take(mut i.orders) }
+
+/// `name` came: its texture, or why there is none.
+pub fn Images.came(mut i: Images, name: str, move got: Result<helm.image_load.Picture, str>, texture: ui.ImageId) {
+    match move got {
+        .Err(why) => i.all.insert(name.clone(), .Failed(why))
+        .Ok(p) => {
+            i.all.insert(name.clone(), .Ready { shown: Shown { image: texture, w: p.w, h: p.h }, bytes: p.pixels.pixels.len() })
+            if name == i.keep { i.kept = .Some((name.clone(), p.pixels)) }
+        }
+    }
+}
+
+/// Lets go of what was wanted longest ago, but for the last `on_screen`.
+priv fn Images.trim(mut i: Images, on_screen: u64) {
+    let total: u64 = 0
+    for s in i.all.values_view() { if s is .Ready { bytes, .. } { total += bytes } }
+    while total > MOST_BYTES && i.used.len() > on_screen {
+        let name = i.used[0].clone()
+        if i.all.get_view(name) is .Some(s) && s is .Ready { bytes, .. } { total -= std.num.min(total, bytes) }
+        i.forget(name)
+    }
+}
+
+/// What comment mark `m` on the picture `path` points at, as a PNG.
+pub fn Images.crop(i: Images, path: str, m: helm.protocol.ArtifactImageMark) -> Option<Vec<u8>> {
+    let .Some((name, pixels)) = i.kept else { return .None }
+    if name != path { return .None }
+    let cut = helm.picture.crop(pixels.clone(), m)?
+    (try image.png_encode(cut)).ok()
+}
+
+// ---------------------------------------------------------------- in the background
+
+/// Reads and decodes images away from the window: a decode of a full-page screenshot takes longer than a frame.
+pub struct Loader {
+    priv orders: std.sync.Channel<Order>
+    priv done: helm.mailbox.Mailbox<Done>
+}
+
+pub struct Done { pub name: str, pub got: Result<helm.image_load.Picture, str> }
+
+pub fn Loader.open() -> Loader needs { std.sys.Unix } fails { std.sys.IoError } {
+    let done = helm.mailbox.Mailbox.open<Done>()?
+    Loader { orders: std.sync.Channel.unbounded(), done }
+}
+
+pub fn Loader.close(move l: Loader) needs { std.sys.Net } {
+    let Loader { orders, done } = move l
+    std.sync.Channel.release(move orders)
+    helm.mailbox.Mailbox.close(move done)
+}
+
+/// Readable while an image waits for the window (`ui.app.Shell.fd`).
+pub fn Loader.fd(l: Loader) -> i32 { l.done.fd() }
+
+pub fn Loader.order(l: Loader, move o: Order) { let _ = l.orders.try_send(move o) }
+
+/// The next one that came, or none; never waits.
+pub fn Loader.next(l: Loader) -> Option<Done> needs { std.sys.Net } { l.done.next() }
+
+/// Loads what is ordered, until the scope it runs in is cancelled.
+pub fn Loader.run(l: Loader) needs { std.sys.Net, std.sys.Fs, std.tasks.Tasks } {
+    while !std.tasks.scope_cancelled() {
+        if l.orders.recv_timeout(std.time.millis(250).ns.to_u64()) is .Ok(o) { l.done.put(load(move o)) }
+    }
+}
+
+/// Reads and decodes one.
+pub fn load(move o: Order) -> Done needs { std.sys.Fs } {
+    match move o {
+        .File(path) => Done { got: helm.image_load.file(path), name: path }
+        .Bytes { name, bytes } => Done { got: helm.image_load.bytes(bytes), name }
+    }
+}
+
+// ---------------------------------------------------------------- in the app
+
+/// The files the window shows now.
+pub fn wanted(a: helm.App) -> Vec<str> {
+    let out = said(a)
+    if a.review is .Some(r) { out.append_cloned(helm.review.gallery.shown(r)); return out }
+    let .Some(p) = a.artifacts.panel else { return out }
+    match helm.artifacts.say.body(p) {
+        .Picture => out.push(p.path())
+        .Video => if p.video is .Some(v) && v.poster is .Some(file) { out.push(file.clone()) }
+        .Page(.Ready(png)) => out.push(png.clone())
+        .Document(_) => for file in p.images.files.values_view() { out.push(file.clone()) }
+        _ => {}
+    }
+    out
+}
+
+/// The pictures of what is said: in the transcript, the open thread, and the card an image icon shows.
+fn said(a: helm.App) -> Vec<str> {
+    let out: Vec<str> = []
+    let refs: Vec<helm.protocol.ImageRef> = if a.peek.shown() is .Some((_, images)) { images } else { [] }
+    if a.feed.transcript && a.view == .Dispatch { for i in a.session.items { refs.append_cloned(i.images) } }
+    if a.thread is .Some(t) {
+        for b in t.blocks { if b.kind is .Tools(calls) { for c in calls { if c.result is .Some(r) { refs.append_cloned(r.images) } } } }
+        if progress(t) is .Some(p) && p.image is .Some(path) { out.push(path.clone()) }
+    }
+    for r in refs { if !a.images.sample.contains(r.id) { out.push(a.images.stored(r)) } }
+    out
+}
+
+/// After every change: loads what is shown and is not there yet.
+pub fn look(mut a: helm.App) {
+    let files = wanted(a)
+    let keep: str = if a.artifacts.panel is .Some(p) && p.kind == "image" && p.got.is_some() { p.path() } else { "" }
+    if keep != a.images.keep {
+        a.images.kept = .None
+        // Its pixels went when it was only looked at.
+        if !keep.is_empty() { a.images.forget(keep) }
+        a.images.keep = keep.clone()
+    }
+    for f in files { a.images.want(f) }
+    for id in a.images.sample.keys() { if a.images.sample.lookup(id) is .Some(png) { a.images.put("image/$id", png) } }
+    for i in a.composer.images.items { a.images.put(attached(i.key), i.bytes.clone()) }
+    a.images.trim(files.len())
+    // The panel says when its picture can take comments, and why there is none.
+    let size: Option<Result<(u32, u32), str>> = .None
+    if a.artifacts.panel is .Some(p) && p.picture.is_none() && helm.artifacts.say.body(p) == .Picture {
+        if a.images.of(p.path()) is .Some(s) { size = .Some(.Ok((s.w, s.h))) } else if a.images.failed(p.path()) is .Some(why) { size = .Some(.Err(why)) }
+    }
+    if size is .Some(got) { a.artifacts.decoded(got) }
+}
+
+@derive(Eq, Show) pub enum Msg {
+    /// A picture pressed, by the address the document has for it.
+    Enlarge(helm.lightbox.Open)
+    Close
+    Zoom(helm.diagram.Zoom)
+    /// The bar's −, + and level, and ⌘C.
+    Out
+    In
+    Fit
+    Copy
+    Preview
+    /// "Copy image" of a file that isn't open here.
+    CopyFile(str)
+    /// A press that does nothing, on a diagram that has the window.
+    Nothing
+}
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Nothing => {}
+        .Enlarge(open) => { a.peek.close(); a.images.open = .Some(open) }
+        .Close => a.images.open = .None
+        .Zoom(zoom) => helm.change(mut a.images.open) { mut o => o.zoom = zoom }
+        .In => helm.change(mut a.images.open) { mut o => o.step(true) }
+        .Out => helm.change(mut a.images.open) { mut o => o.step(false) }
+        .Fit => helm.change(mut a.images.open) { mut o => o.zoom = helm.diagram.Zoom {} }
+        .Copy => if a.images.open is .Some(o) { copy(mut a, o.file) }
+        .Preview => if a.images.open is .Some(o) && o.is_file() { a.effect(.Preview(o.file.clone())) }
+        .CopyFile(file) => copy(mut a, file)
+    }
+}
+
+/// "Copy image"
+pub fn copy(mut a: helm.App, file: str) {
+    if !file.starts_with("/") { a.warn("Couldn't copy the image: it hasn't loaded."); return }
+    a.effect(.CopyImage(file.clone()))
+    a.say("Image copied.")
+}
+
+/// A picture in the document of the panel was pressed: it opens over the window.
+pub fn press(mut a: helm.App, src: str) {
+    let .Some(p) = a.artifacts.panel else { return }
+    let .Some(file) = p.images.files.lookup(src) else { return }
+    if a.images.of(file) is .Some(s) { a.images.open = .Some(helm.lightbox.Open { title: helm.attach.describe(.Some(helm.artifacts.file_name(file)), .Some((s.w, s.h))), what: .Image, file }) }
+}
+
+/// Escape: a zoomed one is fitted first, then it closes. False when none is open.
+pub fn Images.escape(mut i: Images) -> bool {
+    let .Some(o) = i.open.clone() else { return false }
+    i.open = if o.zoom.zoomed() { .Some(helm.lightbox.Open { zoom: helm.diagram.Zoom {}, ..o }) } else { .None }
+    true
+}

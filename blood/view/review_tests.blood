@@ -1,0 +1,214 @@
+/// The guided review driven as a person would, and on a section of hundreds of hunks (`app/src/review/large_tests.rs`,
+/// `sticky_tests.rs`). No window or GPU behind it.
+namespace helm.view.review_tests
+
+const RETRY: str = "e2e/pages/checkout.ts#1a2b3c4d"
+
+fn asked(r: helm.view.rig.Rig, method: str) -> str {
+    for c in r.app.a.calls { if c.request.method == method { return c.request.params.clone() } }
+    ""
+}
+
+fn line(r: helm.view.rig.Rig, hunk: str, i: u64) -> ui.Rect { helm.view.line_at(r.w, hunk, i) ?? ui.Rect.zero() }
+
+fn letter(mut r: helm.view.rig.Rig, ch: u32, shift: bool) { r.key(.Char { ch }, ui.Mods { shift }) }
+
+test "a drag over lines opens the comment on them; what is typed is a draft under them, then sent" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("review-group")?
+        let (a, b) = (line(r, RETRY, 4), line(r, RETRY, 6))
+        r.send(.Down { x: a.x + 300.0, y: a.y + 9.0 })
+        r.send(.Move { x: a.x + 320.0, y: b.y + 9.0 })
+        assert r.review().selection is .Some(s) && (s.from, s.to) == (4, 6)
+        r.send(.Up { x: a.x + 320.0, y: b.y + 9.0 })
+        assert r.review().composer is .Some(c) && c.anchor.start_line == .Some(43) && c.anchor.end_line == .Some(45)
+        assert r.at(helm.view.field_key(.ReviewComment)).y > line(r, RETRY, 6).y
+        r.send(.Commit { text: "Why twice?" })
+        r.key(.Enter, ui.Mods { cmd: true })
+        assert r.review().composer.is_none() && r.review().drafts().len() == 2
+        assert asked(r, "review.setState").contains("Why twice?")
+        r.press("send")
+        assert !asked(r, "artifact.sendComments").is_empty()
+    }
+}
+
+test "a press picks one line and offers a comment on it; Escape closes only the comment" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("review-group")?
+        let at = line(r, RETRY, 0)
+        r.click(at.x + 200.0, at.y + 9.0)
+        assert r.review().selection is .Some(s) && (s.from, s.to) == (0, 0)
+        r.press("comment-lines")
+        assert r.review().composer.is_some()
+        r.send(.Commit { text: "x" })
+        r.key(.Escape, ui.Mods {})
+        assert r.review().composer.is_none()
+        // Letters typed into the general comment stay there.
+        let field = r.at(helm.view.field_key(.ReviewSummary))
+        r.click(field.x + 40.0, field.y + 12.0)
+        assert r.review().summary_focused
+        letter(mut r, 106, false)
+        r.send(.Commit { text: "jolly good" })
+        assert r.review().summary == "jolly good" && r.review().step == .Group("retry")
+    }
+}
+
+test "J, K, R and V move and mark, and the rail and Next do too" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("review")?
+        letter(mut r, 106, false)
+        assert r.review().step == .Group("retry")
+        letter(mut r, 114, false)
+        assert r.review().reviewed("retry") && r.review().step == .Group("wait")
+        letter(mut r, 107, false)
+        assert r.review().step == .Group("retry")
+        letter(mut r, 114, true)
+        assert !r.review().marked("retry")
+        r.press("g-cart")
+        assert r.review().step == .Group("cart")
+        r.press("m-lockfile")
+        r.press("all")
+        assert r.review().cards().len() == 14
+        r.press("g-wait")
+        r.press("next")
+        assert r.review().step == .Group("cart")
+        r.press("g-retry")
+        letter(mut r, 118, false)
+        assert r.review().file_reviewed("e2e/pages/checkout.ts") && r.review().folded(RETRY)
+    }
+}
+
+test "a function in the guide's words goes to its lines, which are lit for a while" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("review-refs")?
+        helm.update(mut r.app.a, .Review(.Ref("e2e/helpers/frames.ts#waitForFrame")), r.app.a.now)
+        r.w.invalidate()
+        r.draw()
+        assert r.review().step == .Group("wait") && r.review().flash is .Some(f) && (f.lines.from, f.lines.to) == (3, 7)
+        assert line(r, "e2e/helpers/frames.ts#5e6f7a8b", 3).h == 18.0
+    }
+}
+
+// ---------------------------------------------------------------- hundreds of hunks
+
+const MANY: u64 = 500
+
+fn path(i: u64) -> str { "src/dir${i % 7}/file$i.rs" }
+fn id(i: u64) -> str { "${path(i)}#h$i" }
+
+/// A group of [MANY] hunks, one in each file, of 4 to 43 lines.
+fn large(loaded: bool) -> helm.view.rig.Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let r = helm.view.rig.open("review-group")?
+    let got = r.review().got.clone() ?? helm.protocol.ReviewGetResult {}
+    got.guide.head = "big"
+    got.guide.groups = [helm.protocol.ReviewGroup { id: "all", title: "All", risk: "low", attention: "skim", hunks: [helm.protocol.ReviewHunkRef { id: id(i) } for i in 0..MANY] }]
+    got.guide.mechanical = []
+    got.skeleton.files = [helm.protocol.ReviewFile { path: path(i), hunks: [helm.protocol.ReviewHunk { id: id(i), path: path(i), added: 4, excerpt: ["+let x = 1;"] }] } for i in 0..MANY]
+    got.state = helm.protocol.ReviewState {}
+    let a = r.app.a
+    helm.change(mut a.review) { mut x =>
+        x.show(got.clone(), .None)
+        x.go(.Group("all"))
+        if loaded { fill(mut x) }
+    }
+    a.calls.clear()
+    helm.update(mut a, .Review(.ClearLines), a.now)
+    helm.view.rig.Rig.of(a)
+}
+
+fn fill(mut x: helm.review.Review) {
+    for i in 0..MANY { x.hunks.insert(id(i), helm.protocol.ReviewHunkText { id: id(i), path: path(i), old_start: 1, new_start: 1, lines: ["+let v$j = $i; // mark${i}x" for j in 0..4 + i % 40] }) }
+    x.loading = []
+}
+
+fn drawn(r: helm.view.rig.Rig) -> u64 {
+    let n: u64 = 0
+    for i in 0..MANY { if helm.view.drawn_as(r.w, helm.view.hunk_key(id(i))).is_some() { n += 1 } }
+    n
+}
+
+fn pane(r: helm.view.rig.Rig) -> ui.Rect { r.at(helm.view.pane_key(.Review)) }
+fn top(r: helm.view.rig.Rig, i: u64) -> f32 { r.at(helm.view.hunk_key(id(i))).y - pane(r).y }
+
+fn wheel(mut r: helm.view.rig.Rig, dy: f32) {
+    let at = pane(r)
+    r.send(.Wheel { x: at.x + 200.0, y: at.y + 200.0, dx: 0.0, dy })
+}
+
+test "only the cards near the viewport are drawn and painted, wherever it is" {
+    provide { std.sys.Host } {
+        let r = large(true)?
+        assert drawn(r) > 2 && drawn(r) < 30
+        assert r.review().painted.len() < 40
+        assert r.w.slab.v.decl.id.len() < 6000
+        for _n in 0..5 {
+            wheel(mut r, 20000.0)
+            assert drawn(r) > 2 && drawn(r) < 40
+        }
+        assert top(r, 0) == -pane(r).y
+        wheel(mut r, 1000000.0)
+        let end = r.at("next-row")
+        assert end.y > pane(r).y && end.bottom() < pane(r).bottom()
+        assert helm.view.drawn_as(r.w, helm.view.hunk_key(id(MANY - 1))).is_some()
+    }
+}
+
+test "a card's guessed height is the one it gets, so nothing moves when it is drawn" {
+    provide { std.sys.Host } {
+        let r = large(true)?
+        let guessed = [r.app.a.reader.cards.rows.tall(i) for i in 0..20]
+        for i in 0..3 { assert std.f32.abs(r.at(helm.view.hunk_key(id(i))).h - guessed[i]) < 0.5 }
+        assert r.at(helm.view.hunk_key(id(0))).h == 33.0 + 4.0 + 4.0 * 18.0
+    }
+}
+
+test "a jump and find reach a line in a card far away, under the head that stays at the top" {
+    provide { std.sys.Host } {
+        let r = large(true)?
+        helm.update(mut r.app.a, .Review(.Jump(helm.protocol.ReviewSymbolRef { hunk: id(350), line: .Some(12), end_line: .Some(13.0) })), r.app.a.now)
+        r.w.invalidate()
+        for _n in 0..4 { r.draw() }
+        let at = line(r, id(350), 11)
+        assert at.h == 18.0 && at.y >= pane(r).y + 33.0 && at.bottom() <= pane(r).bottom()
+        r.key(.Char { ch: 102 }, ui.Mods { cmd: true })
+        r.send(.Commit { text: "mark120x" })
+        for _n in 0..4 { r.draw() }
+        assert helm.find.count(r.app.a) == "1 of 4 · file120.rs"
+        let hit = line(r, id(120), 0)
+        assert hit.h == 18.0 && hit.y >= pane(r).y && hit.bottom() <= pane(r).bottom()
+    }
+}
+
+test "the head stays at the top while its card scrolls under it" {
+    provide { std.sys.Host } {
+        let r = large(true)?
+        // Card 39 has 43 lines.
+        r.app.a.reader.go.push(.Hunk { id: id(39), line: .None })
+        for _n in 0..4 { r.draw() }
+        wheel(mut r, top(r, 39) + 200.0)
+        assert top(r, 39) < -150.0
+        let stuck = r.at("stuck")
+        assert std.f32.abs(stuck.y - pane(r).y) < 0.1 && std.f32.abs(stuck.h - 33.0) < 0.1
+        // Its buttons work there.
+        letter(mut r, 118, false)
+        assert r.review().file_reviewed("src/dir4/file39.rs") && r.review().folded(id(39))
+        // The folded card is still on screen.
+        assert helm.view.drawn_as(r.w, helm.view.hunk_key(id(39))).is_some()
+    }
+}
+
+test "texts that arrive for the cards above leave the reader's place" {
+    provide { std.sys.Host } {
+        let r = large(false)?
+        r.app.a.reader.go.push(.Hunk { id: id(300), line: .None })
+        for _n in 0..4 { r.draw() }
+        // A little under the top, so that the card at the top is this one.
+        wheel(mut r, top(r, 300) + 10.0)
+        let was = top(r, 300)
+        helm.change(mut r.app.a.review) { mut x => fill(mut x) }
+        helm.update(mut r.app.a, .Review(.ClearLines), r.app.a.now)
+        r.w.invalidate()
+        for _n in 0..3 { r.draw() }
+        assert std.f32.abs(top(r, 300) - was) < 1.0
+    }
+}

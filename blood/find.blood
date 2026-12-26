@@ -10,14 +10,25 @@
 /// Matching runs over what is drawn, not the markdown source ([helm.markdown_places.find]), so `**load**
 /// event` is found by "load event" and a match never lands on `**` or a link's URL.
 ///
-/// Ported from `app/src/find.rs`. Still there: the bar and the highlights' colours (blue, stronger
-/// and ringed on the current match; comments are yellow and a match draws over them), and the
-/// review's side of it, which waits for `review/find.rs`: its matches also say which section they
-/// are in, stepping goes there first, and typing starts at the first match from the section shown.
+/// In the review a match also says which section it is in: stepping goes there first, and typing starts at the first
+/// match from the section on screen.
+///
+/// Ported from `app/src/find.rs`; the bar is drawn by `view/find.blood`.
 namespace helm.find
 
 /// What find searches: the artifact panel's document, or the open review (it takes the panel's place).
 @derive(Copy, Eq, Show) pub enum Target { Document, Review }
+
+/// A text to search: a document as it is drawn, by its id and its markdown.
+pub struct Text { pub doc: str, pub src: str }
+
+/// Where a match is.
+@derive(Eq, Show) pub enum Place {
+    /// In a document: the places of the markdown it is drawn from, in order.
+    Words { doc: str, at: Vec<md.Span> }
+    /// In a line of the review's diff.
+    Line(helm.review.find.Spot)
+}
 
 pub struct Find {
     /// The bar is shown.
@@ -27,13 +38,17 @@ pub struct Find {
     pub match_case: bool = false
     /// The current match, an index into the matches (clamped to their count).
     current: u64 = 0
-    /// The places of each match in the document, in order.
-    pub matches: Vec<Vec<md.Span>> = []
-    /// What `matches` were found with.
+    /// Every match, in order.
+    pub found: Vec<Place> = []
+    /// Which of them are in a hunk, from the first up to the last, by the section and the hunk.
+    hunks: Map<str, (u64, u64)> = Map.new()
+    /// What they were found with.
     searched: Search = Search {}
+    /// The query changed: the next search goes to its first match.
+    typed: bool = false
 }
 
-@derive(Eq) struct Search { doc: str = "", query: str = "", match_case: bool = false }
+@derive(Eq) struct Search { key: str = "", query: str = "", match_case: bool = false }
 
 /// What a key does.
 @derive(Copy, Eq, Show) pub enum Act { Open, Next, Previous, Close }
@@ -62,25 +77,34 @@ pub fn Find.set(mut f: Find, move query: str, match_case: bool) {
     f.query = query
     f.match_case = match_case
     f.current = 0
+    f.typed = true
 }
 
-/// Finds the query in `doc`, the document as shown, unless that was the last search.
-pub fn Find.search(mut f: Find, doc: str) {
-    let search = Search { doc: doc.clone(), query: if f.open { f.query.clone() } else { "" }, match_case: f.match_case }
-    if f.searched == search { return }
-    f.matches = helm.markdown_places.find(doc, search.query, f.match_case)
+/// Whether what is there to search (`key` tells one text from another) was searched already.
+fn Find.stale(mut f: Find, key: str) -> bool {
+    let search = Search { key: key.clone(), query: if f.open { f.query.clone() } else { "" }, match_case: f.match_case }
+    if f.searched == search { return false }
     f.searched = search
+    f.found.clear()
+    f.hunks.clear()
+    !f.searched.query.is_empty()
+}
+
+/// Finds the query in `texts`, unless that was the last search.
+pub fn Find.search(mut f: Find, key: str, texts: Vec<Text>) {
+    if !f.stale(key) { return }
+    for t in texts { for at in helm.markdown_places.find(t.src, f.query, f.match_case) { f.found.push(.Words { doc: t.doc.clone(), at: at.clone() }) } }
 }
 
 /// The current match, when there is one.
 pub fn Find.current(f: Find) -> Option<u64> {
-    if f.matches.is_empty() { .None } else { .Some(std.num.min(f.current, f.matches.len() - 1)) }
+    if f.found.is_empty() { .None } else { .Some(std.num.min(f.current, f.found.len() - 1)) }
 }
 
 /// The next match (`forward`) or the previous one, wrapping around; false when there are none.
 pub fn Find.step(mut f: Find, forward: bool) -> bool {
     let .Some(at) = f.current() else { return false }
-    let n = f.matches.len()
+    let n = f.found.len()
     f.current = if forward { (at + 1) % n } else { (at + n - 1) % n }
     true
 }
@@ -89,7 +113,7 @@ pub fn Find.step(mut f: Find, forward: bool) -> bool {
 /// "No matches", or nothing before a query.
 pub fn Find.counter(f: Find, place: Option<str>) -> str {
     if f.query.is_empty() { return "" }
-    let text = if f.current() is .Some(i) { "${i + 1} of ${f.matches.len()}" } else { "No matches" }
+    let text = if f.current() is .Some(i) { "${i + 1} of ${f.found.len()}" } else { "No matches" }
     if place is .Some(p) { "$text · $p" } else { text }
 }
 
@@ -98,4 +122,113 @@ pub fn field_label(target: Target) -> str { if target == .Review { "Find in revi
 /// The hover of "Aa".
 pub fn Find.case_help(f: Find) -> str {
     if f.match_case { "Matching case; press to ignore case" } else { "Ignoring case; press to match case" }
+}
+
+// ---------------------------------------------------------------- in the app
+
+/// Match `n` of document `doc`: its range there, and whether it is the current one.
+pub fn Find.marks(f: Find, d: helm.doc.Doc) -> Vec<helm.selection.Mark> {
+    let out: Vec<helm.selection.Mark> = []
+    let now = f.current()
+    for i in 0..f.found.len() {
+        if f.found[i] is .Words { doc, at } && doc == d.id && d.drawn(at[0].start, at[at.len() - 1].end) is .Some((from, to)) {
+            out.push(helm.selection.Mark { from, to, look: if now == .Some(i) { .CurrentMatch } else { .Match } })
+        }
+    }
+    out
+}
+
+/// What is found in the lines of a hunk, as section number `section` shows it: the line, where in it, and whether it is
+/// the current match.
+pub fn Find.in_hunk(f: Find, section: u64, hunk: str) -> Vec<(u64, helm.markdown.Span, bool)> {
+    let (from, to) = f.hunks.lookup("$section $hunk") ?? return []
+    let (out, now): (Vec<(u64, helm.markdown.Span, bool)>, Option<u64>) = ([], f.current())
+    for i in from..to { if f.found[i] is .Line(s) { out.push((s.line, s.at, now == .Some(i))) } }
+    out
+}
+
+/// What find searches now: the open review, else the artifact panel's document when it shows text.
+pub fn target(a: helm.App) -> Option<Target> {
+    if a.review.is_some() { return .Some(.Review) }
+    if a.artifacts.panel is .Some(p) && searchable(p.kind, p.text.is_some(), p.show_source) { .Some(.Document) } else { .None }
+}
+
+@derive(Eq, Show) pub enum Msg { Open, Close, Query(str), Case, Step { forward: bool } }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    let .Some(target) = target(a) else { return }
+    match move msg {
+        .Open => {
+            a.find.open = true
+            // Every hunk's text is loaded to search.
+            if target == .Review { helm.review.on(mut a, .Search) }
+            a.reader.focus = .Some(.Find)
+        }
+        .Close => { let _ = close(mut a) }
+        .Query(text) => { let case = a.find.match_case; a.find.set(text, case) }
+        .Case => { let query = a.find.query.clone(); a.find.set(query, !a.find.match_case); a.reader.focus = .Some(.Find) }
+        .Step { forward } => if a.find.open && a.find.step(forward) { reveal(mut a) }
+    }
+}
+
+/// Closes the bar, if it was open.
+pub fn close(mut a: helm.App) -> bool {
+    let was = a.find.open && target(a).is_some()
+    a.find.open = false
+    was
+}
+
+/// After every change: searches what is on screen again if it is another text, or the query changed.
+pub fn look(mut a: helm.App) {
+    let on = target(a)
+    if on is .None { a.find.open = false }
+    if a.review is .Some(r) {
+        let g = r.guide()
+        if a.find.stale("review/${r.thread_id}/${g.head}/${g.created_at}/${r.hunks.len()}") {
+            for t in helm.documents.overview(r) { for at in helm.markdown_places.find(t.src, a.find.query, a.find.match_case) { a.find.found.push(.Words { doc: t.doc.clone(), at: at.clone() }) } }
+            for s in helm.review.find.search(g, r.hunks, a.find.query, a.find.match_case) {
+                let (key, i) = ("${s.section} ${s.hunk}", a.find.found.len())
+                let from = if a.find.hunks.lookup(key) is .Some(at) { at.0 } else { i }
+                a.find.hunks.insert(key, (from, i + 1))
+                a.find.found.push(.Line(s.clone()))
+            }
+            if a.find.typed {
+                // Typing stays in the section on screen while it has a match.
+                let here = helm.review.find.section_index(g, r.step)
+                a.find.current = a.find.found.find_index({ x => section(x) >= here }) ?? 0
+            }
+        }
+    } else if a.artifacts.panel is .Some(p) {
+        let texts = [Text { doc: id.clone(), src: a.docs.of(id).src.clone() } for id in helm.documents.texts(p)]
+        let key = "artifact/${p.path()}/${if p.got is .Some(g) { g.version.version } else { 0 }}/${p.show_source}/${if p.text is .Some(t) { t.len() } else { 0 }}"
+        a.find.search(key, texts)
+    }
+    if a.find.typed && a.find.open { reveal(mut a) }
+    a.find.typed = false
+}
+
+fn section(p: Place) -> u64 { match p { .Words { .. } => 0, .Line(s) => s.section } }
+
+/// Brings the current match into view; in the review, goes to its section first.
+fn reveal(mut a: helm.App) {
+    let .Some(i) = a.find.current() else { return }
+    match a.find.found[i].clone() {
+        .Line(spot) => helm.review.on(mut a, .Match(spot))
+        .Words { doc, at } => {
+            if a.review.is_some() { helm.review.on(mut a, .Go(.Overview)) }
+            a.reader.go.push(helm.reader.Goal.Words { doc, at: md.Span { start: at[0].start, end: at[at.len() - 1].end } })
+        }
+    }
+}
+
+/// The counter beside the field: with the file of the current match in a review.
+pub fn count(a: helm.App) -> str {
+    let place: Option<str> = .None
+    if a.review is .Some(r) && a.find.current() is .Some(i) {
+        place = .Some(match a.find.found[i] {
+            .Words { .. } => "Overview"
+            .Line(s) => helm.artifacts.file_name(r.hunk_path(s.hunk) ?? helm.review.path_of(s.hunk))
+        })
+    }
+    a.find.counter(place)
 }

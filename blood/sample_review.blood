@@ -1,0 +1,142 @@
+/// The guided review on made-up data, by name, for pictures and tests: `sample/review.json` holds board-3's guide, its
+/// diff and what was said about it. Ported from the review scenes of `app/src/sample.rs`.
+namespace helm.sample_review
+
+@derive(std.Json) struct Samples {
+    @std.Json(rename_all: "camelCase") got: helm.protocol.ReviewGetResult
+    hunks: Vec<helm.protocol.ReviewHunkText>
+    /// A hunk in another language, for its colours.
+    rust: helm.protocol.ReviewHunkText
+    need: helm.protocol.DigestItem
+    /// The overview, and why the first group is there, on the pages named like them.
+    overviews: Map<str, str>
+    whys: Map<str, str>
+    refs: Map<str, Map<str, helm.protocol.ReviewSymbolRef>>
+    notes: Vec<helm.protocol.ReviewLineNote>
+    @std.Json(rename: "followUps") follow_ups: Vec<helm.protocol.ReviewCommentReply>
+    ask: Vec<helm.protocol.ReviewComment>
+    collapsed: Vec<helm.protocol.ReviewComment>
+    versions: Vec<helm.protocol.ReviewVersion>
+}
+
+const RETRY: str = "e2e/pages/checkout.ts#1a2b3c4d"
+
+/// The app with review page `name` open (`review-…`). `json`: `sample/review.json`.
+pub fn show(mut a: helm.App, json: str, name: str) fails { std.json.Bad } {
+    let s = std.json.decode<Samples>(json)?
+    let page = std.text.strip_prefix(name, "review-") ?? "review"
+    for i in 0..a.digests.len() { if a.digests[i].agent_id == "board" { a.digests[i].digest.needs_you = if page is "working" | "newer" | "v2" { [] } else { [s.need.clone()] } } }
+    if page is "working" | "newer" | "v2" { works(mut a) }
+    a.open_review("board-3", .Some("n-review"))
+    let step: helm.review.find.Step = match page {
+        "review" | "callstack" | "services" | "diagram" | "mermaid-diff" | "flat" | "v2" => .Overview
+        "sticky" | "find" | "syntax" | "comment" | "follow-up" | "gate" => .Group("wait")
+        "done" => .Group("cart")
+        "mechanical" => .Mechanical("lockfile")
+        _ => .Group("retry")
+    }
+    helm.change(mut a.review) { mut r =>
+        r.show(told(s, page), .None)
+        for h in s.hunks { r.hunks.insert(h.id.clone(), h.clone()) }
+        if page == "syntax" { r.hunks.insert(s.rust.id.clone(), s.rust.clone()) }
+        r.loading = []
+        r.step = step.clone()
+        r.full = !(page is "docked" | "flat" | "done" | "v2")
+    }
+    then(mut a, page, s)
+    a.calls.clear()
+    a.effects.clear()
+    helm.change(mut a.review) { mut r => { let _ = r.take_calls() } }
+    helm.documents.read(mut a)
+    helm.images.look(mut a)
+    helm.find.look(mut a)
+    helm.view.lay_cards(mut a)
+}
+
+/// What helmd answers for page `page`.
+fn told(s: Samples, page: str) -> helm.protocol.ReviewGetResult {
+    let g = s.got.clone()
+    let about = match page { "mermaid-diff-group" | "mermaid-diff" => "diff", "diagram-group" => "diagram", _ => page.clone() }
+    if s.overviews.lookup(about) is .Some(t) { g.guide.overview = t.clone() }
+    if s.whys.lookup(about) is .Some(t) { g.guide.groups[0].why = t.clone() }
+    if s.refs.lookup(if about == "refs" { "callstack" } else { about }) is .Some(r) { g.guide.refs = r.clone() }
+    if page == "refs" { g.guide.groups[0].hunks[0].notes = s.notes.clone() }
+    if page == "gallery" { for (src, file) in [("before/checkout-dark.png", "sample/shot.svg"), ("after/checkout-dark.png", "sample/shot.svg"), ("after/retries-dark.png", "sample/feed.svg")] { g.assets.insert(src.clone(), file.clone()) } }
+    if page == "syntax" { g.guide.groups[1].hunks = [helm.protocol.ReviewHunkRef { id: s.rust.id.clone() }, g.guide.groups[1].hunks[0].clone(), g.guide.groups[1].hunks[1].clone()] }
+    for i in 0..g.state.comments.len() { if page == "follow-up" && g.state.comments[i].id == "c0" { for t in s.follow_ups { g.state.comments[i].replies.push(t.clone()) } } }
+    if page == "ask" { for c in s.ask { g.state.comments.push(c.clone()) } }
+    if page == "collapsed" { for c in s.collapsed { g.state.comments.push(c.clone()) } }
+    if page == "flat" {
+        g.guide.source = "flat"
+        g.guide.title = ""
+        g.stale = .Some(helm.protocol.ReviewStale { guide_head: "4be1c09a7d", head: "9d04e77c21" })
+    }
+    if page is "done" | "working" | "newer" | "v2" {
+        for i in 0..g.state.comments.len() {
+            if g.state.comments[i].sent_at.is_none() { g.state.comments[i].sent_at = .Some("2026-11-24T18:40:00Z") }
+            if page != "done" { g.state.comments[i].guide_head = .Some("9d04e77c21") }
+        }
+        if page != "v2" { g.state.verdict = .Some(helm.protocol.ReviewVerdict { kind: if page == "done" { "approved" } else { "changes_requested" }, at: "2026-11-24T18:40:00Z", guide_head: if page == "done" { .None } else { .Some("9d04e77c21") } }) }
+    }
+    if page is "working" | "newer" | "v2" {
+        g.guide.revision = .Some(1)
+        g.versions = if page == "working" { [s.versions[0].clone()] } else { s.versions.clone() }
+    }
+    if page == "v2" { newest(mut g) }
+    g
+}
+
+fn newest(mut g: helm.protocol.ReviewGetResult) {
+    g.guide.head = "e7f8a9b0c1"
+    g.guide.revision = .Some(2)
+    g.guide.created_at = "2026-11-25T09:10:00Z"
+}
+
+/// board-3 is at work again.
+fn works(mut a: helm.App) {
+    if a.agents.remove("board") is .Some(got) {
+        let on = got
+        for i in 0..on.work_threads.len() { if on.work_threads[i].id == "board-3" { on.work_threads[i].state = "running" } }
+        a.agents.insert("board", on)
+    }
+}
+
+fn then(mut a: helm.App, page: str, s: Samples) {
+    match page {
+        "group" | "full" | "docked" => helm.change(mut a.review) { mut r => r.selection = .Some(helm.review.lines.Range { hunk: RETRY, from: 9, to: 10 }) }
+        "range" => {
+            helm.review.on(mut a, .Line { hunk: RETRY, at: 8, press: .Down })
+            helm.review.on(mut a, .Line { hunk: RETRY, at: 11, press: .Over })
+            helm.review.on(mut a, .Line { hunk: RETRY, at: 11, press: .Up })
+            helm.reader.put(mut a, .ReviewComment, "Pull these into a helper.")
+        }
+        "comment" => {
+            helm.review.on(mut a, .Comment(helm.protocol.ReviewAnchor { group_id: .Some("wait") }))
+            helm.reader.put(mut a, .ReviewComment, "Make the timeout an env var so CI can raise it.")
+            helm.change(mut a.review) { mut r => { let _ = r.hunks.remove("e2e/pages/checkout.ts#9c0d1e2f"); let _ = r.loading.insert("e2e/pages/checkout.ts#9c0d1e2f") } }
+        }
+        "follow-up" => { helm.review.on(mut a, .FollowUp("c0")); helm.reader.put(mut a, .ReviewFollowUp, "Can the log line include the runner name?") }
+        "ask" => {
+            helm.review.on(mut a, .Comment(helm.protocol.ReviewAnchor { hunk_id: .Some(RETRY), start_line: .Some(43) }))
+            helm.reader.put(mut a, .ReviewComment, "Why catch the error instead of waiting for the frame first?")
+        }
+        "find" => {
+            helm.find.on(mut a, .Open)
+            helm.find.on(mut a, .Query("waitFor"))
+            helm.find.look(mut a)
+            for _i in 0..2 { helm.find.on(mut a, .Step { forward: true }) }
+        }
+        "gate" => helm.review.on(mut a, .Approve)
+        "done" => said(mut a, "Approved. 1 comment sent to the thread. The agent has your answer and merges next.")
+        "working" => said(mut a, "Changes requested. 1 comment sent to the thread. board-3 is on it; the new version shows up here.")
+        "newer" => helm.change(mut a.review) { mut r =>
+            let v2 = told(s, "review")
+            v2.versions = s.versions.clone()
+            newest(mut v2)
+            r.newer = .Some(v2)
+        }
+        _ => {}
+    }
+}
+
+fn said(mut a: helm.App, text: str) { helm.change(mut a.review) { mut r => r.outcome = .Some(helm.review.Outcome { ok: true, text: text.clone() }) } }

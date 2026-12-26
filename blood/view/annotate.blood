@@ -1,0 +1,304 @@
+/// Comments on an artifact, as they are drawn: the bar over the document, a comment's card with the answers under it, and
+/// the box a comment is written in, which stands in the margin, under its passage, or hangs from a button or a
+/// diagram's node. What each says is `helm.annotate.say`'s.
+///
+/// Ported from the view of `app/src/annotate.rs`.
+namespace helm.view
+
+/// Around and between the cards.
+const CARD_X: f32 = 10.0
+const CARD_GAP: f32 = 8.0
+
+/// A paragraph, broken at `w`. Its lines are laid out here, not by the window, so that they stand `t.lh` apart.
+fn para<M>(mut v: ui.View<M>, key: str, s: str, w: f32, t: Type, role: Ink) { written(mut v, key, s, w, t, role, false) }
+/// The same with a line through it: words that are to go.
+fn struck<M>(mut v: ui.View<M>, key: str, s: str, w: f32, t: Type) { written(mut v, key, s, w, t, MUTED, true) }
+
+fn written<M>(mut v: ui.View<M>, key: str, s: str, w: f32, t: Type, role: Ink, gone: bool) {
+    let d = helm.doc.Doc.plain(key, s)
+    let stood = helm.layout.stack(d, w, helm.layout.Look { size: t.size, lh: t.lh, face: t.face }, std.f32.MAX, { _s => .None })
+    let h: f32 = 0.0
+    for b in stood { h = b.y + b.laid.h }
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        for b in stood { for l in b.laid.lines {
+            let _ = v.paint_text(d.text[l.from..l.to], ui.PaintText { at: ui.Rect.new(l.x, b.y + l.y, w + 8.0, t.lh), color: ink(v, role), font: t.font() })
+            if gone { let long = letters(mut v, d.text[l.from..l.to], t.font()); let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(l.x, b.y + l.y + t.lh / 2.0, long, 1.0), fill: ink(v, role) }) }
+        } }
+        v.describe(0, s)
+    }
+}
+
+/// Small text over several lines.
+const SMALL_PARA: Type = Type { size: 11.0, lh: 14.0, spacing: 0.05 }
+
+/// A reader's text area; Escape is its own.
+fn reader_area(s: helm.App, mut v: ui.View<helm.Msg>, f: helm.reader.Field, text: str, move look: AreaLook) {
+    text_area(mut v, field_key(f), s.reader.area(f, text), AreaLook { send: .CmdReturn, ..look }, |move m| .Reader(.Typed(f, m)))
+    v.on_key(.Escape, ui.Mods {}, .Reader(.Cancel(f)))
+}
+
+fn row_box(gap: f32) -> ui.Box { ui.Box { align: .Center, gap } }
+
+// ---------------------------------------------------------------- the bar
+
+/// How many drafts wait, "Send N comments", the plan's decisions, and "Comment on the whole …"; under them what went
+/// wrong, or where the last ones went.
+fn comment_bar(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, w: f32) {
+    let .Some(doc) = p.doc() else { return }
+    v.col("comments", ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
+        // Both parts fit in one line of a wide panel only.
+        let (plan, split) = (p.decisions.loaded && p.decisions.total > 0, w < 540.0)
+        if plan && split { v.row("plan", row_box(6.0)) { mut v => { v.space(); plan_bar(s, mut v, helm.decide.plan_bar(p.decisions, doc, s.connected()), p.decisions.list_open) } } }
+        v.row("line", row_box(6.0)) { mut v =>
+            v.space()
+            if plan && !split { plan_bar(s, mut v, helm.decide.plan_bar(p.decisions, doc, s.connected()), p.decisions.list_open) }
+            if helm.annotate.say.drafts(p.notes, p.decisions.drafts()) is .Some((count, send)) {
+                let _ = tag(mut v, "count", count, 90.0, SMALL, MUTED)
+                button(mut v, "send", send, Button { kind: .Submit, disabled: p.notes.sending || !s.connected(), help: helm.annotate.say.SEND_HELP, help_side: .BelowEnd }, .Notes(.Send))
+            }
+            let (label, about) = helm.annotate.say.general_button(p.kind)
+            icon_button(mut v, NOTE_BUTTON, .Comment, label, Button { kind: .GhostMuted, help: about, help_side: .BelowEnd }, .Notes(.General))
+        }
+        if p.notes.error is .Some(e) { para(mut v, "error", e, w, SMALL_PARA, DANGER) }
+        if p.notes.sent_note is .Some(n) { notice(mut v, "sent", n, w, .Notes(.DismissSent)) }
+    }
+}
+
+// ---------------------------------------------------------------- the composer
+
+/// The "Comment" / "Ask" switch, the field, and Cancel and Add (or Save, or Ask).
+fn comment_fields(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.annotate.Composer, w: f32) {
+    let say = helm.annotate.say.composer(c)
+    v.col("composer", ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
+        // On a decision's card the button pressed says which it is.
+        if c.decision.is_none() { segmented(mut v, "kind", ["Comment", "Ask"], if c.asks() { 1 } else { 0 }, |i| .Notes(.Kind { ask: i == 1 })) }
+        reader_area(s, mut v, .Comment, c.text, AreaLook { label: if c.asks() { "Question" } else { "Comment" }, hint: say.placeholder, w, min: 2, max: 8 })
+        v.row("foot", row_box(6.0)) { mut v =>
+            v.space()
+            button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Notes(.Cancel))
+            button(mut v, "add", say.submit, Button { kind: .Submit, disabled: c.text.trim().is_empty(), help: "⌘↩", help_side: .AboveEnd }, .Notes(.Submit))
+        }
+    }
+}
+
+/// A card: raised and outlined when it is the one being read or written.
+fn note_box<M>(mut v: ui.View<M>, key: str, w: f32, current: bool, body: |mut ui.View<M>, f32| -> ()) {
+    let st = v.style(ui.Style {
+        radius: 8.0, bg: .Some(ink(v, if current { RAISED_HOVER } else { BAND })), border: .Some(ink(v, if current { FOCUS } else { EDGE_SOFT })), border_w: 1.0
+    })
+    v.col(key, ui.Box { w: .Fixed(w), gap: 4.0, pad: ui.Insets.xy(CARD_X, 8.0), style: st }) { mut v => body(mut v, w - CARD_X * 2.0) }
+}
+
+/// How a card's first line starts: a bar in the highlight's colour (grey on the whole document), a pin's number, or a
+/// video mark's dot.
+enum Lead { Passage, Whole, Pin(u64), Video }
+
+/// The line a card starts with: its sign, and what the comment is on.
+fn head_line<M>(mut v: ui.View<M>, text: str, by: Lead, muted: bool, w: f32) {
+    v.row("on", row_box(6.0)) { mut v =>
+        let lead: f32 = match by { .Pin(_) => 18.0, .Video => 8.0, _ => 2.0 }
+        if by is .Pin(number) {
+            v.row("pin", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 9.0, bg: .Some(ink(v, if muted { LAYER_4 } else { PIN })) }) }) { mut v =>
+                let _ = tag(mut v, "n", "$number", 18.0, SMALL_MEDIUM, ON_PIN)
+            }
+        } else if by is .Video { v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { radius: 4.0, bg: .Some(ink(v, if muted { EDGE } else { PIN })) }) }) }
+        else { v.rect("bar", ui.Box { w: .Fixed(2.0), h: .Fixed(16.0), style: v.style(ui.Style { radius: 1.0, bg: .Some(ink(v, if muted { EDGE } else if by is .Whole { MUTED } else { WARN })) }) }) }
+        line(mut v, "t", text, w - lead - 6.0, if by is .Whole { SMALL_MEDIUM } else { SMALL }, if muted { MUTED } else { BODY })
+    }
+}
+
+/// The card of a new comment: what it is on (`n`: its pin's number on an image), and the composer.
+fn new_card(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.annotate.Composer, n: u64, w: f32) {
+    note_box(mut v, NEW_CARD, w, true) { mut v, inner =>
+        if c.anchor is .Some(a) { head_line(mut v, helm.annotate.say.passage(a), .Passage, false, inner) }
+        else if c.image is .Some(m) { head_line(mut v, helm.picture.place(m), .Pin(n), false, inner) }
+        else if c.video is .Some(m) { head_line(mut v, helm.video.mark.label(m, 0.0), .Video, false, inner); if helm.video.mark.words(m) is .Some(x) { transcript_words(mut v, x, inner) } }
+        comment_fields(s, mut v, c, inner)
+    }
+}
+
+// ---------------------------------------------------------------- a comment
+
+/// A comment's card. Pressing it goes to what it is on; pressing a draft's words edits it.
+fn note_card(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, on: helm.annotate.On, c: helm.protocol.ArtifactComment, w: f32) {
+    let k = helm.annotate.say.card(p.notes, on, c, 0.0, s.offset, s.connected())
+    let role = if k.muted { MUTED } else { TEXT }
+    note_box(mut v, card_key(c.id), w, k.current && !k.muted) { mut v, inner =>
+        if !k.editing && k.goto != .Nothing { v.on_click(.Notes(.Show(c.id.clone()))) }
+        if !k.tag.is_empty() {
+            v.row("tag", row_box(6.0)) { mut v =>
+                let _ = tag(mut v, "t", k.tag, inner - 90.0, SMALL, if k.muted { MUTED } else { ACCENT })
+                if k.unread {
+                    v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, ACCENT)) }) })
+                    let _ = tag(mut v, "new", "New answer", 80.0, SMALL, ACCENT)
+                }
+            }
+        }
+        if k.head is .Some(h) { head_line(mut v, h, if c.video.is_some() { .Video } else if helm.annotate.general(c) { .Whole } else if k.number > 0 { .Pin(k.number) } else { .Passage }, k.muted, inner) }
+        if k.words is .Some(x) { transcript_words(mut v, x, inner) }
+        if k.editing && p.notes.composer is .Some(edit) { comment_fields(s, mut v, edit, inner); return }
+        if !k.text.is_empty() {
+            v.col("words", ui.Box { w: .Fixed(inner) }) { mut v =>
+                if c.sent_at.is_none() { v.on_click(.Notes(.Edit(c.id.clone()))); v.describe(0, "Edit this comment") }
+                para(mut v, "t", k.text, inner, UI, role)
+            }
+        }
+        v.row("foot", row_box(4.0)) { mut v =>
+            let buttons: f32 = if k.buttons.is_empty() { if k.sent.is_empty() { 0.0 } else { 118.0 } } else { 112.0 }
+            line(mut v, "place", k.place, std.f32.max(inner - buttons, 20.0), SMALL, MUTED)
+            v.space()
+            if !k.sent.is_empty() { let _ = tag(mut v, "sent", k.sent, 120.0, SMALL, MUTED) }
+            for b in k.buttons {
+                let kind: ButtonKind = match b.action { .Ask => .Submit, .Edit => .Outline, _ => .GhostMuted }
+                let msg: helm.annotate.Msg = match b.action { .Ask => .Ask(c.id.clone()), .Edit => .Edit(c.id.clone()), .Delete => .Delete(c.id.clone()), .FollowUp => .FollowUp(c.id.clone()) }
+                button(mut v, "b-${b.label}", b.label, Button { kind, disabled: b.disabled, help: if b.action == .Ask { "Send this question now" } else { "" } }, .Notes(msg))
+            }
+        }
+        if c.is_question() && c.sent_at.is_some() { answers(s, mut v, p, c, inner) }
+    }
+}
+
+/// What a transcript comment changes: the words as they were and as they should be.
+fn transcript_words<M>(mut v: ui.View<M>, x: helm.video.mark.Words, w: f32) {
+    if !x.old.is_empty() { if x.new.is_some() { struck(mut v, "old", x.old, w, SMALL_PARA) } else { para(mut v, "old", x.old, w, SMALL_PARA, MUTED) } }
+    if x.new is .Some(t) { para(mut v, "new", t, w, SMALL_PARA, ACCENT) }
+}
+
+/// A question's answers and the user's own follow-ups, oldest first, and the field for the next.
+fn answers(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, c: helm.protocol.ArtifactComment, w: f32) {
+    v.col("answers", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets { top: 4.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, EDGE)) }) })
+        for t in helm.annotate.say.turns(p.notes, c, s.offset, { a, t => s.thread_name(a, t) }) {
+            let inner = if t.by_user { w } else { w - 10.0 }
+            v.row("turn-${t.reply_id}", ui.Box { gap: 8.0 }) { mut v =>
+                if !t.by_user { v.rect("bar", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(v, ACCENT)) }) }) }
+                v.col("said", ui.Box { w: .Fixed(inner), gap: 2.0 }) { mut v =>
+                    v.row("head", row_box(6.0)) { mut v =>
+                        let _ = tag(mut v, "who", t.who, inner - 90.0, SMALL_MEDIUM, BODY)
+                        v.space()
+                        let _ = tag(mut v, "when", t.when, 90.0, SMALL, MUTED)
+                    }
+                    if t.by_user { para(mut v, "text", t.text, inner, UI, TEXT) } else { text(s, mut v, "text", helm.documents.turn(c.id, t.reply_id), inner, helm.layout.COMPACT) }
+                    if t.proposal is .Some(x) { proposal(s, mut v, p.notes, c.id, t.reply_id, x, inner) }
+                }
+            }
+        }
+        if helm.annotate.say.waiting(c, { a, t => s.thread_name(a, t) }) is .Some(t) { line(mut v, "waiting", t, w, SMALL, MUTED) }
+        if p.notes.follow_up is .Some(f) && f.id == c.id {
+            reader_area(s, mut v, .FollowUp, f.text, AreaLook { label: "Follow-up", hint: helm.annotate.say.FOLLOW_UP_PLACEHOLDER, w })
+            v.row("foot", row_box(6.0)) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Notes(.CancelFollowUp))
+                button(mut v, "send", if f.sending { "Sending…" } else { "Send" }, Button { kind: .Submit, disabled: f.text.trim().is_empty() || f.sending || !s.connected() }, .Notes(.SendFollowUp))
+            }
+        } else { button(mut v, "follow", "Follow up", Button { kind: .Ghost, help: helm.annotate.say.FOLLOW_UP_HELP }, .Notes(.FollowUp(c.id.clone()))) }
+    }
+}
+
+fn resolve(comment: str, reply: str, accept: bool) -> helm.Msg { .Notes(.Resolve { comment: comment.clone(), reply: reply.clone(), accept }) }
+
+/// The change an answer proposes: with Accept, Edit and Dismiss while it is open, or what became of it.
+fn proposal(s: helm.App, mut v: ui.View<helm.Msg>, n: helm.annotate.Notes, comment: str, reply: str, x: helm.annotate.say.Proposal, w: f32) {
+    let open = x.state.is_empty()
+    let off = x.busy || !s.connected()
+    let st = v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, if open { RAISED } else { INSET })), border: .Some(ink(v, if open { EDGE_STRONG } else { EDGE })), border_w: 1.0 })
+    v.col("proposal", ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets.xy(8.0, 6.0), style: st }) { mut v =>
+        let inner = w - 16.0
+        v.col("head", ui.Box { gap: 2.0 }) { mut v =>
+            let _ = tag(mut v, "t", "Proposed change", inner, SMALL_MEDIUM, if open { ACCENT } else { BODY })
+            if !open { para(mut v, "state", x.state, inner, SMALL_PARA, if x.accepted { ADD } else { MUTED }) }
+        }
+        if x.editing && n.proposal_edit is .Some(e) {
+            reader_area(s, mut v, .Proposal, e.text, AreaLook { label: "Proposed change", w: inner, min: 2, max: 10 })
+            reader_area(s, mut v, .ProposalNote, e.note, AreaLook { label: "Note", hint: helm.annotate.say.NOTE_PLACEHOLDER, w: inner, max: 4 })
+            v.row("foot", row_box(6.0)) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Notes(.CancelProposal))
+                button(mut v, "add", if x.busy { "Adding…" } else { "Add to drafts" }, Button { kind: .Submit, disabled: off || e.text.trim().is_empty(), help: helm.annotate.say.ADD_HELP, help_side: .AboveEnd }, resolve(comment, reply, true))
+            }
+            return
+        }
+        text(s, mut v, "text", helm.documents.change(comment, reply), inner, helm.layout.Look { shade: if open { .Strong } else { .Faint }, ..helm.layout.COMPACT })
+        if !open { return }
+        v.row("foot", row_box(4.0)) { mut v =>
+            button(mut v, "accept", if x.busy { "Accepting…" } else { "Accept" }, Button { kind: .Submit, disabled: off, help: helm.annotate.say.ACCEPT_HELP }, resolve(comment, reply, true))
+            button(mut v, "edit", "Edit", Button { kind: .Outline, disabled: x.busy, help: helm.annotate.say.PROPOSAL_EDIT_HELP }, .Notes(.EditProposal { comment: comment.clone(), reply: reply.clone() }))
+            v.space()
+            button(mut v, "dismiss", "Dismiss", Button { kind: .GhostMuted, disabled: off }, resolve(comment, reply, false))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- lists
+
+/// Comments one under the other, by id.
+fn note_cards(s: helm.App, mut v: ui.View<helm.Msg>, key: str, p: helm.artifacts.Panel, on: helm.annotate.On, ids: Vec<str>, w: f32) {
+    if ids.is_empty() { return }
+    v.col(key, ui.Box { w: .Fixed(w), gap: CARD_GAP }) { mut v => for id in ids { if p.notes.comment(id) is .Some(c) { note_card(s, mut v, p, on, c, w) } } }
+}
+
+/// The sent comments behind one line that opens them.
+fn earlier_cards(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, on: helm.annotate.On, ids: Vec<str>, w: f32) {
+    if ids.is_empty() { return }
+    v.col("earlier", ui.Box { w: .Fixed(w), gap: CARD_GAP, pad: ui.Insets { top: 8.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        button(mut v, "toggle", helm.annotate.say.earlier(p.notes, ids.len()), Button { kind: .GhostMuted }, .Notes(.Earlier))
+        if p.notes.show_earlier { note_cards(s, mut v, "cards", p, on, ids, w) }
+    }
+}
+
+/// The margin: each card level with its passage, pushed down by the one above; what is on the whole document heads it.
+fn margin_cards(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, on: helm.annotate.On, x: f32, w: f32) {
+    let places = p.notes.places(on)
+    let floor: f32 = if places.top.is_empty() { 0.0 } else { (s.reader.height("margin-top") ?? 120.0) + CARD_GAP }
+    let cards: Vec<(f32, str, f32)> = []
+    for (id, _) in passages(p, on) { if s.reader.height("y/$id") is .Some(y) { cards.push((y, id.clone(), s.reader.height(id) ?? CARD_GUESS)) } }
+    cards.sort_by(|a, b| a.0.cmp(b.0))
+    let writing = if p.notes.composer is .Some(c) && c.editing is .Some(e) { e.clone() } else { "" }
+    let focus = if new_beside(p).is_some() { cards.find_index({ c => c.1 == "new" }) } else { cards.find_index({ c => p.notes.is_current(c.1) || c.1 == writing }) }
+    let tops = helm.annotate.stack([c.0 for c in cards], [c.2 for c in cards], floor, focus)
+    v.stack("margin", ui.Box { w: .Fixed(x + w), pad: ui.Insets { left: x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("margin-top", ui.Box { w: .Fixed(w) }) { mut v => note_cards(s, mut v, "cards", p, on, places.top, w) }
+        for i in 0..cards.len() {
+            v.col("at-${cards[i].1}", ui.Box { w: .Fixed(w), pad: ui.Insets { top: tops[i], left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                if cards[i].1 == "new" { if new_beside(p) is .Some(c) { new_card(s, mut v, c, 0, w) } } else if p.notes.comment(cards[i].1) is .Some(c) { note_card(s, mut v, p, on, c, w) }
+            }
+        }
+    }
+}
+
+/// A card's height until it was laid out.
+const CARD_GUESS: f32 = 96.0
+
+// ---------------------------------------------------------------- over the page
+
+/// A box that hangs from `at` in the window and is `w` wide, over everything else.
+fn hanging(s: helm.App, mut v: ui.View<helm.Msg>, key: str, name: str, at: ui.Rect, w: f32, end: bool, move close: helm.Msg, body: |mut ui.View<helm.Msg>, f32| -> ()) {
+    let from = if end { ui.Rect.new(at.right() - w, at.y, w, at.h) } else { at }
+    popover(mut v, key, from, w, 180.0, name, move close) { mut v, _ => v.col("in", ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets.all(10.0) }) { mut v => body(mut v, w - 20.0) } }
+}
+
+/// What the panel's readers show over the window: the comment on the whole artifact or on a node, and the decisions.
+fn comment_layers(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel) {
+    comment_here(s, mut v, p)
+    if p.notes.composer is .Some(c) && (c.editing.is_none() || c.general()) {
+        let at: Option<ui.Rect> = if c.pin.is_some() { s.reader.spots.lookup("light") } else if c.general() { s.reader.spots.lookup(NOTE_BUTTON) } else { .None }
+        if at is .Some(r) {
+            let what = helm.annotate.say.popover(c, p.kind)
+            hanging(s, mut v, "comment-popover", what, r, 340.0, c.pin.is_none(), .Notes(.Cancel)) { mut v, w =>
+                line(mut v, "on", what, w, SMALL, BODY)
+                comment_fields(s, mut v, c, w)
+            }
+        }
+    }
+    if s.reader.spots.lookup(DECISION_COUNT) is .Some(r) { decision_list(s, mut v, p, r) }
+}
+
+/// "Comment" by the end of what is selected.
+fn comment_here(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel) {
+    let .Some(r) = s.reader.spots.lookup("selection") else { return }
+    if p.notes.selection.is_none() || p.notes.selecting { return }
+    let vp = v.vp()
+    v.row("by-selection", ui.Box { w: .Fixed(vp.w), pad: ui.Insets { left: std.f32.clamp(r.right() - 40.0, 8.0, vp.w - 96.0), top: r.bottom() + 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        button(mut v, "comment-start", "Comment", Button { kind: .Submit, help: "Comment on the selected passage (⌥⌘M)" }, .Notes(.Start))
+    }
+}

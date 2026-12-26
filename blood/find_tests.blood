@@ -6,13 +6,15 @@ const DOC: str = "# Notes\n\nWait for the **load** event, then *retry* `once`.\n
 fn searched(query: str, doc: str, match_case: bool) -> helm.find.Find {
     let f = helm.find.Find { open: true }
     f.set(query.clone(), match_case)
-    f.search(doc)
+    f.search(doc, [helm.find.Text { doc: "d", src: doc.clone() }])
     move f
 }
 
 /// Each match's source text, its pieces joined by `|`.
 fn found(query: str, doc: str, match_case: bool) -> Vec<str> {
-    [std.text.join([doc[p.start..p.end].clone() for p in m], "|") for m in searched(query, doc, match_case).matches]
+    let out: Vec<str> = []
+    for m in searched(query, doc, match_case).found { if m is .Words { at, .. } { out.push(std.text.join([doc[p.start..p.end].clone() for p in at], "|")) } }
+    out
 }
 
 test "matches the drawn text" {
@@ -54,21 +56,21 @@ test "steps, wraps and counts" {
     assert f.counter(.Some("cart.ts")) == "3 of 3 · cart.ts"
     // Matching case: two left, the counter starts over.
     f.set("load", true)
-    f.search(DOC)
+    f.search(DOC, [helm.find.Text { doc: "d", src: DOC.clone() }])
     assert f.counter(.None) == "1 of 2"
     f.set("zzz", true)
-    f.search(DOC)
+    f.search(DOC, [helm.find.Text { doc: "d", src: DOC.clone() }])
     assert f.counter(.None) == "No matches" && !f.step(true)
     f.set("", true)
     assert f.counter(.None) == ""
     // Closed: no highlights, the query kept.
     f.set("load", false)
     f.open = false
-    f.search(DOC)
-    assert f.matches.is_empty() && f.query == "load"
+    f.search(DOC, [helm.find.Text { doc: "d", src: DOC.clone() }])
+    assert f.found.is_empty() && f.query == "load"
     f.open = true
-    f.search(DOC)
-    assert f.matches.len() == 3
+    f.search(DOC, [helm.find.Text { doc: "d", src: DOC.clone() }])
+    assert f.found.len() == 3
 }
 
 test "keys" {

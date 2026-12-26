@@ -17,7 +17,7 @@ id=dev.just-be.helm-blood
 mkdir -p "$out/release"
 if [ "${1:-}" != --no-build ]; then
 	export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
-	(cd "$root/blood" && blood build helm.main --release -o out/release/helm-blood && blood build helm.host.main --release -o out/release/helm-pty-host)
+	(cd "$root/blood" && blood pkg fetch && blood build helm.main --release -o out/release/helm-blood && blood build helm.host.main --release -o out/release/helm-pty-host)
 fi
 
 # Packed beside the last one, which may be open: a running app's files are never written over.
@@ -29,7 +29,7 @@ mkdir -p "$new/Contents/MacOS" "$files/sample" "$files/sounds"
 cp "$out/release/helm-blood" "$out/release/helm-pty-host" "$new/Contents/MacOS/"
 chmod 755 "$new/Contents/MacOS/helm-blood" "$new/Contents/MacOS/helm-pty-host"
 cp -R "$root/blood/fonts" "$files/"
-cp "$root"/blood/sample/*.json "$root"/blood/sample/*.md "$root"/blood/sample/*.command "$files/sample/"
+cp "$root"/blood/sample/*.json "$root"/blood/sample/*.md "$root"/blood/sample/*.command "$root"/blood/sample/*.svg "$files/sample/"
 cp "$root"/app/assets/sounds/*.wav "$files/sounds/"
 cp "$root/app/assets/Helm.icns" "$files/Helm.icns"
 printf '%s\n' "$root" > "$files/checkout"

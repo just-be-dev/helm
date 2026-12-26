@@ -1,0 +1,104 @@
+/// The "Launch teaser" of `helm.sample_docs`: a video of twelve seconds and three scenes, with comments on it and what a
+/// person had open. Ported from the video scenes of `app/src/sample.rs`.
+namespace helm.sample_video
+
+/// `x` with what helmd says about its file. `said`: it has a transcript.
+pub fn teaser(move x: helm.protocol.Artifact, said: bool) -> helm.protocol.Artifact {
+    let info = helm.protocol.ArtifactVideoInfo {
+        duration_seconds: .Some(12.0), fps: .Some(30.0), width: .Some(1920), height: .Some(1080), codec: .Some("h264"), poster: .Some("v2.poster.png")
+        scenes: [scene("intro", "Intro", 0.0, 3.0), scene("logo-reveal", "Logo reveal", 3.0, 7.5), scene("outro", "Outro", 7.5, 12.0)]
+        transcript: if said { lines() } else { [] }
+    }
+    for i in 0..x.versions.len() { x.versions[i].video = .Some(info.clone()) }
+    x
+}
+
+fn scene(id: str, name: str, start: f64, end: f64) -> helm.protocol.VideoScene { helm.protocol.VideoScene { id: id.clone(), name: name.clone(), start, end } }
+
+/// Narration, and a title on screen.
+fn lines() -> Vec<helm.protocol.VideoSegment> {
+    [helm.protocol.VideoSegment { start: l.0, end: l.1, text: l.2.clone(), kind: .Some(l.3.clone()), scene: .Some(l.4.clone()) } for l in [
+        (0.3f64, 2.8f64, "Agents are great at open-ended work.", "voiceover", "intro")
+        (0.5, 2.9, "LAUNCH TEASER", "on-screen", "intro")
+        (3.2, 5.4, "But some jobs should run the same way every time.", "voiceover", "logo-reveal")
+        (5.6, 7.3, "Say we're onboarding new hires. We ask:", "voiceover", "logo-reveal")
+        (7.6, 9.8, "Turn this into a workflow I can run every Monday.", "caption", "outro")
+        (10.0, 11.8, "Helm writes the steps once, and runs them for you.", "voiceover", "outro")
+    ]]
+}
+
+fn at(t: f64, scene: str) -> helm.protocol.ArtifactVideoMark { helm.protocol.ArtifactVideoMark { t, frame: t * 30.0, scene: .Some(scene.clone()) } }
+
+fn comment(id: str, version: u32, mark: helm.protocol.ArtifactVideoMark, text: str) -> helm.protocol.ArtifactComment {
+    helm.protocol.ArtifactComment { id: id.clone(), version, text: text.clone(), created_at: "2026-11-24T17:50:00Z", updated_at: "2026-11-24T17:50:00Z", video: .Some(mark.clone()) }
+}
+
+pub fn comments() -> Vec<helm.protocol.ArtifactComment> {
+    [
+        helm.protocol.ArtifactComment { sent_at: .Some("2026-11-24T18:02:00Z"), ..comment("v0", 1, at(1.5, "intro"), "The title card is cut off on the left.") }
+        comment("v1", 2, helm.protocol.ArtifactVideoMark { point: .Some(helm.protocol.VideoPoint { x: 0.32, y: 0.4 }), ..at(4.0, "logo-reveal") }, "The logo lands a few frames late here.")
+        comment("v2", 2, helm.protocol.ArtifactVideoMark { r#region: .Some(helm.protocol.VideoRegion { x: 0.55, y: 0.55, w: 0.3, h: 0.25 }), ..at(4.0, "logo-reveal") }, "This tagline is too small to read on a phone.")
+        comment("v3", 2, helm.protocol.ArtifactVideoMark { range: .Some(helm.protocol.VideoRange { start: 8.0, end: 10.5 }), ..at(8.0, "outro") }, "The outro drags: cut it to about a second.")
+    ]
+}
+
+/// What page `name` has open or written.
+pub fn then(mut a: helm.App, name: str) {
+    helm.video.look(mut a)
+    helm.change(mut a.artifacts.panel) { mut p =>
+        p.notes.current = .Some("v2")
+        helm.change(mut p.video) { mut v => { v.seek(4.0); v.poster = .Some("sample/poster.svg") } }
+    }
+    a.artifacts.full = name != "video" && name != "video-transcript"
+    match name {
+        "video" | "video-full" | "video-full-notes" => point(mut a, 0.7, 0.3, "Ease this in instead of popping?")
+        "video-hover" => { point(mut a, 0.7, 0.3, "Ease this in instead of popping?"); helm.video.on(mut a, .Hover(.Some(5.0))) }
+        "video-chat" => {
+            helm.change(mut a.artifacts.panel) { mut p => for i in 0..p.notes.comments.len() {
+                p.notes.comments[i].created_at = "2026-11-24T17:5$i:00Z"
+                if p.notes.comments[i].id == "v2" {
+                    let ask = helm.protocol.ArtifactComment { kind: .Some("question"), sent_at: .Some("2026-11-24T17:55:00Z"), text: "Is this tagline legible on a phone?", ..p.notes.comments[i].clone() }
+                    ask.replies = [helm.protocol.ArtifactCommentReply { id: "r1", author: "Board", text: "At 390pt wide it renders at about 9pt: too small. I would double it.", at: "2026-11-24T17:56:00Z" }]
+                    p.notes.comments[i] = ask
+                }
+            } }
+            helm.reader.put(mut a, .VideoComment, "Ease this in instead of popping")
+        }
+        "video-transcript-comments" => { helm.video.on(mut a, .Line(2)); helm.video.on(mut a, .Tab(.Comments)) }
+        "video-transcript-comment" => {
+            helm.documents.read(mut a)
+            let d = a.docs.of(helm.documents.line(3))
+            let words = "onboarding new hires"
+            let from = d.text.find(words) ?? 0
+            a.selection = helm.selection.Selection { doc: d.id.clone(), from, to: from + words.len(), head: from + words.len(), ..helm.selection.Selection {} }
+            helm.video.on(mut a, .CommentLine(3))
+            helm.reader.put(mut a, .Comment, "Say \"a new engineer\": it is one person in the demo.")
+        }
+        "video-transcript-edit" => {
+            queue(mut a, 3, "Say we're onboarding a new engineer. We ask:")
+            helm.video.on(mut a, .EditLine(4))
+            helm.reader.put(mut a, .VideoLine, "Turn this into a workflow I can run every Monday at nine.")
+        }
+        "video-transcript-drafts" => { queue(mut a, 3, "Say we're onboarding a new engineer. We ask:"); helm.video.on(mut a, .Tab(.Comments)) }
+        _ => helm.video.on(mut a, .Line(2))
+    }
+    if name.starts_with("video-transcript") { helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.video) { mut v => v.seek(4.0) } } }
+    if name == "video-full-notes" { helm.change(mut a.artifacts.panel) { mut p =>
+        for i in 1..10u32 { p.notes.comments.push(helm.protocol.ArtifactComment { sent_at: .Some("2026-11-24T18:02:00Z"), ..comment("sent$i", 1, at(i.to_f64(), "intro"), "Earlier note $i: tighten the cut around here.") }) }
+        p.notes.show_earlier = true
+    } }
+}
+
+/// A click on the frame, and what is typed after it.
+fn point(mut a: helm.App, x: f64, y: f64, text: str) {
+    helm.video.on(mut a, .Press { x, y })
+    helm.video.on(mut a, .Drop)
+    helm.reader.put(mut a, .VideoComment, text)
+}
+
+/// Line `i` gets new words, queued with the comments.
+fn queue(mut a: helm.App, i: u64, words: str) {
+    helm.video.on(mut a, .EditLine(i))
+    helm.reader.put(mut a, .VideoLine, words)
+    helm.video.on(mut a, .QueueEdit)
+}

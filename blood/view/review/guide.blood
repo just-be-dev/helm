@@ -1,0 +1,214 @@
+/// The guide's words: markdown with its `[[refs]]` as links and its diagrams, and in between the blocks a guide has
+/// besides: a call stack, a change that crosses processes, screenshots before and after.
+///
+/// Ported from `view` and `guide_text` of `app/src/review/callstack.rs`, `view` of `app/src/services.rs` and of
+/// `app/src/review/gallery.rs`.
+namespace helm.view
+
+/// Text `src` of the guide, which `helm.documents.words` made the documents of under the name `words`.
+fn guide_words(s: helm.App, mut v: ui.View<helm.Msg>, key: str, r: helm.review.Review, words: str, src: str, w: f32, look: helm.layout.Look) {
+    let parts = helm.review.callstack.split(src)
+    v.col(key, ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v =>
+        for i in 0..parts.len() {
+            match parts[i] {
+                .Text(_) | .Diagram(_) => guide_doc(s, mut v, r, helm.documents.guide(words, i), w, look)
+                .Callstack(b) => call_rows(mut v, "calls-$i", b, r.guide().refs, w)
+                .Services { title, lines } => service_rows(mut v, "services-$i", helm.services.parse(title ?? "", lines), r.guide().refs, w)
+                .Gallery { title, lines } => shots(s, mut v, "gallery-$i", r, title, helm.review.gallery.items(lines), w)
+            }
+        }
+    }
+}
+
+/// A plain picture of the guide is one of the version's assets too; one without a file says its words.
+fn guide_doc(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, id: str, w: f32, look: helm.layout.Look) {
+    let d = s.docs.of(id)
+    let with = With { marks: s.find.marks(d) }
+    for i in 0..d.blocks.len() {
+        if d.blocks[i].kind is .Diagram { .. } && s.reader.zooms.lookup("$id/$i") is .Some(z) { with.zooms.push((i, z)) }
+        if d.blocks[i].kind is .Image { src, .. } && r.got is .Some(g) && g.assets.lookup(src) is .Some(file) && s.images.of(file) is .Some(p) {
+            with.pictures.push(Picture { src: src.clone(), image: p.image, w: p.w.to_f32() / 2.0, h: p.h.to_f32() / 2.0 })
+        }
+    }
+    document(mut v, id, d, w, look, s.selection, with, |move e| .Text(e))
+}
+
+/// A row that goes to a function's hunk.
+fn goes(mut v: ui.View<helm.Msg>, to: Option<(helm.protocol.ReviewSymbolRef, str)>) {
+    let .Some((hunk, about)) = to else { return }
+    v.on_click(.Review(.Jump(hunk.clone())))
+    v.describe(0, about)
+}
+
+fn row_style<M>(mut v: ui.View<M>, bg: Option<ui.Color>, presses: bool) -> ui.StyleId {
+    v.style(ui.Style { bg, hover_bg: if presses { .Some(ink(v, RAISED_HOVER)) } else { .None } })
+}
+
+/// A block's title over its rows, which `body` draws on a ground of their own.
+fn rows_block<M>(mut v: ui.View<M>, key: str, title: Option<str>, w: f32, body: |mut ui.View<M>| -> ()) {
+    v.col(key, ui.Box { w: .Fixed(w), gap: 4.0 }) { mut v =>
+        if title is .Some(t) { para(mut v, "title", t, w, Type { lh: 14.0, ..SMALL_MEDIUM }, BODY) }
+        let st = v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)), border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0, clip_children: true })
+        v.col("rows", ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, 4.0), style: st }) { mut v => body(mut v) }
+    }
+}
+
+/// One scenario as nested calls: what is added green, what is gone red.
+fn call_rows(mut v: ui.View<helm.Msg>, key: str, b: helm.review.callstack.Block, refs: Map<str, helm.protocol.ReviewSymbolRef>, w: f32) {
+    let x: f32 = if b.diff { 22.0 } else { 12.0 }
+    rows_block(mut v, key, b.title, w) { mut v =>
+        for i in 0..b.rows.len() {
+            let row = b.rows[i]
+            let to = row.target(refs)
+            let (bg, sign, role): (Option<ui.Color>, Ink, Ink) = match row.mark { "+" => (.Some(ink(v, ADD_BG)), PLUS, TEXT), "-" => (.Some(ink(v, DEL_BG)), DANGER, TEXT), _ => (.None, MUTED, if b.diff { BODY } else { TEXT }) }
+            let (all, lines) = (row.line(), code_rows(row.line(), w - x - 8.0))
+            v.stack_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(lines.len().to_f32() * CODE_LH), style: row_style(mut v, bg, to.is_some()) }) { mut v =>
+                goes(mut v, to)
+                if b.diff && row.mark != " " { let _ = v.paint_text(row.mark, ui.PaintText { at: ui.Rect.new(8.0, 0.0, 20.0, CODE_LH), color: ink(v, sign), font: CODE.font() }) }
+                for n in 0..lines.len() {
+                    // The comment after the call is fainter.
+                    let (from, end) = lines[n]
+                    let mid = std.num.clamp(row.text.len(), from, end)
+                    let y = n.to_f32() * CODE_LH
+                    let _ = v.paint_text(all[from..mid], ui.PaintText { at: ui.Rect.new(x, y, w, CODE_LH), color: ink(v, role), font: CODE.font() })
+                    let _ = v.paint_text(all[mid..end], ui.PaintText { at: ui.Rect.new(x + code_width(all[from..mid]), y, w, CODE_LH), color: ink(v, MUTED), font: CODE.font() })
+                }
+            }
+        }
+    }
+}
+
+/// Of a services block: the number's column, an arrow's height, and what part of the rest is the participants'.
+const STEP_W: f32 = 22.0
+const ARROW_H: f32 = 12.0
+const LANES: f32 = 0.6
+
+/// One change that crosses processes: a column for each participant, a row for each message with its arrow, and beside
+/// it the state it changes.
+fn service_rows(mut v: ui.View<helm.Msg>, key: str, b: helm.services.Block, refs: Map<str, helm.protocol.ReviewSymbolRef>, w: f32) {
+    let (n, state) = (std.num.max(b.participants.len(), 1), b.has_state())
+    let room = w - 16.0 - STEP_W - 6.0 - (if state { 6.0 } else { 0.0 })
+    let lanes = if state { room * LANES } else { room }
+    let column = lanes / n.to_f32()
+    rows_block(mut v, key, b.title, w) { mut v =>
+        v.row("head", ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets { left: 8.0, right: 8.0, top: 0.0, bottom: 4.0 } }) { mut v =>
+            v.spacer("n", .Fixed(STEP_W), .Fixed(1.0))
+            for i in 0..n { if i < b.participants.len() { v.col_ix(i, ui.Box { w: .Fixed(column - (if i + 1 < n { 6.0 } else { 0.0 })), align: .Center }) { mut v => { let _ = tag(mut v, "t", b.participants[i].label, column, SMALL_MEDIUM, TEXT) } } } }
+            if state { let _ = tag(mut v, "state", "State", 80.0, SMALL_MEDIUM, BODY) }
+        }
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) }) })
+        for i in 0..b.messages.len() {
+            let m = b.messages[i]
+            let to = m.go_to(refs)
+            let bg: Option<ui.Color> = if i % 2 == 1 { .Some(ink(v, RAISED).with_alpha(0.35)) } else { .None }
+            v.row_ix(i, ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets.xy(8.0, 4.0), style: row_style(mut v, bg, to.is_some()) }) { mut v =>
+                goes(mut v, to)
+                v.row("n", ui.Box { w: .Fixed(STEP_W), justify: .End }) { mut v => { let _ = tag(mut v, "t", "${i + 1}", STEP_W, SMALL_MEDIUM, MUTED) } }
+                v.col("lanes", ui.Box { w: .Fixed(lanes), gap: 2.0 }) { mut v => message_row(mut v, m, n, column) }
+                if state {
+                    v.col("deltas", ui.Box { w: .Fixed(room - lanes), gap: 2.0 }) { mut v =>
+                        for k in 0..m.deltas.len() { delta(mut v, k, m.deltas[k].0, m.deltas[k].1, room - lanes) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A message's label over its arrow.
+fn message_row<M>(mut v: ui.View<M>, m: helm.services.Message, n: u64, column: f32) {
+    let (first, last) = m.label_columns(n)
+    let (x, w) = (first.to_f32() * column, (last - first + 1).to_f32() * column)
+    let rows = code_rows(m.label, w)
+    v.stack("label", ui.Box { w: .Fixed(column * n.to_f32()), h: .Fixed(rows.len().to_f32() * CODE_LH) }) { mut v =>
+        for i in 0..rows.len() {
+            let shown = m.label[rows[i].0..rows[i].1]
+            let wide = code_width(shown)
+            let _ = v.paint_text(shown, ui.PaintText { at: ui.Rect.new(x + (w - wide) / 2.0, i.to_f32() * CODE_LH, wide + 12.0, CODE_LH), color: ink(v, if m.reply { BODY } else { TEXT }), font: CODE.font() })
+        }
+    }
+    let role = if m.reply { MUTED } else { BODY }
+    v.stack("arrow", ui.Box { w: .Fixed(column * n.to_f32()), h: .Fixed(ARROW_H) }) { mut v =>
+        for c in 0..n {
+            let (lane, mid) = (m.lane(c), (c.to_f32() + 0.5) * column)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid - 0.5, 0.0, 1.0, ARROW_H), fill: ink(v, PANEL_EDGE) })
+            // The line stops at the head.
+            let (left, right): (f32, f32) = (if lane.head == .Right { 9.0 } else { 0.0 }, if lane.head == .Left { 9.0 } else { 0.0 })
+            if lane.left { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid - column / 2.0, ARROW_H / 2.0 - 1.0, column / 2.0 - left, 2.0), fill: ink(v, role) }) }
+            if lane.right { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(mid + right, ARROW_H / 2.0 - 1.0, column / 2.0 - right, 2.0), fill: ink(v, role) }) }
+        }
+        // What is painted after a child isn't seen.
+        for c in 0..n {
+            let (lane, mid) = (m.lane(c), (c.to_f32() + 0.5) * column)
+            if lane.head == .None { continue }
+            if lane.head == .Loop { v.col("loop", placed(mid + 1.0, 1.0, 10.0, 10.0)) { mut v => glyph(mut v, "g", .Refresh, 10.0, role) }; continue }
+            let (y, st) = (ARROW_H / 2.0, ui.canvas.StrokeStyle { width: 1.5, ink: ink(v, role) })
+            v.canvas_static("head$c", ui.Size { w: column * n.to_f32(), h: ARROW_H }) { mut g =>
+                match lane.head {
+                    .Right => { g.line(ui.canvas.Pt.new(mid - 8.0, y - 4.0), ui.canvas.Pt.new(mid - 2.0, y), st); g.line(ui.canvas.Pt.new(mid - 2.0, y), ui.canvas.Pt.new(mid - 8.0, y + 4.0), st) }
+                    .Left => { g.line(ui.canvas.Pt.new(mid + 8.0, y - 4.0), ui.canvas.Pt.new(mid + 2.0, y), st); g.line(ui.canvas.Pt.new(mid + 2.0, y), ui.canvas.Pt.new(mid + 8.0, y + 4.0), st) }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// `store.tasks: +helm-12`
+fn delta<M>(mut v: ui.View<M>, i: u64, name: str, change: str, w: f32) {
+    let all = "$name: $change"
+    let rows = code_rows(all, w)
+    v.stack_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(rows.len().to_f32() * CODE_LH) }) { mut v =>
+        for n in 0..rows.len() {
+            let (from, to) = rows[n]
+            let mid = std.num.clamp(name.len() + 1, from, to)
+            let y = n.to_f32() * CODE_LH
+            let _ = v.paint_text(all[from..mid], ui.PaintText { at: ui.Rect.new(0.0, y, w, CODE_LH), color: ink(v, BODY), font: CODE.font() })
+            let _ = v.paint_text(all[mid..to], ui.PaintText { at: ui.Rect.new(code_width(all[from..mid]), y, w, CODE_LH), color: ink(v, TEXT), font: CODE.font() })
+        }
+    }
+}
+
+/// Screenshots side by side, each with its caption and what to look at. A press shows one alone.
+fn shots(s: helm.App, mut v: ui.View<helm.Msg>, key: str, r: helm.review.Review, title: Option<str>, items: Vec<helm.review.gallery.Item>, w: f32) {
+    let .Some(g) = r.got else { return }
+    if items.is_empty() { return }
+    let shown: Vec<Option<helm.images.Shown>> = [if g.assets.lookup(i.src) is .Some(file) { s.images.of(file) } else { .None } for i in items]
+    // Every box has the first picture's shape, so that the row lines up.
+    let ratio = helm.review.gallery.RATIO
+    for i in 0..shown.len() { let at = shown.len() - 1 - i; if shown[at] is .Some(p) { ratio = std.num.max(p.w, 1).to_f32() / std.num.max(p.h, 1).to_f32() } }
+    let n = items.len().to_f32()
+    let cell = std.f32.min((w - 10.0 * (n - 1.0)) / n, helm.review.gallery.CELL_MAX_W)
+    v.col(key, ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
+        if title is .Some(t) { para(mut v, "title", t, w, Type { lh: 14.0, ..SMALL_MEDIUM }, BODY) }
+        v.row("row", ui.Box { w: .Fixed(w), gap: 10.0 }) { mut v =>
+            for i in 0..items.len() {
+                let item = items[i]
+                v.col_ix(i, ui.Box { w: .Fixed(cell), gap: 4.0 }) { mut v =>
+                    let size = ui.Size { w: cell, h: cell / ratio }
+                    if shown[i] is .Some(p) && g.assets.lookup(item.src) is .Some(file) { shot(mut v, item.caption, file, p, size) } else {
+                        let st = v.style(ui.Style { radius: 6.0, bg: .Some(ink(v, BAND)), border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0 })
+                        let why: Option<str> = if g.assets.lookup(item.src) is .Some(file) { s.images.failed(file) } else { .None }
+                        v.row("missing", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: .Center, justify: .Center, style: st }) { mut v => { let _ = tag(mut v, "t", helm.review.gallery.missing(item, g.assets, why), cell - 16.0, SMALL, MUTED) } }
+                    }
+                    if !item.caption.is_empty() { para(mut v, "caption", item.caption, cell, Type { lh: 14.0, ..SMALL_MEDIUM }, STRONG) }
+                    if !item.look.is_empty() { para(mut v, "look", item.look, cell, SMALL_PARA, BODY) }
+                }
+            }
+        }
+    }
+}
+
+fn shot(mut v: ui.View<helm.Msg>, caption: str, file: str, p: helm.images.Shown, box_: ui.Size) {
+    let title = helm.attach.describe(.Some(caption.clone()), .Some((p.w, p.h)))
+    // All of it, in the middle.
+    let k = std.f32.min(box_.w / std.num.max(p.w, 1).to_f32(), box_.h / std.num.max(p.h, 1).to_f32())
+    let (w, h) = (p.w.to_f32() * k, p.h.to_f32() * k)
+    v.stack("shot", ui.Box { w: .Fixed(box_.w), h: .Fixed(box_.h), style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v =>
+        v.on_click(.Images(.Enlarge(helm.lightbox.Open { title: title.clone(), file: file.clone() })))
+        v.describe(0, "Enlarge image $title")
+        v.col("at", placed((box_.w - w) / 2.0, (box_.h - h) / 2.0, w, h)) { mut v => v.image("i", ui.Size { w, h }, p.image) }
+        v.rect("edge", ui.Box { w: .Fixed(box_.w), h: .Fixed(box_.h), style: v.style(ui.Style { radius: 6.0, border: .Some(ink(v, PANEL_EDGE)), border_w: 1.0 }) })
+        v.decorative()
+    }
+}
