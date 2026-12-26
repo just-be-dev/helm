@@ -34,6 +34,7 @@ const SMALL_PARA: Type = Type { size: 11.0, lh: 14.0, spacing: 0.05 }
 /// A reader's text area; Escape is its own.
 fn reader_area(s: helm.App, mut v: ui.View<helm.Msg>, f: helm.reader.Field, text: str, move look: AreaLook) {
     text_area(mut v, field_key(f), s.reader.area(f, text), AreaLook { send: .CmdReturn, ..look }, |move m| .Reader(.Typed(f, m)))
+    markup_sends(s, mut v)
     v.on_key(.Escape, ui.Mods {}, .Reader(.Cancel(f)))
 }
 

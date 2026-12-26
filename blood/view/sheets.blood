@@ -19,7 +19,10 @@ fn actions(mut v: ui.View<helm.Msg>, body: |mut ui.View<helm.Msg>| -> ()) { v.ro
 /// A few lines of small words.
 fn small(mut v: ui.View<helm.Msg>, key: str, text: str, role: Ink) { v.text_box(key, text, .Fill, .Hug, txt(mut v, Type { lh: 16.0, ..SMALL }, role)) }
 
-fn area(s: helm.App, mut v: ui.View<helm.Msg>, f: helm.Field, look: AreaLook) { text_area(mut v, "text", s.window.area(f), look, |move m| .Window(.Area { field: f, msg: m })) }
+fn area(s: helm.App, mut v: ui.View<helm.Msg>, f: helm.Field, look: AreaLook) {
+    text_area(mut v, "text", s.window.area(f), look, |move m| .Window(.Area { field: f, msg: m }))
+    markup_sends(s, mut v)
+}
 
 /// A dialog Admiral opened: yes or no, or a text.
 fn question(s: helm.App, mut v: ui.View<helm.Msg>, d: helm.protocol.DispatchDialog) {

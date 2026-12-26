@@ -31,7 +31,7 @@ Package {
     // No C of its own: for `std.os.Libc`, and the classes and selectors `mac/appkit.blood` sends to.
     ffi: Ffi {
         symbols: [
-            "NSApplication", "NSFilenamesPboardType", "NSMagnificationGestureRecognizer", "NSMenuItem",
+            "NSApplication", "NSEvent", "NSFilenamesPboardType", "NSMagnificationGestureRecognizer", "NSMenuItem",
             "NSMutableArray", "NSSharingServicePicker", "NSString", "NSURL", "NSUserDefaults", "NSValue", "NSWorkspace",
             "URLForApplicationToOpenURL:", "UTF8String", "accessibilityDisplayShouldReduceMotion",
             "activateIgnoringOtherApps:",
@@ -39,7 +39,7 @@ Package {
             "class_addMethod", "contentView", "count", "delegate", "dup2", "draggingDestinationWindow", "draggingLocation",
             "draggingPasteboard", "fileURLWithPath:", "frame", "helm_mac_drag_entered", "helm_mac_drag_left", "helm_mac_drop_wanted",
             "helm_mac_dropped", "initWithItems:", "initWithTarget:action:", "initWithTitle:action:keyEquivalent:", "isActive",
-            "isEqualToString:", "isFlipped", "isKindOfClass:", "itemArray", "itemWithTag:", "locationInView:", "magnification", "mainMenu",
+            "isEqualToString:", "isFlipped", "isKindOfClass:", "itemArray", "itemWithTag:", "locationInView:", "magnification", "mainMenu", "modifierFlags",
             "objc_getAssociatedObject", "objc_setAssociatedObject", "objectAtIndex:", "objectForKey:", "openURL:",
             "path", "pointValue", "propertyListForType:", "registerForDraggedTypes:", "removeObjectAtIndex:",
             "separatorItem", "setAction:", "setCollectionBehavior:", "setDelegate:", "setKeyEquivalentModifierMask:",

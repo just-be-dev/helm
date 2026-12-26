@@ -24,8 +24,9 @@
 /// The watch is on when the app runs from an app bundle; `HELM_APP_RELOAD=1` turns it on elsewhere, `HELM_APP_RELOAD=0`
 /// off. Saving drafts is always on.
 ///
-/// Ported from `app/src/reload.rs`. Still there: saving the annotation draft, which waits for annotating
-/// (`Busy.markup`). `helm.desk` runs the watch; a file that can't be written is no error for the user.
+/// The annotation draft has files of its own (`helm.markup.draft`), and holds a relaunch as the others do (`Busy.markup`).
+///
+/// Ported from `app/src/reload.rs`. `helm.desk` runs the watch; a file that can't be written is no error for the user.
 namespace helm.reload
 
 /// How often to look at the executable, in ms like every time here.
@@ -222,8 +223,8 @@ pub fn take(path: str, now: i64) -> Option<Taken> needs { std.sys.Fs } {
     pub sending: bool = false
     pub dialog_open: bool = false
     pub settings_dirty: bool = false
-    /// The annotation draft holds something.
-    pub markup: bool = false
+    /// The annotation draft, as a number that changes with it; 0 when it holds nothing.
+    pub markup: u64 = 0
 }
 
 /// Why not to relaunch now, if there is a reason. `typing_idle`: since a draft last changed.
@@ -231,7 +232,7 @@ pub fn waits_for(busy: Busy, has_draft: bool, typing_idle: i64) -> Option<str> {
     if busy.sending { return .Some("a message is being sent") }
     if busy.dialog_open { return .Some("a dialog is open") }
     if busy.settings_dirty { return .Some("Settings has unsaved fields") }
-    if (has_draft || busy.markup) && typing_idle < TYPING_PAUSE { return .Some("you are typing") }
+    if (has_draft || busy.markup != 0) && typing_idle < TYPING_PAUSE { return .Some("you are typing") }
     .None
 }
 
@@ -259,7 +260,7 @@ pub fn Reload.new(path: str, marker: str) -> Reload { Reload { path: path.clone(
 /// looks.
 pub fn Reload.note(mut r: Reload, drafts: Restore, busy: Busy, now: i64) needs { std.sys.Fs } {
     if r.path.is_empty() { return }
-    r.see(drafts.signature(), now)
+    r.see(drafts.signature() ^ busy.markup, now)
     r.hold(r.reason(drafts, busy, now).is_some())
 }
 
@@ -268,7 +269,7 @@ pub fn Reload.tick(mut r: Reload, drafts: Restore, busy: Busy, now: i64, image: 
     if r.path.is_empty() { return }
     r.note(drafts, busy, now)
     // Nothing typed since the start (or since the restore file was taken): nothing to write.
-    if r.saved is .None && !drafts.has_draft() && !busy.markup { r.saved = r.seen }
+    if r.saved is .None && !drafts.has_draft() && busy.markup == 0 { r.saved = r.seen }
     if r.saved != r.seen && r.typing_idle(now) >= SAVE_DEBOUNCE {
         drafts.save(r.path, now, image)?
         r.saved = r.seen
@@ -278,7 +279,7 @@ pub fn Reload.tick(mut r: Reload, drafts: Restore, busy: Busy, now: i64, image: 
 /// The executable changed (every `POLL` from then on): true to relaunch now, after `quit`.
 pub fn Reload.new_build(mut r: Reload, drafts: Restore, busy: Busy, now: i64) -> bool {
     r.ready = true
-    r.see(drafts.signature(), now)
+    r.see(drafts.signature() ^ busy.markup, now)
     r.waiting = r.reason(drafts, busy, now)
     r.waiting is .None
 }
@@ -313,9 +314,9 @@ priv fn Reload.hold(mut r: Reload, on: bool) needs { std.sys.Fs } {
 
 // ---------------------------------------------------------------- in the app
 
-/// The drafts and the view, as they are saved.
-pub fn capture(a: helm.App) -> Restore {
-    let (view, agent): (str, Option<str>) = match a.view {
+/// A view by the name it is saved under, with its agent; and the view of that name.
+pub fn name_of(view: helm.View) -> (str, Option<str>) {
+    match view {
         .Dispatch => ("dispatch", .None)
         .Agent(id) => ("agent", .Some(id.clone()))
         .AgentSettings(id) => ("agent-settings", .Some(id.clone()))
@@ -323,6 +324,16 @@ pub fn capture(a: helm.App) -> Restore {
         .Settings => ("settings", .None)
         .Costs => ("costs", .None)
     }
+}
+
+pub fn view_of(name: str, agent: Option<str>) -> helm.View {
+    let id = (agent ?? "").clone()
+    match name { "settings" => .Settings, "costs" => .Costs, "agent" => .Agent(id), "agent-settings" => .AgentSettings(id), "characters" => .Characters(id), _ => .Dispatch }
+}
+
+/// The drafts and the view, as they are saved.
+pub fn capture(a: helm.App) -> Restore {
+    let (view, agent) = name_of(a.view)
     let c = a.composer
     Restore {
         view, agent, thread: if a.thread is .Some(t) { .Some(t.id.clone()) } else { .None }
@@ -342,7 +353,7 @@ fn image_file(i: helm.attach.Attachment) -> str { "${i.key}.${i.mime.replace("im
 pub fn image_bytes(a: helm.App, saved: SavedImage) -> Vec<u8> { if (a.composer.images.items.find { i => image_file(i) == saved.file }) is .Some(i) { i.bytes.clone() } else { [] } }
 
 pub fn busy(a: helm.App) -> Busy {
-    Busy { sending: a.composer.sending, dialog_open: !a.session.host.dialogs.is_empty(), settings_dirty: a.settings.typed.values_view().any({ text => !text.is_empty() }) }
+    Busy { sending: a.composer.sending, dialog_open: !a.session.host.dialogs.is_empty(), settings_dirty: a.settings.typed.values_view().any({ text => !text.is_empty() }), markup: a.markup.draft.signature() }
 }
 
 /// Puts the view and the drafts back. Drafts go into their fields, focused; nothing is sent. The panel is read once
@@ -350,8 +361,7 @@ pub fn busy(a: helm.App) -> Busy {
 pub fn restore(mut a: helm.App, move t: Taken) {
     let r = t.restore
     let (view, agent) = r.place()
-    let id = agent ?? ""
-    a.view = match view { "settings" => .Settings, "costs" => .Costs, "agent" => .Agent(id), "agent-settings" => .AgentSettings(id), "characters" => .Characters(id), _ => .Dispatch }
+    a.view = view_of(view, agent)
     if r.thread is .Some(thread) { a.thread = .Some(helm.inspector.OpenThread { id: thread.clone(), restored: true }) }
     if r.artifact is .Some(p) {
         let target = helm.links.Artifact { agent_id: p.agent_id.clone(), id: p.id.clone(), version: p.version }

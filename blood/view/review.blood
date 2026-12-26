@@ -16,10 +16,10 @@ pub fn review(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.review.Review, w: f
     let pad = ui.Insets { top: if full { 0.0 } else { helm.fit.FRAME }, left: 0.0, right: 0.0, bottom: 0.0 }
     v.col("reader", ui.Box { w: .Fixed(w), h: .Fill, pad, style: v.style(ui.Style { bg: if full { .Some(ink(v, INSET)) } else { .None } }) }) { mut v =>
         reader_keys(mut v)
-        for (ch, key) in [(106u32, "j"), (107, "k"), (114, "r"), (118, "v")] {
+        if !s.markup.on { for (ch, key) in [(106u32, "j"), (107, "k"), (114, "r"), (118, "v")] {
             v.key(.Char { ch }, ui.Mods {}, .Review(.Key { key: key.clone(), shift: false }))
             v.key(.Char { ch }, ui.Mods { shift: true }, .Review(.Key { key: key.clone(), shift: true }))
-        }
+        } }
         review_head(s, mut v, r, w, full)
         let Some(g) = r.got else {
             v.col("none", ui.Box { w: .Fixed(w), pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>

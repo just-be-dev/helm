@@ -1,0 +1,271 @@
+/// Annotate UI (`helm.markup`): the catcher over the window with what is pointed at, the note box, the bar, and the
+/// questions' pins with their cards. What is under the pointer is `view/pick.blood`'s to find.
+///
+/// Ported from the drawing of `app/src/markup.rs` and `app/src/markup/ask.rs`.
+namespace helm.view
+
+/// An annotation's outline and pin.
+const ANNOTATION: Ink = Ink { dark: 0xee3b3e, light: 0xee3b3e }
+const NOTE_BOX_W: f32 = 300.0
+/// The note box's height, as far as its placing reserves.
+const NOTE_BOX_H: f32 = 160.0
+const ASK_W: f32 = 340.0
+const PIN_D: f32 = 20.0
+/// The badges in the bar, at most.
+const BADGES: u64 = 8
+
+/// The pen in every view's toolbar.
+fn markup_button(s: helm.App, mut v: ui.View<helm.Msg>) {
+    icon_button(mut v, "annotate", .Pen, "Annotate UI", Button { kind: .GhostMuted, size: .Regular, on: s.markup.on, help: "Annotate UI (⇧⌘A)", help_side: .BelowEnd }, .Markup(.Toggle))
+}
+
+/// ⌘↩ sends the draft whatever is being typed: for the text field just drawn, whose own ⌘↩ it takes.
+fn markup_sends(s: helm.App, mut v: ui.View<helm.Msg>) {
+    if s.markup.on && (s.markup.draft.picking || !s.markup.draft.marks.is_empty()) { v.on_key(.Enter, ui.Mods { cmd: true }, .Markup(.Send)) }
+}
+
+/// Everything of it, over the rest of the window.
+fn markup(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let m = s.markup
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    if !m.shown.is_empty() && !m.capture && !helm.markup.covered(s) {
+        v.stack("asks", ui.Box { h: .Fill, style: over }) { mut v => for q in m.shown { question_pin(s, mut v, q) } }
+    }
+    if !m.on {
+        v.stack("sent", ui.Box { h: .Fill, style: over }) { mut v =>
+            // The window's own keys rest while a dialog is over it; this one works there too.
+            v.key(letter('a'), ui.Mods { cmd: true, shift: true }, .Markup(.Toggle))
+            if m.sent is .Some(n) { sent_note(mut v, n) }
+        }
+        return
+    }
+    // It lets the wheel through to what is under it; a control of its own takes the presses.
+    v.stack("markup", ui.Box { h: .Fill, style: over }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Markup(.Escape))
+        v.key(letter('a'), ui.Mods { cmd: true, shift: true }, .Markup(.Toggle))
+        if m.draft.picking || !m.draft.marks.is_empty() { v.key(.Enter, ui.Mods { cmd: true }, .Markup(.Send)) }
+        if m.catching() { catcher(mut v) }
+        outlines(s, mut v)
+        if m.capture { return }
+        if m.draft.editing is .Some(e) { mark_box(s, mut v, e) }
+        v.row("bar-at", ui.Box { justify: .Center, pad: ui.Insets.xy(12.0, 10.0) }) { mut v => markup_bar(s, mut v) }
+    }
+}
+
+fn catcher(mut v: ui.View<helm.Msg>) {
+    v.button_box("catcher", "", .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, REGULAR), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), focus_for: v.scope_id().child("catcher") }), .Woken)
+    v.decorative()
+    v.on_input(|move e| match e.kind {
+        .Move => .Send(.Markup(.Move { x: e.rect.x + e.x, y: e.rect.y + e.y }))
+        .Down { button: .Left, .. } => .Send(.Markup(.Press { x: e.rect.x + e.x, y: e.rect.y + e.y }))
+        .Up { button: .Left } => .Send(.Markup(.Release { x: e.rect.x + e.x, y: e.rect.y + e.y }))
+        .Down { .. } => .Take
+        .Cancel => .Send(.Markup(.Lost))
+        _ => .Pass
+    })
+}
+
+/// A box round `r`, over whatever is drawn there. (Colours mix in linear light: a little fill shows a lot on dark.)
+fn outline<M>(mut v: ui.View<M>, r: ui.Rect, role: Ink, edge: f32, fill: f32) {
+    let c = ink(v, role)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0), fill: c.with_alpha(fill), radius: 4.0, border_w: 2.0, border_color: c.with_alpha(edge) })
+}
+
+/// A pin's corner for the place `r`.
+fn pin_at(r: ui.Rect) -> (f32, f32) { (std.f32.max(r.x - 9.0, 2.0), std.f32.max(r.y - 9.0, 2.0)) }
+
+/// A number in a disc.
+fn paint_pin<M>(mut v: ui.View<M>, x: f32, y: f32, words: str) {
+    let font = SMALL_MEDIUM.font()
+    let w = letters(mut v, words, font)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, PIN_D, PIN_D), fill: ink(v, ANNOTATION), radius: PIN_D / 2.0, border_w: 1.5, border_color: ink(v, ON_ACCENT) })
+    let _ = v.paint_text(words, ui.PaintText { at: ui.Rect.new(x + (PIN_D - w) / 2.0, y + 3.0, w + 4.0, 14.0), color: ink(v, ON_ACCENT), font })
+}
+
+/// What the pointer is on, and the open box's target wherever it is now: that one is on its screenshot too.
+fn outlines(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let m = s.markup
+    let vp = v.vp()
+    v.stack("outlines", ui.Box { h: .Fill }) { mut v =>
+        if !m.capture && m.catching() {
+            if m.drag is .Some(r) { outline(mut v, r, ACCENT, 1.0, 0.04) }
+            else if m.draft.editing.is_none() && m.hover is .Some(h) {
+                let r = helm.markup.rect(h.rect)
+                outline(mut v, r, ACCENT, 1.0, 0.04)
+                let x = std.f32.max(r.x, 4.0)
+                let words = fit(mut v, if h.text.is_empty() { h.kind } else { "${h.kind} · ${helm.text.clip(h.text, 49)}" }, std.f32.clamp(vp.w - x - 16.0, 80.0, 420.0), SMALL.font())
+                let y = if r.y >= 22.0 { r.y - 22.0 } else { std.f32.min(r.bottom() + 4.0, vp.h - 20.0) }
+                let w = letters(mut v, words, SMALL.font())
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w + 12.0, 16.0), fill: ink(v, ACCENT_FILL), radius: 4.0 })
+                let _ = v.paint_text(words, ui.PaintText { at: ui.Rect.new(x + 6.0, y + 1.0, w + 6.0, 14.0), color: ink(v, ON_ACCENT), font: SMALL.font() })
+            }
+        }
+        if m.draft.editing is .Some(e) {
+            let r = helm.markup.rect(e.live)
+            outline(mut v, r, ANNOTATION, 1.0, 0.04)
+            let (x, y) = pin_at(r)
+            paint_pin(mut v, x, y, "${m.draft.marks.len() + 1}")
+        }
+    }
+    v.decorative()
+}
+
+/// A panel at `r`, `w` wide and about `h` high, wherever `helm.markup.place` puts it. `body` gets the room it has.
+fn beside(mut v: ui.View<helm.Msg>, key: str, r: ui.Rect, w: f32, h: f32, name: str, body: |mut ui.View<helm.Msg>, f32| -> ()) {
+    let vp = v.vp()
+    let at = helm.markup.place(r, w, h, vp)
+    let (top, bottom) = if at.up { (8.0f32, at.y) } else { (at.y, vp.h - 8.0) }
+    v.col(key, ui.Box { w: .Fixed(at.x + w), h: .Fixed(bottom), justify: if at.up { .End } else { .Start }, pad: ui.Insets { left: at.x, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed(w), max_h: bottom - top, gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(panel(v, 8.0)) }) { mut v =>
+            v.describe(ui.EXPANDED, name)
+            body(mut v, bottom - top)
+        }
+    }
+}
+
+fn mark_box(s: helm.App, mut v: ui.View<helm.Msg>, e: helm.markup.draft.Editing) {
+    let ask = s.markup.draft.ask
+    let w = NOTE_BOX_W - 20.0
+    beside(mut v, "note", helm.markup.rect(e.live), NOTE_BOX_W, NOTE_BOX_H, if ask { "Question" } else { "Annotation note" }) { mut v, _room =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            segmented(mut v, "kind", ["Change", "Ask"], if ask { 1 } else { 0 }, |i| .Markup(.Kind { ask: i == 1 }))
+            line(mut v, "what", if e.target.text.is_empty() { e.target.kind } else { "${e.target.kind} · ${helm.text.clip(e.target.text, 61)}" }, w - 142.0, SMALL, BODY)
+        }
+        typed(s, mut v, "mark-text", .Mark, AreaLook { label: if ask { "Question" } else { "Annotation note" }, hint: if ask { "What do you want to know about it?" } else { "What's wrong here?" }, w, min: 2, max: 6, send: .Return })
+        v.on_key(.Enter, ui.Mods { cmd: true }, .Markup(.Send))
+        if e.gone { let _ = tag(mut v, "changed", "Changed since you marked it", w, SMALL, MUTED) }
+        v.row("foot", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            let _ = tag(mut v, "keys", if ask { "↩ ask now · Esc" } else { "↩ add · ⌘↩ send all · Esc" }, 200.0, SMALL, MUTED)
+            v.space()
+            button(mut v, "add", if ask { "Ask" } else { "Add" }, Button {
+                kind: .Submit, disabled: e.note.trim().is_empty(), help_side: .BelowEnd
+                help: if ask { "Sent now, answered here at the pin; no code changes" } else { "Joins the draft, sent with ⌘↩" }
+            }, .Markup(.Submit))
+        }
+    }
+}
+
+/// Top centre: the state of the mode, the annotations so far, and the way out.
+fn markup_bar(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let m = s.markup
+    let n = m.draft.marks.len()
+    let (title, hint) = m.bar()
+    v.col("bar", ui.Box { w: .Hug, gap: 2.0, pad: ui.Insets.xy(12.0, 6.0), style: v.style(panel(v, 10.0)) }) { mut v =>
+        v.row("top", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            glyph(mut v, "pen", .Pen, 12.0, if m.draft.picking && !m.through { ANNOTATION } else { MUTED })
+            let _ = tag(mut v, "title", title, 300.0, SMALL_MEDIUM, TEXT)
+            if n > 0 && !m.confirm {
+                v.row("tray", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                    for i in 0..std.num.min(n, BADGES) {
+                        let mk = m.draft.marks[i]
+                        tip(mut v, "mark-$i", "${helm.text.one_line(mk.note, 121)} (${mk.view})", .Below, .None) { mut v => v.stack("pin", ui.Box { w: .Fixed(PIN_D), h: .Fixed(PIN_D) }) { mut v => paint_pin(mut v, 0.0, 0.0, "${i + 1}") } }
+                    }
+                    if n > BADGES { let _ = tag(mut v, "more", "+${n - BADGES}", 40.0, SMALL, BODY) }
+                }
+            }
+            if !m.error.is_empty() { let _ = tag(mut v, "error", m.error, 360.0, SMALL, DANGER) }
+            if m.confirm {
+                button(mut v, "keep", "Keep", Button { kind: .Ghost }, .Markup(.Keep))
+                button(mut v, "drop", "Discard", Button { kind: .Danger }, .Markup(.Drop))
+            } else if m.sending == .No {
+                if m.draft.picking && n > 0 { button(mut v, "undo", "Undo last", Button { kind: .Ghost }, .Markup(.Undo)) }
+                if !m.draft.picking { button(mut v, "pick", "Add another", Button { kind: .Ghost, icon: .Some(.Pen), help: "Pick another part of the UI (⇧⌘A)" }, .Markup(.Pick)) }
+                if n > 0 { button(mut v, "send", "Send", Button { kind: .Submit }, .Markup(.Send)) }
+                if m.draft.picking { button(mut v, "stop", if n > 0 { "Stop picking" } else { "Cancel" }, Button { kind: .Ghost }, .Markup(.Stop)) }
+                else { button(mut v, "discard", "Discard", Button { kind: .Ghost }, .Markup(.Discard)) }
+            }
+        }
+        if !hint.is_empty() { let _ = tag(mut v, "hint", hint, v.vp().w - 48.0, SMALL, BODY) }
+    }
+}
+
+/// What was sent: a line over the composer, for a while.
+fn sent_note(mut v: ui.View<helm.Msg>, n: helm.notice.Notice) {
+    v.col("at", ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 0.0, bottom: 84.0 } }) { mut v =>
+        v.row("note", ui.Box { w: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { blocks_input: false, ..panel(v, 10.0) }) }) { mut v =>
+            let _ = tag(mut v, "mark", n.mark(), 20.0, SMALL_MEDIUM, GOOD)
+            let _ = tag(mut v, "words", n.text, 600.0, SMALL, TEXT)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the questions
+
+/// A question at the place it is about, and its card while that is open.
+fn question_pin(s: helm.App, mut v: ui.View<helm.Msg>, q: helm.markup.Shown) {
+    let (id, vp) = (q.ask.id(), v.vp())
+    let r = helm.markup.rect(helm.markup.ask.fit(q.ask.rect, vp.w.to_f64(), vp.h.to_f64()))
+    let waits = q.pin.mark == "…"
+    v.stack("ask-$id", ui.Box { h: .Fill }) { mut v =>
+        outline(mut v, r, ACCENT, 0.7, 0.03)
+        let (x, y) = pin_at(r)
+        v.col("pin-at", ui.Box { w: .Fixed(x + PIN_D), h: .Fixed(y + PIN_D), pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("pin", ui.Box { w: .Fixed(PIN_D), h: .Fixed(PIN_D) }) { mut v =>
+                let look = ui.Style {
+                    font: ui.Font { align: .Center, ..SMALL_MEDIUM.font() }, pad: ui.Insets.zero(), radius: PIN_D / 2.0, border_w: 1.5, focus_for: v.scope_id().child("action")
+                    bg: .Some(ink(v, if waits { LAYER } else { ACCENT_FILL })), border: .Some(ink(v, if waits { ACCENT } else { ON_ACCENT })), color: .Some(ink(v, if waits { ACCENT } else { ON_ACCENT }))
+                }
+                v.button_box("action", q.pin.mark, .Fill, .Fill, v.style(look), .Markup(.Fold(id.clone())))
+                v.describe(if q.ask.open { ui.EXPANDED } else { 0 }, q.pin.label)
+                help(mut v, q.pin.help, .Right)
+            }
+        }
+        if q.ask.open { ask_card(s, mut v, q, r) }
+    }
+}
+
+fn ask_card(s: helm.App, mut v: ui.View<helm.Msg>, q: helm.markup.Shown, r: ui.Rect) {
+    let vp = v.vp()
+    let (id, w) = (q.ask.id(), std.f32.max(std.f32.min(ASK_W, vp.w - 16.0), 200.0))
+    let inner = w - 20.0
+    beside(mut v, "card", r, w, std.f32.min(300.0, vp.h - 16.0), "Question") { mut v, room =>
+        v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            let _ = tag(mut v, "t", "Question", 100.0, SMALL_MEDIUM, ACCENT)
+            v.space()
+            button(mut v, "hide", "Hide", Button { kind: .GhostMuted, help: helm.markup.ask.HIDE_HELP }, .Markup(.Fold(id.clone())))
+            button(mut v, "dismiss", "Dismiss", Button { kind: .GhostMuted, help: helm.markup.ask.DISMISS_HELP, help_side: .BelowEnd }, .Markup(.Dismiss(id.clone())))
+        }
+        v.scroll("said", ui.Box { h: .Hug, max_h: std.f32.max(std.f32.min(room, 420.0) - 110.0, 60.0) }) { mut v =>
+            v.col("in", ui.Box { gap: 8.0 }) { mut v => for i in 0..q.lines.len() { v.col_at("line", i, ui.Box { gap: 2.0 }) { mut v => ask_line(s, mut v, q, i, inner) } } }
+        }
+        if q.ask.error is .Some(why) { small(mut v, "error", why, DANGER) }
+        follow_up(s, mut v, q.ask, id, inner)
+    }
+}
+
+fn ask_line(s: helm.App, mut v: ui.View<helm.Msg>, q: helm.markup.Shown, i: u64, w: f32) {
+    match q.lines[i] {
+        .Asked(words) => v.text_box("words", words, .Fixed(w), .Hug, txt(mut v, UI, TEXT))
+        .You(words) => {
+            let _ = tag(mut v, "you", "You", w, SMALL_MEDIUM, BODY)
+            v.text_box("words", words, .Fixed(w), .Hug, txt(mut v, UI, TEXT))
+        }
+        .Waiting(words) => line(mut v, "waiting", words, w, SMALL, MUTED)
+        .Answer { name, .. } => {
+            // The turn it answers, and which of that turn's replies it is.
+            let (turn, nth): (u64, u64) = (0, 0)
+            for l in q.lines[0..i] { match l { .You(_) => { turn += 1; nth = 0 }, .Answer { .. } => nth += 1, _ => {} } }
+            v.row("answer", ui.Box { gap: 6.0 }) { mut v =>
+                v.rect("edge", ui.Box { w: .Fixed(2.0), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(v, ACCENT)) }) })
+                v.col("in", ui.Box { w: .Fixed(w - 8.0), gap: 2.0 }) { mut v =>
+                    line(mut v, "name", name, w - 8.0, SMALL_MEDIUM, BODY)
+                    text(s, mut v, "said", helm.markup.answer_doc(q.ask.turns[turn].id, nth), w - 8.0, helm.layout.Look { size: 13.0, lh: 20.0 })
+                }
+            }
+        }
+    }
+}
+
+fn follow_up(s: helm.App, mut v: ui.View<helm.Msg>, a: helm.markup.ask.Ask, id: str, w: f32) {
+    let .Some(words) = a.follow else {
+        v.row("more", ui.Box {}) { mut v => button(mut v, "follow", "Follow up", Button { kind: .Ghost, help: helm.markup.ask.FOLLOW_HELP }, .Markup(.FollowUp(id.clone()))) }
+        return
+    }
+    typed(s, mut v, "ask-text-$id", .FollowUp(id.clone()), AreaLook { label: "Follow-up question", hint: helm.markup.ask.FOLLOW_PLACEHOLDER, w, max: 5, send: .Return })
+    v.on_key(.Escape, ui.Mods {}, .Markup(.CancelFollowUp(id.clone())))
+    v.row("foot", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        v.space()
+        button(mut v, "cancel", "Cancel", Button { kind: .Ghost }, .Markup(.CancelFollowUp(id.clone())))
+        button(mut v, "send", if a.sending { "Sending…" } else { "Send" }, Button { kind: .Submit, disabled: words.trim().is_empty() || a.sending }, .Markup(.SendFollowUp(id.clone())))
+    }
+}

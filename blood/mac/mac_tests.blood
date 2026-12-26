@@ -98,6 +98,7 @@ layer Window.Busy: helm.mac.Window {
 layer System.Behind: helm.mac.System {
     fn come_forward() {}
     fn active() -> bool { false }
+    fn option_held() -> bool { true }
     fn reduce_motion() -> bool { true }
     fn ui_sounds() -> bool { false }
     fn app_for(path: str) -> Option<str> { .Some("/Applications/Rex.app") }
@@ -115,9 +116,14 @@ test "menu items, drops, the app in front and banner clicks become messages" {
         assert helm.mac.terminal("/tmp") is "Rex" || std.sys.Env.var("HELM_TERMINAL") is .Some(_)
         // Only what has something to do is on, and only a change goes to the menu bar.
         b.show_items("Helm", a)
-        assert helm.mac.Window.next() == .Some(.Menu(.Reload)) && helm.mac.Window.next() is .None
+        assert helm.mac.Window.next() == .Some(.Menu(.Annotate)) && helm.mac.Window.next() == .Some(.Menu(.Reload)) && helm.mac.Window.next() is .None
         a.review = .Some(helm.review.Review { thread_id: "t" })
         b.show_items("Helm", a)
         assert helm.mac.Window.next() == .Some(.Menu(.Find)) && helm.mac.Window.next() == .Some(.Menu(.Expand)) && helm.mac.Window.next() is .None
+        // ⌥ lifts Annotate UI off the app while it picks.
+        helm.update(mut a, .Focused(false), 0)
+        assert b.heard(a).is_empty()
+        helm.update(mut a, .Markup(.Toggle), 0)
+        assert b.heard(a) == [helm.Msg.Markup(.Through(true))]
     }
 }

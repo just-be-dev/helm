@@ -96,6 +96,7 @@ pub fn tend<W: std.Copy + std.Eq + std.Storable>(mut r: ui.app.Runner<W, helm.Ms
 
 /// The pointer the window shows now: a hand over a link, in text and in a terminal.
 pub fn pointer(a: helm.App) -> ui.PointerCursor {
+    if a.markup.catching() { return if a.markup.capture { .Default } else { .Pointer } }
     for key in a.terminals.keys() { if a.terminals.get(key) is .Some(t) && t.pane.hover is .Some(_) { return .Pointer } }
     a.selection.cursor()
 }

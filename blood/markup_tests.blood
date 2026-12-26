@@ -1,0 +1,419 @@
+namespace helm.markup_tests
+
+const CMD: ui.Mods = ui.Mods { cmd: true }
+
+/// The window on a scene, 1180 × 760 but for the readers' own.
+fn window(scene: str) -> helm.view.rig.Rig needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } { helm.view.rig.Rig.of(helm.sample.open(helm.fixtures.path("blood/sample"), scene)?) }
+
+fn escape(mut r: helm.view.rig.Rig) { r.key(.Escape, ui.Mods {}) }
+fn toggle(mut r: helm.view.rig.Rig) { r.key(helm.view.letter('a'), ui.Mods { cmd: true, shift: true }) }
+fn there(r: helm.view.rig.Rig, key: str) -> bool { helm.view.drawn_as(r.w, key).is_some() }
+fn typing(mut r: helm.view.rig.Rig, text: str) { r.send(.Commit { text: text.clone() }) }
+
+/// Picks the composer's Send button and lets the box open.
+fn on_send(mut r: helm.view.rig.Rig) { toggle(mut r); r.press("send") }
+
+/// One annotation on it.
+fn note(mut r: helm.view.rig.Rig, text: str) {
+    on_send(mut r)
+    typing(mut r, text)
+    r.key(.Enter, ui.Mods {})
+}
+
+fn chord_key(a: helm.App) -> str { if a.markup.hover is .Some(h) { (h.key ?? "").clone() } else { "" } }
+
+test "⇧⌘A and the pen start picking, and stop it while there is nothing to lose" {
+    provide { std.sys.Host } {
+        for scene in ["agent", "", "settings"] {
+            let r = window(scene)?
+            r.press("annotate")
+            assert r.app.a.markup.on && r.app.a.markup.draft.picking && there(r, "bar-at")
+            toggle(mut r)
+            assert !r.app.a.markup.on && !there(r, "bar-at")
+            toggle(mut r)
+            assert r.app.a.markup.on
+        }
+    }
+}
+
+test "a pick climbs to the part of the UI" {
+    provide { std.sys.Host } {
+        let r = window("agent")?
+        let names = helm.view.pick.Names.of(r.app.a)
+        let send = r.at("send")
+        let .Some((p, _)) = helm.view.pick.pick(r.w, names, send.x + send.w / 2.0, send.y + send.h / 2.0) else { assert false; return }
+        assert p.key == .Some("send") && p.kind == "button in composer" && p.text == "Send" && p.area == "main pane"
+        assert p.chain == ["main", "composer", "send"] && p.rect == helm.markup.numbers(send)
+        let row = r.at("board")
+        let .Some((p, _)) = helm.view.pick.pick(r.w, names, row.x + 60.0, row.y + 14.0) else { assert false; return }
+        assert p.key == .Some("board") && p.kind == "button in sidebar: agent row" && p.area == "sidebar" && p.ids == ["agent board"]
+        assert p.text.starts_with("Board Waiting on you") && p.text.ends_with("(pointer on: “Board”)")
+        assert !p.chain.contains("modal")
+    }
+}
+
+test "ids name threads before their agent, and only whole ones" {
+    let (agents, threads): (Vec<str>, Vec<str>) = (["board", "docs"], ["board-agent", "board-3"])
+    assert helm.view.pick.ids_in(["main", "wait-board-3"], agents, threads) == ["thread board-3", "agent board"]
+    assert helm.view.pick.ids_in(["docs"], agents, threads) == ["agent docs"]
+    assert helm.view.pick.ids_in(["send", "boardwalk"], agents, threads).is_empty()
+}
+
+test "two annotations, then send without helmd" {
+    provide { std.sys.Host } {
+        let r = window("agent")?
+        toggle(mut r)
+        // Hover names the button, a click picks it, the box opens with the caret in it, Enter adds.
+        let at = r.at("send")
+        r.send(.Move { x: at.x + 8.0, y: at.y + 8.0 })
+        assert chord_key(r.app.a) == "send" && there(r, "outlines")
+        r.press("send")
+        assert r.app.a.markup.draft.editing is .Some(e) && e.image.is_some() && e.view.starts_with("agent “Board” (board)") && there(r, "mark-text")
+        typing(mut r, "Send button is too faint")
+        r.key(.Enter, ui.Mods {})
+        assert r.app.a.markup.draft.marks.len() == 1 && r.app.a.markup.draft.marks[0].note == "Send button is too faint"
+        // Picking stops: the app gets its clicks again, and the bar stays.
+        assert r.app.a.markup.on && !r.app.a.markup.draft.picking && !there(r, "catcher") && there(r, "pick")
+        r.send(.Move { x: at.x + 9.0, y: at.y + 8.0 })
+        assert r.app.a.markup.hover.is_none() && r.app.a.composer.draft.text.is_empty()
+
+        // ⇧⌘A picks again with the draft kept, and doesn't leave with one; a drag marks a rectangle.
+        toggle(mut r)
+        toggle(mut r)
+        assert r.app.a.markup.draft.picking && r.app.a.markup.draft.marks.len() == 1
+        r.send(.Move { x: 500.0, y: 200.0 })
+        r.send(.Down { x: 500.0, y: 200.0 })
+        r.send(.Move { x: 700.0, y: 280.0 })
+        assert r.app.a.markup.drag == .Some(ui.Rect.new(500.0, 200.0, 200.0, 80.0))
+        r.send(.Up { x: 700.0, y: 280.0 })
+        let .Some(e) = r.app.a.markup.draft.editing else { assert false; return }
+        assert e.target.kind == "free rectangle" && e.target.rect == [500.0, 200.0, 200.0, 80.0] && e.follow == "region"
+        typing(mut r, "Too much space here")
+
+        // Esc closes the box, then stops picking, then asks to discard, then keeps the draft.
+        escape(mut r)
+        assert r.app.a.markup.draft.editing.is_none() && r.app.a.markup.draft.picking
+        escape(mut r)
+        assert !r.app.a.markup.draft.picking && !r.app.a.markup.confirm && r.app.a.markup.draft.marks.len() == 1
+        escape(mut r)
+        assert r.app.a.markup.confirm && there(r, "drop")
+        escape(mut r)
+        assert r.app.a.markup.on && !r.app.a.markup.confirm && r.app.a.view == .Agent("board")
+
+        // Add another, and ⌘↩ in the box adds it and sends; offline it says so and keeps both.
+        r.press("pick")
+        r.press("send")
+        typing(mut r, "Too much space here")
+        r.app.a.link = .Stopped
+        r.key(.Enter, CMD)
+        assert r.app.a.markup.draft.marks.len() == 2 && r.app.a.markup.error == "Not connected to helmd" && r.app.a.markup.sending == .No
+        assert r.app.a.markup.draft.shots.len() == 2 && r.app.a.calls.is_empty()
+    }
+}
+
+test "⌘↩ sends the draft and not the message being typed" {
+    provide { std.sys.Host } {
+        let r = window("agent")?
+        note(mut r, "faint")
+        helm.update(mut r.app.a, .Composer(.Type("half a message")), r.app.a.now)
+        r.w.invalidate()
+        r.draw()
+        let id = helm.view.field_id(r.app.a, .Composer)
+        r.send(.Focus { id })
+        r.key(.Enter, CMD)
+        assert r.app.a.markup.sending == .Now && r.app.a.composer.draft.text == "half a message"
+        assert r.app.a.calls.len() == 1 && r.app.a.calls[0].request.method == "agent.list"
+    }
+}
+
+test "Discard asks first" {
+    provide { std.sys.Host } {
+        let r = window("agent")?
+        note(mut r, "faint")
+        r.press("discard")
+        assert r.app.a.markup.confirm
+        r.press("keep")
+        assert !r.app.a.markup.confirm && r.app.a.markup.draft.marks.len() == 1
+        r.press("discard")
+        r.press("drop")
+        assert !r.app.a.markup.on && r.app.a.markup.draft.marks.is_empty()
+    }
+}
+
+test "the wheel scrolls what is under the catcher, and ⌥ lifts it" {
+    provide { std.sys.Host } {
+        let r = window("agent")?
+        r.send(.Resize { width: 1180.0, height: 500.0 })
+        toggle(mut r)
+        let page = helm.view.drawn_as(r.w, "body") ?? ui.Id.none()
+        let before = r.w.rect_of(page) ?? ui.Rect.zero()
+        r.send(.Wheel { x: before.x + 100.0, y: 300.0, dy: 60.0 })
+        for _i in 0..4 { r.w.invalidate(); r.draw() }
+        assert (r.w.rect_of(page) ?? ui.Rect.zero()).y < before.y && r.app.a.markup.draft.picking
+        helm.update(mut r.app.a, .Markup(.Through(true)), r.app.a.now)
+        r.w.invalidate()
+        r.draw()
+        assert !there(r, "catcher") && r.app.a.markup.bar().0 == "No annotations yet · ⌥ held: using the app"
+        r.press("admiral")
+        assert r.app.a.view == .Dispatch && r.app.a.markup.on
+        helm.update(mut r.app.a, .Markup(.Through(false)), r.app.a.now)
+        r.w.invalidate()
+        r.draw()
+        assert there(r, "catcher")
+    }
+}
+
+test "only the target is on its screenshot, and the box opens after it" {
+    provide { std.sys.Host } {
+        let r = window("agent")?
+        toggle(mut r)
+        r.app.a.markup.want = .At { x: 600.0, y: 300.0 }
+        let _ = helm.view.pick.look(r.w, mut r.app.a)
+        assert r.app.a.markup.capture && !helm.view.pick.look(r.w, mut r.app.a).shoot
+        r.w.invalidate()
+        let _ = r.w.step(r.app, mut ui.FakeShell {}, ui.OutlineText {})
+        assert !there(r, "bar-at") && !there(r, "note") && there(r, "outlines")
+        r.draw()
+        assert !r.app.a.markup.capture && there(r, "note") && there(r, "bar-at")
+    }
+}
+
+test "the box keeps what was marked, whatever the window does meanwhile" {
+    provide { std.sys.Host } {
+        let r = window("agent")?
+        r.shot = [7]
+        on_send(mut r)
+        let .Some(e) = r.app.a.markup.draft.editing.clone() else { assert false; return }
+        assert !e.gone && e.live == e.target.rect
+        // The composer moves with the window: so does the outline, but not what is sent.
+        r.send(.Resize { width: 1300.0, height: 700.0 })
+        let .Some(now) = r.app.a.markup.draft.editing.clone() else { assert false; return }
+        assert !now.gone && now.live == helm.markup.numbers(r.at("send")) && now.live != e.live && now.target == e.target
+        // It leaves: the outline stays, with a hint.
+        r.app.a.select(.Settings)
+        r.w.invalidate()
+        r.draw()
+        let .Some(gone) = r.app.a.markup.draft.editing.clone() else { assert false; return }
+        assert gone.gone && gone.live == now.live && there(r, "changed")
+        r.shot = [8]
+        typing(mut r, "faint")
+        r.key(.Enter, ui.Mods {})
+        let d = r.app.a.markup.draft
+        assert d.marks.len() == 1 && d.marks[0].target == e.target && d.marks[0].view == e.view && d.marks[0].screen == .Some(helm.markup.draft.View { kind: "agent", agent: .Some("board") })
+        assert r.app.a.markup.pngs.files.lookup(d.shots[0].image.file ?? "") == .Some([7]) && !r.app.a.markup.capture
+    }
+}
+
+test "each annotation has its own screenshot, and undoing one keeps the others'" {
+    provide { std.sys.Host } {
+        let r = window("agent")?
+        for n in [1u8, 2] { r.shot = [n]; note(mut r, "note $n") }
+        let a = r.app.a.markup
+        assert a.draft.marks.len() == 2 && a.draft.marks[1].shot == 1 && a.pngs.files.lookup(a.draft.shots[1].image.file ?? "") == .Some([2])
+        toggle(mut r)
+        r.press("undo")
+        assert r.app.a.markup.draft.marks.len() == 1 && r.app.a.markup.draft.marks[0].note == "note 1" && r.app.a.markup.draft.shots.len() == 1
+    }
+}
+
+test "a rectangle rides what is under its middle" {
+    provide { std.sys.Host } {
+        let r = window("agent")?
+        let i = r.w.slab.v.decl.find(helm.view.drawn_as(r.w, "send") ?? ui.Id.none()) ?? 0
+        let (id, at) = (r.w.slab.v.decl.id[i.to_u64()], r.at("send"))
+        let e = helm.markup.draft.Editing { target: helm.markup.draft.Target { rect: [at.x.to_f64(), at.y.to_f64(), 10.0, 10.0] }, follow: "region", region_path: "${id.bits}", region_at: helm.markup.numbers(at.offset(0.0, 40.0)) }
+        assert helm.view.pick.followed(r.w, e) == (ui.Rect.new(at.x, at.y - 40.0, 10.0, 10.0), false)
+        e.region_path = "12"
+        assert helm.view.pick.followed(r.w, e).1
+    }
+}
+
+test "a dialog is picked over the page under it, and stays open" {
+    provide { std.sys.Host } {
+        let r = window("dialog")?
+        toggle(mut r)
+        assert r.app.a.markup.draft.picking
+        r.press("yes")
+        let .Some(e) = r.app.a.markup.draft.editing else { assert false; return }
+        assert e.target.text == "Confirm" && e.target.area == "dialog" && e.target.chain[0..2] == ["modal", "dialog"]
+        assert r.app.a.session.host.dialogs.len() == 1
+        typing(mut r, "x")
+        assert r.app.a.markup.draft.editing is .Some(now) && now.note == "x"
+        // Beside it, the dialog's own dark.
+        let .Some((p, _)) = helm.view.pick.pick(r.w, helm.view.pick.Names.of(r.app.a), 5.0, 5.0) else { assert false; return }
+        assert p.chain[0] == "modal"
+        for _i in 0..2 { escape(mut r) }
+        assert !r.app.a.markup.on && r.app.a.session.host.dialogs.len() == 1
+    }
+}
+
+test "a question's note goes at once" {
+    provide { std.sys.Host } {
+        let r = window("agent")?
+        on_send(mut r)
+        r.press("Ask")
+        typing(mut r, "why grey?")
+        r.key(.Enter, ui.Mods {})
+        let m = r.app.a.markup
+        assert m.draft.marks.len() == 1 && m.draft.marks[0].ask && m.sending == .Now && !m.draft.ask
+        assert r.app.a.calls[0].request.method == "agent.list"
+    }
+}
+
+// ---------------------------------------------------------------- sending
+
+fn target(kind: str) -> helm.markup.draft.Target { helm.markup.draft.Target { kind: kind.clone(), rect: [10.0, 20.0, 100.6, 30.0], area: "main pane" } }
+
+fn two(asks: bool) -> helm.App {
+    let a = helm.App.new()
+    a.link = .Connected { daemon: helm.protocol.DaemonInfo {} }
+    a.markup.on = true
+    a.markup.draft.window = [1180.0, 760.0]
+    for note in ["a", "b"] {
+        a.markup.draft.shots.push(helm.markup.draft.Shot { view: "Orchestrator", image: a.markup.pngs.keep(std.bytes.of_str(note)) })
+        a.markup.draft.marks.push(helm.markup.draft.Mark { note: note.clone(), ask: asks && note == "b", target: target("button"), view: "Orchestrator", shot: a.markup.draft.shots.len() - 1, screen: .Some(helm.markup.screen(a)) })
+    }
+    a
+}
+
+/// Answers the call made last, and what it asked for.
+fn answer(mut a: helm.App, reply: str) -> helm.Ask {
+    let call = a.calls[a.calls.len() - 1].clone()
+    a.calls.clear()
+    helm.update(mut a, .Helmd(.Reply { tag: call.tag.clone(), reply: .Ok(reply.clone()) }), 255)
+    call
+}
+
+test "a user without a Helm agent gets one" {
+    let a = two(false)
+    helm.update(mut a, .Markup(.Send), 255)
+    assert a.markup.busy() && answer(mut a, r#"{"agents":[{"agent":{"id":"docs","name":"Docs","state":"active"},"digest":{}}]}"#).request.method == "agent.list"
+    assert a.effects.len() == 1 && a.effects[0] is .HelmAgent(agents) && agents.len() == 1 && agents[0].id == "docs"
+    helm.update(mut a, .Markup(.Agent(.Create(helm.markup.agent.create("Helm", .None)))), 255)
+    assert answer(mut a, r#"{"agent":{"id":"helm","name":"Helm"}}"#).request.method == "agent.create"
+    let sent = answer(mut a, "{}").request
+    assert sent.method == "dispatch.send" && sent.params.contains(r#""text":"/to helm UI annotations"#) && sent.params.contains(r#""data":"YQ==","name":"helm-annotations-1.png""#) && !sent.params.contains("messageId")
+    assert !a.markup.on && a.markup.sent is .Some(n) && n.text == "Created a Helm agent and sent 2 annotations"
+    // The note goes by itself.
+    helm.update(mut a, .Tick, 1000)
+    helm.update(mut a, .Tick, 9000)
+    assert a.markup.sent.is_none()
+}
+
+test "a failed send keeps the draft and says why" {
+    let a = two(false)
+    helm.update(mut a, .Markup(.Send), 255)
+    let tag = a.calls[0].tag.clone()
+    helm.update(mut a, .Helmd(.Reply { tag, reply: .Err(helm.request.Failure { code: -1, message: "boom" }) }), 255)
+    assert a.markup.on && a.markup.error == "Not sent: boom" && a.markup.draft.marks.len() == 2 && !a.markup.busy()
+}
+
+test "a question goes with its id, and its answer shows at the pin" {
+    let a = two(true)
+    helm.update(mut a, .Markup(.Send), 255)
+    helm.update(mut a, .Markup(.Agent(.Agent("board"))), 255)
+    let sent = answer(mut a, "{}").request
+    assert sent.params.contains(r#""text":"/to board UI annotations"#) && sent.params.contains(r#""messageId":"m-ask-ff-1""#)
+    assert a.markup.sent is .Some(n) && n.text == "Asked Helm your question and 1 annotation; the answer shows at the pin"
+    assert a.asks.len() == 1 && a.asks[0].n == 2 && a.asks[0].agent == "board" && a.asks[0].open && a.markup.shown.len() == 1 && a.markup.shown[0].pin.mark == "…"
+    // Follow up: a reply to it under a new id.
+    helm.update(mut a, .Markup(.FollowUp("m-ask-ff-1")), 255)
+    helm.typing.on(mut a, .FollowUp("m-ask-ff-1"), helm.view.AreaMsg { act: .Type("and when enabled?"), first: 0, rect: ui.Rect.zero() })
+    helm.update(mut a, .Markup(.SendFollowUp("m-ask-ff-1")), 255)
+    let more = answer(mut a, "{}").request
+    assert more.params.contains(r#""replyTo":{"agentId":"board","messageId":"m-ask-ff-1"},"messageId":"m-ask-ff-2""#) && a.asks[0].turns.len() == 2 && a.asks[0].follow.is_none()
+    // Dismissed it is gone; Show at pin brings it back, on its own view.
+    helm.update(mut a, .Markup(.Dismiss("m-ask-ff-1")), 255)
+    assert a.markup.shown.is_empty()
+    a.select(.Settings)
+    helm.update(mut a, .Markup(.Show("m-ask-ff-1")), 255)
+    assert a.view == .Dispatch && a.markup.shown.len() == 1
+}
+
+test "an answer is a document at its pin, and Show at pin is on its card" {
+    provide { std.sys.Host } {
+        let r = window("markup-ask-answer")?
+        assert there(r, "ask-m-ask-1") && there(r, "answer") && r.app.a.docs.of(helm.markup.answer_doc("m-ask-1", 0)).text.contains("because you named it (@d or /to docs)")
+        r.press("hide")
+        assert !there(r, "follow") && there(r, "pin-at")
+        r.press("pin")
+        assert there(r, "follow")
+        r.press("follow")
+        assert there(r, "ask-text-m-ask-1")
+        typing(mut r, "more?")
+        assert r.app.a.asks[0].follow == .Some("more?")
+        escape(mut r)
+        assert r.app.a.asks[0].follow.is_none() && r.app.a.view == .Agent("board")
+        r.press("dismiss")
+        assert !there(r, "ask-m-ask-1")
+    }
+}
+
+fn marked(note: str, ask: bool, shot: u64) -> helm.markup.draft.Mark { helm.markup.draft.Mark { note: note.clone(), ask, target: target("button"), view: "Orchestrator (feed)", shot } }
+fn draft(move marks: Vec<helm.markup.draft.Mark>) -> helm.markup.draft.Draft { helm.markup.draft.Draft { marks, window: [1180.0, 760.0] } }
+
+test "the message numbers each annotation with its context" {
+    let a = marked("Too small\nand grey", false, 0)
+    a.target = helm.markup.draft.Target { text: "Send", key: .Some("send"), chain: ["main", "composer", "send"], ids: ["agent board"], ..target("button in composer") }
+    a.view = "agent “Board” (board)"
+    let both = helm.markup.message(draft([a.clone(), helm.markup.draft.Mark { target: target("free rectangle"), ..marked("Cramped", false, 0) }]), [.Ok(())])
+    assert both.starts_with("UI annotations from the Helm app (2): the user marked these places") && both.contains("blood/view/")
+    assert both.contains("Window 1180×760 points") && both.contains("attached screenshot")
+    assert both.contains("\n1. Too small\n   and grey\n   View: agent “Board” (board)\n   Picked: button in composer “Send”\n   Where: main pane; key `send`\n   Element path: main › composer › send\n   Ids: agent board\n   Bounds: x 10, y 20, w 101, h 30\n")
+    assert both.contains("\n2. Cramped\n   View: Orchestrator (feed)\n   Picked: free rectangle\n   Where: main pane\n   Bounds:")
+    let one = helm.markup.message(draft([a]), [.Err("no window")])
+    assert one.contains("(1): the user marked one place") && one.contains("No screenshot: no window.")
+    let three = helm.markup.message(draft([marked("a", false, 0), marked("b", false, 1), marked("c", false, 2)]), [.Ok(()), .Err("x"), .Ok(())])
+    assert three.contains("The 2 attached screenshots") && three.contains("   Screenshot: 1 of 2\n") && three.contains("   Screenshot: none (x)\n") && three.contains("   Screenshot: 2 of 2\n")
+    assert helm.markup.sent_text(1, false) == "Sent 1 annotation to Helm" && helm.markup.sent_text(3, false) == "Sent 3 annotations to Helm"
+}
+
+test "a question is framed to be answered, not built" {
+    let one = helm.markup.message(draft([marked("Why is this grey?", true, 0)]), [.Ok(())])
+    assert one.starts_with("UI question from the Helm app: the user asks about one place") && one.contains("Answer the question in your reply") && one.contains("Don't change code") && one.contains("\n1. Question: Why is this grey?\n")
+    let mixed = helm.markup.message(draft([marked("Too faint", false, 0), marked("Why is this grey?", true, 0)]), [.Ok(())])
+    assert mixed.starts_with("UI annotations from the Helm app (2)") && mixed.contains("1 to fix or change, and 1 question (marked Question)") && mixed.contains("\n1. Too faint\n") && mixed.contains("\n2. Question: Why is this grey?\n")
+    assert helm.markup.ask_sent_text(1, 1, false) == "Asked Helm your question; the answer shows at the pin"
+    assert helm.markup.ask_sent_text(1, 3, false) == "Asked Helm your question and 2 annotations; the answer shows at the pin"
+    assert helm.markup.ask_sent_text(2, 2, true) == "Asked a new Helm agent your 2 questions; the answer shows at the pin"
+}
+
+test "a message has at most the images helmd takes" {
+    let (d, pngs) = (helm.markup.draft.Draft {}, helm.markup.draft.Pngs {})
+    for i in 0..10u64 { d.shots.push(helm.markup.draft.Shot { image: pngs.keep(std.bytes.of_str("png $i")) }) }
+    let (images, taken) = helm.markup.uploads(d, pngs)
+    assert images.len() == 8 && taken[7] is .Ok(_) && taken[8] == .Err("a message carries 8 at most")
+}
+
+test "a popover stays inside the window at every edge and corner" {
+    let win = ui.Size { w: 1920.0, h: 1050.0 }
+    let all: Vec<ui.Rect> = [ui.Rect.new(117.0, 749.0, 504.0, 301.0), ui.Rect.new(0.0, 0.0, 1920.0, 1050.0), ui.Rect.new(600.0, 0.0, 300.0, 1050.0), ui.Rect.new(0.0, 300.0, 1920.0, 100.0)]
+    for x in [0.0f32, 117.0, 960.0, 1800.0] { for y in [0.0f32, 400.0, 749.0, 1000.0] { all.push(ui.Rect.new(x, y, 120.0, 50.0)) } }
+    for r in all {
+        for (w, h) in [(300.0f32, 200.0f32), (340.0, 300.0)] {
+            let at = helm.markup.place(r, w, h, win)
+            let top = if at.up { at.y - h } else { at.y }
+            assert at.x >= 8.0 && top >= 8.0 && at.x + w <= win.w - 8.0 && top + h <= win.h - 8.0
+        }
+    }
+    assert helm.markup.place(ui.Rect.new(100.0, 100.0, 50.0, 20.0), 300.0, 200.0, win) == helm.markup.Spot { x: 100.0, y: 128.0 }
+    assert helm.markup.place(ui.Rect.new(117.0, 749.0, 504.0, 301.0), 300.0, 200.0, win) == helm.markup.Spot { x: 117.0, y: 741.0, up: true }
+}
+
+test "a draft of the last run opens its note box again, and holds a relaunch" {
+    provide { std.sys.Host } {
+        let r = window("agent")?
+        on_send(mut r)
+        typing(mut r, "Half a note")
+        assert helm.reload.busy(r.app.a).markup != 0
+        let (d, pngs) = (r.app.a.markup.draft.clone(), r.app.a.markup.pngs.files.clone())
+        let again = window("agent")?
+        helm.markup.restore(mut again.app.a, d, helm.markup.draft.Pngs { files: pngs })
+        again.w.invalidate()
+        again.draw()
+        assert there(again, "note") && !again.app.a.markup.capture
+        typing(mut again, ", and more")
+        assert again.app.a.markup.draft.editing is .Some(e) && e.note == "Half a note, and more" && !e.gone
+        assert helm.reload.busy(helm.App.new()).markup == 0
+    }
+}

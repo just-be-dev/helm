@@ -47,6 +47,7 @@ pub fn composer(s: helm.App, mut v: ui.View<helm.Msg>, pane: f32, hint: str) {
                 }
             }
             text_area(mut v, DRAFT_KEY, s.window.area(.Composer), composer_look(s, w - 2.0, hint), |move m| .Window(.Area { field: .Composer, msg: m }))
+            markup_sends(s, mut v)
             if up && helm.composer.popup(s).is_some() {
                 v.on_key(.Down, ui.Mods {}, .Composer(.Move { down: true }))
                 v.on_key(.Up, ui.Mods {}, .Composer(.Move { down: false }))

@@ -129,6 +129,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
         for o in app.images.take_orders() { if still { helm.view.upload(mut r, mut app, helm.images.load(o.clone())) } else { images.order(o.clone()) } }
         while images.next() is .Some(done) { helm.view.upload(mut r, mut app, done) }
         helm.view.follow_reader(mut r, mut app)
+        if !snap { helm.view.pick.follow(mut r, mut app, std.sys.temp_dir()) }
         if desk.watch(mut app) {
             relaunch = true
             r.request_quit()

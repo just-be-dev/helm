@@ -1,0 +1,61 @@
+/// Scenes of Annotate UI (`helm.markup`), over the window's own (`helm.sample.window`).
+///
+/// Ported from `app/src/sample.rs`. Places are given, as a picture has no pointer: they fit a window of 1180 × 760, and
+/// `markup-bottom-left` one of 1920 × 1050.
+namespace helm.sample_markup
+
+const QUESTION: str = "What does “addressed” mean here?"
+const ANSWER: str = "Your last Admiral message went to **Docs** because you named it (`@d` or `/to docs`), not by routing; a routed message says *routed* instead.\n\nThe sidebar draws it from Admiral's last route."
+
+fn target(kind: str, area: str, rect: Vec<f64>) -> helm.markup.draft.Target { helm.markup.draft.Target { kind: kind.clone(), area: area.clone(), rect: rect.clone() } }
+
+/// "→ Docs (addressed)" in the sidebar.
+fn addressed() -> helm.markup.draft.Target { helm.markup.draft.Target { text: "→ Docs (addressed)", ..target("text", "sidebar", [44.0, 76.0, 112.0, 20.0]) } }
+
+fn box(on: helm.markup.draft.Target, note: str) -> Option<helm.markup.draft.Editing> {
+    .Some(helm.markup.draft.Editing { target: on.clone(), live: on.rect.clone(), note: note.clone(), anchor: note.len(), focus: note.len(), image: .Some(helm.markup.draft.Image { file: .Some("sample.png") }) })
+}
+
+/// Turns the sample into the scene; false when there is none by that name.
+pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { std.json.Bad } {
+    if !(name is "markup" | "markup-restored" | "markup-idle" | "markup-dialog" | "markup-ask" | "markup-changed" | "markup-bottom-left" | "markup-ask-waiting" | "markup-ask-answer") { return false }
+    let _ = helm.sample.window.show(mut a, if name == "markup-dialog" { "dialog" } else { "agent" }, data)?
+    let asked = name is "markup-ask-waiting" | "markup-ask-answer"
+    a.markup.on = !asked
+    a.markup.draft.picking = name != "markup-idle"
+    match name {
+        "markup" | "markup-restored" | "markup-idle" => {
+            let here = helm.markup.view_label(a)
+            let marks: Vec<(str, helm.markup.draft.Target, str)> = [
+                ("Feed rows feel cramped", target("Orchestrator feed item", "main pane", [300.0, 120.0, 400.0, 60.0]), "Orchestrator (feed)")
+                ("Send is too faint", target("button", "main pane", [300.0, 520.0, 120.0, 30.0]), here.clone())
+                ("Too much space here", target("free rectangle", "main pane", [60.0, 220.0, 260.0, 90.0]), here.clone())
+            ]
+            for i in 0..marks.len() {
+                a.markup.draft.shots.push(helm.markup.draft.Shot { view: marks[i].2.clone(), image: helm.markup.draft.Image { file: .Some("sample.png") } })
+                a.markup.draft.marks.push(helm.markup.draft.Mark { note: marks[i].0.clone(), target: marks[i].1.clone(), view: marks[i].2.clone(), shot: i })
+            }
+            if name == "markup-restored" { a.markup.draft.editing = box(target("button", "main pane", [300.0, 300.0, 140.0, 34.0]), "Half a note, typed when the app rest") }
+        }
+        // The pointer on an option of a dialog: its name over the dialog.
+        "markup-dialog" => a.markup.hover = .Some(helm.markup.draft.Target { text: "Confirm", ..target("button in dialog", "dialog", [708.0, 396.0, 75.0, 24.0]) })
+        "markup-ask" | "markup-changed" => {
+            let changed = name == "markup-changed"
+            a.markup.draft.ask = !changed
+            a.markup.draft.editing = box(addressed(), if changed { "This line reads wrong" } else { QUESTION })
+            helm.change(mut a.markup.draft.editing) { mut e => e.gone = changed }
+        }
+        "markup-bottom-left" => a.markup.draft.editing = box(target("free rectangle", "sidebar", [117.0, 749.0, 504.0, 301.0]), "What is this footer?")
+        _ => {
+            a.asks = [helm.markup.ask.Ask { agent: "board", n: 1, rect: addressed().rect, screen: .Some(helm.markup.screen(a)), open: true, turns: [helm.markup.ask.Turn { id: "m-ask-1", text: QUESTION }] }]
+            if name == "markup-ask-answer" { a.session.items.push(reply(ANSWER)?) }
+        }
+    }
+    helm.markup.look(mut a)
+    true
+}
+
+fn reply(text: str) -> helm.protocol.DispatchItem fails { std.json.Bad } {
+    let details = helm.request.object([("agentId", .Str("board")), ("agentName", .Str("Board")), ("threadId", .Str("board")), ("text", .Str(text.clone())), ("inReplyTo", .Str("m-ask-1"))])
+    std.json.decode<helm.protocol.DispatchItem>("{\"entryId\":\"e-ask\",\"timestamp\":\"2026-11-24T17:40:00Z\",\"role\":\"helm\",\"customType\":\"helm-reply\",\"text\":\"Board: …\",\"details\":${details.encode()}}")?
+}

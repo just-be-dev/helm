@@ -26,6 +26,9 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
   from the fonts' own widths (`helm.advance`), `helm.selection` is what of it is selected, and `document(..)` in
   `view/document.blood` draws it and answers the pointer. Text that is read, not typed, is drawn with these.
   `helm.text_gallery.main` shows all of it.
+- `helm.markup`: Annotate UI, which marks parts of the window and sends them to the Helm agent. `view/markup.blood` draws
+  it; `view/pick.blood` finds what is under the pointer in the scene just drawn and takes the pictures. A part is named by
+  its keys, which Blood UI keeps only as hashes: a new part worth naming goes in `KEYS` there.
 - `view/`: `namespace helm.view`, everything that draws. Logic never lives there: a Rust module that
   mixes the two is split, and its logic is tested without a window. Colours, sizes, icons and controls come from
   `theme`, `icons`, `buttons`, `controls`, `popup`, `area` and `scroll` there; `gallery.blood` shows each in use
