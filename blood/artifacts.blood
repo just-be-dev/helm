@@ -163,6 +163,8 @@ pub enum Act {
 @derive(Eq, Show) pub enum For {
     /// `follow`: the panel follows a new latest version, or steps to another one; no click asked for the page.
     Show { target: helm.links.Artifact, follow: bool }
+    /// The new latest version, which takes the place of the one shown once it is here.
+    Latest(helm.links.Artifact)
     /// A page for the browser.
     Page
     PageLink
@@ -233,12 +235,19 @@ pub fn Artifacts.restore(mut a: Artifacts, t: helm.links.Artifact) {
     a.panel = .Some(p)
 }
 
-/// Loads a version into the panel. A comment being written stays when it is the same artifact.
+/// Loads a version into the panel. What is being written and what is open stay when it is the same artifact.
 fn Artifacts.show(mut a: Artifacts, t: helm.links.Artifact, follow: bool) {
     let next = Panel { target: .Some(t.clone()) }
-    if a.panel is .Some(was) && was.target is .Some(o) && same(o, t) { next.notes.composer = was.notes.composer.clone() }
+    if a.panel is .Some(was) && was.target is .Some(o) && same(o, t) { next.keep(was) }
     a.panel = .Some(next)
     a.ask(get(t), .Show { target: t.clone(), follow })
+}
+
+/// What stays when the panel goes from version `was` to another of the same artifact. The cards draw the answers known
+/// until they are read again, so they do not change height under the reader.
+fn Panel.keep(mut p: Panel, was: Panel) {
+    p.notes = was.notes.carried()
+    p.decisions = helm.decide.Decisions { reopening: false, list_open: false, error: .None, jumped: .None, ..was.decisions.clone() }
 }
 
 /// Another version of the artifact in the panel.
@@ -280,7 +289,7 @@ fn Artifacts.got(mut a: Artifacts, move got: helm.protocol.ArtifactGetResult, t:
         a.ask(helm.decide.load(helm.decide.Doc { agent_id: t.agent_id.clone(), id: t.id.clone(), version: got.version.version }), .Decisions(t.clone()))
     }
     p.got = .Some(got)
-    if helm.annotate.on(p.doc() ?? NO_DOC, kind, p.text, true) is .Some(on) { p.notes.load(on) }
+    if helm.annotate.on(p.doc() ?? NO_DOC, kind, p.text, true) is .Some(on) { p.notes.rebase(on); p.notes.load(on) }
     // An image asked for expanded stays in the pane; stepping through its versions keeps the window.
     if kind == "html" || kind == "image" && !follow { a.full = false }
     a.panel = .Some(p)
@@ -310,6 +319,19 @@ pub fn Artifacts.answered(mut a: Artifacts, why: For, reply: Result<str, helm.re
             let p = a.panel.clone() ?? Panel {}
             if reply is .Err(e) { p.error = .Some(e.message.clone()) }
             a.panel = .Some(p)
+        }
+        .Latest(target) => {
+            if !a.showing(target) { return }
+            let was = a.panel.clone() ?? Panel {}
+            if reply is .Err(e) {
+                // The version shown is still right to read, and its header says it is not the latest.
+                if was.got.is_none() { was.error = .Some(e.message.clone()); a.panel = .Some(was) }
+                return
+            }
+            let next = Panel { target: .Some(target.clone()) }
+            next.keep(was)
+            a.panel = .Some(next)
+            a.got(read(json, helm.protocol.ArtifactGetResult {}), target, true)
         }
         .Page | .PageLink => {
             if reply is .Err(_) { return }
@@ -411,7 +433,11 @@ pub fn Artifacts.told(mut a: Artifacts, e: helm.protocol.HelmEvent, viewing: boo
     if viewing || a.outputs.contains(agent) { a.load_outputs(agent) }
     if e.kind != "artifact.published" { return }
     let shown: Option<helm.links.Artifact> = if a.panel is .Some(p) { p.target.clone() } else { .None }
-    if e.artifact is .Some(x) && shown == .Some(helm.links.Artifact { agent_id: agent, id: x.id.clone() }) { a.show(shown ?? NOTHING, true) }
+    if e.artifact is .Some(x) && shown == .Some(helm.links.Artifact { agent_id: agent, id: x.id.clone() }) {
+        // The version shown stays until the new one is here, so the page does not go blank and back to its top.
+        let t = shown ?? NOTHING
+        a.ask(get(t), .Latest(t))
+    }
 }
 
 /// `artifact.preview`: helmd rendered (or failed to render) a page's preview.

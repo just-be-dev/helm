@@ -1,0 +1,102 @@
+/// A long answer opens in the document.
+///
+/// The margin beside a document fits a note, not an answer with a table in it. So a question whose conversation holds a
+/// long answer ([is_long]) shows a preview in its card, with "Read answer": the card then moves into the document's text
+/// column, right after the block its passage is in (at the top for a question on the whole document), as wide as the
+/// text. "Close" puts it back. It is the same card in both places, on the same state, so a follow-up being written is kept.
+///
+/// An open answer is one more piece of the document (`helm.documents.pieces`), like a decision's card, so find,
+/// highlights and selections map as they do beside those.
+///
+/// Ported from `app/src/annotate/answer.rs`. Drawn by `view/annotate.blood`.
+namespace helm.annotate.answer
+
+/// The most an answer says in the margin, in characters: about ten lines of a card.
+const SHORT: u64 = 360
+/// The lines of an answer its preview shows.
+pub const PREVIEW_LINES: u64 = 4
+
+/// How a comment's card draws its conversation.
+@derive(Copy, Eq, Show) pub enum Fold {
+    /// All of it, where the card is: nothing in it is long, or the card is not in the margin.
+    Whole
+    /// A preview of the last answer, with "Read answer".
+    Closed
+    /// All of it, in the document's text.
+    Open
+}
+
+/// A question whose answer is open: where the document is cut for it, and where its passage starts. Found when it is
+/// opened, and again in another version of the document (`Notes.rebase`): a version's text does not change.
+@derive(Eq, Show) pub struct Opened { pub id: str, pub cut: u64 = 0, pub at: u64 = 0 }
+
+/// An answer the margin has no room for: a lot of text, or a table, code or a drawing.
+pub fn is_long(d: helm.doc.Doc) -> bool {
+    d.text.char_count() > SHORT || d.blocks.any { b => wide(b) }
+}
+
+priv fn wide(b: helm.doc.Block) -> bool { !(b.kind is .Text | .Heading(_) | .Rule) }
+
+/// How `c`'s conversation draws. One being answered (a follow-up or a proposed change open in it) stays whole, so the
+/// field in it does not go away.
+pub fn fold(n: helm.annotate.Notes, on: helm.annotate.On, docs: helm.doc.Docs, c: helm.protocol.ArtifactComment) -> Fold {
+    if !can_open(on, c) { return .Whole }
+    if n.is_open(c.id) { return .Open }
+    // Under "Earlier", which is as wide as the document and its margin.
+    if c.version != on.doc.version { return .Whole }
+    let writing = n.follow_up is .Some(f) && f.id == c.id || n.proposal_edit is .Some(e) && e.comment_id == c.id
+    let long = c.replies.any { r => !r.by_user() && is_long(docs.of(helm.documents.turn(c.id, r.id))) }
+    if long && !writing { .Closed } else { .Whole }
+}
+
+/// A question asked on a document that is not drawn in a decision's card.
+pub fn can_open(on: helm.annotate.On, c: helm.protocol.ArtifactComment) -> bool {
+    on.kind == "markdown" && c.is_question() && c.sent_at.is_some() && !helm.decide.in_card(on.doc, c)
+}
+
+/// Where the block that `at` ends in ends: the end of a decision, or a place between two blocks of the text.
+pub fn after(on: helm.annotate.On, at: md.Span) -> u64 {
+    for x in helm.decide.segments(on.src, on.src.len(), on.doc.blocks) {
+        if at.start >= x.range.end { continue }
+        if x.block.is_some() || at.end >= x.range.end { return x.range.end }
+        return x.range.start + block_end(on.src[x.range.start..x.range.end], std.num.max(at.end, x.range.start) - x.range.start)
+    }
+    on.src.len()
+}
+
+/// The end of the top-level block that byte `at` of `src` is in: the first start of another from there on where cutting
+/// the text leaves both halves drawing just what the whole does (a link can be defined in the other). A list, a quote or
+/// a fence is not cut; the end of `src` when nothing else will do.
+pub fn block_end(src: str, at: u64) -> u64 {
+    let whole = helm.doc.Doc.markdown("", src)
+    for cut in whole.starts() {
+        if cut < at || cut == 0 { continue }
+        let (a, b) = (helm.doc.Doc.markdown("", src[0..cut].clone()), helm.doc.Doc.markdown("", src[cut..].clone()))
+        let halves = [x.hash for x in a.blocks]
+        for x in b.blocks { halves.push(x.hash) }
+        if halves == [x.hash for x in whole.blocks] { return cut }
+    }
+    src.len()
+}
+
+/// How an answer starts, as plain text: its first paragraphs, up to a table, code or drawing.
+pub fn opening(d: helm.doc.Doc) -> str {
+    let out = ""
+    for b in d.blocks {
+        if b.kind is .Rule { continue }
+        if wide(b) { if out.is_empty() { continue } else { break } }
+        for p in b.paras {
+            if !out.is_empty() { out.push(" ") }
+            out.push(d.text[p.from..p.to].trim())
+        }
+        if out.char_count() > SHORT { break }
+    }
+    if out.is_empty() { d.text.trim() } else { out }
+}
+
+/// The button under the preview.
+pub fn read_label(c: helm.protocol.ArtifactComment) -> str {
+    if c.replies.len() > 1 { "Read all ${c.replies.len()} replies" } else { "Read answer" }
+}
+
+pub fn proposes(c: helm.protocol.ArtifactComment) -> bool { c.replies.any { r => r.proposal is .Some(p) && p.is_open() } }

@@ -1450,6 +1450,15 @@ user's pick wins).
   the user spoke last, and a "Follow up" field. A new answer marks the card ("New answer") until
   it is pressed. A question asked on the shown version sits beside its passage; older ones fold
   under "Earlier" with the sent comments.
+  A long answer (over 360 characters, or with a table, code or a drawing) does not fit the margin
+  (232 pt), so its card shows a preview with **Read answer**, which moves the card into the
+  document's text column, after the block its passage is in (at the top for a question on the whole
+  document); **Close** puts it back. The card is one more part of the cut document, like a
+  decision's card (`app/src/annotate/answer.rs`, `blood/annotate/answer.blood`).
+  A new version takes the place of the one shown in one step, and the line being read stays where
+  it is. An open answer stays open by its passage ("Question asked on v2"), and Close then puts it
+  under "Earlier", which is as wide as the document and its margin and so shows answers whole. A
+  follow-up or comment being written, and the decision answers known, stay too.
 - **Proposed changes.** When an answer suggests a change, the agent puts it in `artifact_reply`'s
   `proposal` (one short paragraph or a list, markdown, at most 4,000 characters) instead of asking
   the user to leave a comment. The panel shows it under the answer as a "Proposed change" box with

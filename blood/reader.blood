@@ -72,6 +72,11 @@ pub struct Reader {
     pub hover: ui.Id = ui.Id.none()
     /// A pinch, until the loop, which knows what is under it, takes it: how much larger, and where in the window.
     pub pinch: Option<(f32, f32, f32)> = .None
+    /// What of the panel's document was in sight, by its key and its distance from the top of the pane, and the version
+    /// that was of: another version is scrolled to have the same there.
+    pub marks: Vec<(str, f32)> = []
+    pub marked: str = ""
+    pub marked_at: u32 = 0
     /// The document or review the zooms are of.
     of: str = ""
 }

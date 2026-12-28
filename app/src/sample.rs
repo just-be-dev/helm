@@ -3040,6 +3040,89 @@ pub fn artifact_decision_ask_narrow(s: &mut App) {
     s.inspector.set_width(420.0);
 }
 
+/// An agent's long answer: prose, a three-column table and a command.
+pub const LONG_ANSWER: &str = "**Partly.** The plan uses the booking domain for the parts where a rule must hold, and plain rows for the rest. Nothing outside the host's calendar needs it for v1.\n\n| Part | Use Domain? | Why |\n|---|---|---|\n| Slot picker | Yes | Two guests can press the same slot in the same second, so the hold has to be a rule of the model and not a check in the page. |\n| Confirmation email | No | It is sent once from the stored booking and has no state of its own; a row with `sent_at` is enough. |\n| Guest details | No | Name, email and note are only shown to the host. They expire after 90 days with the booking. |\n| Rescheduling | Later | v1 cancels and books again. Once a booking moves, the old hold and the new one must change together. |\n\nTo see which modules import it today:\n\n```sh\nrg --files-with-matches 'from \"@board/booking-domain\"' apps/web/src apps/server/src packages --glob '!**/*.test.ts'\n```\n\nIf you want one model everywhere, the emails are the cheapest part to move later: they read the booking and write nothing back.";
+
+/// The booking plan expanded, with two questions answered at length: one on the whole document (with
+/// a table, `q1`) and one on a passage (`q2`), beside a short draft on a passage (`c1`).
+pub fn artifact_answer_full(s: &mut App) {
+    artifact_answer(s);
+    s.artifacts.full.on = true;
+}
+
+/// [`artifact_answer_full`] in the side panel.
+pub fn artifact_answer(s: &mut App) {
+    artifact_decisions(s);
+    let doc = DECISIONS_DOC;
+    let q = "the host shares one link";
+    let start = doc.find(q).unwrap();
+    let anchor = crate::annotate::anchor_at(doc, start..start + q.len(), q);
+    let ask = |id: &str, anchor: Option<crate::protocol::ArtifactCommentAnchor>, text: &str, answer: &str| crate::protocol::ArtifactComment {
+        id: id.into(),
+        version: 3,
+        anchor,
+        text: text.into(),
+        kind: Some("question".into()),
+        created_at: "2026-11-24T17:51:00Z".into(),
+        updated_at: "2026-11-24T17:51:00Z".into(),
+        sent_at: Some("2026-11-24T17:51:00Z".into()),
+        sent_to: Some(crate::protocol::ArtifactCommentTarget { thread_id: "board-3".into(), agent_id: "board".into(), fallback_from: None }),
+        replies: vec![crate::protocol::ArtifactCommentReply {
+            id: format!("{id}-r1"),
+            author: "board-3".into(),
+            text: answer.into(),
+            at: "2026-11-24T17:58:00Z".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let comments = &mut s.artifacts.panel.as_mut().unwrap().notes.comments;
+    comments.push(ask("q1", None, "Does this plan call for the usage of the booking domain?", LONG_ANSWER));
+    comments.push(ask(
+        "q2",
+        Some(anchor),
+        "Can a host have more than one link?",
+        "Not in v1. A link belongs to a show, and a host has one show. The table already has a `show_id`, so a second link is a second row and not a new model; only the settings page assumes there is one. If hosts ask for it, that page is about a day of work and nothing a guest sees changes.",
+    ));
+}
+
+/// [`artifact_answer_full`] with the whole document's answer open in it.
+pub fn artifact_answer_open_full(s: &mut App) {
+    artifact_answer_full(s);
+    s.artifacts.panel.as_mut().unwrap().notes.open.push("q1".into());
+}
+
+/// [`artifact_answer_full`] with both questions asked on version 2: their cards wait under "Earlier".
+pub fn artifact_answer_earlier_full(s: &mut App) {
+    artifact_answer_full(s);
+    asked_on_v2(s);
+}
+
+/// [`artifact_answer_open_full`] after a new version arrived: the answer asked on version 2 is still open.
+pub fn artifact_answer_earlier_open_full(s: &mut App) {
+    artifact_answer_open_full(s);
+    asked_on_v2(s);
+    s.artifacts.panel.as_mut().unwrap().notes.show_earlier = false;
+}
+
+/// [`artifact_answer_earlier_full`] in the side panel.
+pub fn artifact_answer_earlier(s: &mut App) {
+    artifact_answer(s);
+    asked_on_v2(s);
+}
+
+fn asked_on_v2(s: &mut App) {
+    let n = &mut s.artifacts.panel.as_mut().unwrap().notes;
+    n.show_earlier = true;
+    n.comments.iter_mut().filter(|c| c.sent_at.is_some() && c.is_question()).for_each(|c| c.version = 2);
+}
+
+/// [`artifact_answer`] with the whole document's answer open in it.
+pub fn artifact_answer_open(s: &mut App) {
+    artifact_answer(s);
+    s.artifacts.panel.as_mut().unwrap().notes.open.push("q1".into());
+}
+
 /// `artifact_decisions` with a long recommended option label (and a long description): both
 /// wrap inside the card and the "Recommended" badge sits under the label.
 pub fn artifact_decision_long_option(s: &mut App) {

@@ -23,7 +23,9 @@ namespace helm.sample_docs
 fn Samples.doc(s: Samples, id: str) -> str { s.docs.lookup(id) ?? "" }
 
 /// Every page there is.
-pub const PAGES: [str; 103] = [
+pub const PAGES: [str; 110] = [
+    "answer-earlier", "answer-earlier-full", "answer-earlier-open-full"
+    "answer", "answer-full", "answer-open", "answer-open-full"
     "artifact", "saved", "link-missing", "comments", "full", "general", "edit", "question", "accepted", "decisions", "decision-ask", "decision-list", "cancelled"
     "find", "find-full", "tables", "nodes", "diagram", "diagram-full", "wide", "alone", "images", "image", "zoom", "image-comments", "image-full", "page", "cards", "services", "callstack"
     "review", "review-callstack", "review-services", "review-refs", "review-gallery", "review-group", "review-diagram", "review-diagram-group", "review-mermaid-diff", "review-mermaid-diff-group"
@@ -48,6 +50,7 @@ fn base(name: str) -> str {
         "doc-comment" => "general"
         "margin" => "comments"
         "node-comment" => "nodes"
+        _ if name.starts_with("answer") => "decisions"
         "decision-ask-narrow" => "decision-ask"
         "decision-long-option" | "long-decisions" | "plan-cancel" => "decisions"
         "plan-cancelled" => "cancelled"
@@ -209,6 +212,17 @@ fn more(mut a: helm.App, name: str, s: Samples) {
             a.window.panel = 720.0
             if name == "find-margin" { helm.change(mut a.artifacts.panel) { mut p => p.notes.comments = s.comments.clone() } }
         }
+        _ if name.starts_with("answer") => {
+            answered(mut a, s)
+            if name.starts_with("answer-earlier") {
+                helm.change(mut a.artifacts.panel) { mut p =>
+                    if name == "answer-earlier-open-full" { if p.on() is .Some(on) { p.notes.open_answer(on, "q1") } } else { p.notes.show_earlier = true }
+                    for i in 0..p.notes.comments.len() { if p.notes.comments[i].sent_at.is_some() && p.notes.comments[i].is_question() { p.notes.comments[i].version = 2 } }
+                }
+            }
+            a.artifacts.full = name.ends_with("full")
+            if name.starts_with("answer-open") { helm.annotate.act(mut a, .Read("q1")) }
+        }
         "decision-ask-narrow" => { a.window.panel = 420.0; helm.change(mut a.artifacts.panel) { mut p => p.notes.comments.retain(|c| c.id != "c1") } }
         "decision-long-option" => helm.change(mut a.artifacts.panel) { mut p => helm.change(mut p.got) { mut g => g.version.decisions[0].options = s.long_option.clone() } }
         "long-decisions" => long_decisions(mut a, s)
@@ -271,6 +285,23 @@ fn open(mut a: helm.App, x: helm.protocol.Artifact, text: str, comments: Vec<hel
     a.artifacts.answered(.Show { target, follow: true }, .Ok(std.json.encode(got)))
     helm.change(mut a.artifacts.panel) { mut p => { p.notes.loaded = true; p.notes.comments = comments.clone(); p.images.loading.clear() } }
     helm.documents.read(mut a)
+}
+
+fn ask(id: str, on: Option<helm.protocol.ArtifactCommentAnchor>, text: str, said: str) -> helm.protocol.ArtifactComment {
+    helm.protocol.ArtifactComment {
+        id: id.clone(), version: 3, anchor: on.clone(), text: text.clone(), kind: .Some("question"), created_at: "2026-11-24T17:51:00Z", updated_at: "2026-11-24T17:51:00Z"
+        sent_at: .Some("2026-11-24T17:51:00Z"), sent_to: .Some(helm.protocol.ArtifactCommentTarget { thread_id: "board-3", agent_id: "board" })
+        replies: [helm.protocol.ArtifactCommentReply { id: "$id-r1", author: "board-3", text: said.clone(), at: "2026-11-24T17:58:00Z" }]
+    }
+}
+
+/// Two questions answered at length: `q1` on the whole document, with a table, and `q2` on the passage of the draft.
+fn answered(mut a: helm.App, s: Samples) {
+    let at = s.booking[0].anchor.clone()
+    helm.change(mut a.artifacts.panel) { mut p =>
+        p.notes.comments.push(ask("q1", .None, "Does this plan call for the usage of the booking domain?", s.doc("answer")))
+        p.notes.comments.push(ask("q2", at.clone(), "Can a host have more than one link?", s.doc("answer-text")))
+    }
 }
 
 fn write(mut a: helm.App, text: str) { helm.reader.put(mut a, .Comment, text) }

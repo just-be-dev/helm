@@ -104,12 +104,27 @@ impl Decisions {
 
 // ---------------------------------------------------------------- cutting the document
 
-/// One part of the shown document: text (drawn as markdown) or a block (drawn as a card).
+/// One part of the shown document: text (drawn as markdown), a block (drawn as a card) or a
+/// question's long answer, open there (`annotate/answer.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Segment {
     pub range: Range<usize>,
     /// Index into the version's blocks; None for text.
     pub block: Option<usize>,
+    /// The question whose answer is open here, by comment id; its range is empty.
+    pub answer: Option<String>,
+}
+
+impl Segment {
+    pub fn text(range: Range<usize>) -> Self {
+        Segment { range, block: None, answer: None }
+    }
+    pub fn answer(at: usize, id: &str) -> Self {
+        Segment { range: at..at, block: None, answer: Some(id.to_string()) }
+    }
+    pub fn is_text(&self) -> bool {
+        self.block.is_none() && self.answer.is_none()
+    }
 }
 
 /// The parts of a document of `len` shown bytes cut at `blocks` (in document order); blocks
@@ -119,7 +134,7 @@ pub fn segments(src: &str, len: usize, blocks: &[DecisionBlock]) -> Vec<Segment>
     let mut at = 0;
     let text = |out: &mut Vec<Segment>, r: Range<usize>| {
         if src.get(r.clone()).is_some_and(|t| !t.trim().is_empty()) {
-            out.push(Segment { range: r, block: None });
+            out.push(Segment::text(r));
         }
     };
     for (i, b) in blocks.iter().enumerate() {
@@ -127,22 +142,23 @@ pub fn segments(src: &str, len: usize, blocks: &[DecisionBlock]) -> Vec<Segment>
             continue;
         }
         text(&mut out, at..b.start);
-        out.push(Segment { range: b.start..b.end, block: Some(i) });
+        out.push(Segment { range: b.start..b.end, block: Some(i), answer: None });
         at = b.end;
     }
     text(&mut out, at..len);
     out
 }
 
-/// The panel's segments, or none when its document has no blocks to cut at (it then draws as
-/// one markdown, as before).
+/// The panel's segments, or none when its document has no blocks to cut at and no answer open
+/// in it (it then draws as one markdown).
 pub fn panel_segments(p: &Panel) -> Vec<Segment> {
     let (Some(g), Some(t)) = (&p.got, &p.text) else { return Vec::new() };
-    if p.kind != "markdown" || p.show_source || g.version.decisions.is_empty() {
+    if p.kind != "markdown" || p.show_source {
         return Vec::new();
     }
     let segs = segments(t, t.len(), &g.version.decisions);
-    if segs.iter().any(|s| s.block.is_some()) { segs } else { Vec::new() }
+    let segs = if segs.iter().any(|s| s.block.is_some()) { segs } else { Vec::new() };
+    crate::annotate::answer::placed(p, t, segs)
 }
 
 /// `src` with the blocks' bytes blanked (spaces, newlines kept), so find matches only what is
@@ -1024,15 +1040,16 @@ pub fn card(s: &App, k: &Kit, p: &Panel, b: &DecisionBlock) -> El {
     c
 }
 
-/// The document cut at its blocks: text parts as selectable markdown (keyed by
+/// The document cut at its blocks and open answers: text parts as selectable markdown (keyed by
 /// [`segment_key`]) with the highlights in their range, blocks as cards.
 pub fn document(s: &App, k: &Kit, p: &Panel, src: &str, segs: &[Segment], all: &[(Vec<Range<usize>>, Highlight)]) -> Vec<El> {
     let blocks = p.got.as_ref().map(|g| g.version.decisions.as_slice()).unwrap_or_default();
     segs.iter()
         .enumerate()
-        .filter_map(|(i, seg)| match seg.block {
-            Some(b) => blocks.get(b).map(|b| card(s, k, p, b)),
-            None => Some(
+        .filter_map(|(i, seg)| match (seg.block, &seg.answer) {
+            (Some(b), _) => blocks.get(b).map(|b| card(s, k, p, b)),
+            (_, Some(id)) => crate::annotate::answer::in_document(s, k, p, id),
+            _ => Some(
                 crate::diagram_zoom::zoomable(crate::doc_links::markdown(src[seg.range.clone()].to_string(), p, k), s, k, &format!("s{i}-"))
                     .selectable(true)
                     .highlights(shifted(all, &seg.range))

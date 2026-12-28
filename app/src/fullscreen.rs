@@ -250,6 +250,8 @@ pub fn scroller(s: &App, body: El) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_edge_fade(12.0)
+        // An answer that arrives or opens above the line being read does not move it.
+        .scroll_anchor()
         .on_scroll_offset(move |at: ScrollPos| seen.set(Seen { full, offset: at.offset[1], max: at.max[1] }))
         .child(body)
 }

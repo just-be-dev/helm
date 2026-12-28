@@ -1,0 +1,24 @@
+namespace helm.annotate.answer_tests
+
+fn long(s: str) -> bool { helm.annotate.answer.is_long(helm.doc.Doc.markdown("", s)) }
+fn at(src: str, s: str) -> u64 { std.text.find(src, s) ?? 0 }
+fn end(src: str, s: str) -> u64 { helm.annotate.answer.block_end(src, at(src, s) + 1) }
+
+test "what is long" {
+    assert !long("Yes, `load` fires first.\n\n- one\n- two")
+    assert long(std.text.repeat("word ", 100))
+    assert long("| a | b |\n|---|---|\n| 1 | 2 |") && long("```sh\nls\n```") && long("- see\n\n  ```sh\n  ls\n  ```")
+}
+
+test "the document is cut between blocks" {
+    let src = "# One\n\nA line\nand its next.\n\n- a\n\n- b\n\n```\nx\n\ny\n```\n\nEnd.\n"
+    assert end(src, "A line") == at(src, "- a") && end(src, "- a") == at(src, "```") && end(src, "x\n") == at(src, "End.") && end(src, "End.") == src.len()
+    // A link defined further down is a link only while they are together.
+    let linked = "See [it].\n\nMore.\n\n[it]: https://a.b\n"
+    assert helm.annotate.answer.block_end(linked, 3) == linked.len()
+}
+
+test "a preview starts with the words, not the table" {
+    let d = helm.doc.Doc.markdown("", "**Partly.** See `x`.\n\n| a |\n|---|\n| 1 |\n\nAfter.")
+    assert helm.annotate.answer.opening(d) == "Partly. See x."
+}

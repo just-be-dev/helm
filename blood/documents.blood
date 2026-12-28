@@ -111,17 +111,41 @@ pub fn change(comment: str, reply: str) -> str { "artifact/p/$comment/$reply" }
 /// The text of the panel's document that comments and find are about; not a note's or an answer's.
 pub fn in_panel(id: str) -> bool { id == PANEL || id.starts_with("artifact/s") }
 
-/// A piece of the panel's document: text drawn as the document `id`, or a decision's card.
-@derive(Eq, Show) pub struct Piece { pub id: str, pub at: md.Span, pub block: Option<u64> = .None }
+/// A piece of the panel's document: text drawn as the document `id`, a decision's card, or the card of a question whose
+/// answer is open there (its id).
+@derive(Eq, Show) pub struct Piece { pub id: str, pub at: md.Span, pub block: Option<u64> = .None, pub answer: Option<str> = .None }
 
-/// The document cut at its decisions; one piece of a document without any. None when it is not drawn as text.
+pub fn Piece.is_text(p: Piece) -> bool { p.block.is_none() && p.answer.is_none() }
+
+/// The document cut at its decisions and open answers; one piece of a document without any. None when it is not drawn as text.
 pub fn pieces(p: helm.artifacts.Panel) -> Vec<Piece> {
     let .Some(text) = p.text else { return [] }
     if p.kind != "markdown" || p.show_source { return [] }
     let blocks: Vec<helm.protocol.DecisionBlock> = if p.got is .Some(g) { g.version.decisions.clone() } else { [] }
-    if blocks.is_empty() { return [Piece { id: PANEL, at: md.Span { start: 0, end: text.len() } }] }
+    let open = if p.got.is_some() { p.notes.opened() } else { [] }
+    if blocks.is_empty() && open.is_empty() { return [Piece { id: PANEL, at: md.Span { start: 0, end: text.len() } }] }
     let cut = helm.decide.segments(text, text.len(), blocks)
-    [Piece { id: "artifact/s$i", at: cut[i].range, block: cut[i].block } for i in 0..cut.len()]
+    let (out, next): (Vec<Piece>, u64) = ([], 0)
+    for x in cut {
+        let from = x.range.start
+        while next < open.len() && open[next].cut < x.range.end {
+            let to = open[next].cut
+            if x.block.is_none() { words_at(mut out, text, from, to); from = std.num.max(from, to) }
+            card_at(mut out, open[next])
+            next += 1
+        }
+        if x.block.is_some() { out.push(Piece { id: "artifact/s${out.len()}", at: x.range, block: x.block }) } else { words_at(mut out, text, from, x.range.end) }
+    }
+    while next < open.len() { card_at(mut out, open[next]); next += 1 }
+    out
+}
+
+priv fn words_at(mut out: Vec<Piece>, text: str, from: u64, to: u64) {
+    if from < to && !text[from..to].trim_view().is_empty() { out.push(Piece { id: "artifact/s${out.len()}", at: md.Span { start: from, end: to } }) }
+}
+
+priv fn card_at(mut out: Vec<Piece>, x: helm.annotate.answer.Opened) {
+    out.push(Piece { id: "artifact/s${out.len()}", at: md.Span { start: x.cut, end: x.cut }, answer: .Some(x.id.clone()) })
 }
 
 /// Line `i` of a video's transcript, and the line a document is.
@@ -131,7 +155,7 @@ pub fn line_of(id: str) -> Option<u64> { if id.starts_with("artifact/l/") { (try
 fn panel(mut docs: helm.doc.Docs, p: helm.artifacts.Panel) {
     if p.video is .Some(v) { for i in 0..v.lines.len() { docs.plain(line(i), v.lines[i].text) } }
     match helm.artifacts.say.body(p) {
-        .Document(text) => for x in pieces(p) { if x.block is .None { docs.markdown(x.id, text[x.at.start..x.at.end].clone()) } }
+        .Document(text) => for x in pieces(p) { if x.is_text() { docs.markdown(x.id, text[x.at.start..x.at.end].clone()) } }
         .Source { md, .. } | .Diagram(md) => docs.markdown(PANEL, md)
         _ => {}
     }
@@ -149,7 +173,7 @@ fn panel(mut docs: helm.doc.Docs, p: helm.artifacts.Panel) {
 /// The panel's documents that find searches.
 pub fn texts(p: helm.artifacts.Panel) -> Vec<str> {
     let cut = pieces(p)
-    if cut.is_empty() { [PANEL] } else { [x.id.clone() for x in cut if x.block.is_none()] }
+    if cut.is_empty() { [PANEL] } else { [x.id.clone() for x in cut if x.is_text()] }
 }
 
 /// What of the panel's document is selected: its place in the text drawn, and the words.
@@ -165,7 +189,7 @@ pub fn picked(p: helm.artifacts.Panel, docs: helm.doc.Docs, sel: helm.selection.
 pub fn drawn(pieces: Vec<Piece>, docs: helm.doc.Docs, at: md.Span) -> Vec<(str, u64, u64)> {
     let out: Vec<(str, u64, u64)> = []
     for x in pieces {
-        if x.block.is_some() || at.end <= x.at.start || at.start >= x.at.end { continue }
+        if !x.is_text() || at.end <= x.at.start || at.start >= x.at.end { continue }
         let (start, end) = (std.num.max(at.start, x.at.start) - x.at.start, std.num.min(at.end, x.at.end) - x.at.start)
         if docs.of(x.id).drawn(start, end) is .Some((from, to)) { out.push((x.id.clone(), from, to)) }
     }

@@ -174,10 +174,12 @@ pub fn source_range(src: &str, pieces: &[Piece]) -> Option<Range<usize>> {
 /// a segment key (`s3/…`) is mapped in that segment's text, then moved to the whole source.
 pub fn source_range_in(src: &str, segs: &[crate::decide::Segment], pieces: &[Piece]) -> Option<Range<usize>> {
     let map = |p: &Piece| -> Option<Vec<Range<usize>>> {
-        let Some((i, under)) = crate::decide::split_segment(&p.path).filter(|_| !segs.is_empty()) else {
+        if segs.is_empty() {
             return piece_ranges(src, p);
-        };
-        let r = segs.get(i).filter(|s| s.block.is_none())?.range.clone();
+        }
+        // Text of a card between the parts (an answer) is not the document's.
+        let (i, under) = crate::decide::split_segment(&p.path)?;
+        let r = segs.get(i).filter(|s| s.is_text())?.range.clone();
         let local = Piece { path: under.to_string(), ..p.clone() };
         Some(piece_ranges(src.get(r.clone())?, &local)?.into_iter().map(|x| x.start + r.start..x.end + r.start).collect())
     };
@@ -356,6 +358,8 @@ pub struct Notes {
     pub unread: Vec<String>,
     /// The proposed change being edited before it is accepted.
     pub proposal_edit: Option<ProposalEdit>,
+    /// Questions whose long answer is open in the document (`annotate/answer.rs`), by id.
+    pub open: Vec<String>,
     /// Proposed changes being accepted or dismissed (`artifact.resolveProposal`), as
     /// `(question id, reply id)`.
     pub resolving: Vec<(String, String)>,
@@ -440,6 +444,37 @@ fn proposal_of<'a>(n: &'a Notes, comment_id: &str, reply_id: &str) -> Option<&'a
 }
 
 impl Notes {
+    /// What stays when the panel goes to another version of the same artifact: its comments (until
+    /// they are read again), the answers open in the document and what is being written. A
+    /// follow-up whose card goes under "Earlier" opens that, so its field stays in sight.
+    pub(crate) fn carried(&self) -> Notes {
+        let answering = self.follow_up.iter().map(|f| &f.id).chain(self.proposal_edit.iter().map(|e| &e.comment_id));
+        let hidden = answering.into_iter().any(|id| !self.open.contains(id));
+        Notes {
+            comments: self.comments.clone(),
+            open: self.open.clone(),
+            follow_up: self.follow_up.clone(),
+            proposal_edit: self.proposal_edit.clone(),
+            // A mark on a picture, video or diagram is of the version it was made on.
+            composer: self.composer.clone().filter(|c| c.image.is_none() && c.video.is_none() && c.pin.is_none()),
+            unread: self.unread.clone(),
+            show_earlier: self.show_earlier || hidden,
+            ..Default::default()
+        }
+    }
+
+    /// The new comment being written follows its passage into `src`, the text of version `shown`.
+    /// One whose passage is gone stays a comment on the version it was started on.
+    pub(crate) fn rebase(&mut self, shown: u32, src: &str) {
+        let Some(c) = self.composer.as_mut().filter(|c| c.editing.is_none() && c.version != shown) else { return };
+        if let Some(a) = c.anchor.as_mut() {
+            let Some(at) = resolve(a, src) else { return };
+            let said = a.text.clone().unwrap_or_else(|| a.quote.clone());
+            *a = anchor_at(src, at, &said);
+        }
+        c.version = shown;
+    }
+
     pub fn drafts(&self) -> impl Iterator<Item = &ArtifactComment> {
         self.comments.iter().filter(|c| c.sent_at.is_none())
     }
@@ -1092,7 +1127,11 @@ pub fn highlights(k: &Kit, p: &Panel) -> Vec<(Range<usize>, Highlight)> {
         out.push((r, h.key(highlight_key(&c.id))));
     }
     if let Some(a) = composing.filter(|c| c.editing.is_none() && c.pin.is_none()).and_then(|c| c.anchor.as_ref()) {
-        out.push((a.start..a.start + a.quote.len(), Highlight::current().key("comment-hl-new")));
+        let r = a.start..a.start + a.quote.len();
+        // Not in a version its passage is gone from.
+        if src.get(r.clone()) == Some(a.quote.as_str()) {
+            out.push((r, Highlight::current().key("comment-hl-new")));
+        }
     }
     out
 }
@@ -1404,8 +1443,12 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
     let key = format!("comment-{}", cm.id);
     let editing = n.composer.as_ref().filter(|c| c.editing.as_deref() == Some(cm.id.as_str()) && !doc_level(c));
     let current = editing.is_some() || n.current.as_deref() == Some(cm.id.as_str());
+    let fold = s.artifacts.panel.as_ref().map_or(answer::Fold::Whole, |p| answer::fold(p, cm));
     let mut card = frame(k, key.clone(), current, muted);
-    if found && editing.is_none() {
+    if fold == answer::Fold::Closed {
+        let id = cm.id.clone();
+        card = card.hover_fill(k.c.surface_raised_hover).on_press(move |s: &mut App, tx: &mut Tx| s.answer_open(&id, tx));
+    } else if fold == answer::Fold::Whole && found && editing.is_none() {
         let id = cm.id.clone();
         card = card.hover_fill(k.c.surface_raised_hover).on_press(move |s: &mut App, tx: &mut Tx| s.comment_show(&id, tx));
     }
@@ -1421,11 +1464,16 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
         });
     }
     if question {
-        let mut tag = row().w_full().gap(6.0).center_y().child(text("Question").key(format!("{key}-tag")).font(k.ty.small).color(k.c.text_accent));
+        // In another version's text it says which one it is about.
+        let what = if fold == answer::Fold::Open && cm.version != shown { format!("Question asked on v{}", cm.version) } else { "Question".into() };
+        let mut tag = row().w_full().gap(6.0).center_y().child(text(what).key(format!("{key}-tag")).font(k.ty.small).color(k.c.text_accent));
         if n.unread.contains(&cm.id) {
             tag = tag
                 .child(rune::el().w(6.0).h(6.0).radius(3.0).fill(k.c.icon_accent))
                 .child(text("New answer").key(format!("{key}-unread")).font(k.ty.small).color(k.c.text_accent));
+        }
+        if fold == answer::Fold::Open {
+            tag = tag.key(format!("{key}-top")).child(el_grow()).child(answer::close_button(k, &cm.id, format!("{key}-close")));
         }
         card = card.child(tag);
     } else if cm.proposed_in.is_some() {
@@ -1512,7 +1560,10 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
     }
     card = card.child(meta);
     if question && sent {
-        card = card.child(side_thread(s, k, n, cm, &key));
+        card = card.child(match fold {
+            answer::Fold::Closed => answer::preview(s, k, cm, &key),
+            _ => side_thread(s, k, n, cm, &key, fold == answer::Fold::Open),
+        });
     }
     card
 }
@@ -1532,28 +1583,40 @@ fn author(s: &App, cm: &ArtifactComment, r: &ArtifactCommentReply) -> String {
     s.thread_name(agent, &r.author)
 }
 
+/// Who wrote reply `r` and when, over it.
+fn reply_head(s: &App, k: &Kit, cm: &ArtifactComment, r: &ArtifactCommentReply) -> El {
+    let at = if r.id == "pending" { "sending…".to_string() } else { when(&r.at) };
+    row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(text(author(s, cm, r)).font(k.ty.small_medium).color(k.c.text_muted).truncate().shrink())
+        .child(el_grow())
+        .child(text(at).font(k.ty.small).color(k.c.text_faint).nowrap())
+}
+
+/// "Waiting for …", while the user spoke last.
+fn waiting_line(s: &App, k: &Kit, cm: &ArtifactComment, key: &str) -> El {
+    let to = cm.sent_to.as_ref().map(|t| s.thread_name(&t.agent_id, &t.thread_id)).unwrap_or_else(|| "the crew thread".into());
+    ui::line(text(format!("Waiting for {to}…")).key(format!("{key}-waiting")).font(k.ty.small).color(k.c.text_faint))
+}
+
 /// A question's side thread under its card: the answers (markdown) and the user's follow-ups,
-/// oldest first, "Waiting for …" while the user spoke last, and the follow-up field.
-fn side_thread(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, key: &str) -> El {
+/// oldest first, "Waiting for …" while the user spoke last, and the follow-up field. `open`: in
+/// the document's text, where its tables know the width they have.
+fn side_thread(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, key: &str, open: bool) -> El {
+    let mut style = rune_kit::markdown::MarkdownStyle::from_kit(k).body_font(k.ty.ui).list(18.0, 2.0).code_block_padding(8.0, 6.0);
+    if let Some(w) = answer::width(s).filter(|_| open) {
+        style = style.text_width(w).table_full_width(true);
+    }
     let mut c = col().key(format!("{key}-replies")).w_full().gap(8.0).pt(4.0).border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak);
     for r in &cm.replies {
-        let pending = r.id == "pending";
-        let head = row()
-            .w_full()
-            .gap(6.0)
-            .center_y()
-            .child(text(author(s, cm, r)).font(k.ty.small_medium).color(k.c.text_muted).truncate().shrink())
-            .child(el_grow())
-            .child(text(if pending { "sending…".to_string() } else { when(&r.at) }).font(k.ty.small).color(k.c.text_faint).nowrap());
         let body = if r.by_user() {
             ui::para(text(r.text.clone()).font(k.ty.ui).color(k.c.text_base))
         } else {
-            crate::links::markdown(r.text.clone())
-                .style(rune_kit::markdown::MarkdownStyle::from_kit(k).body_font(k.ty.ui).list(18.0, 2.0).code_block_padding(8.0, 6.0))
-                .selectable(true)
-                .build(k)
+            crate::links::markdown(r.text.clone()).style(style.clone()).scroll_wide(true).selectable(true).build(k)
         };
-        let mut m = col().key(format!("{key}-reply-{}", r.id)).w_full().gap(2.0).child(head).child(body);
+        let mut m = col().key(format!("{key}-reply-{}", r.id)).w_full().gap(2.0).child(reply_head(s, k, cm, r)).child(body);
         if !r.by_user() {
             m = m.pl(8.0).border_sides([0.0, 0.0, 0.0, 2.0], k.c.icon_accent);
             if let Some(pr) = &r.proposal {
@@ -1563,21 +1626,27 @@ fn side_thread(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, key: &str) -> 
         c = c.child(m);
     }
     if waiting(cm) {
-        let to = cm.sent_to.as_ref().map(|t| s.thread_name(&t.agent_id, &t.thread_id)).unwrap_or_else(|| "the crew thread".into());
-        c = c.child(ui::line(text(format!("Waiting for {to}…")).key(format!("{key}-waiting")).font(k.ty.small).color(k.c.text_faint)));
+        c = c.child(waiting_line(s, k, cm, key));
     }
     match n.follow_up.as_ref().filter(|f| f.id == cm.id) {
         Some(f) => c.child(follow_up_fields(s, k, f, key)),
         None => {
             let id = cm.id.clone();
+            // At the end of a long answer too: its top may be far up.
+            let close = open.then(|| answer::close_button(k, &cm.id, format!("{key}-close-end")));
             c.child(
-                row().w_full().child(
-                    small("Follow up", ButtonVariant::Ghost)
-                        .help("Ask more about this; the answer comes here")
-                        .on_press(move |s: &mut App| s.follow_up_start(&id))
-                        .build(k)
-                        .key(format!("{key}-follow")),
-                ),
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .child(
+                        small("Follow up", ButtonVariant::Ghost)
+                            .help("Ask more about this; the answer comes here")
+                            .on_press(move |s: &mut App| s.follow_up_start(&id))
+                            .build(k)
+                            .key(format!("{key}-follow")),
+                    )
+                    .child(el_grow())
+                    .children(close),
             )
         }
     }
@@ -1865,6 +1934,10 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
     // Those made on a decision draw in its card (`decide::card`).
     let beside = |c: &&ArtifactComment| c.sent_at.is_none() || (c.is_question() && c.version == shown);
     for cm in n.comments.iter().filter(beside).filter(|c| !crate::decide::in_card(p, c)) {
+        // Open in the document: drawn there (`answer::in_document`).
+        if answer::fold(p, cm) == answer::Fold::Open {
+            continue;
+        }
         let el = card(s, k, n, cm, shown, src);
         match located(cm, shown, src) {
             Some(r) => {
@@ -1875,7 +1948,7 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
             None => top.push(el),
         }
     }
-    for cm in n.comments.iter().filter(|c| !beside(c)).rev() {
+    for cm in n.comments.iter().filter(|c| !beside(c) && answer::fold(p, c) != answer::Fold::Open).rev() {
         sent.push(card(s, k, n, cm, shown, src));
     }
     let floating = composer.and_then(|c| c.anchor.as_ref()).map(|a| (a.start, new_card(k, composer.expect("composer"), NEW_KEY)));
@@ -2004,6 +2077,7 @@ pub fn floating(s: &App, k: &Kit, cx: &Cx<App>) -> Option<El> {
     )
 }
 
+pub mod answer;
 pub mod node;
 
 #[cfg(test)]

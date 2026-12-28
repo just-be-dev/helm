@@ -126,6 +126,8 @@ pub struct Notes {
     /// Questions with an answer the user has not looked at yet (their card not pressed since).
     pub unread: Set<str> = []
     pub proposal_edit: Option<ProposalEdit> = .None
+    /// Questions whose long answer is open in the document (`helm.annotate.answer`), in the document's order.
+    pub open: Vec<helm.annotate.answer.Opened> = []
     /// Proposed changes being accepted or dismissed, by question and reply id.
     pub resolving: Vec<(str, str)> = []
     calls: Vec<Call> = []
@@ -455,6 +457,58 @@ pub fn Notes.focus(mut n: Notes, id: str) {
     let _ = n.unread.remove(id)
 }
 
+/// Opens the answers of question `id` in the document.
+pub fn Notes.open_answer(mut n: Notes, on: On, id: str) {
+    let .Some(c) = n.comment(id) else { return }
+    n.focus(id)
+    if n.is_open(id) || !helm.annotate.answer.can_open(on, c) { return }
+    n.open.push(place(on, c))
+    n.open.sort_by { a, b => a.at.cmp(b.at) }
+}
+
+/// Where the answer of `c` opens in the document: at the top when it is on no passage of it.
+fn place(on: On, c: helm.protocol.ArtifactComment) -> helm.annotate.answer.Opened {
+    let x = helm.annotate.answer.Opened { id: c.id.clone() }
+    if helm.annotate.anchor.located(c, on.doc.version, on.src) is .Some(at) { x.at = at.start; x.cut = helm.annotate.answer.after(on, at) }
+    x
+}
+
+/// What stays when the panel goes to another version of the same artifact: its comments (until they are read again), the
+/// answers open in the document and what is being written. A follow-up whose card goes under "Earlier" opens that, so its
+/// field stays in sight.
+pub fn Notes.carried(n: Notes) -> Notes {
+    let hidden = n.follow_up is .Some(f) && !n.is_open(f.id) || n.proposal_edit is .Some(e) && !n.is_open(e.comment_id)
+    Notes {
+        comments: n.comments.clone(), open: n.open.clone(), follow_up: n.follow_up.clone(), proposal_edit: n.proposal_edit.clone()
+        composer: n.composer.clone(), unread: n.unread.clone(), show_earlier: n.show_earlier || hidden
+    }
+}
+
+/// Another version is shown: open answers and the new comment being written follow their passages into it. A comment whose
+/// passage is gone stays on the version it was started on.
+pub fn Notes.rebase(mut n: Notes, on: On) {
+    let open: Vec<helm.annotate.answer.Opened> = []
+    for x in n.open { if n.comment(x.id) is .Some(c) { open.push(place(on, c)) } }
+    open.sort_by { a, b => a.at.cmp(b.at) }
+    n.open = open
+    let .Some(c) = n.composer.clone() else { return }
+    if c.editing.is_some() || c.pin.is_some() || c.image.is_some() || c.video.is_some() || c.version == on.doc.version { return }
+    if c.anchor.clone() is .Some(a) {
+        let .Some(at) = helm.annotate.anchor.resolve(a, on.src) else { return }
+        c.anchor = .Some(helm.annotate.anchor.at(on.src, at, a.text.clone() ?? a.r#quote.clone()))
+    }
+    c.version = on.doc.version
+    n.composer = .Some(c)
+}
+
+/// Puts them back beside the document.
+pub fn Notes.close_answer(mut n: Notes, id: str) { n.open.retain { x => x.id != id } }
+
+pub fn Notes.is_open(n: Notes, id: str) -> bool { n.open.any { x => x.id == id } }
+
+/// The answers open in the document, in its order.
+pub fn Notes.opened(n: Notes) -> Vec<helm.annotate.answer.Opened> { n.open.filter { x => n.comment(x.id).is_some() } }
+
 /// "Follow up" under a question: its field opens, focused.
 pub fn Notes.follow_up_start(mut n: Notes, id: str) {
     n.focus(id)
@@ -546,7 +600,7 @@ pub fn Notes.highlights(n: Notes, on: On) -> Vec<Highlight> {
 /// The comments of a document in the three places they are listed, by id. Drafts, and questions asked on
 /// this version (their answers come in beside the passage), are level with their passage, in the
 /// document's order, or `top` when this version has none for them. The rest wait, folded, at the end.
-/// Those made on a decision draw in its card.
+/// Those made on a decision draw in its card, and those whose answer is open are pieces of the document.
 @derive(Eq, Show) pub struct Places { pub top: Vec<str> = [], pub beside: Vec<str> = [], pub earlier: Vec<str> = [] }
 
 pub fn Notes.places(n: Notes, on: On) -> Places {
@@ -555,7 +609,7 @@ pub fn Notes.places(n: Notes, on: On) -> Places {
     // Of a page, a picture or a video, oldest first like a chat.
     if on.kind != "markdown" { comments.sort_by { a, b => std.text.cmp(a.created_at, b.created_at) } }
     for c in comments {
-        if helm.decide.in_card(on.doc, c) { continue }
+        if helm.decide.in_card(on.doc, c) || n.is_open(c.id) && helm.annotate.answer.can_open(on, c) { continue }
         if c.sent_at.is_some() && !(c.is_question() && c.version == on.doc.version) { out.earlier.push(c.id.clone()); continue }
         if helm.annotate.anchor.located(c, on.doc.version, on.src) is .Some(r) { at.push((r.start, c.id.clone())) } else { out.top.push(c.id.clone()) }
     }
@@ -634,6 +688,10 @@ pub fn hit(boxes: Vec<(str, Rect)>, x: f32, y: f32) -> Option<str> {
     Show(str)
     /// A passage or a pin pressed: its card does.
     Focus(str)
+    /// "Read answer": the conversation opens in the document.
+    Read(str)
+    /// "Close": it goes back beside it.
+    Close(str)
     /// "Ask" on a question whose first send failed.
     Ask(str)
     FollowUp(str)
@@ -684,6 +742,17 @@ pub fn act(mut a: helm.App, move msg: Msg) {
         // The card goes to its passage, the passage to its card.
         .Show(id) => { p.notes.focus(id); helm.video.show(mut p, id); if p.notes.comment(id) is .Some(c) { show(mut a, p, on, c) } }
         .Focus(id) => { p.notes.focus(id); a.reader.go.push(.Card(id)) }
+        // The document is cut elsewhere now: what is selected or zoomed is by its pieces.
+        .Read(id) => { p.notes.open_answer(on, id); recut(mut a); a.reader.go.push(.Card(id)) }
+        .Close(id) => {
+            p.notes.close_answer(id)
+            recut(mut a)
+            a.reader.go.push(.Card(id.clone()))
+            let earlier = p.notes.comment(id) is .Some(c) && c.version != on.doc.version
+            // It goes under "Earlier", not beside its passage.
+            if earlier { p.notes.show_earlier = true }
+            if !earlier && p.notes.comment(id) is .Some(c) && c.anchor.is_some() { a.reader.go.clear(); show(mut a, p, on, c) }
+        }
         .Ask(id) => p.notes.ask(on, id)
         .FollowUp(id) => { p.notes.follow_up_start(id); a.reader.focus = .Some(.FollowUp) }
         .SendFollowUp => p.notes.follow_up_send(on, a.now)
@@ -707,12 +776,14 @@ pub fn act(mut a: helm.App, move msg: Msg) {
     settle(mut a)
 }
 
+fn recut(mut a: helm.App) { a.selection = a.selection.none(); a.reader.zooms.clear() }
+
 /// Brings what a comment is on into view.
 fn show(mut a: helm.App, p: helm.artifacts.Panel, on: On, c: helm.protocol.ArtifactComment) {
     if c.decision is .Some(id) { a.reader.go.push(.Decision(id.clone())); return }
     let .Some(at) = helm.annotate.anchor.located(c, on.doc.version, on.src) else { return }
     for x in helm.documents.pieces(p) {
-        if x.block.is_none() && at.start >= x.at.start && at.start < x.at.end {
+        if x.is_text() && at.start >= x.at.start && at.start < x.at.end {
             a.reader.go.push(.Words { doc: x.id.clone(), at: md.Span { start: at.start - x.at.start, end: std.num.min(at.end, x.at.end) - x.at.start } })
             return
         }

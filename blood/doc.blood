@@ -144,6 +144,9 @@ pub fn Doc.grow(mut d: Doc, src: str) {
     d.read(src, last.src)
 }
 
+/// Where its top-level blocks start in the source.
+pub fn Doc.starts(d: Doc) -> Vec<u64> { [t.src for t in d.tops] }
+
 /// The documents a window draws, by their ids: made when their text arrives, not while drawing.
 pub struct Docs { all: Map<str, Doc> = Map.new(), empty: Doc = Doc { id: "" } }
 
