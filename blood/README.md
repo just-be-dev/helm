@@ -10,7 +10,7 @@ and Annotate UI. `AGENTS.md` says how it is put together, `mise run blood:drift`
 `mise run blood:open` packs `blood/out/Helm Blood.app` (`blood:bundle` only packs it): its own name and id, signed for this Mac only.
 Both sit beside the Rust Helm.app. They never start helmd by themselves ("Start helmd" in the window does), nor stop it or the other app.
 Their own files (what was open, drafts, crash reports) are in `~/.helm/run/blood-app/`; settings and what is read are helmd's, so shared.
-It needs Blood 0.0.23, which `blood` offers to download. Nobody has run this on a Mac yet; its Mac code does compile, on Linux:
+It needs Blood 0.0.25, which `blood` offers to download. Its Mac code can be compiled on Linux too:
 `blood build helm.main --dev --target aarch64-apple-darwin --emit ir -o /tmp/mac`, then `clang -target arm64-apple-macosx15.0.0 -c` on each file.
 
 ## Tests and Linux
@@ -18,7 +18,7 @@ It needs Blood 0.0.23, which `blood` offers to download. Nobody has run this on 
 To try by hand on a Mac: `helm.mac.tryout.main` (menus, drops, banners), and `HELM_APP_VISITORS_DEMO=3 mise run blood:run` for
 three made-up needs-you visitors on the desktop.
 
-Blood 0.0.23 only tests this app, and on Linux only builds it, inside a checkout of Blood itself; `scripts/blood-linux.sh` says why:
+On a Mac, `blood test .` in this folder. On Linux the app is only built and tested inside a checkout of Blood itself; `scripts/blood-linux.sh` says why:
 
     export BLOOD_SRC=~/code/blood      # git clone https://github.com/anomalyco/blood
     scripts/blood-linux.sh test apps/helm

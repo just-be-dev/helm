@@ -82,7 +82,7 @@ pub fn visitor_msg(key: str, over: bool, e: ui.InputEvent) -> Option<helm.visito
     match e.kind {
         .Leave if over => .Some(.Over { key: key.clone(), over: false })
         .Move if inside != over => .Some(.Over { key: key.clone(), over: inside })
-        .Down { button, .. } if inside => .Some(if button == .Right || (over && x >= helm.visitor.stage.SPRITE_W - 20.0 && y >= 0.0 && y < 22.0) { .Dismiss(key.clone()) } else { .Open(key.clone()) })
+        .Down { .. } if inside => .Some(if is_right(e) || (over && x >= helm.visitor.stage.SPRITE_W - 20.0 && y >= 0.0 && y < 22.0) { .Dismiss(key.clone()) } else { .Open(key.clone()) })
         _ => .None
     }
 }

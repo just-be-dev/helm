@@ -79,12 +79,12 @@ fn image_surface(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel,
     let from = s.reader.drag
     v.on_input(|move e| {
         let (x, y) = ((e.x / w).to_f64(), (e.y / h).to_f64())
+        if is_right(e) { return .Send(ask_image(p.path(), pointed(e))) }
         match e.kind {
             .Down { button: .Left, .. } => .Send(.Reader(.Drag(.Some((x, y, x, y)))))
             .Move => if from is .Some((x0, y0, _, _)) { .Send(.Reader(.Drag(.Some((x0, y0, x, y))))) } else { .Pass }
             .Up { .. } => if from is .Some((x0, y0, _, _)) { .Send(.Notes(.Mark(helm.picture.mark(i.w, i.h, x, y, helm.picture.dragged(x0, y0, x, y))))) } else { .Pass }
             .Cancel => .Send(.Reader(.Drag(.None)))
-            .Down { button: .Right, .. } => .Send(ask_image(p.path(), ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 0.0, 0.0)))
             _ => .Pass
         }
     })

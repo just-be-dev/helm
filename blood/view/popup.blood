@@ -43,12 +43,16 @@ fn opens<M>(mut v: ui.View<M>, send: |ui.Rect| -> M) {
     })
 }
 
-/// Sends the point of a right click on the container just closed.
+/// A right click, or what macOS counts as one: a control-click, which Blood hands on as a left press with control held.
+pub fn is_right(e: ui.InputEvent) -> bool { e.kind is .Down { button, .. } && (button == .Right || (button == .Left && e.mods.ctrl)) }
+
+/// Where the pointer is in the window, for a popup to open at.
+fn pointed(e: ui.InputEvent) -> ui.Rect { ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 0.0, 0.0) }
+
+/// Sends the point of a right click on the container just closed. A right press goes to the nearest thing that takes input,
+/// but a control-click to the topmost control: one inside the container that has a click of its own needs this too.
 pub fn right_click<M>(mut v: ui.View<M>, send: |ui.Rect| -> M) {
-    v.on_input(|move e| match e.kind {
-        .Down { button: .Right, .. } => .Send(send(ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 0.0, 0.0)))
-        _ => .Pass
-    })
+    v.on_input(|move e| if is_right(e) { .Send(send(pointed(e))) } else { .Pass })
 }
 
 /// Where a popup goes: `x`, and the room from `top` to `bottom` it hangs in, from its top or (`up`) its bottom.

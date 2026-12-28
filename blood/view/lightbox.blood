@@ -40,7 +40,7 @@ fn enlarged_image(s: helm.App, mut v: ui.View<helm.Msg>, o: helm.lightbox.Open, 
     v.on_input(|move e| {
         let beside = !z.zoomed() && (std.f32.abs(e.x - vp.w / 2.0) > w / 2.0 || std.f32.abs(e.y - vp.h / 2.0) > h / 2.0)
         if beside && e.kind is .Down { button: .Left, .. } { return .Send(.Images(.Close)) }
-        if e.kind is .Down { button: .Right, .. } { return .Send(ask_image(o.file, ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 0.0, 0.0))) }
+        if is_right(e) { return .Send(ask_image(o.file, pointed(e))) }
         // A double-click goes to the image's own size, not to twice its fit.
         if e.kind is .Down { button: .Left, clicks } && clicks % 2 == 0 {
             return .Send(.Images(.Zoom(helm.lightbox.actual(z, fit, e.x - vp.w / 2.0, e.y - vp.h / 2.0, vp.w, vp.h))))

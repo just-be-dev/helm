@@ -1,0 +1,42 @@
+/// The menus a right click opens, and that a control-click opens the same one and presses nothing.
+namespace helm.view.menu_tests
+
+/// Both clicks at a place, each on a fresh window: what menu came, and that nothing else happened.
+fn both(scene: str, key: str, dx: f32, dy: f32, want: |helm.window.Menu| -> bool) needs { std.sys.Fs, std.sys.Env, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } {
+    for control in [false, true] {
+        let r = helm.view.rig.Rig.of(helm.sample.open(helm.fixtures.path("blood/sample"), scene)?)
+        if key == "shot" { r.load("sample/shot.svg", 1280, 800); r.load("sample/feed.svg", 1280, 800) }
+        let view = r.app.a.view.clone()
+        let at = r.at(key)
+        std.test.assert_eq("$scene: $key is drawn", at.w > 0.0, true)
+        let (x, y) = (at.x + dx, at.y + dy)
+        if control { r.control_click(x, y) } else { r.right_click(x, y) }
+        let got = r.app.a.window.menu is .Some(m) && want(m.menu) && m.popup.at.x == x && m.popup.at.y == y
+        std.test.assert_eq("$scene: menu of $key, control: $control", got, true)
+        std.test.assert_eq("$scene: $key pressed nothing", r.app.a.view == view && r.app.a.images.open.is_none() && !r.app.a.window.agents_folded, true)
+    }
+}
+
+test "the sidebar's menus" {
+    provide { std.sys.Host } {
+        both("", "admiral", 20.0, 10.0) { m => m == .Admiral }?
+        both("", "docs", 60.0, 20.0) { m => m == .Agent("docs") }?
+        both("", "fold", 10.0, 8.0) { m => m == .Agents }?
+    }
+}
+
+test "the marks at a row's end open its menu too" {
+    provide { std.sys.Host } {
+        both("", "live", 4.0, 4.0) { m => m is .Agent(_) }?
+        both("pulls", "pulls", 4.0, 4.0) { m => m is .Agent(_) }?
+        both("sidebar-marks", "behind", 4.0, 4.0) { m => m is .Agent(_) }?
+        both("agent-held-elsewhere", "holder", 4.0, 4.0) { m => m is .Agent(_) }?
+    }
+}
+
+test "pictures and the review's rail" {
+    provide { std.sys.Host } {
+        both("review", "g-retry", 20.0, 10.0) { m => m == .Section("retry") }?
+        both("review-gallery", "shot", 20.0, 20.0) { m => m is .Image { .. } }?
+    }
+}

@@ -153,10 +153,10 @@ depends = ["blood:bundle"]
 run = "open 'blood/out/Helm Blood.app'"
 
 [tasks."blood:check"]
-description = "Check the Blood app, and test it where BLOOD_SRC names a checkout of Blood (scripts/blood-linux.sh says why)"
+description = "Check and test the Blood app; on Linux the tests need BLOOD_SRC, a checkout of Blood (scripts/blood-linux.sh says why)"
 run = """
 (cd blood && blood check helm.main && blood check helm.host.main)
-if [ -n "${BLOOD_SRC:-}" ]; then sh scripts/blood-linux.sh test apps/helm; else echo "no tests run: BLOOD_SRC names no checkout of Blood"; fi
+if [ "$(uname -s)" = Darwin ]; then (cd blood && blood test .); elif [ -n "${BLOOD_SRC:-}" ]; then sh scripts/blood-linux.sh test apps/helm; else echo "no tests run: BLOOD_SRC names no checkout of Blood"; fi
 """
 
 [tasks."blood:drift"]

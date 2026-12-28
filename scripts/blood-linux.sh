@@ -1,10 +1,9 @@
 #!/bin/sh
 # Runs `blood` on the app in blood/ as a member of a checkout of Blood itself: `scripts/blood-linux.sh test apps/helm`,
-# `scripts/blood-linux.sh build helm.main -o /tmp/helm`. Two things need that with Blood 0.0.23:
-#
-# - on Linux, everything: `ui` doesn't compile there as an outside dependency (its inline assembly is refused);
-# - on a Mac, the tests: whole-package runs (`test`, `lint`) refuse seven functions of Blood's own `objc` package.
-#   To build or check there, run `blood` in blood/ instead.
+# `scripts/blood-linux.sh build helm.main -o /tmp/helm`. On Linux everything needs that: with Blood 0.0.23 `ui` didn't
+# compile there as an outside dependency (its inline assembly is refused), and 0.0.25 has not been tried.
+# On a Mac, run `blood` in blood/ instead: check, build and `test .` work there, only `lint` refuses seven functions of
+# Blood's own `objc` package.
 #
 #   BLOOD_SRC   a checkout of github.com/anomalyco/blood; a worktree of it is made per Helm checkout
 #   BLOOD_CC    on Linux, a clang 19 that defines UI_LINUX_HAS_WGPU=1 and finds wgpu-native 29

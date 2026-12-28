@@ -18,6 +18,7 @@ pub fn sidebar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
                     glyph(mut v, "down", if s.window.agents_folded { .Triangle } else { .TriangleDown }, 12.0, FAINT)
                     v.describe(if s.window.agents_folded { 0 } else { ui.EXPANDED }, "Agents")
                 }
+                right_click(mut v, |at| .Window(.Menu { menu: .Agents, msg: .Open(at) }))
                 v.space()
                 let on = s.window.menu is .Some(o) && o.menu == .Sort
                 icon_opener(mut v, "sort", .Sort, "Sort agents", Button { on, help: if s.order.recent { "Sorted by recent activity" } else { "Sorted by name" }, help_side: .BelowEnd, ..QUIET }, |at| .Window(.Menu { menu: .Sort, msg: .Open(at) }))
@@ -79,8 +80,12 @@ const STATUS: f32 = 20.0
 /// A dot of 8 points at `x`.
 fn coin(mut c: ui.canvas.Ctx, x: f32, tint: ui.Color) { c.line(ui.canvas.Pt.new(x, 6.0), ui.canvas.Pt.new(x + 0.01, 6.0), ui.canvas.StrokeStyle { width: 8.0, ink: tint, caps: ui.CAP_ROUND }) }
 
-/// The mark at a row's end; quiet and parked are muted dots behind it, like stacked coins.
-fn status(mut v: ui.View<helm.Msg>, front: Front, quiet: bool, parked: u64, move msg: Option<helm.Msg>) {
+/// An agent's menu on a right click of what was just closed: its row, and what has a click of its own in it.
+fn agent_menu(mut v: ui.View<helm.Msg>, id: str) { right_click(mut v, |at| .Window(.Menu { menu: .Agent(id.clone()), msg: .Open(at) })) }
+
+/// The mark at a row's end; quiet and parked are muted dots behind it, like stacked coins. `row`: what a click on them does,
+/// and whose row it is.
+fn status(mut v: ui.View<helm.Msg>, front: Front, quiet: bool, parked: u64, row: Option<(helm.Msg, str)>) {
     let behind: u64 = (if quiet { 1 } else { 0 }) + (if parked > 0 { 1 } else { 0 })
     if front == .None && behind == 0 { return }
     v.row("status", ui.Box { w: .Fixed(STATUS), h: .Fixed(STATUS), align: .Center, justify: .Center }) { mut v =>
@@ -89,7 +94,7 @@ fn status(mut v: ui.View<helm.Msg>, front: Front, quiet: bool, parked: u64, move
             return
         }
         let words = [if quiet { "Quiet: open work, no activity for a while" } else { "" }, if parked > 0 { "$parked parked" } else { "" }]
-        tip(mut v, "behind", std.text.join([w.clone() for w in words if !w.is_empty()], "\n"), .BelowEnd, msg) { mut v =>
+        tip(mut v, "behind", std.text.join([w.clone() for w in words if !w.is_empty()], "\n"), .BelowEnd, if row is .Some(r) { .Some(r.0.clone()) } else { .None }) { mut v =>
             v.row("in", ui.Box { w: .Hug, h: .Fixed(12.0), align: .Center }) { mut v =>
                 let wide = 6.0 * behind.to_f32() + (if front == .None { 2.0 } else if front == .Busy { 0.0 } else { 8.0 })
                 let (grey, ring, over, ground) = (ink(v, MUTED), ink(v, BODY), if front == .Attention { ink(v, WARN) } else { ink(v, ACCENT) }, ink(v, WINDOW))
@@ -106,6 +111,7 @@ fn status(mut v: ui.View<helm.Msg>, front: Front, quiet: bool, parked: u64, move
                 if front == .Busy { working(mut v, "busy", 12.0) }
             }
         }
+        if row is .Some(r) { agent_menu(mut v, r.1) }
     }
 }
 
@@ -129,6 +135,7 @@ fn agent_row(s: helm.App, mut v: ui.View<helm.Msg>, a: helm.protocol.AgentDigest
         if open > 0 { count(mut v, "badge", "$open") }
         if holder is .Some((icon, why)) {
             tip(mut v, "holder", why, .BelowEnd, .Some(go.clone())) { mut v => glyph(mut v, "g", match icon { .Handover => .Handover, .Free => .Free, .Remote => .Remote }, 12.0, MUTED) }
+            agent_menu(mut v, a.agent_id)
         }
         if pulls is .Some(p) {
             tip(mut v, "pulls", p.help, .BelowEnd, .Some(if p.url is .Some(url) { .Open(url.clone()) } else { go.clone() })) { mut v =>
@@ -138,11 +145,15 @@ fn agent_row(s: helm.App, mut v: ui.View<helm.Msg>, a: helm.protocol.AgentDigest
                     dot(mut v, "mark", tone(p.tone))
                 }
             }
+            agent_menu(mut v, a.agent_id)
         }
-        if helm.deployments.sidebar_help(a.digest.deployments) is .Some(sites) { tip(mut v, "live", sites, .BelowEnd, .Some(go.clone())) { mut v => glyph(mut v, "g", .Globe, 12.0, MUTED) } }
-        status(mut v, front, quiet, parked, .Some(go.clone()))
+        if helm.deployments.sidebar_help(a.digest.deployments) is .Some(sites) {
+            tip(mut v, "live", sites, .BelowEnd, .Some(go.clone())) { mut v => glyph(mut v, "g", .Globe, 12.0, MUTED) }
+            agent_menu(mut v, a.agent_id)
+        }
+        status(mut v, front, quiet, parked, .Some((go.clone(), a.agent_id.clone())))
     }
-    right_click(mut v, |at| .Window(.Menu { menu: .Agent(a.agent_id.clone()), msg: .Open(at) }))
+    agent_menu(mut v, a.agent_id)
 }
 
 // ---------------------------------------------------------------- its foot

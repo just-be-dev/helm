@@ -50,7 +50,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box { h: .Fill, style: ground }) { mut v =>
         v.row("page", ui.Box { h: .Fill }) { mut v =>
             v.col("main", ui.Box { w: .Fixed(s.side), h: .Fill, gap: 14.0, pad: ui.Insets.all(24.0) }) { mut v => controls(s, mut v) }
-            v.on_input(|move e| if e.kind is .Down { button: .Right, .. } { .Send(.Menu(.Open(ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 0.0, 0.0)))) } else { .Pass })
+            helm.view.right_click(mut v, |at| .Menu(.Open(at)))
             helm.view.divider(mut v, "split", "Width of the log", s.side, |x| .Split(x))
             v.col("aside", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(24.0) }) { mut v =>
                 v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
