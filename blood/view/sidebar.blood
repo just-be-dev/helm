@@ -98,7 +98,7 @@ fn status(mut v: ui.View<helm.Msg>, front: Front, quiet: bool, parked: u64, move
                     if quiet { coin(mut c, x, grey); x += 6.0 }
                     if parked > 0 {
                         coin(mut c, x, ground)
-                        c.arc(ui.canvas.Pt.new(x, 6.0), 3.25, 0.0, ui.motion.TAU, ui.canvas.StrokeStyle { width: 1.5, ink: ring })
+                        c.arc(ui.canvas.Pt.new(x, 6.0), 3.25, 0.0, motion.TAU, ui.canvas.StrokeStyle { width: 1.5, ink: ring })
                         x += 6.0
                     }
                     if front is .Attention | .Error { coin(mut c, x, over) }

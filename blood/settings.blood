@@ -201,7 +201,7 @@ pub fn Settings.root_in_use(s: Settings) -> str {
 pub fn Settings.field(s: Settings, field: str) -> Field {
     let all = if s.result is .Some(r) { r.credentials.clone() } else { [] }
     let known = all.find { c => c.field == field }
-    let c = known ?? helm.protocol.CredentialStatus { label: field.clone() }
+    let c = known.clone() ?? helm.protocol.CredentialStatus { label: field.clone() }
     let hint = match (c.stored, field) {
         (true, _) => "stored; type a new value to replace it"
         (_, "cloudflareAccountId") => "the account ID from the Cloudflare dashboard"

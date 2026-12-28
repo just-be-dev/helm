@@ -75,6 +75,6 @@ pub fn field(list: Option<helm.protocol.ModelsListResult>, current: str, placeho
         placeholder: if list is .None { "Loading models…" } else { placeholder.clone() }
         caption: if shown is .Some(o) && listed { if o.detail.is_empty() { o.id.clone() } else { "${o.id} · ${o.detail}" } } else { "" }
         warning: if unavailable(list, current) { "$current is unavailable: this profile has no login for it. Pick another." } else { "" }
-        error: if l.error is .Some(e) { "Could not list models: $e" } else { "" }
+        error: if list is .Some(l) && l.error is .Some(e) { "Could not list models: $e" } else { "" }
     }
 }

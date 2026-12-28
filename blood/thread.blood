@@ -366,7 +366,7 @@ pub fn diff_counts(lines: Vec<DiffLine>) -> (u64, u64) { (lines.count({ l => l.k
 
 pub fn details(c: Call, all: bool) -> Details {
     let r = c.result ?? CallResult {}
-    let d = Details { images: r.images }
+    let d = Details { images: r.images.clone() }
     match c.name {
         "read" => {
             d.path = summary(c)["Read ".len()..].clone()
@@ -382,7 +382,7 @@ pub fn details(c: Call, all: bool) -> Details {
             let n = d.diff.len()
             if !all { d.diff.truncate(DIFF_LINES) }
             d.more = show_all(n - d.diff.len(), all)
-            if r.is_error { d.boxes.push(TextBox { text: r.text, error: true }) }
+            if r.is_error { d.boxes.push(TextBox { text: r.text.clone(), error: true }) }
         }
         _ => {
             let bash = c.name == "bash"

@@ -94,7 +94,7 @@ fn pinch<M>(w: ui.Scene<M>, mut a: helm.App) -> bool {
     let .Some((by, x, y)) = a.reader.pinch.take() else { return false }
     if a.images.open is .Some(o) {
         let vp = w.vp()
-        a.images.open = .Some(helm.lightbox.Open { zoom: o.zoom.pinch(by, x - vp.w / 2.0, y - vp.h / 2.0, vp.w, vp.h), ..o })
+        a.images.open = .Some(helm.lightbox.Open { zoom: o.zoom.pinch(by, x - vp.w / 2.0, y - vp.h / 2.0, vp.w, vp.h), ..o.clone() })
         return true
     }
     let key = a.reader.hovered.clone()
