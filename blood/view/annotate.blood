@@ -142,7 +142,9 @@ fn note_card(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, on:
         if fold == .Closed { v.on_click(.Notes(.Read(c.id.clone()))) } else if fold == .Whole && !k.editing && k.goto != .Nothing { v.on_click(.Notes(.Show(c.id.clone()))) }
         if !k.tag.is_empty() {
             v.row("tag", row_box(6.0)) { mut v =>
-                let _ = tag(mut v, "t", k.tag, inner - 90.0, SMALL, if k.muted { MUTED } else { ACCENT })
+                // In another version's text it says which one it is about.
+                let what = if fold == .Open && c.version != on.doc.version { "Question asked on v${c.version}" } else { k.tag.clone() }
+                let _ = tag(mut v, "t", what, inner - 90.0, SMALL, if k.muted { MUTED } else { ACCENT })
                 if k.unread {
                     v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, ACCENT)) }) })
                     let _ = tag(mut v, "new", "New answer", 80.0, SMALL, ACCENT)

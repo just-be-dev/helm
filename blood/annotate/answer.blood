@@ -18,7 +18,7 @@ pub const PREVIEW_LINES: u64 = 4
 
 /// How a comment's card draws its conversation.
 @derive(Copy, Eq, Show) pub enum Fold {
-    /// All of it, where the card is: nothing in it is long.
+    /// All of it, where the card is: nothing in it is long, or the card is not in the margin.
     Whole
     /// A preview of the last answer, with "Read answer".
     Closed
@@ -26,8 +26,8 @@ pub const PREVIEW_LINES: u64 = 4
     Open
 }
 
-/// A question whose answer is open: where the document is cut for it, and where its passage starts. Found once, when it
-/// is opened: a version's text does not change.
+/// A question whose answer is open: where the document is cut for it, and where its passage starts. Found when it is
+/// opened, and again in another version of the document (`Notes.rebase`): a version's text does not change.
 @derive(Eq, Show) pub struct Opened { pub id: str, pub cut: u64 = 0, pub at: u64 = 0 }
 
 /// An answer the margin has no room for: a lot of text, or a table, code or a drawing.
@@ -42,14 +42,16 @@ priv fn wide(b: helm.doc.Block) -> bool { !(b.kind is .Text | .Heading(_) | .Rul
 pub fn fold(n: helm.annotate.Notes, on: helm.annotate.On, docs: helm.doc.Docs, c: helm.protocol.ArtifactComment) -> Fold {
     if !can_open(on, c) { return .Whole }
     if n.is_open(c.id) { return .Open }
+    // Under "Earlier", which is as wide as the document and its margin.
+    if c.version != on.doc.version { return .Whole }
     let writing = n.follow_up is .Some(f) && f.id == c.id || n.proposal_edit is .Some(e) && e.comment_id == c.id
     let long = c.replies.any { r => !r.by_user() && is_long(docs.of(helm.documents.turn(c.id, r.id))) }
     if long && !writing { .Closed } else { .Whole }
 }
 
-/// A question asked on the version shown, of a document, that is not drawn in a decision's card.
+/// A question asked on a document that is not drawn in a decision's card.
 pub fn can_open(on: helm.annotate.On, c: helm.protocol.ArtifactComment) -> bool {
-    on.kind == "markdown" && c.is_question() && c.sent_at.is_some() && c.version == on.doc.version && !helm.decide.in_card(on.doc, c)
+    on.kind == "markdown" && c.is_question() && c.sent_at.is_some() && !helm.decide.in_card(on.doc, c)
 }
 
 /// Where the block that `at` ends in ends: the end of a decision, or a place between two blocks of the text.

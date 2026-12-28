@@ -420,3 +420,98 @@ test "a long answer closes from its end too" {
         assert panel(r).notes.open.is_empty()
     }
 }
+
+/// Version 4 of the document in the panel arrives, `edit`ed from the one shown (all of it above the decisions).
+fn publish(mut r: helm.view.rig.Rig, edit: |str| -> str) {
+    let p = panel(r)
+    let .Some(g) = p.got else { return }
+    let old = p.text ?? ""
+    let new = edit(old.clone())
+    let next = g.clone()
+    next.text = .Some(new.clone())
+    next.version.version = 4
+    next.artifact.version = 4
+    for i in 0..next.version.decisions.len() {
+        next.version.decisions[i].start = next.version.decisions[i].start + new.len() - old.len()
+        next.version.decisions[i].end = next.version.decisions[i].end + new.len() - old.len()
+    }
+    let t = helm.links.Artifact { agent_id: g.artifact.agent_id.clone(), id: g.artifact.id.clone() }
+    helm.change(mut r.app.a.artifacts.panel) { mut p => p.target = .Some(t.clone()) }
+    r.app.a.artifacts.told(helm.protocol.HelmEvent { kind: "artifact.published", agent_id: .Some(t.agent_id.clone()), artifact: .Some(next.artifact.clone()) }, false)
+    assert panel(r).got is .Some(x) && x.version.version == 3
+    r.app.a.artifacts.answered(.Latest(t), .Ok(std.json.encode(next)))
+    helm.documents.read(mut r.app.a)
+    r.w.invalidate()
+    r.draw()
+    assert panel(r).got is .Some(x) && x.version.version == 4
+}
+
+const ADDED: str = "A new first part.\n\nIt has a few paragraphs.\n\nAnd one more.\n\n"
+
+test "an open answer and its follow-up stay when a new version arrives, and so does what is read" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("answer-open-full")?
+        helm.update(mut r.app.a, .Notes(.FollowUp("q1")), r.app.a.now)
+        r.w.invalidate()
+        r.draw()
+        r.send(.Commit { text: "And later?" })
+        r.app.a.reader.go.push(.To { pane: .Artifact, y: 100.0 })
+        r.draw()
+        r.draw()
+        let was = r.at(helm.view.card_key("q1")).y
+        publish(mut r, { t => "$ADDED$t" })
+        assert panel(r).notes.is_open("q1") && panel(r).notes.follow_up is .Some(f) && f.text == "And later?"
+        assert std.f32.abs(r.at(helm.view.card_key("q1")).y - was) < 1.5
+    }
+}
+
+test "a new version keeps the line being read further down" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("answer-open-full")?
+        r.app.a.reader.go.push(.Decision("notify"))
+        r.draw()
+        r.app.a.reader.go.push(.To { pane: .Artifact, y: 100000.0 })
+        r.draw()
+        r.draw()
+        let was = r.at(helm.view.decision_key("notify")).y
+        publish(mut r, { t => "$ADDED$t" })
+        assert std.f32.abs(r.at(helm.view.decision_key("notify")).y - was) < 1.5
+    }
+}
+
+test "an open answer of another version stays by its passage, and closes into Earlier" {
+    provide { std.sys.Host } {
+        for gone in [false, true] {
+            let r = helm.view.rig.open("answer-full")?
+            helm.update(mut r.app.a, .Notes(.Read("q2")), r.app.a.now)
+            r.w.invalidate()
+            r.draw()
+            publish(mut r, { t => if gone { t.replace("the host shares one link", "nobody shares anything") } else { "$ADDED$t" } })
+            let cut = helm.documents.pieces(panel(r))
+            let .Some(i) = cut.find_index({ x => x.answer == .Some("q2") }) else { assert false; return }
+            assert (i == 0) == gone && !panel(r).notes.show_earlier
+            helm.update(mut r.app.a, .Notes(.Close("q2")), r.app.a.now)
+            r.w.invalidate()
+            r.draw()
+            r.draw()
+            assert panel(r).notes.show_earlier && panel(r).notes.open.is_empty()
+            let (card, view) = (r.at(helm.view.card_key("q2")), r.at(helm.view.pane_key(.Artifact)))
+            assert card.w > helm.fullscreen.READ_W && card.y < view.bottom() && card.bottom() > view.y
+        }
+    }
+}
+
+test "a comment being written follows its passage into a new version" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("answer-full")?
+        let p = panel(r)
+        let src = p.text ?? ""
+        let q = "the host shares one link"
+        let at = src.find(q) ?? 0
+        helm.change(mut r.app.a.artifacts.panel) { mut p =>
+            p.notes.composer = .Some(helm.annotate.Composer { version: 3, text: "Say which", anchor: .Some(helm.annotate.anchor.at(src, md.Span { start: at, end: at + q.len() }, q)) })
+        }
+        publish(mut r, { t => "$ADDED$t" })
+        assert panel(r).notes.composer is .Some(c) && c.text == "Say which" && c.version == 4 && c.anchor is .Some(x) && x.start == at + ADDED.len()
+    }
+}

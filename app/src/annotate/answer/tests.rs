@@ -162,3 +162,135 @@ fn what_is_long() {
         assert!(is_long(t), "{t}");
     }
 }
+
+/// The agent publishes version 4 of the document in the panel, `edit`ed from the one shown.
+fn publish(rt: &mut Runtime<App>, edit: fn(&str) -> String) {
+    let p = panel(rt);
+    let mut got = p.got.clone().unwrap();
+    let old = p.text.clone().unwrap();
+    let new = edit(&old);
+    // Every edit here is above the decisions.
+    for d in &mut got.version.decisions {
+        d.start = d.start + new.len() - old.len();
+        d.end = d.end + new.len() - old.len();
+    }
+    got.text = Some(new);
+    got.version.version = 4;
+    got.artifact.version = 4;
+    let target = crate::artifacts::Target { agent_id: got.artifact.agent_id.clone(), id: got.artifact.id.clone(), version: None };
+    rt.update(|s, _| {
+        s.artifacts.panel.as_mut().unwrap().target = Some(target.clone());
+        s.on_artifact_event("artifact.published", &target.agent_id, Some(&got.artifact));
+    });
+    settle(rt);
+    assert_eq!(panel(rt).got.as_ref().unwrap().version.version, 3, "the page stays until the new one is here");
+    assert!(rt.state.calls.borrow().iter().any(|c| c.0 == "artifact.get"));
+    rt.update(|s, _| s.show_latest(target, got));
+    settle(rt);
+    assert_eq!(panel(rt).got.as_ref().unwrap().version.version, 4);
+}
+
+const ADDED: &str = "A new first part.\n\nIt has a few paragraphs.\n\nAnd one more.\n\n";
+
+/// An open answer stays open when a new version arrives, says which one it was asked on, and
+/// neither it nor the follow-up being written in it moves or is lost.
+#[test]
+fn an_open_answer_survives_a_new_version() {
+    let mut rt = app((1100.0, 700.0), crate::sample::artifact_answer_open_full);
+    rt.update(|s, _| {
+        s.follow_up_start("q1");
+        s.artifacts.panel.as_mut().unwrap().notes.follow_up.as_mut().unwrap().field = TextEdit::new("And the emails?");
+    });
+    settle(&mut rt);
+    rt.update(|_, tx| tx.scroll_to_instant(crate::fullscreen::SCROLL_KEY, 0.0, 150.0));
+    settle(&mut rt);
+    let before = rect(&rt, "comment-q1-replies")[1];
+    publish(&mut rt, |t| format!("{ADDED}{t}"));
+    assert_eq!(fold(panel(&rt), panel(&rt).notes.comments.iter().find(|c| c.id == "q1").unwrap()), Fold::Open);
+    assert_eq!(panel(&rt).notes.follow_up.as_ref().unwrap().field.text, "And the emails?");
+    assert!((rect(&rt, "comment-q1-replies")[1] - before).abs() < 1.0, "{before} then {}", rect(&rt, "comment-q1-replies")[1]);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Question asked on v3")));
+}
+
+/// The line being read further down stays too, with text added above it.
+#[test]
+fn a_new_version_keeps_the_line_being_read() {
+    let mut rt = app((1100.0, 500.0), crate::sample::artifact_answer_open_full);
+    rt.update(|_, tx| tx.scroll_to_instant(crate::fullscreen::SCROLL_KEY, 0.0, 900.0));
+    settle(&mut rt);
+    let before = rect(&rt, "decision-notify")[1];
+    publish(&mut rt, |t| format!("{ADDED}{t}"));
+    assert!((rect(&rt, "decision-notify")[1] - before).abs() < 1.0, "{before} then {}", rect(&rt, "decision-notify")[1]);
+}
+
+/// In a new version an open answer is still right after its passage, at the top when the passage
+/// is gone; Close opens "Earlier", where it goes, and shows it there.
+#[test]
+fn an_open_answer_of_another_version_closes_into_earlier() {
+    let gone: fn(&str) -> String = |t| t.replace("the host shares one link", "nobody shares anything");
+    for (edit, found) in [((|t| format!("{ADDED}{t}")) as fn(&str) -> String, true), (gone, false)] {
+        let mut rt = app(FULL, crate::sample::artifact_answer_full);
+        rt.update(|s, tx| {
+            let n = &mut s.artifacts.panel.as_mut().unwrap().notes;
+            n.comments.iter_mut().find(|c| c.id == "q2").unwrap().replies[0].text = crate::sample::LONG_ANSWER.into();
+            s.answer_open("q2", tx);
+        });
+        settle(&mut rt);
+        publish(&mut rt, edit);
+        let p = panel(&rt);
+        let src = p.text.as_deref().unwrap();
+        let segs = placed(p, src, Vec::new());
+        let at = segs.iter().position(|s| s.answer.as_deref() == Some("q2")).expect("open in the document");
+        if found {
+            let end = segs[at].range.start;
+            assert!(src[..end].trim_end().ends_with("by hand."), "right after its paragraph: {:?}", &src[..end]);
+        } else {
+            assert_eq!((at, segs[at].range.start), (0, 0), "at the top");
+        }
+        assert!(!p.notes.show_earlier);
+        rt.update(|_, tx| tx.scroll_into_view("comment-q2-close-end"));
+        settle(&mut rt);
+        press(&mut rt, "comment-q2-close-end");
+        assert!(panel(&rt).notes.show_earlier && rt.find("comment-q2-close").is_none());
+        let (card, view) = (rect(&rt, "comment-q2"), rect(&rt, crate::fullscreen::SCROLL_KEY));
+        assert!(card[1] < view[1] + view[3] && card[1] + card[3] > view[1], "in sight: {card:?} in {view:?}");
+        // As wide as the document and its margin: nothing of its table is cut off.
+        assert!(rt.find("comment-q2-preview").is_none() && card[2] > crate::fullscreen::READ_W);
+        for (t, r) in answer_texts(&rt, "comment-q2") {
+            assert!(r[0] + r[2] <= card[0] + card[2] + 0.5, "{t:?} is inside the card");
+        }
+    }
+}
+
+/// A follow-up being written beside the document goes with its card under "Earlier", in sight.
+#[test]
+fn a_follow_up_survives_a_new_version() {
+    let mut rt = app(FULL, crate::sample::artifact_answer_full);
+    rt.update(|s, _| {
+        s.follow_up_start("q2");
+        s.artifacts.panel.as_mut().unwrap().notes.follow_up.as_mut().unwrap().field = TextEdit::new("And two hosts?");
+    });
+    settle(&mut rt);
+    publish(&mut rt, |t| format!("{ADDED}{t}"));
+    let n = &panel(&rt).notes;
+    assert!(n.show_earlier && n.follow_up.as_ref().is_some_and(|f| f.field.text == "And two hosts?"));
+}
+
+/// So does a comment being written, on its passage in the new text.
+#[test]
+fn a_comment_being_written_follows_its_passage() {
+    let mut rt = app(FULL, crate::sample::artifact_answer_full);
+    let q = "the host shares one link";
+    rt.update(|s, _| {
+        let n = &mut s.artifacts.panel.as_mut().unwrap().notes;
+        let at = crate::sample::DECISIONS_DOC.find(q).unwrap();
+        let anchor = Some(anchor_at(crate::sample::DECISIONS_DOC, at..at + q.len(), q));
+        n.composer = Some(Composer { version: 3, anchor, field: TextEdit::new("Say which"), ..Default::default() });
+    });
+    settle(&mut rt);
+    publish(&mut rt, |t| format!("{ADDED}{t}"));
+    let p = panel(&rt);
+    let c = p.notes.composer.as_ref().expect("still being written");
+    let at = c.anchor.as_ref().unwrap().start;
+    assert_eq!((c.field.text.as_str(), c.version, p.text.as_ref().unwrap()[at..].starts_with(q)), ("Say which", 4, true));
+}

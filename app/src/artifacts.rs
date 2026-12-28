@@ -216,6 +216,17 @@ impl Panel {
         });
     }
 
+    /// Whether the panel is on the artifact of `t`, whichever version.
+    fn is_of(&self, t: &Target) -> bool {
+        self.target.as_ref().is_some_and(|o| o.agent_id == t.agent_id && o.id == t.id)
+    }
+
+    /// What stays when the panel goes to another version of the artifact it shows.
+    fn carried(&self) -> (crate::annotate::Notes, crate::decide::Decisions) {
+        let d = &self.decisions;
+        (self.notes.carried(), crate::decide::Decisions { reopening: false, list_open: false, error: None, jumped: None, ..d.clone() })
+    }
+
     pub fn title(&self) -> String {
         if let Some(g) = &self.got {
             return g.version.title.clone();
@@ -357,7 +368,8 @@ impl App {
     /// browser by itself.
     pub(crate) fn load_panel(&mut self, target: Target, follow: bool) {
         self.diagram_zoom.reset();
-        self.artifacts.panel = Some(Panel { target: Some(target.clone()), ..Default::default() });
+        let (notes, decisions) = self.artifacts.panel.as_ref().filter(|p| p.is_of(&target)).map(Panel::carried).unwrap_or_default();
+        self.artifacts.panel = Some(Panel { target: Some(target.clone()), notes, decisions, ..Default::default() });
         self.review = None;
         self.open_inspector();
         self.call_public("artifact.get", get_params(&target), move |s, _, reply| {
@@ -375,6 +387,31 @@ impl App {
                 }
             }
         });
+    }
+
+    /// The new latest version of the artifact in the panel. The version shown stays until the new
+    /// one is here, so the page does not go blank and back to its top: the scroll view keeps the
+    /// line being read (`fullscreen::scroller`).
+    fn follow_latest(&mut self, target: Target) {
+        self.review = None;
+        self.open_inspector();
+        self.call_public("artifact.get", get_params(&target), move |s, _, reply| {
+            let Some(p) = s.artifacts.panel.as_ref().filter(|p| p.target.as_ref() == Some(&target)) else { return };
+            match reply {
+                Ok(v) => s.show_latest(target, serde_json::from_value(v).unwrap_or_default()),
+                // The version shown is still right to read, and its header says it is not the latest.
+                Err(_) if p.got.is_some() => {}
+                Err(e) => s.artifacts.panel.as_mut().expect("the panel").error = Some(e.message),
+            }
+        });
+    }
+
+    /// The new latest version takes the place of the one in the panel, in one step.
+    pub(crate) fn show_latest(&mut self, target: Target, got: ArtifactGetResult) {
+        let (notes, decisions) = self.artifacts.panel.as_ref().map(Panel::carried).unwrap_or_default();
+        self.diagram_zoom.reset();
+        self.artifacts.panel = Some(Panel { target: Some(target), notes, decisions, ..Default::default() });
+        self.on_artifact_got(got, true);
     }
 
     /// `artifact.get` answered for the panel.
@@ -403,8 +440,12 @@ impl App {
         panel.drawn();
         panel.picture = picture;
         panel.error = None;
-        panel.notes = Default::default();
-        panel.decisions = Default::default();
+        // `load_panel` and `show_latest` kept these from the version before. The cards draw the answers
+        // known until they are read again, so they do not change height under the reader.
+        panel.notes = panel.notes.carried();
+        if let Some(text) = &panel.text {
+            panel.notes.rebase(got.version.version, text);
+        }
         panel.links = Default::default();
         panel.images = Default::default();
         panel.link_note = None;
@@ -517,7 +558,7 @@ impl App {
             && t.id == a.id
             && t.version.is_none()
         {
-            self.load_panel(t, true);
+            self.follow_latest(t);
         }
     }
 

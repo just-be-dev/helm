@@ -52,7 +52,7 @@ pub fn is_long(text: &str) -> bool {
 /// change open in it) stays whole, so the field in it does not go away.
 pub fn fold(p: &Panel, c: &ArtifactComment) -> Fold {
     let Some((.., shown, _)) = commentable(p) else { return Fold::Whole };
-    if !c.is_question() || c.sent_at.is_none() || c.version != shown || crate::decide::in_card(p, c) {
+    if !c.is_question() || c.sent_at.is_none() || crate::decide::in_card(p, c) {
         return Fold::Whole;
     }
     if !c.replies.iter().any(|r| !r.by_user() && is_long(&r.text)) {
@@ -61,6 +61,10 @@ pub fn fold(p: &Panel, c: &ArtifactComment) -> Fold {
     let n = &p.notes;
     if n.open.contains(&c.id) {
         return Fold::Open;
+    }
+    // Under "Earlier", which is as wide as the document and its margin.
+    if c.version != shown {
+        return Fold::Whole;
     }
     let writing = n.follow_up.as_ref().is_some_and(|f| f.id == c.id) || n.proposal_edit.as_ref().is_some_and(|e| e.comment_id == c.id);
     if writing { Fold::Whole } else { Fold::Closed }
@@ -164,11 +168,16 @@ impl App {
         tx.scroll_into_view(format!("comment-{id}-top"));
     }
 
-    /// "Close": the card goes back beside the document, at the passage it is about.
+    /// "Close": the card goes back beside the document, at the passage it is about. One asked on
+    /// another version goes back under "Earlier", which opens to show it.
     pub fn answer_close(&mut self, id: &str, tx: &mut Tx) {
         let Some(p) = self.artifacts.panel.as_mut() else { return };
         p.notes.open.retain(|x| x != id);
-        let on_passage = p.notes.comments.iter().any(|c| c.id == id && c.anchor.is_some());
+        let shown = p.got.as_ref().map_or(0, |g| g.version.version);
+        let Some(c) = p.notes.comments.iter().find(|c| c.id == id) else { return };
+        let (earlier, on_passage) = (c.version != shown, c.anchor.is_some());
+        p.notes.show_earlier |= earlier;
+        let on_passage = on_passage && !earlier;
         tx.scroll_into_view(if on_passage { highlight_key(id) } else { format!("comment-{id}") });
     }
 }

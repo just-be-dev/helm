@@ -23,7 +23,8 @@ namespace helm.sample_docs
 fn Samples.doc(s: Samples, id: str) -> str { s.docs.lookup(id) ?? "" }
 
 /// Every page there is.
-pub const PAGES: [str; 107] = [
+pub const PAGES: [str; 110] = [
+    "answer-earlier", "answer-earlier-full", "answer-earlier-open-full"
     "answer", "answer-full", "answer-open", "answer-open-full"
     "artifact", "saved", "link-missing", "comments", "full", "general", "edit", "question", "accepted", "decisions", "decision-ask", "decision-list", "cancelled"
     "find", "find-full", "tables", "nodes", "diagram", "diagram-full", "wide", "alone", "images", "image", "zoom", "image-comments", "image-full", "page", "cards", "services", "callstack"
@@ -49,7 +50,7 @@ fn base(name: str) -> str {
         "doc-comment" => "general"
         "margin" => "comments"
         "node-comment" => "nodes"
-        "answer" | "answer-full" | "answer-open" | "answer-open-full" => "decisions"
+        _ if name.starts_with("answer") => "decisions"
         "decision-ask-narrow" => "decision-ask"
         "decision-long-option" | "long-decisions" | "plan-cancel" => "decisions"
         "plan-cancelled" => "cancelled"
@@ -211,8 +212,14 @@ fn more(mut a: helm.App, name: str, s: Samples) {
             a.window.panel = 720.0
             if name == "find-margin" { helm.change(mut a.artifacts.panel) { mut p => p.notes.comments = s.comments.clone() } }
         }
-        "answer" | "answer-full" | "answer-open" | "answer-open-full" => {
+        _ if name.starts_with("answer") => {
             answered(mut a, s)
+            if name.starts_with("answer-earlier") {
+                helm.change(mut a.artifacts.panel) { mut p =>
+                    if name == "answer-earlier-open-full" { if p.on() is .Some(on) { p.notes.open_answer(on, "q1") } } else { p.notes.show_earlier = true }
+                    for i in 0..p.notes.comments.len() { if p.notes.comments[i].sent_at.is_some() && p.notes.comments[i].is_question() { p.notes.comments[i].version = 2 } }
+                }
+            }
             a.artifacts.full = name.ends_with("full")
             if name.starts_with("answer-open") { helm.annotate.act(mut a, .Read("q1")) }
         }

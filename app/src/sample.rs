@@ -3092,6 +3092,31 @@ pub fn artifact_answer_open_full(s: &mut App) {
     s.artifacts.panel.as_mut().unwrap().notes.open.push("q1".into());
 }
 
+/// [`artifact_answer_full`] with both questions asked on version 2: their cards wait under "Earlier".
+pub fn artifact_answer_earlier_full(s: &mut App) {
+    artifact_answer_full(s);
+    asked_on_v2(s);
+}
+
+/// [`artifact_answer_open_full`] after a new version arrived: the answer asked on version 2 is still open.
+pub fn artifact_answer_earlier_open_full(s: &mut App) {
+    artifact_answer_open_full(s);
+    asked_on_v2(s);
+    s.artifacts.panel.as_mut().unwrap().notes.show_earlier = false;
+}
+
+/// [`artifact_answer_earlier_full`] in the side panel.
+pub fn artifact_answer_earlier(s: &mut App) {
+    artifact_answer(s);
+    asked_on_v2(s);
+}
+
+fn asked_on_v2(s: &mut App) {
+    let n = &mut s.artifacts.panel.as_mut().unwrap().notes;
+    n.show_earlier = true;
+    n.comments.iter_mut().filter(|c| c.sent_at.is_some() && c.is_question()).for_each(|c| c.version = 2);
+}
+
 /// [`artifact_answer`] with the whole document's answer open in it.
 pub fn artifact_answer_open(s: &mut App) {
     artifact_answer(s);

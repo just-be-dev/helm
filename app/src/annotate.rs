@@ -444,6 +444,37 @@ fn proposal_of<'a>(n: &'a Notes, comment_id: &str, reply_id: &str) -> Option<&'a
 }
 
 impl Notes {
+    /// What stays when the panel goes to another version of the same artifact: its comments (until
+    /// they are read again), the answers open in the document and what is being written. A
+    /// follow-up whose card goes under "Earlier" opens that, so its field stays in sight.
+    pub(crate) fn carried(&self) -> Notes {
+        let answering = self.follow_up.iter().map(|f| &f.id).chain(self.proposal_edit.iter().map(|e| &e.comment_id));
+        let hidden = answering.into_iter().any(|id| !self.open.contains(id));
+        Notes {
+            comments: self.comments.clone(),
+            open: self.open.clone(),
+            follow_up: self.follow_up.clone(),
+            proposal_edit: self.proposal_edit.clone(),
+            // A mark on a picture, video or diagram is of the version it was made on.
+            composer: self.composer.clone().filter(|c| c.image.is_none() && c.video.is_none() && c.pin.is_none()),
+            unread: self.unread.clone(),
+            show_earlier: self.show_earlier || hidden,
+            ..Default::default()
+        }
+    }
+
+    /// The new comment being written follows its passage into `src`, the text of version `shown`.
+    /// One whose passage is gone stays a comment on the version it was started on.
+    pub(crate) fn rebase(&mut self, shown: u32, src: &str) {
+        let Some(c) = self.composer.as_mut().filter(|c| c.editing.is_none() && c.version != shown) else { return };
+        if let Some(a) = c.anchor.as_mut() {
+            let Some(at) = resolve(a, src) else { return };
+            let said = a.text.clone().unwrap_or_else(|| a.quote.clone());
+            *a = anchor_at(src, at, &said);
+        }
+        c.version = shown;
+    }
+
     pub fn drafts(&self) -> impl Iterator<Item = &ArtifactComment> {
         self.comments.iter().filter(|c| c.sent_at.is_none())
     }
@@ -1096,7 +1127,11 @@ pub fn highlights(k: &Kit, p: &Panel) -> Vec<(Range<usize>, Highlight)> {
         out.push((r, h.key(highlight_key(&c.id))));
     }
     if let Some(a) = composing.filter(|c| c.editing.is_none() && c.pin.is_none()).and_then(|c| c.anchor.as_ref()) {
-        out.push((a.start..a.start + a.quote.len(), Highlight::current().key("comment-hl-new")));
+        let r = a.start..a.start + a.quote.len();
+        // Not in a version its passage is gone from.
+        if src.get(r.clone()) == Some(a.quote.as_str()) {
+            out.push((r, Highlight::current().key("comment-hl-new")));
+        }
     }
     out
 }
@@ -1429,7 +1464,9 @@ pub(crate) fn card(s: &App, k: &Kit, n: &Notes, cm: &ArtifactComment, shown: u32
         });
     }
     if question {
-        let mut tag = row().w_full().gap(6.0).center_y().child(text("Question").key(format!("{key}-tag")).font(k.ty.small).color(k.c.text_accent));
+        // In another version's text it says which one it is about.
+        let what = if fold == answer::Fold::Open && cm.version != shown { format!("Question asked on v{}", cm.version) } else { "Question".into() };
+        let mut tag = row().w_full().gap(6.0).center_y().child(text(what).key(format!("{key}-tag")).font(k.ty.small).color(k.c.text_accent));
         if n.unread.contains(&cm.id) {
             tag = tag
                 .child(rune::el().w(6.0).h(6.0).radius(3.0).fill(k.c.icon_accent))
@@ -1911,7 +1948,7 @@ pub fn document(s: &App, k: &Kit, cx: &Cx<App>, p: &Panel, doc: El) -> El {
             None => top.push(el),
         }
     }
-    for cm in n.comments.iter().filter(|c| !beside(c)).rev() {
+    for cm in n.comments.iter().filter(|c| !beside(c) && answer::fold(p, c) != answer::Fold::Open).rev() {
         sent.push(card(s, k, n, cm, shown, src));
     }
     let floating = composer.and_then(|c| c.anchor.as_ref()).map(|a| (a.start, new_card(k, composer.expect("composer"), NEW_KEY)));
