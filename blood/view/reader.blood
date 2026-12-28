@@ -138,6 +138,14 @@ fn look_artifact<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
     }
     // What a button or a box hangs from.
     let view = rect_as(w, pane_key(.Artifact)) ?? ui.Rect.zero()
+    // More said in an open answer above the top of the pane does not move what is being read.
+    let grown: f32 = 0.0
+    for x in p.notes.open {
+        let .Some(r) = rect_as(w, card_key(x.id)) else { continue }
+        tall.insert("open/${x.id}", r.h)
+        if a.reader.height("open/${x.id}") is .Some(was) && r.y + was <= view.y { grown += r.h - was }
+    }
+    if grown != 0.0 { let _ = scroll_to(mut w, .Artifact, a.reader.artifact.y + grown) }
     if p.notes.selection.is_some() && !p.notes.selecting && a.selection.within(a.selection.doc) is .Some((from, to)) {
         if last_words(w, a, a.selection.doc, from, to) is .Some(r) && r.bottom() + 4.0 >= view.y && r.bottom() + 28.0 <= view.bottom() { spots.insert("selection", r) }
     }

@@ -339,9 +339,13 @@ fn shown_body(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, g:
             let doc = p.doc()
             v.col("pieces", ui.Box { w: .Fixed(g.doc), gap: 14.0 }) { mut v =>
                 for x in helm.documents.pieces(p) {
-                    if x.block is .None { panel_doc(s, mut v, p, x.id, g.doc); continue }
+                    if x.is_text() { panel_doc(s, mut v, p, x.id, g.doc); continue }
+                    let w = if g.full { std.f32.min(g.doc, helm.fullscreen.READ_W) } else { g.doc }
+                    if x.answer is .Some(id) {
+                        if p.on() is .Some(on) && p.notes.comment(id) is .Some(c) { v.row("answer-$id", ui.Box { w: .Fixed(g.doc), justify: .Center }) { mut v => note_card(s, mut v, p, on, c, w) } }
+                        continue
+                    }
                     if doc is .Some(d) && x.block is .Some(i) && i < d.blocks.len() {
-                        let w = if g.full { std.f32.min(g.doc, helm.fullscreen.READ_W) } else { g.doc }
                         v.row("card-$i", ui.Box { w: .Fixed(g.doc), justify: .Center }) { mut v => decision_card(s, mut v, p, p.on(), d, d.blocks[i], w) }
                     }
                 }

@@ -200,7 +200,7 @@ pub fn look(mut a: helm.App) {
         }
     } else if a.artifacts.panel is .Some(p) {
         let texts = [Text { doc: id.clone(), src: a.docs.of(id).src.clone() } for id in helm.documents.texts(p)]
-        let key = "artifact/${p.path()}/${if p.got is .Some(g) { g.version.version } else { 0 }}/${p.show_source}/${if p.text is .Some(t) { t.len() } else { 0 }}"
+        let key = "artifact/${p.path()}/${if p.got is .Some(g) { g.version.version } else { 0 }}/${p.show_source}/${if p.text is .Some(t) { t.len() } else { 0 }}/${std.text.join([x.id.clone() for x in p.notes.open], ",")}"
         a.find.search(key, texts)
     }
     if a.find.typed && a.find.open { reveal(mut a) }
