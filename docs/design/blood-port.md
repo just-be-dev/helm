@@ -33,5 +33,5 @@ Run it before every piece, and before deleting anything in `app/`.
 
 ## What only a Mac can check
 
-The Mac layer, notifications, VoiceOver, input methods and right-click (Blood 0.0.24 or later).
+The Mac layer, notifications, VoiceOver, input methods and right-click (control-click too).
 Linux builds the app and runs its tests and pictures, but nothing of AppKit.

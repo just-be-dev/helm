@@ -69,7 +69,7 @@ fn sound_controls(s: helm.App, mut v: ui.View<helm.Msg>, e: helm.sound.Event, c:
     }
 }
 
-const PLAYED: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.6, bounce: 0.0 }, exit: ui.motion.INSTANT.exit }
+const PLAYED: motion.Token = motion.Token { enter: motion.Spring { duration: 0.6, bounce: 0.0 }, exit: motion.INSTANT.exit }
 
 /// The event's icon in a box; it acts the moment out when the pointer comes onto the row, and at every play.
 fn sound_tile(mut v: ui.View<helm.Msg>, e: helm.sound.Event, on: bool, over: bool, played: u64) {

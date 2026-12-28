@@ -42,7 +42,8 @@ pub fn parse_model(value: str) -> Option<std.json.Value> {
 
 /// How high a model can think, when the list knows.
 pub fn cap_of(list: Option<helm.protocol.ModelsListResult>, model: str) -> Option<str> {
-    (list ?? helm.protocol.ModelsListResult {}).models.find({ m => m.id == model })?.thinking_cap
+    let .Some(l) = list else { return .None }
+    l.models.find({ m => m.id == model })?.thinking_cap.clone()
 }
 
 /// The thinking levels a model takes: all up to its cap (unknown cap: all), plus `current` when it

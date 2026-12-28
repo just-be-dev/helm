@@ -136,7 +136,7 @@ fn icon_button_with<M>(mut v: ui.View<M>, key: str, g: Glyph, label: str, b: But
 @derive(Copy, Eq) pub enum Side { Below, BelowEnd, Above, AboveEnd, Left, Right }
 
 /// A spring that takes about as long as the pointer has to rest, and is over it at once.
-priv const REST: ui.motion.Token = ui.motion.Token { enter: ui.motion.Spring { duration: 0.8, bounce: 0.0 }, exit: ui.motion.INSTANT.exit }
+priv const REST: motion.Token = motion.Token { enter: motion.Spring { duration: 0.8, bounce: 0.0 }, exit: motion.INSTANT.exit }
 
 /// Help for the control in this stack whose hit box is its `action`: `text` in a small box beside
 /// it, painted rather than laid out so that it moves nothing. Call it last in the stack.
@@ -188,7 +188,7 @@ pub fn spinner<M>(mut v: ui.View<M>, key: str, size: f32, role: Ink) {
     v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
         let (mid, w) = (ui.canvas.Pt.new(size * 0.5, size * 0.5), size * 0.125)
         let st = ui.canvas.StrokeStyle { width: w, ink: tint, caps: ui.CAP_ROUND }
-        c.arc(mid, (size - w) * 0.5, 0.0, ui.motion.TAU, ui.canvas.StrokeStyle { ink: tint.with_alpha(0.25), ..st })
+        c.arc(mid, (size - w) * 0.5, 0.0, motion.TAU, ui.canvas.StrokeStyle { ink: tint.with_alpha(0.25), ..st })
         c.arc(mid, (size - w) * 0.5, -1.57, 1.0, if rest { ui.canvas.StrokeStyle { drift: .Spin { rad_per_s: 6.98 }, ..st } } else { st })
     }
     v.decorative()

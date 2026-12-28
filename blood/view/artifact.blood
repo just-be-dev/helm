@@ -199,7 +199,7 @@ fn delivered(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, w: 
         v.row("buttons", row_box(6.0)) { mut v =>
             for b in helm.tasks.delivery_buttons(s.tasks.busy.contains(task)) {
                 let msg: helm.tasks.Msg = if b.action == .Changes { .Changes(helm.tasks.Place { agent_id: agent.clone(), task_id: task.clone() }) } else { .Act { agent: agent.clone(), task: task.clone(), action: b.action } }
-                button(mut v, "b-${b.label}", b.label, Button { kind: if b.action == .Accept { .Submit } else { .Outline }, disabled: !s.connected() || s.tasks.busy.contains(task), help: b.help }, .Tasks(msg))
+                button(mut v, "b-${b.label}", b.label, Button { kind: if b.action == .Accept { .Submit } else { .Outline }, disabled: !s.connected() || s.tasks.busy.contains(task), help: b.help.clone() }, .Tasks(msg))
             }
         }
     }

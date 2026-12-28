@@ -190,7 +190,7 @@ fn answer_two_calls(f: Fake) needs { std.sys.Unix, std.sys.Net, std.sys.Process,
 @timeout(ms: 30000)
 test "calls, events, a lost connection and a reconnect" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let dir = std.r#test.TempDir.with_prefix("helm-client")?
+        let dir = std.r#test.TempDir.new_in("/tmp", "helm-client")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let f = Fake.open(dir.path())?
         defer Fake.close(move f)
@@ -266,7 +266,7 @@ test "helmd stopped on purpose, a start that fails, and Retry" {
 @timeout(ms: 30000)
 test "helmd refusing hello says why" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let dir = std.r#test.TempDir.with_prefix("helm-refuse")?
+        let dir = std.r#test.TempDir.new_in("/tmp", "helm-refuse")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let f = Fake.open(dir.path())?
         defer Fake.close(move f)

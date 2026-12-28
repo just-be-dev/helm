@@ -58,9 +58,17 @@ pub fn Rig.click(mut r: Rig, x: f32, y: f32) {
     r.send(.Up { x, y })
 }
 
-/// A right button's press, which `Input` has no word for.
-pub fn Rig.right_click(mut r: Rig, x: f32, y: f32) {
-    let (drv, pump) = ui.engine.InputDriver.begin_input_with_meta(mut r.w, .Down { x, y }, 1, ui.engine.InputMeta { button: .Right, time_ns: 1 })
+pub fn Rig.right_click(mut r: Rig, x: f32, y: f32) { r.press_with(x, y, ui.engine.InputMeta { button: .Right, time_ns: 1 }) }
+
+/// A control-click as the Mac shell hands it on: a left press and release with control held.
+pub fn Rig.control_click(mut r: Rig, x: f32, y: f32) {
+    r.press_with(x, y, ui.engine.InputMeta { mods: ui.Mods { ctrl: true }, time_ns: 1 })
+    r.send(.Up { x, y })
+}
+
+/// A press with a button or modifiers, which `Input` has no word for.
+fn Rig.press_with(mut r: Rig, x: f32, y: f32, meta: ui.engine.InputMeta) {
+    let (drv, pump) = ui.engine.InputDriver.begin_input_with_meta(mut r.w, .Down { x, y }, 1, meta)
     loop {
         match move pump {
             .Done => break

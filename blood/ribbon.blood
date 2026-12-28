@@ -63,7 +63,7 @@ fn short(id: str) -> str { if id.len() > 7 && id.is_char_boundary(7) { id[..7].c
 
 /// "helmd abc1234 · app def5678": the commit helmd runs when it says (live reload), else its version.
 pub fn versions(f: Facts) -> str {
-    let d = f.daemon ?? helm.protocol.DaemonInfo {}
+    let d = f.daemon.clone() ?? helm.protocol.DaemonInfo {}
     let helmd = (d.live_reload ?? helm.protocol.LiveReloadInfo {}).commit ?? d.version
     "helmd ${if helmd.is_empty() { "not connected" } else { short(helmd) }} · app ${short(f.app_version)}"
 }
@@ -170,7 +170,7 @@ pub fn log_path(f: Facts, user_home: str) -> str {
 pub fn facts(a: helm.App) -> Facts {
     let daemon: Option<helm.protocol.DaemonInfo> = if a.link is .Connected(d) { .Some(d.clone()) } else { .None }
     if a.status is .Some(s) {
-        let d = s.daemon
+        let d = s.daemon.clone()
         daemon = .Some(helm.protocol.DaemonInfo {
             pid: d.pid, version: d.version, started_at: d.started_at, home: d.home, socket: d.socket, pending_restart: d.pending_restart, resuming: d.resuming
             live_reload: d.live_reload, network: d.network

@@ -462,7 +462,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
             a.selection = selected.none()
             if v.line_mark(i, words, .None) is .Some(m) && p.on() is .Some(on) {
                 p.notes.start_video(on, m.clone())
-                if p.notes.composer is .Some(c) && c.video == .Some(m.clone()) && c.text.is_empty() && take_snapshot(mut a, v, m) { p.notes.composer = .Some(helm.annotate.Composer { snapshot: .Pending, ..c }) }
+                if p.notes.composer is .Some(c) && c.video == .Some(m.clone()) && c.text.is_empty() && take_snapshot(mut a, v, m) { p.notes.composer = .Some(helm.annotate.Composer { snapshot: .Pending, ..c.clone() }) }
                 a.reader.focus = .Some(.Comment)
             }
         }

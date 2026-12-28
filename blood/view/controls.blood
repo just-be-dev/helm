@@ -13,7 +13,7 @@ pub fn segmented<M>(mut v: ui.View<M>, key: str, labels: [str], choice: u64, pic
             for i in 0..std.num.min(choice, labels.len) { left += widths[i] }
             v.spacer("left", .Fixed(left), .Fill)
             if choice < labels.len {
-                let on = ui.Style { radius: 6.0, bg: .Some(ink(v, PANEL)), border: .Some(ink(v, EDGE_STRONG)), border_w: 1.0, transition: .Curve(ui.motion.SWIFT.enter) }
+                let on = ui.Style { radius: 6.0, bg: .Some(ink(v, PANEL)), border: .Some(ink(v, EDGE_STRONG)), border_w: 1.0, transition: .Curve(motion.SWIFT.enter) }
                 v.rect("on", ui.Box { w: .Fixed(widths[choice]), h: .Fill, style: v.style(on) })
             }
         }
@@ -48,7 +48,7 @@ fn switch_of<M>(mut v: ui.View<M>, key: str, label: str, on: bool, disabled: boo
         }
         v.row("rail", ui.Box { h: .Fill, pad: ui.Insets.all(2.0), justify: if on { .End } else { .Start } }) { mut v =>
             v.decorative()
-            let look = ui.Style { radius: h * 0.5 - 2.0, bg: .Some(ui.Color.from_rgb(0xf2f2f2, 1.0)), shadow_blur: 1.0, shadow_dy: 0.5, shadow_alpha: 0.3, transition: .Curve(ui.motion.SWIFT.enter) }
+            let look = ui.Style { radius: h * 0.5 - 2.0, bg: .Some(ui.Color.from_rgb(0xf2f2f2, 1.0)), shadow_blur: 1.0, shadow_dy: 0.5, shadow_alpha: 0.3, transition: .Curve(motion.SWIFT.enter) }
             v.rect("knob", ui.Box { w: .Fixed(knob), h: .Fill, style: v.style(look) })
         }
     }
