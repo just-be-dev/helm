@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # `mise run app:overflow [<scene>…] [--accept]` (behind scripts/gate.sh): lays out every sample scene of the Blood app at
-# 520x800 and 1400x900, and fails when something ends right of what holds it (`helm-blood --overflow`,
+# 520x800 and 1400x900, and fails when something ends right of what holds it (`helm-app --overflow`,
 # blood/view/overflow.blood) that blood/overflow.known doesn't have.
 #
 # overflow.known has what overflowed when the check came to this app, a line per size, kind and place (digits are #),
 # so only new ones fail. `--accept` writes it anew: look at the pictures (blood/out/ov) first.
 set -euo pipefail
 cd "$(dirname "$0")/../blood"
-bin=./out/release/helm-blood known=overflow.known accept="" scenes=()
+bin=./out/release/helm-app known=overflow.known accept="" scenes=()
 for a in "$@"; do
 	case "$a" in
 		--accept) accept=1 ;;

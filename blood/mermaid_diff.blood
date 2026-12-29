@@ -18,7 +18,7 @@
 /// marks stripped and no colours.
 ///
 /// The app does this, not helmd, so guides and markdown artifacts share it and an artifact's Source view keeps what the
-/// author wrote (`expand_doc`; guides in `review/callstack.blood`). Ported from `app/src/mermaid_diff.rs`, all of it.
+/// author wrote (`expand_doc`; guides in `review/callstack.blood`).
 namespace helm.mermaid_diff
 
 /// Which version a line, node or edge is in.

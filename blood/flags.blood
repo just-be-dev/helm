@@ -1,19 +1,18 @@
-/// The command line of `helm-blood`. Read before anything else, so `--help` and a flag that isn't one never open a window.
-///
-/// Ported from the arguments of `app/src/main.rs`; the Rust app's other ones belong to Rune's tooling.
+/// The command line of `helm-app`. Read before anything else, so `--help` and a flag that isn't one never open a window.
 namespace helm.flags
 
 /// What `--help` prints.
-pub const HELP: str = "Helm's window, on the helmd that runs.
+pub const HELP: str = "Helm's window. The installed app shows the helmd that runs; on a Mac any other build shows made-up
+data, and says so.
 
-Usage: helm-blood [options]
+Usage: helm-app [options]
 
   --sample                 show made-up data, without helmd (or HELM_SAMPLE=1)
   --scene NAME             show one state of the made-up data
   --list-scenes            print each scene's name and the size of its picture (- is the window's
                            own), and stop
   --headless-render FILE   draw one picture into FILE (.png, two pixels a point) and stop, without
-                           a window; of the sample, unless HELM_SAMPLE=0
+                           a window, of the made-up data
   --overflow               with --headless-render: print a line for everything that is wider than
                            what holds it, and end with 1 if there is any
   --size WxH               how large the window opens, such as 900x700; a scene's picture has its

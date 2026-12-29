@@ -1,7 +1,6 @@
 /// The app's side of inline runs: each command runs under its own `helm-pty-host` (`helm.host`), and the app is
-/// connected to it. Ported from the second half of `app/src/host.rs`, in the shape of `helm.client`: `Wire.run` is the
-/// background task that starts hosts, connects and reads, `Remotes` is the window's half, a plain value in the app's
-/// state, and `Wire.next` connects the two. A run has the app's own key.
+/// connected to it. `Wire.run` is the background task that starts hosts, connects and reads, `Remotes` is the window's
+/// half, a plain value in the app's state, and `Wire.next` connects the two. A run has the app's own key.
 namespace helm.remote
 
 /// A run as the window sees it.

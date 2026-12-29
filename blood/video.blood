@@ -8,7 +8,7 @@
 ///
 /// The comments are the panel's (`helm.annotate`). What a mark says is `helm.video.mark`'s.
 ///
-/// Ported from `app/src/video.rs` and `video/transcript.rs`; drawn by `view/video.blood`.
+/// Drawn by `view/video.blood`.
 namespace helm.video
 
 /// Said where the video would play.

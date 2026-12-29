@@ -75,7 +75,7 @@ describe("paths", () => {
 		assert.equal(dirname(socket), shortSocketDir());
 		assert.equal(helmPaths(home, {}).socket, socket, "stable for the same home");
 		assert.notEqual(helmPaths(`${home}2`, {}).socket, socket);
-		// The app computes the same name (app/src/unix_socket.rs `the_hash_matches_the_typescript_side`).
+		// The app computes the same name (blood/unix_socket_tests.blood).
 		assert.equal(fnv1a64("/a/run/helm.sock"), "da67313ed09f2e8e");
 		assert.equal(socketPath("/short", "x.sock"), "/short/x.sock");
 	});

@@ -15,7 +15,7 @@ import { execFile, spawn } from "node:child_process";
 import { type Dirent, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, statfsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 
-/** How deep under a worktree `target/` dirs are looked for (`app/target` is depth 2). */
+/** How deep under a worktree `target/` dirs are looked for (`sidecar/target` is depth 2). */
 export const BUILD_SCAN_DEPTH = 3;
 const SKIP = new Set(["node_modules", ".git"]);
 /** Trash entries older than this are left over from an earlier run and removed again. */

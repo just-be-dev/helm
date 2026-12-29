@@ -6,9 +6,8 @@
 /// place holds at most one (`Option<Notice>`), so a new note replaces the last instead of
 /// stacking.
 ///
-/// Places: the line above the composer (needs-you answers) and the artifact panel's comment bar
-/// (comments sent).
-/// Ported from `app/src/notice.rs`. `view/controls.blood` draws one.
+/// Places: the line above the composer (needs-you answers) and the artifact panel's comment bar (comments sent).
+/// `view/controls.blood` draws one.
 namespace helm.notice
 
 /// How long a success note shows.

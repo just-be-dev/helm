@@ -1,7 +1,5 @@
 /// The visitors' windows (`helm.visitor.stage`): the character walking or sitting, its hover bubble and ×, and the +N
 /// pill. Each is a small window without a frame that floats over other apps and never takes the keyboard.
-///
-/// Ported from the drawing half of `app/src/visitor/stage.rs`.
 namespace helm.view
 
 /// A visitor's window by its title, which is how `helm.mac.System.on_every_space` finds it.

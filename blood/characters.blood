@@ -6,7 +6,7 @@
 /// (`agent.avatar.set`), one of Everyone only loads into the creator, and the creator saves on Save.
 /// All save the traits explicitly, over the ones helmd derives from the agent's name and purpose.
 ///
-/// Ported from `app/src/characters.rs`; `view/characters.blood` draws it.
+/// `view/characters.blood` draws it.
 namespace helm.characters
 
 /// The creator's draft.

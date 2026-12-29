@@ -1,7 +1,5 @@
 /// A document's decisions: the plan's part of the comment bar, the list under it, and each decision's card in the
 /// document. What they say and take is `helm.decide`'s.
-///
-/// Ported from the view of `app/src/decide.rs`.
 namespace helm.view
 
 /// "N of M decisions open" with "Cancel plan", or "Plan cancelled" with "Reopen plan".

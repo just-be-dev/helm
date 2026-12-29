@@ -4,7 +4,7 @@ pin = true
 
 [tools]
 node = "24.24.0"
-# The Helm app (app/) builds with Rune, which pins this toolchain.
+# For sidecar/ (helm-iroh), the only Rust here. The app is Blood, whose version blood/package.blood pins.
 rust = "1.99.1"
 
 [hooks]
@@ -13,23 +13,8 @@ postinstall = "npm install"
 [env]
 # ~/.blood/bin: where Blood's installer puts `blood`, which a shell may have on its PATH but mise's tasks don't.
 _.path = ["node_modules/.bin", "~/.blood/bin"]
-# Each checkout (the main one and each thread worktree) builds the app into its own target,
-# app/target, so parallel worktrees never block on one shared target's lock. Run cargo through
-# scripts/cargo.sh (every app:* task does): it seeds a new target with an APFS clone of a warm one
-# and lets at most $HELM_CARGO_JOBS (default 2) cargo jobs run at once machine-wide. Heavy check
-# tasks (check, check:all, app:check, app:build/overflow/snap, blood:release) go through scripts/gate.sh instead:
-# at most $HELM_CHECK_JOBS (default 3) at once, at nice 5; cargo.sh skips its gate inside one.
-# Override the target with HELM_CARGO_TARGET_DIR. HELM_APP_CHECKOUT tells app/build.rs which
-# checkout is building (it mattered when targets were shared; harmless now).
-CARGO_TARGET_DIR = "{{ env.HELM_CARGO_TARGET_DIR | default(value=config_root ~ '/app/target') }}"
-HELM_APP_CHECKOUT = "{{ config_root }}"
-# libghostty-vt (the app's terminal emulation, app/crates/helm-vt): Ghostty's prebuilt static
-# library, fetched and checked by `mise run app:vt`. Override to link another build of 1.0.x.
-GHOSTTY_VT_DIR = "{{ env.GHOSTTY_VT_DIR | default(value=env.HOME ~ '/.cache/helm/ghostty-vt-1.0.2') }}"
-# C toolchain variables that differ between a terminal, the Helm app's inline runs and launchd
-# (Xcode's SDKROOT, a Homebrew CPATH): build scripts (cc, Rune's) track them, so a different value
-# recompiled Rune and everything above it (minutes) on a build with no change. Unset, the
-# toolchain finds the SDK itself, and every build sees the same environment.
+# C toolchain variables that differ between a terminal, the Helm app's inline runs and launchd (Xcode's SDKROOT, a
+# Homebrew CPATH): a different value rebuilds everything that tracks them. Unset, the toolchain finds the SDK itself.
 SDKROOT = false
 CPATH = false
 LIBRARY_PATH = false
@@ -98,7 +83,7 @@ hide = true
 depends = ["typecheck", "lint", "test", "format:check", "browser:check"]
 
 [tasks."check:all"]
-description = "check and app:check in parallel; app:check only when app/, src/protocol or the schema changed against main (--app forces, --no-app skips)"
+description = "check and app:check in parallel; app:check only when blood/ or the schema changed against main (--app forces, --no-app skips)"
 run = "bash scripts/gate.sh bash scripts/check-all.sh"
 
 [tasks."browser:build"]
@@ -114,7 +99,7 @@ description = "Typecheck the browser extension (DOM + chrome types) and build it
 run = ["tsc -p browser/tsconfig.json", "node scripts/browser-build.ts --out \"${TMPDIR:-/tmp}/helm-browser-check\""]
 
 [tasks."protocol:gen"]
-description = "Regenerate docs/protocol.schema.json and the app's types (app/src/protocol_gen.rs, blood/protocol/gen.blood) from the protocol's Effect Schemas"
+description = "Regenerate docs/protocol.schema.json and the app's types (blood/protocol/gen.blood) from the protocol's Effect Schemas"
 alias = "protocol:json-schema"
 run = "node scripts/protocol-gen.ts"
 
@@ -130,141 +115,50 @@ run = "node scripts/protocol-fixtures.ts"
 description = "Emit dist/ (JS + .d.ts) for npm distribution; not needed to run from a checkout"
 run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/agent/templates dist/extension/agent/ && cp -R src/cli/templates dist/cli/"
 
-# ---------------------------------------------------------------- the Helm app (blood/), installed by app:install below
-
-[tasks."blood:build"]
-description = "Build the Blood app to blood/out/helm (macOS; on Linux see scripts/blood-linux.sh)"
-dir = "blood"
-run = "mkdir -p out && blood pkg fetch && blood build helm.main -o out/helm && blood build helm.host.main -o out/helm-pty-host"
-
-[tasks."blood:run"]
-description = "Build the Blood app and open it on the helmd that runs, beside the installed one; `-- --sample` shows made-up data instead"
-depends = ["blood:build"]
-dir = "blood"
-run = "./out/helm"
-
-[tasks."blood:bundle"]
-description = "macOS: pack the Blood app (release) as blood/out/Helm Blood.app, with its own name and id beside the installed Helm.app"
-run = "sh scripts/blood-bundle.sh"
-
-[tasks."blood:open"]
-description = "macOS: pack the Blood app and open it (it never starts helmd by itself, nor touches the installed Helm.app)"
-depends = ["blood:bundle"]
-run = "open 'blood/out/Helm Blood.app'"
-
-[tasks."blood:check"]
-description = "Check and test the Blood app; on Linux the tests need BLOOD_SRC, a checkout of Blood (scripts/blood-linux.sh says why)"
-run = """
-(cd blood && blood check helm.main && blood check helm.host.main)
-if [ "$(uname -s)" = Darwin ]; then (cd blood && blood test .); elif [ -n "${BLOOD_SRC:-}" ]; then sh scripts/blood-linux.sh test apps/helm; else echo "no tests run: BLOOD_SRC names no checkout of Blood"; fi
-"""
-
-[tasks."blood:release"]
-description = "Build the Blood app that draws the pictures (app:snap, app:overflow, review:capture) to blood/out/release/helm-blood"
-run = "bash scripts/gate.sh bash scripts/blood-release.sh"
-
-[tasks."blood:drift"]
-description = "Which Rust files changed since they were ported to Blood, and which are still to port; `-- --mark <file>…` records a port"
-run = "node scripts/blood-drift.ts"
-
-# ---------------------------------------------------------------- the Rust app (app/, Rust + Rune): Linux's app, and the way back on macOS
-
-[tasks."app:vt"]
-description = "Fetch libghostty-vt 1.0.2 (Ghostty's prebuilt macOS library, SHA-256 pinned) into $GHOSTTY_VT_DIR; no-op when present"
-run = """
-dir="$GHOSTTY_VT_DIR"
-[ -f "$dir/libghostty-vt.a" ] && [ -f "$dir/Headers/ghostty/vt.h" ] && exit 0
-url=https://release.files.ghostty.org/libghostty-vt/1.0.2/ghostty-vt-1.0.2.xcframework.zip
-sha=15477209ce86ad1c944f217e925c84acf796ecc51aba7a935aaa1a7769890bd6
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-# GHOSTTY_VT_ZIP: a zip already downloaded (offline); it is checked like a fresh one.
-if [ -n "${GHOSTTY_VT_ZIP:-}" ]; then cp "$GHOSTTY_VT_ZIP" "$tmp/vt.zip"
-else echo "fetching $url"; curl -fsSL --retry 5 --retry-all-errors -o "$tmp/vt.zip" "$url"; fi
-got=$(shasum -a 256 "$tmp/vt.zip" | cut -d' ' -f1)
-[ "$got" = "$sha" ] || { echo "libghostty-vt: SHA-256 mismatch (got $got, want $sha)" >&2; exit 1; }
-unzip -q "$tmp/vt.zip" 'ghostty-vt.xcframework/macos-arm64_x86_64/*' -d "$tmp"
-rm -rf "$dir" && mkdir -p "$(dirname "$dir")"
-mv "$tmp/ghostty-vt.xcframework/macos-arm64_x86_64" "$dir"
-echo "libghostty-vt 1.0.2 in $dir"
-"""
+# ---------------------------------------------------------------- the Helm app (blood/)
 
 [tasks."app:build"]
-description = "Build the Helm app (release) and copy it to app/target/release/helm-app"
-depends = ["app:vt"]
-dir = "app"
-run = "bash ../scripts/gate.sh bash ../scripts/app-build.sh"
+description = "Build the app to blood/out/Helm. On a Mac that is a build to try, which shows made-up data (app:install makes the real one); on Linux it is the app `helm app` opens (docs/guide.md has what it needs)"
+alias = "blood:build"
+dir = "blood"
+run = "mkdir -p out && blood pkg fetch && blood build helm.main -o out/Helm && blood build helm.host.main -o out/helm-pty-host"
 
 [tasks."app:run"]
-description = "Open the Helm app (starts helmd if needed)"
-depends = ["app:vt"]
-dir = "app"
-run = "bash ../scripts/cargo.sh cargo run --release"
+description = "Build the app and open its window: on made-up data on a Mac, beside the installed one; on helmd on Linux"
+alias = "blood:run"
+depends = ["app:build"]
+dir = "blood"
+run = "./out/Helm"
 
 [tasks."app:check"]
-description = "Format check, then clippy and unit tests in parallel, of the Helm app (and its helm-vt crate)"
-depends = ["app:vt"]
-run = "bash scripts/gate.sh bash scripts/cargo.sh bash scripts/app-check.sh"
+description = "Check and test the app"
+alias = "blood:check"
+dir = "blood"
+run = "bash ../scripts/gate.sh sh -c 'blood pkg fetch && blood check helm.main && blood check helm.host.main && blood test .'"
 
-[tasks."app:prune"]
-description = "Delete stale Cargo build output (old crate versions and features, other checkouts' Helm crates, old incremental dirs) from this checkout's target and the old shared ~/.cache/helm/cargo-target; `-- --dry-run` to only count"
-depends = ["app:vt"]
-run = "bash scripts/cargo.sh node scripts/cargo-prune.ts"
-
-[tasks."app:seed"]
-description = "Keep this checkout's target a warm, lean seed for new worktrees: when app/Cargo.lock or the toolchain changed since the last run, build what every profile needs and prune the rest (app:prune); else a no-op. helmd's live reload runs it in the main checkout"
-depends = ["app:vt"]
-run = "bash scripts/app-seed.sh"
+[tasks."app:release"]
+description = "Build the app that draws the pictures (app:snap, app:overflow, review:capture) to blood/out/release/helm-app"
+alias = "blood:release"
+run = "bash scripts/gate.sh bash scripts/blood-release.sh"
 
 [tasks."app:overflow"]
-description = "Lay out every scene of the Blood app at 520x800 and 1400x900 and fail when something new ends right of what holds it (known places: blood/overflow.known; --accept writes them anew)"
-depends = ["blood:release"]
+description = "Lay out every scene of the app at 520x800 and 1400x900 and fail when something new ends right of what holds it (known places: blood/overflow.known; --accept writes them anew)"
+depends = ["app:release"]
 run = "bash scripts/gate.sh bash scripts/app-overflow.sh"
 
 [tasks."app:snap"]
-description = "Draw the Blood app's sample scenes to blood/out/snaps, dark and light (no window, no helmd), after app:overflow; `mise run app:snap <scene>… [--theme dark|light|both] [--size WxH]` draws only those"
-depends = ["blood:release"]
+description = "Draw the app's sample scenes to blood/out/snaps, dark and light (no window, no helmd), after app:overflow; `mise run app:snap <scene>… [--theme dark|light|both] [--size WxH]` draws only those"
+depends = ["app:release"]
 run = "bash scripts/gate.sh bash scripts/app-snap.sh"
 
 [tasks."review:capture"]
-description = "Before/after pictures of the Blood app's scenes for a review guide's :::gallery: `mise run review:capture <scene>… [--base main] [--theme dark|light|both]` builds the app at the merge-base in a temporary worktree (~/.cache/helm/review-base) and writes .review-assets/{before,after}/<scene>-<theme>.png"
-depends = ["blood:release"]
+description = "Before/after pictures of the app's scenes for a review guide's :::gallery: `mise run review:capture <scene>… [--base main] [--theme dark|light|both]` builds the app at the merge-base in a temporary worktree (~/.cache/helm/review-base) and writes .review-assets/{before,after}/<scene>-<theme>.png"
+depends = ["app:release"]
 run = "bash scripts/review-capture.sh"
-
-[tasks."app:icon"]
-description = "Render the app icon (the app's icon scene) to app/assets/Helm.icns"
-depends = ["app:vt"]
-dir = "app"
-run = """
-bash ../scripts/cargo.sh cargo build
-tmp=$(mktemp -d)
-"${CARGO_TARGET_DIR:-target}/debug/helm-app" --scene icon --size 1024x1024 --scale 1 --snap "$tmp/icon.png" >/dev/null
-mkdir "$tmp/Helm.iconset"
-for size in 16 32 128 256 512; do
-  sips -z $size $size "$tmp/icon.png" --out "$tmp/Helm.iconset/icon_${size}x${size}.png" >/dev/null
-  double=$((size * 2))
-  sips -z $double $double "$tmp/icon.png" --out "$tmp/Helm.iconset/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$tmp/Helm.iconset" -o assets/Helm.icns
-rm -rf "$tmp"
-echo "wrote app/assets/Helm.icns"
-"""
 
 [tasks."app:install"]
 description = "macOS: build the Helm app (blood/) and install it as ~/Applications/Helm.app (Dock, Spotlight, Launchpad)"
 run = "bash scripts/blood-install.sh"
-
-[tasks."app:install-rust"]
-description = "macOS: go back to the Rust app (app/): build it and install it as ~/Applications/Helm.app. Live reload then leaves the app alone until `mise run app:install`"
-depends = ["app:build"]
-run = """
-set -e
-bash scripts/app-install.sh "$HOME/Applications/Helm.app" helm-app \\
-  python3 scripts/mac-app/mac_app_install.py --name Helm --id dev.just-be.helm --exe helm-app --bin app/target/release/helm-app --icon app/assets/Helm.icns
-# Live reload leaves the app alone while this is there (src/daemon/live-reload).
-touch "$HOME/Applications/.Helm.app.rust"
-echo "installed the Rust app as ~/Applications/Helm.app; back to the Blood app: mise run app:install"
-"""
 
 # ---------------------------------------------------------------- infra/ (Alchemy: Helm's Cloudflare OAuth client)
 
@@ -295,8 +189,8 @@ run = "./node_modules/.bin/alchemy destroy --stage prod"
 
 [tasks."sidecar:build"]
 description = "Build helm-iroh (sidecar/, the transfer data plane) in release mode into sidecar/target/release/helm-iroh; helmd runs this itself when the binary is missing or stale"
-run = "HELM_CARGO_NO_SEED=1 HELM_CARGO_TARGET_DIR=\"$PWD/sidecar/target\" bash scripts/cargo.sh cargo build --release --locked --manifest-path sidecar/Cargo.toml"
+run = "bash scripts/cargo.sh cargo build --release --locked --manifest-path sidecar/Cargo.toml"
 
 [tasks."sidecar:check"]
 description = "Clippy and format check of helm-iroh"
-run = "HELM_CARGO_NO_SEED=1 HELM_CARGO_TARGET_DIR=\"$PWD/sidecar/target\" bash scripts/cargo.sh sh -c 'cargo fmt --manifest-path sidecar/Cargo.toml --check && cargo clippy --manifest-path sidecar/Cargo.toml -- -D warnings'"
+run = "bash scripts/cargo.sh sh -c 'cargo fmt --manifest-path sidecar/Cargo.toml --check && cargo clippy --manifest-path sidecar/Cargo.toml -- -D warnings'"

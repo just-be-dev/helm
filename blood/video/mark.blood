@@ -1,7 +1,5 @@
 /// Where in a video a comment points: a moment, a point or region of its frame, a range of time, or
 /// lines of the transcript. In words, on the wire and drawn on the frame's snapshot.
-///
-/// Ported from the mark functions of `app/src/video.rs` and `video/transcript.rs`.
 namespace helm.video.mark
 
 /// `0:12.43`, or `1:02:03.50`.

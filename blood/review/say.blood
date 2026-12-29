@@ -1,7 +1,5 @@
 /// What the guided review's panel says: the header, the rail, a section's head, the cards and the
 /// footer, as text with its ink, for the view to lay out.
-///
-/// Ported from the view of `app/src/review.rs`.
 namespace helm.review.say
 
 /// Below this panel width the rail gives way to a one-line stepper.

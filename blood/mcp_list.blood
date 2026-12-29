@@ -5,7 +5,7 @@
 /// again). Where the value comes from is in the row's hover help. Enabled ones come first, then by
 /// name; a filter field appears past [FILTER_FROM] servers.
 ///
-/// Ported from `app/src/mcp_list.rs`; `view/mcp_list.blood` draws it.
+/// `view/mcp_list.blood` draws it.
 namespace helm.mcp_list
 
 /// More servers than this get a filter field.

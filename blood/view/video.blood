@@ -1,8 +1,6 @@
 /// A video artifact in the panel or the window: the frame with the marks on it, the timeline with its scenes and the
 /// comments' places, and under or beside them the transcript and the comments with the next one's field. What it knows
 /// and does is `helm.video`'s.
-///
-/// Ported from the views of `app/src/video.rs` and `video/transcript.rs`, and `video_stage` of `app/src/fullscreen.rs`.
 namespace helm.view
 
 const TIMELINE_H: f32 = 22.0

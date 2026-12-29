@@ -113,7 +113,7 @@ export function dispatchDirName(home: string): string {
 /** macOS limits a Unix socket path to 103 bytes (Linux: 107). */
 export const MAX_SOCKET_PATH_BYTES = 103;
 
-/** FNV-1a, 64 bits, as 16 hex digits: the same hash as `app/src/unix_socket.rs`. */
+/** FNV-1a, 64 bits, as 16 hex digits: the same hash as `blood/unix_socket.blood`. */
 export function fnv1a64(text: string): string {
 	let h = 0xcbf29ce484222325n;
 	for (const b of Buffer.from(text)) {
@@ -131,7 +131,7 @@ export function shortSocketDir(): string {
 /**
  * The socket `name` in `dir`: `dir/name` when it fits a Unix socket path, else
  * `/tmp/helm-<uid>/<hash of dir/name>.sock`, so a long `HELM_HOME` still gets a socket ("path must
- * be shorter than SUN_LEN" otherwise). Keep in step with `app/src/unix_socket.rs`, which the app
+ * be shorter than SUN_LEN" otherwise). Keep in step with `blood/unix_socket.blood`, which the app
  * uses to find helmd's socket and the command hosts' sockets.
  */
 export function socketPath(dir: string, name: string): string {

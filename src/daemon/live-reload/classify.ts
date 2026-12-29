@@ -74,19 +74,13 @@ export const ALL_PARTS: ReloadParts = { daemon: true, extension: true, app: true
 
 /**
  * What the installed app (blood/) is built from: its code, the protocol (its types are generated
- * from it), the pictures and sounds it shares with the Rust app, and the scripts that pack and
- * install it. Not the Rust app: nothing installs that one by itself.
+ * from it), and the scripts that pack and install it.
  */
 export function isAppFile(file: string): boolean {
 	return (
-		["blood/", "src/protocol/", "app/assets/", "scripts/mac-app/"].some((dir) => file.startsWith(dir)) ||
+		["blood/", "src/protocol/", "scripts/mac-app/"].some((dir) => file.startsWith(dir)) ||
 		["scripts/blood-bundle.sh", "scripts/blood-install.sh", "scripts/app-install.sh"].includes(file)
 	);
-}
-
-/** The Rust app's code: new worktrees get a warm Cargo target of it (worktree-seed.ts). */
-export function isRustFile(file: string): boolean {
-	return file.startsWith("app/") && !file.startsWith("app/assets/");
 }
 
 /**

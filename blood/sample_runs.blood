@@ -1,5 +1,5 @@
 /// The sample (`helm.sample`) in the states of commands, for `helm.runs_gallery` and tests: from the scenes `proposed`,
-/// `inline-*`, `feed-notice-actions` and `profiles-waiting` of `app/src/sample.rs`.
+/// `inline-*`, `feed-notice-actions` and `profiles-waiting`.
 namespace helm.sample_runs
 
 pub const PAGES: [str; 9] = ["proposed", "running", "password", "link", "fullscreen", "ended", "expanded", "notice", "login"]

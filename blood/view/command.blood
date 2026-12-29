@@ -1,8 +1,6 @@
 /// The card of a proposed command (`helm.command`), and the terminals that stand elsewhere: under a notice with one-click
 /// fixes (`helm.notice_actions`) and under a profile's login (`helm.profiles`). The dock has the running ones
 /// (`view/dock.blood`).
-///
-/// Ported from the drawing half of `app/src/command.rs`, `notice_actions.rs` and the login in `profiles.rs`.
 namespace helm.view
 
 priv const BUTTONS: Type = SMALL_MEDIUM

@@ -38,7 +38,7 @@ Contents:
 | **Thread** | A full Pi session (`thread` role) an agent started for one piece of work, usually in its own git worktree. It has your normal Pi tools, skills and MCP servers. |
 | **Drive** | An agent's folder of rules, notes, digest and reports (`~/.helm/agents/<id>/drive/`). |
 | **Digest** | Per agent: a one-line headline, what needs you, what is in progress, what is done. The widget is the roll-up of all of them. |
-| **Helm app** | Optional native window (`app/`, Rust + Rune): the Orchestrator chat, agents, digests and threads. helmd runs its Orchestrator (see [The Helm app](#the-helm-app)). |
+| **Helm app** | Optional native window (`blood/`): the Orchestrator chat, agents, digests and threads. helmd runs its Orchestrator (see [The Helm app](#the-helm-app)). |
 | **`helmd`** | A background Node process that owns every thread and all state, and runs one `pi --mode rpc` child per thread that has work. Orchestrator and the `helm` command are its clients. |
 
 `helmd` is started on demand and keeps running when you close Orchestrator. That is what lets
@@ -2382,23 +2382,13 @@ Orchestrator and the `helm` command. Building it needs the Blood version `blood/
 names; without it, or when the build fails, the task says what to do and leaves the installed app
 alone. A new app that does not come up within 15 seconds is replaced by the one that was there.
 
-**The Rust app** (`app/`, with [Rune](https://github.com/anomalyco/rune)) was Helm.app before, and
-stays as the way back: `mise run app:install-rust` installs it again, and live reload then leaves
-the app alone until you run `mise run app:install`. Both apps have the same name, bundle
-id and icon, so the Dock entry stays, and they share their draft files, so an unsent message, pasted images,
-an open answer and a half-made annotation move along either way. The first start of the Blood app
-also copies what the Rust app left to `~/.helm/run/rust-app-backup/<time>/`. On Linux the Rust app
-is still the app: `mise run app:build` builds `app/target/release/helm-app` and `helm app` starts it.
-
-**One build directory per checkout, seeded by a clone.** mise sets `CARGO_TARGET_DIR` to the
-checkout's `app/target` (override with `HELM_CARGO_TARGET_DIR`). The `app:*` tasks run cargo through
-`scripts/cargo.sh`, which, the first time, fills the target with an APFS clone (`cp -c`,
-copy-on-write) of a warm one: the main checkout's `app/target` once it was set up this way, else the
-old shared `~/.cache/helm/cargo-target`. A worktree's first `app:check` then recompiles only Helm's
-own crates (about 20 s instead of minutes), and parallel worktrees no longer wait on one target's
-lock. `scripts/cargo.sh` also gates cargo machine-wide: at most `HELM_CARGO_JOBS` (default 2; 0
-turns the gate off) cargo jobs run at once, the rest print "waiting for a cargo slot" and queue
-(flocks on `~/.cache/helm/cargo-slots/`).
+**On Linux** `mise run app:build` builds the app to `blood/out/Helm` and `helm app` starts it. There is
+no package yet. It needs Blood, clang, and [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases)
+v29 (`v29.0.1.1`), which no distribution has: put its headers in `/usr/include/webgpu`, its library in
+`/usr/lib`, and compile with `-DUI_LINUX_HAS_WGPU=1` (a `clang` earlier on `PATH` that adds the flag does
+it). Without wgpu-native the build works but the app says "built without the wgpu-native v29 renderer"
+and draws nothing. The app was built, tested and drawn to a picture there, never used in a window; the
+CLI and the terminal Orchestrator need none of this.
 
 **One machine-wide gate for heavy checks.** `check`, `check:all`, `app:check`, `app:build`,
 `app:overflow` and `app:snap` (and so `app:install`) run through `scripts/gate.sh`: at most
@@ -2407,9 +2397,8 @@ print "waiting for a check slot (N busy)" once and, when they start, how long th
 on `~/.cache/helm/check-slots/`, so a killed job frees its slot). Five threads checking at once
 used to stretch each heavy step from about 50 s to about 300 s; queueing finishes them sooner.
 Nested gated calls (`check:all` runs `check` and `app:check`) reuse the slot they hold
-(`HELM_CHECK_SLOT`), and `cargo.sh` skips the cargo gate inside a check slot. `mise run app:prune [-- --dry-run]` deletes stale output
-(old crate versions and features, other checkouts' Helm crates, old incremental dirs, leftovers of
-interrupted builds) from this checkout's target and the old shared one.
+(`HELM_CHECK_SLOT`). The sidecar's cargo tasks have a gate of their own, `scripts/cargo.sh`:
+`HELM_CARGO_JOBS` (default 2) at once.
 
 **Where routing happens.** The app never decides where a message goes. helmd's *Orchestrator host* runs
 Orchestrator as one more Pi child (`pi --mode rpc`, `HELM_ROLE=dispatch`, the Helm extension) on the
@@ -2440,7 +2429,7 @@ in the chat as notices, and their questions (the fields of `/agent new`, the con
 The app posts macOS notifications so you need not watch it. Only the installed `Helm.app` can
 (`mise run app:install`, bundle id `dev.just-be.helm`; a bare `app:run` build cannot, and Settings
 says so). The first notification asks macOS for permission; if you decline, enable it later in
-System Settings → Notifications → Helm. The call is Rune's `rune-notify` (UNUserNotificationCenter).
+System Settings → Notifications → Helm. It uses UNUserNotificationCenter.
 
 | Notifies | Title and body |
 | --- | --- |
@@ -2491,7 +2480,7 @@ then. It stays until the item is answered, parked or dismissed, then walks off.
   fade in and out in place.
 - **Settings → Notifications → Visitors on screen** (default on), stored as `visitors` in
   `app.notificationsOff`.
-- The idle is `IDLE` in `app/src/avatar/walk.rs` (`breathe`); `HELM_APP_VISITOR_IDLE=hop` (a hop
+- The idle is `IDLE` in `blood/avatar/walk.blood` (`breathe`); `HELM_APP_VISITOR_IDLE=hop` (a hop
   on arrival, then still) or `fidget` (taps a foot, looks from side to side) tries the others.
 
 ### Context menus in the app
@@ -2643,34 +2632,29 @@ reply with that id in `inReplyTo` (DESIGN.md "Client-chosen message ids"). The p
 ![Ask mode in the note box](images/markup-ask.png)
 ![A question's answer in the card at its pin](images/markup-ask-answer.png)
 
-**When the app crashes.** A panic in the app writes a crash report before the app exits, to
-`$HELM_HOME/run/crashes/<time>-<pid>.json`. The report holds the panic message and source location,
-a backtrace, the app's commit and version, the view and window size, and the last 50 things you
-did (views opened, presses with the key and label of what was pressed, threads opened). Then the
-app exits as before, with the panic message on stderr. On the next launch, Orchestrator shows one
-line above the pinned items: *Helm crashed last time*, with where it panicked, and three buttons:
+**When the app crashes.** The app's error output goes to `$HELM_HOME/run/app-last-run.log`, with the last
+50 things you did in it. When that log ends in a crash, the next launch makes a report of it,
+`$HELM_HOME/run/app-crashes/<time>-<pid>.json`: what went wrong and where in the source, a backtrace, the
+app's commit and version, the view and window size, and those last things. Orchestrator then shows one
+line above the pinned items: *Helm crashed last time*, with where, and three buttons:
 
 - **Send to Helm agent** sends the report to the Helm agent (the same one annotations go to, and
   created the same way when you have none) as one message. The message asks the agent to find
   the root cause and fix it with a regression test.
 - **Always send** does the same, and from then on later crash reports are sent on their own once
-  the app connects to helmd. To turn it off, delete `$HELM_HOME/run/crashes/always-send`.
+  the app connects to helmd. To turn it off, delete `$HELM_HOME/run/app-crashes/always-send`.
 - **Dismiss** keeps the file but stops offering it.
 
 A sent or dismissed report records that in its file (`sentAt`/`sentTo`, `dismissedAt`), so the app
 never offers it again. Several crashes since the last report go out together in one message.
-Sending is opt-in because the report holds UI text (the labels of what you pressed). The app only
-catches Rust panics. A native crash (a fatal signal such as SIGSEGV) leaves no report, because
-catching a signal needs unsafe code, which the app forbids.
+Sending is opt-in because the report holds UI text (the labels of what you pressed). An app
+that was killed, or ended with the Mac, leaves no report.
 
-**Checking it without helmd.** On a Mac, `mise run app:snap` draws the Blood app's sample scenes
+**Checking it without helmd.** On a Mac, `mise run app:snap` draws the app's sample scenes
 without a window, dark and light, to `blood/out/snaps/` (`mise run app:snap <scene>…` only those;
-`blood/out/release/helm-blood --list-scenes` lists them, `blood/sample.blood` has them).
+`blood/out/release/helm-app --list-scenes` lists them, `blood/sample.blood` has them).
 `mise run app:overflow` fails when something new in one is wider than what holds it, and
-`mise run review:capture <scene>…` draws before and after for a review. The Rust app still has
-Rune's headless tooling: `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
-drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses an agent named
-Notes).
+`mise run review:capture <scene>…` draws before and after for a review.
 
 ## The browser extension
 
@@ -2851,16 +2835,10 @@ fresh process), and docs nothing. In order:
 | --- | --- |
 | `package.json`, `package-lock.json` | `dev.installCommand` first. If it fails, nothing else applies (the new code may need the packages); Orchestrator and the app show the error. Your uncommitted `package-lock.json` is not rewritten (`--no-save`). |
 | extension code | The terminal Orchestrator runs Pi's `/reload` (as `/helm-reload`) once its model is idle **and its editor is empty**; until then the footer says `Helm updated: reloads once the editor is empty (or run /reload)`. Agent and thread Pi processes with nothing to do stop now, busy ones as soon as their turn ends; each starts on the new code with its next message, like after an idle stop. Orchestrator `helmd` hosts for the app does the same. |
-| `blood/`, `src/protocol/`, `app/assets/`, the install scripts | `dev.appInstallCommand` (about a minute). The Rust code in `app/` rebuilds nothing. A failed build leaves the installed app untouched; the app and Orchestrator show the end of the build output, and `~/.helm/run/live-reload.log` has all of it. The running app notices its new binary and relaunches itself (below). |
+| `blood/`, `src/protocol/`, the install scripts | `dev.appInstallCommand` (about a minute). A failed build leaves the installed app untouched; the app and Orchestrator show the end of the build output, and `~/.helm/run/live-reload.log` has all of it. The running app notices its new binary and relaunches itself (below). |
 | helmd's code | `helmd` restarts ([Restarting helmd](#restarting-helmd)): no new turn starts (messages wait on disk), running threads pause after their current step, and they resume after the restart. So the thread whose merge triggered the reload only finishes its step first, and a system where some thread always runs still restarts within seconds. It shuts down like `helm daemon stop` but leaves no `stopped` marker and starts its successor on the same socket from the same entry file; Orchestrator, the app and `helm` commands reconnect by themselves. `helm daemon status` shows the pending restart. |
 
 The same restart is a command: see [Restarting helmd](#restarting-helmd).
-
-At start and after each change to `app/`, `helmd` also runs `mise run app:seed` in the background:
-new thread worktrees get a clone of this checkout's `app/target`, and when `app/Cargo.lock` or
-the Rust toolchain changed it builds the debug and clippy dependencies there and prunes stale
-output (a couple of minutes at low priority), so threads do not each compile them. Otherwise it
-is a no-op. Its output goes to `~/.helm/run/live-reload.log`.
 
 **The app.** The installer (`mise run app:install`, which live reload runs) quits the running
 Helm.app, swaps the bundle and opens the new one, but not while the app says it is busy: while a

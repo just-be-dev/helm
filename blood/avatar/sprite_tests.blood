@@ -22,8 +22,8 @@ fn fold(was: u64, name: str, seed: u64, t: helm.avatar.sprite.Traits) -> u64 {
     out
 }
 
-/// The Rust generator's own answers, printed by a program made of `app/src/avatar/sprite.rs`.
-test "it draws the Rust generator's pixels for 300 random characters" {
+/// The answers of the generator this one was ported from, so a character looks as it always did.
+test "300 random characters keep their pixels" {
     for (block, want) in [(0u64, 0xf545cbdbf92a985bu64), (1, 0xb7255846a80383fd), (2, 0x401d28ff9763fa5b)] {
         let h = 0u64
         for i in block * 100..block * 100 + 100 { h = fold(h, "Helm", i % 7, helm.avatar.sprite.Traits.random(i)) }
@@ -44,7 +44,7 @@ fn having(trait_: str, value: str) -> helm.avatar.sprite.Traits {
     t
 }
 
-test "it draws the Rust generator's pixels for every value of every trait" {
+test "every value of every trait keeps its pixels" {
     let sets: [(str, Vec<str>, u64); 6] = [
         ("hat", helm.avatar.sprite.HATS.to_vec(), 0x9152471cd16212a), ("item", helm.avatar.sprite.ITEMS.to_vec(), 0x346e06ebceb1d519)
         ("hair", helm.avatar.sprite.HAIRS.to_vec(), 0xb4031eb12ee053a5), ("face", helm.avatar.sprite.FACES.to_vec(), 0x40c65d4ec321557f)

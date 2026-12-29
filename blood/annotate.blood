@@ -17,8 +17,8 @@
 ///
 /// The calls to helmd wait in the notes (`take_calls`); `answered` takes each one's reply.
 ///
-/// Ported from `app/src/annotate.rs`: the state here, what a comment points at in
-/// `helm.annotate.anchor`, what the cards and the bar say in `helm.annotate.say`. Drawn by `view/annotate.blood`.
+/// The state here, what a comment points at in `helm.annotate.anchor`, what the cards and the bar say in
+/// `helm.annotate.say`. Drawn by `view/annotate.blood`.
 namespace helm.annotate
 
 /// The artifact a panel shows, when it takes comments: a rendered markdown version, a video, an image,

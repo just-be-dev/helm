@@ -6,7 +6,7 @@
 # machine; the others print "waiting for a check slot (N busy)" once and queue, then say how long
 # they waited. The slots are flock()s on ~/.cache/helm/check-slots/<n> held by a perl parent, so a
 # killed job frees its slot. The command runs with HELM_CHECK_SLOT set: nested gated calls
-# (check:all -> check, app:check -> cargo.sh) reuse the slot instead of taking another, and
+# (check:all -> check, check:all -> app:check) reuse the slot instead of taking another, and
 # scripts/cargo.sh skips its own cargo gate inside a check slot, so nothing waits on itself.
 set -euo pipefail
 jobs="${HELM_CHECK_JOBS:-3}"

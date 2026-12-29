@@ -11,7 +11,7 @@ parseDecisionBlocks("::decision{#db}\nWhere?\n\n```yaml [props]\noptions:\n  - k
 Why does the parser matter beyond "the agent gets an error"? A block that parses to the wrong
 thing is shown to the user as the wrong question: a label cut at a `#`, a settled key the card
 does not know, or a block whose `start`/`end` byte range is off, which the app uses to cut the
-document into Markdown and cards (`app/src/decide.rs` `segments`): a range one byte off shows a
+document into Markdown and cards (`blood/decide.blood` `segments`): a range one byte off shows a
 stray `::` or eats a line of prose.
 
 Law *round trip*: a document whose live blocks are written in the subset the module doc
@@ -780,7 +780,7 @@ oracleProperty({
 		statement:
 			"Each parsed block's UTF-8 byte range start..end is exactly its text, from ::decision through the closing :: line and its newline, and line is the 1-based line of ::decision.",
 		authority:
-			'src/protocol/artifacts.ts DecisionBlock (start: "UTF-8 byte offset of the ::decision line"; end: "just past the closing :: line (its newline included)"; line); app/src/decide.rs segments cuts the text at them',
+			'src/protocol/artifacts.ts DecisionBlock (start: "UTF-8 byte offset of the ::decision line"; end: "just past the closing :: line (its newline included)"; line); blood/decide.blood segments cuts the text at them',
 		limits: "As for the round-trip law.",
 	},
 	owns: ["src/store/decision-blocks.ts"],

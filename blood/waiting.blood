@@ -7,7 +7,7 @@
 /// - "Stop waiting" ends one command (`background.stop`); helmd tells the thread to go on without it.
 /// - The last output line is read (`background.read`) every few seconds, only for the open thread.
 ///
-/// Ported from `app/src/waiting.rs`; `view/waiting.blood` draws it.
+/// `view/waiting.blood` draws it.
 namespace helm.waiting
 
 /// How often the open thread's output is read.

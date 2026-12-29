@@ -3,7 +3,7 @@
  * host with Orchestrator's own code so the panel completes and addresses exactly as Orchestrator routes:
  * `mentionQuery`/`mentionRows` from the terminal Orchestrator's editor (`src/extension/dispatch/mentions.ts`),
  * and the address the text will have, as the Helm app shows it under its composer
- * (`app/src/mention.rs` `address`), from the router's `parseAddress`/`readMentions`.
+ * (`blood/mention.blood` `address`), from the router's `parseAddress`/`readMentions`.
  *
  * The panel inserts `@handle ` (the agent's alias, else its id). Orchestrator's router splits the
  * `[browser]` block off before it reads addresses, so a leading `@handle` addresses the message to that

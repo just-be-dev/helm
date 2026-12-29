@@ -10,8 +10,7 @@
 ///
 /// With Reduce Motion it fades in place instead of walking. The Mac's Focus is not read: that needs a permission.
 ///
-/// Ported from `app/src/visitor.rs` and `visitor/stage.rs`, whose windows were strips to walk in; here the window
-/// itself walks. The display is the one Helm's window is on: Blood names no other.
+/// The display is the one Helm's window is on: Blood names no other.
 namespace helm.visitor.stage
 
 /// Points per sprite pixel: a 72-point character.

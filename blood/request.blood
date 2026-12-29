@@ -1,6 +1,6 @@
 /// A call to helmd as a value: the state in each module returns the ones it wants made, and is told
 /// what came of them, so its rules are tested without a connection.
-/// Whoever owns the connection sends them (`app/src/client.rs`, `App::call`).
+/// Whoever owns the connection sends them (`helm.client`).
 namespace helm.request
 
 @derive(Eq, Show) pub struct Request {

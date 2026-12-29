@@ -1,17 +1,15 @@
 /**
- * Which protocol types the Helm app reads, and the few choices the schema cannot make for Rust.
- * `scripts/protocol-rust/generate.ts` turns this list plus `docs/protocol.schema.json` into
- * `app/src/protocol_gen.rs` (`mise run protocol:gen`). Types are generated with every field of
- * their schema; struct types they reference are generated too, so only the entry points are
- * listed here.
+ * Which protocol types the Helm app reads, and the few choices the schema cannot make for Blood.
+ * `generate.ts` turns this list plus `docs/protocol.schema.json` into `blood/protocol/gen.blood`
+ * (`mise run protocol:gen`). Types are generated with every field of their schema; struct types
+ * they reference are generated too, so only the entry points are listed here.
  *
- * Rules (see `generate.ts` for the code):
- * - every struct is `#[serde(rename_all = "camelCase", default)]` and derives `Default`, so a
- *   record from an older or newer helmd still parses;
+ * Rules (see `structs.ts` for the code):
+ * - every field has a default, so a record from an older or newer helmd still parses;
  * - a required field is `T`; an optional one is `Option<T>`, except arrays (`Vec<T>`, empty when
- *   absent), records (`BTreeMap`) and booleans (`bool`, false when absent);
- * - strings and string-literal unions are `String`; other unions, and objects without
- *   properties, are `serde_json::Value`;
+ *   absent), records (`Map`) and booleans (`bool`, false when absent);
+ * - strings and string-literal unions are `str`; other unions, and objects without properties,
+ *   are `std.json.Value`;
  * - JSON numbers are `f64` unless `INTEGERS` names the property.
  */
 
@@ -95,8 +93,8 @@ export const INLINE_NAMES: Readonly<Record<string, string>> = {
 	"CommandProposal.declined": "CommandDeclined",
 };
 
-/** Rust types of JSON numbers, by property name (`Def.prop` wins over a bare property name). */
-export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize" | "f64">> = {
+/** Blood types of JSON numbers, by property name (`Def.prop` wins over a bare property name). */
+export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "f64">> = {
 	// counts
 	running: "u32",
 	"PullRequest.number": "u64",
@@ -137,8 +135,8 @@ export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize" |
 	oldestSeq: "u64",
 	seq: "u64",
 	// byte offsets into text
-	start: "usize",
-	end: "usize",
+	start: "u64",
+	end: "u64",
 	// …except video spans, which are seconds
 	"VideoRange.start": "f64",
 	"VideoRange.end": "f64",
@@ -146,8 +144,8 @@ export const INTEGERS: Readonly<Record<string, "u32" | "u64" | "i64" | "usize" |
 	"VideoScene.end": "f64",
 	"VideoSegment.start": "f64",
 	"VideoSegment.end": "f64",
-	"VideoTranscriptMark.segment": "usize",
-	"VideoTranscriptMark.last": "usize",
+	"VideoTranscriptMark.segment": "u64",
+	"VideoTranscriptMark.last": "u64",
 	exitCode: "i64",
 	// guided review
 	"ReviewHunk.oldStart": "u32",
@@ -184,14 +182,14 @@ export const FIELD_TYPES: Readonly<Record<string, string>> = {
 	"SoundChoice.enabled": "Option<bool>",
 	"ExtraUsage.enabled": "Option<bool>",
 	// A select dialog has options, an input dialog none.
-	"DispatchDialog.options": "Option<Vec<String>>",
+	"DispatchDialog.options": "Option<Vec<str>>",
 	// Absent on items that are not assistant messages.
-	"DispatchItem.toolCalls": "Option<Vec<String>>",
+	"DispatchItem.toolCalls": "Option<Vec<str>>",
 	// The app shows open tasks by phase name; the schema lists the phases as fields.
-	"AgentDigest.taskCounts": "BTreeMap<String, u32>",
+	"AgentDigest.taskCounts": "Map<str, u32>",
 };
 
-/** Structs that embed another struct's fields (`#[serde(flatten)]`): struct → field → type. */
+/** Structs that embed another struct's fields: struct → field → type. */
 export const FLATTEN: Readonly<Record<string, Readonly<Record<string, string>>>> = {
 	UsageByBilling: { totals: "UsageTotals" },
 	UsageByRole: { totals: "UsageTotals" },
@@ -201,7 +199,7 @@ export const FLATTEN: Readonly<Record<string, Readonly<Record<string, string>>>>
 	UsageByThread: { totals: "UsageTotals" },
 };
 
-/** Structs the app also sends back to helmd (`Serialize`; absent optional fields stay absent). */
+/** Structs the app also sends back to helmd (absent optional fields stay absent). */
 export const SERIALIZE: readonly string[] = ["ArtifactCommentAnchor", "SoundChoice"];
 
 /** Small all-number structs the app copies around (`Copy`). */

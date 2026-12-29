@@ -1,7 +1,5 @@
 /// More states of the main window: agents of every kind, the ribbon, the sidebar's allowance, threads, and long texts,
 /// which must not break the layout. What helmd says in them is in `sample/states.json`, as for `helm.sample.window`.
-///
-/// Ported from `app/src/sample.rs`.
 namespace helm.sample.states
 
 pub const LONG: str = "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands."

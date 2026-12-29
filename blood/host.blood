@@ -1,7 +1,6 @@
 /// The PTY host: an inline run's command lives in a small program of its own, not in the app
 /// (docs/design/inline-command-runner.md "The PTY host"). So the command survives the app quitting or relaunching,
-/// including `mise run app:install` quitting the very app it was started from. Ported from `app/src/host.rs` and the
-/// process half of `app/src/pty.rs`; the app's side is `helm.remote`.
+/// including `mise run app:install` quitting the very app it was started from. The app's side is `helm.remote`.
 ///
 /// - **Launch.** The app starts `helm-pty-host` (this namespace's `main`), in a session of its own, and writes the
 ///   run's `Spec` to its stdin (the environment never touches the disk). The host binds `pty.sock` in the run's result

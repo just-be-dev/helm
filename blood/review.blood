@@ -34,10 +34,9 @@
 ///
 /// The calls to helmd wait in the review (`take_calls`); `answered` takes each one's reply.
 ///
-/// Ported from `app/src/review.rs`, `review/jump.rs` and `review/gallery.rs`: the state here, what the
-/// panel says in `helm.review.say`, which cards are built in `helm.review.rows`, a card's lines in
-/// `helm.review.lines` and their colours in `helm.review.paint`. Drawn by `view/review.blood` and
-/// `view/review/`. Still there: the right-click menu of a group in the rail.
+/// The state here, what the panel says in `helm.review.say`, which cards are built in `helm.review.rows`, a card's
+/// lines in `helm.review.lines` and their colours in `helm.review.paint`. Drawn by `view/review.blood` and
+/// `view/review/`.
 namespace helm.review
 
 pub const LINK_PREFIX: str = "helm://review/"

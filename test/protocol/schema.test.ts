@@ -3,8 +3,7 @@
  * - every record in `test/fixtures/protocol/` (scrubbed copies of `~/.helm`, see
  *   `scripts/protocol-fixtures.ts`) decodes with no unknown key and encodes back to the same JSON;
  * - `docs/protocol.schema.json` is what the schemas generate (`mise run protocol:gen`);
- * - `app/src/protocol_gen.rs` is what the schemas generate (`mise run protocol:gen`), and the few
- *   structs still hand-written in `app/src/protocol.rs` read only fields the protocol has.
+ * - `blood/protocol/gen.blood`, the app's types, too.
  */
 
 import assert from "node:assert/strict";
@@ -16,7 +15,6 @@ import { HelmConfigFile } from "../../src/protocol/config.ts";
 import { HelmEvent } from "../../src/protocol/events.ts";
 import { protocolJsonSchema, protocolJsonSchemaText } from "../../src/protocol/json-schema.ts";
 import { protocolBloodText } from "../../scripts/protocol-blood/generate.ts";
-import { protocolRustStructNames, protocolRustText } from "../../scripts/protocol-rust/generate.ts";
 import { Agent, Digest, ModelRef, NeedsYouRecord, RoutingRecord, Schedule, Thread } from "../../src/protocol/model.ts";
 import { ModelsListResult } from "../../src/protocol/models.ts";
 import { decodeJson, decodeJsonOrThrow } from "../../src/protocol/schema.ts";
@@ -93,152 +91,9 @@ describe("protocol schemas: docs/protocol.schema.json", () => {
 	});
 });
 
-// ---------------------------------------------------------------- Rust mirror
-
-type JsonSchema = {
-	$ref?: string;
-	properties?: Record<string, JsonSchema>;
-	anyOf?: JsonSchema[];
-	oneOf?: JsonSchema[];
-	allOf?: JsonSchema[];
-};
-
-/** Hand-written structs in app/src/protocol.rs: everything else is generated into protocol_gen.rs. */
-const RUST_ONLY: Record<string, string> = {
-	HelmEvent: "all event variants in one struct (checked against the union below)",
-	RoutedDetails: "DispatchItem.details by kind (src/extension/shared/messages.ts, not protocol)",
-	RoutedSplit: "DispatchItem.details by kind",
-	RoutedReplyTo: "DispatchItem.details by kind",
-	ReplySplit: "DispatchItem.details by kind",
-	ReplyDetails: "DispatchItem.details by kind",
-	NeedsYouDetails: "DispatchItem.details by kind",
-	AnswerDetails: "DispatchItem.details by kind",
-	NoticeDetails: "DispatchItem.details by kind",
-	HandoffDetails: "DispatchItem.details by kind",
-};
-
-interface RustStruct {
-	name: string;
-	fields: string[];
-}
-
-function camel(snake: string): string {
-	return snake.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
-}
-
-/** Structs with their wire field names (serde rename_all camelCase, `rename`, `flatten` skipped). */
-function rustStructs(source: string): RustStruct[] {
-	const structs: RustStruct[] = [];
-	const re = /((?:#\[[^\]]*\]\s*)*)pub struct (\w+)\s*\{([^}]*)\}/g;
-	for (const m of source.matchAll(re)) {
-		const [, attrs = "", name = "", body = ""] = m;
-		const camelCase = attrs.includes('rename_all = "camelCase"');
-		const fields: string[] = [];
-		let pending = "";
-		for (const raw of body.split("\n")) {
-			const line = raw.trim();
-			if (line.startsWith("#[")) pending += line;
-			const f = /^pub (r#)?(\w+)\s*:/.exec(line);
-			if (!f) continue;
-			const rename = /rename = "([^"]+)"/.exec(pending)?.[1];
-			if (!pending.includes("flatten") && !pending.includes("skip_deserializing")) {
-				fields.push(rename ?? (camelCase ? camel(f[2] ?? "") : (f[2] ?? "")));
-			}
-			pending = "";
-		}
-		structs.push({ name, fields });
-	}
-	return structs;
-}
-
-/** The schema a Rust struct mirrors: a `$defs` name, or `Def.prop` for an inline property schema. */
-function resolve(name: string, defs: Record<string, JsonSchema>): JsonSchema | undefined {
-	const [head = "", ...path] = name.split(".");
-	let schema: JsonSchema | undefined = defs[head];
-	for (const key of path) schema = schema && propertySchema(schema, key, defs);
-	return schema;
-}
-
-function propertySchema(schema: JsonSchema, key: string, defs: Record<string, JsonSchema>): JsonSchema | undefined {
-	if (schema.$ref) {
-		const def = defs[schema.$ref.replace("#/$defs/", "")];
-		return def && propertySchema(def, key, defs);
-	}
-	const own = schema.properties?.[key];
-	if (own) return own;
-	for (const sub of [...(schema.anyOf ?? []), ...(schema.oneOf ?? []), ...(schema.allOf ?? [])]) {
-		const found = propertySchema(sub, key, defs);
-		if (found) return found;
-	}
-	return undefined;
-}
-
-function propertyNames(schema: JsonSchema, defs: Record<string, JsonSchema>, seen = new Set<string>()): Set<string> {
-	const out = new Set<string>();
-	if (schema.$ref) {
-		const name = schema.$ref.replace("#/$defs/", "");
-		if (seen.has(name)) return out;
-		seen.add(name);
-		const def = defs[name];
-		return def ? propertyNames(def, defs, seen) : out;
-	}
-	for (const k of Object.keys(schema.properties ?? {})) out.add(k);
-	for (const sub of [...(schema.anyOf ?? []), ...(schema.oneOf ?? []), ...(schema.allOf ?? [])])
-		for (const k of propertyNames(sub, defs, seen)) out.add(k);
-	return out;
-}
-
-describe("protocol schemas: app/src/protocol_gen.rs", () => {
-	it("is up to date (run `mise run protocol:gen`)", () => {
-		const committed = readFileSync(new URL("app/src/protocol_gen.rs", root), "utf8");
-		assert.equal(committed, protocolRustText());
-	});
-});
-
 describe("protocol schemas: blood/protocol/gen.blood", () => {
 	it("is up to date (run `mise run protocol:gen`)", () => {
 		const committed = readFileSync(new URL("blood/protocol/gen.blood", root), "utf8");
 		assert.equal(committed, protocolBloodText(protocolJsonSchema()));
-	});
-});
-
-describe("protocol schemas: app/src/protocol.rs", () => {
-	const doc = protocolJsonSchema();
-	const defs = doc.$defs as Record<string, JsonSchema>;
-	const structs = rustStructs(readFileSync(new URL("app/src/protocol.rs", root), "utf8"));
-	const generated = new Set(protocolRustStructNames());
-
-	it("parses the Rust structs", () => {
-		assert.ok(structs.find((s) => s.name === "HelmEvent")?.fields.includes("agentId"));
-	});
-
-	it("hand-writes only what is not generated, and says why", () => {
-		assert.deepEqual(
-			structs.map((s) => s.name).filter((n) => generated.has(n) || !RUST_ONLY[n]),
-			[],
-			"generate it (scripts/protocol-rust/types.ts) or add a RUST_ONLY reason",
-		);
-	});
-
-	it("reads only fields the protocol has", () => {
-		const missing: string[] = [];
-		for (const s of structs) {
-			const def = resolve(s.name, defs);
-			if (!def || RUST_ONLY[s.name]) continue;
-			const props = propertyNames(def, defs);
-			for (const f of s.fields) if (!props.has(f)) missing.push(`${s.name}.${f}`);
-		}
-		assert.deepEqual(missing, []);
-	});
-
-	it("HelmEvent reads only fields some event has", () => {
-		const s = structs.find((x) => x.name === "HelmEvent");
-		const schema = defs.HelmEvent;
-		assert.ok(s && schema);
-		const props = propertyNames(schema, defs);
-		assert.deepEqual(
-			s.fields.filter((f) => !props.has(f)),
-			[],
-		);
 	});
 });

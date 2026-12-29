@@ -1,6 +1,6 @@
 /// The annotation draft that survives a relaunch (live reload restarts the app on every merge).
 ///
-/// Everything a half-made annotation needs is written to `$HELM_HOME/run/blood-app/markup.json` (0600)
+/// Everything a half-made annotation needs is written to `$HELM_HOME/run/app-markup.json` (0600)
 /// with the screenshots as PNGs in `markup-images/` beside it (0700; a file is named by a hash
 /// of its bytes, so an edit rewrites the JSON and never the big images): every
 /// annotation (number = position, target, note, view), each screenshot, and the open note box
@@ -12,16 +12,14 @@
 /// by key as always, and when it is not found it stays where it was with the "changed" hint. A
 /// screenshot that is missing or unreadable becomes "could not be restored" (the message says so);
 /// the note box's own screenshot is taken again. A corrupt or unknown file is ignored.
-///
-/// Ported from `app/src/markup/draft.rs`. The Rust app copies its state into these shapes and
-/// back; here [Draft] is the state itself, so there is nothing to copy. The file is the same one.
+/// [Draft] is the state itself, in the file's shape.
 namespace helm.markup.draft
 
 /// Edits settle this long (seconds) before the draft is written.
 pub const SAVE_DEBOUNCE: f64 = 0.3
 const VERSION: u32 = 1
 
-/// A view of the app, by the name `reload.rs` saves it under ("dispatch", "agent", "settings", …).
+/// A view of the app, by the name `helm.reload` saves it under ("dispatch", "agent", "settings", …).
 @derive(std.Json, Eq, Show) pub struct View { pub kind: str = "", pub agent: Option<str> = .None }
 
 /// What one annotation points at.

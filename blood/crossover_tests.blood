@@ -1,6 +1,5 @@
-/// The drafts cross over when this app replaces the Rust one as Helm.app, and when the Rust one comes back
-/// (`mise run app:install-rust`). `test/fixtures/app-state` has what each app wrote: these tests read the Rust app's, and
-/// `app/src/reload.rs` and `app/src/markup/draft.rs` read this app's. `HELM_FIXTURES=write` writes this app's again.
+/// The drafts cross over from one build to the next. `test/fixtures/app-state` has what two apps wrote: `rust` the one
+/// Helm had before 2026-12-30, `blood` this one. `HELM_FIXTURES=write` writes this app's again.
 namespace helm.crossover_tests
 
 const STATE: str = "test/fixtures/app-state"
@@ -13,7 +12,7 @@ fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     }
 }
 
-fn paths(home: str) -> helm.client.Paths needs { std.sys.Env } { helm.client.Paths { run: "$home/run", ..helm.client.Paths.from_env() }.as_helm() }
+fn paths(home: str) -> helm.client.Paths needs { std.sys.Env } { helm.client.Paths { run: "$home/run", restore: "$home/run/app-restore.json", markup_draft: "$home/run/app-markup.json", acked: "$home/run/app-feed-acked.json", ..helm.client.Paths.from_env() } }
 
 /// An app started on what is in `home`.
 fn started(mut desk: helm.desk.Desk) -> helm.App needs { std.sys.Fs, std.sys.Clock } {
@@ -35,28 +34,18 @@ fn check(app: helm.App, png: Vec<u8>) {
     assert app.markup.pngs.files.lookup(m.shots[0].image.file ?? "") == .Some(png.clone()) && m.shots[1].image.error == .Some("no permission")
 }
 
-test "the first start on the Rust app's files has every draft, and keeps a copy of the files" {
+test "the first start on the Rust app's files has every draft" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("helm-cross")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let png = std.sys.Fs.read(helm.fixtures.path("$STATE/shot.png"))?
         copy(helm.fixtures.path("$STATE/rust"), dir.join("run")?)?
-        std.sys.write_text(dir.join("run/app-feed-acked.json")?, "[\"a\"]")?
         let paths = paths(dir.path())
         let desk = helm.desk.Desk.new(paths)
         check(started(mut desk), png)
 
-        let backups = std.sys.Fs.list(dir.join("run/rust-app-backup")?)?
-        assert backups.len() == 1
-        let backup = "${dir.path()}/run/rust-app-backup/${backups[0].name}"
-        for file in ["app-restore.json", "app-restore-images/k1.png", "app-markup.json"] {
-            assert std.sys.Fs.read("$backup/$file")? == std.sys.Fs.read(helm.fixtures.path("$STATE/rust/$file"))?
-        }
-        assert std.sys.Fs.read_text("$backup/app-feed-acked.json")? == "[\"a\"]" && std.sys.Fs.stat(backup)?.mode & 0o777 == 0o700
-
         // It dies at once: the next start has them all the same, and there is no second copy.
         check(started(mut helm.desk.Desk.new(paths)), png)
-        assert std.sys.Fs.list(dir.join("run/rust-app-backup")?)?.len() == 1
 
         // Sent: the draft doesn't come back.
         let sent = started(mut desk)
@@ -67,7 +56,7 @@ test "the first start on the Rust app's files has every draft, and keeps a copy 
     }
 }
 
-test "what this app writes is what the Rust app's tests read" {
+test "what this app writes keeps its format" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("helm-cross")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -84,12 +73,21 @@ test "what this app writes is what the Rust app's tests read" {
     }
 }
 
-test "the installed app uses the Rust app's files, and a bundle to try a build its own" {
+test "a crash of the last Helm that had a folder of its own is still offered" {
     provide { std.sys.Host } {
-        let own = helm.client.Paths { run: "/h/run", restore: "/h/run/blood-app/restore.json", ..helm.client.Paths.from_env() }
-        assert own.restore != own.as_helm().restore && !own.starts_helmd && own.as_helm().starts_helmd
-        assert own.as_helm().restore == "/h/run/app-restore.json" && own.as_helm().markup_draft == "/h/run/app-markup.json"
-        assert own.as_helm().acked == "/h/run/app-feed-acked.json" && own.as_helm().crashes == own.crashes
+        let dir = std.r#test.TempDir.with_prefix("helm-cross")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (old, crashes, log) = (dir.join("run/blood-app")?, dir.join("run/app-crashes")?, dir.join("run/app-last-run.log")?)
+        helm.crash_log.adopt(old, crashes, log)
+        assert !(std.sys.Fs.exists(crashes)?) && !(std.sys.Fs.exists(log)?)
+        let _ = helm.crash.write_new("$old/crashes", helm.crash.CrashFile { at: "2026-12-29T10:00:00.000Z", message: "boom", pid: 7 })?
+        std.sys.write_text("$old/last-run.log", "old")?
+        helm.crash_log.adopt(old, crashes, log)
+        assert [r.file.message.clone() for r in helm.crash.pending(crashes)] == ["boom"] && std.sys.Fs.read_text(log)? == "old"
+        // This Helm's own log stays.
+        std.sys.write_text("$old/last-run.log", "older")?
+        helm.crash_log.adopt(old, crashes, log)
+        assert std.sys.Fs.read_text(log)? == "old"
     }
 }
 

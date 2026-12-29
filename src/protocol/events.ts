@@ -494,7 +494,7 @@ export const ReloadParts = MutableStruct({
 	daemon: Schema.Boolean,
 	/** Code the Pi extension runs: Pi processes reload or restart on it. */
 	extension: Schema.Boolean,
-	/** app/: the Helm app is rebuilt and installed. */
+	/** blood/: the Helm app is rebuilt and installed. */
 	app: Schema.Boolean,
 	/** package.json or package-lock.json: dependencies are installed first. */
 	deps: Schema.Boolean,

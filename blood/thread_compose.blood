@@ -10,8 +10,7 @@
 /// Drafts are kept per thread. Esc with text in the field is the field's (it does not close the
 /// panel, helm-195); with an empty field it closes the panel as before.
 ///
-/// Ported from `app/src/thread_compose.rs`; modes are `steer.rs`'s ids ("queue", "steer",
-/// "interrupt"). `view/thread.blood` draws it.
+/// Modes are `helm.steer`'s ids ("queue", "steer", "interrupt"). `view/thread.blood` draws it.
 namespace helm.thread_compose
 
 pub struct Compose {

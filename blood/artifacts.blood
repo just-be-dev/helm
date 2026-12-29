@@ -10,9 +10,8 @@
 ///   artifacts, Markdown, text and images in the panel and reveals anything else in Finder (a plain HTML file too: it
 ///   has no CSP), so a declared script or app never runs on a click.
 ///
-/// Ported from `app/src/artifacts.rs`; links are `helm.links`, a file's kind `helm.doc_links.file_kind`, and what the
-/// panel, cards and rows say `helm.artifacts.say`. Drawn by `view/artifact.blood` and
-/// `view/artifact_card.blood`. Still there: Share, and the images' right-click menu.
+/// Links are `helm.links`, a file's kind `helm.doc_links.file_kind`, and what the panel, cards and rows say
+/// `helm.artifacts.say`. Drawn by `view/artifact.blood` and `view/artifact_card.blood`.
 namespace helm.artifacts
 
 /// Text read from disk for the panel (an output file), as the design caps it.

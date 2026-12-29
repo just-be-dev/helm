@@ -1,7 +1,5 @@
 /// The lines of a review's hunk: their numbers, what a pick of some of them points at, and which of
 /// them a comment, a note or a jump is about.
-///
-/// Ported from the line helpers of `app/src/review.rs` and `target` of `app/src/review/jump.rs`.
 namespace helm.review.lines
 
 /// A line of a hunk: its mark, text, and old/new line numbers.

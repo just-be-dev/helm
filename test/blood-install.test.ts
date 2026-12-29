@@ -19,11 +19,11 @@ const root = new URL("..", import.meta.url).pathname;
 const skip = process.platform !== "darwin" && "macOS only (the installer)";
 
 /**
- * A HOME with the Rust app installed (and open, with `open`), a copy of the scripts, and stand-ins for `blood` and
+ * A HOME with an older Helm installed (and open, with `open`), a copy of the scripts, and stand-ins for `blood` and
  * for what would reach the user's own apps: `ps`, `open` and `osascript`. Nothing here opens a window.
  */
 function fixture({ blood = "0.0.26", builds = true, ready = true, open = true } = {}) {
-	const home = realpathSync(mkdtempSync(join(tmpdir(), "helm-blood-install-")));
+	const home = realpathSync(mkdtempSync(join(tmpdir(), "helm-install-")));
 	const checkout = join(home, "checkout");
 	const bin = join(home, "bin");
 	const file = (path: string, text: string, mode = 0o644): void => {
@@ -31,11 +31,18 @@ function fixture({ blood = "0.0.26", builds = true, ready = true, open = true } 
 		writeFileSync(path, text);
 		chmodSync(path, mode);
 	};
-	for (const path of ["scripts", "blood/package.blood", "blood/fonts", "blood/sample", "app/assets"])
+	for (const path of [
+		"scripts",
+		"blood/package.blood",
+		"blood/fonts",
+		"blood/sample",
+		"blood/sounds",
+		"blood/Helm.icns",
+	])
 		cpSync(join(root, path), join(checkout, path), { recursive: true });
 	const app = join(home, "Applications/Helm.app");
 	const exe = join(app, "Contents/MacOS/helm-app");
-	file(exe, "rust\n", 0o755);
+	file(exe, "old\n", 0o755);
 	const log = join(home, "log");
 	const running = join(home, "running");
 	// This process: the installer reads the arguments of the one it replaces.
@@ -60,7 +67,7 @@ function fixture({ blood = "0.0.26", builds = true, ready = true, open = true } 
 		join(bin, "open"),
 		`#!/bin/sh
 dir=\${3#RUNE_READY_DIR=}
-if grep -q rust "${exe}"; then pid=103; echo "open rust" >> "${log}"; else pid=102; echo "open blood" >> "${log}"; fi
+if grep -q old "${exe}"; then pid=103; echo "open old" >> "${log}"; else pid=102; echo "open new" >> "${log}"; fi
 echo $pid > "${running}"
 if [ $pid = 103 ] || ${ready}; then echo "{\\"pid\\":$pid,\\"bundle_id\\":\\"dev.just-be.helm\\"}" > "$dir/dev.just-be.helm.$pid"; fi
 `,
@@ -74,9 +81,8 @@ if [ $pid = 103 ] || ${ready}; then echo "{\\"pid\\":$pid,\\"bundle_id\\":\\"dev
 	return {
 		app,
 		exe,
-		kept: join(home, "Applications/.Helm.app.rust"),
 		log: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []),
-		isRust: () => readFileSync(exe, "utf8") === "rust\n",
+		isOld: () => readFileSync(exe, "utf8") === "old\n",
 		install: () => {
 			const run = spawnSync("bash", [join(checkout, "scripts/blood-install.sh")], {
 				encoding: "utf8",
@@ -92,38 +98,34 @@ if [ $pid = 103 ] || ${ready}; then echo "{\\"pid\\":$pid,\\"bundle_id\\":\\"dev
 const plist = (app: string, key: string): string =>
 	spawnSync("plutil", ["-extract", key, "raw", join(app, "Contents/Info.plist")], { encoding: "utf8" }).stdout.trim();
 
-test("the Blood app replaces the closed Rust app: same name, id, icon and executable, its own signature", {
+test("a new build replaces the closed app: same name, id, icon and executable, its own signature", {
 	skip,
 }, () => {
 	const f = fixture({ open: false });
 	try {
-		writeFileSync(f.kept, "");
 		const run = f.install();
 		assert.equal(run.status, 0, run.output);
-		assert.equal(f.isRust(), false);
+		assert.equal(f.isOld(), false);
 		assert.equal(plist(f.app, "CFBundleIdentifier"), "dev.just-be.helm");
 		assert.equal(plist(f.app, "CFBundleName"), "Helm");
 		assert.equal(plist(f.app, "CFBundleExecutable"), "helm-app");
 		assert.deepEqual(
 			readFileSync(join(f.app, "Contents/Resources/Helm.icns")),
-			readFileSync(join(root, "app/assets/Helm.icns")),
+			readFileSync(join(root, "blood/Helm.icns")),
 		);
-		// What tells the app that it is the installed one (blood/bundle.blood).
-		assert.equal(readFileSync(join(f.app, "Contents/Resources/id"), "utf8"), "dev.just-be.helm\n");
 		assert.equal(spawnSync("codesign", ["--verify", "--deep", "--strict", f.app]).status, 0);
-		assert.equal(existsSync(f.kept), false, "live reload updates the app again");
 	} finally {
 		f.close();
 	}
 });
 
-test("an open Rust app is quit, replaced and opened again as the Blood app", { skip }, () => {
+test("an open app is quit, replaced and opened again", { skip }, () => {
 	const f = fixture();
 	try {
 		const run = f.install();
 		assert.equal(run.status, 0, run.output);
-		assert.deepEqual(f.log(), ["quit", "open blood"]);
-		assert.equal(f.isRust(), false);
+		assert.deepEqual(f.log(), ["quit", "open new"]);
+		assert.equal(f.isOld(), false);
 	} finally {
 		f.close();
 	}
@@ -140,20 +142,20 @@ test("an app with a message being typed is not quit until that pauses", { skip }
 		spawn("sh", ["-c", 'sleep 8; echo paused >> "$1"; rm "$2"', "sh", log, busy], { stdio: "ignore" });
 		const run = f.install();
 		assert.equal(run.status, 0, run.output);
-		assert.deepEqual(f.log(), ["paused", "quit", "open blood"]);
+		assert.deepEqual(f.log(), ["paused", "quit", "open new"]);
 	} finally {
 		f.close();
 	}
 });
 
-test("a Blood app that doesn't come up is replaced by the Rust app that was there", { skip }, () => {
+test("a new build that doesn't come up is replaced by the app that was there", { skip }, () => {
 	const f = fixture({ ready: false });
 	try {
 		const run = f.install();
 		assert.notEqual(run.status, 0);
 		assert.match(run.output, /did not become ready within 15s/);
-		assert.equal(f.isRust(), true);
-		assert.deepEqual(f.log(), ["quit", "open blood", "quit", "open rust"]);
+		assert.equal(f.isOld(), true);
+		assert.deepEqual(f.log(), ["quit", "open new", "quit", "open old"]);
 	} finally {
 		f.close();
 	}
@@ -171,7 +173,7 @@ for (const [what, options, says] of [
 			assert.equal(run.status, 1);
 			assert.match(run.output, says);
 			assert.match(run.output, /The installed app is unchanged\./);
-			assert.equal(f.isRust(), true);
+			assert.equal(f.isOld(), true);
 			assert.deepEqual(f.log(), []);
 		} finally {
 			f.close();

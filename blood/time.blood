@@ -1,5 +1,4 @@
-/// helmd's timestamps, and how long ago things were, in words. Ported from `app/src/activity.rs`,
-/// where every other module took them from.
+/// helmd's timestamps, and how long ago things were, in words.
 namespace helm.time
 
 /// Milliseconds since the epoch for `Date.toISOString()`'s form (`YYYY-MM-DDTHH:MM:SS(.mmm)Z`).

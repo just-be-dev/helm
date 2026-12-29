@@ -1,8 +1,8 @@
 /// An image or a diagram over the whole window: fitted between a band with its name and the zoom bar, and seen through
 /// the same zoom as a diagram in its card.
 ///
-/// An image is never drawn past its own size when it fits; a double-click shows it at 100%, or fits it again.
-/// Ported from `app/src/lightbox.rs`, and the overlay of `app/src/diagram_zoom.rs`; drawn by `view/lightbox.blood`.
+/// An image is never drawn past its own size when it fits; a double-click shows it at 100%, or fits it again. Drawn by
+/// `view/lightbox.blood`.
 namespace helm.lightbox
 
 /// What it shows: the image at `file`, the SVG there, or a diagram by its document and block.

@@ -1,7 +1,6 @@
 /**
  * The protocol types the app reads, out of the protocol's JSON Schema and the list in `types.ts`.
- * `generate.ts` writes them as Rust, `../protocol-blood/generate.ts` as Blood; both describe a type
- * with Rust's names (`Option<…>`, `Vec<…>`, `BTreeMap<String, …>`, `Value`).
+ * `generate.ts` writes them.
  */
 
 import { COPY, FIELD_TYPES, FLATTEN, INLINE_NAMES, INTEGERS, ROOTS, SERIALIZE } from "./types.ts";
@@ -22,7 +21,7 @@ export interface JsonSchema {
 
 export interface Field {
 	prop: string;
-	/** The Rust type, `Option<…>` included. */
+	/** The Blood type, `Option<…>` included. */
 	type: string;
 	kind: "option" | "vec" | "map" | "bool" | "plain";
 }
@@ -58,7 +57,7 @@ export function protocolStructs(defs: Record<string, JsonSchema>): ProtocolStruc
 	const queue: [name: string, source: string, schema: JsonSchema][] = [];
 	const used = { map: false, value: false };
 
-	/** Each Rust name's schema and where it was first found: two schemas may share a name only when equal. */
+	/** Each name's schema and where it was first found: two schemas may share a name only when equal. */
 	const named = new Map<string, { source: string; json: string }>();
 	const enqueue = (name: string, source: string, schema: JsonSchema): string => {
 		const json = JSON.stringify(schema);
@@ -71,29 +70,29 @@ export function protocolStructs(defs: Record<string, JsonSchema>): ProtocolStruc
 		return name;
 	};
 
-	/** The Rust type of a schema at `path` (`Def.prop`), without the optional wrapper. */
-	const rustType = (s: JsonSchema, path: string, prop: string): { type: string; nullable: boolean } => {
+	/** The Blood type of a schema at `path` (`Def.prop`), without the optional wrapper. */
+	const typeOf = (s: JsonSchema, path: string, prop: string): { type: string; nullable: boolean } => {
 		if (s.$ref) {
 			const name = refName(s.$ref);
 			const def = defs[name];
 			if (!def) throw new Error(`${path}: unknown $ref ${s.$ref}`);
 			if (isStruct(def)) return { type: enqueue(name, name, def), nullable: false };
-			return rustType(def, path, prop);
+			return typeOf(def, path, prop);
 		}
 		const union = s.anyOf ?? s.oneOf;
 		if (union) {
 			const nonNull = union.filter((u) => u.type !== "null");
 			const nullable = nonNull.length < union.length;
 			const only = nonNull.length === 1 ? nonNull[0] : undefined;
-			if (only) return { type: rustType(only, path, prop).type, nullable };
-			if (nonNull.every((u) => isStringy(u))) return { type: "String", nullable };
+			if (only) return { type: typeOf(only, path, prop).type, nullable };
+			if (nonNull.every((u) => isStringy(u))) return { type: "str", nullable };
 			used.value = true;
-			return { type: "Value", nullable };
+			return { type: "std.json.Value", nullable };
 		}
-		if (s.const !== undefined) return { type: rustType({ type: typeof s.const }, path, prop).type, nullable: false };
+		if (s.const !== undefined) return { type: typeOf({ type: typeof s.const }, path, prop).type, nullable: false };
 		switch (s.type) {
 			case "string":
-				return { type: "String", nullable: false };
+				return { type: "str", nullable: false };
 			case "boolean":
 				return { type: "bool", nullable: false };
 			case "integer":
@@ -101,7 +100,7 @@ export function protocolStructs(defs: Record<string, JsonSchema>): ProtocolStruc
 			case "number":
 				return { type: INTEGERS[path] ?? INTEGERS[prop] ?? "f64", nullable: false };
 			case "array": {
-				const item = s.items ? rustType(s.items, `${path}[]`, prop).type : "Value";
+				const item = s.items ? typeOf(s.items, `${path}[]`, prop).type : "std.json.Value";
 				if (!s.items) used.value = true;
 				return { type: `Vec<${item}>`, nullable: false };
 			}
@@ -109,22 +108,22 @@ export function protocolStructs(defs: Record<string, JsonSchema>): ProtocolStruc
 				if (s.properties) {
 					const name = INLINE_NAMES[path];
 					if (!name)
-						throw new Error(`${path}: inline object; name it in INLINE_NAMES (scripts/protocol-rust/types.ts)`);
+						throw new Error(`${path}: inline object; name it in INLINE_NAMES (scripts/protocol-blood/types.ts)`);
 					return { type: enqueue(name, path, s), nullable: false };
 				}
 				if (typeof s.additionalProperties === "object") {
 					used.map = true;
 					return {
-						type: `BTreeMap<String, ${rustType(s.additionalProperties, `${path}{}`, prop).type}>`,
+						type: `Map<str, ${typeOf(s.additionalProperties, `${path}{}`, prop).type}>`,
 						nullable: false,
 					};
 				}
 				used.value = true;
-				return { type: "Value", nullable: false };
+				return { type: "std.json.Value", nullable: false };
 			}
 			default:
 				used.value = true;
-				return { type: "Value", nullable: false };
+				return { type: "std.json.Value", nullable: false };
 		}
 	};
 
@@ -156,17 +155,17 @@ export function protocolStructs(defs: Record<string, JsonSchema>): ProtocolStruc
 			const path = `${name}.${prop}`;
 			const override = FIELD_TYPES[`${name}.${prop}`];
 			if (override) {
-				if (override.includes("BTreeMap")) used.map = true;
+				if (override.includes("Map<")) used.map = true;
 				if (override.includes("Value")) used.value = true;
 				const kind = override.startsWith("Option<") ? "option" : "plain";
 				fields.push({ prop, type: override, kind });
 				continue;
 			}
-			const { type, nullable } = rustType(s, path, prop);
+			const { type, nullable } = typeOf(s, path, prop);
 			const optional = nullable || !required.has(prop);
 			const kind = type.startsWith("Vec<")
 				? "vec"
-				: type.startsWith("BTreeMap<")
+				: type.startsWith("Map<")
 					? "map"
 					: type === "bool"
 						? "bool"

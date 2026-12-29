@@ -1,5 +1,5 @@
-/// The side panel's readers on made-up data, by name, for pictures and tests: `sample/docs.json` holds the documents and
-/// what helmd would have said about them. Ported from the artifact scenes of `app/src/sample.rs`.
+/// The side panel's readers on made-up data, by name, for pictures and tests: `sample/docs.json` holds the documents
+/// and what helmd would have said about them.
 namespace helm.sample_docs
 
 @derive(std.Json) struct Samples {

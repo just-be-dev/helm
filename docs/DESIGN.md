@@ -128,8 +128,8 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
   run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log (run/helmd.1.log: previous part)
   run/main-moves.json       main's last tips per repository, and the notices about them (see Main moved under a thread)
   run/stopped               present while helmd is stopped on purpose (see Supervisor, Restart)
-  run/crashes/              the app's own crash reports (written by Helm.app's panic hook, not helmd;
-                            `app/src/crash.rs`, guide "When the app crashes")
+  run/app-crashes/          the app's own crash reports (written by the app, not helmd;
+                            `blood/crash_log.blood`, guide "When the app crashes")
   dispatch/                   working directory of Orchestrator (`bridge/` in a home from before the rename)
   dispatch/sessions/          session dir of Orchestrator (`pi --session-dir`)
   agents/<slug>/
@@ -263,7 +263,7 @@ wins.
    there (`@board !steer stop that`); RPC hosts can use either order. *Mentions:* typing `@` at
    the start of a word anywhere in a message opens a list of agents in Orchestrator's editor (an autocomplete
    provider stacked on Pi's, `src/extension/dispatch/mentions.ts`) and in the app's composer
-   (rune-kit's `PopupList`, `app/src/mention.rs`), filtered as you type and inserting
+   (`blood/mention.blood`), filtered as you type and inserting
    `@<alias or id> `; when the router would not resolve what was typed, the last row says that
    sending creates the agent (or that the name is archived). Both lists accept everything
    `matchAgents` accepts, so the agent a send would reach is always listed. *Decided:* Pi's
@@ -375,7 +375,7 @@ above). Now helmd tracks such a message as an **open question**
 - **Orchestrator.** A `agent.reply` with `question.status: "answered"` shows like a reply to the
   user (`HelmReplyDetails.question`; the plain text says what it answers). Other report turns
   stay hidden as before.
-- **The app** (`app/src/feed.rs`) keeps a talk whose reply opened a question as a card marked
+- **The app** (`blood/feed.blood`) keeps a talk whose reply opened a question as a card marked
   "waiting on thread", with a pending line (spinner while a thread or the agent runs, the
   threads, the time since asking). The answer joins the same card (`question.messageId` stands
   in for `inReplyTo`), the card moves to the bottom of the feed (its latest activity) and reads
@@ -388,7 +388,7 @@ find the reply to a message it sent without a new tool: the host appends a final
 `[helm:message-id <id>]` (`src/protocol/message-id.ts`) to the text it hands Orchestrator (it survives
 slash commands such as `/to`), Orchestrator splits it off before routing and uses the id as the routed
 item's and the delivery's `messageId`, so the agent's reply carries it in `inReplyTo` (or
-`question.messageId` for a deferred answer). The app's UI questions use it (`app/src/markup/ask.rs`):
+`question.messageId` for a deferred answer). The app's UI questions use it (`blood/markup/ask.blood`):
 a question asked at a pin is answered in a card at that pin.
 
 **UI questions.** A user message to an agent whose text is a pure UI question from the app (a
@@ -612,7 +612,7 @@ thinking restarts the agent's process before its next run; thread models apply t
 afterwards. The agent cannot change its own settings (`agent.update` is USER only) and is
 told to point the user to `/agent set`.
 
-*Avatar:* the app draws each agent as a 16×16 pixel character (`app/src/avatar/`) from its name
+*Avatar:* the app draws each agent as a 16×16 pixel character (`blood/avatar/`) from its name
 and `AgentDigest.avatar`: helmd reads `agents/<id>/avatar.json` (seed 0 when missing) and fills
 missing `traits` (hat, chest item, hue) from the name and purpose by a keyword map
 (`src/store/avatar.ts`). `agent.avatar.set { agentId, avatar }` (USER only) writes the file and
@@ -1040,19 +1040,6 @@ gc`) frees only blocks no one else holds and never touches the source. Tracked f
 of its checkout, and helmd then runs `git-twig new` when it is on PATH, falling back to git when
 twig fails before creating anything.
 
-*The Cargo seed stays warm.* The main checkout's `app/target` is what every Helm worktree gets,
-but live reload builds only the release app there, so its debug and clippy units fell behind
-`app/Cargo.lock` (Dec 2026: debug last built 11 days and one dependency bump earlier, 28k entries
-of which 23k were stale): each new worktree compiled the new dependencies itself, and seeding took
-5–7 s. helmd's live reload therefore runs `mise run app:seed` (`scripts/app-seed.sh`) in the main
-checkout, in the background, at start and after every change to `app/`: when the Cargo.lock and
-toolchain differ from the stamp in the target (`.helm-seed-warm`) it runs `cargo-prune.ts`, which
-builds what every profile needs and deletes stale units (about 2 min at nice 5, behind the check
-gate); otherwise it is a no-op. Only the helmd Helm.app connects to does it, on macOS, one run at
-a time. Helm's own crates still compile once per worktree: they bake `CARGO_MANIFEST_DIR` into
-the binary (fixtures, `bin/helm`), and `app/build.rs` reruns per checkout (`HELM_APP_CHECKOUT`)
-so a worktree never runs main's binary; reusing them would test the wrong checkout.
-
 *WP9, cleaning up:* `worktree.list { agentId?, includeRemoved? }` describes each thread's
 git worktree (`ThreadWorktree`: exists, branch exists, dirty, merged into `baseBranch`, removable,
 and a note naming the first changed paths), and `worktree.remove { threadId, deleteMergedBranch?
@@ -1253,7 +1240,7 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
   Comments on an image carry `image: { width, height, point?, region?, crop? }`: point and region
   in the image's own pixels from the top-left, `width`×`height` its size, `crop` the region (or the
   surroundings of the point, ringed) as an image; Send writes "On v2, point (412, 96) of 1280×800
-  (crop attached):" and attaches the crops. The app (`app/src/picture.rs`) makes them: a click on
+  (crop attached):" and attaches the crops. The app (`blood/picture.blood`) makes them: a click on
   the image drops a pin, a drag draws a region; the explicit Enlarge button opens the lightbox.
   `transcript: { segment, last?, quote, edit? }` marks a comment on transcript text (segment
   indexes into the version's transcript, `quote` must be in the text of segments `segment..last`);
@@ -1262,7 +1249,7 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
   changed: Send asks the agent to change the narration or caption to the new words, re-render and
   publish a new version ("Transcript edit on v1: change the voiceover from 0:08.2 to 0:11.0
   (scene prompt, Film.ts:383, segment 3) from "…" to "…".").  The
-  CLI shows them with `helm artifact list|show`. The app (`app/src/video.rs`) plays the mp4 with
+  CLI shows them with `helm artifact list|show`. The app (`blood/video.blood`) plays the mp4 with
   AVFoundation in the panel and full screen (space, frame step, scrub, time/frame/scene
   readout): a click on the frame makes a point comment, a dragged box a region, a ⇧-drag on the
   timeline a range; each new one sends the exact frame (decoded from the mp4, mark drawn on) as
@@ -1272,7 +1259,7 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
   after a 90 ms rest, cached). The speed button next to Play cycles 1× 1.25× 1.5× 2× 0.75× (`<` `>`
   climb a ladder), kept for the session; the frame number is time × the manifest's fps (not the
   player's `minFrameDuration`, a timescale tick); older comments' numbers are recomputed from `t`.
-  With a transcript (`app/src/video/transcript.rs`) a "Transcript ·
+  With a transcript (`blood/video.blood`) a "Transcript ·
   Comments" pane lists its lines by scene with their times: beside the expanded video from 860 pt
   wide (`SIDE_MIN_W`), under the player otherwise (capped at 340 pt so the player stays in view).
   A press on a line seeks to it; while playing the line on screen is highlighted and kept in view
@@ -1329,7 +1316,7 @@ VideoSegment      { start, end (seconds, film time), text, kind?: "voiceover" | 
   gallery's files before storing them (`src/daemon/image-check.ts`): whole, a variant the app
   decodes, at most 65,535 px a side and 256 Mpx; else `InvalidParams` says what is wrong. PNG is
   checked to the last row; JPEG, GIF and WebP by structure. The app scales an image over 8192 px a
-  side down to show it (`app/src/image_load.rs`); the stored file and comments keep its own pixels.
+  side down to show it (`blood/image_load.blood`); the stored file and comments keep its own pixels.
 
 ### Storage
 
@@ -1375,11 +1362,11 @@ Only helmd writes there, like the rest of Helm state.
   `linkBase` and use the publishing thread's cwd the same way. `root` is the thread's worktree (or
   cwd) when the base is inside it: only plain relative paths resolve (no scheme, no absolute or
   `~` path), never outside `root` (`..` or a symlink), and the target must exist (NotFound
-  otherwise). The user's views only. The app opens the result (`app/src/doc_links.rs`): HTML in
+  otherwise). The user's views only. The app opens the result (`blood/doc_links.blood`): HTML in
   the browser as a `file://` URL, a folder in Finder, Markdown, text and images with their
   default app, anything else revealed; a failure is a note above the document. Chat and feed
   Markdown have no base, so their relative links stay inert.
-- Images in a markdown artifact (`app/src/doc_images.rs`): `![alt](helm://artifact/<agentId>/<id>)`
+- Images in a markdown artifact (`blood/doc_images.blood`): `![alt](helm://artifact/<agentId>/<id>)`
   (`?v=<n>` pins a version) embeds an image or SVG artifact through `artifact.get`, and a relative
   path to an image file embeds it through `artifact.resolveLink`; the app decodes the file at the
   path helmd returns, fits it to the column and opens it in the lightbox on a click. Any other
@@ -1417,14 +1404,14 @@ No scanning of worktrees: a thread's output files are the ones Helm saw it make.
   note says "Saved to ~/Downloads/… · Reveal" and, for a document whose images loaded, offers
   "Save with images" (the same source with those images as `data:` URIs). A panel showing the latest version
   follows `artifact.published`. Body by kind:
-  - `markdown`: rune-kit Markdown, with native mermaid diagrams (rune-kit's `mermaid` feature)
+  - `markdown`: Markdown, with native mermaid diagrams
     and links that open artifacts or the browser;
   - `mermaid`: the source drawn by the same native renderer (a fenced block);
-  - `svg`: rasterized in-app by Rune's resvg path, which resolves nothing outside the SVG's own
+  - `svg`: rasterized in-app, which resolves nothing outside the SVG's own
     bytes (no files, no network, raster-only `data:` images; size and node budgets). No scripts:
     resvg does not run any;
-  - `image`: decoded in-app (Rune's image cache), fit to the panel;
-  - `html`: **not rendered in-app** (Rune has no web view) and its source is never shown. A
+  - `image`: decoded in-app, fit to the panel;
+  - `html`: **not rendered in-app** (the app has no web view) and its source is never shown. A
     click on an HTML artifact (a message link, a card, a needs-you link icon, an output entry)
     opens the page in the browser (`open <path>` on the version file); the panel keeps an HTML
     version only when it follows a new latest version, showing its preview. Cards show the
@@ -1471,7 +1458,7 @@ user's pick wins).
   (232 pt), so its card shows a preview with **Read answer**, which moves the card into the
   document's text column, after the block its passage is in (at the top for a question on the whole
   document); **Close** puts it back. The card is one more part of the cut document, like a
-  decision's card (`app/src/annotate/answer.rs`, `blood/annotate/answer.blood`).
+  decision's card (`blood/annotate/answer.blood`).
   A new version takes the place of the one shown in one step, and the line being read stays where
   it is. An open answer stays open by its passage ("Question asked on v2"), and Close then puts it
   under "Earlier", which is as wide as the document and its margin and so shows answers whole. A
@@ -1575,7 +1562,7 @@ options:
   adds a fresh item. `artifact.reopenDecisions { agentId, id }` undoes it on the same version
   (item back, the publisher told). Both publish `artifact.plan { agentId, artifactId,
   cancelled?, open }`.
-- **In the app** (`app/src/decide.rs`). The panel cuts the document at the blocks' byte ranges:
+- **In the app** (`blood/decide.blood`). The panel cuts the document at the blocks' byte ranges:
   the text between them draws as markdown (each part keyed `s<n>`, so a selection maps back to
   source bytes and comments anchor as before; find searches the text with the blocks blanked
   out), each block as a card: the question, radio rows (`choose`) or checkboxes (`multi`) with
@@ -1639,7 +1626,7 @@ comments made on another version are listed on the overview, labelled with their
 
 ### Schema
 
-`src/protocol/review.ts` (Effect Schema; Rust types generated). Stored by helmd only, in
+`src/protocol/review.ts` (Effect Schema; the app's types generated). Stored by helmd only, in
 `drive/reviews/<threadId>/<headSha>/guide.json`; the diff is never stored, only hunk ids.
 
 ```
@@ -1960,7 +1947,7 @@ When the host loses its connection, Helm waits for it instead of failing every c
   changes (the failed check reschedules the next one per the backoff). The result is
   `{ network: NetworkStatus, resumed: threadIds }`. The app shows "Offline: checking the
   network…" with a spinner while the call runs, and "Checked: still offline" (the error on hover)
-  under the offline line for the rest of that offline spell (`app/src/network.rs`).
+  under the offline line for the rest of that offline spell (`blood/network.blood`).
 - **Threads** (supervisor): when an agent's or thread run ends with a network error, the thread
   does not go to `error`. It goes `interrupted` with `waitingForNetwork` (when) and `networkError`
   (the line). The state event carries `networkWait: "waiting"`. The first item in the inbox becomes
@@ -2137,7 +2124,7 @@ comes as one `[helm]` message.
   and tells the thread to go on without it; the thread's own `background_stop` is silent. The normal
   Stop (`thread.stop`) leaves commands running; their results wait for the thread's next turn.
   Archive and delete end them before the worktree goes, without a message.
-- **In the app** (`app/src/waiting.rs`, `blood/waiting.blood`): an idle thread with a command on *waits*. Its row in
+- **In the app** (`blood/waiting.blood`): an idle thread with a command on *waits*. Its row in
   the running box, the open thread, the talk card and, with nothing of the agent running, the agent's sidebar row say
   "Waiting on <waitingOn>" with the time the command has run and a still ring; no spinner, no warning colour. Stop
   waiting is in the running box (for one command) and on each command's card in the open thread, which also shows the
@@ -2291,7 +2278,7 @@ they are shown, without taking over the screen: nothing opens unless the user op
   the agent pane; a click opens the answer panel (a sheet): the item, its options as choices
   with descriptions, a note field (absent for pick-one items), Send answer, and Go to the agent
   or Open the linked thread (agent pane plus inspector). It calls `needsYou.answer` directly.
-  In the Orchestrator feed (the default view, `app/src/feed.rs`, docs/proposals/dispatch-feed.md) the
+  In the Orchestrator feed (the default view, `blood/feed.blood`, docs/proposals/dispatch-feed.md) the
   strip is the pinned section: options are buttons that answer in one click (no sheet; *Other…*
   opens it), and proposed commands not run yet show their command with Run, Open in terminal,
   Copy and Decline (a running one is in the command dock, "Proposed commands"). The toolbar's *Transcript* button switches back to the chat view.
@@ -2348,7 +2335,7 @@ Nothing runs without that click.
   the proposer ``[helm] The user declined your proposed command `…`; it did not run.``, plus the
   user's words. While a run is under way the app offers *Stop waiting* (the same call). The
   proposer then hears the result is unknown.
-- **App.** A command item renders as a command card (`app/src/command.rs`, self-contained so it
+- **App.** A command item renders as a command card (`blood/command.blood`, self-contained so it
   can become a feed item): title, why, the command in a code block, `in <dir> · from <proposer> ·
   <age>`, the cwd note, then a *Share the output's last lines* checkbox (only when the proposal
   shares), **Run** (inline, below), **Open in terminal**, **Copy** and **Decline** while open,
@@ -2372,27 +2359,22 @@ terminal* beside it keeps the external path above. Design and decisions:
   the app writes the command's pid right after the spawn, and helmd ends a run as `lost` when that
   process is gone for `PID_GONE_MS` (5 s) with no `exit` (the app crashed). A missing `pid` (an
   external run, an older app) changes nothing.
-- **Process (`app/src/pty.rs`).** `portable-pty` spawns the interpreter on the script file
-  (`run::write_body`), in the cwd, with the user's login-shell environment (read once at launch,
-  as the app does for helmd) and `TERM=xterm-256color`. A reader thread appends the PTY's bytes to
-  `output.log` (only when shared; with `shareOutput: false` the file is never created) and hands
-  them to the UI; a waiter thread writes `exit` atomically after the last output is drained.
+- **Process (`blood/host.blood`).** Each run has a small host program of its own, `helm-pty-host`, so
+  the command survives the app quitting or relaunching. It starts the interpreter on the script file
+  in a PTY, in the cwd, with the user's login-shell environment (`blood/login_env.blood`) and
+  `TERM=xterm-256color`, appends the PTY's bytes to `output.log` (only when shared; with
+  `shareOutput: false` the file is never created), hands them to every app attached to its socket
+  (`blood/remote.blood`), and writes `exit` atomically after the last output is drained.
   Killed by a signal, the status is 128 + the signal. **Stop** sends SIGINT to the process group,
   then SIGTERM after 2 s and SIGKILL after 4 s while it still runs. Keystrokes go straight to the
   PTY and are never logged or stored.
-- **Screen (`app/crates/helm-vt`, `app/src/terminal_view.rs`).** `helm-vt` is a safe wrapper over
-  libghostty-vt 1.0.2 (Ghostty's terminal emulation, C API): the prebuilt macOS XCFramework that
-  `mise run app:vt` fetches into `~/.cache/helm/ghostty-vt-1.0.2` (`GHOSTTY_VT_DIR`; SHA-256
-  pinned; `GHOSTTY_VT_ZIP` for an offline copy), linked statically, bindings committed (no Zig, no
-  bindgen). Output wakes the UI thread once per batch (`Feed`); each update copies the screen and
-  rebuilds only changed rows as Rune `GridRow`s (ASCII as one styled line, wide or non-ASCII cells
-  pinned to their columns, backgrounds and the cursor as fills), drawn with Rune's `grid`. The
-  card's width sets the columns (`on_layout`); 12 rows, 30 on the alternate screen; the wheel
-  scrolls the scrollback. Keys: text as UTF-8, named keys and Ctrl chords through libghostty's
-  encoder (cursor-key and keypad modes), ⌘V as a (bracketed when asked) paste; other ⌘ chords
-  stay the app's. Once Run is clicked the item is **no longer a needs-you** (`needs::listed`): it
+- **Screen (`blood/terminal.blood`).** Blood's `ui.terminal` keeps the screen, the scrollback, the
+  selection and the links; `blood/view/terminal.blood` draws it. The card's width sets the columns;
+  12 rows, 30 on the alternate screen; the wheel scrolls the scrollback. Keys go to the program as
+  it asked for them, ⌘V pastes (bracketed when asked), ⌘C copies the selection; other ⌘ chords
+  stay the app's. Once Run is clicked the item is **no longer a needs-you** (`helm.needs.listed`): it
   leaves the Needs-you strip and every needs-you count (strip, sidebar badges) and moves to the
-  **command dock** (`app/src/dock.rs`), pinned above the composer under the running threads (and in
+  **command dock** (`blood/dock.blood`), pinned above the composer under the running threads (and in
   the agent's own pane): `$ <title> · <agent> · running 4m`, the last line it printed, **Show /
   Hide** (the live terminal under the row, at most 260 pt tall, scrolling inside; remembered per
   run) and **Stop**. Run shows the terminal and focuses it there, so prompts can be answered at
@@ -2406,18 +2388,14 @@ terminal* beside it keeps the external path above. Design and decisions:
 - **After the run.** helmd cleans the tail as for external runs (last `COMMAND_TAIL_LINES` = 40
   lines, at most `COMMAND_TAIL_CHARS` = 3000 characters, escape codes and carriage returns
   removed) and resolves the item. The dock row stays while the process runs; once it exits the row
-  shows the exit for a beat (`terminal_view::LEAVE_AFTER`) and leaves, and the feed's ran-command
+  shows the exit for a beat (`helm.command.LEAVE_AFTER`) and leaves, and the feed's ran-command
   card keeps the outcome (`✓` or `✗ exit N`). The terminal keeps a copy of the item, so a row whose
   item helmd resolved stays for its beat. After a relaunch the dock lists what helmd says still
   runs (re-attached through the PTY host); helmd marks a dead run lost, so no stale "running" stays.
-- **Quitting.** ⌘Q (the app's own Quit item) asks first while a command runs ("Keep running" /
-  "Quit"); quitting hangs the runs up (SIGHUP, exit 129). Rune's `on_quit` cannot veto a quit, so a
-  quit from elsewhere (the Dock) hangs them up without asking.
+- **Quitting** the app leaves the command running under its host; the next start attaches again.
 - **Elsewhere.** The TUI Orchestrator and the browser extension cannot run commands (as before); the
   app is the only runner.
-- **Tests.** `cargo test --workspace` in `app/`: `helm-vt` (screen, styles, wide cells, alternate
-  screen, key modes, bracketed paste, replies, reflow), `pty::` (real PTYs: output and exit, Stop's
-  ladder, hang-up, hidden typing, unshared output never written, resize), `terminal_view::`.
+- **Tests.** `blood/host_tests.blood` (real PTYs), `terminal_tests.blood` and `command_tests.blood`.
   `test/supervisor/commands.test.ts`: inline notes, lost runs by pid. `test/live/inline-run.live.ts`
   (no model calls): a real helmd and the built app clicking Run, typing a password and checking
   the agent's note. Sample scenes `inline-running`, `inline-password`, `inline-fullscreen`,
@@ -2552,7 +2530,7 @@ nothing for it.
   for the user's clients and agents; an agent may only use its own (an omitted `agentId`
   means its own), threads are refused. `work.changed { agentId, updatedAt, entries }` is
   published when a summary lands.
-- **Views.** The app's agent pane (`app/src/recent.rs`) shows "Recent work" under the
+- **Views.** The app's agent pane (`blood/recent.blood`) shows "Recent work" under the
   headline: the recap paragraph and "as of <day>" (with "updating…" or the last error); it reads
   only `recap` and asks `work.recent` without context. Before the first recap it shows a one-line
   note while one is written, else nothing. `helm agent recent <agent> [--context] [--update]
@@ -2904,12 +2882,12 @@ and the extension. Error codes are in `src/protocol/errors.ts` (`NotImplemented`
 
 ## The Helm app (WP10)
 
-A native desktop window for Helm, written in Rust with [Rune](https://github.com/anomalyco/rune)
-(`app/`). It replaces the terminal Orchestrator as the place you talk to Helm. The terminal Orchestrator
+A native desktop window for Helm, written in [Blood](https://github.com/anomalyco/blood)
+(`blood/`; `blood/AGENTS.md` has its rules). It replaces the terminal Orchestrator as the place you talk to Helm. The terminal Orchestrator
 (`helm`) still works; the two take turns on the same Orchestrator session.
 
 ```text
- Helm app (Rust, Rune)            one window: agents · Orchestrator chat · digest · threads
+ Helm app (Blood)                 one window: agents · Orchestrator chat · digest · threads
   │ JSON-RPC, role cli            dispatch.* (chat) + status/agent/thread/digest/events (state)
 ┌─▼──────────────────────────── helmd ────────────────────────────────┐
 │ Orchestrator host (src/daemon/dispatch-host/)                           │
@@ -2919,15 +2897,11 @@ A native desktop window for Helm, written in Rust with [Rune](https://github.com
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-**The window's code (`app/src/view/`).** `mod.rs` is the root layout (toolbar, split view, sheets, the
-icon scene). `fit.rs` shares the window's width: the main
-pane keeps at least 480 pt, a detail pane beside it (thread, artifact, review) gives way down to
-360 pt, and with less room it takes the main pane's place until it closes. `sidebar.rs`, `agent.rs` (the agent pane), `inspector.rs` and `dialogs.rs` draw one
-region each; `text.rs` holds the one-line and money helpers. The Orchestrator pane is `dispatch/`:
-`mod.rs` (the pane), `running.rs` (activity strip), `needs_strip.rs` (pinned needs-you and its
-sheet), `transcript.rs` (feed items), `needs_card.rs` (needs-you cards, answer markers),
-`notices.rs` (notices, live stream) and `composer.rs` (input, chips, @mention popup). The Orchestrator
-feed's own grouping lives in `feed.rs`.
+**The window's code.** `blood/app.blood` holds the whole state and what every event does to it, without
+I/O; `desk.blood` carries out what that asks for; `view/` only draws, and `view/window.blood` lays the
+panes out. `fit.blood` shares the window's width: the main pane keeps at least 480 pt, a detail pane
+beside it (thread, artifact, review) gives way down to 360 pt, and with less room it takes the main
+pane's place until it closes. The Orchestrator feed's own grouping lives in `feed.blood`.
 
 **Routing lives in helmd.** The app is a thin client: it sends what you type with `dispatch.send`
 and never decides where a message goes. helmd's *Orchestrator host* runs Orchestrator itself as one more
@@ -2977,10 +2951,9 @@ started or ended), `notice` (`ui.notify`: the output of `/agent list`, `/helm-do
 A dialog waits for the first `dispatch.respond` from any subscriber, and is cancelled when no client
 is subscribed or nobody answers within 10 minutes.
 
-**The app** (`app/`, Cargo workspace, crate `helm-app`): a socket client (`HELM_SOCKET`, else
-`$HELM_HOME/run/helm.sock`; `hello` as `cli` with client name `helm-app`; a reader thread hands
-responses and notifications to the UI with `AppHandle::update`), and a Rune window built from
-rune-kit's shell with the OpenCode theme:
+**The app** (`blood/`, executable `helm-app`): a socket client (`HELM_SOCKET`, else
+`$HELM_HOME/run/helm.sock`; `hello` as `cli` with client name `helm-app`; `client.blood` hands
+responses and notifications to the window through `mailbox.blood`), and one window:
 
 - **Sidebar:** Orchestrator (with `⚑ N` while N needs-you items wait), then each agent with its
   state, headline, and count of unanswered needs-you items;
@@ -2988,25 +2961,25 @@ rune-kit's shell with the OpenCode theme:
   (hover fill, pointer, tooltip) that opens the Costs view.
 - **Orchestrator pane:** the transcript (user messages, the Orchestrator model's answers as Markdown, routing
   lines, agent replies as Markdown cards, needs-you cards with each item's state now from
-  `status` plus `needsYou.history` and each `digest.changed`'s `resolved` (`app/src/needs.rs`
+  `status` plus `needsYou.history` and each `digest.changed`'s `resolved` (`blood/needs.blood`
   `card`), answer markers, notices), the needs-you strip and the answer panel (see "Answering
   needs-you items"), the live stream of the
   Orchestrator model's turn, and a composer (Return sends, Shift-Return adds a line, Stop aborts).
   Images pasted (⌘V: a screenshot, or image files copied in Finder) or dropped on the composer
   wait above the field as thumbnails with a remove button and go with the message
-  (`dispatch.send { images }`, `app/src/attach.rs`); images in the transcript (routed messages,
+  (`dispatch.send { images }`, `blood/attach.blood`); images in the transcript (routed messages,
   messages the Orchestrator model read) are thumbnails read from `$HELM_HOME/attachments/`, and a click
   opens one larger.
 - **Agent pane:** the agent's digest (headline, then "Recent work", see Recent work, then
   needs you, in progress, done), its threads with state, model and cost, and a thread's transcript (`thread.read`). Typing there sends
   `/to <agent> …` through Orchestrator, so routing log and replies work as in the chat.
-- **Settings** (⌘, or the sidebar footer, `app/src/settings.rs`): the classifier credentials
-  through `settings.get`/`settings.setCredentials`, secret fields masked (Rune's secure
-  `TextEdit`, cleared after saving), each candidate's credential status, and Test, which sends
+- **Settings** (⌘, or the sidebar footer, `blood/settings.blood`): the classifier credentials
+  through `settings.get`/`settings.setCredentials`, secret fields masked (cleared
+  after saving), each candidate's credential status, and Test, which sends
   `/helm-doctor --live` through `dispatch.send` and shows the doctor notice it answers with.
-- **Costs** (`app/src/costs.rs`): `usage.summary` for a range picked with a segmented control
+- **Costs** (`blood/costs.blood`): `usage.summary` for a range picked with a segmented control
   (today, 7 days, 30 days, all time): the total with token counts and the cache-read share, a bar
-  per day or hour (tooltip per bar), by-role and by-model share bars, and rune-kit tables of the
+  per day or hour (tooltip per bar), by-role and by-model share bars, and tables of the
   top agents and threads, sorted by cost and sortable by any column; a thread row opens the
   thread panel, an agent row its pane. It reloads on a finished turn while open.
 - **Dialogs** Orchestrator asks are shown as modal sheets; **notices** inline in the chat.
@@ -3017,22 +2990,15 @@ rune-kit's shell with the OpenCode theme:
   overrides). The app draws its scenes with sample data to pictures without a window
   (`mise run app:snap`) so its look is checked without helmd.
 
-**Protocol types are generated.** The app's Rust types for the protocol live in
-`app/src/protocol_gen.rs`, generated from the Effect Schemas (through the JSON Schema,
-`docs/protocol.schema.json`) by `mise run protocol:gen` (`scripts/protocol-rust/`). One file,
-`scripts/protocol-rust/types.ts`, lists the entry points the app reads (method results, records);
-every struct they reference is generated too, each with every field of its schema, so a new
-protocol field reaches the app without a Rust edit. The rules: `#[serde(rename_all = "camelCase",
-default)]` on every struct (records from an older or newer helmd parse); a required field is `T`,
-an optional one `Option<T>` except arrays (`Vec`), records (`BTreeMap`) and booleans (`bool`, false
-when absent); string-literal unions are `String`, other unions `serde_json::Value`; numbers are
-`f64` unless `types.ts` names an integer type for the property. Inline object schemas get their
-Rust name in `types.ts`, as do the few fields where the rules do not fit the app (for example
-`Option<bool>` where absence means true). `app/src/protocol.rs` re-exports the generated types and
-holds what stays hand-written: the app's helper `impl`s on them, the event unions (`HelmEvent`,
-read as one loose struct, and the `DispatchEvent` tagged enum), and the `details` shapes of Helm
-items in the Orchestrator thread, which are not protocol schemas. `test/protocol/schema.test.ts`
-fails when `protocol_gen.rs` is stale.
+**Protocol types are generated.** The app's types for the protocol live in
+`blood/protocol/gen.blood`, generated from the Effect Schemas (through the JSON Schema,
+`docs/protocol.schema.json`) by `mise run protocol:gen` (`scripts/protocol-blood/`). One file,
+`scripts/protocol-blood/types.ts`, lists the entry points the app reads (method results, records) and
+has the rules; every struct they reference is generated too, each with every field of its schema, so a
+new protocol field reaches the app without an edit there. Every field has a default, so records from an
+older or newer helmd parse. `blood/protocol/protocol.blood` holds what stays hand-written: the app's
+helpers on those types, the event unions, and the `details` shapes of Helm items in the Orchestrator
+thread, which are not protocol schemas. `test/protocol/schema.test.ts` fails when `gen.blood` is stale.
 
 To add a protocol field: add it to the schema in `src/protocol/`, run `mise run protocol:gen`,
 commit the three files. Use it from the app if it needs it.
@@ -3040,7 +3006,7 @@ commit the three files. Use it from the app if it needs it.
 ### Comments on selected text
 
 Text selected in the Orchestrator feed or transcript, an agent's pane (headline, recent work) or an
-open thread shows a "Comment" button at the end of the selection (⌥⌘M; `app/src/quote.rs`). Its note
+open thread shows a "Comment" button at the end of the selection (⌥⌘M; `blood/quote.blood`). Its note
 box sends nothing: Add puts the passage as a markdown quote, with the comment under it, into the
 composer, where it can be edited and more comments added.
 
@@ -3387,7 +3353,7 @@ a child killed from outside).
   including `.ts` import specifiers and `import.meta.url`, without a build.
 - mise pins the tools and defines the tasks; `mise run check` runs typecheck, lint, tests, and
   the format check; `mise run check:all` runs it and the app's `app:check` in parallel, the
-  latter only when `app/`, `src/protocol` or the generated schema changed against main.
+  latter only when `blood/` or the generated schema changed against main.
 - Tool parameter schemas use TypeBox, as Pi does.
 - Few dependencies. `@earendil-works/pi-coding-agent` (peer + dev dependency) for the
   extension API and Pi's RPC types; helmd, the store, the client, and the CLI use only Node

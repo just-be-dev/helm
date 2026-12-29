@@ -6,10 +6,10 @@
 ///
 /// "Test" sends `/helm-doctor --live` to Orchestrator the app hosts and shows its answer.
 ///
-/// Ported from `app/src/settings.rs`. `view/settings.blood` draws it: in order the page has Projects, Updates,
-/// Appearance, Sound, MCP servers, the archived agents, Profiles (`helm.profiles`), Notifications,
-/// the thread models' defaults (`helm.thread_models`), Helper models (`helm.settings_models`), and the
-/// classifier's credentials with the news and the candidates above the two groups.
+/// `view/settings.blood` draws it: in order the page has Projects, Updates, Appearance, Sound, MCP servers, the
+/// archived agents, Profiles (`helm.profiles`), Notifications, the thread models' defaults (`helm.thread_models`),
+/// Helper models (`helm.settings_models`), and the classifier's credentials with the news and the candidates above the
+/// two groups.
 namespace helm.settings
 
 /// Credential fields saved together.

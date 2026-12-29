@@ -28,7 +28,6 @@ test/                    unit tests next to a fake Pi child and a fake classifie
 docs/                    DESIGN.md, PLAN.md, user docs (WP6)
 src/daemon/dispatch-host/  helmd hosts Orchestrator as a Pi child for the app (WP10)
 blood/                   the Helm app: desktop client of helmd, in Blood
-app/                     the Rust app it replaced: Linux, and the way back on macOS (WP10)
 ```
 
 ## Packages
@@ -43,7 +42,7 @@ app/                     the Rust app it replaced: Linux, and the way back on ma
 | 6 | README and user docs | 2 to 5 | Sonnet 5.5 |
 | 7 | Integration: merge, end-to-end test against the real `pi`, fixes | 2 to 5 | Opus 5.5 |
 | 8 | Independent review of the merged result (correctness, failure handling, cost guardrails) | 7 | Opus 5.5, fresh context |
-| 10 | The Helm app: helmd Orchestrator host (`src/daemon/dispatch-host/`, `dispatch.*` methods) and a native Rust + Rune client (`app/`) | 9 | Opus 5.5 |
+| 10 | The Helm app: helmd Orchestrator host (`src/daemon/dispatch-host/`, `dispatch.*` methods) and a native client (first in Rust, now `blood/`) | 9 | Opus 5.5 |
 
 WP2 to WP5 run in parallel after WP1 is merged to `main`.
 
@@ -60,4 +59,4 @@ Kept by the orchestrating session.
 - [x] WP7 Integration (merged; open items in INTEGRATION.md)
 - [x] WP8 Review (merged)
 - [x] WP9 Fix pass after the review (merged)
-- [x] WP10 The Helm app (Orchestrator host in helmd, Rune client in `app/`; open items in INTEGRATION.md)
+- [x] WP10 The Helm app (Orchestrator host in helmd, the client in `blood/`; open items in INTEGRATION.md)

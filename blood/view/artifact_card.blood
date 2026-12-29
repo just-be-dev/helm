@@ -1,7 +1,5 @@
 /// What stands for an artifact outside its panel: a card for each one a message links, and the rows of a thread's and an
 /// agent's output files. What they say is `helm.artifacts.say`'s.
-///
-/// Ported from the cards and rows of `app/src/artifacts.rs`.
 namespace helm.view
 
 /// The widest a card gets.

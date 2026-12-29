@@ -1,4 +1,4 @@
-/// Markdown in one line, for banners, headlines and rows (`plain` of `app/src/ui.rs`).
+/// Markdown in one line, for banners, headlines and rows.
 namespace helm
 
 /// Markdown as one line of plain text: the words, without marks, bullets, fences or table rules.

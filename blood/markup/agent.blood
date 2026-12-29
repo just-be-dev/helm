@@ -1,10 +1,8 @@
 /// Who gets the annotations and crash reports: the Helm agent, created first when there is none.
 ///
-/// The Helm agent is an active agent whose id or alias is `helm`, else one whose project
-/// directory is a Helm checkout (a git remote on github.com/just-be-dev/helm). A user without one
-/// gets one through `agent.create`, named "Helm", in their local Helm checkout when the app can
-/// find it; otherwise it has no project directory and clones Helm itself.
-/// Ported from `app/src/markup/agent.rs` and `App::with_helm_agent` in `app/src/markup.rs`.
+/// The Helm agent is an active agent whose id or alias is `helm`, else one whose project directory is a Helm checkout
+/// (a git remote on github.com/just-be-dev/helm). A user without one gets one through `agent.create`, named "Helm", in
+/// their local Helm checkout when the app can find it; otherwise it has no project directory and clones Helm itself.
 namespace helm.markup.agent
 
 /// Where Helm's source lives.

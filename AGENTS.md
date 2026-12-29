@@ -7,13 +7,12 @@ an area (module owners, how helmd plugins, scoping and extension modules plug to
 ## Commands (all through mise; `mise install` once)
 
 - `mise run check:all`: the one command before every commit (typecheck, lint, unit tests, format
-  check, browser check; the app checks only when `app/`, `src/protocol`, the schema or `mise.toml`
+  check, browser check; the app checks only when `blood/` or the schema
   changed). `mise run check` is the TypeScript half.
 - `mise run test` (unit tests, no paid calls), `mise run format` (Biome), `mise run protocol:gen`
-  (after a protocol schema change), `mise run blood:check` (the app in `blood/`, which
-  `app:install` installs), `mise run app:snap` (pictures of its
-  scenes), `mise run app:check` (the Rust app in `app/`: Linux, and the way back).
-- Cargo only through `mise run app:*` or `bash scripts/cargo.sh cargo …`, never a bare `cargo`.
+  (after a protocol schema change), `mise run app:check` (the app, in `blood/`), `mise run app:snap` (pictures of its
+  scenes).
+- Cargo (only `sidecar/` is Rust) through `mise run sidecar:*`, never a bare `cargo`.
 
 ## Code
 
@@ -25,7 +24,7 @@ an area (module owners, how helmd plugins, scoping and extension modules plug to
   `src/extension/**`. Any other new dependency needs a reason in the commit message.
 - Protocol shapes are Effect Schemas with derived types; decode only at boundaries; add optional
   fields only (a breaking change bumps `PROTOCOL_VERSION`); then `mise run protocol:gen`, never
-  hand-edit `app/src/protocol_gen.rs`. Keep protocol imports acyclic.
+  hand-edit `blood/protocol/gen.blood`. Keep protocol imports acyclic.
 - Only helmd writes Helm state, through `writeFileAtomic`/`writeJsonAtomic`. Method results are
   objects; errors are `HelmError` with an `ErrorCode`. `as unknown as T` needs a `// SAFETY:` comment.
 - Stay inside your area's paths (`docs/conventions.md` "Module boundaries"); say so in your report

@@ -1,7 +1,5 @@
-/// Reading markdown source line by line: what is in a fenced block, what in a code span. For the
-/// passes that rewrite a source before it is drawn (`helm.commits`, `helm.review.prose`) or cut
-/// blocks out of it (`helm.review.callstack`).
-/// Ported from `app/src/commits.rs`, `review/callstack.rs` and `review/prose.rs`, which each had it.
+/// Reading markdown source line by line: what is in a fenced block, what in a code span. For the passes that rewrite a
+/// source before it is drawn (`helm.commits`, `helm.review.prose`) or cut blocks out of it (`helm.review.callstack`).
 namespace helm.markdown
 
 /// A byte range of a text.

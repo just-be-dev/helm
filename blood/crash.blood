@@ -1,6 +1,6 @@
 /// Crash reports: what a crash leaves behind, and offering it to the Helm agent on the next launch.
 ///
-/// **A crash file** (`$HELM_HOME/run/blood-app/crashes/<time>-<pid>.json`, [CrashFile]) has the message and
+/// **A crash file** (`$HELM_HOME/run/app-crashes/<time>-<pid>.json`, [CrashFile]) has the message and
 /// location, a backtrace, the app's commit, the view and window size, and the last
 /// [TRAIL_LEN] UI actions ([Trail]): what the user did, and each change of view.
 ///
@@ -12,10 +12,7 @@
 /// is offered again. "Always send" leaves `always-send` in the crashes directory: later crashes go
 /// on their own once helmd is connected. One click is the default because a crash file holds UI
 /// text (labels of what was clicked) and the user may not want an agent spending on every crash.
-///
-/// Ported from `app/src/crash.rs`. The trail has what the user did as the app's messages, where the Rust app has presses. That
-/// app writes the file from a panic hook; `helm.crash_log` says how this one leaves one. The message names this
-/// app: a trap of the Blood one, to fix in `blood/`.
+/// The trail has what the user did as the app's messages. `helm.crash_log` says how a trap leaves a file.
 namespace helm.crash
 
 /// UI actions kept for the crash file.
@@ -170,7 +167,7 @@ pub fn message(crashes: Vec<Report>) -> str {
 // ------------------------------------------------------------------ in the app
 
 pub struct Crashes {
-    /// `$HELM_HOME/run/blood-app/crashes`.
+    /// `$HELM_HOME/run/app-crashes`.
     pub dir: str = ""
     /// Not yet sent or dismissed, newest first.
     pub pending: Vec<Report> = []

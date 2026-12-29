@@ -6,8 +6,8 @@
 /// a thread). helmd tells the agent about each. Planning, editing and reordering go through the
 /// agent in chat.
 ///
-/// Ported from `app/src/tasks.rs`: the state, the grouping, and what each row, form and the sheet
-/// say and offer. `view/agent.blood` draws the section, `view/sheets.blood` the sheet and the forms.
+/// The state, the grouping, and what each row, form and the sheet say and offer. `view/agent.blood` draws the section,
+/// `view/sheets.blood` the sheet and the forms.
 namespace helm.tasks
 
 /// Phases that wait for the user to look.

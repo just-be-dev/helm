@@ -1,4 +1,3 @@
-/// Ported from the tray's tests of `app/src/feed.rs`.
 namespace helm.tray_tests
 
 /// An app whose Board has these needs-you items (`|` for `"`), at 2026-11-24T18:00Z.

@@ -2,8 +2,6 @@
 /// files and sections are reviewed for every row it draws; walking the skeleton and the marks each
 /// time is quadratic, which a branch of thousands of hunks cannot afford per frame. Whoever holds the
 /// review keeps its index and makes it again when the skeleton, the guide or the marks changed.
-///
-/// Ported from `app/src/review/index.rs`, which guessed from list addresses when to make it again.
 namespace helm.review.index
 
 pub struct Index {

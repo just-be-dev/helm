@@ -21,16 +21,14 @@
 /// puts the drafts back in their fields, focused, **never sent**; the view only when the file is fresh, the drafts
 /// whatever its age. While there is a draft there is a file: the start replaces it, and never leaves a moment without one.
 ///
-/// It is the Rust app's file, in its format, so a draft crosses over when one app replaces the other, either way
-/// (`test/fixtures/app-state` has one of each, read by both apps' tests). What the Rust app left is copied aside first
-/// (`back_up_rust`). Helm Blood.app and `blood:run` keep theirs in `run/blood-app/` (`helm.client.Paths`).
+/// `test/fixtures/app-state` holds the files' format, so a new build reads what the one before it left.
 ///
 /// The watch is on when the app runs from an app bundle; `HELM_APP_RELOAD=1` turns it on elsewhere, `HELM_APP_RELOAD=0`
 /// off. Saving drafts is always on.
 ///
 /// The annotation draft has files of its own (`helm.markup.draft`), and holds a relaunch as the others do (`Busy.markup`).
 ///
-/// Ported from `app/src/reload.rs`. `helm.desk` runs the watch; a file that can't be written is no error for the user.
+/// `helm.desk` runs the watch; a file that can't be written is no error for the user.
 namespace helm.reload
 
 /// How often to look at the executable, in ms like every time here.
@@ -109,7 +107,7 @@ pub fn start_new_build(exe: str, args: Vec<str>) needs { std.sys.Process } fails
     pub artifact: Option<SavedArtifact> = .None
     /// Unix seconds when it was written.
     pub written: i64 = 0
-    /// Which app wrote it: "blood"; the Rust app doesn't say.
+    /// Which app wrote it: "blood"; the one before it, in Rust, doesn't say.
     pub app: str = ""
 }
 
@@ -199,39 +197,6 @@ fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.Io
         fail e.clone()
     }
     std.sys.AtomicFile.commit(move file)?
-}
-
-/// Copies what the Rust app left (`names`, beside each other in one folder) to a folder of its own under
-/// `rust-app-backup/` there, before this app touches it. True when it did. A file this app wrote is not copied.
-pub fn back_up_rust(restore: str, others: [str], now: i64) -> bool needs { std.sys.Fs } {
-    let backups = "${std.path.parent(restore) ?? "."}/rust-app-backup"
-    let text: Option<str> = try std.sys.Fs.read_text(restore)
-    if text is .Some(text) {
-        if (try std.json.decode<Restore>(text)) is .Ok(r) && r.app == BLOOD { return false }
-    } else if std.sys.Fs.exists(backups) ?? false || !others.any({ o => std.sys.Fs.exists(o) ?? false }) {
-        // A Rust app that crashed left no restore file, but may have left an annotation: once is enough for that.
-        return false
-    }
-    let into = "$backups/$now"
-    let files = [o.clone() for o in others]
-    files.push(restore.clone())
-    let made: Option<()> = try copy_state(files, into)
-    made.is_some()
-}
-
-/// Copies each file, and the images beside it, into the folder `into`; one that isn't there is skipped.
-fn copy_state(files: Vec<str>, into: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(std.path.parent(into) ?? ".")?
-    std.sys.Fs.create_dir_mode(into, 0o700)?
-    for path in files {
-        let .Ok(bytes) = try std.sys.Fs.read(path) else { continue }
-        write_private("$into/${std.path.file_name(path) ?? "file"}", bytes)?
-        let images = images_dir(path)
-        let .Ok(there) = try std.sys.Fs.list(images) else { continue }
-        let copy = "$into/${std.path.file_name(images) ?? "images"}"
-        std.sys.Fs.create_dir_mode(copy, 0o700)?
-        for e in there { if (try std.sys.Fs.read("$images/${e.name}")) is .Ok(png) { write_private("$copy/${e.name}", png)? } }
-    }
 }
 
 /// Deletes the restore file and its images.

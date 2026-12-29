@@ -16,8 +16,7 @@
 /// crop of what it points at (the region, or the surroundings of the point with the point ringed), which
 /// helmd attaches to the message.
 ///
-/// Ported from `app/src/picture.rs`: the marks, their pins and the crop. The image, its gesture and the
-/// cards' drawing are still there.
+/// The marks, their pins and the crop.
 namespace helm.picture
 
 /// The smallest box (a fraction of the image's width and height) that is a region; less is a click.

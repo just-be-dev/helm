@@ -10,8 +10,6 @@
 /// git never runs on the window's thread: `Commits.text` links what is known and notes what is not yet,
 /// `helm.work` runs git (`Lookup.run`) and hands the answer to `Commits.learn`, and the token stays plain
 /// until then. Answers are kept for the app's lifetime, per project directory and per sha within it.
-///
-/// Ported from `app/src/commits.rs`.
 namespace helm.commits
 
 /// The GitHub web base (`https://github.com/owner/repo`) of a remote URL in the ssh

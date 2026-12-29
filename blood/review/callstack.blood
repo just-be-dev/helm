@@ -14,9 +14,8 @@
 ///
 /// The markdown is split around the blocks (`split`); the text between them is drawn as before.
 ///
-/// Ported from `app/src/review/callstack.rs`. Drawn by
-/// `view/review/guide.blood`. `split` finds the `mermaid diff`, `services` and `:::gallery` blocks too and
-/// hands on their lines; reading those is `mermaid_diff.rs`, `services.rs` and `review/gallery.rs`.
+/// Drawn by `view/review/guide.blood`. `split` finds the `mermaid diff`, `services` and `:::gallery` blocks too and
+/// hands on their lines; reading those is `helm.mermaid_diff`, `helm.services` and `helm.review.gallery`.
 namespace helm.review.callstack
 
 /// One row: its mark (`+`, `-` or a space), the tree glyphs and call, an optional `# comment`, and

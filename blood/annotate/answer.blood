@@ -8,7 +8,7 @@
 /// An open answer is one more piece of the document (`helm.documents.pieces`), like a decision's card, so find,
 /// highlights and selections map as they do beside those.
 ///
-/// Ported from `app/src/annotate/answer.rs`. Drawn by `view/annotate.blood`.
+/// Drawn by `view/annotate.blood`.
 namespace helm.annotate.answer
 
 /// The most an answer says in the margin, in characters: about ten lines of a card.

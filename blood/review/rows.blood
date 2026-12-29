@@ -1,9 +1,6 @@
 /// Which hunk cards of a section are near the viewport: only those are built, laid out and
 /// highlighted, so a section of hundreds of hunks opens and scrolls like a small one. A card not drawn
 /// yet is taken to measure the least it can (`helm.review.Review.card_height`).
-///
-/// Ported from `card_height` and `hunk_list` of `app/src/review.rs`, and the parts of Rune's virtual
-/// list and sticky elements they used.
 namespace helm.review.rows
 
 /// Between two cards.

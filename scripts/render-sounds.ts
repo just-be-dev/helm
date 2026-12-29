@@ -1,4 +1,4 @@
-// Renders the app's sound effects (app/assets/sounds/*.wav) from corte's Foley, the same synths and
+// Renders the app's sound effects (blood/sounds/*.wav) from corte's Foley, the same synths and
 // gains the Helm demo video used, so the app sounds like the film.
 //
 //   CORTE_VIDEO=/path/to/node_modules/corte-video node scripts/render-sounds.ts

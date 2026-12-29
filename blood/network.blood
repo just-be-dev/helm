@@ -3,9 +3,8 @@
 /// instead of on its backoff and, when the network answers, resumes the waiting threads without their resume backoff.
 ///
 /// While the call runs the ribbon says "No network · checking…". A check that finds the network still down leaves one
-/// faint line in the ribbon's details ("Checked: still offline"), shown while that same offline spell lasts. When it
-/// is back, `network.changed` (and the reply) clear the offline line, so there is nothing more to say.
-/// Ported from `app/src/network.rs`.
+/// faint line in the ribbon's details ("Checked: still offline"), shown while that same offline spell lasts. When it is
+/// back, `network.changed` (and the reply) clear the offline line, so there is nothing more to say.
 namespace helm.network
 
 /// The retry in flight, and what the last one found.

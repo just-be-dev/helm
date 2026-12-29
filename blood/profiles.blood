@@ -8,8 +8,8 @@
 /// the profile's card, or in the user's terminal ("Open in terminal"). Either way the card waits
 /// ([Waiting]) for the credential to show up in the profile's auth.json (helmd's `profile.changed`).
 ///
-/// Ported from `app/src/profiles.rs`; the providers and what broke a login are in `helm.login_fix`, the
-/// machine policy in `helm.lease`. `view/profiles.blood` draws the section.
+/// The providers and what broke a login are in `helm.login_fix`, the machine policy in `helm.lease`.
+/// `view/profiles.blood` draws the section.
 namespace helm.profiles
 
 /// Pi's own login (`MAIN_PROFILE_ID` in src/protocol/profiles.ts): agents without a profile, Orchestrator and the router.

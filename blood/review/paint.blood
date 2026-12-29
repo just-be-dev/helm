@@ -9,8 +9,7 @@
 /// - **Cost**: a hunk is painted once; the review keeps it (`helm.review.Review.paint`) until its text
 ///   is loaded again. Drawing a line only cuts its pieces.
 ///
-/// Ported from `app/src/review/paint.rs`, and the pairing and word diff it took from rune-kit. The
-/// colours are the view's.
+/// The colours are the view's.
 namespace helm.review.paint
 
 /// One line's paint, byte ranges of its text.

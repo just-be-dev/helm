@@ -1,7 +1,5 @@
 /// What helmd says, and what the app reads from it: everything on connecting, and again whenever an event says it
 /// changed. Counts, headlines and needs-you lists come from `status`; one read covers a burst of events.
-///
-/// Ported from `app/src/state.rs` (`on_link`, `on_notification`, `on_helm_event` and the reads).
 namespace helm.helmd
 
 /// What a read of the whole app was for.

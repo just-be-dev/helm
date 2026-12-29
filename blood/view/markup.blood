@@ -1,7 +1,5 @@
 /// Annotate UI (`helm.markup`): the catcher over the window with what is pointed at, the note box, the bar, and the
 /// questions' pins with their cards. What is under the pointer is `view/pick.blood`'s to find.
-///
-/// Ported from the drawing of `app/src/markup.rs` and `app/src/markup/ask.rs`.
 namespace helm.view
 
 /// An annotation's outline and pin.

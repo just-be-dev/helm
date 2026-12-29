@@ -1,8 +1,5 @@
 /// The guide's words: markdown with its `[[refs]]` as links and its diagrams, and in between the blocks a guide has
 /// besides: a call stack, a change that crosses processes, screenshots before and after.
-///
-/// Ported from `view` and `guide_text` of `app/src/review/callstack.rs`, `view` of `app/src/services.rs` and of
-/// `app/src/review/gallery.rs`.
 namespace helm.view
 
 /// Text `src` of the guide, which `helm.documents.words` made the documents of under the name `words`.

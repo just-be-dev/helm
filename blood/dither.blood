@@ -4,7 +4,7 @@
 /// Each row repeats after four dots, so it is drawn as up to four dashed lines ([Dashes]) instead of a
 /// rectangle per dot.
 ///
-/// Ported from `app/src/dither.rs`; `view/bars.blood` draws the lines.
+/// `view/bars.blood` draws the lines.
 namespace helm.dither
 
 pub const PITCH: f32 = 2.0

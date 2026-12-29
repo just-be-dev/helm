@@ -10,8 +10,7 @@
 /// helmd reads the numbers out of every Pi session file (threads and Orchestrator) into its usage
 /// ledger, so archived threads and Orchestrator count; the router's classifier reports no cost.
 ///
-/// Ported from `app/src/costs.rs`: the state, and what every card, bar and table says as plain
-/// values. `view/costs.blood` draws them.
+/// The state, and what every card, bar and table says as plain values. `view/costs.blood` draws them.
 namespace helm.costs
 
 /// The ranges `usage.summary` takes, with their labels.

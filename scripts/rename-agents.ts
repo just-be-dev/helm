@@ -21,7 +21,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { extname } from "node:path";
 
 /** Stage 2: code, tests, scripts and the app's Rust (the generated files are regenerated, not edited). */
-export const DEFAULT_PATHS = ["src", "test", "scripts", "app/src", "browser/src", "bin", "mise.toml"];
+export const DEFAULT_PATHS = ["src", "test", "scripts", "browser/src", "bin", "mise.toml"];
 
 /** Files the codemod never edits: generated output, the rename's own compatibility code, prose. */
 const SKIP = [

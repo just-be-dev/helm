@@ -1,8 +1,7 @@
 /// A Mermaid diagram laid out, and the zoom and pan of its view.
 ///
-/// Ported from `app/src/diagram_zoom.rs`, with the parts of Rune Kit's `image_zoom::math` it used:
-/// a scale over the fitted size and an offset from the centre, held so a zoomed drawing always
-/// covers its card. Drawn by `view/diagram.blood`, over the window by `view/lightbox.blood`.
+/// A scale over the fitted size and an offset from the centre, held so a zoomed drawing always covers its card. Drawn
+/// by `view/diagram.blood`, over the window by `view/lightbox.blood`.
 namespace helm.diagram
 
 /// The most a diagram zooms over its fit.

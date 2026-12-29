@@ -15,8 +15,6 @@
 ///     pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply)
 ///
 /// To add one: its state in `App`, a case in `Msg` and `Tag`, and a line in `update` and `replied`.
-///
-/// Ported from `app/src/state.rs` and the key handling of `main.rs`.
 namespace helm
 
 /// What the main pane shows.
@@ -41,6 +39,8 @@ pub struct App {
     pub focused: bool = true
     /// The window was closed: it is hidden, and the app goes on without it.
     pub closed: bool = false
+    /// What it shows is made up, and its window says so (a build to try, or `--sample`).
+    pub sample: bool = false
     /// A visitor or a banner was clicked: Helm's window has to come in front of everything (`helm.mac.come_forward`).
     pub front: bool = false
     pub link: helm.client.Link = helm.client.Link.Connecting { detail: "" }

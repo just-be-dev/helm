@@ -4,7 +4,7 @@
 /// The character bobs (two frames, a second each) and, while the agent has running threads, taps its arms and blinks.
 /// Agents step out of phase with each other so the sidebar does not march.
 ///
-/// Ported from `app/src/avatar.rs`; `view/avatar.blood` draws it.
+/// `view/avatar.blood` draws it.
 namespace helm.avatar
 
 @derive(Copy, Eq, Show) pub enum Style { Pixel, Letter }

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# `mise run check:all [--app|--no-app]`: the TS half (`mise run check`) and the Rust half
-# (`mise run app:check`) in parallel. The Rust half runs only when something it reads changed
-# against main (committed, staged, unstaged or untracked): app/, src/protocol/, the generated
-# schema, the Rust generator, or the toolchain pins. --app forces it, --no-app skips it.
+# `mise run check:all [--app|--no-app]`: the TypeScript half (`mise run check`) and the app's
+# (`mise run app:check`) in parallel. The app's half runs only when something it reads changed
+# against main (committed, staged, unstaged or untracked): blood/, the schema its types come from,
+# or the state files its tests read. --app forces it, --no-app skips it.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 mode=auto
@@ -13,14 +13,14 @@ for a in "$@"; do
 	*) echo "usage: mise run check:all [--app|--no-app]" >&2; exit 2 ;;
 	esac
 done
-rust_paths=(app src/protocol docs/protocol.schema.json scripts/protocol-rust scripts/app-check.sh mise.toml)
+app_paths=(blood docs/protocol.schema.json test/fixtures/app-state)
 if [ "$mode" = auto ]; then
 	mode=off
 	base=$(git merge-base HEAD main 2>/dev/null || echo "")
 	if [ -z "$base" ]; then mode=on
-	elif [ -n "$(git diff --name-only "$base" -- "${rust_paths[@]}")$(git ls-files --others --exclude-standard -- "${rust_paths[@]}")" ]; then mode=on
+	elif [ -n "$(git diff --name-only "$base" -- "${app_paths[@]}")$(git ls-files --others --exclude-standard -- "${app_paths[@]}")" ]; then mode=on
 	fi
-	[ "$mode" = off ] && echo "check:all: nothing under ${rust_paths[*]} changed against main; skipping app:check (--app forces it)"
+	[ "$mode" = off ] && echo "check:all: nothing under ${app_paths[*]} changed against main; skipping app:check (--app forces it)"
 fi
 log=$(mktemp -d)
 trap 'rm -rf "$log"' EXIT

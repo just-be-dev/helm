@@ -1,4 +1,4 @@
-/// The pictures' own actions (`app/src/image_actions.rs`), and which files are loaded.
+/// The pictures' own actions, and which files are loaded.
 namespace helm.images_tests
 
 fn tell(mut a: helm.App, move msg: helm.images.Msg) { helm.update(mut a, .Images(msg), 0) }

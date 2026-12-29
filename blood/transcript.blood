@@ -1,8 +1,7 @@
 /// The Orchestrator pane as a chat transcript: what each entry of the session shows. The feed (`feed.blood`) reads
 /// the same entries as conversations; the words both use are here.
 ///
-/// Ported from `app/src/view/dispatch/transcript.rs`, `notices.rs`, `pick_card.rs` and `pick.rs`; what is left there
-/// draws.
+/// What is left there draws.
 namespace helm.transcript
 
 /// Where a timeline entry is: in the session's items, or in the host's notices.

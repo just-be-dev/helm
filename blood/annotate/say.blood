@@ -1,6 +1,4 @@
 /// What the comment bar and the comments' cards say and offer.
-///
-/// Ported from the view of `app/src/annotate.rs`.
 namespace helm.annotate.say
 
 // ---------------------------------------------------------------- counts

@@ -1,7 +1,5 @@
 /// The thread open in the side panel: reading its transcript page by page, opening it at one message, and following
 /// it or not as it grows. What the blocks show is `helm.thread`.
-///
-/// Ported from `app/src/state.rs` (`load_thread`, `open_thread_at`, `load_older`, `jump_to_latest`).
 namespace helm.inspector
 
 /// Transcript entries read at first, and with every "Load older messages".

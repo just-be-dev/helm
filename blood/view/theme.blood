@@ -1,6 +1,6 @@
 /// The look: every colour the app draws with, by role and in both themes, and its type scale. The
-/// values are rune-theme-opencode's (`themes/opencode/assets/theme.json` and Rune Kit's `Type`), so
-/// this app and the Rune one match. Translucent tokens are written out as they come out over PANEL.
+/// values are rune-theme-opencode's (`themes/opencode/assets/theme.json` and Rune Kit's `Type`).
+/// Translucent tokens are written out as they come out over PANEL.
 ///
 /// `themed` starts a frame in one theme; `ink(v, ROLE)` reads it, so no view passes a theme along.
 namespace helm.view

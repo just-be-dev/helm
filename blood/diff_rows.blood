@@ -5,8 +5,6 @@
 ///   both. Unchanged lines take the new side's colours.
 /// - Changed words: a removed line and the added line that takes its place each get one range, from
 ///   the first changed word to the last (`word-line` in Pierre's diffs).
-///
-/// Ported from `app/src/review/paint.rs`, with what it used of Rune Kit's diff model.
 namespace helm.diff_rows
 
 @derive(Copy, Eq, Show) pub enum Mark {

@@ -1,7 +1,7 @@
 /// Scenes of Annotate UI (`helm.markup`), over the window's own (`helm.sample.window`).
 ///
-/// Ported from `app/src/sample.rs`. Places are given, as a picture has no pointer: they fit a window of 1180 × 760, and
-/// `markup-bottom-left` one of 1920 × 1050.
+/// Places are given, as a picture has no pointer: they fit a window of 1180 × 760, and `markup-bottom-left` one of 1920
+/// × 1050.
 namespace helm.sample_markup
 
 const QUESTION: str = "What does “addressed” mean here?"

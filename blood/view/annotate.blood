@@ -1,8 +1,6 @@
 /// Comments on an artifact, as they are drawn: the bar over the document, a comment's card with the answers under it, and
 /// the box a comment is written in, which stands in the margin, under its passage, or hangs from a button or a
 /// diagram's node. What each says is `helm.annotate.say`'s.
-///
-/// Ported from the view of `app/src/annotate.rs`.
 namespace helm.view
 
 /// Around and between the cards.
