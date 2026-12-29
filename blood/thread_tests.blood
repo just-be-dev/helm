@@ -1,4 +1,3 @@
-/// Ported from the tests of `app/src/thread.rs`.
 namespace helm.thread_tests
 
 /// `thread.read` items from their JSON, `|` for `"`.
@@ -122,7 +121,7 @@ test "a diff comes from the patch, or from the arguments" {
     assert helm.thread.diff_counts(helm.thread.diff_lines(multi)) == (2, 2)
 }
 
-// The Rust dropped these: it took them for the file's header.
+// Not the file's header, though they look like one.
 test "a changed line that starts with dashes or pluses is no header" {
     let lines = helm.thread.parse_patch("--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- old rule\n+++ new\n")
     assert helm.thread.diff_counts(lines) == (1, 1)

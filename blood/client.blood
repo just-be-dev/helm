@@ -1,5 +1,5 @@
-/// A client of helmd's socket: newline-delimited JSON-RPC 2.0 (`src/protocol/jsonrpc.ts`). Ported from
-/// `app/src/client.rs`; the two sides of its shared state are two types here.
+/// A client of helmd's socket: newline-delimited JSON-RPC 2.0 (`src/protocol/jsonrpc.ts`). The two sides of its shared
+/// state are two types here.
 ///
 /// `Wire.run` is the background task: it connects (and reconnects, waiting longer each time), says `hello` as a
 /// `cli` connection, writes what the window sends and reads what helmd says. It starts helmd (`helm daemon start`) when it

@@ -18,7 +18,7 @@
 /// "Plan cancelled" and take no answers until "Reopen plan" (`artifact.reopenDecisions`) or a new
 /// version with open decisions.
 ///
-/// Ported from `app/src/decide.rs`. Drawn by `view/decide.blood`.
+/// Drawn by `view/decide.blood`.
 namespace helm.decide
 
 /// The document a panel shows.

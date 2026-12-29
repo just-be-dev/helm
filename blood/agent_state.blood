@@ -1,7 +1,5 @@
 /// What an agent is up to, as its row in the sidebar says it: whether it waits on you, works, has gone quiet with open
 /// work, or has nothing to do.
-///
-/// Ported from `app/src/view/sidebar.rs`.
 namespace helm.agent_state
 
 /// Quiet: open work and no activity this long, unless helmd says another time (`StatusResult.quiet_after_minutes`).

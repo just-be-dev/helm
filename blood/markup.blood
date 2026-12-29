@@ -19,9 +19,7 @@
 /// of the window's loop: it says what is under the pointer ([Msg.Hover]), turns a click or a drag ([Want]) into a
 /// [Msg.Picked], follows the open box's target, and takes the screenshot once the bar and the box are off the screen.
 ///
-/// Ported from `app/src/markup.rs` and `app/src/markup/ask.rs`. An added annotation is not drawn on the window again (it
-/// is on its screenshot): the Rust app has code for it, which its own `close_shots` never lets run. A message carries
-/// at most the screenshots helmd takes ([uploads]).
+/// An added annotation is not drawn on the window again (it is on its screenshot). A message carries at most the screenshots helmd takes ([uploads]).
 namespace helm.markup
 
 /// A press that moves less than this is a click, not a drag (points).

@@ -12,7 +12,7 @@
 /// More comments append (`append`). Comments for several agents each start with their own `@agent`
 /// line, which the router splits into one message per agent (`splitByMentions`).
 ///
-/// Ported from `app/src/quote.rs`; `view/quote.blood` draws it.
+/// `view/quote.blood` draws it.
 namespace helm.quote
 
 /// The feed card the next message replies to (`dispatch.send`'s `replyTo`).

@@ -5,7 +5,7 @@
 /// `sideModels`); a model without any is marked, since a call on it falls back to another model (and
 /// logs a warning). The dropdowns are the shared model picker.
 ///
-/// Ported from `app/src/settings_models.rs`; `view/settings.blood` draws the section.
+/// `view/settings.blood` draws the section.
 namespace helm.settings_models
 
 pub const BLURB: str = "Small side calls Helm makes in the background. They run on the main profile's logins; a model without credentials is marked, and the call falls back to another model rather than fail."

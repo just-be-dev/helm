@@ -12,10 +12,7 @@
 /// is offered again. "Always send" leaves `always-send` in the crashes directory: later crashes go
 /// on their own once helmd is connected. One click is the default because a crash file holds UI
 /// text (labels of what was clicked) and the user may not want an agent spending on every crash.
-///
-/// Ported from `app/src/crash.rs`. The trail has what the user did as the app's messages, where the Rust app has presses. That
-/// app writes the file from a panic hook; `helm.crash_log` says how this one leaves one. The message names this
-/// app: a trap of the Blood one, to fix in `blood/`.
+/// The trail has what the user did as the app's messages. `helm.crash_log` says how a trap leaves a file.
 namespace helm.crash
 
 /// UI actions kept for the crash file.

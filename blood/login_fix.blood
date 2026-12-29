@@ -9,8 +9,7 @@
 /// One card per profile and provider, never one per failing thread: the Admiral feed takes
 /// `problems`, an agent's pane `for_agent`.
 ///
-/// Ported from `app/src/login_fix.rs`, with what it takes from `profiles.rs` (the providers). The
-/// cards are in `view/strips.blood`. Still there: starting the login's terminal, with `profiles.rs`.
+/// The cards are in `view/strips.blood`.
 namespace helm.login_fix
 
 /// How a credential is obtained: Pi's own login in the terminal, or a pasted API key.

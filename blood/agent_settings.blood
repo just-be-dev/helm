@@ -4,8 +4,8 @@
 /// and `agent.changed` / `settings.changed` events. Its MCP servers (`helm agent mcp`) go
 /// through `agent.mcp`: each server inherits, or is set on or off for this agent and its threads.
 ///
-/// Ported from `app/src/agent_settings.rs`; the profile's words are in `helm.profiles`, the thread models
-/// in `helm.thread_models`. `view/agent_settings.blood` draws it.
+/// The profile's words are in `helm.profiles`, the thread models in `helm.thread_models`. `view/agent_settings.blood`
+/// draws it.
 namespace helm.agent_settings
 
 /// What a pick of a model or a thinking level says.

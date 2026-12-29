@@ -1,6 +1,6 @@
-/// The user's login-shell environment, as a terminal has it, for the commands the app runs: an app opened from the
-/// Dock gets launchd's bare PATH, without mise or Homebrew. Read once, in the background, so that the first Run does
-/// not wait for it. Ported from `app/src/pty.rs`, whose other parts are Blood's `pty` package and `helm.host`.
+/// The user's login-shell environment, as a terminal has it, for the commands the app runs: an app opened from the Dock
+/// gets launchd's bare PATH, without mise or Homebrew. Read once, in the background, so that the first Run does not
+/// wait for it.
 namespace helm.login_env
 
 const MARK: str = "__HELM_ENV__"

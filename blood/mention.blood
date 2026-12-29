@@ -3,9 +3,8 @@
 /// inserts `@handle `. When the router would not resolve what was typed, the last row says that
 /// sending creates that agent (`src/protocol/auto-agent.ts`), or that the name is archived.
 ///
-/// Routing stays in helmd: this only mirrors the router's `matchAgents` so the list and the
-/// hint under the field say what sending will do.
-/// Ported from `app/src/mention.rs`. Offsets are bytes.
+/// Routing stays in helmd: this only mirrors the router's `matchAgents` so the list and the hint under the field say
+/// what sending will do. Offsets are bytes.
 namespace helm.mention
 
 /// An agent as the mention list sees it.

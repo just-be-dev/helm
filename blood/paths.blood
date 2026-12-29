@@ -1,6 +1,6 @@
 /// File path completion in the composer: when the word under the caret looks like a path (`/…`, `~/…`, `./…`, `../…`),
-/// the popup lists the entries of its directory that start with the typed leaf (case-insensitive), directories first.
-/// A bare `/word` at the very start of the message is a slash command, not a path. Ported from `app/src/paths.rs`.
+/// the popup lists the entries of its directory that start with the typed leaf (case-insensitive), directories first. A
+/// bare `/word` at the very start of the message is a slash command, not a path.
 ///
 /// Directories are read in the background into a small cache: a miss asks for a read and shows nothing until it
 /// lands; a stale hit is shown and read again. An unreadable directory lists nothing.

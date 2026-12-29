@@ -7,8 +7,6 @@
 ///   matters stays (`shows_note`, `shows_needs`): the in-between status is the transcript's.
 /// - `rows` lays them out for the pane: days, folds, "Since you left", what is a card and what one line.
 /// - `card`, `line`, `needs_line` … say what one of them shows. The pinned strip is `tray.blood`.
-///
-/// Ported from `app/src/feed.rs` with `view/dispatch/notices.rs`; everything that draws is still there.
 namespace helm.feed
 
 // ---------------------------------------------------------------- the projection

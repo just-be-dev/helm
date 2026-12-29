@@ -1,7 +1,5 @@
 /// The Orchestrator session as helmd hosts it: the transcript read so far, the reply being written, and the questions
 /// its host asks. The feed and the transcript are made of it (`helm.feed`, `helm.transcript`).
-///
-/// Ported from `app/src/state.rs` (`on_dispatch_event`, `read_dispatch`, `apply_read`, `answer`).
 namespace helm.session
 
 pub struct Session {

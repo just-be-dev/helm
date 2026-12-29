@@ -9,8 +9,7 @@
 /// under "Hide reviewed") and "Show all" when the match is outside the sample. Lines past the
 /// `HUNK_LINES` a card draws are not searched.
 ///
-/// Ported from `app/src/review/find.rs`; going to a match is `helm.review.Review.go_to_match`. Left
-/// with the view: matches in the rendered overview.
+/// Going to a match is `helm.review.Review.go_to_match`.
 namespace helm.review.find
 
 /// Hunks of a mechanical section drawn after "Show all" (the rest are counted, not drawn).

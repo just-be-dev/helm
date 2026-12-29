@@ -5,7 +5,7 @@
 /// Archiving stops the agent's running threads and hides it from the sidebar; helmd keeps its Drive,
 /// threads and worktrees, and restoring brings it back as it was.
 ///
-/// Ported from `app/src/archive.rs`; `view/archive.blood` draws it.
+/// `view/archive.blood` draws it.
 namespace helm.archive
 
 pub struct Archive {

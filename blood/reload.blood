@@ -28,7 +28,7 @@
 ///
 /// The annotation draft has files of its own (`helm.markup.draft`), and holds a relaunch as the others do (`Busy.markup`).
 ///
-/// Ported from `app/src/reload.rs`. `helm.desk` runs the watch; a file that can't be written is no error for the user.
+/// `helm.desk` runs the watch; a file that can't be written is no error for the user.
 namespace helm.reload
 
 /// How often to look at the executable, in ms like every time here.
@@ -107,7 +107,7 @@ pub fn start_new_build(exe: str, args: Vec<str>) needs { std.sys.Process } fails
     pub artifact: Option<SavedArtifact> = .None
     /// Unix seconds when it was written.
     pub written: i64 = 0
-    /// Which app wrote it: "blood"; the Rust app doesn't say.
+    /// Which app wrote it: "blood"; the one before it, in Rust, doesn't say.
     pub app: str = ""
 }
 

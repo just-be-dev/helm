@@ -14,7 +14,6 @@
 /// Nothing runs without a click on Run, and what runs is the text on the card: the app sends that text with
 /// `command.run` and helmd refuses it if it differs from the proposal.
 ///
-/// Ported from `app/src/command.rs`, with what a run is besides its screen (`helm.terminal`) from `terminal_view.rs`;
 /// `view/command.blood` draws the card.
 namespace helm.command
 

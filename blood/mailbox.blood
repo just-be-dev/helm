@@ -1,6 +1,5 @@
 /// Where background tasks leave results for the window: a queue the window's loop drains without waiting, and a
 /// file descriptor that becomes readable when something is in it (`ui.Window.watch_fd`, `ui.app.Shell.fd`).
-/// In the Rust app this was `AppHandle::update` (`ToUi` in `app/src/client.rs`).
 namespace helm.mailbox
 
 pub struct Mailbox<T> {

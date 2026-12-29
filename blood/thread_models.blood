@@ -3,8 +3,7 @@
 /// allowlist (the models an agent may pick for its threads, each with its highest thinking level).
 /// Every pick saves at once.
 ///
-/// Ported from `app/src/thread_models.rs`, with the thinking levels and "provider/id" of
-/// `agent_settings.rs` and `model_picker.rs`. `view/thread_models.blood` draws them.
+/// `view/thread_models.blood` draws them.
 namespace helm.thread_models
 
 /// Pi's thinking levels, lowest first.

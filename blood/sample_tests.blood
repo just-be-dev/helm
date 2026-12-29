@@ -1,9 +1,9 @@
-/// The sample's scenes: every name the Rust app has, and what must be there for them to draw.
+/// The sample's scenes: all of them open, and what must be there for them to draw.
 namespace helm.sample_tests
 
 fn scene(name: str) -> helm.App needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad, helm.sample.NoScene } { helm.sample.open(helm.fixtures.path("blood/sample"), name)? }
 
-test "every scene of the Rust app opens" {
+test "every scene opens" {
     provide { std.sys.Host } {
         let bad: Vec<str> = []
         for name in helm.sample.SCENES {

@@ -1,6 +1,4 @@
 /// The find bar (⌘F) over a document or a review.
-///
-/// Ported from the bar of `app/src/find.rs`.
 namespace helm.view
 
 fn find_bar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {

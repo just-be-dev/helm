@@ -12,8 +12,8 @@
 /// :::
 /// ```
 ///
-/// `helm.review.callstack.split` finds the blocks. Ported from `app/src/review/gallery.rs`; `helm.images`
-/// reads the images and `view/review/guide.blood` draws them.
+/// `helm.review.callstack.split` finds the blocks. `helm.images` reads the images and `view/review/guide.blood` draws
+/// them.
 namespace helm.review.gallery
 
 /// The `src` of a missing side.

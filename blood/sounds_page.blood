@@ -3,7 +3,7 @@
 /// switch. Sounds are imported with Import… (a file dialog) or by dropping files on the page; helmd
 /// copies and tidies them (`settings.importSound`). Choices are saved whole as `app.soundMap`.
 ///
-/// Ported from `app/src/sounds_view.rs`; `view/sounds.blood` draws it.
+/// `view/sounds.blood` draws it.
 namespace helm.sounds_page
 
 /// The audio files `settings.importSound` takes.

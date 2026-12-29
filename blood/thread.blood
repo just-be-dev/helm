@@ -5,7 +5,7 @@
 /// `blocks` turns `thread.read`'s items (in session order) into display blocks; `details` says what an opened call
 /// shows. What is open is kept in `helm.inspector.OpenThread.toggled` (the keys flipped from their default).
 ///
-/// Ported from `app/src/thread.rs`; `view/thread.blood` draws it.
+/// `view/thread.blood` draws it.
 namespace helm.thread
 
 /// Lines of a command's output shown before "show all".

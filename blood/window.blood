@@ -4,8 +4,6 @@
 /// A text being typed belongs to its area's module (`App.composer.draft`, `App.need`, …). An `Area` here is that text
 /// on screen: what is typed goes to the module (`typed`), and after every update `sync` puts what the module changed
 /// back into the area.
-///
-/// Ported from `app/src/menus.rs` and the pane states of `state.rs`.
 namespace helm.window
 
 /// How wide the side panes may be drawn.

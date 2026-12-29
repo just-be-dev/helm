@@ -1,5 +1,4 @@
-/// The guided review driven as a person would, and on a section of hundreds of hunks (`app/src/review/large_tests.rs`,
-/// `sticky_tests.rs`). No window or GPU behind it.
+/// The guided review driven as a person would, and on a section of hundreds of hunks. No window or GPU behind it.
 namespace helm.view.review_tests
 
 const RETRY: str = "e2e/pages/checkout.ts#1a2b3c4d"

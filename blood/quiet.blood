@@ -1,6 +1,4 @@
 /// Threads that have said nothing for a while: the line over the composer that offers to nudge the one quiet longest.
-///
-/// Ported from `app/src/view/dispatch/quiet.rs`.
 namespace helm.quiet
 
 /// A quiet thread with its agent's name.

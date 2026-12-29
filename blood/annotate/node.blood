@@ -9,8 +9,7 @@
 ///
 /// A draft finds its node again by that label, and the node is lit while the draft stands.
 ///
-/// Ported from `app/src/annotate/node.rs`. Which node the pointer is on, and the ids and labels of the
-/// nodes of a laid out diagram, come from whoever draws it.
+/// Which node the pointer is on, and the ids and labels of the nodes of a laid out diagram, come from whoever draws it.
 namespace helm.annotate.node
 
 /// What a node draft's card shows before the label.

@@ -108,8 +108,8 @@ pub extern service AppKit {
     @objc("boolForKey:") priv fn flag(defaults: Obj, key: Obj) -> bool
 }
 
-/// The type `[pasteboard propertyListForType:]` gives a drop's paths for. Old, but what the Rust app
-/// (winit) reads, and it holds every file of the drop.
+/// The type `[pasteboard propertyListForType:]` gives a drop's paths for. Old, but it holds
+/// every file of the drop.
 priv const FILES: str = "NSFilenamesPboardType"
 /// A menu item's tag is this plus its place in [ITEMS]; Blood's own items have no tag.
 priv const TAG: i64 = 4000

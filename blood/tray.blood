@@ -3,7 +3,6 @@
 ///
 /// `rows` says what each shows. Its buttons carry the message they send, so a view only draws them.
 ///
-/// Ported from the tray of `app/src/feed.rs` (`pinned`, `tray_row`, `answered_row`, `delivered_row`, `pinned_row`).
 /// `view/needs.blood` draws it.
 namespace helm.tray
 

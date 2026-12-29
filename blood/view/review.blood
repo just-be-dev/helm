@@ -1,8 +1,6 @@
 /// The guided review of a branch, in the side panel or the whole window: its header, the rail of its sections, the
 /// section on screen with its hunks, and the footer with the general comment and the verdict. What it says is
 /// `helm.review.say`'s; `view/review/` draws the guide's words, the hunks and the conversations.
-///
-/// Ported from the view of `app/src/review.rs`.
 namespace helm.view
 
 /// The rail beside the section, in a wide panel.

@@ -7,8 +7,7 @@
 /// a selection is another, so copying is a slice. [Doc.source] and [Doc.drawn] go between a range
 /// of it and the markdown it was drawn from, for quoting and for comments on a passage.
 ///
-/// `helm.view.document` draws one; `helm.selection` selects in it. It takes the place of Rune
-/// Kit's `Markdown`, with the copying of its `markdown/plain.rs` and `render.rs`.
+/// `helm.view.document` draws one; `helm.selection` selects in it.
 namespace helm.doc
 
 /// What a run of text is, for its colour. The code ones are `syntax`'s.

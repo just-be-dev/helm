@@ -6,7 +6,7 @@
 /// tell, so nothing goes through helmd: the run's result directory is a private temporary one. When the command exits 0
 /// the button turns into "Signed in to …" and, once every action of the notice is done, the notice is marked fixed.
 ///
-/// Ported from `app/src/notice_actions.rs`; `view/command.blood` draws the buttons.
+/// `view/command.blood` draws the buttons.
 namespace helm.notice_actions
 
 /// Where an action is.

@@ -1,7 +1,5 @@
 /// The command dock (`helm.dock`): a row for every proposed command that runs, with its terminal under it while that is
 /// shown. In the running strip above the Orchestrator's composer, and in a box of its own in an agent's pane.
-///
-/// Ported from the drawing half of `app/src/dock.rs`.
 namespace helm.view
 
 /// What runs for the strip: all agents', or one's.

@@ -13,7 +13,7 @@
 /// In the review a match also says which section it is in: stepping goes there first, and typing starts at the first
 /// match from the section on screen.
 ///
-/// Ported from `app/src/find.rs`; the bar is drawn by `view/find.blood`.
+/// The bar is drawn by `view/find.blood`.
 namespace helm.find
 
 /// What find searches: the artifact panel's document, or the open review (it takes the panel's place).

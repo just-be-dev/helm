@@ -1,8 +1,8 @@
 /// The sidebar's agent order: by recent activity (default) or by name (`app.agentSort`).
 ///
 /// The order is kept and recomputed only when it is safe: never while the pointer is over the list (rows would jump
-/// under it), so a reorder waits until the pointer leaves. Archived agents are not listed; the selected agent is
-/// chosen by id, so it stays selected. Ported from `app/src/agent_order.rs`.
+/// under it), so a reorder waits until the pointer leaves. Archived agents are not listed; the selected agent is chosen
+/// by id, so it stays selected.
 namespace helm.agent_order
 
 @derive(Eq, Show) pub struct AgentOrder {

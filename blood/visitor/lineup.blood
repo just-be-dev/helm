@@ -8,8 +8,6 @@
 /// the pill. An item leaves the line when it is answered or parked anywhere, or dismissed; dismissed
 /// and opened items count as seen and never come back. The first status of the process only learns the
 /// open items (as the banners do), so a relaunch does not march every old item in again.
-///
-/// Ported from `app/src/visitor/lineup.rs`.
 namespace helm.visitor.lineup
 
 /// Characters on screen at most; more show as a +N pill.

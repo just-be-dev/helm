@@ -5,9 +5,8 @@
 /// texture's limit) is scaled down to fit: a full-page screenshot is often taller. [Picture] keeps
 /// the file's own size beside the smaller pixels, since image comments are in the file's pixels.
 ///
-/// helmd refuses to publish what this cannot show (`src/daemon/image-check.ts`).
-/// Ported from `app/src/image_load.rs`. Blood's `image` takes at most 67 million pixels, where
-/// helmd and the Rust app take 268, and leaves turning a photo as its EXIF data says to us.
+/// helmd refuses to publish what this cannot show (`src/daemon/image-check.ts`). Blood's `image` takes at most 67
+/// million pixels, where helmd takes 268, and leaves turning a photo as its EXIF data says to us.
 namespace helm.image_load
 
 pub const TEXTURE_SIDE: u32 = 8192

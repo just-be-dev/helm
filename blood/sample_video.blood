@@ -1,5 +1,5 @@
-/// The "Launch teaser" of `helm.sample_docs`: a video of twelve seconds and three scenes, with comments on it and what a
-/// person had open. Ported from the video scenes of `app/src/sample.rs`.
+/// The "Launch teaser" of `helm.sample_docs`: a video of twelve seconds and three scenes, with comments on it and what
+/// a person had open.
 namespace helm.sample_video
 
 /// `x` with what helmd says about its file. `said`: it has a transcript.

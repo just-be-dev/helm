@@ -1,7 +1,5 @@
 /// Scenes of the main window: the feed, an agent's pane, the composer and the sidebar. `sample/window.json` has what
 /// helmd says in each (`Scene`), and `show` does what the user did.
-///
-/// Ported from `app/src/sample.rs`.
 namespace helm.sample.window
 
 /// What helmd says in a scene, over the sample or over the scene `base`.

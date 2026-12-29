@@ -21,7 +21,7 @@ pub fn Menu.title(m: Menu) -> str { match m { .Edit => "Edit", .View => "View" }
 /// One menu item. `ch` is its key in lower case; ⌘ always goes with it.
 pub struct Item { pub command: Command, pub menu: Menu, pub label: str, pub ch: str, pub shift: bool = false, pub option: bool = false }
 
-/// Helm's items, in their menus' order, with the words and keys of the Rust app (`app/src/main.rs`).
+/// Helm's items, in their menus' order.
 pub const ITEMS: [Item; 7] = [
     Item { command: .Reload, menu: .View, label: "Reload", ch: "r" }
     Item { command: .Expand, menu: .View, label: "Expand", ch: "f", shift: true }

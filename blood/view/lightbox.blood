@@ -1,7 +1,5 @@
 /// An image, an SVG or a diagram over the whole window (`helm.lightbox`): fitted, with ⌘ and the wheel, + and −, a drag and a
 /// double-click to look closer.
-///
-/// Ported from the view of `app/src/lightbox.rs`, and the overlay of `app/src/diagram_zoom.rs`.
 namespace helm.view
 
 /// Around a diagram that is open on its own.

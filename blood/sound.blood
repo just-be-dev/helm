@@ -8,8 +8,8 @@
 /// first seconds after launch, while the app reads its state back) and the focus rule (only a new
 /// needs-you item while the app is inactive).
 ///
-/// Ported from `app/src/sound.rs`. The window's side answers two macOS questions (`helm.mac.Bridge`): whether this
-/// app is the active one, and "Play user interface sound effects", without which nothing plays.
+/// The window's side answers two macOS questions (`helm.mac.Bridge`): whether this app is the active one, and "Play
+/// user interface sound effects", without which nothing plays.
 namespace helm.sound
 
 /// A sound that ships with the app: `<id>.wav` in its sounds folder.

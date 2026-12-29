@@ -3,8 +3,6 @@
 ///
 /// To add scenes, put them in a file of your area as `helm.sample.window` does (`sample/window.blood`, its data in
 /// `sample/window.json`), and their names in `scene` here.
-///
-/// Ported from `app/src/sample.rs`.
 namespace helm.sample
 
 @derive(std.Json) struct Sample {
@@ -20,7 +18,7 @@ namespace helm.sample
     limits: helm.protocol.UsageLimitsResult
 }
 
-/// The scenes [open] knows, by the names the Rust app has for them (`--list-scenes`).
+/// The scenes [open] knows (`--list-scenes`).
 pub const SCENES: [str; 284] = [
     "dispatch", "mention", "composer-markdown", "pick-agent", "pick-agent-done", "mention-ambiguous", "reply", "stream", "dispatch-thinking"
     "avatars-pixel", "avatars-letters", "characters", "characters-creator", "agent-settings-character", "agent-settings-character-phone"
@@ -67,7 +65,7 @@ pub const SCENES: [str; 284] = [
 ]
 
 /// The size of a scene's picture, where the window's own (1180x760) shows too little of it or isn't the point:
-/// the sizes the Rust app's pictures had.
+/// the size of its picture.
 pub const SIZES: [(str, str); 40] = [
     ("520x900", "needs-context-narrow")
     ("640x760", "waiting-narrow")
@@ -171,7 +169,7 @@ fn scene(mut a: helm.App, dir: str, name: str) -> bool needs { std.sys.Fs } fail
         }
         _ if name.starts_with("artifact") || name.starts_with("video") => {
             let page = std.text.strip_prefix(name, "artifact-") ?? name.clone()
-            // The same page: only the Rust app's picture of it is narrower (`--size`).
+            // The same page; only its picture is narrower (`SIZES`).
             if page.starts_with("answer") { page = std.text.strip_suffix(page, "-narrow") ?? page }
             if page == "delivered" { let _ = helm.sample.window.show(mut a, "task-delivered", Data.read(["$dir/window.json"])?)? }
             if !helm.sample_docs.PAGES.any({ p => p == page }) { return false }

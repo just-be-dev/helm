@@ -4,8 +4,6 @@
 ///
 /// Laid out again after every change of the app ([lay_cards]) and measured after every frame ([look_review]), which also
 /// keeps the reader's place when cards above it grow or shrink.
-///
-/// Ported from `card_height` and `hunk_list` of `app/src/review.rs`.
 namespace helm.view
 
 pub struct Cards {

@@ -1,7 +1,5 @@
 /// The image in the panel: an artifact's, which takes comments (a click is a numbered pin, a drag a region), and a plain
 /// file's or an SVG's, which a click enlarges.
-///
-/// Ported from the view of `app/src/picture.rs` and `picture` of `app/src/artifacts.rs`.
 namespace helm.view
 
 /// A plain file's image at its own size at most in the panel, up to the width; an SVG zooms in place.

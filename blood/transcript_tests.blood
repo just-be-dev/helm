@@ -1,4 +1,3 @@
-/// Ported from the tests of `app/src/view/dispatch/transcript.rs`.
 namespace helm.transcript_tests
 
 test "a card with nothing on it shows nothing" {

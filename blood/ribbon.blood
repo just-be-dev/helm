@@ -6,13 +6,13 @@
 /// Severity, most first: helmd older than the app (red), helmd offline (red), login expired (amber),
 /// restart pending (accent), update ready (accent).
 ///
-/// Ported from `app/src/ribbon.rs`; `view/sidebar.blood` draws it. "Open log" opens `log_path`.
+/// `view/sidebar.blood` draws it. "Open log" opens `log_path`.
 namespace helm.ribbon
 
 /// What the daemon is told when "Restart now" is pressed.
 const RESTART_REASON: str = "restart now (Helm.app status ribbon)"
 
-/// The connection to helmd, as the client tells it (`client.rs`, `Link`).
+/// The connection to helmd, as the client tells it (`helm.client.Link`).
 @derive(Eq, Show) pub enum Link {
     /// Trying to connect; `detail` says why the last try failed, "" on the first.
     Connecting(str)

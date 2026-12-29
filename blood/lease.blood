@@ -5,8 +5,6 @@
 /// the machine policy of a profile (a lock and a machine list in the profile editor).
 ///
 /// Without a state remote helmd answers `mode: "local"`: every agent is held here, and the app shows nothing of this.
-/// Ported from `app/src/lease.rs`. Still to draw: the row icon, the banner, the settings block and the policy editor,
-/// from `row_holder`, `banner`, `facts` and `Policy`; the four icons are in the Rust file.
 namespace helm.lease
 
 /// What the app knows of leases and of this machine.

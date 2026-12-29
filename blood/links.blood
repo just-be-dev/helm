@@ -2,8 +2,7 @@
 /// click opens, and the hover. A review or an artifact opens in the app, web and mail addresses in
 /// the system's own handler, and nothing else opens.
 ///
-/// Ported from `app/src/links.rs`, with `parse_link` of `artifacts.rs` and `review.rs`. `helm.doc`
-/// links the bare addresses of a text; an agent's own goes through `helm.commits` first.
+/// `helm.doc` links the bare addresses of a text; an agent's own goes through `helm.commits` first.
 namespace helm.links
 
 @derive(Eq, Show) pub enum Link {

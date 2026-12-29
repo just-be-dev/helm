@@ -1,5 +1,5 @@
 /// The guided review on made-up data, by name, for pictures and tests: `sample/review.json` holds board-3's guide, its
-/// diff and what was said about it. Ported from the review scenes of `app/src/sample.rs`.
+/// diff and what was said about it.
 namespace helm.sample_review
 
 @derive(std.Json) struct Samples {

@@ -2,7 +2,7 @@
 /// `(name, seed, traits)`. The traits (hat, chest item, outfit hue) come from helmd (`src/store/avatar.ts`); the name
 /// and seed pick the skin and hair, and a seed above 0 also turns the outfit hue. The later traits (hair colour, face,
 /// body, palette) are empty unless the character creator set them, and empty draws what the generator drew before they
-/// existed. The same figure as `app/src/avatar/sprite.rs`, to the pixel; ported from it, all of it.
+/// existed. `sprite_tests.blood` holds the pixels, so a character never changes.
 namespace helm.avatar.sprite
 
 /// The hat, chest item and outfit hue (degrees), and the optional hair colour, face, body and palette ("" = the seed's

@@ -1,6 +1,4 @@
 /// One artifact version, or an output file: in the side panel, or in the whole window (⇧⌘F).
-///
-/// Ported from the drawing of `app/src/artifacts.rs` and `app/src/fullscreen.rs`.
 namespace helm.view
 
 /// Room for the window's own buttons, over a page that has the whole window.

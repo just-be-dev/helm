@@ -16,7 +16,7 @@
 /// helmd made for the run, and, when its output is shared, records a transcript there with `script(1)`, which keeps the
 /// terminal interactive (prompts, browser logins and one-time codes all work).
 ///
-/// Ported from `app/src/run.rs`. `helm.work` opens the files, and `helm.mac.System.app_for` says which app does.
+/// `helm.work` opens the files, and `helm.mac.System.app_for` says which app does.
 namespace helm.run
 
 /// What a Run click opens.

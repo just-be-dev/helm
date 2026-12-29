@@ -1,6 +1,4 @@
 /// The command line of `helm-app`. Read before anything else, so `--help` and a flag that isn't one never open a window.
-///
-/// Ported from the arguments of `app/src/main.rs`; the Rust app's other ones belong to Rune's tooling.
 namespace helm.flags
 
 /// What `--help` prints.

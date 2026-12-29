@@ -3,9 +3,6 @@
 ///
 /// A message that could not be sent comes back into the field as it was. What was sent is kept in the call's `Tag`
 /// for that.
-///
-/// Ported from `app/src/state.rs` (`submit`, images, `mention_*`, `path_*`, `create_agent_named`) and `feed.rs`
-/// (`reply_to`, `move_last`).
 namespace helm.composer
 
 /// Text and its selection, in bytes; a caret when both ends are one.

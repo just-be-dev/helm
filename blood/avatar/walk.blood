@@ -3,8 +3,7 @@
 /// side view): it walks with its arms swinging and its legs stepping, and sits with its feet pointing
 /// out of the screen, idling in one of the `Idle`s.
 ///
-/// Ported from `app/src/avatar/walk.rs`. A character is the function that renders it: `helm.avatar.sprite.sprite` of
-/// its name, seed and traits.
+/// A character is the function that renders it: `helm.avatar.sprite.sprite` of its name, seed and traits.
 namespace helm.avatar.walk
 
 /// A render's side, and the canvas: the figure with two rows above it for the hop.

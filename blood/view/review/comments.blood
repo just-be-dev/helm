@@ -1,7 +1,5 @@
 /// The conversations of a review: a comment's card with its turns, the follow-up under it, and the comment being
 /// written.
-///
-/// Ported from `comment_card`, `collapsed_card`, `reply`, `conversation_foot` and `composer` of `app/src/review.rs`.
 namespace helm.view
 
 /// The key of a comment's card.

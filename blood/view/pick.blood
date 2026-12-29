@@ -4,8 +4,6 @@
 /// A scene knows its nodes by hashed ids and not by the keys the views gave them. [Names] turns an id back into its key,
 /// from the keys written in `view/` ([KEYS]) and the ids the app shows ([Names.of]); a key that isn't there is left out
 /// of an element's path. `grep -ohE '"[a-z][a-z-]*"' view/*.blood` finds new ones.
-///
-/// Ported from the picking of `app/src/markup.rs`, which reads Rune's element list.
 namespace helm.view.pick
 
 /// Keys that name a part of Helm, with what the user sees there; "" when the key says it.

@@ -1,4 +1,4 @@
-/// What messages do to the app: ported from the tests of `app/src/state.rs`, `refresh.rs` and `feed.rs` (Reply).
+/// What messages do to the app.
 namespace helm.update_tests
 
 const NOW: i64 = 1_795_540_000_000

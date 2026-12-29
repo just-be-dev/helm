@@ -3,8 +3,6 @@
 /// `linkify` turns a resolved ref into a link named by its symbol (or its file), drawn monospace,
 /// that goes to its hunk and lights the function's lines there. A ref helmd could not resolve is the
 /// same name, monospace, not a link. Refs inside code (a fenced block, a code span) stay as written.
-///
-/// Ported from `app/src/review/prose.rs`.
 namespace helm.review.prose
 
 /// The scheme of a ref's link: `helm-ref:<path#symbol>`.

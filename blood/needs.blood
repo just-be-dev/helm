@@ -3,7 +3,6 @@
 /// helmd as `needsYou.answer` (src/protocol/methods.ts), which delivers it to the agent.
 ///
 /// Nothing here opens by itself: the panel opens when the user clicks an item.
-/// Ported from `app/src/needs.rs`.
 namespace helm.needs
 
 /// One needs-you item with its agent.

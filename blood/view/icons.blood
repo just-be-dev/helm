@@ -1,5 +1,4 @@
-/// Helm's icons: the paths its Rust modules and Rune Kit draw, as strokes on a canvas, so they look
-/// the same on every machine. (`v.icon` hands an SVG to the system, which only a Mac can draw.)
+/// Helm's icons: strokes on a canvas, so they look the same on every machine. (`v.icon` hands an SVG to the system, which only a Mac can draw.)
 namespace helm.view
 
 @derive(Copy, Eq) pub enum Glyph {

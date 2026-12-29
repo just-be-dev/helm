@@ -1,8 +1,6 @@
 /// A hunk's card in the review: its head, which stays at the top while the card scrolls under it, the thread's notes,
 /// and its lines with their syntax and word changes, with the comments under the lines they are on. Lines are picked by
 /// a press, or a drag over several.
-///
-/// Ported from `hunk`, `file_head`, `diff_row` and `selection_bar` of `app/src/review.rs`.
 namespace helm.view
 
 fn anchor_hunk(id: str) -> helm.protocol.ReviewAnchor { helm.protocol.ReviewAnchor { hunk_id: .Some(id.clone()) } }

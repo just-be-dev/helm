@@ -3,9 +3,8 @@
 /// worktree. helmd resolves them (`artifact.resolveLink`: relative paths only, never outside the
 /// publisher's worktree, and the target must exist); the app opens the result ([Opens.of]).
 ///
-/// A link that does not resolve leaves a note above the document. Only artifact documents get
-/// this: chat and feed Markdown have no base, so `helm.links` keeps their relative links inert.
-/// Ported from `app/src/doc_links.rs`, with `file_kind` of `artifacts.rs`.
+/// A link that does not resolve leaves a note above the document. Only artifact documents get this: chat and feed
+/// Markdown have no base, so `helm.links` keeps their relative links inert.
 namespace helm.doc_links
 
 /// Links looked up when a document opens, at most (for their tooltips).

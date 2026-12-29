@@ -1,7 +1,5 @@
 /// The pages of the main pane on made-up data (`helm.sample`): Settings, profiles, an agent's settings, Costs and
 /// Characters. `sample/settings.json` holds what helmd would have said.
-///
-/// Ported from `app/src/sample.rs`, its scenes of the same names.
 namespace helm.sample_settings
 
 @derive(std.Json) struct Pages {

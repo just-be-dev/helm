@@ -1,8 +1,8 @@
-/// Unix socket paths that fit. macOS keeps a socket's path in 104 bytes (`sun_path`, with the closing NUL), Linux
-/// in 108, so a socket under a long directory (a long `$TMPDIR`, a long `HELM_HOME`) can't be bound. `path` keeps
+/// Unix socket paths that fit. macOS keeps a socket's path in 104 bytes (`sun_path`, with the closing NUL), Linux in
+/// 108, so a socket under a long directory (a long `$TMPDIR`, a long `HELM_HOME`) can't be bound. `path` keeps
 /// `dir/name` when it fits and otherwise moves the socket to `/tmp/helm-<uid>/<hash>.sock`, the hash taken from the
 /// path it replaces, so every process asking for the same `dir/name` gets the same socket. `src/store/paths.ts`
-/// (`socketPath`) does the same for helmd's socket; keep the two in step. Ported from `app/src/unix_socket.rs`.
+/// (`socketPath`) does the same for helmd's socket; keep the two in step.
 namespace helm.unix_socket
 
 /// The longest socket path, in bytes, that binds on macOS (103, plus the NUL) and Linux.

@@ -1,6 +1,4 @@
 /// What is wider than the part that holds it, in the scene just laid out: `--overflow`, for `mise run app:overflow`.
-///
-/// Ported from `app/scripts/overflow.py`, which reads Rune's element tree.
 namespace helm.view.overflow
 
 /// How far past the edge counts, in points.

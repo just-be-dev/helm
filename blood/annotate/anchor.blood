@@ -3,8 +3,7 @@
 /// its byte offset, line and the headings it is under. `resolve` finds a passage again in another text (a
 /// later version): the quote where its context matches best, nearest its old offset, or none.
 ///
-/// Ported from the anchors of `app/src/annotate.rs`. A selection arrives here as the source bytes it
-/// covers; reading those off the drawn text is the selectable text's.
+/// A selection arrives here as the source bytes it covers; reading those off the drawn text is the selectable text's.
 namespace helm.annotate.anchor
 
 /// Characters of source context kept before and after a passage.

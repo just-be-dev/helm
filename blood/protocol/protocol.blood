@@ -1,7 +1,6 @@
-/// The app's helpers on helmd's protocol (`src/protocol/*.ts`), and the few shapes no schema has:
-/// the event unions, read loosely, and the details of Helm items in the Orchestrator thread
-/// (`src/extension/shared/messages.ts`). The structs that mirror a schema are in `gen.blood`.
-/// Ported from `app/src/protocol.rs`.
+/// The app's helpers on helmd's protocol (`src/protocol/*.ts`), and the few shapes no schema has: the event unions,
+/// read loosely, and the details of Helm items in the Orchestrator thread (`src/extension/shared/messages.ts`). The
+/// structs that mirror a schema are in `gen.blood`.
 namespace helm.protocol
 
 pub const PROTOCOL_VERSION: u32 = 2
