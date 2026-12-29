@@ -56,6 +56,7 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
         "thread-full" => "thread"
         "crash-report" | "crash-report-narrow" => "feed"
         "offline" | "dispatch" | "composer" | "composer-markdown" => "mention"
+        "waiting" | "waiting-working" | "waiting-several" | "waiting-long" | "waiting-narrow" | "waiting-stopping" | "waiting-only" | "thread-starting" => "activity"
         _ => name
     }
     a.close_side()
@@ -120,9 +121,69 @@ pub fn show(mut a: helm.App, name: str, data: helm.sample.Data) -> bool fails { 
             a.quote.note = .Some(helm.quote.Passage { source: "", to: .Agent(helm.quote.ReplyTarget { agent_id: "docs", agent_name: "Docs" }), text: "The install guide is drafted" })
             a.window.note = "Does it cover upgrades from 0.1?"
         }
+        "waiting" => waiting(mut a, "idle", [ci(a)])
+        "waiting-working" => waiting(mut a, "running", [ci(a)])
+        "waiting-several" => {
+            waiting(mut a, "idle", [ci(a), background(a, "bg-2", "the staging deploy", 140), background(a, "bg-3", "a review from Sam", 45)])
+            a.waiting.last.insert("board-4/bg-2", "Uploading 212 files to staging")
+        }
+        "waiting-long" | "waiting-narrow" => {
+            waiting(mut a, "idle", [background(a, "bg-1", "the nightly end-to-end suite on macos-15-xlarge-runner-with-a-very-long-label/helm/board-4 for PR #10 to pass", 5400)])
+            a.waiting.last.insert("board-4/bg-1", "https://github.com/just-be-dev/helm/actions/runs/19283746501/job/55102938475?pr=10#step:14:1022 in_progress, 118 of 240 specs passed")
+        }
+        "waiting-stopping" => {
+            waiting(mut a, "idle", [ci(a)])
+            helm.update(mut a, .Waiting(.Stop { thread: "board-4", id: "bg-1" }), a.now)
+        }
+        "waiting-only" => {
+            // Docs itself waits on a build, with a message of yours to it still open: nothing in the window moves.
+            waiting(mut a, "idle", [ci(a)])
+            a.activity.retain { t => t.thread_id != "docs-2" }
+            let build = background(a, "bg-4", "the docs preview build", 260)
+            for i in 0..a.activity.len() {
+                if a.activity[i].thread_id == "docs-agent" { a.activity[i].state = "idle"; a.activity[i].doing = ""; a.activity[i].background = [build.clone()] }
+            }
+            for i in 0..a.digests.len() { a.digests[i].running = 0; a.digests[i].agent_thread_state = "idle" }
+        }
+        "thread-starting" => {
+            waiting(mut a, "idle", [])
+            a.activity.retain { t => t.agent_id != "docs" }
+            let since = helm.time.format_iso_ms(a.now - 12_000)
+            for i in 0..a.activity.len() {
+                a.activity[i].doing = "making its worktree"
+                a.activity[i].doing_since = since.clone()
+                a.activity[i].tool_calls = 0
+                a.activity[i].cost_usd = 0.0
+            }
+            helm.change(mut a.thread) { mut t => helm.change(mut t.read) { mut r => { r.thread.worktree = .None; r.thread.usage = helm.protocol.ThreadUsage {}; r.thread.worktree_pending = .Some(since.clone()) } } }
+        }
         _ => {}
     }
     true
+}
+
+/// A background command: started `since` seconds ago, 40 minutes before its deadline.
+fn background(a: helm.App, id: str, on: str, since: i64) -> helm.protocol.ThreadBackground {
+    helm.protocol.ThreadBackground {
+        id: id.clone(), waiting_on: on.clone(), command: "gh pr checks 10 --watch", once: true
+        started_at: helm.time.format_iso_ms(a.now - since * 1000), deadline_at: helm.time.format_iso_ms(a.now + 2_400_000)
+    }
+}
+
+fn ci(a: helm.App) -> helm.protocol.ThreadBackground { background(a, "bg-1", "CI for PR #10", 1380) }
+
+/// Board's thread board-4, open, in `state` with these commands on; nothing asks the user.
+fn waiting(mut a: helm.App, state: str, commands: Vec<helm.protocol.ThreadBackground>) {
+    a.activity.retain { t => t.thread_id != "board-agent" }
+    for i in 0..a.digests.len() { a.digests[i].digest.needs_you = [] }
+    for i in 0..a.activity.len() {
+        if a.activity[i].thread_id != "board-4" { continue }
+        a.activity[i].state = state.clone()
+        a.activity[i].background = commands.clone()
+        if state == "idle" { a.activity[i].doing = ""; a.activity[i].recent = []; a.activity[i].progress = .None }
+    }
+    helm.change(mut a.thread) { mut t => helm.change(mut t.read) { mut r => { r.thread.state = state.clone(); r.thread.background = commands.clone() } } }
+    if !commands.is_empty() { a.waiting.last.insert("board-4/bg-1", "build (macos-15)  in_progress  4 of 6 checks passed") }
 }
 
 /// What the scene of a thread shows open.

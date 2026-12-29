@@ -35,7 +35,11 @@ fn conversation(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.inspector.OpenThr
                         }
                     } else { v.col(key, ui.Box {}) { mut v => block(s, mut v, t, i, room, info.role) } }
                 }
-                if t.live() || (t.read.is_none() && t.error.is_none()) { now(s, mut v, s.activity_of(t.id), room) }
+                let live = s.activity_of(t.id)
+                // The picture is ahead of the thread's record when a turn just ended.
+                let resting = live is .Some(a) && (a.waits() || a.left_on())
+                if (t.live() && !resting) || (t.read.is_none() && t.error.is_none()) || (live is .Some(a) && a.starting()) { now(s, mut v, live, room) }
+                if live is .Some(a) { waiting_cards(s, mut v, a, room) }
             }
         }
     }

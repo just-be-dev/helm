@@ -1,0 +1,136 @@
+/// What a thread or agent waits on: the background commands helmd runs for it (docs/DESIGN.md "Background commands"),
+/// and a worktree that is still being made.
+///
+/// - A thread whose turn ended with a command on *waits*: a still ring, what it waits on and how long that command has
+///   run. Nothing spins and nothing turns orange: the deadline ends it.
+/// - A working thread's commands are listed under its live step in the open thread.
+/// - "Stop waiting" ends one command (`background.stop`); helmd tells the thread to go on without it.
+/// - The last output line is read (`background.read`) every few seconds, only for the open thread.
+///
+/// Ported from `app/src/waiting.rs`; `view/waiting.blood` draws it.
+namespace helm.waiting
+
+/// How often the open thread's output is read.
+pub const EVERY_MS: i64 = 5000
+
+/// Commands by `key`: their thread and id.
+pub struct Waiting {
+    /// Those whose "Stop waiting" was pressed, until the picture drops them or it failed.
+    pub stopping: Set<str> = []
+    /// The last output line.
+    pub last: Map<str, str> = Map.new()
+    /// Those whose output is being read.
+    reading: Set<str> = []
+    /// The commands read last, and when the next round is due.
+    round: Vec<str> = []
+    due: i64 = 0
+}
+
+pub fn key(thread: str, id: str) -> str { "$thread/$id" }
+
+/// What several commands are, in words that follow "Waiting on": "CI for PR #10, the staging deploy".
+pub fn what(commands: Vec<helm.protocol.ThreadBackground>) -> str { std.text.join([b.waiting_on.clone() for b in commands], ", ") }
+
+/// How long the oldest of `commands` has run.
+pub fn since(commands: Vec<helm.protocol.ThreadBackground>, now: i64) -> str {
+    let oldest: Option<str> = .None
+    for b in commands { if !(oldest is .Some(o) && o <= b.started_at) { oldest = .Some(b.started_at.clone()) } }
+    helm.time.elapsed(oldest, now)
+}
+
+/// "Waiting on CI for PR #10 · 23m". The name and the time get `max` characters together: a long name is cut, not the time.
+fn short(commands: Vec<helm.protocol.ThreadBackground>, max: u64, now: i64) -> str {
+    let time = since(commands, now)
+    let what = if commands.len() == 1 { helm.text.one_line(commands[0].waiting_on, max - std.num.min(time.len(), max)) } else { "${commands.len()} commands" }
+    "Waiting on $what · $time"
+}
+
+/// The last line of a command's output that says something.
+pub fn last_line(output: str) -> str {
+    let last = ""
+    for l in output.split("\n") { if !l.trim().is_empty() { last = l.trim() } }
+    last
+}
+
+/// What an agent's sidebar row and talk cards say when nothing of it runs.
+@derive(Eq, Show) pub enum AgentWait {
+    /// It, or a thread of it, waits on a command: the whole line.
+    On(str)
+    /// A thread of it waits for its worktree.
+    Starting
+}
+
+/// None while anything of the agent runs, and when nothing of it waits.
+pub fn agent_wait(a: helm.App, agent_id: str, max: u64) -> Option<AgentWait> {
+    let mine = a.activity.filter { t => t.agent_id == agent_id }
+    if mine.any({ t => t.working() }) { return .None }
+    let on: Vec<helm.protocol.ThreadBackground> = []
+    for t in mine { if t.waits() { on.append_cloned(t.background) } }
+    if !on.is_empty() { return .Some(.On(short(on, max, a.now))) }
+    if mine.any({ t => t.starting() }) { .Some(.Starting) } else { .None }
+}
+
+/// "board-1 waits on CI for PR #10 · 23m", when every one of `threads` that is listed waits.
+pub fn threads_wait(a: helm.App, threads: Vec<str>) -> Option<str> {
+    let listed = a.activity.filter { t => threads.contains(t.thread_id) }
+    if listed.is_empty() || !listed.all({ t => t.waits() }) { return .None }
+    let on: Vec<helm.protocol.ThreadBackground> = []
+    for t in listed { on.append_cloned(t.background) }
+    let who = std.text.join([t.thread_id.clone() for t in listed], ", ")
+    .Some("$who ${if listed.len() == 1 { "waits" } else { "wait" }} on ${what(on)} · ${since(on, a.now)}")
+}
+
+/// Forgets commands that `threads` no longer list.
+pub fn Waiting.keep(mut w: Waiting, threads: Vec<helm.activity.ThreadActivity>) {
+    let on: Set<str> = []
+    for t in threads { for b in t.background { on.insert(key(t.thread_id, b.id)) } }
+    w.stopping.retain { k => on.contains(k) }
+    for k in w.last.keys() { if !on.contains(k) { w.last.remove(k) } }
+}
+
+/// "Stop waiting", and while that is on its way.
+pub fn stop_label(busy: bool) -> str { if busy { "Stopping…" } else { "Stop waiting" } }
+pub const STOP_HELP: str = "End this command and tell the thread you said to stop waiting"
+
+// ---------------------------------------------------------------- in the app
+
+@derive(Eq, Show) pub enum Msg { Stop { thread: str, id: str } }
+
+/// What a call was for, by the command's `key`.
+@derive(Eq, Show) pub enum Tag { Stopped(str), Read(str) }
+
+fn request(method: str, thread: str, id: str) -> helm.request.Request { .new(method, [("threadId", .Str(thread.clone())), ("id", .Str(id.clone()))]) }
+
+pub fn on(mut a: helm.App, move msg: Msg) {
+    match move msg {
+        .Stop { thread, id } => if a.waiting.stopping.insert(key(thread, id)) { a.ask(.Waiting(.Stopped(key(thread, id))), request("background.stop", thread, id)) }
+    }
+}
+
+pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
+    match move tag {
+        // It stays "Stopping…" until the next picture no longer lists it (`Waiting.keep`).
+        .Stopped(k) => if reply.failure() is .Some(e) {
+            a.waiting.stopping.remove(k)
+            a.warn("Could not stop waiting: ${e.message}")
+        }
+        .Read(k) => {
+            a.waiting.reading.remove(k)
+            // A failed read keeps the line that is there: the next round asks again.
+            if reply.read<helm.protocol.BackgroundReadResult>() is .Ok(r) { a.waiting.last.insert(k, last_line(r.output)) }
+        }
+    }
+}
+
+/// Reads the open thread's output, when that is due.
+pub fn tick(mut a: helm.App) {
+    let open: Vec<(str, str)> = []
+    if a.thread is .Some(t) && a.activity_of(t.id) is .Some(live) { for b in live.background { open.push((live.thread_id.clone(), b.id.clone())) } }
+    let keys = [key(o.0, o.1) for o in open]
+    if open.is_empty() || (a.now < a.waiting.due && a.waiting.round == keys) { return }
+    a.waiting.round = keys
+    a.waiting.due = a.now + EVERY_MS
+    for (thread, id) in open {
+        if a.waiting.reading.insert(key(thread, id)) { a.ask(.Waiting(.Read(key(thread, id))), request("background.read", thread, id)) }
+    }
+}

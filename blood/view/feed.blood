@@ -306,7 +306,7 @@ fn note_line(s: helm.App, mut v: ui.View<helm.Msg>, key: str, n: helm.feed.Note,
 fn wait_line(s: helm.App, mut v: ui.View<helm.Msg>, key: str, x: helm.feed.Wait, w: f32) {
     if x.note.fix || x.note.tone == .Danger { note_line(s, mut v, key, x.note, x.agent_id, w); return }
     v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        if x.running { working(mut v, "w", 12.0) }
+        if x.ring { wait_ring(mut v, "w") } else if x.running { working(mut v, "w", 12.0) }
         line(mut v, "t", x.note.text, w - 20.0, SMALL, tone(x.note.tone))
     }
 }

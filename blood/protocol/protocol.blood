@@ -71,10 +71,15 @@ pub fn Task.effort(t: Task) -> Option<str> {
     if bits.is_empty() { .None } else { .Some(std.text.join(bits, " · ")) }
 }
 
-/// The state for people: "needs input", "paused for restart", "running (resumed after restart)", …
+/// Its turn is over with a background command on: it goes on when that ends.
+pub fn Thread.waits(t: Thread) -> bool { t.state == "idle" && !t.background.is_empty() && t.queued_since.is_none() && t.worktree_pending.is_none() }
+
+/// The state for people: "needs input", "waiting" (on a command), "paused for restart", "running (resumed after restart)", …
 pub fn Thread.state_label(t: Thread) -> str {
     match t.state {
         "paused" if t.pause is .Some(p) && p.reason == "restart" => "paused for restart"
+        "idle" if t.worktree_pending.is_some() => "starting"
+        "idle" if t.waits() => "waiting"
         "interrupted" if t.paused_for_restart.is_some() => "paused for restart"
         "interrupted" if t.waiting_for_network.is_some() => "waiting for network"
         "running" if t.resumed_after_restart.is_some() => "running (resumed after restart)"

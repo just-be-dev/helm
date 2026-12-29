@@ -62,7 +62,7 @@ pub fn Steer.menu_shows(s: Steer, swapped: bool) -> bool { s.open is .Some(targe
 
 /// The agent's own conversation is in a run now.
 pub fn agent_runs(activity: Vec<helm.activity.ThreadActivity>, agent_id: str) -> bool {
-    activity.any { a => a.agent_id == agent_id && a.role == "agent" && a.run_ended_at.is_none() && !a.paused() }
+    activity.any { a => a.agent_id == agent_id && a.role == "agent" && a.run_ended_at.is_none() && a.working() }
 }
 
 /// The delivery picked in an agent's pane; the default once its run is over.

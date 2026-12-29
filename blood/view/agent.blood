@@ -308,7 +308,7 @@ fn thread_card(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.protocol.Thread, w
         v.on_click(.OpenThread(t.id.clone()))
         v.describe(0, "Open crew thread ${t.name}")
         v.row("title", ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
-            dot(mut v, "dot", if held { MUTED } else { state_ink(t.state) })
+            if t.waits() { wait_ring(mut v, "dot") } else { dot(mut v, "dot", if held { MUTED } else { state_ink(t.state) }) }
             let end = "${t.state_label()} · ${helm.thread.usage_money(t.usage)}"
             let _ = tag(mut v, "name", t.name, inner - text_width(mut v, end, SMALL) - 130.0, UI_MEDIUM, TEXT)
             if t.role == "agent" { badge(mut v, "agent", "agent", .Subtle) }

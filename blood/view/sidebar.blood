@@ -116,14 +116,14 @@ fn status(mut v: ui.View<helm.Msg>, front: Front, quiet: bool, parked: u64, row:
 }
 
 fn agent_row(s: helm.App, mut v: ui.View<helm.Msg>, a: helm.protocol.AgentDigest, w: f32) {
-    let state = helm.agent_state.AgentState.of(a, s.now, helm.agent_state.quiet_after(s))
+    let state = helm.agent_state.now(s, a)
     let open = a.digest.needs_you.count({ n => helm.needs.waits(n) }) + s.tasks.delivered_shown(a, s.artifacts.all())
     let parked = a.digest.needs_you.count { n => helm.needs.listed(n) && helm.needs.parked(n) }
     let pulls = helm.pulls.badge(a.digest.pull_requests)
     let live = !a.digest.deployments.is_empty()
     let holder = s.leases.row_holder(a.agent_id, s.now)
     let quiet = state is .Quiet(_)
-    let front: Front = if open > 0 { .Attention } else if a.running > 0 { .Busy } else if a.agent_thread_state == "error" { .Error } else { .None }
+    let front: Front = if open > 0 { .Attention } else if state == .Starting || (a.running > 0 && !(state is .On(_))) { .Busy } else if a.agent_thread_state == "error" { .Error } else { .None }
     // What stands at the row's end, each with the gap before it.
     let end: f32 = (if holder.is_some() { 18.0 } else { 0.0 }) + (if live { 18.0 } else { 0.0 }) + (if pulls is .Some(p) { text_width(mut v, "${p.count}", SMALL) + 31.0 } else { 0.0 })
         + (if open > 0 { count_width(mut v, "$open") + 6.0 } else { 0.0 }) + (if front != .None || quiet || parked > 0 { STATUS + 6.0 } else { 0.0 })
