@@ -1723,7 +1723,7 @@ that `pi --list-models` doesn't list with `✗`.
 | `cloudflare.oauth.clientId` | `""` | The Client ID of your Cloudflare OAuth client, for `helm cloudflare login` ([Cloudflare login](#cloudflare-login-instead-of-an-api-key)). `HELM_CLOUDFLARE_CLIENT_ID` overrides it. |
 | `cloudflare.oauth.redirectUri` | `http://localhost:8971/oauth/callback` | The loopback redirect URL registered on that client. Must be `http://localhost`, `127.0.0.1` or `[::1]` with a port. |
 | `cloudflare.oauth.scopes` | `["account-settings.read", "ai.read", "ai.write", "offline_access"]` | The scopes the login asks for. |
-| `dev.appInstall` | `true` | Rebuild and install the Helm app when `app/` changed (only when `~/Applications/Helm.app` exists, and only by the `helmd` on `~/.helm` and its default socket: the installer relaunches the app with `helmd`'s environment, so a `helmd` on another `HELM_HOME` would take the app over). |
+| `dev.appInstall` | `true` | Rebuild and install the Helm app when `blood/`, the protocol or what packs the app changed (only when `~/Applications/Helm.app` exists and `app:install-rust` did not put it there, and only by the `helmd` on `~/.helm` and its default socket: the installer relaunches the app with `helmd`'s environment, so a `helmd` on another `HELM_HOME` would take the app over). |
 | `dev.appInstallCommand` | `mise run app:install` | Shell command (`/bin/sh -c`, in the checkout, with `helmd`'s `PATH`) that builds and installs the app. |
 | `dev.installCommand` | `npm install --no-save --no-audit --no-fund` | Shell command run when `package.json` or `package-lock.json` changed. `--no-save` rewrites neither file. |
 
@@ -2360,10 +2360,19 @@ of creating a second one.
 
 `mise run app:install` builds a native window for Helm and installs it as `~/Applications/Helm.app`
 (macOS; a development bundle signed ad hoc, so it shows in the Dock, Spotlight and Launchpad with
-its own icon); `helm app` opens it, and running the task again updates it. Elsewhere,
-`mise run app:build` builds `app/target/release/helm-app` and `helm app` starts that. The app
-(`app/`) is Rust with [Rune](https://github.com/anomalyco/rune) and the OpenCode look from
-rune-kit, and it is another client of helmd, like Orchestrator and the `helm` command.
+its own icon); `helm app` opens it, and running the task again updates it. The app (`blood/`) is
+written in [Blood](https://github.com/anomalyco/blood), and it is another client of helmd, like
+Orchestrator and the `helm` command. Building it needs the Blood version `blood/package.blood`
+names; without it, or when the build fails, the task says what to do and leaves the installed app
+alone. A new app that does not come up within 15 seconds is replaced by the one that was there.
+
+**The Rust app** (`app/`, with [Rune](https://github.com/anomalyco/rune)) was Helm.app before, and
+stays as the way back: `mise run app:install-rust` installs it again, and live reload then leaves
+the app alone until you run `mise run app:install`. Both apps have the same name, bundle
+id and icon, so the Dock entry stays, and they share their draft files, so an unsent message, pasted images,
+an open answer and a half-made annotation move along either way. The first start of the Blood app
+also copies what the Rust app left to `~/.helm/run/rust-app-backup/<time>/`. On Linux the Rust app
+is still the app: `mise run app:build` builds `app/target/release/helm-app` and `helm app` starts it.
 
 **One build directory per checkout, seeded by a clone.** mise sets `CARGO_TARGET_DIR` to the
 checkout's `app/target` (override with `HELM_CARGO_TARGET_DIR`). The `app:*` tasks run cargo through
@@ -2816,7 +2825,7 @@ fresh process), and docs nothing. In order:
 | --- | --- |
 | `package.json`, `package-lock.json` | `dev.installCommand` first. If it fails, nothing else applies (the new code may need the packages); Orchestrator and the app show the error. Your uncommitted `package-lock.json` is not rewritten (`--no-save`). |
 | extension code | The terminal Orchestrator runs Pi's `/reload` (as `/helm-reload`) once its model is idle **and its editor is empty**; until then the footer says `Helm updated: reloads once the editor is empty (or run /reload)`. Agent and thread Pi processes with nothing to do stop now, busy ones as soon as their turn ends; each starts on the new code with its next message, like after an idle stop. Orchestrator `helmd` hosts for the app does the same. |
-| `app/` | `dev.appInstallCommand` (about a minute). A failed build leaves the installed app untouched; the app and Orchestrator show the end of the build output, and `~/.helm/run/live-reload.log` has all of it. The running app notices its new binary and relaunches itself (below). |
+| `blood/`, `src/protocol/`, `app/assets/`, the install scripts | `dev.appInstallCommand` (about a minute). The Rust code in `app/` rebuilds nothing. A failed build leaves the installed app untouched; the app and Orchestrator show the end of the build output, and `~/.helm/run/live-reload.log` has all of it. The running app notices its new binary and relaunches itself (below). |
 | helmd's code | `helmd` restarts ([Restarting helmd](#restarting-helmd)): no new turn starts (messages wait on disk), running threads pause after their current step, and they resume after the restart. So the thread whose merge triggered the reload only finishes its step first, and a system where some thread always runs still restarts within seconds. It shuts down like `helm daemon stop` but leaves no `stopped` marker and starts its successor on the same socket from the same entry file; Orchestrator, the app and `helm` commands reconnect by themselves. `helm daemon status` shows the pending restart. |
 
 The same restart is a command: see [Restarting helmd](#restarting-helmd).
@@ -2862,7 +2871,7 @@ layout changed; they are sent as drawn. Typing in an annotation also holds the r
   restart anyway.
 - History rewritten under `helmd` (a reset, a force-pull): when the diff cannot be computed,
   everything counts as changed.
-- `mise run app:install` needs `mise` and `cargo` on `helmd`'s `PATH` (a `helmd` started from a
+- `mise run app:install` needs `mise` on `helmd`'s `PATH`, and Blood there or in `~/.blood/bin` (a `helmd` started from a
   terminal or by the app has your login `PATH`); otherwise set `dev.appInstallCommand` to full
   paths.
 

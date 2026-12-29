@@ -91,6 +91,6 @@ test "typing holds the installer at once, and a build that doesn't start leaves 
         assert !desk.watch(mut app) && std.sys.Fs.exists(marker)?
         // The drafts are kept all the same.
         desk.exe = .Some((dir.join("gone")?, helm.reload.stamp(dir.path()) ?? helm.reload.stamp("/") ?? return))
-        assert !desk.replace(app) && helm.reload.take(paths.restore, helm.time.now_ms()) is .Some(t) && t.restore.draft == "hal"
+        assert !desk.replace(app) && helm.reload.read(paths.restore, helm.time.now_ms()) is .Some(t) && t.restore.draft == "hal"
     }
 }

@@ -10,7 +10,8 @@ an area (module owners, how helmd plugins, scoping and extension modules plug to
   check, browser check; the app checks only when `app/`, `src/protocol`, the schema or `mise.toml`
   changed). `mise run check` is the TypeScript half.
 - `mise run test` (unit tests, no paid calls), `mise run format` (Biome), `mise run protocol:gen`
-  (after a protocol schema change), `mise run app:check` / `app:snap` (the Rust app in `app/`).
+  (after a protocol schema change), `mise run blood:check` (the app in `blood/`, which
+  `app:install` installs), `mise run app:check` / `app:snap` (the Rust app in `app/`: Linux, and the way back).
 - Cargo only through `mise run app:*` or `bash scripts/cargo.sh cargo …`, never a bare `cargo`.
 
 ## Code

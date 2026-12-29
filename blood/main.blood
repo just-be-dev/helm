@@ -34,12 +34,13 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
     defer helm.desk.Wires.close(move wires)
     let files = helm.bundle.Files.find()
     let paths = helm.client.Paths.from_env()
+    if files.id == helm.bundle.HELM { paths = paths.as_helm() }
     let images = helm.images.Loader.open()?
     defer helm.images.Loader.close(move images)
     if sample {
         let app = helm.sample.open("${files.root}/sample", scene) catch { helm.sample.NoScene { name } => { std.sys.Stdio.eprintln("no scene $name"); return 2 }, _ => ? }
         app.light = light
-        show(mut app, helm.desk.Desk.sample(paths), wires, images, files.root, helm.crash_log.Log {}, size, true, snap)
+        show(mut app, helm.desk.Desk.sample(paths), wires, images, files.clone(), helm.crash_log.Log {}, size, true, snap)
         return 0
     }
     let app = App.new()
@@ -64,7 +65,7 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
         defer beside.cancel()
         let pictures = fork { images.run() }
         defer pictures.cancel()
-        show(mut app, move desk, wires, images, files.root, move log, size, false, snap)
+        show(mut app, move desk, wires, images, files.clone(), move log, size, false, snap)
     }
     0
 }
@@ -76,10 +77,10 @@ fn zone() -> i64 needs { std.sys.Process } {
 }
 
 /// Runs the window until it closes. `still`: the clock is the sample's, and pictures are read at once.
-fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images: helm.images.Loader, root: str, move log: helm.crash_log.Log, size: ui.Size, still: bool, snap: bool) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
+fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images: helm.images.Loader, files: helm.bundle.Files, move log: helm.crash_log.Log, size: ui.Size, still: bool, snap: bool) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
     let r = ui.app.Runner.open<helm.visitor.stage.Win, Msg>()
     defer r.close()
-    for (face, file) in helm.view.FONTS { r.font(face, "$root/$file", 0) }
+    for (face, file) in helm.view.FONTS { r.font(face, "${files.root}/$file", 0) }
     let (turns, window, replaced): (u64, Vec<helm.desk.Ask>, bool) = (0, [], false)
     // The feed and the thread stay at their end until the reader scrolls up.
     let (feed, thread) = (helm.view.Tail.of(helm.view.scroll_id(app, .Feed)), helm.view.Tail.of(helm.view.scroll_id(app, .Thread)))
@@ -148,6 +149,7 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
         }
         if changed { r.invalidate_all(); r.wake_now() }
         turns += 1
+        if turns == 1 && !still { helm.desk.Desk.ready(std.sys.Env.var("RUNE_READY_DIR") ?? "", files.id) }
         if snap { if turns % 2 == 0 { r.invalidate_all() }; if turns == SNAP_TURNS { r.request_quit() } else { r.wake_now() } }
     }
     // The new build has the drafts already.

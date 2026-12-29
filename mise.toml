@@ -130,7 +130,7 @@ run = "node scripts/protocol-fixtures.ts"
 description = "Emit dist/ (JS + .d.ts) for npm distribution; not needed to run from a checkout"
 run = "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/extension/agent/templates dist/extension/agent/ && cp -R src/cli/templates dist/cli/"
 
-# ---------------------------------------------------------------- the Helm app in Blood (blood/), replacing app/ piece by piece
+# ---------------------------------------------------------------- the Helm app (blood/), installed by app:install below
 
 [tasks."blood:build"]
 description = "Build the Blood app to blood/out/helm (macOS; on Linux see scripts/blood-linux.sh)"
@@ -138,17 +138,17 @@ dir = "blood"
 run = "mkdir -p out && blood pkg fetch && blood build helm.main -o out/helm && blood build helm.host.main -o out/helm-pty-host"
 
 [tasks."blood:run"]
-description = "Build the Blood app and open it on the helmd that runs, beside the Rust app; `-- --sample` shows made-up data instead"
+description = "Build the Blood app and open it on the helmd that runs, beside the installed one; `-- --sample` shows made-up data instead"
 depends = ["blood:build"]
 dir = "blood"
 run = "./out/helm"
 
 [tasks."blood:bundle"]
-description = "macOS: pack the Blood app (release) as blood/out/Helm Blood.app, with its own name and id beside the Rust Helm.app"
+description = "macOS: pack the Blood app (release) as blood/out/Helm Blood.app, with its own name and id beside the installed Helm.app"
 run = "sh scripts/blood-bundle.sh"
 
 [tasks."blood:open"]
-description = "macOS: pack the Blood app and open it (it never starts helmd by itself, nor touches the Rust app)"
+description = "macOS: pack the Blood app and open it (it never starts helmd by itself, nor touches the installed Helm.app)"
 depends = ["blood:bundle"]
 run = "open 'blood/out/Helm Blood.app'"
 
@@ -163,7 +163,7 @@ if [ "$(uname -s)" = Darwin ]; then (cd blood && blood test .); elif [ -n "${BLO
 description = "Which Rust files changed since they were ported to Blood, and which are still to port; `-- --mark <file>…` records a port"
 run = "node scripts/blood-drift.ts"
 
-# ---------------------------------------------------------------- the Helm app (app/, Rust + Rune)
+# ---------------------------------------------------------------- the Rust app (app/, Rust + Rune): Linux's app, and the way back on macOS
 
 [tasks."app:vt"]
 description = "Fetch libghostty-vt 1.0.2 (Ghostty's prebuilt macOS library, SHA-256 pinned) into $GHOSTTY_VT_DIR; no-op when present"
@@ -249,16 +249,19 @@ echo "wrote app/assets/Helm.icns"
 """
 
 [tasks."app:install"]
-description = "macOS: build the app and install it as ~/Applications/Helm.app (Dock, Spotlight, Launchpad)"
+description = "macOS: build the Helm app (blood/) and install it as ~/Applications/Helm.app (Dock, Spotlight, Launchpad)"
+run = "bash scripts/blood-install.sh"
+
+[tasks."app:install-rust"]
+description = "macOS: go back to the Rust app (app/): build it and install it as ~/Applications/Helm.app. Live reload then leaves the app alone until `mise run app:install`"
 depends = ["app:build"]
-dir = "app"
 run = """
-# Rune's installer (scripts/mac-app) from the Rune checkout Cargo uses.
-rune_dir=$(cargo metadata --format-version 1 | python3 -c 'import json,sys,os; m=json.load(sys.stdin); print(next(os.path.dirname(os.path.dirname(os.path.dirname(p["manifest_path"]))) for p in m["packages"] if p["name"]=="rune"))')
-# app-install.sh recovers when macOS leaves the new app stopped half-launched ("declined quit").
-bash ../scripts/app-install.sh "$HOME/Applications/Helm.app" helm-app \\
-  "$rune_dir/scripts/mac-app" --name Helm --id dev.just-be.helm --exe helm-app --bin target/release/helm-app --icon assets/Helm.icns
-echo "installed ~/Applications/Helm.app (open it with: helm app)"
+set -e
+bash scripts/app-install.sh "$HOME/Applications/Helm.app" helm-app \\
+  python3 scripts/mac-app/mac_app_install.py --name Helm --id dev.just-be.helm --exe helm-app --bin app/target/release/helm-app --icon app/assets/Helm.icns
+# Live reload leaves the app alone while this is there (src/daemon/live-reload).
+touch "$HOME/Applications/.Helm.app.rust"
+echo "installed the Rust app as ~/Applications/Helm.app; back to the Blood app: mise run app:install"
 """
 
 # ---------------------------------------------------------------- infra/ (Alchemy: Helm's Cloudflare OAuth client)

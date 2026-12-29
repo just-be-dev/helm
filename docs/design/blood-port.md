@@ -1,7 +1,8 @@
 # Porting the Helm app from Rust to Blood
 
-Status: every file of `app/` is ported (`sidecar/` stays). `app/` goes once the Blood app is checked by
-hand on a Mac (last section). Replaces the TypeScript window planned in
+Status: every file of `app/` is ported (`sidecar/` stays), and on macOS the Blood app is the Helm.app that
+`mise run app:install` and live reload install. `app/` stays as the way back (`mise run app:install-rust`) and as
+Linux's app; it goes once the Blood app is checked by hand on a Mac (last section) and runs on Linux. Replaces the TypeScript window planned in
 [effect-rune-port.md](effect-rune-port.md).
 
 ## Decisions
@@ -32,7 +33,17 @@ to it, without I/O; `desk.blood` carries out what that asks for; `view/` only dr
 ported from. `mise run blood:drift` lists the ones that changed since, and what is still to port.
 Run it before every piece, and before deleting anything in `app/`.
 
+## Taking over Helm.app
+
+The Blood app is installed under the Rust app's name, bundle id, icon and executable name (`helm-app`), so the Dock
+entry stays and the installer finds the running app. Both are signed ad hoc, whose signature changes with every build:
+macOS may ask again for a permission after an update, as it could with the Rust app. Neither registers `helm://` with macOS. It keeps its drafts, half-made annotations and acknowledged failures in the Rust app's files and
+formats, both ways; its first start copies what the Rust app left to `~/.helm/run/rust-app-backup/<time>/`. Settings
+are helmd's. Neither app remembers the window's size. `Helm Blood.app` and `blood:run`, to try a build, keep their own.
+
 ## What only a Mac can check
+
+That the installer's quit, swap and relaunch work with the real app: the tests use stand-ins for `open` and quitting.
 
 The Mac layer, notifications, VoiceOver, input methods and right-click (control-click too).
 Also the window: its red button hides it, the Dock icon brings it back, and ⌘Q and the Dock's Quit

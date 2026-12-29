@@ -488,6 +488,28 @@ mod tests {
         assert_eq!(b.draft_signature(), a.draft_signature());
     }
 
+    /// As `reload.rs`'s test of the same name, for the annotation draft.
+    #[test]
+    fn an_annotation_crosses_over_to_the_blood_app_and_back() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/fixtures/app-state");
+        let png = std::fs::read(fixtures.join("shot.png")).unwrap();
+        let mut s = draft_app();
+        s.markup.shots[0].image = Some(Ok(png.clone()));
+        s.markup.editing.as_mut().unwrap().image = Some(Ok(png));
+        if std::env::var("HELM_FIXTURES").as_deref() == Ok("write") {
+            save(&s.markup, &fixtures.join("rust/app-markup.json")).unwrap();
+        }
+        for app in ["rust", "blood"] {
+            let mut fresh = App::default();
+            // Reading a draft that is whole leaves its files alone.
+            load(&fixtures.join(app).join("app-markup.json")).expect(app).apply(&mut fresh);
+            assert_eq!(fresh.markup.marks, s.markup.marks, "{app}");
+            assert_eq!(fresh.markup.shots, s.markup.shots, "{app}");
+            assert_eq!(fresh.markup.editing, s.markup.editing, "{app}");
+            assert_eq!(fresh.markup.note.text, "half ünicode typed", "{app}");
+        }
+    }
+
     #[test]
     fn a_note_box_whose_screenshot_was_not_taken_takes_it_again() {
         let dir = temp("retake");

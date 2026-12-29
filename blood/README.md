@@ -4,11 +4,18 @@ Helm's desktop window drawn with Blood UI, on helmd or on made-up data (`--sampl
 the feed, agents, threads, commands in their terminals, artifacts and reviews with their comments, settings and costs,
 and Annotate UI. `AGENTS.md` says how it is put together, `mise run blood:drift` what is left.
 
-## Run it on a Mac
+## Install it
+
+`mise run app:install` builds it and installs it as `~/Applications/Helm.app`, and helmd's live reload does so after a change
+to this folder or the protocol. The installed app starts helmd when it isn't running. It keeps its drafts where the Rust app did
+(`~/.helm/run/app-restore.json`, `app-markup.json`), in the same formats; `crossover_tests.blood` holds both apps to that.
+`mise run app:install-rust` goes back to the Rust app.
+
+## Try a build on a Mac
 
 `mise run blood:run` builds it from source and opens it on the helmd that runs; `mise run blood:run -- --sample` shows made-up data.
 `mise run blood:open` packs `blood/out/Helm Blood.app` (`blood:bundle` only packs it): its own name and id, signed for this Mac only.
-Both sit beside the Rust Helm.app. They never start helmd by themselves ("Start helmd" in the window does), nor stop it or the other app.
+Both sit beside the installed Helm.app. They never start helmd by themselves ("Start helmd" in the window does), nor stop it or the other app.
 Their own files (what was open, drafts, crash reports) are in `~/.helm/run/blood-app/`; settings and what is read are helmd's, so shared.
 It needs Blood 0.0.26: `blood toolchain install 0.0.26` once, beside the ones you have; `blood` picks it here by itself. Its Mac code can be compiled on Linux too:
 `blood build helm.main --dev --target aarch64-apple-darwin --emit ir -o /tmp/mac`, then `clang -target arm64-apple-macosx15.0.0 -c` on each file.

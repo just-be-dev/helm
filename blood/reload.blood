@@ -15,11 +15,15 @@
 /// too.
 ///
 /// The drafts are saved regardless, so even a relaunch that goes ahead loses nothing: the Orchestrator composer (text,
-/// caret and selection, pasted images) and the needs-you answer panel. They go to `$HELM_HOME/run/blood-app/restore.json`
-/// (0600, images beside it in `restore-images/`, 0700) with the view, on quit (the installer's, ⌘Q), before a
-/// relaunch, and `SAVE_DEBOUNCE` after they last changed (so a crash keeps them too). The next start reads and deletes
-/// the file and puts the drafts back in their fields, focused, **never sent**; the view only when the file is fresh,
-/// the drafts whatever its age.
+/// caret and selection, pasted images) and the needs-you answer panel. They go to `$HELM_HOME/run/app-restore.json`
+/// (0600, images beside it in `app-restore-images/`, 0700) with the view, on quit (the installer's, ⌘Q), before a
+/// relaunch, and `SAVE_DEBOUNCE` after they last changed (so a crash keeps them too). The next start reads the file and
+/// puts the drafts back in their fields, focused, **never sent**; the view only when the file is fresh, the drafts
+/// whatever its age. While there is a draft there is a file: the start replaces it, and never leaves a moment without one.
+///
+/// It is the Rust app's file, in its format, so a draft crosses over when one app replaces the other, either way
+/// (`test/fixtures/app-state` has one of each, read by both apps' tests). What the Rust app left is copied aside first
+/// (`back_up_rust`). Helm Blood.app and `blood:run` keep theirs in `run/blood-app/` (`helm.client.Paths`).
 ///
 /// The watch is on when the app runs from an app bundle; `HELM_APP_RELOAD=1` turns it on elsewhere, `HELM_APP_RELOAD=0`
 /// off. Saving drafts is always on.
@@ -39,6 +43,8 @@ pub const TYPING_PAUSE: i64 = 30_000
 pub const SAVE_DEBOUNCE: i64 = 1000
 /// A restore file older than this restores the drafts but not the view (a crash long ago).
 const RESTORE_MAX_AGE: i64 = 300_000
+/// `Restore.app` in a file this app wrote.
+const BLOOD: str = "blood"
 
 // ---------------------------------------------------------------- the executable
 
@@ -103,6 +109,8 @@ pub fn start_new_build(exe: str, args: Vec<str>) needs { std.sys.Process } fails
     pub artifact: Option<SavedArtifact> = .None
     /// Unix seconds when it was written.
     pub written: i64 = 0
+    /// Which app wrote it: "blood"; the Rust app doesn't say.
+    pub app: str = ""
 }
 
 /// A composer image: its bytes are `file` in the images directory.
@@ -161,7 +169,7 @@ pub fn Restore.has_draft(r: Restore) -> bool {
 }
 
 /// Changes whenever a draft, the view or a panel does.
-fn Restore.signature(r: Restore) -> u64 { std.hash.fnv1a(std.bytes.of_str(std.json.encode(Restore { written: 0, ..r.clone() }))) }
+fn Restore.signature(r: Restore) -> u64 { std.hash.fnv1a(std.bytes.of_str(std.json.encode(Restore { written: 0, app: "", ..r.clone() }))) }
 
 /// `/run/restore.json`'s images are in `/run/restore-images`.
 fn images_dir(path: str) -> str { "${std.text.strip_suffix(path, ".json") ?? path}-images" }
@@ -180,7 +188,7 @@ pub fn Restore.save(r: Restore, path: str, now: i64, image: SavedImage -> Vec<u8
         for img in r.images { if !there.contains(img.file) { write_private("$dir/${img.file}", image(img))? } }
         for name in there { if !r.images.any({ i => i.file == name }) { std.sys.Fs.remove("$dir/$name") ?? () } }
     }
-    write_private(path, std.bytes.of_str(std.json.encode(Restore { written: now / 1000, ..r.clone() })))?
+    write_private(path, std.bytes.of_str(std.json.encode(Restore { written: now / 1000, app: BLOOD, ..r.clone() })))?
 }
 
 /// Replaces `path` with `bytes`, readable by the user only.
@@ -193,12 +201,49 @@ fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.Io
     std.sys.AtomicFile.commit(move file)?
 }
 
-/// Reads and deletes the restore file and its images. The view comes back only from a fresh file; the drafts from any.
-pub fn take(path: str, now: i64) -> Option<Taken> needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(path) ?? ""
+/// Copies what the Rust app left (`names`, beside each other in one folder) to a folder of its own under
+/// `rust-app-backup/` there, before this app touches it. True when it did. A file this app wrote is not copied.
+pub fn back_up_rust(restore: str, others: [str], now: i64) -> bool needs { std.sys.Fs } {
+    let backups = "${std.path.parent(restore) ?? "."}/rust-app-backup"
+    let text: Option<str> = try std.sys.Fs.read_text(restore)
+    if text is .Some(text) {
+        if (try std.json.decode<Restore>(text)) is .Ok(r) && r.app == BLOOD { return false }
+    } else if std.sys.Fs.exists(backups) ?? false || !others.any({ o => std.sys.Fs.exists(o) ?? false }) {
+        // A Rust app that crashed left no restore file, but may have left an annotation: once is enough for that.
+        return false
+    }
+    let into = "$backups/$now"
+    let files = [o.clone() for o in others]
+    files.push(restore.clone())
+    let made: Option<()> = try copy_state(files, into)
+    made.is_some()
+}
+
+/// Copies each file, and the images beside it, into the folder `into`; one that isn't there is skipped.
+fn copy_state(files: Vec<str>, into: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(into) ?? ".")?
+    std.sys.Fs.create_dir_mode(into, 0o700)?
+    for path in files {
+        let .Ok(bytes) = try std.sys.Fs.read(path) else { continue }
+        write_private("$into/${std.path.file_name(path) ?? "file"}", bytes)?
+        let images = images_dir(path)
+        let .Ok(there) = try std.sys.Fs.list(images) else { continue }
+        let copy = "$into/${std.path.file_name(images) ?? "images"}"
+        std.sys.Fs.create_dir_mode(copy, 0o700)?
+        for e in there { if (try std.sys.Fs.read("$images/${e.name}")) is .Ok(png) { write_private("$copy/${e.name}", png)? } }
+    }
+}
+
+/// Deletes the restore file and its images.
+pub fn clear(path: str) needs { std.sys.Fs } {
     std.sys.Fs.remove(path) ?? ()
+    std.sys.Fs.remove_tree(images_dir(path)) ?? ()
+}
+
+/// Reads the restore file and its images. The view comes back only from a fresh file; the drafts from any.
+pub fn read(path: str, now: i64) -> Option<Taken> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
     let dir = images_dir(path)
-    defer { std.sys.Fs.remove_tree(dir) ?? () }
     let r = std.json.decode<Restore>(text) ?? return .None
     let (kept, images): (Vec<SavedImage>, Vec<Vec<u8>>) = ([], [])
     for img in r.images {
@@ -267,11 +312,22 @@ pub fn Reload.note(mut r: Reload, drafts: Restore, busy: Busy, now: i64) needs {
     r.hold(r.reason(drafts, busy, now).is_some())
 }
 
+/// The app has the drafts of the restore file: replaces the file with them as they are in the app now, whose images have
+/// names of their own, or deletes it when there are none.
+pub fn Reload.restored(mut r: Reload, drafts: Restore, now: i64, image: SavedImage -> Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if r.path.is_empty() { return }
+    if !drafts.has_draft() { clear(r.path); return }
+    std.sys.Fs.remove_tree(images_dir(r.path)) ?? ()
+    drafts.save(r.path, now, image)?
+    // Written: a draft that is sent now has to leave the file too.
+    r.saved = .Some(drafts.signature())
+}
+
 /// Every `TICK`: saves drafts that settled, and lets the busy marker go after the typing pause.
 pub fn Reload.tick(mut r: Reload, drafts: Restore, busy: Busy, now: i64, image: SavedImage -> Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
     if r.path.is_empty() { return }
     r.note(drafts, busy, now)
-    // Nothing typed since the start (or since the restore file was taken): nothing to write.
+    // Nothing typed since the start, and no file: nothing to write.
     if r.saved is .None && !drafts.has_draft() && busy.markup == 0 { r.saved = r.seen }
     if r.saved != r.seen && r.typing_idle(now) >= SAVE_DEBOUNCE {
         drafts.save(r.path, now, image)?

@@ -1,6 +1,9 @@
-/// Where the app's own files are: in its bundle (`Helm Blood.app/Contents/Resources`, made by
+/// Where the app's own files are: in its bundle (`Helm.app/Contents/Resources`, or `Helm Blood.app`, made by
 /// `scripts/blood-bundle.sh`), else in the checkout it was built in.
 namespace helm.bundle
+
+/// The installed app's bundle id: the Rust app's too, so macOS sees one app.
+pub const HELM: str = "dev.just-be.helm"
 
 pub struct Files {
     /// Holds `fonts/` and `sample/`.
@@ -11,14 +14,19 @@ pub struct Files {
     pub bundled: bool
     /// The commit it was built from, when the bundle says.
     pub commit: str = ""
+    /// The bundle's id; "" outside one.
+    pub id: str = ""
 }
 
 /// `Contents/Resources` of the bundle that `exe` runs from.
 fn resources(exe: str) -> Option<str> { if (try exe.split_once("/Contents/MacOS/")) is .Ok(p) { .Some("${p.before}/Contents/Resources") } else { .None } }
 
+/// What the bundle script wrote in a small file of `Contents/Resources`; "" without it.
+fn said(dir: str, name: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text("$dir/$name") ?? "").trim() }
+
 pub fn Files.find() -> Files needs { std.sys.Fs, std.sys.Process } {
     let exe = std.sys.Process.self_path() ?? ""
-    if resources(exe) is .Some(dir) { return Files { root: dir.clone(), sounds: "$dir/sounds", bundled: true, commit: (std.sys.Fs.read_text("$dir/commit") ?? "").trim() } }
+    if resources(exe) is .Some(dir) { return Files { root: dir.clone(), sounds: "$dir/sounds", bundled: true, commit: said(dir, "commit"), id: said(dir, "id") } }
     // `blood/out/helm`, or a program built elsewhere and run in `blood/`.
     let root = "."
     if checkout() is .Some(dir) { root = "$dir/blood" }
@@ -29,7 +37,7 @@ pub fn Files.find() -> Files needs { std.sys.Fs, std.sys.Process } {
 pub fn checkout() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
     let dir = std.sys.Process.self_path() ?? ""
     if resources(dir) is .Some(files) {
-        let kept = (std.sys.Fs.read_text("$files/checkout") ?? "").trim()
+        let kept = said(files, "checkout")
         return if std.sys.Fs.exists("$kept/bin/helm") ?? false { .Some(kept) } else { .None }
     }
     while (try std.path.parent(dir)) is .Ok(up) {

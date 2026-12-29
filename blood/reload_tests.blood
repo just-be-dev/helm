@@ -7,6 +7,12 @@ fn png(_img: helm.reload.SavedImage) -> Vec<u8> { PNG.to_vec() }
 
 fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
+fn take(path: str, now: i64) -> Option<helm.reload.Taken> needs { std.sys.Fs } {
+    let taken = helm.reload.read(path, now)
+    helm.reload.clear(path)
+    taken
+}
+
 test "relaunches when nothing would be lost" {
     let idle = helm.reload.Busy {}
     let pause = helm.reload.TYPING_PAUSE
@@ -70,10 +76,10 @@ test "the view and drafts survive a relaunch" {
         drafts().save(path, NOW, { _ => [] })?
         assert !exists("$images/old.png")
 
-        let .Some(taken) = helm.reload.take(path, NOW + 1000) else { assert false; return }
-        assert taken.restore == helm.reload.Restore { written: NOW / 1000, ..drafts() } && taken.images == [PNG.to_vec()]
+        let .Some(taken) = take(path, NOW + 1000) else { assert false; return }
+        assert taken.restore == helm.reload.Restore { written: NOW / 1000, app: "blood", ..drafts() } && taken.images == [PNG.to_vec()]
         assert !exists(path) && !exists(images)
-        assert helm.reload.take(path, NOW) is .None
+        assert take(path, NOW) is .None
     }
 }
 
@@ -83,7 +89,7 @@ test "an old restore file brings back the drafts but not the view" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let path = dir.join("app-restore.json")?
         drafts().save(path, NOW - 301_000, png)?
-        let .Some(taken) = helm.reload.take(path, NOW) else { assert false; return }
+        let .Some(taken) = take(path, NOW) else { assert false; return }
         assert taken.restore.place() == ("dispatch", .None) && taken.restore.thread is .None && taken.restore.sidebar_open
         assert taken.restore.draft == "half typed" && taken.restore.need.is_some() && taken.images.len() == 1
     }
@@ -99,12 +105,12 @@ test "the Rust app's file loads, and a broken one is ignored" {
         std.sys.write_text(dir.join("secret")?, "x")?
         let rust = r#"{"view":"bridge","agent":null,"thread":null,"draft":"d","anchor":1,"focus":1,"images":[{"name":"a","file":"k.png","size":[4,3]},{"name":"x","file":"../secret","size":null}],"files":[],"need":null,"showTools":true,"sidebarOpen":true,"transcript":true,"artifact":null,"written":1800000000}"#
         std.sys.write_text(path, rust)?
-        let .Some(taken) = helm.reload.take(path, NOW) else { assert false; return }
+        let .Some(taken) = take(path, NOW) else { assert false; return }
         // Only the image inside the directory.
         assert taken.restore.transcript && taken.restore.place().0 == "dispatch" && [i.name.clone() for i in taken.restore.images] == ["a"]
         for bad in ["{ not json", r#"{"view":"agent","agent":7,"thread":[]}"#] {
             std.sys.write_text(path, bad)?
-            assert helm.reload.take(path, NOW) is .None && !exists(path)
+            assert take(path, NOW) is .None && !exists(path)
         }
     }
 }
@@ -148,6 +154,6 @@ test "drafts are saved once they settle, and the marker follows the typing pause
         r.note(typed("hello"), idle, later + 60_001)
         r.quit(typed("hello"), later + 60_002, png)?
         assert !exists(marker)
-        assert helm.reload.take(path, later + 60_003) is .Some(t) && t.restore.draft == "hello"
+        assert take(path, later + 60_003) is .Some(t) && t.restore.draft == "hello"
     }
 }

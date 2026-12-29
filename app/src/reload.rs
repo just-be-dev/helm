@@ -779,6 +779,55 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The app state both apps read (`test/fixtures/app-state`): `rust/` is what this app wrote, `blood/`
+    /// what the Blood app did. `HELM_FIXTURES=write` writes this app's again.
+    #[test]
+    fn a_draft_crosses_over_to_the_blood_app_and_back() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test/fixtures/app-state");
+        let png = std::fs::read(fixtures.join("shot.png")).unwrap();
+        let mut s = App::default();
+        s.view = View::Agent("board".into());
+        s.thread = Some(crate::state::OpenThread { id: "board-3".into(), ..Default::default() });
+        s.draft = rune::TextEdit::new("half ünicode typed");
+        s.draft.set_selection(5, 9);
+        s.attachments.add("shot.png", png.as_slice().into(), Some((4, 3)), None).unwrap();
+        s.file_refs.push("/tmp/a b.txt".into());
+        s.open_need("board", "db");
+        if let Some(p) = s.need.as_mut() {
+            p.text = rune::TextEdit::new("after the deploy");
+            p.option = Some("Yes".into());
+        }
+        s.sidebar.set_open(false);
+        let mut saved = Restore::capture(&s);
+        for i in &mut saved.images {
+            i.file = "k1.png".into();
+        }
+        let ours = fixtures.join("rust/app-restore.json");
+        if std::env::var("HELM_FIXTURES").as_deref() == Ok("write") {
+            saved.save(&ours).unwrap();
+        }
+        for app in ["rust", "blood"] {
+            let dir = temp(&format!("cross-{app}"));
+            let path = dir.join("app-restore.json");
+            std::fs::copy(fixtures.join(app).join("app-restore.json"), &path).unwrap();
+            std::fs::create_dir_all(images_dir(&path)).unwrap();
+            std::fs::copy(fixtures.join(app).join("app-restore-images/k1.png"), images_dir(&path).join("k1.png")).unwrap();
+            // Written long ago: only the drafts come back, as after a crash.
+            let old = Restore::take(&path).expect(app);
+            assert_eq!(old.need, saved.need, "{app}");
+            assert_eq!((&old.draft, old.anchor, old.focus), (&saved.draft, 5, 9), "{app}");
+            assert_eq!(old.files, saved.files, "{app}");
+            assert_eq!(old.images[0].bytes.as_deref(), Some(png.as_slice()), "{app}");
+            // The rest of the file, as a fresh one would restore it.
+            let text = std::fs::read_to_string(fixtures.join(app).join("app-restore.json")).unwrap();
+            let mut whole: Restore = serde_json::from_str(&text).unwrap();
+            whole.written = saved.written;
+            whole.images[0].bytes = saved.images[0].bytes.clone();
+            assert_eq!(whole, saved, "{app}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
     #[test]
     fn the_artifact_panel_comes_back_and_a_stale_view_falls_back_to_the_orchestrator() {
         let mut s = App::default();
