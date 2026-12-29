@@ -26,9 +26,9 @@ pub const SIZE: f32 = 12.0
 pub const CELL: (f32, f32) = (7.2, 16.0)
 
 /// Its own colours, the same in light and dark mode (a terminal is dark).
-const TEXT: ui.terminal.Srgb = ui.terminal.Srgb { r: 0xd8, g: 0xdc, b: 0xe1 }
-const GROUND: ui.terminal.Srgb = ui.terminal.Srgb { r: 0x17, g: 0x19, b: 0x1d }
-const CURSOR: ui.terminal.Srgb = ui.terminal.Srgb { r: 0x8a, g: 0xb4, b: 0xf8 }
+const TEXT: vt.Rgb = vt.Rgb { r: 0xd8, g: 0xdc, b: 0xe1 }
+const GROUND: vt.Rgb = vt.Rgb { r: 0x17, g: 0x19, b: 0x1d }
+const CURSOR: vt.Rgb = vt.Rgb { r: 0x8a, g: 0xb4, b: 0xf8 }
 /// Ghostty's sixteen, which the Rust app's terminals have.
 const ANSI: [u32; 16] = [
     0x1d1f21, 0xcc6666, 0xb5bd68, 0xf0c674, 0x81a2be, 0xb294bb, 0x8abeb7, 0xc5c8c6
@@ -80,7 +80,7 @@ pub fn run_key(wire: str) -> (str, str) {
 pub fn Terminal.new(key: (str, str), cols: u64) -> Terminal {
     let pane = ui.terminal.PaneState.new(ROWS, clamp(cols), .Dark)
     let theme = ui.terminal.Theme { fg: TEXT, bg: GROUND, cursor: CURSOR, cursor_text: GROUND, ..ui.terminal.Theme.dark() }
-    for i in 0..16u64 { theme.ansi[i] = ui.terminal.Srgb { r: (ANSI[i] >> 16).to_u8(), g: (ANSI[i] >> 8).to_u8(), b: ANSI[i].to_u8() } }
+    for i in 0..16u64 { theme.ansi[i] = vt.Rgb { r: (ANSI[i] >> 16).to_u8(), g: (ANSI[i] >> 8).to_u8(), b: ANSI[i].to_u8() } }
     pane.set_custom_theme(theme, .Dark)
     pane.set_metrics(ui.terminal.CellMetrics { cell_w: CELL.0, cell_h: CELL.1, pad_x: PAD, pad_y: PAD, ..ui.terminal.CellMetrics.default_mono() }, SIZE)
     pane.mono_face = helm.view.MONO

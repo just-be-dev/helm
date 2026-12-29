@@ -51,8 +51,8 @@ fn Rig.right_down(mut r: Rig, x: f32, y: f32) {
             .On { msg } => {
                 let sink = ui.dispatch_prepare(mut r.w)
                 helm.gallery.on(mut r.app, move msg, mut sink)
-                ui.dispatch_commit(mut r.w, move sink)
-                pump = .Draw
+                ui.dispatch_enqueue(mut r.w, move sink)
+                pump = drv.after_on(mut r.w)
             }
         }
     }

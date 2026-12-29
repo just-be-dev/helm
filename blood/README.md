@@ -10,7 +10,7 @@ and Annotate UI. `AGENTS.md` says how it is put together, `mise run blood:drift`
 `mise run blood:open` packs `blood/out/Helm Blood.app` (`blood:bundle` only packs it): its own name and id, signed for this Mac only.
 Both sit beside the Rust Helm.app. They never start helmd by themselves ("Start helmd" in the window does), nor stop it or the other app.
 Their own files (what was open, drafts, crash reports) are in `~/.helm/run/blood-app/`; settings and what is read are helmd's, so shared.
-It needs Blood 0.0.25, which `blood` offers to download. Its Mac code can be compiled on Linux too:
+It needs Blood 0.0.26: `blood toolchain install 0.0.26` once, beside the ones you have; `blood` picks it here by itself. Its Mac code can be compiled on Linux too:
 `blood build helm.main --dev --target aarch64-apple-darwin --emit ir -o /tmp/mac`, then `clang -target arm64-apple-macosx15.0.0 -c` on each file.
 
 ## Tests and Linux

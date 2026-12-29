@@ -9,7 +9,7 @@ namespace helm
 const WIDTH: f32 = 1180.0
 const HEIGHT: f32 = 760.0
 /// How small the window gets.
-const LEAST: ui.app.Size = ui.app.Size { w: 720.0, h: 480.0 }
+const LEAST: ui.Size = ui.Size { w: 720.0, h: 480.0 }
 /// Turns a picture takes to settle: text is measured, and what opens fades in.
 const SNAP_TURNS: u64 = 40
 
@@ -93,8 +93,8 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
     let mac = helm.mac.Bridge.new()
     let screen = helm.mac.Screen {}
     while r.next(mut app, { a, mut sh =>
-        let least: Option<ui.app.Size> = if snap { .None } else { .Some(LEAST) }
-        sh.window_with(.Main, "Helm", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: size.0, h: size.1 }, min: least } })
+        let least: Option<ui.Size> = if snap { .None } else { .Some(LEAST) }
+        sh.window_with(.Main, "Helm", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: size.0, h: size.1 }, min: least } })
         // A picture's window calls every descriptor ready each turn, and never comes to rest.
         if !snap {
             for fd in wires.fds() { sh.fd(fd, .Woken) }
