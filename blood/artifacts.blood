@@ -85,6 +85,8 @@ pub struct Panel {
     pub path_copied: Option<f64> = .None
     /// A video's time, transcript and marks.
     pub video: Option<helm.video.Video> = .None
+    /// Goes to the first decision without an answer, once the answers are read.
+    pub to_open: bool = false
 }
 
 /// A markdown document as it is drawn: with its `mermaid diff`, `services` and `callstack` blocks expanded.
@@ -146,6 +148,11 @@ pub struct Artifacts {
     /// Artifacts the app has seen, by agent and id, for the cards' kind and version.
     known: Map<(str, str), helm.protocol.Artifact> = Map.new()
     loading: Set<str> = []
+    /// The needs-you item whose document was asked for last ([open_item]), until it is here or something else opens.
+    wanted: Option<For> = .None
+    /// Panels a click on a visitor or a banner took off the screen with something being written in them: it is there
+    /// again when their artifact is opened.
+    aside: Map<(str, str), Panel> = Map.new()
     acts: Vec<Act> = []
 }
 
@@ -165,6 +172,8 @@ pub enum Act {
     Show { target: helm.links.Artifact, follow: bool }
     /// The new latest version, which takes the place of the one shown once it is here.
     Latest(helm.links.Artifact)
+    /// The document a needs-you item is about. The panel changes once it is here; without it the item opens.
+    Item { target: helm.links.Artifact, agent: str, item: str }
     /// A page for the browser.
     Page
     PageLink
@@ -237,10 +246,62 @@ pub fn Artifacts.restore(mut a: Artifacts, t: helm.links.Artifact) {
 
 /// Loads a version into the panel. What is being written and what is open stay when it is the same artifact.
 fn Artifacts.show(mut a: Artifacts, t: helm.links.Artifact, follow: bool) {
-    let next = Panel { target: .Some(t.clone()) }
-    if a.panel is .Some(was) && was.target is .Some(o) && same(o, t) { next.keep(was) }
-    a.panel = .Some(next)
+    a.fresh(t)
     a.ask(get(t), .Show { target: t.clone(), follow })
+}
+
+/// An empty panel for `t`, with what was being written on it.
+fn Artifacts.fresh(mut a: Artifacts, t: helm.links.Artifact) {
+    a.wanted = .None
+    let (next, key) = (Panel { target: .Some(t.clone()) }, (t.agent_id.clone(), t.id.clone()))
+    if a.panel is .Some(was) && was.of(t) { next.keep(was) } else if a.aside.lookup(key) is .Some(was) {
+        next.keep(was)
+        // What the player had is gone; the words written beside it are not.
+        if was.video is .Some(v) { next.video = .Some(helm.video.Video { play: .None, held: .Nothing, ..v.clone() }) }
+        let _ = a.aside.remove(key)
+    }
+    a.panel = .Some(next)
+}
+
+/// Whether it shows a version of `t`.
+fn Panel.of(p: Panel, t: helm.links.Artifact) -> bool { p.target is .Some(o) && same(o, t) }
+
+/// Whether a comment, a follow-up, a proposal or a decision's note is being written in it.
+fn Panel.writing(p: Panel) -> bool {
+    p.notes.composer is .Some(c) && !c.text.trim().is_empty() || p.notes.follow_up is .Some(f) && !f.text.trim().is_empty() || p.notes.proposal_edit.is_some()
+        || p.decisions.editing.is_some() || p.video is .Some(v) && (v.edit.is_some() || !v.text.trim().is_empty())
+}
+
+/// Keeps what is being written in a panel that leaves the screen.
+fn Artifacts.set_aside(mut a: Artifacts, p: Panel) { if p.writing() && p.target is .Some(t) { a.aside.insert((t.agent_id.clone(), t.id.clone()), p.clone()) } }
+
+/// The document of a needs-you item is here: it takes the window, a page the browser. One that is open already in this
+/// version stays as it is. `decisions`: it goes to the first one without an answer.
+fn Artifacts.show_item(mut a: Artifacts, move got: helm.protocol.ArtifactGetResult, t: helm.links.Artifact, decisions: bool) {
+    if got.version.kind == "html" {
+        a.remember(got.artifact)
+        return a.acts.push(.Opens(.Open(got.path.clone())))
+    }
+    let (was, stays) = (a.panel.clone(), false)
+    if was is .Some(p) {
+        stays = p.of(t)
+        if stays && p.got is .Some(g) && g.version.version == got.version.version {
+            a.remember(got.artifact)
+            p.target = .Some(t.clone())
+            p.to_open = decisions
+            // The cards are only in the document as rendered.
+            if decisions { p.show_source = false; a.ask(helm.decide.load(helm.decide.Doc { agent_id: t.agent_id.clone(), id: t.id.clone(), version: got.version.version }), .Decisions(t.clone())) }
+            if !a.full && p.expandable() { a.place.keep(); a.full = true }
+            a.panel = .Some(p)
+            return
+        }
+        if !stays { a.set_aside(p) }
+    }
+    a.fresh(t)
+    helm.change(mut a.panel) { mut p => p.to_open = decisions }
+    a.full = true
+    if !stays { a.place.top() }
+    a.got(move got, t, false)
 }
 
 /// What stays when the panel goes from version `was` to another of the same artifact. The cards draw the answers known
@@ -256,7 +317,10 @@ pub fn Artifacts.step(mut a: Artifacts, version: u32) {
     if p.target is .Some(t) { a.show(helm.links.Artifact { version: .Some(version), ..t.clone() }, true) }
 }
 
-pub fn Artifacts.close(mut a: Artifacts) { a.panel = .None; a.full = false }
+pub fn Artifacts.close(mut a: Artifacts) { a.panel = .None; a.full = false; a.wanted = .None }
+
+/// Something else opened: an item's document that is still on its way stays closed.
+pub fn Artifacts.forget_item(mut a: Artifacts) { a.wanted = .None }
 
 /// ⇧⌘F and the header's button, with a document that can take the window.
 pub fn Artifacts.toggle_full(mut a: Artifacts) {
@@ -333,6 +397,8 @@ pub fn Artifacts.answered(mut a: Artifacts, why: For, reply: Result<str, helm.re
             a.panel = .Some(next)
             a.got(read(json, helm.protocol.ArtifactGetResult {}), target, true)
         }
+        // Asked and answered with the app ([item_replied]).
+        .Item { .. } => {}
         .Page | .PageLink => {
             if reply is .Err(_) { return }
             let got = read(json, helm.protocol.ArtifactGetResult {})
@@ -386,6 +452,7 @@ pub fn Artifacts.follow_link(mut a: Artifacts, href: str) {
 /// A click on an output file (see the module notes).
 pub fn Artifacts.open_output(mut a: Artifacts, agent_id: str, f: helm.protocol.OutputFile) {
     if f.kind == "artifact" && f.artifact_id is .Some(id) { return a.open(helm.links.Artifact { agent_id: agent_id.clone(), id: id.clone() }) }
+    a.wanted = .None
     let p = Panel { file: .Some(f.clone()) }
     match helm.doc_links.file_kind(f.path) {
         // A plain HTML file has no CSP: Finder, like anything that could run.
@@ -578,6 +645,49 @@ pub fn open(mut a: helm.App, target: helm.links.Artifact, full: bool) {
     settle(mut a)
 }
 
+/// The document a needs-you item is about: that of its open decisions, or the one it links. None for other items.
+pub fn item_document(a: helm.App, agent: str, item: str) -> Option<helm.links.Artifact> {
+    if helm.decide.item_artifact(item) is .Some(id) { return .Some(helm.links.Artifact { agent_id: agent.clone(), id }) }
+    helm.links.artifact(a.need_item(agent, item)?.link ?? "")
+}
+
+/// A click on a visitor or a banner of a needs-you item: its agent's pane, and over that the document it is about, in
+/// the whole window. When the document can't be read, and for an item without one, the item's answer panel.
+pub fn open_item(mut a: helm.App, agent: str, item: str) {
+    let (panel, full, target) = (a.artifacts.panel.clone(), a.artifacts.full, item_document(a, agent, item))
+    helm.review.set_aside(mut a)
+    a.select(.Agent(agent.clone()))
+    // Going there closes the panel. The document asked for is put back, as the user left it.
+    if a.artifacts.panel.is_none() && panel is .Some(p) {
+        if target is .Some(t) && p.of(t) { a.artifacts.panel = .Some(p.clone()); a.artifacts.full = full } else { a.artifacts.set_aside(p) }
+    }
+    let .Some(t) = target else { return answer(mut a, agent, item) }
+    let why: For = .Item { target: t.clone(), agent: agent.clone(), item: item.clone() }
+    a.artifacts.wanted = .Some(why.clone())
+    a.ask(.Artifacts(why), get(t))
+}
+
+/// The item's answer panel, if the item is still there.
+fn answer(mut a: helm.App, agent: str, item: str) { if a.need_item(agent, item).is_some() { helm.needs.open(mut a, agent, item) } }
+
+fn item_replied(mut a: helm.App, why: For, reply: helm.Reply) {
+    let .Item { target, agent, item } = why else { return }
+    // Something else was opened meanwhile.
+    if a.artifacts.wanted != .Some(why.clone()) { return }
+    a.artifacts.wanted = .None
+    let got = reply.read<helm.protocol.ArtifactGetResult>() catch { e => {
+        if a.need_item(agent, item).is_none() { a.warn("Could not open the document: ${helm.error_text(e)}") }
+        return answer(mut a, agent, item)
+    } }
+    // Its file is gone.
+    if !(got.version.kind is "image" | "video") && got.text.is_none() { return answer(mut a, agent, item) }
+    helm.needs.set_aside(mut a)
+    a.images.open = .None
+    a.visitors.opened(helm.visitor.lineup.key(agent, item))
+    if got.version.kind != "html" { helm.review.set_aside(mut a); helm.review.close(mut a) }
+    a.artifacts.show_item(got, target, helm.decide.item_artifact(item).is_some())
+}
+
 /// The agent's artifacts and output files.
 pub fn load(mut a: helm.App, agent: str) {
     a.artifacts.load_artifacts(agent)
@@ -601,10 +711,16 @@ pub fn restore_panel(mut a: helm.App) {
 /// What ⌘R keeps: the panel, to be read again, and the rows that are open.
 pub fn Artifacts.reopened(a: Artifacts) -> Artifacts {
     let panel: Option<Panel> = if a.panel is .Some(p) { .Some(Panel { got: .None, error: .None, ..p.clone() }) } else { .None }
-    Artifacts { panel, full: a.full, place: a.place.clone(), show_all: a.show_all.clone(), files_open: a.files_open.clone() }
+    Artifacts { panel, full: a.full, place: a.place.clone(), show_all: a.show_all.clone(), files_open: a.files_open.clone(), wanted: a.wanted.clone(), aside: a.aside.clone() }
 }
 
 pub fn replied(mut a: helm.App, move tag: For, reply: helm.Reply) {
-    a.artifacts.answered(tag, reply.text)
+    if tag is .Item { .. } { item_replied(mut a, tag, reply) } else { a.artifacts.answered(tag, reply.text) }
     settle(mut a)
+    let read = match a.artifacts.panel { .Some(p) => tag is .Decisions(_) && p.to_open, _ => false }
+    if read {
+        helm.change(mut a.artifacts.panel) { mut p => p.to_open = false }
+        let first: Option<str> = if a.artifacts.panel is .Some(p) { p.decisions.first_open() } else { .None }
+        if first is .Some(id) { helm.decide.act(mut a, .Jump(id)) }
+    }
 }

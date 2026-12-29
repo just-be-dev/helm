@@ -332,10 +332,24 @@ pub fn on(mut a: helm.App, move msg: Msg) {
 }
 
 pub fn open(mut a: helm.App, agent: str, item: str) {
-    a.need = .Some(Panel { agent_id: agent.clone(), item_id: item.clone() })
+    let begun: Option<Panel> = if a.need is .Some(p) && p.is_for(agent, item) { .Some(p.clone()) } else if a.need_kept is .Some(p) && p.is_for(agent, item) { a.need_kept.take() } else { .None }
+    a.need = .Some(begun ?? Panel { agent_id: agent.clone(), item_id: item.clone() })
+    a.artifacts.forget_item()
     a.visitors.opened(helm.visitor.lineup.key(agent, item))
     a.effect(.Focus(.Need))
     a.acted()
+}
+
+/// Whether it answers this item, with nothing sent quietly.
+fn Panel.is_for(p: Panel, agent: str, item: str) -> bool { p.agent_id == agent && p.item_id == item && !p.quiet }
+
+/// Closes the answer panel for a document that takes its place; an answer begun in it is there when the item is opened
+/// again. One on its way closes by itself.
+pub fn set_aside(mut a: helm.App) {
+    let .Some(p) = a.need.clone() else { return }
+    if p.sending || p.quiet { return }
+    if p.option.is_some() || !p.text.trim().is_empty() { a.need_kept = .Some(p) }
+    a.need = .None
 }
 
 /// Sends the panel's answer. The panel closes when helmd took it; the item then shows as answered until its agent

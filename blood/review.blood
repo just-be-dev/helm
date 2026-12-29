@@ -1207,8 +1207,23 @@ pub fn show(mut a: helm.App, thread: str, item: Option<str>) {
     if a.review is .Some(r) && r.thread_id == thread { helm.change(mut a.review) { mut r => r.reopen(item, full) } } else {
         close(mut a)
         a.review = .Some(open(thread, item, full))
+        if a.review_begun is .Some(b) && b.thread == thread {
+            helm.change(mut a.review) { mut r => r.composer = b.composer.clone(); r.follow_up = b.follow_up.clone() }
+            a.review_begun = .None
+        }
     }
     settle(mut a)
+}
+
+/// What was being written in a review that left the screen for a needs-you item, until the review is opened again.
+@derive(Eq, Show) pub struct Begun { pub thread: str, pub composer: Option<Composer>, pub follow_up: Option<FollowUp> }
+
+/// Keeps the comment and the follow-up being written in the open review. One on its way is helmd's.
+pub fn set_aside(mut a: helm.App) {
+    let .Some(r) = a.review.clone() else { return }
+    let composer = r.composer.filter { c => !c.asking && !c.text.trim().is_empty() }
+    let follow_up = r.follow_up.filter { f => !f.sending && !f.text.trim().is_empty() }
+    if composer.is_some() || follow_up.is_some() { a.review_begun = .Some(Begun { thread: r.thread_id.clone(), composer, follow_up }) }
 }
 
 /// Closes it, with its general comment kept.

@@ -1,0 +1,200 @@
+/// A click on a visitor, its pill or a banner, for an item about a document and for the others: the character is pressed
+/// in its own window, helmd answers, and the main window is driven as a person would.
+namespace helm.view.item_tests
+
+/// A visitor's window, or the pill's (`id` none), on the app.
+struct Desk { a: helm.App, id: Option<u64> }
+
+impl ui.App<helm.Msg> for Desk {
+    fn draw(s: Desk, mut v: ui.View<helm.Msg>) { if s.id is .Some(id) { helm.view.visitor(s.a, mut v, id) } else { helm.view.visitor_pill(s.a, mut v) } }
+    fn on(mut s: Desk, msg: helm.Msg, mut cmds: ui.Cmds<helm.Msg>) { helm.update(mut s.a, msg.clone(), s.a.now) }
+}
+
+const PLAN: str = "artifact:checkout-flake"
+
+fn item(id: str, link: Option<str>) -> helm.protocol.DigestItem { helm.protocol.DigestItem { id: id.clone(), text: "About $id", link: link.clone() } }
+
+/// Sample page `page` with `items` as Board's needs-you items, whose characters sit on the desktop.
+fn waiting(page: str, items: Vec<helm.protocol.DigestItem>) -> helm.App needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let a = helm.view.rig.open(page)?.app.a
+    a.calls.clear()
+    a.focused = false
+    needs(mut a, [])
+    needs(mut a, items)
+    a.now += helm.visitor.lineup.DEBOUNCE_MS
+    let _ = a.visitors.admit(false, a.now)
+    a.stage.area = .Some(helm.visitor.stage.Area { x: 0.0, y: 70.0, w: 1512.0, h: 879.0 })
+    let _ = a.stage.sync(a.visitors.shown(), a.now)
+    a.now += 60_000
+    let _ = a.stage.sync(a.visitors.shown(), a.now)
+    a
+}
+
+fn needs(mut a: helm.App, items: Vec<helm.protocol.DigestItem>) {
+    let agents = a.digests.clone()
+    for d in mut agents { if d.agent_id == "board" { d.digest.needs_you = items.clone() } else { d.digest.needs_you = [] } }
+    helm.helmd.apply_status(mut a, helm.protocol.StatusResult { agents })
+}
+
+fn press(move a: helm.App, id: Option<u64>, x: f32, y: f32) -> helm.App {
+    let (d, w, sh) = (Desk { a, id }, ui.Scene.open<helm.Msg>(512, helm.visitor.stage.SPRITE_W, helm.visitor.stage.SPRITE_H), ui.FakeShell {})
+    let _ = w.step(d, mut sh, ui.OutlineText {})
+    for e in [ui.Input.Down { x, y }, .Up { x, y }] {
+        w.input(mut d, e)
+        w.invalidate()
+        let _ = w.step(d, mut sh, ui.OutlineText {})
+    }
+    d.a
+}
+
+/// Presses the drawn character that came about `item`.
+fn click(move a: helm.App, item: str) -> helm.App {
+    let id: Option<u64> = .None
+    for v in a.stage.here { if v.need.item_id == item { id = .Some(v.id) } }
+    assert id.is_some()
+    press(move a, id, 32.0, 36.0)
+}
+
+/// Answers the document's `artifact.get`: version `version` of `kind` saying `text`, or helmd's refusal.
+fn answer(mut a: helm.App, version: u32, kind: str, text: Option<str>, asks: Vec<helm.protocol.DecisionBlock> = []) {
+    let ask = a.calls.find { c => c.tag is .Artifacts(.Item { .. }) }
+    let Option.Some(c) = ask else { assert false; return }
+    a.calls.clear()
+    let reply: Result<str, helm.request.Failure> = .Err(helm.request.Failure { code: 0 - 32004, message: "artifact checkout-flake not found" })
+    if text is .Some(t) {
+        let v = helm.protocol.ArtifactVersion { version, thread_id: "board-3", title: "Plan", kind: kind.clone(), file: "v$version", decisions: asks.clone() }
+        let x = helm.protocol.Artifact { id: "checkout-flake", agent_id: "board", title: "Plan", kind: kind.clone(), version, versions: [v.clone()] }
+        reply = .Ok(std.json.encode(helm.protocol.ArtifactGetResult { artifact: x, version: v, path: "/tmp/plan", text: .Some(t.clone()) }))
+    }
+    helm.update(mut a, .Helmd(.Reply { tag: c.tag.clone(), reply }), a.now)
+}
+
+/// Answers the panel's `artifact.decisions`.
+fn decisions(mut a: helm.App, r: helm.protocol.ArtifactDecisionsResult) {
+    let ask = a.calls.find { c => c.tag is .Artifacts(.Decisions(_)) }
+    let Option.Some(c) = ask else { assert false; return }
+    helm.update(mut a, .Helmd(.Reply { tag: c.tag.clone(), reply: .Ok(std.json.encode(r)) }), a.now)
+}
+
+fn shown(a: helm.App) -> str { if a.artifacts.panel is .Some(p) && p.target is .Some(t) { t.id.clone() } else { "" } }
+
+test "a visitor about a plan's decisions opens the plan at the first one without an answer, to be answered there" {
+    provide { std.sys.Host } {
+        let sample = helm.view.rig.open("decisions")?.app.a
+        let p = sample.artifacts.panel.clone() ?? helm.artifacts.Panel {}
+        let a = waiting("decisions", [item(PLAN, .Some("helm://artifact/board/checkout-flake"))])?
+        a.close_side()
+        a.closed = true
+        a = click(move a, PLAN)
+        // The window comes first, on the agent.
+        assert a.front && !a.closed && a.view == .Agent("board") && a.artifacts.panel.is_none()
+        let blocks: Vec<helm.protocol.DecisionBlock> = if p.got is .Some(g) { g.version.decisions.clone() } else { [] }
+        answer(mut a, 3, "markdown", p.text, blocks)
+        assert shown(a) == "checkout-flake" && a.artifacts.full && a.need.is_none()
+        let first = p.decisions.open[0].clone()
+        decisions(mut a, helm.protocol.ArtifactDecisionsResult { blocks, answers: [], open: p.decisions.open.clone() })
+        assert a.artifacts.panel is .Some(q) && q.decisions.jumped == .Some(first.clone())
+        // It stays until the item is answered.
+        assert a.visitors.shown().slots.len() == 1
+        let r = helm.view.rig.Rig.of(move a)
+        let card = r.at(helm.view.decision_key(first))
+        assert card.h > 0.0 && card.y > 0.0 && card.y < 900.0
+        r.press("o-a")
+        assert r.app.a.calls.any({ c => c.request.method == "artifact.decide" })
+    }
+}
+
+test "an item that links a document opens it, from its top; the pill and a banner do the same" {
+    provide { std.sys.Host } {
+        let link: Option<str> = .Some("helm://artifact/board/checkout-flake")
+        let a = click(waiting("saved", [item("n9", link.clone())])?, "n9")
+        answer(mut a, 1, "markdown", .Some("# The plan"))
+        assert shown(a) == "checkout-flake" && a.need.is_none() && a.artifacts.panel is .Some(p) && !p.to_open
+        let m = waiting("saved", [item("q1", .None), item("q2", .None), item("q3", .None), item("n9", link.clone())])?
+        assert m.stage.more == 1
+        m = press(move m, .None, helm.visitor.stage.PILL_W / 2.0, helm.visitor.stage.PILL_H / 2.0)
+        answer(mut m, 1, "markdown", .Some("# The plan"))
+        assert shown(m) == "checkout-flake" && m.need.is_none()
+        let b = waiting("saved", [item("n9", link)])?
+        helm.update(mut b, .Banner(.Need { agent: "board", item: "n9" }), b.now)
+        answer(mut b, 1, "markdown", .Some("# The plan"))
+        assert b.front && shown(b) == "checkout-flake" && b.need.is_none()
+    }
+}
+
+test "a merge, a command and a question open the item, as before" {
+    provide { std.sys.Host } {
+        let run = item("run", .None)
+        run.command = .Some(helm.protocol.CommandProposal { command: "ls" })
+        for it in [item("merge", .Some("helm://review/board-3")), run, item("question", .None)] {
+            let a = click(waiting("saved", [it.clone()])?, it.id)
+            assert a.front && a.need is .Some(n) && n.item_id == it.id
+            assert !a.calls.any({ c => c.tag is .Artifacts(.Item { .. }) })
+        }
+    }
+}
+
+test "a document that can't be read leaves the item" {
+    provide { std.sys.Host } {
+        let gone = waiting("saved", [item(PLAN, .None)])?
+        gone.close_side()
+        let a = click(move gone, PLAN)
+        answer(mut a, 1, "markdown", .None)
+        assert a.artifacts.panel.is_none() && a.need is .Some(n) && n.item_id == PLAN
+        // Over a document that fills the window, the answer panel is still what is seen.
+        let f = waiting("saved", [item(PLAN, .None)])?
+        f.artifacts.full = true
+        f = click(move f, PLAN)
+        answer(mut f, 1, "markdown", .None)
+        assert f.artifacts.full && f.need.is_some()
+        let r = helm.view.rig.Rig.of(move f)
+        r.send(.Commit { text: "Go" })
+        r.key(.Escape, ui.Mods {})
+        assert r.app.a.need.is_none() && r.app.a.artifacts.panel.is_some()
+        // Gone back to the Orchestrator before helmd answered: nothing opens there.
+        let b = click(waiting("saved", [item(PLAN, .None)])?, PLAN)
+        b.close_side()
+        answer(mut b, 1, "markdown", .Some("# The plan"))
+        assert b.artifacts.panel.is_none() && b.need.is_none()
+    }
+}
+
+fn note(a: helm.App) -> str { if a.artifacts.panel is .Some(p) && p.notes.composer is .Some(c) { c.text.clone() } else { "" } }
+
+test "what is being written stays: in the same document, in another, in a review and in an answer" {
+    provide { std.sys.Host } {
+        let a = waiting("general", [item(PLAN, .None), item("other", .Some("helm://artifact/board/checkout-sequence"))])?
+        helm.annotate.act(mut a, .General)
+        helm.reader.put(mut a, .Comment, "Half a thou")
+        let text: Option<str> = if a.artifacts.panel is .Some(p) { p.text.clone() } else { .None }
+        a = click(move a, PLAN)
+        assert note(a) == "Half a thou"
+        answer(mut a, 3, "markdown", text)
+        assert note(a) == "Half a thou" && a.artifacts.full
+        // Another document takes its place; it is there again with the first.
+        a = click(move a, "other")
+        answer(mut a, 1, "markdown", .Some("# Another"))
+        assert shown(a) == "checkout-sequence" && note(a) == ""
+        a = click(move a, PLAN)
+        answer(mut a, 4, "markdown", .Some("# Newer"))
+        assert note(a) == "Half a thou"
+
+        let r = waiting("review-comment", [item(PLAN, .None)])?
+        helm.reader.put(mut r, .ReviewComment, "Why tw")
+        let thread = if r.review is .Some(v) { v.thread_id.clone() } else { "" }
+        r = click(move r, PLAN)
+        answer(mut r, 1, "markdown", .Some("# The plan"))
+        assert r.review.is_none()
+        r.open_review(thread, .None)
+        assert r.review is .Some(v) && v.composer is .Some(c) && c.text == "Why tw"
+
+        let n = waiting("saved", [item(PLAN, .None), item("question", .None)])?
+        helm.needs.open(mut n, "board", "question")
+        helm.change(mut n.need) { mut p => p.text = "Perhaps" }
+        n = click(move n, PLAN)
+        answer(mut n, 1, "markdown", .Some("# The plan"))
+        assert n.need.is_none()
+        n = click(move n, "question")
+        assert n.need is .Some(p) && p.text == "Perhaps"
+    }
+}

@@ -2442,7 +2442,8 @@ background everything notifies. Several within three seconds become one, "3 thin
 Each item notifies once: items already open when the app starts, and those that return with a
 reconnect or helmd's live reload, stay quiet. Clicking a notification brings Helm forward and opens
 the item's answer panel, the agent, the review, the thread or Orchestrator's feed (a batch of
-different places only brings Helm forward).
+different places only brings Helm forward). An item about a document opens the document instead
+of the answer panel, as a click on its visitor does ("Visitors on screen").
 
 **Settings → Notifications** has a master switch (default on) and one checkbox per kind. The choice
 is stored by helmd in `config.json` as `app.notificationsOff` (the kinds switched off, `all` for the
@@ -2459,8 +2460,15 @@ then. It stays until the item is answered, parked or dismissed, then walks off.
 
 - Up to three sit in line; more show as a **+N** pill, which opens the oldest of them.
 - Hover: a bubble with the agent's name and the item. Click: Helm comes forward on the item (the
-  character stays until you answer). **×** or right-click: it walks off and that item does not
+  character stays until you answer): its answer panel, or, when it is about a document, the
+  document in the whole window. **×** or right-click: it walks off and that item does not
   come back.
+- An item is about a document when it is a document's open decisions or its link is a
+  `helm://artifact/…` link (a review link opens the item). Open decisions open at the first one
+  without an answer; answer them there and Send. Any other item is answered in its agent's pane,
+  behind the document: close the document, then click the item there. An HTML page opens in the
+  browser. If the document can't be read, the item's answer panel opens. A comment or an answer you
+  had begun is there again when you go back to it.
 - Items that arrive while Helm is in front wait; opened there, they never come. Parked items do
   not come. Items already open when the app starts stay quiet, as with notifications.
 - On every Space, but not over full-screen apps. macOS Focus is not read. With Reduce Motion they
