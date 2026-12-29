@@ -40,6 +40,9 @@ pub fn Bridge.turn<W: std.Copy + std.Eq + std.Storable>(mut b: Bridge, mut r: ui
     some
 }
 
+/// Brings the window titled `title` in front when a click asked for it.
+pub fn come_forward(mut a: helm.App, title: str) needs { System } { if std.mem.take(mut a.front) { System.come_forward(title) } }
+
 /// Puts the items in the menu bar once the window is there, and greys out what has nothing to do.
 fn Bridge.show_items(mut b: Bridge, title: str, a: helm.App) needs { Window } {
     if !b.hooked { b.hooked = Window.hook(title) }

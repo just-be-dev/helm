@@ -82,8 +82,6 @@ pub struct Stage {
     pub here: Vec<Visitor> = []
     /// Characters behind the pill.
     pub more: u64 = 0
-    /// A click wants Helm in front.
-    pub front: bool = false
     next_id: u64 = 1
 }
 
@@ -114,7 +112,6 @@ pub fn on(mut a: helm.App, move msg: Msg) {
 
 fn open(mut a: helm.App, need: Option<helm.visitor.lineup.Need>) {
     let Option.Some(n) = need else { return }
-    a.stage.front = true
     helm.update(mut a, .Banner(.Need { agent: n.agent_id.clone(), item: n.item_id.clone() }), a.now)
 }
 

@@ -63,8 +63,9 @@ pub service Window {
 }
 
 pub service System {
-    /// Brings Helm in front of the other apps.
-    fn come_forward()
+    /// Brings Helm in front of the other apps, with the window titled this: out of the Dock, back from a closed or
+    /// hidden one, and from whichever Space it is on.
+    fn come_forward(title: str)
     /// Helm is the app in front.
     fn active() -> bool
     /// ⌥ is held down, and neither ⌘ nor ⌃.
@@ -96,7 +97,7 @@ pub layer Window.Quiet: Window {
 
 /// The answers of a Mac on which nobody changed anything.
 pub layer System.Quiet: System {
-    fn come_forward() {}
+    fn come_forward(title: str) {}
     fn active() -> bool { true }
     fn option_held() -> bool { false }
     fn reduce_motion() -> bool { false }

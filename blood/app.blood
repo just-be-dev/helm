@@ -41,6 +41,8 @@ pub struct App {
     pub focused: bool = true
     /// The window was closed: it is hidden, and the app goes on without it.
     pub closed: bool = false
+    /// A visitor or a banner was clicked: Helm's window has to come in front of everything (`helm.mac.come_forward`).
+    pub front: bool = false
     pub link: helm.client.Link = helm.client.Link.Connecting { detail: "" }
     /// The user's terminal app, for "Open in terminal".
     pub terminal: str = "Terminal"
@@ -853,6 +855,7 @@ pub fn App.go_to(mut a: App, agent: str, thread: Option<str>) {
 
 priv fn App.open_banner(mut a: App, target: helm.notify.Target) {
     a.closed = false
+    a.front = true
     match target {
         .Focus => {}
         .Dispatch => a.select(.Dispatch)

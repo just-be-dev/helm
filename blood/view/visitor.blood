@@ -23,7 +23,7 @@ pub fn visitor_windows(a: helm.App, mut sh: ui.app.Shell<helm.visitor.stage.Win,
 /// After each turn of the window's loop: who comes and goes, and what a click asked for. True when the windows have to
 /// follow.
 pub fn tend_visitors(mut r: ui.app.Runner<helm.visitor.stage.Win, helm.Msg>, mut a: helm.App) -> bool needs { ui.WindowHost, helm.mac.System } {
-    if std.mem.take(mut a.stage.front) { helm.mac.System.come_forward() }
+    helm.mac.come_forward(mut a, "Helm")
     let shown = a.visitors.shown()
     if a.stage.here.is_empty() && !shown.slots.is_empty() {
         // Nobody on screen: the Dock or the displays may have changed since.
@@ -55,7 +55,6 @@ pub fn visitor(a: helm.App, mut v: ui.View<helm.Msg>, id: u64) {
     let Option.Some(who) = a.stage.here.find { x => x.id == id } else { return }
     let (key, over) = (who.need.key(), who.over)
     v.col("visitor", ui.Box { h: .Fill, style: themed_clear(mut v, a.light, a.stage.opacity(who, a.now)) }) { mut v =>
-        v.on_input(|move e| if visitor_msg(key, over, e) is .Some(m) { .Send(.Visitor(m)) } else { .Pass })
         v.describe(0, "${who.need.agent} needs you: ${helm.plain(who.need.text)}")
         if over { v.col("said", ui.Box.fixed(helm.visitor.stage.BUBBLE_W, helm.visitor.stage.BUBBLE_H)) { mut v => bubble(mut v, who.need) } }
         v.row("figure", ui.Box { justify: .End }) { mut v =>
@@ -71,6 +70,8 @@ pub fn visitor(a: helm.App, mut v: ui.View<helm.Msg>, id: u64) {
             }
         }
     }
+    // After the node it is for: inside, before a child, it would attach to nothing.
+    v.on_input(|move e| if visitor_msg(key, over, e) is .Some(m) { .Send(.Visitor(m)) } else { .Pass })
 }
 
 /// A click opens it, a right click or one on the × sends it off, and the pointer over it, or over the bubble, brings the
