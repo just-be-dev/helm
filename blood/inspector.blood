@@ -77,7 +77,7 @@ pub fn on(mut a: helm.App, move msg: Msg) {
         }
         .LoadOlder => {
             helm.change(mut a.thread) { mut t => t.limit += THREAD_PAGE }
-            a.effect(.KeepPlace)
+            a.effect(.KeepPlace(.Thread))
             if a.thread is .Some(t) { load(mut a, t.id.clone()) }
         }
         .ScrolledUp(up) => helm.change(mut a.thread) { mut t => {

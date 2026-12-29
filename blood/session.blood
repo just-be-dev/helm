@@ -2,6 +2,9 @@
 /// its host asks. The feed and the transcript are made of it (`helm.feed`, `helm.transcript`).
 namespace helm.session
 
+/// The entries read at first.
+pub const PAGE: u64 = 300
+
 pub struct Session {
     /// The host's state: whether a turn runs, open dialogs, notices.
     pub host: helm.protocol.DispatchHostState = helm.protocol.DispatchHostState { status: "stopped" }
@@ -10,6 +13,12 @@ pub struct Session {
     pub cursor: Option<str> = .None
     pub file: Option<str> = .None
     reading: helm.helmd.Once = helm.helmd.Once {}
+    /// Entries a read from the start takes, the newest ones; `LoadOlder` asks for more.
+    pub limit: u64 = PAGE
+    /// The session has older entries than the ones read.
+    pub truncated: bool = false
+    /// The next read, or the one under way, is for older entries.
+    pub older: bool = false
     pub stream: Option<helm.transcript.Stream> = .None
     /// The tool Orchestrator's model runs now.
     pub tool: Option<str> = .None
@@ -37,6 +46,8 @@ pub struct Session {
     Retry
     /// A thinking block.
     Toggle(str)
+    /// "Load earlier messages".
+    LoadOlder
 }
 
 @derive(Eq, Show) pub enum Tag { State, Open, Read { from_cursor: bool } }
@@ -91,6 +102,12 @@ pub fn on(mut a: helm.App, move msg: Msg) {
             a.session.error = ""
             a.ask(.Session(.Open), .new("dispatch.open", []))
         }
+        .LoadOlder => {
+            if a.session.older { return }
+            a.session.older = true
+            a.session.limit *= 3
+            read(mut a)
+        }
         .Toggle(key) => if !a.session.toggled.remove(key) { let _ = a.session.toggled.insert(key) }
     }
 }
@@ -103,8 +120,8 @@ fn respond(mut a: helm.App, dialog: str, answer: std.json.Value) {
 /// Reads the entries after the last one read.
 pub fn read(mut a: helm.App) {
     if !a.session.reading.start() { return }
-    let from = a.session.cursor.clone()
-    let params: Vec<(str, std.json.Value)> = if from is .Some(c) { [("sinceEntryId", .Str(c.clone()))] } else { [("limit", std.json.Value.from_u64(300))] }
+    let from: Option<str> = if a.session.older { .None } else { a.session.cursor.clone() }
+    let params: Vec<(str, std.json.Value)> = if from is .Some(c) { [("sinceEntryId", .Str(c.clone()))] } else { [("limit", std.json.Value.from_u64(a.session.limit))] }
     a.ask(.Session(.Read { from_cursor: from.is_some() }), .new("dispatch.read", params))
 }
 
@@ -119,7 +136,9 @@ pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
             .Err(e) => a.session.error = helm.error_text(e)
         }
         .Read { from_cursor } => {
-            if reply.read<helm.protocol.DispatchReadResult>() is .Ok(r) && apply_read(mut a, r, from_cursor) && a.feed.follows() { a.effect(.ScrollToEnd(.Feed)) }
+            let older = a.session.older && !from_cursor
+            if older { a.session.older = false; a.effect(.KeepPlace(a.feed.pane())) }
+            if reply.read<helm.protocol.DispatchReadResult>() is .Ok(r) && apply_read(mut a, r, from_cursor) && !older && a.feed.follows() { a.effect(.ScrollToEnd(a.feed.pane())) }
             if a.session.reading.done() { read(mut a) }
         }
     }
@@ -132,6 +151,7 @@ pub fn apply_read(mut a: helm.App, r: helm.protocol.DispatchReadResult, from_cur
     let other = r.session_file.is_some() && a.session.file.is_some() && r.session_file != a.session.file
     if !from_cursor || r.reset || other {
         a.session.items = r.items.clone()
+        a.session.truncated = r.truncated
         grew = true
     } else {
         let fresh = [i.clone() for i in r.items if !a.session.items.any({ x => x.entry_id == i.entry_id })]
@@ -187,13 +207,13 @@ pub fn on_event(mut a: helm.App, move event: helm.protocol.DispatchEvent) {
                 read(mut a)
             }
             // Only at the bottom: a reader who scrolled up stays put and gets the pill.
-            if a.feed.follows() { a.effect(.ScrollToEnd(.Feed)) }
+            if a.feed.follows() { a.effect(.ScrollToEnd(a.feed.pane())) }
         }
         .Tool { name, phase } => a.session.tool = if phase == "start" { .Some(name) } else { .None }
         .Notice(n) => if !a.session.host.notices.any({ x => x.id == n.id }) {
             a.session.note(n)
             a.feed.stale = true
-            if a.feed.follows() { a.effect(.ScrollToEnd(.Feed)) }
+            if a.feed.follows() { a.effect(.ScrollToEnd(a.feed.pane())) }
         }
         .Status { key, text } => if text is .Some(t) { a.session.host.status_lines.insert(key, t.clone()) } else { let _ = a.session.host.status_lines.remove(key) }
         .Dialog(d) => {

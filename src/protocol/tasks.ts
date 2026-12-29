@@ -93,6 +93,11 @@ export const Task = MutableStruct({
 	/** What its thread ran on and spent, recorded when the task ended after its thread ran. */
 	run: Schema.optionalKey(TaskRun),
 	createdBy: TaskCreatedBy,
+	/**
+	 * The user messages (`agent.message.messageId`) the agent's turn was answering when it planned or
+	 * started this task. Absent when no user message led to that turn, and in older records.
+	 */
+	messageIds: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 	createdAt: Schema.String,
 	updatedAt: Schema.String,
 	/** When its thread started. */

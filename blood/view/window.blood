@@ -79,7 +79,7 @@ fn title(s: helm.App, full: bool) -> str {
 fn title_of(s: helm.App, full: bool) -> str {
     if full && s.thread is .Some(t) && t.read is .Some(r) { return s.agent_name(r.thread.agent_id) }
     match s.view {
-        .Dispatch => "Orchestrator"
+        .Dispatch => if s.feed.mine { "Orchestrator · only your messages" } else { "Orchestrator" }
         .Agent(id) | .AgentSettings(id) => s.agent_name(id)
         .Characters(id) => "${s.agent_name(id)} · Characters"
         .Settings => "Settings"
@@ -89,17 +89,23 @@ fn title_of(s: helm.App, full: bool) -> str {
 
 fn toolbar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, full: bool) {
     let quiet = Button { kind: .GhostMuted, size: .Regular, help_side: .BelowEnd }
+    // The same at both sides, for the title to be in the middle; a narrow pane has no room for that.
+    let side: f32 = 128.0
+    let narrow = w < 440.0 && s.sidebar_open
+    let lead: f32 = if narrow { 0.0 } else { side }
+    let name = if narrow && !full && s.view == .Dispatch && s.feed.mine { "Your messages" } else { title(s, full) }
     v.row("bar", ui.Box { h: .Fixed(BAR), align: .Center, pad: ui.Insets.xy(12.0, 0.0), gap: 4.0 }) { mut v =>
         // Clear of the window's own buttons while there is no sidebar under them.
-        v.row("lead", ui.Box { w: .Fixed(100.0), justify: .End }) { mut v =>
+        v.row("lead", ui.Box { w: .Fixed(lead), justify: .End }) { mut v =>
             if !s.sidebar_open { icon_button(mut v, "sidebar", .Panel, "Show sidebar", Button { help_side: .Below, ..quiet.clone() }, .ToggleSidebar) }
         }
         v.space()
-        let _ = tag(mut v, "title", title(s, full), w - 240.0, UI_STRONG, TEXT)
+        let _ = tag(mut v, "title", name, w - lead - side - 40.0, UI_STRONG, TEXT)
         v.space()
-        v.row("trail", ui.Box { w: .Fixed(100.0), justify: .End, gap: 4.0 }) { mut v =>
+        v.row("trail", ui.Box { w: .Fixed(side), justify: .End, gap: 4.0 }) { mut v =>
             if s.view == .Dispatch && !full {
                 if s.session.host.busy { icon_button(mut v, "stop", .Stop, "Stop the Orchestrator's run", quiet.clone(), .Session(.Abort)) }
+                mine_switch(s, mut v, quiet)
                 let on = s.feed.transcript
                 icon_button(mut v, "view", .Conversation, if on { "Feed view" } else { "Transcript view" }, Button { kind: if on { .Ghost } else { .GhostMuted }, ..quiet.clone() }, .Feed(.Transcript(!on)))
             }
@@ -108,11 +114,23 @@ fn toolbar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, full: bool) {
     }
 }
 
+/// Everything, or only the user's messages; a dot when something those leave out came meanwhile.
+fn mine_switch(s: helm.App, mut v: ui.View<helm.Msg>, quiet: Button) {
+    let on = s.feed.mine
+    let help: str = if !on { "Only your messages (⇧⌘M)" } else if s.feed.news { "Show everything (⇧⌘M): there is something new" } else { "Show everything (⇧⌘M)" }
+    v.stack("mine-at", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+        icon_button(mut v, "mine", .Person, if on { "Show everything" } else { "Only your messages" }, Button { kind: if on { .Ghost } else { .GhostMuted }, on, help, ..quiet.clone() }, .Feed(.Mine(!on)))
+        if s.feed.news {
+            v.row("news", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(4.0, 4.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v => v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, ACCENT)) }) }) }
+        }
+    }
+}
+
 /// The Orchestrator, or an agent's page: what scrolls, then what is pinned over the composer.
 const DISPATCH_HINT: str = "Message Helm — @agent to address one, / for commands"
 
 fn dispatch_pane(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
-    if s.feed.transcript { transcript(s, mut v, w) } else { feed(s, mut v, w) }
+    if s.feed.transcript { transcript(s, mut v, w) } else if s.feed.mine { mine(s, mut v, w) } else { feed(s, mut v, w) }
     v.col("pinned", ui.Box { w: .Fixed(w), pad: ui.Insets { left: 20.0, right: 20.0, top: 0.0, bottom: 0.0 } }) { mut v =>
         let inner = w - 40.0
         new_activity(s, mut v, inner)
@@ -174,5 +192,5 @@ fn form_id(s: helm.App, place: Option<helm.tasks.Place>) -> ui.Id {
 }
 
 /// What scrolls in a pane, for [Tail], and a row in it.
-pub fn scroll_id(s: helm.App, p: helm.Pane) -> ui.Id { match p { .Feed => card_id().child("items"), .Thread => thread_id(s).child("log") } }
+pub fn scroll_id(s: helm.App, p: helm.Pane) -> ui.Id { match p { .Feed => card_id().child("items"), .Mine => card_id().child("mine"), .Thread => thread_id(s).child("log") } }
 pub fn row_id(s: helm.App, p: helm.Pane, key: str) -> ui.Id { scroll_id(s, p).child("list").child("column").child("rows").child(key) }

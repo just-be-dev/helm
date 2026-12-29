@@ -103,6 +103,8 @@ pub fn start_new_build(exe: str, args: Vec<str>) needs { std.sys.Process } fails
     pub sidebar_open: bool = true
     /// Orchestrator shows the chat transcript instead of the feed.
     pub transcript: bool = false
+    /// Orchestrator shows only the user's messages.
+    pub mine: bool = false
     /// The artifact panel, when one was open.
     pub artifact: Option<SavedArtifact> = .None
     /// Unix seconds when it was written.
@@ -364,7 +366,7 @@ pub fn capture(a: helm.App) -> Restore {
         draft: c.draft.text.clone(), anchor: c.draft.anchor, focus: c.draft.focus, files: c.files.clone()
         images: [SavedImage { name: i.name.clone(), file: image_file(i), size: if i.size is .Some(s) { .Some([s.0, s.1]) } else { .None } } for i in c.images.items]
         need: if a.need is .Some(p) { .Some(NeedDraft { agent_id: p.agent_id.clone(), item_id: p.item_id.clone(), option: p.option.clone(), text: p.text.clone(), quiet: p.quiet }) } else { .None }
-        sidebar_open: a.sidebar_open, transcript: a.feed.transcript
+        sidebar_open: a.sidebar_open, transcript: a.feed.transcript, mine: a.feed.mine
         artifact: if a.artifacts.panel is .Some(p) && p.target is .Some(t) {
             .Some(SavedArtifact { agent_id: t.agent_id.clone(), id: t.id.clone(), version: t.version, expanded: a.artifacts.full, source: p.show_source })
         } else { .None }
@@ -405,6 +407,7 @@ pub fn restore(mut a: helm.App, move t: Taken) {
     }
     a.sidebar_open = r.sidebar_open
     a.feed.transcript = r.transcript
+    a.feed.mine = r.mine
     a.feed.stale = true
     a.restored = .Some(r)
 }

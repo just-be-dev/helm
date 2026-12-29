@@ -281,6 +281,8 @@ pub fn ReplyQuestion.answered(q: ReplyQuestion) -> bool { q.status == "answered"
     pub item_text: str = ""
     pub option: Option<str> = .None
     pub text: Option<str> = .None
+    /// The message the agent got it with, which its reply names (`ReplyDetails.in_reply_to`).
+    pub message_id: str = ""
     pub by: Option<str> = .None
 }
 

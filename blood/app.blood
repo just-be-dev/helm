@@ -348,7 +348,7 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
     /// Scrolls a block of the pane to its middle.
     ScrollTo { pane: Pane, key: str }
     /// Older messages come over the ones on screen, which stay where they are.
-    KeepPlace
+    KeepPlace(Pane)
     /// Lists a directory for the path popup: `composer.Msg.Listed`.
     List(str)
     /// Reads a dropped file: `composer.Msg.Dropped`.
@@ -396,7 +396,7 @@ pub fn Reply.failure(r: Reply) -> Option<helm.request.Failure> { helm.client.fai
 }
 
 @derive(Copy, Eq, Show) pub enum Field { Composer, Thread, Need, Dialog, Outcome, Changes, Purpose, Note, Reason }
-@derive(Copy, Eq, Show) pub enum Pane { Feed, Thread }
+@derive(Copy, Eq, Show) pub enum Pane { Feed, Mine, Thread }
 
 /// It changes no text but the one being typed.
 pub fn Msg.quiet(msg: Msg) -> bool {
@@ -441,6 +441,7 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
             .FindNext => helm.find.on(mut a, .Step { forward: true })
             .FindPrevious => helm.find.on(mut a, .Step { forward: false })
             .Annotate => helm.markup.on(mut a, .Toggle)
+            .Mine => if a.view == .Dispatch { helm.feed.on(mut a, .Mine(!a.feed.mine)) }
         }
         .Reload => match a.refresh.press(a.link, a.composer.sending) {
             .Nothing => {}
@@ -908,7 +909,7 @@ pub fn App.forget(mut a: App) {
     if old.thread is .Some(t) { a.thread = .Some(helm.inspector.OpenThread { id: t.id.clone(), limit: t.limit, toggled: t.toggled.clone(), full: t.full }) }
     a.artifacts = old.artifacts.reopened()
     a.order = helm.agent_order.AgentOrder { recent: old.order.recent }
-    a.feed = helm.feed.Feed { transcript: old.feed.transcript, acked: old.feed.acked, stale: true }
+    a.feed = helm.feed.Feed { transcript: old.feed.transcript, mine: old.feed.mine, acked: old.feed.acked, stale: true }
     // Drafts, and the pages with typed fields; their data is read again on connecting.
     a.composer = old.composer
     a.session.dialog_text = old.session.dialog_text

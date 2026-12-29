@@ -242,6 +242,7 @@ fn said(a: helm.App) -> Vec<str> {
     let out: Vec<str> = []
     let refs: Vec<helm.protocol.ImageRef> = if a.peek.shown() is .Some((_, images)) { images } else { [] }
     if a.feed.transcript && a.view == .Dispatch { for i in a.session.items { refs.append_cloned(i.images) } }
+    if a.view == .Dispatch { for w in a.feed.written { refs.append_cloned(w.images) } }
     if a.thread is .Some(t) {
         for b in t.blocks { if b.kind is .Tools(calls) { for c in calls { if c.result is .Some(r) { refs.append_cloned(r.images) } } } }
         if progress(t) is .Some(p) && p.image is .Some(path) { out.push(path.clone()) }

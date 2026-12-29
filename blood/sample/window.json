@@ -4341,5 +4341,332 @@
     }
    ]
   }
+ },
+ "feed-mine": {
+  "base": "feed-days",
+  "more": [
+   {
+    "entryId": "w1",
+    "timestamp": "2026-12-02T14:05:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "mw1",
+     "text": "Plan the checkout redesign:\n1. one page instead of three\n2. keep the address form as it is\n3. payment goes last, with the total beside it\n4. Apple Pay first on phones\n5. no account needed to buy\n6. errors next to the field, never on top\n7. the coupon field folds away\n8. free shipping line under the total\n9. measure drop-off per step before and after\n10. ship behind a flag\n11. start with 5% of traffic\n12. tell support a day before\n13. remove the old pages after two weeks",
+     "agentId": "board",
+     "agentName": "Board",
+     "step": "address",
+     "delivery": "queue"
+    }
+   },
+   {
+    "entryId": "w2",
+    "timestamp": "2026-12-02T14:09:00Z",
+    "role": "helm",
+    "customType": "helm-reply",
+    "text": "Board: …",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "threadId": "board-agent",
+     "inReplyTo": "mw1",
+     "text": "Planned as six tasks; the first is running."
+    }
+   },
+   {
+    "entryId": "w3",
+    "timestamp": "2026-12-02T17:41:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Board",
+    "details": {
+     "messageId": "mw3",
+     "text": "yes, and add a test that waits for the iframe",
+     "agentId": "board",
+     "agentName": "Board",
+     "step": "address",
+     "delivery": "queue",
+     "replyTo": {
+      "agentId": "board",
+      "messageId": "mf1",
+      "replyId": "f5",
+      "quote": "Found it: the test raced the **payment iframe**."
+     }
+    }
+   },
+   {
+    "entryId": "w4",
+    "timestamp": "2026-12-02T17:42:00Z",
+    "role": "helm",
+    "customType": "helm-needs-you",
+    "text": "",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "seq": 97,
+     "added": [
+      "n7"
+     ],
+     "items": [
+      {
+       "id": "n7",
+       "text": "Is the install guide ready to publish?",
+       "link": "helm://artifact/docs/install-guide"
+      }
+     ]
+    }
+   },
+   {
+    "entryId": "w5",
+    "timestamp": "2026-12-02T17:43:00Z",
+    "role": "helm",
+    "customType": "helm-answer",
+    "text": "",
+    "details": {
+     "agentId": "docs",
+     "agentName": "Docs",
+     "itemId": "n7",
+     "itemText": "Is the install guide ready to publish?",
+     "text": "The intro is too long; cut it to ten seconds.",
+     "messageId": "mw5",
+     "option": "Not yet"
+    }
+   },
+   {
+    "entryId": "w6",
+    "timestamp": "2026-12-02T17:43:30Z",
+    "role": "helm",
+    "customType": "helm-answer",
+    "text": "",
+    "details": {
+     "agentId": "board",
+     "agentName": "Board",
+     "itemId": "n9",
+     "itemText": "Merge board-2?",
+     "text": "",
+     "messageId": "mw6",
+     "option": "Merge"
+    }
+   },
+   {
+    "entryId": "w7",
+    "timestamp": "2026-12-02T17:44:00Z",
+    "role": "helm",
+    "customType": "helm-routed",
+    "text": "→ Docs",
+    "details": {
+     "messageId": "mw7",
+     "text": "UI annotations from the Helm app (1): the user marked this place in Helm's own UI to fix or change.\n\n1. The status dot is too faint in light mode\n   View: Orchestrator\n   Window: 1180x760, dark\n   Picked: button\n   Where: sidebar; key `row-board`\n   Bounds: x 12, y 80, w 200, h 32\n",
+     "agentId": "docs",
+     "agentName": "Docs",
+     "step": "address",
+     "delivery": "queue"
+    }
+   }
+  ],
+  "sort": true,
+  "tasks": {
+   "board": [
+    {
+     "phase": "reported",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-3",
+      "agentId": "board",
+      "title": "Fix the flaky checkout test",
+      "status": "active",
+      "kind": "coding",
+      "brief": "Fix the flaky checkout test",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-12-02T16:51:00Z",
+      "updatedAt": "2026-12-02T17:00:00Z",
+      "messageIds": [
+       "mf1"
+      ]
+     },
+     "thread": {
+      "state": "idle",
+      "branch": "helm/board-3"
+     }
+    },
+    {
+     "phase": "running",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-11",
+      "agentId": "board",
+      "title": "One page for the checkout",
+      "status": "active",
+      "kind": "coding",
+      "brief": "One page for the checkout",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-12-02T16:51:00Z",
+      "updatedAt": "2026-12-02T17:00:00Z",
+      "messageIds": [
+       "mw1"
+      ]
+     },
+     "thread": {
+      "state": "running",
+      "branch": "helm/board-11"
+     }
+    },
+    {
+     "phase": "blocked",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-12",
+      "agentId": "board",
+      "title": "Payment step last, total beside it",
+      "status": "pending",
+      "kind": "coding",
+      "brief": "Payment step last, total beside it",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-12-02T16:51:00Z",
+      "updatedAt": "2026-12-02T17:00:00Z",
+      "messageIds": [
+       "mw1"
+      ]
+     }
+    },
+    {
+     "phase": "ready",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-13",
+      "agentId": "board",
+      "title": "Apple Pay first on phones",
+      "status": "pending",
+      "kind": "coding",
+      "brief": "Apple Pay first on phones",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-12-02T16:51:00Z",
+      "updatedAt": "2026-12-02T17:00:00Z",
+      "messageIds": [
+       "mw1"
+      ]
+     }
+    },
+    {
+     "phase": "ready",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-14",
+      "agentId": "board",
+      "title": "Errors next to their field",
+      "status": "pending",
+      "kind": "coding",
+      "brief": "Errors next to their field",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-12-02T16:51:00Z",
+      "updatedAt": "2026-12-02T17:00:00Z",
+      "messageIds": [
+       "mw1"
+      ]
+     }
+    },
+    {
+     "phase": "ready",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-15",
+      "agentId": "board",
+      "title": "Fold the coupon field away",
+      "status": "pending",
+      "kind": "coding",
+      "brief": "Fold the coupon field away",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-12-02T16:51:00Z",
+      "updatedAt": "2026-12-02T17:00:00Z",
+      "messageIds": [
+       "mw1"
+      ]
+     }
+    },
+    {
+     "phase": "ready",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "board-16",
+      "agentId": "board",
+      "title": "Drop-off per step, before and after",
+      "status": "pending",
+      "kind": "coding",
+      "brief": "Drop-off per step, before and after",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-12-02T16:51:00Z",
+      "updatedAt": "2026-12-02T17:00:00Z",
+      "messageIds": [
+       "mw1"
+      ]
+     }
+    }
+   ],
+   "docs": [
+    {
+     "phase": "done",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "docs-2",
+      "agentId": "docs",
+      "title": "Changelog for 0.2",
+      "status": "active",
+      "kind": "coding",
+      "brief": "Changelog for 0.2",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-12-02T16:51:00Z",
+      "updatedAt": "2026-12-02T17:00:00Z",
+      "messageIds": [
+       "mg1"
+      ]
+     },
+     "thread": {
+      "state": "idle",
+      "branch": "helm/docs-2"
+     }
+    },
+    {
+     "phase": "running",
+     "waitingOn": [],
+     "dependents": [],
+     "task": {
+      "id": "docs-3",
+      "agentId": "docs",
+      "title": "Shorter intro for the install guide",
+      "status": "active",
+      "kind": "coding",
+      "brief": "Shorter intro for the install guide",
+      "blockedBy": [],
+      "createdBy": "agent",
+      "createdAt": "2026-12-02T16:51:00Z",
+      "updatedAt": "2026-12-02T17:00:00Z",
+      "messageIds": [
+       "mw5"
+      ]
+     },
+     "thread": {
+      "state": "running",
+      "branch": "helm/docs-3"
+     }
+    }
+   ]
+  }
  }
 }

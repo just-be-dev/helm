@@ -1435,6 +1435,7 @@ namespace helm.protocol
     pub outcome: Option<str> = .None
     pub run: Option<TaskRun> = .None
     pub created_by: str = ""
+    pub message_ids: Vec<str> = []
     pub created_at: str = ""
     pub updated_at: str = ""
     pub started_at: Option<str> = .None
