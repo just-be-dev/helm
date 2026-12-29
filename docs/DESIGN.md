@@ -612,7 +612,7 @@ thinking restarts the agent's process before its next run; thread models apply t
 afterwards. The agent cannot change its own settings (`agent.update` is USER only) and is
 told to point the user to `/agent set`.
 
-*Avatar:* the app draws each agent as a 16×16 pixel character (`app/src/avatar/`) from its name
+*Avatar:* the app draws each agent as a 16×16 pixel character (`blood/avatar/`) from its name
 and `AgentDigest.avatar`: helmd reads `agents/<id>/avatar.json` (seed 0 when missing) and fills
 missing `traits` (hat, chest item, hue) from the name and purpose by a keyword map
 (`src/store/avatar.ts`). `agent.avatar.set { agentId, avatar }` (USER only) writes the file and
@@ -1404,14 +1404,14 @@ No scanning of worktrees: a thread's output files are the ones Helm saw it make.
   note says "Saved to ~/Downloads/… · Reveal" and, for a document whose images loaded, offers
   "Save with images" (the same source with those images as `data:` URIs). A panel showing the latest version
   follows `artifact.published`. Body by kind:
-  - `markdown`: rune-kit Markdown, with native mermaid diagrams (rune-kit's `mermaid` feature)
+  - `markdown`: Markdown, with native mermaid diagrams
     and links that open artifacts or the browser;
   - `mermaid`: the source drawn by the same native renderer (a fenced block);
-  - `svg`: rasterized in-app by Rune's resvg path, which resolves nothing outside the SVG's own
+  - `svg`: rasterized in-app, which resolves nothing outside the SVG's own
     bytes (no files, no network, raster-only `data:` images; size and node budgets). No scripts:
     resvg does not run any;
-  - `image`: decoded in-app (Rune's image cache), fit to the panel;
-  - `html`: **not rendered in-app** (Rune has no web view) and its source is never shown. A
+  - `image`: decoded in-app, fit to the panel;
+  - `html`: **not rendered in-app** (the app has no web view) and its source is never shown. A
     click on an HTML artifact (a message link, a card, a needs-you link icon, an output entry)
     opens the page in the browser (`open <path>` on the version file); the panel keeps an HTML
     version only when it follows a new latest version, showing its preview. Cards show the
