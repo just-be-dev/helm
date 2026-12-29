@@ -118,7 +118,7 @@ test "Profiles: a key is added, a login started, and a machine ticked" {
     provide { std.sys.Host } {
         let r = open("profiles-empty")?
         r.press("profiles/profile-personal/credentials/options/0/add0")
-        assert r.s.app.effects.any({ e => e is .Login { profile: "personal", provider: "anthropic", .. } })
+        assert r.s.app.effects.any({ e => e is .Login { profile: "personal", provider: "pi-sub-anthropic", .. } })
         let r = open("profiles")?
         r.type_in("profiles/profile-work/credentials/cred-anthropic/key-form/key", "sk-1")
         r.press("profiles/profile-work/credentials/cred-anthropic/key-form/end/save")

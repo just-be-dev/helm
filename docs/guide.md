@@ -732,7 +732,7 @@ Set up a profile for your personal Claude subscription:
 
 ```console
 $ helm profile new Personal --description "my personal side projects: cantrip, the blog"
-$ helm profile login personal              # Pi's own login in this terminal (default provider: anthropic)
+$ helm profile login personal              # sign in to a Claude account, in this terminal
 $ helm agent set cantrip --profile personal
 ```
 
@@ -742,12 +742,28 @@ Or with an API key instead of a subscription (the key is read from stdin, never 
 $ pbpaste | helm profile edit personal --api-key anthropic
 ```
 
+**What Claude runs on.** Each profile's own login decides, main included. Models are always written
+`anthropic/…`, and the pickers list each Claude model once:
+
+| The profile has | Its Claude models run on |
+|---|---|
+| a Claude account (`helm profile login <profile>`) | `pi-sub-anthropic`, the Pi extension |
+| an API key for `anthropic` | Pi's built-in `anthropic` |
+| both | the account; the key is not used, and Settings → Profiles and `helm profile` say so |
+| an account signed in before, through Pi's built-in `anthropic` | that old login, until you sign in again; the app shows a "Sign in again" card for it |
+
+The extension must be in `~/.pi/agent/extensions/pi-sub-anthropic` (or installed there as a Pi
+package). Without it, agents on a Claude account do not start and the error says so: Helm never uses
+another login instead. Settings that name `pi-sub-anthropic/…` keep working on an account.
+`helm config providers set anthropic …` still wins on the machine where it is set; for a profile
+with only a key of its own, the profile's key does.
+
 The Helm app does the same under **Settings → Profiles**. Each profile card has a
 **Credentials** block with a row per provider that is set: its name, how it is signed in
 ("Claude Pro/Max subscription", or "API key ••••1234", the last 4 characters of a key of 16 or more,
 else "API key"), a status dot, and one action ("Sign out" or "Remove"), plus a quiet "Replace…" /
 "Use a key instead". **Add credentials…** lists only providers not yet set, by their valid methods
-(Anthropic: Claude Pro/Max login or key; OpenAI: ChatGPT Plus/Pro login (`openai-codex`) or key;
+(Claude: Claude Pro/Max login; Anthropic: key; OpenAI: ChatGPT Plus/Pro login (`openai-codex`) or key;
 Gemini and OpenRouter: key); the key field appears only after choosing a key. A login opens your default terminal
 (see below) on `helm profile login <id> <provider>`, and the card shows "Waiting for login in Rex…"
 (named after that terminal; Cancel
@@ -765,7 +781,7 @@ alias, project dir and Drive path with "Open in Finder". Each change is a `agent
 | `helm profile [list]` | every profile: description, credentials (kinds only), agents, agent dir |
 | `helm profile new <name> [--description "…"] [--id id] [--default]` | add one |
 | `helm profile edit <profile> [--name n] [--description "…"\|""] [--api-key provider] [--clear provider]` | rename, describe, store a key (stdin), remove a credential |
-| `helm profile login <profile> [provider]` | `pi auth login <provider>` with the profile's agent dir (default `anthropic`) |
+| `helm profile login <profile> [provider]` | sign in with the profile's agent dir: Claude by default (`pi-sub-anthropic`; `anthropic` means the same), else `pi auth login <provider>` |
 | `helm profile default <profile>` | the profile new agents get when nothing else picks one |
 | `helm profile rm <profile>` | remove it and its credentials (not main, not the default, not while agents use it) |
 | `helm agent set <agent> --profile <id>` / `/agent set … --profile <id>` | move an agent; its threads switch from their next run |
@@ -1428,7 +1444,7 @@ Usage:
   helm profile new <name>       add one [--description "what it is for"] [--id id] [--default]
   helm profile edit <profile>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
   helm profile login <profile> [provider]
-                                log it into a subscription with Pi's own login (default anthropic)
+                                log it into a subscription (default: a Claude account)
   helm profile default|rm <profile>
   helm threads [agent]        list threads [--state idle,running,…] [--all]
   helm tasks [agent]          tasks by phase: needs attention, running, ready, blocked [--all: done too]
@@ -2284,8 +2300,8 @@ questions (`models.question`, with `models.questionThinking`) and the activity s
 (`models.activity`). In the app, **Settings → Helper models** has a dropdown for each (the same
 model picker as an agent's Settings), the thinking level for questions, and a checkbox that
 switches the summaries off. Each model's line says whether its provider has credentials in the
-main profile (Pi's `auth.json`, `models.json`, or `<PROVIDER>_API_KEY`); `pi-sub-anthropic` models
-work when you pick them and are logged in to it. There is no `helm config set`: edit `config.json`.
+main profile (Pi's `auth.json`, `models.json`, or `<PROVIDER>_API_KEY`); a
+Claude account counts for the Claude models. There is no `helm config set`: edit `config.json`.
 
 The defaults use `anthropic/…`, like the agent and thread models. When a helper model's provider
 has no credentials in the profile, the call runs on a fallback with the same profile, never on

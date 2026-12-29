@@ -22,7 +22,7 @@ import {
 import { loadLocalConfig } from "../../src/store/config.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { missingModelLogin, PI_AGENT_DIR_ENV, profilesDir } from "../../src/store/profiles.ts";
-import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { tempHome, testEnv, waitFor, fakeClaudePlugin } from "../helpers.ts";
 
 const PI_MODELS = [
 	"provider model context max-out thinking images",
@@ -77,8 +77,7 @@ test("mapModelRef: provider map, kept id, modelIds and the same-family fallback"
 test("explainModelError names the provider and the per-machine fix", () => {
 	const text = explainModelError("OAuth refresh failed for anthropic\n    at stack…", "anthropic");
 	assert.match(text, /provider "anthropic"/);
-	assert.match(text, /helm config providers set anthropic/);
-	assert.match(text, /\/login/);
+	assert.match(text, /helm profile login/);
 	assert.doesNotMatch(text, /at stack/);
 	assert.equal(explainModelError("rate limited", "anthropic"), "rate limited");
 });
@@ -89,12 +88,13 @@ test("helmd maps every model role's child through config.local.json; config.json
 	const configText = `${JSON.stringify({ models: { dispatch: "anthropic/claude-sonnet-5-5" } }, null, 2)}\n`;
 	writeFileSync(paths.config, configText);
 	writeFileSync(paths.configLocal, JSON.stringify({ providers: { anthropic: "pi-sub-anthropic" } }));
+	const env = { ...testEnv(home), PI_CODING_AGENT_DIR: fakeClaudePlugin(join(home, "pi-agent"), false) };
 	const world = new FakePiWorld();
 	let ctx: DaemonContext | undefined;
 	const logger = createMemoryLogger();
 	const daemon = await startDaemon({
 		home,
-		env: testEnv(home),
+		env,
 		piChildFactory: world.factory,
 		logger,
 		listPiModels: async () => PI_MODELS,
@@ -142,7 +142,7 @@ test("helmd maps every model role's child through config.local.json; config.json
 	assert.equal(readFileSync(paths.config, "utf8"), configText);
 	// The CLI's Orchestrator launch maps too, from the cached list.
 	// It only needs a pi to name, not to run, so a machine without Pi passes too.
-	const launch = dispatchLaunch(captureIO({ ...testEnv(home), HELM_PI_BIN: process.execPath }), paths);
+	const launch = dispatchLaunch(captureIO({ ...env, HELM_PI_BIN: process.execPath }), paths);
 	assert.ok(launch.args.includes("pi-sub-anthropic/claude-sonnet-5-5"));
 	cleanup();
 });
@@ -196,7 +196,7 @@ test("a profile with its own login for a provider keeps it; one without is mappe
 	const generated = join(home, "pi-dirs", "abc");
 	mkdirSync(generated, { recursive: true });
 	symlinkSync(join(warp, "auth.json"), join(generated, "auth.json"));
-	const env = { ...testEnv(home), PI_CODING_AGENT_DIR: join(home, "pi-agent") };
+	const env = { ...testEnv(home), PI_CODING_AGENT_DIR: fakeClaudePlugin(join(home, "pi-agent"), false) };
 	const world = new FakePiWorld();
 	const mapper = new ProviderMapper({
 		paths,

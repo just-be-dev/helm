@@ -11,11 +11,12 @@ import { modelsPlugin } from "../../src/daemon/models/index.ts";
 import { supervisorPlugin } from "../../src/daemon/supervisor/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { HelmEvent } from "../../src/protocol/index.ts";
-import { tempHome, testEnv } from "../helpers.ts";
+import { tempHome, testEnv, fakeClaudePlugin } from "../helpers.ts";
+import { join } from "node:path";
 
 const TABLE = `provider          model                 context  max-out  thinking  images
 pi-sub-anthropic  claude-fable-5-2      1M       128K     yes       yes
-anthropic         claude-haiku-4-5      200K     64K      yes       yes
+pi-sub-anthropic  claude-haiku-4-5      200K     64K      yes       yes
 `;
 
 describe("agent.allowThreadModel", () => {
@@ -25,7 +26,7 @@ describe("agent.allowThreadModel", () => {
 	const clients: HelmClient[] = [];
 	beforeEach(async () => {
 		({ home, cleanup } = tempHome("helm-allow-"));
-		const env = testEnv(home);
+		const env = { ...testEnv(home), PI_CODING_AGENT_DIR: fakeClaudePlugin(join(home, "pi-agent")) };
 		daemon = await startDaemon({
 			home,
 			env,
@@ -89,10 +90,13 @@ describe("agent.allowThreadModel", () => {
 		);
 		assert.equal(events.length, before);
 
-		await assert.rejects(
-			me.request("agent.allowThreadModel", { model: "anthropic/claude-fable-5-2" }),
-			/available as pi-sub-anthropic\/claude-fable-5-2/u,
-		);
+		// Kept by its neutral name, which is the same model.
+		assert.equal(entry?.model.provider, "anthropic");
+		const again = await me.request("agent.allowThreadModel", {
+			model: "anthropic/claude-fable-5-2",
+			maxThinking: "high",
+		});
+		assert.equal(again.changed, false);
 		await assert.rejects(me.request("agent.allowThreadModel", { model: "anthropic/claude-nope" }), /can run/u);
 		await assert.rejects(
 			me.request("agent.allowThreadModel", { agentId: other.id, model: "anthropic/claude-haiku-4-5" }),

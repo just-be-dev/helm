@@ -21,6 +21,7 @@ import {
 	type UsageTrendPoint,
 } from "../../protocol/usage.ts";
 import type { OwnedRow } from "./ledger.ts";
+import { neutralModel } from "../../protocol/provider-map.ts";
 
 export const DEFAULT_TOP_THREADS = 20;
 export const MAX_TOP_THREADS = 200;
@@ -168,10 +169,12 @@ export function summarize(
 		else warnUnknownRole(role);
 		add(billings.get(row.billing ?? "other")!, row);
 		if (role === "classifier") classifierCalls += row.calls;
-		let m = models.get(row.model);
+		// One line per Claude model, whichever login ran it.
+		const model = neutralModel(row.model);
+		let m = models.get(model);
 		if (!m) {
-			m = { model: row.model, ...emptyUsageTotals() };
-			models.set(row.model, m);
+			m = { model, ...emptyUsageTotals() };
+			models.set(model, m);
 		}
 		add(m, row);
 		const profileId = profileOf(row, lookup);
@@ -210,7 +213,7 @@ export function summarize(
 				if (thread) {
 					t.name = role === "agent" ? (lookup.getAgent(row.agentId)?.name ?? thread.name) : thread.name;
 					if (thread.kind) t.kind = thread.kind;
-					t.model = `${thread.model.provider}/${thread.model.id}`;
+					t.model = neutralModel(`${thread.model.provider}/${thread.model.id}`);
 					t.state = thread.state;
 				}
 				threads.set(row.threadId, t);

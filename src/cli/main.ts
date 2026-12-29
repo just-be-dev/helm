@@ -154,7 +154,7 @@ Usage:
   helm profile new <name>       add one [--description "what it is for"] [--id id] [--default]
   helm profile edit <profile>   [--name n] [--description "…"] [--api-key provider (key on stdin)] [--clear provider]
   helm profile login <profile> [provider]
-                                log it into a subscription with Pi's own login (default anthropic)
+                                log it into a subscription (default: a Claude account)
   helm profile default|rm <profile>
   helm profile policy <profile> which machines may run its agents [--allow m1,m2 | --local-only | --any]
   helm threads [agent]          list threads [--state idle,running,…] [--all]

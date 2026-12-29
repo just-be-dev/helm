@@ -25,6 +25,7 @@ import {
 } from "./model.ts";
 import { MutableStruct } from "./schema.ts";
 import { formatCostSplit } from "./usage.ts";
+import { neutralProvider } from "./provider-map.ts";
 
 export { ThreadModelChoice, ThreadModelPrice };
 
@@ -45,8 +46,9 @@ export function minThinking(a: ThinkingLevel, b: ThinkingLevel | undefined): Thi
 	return b !== undefined && thinkingRank(b) < thinkingRank(a) ? b : a;
 }
 
+/** Whichever login runs it: a list written with `pi-sub-anthropic/…` allows `anthropic/…` too. */
 export function sameModel(a: ModelRef, b: ModelRef): boolean {
-	return a.provider === b.provider && a.id === b.id;
+	return neutralProvider(a.provider) === neutralProvider(b.provider) && a.id === b.id;
 }
 
 export function findThreadModel<T extends ThreadModelChoice>(list: readonly T[], model: ModelRef): T | undefined {

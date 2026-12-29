@@ -38,6 +38,7 @@ import {
 	ROUTE_SYSTEM_PROMPT,
 } from "./prompt.ts";
 import { type WarmLaunch, WarmRunner } from "./warm.ts";
+import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
 
 export { buildRoutePrompt, parseRouteAnswer, ROUTE_SYSTEM_PROMPT } from "./prompt.ts";
 
@@ -245,7 +246,11 @@ export function routerPlugin(options: RouterPluginOptions = {}): DaemonPlugin {
 		} catch (error) {
 			ctx.log.error("router: reading events failed", error);
 		}
-		const off = ctx.onEvent((event) => router.memory.observe(event));
+		const off = ctx.onEvent((event) => {
+			router.memory.observe(event);
+			// The router runs on Main's login: a spare started before a new one would use the old.
+			if (event.type === "settings.changed" && event.fields.includes(`profile:${MAIN_PROFILE_ID}`)) router.warm.reset();
+		});
 		ctx.handlers.register("routing.suggest", (params) => router.suggest(params));
 		return () => {
 			off();

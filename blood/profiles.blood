@@ -119,14 +119,25 @@ pub fn move_agent(agent: str, profile: str) -> helm.request.Request {
 pub fn rows(c: helm.protocol.ProfileInfo) -> Vec<Row> {
     let problems = helm.login_fix.problems([c.clone()])
     let out = [row(k, problems.find { p => p.what.provider == k.provider }) for k in c.credentials]
+    // Two Claude credentials: say which one runs.
+    for i in 0..out.len() { if out[i].provider == "anthropic" { out[i].how = claude_how(c, out[i].how) } }
     for p in problems {
         if (out.any { r => r.provider == p.what.provider }) { continue }
         out.push(Row {
-            provider: p.what.provider.clone(), name: helm.login_fix.provider_name(p.what.provider), how: "No credential"
+            provider: p.what.provider.clone(), name: helm.login_fix.provider_name(p.what.provider)
+            how: if p.what.kind == "moved" { "Not signed in yet" } else { "No credential" }
             method: p.method(), known: false, problem: .Some(p.clone())
         })
     }
     out
+}
+
+priv fn claude_how(c: helm.protocol.ProfileInfo, how: str) -> str {
+    match c.claude ?? "" {
+        "account" => "$how, not used: the Claude account is"
+        "old_account" => "Claude Pro/Max subscription, the old login"
+        _ => how.clone()
+    }
 }
 
 priv fn row(k: helm.protocol.ProfileCredentialStatus, problem: Option<helm.login_fix.Problem>) -> Row {

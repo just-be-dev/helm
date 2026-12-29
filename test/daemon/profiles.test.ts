@@ -21,7 +21,7 @@ import { ensureMachine } from "../../src/store/machine.ts";
 import { ErrorCode, type HelmError, type HelmEvent } from "../../src/protocol/index.ts";
 import type { ModelRef } from "../../src/protocol/model.ts";
 import { METHOD_ROLES } from "../../src/protocol/methods.ts";
-import { tempHome, testEnv, waitFor } from "../helpers.ts";
+import { tempHome, testEnv, waitFor, fakeClaudePlugin } from "../helpers.ts";
 import { workPlugin } from "../../src/daemon/work/index.ts";
 import type { ModelCall } from "../../src/daemon/work/summarize.ts";
 
@@ -492,12 +492,34 @@ describe("profiles: helmd", () => {
 		await assert.rejects(cli.request("profile.create", { name: "Profiles" }), /reserved/u);
 	});
 
+	it("an account signed in the old way asks for a new sign-in, by profile, until the plugin has one", async () => {
+		const cli = await connect();
+		const main = async () => (await cli.request("profile.list", {})).profiles.find((p) => p.id === "main");
+		const old = {
+			anthropic: { type: "oauth", access: "made-up", refresh: "made-up", expires: Date.now() + 3_600_000 },
+		};
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify(old));
+		assert.equal((await main())?.claude, "old_account");
+		const [problem, ...rest] = (await main())?.authProblems ?? [];
+		assert.deepEqual([problem?.provider, problem?.kind, rest.length], ["pi-sub-anthropic", "moved", 0]);
+		fakeClaudePlugin(agentDir);
+		assert.equal((await main())?.claude, "account");
+		assert.equal((await main())?.authProblems, undefined);
+	});
+
 	it("profile.login prepares the agent dir and says what to run; main needs no override", async () => {
+		fakeClaudePlugin(agentDir, false);
 		const cli = await connect();
 		await cli.request("profile.create", { name: "Personal" });
 		const login = await cli.request("profile.login", { profileId: "personal" });
-		assert.deepEqual(login.args, ["auth", "login", "anthropic"]);
-		assert.deepEqual(login.env, { PI_CODING_AGENT_DIR: join(home, "profiles", "personal") });
+		// Claude: Pi with the plugin and Helm's sign-in, whichever of its two names is asked for.
+		assert.equal(login.provider, "pi-sub-anthropic");
+		assert.ok(login.args.includes("--no-extensions") && !login.args.includes("auth"));
+		assert.equal(login.args[login.args.indexOf("-e") + 1], join(agentDir, "extensions", "pi-sub-anthropic"));
+		assert.match(login.args.at(-1) ?? "", /claude-login\/index\.ts$/u);
+		assert.equal(login.env.PI_CODING_AGENT_DIR, join(home, "profiles", "personal"));
+		const named = await cli.request("profile.login", { profileId: "personal", provider: "anthropic" });
+		assert.deepEqual(named.args, login.args);
 		const main = await cli.request("profile.login", { profileId: "main", provider: "openai-codex" });
 		assert.deepEqual([main.env, main.args], [{}, ["auth", "login", "openai-codex"]]);
 	});

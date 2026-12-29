@@ -5,6 +5,10 @@
  * mapping is applied whenever Helm starts a Pi child with a model, so each machine rewrites the same
  * synced ref its own way. Pure: no I/O.
  *
+ * Claude needs no map: a profile signed in with an account runs `anthropic/…` on `pi-sub-anthropic`,
+ * one with an API key on `anthropic` (`profileProviderMap` in `src/store/profiles.ts` adds that entry).
+ * An explicit `anthropic` entry here still wins.
+ *
  * Model ids can differ between providers. A mapped ref keeps its id when the target provider has it;
  * otherwise `modelIds` (`"pi-sub-anthropic/claude-haiku-5-5": "claude-haiku-4-5"`) names one, else
  * the newest model of the same family (`claude-haiku`) in the target provider's `pi --list-models`.
@@ -23,6 +27,23 @@ export interface MappedModel {
 	ref: ModelRef;
 	/** Set when the id changed: a line for the log, e.g. "anthropic/x → pi-sub-anthropic/y (…)". */
 	substitution?: string;
+}
+
+/** Claude's provider in stored settings and wherever a model is shown; Pi's built-in one, which takes API keys. */
+export const CLAUDE_PROVIDER = "anthropic";
+/** The provider (a Pi extension) that runs Claude for a profile signed in with an account. */
+export const CLAUDE_ACCOUNT_PROVIDER = "pi-sub-anthropic";
+
+/** The provider name settings and lists use: both Claude providers are `anthropic`. */
+export function neutralProvider(provider: string): string {
+	return provider === CLAUDE_ACCOUNT_PROVIDER ? CLAUDE_PROVIDER : provider;
+}
+
+/** `neutralProvider` for a "provider/id". */
+export function neutralModel(model: string): string {
+	return model.startsWith(`${CLAUDE_ACCOUNT_PROVIDER}/`)
+		? `${CLAUDE_PROVIDER}${model.slice(CLAUDE_ACCOUNT_PROVIDER.length)}`
+		: model;
 }
 
 /** The family of a model id: the id without its trailing version (`claude-haiku-5-5` → `claude-haiku`). */
@@ -104,16 +125,22 @@ export function isAuthError(message: string): boolean {
 }
 
 /**
- * A model error with a hint when it is a login problem: which provider, how to log in, and that Helm
- * can run the provider's models through another one on this machine. Other errors pass unchanged.
+ * A model error with a hint when it is a login problem: which provider and how to log in. For Claude
+ * the hint is Helm's own sign-in; for others also that Helm can run the provider's models through
+ * another one on this machine. Other errors pass unchanged.
  */
 export function explainModelError(message: string, provider: string | undefined): string {
 	if (!provider || !isAuthError(message) || message.includes("helm config providers")) return message;
+	if (message.includes("helm profile login")) return message;
 	const firstLine = message.split("\n")[0]?.trim() ?? message;
+	const start = `${firstLine} — no working login for provider "${provider}" on this machine. `;
+	if (neutralProvider(provider) === CLAUDE_PROVIDER)
+		return (
+			`${start}Sign the profile in to Claude: Settings → Profiles, or \`helm profile login <profile>\`` +
+			`${provider === CLAUDE_PROVIDER ? " (or give it an API key)" : ""}.`
+		);
 	return (
-		`${firstLine} — no working login for provider "${provider}" on this machine. ` +
-		`Log in with /login in pi (or \`pi\` → /login → ${provider}), ` +
-		`or run its models through another provider here: \`helm config providers set ${provider} <provider>\` ` +
-		`(e.g. pi-sub-anthropic for a Claude subscription).`
+		`${start}Log in with /login in pi (or \`pi\` → /login → ${provider}), ` +
+		`or run its models through another provider here: \`helm config providers set ${provider} <provider>\`.`
 	);
 }

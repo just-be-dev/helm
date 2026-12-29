@@ -1,26 +1,40 @@
 /**
- * helmd's side of the per-machine provider map (`src/protocol/provider-map.ts`): wraps the Pi child
- * factory so every child helmd starts (agents, threads, the router, UI questions, summaries,
- * Orchestrator) runs its model through this machine's provider. `config.local.json` is re-read on
- * every start, so `helm config providers set` applies to the next child without a restart.
+ * helmd's side of the provider map (`src/protocol/provider-map.ts`): wraps the Pi child factory so
+ * every child helmd starts (agents, threads, the router, UI questions, summaries, Orchestrator) runs
+ * its model through the provider its profile is signed in to (a Claude account: `pi-sub-anthropic`)
+ * or this machine's map names. `config.local.json` and auth.json are read on every start, so a login
+ * or `helm config providers set` applies to the next child without a restart.
+ *
+ * A child whose profile runs Claude on `pi-sub-anthropic` gets that extension with `-e`, whatever
+ * its own model is (its compaction may use Claude) and whatever `--no-extensions` says. Without the
+ * extension the child is not started: the error says so, and no other login is used.
  *
  * The id fallback needs `pi --list-models`; helmd runs it once when a map is set (and again when the
  * map changes) and caches it in `run/pi-models.json`, which the CLI reads too.
  */
 
 import { execFile } from "node:child_process";
-import type { PiChildFactory } from "../pi-child/types.ts";
+import type { PiChildFactory, PiChildOptions } from "../pi-child/types.ts";
 import { ENV } from "../protocol/env.ts";
 import { parsePiModelTable } from "../protocol/models.ts";
-import { mapModelRef, type ProviderMap } from "../protocol/provider-map.ts";
+import { mapModelRef, type ProviderMap, CLAUDE_ACCOUNT_PROVIDER, CLAUDE_PROVIDER } from "../protocol/provider-map.ts";
 import { loadProviderMap, readPiModelsCache, writePiModelsCache } from "../store/config.ts";
 import { ensureDir } from "../store/fs.ts";
 import type { HelmPaths } from "../store/paths.ts";
-import { childProfileId, profileProviderMap } from "../store/profiles.ts";
+import {
+	childProfileId,
+	profileProviderMap,
+	claudePluginPath,
+	PI_AGENT_DIR_ENV,
+	requireClaudePlugin,
+} from "../store/profiles.ts";
 import type { Logger } from "./log.ts";
 
 /** Runs `pi --list-models` and returns its stdout. */
-export type ListPiModels = () => Promise<string>;
+export type ListPiModels = (childEnv?: Record<string, string>) => Promise<string>;
+
+/** An API key the plugin would use without a login. Emptied in children: an account login never falls back to a key. */
+const PLUGIN_KEY_ENV = "PI_SUB_ANTHROPIC_API_KEY";
 
 export interface ProviderMapperOptions {
 	/** For the profile logins (a profile's own login for a provider is not mapped away). */
@@ -37,12 +51,13 @@ export interface ProviderMapperOptions {
 
 const defaultListModels =
 	(env: NodeJS.ProcessEnv): ListPiModels =>
-	() =>
+	(childEnv = {}) =>
 		new Promise((resolve, reject) => {
+			const plugin = claudePluginPath(env);
 			execFile(
 				env[ENV.piBin] ?? "pi",
-				["--list-models"],
-				{ env: { ...env, PI_OFFLINE: "1" }, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
+				["--list-models", ...(plugin ? ["-e", plugin] : [])],
+				{ env: { ...env, ...childEnv, PI_OFFLINE: "1" }, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
 				(error, stdout, stderr) => {
 					if (error) reject(new Error(String(stderr).trim() || error.message));
 					else resolve(String(stdout));
@@ -54,7 +69,8 @@ export class ProviderMapper {
 	private readonly options: ProviderMapperOptions;
 	private readonly logged = new Set<string>();
 	private available: string[] | undefined;
-	private refreshedFor = "";
+	/** Provider sets a list was asked for. */
+	private readonly refreshed = new Set<string>();
 	private refreshing: Promise<void> | undefined;
 
 	constructor(options: ProviderMapperOptions) {
@@ -66,24 +82,33 @@ export class ProviderMapper {
 		return loadProviderMap(this.options.configLocal);
 	}
 
-	/** Refresh the model list when the map is set and changed since the last refresh. */
-	refresh(): Promise<void> {
-		const map = this.map();
-		const key = JSON.stringify(map.providers ?? {});
-		if (!map.providers || Object.keys(map.providers).length === 0 || key === this.refreshedFor)
-			return Promise.resolve();
+	/**
+	 * Refresh the model list when a map is set and changed since the last refresh. `map`: the one of
+	 * the child being started (its Pi directory in `childEnv`), default this machine's own login's.
+	 */
+	refresh(map?: ProviderMap, childEnv?: Record<string, string>): Promise<void> {
+		const own = map ?? profileProviderMap(this.options.paths, undefined, this.map(), this.env);
+		const targets = [...new Set(Object.values(own.providers ?? {}))].sort();
+		if (targets.length === 0) return Promise.resolve();
+		const dir = childEnv?.[PI_AGENT_DIR_ENV];
+		const key = targets.join(",");
+		if (this.refreshed.has(key)) return Promise.resolve();
 		if (this.refreshing) return this.refreshing;
-		this.refreshedFor = key;
-		const list = this.options.listModels ?? defaultListModels(this.options.env ?? process.env);
-		this.refreshing = list()
+		this.refreshed.add(key);
+		const list = this.options.listModels ?? defaultListModels(this.env);
+		this.refreshing = list(dir ? { [PI_AGENT_DIR_ENV]: dir } : undefined)
 			.then((stdout) => {
-				const models = parsePiModelTable(stdout).map((m) => m.id);
+				const listed = parsePiModelTable(stdout);
+				const providers = new Set(listed.map((m) => m.provider));
+				// Another profile's list may have named providers this one has no login for.
+				const kept = (this.available ?? []).filter((m) => !providers.has(m.slice(0, m.indexOf("/"))));
+				const models = [...listed.map((m) => m.id), ...kept];
 				this.available = models;
 				ensureDir(this.options.runDir);
 				writePiModelsCache(this.options.cachePath, models, (this.options.now?.() ?? new Date()).toISOString());
 			})
 			.catch((error: unknown) => {
-				this.refreshedFor = "";
+				this.refreshed.delete(key);
 				this.options.log.warn(`provider map: pi --list-models failed: ${(error as Error).message}`);
 			})
 			.finally(() => {
@@ -92,28 +117,36 @@ export class ProviderMapper {
 		return this.refreshing;
 	}
 
-	/**
-	 * Wrap a child factory so it maps the child's model. A child that runs under a profile with its
-	 * own login for the model's provider keeps the provider (`profileProviderMap`).
-	 */
+	private get env(): NodeJS.ProcessEnv {
+		return this.options.env ?? process.env;
+	}
+
+	/** Wrap a child factory so it maps the child's model for its profile (`profileProviderMap`) and loads the plugin. */
 	wrap(factory: PiChildFactory): PiChildFactory {
 		return (options) => {
-			if (!options.model) return factory(options);
-			const machine = this.map();
-			if (!machine.providers) return factory(options);
-			void this.refresh();
 			const map = profileProviderMap(
 				this.options.paths,
 				childProfileId(this.options.paths, options.env),
-				machine,
-				this.options.env ?? process.env,
+				this.map(),
+				this.env,
 			);
-			const mapped = mapModelRef(options.model, map, this.available);
-			if (mapped.substitution && !this.logged.has(mapped.substitution)) {
+			if (map.providers) void this.refresh(map, options.env);
+			const mapped = options.model ? mapModelRef(options.model, map, this.available) : undefined;
+			if (mapped?.substitution && !this.logged.has(mapped.substitution)) {
 				this.logged.add(mapped.substitution);
 				this.options.log.info(`provider map: ${mapped.substitution}`);
 			}
-			return factory({ ...options, model: mapped.ref });
+			const next: PiChildOptions = mapped ? { ...options, model: mapped.ref } : options;
+			if (
+				map.providers?.[CLAUDE_PROVIDER] !== CLAUDE_ACCOUNT_PROVIDER &&
+				mapped?.ref.provider !== CLAUDE_ACCOUNT_PROVIDER
+			)
+				return factory(next);
+			return factory({
+				...next,
+				extensions: [...(options.extensions ?? []), requireClaudePlugin(this.env)],
+				...(this.env[PLUGIN_KEY_ENV] ? { env: { ...options.env, [PLUGIN_KEY_ENV]: "" } } : {}),
+			});
 		};
 	}
 }

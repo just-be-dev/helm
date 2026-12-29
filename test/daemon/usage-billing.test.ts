@@ -36,6 +36,7 @@ import {
 } from "../../src/protocol/usage.ts";
 import { helmPaths } from "../../src/store/paths.ts";
 import { tempHome, testEnv } from "../helpers.ts";
+import { neutralModel } from "../../src/protocol/provider-map.ts";
 
 const SUB = "pi-sub-anthropic/claude-opus-5-5";
 const KEY = "anthropic/claude-sonnet-5-5";
@@ -170,7 +171,7 @@ describe("usage billing: ledger rows and summaries", () => {
 				["other", 1, 0.25],
 			],
 		);
-		assert.equal(s.byModel.find((m) => m.model === SUB)?.subscriptionUsd, 4.5);
+		assert.equal(s.byModel.find((m) => m.model === neutralModel(SUB))?.subscriptionUsd, 4.5);
 		assert.equal(
 			s.trend.reduce((sum, p) => sum + (p.subscriptionUsd ?? 0), 0),
 			4.5,

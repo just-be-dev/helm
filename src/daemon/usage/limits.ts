@@ -34,6 +34,7 @@ import { isNetworkError } from "../../protocol/network.ts";
 import type { ExtraUsage, SubscriptionLimits, SubscriptionWindow, UsageLimitsResult } from "../../protocol/usage.ts";
 import { profileAuthPath, readProfiles } from "../../store/profiles.ts";
 import type { HelmPaths } from "../../store/paths.ts";
+import { CLAUDE_ACCOUNT_PROVIDER, CLAUDE_PROVIDER, neutralProvider } from "../../protocol/provider-map.ts";
 
 export const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 export const CLAUDE_USAGE_BETA = "oauth-2025-04-20";
@@ -67,6 +68,14 @@ export interface SubscriptionLogin {
 	/** ChatGPT's account id (`chatgpt-account-id`). */
 	accountId?: string;
 	expires?: number;
+	/** Claude account and organization, when the credential holds both (`pi-sub-anthropic` stores them). */
+	identity?: string;
+}
+
+/** Without a Claude login left from before the profile signed in through `pi-sub-anthropic`: nothing runs on it. */
+function usedLogins(logins: SubscriptionLogin[]): SubscriptionLogin[] {
+	const moved = logins.some((l) => l.provider === CLAUDE_ACCOUNT_PROVIDER);
+	return moved ? logins.filter((l) => l.provider !== CLAUDE_PROVIDER) : logins;
 }
 
 /** Claude subscription logins in auth.json data. Pure. */
@@ -85,11 +94,13 @@ export function subscriptionLogins(data: unknown, profileId: string, profileName
 		if (e?.type !== "oauth" || typeof e.access !== "string" || !e.access) continue;
 		const chatgpt =
 			typeof e.accountId === "string" && e.accountId !== "" && (provider === "openai-codex" || isOpenAiJwt(e.access));
-		const claude = provider === "anthropic" || e.access.startsWith("sk-ant-oat");
+		const claude = neutralProvider(provider) === CLAUDE_PROVIDER || e.access.startsWith("sk-ant-oat");
 		if (!chatgpt && !claude) continue;
 		const service: SubscriptionLogin["service"] = chatgpt ? "chatgpt" : "claude";
 		const login: SubscriptionLogin = { profileId, provider, service, access: e.access };
 		if (service === "chatgpt") login.accountId = e.accountId as string;
+		else if (typeof e.accountId === "string" && typeof e.orgId === "string" && e.accountId && e.orgId)
+			login.identity = `${e.accountId}|${e.orgId}`;
 		if (profileName !== undefined) login.profileName = profileName;
 		if (typeof e.email === "string" && e.email) login.account = e.email;
 		const expires = finite(e.expires);
@@ -270,11 +281,16 @@ export class SubscriptionLimitsReader {
 			} catch {
 				continue;
 			}
-			for (const login of subscriptionLogins(data, profile.id, profile.name)) {
+			for (const login of usedLogins(subscriptionLogins(data, profile.id, profile.name))) {
 				// One login copied into two profiles is one allowance: report it once.
 				if (seen.has(login.access)) continue;
 				seen.add(login.access);
-				out.push(login);
+				// So is one Claude account signed in on two: the first profile's, on the token that lasts longest.
+				const same = login.identity && out.find((l) => l.identity === login.identity);
+				if (same) {
+					if ((login.expires ?? 0) > (same.expires ?? 0))
+						Object.assign(same, { access: login.access, expires: login.expires });
+				} else out.push(login);
 			}
 		}
 		return out;

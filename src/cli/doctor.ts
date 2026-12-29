@@ -24,14 +24,14 @@ import { type HelmConfig, parseModelRef } from "../protocol/config.ts";
 import { ENV } from "../protocol/env.ts";
 import { PROTOCOL_VERSION } from "../protocol/methods.ts";
 import { MAIN_PROFILE_ID } from "../protocol/profiles.ts";
-import { mapModelString, modelFamily, type ProviderMap } from "../protocol/provider-map.ts";
+import { mapModelString, modelFamily, type ProviderMap, CLAUDE_PROVIDER } from "../protocol/provider-map.ts";
 import { formatExtraUsage, formatResetIn, type UsageLimitsResult } from "../protocol/usage.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { loadConfig, loadProviderMap } from "../store/config.ts";
 import { readJson } from "../store/fs.ts";
 import { LEGACY_AGENTS_DIR, type MigrationMarker, markerPath } from "../store/migrate-agents.ts";
 import { MAX_SOCKET_PATH_BYTES } from "../store/paths.ts";
-import { profileAgentDir, readProfiles } from "../store/profiles.ts";
+import { profileAgentDir, readProfiles, claudeLogin, claudePluginPath } from "../store/profiles.ts";
 import { cloudflareAuthSummary } from "./cloudflare.ts";
 import { type CliIO, cliPaths, printJson } from "./io.ts";
 import { findPi, piVersion, run } from "./pi.ts";
@@ -371,7 +371,13 @@ export async function profileChecks(io: CliIO, pi: string, config: HelmConfig): 
 		const statuses: string[] = [];
 		let ready = 0;
 		for (const provider of providers) {
-			const status = await authStatus(pi, env, provider);
+			// `pi auth check` knows no extension's login: a Claude account is read from the profile's file.
+			const account = provider === CLAUDE_PROVIDER && claudeLogin(paths, profile.id, io.env) === "account";
+			const status = account
+				? claudePluginPath(io.env)
+					? "ready"
+					: "plugin missing"
+				: await authStatus(pi, env, provider);
 			if (status === "ready") ready++;
 			statuses.push(`${provider} ${status}`);
 		}

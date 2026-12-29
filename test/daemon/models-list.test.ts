@@ -79,7 +79,7 @@ describe("models.list", () => {
 		});
 		const r = await c.request("models.list", {});
 		assert.equal(r.profileId, "main");
-		assert.equal(r.models.length, 3);
+		assert.equal(r.models.length, 2);
 		assert.equal(r.error, undefined);
 		await c.request("models.list", {});
 		assert.equal(runs, 1);
@@ -113,6 +113,6 @@ describe("models.list", () => {
 		assert.deepEqual(r.models, []);
 		assert.match(r.error ?? "", /command not found/);
 		fail = false;
-		assert.equal((await c.request("models.list", {})).models.length, 3);
+		assert.equal((await c.request("models.list", {})).models.length, 2);
 	});
 });

@@ -757,7 +757,7 @@ with it in the terminal, the app opens the default terminal (or `HELM_TERMINAL`)
 *Auth health* (`daemon/profiles/auth-health.ts`): a run or start that fails with an auth error
 (`invalid_grant`, "refresh failed", 401, "no working login") records a problem for the agent's
 profile and provider, in memory, with no secret (a credential is kept only as a hash). It shows in
-`profile.list` as the optional `ProfileInfo.authProblems` (`provider`, `kind` expired|missing|rejected,
+`profile.list` as the optional `ProfileInfo.authProblems` (`provider`, `kind` expired|missing|rejected|moved,
 `message`, `since`, `threads`, `users`), once per profile and provider however many threads fail. A later
 successful run on that provider clears it, and so does an auth.json change that leaves a different,
 unexpired credential (a new login). It also goes once nothing on the profile uses the provider
@@ -2798,9 +2798,18 @@ it, since no call says whether it drew on the plan or on extra usage. `Thread.us
 `subscriptionUsd` the same way (the supervisor asks the same resolver per run), so status lines
 read "$0.20 API + $3.90 sub".
 
+*Claude logins:* the profile's credential picks the provider (`claudeLogin`, `profileProviderMap` in
+`src/store/profiles.ts`): an account runs `anthropic/…` on `pi-sub-anthropic`, an API key on Pi's
+`anthropic`, an account wins over a key. `ProviderMapper.wrap` (`src/daemon/provider-map.ts`) maps every
+child and loads the extension with `-e` (needed under `--no-extensions`); without the extension the
+child is not started. `pi auth login` loads no extensions, so `profile.login` starts Pi with
+`src/extension/claude-login`, which runs the extension's own login. `ProfileInfo.claude` says which one
+is used; an account on the built-in `anthropic` (`old_account`) keeps running and has a `moved` problem.
+
 *Subscription allowance:* `usage.limits { refresh? }` (Orchestrator and CLI,
 `src/daemon/usage/limits.ts`) finds every Claude subscription login in every profile's auth.json
-(`oauth` credentials of `anthropic`, or holding an `sk-ant-oat` token) and asks
+(`oauth` credentials of `pi-sub-anthropic` or `anthropic`, or holding an `sk-ant-oat` token; not an
+old `anthropic` one beside `pi-sub-anthropic`; one account on two profiles counts once) and asks
 `GET https://api.anthropic.com/api/oauth/usage` (`anthropic-beta: oauth-2025-04-20`), the
 undocumented endpoint Claude Code's `/usage` reads. Each login answers `windows` (`five_hour`,
 `seven_day`, model-specific weekly ones when active) with `utilization` (percent used) and

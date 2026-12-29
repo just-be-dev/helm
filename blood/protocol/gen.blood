@@ -991,6 +991,7 @@ namespace helm.protocol
     pub builtin: bool = false
     pub agent_dir: str = ""
     pub credentials: Vec<ProfileCredentialStatus> = []
+    pub claude: Option<str> = .None
     pub agents: Vec<str> = []
     pub auth_problems: Vec<ProfileAuthProblem> = []
 }

@@ -56,7 +56,7 @@ import { loadImages } from "../../store/attachments.ts";
 import { needsYouChanged } from "../../store/digest.ts";
 import { leasePiDir, piChildEnv } from "../../store/pi-dirs.ts";
 import { loadProviderMap } from "../../store/config.ts";
-import { missingModelLogin, readProfiles } from "../../store/profiles.ts";
+import { missingModelLogin, readProfiles, claudeProvider } from "../../store/profiles.ts";
 import { assertNotViewer } from "../lease/gate.ts";
 import { settleLeftoverRuns } from "../leftover-runs.ts";
 import { materializeProfileSecrets } from "../profiles/secrets.ts";
@@ -274,6 +274,8 @@ class ThreadRunner {
 	readonly openTools = new Set<string>();
 	/** `Supervisor.codeGeneration` when the child started: an older one runs old extension code. */
 	childGeneration = 0;
+	/** The provider its profile ran Claude on when the child started (`claudeProvider`). */
+	childClaude: string | undefined;
 	/** Being archived or deleted: refuse deliveries and start nothing. */
 	retired = false;
 	// report loop guard (threads)
@@ -1753,7 +1755,10 @@ export class Supervisor {
 	// ------------------------------------------------------------ children
 
 	private async ensureChild(r: ThreadRunner, thread: Thread): Promise<PiChild> {
-		if (r.child && r.child.status === "ready") return r.child;
+		const claude = this.claudeProviderOf(thread);
+		// A child keeps the provider it started with; once the profile signed in to Claude another way
+		// (an account instead of a key, say), the next run starts a new one. A run is never cut short.
+		if (r.child && r.child.status === "ready" && (r.run || r.childClaude === claude)) return r.child;
 		if (r.child) await this.stopChild(r);
 		if (thread.worktreePending) throw new Error("its worktree is not made yet");
 		if (!existsSync(thread.cwd)) throw new Error(`working directory ${thread.cwd} does not exist`);
@@ -1811,6 +1816,7 @@ export class Supervisor {
 			if (event.type === "exit") release();
 		});
 		r.childGeneration = this.codeGeneration;
+		r.childClaude = claude;
 		r.lastQueue = undefined;
 		r.killNote = undefined;
 		r.childOff = child.on((event) => {
@@ -1837,6 +1843,15 @@ export class Supervisor {
 		}
 		this.log.info(`${r.id}: started Pi (pid ${child.pid ?? "?"})`);
 		return child;
+	}
+
+	/** The provider the thread's profile runs Claude on now. */
+	private claudeProviderOf(thread: Thread): string {
+		return claudeProvider(
+			this.ctx.paths,
+			this.ctx.store.getAgent(thread.agentId)?.profile,
+			loadProviderMap(this.ctx.paths.configLocal),
+		);
 	}
 
 	/** `options.childEnv` for agent and threads; nothing when it fails (logged). */

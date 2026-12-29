@@ -46,7 +46,8 @@ export const MAX_PROFILE_DESCRIPTION = 600;
 
 /** Providers the Helm app offers for API keys and logins (any provider name works from the CLI). */
 export const PROFILE_PROVIDERS = [
-	{ id: "anthropic", label: "Anthropic", login: true },
+	{ id: "pi-sub-anthropic", label: "Claude account", login: true },
+	{ id: "anthropic", label: "Anthropic", login: false },
 	{ id: "openai", label: "OpenAI", login: false },
 	{ id: "openai-codex", label: "ChatGPT (Codex)", login: true },
 	{ id: "google", label: "Google Gemini", login: false },
@@ -109,8 +110,13 @@ export interface ProfileCredentialStatus extends Schema.Schema.Type<typeof Profi
  * - `expired`: a subscription login whose refresh failed (`invalid_grant`, "Refresh token expired").
  * - `missing`: no credential for the provider ("no working login", "has no login for").
  * - `rejected`: the provider refused the credential (401, "invalid x-api-key").
+ * - `moved`: nothing failed, but the login still works the old way: a Claude account signed in through
+ *   Pi's built-in `anthropic`. Account logins go through `pi-sub-anthropic` now; calls use the old one
+ *   until the user signs in again.
+ *
+ * A Claude account's problem names the provider to sign in to, `pi-sub-anthropic`.
  */
-export const PROFILE_AUTH_PROBLEM_KINDS = ["expired", "missing", "rejected"] as const;
+export const PROFILE_AUTH_PROBLEM_KINDS = ["expired", "missing", "rejected", "moved"] as const;
 export const ProfileAuthProblem = MutableStruct({
 	provider: Schema.String,
 	kind: Schema.Literals(PROFILE_AUTH_PROBLEM_KINDS),
@@ -125,6 +131,8 @@ export const ProfileAuthProblem = MutableStruct({
 }).annotate({ identifier: "ProfileAuthProblem" });
 export interface ProfileAuthProblem extends Schema.Schema.Type<typeof ProfileAuthProblem> {}
 
+export const PROFILE_CLAUDE_LOGINS = ["account", "api_key", "old_account"] as const;
+
 /** A profile as clients see it. */
 export const ProfileInfo = MutableStruct({
 	...ProfileRecord.fields,
@@ -136,6 +144,11 @@ export const ProfileInfo = MutableStruct({
 	agentDir: Schema.String,
 	/** Credentials stored in its auth.json, without values. */
 	credentials: Schema.mutable(Schema.Array(ProfileCredentialStatus)),
+	/**
+	 * What its Claude models run on: a Claude account (`pi-sub-anthropic`; wins when both are there), an
+	 * API key, or an account signed in the old way (Pi's built-in `anthropic`). Absent: no Claude login.
+	 */
+	claude: Schema.optionalKey(Schema.Literals(PROFILE_CLAUDE_LOGINS)),
 	/** Agents (archived included) that use it. */
 	agents: Schema.mutable(Schema.Array(Schema.String)),
 	/** Logins that failed on a model call and have not worked since. Absent: none known. */
@@ -225,13 +238,13 @@ export interface ProfileSetCredentialsResult extends Schema.Schema.Type<typeof P
 
 export const ProfileLoginParams = MutableStruct({
 	profileId: Schema.String,
-	/** Default `anthropic`. */
+	/** Default Claude (`pi-sub-anthropic`; `anthropic` means the same here: an account login). */
 	provider: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ProfileLoginParams" });
 export interface ProfileLoginParams extends Schema.Schema.Type<typeof ProfileLoginParams> {}
 /**
- * What to run in a terminal to log the profile in: Pi's own `pi auth login <provider>` with
- * `env` added (Pi's login needs an interactive terminal, so helmd cannot run it). helmd has
+ * What to run in a terminal to log the profile in: Pi's own `pi auth login <provider>`, or for Claude
+ * Pi with the plugin and Helm's sign-in extension (`src/extension/claude-login`), with `env` added (Pi's login needs an interactive terminal, so helmd cannot run it). helmd has
  * prepared the agent directory.
  */
 export const ProfileLoginResult = MutableStruct({

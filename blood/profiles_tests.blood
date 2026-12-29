@@ -50,9 +50,10 @@ test "rows say how each provider is signed in, and what can be done" {
     let c = info(r#"[{"provider":"anthropic","kind":"oauth"},{"provider":"openai","kind":"api_key","keyHint":"1234"},{"provider":"openrouter","kind":"api_key"},
         {"provider":"odd","kind":"other"},{"provider":"openai-codex","kind":"oauth"}]"#)?
     c.auth_problems = [helm.protocol.ProfileAuthProblem { provider: "anthropic", kind: "expired", users: ["board", "cantrip"] }, helm.protocol.ProfileAuthProblem { provider: "google", kind: "missing" }]
+    c.claude = .Some("old_account")
     let rows = helm.profiles.rows(c)
     assert [r.name.clone() for r in rows] == ["Anthropic", "OpenAI", "OpenRouter", "odd", "OpenAI", "Gemini"]
-    assert [r.how.clone() for r in rows] == ["Claude Pro/Max subscription", "API key ••••1234", "API key", "Stored by Pi", "ChatGPT Plus/Pro subscription", "No credential"]
+    assert [r.how.clone() for r in rows] == ["Claude Pro/Max subscription, the old login", "API key ••••1234", "API key", "Stored by Pi", "ChatGPT Plus/Pro subscription", "No credential"]
     assert rows[0].users() == "Used by board, cantrip" && rows[1].users() == "" && rows[5].problem.is_some()
 
     let actions = [if r.actions(c, .Closed) is .Some(a) { "${a.clear}/${a.key}" } else { "" } for r in rows]
@@ -67,9 +68,15 @@ fn labels(credentials: str) -> Vec<str> fails { std.json.Bad } { [o.label.clone(
 
 test "only providers not yet set can be added" {
     assert labels("[]")? == ["Claude Pro/Max login", "Anthropic API key", "ChatGPT Plus/Pro login", "OpenAI API key", "Gemini API key", "OpenRouter API key"]
-    assert labels(r#"[{"provider":"anthropic","kind":"oauth"},{"provider":"google","kind":"api_key"}]"#)? == ["ChatGPT Plus/Pro login", "OpenAI API key", "OpenRouter API key"]
+    assert labels(r#"[{"provider":"anthropic","kind":"oauth"},{"provider":"google","kind":"api_key"}]"#)? == ["Claude Pro/Max login", "ChatGPT Plus/Pro login", "OpenAI API key", "OpenRouter API key"]
     let all = std.text.join(["{\"provider\":\"${p.id}\",\"kind\":\"api_key\"}" for p in helm.login_fix.PROVIDERS], ",")
     assert labels("[$all]")?.is_empty()
+}
+
+test "with an account and a key, the row of the key says it is not used" {
+    let c = info(r#"[{"provider":"pi-sub-anthropic","kind":"oauth"},{"provider":"anthropic","kind":"api_key","keyHint":"1234"}]"#)?
+    c.claude = .Some("account")
+    assert [r.how.clone() for r in helm.profiles.rows(c)] == ["Claude Pro/Max subscription", "API key ••••1234, not used: the Claude account is"]
 }
 
 test "a card lists its agents and those that could move to it" {

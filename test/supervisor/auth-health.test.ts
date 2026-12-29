@@ -12,7 +12,7 @@ import { classifyAuthError } from "../../src/daemon/profiles/auth-health.ts";
 import { profilesPlugin } from "../../src/daemon/profiles/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { ProfileListResult } from "../../src/protocol/profiles.ts";
-import { tempHome, waitFor } from "../helpers.ts";
+import { tempHome, waitFor, fakeClaudePlugin } from "../helpers.ts";
 import { boot, type Harness } from "./harness.ts";
 
 const EXPIRED =
@@ -29,7 +29,7 @@ describe("auth health", () => {
 	const writeAuth = (refresh: string, expires = Date.now() + 3_600_000): void =>
 		writeFileSync(
 			join(agentDir, "auth.json"),
-			JSON.stringify({ anthropic: { type: "oauth", access: "a", refresh, expires } }),
+			JSON.stringify({ "pi-sub-anthropic": { type: "oauth", access: "a", refresh, expires } }),
 		);
 
 	beforeEach(async () => {
@@ -37,6 +37,7 @@ describe("auth health", () => {
 		agentDir = join(home, "pi-agent");
 		mkdirSync(agentDir, { recursive: true });
 		process.env.PI_CODING_AGENT_DIR = agentDir;
+		fakeClaudePlugin(agentDir);
 		writeAuth("old");
 		failing = false;
 		const world = new FakePiWorld({
@@ -85,7 +86,7 @@ describe("auth health", () => {
 		}, 3000);
 		const problems = (await main())?.authProblems ?? [];
 		assert.equal(problems.length, 1);
-		assert.equal(problems[0]?.provider, "anthropic");
+		assert.equal(problems[0]?.provider, "pi-sub-anthropic");
 		assert.equal(problems[0]?.kind, "expired");
 		assert.match(problems[0]?.message ?? "", /OAuth refresh failed for anthropic/);
 		assert.doesNotMatch(JSON.stringify(await main()), /"old"/);

@@ -20,7 +20,7 @@ export const PROFILE_USAGE = `usage:
   helm profile new <name> [--description "…"] [--id id] [--default]
   helm profile edit <profile> [--name n] [--description "…"|""] [--api-key provider] [--clear provider]
   helm profile rm <profile>
-  helm profile login <profile> [provider]     (default provider: anthropic)
+  helm profile login <profile> [provider]     (default: a Claude account)
   helm profile default <profile>
   helm profile policy <profile> [--allow machine,… | --local-only | --any]   (no option: show it)`;
 
@@ -69,12 +69,27 @@ export function describeProfileCredentials(c: ProfileInfo, now = Date.now()): st
 		.join(", ");
 }
 
+/** What the profile's Claude models run on. */
+export function describeClaude(c: ProfileInfo): string {
+	switch (c.claude) {
+		case "account":
+			return "Claude account, through pi-sub-anthropic";
+		case "api_key":
+			return "API key (anthropic)";
+		case "old_account":
+			return `Claude account, the old way; sign in again: helm profile login ${c.id}`;
+		default:
+			return "no login";
+	}
+}
+
 export function formatProfile(c: ProfileInfo): string {
 	const flags = [c.default ? "default" : "", c.builtin ? "Pi's own login" : ""].filter(Boolean).join(", ");
 	return [
 		`${c.name} (${c.id})${flags ? ` [${flags}]` : ""}`,
 		`  description: ${c.description ?? "(none)"}`,
 		`  credentials: ${describeProfileCredentials(c)}`,
+		`  claude:      ${describeClaude(c)}`,
 		`  agents:    ${c.agents.length ? c.agents.join(", ") : "(none)"}`,
 		`  agent dir:   ${c.agentDir}`,
 		`  machines:    ${describePolicy(c)}`,
