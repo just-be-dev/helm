@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { ManualClock } from "../../src/daemon/clock.ts";
@@ -119,8 +119,86 @@ describe("leases over a bare remote, two machines", () => {
 		await sa.heartbeat("cas"); // moves the branch on
 		await service(b, clock).refresh();
 		const stale = { ...before.lease, holder: "beta", epoch: before.lease.epoch + 1 };
-		assert.deepEqual(await writeLease(b, stale, before.tip, "stale"), { pushed: false });
-		assert.deepEqual(await writeLease(b, stale, undefined, "no parent"), { pushed: false });
+		assert.equal((await writeLease(b, stale, before.tip, "stale")).pushed, false);
+		assert.equal((await writeLease(b, stale, undefined, "no parent")).pushed, false);
+	});
+
+	/**
+	 * Run `slow` and hold its push inside the remote (after it read the branch's old value, before the
+	 * ref update) until `fast` is done: the overlap two machines hit by chance, on every run.
+	 */
+	async function overtake<T>(slow: () => Promise<T>, fast: () => Promise<unknown>): Promise<PromiseSettledResult<T>> {
+		const hook = join(remote, "hooks", "pre-receive");
+		const [armed, held, go] = ["armed", "held", "go"].map((f) => join(dirs.home, f)) as [string, string, string];
+		mkdirSync(join(remote, "hooks"), { recursive: true });
+		writeFileSync(armed, "");
+		// `mv` arms it for one push only: the overtaking push passes straight through.
+		writeFileSync(
+			hook,
+			`#!/bin/sh\nmv '${armed}' '${held}' 2>/dev/null || exit 0\nwhile [ ! -e '${go}' ]; do sleep 0.02; done\n`,
+			{ mode: 0o755 },
+		);
+		const pending = Promise.allSettled([slow()]);
+		try {
+			await waitFor(() => existsSync(held));
+			await fast();
+		} finally {
+			writeFileSync(go, "");
+			await pending;
+			for (const f of [hook, armed, held, go]) rmSync(f, { force: true });
+		}
+		return (await pending)[0];
+	}
+
+	function lostTo(result: PromiseSettledResult<unknown>, pattern: RegExp): void {
+		assert.equal(result.status, "rejected");
+		const reason = (result as PromiseRejectedResult).reason as HelmError;
+		assert.match(reason.message, pattern);
+		assert.equal(reason.code, ErrorCode.InvalidState);
+	}
+
+	it("an acquire overtaken inside the remote is refused as held elsewhere, on a new and on a released branch", async () => {
+		const clock = new ManualClock();
+		const sa = service(a, clock);
+		const sb = service(b, clock);
+		for (const epoch of [1, 2]) {
+			const slow = await overtake(
+				() => sa.acquire("overtaken"),
+				() => sb.acquire("overtaken"),
+			);
+			lostTo(slow, new RegExp(`held by machine beta \\(epoch ${epoch}`));
+			assert.equal(sa.view("overtaken").role, "viewer");
+			assert.equal(sb.view("overtaken").role, "holder");
+			await sb.release("overtaken");
+		}
+	});
+
+	it("a heartbeat overtaken by a forced takeover makes the old holder a viewer at once", async () => {
+		const clock = new ManualClock();
+		const sa = service(a, clock);
+		const sb = service(b, clock);
+		await sa.acquire("late");
+		clock.set(clock.now() + TTL + 1);
+		const slow = await overtake(
+			() => sa.heartbeat("late"),
+			() => sb.acquire("late", { force: true }),
+		);
+		assert.equal(sb.view("late").role, "holder");
+		assert.equal(sa.view("late").role, "viewer");
+		lostTo(slow, /does not hold the lease of late.*beta at epoch 2/);
+	});
+
+	it("a push the remote refuses for another reason is an error, not a lost race", async () => {
+		const clock = new ManualClock();
+		const sa = service(a, clock);
+		const hook = join(remote, "hooks", "pre-receive");
+		mkdirSync(join(remote, "hooks"), { recursive: true });
+		writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		try {
+			await assert.rejects(sa.acquire("declined"), /pushing the lease of declined failed/);
+		} finally {
+			rmSync(hook, { force: true });
+		}
 	});
 
 	it("publishes a change on acquire, on release and when a fetch shows a takeover", async () => {

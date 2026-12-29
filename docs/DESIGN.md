@@ -841,7 +841,9 @@ ready ("unlock 1Password"), a listed login (`logins`) not made here.
 *Leases* (`src/daemon/lease/`). Each agent has a branch `refs/heads/leases/<agent>` on the state
 remote holding `leases/<agent>.json` (`{ holder, epoch, since, heartbeat, handoverTo? }`). A move
 is a commit on the fetched tip pushed without force: a rejected push means another machine moved
-first (compare-and-swap, no server). The holder heartbeats every 5 minutes; a lease expires after
+first (compare-and-swap, no server). That includes a push overtaken inside the remote, which git
+reports as `cannot lock ref`, in words that differ between git versions (`LOST_RACE` in `refs.ts`);
+the loser fetches and decides again. The holder heartbeats every 5 minutes; a lease expires after
 15. A machine without the lease is a **viewer**: the lease gate refuses starts and sends to the
 agent's threads, and no schedule fires there; a message to the agent itself is forwarded (below).
 `helm agent acquire --force` takes an expired lease. Without a state remote leases are `local` and

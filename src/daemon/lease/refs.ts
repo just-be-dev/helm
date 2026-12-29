@@ -97,13 +97,29 @@ export async function readLeases(ctx: StateContext): Promise<Map<string, LeaseEn
 	return out;
 }
 
-/** `pushed`: the branch now points at `tip`. `rejected`: another machine moved it first (fetch and decide again). */
-export type WriteOutcome = { pushed: true; tip: string } | { pushed: false };
+/** `pushed`: the branch now points at `tip`. Not pushed: another machine moved it first (fetch and decide again); `reason` is git's. */
+export type WriteOutcome = { pushed: true; tip: string } | { pushed: false; reason: string };
+
+/**
+ * A push that lost the compare-and-swap, in `git push --porcelain` output. Git refuses it in two places:
+ *
+ * - before sending, or on the remote, when the branch had already moved when the push connected: the
+ *   `!` line says `non-fast-forward`, `fetch first` or `stale info`;
+ * - on the remote's ref update, when another push landed after this one connected. The remote then
+ *   says `cannot lock ref '…': <why>`. The `!` line depends on the remote's git: 2.50 and older say
+ *   only `failed to update ref`, newer ones `reference already exists` or `incorrect old value provided`.
+ *
+ * Any other `cannot lock ref` (no permission, a full disk) is a real failure, not a lost race.
+ */
+const LOST_RACE = [
+	/^!.*(non-fast-forward|fetch first|stale info|already exists|incorrect old value provided)/m,
+	/cannot lock ref .*(reference already exists|is at [0-9a-f]+ but expected [0-9a-f]+|\.lock': File exists)/,
+];
 
 /**
  * Commit `lease` on top of `parent` (the tip it was decided from; none for a new branch) and push
- * it without force. Only a non-fast-forward rejection is reported as `pushed: false`; any other
- * failure (network, auth) throws.
+ * it without force. Only a lost race (`LOST_RACE`) is reported as `pushed: false`; any other failure
+ * (network, auth) throws.
  */
 export async function writeLease(
 	ctx: StateContext,
@@ -127,9 +143,9 @@ export async function writeLease(
 	});
 	if (push.code !== 0) {
 		const output = `${push.stdout.toString("utf8")}\n${push.stderr}`;
-		// `!` lines in --porcelain output are rejected refs; non-fast-forward / fetch first is the CAS miss.
-		if (/^!.*(non-fast-forward|fetch first|stale info|already exists)/m.test(output)) return { pushed: false };
-		throw new Error(`pushing the lease of ${agentId} failed: ${push.stderr.trim() || `exit ${push.code}`}`);
+		const reason = push.stderr.trim() || `exit ${push.code}`;
+		if (LOST_RACE.some((pattern) => pattern.test(output))) return { pushed: false, reason };
+		throw new Error(`pushing the lease of ${agentId} failed: ${reason}`);
 	}
 	await runGit(ctx, ["update-ref", `${LOCAL_PREFIX}${agentId}`, commit]);
 	return { pushed: true, tip: commit };
