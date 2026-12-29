@@ -9,6 +9,8 @@ Usage: helm-app [options]
 
   --sample                 show made-up data, without helmd (or HELM_SAMPLE=1)
   --scene NAME             show one state of the made-up data
+  --running                with the made-up data: its clock runs, so characters walk and times count
+  --visitors N             with the made-up data: N characters walk in, each with something it needs
   --list-scenes            print each scene's name and the size of its picture (- is the window's
                            own), and stop
   --headless-render FILE   draw one picture into FILE (.png, two pixels a point) and stop, without
@@ -27,6 +29,10 @@ Usage: helm-app [options]
     pub list_scenes: bool = false
     pub sample: bool = false
     pub scene: str = ""
+    /// The sample's clock runs.
+    pub running: bool = false
+    /// How many visitors come to the sample.
+    pub visitors: u64 = 0
     /// Draws one picture and stops. Blood's own host writes the file.
     pub snap: bool = false
     pub overflow: bool = false
@@ -49,14 +55,16 @@ pub fn parse(args: Vec<str>) -> Flags fails { Wrong } {
             "--list-scenes" => out.list_scenes = true
             "--sample" => out.sample = true
             "--light" => out.light = true
+            "--running" => out.running = true
             "--overflow" => out.overflow = true
-            "--scene" | "--size" | "--headless-render" | "--frames" => {
+            "--scene" | "--size" | "--visitors" | "--headless-render" | "--frames" => {
                 if i >= args.len() || args[i].is_empty() || args[i].starts_with("--") { fail Wrong { why: "$flag needs a value" } }
                 let value = args[i].clone()
                 i += 1
                 match flag {
                     "--scene" => out.scene = value
                     "--size" => out.size = .Some(size(value)?)
+                    "--visitors" => out.visitors = std.num.parse_u64(value) ?? 0
                     "--headless-render" => out.snap = true
                     // How long Blood's host runs for a picture.
                     _ => {}
