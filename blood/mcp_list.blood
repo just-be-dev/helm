@@ -22,13 +22,13 @@ pub fn overridden(s: helm.protocol.EffectiveMcpServer) -> bool { s.agent != "inh
 
 /// Where the server's current state comes from, in a word or two.
 pub fn source_word(s: helm.protocol.EffectiveMcpServer, scope: Scope) -> str {
-    if overridden(s) { return if scope == .Agent { "this captain" } else { "all captains" } }
-    match s.changed_by ?? s.r#from { "helm" => "all captains", "agent" => "this agent", _ => "yours" }
+    if overridden(s) { return if scope == .Agent { "this agent" } else { "all agents" } }
+    match s.changed_by ?? s.r#from { "helm" => "all agents", "agent" => "this agent", _ => "yours" }
 }
 
 /// The hover help of a row: transport, where it is defined, who set its state, agents that differ.
 pub fn row_help(s: helm.protocol.EffectiveMcpServer, scope: Scope) -> str {
-    let defined = match s.r#from { "helm" => "defined in config.json (all captains)", "agent" => "defined by this agent", _ => "defined in your ~/.pi/agent/mcp.json" }
+    let defined = match s.r#from { "helm" => "defined in config.json (all agents)", "agent" => "defined by this agent", _ => "defined in your ~/.pi/agent/mcp.json" }
     let out = "${s.transport} · $defined · ${if s.enabled { "on" } else { "off" }} from ${source_word(s, scope)}"
     if s.exposure is .Some(e) { out.push(" · exposure $e") }
     if !s.overridden_by.is_empty() { out.push(" · overridden by ${std.text.join(s.overridden_by, ", ")}") }
@@ -39,11 +39,11 @@ pub fn row_help(s: helm.protocol.EffectiveMcpServer, scope: Scope) -> str {
 pub fn differ(s: helm.protocol.EffectiveMcpServer) -> Option<(str, str)> {
     let n = s.overridden_by.len()
     if n == 0 { return .None }
-    .Some((if n == 1 { "1 captain differs" } else { "$n captains differ" }, "Set differently by ${std.text.join(s.overridden_by, ", ")}"))
+    .Some((if n == 1 { "1 agent differs" } else { "$n agents differ" }, "Set differently by ${std.text.join(s.overridden_by, ", ")}"))
 }
 
 /// The tag of a server this layer sets.
-pub fn tag(scope: Scope) -> str { if scope == .Agent { "set here" } else { "set for all captains" } }
+pub fn tag(scope: Scope) -> str { if scope == .Agent { "set here" } else { "set for all agents" } }
 
 /// "6 servers · 2 on · 1 overridden".
 pub fn summary(servers: Vec<helm.protocol.EffectiveMcpServer>) -> str {

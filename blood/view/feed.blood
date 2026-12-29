@@ -21,11 +21,11 @@ pub fn feed(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
 
 /// Before anything was said.
 fn empty(s: helm.App, mut v: ui.View<helm.Msg>) {
-    let lead: str = if !s.digests.is_empty() { "Say what you need. Helm sends it to the captain it belongs to, or asks." }
-        else { "No captains yet. Tell Helm what you want to work on, for example: \"Set up a captain for the docs in ~/code/site\"." }
+    let lead: str = if !s.digests.is_empty() { "Say what you need. Helm sends it to the agent it belongs to, or asks." }
+        else { "No agents yet. Tell Helm what you want to work on, for example: \"Set up an agent for the docs in ~/code/site\"." }
     v.col("empty", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 64.0) }) { mut v =>
         glyph(mut v, "wheel", .Wheel, 28.0, MUTED)
-        let _ = tag(mut v, "title", "One thread for many captains", 400.0, PROSE_MEDIUM, TEXT)
+        let _ = tag(mut v, "title", "One thread for many agents", 400.0, PROSE_MEDIUM, TEXT)
         v.text_box("lead", lead, .Fixed(460.0), .Hug, txt(mut v, UI, BODY))
     }
 }
@@ -37,7 +37,7 @@ fn thread_chip(mut v: ui.View<helm.Msg>, id: str) {
     v.row(id, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: v.style(ui.Style { radius: 5.0, hover_bg: .Some(ink(v, RAISED_HOVER)), border: .Some(ink(v, EDGE_SOFT)), border_w: 1.0 }) }) { mut v =>
         v.on_click(.OpenThread(id.clone()))
         let _ = tag(mut v, "id", id, 120.0, CODE_SMALL_MEDIUM, BODY)
-        v.describe(0, "Open crew thread $id")
+        v.describe(0, "Open thread $id")
     }
 }
 
@@ -238,7 +238,7 @@ fn talk_card(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, w: f32) {
                     let full = s.feed.full.contains(t.key)
                     icon_button(mut v, "full", if full { .Up } else { .Down }, if full { "Show less" } else { "Show full reply" }, Button { help_side: .BelowEnd, ..QUIET }, .Feed(.Full(t.key.clone())))
                 }
-                if c.thread is .Some(id) { icon_button(mut v, "open", .Open, "Open crew", Button { help: "Open crew thread $id", help_side: .BelowEnd, ..QUIET }, .OpenThread(id.clone())) }
+                if c.thread is .Some(id) { icon_button(mut v, "open", .Open, "Open thread", Button { help: "Open thread $id", help_side: .BelowEnd, ..QUIET }, .OpenThread(id.clone())) }
                 icon_button(mut v, "fold", .Fold, "Fold", Button { help: "Fold back to one line", help_side: .BelowEnd, ..QUIET }, .Feed(.Open(t.key.clone())))
             }
             let _ = tag(mut v, "time", c.time, 60.0, SMALL, MUTED)
@@ -263,7 +263,7 @@ fn talk_body(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.feed.Talk, c: helm.f
     if c.moves || !t.threads.is_empty() {
         let sizes = [chips_width(mut v, [id.clone()], 0.0) for id in t.threads]
         v.row("extras", ui.Box { gap: 6.0 }) { mut v =>
-            if c.moves { button(mut v, "move", "Move…", Button { kind: .Outline, help: "The router guessed this captain: send the message to another one (/reroute)" }, .Composer(.MoveLast)) }
+            if c.moves { button(mut v, "move", "Move…", Button { kind: .Outline, help: "The router guessed this agent: send the message to another one (/reroute)" }, .Composer(.MoveLast)) }
             flow(mut v, "threads", w - (if c.moves { 80.0 } else { 0.0 }), 6.0, sizes) { mut v, i => thread_chip(mut v, t.threads[i]) }
         }
     }

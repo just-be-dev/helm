@@ -85,7 +85,7 @@ test "the name fields keep edits and are saved together" {
     s.name = "Pin  Board"
     assert !s.renaming() && params(s.rename()) == "none" && s.news.error == ""
     s.name = "  "
-    assert params(s.rename()) == "none" && s.news.error == "A captain needs a name."
+    assert params(s.rename()) == "none" && s.news.error == "An agent needs a name."
 }
 
 test "the purpose field keeps edits and is saved" {

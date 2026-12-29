@@ -138,7 +138,7 @@ test "cards show each item as it stands now" {
     // Answered: the choice inside the card, apart so it can be bold, the badges gone.
     let agents: Vec<helm.protocol.AgentDigest> = [agent("helm", [answered.clone()])]
     let card = helm.needs.card(d, .Some(helm.needs.Live { agents, history }))
-    assert draw(card) == "Helm: answered, waiting for the captain\nMerge it?\n  You chose Merge — squash it · waiting for Helm"
+    assert draw(card) == "Helm: answered, waiting for the agent\nMerge it?\n  You chose Merge — squash it · waiting for Helm"
     assert card is .Some(c) && c.items[0].status is .Some(s) && s.option == "Merge"
     // Gone with no record: the done list (resolved before the record existed), else closed.
     let agents: Vec<helm.protocol.AgentDigest> = [helm.protocol.AgentDigest { agent_id: "helm", digest: helm.protocol.Digest { done: [answered] } }]

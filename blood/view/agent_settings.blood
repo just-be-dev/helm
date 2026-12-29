@@ -4,7 +4,7 @@ namespace helm.view
 
 fn agent_settings(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
     page(mut v, w, 720.0, 20.0) { mut v, w =>
-        v.row("back", ui.Box {}) { mut v => button(mut v, "go", "Back to captain", Button { kind: .Ghost }, .Go(.Agent(id.clone()))) }
+        v.row("back", ui.Box {}) { mut v => button(mut v, "go", "Back to agent", Button { kind: .Ghost }, .Go(.Agent(id.clone()))) }
         let .Some(got) = s.agents.get_view(id) else { paragraph(mut v, "loading", "Loading…", w, UI, BODY); return }
         let p = s.agent_page
         let a = got.agent
@@ -23,7 +23,7 @@ fn agent_settings(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
         let lease = s.leases.facts(id)
         if !lease.is_empty() { part(mut v, "lease", "Lease", w, 4.0) { mut v => for (name, value) in lease { fact(mut v, name, value, w) } } }
         v.col("model", ui.Box { gap: 16.0 }) { mut v =>
-            part(mut v, "captain", "Captain model", w, 6.0) { mut v => model_picker(s, mut v, "model", .Model, "Captain model", "Choose a model", w) }
+            part(mut v, "captain", "Agent model", w, 6.0) { mut v => model_picker(s, mut v, "model", .Model, "Agent model", "Choose a model", w) }
             part(mut v, "thinking", "Thinking", w, 6.0) { mut v => dropdown(s, mut v, "level", .Thinking, "Thinking", w, !s.connected()) }
         }
         part(mut v, "threads", "Thread models", w, 16.0) { mut v => thread_models(s, mut v, .Agent(id.clone()), w) }

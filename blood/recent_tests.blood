@@ -16,7 +16,7 @@ test "without a recap there is a note, or nothing" {
     assert section(r#"{ "pending": 0, "running": false }"#)? is .None
     // A summary from before recaps, being rewritten: a note, not the old list.
     assert section(r#"{ "pending": 0, "running": true, "summary": { "agentId": "helm", "updatedAt": "2026-11-27T02:46:00Z" } }"#)? == .Some(.Note("Summarising the recent work…"))
-    assert section(r#"{ "pending": 1, "running": false }"#)? == .Some(.Note("The summary is written after the captain's next turn."))
+    assert section(r#"{ "pending": 1, "running": false }"#)? == .Some(.Note("The summary is written after the agent's next turn."))
     assert section(r#"{ "lastError": "no credit" }"#)? == .Some(.Note("The summary could not be written: no credit"))
 }
 

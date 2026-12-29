@@ -83,7 +83,7 @@ pub fn tray(a: helm.App) -> Option<Tray> {
     let open = items.len() - answered + delivered.len()
     let title: Vec<str> = []
     if open > 0 { title.push(if open == 1 { "1 needs your call" } else { "$open need your call" }) }
-    if answered > 0 { title.push("$answered answered, waiting for the captain") }
+    if answered > 0 { title.push("$answered answered, waiting for the agent") }
     // The open ones come first, the oldest at the top.
     let oldest: Option<Waited> = .None
     if (items.find { n => n.item.answer.is_none() }) is .Some(first) && first.item.asked_at.is_some() {
@@ -146,7 +146,7 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
     row.buttons.push(park)
     if helm.decide.item_artifact(item) is .Some(doc) {
         row.buttons.push(Button {
-            label: "Cancel plan", help: "Drop the document's open decisions and tell the captain not to act on them", look: .Quiet, enabled: up
+            label: "Cancel plan", help: "Drop the document's open decisions and tell the agent not to act on them", look: .Quiet, enabled: up
             msg: .CancelPlan(.Ask { agent: agent.clone(), id: doc, title: helm.decide.item_title(n.item.text), version: .None })
         })
     }
@@ -154,7 +154,7 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
 
     let expanded = a.needs_open.contains(row.key)
     row.toggle = .Some(Button {
-        label: if expanded { "Less" } else { "Why?" }, help: if expanded { "Less" } else { "Why? The captain's context and what each option changes" }, look: .Quiet
+        label: if expanded { "Less" } else { "Why?" }, help: if expanded { "Less" } else { "Why? The agent's context and what each option changes" }, look: .Quiet
         msg: .Needs(.Expand { agent: agent.clone(), item: item.clone() })
     })
     if !expanded { return row }
@@ -166,7 +166,7 @@ pub fn item_row(a: helm.App, n: helm.needs.Need) -> Row {
     }
     if !whys.is_empty() { row.body.push(std.text.join(whys, "\n")) }
     if n.item.source is .Some(source) {
-        row.footer.push(Button { label: "Open conversation", help: "The captain's conversation, at the turn that asked this", look: .Quiet, msg: .Needs(.Source { agent, source: source.clone() }) })
+        row.footer.push(Button { label: "Open conversation", help: "The agent's conversation, at the turn that asked this", look: .Quiet, msg: .Needs(.Source { agent, source: source.clone() }) })
     }
     row
 }

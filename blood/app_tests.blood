@@ -191,7 +191,7 @@ test "Escape closes a panel before anything under it" {
     }
 }
 
-test "Admiral's question is answered in its dialog" {
+test "Orchestrator's question is answered in its dialog" {
     provide { std.sys.Host } {
         let r = scene("dialog")?
         r.press("dialog/room/panel/actions/yes/action")

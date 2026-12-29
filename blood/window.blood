@@ -204,13 +204,13 @@ pub fn menu_items(a: helm.App, menu: Menu) -> Vec<(helm.view.Item, helm.Msg)> {
             if !(a.digest(id) is .Some(d) && d.state != "archived") { return [] }
             [
                 (row("Open"), .Go(.Agent(id.clone()))), (row("Message…"), .Message(.Agent(id.clone()))), (row("Settings"), .Go(.AgentSettings(id.clone())))
-                (helm.view.Item { line: true, disabled: !up && drive(a, id).is_none(), ..row("Open Drive in Finder") }, .Drive(id.clone())), (row("Copy captain id"), .CopyId(id.clone()))
-                (helm.view.Item { line: true, disabled: !up, ..row("Archive captain…") }, .Archive(.Ask(id.clone())))
+                (helm.view.Item { line: true, disabled: !up && drive(a, id).is_none(), ..row("Open Drive in Finder") }, .Drive(id.clone())), (row("Copy agent id"), .CopyId(id.clone()))
+                (helm.view.Item { line: true, disabled: !up, ..row("Archive agent…") }, .Archive(.Ask(id.clone())))
             ]
         }
         .Agents => {
             let out = [(helm.view.Item { disabled: !up, ..row("Restore ${c.name}") }, helm.Msg.Archive(.Restore(c.id.clone()))) for c in helm.archive.archived(a)]
-            if out.is_empty() { [(helm.view.Item { disabled: true, ..row("No archived captains") }, .Woken)] } else { out }
+            if out.is_empty() { [(helm.view.Item { disabled: true, ..row("No archived agents") }, .Woken)] } else { out }
         }
         .Sort => [(helm.view.Item { checked: a.order.recent, ..row("Recent activity") }, .SortAgents { recent: true }), (helm.view.Item { checked: !a.order.recent, ..row("Name") }, .SortAgents { recent: false })]
         .Delivery(target) => [

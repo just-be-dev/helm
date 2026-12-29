@@ -74,7 +74,7 @@ const BAR: f32 = 44.0
 fn title(s: helm.App, full: bool) -> str {
     if full && s.thread is .Some(t) && t.read is .Some(r) { return s.agent_name(r.thread.agent_id) }
     match s.view {
-        .Dispatch => "Admiral"
+        .Dispatch => "Orchestrator"
         .Agent(id) | .AgentSettings(id) => s.agent_name(id)
         .Characters(id) => "${s.agent_name(id)} · Characters"
         .Settings => "Settings"
@@ -94,7 +94,7 @@ fn toolbar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32, full: bool) {
         v.space()
         v.row("trail", ui.Box { w: .Fixed(100.0), justify: .End, gap: 4.0 }) { mut v =>
             if s.view == .Dispatch && !full {
-                if s.session.host.busy { icon_button(mut v, "stop", .Stop, "Stop the Admiral's run", quiet.clone(), .Session(.Abort)) }
+                if s.session.host.busy { icon_button(mut v, "stop", .Stop, "Stop the Orchestrator's run", quiet.clone(), .Session(.Abort)) }
                 let on = s.feed.transcript
                 icon_button(mut v, "view", .Conversation, if on { "Feed view" } else { "Transcript view" }, Button { kind: if on { .Ghost } else { .GhostMuted }, ..quiet.clone() }, .Feed(.Transcript(!on)))
             }

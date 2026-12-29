@@ -238,7 +238,7 @@ fn table_row(mut v: ui.View<helm.Msg>, key: str, name: str, cols: Vec<Column>, p
 }
 
 fn agents_table(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.protocol.UsageSummaryResult, w: f32) {
-    cost_card(mut v, "agents", "Top captains", "", w) { mut v, w =>
+    cost_card(mut v, "agents", "Top agents", "", w) { mut v, w =>
         let cols = columns(helm.costs.AGENT_COLUMNS, [(1.0, 0.0), (0.0, 80.0), (0.0, 80.0), (0.0, 70.0), (0.0, 90.0)], w)
         v.col("table", ui.Box {}) { mut v =>
             table_head(mut v, cols, s.costs.agents, |by| .Costs(.SortAgents(by.clone())))
@@ -256,7 +256,7 @@ fn agents_table(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.protocol.UsageSum
 
 fn threads_table(s: helm.App, mut v: ui.View<helm.Msg>, r: helm.protocol.UsageSummaryResult, w: f32) {
     let order = s.costs.thread_order
-    cost_card(mut v, "threads", helm.costs.threads_title(order.len(), r.thread_count), "click a crew thread to read it", w) { mut v, w =>
+    cost_card(mut v, "threads", helm.costs.threads_title(order.len(), r.thread_count), "click a thread to read it", w) { mut v, w =>
         let cols = columns(helm.costs.THREAD_COLUMNS, [(3.0, 0.0), (0.0, 78.0), (0.0, 92.0), (1.2, 0.0), (1.0, 0.0), (0.0, 64.0), (0.0, 70.0), (0.0, 80.0)], w)
         v.col("table", ui.Box {}) { mut v =>
             table_head(mut v, cols, s.costs.threads, |by| .Costs(.SortThreads(by.clone())))

@@ -50,9 +50,9 @@ pub fn Event.info(e: Event) -> EventInfo {
         .Sent => EventInfo { key: "sent", label: "Message sent", detail: "You send a message from a composer.", sound: "click", spacing: 80 }
         .Answered => EventInfo { key: "answered", label: "Answered a needs-you item", detail: "You answer a needs-you item or pick an option.", sound: "click", spacing: 80 }
         .Run => EventInfo { key: "run", label: "Pressed Run", detail: "You run a proposed command.", sound: "click", spacing: 80 }
-        .Reply => EventInfo { key: "reply", label: "Admiral replied", detail: "Admiral's reply finishes in the feed.", sound: "pop", spacing: 600 }
+        .Reply => EventInfo { key: "reply", label: "Orchestrator replied", detail: "Orchestrator's reply finishes in the feed.", sound: "pop", spacing: 600 }
         .NeedArrived => EventInfo {
-            key: "needsYou", label: "New needs-you item", detail: "A captain needs you. Plays while Helm is in the background too.", sound: "chime", spacing: 2000
+            key: "needsYou", label: "New needs-you item", detail: "An agent needs you. Plays while Helm is in the background too.", sound: "chime", spacing: 2000
         }
         .CommandOk => EventInfo { key: "commandOk", label: "Command succeeded", detail: "A command you ran here exits 0.", sound: "chime", spacing: 2000 }
         .CommandFailed => EventInfo { key: "commandFailed", label: "Command failed", detail: "A command you ran here fails.", sound: "chime-low", spacing: 2000 }

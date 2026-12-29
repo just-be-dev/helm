@@ -4103,7 +4103,7 @@
     "entryId": "l1",
     "timestamp": "2026-11-24T17:30:00Z",
     "role": "user",
-    "text": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Admiral's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?"
+    "text": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Orchestrator's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?"
    },
    {
     "entryId": "l2",
@@ -4113,7 +4113,7 @@
     "text": "→ Helm",
     "details": {
      "messageId": "m1",
-     "text": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Admiral's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?",
+     "text": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Orchestrator's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?",
      "agentId": "helm",
      "agentName": "Helm",
      "step": "escalation",
@@ -4152,8 +4152,8 @@
      "agentId": "board",
      "agentName": "Board",
      "itemId": "n2",
-     "itemText": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Admiral's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?",
-     "text": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Admiral's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?",
+     "itemText": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Orchestrator's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?",
+     "text": "I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Orchestrator's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?",
      "answeredAt": "2026-11-24T17:32:00Z",
      "messageId": "a-1",
      "by": "helm-app"
@@ -4187,7 +4187,7 @@
     "text": "x",
     "details": {
      "level": "warning",
-     "text": "**Heads up:** I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Admiral's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?"
+     "text": "**Heads up:** I want agents to be able to run on different API keys / subscriptions. So, for instance, cantrip is on my personal subscription while the work agents use the company key. Right now every agent shares Orchestrator's credentials, which means a single rate limit hits everyone. The preset should be chosen per agent when it is created, and it should be changeable later. Also, we don't have to call it presets, maybe profiles or accounts reads better, and the settings view could list them with the one each agent uses. Does that sound reasonable, or is there a simpler way to get the same result?"
     }
    }
   ],

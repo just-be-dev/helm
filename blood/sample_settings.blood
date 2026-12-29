@@ -183,7 +183,7 @@ fn settings(mut a: helm.App, p: Pages) {
     a.view = .Settings
     a.settings.apply(p.settings)
     a.settings.show_gateway = true
-    a.settings.news.saved = "Saved. Admiral uses it from the next message; no restart needed."
+    a.settings.news.saved = "Saved. Orchestrator uses it from the next message; no restart needed."
     a.settings.test_before = .Some([])
     a.session.host.notices = [p.doctor.clone()]
     a.helper_models.models = .Some(p.helper_models.clone())

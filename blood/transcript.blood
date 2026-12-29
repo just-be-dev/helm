@@ -102,7 +102,7 @@ pub fn message_of(d: helm.protocol.RoutedDetails) -> Option<str> {
 pub fn route_label(d: helm.protocol.RoutedDetails) -> str {
     let how = match d.step {
         "classifier" => if d.confidence is .Some(p) { "${d.classifier ?? "classifier"} ${helm.text.fixed(p, 2)}" } else { "classifier" }
-        "escalation" => "Admiral model"
+        "escalation" => "Orchestrator model"
         "command" => "/to"
         "address" => "addressed"
         "router" if d.guessed => "guessed"
@@ -129,9 +129,9 @@ pub fn reply_tag(d: helm.protocol.ReplyDetails) -> Option<str> {
 pub fn failure(stop_reason: Option<str>, error: Option<str>, network: bool) -> Option<helm.feed.Note> {
     let why = stop_reason?
     // Orchestrator answers again once the network is back: a note, not a failure.
-    if network { return .Some(helm.feed.Note { text: "No network: Admiral answers when it is back.", tone: .Faint }) }
+    if network { return .Some(helm.feed.Note { text: "No network: Orchestrator answers when it is back.", tone: .Faint }) }
     if why == "aborted" { return .Some(helm.feed.Note { text: "Stopped.", tone: .Faint }) }
-    .Some(helm.feed.Note { text: "The Admiral model failed: ${error ?? why}", tone: .Danger })
+    .Some(helm.feed.Note { text: "The Orchestrator's model failed: ${error ?? why}", tone: .Danger })
 }
 
 // ---------------------------------------------------------------- marks

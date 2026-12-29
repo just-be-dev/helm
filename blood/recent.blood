@@ -41,7 +41,7 @@ pub fn section(r: helm.protocol.WorkRecentResult, offset: i64) -> Option<Section
         if r.running { return .Some(.Note("Summarising the recent work…")) }
         if r.last_error is .Some(e) { return .Some(.Note("The summary could not be written: $e")) }
         let first = r.pending > 0 && r.summary.is_none()
-        return if first { .Some(.Note("The summary is written after the captain's next turn.")) } else { .None }
+        return if first { .Some(.Note("The summary is written after the agent's next turn.")) } else { .None }
     }
     let foot: Vec<str> = []
     if helm.time.month_day(helm.time.local(summary.updated_at, offset) ?? summary.updated_at.clone()) is .Some(day) { foot.push("as of $day") }

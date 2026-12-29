@@ -280,7 +280,7 @@ pub fn current(live: Option<helm.needs.Live>, agent_id: str, item_id: str, snaps
 /// Who proposed it, for the card and the terminal's title. `thread`: the proposing thread's name (its id when unknown).
 pub fn proposer(agent_id: str, agent_name: str, c: helm.protocol.CommandProposal, thread: str) -> str {
     if c.proposed_by is "" || c.proposed_by == "$agent_id-agent" || c.proposed_by == "$agent_id-captain" { return agent_name.clone() }
-    if thread == c.proposed_by { "$agent_name ($thread)" } else { "$agent_name's crew thread $thread" }
+    if thread == c.proposed_by { "$agent_name ($thread)" } else { "$agent_name's thread $thread" }
 }
 
 /// A short "ago" for an ISO time ("" when unknown, "just now" at first).

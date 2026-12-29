@@ -15,14 +15,14 @@ namespace helm.profiles
 /// Pi's own login (`MAIN_PROFILE_ID` in src/protocol/profiles.ts): agents without a profile, Orchestrator and the router.
 pub const MAIN: str = "main"
 
-pub const BLURB: str = "A profile is the account a captain uses: its API keys and subscription logins. A captain, its crew, their summaries and side calls all use their profile's credentials; Admiral uses main. New captains get the profile whose description fits them best (when two or more have one), else the default. Keys are stored in the profile's own auth.json (mode 0600) and never shown again."
+pub const BLURB: str = "A profile is the account an agent uses: its API keys and subscription logins. An agent, its threads, their summaries and side calls all use their profile's credentials; Orchestrator uses main. New agents get the profile whose description fits them best (when two or more have one), else the default. Keys are stored in the profile's own auth.json (mode 0600) and never shown again."
 pub const NAME_HINT: str = "e.g. Personal"
 pub const NEW_DESCRIPTION_HINT: str = "what it is for, e.g. \"my personal side projects\""
-pub const DESCRIPTION_HINT: str = "What it is for, e.g. \"my personal projects\": new captains are matched against it"
+pub const DESCRIPTION_HINT: str = "What it is for, e.g. \"my personal projects\": new agents are matched against it"
 pub const KEY_HINT: str = "paste the key"
 /// The Credentials and Agents blocks with nothing in them.
 pub const NO_CREDENTIALS: str = "Nothing yet: add a subscription login or an API key."
-pub const NO_AGENTS: str = "No captain uses it."
+pub const NO_AGENTS: str = "No agent uses it."
 /// The lock's hover help, on a profile whose machine policy isn't "any".
 pub const LOCK_HELP: str = "Only some machines may run this profile"
 
@@ -230,7 +230,7 @@ priv fn button(id: str, roster: Vec<helm.protocol.Agent>) -> AgentButton {
 
 /// The line under Pi's own login; "" for the others.
 pub fn builtin_note(c: helm.protocol.ProfileInfo) -> str {
-    if c.builtin { "Pi's own captain directory, ${c.agent_dir}: change its credentials with pi auth login, or /login in Pi." } else { "" }
+    if c.builtin { "Pi's own agent directory, ${c.agent_dir}: change its credentials with pi auth login, or /login in Pi." } else { "" }
 }
 
 /// The badges beside the name.
@@ -300,7 +300,7 @@ priv fn Profiles.login_landed(mut p: Profiles, w: Waiting) {
     let threads = if problems.find({ a => a.provider == w.provider }) is .Some(a) { a.threads.clone() } else { [] }
     p.retry_offer = if threads.is_empty() { .None } else { .Some(RetryOffer { profile: w.profile.clone(), provider: w.provider.clone(), threads }) }
     p.waiting = .None
-    p.news = helm.call.News { saved: "Signed in to ${helm.login_fix.provider_name(w.provider)}. Its captains use it from their next run." }
+    p.news = helm.call.News { saved: "Signed in to ${helm.login_fix.provider_name(w.provider)}. Its agents use it from their next run." }
 }
 
 // ------------------------------------------------------------------ changing them
@@ -334,7 +334,7 @@ pub fn Profiles.create(mut p: Profiles, connected: bool) -> Option<helm.call.Cha
 
 pub fn Profiles.save_description(mut p: Profiles, id: str, connected: bool) -> Option<helm.call.Change> {
     let text = (p.descriptions.lookup(id) ?? "").trim()
-    p.change(connected, update(id, "description", if text.is_empty() { .Null } else { .Str(text) }), "Saved. New captains are matched against the descriptions.")
+    p.change(connected, update(id, "description", if text.is_empty() { .Null } else { .Str(text) }), "Saved. New agents are matched against the descriptions.")
 }
 
 /// Replaces a profile's machine policy (`Null`: any machine).
@@ -347,7 +347,7 @@ priv fn update(id: str, field: str, value: std.json.Value) -> helm.request.Reque
 }
 
 pub fn Profiles.make_default(mut p: Profiles, id: str, connected: bool) -> Option<helm.call.Change> {
-    p.change(connected, .new("profile.setDefault", [("profileId", .Str(id.clone()))]), "Default profile changed. Existing captains keep theirs.")
+    p.change(connected, .new("profile.setDefault", [("profileId", .Str(id.clone()))]), "Default profile changed. Existing agents keep theirs.")
 }
 
 /// The first press asks, the second removes.
@@ -375,7 +375,7 @@ pub fn Profiles.save_key(mut p: Profiles, id: str, connected: bool) -> Option<he
     if key.is_empty() || p.busy { return .None }
     p.set_step(id, .Closed)
     let set = helm.request.object([(provider, .Str(key))])
-    p.change(connected, .new("profile.setCredentials", [("profileId", .Str(id.clone())), ("set", set)]), "Key stored. Its captains use it from their next run.")
+    p.change(connected, .new("profile.setCredentials", [("profileId", .Str(id.clone())), ("set", set)]), "Key stored. Its agents use it from their next run.")
 }
 
 /// "Sign out" or "Remove" on a provider's row.

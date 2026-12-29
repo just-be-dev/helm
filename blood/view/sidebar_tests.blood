@@ -66,3 +66,18 @@ test "nothing in a row stands on something else, at either width" {
         }
     }
 }
+
+test "no scene says Admiral, captain or crew: they are Orchestrator, agent and thread" {
+    provide { std.sys.Host } {
+        let old: Vec<str> = []
+        for name in helm.sample.SCENES {
+            // These name the avatars' hats, and one is a captain's.
+            let hats = name is "avatars-pixel" | "characters" | "characters-creator"
+            let r = helm.view.rig.Rig.of(helm.sample.open(helm.fixtures.path("blood/sample"), name)?)
+            let d = r.w.slab.v.decl
+            let said = std.text.lower(std.text.from_utf8_lossy(d.bytes))
+            for word in ["admiral", "captain", "crew"] { if said.contains(word) && !(hats && word == "captain") { old.push("$name: $word") } }
+        }
+        std.test.assert_eq("old names in ${std.text.join(old, ", ")}", old.len(), 0u64)
+    }
+}

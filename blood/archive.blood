@@ -19,11 +19,11 @@ pub struct Archive {
 
 /// What the confirmation says happens.
 pub fn consequences(name: str) -> str {
-    "$name's running threads stop and it leaves the sidebar. Its Drive, threads and worktrees are kept. Restore it any time: right-click the Agents header, use Settings → Archived captains, or /agent unarchive."
+    "$name's running threads stop and it leaves the sidebar. Its Drive, threads and worktrees are kept. Restore it any time: right-click the Agents header, use Settings → Archived agents, or /agent unarchive."
 }
 
 /// Over the button in an agent's settings.
-pub const BLURB: str = "Stops its crew and hides it from the sidebar; everything is kept and it can be restored."
+pub const BLURB: str = "Stops its threads and hides it from the sidebar; everything is kept and it can be restored."
 
 /// Archived agents, by name.
 pub fn archived(a: helm.App) -> Vec<helm.protocol.Agent> {

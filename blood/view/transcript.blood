@@ -113,7 +113,7 @@ fn said_row(s: helm.App, mut v: ui.View<helm.Msg>, item: helm.protocol.DispatchI
         .Answer(d) => answer_line(mut v, key, d, helm.transcript.question_of(s.session.items, all, at, d), w)
         .Thread { mark, tone: t, text, thread } => v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
             v.on_click(.OpenThread(thread.clone()))
-            v.describe(0, "Open crew thread $thread")
+            v.describe(0, "Open thread $thread")
             let _ = tag(mut v, "mark", mark, 16.0, SMALL_MEDIUM, tone(t))
             line(mut v, "t", text, w - 30.0, SMALL, MUTED)
         }

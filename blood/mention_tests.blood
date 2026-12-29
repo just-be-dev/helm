@@ -67,7 +67,7 @@ test "filters and offers to create" {
     let rows = helm.mention.rows("b", agents())
     assert rows[0].handle == "brd"
     assert rows[rows.len() - 1].kind == .Create("b")
-    assert rows[rows.len() - 1].label == "Create captain “b”"
+    assert rows[rows.len() - 1].label == "Create agent “b”"
     let rows = helm.mention.rows("garden", agents())
     assert rows.len() == 1 && rows[0].kind == .Create("garden")
     assert helm.mention.rows("oldie", agents())[0].kind == .Archived(["old"])

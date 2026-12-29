@@ -45,12 +45,12 @@ fn go_to(s: helm.App, mut v: ui.View<helm.Msg>, view: helm.View) -> helm.Msg { i
 
 fn admiral(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
     let waits = helm.needs.open_count(s.digests)
-    side_row(mut v, "admiral", 44.0, 8.0, s.view == .Dispatch, "Admiral", go_to(s, mut v, .Dispatch)) { mut v =>
+    side_row(mut v, "admiral", 44.0, 8.0, s.view == .Dispatch, "Orchestrator", go_to(s, mut v, .Dispatch)) { mut v =>
         let on = s.view == .Dispatch
         v.col("lead", ui.Box { w: .Fixed(16.0), h: .Fixed(32.0) }) { mut v => glyph(mut v, "chat", .Chat, 16.0, if on { TEXT } else { MUTED }) }
         let label = "⚑ $waits"
         let front: Front = if s.session.host.busy { .Busy } else if waits > 0 || !s.session.host.dialogs.is_empty() { .Attention } else { .None }
-        two_lines(mut v, "Admiral", s.session.line(), on, w - 38.0 - (if waits > 0 { count_width(mut v, label) + 6.0 } else { 0.0 }) - (if front == .None { 0.0 } else { status_width(front, 0) + 6.0 }))
+        two_lines(mut v, "Orchestrator", s.session.line(), on, w - 38.0 - (if waits > 0 { count_width(mut v, label) + 6.0 } else { 0.0 }) - (if front == .None { 0.0 } else { status_width(front, 0) + 6.0 }))
         if waits > 0 { count(mut v, "badge", label) }
         status(mut v, front, false, 0, .None)
     }
@@ -215,7 +215,7 @@ fn foot_of_sidebar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
             }
         }
         if s.status is .Some(st) && !st.daemon.resuming.is_empty() {
-            tip(mut v, "resuming", "The restart paused these crew at a step boundary; they continue where they stopped", .Above, .None) { mut v => line(mut v, "t", "Restarting helmd: resuming ${st.daemon.resuming.len()} crew", w, SMALL, MUTED) }
+            tip(mut v, "resuming", "The restart paused these threads at a step boundary; they continue where they stopped", .Above, .None) { mut v => line(mut v, "t", "Restarting helmd: resuming ${st.daemon.resuming.len()} threads", w, SMALL, MUTED) }
         }
         if s.refresh.footer_note(s.connected(), s.composer.sending) is .Some((note, bad)) { small(mut v, "refresh", note, if bad { DANGER } else { BODY }) }
         if s.status.is_some() { usage_glance(s, mut v, w) }

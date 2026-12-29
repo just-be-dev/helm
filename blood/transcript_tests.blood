@@ -20,7 +20,7 @@ test "the parts of a split message label their lines and replies" {
 
 fn at(id: str, time: str) -> helm.protocol.DispatchItem { helm.protocol.DispatchItem { entry_id: id.clone(), timestamp: time.clone() } }
 
-fn note(time: str) -> helm.protocol.DispatchNotice { helm.protocol.DispatchNotice { id: "n", text: "2 captains", time: time.clone() } }
+fn note(time: str) -> helm.protocol.DispatchNotice { helm.protocol.DispatchNotice { id: "n", text: "2 agents", time: time.clone() } }
 
 test "notices stand among the items by their time" {
     let items = [at("a", "2026-01-01T00:00:01Z"), at("b", "2026-01-01T00:00:03Z")].to_vec()

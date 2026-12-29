@@ -63,7 +63,7 @@ test "what a row and the sheet offer" {
     let dropped = status("b-1", "cancelled", "cancelled")
     let delivered = status("b-9", "delivered", "delivered")
     for (t, row, sheet) in [
-        (reported.clone(), ["Mark done"].to_vec(), ["Open crew", "Cancel task", "Mark done"].to_vec())
+        (reported.clone(), ["Mark done"].to_vec(), ["Open thread", "Cancel task", "Mark done"].to_vec())
         (ready.clone(), ["Start"], ["Cancel task", "Mark done", "Start"])
         (blocked.clone(), [], ["Cancel task", "Mark done", "Start anyway"])
         (finished, ["Reopen"], ["Reopen"])
@@ -80,7 +80,7 @@ test "what a row and the sheet offer" {
     assert !helm.tasks.can_reopen(dropped)
     assert labels(helm.tasks.row_buttons(ready, true, false)) == ["Starting…"]
     // The second press of Cancel says what it does.
-    assert helm.tasks.sheet_buttons(running, false, false, true)[1].label == "Cancel b-4 and stop its crew thread?"
+    assert helm.tasks.sheet_buttons(running, false, false, true)[1].label == "Cancel b-4 and stop its thread?"
     assert helm.tasks.sheet_buttons(blocked, false, false, true)[0].label == "Cancel b-6?"
     assert helm.tasks.done_button(running, false).label == "Stop and mark done"
     assert helm.tasks.done_button(running, true).label == "Marking done…"

@@ -1920,7 +1920,7 @@
      "id": "claude-opus-5-5",
      "provider": "anthropic"
     },
-    "name": "Fix flaky checkout test Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.",
+    "name": "Fix flaky checkout test Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.",
     "role": "thread",
     "state": "idle",
     "usage": {
@@ -1937,7 +1937,7 @@
      {
       "entryId": "t1",
       "role": "user",
-      "text": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands."
+      "text": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands."
      },
      {
       "entryId": "t2",
@@ -1953,7 +1953,7 @@
      {
       "entryId": "t4",
       "role": "assistant",
-      "text": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.\n\nhelm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdefhelm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef\n[tool: helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef]"
+      "text": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.\n\nhelm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdefhelm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef\n[tool: helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef]"
      },
      {
       "entryId": "t5",
@@ -2955,13 +2955,13 @@
       "answeredAt": "2026-11-24T17:10:00Z",
       "by": "helm-app",
       "messageId": "a-1",
-      "text": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands."
+      "text": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands."
      },
      "askedAt": "2026-11-24T17:00:00Z",
      "id": "n1",
      "options": [
       {
-       "description": "squash into main; Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.",
+       "description": "squash into main; Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.",
        "label": "Merge it now and archive the worktree of the thread afterwards"
       },
       {
@@ -2972,7 +2972,7 @@
        "label": "Close it"
       }
      ],
-     "text": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.",
+     "text": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.",
      "threadId": "helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef"
     },
     {
@@ -3017,7 +3017,7 @@
         "threadId": "board-3"
        }
       ],
-      "headline": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef",
+      "headline": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef",
       "inProgress": [
        {
         "id": "p1",
@@ -3026,7 +3026,7 @@
        },
        {
         "id": "p2",
-        "text": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands."
+        "text": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands."
        }
       ],
       "needsYou": [
@@ -3103,7 +3103,7 @@
       "reason": "classifier: Work 0.88"
      },
      "projectDir": "~/code/helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef",
-     "purpose": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef",
+     "purpose": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef",
      "state": "active",
      "thinking": "high",
      "threadId": "board-agent",
@@ -3142,7 +3142,7 @@
     "workThreads": [
      {
       "agentId": "board",
-      "error": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef",
+      "error": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef",
       "id": "board-3",
       "kind": "coding",
       "lastReply": "Done: waits for the iframe's load event; CI green 3×.",
@@ -3164,7 +3164,7 @@
      },
      {
       "agentId": "board",
-      "error": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef",
+      "error": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef",
       "id": "board-4",
       "kind": "coding",
       "model": {
@@ -3192,12 +3192,12 @@
   "base": "recent",
   "recent": {
    "board": {
-    "lastError": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef",
+    "lastError": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef",
     "pending": 1,
     "running": true,
     "summary": {
      "agentId": "board",
-     "recap": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Admiral host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.",
+     "recap": "Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands. helm/thread-with-an-extremely-long-branch-name-that-never-breaks-0123456789abcdef0123456789abcdef Merge the compaction timeout fix (823c591: messages wait for a compaction instead of erroring)? It touches the supervisor, the Orchestrator host and the usage ledger, CI is green on all three platforms, and the branch has been rebased onto main twice since the review, so say if you want a last look before it lands.",
      "updatedAt": "2026-11-24T17:45:00Z"
     }
    }
@@ -3887,7 +3887,7 @@
      "agentName": "Board",
      "inReplyTo": "mq1",
      "question": {
-      "ack": "Checking with a crew thread: board-7 is reading the staging config.",
+      "ack": "Checking with a thread: board-7 is reading the staging config.",
       "askedAt": "2026-12-02T17:25:00.000Z",
       "messageId": "mq1",
       "status": "open",
@@ -3896,7 +3896,7 @@
        "board-7"
       ]
      },
-     "text": "Checking with a crew thread: board-7 is reading the staging config.",
+     "text": "Checking with a thread: board-7 is reading the staging config.",
      "threadId": "board-agent"
     },
     "entryId": "q2",
@@ -4069,7 +4069,7 @@
      "agentName": "Board",
      "inReplyTo": "mq1",
      "question": {
-      "ack": "Checking with a crew thread: board-7 is reading the staging config.",
+      "ack": "Checking with a thread: board-7 is reading the staging config.",
       "askedAt": "2026-12-02T17:25:00.000Z",
       "messageId": "mq1",
       "status": "open",
@@ -4078,7 +4078,7 @@
        "board-7"
       ]
      },
-     "text": "Checking with a crew thread: board-7 is reading the staging config.",
+     "text": "Checking with a thread: board-7 is reading the staging config.",
      "threadId": "board-agent"
     },
     "entryId": "q2",
@@ -4121,7 +4121,7 @@
      "agentId": "board",
      "agentName": "Board",
      "question": {
-      "ack": "Checking with a crew thread: board-7 is reading the staging config.",
+      "ack": "Checking with a thread: board-7 is reading the staging config.",
       "askedAt": "2026-12-02T17:25:00.000Z",
       "messageId": "mq1",
       "status": "answered",

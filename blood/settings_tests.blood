@@ -92,7 +92,7 @@ test "the projects root follows helmd until one is typed" {
     assert s.root == " ~/Play " && s.root_in_use().starts_with("No projects root in use")
     assert sent(s.save_root(true)) == r#"settings.setProjectsRoot {"root":"~/Play"}"#
     s.root_saved(.Ok(helm.protocol.SettingsGetResult { projects_root: .Some("/u/Play") }))
-    assert s.root == "/u/Play" && s.news.saved == "Saved. New captains use it from now on." && s.saving is .None
+    assert s.root == "/u/Play" && s.news.saved == "Saved. New agents use it from now on." && s.saving is .None
 }
 
 test "the update line says how long ago it checked" {

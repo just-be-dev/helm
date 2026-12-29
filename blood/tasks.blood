@@ -283,7 +283,7 @@ pub fn sheet_text(t: helm.protocol.TaskInfo) -> SheetText {
         facts.push("$what, ${helm.text.count(run.turns, "turn")}, $$${helm.text.fixed(run.cost_usd, 2)}")
     }
     if task.created_by == "user" { facts.push("added by you") }
-    if task.created_by == "migration" { facts.push("from a crew thread before tasks") }
+    if task.created_by == "migration" { facts.push("from a thread before tasks") }
     let out = SheetText { heading: helm.text.one_line(task.title, SHEET_TITLE_MAX), facts: std.text.join(facts, " · ") }
     if out.heading != task.title { out.title = .Some(task.title.clone()) }
     if !task.blocked_by.is_empty() { out.links.push(("Blocked by", task.blocked_by.clone())) }
@@ -316,7 +316,7 @@ pub fn delivery_buttons(busy: bool) -> Vec<Button> {
 /// The buttons on a task's row. All are disabled while `busy` or offline.
 pub fn row_buttons(t: helm.protocol.TaskInfo, busy: bool, form_open: bool) -> Vec<Button> {
     let (id, out) = (t.task.id.clone(), Vec.new<Button>())
-    if t.phase == "ready" { out.push(button(.Start, .Plain, if busy { "Starting…" } else { "Start" }, "Start $id as a crew thread")) }
+    if t.phase == "ready" { out.push(button(.Start, .Plain, if busy { "Starting…" } else { "Start" }, "Start $id as a thread")) }
     if t.phase == "delivered" { out.append_move(move delivery_buttons(busy)) }
     if t.task.status == "active" && !form_open {
         out.push(button(.Done, if t.phase == "running" { .Quiet } else { .Plain }, "Mark done", "Accept $id as done; the agent is told"))
@@ -329,10 +329,10 @@ pub fn row_buttons(t: helm.protocol.TaskInfo, busy: bool, form_open: bool) -> Ve
 /// Cancel asks once more (`confirming`) before it cancels.
 pub fn sheet_buttons(t: helm.protocol.TaskInfo, busy: bool, form_open: bool, confirming: bool) -> Vec<Button> {
     let (id, active, out) = (t.task.id.clone(), t.task.status == "active", Vec.new<Button>())
-    if started(t) { out.push(button(.Open, .Quiet, "Open crew", "")) }
+    if started(t) { out.push(button(.Open, .Quiet, "Open thread", "")) }
     if t.task.status is "pending" | "active" {
-        let label = if !confirming { "Cancel task" } else if active { "Cancel $id and stop its crew thread?" } else { "Cancel $id?" }
-        out.push(button(.Cancel, if confirming { .Danger } else { .Quiet }, label, "The captain is told."))
+        let label = if !confirming { "Cancel task" } else if active { "Cancel $id and stop its thread?" } else { "Cancel $id?" }
+        out.push(button(.Cancel, if confirming { .Danger } else { .Quiet }, label, "The agent is told."))
     }
     if can_reopen(t) { out.push(button(.Reopen, .Plain, if busy { "Reopening…" } else { "Reopen" }, "Put it back in the plan; the agent is told.")) }
     if can_mark_done(t) && !form_open {
@@ -340,9 +340,9 @@ pub fn sheet_buttons(t: helm.protocol.TaskInfo, busy: bool, form_open: bool, con
     }
     if t.task.status == "pending" {
         out.push(if t.phase == "blocked" {
-            button(.Start, .Plain, if busy { "Starting…" } else { "Start anyway" }, "Start before its blockers are done; the captain is told.")
+            button(.Start, .Plain, if busy { "Starting…" } else { "Start anyway" }, "Start before its blockers are done; the agent is told.")
         } else {
-            button(.Start, .Main, if busy { "Starting…" } else { "Start" }, "Start it as a crew thread; the captain is told.")
+            button(.Start, .Main, if busy { "Starting…" } else { "Start" }, "Start it as a thread; the agent is told.")
         })
     }
     out
@@ -382,7 +382,7 @@ pub struct Row { pub info: helm.protocol.TaskInfo, pub depth: u64 }
 pub fn title(tasks: Vec<helm.protocol.TaskInfo>) -> str { "Tasks (${tasks.count { t => !ended(t) }} open)" }
 
 /// The section of an agent whose list is empty.
-pub const NO_TASKS: str = "No tasks yet. Ask the captain to plan larger work as tasks; they show here before they start."
+pub const NO_TASKS: str = "No tasks yet. Ask the agent to plan larger work as tasks; they show here before they start."
 
 pub fn groups(tasks: Vec<helm.protocol.TaskInfo>, show_all_done: bool) -> Vec<Group> {
     let out: Vec<Group> = []
