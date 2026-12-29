@@ -20,8 +20,7 @@ export function appCandidates(
 ): { bundle: string[]; binary?: string } {
 	const home = env.HOME && env.HOME.length > 0 ? env.HOME : homedir();
 	const bundle = platform === "darwin" ? [join(home, "Applications", "Helm.app"), "/Applications/Helm.app"] : [];
-	const binary =
-		platform === "darwin" ? undefined : fileURLToPath(new URL("../../blood/out/Helm", import.meta.url));
+	const binary = platform === "darwin" ? undefined : fileURLToPath(new URL("../../blood/out/Helm", import.meta.url));
 	return { bundle, ...(binary ? { binary } : {}) };
 }
 
@@ -54,5 +53,5 @@ export async function appCommand(io: CliIO, platform = process.platform): Promis
 export function appBuildHint(platform: NodeJS.Platform = process.platform): string {
 	return platform === "darwin"
 		? "`mise run app:install` in the Helm checkout builds it and installs ~/Applications/Helm.app"
-		: "`mise run app:build` in the Helm checkout builds it (docs/guide.md \"The app\" says what that needs on Linux); without a window, use the CLI: helm agent, helm status, helm --help";
+		: '`mise run app:build` in the Helm checkout builds it (docs/guide.md "The app" says what that needs on Linux); without a window, use the CLI: helm agent, helm status, helm --help';
 }

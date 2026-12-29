@@ -5,4 +5,4 @@ nor a Rune checkout. It stages the new bundle beside `~/Applications/<name>.app`
 (`~/Library/Caches/mac-app/busy/<pid>`), quits it, swaps the bundles in one step and opens the new one. When that one
 doesn't report ready within 15 s (`RUNE_READY_DIR`) it puts the old bundle back and opens it.
 
-`scripts/app-install.sh` runs it; `scripts/blood-install.sh` and `mise run app:install-rust` say with what.
+`scripts/app-install.sh` runs it; `scripts/blood-install.sh` says with what.

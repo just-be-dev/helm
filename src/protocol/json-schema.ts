@@ -1,6 +1,6 @@
 /**
  * The protocol as one JSON Schema document (draft 2020-12), generated from the Effect Schemas:
- * for readers and tools outside TypeScript (the Rust app, other clients). Written to
+ * for readers and tools outside TypeScript (the Helm app, other clients). Written to
  * `docs/protocol.schema.json` by `mise run protocol:gen`; `test/protocol/` fails when the
  * committed file is out of date.
  *

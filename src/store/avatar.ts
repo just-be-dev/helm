@@ -2,7 +2,7 @@
  * The costume of an agent's procedural avatar (hat, chest item, outfit hue), from its name and
  * purpose by a keyword map: the first role whose keywords the name contains wins, then the first
  * whose keywords the purpose contains, else one picked by a hash of the name. The app draws it
- * (`app/src/avatar/`); a stored `avatar.json` with traits overrides this.
+ * (`blood/avatar/`); a stored `avatar.json` with traits overrides this.
  */
 import type { AgentAvatarTraits } from "../protocol/model.ts";
 

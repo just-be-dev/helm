@@ -1,5 +1,5 @@
 /**
- * Checks on a guide's ```mermaid diff blocks. The app draws them (app/src/mermaid_diff.rs): it
+ * Checks on a guide's ```mermaid diff blocks. The app draws them (blood/mermaid_diff.blood): it
  * strips the `+`/`-` line marks and colours what changed. Here helmd only tells the author about a
  * block that would draw no change: one that marks no line, or a diagram the app cannot colour.
  *

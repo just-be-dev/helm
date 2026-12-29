@@ -1,5 +1,5 @@
 /// Sound effects: the Helm demo video's Foley (corte's `click`, `pop`, `chime`, rendered at the
-/// film's gains by `scripts/render-sounds.ts` into `app/assets/sounds/`), a few more Foley variants,
+/// film's gains by `scripts/render-sounds.ts` into `blood/sounds/`), a few more Foley variants,
 /// macOS's system sounds and the user's own (imported through helmd into `~/.helm/sounds/`).
 ///
 /// What plays when: a moment in the app is one of eight `Event`s; `resolve` looks it up in the

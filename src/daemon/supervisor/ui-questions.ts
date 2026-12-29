@@ -1,5 +1,5 @@
 /**
- * UI questions from the Helm app (Ask mode, `app/src/markup.rs` `message`, `ask.rs` follow-ups) are
+ * UI questions from the Helm app (Ask mode, `blood/markup.blood` `message`, `ask.blood` follow-ups) are
  * answered in a short, separate, read-only Pi session on `models.question` instead of the agent's
  * own conversation (DESIGN.md "UI questions"). The answer is published as the agent's
  * `agent.reply` with `inReplyTo` = the message id, so Orchestrator's feed, the answer card at the

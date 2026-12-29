@@ -25,6 +25,7 @@ describe("Linux portability", () => {
 	it("has no Helm.app bundle outside macOS and says how to build the binary", () => {
 		assert.deepEqual(appCandidates({ HOME: "/home/you" }, "linux").bundle, []);
 		assert.match(appBuildHint("linux"), /app:build/);
+		assert.match(appBuildHint("linux"), /use the CLI/);
 		assert.doesNotMatch(appBuildHint("linux"), /Applications/);
 		assert.match(appBuildHint("darwin"), /app:install/);
 	});

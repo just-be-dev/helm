@@ -342,7 +342,7 @@ export const HelmConfigFile = MutableStruct({
 			branch: Schema.optionalKey(Schema.String),
 			/** A new commit must stay put this long (no further commits, no merge in progress) before it applies. Default 5. */
 			settleSeconds: Schema.optionalKey(Schema.Finite),
-			/** Rebuild and install the Helm app when app/ changed (only when it is installed). Default true. */
+			/** Rebuild and install the Helm app when blood/ changed (only when it is installed). Default true. */
 			appInstall: Schema.optionalKey(Schema.Boolean),
 			/** Shell command that builds and installs the app, run in the checkout. Default "mise run app:install". */
 			appInstallCommand: Schema.optionalKey(Schema.String),

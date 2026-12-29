@@ -319,7 +319,7 @@ export async function seedWorktree(options: {
 	return outcomes;
 }
 
-/** One line for the log: "cloned node_modules (0.4s); skipped app/target (…)". */
+/** One line for the log: "cloned node_modules (0.4s); skipped sidecar/target (…)". */
 export function describeSeed(outcomes: SeedOutcome[]): string {
 	return outcomes
 		.map((o) =>

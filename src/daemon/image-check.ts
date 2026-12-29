@@ -2,7 +2,7 @@
  * Whether the app can show an image file, checked before helmd stores one it was asked to show (an
  * artifact, a video's poster, a review gallery): a broken file is the publisher's to fix, not
  * something for the user to open. The bytes must be whole (not cut short or damaged), of a variant
- * the app's decoder takes, and within what it scales down (`app/src/image_load.rs`, same limits).
+ * the app's decoder takes, and within what it scales down (`blood/image_load.blood`, same limits).
  *
  * PNG is checked to the last pixel row. JPEG, GIF and WebP are checked by structure (helmd has no
  * decoder for them), so damage inside their compressed data passes; the app then says why.
