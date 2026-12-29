@@ -686,6 +686,94 @@ export class Supervisor {
 		});
 	}
 
+	/** Whether the thread's notice `key` (`setNotice`) still waits, as far as helmd can tell. */
+	hasNotice(threadId: string, key: string): boolean {
+		if (!this.ctx.store.getThread(threadId)) return false;
+		const r = this.runner(threadId);
+		return [...r.pending.inbox, ...r.pending.deferred, ...(r.run ? this.unconsumed(r, r.run) : [])].some(
+			(d) => d.notice === key,
+		);
+	}
+
+	/**
+	 * Set (or with `text` undefined take back) the thread's one unread notice `key`. A running turn gets
+	 * it after its current tool calls; otherwise it waits for the next run and starts none. An unread
+	 * one is replaced, also in Pi's queue. `expectUnread`: the text covers an unread notice too, so when
+	 * Pi has read that one meanwhile nothing is set and the result is false. `commit` (sync) runs once
+	 * the notice is on disk, before Pi has it.
+	 */
+	async setNotice(
+		threadId: string,
+		key: string,
+		text: string | undefined,
+		options: { expectUnread: boolean; commit: () => void },
+	): Promise<boolean> {
+		const r = this.runner(threadId);
+		return r.lock.run(async () => {
+			if (this.closing) throw new HelmError(ErrorCode.Unavailable, "helmd is shutting down");
+			const thread = this.thread(threadId);
+			if (r.retired || thread.state === "archived") {
+				options.commit();
+				return true;
+			}
+			const other = (d: Delivery) => d.notice !== key;
+			const before = r.pending.inbox.length + r.pending.deferred.length;
+			r.pending.inbox = r.pending.inbox.filter(other);
+			r.pending.deferred = r.pending.deferred.filter(other);
+			let removed = r.pending.inbox.length + r.pending.deferred.length < before;
+			// Pi cannot drop one queued message: take the queue back and send the others again, in order.
+			let again: Delivery[] = [];
+			if (r.run && this.unconsumed(r, r.run).some((d) => !other(d))) {
+				const carried = await this.clearQueueLocked(r, r.run);
+				again = carried.filter(other);
+				if (again.length < carried.length) removed = true;
+			}
+			// The ones not sent yet count as deferred: each write on the way keeps them on disk.
+			r.pending.deferred.push(...again);
+			for (const d of again) {
+				if (!r.pending.deferred.includes(d)) continue; // went out with a run that started meanwhile
+				r.pending.deferred = r.pending.deferred.filter((x) => x !== d);
+				await this.deliverLocked(r, d).catch((error: unknown) =>
+					this.log.warn(`${r.id}: queued message kept for the next run: ${errorMessage(error)}`),
+				);
+			}
+			if (!removed && options.expectUnread) {
+				this.persist(r);
+				return false;
+			}
+			if (text === undefined) {
+				this.persist(r);
+				options.commit();
+				return true;
+			}
+			const time = new Date(this.clock.now()).toISOString();
+			const d: Delivery = { text, mode: "steer", source: "system", time, notice: key };
+			const child = r.child;
+			// `busy`: a prompt to a Pi that just settled would start a turn for the notice alone.
+			const running = r.run && !r.run.abortReason && child?.status === "ready" && child.busy;
+			const held = thread.heldBy || thread.pause || this.restartPausing || this.handingOver.has(thread.agentId);
+			if (!running || held) {
+				r.pending.deferred.push(d);
+				this.persist(r);
+				options.commit();
+				return true;
+			}
+			r.pending.inflight.push(d);
+			this.persist(r);
+			options.commit();
+			try {
+				await this.deliverLocked(r, d);
+			} catch (error) {
+				this.log.warn(`${r.id}: notice kept for the next run: ${errorMessage(error)}`);
+			} finally {
+				// deliverLocked put it where it belongs now (the run's queue, or deferred).
+				r.pending.inflight = r.run ? this.unconsumed(r, r.run) : [];
+				this.persist(r);
+			}
+			return true;
+		});
+	}
+
 	/**
 	 * Hand a thread the result of its background command `id` (background.ts), exactly once: the
 	 * message is on disk before `commit` (sync) clears the command's entry, and stays there until Pi
@@ -922,6 +1010,11 @@ export class Supervisor {
 	 */
 	private async drainLocked(r: ThreadRunner): Promise<boolean> {
 		if (this.closing || r.run || r.retired || this.runners.get(r.id) !== r) return false;
+		if (r.pending.inbox.length > 0 && r.pending.inbox.every((d) => d.notice !== undefined)) {
+			// Only notices (left in Pi's queue, or in flight when helmd stopped): they wait for the next run.
+			r.pending.deferred.push(...r.pending.inbox.splice(0));
+			this.persist(r);
+		}
 		if (this.restartPausing) {
 			// A restart pauses every thread: what waits stays on disk for after it (or until it is cancelled).
 			this.slots.cancel(r.id);

@@ -97,6 +97,8 @@ export class FakePiWorld {
 	readonly toolSteps = new Map<string, number>();
 	/** Pi commands other than the common ones that children received (`compact`). */
 	readonly commands: Array<{ sessionFile: string; type: string }> = [];
+	/** Answer `clear_queue` like Pi does. Off: queued messages are not given back, and an abort drops them. */
+	clearsQueue = false;
 	/** How long a `compact` command takes. */
 	compactMs = 0;
 	failStart: ((options: PiChildOptions) => string | undefined) | undefined;
@@ -320,6 +322,9 @@ export class FakePiChild implements PiChild {
 				if (this.world.compactMs > 0) await new Promise((resolve) => setTimeout(resolve, this.world.compactMs));
 				return {} as T;
 			}
+			case "clear_queue":
+				if (!this.world.clearsQueue) return undefined as T;
+				return { steering: this.queue.splice(0), followUp: [] } as T;
 			default:
 				return undefined as T;
 		}
