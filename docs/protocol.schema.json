@@ -469,6 +469,12 @@
 				"worktree": {
 					"$ref": "#/$defs/WorktreeInfo"
 				},
+				"worktreePending": {
+					"type": "string"
+				},
+				"startId": {
+					"type": "string"
+				},
 				"model": {
 					"$ref": "#/$defs/ModelRef"
 				},
@@ -3640,6 +3646,9 @@
 				},
 				"needsUserAck": {
 					"type": "boolean"
+				},
+				"startId": {
+					"type": "string"
 				}
 			},
 			"additionalProperties": true

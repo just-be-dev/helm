@@ -485,6 +485,9 @@ export class ActivityTracker {
 			// Stopped at a step boundary; the resume continues the run (docs/DESIGN.md "Pause").
 			out.doing = "paused";
 			out.doingSince = thread.pause?.since ?? thread.updatedAt;
+		} else if (thread.worktreePending && thread.state === "idle") {
+			out.doing = "making its worktree";
+			out.doingSince = thread.worktreePending;
 		} else if (thread.queuedSince) {
 			out.doing = "waiting for a free slot";
 			out.doingSince = thread.queuedSince;
@@ -513,6 +516,7 @@ export class ActivityTracker {
 				(thread) =>
 					thread.state === "running" ||
 					thread.queuedSince !== undefined ||
+					(thread.worktreePending !== undefined && thread.state === "idle") ||
 					(thread.state === "paused" && thread.pause?.midRun === true),
 			);
 		return threads

@@ -8,7 +8,9 @@ import { piHasContextFile, register } from "../../src/extension/agent/index.ts";
 import { buildAgentPrompt, AGENT_RULES_SECTION, AGENT_SECTION } from "../../src/extension/agent/prompt.ts";
 import { loadSelfFromFiles } from "../../src/extension/agent/self.ts";
 import { AGENT_TOOL_NAMES, keepItemIds, scheduleSpecFrom } from "../../src/extension/agent/tools.ts";
-import { notImplemented } from "../../src/protocol/errors.ts";
+import { explainHelmError } from "../../src/extension/agent/tool-kit.ts";
+import { ErrorCode, HelmError, notImplemented } from "../../src/protocol/errors.ts";
+import type { HelmMethod, ThreadStartParams } from "../../src/protocol/methods.ts";
 import { NEEDS_YOU_CONTEXT_MAX } from "../../src/protocol/model.ts";
 import { DRIVE_TEMPLATE_FILES, readDriveTemplate } from "../../src/store/templates.ts";
 import { grow, sessionWithModel, templateSummary } from "../compaction/helpers.ts";
@@ -214,7 +216,10 @@ describe("agent module", () => {
 			baseBranch: "main",
 		});
 		const call = helm.calls.find((c) => c.method === "thread.start");
-		assert.deepEqual(call?.params, {
+		assert.ok(call);
+		const { startId, ...sent } = call.params as ThreadStartParams;
+		assert.ok(startId);
+		assert.deepEqual(sent, {
 			agentId: "board",
 			name: "Restyle header",
 			task: "Restyle the inspector header per the spec in docs/inspector.md.",
@@ -223,10 +228,38 @@ describe("agent module", () => {
 			worktree: true,
 			baseBranch: "main",
 		});
-		assert.equal(call?.role, "agent");
+		assert.equal(call.role, "agent");
 		assert.match(text, /Started thread board-2/);
 		assert.match(text, /anthropic\/claude-sonnet-5-5 \(simple\)/);
 		assert.match(text, /report will arrive as a message/);
+	});
+
+	it("thread_start whose reply is lost finds the thread it started, and never says to try again", async () => {
+		const client = await helm.connect("agent");
+		let reaches = true;
+		const lossy = {
+			request: async (method: HelmMethod, params: never) => {
+				if (method !== "thread.start") return client.request(method, params);
+				const { startId } = params as ThreadStartParams;
+				if (reaches) helm.daemon.ctx.store.updateThread("board-1", { startId: startId! });
+				throw new HelmError(ErrorCode.Unavailable, "thread.start timed out", { reason: "timeout" });
+			},
+		};
+		const { pi, tools } = fakePi();
+		// SAFETY: the tools only call `request`.
+		const source = async () => lossy as unknown as HelmClient;
+		register(pi, fakeHelm("agent", helm.home, source, { agentId: "board", threadId: "board-agent" }));
+		const { text } = await runTool(tools, "thread_start", { name: "x", task: "y" });
+		assert.match(text, /Started thread board-1/);
+		reaches = false;
+		await assert.rejects(runTool(tools, "thread_start", { name: "x", task: "y" }), (e: Error) => {
+			assert.match(e.message, /may still be starting: look for it with thread_list/);
+			assert.doesNotMatch(e.message, /try again/i);
+			return true;
+		});
+		const other = explainHelmError("thread.send", new HelmError(ErrorCode.Unavailable, "x", { reason: "timeout" }));
+		assert.match(other.message, /may still be doing it/);
+		assert.doesNotMatch(other.message, /try again/i);
 	});
 
 	it("thread_start accepts an explicit model and rejects a malformed one", async () => {

@@ -18,11 +18,11 @@
  * its directory or an ancestor, `target` next to each `Cargo.toml`.
  */
 
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, join, posix } from "node:path";
+import { runGroup } from "./run-group.ts";
 import { errorMessage } from "./util.ts";
 import { findOnPath, git } from "./worktrees.ts";
 
@@ -55,19 +55,14 @@ export interface SeedOutcome {
 /** Clones directory `src` to `dest` (absent, its parent exists) without ever copying data. */
 export interface DirCloner {
 	readonly name: string;
-	clone(src: string, dest: string): Promise<void>;
+	clone(src: string, dest: string, signal?: AbortSignal): Promise<void>;
 }
 
 /** A large `node_modules` (640k entries) takes 85 s in pieces; the timeout only catches a hang. */
 const CLONE_TIMEOUT_MS = 600_000;
 
-function run(cmd: string, args: string[]): Promise<void> {
-	return new Promise((resolve, reject) => {
-		execFile(cmd, args, { timeout: CLONE_TIMEOUT_MS }, (error, _stdout, stderr) => {
-			if (error) reject(new Error(String(stderr || error.message).trim()));
-			else resolve();
-		});
-	});
+function run(cmd: string, args: string[], signal: AbortSignal | undefined): Promise<void> {
+	return runGroup(cmd, args, { timeoutMs: CLONE_TIMEOUT_MS, signal });
 }
 
 /**
@@ -101,14 +96,14 @@ clone($src, $dst);`;
 export function clonefileCloner(pieceEntries = CLONE_PIECE_ENTRIES): DirCloner {
 	return {
 		name: "clonefile",
-		clone: (src, dest) => run(PERL, ["-e", CLONEFILEAT_PERL, src, dest, String(pieceEntries)]),
+		clone: (src, dest, signal) => run(PERL, ["-e", CLONEFILEAT_PERL, src, dest, String(pieceEntries)], signal),
 	};
 }
 
 /** Linux: GNU cp with `--reflink=always` fails where the filesystem cannot share extents. */
 export const reflinkCloner: DirCloner = {
 	name: "reflink",
-	clone: (src, dest) => run("cp", ["-a", "--reflink=always", "--", src, dest]),
+	clone: (src, dest, signal) => run("cp", ["-a", "--reflink=always", "--", src, dest], signal),
 };
 
 /** The cloner of this platform, or undefined where Helm knows none. */
@@ -258,6 +253,8 @@ export async function seedWorktree(options: {
 	source: string;
 	dest: string;
 	cloner?: DirCloner | undefined;
+	/** Ends it between and inside clones; the caller throws the worktree away. */
+	signal?: AbortSignal | undefined;
 }): Promise<SeedOutcome[]> {
 	const { source, dest } = options;
 	const cloner = "cloner" in options ? options.cloner : platformCloner();
@@ -281,6 +278,7 @@ export async function seedWorktree(options: {
 	);
 	const outcomes: SeedOutcome[] = [];
 	for (const d of present) {
+		if (options.signal?.aborted) break;
 		const target = join(dest, d.path);
 		const skip = (reason: string) => outcomes.push({ path: d.path, outcome: "skipped", reason });
 		if (!ignored.has(d.path)) {
@@ -308,12 +306,13 @@ export async function seedWorktree(options: {
 		const staging = join(dirname(target), `.${basename(target)}.helm-seed-${process.pid}-${Date.now()}`);
 		const started = Date.now();
 		try {
-			await cloner.clone(join(source, d.path), staging);
+			await cloner.clone(join(source, d.path), staging, options.signal);
 			renameSync(staging, target);
 			outcomes.push({ path: d.path, outcome: "cloned", ms: Date.now() - started });
 		} catch (error) {
 			// Async: a half-made clone can hold many entries, and helmd's event loop must not wait on it.
-			await rm(staging, { recursive: true, force: true });
+			// Cancelled: the whole worktree goes, by whoever cancelled it.
+			if (!options.signal?.aborted) await rm(staging, { recursive: true, force: true });
 			outcomes.push({ path: d.path, outcome: "failed", reason: `${cloner.name}: ${errorMessage(error)}` });
 		}
 	}

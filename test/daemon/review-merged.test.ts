@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { reviewPlugin } from "../../src/daemon/review/index.ts";
 import type { Thread } from "../../src/protocol/index.ts";
 import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
-import { boot, type Harness } from "../supervisor/harness.ts";
+import { boot, type Harness, startThread } from "../supervisor/harness.ts";
 
 const lines = (n: number, f: (i: number) => string): string =>
 	`${Array.from({ length: n }, (_, i) => f(i)).join("\n")}\n`;
@@ -39,7 +39,7 @@ describe("guided review: a branch merged into its base", () => {
 		const harness = await boot(home, { plugins: [reviewPlugin()] });
 		h = harness;
 		await harness.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo, firstMessage: "hi" });
-		const { thread } = await harness.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
+		const { thread } = await startThread(harness, { agentId: "board", name: "Fix", task: "t" });
 		await waitFor(() => harness.supervisor.thread(thread.id).state === "idle");
 		const wt = thread.worktree?.path ?? "";
 		writeFileSync(join(wt, "src/core.ts"), FILES["src/core.ts"].replace("c3 = 3", "c3 = 33"));

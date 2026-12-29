@@ -45,6 +45,7 @@ import type {
 	ThreadPause,
 	ThreadState,
 	ThreadUsage,
+	WorktreeInfo,
 } from "../../protocol/model.ts";
 import { isCredentialLockError, isNetworkError, networkErrorLine } from "../../protocol/network.ts";
 import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
@@ -93,6 +94,7 @@ import {
 import { QUESTION_TTL_MS, QuestionBook, type TurnFacts } from "./questions.ts";
 import { sessionFileInUse } from "./session-use.ts";
 import { SlotPool } from "./slots.ts";
+import { discardLeftovers, discardWorktree, makeThreadWorktree } from "./thread-worktree.ts";
 import { errorMessage, settleWithin, withTimeout, withTimeoutUnlessPaused } from "./util.ts";
 
 export interface SupervisorOptions {
@@ -396,6 +398,10 @@ export class Supervisor {
 	 * turn here (messages wait in the inbox), and running ones pause like for a restart.
 	 */
 	private readonly handingOver = new Set<string>();
+	/** Worktrees of new threads being made, or thrown away after a cancel (`startWorktree`), by thread id. */
+	private readonly worktreeJobs = new Map<string, { abort: AbortController; done: Promise<void> }>();
+	/** One worktree at a time per repository: seeding clones hold up the disk's other writers. */
+	private readonly worktreeLocks = new Map<string, Mutex>();
 	/** Threads resumed after the restart that paused them, until their run starts again (`status.daemon.resuming`). */
 	readonly resuming = new Set<string>();
 	private runSeq = 0;
@@ -505,6 +511,7 @@ export class Supervisor {
 			if (running && this.ctx.store.getThread(r.id)?.role === "agent") out.push(`${r.id} (turn running)`);
 			else if (r.openTools.size > 0) out.push(`${r.id} (tool call)`);
 		}
+		for (const [id, job] of this.worktreeJobs) if (!job.abort.signal.aborted) out.push(`${id} (making its worktree)`);
 		return out;
 	}
 
@@ -685,6 +692,13 @@ export class Supervisor {
 			this.persist(r);
 			return "waiting";
 		}
+		if (thread.worktreePending) {
+			// Starting: the message goes out with the first run, once the worktree is made.
+			r.pending.inbox.push(d);
+			this.persist(r);
+			await this.drainLocked(r);
+			return "waiting";
+		}
 		if (run && child && child.status === "ready") {
 			if (d.mode === "interrupt") return this.interruptLocked(r, run, d);
 			const behavior = d.mode === "steer" ? "steer" : "followUp";
@@ -829,6 +843,10 @@ export class Supervisor {
 			this.slots.cancel(r.id);
 			return false;
 		}
+		if (thread.worktreePending && thread.worktree) {
+			this.startWorktree(r, thread.worktree);
+			return false;
+		}
 		if (!this.slots.tryAcquire(r.id, thread.agentId)) {
 			this.waitForSlot(r);
 			return false;
@@ -842,6 +860,128 @@ export class Supervisor {
 		} catch (error) {
 			this.log.warn(`${r.id}: could not start a run: ${errorMessage(error)}`);
 			return false;
+		}
+	}
+
+	// ------------------------------------------------------------ worktrees of new threads
+
+	/**
+	 * Make the worktree a thread waits for (`Thread.worktreePending`) in the background; its waiting
+	 * messages go out once it is made. No-op while one is being made. Caller holds the lock.
+	 */
+	private startWorktree(r: ThreadRunner, worktree: WorktreeInfo): void {
+		const previous = this.worktreeJobs.get(r.id);
+		if (previous && !previous.abort.signal.aborted) return;
+		// After a failure or a stop the thread is starting again.
+		this.updateThread(r.id, {
+			state: "idle",
+			error: undefined,
+			worktreePending: new Date(this.clock.now()).toISOString(),
+		});
+		const abort = new AbortController();
+		this.trackWorktreeJob(r.id, abort, this.makeWorktree(r, worktree, abort.signal, previous?.done));
+	}
+
+	private trackWorktreeJob(threadId: string, abort: AbortController, work: Promise<void>): void {
+		const done = work
+			.catch((error: unknown) => this.log.error(`${threadId}: worktree`, error))
+			.finally(() => {
+				if (this.worktreeJobs.get(threadId)?.abort === abort) this.worktreeJobs.delete(threadId);
+			});
+		this.worktreeJobs.set(threadId, { abort, done });
+	}
+
+	private async makeWorktree(
+		r: ThreadRunner,
+		worktree: WorktreeInfo,
+		signal: AbortSignal,
+		previous: Promise<void> | undefined,
+	): Promise<void> {
+		await previous;
+		let lock = this.worktreeLocks.get(worktree.repo);
+		if (!lock) {
+			lock = new Mutex();
+			this.worktreeLocks.set(worktree.repo, lock);
+		}
+		let failure: string | undefined;
+		try {
+			await lock.run(async () => {
+				if (!signal.aborted) await makeThreadWorktree({ worktree, signal, log: this.log });
+			});
+		} catch (error) {
+			failure = errorMessage(error);
+			// Before the failure is reported: the next message may make it again at once.
+			if (!this.closing) await this.tryDiscard(r.id, () => discardWorktree(worktree));
+		}
+		// A cancel takes the lock too, so it comes before this (seen here) or after the worktree counts.
+		await r.lock.run(async () => {
+			const thread = this.ctx.store.getThread(r.id);
+			if (signal.aborted || this.closing || !thread?.worktreePending) return;
+			this.worktreeJobs.delete(r.id);
+			if (failure !== undefined) {
+				this.worktreeFailed(r, thread, failure);
+				return;
+			}
+			this.updateThread(r.id, {
+				worktreePending: undefined,
+				// The project's subdirectory may not exist in the commit the worktree starts from.
+				...(existsSync(thread.cwd) ? {} : { cwd: worktree.path }),
+			});
+			await this.drainLocked(r);
+		});
+		// Shutdown keeps it short: the next helmd throws the leftovers away.
+		if (signal.aborted && !this.closing) await this.tryDiscard(r.id, () => discardWorktree(worktree));
+	}
+
+	/** The worktree could not be made: the thread fails and its agent is told. Its messages wait for the next one. */
+	private worktreeFailed(r: ThreadRunner, thread: Thread, failure: string): void {
+		const error = `could not create a worktree: ${failure}`;
+		this.log.warn(`${r.id}: ${error}`);
+		const deliveries = r.pending.inbox.splice(0);
+		r.pending.deferred.push(...deliveries);
+		this.persist(r);
+		this.updateThread(r.id, { state: "error", error, pause: undefined });
+		const item: ReportItem = {
+			threadId: thread.id,
+			name: thread.name,
+			state: "error",
+			text: "",
+			error,
+			note: "The thread never ran. A message to it tries again, with its task; or archive it.",
+			time: new Date(this.clock.now()).toISOString(),
+		};
+		const taskNote = this.taskReportNote?.(thread.id, "error");
+		if (taskNote) item.task = taskNote;
+		this.guardedReport(r, thread, item, deliveries, true);
+	}
+
+	/**
+	 * The thread is stopped, archived or handed over before its worktree was made: end the making and
+	 * throw away what there is, in the background. The next message makes it again. Caller holds the lock.
+	 */
+	private cancelWorktree(threadId: string): void {
+		const job = this.worktreeJobs.get(threadId);
+		if (job) {
+			job.abort.abort();
+			return;
+		}
+		const thread = this.ctx.store.getThread(threadId);
+		const worktree = thread?.worktree;
+		if (!thread?.worktreePending || !worktree || !existsSync(worktree.path)) return;
+		const abort = new AbortController();
+		abort.abort();
+		this.trackWorktreeJob(
+			threadId,
+			abort,
+			this.tryDiscard(threadId, () => discardLeftovers(worktree)),
+		);
+	}
+
+	private async tryDiscard(threadId: string, discard: () => Promise<void>): Promise<void> {
+		try {
+			await discard();
+		} catch (error) {
+			this.log.warn(`${threadId}: could not clean up its unfinished worktree: ${errorMessage(error)}`);
 		}
 	}
 
@@ -1264,6 +1404,7 @@ export class Supervisor {
 				...(before.state === "paused" ? { state: "stopped" as const } : {}),
 			});
 		}
+		this.cancelWorktree(r.id);
 		// Nor does a wait for the network.
 		this.cancelNetworkWait(r);
 		if (this.slots.cancel(r.id) || r.pending.inbox.length > 0) {
@@ -1472,6 +1613,7 @@ export class Supervisor {
 	private async ensureChild(r: ThreadRunner, thread: Thread): Promise<PiChild> {
 		if (r.child && r.child.status === "ready") return r.child;
 		if (r.child) await this.stopChild(r);
+		if (thread.worktreePending) throw new Error("its worktree is not made yet");
 		if (!existsSync(thread.cwd)) throw new Error(`working directory ${thread.cwd} does not exist`);
 		const config = this.ctx.config();
 		const paths = this.ctx.paths;
@@ -2575,6 +2717,14 @@ export class Supervisor {
 			this.persist(r);
 			this.log.info(`${thread.id}: delivering the messages kept after a failed start again`);
 		}
+		// Recorded by `thread.start`, but helmd died before its task was in the inbox.
+		for (const thread of this.ctx.store.listThreads({ role: "thread" })) {
+			if (!thread.worktreePending || thread.state !== "idle" || !thread.task || !mine(thread.agentId)) continue;
+			const r = this.runner(thread.id);
+			if (r.pending.inbox.length > 0 || r.pending.deferred.length > 0) continue;
+			r.pending.inbox.push({ text: thread.task, mode: "queue", source: "agent", time: thread.createdAt });
+			this.persist(r);
+		}
 		// Agents first, then the threads the restart paused, then the rest: a resumed agent turn must not
 		// wait for a running slot behind threads whose messages piled up during the restart.
 		const rank = (r: ThreadRunner): number =>
@@ -2877,6 +3027,8 @@ export class Supervisor {
 		await Promise.all(
 			runners.map((r) =>
 				r.lock.run(async () => {
+					// Not made yet: the machine that takes the agent makes it.
+					this.cancelWorktree(r.id);
 					if (!r.run || r.run.finished) return;
 					paused.push(r.id);
 					if (options.interrupt) await this.stopForRestartLocked(r);
@@ -3206,6 +3358,9 @@ export class Supervisor {
 			this.slots.cancel(r.id);
 			this.persist(r);
 		}
+		const making = [...this.worktreeJobs.values()];
+		for (const job of making) job.abort.abort();
+		await settleWithin(Promise.all(making.map((job) => job.done)), stopTimeoutMs, this.clock);
 		await Promise.all(
 			runners.map(async (r) => {
 				const child = r.child;

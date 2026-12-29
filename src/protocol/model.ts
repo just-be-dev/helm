@@ -95,7 +95,8 @@ export function resolveRole(value: unknown): HelmRole | undefined {
  *
  * - `idle`: no run in progress; a message starts one. Also the state after an idle stop
  *   (`limits.idleStopSeconds` ends the process, the thread stays `idle`). A turn waiting for a
- *   slot under `limits.maxRunningThreads` keeps `idle` and sets `Thread.queuedSince`.
+ *   slot under `limits.maxRunningThreads` keeps `idle` and sets `Thread.queuedSince`; so does a new
+ *   thread whose worktree is still being made (`Thread.worktreePending`).
  * - `running`: a run is in progress (from the prompt until Pi's `agent_settled`).
  * - `needs_input`: the thread asked its agent (`thread.ask`); `Thread.needs` says what.
  *   A message to it starts a run and clears `needs`.
@@ -352,6 +353,14 @@ export const Thread = MutableStruct({
 	kind: Schema.optionalKey(ThreadKind),
 	cwd: Schema.String,
 	worktree: Schema.optionalKey(WorktreeInfo),
+	/**
+	 * Set until `worktree` is made (ISO time of the start). `idle`: helmd is making it and the thread
+	 * is starting, its messages wait. `error` or `stopped`: it could not be made, or was cancelled;
+	 * the next message makes it again.
+	 */
+	worktreePending: Schema.optionalKey(Schema.String),
+	/** `startId` of the `thread.start` that made it. */
+	startId: Schema.optionalKey(Schema.String),
 	model: ModelRef,
 	thinking: ThinkingLevel,
 	/** Absolute path of the Pi session file (`agents/<slug>/sessions/<thread-id>.jsonl`). */

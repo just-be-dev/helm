@@ -1765,6 +1765,8 @@ pub struct Thread {
     pub kind: Option<String>,
     pub cwd: String,
     pub worktree: Option<WorktreeInfo>,
+    pub worktree_pending: Option<String>,
+    pub start_id: Option<String>,
     pub model: ModelRef,
     pub thinking: String,
     pub session_file: String,

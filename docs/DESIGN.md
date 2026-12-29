@@ -210,6 +210,8 @@ interface Thread {
   task?: string;         // the first message (thread)
   cwd: string;
   worktree?: { path: string; branch: string; baseBranch: string; repo: string };
+  worktreePending?: string; // since when its worktree is being made; absent once it is there
+  startId?: string;      // the caller's id of the start; the same id again returns this thread
   model: ModelRef; thinking: ThinkingLevel;
   sessionFile: string;
   state: ThreadState;
@@ -996,6 +998,19 @@ the worktree stay. `helm worktrees --prune-build` does the same, with the same g
 archived threads' worktrees on demand; `helm doctor` sums the target dirs under the worktrees
 root (one `du`, stopped after 5 s: then "at least") and warns at 50 GB, or at 1 GB when the
 disk has under 10% free. A shared `CARGO_TARGET_DIR` was ruled out: it still rebuilt per worktree.
+
+**Starting a thread** (`Supervisor.startWorktree`, `thread-worktree.ts`). `thread.start` checks its
+parameters, saves the thread with `worktreePending`, queues the task and answers; the worktree is
+made and seeded after that, one at a time per repository, and the first run starts when it is
+there. (It used to be made before the answer: in a large repository that took 85–95 s, clients gave
+up after 30 s with "timed out", and the thread appeared anyway, so agents started it twice.)
+Meanwhile the thread is `idle`, shown as starting; messages to it wait for the first run. A failure
+sets `error` with git's reason and reports to the agent; the next message tries again. Stop,
+archive and a handover end the making (git and the clone run in their own process group) and throw
+away what it left. A restart does too, and the next helmd makes the worktree again; it first ends
+a git that a killed helmd left running. A branch that has commits of its own is never thrown away:
+the thread fails instead. `thread_start` sends a `startId`; when the reply is lost it looks for
+the thread with that id, and never tells the model to just try again.
 
 **Worktree seeding** (`src/daemon/supervisor/worktree-seed.ts`). Right after `git worktree add`,
 helmd gives the new worktree the ignored dependency and build directories of the checkout it was

@@ -559,7 +559,7 @@ export class Tasks {
 		const thread = this.store.getThread(task.id);
 		if (thread?.role !== "thread" || thread.state !== "archived") return thread !== undefined;
 		// A removed worktree is not recreated: the thread stays archived.
-		if (thread.worktree && !existsSync(thread.worktree.path)) return false;
+		if (thread.worktree && !thread.worktreePending && !existsSync(thread.worktree.path)) return false;
 		this.sup.updateThread(thread.id, { state: "stopped", archivedAt: undefined });
 		return true;
 	}

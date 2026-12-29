@@ -31,7 +31,7 @@ const STATE_LOOK: Record<ThreadState, StateLook> = {
 /** How a thread's state reads, including the queued and held sub-states. */
 export function threadLook(
 	thread: Pick<Thread, "state" | "queuedSince" | "heldBy"> &
-		Partial<Pick<Thread, "pausedForRestart" | "pause" | "waitingForNetwork">>,
+		Partial<Pick<Thread, "pausedForRestart" | "pause" | "waitingForNetwork" | "worktreePending">>,
 ): StateLook {
 	const base = STATE_LOOK[thread.state] ?? { marker: "?", tone: "muted", label: String(thread.state) };
 	if (thread.heldBy) return { marker: "⇄", tone: "warning", label: "held" };
@@ -42,6 +42,7 @@ export function threadLook(
 		return { marker: "‖", tone: "muted", label: "paused for restart" };
 	if (thread.state === "interrupted" && thread.waitingForNetwork)
 		return { marker: "‖", tone: "muted", label: "waiting for network" };
+	if (thread.worktreePending && thread.state === "idle") return { marker: "◌", tone: "muted", label: "starting" };
 	if (thread.queuedSince && thread.state !== "running") return { marker: "◌", tone: "muted", label: "queued" };
 	return base;
 }
@@ -253,6 +254,8 @@ export function buildThreadDetail(thread: Thread, items: TranscriptItem[] | unde
 		detail.status = { text: `needs: ${oneLine(thread.needs)}`, tone: "warning" };
 	else if (thread.state === "error" && thread.error)
 		detail.status = { text: `error: ${oneLine(thread.error)}`, tone: "error" };
+	else if (thread.worktreePending && thread.state === "idle")
+		detail.status = { text: "starting: its worktree is being made", tone: "muted" };
 	else if (thread.queuedSince) detail.status = { text: "queued for a free slot", tone: "muted" };
 	if (thread.lastReply) detail.lastReply = thread.lastReply;
 	return detail;

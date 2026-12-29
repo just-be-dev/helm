@@ -13,7 +13,7 @@ import { quotedLines, reviewPlugin } from "../../src/daemon/review/index.ts";
 import { ErrorCode, type HelmError, type Thread } from "../../src/protocol/index.ts";
 import { png as pngFile } from "../fixtures/images.ts";
 import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
-import { boot, type Harness } from "../supervisor/harness.ts";
+import { boot, type Harness, startThread } from "../supervisor/harness.ts";
 
 const lines = (n: number, f: (i: number) => string): string =>
 	`${Array.from({ length: n }, (_, i) => f(i)).join("\n")}\n`;
@@ -44,8 +44,8 @@ describe("guided review: review.* methods", () => {
 		const harness = await boot(home, { plugins: [reviewPlugin()] });
 		h = harness;
 		await harness.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo, firstMessage: "hi" });
-		const { thread } = await harness.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
-		const { thread: other } = await harness.client.request("thread.start", {
+		const { thread } = await startThread(harness, { agentId: "board", name: "Fix", task: "t" });
+		const { thread: other } = await startThread(harness, {
 			agentId: "board",
 			name: "Other",
 			task: "t",

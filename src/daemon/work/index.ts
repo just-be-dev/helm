@@ -345,7 +345,7 @@ export class RecentWork {
 		const facts: WorkFacts = {
 			thread: (id) => {
 				const t = this.ctx.store.getThread(id);
-				return t ? { state: t.state, queued: t.queuedSince !== undefined } : undefined;
+				return t ? { state: t.state, queued: (t.queuedSince ?? t.worktreePending) !== undefined } : undefined;
 			},
 			openNeedsYou: this.ctx.store.getDigest(agentId).needsYou,
 		};

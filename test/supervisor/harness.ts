@@ -19,6 +19,7 @@ import {
 } from "../../src/daemon/supervisor/index.ts";
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import type { HelmConfigFile, HelmEvent } from "../../src/protocol/index.ts";
+import type { ParamsOf, ResultOf } from "../../src/protocol/methods.ts";
 import { testEnv, waitFor } from "../helpers.ts";
 
 export interface Harness {
@@ -143,4 +144,18 @@ export async function boot(
 export function roleOf(child: { options: { env?: Record<string, string> } }): "agent" | "thread" | undefined {
 	const role = child.options.env?.HELM_ROLE;
 	return role === "agent" || role === "thread" ? role : undefined;
+}
+
+/** `thread.start`, then wait until the thread's worktree is made (`thread.start` answers before that). */
+export async function startThread(
+	h: Pick<Harness, "client">,
+	params: ParamsOf<"thread.start">,
+): Promise<ResultOf<"thread.start">> {
+	const { thread, delivery } = await h.client.request("thread.start", params);
+	let now = thread;
+	await waitFor(async () => {
+		now = (await h.client.request("thread.get", { threadId: thread.id })).thread;
+		return now.worktreePending === undefined || now.state !== "idle";
+	});
+	return { thread: now, delivery };
 }

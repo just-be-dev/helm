@@ -8,6 +8,8 @@ import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { helmGitEnv } from "../../protocol/env.ts";
+import { RunError, runGroup } from "./run-group.ts";
+import { errorMessage } from "./util.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
 
@@ -130,14 +132,18 @@ export function findOnPath(name: string, path = process.env.PATH ?? ""): string 
 	return undefined;
 }
 
-function run(cmd: string, cwd: string, args: string[]): Promise<void> {
-	return new Promise((resolve, reject) => {
-		execFile(cmd, args, { cwd, timeout: GIT_TIMEOUT_MS, env: helmGitEnv(process.env) }, (error, _stdout, stderr) => {
-			if (error)
-				reject(new GitError(`${cmd} ${args.join(" ")}: ${String(stderr || error.message).trim()}`, String(stderr)));
-			else resolve();
-		});
-	});
+/** A checkout of a large repository takes a minute or more; the timeout only catches a hang. */
+const WORKTREE_ADD_TIMEOUT_MS = 600_000;
+
+async function run(cmd: string, cwd: string, args: string[], signal: AbortSignal | undefined): Promise<void> {
+	try {
+		await runGroup(cmd, args, { cwd, timeoutMs: WORKTREE_ADD_TIMEOUT_MS, env: helmGitEnv(process.env), signal });
+	} catch (error) {
+		throw new GitError(
+			`${cmd} ${args.join(" ")}: ${errorMessage(error)}`,
+			error instanceof RunError ? error.stderr : "",
+		);
+	}
 }
 
 /**
@@ -153,20 +159,28 @@ export async function createWorktree(options: {
 	branch: string;
 	base: string;
 	twig?: string | undefined;
+	/** Ends it: git is killed with its children, and what it made so far stays (`discardWorktree`). */
+	signal?: AbortSignal | undefined;
 }): Promise<{ via: "git" | "git-twig"; twigError?: string }> {
 	let twigError: string | undefined;
 	if (options.twig && isAbsolute(options.path) && !options.base.startsWith("-")) {
 		try {
-			await run(options.twig, options.repo, ["new", "-b", options.branch, options.path, options.base]);
+			await run(options.twig, options.repo, ["new", "-b", options.branch, options.path, options.base], options.signal);
 			return { via: "git-twig" };
 		} catch (error) {
+			if (options.signal?.aborted) throw error;
 			// Something was made (a registered worktree, a branch): leave it to the caller, as twig does.
 			if (existsSync(options.path) || (await branchExists(options.repo, options.branch))) throw error;
 			twigError = error instanceof Error ? error.message : String(error);
 		}
 	}
 	// `--`: the path and the base are never read as options.
-	await git(options.repo, ["worktree", "add", "-b", options.branch, "--", options.path, options.base]);
+	await run(
+		"git",
+		options.repo,
+		["worktree", "add", "-b", options.branch, "--", options.path, options.base],
+		options.signal,
+	);
 	return twigError === undefined ? { via: "git" } : { via: "git", twigError };
 }
 
@@ -245,7 +259,7 @@ export async function deleteBranch(repo: string, branch: string): Promise<void> 
 }
 
 /** Whether commit `a` is an ancestor of (or the same as) `b`. */
-async function isAncestor(repo: string, a: string, b: string): Promise<boolean> {
+export async function isAncestor(repo: string, a: string, b: string): Promise<boolean> {
 	try {
 		await git(repo, ["merge-base", "--is-ancestor", a, b]);
 		return true;

@@ -10,7 +10,7 @@ import { nextDue, validateSpec } from "../../src/daemon/supervisor/schedule-time
 import { FakePiWorld } from "../../src/pi-child/fake.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
-import { boot, type Harness } from "./harness.ts";
+import { boot, type Harness, startThread } from "./harness.ts";
 
 /** The project repository: `app/README.md` in one commit on main. */
 const APP_REPO = { "app/README.md": "hi\n" };
@@ -147,7 +147,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 			projectDir: join(repo, "app"),
 			firstMessage: "hi",
 		});
-		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Fix E2E", task: "t" });
+		const { thread } = await startThread(h, { agentId: "board", name: "Fix E2E", task: "t" });
 		assert.equal(thread.worktree?.branch, "helm/board/fix-e2e");
 		assert.equal(thread.worktree?.baseBranch, "main");
 		assert.equal(thread.worktree?.path, join(home, "worktrees", "board", "fix-e2e"));
@@ -156,9 +156,9 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal(git(thread.worktree?.path ?? "", "branch", "--show-current"), "helm/board/fix-e2e");
 
 		// A second thread with the same name gets its own branch.
-		const second = await h.client.request("thread.start", { agentId: "board", name: "Fix E2E", task: "t" });
+		const second = await startThread(h, { agentId: "board", name: "Fix E2E", task: "t" });
 		assert.equal(second.thread.worktree?.branch, "helm/board/fix-e2e-2");
-		const plain = await h.client.request("thread.start", {
+		const plain = await startThread(h, {
 			agentId: "board",
 			name: "Plain",
 			task: "t",
@@ -187,7 +187,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		const plainDir = join(home, "plain");
 		mkdirSync(plainDir);
 		await h.client.request("agent.create", { name: "Docs", purpose: "p", projectDir: plainDir, firstMessage: "hi" });
-		const docs = await h.client.request("thread.start", { agentId: "docs", name: "Write", task: "t" });
+		const docs = await startThread(h, { agentId: "docs", name: "Write", task: "t" });
 		assert.equal(docs.thread.cwd, plainDir);
 		assert.equal(docs.thread.worktree, undefined);
 	});
@@ -202,8 +202,8 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		makeTarget(join(repo, "app"));
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo, firstMessage: "hi" });
-		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Build", task: "t" });
-		const plain = await h.client.request("thread.start", {
+		const { thread } = await startThread(h, { agentId: "board", name: "Build", task: "t" });
+		const plain = await startThread(h, {
 			agentId: "board",
 			name: "Plain",
 			task: "t",
@@ -226,8 +226,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		makeRepo(repo, APP_REPO);
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo, firstMessage: "hi" });
-		const start = async (name: string) =>
-			(await h!.client.request("thread.start", { agentId: "board", name, task: "t" })).thread;
+		const start = async (name: string) => (await startThread(h!, { agentId: "board", name, task: "t" })).thread;
 		const nothing = await start("Nothing"); // no commits: its branch is trivially merged
 		const work = await start("Work"); // a commit not yet merged
 		const dirty = await start("Dirty"); // an untracked file
@@ -297,7 +296,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo });
 
-		const inside = await h.client.request("thread.start", {
+		const inside = await startThread(h, {
 			agentId: "board",
 			name: "Src",
 			task: "t",
@@ -308,7 +307,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.ok(existsSync(join(inside.thread.cwd, "x.ts")));
 
 		// A directory outside the project is used as given.
-		const outside = await h.client.request("thread.start", {
+		const outside = await startThread(h, {
 			agentId: "board",
 			name: "Out",
 			task: "t",
@@ -317,11 +316,11 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		assert.equal(outside.thread.worktree, undefined);
 		assert.equal(outside.thread.cwd, elsewhere);
 		await assert.rejects(
-			h.client.request("thread.start", { agentId: "board", name: "Bad", task: "t", cwd: elsewhere, worktree: true }),
+			startThread(h, { agentId: "board", name: "Bad", task: "t", cwd: elsewhere, worktree: true }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,
 		);
 		// worktree: false is the explicit way into the user's checkout.
-		const direct = await h.client.request("thread.start", {
+		const direct = await startThread(h, {
 			agentId: "board",
 			name: "Direct",
 			task: "t",
@@ -396,7 +395,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		await waitFor(() => !h?.supervisor.hasProcess("board-agent"));
 		await h.client.request("agent.send", { agentId: "board", text: "hello" });
 		assert.equal(world.children.at(-1)?.options.thinking, "low");
-		const workThread = await h.client.request("thread.start", {
+		const workThread = await startThread(h, {
 			agentId: "board",
 			name: "t",
 			task: "x",
@@ -405,7 +404,7 @@ describe("supervisor: digests, schedules, worktrees, routing", () => {
 		});
 		assert.equal(workThread.thread.model.id, "claude-sonnet-5-5");
 		await assert.rejects(
-			h.client.request("thread.start", { agentId: "board", name: "t2", task: "x", worktree: false }),
+			startThread(h, { agentId: "board", name: "t2", task: "x", worktree: false }),
 			(e: HelmError) => e.code === ErrorCode.LimitReached,
 		);
 		for (const maxThreads of [0, 1.5, -1]) {
