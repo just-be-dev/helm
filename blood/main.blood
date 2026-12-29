@@ -48,8 +48,10 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
             helm.visitor.stage.demo(mut app, std.num.parse_u64(n) ?? 1, (try std.num.parse_i64(std.sys.Env.var("HELM_APP_VISITORS_DEMO_LEAVE") ?? "")).ok())
         }
         app.light = light
+        if flags.visitors > 0 { helm.visitor.stage.demo(mut app, flags.visitors, .None) }
         let wide: Vec<str> = []
-        show(mut app, helm.desk.Desk.sample(paths), wires, images, files.clone(), helm.crash_log.Log {}, size, guests is .None, snap, mut wide)
+        let behind = if flags.running { helm.time.now_ms() - app.now } else { 0 }
+        show(mut app, helm.desk.Desk.sample(paths), wires, images, files.clone(), helm.crash_log.Log {}, size, guests is .None && !flags.running, behind, snap, mut wide)
         if !flags.overflow { return 0 }
         for line in wide { std.sys.Stdio.write_out("overflow: $line\n")? }
         return if wide.is_empty() { 0 } else { 1 }
@@ -77,7 +79,7 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
         let pictures = fork { images.run() }
         defer pictures.cancel()
         let wide: Vec<str> = []
-        show(mut app, move desk, wires, images, files.clone(), move log, size, false, snap, mut wide)
+        show(mut app, move desk, wires, images, files.clone(), move log, size, false, 0, snap, mut wide)
     }
     0
 }
@@ -88,9 +90,10 @@ fn zone() -> i64 needs { std.sys.Process } {
     if out is .Some(o) { helm.time.parse_offset(o.stdout.trim()) ?? 0 } else { 0 }
 }
 
-/// Runs the window until it closes. `still`: the clock is the sample's, and pictures are read at once. `wide`: what is wider than what
+/// Runs the window until it closes. `still`: the clock is the sample's and stands still, and pictures are read at once.
+/// `behind`: how many ms the clock is behind the real one, for a sample that runs. `wide`: what is wider than what
 /// holds it once a picture (`snap`) has settled (`helm.view.overflow`).
-fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images: helm.images.Loader, files: helm.bundle.Files, move log: helm.crash_log.Log, size: ui.Size, still: bool, snap: bool, mut wide: Vec<str>) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
+fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images: helm.images.Loader, files: helm.bundle.Files, move log: helm.crash_log.Log, size: ui.Size, still: bool, behind: i64, snap: bool, mut wide: Vec<str>) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
     let r = ui.app.Runner.open<helm.visitor.stage.Win, Msg>()
     defer r.close()
     for (face, file) in helm.view.FONTS { r.font(face, "${files.root}/$file", 0) }
@@ -116,12 +119,12 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
     }, { win, a, mut v => match win { .Main => helm.view.window(a, mut v), .Visitor(id) => helm.view.visitor(a, mut v, id), .Pill => helm.view.visitor_pill(a, mut v) } }, { mut a, move msg, mut cmds =>
         // Blood's host plays a short script of keys at a picture.
         if snap { return }
-        log.did(msg, if still { start } else { helm.time.now_ms() })
-        update(mut a, msg, if still { start } else { helm.time.now_ms() })
+        log.did(msg, if still { start } else { helm.time.now_ms() - behind })
+        update(mut a, msg, if still { start } else { helm.time.now_ms() - behind })
         if a.effects.contains(.Quit) { cmds.quit() }
     }) {
         if snap && turns == 0 { helm.view.prefer(mut r, .Main, .Reduced) }
-        let outside = !snap && mac.turn(mut r, .Main, "Helm", mut app, if still { start } else { helm.time.now_ms() })
+        let outside = !snap && mac.turn(mut r, .Main, "Helm", mut app, if still { start } else { helm.time.now_ms() - behind })
         log.observe(app)
         if desk.settle(mut app, wires, mut window) || outside { r.invalidate_all(); r.wake_now() }
         for ask in std.mem.take(mut window) {

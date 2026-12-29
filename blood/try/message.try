@@ -1,0 +1,13 @@
+# Writing to an agent: the field takes the keyboard, and its text can be copied, replaced and sent.
+click button "Board" #1
+expect "Headline"
+click field "Message"
+type "Ship it, über-fast"
+expect "Message: Ship it, über-fast"
+key cmd+a
+key cmd+c
+expect clipboard "Ship it, über-fast"
+type "Wait for CI"
+expect "Message: Wait for CI"
+expect no "über-fast"
+click button "Send"

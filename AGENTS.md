@@ -11,7 +11,8 @@ an area (module owners, how helmd plugins, scoping and extension modules plug to
   changed). `mise run check` is the TypeScript half.
 - `mise run test` (unit tests, no paid calls), `mise run format` (Biome), `mise run protocol:gen`
   (after a protocol schema change), `mise run app:check` (the app, in `blood/`), `mise run app:snap` (pictures of its
-  scenes).
+  scenes), `mise run app:try` (the real app off screen, by a script of clicks and keys: after any change to how it
+  looks or responds, `blood/AGENTS.md`).
 - Cargo (only `sidecar/` is Rust) through `mise run sidecar:*`, never a bare `cargo`.
 
 ## Code
