@@ -17,7 +17,6 @@ import {
 	relativeImports,
 	runtimeImports,
 	runtimePackages,
-	rustAppKept,
 } from "../../src/daemon/live-reload/index.ts";
 import { DEFAULT_CONFIG, resolveConfig } from "../../src/protocol/config.ts";
 import { withoutGitRepoEnv } from "../../src/protocol/env.ts";
@@ -213,10 +212,8 @@ describe("live reload: what a change touches", () => {
 				app: false,
 				deps: false,
 			});
-			for (const file of ["blood/main.blood", "app/assets/Helm.icns", "scripts/blood-bundle.sh"])
+			for (const file of ["blood/main.blood", "blood/Helm.icns", "scripts/blood-bundle.sh"])
 				assert.deepEqual(c([file]), { daemon: false, extension: false, app: true, deps: false }, file);
-			// The Rust app is not the one installed.
-			assert.deepEqual(c(["app/src/main.rs"]), { daemon: false, extension: false, app: false, deps: false });
 			assert.deepEqual(c(["package-lock.json"]), { daemon: true, extension: true, app: false, deps: true });
 			assert.deepEqual(classifyChanges(["package-lock.json"], root, closures, { runtimeDepsChanged: false }), {
 				daemon: false,
@@ -291,7 +288,6 @@ describe("live reload: applying changes in helmd", () => {
 					pollMs: 20,
 					run: runner,
 					appInstalled: () => true,
-					rustAppKept: () => false,
 					appHome,
 					...extra,
 				}),
@@ -443,81 +439,6 @@ describe("live reload: applying changes in helmd", () => {
 		const pending = await waitFor(() => reloads().find((e) => e.phase === "restart_pending"));
 		assert.equal(pending.parts.daemon, true);
 		assert.ok(d.ctx.lifecycle.cancelRestart());
-	});
-
-	it("warms the worktree seed at start and after an app/ change, one run at a time", async () => {
-		let release: (() => void) | undefined;
-		const slowRunner: CommandRunner = async (command, options) => {
-			if (command === "warm-seed" && commands.filter((c) => c === "warm-seed").length === 0) {
-				commands.push(command);
-				await new Promise<void>((r) => {
-					release = r;
-				});
-				return { ok: true, tail: "app:seed: warmed" };
-			}
-			return runner(command, options);
-		};
-		const d = await boot({}, home, { seedCommand: "warm-seed", seedSupported: () => true, run: slowRunner });
-		d.ctx.lifecycle.addBusyCheck("test", () => ["board-agent"]);
-		await waitFor(() => commands.includes("warm-seed"));
-		// Two app/ changes while the first run is going: one more run after it, not two.
-		commit(root, { "app/src/main.rs": "fn main() { 1; }\n", "blood/main.blood": "fn main() { 1; }\n" });
-		await waitFor(() => commands.filter((c) => c === "build-app").length === 1);
-		commit(root, { "app/src/main.rs": "fn main() { 2; }\n", "blood/main.blood": "fn main() { 2; }\n" });
-		await waitFor(() => commands.filter((c) => c === "build-app").length === 2);
-		// Not touching app/: no run.
-		commit(root, { "README.md": "x\n" });
-		await new Promise((r) => setTimeout(r, 150));
-		assert.deepEqual(commands, ["warm-seed", "build-app", "build-app"]);
-		release?.();
-		await waitFor(() => commands.length === 4);
-		await new Promise((r) => setTimeout(r, 100));
-		assert.deepEqual(commands, ["warm-seed", "build-app", "build-app", "warm-seed"]);
-	});
-
-	it("leaves the seed alone without clone support, for another helmd, or with dev.liveReload off", async () => {
-		const d = await boot({}, home, { seedCommand: "warm-seed", seedSupported: () => false });
-		commit(root, { "app/src/main.rs": "fn main() { 3; }\n", "blood/main.blood": "fn main() { 3; }\n" });
-		await waitFor(() => commands.includes("build-app"));
-		await d.shutdown("test");
-		daemon = undefined;
-		assert.deepEqual(commands, ["build-app"]);
-
-		commands = [];
-		const other = await boot({}, join(root, "the-users-helm"), { seedCommand: "warm-seed", seedSupported: () => true });
-		commit(root, { "app/src/main.rs": "fn main() { 4; }\n", "blood/main.blood": "fn main() { 4; }\n" });
-		await waitFor(() => other.ctx.info.liveReload?.commit === git(root, "rev-parse", "HEAD"));
-		await new Promise((r) => setTimeout(r, 150));
-		await other.shutdown("test");
-		daemon = undefined;
-		assert.deepEqual(commands, []);
-
-		await boot({ liveReload: false }, home, { seedCommand: "warm-seed", seedSupported: () => true });
-		await new Promise((r) => setTimeout(r, 150));
-		assert.deepEqual(commands, []);
-	});
-
-	it("warms the seed for a Rust change without installing, and installs a Blood change without the seed", async () => {
-		await boot({}, home, { seedCommand: "warm-seed", seedSupported: () => true });
-		await waitFor(() => commands.length === 1);
-		commit(root, { "app/src/main.rs": "fn main() { 5; }\n" });
-		await waitFor(() => commands.length === 2);
-		commit(root, { "blood/main.blood": "fn main() { 5; }\n" });
-		await waitFor(() => commands.length === 3);
-		assert.deepEqual(commands, ["warm-seed", "warm-seed", "build-app"]);
-	});
-
-	it("leaves the app alone after app:install-rust", async () => {
-		const d = await boot({}, home, { rustAppKept: () => true });
-		commit(root, { "blood/main.blood": "fn main() { 6; }\n" });
-		await waitFor(() => d.ctx.info.liveReload?.commit === git(root, "rev-parse", "HEAD"));
-		await new Promise((r) => setTimeout(r, 150));
-		assert.deepEqual(commands, []);
-		const apps = join(home, "Applications");
-		mkdirSync(apps, { recursive: true });
-		assert.equal(rustAppKept(home), false);
-		writeFileSync(join(apps, ".Helm.app.rust"), "");
-		assert.equal(rustAppKept(home), true);
 	});
 
 	it("is off when helmd does not run from a checkout", async () => {

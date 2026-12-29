@@ -2,18 +2,17 @@
 # `mise run review:capture <scene>… [--base <ref>] [--theme dark|light|both]`: before/after
 # pictures of the app's scenes for a review guide's `:::gallery side-by-side` block.
 #
-# Draws each scene with the Blood app built at HEAD (this checkout, `mise run blood:release` first)
+# Draws each scene with the app built at HEAD (this checkout, `mise run app:release` first)
 # into .review-assets/after/<scene>-<theme>.png, and with the app built at the base (merge-base of
 # HEAD and --base, default main) into .review-assets/before/, both at HEAD's size for the scene.
 # The base is built by the Blood version its own blood/package.blood names; one that is not
-# installed is an error that says how to get it. A base from before the Blood app could draw
-# pictures is drawn by its Rust app (app/), and the output says so. A scene the base does not have
+# installed is an error that says how to get it, and so is a base from before c154898, whose app
+# could not draw pictures. A scene the base does not have
 # gets no before: it is listed, and the guide writes `none` there. Prints the gallery lines to
 # paste. .review-assets/ is not committed; helmd copies the images into the review at submit.
 #
 # The base is built in a temporary detached worktree at a fixed path every checkout on the machine
-# shares: src/ in $HELM_REVIEW_BASE_DIR (default ~/.cache/helm/review-base), with target/ beside it
-# for a Rust base (one Cargo target, seeded once by cargo.sh). A lock there serializes captures; the
+# shares: src/ in $HELM_REVIEW_BASE_DIR (default ~/.cache/helm/review-base). A lock there serializes captures; the
 # worktree is removed and pruned when the capture ends, however it ends.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -36,7 +35,7 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		--base) base_ref="$2"; shift 2 ;;
 		--theme) theme="$2"; shift 2 ;;
-		-h | --help) sed -n 2,17p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		-h | --help) sed -n 2,16p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 		*) scenes+=("$1"); shift ;;
 	esac
 done
@@ -47,20 +46,16 @@ base="$(git merge-base HEAD "$base_ref")"
 out="$here/.review-assets"
 mkdir -p "$out/before" "$out/after"
 
-# The pictures of scene $4, $5 large (- is the window's own size), drawn by $2 (blood or rust) into
-# $3; fails without a word when that app does not know the scene.
+# The pictures of scene $3, $4 large (- is the window's own size), drawn by $1 into
+# $2; fails without a word when that app does not know the scene.
 snap() {
-	local bin="$1" kind="$2" dir="$3" scene="$4" size="$5" t png args
+	local bin="$1" dir="$2" scene="$3" size="$4" t png args
 	for t in "${themes[@]}"; do
 		png="$dir/$scene-$t.png" args=()
 		rm -f "$png"
 		[ "$size" = - ] || args+=(--size "$size")
-		if [ "$kind" = rust ]; then
-			args+=(--theme "$t" --settle --snap "$png")
-		else
-			[ "$t" = dark ] || args+=(--light)
-			args+=(--headless-render "$png")
-		fi
+		[ "$t" = dark ] || args+=(--light)
+		args+=(--headless-render "$png")
 		"$bin" --scene "$scene" "${args[@]}" >/dev/null 2>&1 </dev/null || { rm -f "$png"; return 1; }
 		[ -s "$png" ] || return 1
 	done
@@ -71,14 +66,14 @@ for s in "${scenes[@]}"; do rm -f "$out"/{before,after}/"$s"-{dark,light}.png; d
 
 # After: this checkout's release build.
 after_bin="$here/blood/out/release/helm-app"
-[ -x "$after_bin" ] || { echo "review:capture: build the app first (mise run blood:release)" >&2; exit 1; }
+[ -x "$after_bin" ] || { echo "review:capture: build the app first (mise run app:release)" >&2; exit 1; }
 listed="$("$after_bin" --list-scenes)"
 sizes=()
 for s in "${scenes[@]}"; do
 	size="$(awk -v s="$s" '$1 == s { print $2 }' <<<"$listed")"
 	[ -n "$size" ] || { echo "review:capture: no scene \"$s\" at HEAD (blood/out/release/helm-app --list-scenes)" >&2; exit 1; }
 	sizes+=("$size")
-	snap "$after_bin" blood "$out/after" "$s" "$size" || { echo "review:capture: scene \"$s\" could not be drawn at HEAD" >&2; exit 1; }
+	snap "$after_bin" "$out/after" "$s" "$size" || { echo "review:capture: scene \"$s\" could not be drawn at HEAD" >&2; exit 1; }
 done
 
 # Before: a fresh worktree at the base (see the top).
@@ -91,27 +86,17 @@ drop_worktree() {
 drop_worktree
 trap drop_worktree EXIT
 git worktree add --quiet --detach "$wt" "$base"
-if git grep -q -e --headless-render "$base" -- blood/main.blood blood/flags.blood; then
-	kind=blood before_bin="$wt/blood/out/release/helm-app"
-	want="$(sed -n 's/^ *toolchain: "\(.*\)".*/\1/p' "$wt/blood/package.blood")"
-	echo "review:capture: building the app at ${base:0:7} (the base) with Blood $want" >&2
-	bash "$here/scripts/blood-release.sh" "$wt" || { echo "review:capture: the base did not build with Blood $want, so there is no before; the after pictures are in .review-assets/after" >&2; exit 1; }
-else
-	kind=rust
-	export HELM_CARGO_TARGET_DIR="$shared/target" HELM_CARGO_SEED="$here/app/target"
-	before_bin="$HELM_CARGO_TARGET_DIR/release/helm-app"
-	echo "review:capture: building the Rust app at ${base:0:7}: the base has no Blood app that draws pictures" >&2
-	build() { (cd "$wt/app" && bash "$here/scripts/cargo.sh" cargo build --release --quiet); }
-	# A build cut short can leave dep-info Cargo cannot read: rebuild Helm's crate once from clean.
-	build || { (cd "$wt/app" && bash "$here/scripts/cargo.sh" cargo clean --release -p helm-app) && build; }
-fi
+git grep -q -e --headless-render "$base" -- blood/main.blood blood/flags.blood || { echo "review:capture: the app at ${base:0:7} (the base) draws no pictures yet, so there is no before; the after pictures are in .review-assets/after" >&2; exit 1; }
+before_bin="$wt/blood/out/release/helm-app"
+want="$(sed -n 's/^ *toolchain: "\(.*\)".*/\1/p' "$wt/blood/package.blood")"
+echo "review:capture: building the app at ${base:0:7} (the base) with Blood $want" >&2
+bash "$here/scripts/blood-release.sh" "$wt" || { echo "review:capture: the base did not build with Blood $want, so there is no before; the after pictures are in .review-assets/after" >&2; exit 1; }
 missing=()
 for i in "${!scenes[@]}"; do
-	snap "$before_bin" "$kind" "$out/before" "${scenes[$i]}" "${sizes[$i]}" || missing+=("${scenes[$i]}")
+	snap "$before_bin" "$out/before" "${scenes[$i]}" "${sizes[$i]}" || missing+=("${scenes[$i]}")
 done
 
 echo "Captured ${base:0:7}..$(git rev-parse --short HEAD) into .review-assets/ (before/, after/)."
-[ "$kind" = blood ] || echo "The before pictures are the Rust app's and the after ones the Blood app's: type and spacing differ everywhere, so say so in the captions."
 [ ${#missing[@]} -eq 0 ] || echo "No before for ${missing[*]}: new on the branch; write none as its src."
 echo "Paste into the overview or a group's why, then write the captions and what to look at:"
 for s in "${scenes[@]}"; do

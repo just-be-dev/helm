@@ -12,16 +12,9 @@
  *    and start on the new code with their next message (`ctx.lifecycle.recycle`);
  * 3. the app: `dev.appInstallCommand` when what it is built from changed (`isAppFile`: blood/, the
  *    protocol) and it is installed. A failed build or a missing Blood toolchain leaves the installed
- *    app alone, and so does live reload after `mise run app:install-rust` (`rustAppKept`);
+ *    app alone;
  * 4. helmd: when its own code changed, a restart once nothing runs (`ctx.lifecycle.restart`),
  *    deferred to a quiet moment (no agent turn, no tool call running; at most `QUIET_WAIT_MS`).
- *
- * Besides, the seed: new thread worktrees get a copy-on-write clone of this checkout's Cargo
- * target (`worktree-seed.ts`), which only the release app is built into here. At start and after
- * each change to app/, helmd runs `seedCommand` (`mise run app:seed`) in the background: a no-op
- * unless app/Cargo.lock or the toolchain changed since its last run, when it builds the debug and
- * clippy dependencies new worktrees need and prunes stale units. Only the helmd Helm.app connects
- * to does it, on macOS, one run at a time.
  *
  * Off when `dev.liveReload` is false (read again at every change, no restart needed) or when
  * helmd does not run from a git checkout (an npm install).
@@ -44,7 +37,6 @@ import {
 	classifyChanges,
 	commitLog,
 	daemonFiles,
-	isRustFile,
 	runtimeDepsDiffer,
 } from "./classify.ts";
 import { type Change, ChangeDetector } from "./detector.ts";
@@ -81,20 +73,11 @@ export interface LiveReloadOptions {
 	run?: CommandRunner;
 	/** Whether the Helm app is installed (only then is it rebuilt). Default: ~/Applications/Helm.app on macOS. */
 	appInstalled?: () => boolean;
-	/** Whether the user went back to the Rust app, which live reload then leaves alone. Default: `rustAppKept`. */
-	rustAppKept?: () => boolean;
 	/**
 	 * The HELM_HOME the installed app uses when opened from the Dock or Finder (no HELM_HOME in its
 	 * environment). Only the helmd on that home and its default socket rebuilds the app. Default: ~/.helm.
 	 */
 	appHome?: string;
-	/**
-	 * The command that keeps the checkout's Cargo target a warm seed for new worktrees (`mise run
-	 * app:seed`; see the module doc). Default: none (`defaultLiveReloadPlugin` sets it).
-	 */
-	seedCommand?: string;
-	/** Whether worktrees are seeded from this checkout's target here. Default: on macOS. */
-	seedSupported?: () => boolean;
 	/** The config to use at each change. Default: config.json read again. */
 	config?: () => HelmConfig;
 	now?: () => number;
@@ -112,14 +95,6 @@ export function defaultCheckoutRoot(): string | undefined {
 export function defaultAppInstalled(platform: NodeJS.Platform = process.platform, home = homedir()): boolean {
 	return platform === "darwin" && existsSync(join(home, "Applications", "Helm.app"));
 }
-
-/** Whether `mise run app:install-rust` put the installed app there; `mise run app:install` ends that. */
-export function rustAppKept(home = homedir()): boolean {
-	return existsSync(join(home, "Applications", ".Helm.app.rust"));
-}
-
-/** The production seed command: scripts/app-seed.sh through mise. */
-export const SEED_COMMAND = "mise run app:seed";
 
 const TAIL_BYTES = 1500;
 
@@ -172,8 +147,6 @@ export class LiveReload {
 	private applying: Promise<void> | undefined;
 	private stopped = false;
 	private lastHolding: string | undefined;
-	private seeding: Promise<void> | undefined;
-	private seedAgain = false;
 
 	constructor(ctx: DaemonContext, root: string, options: LiveReloadOptions = {}) {
 		this.ctx = ctx;
@@ -249,42 +222,6 @@ export class LiveReload {
 		return this.applying ?? Promise.resolve();
 	}
 
-	/** Resolves when no seed run is going (tests). */
-	seedIdle(): Promise<void> {
-		return this.seeding ?? Promise.resolve();
-	}
-
-	/**
-	 * Run `seedCommand` in the background (see the module doc); a request while one runs queues one
-	 * more run after it. Never throws; a failure is logged and retried at the next trigger.
-	 */
-	warmSeed(why: string): void {
-		const command = this.options.seedCommand;
-		if (!command || this.stopped) return;
-		if (!(this.options.seedSupported ?? (() => process.platform === "darwin"))()) return;
-		if (!this.config().dev.liveReload || !this.isAppsHelmd()) return;
-		if (this.seeding) {
-			this.seedAgain = true;
-			return;
-		}
-		const run = this.options.run ?? shellRunner;
-		const logPath = join(dirname(this.ctx.paths.log), "live-reload.log");
-		this.seeding = (async () => {
-			do {
-				this.seedAgain = false;
-				this.ctx.log.info(`live reload: warming the worktree seed (${why}): ${command}`);
-				const result = await run(command, { cwd: this.root, logPath }).catch(
-					(error: unknown): CommandResult => ({ ok: false, tail: String(error) }),
-				);
-				const last = result.tail.split("\n").pop() ?? "";
-				if (result.ok) this.ctx.log.info(`live reload: worktree seed: ${last}`);
-				else this.ctx.log.warn(`live reload: warming the worktree seed failed (${logPath}): ${last}`);
-			} while (this.seedAgain && !this.stopped);
-		})().finally(() => {
-			this.seeding = undefined;
-		});
-	}
-
 	private drain(): void {
 		if (this.applying) return;
 		this.applying = (async () => {
@@ -353,7 +290,6 @@ export class LiveReload {
 		if (parts.extension && !parts.daemon) this.ctx.lifecycle.recycle(range);
 
 		if (parts.app) await this.installApp(change, parts, config, run, logPath, range);
-		if (files === undefined || files.some(isRustFile)) this.warmSeed(`app/ changed in ${range}`);
 
 		if (parts.daemon) {
 			// First a quiet moment (no agent turn, no tool call running; at most 10 minutes), then running
@@ -421,15 +357,12 @@ export class LiveReload {
 		// the new app connects to this helmd. Another helmd (a test's, or one on a second HELM_HOME)
 		// would take the user's app over: Agents 0 and a Orchestrator that cannot start.
 		const appsHelmd = this.isAppsHelmd();
-		const rust = (this.options.rustAppKept ?? (() => rustAppKept()))();
-		if (!config.dev.appInstall || !installed || !appsHelmd || rust) {
+		if (!config.dev.appInstall || !installed || !appsHelmd) {
 			const why = !config.dev.appInstall
 				? "dev.appInstall is off"
 				: !installed
 					? "Helm.app is not installed"
-					: !appsHelmd
-						? `this helmd (${this.ctx.paths.socket}) is not the one Helm.app connects to`
-						: "the Rust app was installed with app:install-rust; mise run app:install ends that";
+					: `this helmd (${this.ctx.paths.socket}) is not the one Helm.app connects to`;
 			this.ctx.log.info(`live reload: the app changed; not rebuilding the app (${why})`);
 			return;
 		}
@@ -470,7 +403,6 @@ export function liveReloadPlugin(options: LiveReloadOptions = {}): DaemonPlugin 
 				`live reload: following ${dev.branch} in ${root}${dev.liveReload ? "" : " (dev.liveReload is off: changes are ignored)"}`,
 			);
 			live.start();
-			live.warmSeed("helmd started");
 		});
 		return () => {
 			off();
@@ -479,4 +411,4 @@ export function liveReloadPlugin(options: LiveReloadOptions = {}): DaemonPlugin 
 	};
 }
 
-export const defaultLiveReloadPlugin: DaemonPlugin = liveReloadPlugin({ seedCommand: SEED_COMMAND });
+export const defaultLiveReloadPlugin: DaemonPlugin = liveReloadPlugin();
