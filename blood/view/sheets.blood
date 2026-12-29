@@ -51,7 +51,7 @@ const NEED_W: f32 = 520.0
 fn need(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel) {
     let name = s.agent_name(p.agent_id)
     let .Some(item) = s.need_item(p.agent_id, p.item_id) else {
-        dialog(mut v, "need", "Resolved", "The captain resolved this item meanwhile.", 440.0, .Needs(.Close)) { mut _v => }
+        dialog(mut v, "need", "Resolved", "The agent resolved this item meanwhile.", 440.0, .Needs(.Close)) { mut _v => }
         return
     }
     let ago = helm.time.elapsed(item.asked_at, s.now)
@@ -69,7 +69,7 @@ fn need(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel) {
         v.text_box("ask", item.text, .Fill, .Hug, txt(mut v, PROSE_MEDIUM, STRONG))
         if !(item.context ?? "").trim().is_empty() { text(s, mut v, "context", helm.documents.NEED, w, helm.layout.COMPACT) }
         let refs: Vec<str> = []
-        if item.thread_id is .Some(t) { refs.push("crew thread $t") }
+        if item.thread_id is .Some(t) { refs.push("thread $t") }
         if helm.text.said(item.link) is .Some(l) { refs.push(l) }
         if !refs.is_empty() { v.text_box("refs", std.text.join(refs, " · "), .Fill, .Hug, txt(mut v, Type { lh: 16.0, ..CODE_SMALL }, MUTED)) }
         if item.answer.is_some() {
@@ -85,8 +85,8 @@ fn need(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.needs.Panel) {
         actions(mut v) { mut v =>
             button(mut v, "agent", "Go to $name", QUIET, home.clone())
             if helm.links.review(item.link ?? "") is .Some(thread) { button(mut v, "review", "Review", Button { kind: .Outline }, .OpenReview { thread, item: .Some(item.id.clone()) }) }
-            if item.source is .Some(source) { button(mut v, "source", "Open conversation", Button { help: "The captain's conversation, at the turn that asked this", help_side: .Above, icon: .Some(.Open), ..QUIET }, .Needs(.Source { agent: p.agent_id.clone(), source: source.clone() })) }
-            if item.thread_id is .Some(t) && !(item.source is .Some(from) && from.thread_id == t) { button(mut v, "crew", "Open crew", QUIET, .GoTo { agent: p.agent_id.clone(), thread: .Some(t.clone()) }) }
+            if item.source is .Some(source) { button(mut v, "source", "Open conversation", Button { help: "The agent's conversation, at the turn that asked this", help_side: .Above, icon: .Some(.Open), ..QUIET }, .Needs(.Source { agent: p.agent_id.clone(), source: source.clone() })) }
+            if item.thread_id is .Some(t) && !(item.source is .Some(from) && from.thread_id == t) { button(mut v, "crew", "Open thread", QUIET, .GoTo { agent: p.agent_id.clone(), thread: .Some(t.clone()) }) }
             v.space()
             button(mut v, "send", if p.sending { "Sending…" } else { "Send answer" }, Button { kind: .Submit, disabled: !p.ready(item) || !s.connected() }, .Needs(.Send))
         }
@@ -206,7 +206,7 @@ fn task_chip(s: helm.App, mut v: ui.View<helm.Msg>, agent: str, id: str) {
 fn cancel_plan(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.decide.CancelPlan) {
     dialog(mut v, "plan", c.heading(), "", 480.0, .CancelPlan(.Close)) { mut v =>
         small(mut v, "about", helm.decide.CANCEL_TEXT, BODY)
-        area(s, mut v, .Reason, AreaLook { label: "Reason (optional)", hint: "Why, for the captain (⌘↩ to cancel the plan)", w: 448.0, min: 2, max: 6, send: .CmdReturn, disabled: c.sending })
+        area(s, mut v, .Reason, AreaLook { label: "Reason (optional)", hint: "Why, for the agent (⌘↩ to cancel the plan)", w: 448.0, min: 2, max: 6, send: .CmdReturn, disabled: c.sending })
         if c.error is .Some(why) { small(mut v, "error", why, DANGER) }
         actions(mut v) { mut v =>
             v.space()

@@ -50,7 +50,7 @@ fn agent_body(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, w: f32)
     }
     if s.leases.banner(id, s.connected()) is .Some(b) { lease_banner(mut v, id, b, w) }
     for p in helm.login_fix.of_agent(s, id) { v.col("login-${p.profile.id}-${p.what.provider}", ui.Box {}) { mut v => login_card(mut v, p, w) } }
-    if got is .Some(g) { section(mut v, "own", "Captain thread") { mut v => thread_card(s, mut v, g.thread, w) } }
+    if got is .Some(g) { section(mut v, "own", "Agent's own thread") { mut v => thread_card(s, mut v, g.thread, w) } }
     if digest is .Some(d) {
         if !d.digest.headline.is_empty() { section(mut v, "headline", "Headline") { mut v => text(s, mut v, "md", helm.documents.headline(id), w, helm.layout.Look {}) } }
         recent(s, mut v, id, w)
@@ -79,7 +79,7 @@ fn agent_body(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, w: f32)
         // A thread with a task is shown by its task.
         let mine = s.tasks.of(id)
         let crew = g.work_threads.filter { t => !mine.any({ x => x.task.id == t.id }) }
-        if !crew.is_empty() { section(mut v, "crew", "Crew (${crew.len()})") { mut v => for t in crew { thread_card(s, mut v, t, w) } } }
+        if !crew.is_empty() { section(mut v, "crew", "Threads (${crew.len()})") { mut v => for t in crew { thread_card(s, mut v, t, w) } } }
     }
 }
 
@@ -199,7 +199,7 @@ fn agent_need(s: helm.App, mut v: ui.View<helm.Msg>, id: str, name: str, i: helm
             v.row("thread", ui.Box { w: .Hug, pad: ui.Insets.xy(4.0, 2.0), style: v.style(ui.Style { radius: 4.0, hover_bg: .Some(ink(v, LAYER_2)) }) }) { mut v =>
                 v.on_click(.OpenThread(t.clone()))
                 let _ = tag(mut v, "t", s.thread_name(id, t), chip_w, SMALL, BODY)
-                v.describe(0, "Open crew thread $t")
+                v.describe(0, "Open thread $t")
             }
         }
         if link is .Some(x) { icon_button(mut v, "link", tray_glyph(x.glyph), x.label, Button { help: x.help, help_side: .AboveEnd, ..QUIET }, x.msg.clone()) }
@@ -306,7 +306,7 @@ fn thread_card(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.protocol.Thread, w
     let ground = ui.Style { bg: .Some(ink(v, if on { RAISED_HOVER } else { RAISED })), hover_bg: .Some(ink(v, RAISED_HOVER)), ..raised(v, EDGE_SOFT) }
     v.col(t.id, ui.Box { gap: 3.0, pad: ui.Insets.xy(12.0, 9.0), style: v.style(ground) }) { mut v =>
         v.on_click(.OpenThread(t.id.clone()))
-        v.describe(0, "Open crew thread ${t.name}")
+        v.describe(0, "Open thread ${t.name}")
         v.row("title", ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center }) { mut v =>
             if t.waits() { wait_ring(mut v, "dot") } else { dot(mut v, "dot", if held { MUTED } else { state_ink(t.state) }) }
             let end = "${t.state_label()} · ${helm.thread.usage_money(t.usage)}"

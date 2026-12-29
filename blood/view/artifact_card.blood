@@ -22,7 +22,6 @@ fn artifact_card(s: helm.App, mut v: ui.View<helm.Msg>, i: u64, c: helm.artifact
     v.col_ix(i, ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets.xy(pad, 8.0), style: v.style(st) }) { mut v =>
         v.on_click(press)
         v.describe(0, c.label)
-        if !c.is_page { v.on_input(|move e| if e.kind is .Down { button: .Left, .. } && (e.mods.cmd || e.mods.opt) { .Send(.Open(link.clone())) } else { .Pass }) }
         if c.is_page && c.preview != .None { page_preview(s, mut v, "preview", c.preview, c.title, c.target.clone(), w - pad * 2.0) }
         let inner = w - pad * 2.0 - (if c.is_page { 8.0 } else { 0.0 })
         v.row("foot", ui.Box { w: .Fixed(w - pad * 2.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(if c.is_page { 4.0 } else { 0.0 }, 0.0) }) { mut v =>
@@ -41,6 +40,8 @@ fn artifact_card(s: helm.App, mut v: ui.View<helm.Msg>, i: u64, c: helm.artifact
             let _ = tag(mut v, "action", c.action, 100.0, SMALL_MEDIUM, ACCENT)
         }
     }
+    // After the card is closed: inside it, before anything is drawn in it, this would be attached to nothing.
+    if !c.is_page { v.on_input(|move e| if e.kind is .Down { button: .Left, .. } && (e.mods.cmd || e.mods.opt) { .Send(.Open(link.clone())) } else { .Pass }) }
 }
 
 /// A video's poster in place of the mark: a dark frame until it is there.

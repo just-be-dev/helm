@@ -92,7 +92,7 @@ fn panel_head(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, w:
         if !p.kind.is_empty() { badge(mut v, "kind", kind, .Subtle) }
         header_icons(mut v, p)
         if p.expandable() { icon_button(mut v, "expand", .Expand, helm.fullscreen.EXPAND, Button { help: "${helm.fullscreen.EXPAND} (⇧⌘F)", ..quiet_icon() }, .Expand) }
-        icon_button(mut v, "close", .Close, if s.thread.is_some() { "Back to the crew thread" } else { "Close" }, quiet_icon(), .ClosePanel)
+        icon_button(mut v, "close", .Close, if s.thread.is_some() { "Back to the thread" } else { "Close" }, quiet_icon(), .ClosePanel)
     }
 }
 

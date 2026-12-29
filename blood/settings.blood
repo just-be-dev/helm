@@ -29,10 +29,10 @@ pub const GATEWAY: Group = Group {
     fields: ["cloudflareGatewayId", "cloudflareGatewayToken"]
 }
 
-pub const ROOT_BLURB: str = "Where your projects live. A captain created with a bare project name (\"shell\") gets <root>/shell, and Helm creates a missing project folder itself. Leave empty to use ~/Code when it exists."
-pub const MCP_BLURB: str = "Applies to every captain, crew thread and Admiral from their next run. A captain's own Tools settings can override this."
+pub const ROOT_BLURB: str = "Where your projects live. An agent created with a bare project name (\"shell\") gets <root>/shell, and Helm creates a missing project folder itself. Leave empty to use ~/Code when it exists."
+pub const MCP_BLURB: str = "Applies to every agent and thread, and to Orchestrator, from their next run. An agent's own Tools settings can override this."
 pub const CANDIDATES_TITLE: str = "Classifier candidates (router.classifiers, first ready one is used)"
-pub const TEST_BLURB: str = "Test asks Admiral for /helm-doctor --live: one real classifier call."
+pub const TEST_BLURB: str = "Test asks Orchestrator for /helm-doctor --live: one real classifier call."
 
 /// The group a field belongs to.
 pub fn group_of(field: str) -> Group { if field == GATEWAY.fields[0] || field == GATEWAY.fields[1] { GATEWAY } else { CLOUDFLARE } }
@@ -156,7 +156,7 @@ pub fn Settings.credentials_saved(mut s: Settings, reply: Result<(helm.protocol.
         .Ok(r) => {
             // The secrets were sent: drop them.
             for g in [CLOUDFLARE, GATEWAY] { if g.key == what { for field in g.fields { s.typed.insert(field.clone(), "") } } }
-            s.news.saved = if r.1 == 0 { "Nothing changed." } else { "Saved. Admiral uses it from the next message; no restart needed." }
+            s.news.saved = if r.1 == 0 { "Nothing changed." } else { "Saved. Orchestrator uses it from the next message; no restart needed." }
             s.apply(r.0)
         }
         .Err(f) => s.news.error = error_text(f)
@@ -171,7 +171,7 @@ pub fn Settings.save_root(mut s: Settings, connected: bool) -> Option<helm.reque
 pub fn Settings.root_saved(mut s: Settings, reply: Result<helm.protocol.SettingsGetResult, helm.request.Failure>) {
     s.saving = .None
     match reply {
-        .Ok(r) => { s.news.saved = "Saved. New captains use it from now on."; s.root = (r.projects_root ?? "").clone(); s.apply(r) }
+        .Ok(r) => { s.news.saved = "Saved. New agents use it from now on."; s.root = (r.projects_root ?? "").clone(); s.apply(r) }
         .Err(f) => s.news.error = error_text(f)
     }
 }
@@ -232,7 +232,7 @@ pub fn field_state(c: helm.protocol.CredentialStatus) -> str {
 /// The blurb of the classifier's credentials.
 pub fn Settings.credentials_blurb(s: Settings) -> str {
     let file = if s.result is .Some(r) && !r.auth_file.is_empty() { r.auth_file.clone() } else { "Pi's auth.json" }
-    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in $file (mode 0600), where Admiral finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the profile Admiral and its router use."
+    "The router classifies messages you do not @address with a small classifier model. Keys entered here are stored in $file (mode 0600), where Orchestrator finds them, in a terminal too. They are never shown again; Settings only says whether each is set. A key stored here wins over the same environment variable. They belong to main, the profile Orchestrator and its router use."
 }
 
 /// The button that shows and hides the gateway's group.
@@ -282,7 +282,7 @@ pub fn load_mcp() -> helm.call.Change { mcp_call(helm.call.McpParams {}, "") }
 /// Sets one server "on", "off" or "inherit" for every agent.
 pub fn Settings.set_mcp(mut s: Settings, server: str, setting: str) -> helm.call.Change {
     s.news = helm.call.News {}
-    mcp_call(helm.call.mcp_change("", server, setting), "Saved. Captains, crew and Admiral get it from their next run.")
+    mcp_call(helm.call.mcp_change("", server, setting), "Saved. Agents, threads and Orchestrator get it from their next run.")
 }
 
 /// Drops every setting made here.

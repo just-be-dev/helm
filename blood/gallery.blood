@@ -133,6 +133,13 @@ fn controls(s: State, mut v: ui.View<Msg>) {
         helm.view.spinner(mut v, "spin", 14.0, helm.view.MUTED)
         helm.view.working(mut v, "work", 12.0)
     }
+    row(mut v, "stacked", "Quiet, parked") { mut v =>
+        for front in [helm.view.Front.None, .Busy, .Attention, .Error] {
+            v.row("$front", ui.Box { w: .Hug, gap: 14.0, pad: ui.Insets { right: 20.0, ..ui.Insets.zero() } }) { mut v =>
+                for (key, quiet, parked) in [("q", true, false), ("p", false, true), ("b", true, true)] { v.row(key, ui.Box { w: .Hug }) { mut v => helm.view.stacked(mut v, front, quiet, parked) } }
+            }
+        }
+    }
     row(mut v, "note", "Notices") { mut v =>
         helm.view.notice(mut v, "ok", helm.notice.Notice { text: "Sent to Board." }, 140.0, .Press("dismissed"))
         helm.view.notice(mut v, "bad", helm.notice.Notice { text: "helmd did not answer. Try again in a moment, or restart it.", level: .Error }, 260.0, .Press("dismissed"))

@@ -41,7 +41,7 @@ test "many or long options leave the recommended one, and the rest under Why?" {
 test "an answered item says what was answered, and parked ones leave the strip" {
     let a = board("{|id|:|n1|,|text|:|Merge it?|,|answer|:{|option|:|Merge|,|answeredAt|:|2026-11-24T17:00:00Z|}}")
     assert first(a).answered == .Some("✓ Merge · waiting for Board") && first(a).buttons.is_empty()
-    assert helm.tray.tray(a) is .Some(t) && t.title == "1 answered, waiting for the captain" && !t.open
+    assert helm.tray.tray(a) is .Some(t) && t.title == "1 answered, waiting for the agent" && !t.open
     assert helm.tray.tray(board("{|id|:|n1|,|text|:|?|,|parkedAt|:|2026-11-24T17:00:00Z|}")).is_none()
 }
 

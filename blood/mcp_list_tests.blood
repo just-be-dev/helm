@@ -15,11 +15,11 @@ test "sources are short words" {
     let s = server("x", false, "inherit")
     assert helm.mcp_list.source_word(s, .Agent) == "yours" && helm.mcp_list.differ(s) is .None
     s.changed_by = .Some("helm")
-    assert helm.mcp_list.source_word(s, .Agent) == "all captains"
+    assert helm.mcp_list.source_word(s, .Agent) == "all agents"
     s.agent = "off"
-    assert helm.mcp_list.source_word(s, .Agent) == "this captain" && helm.mcp_list.source_word(s, .AllAgents) == "all captains"
+    assert helm.mcp_list.source_word(s, .Agent) == "this agent" && helm.mcp_list.source_word(s, .AllAgents) == "all agents"
     s.overridden_by = ["Board"]
     s.exposure = .Some("direct")
-    assert helm.mcp_list.row_help(s, .AllAgents) == "stdio · defined in your ~/.pi/agent/mcp.json · off from all captains · exposure direct · overridden by Board"
-    assert helm.mcp_list.differ(s) == .Some(("1 captain differs", "Set differently by Board"))
+    assert helm.mcp_list.row_help(s, .AllAgents) == "stdio · defined in your ~/.pi/agent/mcp.json · off from all agents · exposure direct · overridden by Board"
+    assert helm.mcp_list.differ(s) == .Some(("1 agent differs", "Set differently by Board"))
 }

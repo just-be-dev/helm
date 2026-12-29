@@ -12,7 +12,7 @@ fn sample(at: str) -> helm.crash.CrashFile {
         commit: "f86a42c", app_version: "0.1.0", pid: 42, view: "Orchestrator (feed)", window: [1180.0, 760.0]
         trail: [
             helm.crash.Crumb { at: "2026-12-17T19:22:30.000Z", what: "view Orchestrator (feed)" }
-            helm.crash.Crumb { at: "2026-12-17T19:22:35.000Z", what: "press need-helm-d6fbff86-chip (button \"Open crew thread helm-76\")" }
+            helm.crash.Crumb { at: "2026-12-17T19:22:35.000Z", what: "press need-helm-d6fbff86-chip (button \"Open thread helm-76\")" }
             helm.crash.Crumb { at: "2026-12-17T19:22:35.100Z", what: "open thread helm-76" }
         ]
     }
@@ -145,7 +145,7 @@ test "the message says what crashed, where, and what was done before" {
         "App commit: `f86a42c` (version 0.1.0)"
         "View: Orchestrator (feed); window 1180×760 points"
         "helm_app::links::autolink_line\n             at ./src/links.rs:87:109"
-        "- 19:22:35 press need-helm-d6fbff86-chip (button \"Open crew thread helm-76\")"
+        "- 19:22:35 press need-helm-d6fbff86-chip (button \"Open thread helm-76\")"
         "- 19:22:35 open thread helm-76"
     ] { assert text.contains(want) }
     // App frames only.

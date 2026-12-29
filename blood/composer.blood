@@ -372,10 +372,10 @@ pub fn hint(a: helm.App) -> Hint {
     if address(a) is .Some(to) {
         return match to {
             .Match(name) => .Address { text: "→ $name", tone: .Accent, create: .None }
-            .Create(name) => .Address { text: "creates captain “$name”", tone: .Warning, create: .None }
+            .Create(name) => .Address { text: "creates agent “$name”", tone: .Warning, create: .None }
             .Archived(name) => .Address { text: "@$name is archived: /agent unarchive it first", tone: .Danger, create: .None }
             .Ambiguous { name, ids } => .Address { text: "matches ${std.text.join(ids, ", ")}: Helm will ask which", tone: .Warning, create: .Some(name.clone()) }
-            .Several(names) => .Address { text: "mentions ${std.text.join(names, ", ")}: Admiral decides", tone: .Warning, create: .None }
+            .Several(names) => .Address { text: "mentions ${std.text.join(names, ", ")}: Orchestrator decides", tone: .Warning, create: .None }
         }
     }
     if a.notice is .Some(n) { return .Notice(n.clone()) }

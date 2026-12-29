@@ -126,15 +126,15 @@ pub fn AgentSettings.renaming(s: AgentSettings) -> bool { s.typed_name() != (s.s
 /// Saves the name and alias (helmd checks they are free). An emptied alias field removes the alias.
 pub fn AgentSettings.rename(mut s: AgentSettings) -> Option<helm.call.Change> {
     let (name, alias) = s.typed_name()
-    if name.is_empty() { s.news.error = "A captain needs a name." }
+    if name.is_empty() { s.news.error = "An agent needs a name." }
     if name.is_empty() || !s.renaming() { return .None }
     s.news = helm.call.News {}
     let params: Vec<(str, std.json.Value)> = [("agentId", .Str(s.id.clone())), ("name", .Str(name)), ("alias", if alias.is_empty() { .Null } else { .Str(alias) })]
-    .Some(helm.call.Change { request: .new("agent.rename", params), saved: "Renamed. Its id, Drive and crew stay; the old name still reaches it." })
+    .Some(helm.call.Change { request: .new("agent.rename", params), saved: "Renamed. Its id, Drive and threads stay; the old name still reaches it." })
 }
 
 /// Under the alias.
-pub fn rename_note(id: str) -> str { "Renaming keeps the id ($id), its Drive, crew and branches. Its old name and alias still reach it." }
+pub fn rename_note(id: str) -> str { "Renaming keeps the id ($id), its Drive, threads and branches. Its old name and alias still reach it." }
 
 /// Whether the purpose field differs from what helmd has, so "Save purpose" shows.
 pub fn AgentSettings.purpose_changed(s: AgentSettings) -> bool { s.purpose.trim() != s.saved_purpose.trim() }
@@ -162,7 +162,7 @@ pub fn AgentSettings.load_mcp(s: AgentSettings) -> helm.call.Change { s.mcp_call
 /// Sets one server to "inherit", "on" or "off" for this agent.
 pub fn AgentSettings.set_mcp(mut s: AgentSettings, server: str, setting: str) -> helm.call.Change {
     s.news = helm.call.News {}
-    s.mcp_call(helm.call.mcp_change(s.id, server, setting), "Saved. Its crew get the servers from their next run.")
+    s.mcp_call(helm.call.mcp_change(s.id, server, setting), "Saved. Its threads get the servers from their next run.")
 }
 
 /// Clears the agent's own settings: every server inherits.

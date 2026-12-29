@@ -3,6 +3,9 @@
 namespace helm.view.rig
 
 pub struct Rig { pub app: Held, pub w: ui.Scene<helm.Msg>, sh: ui.FakeShell, none: helm.review.Review = helm.review.open("", .None, false), pub shot: Vec<u8> = [1] }
+/// The number of `press_with`'s presses.
+const PRESS: u64 = 1
+
 pub struct Held { pub a: helm.App }
 
 impl ui.App<helm.Msg> for Held {
@@ -63,12 +66,21 @@ pub fn Rig.right_click(mut r: Rig, x: f32, y: f32) { r.press_with(x, y, ui.engin
 /// A control-click as the Mac shell hands it on: a left press and release with control held.
 pub fn Rig.control_click(mut r: Rig, x: f32, y: f32) {
     r.press_with(x, y, ui.engine.InputMeta { mods: ui.Mods { ctrl: true }, time_ns: 1 })
-    r.send(.Up { x, y })
+    r.release(x, y)
 }
+
+/// A click with modifiers held.
+pub fn Rig.click_with(mut r: Rig, x: f32, y: f32, mods: ui.Mods) {
+    r.press_with(x, y, ui.engine.InputMeta { mods, time_ns: 1 })
+    r.release(x, y)
+}
+
+/// The release of `press_with`'s press: one with another number is not its own, and clicks nothing.
+fn Rig.release(mut r: Rig, x: f32, y: f32) { r.w.input_serial(mut r.app, .Up { x, y }, PRESS); r.draw() }
 
 /// A press with a button or modifiers, which `Input` has no word for.
 fn Rig.press_with(mut r: Rig, x: f32, y: f32, meta: ui.engine.InputMeta) {
-    let (drv, pump) = ui.engine.InputDriver.begin_input_with_meta(mut r.w, .Down { x, y }, 1, meta)
+    let (drv, pump) = ui.engine.InputDriver.begin_input_with_meta(mut r.w, .Down { x, y }, PRESS, meta)
     loop {
         match move pump {
             .Done => break

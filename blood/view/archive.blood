@@ -23,7 +23,7 @@ fn archived_list(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
 fn archive_button(s: helm.App, mut v: ui.View<helm.Msg>, id: str, w: f32) {
     part(mut v, "archive", "Archive", w, 6.0) { mut v =>
         paragraph(mut v, "blurb", helm.archive.BLURB, w, SMALL, FAINT)
-        v.row("row", ui.Box {}) { mut v => button(mut v, "ask", "Archive captain…", Button { kind: .Danger, disabled: !s.connected() }, .Archive(.Ask(id.clone()))) }
+        v.row("row", ui.Box {}) { mut v => button(mut v, "ask", "Archive agent…", Button { kind: .Danger, disabled: !s.connected() }, .Archive(.Ask(id.clone()))) }
     }
 }
 

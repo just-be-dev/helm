@@ -238,9 +238,9 @@ pub fn model_column(model: str) -> str {
 /// helmd from before the rename).
 pub fn role_name(role: str) -> str {
     match role {
-        "dispatch" | "bridge" => "admiral"
-        "agent" => "captain"
-        "thread" => "crew"
+        "dispatch" | "bridge" => "orchestrator"
+        "agent" => "agent"
+        "thread" => "thread"
         _ => role.clone()
     }
 }
@@ -249,8 +249,8 @@ pub fn role_name(role: str) -> str {
 pub fn role_blurb(role: str) -> str {
     match role {
         "dispatch" | "bridge" => "orchestration agent"
-        "agent" => "captains' own turns"
-        "thread" => "crew threads"
+        "agent" => "agents' own turns"
+        "thread" => "threads"
         "compaction" => "context summaries"
         "summary" => "recent-work summaries"
         "classifier" => "router classifier (no cost data)"
@@ -305,7 +305,7 @@ pub fn headline(r: helm.protocol.UsageSummaryResult, range: u64, offset: i64) ->
             Stat { name: "output", value: tokens(t.output_tokens), help: "Output tokens" }
             Stat { name: "cache read", value: tokens(t.cache_read_tokens), help: "Prompt tokens read from the cache (about a tenth of the input price)" }
             Stat { name: "cache write", value: tokens(t.cache_write_tokens), help: "Prompt tokens written to the cache" }
-            Stat { name: "of the prompt from cache", value: whole_percent(r.cache_read_share), help: "Cache reads / (input + cache reads + cache writes): caching is what keeps long crew threads cheap" }
+            Stat { name: "of the prompt from cache", value: whole_percent(r.cache_read_share), help: "Cache reads / (input + cache reads + cache writes): caching is what keeps long threads cheap" }
         ]
     }
 }
@@ -434,7 +434,7 @@ pub fn profile_shares(r: helm.protocol.UsageSummaryResult) -> Vec<Share> {
     if r.by_profile.len() < 2 && !r.by_profile.any({ p => p.profile_id != main }) { return [] }
     let out: Vec<Share> = []
     for p in r.by_profile {
-        let blurb = if p.profile_id == main { "Pi's own login; Admiral and router too" } else { p.profile_id.clone() }
+        let blurb = if p.profile_id == main { "Pi's own login; Orchestrator and router too" } else { p.profile_id.clone() }
         out.push(share("profile-${p.profile_id}", nth_hue(out.len()), p.name.clone() ?? p.profile_id.clone(), blurb, p.totals, r.total.cost_usd))
     }
     out
@@ -586,9 +586,9 @@ fn extra(h: helm.protocol.ExtraUsageHistory, offset: i64) -> Extra {
 
 /// A table's column: its id (what `Sort.column` names), its heading, and whether it holds numbers
 /// (right-aligned). "share" is the one that does not sort.
-pub const AGENT_COLUMNS: [(str, str, bool); 5] = [("agent", "Captain", false), ("calls", "Calls", true), ("cache", "Cached", true), ("share", "Share", true), ("cost", "Cost", true)]
+pub const AGENT_COLUMNS: [(str, str, bool); 5] = [("agent", "Agent", false), ("calls", "Calls", true), ("cache", "Cached", true), ("share", "Share", true), ("cost", "Cost", true)]
 pub const THREAD_COLUMNS: [(str, str, bool); 8] = [
-    ("thread", "Crew thread", false), ("kind", "Kind", false), ("state", "State", false), ("agent", "Captain", false)
+    ("thread", "Thread", false), ("kind", "Kind", false), ("state", "State", false), ("agent", "Agent", false)
     ("model", "Model", false), ("calls", "Calls", true), ("cache", "Cached", true), ("cost", "Cost", true)
 ]
 
@@ -621,7 +621,7 @@ pub fn thread_cell(t: helm.protocol.UsageByThread, column: str, agents: Vec<helm
 }
 
 /// "Top crew (25 of 312)", "Crew (4)".
-pub fn threads_title(shown: u64, all: u64) -> str { if all > shown { "Top crew ($shown of $all)" } else { "Crew ($shown)" } }
+pub fn threads_title(shown: u64, all: u64) -> str { if all > shown { "Top threads ($shown of $all)" } else { "Threads ($shown)" } }
 
 // ---------------------------------------------------------------- in the app
 

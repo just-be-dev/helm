@@ -21,7 +21,7 @@ namespace helm.sample
 }
 
 /// The scenes [open] knows, by the names the Rust app has for them (`--list-scenes`).
-pub const SCENES: [str; 281] = [
+pub const SCENES: [str; 283] = [
     "dispatch", "mention", "composer-markdown", "pick-agent", "pick-agent-done", "mention-ambiguous", "reply", "stream", "dispatch-thinking"
     "avatars-pixel", "avatars-letters", "characters", "characters-creator", "agent-settings-character", "agent-settings-character-phone"
     "settings-appearance", "agents-recent", "usage-pace", "usage-low", "usage-unused", "usage-unavailable", "usage-no-login", "usage-multi"
@@ -37,7 +37,7 @@ pub const SCENES: [str; 281] = [
     "agent-threads", "settings-threads", "agent-mcp", "agent-model-picker", "agent-profile-picker", "agent-thinking-picker", "agent-rename"
     "agent-archive", "settings-archived", "profiles-sub", "profiles-key", "profiles-expired", "thread-login-expired", "dispatch-login-expired"
     "profiles-empty", "profiles-waiting", "costs", "costs-extra", "feed-usage-notice", "costs-profile", "images", "split", "viewer", "thread"
-    "readme-hero", "admiral-busy", "admiral-parked", "sidebar-marks", "agent-parked", "agent-need-review", "thread-full", "thread-archived"
+    "readme-hero", "admiral-busy", "admiral-parked", "sidebar-marks", "sidebar-marks-working", "sidebar-marks-working-narrow", "agent-parked", "agent-need-review", "thread-full", "thread-archived"
     "thread-agent", "thread-image", "thread-table", "long", "long-modals", "long-agent", "long-recent", "long-profiles", "long-costs", "long-inspector"
     "artifact", "review", "review-callstack", "review-services", "review-refs", "review-gallery", "review-group", "review-diagram", "review-diagram-group"
     "review-mermaid-diff", "review-mermaid-diff-group", "review-find", "review-full", "review-docked", "review-range", "review-comment"

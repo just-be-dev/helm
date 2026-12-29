@@ -158,10 +158,10 @@ test "roles, models and profiles" {
     }"#)?
     let roles = helm.costs.role_shares(s)
     assert roles.len() == 3
-    assert roles[0].name == "admiral" && roles[0].blurb == "orchestration agent" && roles[0].percent == "75%"
-    assert roles[1].name == "captain" && roles[1].blurb == "captains' own turns" && roles[1].calls == "1 call"
+    assert roles[0].name == "orchestrator" && roles[0].blurb == "orchestration agent" && roles[0].percent == "75%"
+    assert roles[1].name == "agent" && roles[1].blurb == "agents' own turns" && roles[1].calls == "1 call"
     assert roles[2].cost == "—" && roles[2].hue is .None
-    assert helm.costs.role_name("thread") == "crew" && helm.costs.role_name("compaction") == "compaction"
+    assert helm.costs.role_name("thread") == "thread" && helm.costs.role_name("compaction") == "compaction"
     let models = helm.costs.model_shares(s)
     assert models[0].name == "claude-opus-5-6" && models[0].blurb == "anthropic · 75% cached"
     assert models[1].blurb == "cf · no cost data"
@@ -169,7 +169,7 @@ test "roles, models and profiles" {
     assert helm.costs.profile_shares(s).is_empty()
     s.by_profile.push(helm.protocol.UsageByProfile { profile_id: "warp", totals: helm.protocol.UsageTotals {} })
     let profiles = helm.costs.profile_shares(s)
-    assert profiles[0].blurb == "Pi's own login; Admiral and router too" && profiles[1].name == "warp"
+    assert profiles[0].blurb == "Pi's own login; Orchestrator and router too" && profiles[1].name == "warp"
 }
 
 test "the limits card, with a passed reset and one profile picked" {
@@ -245,11 +245,11 @@ fn cells(s: helm.protocol.UsageSummaryResult, row: u64) -> Vec<str> {
 test "tables" {
     let s = summary()?
     assert cells(s, 1) == ["Alpha", "thread", "needs input", "Amy", "eta", "7", "0%", "$$0.50"]
-    assert cells(s, 2) == ["b-agent", "captain", "", "Amy", "", "1", "95%", "$$2.00"]
+    assert cells(s, 2) == ["b-agent", "agent", "", "Amy", "", "1", "95%", "$$2.00"]
     assert helm.costs.thread_cell(s.by_thread[0], "state", []) == "archived"
     s.by_agent[0].archived = true
     assert [helm.costs.agent_cell(s.by_agent[0], c.0, s.total.cost_usd) for c in helm.costs.AGENT_COLUMNS] == ["Zed (archived)", "1", "0%", "22%", "$$1.00"]
-    assert helm.costs.threads_title(25, 312) == "Top crew (25 of 312)" && helm.costs.threads_title(4, 4) == "Crew (4)"
+    assert helm.costs.threads_title(25, 312) == "Top threads (25 of 312)" && helm.costs.threads_title(4, 4) == "Threads (4)"
 }
 
 test "the profile dropdown keeps a deleted pick" {

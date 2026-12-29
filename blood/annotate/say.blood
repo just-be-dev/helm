@@ -59,7 +59,7 @@ pub fn drafts(n: helm.annotate.Notes, decisions: u64) -> Option<(str, str)> {
     .Some((helm.text.count(count, "draft"), if n.sending { "Sending…" } else { "Send ${with_decisions(cs, decisions)}" }))
 }
 
-pub const SEND_HELP: str = "Send the comments and decisions to the crew thread that published this, as one message"
+pub const SEND_HELP: str = "Send the comments and decisions to the thread that published this, as one message"
 
 // ---------------------------------------------------------------- the composer
 
@@ -202,7 +202,7 @@ pub fn turns(n: helm.annotate.Notes, c: helm.protocol.ArtifactComment, offset: i
 /// While the user spoke last.
 pub fn waiting(c: helm.protocol.ArtifactComment, name: (str, str) -> str) -> Option<str> {
     if !helm.annotate.waiting(c) { return .None }
-    .Some("Waiting for ${if c.sent_to is .Some(t) { name(t.agent_id, t.thread_id) } else { "the crew thread" }}…")
+    .Some("Waiting for ${if c.sent_to is .Some(t) { name(t.agent_id, t.thread_id) } else { "the thread" }}…")
 }
 
 pub const FOLLOW_UP_HELP: str = "Ask more about this; the answer comes here"

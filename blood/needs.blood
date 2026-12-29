@@ -177,7 +177,7 @@ pub fn status_line(state: ItemState, answer: Option<helm.protocol.NeedsYouAnswer
 pub fn card_title(state: ItemState, agent: str) -> str {
     match state {
         .Open => "$agent needs you"
-        .Answered => "$agent: answered, waiting for the captain"
+        .Answered => "$agent: answered, waiting for the agent"
         .Resolved => "$agent: resolved"
         .Dropped => "$agent: no longer needed"
         .Closed => "$agent: closed"

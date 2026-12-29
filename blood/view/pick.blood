@@ -10,12 +10,12 @@ namespace helm.view.pick
 
 /// Keys that name a part of Helm, with what the user sees there; "" when the key says it.
 const KEYS: [(str, str); 184] = [
-    ("sidebar", "sidebar"), ("admiral", "sidebar: Admiral row"), ("agents", "sidebar: agent list"), ("ribbon", "sidebar: connection ribbon"), ("usage", "sidebar: usage meter"), ("lights", "sidebar"), ("sidebar-edge", "the edge of the sidebar")
+    ("sidebar", "sidebar"), ("admiral", "sidebar: Orchestrator row"), ("agents", "sidebar: agent list"), ("ribbon", "sidebar: connection ribbon"), ("usage", "sidebar: usage meter"), ("lights", "sidebar"), ("sidebar-edge", "the edge of the sidebar")
     ("main", "main pane"), ("bar", "toolbar"), ("annotate", ""), ("view", ""), ("stop", ""), ("toggle", ""), ("panel-edge", "the edge of the side panel")
     ("items", "Orchestrator feed"), ("since", "Orchestrator feed: since you left"), ("day", "Orchestrator feed: day"), ("picks", ""), ("writing", "Orchestrator feed: reply being written")
-    ("transcript", "Orchestrator transcript"), ("pinned", "pinned over the composer"), ("activity", "activity"), ("new-activity", "activity"), ("needs", "needs-you strip"), ("quiet", "quiet crew"), ("running", "running commands"), ("dock", "running commands")
+    ("transcript", "Orchestrator transcript"), ("pinned", "pinned over the composer"), ("activity", "activity"), ("new-activity", "activity"), ("needs", "needs-you strip"), ("quiet", "quiet threads"), ("running", "running commands"), ("dock", "running commands")
     ("composer", "composer"), ("images", ""), ("files", ""), ("send", ""), ("reply", ""), ("replying", ""), ("candidates", "completions"), ("draft", "message field")
-    ("own", "agent pane: captain thread"), ("headline", "agent pane: headline"), ("progress", "agent pane: in progress"), ("doing", "agent pane: in progress"), ("done", "agent pane: done"), ("tasks", "agent pane: tasks"), ("crew", "agent pane: crew"), ("threads", "agent pane: crew")
+    ("own", "agent pane: own thread"), ("headline", "agent pane: headline"), ("progress", "agent pane: in progress"), ("doing", "agent pane: in progress"), ("done", "agent pane: done"), ("tasks", "agent pane: tasks"), ("crew", "agent pane: threads"), ("threads", "agent pane: threads")
     ("recent", "agent pane: recent work"), ("outputs", "agent pane: outputs"), ("artifacts", "agent pane: artifacts"), ("commands", "agent pane: commands"), ("purpose", "agent pane: purpose"), ("deployments", "agent pane: deployments"), ("pulls", "pull requests"), ("facts", "agent pane: facts"), ("alias", ""), ("settings", "")
     ("thread", "thread"), ("log", "thread transcript"), ("say", "thread: message field"), ("steps", ""), ("call", "thread: tool call"), ("question", ""), ("answer", ""), ("answers", ""), ("options", "")
     ("reader", "artifact panel"), ("margin", "comments beside the document"), ("margin-top", ""), ("comments", "comments"), ("comment", "comment"), ("comment-new", "comment being written"), ("comment-note", ""), ("comment-group", "comment"), ("decision-count", ""), ("rail", "review: sections"), ("graph", ""), ("diff", "diff"), ("overview", "")

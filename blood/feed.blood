@@ -856,7 +856,7 @@ fn part(id: str, text: str, whole: bool) -> Part {
 fn talk_state(t: Talk) -> (str, helm.Tone) {
     if t.acked { return ("acknowledged", .Faint) }
     if t.failed() { return ("needs a look", .Warning) }
-    if t.pending().is_some() { return ("waiting on crew", .Faint) }
+    if t.pending().is_some() { return ("waiting on threads", .Faint) }
     if t.stopped() && t.replies.all({ r => r.said.stopped }) { return ("stopped", .Faint) }
     if t.replies.any({ r => r.answers() }) { return ("answered", .Accent) }
     if !t.replies.is_empty() { return ("replied", .Accent) }
@@ -873,7 +873,7 @@ fn route(t: Talk, r: helm.protocol.RoutedDetails) -> str {
 pub fn reply_note(d: helm.protocol.ReplyDetails) -> Option<Note> {
     if d.stopped { return .Some(Note { text: if d.error is .Some(e) { "Stopped: $e" } else { "Stopped by you" }, tone: .Faint }) }
     let error = d.error.clone()?
-    .Some(Note { text: "Incomplete: the captain's run failed ($error).", tone: .Warning, fix: helm.login_fix.is_login_error(error) })
+    .Some(Note { text: "Incomplete: the agent's run failed ($error).", tone: .Warning, fix: helm.login_fix.is_login_error(error) })
 }
 
 /// "Waiting on board-1 for the answer · 12m".
@@ -950,7 +950,7 @@ pub fn needs_line(a: helm.App, n: NeedsItem) -> OneLine {
     let command = command_now(a.live(), d, first.id)
     let outcome: Option<helm.command.Outcome> = if command is .Some(c) { helm.command.outcome(c, a.now) } else { .None }
     let status = if outcome is .Some(o) { o.text.clone() } else if command.is_some() || card.state == .Open { "pinned below" } else if card.state == .Answered {
-        "answered, waiting for the captain"
+        "answered, waiting for the agent"
     } else if first.status is .Some(s) { s.text() } else { helm.needs.card_title(card.state, d.agent_name) }
     let (mark, tone): (str, helm.Tone) = match command {
         .Some(c) => match helm.command.phase(c) {
@@ -987,12 +987,12 @@ pub fn handoff_file(time: str, d: helm.protocol.HandoffDetails) -> helm.protocol
 /// Failed threads or notes: the one there is, or "3 crew updates: board-4 failed · …".
 pub fn lines_line(l: Lines, offset: i64) -> OneLine {
     let time = helm.time.clock(l.lines[l.lines.len() - 1].time, offset)
-    let who = if l.thread { "Crew" } else { "Helm" }
+    let who = if l.thread { "Threads" } else { "Helm" }
     if l.lines.len() == 1 { return OneLine { who, time, ..one_of(l.lines[0], offset) } }
     let recent: Vec<str> = []
     for i in 0..std.num.min(l.lines.len(), 3) { recent.push(helm.text.one_line(helm.plain(l.lines[l.lines.len() - 1 - i].text), 60)) }
     let failed = l.lines.any { x => x.lifecycle == .Some("failed") || x.level == "error" }
-    let what = "${l.lines.len()} ${if l.thread { "crew updates" } else { "notes" }}: ${std.text.join(recent, " · ")}"
+    let what = "${l.lines.len()} ${if l.thread { "thread updates" } else { "notes" }}: ${std.text.join(recent, " · ")}"
     let (mark, tone): (str, helm.Tone) = if failed { ("!", .Warning) } else { ("≡", .Faint) }
     OneLine { mark, tone, who, what, time }
 }

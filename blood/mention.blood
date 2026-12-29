@@ -213,13 +213,13 @@ pub fn rows(query: str, agents: Vec<MentionAgent>) -> Vec<MentionRow> {
         }
     } else if archived.is_empty() {
         out.push(MentionRow {
-            kind: .Create(name.clone()), handle: query.clone(), label: "Create captain “$name”"
-            description: "no captain matches @$query: sending creates one"
+            kind: .Create(name.clone()), handle: query.clone(), label: "Create agent “$name”"
+            description: "no agent matches @$query: sending creates one"
         })
     } else {
         out.push(MentionRow {
             handle: query.clone(), label: "@$query (archived)"
-            description: "archived captain ${std.text.join(archived, ", ")}: /agent unarchive ${archived[0]} first"
+            description: "archived agent ${std.text.join(archived, ", ")}: /agent unarchive ${archived[0]} first"
             kind: .Archived(archived)
         })
     }

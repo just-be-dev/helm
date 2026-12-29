@@ -27,12 +27,12 @@ test "quoting and home" {
     for (path, want) in paths { assert helm.run.tilde(path, "/u/me") == want }
 }
 
-fn setting() -> helm.run.Setting { helm.run.Setting { dir: "/p/it's here", shown: "~/it's here", scratch: "/t/s", r#from: "Ops's crew thread" } }
+fn setting() -> helm.run.Setting { helm.run.Setting { dir: "/p/it's here", shown: "~/it's here", scratch: "/t/s", r#from: "Ops's thread" } }
 
 test "a wrapper never inlines the command and quotes what it names" {
     let w = helm.run.wrapper_script(setting(), "bash")
     assert w.starts_with("#!/bin/sh\n") && w.ends_with("exec \"$${SHELL:-/bin/zsh}\" -l\n")
-    assert w.contains("cd '/p/it'\\''s here' || exit 1") && w.contains("'Helm: a command from Ops'\\''s crew thread, to run in ~/it'\\''s here:'")
+    assert w.contains("cd '/p/it'\\''s here' || exit 1") && w.contains("'Helm: a command from Ops'\\''s thread, to run in ~/it'\\''s here:'")
     // It runs only after Return.
     assert (w.find("read -r _ || exit 1") ?? 9999) < (w.find("bash '/t/s/command.sh'") ?? 0)
     let a = helm.run.accepted_wrapper_script(setting(), "bash", helm.run.Report { result: "/r/it's", share_output: true })

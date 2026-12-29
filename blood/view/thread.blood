@@ -60,10 +60,10 @@ fn thread_bar(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.protocol.Thread, fu
     if t.state == "paused" {
         badge(mut v, "paused", "paused", .Subtle)
         v.describe(0, if t.pause is .Some(p) && p.reason == "restart" { "Paused for a helmd restart" } else { "You paused it" })
-        icon_button(mut v, "resume", .Play, "Resume crew thread", Button { help: "Resume", ..quiet.clone() }, .Thread { act: .Resume, id: id.clone() })
+        icon_button(mut v, "resume", .Play, "Resume thread", Button { help: "Resume", ..quiet.clone() }, .Thread { act: .Resume, id: id.clone() })
     } else if t.state is "running" | "idle" && t.held_by.is_none() {
         let pausing = t.pause.is_some()
-        icon_button(mut v, "pause", .Pause, if pausing { "Pausing crew thread…" } else { "Pause crew thread" }, Button { help: if pausing { "Pausing…" } else { "Pause" }, disabled: pausing, ..quiet.clone() }, .Thread { act: .Pause, id: id.clone() })
+        icon_button(mut v, "pause", .Pause, if pausing { "Pausing thread…" } else { "Pause thread" }, Button { help: if pausing { "Pausing…" } else { "Pause" }, disabled: pausing, ..quiet.clone() }, .Thread { act: .Pause, id: id.clone() })
     }
     if t.state == "running" { icon_button(mut v, "stop", .Stop, "Stop this thread's run", quiet.clone(), .Thread { act: .Stop, id: id.clone() }) }
     if t.state == "interrupted" && t.waiting_for_network.is_some() {
@@ -73,7 +73,7 @@ fn thread_bar(s: helm.App, mut v: ui.View<helm.Msg>, t: helm.protocol.Thread, fu
     if archived { button(mut v, "unarchive", "Unarchive", Button { kind: .Outline, help: "Bring this thread back so you can message it", help_side: .BelowEnd }, .Compose(.Unarchive)) }
     if review { button(mut v, "review", "Review", Button { kind: .Outline, help: "Review its changes with a guide", help_side: .BelowEnd }, .OpenReview { thread: id, item: .None }) }
     icon_button(mut v, "expand", if full { .Collapse } else { .Expand }, if full { "Back to the side panel (⇧⌘F)" } else { "Expand (⇧⌘F)" }, quiet.clone(), .Expand)
-    icon_button(mut v, "close", .Close, "Close crew thread", quiet.clone(), .ClosePanel)
+    icon_button(mut v, "close", .Close, "Close thread", quiet.clone(), .ClosePanel)
 }
 
 /// Its state, model and cost, the progress it reported, where it works, and its files.

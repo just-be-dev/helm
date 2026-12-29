@@ -39,7 +39,7 @@ fn profile_card(s: helm.App, mut v: ui.View<helm.Msg>, c: helm.protocol.ProfileI
         }
         part(mut v, "credentials", "Credentials", w, 6.0) { mut v => profile_credentials(s, mut v, c, busy, w) }
         machines(s, mut v, c, busy, w)
-        part(mut v, "agents", "Captains", w, 6.0) { mut v => profile_agents(s, mut v, c, busy, w) }
+        part(mut v, "agents", "Agents", w, 6.0) { mut v => profile_agents(s, mut v, c, busy, w) }
     }
 }
 

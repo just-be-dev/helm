@@ -5,7 +5,7 @@
 namespace helm.sample_markup
 
 const QUESTION: str = "What does “addressed” mean here?"
-const ANSWER: str = "Your last Admiral message went to **Docs** because you named it (`@d` or `/to docs`), not by routing; a routed message says *routed* instead.\n\nThe sidebar draws it from Admiral's last route."
+const ANSWER: str = "Your last Orchestrator message went to **Docs** because you named it (`@d` or `/to docs`), not by routing; a routed message says *routed* instead.\n\nThe sidebar draws it from Orchestrator's last route."
 
 fn target(kind: str, area: str, rect: Vec<f64>) -> helm.markup.draft.Target { helm.markup.draft.Target { kind: kind.clone(), area: area.clone(), rect: rect.clone() } }
 

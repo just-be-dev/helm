@@ -45,12 +45,12 @@ fn go_to(s: helm.App, mut v: ui.View<helm.Msg>, view: helm.View) -> helm.Msg { i
 
 fn admiral(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
     let waits = helm.needs.open_count(s.digests)
-    side_row(mut v, "admiral", 44.0, 8.0, s.view == .Dispatch, "Admiral", go_to(s, mut v, .Dispatch)) { mut v =>
+    side_row(mut v, "admiral", 44.0, 8.0, s.view == .Dispatch, "Orchestrator", go_to(s, mut v, .Dispatch)) { mut v =>
         let on = s.view == .Dispatch
         v.col("lead", ui.Box { w: .Fixed(16.0), h: .Fixed(32.0) }) { mut v => glyph(mut v, "chat", .Chat, 16.0, if on { TEXT } else { MUTED }) }
         let label = "⚑ $waits"
         let front: Front = if s.session.host.busy { .Busy } else if waits > 0 || !s.session.host.dialogs.is_empty() { .Attention } else { .None }
-        two_lines(mut v, "Admiral", s.session.line(), on, w - 38.0 - (if waits > 0 { count_width(mut v, label) + 6.0 } else { 0.0 }) - (if front == .None { 0.0 } else { STATUS + 6.0 }))
+        two_lines(mut v, "Orchestrator", s.session.line(), on, w - 38.0 - (if waits > 0 { count_width(mut v, label) + 6.0 } else { 0.0 }) - (if front == .None { 0.0 } else { status_width(front, 0) + 6.0 }))
         if waits > 0 { count(mut v, "badge", label) }
         status(mut v, front, false, 0, .None)
     }
@@ -73,43 +73,71 @@ fn two_lines(mut v: ui.View<helm.Msg>, name: str, sub: str, on: bool, w: f32) {
 }
 
 /// What needs the user most, at a row's end.
-@derive(Copy, Eq) enum Front { None, Attention, Busy, Error }
+@derive(Copy, Eq, Show) pub enum Front { None, Attention, Busy, Error }
 
+/// The slot of a mark alone; `status_width` is the slot's width with marks behind it.
 const STATUS: f32 = 20.0
+/// Each mark behind shows this much; the last one is a whole coin.
+const COIN: f32 = 8.0
+const COIN_STEP: f32 = 6.0
+const WORKING: f32 = 12.0
+/// Between the marks and the working animation, which are never stacked: one drawn over the other is a smudge.
+const WORKING_GAP: f32 = 3.0
+
+/// `n` coins, each over part of the one before.
+fn coins(n: u64) -> f32 { if n == 0 { 0.0 } else { COIN + COIN_STEP * (n - 1).to_f32() } }
+
+/// What stands right of the mark in its slot, so that it stands in one line with the marks of the rows above and below.
+fn after_mark(front: Front) -> f32 { (STATUS - (if front == .Busy { WORKING } else { COIN })) / 2.0 }
+
+/// How wide the slot at a row's end is: the marks behind make it grow to the left.
+fn status_width(front: Front, behind: u64) -> f32 {
+    if front == .None && behind == 0 { return 0.0 }
+    let marks = if front == .Busy { coins(behind) + (if behind > 0 { WORKING_GAP } else { 0.0 }) + WORKING } else { coins(behind + (if front == .None { 0 } else { 1 })) }
+    std.num.max(STATUS, marks + after_mark(front))
+}
+
+fn marks_behind(quiet: bool, parked: bool) -> u64 { (if quiet { 1 } else { 0 }) + (if parked { 1 } else { 0 }) }
 
 /// A dot of 8 points at `x`.
-fn coin(mut c: ui.canvas.Ctx, x: f32, tint: ui.Color) { c.line(ui.canvas.Pt.new(x, 6.0), ui.canvas.Pt.new(x + 0.01, 6.0), ui.canvas.StrokeStyle { width: 8.0, ink: tint, caps: ui.CAP_ROUND }) }
+fn coin(mut c: ui.canvas.Ctx, x: f32, tint: ui.Color) { c.line(ui.canvas.Pt.new(x, 6.0), ui.canvas.Pt.new(x + 0.01, 6.0), ui.canvas.StrokeStyle { width: COIN, ink: tint, caps: ui.CAP_ROUND }) }
 
 /// An agent's menu on a right click of what was just closed: its row, and what has a click of its own in it.
 fn agent_menu(mut v: ui.View<helm.Msg>, id: str) { right_click(mut v, |at| .Window(.Menu { menu: .Agent(id.clone()), msg: .Open(at) })) }
 
-/// The mark at a row's end; quiet and parked are muted dots behind it, like stacked coins. `row`: what a click on them does,
-/// and whose row it is.
+/// The marks behind, and what they stand behind or beside.
+pub fn stacked<M>(mut v: ui.View<M>, front: Front, quiet: bool, parked: bool) {
+    v.row("in", ui.Box { w: .Hug, h: .Fixed(12.0), gap: WORKING_GAP, align: .Center }) { mut v =>
+        let wide = coins(marks_behind(quiet, parked) + (if front is .Attention | .Error { 1 } else { 0 }))
+        let (grey, ring, over, ground) = (ink(v, MUTED), ink(v, BODY), if front == .Attention { ink(v, WARN) } else { ink(v, ACCENT) }, ink(v, WINDOW))
+        v.canvas_static("dots", ui.Size { w: wide, h: 12.0 }) { mut c =>
+            let x: f32 = COIN / 2.0
+            if quiet { coin(mut c, x, grey); x += COIN_STEP }
+            if parked {
+                coin(mut c, x, ground)
+                c.arc(ui.canvas.Pt.new(x, 6.0), 3.25, 0.0, motion.TAU, ui.canvas.StrokeStyle { width: 1.5, ink: ring })
+                x += COIN_STEP
+            }
+            if front is .Attention | .Error { coin(mut c, x, over) }
+        }
+        if front == .Busy { working(mut v, "busy", WORKING) }
+    }
+}
+
+/// The mark at a row's end; quiet and parked are muted dots behind it, like stacked coins, and beside the working animation.
+/// `row`: what a click on them does, and whose row it is.
 fn status(mut v: ui.View<helm.Msg>, front: Front, quiet: bool, parked: u64, row: Option<(helm.Msg, str)>) {
-    let behind: u64 = (if quiet { 1 } else { 0 }) + (if parked > 0 { 1 } else { 0 })
+    let behind = marks_behind(quiet, parked > 0)
     if front == .None && behind == 0 { return }
-    v.row("status", ui.Box { w: .Fixed(STATUS), h: .Fixed(STATUS), align: .Center, justify: .Center }) { mut v =>
+    let pad = ui.Insets { left: 0.0, right: if behind == 0 { 0.0 } else { after_mark(front) }, top: 0.0, bottom: 0.0 }
+    v.row("status", ui.Box { w: .Fixed(status_width(front, behind)), h: .Fixed(STATUS), align: .Center, justify: if behind == 0 { .Center } else { .End }, pad }) { mut v =>
         if behind == 0 {
-            match front { .Busy => working(mut v, "busy", 12.0), .Attention => dot(mut v, "attention", WARN), _ => dot(mut v, "error", ACCENT) }
+            match front { .Busy => working(mut v, "busy", WORKING), .Attention => dot(mut v, "attention", WARN), _ => dot(mut v, "error", ACCENT) }
             return
         }
         let words = [if quiet { "Quiet: open work, no activity for a while" } else { "" }, if parked > 0 { "$parked parked" } else { "" }]
         tip(mut v, "behind", std.text.join([w.clone() for w in words if !w.is_empty()], "\n"), .BelowEnd, if row is .Some(r) { .Some(r.0.clone()) } else { .None }) { mut v =>
-            v.row("in", ui.Box { w: .Hug, h: .Fixed(12.0), align: .Center }) { mut v =>
-                let wide = 6.0 * behind.to_f32() + (if front == .None { 2.0 } else if front == .Busy { 0.0 } else { 8.0 })
-                let (grey, ring, over, ground) = (ink(v, MUTED), ink(v, BODY), if front == .Attention { ink(v, WARN) } else { ink(v, ACCENT) }, ink(v, WINDOW))
-                v.canvas_static("dots", ui.Size { w: wide, h: 12.0 }) { mut c =>
-                    let x: f32 = 4.0
-                    if quiet { coin(mut c, x, grey); x += 6.0 }
-                    if parked > 0 {
-                        coin(mut c, x, ground)
-                        c.arc(ui.canvas.Pt.new(x, 6.0), 3.25, 0.0, motion.TAU, ui.canvas.StrokeStyle { width: 1.5, ink: ring })
-                        x += 6.0
-                    }
-                    if front is .Attention | .Error { coin(mut c, x, over) }
-                }
-                if front == .Busy { working(mut v, "busy", 12.0) }
-            }
+            stacked(mut v, front, quiet, parked > 0)
         }
         if row is .Some(r) { agent_menu(mut v, r.1) }
     }
@@ -126,7 +154,7 @@ fn agent_row(s: helm.App, mut v: ui.View<helm.Msg>, a: helm.protocol.AgentDigest
     let front: Front = if open > 0 { .Attention } else if state == .Starting || (a.running > 0 && !(state is .On(_))) { .Busy } else if a.agent_thread_state == "error" { .Error } else { .None }
     // What stands at the row's end, each with the gap before it.
     let end: f32 = (if holder.is_some() { 18.0 } else { 0.0 }) + (if live { 18.0 } else { 0.0 }) + (if pulls is .Some(p) { text_width(mut v, "${p.count}", SMALL) + 31.0 } else { 0.0 })
-        + (if open > 0 { count_width(mut v, "$open") + 6.0 } else { 0.0 }) + (if front != .None || quiet || parked > 0 { STATUS + 6.0 } else { 0.0 })
+        + (if open > 0 { count_width(mut v, "$open") + 6.0 } else { 0.0 }) + (if front != .None || quiet || parked > 0 { status_width(front, marks_behind(quiet, parked > 0)) + 6.0 } else { 0.0 })
     let go = go_to(s, mut v, .Agent(a.agent_id.clone()))
     side_row(mut v, a.agent_id, 46.0, 4.0, s.view == .Agent(a.agent_id.clone()), a.name, go.clone()) { mut v =>
         // Its middle is the name's, and 4 points of it stand in the row's padding.
@@ -187,7 +215,7 @@ fn foot_of_sidebar(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
             }
         }
         if s.status is .Some(st) && !st.daemon.resuming.is_empty() {
-            tip(mut v, "resuming", "The restart paused these crew at a step boundary; they continue where they stopped", .Above, .None) { mut v => line(mut v, "t", "Restarting helmd: resuming ${st.daemon.resuming.len()} crew", w, SMALL, MUTED) }
+            tip(mut v, "resuming", "The restart paused these threads at a step boundary; they continue where they stopped", .Above, .None) { mut v => line(mut v, "t", "Restarting helmd: resuming ${st.daemon.resuming.len()} threads", w, SMALL, MUTED) }
         }
         if s.refresh.footer_note(s.connected(), s.composer.sending) is .Some((note, bad)) { small(mut v, "refresh", note, if bad { DANGER } else { BODY }) }
         if s.status.is_some() { usage_glance(s, mut v, w) }

@@ -126,7 +126,7 @@ test "the card says where, who and when, and shows the tail only without a scree
     assert card.facts == "in ~/code · from Ops · 5m ago" && card.tail == .Some("done") && !card.open && card.interpreter == "zsh"
     s.runs.insert(key(), helm.command.InlineRun {})
     assert s.card(key(), c, "Ops", "/u", NOW).tail.is_none()
-    let threads = [("ops-agent", "ops-agent", "Ops"), ("", "", "Ops"), ("ops-3", "ops-3", "Ops (ops-3)"), ("ops-3", "Deploy", "Ops's crew thread Deploy")]
+    let threads = [("ops-agent", "ops-agent", "Ops"), ("", "", "Ops"), ("ops-3", "ops-3", "Ops (ops-3)"), ("ops-3", "Deploy", "Ops's thread Deploy")]
     for (id, name, want) in threads { assert helm.command.proposer("ops", "Ops", helm.protocol.CommandProposal { proposed_by: id.clone() }, name) == want }
 }
 

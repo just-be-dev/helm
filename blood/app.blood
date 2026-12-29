@@ -576,7 +576,7 @@ fn replied(mut a: App, move tag: Tag, reply: Reply) {
         .Drive(id) => match reply.read<helm.protocol.AgentGetResult>() {
             .Ok(got) => {
                 a.agents.insert(id.clone(), got.clone())
-                if helm.window.drive(a, id) is .Some(path) { a.effect(.Reveal(path)) } else { a.warn("helmd did not say where that captain's Drive is.") }
+                if helm.window.drive(a, id) is .Some(path) { a.effect(.Reveal(path)) } else { a.warn("helmd did not say where that agent's Drive is.") }
             }
             .Err(e) => a.warn("Could not find the Drive: ${e.message}")
         }
@@ -689,7 +689,7 @@ pub fn error_text(f: helm.request.Failure) -> str {
 
 /// A helmd from before the Orchestrator host has no `dispatch.*` methods. The status ribbon shows it as "helmd older
 /// than the app"; the composer does not.
-pub const HELMD_OLDER: str = "this helmd is older than the app and cannot host Admiral: restart it from a checkout that has the Admiral host (helm daemon stop, then helm daemon start)"
+pub const HELMD_OLDER: str = "this helmd is older than the app and cannot host Orchestrator: restart it from a checkout that has the Orchestrator host (helm daemon stop, then helm daemon start)"
 
 pub fn App.digest(a: App, agent_id: str) -> Option<helm.protocol.AgentDigest> { a.digests.find { d => d.agent_id == agent_id } }
 

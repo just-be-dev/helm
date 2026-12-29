@@ -1,0 +1,83 @@
+/// Where the marks at the end of the sidebar's rows stand.
+namespace helm.view.sidebar_tests
+
+/// One status mark, on its own.
+struct Alone { front: helm.view.Front, quiet: bool, parked: bool }
+
+impl ui.App<helm.Msg> for Alone {
+    fn draw(s: Alone, mut v: ui.View<helm.Msg>) { v.row("row", ui.Box { h: .Fixed(46.0) }) { mut v => helm.view.status(mut v, s.front, s.quiet, if s.parked { 1 } else { 0 }, .None) } }
+    fn on(mut _s: Alone, _msg: helm.Msg, mut _cmds: ui.Cmds<helm.Msg>) {}
+}
+
+/// The node called `key` under `top`, itself included.
+fn under<M>(w: ui.Scene<M>, top: ui.Rect, key: str) -> ui.Rect {
+    let d = w.slab.v.decl
+    for i in 0..d.len() {
+        let p = d.parent[i].to_u64()
+        if p < i && d.id[i] == d.id[p].child(key) && w.rect_of(d.id[i]) is .Some(at) && at.y >= top.y && at.bottom() <= top.bottom() && at.x >= top.x { return at }
+    }
+    ui.Rect.zero()
+}
+
+/// How far a mark's middle is from the right of its slot.
+fn from_right(front: helm.view.Front, quiet: bool, parked: bool) -> f32 needs { std.test.Asserts } {
+    let app = Alone { front, quiet, parked }
+    let w = ui.Scene.open<helm.Msg>(256, 300.0, 100.0)
+    let sh = ui.FakeShell {}
+    for _i in 0..3 { let _ = w.step(app, mut sh, ui.OutlineText {}) }
+    let of = "$front, quiet $quiet, parked $parked"
+    let slot = w.rect_of(helm.view.drawn_as(w, "status") ?? ui.Id.none()) ?? ui.Rect.zero()
+    let busy = under(w, slot, "busy")
+    if !quiet && !parked { return slot.right() - (if front == .Busy { busy.x + busy.w / 2.0 } else { let d = under(w, slot, if front == .Error { "error" } else { "attention" }); d.x + d.w / 2.0 }) }
+    let dots = under(w, slot, "dots")
+    let n: f32 = (if quiet { 1.0 } else { 0.0 }) + (if parked { 1.0 } else { 0.0 }) + (if front is .Attention | .Error { 1.0 } else { 0.0 })
+    std.test.assert_eq("$of: each mark has 6 points and the last its whole 8", dots.w, 8.0 + 6.0 * (n - 1.0))
+    std.test.assert_eq("$of: inside the slot", dots.x >= slot.x && dots.right() <= slot.right(), true)
+    if front != .Busy { return slot.right() - (dots.right() - 4.0) }
+    std.test.assert_eq("$of: nothing under the animation", busy.x - dots.right() >= 3.0 && busy.w == 12.0 && busy.right() <= slot.right(), true)
+    slot.right() - (busy.x + busy.w / 2.0)
+}
+
+test "marks behind never reach under the working animation, and the mark in front stays where it is without them" {
+    for front in [helm.view.Front.None, .Busy, .Attention, .Error] {
+        for (quiet, parked) in [(false, false), (true, false), (false, true), (true, true)] {
+            if front == .None && !quiet && !parked { continue }
+            std.test.assert_eq("$front, quiet $quiet, parked $parked: its middle", from_right(front, quiet, parked), 10.0)
+        }
+    }
+}
+
+test "nothing in a row stands on something else, at either width" {
+    provide { std.sys.Host } {
+        for name in ["sidebar-marks-working", "sidebar-marks-working-narrow"] {
+            let r = helm.view.rig.Rig.of(helm.sample.open(helm.fixtures.path("blood/sample"), name)?)
+            assert r.app.a.digests.len() == 7
+            for d in r.app.a.digests {
+                let row = r.at(d.agent_id)
+                let end = row.x
+                for key in ["lines", "badge", "pulls", "live", "status"] {
+                    let at = under(r.w, row, key)
+                    if key == "badge" && at.w == 0.0 { continue }
+                    std.test.assert_eq("$name, ${d.name}: $key is right of what is before it, inside the row", at.w > 0.0 && at.x >= end && at.right() <= row.right() - 7.9, true)
+                    end = at.right()
+                }
+                std.test.assert_eq("$name, ${d.name}: the marks end where every row's do", end, row.right() - 8.0)
+            }
+        }
+    }
+}
+
+test "no scene says Admiral, captain or crew: they are Orchestrator, agent and thread" {
+    provide { std.sys.Host } {
+        let old: Vec<str> = []
+        for name in helm.sample.SCENES {
+            // These name the avatars' hats, and one is a captain's.
+            let hats = name is "avatars-pixel" | "characters" | "characters-creator"
+            let r = helm.view.rig.Rig.of(helm.sample.open(helm.fixtures.path("blood/sample"), name)?)
+            let d = r.w.slab.v.decl
+            let said = std.text.lower(std.text.from_utf8_lossy(d.bytes))
+            for word in ["admiral", "captain", "crew"] { if said.contains(word) && !(hats && word == "captain") { old.push("$name: $word") } }
+        }
+        std.test.assert_eq("old names in ${std.text.join(old, ", ")}", old.len(), 0u64)
+    }
+}

@@ -71,7 +71,7 @@ fn foot(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
         .Address { create: .Some(name), .. } => buttons.push(("create", "Create agent “$name”", .Composer(.Create(name.clone()))))
         _ => {}
     }
-    if s.session.host.busy && s.view == .Dispatch { buttons.push(("stop", "Stop Admiral", .Session(.Abort))) }
+    if s.session.host.busy && s.view == .Dispatch { buttons.push(("stop", "Stop Orchestrator", .Session(.Abort))) }
     let target: Option<str> = if s.view is .Agent(id) && helm.composer.steers(s) { .Some(helm.steer.agent_target(id)) } else { .None }
     // The space before the buttons has a gap of its own.
     let room = w - button_width(mut v, send, small) - 16.0
@@ -167,7 +167,7 @@ fn completions(s: helm.App, mut v: ui.View<helm.Msg>, f: helm.fit.Fit) {
     let first = std.num.max(p.active(), n - 1) - (n - 1)
     v.col("complete", ui.Box { w: .Fixed(left + LIST_W), h: .Fixed(bottom), justify: .End, pad: ui.Insets { left, right: 0.0, top: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.col("list", ui.Box { w: .Fixed(LIST_W), pad: ui.Insets.all(3.0), style: v.style(panel(v, 8.0)) }) { mut v =>
-            v.describe(0, if p is .Mentions { .. } { "Captains" } else { "Files" })
+            v.describe(0, if p is .Mentions { .. } { "Agents" } else { "Files" })
             for i in first..first + n { completion(mut v, p, i) }
         }
     }

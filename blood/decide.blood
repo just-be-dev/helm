@@ -361,10 +361,10 @@ pub fn plan_bar(d: Decisions, doc: Doc, connected: bool) -> PlanBar {
         let reason = helm.plain(c.reason ?? "")
         return PlanBar {
             label: "Plan cancelled", help: if reason.is_empty() { "" } else { "Your reason: $reason" }, lists: false
-            action: .Some(Action { label: if d.reopening { "Reopening…" } else { "Reopen plan" }, help: "Open the decisions again; the captain is told", enabled: connected && !d.reopening })
+            action: .Some(Action { label: if d.reopening { "Reopening…" } else { "Reopen plan" }, help: "Open the decisions again; the agent is told", enabled: connected && !d.reopening })
         }
     }
-    let cancel = Action { label: "Cancel plan", help: "Drop the open decisions and tell the captain not to act on them", enabled: connected }
+    let cancel = Action { label: "Cancel plan", help: "Drop the open decisions and tell the agent not to act on them", enabled: connected }
     PlanBar {
         label: open_text(d.open.len(), d.total), help: "Show all the decisions; press one to jump to it", lists: true
         action: if doc.latest && !d.open.is_empty() { .Some(cancel) } else { .None }
