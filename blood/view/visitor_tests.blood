@@ -1,0 +1,50 @@
+/// A pointer on a visitor's own window, as it is drawn: `visitor/stage_tests.blood` has what each message does.
+namespace helm.view.visitor_tests
+
+/// One visitor's window on the app.
+struct Page { a: helm.App, id: u64 }
+
+impl ui.App<helm.Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<helm.Msg>) { helm.view.visitor(s.a, mut v, s.id) }
+    fn on(mut s: Page, msg: helm.Msg, mut cmds: ui.Cmds<helm.Msg>) { helm.update(mut s.a, msg.clone(), s.a.now) }
+}
+
+/// The window of the only visitor, walked in and sitting, `w` by `h`.
+fn sitting() -> Page {
+    let a = helm.App.new()
+    helm.visitor.stage.demo(mut a, 1, .None)
+    a.stage.area = .Some(helm.visitor.stage.Area { x: 0.0, y: 70.0, w: 1512.0, h: 879.0 })
+    let _ = a.stage.sync(a.visitors.shown(), a.now)
+    a.now += 60_000
+    let _ = a.stage.sync(a.visitors.shown(), a.now)
+    let id = a.stage.here[0].id
+    Page { a, id }
+}
+
+fn send(mut p: Page, mut w: ui.Scene<helm.Msg>, move events: Vec<ui.Input>) {
+    let sh = ui.FakeShell {}
+    let _ = w.step(p, mut sh, ui.OutlineText {})
+    for e in move events {
+        w.input(mut p, e)
+        w.invalidate()
+        let _ = w.step(p, mut sh, ui.OutlineText {})
+    }
+}
+
+test "a click on the character wants Helm in front, on what it came about" {
+    let p = sitting()
+    p.a.closed = true
+    // The first click on a window of an app that isn't in front: no pointer movement before it.
+    send(mut p, mut ui.Scene.open<helm.Msg>(512, helm.visitor.stage.SPRITE_W, helm.visitor.stage.SPRITE_H), [.Down { x: 32.0, y: 36.0 }, .Up { x: 32.0, y: 36.0 }])
+    assert p.a.front && !p.a.closed && p.a.view == .Agent("warp")
+}
+
+test "the pointer on the character brings its bubble, and its × sends it off" {
+    let p = sitting()
+    send(mut p, mut ui.Scene.open<helm.Msg>(512, helm.visitor.stage.SPRITE_W, helm.visitor.stage.SPRITE_H), [.Move { x: 32.0, y: 36.0 }])
+    assert p.a.stage.here[0].over
+    // The window has grown for the bubble.
+    let (w, h) = (helm.visitor.stage.BUBBLE_W, helm.visitor.stage.BUBBLE_H + helm.visitor.stage.SPRITE_H)
+    send(mut p, mut ui.Scene.open<helm.Msg>(512, w, h), [.Move { x: w - 32.0, y: h - 36.0 }, .Down { x: w - 10.0, y: h - helm.visitor.stage.SPRITE_H + 10.0 }])
+    assert !p.a.front && p.a.visitors.shown().slots.is_empty()
+}

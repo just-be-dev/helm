@@ -96,7 +96,7 @@ layer Window.Busy: helm.mac.Window {
 }
 
 layer System.Behind: helm.mac.System {
-    fn come_forward() {}
+    fn come_forward(title: str) {}
     fn active() -> bool { false }
     fn option_held() -> bool { true }
     fn reduce_motion() -> bool { true }
@@ -160,5 +160,36 @@ test "closing the window hides it and Helm goes on; the Dock icon brings it back
         helm.update(mut a, .Close, 1000)
         a.forget()
         assert a.closed
+    }
+}
+
+/// Counts how often Helm's window was brought in front.
+layer System.Raised: helm.mac.System {
+    let raised: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+
+    fn come_forward(title: str) { std.sync.Shared.with_mutex<Vec<str>, ()>(raised, |mut t: Vec<str>| t.push(title.clone())) }
+    fn active() -> bool { false }
+    fn option_held() -> bool { false }
+    fn reduce_motion() -> bool { false }
+    fn ui_sounds() -> bool { true }
+    /// The titles so far, for the test.
+    fn app_for(path: str) -> Option<str> { .Some(std.sync.Shared.with_mutex<Vec<str>, str>(raised, |mut t: Vec<str>| std.text.join(t, ","))) }
+    fn open_file(path: str) -> bool { false }
+    fn on_every_space(title: str) -> bool { false }
+    fn share(title: str, path: str, at: ui.Rect) -> bool { false }
+}
+
+test "a clicked visitor or banner brings Helm's window in front, once" {
+    provide { std.sys.Host, System.Raised } {
+        let a = helm.App.new()
+        helm.mac.come_forward(mut a, "Helm")
+        assert helm.mac.System.app_for("") == .Some("")
+        helm.visitor.stage.demo(mut a, 1, .None)
+        helm.update(mut a, .Visitor(.Open(a.visitors.shown().slots[0].key())), 1000)
+        for _i in 0..2 { helm.mac.come_forward(mut a, "Helm") }
+        assert helm.mac.System.app_for("") == .Some("Helm")
+        helm.update(mut a, .Banner(.Dispatch), 1000)
+        helm.mac.come_forward(mut a, "Helm")
+        assert helm.mac.System.app_for("") == .Some("Helm,Helm")
     }
 }

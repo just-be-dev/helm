@@ -98,5 +98,5 @@ test "a click opens Helm on the item, and the visitor stays" {
     let a = app(["warp"])
     let _ = sync(mut a, 0)
     helm.update(mut a, .Visitor(.Open(a.stage.here[0].need.key())), 1000)
-    assert a.stage.front && a.view == .Agent("warp") && a.visitors.shown().slots.len() == 1
+    assert a.front && a.view == .Agent("warp") && a.visitors.shown().slots.len() == 1
 }

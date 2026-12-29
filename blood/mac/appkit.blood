@@ -50,6 +50,9 @@ pub extern service AppKit {
     @objc("sharedApplication") priv fn app(c: objc.ObjcClass) -> Obj
     @objc("isActive") priv fn is_active(app: Obj) -> bool
     @objc("activateIgnoringOtherApps:") priv fn activate(app: Obj, over: bool)
+    @objc("unhide:") priv fn unhide(app: Obj, sender: Option<Obj>)
+    @objc("deminiaturize:") priv fn restore(window: Obj, sender: Option<Obj>)
+    @objc("makeKeyAndOrderFront:") priv fn show(window: Obj, sender: Option<Obj>)
     @objc("windows") priv fn windows(app: Obj) -> Obj
     @objc("title") priv fn title(o: Obj) -> Obj
     @objc("contentView") priv fn content(window: Obj) -> Option<Obj>
@@ -337,9 +340,18 @@ pub layer Window.AppKit: Window needs { AppKit, objc.Runtime, objc.AutoreleasePo
 }
 
 pub layer System.AppKit: System needs { AppKit, objc.Runtime, objc.AutoreleasePool } {
-    fn come_forward() {
+    fn come_forward(title: str) {
         if !(std.os.target() is .MacOs) { return }
-        AppKit.activate(the_app(), true)
+        objc.with_autorelease_pool() {
+            let app = the_app()
+            AppKit.unhide(app, .None)
+            // Activating alone shows neither a window in the Dock nor one that was closed.
+            if window_titled(title) is .Some(window) {
+                AppKit.restore(window, .None)
+                AppKit.show(window, .None)
+            }
+            AppKit.activate(app, true)
+        }
     }
 
     fn active() -> bool {
