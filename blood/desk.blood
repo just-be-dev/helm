@@ -55,7 +55,7 @@ pub fn Wires.run(w: Wires, paths: helm.client.Paths, launcher: helm.client.Launc
 }
 
 /// What only the window can do, in the order it was asked for.
-@derive(Eq, Show) pub enum Ask { Focus(helm.Field), ScrollToEnd(helm.Pane), ScrollTo { pane: helm.Pane, key: str }, KeepPlace, Copy(str), CopyPicture(Vec<u8>), Share { file: str, at: helm.view.Popup }, Banner(helm.notify.Banner), PickSounds, Quit }
+@derive(Eq, Show) pub enum Ask { Focus(helm.Field), ScrollToEnd(helm.Pane), ScrollTo { pane: helm.Pane, key: str }, KeepPlace(helm.Pane), Copy(str), CopyPicture(Vec<u8>), Share { file: str, at: helm.view.Popup }, Banner(helm.notify.Banner), PickSounds, Quit }
 
 /// For a run on helmd: saves drafts, and watches for a new build of the app.
 pub fn Desk.new(paths: helm.client.Paths) -> Desk needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
@@ -222,7 +222,7 @@ priv fn Desk.perform(mut d: Desk, mut a: helm.App, e: helm.Effect, work: helm.wo
         .Focus(field) => window.push(.Focus(field))
         .ScrollToEnd(pane) => window.push(.ScrollToEnd(pane))
         .ScrollTo { pane, key } => window.push(.ScrollTo { pane, key: key.clone() })
-        .KeepPlace => window.push(.KeepPlace)
+        .KeepPlace(pane) => window.push(.KeepPlace(pane))
         .Quit => window.push(.Quit)
     }
 }

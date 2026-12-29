@@ -1,0 +1,127 @@
+/// Only the user's messages (`helm.mine`): what is one, what it links to, and the switch.
+namespace helm.mine_tests
+
+const NOW: i64 = 1_795_540_000_000
+
+fn tell(mut a: helm.App, move msg: helm.Msg) { helm.update(mut a, msg, NOW) }
+
+/// JSON with `|` for `"`.
+fn json(text: str) -> std.json.Value { std.json.decode<std.json.Value>(text.replace("|", "\"")) ?? .Null }
+
+fn entry(id: str, minute: u64, kind: str, details: str) -> helm.protocol.DispatchItem {
+    helm.protocol.DispatchItem { entry_id: id.clone(), timestamp: "2026-11-24T17:${minute + 10}:00Z", role: "helm", custom_type: .Some(kind.clone()), details: .Some(json(details)) }
+}
+
+/// `more`: further fields, as `,|images|:[]`.
+fn routed(id: str, minute: u64, agent: str, text: str, more: str) -> helm.protocol.DispatchItem {
+    entry(id, minute, "helm-routed", "{|messageId|:|m-$id|,|text|:|$text|,|agentId|:|$agent|,|agentName|:|$agent|,|step|:|address|,|delivery|:|queue|$more}")
+}
+fn reply(id: str, minute: u64, to: str, more: str) -> helm.protocol.DispatchItem {
+    entry(id, minute, "helm-reply", "{|agentId|:|board|,|agentName|:|board|,|threadId|:|board-agent|,|text|:|Did it.|,|inReplyTo|:|$to|$more}")
+}
+fn answer(id: str, minute: u64, item: str, text: str, more: str) -> helm.protocol.DispatchItem {
+    entry(id, minute, "helm-answer", "{|agentId|:|board|,|agentName|:|board|,|itemId|:|$item|,|itemText|:|Merge it?|,|text|:|$text|,|messageId|:|m-$id|$more}")
+}
+fn card(id: str, minute: u64, item: str) -> helm.protocol.DispatchItem { entry(id, minute, "helm-needs-you", "{|agentId|:|board|,|agentName|:|board|,|items|:[$item]}") }
+
+fn app(move items: Vec<helm.protocol.DispatchItem>) -> helm.App {
+    let a = helm.App.new()
+    a.digests = [helm.protocol.AgentDigest { agent_id: "board", name: "Board" }]
+    a.session.items = items
+    a.feed.stale = true
+    tell(mut a, .Feed(.Mine(true)))
+    helm.feed.refresh(mut a)
+    a
+}
+
+fn task(id: str, message: str) -> helm.protocol.TaskInfo { helm.protocol.TaskInfo { phase: "ready", task: helm.protocol.Task { id: id.clone(), agent_id: "board", title: "Title of $id", message_ids: [message.clone()] } } }
+
+test "messages and typed answers are the user's; replies, notices, picks and Orchestrator's own words are not" {
+    let a = app([
+        helm.protocol.DispatchItem { entry_id: "u", timestamp: "2026-11-24T17:09:00Z", role: "user", text: "what runs?" }
+        helm.protocol.DispatchItem { entry_id: "h", timestamp: "2026-11-24T17:09:30Z", role: "assistant", text: "Two threads." }
+        routed("a", 1, "board", "fix the test", ""), reply("b", 2, "m-a", "")
+        entry("n", 3, "helm-notice", "{|level|:|warning|,|text|:|build failed|}")
+        answer("c", 4, "n1", "", ",|option|:|Merge|"), answer("d", 5, "n2", "after the deploy", ",|option|:|Merge|")
+        answer("e", 6, "n3", "Approved in the guided review.\\n\\nNice work\\n\\n2 review comments sent to thread board-3.", "")
+        answer("f", 7, "n4", "Approved in the guided review.", "")
+        routed("g", 8, "board", "", ",|images|:[{|id|:|i1|,|mimeType|:|image/png|}]")
+    ])
+    assert [w.text.clone() for w in a.feed.written] == ["what runs?", "fix the test", "after the deploy", "Nice work", ""]
+    assert a.feed.written[0].to.is_empty() && a.feed.written[1].to == [("board", "board")] && a.feed.written[4].images.len() == 1
+    assert a.feed.written[0].day.is_some() && a.feed.written[1].day.is_none()
+}
+
+test "an app annotation is the user's own sentences" {
+    let sent = "UI annotations from the Helm app (2): the user marked these places in Helm's own UI to fix or change.\\n\\n1. Too faint\\n   in light mode\\n   View: Orchestrator\\n\\n2. Question: Why grey?\\n   View: Costs\\n   Bounds: x 1\\n"
+    let a = app([routed("a", 1, "helm", sent, ",|images|:[{|id|:|i1|,|mimeType|:|image/png|}]")])
+    assert a.feed.written.len() == 1 && a.feed.written[0].text == "1. Too faint\nin light mode\n\n2. Why grey?"
+    assert a.feed.written[0].state.contains("app annotation") && a.feed.written[0].images.is_empty()
+}
+
+test "it links to what it answered: a quoted reply, and an item's document, itself or the reply that asked" {
+    let a = app([
+        routed("a", 1, "board", "fix the test", ""), reply("b", 2, "m-a", ",|seq|:7")
+        routed("c", 3, "board", "go on", ",|replyTo|:{|agentId|:|board|,|replyId|:|b|,|quote|:|Did *it*.|}")
+        card("k1", 4, "{|id|:|n1|,|text|:|Merge it?|,|link|:|helm://review/board-3|}"), answer("d", 5, "n1", "yes, now", "")
+        card("k2", 6, "{|id|:|n2|,|text|:|Merge it?|,|source|:{|threadId|:|board-agent|,|replySeq|:7}}"), answer("e", 7, "n2", "wait", "")
+        answer("f", 8, "n9", "no record of that one", "")
+    ])
+    let w = a.feed.written.clone()
+    assert w[0].answers.is_none()
+    assert w[1].answers == .Some(helm.mine.Answers { words: "in reply to Board: Did it.", open: .Some(.Row("a")) })
+    assert w[2].answers == .Some(helm.mine.Answers { words: "in reply to board: Merge it?", open: .Some(.Link("helm://review/board-3")) })
+    assert w[3].answers is .Some(x) && x.open == .Some(.Row("a")) && w[3].at == .Some("a")
+    assert w[4].answers is .Some(y) && y.open.is_none() && w[4].at.is_none()
+}
+
+test "it links to the tasks that name it and the threads an open question names, never to one that came near it" {
+    let a = app([
+        routed("a", 1, "board", "fix the test", "")
+        entry("n", 2, "helm-notice", "{|level|:|info|,|text|:|board-8 started|,|agentId|:|board|,|threadId|:|board-8|,|lifecycle|:|started|}")
+        reply("b", 3, "m-a", ",|question|:{|messageId|:|m-a|,|state|:|open|,|threadIds|:[|board-3|,|board-4|]}"), routed("c", 4, "board", "and the docs", "")
+    ])
+    a.tasks.by_agent.insert("board", [task("board-3", "m-a"), task("board-5", "m-c")])
+    a.feed.stale = true
+    helm.feed.refresh(mut a)
+    let w = a.feed.written.clone()
+    assert [k.id.clone() for k in w[0].work] == ["board-3", "board-4"] && w[0].work[0].title == "Title of board-3" && w[0].work[1].title.is_empty()
+    assert [k.id.clone() for k in w[1].work] == ["board-5"] && w[1].work[0].planned
+}
+
+test "the switch keeps the feed as it was, tells of what it hides, and Show in feed goes to the message" {
+    let a = app([routed("a", 1, "board", "fix the test", ""), routed("c", 2, "board", "and the docs", "")])
+    assert a.feed.pane() == .Mine && a.feed.written.len() == 2 && !a.feed.news
+    a.session.items.push(reply("b", 3, "m-a", ""))
+    a.feed.stale = true
+    helm.feed.refresh(mut a)
+    assert a.feed.news && a.feed.written.len() == 2 && a.feed.written[0].state == ["replied"]
+    // One sent now is there at once.
+    a.session.items.push(routed("d", 4, "board", "one more", ""))
+    a.feed.stale = true
+    helm.feed.refresh(mut a)
+    assert a.feed.written.len() == 3
+    a.effects.clear()
+    tell(mut a, .Feed(.ShowIn("a")))
+    assert !a.feed.mine && !a.feed.news && a.feed.pane() == .Feed
+    assert a.effects.any({ e => e is .ScrollTo { pane: .Feed, key } && key.ends_with("a") })
+    tell(mut a, .Feed(.Mine(true)))
+    let kept = helm.reload.capture(a)
+    let next = helm.App.new()
+    helm.reload.restore(mut next, helm.reload.Taken { restore: kept })
+    assert next.feed.mine
+}
+
+test "earlier messages are read on asking, and the whole answer takes the place of what was there" {
+    let a = app([routed("a", 1, "board", "fix the test", "")])
+    tell(mut a, .Helmd(.Link(.Connected { daemon: helm.protocol.DaemonInfo {} })))
+    let first = "{|items|:[{|entryId|:|z|,|timestamp|:|2026-11-24T17:00:00Z|,|role|:|user|,|text|:|hi|}],|lastEntryId|:|z|,|sessionFile|:|f|,|truncated|:true}".replace("|", "\"")
+    tell(mut a, .Helmd(.Reply { tag: .Session(.Read { from_cursor: false }), reply: .Ok(first.clone()) }))
+    assert a.session.truncated
+    a.calls.clear()
+    tell(mut a, .Session(.LoadOlder))
+    assert a.calls.any({ c => c.request.method == "dispatch.read" && c.request.params.contains("900") })
+    let more = first.replace("\"items\":[", "\"items\":[{\"entryId\":\"y\",\"timestamp\":\"2026-11-24T16:00:00Z\",\"role\":\"user\",\"text\":\"older\"},").replace("true", "false")
+    tell(mut a, .Helmd(.Reply { tag: .Session(.Read { from_cursor: false }), reply: .Ok(more) }))
+    assert a.session.items.len() == 2 && !a.session.older && !a.session.truncated && a.effects.contains(.KeepPlace(.Mine))
+}

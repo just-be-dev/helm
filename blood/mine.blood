@@ -1,0 +1,212 @@
+/// Only what the user wrote to Orchestrator and its agents, each with what it answered and what it led to: the third way
+/// to look at the session, beside the feed (`helm.feed`) and the transcript.
+///
+/// A link is here only when something recorded it: the card a Reply quotes, the needs-you item an answer names, the
+/// messages a task or an open question names. Which thread a notice came near (`Talk.threads`) is not such a record.
+namespace helm.mine
+
+/// A message, or what was typed with a needs-you answer.
+@derive(Eq, Show) pub struct Written {
+    /// Its entry in the session.
+    pub id: str
+    pub time: str
+    /// "Today", over the first of its day.
+    pub day: Option<str> = .None
+    pub text: str
+    pub images: Vec<helm.protocol.ImageRef> = []
+    /// The agents it went to, (id, name); none for Orchestrator itself.
+    pub to: Vec<(str, str)> = []
+    /// "replied", "working", "app annotation": a word or two after the names.
+    pub state: Vec<str> = []
+    pub answers: Option<Answers> = .None
+    pub work: Vec<Work> = []
+    /// Its item in the feed, for "Show in feed"; none when the feed has no row about it.
+    pub at: Option<str> = .None
+}
+
+/// What it was in reply to. `open`: the thing itself, or its place in the feed.
+@derive(Eq, Show) pub struct Answers { pub words: str, pub open: Option<Target> = .None }
+@derive(Eq, Show) pub enum Target { Link(str), Row(str), Item { agent: str, item: str } }
+
+/// A task or a thread it led to. `planned`: it has no thread yet.
+@derive(Eq, Show) pub struct Work { pub agent: str, pub id: str, pub title: str = "", pub state: str = "", pub tone: helm.Tone = .Muted, pub planned: bool = false }
+
+/// The characters and lines of a message that show before "Show all".
+pub const LONG: u64 = 900
+pub const LINES: u64 = 12
+/// The tasks that show before "+2 more".
+pub const WORK: u64 = 4
+
+/// What a folded message shows; none when it is short enough to show in full.
+pub fn Written.head(w: Written) -> Option<str> {
+    let lines = w.text.lines()
+    let s = if lines.len() > LINES { std.text.join([l.clone() for l in lines[0..LINES]], "\n") } else { w.text.clone() }
+    if s.len() > LONG { s = helm.text.clip(s, LONG) }
+    if s == w.text { .None } else { .Some(s) }
+}
+
+/// The keys in `Feed.full` that unfold its text and its tasks; the first is also its document.
+pub fn Written.key(w: Written) -> str { "mine/${w.id}" }
+pub fn Written.work_key(w: Written) -> str { "mine/${w.id}/work" }
+
+/// Oldest first, from what the app has read of the session.
+pub fn written(a: helm.App) -> Vec<Written> {
+    let sent: Map<str, str> = Map.new()
+    for i in a.session.items { sent.insert(i.entry_id.clone(), i.timestamp.clone()) }
+    let made = by_message(a)
+    let out: Vec<Written> = []
+    for item in a.feed.items {
+        let .Talk(t) = item else { continue }
+        let .Some(message) = t.message else { continue }
+        let notes = helm.markup.notes_in(message)
+        let state: Vec<str> = []
+        if notes.is_some() { state.push("app annotation") }
+        state.push(helm.feed.state_of(t))
+        let w = Written {
+            id: t.key.clone(), time: sent.lookup(t.key) ?? t.last.clone(), text: message.trim(), state, at: .Some(t.key.clone())
+            images: if notes.is_some() { [] } else { t.images.clone() }
+        }
+        if notes is .Some(n) { w.text = if n.len() == 1 { n[0].clone() } else { std.text.join([ "${i + 1}. ${n[i]}" for i in 0..n.len() ], "\n\n") } }
+        for r in t.routes {
+            // Moved to another agent, the last one has it.
+            if r.rerouted { w.to.clear() }
+            if !w.to.any({ p => p.0 == r.agent_id }) { w.to.push((r.agent_id.clone(), r.agent_name.clone())) }
+            if r.reply_to is .Some(to) && w.answers.is_none() { w.answers = .Some(quoted(a, to)) }
+        }
+        w.work = work(a, made, own_ids(t))
+        if w.text.is_empty() && w.images.is_empty() { continue }
+        out.push(w)
+    }
+    for i in a.session.items {
+        if i.custom_type != .Some("helm-answer") { continue }
+        let d = helm.protocol.details<helm.protocol.AnswerDetails>(i) ?? helm.protocol.AnswerDetails {}
+        let text = typed(d.text ?? "")
+        // A button alone is a pick, not something written.
+        if text.is_empty() { continue }
+        out.push(answer(a, made, i, d, text))
+    }
+    out.sort_by { x, y => x.time.cmp(y.time) }
+    let shown: Option<i64> = .None
+    for i in 0..out.len() {
+        let day = helm.time.day_of(out[i].time, a.offset)
+        if day is .Some(d) && day != shown { out[i].day = .Some(helm.feed.day_label(d, helm.time.day(a.now, a.offset))); shown = day }
+    }
+    out
+}
+
+/// The message ids that are this message's own. One Orchestrator's model sent on is another message, which nothing ties
+/// to the one before it but their order.
+fn own_ids(t: helm.feed.Talk) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in t.routes { if !r.message_id.is_empty() && r.step != "escalation" && !r.rerouted && !out.contains(r.message_id) { out.push(r.message_id.clone()) } }
+    out
+}
+
+/// What the user typed with an answer: a review's verdict (`src/daemon/review/plugin.ts`) adds words of its own.
+pub fn typed(text: str) -> str {
+    let s = text.trim()
+    for lead in ["Approved in the guided review.", "Changes requested."] { if s.starts_with(lead) { s = (std.text.strip_prefix(s, lead) ?? s.clone()).trim(); break } }
+    let parts = s.split("\n\n")
+    let last = parts[parts.len() - 1].trim()
+    let sent = last.contains(" sent to thread ") && last.ends_with(".") && (last.contains(" review comment") || last.starts_with("The comment"))
+    if sent || (last.starts_with("Approved anyway with ") && last.ends_with(" unreviewed.")) { parts.truncate(parts.len() - 1) }
+    std.text.join(parts, "\n\n").trim()
+}
+
+fn answer(a: helm.App, made: Map<str, Vec<Work>>, i: helm.protocol.DispatchItem, d: helm.protocol.AnswerDetails, text: str) -> Written {
+    let asked = asked_as(a, d, i.timestamp)
+    let source: Option<str> = if asked is .Some(x) && x.source is .Some(from) && from.reply_seq is .Some(seq) { reply_row(a, { r => r.said.agent_id == d.agent_id && r.said.seq == .Some(seq.to_i64()) }) } else { .None }
+    let back: Option<str> = if d.message_id.is_empty() { .None } else { reply_row(a, { r => r.said.in_reply_to == .Some(d.message_id.clone()) }) }
+    let open: Option<Target> = if asked is .Some(x) && x.link is .Some(link) { .Some(.Link(link.clone())) }
+        else if a.need_item(d.agent_id, d.item_id) is .Some(now) && now.text == d.item_text { .Some(.Item { agent: d.agent_id.clone(), item: d.item_id.clone() }) }
+        else if source is .Some(row) { .Some(.Row(row.clone())) } else { .None }
+    let pick: str = if d.option is .Some(o) && !o.is_empty() { " · $o" } else { "" }
+    Written {
+        id: i.entry_id.clone(), time: i.timestamp.clone(), text: text.clone(), to: [(d.agent_id.clone(), d.agent_name.clone())]
+        state: if back.is_some() { ["replied"] } else { [] }
+        answers: .Some(Answers { words: "in reply to ${d.agent_name}: ${helm.text.one_line(helm.plain(d.item_text), 160)}$pick", open })
+        work: if d.message_id.is_empty() { [] } else { work(a, made, [d.message_id.clone()]) }
+        at: if back.is_some() { back } else { source }
+    }
+}
+
+/// The item an answer is to, as its card in the session had it: the last one before the answer.
+fn asked_as(a: helm.App, d: helm.protocol.AnswerDetails, before: str) -> Option<helm.protocol.DigestItem> {
+    let out: Option<helm.protocol.DigestItem> = .None
+    for i in a.session.items {
+        if i.custom_type != .Some("helm-needs-you") || i.timestamp.cmp(before) is .Greater { continue }
+        let .Some(card) = helm.protocol.details<helm.protocol.NeedsYouDetails>(i) else { continue }
+        if card.agent_id != d.agent_id { continue }
+        if card.items.find({ x => x.id == d.item_id }) is .Some(x) { out = .Some(x) }
+    }
+    out
+}
+
+fn reply_row(a: helm.App, is: |helm.feed.Reply| -> bool) -> Option<str> {
+    for item in a.feed.items { if item is .Talk(t) && t.replies.any({ r => is(r) }) { return .Some(t.key.clone()) } }
+    .None
+}
+
+/// The card a Reply quoted.
+fn quoted(a: helm.App, to: helm.protocol.RoutedReplyTo) -> Answers {
+    let row: Option<str> = .None
+    if to.reply_id is .Some(id) { row = reply_row(a, { r => r.id == id }) }
+    if row.is_none() && to.message_id is .Some(id) {
+        for item in a.feed.items { if item is .Talk(t) && t.message_ids.contains(id) { row = .Some(t.key.clone()) } }
+    }
+    let who = if to.agent_id.is_empty() { "Orchestrator" } else { a.agent_name(to.agent_id) }
+    Answers { words: "in reply to $who: ${helm.text.one_line(helm.plain(to.quote), 160)}", open: if row is .Some(key) { .Some(.Row(key)) } else { .None } }
+}
+
+/// Every task and thread by the messages that led to it: the ones a task names, and the threads an agent left an answer
+/// to.
+fn by_message(a: helm.App) -> Map<str, Vec<Work>> {
+    let out: Map<str, Vec<Work>> = Map.new()
+    for d in a.digests { for t in a.tasks.of(d.agent_id) { for m in t.task.message_ids { add(mut out, m, of_task(t)) } } }
+    for item in a.feed.items {
+        let .Talk(t) = item else { continue }
+        for r in t.replies {
+            let .Some(q) = r.said.question else { continue }
+            for id in q.thread_ids {
+                add(mut out, q.message_id, if a.tasks.find(r.said.agent_id, id) is .Some(info) { of_task(info) } else { Work { agent: r.said.agent_id.clone(), id: id.clone() } })
+            }
+        }
+    }
+    out
+}
+
+fn add(mut out: Map<str, Vec<Work>>, message: str, move w: Work) {
+    let all = out.lookup(message) ?? []
+    if message.is_empty() || all.any({ x => x.id == w.id }) { return }
+    all.push(w)
+    out.insert(message.clone(), all)
+}
+
+fn of_task(t: helm.protocol.TaskInfo) -> Work {
+    Work {
+        agent: t.task.agent_id.clone(), id: t.task.id.clone(), title: t.task.title.clone(), state: helm.tasks.phase_label(t.phase)
+        tone: helm.tasks.phase_tone(t.phase), planned: t.thread.is_none()
+    }
+}
+
+fn work(a: helm.App, made: Map<str, Vec<Work>>, ids: Vec<str>) -> Vec<Work> {
+    let out: Vec<Work> = []
+    for id in ids { for w in made.lookup(id) ?? [] { if !out.any({ x => x.id == w.id }) { out.push(w.clone()) } } }
+    out
+}
+
+/// Reads the tasks of every agent, which name the messages that led to them.
+pub fn read_tasks(mut a: helm.App) {
+    let ids = [d.agent_id.clone() for d in a.digests]
+    for id in ids { helm.tasks.load(mut a, id) }
+}
+
+/// When something that this view leaves out last came: a reply, a needs-you card, Orchestrator's own words.
+pub fn newest(a: helm.App) -> str {
+    let out = ""
+    for i in a.session.items {
+        let hidden = i.role == "assistant" || i.custom_type == .Some("helm-reply") || i.custom_type == .Some("helm-needs-you")
+        if hidden && i.timestamp.cmp(out) is .Greater { out = i.timestamp.clone() }
+    }
+    out
+}

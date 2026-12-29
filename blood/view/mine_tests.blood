@@ -1,0 +1,15 @@
+/// Only the user's messages, driven as a person would.
+namespace helm.view.mine_tests
+
+test "the button in the bar switches, and a message's time shows it in the feed" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("feed")?
+        r.press("mine")
+        assert r.app.a.feed.mine && !r.app.a.feed.written.is_empty()
+        r.press("time")
+        assert !r.app.a.feed.mine
+        r.press("mine")
+        r.press("mine")
+        assert !r.app.a.feed.mine
+    }
+}

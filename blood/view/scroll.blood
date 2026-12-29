@@ -35,6 +35,8 @@ pub struct Tail {
     priv offset: f32 = 0.0
     /// How far down its box to go once that is laid out, as a share.
     priv share: Option<f32> = .None
+    /// It isn't drawn now, as when another view is in its place: it comes back where the reader left it.
+    priv away: bool = false
 }
 
 /// More than any content is high: the scene brings a scroll past the end back to the end once it has
@@ -63,8 +65,18 @@ pub fn Tail.at(mut t: Tail, id: ui.Id) {
 /// Looks where the reader left the box, then sends it on. Returns whether `following` changed, for the
 /// app to draw again.
 pub fn Tail.turn<M>(mut t: Tail, mut w: ui.Scene<M>) -> bool {
-    let .Some(most) = end_of(w, t.id) else { return false }
+    let .Some(most) = end_of(w, t.id) else { t.away = true; return false }
     let was = t.following
+    if t.away {
+        if t.following || t.jump || t.row.is_some() { t.away = false } else {
+            if w.pending is .Rebuild { .. } | .Relayout { return false }
+            t.away = false
+            t.most = most
+            w.pending = w.pending.join(.Paint)
+            let _ = w.eph.scroll_by(t.id, t.offset - w.scroll_of(t.id), most, w.now_ns)
+            return false
+        }
+    }
     t.offset = w.scroll_of(t.id)
     if t.jump { t.share = .None }
     if t.share is .Some(share) {

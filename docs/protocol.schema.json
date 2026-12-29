@@ -10827,6 +10827,12 @@
 				"createdBy": {
 					"$ref": "#/$defs/TaskCreatedBy"
 				},
+				"messageIds": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
 				"createdAt": {
 					"type": "string"
 				},

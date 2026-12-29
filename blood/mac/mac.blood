@@ -11,7 +11,7 @@
 namespace helm.mac
 
 /// An item Helm adds to the menu bar.
-@derive(Copy, Eq, Show) pub enum Command { Reload, Expand, Annotate, Comment, Find, FindNext, FindPrevious }
+@derive(Copy, Eq, Show) pub enum Command { Reload, Expand, Annotate, Comment, Find, FindNext, FindPrevious, Mine }
 
 /// Where an item goes: one of the menus Blood puts up.
 @derive(Copy, Eq, Show) pub enum Menu { Edit, View }
@@ -22,10 +22,11 @@ pub fn Menu.title(m: Menu) -> str { match m { .Edit => "Edit", .View => "View" }
 pub struct Item { pub command: Command, pub menu: Menu, pub label: str, pub ch: str, pub shift: bool = false, pub option: bool = false }
 
 /// Helm's items, in their menus' order.
-pub const ITEMS: [Item; 7] = [
+pub const ITEMS: [Item; 8] = [
     Item { command: .Reload, menu: .View, label: "Reload", ch: "r" }
     Item { command: .Expand, menu: .View, label: "Expand", ch: "f", shift: true }
     Item { command: .Annotate, menu: .View, label: "Annotate UI", ch: "a", shift: true }
+    Item { command: .Mine, menu: .View, label: "Only Your Messages", ch: "m", shift: true }
     Item { command: .Comment, menu: .Edit, label: "Comment", ch: "m", option: true }
     Item { command: .Find, menu: .Edit, label: "Find…", ch: "f" }
     Item { command: .FindNext, menu: .Edit, label: "Find Next", ch: "g" }

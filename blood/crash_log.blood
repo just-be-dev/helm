@@ -67,7 +67,7 @@ priv fn Log.write(l: Log) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("$CRU
 
 /// "agent ops · thread helm-76".
 fn view_of(a: helm.App) -> str {
-    let pane = match a.view { .Dispatch => if a.feed.transcript { "Orchestrator (transcript)" } else { "Orchestrator (feed)" }, .Agent(id) => "agent $id", .AgentSettings(id) => "agent $id settings", .Characters(id) => "agent $id characters", .Settings => "Settings", .Costs => "Costs" }
+    let pane = match a.view { .Dispatch => if a.feed.transcript { "Orchestrator (transcript)" } else if a.feed.mine { "Orchestrator (only your messages)" } else { "Orchestrator (feed)" }, .Agent(id) => "agent $id", .AgentSettings(id) => "agent $id settings", .Characters(id) => "agent $id characters", .Settings => "Settings", .Costs => "Costs" }
     helm.crash.describe_view(pane, if a.thread is .Some(t) { .Some(t.id.clone()) } else { .None }, a.artifacts.panel is .Some(_), a.review is .Some(_))
 }
 

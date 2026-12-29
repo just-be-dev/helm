@@ -282,6 +282,12 @@ export class Tasks {
 		this.tellAgent(agentId, [...(note ? [note] : []), ...this.readyLines(ready)], ready.length === 0);
 	}
 
+	/** `Task.messageIds` for a task made now by `by`: a link the app shows, so only what the agent's own turn answers. */
+	private askedBy(agentId: string, by: TaskActor): Pick<Task, "messageIds"> {
+		const messageIds = by === "agent" ? this.sup.userMessagesOf(agentId) : [];
+		return messageIds.length > 0 ? { messageIds } : {};
+	}
+
 	/** `task.plan`: validate the whole plan (ids, keys, cycles), then write every task. */
 	async plan(agent: Agent, items: TaskPlanItem[], by: TaskActor): Promise<TaskPlanResult> {
 		if (agent.state === "archived") throw invalidState(`agent ${agent.id} is archived`);
@@ -303,6 +309,7 @@ export class Tasks {
 			return id;
 		};
 		const now = new Date().toISOString();
+		const messageIds = this.askedBy(agent.id, by);
 		const choices = threadChoicesFor(agent, this.ctx.config());
 		const tasks: Task[] = items.map((item, i) => {
 			const id = ids[i] as string;
@@ -316,6 +323,7 @@ export class Tasks {
 					resolve(ref, `tasks[${i}].blockedBy`),
 				),
 				createdBy: by,
+				...messageIds,
 				createdAt: now,
 				updatedAt: now,
 			};
@@ -502,6 +510,7 @@ export class Tasks {
 				status: "active",
 				blockedBy: [],
 				createdBy: by satisfies TaskCreatedBy,
+				...this.askedBy(thread.agentId, by),
 				createdAt: now,
 				updatedAt: now,
 				startedAt: now,

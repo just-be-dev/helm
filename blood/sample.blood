@@ -19,7 +19,7 @@ namespace helm.sample
 }
 
 /// The scenes [open] knows (`--list-scenes`).
-pub const SCENES: [str; 284] = [
+pub const SCENES: [str; 288] = [
     "dispatch", "mention", "composer-markdown", "pick-agent", "pick-agent-done", "mention-ambiguous", "reply", "stream", "dispatch-thinking"
     "avatars-pixel", "avatars-letters", "characters", "characters-creator", "agent-settings-character", "agent-settings-character-phone"
     "settings-appearance", "agents-recent", "usage-pace", "usage-low", "usage-unused", "usage-unavailable", "usage-no-login", "usage-multi"
@@ -55,7 +55,7 @@ pub const SCENES: [str; 284] = [
     "artifact-diagram-wide", "artifact-diagram-wide-full", "artifact-diagram-alone", "artifact-html", "artifact-page-cards", "artifact-full"
     "artifact-tables", "artifact-tables-full", "artifact-full-find", "thread-files", "feed", "feed-long", "feed-new-activity", "feed-notice-actions"
     "feed-transfer-offer", "feed-cards", "feed-flagged", "feed-quiet", "feed-days", "feed-since", "feed-question", "feed-question-answered", "feed-failed"
-    "crash-report", "crash-report-narrow", "feed-acked", "quote", "feed-transcript", "feed-peek"
+    "crash-report", "crash-report-narrow", "feed-acked", "quote", "feed-transcript", "feed-mine", "feed-mine-narrow", "feed-mine-news", "feed-mine-empty", "feed-peek"
     "waiting", "waiting-working", "waiting-several", "waiting-long", "waiting-narrow", "waiting-stopping", "waiting-only", "thread-starting"
     "markup", "markup-restored", "markup-idle", "markup-dialog", "markup-ask"
     "markup-changed", "markup-bottom-left", "markup-ask-waiting", "markup-ask-answer"
@@ -66,7 +66,7 @@ pub const SCENES: [str; 284] = [
 
 /// The size of a scene's picture, where the window's own (1180x760) shows too little of it or isn't the point:
 /// the size of its picture.
-pub const SIZES: [(str, str); 40] = [
+pub const SIZES: [(str, str); 41] = [
     ("520x900", "needs-context-narrow")
     ("640x760", "waiting-narrow")
     ("640x1000", "artifact-video-full-tall")
@@ -86,7 +86,8 @@ pub const SIZES: [(str, str); 40] = [
     ("1180x1000", "cards proposed artifact-video-transcript artifact-page-cards feed feed-cards feed-quiet feed-failed crash-report")
     ("1180x1000", "feed-acked quote feed-transcript")
     ("1180x1100", "feed-flagged feed-since")
-    ("1180x1200", "feed-days")
+    ("1180x1200", "feed-days feed-mine feed-mine-news")
+    ("560x1200", "feed-mine-narrow")
     ("1180x1400", "characters")
     ("1180x1500", "settings-notifications costs costs-profile long-costs")
     ("1180x1700", "costs-extra")

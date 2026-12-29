@@ -1,0 +1,97 @@
+/// Only what the user wrote (`helm.mine`): their words in full, with small links to what they answered and led to.
+namespace helm.view
+
+fn mine(s: helm.App, mut v: ui.View<helm.Msg>, w: f32) {
+    v.scroll("mine", ui.Box { w: .Fixed(w), h: .Fill, pad: ui.Insets.xy(0.0, LIST_Y) }) { mut v =>
+        centred(mut v, "list", w) { mut v, inner =>
+            v.col("rows", ui.Box { gap: 18.0, pad: ui.Insets.xy(LIST_X, 0.0) }) { mut v =>
+                let room = inner - LIST_X * 2.0
+                if s.session.truncated {
+                    v.row("earlier", ui.Box { justify: .Center }) { mut v => button(mut v, "load", "Load earlier messages", Button { kind: .Ghost, disabled: s.session.older }, .Session(.LoadOlder)) }
+                }
+                if s.feed.written.is_empty() { nothing_written(s, mut v) }
+                for m in s.feed.written { written_row(s, mut v, m, room) }
+            }
+        }
+    }
+}
+
+fn nothing_written(s: helm.App, mut v: ui.View<helm.Msg>) {
+    let lead: str = if s.session.truncated { "None of the messages loaded so far are yours. Load earlier messages, or go back to the full feed." }
+        else { "What you write to Orchestrator and its agents shows here, with links to what it answered and the tasks it started. Replies stay in the full feed." }
+    v.col("empty", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(0.0, 64.0) }) { mut v =>
+        glyph(mut v, "person", .Person, 28.0, MUTED)
+        let _ = tag(mut v, "title", "Only your messages", 400.0, PROSE_MEDIUM, TEXT)
+        v.text_box("lead", lead, .Fixed(460.0), .Hug, txt(mut v, UI, BODY))
+        button(mut v, "all", "Show everything", Button { kind: .Outline }, .Feed(.Mine(false)))
+    }
+}
+
+fn written_row(s: helm.App, mut v: ui.View<helm.Msg>, m: helm.mine.Written, w: f32) {
+    if m.day is .Some(name) {
+        v.row("day-${m.id}", ui.Box { h: .Fixed(20.0), align: .Center, gap: 10.0 }) { mut v =>
+            let _ = tag(mut v, "d", name, 100.0, SMALL_MEDIUM, MUTED)
+            v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ink(v, PANEL_EDGE)) }) })
+        }
+    }
+    v.col(m.id, ui.Box { gap: 5.0 }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(18.0), align: .Center, gap: 5.0 }) { mut v =>
+            let left = w - 80.0
+            left -= tag(mut v, "to", "to", 20.0, SMALL, MUTED) + 5.0
+            if m.to.is_empty() { left -= tag(mut v, "helm", "Orchestrator", left, SMALL, MUTED) + 5.0 }
+            for i in 0..m.to.len() { if left > 30.0 { left -= agent_link(mut v, "to$i", m.to[i].0, m.to[i].1, left, SMALL, MUTED) + 5.0 } }
+            for i in 0..m.state.len() { if left > 30.0 { left -= tag(mut v, "state$i", "· ${m.state[i]}", left, SMALL, MUTED) + 5.0 } }
+            v.space()
+            let time = helm.time.clock(m.time, s.offset)
+            if m.at is .Some(row) {
+                tip(mut v, "time", "Show in feed", .BelowEnd, .Some(.Feed(.ShowIn(row.clone())))) { mut v =>
+                    v.row("in", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0), style: v.style(ui.Style { radius: 3.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v => let _ = tag(mut v, "t", time, 60.0, SMALL, MUTED) }
+                }
+            } else { v.row("time", ui.Box { w: .Hug, pad: ui.Insets.xy(3.0, 2.0) }) { mut v => let _ = tag(mut v, "t", time, 60.0, SMALL, MUTED) } }
+        }
+        text(s, mut v, "text", m.key(), w, helm.layout.Look {})
+        if m.head().is_some() {
+            let all = s.feed.full.contains(m.key())
+            v.row("fold", ui.Box {}) { mut v => button(mut v, "all", if all { "Show less" } else { "Show all" }, Button { kind: .Ghost }, .Feed(.Full(m.key()))) }
+        }
+        pictures(s, mut v, "images", m.images, w, 160.0)
+        if m.answers is .Some(r) { answers_link(mut v, r, w) }
+        let all = s.feed.full.contains(m.work_key())
+        let shown = if all { m.work.len() } else { std.num.min(m.work.len(), helm.mine.WORK) }
+        for i in 0..shown { work_link(mut v, m.work[i], w) }
+        if m.work.len() > helm.mine.WORK {
+            v.row("more", ui.Box {}) { mut v => button(mut v, "all", if all { "Show fewer" } else { "+${m.work.len() - shown} more" }, Button { kind: .Ghost }, .Feed(.Full(m.work_key()))) }
+        }
+    }
+}
+
+/// "↩ in reply to Board: Merge board-3?"
+fn answers_link(mut v: ui.View<helm.Msg>, r: helm.mine.Answers, w: f32) {
+    let click: Option<helm.Msg> = match r.open {
+        .Some(.Link(url)) => .Some(.Open(url.clone()))
+        .Some(.Row(key)) => .Some(.Feed(.ShowIn(key.clone())))
+        .Some(.Item { agent, item }) => .Some(.Needs(.Open { agent: agent.clone(), item: item.clone() }))
+        .None => .None
+    }
+    v.row("answers", ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, gap: 5.0, style: v.style(ui.Style { radius: 3.0, hover_bg: if click.is_some() { .Some(ink(v, RAISED_HOVER)) } else { .None } }) }) { mut v =>
+        if click is .Some(msg) { v.on_click(msg.clone()) }
+        glyph(mut v, "icon", .Reply, 11.0, MUTED)
+        let _ = tag(mut v, "words", r.words, w - 20.0, SMALL, MUTED)
+        v.describe(0, r.words)
+    }
+}
+
+/// "board-12 Fix the checkout test · running"
+fn work_link(mut v: ui.View<helm.Msg>, k: helm.mine.Work, w: f32) {
+    let open: helm.Msg = if k.planned && !k.title.is_empty() { .Tasks(.Sheet(helm.tasks.Place { agent_id: k.agent.clone(), task_id: k.id.clone() })) } else { .OpenThread(k.id.clone()) }
+    v.row(k.id, ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, gap: 6.0, style: v.style(ui.Style { radius: 3.0, hover_bg: .Some(ink(v, RAISED_HOVER)) }) }) { mut v =>
+        v.on_click(open)
+        glyph(mut v, "icon", .ArrowRight, 11.0, MUTED)
+        let left = w - 23.0 - tag(mut v, "id", k.id, 120.0, CODE_SMALL_MEDIUM, BODY)
+        let state: str = if k.state.is_empty() { "" } else { "· ${k.state}" }
+        left -= text_width(mut v, state, SMALL) + 8.0
+        if !k.title.is_empty() { let _ = tag(mut v, "title", k.title, std.num.max(left, 40.0), SMALL, MUTED) }
+        if !state.is_empty() { let _ = tag(mut v, "state", state, 160.0, SMALL, tone(k.tone)) }
+        v.describe(0, if k.title.is_empty() { "Open ${k.id}" } else { "Open ${k.id}, ${k.title}" })
+    }
+}

@@ -83,6 +83,29 @@ describe("open questions", () => {
 		assert.equal(reply.details.question?.messageId, sent.messageId);
 	});
 
+	it("a task made in a turn keeps the user messages the turn answers; other turns' tasks have none", async () => {
+		const h = await start(async ({ text }, agent) => {
+			if (isUser(text)) {
+				await agent.request("task.plan", { tasks: [{ title: "Later", brief: "not yet" }] });
+				await startThread(agent);
+				return "Planned one, started one.";
+			}
+			if (isReport(text)) await agent.request("task.plan", { tasks: [{ title: "Follow-up", brief: "more" }] });
+			return "noted";
+		});
+		await h.client.request("task.plan", { agentId: "board", tasks: [{ title: "Mine", brief: "by hand" }] });
+		const sent = await h.client.request("agent.send", { agentId: "board", text: "USER: two things" });
+		const made = async () => (await h.client.request("task.list", { agentId: "board", includeDone: true })).tasks;
+		await waitFor(async () => (await made()).some((t) => t.task.title === "Follow-up"));
+		const asked = Object.fromEntries((await made()).map((t) => [t.task.title, t.task.messageIds]));
+		assert.deepEqual(asked, {
+			Mine: undefined,
+			Later: [sent.messageId],
+			Lookup: [sent.messageId],
+			"Follow-up": undefined,
+		});
+	});
+
 	it("a report turn that answers no open question stays out of Dispatch", async () => {
 		const h = await start(async ({ text }, agent) => {
 			if (isUser(text)) {

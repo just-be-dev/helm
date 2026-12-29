@@ -550,7 +550,11 @@ pub fn on(mut a: helm.App, move msg: Msg) {
 
 pub fn replied(mut a: helm.App, move tag: Tag, reply: helm.Reply) {
     match move tag {
-        .List(agent) => if a.tasks.loaded(agent, reply.read<helm.protocol.TaskListResult>()) is .Some(again) { a.ask(.Tasks(.List(agent)), again) }
+        .List(agent) => {
+            // Its tasks name the messages that led to them (`helm.mine`).
+            if a.feed.mine { a.feed.stale = true }
+            if a.tasks.loaded(agent, reply.read<helm.protocol.TaskListResult>()) is .Some(again) { a.ask(.Tasks(.List(agent)), again) }
+        }
         .Act { agent, task, action } => {
             let failed = reply.failure()
             a.tasks.answered(action, task, failed)

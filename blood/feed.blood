@@ -495,6 +495,13 @@ pub fn compact_talks(items: Vec<Item>, work: Work, newest_day: Option<i64>, offs
 pub struct Feed {
     /// Show the chat transcript instead of the feed (the toolbar toggle).
     pub transcript: bool = false
+    /// Show only what the user wrote (`helm.mine`), instead of the feed or the transcript.
+    pub mine: bool = false
+    /// Its messages, made while it shows.
+    pub written: Vec<helm.mine.Written> = []
+    /// Up to when the feed was seen before `mine` hid it, and whether something it hides came since: the switch has a dot.
+    pub left: Option<str> = .None
+    pub news: bool = false
     /// Rows the user opened into cards (or cards closed), by item key.
     pub open: Set<str> = []
     /// Talks showing their full reply instead of headlines.
@@ -520,14 +527,23 @@ pub const PIN_GAP: f32 = 24.0
 /// Whether new activity may scroll the view to the bottom: only while the user is there. When they scrolled up it
 /// marks the activity unseen instead (the pill).
 pub fn Feed.follows(mut f: Feed) -> bool {
-    if f.scrolled_up { f.unseen = true }
+    // Over the user's own messages the pill would promise what they leave out: the switch tells instead (`news`).
+    if f.scrolled_up && !f.mine { f.unseen = true }
     !f.scrolled_up
 }
+
+/// The scroll box that shows.
+pub fn Feed.pane(f: Feed) -> helm.Pane { if f.mine { .Mine } else { .Feed } }
 
 pub fn refresh(mut a: helm.App) {
     a.feed.stale = false
     a.feed.items = project(a.session.items, a.session.host.notices, a.live(), a.feed.acked)
     a.feed.rows = rows(a)
+    a.feed.written = if a.feed.mine { helm.mine.written(a) } else { [] }
+    if a.feed.mine && !a.session.items.is_empty() {
+        let newest = helm.mine.newest(a)
+        if a.feed.left is .Some(seen) { a.feed.news = newest.cmp(seen) is .Greater } else { a.feed.left = .Some(newest) }
+    }
     a.feed.day = helm.time.day(a.now, a.offset)
     helm.documents.read(mut a)
 }
@@ -851,6 +867,9 @@ fn part(id: str, text: str, whole: bool) -> Part {
     Part { id: id.clone(), text: text.clone(), whole: false, head, rest }
 }
 
+/// The word on its card.
+pub fn state_of(t: Talk) -> str { talk_state(t).0 }
+
 fn talk_state(t: Talk) -> (str, helm.Tone) {
     if t.acked { return ("acknowledged", .Faint) }
     if t.failed() { return ("needs a look", .Warning) }
@@ -1021,6 +1040,10 @@ pub fn ran_line(r: Ran, offset: i64) -> OneLine {
 @derive(Eq, Show) pub enum Msg {
     /// The toolbar's switch between the feed and the chat transcript.
     Transcript(bool)
+    /// The toolbar's switch between everything and only the user's messages.
+    Mine(bool)
+    /// "Show in feed": the feed, at the item with this key.
+    ShowIn(str)
     /// A row or a card, by its key: opens or closes it.
     Open(str)
     /// "Show full reply", or less.
@@ -1039,10 +1062,21 @@ pub fn on(mut a: helm.App, move msg: Msg) {
     match move msg {
         .Transcript(on) => {
             a.feed.transcript = on
+            leave_mine(mut a)
             jump_to_latest(mut a)
         }
+        // Each view stays where the reader left it.
+        .Mine(on) => {
+            if !on { leave_mine(mut a); return }
+            a.feed.mine = true
+            a.feed.stale = true
+            a.feed.unseen = false
+            a.feed.transcript = false
+            helm.mine.read_tasks(mut a)
+        }
+        .ShowIn(key) => show_in(mut a, key)
         .Open(key) => { flip(mut a.feed.open, key); a.feed.stale = true }
-        .Full(key) => flip(mut a.feed.full, key)
+        .Full(key) => { flip(mut a.feed.full, key); if a.feed.mine { a.feed.stale = true } }
         .Acknowledge(key) => {
             flip(mut a.feed.acked, key)
             a.feed.stale = true
@@ -1059,11 +1093,48 @@ pub fn on(mut a: helm.App, move msg: Msg) {
     }
 }
 
+/// Back to everything; what came meanwhile is new there.
+fn leave_mine(mut a: helm.App) {
+    if !a.feed.mine { return }
+    a.feed.mine = false
+    a.feed.unseen = a.feed.news
+    a.feed.news = false
+    a.feed.left = .None
+    a.feed.stale = true
+}
+
+/// The feed, open at the item `key`: its day, its group and its card unfold.
+fn show_in(mut a: helm.App, key: str) {
+    let .Some(at) = a.feed.items.find_index({ i => i.key() == key }) else { return }
+    leave_mine(mut a)
+    a.feed.transcript = false
+    a.feed.stale = true
+    // One fold can hide the next.
+    for _ in 0..4 {
+        a.feed.rows = rows(a)
+        let (path, fold): (Option<str>, Option<str>) = (.None, .None)
+        let day = helm.time.day_of(a.feed.items[at].time(), a.offset)
+        for r in a.feed.rows {
+            match r {
+                .OldDay { key: line, open, .. } => if !open && day is .Some(d) && line == "day-$d" { fold = .Some(line.clone()) }
+                .Quick { key: group, open, talks, .. } => if talks.contains(at) { if open { path = .Some("$group/$key") } else { fold = .Some(group.clone()) } }
+                .Item { at: i, card, need } => if i == at {
+                    if card { path = .Some(if need.is_some() { "flag-$key" } else { key.clone() }) } else { fold = .Some(key.clone()) }
+                }
+                _ => {}
+            }
+        }
+        if path is .Some(p) { a.effect(.ScrollTo { pane: .Feed, key: p }); return }
+        let .Some(f) = fold else { return }
+        flip(mut a.feed.open, f)
+    }
+}
+
 fn flip(mut s: Set<str>, key: str) { if !s.remove(key) { let _ = s.insert(key.clone()) } }
 
 /// Back to the bottom, following again.
 pub fn jump_to_latest(mut a: helm.App) {
     a.feed.scrolled_up = false
     a.feed.unseen = false
-    a.effect(.ScrollToEnd(.Feed))
+    a.effect(.ScrollToEnd(a.feed.pane()))
 }
