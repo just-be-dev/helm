@@ -11,15 +11,15 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | Command | Does |
 | --- | --- |
 | `mise run check` | typecheck, lint, unit tests, format check, `browser:check`. Must pass before every commit. |
-| `mise run check:all` | `check` and `app:check` in parallel; `app:check` is skipped when nothing under `app/`, `src/protocol`, the generated schema or `mise.toml` changed against main (`--app` forces it, `--no-app` skips it). The one command to run before committing. |
+| `mise run check:all` | `check` and `app:check` in parallel; `app:check` is skipped when nothing under `blood/` or the generated schema changed against main (`--app` forces it, `--no-app` skips it). The one command to run before committing. |
 | `mise run test` | unit tests only (`node --test`, no paid model calls) |
 | `mise run test:live` | live end-to-end tests against the real `pi` (cheap Anthropic calls); not part of `check` |
 | `mise run format` | apply Biome formatting |
 | `mise run build` | emit `dist/` (JS + `.d.ts`) for npm distribution |
-| `mise run app:check` | the Helm app (`app/`, Rust + Rune): `cargo fmt --check`, clippy with `-D warnings`, unit tests (clippy and tests in parallel; clippy builds in `$CARGO_TARGET_DIR/clippy`). Run it for changes under `app/` or to the protocol it reads, or let `check:all` decide. |
-| `mise run app:run` | open the Rust app |
-| `mise run app:snap` / `app:overflow` / `review:capture` | pictures of the Blood app's sample scenes, without a window (Mac only): all or named ones into `blood/out/snaps` / fail when something new ends right of what holds it at 520x800 or 1400x900 (`blood/overflow.known` has the known places) / before and after for a review guide. All three build `blood/out/release/helm-blood` first (`blood:release`) |
-| `mise run app:install` / `app:icon` | macOS: build the Blood app (`blood/`) and install it as `~/Applications/Helm.app` (`scripts/blood-install.sh`: Rune's installer, copied to `scripts/mac-app/`, through `scripts/app-install.sh`, which clears a launch macOS left stopped and retries once). `app:install-rust` puts the Rust app back and live reload then leaves it alone / re-render `app/assets/Helm.icns` from the app's `icon` scene |
+| `mise run app:check` | the Helm app (`blood/`): `blood check` and its tests. Run it for changes under `blood/` or to the protocol it reads, or let `check:all` decide. |
+| `mise run app:run` | build the app and open its window, on made-up data on a Mac (the installed one is the real one), on helmd on Linux |
+| `mise run app:snap` / `app:overflow` / `review:capture` | pictures of the app's sample scenes, without a window (Mac only): all or named ones into `blood/out/snaps` / fail when something new ends right of what holds it at 520x800 or 1400x900 (`blood/overflow.known` has the known places) / before and after for a review guide. All three build `blood/out/release/helm-app` first (`app:release`) |
+| `mise run app:install` | macOS: build the app (`blood/`) and install it as `~/Applications/Helm.app` (`scripts/blood-install.sh`: Rune's installer, copied to `scripts/mac-app/`, through `scripts/app-install.sh`, which clears a launch macOS left stopped and retries once). Its icon is `blood/Helm.icns` |
 | `mise run browser:build` / `browser:check` / `browser:e2e` | the browser extension (`browser/`, DESIGN.md "Browser extension"): build into `browser/dist` / typecheck with DOM + chrome types and build / end-to-end smoke in Chrome for Testing with a test helmd (no model calls; not part of `check`) |
 
 ## Runtime: Node 24+, TypeScript run directly
@@ -62,9 +62,9 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 - Decode at the boundary only (socket lines, files read from `~/.helm`) with `decodeJson` /
   `decodeJsonOrThrow` from `src/protocol/schema.ts`; the rest of the code is plain TS.
 - Add a field: add it to the schema (`Schema.optionalKey(...)` for new optional fields) and run
-  `mise run protocol:gen`, which writes `docs/protocol.schema.json` and the app's Rust types
-  (`app/src/protocol_gen.rs`, never edit it by hand). `test/protocol/` fails when either is out
-  of date. A new type the app reads goes in `scripts/protocol-rust/types.ts` (DESIGN.md "The Helm
+  `mise run protocol:gen`, which writes `docs/protocol.schema.json` and the app's types
+  (`blood/protocol/gen.blood`, never edit it by hand). `test/protocol/` fails when either is out
+  of date. A new type the app reads goes in `scripts/protocol-blood/types.ts` (DESIGN.md "The Helm
   app": the generation rules).
 - Protocol modules import each other's schemas at runtime, so keep the import graph acyclic
   (shared building blocks live in `model.ts`).
@@ -91,7 +91,7 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `src/daemon/live-reload/`, `src/daemon/lifecycle.ts` | Live reload | helmd follows its own checkout (docs/guide.md "Live reload"); `ctx.lifecycle` (busy checks, recycling, `daemon.restart`). |
 | `src/daemon/auto-update/` | Auto-update | helmd fetches origin and fast-forwards its checkout (DESIGN.md "Auto-update"); live reload applies the pull. |
 | `src/daemon/git-maintenance/` | Git maintenance | Daily `git maintenance run --task=gc` per thread repository and the state repo, idle-only, one at a time; helmd's git runs with auto-gc off (`helmGitEnv`, docs/guide.md "Git maintenance in a repository with many worktrees"). |
-| `app/` | WP10 | The Rust app (Linux, and the way back on macOS): Rust + Rune. Its protocol types are generated (`app/src/protocol_gen.rs`, `mise run protocol:gen`); `app/src/protocol.rs` holds their helpers and the hand-written event unions. |
+| `blood/` | WP10 | The Helm app (`blood/AGENTS.md`). Its protocol types are generated (`blood/protocol/gen.blood`, `mise run protocol:gen`); `blood/protocol/protocol.blood` holds their helpers and the hand-written event unions. |
 | `test/<area>/` | the area's owner | |
 
 If you genuinely need a protocol change in WP2–WP5, prefer adding an optional field or a new
@@ -138,31 +138,19 @@ integration session can reconcile parallel branches.
 - **Events.** `client.subscribe({ sinceSeq }, onEvent)` replays then streams; it survives
   reconnects and never delivers a seq twice. Orchestrator persists the last shown seq itself.
 
-## The Rust app (`app/`)
+## The app (`blood/`)
 
-On macOS the installed app is the Blood one (`blood/AGENTS.md` has its rules); this one is Linux's app
-and the way back. Both read and write the same draft files (`test/fixtures/app-state`), so a change to
-those formats is made in both.
-
-- Rust, edition 2024, the toolchain Rune pins (`rust` in `mise.toml`, `app/rust-toolchain.toml`).
-  Rune is a git dependency pinned to one rev of its `dev` branch; its `[patch.crates-io]` list in
-  `app/Cargo.toml` must stay at the same rev (copy Rune's list when bumping).
-- The app holds no Helm logic beyond display: routing is helmd's (the Orchestrator host). It connects
-  as `cli` (client name `helm-app`); every reply and notification reaches the UI thread through
-  `AppHandle::update`, so state is only touched between frames.
-- Each checkout builds into its own `app/target` (`CARGO_TARGET_DIR`, set by mise). Run cargo
-  through `bash scripts/cargo.sh cargo …` (every `app:*` task does): it seeds a new target with an
-  APFS clone of a warm one (seconds) and queues behind a machine-wide gate of `HELM_CARGO_JOBS`
-  (default 2) cargo jobs, printing "waiting for a cargo slot". The heavy tasks (`check`,
-  `check:all`, `app:check`, `app:build`/`overflow`/`snap`) instead queue on one machine-wide gate,
-  `scripts/gate.sh`: `HELM_CHECK_JOBS` (default 3, 0 = off) at once, at nice 5, printing "waiting
-  for a check slot"; cargo inside one skips its own gate. A bare `cargo` in a fresh worktree
-  builds from cold (minutes). `mise run app:prune` deletes stale build output; `mise run app:seed`
-  (which helmd runs in the main checkout) does it only when `app/Cargo.lock` changed, so the seed
-  new worktrees clone holds current dependencies.
-- Headless runs (`--snap`, `--script`, `--tree`) never connect to helmd unless `HELM_APP_CONNECT=1`;
-  its sample scenes live in `app/src/sample.rs`. Visual changes are made in the Blood app and checked
-  with `mise run app:snap`; its scenes are in `blood/sample.blood`.
+- `blood/AGENTS.md` has its rules. It holds no Helm logic beyond display: routing is helmd's (the
+  Orchestrator host). It connects as `cli` (client name `helm-app`).
+- The files it keeps in `~/.helm/run` are read by the next version: `test/fixtures/app-state` holds
+  their formats.
+- `~/Applications/Helm.app` is the only app there is; `app:install` makes it. A build to try
+  (`app:run`) shows made-up data on a Mac and is no `.app`.
+- The heavy tasks (`check`, `check:all`, `app:check`, `app:overflow`, `app:snap`) queue on one
+  machine-wide gate, `scripts/gate.sh`: `HELM_CHECK_JOBS` (default 3, 0 = off) at once, at nice 5,
+  printing "waiting for a check slot".
+- The only Rust is `sidecar/`. Run its cargo through `mise run sidecar:build` and `sidecar:check`
+  (`scripts/cargo.sh`: its own target dir, `HELM_CARGO_JOBS`, default 2, at once).
 
 ## Testing
 
