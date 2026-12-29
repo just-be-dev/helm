@@ -185,6 +185,12 @@ pub struct Decisions {
 
 pub fn Decisions.answer(d: Decisions, block_id: str) -> Option<helm.protocol.DecisionAnswer> { d.answers.find { a => a.block_id == block_id } }
 
+/// The first open decision without a draft; the first open one when all have one.
+pub fn Decisions.first_open(d: Decisions) -> Option<str> {
+    let new = d.open.find { id => !(d.answer(id) is .Some(a) && a.state == "draft" && !a.stale) }
+    if new.is_some() || d.open.is_empty() { new } else { .Some(d.open[0].clone()) }
+}
+
 /// Drafts that go with the next Send (a stale one waits to be confirmed).
 pub fn Decisions.drafts(d: Decisions) -> u64 { d.answers.count { a => a.state == "draft" && !a.stale } }
 

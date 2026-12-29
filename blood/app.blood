@@ -97,6 +97,10 @@ pub struct App {
     pub peek: helm.peek.Peek = helm.peek.Peek.new()
     /// The needs-you answer panel, and the items opened in the strip (`agent/item`).
     pub need: Option<helm.needs.Panel> = .None
+    /// One that a document took the place of, with an answer begun in it.
+    pub need_kept: Option<helm.needs.Panel> = .None
+    /// A comment begun in a review that a document took the place of.
+    pub review_begun: Option<helm.review.Begun> = .None
     pub needs_open: Set<str> = []
     pub commands: helm.command.Commands = helm.command.Commands.new()
     /// The screens of the commands the app runs itself.
@@ -860,10 +864,7 @@ priv fn App.open_banner(mut a: App, target: helm.notify.Target) {
         .Focus => {}
         .Dispatch => a.select(.Dispatch)
         .Agent(id) => a.select(.Agent(id.clone()))
-        .Need { agent, item } => {
-            a.select(.Agent(agent.clone()))
-            if a.need_item(agent, item).is_some() { helm.needs.open(mut a, agent, item) }
-        }
+        .Need { agent, item } => helm.artifacts.open_item(mut a, agent, item)
         .Review(thread) => a.open_review(thread, .None)
         .Thread { agent, thread } => a.go_to(agent, .Some(thread.clone()))
     }
@@ -912,6 +913,8 @@ pub fn App.forget(mut a: App) {
     a.composer = old.composer
     a.session.dialog_text = old.session.dialog_text
     a.need = old.need
+    a.need_kept = old.need_kept
+    a.review_begun = old.review_begun
     a.compose = helm.thread_compose.Compose { drafts: old.compose.drafts }
     a.settings = old.settings
     a.profiles = old.profiles
