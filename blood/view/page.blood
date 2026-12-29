@@ -24,7 +24,8 @@ fn page(mut v: ui.View<helm.Msg>, w: f32, most: f32, gap: f32, body: |mut ui.Vie
     }
 }
 
-/// Text that wraps in `w` points. Blood UI's own wrapping takes the face's line height, so each line is drawn by itself.
+/// Text that wraps in `w` points, each line drawn by itself. Blood UI spaces wrapped lines too since 0.0.26
+/// (`Font.line_height`), but lost the second line of a settings card's text in a picture of the window.
 pub fn paragraph<M>(mut v: ui.View<M>, key: str, s: str, w: f32, t: Type, role: Ink) {
     let rows = rows_of(mut v, s, w, t.font())
     if rows.len() == 1 { v.text_box(key, s, .Fixed(w), .Fixed(t.lh), txt(mut v, t, role)); return }
