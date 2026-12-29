@@ -248,6 +248,12 @@ fn Rig.up(mut r: Rig, pane: helm.Pane, by: f32) -> f32 {
     r.w.scroll_of(helm.view.scroll_id(r.app, pane))
 }
 
+/// Other boxes scroll until the scene, which keeps a limited number of places, has let go of `pane`'s.
+fn Rig.crowd(mut r: Rig, pane: helm.Pane) {
+    for i in 0..r.w.eph.scroll_cap * 2 { let _ = r.w.eph.scroll_by(ui.key("crowd").index(i), 10.0, 100.0, r.w.now_ns) }
+    assert r.w.scroll_of(helm.view.scroll_id(r.app, pane)) == 0.0
+}
+
 test "the feed and only your messages each come back where they were left, or at their end" {
     provide { std.sys.Host } {
         let r = scene("feed-mine")?
@@ -267,12 +273,14 @@ test "the feed and only your messages each come back where they were left, or at
         let above = r.up(.Feed, 120.0)
         r.both(mut feed, mut mine)
         assert !feed.following && above > 0.0 && above < bottom
+        r.crowd(.Mine)
         r.key(.Char { ch: 109 }, switch)
         r.both(mut feed, mut mine)
         assert r.app.feed.mine && !mine.following
         assert std.f32.abs(r.w.scroll_of(helm.view.scroll_id(r.app, .Mine)) - left) < 1.0
         mine.to_end()
         r.both(mut feed, mut mine)
+        r.crowd(.Feed)
         r.key(.Char { ch: 109 }, switch)
         r.both(mut feed, mut mine)
         assert !feed.following && std.f32.abs(r.w.scroll_of(helm.view.scroll_id(r.app, .Feed)) - above) < 1.0

@@ -68,7 +68,9 @@ pub fn Tail.turn<M>(mut t: Tail, mut w: ui.Scene<M>) -> bool {
     let .Some(most) = end_of(w, t.id) else { t.away = true; return false }
     let was = t.following
     if t.away {
-        if t.following || t.jump || t.row.is_some() { t.away = false } else {
+        // The scene keeps only so many places: this box's may be gone.
+        if t.following { t.jump = true }
+        if t.jump || t.row.is_some() { t.away = false } else {
             if w.pending is .Rebuild { .. } | .Relayout { return false }
             t.away = false
             t.most = most
