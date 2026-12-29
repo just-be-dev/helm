@@ -775,6 +775,8 @@ export const PullRequest = MutableStruct({
 	 * does not raise one again once its item was resolved. Cleared when the PR leaves that state.
 	 */
 	notified: Schema.optionalKey(Schema.String),
+	/** The commits whose failing CI the agent was told about, newest last (`CI_FAILED_COMMITS_MAX`). */
+	ciFailedCommits: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
 }).annotate({ identifier: "PullRequest" });
 export interface PullRequest extends Schema.Schema.Type<typeof PullRequest> {}
 
@@ -818,6 +820,8 @@ export const DEPLOYMENT_URL_MAX = 2000;
 export const DEPLOYMENT_TEXT_MAX = 200;
 /** At most this many pull requests per agent; registering one more drops the oldest merged or closed one. */
 export const PULL_REQUESTS_MAX = 20;
+/** At most this many commits per pull request in `PullRequest.ciFailedCommits`; the oldest go first. */
+export const CI_FAILED_COMMITS_MAX = 20;
 /** Merged and closed pull requests stay this long, then helmd prunes them. */
 export const PULL_REQUEST_KEEP_DAYS = 30;
 export const PullRequestInput = MutableStruct({

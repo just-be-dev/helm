@@ -1228,6 +1228,7 @@ pub struct PullRequest {
     pub error: Option<String>,
     pub item_id: Option<String>,
     pub notified: Option<String>,
+    pub ci_failed_commits: Vec<String>,
 }
 
 /// `QuietThread`.

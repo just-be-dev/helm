@@ -1364,6 +1364,12 @@
 				},
 				"notified": {
 					"type": "string"
+				},
+				"ciFailedCommits": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
 				}
 			},
 			"required": [

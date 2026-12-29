@@ -672,7 +672,7 @@ started it, takes every held report along). See Supervisor for the report loop g
 
 **Wake window.** An idle agent is not woken by each notification on its own: a thread report
 (finished, stopped, interrupted, a long tool call), a handoff, a task that became ready, or a
-command card's clean exit or decline opens a wake window (config `limits.wakeWindowSeconds`,
+command card's clean exit or decline, or failing CI on a pull request opens a wake window (config `limits.wakeWindowSeconds`,
 default 60; 0 turns it off). Each further notification extends it, up to
 `limits.wakeWindowMaxSeconds` (default 120) after the first; when it closes, everything waiting
 goes out as one turn. What does not wait, and closes an open window early taking the rest along:
@@ -2082,6 +2082,15 @@ writes the list: `digest_set` keeps it.
   place while the state holds, and resolves itself when the threads are resolved, the PR merges
   (a done line is added) or closes (dropped). Failing CI and conflicts are the agent's job, not the
   user's: chips only. An item the agent resolved does not come back for the same signal.
+- **Failing CI wakes the agent**: when a poll finds the newest commit's checks failing, the agent
+  gets one `[helm]` message with the PR, the failing checks (from the commit's first 100) and the
+  thread; it waits in the wake window like a thread report. `PullRequest.ciFailedCommits` (the last
+  20) records the commit before the message goes out, so reruns, flapping checks and restarts do not
+  repeat it; a new failing commit does send one. Passing CI sends nothing, nor do merged, closed and
+  removed PRs. GitHub calls a commit failing at its first failed check, so the message says how many
+  are still running. A PR already stored as failing without a record (from before this existed) is
+  recorded silently. The thread is not told: its prompt says to register the PR and report without
+  waiting for CI, and the agent messages it when a failure needs a fix.
 - **Not now**: `digest.pullRequest {dismiss}` drops the open item without messaging the agent; it
   returns only on a new signal (new review activity, or a fresh transition into `merge`).
 - **Shown** as a `## Pull requests` section in `DIGEST.md`, open PRs under each agent in the

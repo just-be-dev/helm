@@ -15,7 +15,7 @@ export function pullRequestTool(ctx: { client: ClientSource; agentId?: () => Pro
 	return defineHelmTool({
 		name: PULL_REQUEST_TOOL_NAME,
 		label: "Pull request",
-		description: `Register every GitHub pull request you open (right after \`gh pr create\`), or \`remove\` one Helm should stop tracking. Helm shows it as a chip in the app, polls GitHub for its review, CI and merge state, and puts a card in front of the user when it gets review comments or is approved and ready to merge; merged and closed PRs move to done and you get a note. \`set\`: \`url\` (https://github.com/<owner>/<name>/pull/<n>), optional \`threadId\` (a thread registers itself by default), \`taskId\`, one-line \`note\`. \`remove\`: the URL or owner/name#n.`,
+		description: `Register every GitHub pull request you open (right after \`gh pr create\`), or \`remove\` one Helm should stop tracking. Helm shows it as a chip in the app, polls GitHub for its review, CI and merge state, and puts a card in front of the user when it gets review comments or is approved and ready to merge; merged and closed PRs move to done and the agent gets a note; failing CI wakes the agent once per commit. \`set\`: \`url\` (https://github.com/<owner>/<name>/pull/<n>), optional \`threadId\` (a thread registers itself by default), \`taskId\`, one-line \`note\`. \`remove\`: the URL or owner/name#n.`,
 		parameters: Type.Object({
 			action: stringEnum(["set", "remove"] as const),
 			url: Type.String({ description: "The PR's URL, or owner/name#number for remove." }),

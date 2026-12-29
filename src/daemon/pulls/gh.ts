@@ -27,6 +27,12 @@ export interface GhPull {
 	state: PullRequestState;
 	draft: boolean;
 	checks: PullRequestChecks;
+	/** The commit `checks` is about (the PR's newest). */
+	commit?: string;
+	/** The failing checks among the commit's first 100: "test", "lint (timed out)". */
+	failedChecks: string[];
+	/** How many of those checks have not finished. */
+	runningChecks: number;
 	review: PullRequestReview;
 	mergeable: PullRequestMergeable;
 	updatedAt: string;
@@ -44,7 +50,10 @@ export interface GhClient {
 }
 
 const FIELDS = `number title url state isDraft updatedAt mergeable mergeStateStatus reviewDecision
-commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+commits(last: 1) { nodes { commit { oid statusCheckRollup { state
+  contexts(first: 100) { nodes { __typename
+    ... on CheckRun { name status conclusion }
+    ... on StatusContext { context state } } } } } } }
 reviewThreads(last: 50) { nodes { isResolved path line
   comments(first: 1) { nodes { author { __typename login } body createdAt } }
   latest: comments(last: 1) { nodes { author { __typename login } createdAt } } } }
@@ -73,6 +82,27 @@ function checksOf(rollup: string): PullRequestChecks {
 	if (rollup === "FAILURE" || rollup === "ERROR") return "failing";
 	if (rollup === "PENDING" || rollup === "EXPECTED") return "pending";
 	return "none";
+}
+
+/** Conclusions that fail a commit's rollup. */
+const FAILED_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"]);
+
+/** The failing and unfinished checks of a rollup: check runs (Actions, apps) and commit statuses. */
+function checkDetails(rollup: Json): Pick<GhPull, "failedChecks" | "runningChecks"> {
+	const failed = new Set<string>();
+	let running = 0;
+	for (const c of nodes(rollup.contexts)) {
+		if (c.__typename === "StatusContext") {
+			const state = checksOf(str(c.state));
+			if (state === "failing") failed.add(str(c.context));
+			else if (state === "pending") running++;
+		} else if (c.status !== "COMPLETED") running++;
+		else if (FAILED_CONCLUSIONS.has(str(c.conclusion))) {
+			const how = str(c.conclusion).toLowerCase().replaceAll("_", " ");
+			failed.add(how === "failure" ? str(c.name) : `${str(c.name)} (${how})`);
+		}
+	}
+	return { failedChecks: [...failed], runningChecks: running };
 }
 
 function reviewOf(decision: string): PullRequestReview {
@@ -110,17 +140,20 @@ export function parsePull(pr: Json, viewer: string): GhPull {
 	}
 	for (const r of nodes(pr.reviews)) if (others(obj(r.author))) later(str(r.submittedAt));
 	const state: PullRequestState = pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : "open";
-	const rollup = obj(obj(obj(nodes(pr.commits)[0]).commit).statusCheckRollup);
+	const commit = obj(obj(nodes(pr.commits)[0]).commit);
+	const rollup = obj(commit.statusCheckRollup);
 	const out: GhPull = {
 		title: str(pr.title),
 		state,
 		draft: pr.isDraft === true,
 		checks: checksOf(str(rollup.state)),
+		...checkDetails(rollup),
 		review: reviewOf(str(pr.reviewDecision)),
 		mergeable: mergeableOf(str(pr.mergeable), str(pr.mergeStateStatus)),
 		updatedAt: str(pr.updatedAt),
 		threads,
 	};
+	if (str(commit.oid)) out.commit = str(commit.oid);
 	if (activityAt) out.activityAt = activityAt;
 	return out;
 }
