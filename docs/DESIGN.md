@@ -127,6 +127,7 @@ normal session files, `helm open <thread>` can hand one to an interactive Pi.
                             HELM_HOME too long for a socket path: /tmp/helm-<uid>/<hash>.sock
   run/helmd.pid, run/helmd.log   single-instance lock (pid), daemon log (run/helmd.1.log: previous part)
   run/main-moves.json       main's last tips per repository, and the notices about them (see Main moved under a thread)
+  run/usage-limits.json     last subscription limits and the waits after a refusal (src/daemon/usage/gate.ts)
   run/stopped               present while helmd is stopped on purpose (see Supervisor, Restart)
   run/app-crashes/          the app's own crash reports (written by the app, not helmd;
                             `blood/crash_log.blood`, guide "When the app crashes")
@@ -1983,7 +1984,7 @@ When the host loses its connection, Helm waits for it instead of failing every c
   and 60 s, then lets the error show.
 - **Background calls** fail quietly and recover on their own. The Recent work summarizer
   records no `lastError` and runs again on `network.changed` online. Subscription limits keep
-  the last numbers. The classifier already falls back to the Orchestrator model. A Cloudflare OAuth
+  the last numbers and say how old they are. The classifier already falls back to the Orchestrator model. A Cloudflare OAuth
   token request reports a one-line network error.
 
 ## Digest
@@ -2820,10 +2821,26 @@ old `anthropic` one beside `pi-sub-anthropic`; one account on two profiles count
 `GET https://api.anthropic.com/api/oauth/usage` (`anthropic-beta: oauth-2025-04-20`), the
 undocumented endpoint Claude Code's `/usage` reads. Each login answers `windows` (`five_hour`,
 `seven_day`, model-specific weekly ones when active) with `utilization` (percent used) and
-`resetsAt`, plus `extraUsage` when enabled. Read-only, cached 60 s per token, 10 s timeout; a token
+`resetsAt`, plus `extraUsage` when enabled. Read-only, 10 s timeout; a token
 past its expiry is reported `expired` (helmd never refreshes it: that would rotate Pi's refresh
 token) and nothing is sent. Tokens never leave helmd. `helm costs`, `/costs`, `helm doctor` and
 the Costs view show it; an older helmd without the method shows costs only.
+
+*When the service is asked:* only `LimitsGate` (`src/daemon/usage/gate.ts`) lets a request out, one
+gate per account and service, for every caller. Numbers are fresh for 5 minutes; `refresh` lowers
+that to 2, never less; overlapping reads share one request. After a failure nothing is sent until the
+wait is over, `refresh` and a new token included:
+- 429: 5 minutes, doubling to 2 hours, plus up to 20% jitter; a `Retry-After` replaces it when it is
+  longer (followed up to 6 hours).
+- Other errors: the same, up to 30 minutes. A refused token (401) also ends its wait with a new token.
+- No connection: 2 minutes.
+
+Meanwhile the login answers its last good windows (`fetchedAt` says from when) with `waiting`
+(`reason`, `nextTryAt`); with no numbers yet the status is `error`. Waits and numbers live in
+`run/usage-limits.json` (a hash of the token, never the token), so a helmd restart neither asks
+at once nor forgets a wait. helmd.log has a line per request, failure (HTTP status, `Retry-After`)
+and wait, with the login's requests in the last hour; people read "Claude is limiting how often we
+can check, next try in 8 min".
 
 *Extra usage:* the same Claude answer has `extra_usage`, the credits used past the plan's limits this
 month, for the whole account. `ExtraUsage` keeps `enabled`, `usedUsd`, `limitUsd` (absent: no

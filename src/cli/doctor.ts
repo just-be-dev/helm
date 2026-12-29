@@ -25,7 +25,14 @@ import { ENV } from "../protocol/env.ts";
 import { PROTOCOL_VERSION } from "../protocol/methods.ts";
 import { MAIN_PROFILE_ID } from "../protocol/profiles.ts";
 import { mapModelString, modelFamily, type ProviderMap, CLAUDE_PROVIDER } from "../protocol/provider-map.ts";
-import { formatExtraUsage, formatResetIn, type UsageLimitsResult } from "../protocol/usage.ts";
+import {
+	formatExtraUsage,
+	formatResetIn,
+	limitsAgeText,
+	limitsWaitingText,
+	type UsageLimitsResult,
+	windowStartedOver,
+} from "../protocol/usage.ts";
 import { helmVersion } from "../protocol/version.ts";
 import { loadConfig, loadProviderMap } from "../store/config.ts";
 import { readJson } from "../store/fs.ts";
@@ -318,13 +325,17 @@ export async function limitChecks(client: Pick<HelmClient, "request">): Promise<
 		const name = `subscription ${l.provider}${l.profileId === MAIN_PROFILE_ID ? "" : ` (${l.profileName ?? l.profileId})`}`;
 		if (l.status === "expired")
 			return { name, level: "warn", detail: "login token expired; Pi refreshes it on the next call that uses it" };
-		if (l.status === "error") return { name, level: "warn", detail: `could not read limits: ${l.error ?? "unknown"}` };
+		if (l.status === "error")
+			return { name, level: "warn", detail: `no limits yet: ${limitsWaitingText(l) || (l.error ?? "unknown")}` };
 		const parts = l.windows.map((w) => {
+			if (windowStartedOver(w)) return `${w.label} started over, not checked since`;
 			const reset = formatResetIn(w.resetsAt);
 			return `${w.label} ${Math.round(Math.max(0, 100 - w.utilization))}% left${reset ? ` (resets ${reset})` : ""}`;
 		});
 		if (l.extraUsage) parts.push(`extra usage ${formatExtraUsage(l.extraUsage)}`);
-		const tight = l.windows.some((w) => w.utilization >= 90);
+		const old = limitsAgeText(l);
+		if (old) parts.push(old);
+		const tight = l.windows.some((w) => w.utilization >= 90 && !windowStartedOver(w));
 		const who = l.account ? `${l.account}: ` : "";
 		return { name, level: tight ? "warn" : "ok", detail: `${who}${parts.join(", ") || "no active limit windows"}` };
 	});

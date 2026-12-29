@@ -41,7 +41,7 @@ pub fn allowance_card(s: helm.App, mut v: ui.View<helm.Msg>) {
         for x in g.sections {
             v.col(x.title, ui.Box { gap: 6.0 }) { mut v =>
                 short(mut v, "title", x.title, w, SMALL_MEDIUM, TEXT)
-                if x.note is .Some(why) { paragraph(mut v, "note", why, w, SMALL, BODY) }
+                if x.note is .Some(why) { paragraph(mut v, "note", why, w, SMALL, if x.rows.is_empty() { BODY } else { FAINT }) }
                 for r in x.rows { usage_window(mut v, r, w) }
             }
         }
@@ -68,7 +68,7 @@ fn usage_window(mut v: ui.View<helm.Msg>, r: helm.allowance.Row, w: f32) {
             let _ = tag(mut v, "label", r.label, w - 150.0, SMALL, BODY)
             v.space()
             pace_bar(mut v, "bar", CARD_BAR, true, r.used, r.elapsed, palette(r.hue, ACCENT), level(r.level))
-            v.row("used", ui.Box { w: .Fixed(34.0) }) { mut v => let _ = tag(mut v, "t", "${helm.text.fixed(r.used, 0)}%", 40.0, SMALL_MEDIUM, TEXT) }
+            v.row("used", ui.Box { w: .Fixed(34.0) }) { mut v => let _ = tag(mut v, "t", r.percent, 40.0, SMALL_MEDIUM, TEXT) }
         }
         v.row("sub", ui.Box { h: .Fixed(12.0), gap: 8.0, align: .Center }) { mut v =>
             if r.reset is .Some(at) { let _ = tag(mut v, "reset", at, w - 80.0, SMALL, FAINT) }

@@ -14,7 +14,8 @@
  * `utilization` (percent used, 0–100) and `resets_at` (ISO), plus `extra_usage`. The endpoint is
  * undocumented: parsing is lenient and anything unexpected shows as an error, not a crash. The
  * call is read-only and costs no usage. helmd never refreshes a token itself (that rotates the
- * refresh token under Pi); an expired one is reported as such. Answers are cached briefly.
+ * refresh token under Pi); an expired one is reported as such. When a request goes out at all is
+ * decided in `gate.ts`, once per login: fresh numbers, waits after a 429 or an error, restarts.
  *
  * ChatGPT Plus/Pro logins (Pi's `openai-codex` provider: an `oauth` credential with an
  * `accountId`) are read from the endpoint Codex CLI's `/status` reads (`codex-rs/backend-client`,
@@ -31,15 +32,22 @@
 
 import { readFileSync } from "node:fs";
 import { isNetworkError } from "../../protocol/network.ts";
-import type { ExtraUsage, SubscriptionLimits, SubscriptionWindow, UsageLimitsResult } from "../../protocol/usage.ts";
+import {
+	type ExtraUsage,
+	limitsWaitingText,
+	type SubscriptionLimits,
+	type SubscriptionWindow,
+	serviceName,
+	type UsageLimitsResult,
+} from "../../protocol/usage.ts";
 import { profileAuthPath, readProfiles } from "../../store/profiles.ts";
 import type { HelmPaths } from "../../store/paths.ts";
 import { CLAUDE_ACCOUNT_PROVIDER, CLAUDE_PROVIDER, neutralProvider } from "../../protocol/provider-map.ts";
+import { type GateOptions, LimitsGate, type Numbers, type Outcome } from "./gate.ts";
 
 export const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 export const CLAUDE_USAGE_BETA = "oauth-2025-04-20";
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
-const CACHE_MS = 60_000;
 const TIMEOUT_MS = 10_000;
 
 /** Known windows, in display order. Others with a `utilization` are shown under their own id. */
@@ -234,6 +242,7 @@ export type FetchLike = (
 	ok: boolean;
 	status: number;
 	json(): Promise<unknown>;
+	headers?: { get(name: string): string | null };
 }>;
 
 export interface LimitsOptions {
@@ -241,13 +250,17 @@ export interface LimitsOptions {
 	/** HTTP (tests). Default: global `fetch`. */
 	fetch?: FetchLike;
 	now?: () => number;
+	/** 0 to 1, for the backoff's jitter (tests). */
+	random?: () => number;
+	/** Requests, failures and waits. */
+	log?: GateOptions["log"];
 	/** A request failed on a network error (helmd's monitor checks the network). */
 	onNetworkError?: (error: unknown) => void;
 	/** Fresh numbers came in for a login (not from the cache): the extra-usage record keeps them. */
 	onRead?: (limits: SubscriptionLimits) => void;
 }
 
-/** Fetches and caches limits per login. */
+/** Reads limits per login, through one `LimitsGate`. */
 export class SubscriptionLimitsReader {
 	private readonly paths: HelmPaths;
 	private readonly env: NodeJS.ProcessEnv;
@@ -255,8 +268,7 @@ export class SubscriptionLimitsReader {
 	private readonly now: () => number;
 	private readonly onNetworkError: ((error: unknown) => void) | undefined;
 	private readonly onRead: ((limits: SubscriptionLimits) => void) | undefined;
-	/** By profile and provider; keeps the answer of the same token only. */
-	private readonly cache = new Map<string, { access: string; at: number; limits: SubscriptionLimits }>();
+	private readonly gate: LimitsGate;
 
 	constructor(paths: HelmPaths, options: LimitsOptions = {}) {
 		this.paths = paths;
@@ -267,6 +279,12 @@ export class SubscriptionLimitsReader {
 		this.now = options.now ?? Date.now;
 		this.onNetworkError = options.onNetworkError;
 		this.onRead = options.onRead;
+		this.gate = new LimitsGate({
+			path: paths.usageLimits,
+			now: this.now,
+			...(options.random === undefined ? {} : { random: options.random }),
+			...(options.log === undefined ? {} : { log: options.log }),
+		});
 	}
 
 	/** Every subscription login (Claude, ChatGPT) of every profile. */
@@ -297,18 +315,12 @@ export class SubscriptionLimitsReader {
 	}
 
 	async read(options: { refresh?: boolean } = {}): Promise<UsageLimitsResult> {
-		const logins = this.logins();
-		const live = new Set(logins.map((l) => `${l.profileId}|${l.provider}`));
-		for (const key of this.cache.keys()) if (!live.has(key)) this.cache.delete(key);
-		return { logins: await Promise.all(logins.map((l) => this.one(l, options.refresh === true))) };
+		return { logins: await Promise.all(this.logins().map((l) => this.one(l, options.refresh === true))) };
 	}
 
-	/** One login's limits (cached for a minute). */
+	/** One login's limits. While the gate is shut: the last good numbers, or plain words when there are none. */
 	async one(login: SubscriptionLogin, refresh = false): Promise<SubscriptionLimits> {
-		const key = `${login.profileId}|${login.provider}`;
 		const now = this.now();
-		const cached = this.cache.get(key);
-		if (!refresh && cached && cached.access === login.access && now - cached.at < CACHE_MS) return cached.limits;
 		const limits: SubscriptionLimits = {
 			profileId: login.profileId,
 			provider: login.provider,
@@ -323,6 +335,32 @@ export class SubscriptionLimitsReader {
 			limits.status = "expired";
 			return limits;
 		}
+		const { numbers, wait } = await this.gate.read(
+			{
+				key: gateKey(login),
+				service: login.service,
+				profileId: login.profileId,
+				name: `${serviceName(login.service)} · profile ${login.profileId} · ${login.provider}`,
+				access: login.access,
+			},
+			() => this.ask(login, limits),
+			refresh,
+		);
+		if (wait?.reason === "login") {
+			limits.status = "expired";
+			return limits;
+		}
+		if (wait) limits.waiting = { reason: wait.reason, nextTryAt: new Date(wait.until).toISOString() };
+		if (numbers) Object.assign(limits, structuredClone(numbers));
+		else {
+			limits.status = "error";
+			limits.error = limits.waiting ? limitsWaitingText(limits, this.now()) : "not read yet";
+		}
+		return limits;
+	}
+
+	/** The request itself. `who`: the login's labels, for `onRead`. */
+	private async ask(login: SubscriptionLogin, who: SubscriptionLimits): Promise<Outcome> {
 		const chatgpt = login.service === "chatgpt";
 		const url = chatgpt ? CHATGPT_USAGE_URL : CLAUDE_USAGE_URL;
 		const headers: Record<string, string> = { authorization: `Bearer ${login.access}`, accept: "application/json" };
@@ -330,28 +368,35 @@ export class SubscriptionLimitsReader {
 		else headers["anthropic-beta"] = CLAUDE_USAGE_BETA;
 		try {
 			const res = await this.fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
-			if (res.status === 401) {
-				limits.status = "expired";
-			} else if (!res.ok) {
-				limits.status = "error";
-				limits.error = `HTTP ${res.status} from ${url}`;
-			} else {
-				const body = await res.json();
-				Object.assign(limits, chatgpt ? parseChatGptUsage(body) : parseClaudeUsage(body));
+			if (!res.ok) {
+				const kind = res.status === 429 ? "rate_limited" : res.status === 401 ? "login" : "error";
+				const retryAfter = res.headers?.get("retry-after") ?? undefined;
+				return { kind, detail: `HTTP ${res.status} from ${url}`, ...(retryAfter === undefined ? {} : { retryAfter }) };
 			}
+			const body = await res.json();
+			const numbers: Numbers = {
+				...(chatgpt ? parseChatGptUsage(body) : parseClaudeUsage(body)),
+				fetchedAt: new Date(this.now()).toISOString(),
+			};
+			this.onRead?.({ ...who, ...structuredClone(numbers) });
+			return { kind: "ok", numbers };
 		} catch (error) {
-			// Offline: the last numbers (their `fetchedAt` says how old) rather than an error, when
-			// there are some; the next read fetches again (errors are not cached).
-			if (isNetworkError(error)) {
-				this.onNetworkError?.(error);
-				if (cached) return cached.limits;
-			}
-			limits.status = "error";
-			// Never include the request (it holds the token); the message of a network error does not.
-			limits.error = error instanceof Error ? error.message : String(error);
+			const network = isNetworkError(error);
+			if (network) this.onNetworkError?.(error);
+			// fetch quotes a header it refuses: never let the token through.
+			const text = (error instanceof Error ? error.message : String(error)).replaceAll(login.access, "<token>");
+			return { kind: network ? "network" : "error", detail: `${text} (${url})` };
 		}
-		if (limits.status !== "error") this.cache.set(key, { access: login.access, at: now, limits });
-		if (limits.status === "ok") this.onRead?.(limits);
-		return limits;
 	}
+}
+
+/**
+ * What a login is to the service: the account, when the credential names it, so one account on two
+ * profiles (or on another provider id after signing in again) has one gate.
+ */
+function gateKey(login: SubscriptionLogin): string {
+	const account = login.identity ?? login.accountId;
+	return account
+		? `${login.service}|${account}`
+		: `${login.service}|${login.profileId}|${login.provider}|${login.account ?? ""}`;
 }

@@ -527,6 +527,15 @@ export const SubscriptionWindow = MutableStruct({
 }).annotate({ identifier: "SubscriptionWindow" });
 export interface SubscriptionWindow extends Schema.Schema.Type<typeof SubscriptionWindow> {}
 
+/** Why helmd does not ask the service about a login's limits now, and when it asks again. */
+export const LimitsWaiting = MutableStruct({
+	/** `rate_limited`: told to ask less often. `error`: it answered with an error. `network`: it was not reached. */
+	reason: Schema.Literals(["rate_limited", "error", "network"]),
+	/** ISO. helmd asks on the first read after it. */
+	nextTryAt: Schema.String,
+}).annotate({ identifier: "LimitsWaiting" });
+export interface LimitsWaiting extends Schema.Schema.Type<typeof LimitsWaiting> {}
+
 /**
  * The limits of one subscription login: a Claude Pro/Max or ChatGPT Plus/Pro (Codex) OAuth credential
  * in a profile's auth.json.
@@ -547,13 +556,15 @@ export const SubscriptionLimits = MutableStruct({
 	windows: Schema.mutable(Schema.Array(SubscriptionWindow)),
 	/** Credits past the plan limits, on or off. Absent when the answer does not mention them (unknown, not $0). */
 	extraUsage: Schema.optionalKey(ExtraUsage),
-	/** When the numbers were fetched (ISO). */
+	/** When the numbers were fetched (ISO). Old while `waiting`. */
 	fetchedAt: Schema.String,
+	/** The last read failed. With numbers (`ok`) they are the last good ones; without, the status is `error`. */
+	waiting: Schema.optionalKey(LimitsWaiting),
 }).annotate({ identifier: "SubscriptionLimits" });
 export interface SubscriptionLimits extends Schema.Schema.Type<typeof SubscriptionLimits> {}
 
 export const UsageLimitsParams = MutableStruct({
-	/** Skip the cache (default: answers up to a minute old are reused). */
+	/** Ask again when the numbers are over 2 minutes old (default: 5). Never ends a wait (`waiting`). */
 	refresh: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "UsageLimitsParams" });
 export interface UsageLimitsParams extends Schema.Schema.Type<typeof UsageLimitsParams> {}
@@ -575,6 +586,41 @@ export function formatResetIn(resetsAt: string | undefined, now: number = Date.n
 	if (hours < 48) return minutes % 60 === 0 ? `in ${hours}h` : `in ${hours}h ${minutes % 60}m`;
 	const days = Math.floor(hours / 24);
 	return hours % 24 === 0 ? `in ${days}d` : `in ${days}d ${hours % 24}h`;
+}
+
+/** Numbers older than this say so, also when nothing is wrong. */
+const OLD_LIMITS_MS = 15 * 60_000;
+
+const inWords = (ms: number): string => {
+	const minutes = Math.max(1, Math.round(ms / 60_000));
+	return minutes < 60 ? `${minutes} min` : formatResetIn(new Date(ms).toISOString(), 0).slice(3);
+};
+
+/** "Claude is limiting how often we can check, next try in 8 min". Empty when nothing is wrong. */
+export function limitsWaitingText(l: SubscriptionLimits, now: number = Date.now()): string {
+	if (!l.waiting) return "";
+	const name = serviceName(l.service);
+	const { reason, nextTryAt } = l.waiting;
+	const why =
+		reason === "rate_limited"
+			? `${name} is limiting how often we can check`
+			: reason === "network"
+				? `could not reach ${name}`
+				: `${name} could not answer`;
+	const left = Date.parse(nextTryAt) - now;
+	return `${why}, next try ${left > 0 ? `in ${inWords(left)}` : "soon"}`;
+}
+
+/** "as of 12 min ago · Claude is limiting …" for old numbers. Empty when they are recent. */
+export function limitsAgeText(l: SubscriptionLimits, now: number = Date.now()): string {
+	const age = now - Date.parse(l.fetchedAt);
+	if (l.status !== "ok" || (!l.waiting && !(age >= OLD_LIMITS_MS))) return "";
+	return [`as of ${inWords(age)} ago`, limitsWaitingText(l, now)].filter(Boolean).join(" · ");
+}
+
+/** Whether a window started over since its numbers were read, so its use is not known. */
+export function windowStartedOver(w: SubscriptionWindow, now: number = Date.now()): boolean {
+	return w.resetsAt !== undefined && Date.parse(w.resetsAt) <= now;
 }
 
 /** The subscription's name: "Claude", "ChatGPT". */
@@ -600,11 +646,17 @@ export function formatSubscriptionLimits(r: UsageLimitsResult, now: number = Dat
 			continue;
 		}
 		if (l.status === "error") {
-			lines.push(`    could not read limits: ${l.error ?? "unknown error"}`);
+			lines.push(`    no numbers yet: ${limitsWaitingText(l, now) || (l.error ?? "unknown error")}`);
 			continue;
 		}
+		const old = limitsAgeText(l, now);
+		if (old) lines.push(`    ${old}`);
 		if (l.windows.length === 0) lines.push("    no active limit windows reported");
 		for (const w of l.windows) {
+			if (windowStartedOver(w, now)) {
+				lines.push(`    ${padEnd(w.label, 16)} started over, not checked since`);
+				continue;
+			}
 			const left = Math.max(0, 100 - w.utilization);
 			const reset = formatResetIn(w.resetsAt, now);
 			lines.push(

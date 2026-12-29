@@ -509,19 +509,27 @@ describe("usage limits: Claude and ChatGPT subscription allowance", () => {
 			await reader.read();
 			assert.equal(mock.calls.length, 1, "cached");
 			await reader.read({ refresh: true });
-			assert.equal(mock.calls.length, 2, "refresh skips the cache");
-			now += 120_000;
+			assert.equal(mock.calls.length, 1, "refresh too, right after a read");
+			now += 2 * 60_000;
 			await reader.read();
-			assert.equal(mock.calls.length, 3, "the cache expires");
+			assert.equal(mock.calls.length, 1);
+			await reader.read({ refresh: true });
+			assert.equal(mock.calls.length, 2, "refresh asks sooner");
+			now += 5 * 60_000;
+			await reader.read();
+			assert.equal(mock.calls.length, 3, "numbers get old");
 
 			const text = formatSubscriptionLimits(r, Date.parse("2026-11-25T17:00:00Z"));
 			assert.match(text, /^Subscription allowance left\n {2}Claude · profile Main · pi-sub-anthropic\n/);
 			assert.match(text, /5-hour\s+58% left {2}\(42% used, resets in 3h 20m\)/);
 			assert.match(text, /weekly\s+92% left {2}\(8% used, resets in 4d 6h\)/);
 
+			// Each with nothing remembered from the reads above.
+			let n = 0;
+			const apart = () => ({ ...paths, usageLimits: join(home, `limits-${n++}.json`) });
 			// 401: the token is stale (Pi refreshes it); never refreshed by helmd.
 			const expiredFetch = mockFetch(() => ({ status: 401, body: { error: "x" } }));
-			const r401 = await new SubscriptionLimitsReader(paths, {
+			const r401 = await new SubscriptionLimitsReader(apart(), {
 				env: { PI_CODING_AGENT_DIR: dir },
 				fetch: expiredFetch.fetch,
 				now: () => now,
@@ -529,14 +537,14 @@ describe("usage limits: Claude and ChatGPT subscription allowance", () => {
 			assert.equal(r401.logins[0]?.status, "expired");
 
 			const failing = mockFetch(() => new Error("connect ECONNREFUSED"));
-			const rErr = await new SubscriptionLimitsReader(paths, {
+			const rErr = await new SubscriptionLimitsReader(apart(), {
 				env: { PI_CODING_AGENT_DIR: dir },
 				fetch: failing.fetch,
 				now: () => now,
 			}).read();
 			assert.equal(rErr.logins[0]?.status, "error");
-			assert.equal(rErr.logins[0]?.error, "connect ECONNREFUSED");
-			assert.match(formatSubscriptionLimits(rErr), /could not read limits: connect ECONNREFUSED/);
+			assert.equal(rErr.logins[0]?.error, "could not reach Claude, next try in 2 min");
+			assert.match(formatSubscriptionLimits(rErr, now), /no numbers yet: could not reach Claude, next try in 2 min/);
 
 			// A token past its expiry is not sent at all.
 			write(
@@ -544,7 +552,7 @@ describe("usage limits: Claude and ChatGPT subscription allowance", () => {
 				JSON.stringify({ "pi-sub-anthropic": { type: "oauth", access: FAKE_TOKEN, expires: now - 1 } }),
 			);
 			const quiet = mockFetch(() => ({ status: 200, body: USAGE_ANSWER }));
-			const rOld = await new SubscriptionLimitsReader(paths, {
+			const rOld = await new SubscriptionLimitsReader(apart(), {
 				env: { PI_CODING_AGENT_DIR: dir },
 				fetch: quiet.fetch,
 				now: () => now,
@@ -567,7 +575,7 @@ describe("usage limits: Claude and ChatGPT subscription allowance", () => {
 					? new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND api.anthropic.com") })
 					: { status: 200, body: USAGE_ANSWER },
 			);
-			const now = Date.parse("2026-11-25T17:00:00Z");
+			let now = Date.parse("2026-11-25T17:00:00Z");
 			const reported: unknown[] = [];
 			const reader = new SubscriptionLimitsReader(paths, {
 				env: { PI_CODING_AGENT_DIR: dir },
@@ -581,9 +589,11 @@ describe("usage limits: Claude and ChatGPT subscription allowance", () => {
 			);
 			assert.equal((await reader.read()).logins[0]?.status, "ok");
 			offline = true;
-			const r = await reader.read({ refresh: true });
+			now += 5 * 60_000;
+			const r = await reader.read();
 			assert.equal(r.logins[0]?.status, "ok", "the cached numbers, not an error");
 			assert.equal(r.logins[0]?.windows[0]?.utilization, 42);
+			assert.equal(r.logins[0]?.waiting?.reason, "network");
 			assert.equal(reported.length, 1);
 		} finally {
 			cleanup();

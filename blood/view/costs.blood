@@ -93,7 +93,7 @@ fn login_limits(mut v: ui.View<helm.Msg>, l: helm.costs.Login, w: f32) {
         let _ = tag(mut v, "name", l.who, w * 0.6, UI_MEDIUM, TEXT)
         let _ = tag(mut v, "whence", l.whence, w * 0.35, SMALL, FAINT)
     }
-    if l.note is .Some(why) { paragraph(mut v, "note", why, w, SMALL, BODY) }
+    if l.note is .Some(why) { paragraph(mut v, "note", why, w, SMALL, if l.windows.is_empty() { BODY } else { FAINT }) }
     for x in l.windows {
         // Several subscriptions: each in its own colour, as in the sidebar; one: by how much is used.
         let role = if l.hue.is_some() { palette(l.hue, ACCENT) } else if x.level is .Low | .Critical { level(x.level) } else { PALETTE[1] }
