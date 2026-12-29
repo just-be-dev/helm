@@ -447,7 +447,7 @@ pub struct Login {
     pub whence: str
     /// Palette slot, shared with the footer's bar; none while there is a single subscription.
     pub hue: Option<u64>
-    /// Why there are no windows, or that the token expired.
+    /// Why there are no windows, that the token expired, or how old the numbers are.
     pub note: Option<str> = .None
     pub windows: Vec<Window> = []
     /// "extra usage: $12.50 of $50.00 this month"
@@ -477,11 +477,15 @@ pub fn limits_card(logins: Vec<helm.protocol.SubscriptionLimits>, profile: Optio
         let login = Login { who, whence, hue: hue[i] }
         login.note = match l.status {
             "expired" => .Some("login token expired; Pi refreshes it on the next call that uses it")
-            "error" => .Some("could not read limits: ${l.error ?? "unknown error"}")
-            _ => if l.windows.is_empty() { .Some("no active limit windows reported") } else { .None }
+            "error" => .Some(helm.allowance.missing_text(l, now))
+            _ => if l.windows.is_empty() { .Some("no active limit windows reported") } else { helm.allowance.age_text(l, now) }
         }
         for w in l.windows {
             let p = helm.allowance.pace(w, now)
+            if p.started_over {
+                login.windows.push(Window { id: w.id.clone(), label: w.label.clone(), detail: helm.allowance.STARTED_OVER, left: "–", used: 0.0, level: .Normal })
+                continue
+            }
             let resets = if p.reset is .Some(at) { " · resets in ${helm.time.until(at, now)}" } else { "" }
             login.windows.push(Window {
                 id: w.id.clone(), label: w.label.clone(), detail: "${helm.text.fixed(p.used_pct(), 0)}% used$resets"

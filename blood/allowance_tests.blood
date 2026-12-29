@@ -149,6 +149,43 @@ test "other profiles stay out unless nearly spent" {
     assert glance([warp, main]).others is .None
 }
 
+fn waits(l: helm.protocol.SubscriptionLimits, reason: str) -> helm.protocol.SubscriptionLimits {
+    helm.protocol.SubscriptionLimits {
+        waiting: .Some(helm.protocol.LimitsWaiting { reason: reason.clone(), next_try_at: helm.time.format_iso_ms(NOW + 480_000) })
+        fetched_at: helm.time.format_iso_ms(NOW - 720_000), ..l.clone()
+    }
+}
+
+test "old numbers stay and say how old they are" {
+    let l = login("main", [weekly(38.0, 2 * DAY + 6 * HOUR)])
+    let g = glance([waits(l, "rate_limited")])
+    assert g.line == "38% used · resets Sat" && g.sections[0].rows[0].percent == "38%"
+    assert g.sections[0].note == .Some("as of 12 min ago · Claude is limiting how often we can check, next try in 8 min")
+    assert g.bars[0].tip.contains("as of 12 min ago")
+    // Recent and nothing wrong: no note. Hours old (the app slept): the age alone.
+    assert glance([l.clone()]).sections[0].note is .None
+    let slept = helm.protocol.SubscriptionLimits { fetched_at: helm.time.format_iso_ms(NOW - 2 * HOUR), ..l.clone() }
+    assert helm.allowance.age_text(slept, NOW) == .Some("as of 2h ago")
+    // Unused days ago may be used by now; low stays low.
+    let unused = login("main", [weekly(38.0, DAY + 4 * HOUR)])
+    assert glance([unused.clone()]).level is .Unused
+    assert glance([waits(unused, "network")]).level is .Normal
+    assert glance([waits(login("main", [weekly(92.4, 3 * DAY)]), "error")]).level is .Critical
+}
+
+test "a window that started over claims no use" {
+    let g = glance([waits(login("main", [weekly(92.4, -HOUR)]), "rate_limited")])
+    assert g.short == "Started over, not checked since" && g.level is .Normal
+    let row = g.sections[0].rows[0]
+    assert row.percent == "–" && row.reset == .Some("started over, not checked since") && row.pace is .None
+}
+
+test "no numbers yet says why in plain words" {
+    let l = waits(failed("main", "error", .None), "rate_limited")
+    assert helm.allowance.missing_text(l, NOW) == "No numbers yet: Claude is limiting how often we can check, next try in 8 min"
+    assert helm.allowance.missing_text(l, NOW + HOUR) == "No numbers yet: Claude is limiting how often we can check, next try soon"
+}
+
 test "API spend shares its subscription's colour" {
     let main = helm.protocol.SubscriptionLimits { provider: "pi-sub-anthropic", ..login("main", [weekly(5.0, DAY)]) }
     let logins: Vec<helm.protocol.SubscriptionLimits> = [main, login("warp", [weekly(5.0, DAY)])]
@@ -185,7 +222,7 @@ test "without Main's limits there is no bar, and the card says why" {
     let error = helm.protocol.SubscriptionLimits { profile_id: "main", status: "error", error: .Some("HTTP 500") }
     for (l, line, why) in [
         (known(failed("main", "expired", .None)), "Claude limits unavailable", "Login expired, sign in again")
-        (known(error), "Claude limits unavailable", "Could not read limits (HTTP 500)")
+        (known(error), "Claude limits unavailable", "No numbers yet: HTTP 500")
         (known(login("main", [])), "Claude limits unavailable", "No active limit windows")
         (helm.allowance.Limits {}, "Reading limits…", "Reading limits…")
         (helm.allowance.Limits { failed: true }, "Claude limits unavailable", "helmd could not read the limits")

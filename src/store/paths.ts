@@ -28,6 +28,8 @@ export interface HelmPaths {
 	historyLog: string;
 	/** Cached `pi --list-models` ("provider/id" lines) for the provider map's id fallback; local, derived. */
 	piModelsCache: string;
+	/** The last subscription limits and the waits after a refusal (`src/daemon/usage/gate.ts`). */
+	usageLimits: string;
 	runDir: string;
 	socket: string;
 	pid: string;
@@ -177,6 +179,7 @@ export function helmPaths(home: string = resolveHelmHome(), env: NodeJS.ProcessE
 		history: join(home, "history.db"),
 		historyLog: join(home, "history-calls.jsonl"),
 		piModelsCache: join(runDir, "pi-models.json"),
+		usageLimits: join(runDir, "usage-limits.json"),
 		runDir,
 		socket: socketOverride && socketOverride.length > 0 ? resolve(socketOverride) : socketPath(runDir, "helm.sock"),
 		pid: join(runDir, "helmd.pid"),

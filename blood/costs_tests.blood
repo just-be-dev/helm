@@ -187,10 +187,10 @@ test "the limits card, with a passed reset and one profile picked" {
     assert card[0].who == "Claude" && card[0].whence == "profile main · pi-sub-anthropic" && card[0].hue is .None
     assert card[0].windows[0].detail == "42% used · resets in 3h 20m" && card[0].windows[0].left == "58% left"
     // The week started over since helmd read it.
-    assert card[0].windows[1].detail == "0% used · resets in 6d 23h"
+    assert card[0].windows[1].detail == "started over, not checked since" && card[0].windows[1].left == "–"
     assert card[0].extra == .Some("extra usage: on, amount unknown")
     assert card[1].note == .Some("login token expired; Pi refreshes it on the next call that uses it")
-    assert card[2].note == .Some("could not read limits: unknown error")
+    assert card[2].note == .Some("No numbers yet: unknown error")
     let warp = helm.costs.limits_card(limits, .Some("warp"), now)
     assert warp.len() == 1 && warp[0].whence.starts_with("profile warp")
 }

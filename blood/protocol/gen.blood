@@ -811,6 +811,12 @@ namespace helm.protocol
     pub expires_at: Option<str> = .None
 }
 
+/// `LimitsWaiting`.
+@derive(std.Json, Eq, Show) pub struct LimitsWaiting {
+    @std.Json(rename_all: "camelCase") pub reason: str = ""
+    pub next_try_at: str = ""
+}
+
 /// `DaemonInfo.liveReload`.
 @derive(std.Json, Eq, Show) pub struct LiveReloadInfo {
     @std.Json(rename_all: "camelCase") pub checkout: str = ""
@@ -1401,6 +1407,7 @@ namespace helm.protocol
     pub windows: Vec<SubscriptionWindow> = []
     pub extra_usage: Option<ExtraUsage> = .None
     pub fetched_at: str = ""
+    pub waiting: Option<LimitsWaiting> = .None
 }
 
 /// `SubscriptionWindow`.

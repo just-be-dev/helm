@@ -9990,6 +9990,27 @@
 			],
 			"additionalProperties": true
 		},
+		"LimitsWaiting": {
+			"type": "object",
+			"properties": {
+				"reason": {
+					"type": "string",
+					"enum": [
+						"rate_limited",
+						"error",
+						"network"
+					]
+				},
+				"nextTryAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"reason",
+				"nextTryAt"
+			],
+			"additionalProperties": true
+		},
 		"SubscriptionLimits": {
 			"type": "object",
 			"properties": {
@@ -10034,6 +10055,9 @@
 				},
 				"fetchedAt": {
 					"type": "string"
+				},
+				"waiting": {
+					"$ref": "#/$defs/LimitsWaiting"
 				}
 			},
 			"required": [

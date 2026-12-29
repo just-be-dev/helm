@@ -149,7 +149,7 @@ pub fn on_event(mut a: helm.App, e: helm.protocol.HelmEvent) {
         }
         _ => {}
     }
-    // A finished turn used some allowance and spent something. helmd caches the limits a minute, so a burst of
+    // A finished turn used some allowance and spent something. helmd keeps the limits for minutes, so a burst of
     // replies costs one read.
     if reply {
         helm.costs.read_limits(mut a, helm.allowance.FRESH_MS)

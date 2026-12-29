@@ -482,7 +482,7 @@ describe("extra usage: sampling", () => {
 			assert.deepEqual(notices(), ["allowance_out"]);
 			await daemon.shutdown("restart");
 			daemon = await start();
-			now += 2 * MIN;
+			now += 5 * MIN; // the restart keeps the numbers until they are due
 			used += 300;
 			await run();
 			assert.deepEqual(notices(), ["allowance_out", "extra_usage_rising"]);

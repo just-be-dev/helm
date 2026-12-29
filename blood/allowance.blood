@@ -10,7 +10,8 @@
 ///
 /// Other profiles stay out of the footer except when one is nearly spent (`Glance.others`); the
 /// hover card and the Costs view carry every profile. The allowance comes from `usage.limits`
-/// (cached 60 s in helmd), read on connect, after a turn finishes and every `POLL_MS`.
+/// (helmd decides when it asks the service: at most every 5 minutes, less often after a refusal),
+/// read on connect, after a turn finishes and every `POLL_MS`. Numbers that are old say so (`age_text`).
 ///
 /// `view/usage.blood` draws its bar, footer and hover card, in the colours `Level` and the palette slots (`hue`) name.
 namespace helm.allowance
@@ -18,7 +19,7 @@ namespace helm.allowance
 /// The profile whose limits and spend the footer shows (`MAIN_PROFILE_ID` in src/protocol/profiles.ts).
 pub const MAIN_PROFILE: str = "main"
 
-/// How long a read of `usage.limits` counts as fresh (helmd caches it as long).
+/// How long a read of `usage.limits` counts as fresh. It asks helmd only, which keeps its numbers longer.
 pub const FRESH_MS: i64 = 60_000
 /// How often the app reads it with nothing happening (usage elsewhere, resets).
 pub const POLL_MS: i64 = 300_000
@@ -42,6 +43,8 @@ pub const UNUSED_MIN: f64 = 40.0
 pub const BEHIND_BY: f64 = 20.0
 /// Points of use around the share of the window gone that still count as "on pace".
 const PACE_SLACK: f64 = 10.0
+/// Numbers older than this say so, also when nothing is wrong (`OLD_LIMITS_MS` in src/protocol/usage.ts).
+const OLD_MS: i64 = 900_000
 
 // ---------------------------------------------------------------- what the app knows
 
@@ -123,6 +126,8 @@ pub fn Limits.read_spend(mut l: Limits, reply: Option<helm.protocol.UsageSummary
     pub span: Option<i64>
     /// "weekly", "5-hour".
     pub label: str
+    /// The window started over since the numbers were read: `used` is not known, only that it began at 0.
+    pub started_over: bool = false
 }
 
 /// Percent used as shown: rounded up, so "0% used" means nothing used.
@@ -145,6 +150,7 @@ fn weekly(w: helm.protocol.SubscriptionWindow) -> bool { window_span(w.id) == .S
 pub fn pace(w: helm.protocol.SubscriptionWindow, now: i64) -> Pace {
     let p = Pace { used: std.f64.clamp(w.utilization, 0.0, 100.0), elapsed: .None, reset: .None, span: window_span(w.id), label: w.label.clone() }
     if w.resets_at is .Some(at) { p.reset = helm.time.parse_iso_ms(at) }
+    if p.reset is .Some(reset) && reset <= now { p.started_over = true }
     if p.reset is .Some(reset) && p.span is .Some(span) {
         let next = reset
         if reset <= now {
@@ -158,6 +164,7 @@ pub fn pace(w: helm.protocol.SubscriptionWindow, now: i64) -> Pace {
 }
 
 pub fn Pace.level(p: Pace, now: i64) -> Level {
+    if p.started_over { return .Normal }
     if p.used >= CRITICAL_USED { return .Critical }
     if p.used >= LOW_USED { return .Low }
     if p.elapsed is .Some(gone) && p.reset is .Some(reset) && p.span is .Some(span) {
@@ -169,9 +176,45 @@ pub fn Pace.level(p: Pace, now: i64) -> Level {
 
 /// How far the use is from an even spend of the window.
 pub fn Pace.hint(p: Pace) -> Option<str> {
+    if p.started_over { return .None }
     let gone = p.elapsed? * 100.0
     .Some(if p.used > gone + PACE_SLACK { "ahead of pace" } else if p.used < gone - PACE_SLACK { "under pace" } else { "on pace" })
 }
+
+/// What a window that started over since the last read says instead of its use.
+pub const STARTED_OVER: str = "started over, not checked since"
+
+// ---------------------------------------------------------------- old numbers
+
+/// "12 min", "2h 5m".
+fn in_words(ms: i64) -> str {
+    let minutes = (ms + 30_000) / 60_000
+    if minutes < 1 { "1 min" } else if minutes < 60 { "$minutes min" } else { helm.time.until(ms, 0) }
+}
+
+/// "Claude is limiting how often we can check, next try in 8 min"; none when nothing is wrong.
+pub fn waiting_text(l: helm.protocol.SubscriptionLimits, now: i64) -> Option<str> {
+    let wait = l.waiting?
+    let name = service_name(l)
+    let why = match wait.reason { "rate_limited" => "$name is limiting how often we can check", "network" => "could not reach $name", _ => "$name could not answer" }
+    let left = (helm.time.parse_iso_ms(wait.next_try_at) ?? now) - now
+    .Some("$why, next try ${if left > 0 { "in ${in_words(left)}" } else { "soon" }}")
+}
+
+/// "as of 12 min ago"; none for recent numbers.
+fn as_of(l: helm.protocol.SubscriptionLimits, now: i64) -> Option<str> {
+    let age = now - helm.time.parse_iso_ms(l.fetched_at)?
+    if l.status == "ok" && (l.waiting.is_some() || age >= OLD_MS) { .Some("as of ${in_words(age)} ago") } else { .None }
+}
+
+/// "as of 12 min ago · Claude is limiting how often we can check, next try in 8 min"; none for recent numbers.
+pub fn age_text(l: helm.protocol.SubscriptionLimits, now: i64) -> Option<str> {
+    let age = as_of(l, now)?
+    .Some(if waiting_text(l, now) is .Some(why) { "$age · $why" } else { age })
+}
+
+/// Why a login has no numbers at all, in plain words.
+pub fn missing_text(l: helm.protocol.SubscriptionLimits, now: i64) -> str { "No numbers yet: ${waiting_text(l, now) ?? l.error.clone() ?? "unknown error"}" }
 
 // ---------------------------------------------------------------- services and their colours
 
@@ -309,7 +352,7 @@ pub struct Spend {
 pub struct Section {
     pub title: str
     pub rows: Vec<Row> = []
-    /// "Login expired, sign in again".
+    /// "Login expired, sign in again", or how old the rows are (`age_text`).
     pub note: Option<str> = .None
 }
 
@@ -317,6 +360,8 @@ pub struct Section {
 pub struct Row {
     pub label: str
     pub used: f64
+    /// "25%"; "–" once the window started over.
+    pub percent: str
     pub level: Level
     pub reset: Option<str>
     pub pace: Option<str>
@@ -334,6 +379,7 @@ pub fn weekday(ms: i64, offset: i64) -> str {
 
 /// " · resets Sat" for a reset a day or more away, " · resets in 5h" for one sooner.
 fn resets(p: Pace, now: i64, offset: i64) -> str {
+    if p.started_over { return "" }
     let .Some(at) = p.reset else { return "" }
     " · resets ${if at - now >= DAY_MS { weekday(at, offset) } else { "in ${helm.time.until(at, now)}" }}"
 }
@@ -345,12 +391,12 @@ fn reset_card(at: i64, now: i64, offset: i64) -> str {
 }
 
 /// The window a bar shows: the tightest weekly one, else the tightest.
-fn main_window(logins: Vec<helm.protocol.SubscriptionLimits>) -> Option<helm.protocol.SubscriptionWindow> {
+fn main_window(logins: Vec<helm.protocol.SubscriptionLimits>, now: i64) -> Option<helm.protocol.SubscriptionWindow> {
     let best: Option<helm.protocol.SubscriptionWindow> = .None
     for l in logins {
         if l.status != "ok" { continue }
         for w in l.windows {
-            let better = if best is .Some(b) { if weekly(w) == weekly(b) { w.utilization >= b.utilization } else { weekly(w) } } else { true }
+            let better = if best is .Some(b) { if weekly(w) == weekly(b) { pace(w, now).used >= pace(b, now).used } else { weekly(w) } } else { true }
             if better { best = .Some(w.clone()) }
         }
     }
@@ -359,17 +405,26 @@ fn main_window(logins: Vec<helm.protocol.SubscriptionLimits>) -> Option<helm.pro
 
 fn percent(x: f64) -> str { "${helm.text.fixed(x, 0)}%" }
 
+/// "28% used", or that the window started over.
+fn use_words(p: Pace) -> str { if p.started_over { STARTED_OVER } else { "${percent(p.used_pct())} used" } }
+
+/// The level of old numbers: use only grows within a window, so "low" still holds, "lots unused" may not.
+fn level_of(p: Pace, old: bool, now: i64) -> Level {
+    let l = p.level(now)
+    if old && l == .Unused { .Normal } else { l }
+}
+
 fn bars(logins: Vec<helm.protocol.SubscriptionLimits>, now: i64, offset: i64) -> Vec<Bar> {
     let hue = hues(logins)
     let out: Vec<Bar> = []
     for i in 0..logins.len() {
         let l = logins[i]
         if !has_data(l) { continue }
-        let .Some(w) = main_window([l.clone()]) else { continue }
+        let .Some(w) = main_window([l.clone()], now) else { continue }
         let p = pace(w, now)
         let (who, whence) = helm.costs.login_title(l)
-        let tip = "$who · $whence: ${percent(p.used_pct())} used (${p.label})${resets(p, now, offset)}"
-        out.push(Bar { hue: hue[i], level: p.level(now), pace: p, tip })
+        let tip = "$who · $whence: ${use_words(p)} (${p.label})${resets(p, now, offset)}${if age_text(l, now) is .Some(age) { " · $age" } else { "" }}"
+        out.push(Bar { hue: hue[i], level: level_of(p, as_of(l, now).is_some(), now), pace: p, tip })
     }
     out
 }
@@ -378,22 +433,26 @@ fn bars(logins: Vec<helm.protocol.SubscriptionLimits>, now: i64, offset: i64) ->
 fn section(group: Vec<helm.protocol.SubscriptionLimits>, hue: Option<u64>, now: i64, offset: i64) -> Section {
     let out = Section { title: "${group[0].profile_name ?? group[0].profile_id.clone()} · ${service_name(group[0])}" }
     let bad: Option<str> = .None
+    let age: Option<str> = .None
     for l in group {
         if l.status != "ok" {
-            let why = if l.status == "expired" { "Login expired, sign in again" } else { "Could not read limits (${l.error ?? "unknown error"})" }
+            let why = if l.status == "expired" { "Login expired, sign in again" } else { missing_text(l, now) }
             bad = .Some(bad ?? why)
             continue
         }
+        let old = as_of(l, now).is_some()
+        if age.is_none() && !l.windows.is_empty() { age = age_text(l, now) }
         for w in l.windows {
             let p = pace(w, now)
             out.rows.push(Row {
-                label: helm.text.capital(w.label), used: p.used_pct(), level: p.level(now), hue, elapsed: p.elapsed
-                reset: if p.reset is .Some(at) { .Some(reset_card(at, now, offset)) } else { .None }
-                pace: if weekly(w) { p.hint() } else { .None }
+                label: helm.text.capital(w.label), used: p.used_pct(), hue, elapsed: p.elapsed
+                percent: if p.started_over { "–" } else { percent(p.used_pct()) }, level: level_of(p, old, now)
+                reset: if p.started_over { .Some(STARTED_OVER) } else if p.reset is .Some(at) { .Some(reset_card(at, now, offset)) } else { .None }
+                pace: if weekly(w) && !old { p.hint() } else { .None }
             })
         }
     }
-    if out.rows.is_empty() { out.note = .Some(bad ?? "No active limit windows") }
+    out.note = if out.rows.is_empty() { .Some(bad ?? "No active limit windows") } else { age }
     out
 }
 
@@ -452,7 +511,7 @@ pub fn glance(l: Limits, now: i64, offset: i64) -> Glance {
         let top: u64 = 0
         for i in 0..bars.len() { if bars[i].pace.used >= bars[top].pace.used { top = i } }
         g.pace = .Some(bars[top].pace.clone())
-    } else if main_window(main) is .Some(w) {
+    } else if main_window(main, now) is .Some(w) {
         g.pace = .Some(pace(w, now))
     } else if l.logins.is_none() && !l.failed {
         g.line = "Reading limits…"
@@ -463,12 +522,13 @@ pub fn glance(l: Limits, now: i64, offset: i64) -> Glance {
     }
     if g.pace is .Some(p) {
         let when = resets(p, now, offset)
-        g.level = p.level(now)
-        g.short = match g.level {
+        let old = logins.any({ x => x.status == "ok" && as_of(x, now).is_some() })
+        g.level = level_of(p, old, now)
+        g.short = if p.started_over { helm.text.capital(STARTED_OVER) } else { match g.level {
             .Low | .Critical => "Low: ${percent(p.left_pct())} left"
             .Unused => "${percent(p.left_pct())} unused"
             .Normal => "${percent(p.used_pct())} used"
-        }
+        } }
         g.line = if g.level is .Unused { "${g.short} · ${helm.time.until(p.reset ?? now, now)} left" } else { "${g.short}$when" }
     }
     // A nearly spent 5-hour window blocks work now, whatever the week says.

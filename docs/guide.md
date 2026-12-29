@@ -1873,6 +1873,10 @@ Real projects have bigger prompts and longer thread runs. Token counts from the 
   - helmd reads the limits every 10 minutes while Helm makes calls on a login, hourly while its
     extra usage is on, and otherwise only when a view asks. It never refreshes a login, so nothing
     is recorded while one is expired.
+  - It asks the service at most every 5 minutes per account, however many views are open. When Claude
+    or ChatGPT limits how often it can check, the last numbers stay with their age ("as of 12 min
+    ago · Claude is limiting how often we can check, next try in 8 min"), and helmd waits, longer
+    each time, also across a restart. `helmd.log` has the details.
 - **How it is counted.** helmd reads the usage Pi writes into every session file (each assistant
   message's tokens and cost by Pi's price table, each compaction summary's) into its usage
   ledger, `~/.helm/usage.jsonl`, which keeps the numbers after a session file is gone or a log is

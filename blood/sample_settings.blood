@@ -32,13 +32,23 @@ namespace helm.sample_settings
     user_sounds: Vec<helm.protocol.UserSound>
 }
 
-pub const PAGES: [str; 38] = [
+pub const PAGES: [str; 41] = [
     "settings", "settings-notifications", "settings-mcp", "settings-archived", "sounds", "profiles", "profiles-key", "profiles-empty", "profiles-waiting", "profiles-expired",
     "profiles-machines", "agent-settings", "agent-lease-settings", "agent-rename", "agent-model-picker", "agent-profile-picker", "agent-archive", "costs", "costs-extra",
     "characters", "usage-card"
     "settings-helper-models", "settings-threads", "settings-appearance", "agent-mcp", "agent-mcp-many", "agent-threads", "agent-thinking-picker", "agent-settings-character", "agent-settings-character-phone"
     "characters-creator", "profiles-sub", "profiles-old-login", "costs-profile", "long-profiles", "long-costs", "usage-multi", "usage-multi-zero"
+    "usage-card-waiting", "usage-card-waiting-empty", "costs-limits-waiting"
 ]
+
+/// `logins` while the first one's service refuses to be asked: its numbers 12 minutes old, or none yet.
+fn refused(logins: Vec<helm.protocol.SubscriptionLimits>, empty: bool, now: i64) -> Vec<helm.protocol.SubscriptionLimits> {
+    let out = logins.clone()
+    out[0].fetched_at = helm.time.format_iso_ms(now - 720_000)
+    out[0].waiting = .Some(helm.protocol.LimitsWaiting { reason: "rate_limited", next_try_at: helm.time.format_iso_ms(now + 480_000) })
+    if empty { out[0].status = "error"; out[0].windows = [] }
+    out
+}
 
 /// The app at the page `name` of [PAGES]. `dir`: the folder of the samples.
 pub fn open(name: str, dir: str) -> helm.App needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -143,6 +153,16 @@ pub fn open(name: str, dir: str) -> helm.App needs { std.sys.Fs } fails { std.sy
             helm.characters.on(mut a, .Open("helm"))
             a.characters.traits = helm.avatar.sprite.Traits { face: "happy", hair: "silver", body: "cape", ..a.characters.traits.clone() }
             if name == "characters-creator" { a.characters.working = true; pick(mut a, .Trait("hat"), ui.Rect.new(560.0, 200.0, 170.0, 28.0)) }
+        }
+        "usage-card-waiting" | "usage-card-waiting-empty" => {
+            a.limits.logins = .Some(refused(p.limits_card.logins.clone(), name == "usage-card-waiting-empty", a.now))
+            a.window.usage_over = .Some(helm.view.Popup { at: ui.Rect.zero() })
+        }
+        "costs-limits-waiting" => {
+            a.view = .Costs
+            a.costs.apply(p.costs.clone())
+            a.profiles.apply(p.costs_profiles.clone())
+            a.limits.logins = .Some(refused(p.limits_multi.logins.clone(), false, a.now))
         }
         "usage-card" => { a.limits.logins = .Some(p.limits_card.logins.clone()); a.window.usage_over = .Some(helm.view.Popup { at: ui.Rect.zero() }) }
         _ => {}
