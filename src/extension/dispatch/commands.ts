@@ -17,6 +17,7 @@ import {
 import { splitMessageIdMarker } from "../../protocol/message-id.ts";
 import { findProfile } from "../../protocol/profiles.ts";
 import { parseModelRef } from "../../protocol/config.ts";
+import { CLAUDE_ACCOUNT_PROVIDER, CLAUDE_PROVIDER, neutralProvider } from "../../protocol/provider-map.ts";
 import { ErrorCode, isHelmError } from "../../protocol/errors.ts";
 import type { AgentCreateParams, RoutingCorrectResult } from "../../protocol/methods.ts";
 import type { DeliveryMode } from "../../protocol/model.ts";
@@ -435,10 +436,17 @@ function checkModels(ctx: ExtensionCommandContext, models: string[]): string | u
 	if (!registry?.find) return undefined;
 	for (const name of models) {
 		const ref = parseModelRef(name);
-		const model = ref ? registry.find(ref.provider, ref.id) : undefined;
-		if (!model) return `${name} is not a model Pi knows (pi --list-models lists them)`;
-		if (registry.hasConfiguredAuth && !registry.hasConfiguredAuth(model))
-			return `${name}: Pi has no credentials for ${ref?.provider} (pi auth login)`;
+		// Claude is one list, `anthropic/…`; the profile's login decides which provider runs it.
+		const providers =
+			ref && neutralProvider(ref.provider) === CLAUDE_PROVIDER
+				? [CLAUDE_ACCOUNT_PROVIDER, CLAUDE_PROVIDER]
+				: ref
+					? [ref.provider]
+					: [];
+		const known = providers.map((p) => registry.find?.(p, ref?.id ?? "")).filter((m) => m !== undefined);
+		if (known.length === 0) return `${name} is not a model Pi knows (pi --list-models lists them)`;
+		if (registry.hasConfiguredAuth && !known.some((m) => registry.hasConfiguredAuth?.(m)))
+			return `${name}: Pi has no credentials for ${ref?.provider} (helm profile login main)`;
 	}
 	return undefined;
 }

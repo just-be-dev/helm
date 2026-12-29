@@ -26,6 +26,9 @@ test "an unavailable current value is listed first and marked" {
     assert f.current == "openai/gpt-9" && f.caption == "" && f.warning.starts_with("openai/gpt-9 is unavailable: ")
     let f = helm.model_picker.field(list, "anthropic/haiku", "Pick one")
     assert f.current == "haiku" && f.caption == "anthropic/haiku · 200K ctx" && f.warning == ""
+    // A setting that names the account's provider is the same model, not an unavailable one.
+    assert !helm.model_picker.unavailable(list, "pi-sub-anthropic/haiku")
+    assert helm.model_picker.field(list, "pi-sub-anthropic/haiku", "Pick one") == f
     assert helm.model_picker.field(.None, "a/b", "Pick one").placeholder == "Loading models…"
     assert helm.model_picker.field(.Some(helm.protocol.ModelsListResult { error: .Some("no") }), "", "Pick one").error == "Could not list models: no"
 }

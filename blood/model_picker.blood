@@ -33,15 +33,20 @@ priv fn hint(m: helm.protocol.AvailableModel) -> str {
     std.text.join(parts, " · ")
 }
 
+/// The name the list has for a model: Claude is listed once, as `anthropic/…`, also for a setting that
+/// names the provider a Claude account runs on.
+pub fn neutral(id: str) -> str { if id.starts_with("pi-sub-anthropic/") { id.replace("pi-sub-anthropic/", "anthropic/") } else { id.clone() } }
+
 /// The options for `current`: an unavailable current value first (shown whole), then the listed
 /// models in helmd's order (by provider).
 pub fn options(models: Vec<helm.protocol.AvailableModel>, current: str) -> Vec<ModelOption> {
+    let current = neutral(current)
     let out: Vec<ModelOption> = []
     if !current.is_empty() && !(models.any { m => m.id == current }) {
         out.push(ModelOption { group: UNAVAILABLE, label: current.clone(), id: current.clone(), detail: "unavailable" })
     }
     for m in models {
-        // Two providers often serve a model of the same name (`anthropic/…`, `pi-sub-anthropic/…`).
+        // Two providers can serve a model of the same name.
         let shared = models.count({ o => o.name == m.name }) > 1
         out.push(ModelOption { group: m.provider.clone(), label: if shared { "${m.name} · ${m.provider}" } else { m.name.clone() }, id: m.id.clone(), detail: hint(m) })
     }
@@ -50,7 +55,7 @@ pub fn options(models: Vec<helm.protocol.AvailableModel>, current: str) -> Vec<M
 
 /// Whether `current` is set but not among the models (only known once the list has loaded).
 pub fn unavailable(list: Option<helm.protocol.ModelsListResult>, current: str) -> bool {
-    list is .Some(l) && l.error is .None && !current.is_empty() && !(l.models.any { m => m.id == current })
+    list is .Some(l) && l.error is .None && !current.is_empty() && !(l.models.any { m => m.id == neutral(current) })
 }
 
 /// What the closed field says, and the lines under it.
@@ -68,7 +73,7 @@ pub fn unavailable(list: Option<helm.protocol.ModelsListResult>, current: str) -
 /// `placeholder`: what an empty field says once the list has loaded.
 pub fn field(list: Option<helm.protocol.ModelsListResult>, current: str, placeholder: str) -> Field {
     let l = list ?? helm.protocol.ModelsListResult {}
-    let shown = options(l.models, current).find { o => o.id == current }
+    let shown = options(l.models, current).find { o => o.id == neutral(current) }
     let listed = shown is .Some(o) && o.group != UNAVAILABLE
     Field {
         current: if shown is .Some(o) { o.label.clone() } else { "" }

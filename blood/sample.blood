@@ -77,7 +77,7 @@ pub const SIZES: [(str, str); 40] = [
     ("1100x340", "review-sticky")
     ("1100x800", "artifact-answer-full-narrow artifact-answer-open-full-narrow")
     ("1100x1100", "sounds artifact-decision-ask-narrow")
-    ("1100x1500", "agent-mcp-many agent-lease-settings profiles-machines profiles-expired")
+    ("1100x1500", "agent-mcp-many agent-lease-settings profiles-machines profiles-expired profiles-sub profiles-old-login")
     ("1100x1600", "agent-settings")
     ("1100x1900", "agent-threads")
     ("1100x2000", "artifact-answer-earlier-full-narrow")

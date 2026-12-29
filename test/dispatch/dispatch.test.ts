@@ -806,6 +806,18 @@ describe("Dispatch module", () => {
 		};
 		assert.deepEqual(world.updates.at(-1)?.patch, { limits: { maxThreads: 4 } });
 		assert.match(tool.content[0]?.text ?? "", /max threads: 4/u);
+
+		// Signed in with an account: Claude runs on the plugin, still written anthropic/….
+		known.add("pi-sub-anthropic/claude-account-only");
+		// SAFETY: the registry set above.
+		const registry = (ctx as unknown as { modelRegistry: { hasConfiguredAuth: unknown } }).modelRegistry;
+		const auth = registry.hasConfiguredAuth;
+		registry.hasConfiguredAuth = (m: { provider: string }) => m.provider === "pi-sub-anthropic";
+		await agent.handler("set board --model anthropic/claude-account-only", ctx);
+		assert.doesNotMatch(pi.rec.notifications.at(-1)?.message ?? "", /no credentials|not a model/u);
+		await agent.handler("set board --model anthropic/claude-sonnet-5-5", ctx);
+		assert.match(pi.rec.notifications.at(-1)?.message ?? "", /no credentials for anthropic/u);
+		registry.hasConfiguredAuth = auth;
 	});
 
 	it("helm_handoff asks the source agent for the escalated message, once; refuses unknown and same agents", async () => {
