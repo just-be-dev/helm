@@ -442,7 +442,7 @@ export class LeaseService {
 				return this.view(agentId);
 			}
 			if (attempt >= CAS_ATTEMPTS) {
-				throw new HelmError(ErrorCode.Conflict, `the lease of ${agentId} kept moving; try again`);
+				throw new HelmError(ErrorCode.Conflict, `the lease of ${agentId} kept moving; try again (${outcome.reason})`);
 			}
 			const again = await this.refreshNow();
 			if (again.fetchError)
