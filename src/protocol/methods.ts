@@ -908,6 +908,11 @@ export const ThreadStartParams = MutableStruct({
 	force: Schema.optionalKey(Schema.Boolean),
 	/** The result is something for the user to look at: the task waits for their acceptance before it is done. */
 	needsUserAck: Schema.optionalKey(Schema.Boolean),
+	/**
+	 * The caller's own id for this start. A start of the same agent with an id already used makes no
+	 * second thread: it returns the first one (`Thread.startId`).
+	 */
+	startId: Schema.optionalKey(Schema.String),
 }).annotate({ identifier: "ThreadStartParams" });
 export interface ThreadStartParams extends Schema.Schema.Type<typeof ThreadStartParams> {}
 export const ThreadStartResult = MutableStruct({

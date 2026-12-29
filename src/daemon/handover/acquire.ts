@@ -301,16 +301,19 @@ async function acquireThread(deps: AcquireDeps, thread: Thread, tc: ThreadContex
 			repo = other.dir;
 		}
 		const path = tc.rebase(wt.path);
-		try {
-			const made = await recreateWorktree({ repo, path, branch: wt.branch });
-			if (made.created) {
-				out.worktreeCreated = true;
-				const seeded = await seedWorktree({ source: repo, dest: path });
-				if (seeded.length > 0) ctx.log.info(`worktree ${path}: ${describeSeed(seeded)}`);
+		// One the other machine had not made yet is made here when the thread starts.
+		if (!thread.worktreePending) {
+			try {
+				const made = await recreateWorktree({ repo, path, branch: wt.branch });
+				if (made.created) {
+					out.worktreeCreated = true;
+					const seeded = await seedWorktree({ source: repo, dest: path });
+					if (seeded.length > 0) ctx.log.info(`worktree ${path}: ${describeSeed(seeded)}`);
+				}
+				if (made.warning) out.error = made.warning;
+			} catch (error) {
+				return blocked(`cannot recreate the worktree of ${wt.branch}: ${errorText(error)}`);
 			}
-			if (made.warning) out.error = made.warning;
-		} catch (error) {
-			return blocked(`cannot recreate the worktree of ${wt.branch}: ${errorText(error)}`);
 		}
 		if (path !== wt.path || repo !== wt.repo) patch.worktree = { ...wt, path, repo };
 		cwd = moveUnder(thread.cwd, wt.path, path) ?? cwd;
@@ -321,7 +324,7 @@ async function acquireThread(deps: AcquireDeps, thread: Thread, tc: ThreadContex
 	}
 	out.cwd = cwd;
 	if (cwd !== thread.cwd) patch.cwd = cwd;
-	if (!existsSync(cwd)) {
+	if (!thread.worktreePending && !existsSync(cwd)) {
 		// A scratch directory (a thread without a project) is empty by design: make it again.
 		if (moveUnder(cwd, ctx.paths.worktreesDir, ctx.paths.worktreesDir) !== undefined) {
 			mkdirSync(cwd, { recursive: true });

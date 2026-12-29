@@ -131,7 +131,8 @@ export async function releaseAgent(deps: ReleaseDeps, params: HandoverReleasePar
 		const branches: HandoverBranch[] = [];
 		for (const thread of ctx.store.listThreads({ agentId, includeArchived: true })) {
 			const wt = thread.worktree;
-			if (!wt || thread.state === "archived") continue;
+			// A worktree that was not made yet has no branch: the target makes it.
+			if (!wt || thread.worktreePending || thread.state === "archived") continue;
 			branches.push(await releaseBranch(thread.id, wt, from, warnings));
 		}
 

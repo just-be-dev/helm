@@ -34,12 +34,13 @@ export function describeDelivery(outcome: DeliveryOutcome): string {
 		case "interrupted":
 			return "Its current run was aborted and it started a new turn with your message.";
 		case "waiting":
-			return "Helm's limit on running threads is reached; the turn starts when a slot frees up.";
+			return "It waits: the turn starts once its worktree is made and a running slot is free.";
 	}
 }
 
 function stateText(thread: Thread): string {
-	let text: string = thread.state;
+	const starting = thread.worktreePending !== undefined && thread.state === "idle";
+	let text: string = starting ? "starting (its worktree is being made)" : thread.state;
 	if (thread.state === "needs_input" && thread.needs) text += ` (asks: ${firstLine(thread.needs, 200)})`;
 	if (thread.state === "error" && thread.error) text += ` (${firstLine(thread.error, 200)})`;
 	if (thread.queuedSince) text += " (waiting for a slot)";

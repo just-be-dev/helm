@@ -736,7 +736,9 @@ export function formatThreadRow(thread: Thread): string {
 		? `${thread.state} (held)`
 		: thread.queuedSince
 			? `${thread.state} (queued)`
-			: thread.state;
+			: thread.worktreePending && thread.state === "idle"
+				? "starting"
+				: thread.state;
 	return `${pad(thread.id, 18)} ${pad(state, 14)} ${pad(oneLine(thread.name, 30), 30)} ${oneLine(thread.lastReply ?? thread.needs ?? thread.error, 70)}`;
 }
 

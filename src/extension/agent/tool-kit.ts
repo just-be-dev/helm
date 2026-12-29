@@ -25,20 +25,24 @@ export function stringEnum<const T extends readonly string[]>(values: T, options
 /** Something that hands out the shared helmd client (`HelmExtension.client`). */
 export type ClientSource = () => Promise<HelmClient>;
 
+/** The connected client, or an error a model can act on. */
+export async function connectHelm(client: ClientSource): Promise<HelmClient> {
+	try {
+		return await client();
+	} catch (error) {
+		throw new Error(
+			`Helm's daemon (helmd) is not reachable: ${(error as Error).message}. Try again in a moment; if it keeps failing, tell the user.`,
+		);
+	}
+}
+
 /** Call helmd; turn protocol errors into messages a model can act on. */
 export async function callHelm<M extends HelmMethod>(
 	client: ClientSource,
 	method: M,
 	params: ParamsOf<M>,
 ): Promise<ResultOf<M>> {
-	let connected: HelmClient;
-	try {
-		connected = await client();
-	} catch (error) {
-		throw new Error(
-			`Helm's daemon (helmd) is not reachable: ${(error as Error).message}. Try again in a moment; if it keeps failing, tell the user.`,
-		);
-	}
+	const connected = await connectHelm(client);
 	try {
 		return await connected.request(method, params);
 	} catch (error) {
@@ -52,6 +56,10 @@ export function explainHelmError(method: string, error: unknown): Error {
 		case ErrorCode.NotImplemented:
 			return new Error(`Helm cannot do this yet (${method} is not implemented by this helmd).`);
 		case ErrorCode.Unavailable:
+			if ((error.data as { reason?: unknown } | undefined)?.reason === "timeout")
+				return new Error(
+					`Helm's daemon (helmd) did not answer ${method} in time. It may still be doing it: check whether it happened before you do it again.`,
+				);
 			return new Error(`Helm's daemon (helmd) is not reachable right now (${error.message}). Try again in a moment.`);
 		case ErrorCode.NotFound:
 			return new Error(`Not found: ${error.message}.`);

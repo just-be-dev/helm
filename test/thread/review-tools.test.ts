@@ -15,7 +15,7 @@ import { REVIEW_WRITING_GUIDANCE, SKELETON_INLINE_MAX, threadTools } from "../..
 import type { Thread } from "../../src/protocol/index.ts";
 import { runTool } from "../agent/harness.ts";
 import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
-import { boot, type Harness } from "../supervisor/harness.ts";
+import { boot, type Harness, startThread } from "../supervisor/harness.ts";
 
 const FILES = {
 	"src/core.ts": `${Array.from({ length: 30 }, (_, i) => `export const c${i} = ${i};`).join("\n")}\n`,
@@ -39,7 +39,7 @@ describe("thread review tools", () => {
 		const harness = await boot(home, { plugins: [reviewPlugin()] });
 		h = harness;
 		await harness.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo, firstMessage: "hi" });
-		const { thread } = await harness.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
+		const { thread } = await startThread(harness, { agentId: "board", name: "Fix", task: "t" });
 		await waitFor(() => harness.supervisor.thread(thread.id).state === "idle");
 		const wt = thread.worktree?.path ?? "";
 		writeFileSync(join(wt, "src/core.ts"), FILES["src/core.ts"].replace("c3 = 3", "c3 = 33"));
@@ -231,7 +231,7 @@ describe("thread review tools", () => {
 		const harness = await boot(home, { plugins: [reviewPlugin()] });
 		h = harness;
 		await harness.client.request("agent.create", { name: "Big", purpose: "p", projectDir: repo, firstMessage: "hi" });
-		const { thread } = await harness.client.request("thread.start", { agentId: "big", name: "Many", task: "t" });
+		const { thread } = await startThread(harness, { agentId: "big", name: "Many", task: "t" });
 		await waitFor(() => harness.supervisor.thread(thread.id).state === "idle");
 		const wt = thread.worktree?.path ?? "";
 		for (let i = 0; i < 120; i++) {

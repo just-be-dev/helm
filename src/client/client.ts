@@ -340,7 +340,7 @@ export class HelmClient {
 			const timer = setTimeout(
 				() => {
 					this.pending.delete(id);
-					reject(new HelmError(ErrorCode.Unavailable, `${method} timed out`));
+					reject(new HelmError(ErrorCode.Unavailable, `${method} timed out`, { reason: "timeout" }));
 				},
 				timeoutMs ?? this.options.requestTimeoutMs ?? 30_000,
 			);

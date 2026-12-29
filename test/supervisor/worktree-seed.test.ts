@@ -27,7 +27,7 @@ import {
 } from "../../src/daemon/supervisor/worktree-seed.ts";
 import { createWorktree } from "../../src/daemon/supervisor/worktrees.ts";
 import { git, makeRepo, tempHome } from "../helpers.ts";
-import { boot, type Harness } from "./harness.ts";
+import { boot, type Harness, startThread } from "./harness.ts";
 
 const LOCK_V1 = '{"lockfileVersion":3,"packages":{"node_modules/a":{"version":"1.0.0"}}}\n';
 const LOCK_V2 = '{"lockfileVersion":3,"packages":{"node_modules/a":{"version":"2.0.0"}}}\n';
@@ -291,7 +291,7 @@ describe("thread.start seeds its worktree", () => {
 		installDeps(repo);
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo });
-		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
+		const { thread } = await startThread(h, { agentId: "board", name: "Fix", task: "t" });
 		const path = thread.worktree?.path ?? "";
 		assert.ok(existsSync(join(path, "package.json")));
 		const line = h.logs.find((l) => l.includes(`worktree ${path}:`)) ?? "";

@@ -123,7 +123,6 @@ import {
 	repoInfo,
 	worktreeChanges,
 } from "./worktrees.ts";
-import { describeSeed, seedWorktree, twigFor } from "./worktree-seed.ts";
 
 export interface SupervisorParts {
 	supervisor: Supervisor;
@@ -838,8 +837,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const now = new Date().toISOString();
 		const threads = store.listThreads({ agentId: agent.id, includeArchived: true });
 		const keptWorktrees: string[] = [];
-		for (const thread of threads) {
-			await sup.retire(thread.id, "helm");
+		for (const { id } of threads) {
+			await sup.retire(id, "helm");
+			const thread = sup.thread(id); // its worktree may have been made meanwhile
 			if (thread.state !== "archived") {
 				const archived = sup.updateThread(thread.id, { state: "archived", archivedAt: now, queuedSince: undefined });
 				ctx.publish({ type: "thread.archived", agentId: agent.id, threadId: thread.id, thread: archived });
@@ -847,7 +847,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			sup.forget(thread.id);
 			// Without --force, like thread.archive: git keeps a worktree with uncommitted or
 			// untracked work, and the result lists it.
-			if (params.removeWorktrees && thread.worktree && existsSync(thread.worktree.path)) {
+			if (params.removeWorktrees && thread.worktree && !thread.worktreePending && existsSync(thread.worktree.path)) {
 				try {
 					await removeWorktree(thread.worktree.repo, thread.worktree.path);
 				} catch (error) {
@@ -1119,6 +1119,16 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	reg.register("thread.start", async (params, h) => {
 		const agent = writableAgent(h, params.agentId);
 		if (agent.state === "archived") throw invalidState(`agent ${agent.id} is archived`);
+		const startId = params.startId !== undefined ? requireString(params.startId, "startId") : undefined;
+		const startedBefore = (): Thread | undefined =>
+			startId === undefined
+				? undefined
+				: store
+						.listThreads({ agentId: agent.id, role: "thread", includeArchived: true })
+						.find((t) => t.startId === startId);
+		// Before the checks: the first start made the task active, or used the last free thread.
+		const repeated = startedBefore();
+		if (repeated) return { thread: repeated, delivery: "waiting" };
 		const taskId = params.taskId !== undefined ? requireString(params.taskId, "taskId") : undefined;
 		const planned = taskId !== undefined ? tasks.checkStart(agent, taskId, params.force === true) : undefined;
 		const name = planned && params.name === undefined ? planned.title : requireString(params.name, "name");
@@ -1147,7 +1157,10 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			lock = new Mutex();
 			creating.set(agent.id, lock);
 		}
-		const thread = await lock.run(async () => {
+		const { thread, isNew } = await lock.run(async () => {
+			// The same start sent twice at once.
+			const first = startedBefore();
+			if (first) return { thread: first, isNew: false };
 			const max = agent.limits?.maxThreads ?? ctx.config().limits.maxThreadsPerAgent;
 			const workThread = store.listThreads({ agentId: agent.id, role: "thread" });
 			if (workThread.length >= max) {
@@ -1199,11 +1212,18 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 					base = target.head;
 					if (!base) throw invalidState(`cannot tell the current branch of ${target.root}; pass baseBranch`);
 				}
+				// Names of worktrees that are not on disk yet, or are being thrown away.
+				const promised = new Set(
+					store
+						.listThreads({ agentId: agent.id, includeArchived: true })
+						.map((t) => (t.worktreePending ? t.worktree?.path : undefined)),
+				);
 				let threadSlug: string | undefined;
 				for (let i = 0; i < MAX_SLUG_TRIES && threadSlug === undefined; i++) {
 					const candidate = slugCandidate(i);
 					const taken =
 						existsSync(worktreePath(ctx.paths, agent.id, candidate)) ||
+						promised.has(worktreePath(ctx.paths, agent.id, candidate)) ||
 						(await branchExists(target.root, `helm/${agent.id}/${candidate}`));
 					if (!taken) threadSlug = candidate;
 				}
@@ -1211,19 +1231,9 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				const branch = `helm/${agent.id}/${threadSlug}`;
 				const path = worktreePath(ctx.paths, agent.id, threadSlug);
 				mkdirSync(agentWorktrees, { recursive: true });
-				try {
-					const made = await createWorktree({ repo: target.root, path, branch, base, twig: twigFor(target.root) });
-					if (made.twigError) ctx.log.warn(`worktree ${path}: git-twig failed, used git: ${made.twigError}`);
-				} catch (error) {
-					const detail = error instanceof GitError ? error.message : errorMessage(error);
-					throw invalidState(`could not create a worktree: ${detail}`);
-				}
-				// Dependencies and build output as copy-on-write clones of the checkout's; never fails.
-				const seeded = await seedWorktree({ source: target.root, dest: path });
-				if (seeded.length > 0) ctx.log.info(`worktree ${path}: ${describeSeed(seeded)}`);
 				worktree = { path, branch, baseBranch: base, repo: target.root };
-				const sub = target.subdir ? join(path, target.subdir) : path;
-				cwd = existsSync(sub) ? sub : path;
+				// Made after the answer (Supervisor.startWorktree): it takes over a minute in a large repository.
+				cwd = target.subdir ? join(path, target.subdir) : path;
 			} else if (askedCwd !== undefined) {
 				cwd = askedCwd;
 			} else if (agent.projectDir) {
@@ -1263,14 +1273,19 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 				updatedAt: now,
 			};
 			if (params.model !== undefined) delete created.kind;
-			if (worktree) created.worktree = worktree;
+			if (startId !== undefined) created.startId = startId;
+			if (worktree) {
+				created.worktree = worktree;
+				created.worktreePending = now;
+			}
 			store.saveThread(created);
 			ctx.publish({ type: "thread.created", agentId: agent.id, threadId: id, thread: created });
 			if (params.needsUserAck !== undefined && typeof params.needsUserAck !== "boolean")
 				throw invalidParams("needsUserAck must be true or false");
 			tasks.started(created, taskActor(h), planned, params.needsUserAck);
-			return created;
+			return { thread: created, isNew: true };
 		});
+		if (!isNew) return { thread, delivery: "waiting" };
 		const delivery = await sup.deliver(thread.id, {
 			text: planned ? await tasks.startBrief(planned, task) : task,
 			source: h.conn.role === "agent" ? "agent" : "user",
@@ -1456,7 +1471,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const agent = store.getAgent(thread.agentId);
 		if (agent?.state === "archived") throw invalidState(`agent ${thread.agentId} is archived; unarchive it first`);
 		// A removed worktree is not recreated: the thread's files are gone, so it stays archived.
-		if (thread.worktree && !existsSync(thread.worktree.path))
+		// One that was never made is made with the next message.
+		if (thread.worktree && !thread.worktreePending && !existsSync(thread.worktree.path))
 			throw invalidState(
 				`the worktree of ${thread.id} was removed (${thread.worktree.path}); its branch ${thread.worktree.branch} is kept, start a new thread on it instead`,
 			);
@@ -1466,10 +1482,12 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	});
 
 	/** Stop and archive a thread (optionally removing its worktree), publish `thread.archived`. */
-	async function archiveThread(thread: Thread, dropWorktree: boolean): Promise<Thread> {
-		const { dropped } = await sup.retire(thread.id, "helm");
+	async function archiveThread(before: Thread, dropWorktree: boolean): Promise<Thread> {
+		const { dropped } = await sup.retire(before.id, "helm");
+		// Its worktree may have been made meanwhile. One that was not is thrown away by `retire`.
+		const thread = sup.thread(before.id);
 		if (dropped.length > 0) ctx.log.info(`${thread.id}: archived with ${dropped.length} undelivered message(s)`);
-		if (dropWorktree && thread.worktree) {
+		if (dropWorktree && thread.worktree && !thread.worktreePending) {
 			try {
 				await removeWorktree(thread.worktree.repo, thread.worktree.path);
 			} catch (error) {
@@ -1499,7 +1517,7 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 	 * failures; skipped silently when a guard in `pruneRefusal` says the worktree is not its alone.
 	 */
 	function dropBuildOutput(thread: Thread): void {
-		if (!thread.worktree) return;
+		if (!thread.worktree || thread.worktreePending) return;
 		const root = ctx.paths.worktreesDir;
 		if (pruneRefusal(thread, store.listThreads({ includeArchived: true }), root) !== undefined) return;
 		void pruneBuildOutput(thread.worktree.path, root).then(
@@ -1536,6 +1554,11 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 			branchExists: hasBranch,
 			removable: false,
 		};
+		if (thread.worktreePending) {
+			info.note =
+				thread.state === "idle" ? "being made: the thread is starting" : "never made; a message to the thread makes it";
+			return info;
+		}
 		const changes = await worktreeChanges(wt.path);
 		const dirty = changes === undefined ? undefined : changes.length > 0;
 		if (dirty !== undefined) info.dirty = dirty;
@@ -1632,6 +1655,8 @@ export function registerSupervisorHandlers(ctx: DaemonContext, parts: Supervisor
 		const thread = scopedThread(h, params.threadId, "write");
 		const heldBy = requireString(params.heldBy, "heldBy");
 		if (thread.state === "archived") throw invalidState(`thread ${thread.id} is archived`);
+		if (thread.worktreePending)
+			throw invalidState(`the worktree of ${thread.id} is not made yet; open it once it has started`);
 		if (thread.heldBy)
 			throw new HelmError(ErrorCode.Conflict, `thread ${thread.id} is already held by ${thread.heldBy}`);
 		const released = await sup.release(thread.id, heldBy, params.waitForTurn === true);

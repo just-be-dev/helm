@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { withoutGitRepoEnv } from "../../src/protocol/env.ts";
 import { ErrorCode, type HelmError } from "../../src/protocol/index.ts";
 import { git, makeRepo, tempHome, waitFor } from "../helpers.ts";
-import { boot, type Harness } from "../supervisor/harness.ts";
+import { boot, type Harness, startThread } from "../supervisor/harness.ts";
 
 const inside = (child: string, parent: string): boolean => {
 	const rel = relative(parent, child);
@@ -43,7 +43,7 @@ describe("review: user's git repositories", () => {
 		const repo = makeRepo(join(home, "userrepo"), { "README.md": "hi\n", "pkg/x.ts": "x\n" });
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p" });
-		const { thread } = await h.client.request("thread.start", {
+		const { thread } = await startThread(h, {
 			agentId: "board",
 			name: "Fix bug",
 			task: "t",
@@ -56,7 +56,7 @@ describe("review: user's git repositories", () => {
 		assert.equal(thread.cwd, join(thread.worktree.path, "pkg"));
 		assert.ok(!inside(thread.cwd, repo));
 		// worktree: false is still the explicit way into the checkout.
-		const direct = await h.client.request("thread.start", {
+		const direct = await startThread(h, {
 			agentId: "board",
 			name: "Direct",
 			task: "t",
@@ -74,7 +74,7 @@ describe("review: user's git repositories", () => {
 		const repoB = makeRepo(join(home, "b"));
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Alpha", purpose: "p", projectDir: repoA });
-		const { thread } = await h.client.request("thread.start", { agentId: "alpha", name: "X", task: "t", cwd: repoB });
+		const { thread } = await startThread(h, { agentId: "alpha", name: "X", task: "t", cwd: repoB });
 		await idle(thread.id);
 		assert.equal(thread.worktree?.repo, repoB);
 		assert.ok(!inside(thread.cwd, repoB), `thread cwd ${thread.cwd} is the user's checkout of ${repoB}`);
@@ -89,7 +89,7 @@ describe("review: user's git repositories", () => {
 		git(repo, "worktree", "add", "-q", "-b", "feature", linked);
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Alpha", purpose: "p", projectDir: realpathSync(linked) });
-		const { thread } = await h.client.request("thread.start", { agentId: "alpha", name: "X", task: "t", cwd: repo });
+		const { thread } = await startThread(h, { agentId: "alpha", name: "X", task: "t", cwd: repo });
 		await idle(thread.id);
 		assert.ok(thread.worktree);
 		assert.equal(thread.worktree.baseBranch, "main", "starts from the branch of the checkout cwd names");
@@ -106,13 +106,13 @@ describe("review: user's git repositories", () => {
 		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo });
 		for (const baseBranch of ["--no-checkout", "-f", "no-such-branch"]) {
 			await assert.rejects(
-				h.client.request("thread.start", { agentId: "board", name: "Inject", task: "t", baseBranch }),
+				startThread(h, { agentId: "board", name: "Inject", task: "t", baseBranch }),
 				(e: HelmError) => e.code === ErrorCode.InvalidParams,
 				baseBranch,
 			);
 		}
 		assert.equal(existsSync(join(home, "worktrees", "board", "inject")), false);
-		const ok = await h.client.request("thread.start", {
+		const ok = await startThread(h, {
 			agentId: "board",
 			name: "Dev",
 			task: "t",
@@ -130,8 +130,8 @@ describe("review: user's git repositories", () => {
 		const repo = makeRepo(join(home, "proj"));
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo });
-		const a = await h.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
-		const b = await h.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
+		const a = await startThread(h, { agentId: "board", name: "Fix", task: "t" });
+		const b = await startThread(h, { agentId: "board", name: "Fix", task: "t" });
 		await idle(a.thread.id);
 		await idle(b.thread.id);
 		await h.client.request("agent.delete", { agentId: "board" }); // worktrees kept (default)
@@ -146,7 +146,7 @@ describe("review: user's git repositories", () => {
 		const leftover = join(home, "worktrees", "board-2", "notes-1");
 		mkdirSync(leftover, { recursive: true });
 		writeFileSync(join(leftover, "stale.txt"), "old\n");
-		const n1 = await h.client.request("thread.start", { agentId: "board-2", name: "Notes", task: "t" });
+		const n1 = await startThread(h, { agentId: "board-2", name: "Notes", task: "t" });
 		await idle(n1.thread.id);
 		assert.notEqual(n1.thread.cwd, leftover);
 		assert.deepEqual(readdirSync(n1.thread.cwd), [], "scratch dir is new and empty");
@@ -159,7 +159,7 @@ describe("review: user's git repositories", () => {
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo });
 		mkdirSync(join(home, "worktrees", "board", "fix-1"), { recursive: true }); // and `<slug>-<n>`'s dir
-		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Fix", task: "t" });
+		const { thread } = await startThread(h, { agentId: "board", name: "Fix", task: "t" });
 		await idle(thread.id);
 		assert.equal(thread.worktree?.branch, "helm/board/fix-1-2");
 		assert.equal(thread.worktree?.path, join(home, "worktrees", "board", "fix-1-2"));
@@ -171,8 +171,8 @@ describe("review: user's git repositories", () => {
 		const repo = makeRepo(join(home, "proj"));
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: repo });
-		const dirty = await h.client.request("thread.start", { agentId: "board", name: "Work", task: "t" });
-		const clean = await h.client.request("thread.start", { agentId: "board", name: "Done", task: "t" });
+		const dirty = await startThread(h, { agentId: "board", name: "Work", task: "t" });
+		const clean = await startThread(h, { agentId: "board", name: "Done", task: "t" });
 		await idle(dirty.thread.id);
 		await idle(clean.thread.id);
 		const wt = dirty.thread.worktree?.path ?? "";
@@ -204,7 +204,7 @@ describe("review: user's git repositories", () => {
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,
 		);
 		await assert.rejects(
-			h.client.request("thread.start", { agentId: "board", name: "X", task: "t", cwd: bare }),
+			startThread(h, { agentId: "board", name: "X", task: "t", cwd: bare }),
 			(e: HelmError) => e.code === ErrorCode.InvalidParams,
 		);
 		const updated = await h.client.request("agent.update", { agentId: "board", patch: { projectDir: join(src) } });
@@ -223,7 +223,7 @@ describe("review: user's git repositories", () => {
 			process.env.GIT_DIR = join(other, ".git");
 			process.env.GIT_WORK_TREE = other;
 			process.env.GIT_INDEX_FILE = join(other, ".git", "index");
-			const { thread } = await h.client.request("thread.start", { agentId: "board", name: "Env", task: "t" });
+			const { thread } = await startThread(h, { agentId: "board", name: "Env", task: "t" });
 			await idle(thread.id);
 			assert.equal(thread.worktree?.repo, repo);
 		} finally {
@@ -253,7 +253,7 @@ describe("review: user's git repositories", () => {
 		const names = ["../../../etc", "--upload-pack=touch /tmp/pwned", "-b main", "..", "名前", "a/../../b"];
 		const base = join(home, "worktrees", "board");
 		for (const name of names) {
-			const { thread } = await h.client.request("thread.start", { agentId: "board", name, task: "t" });
+			const { thread } = await startThread(h, { agentId: "board", name, task: "t" });
 			assert.ok(thread.worktree, name);
 			assert.ok(inside(thread.worktree.path, base) && thread.worktree.path !== base, thread.worktree.path);
 			assert.match(thread.worktree.branch, /^helm\/board\/[a-z0-9][a-z0-9-]*$/);
@@ -274,13 +274,13 @@ describe("review: user's git repositories", () => {
 		h = await boot(home);
 		await h.client.request("agent.create", { name: "Board", purpose: "p", projectDir: join(link, "app") });
 		await h.client.request("agent.create", { name: "Other", purpose: "p", projectDir: repo });
-		const { thread } = await h.client.request("thread.start", { agentId: "board", name: "X", task: "t" });
+		const { thread } = await startThread(h, { agentId: "board", name: "X", task: "t" });
 		assert.equal(thread.worktree?.baseBranch, head);
 		assert.equal(thread.cwd, join(thread.worktree?.path ?? "", "pkg", "app"));
 		// Same name, same repo, two agents at once: separate dirs and branches.
 		const [p, q] = await Promise.all([
-			h.client.request("thread.start", { agentId: "board", name: "Same", task: "t" }),
-			h.client.request("thread.start", { agentId: "other", name: "Same", task: "t" }),
+			startThread(h, { agentId: "board", name: "Same", task: "t" }),
+			startThread(h, { agentId: "other", name: "Same", task: "t" }),
 		]);
 		assert.notEqual(p.thread.worktree?.path, q.thread.worktree?.path);
 		assert.notEqual(p.thread.worktree?.branch, q.thread.worktree?.branch);

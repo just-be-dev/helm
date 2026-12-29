@@ -4,9 +4,11 @@
  */
 
 import { THREAD_MODEL_ALLOW_TOOL_NAME, threadModelAllow } from "./thread-model-allow-tool.ts";
+import { randomUUID } from "node:crypto";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { parseModelRef } from "../../protocol/config.ts";
+import { ErrorCode, HelmError } from "../../protocol/errors.ts";
 import type {
 	DigestDoneParams,
 	ScheduleSetParams,
@@ -14,6 +16,7 @@ import type {
 	ThreadReadParams,
 	ThreadSendParams,
 	ThreadStartParams,
+	ThreadStartResult,
 } from "../../protocol/methods.ts";
 import {
 	THREAD_KINDS,
@@ -66,7 +69,19 @@ import {
 	MAX_TOOL_OUTPUT,
 } from "./format.ts";
 import { NOTES_TOOL_NAME, notesTool } from "./notes.ts";
-import { type ClientSource, callHelm, clip, defineHelmTool, stringEnum, textResult } from "./tool-kit.ts";
+import {
+	type ClientSource,
+	callHelm,
+	clip,
+	connectHelm,
+	defineHelmTool,
+	explainHelmError,
+	stringEnum,
+	textResult,
+} from "./tool-kit.ts";
+
+/** An older helmd makes the worktree before it answers. */
+const THREAD_START_TIMEOUT_MS = 180_000;
 
 /** What the tools need from the extension: the shared client and the agent's id. */
 export interface AgentToolContext {
@@ -176,11 +191,38 @@ In a git project the thread gets its own worktree on a new branch (from \`baseBr
 			if (params.worktree !== undefined) request.worktree = params.worktree;
 			if (params.baseBranch) request.baseBranch = params.baseBranch;
 			if (params.cwd) request.cwd = params.cwd;
-			const result = await callHelm(ctx.client, "thread.start", request);
-			const text = `Started thread ${result.thread.id}.\n${formatThreadDetail(result.thread)}\n${describeDelivery(result.delivery)} Its report will arrive as a message when its turn ends.`;
+			const result = await startThread(ctx.client, request);
+			const how = result.thread.worktreePending
+				? "Helm is making its worktree (over a minute in a large repository); its first turn starts right after. Do not start it again."
+				: describeDelivery(result.delivery);
+			const text = `Started thread ${result.thread.id}.\n${formatThreadDetail(result.thread)}\n${how} Its report will arrive as a message when its turn ends.`;
 			return textResult(text, result);
 		},
 	});
+}
+
+/**
+ * `thread.start`. When the reply is lost (a timeout, helmd restarting), look for the thread by its
+ * `startId` instead of starting it a second time.
+ */
+async function startThread(client: ClientSource, params: ThreadStartParams): Promise<ThreadStartResult> {
+	const startId = randomUUID();
+	const connected = await connectHelm(client);
+	try {
+		return await connected.request("thread.start", { ...params, startId }, { timeoutMs: THREAD_START_TIMEOUT_MS });
+	} catch (error) {
+		if (!(error instanceof HelmError) || error.code !== ErrorCode.Unavailable)
+			throw explainHelmError("thread.start", error);
+		const threads = await callHelm(client, "thread.list", { agentId: params.agentId!, role: "thread" }).then(
+			(r) => r.threads,
+			() => [],
+		);
+		const thread = threads.find((t) => t.startId === startId);
+		if (thread) return { thread, delivery: "waiting" };
+		throw new Error(
+			`Helm did not confirm the start (${error.message}). The thread may still be starting: look for it with thread_list, and start it again only if it is not there after a minute.`,
+		);
+	}
 }
 
 // ------------------------------------------------------------------ thread_send

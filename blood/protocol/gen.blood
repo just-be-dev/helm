@@ -1454,6 +1454,8 @@ namespace helm.protocol
     pub kind: Option<str> = .None
     pub cwd: str = ""
     pub worktree: Option<WorktreeInfo> = .None
+    pub worktree_pending: Option<str> = .None
+    pub start_id: Option<str> = .None
     pub model: ModelRef = ModelRef {}
     pub thinking: str = ""
     pub session_file: str = ""
