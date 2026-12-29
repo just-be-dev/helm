@@ -1,6 +1,7 @@
 # Porting the Helm app from Rust to Blood
 
-Status: under way. Replaces the TypeScript window planned in
+Status: every file of `app/` is ported (`sidecar/` stays). `app/` goes once the Blood app is checked by
+hand on a Mac (last section). Replaces the TypeScript window planned in
 [effect-rune-port.md](effect-rune-port.md).
 
 ## Decisions
@@ -34,4 +35,6 @@ Run it before every piece, and before deleting anything in `app/`.
 ## What only a Mac can check
 
 The Mac layer, notifications, VoiceOver, input methods and right-click (control-click too).
+Also the window: its red button hides it, the Dock icon brings it back, and ⌘Q and the Dock's Quit
+quit.
 Linux builds the app and runs its tests and pictures, but nothing of AppKit.

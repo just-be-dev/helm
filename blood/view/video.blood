@@ -284,6 +284,8 @@ fn video_composer(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel
 
 fn video_transcript(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, w: f32) {
     let now = x.line_at(x.at)
+    // Words selected over several lines are commented on under the last one.
+    let chosen: Option<u64> = if !s.selection.dragging && helm.video.picked(s.selection, s.docs) is .Some((_, last, _)) { .Some(last) } else { .None }
     for i in 0..x.lines.len() {
         if x.heading(i) is .Some((name, at, from)) {
             v.row("scene-$i", ui.Box { w: .Fixed(w), align: .Center, gap: 8.0, pad: ui.Insets { left: 0.0, right: 0.0, top: 10.0, bottom: 2.0 } }) { mut v =>
@@ -293,18 +295,19 @@ fn video_transcript(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Pan
                 if !from.is_empty() { let _ = tag(mut v, "from", from, w * 0.4, CODE_SMALL, MUTED) }
             }
         }
-        said_line(s, mut v, p, x, i, now == .Some(i), w)
+        said_line(s, mut v, p, x, i, now == .Some(i), chosen == .Some(i), w)
     }
     para(mut v, "hint", helm.video.TRANSCRIPT_HINT, w, XSMALL, MUTED)
 }
 
-/// A line of the transcript: its time and words, and what can be done with it once it is pressed.
-fn said_line(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, i: u64, current: bool, w: f32) {
+/// A line of the transcript: its time and words, and what can be done with it once it is pressed, or once words of it
+/// are `selected`.
+fn said_line(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: helm.video.Video, i: u64, current: bool, selected: bool, w: f32) {
     let l = x.lines[i]
     let shown: u32 = if p.got is .Some(g) { g.version.version } else { 0 }
     let (queued, notes) = helm.video.line_notes(p.notes, i, shown)
     let edit: Option<helm.video.LineEdit> = if x.edit is .Some(e) && e.segment == i { .Some(e.clone()) } else { .None }
-    let room = w - 12.0 - 58.0 - (if queued.is_some() { 74.0 } else if notes > 0 { 24.0 } else { 0.0 })
+    let room = w - 12.0 - 58.0 - (if queued.is_some() { 76.0 } else { 0.0 }) - (if notes > 0 { 32.0 } else { 0.0 })
     let st = v.style(ui.Style { radius: 5.0, bg: if current { .Some(ink(v, BAND)) } else { .None }, hover_bg: .Some(ink(v, RAISED_HOVER)) })
     v.col("said-$i", ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets.xy(6.0, 4.0), style: st }) { mut v =>
         v.on_click(.Video(.Line(i)))
@@ -317,7 +320,8 @@ fn said_line(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: 
                 text(s, mut v, "text", helm.documents.line(i), room, helm.layout.Look { struck: new.is_some(), shade: if new.is_some() { .Faint } else if l.kind == .Some("on-screen") { .Body } else { .Strong }, ..helm.layout.COMPACT })
                 if new is .Some(words) { para(mut v, "new", if words.is_empty() { "(remove this line)" } else { words }, room, UI, ACCENT) }
             }
-            if queued.is_some() { let _ = tag(mut v, "queued", "Edit queued", 70.0, SMALL, ACCENT) } else if notes > 0 {
+            if queued.is_some() { let _ = tag(mut v, "queued", "Edit queued", 70.0, SMALL, ACCENT) }
+            if notes > 0 {
                 v.row("notes", ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, gap: 4.0 }) { mut v =>
                     v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(ink(v, PIN)) }) })
                     let _ = tag(mut v, "n", "$notes", 20.0, SMALL, MUTED)
@@ -326,7 +330,6 @@ fn said_line(s: helm.App, mut v: ui.View<helm.Msg>, p: helm.artifacts.Panel, x: 
         }
         if edit is .Some(e) { line_fields(s, mut v, x, e, w - 12.0); return }
         if p.notes.composer is .Some(c) && c.editing.is_none() && c.video is .Some(m) && m.transcript is .Some(t) && (t.last ?? t.segment) == i { new_card(s, mut v, c, 0, w - 12.0); return }
-        let selected = s.selection.within(helm.documents.line(i)).is_some() && !s.selection.dragging
         if !selected && x.picked != .Some(i) { return }
         v.row("acts", ui.Box { w: .Fixed(w - 12.0), gap: 4.0, pad: ui.Insets { left: 58.0, right: 0.0, top: 0.0, bottom: 0.0 } }) { mut v =>
             button(mut v, "comment", if selected { "Comment on selection" } else { "Comment" }, Button { kind: .Outline, help: "A comment on these words, sent with your other comments" }, .Video(.CommentLine(i)))

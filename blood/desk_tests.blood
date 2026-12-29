@@ -75,3 +75,22 @@ test "the app connects, reads, and follows what helmd says" {
         assert again.feed.acked.contains("a")
     }
 }
+
+test "typing holds the installer at once, and a build that doesn't start leaves this one" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("helm-hold")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let marker = dir.join("busy/7")?
+        let paths = helm.client.Paths { restore: dir.join("restore.json")?, markup_draft: "", ..helm.client.Paths.from_env() }
+        let desk = helm.desk.Desk.new(paths)
+        desk.reload = helm.reload.Reload.new(paths.restore, marker)
+        let app = helm.App.new()
+        assert !desk.watch(mut app) && !std.sys.Fs.exists(marker)?
+        // The next turn, and not the next look at the drafts two seconds on.
+        app.composer.draft.text = "hal"
+        assert !desk.watch(mut app) && std.sys.Fs.exists(marker)?
+        // The drafts are kept all the same.
+        desk.exe = .Some((dir.join("gone")?, helm.reload.stamp(dir.path()) ?? helm.reload.stamp("/") ?? return))
+        assert !desk.replace(app) && helm.reload.take(paths.restore, helm.time.now_ms()) is .Some(t) && t.restore.draft == "hal"
+    }
+}

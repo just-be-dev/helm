@@ -1,6 +1,9 @@
 /// Helm's main window. It talks to helmd over its socket; `--sample` (or `HELM_SAMPLE=1`) shows made-up data instead
 /// (`helm.sample`), and so do `--scene NAME`, one state of it, and `--headless-render file.png`, unless `HELM_SAMPLE=0`.
-/// `--size 900x700` is how large the window opens.
+/// `helm.flags` has the options.
+///
+/// Closing the window hides it, and the app goes on: needs-you visitors and banners still come, and a click on one of
+/// them or on the Dock icon brings the window back as it was. ⌘Q quits, and so does the Dock's Quit.
 ///
 /// The loop: the window turns what the user does into a `helm.Msg`, `helm.update` changes the `helm.App`, and
 /// `helm.desk` carries out what that queued and brings what helmd says.
@@ -20,21 +23,23 @@ pub fn main() -> u8 {
 }
 
 fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, helm.crash_log.Stderr, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let args = std.os.args()
-    let snap = args.contains("--headless-render")
-    let scene = after(args, "--scene") ?? ""
-    let sample = match std.sys.Env.var("HELM_SAMPLE") ?? "" { "1" => true, "0" => false, _ => snap || !scene.is_empty() || args.contains("--sample") }
+    let flags = helm.flags.parse(std.os.args()) catch { helm.flags.Wrong { why } => { std.sys.Stdio.eprintln("helm-blood: $why (see helm-blood --help)"); return 2 } }
+    if flags.help { std.sys.Stdio.write_out(helm.flags.HELP)?; return 0 }
+    if flags.list_scenes { for name in helm.sample.SCENES { std.sys.Stdio.write_out("$name\n")? }; return 0 }
+    let (snap, scene, light) = (flags.snap, flags.scene, flags.light)
+    let (width, height) = flags.size ?? (WIDTH, HEIGHT)
+    let size = ui.Size { w: width, h: height }
+    let sample = match std.sys.Env.var("HELM_SAMPLE") ?? "" { "1" => true, "0" => false, _ => snap || !scene.is_empty() || flags.sample }
     let wires = helm.desk.Wires.open()?
     defer helm.desk.Wires.close(move wires)
     let files = helm.bundle.Files.find()
     let paths = helm.client.Paths.from_env()
-    let light = args.contains("--light")
     let images = helm.images.Loader.open()?
     defer helm.images.Loader.close(move images)
     if sample {
         let app = helm.sample.open("${files.root}/sample", scene) catch { helm.sample.NoScene { name } => { std.sys.Stdio.eprintln("no scene $name"); return 2 }, _ => ? }
         app.light = light
-        show(mut app, helm.desk.Desk.sample(paths), wires, images, files.root, helm.crash_log.Log {}, true, snap)
+        show(mut app, helm.desk.Desk.sample(paths), wires, images, files.root, helm.crash_log.Log {}, size, true, snap)
         return 0
     }
     let app = App.new()
@@ -59,19 +64,9 @@ fn run() -> u8 needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac
         defer beside.cancel()
         let pictures = fork { images.run() }
         defer pictures.cancel()
-        show(mut app, move desk, wires, images, files.root, move log, false, snap)
+        show(mut app, move desk, wires, images, files.root, move log, size, false, snap)
     }
     0
-}
-
-/// What follows `flag` on the command line.
-fn after(args: Vec<str>, flag: str) -> Option<str> { args.get_cloned(args.find_index({ a => a == flag })? + 1) }
-
-/// "900x700", else the usual size.
-fn window_size(s: str) -> (f32, f32) {
-    let parts = s.split("x")
-    if parts.len() != 2 { return (WIDTH, HEIGHT) }
-    ((std.num.parse_u64(parts[0]) ?? 1180).to_f32(), (std.num.parse_u64(parts[1]) ?? 760).to_f32())
 }
 
 /// Seconds east of UTC, now.
@@ -81,20 +76,21 @@ fn zone() -> i64 needs { std.sys.Process } {
 }
 
 /// Runs the window until it closes. `still`: the clock is the sample's, and pictures are read at once.
-fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images: helm.images.Loader, root: str, move log: helm.crash_log.Log, still: bool, snap: bool) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
+fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images: helm.images.Loader, root: str, move log: helm.crash_log.Log, size: ui.Size, still: bool, snap: bool) needs { ui.WindowHost, ui.desktop.Host, helm.mac.Window, helm.mac.System, helm.mac.Player, helm.mac.Frames, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Net } {
     let r = ui.app.Runner.open<helm.visitor.stage.Win, Msg>()
     defer r.close()
     for (face, file) in helm.view.FONTS { r.font(face, "$root/$file", 0) }
-    let (turns, window, relaunch): (u64, Vec<helm.desk.Ask>, bool) = (0, [], false)
+    let (turns, window, replaced): (u64, Vec<helm.desk.Ask>, bool) = (0, [], false)
     // The feed and the thread stay at their end until the reader scrolls up.
     let (feed, thread) = (helm.view.Tail.of(helm.view.scroll_id(app, .Feed)), helm.view.Tail.of(helm.view.scroll_id(app, .Thread)))
     app.images.store = desk.paths.attachments.clone()
-    let (start, size) = (app.now, window_size(after(std.os.args(), "--size") ?? ""))
+    let start = app.now
     let mac = helm.mac.Bridge.new()
     let screen = helm.mac.Screen {}
     while r.next(mut app, { a, mut sh =>
         let least: Option<ui.Size> = if snap { .None } else { .Some(LEAST) }
-        sh.window_with(.Main, "Helm", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: size.0, h: size.1 }, min: least } })
+        sh.window_with(.Main, "Helm", ui.app.WindowSpec { kind: .Standard { initial_size: size, min: least, visible: !a.closed } })
+        sh.on_close(.Close)
         // A picture's window calls every descriptor ready each turn, and never comes to rest.
         if !snap {
             for fd in wires.fds() { sh.fd(fd, .Woken) }
@@ -132,9 +128,9 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
         while images.next() is .Some(done) { helm.view.upload(mut r, mut app, done) }
         helm.view.follow_reader(mut r, mut app)
         if !snap { helm.view.pick.follow(mut r, mut app, std.sys.temp_dir()) }
-        if desk.watch(mut app) {
-            relaunch = true
-            r.request_quit()
+        if !replaced && desk.watch(mut app) {
+            // A build that doesn't start leaves this one running: the user is never without an app.
+            if desk.replace(app) { replaced = true; r.request_quit() } else { std.sys.Stdio.eprintln("helm-blood: the new build didn't start") }
         }
         if !snap && helm.view.tend_visitors(mut r, mut app) { r.invalidate_all(); r.wake_now() }
         helm.view.tend(mut r, .Main, mut app)
@@ -154,7 +150,8 @@ fn show(mut app: App, move desk: helm.desk.Desk, wires: helm.desk.Wires, images:
         turns += 1
         if snap { if turns % 2 == 0 { r.invalidate_all() }; if turns == SNAP_TURNS { r.request_quit() } else { r.wake_now() } }
     }
-    desk.quit(app, relaunch)
+    // The new build has the drafts already.
+    if !replaced { desk.quit(app) }
 }
 
 /// Tells the app whether the reader is at the end of the feed and of the thread. True when that is news.

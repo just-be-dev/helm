@@ -11,7 +11,7 @@ pub struct Desk {
     /// When to write the annotation draft (`helm.markup.draft`).
     priv marks: helm.markup.draft.Saver = helm.markup.draft.Saver {}
     /// The executable this is, as it was at the start (`helm.reload.stamp`); none when nothing watches it.
-    priv exe: Option<(str, helm.reload.Stamp)>
+    pub exe: Option<(str, helm.reload.Stamp)>
     priv ticked: i64 = 0
     /// What it has to say itself, for the next round.
     priv heard: Vec<helm.Msg> = []
@@ -67,13 +67,17 @@ pub fn Desk.new(paths: helm.client.Paths) -> Desk needs { std.sys.Fs, std.sys.En
 /// For the sample: nothing is kept, and its calls answer "not connected".
 pub fn Desk.sample(paths: helm.client.Paths) -> Desk needs { std.sys.Fs, std.sys.Env, std.sys.Process } { Desk { paths: helm.client.Paths { acked: "/dev/null", markup_draft: "", ..paths.clone() }, at: helm.work.Setting.from_env(), client: helm.client.Client.new(), reload: helm.reload.Reload.new("", ""), exe: .None } }
 
-/// Every couple of seconds: saves drafts that settled, and looks for a new build. True to relaunch now.
+/// After every turn: holds the installer while something is being typed, and every couple of seconds saves drafts that
+/// settled and looks for a new build. True to [Desk.replace] this one now.
 pub fn Desk.watch(mut d: Desk, mut a: helm.App) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let now = helm.time.now_ms()
     if !d.paths.markup_draft.is_empty() && d.marks.due(a.markup.draft, now.to_f64() / 1000.0) { helm.markup.draft.save(a.markup.draft, a.markup.pngs, d.paths.markup_draft) ?? () }
+    if !d.reload.keeps() { return false }
+    let (drafts, busy) = (helm.reload.capture(a), helm.reload.busy(a))
+    // At once, so that an installer that looks now already waits for what is being typed.
+    d.reload.note(drafts, busy, now)
     if now - d.ticked < helm.reload.TICK { return false }
     d.ticked = now
-    let (drafts, busy) = (helm.reload.capture(a), helm.reload.busy(a))
     d.reload.tick(drafts, busy, now, { img => helm.reload.image_bytes(a, img) }) ?? ()
     let .Some(exe) = d.exe else { return false }
     // While the installer replaces the bundle there is no file for a moment.
@@ -83,11 +87,18 @@ pub fn Desk.watch(mut d: Desk, mut a: helm.App) -> bool needs { std.sys.Fs, std.
     start
 }
 
-/// The app is closing: keeps the drafts and the view, and starts the new build when there is one to start.
-pub fn Desk.quit(mut d: Desk, a: helm.App, relaunch: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+/// Starts the new build, on the drafts and the view as they are now. True once it runs, and this one can go.
+pub fn Desk.replace(mut d: Desk, a: helm.App) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    let .Some(exe) = d.exe else { return false }
+    d.quit(a)
+    let started: Option<()> = try helm.reload.start_new_build(exe.0, std.os.args())
+    started.is_some()
+}
+
+/// The app is closing: keeps the drafts and the view.
+pub fn Desk.quit(mut d: Desk, a: helm.App) needs { std.sys.Fs, std.sys.Clock } {
     if !d.paths.markup_draft.is_empty() { helm.markup.draft.save(a.markup.draft, a.markup.pngs, d.paths.markup_draft) ?? () }
     d.reload.quit(helm.reload.capture(a), helm.time.now_ms(), { img => helm.reload.image_bytes(a, img) }) ?? ()
-    if relaunch && d.exe is .Some(exe) { helm.reload.start_new_build(exe.0, std.os.args()) ?? () }
 }
 
 /// The built-in sounds, beside the fonts the window loads from its folder.

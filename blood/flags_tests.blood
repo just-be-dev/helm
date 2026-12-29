@@ -1,0 +1,25 @@
+namespace helm.flags_tests
+
+fn wrong(args: Vec<str>) -> str {
+    match try helm.flags.parse(args) { .Ok(_) => "", .Err(e) => e.why.clone() }
+}
+
+test "the options are read" {
+    assert helm.flags.parse([])? == helm.flags.Flags {}
+    assert helm.flags.parse(["--help"])?.help && helm.flags.parse(["-h"])?.help && helm.flags.parse(["--list-scenes"])?.list_scenes
+    let all = helm.flags.parse(["--sample", "--light", "--size", "900x700", "--scene", "needs", "--headless-render", "/tmp/a.png", "--frames", "40"])?
+    assert all == helm.flags.Flags { sample: true, light: true, size: .Some((900.0, 700.0)), scene: "needs", snap: true }
+}
+
+test "an option that isn't one is refused, and one without its value" {
+    let cases: Vec<(Vec<str>, str)> = [
+        (["--hlep"], "there is no option --hlep"), (["needs"], "there is no option needs"), (["--sample", "--version"], "there is no option --version")
+        (["--scene"], "--scene needs a value"), (["--headless-render", "--light"], "--headless-render needs a value")
+        (["--size", "big"], "--size needs a width and a height, such as 900x700, and not big"), (["--size", "0x700"], "--size needs a width and a height, such as 900x700, and not 0x700")
+    ]
+    for (args, why) in cases { std.test.assert_eq(why, wrong(args), why) }
+}
+
+test "what macOS adds to an app it opens is left alone" {
+    assert helm.flags.parse(["-psn_0_12345", "-NSDocumentRevisionsDebugMode", "YES", "-ApplePersistenceIgnoreState", "YES", "--sample"])? == helm.flags.Flags { sample: true }
+}

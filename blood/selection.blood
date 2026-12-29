@@ -20,6 +20,11 @@ namespace helm.selection
     /// The other end.
     head: u64 = 0
     grain: Grain = .Char
+    /// Where it reaches when it was dragged out of its document into others that go on where it ends (a transcript's
+    /// lines): each document's part, in order, its own too. Empty while it is in one.
+    pub parts: Vec<Part> = []
+    /// The pointer, in the window, while a drag is outside the document.
+    pub outside: Option<(f32, f32)> = .None
     /// The button is still down: what hangs from the selection waits.
     pub dragging: bool = false
     /// Its last line in the window when it was made, for a popover to hang from.
@@ -34,6 +39,9 @@ namespace helm.selection
     /// `link_at` in the document.
     pub link_in: ui.Rect = ui.Rect.zero()
 }
+
+/// What is selected of one document.
+@derive(Eq, Show) pub struct Part { pub doc: str, pub from: u64, pub to: u64 }
 
 impl std.Show for Selection {
     fn show(x: Self, mut s: str) { s.push("${x.doc} ${x.from}..${x.to} to ${x.head}") }
@@ -81,11 +89,15 @@ pub fn Selection.range(s: Selection) -> (u64, u64) { (std.num.min(s.from, s.head
 
 /// The part of document `doc` that is selected, if any of it is.
 pub fn Selection.within(s: Selection, doc: str) -> Option<(u64, u64)> {
+    if !s.parts.is_empty() {
+        for p in s.parts { if p.doc == doc && p.from < p.to { return .Some((p.from, p.to)) } }
+        return .None
+    }
     let (from, to) = s.range()
     if s.doc == doc && from < to { .Some((from, to)) } else { .None }
 }
 
-pub fn Selection.is_empty(s: Selection) -> bool { s.within(s.doc).is_none() }
+pub fn Selection.is_empty(s: Selection) -> bool { if s.parts.is_empty() { s.within(s.doc).is_none() } else { !s.parts.any({ p => p.from < p.to }) } }
 
 /// A press at `at` of `d`, the `clicks`th in a row.
 pub fn Selection.press(s: Selection, d: helm.doc.Doc, at: u64, clicks: u64, shift: bool) -> Selection {
@@ -99,10 +111,23 @@ pub fn Selection.press(s: Selection, d: helm.doc.Doc, at: u64, clicks: u64, shif
 /// The pointer at `at` with the button down.
 pub fn Selection.drag(s: Selection, d: helm.doc.Doc, at: u64) -> Selection {
     let (from, to) = around(d, at, s.grain)
-    Selection { head: if from < s.from { from } else { to }, ..s.clone() }
+    Selection { head: if from < s.from { from } else { to }, parts: [], outside: .None, ..s.clone() }
 }
 
-pub fn Selection.release(s: Selection) -> Selection { Selection { dragging: false, ..s.clone() } }
+/// The drag went into another of `docs`, which follow each other: from where it began to `at` of the `to`th.
+pub fn Selection.across(s: Selection, docs: Vec<helm.doc.Doc>, to: u64, at: u64) -> Selection {
+    let Option.Some(begun) = docs.find_index({ d => d.id == s.doc }) else { return s.clone() }
+    if begun == to { return s.clone() }
+    let parts: Vec<Part> = []
+    for i in std.num.min(begun, to)..std.num.max(begun, to) + 1 {
+        let (all, down) = (docs[i].text.len(), to > begun)
+        let (from, end): (u64, u64) = if i == begun { if down { (s.from, all) } else { (0, s.to) } } else if i == to { if down { (0, at) } else { (at, all) } } else { (0, all) }
+        parts.push(Part { doc: docs[i].id.clone(), from, to: end })
+    }
+    Selection { parts, ..s.clone() }
+}
+
+pub fn Selection.release(s: Selection) -> Selection { Selection { dragging: false, outside: .None, ..s.clone() } }
 
 pub fn Selection.all(s: Selection, d: helm.doc.Doc) -> Selection {
     Selection { doc: d.id.clone(), from: 0, to: 0, head: d.text.len(), ..s.none() }

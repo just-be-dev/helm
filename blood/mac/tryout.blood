@@ -87,6 +87,7 @@ fn run() -> u8 needs { ui.WindowHost, helm.mac.Window, helm.mac.System, ui.deskt
             match e {
                 .Menu(c) => app.say("Menu: ${helm.mac.ITEMS[at(c)].label}")
                 .Drop { paths, x, y } => app.say("Dropped at $x, $y: ${std.text.join(paths, ", ")}")
+                .Reopen => app.say("The Dock icon was clicked")
                 .Over(on) => app.say(if on { "Files are held over the window" } else { "The files left the window" })
                 .Pinch { by, x, y } => app.say("Pinch $by at $x, $y")
             }

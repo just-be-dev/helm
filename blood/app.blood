@@ -37,8 +37,10 @@ pub struct App {
     /// When this update runs (epoch ms), and the local zone's offset from UTC (seconds).
     pub now: i64 = 0
     pub offset: i64 = 0
-    /// The app is the active one.
+    /// The app is the active one, with its window open.
     pub focused: bool = true
+    /// The window was closed: it is hidden, and the app goes on without it.
+    pub closed: bool = false
     pub link: helm.client.Link = helm.client.Link.Connecting { detail: "" }
     /// The user's terminal app, for "Open in terminal".
     pub terminal: str = "Terminal"
@@ -159,6 +161,10 @@ pub fn App.new() -> App { App {} }
     Woken
     /// The app became the active one, or stopped being it.
     Focused(bool)
+    /// The window's close button, or ⌘W: it goes, and Helm stays.
+    Close
+    /// The Dock icon: a closed window comes back.
+    Reopen
 
     Go(View)
     /// Esc, once no field, popup or image took it.
@@ -402,6 +408,9 @@ pub fn update(mut a: App, move msg: Msg, now: i64) {
         .Tick => tick(mut a)
         .Woken => {}
         .Focused(on) => a.focused = on
+        // Out of sight, it is not what the user looks at: whoever needs them may come at once.
+        .Close => { a.closed = true; a.focused = false; let _ = a.visitors.admit(false, a.now) }
+        .Reopen => a.closed = false
 
         .Go(view) => a.select(view)
         .Escape => a.escape()
@@ -528,7 +537,8 @@ priv fn App.text(mut a: App, e: helm.selection.Event) {
         if helm.documents.in_panel(sel.doc) || helm.documents.in_panel(was) { helm.annotate.act(mut a, .Selected) }
     }
     match e.act {
-        .Copy(text) => a.effect(.Copy(text.clone()))
+        // Over several documents, the words of each on a line of their own.
+        .Copy(text) => a.effect(.Copy(if a.selection.parts.is_empty() { text.clone() } else { std.text.join([a.docs.of(p.doc).copied(p.from, p.to) for p in a.selection.parts if p.from < p.to], "\n") }))
         .Open(url) => a.follow(url, a.selection.doc)
         .Mark(id) => if !id.is_empty() { helm.annotate.act(mut a, .Focus(id.clone())) }
         .Zoom { doc, block, zoom } => helm.reader.on(mut a, .Zoom { key: "$doc/$block", zoom })
@@ -842,6 +852,7 @@ pub fn App.go_to(mut a: App, agent: str, thread: Option<str>) {
 }
 
 priv fn App.open_banner(mut a: App, target: helm.notify.Target) {
+    a.closed = false
     match target {
         .Focus => {}
         .Dispatch => a.select(.Dispatch)
@@ -881,6 +892,7 @@ pub fn App.forget(mut a: App) {
     a.offset = old.offset
     a.terminal = old.terminal
     a.focused = old.focused
+    a.closed = old.closed
     a.light = old.light
     a.window = old.window
     a.view = old.view

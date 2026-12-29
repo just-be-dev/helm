@@ -58,6 +58,7 @@ pub fn look_back<M>(mut w: ui.Scene<M>, mut a: helm.App) -> bool {
     if a.review.is_some() { changed = look_review(mut w, mut a) } else { changed = look_artifact(mut w, mut a) }
     let list = drawn_as(w, pane_key(.Transcript))
     if list is .Some(id) && a.reader.transcript is .Some(y) && w.scroll_of(id) != y { helm.video.scrolled(mut a) }
+    if across(w, mut a) { changed = true }
     let went = goals(mut w, mut a)
     a.reader.transcript = if list is .Some(id) { .Some(w.scroll_of(id)) } else { .None }
     changed || went || pinched
@@ -210,6 +211,28 @@ fn drawn_marks<M>(w: ui.Scene<M>, a: helm.App, p: helm.artifacts.Panel, view: ui
     let times: Map<str, u64> = Map.new()
     for (key, _) in found { times.insert(key.clone(), (times.lookup(key) ?? 0) + 1) }
     found.filter { x => times.lookup(x.0) == .Some(1) }.map { x => (x.0.clone(), x.1.y - view.y, x.1.bottom() - view.y) }
+}
+
+/// A drag that began in a line of the transcript and is now over another one selects up to there.
+fn across<M>(w: ui.Scene<M>, mut a: helm.App) -> bool {
+    let .Some((x, y)) = a.selection.outside else { return false }
+    let .Some(begun) = helm.documents.line_of(a.selection.doc) else { return false }
+    let count = if a.artifacts.panel is .Some(p) && p.video is .Some(v) { v.lines.len() } else { 0 }
+    let to: Option<(u64, ui.Rect)> = .None
+    for i in 0..count {
+        let .Some(row) = drawn_as(w, "said-$i") else { continue }
+        let .Some(r) = w.rect_of(row.child("line").child("words").child("text")) else { continue }
+        if to.is_none() || r.y <= y { to = .Some((i, r)) }
+    }
+    let .Some((i, r)) = to else { return false }
+    let (low, high) = (std.num.min(begun, i), std.num.max(begun, i))
+    let docs: Vec<helm.doc.Doc> = [a.docs.of(helm.documents.line(n)).to_owned() for n in low..high + 1]
+    let d = docs[i - low]
+    let at = helm.layout.place(d, helm.layout.stack(d, r.w, helm.layout.COMPACT, std.f32.MAX, { _ => .None }), x - r.x, y - r.y)
+    let now = helm.selection.Selection { parts: [], ..a.selection.clone() }.across(docs, i - low, at)
+    if now == a.selection { return false }
+    a.selection = now
+    true
 }
 
 fn same(a: Map<str, f32>, b: Map<str, f32>) -> bool {

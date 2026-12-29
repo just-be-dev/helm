@@ -86,6 +86,71 @@ test "a line of the transcript is gone to, commented on, and given new words" {
     }
 }
 
+/// Where the words of line `i` are.
+fn words_of(r: helm.view.rig.Rig, i: u64) -> ui.Rect {
+    let row = helm.view.drawn_as(r.w, "said-$i") ?? ui.Id.none()
+    r.w.rect_of(row.child("line").child("words").child("text")) ?? ui.Rect.zero()
+}
+
+/// Presses in the words of one line of the transcript and lets go in another's.
+fn select(mut r: helm.view.rig.Rig, first: u64, x0: f32, last: u64, x1: f32) {
+    let (a, b) = (words_of(r, first), words_of(r, last))
+    r.send(.Down { x: a.x + x0, y: a.y + 8.0 })
+    r.send(.Move { x: b.x + x1, y: b.y + 8.0 })
+    r.send(.Up { x: b.x + x1, y: b.y + 8.0 })
+}
+
+test "words selected over several lines are one comment, with the time of all of them" {
+    provide { std.sys.Host } {
+        for (first, x0, last, x1) in [(2u64, 60.0f32, 3u64, 60.0f32), (3, 60.0, 2, 60.0)] {
+            let r = helm.view.rig.open("video-transcript-full")?
+            let was = video(r).at
+            select(mut r, first, x0, last, x1)
+            let .Some((from, to, words)) = helm.video.picked(r.app.a.selection, r.app.a.docs) else { assert false; return }
+            let lines = video(r).lines.clone()
+            // From the middle of the one to the middle of the other.
+            assert (from, to) == (2, 3) && words.len() > 5 && words.len() < lines[2].text.len() + lines[3].text.len()
+            // Selecting goes nowhere, as a press does.
+            assert video(r).at == was
+            r.press("comment")
+            r.send(.Commit { text: "Slower here." })
+            let _ = saved(mut r)
+            r.press("add")
+            let c = notes(r).comments.find({ c => c.text == "Slower here." }) ?? helm.protocol.ArtifactComment {}
+            assert c.video is .Some(m) && m.range is .Some(x) && (x.start, x.end) == (lines[2].start, lines[3].end) && m.scene == .Some("logo-reveal")
+            assert c.video is .Some(m) && m.transcript is .Some(t) && (t.segment, t.last) == (2, .Some(3)) && t.r#quote == helm.text.words(words)
+        }
+        // Back on the line it began in, it is that line's again.
+        let r = helm.view.rig.open("video-transcript-full")?
+        let at = words_of(r, 2)
+        r.send(.Down { x: at.x + 10.0, y: at.y + 8.0 })
+        r.send(.Move { x: at.x + 60.0, y: words_of(r, 3).y + 8.0 })
+        assert r.app.a.selection.parts.len() > 1
+        r.send(.Move { x: at.x + 60.0, y: at.y + 8.0 })
+        r.send(.Up { x: at.x + 60.0, y: at.y + 8.0 })
+        assert helm.video.picked(r.app.a.selection, r.app.a.docs) is .Some((2, 2, _))
+    }
+}
+
+test "helmd refuses new words for a line: they are in the field again, for the same draft" {
+    provide { std.sys.Host } {
+        let r = helm.view.rig.open("video-transcript-full")?
+        r.press("said-3")
+        r.press("edit")
+        r.send(.Commit { text: " Ready?" })
+        r.press("queue")
+        r.press("said-3")
+        r.press("edit")
+        r.send(.Commit { text: " Now." })
+        r.app.a.calls.clear()
+        r.press("queue")
+        assert !r.app.a.calls.is_empty()
+        for c in std.mem.take(mut r.app.a.calls) { if c.request.method == "artifact.saveComment" { helm.update(mut r.app.a, .Helmd(.Reply { tag: c.tag.clone(), reply: .Err(helm.request.Failure { code: 1, message: "no" }) }), r.app.a.now) } }
+        assert video(r).edit is .Some(e) && e.text.ends_with("Ready? Now.")
+        assert helm.video.line_notes(notes(r), 3, 2).0 is .Some(c) && video(r).edit is .Some(e) && e.draft == .Some(c.id.clone())
+    }
+}
+
 /// What was asked of helmd since the last time: each comment saved.
 fn saved(mut r: helm.view.rig.Rig) -> Vec<str> { [c.request.params.clone() for c in std.mem.take(mut r.app.a.calls) if c.request.method == "artifact.saveComment"] }
 
