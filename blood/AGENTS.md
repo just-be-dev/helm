@@ -26,8 +26,13 @@ Linux `scripts/blood-linux.sh test apps/helm` (it says what it needs).
   from the fonts' own widths (`helm.advance`), `helm.selection` is what of it is selected, and `document(..)` in
   `view/document.blood` draws it and answers the pointer. Text that is read, not typed, is drawn with these.
   `helm.text_gallery.main` shows all of it.
-- `helm.flags`: the command line. `--list-scenes` prints `helm.sample.SCENES`, one per scene of the Rust app; a test opens
-  each of them.
+- `helm.flags`: the command line. `--list-scenes` prints `helm.sample.SCENES`, one per scene of the Rust app, each with the
+  size of its picture (`helm.sample.SIZES`; `-`: the window's own); a test opens each of them. A new scene goes in
+  `SCENES`, and in `SIZES` when the window shows too little of it.
+- `helm.view.overflow`: `--overflow` lists what ends right of what holds it. `mise run app:overflow` runs it on every
+  scene at 520x800 and 1400x900 and fails on a place `overflow.known` doesn't have; fix it, or, when it is meant,
+  `mise run app:overflow -- --accept`. `mise run app:snap <scene>` draws one scene, `mise run review:capture <scene>`
+  a before and an after.
 - `helm.markup`: Annotate UI, which marks parts of the window and sends them to the Helm agent. `view/markup.blood` draws
   it; `view/pick.blood` finds what is under the pointer in the scene just drawn and takes the pictures. A part is named by
   its keys, which Blood UI keeps only as hashes: a new part worth naming goes in `KEYS` there.

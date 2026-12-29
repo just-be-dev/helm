@@ -10,10 +10,14 @@ Usage: helm-blood [options]
 
   --sample                 show made-up data, without helmd (or HELM_SAMPLE=1)
   --scene NAME             show one state of the made-up data
-  --list-scenes            print the names of the scenes, and stop
-  --headless-render FILE   draw one picture into FILE (.png) and stop, without a window;
-                           of the sample, unless HELM_SAMPLE=0
-  --size WxH               how large the window opens, such as 900x700
+  --list-scenes            print each scene's name and the size of its picture (- is the window's
+                           own), and stop
+  --headless-render FILE   draw one picture into FILE (.png, two pixels a point) and stop, without
+                           a window; of the sample, unless HELM_SAMPLE=0
+  --overflow               with --headless-render: print a line for everything that is wider than
+                           what holds it, and end with 1 if there is any
+  --size WxH               how large the window opens, such as 900x700; a scene's picture has its
+                           own size otherwise
   --light                  use the light theme
   -h, --help               print this, and stop
 "
@@ -26,6 +30,7 @@ Usage: helm-blood [options]
     pub scene: str = ""
     /// Draws one picture and stops. Blood's own host writes the file.
     pub snap: bool = false
+    pub overflow: bool = false
     pub light: bool = false
     pub size: Option<(f32, f32)> = .None
 }
@@ -45,6 +50,7 @@ pub fn parse(args: Vec<str>) -> Flags fails { Wrong } {
             "--list-scenes" => out.list_scenes = true
             "--sample" => out.sample = true
             "--light" => out.light = true
+            "--overflow" => out.overflow = true
             "--scene" | "--size" | "--headless-render" | "--frames" => {
                 if i >= args.len() || args[i].is_empty() || args[i].starts_with("--") { fail Wrong { why: "$flag needs a value" } }
                 let value = args[i].clone()
@@ -63,11 +69,12 @@ pub fn parse(args: Vec<str>) -> Flags fails { Wrong } {
             _ => fail Wrong { why: "there is no option $flag" }
         }
     }
+    if out.overflow && !out.snap { fail Wrong { why: "--overflow needs --headless-render" } }
     out
 }
 
 /// "900x700", in points.
-fn size(s: str) -> (f32, f32) fails { Wrong } {
+pub fn size(s: str) -> (f32, f32) fails { Wrong } {
     let parts = s.split("x")
     if parts.len() == 2 {
         let (w, h) = (std.num.parse_u64(parts[0]) ?? 0, std.num.parse_u64(parts[1]) ?? 0)

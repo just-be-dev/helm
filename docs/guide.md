@@ -2639,10 +2639,12 @@ Sending is opt-in because the report holds UI text (the labels of what you press
 catches Rust panics. A native crash (a fatal signal such as SIGSEGV) leaves no report, because
 catching a signal needs unsafe code, which the app forbids.
 
-**Checking it without helmd.** Every build has Rune's headless tooling: `mise run app:snap`
-renders the sample scenes (`helm-app --list-scenes` lists them; they are defined in `SCENE_DEFS` in
-`app/src/main.rs`), dark and light, to
-`app/target/snaps/`. `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
+**Checking it without helmd.** On a Mac, `mise run app:snap` draws the Blood app's sample scenes
+without a window, dark and light, to `blood/out/snaps/` (`mise run app:snap <scene>…` only those;
+`blood/out/release/helm-blood --list-scenes` lists them, `blood/sample.blood` has them).
+`mise run app:overflow` fails when something new in one is wider than what holds it, and
+`mise run review:capture <scene>…` draws before and after for a review. The Rust app still has
+Rune's headless tooling: `HELM_APP_CONNECT=1 helm-app --realtime --script s.json --snap out.png --at 20`
 drives a real helmd with scripted input (`app/scripts/live-notes.json` addresses an agent named
 Notes).
 

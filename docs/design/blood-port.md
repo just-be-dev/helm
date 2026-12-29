@@ -36,6 +36,17 @@ to it, without I/O; `desk.blood` carries out what that asks for; `view/` only dr
 ported from. `mise run blood:drift` lists the ones that changed since, and what is still to port.
 Run it before every piece, and before deleting anything in `app/`.
 
+## Pictures and layout checks
+
+`app:snap`, `app:overflow` and `review:capture` use the Blood app only, on a Mac. They took from the Rust app: its scenes
+with their sizes, one scene at a size in dark or light at two pixels a point once it settled, and the element tree for
+`app/scripts/overflow.py`. The Blood app has the first two as flags and finds overflow itself (`--overflow`). Not carried
+over: `--scale` (always two), and the `icon` scene, which `app:icon` still draws with the Rust app.
+
+`review:capture` builds the base with the Blood version that commit names. It stops, saying why, when that one isn't
+installed or is older than the installed `blood` accepts. For a base whose Blood app can't draw pictures it builds the
+Rust app and says the two differ everywhere.
+
 ## Taking over Helm.app
 
 The Blood app is installed under the Rust app's name, bundle id, icon and executable name (`helm-app`), so the Dock

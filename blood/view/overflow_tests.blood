@@ -1,0 +1,26 @@
+namespace helm.view.overflow_tests
+
+struct Page {}
+
+impl ui.App<helm.Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<helm.Msg>) {
+        // The outermost box is always as wide as the window.
+        v.stack("window", ui.Box { h: .Fill }) { mut v =>
+            v.col("narrow", ui.Box { w: .Fixed(100.0), h: .Fixed(90.0) }) { mut v =>
+                v.rect("fits", ui.Box.fixed(100.0, 20.0))
+                v.rect("wide", ui.Box.fixed(130.0, 20.0))
+                v.rect("drawing", ui.Box.fixed(104.0, 20.0))
+                v.decorative()
+            }
+        }
+    }
+    fn on(mut s: Page, msg: helm.Msg, mut cmds: ui.Cmds<helm.Msg>) {}
+}
+
+test "what ends right of its holder is told, unless it is only a drawing" {
+    let w = ui.Scene.open<helm.Msg>(256, 400.0, 300.0)
+    let _ = w.step(Page {}, mut ui.FakeShell {}, ui.OutlineText {})
+    let found = helm.view.overflow.lines(w, helm.view.pick.Names {})
+    std.test.assert_eq(std.text.join(found.clone(), "\n"), found.len(), 1u64)
+    assert found[0].contains("ends 30pt past what holds it")
+}

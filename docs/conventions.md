@@ -17,7 +17,8 @@ All tasks run through mise (`mise install` once; it runs `npm install`).
 | `mise run format` | apply Biome formatting |
 | `mise run build` | emit `dist/` (JS + `.d.ts`) for npm distribution |
 | `mise run app:check` | the Helm app (`app/`, Rust + Rune): `cargo fmt --check`, clippy with `-D warnings`, unit tests (clippy and tests in parallel; clippy builds in `$CARGO_TARGET_DIR/clippy`). Run it for changes under `app/` or to the protocol it reads, or let `check:all` decide. |
-| `mise run app:run` / `app:snap` | open the app / render its sample scenes headless to `app/target/snaps` |
+| `mise run app:run` | open the Rust app |
+| `mise run app:snap` / `app:overflow` / `review:capture` | pictures of the Blood app's sample scenes, without a window (Mac only): all or named ones into `blood/out/snaps` / fail when something new ends right of what holds it at 520x800 or 1400x900 (`blood/overflow.known` has the known places) / before and after for a review guide. All three build `blood/out/release/helm-blood` first (`blood:release`) |
 | `mise run app:install` / `app:icon` | macOS: build the Blood app (`blood/`) and install it as `~/Applications/Helm.app` (`scripts/blood-install.sh`: Rune's installer, copied to `scripts/mac-app/`, through `scripts/app-install.sh`, which clears a launch macOS left stopped and retries once). `app:install-rust` puts the Rust app back and live reload then leaves it alone / re-render `app/assets/Helm.icns` from the app's `icon` scene |
 | `mise run browser:build` / `browser:check` / `browser:e2e` | the browser extension (`browser/`, DESIGN.md "Browser extension"): build into `browser/dist` / typecheck with DOM + chrome types and build / end-to-end smoke in Chrome for Testing with a test helmd (no model calls; not part of `check`) |
 
@@ -160,7 +161,8 @@ those formats is made in both.
   (which helmd runs in the main checkout) does it only when `app/Cargo.lock` changed, so the seed
   new worktrees clone holds current dependencies.
 - Headless runs (`--snap`, `--script`, `--tree`) never connect to helmd unless `HELM_APP_CONNECT=1`;
-  sample scenes live in `app/src/sample.rs`. Check visual changes with `mise run app:snap`.
+  its sample scenes live in `app/src/sample.rs`. Visual changes are made in the Blood app and checked
+  with `mise run app:snap`; its scenes are in `blood/sample.blood`.
 
 ## Testing
 
