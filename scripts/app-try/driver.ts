@@ -21,17 +21,17 @@ import {
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import type { Writable, Readable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import {
 	aim,
 	describe,
 	findWindow,
 	type Look,
 	parseScript,
-	says,
 	type Script,
 	ScriptError,
 	type Step,
+	says,
 	type Target,
 	visible,
 } from "./steps.ts";
