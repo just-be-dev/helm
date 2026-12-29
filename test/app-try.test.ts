@@ -59,7 +59,7 @@ test("what is wrong is said, with its line", () => {
 		['expect window "Helm" open', /shown, hidden, minimised or front/],
 		["dock\nstart light", /line 2: start comes once/],
 		["start colour=red\ndock", /start has no option "colour=red"/],
-		["tap\ndock\npoke", /line 1:[^]*line 3:/],
+		["tap\ndock\npoke", /line 1:[\s\S]*line 3:/],
 	];
 	for (const [text, why] of cases) assert.throws(() => parseScript(text), why, text);
 });
@@ -139,7 +139,7 @@ test("a name that is nowhere, twice, disabled or scrolled away is not acted on",
 	assert.match(String(at("Nope")), /nothing in view is called "Nope"/);
 	assert.match(String(at("Scrolled away")), /nothing in view/);
 	assert.match(String(at("warp", { window: "Helm" })), /Helm|nothing/);
-	assert.match(String(at("Open")), /2 are called that[^]*#2 Button "Open" at 0,70/);
+	assert.match(String(at("Open")), /2 are called that[\s\S]*#2 Button "Open" at 0,70/);
 	assert.match(String(at("Open", { nth: 3 })), /only 2/);
 	assert.match(String(at("Send")), /disabled/);
 	assert.match(String(aim(look, { kind: "at", x: 500, y: 1 })), /outside the window/);
