@@ -3,7 +3,8 @@
  *
  * Runs `pi --list-models` with the profile's agent directory (`profileChildEnv`), so the list is
  * Pi's registry, extension providers included, filtered to the providers that profile has
- * credentials for. Answers are cached per profile for five minutes; concurrent asks share one run.
+ * credentials for. Claude is listed once, as `anthropic/…`, from the provider the profile runs it on
+ * (an account: `pi-sub-anthropic`; the model lists of the two differ a little). Answers are cached per profile for five minutes; concurrent asks share one run.
  */
 
 import { execFile } from "node:child_process";
@@ -11,16 +12,23 @@ import { formatModelRef, parseModelRef } from "../../protocol/config.ts";
 import { ENV } from "../../protocol/env.ts";
 import { forbidden, invalidParams, notFound } from "../../protocol/errors.ts";
 import { type Agent, THINKING_LEVELS, type ThinkingLevel, type ThreadModelChoice } from "../../protocol/model.ts";
-import { type ModelsListResult, parsePiModelTable } from "../../protocol/models.ts";
+import { type ModelsListResult, parsePiModelTable, type AvailableModel } from "../../protocol/models.ts";
 import { MAIN_PROFILE_ID } from "../../protocol/profiles.ts";
-import { mapModelRef } from "../../protocol/provider-map.ts";
+import {
+	mapModelRef,
+	CLAUDE_ACCOUNT_PROVIDER,
+	CLAUDE_PROVIDER,
+	neutralModel,
+	neutralProvider,
+	type ProviderMap,
+} from "../../protocol/provider-map.ts";
 import { sameModel } from "../../protocol/thread-models.ts";
 import { loadProviderMap } from "../../store/config.ts";
-import { profileChildEnv, profileProviderMap, readProfiles } from "../../store/profiles.ts";
+import { profileChildEnv, profileProviderMap, readProfiles, requireClaudePlugin } from "../../store/profiles.ts";
 import type { DaemonPlugin } from "../context.ts";
 
 /** Run `pi --list-models` (or a fake in tests): stdout on success, else an Error. */
-export type ListModels = (command: string, env: NodeJS.ProcessEnv) => Promise<string>;
+export type ListModels = (command: string, env: NodeJS.ProcessEnv, args?: readonly string[]) => Promise<string>;
 
 export interface ModelsPluginOptions {
 	/** Default: run the Pi command. */
@@ -32,11 +40,11 @@ export interface ModelsPluginOptions {
 	now?: () => number;
 }
 
-const runPiListModels: ListModels = (command, env) =>
+const runPiListModels: ListModels = (command, env, args = []) =>
 	new Promise((resolve, reject) => {
 		execFile(
 			command,
-			["--list-models"],
+			["--list-models", ...args],
 			{ env, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 },
 			(error, stdout, stderr) => {
 				if (error) reject(new Error(String(stderr).trim() || error.message));
@@ -44,6 +52,18 @@ const runPiListModels: ListModels = (command, env) =>
 			},
 		);
 	});
+
+/**
+ * Only the Claude models of the provider that runs them, under the neutral name; everything else as it
+ * is, all of it when the machine's map sends Claude to some other provider. Pure.
+ */
+export function oneClaude(models: AvailableModel[], provider: string): AvailableModel[] {
+	if (neutralProvider(provider) !== CLAUDE_PROVIDER) return models;
+	return models
+		.filter((m) => neutralProvider(m.provider) !== CLAUDE_PROVIDER || m.provider === provider)
+		.map((m) => (m.provider === provider ? { ...m, id: neutralModel(m.id), provider: neutralProvider(provider) } : m))
+		.sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name));
+}
 
 interface Entry {
 	at: number;
@@ -58,17 +78,23 @@ export function modelsPlugin(options: ModelsPluginOptions = {}): DaemonPlugin {
 		const baseEnv = options.env ?? process.env;
 		const cache = new Map<string, Entry>();
 
+		const mapOf = (profileId: string): ProviderMap =>
+			profileProviderMap(ctx.paths, profileId, loadProviderMap(ctx.paths.configLocal), baseEnv);
+
 		const load = async (profileId: string): Promise<ModelsListResult> => {
 			const piBin = baseEnv[ENV.piBin];
 			const command = piBin && piBin.length > 0 ? piBin : ctx.config().pi.command;
 			try {
 				const env = { ...baseEnv, ...profileChildEnv(ctx.paths, profileId, baseEnv), PI_OFFLINE: "1" };
-				return { models: parsePiModelTable(await listModels(command, env)), profileId };
+				const claude = mapOf(profileId).providers?.[CLAUDE_PROVIDER] ?? CLAUDE_PROVIDER;
+				const args = claude === CLAUDE_ACCOUNT_PROVIDER ? ["-e", requireClaudePlugin(baseEnv)] : [];
+				return { models: oneClaude(parsePiModelTable(await listModels(command, env, args)), claude), profileId };
 			} catch (error) {
 				cache.delete(profileId); // do not keep a failure for five minutes
 				const message = error instanceof Error ? error.message : String(error);
-				ctx.log.warn(`models.list: pi --list-models failed: ${message}`);
-				return { models: [], profileId, error: `pi --list-models failed: ${message}` };
+				const what = `pi --list-models failed: ${message}`;
+				ctx.log.warn(`models.list: ${what}`);
+				return { models: [], profileId, error: what };
 			}
 		};
 
@@ -101,7 +127,8 @@ export function modelsPlugin(options: ModelsPluginOptions = {}): DaemonPlugin {
 				throw forbidden("an agent may only change its own thread model allowlist");
 			const agentId = h.conn.agentId;
 			if (typeof params.model !== "string") throw invalidParams("model must be a string");
-			const ref = parseModelRef(params.model.trim());
+			// Stored by its neutral name, also when the agent named the provider that runs it.
+			const ref = parseModelRef(neutralModel(params.model.trim()));
 			if (!ref) throw invalidParams(`model must be provider/id, got "${params.model}"`);
 			if (params.maxThinking !== undefined && !THINKING_LEVELS.includes(params.maxThinking as ThinkingLevel))
 				throw invalidParams(`maxThinking must be one of ${THINKING_LEVELS.join(", ")}`);
@@ -116,10 +143,13 @@ export function modelsPlugin(options: ModelsPluginOptions = {}): DaemonPlugin {
 				available = await result;
 			}
 			if (available.error) throw invalidParams(`cannot check the models of profile ${profileId}: ${available.error}`);
-			// Allowed by its neutral name; this machine's provider map (config.local.json) decides what runs it.
+			// Allowed by its neutral name; the profile's login or the machine's map decides what runs it.
+			// The list already names a Claude account's models `anthropic/…`.
+			const map = mapOf(profileId);
+			const listed = map.providers?.[CLAUDE_PROVIDER] === CLAUDE_ACCOUNT_PROVIDER && ref.provider === CLAUDE_PROVIDER;
 			const runs = mapModelRef(
 				ref,
-				profileProviderMap(ctx.paths, profileId, loadProviderMap(ctx.paths.configLocal)),
+				listed ? undefined : map,
 				available.models.map((m) => m.id),
 			).ref;
 			const known = available.models.find((m) => m.provider === runs.provider && m.name === runs.id);

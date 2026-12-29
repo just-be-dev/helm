@@ -15,7 +15,7 @@
 import { spawn } from "node:child_process";
 import { ensureDaemon, extensionEntryPath } from "../client/index.ts";
 import { ENV } from "../protocol/env.ts";
-import { mapModelString } from "../protocol/provider-map.ts";
+import { mapModelString, CLAUDE_ACCOUNT_PROVIDER, CLAUDE_PROVIDER } from "../protocol/provider-map.ts";
 import { loadConfig, loadProviderMap, readPiModelsCache } from "../store/config.ts";
 import {
 	type DispatchLaunchState,
@@ -28,6 +28,7 @@ import type { HelmPaths } from "../store/paths.ts";
 import { claimDispatchFromHost } from "./commands.ts";
 import { CliError, type CliIO, cliHome, cliPaths, connectCli } from "./io.ts";
 import { findPi, PiNotFoundError, piEnv } from "./pi.ts";
+import { profileProviderMap, requireClaudePlugin } from "../store/profiles.ts";
 
 /** A program to run with the terminal. */
 export interface ChildLaunch {
@@ -52,22 +53,30 @@ export {
 	writeDispatchLaunchState,
 } from "../store/dispatch-session.ts";
 
+/** The extension a Claude account login runs on, or a `CliError` that says it is missing. */
+export function claudePlugin(io: CliIO): string {
+	try {
+		return requireClaudePlugin(io.env);
+	} catch (error) {
+		throw new CliError((error as Error).message);
+	}
+}
+
 /** The command line that opens Orchestrator (exported for tests and `helm doctor`). Reads files; writes none. */
 export function dispatchLaunch(io: CliIO, paths: HelmPaths, extraArgs: string[] = []): DispatchLaunch {
 	const { config, warnings } = loadConfig(paths.config);
 	const pi = findPi(io.env, config.pi.command);
 	const fresh = !hasDispatchSession(paths);
 	const last = readDispatchLaunchState(paths);
-	// This machine's provider map (config.local.json) applies here too, like for helmd's children.
-	const model = mapModelString(
-		config.models.dispatch,
-		loadProviderMap(paths.configLocal),
-		readPiModelsCache(paths.piModelsCache),
-	);
+	// Main's Claude login and this machine's provider map (config.local.json) apply here too, like for
+	// helmd's children.
+	const map = profileProviderMap(paths, undefined, loadProviderMap(paths.configLocal), io.env);
+	const model = mapModelString(config.models.dispatch, map, readPiModelsCache(paths.piModelsCache));
 	const thinking = config.models.dispatchThinking;
 	const args = ["--session-dir", paths.dispatchSessions, "--continue"];
 	if (fresh || last.model !== model) args.push("--model", model);
 	if (thinking && (fresh || last.thinking !== thinking)) args.push("--thinking", thinking);
+	if (map.providers?.[CLAUDE_PROVIDER] === CLAUDE_ACCOUNT_PROVIDER) args.push("-e", claudePlugin(io));
 	args.push("-e", extensionEntryPath(), ...config.pi.extraArgs, ...extraArgs);
 	const applied: DispatchLaunchState = { model };
 	const keptThinking = thinking ?? last.thinking;

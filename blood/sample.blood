@@ -21,7 +21,7 @@ namespace helm.sample
 }
 
 /// The scenes [open] knows, by the names the Rust app has for them (`--list-scenes`).
-pub const SCENES: [str; 283] = [
+pub const SCENES: [str; 284] = [
     "dispatch", "mention", "composer-markdown", "pick-agent", "pick-agent-done", "mention-ambiguous", "reply", "stream", "dispatch-thinking"
     "avatars-pixel", "avatars-letters", "characters", "characters-creator", "agent-settings-character", "agent-settings-character-phone"
     "settings-appearance", "agents-recent", "usage-pace", "usage-low", "usage-unused", "usage-unavailable", "usage-no-login", "usage-multi"
@@ -35,7 +35,7 @@ pub const SCENES: [str; 283] = [
     "no-network-agent", "no-network-checking", "no-network-retried", "settings", "settings-mcp", "settings-helper-models", "settings-notifications"
     "sounds", "agent-mcp-many", "profiles", "agent-held-elsewhere", "agent-switch-stalled", "agent-lease-settings", "profiles-machines", "agent-settings"
     "agent-threads", "settings-threads", "agent-mcp", "agent-model-picker", "agent-profile-picker", "agent-thinking-picker", "agent-rename"
-    "agent-archive", "settings-archived", "profiles-sub", "profiles-key", "profiles-expired", "thread-login-expired", "dispatch-login-expired"
+    "agent-archive", "settings-archived", "profiles-sub", "profiles-old-login", "profiles-key", "profiles-expired", "thread-login-expired", "dispatch-login-expired"
     "profiles-empty", "profiles-waiting", "costs", "costs-extra", "feed-usage-notice", "costs-profile", "images", "split", "viewer", "thread"
     "readme-hero", "admiral-busy", "admiral-parked", "sidebar-marks", "sidebar-marks-working", "sidebar-marks-working-narrow", "agent-parked", "agent-need-review", "thread-full", "thread-archived"
     "thread-agent", "thread-image", "thread-table", "long", "long-modals", "long-agent", "long-recent", "long-profiles", "long-costs", "long-inspector"
@@ -77,7 +77,7 @@ pub const SIZES: [(str, str); 40] = [
     ("1100x340", "review-sticky")
     ("1100x800", "artifact-answer-full-narrow artifact-answer-open-full-narrow")
     ("1100x1100", "sounds artifact-decision-ask-narrow")
-    ("1100x1500", "agent-mcp-many agent-lease-settings profiles-machines profiles-expired")
+    ("1100x1500", "agent-mcp-many agent-lease-settings profiles-machines profiles-expired profiles-sub profiles-old-login")
     ("1100x1600", "agent-settings")
     ("1100x1900", "agent-threads")
     ("1100x2000", "artifact-answer-earlier-full-narrow")

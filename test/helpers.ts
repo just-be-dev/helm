@@ -3,7 +3,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,6 +11,11 @@ import { dirname, join } from "node:path";
 // helmd's atomic writes skip fsync in tests (read at each write, so import order does not matter;
 // helmd processes the tests start inherit it). See writeFileAtomic in src/store/fs.ts.
 process.env.HELM_TEST_NO_FSYNC = "1";
+
+// Which provider runs Claude comes from the profile's auth.json: tests must not read this machine's
+// (`main` is Pi's own directory). Live tests need the real one.
+if (!process.argv.some((arg) => arg.endsWith(".live.ts")))
+	process.env.PI_CODING_AGENT_DIR = join(tmpdir(), "helm-test-no-pi-dir");
 
 export function tempHome(prefix = "helm-", base = tmpdir()): { home: string; cleanup: () => void } {
 	// realpath: macOS tmpdir is a symlink; keep paths short for the socket.
@@ -183,4 +188,22 @@ export async function advanceUntil(
 	}
 	if (await check()) return;
 	throw new Error(`advanceUntil: no luck after ${maxSteps * stepMs} ms of manual time`);
+}
+
+/**
+ * Pi's directory for a test with the fake `pi-sub-anthropic` extension in place (`fixtures/fake-claude-plugin`)
+ * and, with `signedIn`, a made-up Claude account login. Returns the directory.
+ */
+export function fakeClaudePlugin(piDir: string, signedIn = true): string {
+	mkdirSync(join(piDir, "extensions"), { recursive: true });
+	symlinkSync(
+		join(import.meta.dirname, "fixtures", "fake-claude-plugin"),
+		join(piDir, "extensions", "pi-sub-anthropic"),
+	);
+	if (signedIn)
+		writeFileSync(
+			join(piDir, "auth.json"),
+			JSON.stringify({ "pi-sub-anthropic": { type: "oauth", access: "a", refresh: "r", expires: 4102444800000 } }),
+		);
+	return piDir;
 }

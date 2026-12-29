@@ -26,7 +26,6 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import type { ProviderMap } from "../protocol/provider-map.ts";
 import {
 	type ProfileCredentialStatus,
 	type ProfileMachinePolicy,
@@ -38,6 +37,7 @@ import {
 } from "../protocol/profiles.ts";
 import { readJson, writeJsonAtomic } from "./fs.ts";
 import type { HelmPaths } from "./paths.ts";
+import { CLAUDE_ACCOUNT_PROVIDER, CLAUDE_PROVIDER, type ProviderMap } from "../protocol/provider-map.ts";
 
 /** Pi's agent directory: `$PI_CODING_AGENT_DIR` (with `~` expanded), else `~/.pi/agent`. */
 export function piAgentDir(env: NodeJS.ProcessEnv): string {
@@ -479,11 +479,43 @@ export function missingLogin(
 	return `${name} has no login for ${provider}: helm profile login ${profileId} ${provider}, or pick a model ${name} has a login for`;
 }
 
+/** How a profile is signed in to Claude (`claudeLogin`). */
+export type ClaudeLogin =
+	/** An account, through `pi-sub-anthropic`. Wins over anything else the profile holds. */
+	| "account"
+	/** An API key, on Pi's built-in `anthropic`. */
+	| "api_key"
+	/** An account signed in through Pi's built-in `anthropic`, from before account logins moved. */
+	| "old_account"
+	| "none";
+
 /**
- * The machine's provider map (`config.local.json`) as it applies to a profile's Pi. The map stands
- * for this machine's own Pi login (`main`); a profile with its own credential for a provider
- * (`missingLogin` finds one) runs that provider itself, so the provider is left out of the map.
- * A profile without one still gets the machine's mapping. helmd only.
+ * How a profile is signed in to Claude, from the credential types in its auth.json; an API key also
+ * counts from its models.json, its secrets or the environment. No credential is kept or returned.
+ */
+export function claudeLogin(
+	paths: HelmPaths,
+	profileId: string | undefined,
+	env: NodeJS.ProcessEnv = process.env,
+): ClaudeLogin {
+	const id = profileId ?? MAIN_PROFILE_ID;
+	const auth = readObject(profileAuthPath(paths, id, env));
+	const typeOf = (provider: string): unknown => (auth?.[provider] as { type?: unknown } | null | undefined)?.type;
+	if (typeOf(CLAUDE_ACCOUNT_PROVIDER) === "oauth") return "account";
+	// Pi takes the stored credential before the environment.
+	if (typeOf(CLAUDE_PROVIDER) === "oauth") return "old_account";
+	if (typeOf(CLAUDE_PROVIDER) !== undefined) return "api_key";
+	if (id === MAIN_PROFILE_ID) return env.ANTHROPIC_API_KEY ? "api_key" : "none";
+	return missingLogin(paths, id, CLAUDE_PROVIDER, env) === undefined ? "api_key" : "none";
+}
+
+/**
+ * The provider map as it applies to one profile's Pi children. The machine's map
+ * (config.local.json) is for this machine's own Pi login (`main`); a profile with its own credential
+ * for a provider (`missingLogin` finds one) runs that provider itself, so the provider is left out of
+ * the map. A profile without one still gets the machine's mapping. Then Claude: a profile signed in
+ * with an account runs it on `pi-sub-anthropic`, unless the machine's map names `anthropic` itself.
+ * helmd only.
  */
 export function profileProviderMap(
 	paths: HelmPaths,
@@ -491,17 +523,23 @@ export function profileProviderMap(
 	map: ProviderMap,
 	env: NodeJS.ProcessEnv = process.env,
 ): ProviderMap {
-	if (profileId === undefined || profileId === MAIN_PROFILE_ID || !map.providers) return map;
+	const account = claudeLogin(paths, profileId, env) === "account";
+	const own = profileId !== undefined && profileId !== MAIN_PROFILE_ID;
+	if (!map.providers && !account) return map;
 	const providers = Object.fromEntries(
-		Object.entries(map.providers).filter(([from]) => missingLogin(paths, profileId, from, env) !== undefined),
+		Object.entries(map.providers ?? {}).filter(
+			([from]) =>
+				!own || (from === CLAUDE_PROVIDER && account) || missingLogin(paths, profileId, from, env) !== undefined,
+		),
 	);
+	if (account) providers[CLAUDE_PROVIDER] ??= CLAUDE_ACCOUNT_PROVIDER;
 	return { ...map, providers };
 }
 
 /**
- * `missingLogin` for a model's provider after the machine's provider map: a profile without its
- * own login for `provider` can still run it through the provider the map names, if it has a login
- * for that one. helmd only.
+ * `missingLogin` for a model's provider after the profile's provider map (`profileProviderMap`): a
+ * profile without its own login for `provider` can still run it through the provider the map names,
+ * if it has a login for that one. helmd only.
  */
 export function missingModelLogin(
 	paths: HelmPaths,
@@ -511,9 +549,51 @@ export function missingModelLogin(
 	env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
 	const missing = missingLogin(paths, profileId, provider, env);
-	const target = map.providers?.[provider];
+	const target = profileProviderMap(paths, profileId, map, env).providers?.[provider];
 	if (!missing || !target || target === provider) return missing;
 	return missingLogin(paths, profileId, target, env) === undefined ? undefined : missing;
+}
+
+/** The provider a profile's Claude models run on, after the machine's map. */
+export function claudeProvider(
+	paths: HelmPaths,
+	profileId: string | undefined,
+	map: ProviderMap,
+	env: NodeJS.ProcessEnv = process.env,
+): string {
+	return profileProviderMap(paths, profileId, map, env).providers?.[CLAUDE_PROVIDER] ?? CLAUDE_PROVIDER;
+}
+
+/**
+ * Where the `pi-sub-anthropic` extension is on this machine: in Pi's `extensions/` (a directory or a
+ * link to one), else installed as a Pi package. Pi loads it once even when it also finds it by itself.
+ */
+export function claudePluginPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
+	const dir = piAgentDir(env);
+	return [
+		join(dir, "extensions", CLAUDE_ACCOUNT_PROVIDER),
+		join(dir, "npm", "node_modules", CLAUDE_ACCOUNT_PROVIDER),
+	].find((path) => existsSync(path));
+}
+
+/** `claudePluginPath`, or the error that says what is missing: a Claude account never falls back to another login. */
+export function requireClaudePlugin(env: NodeJS.ProcessEnv = process.env): string {
+	const path = claudePluginPath(env);
+	if (path) return path;
+	throw new Error(
+		`Claude account logins run on the ${CLAUDE_ACCOUNT_PROVIDER} Pi extension, which is not installed: ` +
+			`expected it at ${join(piAgentDir(env), "extensions", CLAUDE_ACCOUNT_PROVIDER)}. ` +
+			"Helm does not use another Claude login instead.",
+	);
+}
+
+function readObject(path: string): Record<string, unknown> | undefined {
+	try {
+		const data: unknown = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/u, ""));
+		return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /**

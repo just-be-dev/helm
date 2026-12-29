@@ -59,8 +59,12 @@ export class WarmRunner {
 		const key = keyOf(launch);
 		if (this.spare && this.spare.key === key && this.spare.child.status !== "exited") return;
 		this.discard();
-		const spare = this.launch(launch, key);
-		if (spare) this.spare = spare;
+		try {
+			const spare = this.launch(launch, key);
+			if (spare) this.spare = spare;
+		} catch {
+			// It cannot start (no extension for the login): the next call says why.
+		}
 	}
 
 	/** One prompt: on the spare when it fits, else on a cold child; then start the next spare. */
@@ -107,6 +111,11 @@ export class WarmRunner {
 			);
 			rmSync(sessionFile, { force: true });
 		}
+	}
+
+	/** Drop the spare: it was started on a login that changed. */
+	reset(): void {
+		this.discard();
 	}
 
 	close(): void {

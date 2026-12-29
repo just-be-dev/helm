@@ -11,7 +11,7 @@
 
 import { createHash } from "node:crypto";
 import { MAIN_PROFILE_ID, type ProfileAuthProblem } from "../../protocol/profiles.ts";
-import { isAuthError } from "../../protocol/provider-map.ts";
+import { isAuthError, neutralProvider } from "../../protocol/provider-map.ts";
 import type { DaemonContext } from "../context.ts";
 
 type Kind = ProfileAuthProblem["kind"];
@@ -85,8 +85,9 @@ export class AuthHealth {
 		this.hooks = hooks;
 	}
 
+	/** Both Claude providers are one login of the profile: whichever runs, a new one ends the problem. */
 	private key(profile: string, provider: string): string {
-		return `${profile}\u0000${provider}`;
+		return `${profile}\u0000${neutralProvider(provider)}`;
 	}
 
 	private fingerprint(profile: string, provider: string): string {

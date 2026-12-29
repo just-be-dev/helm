@@ -7531,7 +7531,8 @@
 					"enum": [
 						"expired",
 						"missing",
-						"rejected"
+						"rejected",
+						"moved"
 					]
 				},
 				"message": {
@@ -7609,6 +7610,14 @@
 					"items": {
 						"$ref": "#/$defs/ProfileCredentialStatus"
 					}
+				},
+				"claude": {
+					"type": "string",
+					"enum": [
+						"account",
+						"api_key",
+						"old_account"
+					]
 				},
 				"agents": {
 					"type": "array",

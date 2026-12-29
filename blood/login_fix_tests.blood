@@ -16,6 +16,7 @@ test "says plainly what is wrong and what fixes it" {
         ("openai-codex", "missing", "", "Not signed in, sign in", "Sign in"), ("google", "missing", "", "No API key, add one", "Add key")
         // A subscription extension's provider: a login, never a key.
         ("pi-sub-anthropic", "missing", "", "Not signed in, sign in", "Sign in")
+        ("pi-sub-anthropic", "moved", "", "Signed in the old way, sign in again", "Sign in again")
     ] {
         let p = helm.login_fix.problems([profile(provider, kind, credential)])[0]
         assert p.words() == words && p.fix_label() == button

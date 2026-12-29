@@ -34,12 +34,12 @@ namespace helm.sample_settings
     user_sounds: Vec<helm.protocol.UserSound>
 }
 
-pub const PAGES: [str; 37] = [
+pub const PAGES: [str; 38] = [
     "settings", "settings-notifications", "settings-mcp", "settings-archived", "sounds", "profiles", "profiles-key", "profiles-empty", "profiles-waiting", "profiles-expired",
     "profiles-machines", "agent-settings", "agent-lease-settings", "agent-rename", "agent-model-picker", "agent-profile-picker", "agent-archive", "costs", "costs-extra",
     "characters", "usage-card"
     "settings-helper-models", "settings-threads", "settings-appearance", "agent-mcp", "agent-mcp-many", "agent-threads", "agent-thinking-picker", "agent-settings-character", "agent-settings-character-phone"
-    "characters-creator", "profiles-sub", "costs-profile", "long-profiles", "long-costs", "usage-multi", "usage-multi-zero"
+    "characters-creator", "profiles-sub", "profiles-old-login", "costs-profile", "long-profiles", "long-costs", "usage-multi", "usage-multi-zero"
 ]
 
 /// The app at the page `name` of [PAGES]. `dir`: the folder of the samples.
@@ -111,7 +111,9 @@ pub fn open(name: str, dir: str) -> helm.App needs { std.sys.Fs } fails { std.sy
                 a.characters.traits = helm.avatar.sprite.Traits { hat: "hardhat", item: "phone", hue: 190.0, face: "shades", body: "slim" }
             }
         }
-        "profiles-sub" => first(mut a, "personal", [("anthropic", "oauth", .None)])
+        "profiles-sub" => first(mut a, "personal", [("pi-sub-anthropic", "oauth", .None), ("anthropic", "api_key", .Some("1234"))], .Some("account"))
+        // A Claude account signed in before `pi-sub-anthropic` had the login.
+        "profiles-old-login" => first(mut a, "personal", [("anthropic", "oauth", .None)], .Some("old_account"))
         "long-profiles" => {
             a.settings.news.error = "${helm.sample.states.LONG} ${helm.sample.states.TOKEN}"
             a.link = .Failed { command: "/Users/you/${helm.sample.states.TOKEN}/bin/helm daemon start", error: helm.sample.states.LONG }
@@ -202,10 +204,18 @@ fn lead(mut l: helm.protocol.ProfileListResult, id: str) {
 }
 
 /// The profile `id` first in the list, with these credentials: (provider, kind, the end of its key).
-fn first(mut a: helm.App, id: str, credentials: Vec<(str, str, Option<str>)>) {
+fn first(mut a: helm.App, id: str, credentials: Vec<(str, str, Option<str>)>, claude: Option<str> = .None) {
     let .Some(list) = a.profiles.list.clone() else { return }
     for i in 0..list.profiles.len() {
-        if list.profiles[i].id == id { list.profiles[i].credentials = [helm.protocol.ProfileCredentialStatus { provider: c.0.clone(), kind: c.1.clone(), key_hint: c.2.clone() } for c in credentials] }
+        if list.profiles[i].id != id { continue }
+        list.profiles[i].claude = claude.clone()
+        if claude == .Some("old_account") {
+            list.profiles[i].auth_problems = [helm.protocol.ProfileAuthProblem {
+                provider: "pi-sub-anthropic", kind: "moved", users: ["cantrip"]
+                message: "Claude account logins go through pi-sub-anthropic now. The old login is used until you sign in again."
+            }]
+        }
+        list.profiles[i].credentials = [helm.protocol.ProfileCredentialStatus { provider: c.0.clone(), kind: c.1.clone(), key_hint: c.2.clone() } for c in credentials]
     }
     lead(mut list, id)
     a.profiles.apply(list)

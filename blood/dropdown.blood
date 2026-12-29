@@ -88,7 +88,7 @@ fn model_choices(a: helm.App, w: Which, msg: |str| -> helm.Msg) -> Vec<Choice> {
     let list = models(a, w) ?? helm.protocol.ModelsListResult {}
     let out: Vec<Choice> = []
     for o in helm.model_picker.options(list.models, current) {
-        out.push(Choice { label: o.label.clone(), detail: o.detail.clone(), group: o.group.clone(), picked: o.id == current, msg: msg(o.id) })
+        out.push(Choice { label: o.label.clone(), detail: o.detail.clone(), group: o.group.clone(), picked: o.id == helm.model_picker.neutral(current), msg: msg(o.id) })
     }
     out
 }

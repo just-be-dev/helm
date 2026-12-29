@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, type FSWatcher, watch } from "node:fs";
 import { basename } from "node:path";
 import { extensionEntryPath } from "../../client/ensure-daemon.ts";
-import type { PiChild, PiChildEvent, PiDialogRequest } from "../../pi-child/types.ts";
+import type { PiChild, PiChildEvent, PiDialogRequest, PiChildOptions } from "../../pi-child/types.ts";
 import type { ImageRef } from "../../protocol/attachments.ts";
 import { cacheRetentionEnv, parseModelRef } from "../../protocol/config.ts";
 import type {
@@ -41,6 +41,9 @@ import { readDispatchTranscript } from "./transcript.ts";
 import { checkReplyTo, resolveReplyTo } from "./reply-to.ts";
 import { isMessageId, joinMessageIdMarker } from "../../protocol/message-id.ts";
 import { joinReplyMarker } from "../../protocol/reply-to.ts";
+import { mapModelString, neutralProvider } from "../../protocol/provider-map.ts";
+import { loadProviderMap, readPiModelsCache } from "../../store/config.ts";
+import { claudeProvider, profileProviderMap } from "../../store/profiles.ts";
 
 export interface DispatchHostOptions {
 	/** Stop Orchestrator this long after it settled with no subscriber. Default `limits.idleStopSeconds`. */
@@ -96,6 +99,8 @@ export class DispatchHost {
 	private lastStreamAt = 0;
 	private disposed = false;
 	/** New extension code is on disk: stop Orchestrator when it next goes idle (`recycle`). */
+	/** `claudeNow` when the child started. */
+	private childClaude: string | undefined;
 	private recycleWhenIdle = false;
 
 	constructor(ctx: DaemonContext, options: DispatchHostOptions = {}) {
@@ -123,7 +128,7 @@ export class DispatchHost {
 		};
 		const sessionFile = this.sessionFile ?? newestDispatchSession(this.ctx.paths);
 		if (sessionFile) state.sessionFile = sessionFile;
-		if (this.model) state.model = this.model;
+		if (this.model) state.model = { ...this.model, provider: neutralProvider(this.model.provider) };
 		if (this.thinkingLevel) state.thinkingLevel = this.thinkingLevel;
 		if (this.child?.pid !== undefined && this.status === "ready") state.pid = this.child.pid;
 		if (this.error) state.error = this.error;
@@ -195,11 +200,18 @@ export class DispatchHost {
 
 	private ensureChild(): Promise<PiChild> {
 		if (this.disposed) return Promise.reject(new HelmError(ErrorCode.Unavailable, "helmd is shutting down"));
-		if (this.child && this.child.status === "ready") return Promise.resolve(this.child);
+		// Main signed in to Claude another way since it started: start it again on that login, between turns.
+		if (this.child && this.child.status === "ready" && (this.isBusy() || this.childClaude === this.claudeNow()))
+			return Promise.resolve(this.child);
 		this.starting ??= this.startChild().finally(() => {
 			this.starting = undefined;
 		});
 		return this.starting;
+	}
+
+	/** The provider Claude runs on for `main` now. */
+	private claudeNow(): string {
+		return claudeProvider(this.ctx.paths, undefined, loadProviderMap(this.ctx.paths.configLocal));
 	}
 
 	private async startChild(): Promise<PiChild> {
@@ -220,7 +232,13 @@ export class DispatchHost {
 		const fresh = existing === undefined;
 		const modelName = config.models.dispatch;
 		const thinking = config.models.dispatchThinking;
-		const model = fresh || last.model !== modelName ? parseModelRef(modelName) : undefined;
+		// Recorded as what runs it, so a changed Claude login is passed to a kept session too.
+		const runs = mapModelString(
+			modelName,
+			profileProviderMap(paths, undefined, loadProviderMap(paths.configLocal)),
+			readPiModelsCache(paths.piModelsCache),
+		);
+		const model = fresh || last.model !== runs ? parseModelRef(modelName) : undefined;
 		const passThinking = thinking && (fresh || last.thinking !== thinking) ? (thinking as ThinkingLevel) : undefined;
 
 		// The Helm-wide MCP servers (config.json `pi.mcp`) over Pi's own directory.
@@ -237,7 +255,8 @@ export class DispatchHost {
 		const piBin = process.env[ENV.piBin];
 		this.sessionFile = sessionFile;
 		this.setStatus("starting");
-		const child = this.ctx.piChildFactory({
+		const childClaude = this.claudeNow();
+		const launch: PiChildOptions = {
 			sessionFile,
 			cwd: paths.dispatchDir,
 			...(model ? { model } : {}),
@@ -249,8 +268,17 @@ export class DispatchHost {
 			name: "Helm Orchestrator",
 			startTimeoutMs: this.options.startTimeoutMs,
 			dialogHandler: (request) => this.askDialog(request),
-		});
+		};
+		let child: PiChild;
+		try {
+			child = this.ctx.piChildFactory(launch);
+		} catch (error) {
+			const message = errorMessage(error);
+			this.setStatus("error", message);
+			throw new HelmError(ErrorCode.PiError, `could not start Orchestrator: ${message}`);
+		}
 		this.child = child;
+		this.childClaude = childClaude;
 		const release = leasePiDir(piDir.dir);
 		child.on((event) => {
 			if (event.type === "exit") release();
@@ -268,7 +296,7 @@ export class DispatchHost {
 			this.model = info.model;
 			this.thinkingLevel = info.thinkingLevel;
 			const applied = {
-				model: modelName,
+				model: runs,
 				...((thinking ?? last.thinking) ? { thinking: thinking ?? last.thinking } : {}),
 			};
 			writeDispatchLaunchState(paths, applied);

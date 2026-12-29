@@ -1209,6 +1209,7 @@ pub struct ProfileInfo {
     pub builtin: bool,
     pub agent_dir: String,
     pub credentials: Vec<ProfileCredentialStatus>,
+    pub claude: Option<String>,
     pub agents: Vec<String>,
     pub auth_problems: Vec<ProfileAuthProblem>,
 }

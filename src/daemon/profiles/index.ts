@@ -19,6 +19,7 @@ import {
 	MAX_PROFILE_NAME,
 	PROVIDER_PATTERN,
 	secretRefProblem,
+	type ProfileAuthProblem,
 } from "../../protocol/profiles.ts";
 import { ErrorCode, HelmError, invalidParams } from "../../protocol/errors.ts";
 import {
@@ -31,6 +32,10 @@ import {
 	readProfiles,
 	RESERVED_PROFILE_IDS,
 	writeProfiles,
+	type ClaudeLogin,
+	claudeLogin,
+	claudeProvider,
+	requireClaudePlugin,
 } from "../../store/profiles.ts";
 import { ensureMachine } from "../../store/machine.ts";
 import { slugify } from "../../store/store.ts";
@@ -38,6 +43,11 @@ import type { DaemonContext, DaemonPlugin } from "../context.ts";
 import { authHealthFor } from "./auth-health.ts";
 import { providerUsers } from "./provider-users.ts";
 import { type LockOptions, type PiAuthData, readPiAuth, updatePiAuth } from "../settings/pi-auth.ts";
+import { basename, dirname, join } from "node:path";
+import { extensionEntryPath } from "../../client/ensure-daemon.ts";
+import { ENV } from "../../protocol/env.ts";
+import { CLAUDE_ACCOUNT_PROVIDER, CLAUDE_PROVIDER } from "../../protocol/provider-map.ts";
+import { loadProviderMap } from "../../store/config.ts";
 
 export interface ProfilesPluginOptions {
 	/** Environment for Pi's shared agent directory (`PI_CODING_AGENT_DIR`). Default `process.env`. */
@@ -95,6 +105,21 @@ function loginProviders(raw: unknown): string[] {
 	return out;
 }
 
+/** Pi for the Claude sign-in: only the plugin and Helm's `claude-login`, and no session. */
+const CLAUDE_LOGIN_PI_ARGS: readonly string[] = [
+	"--no-session",
+	"--no-extensions",
+	"--no-mcp",
+	"--no-skills",
+	"--no-prompt-templates",
+	"--no-context-files",
+	"--no-themes",
+];
+
+function claudeLoginEntryPath(): string {
+	return join(dirname(extensionEntryPath()), "claude-login", basename(extensionEntryPath()));
+}
+
 export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugin {
 	return (ctx) => {
 		const env = options.env ?? process.env;
@@ -102,7 +127,11 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 
 		const health = authHealthFor(ctx);
 		health.attach({
-			readCredential: (profileId, provider) => readPiAuth(profileAuthPath(paths, profileId, env))[provider],
+			readCredential: (profileId, provider) => {
+				const auth = readPiAuth(profileAuthPath(paths, profileId, env));
+				if (provider !== CLAUDE_PROVIDER) return auth[provider];
+				return auth[claudeProvider(paths, profileId, loadProviderMap(paths.configLocal), env)];
+			},
 			users: (profileId, providers, missing) => providerUsers(ctx, env, profileId, providers, missing),
 			now: () => Date.now(),
 			changed: (profileId) => ctx.publish({ type: "settings.changed", fields: [`profile:${profileId}`] }),
@@ -116,6 +145,36 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 			return t !== undefined && t.state === "error";
 		};
 
+		/**
+		 * A profile's problems with Claude's named by what to sign in to: an account (`pi-sub-anthropic`)
+		 * unless the profile uses an API key. A login that still works the old way is one too (`moved`).
+		 */
+		const claudeProblems = (
+			record: ProfileRecord,
+			claude: ClaudeLogin,
+			problems: ProfileAuthProblem[],
+		): ProfileAuthProblem[] => {
+			// A machine map that names `anthropic` is the user's own choice of login.
+			if (loadProviderMap(paths.configLocal).providers?.[CLAUDE_PROVIDER]) return problems;
+			const out = problems.map((p) =>
+				p.provider === CLAUDE_PROVIDER && claude !== "api_key" ? { ...p, provider: CLAUDE_ACCOUNT_PROVIDER } : p,
+			);
+			if (claude !== "old_account" || out.some((p) => p.provider === CLAUDE_ACCOUNT_PROVIDER)) return out;
+			const users = providerUsers(ctx, env, record.id, new Set([CLAUDE_PROVIDER]), false);
+			if (record.id === MAIN_PROFILE_ID) users.unshift("Orchestrator");
+			if (users.length === 0) return out;
+			out.push({
+				provider: CLAUDE_ACCOUNT_PROVIDER,
+				kind: "moved",
+				message:
+					"Claude account logins go through pi-sub-anthropic now. The old login is used until you sign in again.",
+				since: record.updatedAt,
+				threads: [],
+				users,
+			});
+			return out;
+		};
+
 		const info = (registry: ProfileRegistry, record: ProfileRecord): ProfileInfo => {
 			let credentials: ProfileInfo["credentials"] = [];
 			try {
@@ -123,10 +182,12 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 			} catch {
 				// unreadable auth.json: report none; doctor says why
 			}
-			const authProblems = health.problems(record.id, liveThread);
+			const claude = claudeLogin(paths, record.id, env);
+			const authProblems = claudeProblems(record, claude, health.problems(record.id, liveThread));
 			return {
 				...record,
 				...(authProblems.length > 0 ? { authProblems } : {}),
+				...(claude !== "none" ? { claude } : {}),
 				default: registry.defaultId === record.id,
 				builtin: record.id === MAIN_PROFILE_ID,
 				agentDir: profileAgentDir(paths, record.id, env),
@@ -314,9 +375,25 @@ export function profilesPlugin(options: ProfilesPluginOptions = {}): DaemonPlugi
 		ctx.handlers.register("profile.login", (params) => {
 			const registry = readProfiles(paths);
 			const record = find(registry, params.profileId);
-			const provider = params.provider === undefined ? "anthropic" : params.provider;
-			if (typeof provider !== "string" || !PROVIDER_PATTERN.test(provider))
-				throw invalidParams(`"${String(provider)}" is not a provider name`);
+			const asked = params.provider === undefined ? CLAUDE_PROVIDER : params.provider;
+			if (typeof asked !== "string" || !PROVIDER_PATTERN.test(asked))
+				throw invalidParams(`"${String(asked)}" is not a provider name`);
+			// An account login to Claude is always the plugin's, never Pi's built-in one.
+			const provider = asked === CLAUDE_PROVIDER ? CLAUDE_ACCOUNT_PROVIDER : asked;
+			if (provider === CLAUDE_ACCOUNT_PROVIDER) {
+				let plugin: string;
+				try {
+					plugin = requireClaudePlugin(env);
+				} catch (error) {
+					throw new HelmError(ErrorCode.InvalidState, (error as Error).message);
+				}
+				return {
+					profile: info(registry, record),
+					provider,
+					env: { ...profileChildEnv(paths, record.id, env), [ENV.role]: "" },
+					args: [...CLAUDE_LOGIN_PI_ARGS, "-e", plugin, "-e", claudeLoginEntryPath()],
+				};
+			}
 			return {
 				profile: info(registry, record),
 				provider,

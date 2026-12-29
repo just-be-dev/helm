@@ -20,10 +20,11 @@ namespace helm.login_fix
 /// whether a key works.
 pub struct Provider { pub id: str, pub name: str, pub plan: str, pub key: bool }
 
-/// Pi has a subscription login for Anthropic and OpenAI (provider `openai-codex`); Gemini and
-/// OpenRouter take keys.
-pub const PROVIDERS: [Provider; 5] = [
-    Provider { id: "anthropic", name: "Anthropic", plan: "Claude Pro/Max", key: true }
+/// Logins: a Claude account (the `pi-sub-anthropic` extension) and ChatGPT (`openai-codex`). Claude by
+/// key is Pi's own `anthropic`; an account login there is from before the extension had it.
+pub const PROVIDERS: [Provider; 6] = [
+    Provider { id: "pi-sub-anthropic", name: "Claude", plan: "Claude Pro/Max", key: false }
+    Provider { id: "anthropic", name: "Anthropic", plan: "", key: true }
     Provider { id: "openai-codex", name: "OpenAI", plan: "ChatGPT Plus/Pro", key: false }
     Provider { id: "openai", name: "OpenAI", plan: "", key: true }
     Provider { id: "google", name: "Gemini", plan: "", key: true }
@@ -78,6 +79,7 @@ pub fn Problem.method(p: Problem) -> Method {
 /// The problem in plain words, for the provider's row and the cards.
 pub fn Problem.words(p: Problem) -> str {
     match (p.method(), p.what.kind) {
+        (_, "moved") => "Signed in the old way, sign in again"
         (.Login, "expired") => "Login expired, sign in again"
         (.Login, "missing") => "Not signed in, sign in"
         (.Login, _) => "Login rejected, sign in again"
